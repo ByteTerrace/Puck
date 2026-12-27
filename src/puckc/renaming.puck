@@ -1,10 +1,12 @@
 /// `puckc rename`: gives declarations, parameters and variables another name in code and in the links of comments.
 /// Nothing is written if anything but names would change.
 raw module Renaming
+import CommandLine
 import Alterations
 import CachedModules
 import CarriedNames
 import Comments
+import Checkouts
 import Grammar
 import LinkChecks
 import Lists
@@ -17,7 +19,6 @@ import Shell
 import Symbols
 import Texts
 import Usage
-import Workspace
 
 const nowhere: u32 = Pir.nowhere
 
@@ -33,7 +34,7 @@ export positional fn rename(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let now = (words[1] else Shell.Path()).text
   if asked == "" or now == "" { return Usage.tell("rename") }
   let scope = stack(Scopes.Scope)
-  if not Scopes.read(&m, "rename", words[2..] else [], &scope) { return 2 }
+  if not Scopes.read(&m, "rename", words[2..] else [], &scope) { return CommandLine.invalid }
   let w = stack(Refactors.Work)
   if not w.open(&m, &scope) { return 1 }
   let code = renamed(&w, &m, asked, now)
@@ -46,7 +47,7 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   let wanted = stack(Lists.List(Asked))
   if (now[0] else ' ') == '@' {
     let text = m.read(now[1..] else "") else {
-      return Workspace.cannot(&m, "read", now[1..] else "")
+      return Checkouts.cannot(&m, "read", now[1..] else "")
     }
     list_wanted(&w, text, &wanted)
   } else {
@@ -107,7 +108,7 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   return 0
 }
 
-fn no_memory() -> u32 { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+fn no_memory() -> u32 { return Checkouts.refuse(first = "the system gives no memory", second = "", third = "") }
 
 // What each of [all] changes in what is known of the modules. The files of a module that is renamed itself lie elsewhere
 // then, so of these programs nothing is said.
@@ -918,7 +919,7 @@ positional fn rename_files(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) -> 
       continue
     }
     if not m.write(to, (w.next[source] else Refactors.Next()).text, false) {
-      let _ = Workspace.cannot(&m, "write", to)
+      let _ = Checkouts.cannot(&m, "write", to)
       return false
     }
     Shell.remove(from.path)
@@ -957,7 +958,7 @@ positional fn put_comments(w: &Refactors.Work, every: [Symbols.Name], all: [Wish
 
 // Says which lines of the documentation have an old name.
 positional fn look_at_pages(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) {
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   if home == "" { return }
   let pages = stack(Lists.List(Shell.Path))
   if not LinkChecks.list_checkout(&m, home, ".md", &pages) { return }

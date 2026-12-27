@@ -8,6 +8,7 @@
 /// names rules whose plan lies in the store too, but no release goes back to that plan, so nothing of it may run.
 raw module Watched
 import CacheDigests
+import Checkouts
 import Identities
 import Lists
 import Os
@@ -15,9 +16,9 @@ import Paths
 import Readers
 import Running
 import Shell
+import Stores
 import Systems
 import Texts
-import Workspace
 import Wrongs
 
 const seed: [u8] = "7"
@@ -136,7 +137,7 @@ positional fn switched(m: &Shell.Shell, store: [u8], file: [u8], plan: [u8]) -> 
 
 // Runs the host of [store] with the replay [file] and [more] words, each with a zero behind it.
 positional fn launched(m: &Shell.Shell, store: [u8], file: [u8], more: [u8]) -> u32? {
-  let program = m.room.joined([store, Running.host_name, Systems.suffix_of(Systems.own), "\0"])
+  let program = m.room.joined([store, Stores.host_name, Systems.suffix_of(Systems.own), "\0"])
   let arguments = m.room.joined(["run\0", store, "\0--replay\0", file, "\0", more, "--ticks\0", "100\0"])
   return Os.run_program(path = address(program), arguments = arguments)
 }
@@ -240,7 +241,7 @@ positional fn play(m: &Shell.Shell, world: [u8], out: [u8], records: bool, told:
 
 // What the command of `puckc` with these words says, each of which has a zero behind it.
 positional fn said(m: &Shell.Shell, words: [u8]) -> [u8] {
-  let log = m.room.joined([Workspace.home(&m), "/out/watched/said.txt"])
+  let log = m.room.joined([Checkouts.home(&m), "/out/watched/said.txt"])
   Shell.remove(log)
   let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
   let _ = Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = words, to = file)

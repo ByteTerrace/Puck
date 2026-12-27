@@ -1,0 +1,24 @@
+/// A bare number takes the type of what stands beside it, and has to be one of that. Only a place with a type, a
+/// comparison and an index take more, since these count exactly.
+module PastTheTypeBeside
+fn low(a: u8) -> u64 {
+  return wrap(a + 300)  // says T002 "outside the range of `u8`"
+}
+fn held(a: u8) -> u8 {
+  return sat(a + 300)  // says T002 "outside the range of `u8`"
+}
+fn converted(a: u8) -> u64 {
+  return u64(a + 300)  // says T002 "outside the range of `u8`"
+}
+fn named(a: u8) -> bool {
+  let b = a * 300  // says T002 "outside the range of `u8`"
+  return b > 5
+}
+fn joined(a: u8) -> u32 {
+  return a | 300  // says T002 "outside the range of `u8`"
+}
+fn below(a: u32) -> u32 {
+  return wrap(a + -1)  // says T002 "outside the range of `u32`"
+}
+fn right(a: u8) -> u32 { return a + 300 }
+fn right_too(a: u32) -> u32 { return wrap(a - 1) }

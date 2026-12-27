@@ -3,7 +3,7 @@
 /// folder of these files lie `code` and `rules`, which lead from a plan to its code table for a processor, and from the
 /// rules of a world to its last plan (`spec/release.md` §4).
 ///
-///     let b = stack(Builds.Build)
+///     let b = stack(Build)
 ///     b.open(&m, "out", "out/o")
 ///     let made = b.product(&s, module, "") else { ... }
 ///     if not b.compose(&s, at, cuts, &world) { ... }
@@ -163,7 +163,7 @@ export struct Build {
   verifies: bool       /// and to make again what was cached.
   doubts: bool         /// Whether to read each file in [folder] before it counts: a power cut can have left it damaged.
   program: [u8]        // The file of the pack of the program that is made, or nothing.
-  system: Programs.System  /// Whom the images and the shaders are for: this system, if nobody says another.
+  system: Systems.System  /// Whom the images and the shaders are for: this system, if nobody says another.
   through: Images.Through  /// Whether the code of the images goes through WebAssembly first.
   /// The address of the [CodeMaps.Asked] that wants to know what is where in some images, or null. These are made
   /// again, also if they were kept.
@@ -902,7 +902,7 @@ positional fn join_image(
   o.session = address(s)
   // Code that was kept says nothing of its lines.
   let is_anew = b.is_lean or b.asked != null
-  let is_open = w.open(by = &system, system = b.system) and (is_anew or o.cache.open(by = &system))
+  let is_open = w.open(by = &system, system = program_system(b.system)) and (is_anew or o.cache.open(by = &system))
   w.merge.marks = b.asked != null
   w.through = b.through
   if not is_open {
@@ -1306,6 +1306,11 @@ export positional fn make_all(b: &Build, s: &Sessions.Session) -> bool {
 }
 
 /// Whom the images are for.
+/// [system] as the old compiler names it.
+export positional fn program_system(system: Systems.System) -> Programs.System {
+  return if system == .windows then .windows else if system == .linux then .linux else .web
+}
+
 export positional fn processor(b: &Build) -> Processors.Processor { return if b.system == .web then .web else .x86_64 }
 
 // The file that leads from the plan with this digest to its code table.

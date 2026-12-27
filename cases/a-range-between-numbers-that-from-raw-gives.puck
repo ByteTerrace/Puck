@@ -1,0 +1,9 @@
+// The ends of a range can be fixed-point numbers that `from_raw` makes of numbers, and a `clamp` keeps to them.
+module ARangeBetweenNumbersFromRaw
+
+fn near(x: fixed64) -> fixed64 {
+  let kept: fixed64 in from_raw(-131072)..=from_raw(131071) = clamp(x)
+  return kept
+}
+
+example { near(x = 100) == from_raw(131071) and near(x = -100) == -2 and near(x = 1) == 1 }

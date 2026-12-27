@@ -1,0 +1,25 @@
+/// What may be `none` need not be written, as a member or a field of the state, and `clamp` holds a number to the ends
+/// of a place that may be `none`.
+module Leaves
+struct Row { a: u32? b: u32 = 1 }
+state { copy: Row? best: u32? n: u32 = 0 }
+tick { if copy == none and best == none { n = 1 } best = 3 }
+fn made() -> Row { return Row(b = 2) }
+fn held(t: i64) -> u8? { return if t < 0 then none else clamp(t) }
+fn lit(own: &Row, up: fixed64) -> bool {
+  own.b = 3
+  return up > 1
+}
+// The place says the type of the first choice before the second one writes.
+fn counted(own: &Row, top: fixed64 in 0..=9) -> u32 {
+  own.b = (if lit(own = &own, up = 0.2) then 1 else 0)
+      + (if lit(own = &own, up = top / 2) then 1 else 0)
+      + (if lit(own = &own, up = top - 0.2) then 1 else 0)
+  return own.b
+}
+example { made().a == none and made().b == 2 }
+example { held(t = 300) == 255 and held(t = -1) == none and held(t = 7) == 7 }
+example {
+  let row = stack(Row())
+  return counted(own = &row, top = 3) == 2
+}

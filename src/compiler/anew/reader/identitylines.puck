@@ -1,0 +1,285 @@
+/// What a line of an `identity` has to be, beside true. It has two sides, and speaks of the function that it stands
+/// behind. `left => right` says as well that the right side can take the place of the left one, and is refused where
+/// doing that could go on for ever or make code larger:
+///
+/// - The right side calls fewer functions than the left one, or as many: then the function goes that the line stands
+///   behind, and each that comes stands above it in the same module.
+/// - No name stands on the right side more often than on the left one.
+///
+/// Whatever a name stands for is then there no more often than before. Each such step takes at least one call out of
+/// what a value is made of, or leaves as many and puts lower ones there, which no other step makes higher without
+/// taking one out. So any number of them ends, in any order, whoever wrote them: no module has to know the lines of
+/// another. `gcd(a = a, b = b) => gcd(a = b, b = a)` is refused, and holds with `==`.
+///
+/// A line whose left side is a round trip, `g(f(x))`, can say behind `via` what `f(x)` is, worked out another way.
+///
+/// It costs a walk over the nodes of the line, and one more for each name of a parameter.
+module IdentityLines
+import Calling
+import Core
+import Modules
+import Naming
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+// The most members that are followed behind a name.
+const most_members: u32 = 16
+
+/// What stands behind the word [name], `via` or `when`, in the line [node] of an `identity`, or nowhere.
+export positional fn clause(c: &Writing.Writer, node: u32, name: [u8]) -> u32 {
+  var before = c.s.first(node)
+  for _ in 0..2 {
+    if before == nowhere { break }
+    let at = c.s.after(node, before)
+    if at != nowhere and c.s.tree.tokens.text(c.s.tree.node(before).end) == name { return at }
+    before = at
+  }
+  return nowhere
+}
+
+/// How many lines with a `when` stand before the line [node] of the `identity` that is read.
+export positional fn nth_condition(c: &Writing.Writer, node: u32) -> u32 {
+  let block = c.s.child(c.test.node, .Block)
+  var nth: u32 = 0
+  var at = c.s.first(block)
+  while at != node and at != nowhere bound nowhere {
+    if clause(&c, at, "when") != nowhere { nth = sat(nth + 1) }
+    at = c.s.after(block, at)
+  }
+  return nth
+}
+
+/// Whether the line [node] of an `identity` says with `=>` that its right side can take the place of its left one.
+export positional fn is_arrow(c: &Writing.Writer, node: u32) -> bool {
+  let sides = c.s.first(node)
+  return sides != nowhere and c.s.kind(sides) == .Binary and c.s.own(sides) == "=>"
+}
+
+/// Tells `X011` if the line [node] of an `identity` is none.
+export positional fn check(c: &Writing.Writer, node: u32) {
+  let sides = c.s.part(node, 0)
+  let sign = if c.s.kind(sides) == .Binary then c.s.own(sides) else ""
+  if sign != "==" and sign != "=>" {
+    tell(
+      &c,
+      node,
+      "An `identity` needs two sides\nhelp: Write `left == right` or `left => right`.\nplaceholder: ",
+      "",
+    )
+    return
+  }
+  let left = c.s.part(sides, 0)
+  let right = c.s.part(sides, 1)
+  // A line about a function with versions is read for each of them, and speaks of the name that they all have.
+  let tested = c.s.m.functions.get(c.test.of) else Modules.Function()
+  let own = if tested.whole != nowhere then tested.whole else c.test.of
+  let speaks = calls(&c, left, own) > 0 or (sign == "==" and calls(&c, right, own) > 0)
+  let called = c.s.text((c.s.m.functions.get(own) else Modules.Function()).name)
+  if not speaks {
+    tell(
+      &c,
+      node,
+      "The left side needs a call to `{a}`\nhelp: Put the `identity` after the function it tests.\nplaceholder: ",
+      called,
+    )
+    return
+  }
+  if clause(&c, node, "via") != nowhere and middle(&c, node) == nowhere {
+    tell(
+      &c,
+      node,
+      "`via` needs a round trip\nnote: It describes `f(x)` in `g(f(x))`.\nhelp: Write `g(f(x)) == x`.\nplaceholder: ",
+      "",
+    )
+    return
+  }
+  if sign == "==" { return }
+  let test = c.s.m.functions.get(c.function) else { return }
+  if test.opens != 0 {
+    tell(
+      &c,
+      node,
+      "Calls to `{a}` have an open type\nhelp: Use `==` to test equality.\nplaceholder: ",
+      called,
+    )
+    return
+  }
+  let goes = calls(&c, left, nowhere)
+  let comes = calls(&c, right, nowhere)
+  if comes > goes or (comes == goes and not goes_up(&c, left, right, own)) {
+    tell(
+      &c,
+      node,
+      "`=>` must simplify\nnote: Ties must replace `{a}` with calls before `{a}`.\nhelp: Use `==`.\nplaceholder: ",
+      called,
+    )
+    return
+  }
+  let when = clause(&c, node, "when")
+  for k in 0..test.params.count {
+    let name = c.s.text(c.s.param_of(test, k).name)
+    if names(&c, right, name) > names(&c, left, name) {
+      more_often(&c, node, name)
+      return
+    }
+    // A member counts by itself: `f(x = s.most)` hands nothing of `s.least` over.
+    if when != nowhere {
+      let other = unhanded(&c, left, when, name)
+      if other != nowhere {
+        tell(
+          &c,
+          node,
+          "`when` uses `{a}`\nnote: The left side lacks `{a}`.\nhelp: Use names from the left side.\nplaceholder: ",
+          named(&c, other),
+        )
+        return
+      }
+    }
+    let more = unhanded(&c, left, right, name)
+    if more != nowhere {
+      more_often(&c, node, named(&c, more))
+      return
+    }
+  }
+}
+
+positional fn more_often(c: &Writing.Writer, node: u32, name: [u8]) {
+  tell(
+    &c,
+    node,
+    "`=>` repeats `{a}`\nnote: The right side uses `{a}` more often.\nhelp: Test equality with `==`.\nplaceholder: ",
+    name,
+  )
+}
+
+positional fn tell(c: &Writing.Writer, node: u32, say: [u8], name: [u8]) { c.s.tell(.X011, node, say, name, "") }
+
+/// The call inside the left side of the line [node], if that is a round trip: `f(x)` in `g(f(x)) == x`. Else nowhere.
+export positional fn middle(c: &Writing.Writer, node: u32) -> u32 {
+  let sides = c.s.first(node)
+  let outer = Typing.ungrouped(&c.s, c.s.part(sides, 0))
+  let right = Typing.ungrouped(&c.s, c.s.part(sides, 1))
+  if not is_call(&c, outer) or c.s.kind(right) != .Name { return nowhere }
+  if calls(&c, outer, nowhere) != 2 { return nowhere }
+  var inner = wrap(outer + 1)
+  while inner < c.s.tree.node(outer).next and not is_call(&c, inner) bound nowhere { wrap(inner += 1) }
+  // It is all that an argument is, or what a method is called on.
+  var above = nowhere
+  for at in outer..inner {
+    let is_around = c.s.kind(at) != .Group and c.s.kind(at) != .Argument and c.s.tree.node(at).next > inner
+    if is_around { above = at }
+  }
+  let is_whole = c.s.kind(above) == .Arguments or c.s.kind(above) == .Select
+  return if is_whole and names(&c, inner, c.s.word(right, 0)) > 0 then inner else nowhere
+}
+
+// The function that the call [node] calls, or nowhere if it is no call of one.
+positional fn target(c: &Writing.Writer, node: u32) -> u32 {
+  if c.s.kind(node) != .Invoke { return nowhere }
+  let callee = c.s.first(node)
+  if c.s.kind(callee) == .Name {
+    if c.draft.find(c.s.name(callee, 0)) != nowhere { return nowhere }
+    let what = c.s.meaning(c.s.name(callee, 0))
+    return if what.means == .function then what.at else nowhere
+  }
+  if c.s.kind(callee) != .Select { return nowhere }
+  let there = Typing.meant(&c.s, callee, 3)
+  if there.means == .function { return Calling.imported(&c, there.home, there.at) }
+  if there.means != .nothing { return nowhere }
+  // A method, on whatever stands in front of the dot.
+  var type = Calling.hint(&c, c.s.first(callee))
+  if c.s.row(type).is.form == .reference { type = c.s.row(type).is.of }
+  let is = c.s.row(type).is
+  if is.form != .record and is.form != .choice { return nowhere }
+  return Calling.function_of(&c, is.home, Naming.last_name(&c.s, callee))
+}
+
+positional fn is_call(c: &Writing.Writer, node: u32) -> bool { return target(&c, node) != nowhere }
+
+// How many calls of functions stand in [node], or only those of [own] if that is one.
+positional fn calls(c: &Writing.Writer, node: u32, own: u32) -> u32 {
+  var all: u32 = 0
+  for at in node..max(node, c.s.tree.node(node).next) {
+    let to = target(&c, at)
+    if to != nowhere and (own == nowhere or to == own) { all = sat(all + 1) }
+  }
+  return all
+}
+
+// Whether the function [own], which the line stands behind, is on the right side less often than on the left one, and
+// each that is there more often stands above it.
+positional fn goes_up(c: &Writing.Writer, left: u32, right: u32, own: u32) -> bool {
+  if calls(&c, right, own) >= calls(&c, left, own) { return false }
+  let from = (c.s.m.functions.get(own) else Modules.Function()).node
+  for at in right..max(right, c.s.tree.node(right).next) {
+    let to = target(&c, at)
+    if to == nowhere { continue }
+    let stands = (c.s.m.functions.get(to) else Modules.Function()).node
+    if c.s.kind(c.s.part(at, 0)) == .Name and stands < from { continue }
+    if calls(&c, right, to) > calls(&c, left, to) { return false }
+  }
+  return true
+}
+
+// How often [name] stands in [node] for a value.
+positional fn names(c: &Writing.Writer, node: u32, name: [u8]) -> u32 {
+  var all: u32 = 0
+  for at in node..max(node, c.s.tree.node(node).next) {
+    if c.s.kind(at) == .Name and c.s.word(at, 0) == name { all = sat(all + 1) }
+  }
+  return all
+}
+
+// The first place in [other] that names [name], or a member of it, of which the left side [left] hands nothing over:
+// neither it nor what it is a member of. Where the left side stands, nothing says what such a number is, and each
+// condition could take another one for it. Nowhere if there is none.
+positional fn unhanded(c: &Writing.Writer, left: u32, other: u32, name: [u8]) -> u32 {
+  for at in other..max(other, c.s.tree.node(other).next) {
+    if c.s.kind(at) != .Name or c.s.word(at, 0) != name { continue }
+    let is_handed = any(for here in left..max(left, c.s.tree.node(left).next) {
+      c.s.kind(here) == .Name and c.s.word(here, 0) == name and holds(&c, here, at)
+    })
+    if not is_handed { return at }
+  }
+  return nowhere
+}
+
+// Whether what the name [whole] is the start of holds what [part] is the start of: the same members one after the other,
+// and then [part] may go on.
+positional fn holds(c: &Writing.Writer, whole: u32, part: u32) -> bool {
+  for k in 0..most_members {
+    let one = member(&c, whole, k)
+    if one == "" { return true }
+    if one != member(&c, part, k) { return false }
+  }
+  return true
+}
+
+// The name of the member at [nth] behind the name [node], as `b` is the second in `s.a.b`, or nothing where no more
+// stand there. What is called behind a point is no member.
+positional fn member(c: &Writing.Writer, node: u32, nth: u32 in 0..most_members) -> [u8] {
+  var at = node
+  for k in 0..=nth {
+    if at == 0 { return "" }
+    let above: u32 = at - 1
+    if c.s.kind(above) != .Select or c.s.part(above, 0) != at { return "" }
+    if above > 0 and c.s.kind(above - 1) == .Invoke and c.s.part(above - 1, 0) == above { return "" }
+    if k == nth { return Naming.last_name(&c.s, above) }
+    at = above
+  }
+  return ""
+}
+
+// What the name [node] and the members behind it are called, as `s.least`.
+positional fn named(c: &Writing.Writer, node: u32) -> [u8] {
+  var outer = node
+  for k in 0..most_members {
+    if member(&c, node, k) == "" { break }
+    outer = sat(outer - 1)
+  }
+  let from = c.s.tree.tokens.token(c.s.tree.node(node).first).start
+  let end = c.s.tree.tokens.token(wrap(c.s.tree.node(outer).end - 1)).end
+  return c.s.tree.tokens.source[from..end] else c.s.word(node, 0)
+}

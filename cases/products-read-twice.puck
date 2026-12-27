@@ -1,0 +1,20 @@
+/// Two products of the same numbers are one number, also where each reads them from memory by itself.
+module ProductsReadTwice
+struct Shape { wide: u32 count: u32 }
+fn copy(to: &[u8], from: [u8]) where length(from) <= length(to) {
+  for i in 0..length(from) { to[i] = from[i] }
+}
+fn repeat(shape: &Shape, to: &[u8], from: [u8]) {
+  for i in 0..shape.count {
+    let whole = from[0..shape.wide] else { return }
+    let out = &to[i * shape.wide..i * shape.wide + length(whole)] else { return }
+    copy(to = &out, from = whole)
+  }
+}
+
+example {
+  let shape = stack(Shape(wide = 2, count = 3))
+  let to = stack([u8; 7])
+  repeat(shape = &shape, to = to, from = "abc")
+  to == "ababab\0"
+}

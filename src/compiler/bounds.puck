@@ -118,6 +118,12 @@ export positional fn saturate(a: Range, ends: Range) -> Range {
   )
 }
 
+/// [a], in which a lower end past the last number says no more than that ([Edges.as_low]), and a higher one below the
+/// first likewise. What an operator makes of it holds then for any number that is there.
+export positional fn sure(a: Range) -> Range {
+  return Range(low = a.low.as_low(), high = a.high.as_high(), nonzero = a.nonzero)
+}
+
 // The range of an operator whose greatest and least results are among those for the ends of its operands.
 positional fn corners(op: Pir.Op, a: Range, b: Range) -> Range {
   let w = worked(op, a.low, b.low)
@@ -136,7 +142,10 @@ positional fn worked(op: Pir.Op, x: Edges.End, y: Edges.End) -> Edges.End {
 
 /// Between which numbers the exact result of [op] lies: before it wraps or is held to the ends of its type.
 export positional fn result(op: Pir.Op, a: Range, b: Range) -> Range {
-  if a.is_empty() or b.is_empty() { return nothing }
+  return if a.is_empty() or b.is_empty() then nothing else result_of(op, sure(a), sure(b))
+}
+
+positional fn result_of(op: Pir.Op, a: Range, b: Range) -> Range {
   let positive = a.low.near() >= 0 and b.low.near() >= 0
   let most = a.high.greater(b.high)
   let zero = Edges.End()
@@ -250,4 +259,13 @@ example {
   number(.multiply, wide.high, wide.high) == none
       and number(.shift_left, Edges.of(1), Edges.of(255)) == Edges.power(255)
   cyclic(.i256, wide.high) == Edges.of(-1) and cyclic(.u256, Edges.of(-1)) == wide.high
+}
+
+// Of two numbers past the last end the difference can be any, and so can a part of one be.
+example {
+  let far = result(.multiply, from(Edges.power(255)), from(Edges.power(255)))
+  far.low == Edges.most and result(.subtract, far, far) == any
+  result(.add, far, result(.subtract, exactly(0), far)) == any
+  result(.shift_right, far, exactly(200)).low.is_below(Edges.power(100))
+  result(.divide, far, exactly(1 << 200)).low.is_below(Edges.power(100))
 }

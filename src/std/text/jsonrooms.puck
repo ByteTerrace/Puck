@@ -219,7 +219,7 @@ export positional fn as_text(bytes: [u8], more: &Supplies.Supply) -> [u8] {
     }
     more.push_all(&to, rest[0..wrong] else "")
     more.push_all(&to, "\u{FFFD}")
-    from = sat(from + wrong + 1)
+    from = from + wrong + 1
   }
   return to.used()
 }

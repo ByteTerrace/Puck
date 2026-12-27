@@ -2,6 +2,7 @@
 /// and the private helpers that nothing else uses. Imports, uses and links follow. Nothing is written if the programs
 /// do not pass their check afterwards or a function would do something else.
 raw module Moving
+import CommandLine
 import Alterations
 import Grammar
 import Lists
@@ -30,7 +31,7 @@ export positional fn move(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if names < 2 { return Usage.tell("move") }
   let scope = stack(Scopes.Scope)
-  if not Scopes.read(&m, "move", words[names..], &scope) { return 2 }
+  if not Scopes.read(&m, "move", words[names..], &scope) { return CommandLine.invalid }
   let w = stack(Refactors.Work)
   if not w.open(&m, &scope) { return 1 }
   let code = moved(&w, &m, words[0..names - 1], words[names - 1].text)

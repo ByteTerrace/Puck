@@ -1,0 +1,23 @@
+/// An array goes where another way shows elements, and a stored word has the type of its place.
+module ArraysBesideViews
+struct Identity { family: [u8; 8] nonce: [u8; 4] }
+fn family(of: &Identity) -> [u8] {
+  return first(for i in 0..length(of.family) where of.family[i] == 0 { of.family[0..i] }) else of.family
+}
+fn counted(text: [u8], to: &[u8; 2]) { store(u16, to, wrap(length(text) + 65535)) }
+// Nothing leads to such an `else`, since each index is proved.
+fn cleared(of: &[u8; 8]) {
+  for i in 0..8 { of[i] = 0 else { } }
+}
+
+example {
+  let of = stack(Identity(family = "ab\0\0\0\0\0\0", nonce = "abcd"))
+  family(of = &of) == "ab"
+  of.family = "abcdefgh"
+  family(of = &of) == "abcdefgh"
+  let count = stack([u8; 2])
+  counted(text = "abc", to = &count)
+  count[0] == 2 and count[1] == 0
+  cleared(of = &of.family)
+  of.family[7] == 0
+}

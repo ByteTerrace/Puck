@@ -48,7 +48,7 @@ property(kind: u8, bytes: [u8], piece: u64 in 1..=9, cut: u64 in 0..60, short: u
   var at: u64 = 0
   let got = receive(&room[0..short], (from, to) {
     let n = min(min(sat(to - from), piece), sat(end - at))
-    for k in 0..n { room[from + k] = wire[at + k] else 0 else { break } }
+    for k in 0..n { room[from + k] = wire[at + k] else { break } }
     at = sat(at + n)
     if n == 0 then -1 else i64(n)
   })

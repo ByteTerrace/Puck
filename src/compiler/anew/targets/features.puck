@@ -1,0 +1,30 @@
+/// What a processor can do beside its oldest instructions, by name. A row of `Targets` has a set of these, and whoever
+/// needs one asks for it and never for a level: a level is only a set that has more than another.
+module Features
+
+/// What ISA 1 and ISA 2 of `spec/abi.md` §1 have on x86-64, and what is asked on ARM64. What every processor of a kind
+/// has is none of these, as `x86-64-v2` and ARM64 without its atomics. The SHA instructions are none either: a program
+/// asks for them itself before the steps that use them (`spec/pir.md` §3.6).
+export flags Features: u32 {
+  none = 0
+  v3 = 1                 /// `x86-64-v3`: AVX2, BMI1 and BMI2.
+  pclmulqdq = 2
+  aes = 4
+  adx = 8
+  avx512 = 16            /// `x86-64-v4`: AVX-512 F, BW, CD, DQ and VL.
+  ifma = 32
+  vbmi = 64
+  vbmi2 = 128
+  gfni = 256
+  vpclmulqdq = 512
+  vpopcntdq = 1024
+  lse = 2048             /// The atomic instructions of ARM64 (Arm ARM `FEAT_LSE`).
+}
+
+/// ISA 1 of x86-64, and ISA 2.
+export const isa1: Features = .v3 | .pclmulqdq | .aes | .adx
+export const isa2: Features = .v3 | .pclmulqdq | .aes | .adx | .avx512 | .ifma | .vbmi | .vbmi2 | .gfni
+    | .vpclmulqdq | .vpopcntdq
+
+/// Whether [all] has each of [asked].
+export positional fn has(all: Features, asked: Features) -> bool { return all & asked == asked }

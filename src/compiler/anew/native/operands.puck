@@ -1,0 +1,133 @@
+/// Has an instruction of x86-64 take a word from memory itself where a load stands in front of it and nothing else
+/// reads what that gives. It takes no register then, and two instructions are one. Between the two stands at most what
+/// writes no memory and neither the address nor the value, within a few instructions, so the bytes are the same.
+///
+/// What it does to an instruction: its uses become the operand that stays in a register or is a number, the base and
+/// the index, and [Lir.Ins.takes] says which of the two operands lies in memory.
+///
+/// Costs two walks over the instructions.
+module Operands
+import Lir
+import Lists
+import Supplies
+
+/// [Lir.Ins.takes]: the second operand lies in memory,
+export const second_in_memory: u8 = 1
+/// or the first, which a comparison alone can have: it writes neither.
+export const first_in_memory: u8 = 2
+
+// The members of the family of add whose two operands can change places: add, or, and, xor.
+positional fn commutes(i: Lir.Ins) -> bool {
+  return i.op == .multiply or (i.op == .alu and (i.member == 0 or i.member == 1 or i.member == 4 or i.member == 6))
+}
+
+// Which operand of [i] is the value [v], so that it can be read from memory: a place of [Lir.Ins.takes], or 0.
+positional fn takes(c: &Lir.Code, i: Lir.Ins, v: u32) -> u8 {
+  if i.op != .alu and i.op != .multiply and i.op != .compare { return 0 }
+  let uses = c.used(i)
+  let a = uses[0] else { return 0 }
+  let b = uses[1] else { return 0 }
+  if b.what == .value and b.value == v { return second_in_memory }
+  if a.what != .value or a.value != v { return 0 }
+  if i.op == .compare { return first_in_memory }
+  // The other one then goes into the result, which a number does as well.
+  return if commutes(i) then second_in_memory else 0
+}
+
+// How far behind a load its reader is looked for. Further on, the address would stay in two registers for longer than
+// the value in one.
+const reach: u32 = 4
+
+// Whether a load can move down past [i]: it writes no memory and the code goes on behind it.
+positional fn lets_by(i: Lir.Ins) -> bool {
+  return match i.op {
+    alu, multiply, negate, invert, shift, rotate, extend, set, select, address, count, compare, step, moves,
+    absolute, nothing {
+      true
+    }
+    load { i.order == 0 }
+    else { false }
+  }
+}
+
+// Where the instruction stands that reads what the load [n] of [c] gives, if the load can move there: else 0.
+positional fn reader(c: &Lir.Code, n: u32, got: u32) -> u32 {
+  let load = c.ins.used()[n] else { return 0 }
+  let address = c.used(load)
+  for k in 1..=reach {
+    let at: u32 = sat(n + k)
+    let i = c.ins.used()[at] else { return 0 }
+    if i.cold != load.cold { return 0 }
+    if any(for one in c.used(i) { one.what == .value and one.value == got }) { return at }
+    if not lets_by(i) { return 0 }
+    for made in c.defined(i) {
+      if made.what != .value { continue }
+      if made.value == got or any(for one in address { one.what == .value and one.value == made.value }) { return 0 }
+    }
+  }
+  return 0
+}
+
+// The greatest number that is the same one in every size with a sign or without.
+const most_alike: u64 = 0x7F
+
+// Whether the comparison at [at] can be one of the [bytes] bytes that a load gives, which are fewer than it has: what
+// asks for its flags only wants to know whether that is the number [other].
+positional fn is_alike(c: &Lir.Code, at: u32, other: Lir.Arg) -> bool {
+  if other.what != .number or other.number > most_alike { return false }
+  let asks = c.ins.used()[sat(at + 1)] else { return false }
+  let next = c.ins.used()[sat(at + 2)] else Lir.Ins()
+  return asks.op == .jcc and (asks.cond == .equal or asks.cond == .unequal) and next.op != .jcc
+}
+
+/// Takes the loads of [c] into the instructions that read them.
+export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
+  let reads: &[u32] = room.zeros(c.regs.count)
+  if room.short { return }
+  for n in 0..c.ins.count {
+    let i = c.ins.used()[n] else { break }
+    for one in c.used(i) {
+      if one.what != .value { continue }
+      let had = reads[one.value] else { continue }
+      reads[one.value] = sat(had + 1) else { continue }
+    }
+  }
+  for n in 0..c.ins.count {
+    let load = c.ins.used()[n] else { break }
+    if load.op != .load or load.order != 0 { continue }
+    let got = c.defined(load)[0] else { continue }
+    if got.what != .value or (reads[got.value] else 0) != 1 { continue }
+    if (c.regs.used()[got.value] else Lir.Reg()).vector { continue }
+    let at = reader(&c, n, got.value)
+    if at == 0 { continue }
+    var next = c.ins.used()[at] else { break }
+    if next.takes != 0 { continue }
+    let which = takes(&c, next, got.value)
+    if which == 0 { continue }
+    let uses = c.used(next)
+    let a = uses[0] else { continue }
+    let b = uses[1] else { continue }
+    let other = if a.what == .value and a.value == got.value then b else a
+    if load.bytes != next.size {
+      // No comparison here is one of two bytes.
+      if load.bytes == 2 or load.bytes > next.size or which != first_in_memory or not is_alike(&c, at, other) { continue }
+      next.size = load.bytes
+    }
+    let address = c.used(load)
+    let base = address[0] else { continue }
+    let index = address[1] else { continue }
+    let result = if next.defines == 1 then (c.defined(next)[0] else Lir.Arg()) else Lir.Arg()
+    next.first = c.args.count
+    next.uses = 3
+    next.takes = which
+    next.scale = load.scale
+    next.disp = load.disp
+    if next.defines == 1 { let _ = room.put(&c.args, result) }
+    let _ = room.put(&c.args, other)
+    let _ = room.put(&c.args, base)
+    let _ = room.put(&c.args, index)
+    if room.short { return }
+    c.ins.used()[at] = next else { continue }
+    c.ins.used()[n] = Lir.Ins(cold = load.cold, statement = load.statement) else { continue }
+  }
+}

@@ -17,7 +17,7 @@ Report the first missing baseline feature and exit 1.
 - Vectors of 64 bytes and masks are how code for ISA 2 runs loops and copies, and no type that a source can name
   ([PIR](pir.md#310-byte-loops)). What a program does is the same on both.
 - Guard [SHA instructions](pir.md#36-steps-not-every-processor-has) separately.
-  Choose the highest usable image per entry of the [code table](plan.md#the-code-table). `--end low` caps selection at ISA 1.
+  Choose the highest usable image per entry of the [code table](plan.md#the-code-table). `--isa baseline` caps selection at ISA 1.
 
 | Rule | Puck ABI |
 |---|---|

@@ -1,0 +1,777 @@
+/// What the declared types of a function, and of those that it calls, come to in the registers of a processor, for the
+/// last check ([Lastcheck.Promise]). It reads the types of `Modules` and the convention of `spec/abi.md`, and nothing
+/// that whoever made the code said of secrets.
+///
+///     let p = stack(Promising.Maker)
+///     p.begin(chip = .x64, room = &room)
+///     p.takes(&types, &m, of)
+///     for each call of the code { p.calls(&types, &m, callee, next) }      // or p.erases, p.reveals
+///     if not p.ends() { return false }
+///     Lastcheck.check(&p.promise, length(code), read, &found, from)
+module Promising
+import ArmReading
+import Chips
+import Lastcheck
+import Lists
+import Modules
+import SecretShapes
+import Supplies
+import Types
+import X64Reading
+
+// One word that a function takes or gives: where it goes by its class, and what is said of it.
+struct Word {
+  is_vector: bool = false
+  secret: bool = false
+  shape: u8 = 0
+  is_filled: bool = false
+  is_address: bool = false
+  is_flat: bool = false    // Whether what lies behind it holds no address,
+  is_many: bool = false    // whether that is many of one type,
+  bytes: i64 = 0           // and how long it is, or one of them.
+  members: u8 = 0          // As [Lastcheck.Reach] has them.
+  is_given: bool = false
+}
+
+// The most shapes of one check, and the elements of an array of which each is said for itself.
+const most_shapes: u32 = Lastcheck.mixed - 2
+const most_each: u32 = 64
+
+/// A buffer of the frame, from the stack pointer of the entry on. [is_typed] says that its type hides some of it.
+export struct Laying { at: i64 = 0 bytes: i64 = 0 is_typed: bool = false }
+
+/// What one check is told, as it is put together.
+export struct Maker {
+  room: Supplies.Supply
+  stretches: Lists.List(Lastcheck.Stretch)
+  shaped: Lists.List(u64)                /// By shape less 1 the type, and in the low bit whether it repeats.
+  called: Lists.List(Lastcheck.Called)
+  reaches: Lists.List(Lastcheck.Reach)
+  backs: Lists.List(Lastcheck.Reach)
+  returns: Lists.List(Lastcheck.Reach)
+  buffered: &[u64] = []
+  started: &[u64] = []
+  laid: Lists.List(Laying)               /// The buffers in their order,
+  homes: Lists.List(Lastcheck.Home)
+  turns: Lists.List(Lastcheck.Turn)
+  shown: &[u64] = []                     /// and by byte of the frame whether a type calls it public there.
+  frozen: [u64; 4] = 0                   /// The shapes of memory that is only read, a bit each.
+  cpu: Chips.Row             /// The processor whose code is checked.
+  /// How many words the code hands over and gives back at the next function that is told of, or none. More than its
+  /// types come to are what a pass added, as how deep a recursion may still go: they are public to the function, and
+  /// each call of it is held to that. Fewer are a convention that nobody knows here, and nothing holds then.
+  all_takes: u32? = none
+  all_gives: u32? = none
+  promise: Lastcheck.Promise
+}
+
+/// Begins [p], which nobody has used before, for code of [chip]. All comes from the source of [room].
+export positional fn begin(p: &Maker, chip: Chips.Chip, room: &Supplies.Supply) {
+  p.room = room
+  p.cpu = Chips.row(chip)
+  p.buffered = p.room.zeros(Lastcheck.word_rows)
+  p.started = p.room.zeros(Lastcheck.word_rows)
+  p.promise.stack_register = p.cpu.stack_register
+  p.promise.slot_base = p.cpu.slot_base
+  p.promise.link = p.cpu.link
+  p.promise.survive = p.cpu.survive & ~Lastcheck.bit(u32(p.cpu.stack_register))
+}
+
+/// The instruction at the byte [at] of [code], as the reader of [chip] finds it.
+export positional fn instruction(chip: Chips.Chip, code: [u8], at: u32) -> Lastcheck.Seen {
+  return match chip {
+    x64 { X64Reading.read(code, at) }
+    arm64 { ArmReading.read(code, at) }
+  }
+}
+
+// ---- Shapes
+
+positional fn put(p: &Maker, shape: u8, from: i64, to: i64, every: i64) {
+  p.room.push(&p.stretches, Lastcheck.Stretch(shape = shape, from = from, to = to, every = every))
+}
+
+// Puts the secret bytes of a value of [type] that lies at [at] behind an address of the shape [shape].
+positional fn lay(
+  p: &Maker,
+  types: &Types.Table,
+  type: u32,
+  at: i64,
+  shape: u8,
+  every: i64,
+) depth 64 bound greatest(u32) {
+  let row = types.row(type)
+  if row.traits & .hides == .none { return }
+  if row.is.form == .plain {
+    put(&p, shape, at, sat(at + i64(row.bytes)), every)
+  } else if row.is.form == .array {
+    let each = types.row(row.is.of)
+    if each.is.form == .plain {
+      put(&p, shape, at, sat(at + i64(row.bytes)), every)
+    } else if row.is.count > most_each {
+      // So many are not told apart: each byte is read as a secret, and none is written there.
+      let to = sat(at + i64(row.bytes))
+      p.room.push(&p.stretches, Lastcheck.Stretch(shape = shape, from = at, to = to, every = every, is_behind = true))
+    } else {
+      let stride = i64(row.bytes / max(row.is.count, 1))
+      for k in 0..row.is.count { lay(&p, &types, row.is.of, sat(at + sat(stride * i64(k))), shape, every) }
+    }
+  } else if row.is.form == .record {
+    let parts = types.parts(row.is.parts)
+    let offsets = types.types(row.offsets)
+    for k in 0..length(parts) {
+      lay(&p, &types, parts[k].type, sat(at + i64(offsets[k] else 0)), shape, every)
+    }
+  } else {
+    put(&p, shape, at, sat(at + i64(row.bytes)), every)
+  }
+}
+
+// Whether a value of [type] holds no address, so that who writes it reaches nothing else.
+positional fn is_flat(types: &Types.Table, type: u32) -> bool depth 64 bound greatest(u32) {
+  let row = types.row(type)
+  if row.is.form == .plain { return true }
+  if row.is.form == .array { return is_flat(&types, row.is.of) }
+  if row.is.form != .record { return false }
+  let parts = types.parts(row.is.parts)
+  for k in 0..length(parts) { if not is_flat(&types, parts[k].type) { return false } }
+  return true
+}
+
+// The number of the shape that was the one [nth] to be put down.
+positional fn number_of(nth: u64) -> u8 { return u8(min(nth, most_shapes)) + 1 }
+
+// The shape of what lies behind an address: a value of [type], or many of them one behind the other. 0 where nothing
+// of it is secret.
+positional fn shape(p: &Maker, types: &Types.Table, type: u32, is_many: bool, is_written: bool) -> u8 {
+  if type == 0 or types.row(type).traits & .hides == .none { return 0 }
+  let key = u64(type) * 4 + (if is_many then 2u64 else 0) + (if is_written then 1u64 else 0)
+  let had = p.shaped.used()
+  for k in 0..length(had) { if had[k] == key { return number_of(k) } }
+  // What gets no number of its own may hide anything.
+  if p.shaped.count >= most_shapes { return Lastcheck.mixed }
+  p.room.push(&p.shaped, key)
+  let made: u8 = wrap(u8(p.shaped.count))
+  if not is_written {
+    let row = made / Lastcheck.row_bits
+    p.frozen[row] = p.frozen[row] | (1u64 << (made % Lastcheck.row_bits))
+  }
+  let bytes = i64(types.row(type).bytes)
+  lay(&p, &types, type, 0, made, if is_many then bytes else 0)
+  // Behind a thing that stands by itself lies something else.
+  if not is_many {
+    let to = i64(greatest(i32))
+    p.room.push(&p.stretches, Lastcheck.Stretch(shape = made, from = bytes, to = to, is_behind = true))
+  }
+  return made
+}
+
+// The shape of all that the members of a value of [type] take, whether secret or not, or 0 where there is no number for
+// one more.
+positional fn members(p: &Maker, types: &Types.Table, type: u32) -> u8 {
+  let key = key_of_block | type
+  let had = p.shaped.used()
+  for k in 0..length(had) { if had[k] == key { return number_of(k) } }
+  if p.shaped.count >= most_shapes { return 0 }
+  p.room.push(&p.shaped, key)
+  let made: u8 = wrap(u8(p.shaped.count))
+  // They lie there as the words come, each on a multiple of its own size, and whether something is there at all stands
+  // behind it (`spec/abi.md` §1).
+  let atoms = types.atoms(type)
+  let first: u64 = if types.row(type).is.form == .maybe then 1 else 0
+  var at: i64 = 0
+  for k in first..length(atoms) { at = put_member(&p, &types, atoms[k], at, made) }
+  if first != 0 { if let one = atoms[0] { let _ = put_member(&p, &types, one, at, made) } }
+  return made
+}
+
+// The keys of [Maker.shaped] that no type with its two low bits has: of the words of a block and of a type in memory.
+const key_of_block: u64 = 1 << 63
+const key_of_filling: u64 = 1 << 62
+
+// The shape of all that the members of a value of [type] take as it lies in memory, without what lies between them. 0
+// where nothing of it is secret, so that nobody asks, or where there is no number for one more.
+positional fn filling(p: &Maker, types: &Types.Table, type: u32) -> u8 {
+  if type == 0 or types.row(type).traits & .hides == .none { return 0 }
+  let key = key_of_filling | type
+  let had = p.shaped.used()
+  for k in 0..length(had) { if had[k] == key { return number_of(k) } }
+  if p.shaped.count >= most_shapes { return 0 }
+  p.room.push(&p.shaped, key)
+  let made: u8 = wrap(u8(p.shaped.count))
+  fill(&p, &types, type, 0, made)
+  return made
+}
+
+positional fn fill(p: &Maker, types: &Types.Table, type: u32, at: i64, shape: u8) depth 64 bound greatest(u32) {
+  let row = types.row(type)
+  if row.is.form == .record {
+    let parts = types.parts(row.is.parts)
+    let offsets = types.types(row.offsets)
+    for k in 0..length(parts) { fill(&p, &types, parts[k].type, sat(at + i64(offsets[k] else 0)), shape) }
+  } else if row.is.form == .array and types.row(row.is.of).is.form == .record and row.is.count <= most_each {
+    let stride = i64(row.bytes / max(row.is.count, 1))
+    for k in 0..row.is.count { fill(&p, &types, row.is.of, sat(at + sat(stride * i64(k))), shape) }
+  } else {
+    put(&p, shape, at, sat(at + i64(row.bytes)), 0)
+  }
+}
+
+// Puts one word or vector behind what ends at [at], and returns where it ends.
+positional fn put_member(p: &Maker, types: &Types.Table, atom: u32, at: i64, shape: u8) -> i64 {
+  let is = types.row(atom).is
+  let is_number = is.form == .plain or is.form == .choice
+  let each: i64 = if is_number then max(i64(is.kind.bytes()), 1)
+      else if is.form == .tag then 1
+      else if is.form == .entry then 4
+      else 8
+  let from = sat(sat(at + sat(each - 1)) / each * each)
+  let to = sat(from + sat(each * max(i64(is.lanes), 1)))
+  put(&p, shape, from, to, 0)
+  return to
+}
+
+// ---- Words
+
+// Puts the words of a value of [type] behind [to].
+positional fn words(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(Word)) {
+  let atoms = types.atoms(type)
+  for k in 0..length(atoms) {
+    let atom = atoms[k]
+    let row = types.row(atom)
+    let secret = SecretShapes.declared(&types, atom, []) != 0
+    if row.is.form == .reference or row.is.form == .owner {
+      // A reference that stands by itself leads to all that its type says. An address inside another value, as that of
+      // a view, may have many of its element behind it, so it repeats.
+      // A view of an array leads to all of that.
+      let around = types.row(type)
+      let is_array = around.is.form == .view
+          and around.is.marks & .sized != .none
+          and types.row(row.is.of).is.form == .array
+      let is_many = not is_array and (atom != type or around.is.form == .view or around.is.form == .maybe)
+      let behind = if is_many then SecretShapes.element_of(&types, row.is.of) else row.is.of
+      let is_written = row.is.marks & .writes != .none
+      p.room.push(
+        &to,
+        Word(
+          shape = shape(&p, &types, behind, is_many, is_written),
+          is_filled = is_written,
+          is_address = true,
+          is_flat = is_flat(&types, behind),
+          is_many = is_many,
+          bytes = i64(types.row(behind).bytes),
+          members = filling(&p, &types, behind),
+        ),
+      )
+      continue
+    }
+    let kind = row.is.kind
+    // A vector goes lane by lane, and only floats lie in vector registers.
+    let is_vector = kind == .float32
+    let each: u32 = if kind == .i128 or kind == .u128 then 2 else if kind == .i256 or kind == .u256 then 4 else 1
+    let count: u32 = sat(each * max(u32(row.is.lanes), 1))
+    for _ in 0..count { p.room.push(&to, Word(is_vector = is_vector, secret = secret)) }
+  }
+}
+
+// Where the words of a function lie: the registers of each class in their order, and the slots above the stack pointer
+// for the rest.
+struct Laid {
+  hands: u128 = 0
+  secret: u128 = 0
+  leads: u128 = 0
+  fills: u128 = 0
+  secret_slots: u64 = 0
+  public_slots: u64 = 0
+  shapes: [u8; Lastcheck.registers]
+  slot_shapes: [u8; Lastcheck.most_slots]
+  is_too_much: bool = false   // Whether there are more slots than can be told.
+  reaches: Lists.List(Lastcheck.Reach)
+  slot_leads: u64 = 0
+  slot_fills: u64 = 0
+}
+
+// The general register of the word [nth] of those that a function takes or, with [is_result], gives, or none where it
+// lies on the stack.
+positional fn general(p: &Maker, nth: u32, is_result: bool) -> u32? {
+  let all = if is_result then p.cpu.gives else p.cpu.arguments
+  let found = all[nth] else { return none }
+  return u32(found)
+}
+
+// The set of that register alone.
+positional fn general_bit(p: &Maker, nth: u32, is_result: bool) -> u128 {
+  let at = general(&p, nth, is_result) else { return 0 }
+  return Lastcheck.bit(at)
+}
+
+// Returns how many slots of the stack are taken behind these words, of which [before] were: those of results lie
+// behind those of operands.
+positional fn lies(p: &Maker, all: [Word], is_result: bool, before: u32, to: &Laid) -> u32 {
+  var whole: u32 = 0
+  var vector: u32 = 0
+  var slot: u32 = before
+  for word in all {
+    var place: u32? = none
+    if word.is_vector {
+      if vector < u32(p.cpu.vector_arguments) { place = sat(u32(p.cpu.vector_base) + vector) }
+      vector = sat(vector + 1)
+    } else {
+      place = general(&p, whole, is_result)
+      whole = sat(whole + 1)
+    }
+    if place == none and slot >= Lastcheck.most_slots {
+      to.is_too_much = true
+      return slot
+    }
+    if word.is_address {
+      p.room.push(
+        &to.reaches,
+        Lastcheck.Reach(
+          hand = wrap(u8(place else sat(Lastcheck.first_slot + slot))),
+          shape = word.shape,
+          bytes = word.bytes,
+          is_many = word.is_many,
+          is_flat = word.is_flat,
+          members = word.members,
+          is_given = word.is_given,
+          is_filled = word.is_filled,
+        ),
+      )
+    }
+    if let at = place {
+      let own = Lastcheck.bit(at)
+      to.hands = to.hands | own
+      if word.secret { to.secret = to.secret | own }
+      if word.shape != 0 {
+        to.leads = to.leads | own
+        to.shapes[at] = word.shape else { return slot }
+        if word.is_filled { to.fills = to.fills | own }
+      }
+    } else {
+      let own = 1u64 << (slot % Lastcheck.most_slots)
+      if word.secret { to.secret_slots = to.secret_slots | own } else { to.public_slots = to.public_slots | own }
+      if word.shape != 0 {
+        to.slot_leads = to.slot_leads | own
+        to.slot_shapes[slot % Lastcheck.most_slots] = word.shape
+        if word.is_filled { to.slot_fills = to.slot_fills | own }
+      }
+      slot = sat(slot + 1)
+    }
+  }
+  return slot
+}
+
+// Puts the words of a value of [type] behind [to] as they are handed over, to a function or from it. A view that may be
+// missing goes as a view: its count says whether it is there, and no flag stands beside it. Of all else whether it is
+// there stands behind the rest.
+positional fn handed(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(Word)) {
+  if type == 0 { return }
+  let is = types.row(type).is
+  if is.form != .maybe {
+    words(&p, &types, type, &to)
+    return
+  }
+  let of = types.row(is.of).is
+  if of.form == .view and of.marks & .sized == .none {
+    words(&p, &types, is.of, &to)
+    return
+  }
+  let own = stack(Lists.List(Word))
+  words(&p, &types, type, &own)
+  for k in 1..own.count { if let one = own.get(k) { p.room.push(&to, one) } }
+  if let one = own.get(0) { p.room.push(&to, one) }
+}
+
+// From how many words on a value goes by the address of a block.
+const least_block: u32 = 8
+
+// The address of a block that a value of [type] lies in. Only that of a result is written, by the callee.
+positional fn block(p: &Maker, types: &Types.Table, type: u32, is_written: bool) -> Word {
+  return Word(
+    shape = shape(&p, &types, type, false, is_written),
+    is_filled = is_written,
+    is_address = true,
+    is_flat = is_flat(&types, type),
+    bytes = i64(types.row(type).bytes),
+    members = members(&p, &types, type),
+    is_given = is_written,
+  )
+}
+
+// The words of all parameters and of a result, as the convention of a module has them: of parameters with the types
+// [params] in their order, and of a result of the type [result_type], or 0 for none. Returns `false` where the code
+// hands over fewer words than that.
+positional fn signature(
+  p: &Maker,
+  types: &Types.Table,
+  params: [u32],
+  result_type: u32,
+  takes: &Lists.List(Word),
+  gives: &Lists.List(Word),
+) -> bool {
+  handed(&p, &types, result_type, &gives)
+  for type in params { if types.row(type).is.form != .behaviour { handed(&p, &types, type, &takes) } }
+  let all_takes: u32? = p.all_takes
+  let all_gives: u32? = p.all_gives
+  p.all_takes = none
+  p.all_gives = none
+  // Fewer words are those of a function whose large values lie in blocks of the caller's frame (`spec/abi.md` §1).
+  if not has_room(takes.count, all_takes) or not has_room(gives.count, all_gives) {
+    // One that takes or gives a secret has none.
+    if types.row(result_type).traits & .hides != .none { return false }
+    if any(for type in params { types.row(type).traits & .hides != .none }) { return false }
+    takes.count = 0
+    if gives.count >= least_block {
+      p.room.push(&takes, block(&p, &types, result_type, true))
+      gives.count = 0
+    }
+    for type in params {
+      let is = types.row(type).is
+      if is.form == .behaviour { continue }
+      let own = stack(Lists.List(Word))
+      handed(&p, &types, type, &own)
+      // A vector is one value, however many words it goes in.
+      if is.form != .plain and own.count >= least_block {
+        p.room.push(&takes, block(&p, &types, type, false))
+      } else {
+        p.room.push_all(&takes, own.used())
+      }
+    }
+  }
+  let fits = has_room(takes.count, all_takes) and has_room(gives.count, all_gives)
+  if let all = all_takes { fill_up(&p, &takes, all) }
+  if let all = all_gives { fill_up(&p, &gives, all) }
+  return fits
+}
+
+// Whether [count] words are no more than somebody counted.
+positional fn has_room(count: u32, all: u32?) -> bool { return count <= (all else greatest(u32)) }
+
+// Puts public words behind [to] until it has [count].
+positional fn fill_up(p: &Maker, to: &Lists.List(Word), count: u32) {
+  while to.count < count and not p.room.short bound greatest(u32) { p.room.push(&to, Word()) }
+}
+
+// Puts the declared types of the parameters of [f] behind [to].
+positional fn declared_types(p: &Maker, m: &Modules.Module, f: Modules.Function, to: &Lists.List(u32)) {
+  for k in 0..f.params.count {
+    let param = m.params.get(sat(i64(f.params.at) + k)) else { continue }
+    p.room.push(&to, param.type)
+  }
+}
+
+// The registers that no function leaves a number of its own in: the stack pointer, and the one that has where it
+// returns to.
+positional fn own_registers(p: &Maker) -> u128 { return p.cpu.link | Lastcheck.bit(u32(p.cpu.stack_register)) }
+
+/// Says that the function takes one public address and gives one public number, as one does that runs an example.
+export positional fn takes_report(p: &Maker) {
+  p.promise.results = general_bit(&p, 0, true)
+  p.promise.junk = ~p.cpu.survive & ~general_bit(&p, 0, false) & ~Lastcheck.flag_bit & ~own_registers(&p)
+  p.promise.slot_end = 0
+}
+
+/// Says what the function [of] of [m] takes and gives, as declared.
+export positional fn takes(p: &Maker, types: &Types.Table, m: &Modules.Module, of: u32) {
+  let f = m.functions.get(of) else { return }
+  let params = stack(Lists.List(u32))
+  declared_types(&p, &m, f, &params)
+  takes_types(&p, &types, params.used(), f.gives)
+}
+
+/// The same by the types themselves: of each parameter in order, and of the result or 0. A version of an open function
+/// has its closed types here.
+export positional fn takes_types(p: &Maker, types: &Types.Table, params: [u32], gives: u32) {
+  let taken = stack(Lists.List(Word))
+  let given = stack(Lists.List(Word))
+  p.promise.is_unknown = not signature(&p, &types, params, gives, &taken, &given)
+  takes_words(&p, taken.used(), given.used())
+}
+
+// Says that the function takes the words [taken] and gives the words [given].
+positional fn takes_words(p: &Maker, taken: [Word], given: [Word]) {
+  let into = stack(Laid)
+  let slots = lies(&p, taken, false, 0, &into)
+  if into.is_too_much { p.promise.is_unknown = true }
+  p.promise.secret = into.secret
+  p.promise.shapes = into.shapes
+  p.promise.slots = into.secret_slots
+  p.promise.slot_shapes = into.slot_shapes
+  let out = stack(Laid)
+  p.promise.slot_end = lies(&p, given, true, slots, &out)
+  if out.is_too_much { p.promise.is_unknown = true }
+  // What a caller keeps in the registers that it need not hand over is its own.
+  p.promise.junk = ~p.cpu.survive & ~into.hands & ~Lastcheck.flag_bit & ~own_registers(&p)
+  p.promise.results = out.hands
+  p.promise.gives = out.secret
+  p.room.push_all(&p.returns, out.reaches.used())
+  p.promise.answers = out.public_slots
+}
+
+/// How many words a function takes or gives, by the class of the registers that carry them.
+export struct Plain { general: u32 = 0 vector: u32 = 0 }
+
+// Puts so many public words behind [to]. Nothing is said of an address among them, so none that leads to a secret goes
+// there.
+positional fn plain_words(p: &Maker, count: Plain, to: &Lists.List(Word)) {
+  fill_up(&p, &to, count.general)
+  for _ in 0..count.vector { p.room.push(&to, Word(is_vector = true)) }
+}
+
+/// Says that the function takes and gives so many words, all of them public, as one does of which no source declares
+/// anything. The same is said to who calls it ([calls_plain]), so a secret comes in or goes out on neither side.
+export positional fn takes_plain(p: &Maker, takes: Plain, gives: Plain) {
+  let taken = stack(Lists.List(Word))
+  let given = stack(Lists.List(Word))
+  plain_words(&p, takes, &taken)
+  plain_words(&p, gives, &given)
+  takes_words(&p, taken.used(), given.used())
+}
+
+/// Says the same of the function that is called by the instruction behind which the code is at [next].
+export positional fn calls_plain(p: &Maker, takes: Plain, gives: Plain, next: u32) {
+  let taken = stack(Lists.List(Word))
+  let given = stack(Lists.List(Word))
+  plain_words(&p, takes, &taken)
+  plain_words(&p, gives, &given)
+  calls_words(&p, taken.used(), given.used(), false, next)
+}
+
+/// Says that the instruction behind which the code is at [next] calls the function [callee] of [m].
+export positional fn calls(p: &Maker, types: &Types.Table, m: &Modules.Module, callee: u32, next: u32) {
+  let f = m.functions.get(callee) else { return }
+  let params = stack(Lists.List(u32))
+  declared_types(&p, &m, f, &params)
+  calls_types(&p, &types, params.used(), f.gives, f.role == .foreign, next)
+}
+
+/// The same by the types themselves ([takes_types]). Code outside takes no secret and gives none, whatever a
+/// declaration says of it: [is_outside] says that the callee is such code.
+export positional fn calls_types(
+  p: &Maker,
+  types: &Types.Table,
+  params: [u32],
+  gives: u32,
+  is_outside: bool,
+  next: u32,
+) {
+  let taken = stack(Lists.List(Word))
+  let given = stack(Lists.List(Word))
+  // What is not told is refused.
+  if not signature(&p, &types, params, gives, &taken, &given) { return }
+  calls_words(&p, taken.used(), given.used(), is_outside, next)
+}
+
+// Says that the call behind which the code is at [next] takes the words [taken] and gives the words [given].
+positional fn calls_words(p: &Maker, taken: [Word], given: [Word], is_outside: bool, next: u32) {
+  let into = stack(Laid)
+  let slots = lies(&p, taken, false, 0, &into)
+  let out = stack(Laid)
+  let _ = lies(&p, given, true, slots, &out)
+  if into.is_too_much or out.is_too_much { return }
+  let one = stack(Lastcheck.Called)
+  one.next = next
+  one.hands = into.hands
+  one.takes = if is_outside then 0 else into.secret
+  one.leads = if is_outside then 0 else into.leads
+  one.fills = if is_outside then 0 else into.fills
+  one.slot_fills = if is_outside then 0 else into.slot_fills
+  one.secret_answers = if is_outside then 0 else out.secret_slots
+  one.public_answers = if is_outside then out.public_slots | out.secret_slots else out.public_slots
+  one.slots = if is_outside then into.secret_slots | into.public_slots else into.public_slots
+  one.slot_takes = if is_outside then 0 else into.secret_slots
+  one.gives = if is_outside then 0 else out.secret
+  one.kills = ~p.cpu.survive
+  one.sets = out.hands | own_registers(&p)
+  one.slot_leads = if is_outside then 0 else into.slot_leads
+  for had in into.reaches.used() {
+    var reach = had
+    reach.next = next
+    if is_outside { reach.shape = 0 }
+    p.room.push(&p.reaches, reach)
+  }
+  for had in out.reaches.used() {
+    if had.shape == 0 or is_outside { continue }
+    var back = had
+    back.next = next
+    p.room.push(&p.backs, back)
+  }
+  p.room.push(&p.called, one)
+}
+
+// The registers in which the routines of the compiler give what they have.
+positional fn results_of_routines(p: &Maker) -> u128 {
+  var made: u128 = 0
+  for one in p.cpu.results { made = made | Lastcheck.bit(one) }
+  return made
+}
+
+/// Says that the call behind which the code is at [next] is the routine that writes zeros over the bytes at its first
+/// operand, as many as its second says.
+export positional fn erases(p: &Maker, next: u32) {
+  let first = general(&p, 0, false) else { return }
+  let second = general(&p, 1, false) else { return }
+  let one = stack(Lastcheck.Called)
+  one.next = next
+  one.hands = Lastcheck.bit(first) | Lastcheck.bit(second)
+  // What is erased is most often memory of secrets.
+  one.leads = Lastcheck.bit(first)
+  one.kills = ~p.cpu.survive
+  one.sets = own_registers(&p)
+  one.is_erase = true
+  one.to = wrap(u8(first))
+  one.count = wrap(u8(second))
+  p.room.push(&p.called, one)
+}
+
+/// Says that the call behind which the code is at [next] is the routine that gives back a secret as a public value.
+export positional fn reveals(p: &Maker, next: u32) {
+  let first = general(&p, 0, false) else { return }
+  let one = stack(Lastcheck.Called)
+  one.next = next
+  one.hands = Lastcheck.bit(first)
+  one.takes = Lastcheck.bit(first)
+  one.leads = Lastcheck.bit(first)
+  one.kills = ~p.cpu.survive
+  // It is public behind the call in the register of the result alone.
+  let result = general(&p, 0, true) else { return }
+  one.sets = Lastcheck.bit(result) | own_registers(&p)
+  one.is_reveal = true
+  one.to = wrap(u8(first))
+  one.result = wrap(u8(result))
+  p.room.push(&p.called, one)
+}
+
+/// Says that the instruction behind which the code is at [next] calls the routine of the compiler named [name], if it
+/// is one that a function with secrets may call. Returns `false` for any other name, of which nothing is told, so the
+/// call is refused. `erase` and `reveal` do what they are for. The routines for wide numbers and for a direction divide
+/// and branch by what they are handed, so no operand of theirs may be a secret, and what they give is none.
+export positional fn routine(p: &Maker, name: [u8], next: u32) -> bool {
+  if name == "wide erase" {
+    p.erases(next)
+    return true
+  }
+  if name == "wide reveal" {
+    p.reveals(next)
+    return true
+  }
+  let is_direction = name == "wide direction2" or name == "wide direction3" or name == "wide direction4"
+  let count: u32 = if name == "wide divide" or name == "wide mul_sat_u128" or name == "wide mul_sat_i128" then 4
+      else if name == "wide float32_u128" or name == "wide float32_i128" then 2
+      else if name == "wide direction2" then 2
+      else if name == "wide direction3" then 3
+      else if name == "wide direction4" then 4
+      else 0
+  if count == 0 { return false }
+  // A direction takes its lanes where the routine has them ([Chips.Row.lanes_of_routines]).
+  let lanes = p.cpu.lanes_of_routines
+  var hands: u128 = 0
+  for k in 0..count {
+    hands = hands | (if is_direction then Lastcheck.bit(lanes[k] else 0) else general_bit(&p, k, false))
+  }
+  let one = stack(Lastcheck.Called)
+  one.next = next
+  one.hands = hands
+  one.kills = ~p.cpu.survive
+  // It gives back in the registers of its operands or in its own.
+  one.sets = own_registers(&p) | (if is_direction then hands else results_of_routines(&p))
+  p.room.push(&p.called, one)
+  return true
+}
+
+/// Says that the [bytes] bytes of the frame from [at] on, counted from the stack pointer of the entry, are a buffer.
+/// Where the buffers lie only whoever laid the frame out knows; nothing of secrets is taken from that.
+export positional fn buffers(p: &Maker, at: i64, bytes: i64) {
+  p.room.push(&p.laid, Laying(at = at, bytes = bytes))
+  var from = sat(at + i64(Lastcheck.words_below) * 8)
+  let end = sat(from + bytes)
+  let first = from / 8
+  if first >= 0 and first < i64(Lastcheck.most_words) {
+    let k: u32 = wrap(u32(first / Lastcheck.row_bits))
+    let had = p.started[k] else { return }
+    p.started[k] = had | (1u64 << wrap(u32(first % Lastcheck.row_bits))) else { return }
+  }
+  while from < end bound greatest(u32) {
+    let word = from / 8
+    if word >= 0 and word < i64(Lastcheck.most_words) {
+      let k: u32 = wrap(u32(word / Lastcheck.row_bits))
+      let had = p.buffered[k] else { return }
+      p.buffered[k] = had | (1u64 << wrap(u32(word % Lastcheck.row_bits))) else { return }
+    }
+    from = sat(from + 8)
+  }
+}
+
+/// Says that the instruction at the byte [at] names memory of the buffer [nth] of those told before. Of a buffer that
+/// was not told nothing is said.
+export positional fn names(p: &Maker, at: u32, nth: u32) {
+  let one = p.laid.get(nth) else { return }
+  p.room.push(&p.homes, Lastcheck.Home(at = at, from = one.at, to = sat(one.at + one.bytes)))
+}
+
+// The bytes of one distance in a table.
+const each_distance: u32 = 4
+
+/// Says that the jump at the byte [at] of [code] goes through a table of [count] distances of [each] bytes, which
+/// begins at the byte [lies]. What does not do so in the one way that the check knows is told of no place, and so
+/// refused. Where it goes is read from the table itself.
+export positional fn goes_through(p: &Maker, chip: Chips.Chip, code: [u8], at: u32, lies: u32, count: u32, each: u32) {
+  if chip != .x64 or each != each_distance or count == 0 { return }
+  let from = X64Reading.by_table(code, at, lies) else { return }
+  let table = code[lies..sat(u64(lies) + sat(u64(count) * each_distance))] else { return }
+  for k in 0..count {
+    let back = load(u32, table[sat(u64(k) * each_distance)..]) else { return }
+    // One that leads nowhere in the code is told as a place behind it, where the check follows nobody.
+    let to = lies - back else greatest(u32)
+    p.room.push(&p.turns, Lastcheck.Turn(from = from, at = at, to = to))
+  }
+}
+
+/// Says that the type which a source gave to the buffer [nth] of those told before hides its bytes `from..to`, and none
+/// that nobody says. Whoever made the code says it, but it only makes the check stricter: no secret goes to the rest of
+/// that buffer.
+export positional fn hidden(p: &Maker, nth: u32, from: i64, to: i64) {
+  let one = p.laid.get(nth) else {
+    p.promise.is_unknown = true
+    return
+  }
+  if length(p.shown) == 0 { p.shown = p.room.zeros(byte_rows) }
+  if not one.is_typed {
+    say(&p, one.at, one.bytes, true)
+    let _ = p.laid.set(index = nth, item = Laying(at = one.at, bytes = one.bytes, is_typed = true))
+  }
+  say(&p, sat(one.at + from), sat(to - from), false)
+}
+
+// As many words of 64 bits as say a thing of each byte of the frame that is followed.
+const byte_rows: u32 = Lastcheck.most_words * Lastcheck.word_bytes / Lastcheck.row_bits
+
+positional fn say(p: &Maker, at: i64, bytes: i64, shown: bool) {
+  let from = sat(at + i64(Lastcheck.words_below) * 8)
+  for k in 0..clamp(bytes, 0, i64(greatest(i32))) {
+    let byte = sat(from + k)
+    let word = byte / Lastcheck.row_bits
+    if byte < 0 or word >= byte_rows { continue }
+    let own = 1u64 << (wrap(u32(byte)) % Lastcheck.row_bits)
+    let had = p.shown[wrap(u32(word))] else { return }
+    p.shown[wrap(u32(word))] = if shown then had | own else had & ~own else { return }
+  }
+}
+
+/// Ends the promise: it shows what was told since [begin]. `false` says that there was not enough memory for that, so
+/// that the promise says too little.
+export positional fn ends(p: &Maker) -> bool {
+  p.promise.stretches = p.stretches.used()
+  p.promise.calls = p.called.used()
+  p.promise.reaches = p.reaches.used()
+  p.promise.backs = p.backs.used()
+  p.promise.returns = p.returns.used()
+  p.promise.homes = p.homes.used()
+  p.promise.turns = p.turns.used()
+  p.promise.shown = p.shown
+  p.promise.buffers = p.buffered
+  p.promise.starts = p.started
+  p.promise.read_only = p.frozen
+  return not p.room.short
+}

@@ -4,6 +4,7 @@ raw module Refactors
 import Alterations
 import CarriedNames
 import Checkout
+import Checkouts
 import Commands
 import Crews
 import Files
@@ -29,7 +30,6 @@ import Texts
 import TrialCrews
 import Tried
 import Views
-import Workspace
 
 const nowhere: u32 = Pir.nowhere
 
@@ -68,7 +68,7 @@ export positional fn open(w: &Work, m: &Shell.Shell, scope: &Scopes.Scope) -> bo
 }
 
 fn no_memory() -> bool {
-  let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   return false
 }
 
@@ -679,7 +679,7 @@ export positional fn save(w: &Work, m: &Shell.Shell, renamed: [CarriedNames.Rena
   if came.is_other {
     say("No files changed: somebody wrote `", came.wrong, "` meanwhile. Say it again.")
   } else {
-    let _ = Workspace.cannot(&m, "write", came.wrong)
+    let _ = Checkouts.cannot(&m, "write", came.wrong)
   }
   return false
 }

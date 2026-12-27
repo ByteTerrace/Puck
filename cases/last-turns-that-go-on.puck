@@ -1,0 +1,33 @@
+/// A `continue` in the last turn, some questions deep: what goes on there is whether there is another turn, and there
+/// is none.
+module LastTurns
+
+fn turns(skips: bool) -> u32 {
+  var count: u32 = 0
+  for i in 0..3 {
+    count += 1
+    if i == 2 {
+      if skips { continue }
+      count += 10
+    }
+  }
+  return count
+}
+example { turns(skips = true) == 3 and turns(skips = false) == 13 }
+
+fn pairs(n: u32 in 0..=9, odd: bool) -> u32 {
+  var count: u32 = 0
+  var i: u32 = 0
+  while i < n bound 9 {
+    i += 1
+    if i % 2 == 1 {
+      if odd {
+        if i == n { continue }
+        count = wrap(count + 1)
+      }
+    }
+    count = wrap(count + 100)
+  }
+  return count
+}
+example { pairs(n = 5, odd = true) == 402 and pairs(n = 5, odd = false) == 500 and pairs(n = 0, odd = true) == 0 }

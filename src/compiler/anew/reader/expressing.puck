@@ -1,0 +1,81 @@
+/// What stands around each node that is an expression, whatever its kind: `Bodies` begins it, reads the parts, gives
+/// them to the module of the kind, and ends it.
+module Expressing
+import Builtins
+import Calling
+import Operators
+import Settling
+import Writing
+
+/// Begins the expression [node], where a value of the type [want] is due, and returns what stood around, which the end
+/// of the expression puts back in [Writing.Writer.sense].
+export positional fn begins(c: &Writing.Writer, node: u32, want: u32) -> Writing.Sense {
+  let sense = c.sense
+  let inner = Settling.inner_of(&c, want)
+  if Operators.kind_of(&c, inner).is_integer() {
+    c.sense.meets = true
+    c.sense.is_free = true
+    c.sense.ends = Operators.bare(&c, inner)
+  }
+  c.draft.node = node
+  return sense
+}
+
+/// Begins the call [node], before its parts are read, and returns what it is wanted as: a call that leaves its type
+/// open gives that of the ends of the place.
+export positional fn begins_call(c: &Writing.Writer, node: u32, want: u32) -> u32 {
+  let ends = c.sense.ends
+  if not is_reached(&c, node) { c.sense = Writing.Sense() }
+  c.sense.is_low = c.sense.is_low and is_converted(&c, node)
+  return if want == 0 and ends != 0 and Calling.gives_open(&c, node) then ends else want
+}
+
+/// Begins `x.name`, `x[i]` or `x[a..b]`: what is taken out of something hangs on all of that.
+export positional fn begins_part(c: &Writing.Writer) { c.sense = Writing.Sense() }
+
+/// Whether [node], which is lanes in brackets, a list or a variant with a dot, is made at once where a [want] is due. A
+/// type of its kind says enough. Any other is a look at what stands beside it, and leaves it waiting with nothing
+/// written.
+export positional fn makes(c: &Writing.Writer, node: u32, want: u32) -> bool {
+  if want == 0 { return false }
+  let is = c.s.row(Settling.inner_of(&c, want)).is
+  return match c.s.kind(node) {
+    Group { is.form == .record or (is.form == .plain and is.lanes > 1) }
+    Dotted { is.form == .choice }
+    List { is.form == .view or is.form == .array }
+    else { false }
+  }
+}
+
+/// Tells that [node] gives no value.
+export positional fn handed(c: &Writing.Writer, node: u32) -> Writing.Found {
+  c.s.tell(.T022, node, "This expression has no result\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
+  return c.broken()
+}
+
+/// Tells that what is written at [node] is nothing that code has a value of, like `[n; 4]`, which is a type.
+export positional fn no_value_form(c: &Writing.Writer, node: u32) -> Writing.Found {
+  c.s.tell(
+    .R013,
+    node,
+    "This expression has no value\nnote: A type alone supplies no data.\nhelp: Use a value here.",
+    "",
+    "",
+  )
+  return c.broken()
+}
+
+/// Whether the call [node] is a conversion.
+export positional fn is_converted(c: &Writing.Writer, node: u32) -> bool {
+  let means = if c.s.kind(c.s.first(node)) == .Name then c.s.called(c.s.name(c.s.first(node), 0)).means else .nothing
+  return means == .kind or means == .given
+}
+
+/// Whether a `wrap` around the call [node] reaches what stands in the brackets of that too: a conversion, or what the
+/// language has that gives a number of the same width.
+export positional fn is_reached(c: &Writing.Writer, node: u32) -> bool {
+  let callee = c.s.first(node)
+  if c.s.kind(callee) != .Name { return false }
+  let what = c.s.called(c.s.name(callee, 0))
+  return what.means == .kind or what.means == .given or (what.means == .built_in and Builtins.row(what.at).passes)
+}

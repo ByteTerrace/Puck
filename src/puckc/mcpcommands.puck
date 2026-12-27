@@ -5,6 +5,7 @@
 ///
 /// The module is raw because threads and other programs take addresses.
 raw module McpCommands
+import CommandLine
 import Attending
 import Consoles
 import Consoling
@@ -15,6 +16,7 @@ import Lists
 import Mcp
 import McpWorkers
 import Os
+import Paths
 import Shell
 import Texts
 
@@ -53,22 +55,30 @@ export struct Table {
 /// Why no command with these [words] is done, or nothing.
 export positional fn unfit(words: [[u8]]) -> [u8] {
   let first = words[0] else { return "`words` has no command" }
-  if first == "run" or first == "serve" { return "worlds are run by the tool `start`, and `stop` ends them" }
-  if first == "mcp" { return "this is `puckc mcp` already" }
+  if first == CommandLine.verb_run { return "worlds are run by the tool `start`, and `stop` ends them" }
+  if first == CommandLine.verb_mcp { return "this is `puckc mcp` already" }
   // A NUL ends a word, so one inside would make two of it.
   if any(for one in words { any(for c in one { c == '\0' }) }) { return "a word has a NUL in it" }
   return ""
 }
 
 example {
-  unfit(["links"]) == "" and unfit([]) != "" and unfit(["run", "worlds"]) != "" and unfit(["ask", "a\0b"]) != ""
+  unfit(["check", "--links"]) == ""
+      and unfit([]) != ""
+      and unfit(["run", "worlds"]) != ""
+      and unfit(["ask", "a\0b"]) != ""
 }
 
 // Whether the command [words] can write sources. All others can be ended at any time.
 positional fn is_writer(words: [[u8]]) -> bool {
-  let writers: [[u8]] = ["rename", "change", "move", "format", "seed", "worktree"]
+  let writers: [[u8]] = [
+    CommandLine.verb_rename, CommandLine.verb_change, CommandLine.verb_move, CommandLine.verb_format,
+    CommandLine.verb_seed, CommandLine.verb_worktree
+  ]
   let first = words[0] else ""
-  return any(for one in writers { one == first }) or any(for one in words { one == "--fix" or one == "--say" })
+  return any(for one in writers { one == first }) or any(for one in words {
+        one == CommandLine.opt_keep.word or one == CommandLine.opt_fix.word or one == CommandLine.opt_update_cases.word
+      })
 }
 
 /// Begins the command [words] of [tool] in the folder [folder], in the place [at], which is free. Its log goes into the
@@ -96,10 +106,13 @@ export positional fn begin(
   if memory == null { return "the system gives no memory" }
   let room = stack(Texts.Writer(to = view_from_pointer(&[u8], memory, word_bytes)))
   c.task.id = kept(&room, id)
-  c.program = kept(&room, m.room.joined([m.own_path(), "\0"]))
+  // The new compiler checks, which stands beside this program in the seed.
+  let new = if (words[0] else "") == CommandLine.verb_check then new_puckc(&m) else ""
+  c.program = kept(&room, m.room.joined([if new == "" then m.own_path() else new, "\0"]))
   c.log_path = kept(&room, m.room.joined([logs, "/command", m.room.decimal(c.nth), ".txt"]))
   let own = joined(&m, words)
-  if Attending.takes(words) and length(own) <= Attending.most_words {
+  // A worker is this program, so what the new compiler does goes to none.
+  if new == "" and Attending.takes(words) and length(own) <= Attending.most_words {
     c.stays = true
     c.task.words = kept(&room, own)
     c.is_there = room.missed == 0 and open_log(&m, &c) and McpWorkers.give(&t.workers, folder, &c.task)
@@ -118,6 +131,14 @@ export positional fn begin(
   c = Command()
   return if is_long then "the words are longer than 32 KiB; name a folder, or a file with a list"
       else "the system does not let this start a program or write its log"
+}
+
+// The path of the `puckc` beside this program, if this one is its `puckc-tools`, and else nothing.
+positional fn new_puckc(m: &Shell.Shell) -> [u8] {
+  let folder = Paths.folder_of(m.own_path())
+  if Paths.name_of(m.own_path()) != m.room.joined(["puckc-tools", Os.suffix]) { return "" }
+  let path = m.room.joined([folder, "/puckc", Os.suffix])
+  return if Shell.is_file(path) then path else ""
 }
 
 // Opens the log of [c], if it is not open yet. Returns whether it is.

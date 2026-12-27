@@ -1,17 +1,22 @@
 /// `puckc check`: checks sources and tries their `example` and `property` blocks.
 raw module Checks
+import CommandLine
+import Expectations
+import LinkChecks
 import Builds
 import Cases
 import Checkout
+import Checkouts
 import Coverage
 import Each
 import Linking
 import Lists
 import Messages
-import PageBuilds
 import Paths
+import Rewriting
 import Scopes
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Tried
@@ -25,7 +30,6 @@ struct Options {
   each: bool = false
   say: bool = false
   why: bool = false
-  pages: [u8] = ""
   worker: [u8] = ""
 }
 
@@ -130,69 +134,50 @@ positional fn say_passed(told: Tried.Told, all: u32) {
   Shell.say(".")
 }
 
-// Why no check does all that [options] ask for, or nothing if one does.
-positional fn unmatched(options: Options) -> [u8] {
-  if options.say and options.fix {
-    return "`--say` writes down what is wrong with a file, and `--fix` would mend that: take one of them"
-  }
-  if not options.each and not options.say { return "" }
-  // The files can have modules of one name.
-  if options.pages != "" {
-    return "`--reference` writes the pages of one program, and with `--each` or `--say` each file is one of its own"
-  }
-  if options.why { return "`--why` checks one program: leave out `--each` and `--say`" }
-  // Several processes check the files, and a case among them keeps its mistakes.
-  if options.fix { return "`--fix` writes the files of one program: leave out `--each`" }
-  return ""
-}
-
-example {
-  unmatched(Options(each = true)) == "" and unmatched(Options(fix = true, why = true)) == ""
-  unmatched(Options(fix = true, each = true)) != "" and unmatched(Options(fix = true, say = true)) != ""
-  unmatched(Options(each = true, why = true)) != "" and unmatched(Options(say = true, pages = "a")) != ""
-}
+// Checks the sources and applies fixes if requested.
 
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let scope = stack(Scopes.Scope)
   let options = stack(Options)
+  var links = false
   var is_root = false
-  var is_folder = false
+  var is_platform = false
   var is_worker = false
   for one in words {
     let word = one.text
-    if is_root {
+    if is_platform {
+      is_platform = false
+      m.tries_web = word == "web"
+    } else if is_root {
       scope.root = word
       is_root = false
-    } else if is_folder {
-      options.pages = word
-      is_folder = false
     } else if is_worker {
       options.worker = word
       is_worker = false
-    } else if word == "--root" {
+    } else if word == CommandLine.opt_links.word {
+      links = true
+    } else if word == CommandLine.opt_root.word {
       is_root = true
-    } else if word == "--reference" {
-      is_folder = true
-    } else if word == "--worker" {
+    } else if word == CommandLine.opt_worker.word {
       is_worker = true
-    } else if word == "--fix" {
+    } else if word == CommandLine.opt_fix.word {
       options.fix = true
-    } else if word == "--json" {
+    } else if word == CommandLine.opt_json.word {
       options.json = true
-    } else if word == "--web" {
-      m.tries_web = true
-    } else if word == "--passes" {
+    } else if word == CommandLine.opt_platform.word {
+      is_platform = true
+    } else if word == CommandLine.opt_passes.word {
       m.tries_passes = true
-    } else if word == "--invited" {
+    } else if word == CommandLine.opt_invited.word {
       m.invites = true
-    } else if word == "--scribble" {
+    } else if word == CommandLine.opt_scribble.word {
       m.scribbles = true
-    } else if word == "--why" {
+    } else if word == CommandLine.opt_trace.word {
       options.why = true
-    } else if word == "--each" {
+    } else if word == CommandLine.opt_each.word {
       options.each = true
-    } else if word == "--say" {
+    } else if word == CommandLine.opt_update_cases.word {
       options.say = true
     } else if (word[0..2] else "") == "--" {
       return Usage.unknown(command = "check", option = word)
@@ -200,57 +185,75 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       m.room.push(&scope.paths, one)
     }
   }
+  if links { return LinkChecks.links(&m, scope.paths.used()) }
   // A worker has its files from the run that started it.
-  if options.worker != "" and options.each and scope.paths.count == 0 and not is_folder and not options.say {
+  if options.worker != "" and options.each and scope.paths.count == 0 and not options.say {
     return Each.work(&m, options.worker, options.json)
   }
-  let why = unmatched(options)
-  if why != "" {
-    let _ = Workspace.refuse(first = why, second = "", third = "")
-    return 2
-  }
-  if (scope.paths.count == 0 and scope.root == "") or is_root or is_folder or is_worker or options.worker != "" {
+  if (scope.paths.count == 0 and scope.root == "")
+      or is_platform
+      or is_root
+     
+      or is_worker
+      or options.worker != "" {
     return Usage.tell("check")
   }
-  let paths = Scopes.paths(&m, &scope) else { return 2 }
+  let paths = Scopes.paths(&m, &scope) else { return CommandLine.failed }
   // The workers read the library, each for itself.
   if options.each and not options.say { return Each.check(&m, paths, options.json) }
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
   if options.say { return Cases.say_each(&m, &library, paths, options.json) }
-  if options.fix and not fix_all(&m, &library, options, paths) { return 2 }
+  if options.fix and not fix_all(&m, &library, options, paths) { return CommandLine.failed }
   return check_together(&m, &library, options, paths)
 }
 
-// Writes what the fixes make of the files until they change nothing more: one can show the next mistake.
+// Computes what the fixes make of the files until they change nothing more, then writes all changed files or none.
 positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, paths: [Shell.Path]) -> bool {
+  let pending = stack(Lists.List(Rewriting.Rewrite))
   for _ in 0..most_rounds {
     let s = stack(Sessions.Session)
-    if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return false }
-    if not SessionCache.check_here(&m, &s, false) or not s.check_comments() { return false }
+    if not s.open(by = &m.system) or not SessionSources.give(&m, &l, &s, paths) {
+      s.close()
+      return false
+    }
+    if not SessionCache.check_here(&m, &s, false) or not s.check_comments() {
+      s.close()
+      return false
+    }
     s.settle()
     var is_changed = false
     for k in 0..s.sources.count {
       let from = s.sources.get(k) else { break }
       // A case says what is wrong with it, and keeps that.
-      if not from.named or Cases.speaks(from.text) { continue }
+      if not from.named or Expectations.speaks(from.text) { continue }
       let now = m.room.copy(Messages.applied(&m, &s, k, false))
       if now == from.text { continue }
       let path = m.whole(from.path)
-      if not m.write(path, now, false) {
-        let _ = Workspace.cannot(&m, "write", from.path)
-        return false
+      if let at = first_position(for one in pending.used() where one.path == path) {
+        if let entry = &pending.used()[at] { entry.now = now }
+      } else {
+        m.room.push(
+          &pending,
+          Rewriting.Rewrite(path = path, was = m.room.copy(from.text), now = now, known = Shell.version(path)),
+        )
       }
       Workspace.replace(&l, path, now)
       is_changed = true
-      if not options.json {
-        Shell.say("applied fixes to ")
-        Shell.say(from.path)
-        Shell.say("\n")
-      }
     }
     s.close()
     if not is_changed { break }
+  }
+  let changed = stack(Lists.List(Rewriting.Rewrite))
+  for one in pending.used() { if one.now != one.was { m.room.push(&changed, one) } }
+  if changed.count == 0 { return true }
+  if not Rewriting.write_all(&m, &changed.used()) { return false }
+  if not options.json {
+    for one in changed.used() {
+      Shell.say("applied fixes to ")
+      Shell.say(m.shown(one.path))
+      Shell.say("\n")
+    }
   }
   return true
 }
@@ -259,10 +262,10 @@ positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
 // is a fault of `puckc`: the notes change no number. Returns whether something was.
 positional fn is_lost(m: &Shell.Shell, l: &Workspace.Library, options: Options, paths: [Shell.Path]) -> bool {
   let s = stack(Sessions.Session)
-  if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return true }
+  if not s.open(by = &m.system) or not SessionSources.give(&m, &l, &s, paths) { return true }
   s.asked = Sessions.noted
   if not SessionCache.check_here(&m, &s, false) {
-    let _ = Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory to check this", second = "", third = "")
     return true
   }
   if options.json { return Messages.say_lines(&m, &s) }
@@ -272,47 +275,22 @@ positional fn is_lost(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
 }
 
 positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Options, paths: [Shell.Path]) -> u32 {
-  let plain = stack(Sessions.Session)
-  var at = u64(address(plain))
-  // With pages the check runs in the session that these are made of.
-  let r = stack(PageBuilds.Run)
-  let b = stack(Builds.Build)
-  var has_pages = true
-  if options.pages != "" {
-    let folder = Paths.folder_of(options.pages)
-    let program: &[Checkout.Listed] = m.room.zeros(1)
-    let files = stack(Lists.List(Shell.Path))
-    let count = Workspace.gather(&m, &l, paths, &files) else { return 2 }
-    if not b.open(&m, folder, "") {
-      return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
-    }
-    if let own = &program[0] { own.files = files.used() }
-    r.begin(&m, &l, &b, program, options.pages)
-    has_pages = r.is_there()
-    if not has_pages {
-      let own = r.read_one(&l, count)
-      if length(own) == 0 { return 1 }
-      at = u64(address(own))
-    }
+  let s = stack(Sessions.Session)
+  if not s.open(by = &m.system) {
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  let s = &view_from_pointer(&[Sessions.Session], ptr(at), 1)[0]
-  if has_pages {
-    if not plain.open(by = &m.system) {
-      return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
-    }
-    if not Workspace.give(&m, &l, &plain, paths) { return 2 }
-  }
+  if not SessionSources.give(&m, &l, &s, paths) { return CommandLine.failed }
   Linking.tell(&m, &s, "reading")
-  let text = (first(for one in s.sources.used() where one.named and Cases.speaks(one.text) { one.text }) else "")
-  var by = Cases.By.check
-  for one in s.sources.used() { if one.named and by == .check { by = Cases.by_of(&m, one.text) } }
+  let text = (first(for one in s.sources.used() where one.named and Expectations.speaks(one.text) { one.text }) else "")
+  var by = Expectations.By.check
+  for one in s.sources.used() { if one.named and by == .check { by = Expectations.by_of(&m, one.text) } }
   if by == .compose { s.makes = true }
   if length(paths) == 1 and not Cases.recall(&m, &l, &s, (paths[0]).text, "out/before") {
-    return Workspace.refuse(first = "cannot compose the program before this one", second = "", third = "")
+    return Checkouts.refuse(first = "cannot compose the program before this one", second = "", third = "")
   }
   let told = stack(Tried.Told)
   if not Cases.try_all(&m, &s, false, &told) {
-    return Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory to check this", second = "", third = "")
   }
   let _ = Cases.go_on(&m, &s, by, "out/before")
   Coverage.tests(told, options.json)
@@ -337,9 +315,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
   let is_wrong = if options.json then Messages.say_lines(&m, &s) else Messages.say(&m, &s)
   if is_wrong { return 1 }
   if options.why and is_lost(&m, &l, options, paths) { return 1 }
-  if not has_pages and not r.write_one() { return 1 }
   if not options.json {
-    if options.pages != "" { r.say_index() }
     praise(told, s.host.passes != null)
   }
   return 0

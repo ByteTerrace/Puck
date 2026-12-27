@@ -1,0 +1,698 @@
+/// Gives each value of [Lir] code a place: a register, or a slot of the frame.
+///
+/// Values that a move joins become one where no stretch of the one meets a stretch of the other, so that what goes
+/// round a loop stays in one place and a way of a choice writes its result where it is read (aggressive coalescing,
+/// Chaitin 1981). The stretches of each register that are taken are bits, one for each point, so whether a value fits
+/// is a few words to look at. The values take registers in the order of what it costs to keep them in the frame for
+/// each point that they hold one (the priorities of Chow and Hennessy, TOPLAS 1990). On a processor whose encoder has no
+/// registers of its own a value of the frame is worked on in one that is free there. Where none is, a value that costs
+/// less in the frame than what waits because of it loses its register ([relieve]).
+///
+/// Which registers there are, and in what order they are tried, the row of the processor says ([Chips]).
+module Allot
+import Chips
+import LiveRanges
+import Lir
+import Lists
+import Operations
+import Supplies
+
+/// Where a value lives: in register [register], or at [slot] bytes into the slots of the frame.
+export struct Home { in_register: bool = false register: u8 = 0 slot: u32 = 0 }
+
+/// A register that a value keeps across a call that is rarely made: it waits in its slot while that runs.
+export struct Save { register: u8 = 0 bytes: u8 = 8 slot: u32 = 0 next: u32 = 0 }
+
+/// The places of all values.
+export struct Homes {
+  of: &[Home]
+  slots: u32           /// The bytes that the slots take.
+  used: u64            /// The registers that are used.
+  whole: &[u32]        /// By value the one that it became one with, or itself.
+  taken: &[u64]        /// By register [words] words with a bit for each point at which it holds a value,
+  words: u64           /// or at which an instruction writes it by itself, but for calls that are rarely made.
+  /// By instruction how many registers are left there beside what it works in, below 0 where it has too few. Empty if
+  /// all values have registers.
+  spare: &[i32]
+  saved: &[u32]        /// By instruction, the first of [saves] around it and 1, or 0.
+  saves: Lists.List(Save)
+}
+
+const no_wish: u8 = 255
+// How many bits a number of a register has: `Homes.used` and what an instruction loses name one with each.
+const registers: u32 = 64
+// How many classes of priority there are: four for each power of two.
+const classes: u32 = 256
+// Points that are counted beside those of a value, so that the shortest ones do not all come ahead of everything.
+const spare_points: u64 = 64
+
+struct Scan {
+  of: &[u32]           // By value the one that it has become a part of, and 1, or 0 for one that stands for itself.
+  wish: &[u8]          // By value the register that a convention has for it, or [no_wish],
+  partner: &[u32]      // and a value and 1 whose register would save a move, or 0.
+  taken: &[u64]        // By register [words] words with a bit for each point at which it holds something.
+  words: u64
+}
+
+// The value that [v] has become a part of.
+positional fn root(s: &Scan, v: u32) -> u32 {
+  var at = v
+  while true bound greatest(u32) {
+    let up = s.of[at] else { break }
+    if up == 0 { break }
+    let above = s.of[up - 1] else { break }
+    if above == 0 { return up - 1 }
+    s.of[at] = above else { break }
+    at = above - 1
+  }
+  return at
+}
+
+// Whether a stretch of the value whose first is [a] meets one of that at [b].
+positional fn meet(segments: [LiveRanges.Segment], a: u32, b: u32) -> bool {
+  var x = a
+  var y = b
+  while x != 0 and y != 0 bound greatest(u32) {
+    let one = segments[x - 1] else { return true }
+    let other = segments[y - 1] else { return true }
+    if one.to <= other.from {
+      x = one.next
+    } else if other.to <= one.from {
+      y = other.next
+    } else {
+      return true
+    }
+  }
+  return false
+}
+
+// The first and the last stretch of a chain.
+struct Chain { head: u32 = 0 tail: u32 = 0 }
+
+// Makes one chain in order of those at [x] and [y], which meet nowhere.
+positional fn merged(lives: &LiveRanges.Lives, x: u32, y: u32) -> Chain {
+  var p = x
+  var q = y
+  var head: u32 = 0
+  var tail: u32 = 0
+  while p != 0 or q != 0 bound greatest(u32) {
+    let left = if p == 0 then LiveRanges.Segment() else (lives.segments.used()[p - 1] else LiveRanges.Segment())
+    let right = if q == 0 then LiveRanges.Segment() else (lives.segments.used()[q - 1] else LiveRanges.Segment())
+    var next: u32 = 0
+    if q == 0 or (p != 0 and left.from <= right.from) {
+      next = p
+      p = left.next
+    } else {
+      next = q
+      q = right.next
+    }
+    if tail == 0 {
+      head = next
+    } else if let last = &lives.segments.used()[tail - 1] {
+      last.next = next
+    }
+    tail = next
+  }
+  return Chain(head = head, tail = tail)
+}
+
+// Has [b] be a part of [a] if both can lie in one place: then their stretches are one chain.
+positional fn join(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, first: u32, second: u32) {
+  let a = s.root(first)
+  let b = s.root(second)
+  if a == b { return }
+  let one = c.regs.used()[a] else { return }
+  let other = c.regs.used()[b] else { return }
+  if one.vector != other.vector or one.bytes != other.bytes { return }
+  let x = lives.first[a] else { return }
+  let y = lives.first[b] else { return }
+  if x == 0 or y == 0 { return }
+  if meet(lives.segments.used(), x, y) {
+    if (s.partner[a] else 1) == 0 { s.partner[a] = wrap(b + 1) else { return } }
+    if (s.partner[b] else 1) == 0 { s.partner[b] = wrap(a + 1) else { return } }
+    return
+  }
+  let both = merged(&lives, x, y)
+  lives.first[a] = both.head else { return }
+  lives.last[a] = both.tail else { return }
+  let weight = lives.weight[b] else { return }
+  let had = lives.weight[a] else { return }
+  lives.weight[a] = sat(had + weight) else { return }
+  if (s.wish[a] else 0) == no_wish {
+    let wish = s.wish[b] else no_wish
+    s.wish[a] = wish else { return }
+  }
+  if (s.partner[a] else 1) == 0 {
+    let partner = s.partner[b] else 0
+    s.partner[a] = partner else { return }
+  }
+  s.of[b] = wrap(a + 1) else { return }
+}
+
+// Joins what the moves of the loops join, the innermost first, then what the others do.
+positional fn coalesce(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives) {
+  for j in 0..4u32 {
+    let moves = lives.moves[3 - j].used()
+    for k in 0..length(moves) {
+      let n = moves[length(moves) - 1 - k] else { break }
+      let i = c.ins.used()[n] else { continue }
+      let defs = c.defined(i)
+      let uses = c.used(i)
+      for o in 0..length(defs) {
+        let d = defs[o] else { break }
+        let u = uses[o] else { break }
+        if d.what == .value and u.what == .value { s.join(&c, &lives, d.value, u.value) }
+      }
+    }
+  }
+}
+
+positional fn want(s: &Scan, a: Lir.Arg, place: Operations.Place) {
+  if a.what != .value or not place.in_register or place.number >= registers { return }
+  let at = s.root(a.value)
+  if (s.wish[at] else 0) == no_wish { s.wish[at] = wrap(u8(place.number)) else { return } }
+}
+
+// Has what a call, the entry or the return move to a register of the convention wish for that one.
+positional fn wishes(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives) {
+  let agreed = lives.agreed.used()
+  for at in 0..length(agreed) {
+    let n = agreed[length(agreed) - 1 - at] else { break }
+    let i = c.ins.used()[n] else { continue }
+    let call = c.calls.get(i.call) else { continue }
+    let arguments = call.arguments.of(c.places.used()) else []
+    let results = call.results.of(c.places.used()) else []
+    let defs = c.defined(i)
+    let uses = c.used(i)
+    let given = if i.op == .call then results else arguments
+    let taken = if i.op == .call then arguments else results
+    for k in 0..length(defs) {
+      let place = given[k] else { break }
+      s.want(defs[k], place)
+    }
+    for k in 0..length(uses) {
+      let place = taken[k] else { break }
+      s.want(uses[k], place)
+    }
+  }
+}
+
+// The bits of the word [word] that stand for the points from [from] up to [to], which reach into it.
+positional fn points_in(word: u64, from: u32, to: u32) -> u64 {
+  let start = word * 64
+  var made = greatest(u64)
+  if u64(from) > start { made = made << ((u64(from) - start) & 63) }
+  if u64(to) < start + 64 { made = made & (greatest(u64) >> ((start + 64 - u64(to)) & 63)) }
+  return made
+}
+
+positional fn is_free(s: &Scan, segments: [LiveRanges.Segment], register: u8, chain: u32) -> bool {
+  let row = sat(u64(register) * s.words)
+  var at = chain
+  while at != 0 bound greatest(u32) {
+    let one = segments[at - 1] else { return false }
+    at = one.next
+    for word in u64(one.from) / 64..(u64(one.to) + 63) / 64 {
+      if (s.taken[row + word] else greatest(u64)) & points_in(word, one.from, one.to) != 0 { return false }
+    }
+  }
+  return true
+}
+
+positional fn take(s: &Scan, register: u8, from: u32, to: u32) {
+  let row = sat(u64(register) * s.words)
+  for word in u64(from) / 64..(u64(to) + 63) / 64 {
+    let had = s.taken[row + word] else { break }
+    s.taken[row + word] = had | points_in(word, from, to) else { break }
+  }
+}
+
+// Gives the value [v] a register if one is free for all its stretches.
+positional fn give(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, to: &Homes, row: Chips.Row, v: u32) {
+  let own = c.regs.used()[v] else { return }
+  let chain = lives.first[v] else { return }
+  let order = if own.vector then row.vectors else row.generals
+  let segments = lives.segments.used()
+  var chosen: u8 = no_wish
+  // The register of the convention, then that of a value that a move joins it to.
+  var wish = s.wish[v] else no_wish
+  for _ in 0..2 {
+    if wish < registers and any(for k in order { k == wish }) and s.is_free(segments, wish, chain) {
+      chosen = wish
+      break
+    }
+    let other = s.partner[v] else { break }
+    if other == 0 { break }
+    let home = to.of[s.root(other - 1)] else { break }
+    if not home.in_register { break }
+    wish = home.register
+  }
+  if chosen == no_wish {
+    for k in order {
+      if s.is_free(segments, k, chain) {
+        chosen = k
+        break
+      }
+    }
+  }
+  if chosen >= registers { return }
+  var at = chain
+  while at != 0 bound greatest(u32) {
+    let one = segments[at - 1] else { break }
+    at = one.next
+    s.take(chosen, one.from, one.to)
+  }
+  if let home = &to.of[v] { home = Home(in_register = true, register = chosen) }
+  to.used = to.used | (1u64 << (chosen & 63))
+}
+
+// The class of a value that costs [weight] in the frame and needs [covered] points: a greater one goes first.
+positional fn class_of(weight: u32, covered: u64) -> u32 {
+  let density = (u64(weight) << 32) / sat(covered + spare_points)
+  if density < 4 { return u32(density) }
+  let top = 63 - lzcnt(density)
+  return min(u32(sat(top * 4) + ((density >> (sat(top - 2) & 63)) & 3)), classes - 1)
+}
+
+/// Chooses the places of the values of [c], whose stretches are [lives], on [chip].
+export positional fn choose(
+  c: &Lir.Code,
+  lives: &LiveRanges.Lives,
+  chip: Chips.Chip,
+  room: &Supplies.Supply,
+  to: &Homes,
+) {
+  let count = c.regs.count
+  let scan = stack(Scan)
+  scan.of = room.zeros(count)
+  scan.wish = room.zeros(count)
+  scan.partner = room.zeros(count)
+  scan.words = (u64(c.ins.count) * LiveRanges.points + 128) / 64
+  scan.taken = room.zeros(scan.words * registers)
+  let of: &[Home] = room.zeros(count)
+  // The values of each class, in a chain.
+  let heads: &[u32] = room.zeros(classes)
+  let next: &[u32] = room.zeros(count)
+  if room.short { return }
+  to.of = of
+  for v in 0..count {
+    let own = c.regs.used()[v] else { break }
+    scan.wish[v] = own.wish else { break }
+    scan.partner[v] = own.like else { break }
+  }
+  scan.coalesce(&c, &lives)
+  scan.wishes(&c, &lives)
+  let lost = lives.lost.used()
+  // Around a call that stands behind the body, x86-64 saves what lives across it, so it takes no register from
+  // anybody. It has 5 registers that a call keeps.
+  let splits = chip == .x64
+  for one in lost {
+    if splits and one.seldom { continue }
+    var bits = one.registers
+    while bits != 0 bound registers {
+      let register: u8 = wrap(u8(tzcnt(bits) & 63))
+      bits = bits & wrap(bits - 1)
+      scan.take(register, one.from, one.to)
+    }
+  }
+  for j in 0..count {
+    let v: u32 = sat(sat(count - 1) - j)
+    if (scan.of[v] else 1) != 0 { continue }
+    var at = lives.first[v] else { continue }
+    if at == 0 { continue }
+    var covered: u64 = 0
+    while at != 0 bound greatest(u32) {
+      let one = lives.segments.used()[at - 1] else { break }
+      covered = sat(covered + u64(sat(one.to - one.from)))
+      at = one.next
+    }
+    let of_class = class_of(lives.weight[v] else 0, covered)
+    next[v] = heads[of_class] else { continue }
+    heads[of_class] = wrap(v + 1) else { continue }
+  }
+  let row = Chips.row(chip)
+  for j in 0..classes {
+    var chain = heads[classes - 1 - j] else { continue }
+    while chain != 0 bound greatest(u32) {
+      let v = chain - 1
+      chain = next[v] else 0
+      scan.give(&c, &lives, &to, row, v)
+    }
+  }
+  if row.borrows { scan.relieve(&c, &lives, &room, &to, row) }
+  if splits { scan.save(&c, &lives, &room, &to, row) }
+  scan.lay(&c, &lives, &room, &to)
+}
+
+// ---- Registers to work in
+
+// How often it is looked again who loses its register: what then lies in the frame has to be worked on too.
+const most_reliefs: u32 = 4
+// What a value costs in the frame counts so often: a move, and two more for a register to work on it in, which
+// [strain] counts at its own instructions too.
+export const own_cost: u64 = 3
+// The points of an instruction as bits, and the lowest of each in a word of [Scan.taken].
+const lowest_points: u64 = 0x1111111111111111
+const per_word: u32 = 64 / LiveRanges.points
+
+// Whether [a] is a general value that has no register.
+positional fn waits(s: &Scan, c: &Lir.Code, to: &Homes, a: Lir.Arg) -> bool {
+  if a.what != .value or (c.regs.used()[a.value] else Lir.Reg()).vector { return false }
+  return not (to.of[s.root(a.value)] else Home(in_register = true)).in_register
+}
+
+// How many registers the encoder needs for [i] beside those of its values.
+positional fn needed(s: &Scan, c: &Lir.Code, to: &Homes, i: Lir.Ins) -> i32 {
+  let defs = c.defined(i)
+  let uses = c.used(i)
+  match i.op {
+    // These have the registers of the convention, or none.
+    label, jump, jcc, params, leave, call, fault, nothing { return 0 }
+    moves {
+      // One way from slot to slot serves all of them.
+      for k in 0..length(defs) {
+        let d = defs[k] else { break }
+        let u = uses[k] else { break }
+        if s.waits(&c, &to, d) and s.waits(&c, &to, u) and s.root(d.value) != s.root(u.value) { return 1 }
+      }
+      return 0
+    }
+    else { }
+  }
+  var made: i32 = 0
+  for d in defs { if s.waits(&c, &to, d) { made = sat(made + 1) } }
+  // The first operand of a sum goes where the result does, and the second one is read in its slot.
+  let is_sum = i.op == .alu or i.op == .multiply or i.op == .shift or i.op == .extend or i.op == .negate or i.op == .invert
+  if is_sum and i.takes == 0 { return made }
+  if i.op == .compare and i.takes == 0 { return if s.waits(&c, &to, uses[0] else Lir.Arg()) then 1 else 0 }
+  for k in 0..length(uses) {
+    if not s.waits(&c, &to, uses[k]) { continue }
+    if any(for j in 0..k { uses[j].what == .value and s.root(uses[j].value) == s.root(uses[k].value) }) { continue }
+    made = sat(made + 1)
+  }
+  return made
+}
+
+// Works out [Homes.spare]. Returns whether some instruction that counts has too few.
+positional fn spares(s: &Scan, c: &Lir.Code, to: &Homes, row: Chips.Row, costs: [u32]) -> bool {
+  let had = Chips.set_of(row.generals) & (row.changed | to.used)
+  let count = i32(popcount(had))
+  var is_short = false
+  for first in 0..(u64(c.ins.count) + per_word - 1) / per_word {
+    // In four bits for each instruction how many registers are taken there, which are fewer than 16.
+    var taken: u64 = 0
+    var left = had
+    while left != 0 bound registers {
+      let register = u64(tzcnt(left))
+      left = left & wrap(left - 1)
+      let bits = s.taken[sat(sat(register * s.words) + first)] else 0
+      let halves = bits | (bits >> 1)
+      taken = wrap(taken + ((halves | (halves >> 2)) & lowest_points))
+    }
+    for k in 0..per_word {
+      let n = first * per_word + k
+      let i = c.ins.used()[n] else { break }
+      let free = count - i32((taken >> (k * LiveRanges.points)) & 15)
+      let made = sat(free - s.needed(&c, &to, i))
+      to.spare[n] = made else { break }
+      is_short = is_short or (made < 0 and (costs[n] else 0) != 0)
+    }
+  }
+  return is_short
+}
+
+// What it costs that the value whose first stretch is [chain] has a register: two moves for each instruction there
+// that has fewer than [least] to spare.
+positional fn strain(segments: [LiveRanges.Segment], spare: [i32], costs: [u32], chain: u32, least: i32) -> u64 {
+  var all: u64 = 0
+  var at = chain
+  var next: u64 = 0
+  while at != 0 bound greatest(u32) {
+    let one = segments[at - 1] else { break }
+    at = one.next
+    let end = (u64(one.to) + LiveRanges.points - 1) / LiveRanges.points
+    for n in max(u64(one.from) / LiveRanges.points, next)..end {
+      if (spare[n] else least) < least { all = sat(all + 2 * u64(costs[n] else 0)) }
+    }
+    next = end
+  }
+  return all
+}
+
+/// The same for a register that is taken from the instruction [first] to the one at [last] in [c].
+export positional fn strain_through(to: &Homes, c: &Lir.Code, lives: &LiveRanges.Lives, first: u32, last: u32) -> u64 {
+  var all: u64 = 0
+  for n in first..sat(last + 1) {
+    if (to.spare[n] else 1) > 0 or (c.ins.used()[n] else Lir.Ins(cold = true)).cold { continue }
+    all = sat(all + 2 * u64(lives.cost_at(n)))
+  }
+  return all
+}
+
+/// Notes that it is taken there.
+export positional fn takes_through(to: &Homes, first: u32, last: u32) {
+  for n in first..sat(last + 1) {
+    let had = to.spare[n] else { return }
+    to.spare[n] = sat(had - 1) else { return }
+  }
+}
+
+// Adds [by] to what is to spare where the value with the stretches [chain] is, whose register is taken or given back.
+positional fn shifts(s: &Scan, segments: [LiveRanges.Segment], spare: &[i32], chain: u32, register: u8, by: i32) {
+  let row = sat(u64(register) * s.words)
+  var at = chain
+  var next: u64 = 0
+  while at != 0 bound greatest(u32) {
+    let one = segments[at - 1] else { break }
+    at = one.next
+    let end = (u64(one.to) + LiveRanges.points - 1) / LiveRanges.points
+    for n in max(u64(one.from) / LiveRanges.points, next)..end {
+      let had = spare[n] else { break }
+      spare[n] = sat(had + by) else { break }
+    }
+    next = end
+    for word in u64(one.from) / 64..(u64(one.to) + 63) / 64 {
+      let had = s.taken[row + word] else { break }
+      let bits = points_in(word, one.from, one.to)
+      s.taken[row + word] = if by < 0 then had | bits else had & ~bits else { break }
+    }
+  }
+}
+
+// Takes the registers from the values that cost less in the frame than what instructions around them pay for having
+// none to work in, and gives what is free then to values of the frame, by the same measure.
+positional fn relieve(
+  s: &Scan,
+  c: &Lir.Code,
+  lives: &LiveRanges.Lives,
+  room: &Supplies.Supply,
+  to: &Homes,
+  row: Chips.Row,
+) {
+  let count = c.regs.count
+  let generals = Chips.set_of(row.generals)
+  var is_full = true
+  for v in 0..count {
+    if (lives.first[v] else 0) == 0 or not s.waits(&c, &to, Lir.Arg(what = .value, value = v)) { continue }
+    is_full = false
+    break
+  }
+  if is_full { return }
+  let costs: &[u32] = room.zeros(c.ins.count)
+  let spare: &[i32] = room.zeros(c.ins.count)
+  let next: &[u32] = room.zeros(count)
+  if room.short { return }
+  to.spare = spare
+  for n in 0..c.ins.count {
+    let i = c.ins.used()[n] else { break }
+    costs[n] = if i.cold then 0 else lives.cost_at(n) else { break }
+  }
+  let segments = lives.segments.used()
+  for _ in 0..most_reliefs {
+    if not s.spares(&c, &to, row, costs) { return }
+    var changed = false
+    // First who loses one, then who gets one.
+    for turn in 0..2 {
+      let heads = stack([u32; classes])
+      for v in 0..count {
+        let chain = lives.first[v] else { break }
+        if chain == 0 or (s.of[v] else 1) != 0 or (c.regs.used()[v] else Lir.Reg()).vector { continue }
+        let home = to.of[v] else { break }
+        let weight = u64(lives.weight[v] else 0)
+        if home.in_register != (turn == 0) { continue }
+        if home.in_register and (generals >> (home.register & 63)) & 1 == 0 { continue }
+        var of_class: u32 = 0
+        if turn == 0 {
+          let gain = strain(segments, spare, costs, chain, 0)
+          if gain <= own_cost * weight { continue }
+          of_class = class_of(sat(u32(gain)), weight)
+        } else {
+          if weight == 0 { continue }
+          of_class = class_of(sat(u32(weight)), 0)
+        }
+        next[v] = heads[of_class] else { continue }
+        heads[of_class] = wrap(v + 1) else { continue }
+      }
+      for j in 0..classes {
+        var at = heads[classes - 1 - j] else { break }
+        while at != 0 bound greatest(u32) {
+          let v = at - 1
+          at = next[v] else 0
+          let chain = lives.first[v] else { break }
+          let weight = own_cost * u64(lives.weight[v] else 0)
+          if turn == 0 {
+            if strain(segments, spare, costs, chain, 0) <= weight { continue }
+            let home = to.of[v] else { break }
+            s.shifts(segments, spare, chain, home.register, 1)
+            to.of[v] = Home() else { break }
+            changed = true
+          } else {
+            if strain(segments, spare, costs, chain, 1) >= weight { continue }
+            s.give(&c, &lives, &to, row, v)
+            let home = to.of[v] else { break }
+            if home.in_register { s.shifts(segments, spare, chain, home.register, -1) }
+          }
+        }
+      }
+      if not changed { break }
+    }
+    if not changed { return }
+  }
+  let _ = s.spares(&c, &to, row, costs)
+}
+
+// Notes around each cold call the registers that hold a value which lives across it and that the call changes.
+positional fn save(
+  s: &Scan,
+  c: &Lir.Code,
+  lives: &LiveRanges.Lives,
+  room: &Supplies.Supply,
+  to: &Homes,
+  row: Chips.Row,
+) {
+  // In the order of the code, as the search below asks.
+  let calls = stack(Lists.List(u32))
+  let seldom = lives.seldom.used()
+  for k in 0..length(seldom) { room.push(&calls, seldom[length(seldom) - 1 - k]) }
+  if calls.count == 0 { return }
+  to.saved = room.zeros(c.ins.count)
+  // By register where its value waits, and how many bytes there are: at any call one value has a register.
+  let slots: &[u32] = room.zeros(registers)
+  let sizes: &[u8] = room.zeros(registers)
+  if room.short { return }
+  let segments = lives.segments.used()
+  for v in 0..c.regs.count {
+    if (s.of[v] else 1) != 0 { continue }
+    let home = to.of[v] else { continue }
+    if not home.in_register or (row.changed >> (home.register & 63)) & 1 == 0 { continue }
+    let bytes = max((c.regs.used()[v] else Lir.Reg()).bytes, 8)
+    var is_placed = false
+    var at = lives.first[v] else { continue }
+    while at != 0 bound greatest(u32) {
+      let one = segments[at - 1] else { break }
+      at = one.next
+      // The first cold call whose window does not lie in front of the stretch.
+      var low: u32 = 0
+      var high = calls.count
+      while low < high bound 32 {
+        let middle = low + (high - low) / 2
+        let n = calls.used()[middle] else { break }
+        if u64(n) * LiveRanges.points + 2 < u64(one.from) { low = sat(middle + 1) } else { high = middle }
+      }
+      for k in low..calls.count {
+        let n = calls.used()[k] else { break }
+        if u64(n) * LiveRanges.points + 3 > u64(one.to) { break }
+        let register = home.register & 63
+        if not is_placed {
+          if (sizes[register] else 0) < bytes {
+            slots[register] = to.slots else { continue }
+            sizes[register] = bytes else { continue }
+            to.slots = sat(to.slots + u32(bytes))
+          }
+          is_placed = true
+        }
+        let slot = slots[register] else { continue }
+        let next = to.saved[n] else { continue }
+        let made = room.put(&to.saves, Save(register = home.register, bytes = bytes, slot = slot, next = next))
+        to.saved[n] = wrap(made + 1) else { continue }
+      }
+    }
+  }
+}
+
+positional fn size_class(bytes: u8) -> u32 in 0..4 {
+  return if bytes > 32 then 3 else if bytes > 16 then 2 else if bytes > 8 then 1 else 0
+}
+
+// A slot of the frame: where it is, and the stretches of the values in it that are still to come.
+struct Slot { at: u32 = 0 chain: u32 = 0 }
+
+// Gives the values in the frame their slots, and every part of a value the place of the whole. Values share a slot where
+// no stretch of one meets a stretch of another, also where one lives in a hole of the other: the stack of a call counts
+// against the budget of a world.
+positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Supplies.Supply, to: &Homes) {
+  let count = c.regs.count
+  let points = u64(c.ins.count) + 1
+  // By instruction the values that begin there.
+  let first: &[u32] = room.zeros(points)
+  let next: &[u32] = room.zeros(count)
+  if room.short { return }
+  for j in 0..count {
+    let v: u32 = sat(sat(count - 1) - j)
+    if (s.of[v] else 1) != 0 or (to.of[v] else Home()).in_register { continue }
+    let head = lives.first[v] else { continue }
+    if head == 0 { continue }
+    let begins = lives.segments.used()[head - 1] else { continue }
+    let at = begins.from / LiveRanges.points
+    next[v] = first[at] else { continue }
+    first[at] = wrap(v + 1) else { continue }
+  }
+  // The slots of 8, 16, 32 and 64 bytes.
+  let kept = stack([Lists.List(Slot); 4])
+  for at in 0..points {
+    let now = u64(at) * LiveRanges.points
+    var chain = first[at] else 0
+    while chain != 0 bound greatest(u32) {
+      let v = chain - 1
+      chain = next[v] else 0
+      let bytes = (c.regs.used()[v] else Lir.Reg()).bytes
+      let own = lives.first[v] else { continue }
+      let list = &kept[size_class(bytes)]
+      var slot: u32 = 0
+      var found = false
+      for k in 0..list.count {
+        var one = list.used()[k] else { break }
+        // What has ended meets nothing that begins from here on.
+        while one.chain != 0 bound greatest(u32) {
+          let stretch = lives.segments.used()[one.chain - 1] else { break }
+          if u64(stretch.to) > now { break }
+          one.chain = stretch.next
+        }
+        if one.chain == 0 or not meet(lives.segments.used(), one.chain, own) {
+          let both = merged(&lives, one.chain, own)
+          one.chain = both.head
+          slot = one.at
+          found = true
+        }
+        list.used()[k] = one else { break }
+        if found { break }
+      }
+      if not found {
+        slot = to.slots
+        to.slots = sat(to.slots + max(u32(bytes), 8))
+        room.push(&list, Slot(at = slot, chain = own))
+      }
+      if let home = &to.of[v] { home = Home(slot = slot) }
+    }
+  }
+  to.whole = room.zeros(count)
+  to.taken = s.taken
+  to.words = s.words
+  for v in 0..count {
+    let whole = s.root(v)
+    to.whole[v] = whole else { return }
+    if whole == v { continue }
+    let home = to.of[whole] else { continue }
+    to.of[v] = home else { continue }
+  }
+}

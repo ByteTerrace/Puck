@@ -4,12 +4,11 @@
 raw module Systems
 import Lists
 import Os
-import Programs
 import Shell
 import Texts
 
 // What a system is called, and its programs. Each of these is a line for [paths].
-positional struct System {
+positional struct Row {
   word: [u8]           // For who names one, as in `--platform windows`,
   name: [u8]           // and in the folders of the checkout, the keys and a release ([Os.system]).
   suffix: [u8]         // What the names of its programs end in.
@@ -20,12 +19,15 @@ positional struct System {
   compiler: [u8]
 }
 
-const compiler_everywhere: [u8] = "src/puckc src/compiler src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/test-root/root.puck"
+const compiler_everywhere: [u8] = "src/puckc src/compiler/* src/compiler/cache src/compiler/checker src/std src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/test-root/root.puck"
 // A node takes of these what its declaration names, so the files of all systems lie among those of each.
 const node_everywhere: [u8] = "src/node src/os src/gpu"
 
-// By their numbers in [Programs.System].
-const all: [System; Programs.System] = [
+/// The systems that puckc makes programs for.
+export enum System: u8 { windows = 0 linux = 1 web = 2 }
+
+// By their numbers in [System].
+const all: [Row; System] = [
   windows = (
     "windows",
     "win",
@@ -60,32 +62,32 @@ const all: [System; Programs.System] = [
 ]
 
 /// The system that puckc runs on.
-export const own: Programs.System = (named(Os.system) else .linux)
+export const own: System = (named(Os.system) else .linux)
 
 /// The system that [word] names in either way, or `none`.
-export positional fn named(word: [u8]) -> Programs.System? {
-  for system in stack([Programs.System.windows, .linux, .web]) {
+export positional fn named(word: [u8]) -> System? {
+  for system in stack([System.windows, .linux, .web]) {
     if all[system].word == word or all[system].name == word { return system }
   }
   return none
 }
 
 /// What `--platform` calls it.
-export positional fn word_of(system: Programs.System) -> [u8] { return all[system].word }
+export positional fn word_of(system: System) -> [u8] { return all[system].word }
 
 /// What the folders of the checkout, the keys and a release call it.
-export positional fn name_of(system: Programs.System) -> [u8] { return all[system].name }
+export positional fn name_of(system: System) -> [u8] { return all[system].name }
 
 /// What the names of its programs end in.
-export positional fn suffix_of(system: Programs.System) -> [u8] { return all[system].suffix }
+export positional fn suffix_of(system: System) -> [u8] { return all[system].suffix }
 
 /// The name of its node, the instance in that which opens windows, or nothing, and the file that says both.
-export positional fn node_of(system: Programs.System) -> [u8] { return all[system].node }
-export positional fn windows_of(system: Programs.System) -> [u8] { return all[system].windows }
-export positional fn declared_of(system: Programs.System) -> [u8] { return all[system].declared }
+export positional fn node_of(system: System) -> [u8] { return all[system].node }
+export positional fn windows_of(system: System) -> [u8] { return all[system].windows }
+export positional fn declared_of(system: System) -> [u8] { return all[system].declared }
 
 /// Puts the files of its host behind [to], from the checkout at [root].
-export positional fn host(m: &Shell.Shell, root: [u8], system: Programs.System, to: &Lists.List(Shell.Path)) {
+export positional fn host(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
   paths(&m, root, all[system].host, &to)
 }
 
@@ -95,13 +97,13 @@ export positional fn node(m: &Shell.Shell, root: [u8], to: &Lists.List(Shell.Pat
 }
 
 /// And for the compiler.
-export positional fn compiler(m: &Shell.Shell, root: [u8], system: Programs.System, to: &Lists.List(Shell.Path)) {
+export positional fn compiler(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
   paths(&m, root, compiler_everywhere, &to)
   paths(&m, root, all[system].compiler, &to)
 }
 
 /// Puts the files of `src/system` behind [to], with those of [system] below them and of no other.
-export positional fn services(m: &Shell.Shell, root: [u8], system: Programs.System, to: &Lists.List(Shell.Path)) {
+export positional fn services(m: &Shell.Shell, root: [u8], system: System, to: &Lists.List(Shell.Path)) {
   paths(&m, root, "src/system/*", &to)
   paths(&m, root, m.room.joined(["src/system/", all[system].name, "/*"]), &to)
 }

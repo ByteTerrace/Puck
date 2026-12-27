@@ -1,0 +1,191 @@
+/// What a call may not hand over together (`T036`): the state is no value, and a block that a call hands over runs
+/// while the function has what it was handed.
+///
+/// It costs a walk over the blocks of a call, once.
+module Lending
+import Calling
+import Core
+import Draft
+import Designating
+import Naming
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// Tells if the `&` in [node] is one of the whole state that no call gets: no name can keep it.
+export positional fn kept(c: &Writing.Writer, node: u32) {
+  if c.is_test or not is_lent_state(&c, node) { return }
+  if c.s.kind(c.s.tree.parent(node)) != .Argument { apart(&c, node) }
+}
+
+/// Tells what the call [node] with the arguments [args] may not hand over together. [led] stands in front of a dot, or
+/// is nowhere.
+export positional fn call(c: &Writing.Writer, node: u32, args: u32, led: u32) {
+  var lends = led != nowhere and Designating.is_state(&c, Typing.ungrouped(&c.s, led))
+  var has_block = false
+  var one = c.s.first(args)
+  while one != nowhere bound nowhere {
+    let value = c.s.first(one)
+    lends = lends or is_lent_state(&c, value)
+    has_block = has_block or c.s.kind(value) == .Handed
+    one = c.s.after(args, one)
+  }
+  if has_block {
+    var block = c.s.first(args)
+    while block != nowhere bound nowhere {
+      let value = c.s.first(block)
+      if c.s.kind(value) == .Handed { if block_clashes(&c, node, args, led, value, lends) { return } }
+      block = c.s.after(args, block)
+    }
+  }
+  if lends and not c.is_test and not is_alone(&c, node) { apart(&c, node) }
+}
+
+// Tells what the block [block] of the call may not do, and returns whether something is told.
+positional fn block_clashes(
+  c: &Writing.Writer,
+  node: u32,
+  args: u32,
+  led: u32,
+  block: u32,
+  lends: bool,
+) -> bool {
+  if changes_members(&c, args, led, block) {
+    c.s.tell(
+      .T036,
+      node,
+      "This block changes membership during the call\nhelp: Add or remove members after the call.",
+      "",
+      "",
+    )
+    return true
+  }
+  if lends and uses_state(&c, block) {
+    c.s.tell(
+      .T036,
+      node,
+      "This call passes state twice, once through a block\nhelp: Split the call.\nplaceholder: ",
+      "",
+      "",
+    )
+    return true
+  }
+  if changes_local(&c, block) and not is_alone(&c, node) {
+    c.s.tell(
+      .T036,
+      node,
+      "A call whose block changes a value must stand alone\nhelp: Bind the result with `let`.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return true
+  }
+  return false
+}
+
+positional fn apart(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .T036,
+    node,
+    "A call taking `&State` must stand alone\nhelp: Bind its result with `let`.\nplaceholder: 0",
+    "",
+    "",
+  )
+}
+
+// Whether [node] is `&state`.
+positional fn is_lent_state(c: &Writing.Writer, node: u32) -> bool {
+  let one = Typing.ungrouped(&c.s, node)
+  if c.s.kind(one) != .Unary or c.s.own(one) != "&" { return false }
+  return Designating.is_state(&c, Typing.ungrouped(&c.s, c.s.first(one)))
+}
+
+// Whether the call [node] is all that its line works out, or all that it asks.
+positional fn is_alone(c: &Writing.Writer, node: u32) -> bool {
+  var line = c.s.tree.parent(node)
+  // `if let x = f()` asks what the call gives.
+  var at = node
+  if c.s.kind(line) == .Let and c.s.kind(c.s.tree.parent(line)) == .If and at == last_of(&c, line) {
+    at = line
+    line = c.s.tree.parent(line)
+  }
+  let kind = c.s.kind(line)
+  if kind == .Call or kind == .Value or kind == .If or kind == .While or kind == .Wait or kind == .Until {
+    return at == c.s.first(line)
+  }
+  if kind != .Let and kind != .Var and kind != .Assign { return false }
+  let last = last_of(&c, line)
+  if c.s.kind(last) != .Block { return at == last }
+  return at == c.s.part(line, sat(max(c.s.count(line), 2) - 2))
+}
+
+positional fn last_of(c: &Writing.Writer, node: u32) -> u32 { return c.s.part(node, sat(max(c.s.count(node), 1) - 1)) }
+
+// Whether something in [block] names the state or a field of it.
+positional fn uses_state(c: &Writing.Writer, block: u32) -> bool {
+  for at in block..max(block, c.s.tree.node(block).next) {
+    if c.s.kind(at) != .Name or c.draft.find(c.s.name(at, 0)) != nowhere { continue }
+    if c.s.word(at, 0) == "state" or c.s.meaning(c.s.name(at, 0)).means == .field { return true }
+  }
+  return false
+}
+
+// Whether something in [block] assigns to a variable that stands around it.
+positional fn changes_local(c: &Writing.Writer, block: u32) -> bool {
+  for at in block..max(block, c.s.tree.node(block).next) {
+    if c.s.kind(at) != .Assign { continue }
+    // With a sign, as in `y += 1`, the place is the first part of the sum.
+    var to = c.s.first(at)
+    if c.s.tree.adds(at) { to = c.s.first(to) }
+    var is_part = false
+    while c.s.kind(to) == .Select or c.s.kind(to) == .Element bound nowhere {
+      to = c.s.first(to)
+      is_part = true
+    }
+    if c.s.kind(to) != .Name { continue }
+    let local = c.draft.find(c.s.name(to, 0))
+    // What is written into a part of what a `let` names changes no value that the code around it holds.
+    if local != nowhere and (not is_part or (c.draft.locals.get(local) else Draft.Local()).changes) {
+      return true
+    }
+  }
+  return false
+}
+
+// The population that [node] is or leads to, or 0.
+positional fn people_of(c: &Writing.Writer, node: u32) -> u32 {
+  var type = Calling.hint(&c, node)
+  if c.s.row(type).is.form == .reference { type = c.s.row(type).is.of }
+  return if c.s.row(type).is.form == .population then type else 0
+}
+
+// Whether something in [block] adds or removes members of a population that the call hands over, or hands one on.
+positional fn changes_members(c: &Writing.Writer, args: u32, led: u32, block: u32) -> bool {
+  if led != nowhere and changes(&c, people_of(&c, led), block) { return true }
+  var one = c.s.first(args)
+  while one != nowhere bound nowhere {
+    let value = c.s.first(one)
+    if c.s.kind(value) != .Handed and changes(&c, people_of(&c, value), block) { return true }
+    one = c.s.after(args, one)
+  }
+  return false
+}
+
+positional fn changes(c: &Writing.Writer, people: u32, block: u32) -> bool {
+  if people == 0 { return false }
+  for at in block..max(block, c.s.tree.node(block).next) {
+    if c.s.kind(at) == .Invoke and c.s.kind(c.s.first(at)) == .Select {
+      let callee = c.s.first(at)
+      let name = Naming.last_name(&c.s, callee)
+      if (name == "add" or name == "remove" or name == "clear") and people_of(&c, c.s.first(callee)) == people {
+        return true
+      }
+    }
+    // Handed on to be written, it can lose a member there.
+    if c.s.kind(at) == .Unary and c.s.own(at) == "&" and c.s.kind(c.s.tree.parent(at)) == .Argument {
+      if people_of(&c, c.s.first(at)) == people { return true }
+    }
+  }
+  return false
+}

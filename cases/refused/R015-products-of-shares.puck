@@ -1,0 +1,25 @@
+/// The product of two `unit64` counts finer steps than a `unit64` does, and it has to fit one. How far it goes is then
+/// known in its own steps, so what is worked out of it goes as far as it really does.
+module Shares
+const half: unit64 = 0.5
+
+fn cut(x: unit64 in 0..=1) -> i32 in 0..=0 {
+  let less = x * half
+  return i32(raw(less) >> 50)  // says R015 "The inferred range is `0..=2048`"
+}
+fn both(x: unit64 in 0..=1, y: unit64 in 0..=1) -> i32 in 0..=0 {
+  let less = x * y
+  return round(less * 100)  // says R015 "The inferred range is `0..=100`"
+}
+fn itself(x: unit64 in 0..=1) -> i32 in 0..=0 {
+  let less = x * x
+  return i32(raw(less) >> 50)  // says R015 "The inferred range is `0..=4096`"
+}
+fn part(share: unit64 in 0..=1, whole: fixed64 in 0..=1000) -> i32 in 0..=499 {
+  let less = share * half
+  return round(less * whole)  // says R015 "The inferred range is `0..=500`"
+}
+fn whole(share: unit64 in 0..=1, whole: fixed64 in 0..=1000) -> i32 in 0..=500 {
+  let less = share * half
+  return round(less * whole)
+}

@@ -1,0 +1,558 @@
+/// Writes the code that stands in `Pools` as rows of [Pir] again. Only what somebody needs is written, and each value
+/// that floats gets its place now.
+///
+/// **Who is needed**: the steps that do something, and what they read, and so on. A value that a loop only carries for
+/// itself, or a result of a branch that nobody reads, is met by nobody.
+///
+/// **Where a value stands**: in the innermost region that holds all of its uses, right in front of the first. If a loop
+/// is between that and the operands it goes in front of the loop (Click, Global Code Motion and Global Value Numbering,
+/// 1995). So it is worked out where it is needed and no more often, and holds a register for as short as that goes.
+/// A buffer of the frame is such a value too, so its room is cleared on the way that uses it alone.
+/// Who made a value stands in front of who reads it in the list of nodes, so one way from the last to the first knows
+/// all uses of each.
+///
+/// The cost is a visit for each value and each use, and a way up through the regions between them.
+module Pourings
+import Folds
+import Lists
+import Pir
+import Pools
+import Spans
+
+const nowhere: u32 = Pir.nowhere
+
+/// The rows of a function, whose numbers count from their beginning.
+export struct Rows {
+  steps: Lists.List(Pir.Step)
+  values: Lists.List(Pir.Value)
+  regions: Lists.List(Pir.Region)
+  operands: Lists.List(u32)
+  numbers: Lists.List(u128)
+  names: Lists.List(u8)
+}
+
+/// Where a value is needed first, and which region holds all of its uses.
+export struct Need { region: u32 = nowhere first: u32 = nowhere inner: u32 = 0 }
+
+/// What is found out before anything is written.
+export struct Pour {
+  is_live: &[bool]             /// Of each node.
+  nth: &[u32]                  /// Of each that an item or a region gives, which one of them it is.
+  work: Lists.List(u32)
+  needs: &[Need]
+  place: &[u32]                /// The region of each node.
+  order: &[u32]                /// Where each item stands among all, and where each region ends.
+  ends: &[u32]
+  heads: &[u32]                /// By that place the first node that stands in front of it, and one more,
+  tails: &[u32]
+  next: &[u32]                 /// and behind each node the next one.
+  second: &[u32]               /// Of each step with a carry the node that is the carry, and one more.
+  number: &[u32]               /// The value that each node is.
+  count: u32
+  is_lost: bool
+}
+
+// What a node is written as.
+struct Form { op: Pir.Op = .nothing a: u32 = nowhere b: u32 = nowhere is_pair: bool = false }
+
+/// Writes the function in [p], whose parameters have the names that they had in [body], into [to]. Returns `false` if
+/// that cannot be: then nothing that stands in [to] may be used.
+export positional fn pour(p: &Pools.Pool, body: &Pir.Body, to: &Rows) -> bool {
+  let room = &p.room
+  p.forgets(0)
+  let nodes = u64(p.nodes.count)
+  let rooms: &[Pour] = room.zeros(1)
+  let q = &rooms[0] else { return false }
+  q.is_live = room.zeros(nodes)
+  q.nth = room.zeros(nodes)
+  q.needs = room.zeros(nodes)
+  q.place = room.zeros(nodes)
+  q.next = room.zeros(nodes)
+  q.second = room.zeros(nodes)
+  q.number = room.zeros(nodes)
+  q.order = room.zeros(p.items.count)
+  q.ends = room.zeros(p.regions.count)
+  let places = 2 + u64(p.items.count) + p.regions.count
+  q.heads = room.zeros(places)
+  q.tails = room.zeros(places)
+  q.count = 1
+  if room.short { return false }
+  orders(&p, &q, 0) else { return false }
+  // What does something is needed, and with that all that it needs.
+  for i in 0..p.items.count {
+    let one = p.items.get(i) else { break }
+    if not one.is_gone and not one.gives_only { needs_item(&p, &q, i) }
+  }
+  for n in p.listed(p.region(0).ends) { needs(&p, &q, n) }
+  while q.work.count > 0 bound greatest(u32) {
+    let n = q.work.pop() else { break }
+    follows(&p, &q, n)
+  }
+  puts(&p, &q)
+  to.steps.clear()
+  to.values.clear()
+  to.regions.clear()
+  to.operands.clear()
+  to.numbers.clear()
+  to.names.clear()
+  writes(&p, &q, &body, &to, 0, nowhere, 0) else { return false }
+  return not room.short and not q.is_lost
+}
+
+// ---- Who is needed
+
+// Gives each item of the region [r], and the end of that, its place among all.
+positional fn orders(p: &Pools.Pool, q: &Pour, r: u32) depth 250 bound greatest(u32) {
+  numbers(&p, &q, p.region(r).params)
+  var at = p.region(r).first
+  while at != nowhere bound greatest(u32) {
+    let one = p.items.get(at) else { return }
+    Pools.note(&q.order, at, q.count)
+    q.count = sat(q.count + 1)
+    numbers(&p, &q, one.gives)
+    for side in 0..2 {
+      let inner = if side == 0 then one.side else one.other
+      if inner == nowhere { continue }
+      if let region = &p.regions.used()[inner] { region.owner = at }
+      orders(&p, &q, inner) else { q.is_lost = true }
+    }
+    at = one.next
+  }
+  Pools.note(&q.ends, r, q.count)
+  q.count = sat(q.count + 1)
+}
+
+// Notes of each node of a list which one it is there.
+positional fn numbers(p: &Pools.Pool, q: &Pour, span: Spans.Span) {
+  let all = p.listed(span)
+  for k in 0..length(all) { Pools.note(&q.nth, all[k], wrap(u32(k))) }
+}
+
+positional fn needs(p: &Pools.Pool, q: &Pour, n0: u32) {
+  let n = p.stand(n0)
+  if u64(n) >= length(q.is_live) {
+    q.is_lost = true
+    return
+  }
+  if q.is_live[n] { return }
+  q.is_live[n] = true
+  p.room.push(&q.work, n)
+}
+
+// The same for a node as it is, whatever stands for it.
+positional fn needs_own(p: &Pools.Pool, q: &Pour, n: u32) {
+  if u64(n) >= length(q.is_live) or q.is_live[n] { return }
+  q.is_live[n] = true
+  p.room.push(&q.work, n)
+}
+
+// The item [i0] is written, and so are those around it.
+positional fn needs_item(p: &Pools.Pool, q: &Pour, i0: u32) {
+  var i = i0
+  while i != nowhere bound 65536 {
+    let one = p.items.get(i) else { return }
+    if one.is_live { return }
+    if let row = &p.items.used()[i] { row.is_live = true }
+    if one.step.op == .loop {
+      let until = p.region(one.side).until
+      if until != nowhere { needs(&p, &q, until) }
+    } else {
+      for n in p.listed(one.reads) { needs(&p, &q, n) }
+    }
+    i = p.region(one.region).owner
+  }
+}
+
+// The step as which [n] is written: a comparison that does not hold is the opposite one, and a constant stands behind.
+positional fn form(p: &Pools.Pool, n: u32) -> Form {
+  let one = p.node(n)
+  var from = n
+  var op = one.op
+  if op == .complement {
+    let kid = p.stand(p.kid(n, 0))
+    let had = p.node(kid)
+    if had.op != .less and had.op != .equal { return Form(op = op) }
+    if one.type.lanes != 1 or p.type(p.kid(kid, 0)).kind.is_float() { return Form(op = op) }
+    from = kid
+    op = had.op.opposite()
+  } else if op != .less or one.type.lanes != 1 {
+    return Form(op = op)
+  }
+  let a = p.stand(p.kid(from, 0))
+  let b = p.stand(p.kid(from, 1))
+  if p.is_constant(a) and not p.is_constant(b) { return Form(op = op.mirrored(), a = b, b = a, is_pair = true) }
+  return Form(op = op, a = a, b = b, is_pair = true)
+}
+
+// What the node [n], which is needed, needs.
+positional fn follows(p: &Pools.Pool, q: &Pour, n: u32) {
+  let one = p.node(n)
+  if one.op != .nothing or one.kids.count != 0 {
+    let is = form(&p, n)
+    if is.is_pair {
+      needs(&p, &q, is.a)
+      needs(&p, &q, is.b)
+      return
+    }
+    for kid in p.listed(one.kids) { needs(&p, &q, kid) }
+    if one.op == .nothing { Pools.note(&q.second, p.kid(n, 0), wrap(n + 1)) }
+    return
+  }
+  let nth = q.nth[n] else 0
+  if one.item != nowhere {
+    needs_item(&p, &q, one.item)
+    let item = p.items.get(one.item) else Pools.Item()
+    if item.step.op == .branch and item.side != nowhere {
+      needs(&p, &q, p.listed(p.region(item.side).ends)[nth] else 0)
+      needs(&p, &q, p.listed(p.region(item.other).ends)[nth] else 0)
+    }
+    if item.step.op == .loop { carries(&p, &q, item, nth) }
+    return
+  }
+  if one.early == 0 { return }
+  // What a loop starts a turn with.
+  let region = p.region(one.early)
+  needs_item(&p, &q, region.owner)
+  let item = p.items.get(region.owner) else Pools.Item()
+  let skip: u32 = sat(region.params.count - item.gives.count)
+  if nth >= skip { carries(&p, &q, item, nth - skip) }
+}
+
+// What the loop [item] carries at [nth] is needed: its start, what a turn makes of it, and what it gives, since the
+// parameter and the result are one in the code that is written.
+positional fn carries(p: &Pools.Pool, q: &Pour, item: Pools.Item, nth: u32) {
+  let region = p.region(item.side)
+  let skip: u32 = sat(region.params.count - item.gives.count)
+  needs(&p, &q, p.listed(item.reads)[nth] else 0)
+  needs(&p, &q, p.listed(region.ends)[nth] else 0)
+  needs_own(&p, &q, p.listed(region.params)[wrap(nth + skip)] else 0)
+  needs_own(&p, &q, p.listed(item.gives)[nth] else 0)
+}
+
+// ---- Places
+
+// The innermost region that holds both.
+positional fn around(p: &Pools.Pool, a0: u32, b0: u32) -> u32 {
+  var a = a0
+  var b = b0
+  while a != b bound 65536 {
+    if p.region(a).depth >= p.region(b).depth { a = p.region(a).parent } else { b = p.region(b).parent }
+    if a == nowhere or b == nowhere { return 0 }
+  }
+  return a
+}
+
+positional fn is_within(p: &Pools.Pool, r: u32, holder: u32) -> bool {
+  var at = r
+  let depth = p.region(holder).depth
+  while p.region(at).depth > depth bound 65536 { at = p.region(at).parent }
+  return at == holder
+}
+
+// The value [n0] is read in the region [r] at the place [at].
+positional fn reads(p: &Pools.Pool, q: &Pour, n0: u32, r: u32, at: u32) {
+  let n = p.stand(n0)
+  let one = &q.needs[n] else { return }
+  if one.region == nowhere or one.first == 0 {
+    one = Need(region = r, first = at, inner = r)
+    return
+  }
+  one.region = around(&p, one.region, r)
+  if at < one.first {
+    one.first = at
+    one.inner = r
+  }
+}
+
+positional fn puts(p: &Pools.Pool, q: &Pour) {
+  for i in 0..p.items.count {
+    let one = p.items.get(i) else { break }
+    if not one.is_live { continue }
+    let at = q.order[i] else { break }
+    let is_loop = one.step.op == .loop
+    if not is_loop { for n in p.listed(one.reads) { reads(&p, &q, n, one.region, at) } }
+    if one.side == nowhere { continue }
+    for k in 0..one.gives.count {
+      if not is_given(&p, &q, one, k) { continue }
+      if is_loop { reads(&p, &q, p.listed(one.reads)[k] else 0, one.region, at) }
+      reads(&p, &q, p.listed(p.region(one.side).ends)[k] else 0, one.side, q.ends[one.side] else 0)
+      if one.other == nowhere { continue }
+      reads(&p, &q, p.listed(p.region(one.other).ends)[k] else 0, one.other, q.ends[one.other] else 0)
+    }
+    let until = p.region(one.side).until
+    if is_loop and until != nowhere { reads(&p, &q, until, one.side, q.ends[one.side] else 0) }
+  }
+  for n in p.listed(p.region(0).ends) { reads(&p, &q, n, 0, q.ends[0] else 0) }
+
+  let count = p.nodes.count
+  for back in 0..count {
+    let n = count - 1 - back
+    if not (q.is_live[n] else false) { continue }
+    let one = p.node(n)
+    if one.op == .constant or (one.op == .nothing and one.kids.count == 0 and not is_buffer(&p, one)) { continue }
+    let need = q.needs[n] else { break }
+    if need.region == nowhere or need.first == 0 { continue }
+    // In front of the loops that do not change it, and else as near to its uses as it can.
+    var best = need.region
+    var loops = p.region(best).loops
+    var r = best
+    while r != one.early and p.region(r).depth > p.region(one.early).depth bound 65536 {
+      r = p.region(r).parent
+      if p.region(r).loops < loops {
+        best = r
+        loops = p.region(r).loops
+      }
+    }
+    Pools.note(&q.place, n, best)
+    var at = need.first
+    r = need.inner
+    while r != best and r != nowhere bound 65536 {
+      at = q.order[p.region(r).owner] else 0
+      r = p.region(r).parent
+    }
+    if let where_ = &q.needs[n] { where_.first = at }
+    let is = form(&p, n)
+    if is.is_pair {
+      reads(&p, &q, is.a, best, at)
+      reads(&p, &q, is.b, best, at)
+    } else {
+      for kid in p.listed(one.kids) { reads(&p, &q, kid, best, at) }
+    }
+  }
+  // Those that stand in front of one step lie there in the order in which they were made.
+  for n in 0..count {
+    if not (q.is_live[n] else false) { continue }
+    let one = p.node(n)
+    if one.op == .constant or (one.op == .nothing and not is_buffer(&p, one)) { continue }
+    let at = (q.needs[n] else Need()).first
+    let last = q.tails[at] else { continue }
+    if last == 0 {
+      Pools.note(&q.heads, at, wrap(n + 1))
+    } else {
+      Pools.note(&q.next, last - 1, wrap(n + 1))
+    }
+    Pools.note(&q.tails, at, wrap(n + 1))
+  }
+}
+
+// Whether the node [one] is the address of a buffer that a step gives.
+positional fn is_buffer(p: &Pools.Pool, one: Pools.Node) -> bool {
+  return one.root == .buffer and (p.items.get(one.item) else Pools.Item()).step.op == .stack
+}
+
+// Whether what [item] gives at [k] is written.
+positional fn is_given(p: &Pools.Pool, q: &Pour, item: Pools.Item, k: u32) -> bool {
+  let n = p.listed(item.gives)[k] else 0
+  return q.is_live[n] else false
+}
+
+// ---- Rows
+
+// Writes a new value, in the region [r] of the code that is written, and returns its number.
+positional fn fresh(p: &Pools.Pool, to: &Rows, type: Pir.Type, step: u32, r: u32, name: [u8]) -> u32 {
+  let at = to.values.count
+  let first = to.names.count
+  if name != "" {
+    p.room.push_all(&to.names, name)
+  } else {
+    // No source has a name with two dots.
+    p.room.push_all(&to.names, "v..")
+    p.room.push_number(&to.names, at)
+  }
+  let span = Spans.since(at = first, end = to.names.count)
+  p.room.push(&to.values, Pir.Value(type = type, name = span, step = step, region = r))
+  return at
+}
+
+// The same for the node [n], which others read by that number.
+positional fn value(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, step: u32, r: u32, name: [u8]) {
+  let at = fresh(&p, &to, p.type(n), step, r, name)
+  Pools.note(&q.number, n, at)
+}
+
+positional fn operand(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32) {
+  let number = q.number[p.stand(n)] else nowhere
+  p.room.push(&to.operands, number)
+}
+
+// Writes the node [n] as a step.
+positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
+  let one = p.node(n)
+  let is = form(&p, n)
+  let here = to.steps.count
+  let row = stack(Pir.Step)
+  row = Pir.Step(
+    op = is.op,
+    mode = one.mode,
+    traits = one.traits,
+    symbol = one.symbol,
+    shape = one.shape,
+    holds = one.holds,
+    mark = one.mark,
+    number = one.number,
+  )
+  if one.op == .push {
+    row.member = wrap(u32(one.number))
+    row.number = 0
+  }
+  let is_sum = one.op.within(.add, .multiply) or one.op == .shift_left
+  if is_sum and one.mode == .proved and one.type.kind.is_integer() {
+    // Further out than where that was shown nobody claims that it fits.
+    if not is_within(&p, q.place[n] else 0, one.home) and not fits(&p, one) { row.mode = .wrap }
+  }
+  if one.extra.count != 0 {
+    row.extra = p.room.put_all(&to.numbers, Spans.each(span = one.extra, items = p.numbers.used()))
+  }
+  row.operands.at = to.operands.count
+  if is.is_pair {
+    operand(&p, &q, &to, is.a)
+    operand(&p, &q, &to, is.b)
+  } else {
+    for kid in p.listed(one.kids) { operand(&p, &q, &to, kid) }
+  }
+  row.operands = Spans.since(at = row.operands.at, end = to.operands.count)
+  row.results.at = to.values.count
+  value(&p, &q, &to, n, here, r, "")
+  if one.op.has_carry() {
+    let second = q.second[n] else 0
+    if second != 0 {
+      value(&p, &q, &to, second - 1, here, r, "")
+    } else {
+      let _ = fresh(&p, &to, Pir.single(kind = .bool), here, r, "")
+    }
+  }
+  row.results = Spans.since(at = row.results.at, end = to.values.count)
+  p.room.push(&to.steps, row)
+}
+
+// Whether the sum [one] always fits its type.
+positional fn fits(p: &Pools.Pool, one: Pools.Node) -> bool {
+  let kids = p.listed(one.kids)
+  let a = kids[0] else { return false }
+  let b = kids[1] else { return false }
+  return Pools.within(Folds.exact(one.op, p.node(a).range, p.node(b).range), Pools.full(one.type))
+}
+
+// Writes the nodes that stand in front of the place [at].
+positional fn in_front(p: &Pools.Pool, q: &Pour, to: &Rows, at: u32, r: u32) {
+  var n = q.heads[at] else 0
+  while n != 0 bound greatest(u32) {
+    let one = p.node(n - 1)
+    if is_buffer(&p, one) {
+      let _ = plain(&p, &q, &to, p.items.get(one.item) else Pools.Item(), r)
+    } else {
+      node(&p, &q, &to, n - 1, r)
+    }
+    n = q.next[n - 1] else 0
+  }
+}
+
+// Writes the region [r], which belongs to the step [owner] and stands in the region [parent] of what is written.
+positional fn writes(
+  p: &Pools.Pool,
+  q: &Pour,
+  body: &Pir.Body,
+  to: &Rows,
+  r: u32,
+  owner: u32,
+  parent: u32,
+) depth 250 bound greatest(u32) {
+  let region = p.region(r)
+  let mine = to.regions.count
+  p.room.push(&to.regions, Pir.Region(owner = owner, parent = parent))
+  let first = to.values.count
+  let is_whole = r == 0
+  for k in 0..region.params.count {
+    let n = p.listed(region.params)[k] else { break }
+    if not is_whole and not (q.is_live[n] else false) { continue }
+    let had = (body.values[k] else Pir.Value()).name
+    value(&p, &q, &to, n, nowhere, mine, if is_whole then Spans.each(span = had, items = body.names) else "")
+  }
+  if let row = &to.regions.used()[mine] {
+    row.params = Spans.since(at = first, end = to.values.count)
+    row.first = to.steps.count
+  }
+  if is_whole {
+    for n in 0..p.nodes.count { if (q.is_live[n] else false) and p.is_constant(n) { node(&p, &q, &to, n, mine) } }
+  }
+  var at = region.first
+  while at != nowhere bound greatest(u32) {
+    let one = p.items.get(at) else { return }
+    if one.is_live {
+      in_front(&p, &q, &to, q.order[at] else 0, mine)
+      // A buffer stands in front of who needs it first.
+      if one.step.op != .stack { item(&p, &q, &body, &to, one, mine) else { q.is_lost = true } }
+    }
+    at = one.next
+  }
+  in_front(&p, &q, &to, q.ends[r] else 0, mine)
+  // Its last step.
+  let row = stack(Pir.Step)
+  row = Pir.Step(op = if is_whole then .leave else if region.is_loop then .next else .yield)
+  let above = p.items.get(region.owner) else Pools.Item()
+  row.operands.at = to.operands.count
+  for k in 0..region.ends.count {
+    if not is_whole and not is_given(&p, &q, above, k) { continue }
+    operand(&p, &q, &to, p.listed(region.ends)[k] else 0)
+  }
+  if region.is_loop and region.until != nowhere {
+    operand(&p, &q, &to, region.until)
+    row.traits = .optional
+  }
+  row.operands = Spans.since(at = row.operands.at, end = to.operands.count)
+  p.room.push(&to.steps, row)
+  if let ended = &to.regions.used()[mine] { ended.end = to.steps.count }
+}
+
+positional fn item(
+  p: &Pools.Pool,
+  q: &Pour,
+  body: &Pir.Body,
+  to: &Rows,
+  one: Pools.Item,
+  r: u32,
+) depth 250 bound greatest(u32) {
+  let here = plain(&p, &q, &to, one, r)
+  if one.side == nowhere { return }
+  let first = to.regions.count
+  writes(&p, &q, &body, &to, one.side, here, r) else { q.is_lost = true }
+  var second: u32 = 0
+  if one.other != nowhere and ((to.steps.get(here) else Pir.Step()).results.count != 0 or p.region(one.other).first != nowhere) {
+    second = to.regions.count
+    writes(&p, &q, &body, &to, one.other, here, r) else { q.is_lost = true }
+  }
+  if let made = &to.steps.used()[here] {
+    made.region = first
+    made.other = second
+  }
+}
+
+// Writes the step of [one] without its regions, and returns its number.
+positional fn plain(p: &Pools.Pool, q: &Pour, to: &Rows, one: Pools.Item, r: u32) -> u32 {
+  let here = to.steps.count
+  let row = stack(Pir.Step)
+  row = one.step
+  row.region = 0
+  row.other = 0
+  row.operands.at = to.operands.count
+  let is_loop = one.step.op == .loop
+  for k in 0..one.reads.count {
+    if is_loop and not is_given(&p, &q, one, k) { continue }
+    operand(&p, &q, &to, p.listed(one.reads)[k] else 0)
+  }
+  row.operands = Spans.since(at = row.operands.at, end = to.operands.count)
+  row.results.at = to.values.count
+  let is_plain = one.side == nowhere
+  for k in 0..one.gives.count {
+    if not is_plain and not is_given(&p, &q, one, k) { continue }
+    value(&p, &q, &to, p.listed(one.gives)[k] else 0, here, r, "")
+  }
+  row.results = Spans.since(at = row.results.at, end = to.values.count)
+  let region = p.region(one.side)
+  if is_loop and row.traits & .indexed != .none {
+    let counter = p.listed(region.params)[0] else 0
+    if not (q.is_live[counter] else false) { row.traits = row.traits & ~.indexed }
+  }
+  p.room.push(&to.steps, row)
+  return here
+}

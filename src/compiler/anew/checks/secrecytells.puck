@@ -1,0 +1,531 @@
+/// Holds a function to the rules for secrets (`spec/secrets.md` §1) and tells the first step that breaks one, in the
+/// order of the source: the one to mend. A step that returns is told only if no other is at fault. One walk over the
+/// steps, and one over the two sides of each choice by a secret.
+module SecrecyTells
+import Comparables
+import Core
+import Grammar
+import Memory
+import Modules
+import Revealed
+import Said
+import Secrecies
+import SecretShapes
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+/// What is wrong with a step.
+enum Why: u8 {
+  asks = 0
+  address = 1
+  timing = 2
+  handed = 3
+  returned = 4
+  stored = 5
+  shown = 6      /// A view of secrets goes into a place that shows what all may read,
+  written = 7    /// or a public buffer goes where secrets are written through it.
+  side = 8       /// A side of a choice by a secret cannot run where the other is meant.
+  open = 9
+  through = 10
+  behind = 11    /// A secret is written into memory that was shown to all.
+  room = 12      /// A source of memory is asked for room for secrets.
+}
+
+// The mistake that is told of the function: the first one so far.
+struct Worst { node: u32 = nowhere why: Why = .asks step: u32 = nowhere place: u32 = nowhere }
+
+// What the walk over one function reads.
+struct Walk {
+  body: Core.Body
+  s: Secrecies.Secrecies
+  given: [u32]
+  home: u32 = 0           /// The node of the function.
+  worst: Worst
+}
+
+// Takes [why] at the step [at] if it comes before what is taken. A `return` comes last.
+positional fn find(w: &Walk, at: u32, why: Why) {
+  let step = w.body.step(at)
+  var node = if step.node == 0 then w.home else step.node
+  var place = node
+  if why == .returned {
+    node = w.home
+    place = nowhere - 1
+  }
+  if w.worst.step != nowhere and place >= w.worst.place { return }
+  w.worst = Worst(node = node, why = why, step = at, place = place)
+}
+
+positional fn hidden(w: &Walk, step: Core.Step, nth: u32) -> bool {
+  let v = w.body.read(step, nth)
+  return v != nowhere and Secrecies.mask(&w.s, &w.body, v) != 0
+}
+
+positional fn any_hidden(w: &Walk, step: Core.Step) -> bool {
+  for k in 0..step.operands.count { if hidden(&w, step, k) { return true } }
+  return false
+}
+
+positional fn shows(w: &Walk, step: Core.Step, nth: u32) -> u32 {
+  let v = w.body.read(step, nth)
+  return if v == nowhere then 0 else Secrecies.held(&w.s, &w.body, v).shows
+}
+
+positional fn type_of(w: &Walk, v: u32) -> u32 { return (w.body.values[v] else Core.Value()).type }
+
+// Holds the value [v] that goes where a value of the type [to] is due, and tells [why] if it is a secret that the type
+// does not call one.
+positional fn goes(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, v: u32, to: u32, why: Why) {
+  if v == nowhere { return }
+  let known = Secrecies.held(&w.s, &w.body, v)
+  if known.mask & ~SecretShapes.declared(&types, to, w.given) != 0 {
+    find(&w, at, why)
+    return
+  }
+  // A view that is missing or not there has no memory behind it.
+  let has = types_of_view(&w, &types, type_of(&w, v))
+  if has == 0 and known.shows == 0 { return }
+  let want = SecretShapes.behind(&types, to, w.given)
+  // What counts as secret for where it lies in a mixed row is shown by no view that calls it public.
+  if (known.every and want == 0) or not SecretShapes.covers(&types, want, known.shows) {
+    find(&w, at, .shown)
+  } else if SecretShapes.writes(&types, to) and not SecretShapes.covers(&types, known.shows, want) {
+    find(&w, at, .written)
+  }
+}
+
+// 1 if a value of [type] is a view or a reference, and else 0.
+positional fn types_of_view(w: &Walk, types: &Types.Table, type: u32) -> u32 {
+  let form = types.row(type).is.form
+  return if form == .view or form == .reference then 1 else 0
+}
+
+// Holds what is put into the memory at the place that [step] reads first: its operand [nth].
+positional fn stored(w: &Walk, types: &Types.Table, at: u32, step: Core.Step, nth: u32) {
+  let v = w.body.read(step, nth)
+  // Also what the compiler stores for a list or a population: the source says the type of that place.
+  if v == nowhere { return }
+  let to = shows(&w, step, 0)
+  let known = Secrecies.held(&w.s, &w.body, v)
+  if known.mask & ~(if to == 0 then 0 else SecretShapes.declared(&types, to, w.given)) != 0 {
+    find(&w, at, .stored)
+  } else if types_of_view(&w, &types, type_of(&w, v)) != 0 {
+    let want = if to == 0 then 0 else SecretShapes.behind(&types, to, w.given)
+    if not SecretShapes.covers(&types, want, known.shows) {
+      find(&w, at, .shown)
+    } else if to != 0 and SecretShapes.writes(&types, to) and not SecretShapes.covers(&types, known.shows, want) {
+      find(&w, at, .written)
+    }
+  }
+}
+
+// Whether the value [v] is a number that the code writes out, or a vector of such.
+positional fn is_written_out(w: &Walk, v: u32) -> bool {
+  let one = w.body.value(v)
+  if one.is == .constant { return true }
+  let step = w.body.maker(v)
+  if step.op != .vector and step.op != .make { return false }
+  return all(for k in 0..step.operands.count { w.body.value(w.body.read(step, k)).is == .constant })
+}
+
+// Whether the operation [step] takes a time that depends on the numbers of a secret operand of it.
+positional fn varies(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) -> bool {
+  if not any_hidden(&w, step) { return false }
+  let made = type_of(&w, step.value)
+  let row = types.row(made)
+  let is_choice = step.op == .select or Core.is_comparison(step.op) or Core.is_way(step.op)
+  if not is_choice and step.count > 0 and SecretShapes.is_never_secret(&types, made) { return true }
+  return match step.op {
+    quotient, root, whole_root, saturate, round, round_wrap, to_nearest, to_floor, to_float, count_ones, leading_zeros,
+        trailing_zeros, deposit, gather, checksum, hash, rank, pack, positions, direction {
+      true
+    }
+    divide, remainder {
+      // By a number that is written out it becomes a product.
+      not is_written_out(&w, w.body.read(step, 1)) or hidden(&w, step, 1)
+    }
+    shift_left, shift_right, rotate_left, rotate_right { hidden(&w, step, 1) }
+    multiply { row.is.lanes > 1 }
+    else { false }
+  }
+}
+
+// Whether the step [at] of a side of a choice can run where the other side is meant.
+positional fn is_still(w: &Walk, step: Core.Step) -> bool {
+  return match step.op {
+    load, read, read_acquire, look_up, is_same, call, call_block, call_at, call_host, draw, play, room, loop, fault {
+      false
+    }
+    check { step.to == nowhere and not Core.may_end(step) }
+    else { not Core.may_write(step.op) }
+  }
+}
+
+// Looks through both sides of the choice [step], which goes by a secret.
+positional fn sides(w: &Walk, at: u32, step: Core.Step) {
+  let end = w.body.behind(at)
+  for k in sat(at + 1)..max(sat(at + 1), end) {
+    let one = w.body.step(k)
+    let leaves = one.op == .leave and (one.to == nowhere or one.to < at)
+    if leaves or not is_still(&w, one) {
+      find(&w, at, .side)
+      return
+    }
+  }
+}
+
+// Whether a place of the type [to], with [there] for what it leaves open, takes each secret of one of [from].
+positional fn takes(types: &Types.Table, to: u32, there: [u32], from: u32, here: [u32]) -> bool {
+  if from == 0 { return true }
+  let secret = SecretShapes.declared(&types, from, here)
+  if secret & ~(if to == 0 then 0 else SecretShapes.declared(&types, to, there)) != 0 { return false }
+  let want = if to == 0 then 0 else SecretShapes.behind(&types, to, there)
+  return SecretShapes.covers(&types, want, SecretShapes.behind(&types, from, here))
+}
+
+// Holds a function that is handed over for a parameter of the type [type] to taking each secret that it will be handed,
+// and to giving none where the type says none. A block is checked where it is written.
+positional fn hands(
+  w: &Walk,
+  types: &Types.Table,
+  m: &Modules.Module,
+  at: u32,
+  one: Core.Handed,
+  type: u32,
+  given: [u32],
+  of: u32,
+) {
+  let is = types.row(type).is
+  let parts = types.parts(is.parts)
+  if one.is == .function {
+    let f = m.functions.get(one.number) else { return }
+    let own = types.types(one.types)
+    if takes_room(&types, f, own) { find(&w, at, .room) }
+    if decides_secret(&types, f, own) { find(&w, at, .open) }
+    var k: u64 = 0
+    for param in f.params.each(m.params.used()) {
+      if types.row(param.type).is.form == .behaviour { continue }
+      let part = parts[k] else { break }
+      wrap(k += 1)
+      if not takes(&types, param.type, own, part.type, given) { find(&w, at, .handed) }
+    }
+    if not takes(&types, is.of, given, f.gives, own) { find(&w, at, .handed) }
+  } else if one.is == .param {
+    let f = m.functions.get(of) else { return }
+    let mine = (f.params.each(m.params.used())[one.number] else Modules.Param()).type
+    if mine == 0 { return }
+    let has = types.row(mine).is
+    let taken = types.parts(has.parts)
+    for k in 0..length(parts) {
+      let part = parts[k]
+      if not takes(&types, (taken[k] else Types.Part()).type, w.given, part.type, given) { find(&w, at, .handed) }
+    }
+    if not takes(&types, is.of, given, has.of, w.given) { find(&w, at, .handed) }
+  }
+}
+
+// Holds what a block answers with to what the function that runs it says that it gets.
+positional fn answers(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, step: Core.Step) {
+  let call = w.body.step(step.to)
+  if call.op != .call { return }
+  var region = call.region
+  while region != 0 bound greatest(u32) {
+    let one = w.body.regions[region] else { return }
+    if at >= one.first and at < one.end { break }
+    region = one.beside
+  }
+  let type = Secrecies.handed_for(&types, &m, &w.body, call, region)
+  if type == 0 { return }
+  let gives = types.row(type).is.of
+  let changed = wrap(call.count - (if call.type != 0 then 1 else 0))
+  if gives == 0 or step.operands.count <= changed { return }
+  let before = w.given
+  w.given = types.types(call.other)
+  goes(&w, &types, &m, at, w.body.read(step, 0), gives, .handed)
+  w.given = before
+}
+
+// Whether [given] has a secret for a type that [f] takes zeros of. It takes room for them from a source then, which
+// gives none for secrets.
+positional fn takes_room(types: &Types.Table, f: Modules.Function, given: [u32]) -> bool {
+  for one in types.types(f.opens) {
+    let row = types.row(one)
+    if row.is.marks & .zeroed == .none { continue }
+    if types.row(given[row.is.count] else 0).traits & (.hides | .leads) != .none { return true }
+  }
+  return false
+}
+
+// Whether [given] has a secret for a type by whose values [f] decides.
+positional fn decides_secret(types: &Types.Table, f: Modules.Function, given: [u32]) -> bool {
+  return any(for n in 0..length(given) {
+    types.row(given[n]).traits & (.hides | .leads) != .none and Comparables.decides(f, n)
+  })
+}
+
+// Holds what a call hands over to the types of the parameters of its function.
+positional fn calls(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, step: Core.Step, of: u32) {
+  let f = m.functions.get(step.number) else { return }
+  let given = types.types(step.other)
+  if takes_room(&types, f, given) { find(&w, at, .room) }
+  if decides_secret(&types, f, given) { find(&w, at, .open) }
+  var k: u32 = 0
+  var nth: u32 = 0
+  for param in f.params.each(m.params.used()) {
+    if types.row(param.type).is.form == .behaviour {
+      let one = w.body.handed[sat(step.extra + nth)] else Core.Handed()
+      wrap(nth += 1)
+      hands(&w, &types, &m, at, one, param.type, given, of)
+      continue
+    }
+    let v = w.body.read(step, k)
+    wrap(k += 1)
+    if v == nowhere { continue }
+    // Code outside takes no secret, whatever a declaration says of it.
+    if f.role == .foreign {
+      let known = Secrecies.held(&w.s, &w.body, v)
+      if known.mask != 0 or known.shows != 0 { find(&w, at, .handed) }
+      continue
+    }
+    // What is open in the parameter is what the call gives for it.
+    let to = SecretShapes.put_in(&types, param.type, given)
+    let before = w.given
+    // What came out of `given` is the caller's own type: what the call gives says nothing of it.
+    w.given = if to == param.type then given else []
+    goes(&w, &types, &m, at, v, to, .handed)
+    w.given = before
+  }
+}
+
+// Holds what a call of a block that was handed over hands it.
+positional fn call_block(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, step: Core.Step, of: u32) {
+  let f = m.functions.get(of) else { return }
+  let param = f.params.each(m.params.used())[step.number] else Modules.Param()
+  let parts = types.parts(types.row(param.type).is.parts)
+  for k in 0..step.operands.count {
+    goes(&w, &types, &m, at, w.body.read(step, k), (parts[k] else Types.Part()).type, .handed)
+  }
+}
+
+// Holds the members of a struct that the source puts together to their types.
+positional fn members_made(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) {
+  let row = types.row(step.type)
+  if step.op == .make and (step.flags & .fresh == .none or row.is.form != .record) { return }
+  let allowed = SecretShapes.declared(&types, step.type, w.given)
+  if Secrecies.mask(&w.s, &w.body, step.value) & ~allowed != 0 { find(&w, at, .stored) }
+}
+
+// Looks at the step [at] of the function [of].
+positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, of: u32) {
+  let step = w.body.step(at)
+  match step.op {
+    branch {
+      if hidden(&w, step, 0) {
+        if step.flags & .choice != .none { sides(&w, at, step) } else { find(&w, at, .asks) }
+      }
+    }
+    choose, fault, wait, goes_on { if any_hidden(&w, step) { find(&w, at, .asks) } }
+    loop { if Secrecies.goes_by_secret(&w.s, &w.body, step) { find(&w, at, .asks) } }
+    check {
+      if any_hidden(&w, step) {
+        if Secrecies.asks_place(step.asks) {
+          find(&w, at, .address)
+        } else if step.to != nowhere or Core.may_end(step) {
+          find(&w, at, .asks)
+        }
+      }
+    }
+    element, offset { if hidden(&w, step, 1) { find(&w, at, .address) } }
+    place_at, read_acquire, stack_many, look_up, call_at { if any_hidden(&w, step) { find(&w, at, .address) } }
+    room {
+      if any_hidden(&w, step) { find(&w, at, .address) }
+      // What a source hands out may still be held by another name, as public bytes. A raw module answers for that.
+      if not m.is_raw and SecretShapes.behind(&types, step.type, w.given) != 0 { find(&w, at, .room) }
+    }
+    load, read { if hidden(&w, step, 0) { find(&w, at, .address) } }
+    store, write, write_release, exchange {
+      if hidden(&w, step, 0) { find(&w, at, .address) }
+      // An exchange that compares has the new word behind the one that it expects.
+      for k in 1..step.operands.count { stored(&w, &types, at, step, k) }
+    }
+    copy, move_elements {
+      if hidden(&w, step, 0) or hidden(&w, step, 1) or hidden(&w, step, 2) { find(&w, at, .address) }
+      let from = w.body.read(step, 1)
+      let is_mixed = from != nowhere and Secrecies.held(&w.s, &w.body, from).every and shows(&w, step, 0) == 0
+      if is_mixed or not SecretShapes.covers(&types, shows(&w, step, 0), shows(&w, step, 1)) { find(&w, at, .stored) }
+    }
+    fill {
+      if hidden(&w, step, 0) or hidden(&w, step, 2) { find(&w, at, .address) }
+      stored(&w, &types, at, step, 1)
+    }
+    // A view that a secret picked has its address and its length from the secret.
+    is_same, erase { if any_hidden(&w, step) { find(&w, at, .address) } }
+    make {
+      // The end of a slice is how many elements it shows, and that all may know.
+      let is = types.row(step.type).is
+      if is.form == .view and hidden(&w, step, 1) { find(&w, at, .address) }
+      members_made(&w, &types, at, step)
+    }
+    variant { members_made(&w, &types, at, step) }
+    pack {
+      if any_hidden(&w, step) or shows(&w, step, 1) != 0 { find(&w, at, .timing) }
+    }
+    call { calls(&w, &types, &m, at, step, of) }
+    answer { answers(&w, &types, &m, at, step) }
+    call_block { call_block(&w, &types, &m, at, step, of) }
+    call_host { if any_hidden(&w, step) { find(&w, at, .handed) } }
+    leave {
+      if step.to == nowhere and step.operands.count > 0 {
+        let f = m.functions.get(of) else { return }
+        goes(&w, &types, &m, at, w.body.read(step, 0), f.gives, .returned)
+      }
+    }
+    else { }
+  }
+  if (step.op == .call_at or step.op == .room) and w.s.holds { find(&w, at, .through) }
+  let is_timed = step.op != .pack and step.op != .branch and step.count > 0
+  if is_timed and varies(&w, &types, at, step) { find(&w, at, .timing) }
+}
+
+// What asks at the node [node].
+positional fn asker(tree: &Grammar.Tree, node: u32) -> [u8] {
+  return match tree.kind(node) {
+    If { "`if`" }
+    While { "`while`" }
+    For { "`for`" }
+    Match { "`match`" }
+    else { "statement" }
+  }
+}
+
+positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
+  var node = w.worst.node
+  let what = asker(&tree, node)
+  let kind = tree.kind(node)
+  // What a statement asks stands first in it.
+  if w.worst.why == .asks and (kind == .If or kind == .While or kind == .Match) { node = sat(node + 1) }
+  let at = tree.span(node)
+  match w.worst.why {
+    asks {
+      book.tell(
+        .SEC01,
+        at.start,
+        at.end,
+        "A secret controls this {a}\nnote: The branch can reveal it.\nhelp: Select a value with `if c then a else b`.",
+        what,
+        "",
+      )
+    }
+    address {
+      book.tell(.SEC02, at.start, at.end, Secrecies.secret_place, "", "")
+    }
+    timing {
+      book.tell(
+        .SEC03,
+        at.start,
+        at.end,
+        "This operation uses a secret\nnote: Timing may reveal it.\nhelp: Use constant-time operations.",
+        "",
+        "",
+      )
+    }
+    handed, returned, stored {
+      let why = w.worst.why
+      book.tell(
+        .SEC04,
+        at.start,
+        at.end,
+        "A secret flows into {a}\nnote: The destination is public.\nhelp: Mark its type `secret`.",
+        if why == .handed then "an argument" else if why == .returned then "a result" else "memory",
+        "",
+      )
+    }
+    shown {
+      book.tell(.SEC04, at.start, at.end, SecretShapes.shown_to_all, "", "")
+    }
+    written {
+      book.tell(.SEC04, at.start, at.end, SecretShapes.written_public, "", "")
+    }
+    side {
+      book.tell(
+        .SEC06,
+        at.start,
+        at.end,
+        "This branch may fail or write memory\nnote: Both branches run.\nhelp: Select between two safe results.",
+        "",
+        "",
+      )
+    }
+    behind {
+      book.tell(
+        .SEC04,
+        at.start,
+        at.end,
+        "This buffer is public\nnote: `reveal` exposes later writes.\nhelp: Store secrets in a separate buffer.",
+        "",
+        "",
+      )
+    }
+    open {
+      book.tell(
+        .SEC07,
+        at.start,
+        at.end,
+        "This call uses a secret type\nnote: The function may expose it.\nhelp: Use a function for `secret` values.",
+        "",
+        "",
+      )
+    }
+    room {
+      book.tell(
+        .SEC05,
+        at.start,
+        at.end,
+        "`room` cannot store secrets\nhelp: Use a stack buffer or a buffer from the caller.",
+        "",
+        "",
+      )
+    }
+    through {
+      book.tell(
+        .SEC09,
+        at.start,
+        at.end,
+        "A function with a secret calls by address\nnote: The target is unknown.\nhelp: Call it by name.",
+        "",
+        "",
+      )
+    }
+  }
+}
+
+/// Tells into [book] the first step of [body] that breaks a rule for secrets, by what [s] worked out for it. The body
+/// is the code of the function [of] of [m]. What it takes lasts as long as [from] says, and `false` says that this had
+/// not enough.
+export positional fn check(
+  s: &Secrecies.Secrecies,
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  of: u32,
+  body: &Core.Body,
+  tree: &Grammar.Tree,
+  book: &Said.Book,
+  from: &Memory.Source,
+) -> bool {
+  // A function that only hands another one on holds no secret, and can still have it handed one.
+  if not s.holds and length(body.handed) == 0 { return true }
+  let f = m.functions.get(of) else { return true }
+  let w = stack(Walk(body = body, s = s, given = [], home = f.node))
+  let seen = stack(Revealed.Revealed)
+  if s.holds and not seen.open(&types, &m, others, &body, &from) { return false }
+  for k in 0..length(body.steps) {
+    let at: u32 = wrap(k)
+    look(&w, &types, &m, at, of)
+    if seen.is_written(&s, &types, &m, &body, at) { find(&w, at, .behind) }
+  }
+  if seen.room.short { return false }
+  if w.worst.step != nowhere { say(&w, &tree, &book) }
+  return true
+}

@@ -1,0 +1,207 @@
+/// Conversions that a source writes, as `u32(x)`: whole numbers, fixed-point and floating-point ones, truth values,
+/// enums, flags and addresses.
+module Converting
+import Bounds
+import Core
+import Edges
+import Exacts
+import Kinds
+import Operators
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+/// The value [found], which stands at [x], as one of the type [type], for the call [node].
+export positional fn made(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  type: u32,
+  node: u32,
+  x: u32,
+) -> Writing.Found {
+  let d = &c.draft
+  if found.is == .broken or not c.s.is_known(type) { return c.broken() }
+  let to = c.s.row(type).is
+  if to.form != .plain { return other(&c, found, type, node, x) }
+  let lanes = max(to.lanes, 1)
+  if found.is == .exact {
+    if to.kind == .bool or to.kind == .ptr {
+      if to.kind == .ptr and c.s.m.exacts.is_whole(found.exact) {
+        return Operators.value(&c, d.number_in(type, c.s.m.exacts.end(found.exact), 0), type)
+      }
+      Operators.mismatch(&c, found, type, x)
+      return c.broken()
+    }
+    let single = Operators.spread(&c, type, 1)
+    let one = Operators.constant_in(&c, found.exact, single, x)
+    if one == nowhere { return c.broken() }
+    return Operators.value(&c, if lanes == 1 then one else broadcast(&c, one, type), type)
+  }
+  if found.is != .value {
+    Operators.mismatch(&c, found, type, x)
+    return c.broken()
+  }
+  let from = c.s.row(found.type).is
+  if from.form == .choice { return of_choice(&c, found, type, node, x) }
+  if from.form != .plain {
+    c.s.tell(
+      .T001,
+      x,
+      "This value has no numeric representation\nhelp: Use a number or a numbered enum.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  let has = max(from.lanes, 1)
+  if lanes == 1 and has > 1 and to.kind != .ptr and to.kind != .bool {
+    // Each lane by itself.
+    let each = Operators.spread(&c, type, has)
+    var made = single(&c, found, each, x)
+    // A widening keeps the numbers and so takes no step, but no shader has vectors of 128 bits: the value says its type.
+    if made == found.value and Operators.kind_of(&c, each).bytes() == 16 and Operators.kind_of(&c, found.type).bytes() < 16 {
+      made = d.pure(Core.Step(op = .wrap, type = each), stack([made]))
+    }
+    return if made == nowhere then c.broken() else Operators.value(&c, made, each)
+  }
+  if has != 1 and lanes != 1 {
+    c.s.tell(
+      .T001,
+      x,
+      "This constructor repeats a single number, but `{}` is already a `{a}`",
+      Typing.told(&c.s, found.type),
+      "",
+    )
+    return c.broken()
+  }
+  // What it repeats is a number of the lanes, or a whole one or a formula for those of a fixed-point type.
+  let goes = from.kind == to.kind
+      or (from.kind.is_integer() and to.kind.is_fixed())
+      or (d.is_loose(found.value) and not to.kind.is_float())
+  if lanes > 1 and not goes {
+    Operators.mismatch(&c, found, Operators.spread(&c, type, 1), x)
+    return c.broken()
+  }
+  if from.kind == .ptr or to.kind == .ptr {
+    if from.kind == to.kind { return found }
+    if not c.s.m.is_raw { return of_address(&c, x) }
+    if from.kind != .u64 and to.kind != .u64 and not (to.kind == .ptr and from.kind.is_integer()) {
+      Operators.mismatch(&c, found, type, x)
+      return c.broken()
+    }
+    if to.kind == .ptr { Operators.fits(&c, found.value, c.s.plain(.u64), x) }
+    return Operators.value(&c, d.pure(Core.Step(op = .raw, type = type), stack([found.value])), type)
+  }
+  if from.kind == .bool {
+    if to.kind == .bool { return found }
+    if not to.kind.is_integer() or lanes != 1 {
+      Operators.mismatch(&c, found, type, x)
+      return c.broken()
+    }
+    return Operators.value(&c, d.pure(Core.Step(op = .raw, type = type), stack([found.value])), type)
+  }
+  if to.kind == .bool {
+    Operators.mismatch(&c, found, type, x)
+    return c.broken()
+  }
+  let one = single(&c, found, Operators.spread(&c, type, has), x)
+  if one == nowhere { return c.broken() }
+  return Operators.value(&c, if has == lanes then one else broadcast(&c, one, type), type)
+}
+
+// [at] in each lane of the vector [type].
+positional fn broadcast(c: &Writing.Writer, at: u32, type: u32) -> u32 {
+  let lanes = min(c.s.row(type).is.lanes, 4)
+  let all = stack([at, at, at, at])
+  return c.draft.pure(Core.Step(op = .vector, type = type), all[0..lanes])
+}
+
+// The number [found] as one of [type], of as many lanes.
+positional fn single(c: &Writing.Writer, found: Writing.Found, type: u32, x: u32) -> u32 {
+  let d = &c.draft
+  let from = Operators.kind_of(&c, found.type)
+  let to = Operators.kind_of(&c, type)
+  if to.is_integer() {
+    if from.is_integer() {
+      Operators.fits(&c, found.value, type, x)
+      return found.value
+    }
+    // Dropping what stands behind the point needs a word for how.
+    c.s.tell(
+      .T001,
+      x,
+      "This decimal needs an integer conversion\nhelp: Use `round({})` or `floor({})`.\nplaceholder: round({})",
+      "",
+      "",
+    )
+    return nowhere
+  }
+  if to.is_float() {
+    if from == to { return found.value }
+    let own = if from.is_fixed() then Operators.rounded(&c, found.value, Operators.bare(&c, found.type), x)
+        else found.value
+    return d.pure(Core.Step(op = .to_float, type = type), stack([own]))
+  }
+  if from.is_float() {
+    c.s.tell(
+      .T001,
+      x,
+      "Floating-point results vary by machine\nhelp: Use fixed-point arithmetic throughout.",
+      "",
+      "",
+    )
+    return nowhere
+  }
+  if from.is_integer() {
+    // It stops at the ends of the type, but for those of a `unit64`, which are nearer than anybody would think.
+    if to == .unit64 { Operators.beside(&c, found.value, Bounds.between(-2, 1), to, x) }
+    return Operators.rounded(&c, found.value, type, x)
+  }
+  // From one fixed-point type to another: it is the same number, rounded, and has to lie in the new type.
+  if from != to and to == .unit64 {
+    let _ = d.check(.fits, stack([found.value]), type, x, c.fails)
+  }
+  return Operators.rounded(&c, found.value, type, x)
+}
+
+positional fn of_address(c: &Writing.Writer, x: u32) -> Writing.Found {
+  c.s.tell(.E012, x, "Using the pointer `{}` requires a `raw` module\nhelp: Pass a view instead.", "", "")
+  return c.broken()
+}
+
+// The number of a numbered enum or of flags.
+positional fn of_choice(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32, x: u32) -> Writing.Found {
+  let is = c.s.row(found.type).is
+  let to = Operators.kind_of(&c, type)
+  let _ = node
+  if is.marks & (.numbered | .set) == .none or not to.is_integer() or Operators.lanes_of(&c, type) != 1 {
+    c.s.tell(
+      if is.marks & (.numbered | .set) == .none then .T038 else .T001,
+      x,
+      if is.marks & (.numbered | .set) == .none
+          then "The variants of `{a}` have no numbers\nhelp: Give the enum an integer type and each variant a number."
+          else "This value has no numeric representation\nhelp: Use a number or a numbered enum.\nplaceholder: 0",
+      Typing.told(&c.s, found.type),
+      "",
+    )
+    return c.broken()
+  }
+  let d = &c.draft
+  let own = c.s.plain(is.kind)
+  let is_known = d.constant(found.value) != none
+  let number = d.constant(found.value) else Edges.End()
+  let one = if is_known then d.number_in(own, number, 0)
+      else d.pure(Core.Step(op = .raw, type = own), stack([found.value]))
+  Operators.fits(&c, one, type, x)
+  return Operators.value(&c, one, type)
+}
+
+// `T(x)` for a type that is no number of the language: it only keeps what has that type.
+positional fn other(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32, x: u32) -> Writing.Found {
+  if found.is == .value and found.type == type { return found }
+  let _ = node
+  Operators.mismatch(&c, found, type, x)
+  return c.broken()
+}

@@ -1,21 +1,21 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Attacking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, CodeKeys, Coded, Codes, Columns, Commands, Comments, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, FieldTimes, Files, Finding, Floats, Folders, FramePrograms, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Invited, CacheFiles, CachedModules, CachedTrials, LinkChecks, Linking, MachineNames, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, OneWorld, Os, Outcomes, PageBuilds, PageServing, Pages, Passing, Pe, Piecing, Planted, Planting, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, ShaderLinks, Shell, SessionCache, Shifts, SourceDigests, Symbols, Systems, Terminal, TickEnvs, Ticked, Timing, TrialCode, TrialCrews, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, Weavings, WebPages, Weighed, Why, Workloads, Workspace, HttpConnections, Replaying, PresentBuffers, CodeMaps, CommandTimes, Profiling, Sampler, Watched, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, TrialPasses, Askings, Consoling, Descriptions, InputLines, LineChannel, McpServing, Nodes, Pictures, Stills, Letters, Worktrees, SharedWords, Wrongs, Partings, Takers, KeptFiles, KeptPrograms, Namings, McpCommands, McpWorkers, CarriedNames, Rewriting, Scopes, Attending
+raw module Puckc takes Alterations, Answers, Arenas, Arrows, Asking, Askings, Attacking, Attending, Boards, Boots, Building, Builds, Bytes, CacheFiles, CachedModules, CachedTrials, CardTimes, CarriedNames, Cases, Changing, Checkout, Checkouts, Checks, Clocks, CodeAhead, CodeKeys, CodeMaps, Codes, Columns, Commands, Comments, Consoling, ContentStore, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Descriptions, DurableFiles, Each, Editing, Elf, Estimates, Expectations, Explaining, Faults, FieldTimes, FileAccess, FileErrors, Files, Floats, Folders, Followed, Formats, FramePrograms, Gates, Holders, Holdings, HttpConnections, Images, InputLines, Installs, Invited, KeptFiles, KeptPrograms, Letters, LineChannel, LinkChecks, Linking, MachineNames, McpCommands, McpServing, McpWorkers, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Namings, Nodes, OneWorld, Os, Outcomes, PageServing, Pages, Partings, Passing, Pe, Pictures, Planted, Planting, PresentBuffers, Priced, Probes, Profiling, Programs, Proving, Reached, Refactors, Renaming, Replaying, Replays, Reserves, Rewriting, Root, Running, Runs, Sampler, Saves, Scopes, Seeding, SessionCache, SessionSources, Sessions, ShaderLinks, SharedWords, Shell, Shifts, SourceDigests, Stills, StoreLocks, StorePaths, Stores, Symbols, Systems, Takers, Terminal, TickEnvs, TrialCode, TrialCrews, TrialPages, TrialPasses, TrialWeb, Twice, Types, Usage, Varied, Watched, Weavings, WebPages, Weighed, Why, Workloads, Workspace, Worktrees, Wrongs
 import Attacking
 import Asking
 import Attending
 import Building
 import CacheFiles
 import Changing
+import Checkouts
 import Checks
+import CommandLine
 import Commands
 import Cpu
 import Editing
 import Explaining
-import Finding
 import Fitting
 import Formats
 import Judging
-import LinkChecks
 import Linking
 import Lists
 import McpServing
@@ -24,24 +24,19 @@ import MemoryMap
 import Moving
 import Os
 import Outcomes
-import PageBuilds
 import Planting
-import Prices
 import Profiling
 import Proving
-import Ranked
 import Replaying
 import Renaming
 import Running
 import Seeding
 import Shell
-import Timing
+import Texts
 import Twice
 import Usage
-import Using
 import WebPages
 import Why
-import Workspace
 import Worktrees
 
 entry(start: ptr) -> u32 {
@@ -50,7 +45,7 @@ entry(start: ptr) -> u32 {
     Shell.warn("puckc needs ")
     Shell.warn(missing)
     Shell.warn(" to run.\n")
-    return 1
+    return CommandLine.failed
   }
   return Shell.run(work = address(command), start = start)
 }
@@ -59,130 +54,61 @@ fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) {
     Shell.say("puckc: the system gives no memory\n")
-    return 1
+    return CommandLine.failed
   }
-  let all = m.arguments() else { return 2 }
+  let all = m.arguments() else { return CommandLine.invalid }
+  let name = (all[0] else Shell.Path(text = "help")).text
+  if not Usage.accepts(&m, name, all[1..] else []) { return CommandLine.invalid }
   let rest = stack(Lists.List(Shell.Path))
-  if not put_rest(&m, all, &rest) { return 2 }
+  if not Checkouts.put_rest(&m, all, &rest) { return CommandLine.invalid }
   let caches = stack(Commands.Caches)
   Commands.begin(&m, &caches)
-  let code = done(&m, (all[0] else Shell.Path(text = "help")).text, rest.used())
+  let code = done(&m, name, rest.used())
   MemoryMap.say_highest(&m)
   // Whoever got no memory may have gone on without it, and then what the command says can lack something.
-  return if MemoryMap.say_full(&m) then max(code, 1) else code
-}
-
-// The options of every command that have a word behind them.
-const with_value: [[u8]] = ["--cores", "--cache-at", "--in", "--within"]
-
-// Puts the words of [all] behind the first one into [rest], without the options that every command takes: `--cores`
-// with a number and `--cache-at` with a folder, which win over `PUCK_CORES` and `PUCK_CACHE_AT`, `--in` with the folder
-// to work in, `--within` with the one that alone may be written, and `--cache-report`, `--cache-verify` and
-// `--cache-fault`, which add to `PUCK_CACHE` ([Shell.use_cache]). Nobody but [Cases] says `--cache-read-only`. Returns
-// `false` once it said what is wrong with one.
-positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(Shell.Path)) -> bool {
-  let number = m.variable("PUCK_CORES")
-  if number != "" and not m.hold(number) { return is_no_number("PUCK_CORES", number) }
-  var folder = m.variable("PUCK_CACHE_AT")
-  var at: u64 = 1
-  while at < length(all) bound 1024 {
-    let one = all[at]
-    // What stands behind this is for a program that the command starts.
-    if one.text == "--" {
-      m.room.push_all(&rest, all[at..])
-      break
-    }
-    at += 1
-    if one.text == "--cache-read-only" {
-      m.only_reads_cache = true
-      continue
-    }
-    if one.text == "--cache-report" or one.text == "--cache-verify" or one.text == "--cache-fault" {
-      m.use_cache(one.text[length("--cache-")..] else "")
-      continue
-    }
-    if not any(for option in with_value { option == one.text }) {
-      m.room.push(&rest, one)
-      continue
-    }
-    let next = (all[at] else Shell.Path()).text
-    at += 1
-    if one.text == "--in" {
-      if m.work_in(next) { continue }
-      let _ = Workspace.refuse(first = "`--in` takes a folder, and there is no `", second = next, third = "`")
-      return false
-    }
-    if one.text == "--cores" {
-      if not m.hold(next) { return is_no_number("--cores", next) }
-      continue
-    }
-    if next == "" {
-      let _ = Workspace.refuse(first = "`", second = one.text, third = "` takes a folder")
-      return false
-    }
-    if one.text == "--within" { m.within = m.whole(next) } else { folder = next }
-  }
-  if folder != "" {
-    m.shared = m.whole(folder)
-    if length(m.shared) > Shell.longest {
-      let _ = Workspace.refuse(first = "the path of the folder of `--cache-at` is too long", second = "", third = "")
-      return false
-    }
-  }
-  return true
-}
-
-positional fn is_no_number(name: [u8], number: [u8]) -> bool {
-  for text in stack(["puckc: `", name, "` takes a number of cores from 1 to 64, not `", number, "`\n"]) {
-    Shell.warn(text)
-  }
-  return false
+  return CommandLine.result_of(if MemoryMap.say_full(&m) then max(code, CommandLine.failed) else code)
 }
 
 // Does the command [word] with the words behind it. Returns the exit code.
 positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
-  if word == "ask" { return Asking.ask(&m, rest) }
-  if word == "attend" { return Attending.attend(&m, rest) }
-  if word == "check" { return Checks.check(&m, rest) }
-  if word == "build" { return Building.build(&m, rest) }
-  if word == "compose" { return Building.compose(&m, rest) }
-  if word == "explain" { return Explaining.explain(&m, rest) }
-  if word == "find" { return Finding.find(&m, rest) }
-  if word == "format" { return Formats.format(&m, rest) }
-  if word == "run" { return Running.run(&m, rest) }
-  if word == "hand" { return Attacking.hand(&m, rest) }
-  if word == "replay" { return Replaying.replay(&m, rest) }
-  if word == "serve" { return Running.serve(&m, rest) }
-  if word == "uses" { return Using.uses(&m, rest) }
-  if word == "why" { return Why.why(&m, rest) }
-  if word == "profile" { return Profiling.profile(&m, rest) }
-  if word == "prices" { return Prices.prices(&m, rest) }
-  if word == "measure" and any(for one in rest { one.text == "--judge" }) { return Judging.judge(&m, rest) }
-  if word == "measure" and any(for one in rest { one.text == "--fit" }) { return Fitting.fit(&m, rest) }
-  if word == "mcp" { return McpServing.serve(&m, rest) }
-  if word == "measure" { return Measuring.measure(&m, rest) }
-  if word == "facts" { return Ranked.facts(&m, rest) }
-  if word == "seed" { return Seeding.seed(&m, rest) }
-  if word == "link" { return Linking.link(&m, rest) }
-  if word == "links" { return LinkChecks.links(&m, rest) }
-  if word == "page" { return WebPages.page(&m, rest) }
-  if word == "cache" { return CacheFiles.cache(&m, rest) }
-  if word == "states" { return Outcomes.states(&m, rest) }
-  if word == "times" { return Timing.times(&m, rest) }
-  if word == "hashes" { return Twice.hashes(&m, rest) }
-  if word == "proofs" { return Proving.proofs(&m, rest) }
-  if word == "edits" { return Editing.edits(&m, rest) }
-  if word == "reference" { return PageBuilds.reference(&m, rest) }
-  if word == "change" { return Changing.change(&m, rest) }
-  if word == "move" { return Moving.move(&m, rest) }
-  if word == "plant" { return Planting.plant(&m, rest) }
-  if word == "rename" { return Renaming.rename(&m, rest) }
-  if word == "worktree" { return Worktrees.worktree(&m, rest) }
-  if word == "help" or word == "--help" or word == "-h" {
+  if word == CommandLine.verb_ask { return Asking.ask(&m, rest) }
+  if word == CommandLine.verb_attend { return Attending.attend(&m, rest) }
+  if word == CommandLine.verb_check { return Checks.check(&m, rest) }
+  if word == CommandLine.verb_build { return Building.build(&m, rest) }
+  if word == CommandLine.verb_compose { return Building.compose(&m, rest) }
+  if word == CommandLine.verb_explain { return Explaining.explain(&m, rest) }
+  if word == CommandLine.verb_format { return Formats.format(&m, rest) }
+  if word == CommandLine.verb_run { return Running.run(&m, rest) }
+  if word == CommandLine.verb_hand { return Attacking.hand(&m, rest) }
+  if word == CommandLine.verb_replay { return Replaying.replay(&m, rest) }
+  if word == CommandLine.verb_why { return Why.why(&m, rest) }
+  if word == CommandLine.verb_profile { return Profiling.profile(&m, rest) }
+  if word == CommandLine.verb_measure and any(for one in rest { one.text == CommandLine.opt_judge.word }) {
+    return Judging.judge(&m, rest)
+  }
+  if word == CommandLine.verb_measure and any(for one in rest { one.text == CommandLine.opt_fit.word }) {
+    return Fitting.fit(&m, rest)
+  }
+  if word == CommandLine.verb_mcp { return McpServing.serve(&m, rest) }
+  if word == CommandLine.verb_measure { return Measuring.measure(&m, rest) }
+  if word == CommandLine.verb_seed { return Seeding.seed(&m, rest) }
+  if word == CommandLine.verb_link { return Linking.link(&m, rest) }
+  if word == CommandLine.verb_page { return WebPages.page(&m, rest) }
+  if word == CommandLine.verb_cache { return CacheFiles.cache(&m, rest) }
+  if word == CommandLine.verb_states { return Outcomes.states(&m, rest) }
+  if word == CommandLine.verb_hashes { return Twice.hashes(&m, rest) }
+  if word == CommandLine.verb_proofs { return Proving.proofs(&m, rest) }
+  if word == CommandLine.verb_edits { return Editing.edits(&m, rest) }
+  if word == CommandLine.verb_change { return Changing.change(&m, rest) }
+  if word == CommandLine.verb_move { return Moving.move(&m, rest) }
+  if word == CommandLine.verb_plant { return Planting.plant(&m, rest) }
+  if word == CommandLine.verb_rename { return Renaming.rename(&m, rest) }
+  if word == CommandLine.verb_worktree { return Worktrees.worktree(&m, rest) }
+  if word == CommandLine.verb_help {
     let of = (rest[0] else Shell.Path()).text
-    if of != "" and of != "compiler" { return if Usage.say(of) then 0 else 2 }
+    if of != "" and of != "compiler" { return if Usage.say(of) then CommandLine.success else CommandLine.invalid }
     Usage.all(of != "")
-    return 0
+    return CommandLine.success
   }
   return Usage.tell(word)
 }

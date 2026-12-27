@@ -1,0 +1,70 @@
+/// `if c { } else { }` and `if let y = x { } else { }`, in halves around what stands in them.
+///
+/// Each half costs one step.
+module Branches
+import Core
+import Draft
+import Settling
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// What stands between the halves: the construct, what failed before, and how many names there were.
+export struct Ways { at: u32 = nowhere fails: u32 = nowhere names: u32 = 0 }
+
+/// Begins an `if` whose condition is [asked].
+export positional fn begins(c: &Writing.Writer, node: u32, asked: u32) -> Ways {
+  let d = &c.draft
+  let at = d.begin_way(
+    Core.Step(op = .branch, node = node),
+    stack([if asked == nowhere then d.number(c.s.plain(.bool), 1) else asked]),
+  )
+  let fails = c.fails
+  c.fails = nowhere
+  return Ways(at = at, fails = fails)
+}
+
+/// Begins the way of an `if let y = x`, in which [x] is read and the names lie.
+export positional fn tries(c: &Writing.Writer, node: u32, x: u32) -> Ways {
+  let d = &c.draft
+  let fails = c.fails
+  let at = d.begin_way(Core.Step(op = .attempt, node = node, other = x), [])
+  let names = d.locals.count
+  let _ = d.enter(at)
+  c.fails = at
+  return Ways(at = at, fails = fails, names = names)
+}
+
+/// Begins an `if let` of a block that a call can leave out, which [own] is.
+export positional fn asks_block(c: &Writing.Writer, node: u32, own: Draft.Local) -> Ways {
+  let d = &c.draft
+  let given = d.work(Core.Step(op = .given_block, type = c.s.plain(.bool), number = own.number), [])
+  let at = d.begin_way(Core.Step(op = .branch, node = node), stack([given]))
+  return Ways(at = at, fails = c.fails, names = d.locals.count)
+}
+
+/// Begins a way of the construct.
+export positional fn enters(c: &Writing.Writer, w: Ways) { let _ = c.draft.enter(w.at) }
+
+/// Ends it.
+export positional fn leaves(c: &Writing.Writer, w: Ways) {
+  c.draft.leave(w.at, [])
+  c.draft.end()
+}
+
+/// What an `if let` of `&units[k]` gives its name: what lies there, or what the optional there holds.
+export positional fn opened_place(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+  let is = c.s.row(found.type).is
+  if is.form != .maybe { return found }
+  let d = &c.draft
+  let flag = d.work(Core.Step(op = .load, type = c.s.plain(.bool)), stack([found.value]))
+  let _ = d.check(.given, stack([flag]), found.type, node, c.fails)
+  let step = Core.Step(op = .holding, type = d.place_type(is.of, found.writes), number = 1)
+  return Settling.place(&c, d.work(step, stack([found.value])), is.of, found.writes)
+}
+
+/// Ends the construct, and puts back what failed before it.
+export positional fn ends(c: &Writing.Writer, w: Ways) {
+  c.fails = w.fails
+  let _ = c.draft.close(w.at, [])
+}

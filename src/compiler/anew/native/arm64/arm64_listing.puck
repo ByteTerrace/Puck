@@ -1,0 +1,384 @@
+/// Prints an instruction of the table of [Arm64Instructions] as the manual writes it, with the names that llvm-objdump
+/// and gdb give the registers and the conditions.
+module Arm64Listing
+import Arenas
+import Arm64Instructions
+import Lists
+import Supplies
+import Texts
+
+positional fn say(r: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) { r.push_all(&to, text) }
+
+// The conditions, the extensions and the shifts by their numbers (Arm ARM C1.2.4, C1.2.3).
+const conditions = "eq ne cs cc mi pl vs vc hi ls ge lt gt le al nv"
+const extensions = "uxtb uxth uxtw uxtx sxtb sxth sxtw sxtx"
+const shifts = "lsl lsr asr ror"
+const lanes = "bhsd"
+
+// The system registers that the compiler reads or writes: the bits of each in `mrs` and `msr` (Arm ARM D24.2), and
+// its name at the same place.
+const system_bits: [u32] = [
+  0x5A20, 0x5A21, 0x5A10, 0x4000, 0x4020, 0x4030, 0x4031, 0x5801, 0x5CE8, 0x5F00, 0x5F01, 0x5F02, 0x4212, 0x5E82
+]
+const system_names: [[u8]] = [
+  "fpcr",
+  "fpsr",
+  "nzcv",
+  "midr_el1",
+  "id_aa64pfr0_el1",
+  "id_aa64isar0_el1",
+  "id_aa64isar1_el1",
+  "ctr_el0",
+  "pmccntr_el0",
+  "cntfrq_el0",
+  "cntpct_el0",
+  "cntvct_el0",
+  "currentel",
+  "tpidr_el0",
+]
+// The first of the 31 counters of events, `PMEVCNTR<n>_EL0`.
+const first_counter: u32 = 0x5F40
+
+// [value] in lowercase hexadecimal digits after 0x.
+positional fn put_hex(r: &Supplies.Supply, to: &Lists.List(u8), value: u64) {
+  r.push_all(&to, "0x")
+  let digits = stack([u8; Texts.longest_number])
+  r.push_all(&to, Texts.hexadecimal(value = value, least = 1, capitals = false, to = digits))
+}
+
+// The number behind the last `*` of [token], or 1.
+positional fn counted(token: [u8]) -> u32 in 0..=4096 {
+  var found: u32 in 0..=4096 = 1
+  var behind = false
+  for c in token {
+    if c == '*' {
+      behind = true
+      found = 0
+    } else if behind and Texts.is_digit(c = c) {
+      found = min(found * 10 + (c & 15), 4096)
+    }
+  }
+  return found
+}
+
+// What an operand reads of an instruction.
+struct One {
+  row: u16
+  word: u32
+  at: i64              // Where the instruction lies.
+}
+
+positional fn get(o: One, letter: u8) -> u32 { return Arm64Instructions.field(o.row, o.word, letter) }
+
+// A general register of 8 bytes if [wide], in which 31 is the stack pointer if [stack].
+positional fn put_general(r: &Supplies.Supply, to: &Lists.List(u8), number: u32, wide: bool, stack: bool) {
+  if number == 31 {
+    say(&r, &to, if stack then (if wide then "sp" else "wsp") else if wide then "xzr" else "wzr")
+    return
+  }
+  say(&r, &to, if wide then "x" else "w")
+  r.push_number(&to, number)
+}
+
+// The size of the lanes that a shift count [coded] with the size above it says: 0 for bytes to 3.
+positional fn shifted_size(coded: u32) -> u32 in 0..=3 {
+  let high = (coded >> 3) & 15
+  return if high >= 8 then 3 else if high >= 4 then 2 else if high >= 2 then 1 else 0
+}
+
+// The lanes of a vector register: how many of which size, as [form] says behind the dot of an operand.
+positional fn put_lanes(r: &Supplies.Supply, to: &Lists.List(u8), o: One, form: [u8]) {
+  let kind = form[0] else ' '
+  if length(form) != 1 or Texts.is_digit(c = kind) {
+    say(&r, &to, form)
+    return
+  }
+  let whole = o.get('q') == 1
+  let size_bits = o.get('z')
+  var size: u32 = size_bits
+  var all = whole
+  if kind == 'h' { all = false }
+  if kind == 'T' or kind == 'I' or kind == 'w' or kind == 'j' { all = true }
+  if kind == 'b' { size = 0 }
+  if kind == 'w' or kind == 'l' { size = (size_bits & 3) + 1 }
+  if kind == 'f' { size = 2 + (size_bits & 1) }
+  if kind == 'i' or kind == 'I' { size = shifted_size(o.get('i')) }
+  if kind == 'j' { size = shifted_size(o.get('i')) + 1 }
+  if kind == 'x' { size = min(tzcnt(o.get('x') | 16), 3) }
+  let count: u32 = (if all then 16u32 else 8) >> min(size, 4)
+  r.push_number(&to, count)
+  r.push(&to, lanes[min(size, 3)])
+}
+
+// The lane of a vector that the field `x` names with its size, or of that size the one that `i` names.
+positional fn put_lane(r: &Supplies.Supply, to: &Lists.List(u8), o: One, register: u32, by_number: bool) {
+  let chosen = o.get('x')
+  let size: u32 = min(tzcnt(chosen | 16), 3)
+  say(&r, &to, "v")
+  r.push_number(&to, register)
+  r.push(&to, '.')
+  r.push(&to, lanes[size])
+  r.push(&to, '[')
+  r.push_number(&to, if by_number then o.get('i') >> size else chosen >> (size + 1))
+  r.push(&to, ']')
+}
+
+positional fn put_system(r: &Supplies.Supply, to: &Lists.List(u8), bits: u32) {
+  for k in 0..length(system_bits) {
+    if system_bits[k] == bits {
+      say(&r, &to, system_names[k])
+      return
+    }
+  }
+  if bits >= first_counter and bits < first_counter + 31 {
+    say(&r, &to, "pmevcntr")
+    r.push_number(&to, bits - first_counter)
+    say(&r, &to, "_el0")
+    return
+  }
+  say(&r, &to, "s")
+  r.push_number(&to, 2 + ((bits >> 14) & 1))
+  say(&r, &to, "_")
+  r.push_number(&to, (bits >> 11) & 7)
+  say(&r, &to, "_c")
+  r.push_number(&to, (bits >> 7) & 15)
+  say(&r, &to, "_c")
+  r.push_number(&to, (bits >> 3) & 15)
+  say(&r, &to, "_")
+  r.push_number(&to, bits & 7)
+}
+
+// Where an operand leads: by [name], if the code refers to something that has one, or by its place.
+positional fn put_place(r: &Supplies.Supply, to: &Lists.List(u8), place: i64, name: [u8]) {
+  if length(name) > 0 { say(&r, &to, name) } else { put_hex(&r, &to, wrap(u64(place))) }
+}
+
+// Whether some register of the instruction that can be the stack pointer is.
+positional fn names_stack(o: One) -> bool {
+  let all = Arm64Instructions.operands_of(o.row)
+  for k in 0..6 {
+    let token = Texts.nth_part(all, ',', k)
+    if (token[0] else ' ') == 'P' and o.get(token[1] else ' ') == 31 { return true }
+  }
+  return false
+}
+
+// Whether the extension of the instruction is a plain shift: all bits of the register, beside the stack pointer.
+positional fn is_plain(o: One) -> bool {
+  let wide = o.get('f') == 1
+  return o.get('o') == (if wide then 3 else 2) and names_stack(o)
+}
+
+// Whether the operand [token] says nothing in this instruction, so that it is not printed.
+positional fn is_left_out(o: One, token: [u8]) -> bool {
+  let kind = token[0] else ' '
+  let letter = token[1] else ' '
+  return if kind == 'L' or kind == 'M' then o.get(letter) == 0
+      else if kind == 'Y' then o.get(letter) == 0 and o.get('s') == 0
+      else if kind == 'O' then is_plain(o) and o.get('s') == 0
+      else false
+}
+
+// Memory: the operand [token] from its `[` on.
+positional fn put_memory(r: &Supplies.Supply, to: &Lists.List(u8), o: One, token: [u8]) {
+  say(&r, &to, "[")
+  put_general(&r, &to, o.get(token[1] else ' '), true, true)
+  let by = counted(token)
+  let third = token[2] else ' '
+  let fourth = token[3] else ' '
+  if third == ']' {
+    say(&r, &to, "]")
+    if fourth == '+' {
+      say(&r, &to, ", #")
+      let past: i64 = wrap(Arm64Instructions.signed_field(o.row, o.word, 'i') * by)
+      r.push_number(&to, past)
+    }
+    return
+  }
+  if fourth == 'U' or fourth == 'I' {
+    let number: i64 = if fourth == 'U' then wrap(i64(o.get('i')) * by)
+        else wrap(Arm64Instructions.signed_field(o.row, o.word, 'i') * by)
+    let writes_back = Texts.ends_with(text = token, end = "!")
+    if number != 0 or writes_back {
+      say(&r, &to, ", #")
+      r.push_number(&to, number)
+    }
+    say(&r, &to, if writes_back then "]!" else "]")
+    return
+  }
+  // A register, extended and shifted.
+  let extension = o.get('o')
+  say(&r, &to, ", ")
+  put_general(&r, &to, o.get(fourth), extension & 1 == 1, false)
+  let shifted = o.get('s') == 1
+  if extension != 3 or shifted {
+    say(&r, &to, ", ")
+    say(&r, &to, if extension == 3 then "lsl" else Texts.nth_part(extensions, ' ', extension))
+    if shifted {
+      say(&r, &to, " #")
+      r.push_number(&to, by)
+    }
+  }
+  say(&r, &to, "]")
+}
+
+// The operand [token] of the instruction, which [is_left_out] does not leave out.
+positional fn put_operand(r: &Supplies.Supply, to: &Lists.List(u8), o: One, token: [u8], name: [u8]) {
+  let kind = token[0] else ' '
+  let letter = token[1] else ' '
+  let more = token[min(2, length(token))..]
+  let value = o.get(letter)
+  let wide = o.get('f') == 1
+  if kind == '[' {
+    put_memory(&r, &to, o, token)
+  } else if kind == '=' {
+    say(&r, &to, token[min(1, length(token))..])
+  } else if kind == 'R' or kind == 'P' {
+    put_general(&r, &to, value, wide, kind == 'P')
+  } else if kind == 'X' or kind == 'W' {
+    put_general(&r, &to, value, kind == 'X', false)
+  } else if kind == 'E' {
+    put_general(&r, &to, value, wide and o.get('o') & 3 == 3, false)
+  } else if kind == 'B' or kind == 'H' or kind == 'S' or kind == 'D' or kind == 'Q' {
+    r.push(&to, Texts.lowercase(c = kind))
+    r.push_number(&to, value)
+  } else if kind == 'F' {
+    let size = o.get('z')
+    r.push(&to, if size == 0 then 's' else if size == 1 then 'd' else 'h')
+    r.push_number(&to, value)
+  } else if kind == 'Z' {
+    r.push(&to, lanes[o.get('z') & 3])
+    r.push_number(&to, value)
+  } else if kind == 'V' {
+    say(&r, &to, "v")
+    r.push_number(&to, value)
+    say(&r, &to, ".")
+    put_lanes(&r, &to, o, more[min(1, length(more))..])
+  } else if kind == 'G' or kind == 'g' {
+    put_lane(&r, &to, o, value, kind == 'g')
+  } else if kind == 'T' {
+    say(&r, &to, "{")
+    for k in 0..counted(token) {
+      if k > 0 { say(&r, &to, ", ") }
+      say(&r, &to, "v")
+      let register: u32 = (value + k) & 31
+      r.push_number(&to, register)
+      say(&r, &to, ".16b")
+    }
+    say(&r, &to, "}")
+  } else if kind == 'U' {
+    say(&r, &to, "#")
+    put_hex(&r, &to, u64(value) * counted(token))
+  } else if kind == '#' {
+    say(&r, &to, "#")
+    let number: u64 = u64(value) * counted(token)
+    r.push_number(&to, number)
+  } else if kind == 'K' {
+    say(&r, &to, "#")
+    put_hex(&r, &to, Arm64Instructions.run_of(value, wide) else 0)
+  } else if kind == '@' {
+    say(&r, &to, "#")
+    put_hex(&r, &to, u64((value << 5) | o.get('i')))
+  } else if kind == '<' {
+    say(&r, &to, "#")
+    let count: u32 = clamp(i64(counted(token)) - 1 - value, 0, 63)
+    r.push_number(&to, count)
+  } else if kind == '{' or kind == '}' {
+    let bits: u32 = 8u32 << shifted_size(value)
+    say(&r, &to, "#")
+    r.push_number(&to, if kind == '{' then sat(value - bits) else sat(2 * bits - value))
+  } else if kind == '^' {
+    say(&r, &to, "#")
+    r.push_number(&to, (o.get('f') << 5) | value)
+  } else if kind == 'L' {
+    say(&r, &to, "lsl #12")
+  } else if kind == 'M' {
+    say(&r, &to, "lsl #")
+    let count: u64 = 16 * u64(value)
+    r.push_number(&to, count)
+  } else if kind == 'Y' {
+    say(&r, &to, Texts.nth_part(shifts, ' ', value))
+    say(&r, &to, " #")
+    r.push_number(&to, o.get('s'))
+  } else if kind == 'O' {
+    let count = o.get('s')
+    say(&r, &to, if is_plain(o) then "lsl" else Texts.nth_part(extensions, ' ', value))
+    if count != 0 {
+      say(&r, &to, " #")
+      r.push_number(&to, count)
+    }
+  } else if kind == 'C' or kind == 'N' {
+    say(&r, &to, Texts.nth_part(conditions, ' ', if kind == 'N' then value ^ 1 else value))
+  } else if kind == 'J' {
+    put_place(&r, &to, wrap(o.at + 4 * Arm64Instructions.signed_field(o.row, o.word, 'i')), name)
+  } else if kind == 'A' {
+    let far: i64 = Arm64Instructions.signed_field(o.row, o.word, 'i') * 4 + o.get('l')
+    let place: i64 = if more == "*" then wrap((o.at & ~0xFFFi64) + far * 4096) else wrap(o.at + far)
+    put_place(&r, &to, place, name)
+  } else if kind == '%' {
+    put_system(&r, &to, value)
+  }
+}
+
+/// Puts the text of the instruction [word], which is one of the [row] and lies at [at], at the end of [to]. A place in
+/// the code is told by its address, or by [name] if that is not empty: what the instruction refers to outside itself.
+export fn write(r: &Supplies.Supply, to: &Lists.List(u8), row: u16, word: u32, at: i64, name: [u8]) {
+  let o = One(row = row, word = word, at = at)
+  let called = Arm64Instructions.name_of(row)
+  say(&r, &to, called)
+  // A condition that is part of the name stands at it, and what follows is the first operand.
+  let glued = Texts.ends_with(text = called, end = ".")
+  var between = if glued then "" else " "
+  let all = Arm64Instructions.operands_of(row)
+  for k in 0..6 {
+    let token = Texts.nth_part(all, ',', k)
+    if length(token) == 0 or is_left_out(o, token) { continue }
+    say(&r, &to, between)
+    between = if glued and k == 0 then " " else ", "
+    put_operand(&r, &to, o, token, name)
+  }
+}
+
+/// The same for a word of which nobody knows the row: as another name of that if there is one, and as `.inst` with the
+/// word for one that the table does not have.
+export fn write_word(r: &Supplies.Supply, to: &Lists.List(u8), word: u32, at: i64, name: [u8]) {
+  if let row = Arm64Instructions.read(word, false) {
+    write(r = &r, to = &to, row = row, word = word, at = at, name = name)
+    return
+  }
+  say(&r, &to, ".inst ")
+  put_hex(&r, &to, word)
+}
+
+positional fn prints(word: u32, text: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  let to = stack(Lists.List(u8))
+  write_word(r = &r, to = &to, word = word, at = 0x1000, name = "")
+  return not r.short and to.used() == text
+}
+
+example {
+  prints(0xAA0103E0, "mov x0, x1")
+  prints(0x91000420, "add x0, x1, #0x1")
+  prints(0xD3481C20, "lsl x0, x1, #56")
+  prints(0x4E218400, "add v0.16b, v0.16b, v1.16b")
+  prints(0x9B017C00, "mul x0, x0, x1")
+  prints(0xC8DFFC20, "ldar x0, [x1]")
+  prints(0xD65F03C0, "ret")
+  prints(0x1A9F17E0, "cset w0, eq")
+  prints(0xF8E08020, "swpal x0, x0, [x1]")
+  prints(0x0E31B800, "addv b0, v0.8b")
+  prints(0x8B216FE0, "add x0, sp, x1, lsl #3")
+  prints(0xB8E103E2, "ldaddal w1, w2, [sp]")
+  prints(0xC8E1FC62, "casal x1, x2, [x3]")
+  prints(0xF140103F, "cmp x1, #0x4, lsl #12")
+  prints(0x3CE27820, "ldr q0, [x1, x2, lsl #4]")
+  prints(0x4EA11C20, "mov v0.16b, v1.16b")
+  prints(0xA9BF7BFD, "stp x29, x30, [sp, #-16]!")
+  prints(0x54000041, "b.ne 0x1008")
+  prints(0x00000001, "udf #1")
+  prints(0xD53B4400, "mrs x0, fpcr")
+}

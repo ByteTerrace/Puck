@@ -26,6 +26,16 @@ export const least: End = End(laps = -farthest)
 /// More than every number.
 export const most: End = End(laps = farthest)
 
+// The last number before [most].
+const last: End = End(at = greatest(i256), laps = farthest - 1)
+
+/// [a] as the lower end of a range. Of one past the last number only that is known: it is beyond it, and nobody knows
+/// how far. So a part of it, or it and a number below zero, can be any.
+export positional fn as_low(a: End) -> End { return if a == most then last else a }
+
+/// The same as the higher end of one.
+export positional fn as_high(a: End) -> End { return if a == least then last.turned() else a }
+
 // The words of a number here: those of 256 bits, and one for the laps.
 const words: u64 = 5
 
@@ -162,6 +172,36 @@ export positional fn rest(a: End, b: End) -> End {
   return a.minus(a.quotient(b).times(b))
 }
 
+/// The greatest number that divides both [a] and [b], which are above zero.
+export positional fn common_divisor(a: End, b: End) -> End {
+  var x = a
+  var y = b
+  while y != End() bound 1024 {
+    let left = x.rest(y)
+    x = y
+    y = left
+  }
+  return x
+}
+
+/// Whether [a] over [p] is at most [b] over [q], for a [p] and a [q] above zero. Two products that go past the last end
+/// are not the same number, so it is `false` where nobody knows it.
+export positional fn is_ratio_within(a: End, p: End, b: End, q: End) -> bool {
+  return ratios_hold(a, p, b, q, false)
+}
+
+/// The same for whether it is less.
+export positional fn is_ratio_below(a: End, p: End, b: End, q: End) -> bool { return ratios_hold(a, p, b, q, true) }
+
+positional fn ratios_hold(a: End, p: End, b: End, q: End, is_strict: bool) -> bool {
+  if p.is_far() or q.is_far() { return false }
+  let by = common_divisor(p, q)
+  let x = a.times(q.quotient(by))
+  let y = b.times(p.quotient(by))
+  if (x.is_far() and x.near() > 0) or (y.is_far() and y.near() < 0) { return false }
+  return if is_strict then x.is_below(y) else x.is_within(y)
+}
+
 /// [a] divided by 2 to the power of [by], and rounded down.
 export positional fn shifted(a: End, by: u32 in 0..256) -> End {
   if by == 0 or a.is_far() { return a }
@@ -256,6 +296,29 @@ property(a: i256, b: i256) {
   let y = of(b)
   x.plus(y).minus(y) == x and x.minus(y) == y.minus(x).turned() and x.plus(y).is_below(x) == (b < 0)
   x.plus(x) == x.times(of(2)) and x.plus(x).shifted(1) == x
+}
+
+example {
+  let far = power(250)
+  not of(3).is_ratio_within(of(1), of(2), of(1)) and of(3).is_ratio_within(of(2), of(3), of(2))
+  // Both sides go past the last end here, and either could be the greater one.
+  not far.is_ratio_within(of(1), far, of(4099)) and not far.is_ratio_within(of(3), far.more(1), of(8191))
+  not most.is_ratio_within(of(1), most, of(1)) and not least.is_ratio_within(of(1), least, of(1))
+  least.is_ratio_below(of(1), of(0), of(1)) and of(0).is_ratio_below(of(1), most, of(1))
+  far.turned().is_ratio_within(of(1), far, of(8191)) and far.is_ratio_within(far, of(1), of(1))
+  common_divisor(power(240), of(3000)) == of(8) and common_divisor(of(7), of(1)) == of(1)
+  // Past the last number there is no telling how far.
+  most.as_low().is_below(most) and most.as_low().more(1) == most and most.as_high() == most
+  least.is_below(least.as_high()) and least.as_high().more(-2) == least and of(-7).as_low() == of(-7)
+}
+
+property(a: i64, p: u32 in 1.., b: i64, q: u32 in 1.., up: u32 in 0..=200) {
+  let is_so = i128(a) * q <= i128(b) * p
+  let is_less = i128(a) * q < i128(b) * p
+  of(a).is_ratio_within(of(p), of(b), of(q)) == is_so and of(a).is_ratio_below(of(p), of(b), of(q)) == is_less
+  // The steps of a formula can be as fine as they like.
+  let by = power(up)
+  of(a).is_ratio_within(of(p).times(by), of(b), of(q).times(by)) == is_so
 }
 
 property(a: u256, b: u256 in 1..) {

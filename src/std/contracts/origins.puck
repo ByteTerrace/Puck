@@ -93,3 +93,31 @@ export fn number_pools(types: [Layouts.Type], text: [u8], block: &[u8], instance
     numbered(h = &h, tick = tick, out = place)
   }
 }
+
+// Whether [out] begins the digest of [bytes] (`spec/arithmetic.md` §4). A text stands in these as its length in two
+// bytes and then itself.
+fn begins(bytes: [u8], out: [u8]) -> bool {
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = bytes, out = digest)
+  let front: [u8] = digest
+  return out == (front[0..length(out)] else "")
+}
+
+example {
+  let out = stack([u8; 12])
+  draws(out = out, world = "wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww", instance = "one")
+  begins(bytes = "puck.draw.v1\0wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww\u{3}\0one", out = out)
+  source_draws(out = out, source = "die", block = "")
+  begins(bytes = "puck.source.v1\0\u{3}\0die\0\0", out = out)
+}
+
+// The way to a population: the instance, a member, an element and the tick (`spec/layout.md` §3).
+example {
+  let h = stack(Sha256.Hasher(u8))
+  number(h = &h, instance = "a")
+  through(h = &h, key = "k")
+  past(h = &h, index = 3)
+  let out = stack([u8; 4])
+  numbered(h = &h, tick = 7, out = out)
+  begins(bytes = "puck.population.v1\0\u{1}\0a\u{1}\0k\u{3}\0\0\0\u{7}\0\0\0\0\0\0\0", out = out)
+}

@@ -1,0 +1,121 @@
+/// How a test plays the module that it stands in: it makes a state and calls the `tick` or the `begin` with that and
+/// with what a world would give. An input that the call leaves out is zeros.
+///
+///     let own = stack(State)
+///     tick(own = &own, keys = &keys)       // the first tick, then the second one, and so on
+module Playing
+import Core
+import Writing
+import Draft
+import Lists
+import Modules
+import Views
+
+const nowhere: u32 = Core.nowhere
+
+/// The state that [node] names, `State` of this module or `Keys.State` of another, or 0 if it names none.
+export positional fn state_named(c: &Writing.Writer, node: u32) -> u32 {
+  if c.s.kind(node) == .Name {
+    if c.s.word(node, 0) != "State" or c.draft.find(c.s.name(node, 0)) != nowhere { return 0 }
+    return if c.s.meaning(c.s.name(node, 0)).means == .nothing then c.s.m.state else 0
+  }
+  if c.s.kind(node) != .Select or c.s.kind(c.s.first(node)) != .Name or c.s.word(node, 2) != "State" { return 0 }
+  if c.draft.find(c.s.name(node, 0)) != nowhere or c.s.meaning(c.s.name(node, 0)).means != .nothing { return 0 }
+  let m = &c.s.home_of(c.s.module_named(c.s.name(node, 0)))[0] else { return 0 }
+  return if Modules.shown(&m, c.s.name(node, 2)) == none then m.state else 0
+}
+
+/// The function that the `tick`, or the `begin`, of the module is, or [Core.nowhere]. A `begin` of a further module
+/// that a test brought here is not one of this.
+export positional fn played(c: &Writing.Writer, role: Modules.Role) -> u32 {
+  return first_position(for one in c.s.m.functions.used() where one.role == role and one.marks & .imported == .none)
+      else nowhere
+}
+
+/// The function that a call of [name] in a test plays, or [Core.nowhere].
+export positional fn named(c: &Writing.Writer, name: [u8]) -> u32 {
+  if not c.is_test { return nowhere }
+  return if name == "tick" then played(&c, .tick) else if name == "begin" then played(&c, .begin) else nowhere
+}
+
+/// The function that `stack(State)` plays, which is the `begin` of the module, or [Core.nowhere]. A test that calls
+/// `begin` anywhere has it when it says.
+export positional fn begins(c: &Writing.Writer) -> u32 {
+  let node = c.test.node
+  let calls = any(for at in node..max(node, c.s.tree.node(node).next) {
+    c.s.kind(at) == .Invoke and c.s.kind(c.s.first(at)) == .Name and c.s.word(at, 0) == "begin"
+  })
+  return if calls then nowhere else played(&c, .begin)
+}
+
+/// The name of the first input with the state of another module that the code of [node] reads, or 0.
+export positional fn reads_owner(c: &Writing.Writer, node: u32) -> u32 {
+  for at in node..max(node, c.s.tree.node(node).next) {
+    if c.s.kind(at) != .Name { continue }
+    let what = c.s.declared(c.s.name(at, 0))
+    if what.means == .input and (c.s.m.inputs.get(what.at) else Modules.Input()).is_owner { return c.s.name(at, 0) }
+  }
+  return 0
+}
+
+/// Has the test [node] count the ticks that it plays, from 1, if it plays some or asks how long a script waits.
+export positional fn begin(c: &Writing.Writer, node: u32) {
+  c.ticks = nowhere
+  let asks = any(for at in node..max(node, c.s.tree.node(node).next) {
+    is_tick(&c, at) or (c.s.kind(at) == .Select and c.s.tree.tokens.text(sat(c.s.tree.node(at).end - 1)) == "ticks_left")
+  })
+  if not asks { return }
+  let long = c.s.plain(.u64)
+  c.ticks = c.draft.declare(Draft.Local(type = long, stands = .value, value = c.draft.number(long, 1), changes = true))
+}
+
+/// Whether [node] is a call that plays the `tick`.
+export positional fn is_tick(c: &Writing.Writer, node: u32) -> bool {
+  return c.is_test
+      and c.s.kind(node) == .Invoke
+      and c.s.kind(c.s.first(node)) == .Name
+      and c.s.word(node, 0) == "tick"
+      and c.s.meaning(c.s.name(node, 0)).means == .nothing
+}
+
+/// Puts into [given] the node of the value that the arguments [args] give each input. Returns whether they are right,
+/// and tells what is not.
+export positional fn matched(c: &Writing.Writer, args: u32, given: &[u32]) -> bool {
+  Views.fill(to = given, value = nowhere)
+  var next: u64 = 0
+  var is_right = c.s.count(args) > 0 and c.s.word(c.s.first(args), 0) == "own"
+  var one = if is_right then c.s.after(args, c.s.first(args)) else nowhere
+  while one != nowhere and is_right bound nowhere {
+    let name = c.s.word(one, 0)
+    // They stand in the order in which the module has them.
+    while next < length(given) and c.s.text((c.s.m.inputs.get(next) else Modules.Input()).name) != name bound nowhere {
+      next += 1
+    }
+    if next >= length(given) or (c.s.m.inputs.get(next) else Modules.Input()).is_number {
+      is_right = false
+    } else {
+      given[next] = c.s.first(one)
+      next += 1
+    }
+    one = c.s.after(args, one)
+  }
+  if is_right { return true }
+  let text = stack(Lists.List(u8))
+  c.s.kept.push_all(&text, "(own = &own")
+  for input in c.s.m.inputs.used() {
+    if input.is_number { continue }
+    c.s.kept.push_all(&text, ", ")
+    c.s.kept.push_all(&text, c.s.text(input.name))
+    c.s.kept.push_all(&text, " = ")
+    c.s.kept.push_all(&text, c.s.text(input.name))
+  }
+  c.s.kept.push(&text, ')')
+  c.s.tell(
+    .T018,
+    args,
+    "A test takes state first, then inputs in this order: `{a}`\nplaceholder: {a}",
+    text.used(),
+    "",
+  )
+  return false
+}

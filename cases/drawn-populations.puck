@@ -1,0 +1,31 @@
+/// A population that a `property` draws lies in room of its own, with the ticks at which its scripts go on: who starts
+/// one writes there and nowhere else. In the state those ticks lie far behind the population, and what lies so far
+/// behind the drawn one keeps what it had: buffers of the block, or what else was drawn for it.
+module DrawnPopulations
+
+struct Unit { hp: u32 in 0..=9 = 0 }
+state { units: [Unit; ..=70] more: [u32; 900] n: u32 = 0 }
+
+script live(u: &Unit, by: u32 in 0..=9) {
+  u.hp = by
+  wait 1
+  u.hp = 0
+}
+
+fn wake(of: &units, by: u32 in 0..=9) { for (id, u) in &of { u.live(by = by) } }
+
+fn mixed(all: [u32]) -> u64 {
+  var made: u64 = 0
+  for x in all { made = hash(x, made) }
+  return made
+}
+
+property(of: &units, by: u32 in 0..=9, beside: [u32; 256]) {
+  let own = stack([u32; 256])
+  for i in 0..256 { own[i] = 7 }
+  let was = mixed(all = beside)
+  wake(of = &of, by = by)
+  mixed(all = beside) == was
+  for x in own { x == 7 }
+  for u in of { u.live.running }
+}

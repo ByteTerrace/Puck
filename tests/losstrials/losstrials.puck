@@ -16,7 +16,7 @@
 /// It asks the channel over a socket of `Os`, so it takes the folder of the system. To link it for Windows, and for
 /// Linux with `src/host/linux` and `--platform linux`:
 ///
-///     puckc link tests/losstrials src/puckc/httpconnections.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/losstrials.exe
+///     puckc link tests/losstrials src/puckc/httpconnections.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/losstrials.exe
 ///
 /// `src/channel` links with `src/compiler`, `src/node/plans.puck`, `src/node/refusals.puck`, `src/node/players.puck`,
 /// `src/puckc/httpconnections.puck`, `src/host/channeldownloads.puck`, `src/host/release.puck`, `src/host/gates.puck`,

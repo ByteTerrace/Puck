@@ -1,0 +1,182 @@
+/// Where the memory that a view in a struct shows can come from, by what modules put into such structs
+/// ([Summaries.Shapes]): the ways to the sources, from the same start as the way to the view.
+///
+/// Whether something that was given back took a view with it is asked for each pair of the two, and the answer lies in
+/// chains of copies of sources, which branch at each step. So for each type and way the ends of the chains are worked
+/// out once, and who asks goes over a short list. They last until more is known of the shapes.
+module WhereFrom
+import Abodes
+import Growable
+import Indexes
+import Lists
+import Memory
+import Spans
+import Summaries
+import Supplies
+import Types
+
+// How many copies of copies are followed, and how many views of what other views show.
+const most_copies: u32 = 3
+const most_shown: u32 = 2
+
+/// Which list a row is: that of the places of which a source may be a copy, itself among them, that of the sources from
+/// which the memory of a view may be, or that of the views that may show the same, itself among them.
+export enum Which: u8 { copies = 0 givers = 1 views = 2 }
+
+/// One question and where its answer lies.
+export struct Row { type: u32 = 0 which: Which = .copies path: u128 = 0 ways: Spans.Span = Spans.Span() }
+
+/// What was asked so far.
+export struct Known {
+  room: Supplies.Supply
+  rows: Lists.List(Row)
+  ways: Lists.List(u128)
+  index: Indexes.Index
+  facts: u32               // How many facts there were.
+}
+
+/// Opens [k], which holds nothing, with memory from [from].
+export positional fn open(k: &Known, from: &Memory.Source) {
+  k.room.open(&from)
+  k.facts = 0
+  forget(&k)
+}
+
+positional fn forget(k: &Known) {
+  let rows = stack(Lists.List(Row))
+  k.rows = rows
+  let ways = stack(Lists.List(u128))
+  k.ways = ways
+  let index = stack(Indexes.Index)
+  k.index = index
+}
+
+/// The ways to the places of which the source at [path] in memory of [type] may be a copy, and first that itself.
+export positional fn copies(
+  k: &Known,
+  types: &Types.Table,
+  facts: &Summaries.Shapes,
+  type: u32,
+  path: u128,
+) -> [u128] {
+  if let had = known(&k, &facts, type, path, .copies) { return had }
+  let all = stack(Lists.List(u128))
+  k.room.push(&all, path)
+  var next: u32 = 0
+  for _ in 0..most_copies {
+    let end = all.count
+    for nth in next..end { along_facts(&k, &types, &facts, type, all.get(nth) else 0, .copy, &all) }
+    if all.count == end { break }
+    next = end
+  }
+  return note(&k, type, path, .copies, all.used())
+}
+
+/// The ways to the sources from which the memory that lies behind the view at [path] in memory of [type] may be.
+export positional fn givers(
+  k: &Known,
+  types: &Types.Table,
+  facts: &Summaries.Shapes,
+  type: u32,
+  path: u128,
+) -> [u128] {
+  if let had = known(&k, &facts, type, path, .givers) { return had }
+  let taken = stack(Lists.List(u128))
+  for one in views(&k, &types, &facts, type, path) { along_facts(&k, &types, &facts, type, one, .taken, &taken) }
+  let all = stack(Lists.List(u128))
+  for one in taken.used() {
+    for way in copies(&k, &types, &facts, type, one) { if not has(&all, way) { k.room.push(&all, way) } }
+  }
+  return note(&k, type, path, .givers, all.used())
+}
+
+/// The ways to the views that the one at [path] in memory of [type] may have been read from, and first that itself.
+export positional fn views(
+  k: &Known,
+  types: &Types.Table,
+  facts: &Summaries.Shapes,
+  type: u32,
+  path: u128,
+) -> [u128] {
+  if let had = known(&k, &facts, type, path, .views) { return had }
+  let all = stack(Lists.List(u128))
+  k.room.push(&all, path)
+  var next: u32 = 0
+  for _ in 0..most_shown {
+    let end = all.count
+    for nth in next..end { along_facts(&k, &types, &facts, type, all.get(nth) else 0, .shows, &all) }
+    if all.count == end { break }
+    next = end
+  }
+  return note(&k, type, path, .views, all.used())
+}
+
+// Puts the ways of [Summaries.Lies.source] of all facts [how] into [to] that say something of [path] in memory of
+// [type], each once.
+positional fn along_facts(
+  k: &Known,
+  types: &Types.Table,
+  facts: &Summaries.Shapes,
+  type: u32,
+  path: u128,
+  how: Summaries.How,
+  to: &Lists.List(u128),
+) {
+  for q in 0..Abodes.steps(path) + 1 {
+    let around = Abodes.begun(path, q)
+    let own = Abodes.type_at(&types, type, around)
+    if own == 0 { continue }
+    let rest = Abodes.rest(path, q)
+    var nth = facts.first(own)
+    while nth != 0 bound greatest(u32) {
+      let fact = facts.row(nth)
+      nth = fact.next
+      if fact.how != how or Abodes.along(fact.view, rest) == .apart { continue }
+      // What is said of a member of the view says nothing of the whole.
+      if how != .copy and Abodes.steps(fact.view) > Abodes.steps(rest) { continue }
+      let way = Abodes.joined(around, fact.source)
+      if not has(&to, way) { k.room.push(&to, way) }
+    }
+  }
+}
+
+positional fn has(all: &Lists.List(u128), way: u128) -> bool { return any(for one in all.used() { one == way }) }
+
+positional fn of_row(type: u32, path: u128, which: Which, seed: u64) -> u64 {
+  let words: u64x4 = (type, wrap(path & 0xFFFFFFFFFFFFFFFF), wrap(path >> 64), u8(which))
+  return hash(words, seed)
+}
+
+positional fn known(k: &Known, facts: &Summaries.Shapes, type: u32, path: u128, which: Which) -> [u128]? {
+  if k.facts != facts.rows.count {
+    k.facts = facts.rows.count
+    forget(&k)
+    return none
+  }
+  let rows: [Row] = k.rows.used()
+  let at = k.index.find(
+    hash = (seed) { of_row(type, path, which, seed) },
+    same = (n) { is_row(rows[n] else Row(), type, path, which) },
+  ) else { return none }
+  return (rows[at] else Row()).ways.of(k.ways.used()) else []
+}
+
+positional fn is_row(one: Row, type: u32, path: u128, which: Which) -> bool {
+  return one.type == type and one.path == path and one.which == which
+}
+
+positional fn note(k: &Known, type: u32, path: u128, which: Which, all: [u128]) -> [u128] {
+  let next: u32 in 0..=Indexes.most = k.rows.count else { return all }
+  let rows: [Row] = k.rows.used()
+  let found: u32? = Growable.find_or_insert(
+    into = &k.index,
+    hash = (seed) { of_row(type, path, which, seed) },
+    number = next,
+    same = (n) { is_row(rows[n] else Row(), type, path, which) },
+    from = &k.room.from,
+  )
+  if found == none { k.room.mark_short() }
+  let ways = k.room.put_all(&k.ways, all)
+  k.room.push(&k.rows, Row(type = type, which = which, path = path, ways = ways))
+  return all
+}

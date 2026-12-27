@@ -2,12 +2,12 @@
 
 `fuzz` makes programs by chance, each with the answer that it has to give, and
 tries a compiler with them. The [entry](fuzz.puck) is a program of its own.
-It starts `puckc` through the [host](../../src/host/README.md). With `--web` that runs each program as WebAssembly too, and
+It starts `puckc` through the [host](../../src/host/README.md). With `--platform web` that runs each program as WebAssembly too, and
 with `--passes` what the [passes](../../src/puckc/README.md) make of it in the interpreter.
 With `--invited` their code has the copies that the [price model](../../src/compiler/invited.puck) puts in the place of
 calls, as a linked program has it. Without it nothing tries those, so take it before a merge.
 
-    fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--passes] [--invited]] [--out <dir>] [--shrink [--tries <n>]]
+    fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--platform web] [--passes] [--invited]] [--out <dir>] [--shrink [--tries <n>]]
 
 | Kind | What its programs do |
 |---|---|
@@ -81,7 +81,7 @@ the library with `=>`.
 
 ## Build it
 
-    bootstrap/seed/puckc link tools/fuzz --platform linux --out out/fuzz/fuzz
+    bootstrap/seed/puckc link tools/fuzz --platform linux --out-file out/fuzz/fuzz
 
 For Windows take `--platform windows` and `out/fuzz/fuzz.exe`.
 To check it, give `check` the same paths, and `src/system/*.puck` with
@@ -197,7 +197,7 @@ in those, and in the lanes that shift by counts of their own, `rows` finds in 3,
 
 Places like `i % 7` came in after a loop over `a[t % 3]` had taken the remainder of its first turn for a number known
 before the loop, and read on from there. In 3,000 programs `rows` finds that in 143 and 150, at two seeds, as a read
-outside all memory or as a wrong number. With `--web` it finds 146 and 155: the WebAssembly was one that a browser would
+outside all memory or as a wrong number. With `--platform web` it finds 146 and 155: the WebAssembly was one that a browser would
 refuse.
 
 Raw code may share its memory with other threads, so the compiler takes nothing there for known. That

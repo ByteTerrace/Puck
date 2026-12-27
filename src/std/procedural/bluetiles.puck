@@ -18,7 +18,7 @@ export const count = 16
 
 // A tile is so many steps wide, and what lies near a corner or an edge so many. The points near the corners and edges are
 // as many as their share of the area.
-const wide: i32 = 65536
+export const wide: i32 = 65536
 const rim: i32 = wide / 8
 const near_corner = 4
 const near_edge = 12
@@ -72,7 +72,7 @@ fn order(all: &[Spot], known: u64) {
   let n = length(all)
   if known >= n { return }
   for k in known..n {
-    let rank = u32(((k - known) * 2 + 1) * 128 / (n - known)) else 255
+    let rank = u32(((k - known) * 2 + 1) * 128 / (n - known)) else greatest(u8)
     var best = k
     var far: i64 = -1
     for at in k..n {

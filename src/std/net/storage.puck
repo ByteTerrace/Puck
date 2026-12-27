@@ -143,7 +143,7 @@ export positional fn take_range(
   let range = HttpRequests.header(&response, "Content-Range")
   let total = Texts.parse_u64(text = Texts.nth_part(range, '/', 1)) else greatest(u64)
   if not is_there {
-    if response.status != 416
+    if response.status != u32(HttpMessages.Status.range_not_satisfiable)
         or total == greatest(u64)
         or call.from < total
         or range != j.room.joined(["bytes */", j.room.decimal(total)]) {
@@ -156,7 +156,7 @@ export positional fn take_range(
   }
   t.kind = HttpRequests.header(&response, "Content-Type")
   call.got = length(response.body)
-  if response.status == 206 {
+  if response.status == u32(HttpMessages.Status.partial_content) {
     let last = sat(sat(call.from + call.got) - 1)
     if total == greatest(u64)
         or call.got == 0
@@ -414,7 +414,7 @@ positional fn go(w: &Work, j: &Jobs.Job, lanes: u32) -> bool {
   while true unbounded {
     let running = atomic_add(u32, address(w.running), 0)
     if running == 0 { break }
-    Surroundings.wait(address(w.running), running, 1000000000)
+    Surroundings.wait(address(w.running), running, Surroundings.second)
   }
   if atomic_add(u32, address(w.failed), 0) == 0 { return true }
   if j.why == .nothing { return j.fail(.failed, ["a part did not go through"]) }

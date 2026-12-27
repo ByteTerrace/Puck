@@ -3,6 +3,7 @@
 raw module Answers
 import CachedModules
 import Checkout
+import Checkouts
 import Documents
 import Excerpts
 import Grammar
@@ -82,7 +83,7 @@ positional fn store_of(a: &Answer) -> &[KeptPrograms.Store] where length(result)
 }
 
 fn no_memory() -> bool {
-  let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+  let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   return false
 }
 

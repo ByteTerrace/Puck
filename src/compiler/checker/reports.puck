@@ -12,6 +12,7 @@ import Checking
 import Handed
 import Peopled
 import Pir
+import ReportPlaces
 import Scripts
 import TellDeclared
 import Texts
@@ -25,8 +26,8 @@ export const conditions_at: u32 = 8
 export const most_conditions: u32 = 16
 /// Then whether both sides of a line with `=>` are the same, where [Swaps] can put the right one for the left one, and
 /// in front of that, one after another, whatever has to hold for it.
-export const used_at: i64 = 24
-export const asks_at: i64 = 25
+export const used_at: i64 = ReportPlaces.used_at
+export const asks_at: i64 = ReportPlaces.asks_at
 /// Then whether the line is at what stands behind its `via`.
 export const answer_at: i64 = 26
 const left_at: i64 = 32

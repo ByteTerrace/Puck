@@ -229,23 +229,32 @@ const others: [Other] = [
   (110, "Ins"), (111, "Del"), (125, "Super"), (126, "Super")
 ]
 
+// The keys that write letters have the first numbers of [Controls], below this one.
+const places = 128
+// A letter stands below its key in one number.
+const place_at = 24
+// The signs of ASCII, which the font has.
+const signs_end = 128
+
 /// What the keys write on the layout that the player has, by their places. It is a part of the state of a world, and
 /// the node tells one key in each tick ([PlayerDevices.State.letter]) until all are known, and again when the layout
 /// changes.
-export struct Letters { of: [u32; 128] }
+export struct Letters { of: [u32; places] }
 
 /// A letter as a tick has it.
-export fn told(place: u32 in 0..128, scalar: u32 in 0..Utf8.scalar_end) -> u32 { return (place << 24) | scalar }
+export fn told(place: u32 in 0..places, scalar: u32 in 0..Utf8.scalar_end) -> u32 {
+  return (place << place_at) | scalar
+}
 
 /// Takes what a tick told.
 export fn learn(letters: &Letters, letter: u32) {
-  if letter != 0 { letters.of[(letter >> 24) & 127] = letter & 0xFFFFFF }
+  if letter != 0 { letters.of[(letter >> place_at) & (places - 1)] = letter & ((1 << place_at) - 1) }
 }
 
 /// Writes to [room] the word for the key at [place]: the letter that the layout writes there, as a capital if it is one
 /// of `a` to `z`, or else [word].
 export fn key_word(letters: &Letters, place: u32 in 0..256, room: &[u8; 4]) -> [u8] {
-  let scalar = if place < 128 then letters.of[place] else 0
+  let scalar = if place < places then letters.of[place] else 0
   if scalar <= ' ' or scalar >= Utf8.scalar_end { return word(control = place, family = .keys) }
   let shown = if scalar >= 'a' and scalar <= 'z' then scalar - 32 else scalar
   let one = Utf8.encode(scalar = shown)
@@ -327,7 +336,7 @@ export fn look(control: u32, family: GamepadModels.Family) -> Look {
 /// The picture of a key that writes [scalar], one of [Letters.of]. The font has the Latin capitals, digits and a few
 /// signs. For any other the key is bare, and a program writes the letter over it.
 export fn look_of_letter(scalar: u32) -> Look {
-  return with_points(look = Look(shape = .key, sign = if scalar < 128 then scalar else 0, color = plain))
+  return with_points(look = Look(shape = .key, sign = if scalar < signs_end then scalar else 0, color = plain))
 }
 
 fn with_points(look: Look) -> Look {
@@ -347,40 +356,59 @@ fn signs_of(control: u32, family: GamepadModels.Family) -> Look {
   return match control {
     Controls.left_trigger { look_of_button(nth = 8, family = family) }
     Controls.right_trigger { look_of_button(nth = 9, family = family) }
-    Controls.first_half..=355 { Look(shape = .stick, sign = 'L' | ((to_left + (control & 3)) << 8), color = plain) }
-    356..=359 { Look(shape = .stick, sign = 'R' | ((to_left + (control & 3)) << 8), color = plain) }
+    Controls.first_half..=Controls.first_half + 3 {
+      Look(shape = .stick, sign = 'L' | ((to_left + (control & 3)) << 8), color = plain)
+    }
+    Controls.first_half + 4..=Controls.first_half + 7 {
+      Look(shape = .stick, sign = 'R' | ((to_left + (control & 3)) << 8), color = plain)
+    }
     Controls.left_stick { Look(shape = .stick, sign = 'L', color = plain) }
     Controls.right_stick { Look(shape = .stick, sign = 'R', color = plain) }
     Controls.turning { Look(shape = .pill, sign = turn, color = plain) }
     Controls.right_touchpad, Controls.left_touchpad { Look(shape = .plate, sign = 0, color = plain) }
     Controls.first_click { Look(shape = .mouse, sign = 'L', color = plain) }
-    321 { Look(shape = .mouse, sign = 'R', color = plain) }
-    322 { Look(shape = .mouse, sign = 'M', color = plain) }
+    Controls.first_click + 1 { Look(shape = .mouse, sign = 'R', color = plain) }
+    Controls.first_click + 2 { Look(shape = .mouse, sign = 'M', color = plain) }
     Controls.mouse { Look(shape = .mouse, sign = 0, color = plain) }
-    323..=335 { Look(shape = .mouse, sign = '4' + min(control - 323, 5), color = plain) }
+    Controls.first_click + 3..=Controls.wheel_up - 1 {
+      Look(shape = .mouse, sign = '4' + min(control - (Controls.first_click + 3), 5), color = plain)
+    }
     Controls.wheel_left { Look(shape = .mouse, sign = to_left, color = plain) }
     Controls.wheel_right { Look(shape = .mouse, sign = to_right, color = plain) }
     Controls.wheel_up { Look(shape = .mouse, sign = to_up, color = plain) }
     Controls.wheel_down { Look(shape = .mouse, sign = to_down, color = plain) }
-    Controls.first_finger..=394 {
-      Look(shape = .plate, sign = '1' + (control - Controls.first_finger) % 10, color = plain)
+    Controls.first_finger..=Controls.pen {
+      Look(shape = .plate, sign = '1' + (control - Controls.first_finger) % Controls.fingers, color = plain)
     }
     else { Look() }
   }
 }
 
+// The keys that have a sign and not their name, by the numbers of [Controls].
+const key_backspace = 14
+const key_enter = 28
+const left_control = 29
+const left_shift = 42
+const right_shift = 54
+const key_space = 57
+const right_control = 97
+const key_up = 103
+const key_left = 105
+const key_right = 106
+const key_down = 108
+
 fn look_of_key(control: u32) -> Look {
   let sign: u32 = match control {
     0 { return Look() }
-    103 { to_up }
-    105 { to_left }
-    106 { to_right }
-    108 { to_down }
-    57 { letters_of("SPC") }
-    28 { letters_of("ENT") }
-    14 { letters_of("BSP") }
-    42, 54 { letters_of("SHFT") }
-    29, 97 { letters_of("CTRL") }
+    key_up { to_up }
+    key_left { to_left }
+    key_right { to_right }
+    key_down { to_down }
+    key_space { letters_of("SPC") }
+    key_enter { letters_of("ENT") }
+    key_backspace { letters_of("BSP") }
+    left_shift, right_shift { letters_of("SHFT") }
+    left_control, right_control { letters_of("CTRL") }
     else {
       let text = word(control = control, family = .keys)
       var all = letters_of(text)

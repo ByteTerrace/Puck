@@ -1,0 +1,18 @@
+/// A sum that can leave its type says nothing of what a function leaves open where the place does: it goes into any
+/// type that holds it. A number of a type says that before the place.
+module TypesThatThePlaceSays
+fn most(x: T) -> T where T in integer { return greatest(T) }
+fn down(x: T, to: T in 1..) -> T in 0..=x where T in unsigned { return x - x % to }
+positional fn whole(count: u32) -> u64 { return down(x = count + 7, to = 8) }
+positional fn of_a_sum(count: u32) -> u64 { return most(x = count + 7) }
+positional fn of_a_number(count: u32) -> u64 { return most(x = count) }
+positional fn in_a_formula(count: u32) -> u64 { return most(x = count * 2) / 2 + 1 }
+positional fn beside(count: u8) -> u64 { return count + most(x = 5) / 2 }
+
+example {
+  whole(4294967295) == 4294967296
+  of_a_sum(3) == 18446744073709551615
+  of_a_number(3) == 4294967295
+  in_a_formula(3) == 9223372036854775808
+  beside(3) == 130
+}

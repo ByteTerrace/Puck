@@ -1,0 +1,427 @@
+/// What is found out about the core of a function before a step of it is written: how many ways go on behind each
+/// construct, which values are read behind the one in which they are made, which values somebody needs and of which all
+/// pieces, what a block reads around it, and which loops can ask at their end whether they turn again.
+///
+/// One walk over the steps for each question, so the cost is that of the function.
+module Surveying
+import Core
+import Lists
+import Lowered
+import Spans
+import Weaving
+
+const nowhere: u32 = Lowered.nowhere
+
+// Forgets what is known of the function before.
+export positional fn renews(w: &Weaving.Loom) {
+  let count = length(w.l.body.steps)
+  w.ways = w.l.c.room.zeros(count)
+  w.fails = w.l.c.room.zeros(count)
+  w.goes_out = w.l.c.room.zeros(count)
+  w.stands_in = w.l.c.room.zeros(count)
+  w.nests = w.l.c.room.zeros(count)
+  w.opened = w.l.c.room.zeros(count)
+  w.is_small = w.l.c.room.zeros(count)
+  w.used = w.l.c.room.zeros(length(w.l.body.values))
+  w.brought = w.l.c.room.zeros(count)
+  w.indexed = w.l.c.room.zeros(count)
+  w.last_read = w.l.c.room.zeros(length(w.l.body.values))
+  w.needed = w.l.c.room.zeros(length(w.l.body.values))
+  w.says = Lists.List(memory = [])
+  w.exits = Lists.List(memory = [])
+  w.tails = Lists.List(memory = [])
+  w.joins = Lists.List(memory = [])
+  w.goals = Lists.List(memory = [])
+  w.values = Lists.List(memory = [])
+  w.types = Lists.List(memory = [])
+  w.heads = Lists.List(memory = [])
+  w.links = Lists.List(memory = [])
+  w.handed = Lists.List(memory = [])
+  w.changed = Lists.List(memory = [])
+  w.blocks = Lists.List(memory = [])
+  w.held = Spans.Span()
+  w.threads = Spans.Span()
+}
+
+// Puts behind [to] the values that the region [region] reads and that are made around it.
+export positional fn captures(w: &Weaving.Loom, region: u32, to: &Lists.List(u32)) {
+  let own = Weaving.region(&w, region)
+  for at in own.first..max(own.first, own.end) {
+    if not Weaving.is_reached(&w, at) { continue }
+    let step = w.l.body.step(at)
+    for v in w.l.body.reads(step) { captured(&w, own, v, &to) else { break } }
+    if step.op == .check and step.to != nowhere {
+      let second = Weaving.region_of(&w, step.to).beside
+      for nth in 0..Weaving.region(&w, second).params.count {
+        captured(&w, own, w.l.body.operands[u64(step.extra) + nth] else nowhere, &to) else { break }
+      }
+    }
+  }
+}
+
+positional fn captured(w: &Weaving.Loom, own: Core.Region, v: u32, to: &Lists.List(u32)) depth 70 bound 4096 {
+  let value = w.l.body.value(v)
+  if value.is == .none or value.is == .constant or value.is == .unset { return }
+  let maker = w.l.body.maker(v)
+  // A shader has no addresses, so a place, such as the state, is not handed to a block: the block reads there by
+  // itself ([Showing]), with the numbers that the way there is made of, such as an index.
+  if w.l.is_carded() and w.l.type_at(v) != 0 {
+    for one in w.l.body.reads(maker) { captured(&w, own, one, &to) }
+    return
+  }
+  if maker.op == .make or maker.op == .variant {
+    for one in w.l.body.reads(maker) { captured(&w, own, one, &to) }
+    return
+  }
+  // Where it is made is within the region, or its value was handed to the block.
+  var inner = value.region
+  for _ in 0..greatest(u32) {
+    let around = Weaving.region(&w, inner)
+    if inner != 0 and around.first == own.first and around.end == own.end and around.owner == own.owner { return }
+    if around.owner == nowhere { break }
+    inner = around.parent
+  }
+  if not any(for had in to.used() { had == v }) { w.l.c.room.push(&to, v) }
+}
+
+// Whether something in the region [region] reads what the node says of the tick.
+export positional fn asks_env(w: &Weaving.Loom, region: u32) -> bool {
+  // A stage has no tick to ask: what it reads of the state and of the node is pushed to it.
+  if w.l.is_carded() { return false }
+  let own = Weaving.region(&w, region)
+  return any(for at in own.first..max(own.first, own.end) { reads_env(w.l.body.step(at).op) })
+}
+
+positional fn reads_env(op: Core.Op) -> bool { return op == .clock or op == .draw or op == .input }
+
+// Whether something in the region [region] calls what the function itself was handed, or hands it on.
+export positional fn passes_on(w: &Weaving.Loom, region: u32) -> bool {
+  let own = Weaving.region(&w, region)
+  return any(for at in own.first..max(own.first, own.end) { is_passed(&w, w.l.body.step(at)) })
+}
+
+positional fn is_passed(w: &Weaving.Loom, step: Core.Step) -> bool {
+  if step.op == .call_block { return true }
+  if step.op != .call or step.region != 0 { return step.op == .call and hands_param(&w, step) }
+  return hands_param(&w, step)
+}
+
+positional fn hands_param(w: &Weaving.Loom, step: Core.Step) -> bool {
+  let f = w.l.heads.functions[step.number] else { return false }
+  var nth: u32 = 0
+  for k in 0..f.params.count {
+    let param = w.l.heads.params[i64(f.params.at) + k] else { break }
+    if w.l.row(param.type).is.form != .behaviour { continue }
+    let one = w.l.body.handed[u64(step.extra) + nth] else Core.Handed()
+    wrap(nth += 1)
+    if one.is == .param { return true }
+  }
+  return false
+}
+
+// Counts the ways that go on behind each construct, and notes which leave what is around them.
+export positional fn surveys(w: &Weaving.Loom) {
+  let regions = w.l.body.regions
+  for r in 0..u32(min(length(regions), greatest(u32))) {
+    let own = regions[r]
+    var at = own.first
+    while at < own.end bound greatest(u32) {
+      w.stands_in[at] = r else { break }
+      at = Weaving.behind(&w, at)
+    }
+  }
+  for at in 0..u32(min(length(w.l.body.steps), greatest(u32))) {
+    if not Weaving.is_reached(&w, at) { continue }
+    let own = w.l.body.step(at)
+    // A loop whose turns somebody asks about counts them.
+    if own.op == .turns_left or (own.op == .check and own.asks == .turns and not Weaving.is_proved(&w, at)) {
+      if u64(own.number) < length(w.indexed) { w.indexed[own.number] = true }
+    }
+    for v in w.l.body.reads(own) {
+      if let last = &w.last_read[v..][0..1] { last[0] = max(last[0], at) }
+    }
+    match own.op {
+      leave {
+        if let one = &w.ways[own.to..][0..1] { if own.to != nowhere { one[0] = sat(one[0] + 1) } }
+        leaves_around(&w, at, own.to)
+      }
+      again, answer { leaves_around(&w, at, own.to) }
+      check {
+        if own.to == nowhere or not Weaving.is_open(&w, at) { continue }
+        if let one = &w.fails[own.to..][0..1] { one[0] = sat(one[0] + 1) }
+        leaves_around(&w, at, own.to)
+      }
+      else { }
+    }
+  }
+  for at in 0..u32(min(length(w.l.body.steps), greatest(u32))) {
+    if w.l.body.step(at).region != 0 { w.is_small[at] = ends_soon(&w, at) else { return } }
+  }
+}
+
+// Finds what is read behind the construct in which it is made.
+export positional fn brings(w: &Weaving.Loom) {
+  let steps = w.l.body.steps
+  let found = stack(Lists.List(Brought))
+  for at in 0..u32(min(length(steps), greatest(u32))) {
+    if not Weaving.is_reached(&w, at) { continue }
+    let own = steps[at] else { break }
+    for v in w.l.body.reads(own) { reads_at(&w, at, v, &found) else { break } }
+  }
+  for one in found.used() {
+    let had = w.brought[one.of] else { continue }
+    if had.count > 0 { continue }
+    // All that belong to one construct, side by side.
+    let from = w.values.count
+    for other in found.used() { if other.of == one.of { w.l.c.room.push(&w.values, other.v) } }
+    w.brought[one.of] = Spans.since(at = from, end = w.values.count) else { return }
+  }
+}
+
+// That the value [v] is made in the construct [of] and read behind it.
+export struct Brought { of: u32 = 0 v: u32 = 0 }
+
+// Notes for each construct that the step [at] does not stand in, but the value [v] that it reads was made in.
+positional fn reads_at(w: &Weaving.Loom, at: u32, v: u32, to: &Lists.List(Brought)) depth 70 bound 4096 {
+  let own = w.l.body.value(v)
+  if own.is == .none or own.is == .constant or own.is == .param or own.is == .unset { return }
+  let maker = w.l.body.maker(v)
+  if maker.op == .make or maker.op == .variant {
+    // It is what it is made of.
+    for one in w.l.body.reads(maker) { reads_at(&w, at, one, &to) }
+    return
+  }
+  var region = own.region
+  for _ in 0..greatest(u32) {
+    let around = Weaving.region(&w, region)
+    if around.owner == nowhere or (at >= around.first and at < around.end) { return }
+    if not any(for had in to.used() { had.of == around.owner and had.v == v }) {
+      w.l.c.room.push(&to, Brought(of = around.owner, v = v))
+    }
+    region = around.parent
+  }
+}
+
+// Notes that a way leaves all that stands around the step [at] up to the construct [to].
+positional fn leaves_around(w: &Weaving.Loom, at: u32, to: u32) {
+  var region = w.stands_in[at] else { return }
+  while true bound greatest(u32) {
+    let owner = Weaving.region(&w, region).owner
+    if owner == nowhere or owner == to { return }
+    w.goes_out[owner] = true else { return }
+    region = w.stands_in[owner] else { return }
+  }
+}
+
+// Whether what comes behind the construct [at] is no more than where the way goes, so that it can be written for each
+// way by itself.
+positional fn ends_soon(w: &Weaving.Loom, at: u32) -> bool {
+  let end = Weaving.end_around(&w, at)
+  var next = Weaving.behind(&w, at)
+  for _ in 0..4 {
+    if next >= end { return false }
+    let own = w.l.body.step(next)
+    if own.op == .leave or own.op == .answer { return true }
+    if own.op != .make and own.op != .variant and own.op != .note { return false }
+    next = sat(next + 1)
+  }
+  return false
+}
+
+// What a step hands on needs as much as what takes it behind: the steps to ask again when more is needed of a value.
+struct Behind { step: u32 next: u32 }
+
+struct Demand {
+  heads: &[u32]                  // Of each value one more than the first of [behind] that hands on to it.
+  behind: Lists.List(Behind)
+  fresh: Lists.List(u32)         // The values of which more is needed than was asked about.
+}
+
+/// Marks the values that somebody reads, and those of which all pieces are needed. Loops go round, so a step is asked
+/// again as often as more is needed of what it hands on to, which happens twice at most for each value.
+export positional fn asks(w: &Weaving.Loom) {
+  let steps = w.l.body.steps
+  let d = stack(Demand)
+  d.heads = w.l.c.room.zeros(length(w.l.body.values))
+  for at in 0..u32(min(length(steps), greatest(u32))) { hands_on_to(&w, &d, at) }
+  for n in 0..length(steps) {
+    let at = u32(length(steps) - 1 - n) else { break }
+    asks_of(&w, &d, w.l.body.step(at))
+  }
+  var next: u32 = 0
+  while next < d.fresh.count bound greatest(u32) {
+    let v = d.fresh.get(next) else { break }
+    next = sat(next + 1)
+    let value = w.l.body.value(v)
+    let taking = if value.is == .atom then value.of else v
+    var link = d.heads[taking] else 0
+    while link != 0 bound greatest(u32) {
+      let one = d.behind.get(link - 1) else { break }
+      asks_of(&w, &d, w.l.body.step(one.step))
+      link = one.next
+    }
+  }
+}
+
+// Notes to which values the step [at] hands on what it reads.
+positional fn hands_on_to(w: &Weaving.Loom, d: &Demand, at: u32) {
+  let own = w.l.body.step(at)
+  match own.op {
+    leave {
+      if own.to == nowhere { return }
+      let to = w.l.body.step(own.to)
+      for nth in 0..to.count { taken_by(&w, &d, sat(to.value + nth), at) }
+    }
+    again { takes_all(&w, &d, Weaving.region_of(&w, own.to).params, at) }
+    loop { takes_all(&w, &d, Weaving.region(&w, own.region).params, at) }
+    check {
+      if own.to != nowhere {
+        let second = Weaving.region_of(&w, own.to).beside
+        takes_all(&w, &d, Weaving.region(&w, second).params, at)
+      }
+    }
+    make, variant { taken_by(&w, &d, own.value, at) }
+    else { }
+  }
+}
+
+positional fn takes_all(w: &Weaving.Loom, d: &Demand, params: Spans.Span, at: u32) {
+  for nth in 0..params.count { taken_by(&w, &d, sat(params.at + nth), at) }
+}
+
+positional fn taken_by(w: &Weaving.Loom, d: &Demand, v: u32, at: u32) {
+  let head = d.heads[v] else { return }
+  w.l.c.room.push(&d.behind, Behind(step = at, next = head))
+  d.heads[v] = d.behind.count else { return }
+}
+
+positional fn asks_of(w: &Weaving.Loom, d: &Demand, own: Core.Step) {
+  let reads = w.l.body.reads(own)
+  match own.op {
+    leave {
+      let to = w.l.body.step(own.to)
+      for nth in 0..u32(min(length(reads), 1 << 20)) {
+        asks_like(&w, &d, reads[nth], if own.to == nowhere then nowhere else sat(to.value + nth))
+      }
+    }
+    again {
+      let params = Weaving.region_of(&w, own.to).params
+      for nth in 0..u32(min(length(reads), 1 << 20)) { asks_like(&w, &d, reads[nth], sat(params.at + nth)) }
+    }
+    loop {
+      let params = Weaving.region(&w, own.region).params
+      for nth in 0..u32(min(length(reads), 1 << 20)) {
+        asks_like(&w, &d, reads[nth], if nth < params.count then sat(params.at + nth) else nowhere)
+      }
+    }
+    check {
+      // A check of one value needs the numbers of it that it asks about, and hands others to its second region.
+      for v in reads { marks(&w, &d, v, own.asks == .keeps) }
+      if own.to != nowhere {
+        let second = Weaving.region_of(&w, own.to).beside
+        let params = Weaving.region(&w, second).params
+        for nth in 0..params.count {
+          asks_like(&w, &d, w.l.body.operands[u64(own.extra) + nth] else nowhere, sat(params.at + nth))
+        }
+      }
+    }
+    make, variant {
+      let needs_all = Weaving.is_whole(&w, own.value)
+      for v in reads {
+        marks(&w, &d, v, false)
+        // The atoms of an enum are found in its words.
+        let value = w.l.body.value(v)
+        if needs_all and value.is == .atom { marks(&w, &d, value.of, true) }
+      }
+    }
+    answer {
+      // What a block changes is what the call gives then, and what the next run begins with.
+      for v in reads { marks(&w, &d, v, true) }
+    }
+    note, assume, trust { }
+    else {
+      for v in reads { marks(&w, &d, v, true) }
+      if own.region != 0 {
+        let changed = Weaving.changed_by(own)
+        for nth in 0..changed { marks(&w, &d, sat(sat(own.value + sat(own.count - changed)) + nth), true) }
+        var inner = own.region
+        while inner != 0 bound greatest(u32) {
+          let one = Weaving.region(&w, inner)
+          for nth in 0..changed {
+            marks(&w, &d, sat(sat(one.params.at + sat(one.params.count - changed)) + nth), true)
+          }
+          inner = one.beside
+        }
+      }
+    }
+  }
+}
+
+// Marks [v], which stands for [to] behind, as that is marked.
+positional fn asks_like(w: &Weaving.Loom, d: &Demand, v: u32, to: u32) {
+  if v == nowhere { return }
+  if to == nowhere {
+    marks(&w, &d, v, true)
+    return
+  }
+  let is_used = w.used[to] else true
+  let all_of_it = Weaving.is_whole(&w, to)
+  if is_used and (all_of_it or w.l.plain(w.l.body.value(to).type).kind != .none) { marks(&w, &d, v, all_of_it) }
+  var atom = w.l.body.value(to).first
+  while atom != nowhere bound greatest(u32) {
+    let one = w.l.body.value(atom)
+    let there = w.l.atom(v, one.nth)
+    if there != nowhere and Weaving.is_marked(&w, atom) { marks(&w, &d, there, false) }
+    atom = one.next
+  }
+}
+
+positional fn marks(w: &Weaving.Loom, d: &Demand, v: u32, is_whole: bool) {
+  if v == nowhere { return }
+  var is_new = false
+  if not (w.used[v] else true) {
+    w.used[v] = true else { return }
+    is_new = true
+  }
+  if is_whole and not Weaving.is_whole(&w, v) {
+    w.l.whole[v] = true else { return }
+    is_new = true
+  }
+  if is_new { w.l.c.room.push(&d.fresh, v) }
+}
+
+// ---- Loops
+
+// The branch in front of all else in the loop [own] that asks whether it turns again, or [nowhere]: what it needs is
+// worked out without a change to anything, so it can be asked at the end of the turn before.
+export positional fn test_of(w: &Weaving.Loom, own: Core.Step) -> u32 {
+  let region = w.l.body.regions[own.region] else { return nowhere }
+  var at = region.first
+  for _ in 0..12 {
+    if at >= region.end { return nowhere }
+    let step = w.l.body.step(at)
+    if step.op == .branch { break }
+    if not Core.is_quiet(step.op) or not Weaving.is_reached(&w, at) { return nowhere }
+    at = sat(at + 1)
+  }
+  let step = w.l.body.step(at)
+  if step.op != .branch { return nowhere }
+  let first = w.l.body.regions[step.region] else { return nowhere }
+  let other = w.l.body.regions[first.beside] else { return nowhere }
+  let on = w.l.body.step(first.first)
+  let off = w.l.body.step(other.first)
+  if on.op != .leave or on.to != at or off.op != .leave or off.to != Weaving.region(&w, own.region).owner { return nowhere }
+  return if Weaving.is_reached(&w, first.first) and Weaving.is_reached(&w, other.first) then at else nowhere
+}
+
+// Whether the loop [own] asks in front of its first turn whether that comes at all.
+export positional fn asked_first(w: &Weaving.Loom, own: Core.Step) -> bool { return test_of(&w, own) != nowhere }
+
+// The step that leaves the loop where the branch [test] says that it does not turn again.
+export positional fn off_of(w: &Weaving.Loom, test: u32) -> Core.Step {
+  let first = w.l.body.regions[w.l.body.step(test).region] else Core.Region()
+  return w.l.body.step(Weaving.region(&w, first.beside).first)
+}
+
+/// Whether the block of the region [region] takes what the function around it was handed (`hands_over`).
+export positional fn takes_on(w: &Weaving.Loom, region: u32) -> bool { return passes_on(&w, region) }

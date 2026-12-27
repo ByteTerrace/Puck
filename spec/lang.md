@@ -1138,7 +1138,7 @@ It stays a call in the machine code, so each place where a secret becomes public
 
 `pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`. In the interpreter and in WebAssembly [no time passes](pir.md#36-steps-not-every-processor-has).
 
-`time_stamp()` reads the processor's time-stamp counter as a `u64` (`rdtsc`), with an `lfence` on each side, so that all before it is done and nothing behind it has begun: the difference of two of them is the time between them in ticks of that counter, which are not cycles of the core where its frequency changes. It is for programs that measure, such as [sametime](../tools/sametime/sametime.puck), and makes the function `node`. The interpreter and a page of the web give 0.
+`time_stamp()` reads the processor's time-stamp counter as a `u64` (`rdtsc`), with an `lfence` on each side, so that all before it is done and nothing behind it has begun: the difference of two of them is the time between them in ticks of that counter, which are not cycles of the core where its frequency changes. It is for programs that measure, such as [sametime](../tools/sametime/sametime.puck), and makes the function `node`. On ARM64 it is the counter of the system, which can give the same number twice. The interpreter and a page of the web give 0.
 
 `core_cycles()` reads in the same way the counter of the cycles that the core ran (APERF, by `rdpru`), which a processor of AMD has from Zen 2 on: guard it with CPUID leaf 8000_0008h, `ebx` bit 4, since it faults elsewhere. Where the clock of a core slows down or speeds up, the time-stamp counter goes on as before and this one follows the core, so it tells what the core did and not how long that took.
 Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const gamepad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.
@@ -1784,7 +1784,7 @@ change. For that the difference has to grow past the margin, which a small corre
 not do to a line that pays.
 
 This is decided whenever the module of the line is checked, so also by `run`, `build`,
-`compose`, `serve` and `link`. That a line holds is [cached](../src/puckc/README.md#what-a-save-does-again)
+`compose` and `link`. That a line holds is [cached](../src/puckc/README.md#what-a-save-does-again)
 until its code or that of something it calls changes, whatever the names and the comments say.
 It goes by the source alone. The limits
 count steps and gates, never time, so every machine makes the same code.

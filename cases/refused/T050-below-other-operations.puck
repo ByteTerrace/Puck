@@ -1,0 +1,20 @@
+/// A `<<` is exact in a `wrap` where only its low bits count. A quotient, a remainder, a shift down and the greater of
+/// two hang on all of it, so there it works in the type of its operands, and the place is no wider.
+module BelowOtherOperations
+fn quotient(a: u32) -> u64 {
+  return wrap((a << 3) / 5)  // says T050 "`<<` works in `u32`"
+}
+fn down(a: u32) -> u64 {
+  return wrap((a << 3) >> 2)  // says T050 "`<<` works in `u32`"
+}
+fn greater(a: u32, b: u32) -> u64 {
+  return wrap(max(a << 3, b))  // says T050 "`<<` works in `u32`"
+}
+fn others(a: u32) -> u64 {
+  return wrap(~(a << 3))  // says T050 "`~` works in `u32`"
+}
+fn behind(a: u32) -> u64 {
+  return wrap(a << 3) / 5  // says T050 "`wrap` works in `u32`"
+}
+fn right(a: u32) -> u64 { return wrap((a << 3) + a) }
+fn right_too(a: u32) -> u32 { return wrap((a << 3) / 5) }

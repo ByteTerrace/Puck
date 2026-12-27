@@ -118,7 +118,8 @@ const margin = 1 << margin_bits
 const first_root = 64
 const end_root = 768
 const root_bits = 52
-const roots: [u16; 1024] = [for k in 0..1024 {
+const root_count = 1024
+const roots: [u16; root_count] = [for k in 0..root_count {
     if k >= first_root and k < end_root then u16((isqrt((1u64 << 41) / (2 * u64(k) + 1)) + 1) / 2) else 0
   }]
 
@@ -135,9 +136,9 @@ const roots: [u16; 1024] = [for k in 0..1024 {
 //    than 2^-32 off, which is `0.13 * 2^-29`, and the last one less than 1, which is `0.22 * 2^-29`. The factor is too great
 //    by less than 2^-56, which the cube and these hide.
 positional fn over_root(s: u64) -> u64 {
-  let seed: u64 = roots[(s >> root_bits) & 1023]
+  let seed: u64 = roots[(s >> root_bits) & (root_count - 1)]
   let first = wrap(seed * (wrap((3 << 58) - wrap((s >> 32) * (seed * seed))) >> 12)) >> 32
-  let square: u64 = wrap(first * first)
+  let square: u64 = first * first
   return wrap(first * (wrap((3 << 56) - u64(mul_wide(s, square) >> 64)) >> 25)) >> 30
 }
 

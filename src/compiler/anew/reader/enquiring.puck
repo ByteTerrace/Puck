@@ -1,0 +1,150 @@
+/// Questions to other worlds. A function that takes an `asker`, or an exported script, can be the type of an input of
+/// another module. That is a record then: whether a question waits, the last one, and the answer in the tick in which
+/// it comes.
+///
+///     export fn cast(own: &State, who: asker in 0..40, size: u32) -> u32 { ... }     // module Tide
+///     input net: Tide.cast                                                           // in another one
+///     if net.ask(size = 20) { ... }
+///
+/// The node carries a question to the world that has the function, and the answer back ([Core] has no step for it).
+module Enquiring
+import Core
+import Lists
+import Modules
+import Subjects
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+/// The most places that an input can ask from.
+export const most_places: u32 = 65535
+
+/// The word for the number of who asks, as the type of a parameter.
+export const word: [u8] = "asker"
+
+/// Whether the type [node] of a parameter is the number of who asks.
+export positional fn is_asker(s: &Subjects.Subject, node: u32) -> bool {
+  let named = if s.kind(node) == .RangedType then s.first(node) else node
+  if s.kind(named) != .NamedType or s.word(named, 0) != word { return false }
+  return s.meaning(s.name(named, 0)).means == .nothing
+}
+
+/// The type of an input that asks for the function [at] of the module [home], or 0 if nobody can ask for that.
+export positional fn record_of(s: &Subjects.Subject, home: u32, at: u32) -> u32 {
+  let m = &s.home_of(home)[0] else { return s.desk.unknown }
+  let to = m.functions.get(at) else { return 0 }
+  if to.state == .broken { return s.desk.unknown }
+  if to.asker == 0 and to.role != .script { return 0 }
+  let types = &s.desk.types[0] else { return 0 }
+  let given = stack(Lists.List(Types.Part))
+  // The state goes before the rest, and a script lies in it.
+  let first: u32 = if to.role == .script then 0 else 1
+  for nth in first..max(first, to.params.count) {
+    if nth + 1 == to.asker { continue }
+    let param = m.params.get(i64(to.params.at) + nth) else { break }
+    s.work.push(&given, Types.Part(name = param.name, type = param.type))
+  }
+  let parts = stack(Lists.List(Types.Part))
+  s.work.push(&parts, Types.Part(name = s.run("asked"), type = s.plain(.u64)))
+  s.work.push(&parts, Types.Part(name = s.run("answered"), type = s.plain(.u64)))
+  s.work.push(&parts, Types.Part(name = s.run("waits"), type = s.plain(.bool)))
+  if to.gives != 0 { s.work.push(&parts, Types.Part(name = s.run("answer"), type = maybe(&s, to.gives))) }
+  if given.count > 0 {
+    let asked = s.typed(Types.Type(
+      form = .record,
+      name = s.run(s.kept.joined([s.text(to.name), ".question"])),
+      home = m.name,
+      parts = types.enter_parts(given.used()),
+    ))
+    s.work.push(&parts, Types.Part(name = s.run("question"), type = maybe(&s, asked)))
+  }
+  return s.typed(Types.Type(
+    form = .record,
+    marks = .asks,
+    name = to.name,
+    home = m.name,
+    parts = types.enter_parts(parts.used()),
+  ))
+}
+
+positional fn maybe(s: &Subjects.Subject, of: u32) -> u32 { return s.typed(Types.Type(form = .maybe, of = of)) }
+
+/// What the question of the record [type] says, or 0 if it says nothing.
+export positional fn question_of(s: &Subjects.Subject, type: u32) -> u32 {
+  let run = s.run("question")
+  let held = first(for one in s.parts(type) where one.name == run { one.type }) else 0
+  return s.row(held).is.of
+}
+
+/// Whether a value of [type] can go from one world to another. What names a member of a population names nobody there.
+export positional fn crosses(s: &Subjects.Subject, type: u32) -> bool {
+  return s.row(type).traits & (.kept | .holds_name) == .kept
+}
+
+/// Tells why no world can ask for the function [f], which has a parameter that says who asks.
+export positional fn check(s: &Subjects.Subject, f: Modules.Function) {
+  let all = s.child(f.node, .Parameters)
+  let fact = s.child(f.node, .Fact)
+  let first = s.param_of(f, 0).type
+  let is = s.row(first).is
+  let is_owned = is.form == .reference and is.marks & .writes != .none and is.of == s.m.state and s.m.state != 0
+  if f.asker == 1 or f.marks & .exported == .none or f.marks & .positional != .none or not is_owned or f.opens != 0 {
+    s.tell(
+      .T036,
+      f.node,
+      "An `asker` needs an exported function with `&State` first\nhelp: Use a fixed signature.\nplaceholder: ",
+      "",
+      "",
+    )
+    return
+  }
+  if fact != nowhere {
+    s.tell(
+      .T047,
+      fact,
+      "Other worlds cannot check this condition\nhelp: Check the inputs in the function.",
+      "",
+      "",
+    )
+    let at = s.tree.span(fact)
+    s.book.more(at.start, at.end, "\nplaceholder: ")
+    return
+  }
+  whole(&s, f, all, 1)
+}
+
+/// Tells what of the function or the script [f] no other world can say or hear, from the parameter [from] on.
+export positional fn whole(s: &Subjects.Subject, f: Modules.Function, all: u32, from: u32) {
+  for nth in from..max(from, f.params.count) {
+    let param = s.param_of(f, nth)
+    let type = s.first(param.node)
+    if param.node == nowhere { continue }
+    if is_asker(&s, type) {
+      let is_whole = s.kind(type) == .RangedType and s.limits(param.type).low.near() == 0
+      if nth + 1 == f.asker and is_whole { continue }
+      s.tell(
+        .T035,
+        type,
+        if nth + 1 != f.asker then "Only one parameter can name the caller\nplaceholder: u32"
+            else "An `asker` needs a range starting at zero\nplaceholder: asker in 0..1",
+        "",
+        "",
+      )
+    } else if not crosses(&s, param.type) {
+      no_crossing(&s, param.node)
+    }
+  }
+  let _ = all
+  let is = s.row(f.gives).is
+  if f.gives != 0 and not crosses(&s, if is.form == .maybe then is.of else f.gives) { no_crossing(&s, f.node) }
+}
+
+positional fn no_crossing(s: &Subjects.Subject, node: u32) {
+  s.tell(
+    .T036,
+    node,
+    "This type cannot cross between worlds\nhelp: Pass a value with no views or references.\nplaceholder: u32",
+    "",
+    "",
+  )
+}

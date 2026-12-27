@@ -221,7 +221,7 @@ its code begins, and nothing is compared at that door. The bytes behind its poin
 types say. So a host that calls it with a number outside of its type, or against its `where`, may have it read outside of
 its memory. One that has numbers from outside asks them itself, or calls a function whose types allow all of them.
 
-Callers that the compiler makes say what the function that they call says: `puckc prices` and `ask --called` with
+Callers that the compiler makes say what the function that they call says: `ask --called` with
 parameters of the same kind, and the loops of `puckc measure` with a `prove`. These give what a `workload` gave, whose call
 was proved. `puckc ask std --code --called` makes one for each function of the library.
 

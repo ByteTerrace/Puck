@@ -5,7 +5,7 @@
 ///     let at = files.number(path)
 ///     files.look(&m, [at])
 ///     files.parse(&m, [at])
-///     let tree = &KeptFiles.tree_at(files.tree_of(at))[0].tree
+///     let tree = &tree_at(files.tree_of(at))[0].tree
 ///
 /// The tree of a text that is gone stays until [settle]. The module is raw because trees lie at addresses and threads
 /// take them.

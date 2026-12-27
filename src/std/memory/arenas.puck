@@ -477,8 +477,12 @@ export fn resize(of: &Arena, at: ptr, had: u64, bytes: u64) -> ptr {
   // A closed arena takes in nothing, and an own block must lie below the mark.
   if of.base == null or bytes > Pages.most or (not is_foreign and (start > used or had > used - start)) { return null }
   if not is_foreign and had == used - start {
-    // Clear the discarded tail before moving the mark so the next allocation sees zeros.
-    if bytes < had { Bytes.fill(to = at + bytes, value = 0, count = had - bytes) }
+    // What the block gives back goes as after a [reset]: the next allocation sees zeros, and of much the system takes
+    // the pages instead of this writing them.
+    if bytes < had {
+      of.rewind(to = start + bytes, spare = kept)
+      return at
+    }
     if of.move_mark(start + bytes) { return at }
   }
   if bytes <= had { return at }

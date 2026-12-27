@@ -67,6 +67,13 @@ export struct Base {
   turns: u32                         // Counts what happens to grants, for those who wait for one.
 }
 
+const claims_bytes: u32 = 2048
+// The room for a variable of the system.
+const answer_bytes = 32768
+// So many bytes of a reason are looked through.
+const longest_told = 1000
+// The first byte behind the signs of ASCII.
+const delete = 0x7F
 const reason_bytes: u32 = 4096
 
 /// What one thread needs for one piece of work after the other.
@@ -83,8 +90,8 @@ export struct Job {
   code: [u8; 64]                     // What the service calls it.
   code_count: u32 in 0..=64
   text: [u8; reason_bytes]
-  claims: [u8; 2048]                 // What a service wants the user to show before it goes on.
-  claims_count: u32 in 0..=2048
+  claims: [u8; claims_bytes]                 // What a service wants the user to show before it goes on.
+  claims_count: u32 in 0..=claims_bytes
   text_count: u64
 }
 
@@ -147,7 +154,9 @@ positional fn put_setting(b: &Base, name: [u8], value: [u8]) {
 /// Takes the lock of [b], for a few steps in memory and never for a request.
 export positional fn lock(b: &Base) {
   if atomic_compare_exchange(u32, at = address(b.word), expected = 0, value = 1) == 0 { return }
-  while atomic_exchange(u32, address(b.word), 2) != 0 unbounded { Surroundings.wait(address(b.word), 2, 1000000000) }
+  while atomic_exchange(u32, address(b.word), 2) != 0 unbounded {
+    Surroundings.wait(address(b.word), 2, Surroundings.second)
+  }
 }
 
 /// Lets go of the lock.
@@ -159,7 +168,7 @@ export positional fn unlock(b: &Base) {
 export positional fn wait_for_news(b: &Base, milliseconds: u32) {
   let seen = atomic_add(u32, address(b.turns), 0)
   unlock(&b)
-  Surroundings.wait(address(b.turns), seen, u64(milliseconds) * 1000000)
+  Surroundings.wait(address(b.turns), seen, u64(milliseconds) * Surroundings.millisecond)
   lock(&b)
 }
 
@@ -261,13 +270,16 @@ export positional fn base_of(j: &Job) -> &[Base] where length(result) == 1 {
   return view_from_pointer(&[Base], j.base, 1)
 }
 
+// No clock is taken to be farther off, in seconds.
+const most_ahead = 1000000000
+
 /// The seconds since 1970, as the services count them.
 export positional fn now(j: &Job) -> u64 { return clock_of(&base_of(&j)[0]) }
 
 positional fn clock_of(b: &Base) -> u64 {
   let ahead = b.ahead
   let now = i64(min(Surroundings.seconds(), 1 << 40))
-  return u64(clamp(now + clamp(ahead, -1000000000, 1000000000), 0, 1 << 41))
+  return u64(clamp(now + clamp(ahead, -most_ahead, most_ahead), 0, 1 << 41))
 }
 
 /// Has the clock of all jobs of [b] go by that of a service, which said that it is the second [theirs], if they are
@@ -287,13 +299,13 @@ export positional fn learn_clock(b: &Base, theirs: u64, least: u32) {
 /// is not cut short, and the job is late once it returns: the lookup of the name of a host, the check of a certificate,
 /// and a line that the user types.
 export positional fn limit(j: &Job, seconds: u32) {
-  j.until = if seconds == 0 then 0 else sat(Surroundings.now() + u64(seconds) * 1000000000)
+  j.until = if seconds == 0 then 0 else sat(Surroundings.now() + u64(seconds) * Surroundings.second)
 }
 
 /// Returns the milliseconds that are left of [most], by [limit].
 export positional fn left(j: &Job, most: u32) -> u32 {
   if j.until == 0 { return most }
-  return u32(min(sat(j.until - Surroundings.now()) / 1000000, most))
+  return u32(min(sat(j.until - Surroundings.now()) / Surroundings.millisecond, most))
 }
 
 /// Whether the time of [limit] is over.
@@ -317,7 +329,7 @@ export positional fn variable(j: &Job, name: [u8]) -> [u8] {
   unlock(&b)
   if is_set { return own }
   if b.is_alone { return "" }
-  let to: &[u8] = j.room.zeros(32768)
+  let to: &[u8] = j.room.zeros(answer_bytes)
   let count = Surroundings.variable(j.room.joined([name, "\0"]), &to) else { return "" }
   return to[0..count] else ""
 }
@@ -373,7 +385,7 @@ export positional fn fail(j: &Job, why: Why, parts: [[u8]]) -> bool {
 export positional fn add(j: &Job, text: [u8]) {
   for c in text {
     let at = j.text_count
-    j.text[at] = if (c < ' ' and c != '\n') or c == 127 then '?' else c else { return }
+    j.text[at] = if (c < ' ' and c != '\n') or c == delete then '?' else c else { return }
     j.text_count = at + 1 else { return }
   }
 }
@@ -384,8 +396,8 @@ const longest_word: u64 = 39
 /// Puts what a service said behind the reason, up to 1000 bytes. Every run of 40 or more letters of Base64 or of an
 /// address is taken out, as a token or a key is one: a UUID has 36, and no word of a message comes near.
 export positional fn add_foreign(j: &Job, text: [u8]) {
-  var rest = text[0..min(length(text), 1000)]
-  while rest != "" bound 1001 {
+  var rest = text[0..min(length(text), longest_told)]
+  while rest != "" bound longest_told + 1 {
     let is_word = is_key_letter(rest[0] else ' ')
     let end = first_position(for c in rest where is_key_letter(c) != is_word) else length(rest)
     let part = rest[0..end] else ""
@@ -398,7 +410,7 @@ export positional fn add_foreign(j: &Job, text: [u8]) {
     if is_path {
       let r = stack(Texts.Cursor(rest = part[2..] else ""))
       add(&j, "/")
-      while r.rest != "" bound 1001 {
+      while r.rest != "" bound longest_told + 1 {
         let word = r.read_part('/')
         add(&j, "/")
         add(&j, if length(word) > longest_word then "[taken out]" else word)
@@ -443,7 +455,7 @@ export positional fn code(j: &Job) -> [u8] { return j.code[0..j.code_count] }
 /// Notes that a service wants the user to show [claims], as JSON, before it goes on.
 export positional fn want_claims(j: &Job, claims: [u8]) {
   j.claims_count = 0
-  if length(claims) > 2048 { return }
+  if length(claims) > claims_bytes { return }
   for i in 0..length(claims) { j.claims[i] = claims[i] }
   j.claims_count = u32(length(claims))
 }
@@ -490,4 +502,24 @@ export positional fn fail_connection(j: &Job, host: [u8]) -> bool {
     else { .unreachable }
   }
   return fail(&j, why, [host, ": ", Http.describe(error)])
+}
+
+// What a service says reaches a message without what could be a key: a word of more than 39 letters is taken out, and
+// an address keeps its parts.
+example {
+  let j = stack(Job)
+  add_foreign(&j, "no key abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN for this")
+  reason(&j) == "no key [taken out] for this"
+  clear(&j)
+  add_foreign(&j, "see https://example.com/help")
+  reason(&j) == "see https://example.com/help"
+  clear(&j)
+  add(&j, "a\tb\nc")
+  reason(&j) == "a?b\nc"
+  note(&j, 404, "NotFound")
+  j.status == 404 and code(&j) == "NotFound"
+  want_claims(&j, "mfa")
+  wanted_claims(&j) == "mfa"
+  want_claims(&j, stack([u8; 2049]))
+  wanted_claims(&j) == ""
 }

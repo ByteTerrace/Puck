@@ -20,7 +20,6 @@ Without paths they take the engine programs and worlds. They can edit imported m
 
 Use `puckc ask Name` for exports and `puckc ask Name.function` for callers.
 Ask about an enum variant to find matches that take it through `else`.
-To find functions by type, give `puckc reference` the smallest useful file or directory.
 
 See [syntax](../../../spec/syntax.md), [porting traps](references/habits.md)
 and the [library guide](../../../src/std/README.md).
@@ -31,11 +30,11 @@ independently of the code and test when an operation must fail.
 
 Run `puckc check <path>` on changed Puck sources. Use `--each` for separate
 [cases](../../../cases/README.md). To check formatting without rewriting files, use `puckc format --check`.
-After changing links, headings or file names, run `puckc links`.
+After changing links, headings or file names, run `puckc check --links`.
 
-- Before a merge, add `--web --invited --why` to the check.
+- Before a merge, add `--platform web --invited --trace` to the check.
 - For compiler changes, add `--invited --scribble`, plus `--passes` for optimization
-  passes and `--why` for the checker. Then run `puckc seed` to rebuild the [seed](../../../bootstrap/seed/README.md).
+  passes and `--trace` for the checker. Then run `puckc seed` to rebuild the [seed](../../../bootstrap/seed/README.md).
   To check whether a pass preserves results beyond the test inputs, use `puckc proofs --passes` on the file.
 - After changing diagnostics or their examples, run `puckc explain --check`.
 - After changing [what a save reuses](../../../src/puckc/README.md#what-a-save-does-again),
@@ -75,7 +74,7 @@ For pictures, start it with a window. Without MCP, send the same
 For a run that ends on its own, use `--ticks`. Use a separate `--out` to protect an existing save.
 
 Use [puckc why](../../../src/puckc/README.md#asking-why) for a stopped world or an unexpected
-field value. Add `--against` to find the first difference, and leave the field out to have every
+field value. Add `--compare-seed`, `--compare-path` or `--compare-run` to find the first difference, and leave the field out to have every
 field that differs named. For player input, give it the replay.
 Use `puckc replay` to turn a run made with `--record` into a readable test.
 
@@ -85,4 +84,3 @@ Use `puckc profile` to find hot lines in a run. Inspect their
 [instructions](references/loop.md) with `puckc ask` and `--code`.
 Use `puckc measure` to time a [workload](../../../spec/lang.md#what-a-function-usually-gets)
 on this processor. Changing its inputs changes the question.
-See `puckc help compiler` for tools such as `puckc facts` to find spills.

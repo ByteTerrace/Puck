@@ -49,3 +49,18 @@ fn good6(d: &D) -> u32 {
   let _ = Growable.push(to = &other, item = 1, from = &d.heap.source)
   return view[0] else 0
 }
+example {
+  let memory = stack([u8; 65536])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let d = stack(D)
+  d.heap.source = a.source
+  d.a.over(stack([u8; 1024]))
+  good1(d = &d) == 0
+  d.list.count == 101
+  good2(d = &d) != 0
+  good3(d = &d) == 0
+  good4(d = &d) == 0
+  good5(d = &d) == 3
+  good6(d = &d) == 0
+}

@@ -1,0 +1,436 @@
+/// A call of a function whose arguments are matched: what each is wanted as, what was read for it, which version that
+/// calls, and the step of the call.
+///
+/// It costs one step for each argument, and one for each version.
+module Applications
+import Amounts
+import Calling
+import Constants
+import Core
+import Cycles
+import Draft
+import JsonCode
+import Keeping
+import Lending
+import Lists
+import Matches
+import Modules
+import Naming
+import Operating
+import Opens
+import Operators
+import Shading
+import Stirring
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// What stands between the halves of a call.
+export struct Call {
+  node: u32 = nowhere
+  at: u32 = nowhere               /// The function by its name, and then the version of it that is called.
+  want: u32 = 0
+  given: u32 = 0                  /// The types for what the function leaves open.
+  leads: u32 = 0                  /// Whether the first argument stands in front of a dot, and was read.
+  decides: bool = false           /// Whether nobody else says the type of the call.
+  is_right: bool = false
+  taken: &[Writing.Taken] = []
+  order: [u64] = []               /// The parameters in the order in which the source writes their arguments.
+  extra: [u32] = []               /// The values of the arguments that stand for `...`.
+}
+
+/// How one argument is read.
+export struct Argument { is_read: bool = false node: u32 = nowhere want: u32 = 0 }
+
+/// Matches the arguments [args] of the call [node] of the function [at] to its parameters. [led] is what stands in
+/// front of a dot, at [led_node], or nothing. Returns what the call gives where it ends here, else `none`.
+export positional fn begins(
+  c: &Writing.Writer,
+  node: u32,
+  at: u32,
+  args: u32,
+  led: Writing.Found,
+  led_node: u32,
+  want: u32,
+  to: &Call,
+) -> Writing.Found? {
+  let f = c.s.m.functions.get(at) else { return c.broken() }
+  if f.state == .broken { return c.broken() }
+  let leads: u32 = if led.is == .nothing then 0 else 1
+  if leads == 1 and f.params.count == 0 {
+    let callee = c.s.first(node)
+    Naming.no_method(&c, callee, led, c.s.tree.tokens.text(sat(c.s.tree.node(callee).end - 1)), true)
+    return c.broken()
+  }
+  let taken = Calling.room(&c, f.params.count)
+  // An `example` asks the `property` before it, which writes into the same report.
+  if f.role == .test and f.params.count > 0 {
+    if let last = &taken[length(taken) - 1] { last.value = c.test.report }
+  }
+  if not Calling.matched(&c, node, at, args, leads, taken) {
+    Cycles.direct(&c, at)
+    return c.broken()
+  }
+  if leads == 1 and length(taken) > 0 { taken[0] = Writing.Taken(node = led_node, found = led) }
+  Lending.call(&c, node, args, if leads == 1 then led_node else nowhere)
+  // A method on a field of `tick` changes it through a reference. What lies in memory, as an input does, is read there.
+  if leads == 1 and c.s.row(c.s.param_of(f, 0).type).is.form == .reference
+      and Operating.is_value_field(&c, led_node)
+      and (led.is != .place or Operating.root_of(&c, led_node).means != .input) {
+    let _ = Operating.no_reference(&c, node)
+    return c.broken()
+  }
+  let decides = c.decides
+  c.decides = false
+  if want == 0 and not decides and Calling.is_said_by_place(&c, at, taken, leads) {
+    return Writing.Found(is = .waiting, node = node, written = c.draft.writes)
+  }
+  to.node = node
+  to.at = at
+  to.want = want
+  to.leads = leads
+  to.decides = decides
+  to.taken = taken
+  to.order = Calling.written_order(&c, taken)
+  to.is_right = true
+  return none
+}
+
+// The function that is called by its name.
+positional fn named(c: &Writing.Writer, call: &Call) -> Modules.Function {
+  return c.s.m.functions.get(call.at) else Modules.Function()
+}
+
+// Whether the type of the parameter [nth] of [f] is said, whatever version is called.
+positional fn is_said(c: &Writing.Writer, f: Modules.Function, nth: u32) -> bool {
+  let type = c.s.param_of(f, nth).type
+  return not (f.first != nowhere and Calling.differs(&c, f, nth)) and not Opens.is_open(&c.s.desk, type)
+}
+
+/// How the argument for the parameter [nth] is read. One that is not read is a block, stands in front of the dot, or
+/// waits for the type.
+export positional fn wants(c: &Writing.Writer, call: &Call, nth: u32) -> Argument {
+  let one = call.taken[nth] else { return Argument() }
+  let f = named(&c, &call)
+  let type = c.s.param_of(f, nth).type
+  if nth < call.leads { return Argument() }
+  // A function by its name, or a block that was handed over, is read like a value. A block is walked behind.
+  if c.s.row(type).is.form == .behaviour {
+    if one.node == nowhere or c.s.kind(one.node) == .Handed { return Argument() }
+    return Argument(is_read = true, node = one.node)
+  }
+  let said = is_said(&c, f, nth)
+  // The ends of a `clamp(x)` are known with the type of its parameter.
+  if not said and Calling.is_clamp(&c, one.node) { return Argument() }
+  var want = if said then type else 0
+  // A tuple is a struct where the others say that the open type is one, and a vector else.
+  if not said and one.node != nowhere and c.s.kind(Typing.ungrouped(&c.s, one.node)) == .Group {
+    let other = Calling.said_by_others(&c, f, call.taken, nth, call.want, call.node)
+    if c.s.row(other).is.form == .record { want = other }
+  }
+  // Where the others say a wider type than the operands have, that is the width of a `wrap` or a `sat`, as a parameter
+  // of that type would be.
+  if not said and one.node != nowhere and Calling.is_cut(&c, one.node) {
+    let other = Calling.said_by_others(&c, f, call.taken, nth, call.want, call.node)
+    let own = Calling.hint(&c, one.node)
+    let wide = Operators.kind_of(&c, other)
+    let narrow = Operators.kind_of(&c, own)
+    if wide.is_integer() and narrow.is_integer() and wide.bytes() > narrow.bytes() { want = other }
+  }
+  return Argument(is_read = true, node = one.node, want = want)
+}
+
+/// Takes [found], which was read for the parameter [nth] or stands in front of the dot. Returns the type that it has to
+/// be stored as before the version is chosen, or 0. What lies in memory is read here, before a later argument can
+/// change it, so [found] is loaded already where the parameter shows nothing.
+export positional fn takes(c: &Writing.Writer, call: &Call, nth: u32, found: Writing.Found) -> u32 {
+  let one = &call.taken[nth] else { return 0 }
+  let f = named(&c, &call)
+  let type = c.s.param_of(f, nth).type
+  if c.s.row(type).is.form == .behaviour {
+    one.found = found
+    return 0
+  }
+  let said = is_said(&c, f, nth)
+  var own = if nth < call.leads then one.found else found
+  if nth >= call.leads and not said and Calling.is_clamp(&c, one.node) {
+    own = Writing.Found(is = .waiting, node = one.node, written = c.draft.writes)
+  }
+  if nth < call.leads {
+    own.is_lent = true
+    // The functions of a module change its state, which an input leads to.
+    if own.is_owned { own.writes = true }
+  }
+  if own.is == .constant { own = Constants.value_of(&c, own, one.node) }
+  one.found = own
+  if own.is == .broken { call.is_right = false }
+  return if said and own.is != .broken then type else 0
+}
+
+/// Whether what lies at the place [found] is read before it goes to the parameter [nth].
+export positional fn loads(c: &Writing.Writer, call: &Call, nth: u32, found: Writing.Found) -> bool {
+  let type = c.s.param_of(named(&c, &call), nth).type
+  let is = c.s.row(type).is
+  if is.form == .behaviour { return false }
+  let shows = is.form == .reference or (is.form == .view and c.s.row(found.type).is.form == .array)
+  // A struct that lies in memory is data where it lies.
+  let is_data = is.form == .open and is.marks & .data != .none and c.s.row(found.type).traits & .in_place != .none
+  // A `raw` module hands over the address of what it lends where one is due.
+  let is_address = is.form == .plain and is.kind == .ptr and found.is_lent and c.s.m.is_raw
+  return found.is == .place and not shows and not is_data and not is_address
+}
+
+/// The type that the arguments of the versions give one that still waits for the parameter [nth], or 0.
+export positional fn waits_for(c: &Writing.Writer, call: &Call, nth: u32) -> u32 {
+  let one = call.taken[nth] else { return 0 }
+  let f = named(&c, &call)
+  if one.found.is != .waiting or is_said(&c, f, nth) { return 0 }
+  return Calling.said_by_others(&c, f, call.taken, nth, call.want, call.node)
+}
+
+/// Keeps [value], the argument for the parameter [nth] as its place has it.
+export positional fn stored_as(c: &Writing.Writer, call: &Call, nth: u32, value: u32) {
+  let one = &call.taken[nth] else { return }
+  let _ = &c
+  one.value = value
+  if value == nowhere { call.is_right = false }
+}
+
+/// Chooses the version, and works out the types that the function leaves open. Returns what the call gives where it
+/// ends here, else `none`.
+export positional fn chooses(c: &Writing.Writer, call: &Call) -> Writing.Found? {
+  let at = call.at
+  let taken = call.taken
+  let f = named(&c, &call)
+  // Numbers alone do not say which version it is where the place around does.
+  if call.is_right and call.want == 0 and not call.decides and Calling.hangs(&c, at, taken) {
+    return Writing.Found(is = .waiting, node = call.node, written = c.draft.writes)
+  }
+  if f.first != nowhere {
+    let of = if call.is_right then Calling.version(&c, call.node, at, taken, call.want) else nowhere
+    if of == nowhere { return c.broken() }
+    call.at = of
+    return if call.is_right then none else c.broken()
+  }
+  let opens = c.s.types_in(f.opens)
+  if length(opens) == 0 { return if call.is_right then none else c.broken() }
+  let t = stack(Opens.Taking)
+  t.begin(&c.s.desk, length(opens))
+  for k in 0..length(taken) {
+    let type = c.s.param_of(f, k).type
+    let own = taken[k].found
+    if own.is == .value or own.is == .place {
+      // `count + 7` goes into any type that the place says, which may hold what its own does not.
+      let is_sum = own.is == .value and c.draft.is_loose(own.value)
+      // How many elements a view shows is for a parameter that asks it. A type that is left open whole takes the view.
+      let shown = if c.s.row(type).is.form == .open then own.type else counted_type(&c, own)
+      t.reads(&c.s.desk, type, shown, if own.is == .place then 3 else if is_sum then 0 else 2)
+    }
+    Calling.reads_list(&c, &t, type, own)
+  }
+  for k in 0..length(taken) {
+    let own = taken[k].found
+    if own.is != .exact or own.by == 0 or t.is_whole() { continue }
+    t.reads(&c.s.desk, c.s.param_of(f, k).type, own.by, 2)
+  }
+  if call.is_right { read_blocks(&c, f, taken, &t) }
+  if call.want != 0 { t.reads(&c.s.desk, f.gives, call.want, 1) }
+  if call.is_right and not Calling.decided(&c, call.node, at, &t, taken) { call.is_right = false }
+  if not call.is_right { return c.broken() }
+  call.given = c.s.list_of(t.given)
+  return none
+}
+
+/// The type that the argument for the parameter [nth] of the version still has to be stored as, or 0.
+export positional fn due(c: &Writing.Writer, call: &Call, nth: u32) -> u32 {
+  let own = named(&c, &call)
+  let one = call.taken[nth] else { return 0 }
+  let said = c.s.param_of(own, nth).type
+  var type = Opens.closed(&c.s.desk, said, c.s.types_in(call.given), call.node)
+  // What the compiler writes for a struct with an array takes its place, as a function that says it does.
+  if c.s.row(said).is.form == .open { type = Typing.in_place(&c.s, type) }
+  return if one.value != nowhere or c.s.row(type).is.form == .behaviour then 0 else type
+}
+
+// What the blocks of a call give says of the types that the function leaves open, where nothing else does.
+positional fn read_blocks(c: &Writing.Writer, f: Modules.Function, taken: [Writing.Taken], t: &Opens.Taking) {
+  if t.is_whole() { return }
+  for k in 0..length(taken) {
+    let node = taken[k].node
+    let type = c.s.param_of(f, k).type
+    let is = c.s.row(type).is
+    if is.form != .behaviour or node == nowhere { continue }
+    if c.s.kind(node) != .Handed {
+      let found = taken[k].found
+      if found.is == .handed {
+        let own = c.draft.locals.get(found.at) else Draft.Local()
+        let has = c.s.row(own.type).is
+        let takes = c.s.listed(is.parts)
+        let gives = c.s.listed(has.parts)
+        for m in 0..min(length(takes), length(gives)) { t.reads(&c.s.desk, takes[m].type, gives[m].type, 3) }
+        if is.of != 0 { t.reads(&c.s.desk, is.of, has.of, 3) }
+      } else if found.is == .function {
+        let own = c.s.m.functions.get(found.at) else Modules.Function()
+        let takes = c.s.listed(is.parts)
+        for m in 0..min(length(takes), own.params.count) {
+          t.reads(&c.s.desk, takes[m].type, c.s.param_of(own, m).type, 3)
+        }
+        if is.of != 0 { t.reads(&c.s.desk, is.of, own.gives, 3) }
+      }
+      continue
+    }
+    if is.of == 0 or not Opens.is_open(&c.s.desk, is.of) { continue }
+    // Only its value says it: the type of that is asked for without any code.
+    let body = c.s.child(node, .Block)
+    let there = Calling.hint_in(&c, node, c.s.listed(is.parts), t.given, Matches.last_value(&c, body))
+    if there != 0 { t.reads(&c.s.desk, is.of, there, 2) }
+  }
+}
+
+/// A call that is ready for its step: what stands between [readies], the step, and [ends].
+export struct Ready {
+  step: Core.Step = Core.Step()
+  operands: [u32] = []        /// The values of the arguments that are no blocks.
+  blocks: [u32] = []          /// The parameters that are functions.
+  own: Modules.Function = Modules.Function()
+  type: u32 = 0               /// The type of what the call gives, or 0.
+}
+
+/// Asks what has to hold in front of the call, and says what its step is. Returns what the call gives where it needs
+/// no step or cannot be made, else `none`.
+export positional fn readies(c: &Writing.Writer, call: &Call, to: &Ready) -> Writing.Found? {
+  if not call.is_right { return c.broken() }
+  let node = call.node
+  let taken = call.taken
+  var own = named(&c, &call)
+  // A function that is written for a type stands for the one of the library that was called.
+  if JsonCode.is_one(&c, own) {
+    let made = JsonCode.stand_in(&c, call.at, call.given, node)
+    if made != nowhere {
+      call.at = made
+      call.given = 0
+      own = named(&c, &call)
+    }
+  }
+  if c.is_test and own.marks & .shades != .none { Shading.cannot_run(&c, node) }
+  Calling.claims(&c, own, call.at, taken, call.given, node)
+  let type = Opens.closed(&c.s.desk, own.gives, c.s.types_in(call.given), node)
+  let known = worked_out(&c, own, taken)
+  if known != 0 { return Operators.value(&c, c.amount(known, type), type) }
+  let operands = stack(Lists.List(u32))
+  let blocks = stack(Lists.List(u32))
+  for k in 0..length(taken) {
+    if c.s.row(c.s.param_of(own, k).type).is.form == .behaviour {
+      c.work.push(&blocks, sat(u32(k)))
+    } else {
+      c.work.push(&operands, taken[k].value)
+    }
+  }
+  for one in call.extra { c.work.push(&operands, one) }
+  Keeping.hands(&c, taken, node)
+  to.step = Core.Step(op = .call, type = type, node = node, number = call.at, other = call.given)
+  to.operands = operands.used()
+  to.blocks = blocks.used()
+  to.own = own
+  to.type = type
+  return none
+}
+
+/// Puts the step of a call that hands over no block, and returns what it gives, or [nowhere].
+export positional fn calls(c: &Writing.Writer, ready: &Ready) -> u32 {
+  if ready.type != 0 { return c.draft.work(ready.step, ready.operands) }
+  let _ = c.draft.put(ready.step, ready.operands)
+  return nowhere
+}
+
+/// Behind the call, which gave [made]: what it gives.
+export positional fn ends(c: &Writing.Writer, call: &Call, ready: &Ready, made: u32) -> Writing.Found {
+  let taken = call.taken
+  let own = ready.own
+  let type = ready.type
+  Keeping.returned(&c, taken)
+  names_promised(&c, own, made, taken)
+  let counted = said_count(&c, own, made, type)
+  if c.has_rows { for k in 0..length(taken) { Stirring.handed(&c, c.s.param_of(own, k).type, taken[k].value) } }
+  if type == 0 { return Writing.Found(is = .nothing) }
+  if made == nowhere { return c.broken() }
+  var result = Operators.value(&c, if counted == nowhere then made else counted, type)
+  result.can_drop = own.marks & .extra != .none
+  result.is_asked = own.claims.count > 0
+  return result
+}
+
+// Asks for the single numbers of which the `where` of [f] speaks where it promises something of its result [made], so
+// that whoever proves that finds them.
+positional fn names_promised(c: &Writing.Writer, f: Modules.Function, made: u32, taken: [Writing.Taken]) {
+  if made == nowhere { return }
+  let d = &c.draft
+  let is_maybe = c.s.row(d.type_of(made)).is.form == .maybe
+  let count = length(d.atoms_of(d.type_of(made)))
+  for claim in f.claims.each(c.s.m.claims.used()) {
+    if not claim.of_result { continue }
+    if is_maybe { let _ = d.atom(made, 0) }
+    for term in claim.terms.each(c.s.m.terms.used()) {
+      let nth: u32 = if is_maybe then sat(term.atom + 1) else term.atom
+      if term.of == Modules.result and nth < count { let _ = d.atom(made, nth) }
+      if term.of >= f.params.count { continue }
+      let own = (taken[term.of] else Writing.Taken()).value
+      if own != nowhere and term.atom < length(d.atoms_of(d.type_of(own))) { let _ = d.atom(own, term.atom) }
+    }
+  }
+}
+
+// The view [made] that a call of [f] gives with how many elements it shows, where a `where` says that, as in
+// `where length(result) == 64`, or [nowhere].
+positional fn said_count(c: &Writing.Writer, f: Modules.Function, made: u32, type: u32) -> u32 {
+  let is = c.s.row(type).is
+  if made == nowhere or is.form != .view or is.marks & .sized != .none { return nowhere }
+  var low: i256? = none
+  var high: i256? = none
+  for claim in f.claims.each(c.s.m.claims.used()) {
+    if not claim.of_result or claim.terms.count != 1 { continue }
+    let term = c.s.m.terms.get(claim.terms.at) else { break }
+    if term.of != Modules.result or term.atom != 1 { continue }
+    // times * length + plus <= 0
+    if term.times == 1 { high = 0 - claim.plus else { continue } }
+    if term.times == -1 { low = claim.plus }
+  }
+  let count = low else { return nowhere }
+  if high != count or count < 0 or count > greatest(u32) { return nowhere }
+  let d = &c.draft
+  return d.make(type, stack([d.atom(made, 0), d.number(c.s.plain(.u64), count)]))
+}
+
+// The number that [own] works out of what [taken] gives, as one that a type can take, or 0. Only where an argument is
+// a number of a type that is left open: known arguments alone do not turn a call into a constant.
+positional fn worked_out(c: &Writing.Writer, own: Modules.Function, taken: [Writing.Taken]) -> u32 {
+  if own.formula == 0 { return 0 }
+  let given = stack(Lists.List(u32))
+  var is_open = false
+  for one in taken {
+    let maker = c.draft.maker(one.value)
+    if maker.op == .amount {
+      is_open = true
+      c.work.push(&given, maker.type)
+    } else {
+      let number = c.draft.constant(one.value) else { return 0 }
+      if number.near() < 0 or number.near() > greatest(u32) { return 0 }
+      c.work.push(&given, Amounts.number(&c.s.desk, clamp(number.near(), 0, greatest(u32))))
+    }
+  }
+  if not is_open { return 0 }
+  let made = Opens.closed(&c.s.desk, own.formula, given.used(), nowhere)
+  return if Amounts.is_one(&c.s.desk, made) then made else 0
+}
+
+// The type of [found], with how many elements it shows where that is known.
+positional fn counted_type(c: &Writing.Writer, found: Writing.Found) -> u32 {
+  var is = c.s.row(found.type).is
+  if found.is != .value or is.form != .view or is.marks & .sized != .none { return found.type }
+  let count = c.draft.constant(c.draft.atom(found.value, 1)) else { return found.type }
+  if count.near() < 1 or count.near() > greatest(u32) { return found.type }
+  is.marks = is.marks | .sized
+  is.count = clamp(count.near(), 1, greatest(u32))
+  return c.s.typed(is)
+}

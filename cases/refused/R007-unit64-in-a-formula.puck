@@ -1,0 +1,13 @@
+// A quotient by a variable and a root of `unit64` are stored by themselves, so they stop at the ends of that also where
+// a formula goes on with them. Only `sat` says that this is meant.
+module UnitInAFormula
+// says R007 "unit64"
+fn wider(u: unit64, w: unit64) -> fixed64 { return fixed64(u / max(abs(w), 0.5)) }
+// says R007 "unit64"
+fn times(a: fixed64, u: unit64) -> fixed64 { return a * sqrt(abs((u + u) * u)) }
+// says R007 "unit64"
+fn beside(u: unit64, w: unit64) -> bool { return u / max(abs(w), 0.5) > 1 }
+
+fn held(u: unit64, w: unit64) -> fixed64 { return fixed64(sat(u / max(abs(w), 0.5))) * 3 }
+fn close(u: unit64 in -0.5..=0.5, w: unit64) -> fixed64 { return fixed64(u / max(abs(w), 0.5)) }
+example { held(u = -1, w = 0) == -6 and close(u = 0.5, w = 0) == 1 }

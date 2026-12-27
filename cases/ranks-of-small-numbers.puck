@@ -1,0 +1,13 @@
+/// The least number of a type with a sign has rank 0, however few bits it has, and a rank fits where the numbers do.
+module Ranks
+enum Fault { clean sort dead blows census }
+fn of_enum(what: Fault) -> u32 { return u32(rank(what)) }
+fn of_word(what: u32 in 0..5) -> u32 in 0..5 { return u32(rank(what)) }
+fn of_byte(what: i8) -> u32 { return u32(rank(what)) }
+fn of_sum(s: i32) -> u64 { return rank(i8(s % 100)) }
+fn of_half(what: i16) -> u64 { return rank(what) }
+example { of_enum(what = .census) == 4 }
+example { of_word(what = 3) == 3 }
+example { of_byte(what = -128) == 0 and of_byte(what = 0) == 128 and of_byte(what = 127) == 255 }
+example { of_sum(s = -7) == 121 and of_sum(s = 9) == 137 }
+example { of_half(what = -32768) == 0 and of_half(what = -1) == 32767 }

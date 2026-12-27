@@ -492,7 +492,7 @@ over it. It never goes into a tick. A world that shows a picture on a surface of
 
 A player can sit in up to four worlds of the window, which the table below counts as different players: `slot` is
 `4 × n + the place at the machine` for the `n`th of these worlds. A place is given when the focus first comes there.
-[`puckc run --beside`](../src/puckc/README.md#playing-worlds) makes the first four worlds that run by themselves parts. The
+[`puckc run --split-screen`](../src/puckc/README.md#playing-worlds) makes the first four worlds that run by themselves parts. The
 node shows the one in the main place, with its sound. It does not draw several at once.
 
 ### Where a player is
@@ -700,7 +700,7 @@ and tells the player why, as for a wrong line of a text.
 fails if one comes to another state than its `holds` say. What the players do and what comes of it stand apart in the
 file: after a change of the rules that was meant, `--keep` writes only the states anew, and the play stays. If the play
 means nothing any more, as where a door has moved, change its lines. A few `holds` along the way say about when a world
-began to differ. From there `puckc why <path> <field> --tick n --replay <file> --against <the sources before>` finds the
+began to differ. From there `puckc why <path> <field> --tick <number> --replay <file> --compare-path <path>` finds the
 tick and the line.
 
 ### Who plays them

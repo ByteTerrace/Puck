@@ -1,0 +1,131 @@
+/// Runs functions of a linked program in the process of `puckc`: its code, constants and data lie in one stretch of
+/// memory as a file would lay them out, and the program around the compiler calls into it and catches what faults.
+///
+///     let spot = Hosting.lay(host, &image, &room, told) else { return }
+///     Hosting.clear(spot)                  // Before each call, so that it finds the cells as a new program does.
+///     Hosting.run(host, spot, offset, frame, &ended)
+///     Hosting.close(host, spot)
+///
+/// The functions of the system that the program imports are not bound: a call of one faults, and that is told.
+///
+/// The cost is one copy of the program, and for each call that of clearing its cells.
+raw module Hosting
+import Binaries
+import Bytes
+import Memory
+import Supplies
+import Texts
+
+// The pages that code lies in are apart from those that are written.
+const page: u64 = 4096
+// A constant and a cell begin on a multiple of so many bytes, as in a file.
+const align: u64 = 64
+
+/// How a call ended.
+export enum Way: u8 {
+  returned = 0
+  fault = 1            /// With a fault, which [Ended.text] tells of.
+  endless = 2          /// Not by itself.
+}
+
+/// What a call gave. The program around the compiler writes it, so its members and their order are those of
+/// [Host.call].
+export struct Ended {
+  line: u32            /// What the function returned.
+  way: Way
+  count: u32           /// How many bytes [text] has.
+  text: &[u8]          /// Room for the words of a fault.
+  seat: u32
+  stack: u64           /// How much stack the call takes.
+  is_first: bool
+  address: u64
+  steps: u64
+  is_cut: bool
+  records: ptr
+  recorded: u64
+}
+
+/// What the program around the compiler does for it.
+export struct Host {
+  place: ptr           /// `fn(bytes: ptr, count: u64, executable: u64) -> ptr`: a copy whose first bytes run, or null.
+  release: ptr         /// `fn(copy: ptr)`: gives a copy back.
+  /// `fn(target: ptr, frame: ptr, ended: ptr) -> u32`: calls it, and tells in an [Ended] how it ended.
+  call: ptr
+  enter: ptr           /// `fn(seat: u32)`: the thread that calls this makes the calls from here on.
+  windows: bool
+}
+
+foreign puck {
+  fn place(bytes: ptr, count: u64, executable: u64) -> ptr
+  fn release(copy: ptr)
+  fn call(target: ptr, frame: ptr, ended: ptr) -> u32
+  fn enter(seat: u32)
+}
+
+/// A program that lies where it can run.
+export struct Spot {
+  at: ptr
+  data: u64 = 0        /// Where its cells begin, counted from [at],
+  bytes: u64 in 0..=2147479551 = 0  /// and how many bytes they take.
+}
+
+/// Whether [host] can run code.
+export positional fn is_there(host: Host) -> bool { return host.call != null }
+
+positional fn rounded(of: u64 in 0..=1 << 40, to: u64 in 1..=1 << 20) -> u64 { return (of + (to - 1)) / to * to }
+
+/// Lays [image] into memory that can run. Returns `none`, and tells why in [told], where that cannot be.
+export positional fn lay(host: Host, image: &Binaries.Image, room: &Supplies.Supply, told: &Texts.Writer) -> Spot? {
+  let slots = stack(Binaries.Slots)
+  if not Binaries.bind(to = &slots, image = &image, folded = host.windows, from = &room.from, told = &told) { return none }
+  let code: u64 = rounded(min(length(image.code), 1 << 32), page)
+  let data: u64 = rounded(min(sat(code + length(image.constants)), 1 << 33), page)
+  let imports: u64 = rounded(min(sat(data + u64(image.data)), 1 << 34), align)
+  let total: u64 = sat(imports + 8 * u64(length(slots.places)))
+  if total > Binaries.most_bytes {
+    Binaries.too_large(told = &told)
+    return none
+  }
+  let all: &[u8] = room.zeros(total + 1)
+  if length(all) <= total {
+    told.write("out of memory running the program")
+    return none
+  }
+  Bytes.copy(to = address(all), from = address(image.code), count = length(image.code))
+  Bytes.copy(to = address(all) + code, from = address(image.constants), count = length(image.constants))
+  for k in 0..length(slots.places) {
+    slots.places[k] = imports + 8 * u64(k) else { break }
+  }
+  let written = &all[0..length(image.code)] else { return none }
+  let places = Binaries.Places(code = 0, constants = code, data = data)
+  if not Binaries.settle(image = &image, code = written, at = places, slots = &slots, told = &told) { return none }
+  let at = place(at = host.place, bytes = address(all), count = total + 1, executable = code)
+  if at == null {
+    told.write("cannot allocate executable memory")
+    return none
+  }
+  enter(at = host.enter, seat = 0)
+  return Spot(at = at, data = data, bytes = min(u64(image.data), 2147479551))
+}
+
+/// Has the thread that calls this make the calls of the seat [seat] from here on ([Ended.seat]).
+export positional fn enter_seat(host: Host, seat: u32) { enter(at = host.enter, seat = seat) }
+
+/// The cells of the program, as they are now.
+export positional fn cells(spot: Spot) -> &[u8] {
+  return view_from_pointer(&[u8], spot.at + spot.data, spot.bytes)
+}
+
+/// Puts zeros into all cells.
+export positional fn clear(spot: Spot) { Bytes.fill(to = spot.at + spot.data, value = 0, count = spot.bytes) }
+
+/// Calls the function that begins [offset] bytes into the code with [frame], on a stack of its own, and says in [ended]
+/// how that ended. [ended] keeps its room for words.
+export positional fn run(host: Host, spot: Spot, offset: u32, frame: &[u8], ended: &Ended) {
+  ended.way = .returned
+  ended.count = 0
+  ended.is_first = true
+  ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended))
+}
+
+export positional fn close(host: Host, spot: Spot) { release(at = host.release, copy = spot.at) }

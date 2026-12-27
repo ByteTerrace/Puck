@@ -8,11 +8,13 @@
 /// A mistake in a pass is told with an input that shows it. All else that is not proved is counted by its reason, and
 /// says nothing against the code. Nothing is kept: each run asks again.
 raw module Passing
+import CommandLine
 import Arenas
 import Backend
 import BitProofs
 import BuildCaches
 import CachedModules
+import Checkouts
 import Commands
 import Crews
 import Drawn
@@ -29,6 +31,7 @@ import Programs
 import Reserves
 import Selection
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Steps
@@ -134,14 +137,14 @@ export positional fn passes(m: &Shell.Shell, paths: [Shell.Path], upper: bool, l
   let s = &sessions[0]
   Workspace.open_library(&m, &library)
   if not s.open(by = &m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   let named = stack(Lists.List(Shell.Path))
   m.room.push_all(&named, paths)
-  if length(paths) == 0 { m.room.push(&named, Shell.Path(text = m.room.joined([Workspace.home(&m), "/src/std"]))) }
-  if not Workspace.give(&m, &library, &s, named.used()) { return 2 }
+  if length(paths) == 0 { m.room.push(&named, Shell.Path(text = m.room.joined([Checkouts.home(&m), "/src/std"]))) }
+  if not SessionSources.give(&m, &library, &s, named.used()) { return CommandLine.failed }
   if not SessionCache.check_here(&m, &s, false) {
-    return Workspace.refuse(first = "the system gives no memory to check that", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory to check that", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
   let counts: &[u64] = m.room.zeros(comes)

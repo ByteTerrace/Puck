@@ -1,0 +1,318 @@
+/// Functions in constants: a table of them, or of structs that have one as a member. All that code has of an element is
+/// its number, and no value is ever one of several functions:
+///
+///     const actions: [fn(m: &Monster); 3] = [walk, chase, fire]
+///     actions[at](m = &m)     // calls `actions'call`, which takes `at` and `m` and calls one of the three
+///
+/// So each place in an element that has a function gets one that chooses, which no source writes. It is code like any
+/// other, with a call of each function that stands there: what these do to memory, whom they call and what a shader or
+/// a simulation may not do is known of a call of an element as of any call. Other modules call the one of this module.
+///
+/// In a constant such a place holds the number of one of [Modules.Module.functions].
+module Dispatching
+import Calling
+import Writing
+import Core
+import Desks
+import Edges
+import Lists
+import Modules
+import Spans
+
+const nowhere: u32 = Core.nowhere
+
+/// What the parameter is called that is the number of the element. No source writes such a name.
+export const element_name: [u8] = "'element"
+
+// ---- Which there are
+
+/// Gives the constant [at], which is known, a function for each place in it that has some.
+export positional fn declare(c: &Writing.Writer, at: u32) {
+  let own = c.s.m.constants.get(at) else { return }
+  if own.state != .known or c.s.row(own.type).traits & .entries == .none { return }
+  var nth: u32 = 0
+  let cells = cells_of(&c, own.type)
+  for one in c.draft.atoms_of(cells.type) {
+    let is = c.s.row(one).is
+    if is.form != .entry { continue }
+    let from = c.s.m.params.count
+    if own.holds == .table {
+      let types = &c.s.desk.types[0] else { return }
+      let which = types.enter_whole(.u32, 0, max(u64(own.count) * cells.count, 1) - 1)
+      c.s.kept.push(&c.s.m.params, Modules.Param(name = c.s.run(element_name), type = which))
+    }
+    for part in c.s.listed(is.parts) {
+      if own.is_exported and is_state(&c, part.type) { hands_state(&c, own.node) }
+      c.s.kept.push(&c.s.m.params, Modules.Param(name = part.name, type = part.type))
+    }
+    let name = Calling.chooser_name(&c, own.name, nth)
+    let first = deepest(&c, called(&c, own, nth))
+    let row = c.s.kept.put(
+      &c.s.m.functions,
+      Modules.Function(
+        name = name,
+        node = own.node,
+        home = c.s.m.name,
+        role = .chosen,
+        marks = if own.is_exported then .exported else .none,
+        state = .begun,
+        params = Spans.since(at = from, end = c.s.m.params.count),
+        gives = is.of,
+        chooses = at,
+        nth = nth,
+        depth = if first.falls.count == 0 then 0 else first.depth,
+        falls = shifted(&c, first, if own.holds == .table then 1 else 0),
+        falls_by = first.falls_by,
+      ),
+    )
+    c.s.mean(Modules.Meaning(name = name, means = .function, at = row, is_exported = own.is_exported))
+    wrap(nth += 1)
+  }
+}
+
+// The one of the functions [calls] of this module that states the greatest depth, where all that state one by formulas
+// say the same but for a number. A call of an element makes that smaller. Calls that are counted are counted there.
+positional fn deepest(c: &Writing.Writer, calls: [u32]) -> Modules.Function {
+  var first = Modules.Function()
+  for at in calls {
+    let one = c.s.m.functions.get(at) else { continue }
+    if one.falls.count == 0 or one.marks & .imported != .none { continue }
+    if first.falls.count == 0 {
+      first = one
+      continue
+    }
+    let a = one.falls.each(c.s.m.terms.used())
+    let b = first.falls.each(c.s.m.terms.used())
+    let is_same = length(a) == length(b) and all(for k in 0..min(length(a), length(b)) {
+          a[k].of == b[k].of and a[k].atom == b[k].atom and a[k].lane == b[k].lane and a[k].times == b[k].times
+        })
+    if not is_same { return Modules.Function() }
+    if one.falls_by > first.falls_by { first = one }
+  }
+  return first
+}
+
+// The formula of the depth of [f] for one that takes [more] parameters in front.
+positional fn shifted(c: &Writing.Writer, f: Modules.Function, more: u32) -> Spans.Span {
+  let from = c.s.m.terms.count
+  for k in 0..f.falls.count {
+    var term = c.s.m.terms.get(i64(f.falls.at) + k) else { break }
+    if term.of < c.s.m.params.count { term.of = sat(term.of + more) }
+    c.s.kept.push(&c.s.m.terms, term)
+  }
+  return Spans.since(at = from, end = c.s.m.terms.count)
+}
+
+// What the elements of a table of the type [type] have in the end, where they are rows of others, and how many.
+struct Cells { type: u32 count: u32 }
+
+positional fn cells_of(c: &Writing.Writer, type: u32) -> Cells {
+  var own = Cells(type = type, count = 1)
+  while c.s.row(own.type).is.form == .array bound Desks.most_nested {
+    let is = c.s.row(own.type).is
+    own = Cells(type = is.of, count = sat(own.count * is.count))
+  }
+  return own
+}
+
+positional fn is_state(c: &Writing.Writer, type: u32) -> bool {
+  let is = c.s.row(type).is
+  return is.form == .reference and is.of == c.s.m.state and c.s.m.state != 0
+}
+
+positional fn hands_state(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .T045,
+    node,
+    "A table in another module cannot take state\nhelp: Export a function that calls it with `&State`.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
+// ---- What can stand there
+
+/// The number of the function [at] in an element of the type [type], which [node] names, or [Core.nowhere] if it
+/// does not fit there, which is told.
+export positional fn entry(c: &Writing.Writer, at: u32, type: u32, node: u32) -> u32 {
+  let f = c.s.m.functions.get(at) else { return nowhere }
+  if f.state == .broken { return nowhere }
+  let found = Calling.version_by(&c, at, type, node)
+  if found.is != .function or f.role == .foreign or f.convention != .puck {
+    return bad(&c, node, "no signature matches")
+  }
+  let own = c.s.m.functions.get(found.number) else { return nowhere }
+  let types = c.s.types_in(found.types)
+  let is = c.s.row(type).is
+  let parts = c.s.listed(is.parts)
+  if own.params.count != length(parts) { return bad(&c, node, "it has a different parameter count") }
+  for k in 0..length(parts) {
+    let param = c.s.param_of(own, k)
+    let is_unnamed = own.marks & .positional != .none and c.s.text(param.name) == ""
+    if param.name != parts[k].name and not is_unnamed {
+      return bad(&c, node, c.s.kept.joined(["it names a parameter `", c.s.text(param.name), "`"]))
+    }
+    if not Calling.goes_as(&c, parts[k].type, Calling.closed(&c, param.type, types, node)) {
+      return bad(&c, node, c.s.kept.joined(["it cannot accept every value of `", c.s.text(param.name), "`"]))
+    }
+  }
+  let gives = Calling.closed(&c, own.gives, types, node)
+  if (gives == 0) != (is.of == 0) or (gives != 0 and not Calling.goes_as(&c, gives, is.of)) {
+    return bad(&c, node, "its result type differs")
+  }
+  if any(for claim in own.claims.each(c.s.m.claims.used()) { not claim.of_result }) {
+    return bad(&c, node, "its `where` adds a condition")
+  }
+  return if found.types == 0 then found.number else instance(&c, found.number, found.types)
+}
+
+positional fn bad(c: &Writing.Writer, node: u32, why: [u8]) -> u32 {
+  c.s.tell(
+    .T046,
+    node,
+    "`{a}` cannot fill this table entry because {b}\nhelp: Use a wrapper function.\nplaceholder: 0",
+    c.s.tree.text_of(node),
+    why,
+  )
+  return nowhere
+}
+
+// The function [at] with the types [given] for what it leaves open, as a row of its own.
+positional fn instance(c: &Writing.Writer, at: u32, given: u32) -> u32 {
+  let all = c.s.m.functions.used()
+  let had = first_position(for one in all where one.whole == at and one.given == given and one.marks & .closed != .none)
+      else nowhere
+  if had != nowhere { return had }
+  var row = c.s.m.functions.get(at) else { return nowhere }
+  let types = c.s.types_in(given)
+  let from = c.s.m.params.count
+  for k in 0..row.params.count {
+    var param = c.s.param_of(row, k)
+    param.type = Calling.closed(&c, param.type, types, nowhere)
+    c.s.kept.push(&c.s.m.params, param)
+  }
+  row.params = Spans.since(at = from, end = c.s.m.params.count)
+  row.gives = Calling.closed(&c, row.gives, types, nowhere)
+  row.whole = at
+  row.given = given
+  row.opens = 0
+  row.state = .known
+  row.marks = row.marks | .closed
+  return c.s.kept.put(&c.s.m.functions, row)
+}
+
+/// Tells that [node] is a function that is stored by what is no constant.
+export positional fn kept_outside(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .T045,
+    node,
+    "Only constants can store functions\nhelp: Store an index into a constant table of functions.\nplaceholder: u32",
+    "",
+    "",
+  )
+}
+
+/// Tells that [node], which is a function in a constant or has one, is used as a value.
+export positional fn no_value(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .T045,
+    node,
+    "`{}` contains a function\nhelp: Keep the index and call the function through the table.\nplaceholder: 0",
+    "",
+    "",
+  )
+}
+
+// ---- What they do
+
+// The functions among which one chooses that stands for the place [which] of the elements of [own], one for each element.
+positional fn called(c: &Writing.Writer, own: Modules.Constant, which: u32) -> [u32] {
+  let numbers = own.numbers.of(c.s.m.numbers.used()) else []
+  var place: u64 = 0
+  var width: u64 = 0
+  var nth: u32 = 0
+  let cells = cells_of(&c, own.type)
+  for one in c.draft.atoms_of(cells.type) {
+    let is = c.s.row(one).is
+    if is.form == .entry {
+      if nth == which { place = width }
+      wrap(nth += 1)
+    }
+    width += max(is.lanes, 1) else { break }
+  }
+  let all: &[u32] = c.work.zeros(if own.holds == .table then u64(own.count) * cells.count else 1)
+  for k in 0..length(all) {
+    let at = sat(sat(k * width) + place)
+    all[k] = clamp((numbers[at] else Edges.End()).near(), 0, greatest(u32))
+  }
+  return all
+}
+
+/// Writes the code of the function [at], which chooses.
+export positional fn write(c: &Writing.Writer, at: u32) {
+  let f = c.s.m.functions.get(at) else { return }
+  let own = c.s.m.constants.get(f.chooses) else { return }
+  let calls = called(&c, own, f.nth)
+  let d = &c.draft
+  let taken = stack(Lists.List(u32))
+  for k in 0..f.params.count {
+    let param = c.s.param_of(f, k)
+    d.room.push(&taken, d.param(param.type, k, param.name))
+  }
+  let args = taken.used()
+  if own.holds != .table {
+    let made = call(&c, calls[0] else nowhere, args, f)
+    d.give_back(stack([made])[0..if made == nowhere then 0 else 1])
+    return
+  }
+  let node = own.node
+  let way = d.begin_way(Core.Step(op = .choose, node = node), stack([(args[0] else nowhere)]))
+  let rows = stack(Lists.List(Core.Way))
+  for k in 0..length(calls) {
+    // Each function is called in one place, whichever elements have it.
+    if any(for m in 0..k { calls[m] == calls[k] }) { continue }
+    let region = d.enter(way)
+    var from = k
+    while from < length(calls) bound nowhere {
+      if calls[from] != calls[k] {
+        from += 1
+        continue
+      }
+      var end = from
+      while end < length(calls) and calls[end] == calls[k] bound nowhere { end += 1 }
+      d.room.push(&rows, Core.Way(region = region, low = Edges.of(from), high = Edges.of(end - 1), node = node))
+      from = end
+    }
+    let made = call(&c, calls[k], args[1..] else [], f)
+    d.leave(way, stack([made])[0..if made == nowhere then 0 else 1])
+    d.end()
+  }
+  let all = d.room.put_all(&d.ways, rows.used())
+  if let step = &d.steps.used()[way] {
+    step.number = all.at
+    step.other = all.count
+  }
+  let count: u64 = if f.gives == 0 then 0 else 1
+  let given = d.close(way, stack([f.gives])[0..count])
+  d.give_back(stack([(d.operands.get(given.at) else nowhere)])[0..count])
+}
+
+// Puts the call of the function [to] with [args], for the function [f] that chooses. Returns what it gives, if that is
+// due.
+positional fn call(c: &Writing.Writer, to: u32, args: [u32], f: Modules.Function) -> u32 {
+  let own = c.s.m.functions.get(to) else { return nowhere }
+  Calling.counted(&c, own, to, f.node)
+  let step = Core.Step(op = .call, type = own.gives, node = f.node, number = to)
+  if own.gives != 0 {
+    let made = c.draft.work(step, args)
+    return if f.gives == 0 then nowhere else made
+  }
+  let _ = c.draft.put(step, args)
+  return nowhere
+}
+
+/// The function that the [value] of an element is called by: one of this module or of that with the constant.
+export positional fn chooser(c: &Writing.Writer, value: u32) -> u32 {
+  let is = c.s.row(c.draft.type_of(value)).is
+  return if is.form != .entry or is.name == 0 then nowhere else Calling.function_of(&c, is.home, c.s.text(is.name))
+}

@@ -1,0 +1,661 @@
+/// The arithmetic that WebAssembly lacks: numbers of 128 bits, results that stop at the ends of their type, fixed-point
+/// numbers, roots, and the bits that x86 has instructions for. [WebCode] calls these by name, and [WebTarget] puts all
+/// of them behind the functions of each module.
+///
+/// A helper begins with a line `fn name takes gives locals`, which have a letter for each value: `i` for an `i32`, `l`
+/// for an `i64` and `f` for an `f32`, or `_` for none. The words behind it are instructions on the stack:
+///
+///     g0 s0 t0        gets, sets or tees the local 0, of which the parameters are the first
+///     5 0xff -1       an `i64`, `5w` an `i32`, and `0x3f800000f` an `f32` by its bits
+///     + - * <s &      an instruction on `i64`, and `+w` that on `i32`
+///     @name           calls another helper
+///     load8 long8     reads an `i32` or an `i64` so many bytes behind an address
+///     b0 ?b0          goes to the block 0, always or if what is on the stack holds
+///
+/// A number of 128 bits is two words, the low one first. Some browsers have instructions for wide arithmetic
+/// (`spec/web.md` §4). In code for those the helpers that [wide_code] names are one instruction each, wherever they are
+/// called.
+module WebHelps
+import Indexes
+import Lists
+import Supplies
+import Texts
+import WebBytes
+import WebRules
+
+/// A helper: its name, the letters of what it takes, gives and works with, and its words.
+export struct Help { name: [u8] takes: [u8] gives: [u8] locals: [u8] code: [u8] }
+
+/// The lines of all helpers. One that begins with `//` is a remark.
+export const lines: [u8] = """
+// words
+fn min_u ll l _
+g0 g1 g0 g1 <u ?
+fn max_u ll l _
+g0 g1 g0 g1 >u ?
+fn min_s ll l _
+g0 g1 g0 g1 <s ?
+fn max_s ll l _
+g0 g1 g0 g1 >s ?
+fn clamp_s lll l _
+g0 g1 @max_s g2 @min_s
+fn mul_wide ll ll lllll
+g0 0xffffffff & s2 g1 0xffffffff & s3
+g2 g3 * 32 >>u s5
+g0 32 >>u g3 * g5 + s4 g4 32 >>u s5
+g2 g1 32 >>u * g4 0xffffffff & + s6
+g0 g1 *
+g0 32 >>u g1 32 >>u * g5 + g6 32 >>u +
+fn mul_wide_s ll ll ll
+g0 g1 @mul_wide s3 s2
+g2 g3 g0 63 >>s g1 & - g1 63 >>s g0 & -
+// Quotient and rest of hi:lo by d, where hi < d (Warren, Hacker's Delight, 9-4).
+fn div_wide lll ll llllllllll
+g0 eqz if g1 g2 /u g1 g2 %u return end
+g2 clz s3
+g2 g3 << t2 32 >>u s4 g2 0xffffffff & s5
+g0 g3 << g1 1 >>u 63 g3 - >>u | s6
+g1 g3 << t7 0xffffffff & s8 g7 32 >>u s7
+g6 g4 /u s9 g6 g9 g4 * - s10
+block loop
+g9 0x100000000 >=u g9 g5 * g10 32 << g7 | >u |w eqzw ?b1
+g9 1 - s9 g10 g4 + t10 0x100000000 <u ?b0
+end end
+g6 32 << g7 + g9 g2 * - s11
+g11 g4 /u s12 g11 g12 g4 * - s10
+block loop
+g12 0x100000000 >=u g12 g5 * g10 32 << g8 | >u |w eqzw ?b1
+g12 1 - s12 g10 g4 + t10 0x100000000 <u ?b0
+end end
+g9 32 << g12 +
+g11 32 << g8 + g12 g2 * - g3 >>u
+// 64 bits that stop at the ends
+fn end_of l l _
+g0 63 >>s 0x7fffffffffffffff ^
+fn add_s ll l l
+g0 @end_of g0 g1 + t2 g2 g0 ^ g2 g1 ^ & 0 <s ?
+fn sub_s ll l l
+g0 @end_of g0 g1 - t2 g2 g0 ^ g0 g1 ^ & 0 <s ?
+fn add_u ll l l
+-1 g0 g1 + t2 g2 g0 <u ?
+fn sub_u ll l _
+0 g0 g1 - g0 g1 <u ?
+// A number of 128 bits as one of 64, by the signs of the two types.
+fn fit_ss ll l _
+g0 g1 @end_of g1 g0 63 >>s = ?
+fn fit_uu ll l _
+g0 -1 g1 eqz ?
+fn fit_us ll l _
+g0 0x7fffffffffffffff g1 eqz g0 0 >=s &w ?
+fn fit_su ll l _
+0 g0 g1 @fit_uu g1 0 <s ?
+fn mul_s ll l _
+g0 g1 @mul_wide_s @fit_ss
+fn mul_u ll l _
+g0 g1 @mul_wide @fit_uu
+fn add_carry_u lli li ll
+g0 g1 + t3 g2 wide + t4 g3 g0 <u g4 g3 <u |w
+fn add_carry_s lli li l
+g0 g1 + g2 wide + t3 g0 g3 ^ g1 g3 ^ & 0 <s
+fn sub_borrow_u lli li l
+g0 g1 - t3 g2 wide - g0 g1 <u g3 g2 wide <u |w
+fn sub_borrow_s lli li l
+g0 g1 - g2 wide - t3 g0 g3 ^ g0 g1 ^ & 0 <s
+fn mul_carry_u ll li _
+g0 g1 @mul_wide 0 !=
+fn mul_carry_s ll li ll
+g0 g1 @mul_wide_s s2 t3 g2 g3 63 >>s !=
+// 128 bits
+fn add_128 llll ll l
+g0 g2 + t4 g1 g3 + g4 g0 <u wide +
+fn sub_128 llll ll _
+g0 g2 - g1 g3 - g0 g2 <u wide -
+fn mul_128 llll ll ll
+g0 g2 @mul_wide s5 s4 g4 g5 g0 g3 * + g1 g2 * +
+fn less_u128 llll i _
+g1 g3 <u g1 g3 = g0 g2 <u &w |w
+fn less_s128 llll i _
+g1 g3 <s g1 g3 = g0 g2 <u &w |w
+fn neg_128 ll ll _
+0 g0 - 0 g1 - g0 0 != wide -
+fn abs_128 ll ll l
+g1 63 >>s s2 g0 g2 ^ g2 - g1 g2 ^ g2 - g0 g2 ^ g2 <u wide -
+fn shl_128 lll ll _
+g2 64 >=u if 0 g0 g2 64 - << return end
+g0 g2 << g1 g2 << g0 1 >>u 63 g2 - >>u |
+fn shr_u128 lll ll _
+g2 64 >=u if g1 g2 64 - >>u 0 return end
+g0 g2 >>u g1 1 << 63 g2 - << | g1 g2 >>u
+fn shr_s128 lll ll _
+g2 64 >=u if g1 g2 64 - >>s g1 63 >>s return end
+g0 g2 >>u g1 1 << 63 g2 - << | g1 g2 >>s
+// The quotient, and behind it the rest. For a divisor of more than 64 bits the quotient by its high ones is at most one
+// too great (Warren, Hacker's Delight, 9-5).
+fn div_u128 llll llll llll
+g3 eqz if
+g1 g2 /u s5 g1 g2 %u g0 g2 @div_wide s6 s4 g4 g5 g6 0 return end
+g0 g1 g2 g3 @less_u128 if 0 0 g0 g1 return end
+g3 clz s6
+g1 1 >>u g0 1 >>u g1 63 << | g2 g3 g6 @shl_128 s5 s4 g5 @div_wide s7 63 g6 - >>u s4
+g4 g4 0 != wide - s4
+g0 g1 g4 g2 @mul_wide g4 g3 * + @sub_128 s1 s0
+g0 g1 g2 g3 @less_u128 eqzw if g0 g1 g2 g3 @sub_128 s1 s0 g4 1 + s4 end
+g4 0 g0 g1
+fn div_s128 llll llll llll
+g0 g1 @abs_128 g2 g3 @abs_128 @div_u128 s7 s6 s5 s4
+g1 g3 ^ 0 <s if g4 g5 @neg_128 s5 s4 end
+g1 0 <s if g6 g7 @neg_128 s7 s6 end
+g4 g5 g6 g7
+fn add_stop_u128 llll ll ll
+g0 g1 g2 g3 @add_128 s5 s4 g4 g5 g0 g1 @less_u128 if -1 -1 return end g4 g5
+fn sub_stop_u128 llll ll _
+g0 g1 g2 g3 @less_u128 if 0 0 return end g0 g1 g2 g3 @sub_128
+fn add_stop_s128 llll ll ll
+g0 g1 g2 g3 @add_128 s5 s4
+g1 g5 ^ g3 g5 ^ & 0 <s if g1 63 >>s -1 ^ g1 @end_of return end g4 g5
+fn sub_stop_s128 llll ll ll
+g0 g1 g2 g3 @sub_128 s5 s4
+g1 g5 ^ g1 g3 ^ & 0 <s if g1 63 >>s -1 ^ g1 @end_of return end g4 g5
+fn mul_stop_u128 llll ll llllll
+g0 g2 @mul_wide s5 s4 g1 g2 @mul_wide s7 s6 g0 g3 @mul_wide s9 s8
+g1 0 != g3 0 != &w g7 g9 | 0 != |w
+g5 g6 + t6 g5 <u |w g6 g8 + t8 g6 <u |w
+if -1 -1 return end g4 g8
+fn mul_stop_s128 llll ll ll
+g0 g1 @abs_128 g2 g3 @abs_128 @mul_stop_u128 s5 s4
+g1 g3 ^ 0 <s if g5 0 <s if 0 0x8000000000000000 return end g4 g5 @neg_128 return end
+g5 0 <s if -1 0x7fffffffffffffff return end g4 g5
+fn stop_us128 ll ll _
+g1 0 <s if -1 0x7fffffffffffffff return end g0 g1
+fn stop_su128 ll ll _
+g1 0 <s if 0 0 return end g0 g1
+// Fixed-point numbers. Half less one and the last bit that stays are added before the lowest bits go, so that the
+// middle goes to the even number.
+fn mul_round lll l lll
+g0 0x80000000 + 0x100000000 <u g1 0x80000000 + 0x100000000 <u &w if
+g0 g1 * t3 1 g2 1 - << 1 - + g3 g2 >>u 1 & + g2 >>s return end
+g0 g1 @mul_wide_s s4 s3
+1 g2 1 - << 1 - g3 g2 >>u 1 & + g3 + s5
+g4 g5 g3 <u wide + s4
+g5 g2 >>u g4 64 g2 - << | g4 g2 >>s @fit_ss
+fn div_round lll l lllllll
+g1 g1 63 >>s t3 ^ g3 - s3
+g0 g0 63 >>s t4 ^ g4 - s5
+g5 64 g2 - >>u s4 g5 g2 << s5
+0x8000000000000000 0x7fffffffffffffff g0 g1 ^ 0 <s ? s8
+g4 g3 >=u if g8 s6 else
+g4 g5 g3 @div_wide s7 s6 g3 g7 - s9
+g6 g8 @min_u g6 1 & g7 g9 >u wide g7 g9 = ? + g8 @min_u s6 end
+0 g6 - g6 g0 g1 ^ 0 <s ?
+fn near ll l l
+g0 g1 >>s t2 g0 1 g1 << 1 - & 1 g1 1 - << 1 - + g2 1 & + g1 >>u +
+fn raise_s ll l l
+g0 g1 << t2 g0 @end_of g2 g1 >>s g0 = ?
+fn raise_u ll l _
+0x7fffffffffffffff g0 g1 << g0 0x7fffffffffffffff g1 >>u >u ?
+// The number of steps of 2^-16 that a normal number of 16 bits stands for.
+fn unfold l l l
+g0 -32767 @max_s t0 g0 63 >>s t1 ^ g1 - 65536 * 16383 + 32767 /u g1 ^ g1 -
+// Roots. That of 128 bits is the one of the high 64 and a quotient (Zimmermann, Karatsuba Square Root, 1999).
+fn root_64 l l ll
+g0 root 0xffffffff @min_u s1
+block loop g1 g1 * g0 <=u ?b1 g1 1 - s1 b0 end end
+block loop g1 0xffffffff >=u ?b1 g1 1 + t2 g2 * g0 >u ?b1 g2 s1 b0 end end
+g1
+fn isqrt ll l llllll
+g1 eqz if g0 @root_64 return end
+g1 clz -2 & s2
+g0 g1 g2 @shl_128 s1 s0
+g1 @root_64 s3
+g1 g3 g3 * - s4
+g4 31 << g0 33 >>u | g3 /u s5
+g4 32 << g0 32 >>u | g5 g3 * 1 << - s6
+g6 32 << g0 0xffffffff & | g6 32 >>u g5 g5 * g5 32 >>u @less_u128 wide s7
+g3 32 << g5 + g7 - g2 1 >>u >>u
+fn near_root ll l lll
+g0 g1 @isqrt s2
+g0 g1 g2 g2 @mul_wide @sub_128 s4 s3
+// The root of a product that stopped at the end of 128 bits is the greatest word, and has no room for one more.
+g2 0x7fffffffffffffff @min_u g2 0 g3 g4 @less_u128 wide + 0x7fffffffffffffff @min_u
+// The next 64 bits of the quotient of two numbers of 128, of which the second is greater and has its top bit, and the
+// rest (Knuth, The Art of Computer Programming 2, 4.3.1 D).
+fn next_word llll lll llllll
+-1 s4 g1 g3 <u if g1 g0 g3 @div_wide s5 s4 end
+g4 g2 @mul_wide s6 s5
+g0 g1 g4 g3 @mul_wide @sub_128 g6 g5 0 != wide + 0 @sub_128 s7 s6
+0 g5 - s5
+block loop g7 0 >=s ?b1
+g4 1 - s4 g5 g6 g2 g3 @add_128 s9 s8
+g7 g8 g9 g5 g6 @less_u128 wide + s7 g8 s5 g9 s6 b0 end end
+g4 g5 g6
+// What a lane is of a vector of length 1, by the sum of the squares of all lanes: the root of a quotient of 124 bits.
+// The sum of four squares of the least number alone is 2^128 and reads as 0: each of those lanes is -1/2.
+fn way lll l llllllll
+g0 eqz if 0 return end
+g1 g2 | eqz if 0xe000000000000000 return end
+g0 63 >>s t3 g0 ^ g3 - s3
+g3 g3 @mul_wide s5 s4
+g4 g1 = g5 g2 = &w if 0xc000000000000000 0x4000000000000000 g0 0 <s ? return end
+g2 clz g1 clz 64 + g2 0 != ? s6
+g4 g5 g6 @shl_128 s5 s4 g1 g2 g6 @shl_128 s2 s1
+g4 g5 g1 g2 @next_word s5 s4 s7
+g4 g5 g1 g2 @next_word s9 s9 4 >>u s8
+g7 60 << g8 | s9 g7 4 >>u s10
+g4 g5 60 @shl_128 g8 g1 @mul_wide g8 g2 * + @sub_128 s5 s4
+g9 g10 @isqrt s6
+g9 g10 g6 g6 @mul_wide @sub_128 s10 s9
+g9 g6 >u g9 g6 = g1 g2 2 @shr_u128 g4 g5 @less_u128 &w |w wide g6 + s6
+0 g6 - g6 g0 0 <s ?
+// Bits
+fn turn_bytes l l _
+g0 0x00ff00ff00ff00ff & 8 << g0 8 >>u 0x00ff00ff00ff00ff & | s0
+g0 0x0000ffff0000ffff & 16 << g0 16 >>u 0x0000ffff0000ffff & | 32 rotl
+fn clmul ll ll lll
+block loop g1 eqz ?b1
+g1 ctz s4 g2 g0 g4 << ^ s2 g3 g0 1 >>u 63 g4 - >>u ^ s3
+g1 g1 1 - & s1 b0 end end g2 g3
+// The bytes of a word that have a bit in the second one, side by side
+fn pack_bytes ll l ll
+g1 255 & s1
+block loop g1 eqz ?b1
+g2 g0 g1 ctz 8 * >>u 255 & g3 << | s2 g3 8 + s3
+g1 g1 1 - & s1 b0 end end g2
+// The low bits of the first at the set bits of the second, and the bits of the first at the set bits of the second
+// into the low bits.
+fn deposit ll l ll
+block loop g1 eqz ?b1
+0 g1 - g1 & s3 g0 1 & 0 != if g2 g3 | s2 end g0 1 >>u s0 g1 g3 ^ s1 b0 end end g2
+fn gather ll l lll
+1 s3 block loop g1 eqz ?b1
+0 g1 - g1 & s4 g0 g4 & 0 != if g2 g3 | s2 end g3 1 << s3 g1 g4 ^ s1 b0 end end g2
+// What the word at the bit [g1] of a row of words gives to the word that begins at the bit [g2].
+fn placed lll l l
+g1 g2 - t3 64 <u if g0 g3 << return end 0 g3 - 64 <u if g0 0 g3 - >>u return end 0
+// Whether bytes at an address, so many, lie in one of the ranges that `check` keeps free around what it lends: then the
+// first of them is noted, and the program stops ([WebTarget.Made.turns_at]).
+fn guard lll _ lll
+g0 g1 + g2 long16 <=u g0 g2 long24 >=u |w if return end
+g2 40 + s3 g2 long32 s4
+block loop g4 eqz ?b1
+g0 g1 + g3 long0 >u g0 g3 long8 <u &w if
+g2 8 + g0 g3 long0 @max_u store trap end
+g3 16 + s3 g4 1 - s4 b0 end end
+// Eight tables of 1024 bytes each lie at the start of the constants ([WebTarget]).
+fn crc32 il i ll
+g0 wide g1 ^ s2 base s3
+g2 255 & 2 << g3 + load7168
+g2 8 >>u 255 & 2 << g3 + load6144 ^w
+g2 16 >>u 255 & 2 << g3 + load5120 ^w
+g2 24 >>u 255 & 2 << g3 + load4096 ^w
+g2 32 >>u 255 & 2 << g3 + load3072 ^w
+g2 40 >>u 255 & 2 << g3 + load2048 ^w
+g2 48 >>u 255 & 2 << g3 + load1024 ^w
+g2 56 >>u 2 << g3 + load0 ^w
+// SHA-256 (FIPS 180-4), as the instructions of x86 take it apart: a round, which gives the new a and e of eight words
+// and the word with its constant, two rounds, and the two steps of the schedule.
+fn sha_round iiiiiiiii ii i
+g4 6w >>>w g4 11w >>>w ^w g4 25w >>>w ^w g4 g5 &w g4 -1w ^w g6 &w ^w +w g7 +w g8 +w s9
+g0 2w >>>w g0 13w >>>w ^w g0 22w >>>w ^w g0 g1 &w g0 g2 &w ^w g1 g2 &w ^w +w g9 +w g3 g9 +w
+fn sha_rounds iiiiiiiiiiii iiii iiii
+g7 g6 g3 g2 g5 g4 g1 g0 g8 @sha_round s13 s12
+g12 g7 g6 g3 g13 g5 g4 g1 g9 @sha_round s15 s14
+g13 g15 g12 g14
+fn sha_early i i _
+g0 7w >>>w g0 18w >>>w ^w g0 3w >>uw ^w
+fn sha_late i i _
+g0 17w >>>w g0 19w >>>w ^w g0 10w >>uw ^w
+fn sha_first iiiiiiii iiii _
+g0 g1 @sha_early +w g1 g2 @sha_early +w g2 g3 @sha_early +w g3 g4 @sha_early +w
+fn sha_second iiiiiiii iiii _
+g0 g6 @sha_late +w t0 g1 g7 @sha_late +w t1 g2 g0 @sha_late +w g3 g1 @sha_late +w
+// SHA-1, as the instructions of x86 take it apart, with the first word in the last lane: what a round does to three
+// words, a round, and four.
+fn sha1_mix iiiii i _
+g2 g0 g1 g2 ^w &w ^w g0 g1 ^w g2 ^w g0 g1 &w g0 g2 &w ^w g1 g2 &w ^w g3 ? g4 ?
+fn sha1_turn iiiiiiiii i _
+g0 27w >>>w g1 g2 g3 g7 g8 @sha1_mix +w g4 +w g5 +w g6 +w
+fn sha1_four iiiiiiiiiii iiii iiiiii
+g3 g2 g1 g0 0w g7 g8 g9 g10 @sha1_turn s11 g2 2w >>>w s12
+g11 g3 g12 g1 g0 g6 g8 g9 g10 @sha1_turn s13 g3 2w >>>w s14
+g13 g11 g14 g12 g1 g5 g8 g9 g10 @sha1_turn s15 g11 2w >>>w s16
+g16 g13 2w >>>w g15 g15 g13 g16 g14 g12 g4 g8 g9 g10 @sha1_turn
+fn sha1_choose iiiiiiii iiii _
+g0 g1 g2 g3 g4 g5 g6 g7 0x5A827999w 0w 1w @sha1_four
+fn sha1_parity iiiiiiii iiii _
+g0 g1 g2 g3 g4 g5 g6 g7 0x6ED9EBA1w 1w 0w @sha1_four
+fn sha1_majority iiiiiiii iiii _
+g0 g1 g2 g3 g4 g5 g6 g7 0x8F1BBCDCw 0w 0w @sha1_four
+fn sha1_parity_late iiiiiiii iiii _
+g0 g1 g2 g3 g4 g5 g6 g7 0xCA62C1D6w 1w 0w @sha1_four
+fn sha1_next_e iiiiiiii iiii _
+g4 g5 g6 g7 g3 2w >>>w +w
+fn sha1_msg1 iiiiiiii iiii _
+g0 g6 ^w g1 g7 ^w g2 g0 ^w g3 g1 ^w
+fn sha1_msg2 iiiiiiii iiii i
+g0 g3 g6 ^w 31w >>>w t8 ^w 31w >>>w g1 g4 ^w 31w >>>w g2 g5 ^w 31w >>>w g8
+// AES (FIPS 197) without a table: eight bytes at once in its field, their doubles, products and inverses, which are the
+// powers 254, and all bits of each byte turned by one.
+fn aes_double l l _
+g0 0x7f7f7f7f7f7f7f7f & 1 << g0 7 >>u 0x0101010101010101 & 27 * ^
+fn aes_times ll l ll
+block loop g3 8 = ?b1
+g1 g3 >>u 0x0101010101010101 & 255 * g0 & g2 ^ s2 g0 @aes_double s0 g3 1 + s3 b0 end end g2
+fn aes_square l l _
+g0 g0 @aes_times
+fn aes_invert l l lll
+g0 @aes_square s1 g1 g0 @aes_times s2 g2 @aes_square @aes_square s3
+g3 g2 @aes_times @aes_square @aes_square @aes_square @aes_square g3 @aes_times g1 @aes_times
+fn aes_turn l l _
+g0 0x7f7f7f7f7f7f7f7f & 1 << g0 7 >>u 0x0101010101010101 & |
+fn aes_box l l l
+g0 @aes_invert t1 g1 @aes_turn t1 ^ g1 @aes_turn t1 ^ g1 @aes_turn t1 ^ g1 @aes_turn ^ 0x6363636363636363 ^
+fn aes_unbox l l l
+g0 @aes_turn t1 g1 @aes_turn @aes_turn t1 ^ g1 @aes_turn @aes_turn @aes_turn ^ 0x0505050505050505 ^ @aes_invert
+// Columns: two of them through the box, one of the bytes of four, and one mixed.
+fn aes_boxes ii ii l
+g0 wide g1 wide 32 << | @aes_box t2 low g2 32 >>u low
+fn aes_unboxes ii ii l
+g0 wide g1 wide 32 << | @aes_unbox t2 low g2 32 >>u low
+fn aes_pick iiii i _
+g0 255w &w g1 0xff00w &w |w g2 0xff0000w &w |w g3 0xff000000w &w |w
+fn aes_mix i i i
+g0 g0 8w >>>w t1 ^w wide @aes_double low g1 ^w g0 16w >>>w ^w g0 24w >>>w ^w
+fn aes_unmix i i _
+g0 g0 g0 16w >>>w ^w wide @aes_double @aes_double low ^w @aes_mix
+fn aes_rows iiii iiii _
+g0 g1 g2 g3 @aes_pick g1 g2 g3 g0 @aes_pick @aes_boxes g2 g3 g0 g1 @aes_pick g3 g0 g1 g2 @aes_pick @aes_boxes
+fn aes_unrows iiii iiii _
+g0 g3 g2 g1 @aes_pick g1 g0 g3 g2 @aes_pick @aes_unboxes g2 g1 g0 g3 @aes_pick g3 g2 g1 g0 @aes_pick @aes_unboxes
+fn aes_round iiiiiiii iiii _
+g0 g1 g2 g3 @aes_rows s3 s2 s1 s0
+g0 @aes_mix g4 ^w g1 @aes_mix g5 ^w g2 @aes_mix g6 ^w g3 @aes_mix g7 ^w
+fn aes_last_round iiiiiiii iiii _
+g0 g1 g2 g3 @aes_rows s3 s2 s1 s0 g0 g4 ^w g1 g5 ^w g2 g6 ^w g3 g7 ^w
+fn aes_inverse_round iiiiiiii iiii _
+g0 g1 g2 g3 @aes_unrows s3 s2 s1 s0
+g0 @aes_unmix g4 ^w g1 @aes_unmix g5 ^w g2 @aes_unmix g6 ^w g3 @aes_unmix g7 ^w
+fn aes_inverse_last_round iiiiiiii iiii _
+g0 g1 g2 g3 @aes_unrows s3 s2 s1 s0 g0 g4 ^w g1 g5 ^w g2 g6 ^w g3 g7 ^w
+fn aes_key_words iiii iiii _
+g1 g3 @aes_boxes s3 s1 g1 g1 8w >>>w g3 g3 8w >>>w
+fn aes_inverse_mix iiii iiii _
+g0 @aes_unmix g1 @aes_unmix g2 @aes_unmix g3 @aes_unmix
+// Floating point
+fn float_u128 ll f _
+g1 eqz if g0 float return end
+g1 32 >>u eqz if g1 32 << g0 32 >>u | g0 0xffffffff & 0 != wide | float 0x4f800000f *f return end
+g1 g0 0 != wide | float 0x5f800000f *f
+fn float_s128 ll f _
+g1 0 <s if g0 g1 @neg_128 @float_u128 -f return end g0 g1 @float_u128
+"""
+
+positional struct Word { text: [u8] op: WebRules.Op }
+
+// The instructions by the words for them.
+const words: [Word] = [
+  ("+", .i64_add), ("-", .i64_sub), ("*", .i64_mul), ("/s", .i64_div_s), ("/u", .i64_div_u), ("%s", .i64_rem_s),
+  ("%u", .i64_rem_u), ("&", .i64_and), ("|", .i64_or), ("^", .i64_xor), ("<<", .i64_shl), (">>s", .i64_shr_s),
+  (">>u", .i64_shr_u), ("rotl", .i64_rotl), ("clz", .i64_clz), ("ctz", .i64_ctz), ("eqz", .i64_eqz), ("=", .i64_eq),
+  ("!=", .i64_ne), ("<s", .i64_lt_s), ("<u", .i64_lt_u), (">s", .i64_gt_s), (">u", .i64_gt_u), ("<=u", .i64_le_u),
+  (">=s", .i64_ge_s), (">=u", .i64_ge_u), ("+w", .i32_add), ("&w", .i32_and), ("|w", .i32_or), ("^w", .i32_xor),
+  (">>uw", .i32_shr_u), (">>>w", .i32_rotr), ("eqzw", .i32_eqz), ("wide", .i64_extend_i32_u), ("low", .i32_wrap_i64),
+  ("?", .select), ("return", .leave), ("end", .end), ("else", .otherwise), ("float", .f32_convert_i64_u),
+  ("*f", .f32_mul), ("-f", .f32_neg), ("trap", .unreachable)
+]
+
+// And those that begin with what the word says, and go on with a number.
+const numbered: [Word] = [
+  ("load", .i32_load), ("long", .i64_load), ("?b", .br_if), ("b", .br), ("g", .local_get), ("s", .local_set),
+  ("t", .local_tee)
+]
+
+// The helpers that are one instruction where a browser has wide arithmetic.
+const wide_codes: [Word] = [
+  ("add_128", .i64_add128), ("sub_128", .i64_sub128), ("mul_wide_s", .i64_mul_wide_s), ("mul_wide", .i64_mul_wide_u)
+]
+
+/// Finds the helpers that [from] has the lines of, in memory of [room].
+export positional fn list(room: &Supplies.Supply, from: [u8]) -> [Help] {
+  let all = stack(Lists.List(Help))
+  let rest = stack(Texts.Cursor(rest = from))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = Texts.trimmed(rest.read_part('\n'))
+    if (line[0..3] else "") == "fn " {
+      let one = Help(
+        name = Texts.nth_part(line, ' ', 1),
+        takes = plain(Texts.nth_part(line, ' ', 2)),
+        gives = plain(Texts.nth_part(line, ' ', 3)),
+        locals = plain(Texts.nth_part(line, ' ', 4)),
+        code = "",
+      )
+      room.push(&all, one)
+    } else if (line[0..2] else "//") != "//" {
+      // Its lines stand behind each other in the text, with remarks between them.
+      let last = &all.used()[all.count - 1] else { continue }
+      last.code = room.joined([last.code, " ", line])
+    }
+  }
+  return all.used()
+}
+
+positional fn plain(letters: [u8]) -> [u8] { return if letters == "_" then "" else letters }
+
+/// The instruction that does what the helper [name] does, in code with wide arithmetic, or `none` for one that stays.
+export positional fn wide_code(name: [u8]) -> WebRules.Op? {
+  return first(for one in wide_codes where one.text == name { one.op })
+}
+
+/// Has [index] find each of the helpers [all] by its name, in memory of [room].
+export positional fn by_name(room: &Supplies.Supply, all: [Help], index: &Indexes.Index) {
+  let count = min(length(all), u64(Indexes.most_keys))
+  index = Indexes.Index(slots = room.zeros(Indexes.slots_for(count = count)))
+  for k in 0..length(all) {
+    let next: u32 in 0..=Indexes.most = wrap(u32(k)) else { break }
+    let _ = index.find_or_insert_text(text = all[k].name, number = next, same = (_) { false })
+  }
+}
+
+/// Marks in [asked] all helpers that those which it has call.
+export positional fn mark_called(room: &Supplies.Supply, all: [Help], index: &Indexes.Index, asked: &[bool]) {
+  let work = stack(Lists.List(u32))
+  for k in 0..length(all) {
+    let is_asked = asked[k] else false
+    if is_asked { room.push(&work, wrap(u32(k))) }
+  }
+  while work.count > 0 bound greatest(u32) {
+    let k = work.pop() else { break }
+    let one = all[k] else { continue }
+    let rest = stack(Texts.Cursor(rest = one.code))
+    while length(rest.rest) > 0 bound greatest(u32) {
+      let word = rest.read_part(' ')
+      if (word[0] else 0) != '@' { continue }
+      let to = place(all, &index, word[1..] else "")
+      let is_asked = asked[to] else true
+      if is_asked { continue }
+      asked[to] = true else { continue }
+      room.push(&work, to)
+    }
+  }
+}
+
+/// The place of the helper [name] in [all], which [index] has, or a number past the last.
+export positional fn place(all: [Help], index: &Indexes.Index, name: [u8]) -> u32 {
+  return index.find_text(text = name, same = (n) { (all[n].name else "") == name }) else greatest(u32)
+}
+
+/// The first line of the helper [name] in [from], or `none`.
+export positional fn find(from: [u8], name: [u8]) -> [u8]? {
+  let rest = stack(Texts.Cursor(rest = from))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if (line[0..3] else "") == "fn " and Texts.nth_part(line, ' ', 1) == name { return line }
+  }
+  return none
+}
+
+/// Whether each word of [from] is one that [write] knows, and each helper that it calls is there.
+export positional fn is_right(from: [u8]) -> bool {
+  let rest = stack(Texts.Cursor(rest = from))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = Texts.trimmed(rest.read_part('\n'))))
+    if (line.rest[0..3] else "//") == "fn " or (line.rest[0..2] else "") == "//" { continue }
+    while length(line.rest) > 0 bound greatest(u32) {
+      let word = line.read_part(' ')
+      if (word[0] else 0) == '@' {
+        if find(from, word[1..] else "") == none { return false }
+      } else if meaning(word).sort == .nothing {
+        return false
+      }
+    }
+  }
+  return true
+}
+
+example {
+  is_right(lines) and not is_right("fn a l l _\ng0 plus") and not is_right("fn a l l _\ng0 @b")
+  is_right("fn a l l _\ng0 @b -1 +\nfn b l l _\ng0 0x3f800000f 5w root")
+}
+
+/// Puts the body of number [nth] of the helpers [all], which [index] has by name, behind [to]. Their functions have the
+/// numbers from [first] on.
+/// With [wide] they are for a browser that has wide arithmetic.
+export positional fn write(
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  all: [Help],
+  index: &Indexes.Index,
+  nth: u32,
+  first: u32,
+  wide: bool,
+) {
+  let one = all[nth] else { return }
+  let code = stack(Lists.List(u8))
+  let own = one.locals
+  room.push_leb(&code, length(own))
+  for letter in own {
+    room.push_leb(&code, 1)
+    room.push(&code, u8(WebBytes.type_of(letter)))
+  }
+  let rest = stack(Texts.Cursor(rest = one.code))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let word = rest.read_part(' ')
+    if word != "" { put(&room, &code, word, all, &index, first, wide) }
+  }
+  WebRules.put(&room, &code, .end)
+  WebBytes.text(&room, &to, code.used())
+}
+
+/// Puts the body of a helper that nobody calls behind [to]. It keeps its number, and stops.
+export positional fn write_unasked(room: &Supplies.Supply, to: &Lists.List(u8)) {
+  let code = stack(Lists.List(u8))
+  room.push_leb(&code, 0)
+  WebRules.put(&room, &code, .unreachable)
+  WebRules.put(&room, &code, .end)
+  WebBytes.text(&room, &to, code.used())
+}
+
+// What a word says, but for the call of another helper.
+enum Sort { nothing plain block numbered root base store number }
+struct Meaning { sort: Sort = .nothing op: WebRules.Op = .unreachable number: u64 = 0 }
+
+positional fn meaning(word: [u8]) -> Meaning {
+  if let op = first(for one in words where one.text == word { one.op }) { return Meaning(sort = .plain, op = op) }
+  if word == "block" { return Meaning(sort = .block, op = .block) }
+  if word == "loop" { return Meaning(sort = .block, op = .loop) }
+  if word == "if" { return Meaning(sort = .block, op = .branch) }
+  if word == "root" { return Meaning(sort = .root) }
+  if word == "base" { return Meaning(sort = .base) }
+  if word == "store" { return Meaning(sort = .store, op = .i64_store) }
+  if word == "store8" { return Meaning(sort = .store, op = .i32_store8) }
+  for one in numbered {
+    if not Texts.starts_with(text = word, front = one.text) { continue }
+    if let number = Texts.parse_u64(text = word[length(one.text)..] else "") {
+      return Meaning(sort = .numbered, op = one.op, number = number)
+    }
+  }
+  let last = word[sat(length(word) - 1)] else 0
+  let is_long = last != 'w' and (last != 'f' or length(word) != 11)
+  let number = value_of(if is_long then word else word[0..sat(length(word) - 1)]) else { return Meaning() }
+  return Meaning(
+    sort = .number,
+    op = if is_long then .i64_const else if last == 'w' then .i32_const else .f32_const,
+    number = number,
+  )
+}
+
+positional fn put(
+  room: &Supplies.Supply,
+  to: &Lists.List(u8),
+  word: [u8],
+  all: [Help],
+  index: &Indexes.Index,
+  first: u32,
+  wide: bool,
+) {
+  if (word[0] else 0) == '@' {
+    let name = word[1..] else ""
+    if wide {
+      if let op = wide_code(name) {
+        WebRules.put(&room, &to, op)
+        return
+      }
+    }
+    WebRules.put(&room, &to, .call)
+    room.push_leb(&to, u64(first) + place(all, &index, name))
+    return
+  }
+  let own = meaning(word)
+  match own.sort {
+    nothing { }
+    plain { WebRules.put(&room, &to, own.op) }
+    block {
+      WebRules.put(&room, &to, own.op)
+      room.push(&to, WebRules.no_results)
+    }
+    numbered {
+      WebRules.put(&room, &to, own.op)
+      // An alignment stands before what is added to an address.
+      if own.op == .i32_load or own.op == .i64_load { room.push_leb(&to, 0) }
+      room.push_leb(&to, own.number)
+    }
+    root {
+      // The nearest root of 53 digits, cut to a whole number.
+      for op in stack([WebRules.Op.f64_convert_i64_u, .f64_sqrt, .i64_trunc_sat_f64_u]) {
+        WebRules.put(&room, &to, op)
+      }
+    }
+    base {
+      WebRules.put(&room, &to, .global_get)
+      room.push_leb(&to, WebBytes.global_base)
+    }
+    store {
+      WebRules.put(&room, &to, own.op)
+      for _ in 0..2 { room.push_leb(&to, 0) }
+    }
+    number {
+      WebRules.put(&room, &to, own.op)
+      if own.op == .f32_const {
+        Supplies.push_bytes(&room, &to, wrap(u32(own.number)))
+      } else {
+        room.push_signed_leb(&to, if own.op == .i32_const then i64(wrap(i32(own.number))) else wrap(i64(own.number)))
+      }
+    }
+  }
+}
+
+// The number that [text] says in decimal digits or behind `0x` in others, with a sign or without, in 64 bits.
+positional fn value_of(text: [u8]) -> u64? {
+  if Texts.starts_with(text = text, front = "0x") {
+    let number = Texts.parse_hexadecimal(text = text[2..] else "") else { return none }
+    return u64(number) else none
+  }
+  if (text[0] else 0) != '-' { return Texts.parse_u64(text = text) }
+  let number = Texts.parse_u64(text = text[1..] else "") else { return none }
+  return wrap(0 - number)
+}
+
+example {
+  (value_of("-32767") else 0) == wrap(0u64 - 32767)
+  (value_of("0xff") else 0) == 255 and (value_of("0x8000000000000000") else 0) == 1 << 63
+  value_of("") == none and value_of("x") == none
+}

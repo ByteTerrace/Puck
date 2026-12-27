@@ -44,3 +44,36 @@ export fn of_state(world: [u8; 32], t: u64, rules: [u8; 32], arena: [u8], out: &
   }
   h.finish(out)
 }
+
+// A page is 4,096 bytes and the last one has what is left (`spec/layout.md` §9).
+property(bytes: u32) {
+  page_count(bytes = bytes) == (u64(bytes) + 4095) / 4096
+}
+
+// The formula of `spec/layout.md` §9 written out, for an arena of one whole page and a part of one.
+example {
+  let world = stack([u8; 32])
+  let rules = stack([u8; 32])
+  for i in 0..32 {
+    world[i] = 'w'
+    rules[i] = 'r'
+  }
+  let arena = stack([u8; 5000])
+  for i in 0..5000 { arena[i] = u8(i % 251) }
+  let all = stack([u8; 122])
+  Views.copy(to = all[0..14], from = "puck.state.v2\0")
+  Views.copy(to = all[14..46], from = world)
+  Views.copy(to = all[46..54], from = "\u{7}\0\0\0\0\0\0\0")
+  Views.copy(to = all[54..86], from = rules)
+  Views.copy(to = all[86..90], from = "\u{2}\0\0\0")
+  let digest = stack([u8; Xxh128.digest_bytes])
+  Xxh128.hash(data = arena[0..4096], out = digest)
+  Views.copy(to = all[90..106], from = digest)
+  Xxh128.hash(data = arena[4096..5000], out = digest)
+  Views.copy(to = all[106..122], from = digest)
+  let wanted = stack([u8; Xxh128.digest_bytes])
+  Xxh128.hash(data = all, out = wanted)
+  let got = stack([u8; Xxh128.digest_bytes])
+  of_state(world = world, t = 7, rules = rules, arena = arena, out = got)
+  got == wanted
+}

@@ -3,7 +3,7 @@
 ///
 /// A run is a process of its own. What differs from one to the next, such as the pages that the system gave, differs in
 /// no other way, so the runs are what is counted here and not the samples of one. A file is a run, or as many as it has
-/// lines of one row, as `puckc times --commands --json` writes them. Of each question, a row in one of its two loops,
+/// lines of one row. Of each question, a row in one of its two loops,
 /// there are as many numbers for either side as there are runs, and [Samples.chance] says how often chance alone would
 /// have them as far apart.
 ///
@@ -11,7 +11,9 @@
 /// [Samples.certain] takes all of them together, and of those it lets pass no more than the share that somebody asked
 /// for are to be chance.
 module Judging
+import CommandLine
 import Arenas
+import Checkouts
 import Columns
 import Excerpts
 import Json
@@ -24,14 +26,13 @@ import Supplies
 import Texts
 import Usage
 import Views
-import Workspace
 
 const nowhere: u32 = Names.nowhere
 // In the place of a number that a run does not have.
 const nothing: i64 = least(i64)
 // How many of 1000 answers may be chance, if nobody says it.
-const usual_share: u64 = 50
-const most_runs: u32 = 64
+const usual_share: u64 = CommandLine.opt_share.usual * 10
+const most_runs: u32 = CommandLine.judge_most_runs
 // The least difference that is told, as in `Measuring`: 0.9 cycles, and no less than a hundredth. Below that two
 // functions differ by where their code lies.
 const least_cycles: fixed64 = 0.9
@@ -48,7 +49,7 @@ struct Line {
   module: [u8] = ""
   function: [u8] = ""
   block: [u8] = ""
-  target: [u8] = ""
+  target: [u8] = "" as "isa"
   unit: [u8] = ""
   caller: [u8] = ""
   callee: [u8] = ""
@@ -97,16 +98,18 @@ export positional fn judge(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   while at < length(words) bound 4096 {
     let one = words[at].text
     at += 1
-    if one == "--judge" {
+    if one == CommandLine.opt_judge.word {
       side = 0
-    } else if one == "--against" {
+    } else if one == CommandLine.opt_compare_runs.word {
       side = 1
-    } else if one == "--json" {
+    } else if one == CommandLine.opt_json.word {
       is_json = true
-    } else if one == "--share" {
+    } else if one == CommandLine.opt_share.word {
       let percent = Texts.parse_u64(text = (words[at] else Shell.Path()).text) else 0
       at += 1
-      if percent == 0 or percent > 50 { return Usage.unknown(command = "measure", option = one) }
+      if percent < CommandLine.opt_share.low or percent > CommandLine.opt_share.high {
+        return Usage.unknown(command = "measure", option = one)
+      }
       share = percent * 10
     } else if (one[0..2] else "") == "--" {
       return Usage.unknown(command = "measure", option = one)
@@ -120,27 +123,35 @@ export positional fn judge(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for of in 0..2u32 {
     for run in 0..files[of].count {
       let path = files[of].get(run) else { break }
-      let text = m.read(path) else { return Workspace.cannot(&m, "read", path) }
+      let text = m.read(path) else { return Checkouts.cannot(&m, "read", path) }
       let r = stack(Json.Reader(text = text))
       if not w.take(&m.room, &r, of) {
         let line = stack([u8; 300])
-        return Workspace.refuse(first = path, second = ":", third = r.message(&line))
+        return Checkouts.refuse(first = path, second = ":", third = r.message(&line))
       }
     }
   }
   if w.is_rows == w.is_decisions or w.is_rows != has_other {
-    return Workspace.refuse(
-      first = if w.is_rows then "runs of `measure --json` need the runs of the other side behind --against"
-          else if w.is_decisions then "a run of `measure --decisions` has both sides, so --against takes none"
+    return Checkouts.refuse(
+      first = if w.is_rows then "runs of `measure --json` need the runs of the other side behind --compare-runs"
+          else if w.is_decisions then "a run of `measure --decisions` has both sides, so --compare-runs takes none"
           else "nothing was timed in these runs",
       second = "",
       third = "",
     )
   }
   let runs = w.runs[0]
-  if runs < 2 or runs > most_runs or (has_other and w.runs[1] != runs) {
-    return Workspace.refuse(
-      first = "--judge takes 2 to 64 runs, and behind --against as many of the other side",
+  if runs < CommandLine.judge_least_runs or runs > most_runs or (has_other and w.runs[1] != runs) {
+    return Checkouts.refuse(
+      first = m.room.joined([
+        CommandLine.opt_judge.word,
+        " takes ",
+        m.room.decimal(CommandLine.judge_least_runs),
+        " to ",
+        m.room.decimal(most_runs),
+        " runs per side. Supply the same number after ",
+        CommandLine.opt_compare_runs.word
+      ]),
       second = "",
       third = "",
     )
@@ -148,7 +159,7 @@ export positional fn judge(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let all = w.judged(&m.room, runs, unit_of(share))
   let p = stack(Excerpts.Page)
   if m.room.short or not p.open(&m.system) {
-    return Workspace.refuse(first = "the system gives no memory for the runs", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory for the runs", second = "", third = "")
   }
   if is_json { say_json(&p, &w, all) } else { say(&p, &w, all, runs, share) }
   Shell.say(p.text.used())
@@ -374,19 +385,19 @@ positional fn say_json(p: &Excerpts.Page, w: &Work, all: [Question]) {
 // fourth that a run has no number for.
 const runs_of: [[u8]] = [
   """
-  {"module":"M","function":"far","block":"","target":"upper","caller":"f","callee":"g","limits":"","samples":7,"inside":{"alone":100.5,"waiting":null,"bytes":3},"apart":{"alone":120.25,"why":""}}
+  {"module":"M","function":"far","block":"","isa":"upper","caller":"f","callee":"g","limits":"","samples":7,"inside":{"alone":100.5,"waiting":null,"bytes":3},"apart":{"alone":120.25,"why":""}}
   {"module":"M","function":"near","caller":"f","callee":"g","inside":{"alone":40},"apart":{"alone":44}}
   {"module":"M","function":"less","caller":"f","callee":"g","inside":{"alone":10.5},"apart":{"alone":10}}
   {"module":"M","function":"gone","caller":"f","callee":"g","inside":{"alone":10},"apart":{"alone":10}}
   """,
   """
-  {"module":"M","function":"far","target":"upper","caller":"f","callee":"g","inside":{"alone":101},"apart":{"alone":121}}
+  {"module":"M","function":"far","isa":"upper","caller":"f","callee":"g","inside":{"alone":101},"apart":{"alone":121}}
   {"module":"M","function":"near","caller":"f","callee":"g","inside":{"alone":45},"apart":{"alone":43}}
   {"module":"M","function":"less","caller":"f","callee":"g","inside":{"alone":10.51},"apart":{"alone":10}}
   {"module":"M","function":"gone","caller":"f","callee":"g","inside":{"alone":10},"apart":{"alone":null}}
   """,
   """
-  {"module":"M","function":"far","target":"upper","caller":"f","callee":"g","inside":{"alone":100},"apart":{"alone":122}}
+  {"module":"M","function":"far","isa":"upper","caller":"f","callee":"g","inside":{"alone":100},"apart":{"alone":122}}
   {"module":"M","function":"near","caller":"f","callee":"g","inside":{"alone":42},"apart":{"alone":46}}
   {"module":"M","function":"less","caller":"f","callee":"g","inside":{"alone":10.5},"apart":{"alone":10.01}}
   {"module":"M","function":"gone","caller":"f","callee":"g","inside":{"alone":10},"apart":{"alone":10}}

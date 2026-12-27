@@ -4,7 +4,7 @@ A program with stand-ins for the services, which check what they get with [arith
 and tokens in it are made up.
 
 ```
-puckc link src/azure tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/nettrials.exe
+puckc link src/azure tests/nettrials src/net/native src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out-file out/nettrials.exe
 out/nettrials.exe out/trial
 ```
 
@@ -17,7 +17,7 @@ is none. `loud` behind it shows what a stand-in found wrong. On Linux take `src/
 
 ```
 mkdir -p out/page/site
-puckc link src/azure src/net/web tests/pagetrials tests/nettrials/azure_trials.puck tests/nettrials/storage_trials.puck tests/nettrials/trial_runs.puck tests/nettrials/judges.puck tests/nettrials/stands.puck tests/nettrials/thing_stand.puck tests/nettrials/entra_stand.puck tests/nettrials/blob_stand.puck src/host/gates.puck src/host/faults.puck src/host/web/os.puck --platform web --out out/page/site/page_trials.wasm
+puckc link src/azure src/net/web tests/pagetrials tests/nettrials/azure_trials.puck tests/nettrials/storage_trials.puck tests/nettrials/trial_runs.puck tests/nettrials/judges.puck tests/nettrials/stands.puck tests/nettrials/thing_stand.puck tests/nettrials/entra_stand.puck tests/nettrials/blob_stand.puck src/host/gates.puck src/host/faults.puck src/host/web/os.puck --platform web --out-file out/page/site/page_trials.wasm
 cp tests/pagetrials/index.html src/host/web/system.js src/net/web/net.js src/net/web/back.html out/page/site
 out/nettrials.exe serve out/page 18502 once
 ```

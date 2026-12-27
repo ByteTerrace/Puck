@@ -1,0 +1,366 @@
+/// Turns the rows of what a walk did not prove into mistakes: for each check that may fail and has no `else` what is
+/// wrong, with what is known of the numbers there and an edit that would mend it. Also the `else` to which no check
+/// leads, a number that takes more bits than there are ([Widths]), and conditions that nobody can satisfy.
+///
+/// The words hang on the check and on what the source has at its place. Nothing is proved here. It costs one walk over
+/// the steps and one over the rows.
+module Shortfalls
+import Bounds
+import Collisions
+import Core
+import Edges
+import Proven
+import Secrecies
+import Spans
+import Lists
+import Misfits
+import Modules
+import Overruns
+import Phrasing
+import Said
+import Subjects
+import Typing
+import Widths
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// Tells what was not proved of the function [f], which has the number [function] in its module, or
+/// [Core.nowhere] for what a constant is made with: [facts] are what the walk over [body] found. With [is_quiet] no
+/// `else` is called needless: the function
+/// is one for several types, or something in it is wrong already. A call whose depth is not proved goes to [loose].
+export positional fn failed(
+  s: &Subjects.Subject,
+  body: &Core.Body,
+  f: Modules.Function,
+  function: u32,
+  facts: &Proven.Facts,
+  is_quiet: bool,
+  loose: &Lists.List(Writing.Loose),
+) {
+  if not facts.is_whole {
+    s.stop(
+      f.node,
+      if facts.is_short then "The range check had too little memory for this function"
+          else "The range check ended before the end of this function",
+    )
+    return
+  }
+  // Two draws at one index, which no check of a number can say.
+  Collisions.tells(&s, &body, &facts)
+  // A test of a function for several types takes one of them, so what is needless there can be there for another.
+  var is_several = is_quiet
+  if f.role == .test {
+    for one in s.m.tests.used() {
+      if one.function != function { continue }
+      let of = s.m.functions.get(one.of) else { continue }
+      is_several = is_several or of.opens != 0 or of.whole != nowhere
+    }
+  }
+  // Of a formula that would take too many bits nobody knows how far it reaches, so that is told first.
+  widths(&s, &body, f, &facts)
+  matches(&s, &body, &facts, is_several)
+  let types = &s.desk.types[0] else { return }
+  for one in facts.fails {
+    let own = body.step(one.step)
+    if function == nowhere and hangs_on_run(&body, own, one) { continue }
+    if one.is_past {
+      Misfits.past_unit(&s, own.node)
+      continue
+    }
+    if one.is_hole or Core.may_end(own) or follows(&s, &body, &facts, own, one) { continue }
+    if own.asks == .falls {
+      // It stands in front of its call.
+      s.kept.push(&loose, Writing.Loose(function = function, step = call_behind(&body, one.step, own)))
+      continue
+    }
+    // Where a secret says which place is meant, that is what is wrong, whether or not the place is one.
+    if function != nowhere and Secrecies.picks_place(&types, &s.m, function, &body, one.step, &s.work.from) {
+      s.tell(.SEC02, own.node, Secrecies.secret_place, "", "")
+    } else if (own.asks == .fits or own.asks == .within or own.asks == .nonzero)
+        and Secrecies.hangs_on_veil(&body, one.step) {
+      s.tell(
+        .SEC06,
+        own.node,
+        "This branch may fail\nnote: A secret choice runs both branches.\nhelp: Make both safe for every input.",
+        "",
+        "",
+      )
+    } else if own.op == .leave {
+      Misfits.promised(&s, f, own, one)
+    } else {
+      asked(&s, &body, f, own, one)
+    }
+  }
+  let clause = s.child(f.node, .Fact)
+  if facts.is_void and clause != nowhere {
+    s.tell(
+      .T047,
+      clause,
+      "No arguments meet all these conditions\nhelp: Check the direction of each comparison.\nplaceholder: ",
+      "",
+      "",
+    )
+  }
+  // Without a clause the types of what it takes say so, and no code would be made of it in silence.
+  if facts.is_void and clause == nowhere and not is_quiet {
+    s.tell(
+      .T047,
+      f.node,
+      "No arguments fit all parameter types\nhelp: Check the parameter ranges.",
+      "",
+      "",
+    )
+  }
+  // A number goes on though a check of it failed, and that was told.
+  let is_told_already = any(for one in facts.fails where not one.is_hole { is_told_of(&body, function, one) })
+  if is_told_already {
+    // Code is made as if each of them held, so where no message came of one the compiler stops.
+    s.missed(f.node)
+    return
+  }
+  for one in facts.fails {
+    if not one.is_hole { continue }
+    let own = body.step(one.step)
+    let say = if one.is_mixed then "Two numbers that meet here count in different units"
+        else if own.op == .check then "The walk never came to a range check here"
+        else s.kept.joined(["No range check stands before a number here that is ", Phrasing.shown(&s, .i256, one.first)])
+    s.stop(own.node, say)
+    return
+  }
+  needless(&s, &body, &facts, is_several)
+}
+
+// Tells what the arms of each `match` over a whole number lack of what can come there (`A010`), and each arm with a
+// number that cannot come (`A015`). With [is_quiet] the second is not asked, since another type can have it.
+positional fn matches(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, is_quiet: bool) {
+  let steps = body.steps
+  for at in 0..length(steps) {
+    let own = steps[at]
+    let step: u32 = sat(u32(at))
+    if own.op != .choose or own.sort == 0 or not facts.is_reached(step) { continue }
+    let v = body.read(own, 0)
+    if v == nowhere { continue }
+    let can = facts.range_at(step, v) else facts.range(v) else { continue }
+    let rows = Spans.Span(at = own.number, count = own.other).of(body.ways) else []
+    let kind = Phrasing.kind_at(&s, &body, v)
+    if not is_quiet {
+      for one in rows {
+        if one.is_rest or (one.low.is_within(can.high) and can.low.is_within(one.high)) { continue }
+        s.tell(
+          .A015,
+          one.node,
+          "This arm never runs for `{a}`, as the value of the `match` is {b}\nhelp: Remove it, or correct the number or the value.",
+          s.tree.text_of(one.node),
+          Typing.shown_range(&s, kind, can),
+        )
+      }
+    }
+    if any(for one in rows { one.is_rest }) { continue }
+    let missing = lacking(rows, can) else { continue }
+    s.tell(
+      .A010,
+      own.node,
+      "This `match` has no arm for {a}\nhelp: Add an arm for each number that can come, or an `else` for the rest.",
+      Typing.shown_range(&s, kind, missing),
+      "",
+    )
+    let end = sat(s.tree.span(own.node).end - 1)
+    s.book.more(end, end, "\nplaceholder:  else { } ")
+  }
+}
+
+// The first numbers of [can] that no arm of [rows] takes, or `none` where each has one. Each turn steps over an arm.
+positional fn lacking(rows: [Core.Way], can: Bounds.Range) -> Bounds.Range? {
+  var next = can.low
+  for _ in 0..=length(rows) {
+    if not next.is_within(can.high) { return none }
+    var is_taken = false
+    for one in rows {
+      if one.low.is_within(next) and next.is_within(one.high) {
+        next = one.high.more(1)
+        is_taken = true
+      }
+    }
+    // A number that is known not to be 0 needs no arm for that.
+    if not is_taken and can.nonzero and next == Edges.of(0) {
+      next = next.more(1)
+      is_taken = true
+    }
+    if not is_taken { break }
+  }
+  if not next.is_within(can.high) { return none }
+  var high = can.high
+  for one in rows { if next.is_within(one.low) and one.low.is_within(high) { high = one.low.more(-1) } }
+  return Bounds.Range(low = next, high = high)
+}
+
+// Whether a message is due of [one], in the code of the function [function].
+positional fn is_told_of(body: &Core.Body, function: u32, one: Proven.Shortfall) -> bool {
+  let own = body.step(one.step)
+  if Core.may_end(own) or own.asks == .falls { return false }
+  return function != nowhere or not hangs_on_run(&body, own, one)
+}
+
+// Whether the check [own] in the code of a constant hangs on what that gives when it runs, as the sum of what two calls
+// give does. The run has asked it by then, and one that failed there left the constant without a number, which is told.
+// What was known as it was written was never run.
+positional fn hangs_on_run(body: &Core.Body, own: Core.Step, one: Proven.Shortfall) -> bool {
+  if own.op != .check or own.asks == .falls or own.asks == .lives or one.is_hole or one.is_never { return false }
+  return not all(for v in body.reads(own) { body.value(v).is == .constant })
+}
+
+// Tells which numbers are worked out in more bits than there are ([Widths]).
+positional fn widths(s: &Subjects.Subject, body: &Core.Body, f: Modules.Function, facts: &Proven.Facts) {
+  // A shader works out its numbers in other widths.
+  if not facts.is_whole or f.marks & .shades != .none { return }
+  let w = stack(Widths.Widths)
+  w.facts = facts
+  w.begin(s.work, s.desk.types, body, facts.ranges)
+  let steps = body.steps
+  for at in 0..length(steps) {
+    let own = steps[at]
+    if not facts.is_reached(sat(u32(at))) { continue }
+    w.at = sat(u32(at))
+    let one = w.refused(own) else { continue }
+    if one.why == .formula {
+      Misfits.wide(&s, own.node)
+      continue
+    }
+    // It is told where it is made, and a number that does not fit its place says so there.
+    let is_made = one.value == own.value
+    if is_told(&body, &facts, one.value) or (not is_made and w.words(one.value) == none) { continue }
+    let maker = body.maker(one.value)
+    Misfits.too_long(&s, if is_made or maker.node == 0 then own.node else maker.node, one, own, maker)
+  }
+}
+
+// Whether some check of the number [v] was told that it does not fit.
+positional fn is_told(body: &Core.Body, facts: &Proven.Facts, v: u32) -> bool {
+  return any(for one in facts.fails where not one.is_hole {
+    body.step(one.step).asks == .fits and body.read(body.step(one.step), 0) == v
+  })
+}
+
+// Tells each `else` of the source to which no check leads: what stands in front of it is always there. One that leaves,
+// behind a statement, stays as long as something in front of it was asked, also if that is proved: so what the source
+// promises can change without it.
+positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, is_quiet: bool) {
+  let steps = body.steps
+  let runs: &[bool] = s.work.zeros(length(steps))
+  let fails: &[bool] = s.work.zeros(length(steps))
+  for at in 0..length(steps) {
+    let own = steps[at]
+    if own.op != .check or own.to == nowhere { continue }
+    let what = facts.outcome(sat(u32(at)))
+    if what == .open { fails[own.to] = true else { continue } }
+    let around = body.step(own.to)
+    let is_value = around.flags & .choice != .none or s.kind(around.node) == .If
+    // What may be none by its type has to be opened, also where it is known to be there.
+    if is_value and own.asks != .given and (what == .proved or what == .unreached) { continue }
+    runs[own.to] = true else { continue }
+  }
+  // Where something leads there, a block that has to leave does.
+  for at in 0..length(steps) {
+    let own = steps[at]
+    if own.op != .attempt or own.number == 0 or not (fails[at] else false) { continue }
+    s.tell(
+      .A011,
+      own.number,
+      "This `else` can fall through without a value\nhelp: Exit on every path through the block.",
+      "",
+      "",
+    )
+  }
+  // A function for several types can need an `else` for another of them, and of a broken one nothing is known.
+  if is_quiet { return }
+  for at in 0..length(steps) {
+    let own = steps[at]
+    let is_there = own.op == .attempt and own.other != 0 and facts.is_reached(sat(u32(at)))
+    if not is_there or (runs[at] else false) { continue }
+    if s.kind(own.node) == .If {
+      s.tell(
+        .T032,
+        own.other,
+        "This value is always present\nhelp: Replace `if let` with `let`.",
+        "",
+        "",
+      )
+      // The old checker still wants the test where this one needs none.
+      Said.soften(&s.book)
+      continue
+    }
+    s.tell(.T032, own.node, "This value is always present\nhelp: Remove the `else` branch.", "", "")
+    Said.soften(&s.book)
+    let is_value = own.flags & .choice != .none
+    let end = s.tree.span(own.node).end
+    s.book.more(s.tree.span(own.other).end, end, if is_value then "\nsuggestion: " else "\nplaceholder: ")
+  }
+}
+
+// Whether the number that the check [own] asks about lies outside only because a part of it does, which is told there:
+// of `(0, 12)` that is the 12.
+positional fn follows(
+  s: &Subjects.Subject,
+  body: &Core.Body,
+  facts: &Proven.Facts,
+  own: Core.Step,
+  one: Proven.Shortfall,
+) -> bool {
+  if own.asks != .fits { return false }
+  let whole = s.tree.span(own.node)
+  for had in facts.fails {
+    // Only what is told there says it here as well.
+    if not had.is_never or had.is_hole or had.step >= one.step or Core.may_end(body.step(had.step)) { continue }
+    let part = s.tree.span(body.step(had.step).node)
+    let is_less = part.start > whole.start or part.end < whole.end
+    if part.start >= whole.start and part.end <= whole.end and is_less { return true }
+  }
+  return false
+}
+
+// The call whose depth the check [own] at [at] asks about.
+positional fn call_behind(body: &Core.Body, at: u32, own: Core.Step) -> u32 {
+  let steps = body.steps
+  return first(for nth in at..max(at, u32(min(length(steps), greatest(u32) - 1))) where (steps[nth]
+      else Core.Step()).op == .call
+      and (steps[nth] else Core.Step()).number == own.other)
+      else nowhere
+}
+
+positional fn asked(
+  s: &Subjects.Subject,
+  body: &Core.Body,
+  f: Modules.Function,
+  own: Core.Step,
+  one: Proven.Shortfall,
+) {
+  let a = body.read(own, 0)
+  let b = body.read(own, 1)
+  match own.asks {
+    fits { Misfits.fit(&s, &body, own, one, a) }
+    widens {
+      if one.cut != nowhere { Misfits.widened(&s, body.step(one.cut), Phrasing.kind_of(&s, own.type)) }
+    }
+    within { Overruns.within(&s, &body, f, own, one, a) }
+    ends_within { Overruns.ends_within(&s, &body, own, one, a) }
+    positive { Misfits.positive(&s, &body, own, one, a) }
+    ordered { Overruns.ordered(&s, own, one) }
+    same_count { Overruns.same_count(&s, own, one) }
+    long_enough { Overruns.long_enough(&s, own, one) }
+    counts { Overruns.counts(&s, &body, own, one, a) }
+    limits { Misfits.limits(&s, &body, own, one, a, b) }
+    nibble { Overruns.table(&s, own.node, Phrasing.kind_at(&s, &body, a), one.first, 16) }
+    nonzero { Misfits.divisor(&s, &body, own, one, a) }
+    divides { Misfits.overflow(&s, own.node, Phrasing.kind_of(&s, own.type)) }
+    shifts { Misfits.shift(&s, &body, own, one, a) }
+    given { Overruns.missing(&s, own) }
+    holds { Overruns.missing(&s, own) }
+    claim { Overruns.relation(&s, own) }
+    keeps { Overruns.kept(&s, f, own) }
+    trips { Overruns.trips(&s, own) }
+    lasts { Overruns.lasts(&s, &body, own, one, b) }
+    whole_steps { Misfits.inexact(&s, own.node, Phrasing.kind_of(&s, own.type), one.is_never) }
+    turns, calls, apart, falls, lives, none { }
+  }
+}

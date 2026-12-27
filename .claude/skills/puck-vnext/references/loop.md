@@ -1,7 +1,7 @@
 # Reading a machine code listing
 
 From the root of the checkout, `puckc ask Bits.spread2 --code` shows the Zen 2 version.
-`--upper` selects Zen 4. Name a specialization explicitly, as in
+`--isa upper` selects Zen 4. Name a specialization explicitly, as in
 `puckc ask "Integers.align_up'u64" --code`. For a world function, add the world path.
 Use `--called` to see how large arguments cross a call boundary.
 

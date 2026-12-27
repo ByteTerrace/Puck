@@ -159,16 +159,19 @@ export positional fn sobol(index: u32) -> u32x2 {
   return (reversed(index), reversed(y))
 }
 
+// Two to this power are the most points that are tried.
+const most_even: u32 = 8
+
 // Whether of the first 2^[m] of some points each box of as small an area has one, whatever its shape.
-fn is_even(m: u32 in 0..=8, points: fn(index: u32) -> u32x2) -> bool {
+fn is_even(m: u32 in 0..=most_even, points: fn(index: u32) -> u32x2) -> bool {
   for wide in 0..=m {
-    let seen = stack([bool; 256])
+    let seen = stack([bool; 1 << most_even])
     for k in 0..1u32 << m {
       let point = points(index = k)
       let x = if wide == 0 then 0 else point.x >> (32 - wide)
       let y = if wide == m then 0 else point.y >> (32 - (m - wide))
       let box = (x << (m - wide)) | y
-      if box >= 256 or seen[box] { return false }
+      if box >= 1 << most_even or seen[box] { return false }
       seen[box] = true
     }
   }
@@ -182,22 +185,26 @@ example {
       and sobol(3) == (3 << 30, 1 << 30)
 }
 
-property(m: u32 in 0..=8, block: u32 in 0..65536) {
+property(m: u32 in 0..=most_even, block: u32 in 0..65536) {
   is_even(m = m, points = (index) { sobol(wrap((block << m) + index)) })
 }
+
+// The hash of Laine and Karras with the numbers that Vegdahl found ("Building a Better LK Hash", 2021).
+const first_factor: u32 = 0x3D20ADEA
+const second_factor: u32 = 0x05526C56
+const third_factor: u32 = 0x53A22864
 
 /// Puts the numbers of a line in another order that [seed] decides, in which every two neighbouring halves, quarters
 /// and so on trade places or not (Owen, 1995): so what lay evenly does so again. Of the index of a sequence it makes
 /// another one, and of its points others (Burley, "Practical Hash-Based Owen Scrambling", 2020).
 export fn scrambled(x: u32, seed: u32) -> u32 {
-  // The hash of Laine and Karras with the numbers that Vegdahl found ("Building a Better LK Hash", 2021). In it no bit
-  // reaches a lower one, and between two turns no higher one.
+  // In the hash no bit reaches a lower one, and between two turns no higher one.
   var h = reversed(x)
-  h = h ^ wrap(h * 0x3D20ADEA)
+  h = h ^ wrap(h * first_factor)
   h = wrap(h + seed)
   h = wrap(h * ((seed >> 16) | 1))
-  h = h ^ wrap(h * 0x05526C56)
-  h = h ^ wrap(h * 0x53A22864)
+  h = h ^ wrap(h * second_factor)
+  h = h ^ wrap(h * third_factor)
   return reversed(h)
 }
 
@@ -223,7 +230,7 @@ export fn sobol_of(index: u32, seed: u32) -> u32x2 {
   return (scrambled(x = point.x, seed = mixed(seed ^ 1)), scrambled(x = point.y, seed = mixed(seed ^ 2)))
 }
 
-property(m: u32 in 0..=8, block: u32 in 0..65536, seed: u32) {
+property(m: u32 in 0..=most_even, block: u32 in 0..65536, seed: u32) {
   is_even(m = m, points = (index) { sobol_of(index = wrap((block << m) + index), seed = seed) })
 }
 

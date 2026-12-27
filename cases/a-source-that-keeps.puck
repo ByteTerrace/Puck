@@ -1,5 +1,6 @@
 // Lists that grow in memory which leaves the old place as it was, or which does not say what it does with that.
 raw module Kept
+import Arenas
 import Growable
 import Lists
 import Memory
@@ -26,4 +27,19 @@ fn in_its_own(r: &Rows) -> u32 {
   let view = r.list.used()
   let _ = Growable.push(to = &r.list, item = 1, from = &r.own.source)
   return view[0] else 0
+}
+// Each grows its list out of the memory that the view shows, and the view still finds there what it found before.
+example {
+  let memory = stack([u8; 4096])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let r = stack(Rows)
+  r.reserve.source = a.source
+  r.own.source = a.source
+  r.supply.open(&a.source)
+  Growable.push(to = &r.list, item = 7, from = &a.source)
+  in_a_reserve(r = &r) == 7
+  in_a_supply(r = &r) == 7
+  in_its_own(r = &r) == 7
+  r.list.count == 4
 }

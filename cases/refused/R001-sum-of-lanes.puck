@@ -1,0 +1,11 @@
+/// A `sum` of lanes has as many parts as the vector has lanes, and each can be the greatest number.
+module Lanes
+
+fn two(of: u32x2) -> u32 { return sum(of) }  // says R001 placeholder "`0..=8589934590`"
+fn three(of: i8x3) -> i8 { return sum(of) }  // says R001 placeholder "`-384..=381`"
+fn four(of: u8x4 in 0..=64) -> u8 { return sum(of) }  // says R001 placeholder "`0..=256`"
+fn products(a: u16x2, b: u16x2) -> u32 { return sum(a * b) }  // says R001 placeholder
+
+// With one lane less, or a number less in each, all of it fits.
+fn less(of: u8x4 in 0..=63) -> u8 { return sum(of) }
+fn fewer(of: u8x3 in 0..=85) -> u8 { return sum(of) }

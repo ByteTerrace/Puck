@@ -1,0 +1,480 @@
+/// What only shaders have: values as a snapshot shows them, arithmetic of floating-point numbers, and corners. A
+/// function that uses it is one of shaders alone, and so is each that calls such a one. Nobody has to say so.
+///
+/// Inside `shown(..)` and its like the state and each input are the places of a [Core.Op.sample] step, so that members,
+/// elements and scripts are found behind them as anywhere. What is loaded there has the stored type, and becomes one
+/// that shaders have.
+///
+/// Each read costs a walk back over the members and elements of its place.
+module Shading
+import Builtins
+import Core
+import Drawing
+import Kinds
+import Lists
+import Modules
+import Naming
+import Operators
+import Pir
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+/// Notes that what [node] asks for is there in a shader alone, and tells it where no shader can run this. Returns
+/// whether one can.
+export positional fn needs(c: &Writing.Writer, node: u32) -> bool {
+  if c.shades { return true }
+  let f = &c.s.m.functions.used()[c.function] else { return tells(&c, node) }
+  if c.is_test or c.is_constant or f.role != .plain { return tells(&c, node) }
+  f.marks = f.marks | .shades
+  return true
+}
+
+positional fn tells(c: &Writing.Writer, node: u32) -> bool {
+  c.s.tell(
+    .E006, node, "`{a}` needs a shader stage\nhelp: Use it inside a pass.\nplaceholder: 0", c.s.word(node, 0), ""
+  )
+  return false
+}
+
+/// What the call [node] of [own] gives for the values [found].
+export positional fn made(
+  c: &Writing.Writer,
+  node: u32,
+  own: Builtins.BuiltIn,
+  found: [Writing.Found],
+) -> Writing.Found {
+  // A corner and what a snapshot shows belong to a stage, and no function has them.
+  if own.does == .corner { return corner(&c, node, found) }
+  if own.does == .snapshot { return shown(&c, node, found) }
+  if not needs(&c, node) { return c.broken() }
+  let first = found[0] else { return c.broken() }
+  // Each works lane by lane, but for the angle of a vector, which is one number.
+  var base = first.type
+  var lanes: u32 = 1
+  for one in found {
+    if one.is != .value { continue }
+    if Operators.kind_of(&c, base) == .none { base = one.type }
+    lanes = max(lanes, Operators.lanes_of(&c, one.type))
+  }
+  if first.is == .exact and Operators.kind_of(&c, base) == .none { base = c.s.plain(.float32) }
+  if not Operators.kind_of(&c, base).is_float() {
+    c.s.tell(
+      .T001,
+      c.s.first(c.s.part(c.s.part(node, 1), 0)),
+      "`{a}` needs a floating-point number\nplaceholder: 0.0float32",
+      c.s.word(node, 0),
+      "",
+    )
+    return c.broken()
+  }
+  if own.op == .shade_angle and lanes != 2 {
+    c.s.tell(.T001, node, "`angle_turns` needs a `float32x2` direction\nplaceholder: 0", "", "")
+    return c.broken()
+  }
+  let type = Operators.spread(&c, base, if own.op == .shade_angle then 1 else lanes)
+  let d = &c.draft
+  // A single number beside a vector stays one: who makes the steps has it stand in all lanes.
+  let all = stack([u32; 3])
+  let count = min(length(found), 3)
+  for k in 0..count {
+    let one = found[k] else { return c.broken() }
+    let wide = max(if one.is == .value then Operators.lanes_of(&c, one.type) else 1, 1)
+    let at = Operators.number_in(&c, one, Operators.spread(&c, base, wide), node)
+    if at == nowhere { return c.broken() }
+    all[k] = at
+  }
+  let step = Core.Step(op = .shade, type = type, number = u32(u8(own.op)))
+  return Operators.value(&c, d.work(step, all[0..count]), type)
+}
+
+// ---- Corners, the screen and what earlier passes made
+
+positional fn corner(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Writing.Found {
+  if not c.shades {
+    let _ = tells(&c, node)
+    return c.broken()
+  }
+  let first = found[0] else { return c.broken() }
+  let index = Operators.number_in(&c, first, c.s.plain(.i32), node)
+  if index == nowhere { return c.broken() }
+  let type = Operators.spread(&c, c.s.plain(.float32), 2)
+  let step = Core.Step(op = .sample, sort = u8(Modules.Reads.corner), type = type)
+  return Operators.value(&c, c.draft.pure(step, stack([index])), type)
+}
+
+/// The width and height of the screen in pixels, which a stage calls `screen_size`.
+export positional fn screen(c: &Writing.Writer) -> Writing.Found {
+  let type = Operators.spread(&c, c.s.plain(.float32), 2)
+  let step = Core.Step(op = .sample, sort = u8(Modules.Reads.screen), type = type)
+  return Operators.value(&c, c.draft.pure(step, []), type)
+}
+
+/// What the kernel of the pass [at] wrote, which [node] names: an array of all its elements.
+export positional fn results(c: &Writing.Writer, node: u32, at: u32) -> Writing.Found {
+  let pass = c.s.m.passes.get(at) else { return c.broken() }
+  let own = c.s.m.functions.get(c.function) else { return c.broken() }
+  let kernel = c.s.m.functions.get(pass.kernel) else {
+    c.s.tell(.E001, node, "`{a}` draws graphics and has no compute results", c.s.word(node, 0), "")
+    return c.broken()
+  }
+  if at >= own.of_pass {
+    c.s.tell(
+      .E003,
+      node,
+      "A compute pass cannot read `{a}` yet\nhelp: Read the output of an earlier pass.\nplaceholder: 0",
+      c.s.word(node, 0),
+      "",
+    )
+    return c.broken()
+  }
+  if kernel.state == .broken or kernel.gives == 0 { return c.broken() }
+  let array = c.s.typed(Types.Type(form = .array, of = kernel.gives, count = pass.elements))
+  let place = c.draft.place_type(array, false)
+  let step = Core.Step(op = .sample, sort = u8(Modules.Reads.computed), type = place, number = at)
+  return Writing.Found(is = .place, type = array, value = c.draft.pure(step, []))
+}
+
+// ---- What a snapshot shows
+
+/// Begins `shown(..)` or one of its like, whose word is [word]: until [ends_shown] the state is that of a snapshot.
+/// Returns what stood around.
+export positional fn begins_shown(c: &Writing.Writer, word: [u8]) -> Modules.Reads {
+  let outer = c.moment
+  if not c.shades { return outer }
+  let moment: Modules.Reads = if word == "latest" then .latest
+      else if word == "shown_now" then .now
+      else if word == "shown_before" then .before
+      else .between
+  turn_to(&c, moment)
+  return outer
+}
+
+/// Ends it, where [outer] is what [begins_shown] gave.
+export positional fn ends_shown(c: &Writing.Writer, outer: Modules.Reads) {
+  if c.shades { turn_to(&c, outer) }
+}
+
+// Has the state be that of the snapshot [moment], or the state itself for none.
+positional fn turn_to(c: &Writing.Writer, moment: Modules.Reads) {
+  c.moment = moment
+  if c.s.m.state == 0 { return }
+  let step = c.draft.maker(c.state)
+  let own = if step.op == .sample then (c.draft.reads(step)[0] else nowhere) else c.state
+  c.state = if moment == .none then own else sampled(&c, own, moment)
+}
+
+positional fn shown(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Writing.Found {
+  let moment = c.moment
+  let one = found[0] else { return c.broken() }
+  if not c.shades {
+    Drawing.outside_shader(&c, node)
+    return c.broken()
+  }
+  if one.is == .broken { return one }
+  // A struct of a constant table is the same in every snapshot, and its members are converted where they are read.
+  if one.is == .value and c.s.row(one.type).is.form == .record and is_of_table(&c, one.value) { return one }
+  // What a variant holds is read from one tick, which only a snapshot has.
+  let row = c.s.row(one.type)
+  if row.is.form == .choice and row.traits & .holds != .none
+      and (one.is != .place or root(&c, one.value).op != .sample) {
+    c.s.tell(
+      .E007,
+      node,
+      "Tables of `{a}` have no snapshot\nhelp: Store numbers and build the value in the shader.\nplaceholder: 0",
+      Typing.told(&c.s, one.type),
+      "",
+    )
+    return c.broken()
+  }
+  if one.is != .place {
+    // Only a difference is taken on the words that a snapshot has; all else would be worked out on what was converted.
+    if one.is == .value and not is_taken(&c, one) {
+      c.s.tell(
+        .E007,
+        node,
+        "`shown` cannot interpolate {a}\nhelp: Subtract two matching `fixed64` state fields.\nplaceholder: 0",
+        c.s.tree.text_of(node),
+        "",
+      )
+      return c.broken()
+    }
+    return converted(&c, one, moment, node)
+  }
+  // What no tick changes is the same in every snapshot. A name stands for a place in a constant table too, whose
+  // members a shader reads one by one, each in its own type.
+  let from = root(&c, one.value).op
+  // A row of a table of rows is many values.
+  if from == .table and c.s.row(one.type).is.form == .array { return no_snapshot(&c, node) }
+  if from != .sample and from != .table { return one }
+  // The name of a `let` stands for the place, so that each member is read where it is used.
+  return Writing.Found(is = .place, type = one.type, value = one.value, is_made = true)
+}
+
+/// Tells that no snapshot is taken of what the call [node] of `shown` or its like stands around.
+export positional fn no_snapshot(c: &Writing.Writer, node: u32) -> Writing.Found {
+  c.s.tell(
+    .E007,
+    node,
+    "No snapshot is available for {a}\nhelp: Use a state field, constant or numeric input.\nplaceholder: 0",
+    c.s.tree.text_of(node),
+    "",
+  )
+  return c.broken()
+}
+
+/// Tells that the name of the statement [node] cannot change, where that is a `var` of what a snapshot shows, the
+/// expression [part], which gave [found]. A number that was taken out of one is a value like any other.
+export positional fn of_snapshot(c: &Writing.Writer, node: u32, part: u32, found: Writing.Found) {
+  if not c.shades or c.s.kind(node) != .Var or c.s.kind(part) != .Invoke { return }
+  let word = c.s.word(part, 0)
+  if not Drawing.is_snapshot_word(word) { return }
+  // Also one that still lies where it was shown: the variable takes a copy of it.
+  if c.s.row(found.type).is.form == .plain { return }
+  c.s.tell_at(
+    .E007,
+    c.s.tree.node(node).first,
+    "The snapshot bound to `{a}` cannot change\nhelp: Bind it with `let`.\nsuggestion: let",
+    c.s.word(node, 1),
+    "",
+  )
+}
+
+// Whether `shown(..)` can stand around the value [one]: nothing that a stage is handed, and of fixed-point numbers only
+// what a place holds or the difference of two places of one type.
+positional fn is_taken(c: &Writing.Writer, one: Writing.Found) -> bool {
+  let made = c.draft.value(one.value).is
+  if made == .param or made == .carried { return false }
+  // What a constant has is the same in every snapshot.
+  if made == .constant { return true }
+  if not Operators.kind_of(&c, one.type).is_fixed() { return true }
+  let from = behind(&c, one.value)
+  let step = c.draft.maker(from)
+  if step.op != .subtract {
+    return step.op == .load or step.op == .look_up or step.op == .nothing or c.draft.value(from).is == .constant
+  }
+  let sides = c.draft.reads(step)
+  let a = sides[0] else nowhere
+  let b = sides[1] else nowhere
+  if c.draft.maker(behind(&c, a)).op != .load or c.draft.maker(behind(&c, b)).op != .load { return false }
+  let x = c.s.row(c.draft.type_of(a)).is
+  let y = c.s.row(c.draft.type_of(b)).is
+  return x.kind == y.kind and x.lanes == y.lanes
+}
+
+/// Whether the struct value [whole] is one that a constant table or a constant has, which no `shown` changes.
+export positional fn is_of_table(c: &Writing.Writer, whole: u32) -> bool {
+  let from = behind(&c, whole)
+  return c.draft.maker(from).op == .look_up or c.draft.value(from).is == .constant
+}
+
+// The value that [at] was taken out of, or [at] itself: a lane, a member or an element of what a place or a table
+// holds is what it holds, and a struct built of such is one too.
+positional fn behind(c: &Writing.Writer, at: u32) -> u32 {
+  let d = &c.draft
+  var value = at
+  while true bound nowhere {
+    let own = d.value(value)
+    if own.is == .atom {
+      value = own.of
+      continue
+    }
+    let step = d.maker(value)
+    if step.op != .lane and step.op != .member and step.op != .element and step.op != .make and step.op != .vector {
+      break
+    }
+    value = d.reads(step)[0] else nowhere
+  }
+  return value
+}
+
+// The place [at] as the snapshot [moment] has it.
+positional fn sampled(c: &Writing.Writer, at: u32, moment: Modules.Reads) -> u32 {
+  let step = Core.Step(op = .sample, sort = u8(moment), type = c.draft.type_of(at))
+  return c.draft.pure(step, stack([at]))
+}
+
+// The step that makes the place from which the members and elements on the way to [at] are taken.
+positional fn root(c: &Writing.Writer, at: u32) -> Core.Step {
+  var step = c.draft.maker(at)
+  while step.op == .member or step.op == .element or step.op == .holding or step.op == .whole bound nowhere {
+    step = c.draft.maker(c.draft.reads(step)[0] else nowhere)
+  }
+  return step
+}
+
+/// Whether the place [at] is all that the kernel of an earlier pass wrote.
+export positional fn is_all_results(c: &Writing.Writer, at: u32) -> bool {
+  let from = root(&c, at)
+  return from.op == .sample and from.sort == u8(Modules.Reads.computed) and from.value == at
+}
+
+/// What lies at the place [found], as a shader reads it.
+export positional fn read(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+  let from = root(&c, found.value)
+  if from.op == .sample {
+    let is = c.s.row(found.type).is
+    if from.sort == u8(Modules.Reads.computed) {
+      if is.form == .array and root(&c, found.value).value == found.value {
+        c.s.tell(
+          .E003,
+          node,
+          "`{a}` has a value for each element\nhelp: Choose one, as in `{a}[i]`.\nplaceholder: {a}[0]",
+          c.s.word(node, 0),
+          "",
+        )
+        return c.broken()
+      }
+      return Operators.loaded(&c, found)
+    }
+    if is.form == .choice and c.s.row(found.type).traits & .holds != .none {
+      c.s.tell(
+        .E007,
+        node,
+        "A shader opens the snapshot of an enum with payloads by a `match`\nhelp: Write `match {a} { ... }` in its place.",
+        c.s.tree.text_of(node),
+        "",
+      )
+      return c.broken()
+    }
+    // Inside a `shown(..)` what is worked out is in the stored types, and converted as a whole.
+    let value = Operators.loaded(&c, found)
+    if c.moment != .none { return value }
+    let moment: Modules.Reads = if from.sort == u8(Modules.Reads.latest) then .latest else .between
+    return converted(&c, value, moment, node)
+  }
+  if from.op == .state or from.op == .input {
+    c.s.tell(
+      .E005,
+      node,
+      "Shaders cannot read `{a}` directly\nhelp: Use `shown` or `latest`.\nsuggestion: shown({a})",
+      c.s.tree.text_of(node),
+      "",
+    )
+    return c.broken()
+  }
+  let value = Operators.loaded(&c, found)
+  return if from.op == .table and c.moment == .none then converted(&c, value, .between, node) else value
+}
+
+/// What [value], which was taken out of [of], is in a shader: what `latest` read keeps its numbers of 64 bits.
+export positional fn payload(c: &Writing.Writer, of: u32, value: Writing.Found, node: u32) -> Writing.Found {
+  let load = c.draft.maker(of)
+  if c.moment != .none or load.op != .load { return value }
+  let from = root(&c, c.draft.reads(load)[0] else nowhere)
+  if from.op != .sample { return value }
+  return converted(&c, value, if from.sort == u8(Modules.Reads.latest) then .latest else .between, node)
+}
+
+/// The [value] in a type that shaders have: a fixed-point number becomes a `float32`, and a short whole number an `i32`
+/// or `u32`. Only `latest` keeps one of 64 bits.
+export positional fn converted(
+  c: &Writing.Writer,
+  value: Writing.Found,
+  moment: Modules.Reads,
+  node: u32,
+) -> Writing.Found {
+  if value.is != .value { return value }
+  let is = c.s.row(value.type).is
+  if is.form == .record {
+    // A struct is one value only where no member changes its type.
+    if any(for part in c.s.parts(value.type) { changes(&c, part.type, moment) }) {
+      c.s.tell(
+        .E007,
+        node,
+        "Some members of `{a}` change type in a shader\nhelp: Read one member at a time.\nplaceholder: ",
+        Typing.told(&c.s, value.type),
+        "",
+      )
+      return c.broken()
+    }
+    return value
+  }
+  if is.form == .choice and is.marks & .set != .none and is.kind.bytes() < 4 {
+    // Flags of a type that no shader has are their number, which stays.
+    return Operators.value(&c, value.value, c.s.plain(.u32))
+  }
+  if is.form != .plain or not changes(&c, value.type, moment) { return value }
+  let lanes = max(is.lanes, 1)
+  if is.kind.is_fixed() {
+    let type = Operators.spread(&c, c.s.plain(.float32), lanes)
+    let step = Core.Step(op = .to_float, type = type)
+    return Operators.value(&c, c.draft.pure(step, stack([value.value])), type)
+  }
+  if is.kind.is_integer() and is.kind.bytes() < 4 {
+    // The number stays, so it is no step.
+    let type = Operators.spread(&c, c.s.plain(if is.kind.is_signed() then .i32 else .u32), lanes)
+    return Operators.value(&c, value.value, type)
+  }
+  // A snapshot keeps numbers of at most 32 bits, and `latest` those of 64.
+  let widest: Kinds.Kind = .i64
+  if is.kind.bytes() <= widest.bytes() {
+    c.s.tell(
+      .E007,
+      node,
+      "`{a}` is too wide\nhelp: Use up to 32 bits with `shown` or 64 with `latest`.\nplaceholder: 0",
+      c.s.tree.text_of(node),
+      "",
+    )
+  } else {
+    c.s.tell(.E003, node, "A shader cannot use numbers of type `{a}`", Typing.told(&c.s, value.type), "")
+  }
+  return c.broken()
+}
+
+// Whether a number of [type], or one in it, is another type in a shader.
+positional fn changes(c: &Writing.Writer, type: u32, moment: Modules.Reads) -> bool depth 64 bound greatest(u32) {
+  let is = c.s.row(type).is
+  if is.form == .record {
+    return any(for part in c.s.parts(type) { changes(&c, part.type, moment) else true })
+  }
+  if is.form == .array or is.form == .maybe { return changes(&c, is.of, moment) else true }
+  if is.form != .plain { return false }
+  let kind = is.kind
+  if kind == .bool or kind == .float32 or kind == .i32 or kind == .u32 { return false }
+  return not (moment == .latest and kind.bytes() == 8 and (kind.is_integer() or kind.is_fixed()))
+}
+
+/// Gives the passes their layout ([Drawing]), and asks what cards may do differently. Which function only shaders run,
+/// and who calls one that cannot, the effects say (`Effects.work`).
+export positional fn all(c: &Writing.Writer) {
+  Drawing.all(&c)
+  uneven(&c)
+}
+
+// Tells `E003` for each division that cards may do differently, as its proof noted in the step, in all code that a
+// shader runs: that of the passes and of the shaders, and of what they call.
+positional fn uneven(c: &Writing.Writer) {
+  let count = c.s.m.functions.count
+  let is_seen: &[bool] = c.work.zeros(count)
+  if c.work.short { return }
+  let way = stack(Lists.List(u32))
+  for k in 0..count {
+    let f = c.s.m.functions.get(k) else { break }
+    if f.role == .pass or f.marks & .shades != .none { c.work.push(&way, k) }
+  }
+  while way.count > 0 bound greatest(u32) {
+    let at = way.pop() else { break }
+    if (is_seen[at] else true) { continue }
+    is_seen[at] = true else { continue }
+    let f = c.s.m.functions.get(at) else { continue }
+    let body = stack(Core.Body)
+    if f.marks & .imported != .none or not Core.show(&c.s.m.core, f.code, &body) { continue }
+    for step in body.steps {
+      if step.op == .call { c.work.push(&way, step.number) }
+      if (step.op != .divide and step.op != .remainder) or step.sort != 1 { continue }
+      let what = if step.op == .remainder
+          then "integer remainder with possibly negative operands"
+          else "signed division with a divisor range containing `-1` and `0`"
+      c.s.tell(.E003, step.node, "A shader cannot use {a}", what, "")
+      Naming.instead(&c.s, step.node, "\nhelp: Compute the value outside the shader.\nplaceholder: 0")
+    }
+  }
+}
+
+/// Tells that the call [node] is one of a function that only shaders run.
+export positional fn cannot_run(c: &Writing.Writer, node: u32) {
+  c.s.tell(.E003, node, "`{}` needs a shader\nhelp: Move the calculation into a shader.\nplaceholder: 0", "", "")
+}

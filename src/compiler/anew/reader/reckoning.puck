@@ -1,0 +1,891 @@
+/// Values that are worked out while a module is checked: its constants, what members begin with, and the numbers of
+/// variants. What an expression comes to by itself is there as soon as it is written ([Draft]). For any other the
+/// module gets a function of its own, which runs then ([Modules.Function], role `made`).
+///
+/// Each constant is worked out once, at a cost that grows with its numbers.
+module Reckoning
+import Bodies
+import Constants
+import Core
+import Desks
+import Dispatching
+import Exporting
+import Filed
+import Kinds
+import Draft
+import Edges
+import Lists
+import Modules
+import Naming
+import Operators
+import Designating
+import RuleLines
+import SeatLayouts
+import Settling
+import Spans
+import Subjects
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// Begins with something that no function has: it is written into a draft of its own, and none of its names is left.
+export positional fn begin(c: &Writing.Writer) {
+  c.draft.begin(c.s.desk.types, c.s.work)
+  c.function = nowhere
+  c.fails = nowhere
+  c.around.clear()
+  c.split.clear()
+  c.is_constant = true
+  c.is_expression = false
+  c.gives = 0
+  c.plays = false
+  c.shades = false
+  c.draws = false
+  c.is_test = false
+  c.script = nowhere
+  c.played = nowhere
+  c.ticks = nowhere
+  c.row_of_choice = nowhere
+  c.in_place = nowhere
+  c.s.unsure.clear()
+  c.s.told = c.s.book.mistakes.count
+}
+
+/// Ends what [begin] began: keeps what is to be proved, and tells of what nobody knows where nothing else is told.
+/// Returns whether all is known.
+export positional fn end(c: &Writing.Writer) -> bool {
+  to_prove(&c)
+  let told = c.s.book.mistakes.count
+  for node in c.s.unsure.used() {
+    let at = c.s.tree.span(node)
+    let known = c.s.book.mistakes.used()[c.s.told..told] else []
+    if any(for one in known { one.start >= at.start and one.end <= at.end }) { continue }
+    unknown(&c, node)
+  }
+  let has_all = c.s.unsure.count == 0
+  c.s.unsure.clear()
+  return has_all
+}
+
+// The code of the draft as it stands, in rows that stay.
+positional fn copied(c: &Writing.Writer) -> Core.Code {
+  let d = &c.draft
+  if let whole = &d.regions.used()[0] { whole.end = d.steps.count }
+  let to = &c.s.m.core
+  return Core.Code(
+    steps = c.s.code.put_all(&to.steps, d.steps.used()),
+    values = c.s.code.put_all(&to.values, d.values.used()),
+    regions = c.s.code.put_all(&to.regions, d.regions.used()),
+    operands = c.s.code.put_all(&to.operands, d.operands.used()),
+    numbers = c.s.code.put_all(&to.numbers, d.numbers.used()),
+    ways = c.s.code.put_all(&to.ways, d.ways.used()),
+    handed = c.s.code.put_all(&to.handed, d.handed.used()),
+  )
+}
+
+/// Keeps the code that was written for a constant, a default or a number in a type, if it asks something of its
+/// numbers: whoever stands above the reader proves it ([Modules.Module.asked]).
+export positional fn to_prove(c: &Writing.Writer) {
+  if not c.s.proves or not any(for one in c.draft.steps.used() { one.op == .check }) { return }
+  c.s.kept.push(&c.s.m.asked, copied(&c))
+}
+
+/// Puts the numbers behind [to] that the value [at] comes to when the code from the step [from] on runs, which [node]
+/// gives. The reader runs nothing: it takes what was run for it, and where that is not there yet it asks for it
+/// ([Subjects.Subject.wanted]) and goes on with zeros. Whoever stands above runs it and has the item read again.
+export positional fn run_or_ask(
+  c: &Writing.Writer,
+  at: u32,
+  from: u32,
+  node: u32,
+  to: &Lists.List(Edges.End),
+) -> bool {
+  let nth = c.s.nth
+  c.s.nth = sat(nth + 1)
+  if let had = c.s.answers.get(nth) {
+    if had.is_there {
+      c.s.work.push_all(&to, had.numbers.of(c.s.answered.used()) else [])
+      return true
+    }
+    // Nobody says it of what hangs on a mistake too.
+    if not had.follows { c.s.kept.push(&c.s.unsure, node) }
+    return false
+  }
+  // After a mistake nothing runs.
+  if not c.is_constant or c.s.book.mistakes.count != c.s.told {
+    c.s.kept.push(&c.s.unsure, node)
+    return false
+  }
+  let d = &c.draft
+  let type = d.type_of(at)
+  // For as long as it is copied the draft is a function that gives the value.
+  let mark = d.begin_whole(from, at)
+  let code = copied(&c)
+  d.end_whole(mark)
+  c.s.kept.push(&c.s.wanted, Subjects.Wanted(code = code, type = type, node = node))
+  for _ in 0..max(Constants.atoms_in(&c, type), 1) { c.s.work.push(&to, Edges.End()) }
+  return true
+}
+
+/// Tells that [node] is nothing that is known while a module is checked.
+export positional fn unknown(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .A004,
+    node,
+    "{a} is not constant\nhelp: Compute the value in a function.",
+    c.s.quoted(node, "This expression"),
+    "",
+  )
+  var whole = node
+  while whole != 0 and c.s.kind(whole) != .Constant bound nowhere { whole = c.s.tree.parent(whole) }
+  Naming.instead(&c.s, if whole == 0 then node else c.s.part(whole, sat(c.s.count(whole) - 1)), "\nplaceholder: 0")
+}
+
+/// Puts the numbers behind [to] that [node] gives as a value of the type [type], one for each lane of each of its
+/// atoms. Returns whether it is known, and tells why not.
+export positional fn value(
+  c: &Writing.Writer,
+  node: u32,
+  type: u32,
+  to: &Lists.List(Edges.End),
+) -> bool {
+  let from = c.draft.steps.count
+  // It can run by itself, so nothing in it was worked out for what stands in front.
+  c.draft.rests()
+  c.gives = type
+  c.is_expression = c.s.kind(node) != .Block
+  let at = if c.s.kind(node) == .Block then Bodies.block_value(&c, node, type) else placed(&c, node, type)
+  return at != nowhere and numbers(&c, at, from, node, &to)
+}
+
+// The value of the type [type] that [node] gives, stored as a place of that type has it.
+positional fn placed(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+  let found = Bodies.expression(&c, node, Settling.wants_whole(&c, node, type))
+  return Settling.stored(&c, found, type, node)
+}
+
+// Puts the numbers behind [to] that the value [at] is, which [node] gives by the steps from [from] on.
+positional fn numbers(
+  c: &Writing.Writer,
+  at: u32,
+  from: u32,
+  node: u32,
+  to: &Lists.List(Edges.End),
+) -> bool {
+  let first = to.count
+  // Where a `return` can end it, what stands at its end is not all of it.
+  let steps = c.draft.steps.used()[from..] else []
+  let returns = any(for own in steps { own.op == .leave and own.to == nowhere })
+  if not returns and Constants.known(&c, at, &to) { return true }
+  to.truncate(first)
+  return run_or_ask(&c, at, from, node, &to)
+}
+
+/// The run of the numbers that [node] gives as a value of [type], for what begins with it ([Types.Part.start]), or 0.
+export positional fn start(
+  c: &Writing.Writer,
+  node: u32,
+  type: u32,
+) -> u32 {
+  let all = stack(Lists.List(Edges.End))
+  let row = c.s.row(type)
+  // `0` for a struct begins it as its type says, as it does each struct of an array, and there is no run for that.
+  if row.is.form == .record {
+    let own = Typing.ungrouped(&c.s, node)
+    let startable: Types.Traits = .has_zero | .can_start
+    let is_zero = c.s.kind(own) == .Number and c.s.word(own, 0) == "0"
+    if is_zero and row.traits & startable == startable { return 0 }
+  }
+  if row.is.form != .array { return if value(&c, node, type, &all) then Constants.run_of(&c, all.used()) else 0 }
+  // An array begins with what a list says of each element, as a table that has a name, or with one value for all.
+  let inner = Typing.ungrouped(&c.s, node)
+  let is_named = c.s.kind(inner) == .Name or c.s.kind(inner) == .Select
+  if not can_begin(&c, node, inner, cell_of(&c, type), is_named) { return 0 }
+  if is_named {
+    let found = Bodies.expression(&c, inner, 0)
+    if of_table(&c, found, type, &all) { return Constants.run_of(&c, all.used()) }
+    // A table that is of another shape begins no element either.
+    if c.s.row(found.type).is.form == .array and (found.is == .constant or found.is == .place) {
+      Operators.mismatch(&c, found, type, node)
+      return 0
+    }
+  }
+  let is_right = if c.s.kind(inner) == .List then listed(&c, inner, type, &all)
+      else value(&c, node, cell_of(&c, type), &all)
+  return if is_right then Constants.run_of(&c, all.used()) else 0
+}
+
+// Whether elements of the type [of] can begin with what [node] says for them, or why not. Only numbers and names of
+// an enum can be said for all at once; of others `0` alone, which begins each as its type says and gives no run. An
+// array of structs that hold arrays, or of what leads somewhere, has no value to begin with at all.
+positional fn can_begin(c: &Writing.Writer, node: u32, inner: u32, of: u32, is_named: bool) -> bool {
+  let row = c.s.row(of)
+  if row.is.form == .maybe { return true }
+  let is_number = row.is.form == .plain or (row.is.form == .choice and row.is.marks & .set == .none)
+  let is_listed = c.s.kind(inner) == .List or c.s.kind(inner) == .Text or is_named
+  if not is_listed and not is_number {
+    let startable: Types.Traits = .has_zero | .can_start
+    let is_zero = c.s.kind(inner) == .Number and c.s.word(inner, 0) == "0"
+    if not is_zero or row.traits & startable != startable { begins_as_members_say(&c, node) }
+    return false
+  }
+  if row.traits & .in_place != .none {
+    begins_as_members_say(&c, node)
+    return false
+  }
+  if row.is.form != .plain and row.traits & (.holds_view | .holds_address | .open) != .none {
+    c.s.tell(
+      .A004,
+      node,
+      "This array cannot have an explicit default\nhelp: Omit the initial value.",
+      "",
+      "",
+    )
+    return false
+  }
+  return true
+}
+
+positional fn begins_as_members_say(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .A004,
+    node,
+    "Arrays use member defaults here\nhelp: Set defaults on the members.",
+    "",
+    "",
+  )
+}
+
+// Puts the numbers of the table that [found] is behind [to], if an array of the type [type] can begin with it.
+positional fn of_table(c: &Writing.Writer, found: Writing.Found, type: u32, to: &Lists.List(Edges.End)) -> bool {
+  let step = if found.is == .place then c.draft.maker(found.value) else Core.Step()
+  if found.is != .constant and step.op != .table { return false }
+  let own = c.s.m.constants.get(if found.is == .constant then found.at else step.number) else { return false }
+  let home = if own.home == 0 or own.home == c.s.m.name then c.s.here else c.s.module_named(own.home)
+  let m = &c.s.home_of(home)[0] else { return false }
+  let numbers = own.numbers.of(m.numbers.used()) else { return false }
+  let is = c.s.row(type).is
+  let one = c.s.row(own.type).is
+  let two = c.s.row(is.of).is
+  // Public numbers go where secret ones are due, and each where its range allows it.
+  let is_plain = one.form == .plain and two.form == .plain and one.kind == two.kind and one.lanes == two.lanes
+  if own.count != is.count or (not is_plain and c.s.row(own.type).same != c.s.row(is.of).same) { return false }
+  if is_plain and not all(for number in numbers { Bounds.only(number).within(c.s.limits(is.of)) }) { return false }
+  c.s.work.push_all(&to, numbers)
+  return true
+}
+
+// The type of what an array of arrays has in the end.
+positional fn cell_of(c: &Writing.Writer, type: u32) -> u32 {
+  var of = type
+  while c.s.row(of).is.form == .array bound Desks.most_nested { of = c.s.row(of).is.of }
+  return of
+}
+
+// ---- Lists
+
+// Puts the numbers of the elements behind [to] that the list [node] has for the array [type].
+positional fn listed(
+  c: &Writing.Writer,
+  node: u32,
+  type: u32,
+  to: &Lists.List(Edges.End),
+) -> bool depth Desks.most_nested bound greatest(u32) {
+  let is = c.s.row(type).is
+  let made = elements(&c, node, is.of, &to) else 0
+  if made == is.count { return true }
+  if made != 0 { count_wrong(&c, node, is.count, made) }
+  return false
+}
+
+// Puts the numbers of all elements of the type [of] behind [to] that the list [node] has. Returns how many there are, or
+// 0 if something is wrong, which is told.
+positional fn elements(
+  c: &Writing.Writer,
+  node: u32,
+  of: u32,
+  to: &Lists.List(Edges.End),
+) -> u32 depth Desks.most_nested bound greatest(u32) {
+  var made: u32 = 0
+  var is_right = true
+  var part = c.s.first(node)
+  if part == nowhere {
+    c.s.tell(.T016, node, "A table needs at least one element\nplaceholder: [0]", "", "")
+    return 0
+  }
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == .For {
+      let count = turned(&c, part, of, &to) else 0
+      is_right = is_right and count != 0
+      made = sat(made + count)
+    } else if c.s.kind(part) == .Argument {
+      c.s.tell(
+        .T033,
+        part,
+        "This list uses numeric indices\nhelp: Omit the name or use an enum index, as in `[u32; Kind]`.",
+        "",
+        "",
+      )
+      is_right = false
+    } else {
+      is_right = (element(&c, part, of, &to) else false) and is_right
+      wrap(made += 1)
+    }
+    part = c.s.after(node, part)
+  }
+  return if is_right then made else 0
+}
+
+// Puts the numbers of the one element [node] behind [to].
+positional fn element(
+  c: &Writing.Writer,
+  node: u32,
+  of: u32,
+  to: &Lists.List(Edges.End),
+) -> bool depth Desks.most_nested bound greatest(u32) {
+  let is = c.s.row(of).is
+  let inner = Typing.ungrouped(&c.s, node)
+  if is.form != .array {
+    fresh(&c)
+    return value(&c, node, of, &to)
+  }
+  if is.given != 0 {
+    // A row with an element for each variant of an enum.
+    let row = stack(Modules.Constant())
+    let by = c.s.types_in(is.given)[0] else 0
+    if not (by_variants(&c, &row, is.of, by, inner) else false) { return false }
+    c.s.work.push_all(&to, row.numbers.of(c.s.m.numbers.used()) else [])
+    return true
+  }
+  if c.s.kind(inner) == .List { return listed(&c, inner, of, &to) else false }
+  if c.s.kind(inner) == .Text and c.s.row(is.of).is.kind == .u8 {
+    let bytes = c.s.tree.tokens.value(c.s.tree.node(inner).first)
+    if length(bytes) != is.count {
+      count_wrong(&c, inner, is.count, u32(min(length(bytes), 1 << 20)))
+      return false
+    }
+    for byte in bytes { c.s.work.push(&to, Edges.of(byte)) }
+    return true
+  }
+  // Another table can stand there.
+  let found = Bodies.expression(&c, node, of)
+  if of_table(&c, found, of, &to) { return true }
+  if found.is != .broken {
+    c.s.tell(.T016, node, "A table needs square brackets around its elements", "", "")
+    Naming.before(&c.s, node, "\nfix: [")
+    let end = c.s.tree.span(node).end
+    c.s.book.more(end, end, "\nfix: ]")
+  }
+  return false
+}
+
+// Begins the draft anew for the next element of a list, so that what stands in it, and what a run of the element
+// copies of it, is as long as that element and not as all the elements in front of it. All that an element can see of
+// those are the counters of the loops around it, which are numbers: they are declared again, each under its old number.
+// Where a name stands for anything else the draft stays as it is.
+positional fn fresh(c: &Writing.Writer) {
+  let d = &c.draft
+  let count = d.locals.count
+  let held: &[Draft.Local] = c.s.work.zeros(count)
+  let numbers: &[Edges.End] = c.s.work.zeros(count)
+  if length(held) != count or length(numbers) != count { return }
+  for k in 0..count {
+    let own = d.locals.get(k) else { return }
+    held[k] = own else { return }
+    if own.is_gone or own.value == nowhere { continue }
+    numbers[k] = d.constant(own.value) else { return }
+  }
+  // What this draft asks of its numbers is kept before it goes.
+  to_prove(&c)
+  let is_broken = d.is_broken
+  d.begin(c.s.desk.types, c.s.work)
+  d.is_broken = is_broken
+  for k in 0..count {
+    var own = held[k] else { return }
+    if own.is_gone {
+      own.value = nowhere
+    } else if own.value != nowhere {
+      own.value = d.number_in(own.type, numbers[k], 0)
+    }
+    let _ = d.declare(own)
+  }
+}
+
+// `for i in 0..6 { .. }` in a list: the elements that its turns give. Returns how many these are.
+positional fn turned(
+  c: &Writing.Writer,
+  node: u32,
+  of: u32,
+  to: &Lists.List(Edges.End),
+) -> u32 depth Desks.most_nested bound greatest(u32) {
+  let parts = Bodies.parts_of(&c, node)
+  let d = &c.draft
+  let type = c.s.plain(.u32)
+  if parts.until == nowhere {
+    c.s.tell(.T048, parts.from, "A loop needs a range, a list or a population\nplaceholder: 0..0", "", "")
+    return 0
+  }
+  let a = d.constant(Bodies.index(&c, parts.from)) else {
+    unknown(&c, parts.from)
+    return 0
+  }
+  let b = d.constant(Bodies.index(&c, parts.until)) else {
+    unknown(&c, parts.until)
+    return 0
+  }
+  let low = clamp(a.near(), 0, greatest(u32))
+  let high = clamp(b.near(), 0, greatest(u32)) + (if parts.is_inclusive then 1 else 0)
+  let body = parts.body
+  let token = parts.names
+  var made: u32 = 0
+  for i in low..max(low, high) bound Constants.most {
+    let names = d.locals.count
+    let _ = Designating.declare(
+      &c,
+      Draft.Local(node = node, type = type, stands = .value, value = d.number(type, i), counts = true),
+      token,
+    )
+    let last = if c.s.count(body) == 1 and c.s.kind(c.s.first(body)) == .Value then c.s.first(c.s.first(body)) else body
+    if last == body { fresh(&c) }
+    let is_right = if last == body then value(&c, body, of, &to) else (element(&c, last, of, &to) else false)
+    d.end_names(names)
+    // The names of the turns before are of no use to anybody, and [fresh] would copy all of them for each element.
+    d.forget_names(names)
+    if not is_right { return 0 }
+    wrap(made += 1)
+  }
+  return made
+}
+
+positional fn count_wrong(c: &Writing.Writer, node: u32, need: u32, has: u32) {
+  c.s.book.number = need
+  c.s.tell(
+    .T016,
+    node,
+    "This table needs {number} {a}, but the list supplies {b}\nplaceholder: [0]",
+    if need == 1 then "element" else "elements",
+    c.s.kept.decimal(has),
+  )
+}
+
+// ---- Constants
+
+/// Works out the constant [at].
+export positional fn constant(
+  c: &Writing.Writer,
+  at: u32,
+) {
+  let own = c.s.m.constants.get(at) else { return }
+  if own.state != .unknown or own.node == nowhere { return }
+  begin(&c)
+  let row = stack(own)
+  row.state = .broken
+  if Filed.is_one(&c, own.node) {
+    // The next reading has it as a constant like any other ([Filed]).
+    Filed.constant(&c, own.node)
+    let _ = c.s.m.constants.set(index = at, item = row)
+    return
+  }
+  if c.s.kind(own.node) == .Rules {
+    if RuleLines.constant(&c.s, &row, own.node) { row.state = .known }
+    let _ = c.s.m.constants.set(index = at, item = row)
+    return
+  }
+  let type = if own.is_said then c.s.first(own.node) else nowhere
+  let part = c.s.part(own.node, sat(c.s.count(own.node) - 1))
+  c.is_expression = part != nowhere and c.s.kind(Typing.ungrouped(&c.s, part)) != .Block
+  let is_known = if part == nowhere or part == type then false
+      else if type == nowhere then unsaid(&c, &row, part)
+      else said(&c, &row, type, part)
+  // What is exported shows its type, whatever form that has: a table that of the whole.
+  if is_known and row.is_exported and row.is_said {
+    Exporting.shown(&c, if row.holds == .table then row.shown else row.type, type)
+  }
+  let is_right = end(&c)
+  // It is read again when what it wants has run.
+  if c.s.wanted.count != 0 { return }
+  if is_known and is_right { row.state = .known }
+  let _ = c.s.m.constants.set(index = at, item = row)
+  Dispatching.declare(&c, at)
+}
+
+// Works out what [node] gives for the constant [own], of which the source says no type.
+positional fn unsaid(
+  c: &Writing.Writer,
+  own: &Modules.Constant,
+  node: u32,
+) -> bool {
+  let inner = Typing.ungrouped(&c.s, node)
+  if c.s.kind(inner) == .Block {
+    c.s.tell(.T022, inner, "A constant made by {a} needs a type\nhelp: Write it after the name.", "a block", "")
+    let end = c.s.tree.tokens.token(sat(c.s.tree.node(inner).first - 2)).end
+    c.s.book.more(end, end, "\nplaceholder: : u32")
+    return false
+  }
+  if c.s.kind(inner) == .List { return table_unsaid(&c, &own, inner) }
+  var found = Bodies.expression(&c, node, 0)
+  if found.is == .place {
+    // It has the table of another name.
+    let step = c.draft.maker(found.value)
+    if step.op == .table { return same(&c, &own, step.number) }
+  }
+  if found.is == .constant { return same(&c, &own, found.at) }
+  if found.is == .waiting { found = if c.s.kind(found.node) == .Group then Bodies.own_tuple(&c, found.node) else found }
+  found = Bodies.settled(&c, found, 0, node)
+  if found.is == .exact {
+    own.holds = .exact
+    own.exact = found.exact
+    return true
+  }
+  if found.is == .broken { return false }
+  if found.is != .value {
+    unknown(&c, node)
+    return false
+  }
+  let made = Bodies.named_value(&c, found, node)
+  if made.is != .value { return false }
+  // A text stays where it is, and a name of this module alone does not say that the constant is another one of the
+  // same.
+  if c.s.row(made.type).is.form == .view and c.s.kind(inner) == .Name {
+    c.s.tell(
+      .T011,
+      inner,
+      "`{a}` names a table\nhelp: Choose an element or pass a view.\nplaceholder: {a}[..]",
+      c.s.tree.text_of(inner),
+      "",
+    )
+    return false
+  }
+  own.type = made.type
+  if not keeps(&c, &own, made.value, node) { return false }
+  // What a function gives has no type once a constant without one holds it.
+  if is_given(&c, inner) and c.s.row(made.type).is.form == .plain and c.s.row(made.type).is.lanes <= 1
+      and c.s.row(made.type).is.kind.is_integer() {
+    let number = c.s.m.numbers.get(i64(own.numbers.at)) else { return false }
+    own.holds = .exact
+    own.exact = c.s.m.exacts.of(number)
+    own.type = 0
+  }
+  return true
+}
+
+// Whether [node] calls a function whose result can be a number without a type.
+positional fn is_given(c: &Writing.Writer, node: u32) -> bool {
+  if c.s.kind(node) != .Invoke { return false }
+  let callee = c.s.first(node)
+  if c.s.kind(callee) != .Name { return false }
+  let word = c.s.word(callee, 0)
+  let what = c.s.called(c.s.name(callee, 0))
+  return what.means == .function
+      or (what.means == .built_in and (word == "tzcnt" or word == "lzcnt" or word == "popcount"))
+}
+
+// Has [own] be the constant [at] by another name.
+positional fn same(c: &Writing.Writer, own: &Modules.Constant, at: u32) -> bool {
+  let other = c.s.m.constants.get(at) else { return false }
+  if other.state != .known { return false }
+  own.holds = other.holds
+  own.type = other.type
+  own.shown = other.shown
+  own.exact = other.exact
+  own.count = other.count
+  own.by = other.by
+  if other.home == c.s.m.name or other.home == 0 {
+    own.numbers = other.numbers
+    return true
+  }
+  let m = &c.s.home_of(c.s.module_named(other.home))[0] else { return false }
+  own.numbers = c.s.kept.put_all(&c.s.m.numbers, other.numbers.of(m.numbers.used()) else [])
+  return true
+}
+
+// Keeps the numbers of the value [at] in [own].
+positional fn keeps(
+  c: &Writing.Writer,
+  own: &Modules.Constant,
+  at: u32,
+  node: u32,
+) -> bool {
+  if not Typing.keeps(&c.s, own.type, node, .constant) { return false }
+  let all = stack(Lists.List(Edges.End))
+  if not numbers(&c, at, 0, node, &all) { return false }
+  own.holds = .value
+  own.numbers = c.s.kept.put_all(&c.s.m.numbers, all.used())
+  return true
+}
+
+positional fn said(
+  c: &Writing.Writer,
+  own: &Modules.Constant,
+  type: u32,
+  node: u32,
+) -> bool {
+  let kind = c.s.kind(type)
+  let inner = Typing.ungrouped(&c.s, node)
+  if is_layout(&c, inner) { return seat(&c, &own, type, inner) }
+  if kind == .ArrayType { return array(&c, &own, type, node) }
+  if kind == .ViewType and c.s.kind(inner) == .List {
+    let of = Typing.said(&c.s, c.s.first(type), .element)
+    if not c.s.is_known(of) or not can_hold(&c, of, c.s.first(type)) { return false }
+    let all = stack(Lists.List(Edges.End))
+    let count = elements(&c, inner, of, &all) else 0
+    return count != 0 and holds(&c, &own, of, count, 0, all.used())
+  }
+  let to = Typing.said(&c.s, type, .constant)
+  if not c.s.is_known(to) { return false }
+  if kind == .ViewType {
+    // Another table by its name.
+    let found = Bodies.expression(&c, node, to)
+    let step = c.draft.maker(found.value)
+    if found.is == .place and step.op == .table and c.s.row(found.type).is.of == c.s.row(to).is.of {
+      return same(&c, &own, step.number)
+    }
+    if found.is == .broken { return false }
+    own.type = to
+    let made = Settling.stored(&c, found, to, node)
+    return made != nowhere and keeps(&c, &own, made, node)
+  }
+  if c.s.row(to).traits & .constant == .none {
+    c.s.tell(
+      .T015,
+      type,
+      "A constant cannot have type `{}`\nhelp: Use a number, a value struct or a table.\nplaceholder: fixed64",
+      "",
+      "",
+    )
+    return false
+  }
+  own.type = to
+  c.gives = to
+  let made = if c.s.kind(inner) == .Block then Bodies.block_value(&c, inner, to) else placed(&c, node, to)
+  return made != nowhere and keeps(&c, &own, made, node)
+}
+
+// Whether [node] is `layout(..)`.
+positional fn is_layout(c: &Writing.Writer, node: u32) -> bool {
+  if c.s.kind(node) != .Invoke { return false }
+  let callee = c.s.first(node)
+  return c.s.kind(callee) == .Name and c.s.word(callee, 0) == "layout" and c.s.meaning(c.s.name(callee, 0)).means == .nothing
+}
+
+// `const seat: [u8; 32] = layout(T)`, whose numbers are the digest of the layout of the seat type `T`.
+positional fn seat(c: &Writing.Writer, own: &Modules.Constant, type: u32, node: u32) -> bool {
+  let to = Typing.said(&c.s, type, .constant)
+  if not c.s.is_known(to) { return false }
+  let args = c.s.part(node, 1)
+  let of = if c.s.count(args) == 1 then Typing.type_in(&c.s, c.s.first(c.s.first(args))) else 0
+  let byte = c.s.plain(.u8)
+  let is = c.s.row(to).is
+  let digest = stack([u8; 32])
+  if of == 0 or is.form != .array or is.of != byte or is.count != 32 or not SeatLayouts.digest(&c, of, &digest) {
+    c.s.tell(
+      .T016,
+      node,
+      "`layout` needs a 32-byte table\nhelp: Use a seat that allows zeros.\nplaceholder: [for i in 0..32 { 0 }]",
+      "",
+      "",
+    )
+    return false
+  }
+  let numbers = stack([Edges.End; 32])
+  for k in 0..32 { numbers[k] = Edges.of(digest[k]) }
+  return holds(&c, &own, byte, 32, 0, numbers)
+}
+
+positional fn holds(
+  c: &Writing.Writer,
+  own: &Modules.Constant,
+  of: u32,
+  count: u32,
+  by: u32,
+  numbers: [Edges.End],
+) -> bool {
+  own.holds = .table
+  own.type = of
+  own.count = count
+  own.by = by
+  own.shown = c.s.typed(Types.Type(form = .array, of = of, count = count))
+  own.numbers = c.s.kept.put_all(&c.s.m.numbers, numbers)
+  return true
+}
+
+// Whether a constant can hold elements of the type [of], which is told if not.
+positional fn can_hold(c: &Writing.Writer, of: u32, node: u32) -> bool {
+  let cell = cell_of(&c, of)
+  let row = c.s.row(cell)
+  if row.traits & (.constant | .entries) != .none { return Typing.keeps(&c.s, cell, node, .constant) }
+  c.s.tell(
+    .T015,
+    node,
+    if row.traits & .in_place != .none
+        then "`{a}` contains an array\nhelp: Use a view like `[u8]` and supply a list in each constant row."
+        else "A constant cannot hold `{a}`\nhelp: Use a number, a value struct or a table.",
+    Typing.told(&c.s, cell),
+    "",
+  )
+  return false
+}
+
+// A table with as many elements as its type says: a number, or the variants of an enum.
+positional fn array(
+  c: &Writing.Writer,
+  own: &Modules.Constant,
+  type: u32,
+  node: u32,
+) -> bool {
+  let size = c.s.part(type, 1)
+  let by = if c.s.kind(size) == .Name or c.s.kind(size) == .Select then Typing.type_in(&c.s, size) else 0
+  let inner = Typing.ungrouped(&c.s, node)
+  if by == 0 {
+    let whole = Typing.said(&c.s, type, .constant)
+    if not c.s.is_known(whole) { return false }
+    let is = c.s.row(whole).is
+    if not can_hold(&c, is.of, c.s.first(type)) { return false }
+    let all = stack(Lists.List(Edges.End))
+    if c.s.kind(inner) == .List {
+      if not (listed(&c, inner, whole, &all) else false) { return false }
+    } else if not (element(&c, node, whole, &all) else false) {
+      return false
+    }
+    return holds(&c, &own, is.of, is.count, 0, all.used())
+  }
+  if by == c.s.desk.unknown { return false }
+  let of = Typing.said(&c.s, c.s.first(type), .element)
+  if not c.s.is_known(of) or not can_hold(&c, of, c.s.first(type)) { return false }
+  let parts = c.s.parts(by)
+  let is = c.s.row(by).is
+  let counts = is.form == .choice
+      and is.marks & .set == .none
+      and all(for k in 0..length(parts) { parts[k].type == 0 and c.s.number_in_run(parts[k].number) == Edges.of(k) })
+  if not counts {
+    c.s.tell(
+      .T016,
+      size,
+      "Enum indices need numbers from zero and no payloads\nhelp: Specify the table length.\nplaceholder: 1",
+      "",
+      "",
+    )
+    return false
+  }
+  return by_variants(&c, &own, of, by, inner) else false
+}
+
+positional fn by_variants(
+  c: &Writing.Writer,
+  own: &Modules.Constant,
+  of: u32,
+  by: u32,
+  node: u32,
+) -> bool depth Desks.most_nested bound greatest(u32) {
+  let parts = c.s.parts(by)
+  let count = u32(min(length(parts), 1 << 16))
+  let is_named = c.s.kind(node) == .List
+      and c.s.count(node) > 0
+      and all(for k in 0..c.s.count(node) { c.s.kind(c.s.part(node, k)) == .Argument })
+  if not is_named {
+    unnamed(&c, node, by)
+    return false
+  }
+  // Each element is worked out where it stands, and lies where its variant says.
+  let places: &[Spans.Span] = c.s.work.zeros(count)
+  let all = stack(Lists.List(Edges.End))
+  var part = c.s.first(node)
+  var is_right = true
+  while part != nowhere bound nowhere {
+    let run = c.s.name(part, 0)
+    let nth = first_position(for one in parts where one.name == run) else {
+      Naming.no_variant(&c.s, part, by, c.s.word(part, 0))
+      is_right = false
+      part = c.s.after(node, part)
+      continue
+    }
+    if (places[nth] else Spans.Span()).count != 0 {
+      c.s.tell(.N002, part, "Variant `{a}` has two entries\nhelp: Remove one.", c.s.word(part, 0), "")
+      is_right = false
+    }
+    let from = all.count
+    if not (element(&c, c.s.first(part), of, &all) else false) { is_right = false }
+    if let place = &places[nth] { place = Spans.Span(at = from, count = max(sat(all.count - from), 1)) }
+    part = c.s.after(node, part)
+  }
+  if let lacks = first_position(for one in places where one.count == 0) {
+    c.s.tell(
+      .T016,
+      node,
+      "This table has no element for `{a}`\nhelp: Add one for each missing variant.",
+      c.s.text((parts[lacks] else Types.Part()).name),
+      "",
+    )
+    return false
+  }
+  if not is_right { return false }
+  let sorted = stack(Lists.List(Edges.End))
+  for one in places { c.s.work.push_all(&sorted, one.of(all.used()) else []) }
+  return holds(&c, &own, of, count, by, sorted.used())
+}
+
+positional fn unnamed(c: &Writing.Writer, node: u32, by: u32) {
+  let parts = c.s.parts(by)
+  c.s.tell(
+    .T033,
+    node,
+    "A table indexed by `{a}` needs variant names\nhelp: Write each element as `{b} = value`.",
+    Typing.told(&c.s, by),
+    c.s.text((parts[0] else Types.Part()).name),
+  )
+  let count = c.s.count(node)
+  if c.s.kind(node) != .List or count != length(parts) { return }
+  if any(for k in 0..count { c.s.kind(c.s.part(node, k)) == .For or c.s.kind(c.s.part(node, k)) == .Argument }) { return }
+  let to = stack(Lists.List(u8))
+  let source = c.s.tree.tokens.source
+  let whole = c.s.tree.span(node)
+  var from = whole.start
+  for k in 0..count {
+    let start = c.s.tree.span(c.s.part(node, k)).start
+    c.s.kept.push_all(&to, source[from..start] else "")
+    c.s.kept.push_all(&to, c.s.text(parts[k].name))
+    c.s.kept.push_all(&to, " = ")
+    from = start
+  }
+  c.s.kept.push_all(&to, source[from..whole.end] else "")
+  c.s.book.c = to.used()
+  Naming.instead(&c.s, node, "\nfix: {c}")
+}
+
+// A table without a type: its elements say one, if somebody only here reads it.
+positional fn table_unsaid(
+  c: &Writing.Writer,
+  own: &Modules.Constant,
+  node: u32,
+) -> bool {
+  let first = c.s.first(node)
+  var of: u32 = 0
+  if first != nowhere and not own.is_exported and c.s.kind(first) != .For {
+    var part = first
+    while part != nowhere and of == 0 bound nowhere {
+      let found = Bodies.expression(&c, part, 0)
+      if found.is == .broken { return false }
+      let made = if found.is == .exact then Bodies.named_value(&c, found, part) else found
+      if made.is == .value and (found.is != .exact or c.s.after(node, part) == nowhere) {
+        of = Operators.bare(&c, made.type)
+      }
+      part = c.s.after(node, part)
+    }
+  }
+  if of == 0 {
+    c.s.tell(
+      .S001,
+      node,
+      "This table needs an element type\nhelp: Use `const all: [i32]`.\nplaceholder: const table: [i32] = [0]",
+      "",
+      "",
+    )
+    return false
+  }
+  if not can_hold(&c, of, node) { return false }
+  let all = stack(Lists.List(Edges.End))
+  let count = elements(&c, node, of, &all) else 0
+  return count != 0 and holds(&c, &own, of, count, 0, all.used())
+}

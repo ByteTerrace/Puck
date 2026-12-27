@@ -1,0 +1,198 @@
+/// An input as the author reads it, such as `x = 3, items = [1, 2]`. It walks the type of each parameter, and finds the
+/// numbers in the order in which [Enrolling] listed their items.
+module Spelling
+import Domains
+import Kinds
+import Lists
+import Literals
+import Modules
+import Spans
+import Supplies
+import Types
+
+/// Writes a number of [kind] as the language does.
+export positional fn write_number(r: &Supplies.Supply, to: &Lists.List(u8), kind: Kinds.Kind, number: u256) {
+  if kind.bytes() > 16 {
+    if kind.is_signed() and number >> 255 != 0 {
+      r.push_number(&to, wrap(i256(number)))
+    } else {
+      r.push_number(&to, number)
+    }
+    return
+  }
+  let digits = stack([u8; Literals.longest_text])
+  r.push_all(&to, Literals.text(bits = wrap(number), kind = kind, to = digits))
+}
+
+// Reads the numbers of an input one after the other.
+struct Reading { item: u32 inner: u32 run: Spans.Span many: bool }
+
+positional fn read(from: &Domains.Input, at: &Reading) -> u256 {
+  if at.many {
+    let n = from.numbers.get(wrap(at.run.at + at.inner)) else 0
+    wrap(at.inner += 1)
+    return n
+  }
+  let n = Domains.number_of(&from, at.item)
+  wrap(at.item += 1)
+  return n
+}
+
+// Which number the variant [nth], which is [part], has.
+positional fn number_of_variant(t: &Types.Table, is: Types.Type, part: Types.Part, nth: u64) -> u256 {
+  if is.marks & .numbered == .none { return nth }
+  return Types.number_of(.i256, t.run(part.number)).bits()
+}
+
+// Writes the value of [type] whose numbers [at] reads next, or only reads them unless it [shows].
+positional fn write_value(
+  t: &Types.Table,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  from: &Domains.Input,
+  at: &Reading,
+  type: u32,
+  shows: bool,
+) depth Domains.deepest bound Domains.nowhere {
+  let row = t.row(type)
+  let is = row.is
+  if is.form == .record {
+    if is.marks & .names != .none {
+      let place = read(&from, &at)
+      let generation = read(&from, &at)
+      let _ = read(&from, &at)
+      if not shows { return }
+      if generation == 0 {
+        r.push_all(&to, "none")
+        return
+      }
+      r.push_all(&to, t.run(is.name))
+      r.push_all(&to, " in slot ")
+      write_number(&r, &to, .u32, place)
+      return
+    }
+    if shows {
+      r.push_all(&to, t.run(is.name))
+      r.push(&to, '(')
+    }
+    let parts = t.parts(is.parts)
+    for k in 0..length(parts) {
+      let part = parts[k]
+      if shows {
+        if k > 0 { r.push_all(&to, ", ") }
+        r.push_all(&to, t.run(part.name))
+        r.push_all(&to, " = ")
+      }
+      write_value(&t, &r, &to, &from, &at, part.type, shows)
+    }
+    if shows { r.push(&to, ')') }
+    return
+  }
+  if is.form == .maybe {
+    let there = read(&from, &at) != 0
+    write_value(&t, &r, &to, &from, &at, is.of, shows and there)
+    if shows and not there { r.push_all(&to, "none") }
+    return
+  }
+  if is.form == .reference {
+    write_value(&t, &r, &to, &from, &at, is.of, shows)
+    return
+  }
+  if is.form == .array or (is.form == .view and is.marks & .sized != .none) {
+    if shows { r.push(&to, '[') }
+    for k in 0..is.count {
+      if shows and k > 0 { r.push_all(&to, ", ") }
+      write_value(&t, &r, &to, &from, &at, is.of, shows)
+    }
+    if shows { r.push(&to, ']') }
+    return
+  }
+  if is.form == .view {
+    let run = from.runs.get(at.item) else Spans.Span()
+    wrap(at.item += 1)
+    if not shows { return }
+    let of = t.row(is.of).is
+    if of.kind == .u8 and of.form == .plain {
+      r.push(&to, '"')
+      for k in 0..run.count { write_letter(&r, &to, wrap(u8(from.numbers.get(wrap(run.at + k)) else 0))) }
+      r.push(&to, '"')
+      return
+    }
+    let inside = stack(Reading)
+    inside.many = true
+    inside.run = run
+    r.push(&to, '[')
+    while inside.inner < run.count bound 4096 {
+      if inside.inner > 0 { r.push_all(&to, ", ") }
+      let before = inside.inner
+      write_value(&t, &r, &to, &from, &inside, is.of, true)
+      if inside.inner == before { break }
+    }
+    r.push(&to, ']')
+    return
+  }
+  if is.form == .choice {
+    let number = read(&from, &at)
+    let parts = t.parts(is.parts)
+    if shows {
+      r.push(&to, '.')
+      var is_named = false
+      for k in 0..length(parts) {
+        if number_of_variant(&t, is, parts[k], k) == number and not is_named {
+          r.push_all(&to, t.run(parts[k].name))
+          is_named = true
+        }
+      }
+      if not is_named { write_number(&r, &to, is.kind, number) }
+    }
+    if row.traits & .holds == .none { return }
+    for k in 0..length(parts) {
+      let part = parts[k]
+      if part.type == 0 { continue }
+      let is_it = shows and number_of_variant(&t, is, part, k) == number
+      if is_it { r.push(&to, '(') }
+      write_value(&t, &r, &to, &from, &at, part.type, is_it)
+      if is_it { r.push(&to, ')') }
+    }
+    return
+  }
+  let lanes = u32(max(is.lanes, 1))
+  if shows and lanes > 1 { r.push(&to, '(') }
+  for k in 0..lanes {
+    let number = read(&from, &at)
+    if not shows { continue }
+    if k > 0 { r.push_all(&to, ", ") }
+    write_number(&r, &to, is.kind, number)
+  }
+  if shows and lanes > 1 { r.push(&to, ')') }
+}
+
+positional fn write_letter(r: &Supplies.Supply, to: &Lists.List(u8), c: u8) {
+  if c >= 32 and c < 127 and c != '"' and c != '\\' {
+    r.push(&to, c)
+    return
+  }
+  r.push_all(&to, "\\x")
+  r.push_all(&to, r.hex([c]))
+}
+
+/// Writes the input [from] of the test [f] of the module [m]. The last parameter of a test is its report, which is not
+/// drawn.
+export positional fn write_input(
+  t: &Types.Table,
+  m: &Modules.Module,
+  r: &Supplies.Supply,
+  to: &Lists.List(u8),
+  from: &Domains.Input,
+  f: u32,
+) {
+  let own = m.functions.get(f) else { return }
+  let at = stack(Reading)
+  for k in 0..max(own.params.count, 1) - 1 {
+    let param = m.params.get(wrap(own.params.at + k)) else { break }
+    if k > 0 { r.push_all(&to, ", ") }
+    r.push_all(&to, t.run(param.name))
+    r.push_all(&to, " = ")
+    write_value(&t, &r, &to, &from, &at, param.type, true)
+  }
+}

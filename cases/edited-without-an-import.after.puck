@@ -8,5 +8,6 @@ module Shop
 fn is_heavy(c: Field.Crate) -> bool { return Scale.outweighs(a = c, b = Field.Crate(weight = Field.most)) }
 module Scale
 export fn halved(c: Field.Crate) -> u32 { return c.weight / 2 }
+example { halved(c = Field.Crate(weight = 9)) == 4 }
 
 export fn outweighs(a: Field.Crate, b: Field.Crate) -> bool { return a.weight > b.weight }

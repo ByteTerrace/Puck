@@ -1,0 +1,362 @@
+/// The order in which the types, the constants and the signatures of a module are worked out: each behind all that it
+/// names. A constant that calls a function also needs the body of that, and what this calls in turn, since the function
+/// runs for it. What calls a function that a constant names, as a table of them, needs the bodies of all of these.
+///
+/// Names say it, as each means one thing in a whole module. A type, a constant or a signature that comes back to itself
+/// is told here. Bodies can, as functions call each other.
+///
+/// One walk over what each declaration names: each is followed once.
+module Ordering
+import Core
+import Lists
+import Modules
+import Typing
+import Waiting
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// What is worked out by itself. The [entries] of a constant are nothing by themselves: they stand behind the bodies of
+/// all functions that it names, for whoever calls one of them.
+export enum Sort { type constant head body entries }
+
+/// One of these, by its number among the rows of the module.
+export struct Item { sort: Sort = .type at: u32 = 0 }
+
+// An item that is followed: the next node of its source to look at, and the end of that.
+struct Open {
+  item: Item
+  at: u32 = 0
+  end: u32 = 0
+  script: u32 = nowhere     // The script whose text it is in, as the member that this is hangs on some of it,
+  next: u32 = 0             // and the next one to look at.
+}
+
+// What is known of each while names are followed: nothing, that it is open, or that it is done.
+struct Marks { types: &[u8] constants: &[u8] heads: &[u8] bodies: &[u8] entries: &[u8] }
+
+positional fn mark_of(m: &Marks, item: Item) -> u8 {
+  return match item.sort {
+    type { m.types[item.at] else 2 }
+    constant { m.constants[item.at] else 2 }
+    head { m.heads[item.at] else 2 }
+    body { m.bodies[item.at] else 2 }
+    entries { m.entries[item.at] else 2 }
+  }
+}
+
+positional fn mark(m: &Marks, item: Item, as_: u8) {
+  let to = match item.sort {
+    type { m.types }
+    constant { m.constants }
+    head { m.heads }
+    body { m.bodies }
+    entries { m.entries }
+  }
+  to[item.at] = as_ else { return }
+}
+
+/// All types, constants and signatures, and the bodies that a constant needs, in an order in which each stands behind
+/// what it names.
+export positional fn all(c: &Writing.Writer) -> [Item] {
+  let to = stack(Lists.List(Item))
+  let m = stack(Marks)
+  m.types = c.s.work.zeros(c.s.m.declared.count)
+  m.constants = c.s.work.zeros(c.s.m.constants.count)
+  m.entries = c.s.work.zeros(c.s.m.constants.count)
+  m.heads = c.s.work.zeros(c.s.m.functions.count)
+  m.bodies = c.s.work.zeros(c.s.m.functions.count)
+  // What a start gives a script is a part of the state.
+  for own in c.s.m.scripts.used() { follow(&c, &m, Item(sort = .head, at = own.function), &to) }
+  for k in 0..c.s.m.declared.count { follow(&c, &m, Item(sort = .type, at = k), &to) }
+  for k in 0..c.s.m.constants.count { follow(&c, &m, Item(sort = .constant, at = k), &to) }
+  for k in 0..c.s.m.functions.count { follow(&c, &m, Item(sort = .head, at = k), &to) }
+  return to.used()
+}
+
+positional fn node_of(c: &Writing.Writer, item: Item) -> u32 {
+  return match item.sort {
+    type { (c.s.m.declared.get(item.at) else Modules.Declared()).node }
+    constant, entries { (c.s.m.constants.get(item.at) else Modules.Constant()).node }
+    head, body { (c.s.m.functions.get(item.at) else Modules.Function()).node }
+  }
+}
+
+positional fn opened(c: &Writing.Writer, item: Item) -> Open {
+  let node = node_of(&c, item)
+  // The lines of `rules` name nothing of the module.
+  if node == nowhere or c.s.kind(node) == .Rules { return Open(item = item) }
+  let block = c.s.child(node, .Block)
+  let end = c.s.tree.node(node).next
+  let is_function = item.sort == .head or item.sort == .body
+  let from = if item.sort == .body then block else node + 1
+  // The signature ends where the block begins, which stands last.
+  // A function of one line can be a formula, which types ask: what that line names is part of its head.
+  let is_head = is_function and item.sort == .head and block != nowhere and not is_line(&c, node)
+  let until = if is_head then block else end
+  // A state of scripts alone declares nothing.
+  if item.sort == .type and c.s.kind(node) == .Script { return Open(item = item) }
+  return if from == nowhere then Open(item = item) else Open(item = item, at = from, end = until)
+}
+
+// Puts [first] behind all that it names, unless it is there.
+positional fn follow(c: &Writing.Writer, m: &Marks, first: Item, to: &Lists.List(Item)) {
+  if mark_of(&m, first) != 0 { return }
+  let open_ones = stack(Lists.List(Open))
+  open(&c, &m, first, &open_ones)
+  while open_ones.count > 0 bound nowhere {
+    let last = open_ones.count - 1
+    let one = open_ones.get(last) else { break }
+    if one.at >= one.end and one.item.sort == .type {
+      // The members that scripts are come behind all that the source declares.
+      if let next = next_script(&c, one) {
+        if let own = &open_ones.used()[last] { own = next }
+        continue
+      }
+    }
+    if one.at >= one.end {
+      mark(&m, one.item, 2)
+      c.s.work.push(&to, one.item)
+      let _ = open_ones.pop()
+      continue
+    }
+    // One after another, so that what is open is only what leads here.
+    let needs = stack(Named)
+    let script = c.s.m.scripts.get(one.script) else Modules.Script()
+    if one.item.sort == .head and is_whose(&c, one.item.at, one.at) {
+      // The struct whose script it is has that as a member, and does not wait for what names it here.
+      if let own = &open_ones.used()[last] { own.at = sat(own.at + 1) }
+      continue
+    }
+    if one.script == nowhere or Waiting.hangs_on(&c, script, one.at) { named_by(&c, one.item, one.at, &needs) }
+    var next = nowhere
+    for k in 0..needs.count {
+      let state = mark_of(&m, needs.items[k])
+      // Functions call each other, and no body waits for another one to end.
+      let is_code = needs.items[k].sort == .body or needs.items[k].sort == .entries
+      if state == 1 and not is_code { circle(&c, needs.items[k], one.at) }
+      if state == 0 and next == nowhere { next = k }
+    }
+    if next != nowhere {
+      open(&c, &m, needs.items[next] else Item(), &open_ones)
+    } else {
+      if let own = &open_ones.used()[last] { own.at = sat(own.at + 1) }
+    }
+  }
+}
+
+// Whether [node] stands in a parameter of the script that the function [at] is which says whose it is.
+positional fn is_whose(c: &Writing.Writer, at: u32, node: u32) -> bool {
+  if (c.s.m.functions.get(at) else Modules.Function()).role != .script { return false }
+  let own = first(for one in c.s.m.scripts.used() where one.function == at) else { return false }
+  let is_led = own.led != nowhere and own.led <= node and node < c.s.tree.node(own.led).next
+  return is_led or (own.named != nowhere and own.named <= node and node < c.s.tree.node(own.named).next)
+}
+
+// What goes on behind [one], a type: the text of its next script, or `none`.
+positional fn next_script(c: &Writing.Writer, one: Open) -> Open? {
+  let own = c.s.m.declared.get(one.item.at) else { return none }
+  let of = if own.sort == .state then 0 else own.name
+  for k in one.next..max(one.next, c.s.m.scripts.count) {
+    let script = c.s.m.scripts.get(k) else { return none }
+    if script.of != of or (own.sort != .state and own.sort != .record) { continue }
+    return Open(
+      item = one.item,
+      at = sat(script.node + 1),
+      end = c.s.tree.node(script.node).next,
+      script = k,
+      next = sat(k + 1),
+    )
+  }
+  return none
+}
+
+// Begins with [item], and with the signature of a body before that.
+positional fn open(c: &Writing.Writer, m: &Marks, item: Item, to: &Lists.List(Open)) {
+  mark(&m, item, 1)
+  c.s.work.push(&to, opened(&c, item))
+  let head = Item(sort = .head, at = item.at)
+  if item.sort != .body or mark_of(&m, head) != 0 { return }
+  mark(&m, head, 1)
+  c.s.work.push(&to, opened(&c, head))
+}
+
+// Puts into [all] what the node [node] of the item [item] names, that has to come before it.
+positional fn named_by(c: &Writing.Writer, item: Item, node: u32, all: &Named) {
+  all.count = 0
+  let kind = c.s.kind(node)
+  if kind == .Select {
+    method_of(&c, item, node, &all)
+    return
+  }
+  if kind != .Name and kind != .NamedType { return }
+  let text = c.s.word(node, 0)
+  // In the line of a formula a parameter can have the name of a declaration.
+  if item.sort == .head and kind == .Name and is_parameter(&c, node_of(&c, item), node, text) { return }
+  // Nobody calls a constant: behind the name of one a call is one of the language, as `least(i64)` in `const least`.
+  let around = c.s.tree.parent(node)
+  let is_callee = kind == .Name and c.s.kind(around) == .Invoke and c.s.first(around) == node
+  let what = if is_callee then c.s.called(c.s.run(text)) else c.s.declared(c.s.run(text))
+  // A method can have the name of a parameter or a local, which is what a name that nobody calls means then.
+  if what.means == .function and kind == .Name and not is_callee
+      and is_own(&c, node_of(&c, item), node, text) {
+    return
+  }
+  // `flock.Id` hangs on how many members there can be, and not on what they are.
+  let people = if kind == .NamedType then Typing.declares_names(&c.s, node) else nowhere
+  if people != nowhere {
+    for at in c.s.part(people, 1)..c.s.tree.node(people).next {
+      if c.s.kind(at) != .Name and c.s.kind(at) != .Select { continue }
+      let count = c.s.declared(c.s.name(at, 0))
+      if count.means == .constant { all.put(Item(sort = .constant, at = count.at)) }
+    }
+    return
+  }
+  if what.means == .type {
+    all.put(Item(sort = .type, at = what.at))
+    // All structs of a family come together.
+    let own = c.s.m.declared.get(what.at) else Modules.Declared()
+    if own.lanes != 0 {
+      for k in sat(what.at + 1)..min(c.s.m.declared.count, sat(what.at + 4)) {
+        if (c.s.m.declared.get(k) else Modules.Declared()).node == own.node { all.put(Item(sort = .type, at = k)) }
+      }
+    }
+  }
+  if item.sort == .entries {
+    if what.means == .function { all.put(Item(sort = .body, at = what.at)) }
+    if what.means == .constant { all.put(Item(sort = .entries, at = what.at)) }
+    return
+  }
+  if what.means == .constant {
+    all.put(Item(sort = .constant, at = what.at))
+    if item.sort == .body { all.put(Item(sort = .entries, at = what.at)) }
+  }
+  if what.means == .field and kind == .NamedType {
+    // A parameter takes the population `flock`.
+    let state = first_position(for one in c.s.m.declared.used() where one.sort == .state) else nowhere
+    if state != nowhere { all.put(Item(sort = .type, at = state)) }
+  }
+  // The `where` of a struct speaks of its members, also of one that is called as a function is.
+  let is_member = kind == .Name and item.sort == .type and is_in_fact(&c, node)
+  if what.means == .function and (item.sort == .constant or item.sort == .type) and not is_member {
+    all.put(Item(sort = if runs(&c, node) then .body else .head, at = what.at))
+  }
+  if what.means == .function and item.sort == .body { all.put(Item(sort = .body, at = what.at)) }
+  // The formula of a line that calls another function is made of the formula of that one.
+  if what.means == .function and item.sort == .head and what.at != item.at {
+    let own = node_of(&c, item)
+    let block = c.s.child(own, .Block)
+    if block != nowhere and node > block and node < c.s.tree.node(own).next {
+      all.put(Item(sort = .head, at = what.at))
+    }
+  }
+}
+
+// Whether [at] stands in the block of the function [node] and [text] is one of its parameters.
+positional fn is_parameter(c: &Writing.Writer, node: u32, at: u32, text: [u8]) -> bool {
+  let block = c.s.child(node, .Block)
+  let all = c.s.child(node, .Parameters)
+  if block == nowhere or all == nowhere or at < block { return false }
+  return any(for k in 0..c.s.count(all) { c.s.word(c.s.part(all, k), 0) == text })
+}
+
+// Whether [text] is a parameter of the item [node] as seen from [at], or something in the item is declared by it.
+positional fn is_own(c: &Writing.Writer, node: u32, at: u32, text: [u8]) -> bool {
+  if is_parameter(&c, node, at, text) { return true }
+  let whole = c.s.tree.node(node)
+  return any(for k in max(whole.first, 1)..max(max(whole.first, 1), whole.end) {
+    c.s.tree.tokens.text(k) == text and is_declaring(word = c.s.tree.tokens.text(wrap(k - 1)))
+  })
+}
+
+fn is_declaring(word: [u8]) -> bool { return word == "let" or word == "var" or word == "for" }
+
+// Whether the function [node] is nothing but one `return` of a value, and counts no calls.
+positional fn is_line(c: &Writing.Writer, node: u32) -> bool {
+  let block = c.s.child(node, .Block)
+  if c.s.kind(node) != .Function or block == nowhere or c.s.count(block) != 1 { return false }
+  if c.s.child(node, .Depth) != nowhere or c.s.child(node, .Where) != nowhere { return false }
+  return c.s.kind(c.s.first(block)) == .Return and c.s.count(c.s.first(block)) == 1
+}
+
+// What runs for a constant needs the body of each method that it calls, as in `loads[i].grown(5, 4)`. No type is known
+// here, so the function of this module with that name is meant, if there is one.
+positional fn method_of(c: &Writing.Writer, item: Item, node: u32, all: &Named) {
+  if item.sort == .head { return }
+  let parent = c.s.tree.parent(node)
+  if c.s.kind(parent) != .Invoke or c.s.first(parent) != node { return }
+  let what = c.s.declared(c.s.run(c.s.tree.tokens.text(sat(c.s.tree.node(node).end - 1))))
+  if what.means == .function { all.put(Item(sort = .body, at = what.at)) }
+}
+
+// Whether the function that [node] names runs for what names it: it is called there, or handed to one that is. One that
+// is an element of a table, or a member of a struct in one, runs for whoever calls that.
+positional fn runs(c: &Writing.Writer, node: u32) -> bool {
+  let whole = c.s.tree.parent(node)
+  if c.s.kind(whole) == .Invoke { return c.s.first(whole) == node }
+  if c.s.kind(whole) != .Argument { return false }
+  let call = c.s.tree.parent(c.s.tree.parent(whole))
+  let callee = c.s.first(call)
+  return c.s.kind(call) == .Invoke and c.s.kind(callee) == .Name and c.s.declared(c.s.name(callee, 0)).means == .function
+}
+
+// Whether [node] stands in the clause of a struct or a state that says something of its members.
+positional fn is_in_fact(c: &Writing.Writer, node: u32) -> bool {
+  var at = node
+  while at != nowhere bound nowhere {
+    let kind = c.s.kind(at)
+    if kind == .Fact { return true }
+    if kind == .Struct or kind == .State { return false }
+    at = c.s.tree.parent(at)
+  }
+  return false
+}
+
+struct Named { items: [Item; 5] count: u32 in 0..=5 = 0 }
+
+positional fn put(n: &Named, one: Item) {
+  if n.count >= 5 { return }
+  n.items[n.count] = one
+  n.count += 1
+}
+
+// Tells that [item] depends on itself through what [node] names.
+positional fn circle(c: &Writing.Writer, item: Item, node: u32) {
+  let own = node_of(&c, item)
+  if item.sort == .constant {
+    let row = &c.s.m.constants.used()[item.at] else { return }
+    if row.state == .broken { return }
+    row.state = .broken
+    let value = c.s.part(own, sat(c.s.count(own) - 1))
+    c.s.tell(
+      .N006,
+      value,
+      "Constant `{a}` depends on itself\nhelp: Break the cycle with a literal value.\nplaceholder: 0",
+      c.s.text(row.name),
+      "",
+    )
+    return
+  }
+  if item.sort != .type { return }
+  let row = &c.s.m.declared.used()[item.at] else { return }
+  if row.state == .broken { return }
+  row.state = .broken
+  let name = c.s.text(row.name)
+  if row.sort == .choice or row.sort == .flags {
+    c.s.tell(
+      .N006,
+      node,
+      "A value in `{a}` depends on itself\nhelp: Assign an explicit integer constant.\nplaceholder: 1",
+      name,
+      "",
+    )
+    return
+  }
+  c.s.tell(
+    .N006,
+    node,
+    "`{a}` contains itself\nnote: It has no finite size.\nhelp: Store an index instead.\nplaceholder: u32",
+    name,
+    "",
+  )
+}

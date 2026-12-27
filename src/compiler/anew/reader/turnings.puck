@@ -1,0 +1,485 @@
+/// `while` and `for`, in halves around the condition, the body and the `else` behind a `bound`.
+///
+/// What a loop changes is found by one walk over its nodes before its first turn.
+module Turnings
+import Chances
+import Constants
+import Core
+import Draft
+import Edges
+import Indexing
+import Lists
+import Operators
+import People
+import Playing
+import Designating
+import Rooms
+import Settling
+import Typing
+import Waiting
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// How often a loop may turn, as its head says it.
+export struct Limit {
+  count: u32 = 0
+  is_free: bool = false
+  other: u32 = nowhere
+  is_there: bool = false
+  node: u32 = nowhere       /// Where the number stands.
+}
+
+/// What stands around a loop whose `bound` has an `else`: that is behind [past], and [around] both.
+export struct Past { around: u32 = nowhere past: u32 = nowhere }
+
+/// The `bound` of a loop, which stands at [node], and its `else` at [other]. It is a constant, and no code is read.
+export positional fn limit(c: &Writing.Writer, node: u32, other: u32) -> Limit {
+  if node == nowhere or c.s.kind(node) == .Missing { return Limit() }
+  if c.s.kind(node) == .Name and c.s.word(node, 0) == "unbounded" { return Limit(is_free = true, is_there = true) }
+  let made = Typing.constant(&c.s, node, .u32) else Typing.Constant()
+  if made.is_broken { return Limit(count = 1, is_there = true) }
+  let r = &c.s.m.exacts
+  let end = r.end(made.number)
+  if not made.is_there or not r.is_whole(made.number) or end.near() < 1 or end.near() > greatest(u32) {
+    Rooms.no_bound(&c, node)
+    return Limit(count = 1, is_there = true)
+  }
+  let count: u32 = clamp(end.near(), 1, greatest(u32))
+  return Limit(count = count, other = other, is_there = true, node = node)
+}
+
+/// Begins what stands around a loop with the limit [own]. Past the last turn that is allowed the `else` runs, which finds
+/// the variables as they are then.
+export positional fn begin_past(c: &Writing.Writer, own: Limit, node: u32) -> Past {
+  if own.other == nowhere { return Past() }
+  let d = &c.draft
+  let around = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = d.enter(around)
+  let past = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = d.enter(past)
+  return Past(around = around, past = past)
+}
+
+/// Behind the loop: the `else` begins.
+export positional fn past_begins(c: &Writing.Writer, over: Past) {
+  let d = &c.draft
+  d.leave(over.around, [])
+  d.end()
+  let _ = d.close(over.past, [])
+}
+
+/// Behind the `else`.
+export positional fn past_ends(c: &Writing.Writer, over: Past) {
+  let d = &c.draft
+  d.leave(over.around, [])
+  d.end()
+  let _ = d.close(over.around, [])
+}
+
+// Goes to the `else` where the loop [at] has no turn left, or asks that it has one.
+export positional fn asks_left(c: &Writing.Writer, at: u32, own: Limit, over: Past, node: u32) {
+  if over.past != nowhere {
+    let step = Core.Step(op = .turns_left, type = c.s.plain(.bool), number = at)
+    Settling.leave_unless(&c, over.past, c.draft.work(step, []), node)
+  } else if own.is_there and not own.is_free {
+    let step = c.draft.check(.turns, [], 0, node, nowhere)
+    let says = turned_out(&c, node)
+    if let one = &c.draft.steps.used()[step] {
+      one.number = at
+      one.other = says
+    }
+  }
+}
+
+// What is said where the loop [node] turns more often than its `bound` allows, as a run.
+positional fn turned_out(c: &Writing.Writer, node: u32) -> u32 {
+  let f = c.s.m.functions.get(c.function) else { return 0 }
+  let before: u32 = count(for at in f.node..max(f.node, node) where c.s.kind(at) == .While
+      or (c.s.kind(at) == .For and parts_of(&c, at).until != nowhere))
+  let nth = sat(before + 1)
+  return c.s.run(c.s.kept.joined([c.s.text(c.s.m.name), ".", c.s.text(f.name), " loop ", c.s.kept.decimal(nth), "\0"]))
+}
+
+/// The variables that something in [node] assigns to, of those that are there now.
+export positional fn assigned(c: &Writing.Writer, node: u32) -> [u32] {
+  let d = &c.draft
+  let all = stack(Lists.List(u32))
+  for at in node..max(node, c.s.tree.node(node).next) {
+    if c.ticks != nowhere and Playing.is_tick(&c, at) { noted(&c, &all, c.ticks) }
+    if c.s.kind(at) == .Wait and c.script != nowhere {
+      waited(&c, at, &all)
+      for one in c.counted.used() { noted(&c, &all, one.local) }
+    }
+    let counts = Chances.count_of(&c, at)
+    if counts != nowhere { noted(&c, &all, counts) }
+    if c.s.kind(at) != .Assign { continue }
+    var one = c.s.first(at)
+    if c.s.kind(one) == .Invoke { one = c.s.first(c.s.part(c.s.part(one, 1), 0)) }
+    if c.s.kind(one) == .Binary { one = c.s.first(one) }
+    var base = one
+    while c.s.kind(base) == .Select or c.s.kind(base) == .Element or c.s.kind(base) == .Part bound 4096 {
+      base = c.s.first(base)
+    }
+    if c.s.kind(base) != .Name { continue }
+    let local = d.find(c.s.name(base, 0))
+    let own = d.locals.get(local) else { continue }
+    if local == nowhere or own.stands != .value or not own.changes { continue }
+    if own.atoms == 0 {
+      noted(&c, &all, local)
+      continue
+    }
+    // All of its atoms go along, also those that no turn writes.
+    for k in 0..own.atoms { noted(&c, &all, sat(sat(local + 1) + k)) }
+  }
+  return all.used()
+}
+
+// Puts the variable [local] into [all], once.
+export positional fn noted(c: &Writing.Writer, all: &Lists.List(u32), local: u32) {
+  if not any(for k in all.used() { k == local }) { c.draft.room.push(&all, local) }
+}
+
+// Puts the variables into [all] that the `wait` [node] of the script keeps, of those that are there: behind it each is
+// what the state kept.
+positional fn waited(c: &Writing.Writer, node: u32, all: &Lists.List(u32)) {
+  let d = &c.draft
+  let own = c.s.m.scripts.get(c.script) else { return }
+  let nth = Waiting.number(&c, own, node)
+  if nth == 0 { return }
+  for keep in Waiting.stand_at(&c, own, nth).kept.each(c.stays.used()) {
+    let one = c.scopes.get(keep.scoped) else { break }
+    let local = d.find(if one.sort == .end then Waiting.end_of(&c, one.node) else one.name)
+    let has = d.locals.get(local) else { continue }
+    if has.stands != .value { continue }
+    if has.atoms == 0 { noted(&c, &all, local) }
+    for k in 0..has.atoms { noted(&c, &all, sat(sat(local + 1) + k)) }
+  }
+}
+
+/// What stands between the halves of a `while`.
+export struct While { at: u32 = nowhere own: Limit = Limit() past: Past = Past() fails: u32 = nowhere }
+
+/// The limit of the `while` [node], and what stands around it.
+export positional fn while_begins(c: &Writing.Writer, node: u32) -> While {
+  let body = c.s.part(node, max(c.s.count(node), 1) - 1)
+  let second = c.s.part(node, 1)
+  let third = c.s.part(node, 2)
+  let own = if second == body then Limit() else limit(&c, second, if third == body then nowhere else third)
+  if not own.is_there { Rooms.unlimited(&c, node) }
+  if own.is_free {
+    Rooms.loops(&c)
+    Writing.reaches_node(&c)
+  }
+  let fails = c.fails
+  let past = begin_past(&c, own, node)
+  c.fails = nowhere
+  return While(own = own, past = past, fails = fails)
+}
+
+/// Begins the turns. The condition is read behind this.
+export positional fn while_opens(c: &Writing.Writer, w: &While, node: u32) {
+  let flags: Core.Traits = if w.own.is_free then .none else .limited
+  let step = Core.Step(op = .loop, flags = flags, node = node, number = w.own.count)
+  w.at = c.draft.begin_loop(step, [], 0, assigned(&c, node))
+}
+
+/// Behind the condition [asked] at [test]: the body begins. The turn past the last one that is allowed is an attempt
+/// too, since a loop can end whatever its condition says.
+export positional fn while_asks(c: &Writing.Writer, w: &While, node: u32, test: u32, asked: u32) {
+  let d = &c.draft
+  let holds = if asked == nowhere then d.number(c.s.plain(.bool), 1) else asked
+  Settling.leaves_unless(&c, w.at, holds, test)
+  var own = w.own
+  own.is_there = true
+  asks_left(&c, w.at, own, w.past, node)
+  d.room.push(&c.around, Writing.Around(step = w.at, turn = w.at))
+}
+
+/// Ends the turns.
+export positional fn while_ends(c: &Writing.Writer, w: &While) {
+  let _ = c.around.pop()
+  c.draft.again(w.at)
+  c.draft.end()
+  let _ = c.draft.close(w.at, [])
+}
+
+/// What a `for` goes over: numbers, or what a view, a table or a population holds.
+export struct Range {
+  from: u32 = nowhere
+  until: u32 = nowhere
+  type: u32 = 0             // The type of what is counted.
+  found: Writing.Found = Writing.Found()
+  over: Over = .numbers
+  is_right: bool = false
+}
+
+export enum Over { numbers elements table people }
+
+/// The parts of a `for`.
+export struct Each {
+  type: u32 = nowhere
+  from: u32 = nowhere
+  until: u32 = nowhere
+  is_inclusive: bool = false
+  where_: u32 = nowhere
+  limit: u32 = nowhere
+  other: u32 = nowhere      // The `else` behind that.
+  body: u32 = nowhere
+  names: u32 = 0            // The token of the first name,
+  second: u32 = nowhere     // and that of the second.
+}
+
+/// The parts of the `for` [node].
+export positional fn parts_of(c: &Writing.Writer, node: u32) -> Each {
+  var own = Each()
+  let whole = c.s.tree.node(node)
+  let is_pair = c.s.word(node, 1) == "("
+  own.names = sat(whole.first + (if is_pair then 2 else 1))
+  if is_pair { own.second = sat(whole.first + 4) }
+  var part = c.s.first(node)
+  while part != nowhere bound nowhere {
+    let before = c.s.tree.tokens.text(sat(c.s.tree.node(part).first - 1))
+    let kind = c.s.kind(part)
+    if before == ".." or before == "..=" {
+      own.until = part
+      own.is_inclusive = before == "..="
+    } else if before == "bound" {
+      own.limit = part
+    } else if before == "else" and own.limit != nowhere {
+      own.other = part
+    } else if kind == .Block and own.from != nowhere {
+      own.body = part
+    } else if kind == .Where {
+      own.where_ = part
+    } else if before == ":" and own.from == nowhere {
+      own.type = part
+    } else if own.from == nowhere {
+      own.from = part
+    }
+    part = c.s.after(node, part)
+  }
+  return own
+}
+
+positional fn one_name(c: &Writing.Writer, parts: Each) -> Range {
+  c.s.tell(.T048, parts.from, "This loop takes one name for each read-only element", "", "")
+  return Range()
+}
+
+/// What the `for` over the one thing [found], which the source names at [parts], goes over.
+export positional fn gone_over(c: &Writing.Writer, parts: Each, found: Writing.Found) -> Range {
+  let d = &c.draft
+  let long = c.s.plain(.u64)
+  if found.is == .broken { return Range() }
+  let zero = d.number(long, 0)
+  // Only the members of a population have places, by which a loop could change them or count them.
+  let is_apart = parts.second != nowhere or (c.s.kind(parts.from) == .Unary and c.s.own(parts.from) == "&")
+  if found.is == .constant and Constants.is_table(&c, found) {
+    if is_apart { return one_name(&c, parts) }
+    let count = d.number(long, Constants.count_of(&c, found))
+    return Range(from = zero, until = count, type = long, found = found, over = .table, is_right = true)
+  }
+  let own = if found.is == .constant then Constants.value_of(&c, found, parts.from) else found
+  if own.is == .place and c.s.row(own.type).is.form == .population {
+    if c.s.row(c.s.row(own.type).is.of).is.form != .record and c.s.kind(parts.from) == .Unary {
+      c.s.tell(
+        .T048,
+        parts.from,
+        "These members have no writable fields\nhelp: Omit `&` to read them.",
+        "",
+        "",
+      )
+    }
+    return Range(type = c.s.plain(.u32), found = own, over = .people, is_right = true)
+  }
+  let all = Indexing.shown(&c, own, parts.from)
+  if not all.is_there {
+    c.s.tell(.T048, parts.from, "A loop needs a range, a list or a population\nplaceholder: 0..0", "", "")
+    return Range()
+  }
+  if is_apart { return one_name(&c, parts) }
+  return Range(from = zero, until = all.count, type = long, found = own, over = .elements, is_right = true)
+}
+
+/// What the `for` over the numbers from [a] to [b] goes over, which were read as the type [said] if the source says one.
+export positional fn numbers_over(
+  c: &Writing.Writer,
+  parts: Each,
+  said: u32,
+  a: Writing.Found,
+  b: Writing.Found,
+) -> Range {
+  let d = &c.draft
+  let ends = stack([a, b])
+  for k in 0..2 {
+    let one = ends[k]
+    let at = if k == 0 then parts.from else parts.until
+    if one.is == .broken { return Range() }
+    let is_whole = (one.is == .exact and c.s.m.exacts.is_whole(one.exact))
+        or (one.is == .value and Operators.is_whole(&c, one.type))
+    if is_whole { continue }
+    c.s.tell(
+      .T001,
+      at,
+      if one.is == .value and c.s.row(one.type).is.form == .view
+          then "The loop needs an integer here, but `{}` is a view\nplaceholder: 1"
+          else "Indices and lengths must be integers\nhelp: Use an integer value.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return Range()
+  }
+  var type = said
+  if type == 0 {
+    let is_below = (a.is == .exact and a.exact.top.size < 0) or (b.is == .exact and b.exact.top.size < 0)
+    type = if a.is == .value then Operators.bare(&c, a.type)
+        else if b.is == .value then Operators.bare(&c, b.type)
+        else c.s.plain(if is_below then .i32 else .u32)
+    if b.is == .value and Operators.kind_of(&c, b.type) != Operators.kind_of(&c, type) {
+      Operators.mismatch(&c, b, type, parts.until)
+      return Range()
+    }
+  }
+  let from = end_of(&c, a, type, said, parts.from)
+  var until = end_of(&c, b, type, said, parts.until)
+  if from == nowhere or until == nowhere { return Range() }
+  if parts.is_inclusive { until = d.add(until, d.number(type, 1), type) }
+  return Range(from = from, until = until, type = type, is_right = true)
+}
+
+// The end [found] of a loop that counts in [type], which the source says if [said] is one.
+positional fn end_of(c: &Writing.Writer, found: Writing.Found, type: u32, said: u32, node: u32) -> u32 {
+  if found.is == .exact { return Operators.number_beside(&c, found.exact, type, true, node) }
+  if said != 0 { return Operators.number_in(&c, found, Operators.bare(&c, type), node) }
+  // The name of a turn is each number from one end to the other.
+  Operators.fits(&c, found.value, Operators.bare(&c, type), node)
+  return found.value
+}
+
+/// What stands between the halves of a `for`: the construct that is left where it ends, the one whose next turn a
+/// `continue` begins, and the counter, if it counts.
+export struct For {
+  at: u32 = nowhere
+  next: u32 = nowhere
+  i: u32 = nowhere
+  round: People.Round = People.Round(at = Writing.Found())
+  is_round: bool = false
+}
+
+// Asks that a loop over [over] which says no bound takes no more turns than 32 bits count.
+positional fn counted(c: &Writing.Writer, over: Range, parts: Each) {
+  let is_narrow = Operators.kind_of(&c, over.type).bytes() <= 4
+  if over.over != .numbers or (is_narrow and not parts.is_inclusive) { return }
+  let trips = c.draft.subtract(over.until, over.from, over.type)
+  let _ = c.draft.check(.trips, stack([trips]), 0, if parts.until == nowhere then parts.from else parts.until, nowhere)
+}
+
+// Tells a `bound` without an `else` that a range between two known numbers takes more turns than. In a script one that
+// waits can stop in every turn, so it may be right to take fewer.
+positional fn too_short(c: &Writing.Writer, over: Range, own: Limit, node: u32) {
+  if own.node == nowhere or own.other != nowhere { return }
+  let d = &c.draft
+  let from = d.constant(over.from) else { return }
+  let until = d.constant(over.until) else { return }
+  let turns = Edges.minus(until, from)
+  if turns.near() <= own.count { return }
+  if any(for at in node..max(node, c.s.tree.node(node).next) { c.s.kind(at) == .Wait }) { return }
+  c.s.book.number = u32(clamp(turns.near(), 1, greatest(u32)))
+  c.s.tell(
+    .R009,
+    own.node,
+    "This loop takes {number} turns, more than its bound\nhelp: Raise the bound, or leave it out.\nplaceholder: {number}",
+    "",
+    "",
+  )
+}
+
+/// Begins the turns of the `for` [node] over [over] with the limit [own], which carry [changed], and gives the names of a
+/// turn what that has. The body is read behind this.
+export positional fn each_opens(
+  c: &Writing.Writer,
+  over: Range,
+  parts: Each,
+  node: u32,
+  own: Limit,
+  past: Past,
+  changed: [u32],
+  to: &For,
+) {
+  let d = &c.draft
+  if over.is_right and over.over == .people {
+    let round = People.begin(&c, over.found, node, parts.names, parts.second, changed)
+    to.at = round.outer
+    to.next = round.inner
+    to.round = round
+    to.is_round = true
+  } else {
+    let type = if over.is_right then over.type else c.s.plain(.u32)
+    let from = if over.is_right then over.from else d.number(type, 0)
+    if not over.is_right and not d.is_dead { c.s.missed(node) }
+    let until = if over.is_right then over.until else d.unknown_value(type)
+    if not own.is_there and over.is_right { counted(&c, over, parts) }
+    if over.is_right and over.over == .numbers { too_short(&c, over, own, node) }
+    let flags: Core.Traits = if own.is_there then .counts | .limited else .counts
+    let step = Core.Step(op = .loop, flags = flags, type = type, node = node, number = own.count)
+    let at = d.begin_loop(step, stack([from, until]), type, changed)
+    let i = d.counter(at)
+    let asked = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([i, until]))
+    Settling.leave_unless(&c, at, asked, node)
+    asks_left(&c, at, own, past, node)
+    name_turn(&c, over, parts, at, node)
+    to.at = at
+    to.next = at
+    to.i = i
+  }
+  d.room.push(&c.around, Writing.Around(step = to.at, turn = to.next))
+}
+
+/// Ends the last turn, and the loop.
+export positional fn each_ends(c: &Writing.Writer, turns: &For) {
+  let _ = c.around.pop()
+  if turns.is_round {
+    People.end(&c, turns.round)
+    return
+  }
+  c.draft.again(turns.at)
+  c.draft.end()
+  let _ = c.draft.close(turns.at, [])
+}
+
+// Gives the names of the loop [at] what its turn has.
+positional fn name_turn(c: &Writing.Writer, over: Range, parts: Each, at: u32, node: u32) {
+  let d = &c.draft
+  let i = d.counter(at)
+  let is_named = c.s.tree.tokens.text(parts.names) != "_"
+  var local = Draft.Local(node = node, type = over.type, stands = .value, value = i, counts = true)
+  if not over.is_right {
+    local.stands = .nothing
+    local.type = c.s.desk.unknown
+    if parts.second != nowhere and c.s.tree.tokens.text(parts.second) != "_" {
+      let _ = Designating.declare(&c, local, parts.second)
+    }
+  } else if over.over == .table {
+    let own = Constants.element(&c, over.found, parts.from, i)
+    local.type = own.type
+    local.value = own.value
+    local.stands = if own.is == .value then .value else .place
+    local.of = at
+    local.counts = false
+  } else if over.over == .elements {
+    let all = Indexing.shown(&c, over.found, parts.from)
+    if c.s.row(all.of).traits & .in_place != .none {
+      c.s.tell(.T048, parts.from, "This loop takes one name for each read-only element", "", "")
+      local.stands = .nothing
+      local.type = c.s.desk.unknown
+    } else {
+      let there = d.pure(Core.Step(op = .element, type = d.place_type(all.of, false)), stack([all.address, i]))
+      local.type = all.of
+      local.value = d.work(Core.Step(op = .load, type = all.of), stack([there]))
+      local.counts = false
+      local.of = at
+    }
+  }
+  if is_named { let _ = Designating.declare(&c, local, parts.names) }
+}

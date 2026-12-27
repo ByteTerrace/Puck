@@ -1,0 +1,14 @@
+/// Nobody calls a constant, so behind the name of one a call is one of the language. A type takes such a call for its
+/// ends.
+module ConstantsWithNamesOfTheLanguage
+const least = 1 << 20
+const greatest: u32 = 7
+positional fn above(n: i64) -> i64 { return max(n, least(i64) + 1) }
+positional fn held(n: i64) -> i64 in least(i32)..=greatest(i32) { return clamp(n) }
+positional fn both(n: u32) -> u32 { return min(n, greatest) + least }
+
+example {
+  above(least(i64)) == -9223372036854775807
+  held(1 << 40) == 2147483647 and held(-(1 << 40)) == -2147483648
+  both(9) == 1048583
+}

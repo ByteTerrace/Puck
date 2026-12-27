@@ -25,3 +25,15 @@ export fn first(m: &Supplies.Supply, s: &Arenas.Arena, text: [u8], n: u32) -> u8
   let one = mine.get(0) else ""
   return one[0] else 0
 }
+example {
+  let one = stack([u8; 4096])
+  let two = stack([u8; 4096])
+  let a = stack(Arenas.Arena)
+  a.over(one)
+  let s = stack(Arenas.Arena)
+  s.over(two)
+  let m = stack(Supplies.Supply)
+  m.open(&a.source)
+  first(m = &m, s = &s, text = "q", n = 3) == 'q'
+  first(m = &m, s = &s, text = "q", n = 20) == 0
+}

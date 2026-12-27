@@ -16,7 +16,7 @@
 ///
 /// To link it for Windows, and for Linux with `--platform linux`:
 ///
-///     puckc link tests/checktrials tools/fuzz/verdicts.puck --platform windows --out out/checktrials.exe
+///     puckc link tests/checktrials tools/fuzz/verdicts.puck --platform windows --out-file out/checktrials.exe
 ///     out/checktrials.exe bootstrap/seed/puckc.exe out/checktrials
 raw module CheckTrials takes Arenas, Bytes, CheckTrials, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time, Verdicts
 import Children

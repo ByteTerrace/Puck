@@ -14,6 +14,7 @@ raw module KeptPrograms
 import Arenas
 import CachedModules
 import CarriedNames
+import Checkouts
 import Commands
 import Crews
 import Grammar
@@ -24,6 +25,7 @@ import Names
 import Pages
 import Paths
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Spans
@@ -31,7 +33,6 @@ import Supplies
 import Symbols
 import Texts
 import Views
-import Workspace
 import Xxh128
 
 const nowhere: u32 = Grammar.nowhere
@@ -357,18 +358,18 @@ export positional fn find(s: &Store, m: &Shell.Shell, asked: Asked) -> u32? {
   put_homes(&s, &m, &own, others.used())
   let library = stack(Homes)
   let std = stack(Lists.List(u32))
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   if home != "" and not s.files.list(&m, m.room.joined([home, "/src/std"]), &std) { return none }
   put_homes(&s, &m, &library, std.used())
   if not follow(&s, &m, at, first.used(), &own, &library, is_rooted) {
-    let _ = Workspace.refuse(first = "the system gives no memory to read the program", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory to read the program", second = "", third = "")
     return none
   }
   return at
 }
 
 positional fn missing(path: [u8]) -> u32? {
-  let _ = Workspace.refuse(first = "path not found: `", second = path, third = "`")
+  let _ = Checkouts.refuse(first = "path not found: `", second = path, third = "`")
   return none
 }
 
@@ -605,7 +606,7 @@ positional fn shown(s: &Store, m: &Shell.Shell, file: u32) -> [u8] {
 
 /// Whether the file [file] is of the standard library.
 export positional fn is_standard(s: &Store, m: &Shell.Shell, file: u32) -> bool {
-  let front = m.room.joined([Workspace.home(&m), "/src/std/"])
+  let front = m.room.joined([Checkouts.home(&m), "/src/std/"])
   return Texts.starts_with(text = (s.files.files.get(file) else KeptFiles.Kept()).path, front = front)
 }
 
@@ -624,7 +625,7 @@ export positional fn lend(s: &Store, m: &Shell.Shell, program: u32, marks: [bool
       file = one.tree,
     )
   }
-  Workspace.lend_beside(&m, &to)
+  SessionSources.lend_beside(&m, &to)
 }
 
 // Checks the modules of [program] that [marks] has, which need no others, and takes down what came of them.

@@ -1,0 +1,242 @@
+/// The steps of PIR for hashes and ciphers (`spec/pir.md` §3.6) on ARM64. Their lanes are cut as the instructions of
+/// x86-64 cut them, so the SHA steps run in general registers, in sums, turns and bit steps that take one time whatever
+/// the words are. The AES steps are `aese`, `aesd` and the mixing of columns, which take a key first where x86-64 takes
+/// it last (Arm ARM C7.2.8): with a key of zeros they do the rest, and `eor` adds the key.
+///
+/// An instruction of this sort writes `x0` to `x12` (`Chips`).
+module ArmHashes
+import ArmLanes
+import ArmPlaces
+import Arm64Instructions
+import Leaves
+import Lir
+import Pir
+
+const x13: u32 = 13
+const x14: u32 = 14
+const x15: u32 = 15
+const x16: u32 = 16
+const v29: u32 = ArmPlaces.spare_vector
+const v30: u32 = ArmPlaces.first_vector
+const v31: u32 = ArmPlaces.second_vector
+
+positional fn row(text: [u8]) -> u16 { return Arm64Instructions.row_of(text) }
+
+const add_r: u16 = row("add Rd,Rn,Rm,Yh")
+const and_r: u16 = row("and Rd,Rn,Rm,Yh")
+const bic_r: u16 = row("bic Rd,Rn,Rm,Yh")
+const orr_r: u16 = row("orr Rd,Rn,Rm,Yh")
+const eor_r: u16 = row("eor Rd,Rn,Rm,Yh")
+
+// The kinds of a shift of the last operand (Arm ARM C1.2.3).
+const lsr: u32 = 1
+const ror: u32 = 3
+
+positional fn arg(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.used(i)[k] else Lir.Arg() }
+
+// Puts the four words of the operand [k] into the registers [to], by lane from the lowest.
+positional fn words(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, k: u32, to: [u32; 4]) {
+  let v = w.read_in_vector(arg(&s, i, k), v30)
+  for lane in 0..4u32 { ArmLanes.take_lane(&w, to[lane], v, 4, lane) }
+}
+
+positional fn give(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, v: u32) {
+  w.close_vector(s.code.defined(i)[0] else Lir.Arg(), v)
+}
+
+// Makes the result of the four registers [from], by lane.
+positional fn result(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, from: [u32; 4]) {
+  for lane in 0..4u32 { ArmLanes.put_lane(&w, v29, from[lane], 4, lane) }
+  give(&w, &s, i, v29)
+}
+
+// Three words of 32 bits, d = n by [named] m.
+positional fn words_of(w: &ArmPlaces.Work, named: u16, d: u32, n: u32, m: u32) { w.m.rrr(named, false, d, n, m) }
+
+// d = n by [named] m, shifted as [how] says by [by].
+positional fn shifted(w: &ArmPlaces.Work, named: u16, d: u32, n: u32, m: u32, how: u32, by: u32) {
+  w.m.i(named, "fdnmhs", [0, d, n, m, how, by])
+}
+
+// d = n turned right by [by].
+positional fn turned(w: &ArmPlaces.Work, d: u32, n: u32, by: u32) {
+  w.m.by_name("extr Wd,Wn,Wm,#s", "dnms", [d, n, n, by])
+}
+
+// The exclusive or of [n] turned right by [first] and by [second], and turned by [third] or shifted down by it.
+positional fn sigma(w: &ArmPlaces.Work, d: u32, n: u32, first: u32, second: u32, third: u32, how: u32) {
+  turned(&w, d, n, first)
+  shifted(&w, eor_r, d, d, n, ror, second)
+  shifted(&w, eor_r, d, d, n, how, third)
+}
+
+// One round of SHA-256 (FIPS 180-4 §6.2.2). Afterwards [h] holds the new `a` and [d] the new `e`.
+positional fn round_256(w: &ArmPlaces.Work, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, h: u32, wk: u32) {
+  sigma(&w, x13, e, 6, 11, 25, ror)
+  words_of(&w, and_r, x14, e, f)
+  words_of(&w, bic_r, x15, g, e)
+  words_of(&w, eor_r, x14, x14, x15)
+  words_of(&w, add_r, h, h, x13)
+  words_of(&w, add_r, h, h, x14)
+  words_of(&w, add_r, h, h, wk)
+  words_of(&w, add_r, d, d, h)
+  sigma(&w, x13, a, 2, 13, 22, ror)
+  words_of(&w, and_r, x14, a, b)
+  words_of(&w, eor_r, x15, a, b)
+  words_of(&w, and_r, x15, x15, c)
+  words_of(&w, orr_r, x14, x14, x15)
+  words_of(&w, add_r, h, h, x13)
+  words_of(&w, add_r, h, h, x14)
+}
+
+positional fn rounds_256(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  // (h, g, d, c) in x0 to x3, (f, e, b, a) in x4 to x7, and what goes into the two rounds in x9 and x10.
+  words(&w, &s, i, 0, [0, 1, 2, 3])
+  words(&w, &s, i, 1, [4, 5, 6, 7])
+  words(&w, &s, i, 2, [9, 10, 11, 12])
+  round_256(&w, 7, 6, 3, 2, 5, 4, 1, 0, 9)
+  round_256(&w, 0, 7, 6, 3, 2, 5, 4, 1, 10)
+  result(&w, &s, i, [2, 3, 0, 1])
+}
+
+// One round of SHA-1 (FIPS 180-4 §6.1.2). [kind] is 0 to choose, 1 and 3 the parity and 2 the majority. Afterwards [e]
+// holds the new `a` and [b] is turned.
+positional fn round_1(w: &ArmPlaces.Work, kind: u32, a: u32, b: u32, c: u32, d: u32, e: u32, word: u32) {
+  if kind == 0 {
+    words_of(&w, and_r, x15, b, c)
+    words_of(&w, bic_r, x16, d, b)
+    words_of(&w, eor_r, x15, x15, x16)
+  } else if kind == 2 {
+    words_of(&w, and_r, x15, b, c)
+    words_of(&w, eor_r, x16, b, c)
+    words_of(&w, and_r, x16, x16, d)
+    words_of(&w, orr_r, x15, x15, x16)
+  } else {
+    words_of(&w, eor_r, x15, b, c)
+    words_of(&w, eor_r, x15, x15, d)
+  }
+  turned(&w, x14, a, 27)
+  words_of(&w, add_r, e, e, x14)
+  words_of(&w, add_r, e, e, x15)
+  words_of(&w, add_r, e, e, word)
+  words_of(&w, add_r, e, e, x13)
+  turned(&w, b, b, 2)
+}
+
+const constants: [u64; 4] = [0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xCA62C1D6]
+
+positional fn rounds_1(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, kind: u32 in 0..4) {
+  // a, b, c and d in x0 to x3, and the four words in x9 to x12, the first of which has `e` in it.
+  words(&w, &s, i, 0, [3, 2, 1, 0])
+  words(&w, &s, i, 1, [12, 11, 10, 9])
+  w.m.set_number(4, 0)
+  w.m.set_number(x13, constants[kind])
+  round_1(&w, kind, 0, 1, 2, 3, 4, 9)
+  round_1(&w, kind, 4, 0, 1, 2, 3, 10)
+  round_1(&w, kind, 3, 4, 0, 1, 2, 11)
+  round_1(&w, kind, 2, 3, 4, 0, 1, 12)
+  result(&w, &s, i, [4, 3, 2, 1])
+}
+
+// The steps that make the words of a schedule, and the fifth word of a state.
+positional fn schedule(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.Op) {
+  words(&w, &s, i, 0, [0, 1, 2, 3])
+  words(&w, &s, i, 1, [4, 5, 6, 7])
+  if op == .sha_first {
+    // Each word and the small sigma of the next, the last of which is the first of the second operand.
+    for k in 0..4u32 {
+      sigma(&w, x13, k + 1, 7, 18, 3, lsr)
+      words_of(&w, add_r, k, k, x13)
+    }
+  } else if op == .sha_second {
+    // The last two take the two that the first two made.
+    for k in 0..4u32 {
+      sigma(&w, x13, if k < 2 then k + 6 else sat(k - 2), 17, 19, 10, lsr)
+      words_of(&w, add_r, k, k, x13)
+    }
+  } else if op == .sha1_msg1 {
+    words_of(&w, eor_r, 3, 3, 1)
+    words_of(&w, eor_r, 2, 2, 0)
+    words_of(&w, eor_r, 1, 1, 7)
+    words_of(&w, eor_r, 0, 0, 6)
+  } else if op == .sha1_msg2 {
+    words_of(&w, eor_r, 3, 3, 6)
+    turned(&w, 3, 3, 31)
+    words_of(&w, eor_r, 2, 2, 5)
+    turned(&w, 2, 2, 31)
+    words_of(&w, eor_r, 1, 1, 4)
+    turned(&w, 1, 1, 31)
+    words_of(&w, eor_r, 0, 0, 3)
+    turned(&w, 0, 0, 31)
+  } else {
+    // `sha1.nexte`: the second operand, with the `a` of the first turned and added to its highest word.
+    turned(&w, x13, 3, 2)
+    words_of(&w, add_r, 7, 7, x13)
+    result(&w, &s, i, [4, 5, 6, 7])
+    return
+  }
+  result(&w, &s, i, [0, 1, 2, 3])
+}
+
+// A round of AES, its way back, and the mixing of columns alone.
+positional fn cipher(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.Op) {
+  let state = w.read_in_vector(arg(&s, i, 0), v30)
+  if op == .aes_inverse_mix {
+    w.m.by_name("aesimc Vd.16b,Vn.16b", "dn", [v29, state])
+    give(&w, &s, i, v29)
+    return
+  }
+  let back = op == .aes_inverse_round or op == .aes_inverse_last_round
+  w.m.by_name("mov Vd.b,Vn.b", "qdnm", [1, v29, state, state])
+  let key = w.read_in_vector(arg(&s, i, 1), v31)
+  // The round key of zeros is in `v30`, which the state has left.
+  w.m.by_name("eor Vd.b,Vn.b,Vm.b", "qdnm", [1, v30, v30, v30])
+  w.m.by_name(if back then "aesd Vd.16b,Vn.16b" else "aese Vd.16b,Vn.16b", "dn", [v29, v30])
+  if op == .aes_round {
+    w.m.by_name("aesmc Vd.16b,Vn.16b", "dn", [v29, v29])
+  } else if op == .aes_inverse_round {
+    w.m.by_name("aesimc Vd.16b,Vn.16b", "dn", [v29, v29])
+  }
+  w.m.by_name("eor Vd.b,Vn.b,Vm.b", "qdnm", [1, v29, v29, key])
+  give(&w, &s, i, v29)
+}
+
+// `SubWord` of lanes 1 and 3 and the same turned (FIPS 197 §5.2). Where all four columns of a state are one word, the
+// shifting of rows changes nothing, so `aese` with a key of zeros is `SubWord` of it.
+positional fn key_words(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let from = w.read_in_vector(arg(&s, i, 0), v30)
+  ArmLanes.take_lane(&w, 0, from, 4, 1)
+  ArmLanes.take_lane(&w, 2, from, 4, 3)
+  w.m.by_name("eor Vd.b,Vn.b,Vm.b", "qdnm", [1, v31, v31, v31])
+  for r in 0..2u32 {
+    w.m.by_name("dup Vd.x,Wn", "qxdn", [1, 4, v29, 2 * r])
+    w.m.by_name("aese Vd.16b,Vn.16b", "dn", [v29, v31])
+    ArmLanes.take_lane(&w, 2 * r, v29, 4, 0)
+    turned(&w, 2 * r + 1, 2 * r, 8)
+  }
+  result(&w, &s, i, [0, 1, 2, 3])
+}
+
+/// Notes the instruction [i], which is a step of a hash or a cipher.
+export positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let op = Pir.Op(i.member) else .nothing
+  if op == .sha_rounds {
+    rounds_256(&w, &s, i)
+  } else if op == .sha1_choose {
+    rounds_1(&w, &s, i, 0)
+  } else if op == .sha1_parity {
+    rounds_1(&w, &s, i, 1)
+  } else if op == .sha1_majority {
+    rounds_1(&w, &s, i, 2)
+  } else if op == .sha1_parity_late {
+    rounds_1(&w, &s, i, 3)
+  } else if op == .sha_first or op == .sha_second or op == .sha1_msg1 or op == .sha1_msg2 or op == .sha1_next_e {
+    schedule(&w, &s, i, op)
+  } else if op == .aes_key_words {
+    key_words(&w, &s, i)
+  } else if op.within(.aes_round, .aes_inverse_mix) {
+    cipher(&w, &s, i, op)
+  } else {
+    w.refused = true
+  }
+}

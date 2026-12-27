@@ -220,13 +220,13 @@ workload(n: u32 in 1..=64) {
 /// Concatenates [parts] in order without separators, returning an empty string on failure.
 export positional fn joined(of: &Supply, parts: [[u8]]) -> [u8] {
   var count: u64 = 0
-  for part in parts { sat(count += length(part)) }
+  for part in parts { count += length(part) }
   let all: &[u8] = of.zeros(count)
   var at: u64 = 0
   for part in parts {
     let to = &all[at..] else { return [] }
     Views.copy(to = to, from = part) else { return [] }
-    sat(at += length(part))
+    at += length(part)
   }
   return all
 }
@@ -263,27 +263,41 @@ workload(value: u32, shift: u32 in 0..32) {
 }
 
 const eight: u64 = 100000000
+// The eight digits of one word, and the three words that the longest `u64` needs.
+const word_digits: u32 = size(u64)
+const most_written: u32 = 3 * word_digits
+// The bits of each byte of a word that tell which digit it is.
+const digit_values: u64 = greatest(u64) / greatest(u8) * 0x0F
+
+// LEB128, DWARF Debugging Information Format, section 7.6: seven bits of the number in each byte, and the highest bit
+// says that another byte follows. The second highest of the last byte is the sign of a signed number.
+const group_bits: u32 = bits(u8) - 1
+const goes_on: u8 = 1 << group_bits
+const group_mask: u8 = goes_on - 1
+const least_one_byte: i64 = -(1 << (group_bits - 1))
+const most_one_byte: i64 = -least_one_byte - 1
+const most_groups: u32 = (bits(u64) + group_bits - 1) / group_bits
 
 // Write [number] in whole words directly into spare capacity in [to] only when the longest representation fits. Extra
 // bytes stay outside the live prefix.
 positional fn write_number(to: &Lists.List(u8), number: u64) -> bool {
-  let free = to.memory[to.count..to.count + 24] else { return false }
+  let free = to.memory[to.count..to.count + most_written] else { return false }
   let first = if number < eight then number
       else if number < eight * eight then number / eight
       else number / (eight * eight)
-  let few: u32 in 0..100000000 = first else { return false }
+  let few: u32 in 0..eight = first else { return false }
   let digits = AsciiWords.digits_of(few)
   // Strip leading zeros from the eight digits, retaining at least one digit for zero.
-  let zeros = min(tzcnt(digits & 0x0F0F0F0F0F0F0F0F) / 8, 7)
-  store(u64, free[0..8], digits >> (8 * zeros))
-  var n: u32 in 0..=24 = 8 - zeros
+  let zeros = min(tzcnt(digits & digit_values) / bits(u8), word_digits - 1)
+  store(u64, free[0..word_digits], digits >> (bits(u8) * zeros))
+  var n: u32 in 0..=most_written = word_digits - zeros
   if number >= eight {
     if number >= eight * eight {
-      store(u64, free[n..n + 8], AsciiWords.digits_of(u32(number / eight % eight)))
-      n = n + 8 else { return false }
+      store(u64, free[n..n + word_digits], AsciiWords.digits_of(u32(number / eight % eight)))
+      n = n + word_digits else { return false }
     }
-    store(u64, free[n..n + 8], AsciiWords.digits_of(u32(number % eight)))
-    n = n + 8 else { return false }
+    store(u64, free[n..n + word_digits], AsciiWords.digits_of(u32(number % eight)))
+    n = n + word_digits else { return false }
   }
   let count = to.count + n else { return false }
   if count > length(to.memory) { return false }
@@ -298,25 +312,39 @@ property(value: u64, shift: u32 in 0..64) {
   text.used() == Texts.decimal(value >> shift, stack([u8; Texts.longest_number]))
 }
 
+/// Puts all bytes of [item] behind [to], the lowest first.
+export positional fn push_bytes(of: &Supply, to: &Lists.List(u8), item: T) where T in u16, u32, u64 {
+  let bytes = stack([u8; size(T)])
+  store(T, bytes, item)
+  of.push_all(&to, bytes)
+}
+
+/// Puts so many of [with] behind [to] that its length is a multiple of [step].
+export positional fn fill_to(of: &Supply, to: &Lists.List(u8), step: u32 in 1.., with: u8) {
+  let over = to.count % step
+  if over == 0 { return }
+  for _ in over..step { of.push(&to, with) }
+}
+
 /// Appends [number] to [to] in minimal unsigned LEB128 encoding for [Readers.leb]. Each byte carries seven data bits,
 /// least significant group first. A shortage can leave a partial encoding.
 export positional fn push_leb(of: &Supply, to: &Lists.List(u8), number: u64) {
   var rest = number
-  while rest >= 128 bound 10 {
-    of.push(&to, u8(rest & 127) | 128)
-    rest = rest >> 7
+  while rest >= goes_on bound most_groups {
+    of.push(&to, u8(rest & group_mask) | goes_on)
+    rest = rest >> group_bits
   }
-  of.push(&to, u8(rest & 127))
+  of.push(&to, u8(rest & group_mask))
 }
 /// Appends [number] to [to] in minimal signed LEB128 encoding for [Readers.signed_leb]. The final seven-bit group
 /// includes the sign. A shortage can leave a partial encoding.
 export positional fn push_signed_leb(of: &Supply, to: &Lists.List(u8), number: i64) {
   var rest = number
-  while rest < -64 or rest > 63 bound 10 {
-    of.push(&to, u8(rest & 127) | 128)
-    rest = rest >> 7
+  while rest < least_one_byte or rest > most_one_byte bound most_groups {
+    of.push(&to, u8(rest & group_mask) | goes_on)
+    rest = rest >> group_bits
   }
-  of.push(&to, u8(rest & 127))
+  of.push(&to, u8(rest & group_mask))
 }
 
 property(number: u64, shift: u32 in 0..64) {

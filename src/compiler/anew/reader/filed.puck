@@ -1,0 +1,568 @@
+/// Constants whose value stands in a file beside the source, or in a text of JSON:
+///
+///     const page: [u8] = file("page.html")
+///     const levels: [Level] = Json.constant(file("levels.json"))
+///
+/// Both are written only as the whole value of a constant that says its type. The reading that meets one makes the same
+/// declaration with the value as a list, a struct or a text of Puck ([write]), and the module is read again with that
+/// behind its items, as for [JsonCode]. There the written one stands in the place of the author's ([is_written]). So
+/// such a constant is one like any other: it lies in the program as it is, and nothing is read while that runs.
+///
+/// What a type says of its values is asked here, so that a message names the file, the line and the member, in the
+/// words that [Json.message] has for a program that reads the same.
+///
+/// The text is gone over once, so it costs as much as that is long.
+module Filed
+import Bounds
+import Decimals
+import Edges
+import Json
+import JsonCode
+import JsonRooms
+import Modules
+import Subjects
+import Texts
+import Types
+import Typing
+import Utf8
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+/// Writes the constant [node] behind the module, and notes it, or tells why that cannot be. The reading after this
+/// one finds it there.
+export positional fn constant(c: &Writing.Writer, node: u32) {
+  // A second declaration of the name is told where it stands, which is in what the author wrote.
+  if is_declared_again(&c, node) { return }
+  let w = stack(JsonCode.Work)
+  // The types that have a name keep their numbers, over all that is written and all readings.
+  if c.s.named.count == 0 { c.s.kept.push_all(&c.s.named, c.s.derived_types) }
+  c.s.kept.push_all(&w.types, c.s.named.used())
+  if not write(&w, &c, node) { return }
+  c.s.named.clear()
+  c.s.kept.push_all(&c.s.named, w.types.used())
+  c.s.kept.push(&c.s.filed, w.text.used())
+}
+
+/// Whether the item [node] is a constant whose value comes from such a text.
+export positional fn is_one(c: &Writing.Writer, node: u32) -> bool {
+  if c.s.kind(node) != .Constant or c.s.count(node) != 2 { return false }
+  return is_file(&c, c.s.part(node, 1)) or is_json(&c, c.s.part(node, 1))
+}
+
+// What stands in front of each written one, by which it is told from a declaration that the author made twice.
+const written_mark: [u8] = "// Written from the constant of this name.\n"
+
+/// Whether the constant [node] of the module [module] has been written again behind it, so that it says nothing
+/// itself.
+export positional fn is_written(c: &Writing.Writer, module: u32, node: u32) -> bool {
+  if not is_one(&c, node) { return false }
+  let name = c.s.tree.declared(node)
+  var other = c.s.after(module, node)
+  while other != nowhere bound nowhere {
+    if c.s.kind(other) == .Constant and c.s.tree.declared(other) == name {
+      let front = c.s.tree.tokens.source[0..c.s.tree.span(other).start] else ""
+      if Texts.ends_with(text = front, end = written_mark) { return true }
+    }
+    other = c.s.after(module, other)
+  }
+  return false
+}
+
+positional fn is_declared_again(c: &Writing.Writer, node: u32) -> bool {
+  let name = c.s.tree.declared(node)
+  var other = c.s.after(c.s.node, node)
+  while other != nowhere bound nowhere {
+    if c.s.kind(other) == .Constant and c.s.tree.declared(other) == name { return true }
+    other = c.s.after(c.s.node, other)
+  }
+  return false
+}
+
+positional fn is_file(c: &Writing.Writer, node: u32) -> bool {
+  return c.s.kind(node) == .Invoke and c.s.word(node, 0) == "file" and c.s.word(node, 1) == "("
+}
+
+positional fn is_json(c: &Writing.Writer, node: u32) -> bool {
+  return c.s.kind(node) == .Invoke
+      and c.s.word(node, 0) == "Json"
+      and c.s.word(node, 1) == "."
+      and c.s.word(node, 2) == "constant"
+}
+
+positional fn no_file(c: &Writing.Writer, node: u32, why: [u8]) {
+  c.s.tell(.N004, node, "Cannot read the file because {a}\nplaceholder: \"\"", why, "")
+}
+
+struct Named { text: [u8] = "" }
+
+// The text that the call [node] of `file` or the text [node] is, or `none` once it is told why there is none. [name]
+// gets the name of the file.
+positional fn text_of(c: &Writing.Writer, node: u32, files: [Subjects.Beside], name: &Named) -> [u8]? {
+  if c.s.kind(node) == .Text { return c.s.tree.tokens.value(c.s.tree.node(node).first) }
+  let first = c.s.first(c.s.first(c.s.part(node, 1)))
+  if not is_file(&c, node) or c.s.count(c.s.part(node, 1)) != 1 or c.s.kind(first) != .Text {
+    no_file(&c, node, "`file` takes one string, as in `file(\"levels.json\")`")
+    return none
+  }
+  name.text = c.s.tree.tokens.value(c.s.tree.node(first).first)
+  for one in files {
+    if one.name != name.text { continue }
+    if one.text == "" and not one.is_there {
+      no_file(&c, first, "no such file exists relative to the source")
+      return none
+    }
+    if not Utf8.valid(bytes = one.text) {
+      no_file(&c, first, "the text is not UTF-8")
+      return none
+    }
+    return one.text
+  }
+  no_file(&c, first, "the path must use `/` and stay under the source directory")
+  return none
+}
+
+// Writes the declaration [node] again behind what [w] has, with its value in Puck. Returns `false` once it is told why
+// that cannot be.
+positional fn write(w: &JsonCode.Work, c: &Writing.Writer, node: u32) -> bool {
+  let files = c.s.beside
+  let value = c.s.part(node, 1)
+  let head = c.s.tree.tokens.source[c.s.tree.span(node).start..c.s.tree.span(value).start] else ""
+  let name = stack(Named)
+  if is_file(&c, value) {
+    let found = text_of(&c, value, files, &name) else { return false }
+    w.put(&c, [written_mark, head, JsonCode.quoted(&c, found), "\n"])
+    return true
+  }
+  if c.s.count(c.s.part(value, 1)) != 1 {
+    c.s.tell(.T033, value, "`Json.constant` takes one text, as in `Json.constant(file(\"levels.json\"))`", "", "")
+    return false
+  }
+  let inner = c.s.first(c.s.first(c.s.part(value, 1)))
+  let found = text_of(&c, inner, files, &name) else { return false }
+  let r = stack(Json.Reader(text = found))
+  let own = stack(Json.Reader(text = found))
+  let from = w.text.count
+  let told = c.s.book.mistakes.count
+  w.put(&c, [written_mark, head])
+  if JsonRooms.check(&r, &c.s.kept) {
+    // A text that is right has a value.
+    let at = own.begin() else { return false }
+    let _ = listed(&w, &c, &own, at, c.s.part(node, 0), "")
+  } else {
+    own = r
+  }
+  w.put(&c, ["\n"])
+  if own.fault == .none and c.s.book.mistakes.count == told { return true }
+  w.text.truncate(from)
+  if own.fault == .none { return false }
+  let front = if name.text == "" then "" else c.s.kept.joined([name.text, ":"])
+  let room: &[u8] = c.s.kept.zeros(400)
+  c.s.tell(
+    .T001,
+    inner,
+    "The JSON does not match this constant. {a}\nplaceholder: \"\"",
+    c.s.kept.joined([front, own.message(&room)]),
+    "",
+  )
+  return false
+}
+
+// How many elements an array has whose length is written at [node]: a number, or those of the enum whose names it has.
+struct Length { count: u32 = 0 by: u32 = 0 }
+
+positional fn length_at(c: &Writing.Writer, node: u32) -> Length? {
+  if c.s.kind(node) == .Name {
+    let what = c.s.meaning(c.s.name(node, 0))
+    if what.means == .type {
+      let type = (c.s.m.declared.get(what.at) else Modules.Declared()).type
+      if c.s.row(type).is.form == .choice { return Length(by = type) }
+    }
+  }
+  let made = Typing.constant(&c.s, node, .u64) else Typing.Constant()
+  if made.is_there and c.s.m.exacts.is_whole(made.number) {
+    let n = c.s.m.exacts.end(made.number).near()
+    if n >= 0 and n <= greatest(u32) { return Length(count = clamp(n, 0, greatest(u32))) }
+  }
+  c.s.tell(
+    .R008,
+    node,
+    "The length of `{a}` is unknown\nhelp: Use a number or a named constant.",
+    c.s.tree.text_of(node),
+    "",
+  )
+  return none
+}
+
+// Writes the value at [at] as one of the type that [node] says, which can be that of a table. Returns the place behind
+// it, or 0 once [r] or a message says what is wrong.
+positional fn listed(
+  w: &JsonCode.Work,
+  c: &Writing.Writer,
+  r: &Json.Reader,
+  at: u64,
+  node: u32,
+  name: [u8],
+) -> u64 depth 64 bound 1048576 {
+  let kind = c.s.kind(node)
+  let of = c.s.part(node, 0)
+  if kind != .ArrayType and kind != .ViewType {
+    let type = Typing.said(&c.s, node, .said)
+    return if c.s.is_known(type) then a_value(&w, &c, &r, at, type, name) else 0
+  }
+  let inner = c.s.kind(of)
+  if inner != .ArrayType and inner != .ViewType {
+    let each = Typing.said(&c.s, of, .said)
+    if not c.s.is_known(each) { return 0 }
+    if kind == .ViewType and each == c.s.plain(.u8) { return a_text(&w, &c, &r, at, name) }
+  }
+  var size = Length()
+  if kind == .ArrayType { size = length_at(&c, c.s.part(node, 1)) else { return 0 } }
+  if size.by != 0 { return by_names(&w, &c, &r, at, of, size.by, name) }
+  var here = r.into_list(at)
+  if here == 0 { return r.stop_in(name, "a list") }
+  w.put(&c, ["["])
+  var many: u32 = 0
+  while not r.is_end(here) bound greatest(u32) {
+    if many != 0 { w.put(&c, [", "]) }
+    many = sat(many + 1)
+    here = listed(&w, &c, &r, here, of, name) else { return r.stop(.deep, here) }
+    if here == 0 { return 0 }
+    here = r.next_element(here)
+    if here == 0 { return 0 }
+  }
+  if size.count != 0 and many != size.count {
+    return r.outside(at, name, c.s.kept.joined(["a list of ", c.s.kept.decimal(size.count), " elements"]))
+  }
+  w.put(&c, ["]"])
+  return r.out_of(here)
+}
+
+// Writes the object at [at] as a table with an element for each variant of [by].
+positional fn by_names(
+  w: &JsonCode.Work,
+  c: &Writing.Writer,
+  r: &Json.Reader,
+  at: u64,
+  of: u32,
+  by: u32,
+  name: [u8],
+) -> u64 {
+  let all = c.s.parts(by)
+  let seen: &[bool] = c.s.kept.zeros(length(all))
+  var here = r.into_object(at)
+  if here == 0 { return r.stop_in(name, "an object") }
+  w.put(&c, ["["])
+  var is_first = true
+  while not r.is_end(here) bound greatest(u32) {
+    let own = JsonRooms.read_name(&r, here, &c.s.kept)
+    if own.end == 0 { return 0 }
+    let nth = first_position(for one in all where JsonCode.called(&c, one) == own.text) else {
+      return r.unknown(own.text, here, own.end, JsonCode.names_of(&c, by))
+    }
+    let is_seen = seen[nth] else true
+    if is_seen { return r.again(own.text, here) }
+    seen[nth] = true else { return 0 }
+    w.put(&c, [if is_first then "" else ", ", c.s.text(all[nth].name), " = "])
+    is_first = false
+    here = listed(&w, &c, &r, own.end, of, own.text) else { return r.stop(.deep, here) }
+    if here == 0 { return 0 }
+    here = r.next_member(here)
+    if here == 0 { return 0 }
+  }
+  if let nth = first_position(for one in seen where not one) {
+    let _ = r.stop(.missing, here)
+    return r.stop_in(JsonCode.called(&c, all[nth] else Types.Part()), "")
+  }
+  w.put(&c, ["]"])
+  return r.out_of(here)
+}
+
+positional fn a_text(w: &JsonCode.Work, c: &Writing.Writer, r: &Json.Reader, at: u64, name: [u8]) -> u64 {
+  let own = JsonRooms.read_text(&r, at, &c.s.kept)
+  if own.end == 0 { return r.stop_in(name, "a text") }
+  w.put(&c, [JsonCode.quoted(&c, own.text)])
+  return own.end
+}
+
+// Writes the value at [at] as one of [type]. Returns the place behind it, or 0.
+positional fn a_value(
+  w: &JsonCode.Work,
+  c: &Writing.Writer,
+  r: &Json.Reader,
+  at: u64,
+  type: u32,
+  name: [u8],
+) -> u64 depth 64 bound 1048576 {
+  let is = c.s.row(type).is
+  let wants = w.wanted(&c, type)
+  match w.shape_of(&c, type) {
+    whole, wide, fixed, unit, float { return a_number(&w, &c, &r, at, type, name, wants) }
+    truth {
+      let own = r.read_truth(at)
+      if own.end == 0 { return r.stop_in(name, wants) }
+      w.put(&c, [if own.is_so then "true" else "false"])
+      return own.end
+    }
+    vector {
+      let one = c.s.typed(Types.Type(form = .plain, kind = is.kind, lanes = 1, low = is.low, high = is.high))
+      return a_list(&w, &c, &r, at, one, is.lanes, "(", ")", name, wants)
+    }
+    text { return a_text(&w, &c, &r, at, name) }
+    word {
+      let own = JsonRooms.read_text(&r, at, &c.s.kept)
+      if own.end == 0 { return r.stop_in(name, wants) }
+      let one = first(for one in c.s.parts(type) where JsonCode.called(&c, one) == own.text) else {
+        return r.outside(at, name, wants)
+      }
+      w.put(&c, [".", c.s.text(one.name)])
+      return own.end
+    }
+    flags {
+      var here = r.into_list(at)
+      if here == 0 { return r.stop_in(name, wants) }
+      w.put(&c, [w.type_name(&c, type), "("])
+      var bits: u64 = 0
+      while not r.is_end(here) bound greatest(u32) {
+        let own = JsonRooms.read_text(&r, here, &c.s.kept)
+        if own.end == 0 { return r.stop_in(name, wants) }
+        let one = first(for one in c.s.parts(type) where JsonCode.called(&c, one) == own.text) else {
+          return r.outside(here, name, wants)
+        }
+        bits = bits | wrap(u64(Types.number_of(.i256, c.s.text(one.number)).near()))
+        here = r.next_element(own.end)
+        if here == 0 { return 0 }
+      }
+      w.put(&c, [c.s.kept.decimal(bits), ")"])
+      return r.out_of(here)
+    }
+    optional {
+      if r.is_null(at) {
+        w.put(&c, ["none"])
+        return at + 4 else 0
+      }
+      return a_value(&w, &c, &r, at, JsonCode.inner(&c, type), name)
+    }
+    perhaps {
+      if r.is_null(at) {
+        w.put(&c, [w.type_name(&c, type), "()"])
+        return at + 4 else 0
+      }
+      w.put(&c, [w.type_name(&c, type), "(of = ["])
+      let end = a_value(&w, &c, &r, at, JsonCode.given(&c, type, 0), name)
+      w.put(&c, ["])"])
+      return end
+    }
+    variant { return a_variant(&w, &c, &r, at, type, name, wants) }
+    grown, list {
+      let many = if is.form == .array then is.count else 0
+      return a_list(&w, &c, &r, at, is.of, many, "[", "]", name, wants)
+    }
+    object { return a_struct(&w, &c, &r, at, type, 0, name, wants) }
+    nothing, entries, map, any, crowd, own {
+      let _ = r.stop(.kind, at)
+      return r.stop_in(
+        name,
+        c.s.kept.joined(["a value outside the range of `", Typing.told(&c.s, type), "`"]),
+      )
+    }
+  }
+}
+
+// Writes the elements of the list at [at], as many as [count] says if that is not 0.
+positional fn a_list(
+  w: &JsonCode.Work,
+  c: &Writing.Writer,
+  r: &Json.Reader,
+  at: u64,
+  of: u32,
+  count: u32,
+  opens: [u8],
+  closes: [u8],
+  name: [u8],
+  wants: [u8],
+) -> u64 {
+  var here = r.into_list(at)
+  if here == 0 { return r.stop_in(name, wants) }
+  w.put(&c, [opens])
+  var many: u32 = 0
+  while not r.is_end(here) bound greatest(u32) {
+    if many != 0 { w.put(&c, [", "]) }
+    many = sat(many + 1)
+    if count != 0 and many > count { return r.outside(at, name, wants) }
+    here = a_value(&w, &c, &r, here, of, name) else { return r.stop(.deep, here) }
+    if here == 0 { return 0 }
+    here = r.next_element(here)
+    if here == 0 { return 0 }
+  }
+  if count != 0 and many != count { return r.outside(at, name, wants) }
+  w.put(&c, [closes])
+  return r.out_of(here)
+}
+
+positional fn a_number(
+  w: &JsonCode.Work,
+  c: &Writing.Writer,
+  r: &Json.Reader,
+  at: u64,
+  type: u32,
+  name: [u8],
+  wants: [u8],
+) -> u64 {
+  let is = c.s.row(type).is
+  let own = r.read_decimal(at)
+  if own.end == 0 { return r.stop_in(name, wants) }
+  let limits = c.s.limits(type).meet(Bounds.full(is.kind))
+  if is.kind.is_integer() {
+    let size = Decimals.whole_of(r.text, own) else { return r.outside(at, name, wants) }
+    let digits = c.s.kept.joined([if own.is_negative and size != 0 then "-" else "", c.s.kept.decimal(size)])
+    let end = Edges.parsed(digits) else { return r.outside(at, name, wants) }
+    if not Bounds.only(end).within(limits) { return r.outside(at, name, wants) }
+    w.put(&c, [digits])
+    return own.end
+  }
+  let to = stack([u8; Texts.longest_number])
+  if is.kind == .float32 {
+    let bits = Decimals.bits_of(r.text, own, Decimals.single) else { return r.outside(at, name, wants) }
+    w.put(&c, [JsonCode.plain_decimal(&c, Decimals.shortest_of(bits, Decimals.single), own.is_negative)])
+    return own.end
+  }
+  if is.kind == .fixed64 {
+    let x = Decimals.fixed64_of(r.text, own) else { return r.outside(at, name, wants) }
+    if not Bounds.exactly(raw(x)).within(limits) { return r.outside(at, name, wants) }
+    w.put(&c, [Texts.decimal_fixed64(x, &to)])
+  } else {
+    let x = Decimals.unit64_of(r.text, own) else { return r.outside(at, name, wants) }
+    if not Bounds.exactly(raw(x)).within(limits) { return r.outside(at, name, wants) }
+    w.put(&c, [Texts.decimal_unit64(x, &to)])
+  }
+  return own.end
+}
+
+// Writes the struct at [at], whose object may have the member [tag] beside its own.
+positional fn a_struct(
+  w: &JsonCode.Work,
+  c: &Writing.Writer,
+  r: &Json.Reader,
+  at: u64,
+  type: u32,
+  tag: u32,
+  name: [u8],
+  wants: [u8],
+) -> u64 depth 64 bound 1048576 {
+  let is = c.s.row(type).is
+  let all = c.s.parts(type)
+  let by_order = is.marks & .positional != .none
+  if by_order {
+    var here = r.into_list(at)
+    if here == 0 { return r.stop_in(name, wants) }
+    w.put(&c, [w.type_name(&c, type), "("])
+    for k in 0..length(all) {
+      if r.is_end(here) {
+        if any(for i in k..length(all) { not JsonCode.may_lack(&c, all[i]) }) {
+          return r.outside(at, name, "more elements")
+        }
+        break
+      }
+      if k != 0 { w.put(&c, [", "]) }
+      here = a_value(&w, &c, &r, here, all[k].type, c.s.text(all[k].name)) else { return r.stop(.deep, here) }
+      if here == 0 { return 0 }
+      here = r.next_element(here)
+      if here == 0 { return 0 }
+    }
+    if not r.is_end(here) { return r.outside(at, name, "fewer elements") }
+    w.put(&c, [")"])
+    return r.out_of(here)
+  }
+  // The members stand in the order of the declaration in the source, whatever that of the text is.
+  let places: &[u64] = c.s.kept.zeros(length(all))
+  let has: &[bool] = c.s.kept.zeros(length(all))
+  var here = r.into_object(at)
+  if here == 0 { return r.stop_in(name, wants) }
+  while not r.is_end(here) bound greatest(u32) {
+    let own = JsonRooms.read_name(&r, here, &c.s.kept)
+    if own.end == 0 { return 0 }
+    if tag == 0 or own.text != c.s.text(tag) {
+      let nth = first_position(for one in all where JsonCode.called(&c, one) == own.text) else {
+        return r.unknown(own.text, here, own.end, JsonCode.names_of(&c, type))
+      }
+      let is_seen = has[nth] else true
+      if is_seen { return r.again(own.text, here) }
+      has[nth] = true else { return 0 }
+      places[nth] = own.end else { return 0 }
+    }
+    here = r.pass(own.end)
+    if here == 0 { return 0 }
+    here = r.next_member(here)
+    if here == 0 { return 0 }
+  }
+  let end = r.out_of(here)
+  w.put(&c, [w.type_name(&c, type), "("])
+  var is_first = true
+  for k in 0..length(all) {
+    let own = JsonCode.called(&c, all[k])
+    let is_there = has[k] else false
+    if not is_there {
+      if JsonCode.may_lack(&c, all[k]) { continue }
+      let _ = r.stop(.missing, here)
+      return r.stop_in(own, "a value")
+    }
+    w.put(&c, [if is_first then "" else ", ", c.s.text(all[k].name), " = "])
+    is_first = false
+    let done = a_value(&w, &c, &r, places[k] else 0, all[k].type, own) else { return r.stop(.deep, at) }
+    if done == 0 { return 0 }
+  }
+  w.put(&c, [")"])
+  return end
+}
+
+positional fn a_variant(
+  w: &JsonCode.Work,
+  c: &Writing.Writer,
+  r: &Json.Reader,
+  at: u64,
+  type: u32,
+  name: [u8],
+  wants: [u8],
+) -> u64 {
+  let all = c.s.parts(type)
+  let tag = c.s.row(type).is.called
+  if tag != 0 {
+    let own = r.tag_of(at, c.s.text(tag))
+    if own.end == 0 { return r.stop_in(name, wants) }
+    let one = first(for one in all where JsonCode.called(&c, one) == own.text) else {
+      return r.outside(at, name, wants)
+    }
+    w.put(&c, [".", c.s.text(one.name)])
+    if one.type == 0 { return r.only_tag(at, c.s.text(tag)) }
+    w.put(&c, ["("])
+    let end = a_struct(&w, &c, &r, at, one.type, tag, name, wants) else { return r.stop(.deep, at) }
+    w.put(&c, [")"])
+    return end
+  }
+  if (r.text[at] else 0) == '"' {
+    let own = JsonRooms.read_text(&r, at, &c.s.kept)
+    if own.end == 0 { return r.stop_in(name, wants) }
+    let one = first(for one in all where one.type == 0 and JsonCode.called(&c, one) == own.text) else {
+      return r.outside(at, name, wants)
+    }
+    w.put(&c, [".", c.s.text(one.name)])
+    return own.end
+  }
+  var here = r.into_object(at)
+  if here == 0 { return r.stop_in(name, wants) }
+  if r.is_end(here) { return r.outside(at, name, wants) }
+  let own = JsonRooms.read_name(&r, here, &c.s.kept)
+  if own.end == 0 { return 0 }
+  let one = first(for one in all where one.type != 0 and JsonCode.called(&c, one) == own.text) else {
+    return r.outside(at, name, wants)
+  }
+  w.put(&c, [".", c.s.text(one.name), "("])
+  here = a_value(&w, &c, &r, own.end, one.type, own.text) else { return r.stop(.deep, here) }
+  if here == 0 { return 0 }
+  here = r.next_member(here)
+  if here == 0 { return 0 }
+  if not r.is_end(here) { return r.outside(at, name, wants) }
+  w.put(&c, [")"])
+  return r.out_of(here)
+}

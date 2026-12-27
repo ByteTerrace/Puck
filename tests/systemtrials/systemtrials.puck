@@ -1,6 +1,6 @@
 /// Trials of `src/system` on the system that this runs on:
 ///
-///     puckc link tests/systemtrials/promises.puck tests/systemtrials/childpromises.puck tests/systemtrials/systemtrials.puck --platform windows --out out/systemtrials.exe
+///     puckc link tests/systemtrials/promises.puck tests/systemtrials/childpromises.puck tests/systemtrials/systemtrials.puck --platform windows --out-file out/systemtrials.exe
 ///     out/systemtrials.exe out/systemtrials
 ///
 /// It empties the folder first, works in it and nowhere else, and ends with 0 if all held. For Linux it is `--platform

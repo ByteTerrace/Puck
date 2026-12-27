@@ -11,3 +11,4 @@ module Shop
 fn is_heavy(c: Yard.Crate) -> bool { return Yard.heavier(a = c, b = Yard.Crate(weight = Yard.most)) }
 module Scale
 export fn halved(c: Yard.Crate) -> u32 { return c.weight / 2 }
+example { halved(c = Yard.Crate(weight = 9)) == 4 }

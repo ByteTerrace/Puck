@@ -190,6 +190,28 @@ property(a: u64, b: u64) { high_product(a = a, b = b) <= min(a, b) }
 
 example { high_product(a = 1 << 63, b = 6) == 3 }
 
+/// The upper 256 bits of the product of [x] and [y], which has 512.
+export positional fn high_product_u256(x: u256, y: u256) -> u256 {
+  let a: u128 = wrap(u128(x >> bits(u128)))
+  let b: u128 = wrap(u128(x))
+  let c: u128 = wrap(u128(y >> bits(u128)))
+  let d: u128 = wrap(u128(y))
+  let ad = mul_wide(a, d)
+  let bc = mul_wide(b, c)
+  let half: u256 = greatest(u128)
+  let middle = (mul_wide(b, d) >> bits(u128)) + (ad & half) + (bc & half)
+  return wrap(mul_wide(a, c) + (ad >> bits(u128)) + (bc >> bits(u128)) + (middle >> bits(u128)))
+}
+// (2^256 - 1)^2 = 2^512 - 2^257 + 1
+example { high_product_u256(greatest(u256), greatest(u256)) == greatest(u256) - 1 }
+example { high_product_u256(1 << 255, 2) == 1 }
+example { high_product_u256(greatest(u128), greatest(u128)) == 0 }
+property(x: u256, y: u256, n: u32 in 0..256) {
+  high_product_u256(x, y) == high_product_u256(y, x)
+  // A power of two moves the bits up by so many.
+  high_product_u256(x, u256(1) << n) == (if n == 0 then 0 else x >> (256 - n))
+}
+
 // ---- multiples
 
 /// Returns the largest multiple of [to] that is at most [x].

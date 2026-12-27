@@ -1,0 +1,842 @@
+/// The A64 instructions that the compiler uses (Arm ARM, chapters C4, C6 and C7): one table that `Arm64Assembler`
+/// writes them by, [read] reads them by and `Arm64Listing` prints them by. No other module has the bits of one.
+module Arm64Instructions
+import Bits
+import Features
+import Texts
+
+// A line of the table is a name as the manual writes it, the operands, and the 32 bits from the highest one down.
+//
+// - In the bits a digit stands for itself and a letter for a bit of the field with that letter. `_` only parts them for
+// the eye. The fields: `d`, `n`, `m` and `a` are registers, which the manual calls Rd or Rt, Rn, Rm or Rs, and Ra or
+// Rt2. `i` is a number, `r` and `s` are the two of a bit field, or a shift count, `f` says 64 bits, `q` a whole vector
+// of 16 bytes, `z` the size of a lane or of a float, `c` is a condition, `o` an extension, `h` a kind of shift or the
+// place of 16 bits, `v` the four flags, `x` the lane of a vector, and `l` the low bits of an address.
+// - An operand is a letter for what it is and the letter of its field, and some have more behind that:
+//   - `R` is a general register of 8 bytes, or of 4 without `f`, in which 31 is zero. `P` is the same where 31 is the
+//     stack pointer. `X` and `W` are of 8 and 4 bytes whatever `f` says, and `E` has 8 bytes only where the extension
+//     `o` takes all of them.
+// - `B`, `H`, `S`, `D` and `Q` are the low 1, 2, 4, 8 and 16 bytes of a vector register. `F` is a float by `z`, of 4 or
+//     8 bytes, and `Z` the low bytes that a lane of size `z` has.
+//   - `V` is a vector register with its lanes behind a dot: `t` by `z` and `q`, `h` and `T` the same with half and with
+//     a whole register, `b` bytes by `q`, `w` the lanes twice as wide as `z` says, `l` those with `q`, `f` floats by
+//     `z` and `q`, `i` lanes as wide as the shift count in `i` says, `I` those in a whole register, `j` those twice as
+//     wide, `x` by the lowest bit of `x`, or the lanes as they are written, as in `V.16b`.
+//   - `G` is one lane of a vector, which `x` names with its size, and `g` the lane that `i` names of that size. `T` is
+//     a table of one register, or of as many as stand behind a `*`.
+//   - `U` is a number in hexadecimal digits, `#` the same in decimal ones, and `I` one with a sign. Behind a `*`
+//     stands what it counts. `K` is a run of ones turned to some place and repeated (Arm ARM C3.5.3), `@` a byte in `x`
+//     and `i`, `<` a shift to the left in a bit field of as many bits as stand behind the `*`, `{` and `}` shifts of
+//     lanes to the left and to the right, and `^` the number of a bit in `f` and `r`.
+//   - `L` is `lsl #12` where the field is set, `M` a shift by 16 times the field, `Y` the shift `h` by `s` bits, and
+//     `O` the extension `o` with a shift by `s`.
+//   - `C` is a condition and `N` the opposite one. `J` is a place in the code, counted in instructions from this one,
+//     `A` one counted in bytes in `i` and `l`, or with a `*` in pages of 4096 bytes. `%` is a system register.
+//   - `[n]` is memory at the register `n`, in which 31 is the stack pointer. `[n+U*8]` adds a number that counts 8
+//     bytes, `[n+I*1]` one with a sign, `[n+I*1]!` writes the sum back first, and `[n]+I*1` afterwards. `[n+m*3]` adds
+//     the register `m`, extended as `o` says, and shifted by 3 bits where `s` is set.
+//   - `=` stands in front of text that is printed as it is.
+// - Behind the bits can stand what it does: `!` writes the flags, `?` reads them, and `>` with the letters of fields
+//   names the general registers that it writes, where that is not the first operand alone. A last word `+lse` says
+//   which of `Features` the processor needs for it.
+// - A last word with `~` marks another name for a row further down, which is printed in its place: the manual calls it
+//   an alias. With `/` it is a row of its own. Both can say when the row holds: `sp` where `d` or `n` is 31, `nm` where
+//   `n` and `m` are the same, `lsl` where `s` is one less than `r`, `c14` for a condition below 14, `nmc` for the last
+//   two together without register 31, `x8` and `x4` for a lane of 8 and of 4 bytes, and `lane` where the shift count
+//   in `i` says a size of lanes.
+//
+// Of rows with the same bits the first one that holds is read.
+const lines: [[u8]] = [
+  // Sums and differences (Arm ARM C4.1.93.4, C4.1.95.3, C4.1.95.4, C4.1.95.5).
+  "mov Pd,Pn f_0_0_100010_0_000000000000_nnnnn_ddddd ~sp",
+  "cmn Pn,Ui,Lh f_0_1_100010_h_iiiiiiiiiiii_nnnnn_11111 !> ~",
+  "cmp Pn,Ui,Lh f_1_1_100010_h_iiiiiiiiiiii_nnnnn_11111 !> ~",
+  "add Pd,Pn,Ui,Lh f_0_0_100010_h_iiiiiiiiiiii_nnnnn_ddddd",
+  "adds Rd,Pn,Ui,Lh f_0_1_100010_h_iiiiiiiiiiii_nnnnn_ddddd !",
+  "sub Pd,Pn,Ui,Lh f_1_0_100010_h_iiiiiiiiiiii_nnnnn_ddddd",
+  "subs Rd,Pn,Ui,Lh f_1_1_100010_h_iiiiiiiiiiii_nnnnn_ddddd !",
+  "cmn Rn,Rm,Yh f_0_1_01011_hh_0_mmmmm_ssssss_nnnnn_11111 !> ~",
+  "cmp Rn,Rm,Yh f_1_1_01011_hh_0_mmmmm_ssssss_nnnnn_11111 !> ~",
+  "neg Rd,Rm,Yh f_1_0_01011_hh_0_mmmmm_ssssss_11111_ddddd ~",
+  "negs Rd,Rm,Yh f_1_1_01011_hh_0_mmmmm_ssssss_11111_ddddd ! ~",
+  "add Rd,Rn,Rm,Yh f_0_0_01011_hh_0_mmmmm_ssssss_nnnnn_ddddd",
+  "adds Rd,Rn,Rm,Yh f_0_1_01011_hh_0_mmmmm_ssssss_nnnnn_ddddd !",
+  "sub Rd,Rn,Rm,Yh f_1_0_01011_hh_0_mmmmm_ssssss_nnnnn_ddddd",
+  "subs Rd,Rn,Rm,Yh f_1_1_01011_hh_0_mmmmm_ssssss_nnnnn_ddddd !",
+  "cmn Pn,Em,Oo f_0_1_01011_00_1_mmmmm_ooo_sss_nnnnn_11111 !> ~",
+  "cmp Pn,Em,Oo f_1_1_01011_00_1_mmmmm_ooo_sss_nnnnn_11111 !> ~",
+  "add Pd,Pn,Em,Oo f_0_0_01011_00_1_mmmmm_ooo_sss_nnnnn_ddddd",
+  "adds Rd,Pn,Em,Oo f_0_1_01011_00_1_mmmmm_ooo_sss_nnnnn_ddddd !",
+  "sub Pd,Pn,Em,Oo f_1_0_01011_00_1_mmmmm_ooo_sss_nnnnn_ddddd",
+  "subs Rd,Pn,Em,Oo f_1_1_01011_00_1_mmmmm_ooo_sss_nnnnn_ddddd !",
+  "ngc Rd,Rm f_1_0_11010000_mmmmm_000000_11111_ddddd ? ~",
+  "ngcs Rd,Rm f_1_1_11010000_mmmmm_000000_11111_ddddd !? ~",
+  "adc Rd,Rn,Rm f_0_0_11010000_mmmmm_000000_nnnnn_ddddd ?",
+  "adcs Rd,Rn,Rm f_0_1_11010000_mmmmm_000000_nnnnn_ddddd !?",
+  "sbc Rd,Rn,Rm f_1_0_11010000_mmmmm_000000_nnnnn_ddddd ?",
+  "sbcs Rd,Rn,Rm f_1_1_11010000_mmmmm_000000_nnnnn_ddddd !?",
+  // Bits (C4.1.93.5, C4.1.95.2).
+  "tst Rn,Ki f_11_100100_iiiiiiiiiiiii_nnnnn_11111 !> ~",
+  "and Pd,Rn,Ki f_00_100100_iiiiiiiiiiiii_nnnnn_ddddd",
+  "orr Pd,Rn,Ki f_01_100100_iiiiiiiiiiiii_nnnnn_ddddd",
+  "eor Pd,Rn,Ki f_10_100100_iiiiiiiiiiiii_nnnnn_ddddd",
+  "ands Rd,Rn,Ki f_11_100100_iiiiiiiiiiiii_nnnnn_ddddd !",
+  "mov Rd,Rm f_01_01010_00_0_mmmmm_000000_11111_ddddd ~",
+  "mvn Rd,Rm,Yh f_01_01010_hh_1_mmmmm_ssssss_11111_ddddd ~",
+  "tst Rn,Rm,Yh f_11_01010_hh_0_mmmmm_ssssss_nnnnn_11111 !> ~",
+  "and Rd,Rn,Rm,Yh f_00_01010_hh_0_mmmmm_ssssss_nnnnn_ddddd",
+  "bic Rd,Rn,Rm,Yh f_00_01010_hh_1_mmmmm_ssssss_nnnnn_ddddd",
+  "orr Rd,Rn,Rm,Yh f_01_01010_hh_0_mmmmm_ssssss_nnnnn_ddddd",
+  "orn Rd,Rn,Rm,Yh f_01_01010_hh_1_mmmmm_ssssss_nnnnn_ddddd",
+  "eor Rd,Rn,Rm,Yh f_10_01010_hh_0_mmmmm_ssssss_nnnnn_ddddd",
+  "eon Rd,Rn,Rm,Yh f_10_01010_hh_1_mmmmm_ssssss_nnnnn_ddddd",
+  "ands Rd,Rn,Rm,Yh f_11_01010_hh_0_mmmmm_ssssss_nnnnn_ddddd !",
+  "bics Rd,Rn,Rm,Yh f_11_01010_hh_1_mmmmm_ssssss_nnnnn_ddddd !",
+  // Numbers and addresses (C4.1.93.6, C4.1.93.2).
+  "movn Rd,Ui,Mh f_00_100101_hh_iiiiiiiiiiiiiiii_ddddd",
+  "movz Rd,Ui,Mh f_10_100101_hh_iiiiiiiiiiiiiiii_ddddd",
+  "movk Rd,Ui,Mh f_11_100101_hh_iiiiiiiiiiiiiiii_ddddd",
+  "adr Xd,Ai 0_ll_10000_iiiiiiiiiiiiiiiiiii_ddddd",
+  "adrp Xd,Ai* 1_ll_10000_iiiiiiiiiiiiiiiiiii_ddddd",
+  // Bit fields (C4.1.93.7, C4.1.93.8).
+  "sxtb Wd,Wn 0_00_100110_0_000000_000111_nnnnn_ddddd ~",
+  "sxtb Xd,Wn 1_00_100110_1_000000_000111_nnnnn_ddddd ~",
+  "sxth Wd,Wn 0_00_100110_0_000000_001111_nnnnn_ddddd ~",
+  "sxth Xd,Wn 1_00_100110_1_000000_001111_nnnnn_ddddd ~",
+  "sxtw Xd,Wn 1_00_100110_1_000000_011111_nnnnn_ddddd ~",
+  "uxtb Wd,Wn 0_10_100110_0_000000_000111_nnnnn_ddddd ~",
+  "uxth Wd,Wn 0_10_100110_0_000000_001111_nnnnn_ddddd ~",
+  "asr Wd,Wn,#r 0_00_100110_0_rrrrrr_011111_nnnnn_ddddd ~",
+  "asr Xd,Xn,#r 1_00_100110_1_rrrrrr_111111_nnnnn_ddddd ~",
+  "lsr Wd,Wn,#r 0_10_100110_0_rrrrrr_011111_nnnnn_ddddd ~",
+  "lsr Xd,Xn,#r 1_10_100110_1_rrrrrr_111111_nnnnn_ddddd ~",
+  "lsl Wd,Wn,<s*32 0_10_100110_0_rrrrrr_ssssss_nnnnn_ddddd ~lsl",
+  "lsl Xd,Xn,<s*64 1_10_100110_1_rrrrrr_ssssss_nnnnn_ddddd ~lsl",
+  "sbfm Wd,Wn,#r,#s 0_00_100110_0_rrrrrr_ssssss_nnnnn_ddddd",
+  "sbfm Xd,Xn,#r,#s 1_00_100110_1_rrrrrr_ssssss_nnnnn_ddddd",
+  "bfm Wd,Wn,#r,#s 0_01_100110_0_rrrrrr_ssssss_nnnnn_ddddd",
+  "bfm Xd,Xn,#r,#s 1_01_100110_1_rrrrrr_ssssss_nnnnn_ddddd",
+  "ubfm Wd,Wn,#r,#s 0_10_100110_0_rrrrrr_ssssss_nnnnn_ddddd",
+  "ubfm Xd,Xn,#r,#s 1_10_100110_1_rrrrrr_ssssss_nnnnn_ddddd",
+  "ror Wd,Wn,#s 0_00_100111_0_0_mmmmm_ssssss_nnnnn_ddddd ~nm",
+  "ror Xd,Xn,#s 1_00_100111_1_0_mmmmm_ssssss_nnnnn_ddddd ~nm",
+  "extr Wd,Wn,Wm,#s 0_00_100111_0_0_mmmmm_ssssss_nnnnn_ddddd",
+  "extr Xd,Xn,Xm,#s 1_00_100111_1_0_mmmmm_ssssss_nnnnn_ddddd",
+  // Two registers and one (C4.1.95.6, C4.1.95.7), and three (C4.1.95.13).
+  "udiv Rd,Rn,Rm f_0_0_11010110_mmmmm_000010_nnnnn_ddddd",
+  "sdiv Rd,Rn,Rm f_0_0_11010110_mmmmm_000011_nnnnn_ddddd",
+  "lsl Rd,Rn,Rm f_0_0_11010110_mmmmm_001000_nnnnn_ddddd ~",
+  "lsr Rd,Rn,Rm f_0_0_11010110_mmmmm_001001_nnnnn_ddddd ~",
+  "asr Rd,Rn,Rm f_0_0_11010110_mmmmm_001010_nnnnn_ddddd ~",
+  "ror Rd,Rn,Rm f_0_0_11010110_mmmmm_001011_nnnnn_ddddd ~",
+  "lslv Rd,Rn,Rm f_0_0_11010110_mmmmm_001000_nnnnn_ddddd",
+  "lsrv Rd,Rn,Rm f_0_0_11010110_mmmmm_001001_nnnnn_ddddd",
+  "asrv Rd,Rn,Rm f_0_0_11010110_mmmmm_001010_nnnnn_ddddd",
+  "rorv Rd,Rn,Rm f_0_0_11010110_mmmmm_001011_nnnnn_ddddd",
+  "crc32cb Wd,Wn,Wm 0_0_0_11010110_mmmmm_010100_nnnnn_ddddd",
+  "crc32ch Wd,Wn,Wm 0_0_0_11010110_mmmmm_010101_nnnnn_ddddd",
+  "crc32cw Wd,Wn,Wm 0_0_0_11010110_mmmmm_010110_nnnnn_ddddd",
+  "crc32cx Wd,Wn,Xm 1_0_0_11010110_mmmmm_010111_nnnnn_ddddd",
+  "rbit Rd,Rn f_1_0_11010110_00000_000000_nnnnn_ddddd",
+  "rev16 Rd,Rn f_1_0_11010110_00000_000001_nnnnn_ddddd",
+  "rev Wd,Wn 0_1_0_11010110_00000_000010_nnnnn_ddddd",
+  "rev32 Xd,Xn 1_1_0_11010110_00000_000010_nnnnn_ddddd",
+  "rev Xd,Xn 1_1_0_11010110_00000_000011_nnnnn_ddddd",
+  "clz Rd,Rn f_1_0_11010110_00000_000100_nnnnn_ddddd",
+  "cls Rd,Rn f_1_0_11010110_00000_000101_nnnnn_ddddd",
+  "mul Rd,Rn,Rm f_00_11011_000_mmmmm_0_11111_nnnnn_ddddd ~",
+  "mneg Rd,Rn,Rm f_00_11011_000_mmmmm_1_11111_nnnnn_ddddd ~",
+  "madd Rd,Rn,Rm,Ra f_00_11011_000_mmmmm_0_aaaaa_nnnnn_ddddd",
+  "msub Rd,Rn,Rm,Ra f_00_11011_000_mmmmm_1_aaaaa_nnnnn_ddddd",
+  "smull Xd,Wn,Wm 1_00_11011_001_mmmmm_0_11111_nnnnn_ddddd ~",
+  "umull Xd,Wn,Wm 1_00_11011_101_mmmmm_0_11111_nnnnn_ddddd ~",
+  "smaddl Xd,Wn,Wm,Xa 1_00_11011_001_mmmmm_0_aaaaa_nnnnn_ddddd",
+  "umaddl Xd,Wn,Wm,Xa 1_00_11011_101_mmmmm_0_aaaaa_nnnnn_ddddd",
+  "smulh Xd,Xn,Xm 1_00_11011_010_mmmmm_0_11111_nnnnn_ddddd",
+  "umulh Xd,Xn,Xm 1_00_11011_110_mmmmm_0_11111_nnnnn_ddddd",
+  // Choices by the flags (C4.1.95.11, C4.1.95.9, C4.1.95.10).
+  "cset Rd,Nc f_0_0_11010100_11111_cccc_0_1_11111_ddddd ? ~c14",
+  "csetm Rd,Nc f_1_0_11010100_11111_cccc_0_0_11111_ddddd ? ~c14",
+  "cinc Rd,Rn,Nc f_0_0_11010100_mmmmm_cccc_0_1_nnnnn_ddddd ? ~nmc",
+  "cinv Rd,Rn,Nc f_1_0_11010100_mmmmm_cccc_0_0_nnnnn_ddddd ? ~nmc",
+  "cneg Rd,Rn,Nc f_1_0_11010100_mmmmm_cccc_0_1_nnnnn_ddddd ? ~nmc",
+  "csel Rd,Rn,Rm,Cc f_0_0_11010100_mmmmm_cccc_0_0_nnnnn_ddddd ?",
+  "csinc Rd,Rn,Rm,Cc f_0_0_11010100_mmmmm_cccc_0_1_nnnnn_ddddd ?",
+  "csinv Rd,Rn,Rm,Cc f_1_0_11010100_mmmmm_cccc_0_0_nnnnn_ddddd ?",
+  "csneg Rd,Rn,Rm,Cc f_1_0_11010100_mmmmm_cccc_0_1_nnnnn_ddddd ?",
+  "ccmn Rn,Rm,Uv,Cc f_0_1_11010010_mmmmm_cccc_0_0_nnnnn_0_vvvv !?>",
+  "ccmn Rn,Ux,Uv,Cc f_0_1_11010010_xxxxx_cccc_1_0_nnnnn_0_vvvv !?>",
+  "ccmp Rn,Rm,Uv,Cc f_1_1_11010010_mmmmm_cccc_0_0_nnnnn_0_vvvv !?>",
+  "ccmp Rn,Ux,Uv,Cc f_1_1_11010010_xxxxx_cccc_1_0_nnnnn_0_vvvv !?>",
+  // Jumps (C4.1.94), and what stops or waits (C4.1.94.5, C4.1.94.2, C6.2.494).
+  "b Ji 0_00101_iiiiiiiiiiiiiiiiiiiiiiiiii >",
+  "bl Ji 1_00101_iiiiiiiiiiiiiiiiiiiiiiiiii >",
+  "b. Cc,Ji 01010100_iiiiiiiiiiiiiiiiiii_0_cccc ?>",
+  "cbz Rd,Ji f_011010_0_iiiiiiiiiiiiiiiiiii_ddddd >",
+  "cbnz Rd,Ji f_011010_1_iiiiiiiiiiiiiiiiiii_ddddd >",
+  "tbz Rd,^r,Ji f_011011_0_rrrrr_iiiiiiiiiiiiii_ddddd >",
+  "tbnz Rd,^r,Ji f_011011_1_rrrrr_iiiiiiiiiiiiii_ddddd >",
+  "br Xn 1101011_0000_11111_000000_nnnnn_00000 >",
+  "blr Xn 1101011_0001_11111_000000_nnnnn_00000 >",
+  "ret - 1101011_0010_11111_000000_11110_00000 > ~",
+  "ret Xn 1101011_0010_11111_000000_nnnnn_00000 >",
+  "udf #i 0000000000000000_iiiiiiiiiiiiiiii >",
+  "brk Ui 11010100_001_iiiiiiiiiiiiiiii_000_00 >",
+  "nop - 1101010100_0_00_011_0010_0000_000_11111 >",
+  "yield - 1101010100_0_00_011_0010_0000_001_11111 >",
+  "isb - 1101010100_0_00_011_0011_1111_110_11111 >",
+  "dmb =ish 1101010100_0_00_011_0011_1011_101_11111 >",
+  "mrs Xd,%i 1101010100_1_1_iiiiiiiiiiiiiii_ddddd",
+  "msr %i,Xd 1101010100_0_1_iiiiiiiiiiiiiii_ddddd >",
+  // Loads and stores of one register (C4.1.96.25 to C4.1.96.30).
+  "strb Wd,[n+U*1] 00_111_0_01_00_iiiiiiiiiiii_nnnnn_ddddd >",
+  "ldrb Wd,[n+U*1] 00_111_0_01_01_iiiiiiiiiiii_nnnnn_ddddd",
+  "ldrsb Xd,[n+U*1] 00_111_0_01_10_iiiiiiiiiiii_nnnnn_ddddd",
+  "ldrsb Wd,[n+U*1] 00_111_0_01_11_iiiiiiiiiiii_nnnnn_ddddd",
+  "strh Wd,[n+U*2] 01_111_0_01_00_iiiiiiiiiiii_nnnnn_ddddd >",
+  "ldrh Wd,[n+U*2] 01_111_0_01_01_iiiiiiiiiiii_nnnnn_ddddd",
+  "ldrsh Xd,[n+U*2] 01_111_0_01_10_iiiiiiiiiiii_nnnnn_ddddd",
+  "ldrsh Wd,[n+U*2] 01_111_0_01_11_iiiiiiiiiiii_nnnnn_ddddd",
+  "str Wd,[n+U*4] 10_111_0_01_00_iiiiiiiiiiii_nnnnn_ddddd >",
+  "ldr Wd,[n+U*4] 10_111_0_01_01_iiiiiiiiiiii_nnnnn_ddddd",
+  "ldrsw Xd,[n+U*4] 10_111_0_01_10_iiiiiiiiiiii_nnnnn_ddddd",
+  "str Xd,[n+U*8] 11_111_0_01_00_iiiiiiiiiiii_nnnnn_ddddd >",
+  "ldr Xd,[n+U*8] 11_111_0_01_01_iiiiiiiiiiii_nnnnn_ddddd",
+  "str Bd,[n+U*1] 00_111_1_01_00_iiiiiiiiiiii_nnnnn_ddddd >",
+  "ldr Bd,[n+U*1] 00_111_1_01_01_iiiiiiiiiiii_nnnnn_ddddd >",
+  "str Hd,[n+U*2] 01_111_1_01_00_iiiiiiiiiiii_nnnnn_ddddd >",
+  "ldr Hd,[n+U*2] 01_111_1_01_01_iiiiiiiiiiii_nnnnn_ddddd >",
+  "str Sd,[n+U*4] 10_111_1_01_00_iiiiiiiiiiii_nnnnn_ddddd >",
+  "ldr Sd,[n+U*4] 10_111_1_01_01_iiiiiiiiiiii_nnnnn_ddddd >",
+  "str Dd,[n+U*8] 11_111_1_01_00_iiiiiiiiiiii_nnnnn_ddddd >",
+  "ldr Dd,[n+U*8] 11_111_1_01_01_iiiiiiiiiiii_nnnnn_ddddd >",
+  "str Qd,[n+U*16] 00_111_1_01_10_iiiiiiiiiiii_nnnnn_ddddd >",
+  "ldr Qd,[n+U*16] 00_111_1_01_11_iiiiiiiiiiii_nnnnn_ddddd >",
+  "sturb Wd,[n+I*1] 00_111_0_00_00_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "ldurb Wd,[n+I*1] 00_111_0_00_01_0_iiiiiiiii_00_nnnnn_ddddd",
+  "ldursb Xd,[n+I*1] 00_111_0_00_10_0_iiiiiiiii_00_nnnnn_ddddd",
+  "ldursb Wd,[n+I*1] 00_111_0_00_11_0_iiiiiiiii_00_nnnnn_ddddd",
+  "sturh Wd,[n+I*1] 01_111_0_00_00_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "ldurh Wd,[n+I*1] 01_111_0_00_01_0_iiiiiiiii_00_nnnnn_ddddd",
+  "ldursh Xd,[n+I*1] 01_111_0_00_10_0_iiiiiiiii_00_nnnnn_ddddd",
+  "ldursh Wd,[n+I*1] 01_111_0_00_11_0_iiiiiiiii_00_nnnnn_ddddd",
+  "stur Wd,[n+I*1] 10_111_0_00_00_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "ldur Wd,[n+I*1] 10_111_0_00_01_0_iiiiiiiii_00_nnnnn_ddddd",
+  "ldursw Xd,[n+I*1] 10_111_0_00_10_0_iiiiiiiii_00_nnnnn_ddddd",
+  "stur Xd,[n+I*1] 11_111_0_00_00_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "ldur Xd,[n+I*1] 11_111_0_00_01_0_iiiiiiiii_00_nnnnn_ddddd",
+  "stur Bd,[n+I*1] 00_111_1_00_00_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "ldur Bd,[n+I*1] 00_111_1_00_01_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "stur Hd,[n+I*1] 01_111_1_00_00_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "ldur Hd,[n+I*1] 01_111_1_00_01_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "stur Sd,[n+I*1] 10_111_1_00_00_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "ldur Sd,[n+I*1] 10_111_1_00_01_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "stur Dd,[n+I*1] 11_111_1_00_00_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "ldur Dd,[n+I*1] 11_111_1_00_01_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "stur Qd,[n+I*1] 00_111_1_00_10_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "ldur Qd,[n+I*1] 00_111_1_00_11_0_iiiiiiiii_00_nnnnn_ddddd >",
+  "str Wd,[n]+I*1 10_111_0_00_00_0_iiiiiiiii_01_nnnnn_ddddd >n",
+  "ldr Wd,[n]+I*1 10_111_0_00_01_0_iiiiiiiii_01_nnnnn_ddddd >dn",
+  "str Xd,[n]+I*1 11_111_0_00_00_0_iiiiiiiii_01_nnnnn_ddddd >n",
+  "ldr Xd,[n]+I*1 11_111_0_00_01_0_iiiiiiiii_01_nnnnn_ddddd >dn",
+  "str Qd,[n]+I*1 00_111_1_00_10_0_iiiiiiiii_01_nnnnn_ddddd >n",
+  "ldr Qd,[n]+I*1 00_111_1_00_11_0_iiiiiiiii_01_nnnnn_ddddd >n",
+  "str Wd,[n+I*1]! 10_111_0_00_00_0_iiiiiiiii_11_nnnnn_ddddd >n",
+  "ldr Wd,[n+I*1]! 10_111_0_00_01_0_iiiiiiiii_11_nnnnn_ddddd >dn",
+  "str Xd,[n+I*1]! 11_111_0_00_00_0_iiiiiiiii_11_nnnnn_ddddd >n",
+  "ldr Xd,[n+I*1]! 11_111_0_00_01_0_iiiiiiiii_11_nnnnn_ddddd >dn",
+  "str Qd,[n+I*1]! 00_111_1_00_10_0_iiiiiiiii_11_nnnnn_ddddd >n",
+  "ldr Qd,[n+I*1]! 00_111_1_00_11_0_iiiiiiiii_11_nnnnn_ddddd >n",
+  "strb Wd,[n+m*0] 00_111_0_00_00_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "ldrb Wd,[n+m*0] 00_111_0_00_01_1_mmmmm_ooo_s_10_nnnnn_ddddd",
+  "ldrsb Xd,[n+m*0] 00_111_0_00_10_1_mmmmm_ooo_s_10_nnnnn_ddddd",
+  "ldrsb Wd,[n+m*0] 00_111_0_00_11_1_mmmmm_ooo_s_10_nnnnn_ddddd",
+  "strh Wd,[n+m*1] 01_111_0_00_00_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "ldrh Wd,[n+m*1] 01_111_0_00_01_1_mmmmm_ooo_s_10_nnnnn_ddddd",
+  "ldrsh Xd,[n+m*1] 01_111_0_00_10_1_mmmmm_ooo_s_10_nnnnn_ddddd",
+  "ldrsh Wd,[n+m*1] 01_111_0_00_11_1_mmmmm_ooo_s_10_nnnnn_ddddd",
+  "str Wd,[n+m*2] 10_111_0_00_00_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "ldr Wd,[n+m*2] 10_111_0_00_01_1_mmmmm_ooo_s_10_nnnnn_ddddd",
+  "ldrsw Xd,[n+m*2] 10_111_0_00_10_1_mmmmm_ooo_s_10_nnnnn_ddddd",
+  "str Xd,[n+m*3] 11_111_0_00_00_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "ldr Xd,[n+m*3] 11_111_0_00_01_1_mmmmm_ooo_s_10_nnnnn_ddddd",
+  "str Bd,[n+m*0] 00_111_1_00_00_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "ldr Bd,[n+m*0] 00_111_1_00_01_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "str Hd,[n+m*1] 01_111_1_00_00_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "ldr Hd,[n+m*1] 01_111_1_00_01_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "str Sd,[n+m*2] 10_111_1_00_00_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "ldr Sd,[n+m*2] 10_111_1_00_01_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "str Dd,[n+m*3] 11_111_1_00_00_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "ldr Dd,[n+m*3] 11_111_1_00_01_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "str Qd,[n+m*4] 00_111_1_00_10_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  "ldr Qd,[n+m*4] 00_111_1_00_11_1_mmmmm_ooo_s_10_nnnnn_ddddd >",
+  // Pairs (C4.1.96.21 to C4.1.96.23).
+  "stp Wd,Wa,[n+I*4] 00_101_0_010_0_iiiiiii_aaaaa_nnnnn_ddddd >",
+  "ldp Wd,Wa,[n+I*4] 00_101_0_010_1_iiiiiii_aaaaa_nnnnn_ddddd >da",
+  "stp Xd,Xa,[n+I*8] 10_101_0_010_0_iiiiiii_aaaaa_nnnnn_ddddd >",
+  "ldp Xd,Xa,[n+I*8] 10_101_0_010_1_iiiiiii_aaaaa_nnnnn_ddddd >da",
+  "stp Xd,Xa,[n]+I*8 10_101_0_001_0_iiiiiii_aaaaa_nnnnn_ddddd >n",
+  "ldp Xd,Xa,[n]+I*8 10_101_0_001_1_iiiiiii_aaaaa_nnnnn_ddddd >dan",
+  "stp Xd,Xa,[n+I*8]! 10_101_0_011_0_iiiiiii_aaaaa_nnnnn_ddddd >n",
+  "ldp Xd,Xa,[n+I*8]! 10_101_0_011_1_iiiiiii_aaaaa_nnnnn_ddddd >dan",
+  "stp Dd,Da,[n+I*8] 01_101_1_010_0_iiiiiii_aaaaa_nnnnn_ddddd >",
+  "ldp Dd,Da,[n+I*8] 01_101_1_010_1_iiiiiii_aaaaa_nnnnn_ddddd >",
+  "stp Dd,Da,[n]+I*8 01_101_1_001_0_iiiiiii_aaaaa_nnnnn_ddddd >n",
+  "ldp Dd,Da,[n]+I*8 01_101_1_001_1_iiiiiii_aaaaa_nnnnn_ddddd >n",
+  "stp Dd,Da,[n+I*8]! 01_101_1_011_0_iiiiiii_aaaaa_nnnnn_ddddd >n",
+  "ldp Dd,Da,[n+I*8]! 01_101_1_011_1_iiiiiii_aaaaa_nnnnn_ddddd >n",
+  "stp Qd,Qa,[n+I*16] 10_101_1_010_0_iiiiiii_aaaaa_nnnnn_ddddd >",
+  "ldp Qd,Qa,[n+I*16] 10_101_1_010_1_iiiiiii_aaaaa_nnnnn_ddddd >",
+  "stp Qd,Qa,[n]+I*16 10_101_1_001_0_iiiiiii_aaaaa_nnnnn_ddddd >n",
+  "ldp Qd,Qa,[n]+I*16 10_101_1_001_1_iiiiiii_aaaaa_nnnnn_ddddd >n",
+  "stp Qd,Qa,[n+I*16]! 10_101_1_011_0_iiiiiii_aaaaa_nnnnn_ddddd >n",
+  "ldp Qd,Qa,[n+I*16]! 10_101_1_011_1_iiiiiii_aaaaa_nnnnn_ddddd >n",
+  // Words that threads share (C4.1.96.5, C4.1.96.6, C4.1.96.4, C4.1.96.31).
+  "ldaxrb Wd,[n] 00_001000_0_1_0_11111_1_11111_nnnnn_ddddd",
+  "ldaxrh Wd,[n] 01_001000_0_1_0_11111_1_11111_nnnnn_ddddd",
+  "ldaxr Wd,[n] 10_001000_0_1_0_11111_1_11111_nnnnn_ddddd",
+  "ldaxr Xd,[n] 11_001000_0_1_0_11111_1_11111_nnnnn_ddddd",
+  "stlxrb Wm,Wd,[n] 00_001000_0_0_0_mmmmm_1_11111_nnnnn_ddddd >m",
+  "stlxrh Wm,Wd,[n] 01_001000_0_0_0_mmmmm_1_11111_nnnnn_ddddd >m",
+  "stlxr Wm,Wd,[n] 10_001000_0_0_0_mmmmm_1_11111_nnnnn_ddddd >m",
+  "stlxr Wm,Xd,[n] 11_001000_0_0_0_mmmmm_1_11111_nnnnn_ddddd >m",
+  "ldarb Wd,[n] 00_001000_1_1_0_11111_1_11111_nnnnn_ddddd",
+  "ldarh Wd,[n] 01_001000_1_1_0_11111_1_11111_nnnnn_ddddd",
+  "ldar Wd,[n] 10_001000_1_1_0_11111_1_11111_nnnnn_ddddd",
+  "ldar Xd,[n] 11_001000_1_1_0_11111_1_11111_nnnnn_ddddd",
+  "stlrb Wd,[n] 00_001000_1_0_0_11111_1_11111_nnnnn_ddddd >",
+  "stlrh Wd,[n] 01_001000_1_0_0_11111_1_11111_nnnnn_ddddd >",
+  "stlr Wd,[n] 10_001000_1_0_0_11111_1_11111_nnnnn_ddddd >",
+  "stlr Xd,[n] 11_001000_1_0_0_11111_1_11111_nnnnn_ddddd >",
+  "casal Wm,Wd,[n] 10_001000_1_1_1_mmmmm_1_11111_nnnnn_ddddd >m +lse",
+  "casal Xm,Xd,[n] 11_001000_1_1_1_mmmmm_1_11111_nnnnn_ddddd >m +lse",
+  "ldaddal Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_0_000_00_nnnnn_ddddd >d +lse",
+  "ldaddal Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_0_000_00_nnnnn_ddddd >d +lse",
+  "ldclral Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_0_001_00_nnnnn_ddddd >d +lse",
+  "ldclral Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_0_001_00_nnnnn_ddddd >d +lse",
+  "ldeoral Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_0_010_00_nnnnn_ddddd >d +lse",
+  "ldeoral Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_0_010_00_nnnnn_ddddd >d +lse",
+  "ldsetal Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_0_011_00_nnnnn_ddddd >d +lse",
+  "ldsetal Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_0_011_00_nnnnn_ddddd >d +lse",
+  "swpal Wm,Wd,[n] 10_111_0_00_1_1_1_mmmmm_1_000_00_nnnnn_ddddd >d +lse",
+  "swpal Xm,Xd,[n] 11_111_0_00_1_1_1_mmmmm_1_000_00_nnnnn_ddddd >d +lse",
+  // Floats (C4.1.97.31 to C4.1.97.35), and between them and whole numbers (C4.1.97.28).
+  "fmov Fd,Fn 000_11110_zz_1_000000_10000_nnnnn_ddddd >",
+  "fabs Fd,Fn 000_11110_zz_1_000001_10000_nnnnn_ddddd >",
+  "fneg Fd,Fn 000_11110_zz_1_000010_10000_nnnnn_ddddd >",
+  "fsqrt Fd,Fn 000_11110_zz_1_000011_10000_nnnnn_ddddd >",
+  "fcvt Dd,Sn 000_11110_00_1_000101_10000_nnnnn_ddddd >",
+  "fcvt Sd,Dn 000_11110_01_1_000100_10000_nnnnn_ddddd >",
+  "frintn Fd,Fn 000_11110_zz_1_001000_10000_nnnnn_ddddd >",
+  "frintp Fd,Fn 000_11110_zz_1_001001_10000_nnnnn_ddddd >",
+  "frintm Fd,Fn 000_11110_zz_1_001010_10000_nnnnn_ddddd >",
+  "frintz Fd,Fn 000_11110_zz_1_001011_10000_nnnnn_ddddd >",
+  "frinta Fd,Fn 000_11110_zz_1_001100_10000_nnnnn_ddddd >",
+  "fmul Fd,Fn,Fm 000_11110_zz_1_mmmmm_0000_10_nnnnn_ddddd >",
+  "fdiv Fd,Fn,Fm 000_11110_zz_1_mmmmm_0001_10_nnnnn_ddddd >",
+  "fadd Fd,Fn,Fm 000_11110_zz_1_mmmmm_0010_10_nnnnn_ddddd >",
+  "fsub Fd,Fn,Fm 000_11110_zz_1_mmmmm_0011_10_nnnnn_ddddd >",
+  "fmax Fd,Fn,Fm 000_11110_zz_1_mmmmm_0100_10_nnnnn_ddddd >",
+  "fmin Fd,Fn,Fm 000_11110_zz_1_mmmmm_0101_10_nnnnn_ddddd >",
+  "fmaxnm Fd,Fn,Fm 000_11110_zz_1_mmmmm_0110_10_nnnnn_ddddd >",
+  "fminnm Fd,Fn,Fm 000_11110_zz_1_mmmmm_0111_10_nnnnn_ddddd >",
+  "fcmp Fn,Fm 000_11110_zz_1_mmmmm_00_1000_nnnnn_00000 !>",
+  "fcmp Fn,=#0.0 000_11110_zz_1_00000_00_1000_nnnnn_01000 !>",
+  "fcmpe Fn,Fm 000_11110_zz_1_mmmmm_00_1000_nnnnn_10000 !>",
+  "fcsel Fd,Fn,Fm,Cc 000_11110_zz_1_mmmmm_cccc_11_nnnnn_ddddd ?>",
+  "fcvtns Rd,Fn f_0_0_11110_zz_1_00_000_000000_nnnnn_ddddd",
+  "fcvtnu Rd,Fn f_0_0_11110_zz_1_00_001_000000_nnnnn_ddddd",
+  "scvtf Fd,Rn f_0_0_11110_zz_1_00_010_000000_nnnnn_ddddd >",
+  "ucvtf Fd,Rn f_0_0_11110_zz_1_00_011_000000_nnnnn_ddddd >",
+  "fcvtas Rd,Fn f_0_0_11110_zz_1_00_100_000000_nnnnn_ddddd",
+  "fcvtps Rd,Fn f_0_0_11110_zz_1_01_000_000000_nnnnn_ddddd",
+  "fcvtms Rd,Fn f_0_0_11110_zz_1_10_000_000000_nnnnn_ddddd",
+  "fcvtmu Rd,Fn f_0_0_11110_zz_1_10_001_000000_nnnnn_ddddd",
+  "fcvtzs Rd,Fn f_0_0_11110_zz_1_11_000_000000_nnnnn_ddddd",
+  "fcvtzu Rd,Fn f_0_0_11110_zz_1_11_001_000000_nnnnn_ddddd",
+  "fmov Wd,Sn 0_0_0_11110_00_1_00_110_000000_nnnnn_ddddd",
+  "fmov Sd,Wn 0_0_0_11110_00_1_00_111_000000_nnnnn_ddddd >",
+  "fmov Xd,Dn 1_0_0_11110_01_1_00_110_000000_nnnnn_ddddd",
+  "fmov Dd,Xn 1_0_0_11110_01_1_00_111_000000_nnnnn_ddddd >",
+  // Vectors: a constant byte in each lane (C4.1.97.20), in front of the shifts that share its bits.
+  "movi Vd.b,@x 0_q_0_0111100000_xxx_1110_01_iiiii_ddddd >",
+  // Three vectors with lanes alike (C4.1.97.17).
+  "sqadd Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_00001_1_nnnnn_ddddd >",
+  "uqadd Vd.t,Vn.t,Vm.t 0_q_1_01110_zz_1_mmmmm_00001_1_nnnnn_ddddd >",
+  "sqsub Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_00101_1_nnnnn_ddddd >",
+  "uqsub Vd.t,Vn.t,Vm.t 0_q_1_01110_zz_1_mmmmm_00101_1_nnnnn_ddddd >",
+  "cmgt Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_00110_1_nnnnn_ddddd >",
+  "cmhi Vd.t,Vn.t,Vm.t 0_q_1_01110_zz_1_mmmmm_00110_1_nnnnn_ddddd >",
+  "cmge Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_00111_1_nnnnn_ddddd >",
+  "cmhs Vd.t,Vn.t,Vm.t 0_q_1_01110_zz_1_mmmmm_00111_1_nnnnn_ddddd >",
+  "sshl Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_01000_1_nnnnn_ddddd >",
+  "ushl Vd.t,Vn.t,Vm.t 0_q_1_01110_zz_1_mmmmm_01000_1_nnnnn_ddddd >",
+  "smax Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_01100_1_nnnnn_ddddd >",
+  "umax Vd.t,Vn.t,Vm.t 0_q_1_01110_zz_1_mmmmm_01100_1_nnnnn_ddddd >",
+  "smin Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_01101_1_nnnnn_ddddd >",
+  "umin Vd.t,Vn.t,Vm.t 0_q_1_01110_zz_1_mmmmm_01101_1_nnnnn_ddddd >",
+  "add Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_10000_1_nnnnn_ddddd >",
+  "sub Vd.t,Vn.t,Vm.t 0_q_1_01110_zz_1_mmmmm_10000_1_nnnnn_ddddd >",
+  "cmtst Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_10001_1_nnnnn_ddddd >",
+  "cmeq Vd.t,Vn.t,Vm.t 0_q_1_01110_zz_1_mmmmm_10001_1_nnnnn_ddddd >",
+  "mla Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_10010_1_nnnnn_ddddd >",
+  "mul Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_10011_1_nnnnn_ddddd >",
+  "addp Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_1_mmmmm_10111_1_nnnnn_ddddd >",
+  "mov Vd.b,Vn.b 0_q_0_01110_10_1_mmmmm_00011_1_nnnnn_ddddd > ~nm",
+  "and Vd.b,Vn.b,Vm.b 0_q_0_01110_00_1_mmmmm_00011_1_nnnnn_ddddd >",
+  "bic Vd.b,Vn.b,Vm.b 0_q_0_01110_01_1_mmmmm_00011_1_nnnnn_ddddd >",
+  "orr Vd.b,Vn.b,Vm.b 0_q_0_01110_10_1_mmmmm_00011_1_nnnnn_ddddd >",
+  "orn Vd.b,Vn.b,Vm.b 0_q_0_01110_11_1_mmmmm_00011_1_nnnnn_ddddd >",
+  "eor Vd.b,Vn.b,Vm.b 0_q_1_01110_00_1_mmmmm_00011_1_nnnnn_ddddd >",
+  "bsl Vd.b,Vn.b,Vm.b 0_q_1_01110_01_1_mmmmm_00011_1_nnnnn_ddddd >",
+  "bit Vd.b,Vn.b,Vm.b 0_q_1_01110_10_1_mmmmm_00011_1_nnnnn_ddddd >",
+  "bif Vd.b,Vn.b,Vm.b 0_q_1_01110_11_1_mmmmm_00011_1_nnnnn_ddddd >",
+  "fmaxnm Vd.f,Vn.f,Vm.f 0_q_0_01110_0_z_1_mmmmm_11000_1_nnnnn_ddddd >",
+  "fminnm Vd.f,Vn.f,Vm.f 0_q_0_01110_1_z_1_mmmmm_11000_1_nnnnn_ddddd >",
+  "fadd Vd.f,Vn.f,Vm.f 0_q_0_01110_0_z_1_mmmmm_11010_1_nnnnn_ddddd >",
+  "fsub Vd.f,Vn.f,Vm.f 0_q_0_01110_1_z_1_mmmmm_11010_1_nnnnn_ddddd >",
+  "fmul Vd.f,Vn.f,Vm.f 0_q_1_01110_0_z_1_mmmmm_11011_1_nnnnn_ddddd >",
+  "fcmeq Vd.f,Vn.f,Vm.f 0_q_0_01110_0_z_1_mmmmm_11100_1_nnnnn_ddddd >",
+  "fcmge Vd.f,Vn.f,Vm.f 0_q_1_01110_0_z_1_mmmmm_11100_1_nnnnn_ddddd >",
+  "fcmgt Vd.f,Vn.f,Vm.f 0_q_1_01110_1_z_1_mmmmm_11100_1_nnnnn_ddddd >",
+  "fmax Vd.f,Vn.f,Vm.f 0_q_0_01110_0_z_1_mmmmm_11110_1_nnnnn_ddddd >",
+  "fmin Vd.f,Vn.f,Vm.f 0_q_0_01110_1_z_1_mmmmm_11110_1_nnnnn_ddddd >",
+  "fdiv Vd.f,Vn.f,Vm.f 0_q_1_01110_0_z_1_mmmmm_11111_1_nnnnn_ddddd >",
+  // One vector (C4.1.97.14), and all its lanes together (C4.1.97.15).
+  "rev64 Vd.t,Vn.t 0_q_0_01110_zz_10000_00000_10_nnnnn_ddddd >",
+  "rev32 Vd.t,Vn.t 0_q_1_01110_zz_10000_00000_10_nnnnn_ddddd >",
+  "rev16 Vd.t,Vn.t 0_q_0_01110_zz_10000_00001_10_nnnnn_ddddd >",
+  "saddlp Vd.l,Vn.t 0_q_0_01110_zz_10000_00010_10_nnnnn_ddddd >",
+  "uaddlp Vd.l,Vn.t 0_q_1_01110_zz_10000_00010_10_nnnnn_ddddd >",
+  "cls Vd.t,Vn.t 0_q_0_01110_zz_10000_00100_10_nnnnn_ddddd >",
+  "clz Vd.t,Vn.t 0_q_1_01110_zz_10000_00100_10_nnnnn_ddddd >",
+  "cnt Vd.b,Vn.b 0_q_0_01110_00_10000_00101_10_nnnnn_ddddd >",
+  "mvn Vd.b,Vn.b 0_q_1_01110_00_10000_00101_10_nnnnn_ddddd > ~",
+  "not Vd.b,Vn.b 0_q_1_01110_00_10000_00101_10_nnnnn_ddddd >",
+  "rbit Vd.b,Vn.b 0_q_1_01110_01_10000_00101_10_nnnnn_ddddd >",
+  "cmgt Vd.t,Vn.t,=#0 0_q_0_01110_zz_10000_01000_10_nnnnn_ddddd >",
+  "cmge Vd.t,Vn.t,=#0 0_q_1_01110_zz_10000_01000_10_nnnnn_ddddd >",
+  "cmeq Vd.t,Vn.t,=#0 0_q_0_01110_zz_10000_01001_10_nnnnn_ddddd >",
+  "cmle Vd.t,Vn.t,=#0 0_q_1_01110_zz_10000_01001_10_nnnnn_ddddd >",
+  "cmlt Vd.t,Vn.t,=#0 0_q_0_01110_zz_10000_01010_10_nnnnn_ddddd >",
+  "abs Vd.t,Vn.t 0_q_0_01110_zz_10000_01011_10_nnnnn_ddddd >",
+  "neg Vd.t,Vn.t 0_q_1_01110_zz_10000_01011_10_nnnnn_ddddd >",
+  "xtn Vd.h,Vn.w 0_0_0_01110_zz_10000_10010_10_nnnnn_ddddd >",
+  "xtn2 Vd.T,Vn.w 0_1_0_01110_zz_10000_10010_10_nnnnn_ddddd >",
+  "sqxtun Vd.h,Vn.w 0_0_1_01110_zz_10000_10010_10_nnnnn_ddddd >",
+  "sqxtun2 Vd.T,Vn.w 0_1_1_01110_zz_10000_10010_10_nnnnn_ddddd >",
+  "sqxtn Vd.h,Vn.w 0_0_0_01110_zz_10000_10100_10_nnnnn_ddddd >",
+  "sqxtn2 Vd.T,Vn.w 0_1_0_01110_zz_10000_10100_10_nnnnn_ddddd >",
+  "uqxtn Vd.h,Vn.w 0_0_1_01110_zz_10000_10100_10_nnnnn_ddddd >",
+  "uqxtn2 Vd.T,Vn.w 0_1_1_01110_zz_10000_10100_10_nnnnn_ddddd >",
+  "frintn Vd.f,Vn.f 0_q_0_01110_0_z_10000_11000_10_nnnnn_ddddd >",
+  "frintm Vd.f,Vn.f 0_q_0_01110_0_z_10000_11001_10_nnnnn_ddddd >",
+  "fabs Vd.f,Vn.f 0_q_0_01110_1_z_10000_01111_10_nnnnn_ddddd >",
+  "fneg Vd.f,Vn.f 0_q_1_01110_1_z_10000_01111_10_nnnnn_ddddd >",
+  "fcvtzs Vd.f,Vn.f 0_q_0_01110_1_z_10000_11011_10_nnnnn_ddddd >",
+  "fcvtzu Vd.f,Vn.f 0_q_1_01110_1_z_10000_11011_10_nnnnn_ddddd >",
+  "scvtf Vd.f,Vn.f 0_q_0_01110_0_z_10000_11101_10_nnnnn_ddddd >",
+  "ucvtf Vd.f,Vn.f 0_q_1_01110_0_z_10000_11101_10_nnnnn_ddddd >",
+  "fsqrt Vd.f,Vn.f 0_q_1_01110_1_z_10000_11111_10_nnnnn_ddddd >",
+  "smaxv Zd,Vn.t 0_q_0_01110_zz_11000_01010_10_nnnnn_ddddd >",
+  "umaxv Zd,Vn.t 0_q_1_01110_zz_11000_01010_10_nnnnn_ddddd >",
+  "sminv Zd,Vn.t 0_q_0_01110_zz_11000_11010_10_nnnnn_ddddd >",
+  "uminv Zd,Vn.t 0_q_1_01110_zz_11000_11010_10_nnnnn_ddddd >",
+  "addv Zd,Vn.t 0_q_0_01110_zz_11000_11011_10_nnnnn_ddddd >",
+  // Products that are twice as wide (C4.1.97.16), and the carry-less one (C7.2.247).
+  "smull Vd.w,Vn.h,Vm.h 0_0_0_01110_zz_1_mmmmm_1100_00_nnnnn_ddddd >",
+  "smull2 Vd.w,Vn.T,Vm.T 0_1_0_01110_zz_1_mmmmm_1100_00_nnnnn_ddddd >",
+  "umull Vd.w,Vn.h,Vm.h 0_0_1_01110_zz_1_mmmmm_1100_00_nnnnn_ddddd >",
+  "umull2 Vd.w,Vn.T,Vm.T 0_1_1_01110_zz_1_mmmmm_1100_00_nnnnn_ddddd >",
+  "pmull Vd.1q,Vn.1d,Vm.1d 0_0_0_01110_11_1_mmmmm_1110_00_nnnnn_ddddd >",
+  "pmull2 Vd.1q,Vn.2d,Vm.2d 0_1_0_01110_11_1_mmmmm_1110_00_nnnnn_ddddd >",
+  // Lanes and general registers (C4.1.97.4).
+  "dup Vd.x,Gn 0_q_0_01110000_xxxxx_0_0000_1_nnnnn_ddddd >",
+  "dup Vd.x,Xn 0_q_0_01110000_xxxxx_0_0001_1_nnnnn_ddddd > /x8",
+  "dup Vd.x,Wn 0_q_0_01110000_xxxxx_0_0001_1_nnnnn_ddddd >",
+  "mov Wd,Gn 0_0_0_01110000_xxxxx_0_0111_1_nnnnn_ddddd ~x4",
+  "mov Xd,Gn 0_1_0_01110000_xxxxx_0_0111_1_nnnnn_ddddd ~x8",
+  "mov Gd,Xn 0_1_0_01110000_xxxxx_0_0011_1_nnnnn_ddddd > ~x8",
+  "mov Gd,Wn 0_1_0_01110000_xxxxx_0_0011_1_nnnnn_ddddd > ~",
+  "mov Gd,gn 0_1_1_01110000_xxxxx_0_iiii_1_nnnnn_ddddd > ~",
+  "smov Wd,Gn 0_0_0_01110000_xxxxx_0_0101_1_nnnnn_ddddd",
+  "smov Xd,Gn 0_1_0_01110000_xxxxx_0_0101_1_nnnnn_ddddd",
+  "umov Wd,Gn 0_0_0_01110000_xxxxx_0_0111_1_nnnnn_ddddd",
+  "umov Xd,Gn 0_1_0_01110000_xxxxx_0_0111_1_nnnnn_ddddd",
+  "ins Gd,Xn 0_1_0_01110000_xxxxx_0_0011_1_nnnnn_ddddd > /x8",
+  "ins Gd,Wn 0_1_0_01110000_xxxxx_0_0011_1_nnnnn_ddddd >",
+  "ins Gd,gn 0_1_1_01110000_xxxxx_0_iiii_1_nnnnn_ddddd >",
+  // Lanes in another order (C4.1.97.6, C4.1.97.5, C4.1.97.2).
+  "uzp1 Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_0_mmmmm_0_001_10_nnnnn_ddddd >",
+  "trn1 Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_0_mmmmm_0_010_10_nnnnn_ddddd >",
+  "zip1 Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_0_mmmmm_0_011_10_nnnnn_ddddd >",
+  "uzp2 Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_0_mmmmm_0_101_10_nnnnn_ddddd >",
+  "trn2 Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_0_mmmmm_0_110_10_nnnnn_ddddd >",
+  "zip2 Vd.t,Vn.t,Vm.t 0_q_0_01110_zz_0_mmmmm_0_111_10_nnnnn_ddddd >",
+  "ext Vd.b,Vn.b,Vm.b,#i 0_q_1_01110_00_0_mmmmm_0_iiii_0_nnnnn_ddddd >",
+  "tbl Vd.b,Tn,Vm.b 0_q_0_01110_00_0_mmmmm_0_00_0_00_nnnnn_ddddd >",
+  "tbl Vd.b,Tn*2,Vm.b 0_q_0_01110_00_0_mmmmm_0_01_0_00_nnnnn_ddddd >",
+  // Shifts of lanes by a constant (C4.1.97.21).
+  "sshr Vd.i,Vn.i,}i 0_q_0_011110_iiiiiii_00000_1_nnnnn_ddddd > /lane",
+  "ushr Vd.i,Vn.i,}i 0_q_1_011110_iiiiiii_00000_1_nnnnn_ddddd > /lane",
+  "shl Vd.i,Vn.i,{i 0_q_0_011110_iiiiiii_01010_1_nnnnn_ddddd > /lane",
+  "shrn Vd.i,Vn.j,}i 0_0_0_011110_iiiiiii_10000_1_nnnnn_ddddd > /lane",
+  "shrn2 Vd.I,Vn.j,}i 0_1_0_011110_iiiiiii_10000_1_nnnnn_ddddd > /lane",
+  "sshll Vd.j,Vn.i,{i 0_0_0_011110_iiiiiii_10100_1_nnnnn_ddddd > /lane",
+  "sshll2 Vd.j,Vn.I,{i 0_1_0_011110_iiiiiii_10100_1_nnnnn_ddddd > /lane",
+  "ushll Vd.j,Vn.i,{i 0_0_1_011110_iiiiiii_10100_1_nnnnn_ddddd > /lane",
+  "ushll2 Vd.j,Vn.I,{i 0_1_1_011110_iiiiiii_10100_1_nnnnn_ddddd > /lane",
+  // The rounds of AES (C4.1.97.9).
+  "aese Vd.16b,Vn.16b 01001110_00_10100_00100_10_nnnnn_ddddd >",
+  "aesd Vd.16b,Vn.16b 01001110_00_10100_00101_10_nnnnn_ddddd >",
+  "aesmc Vd.16b,Vn.16b 01001110_00_10100_00110_10_nnnnn_ddddd >",
+  "aesimc Vd.16b,Vn.16b 01001110_00_10100_00111_10_nnnnn_ddddd >",
+]
+
+/// The letters of the fields, each at the number that [field] and [with] know it by.
+export const letters: [u8] = "dnmairsfqzcohvxl"
+
+/// When a row holds, beyond its bits.
+export enum Holds: u8 {
+  always = 0
+  stack = 1            /// The field `d` or `n` is 31.
+  same = 2             /// `n` and `m` are the same.
+  left = 3             /// `s` is one less than `r`, and not the last bit.
+  set = 4              /// The condition is below 14.
+  same_set = 5         /// Both of the last two, and `n` is not 31.
+  doubleword = 6       /// `x` names a lane of 8 bytes,
+  word = 7             /// or one of 4.
+  lane = 8             /// The shift count in `i` has the size of its lanes above it.
+}
+
+/// One line of the table.
+export struct Row {
+  mask: u32            /// The bits that the row says,
+  bits: u32            /// and what they are.
+  writes: u8           /// The general registers that it writes: a bit for each of `d`, `n`, `m` and `a`.
+  sets_flags: bool
+  reads_flags: bool
+  is_alias: bool       /// Whether it is another name for a row further down.
+  holds: Holds
+  needs: Features.Features  /// What a processor has to have for it.
+}
+
+// The number of the field with [letter], or 16.
+positional fn slot(letter: u8) -> u32 in 0..=16 {
+  for k in 0..16 { if letters[k] == letter { return k } }
+  return 16
+}
+
+// The bits of [pattern] that hold a digit if [digits], and of these only the ones if [ones], or else those of the field
+// with [letter].
+positional fn bits_of(pattern: [u8], letter: u8, ones: bool, digits: bool) -> u32 {
+  var found: u32 = 0
+  var at: u32 in 0..=32 = 32
+  for c in pattern {
+    if c == '_' or at == 0 { continue }
+    at -= 1
+    let is_digit = c == '0' or c == '1'
+    let takes = if digits then is_digit and (not ones or c == '1') else c == letter
+    if takes { found = found | (1u32 << (at & 31)) }
+  }
+  return found
+}
+
+positional fn holds_of(word: [u8]) -> Holds {
+  let when = word[min(1, length(word))..]
+  return if when == "sp" then .stack
+      else if when == "nm" then .same
+      else if when == "lsl" then .left
+      else if when == "c14" then .set
+      else if when == "nmc" then .same_set
+      else if when == "x8" then .doubleword
+      else if when == "x4" then .word
+      else if when == "lane" then .lane
+      else .always
+}
+
+// What a line says.
+positional fn parsed(line: [u8]) -> Row {
+  let pattern = Texts.nth_part(line, ' ', 2)
+  let operands = Texts.nth_part(line, ' ', 1)
+  var r = Row(
+    mask = bits_of(pattern, 0, false, true),
+    bits = bits_of(pattern, 0, true, true),
+    writes = 0,
+    sets_flags = false,
+    reads_flags = false,
+    is_alias = false,
+    holds = .always,
+    needs = .none,
+  )
+  var names = false
+  for k in 3..5 {
+    let more = Texts.nth_part(line, ' ', k)
+    let first = more[0] else ' '
+    if first == '+' {
+      if more == "+lse" { r.needs = .lse }
+      continue
+    }
+    if first == '~' or first == '/' {
+      r.is_alias = first == '~'
+      r.holds = holds_of(more)
+      continue
+    }
+    for c in more {
+      if c == '!' {
+        r.sets_flags = true
+      } else if c == '?' {
+        r.reads_flags = true
+      } else if c == '>' {
+        names = true
+      } else {
+        let at = slot(c)
+        if at < 4 { r.writes = r.writes | (1u8 << (at & 3)) }
+      }
+    }
+  }
+  // Without a word of its own it writes its first operand, if that is a general register.
+  let kind = operands[0] else '-'
+  let general = kind == 'R' or kind == 'P' or kind == 'X' or kind == 'W'
+  if not names and general {
+    let at = slot(operands[1] else ' ')
+    if at < 4 { r.writes = 1u8 << (at & 3) }
+  }
+  return r
+}
+
+/// The table.
+export const rows: [Row] = [for i in 0..length(lines) { parsed(lines[i]) }]
+
+// By row and field the bits of the field.
+positional fn mask_at(k: u32) -> u32 {
+  return bits_of(Texts.nth_part(lines[k / 16] else "", ' ', 2), letters[k % 16], false, false)
+}
+const masks: [u32] = [for k in 0..length(lines) * 16 { mask_at(k) }]
+
+/// The name of the [row], as the manual writes it.
+export positional fn name_of(row: u16) -> [u8] { return Texts.nth_part(lines[row] else "", ' ', 0) }
+
+/// Its operands as its line has them, or nothing.
+export positional fn operands_of(row: u16) -> [u8] {
+  let operands = Texts.nth_part(lines[row] else "", ' ', 1)
+  return if operands == "-" then "" else operands
+}
+
+/// The row whose line begins with [text], a name and the operands with a space between them, or the last row and one.
+export positional fn row_of(text: [u8]) -> u16 {
+  for i in 0..length(lines) {
+    let line = lines[i]
+    let end = length(text)
+    if Texts.starts_with(text = line, front = text) and (line[end] else ' ') == ' ' { return wrap(i) }
+  }
+  return wrap(length(lines))
+}
+
+/// The bits of the field [letter] in the [row].
+export positional fn mask_of(row: u16, letter: u8) -> u32 { return masks[u64(row) * 16 + slot(letter)] else 0 }
+
+/// What the field [letter] of [word] holds, which is an instruction of the [row], or 0 if the row has no such field.
+export positional fn field(row: u16, word: u32, letter: u8) -> u32 {
+  let mask = mask_of(row, letter)
+  return if mask == 0 then 0 else (word & mask) >> (tzcnt(mask) & 31)
+}
+
+/// How many bits the field has.
+export positional fn bits_in(row: u16, letter: u8) -> u32 in 0..=32 { return popcount(mask_of(row, letter)) }
+
+/// The same field with its highest bit as a sign.
+export positional fn signed_field(row: u16, word: u32, letter: u8) -> i64 in -2147483648..=4294967295 {
+  let bits = bits_in(row, letter)
+  let raw: i64 = field(row, word, letter)
+  if bits == 0 or bits >= 32 { return raw }
+  return clamp(Bits.signed(wrap(u64(raw)), bits), -2147483648, 4294967295)
+}
+
+/// [word] with the low bits of [value] in the field [letter].
+export positional fn with(row: u16, word: u32, letter: u8, value: u32) -> u32 {
+  let mask = mask_of(row, letter)
+  if mask == 0 { return word }
+  return (word & ~mask) | ((value << (tzcnt(mask) & 31)) & mask)
+}
+
+/// The bits that every instruction of the [row] has, with zeros in all its fields.
+export positional fn begin(row: u16) -> u32 {
+  let r = rows[row] else { return 0 }
+  return r.bits
+}
+
+/// Whether [value] fits the field as a number without a sign.
+export positional fn fits(row: u16, letter: u8, value: u64) -> bool {
+  let bits = bits_in(row, letter)
+  return bits >= 32 or value < (1u64 << bits)
+}
+
+/// Whether it fits with one.
+export positional fn fits_signed(row: u16, letter: u8, value: i64) -> bool {
+  let bits = bits_in(row, letter)
+  if bits == 0 { return value == 0 }
+  if bits >= 32 { return true }
+  let half: i64 = 1i64 << (bits - 1)
+  return value >= -half and value < half
+}
+
+/// The instruction of the [row] with each of [values] in the field that [fields] names at its place.
+export positional fn made(row: u16, fields: [u8], values: [u32]) -> u32 {
+  var word = begin(row)
+  for k in 0..length(fields) { word = with(row, word, fields[k], values[k] else 0) }
+  return word
+}
+
+/// [word] with what it holds of the distance to a place [by] bytes from itself. It lies [at] bytes behind a multiple of
+/// 4096. `b` and `bl` hold the distance in instructions and `adr` in bytes. `adrp` holds how many pages lie between,
+/// and an `add` of a number the bytes of the place below its page, as a load of 8 bytes does in steps of 8 (Arm ARM
+/// C1.3.2). Any other word is no instruction and becomes the distance itself. Returns `none` where the field does not
+/// hold it.
+export positional fn aimed(word: u32, by: i64, at: u64) -> u32? {
+  let row = read(word, true) else { return none }
+  let name = name_of(row)
+  if name == "b" or name == "bl" {
+    if by % 4 != 0 or not fits_signed(row, 'i', by / 4) { return none }
+    return with(row, word, 'i', low_bits(by / 4))
+  }
+  let place: i64 = sat(i64(at % 4096) + by)
+  let below: i64 = ((place % 4096) + 4096) % 4096
+  if name == "adrp" or name == "adr" {
+    let far: i64 = if name == "adrp" then (place - below) / 4096 else by
+    if far < -(1 << 20) or far >= 1 << 20 { return none }
+    let low = low_bits(far)
+    return with(row, with(row, word, 'l', low & 3), 'i', (low >> 2) & 0x7FFFF)
+  }
+  if name == "add" { return with(row, word, 'i', low_bits(below)) }
+  if row == row_of("ldr Xd,[n+U*8]") {
+    if below % 8 != 0 { return none }
+    return with(row, word, 'i', low_bits(below / 8))
+  }
+  if by < -(1 << 31) or by >= 1 << 31 { return none }
+  return low_bits(by)
+}
+
+/// Has the four bytes [own] hold the distance [by] as [aimed] says. Returns `false` where they cannot.
+export positional fn aim(own: &[u8], by: i64, at: u64) -> bool where length(own) == 4 {
+  let word = aimed(load(u32, own), by, at) else { return false }
+  store(u32, own, word)
+  return true
+}
+
+positional fn low_bits(x: i64) -> u32 { return wrap(u32(wrap(u64(x)) & 0xFFFFFFFF)) }
+
+// Whether the row [r], number [i], holds for [word] beyond its bits.
+positional fn holds(r: Row, i: u16, word: u32) -> bool {
+  if r.holds == .always { return true }
+  let d = field(i, word, 'd')
+  let n = field(i, word, 'n')
+  let m = field(i, word, 'm')
+  let c = field(i, word, 'c')
+  return match r.holds {
+    always { true }
+    stack { d == 31 or n == 31 }
+    same { n == m }
+    left {
+      let s = field(i, word, 's')
+      let last: u32 = if word >> 31 != 0 then 63 else 31
+      s != last and s + 1 == field(i, word, 'r')
+    }
+    set { c < 14 }
+    same_set { n == m and n != 31 and c < 14 }
+    doubleword { field(i, word, 'x') & 15 == 8 }
+    word { field(i, word, 'x') & 7 == 4 }
+    lane { field(i, word, 'i') >> 3 != 0 }
+  }
+}
+
+/// The row that [word] is an instruction of, or `none`. If [plain], no other name is given for a row.
+export positional fn read(word: u32, plain: bool) -> u16? {
+  for i in 0..length(rows) {
+    let r = rows[i] else { break }
+    if word & r.mask != r.bits or (plain and r.is_alias) { continue }
+    let found: u16 = wrap(i)
+    if holds(r, found, word) { return found }
+  }
+  return none
+}
+
+/// The number that the 13 bits [coded] stand for, in an instruction of 64 bits if [wide] and else of 32: a run of ones
+/// in a part of 2, 4, 8, 16, 32 or 64 bits, turned to the right, and that part again and again (Arm ARM C3.5.3).
+/// Returns `none` for bits that stand for nothing.
+export positional fn run_of(coded: u32, wide: bool) -> u64? {
+  let high = (coded >> 12) & 1
+  let turned = (coded >> 6) & 63
+  let length_bits = (high << 6) | (~coded & 63)
+  if length_bits == 0 or (high == 1 and not wide) { return none }
+  let level: u32 = sat(31 - lzcnt(length_bits))
+  if level == 0 { return none }
+  let size: u32 = 1u32 << level
+  let most = size - 1
+  let run = coded & most
+  if run == most { return none }
+  let by = turned & most
+  let one: u64 = Bits.low_mask(count = min(run + 1, 64))
+  let width: u64 = Bits.low_mask(count = min(size, 64))
+  let part = if by == 0 then one else ((one >> by) | (one << (size - by))) & width
+  var all: u64 = 0
+  for k in 0..64 / size { all = all | (part << ((k * size) & 63)) }
+  return if wide then all else all & 0xFFFFFFFF
+}
+
+/// The 13 bits that stand for [number] ([run_of]), or `none` if no instruction holds it so.
+export positional fn run_for(number: u64, wide: bool) -> u32? {
+  let whole = if wide then number else (number & 0xFFFFFFFF) | (number << 32)
+  if whole == 0 or whole == greatest(u64) { return none }
+  var size: u32 in 2..=64 = 64
+  for level in 1..6 {
+    let tried: u32 = 1u32 << level
+    let low: u64 = Bits.low_mask(count = min(tried, 64))
+    let part = whole & low
+    var same = true
+    for k in 0..64 / tried {
+      if (whole >> ((k * tried) & 63)) & low != part { same = false }
+    }
+    if same {
+      size = tried
+      break
+    }
+  }
+  let width: u64 = Bits.low_mask(count = min(size, 64))
+  let part = whole & width
+  let count = popcount(part)
+  let one: u64 = Bits.low_mask(count = min(count, 64))
+  for by in 0..size {
+    let there = if by == 0 then one else ((one >> by) | (one << (size - by))) & width
+    if there != part { continue }
+    let fixed: u32 = if size == 64 then 0x1000 else (~(2 * size - 1)) & 63
+    return fixed | (by << 6) | sat(count - 1)
+  }
+  return none
+}
+
+example {
+  begin(row_of("ret -")) == 0xD65F03C0
+  begin(row_of("nop -")) == 0xD503201F and begin(row_of("dmb =ish")) == 0xD5033BBF
+  let add = row_of("add Pd,Pn,Ui,Lh")
+  let word = with(add, with(add, with(add, with(add, begin(add), 'f', 1), 'd', 0), 'n', 1), 'i', 1)
+  word == 0x91000420 and read(word, true) == add and field(add, word, 'n') == 1
+  // `mov x29, sp` is the sum of the stack pointer and 0.
+  read(0x910003FD, false) == row_of("mov Pd,Pn") and read(0x910003FD, true) == add
+  read(0xD3481C20, false) == row_of("lsl Xd,Xn,<s*64") and read(0xD3481C20, true) == row_of("ubfm Xd,Xn,#r,#s")
+  signed_field(row_of("b Ji"), 0x17FFFFFF, 'i') == -1
+  run_of(0x1000, true) == 1 and run_of(0x1000, false) == none
+  run_for(0xFF, true) == 0x1007 and run_for(0xFF, false) == 7 and run_for(0, true) == none
+  run_for(0x5555555555555555, true) == 0x3C and run_of(0x3C, true) == 0x5555555555555555
+}
+
+property(coded: u32 in 0..8192) {
+  let number = run_of(coded, true) else { return true }
+  let again = run_for(number, true) else { return false }
+  run_of(again, true) == number
+}
+
+property(number: u64) {
+  let coded = run_for(number, true) else { return true }
+  run_of(coded, true) == number
+}

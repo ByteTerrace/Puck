@@ -1,0 +1,18 @@
+// A decimal in a formula has at most nine digits behind its point. One that a place takes as it is written, or that is
+// compared with a stored number, can have more.
+module Digits
+const share = 0.1234567891
+// says R016 "more than nine fractional digits"
+positional fn times(x: fixed64) -> fixed64 { return x * 0.1234567891 }
+// says R016 "more than nine fractional digits"
+positional fn least(x: fixed64) -> fixed64 { return min(x, 0.1234567891) }
+// says R016 "more than nine fractional digits"
+positional fn way(x: fixed64, c: bool) -> fixed64 { return if c then x else 0.1234567891 }
+// says R016 "more than nine fractional digits"
+positional fn below(x: fixed64) -> bool { return x * 2 < 0.1234567891 }
+// says R016 "more than nine fractional digits"
+positional fn known() -> fixed64 { return 0.1234567891 * 2 }
+positional fn plain() -> fixed64 { return -0.1234567891 }
+positional fn stored(x: fixed64) -> bool { return x < 0.1234567891 }
+positional fn named(x: fixed64) -> fixed64 { return x * share }
+positional fn instead(all: [fixed64]) -> fixed64 { return all[0] else 0.1234567891 }

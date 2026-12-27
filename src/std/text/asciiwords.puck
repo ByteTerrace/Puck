@@ -120,7 +120,7 @@ export positional fn behind_zeros(word: u64, count: u32 in 1..=ByteWords.size_of
 export positional fn eight_nibbles(word: u64) -> u64? {
   let letters = between(word = word, low = first_letter, high = 'f')
   if (letters | marks_of_digits(word)) != ByteWords.tops { return none }
-  return wrap((word & (ByteWords.ones * nibble_mask)) + (letters >> (ByteWords.byte_bits - 1)) * letter_adds)
+  return (word & (ByteWords.ones * nibble_mask)) + (letters >> (ByteWords.byte_bits - 1)) * letter_adds
 }
 
 /// Returns the four bytes that the eight [nibbles] are, two for each with the upper one first, as a number whose lowest

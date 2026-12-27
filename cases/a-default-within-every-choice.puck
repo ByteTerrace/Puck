@@ -1,0 +1,11 @@
+// A default that is a number lies within the range of its member for every number that the declaration allows.
+module ADefaultWithinEveryChoice
+
+struct Tight { at: u32 in 0..N = 0 up: u32 in 0..=N = 1 of: [u8; N] = 7 } where N in 1..=64
+
+fn first() -> u32 {
+  let t = stack(Tight(1))
+  return u32(t.of[t.at]) + t.up
+}
+
+example { first() == 8 }

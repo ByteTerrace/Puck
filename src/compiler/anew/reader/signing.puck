@@ -1,0 +1,797 @@
+/// What each function takes and gives, and what it says of that. It is known of all of them before the first body is
+/// read, so that no call waits for the function that it calls.
+///
+/// A function with a version for each type or number of lanes gets a row for each ([Modules.Function.first]), and each
+/// is read by itself, with what is true of its type.
+///
+/// Each of up to 20,000 heads is read once.
+module Signing
+import Enquiring
+import Exporting
+import Calling
+import Core
+import Desks
+import Dispatching
+import Drawing
+import Edges
+import Families
+import Grammar
+import Kinds
+import Lists
+import Modules
+import Naming
+import Opening
+import Opens
+import Operators
+import Pir
+import Reckoning
+import Settling
+import Spans
+import Stating
+import Subjects
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// Works out the signature of the function [at] and of its versions.
+export positional fn head(c: &Writing.Writer, at: u32) {
+  let f = c.s.m.functions.get(at) else { return }
+  if f.state != .unknown or f.whole != nowhere or f.node == nowhere { return }
+  match f.role {
+    plain, asked, entry, script { written(&c, at, f) }
+    foreign, heard { foreign(&c, at, f) }
+    tick, begin, migrate {
+      if let own = &c.s.m.functions.used()[at] { own.state = .begun }
+    }
+    pass { Drawing.head(&c, at, f) }
+    else { }
+  }
+}
+
+// ---- Functions that this module writes
+
+positional fn written(c: &Writing.Writer, at: u32, f: Modules.Function) {
+  let twin = c.s.m.functions.get(f.twin) else Modules.Function()
+  let told = c.s.book.mistakes.count
+  let first = Opening.versions(&c.s, f.node, .fixed64)
+  let second: [Opening.Version] = if f.twin == nowhere then [] else Opening.versions(&c.s, twin.node, .float32)
+  Opening.end(&c.s)
+  if length(first) == 0 and f.twin == nowhere {
+    // Where the `where` that says the versions is wrong, its names stand for nothing, and a signature that is read
+    // without them would only tell of that again.
+    if c.s.book.mistakes.count != told {
+      if let own = &c.s.m.functions.used()[at] { own.state = .broken }
+      return
+    }
+    let own = stack(f)
+    read(&c, &own)
+    let _ = c.s.m.functions.set(index = at, item = own)
+    return
+  }
+  if c.s.m.is_raw and f.marks & .exported != .none and length(first) > 0 { raw_versions(&c, f.node) }
+  let from = c.s.m.functions.count
+  versions(&c, at, f, first)
+  if f.twin != nowhere { versions(&c, at, twin, second) }
+  // Each names the next, and the function itself has the names of what they take.
+  let end = c.s.m.functions.count
+  for k in from..max(from, end) {
+    if let own = &c.s.m.functions.used()[k] { own.next = if k + 1 < end then k + 1 else nowhere }
+  }
+  let one = c.s.m.functions.get(from) else Modules.Function()
+  let is_right = any(for k in from..max(from, end) {
+    (c.s.m.functions.get(k) else Modules.Function(state = .broken)).state != .broken
+  })
+  if let own = &c.s.m.functions.used()[at] {
+    own.first = if from < end then from else nowhere
+    own.params = one.params
+    own.gives = one.gives
+    own.state = if is_right then .begun else .broken
+  }
+  if is_right { differ(&c, f.node, from, end) }
+}
+
+// Makes a row for each of [all], or one alone if there are none, for the function [f] of which [at] is the first.
+positional fn versions(c: &Writing.Writer, at: u32, f: Modules.Function, all: [Opening.Version]) {
+  for k in 0..max(length(all), 1) {
+    let one = all[k] else Opening.Version()
+    let own = stack(f)
+    own.whole = at
+    own.twin = nowhere
+    own.lanes = one.lanes
+    own.given = if one.type == 0 then 0 else c.s.list_of([one.type])
+    if Kinds.is_float(of = c.s.row(one.type).is.kind) { own.marks = own.marks | .floats }
+    name_version(&c, own)
+    read(&c, &own)
+    c.s.kept.push(&c.s.m.functions, own)
+  }
+}
+
+/// Has the names of the `where` of [f] stand for the type and the lanes that the version is for.
+export positional fn name_version(c: &Writing.Writer, f: Modules.Function) {
+  let types = c.s.types_in(f.given)
+  var part = c.s.first(f.node)
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == .Where {
+      let is_range = Families.is_range(&c.s, part)
+      let name = c.s.run(Families.word_of(&c.s, part))
+      let group = Opening.group_of(&c.s, part)
+      let is_open = group == "any" or group == "zeroed" or group == "data"
+      if is_range and f.lanes != 0 and Families.is_lanes(&c.s, f.node, part) { Opening.give(&c.s, name, .lanes, f.lanes) }
+      if not is_range and not is_open and length(types) > 0 { Opening.give(&c.s, name, .given, types[0]) }
+    }
+    part = c.s.after(f.node, part)
+  }
+}
+
+// Tells if two versions take and give the same types, so that no call can say which it means.
+positional fn differ(c: &Writing.Writer, node: u32, from: u32, end: u32) {
+  for j in from..max(from, end) {
+    for k in j + 1..max(j + 1, end) {
+      let a = c.s.m.functions.get(j) else { return }
+      let b = c.s.m.functions.get(k) else { return }
+      if a.state == .broken or b.state == .broken or c.s.row(a.gives).same != c.s.row(b.gives).same { continue }
+      if any(for nth in 0..a.params.count {
+        c.s.row(c.s.param_of(a, nth).type).same != c.s.row(c.s.param_of(b, nth).type).same
+      }) {
+        continue
+      }
+      let part = c.s.child(node, .Where)
+      if part == nowhere { return }
+      c.s.tell(
+        .T040,
+        part,
+        "Two choices have identical parameter and result types\nhelp: Keep one choice.",
+        "",
+        "",
+      )
+      c.s.book.more(c.s.tree.span(c.s.first(part)).start, c.s.tree.span(part).end, "\nplaceholder: u32")
+      return
+    }
+  }
+}
+
+positional fn raw_versions(c: &Writing.Writer, node: u32) {
+  c.s.tell_at(
+    .T040,
+    c.s.tree.node(node).first,
+    "A `raw` module cannot export this set of signatures\nhelp: Export a function with fixed types.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
+// Reads what the function [f] takes and gives, where the names of a version stand for what it is for.
+positional fn read(c: &Writing.Writer, f: &Modules.Function) {
+  let node = f.node
+  f.opens = Opening.begin(&c.s, node)
+  if f.opens != 0 and c.s.m.is_raw { f.marks = f.marks | .stays }
+  f.state = .begun
+  let from = c.s.m.params.count
+  let takes = c.s.child(node, .Parameters)
+  let gives = result_of(&c, node)
+  if takes != nowhere { params(&c, &f, takes) }
+  f.params = Spans.since(at = from, end = c.s.m.params.count)
+  // An end that a parameter names is one that the function promises.
+  let ends = if gives == nowhere then nowhere else named_end(&c, f, gives)
+  if gives != nowhere {
+    f.gives = if ends == nowhere then Typing.said(&c.s, gives, .result) else begun_result(&c, gives)
+    if not c.s.is_known(f.gives) { f.state = .broken }
+    result(&c, &f, gives)
+  }
+  if f.marks & .extra != .none { extra(&c, f) }
+  unused(&c, f)
+  clauses(&c, &f, gives, ends)
+  Opening.end(&c.s)
+  if f.role == .entry { entry(&c, f) }
+  if f.state == .broken { return }
+  if f.role == .script and f.marks & .exported != .none { exported(&c, f) }
+  if f.role == .plain and f.asker != 0 { Enquiring.check(&c.s, f) }
+}
+
+// The type that stands behind the parameters of [node], or [nowhere].
+positional fn result_of(c: &Writing.Writer, node: u32) -> u32 {
+  var part = c.s.first(node)
+  while part != nowhere bound nowhere {
+    if Typing.is_type(c.s.kind(part)) { return part }
+    part = c.s.after(node, part)
+  }
+  return nowhere
+}
+
+positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
+  let from = c.s.m.params.count
+  var one = c.s.first(node)
+  var has_block = false
+  let whose = first(for it in c.s.m.scripts.used() where it.node == f.node) else Modules.Script()
+  while one != nowhere bound nowhere {
+    // The struct whose script it is, and the name of that, are no part of what a start gives.
+    if f.role == .script and (one == whose.led or one == whose.named) {
+      one = c.s.after(node, one)
+      continue
+    }
+    let said = c.s.first(one)
+    let type = Typing.in_place(&c.s, Typing.said(&c.s, said, .parameter))
+    if not c.s.is_known(type) { f.state = .broken }
+    // A struct that holds arrays is read where it lies; one with a view in it is not.
+    let given = c.s.row(type)
+    let under = if given.is.form == .reference then c.s.row(given.is.of) else given
+    let holds: Types.Traits = .in_place | .holds_view
+    if c.s.kind(said) != .ReferenceType and under.is.form == .record and under.traits & holds == holds {
+      c.s.tell(
+        .T011,
+        said,
+        "This parameter contains an array\nhelp: Pass a reference to the struct.\nplaceholder: &{}",
+        "",
+        "",
+      )
+      f.state = .broken
+    }
+    if Enquiring.is_asker(&c.s, said) and f.asker == 0 { f.asker = sat(sat(c.s.m.params.count - from) + 1) }
+    // Only constants store functions, so what has one is handed to no function and to no script.
+    // A view has what its elements have.
+    let taken = c.s.row(type)
+    let takes = if taken.is.form == .view then c.s.row(taken.is.of) else taken
+    if c.s.is_known(type) and takes.is.form != .behaviour and takes.traits & .entries != .none {
+      Dispatching.kept_outside(&c, said)
+      f.state = .broken
+    } else if f.role == .script and c.s.is_known(type) {
+      kept(&c, &f, type, one)
+    }
+    let name = c.s.name(one, 0)
+    let is_twice = any(for k in from..max(from, c.s.m.params.count) {
+      (c.s.m.params.get(k) else Modules.Param()).name == name
+    })
+    let what = c.s.meaning(name).means
+    if is_twice or Naming.clashes(&c, name, what) {
+      Naming.taken(&c.s,
+        c.s.tree.node(one).first,
+        c.s.text(name),
+        if is_twice then "a parameter" else Naming.means_word(what),
+      )
+    }
+    let is_other = c.s.count(one) > 1
+    let is_block = c.s.row(type).is.form == .behaviour and c.s.word(c.s.part(one, 1), 0) == "none"
+    if is_other { optional(&c, f, one, is_block, has_block) }
+    has_block = has_block or (is_other and is_block)
+    let param = Modules.Param(name = name, type = type, node = one, can_miss = is_other and is_block)
+    c.s.kept.push(&c.s.m.params, param)
+    // A value of an unknown size is handed to nobody.
+    if c.s.is_known(type) and c.s.row(type).traits & (.packs | .in_place) == .packs {
+      c.s.tell(
+        .T049,
+        one,
+        "This optional type depends on a parameter\nhelp: Use a concrete type for the payload.\nplaceholder: u32",
+        "",
+        "",
+      )
+      f.state = .broken
+    }
+    if f.marks & .exported != .none and f.role != .script and c.s.is_known(type) {
+      let is = c.s.row(type).is
+      let hands_on = is.form == .behaviour or (is.form == .reference and is.marks & .one == .none)
+      if not hands_on { Exporting.shown(&c, type, one) }
+      let is_state = is.form == .reference and is.of == c.s.m.state and c.s.m.state != 0 and not c.s.m.is_raw
+      if c.s.m.params.count > from + 1 and is_state {
+        c.s.tell(
+          .T036,
+          one,
+          "A parameter of type `&State` must come first\nhelp: Move it and update the calls.\nplaceholder: ",
+          "",
+          "",
+        )
+      }
+    }
+    one = c.s.after(node, one)
+  }
+}
+
+// Tells what a start cannot give the script [f] as its parameter [node], since the state would have to keep it.
+positional fn kept(c: &Writing.Writer, f: &Modules.Function, type: u32, node: u32) {
+  let row = c.s.row(type)
+  let is_exported = f.marks & .exported != .none
+  if row.traits & .kept != .kept {
+    c.s.tell(
+      if is_exported then .T036 else .T011,
+      c.s.first(node),
+      if is_exported
+          then "This type cannot cross worlds\nhelp: Pass a value without views or references.\nplaceholder: u32"
+          else "A script cannot keep this type across `wait`\nhelp: Pass a value that fits state.\nplaceholder: u32",
+      "",
+      "",
+    )
+    f.state = .broken
+  } else if row.is.facts != 0 {
+    c.s.tell(
+      .T047,
+      node,
+      "A script cannot preserve this struct's conditions\nhelp: Pass the members separately.\nplaceholder: ",
+      "",
+      "",
+    )
+    f.state = .broken
+  }
+}
+
+// Tells why no other world can ask for the exported script [f].
+positional fn exported(c: &Writing.Writer, f: Modules.Function) {
+  let own = first(for it in c.s.m.scripts.used() where it.node == f.node) else Modules.Script()
+  let first = c.s.tree.node(f.node).first
+  if own.led != nowhere or f.gives == 0 {
+    // Its answer tells the others that it has ended.
+    c.s.tell_at(
+      .T036,
+      first,
+      if own.led != nowhere then "A script on a member cannot be exported\nplaceholder: "
+          else "An exported script must return an answer\nplaceholder: ",
+      "",
+      "",
+    )
+    return
+  }
+  let fact = c.s.child(f.node, .Fact)
+  if fact != nowhere {
+    c.s.tell(
+      .T047,
+      fact,
+      "Other worlds cannot check this condition\nhelp: Check the inputs in the script.\nplaceholder: ",
+      "",
+      "",
+    )
+    return
+  }
+  Enquiring.whole(&c.s, f, c.s.child(f.node, .Parameters), 0)
+}
+
+// Tells why the parameter [node] cannot begin as something, unless it is a block that a call can leave out.
+positional fn optional(c: &Writing.Writer, f: Modules.Function, node: u32, is_block: bool, has_block: bool) {
+  let chooses = f.whole != nowhere
+  if f.role == .plain and is_block and not has_block and not chooses { return }
+  let say: [u8] = if f.role != .plain
+      then "Only a module's `fn` declaration can take an optional block"
+      else if not is_block
+      then "Only a block argument can be omitted\nhelp: Remove the default and pass `{a}` at each call."
+      else if chooses
+      then "A function with a list of types cannot take an optional block\nhelp: Use `where T in any`."
+      else "`{a}` is a second optional block, but a function allows only one"
+  c.s.tell(.T033, node, say, c.s.word(node, 0), "")
+  c.s.book.more(c.s.tree.span(c.s.first(node)).end, c.s.tree.span(node).end, "\nplaceholder: ")
+}
+
+// Tells what the result [node] of [f] cannot be.
+positional fn result(c: &Writing.Writer, f: &Modules.Function, node: u32) {
+  let row = c.s.row(f.gives)
+  if f.state == .broken { return }
+  if row.traits & .in_place != .none and (row.is.form == .record or row.is.form == .maybe) {
+    c.s.tell(
+      .T011,
+      node,
+      "`{a}` contains an array\nhelp: Pass a writable reference for the result.\nplaceholder: u32",
+      Typing.told(&c.s, f.gives),
+      "",
+    )
+    f.state = .broken
+    return
+  }
+  if f.marks & .exported == .none or f.role == .script { return }
+  Exporting.shown(&c, f.gives, node)
+  // The state can change while somebody else has the view.
+  let of = if row.is.form == .maybe then c.s.row(row.is.of) else row
+  let takes_state = c.s.m.state != 0 and any(for k in 0..f.params.count { leads_to_state(&c, c.s.param_of(f, k).type) })
+  if not takes_state or of.traits & .holds_view == .none { return }
+  c.s.tell(
+    .T036,
+    node,
+    "An exported function cannot return a view into state\nhelp: Return a copy of the data.\nplaceholder: u32",
+    "",
+    "",
+  )
+}
+
+positional fn leads_to_state(c: &Writing.Writer, type: u32) -> bool {
+  let is = c.s.row(type).is
+  return is.form == .reference and is.of == c.s.m.state
+}
+
+// Whether an argument for a parameter of [type] says what [open] is. A block says nothing by itself.
+positional fn says(c: &Writing.Writer, type: u32, open: u32) -> bool {
+  return c.s.row(type).is.form != .behaviour and c.s.holds(type, open)
+}
+
+// Tells that the `extra` of [f] says nothing, where no caller could leave what it gives.
+positional fn extra(c: &Writing.Writer, f: Modules.Function) {
+  if f.gives != 0 and c.s.row(f.gives).is.form != .maybe { return }
+  let own = c.s.tree.node(f.node)
+  let token = first(for at in own.first..max(own.first, own.end) where c.s.tree.tokens.text(at) == "extra") else {
+    return
+  }
+  c.s.tell_at(
+    .T022,
+    token,
+    if f.gives == 0 then "`{a}` has no result to discard\nhelp: Remove `extra`."
+        else "Callers must handle a possible `none` from `{a}`\nhelp: Remove `extra`.",
+    c.s.text(f.name),
+    "",
+  )
+  c.s.book.more(c.s.tree.tokens.token(sat(token - 1)).end, c.s.tree.tokens.token(token).end, "\nfix: ")
+}
+
+// Tells that neither a parameter nor the result says a type that [f] leaves open.
+positional fn unused(c: &Writing.Writer, f: Modules.Function) {
+  if f.state == .broken { return }
+  for open in c.s.types_in(f.opens) {
+    let is_said = c.s.holds(f.gives, open) or any(for k in 0..f.params.count { says(&c, c.s.param_of(f, k).type, open) })
+    if is_said { continue }
+    let name = c.s.text(c.s.row(open).is.name)
+    var part = c.s.first(f.node)
+    while part != nowhere bound nowhere {
+      if c.s.kind(part) == .Where and Families.word_of(&c.s, part) == name {
+        c.s.tell(.T040, part, "Neither the parameters nor the result of `{a}` determine `{b}`", c.s.text(f.name), name)
+        Naming.instead(&c.s, part, "\nplaceholder: ")
+      }
+      part = c.s.after(f.node, part)
+    }
+  }
+}
+
+// ---- What a signature says beside its types
+
+// The end of the range [node] of a result if a parameter of [f] says it, as in `u64 in 0..length(items)`, or [nowhere].
+positional fn named_end(c: &Writing.Writer, f: Modules.Function, node: u32) -> u32 {
+  let one = if c.s.kind(node) == .MaybeType then c.s.first(node) else node
+  if c.s.kind(one) != .RangedType { return nowhere }
+  let sides = Typing.sides_of(&c.s, one)
+  if sides.high == nowhere { return nowhere }
+  for at in sides.high..c.s.tree.node(sides.high).next {
+    if c.s.kind(at) != .Name { continue }
+    let run = c.s.name(at, 0)
+    if any(for k in 0..f.params.count { c.s.param_of(f, k).name == run }) { return sides.high }
+  }
+  return nowhere
+}
+
+// The type that [node] says for a result whose end a parameter says: one that only has a beginning.
+positional fn begun_result(c: &Writing.Writer, node: u32) -> u32 {
+  let is_maybe = c.s.kind(node) == .MaybeType
+  let one = if is_maybe then c.s.first(node) else node
+  let of = Typing.said(&c.s, c.s.first(one), .said)
+  if not c.s.is_known(of) { return c.s.desk.unknown }
+  let sides = Typing.sides_of(&c.s, one)
+  var is = c.s.row(of).is
+  let made = Typing.constant(&c.s, sides.low, is.kind) else Typing.Constant()
+  if not made.is_there or not c.s.m.exacts.is_whole(made.number) or not is.kind.is_integer() {
+    c.s.tell(.R013, sides.low, "The lower bound must be a constant integer", "", "")
+    return c.s.desk.unknown
+  }
+  let low = c.s.m.exacts.end(made.number)
+  let full = c.s.limits(of)
+  if full.low.is_below(low) {
+    is.low = c.s.limit(low)
+    is.high = c.s.limit(full.high)
+  }
+  let type = c.s.typed(is)
+  return if is_maybe then Typing.optional(&c.s, type) else type
+}
+
+positional fn is_clause(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .Fact or kind == .Depth or kind == .Bound or kind == .Ends
+}
+
+// Whether the end [node] of the range of a result, which a parameter says, has the type of the result [gives]; where
+// not, it is told.
+positional fn shares_type(c: &Writing.Writer, node: u32, gives: u32) -> bool {
+  let has = Operators.kind_of(&c, Calling.hint(&c, node))
+  let due = Operators.kind_of(&c, Settling.inner_of(&c, gives))
+  if has == .none or due == .none or has == due { return true }
+  c.s.tell(
+    .T035,
+    node,
+    "The upper bound `{a}` has a different type from the `{b}` result\nplaceholder: 0",
+    c.s.tree.text_of(node),
+    Typing.told(&c.s, Settling.inner_of(&c, gives)),
+  )
+  return false
+}
+
+positional fn clauses(c: &Writing.Writer, f: &Modules.Function, gives: u32, ends: u32) {
+  var part = c.s.first(f.node)
+  let has_some = ends != nowhere or any(for at in f.node..c.s.tree.node(f.node).next { is_clause(c.s.kind(at)) })
+  if not has_some or f.state == .broken { return }
+  Reckoning.begin(&c)
+  c.is_constant = false
+  c.is_expression = false
+  let from = c.s.m.claims.count
+  Stating.enter(&c, f)
+  if f.gives != 0 {
+    if let taken = first(for k in 0..f.params.count where c.s.text(c.s.param_of(f, k).name) == "result") {
+      if c.s.child(f.node, .Fact) != nowhere {
+        c.s.tell_at(
+          .T047,
+          c.s.tree.node(c.s.param_of(f, taken).node).first,
+          "`result` is reserved in a `where` clause\nnote: It names the function result.\nplaceholder: given",
+          "",
+          "",
+        )
+        return
+      }
+    }
+    Stating.name_result(&c, f.gives, f.node)
+  }
+  if ends != nowhere {
+    let one = if c.s.kind(gives) == .MaybeType then c.s.first(gives) else gives
+    let is_right = shares_type(&c, ends, f.gives)
+        and Stating.ends(&c, ends, one, Typing.sides_of(&c.s, one).is_inclusive, f.params.count)
+    if not is_right { f.state = .broken }
+  }
+  while part != nowhere bound nowhere {
+    match c.s.kind(part) {
+      Fact { Stating.of_function(&c, f, part) }
+      Depth { Stating.depth(&c, &f, part) }
+      Bound { Stating.total(&c, &f, part) }
+      Ends { let_go(&c, &f, part) }
+      else { }
+    }
+    part = c.s.after(f.node, part)
+  }
+  f.claims = Spans.since(at = from, end = c.s.m.claims.count)
+  if f.role == .script { starts_nowhere(&c, &f) }
+}
+
+// Each start of a script proves what its clause says, and no walk of a body has its parameters. So a clause that the
+// types of the parameters rule out is told here: the least that a claim of whole numbers can come to is above 0.
+positional fn starts_nowhere(c: &Writing.Writer, f: &Modules.Function) {
+  for claim in f.claims.each(c.s.m.claims.used()) {
+    var least_sum = Edges.of(claim.plus)
+    var is_whole = true
+    for term in claim.terms.each(c.s.m.terms.used()) {
+      if term.of >= f.params.count {
+        is_whole = false
+        continue
+      }
+      let type = c.s.param_of(f, term.of).type
+      let kind = c.s.row(type).is.kind
+      is_whole = is_whole and term.atom == 0 and term.lane == 0 and kind.is_integer()
+      let limits = c.s.limits(type)
+      let end = if term.times > 0 then limits.low else limits.high
+      least_sum = least_sum.plus(end.times(Edges.of(term.times)))
+    }
+    if is_whole and least_sum.near() > 0 {
+      c.s.tell(
+        .T047,
+        c.s.child(f.node, .Fact),
+        "No arguments meet all these conditions\nhelp: Check the direction of each comparison.\nplaceholder: ",
+        "",
+        "",
+      )
+      return
+    }
+  }
+}
+
+// Reads `ends of.items since mark`: the parameter whose memory the function gives back, by the member that leads there.
+positional fn let_go(c: &Writing.Writer, f: &Modules.Function, node: u32) {
+  if f.ends.count == 0 { f.ends.at = c.s.m.ends.count }
+  let own = c.s.tree.node(node)
+  let count = sat(own.end - own.first)
+  let name = c.s.name(node, 1)
+  let place = first(for k in 0..f.params.count where c.s.param_of(f, k).name == name) else nowhere
+  let is = c.s.row(c.s.param_of(f, place).type).is
+  var type = is.of
+  let path = stack(Lists.List(u32))
+  var at: u32 = 2
+  var is_right = place != nowhere and (is.form == .reference or is.form == .view)
+  while at < count and c.s.word(node, at) == "." bound nowhere {
+    let run = c.s.name(node, sat(at + 1))
+    let parts = c.s.parts(type)
+    let nth = first_position(for one in parts where one.name == run) else nowhere
+    if nth == nowhere { is_right = false }
+    c.s.work.push(&path, sat(nth + 1))
+    type = (parts[nth] else Types.Part()).type
+    at = sat(at + 2)
+  }
+  let has_since = at < count and c.s.word(node, at) == "since"
+  let mark = if has_since then c.s.name(node, sat(at + 1)) else 0
+  let since = first(for k in 0..f.params.count where c.s.param_of(f, k).name == mark) else nowhere
+  let is_number = c.s.row(c.s.param_of(f, since).type).is.kind.is_integer()
+  if not is_right or (has_since and (since == nowhere or not is_number)) {
+    c.s.tell(
+      .E019,
+      node,
+      if not is_right
+          then "`ends {a}` needs a source or view\nhelp: Name a parameter of type `&Arena` or `&[u8]`."
+          else "`since {a}` needs an integer parameter\nhelp: Name the parameter that holds the saved mark.",
+      c.s.word(node, if not is_right then 1 else sat(at + 1)),
+      "",
+    )
+    return
+  }
+  c.s.kept.push(&c.s.m.ends, Modules.End(param = place, path = c.s.list_of(path.used()), since = since, node = node))
+  f.ends.count = sat(c.s.m.ends.count - f.ends.at)
+}
+
+positional fn entry(c: &Writing.Writer, f: Modules.Function) {
+  let first = c.s.row(c.s.param_of(f, 0).type).is
+  let gives = c.s.row(f.gives).is
+  let is_right = f.params.count == 1
+      and first.kind == .ptr
+      and first.form == .plain
+      and gives.form == .plain
+      and gives.kind == .u32
+      and gives.low == 0
+  if is_right { return }
+  c.s.tell(
+    .T017,
+    f.node,
+    "`entry` takes one `ptr`\nnote: It returns a `u32` exit code.\nhelp: Use `entry(start: ptr) -> u32 { ... }`.",
+    "",
+    "",
+  )
+}
+
+// ---- Functions of other programs
+
+positional fn convention(text: [u8]) -> Pir.Convention? {
+  return if text == "c" then .c
+      else if text == "puck" then .puck
+      else if text == "sysv" then .sysv
+      else if text == "win64" then .win64
+      else none
+}
+
+positional fn foreign(c: &Writing.Writer, at: u32, f: Modules.Function) {
+  let node = f.node
+  let all = c.s.tree.parent(node)
+  let word = c.s.word(all, 1)
+  let own = stack(f)
+  own.state = .broken
+  let _ = c.s.m.functions.set(index = at, item = own)
+  let by = convention(word) else {
+    c.s.tell_at(
+      .N005,
+      sat(c.s.tree.node(all).first + 1),
+      "Unknown convention `{a}`\nnote: Puck has `c`, `win64`, `sysv` and `puck`.\nhelp: Choose one.\nplaceholder: c",
+      word,
+      "",
+    )
+    return
+  }
+  let has_library = c.s.word(all, 2) != "{"
+  let is_first = c.s.first(all) == node
+  if is_first and not c.s.m.is_raw {
+    c.s.tell(
+      .E012,
+      all,
+      "{a} requires a `raw` module\nhelp: Use a view or move the operation into a module that handles raw addresses.",
+      "A `foreign` declaration",
+      "",
+    )
+  }
+  if is_first and by == .puck and has_library {
+    c.s.tell_at(
+      .N005,
+      sat(c.s.tree.node(all).first + 2),
+      "`foreign puck` takes no library\nnote: The caller supplies the address.\nhelp: Omit the name.\nplaceholder: ",
+      "",
+      "",
+    )
+    return
+  }
+  let list = c.s.child(node, .Parameters)
+  let is_variadic = list != nowhere and c.s.tree.tokens.text(sat(c.s.tree.node(list).end - 2)) == "..."
+  let is_written = c.s.child(node, .Block) != nowhere
+  own.convention = by
+  own.effect = .node
+  if is_variadic { own.marks = own.marks | .variadic }
+  if c.s.word(node, 0) == "positional" { own.marks = own.marks | .positional }
+  if is_written and (by == .c or is_variadic) {
+    c.s.tell(
+      .E008,
+      node,
+      "Cannot use the `{a}` convention for this declaration\nhelp: Choose a convention that supports the function signature and whether it has a body.",
+      word,
+      "",
+    )
+    Naming.at_token(&c.s,
+      sat(c.s.tree.node(all).first + 1),
+      if by == .c then "\nplaceholder: win64" else "\nplaceholder: c",
+    )
+    return
+  }
+  if is_variadic and by == .puck {
+    c.s.tell(
+      .T012,
+      node,
+      "`foreign puck` needs a fixed number of arguments\nhelp: Give each argument a parameter.",
+      "",
+      "",
+    )
+    return
+  }
+  if is_written { own.role = .heard } else if has_library { outside(&c, &own, node, all) }
+  own.state = .begun
+  let from = c.s.m.params.count
+  let is_called_at = not is_written and not has_library
+  if is_called_at {
+    own.marks = own.marks | .led
+    c.s.kept.push(&c.s.m.params, Modules.Param(name = c.s.run("at"), type = c.s.plain(.ptr)))
+  }
+  var one = if list == nowhere then nowhere else c.s.first(list)
+  while one != nowhere bound nowhere {
+    let type = Typing.said(&c.s, c.s.first(one), .parameter)
+    if is_called_at and c.s.word(one, 0) == "at" {
+      c.s.tell_at(
+        .N002,
+        c.s.tree.node(one).first,
+        "`at` is reserved in `{a}`\nnote: It names the target address.\nhelp: Rename the parameter.\nsuggestion: at2",
+        c.s.text(f.name),
+        "",
+      )
+    }
+    if not crosses(&c, type, c.s.first(one), one, is_written) { own.state = .broken }
+    c.s.kept.push(&c.s.m.params, Modules.Param(name = c.s.name(one, 0), type = type, node = one))
+    one = c.s.after(list, one)
+  }
+  own.params = Spans.since(at = from, end = c.s.m.params.count)
+  let gives = result_of(&c, node)
+  if gives != nowhere {
+    own.gives = Typing.said(&c.s, gives, .result)
+    if not crosses(&c, own.gives, gives, gives, not is_written) { own.state = .broken }
+  }
+  let _ = c.s.m.functions.set(index = at, item = own)
+}
+
+// Which library has the function [node] of the block [all], and by which name and version.
+positional fn outside(c: &Writing.Writer, own: &Modules.Function, node: u32, all: u32) {
+  own.library = c.s.run(c.s.tree.tokens.value(sat(c.s.tree.node(all).first + 2)))
+  own.symbol = own.name
+  let end = c.s.tree.node(node).end
+  let last = c.s.part(node, sat(c.s.count(node) - 1))
+  var at = c.s.tree.node(last).end
+  if at < end and c.s.tree.tokens.text(at) == "as" {
+    own.symbol = c.s.run(c.s.tree.tokens.value(sat(at + 1)))
+    at = sat(at + 2)
+  }
+  if at < end and c.s.tree.tokens.text(at) == "version" { own.version = c.s.run(c.s.tree.tokens.value(sat(at + 1))) }
+}
+
+// Whether foreign code knows values of [type]: a number of up to 64 bits, or an address. One that [comes] from there can
+// be any that the type has room for, so the type may not say more. What is wrong is told at [node], or at the whole.
+positional fn crosses(c: &Writing.Writer, type: u32, node: u32, whole: u32, comes: bool) -> bool {
+  if not c.s.is_known(type) { return false }
+  let row = c.s.row(type)
+  let is = row.is
+  if row.traits & (.hides | .leads) != .none {
+    c.s.tell(
+      .SEC05,
+      node,
+      "Foreign calls cannot pass secrets\nnote: Foreign code is unchecked.\nhelp: Keep secrets in Puck.",
+      "",
+      "",
+    )
+    return false
+  }
+  let kind = if is.form == .reference or is.form == .special then .ptr else is.kind
+  let is_plain = is.form == .plain and is.lanes == 1
+  let is_other = is.form == .reference or is.form == .special or (is.form == .choice and row.traits & .holds == .none)
+  let is_known = kind.is_integer() or kind.is_fixed() or kind == .bool or kind == .ptr or kind == .float32
+  if not is_known or kind.bytes() > 8 or (not is_plain and (comes or not is_other)) {
+    c.s.tell(
+      .T012,
+      node,
+      "Foreign calls cannot pass this type\nhelp: Use a number or pointer.\nplaceholder: u64",
+      "",
+      "",
+    )
+    return false
+  }
+  if not comes or is.low == 0 { return true }
+  c.s.tell(
+    .T012,
+    whole,
+    "Foreign code may exceed this range\nhelp: Remove the range and check the result.",
+    "",
+    "",
+  )
+  return false
+}

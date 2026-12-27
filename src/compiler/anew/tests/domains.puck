@@ -1,0 +1,199 @@
+/// What there is to draw for the arguments of a test: a number for each place that they have in memory ([Item]), as
+/// many as a view has elements for each view, the registers that the function takes ([Leaf]) and what facts say of the
+/// numbers beside each other ([Fact]). [Enrolling] fills it, and all who make inputs read it.
+///
+/// A number is kept as 256 bits, and a range as its first number and how many more there are. Differences wrap, so this
+/// holds with and without a sign.
+module Domains
+import Emptied
+import Kinds
+import Lists
+import Pir
+import Spans
+import Supplies
+import Types
+
+export const nowhere: u32 = Pir.nowhere
+
+/// The bytes of a report, which lies in front of the arguments.
+export const report_bytes: u32 = 576
+/// Where the first argument lies in a frame: everything in front of it is the report and the room behind that, which
+/// are zeros before each input.
+export const data_at: u32 = 640
+/// How many inputs are drawn at first, and again where names say more.
+export const cases: u32 = 400
+/// How many elements a view has at most.
+export const longest: u32 = 40
+/// How many numbers of the code an item has at most as its [Item.names].
+export const most_names: u32 = 12
+/// The most places and bytes of a list that is drawn for a population: one of so many gets full.
+export const most_places: u32 = 4096
+export const most_bytes: u32 = 1 << 20
+/// How deep the items and types go into each other.
+export const deepest: u32 = Types.most_deep + 2
+
+/// What an input has a number for, or many of them.
+export struct Item {
+  many: bool = false       /// It is a view of any length, whose elements are made of [element].
+  type: u32 = 0
+  kind: Kinds.Kind = .none
+  at: u32 = 0              /// Where it lies in the frame, or in an element.
+  tag: u32 = nowhere       /// The item whose number says whether this is there,
+  named: u256 = 0          /// and the number that says so.
+  low: u256 = 0            /// The least number that it may be, or length of the view,
+  span: u256 = 0           /// and how many more there are.
+  facts: u32 = 0           /// The last of [Inputs.names] that is about it, from 1, or 0 where no fact names it.
+  closed: bool = false     /// Whether it is always one of [known].
+  chooses: bool = false    /// Whether others are there or not by its number.
+  partial: bool = false    /// Whether there are values that it never gets, as of a name whose place was given again.
+  owner: u32 = 0           /// The parameter that it is of.
+  known: Spans.Span = Spans.Span()   /// In [Inputs.known].
+  names: Spans.Span = Spans.Span()   /// The first numbers that the code names and that it can be, there too.
+  element: Spans.Span = Spans.Span()  /// In [Inputs.inner].
+  length_at: u32 = 0       /// Where the length lies,
+  stride: u32 = 0          /// and how many bytes each element takes.
+}
+
+/// A register that a function takes: what lies at [at] in the frame, or the address of that. The first number of it is
+/// that of [item]. Behind an address lie [bytes] of them, or as many at most where that is a view ([lent]).
+export struct Leaf {
+  type: Pir.Type = Pir.Type()
+  at: u32 = 0
+  points: bool = false
+  item: u32 = 0
+  bytes: u32 = 0
+}
+
+/// That a value of the frame at [at] is the address of the buffer at [data], behind which lie [bytes]. No frame has an
+/// address in it, so whoever calls the function passes that of the buffer itself.
+export struct Patch { at: u32 = 0 data: u32 = 0 bytes: u32 = 0 }
+
+/// That the numbers of some items, each as often as [names] say, and [plus] are at most 0 together, as a `where` has
+/// it. It counts only where these are there.
+export struct Fact { names: Spans.Span = Spans.Span() plus: i128 = 0 }
+
+/// An item in a [Fact], whose number or length counts [times]. [next] is one that names the same item, as [Item.facts].
+export struct Name { item: u32 = 0 times: i64 = 0 fact: u32 = 0 next: u32 = 0 }
+
+/// The arguments of a function.
+export struct Inputs {
+  items: Lists.List(Item)
+  inner: Lists.List(Item)
+  leaves: Lists.List(Leaf)
+  known: Lists.List(u256)
+  bytes: u32               /// How many bytes one input takes in memory.
+  /// While they are listed: of each number that a value is made of the item that it is, or [nowhere].
+  atoms: Lists.List(u32)
+  patches: Lists.List(Patch)  /// Likewise where an address lies in the frame.
+  /// How many elements the views of the parameter have that is listed, or 0 for [longest].
+  most: u32
+  /// Whether the inputs in [nth] follow each other as numbers do whose digits are the items, so that [turn] goes on.
+  turns: bool
+  // Whether facts name what is not always there. Then [nth] makes all inputs that the types allow without these.
+  filters: bool
+  // The numbers of the input that [nth] makes.
+  own: &[u256]
+  facts: Lists.List(Fact)
+  names: Lists.List(Name)
+  // The items that facts name. Those of one input stand in [walk] by their items: of the one at [walked], from 1, among
+  // all that the facts allow. [looks] is how many steps the way there took.
+  tied: Lists.List(u32)
+  walk: &[u256]
+  walked: u64
+  looks: u64
+  // How many of these inputs there are, or 0 for more than [most_counted], once that [is_counted].
+  allowed: u64
+  is_counted: bool
+  // Room for the number of each item, or the length of the view that it is.
+  values: &[u256]
+}
+
+/// One input. The numbers of the item `k` begin at `runs[k].at`.
+export struct Input { numbers: Lists.List(u256) runs: Lists.List(Spans.Span) }
+
+/// [number] as its bits.
+export positional fn bits_of(number: i256) -> u256 { return wrap(u256(number)) }
+
+/// What the number 1 of [kind] is in its steps.
+export positional fn unit(kind: Kinds.Kind) -> u256 { return if kind.is_fixed() then 1u256 << kind.fraction() else 1 }
+
+/// Whether [number] is one that [one] can be.
+export positional fn holds(one: Item, number: u256) -> bool { return wrap(number - one.low) <= one.span }
+
+/// A number in a fact has at most 64 bits.
+export positional fn number_in(n: u256) -> i128 { return clamp(wrap(i256(n))) }
+
+/// The number at [nth] of those that are [Item.known].
+export positional fn known(i: &Inputs, one: Item, nth: u32) -> u256 {
+  if nth >= one.known.count { return one.low }
+  return i.known.get(wrap(one.known.at + nth)) else one.low
+}
+
+/// The number of [one] that stands for [n], which can lie outside of its range.
+export positional fn within(one: Item, n: u256) -> u256 {
+  let past: u256 = wrap(n - one.low)
+  if past <= one.span { return n }
+  return wrap(one.low + past % max(sat(one.span + 1), 1))
+}
+
+/// Whether [one] is not always there, or says whether others are.
+export positional fn is_loose(one: Item) -> bool { return one.tag != nowhere or one.chooses }
+
+/// Whether [one] is not counted one by one, since [Inputs.walk] has its numbers.
+export positional fn is_walked(i: &Inputs, one: Item) -> bool { return one.facts != 0 and not i.filters }
+
+/// Whether [one] is there where the item [tag] is [named].
+export positional fn stands_by(one: Item, tag: u32, named: u256) -> bool {
+  return one.tag == tag and (tag == nowhere or one.named == named)
+}
+
+/// How many numbers an item can have by which others are there or not.
+export positional fn choices(one: Item) -> u32 {
+  return if one.closed then one.known.count else sat(u32(sat(one.span + 1)))
+}
+
+/// The one at [nth] of these.
+export positional fn choice(i: &Inputs, one: Item, nth: u32) -> u256 {
+  return if one.closed then known(&i, one, nth) else wrap(one.low + nth)
+}
+
+/// The number of the item [item] of [to].
+export positional fn number_of(to: &Input, item: u32) -> u256 {
+  let run = to.runs.get(item) else Spans.Span()
+  return to.numbers.get(run.at) else 0
+}
+
+/// Whether the item [at] is there in [to].
+export positional fn is_there(i: &Inputs, to: &Input, at: u32) -> bool {
+  var one = i.items.get(at) else { return false }
+  while one.tag != nowhere bound nowhere {
+    if number_of(&to, one.tag) != one.named { return false }
+    one = i.items.get(one.tag) else { return false }
+  }
+  return true
+}
+
+/// The numbers of the element [nth] of the view that the item [one] is, whose numbers lie in [run].
+export positional fn element_of(to: &Input, one: Item, run: Spans.Span, nth: u32) -> &[u256] {
+  let from = u64(run.at) + u64(nth) * one.element.count
+  let all = to.numbers.used()
+  return &all[from..from + one.element.count] else &all[0..0]
+}
+
+/// Whether the item [at] of [all] is there by the numbers of those that say so, which are [values] from [from] on.
+export positional fn is_given(all: [Item], values: [u256], from: u32, at: u32) -> bool {
+  var one = all[at] else { return false }
+  while one.tag != nowhere bound nowhere {
+    if (values[sat(one.tag - from)] else 0) != one.named { return false }
+    one = all[one.tag] else { return false }
+  }
+  return true
+}
+
+/// Has [to] be [from].
+export positional fn copy(r: &Supplies.Supply, from: &Input, to: &Input) {
+  Emptied.empty(&to.numbers, true)
+  Emptied.empty(&to.runs, true)
+  r.push_all(&to.numbers, from.numbers.used())
+  r.push_all(&to.runs, from.runs.used())
+}

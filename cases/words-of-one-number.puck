@@ -1,0 +1,79 @@
+/// A formula that may need more than 128 bits by its types, and does not with the numbers that a call hands over. Then
+/// the four words in which it is worked out are those of one number of 128 bits, and the passes take that. Here each
+/// formula stands twice: once in a function with one caller, which goes into that with its numbers, and once in one
+/// with many, which gets the same numbers out of a list. Both are asked for numbers at the ends of their types.
+module WordsOfOneNumber
+
+// 2^47 less a step of 2^-16 is the greatest number of a `fixed64`.
+const step: fixed64 = 0.0000152587890625
+const greatest_one: fixed64 = 140737488355327.9999847412109375
+const ends: [fixed64] = [
+  0, step, -step, step * 3, 0.5, -0.5, 1.5, -2.5, 65536, -65536.25, 1234567.891, -7654321.125, 70368744177664,
+  -70368744177664, greatest_one, -greatest_one
+]
+const shares: [unit64; 7] = [0, 1, -1, 0.5, 1.9, 0.96, 0.26]
+
+// Three products of 126 bits each, rounded once and cut at the ends.
+positional fn blended(x: fixed64, y: fixed64, z: fixed64, a: unit64, b: unit64, c: unit64) -> fixed64 {
+  return x * a + y * b + z * c
+}
+positional fn blended_once(x: fixed64, y: fixed64, z: fixed64, a: unit64, b: unit64, c: unit64) -> fixed64 {
+  return x * a + y * b + z * c
+}
+positional fn blended_far(x: fixed64, y: fixed64, z: fixed64, a: unit64, b: unit64, c: unit64) -> fixed64 {
+  return x * a + y * b + z * c
+}
+positional fn blended_whole(x: fixed64, y: fixed64, z: fixed64, a: unit64, b: unit64, c: unit64) -> fixed64 {
+  return x * a + y * b + z * c
+}
+positional fn taken(x: fixed64, y: fixed64, z: fixed64, a: unit64, b: unit64, c: unit64) -> fixed64 {
+  return x * a - y * b - z * c
+}
+positional fn taken_once(x: fixed64, y: fixed64, z: fixed64, a: unit64, b: unit64, c: unit64) -> fixed64 {
+  return x * a - y * b - z * c
+}
+positional fn both(x: fixed64x2, y: fixed64x2, a: unit64, b: unit64, c: unit64) -> fixed64x2 {
+  return x * a + y * b + x * c
+}
+positional fn both_once(x: fixed64x2, y: fixed64x2, a: unit64, b: unit64, c: unit64) -> fixed64x2 {
+  return x * a + y * b + x * c
+}
+
+// [n] has [shares], which nobody knows here.
+positional fn is_same(x: fixed64, y: fixed64, z: fixed64, n: [unit64; 7]) -> bool {
+  return blended_once(x, y, z, 0.96, 0.26, 0) == blended(x, y, z, n[5], n[6], n[0])
+      and blended_far(x, y, z, 1.9, 1.9, 0) == blended(x, y, z, n[4], n[4], n[0])
+      // These three may add up to more than 128 bits have room for, so the four words have to stay.
+      and blended_whole(x, y, z, 1.9, 1.9, 1.9) == blended(x, y, z, n[4], n[4], n[4])
+      and taken_once(x, y, z, 1, 1.9, 0) == taken(x, y, z, n[1], n[4], n[0])
+      and both_once((x, y), (y, z), 0.96, -1, 0) == both((x, y), (y, z), n[5], n[2], n[0])
+      and taken(x, y, z, n[5], n[6], n[3]) == blended(x, -y, -z, n[5], n[6], n[3])
+}
+
+example {
+  let n = stack([unit64; 7])
+  for k in 0..length(shares) { n[k] = shares[k] }
+  for x in ends {
+    for y in ends {
+      is_same(x, y, y / 2, n)
+      is_same(x, y, x, n)
+    }
+  }
+  // What is worked out by hand: a half goes to the even number, and what is too large stops at the end.
+  blended(1, 1, 0, n[3], n[3], n[0]) == 1
+  blended(step, 0, 0, n[3], 0, 0) == 0
+  blended(step * 3, 0, 0, n[3], 0, 0) == step * 2
+  blended(greatest_one, greatest_one, 0, n[1], n[1], 0) == greatest_one
+  blended(greatest_one, greatest_one, 0, n[1], n[2], 0) == 0
+  // Here 128 bits are too few, on both sides of zero. A rule that takes them all the same is wrong in both functions of
+  // [is_same] alike, so only a number says it.
+  blended(greatest_one, greatest_one, greatest_one, n[4], n[4], n[4]) == greatest_one
+  blended(-greatest_one, -greatest_one, -greatest_one, n[4], n[4], n[4]) <= -greatest_one
+  taken(greatest_one, -greatest_one, -greatest_one, n[4], n[4], n[4]) == greatest_one
+}
+
+property(x: fixed64, y: fixed64, z: fixed64) {
+  let n = stack([unit64; 7])
+  for k in 0..length(shares) { n[k] = shares[k] }
+  is_same(x, y, z, n)
+}

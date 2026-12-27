@@ -1,0 +1,128 @@
+/// The variants of an enum lie in one place. Where a value of one is written out of numbers that are known, as a
+/// default or an element of a constant table, the tag says which numbers go there, and no other writes over them.
+module VariantsThatShareBytes
+
+enum Byte { a(u8) b(u8) }
+
+struct Holding { first: u32 = 3 x: Byte = .a(7) pair: [Byte; 2] = .a(8) y: Byte? = .b(9) z: Byte = .b(5) }
+
+fn held() -> bool {
+  let s = stack(Holding)
+  var ok = s.first == 3
+  match s.x {
+    a(n) { ok = ok and n == 7 }
+    b(n) { ok = false }
+  }
+  match s.pair[1] {
+    a(n) { ok = ok and n == 8 }
+    b(n) { ok = false }
+  }
+  if let v = s.y {
+    match v {
+      a(n) { ok = false }
+      b(n) { ok = ok and n == 9 }
+    }
+  } else {
+    ok = false
+  }
+  match s.z {
+    a(n) { ok = false }
+    b(n) { ok = ok and n == 5 }
+  }
+  return ok
+}
+
+example { held() }
+
+enum Wide { a(u64) b(u64) }
+
+const wide: [Wide] = [.a(1), .b(7)]
+
+fn number(i: u32 in 0..2) -> u64 {
+  match wide[i] {
+    a(n) { return n }
+    b(n) { return n }
+  }
+}
+
+example { number(i = 1) == 7 and number(i = 0) == 1 }
+
+enum Uneven { small(u32) long(u64) none_of_them }
+
+struct Both { x: Uneven = .long(0xFFFFFFFFFF) y: Uneven = .small(3) }
+
+fn size_of_it(x: Uneven) -> u64 {
+  match x {
+    small(n) { return u64(n) }
+    long(n) { return n }
+    none_of_them { return 1 }
+  }
+}
+
+fn begun() -> bool {
+  let s = stack(Both)
+  return size_of_it(x = s.x) == 0xFFFFFFFFFF and size_of_it(x = s.y) == 3
+}
+
+example { begun() }
+
+struct Point { x: i16 y: i16 }
+
+enum Any { place(Point) flag(bool) digit(u8 in 3..9) part(fixed64) }
+
+struct Row { what: Any n: u16 }
+
+const rows: [Row] = [
+  Row(what = .part(2.5), n = 1),
+  Row(what = .place(Point(x = -2, y = 300)), n = 2),
+  Row(what = .digit(4), n = 3),
+  Row(what = .flag(true), n = 4),
+]
+
+fn read(i: u32 in 0..4) -> i64 {
+  let row = rows[i]
+  match row.what {
+    place(p) { return i64(p.x) * 1000 + i64(p.y) + i64(row.n) * 1000000 }
+    flag(f) { return (if f then 10 else 20) + i64(row.n) * 1000000 }
+    digit(d) { return i64(d) + i64(row.n) * 1000000 }
+    part(q) { return i64(round(q * 2)) + i64(row.n) * 1000000 }
+  }
+}
+
+example { read(i = 0) == 1000005 and read(i = 1) == 1998300 }
+example { read(i = 2) == 3000004 and read(i = 3) == 4000010 }
+
+struct Pairing { a: u8 b: u32 }
+
+const grid: [[Pairing; 2]] = [
+  [Pairing(a = 1, b = 10), Pairing(a = 2, b = 20)],
+  [Pairing(a = 3, b = 30), Pairing(a = 4, b = 40)],
+]
+
+fn of_the_grid(i: u32 in 0..2, j: u32 in 0..2) -> u32 {
+  let one = grid[i][j]
+  return u32(one.a) * 1000 + one.b
+}
+
+example { of_the_grid(i = 0, j = 1) == 2020 and of_the_grid(i = 1, j = 0) == 3030 }
+
+struct Mixed { y: u256 v: i32x4 name: [u8] x: Byte }
+
+const mixed: [Mixed] = [
+  Mixed(y = 1, v = (1, -2, 3, 4), name = "ab", x = .a(2)),
+  Mixed(y = 340282366920938463463374607431768211461, v = (5, -6, 7, 8), name = "cde", x = .b(6)),
+]
+
+fn summed(i: u32 in 0..2) -> u64 {
+  let one = mixed[i]
+  var all = wrap(u64(one.y))
+  all = wrap(all * 1000 + u64(wrap(u32(one.v[1] + 10))))
+  all = wrap(all * 1000 + length(one.name) * 100 + u64(one.name[1]))
+  match one.x {
+    a(n) { all = wrap(all * 10 + u64(n)) }
+    b(n) { all = wrap(all * 10 + u64(n)) }
+  }
+  return all
+}
+
+example { summed(i = 0) == 10082982 and summed(i = 1) == 50044006 }

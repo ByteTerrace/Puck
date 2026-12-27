@@ -2,7 +2,7 @@
 /// `citm_catalog.json` of github.com/miloyip/nativejson-benchmark, in a folder. Such a document is too large for a
 /// `workload`; what small ones take `puckc measure JsonMessages` tells.
 ///
-///     puckc link tools/jsonspeed --platform windows --out out/jsonspeed.exe
+///     puckc link tools/jsonspeed --platform windows --out-file out/jsonspeed.exe
 ///     out/jsonspeed.exe <folder> [twitter | tree | twitter/tree]
 ///
 /// For Linux it is `--platform linux`. Each line has the least time of many turns, by document and by way: how many

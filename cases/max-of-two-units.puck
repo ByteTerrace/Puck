@@ -1,0 +1,27 @@
+/// The two sides of a `max` count steps of different size: `n` counts ones and `b` the steps of `fixed64`.
+module Units
+positional fn k(b: fixed64 in 0..=9, n: i32 in 0..=9) -> u32 {
+  if max(b, n) <= max(b, 1) { return 1 }
+  return 0
+}
+positional fn m(b: fixed64 in 0..=9, n: i32 in 0..=9) -> u32 {
+  if min(b, 1) >= min(b, n) { return 1 }
+  return 0
+}
+positional fn p(b: fixed64 in 0..=9, n: i32 in 1..=9) -> u32 {
+  if min(b, n) < 1 { return 1 }
+  return 0
+}
+positional fn q(b: fixed64 in 0..=9, n: i32 in 0..=9) -> u32 {
+  if max(b, n) < 1 { return 1 }
+  return 0
+}
+example { k(0, 4) == 0 }
+example { k(0, 1) == 1 }
+example { k(5, 4) == 1 }
+example { m(9, 4) == 0 }
+example { m(9, 1) == 1 }
+example { p(9, 4) == 0 }
+example { p(0.5, 4) == 1 }
+example { q(0, 4) == 0 }
+example { q(0.5, 0) == 1 }

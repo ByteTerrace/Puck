@@ -18,10 +18,12 @@
 /// process or a few bytes more elsewhere have them lie elsewhere. So the rounds are parted among several places
 /// ([Place]): the time of a row is the mean over these, and how far they are apart says how far another run may lie.
 raw module Measuring
+import CommandLine
 import Bytes
 import CachedModules
 import CachedProofs
 import Checking
+import Checkouts
 import Columns
 import Commands
 import Crossroads
@@ -39,6 +41,7 @@ import Random
 import Runs
 import Samples
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Shifts
@@ -59,8 +62,8 @@ const nowhere: u32 = Pir.nowhere
 // In the place of a sample that was thrown away, and of a price that nobody knows.
 const nothing: i64 = least(i64)
 // At how many places the code, the records and the stack of a row lie one after another, and how many a row can have.
-const usual_places: u32 = 8
-const most_places: u32 = 16
+const usual_places: u32 = CommandLine.opt_layouts.usual
+const most_places: u32 = CommandLine.opt_layouts.high
 // How many calls deep the stack of a place can lie below that of the first ([below]), about a page.
 const most_deep: u32 = 64
 // The records of a place lie in pages of their own, unless they have more bytes than these.
@@ -78,7 +81,7 @@ const pool: u32 = 4096
 // written, as the model has it. Out of the second one some loops wait for each record and some for none, by whether the
 // processor fetches ahead in time.
 const room_bytes: u64 = 36 << 10
-// The same for one loop with `--near`, where it has as few calls as that takes. The first cache has 32 KiB, and the
+// The same for one loop with `--fit-l1`, where it has as few calls as that takes. The first cache has 32 KiB, and the
 // code around the loop needs some of them.
 const near_bytes: u64 = 24 << 10
 const most_turns: u64 = 1 << 20
@@ -292,7 +295,8 @@ struct Asked { part: u32 function: [u8] }
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let w = stack(Work)
-  w.budget = 2000000000
+  w.budget = u64(CommandLine.opt_budget.usual) * 1000000000
+  w.seed = CommandLine.opt_random_seed.usual
   w.places = usual_places
   w.calmest = greatest(u64)
   var against: [u8] = ""
@@ -304,32 +308,41 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   while at < length(words) bound 4096 {
     let one = words[at].text
     at += 1
-    if one == "--against" or one == "--seed" or one == "--budget" or one == "--places" {
+    if one == CommandLine.opt_compare_function.word
+        or one == CommandLine.opt_random_seed.word
+        or one == CommandLine.opt_budget.word
+        or one == CommandLine.opt_layouts.word {
       let next = (words[at] else Shell.Path()).text
       at += 1
-      if one == "--against" {
+      if one == CommandLine.opt_compare_function.word {
         if next == "" { return Usage.unknown(command = "measure", option = one) }
         against = next
         continue
       }
       let number = Texts.parse_u64(text = next) else { return Usage.unknown(command = "measure", option = one) }
-      if one == "--seed" {
+      if one == CommandLine.opt_random_seed.word {
         w.seed = number
-      } else if one == "--places" {
-        if number == 0 or number > most_places { return Usage.unknown(command = "measure", option = one) }
+      } else if one == CommandLine.opt_layouts.word {
+        if number < CommandLine.opt_layouts.low or number > CommandLine.opt_layouts.high {
+          return Usage.unknown(command = "measure", option = one)
+        }
         w.places = u32(number)
-      } else if number == 0 or number > 3600 {
+      } else if number < CommandLine.opt_budget.low or number > CommandLine.opt_budget.high {
         return Usage.unknown(command = "measure", option = one)
       } else {
         w.budget = number * 1000000000
       }
-    } else if one == "--inside" or one == "--apart" {
+    } else if one == CommandLine.opt_inside.word or one == CommandLine.opt_apart.word {
       let caller = (words[at] else Shell.Path()).text
       let callee = (words[at + 1] else Shell.Path()).text
       if callee == "" { return Usage.unknown(command = "measure", option = one) }
       at += 2
-      w.order = Order(caller = caller, callee = callee, side = if one == "--inside" then .inside else .apart)
-    } else if one == "--ways" {
+      w.order = Order(
+        caller = caller,
+        callee = callee,
+        side = if one == CommandLine.opt_inside.word then .inside else .apart,
+      )
+    } else if one == CommandLine.opt_ways.word {
       let next = (words[at] else Shell.Path()).text
       at += 1
       w.ways = if next == "flat" then .flat
@@ -338,19 +351,20 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
           else if next == "single" then .single
           else .usual
       if w.ways == .usual { return Usage.unknown(command = "measure", option = one) }
-    } else if one == "--decisions" {
+    } else if one == CommandLine.opt_decisions.word {
       let path = (words[at] else Shell.Path()).text
       at += 1
-      if not read_decisions(&m, path, &decisions) { return 2 }
-    } else if one == "--lines" {
+      if not read_decisions(&m, path, &decisions) { return CommandLine.failed }
+    } else if one == CommandLine.opt_lines.word {
       lines = true
-    } else if one == "--baseline" {
-      w.baseline = true
-    } else if one == "--tsc" {
+    } else if one == CommandLine.opt_isa.word {
+      w.baseline = (words[at] else Shell.Path()).text == "baseline"
+      at += 1
+    } else if one == CommandLine.opt_tsc.word {
       plain_time = true
-    } else if one == "--json" {
+    } else if one == CommandLine.opt_json.word {
       w.json = true
-    } else if one == "--near" {
+    } else if one == CommandLine.opt_fit_l1.word {
       w.near = true
     } else if (one[0..2] else "") == "--" {
       return Usage.unknown(command = "measure", option = one)
@@ -393,7 +407,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   // A line has two sides, which no line of a table holds.
   w.board = not lines and any(for one in asks.used() { one.function == "" and (one.module != "" or not is_named) })
   if paths.count == 0 {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "no module found for `",
       second = (named.get(0) else Shell.Path()).text,
       third = "`. Name `Module.function` or a module of the standard library, or give the paths of a program.",
@@ -401,12 +415,12 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let s = stack(Sessions.Session)
   if not s.open(by = &m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  if not SessionSources.give(&m, &library, &s, paths.used()) { return CommandLine.failed }
   s.asked = .signatures
   if not SessionCache.check_here(&m, &s, false) {
-    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   let modules = stack(Lists.List(Asked))
   for ask in asks.used() {
@@ -416,7 +430,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
     if is_named { continue }
     let files = stack(Lists.List(Shell.Path))
-    let _ = Workspace.list(&m, stack([Shell.Path(text = ask.path)]), &files)
+    let _ = Checkouts.list(&m, stack([Shell.Path(text = ask.path)]), &files)
     for k in 0..s.parts.count {
       let part = s.parts.get(k) else { break }
       let from = s.sources.get(part.source) else { continue }
@@ -430,11 +444,11 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for one in modules.used() { m.room.push(&asked, one.part) }
   let shares = stack(Lists.List(Shifts.Share))
   if not TrialCrews.run(&s, asked.used(), false, Commands.deep_crew(&m), &told, &shares) {
-    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
   if not Runs.host_of_trials(to = &w.host, stack = Shell.stack_bytes, web = false, scribbles = false) {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "this system does not let puckc run code that it has just made",
       second = "",
       third = "",
@@ -453,14 +467,14 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   w.clock = u64(address(clock))
   w.bench = reserved(size(Probes.Bench))
   if w.bench == 0 {
-    return Workspace.refuse(first = "the system gives no memory for the code", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory for the code", second = "", third = "")
   }
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return 1 }
   var found: u32 = 0
   for ask in asks.used() {
     if ask.module == "" or s.find(ask.module) != none { continue }
-    let _ = Workspace.refuse(first = "there is no module `", second = ask.module, third = "` in what was given")
+    let _ = Checkouts.refuse(first = "there is no module `", second = ask.module, third = "` in what was given")
   }
   for k in 0..decisions.count {
     let one = decisions.get(k) else { break }
@@ -473,7 +487,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     found = sat(found + w.rows_of(&m, &s, &p, one.part, one.function, against, lines))
   }
   if found == 0 {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = if lines then "there is no line with `=>` that holds behind what `"
           else "there is no `workload` behind what `",
       second = (named.get(0) else Shell.Path()).text,
@@ -606,7 +620,7 @@ positional fn rows_of(
     if against != "" {
       let dot = first_position(for it in against where it == '.') else length(against)
       if (against[0..dot] else "") != part.name {
-        row.why = "`--against` takes a function of the same module"
+        row.why = "`--compare-function` takes a function of the same module"
       } else {
         row.first.name = m.room.joined([part.name, ".", of])
         row.second.name = against
@@ -788,11 +802,11 @@ positional fn time(w: &Work, m: &Shell.Shell, s: &Sessions.Session, names: [[u8]
 
 // ---- Decisions of the inliner
 
-// Reads the lines of `prices --weave --each --json` in the file at [path]. Returns `false`, and says why, if they are
+// Reads the lines of `prices --weave --each-call --json` in the file at [path]. Returns `false`, and says why, if they are
 // none.
 positional fn read_decisions(m: &Shell.Shell, path: [u8], to: &Lists.List(Decided.Line)) -> bool {
   let text = m.read(path) else {
-    let _ = Workspace.cannot(&m, "read", path)
+    let _ = Checkouts.cannot(&m, "read", path)
     return false
   }
   let r = stack(Json.Reader(text = text))
@@ -800,12 +814,12 @@ positional fn read_decisions(m: &Shell.Shell, path: [u8], to: &Lists.List(Decide
     let one = stack(Decided.Line)
     if not JsonRooms.read_next_in(r = &r, to = &one, more = &m.room) {
       let line = stack([u8; 300])
-      let _ = Workspace.refuse(first = path, second = ":", third = r.message(&line))
+      let _ = Checkouts.refuse(first = path, second = ":", third = r.message(&line))
       return false
     }
     m.room.push(&to, one)
   }
-  if to.count == 0 { let _ = Workspace.refuse(first = "`", second = path, third = "` has no decision") }
+  if to.count == 0 { let _ = Checkouts.refuse(first = "`", second = path, third = "` has no decision") }
   return to.count != 0
 }
 
@@ -897,7 +911,7 @@ struct ToldDecision {
   module: [u8]
   function: [u8]
   block: [u8]
-  target: [u8]
+  target: [u8] as "isa"
   caller: [u8]
   callee: [u8]
   limits: [u8]
@@ -2140,7 +2154,7 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     if w.board {
       p.write("\n")
       label(&p, "cycles a call", 44)
-      p.write("   empty     net   model  ratio   empty     net   model  ratio     net   model  ratio  passes  places\n")
+      p.write("   empty     net   model  ratio   empty     net   model  ratio     net   model  ratio  passes  layouts\n")
       label(&p, "", 44)
       p.write("   alone                           waiting                       longest cases\n")
     }
@@ -2228,7 +2242,7 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
   p.write(target(row.isa))
   p.write("\n")
   label(&p, "cycles a call", 18)
-  p.write("    least   middle    empty      net    model  ratio   ns: least   middle   places: net from   to  spread\n")
+  p.write("    least   middle    empty      net    model  ratio   ns: least   middle   layouts: net from   to  spread\n")
   if row.has_second {
     p.write("A: ")
     p.write(first.name)
@@ -2272,7 +2286,7 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     p.write(", by its ")
   }
   p.write_number(first.alone.places)
-  p.write(" places")
+  p.write(" layouts")
   p.write(if is_far then ". The model is more than a quarter off in both loops.\n" else ".\n")
   Shell.say(p.text.used())
   p.text.count = 0
@@ -2353,7 +2367,7 @@ struct ToldLoop {
   model: fixed64?
   ns: fixed64?
   passes: fixed64?
-  places: u32          // At how many places the loop was timed,
+  places: u32 as "layouts"    // At how many places the loop was timed,
   lowest: fixed64?     // the call without the loop of empty calls where it took the least
   highest: fixed64?    // and where it took the most,
   spread: fixed64?     // and how many cycles another run may lie from this one.
@@ -2391,7 +2405,7 @@ struct ToldRow {
   highest_rank: u32   // and the highest that the machine has.
   fits_model: bool    // Whether the model is that of this processor,
   is_far: bool?       // and whether it is more than a quarter from this row in both loops, beyond their spread.
-  target: [u8]
+  target: [u8] as "isa"
   cases: u32
   longest: u32
   left_out: u32

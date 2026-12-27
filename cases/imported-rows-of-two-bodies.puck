@@ -1,0 +1,27 @@
+/// Two bodies that each take rows from another module: what the second takes keeps its own number when the bodies are
+/// put together.
+module Other
+
+export struct Pair { left: u32 right: u32 }
+
+export const PAIRS: [Pair; 2] = [Pair(left = 23, right = 29), Pair(left = 31, right = 37)]
+
+export const TABLE: [Pair; 4] = [Pair(left = 2, right = 3), Pair(left = 5, right = 7), Pair(left = 11, right = 13),
+    Pair(left = 17, right = 19)]
+
+export fn twice(x: u32) -> u32 { return wrap(x * 2) }
+
+raw module ImportedRows
+import Other
+
+fn first(i: u32 in 0..=1) -> u32 { return wrap(Other.PAIRS[i].left + Other.twice(x = 1)) }
+
+fn second(i: u32 in 0..=3) -> u32 {
+  let at = address(Other.twice)
+  if u64(at) == 0 { return 0 }
+  return Other.TABLE[i].right
+}
+
+example { first(i = 0) == 25 }
+example { second(i = 2) == 13 }
+example { second(i = 3) == 19 }

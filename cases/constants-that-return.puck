@@ -1,0 +1,17 @@
+/// The block of a constant can end with a `return` on every way.
+module ConstantsThatReturn
+const third: fixed64 = {
+  let x: u32 = 8
+  return fixed64(x) / 3
+}
+const added: u32 = {
+  var x: u32 = 8
+  for i in 0..3u32 { wrap(x += i) }
+  return x
+}
+const chosen: u32 = {
+  if added > 5 { return 7 }
+  return 9
+}
+
+example { raw(third) == 174763 and added == 11 and chosen == 7 }

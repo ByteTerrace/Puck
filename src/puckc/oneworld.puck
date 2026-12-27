@@ -17,6 +17,7 @@ import Running
 import Saves
 import Shell
 import SourceDigests
+import Stores
 import Texts
 import Why
 import Wrongs
@@ -25,7 +26,7 @@ import Wrongs
 positional struct System { word: [u8] processor: [u8] }
 const systems: [System] = [("windows", "x86-64"), ("linux", "x86-64"), ("web", "web")]
 
-// What the code of a world is made for: the word behind `--end`, or nothing, and how it is said.
+// What the code of a world is made for: the target of the test, or nothing, and how it is said.
 positional struct Form { word: [u8] said: [u8] }
 const forms: [Form] = [
   ("", "for this processor"),
@@ -597,7 +598,9 @@ positional fn run(m: &Shell.Shell, folder: [u8], out: [u8], form: Form, count: [
     m.room.push(&words, Shell.Path(text = one))
   }
   for one in more { m.room.push(&words, Shell.Path(text = one)) }
-  if form.word != "" { for one in stack(["--end", form.word]) { m.room.push(&words, Shell.Path(text = one)) } }
+  if form.word != "" {
+    for one in Running.target_options(&m, form.word) { m.room.push(&words, Shell.Path(text = one)) }
+  }
   let told = stack(Lists.List(u8))
   if Running.play_with(&m, words.used(), &told) != 0 { return "" }
   // What was recorded, and where, says nothing of how it ended.
@@ -659,7 +662,7 @@ positional fn replay_each(m: &Shell.Shell, store: [u8], from: [u8], recorded: [S
   let words = stack(Lists.List([u8]))
   m.room.push_all(&words, ["run", store, "--ticks", unreached])
   // Around the switches the node also runs ticks once more, as it does after a fault.
-  if both.changed != "" { m.room.push(&words, "--twice") }
+  if both.changed != "" { m.room.push(&words, "--verify-replay") }
   for one in recorded {
     let bytes = m.read(m.room.joined([from, "/saves/", one.digest])) else ""
     if not m.write(m.room.joined([store, "/saves/", one.digest]), bytes, false) { return "" }
@@ -670,7 +673,7 @@ positional fn replay_each(m: &Shell.Shell, store: [u8], from: [u8], recorded: [S
     }
   }
   let said = m.room.joined([store, "/played.txt"])
-  let code = run_program(&m, m.room.joined([store, Running.host_name, Shell.suffix]), words.used(), said)
+  let code = run_program(&m, m.room.joined([store, Stores.host_name, Shell.suffix]), words.used(), said)
   if code != 0 { return "" }
   // The worlds of one instant say theirs in any order.
   let all = stack(Lists.List(Shell.Path))
@@ -807,7 +810,8 @@ positional fn tell_parting(
   let are_there = if tape == ""
       then run_to(&m, folder, one, forms[0], m.room.decimal(count), ["--fresh"])
           and run_to(&m, folder, other, form, m.room.decimal(count), ["--fresh"])
-      else run_replay(&m, folder, one, short, []) and run_replay(&m, folder, other, short, ["--end", form.word])
+      else run_replay(&m, folder, one, short, [])
+          and run_replay(&m, folder, other, short, Running.target_options(&m, form.word))
   if are_there {
     let _ = Why.tell_saves(&m, folder, family, one, other, forms[0].said, form.said, false)
   }

@@ -33,6 +33,10 @@ export struct Snag {
   now: u64 = 0
 }
 
+/// The most threads and the most rows of a [Loom].
+export const widest = 1024
+export const longest = 4096
+
 /// `H` rows of `W` threads. Use the operations here to change it.
 export struct Loom {
   /// What is left of each tick, at the row `tick % H`. All zeros are a row that vanished, or that never was.
@@ -47,7 +51,7 @@ export struct Loom {
   snags: u32 = 0
   /// The first thread that was left. It stays until [clear].
   snag: Snag? = none
-} where W in 1..=1024, H in 1..=4096
+} where W in 1..=widest, H in 1..=longest
 
 /// Weaves the row of [tick], in the place of the one that is `H` ticks older. A row that still waits is woven anew, and
 /// the last one counts, as where a tick ahead is predicted again.
@@ -55,7 +59,7 @@ export fn weave(
   to: &Loom(W, H),
   tick: u32,
   threads: [u64],
-) where W in 1..=1024, H in 1..=4096 where length(threads) == W {
+) where W in 1..=widest, H in 1..=longest where length(threads) == W {
   let at = tick % H
   for k in 0..W { to.cloth[at][k] = threads[k] }
   to.ticks[at] = tick
@@ -74,7 +78,7 @@ export fn unweave(
   to: &Loom(W, H),
   tick: u32,
   threads: [u64],
-) -> bool? where W in 1..=1024, H in 1..=4096 where length(threads) == W {
+) -> bool? where W in 1..=widest, H in 1..=longest where length(threads) == W {
   let at = tick % H
   if not to.woven[at] or to.ticks[at] != tick { return none }
   to.woven[at] = false
@@ -103,7 +107,7 @@ workload(tick: u32) {
 }
 
 /// Takes the row of [tick] out without a look at it, as where time goes back several ticks at once.
-export fn cut(to: &Loom(W, H), tick: u32) where W in 1..=1024, H in 1..=4096 {
+export fn cut(to: &Loom(W, H), tick: u32) where W in 1..=widest, H in 1..=longest {
   let at = tick % H
   if not to.woven[at] or to.ticks[at] != tick { return }
   to.woven[at] = false
@@ -111,7 +115,7 @@ export fn cut(to: &Loom(W, H), tick: u32) where W in 1..=1024, H in 1..=4096 {
 }
 
 /// Empties the cloth and forgets the snag.
-export fn clear(to: &Loom(W, H)) where W in 1..=1024, H in 1..=4096 {
+export fn clear(to: &Loom(W, H)) where W in 1..=widest, H in 1..=longest {
   for i in 0..H {
     to.woven[i] = false
     to.ticks[i] = 0

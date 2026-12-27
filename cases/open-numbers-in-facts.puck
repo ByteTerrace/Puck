@@ -1,0 +1,24 @@
+/// What a struct says of a number that it leaves open holds for each type with the number that this has there.
+module Closed
+struct Ring { of: [i32; N] first: u32 count: u32 } where N in 1..=64 where count <= N and first < N
+
+fn set(to: &Ring(N), at: u32 in 0..N) where N in 1..=64 { to.first = at }
+
+fn put(to: &Ring(8), at: u32 in 0..8) { to.first = at }
+
+fn first(of: &Ring(8)) -> u32 in 0..8 { return of.first }
+
+fn any_first(of: &Ring(N)) -> u32 in 0..N where N in 1..=64 { return of.first }
+
+// The two leave a number open each, and both call it the same.
+fn moved(to: &Ring(8), from: &Ring(N)) where N in 1..=8 { to.first = from.first }
+
+example {
+  let small = stack(Ring(8))
+  let one = stack(Ring(3))
+  put(to = &small, at = 7)
+  set(to = &one, at = 2)
+  first(of = &small) == 7 and any_first(of = &one) == 2
+  moved(to = &small, from = &one)
+  first(of = &small) == 2
+}

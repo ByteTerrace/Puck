@@ -1,0 +1,667 @@
+/// Makes good code of right code: takes the steps of a program and gives steps again that do the same with less, in
+/// front of all targets. Each function goes through two walks, the ones that it calls before it: `Rewriting` reads it
+/// into a pool of values and simplifies it on the way, and `Pourings` writes what is needed of that.
+///
+/// A function that holds a secret (`spec/secrets.md`) stays as it is, and so does one of a shader and one that leaves a
+/// type open. A function that the walks cannot take stays as it was too, and [Polish.left] counts those.
+raw module Polishing
+import Arenas
+import Clearings
+import Crews
+import Forks
+import Lists
+import OperatorRules
+import Pages
+import Pir
+import Pools
+import Pourings
+import Rewriting
+import Rules
+import Scouting
+import Spans
+import Supplies
+
+const nowhere: u32 = Pir.nowhere
+const first_bytes: u64 = 1 << 24
+
+/// What to do.
+export struct Order {
+  calls: bool = true           /// Whether functions go into their callers.
+  most: u32 = 12               /// Up to how many steps they go in everywhere.
+  leaf: u32 = 80               /// The same in loops, for one without loops and calls.
+  copies: u32 = 160            /// How many steps all copies of a larger one may add.
+  known: u32 = 480             /// How many may be left of one of whose arguments some are known.
+  /// The symbols of the functions that somebody calls from outside. What none of them reaches is left out. Without any
+  /// all functions stay.
+  roots: [u32] = []
+  /// Whether the new code takes the place of the old one. Then a copy of the module has no code any more
+  /// ([forgets_code]), and who wants to know something of the old code has to ask before: how many secrets a function
+  /// erased, say.
+  writes_over: bool = false
+  crew: Crews.Crew = Crews.Crew()   /// The threads, none for one function after the other. Each needs a deep stack.
+  again: u32 = 0               /// How often the walks run once more over each function, to see what they missed.
+}
+
+/// What came of it.
+export struct Polish {
+  functions: u32 = 0           /// How many functions were walked through,
+  left: u32 = 0                /// how many of those the walks could not take,
+  changed: u32 = 0             /// and how many changed when the walks ran once more.
+}
+
+// How far the list of functions is with one.
+struct Met { function: u32 = 0 step: u32 = 0 }
+
+// What the threads share. Nobody writes [m] before all functions are done: each thread keeps what it made in memory of
+// its own. What stands behind [gate] is changed by who holds it.
+struct Desk {
+  m: &[Pir.Module]              // Alone in a view, as [tables].
+  tables: &[Pools.Table]
+  by: &[Pages.System]
+  order: Order
+  callees: &[Scouting.Callee]   // By symbol. A row is written by who works on the function, before that is done.
+  has_secret: [bool]
+  bodies: &[Pir.Body]           // By the row of the function its code, and whether that is new.
+  is_new: &[bool]
+  calls: [Spans.Span]           // By row the functions that wait for that one, in [callers].
+  callers: [u32]
+  gate: Crews.Gate
+  waits: &[u32]                 // Of each function how many that it calls are not done yet.
+  ready: &[u32]                 // Those that wait for none, of which there are
+  count: u32
+  left: u32                     // How many are not done yet.
+}
+
+// What one thread works with. What it made lies in [kept], and what the first walk of a function gave to the second one
+// in [half], which is empty again behind the function.
+struct Hand {
+  desk: ptr
+  work: Arenas.Arena
+  half: Arenas.Arena
+  kept: Arenas.Arena
+  is_open: bool
+  is_short: bool
+  told: Polish
+}
+
+// The most threads, and the most functions of a program.
+const most_hands: u32 = 256
+const most: u32 = 1 << 24
+
+/// Does so with all functions of [m] on as many threads as [Order.crew] lends. Returns `false` if there is no memory,
+/// and then [m] is not to be used.
+///
+/// The lists of [m] get their memory from [rows]. With [Order.writes_over] the new code takes the place of the old one
+/// in them, since both at once are the most memory that the compiler ever has.
+///
+/// A function is worked on once those that it calls are done, so what comes of it hangs on them alone and on nobody's
+/// time. All of it is put into [m] in the order of the functions.
+export positional fn run(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages.System, order: Order, told: &Polish) -> bool {
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, first = first_bytes) { return false }
+  let notes = stack(Supplies.Supply)
+  notes.open(&arena.source)
+  let is_done = works(&m, &notes, &rows, &by, order, &told)
+  arena.close()
+  return is_done and not notes.short and not rows.short
+}
+
+positional fn works(
+  m: &Pir.Module,
+  notes: &Supplies.Supply,
+  rows: &Supplies.Supply,
+  by: &Pages.System,
+  order: Order,
+  told: &Polish,
+) -> bool {
+  let count = m.functions.count
+  if count == 0 { return true }
+  // A struct with a `ptr` is no data, so its room is taken as words.
+  let words: &[u64] = notes.zeros(size(Desk) / 8 + 1)
+  let tables: &[Pools.Table] = notes.zeros(1)
+  let callees: &[Scouting.Callee] = notes.zeros(m.symbols.count)
+  let has_secret: &[bool] = notes.zeros(m.symbols.count)
+  if length(words) == 0 or not rules(&notes, tables) { return false }
+  finds(&m, &notes, callees, has_secret)
+  // The guard of a program for ISA 2 is made for every processor, and all that goes into it too. So what it guards, a
+  // root like itself, stays a function of its own.
+  for symbol in order.roots { if let of = &callees[symbol] { of.stays = true } }
+  let d = &view_from_pointer(&[Desk], address(words), 1)[0]
+  d.m = view_from_pointer(&[Pir.Module], address(m), 1)
+  d.tables = tables
+  d.by = view_from_pointer(&[Pages.System], address(by), 1)
+  d.order = order
+  d.callees = callees
+  d.has_secret = has_secret
+  d.bodies = notes.zeros(count)
+  d.is_new = notes.zeros(count)
+  d.waits = notes.zeros(count)
+  d.ready = notes.zeros(count)
+  d.left = count
+  if notes.short { return false }
+  for k in 0..count {
+    let body = &d.bodies[k] else { return false }
+    let f = m.functions.get(k) else { return false }
+    if not Pir.show(of = &m, function = f, to = &body) { return false }
+  }
+  plans(&d, &m, &notes)
+  let cores = min(min(if order.crew.call == 0 then 1 else order.crew.cores, count), most_hands)
+  let room: &[u64] = notes.zeros(u64(max(cores, 1)) * (size(Hand) / 8 + 1))
+  let hands = view_from_pointer(&[Hand], address(room), max(cores, 1))
+  if notes.short { return false }
+  let all = stack(Lists.List(u64))
+  for k in 0..length(hands) {
+    let hand = &hands[k]
+    hand.desk = address(d)
+    notes.push(&all, u64(address(hand)))
+  }
+  Crews.try_run(order.crew, address(work), all.used())
+  // What is left where no thread had memory to begin with.
+  if d.left != 0 { let _ = work(given = address(hands)) }
+  var fits = d.left == 0
+  for k in 0..length(hands) {
+    let hand = &hands[k]
+    fits = fits and not hand.is_short
+    told.functions = sat(told.functions + hand.told.functions)
+    told.left = sat(told.left + hand.told.left)
+    told.changed = sat(told.changed + hand.told.changed)
+  }
+  if fits { joins(&d, &m, &rows, &notes) }
+  for k in 0..length(hands) {
+    let hand = &hands[k]
+    if not hand.is_open { continue }
+    hand.work.close()
+    hand.half.close()
+    hand.kept.close()
+  }
+  return fits
+}
+
+// Notes for which functions each one waits. One that calls itself through others does not wait for the one of these
+// that is met last ([orders]), and finds a call of that as one of which nothing is known.
+positional fn plans(d: &Desk, m: &Pir.Module, notes: &Supplies.Supply) {
+  let count = m.functions.count
+  let list = stack(Lists.List(u32))
+  orders(&m, &notes, d.callees, &list)
+  let place: &[u32] = notes.zeros(count)
+  for nth in 0..list.count { Pools.note(&place, list.get(nth) else 0, nth) }
+  let spans: &[Spans.Span] = notes.zeros(count)
+  var callers: &[u32] = []
+  for round in 0..2 {
+    for k in 0..count {
+      let body = &d.bodies[k] else { break }
+      for step in body.steps {
+        if step.op != .call and step.op != .split { continue }
+        let row = (d.callees[step.symbol] else Scouting.Callee()).row
+        if row == 0 or (place[row - 1] else 0) >= (place[k] else 0) { continue }
+        let to = &spans[row - 1] else { continue }
+        if round == 0 {
+          to.count = sat(to.count + 1)
+          Pools.note(&d.waits, k, sat((d.waits[k] else 0) + 1))
+        } else {
+          Pools.note(&callers, u64(to.at) + to.count, k)
+          to.count = sat(to.count + 1)
+        }
+      }
+    }
+    if round == 1 { break }
+    var at: u32 = 0
+    for k in 0..length(spans) {
+      let own = spans[k].count
+      spans[k] = Spans.Span(at = at)
+      at = sat(at + own)
+    }
+    callers = notes.zeros(at)
+  }
+  d.calls = spans
+  d.callers = callers
+  // The first ones of the order are taken first, which are the last ones of the list.
+  for back in 0..list.count {
+    let row = list.get(i64(list.count) - 1 - back) else { break }
+    if (d.waits[row] else 1) != 0 { continue }
+    Pools.note(&d.ready, d.count, row)
+    d.count = sat(d.count + 1)
+  }
+}
+
+// Works on one function after the other that waits for none, until all are done.
+fn work(given: ptr) -> u32 {
+  let h = &view_from_pointer(&[Hand], given, 1)[0]
+  let d = &view_from_pointer(&[Desk], h.desk, 1)[0]
+  if not h.is_open {
+    let by = &d.by[0] else { return 0 }
+    let has_both = h.work.open(by = &by, first = first_bytes) and h.half.open(by = &by, first = first_bytes)
+    if not has_both or not h.kept.open(by = &by, first = first_bytes) { return 0 }
+    h.is_open = true
+  }
+  let crew = d.order.crew
+  Crews.hold(crew, &d.gate)
+  while d.left != 0 unbounded {
+    if d.count == 0 {
+      Crews.wait(crew, &d.gate)
+      continue
+    }
+    d.count = sat(d.count - 1)
+    let row = d.ready[d.count] else { break }
+    Crews.let_go(crew, &d.gate)
+    function(&d, &h, row)
+    h.work.reset(to = 0)
+    h.half.reset(to = 0)
+    Crews.hold(crew, &d.gate)
+    for one in Spans.each(span = d.calls[row] else Spans.Span(), items = d.callers) {
+      let left: u32 = sat((d.waits[one] else 1) - 1)
+      Pools.note(&d.waits, one, left)
+      if left != 0 { continue }
+      Pools.note(&d.ready, d.count, one)
+      d.count = sat(d.count + 1)
+    }
+    d.left = sat(d.left - 1)
+    Crews.ring(crew, &d.gate)
+  }
+  Crews.let_go(crew, &d.gate)
+  return 0
+}
+
+// Puts what was made into [m], in the order of the functions, and leaves out those that nobody calls any more.
+positional fn joins(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, notes: &Supplies.Supply) {
+  let count = m.functions.count
+  let is_met: &[bool] = notes.zeros(count)
+  let open = stack(Lists.List(u32))
+  let has_roots = length(d.order.roots) != 0
+  for k in 0..count {
+    let f = m.functions.get(k) else { break }
+    // Who asked for all functions gets all, and what a shader has is called by no step.
+    let is_root = not has_roots or f.stage != .none or f.effect == .gpu or f.inbound != .puck
+        or any(for symbol in d.order.roots { symbol == f.name })
+    if not is_root { continue }
+    Pools.note(&is_met, k, true)
+    notes.push(&open, k)
+  }
+  while open.count > 0 bound greatest(u32) {
+    let k = open.pop() else { break }
+    let body = &d.bodies[k] else { break }
+    for step in body.steps {
+      if step.op != .call and step.op != .split and step.op != .address { continue }
+      let row = (d.callees[step.symbol] else Scouting.Callee()).row
+      if row == 0 { continue }
+      let had = is_met[row - 1] else { continue }
+      if had { continue }
+      Pools.note(&is_met, row - 1, true)
+      notes.push(&open, row - 1)
+    }
+  }
+  // What stays as it was lies in the lists that are written anew. It is little: functions with secrets and of shaders.
+  let whole = stack(Pir.Body)
+  var sizes = Sizes()
+  for k in 0..count {
+    if not (is_met[k] else false) { continue }
+    let body = &d.bodies[k] else { break }
+    if not (d.is_new[k] else false) {
+      whole = body
+      copies(&notes, whole, &body)
+    }
+    sat(sizes.steps += length(body.steps))
+    sat(sizes.values += length(body.values))
+    sat(sizes.regions += length(body.regions))
+    sat(sizes.operands += length(body.operands))
+    sat(sizes.numbers += length(body.numbers))
+    sat(sizes.names += length(body.names))
+  }
+  if notes.short { return }
+  if not d.order.writes_over { forgets_code(&m) }
+  m.steps.clear()
+  m.values.clear()
+  m.regions.clear()
+  m.operands.clear()
+  m.numbers.clear()
+  m.names.clear()
+  rows.reserve(&m.steps, sizes.steps)
+  rows.reserve(&m.values, sizes.values)
+  rows.reserve(&m.regions, sizes.regions)
+  rows.reserve(&m.operands, sizes.operands)
+  rows.reserve(&m.numbers, sizes.numbers)
+  rows.reserve(&m.names, sizes.names)
+  // The list may be that of another module too, which still has all of them.
+  let all = m.functions.used()
+  m.functions = Lists.List(memory = [])
+  for k in 0..count {
+    if not (is_met[k] else false) { continue }
+    let f = all[k] else { break }
+    rows.push(&m.functions, f)
+    if let body = &d.bodies[k] { takes(&m, &rows, sat(m.functions.count - 1), &body) }
+  }
+}
+
+// How many rows of each kind the new code has.
+struct Sizes { steps: u64 = 0 values: u64 = 0 regions: u64 = 0 operands: u64 = 0 numbers: u64 = 0 names: u64 = 0 }
+
+// Has [to] be the code [from] in memory of [room]. What else [to] has stays.
+positional fn copies(room: &Supplies.Supply, from: Pir.Body, to: &Pir.Body) {
+  to.steps = room.copy(from.steps)
+  to.values = room.copy(from.values)
+  to.regions = room.copy(from.regions)
+  to.operands = room.copy(from.operands)
+  to.numbers = room.copy(from.numbers)
+  to.names = room.copy(from.names)
+}
+
+/// Has [m], a copy of a module that went through [run], have no code: what it showed is not there any more.
+export positional fn forgets_code(m: &Pir.Module) {
+  m.steps = Lists.List(memory = [])
+  m.values = Lists.List(memory = [])
+  m.regions = Lists.List(memory = [])
+  m.operands = Lists.List(memory = [])
+  m.numbers = Lists.List(memory = [])
+  m.names = Lists.List(memory = [])
+}
+
+// Reads the rules of the operators, and finds those of each operation: the ones whose left side begins with it, or with
+// the same question asked the other way round.
+positional fn rules(room: &Supplies.Supply, to: &[Pools.Table]) -> bool {
+  let table = &to[0] else { return false }
+  if Rules.read(text = OperatorRules.table, to = &table.terms, from = &room.from) != none { return false }
+  room.push(&table.of, Spans.Span())
+  for number in 1u32..256 {
+    let first = table.rows.count
+    var at: u32 = 0
+    while at < table.terms.count bound greatest(u32) {
+      let whole = table.terms.get(at) else { break }
+      let left = table.terms.get(i64(at) + 1) else { break }
+      let op: Pir.Op = if left.is == .type then .convert else left.op
+      if u8(op) == number or u8(op.mirrored()) == number { room.push(&table.rows, at) }
+      wrap(at += max(whole.size, 1))
+    }
+    room.push(&table.of, Spans.since(at = first, end = table.rows.count))
+  }
+  return not room.short
+}
+
+// Whether a function says of a secret, or of secrets behind an address.
+positional fn is_marked(params: [Pir.Param], gives: [Pir.Outcome]) -> bool {
+  return any(for one in params { one.secret or one.hides != 0 }) or any(for one in gives { one.secret or one.hides != 0 })
+}
+
+// Notes what is known of each function without its callees.
+positional fn finds(
+  m: &Pir.Module,
+  notes: &Supplies.Supply,
+  callees: &[Scouting.Callee],
+  has_secret: &[bool],
+) {
+  for k in 0..m.tables.count {
+    let one = m.tables.get(k) else { break }
+    if let of = &callees[one.name] { of.table = k + 1 }
+  }
+  for one in m.externals.used() {
+    let params = one.params.of(m.params.used()) else []
+    Pools.note(&has_secret, one.name, is_marked(params, one.outcomes.of(m.outcomes.used()) else []))
+  }
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    let of = &callees[f.name] else { continue }
+    of.row = k + 1
+    let params = f.params.of(m.params.used()) else []
+    let secret = is_marked(params, f.gives.of(m.outcomes.used()) else [])
+    Pools.note(&has_secret, f.name, secret)
+    of.stays = secret or f.stage != .none or f.inbound != .puck or f.depth != 0 or f.calls != 0 or f.takes.count != 0
+        or f.effect == .gpu
+    of.size = greatest(u32)
+  }
+  // What calls a function that works with secrets is held to the last check for that, which follows no call of the
+  // system. So it stays a function of its own: what runs first in a program calls the system, and would take it in.
+  let works: &[bool] = notes.zeros(m.functions.count)
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    let steps = f.steps.of(m.steps.used()) else []
+    Pools.note(&works, k, (has_secret[f.name] else true) or holds_secrets(steps, has_secret))
+  }
+  for f in m.functions.used() {
+    for step in Spans.each(span = f.steps, items = m.steps.used()) {
+      if step.op != .call { continue }
+      let row = (callees[step.symbol] else Scouting.Callee()).row
+      let is_one = if row == 0 then (has_secret[step.symbol] else true) else (works[row - 1] else true)
+      if not is_one { continue }
+      if let of = &callees[f.name] { of.stays = true }
+      break
+    }
+  }
+  for one in m.functions.used() {
+    for step in Spans.each(span = one.steps, items = m.steps.used()) {
+      if step.op == .call or step.op == .split {
+        if let of = &callees[step.symbol] {
+          of.calls = sat(of.calls + (if step.op == .split then 2 else 1))
+        }
+      }
+    }
+  }
+}
+
+// Puts the rows of all functions into [to], each behind those that it calls. One that is met while it is open calls
+// itself, and stays a call.
+positional fn orders(m: &Pir.Module, room: &Supplies.Supply, callees: [Scouting.Callee], to: &Lists.List(u32)) {
+  let is_met: &[bool] = room.zeros(m.functions.count)
+  let open = stack(Lists.List(Met))
+  for k in 0..m.functions.count {
+    let is_old = is_met[k] else true
+    if is_old { continue }
+    is_met[k] = true else { continue }
+    room.push(&open, Met(function = k))
+    while open.count > 0 bound greatest(u32) {
+      let top = &open.used()[open.count - 1] else { break }
+      let f = m.functions.get(top.function) else { break }
+      if top.step >= f.steps.count {
+        room.push(&to, top.function)
+        let _ = open.pop()
+        continue
+      }
+      let step = m.steps.get(i64(f.steps.at) + top.step) else Pir.Step()
+      top.step = sat(top.step + 1)
+      if step.op != .call and step.op != .split { continue }
+      let row = (callees[step.symbol] else Scouting.Callee()).row
+      if row == 0 { continue }
+      let had = is_met[row - 1] else { continue }
+      if had { continue }
+      Pools.note(&is_met, row - 1, true)
+      room.push(&open, Met(function = row - 1))
+    }
+  }
+}
+
+// Whether [f] is walked through, and what is known of its steps.
+positional fn is_taken(f: Pir.Function, body: &Pir.Body, has_secret: [bool]) -> bool {
+  if f.stage != .none or f.effect == .gpu or f.takes.count != 0 or (has_secret[f.name] else true) { return false }
+  return not holds_secrets(body.steps, has_secret)
+}
+
+// Whether one of [steps] is a buffer that hides secrets, or hands them over.
+positional fn holds_secrets(steps: [Pir.Step], has_secret: [bool]) -> bool {
+  return any(for step in steps {
+    (step.op == .stack and step.shape != 0)
+        or step.op == .reveal
+        or (step.op == .call and (has_secret[step.symbol] else true))
+  })
+}
+
+// Works on the function in the row [at].
+positional fn function(d: &Desk, h: &Hand, at: u32) {
+  let m = &d.m[0] else { return }
+  let f = m.functions.get(at) else { return }
+  let body = &d.bodies[at] else { return }
+  let of = &d.callees[f.name] else { return }
+  if is_taken(f, &body, d.has_secret) {
+    h.told.functions = sat(h.told.functions + 1)
+    // What a buffer of a function that went in opened is found by the second round.
+    for round in 0..2 + min(d.order.again, 6) {
+      let had = length(body.steps)
+      // Behind the first round comes another one if a call went in.
+      let did = goes(&d, &h, f, &body, round > 0 or d.order.again != 0)
+      h.work.reset(to = 0)
+      if did == .failed {
+        h.told.left = sat(h.told.left + 1)
+        // What the first round made of it would go with [Hand.half].
+        if round > 0 {
+          let kept = stack(Supplies.Supply)
+          kept.open(&h.kept.source)
+          let made = stack(body)
+          copies(&kept, made, &body)
+          if kept.short { h.is_short = true }
+        }
+        break
+      }
+      Pools.note(&d.is_new, at, true)
+      if did == .done and round == 0 and d.order.again == 0 { break }
+      if round == 1 {
+        if length(body.steps) != had { h.told.changed = sat(h.told.changed + 1) }
+        if d.order.again == 0 { break }
+      }
+    }
+  } else {
+    // What it holds is said in its own steps, and would be said nowhere in a caller.
+    of.stays = true
+  }
+  counts(&h, f, &body, d.callees, &of)
+}
+
+// What one walk of a function came to.
+enum Did: u8 { failed = 0 done = 1 more = 2 }
+
+// Walks through [f], whose code is [body], and has that be what comes of it. Where that fails it stays what it was.
+// That stays if [is_last] or if no call went in, and else only until the function is done.
+positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body, is_last: bool) -> Did {
+  let w = stack(Rewriting.Walker)
+  w.p.room.open(&h.work.source)
+  w.p.table = d.tables
+  w.callees = d.callees
+  w.bodies = d.bodies
+  let order = d.order
+  w.order = Rewriting.Order(calls = order.calls, most = order.most, leaf = order.leaf, copies = order.copies)
+  w.order.known = order.known
+  Rewriting.walk(&w, d.m, f, body)
+  if w.fails or w.p.room.short { return .failed }
+  Clearings.run(&w.p)
+  let to = stack(Pourings.Rows)
+  if not Pourings.pour(&w.p, &body, &to) { return .failed }
+  let kept = stack(Supplies.Supply)
+  kept.open(if is_last or not w.took then &h.kept.source else &h.half.source)
+  let made = stack(body)
+  made.steps = kept.copy(to.steps.used())
+  made.values = kept.copy(to.values.used())
+  made.regions = kept.copy(to.regions.used())
+  made.operands = kept.copy(to.operands.used())
+  made.numbers = kept.copy(to.numbers.used())
+  made.names = kept.copy(to.names.used())
+  if kept.short {
+    h.is_short = true
+    return .failed
+  }
+  body = made
+  return if w.took then .more else .done
+}
+
+// Has the function in the row [at] have the code [body], behind all that is there.
+positional fn takes(m: &Pir.Module, rows: &Supplies.Supply, at: u32, body: &Pir.Body) {
+  let code = stack(Pir.begin(of = &m))
+  rows.push_all(&m.steps, body.steps)
+  rows.push_all(&m.values, body.values)
+  rows.push_all(&m.regions, body.regions)
+  rows.push_all(&m.operands, body.operands)
+  rows.push_all(&m.numbers, body.numbers)
+  rows.push_all(&m.names, body.names)
+  Pir.finish(of = &m, function = &code)
+  if let row = &m.functions.used()[at] { Pir.take_code(function = &row, rows = code) }
+}
+
+/// Makes one step of the branches that together ask one number for constants ([Forks]), in all functions of [m] that
+/// [run] would take. It comes behind all that changes steps, in front of the target. Returns `false` if there is no
+/// memory.
+export positional fn ways(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages.System) -> bool {
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, first = first_bytes) { return false }
+  let notes = stack(Supplies.Supply)
+  notes.open(&rows.from)
+  let callees: &[Scouting.Callee] = notes.zeros(m.symbols.count)
+  let has_secret: &[bool] = notes.zeros(m.symbols.count)
+  finds(&m, &notes, callees, has_secret)
+  var fits = true
+  for at in 0..m.functions.count {
+    let one = m.functions.get(at) else { break }
+    let f = stack(Forks.Finder)
+    let to = stack(Pourings.Rows)
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &m, function = one, to = &body) or not is_taken(one, &body, has_secret) { continue }
+    f.room.open(&arena.source)
+    if Forks.run(&f, body, &to) {
+      body.steps = to.steps.used()
+      body.values = to.values.used()
+      body.regions = to.regions.used()
+      body.operands = to.operands.used()
+      body.numbers = to.numbers.used()
+      body.names = to.names.used()
+      takes(&m, &rows, at, &body)
+    }
+    fits = fits and not f.room.short
+    arena.reset(to = 0)
+  }
+  arena.close()
+  return fits and not notes.short and not rows.short
+}
+
+// So many places behind its parameters are said of a function apart. Of one with more it is only said behind which.
+const most_touches: u32 = 16
+
+// Says of the function [f], which is done and has the code [body], what its callers ask, in its row [to] of [callees].
+positional fn counts(h: &Hand, f: Pir.Function, body: &Pir.Body, callees: [Scouting.Callee], to: &Scouting.Callee) {
+  var of = to
+  of.size = 0
+  for step in body.steps {
+    let op = step.op
+    // A function that is not done yet waits for this one ([plans]). A caller of this one need not wait for it: with
+    // this code in its place it would find that one done or not as the threads happen to run.
+    if op == .call or op == .split {
+      let other = callees[step.symbol] else Scouting.Callee()
+      if other.row != 0 and not other.is_done and step.symbol != f.name { of.stays = true }
+    }
+    if not Scouting.takes_time(op) { continue }
+    of.size = sat(of.size + 1)
+    if op == .loop { of.has_loops = true }
+    if op == .stack { sat(of.buffers += u64(max(step.number, 0))) }
+    if op == .call or op == .call_pointer or op == .split { of.has_calls = true }
+  }
+  let room = stack(Supplies.Supply)
+  room.open(&h.work.source)
+  let s = stack(Scouting.Scout)
+  Scouting.scout(&s, &room, &body, callees, false)
+  of.reads = s.reads
+  of.goes_beyond = s.goes_beyond
+  of.keeps = s.keeps
+  let touches = stack(Lists.List(Scouting.Touch))
+  // With the places that are written, and if they are many without them.
+  for round in 0..2 {
+    touches.clear()
+    for one in s.writes.used() {
+      // Its own buffers are gone when it returns.
+      if one.base != nowhere and (s.buffer_of[one.base] else 0) != 0 { continue }
+      if one.base >= f.params.count {
+        of.goes_beyond = true
+        continue
+      }
+      let row = if round == 0 then Scouting.Touch(param = one.base, at = one.at, bytes = one.bytes)
+          else Scouting.Touch(param = one.base)
+      if not any(for it in touches.used() { it == row }) { room.push(&touches, row) }
+      if round == 0 and touches.count > most_touches { break }
+    }
+    if touches.count <= most_touches { break }
+  }
+  let shares = stack(Lists.List(Scouting.Share))
+  Scouting.shares(&room, &body, callees, &shares)
+  let kept = stack(Supplies.Supply)
+  kept.open(&h.kept.source)
+  of.touches = kept.copy(touches.used())
+  of.shares = kept.copy(shares.used())
+  if room.short or kept.short {
+    h.is_short = true
+    return
+  }
+  of.is_done = true
+  to = of
+}

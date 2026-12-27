@@ -32,7 +32,7 @@ const holds = (what, is_so) => {
 // ---- The browser
 
 const profile = mkdtempSync(join(tmpdir(), 'visits-'));
-const server = spawn(puckc, ['page', '--out', folder, '--made', '--port', `${port}`], { stdio: 'ignore' });
+const server = spawn(puckc, ['page', '--out', folder, '--serve-existing', '--port', `${port}`], { stdio: 'ignore' });
 const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
   '--enable-unsafe-webgpu', `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 let socket, last = 0;
@@ -230,6 +230,23 @@ const edits = async () => {
   }
 };
 
+// Somebody types in one file and shows another one before the edit went on.
+const other_file = async () => {
+  await visit('');
+  await played();
+  await look(`{
+    const text = document.getElementById('text'), world = document.getElementById('world');
+    text.value += '// typed last\\n';
+    text.dispatchEvent(new Event('input'));
+    world.value = 'reader';
+    world.dispatchEvent(new Event('change'));
+  }`);
+  await sleep(1000);
+  const files = await files_kept(), typed = files.get('/worlds/caller/caller.puck') ?? '';
+  holds('an edit goes to the file in which it was typed', typed.includes('world caller') && typed.endsWith('// typed last\n'));
+  holds('and to no other one', !files.has('/worlds/reader/reader.puck'));
+};
+
 let code = 1;
 try {
   await connect();
@@ -239,6 +256,7 @@ try {
   await data();
   version();
   await edits();
+  await other_file();
   code = failed ? 1 : 0;
 } catch (error) {
   console.log(`FAIL  ${error.message}`);

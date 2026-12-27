@@ -1,0 +1,15 @@
+// A number with a sign can lie past what 32 bits count, and that it may be below zero makes the loop no shorter.
+module Ends
+struct Row { number: i64 = 0 }
+fn far(i: Row) -> u64 {
+  var all: u64 = 0
+  // says R009
+  for j in 0..i.number { all = wrap(all + 1) }
+  return all
+}
+fn near(i: Row) -> u64 {
+  if i.number > 9 { return 0 }
+  var all: u64 = 0
+  for j in 0..i.number { all = wrap(all + 1) }
+  return all
+}

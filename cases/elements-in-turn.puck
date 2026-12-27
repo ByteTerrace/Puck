@@ -99,3 +99,24 @@ export positional fn reset_first(all: &[Desk]) -> u32 {
   }
   return sum
 }
+example {
+  let one = stack([u8; 64])
+  let two = stack([u8; 64])
+  let three = stack([u8; 64])
+  let all = stack([Desk; 3])
+  all[0].a.over(one)
+  all[1].a.over(two)
+  all[2].a.over(three)
+  filled_again(&all, 0) == 1
+  filled_again(&all, 3) == 0
+  by_calls(&all) == 1
+  given_another(&all, "x") == 'x'
+  let hall = stack(Hall)
+  hall.desks = &all
+  in_a_member(&hall) == 1
+  in_turn(&all) == 6
+  by_a_name(&all) == 6
+  of_a_fixed_number(&all) == 6
+  in_one_call(&all) == 6
+  reset_first(&all) == 6
+}

@@ -5,7 +5,6 @@ import Fingerprints
 import Identities
 import Json
 import Lists
-import Sessions
 import Shell
 import Supplies
 import Texts
@@ -22,6 +21,9 @@ const most_lines: u32 = 16
 /// each array.
 export struct Told { room: Supplies.Supply text: Lists.List(u8) }
 
+/// A layout of a plan: its name, which is its digest, and its bytes.
+export struct Layout { name: [u8] text: [u8] }
+
 /// The arena in the snapshot [bytes] of a checkpoint, behind its head.
 export positional fn arena_of(bytes: [u8]) -> [u8] { return bytes[Identities.snapshot_head_bytes..] else "" }
 
@@ -30,7 +32,7 @@ export positional fn arena_of(bytes: [u8]) -> [u8] { return bytes[Identities.sna
 export positional fn say(
   m: &Shell.Shell,
   plan: &Blueprints.Plan,
-  layouts: [Sessions.Layout],
+  layouts: [Layout],
   arena: [u8],
   to: &Lists.List(u8),
   shows: bool,

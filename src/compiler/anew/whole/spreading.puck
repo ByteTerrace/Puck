@@ -1,0 +1,329 @@
+/// Reads the bodies that need nothing of each other, on as many cores as a crew lends: each core has a writer of its own,
+/// with a copy of the rows that a body appends to, and nobody writes the module meanwhile. What each body made is
+/// joined in the order of the source ([Made]).
+///
+/// A core copies the declarations once, and then each body costs what it writes. What a core worked with is given back
+/// behind the join, which copies all that stays.
+raw module Spreading
+import Arenas
+import Bodywork
+import Core
+import Crews
+import Draft
+import Edges
+import Lists
+import Made
+import Maps
+import Modules
+import Pages
+import Said
+import Subjects
+import Supplies
+import Wholes
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+// The addresses that each arena of a core begins with.
+const first_bytes: u64 = 1 << 24
+
+/// The words for the digits of numbers without a type that one item writes.
+export const exact_words: u64 = 1 << 18
+
+/// A body that is read apart: the function, and the numbers in its types, which were worked out before.
+export struct Apart { at: u32 = 0 worked: [Subjects.Worked] = [] }
+
+/// Room for what [count] cores work with, or none. An arena has no all-zero value by its type, though its bytes are.
+export positional fn hands(room: &Supplies.Supply, count: u32) -> &[Hand] {
+  let many = min(count, most_hands)
+  let words: &[u64] = room.zeros(u64(many) * (size(Hand) / 8 + 1))
+  let fits = u64(length(words)) * 8 >= u64(many) * size(Hand)
+  return view_from_pointer(&[Hand], address(words), if fits then many else 0)
+}
+
+/// What one core works with. What its bodies made lies in [kept], so it stays as long as the module.
+export struct Hand {
+  shared: ptr
+  kept: Arenas.Arena
+  work: Arenas.Arena
+  writer: ptr
+}
+
+// What the cores share: the writer of the module, which none of them writes, what there is to read, and where it goes.
+struct Shared {
+  main: ptr
+  crew: Crews.Crew
+  by: ptr
+  todo: ptr
+  made: ptr
+  count: u32
+  next: u32
+}
+
+// The most functions of a module that are read apart, and the most cores.
+const most: u32 = 1 << 20
+const most_hands: u32 = 256
+
+fn read_some(given: ptr) -> u32 {
+  let hand = &view_from_pointer(&[Hand], given, 1)[0]
+  let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
+  let main = &view_from_pointer(&[Writing.Writer], s.main, 1)[0]
+  let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
+  let todo = view_from_pointer([Apart], s.todo, min(s.count, most))
+  let made = view_from_pointer(&[Made.Made], s.made, min(s.count, most))
+  if not hand.kept.open(by = &by, first = first_bytes) or not hand.work.open(by = &by, first = first_bytes) {
+    return 0
+  }
+  let place = hand.kept.take(size(Writing.Writer))
+  if place == null { return 0 }
+  hand.writer = place
+  let c = &view_from_pointer(&[Writing.Writer], place, 1)[0]
+  copy(&c, &main, &hand)
+  let base = Made.base(&main.s.m)
+  let clean = c.s.book.mark()
+  while true bound most {
+    let nth = atomic_add(u32, address(s.next), 1)
+    let one = todo[nth] else { break }
+    c.s.worked.clear()
+    for number in one.worked { c.s.work.push(&c.s.worked, number) }
+    let none_yet = stack(Maps.Map(u64, u32))
+    c.brought = none_yet
+    c.sets.count = 0
+    c.s.wants.count = 0
+    let before = c.s.m.functions.get(one.at) else { continue }
+    Bodywork.written(&c, one.at)
+    let got = taken(&c, &main, base, one.at)
+    // What is cut short for want of memory is not what the body says, so it is left undone, as all behind it.
+    if has_run_short(&hand, &c) { break }
+    if let to = &made[nth] { to = got }
+    // The next body sees the declarations, and nothing of this one.
+    let _ = c.s.m.functions.set(index = one.at, item = before)
+    back(&c, base)
+    c.s.book.cut(clean)
+  }
+  return 0
+}
+
+/// Whether the core [hand], which writes with [c], had no memory for something that it asked for. What it holds since
+/// is not to be trusted.
+export positional fn has_run_short(hand: &Hand, c: &Writing.Writer) -> bool {
+  return hand.kept.lacks or hand.work.lacks or c.s.kept.short or c.s.code.short or c.s.work.short or c.work.short
+      or c.s.desk.room.short or c.s.book.supply.short
+}
+
+/// Gives [c] what the writer [main] of the module has, with lists of its own where a body appends and no code.
+export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand) {
+  c = main
+  c.s.kept.open(&hand.kept.source)
+  c.s.code.open(&hand.kept.source)
+  c.s.work.open(&hand.work.source)
+  c.work.open(&hand.work.source)
+  c.s.desk.room.open(&hand.kept.source)
+  c.s.book.supply.open(&hand.kept.source)
+  c.s.book.mistakes = Lists.List(memory = [])
+  c.s.book.edits = Lists.List(memory = [])
+  c.s.book.words = Lists.List(memory = [])
+  c.s.worked = Lists.List(memory = [])
+  c.s.given = Lists.List(memory = [])
+  c.s.unsure = Lists.List(memory = [])
+  c.s.wants = Lists.List(memory = [])
+  let m = &c.s.m
+  m.functions = Lists.List(memory = [])
+  let _ = c.s.kept.put_all(&m.functions, main.s.m.functions.used())
+  m.params = Lists.List(memory = [])
+  let _ = c.s.kept.put_all(&m.params, main.s.m.params.used())
+  m.claims = Lists.List(memory = [])
+  let _ = c.s.kept.put_all(&m.claims, main.s.m.claims.used())
+  m.terms = Lists.List(memory = [])
+  let _ = c.s.kept.put_all(&m.terms, main.s.m.terms.used())
+  m.ends = Lists.List(memory = [])
+  let _ = c.s.kept.put_all(&m.ends, main.s.m.ends.used())
+  m.kept = Lists.List(memory = [])
+  let _ = c.s.kept.put_all(&m.kept, main.s.m.kept.used())
+  m.constants = Lists.List(memory = [])
+  let _ = c.s.kept.put_all(&m.constants, main.s.m.constants.used())
+  m.numbers = Lists.List(memory = [])
+  let _ = c.s.kept.put_all(&m.numbers, main.s.m.numbers.used())
+  // No body reads the code of another one.
+  let no_code = stack(Core.Rows)
+  m.core = no_code
+  // The digits of the numbers without a type that the declarations have, with room for those of one body.
+  let used = m.exacts.pool.used
+  let words: &[u64] = c.work.zeros(exact_words)
+  for k in 0..min(length(words), length(main.s.m.exacts.pool.words)) {
+    if k < used { words[k] = main.s.m.exacts.pool.words[k] else { break } }
+  }
+  m.exacts.pool = Wholes.Pool(words = words, used = used, full = false)
+  let draft = stack(Draft.Draft)
+  c.draft = draft
+  c.named = Lists.List(memory = [])
+  c.around = Lists.List(memory = [])
+  c.split = Lists.List(memory = [])
+  c.untils = Lists.List(memory = [])
+  c.makings = Lists.List(memory = [])
+  c.sets = Lists.List(memory = [])
+  c.homes = Lists.List(memory = [])
+  c.loose = Lists.List(memory = [])
+  c.counted = Lists.List(memory = [])
+}
+
+// What the body of the function [at] added to the writer [c], in memory that stays.
+positional fn taken(c: &Writing.Writer, main: &Writing.Writer, base: Made.Base, at: u32) -> Made.Made {
+  let own = c.s.m.functions.get(at) else Modules.Function()
+  let code = stack(Core.Body)
+  if not c.s.m.core.show(own.code, &code) {
+    let none_yet = stack(Core.Body)
+    code = none_yet
+  }
+  let functions = stack(Lists.List(Modules.Function))
+  let _ = c.s.kept.put_all(&functions, c.s.m.functions.used()[base.functions..] else [])
+  let params = stack(Lists.List(Modules.Param))
+  let _ = c.s.kept.put_all(&params, c.s.m.params.used()[base.params..] else [])
+  let claims = stack(Lists.List(Modules.Claim))
+  let _ = c.s.kept.put_all(&claims, c.s.m.claims.used()[base.claims..] else [])
+  let terms = stack(Lists.List(Modules.Term))
+  let _ = c.s.kept.put_all(&terms, c.s.m.terms.used()[base.terms..] else [])
+  let ends = stack(Lists.List(Modules.End))
+  let _ = c.s.kept.put_all(&ends, c.s.m.ends.used()[base.ends..] else [])
+  let keeps = stack(Lists.List(Modules.Kept))
+  let _ = c.s.kept.put_all(&keeps, c.s.m.kept.used()[base.keeps..] else [])
+  let constants = stack(Lists.List(Modules.Constant))
+  let _ = c.s.kept.put_all(&constants, c.s.m.constants.used()[base.constants..] else [])
+  let numbers = stack(Lists.List(Edges.End))
+  let _ = c.s.kept.put_all(&numbers, c.s.m.numbers.used()[base.numbers..] else [])
+  let steps = stack(Lists.List(Core.Step))
+  let _ = c.s.kept.put_all(&steps, code.steps)
+  let values = stack(Lists.List(Core.Value))
+  let _ = c.s.kept.put_all(&values, code.values)
+  let regions = stack(Lists.List(Core.Region))
+  let _ = c.s.kept.put_all(&regions, code.regions)
+  let operands = stack(Lists.List(u32))
+  let _ = c.s.kept.put_all(&operands, code.operands)
+  let constant_numbers = stack(Lists.List(Edges.End))
+  let _ = c.s.kept.put_all(&constant_numbers, code.numbers)
+  let ways = stack(Lists.List(Core.Way))
+  let _ = c.s.kept.put_all(&ways, code.ways)
+  let handed = stack(Lists.List(Core.Handed))
+  let _ = c.s.kept.put_all(&handed, code.handed)
+  let sets = stack(Lists.List(Writing.Set))
+  let _ = c.s.kept.put_all(&sets, c.sets.used())
+  let wants = stack(Lists.List(Subjects.Derived))
+  let _ = c.s.kept.put_all(&wants, c.s.wants.used())
+  let mistakes = stack(Lists.List(Said.Mistake))
+  let _ = c.s.kept.put_all(&mistakes, c.s.book.mistakes.used())
+  let edits = stack(Lists.List(Said.Edit))
+  let _ = c.s.kept.put_all(&edits, c.s.book.edits.used())
+  let words = stack(Lists.List(u8))
+  let _ = c.s.kept.put_all(&words, c.s.book.words.used())
+  return Made.Made(
+    is_done = true,
+    at = at,
+    own = own,
+    code = Core.Body(
+      steps = steps.used(),
+      values = values.used(),
+      regions = regions.used(),
+      operands = operands.used(),
+      numbers = constant_numbers.used(),
+      ways = ways.used(),
+      handed = handed.used(),
+    ),
+    functions = functions.used(),
+    params = params.used(),
+    claims = claims.used(),
+    terms = terms.used(),
+    ends = ends.used(),
+    keeps = keeps.used(),
+    constants = constants.used(),
+    numbers = numbers.used(),
+    sets = sets.used(),
+    wants = wants.used(),
+    mistakes = mistakes.used(),
+    edits = edits.used(),
+    words = words.used(),
+    stops = c.s.m.stops,
+    stops_at = c.s.m.stops_at,
+  )
+}
+
+// Takes away what the last body appended.
+positional fn back(c: &Writing.Writer, base: Made.Base) {
+  c.s.m.functions.truncate(base.functions)
+  c.s.m.params.truncate(base.params)
+  c.s.m.claims.truncate(base.claims)
+  c.s.m.terms.truncate(base.terms)
+  c.s.m.ends.truncate(base.ends)
+  c.s.m.kept.truncate(base.keeps)
+  c.s.m.constants.truncate(base.constants)
+  c.s.m.numbers.truncate(base.numbers)
+  c.s.m.core.steps.count = 0
+  c.s.m.core.values.count = 0
+  c.s.m.core.regions.count = 0
+  c.s.m.core.operands.count = 0
+  c.s.m.core.numbers.count = 0
+  c.s.m.core.ways.count = 0
+  c.s.m.core.handed.count = 0
+  c.s.m.stops = 0
+}
+
+/// Reads the bodies [todo] of the module of [c] on the cores of [crew], which take their memory from [by], and joins
+/// what they made in the order of [todo]. Says in [stopped] where the reader stopped. Returns `false` if there is no
+/// memory.
+export positional fn all(
+  c: &Writing.Writer,
+  todo: [Apart],
+  crew: Crews.Crew,
+  by: &Pages.System,
+  stopped: &Made.Stopped,
+) -> bool {
+  if length(todo) > most {
+    c.s.stop(c.s.node, "Too many functions in this module to read in parallel")
+    return true
+  }
+  let count: u32 = clamp(length(todo), 0, most)
+  if count == 0 { return true }
+  let room: &[Made.Made] = c.work.zeros(count)
+  let hands = hands(&c.work, min(max(crew.cores, 1), count))
+  if length(room) < count or length(hands) == 0 { return false }
+  // The threads are waited for here, but what each works with names it, so it lies where those do.
+  let words: &[u64] = c.s.kept.zeros(size(Shared) / 8 + 1)
+  if length(words) == 0 { return false }
+  let s = &view_from_pointer(&[Shared], address(words), 1)[0]
+  s.main = address(c)
+  s.crew = crew
+  s.by = address(by)
+  s.todo = address(todo)
+  s.made = address(room)
+  s.count = count
+  let cores = stack(Lists.List(u64))
+  for k in 0..length(hands) {
+    let hand = &hands[k]
+    hand.shared = address(s)
+    c.work.push(&cores, u64(address(hand)))
+  }
+  Crews.try_run(crew, address(read_some), cores.used())
+  let j = stack(Made.Joined)
+  Made.begin(&j, &c)
+  var is_whole = true
+  for k in 0..count {
+    let made = &room[k] else { break }
+    // A core without memory left its bodies undone, which is no mistake of theirs.
+    if not made.is_done {
+      is_whole = false
+      break
+    }
+    Made.join(&c, &j, &made)
+  }
+  stopped = j.stopped
+  for k in 0..length(hands) {
+    let hand = &hands[k]
+    close(&hand)
+  }
+  return is_whole
+}
+
+/// Gives back the memory of [hand].
+export positional fn close(hand: &Hand) {
+  hand.work.close()
+  hand.kept.close()
+}

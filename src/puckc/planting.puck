@@ -1,5 +1,7 @@
 /// `puckc plant`: plants simple mistakes in functions and tells which of them no `property` and no `example` notices.
 raw module Planting
+import Checkouts
+import CommandLine
 import Commands
 import Excerpts
 import Grammar
@@ -8,6 +10,7 @@ import Messages
 import Mistakes
 import Planted
 import Runs
+import SessionSources
 import Sessions
 import Shell
 import Shifts
@@ -32,10 +35,10 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       if one.text == "" or (one.text[0..2] else "") == "--" { return Usage.tell("plant") }
       options.only = one.text
       is_name = false
-    } else if one.text == "--only" {
+    } else if one.text == CommandLine.opt_only.word {
       if options.only != "" { return Usage.tell("plant") }
       is_name = true
-    } else if one.text == "--all" {
+    } else if one.text == CommandLine.opt_all.word {
       options.all = true
     } else if (one.text[0..2] else "") == "--" {
       return Usage.unknown(command = "plant", option = one.text)
@@ -50,8 +53,9 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let s = stack(Sessions.Session)
   let t = stack(Sessions.Session)
   if not s.open(by = &m.system) or not t.open(by = &m.system) { return no_memory() }
-  if not Workspace.give(&m, &library, &s, paths.used()) or not Workspace.give(&m, &library, &t, paths.used()) {
-    return 2
+  if not SessionSources.give(&m, &library, &s, paths.used())
+      or not SessionSources.give(&m, &library, &t, paths.used()) {
+    return CommandLine.failed
   }
   s.keeps = true
   if not s.check() or not t.check() { return no_memory() }
@@ -67,10 +71,10 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let path = (s.sources.get(one.source) else Sessions.Source()).path
     let _ = Messages.say(&m, &s)
     let why = " does not pass `puckc check`, so no mistake can be told from those it has"
-    return Workspace.refuse(first = "", second = path, third = why)
+    return Checkouts.refuse(first = "", second = path, third = why)
   }
   if s.stops.count > 0 {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "the checker stops, so no mistake can be told: ",
       second = s.stops.used(),
       third = "",
@@ -107,13 +111,13 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if silent == files {
     if files != 1 {
-      return Workspace.refuse(first = "none of these has a `property` or an `example`", second = "", third = "")
+      return Checkouts.refuse(first = "none of these has a `property` or an `example`", second = "", third = "")
     }
     let path = (quiet.get(0) else Shell.Path()).text
-    return Workspace.refuse(first = "", second = path, third = " has no `property` and no `example`")
+    return Checkouts.refuse(first = "", second = path, third = " has no `property` and no `example`")
   }
   if options.only != "" and not matched {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "no function or constant to plant in named `",
       second = options.only,
       third = "`. To select a module, give its file as the path.",
@@ -130,7 +134,7 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 }
 
 fn no_memory() -> u32 {
-  return Workspace.refuse(first = "the system gives no memory for this", second = "", third = "")
+  return Checkouts.refuse(first = "the system gives no memory for this", second = "", third = "")
 }
 
 // Whether the module at [at] is one that the caller named.

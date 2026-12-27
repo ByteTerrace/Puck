@@ -129,7 +129,7 @@ struct Kept {
 //
 // Players that come and go, ports and data are all in the input. So are the bytes of an answer: the world that gave it can
 // fail or be over at that same instant, and nothing asks it again. The numbers of questions follow from state and tick.
-// `puckc run --twice` goes back every few ticks and compares ([prove]). It sees only what is in the state.
+// `puckc run --verify-replay` goes back every few ticks and compares ([prove]). It sees only what is in the state.
 struct Late {
   memory: Piece    // In the worlds pool. None for a small state, or without room there: that is hashed after each tick.
   used: u64        // Bytes of the inputs, each behind a u64 with its length. As many as the longest input stay free behind.
@@ -2532,6 +2532,8 @@ positional fn has_still_of(node: &State, g: &Generation) -> bool {
 // Lets go a picture that nobody waits for any more.
 positional fn drop_still(host: Host, node: &State, d: &Consoles.Desk) {
   if node.still_slot == 0 { return }
+  // The world in front may have changed since it was asked for.
+  Frames.leave_still(a = window_area(), next = node.worlds[node.front].shown >> 2)
   for i in 0..Consoles.operations_most {
     let o = &d.operations[i]
     if o.stage == u32(Consoles.Stage.running) and o.is_begun and step_at(i).act == .capture { return }
@@ -3073,20 +3075,37 @@ positional fn seal(host: Host, node: &State, w: &World) {
 positional fn keep_lists(r: &Kept, t: u64, lists: [u8]) {
   // A tick that failed and is tried again replaces its record.
   let from = if r.ticks == t then r.last else r.length
-  let free = r.memory.bytes_in()[from..] else {
+  // One that does not fit writes nothing, since the record before it still counts.
+  let own = r.memory.bytes_in()[from..][0..Inputs.head + length(lists)] else {
     r.full = true
     return
   }
-  let line = stack(Texts.Writer(to = free))
+  let line = stack(Texts.Writer(to = own))
   Inputs.begin(w = &line, t = t, plan = "")
   line.write(lists)
-  if line.missed != 0 {
-    r.full = true
-    return
-  }
-  r.length = from + min(line.used, length(free))
+  r.length = from + length(own)
   r.ticks = t
   r.last = from
+}
+
+// A tick is recorded, fails, and is tried again with [more] lists. What does not fit leaves all that was there.
+property(more: u32 in 0..=32) {
+  let r = stack(Kept)
+  let memory = stack([u8; 40])
+  r.memory = Piece(at = u64(address(memory)), bytes = 40)
+  r.keep_lists(1, "one")
+  r.keep_lists(2, "second")
+  let before = stack([u8; 40])
+  Views.copy(to = before, from = memory)
+  let length_before = r.length
+  let lists = stack([u8; 32])
+  for i in 0..32 { lists[i] = 'x' }
+  r.keep_lists(2, lists[0..more])
+  if Inputs.head + more <= 40 - r.last {
+    not r.full and r.ticks == 2 and r.length == r.last + Inputs.head + more
+  } else {
+    r.full and r.length == length_before and memory == before
+  }
 }
 
 // Marks the last tick that was recorded as one that failed, if it is tick t. A replay stops there too.
@@ -5110,7 +5129,11 @@ positional fn started(host: Host, node: &State, w: &World, resumes: bool, checkp
   w.settle(&g, true)
   if not played and boot.record() { start_keeping(host, &node, &w, resumes) }
   if (g.arena >= late_least or boot.is_twice()) and w.late.memory.bytes == 0 {
-    let _ = take(host, &node, .worlds, &w.late.memory, sat(late_room + length(w.around[g.around].input_of())))
+    let room = sat(late_room + length(w.around[g.around].input_of()))
+    // Without it a world is hashed after each tick, which takes longer and changes nothing else.
+    if not take(host, &node, .worlds, &w.late.memory, room) and boot.is_twice() {
+      log_world(host, &w, "BUD04 its ticks do not run twice: the worlds pool has no room for their inputs")
+    }
   }
   w.queue_boot(count(for n in 0..u32(length(switches)) where switches[n].at > t))
   w.behind = resumes and not played and w.switches_left() == 0 and w.offer.plan != held.plan
@@ -5815,6 +5838,9 @@ positional fn save_play(host: Host, node: &State, now: u64) -> u64 {
   node.saver.at = sat(now + save_every)
   node.saver.count = 0
   node.add_gone()
+  // The copies of this save go where those of the last one lie. A world that is not in it would else go on to keep its
+  // pages there.
+  for at in 0..worlds_most { if node.used.contains(at) { node.worlds[at].copying.retire() } }
   var to = ptr(saves().at)
   var next: u32 = 0
   for _ in 0..worlds_most {

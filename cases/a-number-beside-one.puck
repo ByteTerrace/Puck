@@ -1,0 +1,18 @@
+/// Numbers without a type beside numbers, and `~` of a choice that says its width.
+module NumberBesideOne
+
+positional fn turned(b: bool) -> u32 { return ~(if b then u32(1) else 2) }
+positional fn way(a: bool, b: bool) -> u32 { return if a then ~(if b then u32(1) else 2) else 3 }
+positional fn placed(b: bool) -> u32 {
+  let v: u32 = if b then 1 else 2
+  return ~v
+}
+positional fn missing(a: bool) -> u32 {
+  let v: u32? = if a then 3 else none
+  return v else 0
+}
+
+example { turned(true) == 4294967294 }
+example { way(true, false) == 4294967293 and way(false, false) == 3 }
+example { placed(false) == 4294967293 }
+example { missing(true) == 3 and missing(false) == 0 }

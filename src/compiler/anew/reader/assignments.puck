@@ -1,0 +1,235 @@
+/// `x = e` and `x += e`: what is written to, and writing there once the value was read.
+///
+/// It costs one step, and one for each atom of a struct that is assigned in a variable.
+module Assignments
+import Constructing
+import Core
+import Draft
+import Edges
+import Keeping
+import Lists
+import Naming
+import Operators
+import People
+import Settling
+import Stirring
+import Types
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// The variable that an assignment writes to, or a member or a lane of one: which atoms of it that is, and of which type.
+export struct Target {
+  local: u32 = nowhere
+  first: u32 = 0
+  type: u32 = 0
+  lane: u32 = nowhere
+  is_there: bool = false
+  // The struct that it is the member [nth] of, or that its vector is, and where its numbers begin in the variable.
+  whole: u32 = 0
+  whole_first: u32 = 0
+  nth: u32 = 0
+}
+
+/// The variable that the name at [node] is, with no member yet.
+export positional fn variable(c: &Writing.Writer, node: u32) -> Target {
+  let at = c.draft.find(c.s.name(node, 0))
+  let own = c.draft.locals.get(at) else { return Target() }
+  if at == nowhere or own.stands != .value { return Target() }
+  return Target(local = at, type = own.type, is_there = true)
+}
+
+/// What the member or lane [name] of [base] is.
+export positional fn member_of(c: &Writing.Writer, base: Target, name: [u8]) -> Target {
+  if not base.is_there or base.lane != nowhere { return Target() }
+  let is = c.s.row(base.type).is
+  var own = base
+  if is.form == .record {
+    let run = c.s.run(name)
+    let parts = c.s.parts(base.type)
+    let nth = first_position(for one in parts where one.name == run) else { return Target() }
+    own.first = sat(base.first + (c.draft.firsts_of(base.type)[nth] else 0))
+    own.type = parts[nth].type
+    own.whole = base.type
+    own.whole_first = base.first
+    own.nth = sat(u32(nth))
+    return own
+  }
+  if is.form == .plain and is.lanes > 1 {
+    let nth = lane_of_name(name)
+    if nth >= is.lanes { return Target() }
+    own.lane = nth
+    // What the vector declares holds for each of its lanes.
+    own.type = Operators.lane_of(&c, base.type)
+    return own
+  }
+  return Target()
+}
+
+/// The number of the lane [name], or 9 for none.
+export positional fn lane_of_name(name: [u8]) -> u32 {
+  return if name == "x" then 0
+      else if name == "y" then 1
+      else if name == "z" then 2
+      else if name == "w" then 3
+      else 9
+}
+
+/// Tells that the variable that [to] is, which stands at [node], cannot be assigned. Returns whether it can.
+export positional fn can_set(c: &Writing.Writer, node: u32, to: Target) -> bool {
+  let own = c.draft.locals.get(to.local) else Draft.Local()
+  if not own.changes { Naming.cannot_assign(&c, node, own) }
+  return own.changes
+}
+
+/// The array that the view in the variable [to] shows all of, as a place that can be written, where the view itself
+/// cannot be assigned and how many it shows is known. Else what is broken, of which nothing is told.
+export positional fn all_shown(c: &Writing.Writer, to: Target) -> Writing.Found {
+  let own = c.draft.locals.get(to.local) else Draft.Local()
+  let is = c.s.row(to.type).is
+  if own.changes or is.form != .view or is.marks & .writes == .none or own.value == nowhere { return Writing.Found() }
+  let many = if is.marks & .sized != .none then Edges.of(is.count)
+      else (c.draft.constant(c.draft.atom(own.value, 1)) else Edges.End())
+  if many == Edges.End() { return Writing.Found() }
+  let shown: u32 = clamp(many.near(), 1, greatest(u32))
+  let array = c.s.typed(Types.Type(form = .array, of = is.of, count = shown, by = is.by))
+  let first = c.draft.atom(own.value, 0)
+  let there = c.draft.pure(Core.Step(op = .whole, type = c.draft.place_type(array, true)), stack([first]))
+  return Writing.Found(is = .place, type = array, value = there, writes = true)
+}
+
+/// Has the variable, the member or the lane [to] stand for [made], which the assignment [node] says.
+export positional fn sets(c: &Writing.Writer, to: Target, made: u32, node: u32) {
+  if made == nowhere and not c.draft.is_dead { c.s.missed(node) }
+  let value = if made == nowhere then c.draft.unknown_value(to.type) else made
+  put_target(&c, to, value)
+  if to.whole == 0 or not Keeping.names(&c, to.whole, to.nth, to.lane) { return }
+  // What the struct around says is asked of the whole that the variable is now.
+  let d = &c.draft
+  let atoms = stack(Lists.List(u32))
+  for k in 0..length(d.atoms_of(to.whole)) {
+    let at: u32 = sat(sat(to.local + 1) + sat(to.whole_first + sat(u32(k))))
+    let one = d.locals.get(at) else { return }
+    if one.value == nowhere { return }
+    d.room.push(&atoms, one.value)
+  }
+  Keeping.changed(&c, d.make_fresh(to.whole, atoms.used()), to.whole, to.nth, to.lane, node)
+}
+
+positional fn put_target(c: &Writing.Writer, to: Target, made: u32) {
+  let d = &c.draft
+  let own = d.locals.get(to.local) else { return }
+  if to.lane != nowhere {
+    // One lane of a vector: the others stay.
+    let at: u32 = if own.atoms == 0 then to.local else sat(sat(to.local + 1) + to.first)
+    let was = d.locals.get(at) else { return }
+    if was.value == nowhere { return }
+    let step = Core.Step(op = .insert, type = was.type, number = to.lane)
+    d.set(at, d.pure(step, stack([was.value, made])))
+    return
+  }
+  if own.atoms == 0 {
+    d.set(to.local, made)
+    d.call_value(made, own.name)
+    return
+  }
+  let count = u32(min(length(d.atoms_of(to.type)), Types.most_atoms))
+  for k in 0..count { d.set(sat(sat(to.local + 1) + sat(to.first + k)), d.atom(made, k)) }
+}
+
+/// Writes [made] into the lane [nth] of the vector at [to] for the assignment [node]. The others stay.
+export positional fn puts_lane(c: &Writing.Writer, to: Writing.Found, nth: u32, made: u32, node: u32) {
+  if made == nowhere {
+    if not c.draft.is_dead { c.s.missed(node) }
+    return
+  }
+  let d = &c.draft
+  let was = d.work(Core.Step(op = .load, type = to.type), stack([to.value]))
+  let now = d.pure(Core.Step(op = .insert, type = to.type, number = nth), stack([was, made]))
+  let _ = d.put(Core.Step(op = .store, type = to.type), stack([to.value, now]))
+  Keeping.written(&c, to.value, nth, node)
+}
+
+/// Stores [made] at the place [to], whose value was read since the step [since].
+export positional fn stores(c: &Writing.Writer, to: Writing.Found, made: u32, since: u32, node: u32) {
+  if made == nowhere {
+    if not c.draft.is_dead { c.s.missed(node) }
+    return
+  }
+  People.again(&c, to.value, since, node)
+  let _ = c.draft.put(Core.Step(op = .store, type = to.type), stack([to.value, made]))
+  Keeping.written(&c, to.value, nowhere, node)
+  Stirring.stirred(&c, to.value, to.type)
+}
+
+/// Has what lies at [to], which is never copied as a value, begin anew as [found] says, which stands at [from] and was
+/// read since the step [since].
+export positional fn fills(
+  c: &Writing.Writer,
+  to: Writing.Found,
+  found: Writing.Found,
+  since: u32,
+  node: u32,
+  from: u32,
+) {
+  Constructing.keeps_apart(&c, to.value, found)
+  People.again(&c, to.value, since, node)
+  Constructing.fill(&c, to, found, from)
+  if found.is != .broken { Stirring.stirred(&c, to.value, to.type) }
+}
+
+/// What the name or member at [node] writes to, where that is a variable.
+export positional fn target_of(c: &Writing.Writer, node: u32) -> Target depth 128 bound 4096 {
+  if c.s.kind(node) == .Name { return variable(&c, node) }
+  if c.s.kind(node) != .Select { return Target() }
+  let base = target_of(&c, c.s.first(node))
+  return member_of(&c, base, c.s.tree.tokens.text(Settling.last_token(&c, node)))
+}
+
+/// What stands between the halves of an assignment with an `else`.
+export struct Try { at: u32 = nowhere fails: u32 = nowhere }
+
+/// Begins the construct in which the assignment [node] to [one] stands, which has an `else`.
+export positional fn tries(c: &Writing.Writer, node: u32, one: u32) -> Try {
+  let fails = c.fails
+  let at = c.draft.begin_way(Core.Step(op = .attempt, node = node, other = one), [])
+  let _ = c.draft.enter(at)
+  c.fails = at
+  return Try(at = at, fails = fails)
+}
+
+/// Behind the assignment: the `else` begins.
+export positional fn turns(c: &Writing.Writer, t: Try) {
+  c.fails = t.fails
+  c.draft.leave(t.at, [])
+  c.draft.end()
+  let _ = c.draft.enter(t.at)
+}
+
+/// Behind the `else` [other].
+export positional fn ends(c: &Writing.Writer, t: Try, other: u32) {
+  let d = &c.draft
+  if not d.is_dead {
+    if let own = &d.steps.used()[t.at] { own.number = other }
+    d.is_dead = true
+  }
+  d.end()
+  let _ = d.close(t.at, [])
+}
+
+/// How numbers count behind the sign of `x += e`, where a sum that does not fit [becomes] another number.
+export positional fn sense_of(becomes: Core.Op) -> Writing.Sense {
+  let cuts = becomes == .wrap
+  return Writing.Sense(cuts = cuts, is_low = cuts, meets = becomes != .saturate, is_free = becomes == .nothing)
+}
+
+/// Stores the sum [made] at the place [to], which was read since the step [since].
+export positional fn stores_sum(c: &Writing.Writer, to: Writing.Found, made: u32, since: u32, node: u32) {
+  if made == nowhere {
+    if not c.draft.is_dead { c.s.missed(node) }
+    return
+  }
+  People.again(&c, to.value, since, node)
+  let _ = c.draft.put(Core.Step(op = .store, type = to.type), stack([to.value, made]))
+  Keeping.written(&c, to.value, nowhere, node)
+}

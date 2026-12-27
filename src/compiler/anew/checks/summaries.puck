@@ -1,0 +1,237 @@
+/// What a function does with the memory that it is handed: its summary for [Lifetimes], which lies in the rows of its
+/// module as [Modules.Kept], so that whoever imports the module reads it too.
+///
+/// It is a list of sentences ([Said]), each about places as a caller sees them ([Entry]): what is put where, what is
+/// given back, and what is read. The first says whether anybody read the code of the function at all.
+module Summaries
+import Lists
+import Modules
+import Supplies
+import Types
+
+/// A place that a caller knows: a parameter, the way from it in [outer], as [Abodes] has it, and with [shown] what
+/// lies there and three steps from that. With [deep] it is what that shows in turn.
+export struct Entry { outer: u128 = 0 rest: u64 = 0 }
+
+/// What a sentence says of its two entries, in the bits 12 to 15 of the first.
+export enum Verb: u32 {
+  nothing = 0
+  read = 1      /// The code was read, all but the [Gaps] in the second. Of a function without this nothing is known.
+  puts = 2      /// The second lies in the first from the call on, and with [sure] nothing else does.
+  ends = 3      /// The memory that was taken from the first is given back, from the mark on that a parameter says.
+  reads = 4     /// What lay there at the call is read,
+  late = 5      /// also behind something that was given back,
+  after = 6     /// or behind a block that was run.
+  moves = 7     /// The block that the first shows is no longer there, if the source at the second frees it.
+  gives = 8     /// A block is handed the second, as its parameter and the members from that which the first says.
+  splits = 11   /// What is put depends on what the function gives, so that there are sentences for either ([only]).
+  takes = 10    /// The memory that the first is was taken from the second, and is [over] when the function returns.
+  grows = 13    /// The block that the function took grew from the second, or that from it: whoever ends one ends both.
+  sides = 12    /// What is put is said once more for either answer to that parameter, a `bool` ([side]).
+  reveals = 9   /// What of a parameter is shown to all, in the form of its own that [Revealed] gives it.
+}
+
+/// Why a function was not judged whole: behind each of these something was passed over that may be wrong. Nobody is told
+/// of it in a message, so whoever builds counts them ([gaps]).
+export flags Gaps: u8 {
+  none = 0
+  places = 1       /// It has to do with so many places that it was left before its end ([Lifetimes]).
+  turns = 2        /// A loop was still finding more when it was left.
+  deep = 4         /// A caller cannot name what lies as deep as something that is read, put or given back, or in
+                   /// so late a parameter.
+  unread = 8       /// It calls a function of a module that has mistakes, whose summaries nobody worked out.
+}
+
+/// The last parameter that an entry can name, in its lowest four bits. Who speaks of one behind it is not judged whole.
+export const most_param: u32 = 14
+
+/// What an entry says beside the parameter.
+export const shown: u64 = 0x10
+export const deep: u64 = 0x20
+export const over: u64 = 0x80
+/// Of the second entry: there is one, also where that is the first parameter itself.
+export const present: u64 = 0x40
+/// Of what is put: only where the function gives `true` or something, or with [failing] where it does not.
+export const only: u64 = 0x40
+export const failing: u64 = 0x800
+export const outside: u64 = 0x100  /// Memory that nobody knows.
+export const sure: u64 = 0x200
+export const result: u64 = 0x400   /// What the function gives, in place of a parameter.
+export const own: u64 = 0x800      /// Of what ends: only what a block took.
+/// Of what ends: only where the function gives `true` or something, or where it does not. Without both it always does.
+export const where_gives: u64 = 0x200
+export const where_fails: u64 = 0x400
+
+export const still: u64 = 0x800    /// Of what is put: only where the call did not end it.
+/// Of the second entry of what is put: that this is so only where the parameter of [Verb.sides] holds, or where it does
+/// not.
+export const side: u64 = 0x600
+/// In place of the parameter with [outside]: what a block gives that the function was handed,
+export const given: u64 = 0xF
+/// or memory that the function took, by the number [inner].
+export const site: u64 = 0xE
+
+/// The greatest number of such memory, which is the highest bits of a hash of what a caller can know of it.
+export const site_bits: u32 = 30
+export const most_sites: u64 = (1 << site_bits) - 1
+
+/// One sentence.
+export struct Said { what: Entry = Entry() by: Entry = Entry() }
+
+/// Whether a value of [type] can lead to memory. One of an open type may.
+export positional fn leads(types: &Types.Table, type: u32) -> bool {
+  return types.row(type).traits & (.addressed | .holds_view | .holds_address | .open) != .none
+}
+
+/// [of] as what [verb] says.
+export positional fn as_said(of: Entry, verb: Verb) -> Entry {
+  return Entry(outer = of.outer, rest = of.rest | (u64(u32(verb)) << 12))
+}
+
+/// What a sentence that begins with [of] says.
+export positional fn verb(of: Entry) -> u32 { return u32((of.rest >> 12) & 0xF) }
+
+/// Which parameter [of] speaks of.
+export positional fn param(of: Entry) -> u32 { return u32(of.rest & 0xF) }
+
+/// The way behind what lies there.
+export positional fn inner(of: Entry) -> u64 { return of.rest >> 16 }
+
+/// Of what ends, in [Entry.rest] of the second: that it does so only where the parameter [nth] holds, or where it does
+/// not.
+export positional fn on(nth: u32, holds: bool) -> u64 { return (u64(nth & 0xF) << 1) + 2 + u64(holds) }
+/// Which parameter such a word speaks of,
+export positional fn on_param(on: u64) -> u32 { return u32((on >> 1) & 0x1F) - 1 else 0 }
+/// and whether that holds.
+export positional fn on_holds(on: u64) -> bool { return on & 1 != 0 }
+
+/// Which side [Entry.rest] of the second is said for where that parameter holds, or where it does not.
+export positional fn side_of(holds: bool) -> u64 { return if holds then 0x200 else 0x400 }
+
+/// Whether the sentence [of] says that nothing is put.
+export positional fn is_empty(of: Said) -> bool { return of.by.rest & ~side == 0 and of.by.outer == 0 }
+
+/// Whether [of] says only that what lies at a place stays there.
+export positional fn is_kept(of: Said) -> bool {
+  let link = of.by.rest & (shown | deep | outside)
+  if param(of.what) != param(of.by) or of.what.outer != of.by.outer or of.what.rest & (outside | result) != 0 { return false }
+  if of.what.rest & shown == 0 { return link == shown and inner(of.by) == 0 }
+  return link == shown | deep and of.what.rest & deep == 0 and inner(of.what) == inner(of.by)
+}
+
+/// Which parameter [all] says two sides for, if it does for one.
+export positional fn sided(all: [Modules.Kept]) -> u32? {
+  for one in all { if verb(said(one).what) == u32(Verb.sides) { return param(said(one).what) } }
+  return none
+}
+
+/// Whether [of] says [flag].
+export positional fn has(of: Entry, flag: u64) -> bool { return of.rest & flag != 0 }
+
+positional fn low(way: u128) -> u64 { return wrap(way & 0xFFFFFFFFFFFFFFFF) }
+
+/// The row that says [of], and the other way round.
+export positional fn row_of(of: Said) -> Modules.Kept {
+  let words: u64x4 = (low(of.what.outer), of.what.rest, low(of.by.outer), of.by.rest)
+  let more: u64x2 = (wrap(of.what.outer >> 64), wrap(of.by.outer >> 64))
+  return Modules.Kept(words = words, more = more)
+}
+export positional fn said(of: Modules.Kept) -> Said {
+  let what = Entry(outer = (u128(of.more.x) << 64) | of.words.x, rest = of.words.y)
+  let by = Entry(outer = (u128(of.more.y) << 64) | of.words.z, rest = of.words.w)
+  return Said(what = what, by = by)
+}
+
+/// The rows of the function [at] of [m], or none for one that has no summary. One that [m] imports has them in its own
+/// module, among [others].
+export positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> [Modules.Kept] {
+  let f = m.functions.get(at) else { return [] }
+  if f.marks & .imported == .none { return f.keeps.of(m.kept.used()) else [] }
+  for k in 0..length(others) {
+    let one = &others[k]
+    if one.own != f.home and one.name != f.home { continue }
+    let there = &one.module[0] else { return [] }
+    let its = there.functions.get(f.there) else { return [] }
+    return its.keeps.of(there.kept.used()) else []
+  }
+  return []
+}
+
+/// Why the function that says [all] was not judged whole, or `.none`.
+export positional fn gaps(all: [Modules.Kept]) -> Gaps {
+  var made: Gaps = .none
+  for one in all { if verb(said(one).what) == u32(Verb.read) { made = made | Gaps(u8(said(one).by.rest & 0xFF)) } }
+  return made
+}
+
+/// Whether the module of [f], one of [others], has mistakes, so that nobody worked out what its functions do.
+export positional fn is_stopped(others: &[Modules.Shown], f: Modules.Function) -> bool {
+  if f.marks & .imported == .none { return false }
+  for k in 0..length(others) {
+    let one = &others[k]
+    if one.own != f.home and one.name != f.home { continue }
+    let there = &one.module[0] else { return true }
+    return there.is_broken or there.stops != 0
+  }
+  return false
+}
+
+/// Whether anybody read the code of what [all] says.
+export positional fn is_read(all: [Modules.Kept]) -> bool {
+  return any(for one in all { verb(said(one).what) == u32(Verb.read) })
+}
+
+/// That some function puts into the member [view] of a struct of the type [type] memory that was taken from a source in
+/// its member [source]. So whoever gives that back ends what the other shows. Both are ways as [Abodes.general] has
+/// them.
+export struct Lies {
+  type: u32 = 0
+  how: How = .taken
+  view: u128 = 0
+  source: u128 = 0
+  next: u32 = 0     /// One more than the number of the next of the same type, or 0.
+}
+
+/// What a [Lies] says of the member [Lies.view].
+export enum How: u8 {
+  taken = 0    /// It shows memory that was taken from the source at [Lies.source].
+  shows = 1    /// It shows what lies at the member [Lies.source].
+  copy = 2     /// It is, or holds, a copy of the source at [Lies.source].
+  kin = 3      /// Its block and that at [Lies.source] grew from each other.
+}
+
+/// All that is known of that, for each type one chain: it is asked for every view that a function finds in a struct.
+export struct Shapes {
+  rows: Lists.List(Lies)
+  heads: Lists.List(u32)  /// Of each type one more than the number of the first, or 0.
+}
+
+/// The first row of [type], as [row] takes it, or 0.
+export positional fn first(of: &Shapes, type: u32) -> u32 { return of.heads.get(type) else 0 }
+
+/// The row [nth], counted from 1. [Lies.next] is the one behind it.
+export positional fn row(of: &Shapes, nth: u32) -> Lies { return of.rows.get(i64(nth) - 1) else Lies() }
+
+/// Adds [made], in memory of [room], if it is not there.
+export positional fn note(to: &Shapes, room: &Supplies.Supply, made: Lies) {
+  let head = to.first(made.type)
+  var nth = head
+  while nth != 0 bound greatest(u32) {
+    let had = to.row(nth)
+    if had.view == made.view and had.source == made.source and had.how == made.how { return }
+    nth = had.next
+  }
+  while to.heads.count <= made.type and not room.short bound greatest(u32) { room.push(&to.heads, 0) }
+  var one = made
+  one.next = head
+  room.push(&to.rows, one)
+  // Whoever has the room asks it whether it was enough, and nobody goes on with half of this.
+  if room.short { return }
+  to.heads.used()[made.type] = to.rows.count else { return }
+}
+
+/// Has [to], which holds nothing, hold what [of] does, in memory of [room].
+export positional fn copy(to: &Shapes, of: &Shapes, room: &Supplies.Supply) {
+  room.push_all(&to.rows, of.rows.used())
+  room.push_all(&to.heads, of.heads.used())
+}

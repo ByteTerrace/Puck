@@ -783,9 +783,19 @@ async function start() {
       if (session) session.worker.postMessage({ files: [[path, bytes]] }); else soon(() => author().catch(say_error));
     };
 
+    // What was typed since the last edit and in which file, until it goes on as one. The box shows another file next, so its
+    // text is taken as it is typed.
+    let typed;
+    const settle = () => {
+      const [path, text] = typed ?? [];
+      typed = undefined;
+      if (path) edit(path, encode(text));
+    };
+
     // A command of `puckc`. What it changes in the sources counts as an edit, and what it writes under /out stays for
     // the next one. A run plays without a picture.
     const command = async line => {
+      settle();
       say(own_word, `puckc ${line}\n`);
       const words = (line.match(/"[^"]*"|\S+/g) ?? []).map(word => word.replace(/^"|"$/g, ''));
       // The one word that is no command of `puckc`: it shows a file that one wrote.
@@ -802,6 +812,7 @@ async function start() {
           const is_source = path.startsWith('/worlds/') && bytes;
           if (is_source && decode(bytes) !== decode(files.get(path) ?? new Uint8Array())) edit(path, bytes);
         }
+        settle();
         read();
       });
       own.files.listeners.push(changed => made.worker.postMessage({ files: changed }));
@@ -811,16 +822,16 @@ async function start() {
     };
 
     at('text').oninput = () => {
-      const path = at('file').value;
-      soon(() => edit(path, encode(at('text').value)), 250);
+      typed = [at('file').value, at('text').value];
+      soon(settle, 250);
     };
     at('text').onkeydown = event => {
       if (event.key !== 'Tab' || event.shiftKey) return;
       event.preventDefault();
       document.execCommand('insertText', false, '  ');
     };
-    at('world').onchange = () => { show(); play(at('world').value).catch(say_error); };
-    at('file').onchange = read;
+    at('world').onchange = () => { settle(); show(); play(at('world').value).catch(say_error); };
+    at('file').onchange = () => { settle(); read(); };
     at('fresh').onclick = () => play(at('world').value, true).catch(say_error);
     at('data').onclick = () => play(at('world').value, false, true).catch(say_error);
     at('fix').onclick = () => command(`check --fix /worlds/${at('world').value}`).catch(say_error);

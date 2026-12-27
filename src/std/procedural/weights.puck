@@ -23,13 +23,13 @@ export struct Column { keeps: u32 = 0 other: u32 = 0 }
 
 positional fn total_of(weights: [u32]) -> u64 {
   var all: u64 = 0
-  for weight in weights { sat(all += weight) }
+  for weight in weights { all += weight }
   return all
 }
 
 // The weight of [at] times the count, for which the average is the total.
 positional fn share(weights: [u32], at: u64) -> u64 where at < length(weights) {
-  return sat(length(weights) * weights[at])
+  return length(weights) * weights[at]
 }
 
 // The first thing from [from] on that is above the average, or the first below it, or the count if there is none.
@@ -69,7 +69,7 @@ export fn build(columns: &[Column], weights: [u32]) -> bool {
       if light >= n { break }
       let own = share(weights, light)
       columns[light] = Column(keeps = part_of(own, total), other = u32(heavy)) else { break }
-      rest = sat(rest - (total - min(own, total)))
+      rest = rest - (total - min(own, total))
       light = next_of(weights, total, light + 1, false)
     } else {
       // It fell to the average or below it, and the next heavy one fills it up.

@@ -1,0 +1,126 @@
+/// What a version of a function is called. The name follows from the version alone: from the function, the types that
+/// are put into it, what it is handed and how it counts its calls. It never follows from a number that hangs on who came
+/// first, as that of a type does where several threads enter types. So two who ask for one version, at the same time or
+/// not, have one name for it and nothing to agree on.
+///
+/// A name costs what it says, which is the types and what is handed over.
+module Keyed
+import Lists
+import Modules
+import Output
+import Pir
+import Types
+import Weaving
+
+/// How a version goes on with the counts of its cycle of calls, where these are counted.
+export enum Counts {
+  begins     /// Whoever calls it knows nothing of them, so it begins them where there are any.
+  goes_on    /// It is called by the others of its cycle, and takes the counts from them.
+  /// It is handed to a function that knows nothing of them, takes them, and asks whether there is a call left.
+  asks
+}
+
+/// What a version is.
+export struct Says {
+  home: u32 = 0
+  function: u32 = 0
+  is_second: bool = false   /// Whether another function of its module has the name in front of it.
+  given: [u32]              /// The types for what it leaves open.
+  handed: [Weaving.Handing]  /// What stands for each parameter that is a function, with names of the module at hand.
+  taken: [Pir.Type]         /// The list that [Weaving.Handing.taken] of these lies in.
+  threads: [Pir.Type]       /// The types of what the blocks among these change.
+  counts: Counts = .begins
+  is_bare: bool = false     /// Whether somebody calls it who is asked for nothing that its head says.
+  veiled: u64 = 0           /// Which of the values that blocks change are secrets.
+}
+
+positional fn number(o: &Output.Output, to: &Lists.List(u8), value: u64) {
+  for k in 0..8u32 { o.now.push(&to, wrap(u8(value >> (8 * k)))) }
+}
+
+positional fn kind_into(o: &Output.Output, to: &Lists.List(u8), type: Pir.Type) {
+  o.now.push(&to, u8(rank(type.kind)))
+  o.now.push(&to, type.lanes)
+}
+
+// Puts behind [to] what the type [type] is, by nothing that hangs on when it was made.
+positional fn describes(
+  o: &Output.Output,
+  to: &Lists.List(u8),
+  type: u32,
+) depth Types.most_deep + 1 bound 1 << 16 {
+  let types = &o.types[0] else { return }
+  let row = types.row(type)
+  let is = row.is
+  o.now.push(&to, u8(rank(is.form)))
+  o.now.push(&to, u8(rank(is.kind)))
+  number(&o, &to, u64(is.lanes))
+  number(&o, &to, u64(is.count))
+  o.now.push(&to, if is.marks & .secret != .none then 's' else '.')
+  o.now.push(&to, if is.marks & .writes != .none then 'w' else '.')
+  o.now.push(&to, if is.marks & .sized != .none then 'n' else '.')
+  o.now.push_all(&to, types.run(is.low))
+  o.now.push_all(&to, types.run(is.high))
+  if is.name != 0 {
+    // A name and where it is declared say which type, with what was put into it.
+    o.now.push_all(&to, types.run(is.name))
+    o.now.push(&to, '.')
+    o.now.push_all(&to, types.run(is.home))
+    for one in types.types(is.given) { describes(&o, &to, one) }
+    return
+  }
+  if is.of != 0 { describes(&o, &to, is.of) }
+  if is.form == .record or is.form == .choice or is.form == .behaviour {
+    for part in types.parts(is.parts) { if part.type != 0 { describes(&o, &to, part.type) } }
+  }
+}
+
+// Puts behind [to] what is handed over and what blocks change.
+positional fn hands_into(o: &Output.Output, to: &Lists.List(u8), says: Says) {
+  for one in says.handed {
+    number(&o, &to, u64(one.param))
+    let name = Pir.text(of = &o.m, symbol = one.symbol)
+    number(&o, &to, length(name))
+    o.now.push_all(&to, name)
+    number(&o, &to, u64(one.from))
+    number(&o, &to, u64(one.count))
+    number(&o, &to, one.veiled)
+    number(&o, &to, u64(one.taken.count))
+    for type in one.taken.each(says.taken) { kind_into(&o, &to, type) }
+  }
+  number(&o, &to, length(says.threads))
+  for type in says.threads { kind_into(&o, &to, type) }
+}
+
+/// The number that the name of the version [says] of the function [own] has in the module of [o]: the name of the
+/// function, and behind it digits that say what else it is.
+export positional fn name(o: &Output.Output, own: Modules.Function, says: Says) -> u32 {
+  let to = stack(Lists.List(u8))
+  if says.home != o.root {
+    o.now.push_all(&to, o.text(o.name_of(says.home)))
+    o.now.push_all(&to, ".")
+  }
+  o.now.push_all(&to, o.text(own.name))
+  if own.role == .test {
+    o.now.push_all(&to, "'test")
+    o.now.push_number(&to, says.function)
+  } else if says.is_second {
+    // Two functions can have one name, as those for floating-point numbers and others do.
+    o.now.push_all(&to, "'f")
+    o.now.push_number(&to, says.function)
+  }
+  if says.counts == .goes_on { o.now.push_all(&to, "'recursive") }
+  if says.counts == .asks { o.now.push_all(&to, "'handed") }
+  // One that is handed over to be counted is bare by that alone.
+  let is_asked_bare = says.is_bare and says.counts != .asks
+  if length(says.given) > 0 or length(says.handed) > 0 or is_asked_bare or says.veiled != 0 {
+    let all = stack(Lists.List(u8))
+    for type in says.given { describes(&o, &all, type) }
+    hands_into(&o, &all, says)
+    number(&o, &all, says.veiled)
+    o.now.push(&all, if is_asked_bare then 1 else 0)
+    o.now.push_all(&to, "'")
+    o.digits(all.used(), &to)
+  }
+  return o.symbol(to.used())
+}

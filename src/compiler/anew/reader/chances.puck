@@ -1,0 +1,170 @@
+/// Random draws (`spec/lang.md`, "Random draws"): `tick`, `begin` and scripts take words from the random sources that
+/// their module declares.
+///
+///     random sea
+///     random sky
+///     tick {
+///       a = next_random(sea)         // at 0, 1, 2, ... in the order in which the block draws
+///       b = random_at(sky, 4 * i)    // at the index that the module says
+///     }
+///
+/// No source keeps anything: a word hangs on the instance, the tick, the source, the block that draws and an index
+/// (`spec/arithmetic.md` §4). `next_random` counts in a variable that no source names, one for each random source. That
+/// goes along through branches and loops as any variable does. Each run of a block begins at 0, and so does a script
+/// behind a `wait`. The script of a struct has 65,536 words for each struct.
+module Chances
+import Writing
+import Core
+import Draft
+import Lists
+import Modules
+import Naming
+import Origins
+import Scripting
+
+const nowhere: u32 = Core.nowhere
+
+// How many words of a source one run of the script of a struct has to itself.
+const drawn_by_one: u32 = 1 << 16
+
+/// Tells `T042` for a draw of the module whose source is drawn from the other way further up: `next_random` counts the
+/// words of a source, and an index of `random_at` could name one that was counted.
+export positional fn mixed(c: &Writing.Writer) {
+  if c.s.m.randoms.count == 0 { return }
+  let seen: &[u8] = c.work.zeros(c.s.m.randoms.count)
+  let top = c.s.node
+  for node in top..max(top, c.s.tree.node(top).next) {
+    if c.s.kind(node) != .Invoke or c.s.kind(c.s.first(node)) != .Name { continue }
+    let name = c.s.word(node, 0)
+    if name != "next_random" and name != "random_at" { continue }
+    let source = c.s.first(c.s.first(c.s.part(node, 1)))
+    if source == nowhere or c.s.kind(source) != .Name { continue }
+    let what = c.s.meaning(c.s.name(source, 0))
+    if what.means != .random or (c.s.m.randoms.get(what.at) else Modules.Random()).is_timeless { continue }
+    let way: u8 = if name == "random_at" then 2 else 1
+    let had = seen[what.at] else 0
+    if had == 0 { seen[what.at] = way else { continue } }
+    if had == 0 or had == way { continue }
+    let text = c.s.tree.text_of(source)
+    let say = "The draws from `{a}` mix `next_random` with `random_at`\nhelp: Choose one way to draw from this source."
+    c.s.tell(.T042, node, say, text, "")
+    Naming.instead(&c.s, node, if way == 2 then "\nplaceholder: next_random({a})" else "\nplaceholder: random_at({a}, 0)")
+  }
+}
+
+/// The variable that counts on where the node [node] draws, or [nowhere] for one that does not.
+export positional fn count_of(c: &Writing.Writer, node: u32) -> u32 {
+  if c.s.kind(node) != .Invoke or c.s.kind(c.s.first(node)) != .Name or c.s.word(node, 0) != "next_random" { return nowhere }
+  let source = c.s.first(c.s.first(c.s.part(node, 1)))
+  if source == nowhere or c.s.kind(source) != .Name { return nowhere }
+  let what = c.s.meaning(c.s.name(source, 0))
+  if what.means != .random { return nowhere }
+  return first(for one in c.counted.used() where one.source == what.at { one.local }) else nowhere
+}
+
+/// Begins to count what the block [node] draws. That of the script of a struct begins where the draws of the structs
+/// before its own end, of which there are as many as the value [before] says.
+export positional fn begin(c: &Writing.Writer, node: u32, before: u32) {
+  c.counted.clear()
+  if not c.draws or c.s.m.randoms.count == 0 { return }
+  let d = &c.draft
+  let word = c.s.plain(.u32)
+  c.drawn_from = d.number(word, 0)
+  if before != nowhere {
+    let all = d.pure(Core.Step(op = .multiply, type = word), stack([before, d.number(word, drawn_by_one)]))
+    c.drawn_from = d.pure(Core.Step(op = .wrap, type = word), stack([all]))
+  }
+  c.drawn_by_struct = before != nowhere
+  for k in 0..c.s.m.randoms.count {
+    if not any(for at in node..max(node, c.s.tree.node(node).next) { draws_from(&c, at, k) }) { continue }
+    let local = d.declare(Draft.Local(type = word, stands = .value, value = c.drawn_from, changes = true))
+    c.s.kept.push(&c.counted, Writing.Counted(source = k, local = local))
+  }
+}
+
+positional fn draws_from(c: &Writing.Writer, node: u32, nth: u32) -> bool {
+  if c.s.kind(node) != .Invoke or c.s.kind(c.s.first(node)) != .Name or c.s.word(node, 0) != "next_random" { return false }
+  let source = c.s.first(c.s.first(c.s.part(node, 1)))
+  return source != nowhere
+      and c.s.kind(source) == .Name
+      and c.s.name(source, 0) == (c.s.m.randoms.get(nth) else Modules.Random()).name
+}
+
+/// Tells the draw [node] of the source [source] if one in front of it takes the other form, with or without an index:
+/// the two would give out the same words.
+export positional fn one_form(c: &Writing.Writer, source: u32, node: u32, has_index: bool) {
+  let own = c.s.m.randoms.get(source) else Modules.Random()
+  let other = if has_index then "next_random" else "random_at"
+  if own.node == nowhere { return }
+  for at in own.node..max(own.node, node) {
+    if c.s.kind(at) != .Invoke or c.s.kind(c.s.first(at)) != .Name or c.s.word(at, 0) != other { continue }
+    let named = c.s.first(c.s.first(c.s.part(at, 1)))
+    if named == nowhere or c.s.kind(named) != .Name or c.s.name(named, 0) != own.name { continue }
+    c.s.tell(
+      .T042,
+      node,
+      "`{a}` mixes indexed and unindexed draws\nhelp: Use a separate source for each.",
+      c.s.text(own.name),
+      "",
+    )
+    return
+  }
+}
+
+/// Has each block count from its beginning again, behind a `wait`.
+export positional fn rests(c: &Writing.Writer) {
+  for one in c.counted.used() { c.draft.assign(one.local, c.drawn_from) }
+}
+
+/// The next index of the source [source], or [nowhere] where nobody counts. A block that drew as many as there are ends
+/// the program.
+export positional fn next(c: &Writing.Writer, source: u32, node: u32) -> u32 {
+  let local = first(for one in c.counted.used() where one.source == source { one.local }) else { return nowhere }
+  let d = &c.draft
+  let word = c.s.plain(.u32)
+  let at = d.standing(local)
+  let drawn = if c.drawn_by_struct then d.subtract(at, c.drawn_from, word) else at
+  let most = d.number(word, if c.drawn_by_struct then drawn_by_one - 1 else greatest(u32))
+  let asks = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), stack([drawn, most]))
+  let step = d.check(.holds, stack([asks]), 0, node, nowhere)
+  let f = c.s.m.functions.get(c.function) else Modules.Function()
+  let own = c.s.m.randoms.get(source) else Modules.Random()
+  let says = c.s.run(c.s.kept.joined([c.s.text(c.s.m.name), ".", c.s.text(f.name), " draws ", c.s.text(own.name), "\0"]))
+  if let one = &d.steps.used()[step] { one.other = says }
+  d.assign(local, d.add(at, d.number(word, 1), word))
+  return at
+}
+
+/// The word of the source [source] at the index [at].
+export positional fn drawn(c: &Writing.Writer, source: u32, at: u32, node: u32) -> u32 {
+  let own = c.s.m.randoms.get(source) else Modules.Random()
+  let f = c.s.m.functions.get(c.function) else Modules.Function()
+  let words = stack([u8; 12])
+  Origins.source_draws(
+    out = words,
+    source = c.s.text(own.oldest),
+    block = if own.is_timeless then "" else c.s.text(oldest(&c, f)),
+  )
+  let step = Core.Step(
+    op = .draw,
+    type = c.s.plain(.u32),
+    node = node,
+    number = c.s.run(words),
+    sort = if own.is_timeless then 1 else 0,
+  )
+  return c.draft.work(step, stack([at]))
+}
+
+// The first name that the block [f] had. What it draws goes by that.
+positional fn oldest(c: &Writing.Writer, f: Modules.Function) -> u32 {
+  let own = first(for one in c.s.m.scripts.used() where one.node == f.node { one.node }) else { return f.name }
+  let lineage = c.s.child(own, .Lineage)
+  return if lineage == nowhere then f.name else c.s.name(c.s.first(lineage), 0)
+}
+
+/// The number of the struct that a script goes on with, as a value of the code that is written.
+export positional fn number_given(c: &Writing.Writer) -> u32 {
+  let all = c.draft.values.used()
+  let nth = u32(Scripting.Given.number)
+  return first_position(for one in all where one.is == .param and one.of == nth) else nowhere
+}

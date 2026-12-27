@@ -8,118 +8,61 @@
 /// Elsewhere the program that is right lies beside it as `T011.stack.fixed.puck`. `puckc explain --check` holds the
 /// folder to all that.
 raw module Explaining
+import CommandLine
+import Expectations
 import Cases
-import Columns
+import Checkouts
+import Codebook
 import Each
 import Excerpts
 import Lists
 import Messages
 import Paths
 import Said
+import SessionSources
 import Sessions
 import Shell
 import Texts
 import Tried
 import Usage
-import Views
 import Workspace
-
-// A case of a code, or a code that has none: the name of its program, such as `T011.stack`, and its rule.
-struct Entry { key: [u8] = "" code: [u8] = "" says: [u8] = "" }
-
-const longest: u64 = 120
 
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn explain(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if length(words) > 1 { return Usage.tell("explain") }
-  let all = entries(&m)
+  let all = Codebook.entries(&m)
   let asked = (words[0] else Shell.Path()).text
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   let folder = if home == "" then "" else m.room.joined([home, "/explain"])
   if asked == "" {
-    for one in all { say_entry(one) }
+    for one in all { Codebook.say_entry(one) }
     Shell.say("Run `puckc explain CODE` to see a rejected program, its diagnostic output, and a fixed example.\n")
     return 0
   }
-  if asked == "--check" {
-    if folder == "" { return Workspace.refuse(first = apart, second = "", third = "") }
+  if asked == CommandLine.opt_check.word {
+    if folder == "" { return Checkouts.refuse(first = Codebook.apart, second = "", third = "") }
     return check(&m, all, folder)
   }
   if Texts.starts_with(text = asked, front = "--") { return Usage.unknown(command = "explain", option = asked) }
-  let wanted = upper(&m, asked)
-  let cases = stack(Lists.List(Entry))
-  for one in all { if one.code == wanted or upper(&m, one.key) == wanted { m.room.push(&cases, one) } }
-  if cases.count == 0 { return unknown(wanted) }
+  let wanted = Codebook.upper(&m, asked)
+  let cases = stack(Lists.List(Codebook.Entry))
+  for one in all { if one.code == wanted or Codebook.upper(&m, one.key) == wanted { m.room.push(&cases, one) } }
+  if cases.count == 0 { return Codebook.unknown(wanted) }
   if folder == "" {
-    for one in cases.used() { say_entry(one) }
-    Shell.say(apart)
+    for one in cases.used() { Codebook.say_entry(one) }
+    Shell.say(Codebook.apart)
     Shell.say("\n")
     return 0
   }
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
-  if cases.count == 1 { return tell(&m, &l, cases.get(0) else Entry(), folder) }
-  for one in cases.used() { if not show(&m, &l, one, folder) { return 2 } }
+  if cases.count == 1 { return tell(&m, &l, cases.get(0) else Codebook.Entry(), folder) }
+  for one in cases.used() { if not show(&m, &l, one, folder) { return CommandLine.failed } }
   Shell.say("Run `puckc explain ")
-  Shell.say((cases.get(0) else Entry()).key)
+  Shell.say((cases.get(0) else Codebook.Entry()).key)
   Shell.say("` or choose another case above for the full diagnostic.\n")
   return 0
 }
-
-const apart: [u8] = "The programs that show it lie in the folder `explain` of a checkout, and puckc runs outside of one here."
-
-positional fn unknown(wanted: [u8]) -> u32 {
-  Shell.say("Unknown diagnostic code `")
-  Shell.say(wanted)
-  let letters = wanted[0..3] else ""
-  if length(wanted) == 5 and not any(for c in letters { c < 'A' or c > 'Z' }) {
-    Shell.say("`. One of three letters and two digits refuses a file and is told of in the specification of its format, not here.\n")
-  } else {
-    Shell.say("`. Run `puckc explain` to list all codes.\n")
-  }
-  return 1
-}
-
-positional fn say_entry(one: Entry) {
-  Shell.say(one.key)
-  Shell.say("  ")
-  Shell.say(one.says)
-  Shell.say("\n")
-}
-
-positional fn upper(m: &Shell.Shell, text: [u8]) -> [u8] {
-  let made: &[u8] = m.room.zeros(length(text))
-  for k in 0..length(made) {
-    let c = text[k] else ' '
-    made[k] = if c >= 'a' and c <= 'z' then c - 32 else c
-  }
-  return made
-}
-
-// All codes by their names, each with its cases in the order of its rule.
-positional fn entries(m: &Shell.Shell) -> [Entry] {
-  let order: &[u32] = m.room.zeros(Said.codes)
-  for k in 0..length(order) { order[k] = k }
-  m.room.sort(items = &order, less = (a, b) { Views.is_less(a = name_at(a), b = name_at(b)) })
-  let all = stack(Lists.List(Entry))
-  for k in order {
-    if k >= Said.codes { break }
-    let code = name_at(k)
-    let rule = stack(Texts.Cursor(rest = Said.rule_of(Said.Code(k))))
-    if Texts.find(text = rule.rest, part = "\n") == none {
-      m.room.push(&all, Entry(key = code, code = code, says = rule.rest))
-      continue
-    }
-    while rule.rest != "" bound greatest(u32) {
-      let own = stack(Texts.Cursor(rest = rule.read_part('\n')))
-      let case = own.read_until(':') else { break }
-      m.room.push(&all, Entry(key = m.room.joined([code, ".", case]), code = code, says = Texts.trimmed(own.rest)))
-    }
-  }
-  return all.used()
-}
-
-positional fn name_at(k: u32) -> [u8] { return if k < Said.codes then Said.name_of(Said.Code(k)) else "" }
 
 // ---- One program
 
@@ -128,70 +71,64 @@ struct Looked {
   whole: [u8]          // Its text,
   text: [u8]           // It without what it says of itself,
   line: u32            // and its line there of which its code is told, from 1 on, or 0.
-  by: Cases.By
+  by: Expectations.By
   s: Sessions.Session
-}
-
-positional fn line_at(text: [u8], line: u32) -> [u8] {
-  let r = stack(Texts.Cursor(rest = text))
-  for _ in 1..max(line, 1) { let _ = r.read_part('\n') }
-  return Texts.trimmed(r.read_part('\n'))
 }
 
 // Checks the program of [one] in the [folder], and what its command says of it. Returns `false` once it said why it
 // cannot.
-positional fn look(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [u8], out: [u8], to: &Looked) -> bool {
+positional fn look(m: &Shell.Shell, l: &Workspace.Library, one: Codebook.Entry, folder: [u8], out: [u8], to: &Looked) -> bool {
   let path = path_of(&m, folder, one, "")
   let text = m.read(path) else {
-    let _ = Workspace.cannot(&m, "read", path)
+    let _ = Checkouts.cannot(&m, "read", path)
     return false
   }
   to.whole = text
   to.text = Cases.plain(&m, text)
-  to.by = Cases.by_of(&m, text)
+  to.by = Expectations.by_of(&m, text)
   // The lines of a program begin alike with and without what it says of itself behind them.
-  to.line = Cases.told_at(&m, text, one.code) else 0
+  to.line = Expectations.told_at(&m, text, one.code) else 0
   Workspace.put(&m, &l, path, to.text)
   let s = &to.s
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = path)
   let told = stack(Tried.Told)
-  if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return false }
+  if not s.open(by = &m.system) or not SessionSources.give(&m, &l, &s, paths) { return false }
   s.makes = to.by == .compose
   if not Cases.recall(&m, &l, &s, path, out) or not Cases.try_all(&m, &s, true, &told) {
-    let _ = Workspace.refuse(first = "cannot check `", second = path, third = "`")
+    let _ = Checkouts.refuse(first = "cannot check `", second = path, third = "`")
     return false
   }
   let _ = Cases.go_on(&m, &s, to.by, out)
   return true
 }
 
-positional fn path_of(m: &Shell.Shell, folder: [u8], one: Entry, end: [u8]) -> [u8] {
+positional fn path_of(m: &Shell.Shell, folder: [u8], one: Codebook.Entry, end: [u8]) -> [u8] {
   return m.whole(m.room.joined([folder, "/", one.key, end, ".puck"]))
 }
 
 const out_of: [u8] = "out/explain"
 
 // The program that is right: the one beside that of [one], or what the edits of its messages make of that.
-positional fn right(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [u8], of: &Looked) -> [u8] {
+positional fn right(m: &Shell.Shell, l: &Workspace.Library, one: Codebook.Entry, folder: [u8], of: &Looked) -> [u8] {
   if let text = m.read(path_of(&m, folder, one, ".fixed")) { return text }
   return Cases.mend(&m, &l, &of.s, path_of(&m, folder, one, ""), of.by, out_of, &stack(Lists.List(u8)))
 }
 
 // Says of a case among several what tells it from the others: the line that is refused, and the first one that the
 // program that is right has in its place.
-positional fn show(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [u8]) -> bool {
+positional fn show(m: &Shell.Shell, l: &Workspace.Library, one: Codebook.Entry, folder: [u8]) -> bool {
   let it = stack(Looked)
   if not look(&m, &l, one, folder, out_of, &it) { return false }
   let text = right(&m, &l, one, folder, &it)
-  say_entry(one)
+  Codebook.say_entry(one)
   Shell.say("    refused:  ")
-  Shell.say(line_at(it.text, it.line))
+  Shell.say(Codebook.line_at(it.text, it.line))
   Shell.say("\n")
   let lines = stack(Texts.Cursor(rest = text))
   while lines.rest != "" bound greatest(u32) {
     let line = Texts.trimmed(lines.read_part('\n'))
-    if line == "" or line == "}" or has_line(it.text, line) { continue }
+    if line == "" or line == "}" or Codebook.has_line(it.text, line) { continue }
     Shell.say("    accepted: ")
     Shell.say(line)
     Shell.say("\n")
@@ -201,40 +138,13 @@ positional fn show(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [
   return true
 }
 
-positional fn has_line(text: [u8], line: [u8]) -> bool {
-  let r = stack(Texts.Cursor(rest = text))
-  while r.rest != "" bound greatest(u32) { if Texts.trimmed(r.read_part('\n')) == line { return true } }
-  return false
-}
-
-// Says [text] with the numbers of its lines.
-positional fn say_program(p: &Excerpts.Page, text: [u8]) {
-  let r = stack(Texts.Cursor(rest = text))
-  var row: u64 = 0
-  while length(r.rest) > 0 bound greatest(u32) {
-    let line = r.read_part('\n')
-    sat(row += 1)
-    Columns.put_right(&p.room, &p.text, p.room.decimal(row), 5)
-    p.write(" | ")
-    if length(line) > longest {
-      p.write(line[0..80])
-      p.write("... (")
-      p.write_number(length(line) - 80)
-      p.write(" more bytes)")
-    } else {
-      p.write(line)
-    }
-    p.write("\n")
-  }
-}
-
-positional fn tell(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [u8]) -> u32 {
+positional fn tell(m: &Shell.Shell, l: &Workspace.Library, one: Codebook.Entry, folder: [u8]) -> u32 {
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   let it = stack(Looked)
-  if not look(&m, &l, one, folder, out_of, &it) { return 2 }
+  if not look(&m, &l, one, folder, out_of, &it) { return CommandLine.failed }
   p.write(one.key)
   p.write(": ")
   p.write(one.says)
@@ -242,19 +152,19 @@ positional fn tell(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [
   let runs = Cases.before(&m, path_of(&m, folder, one, ""))
   for k in 0..length(runs) {
     p.write(if k == 0 then "\nBefore it this program runs:\n" else "\nThen this one:\n")
-    say_program(&p, m.read(runs[k].text) else "")
+    Codebook.say_program(&p, m.read(runs[k].text) else "")
   }
   p.write("\nRefused:\n")
-  say_program(&p, it.text)
+  Codebook.say_program(&p, it.text)
   p.write("\n`puckc ")
-  p.write(Cases.word_of(it.by))
+  p.write(Expectations.word_of(it.by))
   p.write("` reports:\n")
   Shell.say(p.text.used())
   let _ = Messages.say(&m, &it.s)
   p.text.count = 0
   let text = right(&m, &l, one, folder, &it)
   p.write(if Cases.is_mended(it.whole) then "\nAccepted, as puckc mends it:\n" else "\nAccepted:\n")
-  say_program(&p, text)
+  Codebook.say_program(&p, text)
   Shell.say(p.text.used())
   it.s.close()
   return 0
@@ -263,7 +173,7 @@ positional fn tell(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [
 // ---- The whole folder
 
 // Checks that the [folder] has what [all] ask for and nothing else, and then each program in it. Returns the exit code.
-positional fn check(m: &Shell.Shell, all: [Entry], folder: [u8]) -> u32 {
+positional fn check(m: &Shell.Shell, all: [Codebook.Entry], folder: [u8]) -> u32 {
   let files = stack(Lists.List(Shell.Path))
   if not m.list_all(folder, "", &files) { return 1 }
   var wrong: u32 = 0
@@ -297,7 +207,7 @@ positional fn say_wrong(m: &Shell.Shell, path: [u8], why: [u8]) {
 }
 
 // Whether the file at [path] is one of [one].
-positional fn is_of(m: &Shell.Shell, folder: [u8], one: Entry, path: [u8]) -> bool {
+positional fn is_of(m: &Shell.Shell, folder: [u8], one: Codebook.Entry, path: [u8]) -> bool {
   let name = Paths.name_of(path)
   if not Texts.starts_with(text = name, front = one.key) { return false }
   let end = name[length(one.key)..] else ""
@@ -307,11 +217,11 @@ positional fn is_of(m: &Shell.Shell, folder: [u8], one: Entry, path: [u8]) -> bo
 }
 
 // What is wrong with the files of [one] beside what the check of each says, or nothing.
-positional fn lacks(m: &Shell.Shell, one: Entry, folder: [u8]) -> [u8] {
+positional fn lacks(m: &Shell.Shell, one: Codebook.Entry, folder: [u8]) -> [u8] {
   let text = m.read(path_of(&m, folder, one, "")) else {
     return m.room.joined(["no program shows `", one.key, "`, which stands for: ", one.says])
   }
-  if Cases.told_at(&m, text, one.code) == none {
+  if Expectations.told_at(&m, text, one.code) == none {
     return m.room.joined(["it does not say of itself that it is refused with ", one.code])
   }
   let has_right = Shell.is_file(path_of(&m, folder, one, ".fixed"))

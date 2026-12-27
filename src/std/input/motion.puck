@@ -8,13 +8,22 @@ module Motion
 import Rotations
 import Vectors
 
+/// [add_sample] counts so many steps for a turn.
+export const turn_steps = 4096
+// The bias is kept so many times as large, so that a small part of it is not lost.
+const bias_steps = 1024
+// Microseconds.
+const second = 1000000
+
 /// The state for one device. X goes to the right, y up and z to the player.
 export struct Tracker {
   pose: unit64x4 = (0, 0, 0, 1)
-  bias: fixed64x3 = fixed64x3(0)     /// What the gyroscope says at rest, 1024 times as large.
+  bias: fixed64x3 = fixed64x3(0)     /// What the gyroscope says at rest, [bias_steps] times as large.
   begun: bool = false
 }
 
+// The most that is kept of it, 16 turns in a second.
+const most_bias = 16 * bias_steps
 // How far each sample draws the pose to gravity, and the gyroscope to rest while nobody moves the device.
 const trust = 0.02
 // Slower than this, in turns per second, and with gravity alone it counts as lying still.
@@ -28,7 +37,7 @@ const longest: u32 = 20000
 export fn add_sample(t: &Tracker, rate: fixed64x3 in -16..=16, pull: fixed64x3 in -16..=16, micros: u32) -> fixed64x3 {
   let heavy = Vectors.magnitude(v = pull)
   if Vectors.magnitude(v = rate) < still and abs(heavy - 1) < 0.1 {
-    t.bias = clamp(t.bias + (rate * 1024 - t.bias) * trust, -16384, 16384)
+    t.bias = clamp(t.bias + (rate * bias_steps - t.bias) * trust, -most_bias, most_bias)
   }
   // The first one says from where on to count.
   if not t.begun or micros == 0 {
@@ -36,9 +45,9 @@ export fn add_sample(t: &Tracker, rate: fixed64x3 in -16..=16, pull: fixed64x3 i
     return fixed64x3(0)
   }
   let step = fixed64(min(micros, longest))
-  let own: fixed64x3 in -32..=32 = clamp(rate - t.bias / 1024, -32, 32)
+  let own: fixed64x3 in -32..=32 = clamp(rate - t.bias / bias_steps, -32, 32)
   let speed: fixed64 in 0..=56 = clamp(Vectors.magnitude(v = own), 0, 56)
-  let turns = unit64(speed * step / 1000000)
+  let turns = unit64(speed * step / second)
   if let by = Rotations.from_axis_angle(axis = own, turns = turns) { t.pose = Rotations.compose(a = by, b = t.pose) }
   if heavy > 0.01 {
     let up = Rotations.rotate_vector(q = Rotations.inverse(q = t.pose), v = (0, 1, 0))
@@ -52,7 +61,7 @@ export fn add_sample(t: &Tracker, rate: fixed64x3 in -16..=16, pull: fixed64x3 i
     let angle = if along > 0 then unit64(far * trust / 6.283185307) else unit64(trust / 4)
     if let by = Rotations.from_axis_angle(axis = axis, turns = angle) { t.pose = Rotations.compose(a = by, b = t.pose) }
   }
-  return own * step * 4096 / 1000000
+  return own * step * turn_steps / second
 }
 
 // A quarter of a turn to the left in one second, with the gamepad flat on a table: it ends where z was x.

@@ -23,6 +23,11 @@ import Surroundings
 import Texts
 import Urls
 
+// Milliseconds.
+const usual_delay = 800
+// How many bytes of an answer are read at a time.
+const at_a_time = 65536
+
 /// What is asked for, and how.
 export struct Request {
   message: Http.Request        /// Its `headers` are those of [headers] and what a credential puts there.
@@ -34,7 +39,7 @@ export struct Request {
   /// is not sent again then, but only after a 429 or a 503, with which a service says that it did not begin.
   is_once: bool = false
   also: [u32] = []             /// Statuses that are tried again beside the usual ones, as an endpoint asks for it.
-  delay: u32 = 800             /// The milliseconds before the second time.
+  delay: u32 = usual_delay             /// The milliseconds before the second time.
 }
 
 /// A response. Its texts lie in the memory of the job.
@@ -93,7 +98,7 @@ export positional fn send_once(j: &Jobs.Job, request: &Request, response: &Respo
     response.body = request.into[0..count] else ""
   } else {
     let all = stack(Lists.List(u8))
-    let part: &[u8] = j.room.zeros(65536)
+    let part: &[u8] = j.room.zeros(at_a_time)
     while true bound greatest(u32) {
       let got = j.connection.read_body(&part) else { return broke(&j, host, &response) }
       if got == 0 { break }
@@ -174,9 +179,9 @@ export positional fn retry_after(response: &Response, now: u64) -> u64? {
   }
   let text = header(&response, "retry-after")
   if text == "" { return none }
-  if let seconds = Texts.parse_u64(text = text) { return sat(seconds * 1000) }
+  if let seconds = Texts.parse_u64(text = text) { return sat(seconds * second) }
   let at = Dates.read_http(text = text) else { return none }
-  return sat(sat(at - now) * 1000)
+  return sat(sat(at - now) * second)
 }
 
 example {
@@ -192,6 +197,8 @@ example {
 }
 
 // The longest that anybody waits between two tries.
+// Milliseconds.
+const second = 1000
 const longest_pause: u64 = 60000
 
 // The milliseconds behind the try number [turn]: from four fifths to six fifths of a pause that doubles each time, by
@@ -217,7 +224,11 @@ export positional fn is_worth_it(request: &Request, response: &Response, why: Jo
 /// at once. Then the response or the reason of the last try stays.
 export positional fn wait_to_retry(j: &Jobs.Job, request: &Request, response: &Response, turn: u32) -> bool {
   if turn + 1 >= request.tries or not is_worth_it(&request, &response, j.why) { return false }
-  if request.is_once and response.status != 429 and response.status != 503 { return false }
+  if request.is_once
+      and response.status != u32(HttpMessages.Status.too_many_requests)
+      and response.status != u32(HttpMessages.Status.service_unavailable) {
+    return false
+  }
   let chance = stack([u8; 1])
   if not Surroundings.random(chance) { return false }
   let wanted = pause_of(request.delay, turn, chance[0], retry_after(&response, j.now()) else 0)
@@ -271,7 +282,7 @@ export positional fn fail_with_status(
     j.add_foreign(Texts.nth_part(message, '\n', 0))
   }
   if let pause = retry_after(&response, j.now()) {
-    if pause > longest_pause { j.add(j.room.joined([" (again in ", j.room.decimal(pause / 1000), " s)"])) }
+    if pause > longest_pause { j.add(j.room.joined([" (again in ", j.room.decimal(pause / second), " s)"])) }
   }
   // The support of the service asks for it.
   let number = header(&response, "x-ms-request-id")

@@ -1,0 +1,11 @@
+/// A choice between vectors that are written inside a tuple has their lanes, each of the lane type of the whole.
+module ChosenInsideATuple
+pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 {
+    let a = corner(0).x > 0
+    let k = float32x3(0.5)
+    return (if a then k * 0.5 else (0.6, 0.5, 0.6), 1)
+  }
+  draw 3
+}

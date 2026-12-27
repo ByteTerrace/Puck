@@ -1,0 +1,590 @@
+/// Comparisons of what expressions give: of numbers, however great, of truth values, enums, structs, and of views and
+/// arrays by what they show.
+module Comparing
+import Bounds
+import Core
+import Draft
+import Edges
+import Exacts
+import Lists
+import Naming
+import Operators
+import Relied
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+positional fn truth(c: &Writing.Writer, at: u32) -> Writing.Found { return Operators.value(&c, at, c.s.plain(.bool)) }
+
+/// Whether the comparison [op] of [a] and [b] holds, which stand at [x] and [y] in [node].
+export positional fn compared(
+  c: &Writing.Writer,
+  op: Core.Op,
+  a: Writing.Found,
+  b: Writing.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+) -> Writing.Found {
+  let d = &c.draft
+  let is_number = is_numeric(&c, a) and is_numeric(&c, b)
+  if is_number { return numbers(&c, op, a, b, node, x, y) }
+  let is_order = op != .equal and op != .unequal
+  let from = c.s.row(a.type)
+  let to = c.s.row(b.type)
+  // What may be none beside a value: both have to be there and the same.
+  let can_miss = from.is.form == .maybe or to.is.form == .maybe
+  if can_miss and not is_order {
+    // Lanes are compared one by one, and `none` has none.
+    let inner = c.s.row(if from.is.form == .maybe then from.is.of else to.is.of).is
+    // That is of what a call gives beside a value: a member that lies somewhere is read, and two that may be none are
+    // held against each other as they are.
+    let made = Typing.ungrouped(&c.s, if from.is.form == .maybe then x else y)
+    // Lanes that are written there are never `none`, though they take the type of what stands beside them.
+    let other = Typing.ungrouped(&c.s, if from.is.form == .maybe then y else x)
+    let is_alone = (from.is.form == .maybe) != (to.is.form == .maybe) or c.s.kind(other) == .Group
+    let is_call = is_alone and c.s.kind(made) == .Invoke
+    if is_call and inner.form == .plain and inner.lanes > 1 {
+      c.s.tell(
+        .T032,
+        node,
+        "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else 0)",
+        "",
+        "",
+      )
+      return c.broken()
+    }
+    return with_none(&c, op, a, b, node, x, y)
+  }
+  if a.is == .exact or b.is == .exact or can_miss { return unlike(&c, a, b, node, x, y) }
+  if is_order {
+    c.s.tell(
+      .T007,
+      node,
+      if from.is.kind == .ptr and from.is.form == .plain
+          then "Addresses have no order\nhelp: Compare their numbers with `u64(...)`.\nplaceholder: false"
+          else "`{a}` has no ordering\nhelp: Test for equality or match its variants.\nplaceholder: false",
+      Typing.told(&c.s, a.type),
+      "",
+    )
+    return c.broken()
+  }
+  let shows = shows_elements(&c, a) and shows_elements(&c, b)
+  if shows { return views(&c, op, a, b, node, x, y) }
+  if a.type != b.type and from.same != to.same { return unlike(&c, a, b, node, x, y) }
+  if not can_compare(&c, a.type) {
+    c.s.tell(
+      if from.traits & .open != .none then .T049 else .T011,
+      node,
+      "Values of `{a}` cannot be compared as a whole\nhelp: Compare individual members.\nplaceholder: false",
+      Typing.told(&c.s, a.type),
+      "",
+    )
+    return c.broken()
+  }
+  if from.traits & .open != .none { c.compares(a.type, node) }
+  let are_there = (a.is == .value or a.is == .place) and (b.is == .value or b.is == .place)
+  if are_there and from.is.form == .record and from.traits & .holds_view != .none {
+    return by_members(&c, op, a, b, node, x, y)
+  }
+  if a.is == .place or b.is == .place {
+    // Structs that hold arrays are compared where they lie.
+    let one = if a.is == .place then a.value else nowhere
+    let other = if b.is == .place then b.value else nowhere
+    if one == nowhere or other == nowhere { return unlike(&c, a, b, node, x, y) }
+    if not Naming.relies_on(&c.s, Relied.views, node) { return c.broken() }
+    let count = d.number(c.s.plain(.u64), 1)
+    let made = d.work(Core.Step(op = .is_same, type = c.s.plain(.bool), number = a.type), stack([one, other, count]))
+    return truth(&c, if op == .equal then made else opposite(&c, made))
+  }
+  // Two that are known are compared here.
+  if let one = d.constant(a.value) {
+    if let other = d.constant(b.value) { return truth(&c, bool_of(&c, (one == other) == (op == .equal))) }
+  }
+  let step = Core.Step(op = op, type = c.s.plain(.bool), number = a.type)
+  return truth(&c, d.pure(step, stack([a.value, b.value])))
+}
+
+// Compares two structs one member after the other, since a view in them is as another one if both show the same.
+positional fn by_members(
+  c: &Writing.Writer,
+  op: Core.Op,
+  a: Writing.Found,
+  b: Writing.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+) -> Writing.Found {
+  let d = &c.draft
+  var all = d.number(c.s.plain(.bool), 1)
+  let parts = c.s.parts(a.type)
+  for k in 0..length(parts) {
+    let nth = sat(u32(k))
+    let one = compared_inside(
+      &c,
+      member_of(&c, a, nth, parts[k].type),
+      member_of(&c, b, nth, parts[k].type),
+      node,
+      x,
+      y,
+    )
+    if one.is != .value { return c.broken() }
+    all = if k == 0 then one.value
+        else d.pure(Core.Step(op = .bits_and, type = c.s.plain(.bool)), stack([all, one.value]))
+  }
+  return truth(&c, if op == .equal then all else opposite(&c, all))
+}
+
+// The member [nth] of the struct [found], which has the type [type].
+positional fn member_of(c: &Writing.Writer, found: Writing.Found, nth: u32, type: u32) -> Writing.Found {
+  let d = &c.draft
+  if found.is == .value { return Operators.value(&c, d.part(found.value, nth, type), type) }
+  let step = Core.Step(op = .member, type = d.place_type(type, false), number = nth)
+  let there = Writing.Found(is = .place, type = type, value = d.pure(step, stack([found.value])))
+  return if c.s.row(type).traits & .in_place == .none then Operators.loaded(&c, there) else there
+}
+
+positional fn bool_of(c: &Writing.Writer, holds: bool) -> u32 {
+  return c.draft.number(c.s.plain(.bool), if holds then 1 else 0)
+}
+
+positional fn opposite(c: &Writing.Writer, at: u32) -> u32 {
+  return c.draft.pure(Core.Step(op = .complement, type = c.s.plain(.bool)), stack([at]))
+}
+
+positional fn is_numeric(c: &Writing.Writer, found: Writing.Found) -> bool {
+  if found.is == .exact { return true }
+  let kind = Operators.kind_of(&c, found.type)
+  return found.is == .value and kind != .none and kind != .bool and kind != .ptr
+}
+
+positional fn unlike(
+  c: &Writing.Writer,
+  a: Writing.Found,
+  b: Writing.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+) -> Writing.Found {
+  if a.is == .exact or b.is == .exact {
+    let other = if a.is == .exact then b else a
+    if Operators.kind_of(&c, other.type) == .bool {
+      Operators.mismatch(&c, if a.is == .exact then a else b, other.type, if a.is == .exact then x else y)
+      return c.broken()
+    }
+    let _ = Operators.is_number(&c, other, if a.is == .exact then y else x)
+    return c.broken()
+  }
+  let p = c.s.row(a.type).is
+  let q = c.s.row(b.type).is
+  if p.form == .maybe or q.form == .maybe {
+    Operators.mismatch(
+      &c,
+      if p.form == .maybe then a else b,
+      if p.form == .maybe then b.type else a.type,
+      if p.form == .maybe then x else y,
+    )
+    return c.broken()
+  }
+  c.s.tell(
+    .T001,
+    node,
+    "`{a}` cannot be compared with `{b}`\nhelp: Convert one side to the type of the other.",
+    Typing.told(&c.s, a.type),
+    Typing.told(&c.s, b.type),
+  )
+  return c.broken()
+}
+
+// ---- Numbers
+
+positional fn numbers(
+  c: &Writing.Writer,
+  op: Core.Op,
+  a: Writing.Found,
+  b: Writing.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+) -> Writing.Found {
+  let d = &c.draft
+  let r = &c.s.m.exacts
+  if a.is == .exact and b.is == .exact {
+    let side = r.compare(a.exact, b.exact)
+    let holds = op.machine().holds(side, 0)
+    if not r.is_whole(a.exact) or not r.is_whole(b.exact) {
+      c.s.tell(
+        .T039,
+        node,
+        "Neither operand has a numeric type yet\nhelp: Give one operand a type.\nplaceholder: fixed64({})",
+        "",
+        "",
+      )
+      return c.broken()
+    }
+    return truth(&c, bool_of(&c, holds))
+  }
+  let one = Operators.lanes_of(&c, a.type)
+  let other = Operators.lanes_of(&c, b.type)
+  let lanes = max(max(one, other), 1)
+  if one > 1 and other > 1 and one != other {
+    Operators.apart(&c, a.type, b.type, node)
+    return c.broken()
+  }
+  let is_order = op != .equal and op != .unequal
+  let is_each = c.in_lanes == node
+  if lanes > 1 and is_order and not is_each {
+    c.s.tell(
+      .T007,
+      node,
+      "Vectors have no overall order\nhelp: Compare lanes with `all(...)` or `any(...)`.\nplaceholder: false",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  // A formula that can be of either type is of that of the other side.
+  let p = if a.is_free and Operators.kind_of(&c, b.type) == .fixed64 then Operators.with_kind(&c, a.type, .fixed64)
+      else a.type
+  let q = if b.is_free and Operators.kind_of(&c, a.type) == .fixed64 then Operators.with_kind(&c, b.type, .fixed64)
+      else b.type
+  let first = Operators.kind_of(&c, p)
+  let second = Operators.kind_of(&c, q)
+  let is_float = first.is_float() or second.is_float()
+  let is_fixed = first.is_fixed() or second.is_fixed()
+  if (is_float and is_fixed) or (is_fixed and first.is_fixed() and second.is_fixed() and first != second) {
+    return unlike(&c, a, b, node, x, y)
+  }
+  let has_point = (a.is == .exact and not r.is_whole(a.exact)) or (b.is == .exact and not r.is_whole(b.exact))
+  if has_point and c.in_fact and not is_fixed and not is_float {
+    c.s.tell(
+      .T001,
+      if a.is == .exact then x else y,
+      "This comparison needs integers, but `{}` is not an integer\nplaceholder: 0",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  let base = if has_point and not is_fixed and not is_float
+      then Operators.with_kind(&c, if a.is == .exact then q else p, .fixed64)
+      else if a.is == .exact then q
+      else if b.is == .exact then p
+      else if is_fixed and not first.is_fixed() then q
+      else p
+  if is_fixed or is_float {
+    let kind = Operators.kind_of(&c, base)
+    let is_told = (first.is_integer() and Operators.dropped(&c, a, kind, x))
+        or (second.is_integer() and Operators.dropped(&c, b, kind, y))
+    if is_told { return c.broken() }
+  }
+  // The narrower side becomes as wide as the other one.
+  Operators.widens(&c, a, b.type, x)
+  Operators.widens(&c, b, a.type, y)
+  var left = side_of(&c, a, base, b, x)
+  var right = side_of(&c, b, base, a, y)
+  if left == nowhere or right == nowhere { return c.broken() }
+  if is_fixed and not is_order { asks_whole_steps(&c, a, b, left, right, base, node) }
+  // Both sides count in one unit, whatever each counted.
+  if is_fixed {
+    let unit = Draft.common_unit(d.unit(left), d.unit(right))
+    left = counted_in(&c, left, unit, base)
+    right = counted_in(&c, right, unit, base)
+  }
+  if let x_is = d.constant(left) {
+    if let y_is = d.constant(right) {
+      if not is_float and lanes == 1 {
+        return truth(&c, bool_of(&c, Bounds.holds(op.machine(), x_is, y_is)))
+      }
+    }
+  }
+  if lanes == 1 { return truth(&c, d.pure(Core.Step(op = op, type = c.s.plain(.bool)), stack([left, right]))) }
+  // Each lane by itself, and for a value of its own whether all are the same.
+  let bools = c.s.typed(Types.Type(form = .plain, kind = .bool, lanes = wrap(u16(lanes))))
+  let inner: Core.Op = if op == .unequal then .equal else op
+  let each = d.pure(Core.Step(op = if is_each then op else inner, type = bools), stack([left, right]))
+  if is_each { return Operators.value(&c, each, bools) }
+  let made = d.pure(Core.Step(op = .every, type = c.s.plain(.bool)), stack([each]))
+  return truth(&c, if op == .unequal then opposite(&c, made) else made)
+}
+
+// One side of a comparison, beside the type [base] and the other side [other]: a constant beside a stored number is the
+// nearest one of its type.
+positional fn side_of(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  base: u32,
+  other: Writing.Found,
+  node: u32,
+) -> u32 {
+  let d = &c.draft
+  let kind = Operators.kind_of(&c, base)
+  let single = Operators.spread(&c, base, 1)
+  if found.is != .exact {
+    if kind.is_float() and not Operators.kind_of(&c, found.type).is_float() {
+      return Operators.number_in(&c, found, Operators.spread(&c, base, Operators.lanes_of(&c, found.type)), node)
+    }
+    return found.value
+  }
+  if kind.is_float() { return Operators.constant(&c, found.exact, single) }
+  let r = &c.s.m.exacts
+  if kind.is_fixed() {
+    // What a formula makes is no stored number, whatever it counts.
+    let is_stored = other.is == .value
+        and not other.is_formula
+        and d.value(other.value).unit == 0
+        and Operators.kind_of(&c, other.type).is_fixed()
+    if is_stored { return Operators.constant(&c, found.exact, single) }
+    if Operators.is_too_long(&c, node) { return nowhere }
+    return Operators.number_beside(&c, found.exact, single, false, node)
+  }
+  if not r.is_whole(found.exact) {
+    c.s.tell(
+      .T003,
+      node,
+      "`{a}` needs an integer, but `{}` has a fractional part\nplaceholder: 0",
+      Typing.told(&c.s, base),
+      "",
+    )
+    return nowhere
+  }
+  return Operators.whole_beside(&c, found.exact, single, node)
+}
+
+// The side [at] as one that counts steps of which [unit] are 1. A whole number becomes one of the type [base].
+positional fn counted_in(c: &Writing.Writer, at: u32, unit: Edges.End, base: u32) -> u32 {
+  let type = c.draft.type_of(at)
+  let own = if Operators.kind_of(&c, type).is_fixed() then type
+      else Operators.spread(&c, base, max(Operators.lanes_of(&c, type), 1))
+  return c.draft.in_unit(at, unit, own)
+}
+
+// Whether two formulas are the same can only be asked where both fall on whole steps.
+positional fn asks_whole_steps(
+  c: &Writing.Writer,
+  a: Writing.Found,
+  b: Writing.Found,
+  left: u32,
+  right: u32,
+  base: u32,
+  node: u32,
+) {
+  let d = &c.draft
+  let own = Edges.power(Operators.kind_of(&c, base).fraction())
+  // A unit finer than that of the type, or that of a constant which need not fall on the steps of the type at all.
+  let is_first = d.value(left).unit != 0 and d.unit(left) != own
+      and (d.unit(left).rest(own) == Edges.End() or d.value(left).is == .constant)
+  let is_second = d.value(right).unit != 0 and d.unit(right) != own
+      and (d.unit(right).rest(own) == Edges.End() or d.value(right).is == .constant)
+  let _ = a.is == b.is
+  if is_first or is_second { let _ = d.check(.whole_steps, stack([left, right]), base, node, nowhere) }
+}
+
+// ---- What may be none
+
+positional fn with_none(
+  c: &Writing.Writer,
+  op: Core.Op,
+  a: Writing.Found,
+  b: Writing.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+) -> Writing.Found {
+  let d = &c.draft
+  let p = c.s.row(a.type).is
+  let q = c.s.row(b.type).is
+  let of = if p.form == .maybe then p.of else a.type
+  let other = if q.form == .maybe then q.of else b.type
+  let bool_type = c.s.plain(.bool)
+  let one = inside(&c, a, of)
+  let two = inside(&c, b, other)
+  let around = c.in_lanes
+  c.in_lanes = 0
+  let same = compared_inside(&c, one, two, node, x, y)
+  c.in_lanes = around
+  if same.is != .value { return c.broken() }
+  let yes = d.number(bool_type, 1)
+  let first = if p.form == .maybe then d.atom(a.value, 0) else yes
+  let second = if q.form == .maybe then d.atom(b.value, 0) else yes
+  let both = if first == yes then second
+      else if second == yes then first
+      else d.pure(Core.Step(op = .bits_and, type = bool_type), stack([first, second]))
+  var made = d.pure(Core.Step(op = .bits_and, type = bool_type), stack([both, same.value]))
+  if p.form == .maybe and q.form == .maybe {
+    // Both can be missing, which is the same too.
+    let alike = d.pure(Core.Step(op = .equal, type = bool_type, number = bool_type), stack([first, second]))
+    let neither = d.pure(Core.Step(op = .bits_and, type = bool_type), stack([alike, opposite(&c, first)]))
+    made = d.pure(Core.Step(op = .bits_or, type = bool_type), stack([made, neither]))
+  }
+  return truth(&c, if op == .equal then made else opposite(&c, made))
+}
+
+positional fn compared_inside(
+  c: &Writing.Writer,
+  a: Writing.Found,
+  b: Writing.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+) -> Writing.Found depth 64 bound greatest(u32) {
+  return compared(&c, .equal, a, b, node, x, y)
+}
+
+positional fn inside(c: &Writing.Writer, found: Writing.Found, of: u32) -> Writing.Found {
+  let d = &c.draft
+  if found.is != .value or c.s.row(found.type).is.form != .maybe { return found }
+  let all = stack(Lists.List(u32))
+  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, sat(u32(k) + 1))) }
+  return Operators.value(&c, d.make(of, all.used()), of)
+}
+
+// ---- What views show
+
+positional fn shows_elements(c: &Writing.Writer, found: Writing.Found) -> bool {
+  let form = c.s.row(found.type).is.form
+  return form == .view or (form == .array and found.is == .place)
+}
+
+// The first place and the number of what a view shows.
+struct Shown { address: u32 = nowhere count: u32 = nowhere of: u32 = 0 }
+
+positional fn shown(c: &Writing.Writer, found: Writing.Found) -> Shown {
+  let d = &c.draft
+  let is = c.s.row(found.type).is
+  let long = c.s.plain(.u64)
+  let sized = is.form == .array or is.marks & .sized != .none
+  let count = if sized then c.elements(found.type) else d.atom(found.value, 1)
+  if is.form != .array { return Shown(address = d.atom(found.value, 0), count = count, of = is.of) }
+  let step = Core.Step(op = .element, type = d.place_type(is.of, false))
+  return Shown(address = d.pure(step, stack([found.value, d.number(long, 0)])), count = count, of = is.of)
+}
+
+// Whether the type of [found] says how many elements it shows.
+positional fn says_length(c: &Writing.Writer, found: Writing.Found) -> bool {
+  let is = c.s.row(found.type).is
+  return is.form == .array or is.marks & .sized != .none
+}
+
+positional fn views(
+  c: &Writing.Writer,
+  op: Core.Op,
+  a: Writing.Found,
+  b: Writing.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+) -> Writing.Found {
+  let d = &c.draft
+  let one = shown(&c, a)
+  let two = shown(&c, b)
+  if bare_of(&c, one.of) != bare_of(&c, two.of) { return unlike(&c, a, b, node, x, y) }
+  if not is_bitwise(&c, one.of) {
+    c.s.tell(
+      if c.s.row(one.of).traits & .open != .none then .T049 else .T011,
+      node,
+      "Values of `{a}` cannot be compared as a whole\nhelp: Compare individual members.\nplaceholder: false",
+      Typing.told(&c.s, a.type),
+      "",
+    )
+    return c.broken()
+  }
+  if c.s.row(one.of).traits & .open != .none { c.compares(one.of, node) }
+  // Two lengths that are known and not the same are no question.
+  let says = says_length(&c, a) or says_length(&c, b)
+  if let p = d.constant(one.count) {
+    if let q = d.constant(two.count) {
+      if p != q and not says { return truth(&c, bool_of(&c, op != .equal)) }
+      if p != q {
+        c.s.book.number = clamp(q.near(), 0, greatest(u32))
+        c.s.tell(
+          .R011,
+          node,
+          "Views of lengths {a} and {number} cannot be equal\nhelp: Compare slices of equal length.",
+          c.s.kept.decimal(clamp(p.near(), 0, greatest(u32))),
+          "",
+        )
+        return c.broken()
+      }
+    }
+  }
+  let bool_type = c.s.plain(.bool)
+  // Two texts that are written are compared here.
+  let p = d.maker(one.address)
+  let q = d.maker(two.address)
+  if p.op == .text and q.op == .text {
+    return truth(&c, bool_of(&c, (c.s.text(p.number) == c.s.text(q.number)) == (op == .equal)))
+  }
+  if not Naming.relies_on(&c.s, Relied.views, node) { return c.broken() }
+  let step = Core.Step(op = .is_same, type = bool_type, node = node, number = one.of)
+  if one.count == two.count {
+    let made = d.work(step, stack([one.address, two.address, one.count]))
+    return truth(&c, if op == .equal then made else opposite(&c, made))
+  }
+  // As many elements first, and only then what they are.
+  let alike = d.pure(Core.Step(op = .equal, type = bool_type), stack([one.count, two.count]))
+  let at = d.begin_way(Core.Step(op = .branch, flags = .choice, type = bool_type, node = node), stack([alike]))
+  let _ = d.enter(at)
+  let short = if d.constant(one.count) != none then one.count else two.count
+  let made = d.work(step, stack([one.address, two.address, short]))
+  d.leave(at, stack([made]))
+  d.end()
+  let _ = d.enter(at)
+  d.leave(at, stack([d.number(bool_type, 0)]))
+  d.end()
+  let given = d.close(at, stack([bool_type]))
+  let whole = d.operands.get(given.at) else nowhere
+  return truth(&c, if op == .equal then whole else opposite(&c, whole))
+}
+
+// [type] without the limits of its numbers and without what says that they are secret.
+positional fn bare_of(c: &Writing.Writer, type: u32) -> u32 {
+  var is = c.s.row(type).is
+  if is.form != .plain { return c.s.row(type).same }
+  is.low = 0
+  is.high = 0
+  is.by = 0
+  is.marks = is.marks & ~.secret
+  return c.s.typed(is)
+}
+
+/// Whether two values of [type] can be compared as a whole: nothing in it is an address, and what lies in memory alone
+/// is the same just if its bytes are.
+export positional fn can_compare(c: &Writing.Writer, type: u32) -> bool {
+  let row = c.s.row(type)
+  if row.is.form == .plain { return not row.is.kind.is_float() or row.is.lanes == 1 }
+  if row.is.form == .open { return true }
+  let is_alone = row.traits & .in_place != .none and row.traits & .holds_view == .none
+  return if is_alone then is_bitwise(&c, type) else row.traits & (.holds_address | .peopled | .entries) == .none
+}
+
+// Whether two of [type] are the same just if all their bytes in memory are: there are none between its members, and
+// nothing in it shows something else or has two ways to say one number.
+positional fn is_bitwise(c: &Writing.Writer, type: u32) -> bool { return nested_bitwise(&c, type) else false }
+
+positional fn nested_bitwise(c: &Writing.Writer, type: u32) -> bool depth Writing.most_nested bound greatest(u32) {
+  let row = c.s.row(type)
+  match row.is.form {
+    plain {
+      let kind = row.is.kind
+      return row.is.lanes == 1 and (kind.is_integer() or kind.is_fixed() or kind == .bool)
+    }
+    // What a variant does not fill of the room for all is zero.
+    choice, maybe { return row.traits & (.holds_view | .addressed | .floating) == .none }
+    array { return nested_bitwise(&c, row.is.of) else false }
+    record {
+      var bytes: u64 = 0
+      for one in c.s.parts(type) {
+        if not (nested_bitwise(&c, one.type) else false) { return false }
+        // Behind an array whose length is left open no bytes lie between only if it ends where any member can begin.
+        let own = c.s.row(one.type)
+        if own.traits & .open != .none and own.align != row.align { return false }
+        bytes = sat(bytes + own.bytes)
+      }
+      return bytes == row.bytes
+    }
+    else { return false }
+  }
+}

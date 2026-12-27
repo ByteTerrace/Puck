@@ -1,0 +1,36 @@
+/// What a function puts or ends by the answer to a parameter, and what a call gives that is returned as it is.
+module EndedForOneAnswer
+import Arenas
+struct Desk { arena: Arenas.Arena text: [u8] }
+fn keeps(d: &Desk, keep: bool) { if not keep { d.text = "" } }
+fn hands_on(d: &Desk, keep: bool) { keeps(d = &d, keep = keep) }
+fn turned(d: &Desk, drop: bool) { hands_on(d = &d, keep = not drop) }
+fn ending(d: &Desk, is_last: bool) { if not is_last { return } d.arena.reset(0) }
+fn a(d: &Desk) -> u8 {
+  d.arena.reset(0)
+  turned(d = &d, drop = true)
+  return d.text[0] else 0
+}
+fn b(d: &Desk) -> u8 {
+  d.arena.reset(0)
+  turned(d = &d, drop = false)
+  return d.text[0] else 0  // says E019
+}
+fn e(d: &Desk) -> u8 {
+  ending(d = &d, is_last = true)
+  return d.text[0] else 0  // says E019
+}
+fn take(d: &Desk, n: u32) -> bool {
+  if n == 0 { return false }
+  d.text = ""
+  return true
+}
+fn cleared(d: &Desk, n: u32) -> bool {
+  d.arena.reset(0)
+  return take(d = &d, n = n)
+}
+fn g(d: &Desk, n: u32) -> u8 {
+  if cleared(d = &d, n = n) { return 0 }
+  return d.text[0] else 0  // says E019
+}
+fn fill(d: &Desk) { d.text = room([u8; 4], &d.arena.source) else { return } }

@@ -1,5 +1,5 @@
 /// What a mask costs beside the numbers that it lets through, on the upper target: `puckc measure Lanes spec/lanes.puck
-/// src/std --near`, and the same with `--baseline` for the code without masks. What they compute is of no use.
+/// src/std --fit-l1`, and the same with `--isa baseline` for the code without masks. What they compute is of no use.
 ///
 /// The figures are cycles of a Steam Machine (Zen 4, 2026-12-25), of calls of which each waits for the one before.
 module Lanes

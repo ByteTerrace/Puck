@@ -1,0 +1,158 @@
+/// Puts what a worker made into the program: a function, an external, a table or a cell of its module goes behind those
+/// of the program, and each name and shape that its rows speak of gets the number that it has there. All else in the
+/// rows of a function counts within that function and stays.
+///
+/// Whoever calls says the order, so the program comes out the same whichever worker made what. The cost is that of the
+/// rows.
+module Merging
+import Lists
+import Output
+import Pir
+import Spans
+import Types
+
+/// The number in the program [to] of the symbol [symbol] of [from].
+export positional fn name(to: &Output.Output, from: &Output.Output, symbol: u32) -> u32 {
+  if symbol == 0 { return 0 }
+  return to.symbol(Pir.text(of = &from.m, symbol = symbol))
+}
+
+// The number in [to] of the shape [at] of [from].
+positional fn shape(
+  to: &Output.Output,
+  from: &Output.Output,
+  at: u32,
+) -> u32 depth Types.most_deep + 2 bound 1 << 16 {
+  if at == 0 { return 0 }
+  let row = from.m.shapes.get(at) else { return 0 }
+  var like = row
+  like.each = shape(&to, &from, row.each)
+  like.many = shape(&to, &from, row.many)
+  let parts = stack(Lists.List(u32))
+  let held = row.parts.of(from.m.parts.used()) else []
+  for part in held { to.now.push(&parts, shape(&to, &from, part)) }
+  let made = Pir.shape(of = &to.m, like = like, parts = parts.used(), from = &to.room.from) else {
+    to.room.mark_short()
+    return 0
+  }
+  return made
+}
+
+positional fn params(to: &Output.Output, from: &Output.Output, all: [Pir.Param]) {
+  for one in all {
+    var row = one
+    row.hides = shape(&to, &from, one.hides)
+    row.behind = shape(&to, &from, one.behind)
+    row.binding.name = name(&to, &from, one.binding.name)
+    to.room.push(&to.m.params, row)
+  }
+}
+
+positional fn outcomes(to: &Output.Output, from: &Output.Output, all: [Pir.Outcome]) {
+  for one in all {
+    var row = one
+    row.hides = shape(&to, &from, one.hides)
+    row.binding.name = name(&to, &from, one.binding.name)
+    to.room.push(&to.m.outcomes, row)
+  }
+}
+
+// Puts the push block [block] of [from] into [to], which has it once.
+positional fn push_block(to: &Output.Output, from: &Output.Output, block: u32) {
+  if block == 0 { return }
+  let made = name(&to, &from, block)
+  if any(for had in to.m.pushes.used() { had.name == made }) { return }
+  for one in from.m.pushes.used() {
+    if one.name != block { continue }
+    let members = stack(Lists.List(Pir.Member))
+    let held = one.members.of(from.m.members.used()) else []
+    for member in held {
+      var row = member
+      row.name = name(&to, &from, member.name)
+      to.now.push(&members, row)
+    }
+    let all = to.room.put_all(&to.m.members, members.used())
+    to.room.push(&to.m.pushes, Pir.Push(name = made, size = one.size, members = all))
+    return
+  }
+}
+
+/// Puts the function [f] of [from] behind those of [to], and returns the number of its name there.
+export positional fn function(to: &Output.Output, from: &Output.Output, f: Pir.Function) -> u32 {
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &from.m, function = f, to = &body) {
+    to.room.mark_short()
+    return 0
+  }
+  let made = stack(Pir.Function)
+  made = Pir.begin(of = &to.m)
+  made.name = name(&to, &from, f.name)
+  made.effect = f.effect
+  made.stage = f.stage
+  made.inbound = f.inbound
+  made.local = f.local
+  made.push = name(&to, &from, f.push)
+  push_block(&to, &from, f.push)
+  made.depth = f.depth
+  made.counted = f.counted
+  made.calls = f.calls
+  params(&to, &from, body.params)
+  outcomes(&to, &from, f.gives.of(from.m.outcomes.used()) else [])
+  for one in body.steps {
+    var step = one
+    step.symbol = name(&to, &from, one.symbol)
+    step.shape = shape(&to, &from, one.shape)
+    step.member = name(&to, &from, one.member)
+    to.room.push(&to.m.steps, step)
+  }
+  to.room.push_all(&to.m.values, body.values)
+  to.room.push_all(&to.m.regions, body.regions)
+  to.room.push_all(&to.m.operands, body.operands)
+  to.room.push_all(&to.m.numbers, body.numbers)
+  to.room.push_all(&to.m.names, body.names)
+  for one in body.distances {
+    var row = one
+    row.shape = shape(&to, &from, one.shape)
+    to.room.push(&to.m.distances, row)
+  }
+  for one in body.fillers {
+    var row = one
+    row.symbol = name(&to, &from, one.symbol)
+    row.shape = shape(&to, &from, one.shape)
+    to.room.push(&to.m.fillers, row)
+  }
+  // [Pir.finish] does not close these two.
+  made.params = Spans.since(at = made.params.at, end = to.m.params.count)
+  made.gives = Spans.since(at = made.gives.at, end = to.m.outcomes.count)
+  Pir.finish(of = &to.m, function = &made)
+  to.room.push(&to.m.functions, made)
+  return made.name
+}
+
+/// The same for the external [one].
+export positional fn external(to: &Output.Output, from: &Output.Output, one: Pir.External) {
+  var row = one
+  row.name = name(&to, &from, one.name)
+  row.library = name(&to, &from, one.library)
+  row.symbol = name(&to, &from, one.symbol)
+  row.version = name(&to, &from, one.version)
+  row.takes = to.room.put_all(&to.m.types, one.takes.of(from.m.types.used()) else [])
+  row.gives = to.room.put_all(&to.m.types, one.gives.of(from.m.types.used()) else [])
+  let params_at = to.m.params.count
+  params(&to, &from, one.params.of(from.m.params.used()) else [])
+  row.params.at = params_at
+  let outcomes_at = to.m.outcomes.count
+  outcomes(&to, &from, one.outcomes.of(from.m.outcomes.used()) else [])
+  row.outcomes.at = outcomes_at
+  to.room.push(&to.m.externals, row)
+}
+
+/// The same for the table [one], under the number [name] that it has in [to].
+export positional fn table(to: &Output.Output, from: &Output.Output, one: Pir.Table, name: u32) {
+  var row = one
+  row.name = name
+  row.at = to.m.data.count
+  let bytes = u64(one.count) * u64(max(one.type.kind.bytes(), 1))
+  to.room.push_all(&to.m.data, from.m.data.used()[u64(one.at)..][0..bytes] else [])
+  to.room.push(&to.m.tables, row)
+}

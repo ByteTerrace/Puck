@@ -12,6 +12,7 @@ import Lists
 import Os
 import Running
 import Shell
+import Stores
 import Supplies
 import Texts
 
@@ -52,8 +53,8 @@ export positional fn open(t: &Times, m: &Shell.Shell, root: [u8], field: [u8]) -
 export positional fn close(t: &Times) { t.arena.close() }
 
 /// What [Running.play_watched] needs to look at [t]. The words of the run have to say `--paused`.
-export positional fn watcher(t: &Times) -> Running.Watcher {
-  return Running.Watcher(
+export positional fn watcher(t: &Times) -> Stores.Watcher {
+  return Stores.Watcher(
     given = address(t),
     begun = address(begun),
     stopped = null,

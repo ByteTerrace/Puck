@@ -1,0 +1,236 @@
+/// How many bits of an array a member of a struct uses, which it says behind its type:
+///
+///     export struct Set { words: [u64; (N + 63) / 64] bits N } where N in 1..=4096
+///
+/// The bits count from the lowest of the first element on, and those of the last one that are left are not used. It is
+/// a number as those that types take ([Amounts]), so it can hang on one that is left open. The type of the member stays
+/// that of any array. Its code knows nothing of this. The layout of a state does, and so an edit of a world that leaves
+/// fewer sees what goes.
+///
+/// The array has just the elements that so many bits take. That is so for every number which the declaration allows: by
+/// the form of the length, or by trying them all where they are few.
+module UsedBits
+import Amounts
+import Core
+import Desks
+import Naming
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+// The most numbers that are tried for one that is left open.
+const most_tried: u32 = 65536
+
+/// How many bits of the array [type] the clause [node] says are used, as a type that is a number, or 0, which is told.
+/// Only a [member] of a struct says it: a `migrate` hands one field of the state to another by the type alone.
+export positional fn said(c: &Writing.Writer, node: u32, type: u32, member: bool) -> u32 {
+  let one = c.s.first(node)
+  let is = c.s.row(type).is
+  let of = c.s.row(is.of).is
+  if not member {
+    c.s.tell(
+      .T051,
+      node,
+      "Only struct members can declare a bit count\nhelp: Put the array in a struct.",
+      "",
+      "",
+    )
+    return 0
+  }
+  let is_plain = of.form == .plain and of.lanes == 1 and of.kind.sort() == .unsigned and of.low == 0
+  if is.form != .array or not is_plain {
+    c.s.tell(
+      .T051,
+      node,
+      "`{}` needs an unsigned array, but has `{a}`\nhelp: Use a type without a range like `[u64; 2]`.",
+      Typing.told(&c.s, type),
+      "",
+    )
+    return 0
+  }
+  let bits = number(&c, one)
+  if bits == 0 {
+    c.s.tell(
+      .T051,
+      one,
+      "`{}` must be a positive integer constant\nhelp: Specify a bit count of at least one.\nplaceholder: 1",
+      "",
+      "",
+    )
+    return 0
+  }
+  return if is_exact(&c, node, type, bits, max(of.kind.width(), 1)) then bits else 0
+}
+
+// The number of bits that [node] says, at least one, or 0.
+positional fn number(c: &Writing.Writer, node: u32) -> u32 {
+  if Typing.names_open(&c.s, node) { return Typing.amount(&c.s, node) }
+  let made = Typing.constant(&c.s, node, .none) else { return 0 }
+  if not made.is_there or not c.s.m.exacts.is_whole(made.number) { return 0 }
+  let count = c.s.m.exacts.end(made.number).near()
+  return if count < 1 or count > greatest(u32) then 0 else Amounts.number(&c.s.desk, clamp(count, 1, greatest(u32)))
+}
+
+// Whether the array [type] has just the elements of [width] bits that [bits] take, which is told if not.
+positional fn is_exact(c: &Writing.Writer, node: u32, type: u32, bits: u32, width: u32) -> bool {
+  let is = c.s.row(type).is
+  let by = c.s.types_in(is.by)
+  let many = if length(by) == 1 then by[0] else Amounts.number(&c.s.desk, is.count)
+  if is_by_form(&c, many, bits, width) { return true }
+  let open = alone(&c, bits, alone(&c, many, 0))
+  if open == nowhere {
+    unproved(&c, node, bits, width)
+    return false
+  }
+  // Without a number that is left open there is one try.
+  let ends = Amounts.ends(&c.s.desk, open)
+  let low = if open == 0 then 0 else clamp(ends.low.near(), 0, greatest(u32))
+  let high = if open == 0 then 0 else clamp(ends.high.near(), 0, greatest(u32))
+  for turn in 0..=most_tried {
+    // The last is tried too where there are too many.
+    let n = if turn == most_tried then high else low + turn
+    if n > high { break }
+    let used = at(&c, bits, n) else 0
+    let count = at(&c, many, n) else 0
+    let wanted: u64 = (u64(used) + sat(width - 1)) / max(width, 1)
+    if wanted == count { continue }
+    let whose = if open == 0 then ""
+        else c.s.kept.joined([" for `", c.s.text(c.s.row(open).is.name), " = ", c.s.kept.decimal(n), "`"])
+    let has: u64 = sat(u64(count) * width)
+    c.s.book.c = c.s.kept.decimal(has)
+    c.s.book.d = c.s.kept.decimal(wanted)
+    c.s.tell(
+      .T051,
+      node,
+      if u64(used) > sat(u64(count) * width)
+          then "`{}` needs {a} bits{b} but the array holds {c}\nhelp: Increase its length to {d}."
+          else "`{}` uses {a} bits{b} but the array holds {c}\nhelp: Reduce its length to {d}.",
+      c.s.kept.decimal(used),
+      whose,
+    )
+    if open != 0 { c.s.book.d = length_for(&c, bits, width) }
+    Naming.instead(&c.s, c.s.part(c.s.first(c.s.tree.parent(node)), 1), "\nsuggestion: {d}")
+    return false
+  }
+  if high - low < most_tried { return true }
+  unproved(&c, node, bits, width)
+  return false
+}
+
+// A number as one that is left open, or what is made of such, and a constant that is added to it. The first is 0 for a
+// constant alone.
+positional struct Sum { of: u32 plus: i64 }
+
+positional fn sum(c: &Writing.Writer, type: u32) -> Sum {
+  var at = type
+  var plus: i64 = 0
+  while true bound Desks.most_nested {
+    if let count = Amounts.known(&c.s.desk, at) { return (0, wrap(plus + count)) }
+    let op = Amounts.op_of(c.s.row(at).is)
+    let of = Amounts.by(&c.s.desk, at)
+    let a = of[0] else { break }
+    let b = of[1] else { break }
+    if op != .add and op != .subtract { break }
+    if let count = Amounts.known(&c.s.desk, b) {
+      plus = if op == .add then wrap(plus + count) else wrap(plus - count)
+      at = a
+    } else if let count = Amounts.known(&c.s.desk, a) {
+      if op == .subtract { break }
+      plus = wrap(plus + count)
+      at = b
+    } else {
+      break
+    }
+  }
+  return (at, plus)
+}
+
+// Whether [many] elements of [width] bits are by their form just as many as [bits] take: `(bits + width - 1) / width`,
+// or `many * width` for all of them, each with constants that are added on the way.
+positional fn is_by_form(c: &Writing.Writer, many: u32, bits: u32, width: u32) -> bool {
+  let (count, more) = sum(&c, many)
+  let (used, behind) = sum(&c, bits)
+  if used == 0 { return count == 0 and wrap(behind + (width - 1)) / max(i64(width), 1) == more }
+  let of = Amounts.by(&c.s.desk, count)
+  if Amounts.op_of(c.s.row(count).is) == .divide and (Amounts.known(&c.s.desk, of[1] else 0) else 0) == width {
+    let (whole, plus) = sum(&c, of[0] else 0)
+    if whole == used { return wrap(plus + more * width - behind) == width - 1 }
+  }
+  let by = Amounts.by(&c.s.desk, used)
+  if Amounts.op_of(c.s.row(used).is) != .multiply { return false }
+  for nth in 0..2 {
+    if (Amounts.known(&c.s.desk, by[nth] else 0) else 0) != width { continue }
+    let (one, plus) = sum(&c, by[1 - nth] else 0)
+    let left: i64 = wrap((more - plus) * width - behind)
+    if one == count and left >= 0 and left < width { return true }
+  }
+  return false
+}
+
+positional fn unproved(c: &Writing.Writer, node: u32, bits: u32, width: u32) {
+  let length = length_for(&c, bits, width)
+  c.s.tell(
+    .T051,
+    node,
+    "The array length may not match `{}` for every parameter\nhelp: Use length `{a}`.",
+    length,
+    "",
+  )
+  Naming.instead(&c.s, c.s.part(c.s.first(c.s.tree.parent(node)), 1), "\nsuggestion: {a}")
+}
+
+// How many elements of [width] bits hold [bits], as a source says it.
+positional fn length_for(c: &Writing.Writer, bits: u32, width: u32) -> [u8] {
+  let said = Amounts.text(&c.s.desk, bits)
+  let is_name = all(for byte in said { byte != ' ' })
+  let sum = if is_name then said else c.s.kept.joined(["(", said, ")"])
+  return c.s.kept.joined(["(", sum, " + ", c.s.kept.decimal(sat(width - 1)), ") / ", c.s.kept.decimal(width)])
+}
+
+// The one number that [type] leaves open, or [before] if it leaves none, or [nowhere] if there are more.
+positional fn alone(
+  c: &Writing.Writer,
+  type: u32,
+  before: u32,
+) -> u32 depth Desks.most_nested bound greatest(u32) {
+  if c.s.row(type).is.form == .open { return if before == 0 or before == type then type else nowhere }
+  var one = before
+  for of in Amounts.by(&c.s.desk, type) { if one != nowhere { one = alone(&c, of, one) else nowhere } }
+  return one
+}
+
+// What the number [type] is where the one that is left open is [n].
+positional fn at(c: &Writing.Writer, type: u32, n: u32) -> u32? depth Desks.most_nested bound greatest(u32) {
+  if let count = Amounts.known(&c.s.desk, type) { return count }
+  let is = c.s.row(type).is
+  if is.form == .open { return n }
+  let of = Amounts.by(&c.s.desk, type)
+  let a = at(&c, of[0] else 0, n) else { return none }
+  let b = at(&c, of[1] else 0, n) else { return none }
+  return Amounts.work(Amounts.op_of(is), a, b)
+}
+
+/// Refuses the value [node] as which the member [own] begins if that has a bit that is not used.
+export positional fn begins(c: &Writing.Writer, node: u32, own: Types.Part) {
+  let start = c.s.text(own.start)
+  let is = c.s.row(own.type).is
+  let width = clamp(c.s.row(is.of).is.kind.width(), 1, 256)
+  // Whatever number is chosen, the last element has one bit.
+  let used = Amounts.known(&c.s.desk, own.bits) else 0
+  let kept: u32 = if used != 0 and is.by == 0 then clamp(i64(used) - (i64(is.count) - 1) * width, 1, 256) else 1
+  let last = start[sat(length(start) - 32)..]
+  for k in kept..width {
+    let byte = last[k / 8] else 0
+    if (byte >> (k % 8)) & 1 == 0 { continue }
+    c.s.tell(
+      .T051,
+      node,
+      "The last element of `{}` sets an unused bit\nhelp: Clear all bits past the declared count.",
+      "",
+      "",
+    )
+    return
+  }
+}

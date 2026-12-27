@@ -1,0 +1,18 @@
+/// A constant of another module that shows one of that module's tables: it is that table still, although this module
+/// has one of its own in the same place.
+module TablesShown
+export struct R { v: [u32] }
+const a: [u32] = [7]
+export const r: R = R(v = a)
+
+module ImportedView
+import TablesShown
+
+const b: [u32] = [9]
+const two: TablesShown.R = TablesShown.r
+
+fn shown(i: u64) -> u32 { return two.v[i] else 0 }
+fn own(i: u64) -> u32 { return b[i] else 0 }
+
+example { shown(i = 0) == 7 }
+example { own(i = 0) == 9 }

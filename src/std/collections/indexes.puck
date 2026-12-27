@@ -248,7 +248,7 @@ fn close_gap(of: &Index, gap: u32) {
   let slots = of.slots
   for i in 0..length(slots) {
     let word = slots[i]
-    slots[i] = if word & low_half > u64(gap) + 1 then wrap(word - 1) else word
+    slots[i] = if word & low_half > u64(gap) + 1 then word - 1 else word
   }
 }
 
@@ -299,13 +299,25 @@ export fn clear(of: &Index) {
 /// well distributed hashes expect time proportional to the two lengths together. Rebuilding a single run of keys with
 /// the same hash can take quadratic time.
 export fn move_into(of: &Index, memory: &[u64]) -> bool {
-  let most_held = capacity(slots = memory)
-  if most_held == 0 or of.count > most_held { return false }
-  // Only a smaller buffer could run out of slots if a copy has a stale count. Check before touching the destination.
-  if length(memory) < length(of.slots) and count(for word in of.slots where word != 0) != of.count { return false }
+  if not of.can_move(memory) { return false }
+  for i in 0..length(memory) { memory[i] = 0 }
+  if not of.rehash(memory) { return false }
+  of.slots = memory
+  return true
+}
+
+/// Does what [move_into] does, for [memory] that is zero already, as what `room` gives is, and so writes it only once.
+/// Slots that are not zero stay in the table as if they held keys.
+export fn move_into_zeroed(of: &Index, memory: &[u64]) -> bool {
+  if not of.can_move(memory) or not of.rehash(memory) { return false }
+  of.slots = memory
+  return true
+}
+
+// Puts every word of [of] into [memory], which is zero and has room for all.
+fn rehash(of: &Index, memory: &[u64]) -> bool {
   let mask: u64 = length(memory) - 1 else { return false }
   // There is room for every word. Probe only for zero, with no hash or key comparison and no fallible store.
-  for i in 0..length(memory) { memory[i] = 0 }
   for word in of.slots {
     if word == 0 { continue }
     let first = home(hash = word, slots = memory)
@@ -317,8 +329,15 @@ export fn move_into(of: &Index, memory: &[u64]) -> bool {
       }
     }
   }
-  of.slots = memory
   return true
+}
+
+// Whether [memory] can take the keys of [of].
+fn can_move(of: &Index, memory: [u64]) -> bool {
+  let most_held = capacity(slots = memory)
+  if most_held == 0 or of.count > most_held { return false }
+  // Only a smaller buffer could run out of slots if a copy has a stale count. Check before touching the destination.
+  return length(memory) >= length(of.slots) or count(for word in of.slots where word != 0) == of.count
 }
 
 // ---- Workload inputs
@@ -558,6 +577,21 @@ property(steps: [u32x2; 64], seed: u64, power: u32 in 0..=tzcnt(tried), kind: u3
       (got else tried) == want
     }
   }
+}
+
+// Into zeroed room the keys come as they do into any other.
+property(seed: u64) {
+  let index = stack(Index(slots = stack([u64; 8]), seed = seed))
+  for i in 0..6u32 {
+    index.find_or_insert(hash = (s) { hash(i, s) }, number = i, same = (k) { k == i }) == i
+  }
+  let copy = stack(Index(slots = index.slots, count = index.count, seed = seed))
+  let dirty = stack([u64; 16])
+  for i in 0..16 { dirty[i] = greatest(u64) }
+  let clean = stack([u64; 16])
+  index.move_into(dirty) and copy.move_into_zeroed(clean)
+  dirty == clean and copy.count == 6
+  not copy.move_into_zeroed(stack([u64; 4]))
 }
 
 // These different strings have the same stored hash fragment at seed zero.

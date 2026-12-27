@@ -1,0 +1,44 @@
+/// What the code of one function is when a target has made it: bytes, the places in them that name something else, and
+/// what whoever places them needs beside. It is the same for every processor, so nobody behind asks which one made it.
+module Emitted
+import Lists
+import Notes
+import Unwinding
+
+/// A place in the code that names a symbol and so many bytes more.
+export struct Reference {
+  at: u32              /// Where the bytes to fill in begin,
+  next: u32            /// and where their distance counts from.
+  symbol: u32
+  past: i32
+  called: bool
+  kind: u8 = 0         /// How the processor writes the distance there: 0 as 4 bytes, others as the processor says.
+}
+
+/// What there is to know of a place in the code ([Notes.Mark]).
+export struct Told { at: u32 mark: Notes.Mark number: u64 }
+
+/// Why there is no code.
+export enum Fault: u8 {
+  none = 0
+  room = 1             /// The source had no room.
+  instruction = 2      /// A note fits no instruction of the processor.
+  frame = 3            /// The frame is too large for the processor.
+  owes = 5             /// It would return without what the registers or the stack pointer of its caller held.
+  lacks = 4            /// An instruction was to be written that the target does not have ([Code.missing]).
+}
+
+/// The code of one function.
+export struct Code {
+  bytes: [u8]
+  references: Lists.List(Reference)
+  told: Lists.List(Told)
+  statements: Lists.List(u32)            /// By the number of a `begin` mark, where in the source the statement is.
+  steps: Lists.List(Unwinding.Step)      /// How it makes its frame,
+  changes: Lists.List(Unwinding.Change)  /// and where in the code how much of that stands.
+  frame: u64           /// The bytes from the return address on down, with that.
+  line: u32            /// What the first byte is to lie on a multiple of.
+  body: u32            /// Where the body ends and what seldom runs begins.
+  fault: Fault
+  missing: u128        /// The letters of that instruction's name, the first one in the low byte.
+}

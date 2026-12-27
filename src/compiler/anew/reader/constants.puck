@@ -1,0 +1,454 @@
+/// Constants, as the rows of a module have them ([Modules.Constant]), and what code makes of one.
+///
+/// A constant is a number without a type, the numbers of a value, or a table. A table whose elements are single numbers
+/// lies in the module as an array does in memory, so it is a place that nobody writes to. One whose elements are
+/// several numbers has a column for each of these, and is read element by element ([Core.Op.look_up]).
+module Constants
+import Core
+import Desks
+import Edges
+import Exacts
+import Lists
+import Modules
+import Operators
+import Shading
+import Spans
+import Types
+import Views
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// The most elements that a table has.
+export const most: u32 = 1 << 24
+
+/// The constant [at] of the module [home], as [Subjects.home_of] numbers that, where code names it.
+export positional fn found(c: &Writing.Writer, home: u32, at: u32) -> Writing.Found {
+  let m = &c.s.home_of(home)[0] else { return c.broken() }
+  let own = m.constants.get(at) else { return c.broken() }
+  if own.state != .known { return c.broken() }
+  if own.holds == .exact { return Operators.exact(own_number(&c, home, own.exact)) }
+  if own.holds == .value {
+    let made = valued(&c, home, own.numbers, own.type)
+    if c.s.row(own.type).traits & .entries == .none {
+      let value = Operators.value(&c, made, own.type)
+      // A shader has no fixed-point numbers, so a constant of one is a `float32` there.
+      // A struct stays as it is, and each member that is read of it is converted ([Settling.member_of_copy]).
+      let is_whole = c.s.row(own.type).is.form == .record
+      return if c.shades and not is_whole then Shading.converted(&c, value, .between, c.draft.node) else value
+    }
+    let from = if home == nowhere or home == c.s.here then c.s.m.name else m.name
+    return called_by(&c, own, from, made, c.draft.number(c.s.plain(.u32), 0))
+  }
+  if own.holds != .table { return c.broken() }
+  let place = imported(&c, home, at)
+  if is_flat(&c, own.type) and own.by == 0 {
+    let array = c.s.typed(Types.Type(form = .array, of = own.type, count = own.count))
+    let step = Core.Step(op = .table, type = c.draft.place_type(array, false), number = place)
+    return Writing.Found(is = .place, type = array, value = c.draft.pure(step, []))
+  }
+  return Writing.Found(is = .constant, type = own.type, at = place)
+}
+
+/// Keeps the [numbers] of a value of [type] as a constant that no source names, and returns its row.
+export positional fn keep(c: &Writing.Writer, type: u32, numbers: [Edges.End]) -> u32 {
+  let row = Modules.Constant(
+    state = .known,
+    holds = .value,
+    type = type,
+    numbers = c.s.kept.put_all(&c.s.m.numbers, numbers),
+    home = c.s.m.name,
+  )
+  return c.s.kept.put(&c.s.m.constants, row)
+}
+
+/// The number [number], whose digits lie in the module [home], with digits in this one.
+export positional fn own_number(c: &Writing.Writer, home: u32, number: Exacts.Number) -> Exacts.Number {
+  if home == nowhere or home == c.s.here { return number }
+  let m = &c.s.home_of(home)[0] else { return number }
+  return c.s.m.exacts.copied(&m.exacts, number)
+}
+
+/// The constant [at] of the module [home] among those that the code of this one can name: a row here says where it is.
+/// A row that itself says where its constant is goes on saying that.
+export positional fn imported(c: &Writing.Writer, home: u32, at: u32) -> u32 {
+  if home == nowhere or home == c.s.here { return at }
+  let m = &c.s.home_of(home)[0] else { return at }
+  var own = m.constants.get(at) else { return at }
+  if own.home == 0 or own.home == m.name {
+    own.home = m.name
+    own.there = at
+  }
+  let all = c.s.m.constants.used()
+  // One of this module can come back by way of another.
+  if own.home == c.s.m.name and own.there != nowhere { return own.there }
+  let had = first_position(for one in all where one.home == own.home and one.there == own.there and one.home != 0)
+      else nowhere
+  if had != nowhere { return had }
+  own.node = nowhere
+  return c.s.kept.put(&c.s.m.constants, own)
+}
+
+/// Whether each element of the type [type] is single numbers one behind the other, as it lies in memory.
+export positional fn is_flat(c: &Writing.Writer, type: u32) -> bool {
+  var of = type
+  while c.s.row(of).is.form == .array bound Desks.most_nested { of = c.s.row(of).is.of }
+  let is = c.s.row(of).is
+  return (is.form == .plain and is.kind != .ptr) or (is.form == .choice and c.s.row(of).traits & .holds == .none)
+}
+
+/// Whether [found] is a table that is read element by element.
+export positional fn is_table(c: &Writing.Writer, found: Writing.Found) -> bool {
+  let _ = &c
+  return found.is == .constant
+}
+
+positional fn row_of(c: &Writing.Writer, found: Writing.Found) -> Modules.Constant {
+  return c.s.m.constants.get(found.at) else Modules.Constant()
+}
+
+/// How many elements the table [found] has. One that is a row of another has the value of its number there.
+export positional fn count_of(c: &Writing.Writer, found: Writing.Found) -> u32 {
+  return if found.value == nowhere then row_of(&c, found).count else c.s.row(found.type).is.count
+}
+
+/// The enum whose variants are the numbers of the elements of the table [found], or 0.
+export positional fn by_of(c: &Writing.Writer, found: Writing.Found) -> u32 {
+  if found.value == nowhere { return row_of(&c, found).by }
+  let given = c.s.types_in(c.s.row(found.type).is.given)
+  return given[0] else 0
+}
+
+/// The element [nth] of the table [found], in the place [node] of the source.
+export positional fn element(c: &Writing.Writer, found: Writing.Found, node: u32, nth: u32) -> Writing.Found {
+  if nth == nowhere { return c.broken() }
+  let own = row_of(&c, found)
+  let d = &c.draft
+  let long = c.s.plain(.u64)
+  if by_of(&c, found) == 0 {
+    let count = d.number(long, count_of(&c, found))
+    let step = d.check(.within, stack([nth, count]), found.type, c.s.part_or(node, 1), c.fails)
+    if let one = &d.steps.used()[step] { one.sort = 1 }
+  }
+  let is_row = found.value != nowhere
+  let of = if is_row then c.s.row(found.type).is.of else own.type
+  if is_row or (not is_flat(&c, own.type) and c.s.row(own.type).is.form == .array) {
+    // The rows lie one behind the other, so the element of a row is one of the whole.
+    var at = nth
+    if is_row {
+      let before = d.pure(
+        Core.Step(op = .multiply, type = long),
+        stack([found.value, d.number(long, c.s.row(found.type).is.count)]),
+      )
+      at = d.add(before, nth, long)
+    }
+    if c.s.row(of).is.form == .array { return Writing.Found(is = .constant, type = of, value = at, at = found.at) }
+    return looked(&c, own, found.at, of, at)
+  }
+  if is_flat(&c, own.type) {
+    let array = c.s.typed(Types.Type(form = .array, of = own.type, count = own.count))
+    let whole = d.pure(Core.Step(op = .table, type = d.place_type(array, false), number = found.at), [])
+    let at = if own.by == 0 then nth else d.pure(Core.Step(op = .raw, type = c.s.plain(.u64)), stack([nth]))
+    let there = d.pure(Core.Step(op = .element, type = d.place_type(own.type, false)), stack([whole, at]))
+    return Writing.Found(is = .place, type = own.type, value = there)
+  }
+  if let known = d.constant(nth) {
+    let k = known.near()
+    if k >= 0 and k < own.count and own.there == nowhere and c.s.row(own.type).traits & .entries == .none {
+      let each = atoms_in(&c, own.type)
+      let at: u32 = sat(own.numbers.at + sat(sat(u32(k)) * each))
+      return Operators.value(&c, valued(&c, nowhere, Spans.Span(at = at, count = each), own.type), own.type)
+    }
+  }
+  return looked(&c, own, found.at, own.type, nth)
+}
+
+// The element [nth] of the constant [own], with the row [at], as one of the type [type] of what its rows have.
+positional fn looked(c: &Writing.Writer, own: Modules.Constant, at: u32, type: u32, nth: u32) -> Writing.Found {
+  let made = c.draft.pure(Core.Step(op = .look_up, type = type, number = at), stack([nth]))
+  if c.s.row(type).traits & .entries == .none { return Operators.value(&c, made, type) }
+  var cell = own
+  cell.type = type
+  return called_by(&c, cell, if own.home == 0 then c.s.m.name else own.home, made, nth)
+}
+
+/// The number that lies at [place] if that is an element of a constant by numbers that are known, or `none`.
+export positional fn known_at(c: &Writing.Writer, place: u32, type: u32) -> u32? {
+  let d = &c.draft
+  let is = c.s.row(type).is
+  let is_number = (is.form == .plain and is.lanes == 1) or (is.form == .choice and c.s.row(type).traits & .holds == .none)
+  if not is_number { return none }
+  var at = place
+  var nth: u64 = 0
+  var each: u64 = 1
+  while true bound Desks.most_nested {
+    let step = d.maker(at)
+    if step.op == .table {
+      let own = c.s.m.constants.get(step.number) else { return none }
+      if own.state != .known or (own.home != 0 and own.home != c.s.m.name) { return none }
+      let number = c.s.m.numbers.get(i64(own.numbers.at) + i64(min(nth, 1 << 32))) else { return none }
+      return if nth < own.numbers.count then d.number_in(type, number, 0) else none
+    }
+    if step.op != .element { return none }
+    let index = d.constant(d.reads(step)[1] else nowhere) else { return none }
+    if index.near() < 0 or index.near() > 1 << 24 { return none }
+    let steps: u64 = clamp(index.near(), 0, 1 << 24)
+    nth = sat(nth + sat(steps * each))
+    at = d.reads(step)[0] else nowhere
+    each = sat(each * max(c.s.row(c.s.row(d.type_of(at)).is.of).is.count, 1))
+  }
+  return none
+}
+
+/// The name of the function that calls those at the place [nth] of the constant [name] ([Dispatching]).
+export positional fn chooser_name(c: &Writing.Writer, name: u32, nth: u32) -> u32 {
+  let last: [u8] = if nth == 0 then "" else c.s.kept.decimal(nth)
+  return c.s.run(c.s.kept.joined([c.s.text(name), "'call", last]))
+}
+
+/// The function [value] as one that can be called. The element of a table that a constant takes is a function still,
+/// and the call of it in the code of a constant goes to the one that chooses, with the number of the element.
+export positional fn callable(c: &Writing.Writer, value: u32) -> u32 {
+  let d = &c.draft
+  var is = c.s.row(d.type_of(value)).is
+  let step = d.maker(value)
+  if not c.is_constant or is.form != .entry or is.name != 0 or step.op != .look_up { return value }
+  let own = c.s.m.constants.get(step.number) else { return value }
+  is.name = chooser_name(&c, own.name, 0)
+  is.home = if own.home == 0 then c.s.m.name else own.home
+  let nth = d.reads(step)[0] else nowhere
+  return d.pure(Core.Step(op = .raw, type = c.s.typed(is)), stack([nth]))
+}
+
+// The element [made] of the constant [own] of the module [home] with the number [nth]: each function in it is that
+// number, of the type of the place with the name of the function that chooses there. While a constant is made it is a
+// function still.
+positional fn called_by(
+  c: &Writing.Writer,
+  own: Modules.Constant,
+  home: u32,
+  made: u32,
+  nth: u32,
+) -> Writing.Found {
+  if c.is_constant { return Operators.value(&c, made, own.type) }
+  let d = &c.draft
+  let all = stack(Lists.List(u32))
+  let types = d.atoms_of(own.type)
+  var place: u32 = 0
+  for k in 0..length(types) {
+    var is = c.s.row(types[k]).is
+    if is.form != .entry {
+      d.room.push(&all, d.atom(made, sat(u32(k))))
+      continue
+    }
+    is.name = chooser_name(&c, own.name, place)
+    is.home = home
+    wrap(place += 1)
+    d.room.push(&all, d.pure(Core.Step(op = .raw, type = c.s.typed(is)), stack([nth])))
+  }
+  if c.s.row(own.type).is.form == .entry { return Operators.value(&c, all.get(0) else nowhere, own.type) }
+  return Operators.value(&c, d.make(own.type, all.used()), own.type)
+}
+
+/// What the constant [found] is where its value is asked for. A table that has to be read by its elements has none.
+export positional fn value_of(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+  if found.is != .constant { return found }
+  c.s.tell(
+    .T011,
+    node,
+    "Table `{}` cannot form a view\nhelp: Use `for` to read its elements.\nplaceholder: []",
+    "",
+    "",
+  )
+  return c.broken()
+}
+
+/// How many numbers a value of [type] is where each lane of a vector is one.
+export positional fn atoms_in(c: &Writing.Writer, type: u32) -> u32 {
+  var count: u32 = 0
+  for one in c.draft.atoms_of(type) { sat(count += max(c.s.row(one).is.lanes, 1)) }
+  return count
+}
+
+// The value of the type [type] that the numbers [span] of the module [home] are.
+positional fn valued(c: &Writing.Writer, home: u32, span: Spans.Span, type: u32) -> u32 {
+  let m = &c.s.home_of(home)[0] else { return nowhere }
+  let numbers: &[Edges.End] = c.s.work.zeros(span.count)
+  for k in 0..length(numbers) { numbers[k] = m.numbers.get(i64(span.at) + i64(k)) else Edges.End() }
+  return value_of_module(&c, home, numbers, type)
+}
+
+/// The value of the type [type] that the [numbers] are, one for each lane of each of its atoms.
+export positional fn value_in(c: &Writing.Writer, numbers: [Edges.End], type: u32) -> u32 {
+  return value_of_module(&c, nowhere, numbers, type)
+}
+
+// The same of numbers of the module [home], in which a constant that they show has its row.
+positional fn value_of_module(c: &Writing.Writer, home: u32, numbers: [Edges.End], type: u32) -> u32 {
+  let d = &c.draft
+  let all = stack(Lists.List(u32))
+  var at: u64 = 0
+  let types = d.atoms_of(type)
+  var before = nowhere
+  for one in types {
+    let is = c.s.row(one).is
+    let lanes = max(is.lanes, 1)
+    if is.form == .reference {
+      // The address of a text is the run of its bytes.
+      let run = (numbers[at] else Edges.End()).near()
+      before = if run == 0 then d.number(one, 0)
+          else if run > 0 then d.pure(Core.Step(op = .text, type = one, number = clamp(run, 0, greatest(u32))), [])
+          else first_of(&c, imported(&c, home, clamp(-1 - max(run, -1i256 - greatest(u32)), 0, greatest(u32))), one)
+      d.room.push(&all, before)
+    } else if lanes == 1 {
+      d.room.push(&all, d.number_in(one, numbers[at] else Edges.End(), 0))
+    } else {
+      let single = Operators.spread(&c, one, 1)
+      let parts = stack([u32; 4])
+      for k in 0..min(lanes, 4) { parts[k] = d.number_in(single, numbers[at + k] else Edges.End(), 0) }
+      d.room.push(&all, d.pure(Core.Step(op = .vector, type = one), parts[0..min(lanes, 4)]))
+    }
+    at += lanes else { break }
+  }
+  return d.make(type, all.used())
+}
+
+// The place of the first element of the table [row], as one of the type [type].
+positional fn first_of(c: &Writing.Writer, row: u32, type: u32) -> u32 {
+  let d = &c.draft
+  let own = c.s.m.constants.get(row) else Modules.Constant()
+  let array = c.s.typed(Types.Type(form = .array, of = own.type, count = own.count))
+  let whole = d.pure(Core.Step(op = .table, type = d.place_type(array, false), number = row), [])
+  return d.pure(Core.Step(op = .element, type = type), stack([whole, d.number(c.s.plain(.u64), 0)]))
+}
+
+// Whether the member [part], which says no value of its own, begins as the members of its struct say. What a member
+// begins with is said here alone: [begun] gives it as a value, and [starts] as numbers.
+positional fn as_members_say(c: &Writing.Writer, part: Types.Part) -> bool {
+  if part.start != 0 or part.by != 0 { return false }
+  let row = c.s.row(part.type)
+  return row.is.form == .record and row.traits & .begins != .none
+}
+
+/// What the member [part] of a struct begins with where nobody gives it a value.
+export positional fn begun(c: &Writing.Writer, part: Types.Part) -> u32 depth Desks.most_nested bound greatest(u32) {
+  // One that begins as a number left open is that number, not the greatest that it can be.
+  if part.by != 0 { return c.amount(part.by, part.type) }
+  if not as_members_say(&c, part) {
+    let numbers: &[Edges.End] = c.s.work.zeros(atoms_in(&c, part.type))
+    if part.start != 0 { read_run(&c, part.start, part.type, numbers) }
+    return value_in(&c, numbers, part.type)
+  }
+  let all = stack(Lists.List(u32))
+  for one in c.s.parts(part.type) {
+    let own = begun(&c, one)
+    if own == nowhere { return nowhere }
+    for k in 0..length(c.draft.atoms_of(one.type)) { c.draft.room.push(&all, c.draft.atom(own, sat(u32(k)))) }
+  }
+  return c.draft.make(part.type, all.used())
+}
+
+/// Puts the numbers that the member [part] begins with into [to], which has one for each lane of each of its atoms and
+/// is zeros. A number left open stays zero: nobody knows it here.
+export positional fn starts(
+  c: &Writing.Writer,
+  part: Types.Part,
+  to: &[Edges.End],
+) depth Desks.most_nested bound greatest(u32) {
+  if part.start != 0 {
+    read_run(&c, part.start, part.type, to)
+    return
+  }
+  if not as_members_say(&c, part) { return }
+  var at: u64 = 0
+  for one in c.s.parts(part.type) {
+    let past = at + atoms_in(&c, one.type)
+    if past > length(to) { return }
+    starts(&c, one, &to[at..past])
+    at = past
+  }
+}
+
+/// Reads the numbers of the run [run], as [Types.Part.start] has them for a value of the type [type], into [to]. The
+/// kind of each lane says what its bits are: all ones are -1 as an `i256` and the greatest number as a `u256`.
+export positional fn read_run(c: &Writing.Writer, run: u32, type: u32, to: &[Edges.End]) {
+  let bytes = c.s.text(run)
+  let count = min(length(to), length(bytes) / 32)
+  var at: u64 = 0
+  for one in c.draft.atoms_of(type) {
+    let is = c.s.row(one).is
+    for _ in 0..max(is.lanes, 1) {
+      if at >= count { return }
+      let bits: i256 = wrap(i256(Views.read_number(bytes, sat(u32(32 * at)), 32, 0u256)))
+      to[at] = Edges.read(is.kind, bits) else { return }
+      wrap(at += 1)
+    }
+  }
+}
+
+/// The run that has [numbers], for [Types.Part.start].
+export positional fn run_of(c: &Writing.Writer, numbers: [Edges.End]) -> u32 {
+  let bytes: &[u8] = c.s.work.zeros(32 * length(numbers))
+  for k in 0..length(numbers) { Views.write_number(&bytes, sat(u32(32 * k)), 32, numbers[k].bits()) }
+  return c.s.run(bytes)
+}
+
+/// The numbers that the value [at] is if all of it is known, one for each lane of each atom, or `false`.
+export positional fn known(c: &Writing.Writer, at: u32, to: &Lists.List(Edges.End)) -> bool {
+  let d = &c.draft
+  let types = d.atoms_of(d.type_of(at))
+  for k in 0..length(types) {
+    let one = d.atom(at, sat(u32(k)))
+    let is = c.s.row(types[k]).is
+    let step = d.maker(one)
+    if let number = d.constant(one) {
+      for _ in 0..max(is.lanes, 1) { c.s.work.push(&to, number) }
+    } else if step.op == .text {
+      c.s.work.push(&to, Edges.of(step.number))
+    } else if step.op == .element and d.maker(d.reads(step)[0] else nowhere).op == .table {
+      // Numbers that a constant shows are another one, by its row below zero.
+      let nth = d.constant(d.reads(step)[1] else nowhere) else { return false }
+      if nth != Edges.End() { return false }
+      c.s.work.push(&to, Edges.of(-1 - i256(d.maker(d.reads(step)[0] else nowhere).number)))
+    } else if step.op == .vector {
+      for lane in d.reads(step) {
+        let own = d.constant(lane) else { return false }
+        c.s.work.push(&to, own)
+      }
+    } else {
+      return false
+    }
+  }
+  return true
+}
+
+/// The text [bytes], as a view of its bytes.
+export positional fn text(c: &Writing.Writer, bytes: [u8]) -> Writing.Found {
+  let d = &c.draft
+  let byte = c.s.plain(.u8)
+  let view = c.s.typed(Types.Type(form = .view, of = byte))
+  let place = d.place_type(byte, false)
+  let first = if length(bytes) == 0 then d.number(place, 0)
+      else d.pure(Core.Step(op = .text, type = place, number = c.s.run(bytes)), [])
+  return Operators.value(&c, d.make(view, stack([first, d.number(c.s.plain(.u64), length(bytes))])), view)
+}
+
+/// The [values] of a list as a view of a constant, if all of them are known single numbers of the type [of], or `none`.
+export positional fn shown(c: &Writing.Writer, values: [u32], of: u32) -> Writing.Found? {
+  if not is_flat(&c, of) or c.s.row(of).is.form == .array or c.s.row(of).is.lanes > 1 { return none }
+  let numbers = stack(Lists.List(Edges.End))
+  for one in values { if not known(&c, one, &numbers) { return none } }
+  let count = u32(min(length(values), most))
+  let at = c.s.kept.put_all(&c.s.m.numbers, numbers.used())
+  let row = c.s.kept.put(
+    &c.s.m.constants,
+    Modules.Constant(state = .known, holds = .table, type = of, numbers = at, count = count),
+  )
+  let d = &c.draft
+  let array = c.s.typed(Types.Type(form = .array, of = of, count = count))
+  let whole = d.pure(Core.Step(op = .table, type = d.place_type(array, false), number = row), [])
+  let long = c.s.plain(.u64)
+  let first = d.pure(Core.Step(op = .element, type = d.place_type(of, false)), stack([whole, d.number(long, 0)]))
+  let view = c.s.typed(Types.Type(form = .view, of = of))
+  return Operators.value(&c, d.make(view, stack([first, d.number(long, count)])), view)
+}

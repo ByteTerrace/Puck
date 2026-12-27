@@ -8,7 +8,9 @@
 /// A cost says only what comes with it. A loop that is priced wrongly by itself, where nothing of that happens, is in
 /// the middle row that is left over, and the rows that are left furthest off are told by their names.
 module Fitting
+import CommandLine
 import Arenas
+import Checkouts
 import Columns
 import Excerpts
 import Fits
@@ -21,7 +23,6 @@ import Supplies
 import Texts
 import Usage
 import Views
-import Workspace
 
 struct Events { wrong: fixed64? = none fills: fixed64? = none held: fixed64? = none }
 
@@ -63,13 +64,13 @@ export positional fn fit(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let w = stack(Work)
   var files: u32 = 0
   for one in words {
-    if one.text == "--fit" { continue }
+    if one.text == CommandLine.opt_fit.word { continue }
     if (one.text[0..2] else "") == "--" { return Usage.unknown(command = "measure", option = one.text) }
-    let text = m.read(one.text) else { return Workspace.cannot(&m, "read", one.text) }
+    let text = m.read(one.text) else { return Checkouts.cannot(&m, "read", one.text) }
     let r = stack(Json.Reader(text = text))
     if not w.take(&m.room, &r) {
       let line = stack([u8; 300])
-      return Workspace.refuse(first = one.text, second = ":", third = r.message(&line))
+      return Checkouts.refuse(first = one.text, second = ":", third = r.message(&line))
     }
     sat(files += 1)
   }
@@ -78,10 +79,10 @@ export positional fn fit(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let rows = w.fitted(&m.room, &found)
   let p = stack(Excerpts.Page)
   if m.room.short or not p.open(&m.system) {
-    return Workspace.refuse(first = "the system gives no memory for the runs", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory for the runs", second = "", third = "")
   }
   if found.rows < least_rows * parts {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "too few rows have a clock, a price of the model and what the processor counted. ",
       second = if w.strangers != 0 then "The model is not of the processor that these were timed on."
           else "Linux counts it where `perf_event_paranoid` is at most 2.",

@@ -1,0 +1,38 @@
+/// What a loop adds up has to fit the type of what it adds, and what an extreme is made of each time.
+module Elements
+fn f(v: [u32; 4]) -> u32 { return sum(for b in v { b }) }  // says R001
+
+module Wider
+fn f(v: [u32; 4]) -> u64 { return sum(for b in v { b }) }  // says R001
+
+module Compared
+fn f(v: [u32; 4]) -> bool { return sum(for b in v) > 7 }  // says R001
+
+module Named
+fn f(v: [u32; 4]) -> u32 {
+  let all = sum(for b in v)  // says R001
+  return all
+}
+
+module Members
+struct Boat { cargo: u32 = 0 }
+state { fleet: [Boat; ..=4] total: u32 = 0 }
+tick { total = sum(for b in fleet { b.cargo }) }  // says R001
+
+module Fractions
+fn f(v: [fixed64; 4]) -> fixed64 { return sum(for b in v) }  // says R001
+
+module Largest
+fn f(v: [u32; 4]) -> u32 { return max(for b in v { b + 1 }) else 0 }  // says R001
+
+module Least
+fn f(v: [u32; 4]) -> u64 {
+  let least_ = min(for b in v { b - 1 })  // says R001
+  return least_ else 0
+}
+
+module Found
+fn f(v: [u32; 4]) -> bool {
+  let one = first(for b in v where b > 3 { b + 1 })  // says R001
+  return one == 7
+}

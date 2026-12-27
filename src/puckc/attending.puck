@@ -6,8 +6,10 @@
 /// Nothing else says a NUL. It ends when nobody has the other end of the pipe any more. The module is raw because it
 /// reads from a pipe that it was given by number.
 raw module Attending
+import CommandLine
 import Asking
 import Changing
+import Checkouts
 import Consoles
 import KeptPrograms
 import Lists
@@ -18,7 +20,6 @@ import Shell
 import Texts
 import Usage
 import Views
-import Workspace
 
 /// The most bytes that the words of a request have: as many as those of a command line.
 export const most_words: u32 = 32768
@@ -42,29 +43,30 @@ export positional fn code_of(mark: [u8]) -> u32 {
 
 example { code_of("\0000102030405060708090a0b0c0d0e0f 12\n") == 12 and code_of("\0") == 1 }
 
-// The commands that gain from what stays known.
-const known: [[u8]] = ["rename", "change", "move", "ask"]
-
 /// Whether the command [words] can be done here. An option that every command takes is for a process of its own.
 export positional fn takes(words: [[u8]]) -> bool {
   let first = words[0] else ""
-  let always: [[u8]] = ["--in", "--within", "--cores", "--cache"]
-  return any(for one in known { one == first })
-      and not any(for one in words { any(for option in always { Texts.starts_with(text = one, front = option) }) })
+  return (first == CommandLine.verb_rename
+      or first == CommandLine.verb_change
+      or first == CommandLine.verb_move
+      or first == CommandLine.verb_ask)
+      and not any(for one in words { any(for option in CommandLine.common { one == option.word }) })
 }
 
-example { takes(["rename", "a", "b"]) and not takes(["links"]) and not takes(["ask", "a", "--cache-report"]) }
+example {
+  takes(["rename", "a", "b"]) and not takes(["check", "--links"]) and not takes(["ask", "a", "--cache-report"])
+}
 
 /// Does the command with the words behind its name.
 export positional fn attend(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let first = (words[0] else Shell.Path()).text
-  if first != "" and (first != "--from" or length(words) != 2) { return Usage.tell("attend") }
+  if first != "" and (first != CommandLine.opt_from.word or length(words) != 2) { return Usage.tell("attend") }
   let given = Texts.parse_u64(text = (words[1] else Shell.Path()).text) else 0
   let from = if first == "" then Os.input() else given
   let at = Os.reserve(bytes = size(KeptPrograms.Store) + most_words)
-  if at == null { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+  if at == null { return Checkouts.refuse(first = "the system gives no memory", second = "", third = "") }
   let kept = &view_from_pointer(&[KeptPrograms.Store], at, 1)[0]
-  if not kept.open(&m) { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+  if not kept.open(&m) { return Checkouts.refuse(first = "the system gives no memory", second = "", third = "") }
   m.kept = at
   let room = view_from_pointer(&[u8], at + size(KeptPrograms.Store), most_words)
   let front = stack([u8; request_bytes])
@@ -100,9 +102,10 @@ positional fn done(m: &Shell.Shell, said: [u8]) -> u32 {
   while rest.rest != "" bound most_words { m.room.push(&words, Shell.Path(text = rest.read_part('\0'))) }
   let word = (words.get(0) else Shell.Path()).text
   let others = words.used()[1..] else []
-  if word == "rename" { return Renaming.rename(&m, others) }
-  if word == "change" { return Changing.change(&m, others) }
-  if word == "move" { return Moving.move(&m, others) }
-  if word == "ask" { return Asking.ask(&m, others) }
+  if not Usage.accepts(&m, word, others) { return CommandLine.invalid }
+  if word == CommandLine.verb_rename { return Renaming.rename(&m, others) }
+  if word == CommandLine.verb_change { return Changing.change(&m, others) }
+  if word == CommandLine.verb_move { return Moving.move(&m, others) }
+  if word == CommandLine.verb_ask { return Asking.ask(&m, others) }
   return Usage.tell(word)
 }

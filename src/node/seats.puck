@@ -77,13 +77,18 @@ fn hear(b: &Meaning, devices: &Devices.Connected, person: u32 in 0..Players.peop
   return devices.given_of(reader = &b.reader, binds = b.binds[0..b.count], player = person, now = now)
 }
 
-// Ends the turn of [person], also of one who has no device any more: what a gamepad did in the tick in which it left
-// would else be a press of the next one that takes its place. Letters of the layout wait until somebody is told of them.
-fn end_turn(devices: &Devices.Connected, person: u32 in 0..Players.people, is_there: bool, now: u32) {
+/// Ends the turn of [person], also of one who has no device any more: what a gamepad did in the tick in which it left
+/// would else be a press of the next one that takes its place. Letters of the layout wait until the first player is
+/// told of them, who alone has the keyboard. Another one ends the turn in a world that is sealed on another thread, so
+/// for that one nobody touches them here.
+export fn end_turn(devices: &Devices.Connected, person: u32 in 0..Players.people, is_there: bool, now: u32) {
+  if is_there or person != 0 {
+    devices.rest(player = person, now = now)
+    return
+  }
   let low = devices.keys.told[0]
   let high = devices.keys.told[1]
   devices.rest(player = person, now = now)
-  if is_there { return }
   devices.keys.told[0] = low
   devices.keys.told[1] = high
 }

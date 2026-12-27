@@ -37,7 +37,7 @@ Keep ad hoc rules, speculative plans and diaries out of the repository.
 Write the bulk of a change before building it, and verify a step once, at its end.
 Several [agents](tools/agents/README.md) can [share a machine](src/puckc/README.md#several-agents-on-one-machine),
 each in a worktree of its own under `.worktrees`. `puckc worktree <name>` makes one there.
-After the branch is merged, save any ignored files you need and run `puckc worktree remove <name>` from another checkout.
+After the branch is merged, save any ignored files you need and run `puckc worktree <name> --remove` from another checkout.
 Fix each unrelated fault in a separate commit with a regression case.
 Tests stand beside the code, as examples, properties, identities and cases.
 Do not take timings on a busy machine.

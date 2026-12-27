@@ -1,0 +1,66 @@
+/// The shaders of a program: each function of its steps that is a stage goes to the writer of shaders, and what comes
+/// of it lies in the program as a table, which what launches the pass names. The words of SPIR-V of the stage `F` are
+/// the table `F.spirv`, and its WGSL the table `F.wgsl`.
+///
+/// A step that a card has no instruction for takes a function of ShaderMath, which has to be among the steps.
+///
+/// One walk over the functions, and the cost of each shader.
+module ShaderStages
+import Arenas
+import CardTarget
+import Lists
+import Pages
+import Pir
+import Supplies
+import Targets
+import Texts
+
+/// Writes the shader of each stage of [m], which the verifier has passed, and puts its table into [m]. [room] is the
+/// one that [m] grows in. Returns `false` if there is no shader for one, and [told] says why, with the code of the
+/// mistake first, or nothing for want of room.
+export positional fn put(
+  room: &Supplies.Supply,
+  by: &Pages.System,
+  m: &Pir.Module,
+  order: CardTarget.Order,
+  told: &Texts.Writer,
+) -> bool {
+  // What the writer of one stage takes to work is used again for the next.
+  let work = stack(Arenas.Arena)
+  if not work.open(by = &by, first = 1 << 22) {
+    room.mark_short()
+    return false
+  }
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if f.stage == .none { continue }
+    work.reset(0)
+    let scratch = stack(Supplies.Supply)
+    scratch.open(&work.source)
+    // A new name can move the text of all names.
+    let name = stack(Lists.List(u8))
+    room.push_all(&name, Pir.text(of = &m, symbol = f.name))
+    let made = stack(CardTarget.Made)
+    made = CardTarget.Made()
+    if not Targets.shaded(&scratch, &by, &m, name.used(), order, &told, &made) {
+      work.close()
+      return false
+    }
+    room.push_all(&name, if order.text then ".wgsl" else ".spirv")
+    let symbol = Pir.symbol(of = &m, name = name.used(), from = &room.from) else {
+      room.mark_short()
+      break
+    }
+    let at = m.data.count
+    if order.text {
+      room.push_all(&m.data, made.text)
+    } else {
+      for word in made.words { Supplies.push_bytes(&room, &m.data, word) }
+    }
+    let count = if order.text then sat(m.data.count - at) else u32(min(length(made.words), greatest(u32)))
+    let type = Pir.single(kind = if order.text then .u8 else .u32)
+    room.push(&m.tables, Pir.Table(name = symbol, type = type, count = count, at = at))
+  }
+  work.close()
+  return not room.short
+}

@@ -1,0 +1,22 @@
+/// A choice between vectors gives all lanes of the way it takes, also where the two ways have lanes of different widths
+/// and only the low bits of a sum behind it count.
+module Ways
+
+fn beside(x: i32x2, y: i32x2, q: bool) -> i32x2 { return wrap(x + (if q then x * y else y)) }
+
+fn stopped(x: u8x2, y: u8x2, q: bool) -> u8x2 { return sat((if q then x else y) * 3) }
+
+fn chosen(x: i32x2, y: i32x2) -> i32 { return wrap(sum(if all(x <= y) then x else y)) }
+
+example {
+  beside(x = (2, 5), y = (0, 7), q = true) == (2, 40)
+  beside(x = (2, 5), y = (0, 7), q = false) == (2, 12)
+  stopped(x = (90, 2), y = (9, 80), q = true) == (255, 6)
+  stopped(x = (90, 2), y = (9, 80), q = false) == (27, 240)
+  chosen(x = (1, 2), y = (3, 4)) == 3
+  chosen(x = (1, 5), y = (3, 4)) == 7
+}
+
+property(x: i32x2 in -9999..=9999, y: i32x2 in -9999..=9999, q: bool) {
+  beside(x = x, y = y, q = q) == (if q then x + x * y else x + y)
+}

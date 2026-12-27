@@ -1,0 +1,32 @@
+// How great a sum can be is asked of each number that a `min` can be, and the greater answer counts. A proof that gives
+// up after the first one must not take that for the bound of both.
+module TheGreaterOfTwo
+struct Cell { n: u32 }
+fn f(q: u32) -> u32 {
+  let rows = stack([Cell; 4])
+  var a: u32 = 0
+  var b: u32 = 0
+  var c: u32 = 0
+  for i in min(q, 6)..min(q, 7) {
+    a = 1
+    b = c
+    c = wrap(b + rows[i - a].n)  // says R011
+  }
+  return a
+}
+
+module TwoSumsBesideEachOther
+// `d` is three more than `a` behind the loop, and neither of the two comes near the end of the view.
+fn f(p: u32) -> u32 {
+  let w = stack([u32; 4])
+  var a: u32 = 0
+  var b: u32 = p
+  var d: u32 = 0
+  for i in 2..3 {
+    a = 4
+    d = 7
+    b = 0
+  }
+  w[a] = 1  // says R011
+  return wrap(b + d)
+}

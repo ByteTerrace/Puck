@@ -62,6 +62,12 @@ export fn long(r: &Reader) -> u64 {
   return load(u64, r.take(size(u64))) else 0
 }
 
+// A number goes in groups of so many bits, of which 64 bits take so many. The highest bit of a byte says that another one
+// follows.
+const group_bits: u32 = 7
+const groups: u32 = 10
+const goes_on: u8 = 0x80
+
 /// Reads a number without a sign in groups of 7 bits, the lowest first, of which each but the last one has its highest
 /// bit set (LEB128, as DWARF and WebAssembly have it). One that does not fit [bits] bits sets [r.cut] and is 0, and so
 /// does one that goes on behind the groups that so many bits take.
@@ -69,24 +75,24 @@ export positional fn leb(r: &Reader, bits: u32 in 1..=64) -> u64 {
   let bytes = r.rest
   // Most numbers are of one group.
   if let one = bytes[0] {
-    if one < 128 and bits >= 7 {
+    if one < goes_on and bits >= group_bits {
       r.rest = bytes[1..]
       return one
     }
   }
   var made: u64 = 0
-  var at: u32 in 0..=70 = 0
-  for k in 0..10 {
+  var at: u32 in 0..=groups * group_bits = 0
+  for k in 0..groups {
     if at >= bits { break }
     let one = bytes[k] else { break }
-    let own = u64(one & 127)
-    if at + 7 > bits and own >> (bits - at) != 0 { break }
+    let own = u64(one & (goes_on - 1))
+    if at + group_bits > bits and own >> (bits - at) != 0 { break }
     made = made | wrap(own << min(at, 63))
-    if one < 128 {
+    if one < goes_on {
       r.rest = bytes[k + 1..]
       return made
     }
-    at = min(at + 7, 70)
+    at = min(at + group_bits, groups * group_bits)
   }
   r.refuse()
   return 0
@@ -95,14 +101,14 @@ export positional fn leb(r: &Reader, bits: u32 in 1..=64) -> u64 {
 /// Reads a number with a sign, whose highest bit is that of its last group and goes on above it, as [leb] does.
 export positional fn signed_leb(r: &Reader, bits: u32 in 1..=64) -> i64 {
   var made: i64 = 0
-  for at: u32 in 0..10 {
-    if 7 * at >= bits { break }
+  for at: u32 in 0..groups {
+    if group_bits * at >= bits { break }
     let one = r.byte()
     // The last group of 64 bits has one bit of them, and the others say the same.
-    if at == 9 and one != 0 and one != 127 { break }
-    made = made | wrap(i64(one & 127) << (7 * at))
-    if one >= 128 { continue }
-    let up = 64 - min(7 * at + 7, 64)
+    if at == groups - 1 and one != 0 and one != goes_on - 1 { break }
+    made = made | wrap(i64(one & (goes_on - 1)) << (group_bits * at))
+    if one >= goes_on { continue }
+    let up = 64 - min(group_bits * at + group_bits, 64)
     let all = wrap(made << up) >> up
     let above = all >> (bits - 1)
     if above != 0 and above != -1 { break }

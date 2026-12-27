@@ -1,0 +1,24 @@
+/// Rows of 24 and of 48 bytes: the index times the stride is an `lea` and a shift.
+module StridesOfThree
+
+struct Row { a: u64 b: u64 c: u64 }
+struct Wide { a: u64 b: u64 c: u64 d: u64 e: u64 f: u64 }
+
+fn third(rows: [Row], i: u64) -> u64 { return if i < length(rows) then rows[i].c else 0 }
+
+fn sixth(rows: [Wide], i: u64) -> u64 { return if i < length(rows) then rows[i].f else 0 }
+
+fn of(i: u64 in 0..4) -> u64 {
+  let rows = stack([Row; 4])
+  let wide = stack([Wide; 4])
+  for k in 0..4 {
+    rows[k] = Row(a = 0, b = 0, c = u64(k) * 7)
+    wide[k] = Wide(a = 0, b = 0, c = 0, d = 0, e = 0, f = u64(k) * 11)
+  }
+  return wrap(third(rows = rows[..], i = i) + sixth(rows = wide[..], i = i))
+}
+
+example {
+  of(i = 0) == 0
+  of(i = 3) == 54
+}

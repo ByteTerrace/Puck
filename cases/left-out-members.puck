@@ -1,0 +1,60 @@
+/// A member that nobody names begins as its own struct says, however deep it lies: in a value, in room of the frame, in
+/// an element of an array and in a constant.
+module LeftOutMembers
+
+struct Worst { node: u32 = 7 step: u32 = 9 }
+struct Walk { a: u32 worst: Worst b: u32 = 5 }
+struct Deep { x: u32 = 1 worst: Worst }
+struct Rows { a: u32 rows: [Worst; 2] }
+struct Two { a: u32 deep: Deep }
+struct Said { a: u32 one: Worst = Worst(node = 3) }
+struct Lanes { v: u32x4 = (1, 2, 3, 4) worst: Worst }
+struct Around { a: u32 lanes: Lanes }
+
+fn in_room(a: u32) -> u32 {
+  let w = stack(Walk(a = a))
+  return w.worst.step
+}
+example { in_room(a = 1) == 9 }
+
+fn as_value(a: u32) -> u32 {
+  let w = Walk(a = a)
+  return wrap(w.worst.step * 10 + w.b)
+}
+example { as_value(a = 1) == 95 }
+
+fn in_an_element(a: u32) -> u32 {
+  let w = stack([Walk; 2])
+  w[1] = Walk(a = a)
+  return w[1].worst.step
+}
+example { in_an_element(a = 1) == 9 }
+
+fn in_an_array(a: u32) -> u32 {
+  let w = stack(Rows(a = a))
+  return w.rows[1].step
+}
+example { in_an_array(a = 1) == 9 }
+
+fn two_deep(a: u32) -> u32 {
+  let w = stack(Two(a = a))
+  return wrap(w.deep.worst.step * 10 + w.deep.x)
+}
+example { two_deep(a = 1) == 91 }
+
+// What the member itself says goes before what its struct says.
+fn said(a: u32) -> u32 {
+  let w = stack(Said(a = a))
+  return wrap(w.one.node * 10 + w.one.step)
+}
+example { said(a = 1) == 39 }
+
+fn behind_lanes(a: u32) -> u32 {
+  let w = stack(Around(a = a))
+  return wrap(w.lanes.v.z * 100 + w.lanes.worst.step)
+}
+example { behind_lanes(a = 1) == 309 }
+
+const fixed: Two = Two(a = 4)
+fn in_a_constant() -> u32 { return wrap(fixed.deep.worst.step * 10 + fixed.deep.x) }
+example { in_a_constant() == 91 }

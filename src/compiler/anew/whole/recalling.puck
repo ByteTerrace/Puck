@@ -1,0 +1,188 @@
+/// What the prover and the checks found of a function in a build before. One store ([BuildCaches.Cache]) and one kind
+/// of key: the sha-256 of all that the result hangs on. A result is kept only where nothing was told of the function,
+/// so that nothing has to be said again.
+///
+/// What a result hangs on is the text of the function and, of all else, the stamp of its module: the text of the module
+/// without the bodies of its functions, what the summaries say of them, and the stamps of the modules that it imports.
+/// So a change in a body proves and checks that function again, and one in a declaration all of its module and of those
+/// that import it. A module that ran code to make a constant, and a function whose result a type can take, keep their
+/// bodies in the stamp, since declarations hang on them.
+///
+/// It costs one digest for each function, of its own text and 100 bytes.
+module Recalling
+import BuildCaches
+import Core
+import Crews
+import Lists
+import Modules
+import Sha256
+import Subjects
+import Views
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// The store is one for all threads: whoever finds or puts in it while others read modules takes a turn. Without a
+/// gate nobody else is there.
+export struct Turn { crew: Crews.Crew = Crews.Crew() gate: &[Crews.Gate] = [] }
+
+export positional fn take(t: Turn) { if let gate = &t.gate[0] { Crews.hold(t.crew, &gate) } }
+
+export positional fn give_up(t: Turn) { if let gate = &t.gate[0] { Crews.let_go(t.crew, &gate) } }
+
+// Puts the sha-256 of [bytes] behind [to].
+positional fn digest(c: &Writing.Writer, to: &Lists.List(u8), bytes: [u8]) {
+  let made = stack([u8; 32])
+  Sha256.hash(data = bytes, out = &made)
+  c.s.kept.push_all(&to, made)
+}
+
+positional fn put(c: &Writing.Writer, to: &Lists.List(u8), number: u64) {
+  for k in 0..8u32 { c.s.kept.push(&to, wrap(u8((number >> (8 * k)) & 0xFF))) }
+}
+
+/// The stamp of the module that [c] has read, whose node is [node]. [imported] has the stamps of the modules that it
+/// imports, one behind the other, [compiler] names the build, [ran_code] says whether a constant took code, and
+/// [ran_imports] is then [whole] of each import, and else nothing.
+export positional fn stamp(
+  c: &Writing.Writer,
+  node: u32,
+  imported: [u8],
+  compiler: [u8],
+  ran_code: bool,
+  ran_imports: [u8],
+) -> [u8] {
+  let all = stack(Lists.List(u8))
+  c.s.kept.push_all(&all, compiler)
+  c.s.kept.push_all(&all, imported)
+  c.s.kept.push_all(&all, ran_imports)
+  // The text of the module, around the bodies that nothing outside of them hangs on.
+  let text = stack(Lists.List(u8))
+  let source = c.s.tree.tokens.source
+  let whole = c.s.tree.span(node)
+  var at = whole.start
+  if not ran_code {
+    for f in c.s.m.functions.used() {
+      if f.node == nowhere or f.role != .plain or f.formula != 0 or f.marks & .imported != .none { continue }
+      let block = c.s.child(f.node, .Block)
+      if block == nowhere { continue }
+      let body = c.s.tree.span(block)
+      // They stand in the order of the source; one that does not is left in the text.
+      if body.start < at or body.end > whole.end { continue }
+      c.s.kept.push_all(&text, source[at..body.start] else "")
+      at = body.end
+    }
+  }
+  c.s.kept.push_all(&text, source[at..whole.end] else "")
+  digest(&c, &all, text.used())
+  // What the summaries say of each function, which proofs and checks of its callers know of a call.
+  let said = stack(Lists.List(u8))
+  for f in c.s.m.functions.used() {
+    put(&c, &said, u64(u8(f.effect)))
+    put(&c, &said, f.compares)
+    put(&c, &said, f.ranks)
+    put(&c, &said, u64(f.keeps.count))
+  }
+  for row in c.s.m.kept.used() {
+    put(&c, &said, row.words.x)
+    put(&c, &said, row.words.y)
+    put(&c, &said, row.words.z)
+    put(&c, &said, row.words.w)
+  }
+  digest(&c, &all, said.used())
+  let made = stack(Lists.List(u8))
+  digest(&c, &made, all.used())
+  return made.used()
+}
+
+/// The digest of the whole text of the module that [c] has read, whose node is [node], and of [imported], this for each
+/// module that it imports.
+export positional fn whole(c: &Writing.Writer, node: u32, imported: [u8]) -> [u8] {
+  let span = c.s.tree.span(node)
+  let all = stack(Lists.List(u8))
+  c.s.kept.push_all(&all, imported)
+  digest(&c, &all, c.s.tree.tokens.source[span.start..span.end] else "")
+  return hashed(&c, all.used())
+}
+
+/// The sha-256 of [bytes], in memory of the module.
+export positional fn hashed(c: &Writing.Writer, bytes: [u8]) -> [u8] {
+  let made = stack(Lists.List(u8))
+  digest(&c, &made, bytes)
+  return made.used()
+}
+
+/// The key of what [what] found of the function [at], whose module has the stamp [of], or nothing for one that no
+/// source has.
+export positional fn key(c: &Writing.Writer, what: [u8], of: [u8], at: u32) -> [u8] {
+  let f = c.s.m.functions.get(at) else { return "" }
+  // The head of a generic function has the node of its versions and no code of its own, so it has no key: under one it
+  // would answer for the first of them.
+  if f.node == nowhere or (f.first != nowhere and f.role != .chosen) or length(of) == 0 { return "" }
+  let span = c.s.tree.span(f.node)
+  let source = c.s.tree.tokens.source
+  let all = stack(Lists.List(u8))
+  c.s.kept.push_all(&all, what)
+  c.s.kept.push_all(&all, of)
+  // Versions of one function have one node, and stand in their order. There are few of them.
+  var nth: u64 = 0
+  var whole = f.whole
+  if whole != nowhere {
+    var one = (c.s.m.functions.get(whole) else Modules.Function()).first
+    while one != nowhere and one != at bound nowhere {
+      wrap(nth += 1)
+      one = (c.s.m.functions.get(one) else Modules.Function()).next
+    }
+  }
+  put(&c, &all, nth)
+  digest(&c, &all, source[span.start..span.end] else "")
+  // A key of a store is a digest, and one that is longer would keep the whole pack from being written.
+  return hashed(&c, all.used())
+}
+
+/// Keeps what the walk of the function [at] left behind: how often its loops turn, and the calls that it noted in
+/// [Writing.Writer.loose] from [from] on.
+export positional fn keep_proof(c: &Writing.Writer, cache: &BuildCaches.Cache, of: [u8], at: u32, from: u32) {
+  let f = c.s.m.functions.get(at) else { return }
+  let name = key(&c, "proof", of, at)
+  if length(name) == 0 { return }
+  let made = stack(Lists.List(u8))
+  let steps = f.code.steps
+  for k in 0..steps.count {
+    let step = c.s.m.core.steps.used()[u64(steps.at) + k] else { break }
+    if step.op == .loop { put(&c, &made, step.other) }
+    // What cards may do differently is noted in the step and nowhere else, so such a function is proved each time.
+    if (step.op == .divide or step.op == .remainder) and step.sort != 0 { return }
+  }
+  let noted = c.loose.used()[u64(from)..] else []
+  for one in noted { put(&c, &made, u64(one.step) | (1u64 << 32)) }
+  // A result with nothing in it is still one.
+  put(&c, &made, 2u64 << 32)
+  cache.put(name, made.used())
+}
+
+/// Does what the walk of the function [at] would leave behind, if the store has that. Returns `false` if it has not.
+export positional fn proof(c: &Writing.Writer, cache: &BuildCaches.Cache, of: [u8], at: u32) -> bool {
+  let f = c.s.m.functions.get(at) else { return false }
+  let name = key(&c, "proof", of, at)
+  if length(name) == 0 { return false }
+  let had = cache.find(name)
+  if length(had) == 0 { return false }
+  let steps = f.code.steps
+  var from: u32 = 0
+  for k in 0..steps.count {
+    let nth = u64(steps.at) + k
+    let step = c.s.m.core.steps.used()[nth] else { break }
+    if step.op != .loop { continue }
+    let turns: u64 = Views.read_number(had, from, 8, 0u64)
+    if let own = &c.s.m.core.steps.used()[nth] { own.other = wrap(u32(turns & 0xFFFFFFFF)) }
+    from = sat(from + 8)
+  }
+  while u64(from) + 8 <= length(had) bound nowhere {
+    let one: u64 = Views.read_number(had, from, 8, 0u64)
+    if one >> 32 != 1 { break }
+    c.s.kept.push(&c.loose, Writing.Loose(function = at, step = wrap(u32(one & 0xFFFFFFFF))))
+    from = sat(from + 8)
+  }
+  return true
+}

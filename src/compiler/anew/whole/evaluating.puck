@@ -1,0 +1,126 @@
+/// Has code run while the module is read, for what is no number by itself:
+///
+///     const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(n = 239))
+///     const thirds: [u64; 6] = [for k in 0..6 { var mask: u64 = 0 for i in 0..64 { .. } mask }]
+///
+/// The reader writes such code as any other and asks for it to be run ([Reckoning.run_or_ask]). One run for each number
+/// that takes one, each of a function of its own, and all of an item are made before the first one runs.
+module Evaluating
+import Constants
+import Core
+import Edges
+import Kinds
+import Lists
+import Machines
+import Spans
+import Subjects
+import Types
+import Views
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// Runs what the item that was read wants run, and notes what came of each ([Subjects.Subject.answers]). Returns
+/// `false` if it wants nothing, so that the item is read.
+export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
+  if c.s.wanted.count == 0 { return false }
+  // All code is made before the first run, since the interpreter takes in all functions there are each time there is
+  // another one.
+  let rows: &[u32] = c.s.work.zeros(c.s.wanted.count)
+  for k in 0..length(rows) {
+    let one = c.s.wanted.used()[k] else { break }
+    let body = stack(Core.Body)
+    if m.is_open and has_numbers(&c, one.type) and c.s.m.core.show(one.code, &body) {
+      let row = m.code(&body, one.type) else { continue }
+      rows[k] = sat(row + 1)
+    }
+  }
+  for k in 0..c.s.wanted.count {
+    let one = c.s.wanted.used()[k] else { break }
+    let first = c.s.answered.count
+    let row = rows[k] else 0
+    let is_there = row != 0 and m.readies() and m.runs(row - 1) and gives(&m, &c, one.type, &c.s.answered)
+    if not is_there { c.s.answered.truncate(first) }
+    c.s.kept.push(&c.s.answers, Subjects.Answer(
+      is_there = is_there,
+      follows = m.is_open and m.follows(),
+      numbers = Spans.since(at = first, end = c.s.answered.count),
+    ))
+  }
+  c.s.wanted.count = 0
+  return true
+}
+
+// Puts the numbers behind [to] that the last run gave as a value of [type].
+positional fn gives(m: &Machines.Machine, c: &Writing.Writer, type: u32, to: &Lists.List(Edges.End)) -> bool {
+  let bytes: &[u8] = c.s.work.zeros(max(c.s.row(type).bytes, 1))
+  if not m.reads(type, &bytes) { return false }
+  finds(&c, type, 0, bytes, &to) else { return false }
+  return true
+}
+
+// Whether a value of [type] is numbers alone, and leads to nothing in memory.
+positional fn has_numbers(c: &Writing.Writer, type: u32) -> bool {
+  if type == 0 or not c.s.is_known(type) or c.s.row(type).traits & .open != .none { return false }
+  return all(for one in c.draft.atoms_of(type) { is_number(c.s.row(one).is.form) })
+}
+
+positional fn is_number(form: Types.Form) -> bool {
+  return form == .plain or form == .choice or form == .tag or form == .entry
+}
+
+// ---- Values in memory
+
+// Puts the numbers behind [to] that a value of [type] is whose bytes lie in [bytes] from [at] on.
+positional fn finds(
+  c: &Writing.Writer,
+  type: u32,
+  at: u32,
+  bytes: [u8],
+  to: &Lists.List(Edges.End),
+) depth Types.most_deep + 1 bound 1 << 20 {
+  let row = c.s.row(type)
+  let is = row.is
+  if is.form == .record {
+    let parts = c.s.parts(type)
+    let offsets = c.s.types_in(row.offsets)
+    for k in 0..length(parts) { finds(&c, parts[k].type, sat(at + (offsets[k] else 0)), bytes, &to) }
+    return
+  }
+  if is.form == .maybe {
+    c.s.work.push(&to, found(bytes, at, .bool))
+    finds(&c, is.of, sat(at + row.room), bytes, &to)
+    return
+  }
+  if is.form == .choice and row.traits & .holds != .none {
+    let which = found(bytes, at, .u8)
+    c.s.work.push(&to, which)
+    let parts = c.s.parts(type)
+    for k in 0..length(parts) {
+      if parts[k].type == 0 { continue }
+      if which == Edges.of(k) {
+        finds(&c, parts[k].type, sat(at + row.room), bytes, &to)
+        continue
+      }
+      for _ in 0..Constants.atoms_in(&c, parts[k].type) { c.s.work.push(&to, Edges.End()) }
+    }
+    return
+  }
+  let kind = kind_of(&c, type)
+  for k in 0..max(is.lanes, 1) { c.s.work.push(&to, found(bytes, sat(at + k * max(kind.bytes(), 1)), kind)) }
+}
+
+// In which numbers a value of [type] lies, which is one or several of a kind.
+positional fn kind_of(c: &Writing.Writer, type: u32) -> Kinds.Kind {
+  let is = c.s.row(type).is
+  return if is.form == .tag then .u8 else if is.form == .entry then .u32 else is.kind
+}
+
+// The number of [kind] that lies in [bytes] at [at].
+positional fn found(bytes: [u8], at: u32, kind: Kinds.Kind) -> Edges.End {
+  let size: u32 = clamp(kind.bytes(), 1, 32)
+  let own: u256 = Views.read_number(bytes, at, size, 0u256)
+  let number = Edges.read(kind, wrap(i256(own)))
+  if size == 32 or not kind.has_sign() or (own >> (8 * size - 1)) & 1 == 0 { return number }
+  return number.minus(Edges.power(8 * size))
+}

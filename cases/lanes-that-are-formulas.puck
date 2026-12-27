@@ -1,0 +1,38 @@
+/// A vector that is written of formulas rounds none of its lanes before the whole goes somewhere. A name is such a
+/// place.
+module LanesThatAreFormulas
+
+fn whole(a: fixed64) -> fixed64x2 { return (a / 3, a) * 3 }
+
+fn named(a: fixed64) -> fixed64x2 {
+  let v = (a / 3, a)
+  return v * 3
+}
+
+fn summed(a: fixed64) -> fixed64 { return sum((a / 3, a / 3, a / 3)) }
+
+fn first(a: fixed64) -> fixed64 { return (a / 3, a).x * 3 }
+
+fn chosen(a: fixed64, c: bool) -> fixed64x2 { return (if c then (a / 3, a) else (a, a / 3)) * 3 }
+
+fn turned(a: fixed64) -> fixed64x2 { return -(a / 3, a / 3) * 3 }
+
+fn rounded(a: fixed64) -> i64x2 { return round((a / 3, a / 7) * 21) }
+
+fn apart(s: fixed64x3) -> fixed64 {
+  let xy = (s.y + s.z, s.y - s.z) * s.x
+  return xy.x + xy.y
+}
+
+// The place takes the sum, and the lanes say their own type.
+fn wide(x: u32, y: u32) -> u64 { return sum((x, y)) }
+
+example {
+  whole(a = 1) == (1, 3) and named(a = 1) == (0.99998, 3)
+  summed(a = 1) == 1 and first(a = 1) == 1
+  chosen(a = 1, c = true) == (1, 3) and chosen(a = 1, c = false) == (3, 1)
+  turned(a = 1) == (-1, -1)
+  rounded(a = 2) == (14, 6)
+  apart(s = (2, 3, 4)) == 12
+  wide(x = 4000000000, y = 4000000000) == 8000000000
+}

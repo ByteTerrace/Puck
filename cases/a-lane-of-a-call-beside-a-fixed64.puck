@@ -1,0 +1,8 @@
+// A lane that is taken of what a call gives keeps its type where a `fixed64` is due, as the same of a single number does.
+module ALaneOfACall
+
+fn sum(b: fixed64 in -100..=100, w: unit64, u: unit64) -> fixed64 {
+  return b + abs((w, u)).y * 7
+}
+
+example { sum(b = 1, w = 0.5, u = 0.25) == 2.75 }

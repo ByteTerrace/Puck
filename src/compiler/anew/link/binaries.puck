@@ -1,0 +1,454 @@
+/// A program before it is a file, whichever system is to start it and whichever processor runs it: its code and
+/// constants, the functions of the system that it calls, and the places in its code that wait for an address. `Elffile`
+/// makes the file that Linux starts, and `Pefile` the one that Windows or the firmware of UEFI starts. What the files
+/// of the processors differ in is a row of numbers ([machine]).
+///
+/// Both files are the same few parts under other names, so both writers go the same way. They bind the imports, which
+/// gives each function of the system one slot ([bind]). Then they write the whole file to a [Tape], twice: first to one
+/// with no room, which only counts, so that the second time everything knows where everything else lies. Last they give
+/// the code its addresses ([settle]).
+///
+/// [fill] takes what was linked into this shape, with one look at each function and place.
+module Binaries
+import Chips
+import Frametables
+import Growable
+import Indexes
+import Integers
+import Linked
+import Lists
+import Memory
+import Pir
+import Spans
+import Supplies
+import Targets
+import Texts
+import Unwinding
+import Views
+
+const nowhere: u32 = Pir.nowhere
+
+/// What the files of a processor say of it.
+export struct Machine {
+  pe: u16 = 0                  /// IMAGE_FILE_MACHINE of a PE file (PE Format, "Machine Types"),
+  elf: u16 = 0                 /// and `e_machine` of an ELF file (System V gABI).
+  interpreter: [u8] = ""       /// The loader of Linux that such a program names, with its zero byte.
+  slot: u64 = 0                /// The type of relocation that puts the address of a symbol in its slot.
+  page: u64 = 4096             /// The most bytes that a page of Linux can have there.
+  libc: [u8] = ""              /// The oldest version of `exit` of the C library.
+  architecture: [u8] = ""      /// What the manifest of a PE file calls it, in five letters.
+  image: u32 = 0               /// Its bits of the flags of an image (`spec/image.md` §2).
+}
+
+/// The rows by the number of their [Chips.Chip]: AMD64 psABI 1.0, and ELF for the Arm 64-bit Architecture (AAELF64),
+/// whose pages have up to 64 KiB.
+export const machines: [Machine] = [
+  Machine(
+    pe = 0x8664,
+    elf = 62,
+    interpreter = "/lib64/ld-linux-x86-64.so.2\0",
+    slot = 6,
+    page = 4096,
+    libc = "GLIBC_2.2.5",
+    architecture = "amd64",
+  ),
+  Machine(
+    pe = 0xAA64,
+    elf = 183,
+    interpreter = "/lib/ld-linux-aarch64.so.1\0",
+    slot = 1025,
+    page = 65536,
+    libc = "GLIBC_2.17",
+    architecture = "arm64",
+    image = 2,
+  )
+]
+
+/// The row of [chip].
+export positional fn machine(chip: Chips.Chip) -> Machine { return machines[u8(chip)] }
+
+/// The most functions that a program can have.
+export const most_functions: u32 = 1 << 24
+
+/// The most functions of the system that a program can call.
+export const most_imports: u32 = 1 << 20
+
+/// The most bytes that a program can take in memory: code reaches everything with a signed distance of 32 bits.
+export const most_bytes: u64 = 2147479551
+
+/// A function in the code, which spans the bytes from [begin] on.
+export struct Function {
+  begin: u32
+  size: u32
+  /// Where its name begins in the names of the image.
+  name: u32
+  /// Its bytes of the call frames of the image. A function that has none never moves the stack pointer.
+  frames: Spans.Span
+}
+
+/// A function of the system: its library, its name there, and the version that an ELF file can ask for. Each is a run
+/// of the texts of the image.
+export struct Import { library: Spans.Span symbol: Spans.Span version: Spans.Span }
+
+/// What a place in the code leads to.
+export enum Target: u32 { code = 0 constants = 1 data = 2 import = 3 }
+
+/// Four bytes of the code at [at] that say how far the target lies from the place [next]. [offset] is the byte that is
+/// meant in the section of the target, or the number of an import. [kind] says how the processor writes it there.
+export struct Fixup { at: u32 next: u32 target: Target offset: u32 kind: u8 }
+
+/// What the compiler hands over. Imports may repeat.
+export struct Image {
+  chip: Chips.Chip = .x64
+  /// Whether the program returns to who started it: then the firmware of UEFI starts it on Windows' format.
+  returns: bool = false
+  code: [u8]
+  constants: [u8]
+  /// How many bytes of data the program has. They are zero when it starts.
+  data: u32
+  /// Where the program is entered in the code.
+  entry: u32
+  /// The functions in the order in which they lie in the code.
+  functions: [Function]
+  /// The names of the functions, each with a zero byte after it, and a zero byte before the first.
+  names: [u8]
+  /// How Windows unwinds the functions: the stretches of code with a frame in their order, and their UNWIND_INFO. These
+  /// count from the start of the code and of the unwind data, as three words in the latter do from each of its
+  /// [chains].
+  rows: [Unwinding.Row]
+  unwind: [u8]
+  chains: [u32]
+  /// What .eh_frame says of each function behind what holds for all ([Unwinding.tell]).
+  frames: [u8]
+  imports: [Import]
+  texts: [u8]
+  fixups: [Fixup]
+}
+
+/// Returns the text that [span] names, or an empty one if it leaves the pool.
+export fn text(of: &Image, span: Spans.Span) -> [u8] {
+  return span.of(of.texts) else ""
+}
+
+// ---- What is not known before it is written
+
+/// Bytes written one after the other. What does not fit in [to] is counted and not written, so a tape with no room says
+/// how much a second one needs.
+export struct Tape {
+  to: &[u8]
+  used: u64 in 0..=far = 0
+}
+
+/// Writes [bytes].
+export fn put(t: &Tape, bytes: [u8]) {
+  let used = t.used
+  t.skip(length(bytes))
+  let room = &t.to[used..used + length(bytes)] else { return }
+  Views.copy(to = room, from = bytes)
+}
+
+/// Writes the low [count] bytes of [value], the lowest first.
+export positional fn put_low(t: &Tape, value: i64, count: u32 in 0..=8) {
+  let bytes = stack([u8; 8])
+  store(i64, bytes, value)
+  t.put(bytes[0..count])
+}
+
+/// Leaves [count] bytes as they are. The room of a tape is zero from the start.
+export fn skip(t: &Tape, count: u64) { t.used = min(t.used + count, far) }
+
+/// Leaves zero bytes up to the next multiple of [to].
+export fn align(t: &Tape, to: u64 in 1..=4096) { t.used = up(x = t.used, to = to) }
+
+/// Writes the low [count] bytes of [value] at [at], over what was written there.
+export fn patch(t: &Tape, at: u64 in 0..=far, value: i64, count: u32 in 0..=8) {
+  let used = t.used
+  t.used = at
+  t.put_low(value, count)
+  t.used = used
+}
+
+/// The furthest place that anything here says. No file reaches it, since [most_bytes] is far less.
+export const far: u64 = 1 << 40
+
+/// Returns [x] rounded up to a multiple of [to], or [far] if that is less.
+export fn up(x: u64, to: u64 in 1..=4096) -> u64 in 0..=far {
+  return min(Integers.align_up(x = x, to = to) else far, far)
+}
+
+example { up(x = 0, to = 8) == 0 and up(x = 1, to = 8) == 8 and up(x = 4096, to = 4096) == 4096 }
+
+example {
+  // The tape without room counts what the other writes.
+  let room = stack([u8; 16])
+  let counts = stack(Tape)
+  let writes = stack(Tape)
+  writes.to = room
+  counts.put("abc")
+  writes.put("abc")
+  counts.align(4)
+  writes.align(4)
+  counts.put_low(0x01020304, 3)
+  writes.put_low(0x01020304, 3)
+  counts.patch(at = 0, value = 'z', count = 1)
+  writes.patch(at = 0, value = 'z', count = 1)
+  counts.used == 7 and writes.used == 7
+  room[0..8] == "zbc\0\u{4}\u{3}\u{2}\0"
+}
+
+// ---- The imports
+
+/// The imports of an image without the repeated ones: a slot of eight bytes for each function, which the system fills
+/// with the address of the function before the program starts. Slots and libraries are numbered in the order in which
+/// the imports bring them up.
+export struct Slots {
+  /// For each import of the image, its slot.
+  of: &[u32]
+  /// For each slot, the first import that it serves.
+  imports: &[Import]
+  /// For each slot, the number of its library.
+  library: &[u32]
+  /// For each slot, where it lies, counted from where the program is loaded. The writer of the file fills this in.
+  places: &[u64]
+  /// The names of the libraries, each as the first import has it.
+  libraries: &[Spans.Span]
+}
+
+// Whether [name] has a character, and none but the printable ones of ASCII without the space.
+fn is_name(name: [u8]) -> bool { return name != "" and all(for c in name { c > ' ' and c <= '~' }) }
+
+// Whether two names are the same, with [folded] also if they differ in capitals.
+fn same_name(a: [u8], b: [u8], folded: bool) -> bool { return a == b or (folded and Texts.is_same_word(a = a, b = b)) }
+
+example {
+  same_name(a = "KERNEL32.dll", b = "kernel32.DLL", folded = true)
+  not same_name(a = "KERNEL32.dll", b = "kernel32.DLL", folded = false)
+  not same_name(a = "kernel32.dll", b = "kernel33.dll", folded = true)
+  is_name(name = "GLIBC_2.2.5")
+  not is_name(name = "")
+  not is_name(name = "a b")
+}
+
+/// Gives each function of the system one slot, however often it is imported. Windows reads the name of a library
+/// without regard to capitals ([folded]) and looks for a function in its library alone. Linux looks for a name in all
+/// libraries, so there it can stand for one function only.
+///
+/// Returns `false` for an import that no file can hold and for too much of anything, which it tells to [told], and if
+/// [from] has no room.
+export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, told: &Texts.Writer) -> bool {
+  let given = image.imports
+  let n = length(given)
+  if n > most_imports or length(image.functions) > most_functions {
+    too_large(told = &told)
+    return false
+  }
+  let known = stack(Indexes.Index)
+  if not Growable.reserve_numbers(of = &known, least = n, from = &from) { return false }
+  let of = room([u32; n], &from) else { return false }
+  let imports = room([Import; n], &from) else { return false }
+  let homes = room([u32; n], &from) else { return false }
+  let places = room([u64; n], &from) else { return false }
+  let libraries = room([Spans.Span; n], &from) else { return false }
+  var count: u32 = 0
+  var named: u32 = 0
+  for i in 0..n {
+    let import = given[i]
+    let library = image.text(import.library)
+    let symbol = image.text(import.symbol)
+    let version = image.text(import.version)
+    if not (is_name(name = library) and is_name(name = symbol) and (version == "" or is_name(name = version))) {
+      told.write("EXE03 Import `")
+      told.write(library)
+      told.write("` `")
+      told.write(symbol)
+      told.write(
+        "` needs printable ASCII names without spaces and an optional version like `GLIBC_2.34`",
+      )
+      return false
+    }
+    // A program names few libraries.
+    let home = first_position(for it in libraries[0..named] where same_name(
+      a = image.text(it),
+      b = library,
+      folded = folded,
+    ))
+        else named
+    if home == named {
+      libraries[named] = import.library
+      named += 1
+    }
+    let slot = known.find_or_insert_text(text = symbol, number = count, same = (k) {
+      image.text((imports[k] else import).symbol) == symbol and (not folded or (homes[k] else home) == home)
+    }) else { return false }
+    if slot == count {
+      imports[count] = import
+      homes[count] = home
+      count += 1
+    } else if not folded
+        and ((homes[slot] else home) != home or image.text((imports[slot] else import).version) != version) {
+      told.write("EXE04 `")
+      told.write(symbol)
+      told.write("` has conflicting imports. Use one library and version for this name on Linux.")
+      return false
+    }
+    of[i] = slot
+  }
+  to = Slots(
+    of = &of,
+    imports = &imports[0..count],
+    library = &homes[0..count],
+    places = &places[0..count],
+    libraries = &libraries[0..named],
+  )
+  return true
+}
+
+/// Tells that the program is too large for a file.
+export fn too_large(told: &Texts.Writer) {
+  told.write("EXE09 Program size exceeds the limit of 2147479551 bytes")
+}
+
+// ---- The addresses in the code
+
+/// Where the sections of a program lie, counted from where it is loaded.
+export struct Places {
+  code: u64
+  constants: u64
+  data: u64
+}
+
+/// Writes the distances of all fixups of [image] into [code], its code in the file, which begins at a multiple of 4096
+/// in memory. Returns `false`, and tells it, for a fixup that leaves its section or that its instruction cannot hold,
+/// and for an entry outside the code: then the compiler is wrong, and not the program.
+export fn settle(image: &Image, code: &[u8], at: Places, slots: &Slots, told: &Texts.Writer) -> bool {
+  let most = length(code)
+  for f in image.fixups {
+    let (start, limit) = match f.target {
+      code { (at.code, most) }
+      constants { (at.constants, length(image.constants)) }
+      data { (at.data, image.data) }
+      import { ((slots.places[(slots.of[f.offset] else 0)] else 0), length(slots.of)) }
+    }
+    let field = &code[f.at..f.at + 4] else { return outside("fixup", f.at, &told) }
+    // An address may lie at the end of a section, as that of a text without a byte does. An import may not.
+    let leaves = limit == 0 or f.offset > limit or (f.target == .import and f.offset == limit)
+    if f.next > most or leaves { return outside("fixup", f.at, &told) }
+    let past = if f.target == .import then 0 else f.offset
+    let behind: u64 = sat(at.code + f.next)
+    let by: i64 = wrap(i64(wrap(start + past - behind)))
+    if not Targets.aim(f.kind, field, by, behind) { return outside("fixup", f.at, &told) }
+  }
+  return image.entry < most or outside("entry", image.entry, &told)
+}
+
+positional fn outside(what: [u8], at: u32, told: &Texts.Writer) -> bool {
+  told.write("EXE01 puckc bug linking the ")
+  told.write(what)
+  told.write(" at byte ")
+  told.write_number(at)
+  told.write(" points outside the code. Report with the smallest failing program")
+  return false
+}
+
+// ---- What was linked
+
+/// Takes the program [linked] of the steps [m] into [to], for Windows or for Linux, in memory of [room]. A program that
+/// [returns] is one of UEFI. Returns `false`, and tells why, where it cannot be.
+export positional fn fill(
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  linked: &Linked.Program,
+  windows: bool,
+  returns: bool,
+  to: &Image,
+  told: &Texts.Writer,
+) -> bool {
+  let chip = Targets.row(linked.which).chip
+  let start = Pir.find(of = &m, name = Linked.process_start) else 0
+  let names = stack(Lists.List(u8))
+  let rows = stack(Lists.List(Unwinding.Row))
+  let unwind = stack(Lists.List(u8))
+  let chains = stack(Lists.List(u32))
+  let frames = stack(Lists.List(u8))
+  let functions = stack(Lists.List(Function))
+  room.push(&names, 0)
+  to.chip = chip
+  to.returns = returns
+  for k in 0..linked.functions.count {
+    let one = &linked.functions.used()[k] else { break }
+    if one.piece.name == start { to.entry = one.offset }
+    if not one.stands { continue }
+    var row = Function(
+      begin = one.offset,
+      size = wrap(u32(length(one.piece.bytes))),
+      name = names.count,
+      frames = Spans.Span(at = frames.count),
+    )
+    for c in Pir.text(of = &m, symbol = one.piece.name) { room.push(&names, if c == ' ' then ':' else c) }
+    room.push(&names, 0)
+    if not windows {
+      Frametables.dwarf(chip, &room, &frames, &one.piece)
+      row.frames.count = sat(frames.count - row.frames.at)
+    } else if not returns {
+      let origin = Unwinding.Origin()
+      if not Frametables.windows(chip, &room, &one.piece, one.offset, origin, &rows, &unwind, &chains) {
+        told.write("EXE09 The function `")
+        told.write(Pir.text(of = &m, symbol = one.piece.name))
+        told.write("` exceeds the size limit for Windows unwind tables")
+        return false
+      }
+    }
+    room.push(&functions, row)
+  }
+  // By symbol the number of each cell, and of each function of the system, counted from 1.
+  let cells: &[u32] = room.zeros(m.symbols.count)
+  let slots: &[u32] = room.zeros(m.symbols.count)
+  for k in 0..m.cells.count {
+    let name = m.cells.get(k) else { break }
+    cells[name] = sat(k + 1) else { continue }
+  }
+  let imports = stack(Lists.List(Import))
+  let texts = stack(Lists.List(u8))
+  for one in m.externals.used() {
+    if one.convention == .puck or one.convention == .c { continue }
+    slots[one.name] = sat(imports.count + 1) else { continue }
+    let library = room.put_all(&texts, Pir.text(of = &m, symbol = one.library))
+    let symbol = room.put_all(&texts, Pir.text(of = &m, symbol = one.symbol))
+    let version = room.put_all(&texts, if one.versioned then Pir.text(of = &m, symbol = one.version) else "")
+    room.push(&imports, Import(library = library, symbol = symbol, version = version))
+  }
+  let fixups = stack(Lists.List(Fixup))
+  for x in linked.fixups.used() {
+    var made = Fixup(at = x.at, next = x.next, target = .constants, offset = 0, kind = x.kind)
+    if x.sort == .table {
+      let begins = Linked.entry(&linked.tables_at, x.symbol)
+      if begins == 0 { return outside("table of a fixup", x.at, &told) }
+      made.offset = wrap(u32(wrap(u64(i64(begins) - 1 + x.past))))
+    } else if x.sort == .cell {
+      let cell = cells[x.symbol] else 0
+      if cell == 0 { return outside("cell of a fixup", x.at, &told) }
+      made.target = .data
+      made.offset = wrap(u32(wrap(u64(i64(cell - 1) * 64 + x.past))))
+    } else {
+      let slot = slots[x.symbol] else 0
+      if slot == 0 { return outside("import of a fixup", x.at, &told) }
+      made.target = .import
+      made.offset = slot - 1
+    }
+    room.push(&fixups, made)
+  }
+  to.code = linked.text.used()
+  to.constants = linked.tables.used()
+  to.data = wrap(u32(wrap(64 * u64(m.cells.count))))
+  to.functions = functions.used()
+  to.names = names.used()
+  to.rows = rows.used()
+  to.unwind = unwind.used()
+  to.chains = chains.used()
+  to.frames = frames.used()
+  to.imports = imports.used()
+  to.texts = texts.used()
+  to.fixups = fixups.used()
+  if room.short { told.write("out of memory building the program") }
+  return not room.short
+}

@@ -1,0 +1,18 @@
+/// Flags without a type take that of what stands beside them, also behind `~`, in brackets and in a choice.
+module FlagsWithoutAType
+flags Keys: u32 { none = 0 up = 1 down = 2 left = 4 }
+fn others(keys: Keys) -> Keys { return keys & ~(.up | .left) }
+fn more(keys: Keys, is_up: bool) -> Keys { return keys | (if is_up then .up else .left) }
+fn one_way(keys: Keys) -> bool {
+  var own = keys
+  if own & .up != .none { own = own & ~.down }
+  return own & .down == .none
+}
+
+example {
+  others(keys = .up | .down) == .down
+  more(keys = .down, is_up = true) == .up | .down
+  more(keys = .down, is_up = false) == .left | .down
+  one_way(keys = .up | .down)
+  not one_way(keys = .down)
+}

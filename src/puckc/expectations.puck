@@ -1,0 +1,233 @@
+/// What a case says of itself (`cases/README.md`) and how what a check said is held against it. It knows no compiler.
+raw module Expectations
+import Texts
+import Shell
+import Lists
+
+export const says: [u8] = "// says "
+
+/// The command that says the message of a case.
+export enum By: u8 { check = 0 compose = 1 measure = 2 }
+
+export const commands: [[u8]; By] = [check = "check", compose = "compose", measure = "measure"]
+
+/// The word for it.
+export positional fn word_of(by: By) -> [u8] { return commands[by] }
+
+// What a case says of one line. [texts] is what stands behind the code and the trust, with the quotes.
+export struct Expected {
+  source: u32 = 0
+  line: u32 = 0
+  code: [u8] = ""
+  by: By = .check
+  trust: [u8] = ""
+  texts: [u8] = ""
+  met: bool = false
+}
+
+// How long the code is with which [text] begins, or 0 if it begins with none: a letter and three digits, or three
+// letters and two.
+positional fn code_length(text: [u8]) -> u32 in 0..=5 {
+  var letters: u32 = 0
+  while letters < 3 bound 3 {
+    let c = text[letters] else ' '
+    if c < 'A' or c > 'Z' { break }
+    letters += 1
+  }
+  let end: u32 in 4..=5 = if letters == 3 then 5 else 4
+  if letters != 1 and letters != 3 { return 0 }
+  if not all(for k in letters..end { Texts.is_digit(c = text[k] else ' ') }) { return 0 }
+  return if Texts.is_name_byte(c = text[end] else ' ') then 0 else end
+}
+
+example {
+  code_length("A001") == 4 and code_length("BUD01 fix") == 5 and code_length("A001, B002") == 4
+  code_length("A01") == 0 and code_length("BU001") == 0 and code_length("A0011") == 0 and code_length("") == 0
+}
+
+positional fn is_code(text: [u8]) -> bool { return code_length(text) != 0 }
+
+// Where the comment of [line] begins that says something, or `none`.
+export positional fn says_at(line: [u8]) -> u32? {
+  for k in 0..length(line) {
+    if (line[k..k + length(says)] else "") == says and is_code(line[k + length(says)..] else "") { return wrap(u32(k)) }
+  }
+  return none
+}
+
+/// Whether [text] is that of a case.
+export positional fn speaks(text: [u8]) -> bool {
+  var rest = text
+  while length(rest) > 0 bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    if says_at(rest[0..end]) != none { return true }
+    rest = rest[end + 1..] else ""
+  }
+  return false
+}
+
+// Reads one part of a comment that says something: a code, how its edit is trusted, and texts.
+positional fn expect(item: [u8], source: u32, line: u32) -> Expected {
+  let end = code_length(item)
+  var made = Expected(source = source, line = line, code = item[0..end] else "")
+  var rest = Texts.trimmed(item[end..] else "")
+  for by in stack([By.compose, .measure]) {
+    let word = commands[by]
+    if not Texts.starts_with(text = rest, front = "by ")
+        or not Texts.starts_with(text = rest[3..] else "", front = word) {
+      continue
+    }
+    made.by = by
+    rest = Texts.trimmed(rest[3 + length(word)..] else "")
+  }
+  for word in stack([
+    Shell.Path(text = "no edit"),
+    Shell.Path(text = "fix"),
+    Shell.Path(text = "suggestion"),
+    Shell.Path(text = "placeholder")
+  ]) {
+    if (rest[0..length(word.text)] else "") == word.text {
+      made.trust = word.text
+      rest = Texts.trimmed(rest[length(word.text)..] else "")
+      break
+    }
+  }
+  made.texts = rest
+  return made
+}
+
+// Puts what the source `at` says behind [to].
+export positional fn read(m: &Shell.Shell, text: [u8], source: u32, to: &Lists.List(Expected)) {
+  let lines = stack(Lists.List(Shell.Path))
+  var rest = text
+  while true bound greatest(u32) {
+    let end = Texts.end_of_part(rest, '\n')
+    m.room.push(&lines, Shell.Path(text = rest[0..end]))
+    rest = rest[end + 1..] else { break }
+  }
+  let all = lines.used()
+  for k in 0..length(all) {
+    let line = all[k].text
+    let at = says_at(line) else { continue }
+    var target = wrap(u32(k))
+    if Texts.trimmed(line[0..at] else "") == "" {
+      target = wrap(target + 1)
+      while target < length(all) bound greatest(u32) {
+        let next = all[target].text
+        let there = says_at(next) else { break }
+        if Texts.trimmed(next[0..there] else "") != "" { break }
+        target = wrap(target + 1)
+      }
+    }
+    let spoken = line[at + length(says)..] else ""
+    var from: u64 = 0
+    var is_quoted = false
+    for n in 0..=length(spoken) {
+      let c = spoken[n] else ','
+      if c == '"' { is_quoted = not is_quoted }
+      if n < length(spoken) and (c != ',' or is_quoted) { continue }
+      let item = Texts.trimmed(spoken[from..n] else "")
+      from = n + 1
+      if is_code(item) { m.room.push(&to, expect(item, source, wrap(target + 1))) }
+    }
+  }
+}
+
+/// Which command says what the case [text] says of itself.
+export positional fn by_of(m: &Shell.Shell, text: [u8]) -> By {
+  let all = stack(Lists.List(Expected))
+  read(&m, text, 0, &all)
+  return first(for one in all.used() where one.by != .check { one.by }) else .check
+}
+
+/// The first line of which the case [text] says the code [code], from 1 on, or `none` if it says it of none.
+export positional fn told_at(m: &Shell.Shell, text: [u8], code: [u8]) -> u32? {
+  let all = stack(Lists.List(Expected))
+  read(&m, text, 0, &all)
+  return first(for one in all.used() where one.code == code { one.line })
+}
+
+export positional fn put(m: &Shell.Shell, to: &Lists.List(u8), text: [u8]) { m.room.push_all(&to, text) }
+
+export positional fn put_place(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], line: u64) {
+  let w = m.room.decimal(line)
+  put(&m, &to, path)
+  put(&m, &to, ":")
+  put(&m, &to, w)
+  put(&m, &to, ": ")
+}
+
+/// A message as a case is held against it: where it begins, what it says, and how it is shown.
+export struct Heard {
+  path: [u8] = ""
+  line: u32 = 0
+  code: [u8] = ""
+  trust: [u8] = ""
+  problem: [u8] = ""
+  note: [u8] = ""
+  help: [u8] = ""
+  shown: [u8] = ""
+}
+
+/// A source that was checked, and whether it was asked for.
+export struct Spoken { path: [u8] = "" text: [u8] = "" named: bool = false }
+
+/// Writes behind [to] each difference between what the asked [sources] say and what was [heard].
+export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard], to: &Lists.List(u8)) {
+  let open = stack(Lists.List(Expected))
+  for k in 0..length(sources) {
+    let from = sources[k] else { break }
+    if from.named { read(&m, from.text, wrap(u32(k)), &open) }
+  }
+  for said in heard {
+        var is_met = false
+    for n in 0..open.count {
+      let wanted = open.get(n) else { break }
+      if wanted.met or wanted.line != said.line or wanted.code != said.code { continue }
+      if (sources[wanted.source] else Spoken()).path != said.path { continue }
+      is_met = true
+      if let own = &open.used()[n] { own.met = true }
+      if wanted.trust != "" and wanted.trust != said.trust {
+        put_place(&m, &to, said.path, said.line)
+        put(&m, &to, "the case expects the edit for ")
+        put(&m, &to, said.code)
+        put(&m, &to, " to be `")
+        put(&m, &to, wanted.trust)
+        put(&m, &to, "` but got `")
+        put(&m, &to, said.trust)
+        put(&m, &to, "`:\n")
+        put(&m, &to, said.shown)
+      }
+      var rest = wanted.texts
+      while length(rest) > 1 bound 64 {
+        let own = rest[1..]
+        let end = first_position(for c in own where c == '"') else { break }
+        let part = own[0..end]
+        rest = Texts.trimmed(own[u64(end) + 1..])
+        let is_there = (Texts.find(text = said.problem, part = part) != none)
+            or (Texts.find(text = said.note, part = part) != none)
+            or (Texts.find(text = said.help, part = part) != none)
+        if is_there { continue }
+        put_place(&m, &to, said.path, said.line)
+        put(&m, &to, "diagnostic ")
+        put(&m, &to, said.code)
+        put(&m, &to, " lacks the expected text \"")
+        put(&m, &to, part)
+        put(&m, &to, "\":\n")
+        put(&m, &to, said.shown)
+      }
+      break
+    }
+    if is_met { continue }
+    put_place(&m, &to, said.path, said.line)
+    put(&m, &to, "unexpected diagnostic:\n")
+    put(&m, &to, said.shown)
+  }
+  for one in open.used() {
+    if one.met { continue }
+    put_place(&m, &to, (sources[one.source] else Spoken()).path, one.line)
+    put(&m, &to, "missing expected diagnostic ")
+    put(&m, &to, one.code)
+    put(&m, &to, " on this line\n")
+  }
+}

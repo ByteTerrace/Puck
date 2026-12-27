@@ -314,14 +314,22 @@ example {
   change == 0
 }
 
+// So many steps have fractions of 16 bits, and of 10.
+const two_steps = 1 << 16
+const three_steps = 1 << 10
+
 /// Two fractions in `0..1` of 16 bits each, exact as `fixed64` and as `float32`.
 export positional fn fractions2(word: u32) -> Tx2 where T in fixed64, float32 {
-  return (T(word >> 16) / 65536, T(word & 0xFFFF) / 65536)
+  return (T(word >> 16) / two_steps, T(word & greatest(u16)) / two_steps)
 }
 
 /// Three fractions in `0..1` of 10 bits each, exact as `fixed64` and as `float32`.
 export positional fn fractions3(word: u32) -> Tx3 where T in fixed64, float32 {
-  return (T(word >> 22) / 1024, T((word >> 12) & 0x3FF) / 1024, T((word >> 2) & 0x3FF) / 1024)
+  return (
+    T(word >> 22) / three_steps,
+    T((word >> 12) & (three_steps - 1)) / three_steps,
+    T((word >> 2) & (three_steps - 1)) / three_steps
+  )
 }
 
 // Ticks and shaders have the same directions and the same fractions.
