@@ -17,6 +17,7 @@ import Environment
 import FileSystem
 import Lists
 import Os
+import Paths
 import Program
 import Promises
 import Startup
@@ -109,7 +110,8 @@ positional fn native(r: &Promises.Run, name: [u8]) -> [u8] {
 positional fn link(r: &Promises.Run, from: [u8], to: [u8]) -> bool {
   let said = Os.open_append(path = address(r.program.room.joined([Promises.at(&r, "said"), "\0"])))
   let own = r.program.environment.working_folder(&r.program.room, &r.why) else ""
-  let whole = r.program.room.joined([own, "/", Promises.at(&r, to)])
+  let there = Promises.at(&r, to)
+  let whole = if Paths.is_whole(there) then there else r.program.room.joined([own, "/", there])
   let words = r.program.room.joined([
     "New-Item -ItemType Junction -Path '",
     Promises.at(&r, from),
