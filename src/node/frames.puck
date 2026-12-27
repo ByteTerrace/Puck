@@ -257,8 +257,8 @@ export fn leave_still(a: &Area, next: u64) {
   let _ = atomic_compare_exchange(u32, at = address(still.step), expected = u32(Step.roomy), value = u32(Step.failed))
 }
 
-// Scene 1 is drawn and a picture of scene 2 waits, which is to come. Then the first player goes back to the world of
-// scene 1 before that.
+// A picture was asked of scene 2, and the frames went on to scene 1 of another world before there was room for it. It
+// waits as long as scene 2 is to come again.
 example {
   let a = stack(Area)
   let to = stack(Still)
