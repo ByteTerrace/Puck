@@ -16,6 +16,12 @@ import Gamepads
 /// A finger on a touchpad, in 1/65,535 of it from the upper left corner on.
 export struct Touch { is_down: bool = false x: u16 = 0 y: u16 = 0 force: u16 = PlayerDevices.whole }
 
+/// The most microseconds between two reports of a device that says how many they are.
+export const longest_period = 100000
+
+/// The most bytes of a report, from a gamepad or to it.
+export const report_most: u32 = 128
+
 /// The fingers that a gamepad can tell of: two on its touchpad or the right one of two, and one on the left one.
 export const touches_most: u32 = 3
 
@@ -192,7 +198,7 @@ export enum Scope: u8 {
 
 /// What a driver wants of whoever has the device open: to write so many bytes, to set a feature report, or to ask for
 /// one whose number stands in the first byte.
-export enum Want { nothing write(u32 in 0..=128) set(u32 in 0..=128) ask(u32 in 0..=128) }
+export enum Want { nothing write(u32 in 0..=report_most) set(u32 in 0..=report_most) ask(u32 in 0..=report_most) }
 
 /// A device that is open. Zeros and `Drivers.begin` begin with it.
 export struct Device {
@@ -230,13 +236,15 @@ export struct Device {
   micros: u32 = 0
   ahead: u32 = 0                   // What has to be added to that for the time of the stream.
   has_ahead: bool = false
-  period: u32 in 0..=100000 = 0                  // Microseconds between two reports, for devices without a clock.
+  period: u32 in 0..=longest_period = 0                  // Microseconds between two reports, for devices without a clock.
   /// What the device knows of itself, as its driver keeps it.
   numbers: [i32; 24]
   flags: u32 = 0
   name: [u8; 6]                /// The address by which Bluetooth knows it, or zeros.
 }
 
+// The time follows a report that comes later by one part in so many of what it is late.
+const drift = 256
 // A report that comes later than this, in microseconds, comes after a gap.
 const longest_way: u32 = 100000
 
@@ -252,7 +260,7 @@ export positional fn stamp(d: &Device, step: u32, time: u32) -> u32 {
     d.has_ahead = true
   } else {
     // Two clocks never go the same. This one follows slowly.
-    wrap(d.ahead += min(later, 1 + later / 256))
+    wrap(d.ahead += min(later, 1 + later / drift))
   }
   return wrap(d.micros + d.ahead)
 }
