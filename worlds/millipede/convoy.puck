@@ -9,6 +9,7 @@
 /// A lost car has motors of its own. It sleeps until a train comes by, and then trots to the tail: see [heel].
 module Convoy
 import Cars
+import Waves
 import Dunes
 import Flat
 import Vectors
@@ -250,13 +251,22 @@ const longest_leg: fixed64 = 2.6       // farther down no arm goes
 /// One tick of a car on its springs. Between the frame and each hub is a spring with a damper, and between each hub and
 /// the ground its tyre. So a wheel goes over a boulder while the frame hardly moves, and all wheels hang down in a
 /// jump. [lean] is what a bend does to it, and [nod] what the motors do.
-export fn ride(car: &Car, seed: u32, leap: fixed64 in 0..=4, lean: fixed64, nod: fixed64) {
+export fn ride(
+  car: &Car,
+  seed: u32,
+  waves: &Waves.Sheet(Waves.across),
+  leap: fixed64 in 0..=4,
+  lean: fixed64,
+  nod: fixed64,
+) {
   let count = Cars.wheels(car.kind)
   let share: fixed64 = 4 / fixed64(count)
   let was = stack([fixed64; 6])
   for k in 0..count {
     was[k] = car.wheels[k].stand
     touch(w = &car.wheels[k], seed = seed)
+    // It stands on the wave that goes by.
+    car.wheels[k].stand += Waves.lift(&waves, car.wheels[k].at)
   }
   let rest = clear + heavy / (4 * soft) + (if car.hop > 0 then leap else 0)
   car.hop = sat(car.hop - 1)
@@ -304,7 +314,8 @@ export fn ride(car: &Car, seed: u32, leap: fixed64 in 0..=4, lean: fixed64, nod:
 example {
   let train = stack(Train)
   put(&train, 0, (400, 800), (0, -1), .head)
-  for _ in 0..600 { ride(car = &train.cars[0], seed = train.seed, leap = 0, lean = 0, nod = 0) }
+  let waves = stack(Waves.Sheet(Waves.across))
+  for _ in 0..600 { ride(car = &train.cars[0], seed = train.seed, waves = &waves, leap = 0, lean = 0, nod = 0) }
   abs(train.cars[0].rise) < 0.02
   for k in 0..6 {
     let w = train.cars[0].wheels[k]
@@ -317,6 +328,7 @@ example {
 // A tyre on a slope that goes up by one in five touches as far ahead as that says.
 example {
   let w = stack(Wheel(at = (0, 0)))
+  let waves = stack(Waves.Sheet(Waves.across))
   touch(w = &w, seed = 3)
   let flat = w.stand - 1.5
   flat >= Dunes.floor_at(3, (0, 0)) - 0.001

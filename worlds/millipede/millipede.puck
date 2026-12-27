@@ -24,6 +24,7 @@ import Pcg32
 import Pilot
 import Trail
 import Tune
+import Waves
 
 input pad: Gamepads.Gamepad
 
@@ -51,6 +52,7 @@ export state {
   land: Land.Land
   trail: Trail.Trail
   tune: Tune.Tune
+  waves: Waves.Sheet(Waves.across)
   camera: Camera.Camera
   pilot: Pilot.Pilot
   /// So long nobody touched anything. It begins as a train that drives itself.
@@ -225,6 +227,7 @@ tick {
   Convoy.steer(&train, hand.push.x)
   heel(own = &state)
   Convoy.tend(&train)
+  Waves.flow(&waves, train.cars[train.order[train.count / 2]].at)
   let fleas = Convoy.how_many(&train, .flea)
   let pull = train.pull
   var leapt: u32? = none
@@ -255,6 +258,7 @@ tick {
     Convoy.ride(
       car = &train.cars[c],
       seed = seed,
+      waves = &waves,
       leap = if near_flea then 3.8 else 2.6,
       lean = sideways * 0.9,
       nod = pull * along * 0.35,
@@ -276,7 +280,7 @@ tick {
     if train.cars[c].mood == .coupled or train.cars[c].awake == 0 { continue }
     train.cars[c].awake -= 1
     let seed = train.seed
-    Convoy.ride(car = &train.cars[c], seed = seed, leap = 2, lean = 0, nod = 0)
+    Convoy.ride(car = &train.cars[c], seed = seed, waves = &waves, leap = 2, lean = 0, nod = 0)
     if train.cars[c].mood != .comes { for k in 0..6 { train.cars[c].wheels[k].spins = 0 } }
   }
 
@@ -290,6 +294,7 @@ tick {
   if let which = land.lands {
     let one = min(which, Land.sleepers_most - 1)
     Trail.wake(&trail, land.sleepers[one].wants[one % 2], land.sleepers[one].at, 15, ticks)
+    Waves.strike(&waves, land.sleepers[one].at, 2)
     camera.shake = clamp(camera.shake + 0.25)
     say(own = &state, what = .landed, kind = .bunks)
   }
@@ -315,6 +320,7 @@ positional fn come_down(own: &State, c: u32 in 0..Convoy.most) {
   if not car.is_up or car.hop > 0 or car.rise > 0 { return }
   if car.wheels[0].load < 14 and car.wheels[2].load < 14 { return }
   car.is_up = false
+  Waves.strike(&own.waves, car.at, 1.8)
   let reach: fixed64 = if Convoy.how_many(&own.train, .slosh) > 0 then 18 else 9
   Trail.wake(&own.trail, u32(car.kind), car.at, reach, own.ticks)
   own.say(what = .landed, kind = car.kind)
@@ -332,6 +338,7 @@ fn write_down(own: &State) {
 // What comes of a note: the land hears it, and who sleeps there.
 fn sound_out(own: &State) {
   let c = own.tune.singer
+  Waves.strike(&own.waves, own.train.cars[c].at, if own.train.cars[c].kind == .slosh then 1.6 else 0.9)
   if let which = Land.listen(&own.land, &own.train, c, own.tune.is_strum) {
     let one = min(which, Land.sleepers_most - 1)
     own.land.lonely = 0

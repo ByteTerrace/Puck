@@ -20,6 +20,7 @@ import Lattices
 import Paints
 import Shapes
 import Trail
+import Waves
 import Words
 
 input game: Millipede
@@ -271,6 +272,16 @@ positional fn corner_of(level: u32, focus: float32x2) -> float32x2 {
   return (q - fract(q)) * two - float32x2(step_of(level) * float32(squares / 2))
 }
 
+// The waves in the sand, in metres, square by square.
+const drum_squares: u32 = Waves.across * Waves.across
+pass drum: compute(drum_squares) {
+  kernel(i: element_index) -> float32 {
+    let k = u32(i) % drum_squares
+    if latest(game.waves.is_calm) { return 0 }
+    shown(game.waves.high[k / Waves.across][k % Waves.across]) / float32(Waves.metre)
+  }
+}
+
 // How high each point is, and how much light gets there over the hills.
 pass net: compute(points) {
   kernel(i: element_index) -> float32x4 {
@@ -290,7 +301,21 @@ pass net: compute(points) {
       lit = min(lit, clamp((from + 1.8 + sun.z * far - there) * 0.4 + 0.5, 0, 1))
       far *= 1.62
     }
-    (high, lit, smooth, 0)
+    // Within the window of the waves, and less near its rim.
+    let off = at - focus - shown(game.waves.middle - game.camera.focus)
+    let rim = float32(Waves.across / 2 * Waves.cell)
+    let inside = clamp((rim - 8 - max(abs(off.x), abs(off.y))) / 16, 0, 1)
+    if level > 2 or inside == 0 { return (high, lit, smooth, 0) }
+    let p = at / float32(Waves.cell) - float32x2(0.5)
+    let (x, y) = (Lattices.whole(p.x) & i32(Waves.across - 1), Lattices.whole(p.y) & i32(Waves.across - 1))
+    let (u, w) = (fract(p.x), fract(p.y))
+    let (x0, y0) = (u32(x), u32(y))
+    let (x1, y1) = ((x0 + 1) % Waves.across, (y0 + 1) % Waves.across)
+    let north = Shapes.mix1(drum[y0 * Waves.across + x0], drum[y0 * Waves.across + x1], u)
+    let south = Shapes.mix1(drum[y1 * Waves.across + x0], drum[y1 * Waves.across + x1], u)
+    let wave = Shapes.mix1(north, south, w) * inside
+    // The lines are ruled on the skin of the drum: they swing more than it does.
+    (high + wave, lit, smooth + wave * 5, wave)
   }
 }
 
@@ -473,7 +498,7 @@ pass land: graphics(screen, depth) {
   vertex(
     i: vertex_index,
     n: instance_index,
-  ) -> (position, at: float32x3, slope: float32x2, light: float32, stave: float32x3) {
+  ) -> (position, at: float32x3, slope: float32x2, light: float32, stave: float32x3, wave: float32) {
     let level = u32(n) / (squares * squares)
     let quad = u32(n) % (squares * squares)
     let (qx, qy) = (quad % squares, quad / squares)
@@ -486,7 +511,7 @@ pass land: graphics(screen, depth) {
       let x = float32(qx) + 0.5 - inner.x
       let y = float32(qy) + 0.5 - inner.y
       if x > 0 and y > 0 and x < float32(squares / 2) and y < float32(squares / 2) {
-        return (Shapes.none_at, (0, 0, 0), (0, 0), 0, (0, 0, 0))
+        return (Shapes.none_at, (0, 0, 0), (0, 0), 0, (0, 0, 0), 0)
       }
     }
     let q: u32x2 = match u32(i) { 0 { (0, 0) } 1 { (1, 0) } 2 { (1, 1) } 3 { (0, 0) } 4 { (1, 1) } else { (0, 1) } }
@@ -513,9 +538,16 @@ pass land: graphics(screen, depth) {
     let there = corner + (float32(x), float32(y)) * step - focus
     let at: float32x3 = (there.x, there.y, high)
     let v = Shapes.view_of(eye[0], eye[1], screen_size)
-    (Cameras.project(v, at), at, slope, Shapes.mix1(here.y, (a.y + b.y) * 0.5, t), (smooth, leans))
+    (
+      Cameras.project(v, at),
+      at,
+      slope,
+      Shapes.mix1(here.y, (a.y + b.y) * 0.5, t),
+      (smooth, leans),
+      Shapes.mix1(here.w, (a.w + b.w) * 0.5, t)
+    )
   }
-  fragment(at: float32x3, slope: float32x2, light: float32, stave: float32x3) -> color0 {
+  fragment(at: float32x3, slope: float32x2, light: float32, stave: float32x3, wave: float32) -> color0 {
     let hour = hour_of(eye[1], eye[2])
     let v = Shapes.view_of(eye[0], eye[1], screen_size)
     let eye_at = Cameras.place(v)
@@ -543,6 +575,9 @@ pass land: graphics(screen, depth) {
       let layer = fract(at.z * 0.23 + patch * 0.2)
       paint = if layer < 0.4 then (0.33, 0.27, 0.42) else (0.45, 0.38, 0.52)
     }
+    // The rings that the notes send out: a pale crest and a dark hollow, in flat bands.
+    let ring = clamp(floor_of(abs(wave) * 22 + 0.3) / 3, 0, 1)
+    paint = Cels.mix(paint, if wave > 0 then (1.02, 0.98, 0.94) else (0.6, 0.48, 0.74), ring * 0.55)
     // The hills are ruled like paper for notes: five lines of one height each, and a gap.
     let leans = max(Shapes.long2((stave.y, stave.z)), 0.012)
     let turn = stave.x / stave_high
