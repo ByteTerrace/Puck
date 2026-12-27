@@ -694,7 +694,8 @@ positional fn branch_way(
       else Branches.begins(&c, node, asked)
   let ways = stack([Choosing.Way; 2])
   for k: u32 in 0..2 {
-    Branches.enters(&c, inner)
+    // The first way of an `if let` is open since [Branches.tries], for what it opens is read in it.
+    if not is_let or k != 0 { Branches.enters(&c, inner) }
     if is_left_out and k == 0 {
       var there = own
       there.can_miss = false
