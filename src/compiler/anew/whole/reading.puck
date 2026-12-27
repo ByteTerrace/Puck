@@ -166,6 +166,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
       to.stamp = Recalling.stamp(&c, node, given.imported, cache.compiler, to.machine.has_run, ran)
     }
   }
+  Cycles.number(&c)
   // Loops and calls are counted by what was proved of them.
   if given.proves and cores > 1 {
     if not Dividing.bodies(&c, given.crew, &by, given.cache, to.stamp, given.turn) { return false }

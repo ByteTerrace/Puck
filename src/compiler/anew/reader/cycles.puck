@@ -52,6 +52,25 @@ struct Found {
 /// Costs the functions and calls of the module, and of each function on a cycle its code.
 export positional fn all(c: &Writing.Writer) {
   let calls = stack(Lists.List(Call))
+  let count = numbered(&c, &calls)
+  if count != 0 {
+    let found = stack(Found)
+    if group(&c, calls.used(), count, &found) {
+      for cycle in 1..=count { hold(&c, cycle, &found) }
+    }
+  }
+  selves(&c, calls.used())
+}
+
+/// Notes in each function the number of the cycle of calls that it is on, or 0, which the proof of a `calls` asks. So
+/// this stands in front of the proofs, and [all] behind them, since it counts by the turns that they find.
+export positional fn number(c: &Writing.Writer) {
+  let calls = stack(Lists.List(Call))
+  let _ = numbered(&c, &calls)
+}
+
+// Puts all calls of the module into [calls], numbers the cycles of them, and returns how many there are.
+positional fn numbered(c: &Writing.Writer, calls: &Lists.List(Call)) -> u32 {
   for k in 0..c.s.m.functions.count { note(&c, k, &calls) }
   let numbers = parts(&c, calls.used(), false)
   var count: u32 = 0
@@ -60,13 +79,7 @@ export positional fn all(c: &Writing.Writer) {
     own.cycle = numbers[k] else 0
     count = max(count, own.cycle)
   }
-  if count != 0 {
-    let found = stack(Found)
-    if group(&c, calls.used(), count, &found) {
-      for cycle in 1..=count { hold(&c, cycle, &found) }
-    }
-  }
-  selves(&c, calls.used())
+  return count
 }
 
 // Fills [found] for the [count] cycles of [calls].
