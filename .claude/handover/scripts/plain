@@ -1,0 +1,4 @@
+#!/bin/sh
+for a; do f=$a; done; f=$(realpath $f); cd /home/deck/Source/Puck/.worktrees/c3; o=out/both/e.$$
+PUCK_CORES=1 timeout 60 out/anew/bin/make x64 $o $f -- @out/anew/std.list > $o.txt 2>&1 || { rm -f $o $o.txt; echo "x.puck:1:1: error X999: not made"; exit 1; }
+timeout 20 $o > /dev/null 2>&1; r=$?; rm -f $o $o.txt; [ $r = 0 ] && exit 0; echo "x.puck:1:1: error X004: Example failed"; exit 1

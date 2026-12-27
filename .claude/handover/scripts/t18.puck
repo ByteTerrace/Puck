@@ -1,0 +1,32 @@
+module Made
+struct S0 { m0: i32x4 m1: u64 m2: u128 m3: u128 }
+fn change0(one: S0) -> S0 {
+  var own = one
+  own.m3 = 0xE035D198E6C31FED488A322620F77A10
+  return own
+}
+fn all(v0_in: S0, v1_in: S0, v2_in: S0, is0: S0, is1: S0, is2: S0) -> u32 {
+  var v0 = v0_in
+  var v1 = v1_in
+  var v2 = v2_in
+  let u: u32 = 0
+    let t3 = v0 v0 = v2 v2 = t3
+    let t5 = v1 v1 = v2 v2 = t5
+    v0 = change0(one = v0)
+  for i0 in 0..4 {
+    if i0 == 0 {
+      v2 = v1
+      v1 = v0
+      v0 = v2
+    }
+  }
+  var bad: u32 = 0
+  if v0.m0 != is0.m0 { bad = bad | 1 }
+  return wrap(bad * 256 + u)
+}
+fn far(v0_in: S0, v1_in: S0, v2_in: S0, is0: S0, is1: S0, is2: S0, deep: u32 in 0..2) -> u32 depth deep + 1 {
+  return all(v0_in = v0_in, v1_in = v1_in, v2_in = v2_in, is0 = is0, is1 = is1, is2 = is2)
+}
+example {
+  far(v0_in = S0(m0 = (-3, 3, 3, least(i32)), m1 = 3, m2 = 3, m3 = 1), v1_in = S0(m0 = (least(i32), least(i32), 3, -2), m1 = 2, m2 = 1, m3 = 3), v2_in = S0(m0 = (1, 2, least(i32), 0), m1 = 1, m2 = 2, m3 = 0), is0 = S0(m0 = (-3, 3, 3, least(i32)), m1 = 3, m2 = 3, m3 = 0), is1 = S0(m0 = (-3, 3, 3, least(i32)), m1 = 3, m2 = 3, m3 = 1), is2 = S0(m0 = (-3, 3, 3, least(i32)), m1 = 3, m2 = 3, m3 = 1), deep = 1) == 0
+}
