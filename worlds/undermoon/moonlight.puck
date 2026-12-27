@@ -118,7 +118,10 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
     let far = sqrt(e.x * e.x + (e.y + bow) * (e.y + bow))
     let glow = 1 / (1 + far * far * 0.05)
     ink = ink + (danger * (0.35 + anger * 0.6) * (1 - dawn) + pale * 0.5 * dawn) * glow
-    let ahead: float32 = if latest(game.now.goes) < 0 then -1 else 1
+    // In the morning she turns to her egg.
+    let ahead: float32 = if dawn > 0 then (if light < float32(Canyon.egg) - 0.1 then 1 else -1)
+        else if latest(game.now.goes) < 0 then -1
+        else 1
     let back: float32x2 = (0, 4.6 - bow)
     var limb: float32 = 100
     for k in 0..6 {
