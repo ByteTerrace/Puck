@@ -338,19 +338,31 @@ export fn take(r: &Reader, binds: [Bind], from: u32, span: u32 in 1..=100000000,
   }
   given.times = (bytes[0], bytes[1], bytes[2], bytes[3])
   given.touched = r.touched
-  given.way = r.way_of(binds = binds, command = 0)
-  given.way_too = r.way_of(binds = binds, command = 1)
-  given.way_third = r.way_of(binds = binds, command = 2)
-  given.way_last = r.way_of(binds = binds, command = 3)
+  let asked = stack([u8; Controls.most])
+  r.longest(binds = binds, asked = &asked)
+  given.way = r.way_of(binds = binds, asked = asked, command = 0)
+  given.way_too = r.way_of(binds = binds, asked = asked, command = 1)
+  given.way_third = r.way_of(binds = binds, asked = asked, command = 2)
+  given.way_last = r.way_of(binds = binds, asked = asked, command = 3)
   r.began = 0
   r.ended = 0
   r.touched = 0
   r.moved = 0
 }
 
+// The longest chord available for each control at the time of sampling.
+fn longest(r: &Reader, binds: [Bind], asked: &[u8; Controls.most]) {
+  for i in 0..min(length(binds), binds_most) {
+    let bind = binds[i]
+    if bind.with == 0 and bind.with_too == 0 { continue }
+    let count = r.company(bind) else { continue }
+    asked[bind.control] = max(asked[bind.control], u8(min(count, 2)))
+  }
+}
+
 // Where a command goes by all its rows: sticks and keys together go no farther than the farthest of them alone can, and what
 // moved is added.
-fn way_of(r: &Reader, binds: [Bind], command: u32 in 0..ways) -> fixed64x2 in -256..=256 {
+fn way_of(r: &Reader, binds: [Bind], asked: [u8], command: u32 in 0..ways) -> fixed64x2 in -256..=256 {
   var rests: fixed64x2 in -64..=64 = fixed64x2(0)
   var moves: fixed64x2 in -256..=256 = fixed64x2(0)
   var most_far: fixed64 in 0..=64 = 0
@@ -358,15 +370,16 @@ fn way_of(r: &Reader, binds: [Bind], command: u32 in 0..ways) -> fixed64x2 in -2
     let bind = binds[i]
     if bind.command != command or bind.control == 0 { continue }
     let control = u32(bind.control)
+    if Controls.is_way(control) or control == Controls.left_trigger or control == Controls.right_trigger {
+      if control >= length(asked) or r.company(bind) != u32(asked[control]) { continue }
+    }
     let turned: fixed64 = if bind.flips then -1 else 1
     if control == Controls.left_stick or control == Controls.right_stick {
-      if r.company(bind) == none { continue }
       let at = shaped(value = r.sticks[control & 1], dead = bind.dead, curve = bind.curve)
       if at == 0 { continue }
       rests = clamp(rests + (at.x, at.y * turned) * bind.scale, -64, 64)
       most_far = max(most_far, abs(bind.scale))
     } else if Controls.is_motion(control) and control >= Controls.mouse {
-      if r.company(bind) == none { continue }
       let to = &r.moved[(control - Controls.mouse) & 3]
       let unit: fixed64 = if control == Controls.mouse then 100 else 65536
       let x = clamp(fixed64(clamp(to[0], -1000000, 1000000)) * bind.scale / unit, -256, 256)
@@ -781,4 +794,17 @@ property(start: u32, late: u32 in 0..=2) {
   if late == 0 { return t.is(on = 1 << 10, began = 1 << 10, ended = 0) }
   t.is(on = 0, began = 1 << 9, ended = 1 << 9)
   began_at(given = t.given, command = 9) == 0.5
+}
+
+// The shoulder selects the pull just as it selects a stick.
+example {
+  let t = stack(Trial)
+  t.binds[0] = Bind(control = Controls.left_trigger, with = 260, toward = .right)
+  t.binds[1] = Bind(control = Controls.left_trigger, command = 1, toward = .left)
+  t.r.hear(binds = t.binds, change = Controls.Change(control = Controls.left_trigger, value = 32767))
+  t.ticks()
+  t.given.way == 0 and t.given.way_too == (-1, 0)
+  t.does(260, true, 17)
+  t.ticks()
+  t.given.way == (1, 0) and t.given.way_too == 0
 }
