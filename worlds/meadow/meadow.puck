@@ -59,7 +59,7 @@ const recount: u64 = 16              // how often a pasture counts anew what it 
 const scare: fixed64 = 2             // how near a dog can come
 const spell: fixed64 = 2             // how near a double leads others along
 const reach: fixed64 = 0.6           // how near one has to strike
-const most_doubles: u32 = 4
+export const most_doubles: u32 = 4
 const stutter: u32 = 3               // a double moves in one of so many ticks only
 const pass: fixed64 = 4              // how long the way between two pastures is, which belongs to both
 const halfway: fixed64 = 2           // how far a sheep walks into it before it knows whether it may
@@ -153,6 +153,9 @@ export struct Burst { at: fixed64x2 in -4..=20 = (0, 0) left: u32 in 0..=60 = 0 
 // A forged sheep on this grass, and the gates that the one whose number it has was known to have gone through.
 export struct Double { id: flock.Id mark: u32 in 0..marks before: u32 }
 
+/// A forged sheep that this pasture has in its books, with the [passport] by which it came.
+export struct Forged { mark: u32 in 0..marks passport: u64 }
+
 // A sheep that waits for a word at one place of a port.
 export struct Lane { id: flock.Id = none since: u64 = 0 }
 
@@ -191,7 +194,7 @@ export state {
   calm: u32 = 0                     // sixtieths of a second that somebody has played here without a double
   burst: Burst
   doubles: [Double?; most_doubles] = none
-  came_as: [u64; most_doubles] = 0        // the [passport] with which each of them came
+  forged: [Forged?; most_doubles] = none      // the same ones, as the warden is told of them
 }
 
 /// What a sheep counts in the sums of a [Ledger]: numbers that do not add up to each other by chance.
@@ -276,7 +279,7 @@ fn greeted(own: &State, sheep: Sheep) -> Word {
   let id = own.flock.add(inside) else { return .full }
   if sheep.is_double and place < most_doubles {
     own.doubles[place] = Double(id = id, mark = sheep.mark, before = own.hops[sheep.mark])
-    own.came_as[place] = passport(of = inside)
+    own.forged[place] = Forged(mark = sheep.mark, passport = passport(of = inside))
   }
   BitWords.add(to = &own.here, number = sheep.mark)
   own.hops[sheep.mark] = sheep.hop
@@ -332,7 +335,8 @@ export fn strike(own: &State, at: fixed64x2) -> bool {
     // What came in was this, but for the way that it went since. The book keeps what came in.
     wrap(own.book.come -= 1)
     wrap(own.book.come_sum -= weight(mark = one.mark))
-    wrap(own.book.come_as -= own.came_as[k])
+    if let it = own.forged[k] { wrap(own.book.come_as -= it.passport) }
+    own.forged[k] = none
     wrap(own.book.here_sum -= weight(mark = one.mark))
     BitWords.remove(from = &own.here, number = one.mark)
     own.hops[one.mark] = one.before
@@ -1397,6 +1401,7 @@ world west {
   export book = Meadow.book
   export here = Meadow.here
   export held = Meadow.held
+  export forged = Meadow.forged
   export order = Meadow.order
   export crossing = Meadow.crossing
   export look = Lens.look
@@ -1419,6 +1424,7 @@ world east {
   export book = Meadow.book
   export here = Meadow.here
   export held = Meadow.held
+  export forged = Meadow.forged
   export order = Meadow.order
   export crossing = Meadow.crossing
   export look = Lens.look
@@ -1441,6 +1447,7 @@ world moor {
   export book = Meadow.book
   export here = Meadow.here
   export held = Meadow.held
+  export forged = Meadow.forged
   export order = Meadow.order
   export crossing = Meadow.crossing
   export look = Lens.look
@@ -1462,6 +1469,7 @@ world fell {
   export book = Meadow.book
   export here = Meadow.here
   export held = Meadow.held
+  export forged = Meadow.forged
   export order = Meadow.order
   export crossing = Meadow.crossing
   export look = Lens.look
