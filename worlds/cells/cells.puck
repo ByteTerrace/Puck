@@ -9,7 +9,7 @@
 /// What it stresses: a sort by Morton code and a walk over neighbours of up to 16,384 motes, and beside them up to 64
 /// stable sorts of 16,384 keys, each checked to the last key in the tick that made it. The dials are `cells.crowd(n =
 /// 16384)` and `cells.drill(ranges = 64, length = 16384)`. Without ranges the crowd is alone. The walk gives in first:
-/// with 12,288 motes single ticks take longer than a sixtieth of a second.
+/// the closer the motes clump, the fewer pairs the grid can spare it.
 ///
 /// Look into it: `cells.look(view = .heat)`, `cells.follow(id = 7)`, `cells.counts()`, `cells.before(tick = 500)`.
 /// Hands on it: `cells.gather()`, `cells.freeze(on = true)` and `cells.go(ticks = 1)`, `cells.again(seed = 7)`.
@@ -268,50 +268,58 @@ struct Force {
 }
 const pull: [i32] = [170, -240, 480, 480, 170, -240, -240, 480, 170]
 
+struct Mote {
+  p: u32x2
+  code: u32
+  kind: u32 in 0..3
+}
+positional fn mote(s: &State, i: u32 in 0..limit) -> Mote {
+  return Mote(p = s.place[i], code = Drill.mix(i), kind = s.kind[i])
+}
+
 // Signed division truncates toward zero on both sides of the seam.
-// Reject the antipode before taking a square or using a negated displacement.
-positional fn meet(s: &State, i: u32 in 0..limit, j: u32 in 0..limit, f: Force) -> Force {
-  if i == j { return f }
-  let dx: i32 = wrap(i32(s.place[j].x - s.place[i].x))
-  let dy: i32 = wrap(i32(s.place[j].y - s.place[i].y))
-  if dx <= -268435456 or dx >= 268435456 or dy <= -268435456 or dy >= 268435456 { return f }
+// Two half turns give 2^31 together, which fits in u32.
+positional fn contact(one: Mote, two: Mote, f: Force) -> Force {
+  let dx: i32 = wrap(i32(two.p.x - one.p.x))
+  let dy: i32 = wrap(i32(two.p.y - one.p.y))
   let x = dx / 65536
   let y = dy / 65536
-  let d = x * x + y * y
+  let d: u32 = wrap(u32(x * x + y * y))
   if d >= 16777216 { return f }
   var a = f
   wrap(a.count += 1)
-  wrap(a.balance += Drill.mix(i) - Drill.mix(j))
-  let k = s.kind[i]
-  let other = s.kind[j]
-  if d < 1048576 {
-    wrap(a.close_x -= x * 4096)
-    wrap(a.close_y -= y * 4096)
-  } else {
-    let strength = pull[k * 3 + other]
-    wrap(a.x += x * strength)
-    wrap(a.y += y * strength)
-  }
-  if d < 2250000 and other == (k + 1) % 3 { a.convert = true }
+  wrap(a.balance += one.code - two.code)
+  let k = one.kind
+  let other = two.kind
+  let close = d < 1048576
+  let strength = if close then 0 else pull[k * 3 + other]
+  wrap(a.close_x -= if close then x * 4096 else 0)
+  wrap(a.close_y -= if close then y * 4096 else 0)
+  wrap(a.x += x * strength)
+  wrap(a.y += y * strength)
+  a.convert = f.convert or (d < 2250000 and other == (k + 1) % 3)
   return a
 }
 
-positional fn nearby(s: &State, i: u32 in 0..limit) -> Force {
-  let p = s.place[i]
+positional fn walk(s: &State, i: u32 in 0..limit, ranked: [Mote; limit]) -> Force {
+  let one = mote(&s, i)
+  let p = one.p
   var a = Force()
   for y in 0..3 {
     let row = spread(wrap((p.y >> 28) + y - 1) & 15) << 1
     for x in 0..3 {
       let col = spread(wrap((p.x >> 28) + x - 1) & 15)
       let key = (row | col) & 255
-      for t in s.starts[key]..s.starts[key + 1] { a = meet(&s, i, s.order[t], a) }
+      for t in s.starts[key]..s.starts[key + 1] { a = contact(one, ranked[t], a) }
     }
   }
+  // The mote itself adds one contact, no force, no checksum and no conversion.
+  wrap(a.count -= 1)
   return a
 }
 
 // One mote against the whole crowd. Quantise before testing the circle.
-// Even the two half turns fit together in i64. Keep this independent of meet.
+// Even the two half turns fit together in i64. Keep this independent of contact.
 positional fn plain(s: &State, i: u32 in 0..limit) -> Force {
   var a = Force()
   for j in 0..s.living {
@@ -336,6 +344,9 @@ positional fn plain(s: &State, i: u32 in 0..limit) -> Force {
 
 fn evolve(s: &State, r: &Drill.Report, target: u32x2, active: bool, whom: u32) -> Sample {
   let n = s.living
+  // In each cell the inner loop reads a run of 16-byte records.
+  let ranked = stack([Mote; limit])
+  for t in 0..n { ranked[t] = mote(&s, s.order[t]) }
   let next = stack([u8 in 0..3; n])
   let probe = s.age % n
   let exact = plain(&s, probe)
@@ -356,7 +367,7 @@ fn evolve(s: &State, r: &Drill.Report, target: u32x2, active: bool, whom: u32) -
   var counted: u32 = 0
   let velocities = stack([i32x2; n])
   for i in 0..n {
-    var a = nearby(&s, i)
+    var a = walk(&s, i, ranked)
     if i == probe and s.fault == .reference { wrap(a.count += 1) }
     let x_push: i64 = wrap(a.x + a.close_x)
     let y_push: i64 = wrap(a.y + a.close_y)
@@ -829,7 +840,7 @@ example {
     s.place[1] = (u32(x) << 16, 0)
     let r = stack(Drill.Report)
     let _ = s.arrange(r = &r)
-    let a = nearby(&s, 0)
+    let a = contact(mote(&s, 0), mote(&s, 1), Force())
     a.count == (if distance == 1 then 0 else 1)
     let push: i64 = wrap(a.x + a.close_x)
     push == (if distance == 1 then 0 else if distance == 2 then -1023 * 4096 else x * 170)
