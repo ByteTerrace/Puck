@@ -190,6 +190,10 @@ fn make(own: &State, seed: u32) {
   own.seed = seed
   own.ticks = 0
   own.steps = 0
+  own.credit = 0
+  own.idle = 600
+  own.row = 0
+  own.order_at = (0, 0)
   own.sky = 0
   own.sack = 0
   own.health = Health()
@@ -244,6 +248,19 @@ fn make(own: &State, seed: u32) {
     }
   }
   for i in 0..most_probes { probe(&own, i) }
+}
+
+example {
+  let own = stack(State)
+  own.credit = 63
+  own.idle = 0
+  own.row = last
+  own.order_at = (last, last)
+  own.view = .grid
+  own.pace = 1
+  own.again(who = 1, seed = 7) == 7
+  own.credit == 0 and own.idle == 600 and own.row == 0 and own.order_at == (0, 0)
+  own.view == .grid and own.pace == 1
 }
 
 // The height that the seed gives a cell, in 1/65536 of a hill.
