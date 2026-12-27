@@ -293,6 +293,11 @@ positional fn linked_by(w: &Weaving.Loom, at: [u32], type: Pir.Type, link: Weavi
 // The element of a constant table that the number [a] says, column by column.
 positional fn looks_up(w: &Weaving.Loom, own: Core.Step, a: u32) {
   let l = &w.l
+  // A card has no tables: the element is chosen among the numbers.
+  if l.f.role == .pass or l.f.marks & .shades != .none {
+    Showing.tabled(&w, own.number, l.one(a), own.value)
+    return
+  }
   let types = &l.types[0] else { return }
   let v = own.value
   let type = l.body.value(v).type

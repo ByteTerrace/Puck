@@ -21,7 +21,8 @@ export struct Pushed {
 export struct Shot {
   value: u32 = Pir.nowhere
   /// 0 the whole state or input, 1 a place in it, 2 the results of a kernel, 3 a number read, 4 that a population was
-  /// asked about a slot: [index] is the slot in core and [past] the offset at which its members begin.
+  /// asked about a slot: [index] is the slot in core and [past] the offset at which its members begin, 5 a constant
+  /// table, whose number is [of_kernel].
   what: u8 = 0
   when: u8 = 0              /// As the [Core.Step.sort] of the `sample` says.
   input: u32 = Pir.nowhere  /// The input, or none for the state.

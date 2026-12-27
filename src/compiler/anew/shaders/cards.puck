@@ -372,8 +372,6 @@ positional fn lacking(w: &Work, m: &Pir.Module, step: Pir.Step) -> Pir.Function?
   var kind = if converts(op) then longer(from.kind) else from.kind
   for _ in 0..2 {
     called.clear()
-    CardRules.say(&called, home)
-    CardRules.say(&called, ".")
     CardRules.say(&called, Steps.word_of(op))
     if step.mode == .saturate and CardCode.width(from) == 128 { CardRules.say(&called, "_sat") }
     CardRules.say(&called, "_")
@@ -383,9 +381,17 @@ positional fn lacking(w: &Work, m: &Pir.Module, step: Pir.Step) -> Pir.Function?
       let to = if CardCode.fixed(from) and type.kind.is_integer() then .i64 else longer(type.kind)
       CardRules.say(&called, to.name())
     }
-    let name = called.written() else { return none }
-    if let symbol = m.find(name) {
-      if let found = m.function(symbol) { return found }
+    let last = called.written() else { return none }
+    // Merged beside a stage it stands under [home]. In the steps of a whole program it is a module like any other.
+    for front in stack([home, "ShaderMath"]) {
+      let full = stack(Texts.Writer(to = stack([u8; 80])))
+      CardRules.say(&full, front)
+      CardRules.say(&full, ".")
+      CardRules.say(&full, last)
+      let name = full.written() else { return none }
+      if let symbol = m.find(name) {
+        if let found = m.function(symbol) { return found }
+      }
     }
     if not kind.is_signed() or not is_signless(step) { return none }
     kind = kind.unsigned_of()

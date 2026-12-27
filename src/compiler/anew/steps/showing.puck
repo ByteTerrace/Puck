@@ -10,6 +10,7 @@
 module Showing
 import Claiming
 import Core
+import Edges
 import Kinds
 import Lists
 import Lowered
@@ -29,6 +30,7 @@ const place: u8 = 1
 const results: u8 = 2
 const number: u8 = 3
 const asked: u8 = 4
+const constants: u8 = 5
 
 positional fn shot_of(w: &Weaving.Loom, value: u32) -> Shots.Shot? {
   let all = w.stage.shots.used()
@@ -68,6 +70,7 @@ positional fn frame(w: &Weaving.Loom) -> Sampled.Frame { return Sampled.Frame(pu
 
 // The kind in which a number of [kind] is shown.
 positional fn shown_as(one: Shots.Shot, kind: Kinds.Kind) -> Kinds.Kind {
+  if kind.is_integer() and kind.bytes() < 4 { return if kind.is_signed() then .i32 else .u32 }
   return if kind.is_fixed() and not is_latest(one) then .float32 else kind
 }
 
@@ -155,6 +158,11 @@ positional fn further(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot, base: 
   let l = &w.l
   var one = from
   if own.op == .member {
+    // Of a constant table only whole elements are chosen.
+    if from.what == constants {
+      l.lack(l.at)
+      return none
+    }
     if from.what == whole_of {
       var found: u32 = nowhere
       for row in w.stage.snapped { if row.input == from.input and row.member == own.number { found = row.offset } }
@@ -176,8 +184,16 @@ positional fn further(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot, base: 
     return one
   }
   if own.op == .whole { return one }
+  if from.what == constants and from.index != nowhere {
+    l.lack(l.at)
+    return none
+  }
   let by = l.body.read(own, 1)
   let nth = l.as_type(by, Pir.single(kind = .u32))
+  if from.what == constants {
+    one.index = nth
+    return one
+  }
   if from.what == results {
     // What a kernel wrote has one number of an element in front, and no array within that.
     if from.index != nowhere {
@@ -228,18 +244,74 @@ positional fn fetches(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot) {
   l.set_run(own.value, found.used())
 }
 
+/// Has the value [v] be the element at [index], a value of the steps, of the constant table [constant]: each of its
+/// numbers is chosen among those of all elements, one comparison for each.
+export positional fn tabled(w: &Weaving.Loom, constant: u32, index: u32, v: u32) {
+  let l = &w.l
+  let types = &l.types[0] else { return }
+  let type = l.body.value(v).type
+  let known = l.heads.constants[constant] else Modules.Constant()
+  let numbers = Modules.numbers_of(&l.heads, known)
+  let atoms = types.atoms(type)
+  var width: u32 = 0
+  for one in atoms { width = sat(width + max(types.row(one).is.lanes, 1)) }
+  let count = u32(min(length(numbers) / max(width, 1), 1024))
+  if count == 0 {
+    l.lack(l.at)
+    return
+  }
+  let conds = stack(Lists.List(u32))
+  for i in 0..count {
+    l.c.room.push(&conds, l.both(.equal, .proved, index, l.constant(l.c.type(index), i)))
+  }
+  let made = stack(Lists.List(u32))
+  var first: u32 = 0
+  for atom in atoms {
+    let is = types.row(atom).is
+    let lanes = max(u32(is.lanes), 1)
+    let own_type = l.plain(atom)
+    // What is called is said by the number of the element, and a card has no address.
+    if is.form == .entry or is.form == .reference or own_type.kind.bytes() == 32 {
+      if is.form != .entry { l.lack(l.at) }
+      l.c.room.push(&made, l.zero(own_type))
+    } else {
+      let part = Pir.lane(of = own_type)
+      let parts = stack(Lists.List(u32))
+      for k in 0..lanes {
+        let at = u64(first) + u64(k)
+        var found = l.number(part, numbers[u64(count - 1) * width + at] else Edges.End())
+        for j in 0..count - 1 {
+          let i = count - 2 - j
+          let here = l.number(part, numbers[u64(i) * width + at] else Edges.End())
+          found = l.chosen(conds.get(i) else nowhere, here, found)
+        }
+        l.c.room.push(&parts, found)
+      }
+      l.c.room.push(&made, l.vector(parts.used(), own_type))
+    }
+    first = sat(first + lanes)
+  }
+  let kind = l.plain(type).kind
+  if kind != .none and kind.bytes() < 32 { l.sets(v, made.get(0) else nowhere) } else { l.set_run(v, made.used()) }
+}
+
 // Reads what lies at the place of [from].
 positional fn load(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot) {
   if from.what == results {
     fetches(&w, own, from)
     return
   }
+  if from.what == constants {
+    if from.index == nowhere { w.l.lack(w.l.at) } else { tabled(&w, from.of_kernel, from.index, own.value) }
+    return
+  }
   let l = &w.l
   let type = l.body.value(own.value).type
   let plain = l.plain(type)
   if plain.kind != .none {
-    let one = Sampled.placed(&l, field(from, plain.kind, max(u32(plain.lanes), 1)))
-    l.set(own.value, Sampled.read(&l, frame(&w), one, shown_as(from, plain.kind)))
+    let stored = l.stored_kind(type)
+    let one = Sampled.placed(&l, field(from, stored, max(u32(plain.lanes), 1)))
+    l.set(own.value, Sampled.read(&l, frame(&w), one, shown_as(from, stored)))
     var kept = from
     kept.what = number
     notes(&w, own.value, kept)
@@ -251,10 +323,11 @@ positional fn load(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot) {
   let found = stack(Lists.List(u32))
   for k in 0..u32(min(length(atoms), 1 << 16)) {
     let spot = l.spot(type, k)
-    var one = field(from, spot.type.kind, max(u32(spot.type.lanes), 1))
+    let stored = l.stored_kind(atoms[k] else 0)
+    var one = field(from, stored, max(u32(spot.type.lanes), 1))
     one.offset = sat(one.offset + u32(clamp(spot.at, 0, 1 << 30)))
     let placed = Sampled.placed(&l, one)
-    l.c.room.push(&found, Sampled.read(&l, frame(&w), placed, shown_as(from, spot.type.kind)))
+    l.c.room.push(&found, Sampled.read(&l, frame(&w), placed, shown_as(from, stored)))
   }
   l.set_run(own.value, found.used())
 }
@@ -290,6 +363,10 @@ export positional fn step(w: &Weaving.Loom, own: Core.Step) -> bool {
   }
   // Where the state and the inputs lie no shader knows. A way from there leads to a `sample` alone.
   if own.op == .state { return true }
+  if own.op == .table {
+    notes(&w, own.value, Shots.Shot(what = constants, of_kernel = own.number))
+    return true
+  }
   if own.op == .input {
     let input = w.inputs[own.number] else { return false }
     return not input.is_number

@@ -366,6 +366,8 @@ positional fn relied(t: &Worker, k: &Known, home: [u8], name: [u8]) -> u32 {
 // Declares the version [one] of the function [f], which a library has, or for an interface whoever implements it.
 positional fn outside(t: &Worker, k: &Known, one: Version, f: Modules.Function, m: &Modules.Module) {
   t.w.l.types = t.o.types
+  // Nothing is made here of the function before, whose kind could say the types.
+  t.w.l.f = Modules.Function()
   let interface_ = m.is_interface
   let types = stack(Lists.List(Pir.Type))
   let params = stack(Lists.List(Pir.Param))

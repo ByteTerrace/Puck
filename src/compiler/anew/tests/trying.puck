@@ -7,7 +7,7 @@
 /// calls the block with it and stops at the first input that does not hold. The inputs are drawn while the program is
 /// made, so the same program asks the same on every processor, and whoever has the sources draws an input again. The
 /// function `'asks.N'one` calls the block with the frame at one address. With it a failed input is made smaller
-/// ([told_smallest]). A block that cannot be asked is refused, and nothing passes in silence.
+/// ([narrow]). A block that cannot be asked is refused, and nothing passes in silence.
 ///
 /// The cost is that of drawing each input once, and of the text of its frame.
 module Trying
@@ -132,34 +132,60 @@ export positional fn told(
   return true
 }
 
-/// The same with the input made smaller as long as the block fails. The caller owns [frame], of at least as many bytes
-/// as [frame_bytes] says. Each smaller input is written into it, and then [fails] calls `'asks.N'one` with it and says
-/// whether that returned another number than 0. Returns `false` where the frame has too little room.
-export positional fn told_smallest(
+/// A failed input while it is made smaller. Whoever runs the program does the trials:
+///
+///     let n = stack(Trying.Narrowing)
+///     if Trying.narrow(&room, &p, &v, one, input, &n) {
+///       while Trying.next_smaller(&room, &n, frame) {
+///         if (what `'asks.N'one` returns for [frame]) != 0 { Trying.still_fails(&room, &n) }
+///       }
+///       Trying.told_narrowed(&room, &p, one, &n, &to)
+///     }
+export struct Narrowing {
+  i: Domains.Inputs
+  now: Domains.Input        /// The smallest input by now for which the block fails,
+  next: Domains.Input       /// and the one that is tried.
+  step: Shrinking.Steps
+  tries: u32
+}
+
+/// Begins with the input number [input] of the block [one]. Returns `false` if there is no such input.
+export positional fn narrow(
   room: &Supplies.Supply,
   p: &Sourcing.Program,
   v: &Versions.Versions,
   one: Block,
   input: u32,
-  to: &Lists.List(u8),
-  frame: &[u8],
-  fails: fn() -> bool,
+  n: &Narrowing,
 ) -> bool {
-  let i = stack(Domains.Inputs)
-  let now = stack(Domains.Input)
-  if not draw_again(&room, &p, &v, one, input, &i, &now) { return false }
-  if length(frame) < u64(i.bytes) { return false }
-  let next = stack(Domains.Input)
-  let step = stack(Shrinking.Steps)
-  for _ in 0..most_smaller {
-    if not Shrinking.smaller(&i, &room, &now, &step, &next) or room.short { break }
-    Framing.write(&i, &next, frame)
-    if not fails() { continue }
-    Domains.copy(&room, &next, &now)
-    step = Shrinking.Steps()
-  }
-  spell(&room, &p, one, &now, &to)
+  return draw_again(&room, &p, &v, one, input, &n.i, &n.now)
+}
+
+/// Writes into [frame], of at least [frame_bytes], an input that is smaller than the one that failed. Returns `false`
+/// when there is none to try.
+export positional fn next_smaller(room: &Supplies.Supply, n: &Narrowing, frame: &[u8]) -> bool {
+  if n.tries >= most_smaller or length(frame) < u64(n.i.bytes) or room.short { return false }
+  if not Shrinking.smaller(&n.i, &room, &n.now, &n.step, &n.next) { return false }
+  n.tries = sat(n.tries + 1)
+  Framing.write(&n.i, &n.next, frame)
   return true
+}
+
+/// Says that the block fails for the input that [next_smaller] wrote last too.
+export positional fn still_fails(room: &Supplies.Supply, n: &Narrowing) {
+  Domains.copy(&room, &n.next, &n.now)
+  n.step = Shrinking.Steps()
+}
+
+/// Puts behind [to] the smallest input for which the block [one] failed.
+export positional fn told_narrowed(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  one: Block,
+  n: &Narrowing,
+  to: &Lists.List(u8),
+) {
+  spell(&room, &p, one, &n.now, &to)
 }
 
 /// How many bytes the frame of an input of the block [one] has, or 0 where it has no inputs.

@@ -105,6 +105,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   let p = &h.program
   h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1)
   if Targets.row(order.target).upper { Sourcing.needs(&p, Guarding.asker) }
+  if order.shaders { Sourcing.needs(&p, shader_math) }
   if not Sourcing.read(&p, order.examples, order.crew, &by) { return false }
   if p.wrong > 0 { return false }
   let root = root_of(&h) else { return refuse(&h, "no module was asked for") }
@@ -203,6 +204,9 @@ positional fn room_for_telling(h: &Making) -> &[u8] {
   return made
 }
 
+// The module of the functions that shaders call, `src/compiler/shader_math.puck`.
+const shader_math: [u8] = "ShaderMath"
+
 // The function that runs the examples. No source can say a name that begins so, so it is no function of theirs.
 const runner: [u8] = "'examples"
 
@@ -259,7 +263,10 @@ positional fn root_of(h: &Making) -> u32? {
 positional fn asks(h: &Making, order: Order, asked: &Asked) {
   let p = &h.program
   let root = asked.root
-  if order.shaders and Targets.row(order.target).way != .module { asks_stages(&h) }
+  if order.shaders and Targets.row(order.target).way != .module {
+    asks_stages(&h)
+    asks_math(&h)
+  }
   if Targets.row(order.target).upper {
     asked.older = asks_of(&h, Guarding.asker, Guarding.baseline)
     asked.newer = asks_of(&h, Guarding.asker, Guarding.upper)
@@ -297,6 +304,21 @@ positional fn asks_stages(h: &Making) {
     for n in 0..m.functions.count {
       let f = m.functions.get(n) else { break }
       if f.role == .pass and f.marks & .imported == .none { let _ = h.versions.asked(k, n, 0) }
+    }
+  }
+}
+
+// Asks for all that `ShaderMath` exports, which the writer of shaders looks for in the steps by those names.
+positional fn asks_math(h: &Making) {
+  let p = &h.program
+  let types = &Sourcing.table(&p)[0] else { return }
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { break }
+    if unit.read == 0 or types.run(unit.name) != shader_math { continue }
+    let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
+    for n in 0..m.functions.count {
+      let f = m.functions.get(n) else { break }
+      if exported(f) { let _ = h.versions.asked(k, n, 0) }
     }
   }
 }

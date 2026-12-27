@@ -167,21 +167,38 @@ export positional fn takes(
   maker.promise.results = Lastcheck.bit(0)
 }
 
+// Whether [symbol] is a function of [m] without a parameter and without a secret result.
+positional fn takes_nothing(m: &Pir.Module, symbol: u32) -> bool {
+  for f in m.functions.used() {
+    if f.name != symbol { continue }
+    return f.params.count == 0
+        and not any(for one in f.gives.each(m.outcomes.used()) { one.secret or one.hides != 0 })
+  }
+  return false
+}
+
 /// Says to [maker] what the version that [symbol] is takes and gives to who calls it, behind which the code is at
-/// [next]. What nothing is declared of stays untold, and a call of it is refused.
+/// [next]. What nothing is declared of stays untold, and a call of it is refused, but for a function of the steps [m]
+/// that takes nothing and gives no secret, as a block of a source can be one: nothing can be handed to it.
 export positional fn calls(
   maker: &Promising.Maker,
   p: &Sourcing.Program,
   o: &Origins,
   v: &Versions.Versions,
+  m: &Pir.Module,
   symbol: u32,
   next: u32,
 ) {
-  let to = origin(&o, &v, symbol) else { return }
+  let to = origin(&o, &v, symbol) else {
+    if takes_nothing(&m, symbol) {
+      if let types = &Sourcing.table(&p)[0] { maker.calls_types(&types, [], 0, false, next) }
+    }
+    return
+  }
   let types = &Sourcing.table(&p)[0] else { return }
-  let m = &module_of(&p, to.home)[0] else { return }
-  let f = m.functions.get(to.function) else { return }
-  let of = signed(&p, &m, to.function, to.given)
+  let home = &module_of(&p, to.home)[0] else { return }
+  let f = home.functions.get(to.function) else { return }
+  let of = signed(&p, &home, to.function, to.given)
   maker.calls_types(&types, of.params, of.gives, f.role == .foreign, next)
 }
 
@@ -226,7 +243,7 @@ positional fn call(
 ) {
   // A routine of the compiler says itself what it takes ([Promising.routine]).
   if maker.routine(Pir.text(of = &m, symbol = symbol), next) { return }
-  calls(&maker, &p, &o, &v, symbol, next)
+  calls(&maker, &p, &o, &v, &m, symbol, next)
 }
 
 /// Checks each function of [code], the steps [m] as the linker placed them. Returns `false`, and tells why in the

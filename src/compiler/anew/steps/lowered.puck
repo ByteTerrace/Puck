@@ -127,7 +127,7 @@ export positional fn row(l: &Lowered, type: u32) -> Types.Row {
 /// The type in the code of a number of the type [type], an address among them, or the kind `none` for what is none.
 export positional fn plain(l: &Lowered, type: u32) -> Pir.Type {
   let is = l.row(type).is
-  return match is.form {
+  return l.carded(match is.form {
     plain { Pir.vector(kind = is.kind, lanes = wrap(u8(max(is.lanes, 1)))) }
     choice { if l.row(type).traits & .holds != .none then Pir.Type() else Pir.single(kind = is.kind) }
     tag { Pir.single(kind = .u8) }
@@ -135,7 +135,20 @@ export positional fn plain(l: &Lowered, type: u32) -> Pir.Type {
     entry, measure { Pir.single(kind = .u32) }
     special { if l.row(type).leaves == 0 then Pir.Type() else Pir.single(kind = .ptr) }
     else { Pir.Type() }
-  }
+  })
+}
+
+// A card has no numbers of less than 32 bits. So in a function of shaders a tag, an enum or a set of flags is a word.
+positional fn carded(l: &Lowered, type: Pir.Type) -> Pir.Type {
+  if l.f.role != .pass and l.f.marks & .shades == .none { return type }
+  if not type.kind.is_integer() or type.kind.bytes() >= 4 { return type }
+  return Pir.vector(kind = if type.kind.is_signed() then .i32 else .u32, lanes = type.lanes)
+}
+
+/// The kind in which a number of [type] lies in memory, whatever it is in the code.
+export positional fn stored_kind(l: &Lowered, type: u32) -> Kinds.Kind {
+  let is = l.row(type).is
+  return if is.form == .tag then .u8 else is.kind
 }
 
 /// Between which numbers the value [v] was proved to lie, in the steps that it counts.
@@ -170,7 +183,7 @@ export positional fn class(l: &Lowered, v: u32) -> Pir.Type {
   // PIR has no vector of addresses, so these lanes are words.
   if own.kind == .ptr and own.lanes > 1 { return Pir.vector(kind = .u64, lanes = own.lanes) }
   if own.kind == .none or own.kind == .ptr or own.kind.is_float() { return own }
-  if let kind = l.widths.kind(v) { return Pir.vector(kind = kind, lanes = own.lanes) }
+  if let kind = l.widths.kind(v) { return l.carded(Pir.vector(kind = kind, lanes = own.lanes)) }
   if l.words_in(v) == 0 { return own }
   return Pir.vector(kind = if l.widths.has_sign(v) then .i256 else .u256, lanes = own.lanes)
 }

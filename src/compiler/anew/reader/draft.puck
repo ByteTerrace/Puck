@@ -23,6 +23,7 @@
 module Draft
 import Bounds
 import Core
+import Divisors
 import Edges
 import Exacts
 import Growable
@@ -408,7 +409,7 @@ export positional fn number(d: &Draft, type: u32, number: i256) -> u32 {
 /// The least number that both [a] and [b] divide: the coarsest unit that has all numbers of either.
 export positional fn common_unit(a: Edges.End, b: Edges.End) -> Edges.End {
   if a == b { return a }
-  return a.quotient(Edges.common_divisor(a, b)).times(b)
+  return a.quotient(Divisors.common(a, b)).times(b)
 }
 
 // What says in a value of [type] that it counts steps of which [unit] are 1: 0 for those of the type itself.

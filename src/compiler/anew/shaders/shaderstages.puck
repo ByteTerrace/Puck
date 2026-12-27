@@ -2,7 +2,7 @@
 /// of it lies in the program as a table, which what launches the pass names. The words of SPIR-V of the stage `F` are
 /// the table `F.spirv`, and its WGSL the table `F.wgsl`.
 ///
-/// ShaderMath is not yet put beside the steps, so a stage with a step that a card has no instruction for is refused.
+/// A step that a card has no instruction for takes a function of ShaderMath, which has to be among the steps.
 ///
 /// One walk over the functions, and the cost of each shader.
 module ShaderStages

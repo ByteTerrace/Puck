@@ -8,6 +8,7 @@ module Rulings
 import Bounding
 import Bounds
 import Core
+import Divisors
 import Edges
 import Proven
 import Integers
@@ -209,7 +210,9 @@ positional fn missed(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> Mis
   let due = Edges.power(if kind.is_fixed() then clamp(kind.fraction(), 0, 255) else 0)
   let p = k.r.unit_of(a)
   let q = k.r.unit_of(b)
-  let unit = p.quotient(Edges.common_divisor(p, q)).times(q)
+  // Of units past what an end holds nobody knows what they have in common.
+  if p.is_far() or q.is_far() { return .open }
+  let unit = p.quotient(Divisors.common(p, q)).times(q)
   let lanes: u32 = min(u32(Proof.row(&k, k.body.value(a).type).is.lanes), 4)
   var found: Missed = .nothing
   for nth in 0..max(lanes, 1) {

@@ -28,6 +28,9 @@ const with_add: u8 = 0
 const with_subtract: u8 = 5
 const with_xor: u8 = 6
 const with_compare: u8 = 7
+const widened: u128 = Instructions.letters("movzx")
+const widened_signed: u128 = Instructions.letters("movsx")
+const tests: u128 = Instructions.letters("test")
 // Which of the sixteen conditions `jne` is.
 const unequal: u8 = 5
 const rsp: u8 = 4
@@ -59,6 +62,14 @@ positional fn operand(r: Instructions.Row, i: Instructions.Step, k: u32) -> u16 
 }
 
 positional fn one(at: u8) -> u128 { return Lastcheck.bit(at) }
+
+// Whether the operand [o] is 1 or 2 bytes, or the low part of a vector.
+positional fn is_short(o: u16) -> bool { return o >> 8 == '1' or o >> 8 == '2' }
+
+positional fn is_scalar(o: u16) -> bool {
+  let width = o >> 8
+  return width == 'b' or width == 'h' or width == 's' or width == 'd'
+}
 
 /// What the instruction at [at] of [code] is, with a length of 0 for bytes that are none.
 export positional fn read(code: [u8], at: u32) -> Lastcheck.Seen {
@@ -145,6 +156,9 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     let target = general(first, i)
     if target == nowhere { return false }
     to.writes = one(target)
+    // What is worked out of a secret is one, whether it is meant as an address or not.
+    if to.has_base { to.reads = to.reads | one(to.base) }
+    if to.has_index { to.reads = to.reads | one(to.index) }
     // An address beside the code is a number.
     to.is_moving = to.has_base or to.has_index
     to.is_number = not to.is_moving
@@ -165,6 +179,13 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.is_number = true
     to.value = 0
   }
+  // A write of 1 or 2 bytes of a general register, and of a part of a vector register from another one without VEX,
+  // leaves the rest.
+  let is_merged = is_scalar(first) and not i.memory and not i.vex and not i.evex
+  to.is_part = (is_short(first) and general(first, i) != nowhere and not i.memory) or is_merged
+  to.is_low = ((name == widened or name == widened_signed or name == move) and is_short(second))
+      or ((name == tests or (name == family and i.member == with_compare)) and is_short(first))
+  to.keeps_flags = u.tells and r.left_in_flags(i.member, i.immediate) == .some
   // A shift takes another time for a count of zero, whatever is shifted.
   if any(for k in 0..4 { (r.operands >> (16 * k)) & 0xFF == 'c' }) { to.counts = one(1) }
   to.compares = name == family and i.member == with_compare
@@ -188,7 +209,6 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.has_base = true
     to.base = target
     to.offset = if i.member == with_add then i.immediate else wrap(0 - i.immediate)
-    to.writes = one(target)
   }
   return true
 }

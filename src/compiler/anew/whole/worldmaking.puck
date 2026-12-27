@@ -13,7 +13,11 @@
 /// module. The proofs of a module hold for each number of the type of an input, so nothing is read or proved again.
 /// The values are worked out by reading the program once more, with a module that has each of them as a constant.
 ///
-/// No image goes out before the last check for secrets ([Inspecting]). What is not made yet is refused with words: passes,
+/// The shaders of the passes of a module ([Targets.shaded]) are made from the same steps as its code, so a sheet with
+/// numbers of its own has shaders with those numbers too. What a card has no instruction for is taken from `ShaderMath`
+/// (src/compiler/shader_math.puck), which has to be among the sources then.
+///
+/// No image goes out before the last check for secrets ([Inspecting]). What is not made yet is refused with words:
 /// questions to other worlds, and code for a target whose code nobody places.
 ///
 /// It costs the reading of the program, a second time if an instance gives a number, and then one making of code for
@@ -22,6 +26,7 @@ raw module Worldmaking
 import Arenas
 import Blueprints
 import BuildCaches
+import CardTarget
 import Composing
 import Crews
 import Depths
@@ -44,7 +49,6 @@ import Said
 import Sha256
 import Sourcing
 import Spans
-import StackCounts
 import Subjects
 import Supplies
 import Targets
@@ -55,8 +59,12 @@ import Views
 import Waiting
 import WebTarget
 import Worlds
+import WorldStacks
 
 const nowhere: u32 = Pir.nowhere
+
+// The module from which the writer of shaders takes what a card has no instruction for.
+const shader_math: [u8] = "ShaderMath"
 
 // The addresses that the arena of a world begins with.
 const first_bytes: u64 = 1 << 24
@@ -134,7 +142,7 @@ export positional fn add(w: &Maker, path: [u8], text: [u8], is_asked: bool) {
   var id: u32 = 1
   while id < end bound greatest(u32) {
     let kind = tree.kind(id)
-    if kind == .World or kind == .Node { w.room.push(&w.homes, Worlds.Home(tree = tree, at = id, words = file.words)) }
+    if kind == .World or kind == .Node { w.room.push(&w.homes, Worlds.Home(tree = file.tree, at = id, words = file.words)) }
     id = max(tree.node(id).next, id + 1)
   }
 }
@@ -153,14 +161,15 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   w.takings.clear()
   w.blocks = 0
   if length(order.before) > 0 {
-    let at = first_position(for home in w.homes.used() where home.tree.own_name(home.at, 1) == name) else {
+    let at = first_position(for home in w.homes.used() where is_called(home, name)) else {
       return refuse(&w, name, "no file declares a world or a node with this name")
     }
     if not running(&w, sat(u32(at)), order) { return false }
   }
+  Sourcing.needs(&w.program, shader_math)
   if not Sourcing.read(&w.program, false, order.crew, &by) or w.program.wrong > 0 { return false }
   let homes = w.homes.used()
-  let own = first_position(for home in homes where home.tree.own_name(home.at, 1) == name) else {
+  let own = first_position(for home in homes where is_called(home, name)) else {
     return refuse(&w, name, "no file declares a world or a node with this name")
   }
   let t = &Sourcing.table(&w.program)[0] else { return refuse(&w, name, no_memory) }
@@ -184,6 +193,12 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   return composed(&w, &work, name, order)
 }
 
+// Whether [home] declares the world or node [name].
+positional fn is_called(home: Worlds.Home, name: [u8]) -> bool {
+  let one = stack(home)
+  return one.tree.own_name(one.at, 1) == name
+}
+
 // ---- What runs
 
 const two_before: [u8] = "a `migrate` reads one layout, and the running world has two for this module"
@@ -200,7 +215,7 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
   for k in 0..length(layouts) { layouts[k] = digest(&w, order.layouts[k] else "") }
   let t = &Sourcing.table(&w.program)[0] else { return refuse(&w, "puckc", no_memory) }
   let home = w.homes.get(own) else { return false }
-  let tree = &home.tree
+  let tree = stack(home.tree)
   let end = tree.node(home.at).next
   // By the number of a unit the descriptor that its `migrate` reads.
   let found: &[[u8]] = w.room.zeros(w.program.units.count)
@@ -221,7 +236,7 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
       let mark = migrated_mark(&w, block.key, said)
       if any(for x in plan.migrations { x.from == mark }) { continue }
       let text = first_position(for name in layouts where name == block.layout) else { continue }
-      let state = order.layouts[text] else continue
+      let state = order.layouts[text] else { continue }
       if let place = &found[k] {
         if length(place) > 0 and place != state { return refuse(&w, module, two_before) }
         place = state
@@ -335,7 +350,7 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
       if not numbered(&w, module, order, own, &sheet) { return false }
       w.room.push(&sheets, sheet)
     }
-    let _ = chosen.set(index = n, item = sat(sat(u64(modules.count)) + u32(at)))
+    let _ = chosen.set(index = n, item = sat(sat(u64(modules.count) + at)))
   }
   let row = Targets.row(order.target)
   let asked = stack(Composing.Order)
@@ -401,14 +416,15 @@ positional fn given_numbers(
           let number = first_position(for it in face.numbers where it.name == own) else { continue }
           let p = stack(Pens.Pen)
           p.write(&w.room.from)
-          Interfaces.type_text(&p, face.types, face.numbers[number].type)
+          let declared = face.numbers[number] else { continue }
+          Interfaces.type_text(&p, face.types, declared.type)
           change.type = w.room.copy(p.text.used())
           is_said = true
           break
         }
         if change.said == "" { continue }
       }
-      w.room.push(to, change)
+      w.room.push(&to, change)
     }
   }
   if not is_said { return true }
@@ -475,8 +491,10 @@ positional fn key_of(w: &Maker, k: u32, own: [Change]) -> [u8] {
     w.room.push(&key, 0)
     for value in one.values {
       let bits = value.bits()
-      w.room.push_number(&key, u64(wrap(bits)))
-      w.room.push_number(&key, u64(wrap(bits >> 64)))
+      let low: u64 = wrap(bits)
+      let high: u64 = wrap(bits >> 64)
+      w.room.push_number(&key, low)
+      w.room.push_number(&key, high)
     }
   }
   return key.used()
@@ -499,7 +517,7 @@ positional fn numbered(w: &Maker, k: u32, order: Order, own: [Change], sheet: &C
     input.constant = w.room.put(&m.constants, row)
     let _ = m.inputs.set(index = own[n].input, item = input)
   }
-  let is_right = code(&w, k, order, sheet)
+  let is_right = code(&w, k, order, &sheet)
   for n in 0..length(own) {
     var input = m.inputs.get(own[n].input) else { continue }
     input.constant = was[n] else { continue }
@@ -595,8 +613,8 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   sheet.begin = Blueprints.none
   sheet.migrated = first(for one in w.takings.used() where one.name == name { one.said }) else ""
   sheet.migrate = Blueprints.none
-  shows(&w, &s, sheet)
-  if not passes(&w, &s, sheet) { return false }
+  shows(&w, &s, &sheet)
+  sheet.passes = []
   if any(for one in s.m.functions.used() { one.asker != 0 and one.marks & .imported == .none }) {
     return refuse(&w, name, "a question to another world has no code yet")
   }
@@ -610,7 +628,7 @@ positional fn shows(w: &Maker, s: &Subjects.Subject, sheet: &Composing.Sheet) {
     let one = s.m.shown.get(k) else { break }
     let bytes = s.row(one.type).bytes
     // A plan counts the inputs without the numbers.
-    let input = if one.input == nowhere then Blueprints.none else clamp(count(for n in 0..one.input {
+    let input = if one.input == nowhere then Blueprints.none else clamp(count(for n in 0..min(one.input, s.m.inputs.count) {
       not (s.m.inputs.get(n) else Modules.Input()).is_number
     }))
     let own = Composing.Shown(input = input, member = one.member, offset = one.offset, bytes = sat(u32(bytes)))
@@ -620,14 +638,6 @@ positional fn shows(w: &Maker, s: &Subjects.Subject, sheet: &Composing.Sheet) {
   sheet.shown = all
 }
 
-// The passes of the module. They wait for the one layout of all that the passes of a module read, which the shaders
-// are written by: with it each is a [Composing.Pass], and what it shows is one copy for all of them.
-positional fn passes(w: &Maker, s: &Subjects.Subject, sheet: &Composing.Sheet) -> bool {
-  sheet.passes = []
-  if s.m.passes.count == 0 { return true }
-  return refuse(&w, s.text(s.m.name), "a plan has no passes yet")
-}
-
 // Makes the code of the module of the unit [k] and its image, and puts into [sheet] what they are.
 positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> bool {
   let by = &system(&w)[0]
@@ -635,7 +645,7 @@ positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   let types = Sourcing.table(&w.program)
   if not versions.begin(types, w.program.shown.used(), k, &by) { return refuse(&w, sheet.name, no_memory) }
   versions.crew = order.crew
-  let is_right = imaged(&w, &versions, k, order, sheet)
+  let is_right = imaged(&w, &versions, k, order, &sheet)
   versions.close()
   return is_right
 }
@@ -654,8 +664,8 @@ positional fn imaged(
   let names: &[[u8]] = w.room.zeros(length(at))
   sheet.tick = Blueprints.none
   sheet.begin = Blueprints.none
-  for n in 0..length(at) {
-    let f = s.m.functions.get(at[n]) else { continue }
+  for n in 0..min(length(at), min(length(names), length(symbols))) {
+    let f = s.m.functions.get(at[n] else nowhere) else { continue }
     if f.role == .tick { sheet.tick = sat(u32(n)) }
     names[n] = if f.role == .tick then "tick" else s.text(f.name)
     symbols[n] = v.asked(k, at[n], 0)
@@ -677,6 +687,8 @@ positional fn imaged(
     sheet.migrate = roots.count
     w.room.push(&roots, v.asked(k, n, 0))
   }
+  let stages = stages_of(&w, &v, &s, k)
+  if length(stages) > 0 { asks_math(&w, &v) }
   v.make()
   for one in v.all.used() {
     if one.lacks == nowhere { continue }
@@ -686,20 +698,111 @@ positional fn imaged(
   if not Verifier.verify(of = &v.o.m, told = &told, from = &v.o.room.from) {
     return refuse(&w, sheet.name, "a fault of puckc: its steps are wrong")
   }
+  if not passes(&w, &v, &s, stages, order, &sheet) { return false }
   let m = stack(Pir.Module)
   m = v.o.m
-  if not counted(&w, &m, roots.used(), sheet) { return refuse(&w, sheet.name, no_memory) }
+  if not counted(&w, &m, roots.used(), &sheet) { return refuse(&w, sheet.name, no_memory) }
   let origins = stack(Inspecting.Origins)
   Inspecting.origins(&origins, &v, &w.room)
   let row = Targets.row(order.target)
-  if not row.registers { return web(&w, &origins, &v, &m, names, symbols, sheet, &told) }
-  return linked(&w, &origins, &v, &m, roots.used(), order, sheet, &told)
+  if not row.registers { return web(&w, &origins, &v, &m, names, symbols, &sheet, &told) }
+  return linked(&w, &origins, &v, &m, roots.used(), order, &sheet, &told)
+}
+
+// The functions of the stages of a pass in the versions, by their symbols: [first] is the kernel or the vertex stage,
+// and [second] the fragment stage, or 0 for a kernel.
+struct Stages { first: u32 second: u32 }
+
+// Asks for the code of each stage, which nothing on a processor calls.
+positional fn stages_of(w: &Maker, v: &Versions.Versions, s: &Subjects.Subject, k: u32) -> [Stages] {
+  let all: &[Stages] = w.room.zeros(s.m.passes.count)
+  for n in 0..length(all) {
+    let one = s.m.passes.get(n) else { break }
+    let is_kernel = one.kernel != nowhere
+    let first = v.asked(k, if is_kernel then one.kernel else one.vertex, 0)
+    var second: u32 = 0
+    if not is_kernel { second = v.asked(k, one.fragment, 0) }
+    all[n] = Stages(first = first, second = second)
+  }
+  return all
+}
+
+// Asks for each function that `ShaderMath` exports, where it is among the sources: the writer of shaders finds it
+// among the steps. No image has it, since no root calls it.
+positional fn asks_math(w: &Maker, v: &Versions.Versions) {
+  let types = &Sourcing.table(&w.program)[0] else { return }
+  for k in 0..w.program.units.count {
+    let unit = w.program.units.get(k) else { break }
+    if unit.read == 0 or types.run(unit.name) != shader_math { continue }
+    let m = &(w.program.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
+    for n in 0..m.functions.count {
+      let f = m.functions.get(n) else { break }
+      if f.marks & .exported != .none and f.marks & .imported == .none and f.opens == 0 and f.first == nowhere {
+        let _ = v.asked(k, n, 0)
+      }
+    }
+  }
+}
+
+// Makes the shaders of the passes and says in [sheet] what each pass draws, as a plan has it (`spec/plan.md`).
+positional fn passes(
+  w: &Maker,
+  v: &Versions.Versions,
+  s: &Subjects.Subject,
+  stages: [Stages],
+  order: Order,
+  sheet: &Composing.Sheet,
+) -> bool {
+  let all: &[Composing.Pass] = w.room.zeros(length(stages))
+  for n in 0..min(length(all), length(stages)) {
+    let one = s.m.passes.get(n) else { break }
+    let is_kernel = one.kernel != nowhere
+    let vertex = shader(&w, &v, stages[n].first, order, sheet.name) else { return false }
+    var fragment: [u8] = w.room.zeros(Pens.digest_bytes)
+    if not is_kernel { fragment = shader(&w, &v, stages[n].second, order, sheet.name) else { return false } }
+    var clear: [u32] = []
+    if one.clears { clear = w.room.copy([one.clear.x, one.clear.y, one.clear.z, one.clear.w]) }
+    // A kernel runs once for each element, and takes so many words for what it gives.
+    all[n] = Composing.Pass(
+      vertex = vertex,
+      fragment = fragment,
+      vertices = if is_kernel then one.elements else one.vertices,
+      instances = if is_kernel then one.words else one.instances,
+      mode = if is_kernel then 2 else if one.depth then 1 else 0,
+      blend = u32(u8(one.blend)),
+      clear = clear,
+    )
+  }
+  sheet.passes = all
+  return true
+}
+
+// Makes the shader of the stage with the symbol [symbol], keeps it beside the images, and returns its digest.
+positional fn shader(w: &Maker, v: &Versions.Versions, symbol: u32, order: Order, module: [u8]) -> [u8]? {
+  let by = &system(&w)[0]
+  let name = w.room.copy(Pir.text(of = &v.o.m, symbol = symbol))
+  let told = stack(Texts.Writer(to = stack([u8; 4096])))
+  let made = stack(CardTarget.Made)
+  made = CardTarget.Made()
+  let text = not Targets.row(order.target).registers
+  if not Targets.shaded(&w.room, &by, &v.o.m, name, CardTarget.Order(text = text), &told, &made) {
+    let _ = refuse(&w, module, w.room.joined([name, ": ", Texts.shortened(w = &told)]))
+    return none
+  }
+  let bytes: [u8] = if text then made.text
+      else view_from_pointer([u8], address(made.words), 4 * length(made.words))
+  let own = w.room.copy(bytes)
+  let name_of = digest(&w, own)
+  if not any(for one in w.images.used() { one.digest == name_of }) {
+    w.room.push(&w.images, Image(digest = name_of, bytes = own))
+  }
+  return name_of
 }
 
 // The stack of the functions at [roots] as it is counted for every processor.
 positional fn counted(w: &Maker, m: &Pir.Module, roots: [u32], sheet: &Composing.Sheet) -> bool {
   let d = stack(Depths.Work)
-  if not StackCounts.measure(&m, &d, &w.kept.source) { return false }
+  if not WorldStacks.measure(&m, &d, &w.kept.source) { return false }
   let all = stack(Lists.List(Modimage.Counted))
   for n in 0..m.functions.count {
     let symbol = (m.functions.get(n) else Pir.Function()).name
@@ -749,7 +852,7 @@ positional fn web(
   sheet.functions = all.used()
   sheet.more = []
   sheet.imports = []
-  keep_image(&w, made.bytes, sheet)
+  keep_image(&w, made.bytes, &sheet)
   return true
 }
 
@@ -778,7 +881,7 @@ positional fn linked(
   let l = stack(Placing.Linker)
   if not Placing.open(&l, goal(order), &by) { return refuse(&w, sheet.name, no_memory) }
   if order.crew.cores > 1 { Placing.lend(&l, order.crew) }
-  let is_right = written(&w, &l, &origins, &v, &m, roots, sheet, &told)
+  let is_right = written(&w, &l, &origins, &v, &m, roots, &sheet, &told)
   Placing.close(&l)
   return is_right
 }
@@ -815,7 +918,7 @@ positional fn written(
   sheet.imports = imports.used()
   sheet.functions = counted_of(&w, &m, &made.low_code, roots)
   sheet.more = if two then counted_of(&w, &m, &made.wide_code, roots) else []
-  keep_image(&w, made.low, sheet)
+  keep_image(&w, made.low, &sheet)
   if two {
     let own = w.room.copy(made.wide)
     sheet.upper = digest(&w, own)
