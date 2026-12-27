@@ -10,14 +10,17 @@
 /// The dial is the `Shepherd`: `warden.drill(is = .crowd, count = 4096)` turns all sheep out and has them run for the
 /// gates, and `.storm` cuts ways and shuts gates by chance meanwhile. At rest some hundred sheep walk about.
 ///
-/// The window shows `east`. A player has a dog there, which drives sheep before it and goes through the right gate
-/// itself: then the window goes with it. Each light at the bottom stands for a sheep that a dog drove through a gate.
-/// At dusk the sheep go home to the barn. A gate is red while it lets nobody in, and orange while the way out is cut.
-/// All rails turn red while the warden finds something wrong, and the sheep that it is about has a red ring:
-/// `rustler.forge(count = 1)` brings one that is there twice. It leads others astray until `east.order(what =
-/// .strike(...))` hits it, and only its shadow, its gait and the untrodden grass tell it from the rest. `east.look(view
-/// = .travelled)` lays other colours over the sheep. The window of `warden` shows all sheep at one instant, by whose
-/// they are.
+/// The window shows `east`, from behind the shepherd of the player ([Dogs]): the left stick runs, the right one looks,
+/// A leaps, X throws the crook, and whoever runs at a wall vaults it. Sheep flee from a shepherd. Through the pass on
+/// the right one gets into the next pasture, and the window goes along. At dusk the sheep go home to the barn. The
+/// stones at the right pass are red while the way in is shut.
+///
+/// `rustler.forge(count = 1)` brings a sheep that is there twice. It leads others astray until `east.order(what =
+/// .strike(...))` hits it. Only its shadow, which points at the sun, its gait and the untrodden grass tell it from the
+/// rest. `east.look(view = .travelled)` lays other colours over the sheep, and a red ring round the one that the warden
+/// means. The window of `warden` shows all sheep at one instant, by whose they are.
+///
+/// On the card of a Steam Deck the picture took 0.9 ms at 1280x720 with some two hundred sheep, while other work ran.
 module Meadow
 import BitWords
 import Histories
@@ -1179,9 +1182,9 @@ pass shepherds: graphics(screen, depth) {
 
 // The crooks that were thrown, turning as they fly, and the shadow of each.
 pass crooks: graphics(screen, depth) {
-  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, deep: float32) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, deep: float32x2) {
     let k = min(u32(n) / 2, Dogs.most - 1)
-    if latest(dogs.crooks[k].left) == 0 { return (Basin.none_at, (0, 0), 0) }
+    if latest(dogs.crooks[k].left) == 0 { return (Basin.none_at, (0, 0), (0, 0)) }
     let v = Basin.view_of(shared[0], shared[1], screen_size)
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
     let at = shown(dogs.crooks[k].at)
@@ -1194,15 +1197,15 @@ pass crooks: graphics(screen, depth) {
         else at + v.right * on.x + (v.right.y, -v.right.x) * on.y
     let high: float32 = if is_cast then 0.014 else 0.2
     let p = Cameras.project(v, (there, Land.height(there, shared[1].w) + high))
-    ((p.x, p.y, p.z * (if is_cast then 1.02 else 1), p.w), q, p.w)
+    ((p.x, p.y, p.z * (if is_cast then 1.02 else 1), p.w), q, (p.w, if is_cast then 1 else 0))
   }
-  fragment(p: float32x2, deep: float32) -> color0 {
+  fragment(p: float32x2, deep: float32x2) -> color0 {
     if abs(p.x) > 0.25 { discard }
     let staff = Basin.beam(p, (0, -0.24), (0, 0.14), (0.012, 0.012))
     let bow = abs(Basin.long2(p - (0.045, 0.15)) - 0.045) - 0.012
     if staff > 0 and (bow > 0 or (p.x < 0.05 and p.y < 0.14)) { discard }
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
-    (Basin.seen(Paints.brass, s, deep, 0), 1)
+    (Basin.seen(if deep.y > 0.5 then Basin.cast else Paints.brass, s, deep.x, 0), 1)
   }
   draw 6, instances = 2 * Dogs.most
 }
@@ -1248,7 +1251,7 @@ world west {
   export order = Meadow.order
   export crossing = Meadow.crossing
   export look = Lens.look
-  budget { cpu 5 MiB, gpu 4 MiB }
+  budget { cpu 5 MiB, gpu 5 MiB }
 }
 
 world east {
@@ -1269,7 +1272,7 @@ world east {
   export order = Meadow.order
   export crossing = Meadow.crossing
   export look = Lens.look
-  budget { cpu 5 MiB, gpu 4 MiB }
+  budget { cpu 5 MiB, gpu 5 MiB }
 }
 
 // The two behind have slow clocks, so a question to them is open for many ticks of the others.
@@ -1291,7 +1294,7 @@ world moor {
   export order = Meadow.order
   export crossing = Meadow.crossing
   export look = Lens.look
-  budget { cpu 5 MiB, gpu 4 MiB }
+  budget { cpu 5 MiB, gpu 5 MiB }
 }
 
 world fell {
@@ -1312,5 +1315,5 @@ world fell {
   export order = Meadow.order
   export crossing = Meadow.crossing
   export look = Lens.look
-  budget { cpu 5 MiB, gpu 4 MiB }
+  budget { cpu 5 MiB, gpu 5 MiB }
 }

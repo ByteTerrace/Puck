@@ -81,6 +81,6 @@ export positional fn height(at: float32x2, side: float32) -> float32 {
   // The rock between two pastures, with the way through it.
   let across = abs(fract((x - 18) / 20 + 0.5) - 0.5) * 20
   let aside = abs(y - 4.5)
-  let rock = smoothstep(0, 0.6, 1.72 - across + torn * 0.2) * smoothstep(0.95, 1.7, aside + torn * 0.12)
-  return bumps * (1 - rock) + cliff + hills + rock * (2 + torn * 0.9 + clamp((aside - 1.7) * 0.35, 0, 1.4))
+  let rock = smoothstep(0, 0.6, 1.72 - across + torn * 0.2) * smoothstep(1.5, 2.1, aside + torn * 0.12)
+  return bumps * (1 - rock) + cliff + hills + rock * (2 + torn * 0.9 + clamp((aside - 2.1) * 0.4, 0, 1.4))
 }
