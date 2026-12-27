@@ -65,17 +65,20 @@ class Kept {
     return names.map((name, k) => [name, all[k]]);
   }
 
-  change(work, then) {
-    const change = this.base.transaction('files', 'readwrite', { durability: 'relaxed' });
+  change(work, then, failed = () => {}, durability = 'relaxed') {
+    const change = this.base.transaction('files', 'readwrite', { durability });
+    change.oncomplete = then;
+    change.onabort = () => {
+      say(wrong, `The browser kept no save: ${change.error?.message}\n`);
+      failed(change.error);
+    };
     work(change.objectStore('files'));
     change.commit?.();
-    change.oncomplete = then;
-    change.onabort = () => say(wrong, `The browser kept no save: ${change.error?.message}\n`);
   }
 
   // A step that the browser gives up, as where there is no room, has files that a later one can name. So each step has all
   // that waits.
-  write(all) {
+  write(all, then = () => {}, failed, durability) {
     if (!this.mine) return;
     for (const one of all) this.waiting.set(one[0], one);
     const step = [...this.waiting.values()];
@@ -83,6 +86,16 @@ class Kept {
       for (const [path, bytes] of step) if (bytes) files.put(bytes, path); else files.delete(path);
     }, () => {
       for (const one of step) if (this.waiting.get(one[0]) === one) this.waiting.delete(one[0]);
+      then();
+    }, failed, durability);
+  }
+
+  // The same for who waits until the browser says that all of it lies on the disk, as far as it asks its system for that.
+  // Resolves to 0, or to a number of Linux for why not (`Files.keeper`).
+  store(all) {
+    if (!this.mine) return Promise.resolve(95);
+    return new Promise(done => {
+      this.write(all, () => done(0), error => done(error?.name === 'QuotaExceededError' ? 28 : 5), 'strict');
     });
   }
 
@@ -443,7 +456,11 @@ class Player {
     this.files = files;
     this.root = '/out/run/' + name;
     this.shows = shows;
-    if (shows && !asks.has('replay')) files.listeners.push(all => kept.write(all.filter(([path]) => !is_passing(path))));
+    if (shows && !asks.has('replay')) {
+      const lasting = all => all.filter(([path]) => !is_passing(path));
+      files.listeners.push(all => kept.write(lasting(all)));
+      files.keeper = (all, path) => (is_passing(path) ? 95 : kept.store(lasting(all)));
+    }
   }
 
   start(words) {
