@@ -399,7 +399,9 @@ fn behind(own: &State) {
   for k in 0..bricks {
     if own.gone[k] == clock {
       own.gone[k] = 0
-      if not own.is_home { own.echo[k] = clock }
+      // An occupied pane can fall late. Keep the earlier promise if the
+      // next rewind takes the ball away before it touches the pane.
+      if not own.is_home and (own.echo[k] == 0 or clock < own.echo[k]) { own.echo[k] = clock }
       own.left = min(own.left + 1, bricks)
     }
     if own.met[k] == clock { own.met[k] = 0 }
@@ -744,6 +746,28 @@ example {
     wrap(with_echo += bricks - twice.left)
   }
   with_echo >= plain + 8
+}
+
+// The first ball keeps a pane under compression at the promised tick.
+// Rewind through the delayed fall, then miss the pane entirely.
+example {
+  let own = stack(State)
+  own.balls = 1
+  own.at[0] = (0.95, -0.7)
+  own.way[0] = (0, -speed)
+  own.first_energy = speed * speed * Bounces.scale / 2
+  own.marks[0] = own.digest()
+  let pane: u32 = bricks - 8
+  own.echo[pane] = 1
+  own.ahead()
+  own.met[pane] == 1 and own.gone[pane] == 0
+  for _ in 0..16 { own.ahead() }
+  own.gone[pane] > 1
+  for _ in 0..17 { own.behind() }
+  own.wrong == Wrong() and own.echo[pane] == 1
+  own.way[0] = (0, speed)
+  own.ahead()
+  own.gone[pane] == 1 and own.met[pane] == 0
 }
 
 // Only an echo makes the goal on the final tick. Take that win back twice,
