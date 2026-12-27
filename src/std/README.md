@@ -193,6 +193,7 @@ Which of two neighbours to take:
   any kind, and refuses what two readers could understand in two ways. Who writes a credential fills a
   [Grant](net/admissions.puck), keeps keys as [Secrets](net/secrets.puck), and has [Pkce](net/pkce.puck) and
   [Jwts](net/jwts.puck) for a sign-in.
+- [Letters](pictures/letters.puck) has digits, capitals and signs of 5 x 6 dots for passes that say a number or a word.
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
   for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and
