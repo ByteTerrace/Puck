@@ -16,7 +16,14 @@ const flight: float32 = 40
 // The number of panes still needed, with the stakes above the glass.
 const places: u32 = 3
 const labels: [[u8; 6]] = ["BREAK ", "TIME  ", "REWIND", "STREAK"]
-const messages: [[u8; 12]] = ["  CLEARED   ", "SHIFT OR LB ", "STREAK LOST ", " << REWIND  ", " << RETURN  "]
+const messages: [[u8; 12]] = [
+  "  CLEARED   ",
+  "SHIFT OR LB ",
+  "STREAK LOST ",
+  " << REWIND  ",
+  " << RETURN  ",
+  "  PRACTICE  ",
+]
 
 // Where a point of the court lies on the screen. The court is 32 x 18, and stays so in a window of another shape.
 fn on_screen(p: float32x2, size: float32x2) -> float32x4 {
@@ -94,8 +101,11 @@ pass score: graphics(screen) {
       let j = min(u32(n) - 40, 11)
       let home = latest(court.is_home)
       let held = latest(court.waiting) > 0
-      if not home and not held and not latest(court.is_back) { return ((2, 2, 0, 1), at, 0, amber) }
-      let word: u32 = if home then 4
+      if not home and not held and not latest(court.is_back) and not latest(court.practice) {
+        return ((2, 2, 0, 1), at, 0, amber)
+      }
+      let word: u32 = if latest(court.practice) then 5
+          else if home then 4
           else if not held then 3
           else if won then 0
           else if latest(court.credit) > 0 then 1
@@ -115,7 +125,9 @@ pass score: graphics(screen) {
         else if group == 2 and x == 8 then DotLetters.dots(code = '.')
         else if group == 2 and x < 8 then DotLetters.digit(value = value, place = 8 - x, least = 2)
         else DotLetters.digit(value = value, place = 9 - x, least = 1)
-    let ink: float32x3 = if group == 2 or (group == 1 and seconds <= 5) then amber
+    let overtime = latest(court.limit) > 1200 and latest(court.limit) <= 1200 + Court.reserve
+    let ink: float32x3 = if group == 1 and overtime then mint
+        else if group == 2 or (group == 1 and seconds <= 5) then amber
         else if group == 3 then mint
         else (0.71, 0.85, 1)
     let p = (-14.96 + float32(group) * 8.5 + float32(x) * 0.48, -8.5) + c * (0.2, 0.24)
