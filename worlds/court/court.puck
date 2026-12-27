@@ -421,7 +421,7 @@ fn start(scene: Scene, i: u32 in 0..most, n: u32 in 1..=most, draw: u32x2) -> St
 
 // Begins a round. Nothing goes back behind it.
 fn launch(own: &State, seed: u32x2) {
-  wrap(own.round += 1)
+  sat(own.round += 1)
   own.clock = 0
   own.is_home = false
   own.is_back = false
@@ -478,7 +478,7 @@ begin { launch(own = &state, seed = (next_random(luck), next_random(luck))) }
 
 tick {
   let holds = Gamepads.is_down(gamepad = player, some = .left_shoulder | .right_shoulder | .west)
-  if player.push.x != 0 { idle = 0 } else { idle = min(idle + 1, patience) }
+  if player.push.x != 0 { idle = 0 } else { idle = min(idle, patience - 1) + 1 }
   if is_home or owed > 0 or holds {
     for _ in 0..(if is_home then haste else 1) { state.behind() }
     sat(owed -= 1)
@@ -504,15 +504,19 @@ export fn sum_up(own: &State, _who: asker in 0..8) -> u64 { return own.digest() 
 
 /// Lets the round go home and begins the next one with so many balls.
 export fn serve(own: &State, _who: asker in 0..8, balls: u32 in 1..=most) -> u32 {
+  own.scene = .serve
   own.asked = balls
+  own.owed = 0
   own.is_home = true
   return own.clock
 }
 
 /// Goes back by so many ticks and then on again. Returns the tick from which on it will play anew.
 export fn turn(own: &State, _who: asker in 0..8, ticks: u32 in 1..=longest) -> u32 {
-  own.owed = ticks
-  return max(own.clock, ticks) - ticks
+  // A new serve has priority over a turn, in either order.
+  if own.is_home { return 0 }
+  own.owed = min(own.clock, ticks)
+  return own.clock - own.owed
 }
 
 /// Holds the paddle where it is, or lets it go.
@@ -525,6 +529,7 @@ export fn hold(own: &State, _who: asker in 0..8, still: bool) -> fixed64 {
 export fn stage(own: &State, _who: asker in 0..8, scene: u32 in 0..4, balls: u32 in 1..=most) -> bool {
   own.scene = match scene { 0 { .serve } 1 { .seam } 2 { .rack } 3 { .rain } }
   own.asked = balls
+  own.owed = 0
   own.is_home = true
   return true
 }
@@ -622,6 +627,26 @@ example {
   let p = own.push_all(clock = 0, paddle = 0, push = &push, touched = stack([bool; bricks]))
   p.touches == 66 * 65 / 2
   own.wrong.what == .crowded and own.wrong.times == 1
+}
+
+example {
+  let own = stack(State)
+  own.round = 4294967295
+  own.idle = 4294967295
+  own.launch(seed = (1, 2))
+  own.round == 4294967295
+  turn(own = &own, _who = 0, ticks = 1) == 0 and own.owed == 0
+  for _ in 0..3 { tick(own = &own) }
+  own.idle == patience
+  turn(own = &own, _who = 0, ticks = 2) == 1
+  tick(own = &own)
+  stage(own = &own, _who = 0, scene = 3, balls = 7)
+  own.owed == 0
+  turn(own = &own, _who = 0, ticks = 1) == 0
+  serve(own = &own, _who = 0, balls = 1) == 2
+  tick(own = &own)
+  own.scene == .serve and own.balls == 1 and own.clock == 0 and own.owed == 0
+  own.wrong == Wrong()
 }
 
 world court {
