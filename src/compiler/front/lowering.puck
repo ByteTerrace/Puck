@@ -38,6 +38,7 @@ import Relations
 import Spans
 import Storing
 import Types
+import Views
 
 const nowhere: u32 = Lowered.nowhere
 
@@ -1506,12 +1507,14 @@ positional fn arms(
     runs(&w, arm.first, arm.end)
     return
   }
-  let x = w.l.one(asked)
-  let type = w.l.c.type(x)
+  // A number that no type of the processor has is held against each end in its words.
+  let is_long = w.l.words_in(asked) > 0
+  let x = if is_long then nowhere else w.l.one(asked)
   var cond = nowhere
   for one in rows {
     if one.region != region { continue }
-    let is_it = if one.low == one.high then w.l.both(.equal, .proved, x, w.l.number(type, one.low))
+    let is_it = if is_long then long_between(&w, asked, one.low, one.high)
+        else if one.low == one.high then w.l.both(.equal, .proved, x, w.l.number(w.l.c.type(x), one.low))
         else between(&w, x, w.l.range(asked), one.low, one.high)
     cond = if cond == nowhere then is_it else w.l.both(.bits_or, .proved, cond, is_it)
   }
@@ -1531,6 +1534,15 @@ positional fn arms(
   w.l.ends(kept)
   w.threads = threads
   tail(&w, row)
+}
+
+// Whether the number [v] of several words is one of [low] to [high].
+positional fn long_between(w: &Lowering, v: u32, low: Edges.End, high: Edges.End) -> u32 {
+  if low == high { return Counting.beside(&w.l, .equal, v, 0, low) }
+  let is_from = Counting.beside(&w.l, .at_least, v, 0, low)
+  let is_until = Counting.beside(&w.l, .at_most, v, 0, high)
+  if w.l.known(is_from) == 1 { return is_until }
+  return if w.l.known(is_until) == 1 then is_from else w.l.both(.bits_and, .proved, is_from, is_until)
 }
 
 // Whether [x], which lies in [range], is one of [low] to [high].
@@ -1914,11 +1926,88 @@ positional fn tested(w: &Lowering, at: u32, own: Core.Step) -> u32 {
       return if asked == nowhere then l.truth(true) else asked
     }
     turns { return has_turn(&w, own.number) }
+    claim { return claimed(&w, at, own) }
+    keeps { return kept(&w, at, own, a) }
     else {
       l.lack(at)
       return l.truth(true)
     }
   }
+}
+
+// Whether what a function asks of a call holds, by the check [own] at [at].
+positional fn claimed(w: &Lowering, at: u32, own: Core.Step) -> u32 {
+  let l = &w.l
+  let f = l.heads.functions[own.other] else Modules.Function()
+  let claim = l.heads.claims[i64(f.claims.at) + own.number] else Modules.Claim()
+  let all = stack(Lists.List(Counting.Counted))
+  var plus = claim.plus
+  var nth: u32 = 0
+  for term in claim.terms.each(l.heads.terms) {
+    let v = l.body.read(own, nth)
+    wrap(nth += 1)
+    if v != nowhere {
+      l.c.room.push(&all, Counting.part_of(&l, v, term.lane, term.times))
+      continue
+    }
+    // A number that the function leaves open is one that the call says.
+    plus = with_open(&w, plus, term, own.type) else {
+      l.lack(at)
+      return l.truth(true)
+    }
+  }
+  return Counting.is_no_more(&l, all.used(), plus)
+}
+
+// [plus] and what the [term] counts of the number left open that it names, for which the run [given] of types has one.
+positional fn with_open(w: &Lowering, plus: i256, term: Modules.Term, given: u32) -> i256? {
+  let types = &w.l.types[0] else { return none }
+  let is = types.row(term.atom).is
+  let said = if is.form == .open then types.types(given)[is.count] else term.atom else { return none }
+  let known = types.row(said).is
+  if term.of != Modules.amount or known.form != .measure or known.by != 0 { return none }
+  return plus + term.times * known.count else none
+}
+
+// Whether what a struct says of its members holds, by the check [own] at [at] of the value or the place [v].
+positional fn kept(w: &Lowering, at: u32, own: Core.Step, v: u32) -> u32 {
+  let l = &w.l
+  let types = &l.types[0] else { return l.truth(true) }
+  let is = types.row(own.type).is
+  let says = types.run((types.parts(is.facts)[own.number] else Types.Part()).start)
+  let atoms = types.atoms(own.type)
+  let firsts = types.firsts(own.type)
+  let is_place = l.type_at(v) != 0
+  let nothing: [u32] = []
+  let pieces = if is_place then nothing else l.all_of(v)
+  let all = stack(Lists.List(Counting.Counted))
+  var plus = Types.number_of(.i256, says[0..32] else "").near()
+  // The constant, and then the member, the atom in that, the lane and how often it counts, for each.
+  for nth in 0..(max(length(says) / 32, 1) - 1) / 4 {
+    let part = says[32 + 128 * nth..] else ""
+    let which: u32 = wrap(u32(Views.read_number(part, 0, 8, 0u64)))
+    let atom: u32 = wrap(u32(Views.read_number(part, 32, 8, 0u64)))
+    let lane: u32 = wrap(u32(Views.read_number(part, 64, 8, 0u64)))
+    let times = Types.number_of(.i256, part[96..128] else "").near()
+    if which == Modules.amount {
+      let term = Modules.Term(of = which, atom = atom, times = times)
+      plus = with_open(&w, plus, term, is.given) else {
+        l.lack(at)
+        return l.truth(true)
+      }
+      continue
+    }
+    let number = sat((firsts[which] else 0) + atom)
+    let spot = l.spot(own.type, number)
+    let x = if is_place then l.read(spot.type, Lowered.behind(l.place(v), spot.at), .loose)
+        else l.read_spot(spot, pieces)
+    let limits = types.limits(atoms[number] else 0)
+    l.c.room.push(
+      &all,
+      Counting.Counted(x = if lane == 0 then x else l.lane(x, sat(lane - 1)), range = limits, times = times),
+    )
+  }
+  return Counting.is_no_more(&l, all.used(), plus)
 }
 
 // Whether the number [v] is one of the type of the check [own].

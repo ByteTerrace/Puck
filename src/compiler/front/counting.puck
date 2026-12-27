@@ -1181,6 +1181,47 @@ export positional fn beside(l: &Lowered.Lowered, op: Pir.Op, v: u32, lane: u32, 
   return LongNumbers.compared(&l, op, l.widened(x, words), l.number_words(number, words), is_signed)
 }
 
+/// A number in a sum that is asked about: so many [times] the value [x], which lies in [range]. Of a number [v] of the
+/// core that is wider than any type it is that one.
+export struct Counted { x: u32 = nowhere v: u32 = nowhere range: Bounds.Range = Bounds.any times: i256 = 0 }
+
+/// So many [times] the number [v], or its lane [lane] less 1 if that is not 0.
+export positional fn part_of(l: &Lowered.Lowered, v: u32, lane: u32, times: i256) -> Counted {
+  let is_long = l.words_in(v) > 0 or l.body.value(v).is == .constant
+  if is_long and lane == 0 { return Counted(v = v, range = l.range(v), times = times) }
+  return Counted(x = if lane == 0 then l.one(v) else l.lane_in(v, sat(lane - 1)), range = l.range(v), times = times)
+}
+
+/// Whether the sum of [all] and [plus] is at most 0. What counts below zero goes to the other side, so that no part of
+/// it needs a sign.
+export positional fn is_no_more(l: &Lowered.Lowered, all: [Counted], plus: i256) -> u32 {
+  let above = Edges.of(max(plus, 0))
+  let below = Edges.of(min(plus, 0)).turned()
+  var left = Bounds.only(above)
+  var right = Bounds.only(below)
+  for one in all {
+    let more = Bounds.result(.multiply, one.range, Bounds.only(Edges.of(one.times).size()))
+    if one.times > 0 { left = Bounds.result(.add, left, more) } else { right = Bounds.result(.add, right, more) }
+  }
+  if left.high.is_within(right.low) { return l.truth(true) }
+  if right.high.is_below(left.low) { return l.truth(false) }
+  let type = Pir.single(kind = l.kind_in(left.join(right), .u64))
+  // The low bits of each part say those of a sum, which its type has all of.
+  var x = l.number(type, above)
+  var y = l.number(type, below)
+  for one in all {
+    let own = if one.x == nowhere then l.as_type(one.v, type) else l.into(one.x, type)
+    let part = times(&l, own, Edges.of(one.times).size())
+    if one.times > 0 { x = added(&l, x, part) } else { y = added(&l, y, part) }
+  }
+  return l.both(.at_most, .proved, x, y)
+}
+
+positional fn added(l: &Lowered.Lowered, a: u32, b: u32) -> u32 {
+  if l.known(a) == 0 { return b }
+  return if l.known(b) == 0 then a else l.both(.add, .wrap, a, b)
+}
+
 // Two values of several numbers are the same if all of these are.
 positional fn by_pieces(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
   let x = l.all_of(a)
