@@ -80,7 +80,7 @@ nightshift.reset(scene = .rounds, seed = 7)
 `load` changes only drawing. Raise lights from 13 to 128, samples from
 1 to 512 or additive pollen copies from 1 to 16. The six kernels always
 reserve 777 tile words, 4,096 wings and 128 wicks of four words each,
-and 296 ? 168 receivers of ten words across the rays and two blur buffers.
+and 296 × 168 receivers of ten words across the rays and two blur buffers.
 That is 2,059,812 bytes per frame, twice that for Vulkan's two slots,
 apart from presentation, swapchain and depth. Samples accumulate locally.
 A wall skips the shadow loop. Distant wicks skip tracing. Inactive
@@ -89,8 +89,8 @@ to exercise the separate window and still allocations.
 
 ## Read the glass
 
-`nightshift.view(mode = .wick, item = 6)` isolates the keeper. Items 0?5
-are sockets in reading order, 7?12 patrols and 13?127 lights riding moths.
+`nightshift.view(mode = .wick, item = 6)` isolates the keeper. Items 0 to 5
+are sockets in reading order, 7 to 12 patrols and 13 to 127 lights riding moths.
 Only active items cast rays. Use item zero outside the two single-light views.
 
 | Mode | What to look for |
@@ -143,7 +143,7 @@ the north and south shortcuts. Busiest counts the last steering snapshot.
   a full-budget query with repeated minima by raw squared distance then
   slot. Reverse its actual neighbour list and require identical steering.
   A grid fault gives observer and rank. Zero means the operation failed,
-  1?64 identify the first different result and 65 means order mattered.
+  1 to 64 identify the first different result and 65 means order mattered.
 * Check both legs of the keeper's step against nearby closed squares.
   Allow 12 raw steps below the 0.3 m radius for eight of sweep skin, three
   of slack and one of rounding. All other simulation comparisons are exact.

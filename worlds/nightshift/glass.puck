@@ -87,7 +87,7 @@ example {
     beetles = &beetles,
     light = &light,
   )
-  watch.history.count == 0 and watch.fault.kind == .clear
+  watch.ticks == 0 and watch.fault.kind == .clear
   keeper.heat == 900 and keeper.pos == (2.5, 5.5) and moths.turns == 0 and light.waves == 0
   not house.changed and stores.stock[0] == 5 and lamps.fuel[0] == 0
   glass.mode == .proof and glass.item == 5

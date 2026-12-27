@@ -14,7 +14,7 @@ const h = Greenhouse.height
 const area = Greenhouse.area
 
 /// The rule which failed first.
-export enum Kind { clear cells heat flight plane trapped shelter grid wall history }
+export enum Kind { clear cells heat flight plane trapped shelter grid wall }
 /// Values for wall contacts are in raw steps.
 export struct Fault {
   tick_number: u32 = 0
@@ -43,6 +43,8 @@ export state {
   fault: Fault
   last: Entry
   history: Histories.History(Entry, 256)
+  /// Ticks that were looked over.
+  ticks: u32 = 0
   distance: [[u8; area]; 6]
   sight: [u32; area]
   built: bool = false
@@ -50,14 +52,14 @@ export state {
 
 /// Reads a sample by tick, starting at one.
 export fn sample(own: &State, who: asker in 0..8, number: u32) -> Entry? {
-  if number == 0 { return none }
-  return own.history.at(number - 1)
+  let back = own.history.back_of(number) else { return none }
+  return if own.history.tick_of(back) == number then own.history.last(back) else none
 }
 
 fn report(own: &State, kind: Kind, a: u32, b: u32, got: i64, need: i64) {
   if own.fault.kind == .clear {
     own.fault = Fault(
-      tick_number = sat(own.history.count + 1),
+      tick_number = sat(own.ticks + 1),
       kind = kind,
       subject = a,
       other = b,
@@ -187,7 +189,7 @@ tick {
     }
   }
   last = Entry(
-    number = sat(history.count + 1),
+    number = sat(ticks + 1),
     age = shift.age,
     heat = keeper.heat,
     pack = keeper.bag,
@@ -200,7 +202,8 @@ tick {
     burning = count(for n in lamps.fuel where n == 2),
     pos = keeper.pos,
   )
-  if not history.write(last) { state.report(kind = .history, a = 0, b = 0, got = history.count, need = 0) }
+  history.add(tick = last.number, entry = last)
+  sat(ticks += 1)
 }
 
 example {
