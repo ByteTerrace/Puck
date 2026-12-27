@@ -12,6 +12,10 @@ export enum Drill {
 
 const pastures: u32 = 4
 const few: u32 = 24
+// At rest there is a small storm by itself every so many ticks, so that a run that nobody drills sees trouble too.
+const routine: u32 = 1200
+const routine_long: u32 = 100
+const routine_count: u32 = 256
 
 input west: Meadow.order
 input east: Meadow.order
@@ -25,10 +29,17 @@ state {
   due: [Meadow.Order?; 2 * pastures] = none      // orders to give: two for each pasture
   given: u32 = 0
   storms: u32 = 0
+  is_routine: bool = false
+  ticks: u32 = 0
 }
 
-/// Puts the pastures into a situation, with [count] sheep on each at most.
+/// Puts the pastures into a situation, with [count] sheep on each at most, until somebody says another one.
 export fn drill(own: &State, who: asker in 0..2, is: Drill, count: u32 in 0..=Meadow.room) {
+  own.is_routine = false
+  play(own = &own, is = is, count = count)
+}
+
+fn play(own: &State, is: Drill, count: u32 in 0..=Meadow.room) {
   own.playing = is
   for p in 0..pastures {
     own.due[p] = .turn_out(if is == .rest then few else count)
@@ -48,13 +59,21 @@ fn next(own: &State, p: u32 in 0..pastures) -> Meadow.Order? {
 }
 
 tick {
+  wrap(ticks += 1)
+  if playing == .rest and ticks % routine == routine / 2 {
+    play(own = &state, is = .storm, count = routine_count)
+    is_routine = true
+  } else if is_routine and ticks % routine == routine / 2 + routine_long {
+    play(own = &state, is = .rest, count = few)
+    is_routine = false
+  }
   if playing == .storm {
     let draw = random_at(weather, 0)
     if draw % 4 == 0 {
       let p = Random.below(draw = random_at(weather, 1), n = pastures)
-      let ticks = Random.below(draw = random_at(weather, 2), n = 120)
+      let long = Random.below(draw = random_at(weather, 2), n = 120)
       if due[p] == none {
-        due[p] = if draw >> 31 == 0 then .cut(ticks) else .shut(ticks)
+        due[p] = if draw >> 31 == 0 then .cut(long) else .shut(long)
         wrap(storms += 1)
       }
     }

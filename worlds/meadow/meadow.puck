@@ -10,6 +10,7 @@
 /// gates, and `.storm` cuts ways and shuts gates by chance meanwhile. At rest some hundred sheep walk about.
 module Meadow
 import BitWords
+import Histories
 import Random
 import SplitMix64
 
@@ -106,8 +107,7 @@ export state {
   left: [Lane; lanes]
   right: [Lane; lanes]
   book: Ledger
-  log: [Crossing; 256]              // the latest crossings, of which `logged % 256` is the oldest
-  logged: u32 = 0
+  log: Histories.History(Crossing, 256)      // the latest crossings
   most_out: u32 in 0..=room = 0
   hurry: bool = false
   frozen: bool = false
@@ -127,10 +127,7 @@ fn summed() -> u64 {
   return all
 }
 
-fn write(own: &State, one: Crossing) {
-  own.log[own.logged % 256] = one
-  wrap(own.logged += 1)
-}
+fn write(own: &State, one: Crossing) { own.log.add(tick = sat(u32(own.book.tick)), entry = one) }
 
 /// Takes a sheep that comes from another pasture, or says why not. From `taken` on it belongs to this one.
 export fn enter(own: &State, door: asker in 0..doors, sheep: Sheep) -> Word {
@@ -204,8 +201,7 @@ export fn order(own: &State, who: asker in 0..2, what: Order) -> u32 {
 
 /// Tells the crossing that was settled [back] crossings before the last one here. If there was none, its `ended` is 0.
 export fn crossing(own: &State, who: asker in 0..2, back: u32 in 0..256) -> Crossing {
-  if back >= own.logged { return Crossing() }
-  return own.log[wrap(own.logged - 1 - back) % 256]
+  return own.log.last(back) else Crossing()
 }
 
 // Settles what a neighbour said of the sheep that waited in [lane].

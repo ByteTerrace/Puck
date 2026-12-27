@@ -12,6 +12,7 @@
 /// It changes nothing, and nobody asks it anything that a pasture could hear of.
 module Warden
 import BitWords
+import Histories
 import Meadow
 
 /// What is wrong.
@@ -49,7 +50,7 @@ export state {
   looks: u32 = 0
   blind: u32 = 0                  // ticks in which a pasture had nothing to show
   most_copies: u32 = 0
-  log: [Look; 256]                // the latest looks, of which `looks % 256` is the oldest
+  log: Histories.History(Look, 256)      // the latest looks
   books: [Meadow.Ledger; pastures]
 }
 
@@ -172,7 +173,7 @@ tick {
   }
   most_copies = max(most_copies, look.copies)
   now = look
-  log[looks % 256] = look
+  log.add(tick = looks, entry = look)
   books = shown.books
 }
 
