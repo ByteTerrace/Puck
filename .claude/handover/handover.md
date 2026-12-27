@@ -35,10 +35,15 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    both on the sources of 76a7cf6b62, the last found that the old compiler makes, old (`git show
    ae5c37cc75:bootstrap/seed/puckc-tools`) 61.3 us a tick, new (`puckc` of 85f586f5c6) 82.7. Two `pdep` in `Cells.arrange`
    are 59% of the gap, for the lowering of `deposit` went with the old sources in f15366f288. The rest is mostly `Cells.walk`.
-2. The trial of shoal with `performance`: shoal runs at 3.3 to 3.4 GHz or at 2.7 to 2.8, mostly the latter after a rest,
-   and why is not known. Nothing of the settings is changed yet: governor `powersave`, preference `balance_performance`.
-3. One restart to empty the swap (2.2 GB in zram). Nothing brings the session back by itself, and the Deck starts into
-   Gaming Mode. 2 and 3 wait for the owner's own word in the session of the Deck.
+2. After the restart by the owner, first of all: is `energy_performance_preference` `balance_performance` again on all
+   eight threads (/sys/devices/system/cpu/cpufreq/policy*), the governor `powersave`, and the swap empty? If the
+   preference still says `performance`, no number is one as shipped, and only root can write it.
+3. The slow state of shoal (2.8 GHz, the clock without boost) comes of the preference. On thread 2, before the restart:
+   as shipped after 8 s of rest 4 of 5 runs at 2.78 GHz and 134 to 142 ns a tick; in a row all 6 at 3.35 and 110 to 116.
+   With the governor and the preference on `performance`, 22 runs, rested or not, at 3.35 to 3.36, 110 to 120 ns. With
+   the governor back on `powersave` and the preference still on `performance`, 11 of 11 at 3.35 to 3.36 too.
+   `steamosctl set-cpu-scaling-governor performance` needs no root and sets both, but `powersave` puts back the governor
+   alone. So take what has to be as shipped before a comparison with `performance`, and restart after it.
 4. The snapshot with less memory, when the lead names it: the same three things as at 3da917a4a0.
 5. Which phase of the self-link holds the peak of 1.2 GB. `PUCK_MEMORY=1` said nothing in `selfmaking`.
 6. Trials on Zen 2 that were stopped and never ran whole: `check --web --each cases`, system, loss, net, console.
@@ -57,7 +62,7 @@ self-link, 2% for `cells`, 5% for shoal in cycles, wall and node, 10% for its ow
   (hot instructions of a world, by perf). The three .py want out/counts/bin and run at the root. For functions of the
   compiler: `perf record -e cycles:u`, `perf report --sort sym`. tools/counts/vary.sh runs a plan of settings.
 - A number is good if both compilers ran in turn, three turns at least, on mains power with nothing beside it, the end
-  states agree, the exit codes are 0, and the spread stands with it. The governor is `powersave`; leave it.
+  states agree, the exit codes are 0, and the spread stands with it. As shipped the governor is `powersave`.
 
 ## Traps
 - 36,000 ticks of stroll or shoal are less than the start varies. Take the run's own "ticks took" and "instants took".
