@@ -40,6 +40,7 @@
 /// written there.
 module Aes
 import Bits
+import ByteWords
 import Cpu
 import Sha256
 import Views
@@ -52,6 +53,9 @@ export const tag_bytes: u64 = 16
 const most_rounds = 14
 const most_words = 4 * (most_rounds + 1)
 const slices = 8 * (most_rounds + 1)
+
+// What a byte of the field that grows past 8 bits is brought back by (FIPS 197, 4.2).
+const field = 0x1B
 
 /// A key that [begin] made ready. A new one is none, as is one after [wipe], and nothing is encrypted with it.
 export struct Key {
@@ -122,7 +126,7 @@ positional fn expand(to: &Key, bytes: [secret u8]) {
     var word = to.words[i - 1]
     if i % count == 0 {
       word = rotr(boxed(word = word, fast = to.fast), 8) ^ constant
-      constant = ((constant << 1) & 0xFF) ^ (if constant >= 0x80 then 0x1B else 0)
+      constant = ((constant << 1) & greatest(u8)) ^ (if constant >= ByteWords.top then field else 0)
     } else if count == 8 and i % 8 == 4 {
       word = boxed(word = word, fast = to.fast)
     }
@@ -213,22 +217,25 @@ positional fn decrypted(s: Key, block: secret u32x4) -> secret u32x4 {
 
 // Every byte of [x] with a zero byte above it, and the way back.
 positional fn apart(x: secret u32) -> secret u64 {
-  let halves = (u64(x) | (u64(x) << 16)) & 0x0000FFFF0000FFFF
-  return (halves | (halves << 8)) & 0x00FF00FF00FF00FF
+  let halves = (u64(x) | (u64(x) << 16)) & ByteWords.quarters_of_halves
+  return (halves | (halves << 8)) & ByteWords.bytes_of_quarters
 }
 positional fn together(x: secret u64) -> secret u32 {
-  let bytes = x & 0x00FF00FF00FF00FF
-  let halves = (bytes | (bytes >> 8)) & 0x0000FFFF0000FFFF
+  let bytes = x & ByteWords.bytes_of_quarters
+  let halves = (bytes | (bytes >> 8)) & ByteWords.quarters_of_halves
   return wrap(u32(halves | (halves >> 16)))
 }
+
+// The lower one of each two bits, the lower two of each four, and the lower four of each byte.
+const each_second: u64 = 0x5555555555555555
+const each_two: u64 = 0x3333333333333333
+const each_four: u64 = 0x0F0F0F0F0F0F0F0F
 
 // Swaps bit i of byte n of word k with bit k of byte n of word i.
 positional fn cross(q: &[secret u64; 8]) {
   for step in 0..3 {
     let by = 1u32 << step
-    let low: u64 = if step == 0 then 0x5555555555555555
-        else if step == 1 then 0x3333333333333333
-        else 0x0F0F0F0F0F0F0F0F
+    let low: u64 = if step == 0 then each_second else if step == 1 then each_two else each_four
     for k in 0..8 {
       if k & by != 0 { continue }
       let other = (k | by) % 8
@@ -644,9 +651,9 @@ positional fn read(block: [secret u8]) -> Element where length(block) >= block_b
 // The 64 bits of [x] in the other order: each two neighbours change places, then each two pairs, then the halves of
 // each byte, and then the bytes.
 positional fn reversed(x: secret u64) -> secret u64 {
-  var v = ((x & 0x5555555555555555) << 1) | ((x >> 1) & 0x5555555555555555)
-  v = ((v & 0x3333333333333333) << 2) | ((v >> 2) & 0x3333333333333333)
-  v = ((v & 0x0F0F0F0F0F0F0F0F) << 4) | ((v >> 4) & 0x0F0F0F0F0F0F0F0F)
+  var v = ((x & each_second) << 1) | ((x >> 1) & each_second)
+  v = ((v & each_two) << 2) | ((v >> 2) & each_two)
+  v = ((v & each_four) << 4) | ((v >> 4) & each_four)
   return bswap(v)
 }
 
