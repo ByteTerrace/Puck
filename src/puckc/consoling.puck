@@ -74,7 +74,7 @@ export positional fn new_id(to: &[u8; Consoles.id_bytes]) -> bool { return Os.ra
 
 const untold: [u8] = "the node does not tell its worlds"
 
-/// Why the node did not take an operation, or nothing if it has it.
+// Why the node did not take an operation, or nothing if it has it.
 positional fn refusal_of(it: Consoles.Taken) -> [u8] {
   return match it {
     has { "" }

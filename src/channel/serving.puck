@@ -6,27 +6,29 @@
 raw module Serving
 import Bytes
 import ChannelDownloads
+import Console
 import ContentStore
 import DurableFiles
 import FileAccess
 import FileErrors
+import FileSystem
 import HttpConnections
 import Lists
 import Os
 import P384
 import Papers
+import Paths
+import Program
 import Release
 import Sha256
-import Shell
 import StorePaths
+import SystemErrors
 import Texts
 
 /// The most bytes of a manifest, an association or a report.
 export const most_text: u64 = 1 << 20
 /// The most seconds that a request can wait for news.
 export const most_wait: u64 = 25
-
-const most_object: u64 = 0xFFFFFFFF
 
 struct Server {
   held: u32            // The lock of the records.
@@ -77,8 +79,11 @@ fn converse(given: ptr) -> u32 {
   c.use_socket(u64(given))
   var stays = true
   while stays unbounded {
-    let m = stack(Shell.Shell)
-    if not m.open(start = Server(address(server)).start) { break }
+    let m = stack(Program.Program)
+    if not m.open(Server(address(server)).start, stack(SystemErrors.Failure)) {
+      Console.write_error("puck-channel: the system gives no memory to answer a request\n")
+      break
+    }
     stays = answer(&c, &m)
     m.arena.close()
   }
@@ -97,28 +102,28 @@ const closing: [u8] = "Connection: close\r\n"
 struct Work { c: ptr m: ptr headers: Lists.List(u8) }
 
 positional fn put(w: &Work, text: [u8]) {
-  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   m.room.push_all(&w.headers, text)
 }
 
 positional fn put_number(w: &Work, number: u64) {
-  view_from_pointer(&[Shell.Shell], w.m, 1)[0].room.push_number(&w.headers, number)
+  view_from_pointer(&[Program.Program], w.m, 1)[0].room.push_number(&w.headers, number)
 }
 
 positional fn put_tag(w: &Work, name: [u8; 32]) {
   w.put("ETag: ")
-  w.put(quoted(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], name))
+  w.put(quoted(&view_from_pointer(&[Program.Program], w.m, 1)[0], name))
   w.put("\r\n")
 }
 
-positional fn quoted(m: &Shell.Shell, name: [u8; 32]) -> [u8] {
+positional fn quoted(m: &Program.Program, name: [u8; 32]) -> [u8] {
   return m.room.joined(["\"", m.room.hex(name), "\""])
 }
 
 // Sends the first line, the headers that wait, and the length of the body unless that is none.
 positional fn send_head(w: &Work, status: u32, bytes: u64?) -> bool {
   let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
-  return c.send_response_head(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], status, w.headers.used(), bytes)
+  return c.send_response_head(&view_from_pointer(&[Program.Program], w.m, 1)[0].room, status, w.headers.used(), bytes)
 }
 
 positional fn reply(w: &Work, status: u32, body: [u8]) -> bool {
@@ -129,7 +134,7 @@ positional fn reply(w: &Work, status: u32, body: [u8]) -> bool {
 // Answers with what [first], [second] and [third] say, in one line.
 positional fn say(w: &Work, status: u32, first: [u8], second: [u8], third: [u8]) -> bool {
   w.put(plain)
-  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   return w.reply(status, m.room.joined([first, second, third, "\n"]))
 }
 
@@ -184,12 +189,12 @@ positional fn is_among(words: [u8], word: [u8]) -> bool {
 }
 
 // Reads a request and answers it. Returns whether the connection stays open.
-positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
+positional fn answer(c: &HttpConnections.Connection, m: &Program.Program) -> bool {
   let w = stack(Work)
   w.c = address(c)
   w.m = address(m)
   let h = stack(HttpConnections.Head)
-  let fault = c.read_head(&m, &h)
+  let fault = c.read_head(&m.room, &h)
   if fault == .closed or fault == .incomplete {
     c.close()
     return false
@@ -232,7 +237,7 @@ positional fn answer(c: &HttpConnections.Connection, m: &Shell.Shell) -> bool {
 }
 
 positional fn give(w: &Work, a: &Asked, h: &HttpConnections.Head) -> bool {
-  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   return match a.route {
     nothing { false }
     head { w.give_head(a.key, &h) }
@@ -250,7 +255,7 @@ positional fn give(w: &Work, a: &Asked, h: &HttpConnections.Head) -> bool {
 enum Found { there absent unread }
 
 // Reads the record or the text at [path] in the store, which is empty unless [found] says that it is there.
-positional fn record(m: &Shell.Shell, path: [u8], found: &[Found; 1]) -> [u8] {
+positional fn record(m: &Program.Program, path: [u8], found: &[Found; 1]) -> [u8] {
   let file = stack(Texts.Cursor)
   found[0] = read_record(path, &file)
   if found[0] != .there { return "" }
@@ -278,7 +283,7 @@ positional fn not_whole(path: [u8], why: [u8]) -> Found {
 }
 
 positional fn give_record(w: &Work, folder: [u8], name: [u8], lacks: [u8]) -> bool {
-  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   let found = stack([Found; 1])
   let text = record(&m, m.room.joined([folder, name]), found)
   match found[0] {
@@ -290,7 +295,7 @@ positional fn give_record(w: &Work, folder: [u8], name: [u8], lacks: [u8]) -> bo
   return w.reply(200, text)
 }
 
-positional fn write_record(m: &Shell.Shell, folder: [u8], name: [u8], bytes: [u8]) -> bool {
+positional fn write_record(m: &Program.Program, folder: [u8], name: [u8], bytes: [u8]) -> bool {
   let path = StorePaths.path_of(after = m.room.joined([folder, "/", name]), name = "", out = stack([u8; 1024]))
   return StorePaths.make_folder(folder, "") and DurableFiles.write_file(path = path, bytes = bytes, runs = false)
 }
@@ -300,7 +305,7 @@ struct Kept { name: [u8; 32] text: [u8] manifest: Release.Manifest }
 
 // Reads the head of [channel]. It has none only if nothing is where the head is named. Of one that is named and whose
 // manifest is missing or damaged nobody knows the sequence, and any old one would seem to follow it.
-positional fn head_of(m: &Shell.Shell, channel: [u8], to: &Kept) -> Found {
+positional fn head_of(m: &Program.Program, channel: [u8], to: &Kept) -> Found {
   let head = m.room.joined(["/heads/", channel])
   let found = stack([Found; 1])
   let line = record(&m, head, found)
@@ -356,7 +361,7 @@ positional fn give_head(w: &Work, channel: [u8], h: &HttpConnections.Head) -> bo
   let seconds = wait_of(&h)
   let until = sat(Os.now_ns() + seconds * 1000000000)
   let known = h.header("If-None-Match") else ""
-  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   while true unbounded {
     let seen = atomic_add(u32, news(), 0)
     let k = stack(Kept)
@@ -441,7 +446,12 @@ positional fn give_object(w: &Work, name: [u8; 32], h: &HttpConnections.Head) ->
     there { }
     absent {
       if h.method == "HEAD" { return w.reply(404, "") }
-      return w.say(404, "no head names the object `", view_from_pointer(&[Shell.Shell], w.m, 1)[0].room.hex(name), "`")
+      return w.say(
+        404,
+        "no head names the object `",
+        view_from_pointer(&[Program.Program], w.m, 1)[0].room.hex(name),
+        "`",
+      )
     }
     unread { return if h.method == "HEAD" then w.fail_bare() else w.fail() }
   }
@@ -494,7 +504,7 @@ positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &HttpConnections
 
 positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
   let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
-  if count > most_object {
+  if count > Papers.most_object {
     w.put(closing)
     let _ = w.say(413, "the object has more than 4294967295 bytes", "", "")
     return false
@@ -540,9 +550,9 @@ positional fn fail_bare(w: &Work) -> bool {
 }
 
 fn tell_failure() {
-  Shell.warn("puck-channel: ")
-  Shell.warn(Bytes.borrow_c_string(p = FileErrors.last()))
-  Shell.warn("\n")
+  Console.write_error("puck-channel: ")
+  Console.write_error(Bytes.borrow_c_string(p = FileErrors.last()))
+  Console.write_error("\n")
 }
 
 // ---- What changes records
@@ -554,7 +564,7 @@ positional fn take_text(w: &Work, a: &Asked, h: &HttpConnections.Head, count: u6
     return false
   }
   let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
-  let body = c.read_body(&view_from_pointer(&[Shell.Shell], w.m, 1)[0], count) else { return false }
+  let body = c.read_body(&view_from_pointer(&[Program.Program], w.m, 1)[0].room, count) else { return false }
   lock()
   let goes_on = match a.route {
     head { w.take_head(a.key, &h, body) }
@@ -566,8 +576,8 @@ positional fn take_text(w: &Work, a: &Asked, h: &HttpConnections.Head, count: u6
 }
 
 // The hashes among those of [listed] that the store has not, sorted and each on a line, or `none` if one cannot be read.
-positional fn missing(m: &Shell.Shell, listed: [u8]) -> [u8]? {
-  let names = stack(Lists.List(Shell.Path))
+positional fn missing(m: &Program.Program, listed: [u8]) -> [u8]? {
+  let names = stack(Lists.List(Papers.Line))
   let r = stack(Texts.Cursor(rest = listed))
   let line = stack(Release.Listed)
   let name = stack([u8; 32])
@@ -575,12 +585,12 @@ positional fn missing(m: &Shell.Shell, listed: [u8]) -> [u8]? {
     if not Texts.read_hex(text = line.digits, to = name) { continue }
     match size_of(name, stack([u64; 1])) {
       there { }
-      absent { m.room.push(&names, Shell.Path(text = line.digits)) }
+      absent { m.room.push(&names, Papers.Line(text = line.digits)) }
       unread { return none }
     }
   }
   let sorted = &names.used()
-  m.sort_paths(&sorted)
+  Papers.sort(&m.room, &sorted)
   let to = stack(Lists.List(u8))
   var last: [u8] = ""
   for one in sorted {
@@ -610,7 +620,7 @@ positional fn wrong_size(listed: [u8]) -> [u8] {
 
 // The certificate with the hash [signer], or nothing if the store has none, or `none` if it cannot be read. Another object
 // is none, and nobody is told that it is there.
-positional fn certificate_of(m: &Shell.Shell, signer: [u8; 32]) -> [u8]? {
+positional fn certificate_of(m: &Program.Program, signer: [u8; 32]) -> [u8]? {
   for folder in stack([ContentStore.Folder.objects, .waiting]) {
     // Any object can have this name, and a certificate is no longer than a record.
     let file = stack(Texts.Cursor)
@@ -636,7 +646,7 @@ positional fn turned_down(
   signed: [u8],
   signature: [u8; P384.signature_bytes],
 ) -> bool? {
-  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   let certificate = certificate_of(&m, signer) else { return w.fail() }
   if certificate == "" {
     w.put(plain)
@@ -679,7 +689,7 @@ fn check(certificate: [u8], channel: [u8], signed: [u8], signature: [u8; P384.si
 }
 
 positional fn take_head(w: &Work, channel: [u8], h: &HttpConnections.Head, body: [u8]) -> bool {
-  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   let next = stack(Release.Manifest)
   let parsed = Release.manifest(text = body, m = &next)
   if parsed != .none { return w.say(422, Papers.told(parsed), "", "") }
@@ -716,7 +726,7 @@ positional fn take_head(w: &Work, channel: [u8], h: &HttpConnections.Head, body:
 }
 
 positional fn take_build(w: &Work, key: [u8; 32], h: &HttpConnections.Head, body: [u8]) -> bool {
-  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   if (h.header("If-None-Match") else "") != "*" { return w.say(428, "a build needs `If-None-Match: *`", "", "") }
   let b = stack(Release.Association)
   let parsed = Release.association(text = body, is_body = false, b = &b)
@@ -738,26 +748,32 @@ positional fn take_build(w: &Work, key: [u8; 32], h: &HttpConnections.Head, body
 
 // ---- Reports
 
-fn see_number(given: ptr, name: ptr) {
-  let number = Texts.parse_u64(text = Bytes.borrow_c_string(p = name)) else 0
-  store(u64, given, max(load(u64, given), number))
-}
-
 // The number of the last report of [channel], which is 0 before the first, or `none` if the reports cannot be listed: a
 // report with a number that is taken would write over the one that has it.
-positional fn last_report(m: &Shell.Shell, channel: [u8]) -> u64? {
-  let last = stack(8)
-  let path = StorePaths.path_of(after = m.room.joined(["/reports/", channel]), name = "", out = stack([u8; 1024]))
-  if Os.each_file(path = path, given = last, visit = address(see_number)) { return load(u64, last) }
-  let _ = FileErrors.note(what = "list", path = path)
-  return none
+positional fn last_report(m: &Program.Program, channel: [u8]) -> u64? {
+  let folder = m.room.joined(["/reports/", channel])
+  let path = m.room.joined([StorePaths.root(), folder])
+  let why = stack(SystemErrors.Failure)
+  let all = stack(Lists.List(FileSystem.Entry))
+  if not FileSystem.list(path, &m.room, &all, &why) and why.kind != .absent {
+    let _ = FileErrors.note_why(
+      what = "list",
+      path = address(m.room.joined([path, "\0"])),
+      why = ": ",
+      more = m.reason(&why),
+    )
+    return none
+  }
+  var last: u64 = 0
+  for one in all.used() { last = max(last, Texts.parse_u64(text = Paths.name_of(one.path)) else 0) }
+  return last
 }
 
 positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
   let read = stack(Papers.Report)
   let wrong = Papers.report(body, false, &read)
   if wrong != "" { return w.say(422, wrong, "", "") }
-  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   let last = last_report(&m, channel) else { return w.fail() }
   let number = stack(Lists.List(u8))
   m.room.push_number(&number, sat(last + 1))
@@ -777,7 +793,7 @@ positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
 positional fn give_reports(w: &Work, a: &Asked, h: &HttpConnections.Head) -> bool {
   let seconds = wait_of(&h)
   let until = sat(Os.now_ns() + seconds * 1000000000)
-  let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   while true unbounded {
     let seen = atomic_add(u32, news(), 0)
     let last = last_report(&m, a.key) else { return w.fail() }

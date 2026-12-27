@@ -112,7 +112,17 @@ positional fn folder_of(path: [u8]) -> [u8] {
 /// Returns what lies at [path], and of a link that it is one. It is `absent` only if the system says that nothing is
 /// there, and `none` if it does not tell. Do not ask before you open or write: another program can change it between.
 export positional fn kind_of(path: [u8], why: &SystemErrors.Failure) -> Services.Kind? {
-  let own = Disk.kind_of(path = path, follows = false)
+  return kind_at(path, false, &why)
+}
+
+/// Does [kind_of], and says of a link what it leads to. One that leads nowhere is `absent`. It is for a path that a
+/// person names, who does not ask whether there is a link on the way. Whoever takes something away asks [kind_of].
+export positional fn kind_behind(path: [u8], why: &SystemErrors.Failure) -> Services.Kind? {
+  return kind_at(path, true, &why)
+}
+
+positional fn kind_at(path: [u8], follows: bool, why: &SystemErrors.Failure) -> Services.Kind? {
+  let own = Disk.kind_of(path = path, follows = follows)
   if own.code == 0 { return Services.Kind(u32(own.value) else 0) else .other }
   if is_gone(own.code) { return .absent }
   let _ = refused(&why, own.code, path)

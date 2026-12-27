@@ -4,7 +4,7 @@
 ///
 ///     let base = &Jobs.open_base()[0] else { return 1 }
 ///     let j = &Jobs.open(&base)[0] else { return 1 }
-///     if not Storage.put(&j, &box, "a.txt", "hello") { Shell.warn(j.reason()) }
+///     if not Storage.put(&j, &box, "a.txt", "hello") { Console.write_error(j.reason()) }
 ///     j.close()
 ///     base.close_base()
 ///

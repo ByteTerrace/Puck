@@ -1,8 +1,9 @@
-/// Other programs and files as this folder needs them, where [Os] has nothing for it: a command of the shell whose
-/// output comes back, the browser of the user, and reads and writes of several threads at places of one file. The
-/// module is raw because the system takes addresses.
+/// Other programs as this folder needs them, where [Os] has nothing for it: a command of the shell whose output comes
+/// back, the browser of the user, and a line that he types. The module is raw because the system takes addresses.
 raw module Processes
+import Console
 import Os
+import SystemErrors
 import Texts
 import Utf16
 
@@ -25,7 +26,6 @@ foreign c {
   ) -> i32
   fn peek(pipe: ptr, to: ptr, count: u32, read: ptr, there: ptr, left: ptr) -> i32
   fn read_file(file: ptr, to: ptr, count: u32, read: ptr, place: ptr) -> i32
-  fn write_file(file: ptr, from: ptr, count: u32, written: ptr, place: ptr) -> i32
   fn close_handle(handle: ptr) -> i32
   fn wait_for(handle: ptr, milliseconds: u32) -> u32
   fn end_program(process: ptr, code: u32) -> i32
@@ -52,56 +52,9 @@ foreign c {
   fn send_signal(process: i32, signal: i32) -> i32
   fn set_group(process: i32, group: i32) -> i32
   fn open_as(path: ptr, flags: i32, mode: u32) -> i32
-  fn move_place(file: i32, bytes: ptr, count: u64, place: i64) -> i64
 }
 
 fn libc(name: ptr) -> ptr { return Os.symbol(library = "libc.so.6", name = name) }
-
-/// Reads or writes [count] bytes at [place] of [file], without the place that the handle has of its own. Returns how
-/// many, or -1.
-export positional fn move_at(file: u64, place: u64, bytes: ptr, count: u64, writes: bool) -> i64 {
-  if Os.system == "win" {
-    let moves = kernel(name = if writes then "WriteFile" else "ReadFile")
-    if moves == null { return -1 }
-    var done: u64 = 0
-    while done < count bound greatest(u32) {
-      let some = u32(min(count - done, 1 << 24))
-      let at = wrap(place + done)
-      let overlapped = stack(32)
-      store(u64, overlapped + 16, at)
-      let got = stack(8)
-      let is_moved = write_file(
-        at = moves,
-        file = ptr(file),
-        from = bytes + done,
-        count = some,
-        written = got,
-        place = overlapped,
-      ) != 0
-      let moved = load(u32, got)
-      if not is_moved or moved == 0 { return if writes then -1 else (i64(done) else -1) }
-      done = sat(done + moved)
-      if not writes { break }
-    }
-    return i64(done) else -1
-  }
-  let moves = libc(name = if writes then "pwrite" else "pread")
-  if moves == null { return -1 }
-  var done: u64 = 0
-  while done < count bound greatest(u32) {
-    let moved = move_place(
-      at = moves,
-      file = wrap(i32(wrap(u32(wrap(file - 1))))),
-      bytes = bytes + done,
-      count = min(count - done, 1 << 24),
-      place = i64(wrap(place + done) & 0x7FFFFFFFFFFFFFFF),
-    )
-    if moved <= 0 { return if writes or moved < 0 then -1 else (i64(done) else -1) }
-    done = sat(done + u64(moved))
-    if not writes { break }
-  }
-  return i64(done) else -1
-}
 
 /// Has the shell run [line] for [patience] ms at most, and gives what it wrote to its standard output in [to]. Returns
 /// how many bytes, or -1 if it did not start, took too long or wrote more. The code that it ended with goes to [code].
@@ -359,19 +312,13 @@ export positional fn show(url: [u8]) -> bool {
   return run_linux(all, &stack([u8; 1024]), 10000, code) >= 0 and load(u32, code) == 0
 }
 
-foreign c { fn standard_handle(which: u32) -> ptr }
-
 /// Reads a line that the user types, without its end. Returns -1 if there is none.
 export positional fn read_line(to: &[u8]) -> i64 {
-  var file: u64 = 1      // The descriptor 0, by the count of [Os].
-  if Os.system == "win" {
-    let handles = kernel(name = "GetStdHandle")
-    if handles == null { return -1 }
-    file = u64(standard_handle(at = handles, which = 0xFFFFFFF6))
-  }
+  let why = stack(SystemErrors.Failure)
   var count: u64 = 0
   while count < length(to) bound greatest(u32) {
-    let got = Os.read(file = file, to = &to[count..count + 1]) else { return -1 }
+    // One at a time: what comes behind the line is for who reads next.
+    let got = Console.read(&to[count..count + 1], &why) else { return -1 }
     if got == 0 { return if count == 0 then -1 else i64(count) }
     if to[count] == '\n' { break }
     count += 1

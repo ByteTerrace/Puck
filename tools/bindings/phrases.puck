@@ -1,18 +1,24 @@
-/// Texts that the generators of bindings put together, and the folder of the checkout that they work on. The module is
-/// raw because [Shell] is.
+/// Texts that the generators of bindings put together, the files that they read, and the folder of the checkout that
+/// they work on. The module is raw because Program is.
 raw module Phrases
+import Console
+import FileSystem
 import Lists
 import Paths
-import Shell
+import Program
+import SystemErrors
 import Texts
 
+/// A text in a list. Views of views can live in no struct of their own.
+export struct Phrase { text: [u8] = "" }
+
 /// Puts all of [parts] behind [to].
-export positional fn add(m: &Shell.Shell, to: &Lists.List(u8), parts: [[u8]]) {
+export positional fn add(m: &Program.Program, to: &Lists.List(u8), parts: [[u8]]) {
   for one in parts { m.room.push_all(&to, one) }
 }
 
 /// [number] with `0x` and capital digits.
-export positional fn hexadecimal(m: &Shell.Shell, number: u128) -> [u8] {
+export positional fn hexadecimal(m: &Program.Program, number: u128) -> [u8] {
   let digits = stack([u8; Texts.longest_number])
   return m.room.joined(["0x", Texts.hexadecimal(value = number, least = 1, capitals = true, to = digits)])
 }
@@ -25,20 +31,51 @@ export positional fn next_number(r: &Texts.Cursor) -> u32? {
   return u32(min(number, greatest(u32)))
 }
 
+// The most bytes of a file that the generators read. The metadata of Windows has some 25 million.
+const most: u64 = 1 << 30
+
+/// What the file at [path] holds, or `none` and the reason in [why].
+export positional fn read(m: &Program.Program, path: [u8], why: &SystemErrors.Failure) -> [u8]? {
+  return FileSystem.read(path, most, &m.room, &why)
+}
+
+/// Whether there is a file at [path], or behind a link there, as in the folders of a Linux.
+export positional fn is_file(path: [u8]) -> bool {
+  return FileSystem.kind_behind(path, stack(SystemErrors.Failure)) == .file
+}
+
+/// The value of the variable [name], or nothing.
+export positional fn variable(m: &Program.Program, name: [u8]) -> [u8] {
+  return m.environment.variable(name, &m.room, stack(SystemErrors.Failure)) else ""
+}
+
+/// Puts the paths of the folders right in [folder] behind [to]. One that is not there has none. Returns `false` once it
+/// said why it cannot read their names.
+export positional fn folders_in(m: &Program.Program, folder: [u8], to: &Lists.List(Phrase)) -> bool {
+  let why = stack(SystemErrors.Failure)
+  let all = stack(Lists.List(FileSystem.Entry))
+  let is_whole = FileSystem.list(folder, &m.room, &all, &why) or why.kind == .absent
+  for one in all.used() { if one.kind == .folder { m.room.push(&to, Phrase(text = one.path)) } }
+  if is_whole { return true }
+  Console.write_error(m.room.joined(["cannot read the folder `", folder, "`: ", m.reason(&why), "\n"]))
+  return false
+}
+
 /// The folder of the checkout: the nearest above the folder that the command runs in, or above the program. Empty if
 /// there is none.
-export positional fn home(m: &Shell.Shell) -> [u8] {
-  if let there = above(&m, m.here) { return there }
-  if let there = above(&m, Paths.folder_of(m.own_path())) { return there }
+export positional fn home(m: &Program.Program) -> [u8] {
+  let why = stack(SystemErrors.Failure)
+  if let there = above(&m, m.environment.whole_path("", &m.room, &why) else "") { return there }
+  if let there = above(&m, Paths.folder_of(m.environment.own_path(&m.room, &why) else "")) { return there }
   return ""
 }
 
 const sign: [u8] = "/src/std/memory/memory.puck"
 
-positional fn above(m: &Shell.Shell, from: [u8]) -> [u8]? {
+positional fn above(m: &Program.Program, from: [u8]) -> [u8]? {
   var at = from
   for _ in 0..64 {
-    if Shell.is_file(m.room.joined([at, sign])) { return at }
+    if is_file(m.room.joined([at, sign])) { return at }
     if at == "" { break }
     at = Paths.folder_of(at)
   }

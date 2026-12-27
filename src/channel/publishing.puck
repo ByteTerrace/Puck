@@ -3,15 +3,16 @@
 /// it starts over from that one. The module is raw because [Signing] and the connection are.
 raw module Publishing
 import ChannelDownloads
+import Console
 import HttpConnections
 import Keys
 import Lists
 import P384
 import Papers
 import Pe
+import Program
 import Release
 import Sha256
-import Shell
 import Signing
 import Texts
 
@@ -40,7 +41,7 @@ export struct Answer { status: u32 tag: [u8] body: [u8] }
 /// answer.
 export fn ask(
   p: &Publisher,
-  m: &Shell.Shell,
+  m: &Program.Program,
   method: [u8],
   target: [u8],
   headers: [u8],
@@ -70,28 +71,28 @@ export fn ask(
     if p.connection.send(text.used()) and p.connection.send(body) and p.read_answer(&m, method, &to) { return true }
     p.connection.close()
   }
-  Shell.warn("puck-channel: no answer from `")
-  Shell.warn(p.server)
-  Shell.warn("`\n")
+  Console.write_error("puck-channel: no answer from `")
+  Console.write_error(p.server)
+  Console.write_error("`\n")
   return false
 }
 
-positional fn read_answer(p: &Publisher, m: &Shell.Shell, method: [u8], to: &Answer) -> bool {
+positional fn read_answer(p: &Publisher, m: &Program.Program, method: [u8], to: &Answer) -> bool {
   let h = stack(HttpConnections.Head)
-  if p.connection.read_head(&m, &h) != .none or h.status == 0 { return false }
+  if p.connection.read_head(&m.room, &h) != .none or h.status == 0 { return false }
   to.status = h.status
   to.tag = h.header("ETag") else ""
   to.body = ""
   let count = h.length else 0
   if method != "HEAD" and count > 0 {
-    to.body = p.connection.read_body(&m, count) else { return false }
+    to.body = p.connection.read_body(&m.room, count) else { return false }
   }
   if h.header_is("Connection", "close") { p.connection.close() }
   return true
 }
 
 /// Says which request failed, and how. Returns `false`.
-export positional fn failed(m: &Shell.Shell, method: [u8], target: [u8], a: &Answer) -> bool {
+export positional fn failed(m: &Program.Program, method: [u8], target: [u8], a: &Answer) -> bool {
   let to = stack(Lists.List(u8))
   m.room.push_all(&to, "puck-channel: `")
   m.room.push_all(&to, method)
@@ -101,19 +102,19 @@ export positional fn failed(m: &Shell.Shell, method: [u8], target: [u8], a: &Ans
   m.room.push_number(&to, a.status)
   m.room.push_all(&to, "\n")
   m.room.push_all(&to, a.body)
-  Shell.warn(to.used())
+  Console.write_error(to.used())
   return false
 }
 
 positional fn refused(why: [u8]) -> bool {
-  Shell.warn("puck-channel: ")
-  Shell.warn(why)
-  Shell.warn("\n")
+  Console.write_error("puck-channel: ")
+  Console.write_error(why)
+  Console.write_error("\n")
   return false
 }
 
 /// Publishes [products] and says the new head. Returns `false` once it said why it did not.
-export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product], stamping: &Stamping) -> bool {
+export positional fn publish(p: &Publisher, m: &Program.Program, products: &[Product], stamping: &Stamping) -> bool {
   let signer = stack(Release.Certificate)
   let parsed = Release.certificate(text = p.certificate, c = &signer)
   if parsed != .none { return refused(Papers.told(parsed)) }
@@ -176,7 +177,7 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
       m.room.push_all(&to, " ")
       m.room.push_all(&to, digits)
       m.room.push_all(&to, "\n")
-      Shell.say(to.used())
+      Console.write(to.used())
       return true
     }
     if swap.status != 412 and swap.status != 409 { return failed(&m, "PUT", head_path, &swap) }
@@ -185,7 +186,7 @@ export positional fn publish(p: &Publisher, m: &Shell.Shell, products: &[Product
 }
 
 // Gives the server what the lines of [missing] name, of [products] and the certificate, whose hash is [signer].
-positional fn supply(p: &Publisher, m: &Shell.Shell, products: &[Product], signer: [u8], missing: [u8]) -> bool {
+positional fn supply(p: &Publisher, m: &Program.Program, products: &[Product], signer: [u8], missing: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = missing))
   while length(r.rest) > 0 bound 1048576 {
     let digits = r.read_part('\n')
@@ -196,7 +197,7 @@ positional fn supply(p: &Publisher, m: &Shell.Shell, products: &[Product], signe
   return true
 }
 
-positional fn upload(p: &Publisher, m: &Shell.Shell, digits: [u8], bytes: [u8]) -> bool {
+positional fn upload(p: &Publisher, m: &Program.Program, digits: [u8], bytes: [u8]) -> bool {
   let path = m.room.joined(["/o/", digits])
   let put = stack(Answer)
   let kind = "Content-Type: application/octet-stream\r\n"
@@ -209,7 +210,7 @@ const kinds: [[u8]] = ["host", "node", "world", "code"]
 // Writes the signed manifest of [products] behind [parent], whose sequence is zero if there is none.
 positional fn manifest(
   p: &Publisher,
-  m: &Shell.Shell,
+  m: &Program.Program,
   parent: &Release.Manifest,
   parent_name: [u8; 32],
   products: &[Product],
@@ -224,7 +225,7 @@ positional fn manifest(
   m.room.push_all(&to, "\n")
   for kind in kinds {
     // A line sorts as its name does, since a space sorts before all that a name can have.
-    let lines = stack(Lists.List(Shell.Path))
+    let lines = stack(Lists.List(Papers.Line))
     for i in 0..length(products) {
       let one = &products[i]
       if one.kind != kind { continue }
@@ -235,17 +236,17 @@ positional fn manifest(
         m.room.push_all(&line, one.plan)
       }
       put_product(&m, &line, &one)
-      m.room.push(&lines, Shell.Path(text = line.used()))
+      m.room.push(&lines, Papers.Line(text = line.used()))
     }
     let sorted = &lines.used()
-    m.sort_paths(&sorted)
+    Papers.sort(&m.room, &sorted)
     for one in sorted {
       m.room.push_all(&to, kind)
       m.room.push_all(&to, " ")
       m.room.push_all(&to, one.text)
     }
   }
-  let lines = stack(Lists.List(Shell.Path))
+  let lines = stack(Lists.List(Papers.Line))
   for i in 0..length(products) {
     let one = &products[i]
     if one.kind != "object"
@@ -255,10 +256,10 @@ positional fn manifest(
     let line = stack(Lists.List(u8))
     m.room.push_all(&line, one.name)
     put_product(&m, &line, &one)
-    m.room.push(&lines, Shell.Path(text = line.used()))
+    m.room.push(&lines, Papers.Line(text = line.used()))
   }
   let sorted = &lines.used()
-  m.sort_paths(&sorted)
+  Papers.sort(&m.room, &sorted)
   var last: [u8] = ""
   for one in sorted {
     if one.text == last { continue }
@@ -274,7 +275,7 @@ positional fn manifest(
   return Papers.signed_text(&m, to.used(), p.secret)
 }
 
-positional fn put_product(m: &Shell.Shell, to: &Lists.List(u8), one: &Product) {
+positional fn put_product(m: &Program.Program, to: &Lists.List(u8), one: &Product) {
   m.room.push_all(&to, " ")
   m.room.push_all(&to, one.digits)
   m.room.push_all(&to, " ")
@@ -286,7 +287,7 @@ positional fn put_product(m: &Shell.Shell, to: &Lists.List(u8), one: &Product) {
 
 /// Whether [host] may be released for [platform]: it must not have the test root, whose private key is no secret, and
 /// one for Windows needs a manifest and a version to stamp. Says why not.
-export positional fn may_release(m: &Shell.Shell, platform: [u8], host: [u8]) -> bool {
+export positional fn may_release(m: &Program.Program, platform: [u8], host: [u8]) -> bool {
   if Keys.has_test_root(host) {
     return refused("REL22 the host has the public test root. Link it with the owner's root (`src/host/root.puck`)")
   }
@@ -297,7 +298,7 @@ export positional fn may_release(m: &Shell.Shell, platform: [u8], host: [u8]) ->
 }
 
 /// [host] without a signature, and with [version] and [text] unless [version] is empty.
-export positional fn stamped(m: &Shell.Shell, host: [u8], version: [u8], text: [u8]) -> [u8]? {
+export positional fn stamped(m: &Program.Program, host: [u8], version: [u8], text: [u8]) -> [u8]? {
   let told = stack(Texts.Writer)
   let made = Pe.stamp(file = host, version = version, text = text, from = &m.room.from, told = &told) else {
     return none
@@ -309,7 +310,7 @@ export positional fn stamped(m: &Shell.Shell, host: [u8], version: [u8], text: [
 // before, that one stays, since a new one has every player start anew.
 positional fn host(
   p: &Publisher,
-  m: &Shell.Shell,
+  m: &Program.Program,
   parent: &Release.Manifest,
   parent_name: [u8; 32],
   given: [u8],

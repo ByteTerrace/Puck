@@ -7,10 +7,12 @@
 raw module Ciphers
 import Base64
 import Bytes
+import FileSystem
 import Os
-import Surroundings
 import Sha256
 import Sha384
+import Surroundings
+import SystemErrors
 import Texts
 import Views
 
@@ -58,16 +60,12 @@ positional fn text_at(at: ptr, count: u64) -> [u8] {
 positional fn text_of(key: &Surroundings.Key, room: &[u8]) -> [u8] {
   let own = text_at(key.text, key.text_count)
   if length(own) > 0 or key.path == null { return own }
-  let file = Os.open_read(path = key.path)
-  if file == 0 { return "" }
-  var count: u64 = 0
-  while count < length(room) bound greatest(u32) {
-    let got = Os.read(file = file, to = &room[count..]) else 0
-    if got == 0 { break }
-    count = min(sat(count + got), length(room))
-  }
-  Os.close(file = file)
-  return room[0..count]
+  let f = stack(FileSystem.File)
+  let why = stack(SystemErrors.Failure)
+  if not FileSystem.open(&f, Bytes.borrow_c_string(p = key.path), .reads, &why) { return "" }
+  let count = FileSystem.read_at(&f, 0, &room, &why) else 0
+  let _ = FileSystem.close(&f, &why)
+  return room[0..count] else ""
 }
 
 // The bytes of the first part of [text] whose label ends with [label], in [to], and the label itself.
