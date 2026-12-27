@@ -13,6 +13,7 @@ import Kinds
 import Operators
 import Pir
 import Roots
+import TellEffects
 import TellTypes
 
 // What the operator of a step like [op] gives that always may run, and lies in [range].
@@ -98,7 +99,7 @@ export positional fn product(c: &Checking.Checking, a: Checking.Found, b: Checki
     // PIR doubles only words of 64 bits. The ordinary product in four words holds all of this one.
     let kind = if a.kind == .u128 then Kinds.Kind.u256 else Kinds.Kind.i256
     let range = Bounds.result(.multiply, c.range(a), c.range(b))
-    c.outside("arithmetic past 128 bits in the function body")
+    c.outside(TellEffects.past_128)
     return Operators.work(&c, free(.multiply, range), Operators.turn(&c, a, kind), Operators.turn(&c, b, kind))
   }
   let range = Bounds.result(.multiply, c.range(a), c.range(b))
