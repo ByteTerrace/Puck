@@ -10,6 +10,7 @@ import Fingerprints
 import Lists
 import Located
 import Shell
+import Texts
 import Views
 
 // Names arrive in arena order. Keep just the last one and its field across
@@ -93,6 +94,15 @@ export positional fn tell(m: &Shell.Shell, map: &Located.Map, one: [u8], other: 
       wrap(bytes += 1)
       let named = stack(Located.Named)
       Located.name_at(&names, &map, u32(start + k), true, &named)
+      // Located names the start of each handle word. The first differing
+      // byte can be further in, e.g. when slot 0 changes to slot 256.
+      let at = u32(start + k)
+      if at % 4 != 0 and Texts.ends_with(text = named.text, end = ".population") {
+        let word = stack(Located.Named)
+        Located.name_at(&names, &map, at - at % 4, true, &word)
+        let field = stack(Located.Found)
+        if not Located.find(&names, &map, named.text, &field) { named.text = word_name(named.text, word.text) }
+      }
       let more = t.here
       if not t.begins(&m.room, named.text) { continue }
       if t.fields > 1 { end_line(&m, more) }
@@ -120,6 +130,20 @@ export positional fn tell(m: &Shell.Shell, map: &Located.Map, one: [u8], other: 
     ],
   ))
   return places
+}
+
+// Do not rename an ordinary byte field called population beside another field.
+positional fn word_name(byte: [u8], word: [u8]) -> [u8] {
+  let base = byte[0..sat(length(byte) - length(".population"))]
+  if not Texts.starts_with(text = word, front = base) { return byte }
+  let tail = word[length(base)..] else ""
+  return if tail == ".slot" or tail == ".generation" then word else byte
+}
+
+example {
+  word_name("Pins.id.population", "Pins.id.slot") == "Pins.id.slot"
+  word_name("Pins.id.population", "Pins.id.generation") == "Pins.id.generation"
+  word_name("Pins.id.population", "Pins.other.slot") == "Pins.id.population"
 }
 
 // The field of an instance that a name is of: `Court.at` of `Court.at[3].x`.
