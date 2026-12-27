@@ -1,8 +1,8 @@
-/// Paths as text: which part names the file, which the folder, and one path from the root on. Nothing here asks a system
-/// whether a path leads anywhere.
+/// Paths as text: which part names the file, which the folder, and one path from the root on. Nothing here asks a
+/// system whether a path leads anywhere.
 ///
-/// Systems differ in what stands between the parts and in what a path can begin with ([Rules]). A path from the root
-/// on says itself whose it is: `/a/b` is one of Linux, where `\` is a letter like any other, and `C:/a/b` and
+/// Systems differ in what stands between the parts and in what a path can begin with ([Rules]). A path from the root on
+/// says itself whose it is: `/a/b` is one of Linux, where `\` is a letter like any other, and `C:/a/b` and
 /// `//server/share/a` are of Windows, where `\` means the same as `/`. So [whole] goes by the folder that a path is
 /// meant from. Of `a\b` alone nobody can tell, and [name_of] and [folder_of] take it for one of Windows: make a path
 /// [whole] before you take it apart, if it is what somebody typed.
@@ -60,8 +60,7 @@ fn front_end(path: [u8], rules: Rules) -> u64 in 0..=length(path) {
 }
 
 // Where the last part of [path] begins, behind its front.
-fn name_at(path: [u8]) -> u64 in 0..=length(path) {
-  let rules = rules_of(path)
+fn name_at(path: [u8], rules: Rules) -> u64 in 0..=length(path) {
   let root = front_end(path = path, rules = rules)
   var from = root
   for k in root..length(path) { if is_between(c = path[k], rules = rules) { from = k + 1 } }
@@ -69,13 +68,19 @@ fn name_at(path: [u8]) -> u64 in 0..=length(path) {
 }
 
 /// Returns the last part of [path], or an empty one if it ends with a `/` or is a root.
-export positional fn name_of(path: [u8]) -> [u8] { return path[name_at(path = path)..] }
+export positional fn name_of(path: [u8]) -> [u8] { return name_by(path, rules_of(path)) }
+
+/// Returns [name_of] of a path that goes by [rules], for who knows them.
+export positional fn name_by(path: [u8], rules: Rules) -> [u8] { return path[name_at(path = path, rules = rules)..] }
 
 /// Returns [path] without its last part and the `/` before that, but with the `/` of a root: the folder of `/a` is `/`,
 /// and that of `C:/a` is `C:/`. That of a name alone and that of a root are empty.
-export positional fn folder_of(path: [u8]) -> [u8] {
-  let at = name_at(path = path)
-  let root = front_end(path = path, rules = rules_of(path))
+export positional fn folder_of(path: [u8]) -> [u8] { return folder_by(path, rules_of(path)) }
+
+/// Returns [folder_of] of a path that goes by [rules], for who knows them.
+export positional fn folder_by(path: [u8], rules: Rules) -> [u8] {
+  let at = name_at(path = path, rules = rules)
+  let root = front_end(path = path, rules = rules)
   if root == length(path) { return "" }
   return path[0..if at > root then sat(at - 1) else at] else ""
 }
@@ -92,6 +97,7 @@ example {
   name_of("//a") == "a" and folder_of("//a") == "//" and folder_of("//") == ""
   // A letter of a name on Linux, and between two parts on Windows.
   name_of("/a/b\\c") == "b\\c" and name_of("D:/a/b\\c") == "c"
+  name_by("a\\b", .linux) == "a\\b" and folder_by("a\\b", .linux) == "" and name_by("a\\b", .windows) == "b"
   is_whole("/a") and is_whole("C:/a") and is_whole("C:\\") and is_whole("\\\\server\\share")
   not is_whole("C:") and not is_whole("C:a") and not is_whole("\\a") and not is_whole("a/b") and not is_whole("")
 }
@@ -148,7 +154,18 @@ fn same_word(a: [u8], b: [u8]) -> bool {
 }
 
 const odd: [[u8]] = [
-  "NUL", "nul.txt", "Com1", "LPT9.a.b", "com¹", "aux .txt", "CONIN$", "a.", "a ", "a:b", "a?", "a\\b"
+  "NUL",
+  "nul.txt",
+  "Com1",
+  "LPT9.a.b",
+  "com¹",
+  "aux .txt",
+  "CONIN$",
+  "a.",
+  "a ",
+  "a:b",
+  "a?",
+  "a\\b",
 ]
 const plain: [[u8]] = ["NULL", "com", "com10", "com0", "console", ".a", "a.b", "é", " a"]
 const nameless: [[u8]] = ["", ".", "..", "a\0", "a/b"]
