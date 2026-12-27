@@ -185,8 +185,8 @@ export struct Writer {
   shades: bool              /// Whether a shader runs this.
   moment: Modules.Reads     /// Inside `shown(..)` and its like, which snapshot a load of the state reads.
   draws: bool               /// Whether random numbers can be drawn here.
-  /// Whether what is worked out is the value of a constant by itself, and no block: that has no memory, no `match`
-  /// and no slice.
+  /// Whether what is worked out is the value of a constant by itself, and no block: that has no memory, no `match` and
+  /// no slice.
   is_expression: bool
   is_constant: bool         /// Whether a constant is worked out,
   gives: u32                /// and the type of what a `return` in its block gives.
@@ -292,6 +292,12 @@ export positional fn is_for_several(c: &Writer) -> bool {
   let at = if c.is_test then c.test.of else c.function
   let f = &c.s.m.functions.used()[at] else &nothing
   return f.opens != 0 or f.whole != nowhere
+}
+
+/// Stops where a construct of two ways got a third one: the reader began one of them twice, and what stands in it would
+/// be left out without a word.
+export positional fn asks_ways(c: &Writer) {
+  if let node = c.draft.third_way { Subjects.stop(&c.s, node, "a construct of two ways got a third one") }
 }
 
 /// What stands for something with a mistake.
