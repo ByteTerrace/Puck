@@ -2630,31 +2630,103 @@ property(a: u32 in 0..Utf8.scalar_end, b: u32 in 0..Utf8.scalar_end) {
   is_name_before(x[0..one.length], y[0..other.length]) == is_before
 }
 
-/// Returns which of [count] things is number [nth] in the order of [is_before], or `none` if two are alike. It compares
-/// each with all others, since there is no room to sort them in.
-export positional fn next_of(count: u64, nth: u64, is_before: fn(a: u64, b: u64) -> bool) -> u64? where result < count {
-  for i in 0..count bound Views.most {
-    var before: u64 = 0
+/// So many names of one object are sorted. Of more, each place is found by a walk over all of them.
+export const most_sorted: u64 = 2048
+
+/// Returns which of [count] things is number [nth] in the order of [is_before], or `none` if two are alike. It is asked
+/// for each [nth] from 0 on, with what it gave for the one before as [last], and with the same [order]. Up to half as
+/// many things as [order] has places are sorted at the first of these, in one half of it with the other one as room,
+/// and two that are alike are told there. Of more, each call walks over all of them, and tells of two where their turn
+/// comes.
+export positional fn next_in_order(
+  order: &[u32],
+  count: u64,
+  nth: u64,
+  last: u64,
+  is_before: fn(a: u64, b: u64) -> bool,
+) -> u64? where result < count {
+  let half = length(order) / 2
+  if count > half {
+    var best: u64 = 0
+    var is_found = false
     var is_alone = true
-    for k in 0..count bound Views.most {
-      if is_before(a = k, b = i) {
-        before = before + 1
-      } else if k != i and not is_before(a = i, b = k) {
+    for i in 0..count bound Views.most {
+      if nth != 0 and not is_before(a = last, b = i) { continue }
+      if not is_found or is_before(a = i, b = best) {
+        best = i
+        is_found = true
+        is_alone = true
+      } else if not is_before(a = best, b = i) {
         is_alone = false
       }
     }
-    if not is_alone { return none }
-    if before == nth { return i }
+    if is_found and is_alone and best < count { return best }
+    return none
   }
-  return none
+  let places = &order[0..count]
+  if nth == 0 {
+    for i in 0..count { places[i] = wrap(u32(i)) }
+    Sorts.sort(items = places, room = &order[half..half + count], less = (a, b) { is_before(a = a, b = b) })
+    // Those that are alike stand beside each other now.
+    for k in 1..count { if not is_before(a = places[k - 1], b = places[k]) { return none } }
+  }
+  let one = places[nth] else { return none }
+  if one >= count { return none }
+  return one
 }
 
-/// Returns the place in [all] of the entry whose name is number [nth] in the canonical order, or `none` if two have the
-/// same.
-export positional fn next_entry(all: [Entry(T)], nth: u64) -> u64? where T in any where result < length(all) {
-  return next_of(length(all), nth, (a, b) {
-    if a >= length(all) or b >= length(all) { false } else { is_name_before(all[a].name, all[b].name) }
-  })
+workload(n: u32 in 1..=20, seed: u64) {
+  let keys = stack([u64; 20])
+  for i in 0..n { keys[i] = hash(i, seed) }
+  next_in_order(stack([u32; 40]), n, 0, 0, (a, b) { (keys[a] else 0) < (keys[b] else 0) })
+}
+
+// The last two stand in the other order by their bytes in UTF-8.
+const tried_names: [[u8]; 6] = ["b", "a", "ab", "", "\u{10000}", "\u{E000}"]
+
+// Which of [names] is number [nth] in the canonical order, by a plain search, if no two are alike.
+positional fn searched(names: [[u8]], nth: u64) -> u64? {
+  return first_position(for one in names where count(for other in names where is_name_before(other, one)) == nth)
+}
+
+// Whether [next_in_order] with [order] gives what that search does, or `none` at some place if [is_twice].
+positional fn is_as_searched(names: [[u8]], order: &[u32], is_twice: bool) -> bool {
+  var last: u64 = 0
+  for nth in 0..length(names) {
+    let one = next_in_order(&order, length(names), nth, last, (a, b) {
+      if a >= length(names) or b >= length(names) { false } else { is_name_before(names[a], names[b]) }
+    }) else { return is_twice }
+    if not is_twice and one != (searched(names, nth) else length(names)) { return false }
+    last = one
+  }
+  return not is_twice
+}
+
+// Sorted, and by walks for want of places.
+property(picks: u32 in 0..7776, n: u32 in 0..=5) {
+  let names = stack([[u8]; 5])
+  var left = picks
+  for i in 0..5 {
+    names[i] = tried_names[left % 6]
+    left /= 6
+  }
+  let all = names[0..n]
+  let is_twice = any(for i in 0..length(all) { any(for k in 0..i { all[k] == all[i] }) })
+  is_as_searched(all, stack([u32; 10]), is_twice) and is_as_searched(all, stack([u32; 2]), is_twice)
+}
+
+example {
+  let order = stack([u32; 6])
+  // A name that is there twice behind the first one.
+  let twice: [[u8]] = ["a", "b", "b"]
+  is_as_searched(twice, order, true) and is_as_searched(twice, stack([u32; 2]), true)
+  next_in_order(order, 3, 0, 0, (a, b) {
+    if a >= 3 or b >= 3 { false } else { is_name_before(twice[a] else "", twice[b] else "") }
+  }) == none
+  is_as_searched([], order, false)
+  // UTF-16 has the scalar with four bytes of UTF-8 first.
+  let units: [[u8]] = ["\u{E000}", "\u{10000}"]
+  searched(units, 0) == 1 and is_as_searched(units, order, false)
 }
 
 /// Returns whether the digits of [a] come before those of [b] in the canonical order of names.
@@ -2665,8 +2737,9 @@ export positional fn is_number_before(a: T, b: T) -> bool where T in integer {
 
 example {
   let keys: [u32] = [10, 9, 1]
-  next_of(3, 0, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 2
-  next_of(3, 2, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 1
+  let order = stack([u32; 6])
+  next_in_order(order, 3, 0, 0, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 2
+  next_in_order(order, 3, 2, 0, (a, b) { is_number_before(keys[a] else 0, keys[b] else 0) }) == 1
 }
 
 workload(a: u32, b: u32) { is_number_before(a, b) }
