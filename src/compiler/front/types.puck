@@ -267,8 +267,9 @@ export positional fn limits(t: &Table, type: u32) -> Bounds.Range {
     return Bounds.between(0, i256(max(length(t.parts(is.parts)), 1)) - 1)
   }
   if is.form == .measure and is.low == 0 { return Bounds.exactly(is.count) }
-  if is.low == 0 { return Bounds.full(is.kind) }
-  let kind = if is.form == .measure then .i256 else is.kind
+  let is_amount = is.form == .measure or (is.form == .open and is.marks & .number != .none)
+  if is.low == 0 { return Bounds.full(if is_amount then .u32 else is.kind) }
+  let kind = if is_amount then .i256 else is.kind
   return Bounds.Range(low = number_of(kind, t.run(is.low)), high = number_of(kind, t.run(is.high)))
 }
 

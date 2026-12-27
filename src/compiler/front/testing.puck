@@ -100,9 +100,16 @@ positional fn sides(c: &Checking.Checking, asked: u32) {
   let is = c.row(d.type_of(a)).is
   let is_number = (is.form == .plain and is.lanes == 1) or is.form == .choice
   if not is_number or c.row(d.type_of(b)).is.form != is.form { return }
-  write(&c, d.number(c.plain(.u32), Kinds.number(is.kind)), type_at)
-  write(&c, a, left_at)
-  write(&c, b, right_at)
+  // A sum can be more than its type has.
+  let is_long = is.kind.is_integer() and (d.is_loose(a) or d.is_loose(b))
+  write(&c, d.number(c.plain(.u32), Kinds.number(if is_long then .i256 else is.kind)), type_at)
+  write(&c, if is_long then low_bits(&c, a) else a, left_at)
+  write(&c, if is_long then low_bits(&c, b) else b, right_at)
+}
+
+// The number [value] as one of 256 bits.
+positional fn low_bits(c: &Checking.Checking, value: u32) -> u32 {
+  return c.draft.pure(Core.Step(op = .wrap, type = c.plain(.i256)), stack([value]))
 }
 
 /// Ends the test where [node] returns: by itself all is right, and else if [asked] holds.

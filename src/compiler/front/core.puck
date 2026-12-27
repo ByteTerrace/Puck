@@ -101,7 +101,7 @@ export enum Op {
   select             /// The second if the first holds, else the third. Both are there.
   hash               /// Hashes the first, from the second as the seed.
   rank               /// A word that has the order of the type.
-  bytes_of           /// How many bytes the type takes, as one of the type [Step.other].
+  bytes_of           /// How many bytes the type [Step.number] takes, which hangs on what is left open.
   amount             /// The number of a type that is one, which hangs on what is left open.
   positions          /// Which steps of a loop held, as bits: it is only in [Lifted].
   // ---- Values of several
@@ -222,14 +222,15 @@ export positional fn holds(op: Op, kind: Kinds.Kind) -> Holds {
   }
 }
 
-/// Whether a step that does [op] takes numbers that may lie outside of their type: it works with the exact ones, or asks
-/// something of them. Any other needs them in their type, which has to be proved before it.
+/// Whether a step that does [op] takes numbers that may lie outside of their type: it works with the exact ones or with
+/// their low bits, or asks something of them. Any other needs them in their type, which has to be proved before it.
 export positional fn takes_loose(op: Op) -> bool {
   return match op {
     add, subtract, multiply, divide, remainder, scale, quotient, negate, absolute, least, greatest, clamp { true }
     shift_right, bits_and, wrap, saturate, round, round_wrap, to_nearest, to_floor, root, select { true }
-    vector, lane, lane_at, insert, total, equal, unequal, less, at_most, greater, at_least { true }
-    check, assume, note, leave, again, answer, nothing { true }
+    vector, lane, lane_at, insert, total, equal, unequal, less, at_most, greater, at_least, offset { true }
+    // A loop counts to an end that can be one more than its type has.
+    check, assume, note, loop, leave, again, answer, nothing { true }
     else { false }
   }
 }
@@ -293,8 +294,8 @@ export flags Traits: u8 {
   counts = 1
   /// It is not in the source, so nothing is told of it.
   made = 2
-  /// A sum that a `wrap` or a `sat` takes, whose width nobody asks about.
-  loose = 4
+  /// A [Op.make] of members that the source puts together. What the type says of them is asked, and not known.
+  fresh = 4
   /// A [Op.loop] with a `bound`, whose number stands at [Step.number].
   limited = 8
   /// A [Op.branch] that is an `and`, an `or` or a choice of values, and no statement.

@@ -2735,16 +2735,6 @@ positional fn cut(
   // The place says the width where it takes whole numbers as many as these are.
   let has_place = kind.is_integer() and Operators.lanes_of(&c, type) == Operators.lanes_of(&c, found.type)
   let to = if has_place then Operators.bare(&c, type) else Operators.bare(&c, found.type)
-  if op == .saturate and not d.is_loose(found.value) and c.limits(found.type).within(c.limits(to)) {
-    c.tell(
-      .T019,
-      node,
-      "`sat` goes around one operation that can leave its type\nhelp: Put it around the sum, the product or the conversion itself.\nplaceholder: 0",
-      "",
-      "",
-    )
-    return c.broken()
-  }
   if let number = d.constant(found.value) {
     let full = Bounds.full(Operators.kind_of(&c, to))
     let made = if op == .wrap then Bounds.cyclic(Operators.kind_of(&c, to), number) else Bounds.saturate(Bounds.only(number), full).low
@@ -4569,7 +4559,9 @@ positional fn record_of(c: &Checking.Checking, node: u32, args: u32, type: u32, 
     if own == nowhere { return c.broken() }
     for m in 0..length(d.atoms_of(now[k].type)) { d.room.push(&atoms, d.atom(own, sat(u32(m)))) }
   }
+  let made_at = d.steps.count
   let at = d.make(made_type, atoms.used())
+  if let one = &d.steps.used()[made_at] { one.flags = one.flags | .fresh }
   Calling.keeps_facts(&c, at, made_type, node)
   return Operators.value(&c, at, made_type)
 }
@@ -4762,6 +4754,25 @@ positional fn convert(c: &Checking.Checking, node: u32, args: u32, type: u32) ->
 
 // ---- What the language has by names of its own
 
+// Whether [node] is an operation that can leave its type, or the name of what one gave, as a `sat` goes around it.
+positional fn saturates(c: &Checking.Checking, node: u32) -> bool {
+  let one = Typing.ungrouped(&c, node)
+  match c.kind(one) {
+    Binary {
+      let op = c.own(one)
+      return op == "+" or op == "-" or op == "*"
+    }
+    Unary { return c.own(one) == "-" }
+    Name { return c.draft.is_loose((c.draft.locals.get(c.draft.find(c.name(one, 0))) else Draft.Local()).value) }
+    Invoke {
+      let meant = c.spoken(c.name(c.first(one), 0))
+      let own = Builtins.row(if meant.means == .built_in then meant.at else 0)
+      return own.does == .absolute or own.does == .whole or own.does == .square or (own.does == .query and own.way == .sum)
+    }
+    else { return false }
+  }
+}
+
 // The call [node] of the row [at] of those names, with the arguments [args].
 positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, want: u32) -> Checking.Found {
   let own = Builtins.row(at)
@@ -4796,6 +4807,19 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
       let is_number = Operators.kind_of(&c, want).is_integer()
       let of = value(&c, one, if is_number then want else 0)
       let found = settled(&c, of, if is_number then want else c.plain(.i32), one)
+      let is_whole = found.is == .value and Operators.kind_of(&c, found.type).is_integer()
+      if becomes == .saturate and is_whole and not saturates(&c, one) {
+        c.tell(
+          .T019,
+          node,
+          if c.kind(Typing.ungrouped(&c, one)) == .Binary and c.own(Typing.ungrouped(&c, one)) == "/"
+              then "Division cannot saturate\nhelp: Remove `sat` from this division."
+              else "`sat` goes around one operation that can leave its type\nhelp: Put it around the sum, the product or the conversion itself.\nplaceholder: 0",
+          "",
+          "",
+        )
+        return c.broken()
+      }
       return cut(&c, found, becomes, want, node, one)
     }
     address { return Addressing.address(&c, node, one, address_of(&c, one)) }
@@ -4901,18 +4925,17 @@ positional fn size_of(c: &Checking.Checking, node: u32, args: u32) -> Checking.F
   let one = c.first(c.first(args))
   let is_name = c.kind(one) == .Name and d.find(c.name(one, 0)) != nowhere
   let type = if is_name then 0 else type_said(&c, one)
-  if type != 0 { return Operators.value(&c, d.pure(Core.Step(op = .bytes_of, type = type, other = long), []), long) }
+  if type != 0 { return Operators.value(&c, c.size(type), long) }
   let found = expression(&c, one, 0)
   if found.is == .broken { return found }
   let own = if found.is == .constant then Constants.value_of(&c, found, one) else found
   let all = shown(&c, own, one)
   if all.is_there {
-    let each = d.pure(Core.Step(op = .bytes_of, type = all.of, other = long), [])
-    let made = d.pure(Core.Step(op = .multiply, type = long), stack([all.count, each]))
+    let made = d.pure(Core.Step(op = .multiply, type = long), stack([all.count, c.size(all.of)]))
     return Operators.value(&c, made, long)
   }
   if own.is == .value or own.is == .place {
-    return Operators.value(&c, d.pure(Core.Step(op = .bytes_of, type = own.type, other = long), []), long)
+    return Operators.value(&c, c.size(own.type), long)
   }
   return Rooms.no_type_there(&c, node, one)
 }

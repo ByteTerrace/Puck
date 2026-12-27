@@ -453,6 +453,14 @@ export positional fn elements(c: &Checking, type: u32) -> u32 {
   return c.draft.number(long, is.count)
 }
 
+/// How many bytes a value of [type] takes.
+export positional fn size(c: &Checking, type: u32) -> u32 {
+  let row = c.row(type)
+  let long = c.plain(.u64)
+  if row.traits & .open == .none and row.is.form != .open { return c.draft.number(long, row.bytes) }
+  return c.draft.pure(Core.Step(op = .bytes_of, type = long, number = type), [])
+}
+
 /// The number [type] that a type takes, as a value of [as_type].
 export positional fn amount(c: &Checking, type: u32, as_type: u32) -> u32 depth 64 bound greatest(u32) {
   let d = &c.draft

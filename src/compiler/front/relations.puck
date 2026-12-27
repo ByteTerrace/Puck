@@ -174,6 +174,14 @@ export positional fn join(r: &Relations, atom: u32, other: u32) {
   r.narrow(b, was)
 }
 
+/// Has [atom] be the number [other] and lie in [range] again, as it was where a way left that alone leads on.
+export positional fn bring(r: &Relations, atom: u32, other: u32, range: Bounds.Range) {
+  r.room.push(&r.log, Undo(what = .same, atom = atom, other = r.same.get(atom) else atom))
+  let _ = r.same.set(index = atom, item = other)
+  r.room.push(&r.log, Undo(what = .range, atom = atom, range = r.ranges.get(atom) else Bounds.any))
+  let _ = r.ranges.set(index = atom, item = range)
+}
+
 /// The atom for the lane [lane] of the vector [value].
 export positional fn lane_of(r: &Relations, value: u32, lane: u32) -> u32 {
   let own = r.root(value)
