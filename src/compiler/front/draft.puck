@@ -17,6 +17,7 @@
 /// A step that only works something out is there once wherever its value can be seen: `v[i]` is one place however often
 /// it is written. Sums with a constant are brought into one form, `x + 1 + 1` and `2 + x` alike.
 module Draft
+import Bounds
 import Core
 import Edges
 import Exacts
@@ -208,9 +209,17 @@ export positional fn set_unit(d: &Draft, at: u32, unit: u32) {
   if let one = &d.values.used()[at] { one.unit = unit }
 }
 
-/// Says that the number of the value [at] may lie outside of its type.
-export positional fn loosen(d: &Draft, at: u32) {
-  if let one = &d.values.used()[at] { one.is_loose = true }
+// Whether the number of the value [at] may lie outside of the type [type].
+positional fn leaves(d: &Draft, at: u32, type: u32) -> bool {
+  let own = d.value(at)
+  let t = &d.types[0] else { return true }
+  return own.is_loose or (own.type != type and not t.limits(own.type).within(t.limits(type)))
+}
+
+// Has the value [made], of which a way gives [given], be as loose as that.
+positional fn loosened(d: &Draft, made: u32, given: u32) {
+  if given == nowhere or not d.leaves(given, d.type_of(made)) { return }
+  if let one = &d.values.used()[made] { one.is_loose = true }
 }
 
 /// Whether the number of the value [at] may lie outside of its type.
@@ -259,15 +268,32 @@ export positional fn put(d: &Draft, step: Core.Step, operands: [u32]) -> u32 {
   return d.room.put(&d.steps, own)
 }
 
-// Has the step [at] give a value of [type], behind those that it gives.
+// Has the step [at] give a value of [type], behind those that it gives. This is the one place that says whether its
+// number may lie outside of the type: it may unless the op says that it does not, or that it is as its operands are.
 positional fn give(d: &Draft, at: u32, type: u32, unit: u32) -> u32 {
   let own = &d.steps.used()[at] else { return nowhere }
-  let one = Core.Value(is = .result, type = type, of = at, nth = own.count, region = d.region, unit = unit)
+  let is_loose = match Core.holds(own.op, d.row(type).is.kind) {
+    no { true }
+    always { false }
+    by_all { any(for one in d.reads(own) { d.leaves(one, type) }) }
+    by_rest { any(for one in rest_of(d.reads(own)) { d.leaves(one, type) }) }
+  }
+  let one = Core.Value(
+    is = .result,
+    type = type,
+    of = at,
+    nth = own.count,
+    region = d.region,
+    unit = unit,
+    is_loose = is_loose,
+  )
   let made = d.room.put(&d.values, one)
   if own.count == 0 { own.value = made }
   own.count = sat(own.count + 1)
   return made
 }
+
+positional fn rest_of(all: [u32]) -> [u32] { return all[min(1, length(all))..] }
 
 /// Puts a step that gives one value of its type, and returns that.
 export positional fn work(d: &Draft, step: Core.Step, operands: [u32]) -> u32 {
@@ -308,7 +334,7 @@ export positional fn pure_in(d: &Draft, step: Core.Step, operands: [u32], unit: 
   return d.give(d.put(step, operands), step.type, unit)
 }
 
-/// The constant [number] of the type [type], which counts steps as [unit] says.
+/// The constant [number] of the type [type], which counts steps as [unit] says. It may lie outside of the type.
 export positional fn number_in(d: &Draft, type: u32, number: Edges.End, unit: u32) -> u32 {
   let next: u32 in 0..=Indexes.most = d.values.count else { return nowhere }
   let low: u64 = wrap(u64(number.at))
@@ -325,7 +351,14 @@ export positional fn number_in(d: &Draft, type: u32, number: Edges.End, unit: u3
   if let at = found { if at != next { return at } }
   if found == none { d.room.mark_short() }
   let at = d.room.put(&d.numbers, number)
-  return d.room.put(&d.values, Core.Value(is = .constant, type = type, of = at, unit = unit))
+  let t = &d.types[0] else { return nowhere }
+  return d.room.put(&d.values, Core.Value(
+    is = .constant,
+    type = type,
+    of = at,
+    unit = unit,
+    is_loose = unit == 0 and not Bounds.only(number).within(t.limits(type)),
+  ))
 }
 
 /// The whole number [number] of the type [type].
@@ -694,7 +727,7 @@ export positional fn close(d: &Draft, at: u32, types: [u32]) -> Spans.Span {
         let left = d.lefts.get(way) else Left()
         way = left.next
         let given = d.reads(d.step(left.step))[k] else nowhere
-        if d.is_loose(given) { d.loosen(made) }
+        d.loosened(made, given)
         if let row = &d.values.used()[made] { row.unit = d.value(given).unit }
       }
     }
@@ -749,7 +782,7 @@ export positional fn close(d: &Draft, at: u32, types: [u32]) -> Spans.Span {
       d.set(it.local, value)
     } else {
       let made = d.give(at, (d.locals.get(it.local) else Local()).type, d.value(value).unit)
-      if any(for w in 0..max(ways, 1) { d.is_loose(all[u64(w) * count + k] else nowhere) }) { d.loosen(made) }
+      for w in 0..max(ways, 1) { d.loosened(made, all[u64(w) * count + k] else nowhere) }
       if let own = &d.values.used()[made] { own.name = (d.locals.get(it.local) else Local()).name }
       d.set(it.local, made)
       d.room.push(&merged, k)

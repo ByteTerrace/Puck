@@ -48,6 +48,7 @@ export struct Given {
   types: &[Types.Table]
   others: &[Modules.Shown]
   here: u32
+  proves: bool = true       /// Whether what its code asks is proved. Who only calls it needs no more than its heads.
 }
 
 /// Reads the module that [given] says into [to], which has [with_tests] too if somebody runs them. Returns `false` if
@@ -64,6 +65,7 @@ export positional fn all(to: &Read, given: Given, with_tests: bool, by: &Pages.S
   c.book.supply.open(&to.kept.source)
   c.others = given.others
   c.here = given.here
+  c.proves = given.proves
   c.function = nowhere
   c.fails = nowhere
   c.m.exacts.pool = Wholes.Pool(words = c.kept.zeros(exact_words), used = 0, full = false)

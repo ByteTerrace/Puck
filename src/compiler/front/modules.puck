@@ -189,6 +189,7 @@ export struct Claim {
   node: u32 = nowhere
   said: u32 = 0             /// The words of the source that say it.
   of_result: bool = false   /// Whether it says something of the result.
+  is_end: bool = false      /// Whether it is where the range of the result ends.
 }
 
 /// That a function gives back the memory that a parameter leads to: that of the member at [path] of it, all or what was
@@ -249,6 +250,8 @@ export struct Module {
   name: u32
   is_raw: bool
   is_broken: bool           /// Whether something in it is wrong, so that others may miss what it would show.
+  stops: u32                /// What went wrong in the compiler itself, as a run, or 0,
+  stops_at: u32             /// and at which node.
   implements: u32           /// The interface that it implements, or 0,
   is_interface: bool        /// or whether it is one itself.
   state: u32                /// The type of its state, or 0.
@@ -283,6 +286,14 @@ export struct Shown {
   module: &[Module] = []
   is_interface: bool = false
   is_raw: bool = false
+}
+
+/// What the functions of a module say to those who call them.
+export struct Heads { functions: [Function] params: [Param] claims: [Claim] terms: [Term] }
+
+/// Those of the module [m].
+export positional fn heads(m: &Module) -> Heads {
+  return Heads(functions = m.functions.used(), params = m.params.used(), claims = m.claims.used(), terms = m.terms.used())
 }
 
 /// The meaning that the module [m] exports by the name [name].

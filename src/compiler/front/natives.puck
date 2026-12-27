@@ -329,7 +329,6 @@ positional fn whole(
   let type = Operators.spread(&c, c.plain(if to.is_integer() and to.bytes() <= 16 then to else .i64), lanes)
   let op: Core.Op = if own.op == .round then .to_nearest else .to_floor
   let made = c.draft.pure(Core.Step(op = op, type = type), stack([found.value]))
-  c.draft.loosen(made)
   return Operators.value(&c, made, type)
 }
 
@@ -518,7 +517,6 @@ positional fn square_root(
   }
   if kind.is_fixed() { let _ = c.draft.check(.positive, stack([own.value]), type, x, c.fails) }
   let made = c.draft.pure(Core.Step(op = .root, type = type, node = node), stack([own.value]))
-  if kind == .unit64 { c.draft.loosen(made) }
   return Operators.value(&c, made, type)
 }
 

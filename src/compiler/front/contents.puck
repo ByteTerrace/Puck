@@ -1,0 +1,310 @@
+/// What lies in memory where a walk stands, by the place and not by the address: whoever reads a place twice gets the
+/// same number, until something is written that may lie there too.
+///
+///     if v[i] < 4 { w[v[i]] = 0 }     // v[i] is one atom
+///
+/// A place is a [Spot]: a root, and the way from there through members and elements. Two that part on the way have
+/// nothing in common, as two members of a struct or `v[i]` and `v[i + 1]`. Which roots can be the same memory follows
+/// from what they are: room that the function made is its own until it is lent, two parameters can be one struct if
+/// their types allow it, and nobody writes a constant.
+///
+/// What nobody has read yet can have an atom too, so that what a struct says of its members is known of the ones that
+/// lie there ([content]). A module that works with addresses knows nothing of memory: other threads can write it.
+module Contents
+import Core
+import Lists
+import Relations
+import Supplies
+import Types
+import Views
+
+const nowhere: u32 = Core.nowhere
+
+const head_count: u64 = 256
+
+/// What a spot is.
+export enum Sort {
+  state          /// The state of the module, or for a [Spot.nth] of 1 the one before.
+  input          /// The input [Spot.nth].
+  room           /// What the step [Spot.nth] made in the frame.
+  constant       /// A text or a table, which nobody writes.
+  param          /// What the parameter [Spot.nth] leads to.
+  address        /// What the address leads to that the atom [Spot.nth] is.
+  unknown        /// Anything.
+  member         /// The member [Spot.nth] of the struct at [Spot.of], or what a variant of an enum holds.
+  element        /// The element of the array at [Spot.of] with the number that the atom [Spot.index] is, and [Spot.plus].
+  atom           /// The single value [Spot.nth] of what lies at [Spot.of] and has no members.
+}
+
+/// A place.
+export struct Spot {
+  is: Sort = .unknown
+  of: u32 = nowhere
+  nth: u32 = 0
+  index: u32 = nowhere
+  plus: i64 = 0
+  type: u32 = 0             /// The type of what lies there.
+}
+
+/// That the atom [atom] lies at the spot [spot].
+export struct Held { spot: u32 = 0 atom: u32 = 0 is_over: bool = false }
+
+/// Where a walk stood.
+export struct Mark { held: u32 = 0 over: u32 = 0 }
+
+export struct Contents {
+  room: Supplies.Supply
+  types: &[Types.Table]
+  is_raw: bool              /// Whether other threads can write, so that nothing is known.
+  spots: Lists.List(Spot)
+  next: Lists.List(u32)     // The spot before it with the same hash.
+  heads: &[u32]
+  of_value: Lists.List(u32) /// The spot that each value is, as a place, or [Core.nowhere] where nobody asked.
+  lent: Lists.List(bool)    /// Of each spot whether somebody else was given its address.
+  held: Lists.List(Held)
+  over: Lists.List(u32)     // The rows of [held] that ended, one after the other.
+}
+
+/// Begins with nothing known, for [count] values.
+export positional fn begin(c: &Contents, types: &[Types.Table], room: Supplies.Supply, count: u64, is_raw: bool) {
+  let empty = stack(Contents)
+  c = empty
+  c.types = types
+  c.room = room
+  c.is_raw = is_raw
+  c.heads = c.room.zeros(head_count)
+  Views.fill(to = c.heads, value = nowhere)
+  for _ in 0..u32(min(count, greatest(u32))) { c.room.push(&c.of_value, nowhere) }
+}
+
+/// What is known of the type [type].
+export positional fn row(c: &Contents, type: u32) -> Types.Row {
+  let types = &c.types[0] else { return Types.Row(is = Types.Type()) }
+  return types.row(type)
+}
+
+export positional fn mark(c: &Contents) -> Mark { return Mark(held = c.held.count, over = c.over.count) }
+
+/// Forgets what was learned since [to], and knows again what ended since.
+export positional fn go_back(c: &Contents, to: Mark) {
+  while c.over.count > to.over bound greatest(u32) {
+    let at = c.over.pop() else { break }
+    if let one = &c.held.used()[at] { one.is_over = false }
+  }
+  c.held.truncate(to.held)
+}
+
+// ---- Spots
+
+/// The number of the spot [it].
+export positional fn spot(c: &Contents, it: Spot) -> u32 {
+  let first = (rank(it.is) << 32) | it.of
+  let second = (u64(it.nth) << 32) | it.index
+  let row = hash(it.plus, hash(second, hash(first))) % head_count
+  var at = c.heads[row] else nowhere
+  while at != nowhere bound greatest(u32) {
+    if (c.spots.get(at) else Spot()) == it { return at }
+    at = c.next.get(at) else nowhere
+  }
+  let made = c.room.put(&c.spots, it)
+  c.room.push(&c.next, c.heads[row] else nowhere)
+  c.room.push(&c.lent, false)
+  if let head = &c.heads[row..][0..1] { head[0] = made }
+  return made
+}
+
+/// The spot [at].
+export positional fn show(c: &Contents, at: u32) -> Spot { return c.spots.get(at) else Spot() }
+
+/// The member [nth] of what lies at the spot [of], which has the type [type].
+export positional fn member(c: &Contents, of: u32, nth: u32, type: u32) -> u32 {
+  return c.spot(Spot(is = .member, of = of, nth = nth, type = type))
+}
+
+/// The spot of the single value [nth] of what lies at [at], which has the type [type].
+export positional fn leaf(c: &Contents, at: u32, type: u32, nth: u32) -> u32 {
+  var spot = at
+  var of = type
+  var left = nth
+  let types = &c.types[0] else { return at }
+  for _ in 0..Types.most_deep {
+    let is = types.row(of).is
+    if is.form != .record { break }
+    let parts = types.parts(is.parts)
+    let firsts = types.firsts(of)
+    var which: u64 = 0
+    for k in 0..min(length(parts), length(firsts)) { if firsts[k] <= left { which = k } }
+    let part = parts[which] else { break }
+    left = sat(left - (firsts[which] else 0))
+    spot = c.member(spot, sat(u32(which)), part.type)
+    of = part.type
+  }
+  let atoms = types.atoms(of)
+  if length(atoms) == 1 and atoms[0] == of { return spot }
+  return c.spot(Spot(is = .atom, of = spot, nth = left, type = atoms[left] else of))
+}
+
+// The spot from which the way to [at] begins.
+export positional fn root(c: &Contents, at: u32) -> u32 {
+  var one = at
+  while one != nowhere bound greatest(u32) {
+    let own = c.show(one)
+    if own.is != .member and own.is != .element and own.is != .atom { return one }
+    one = own.of
+  }
+  return at
+}
+
+// How far [at] is from its root.
+positional fn depth_of(c: &Contents, at: u32) -> u32 {
+  var count: u32 = 0
+  var one = at
+  while one != nowhere bound greatest(u32) {
+    let own = c.show(one)
+    if own.is != .member and own.is != .element and own.is != .atom { break }
+    wrap(count += 1)
+    one = own.of
+  }
+  return count
+}
+
+// The spot that is [count] steps nearer to the root.
+positional fn above(c: &Contents, at: u32, count: u32) -> u32 {
+  var one = at
+  for _ in 0..count { one = c.show(one).of }
+  return one
+}
+
+// ---- What can be the same memory
+
+// Whether a value of one of the types [a] and [b] can lie in one of the other.
+positional fn can_hold(c: &Contents, a: u32, b: u32) -> bool {
+  return a == b or (within(&c, a, b) else true) or (within(&c, b, a) else true)
+}
+
+positional fn within(c: &Contents, type: u32, one: u32) -> bool depth Types.most_deep bound greatest(u32) {
+  let types = &c.types[0] else { return true }
+  if type == one or types.row(type).same == types.row(one).same { return true }
+  let is = types.row(type).is
+  // Bytes can be read as numbers of any size.
+  if is.form == .plain { return false }
+  if is.form == .open or is.form == .none { return true }
+  if is.of != 0 and is.form != .view and is.form != .reference { return within(&c, is.of, one) else true }
+  if is.form != .record and is.form != .choice { return false }
+  return any(for part in types.parts(is.parts) where part.type != 0 { within(&c, part.type, one) else true })
+}
+
+// Whether two roots can be the same memory, or lie in each other.
+positional fn can_meet(c: &Contents, a: u32, b: u32) -> bool {
+  let x = c.show(a)
+  let y = c.show(b)
+  if x.is == .unknown or y.is == .unknown { return true }
+  if x.is == .constant or y.is == .constant { return false }
+  // Room of the function is nobody else's before somebody is given its address.
+  let is_own = x.is == .room or y.is == .room
+  if x.is == .room and y.is == .room { return false }
+  if is_own {
+    let own = if x.is == .room then a else b
+    let other = if x.is == .room then y else x
+    return other.is == .address and (c.lent.get(own) else true) and c.can_hold(x.type, y.type)
+  }
+  // What the world gives and the state of another module are written by neither.
+  if x.is == .input or y.is == .input { return x.is == .address or y.is == .address }
+  return c.can_hold(x.type, y.type)
+}
+
+/// Whether what lies at one of two spots can lie at the other as well.
+export positional fn meets(c: &Contents, r: &Relations.Relations, a: u32, b: u32) -> bool {
+  if a == b { return true }
+  let x = c.root(a)
+  let y = c.root(b)
+  if x != y { return c.can_meet(x, y) }
+  // Down both ways from the root, until they part.
+  let p = c.depth_of(a)
+  let q = c.depth_of(b)
+  for k in 1..=min(p, q) {
+    let one = c.show(c.above(a, sat(p - k)))
+    let other = c.show(c.above(b, sat(q - k)))
+    if one.is != other.is { return true }
+    if one.is != .element {
+      if one.nth != other.nth { return false }
+      continue
+    }
+    if one.index == other.index {
+      if one.plus != other.plus { return false }
+      continue
+    }
+    let apart = stack(Relations.Sum)
+    Relations.clear(&apart)
+    if one.index != nowhere { apart.put(r.root(one.index), 1) }
+    if other.index != nowhere { apart.put(r.root(other.index), -1) }
+    apart.more(i256(one.plus) - other.plus)
+    if r.is_apart(&apart) { return false }
+  }
+  return true
+}
+
+// ---- What lies there
+
+/// The atom that lies at the spot [at], or [Core.nowhere] where nobody knows one.
+export positional fn known(c: &Contents, at: u32) -> u32 {
+  if c.is_raw { return nowhere }
+  let all = c.held.used()
+  return first(for k in 0..length(all) where all[length(all) - 1 - k].spot == at and not all[length(all) - 1 - k].is_over {
+    all[length(all) - 1 - k].atom
+  }) else nowhere
+}
+
+/// Notes that the atom [atom] lies at the spot [at].
+export positional fn hold(c: &Contents, at: u32, atom: u32) {
+  if c.is_raw or atom == nowhere { return }
+  c.room.push(&c.held, Held(spot = at, atom = atom))
+}
+
+/// Forgets what lies wherever something at the spot [at] can.
+export positional fn written(c: &Contents, r: &Relations.Relations, at: u32) {
+  if c.is_raw { return }
+  for k in 0..c.held.count {
+    let one = c.held.get(k) else { break }
+    if one.is_over or not c.meets(&r, one.spot, at) { continue }
+    c.ends(k)
+  }
+}
+
+positional fn ends(c: &Contents, row: u32) {
+  if let one = &c.held.used()[row] { one.is_over = true }
+  c.room.push(&c.over, row)
+}
+
+/// Forgets what lies anywhere but in room of the function that nobody was lent.
+export positional fn all_written(c: &Contents) {
+  for k in 0..c.held.count {
+    let one = c.held.get(k) else { break }
+    let root = c.root(one.spot)
+    let is_own = c.show(root).is == .room and not (c.lent.get(root) else true)
+    if one.is_over or is_own or c.show(root).is == .constant { continue }
+    c.ends(k)
+  }
+}
+
+/// Forgets what lies behind an address that nobody follows to its root: what a call can reach through views.
+export positional fn reached(c: &Contents) {
+  for k in 0..c.held.count {
+    let one = c.held.get(k) else { break }
+    if one.is_over { continue }
+    let root = c.root(one.spot)
+    let is = c.show(root).is
+    let is_lent = is == .room and (c.lent.get(root) else true)
+    if is == .address or is == .unknown or is_lent { c.ends(k) }
+  }
+}
+
+/// Forgets all of it.
+export positional fn forgotten(c: &Contents) {
+  for k in 0..c.held.count { if not (c.held.get(k) else Held()).is_over { c.ends(k) } }
+}
+
+/// Notes that somebody was given the address of the spot [at].
+export positional fn lend(c: &Contents, at: u32) {
+  let _ = c.lent.set(index = c.root(at), item = true)
+}

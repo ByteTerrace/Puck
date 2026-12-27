@@ -13,6 +13,7 @@ import Exacts
 import Grammar
 import Growable
 import Kinds
+import Knowledge
 import Lists
 import Maps
 import Memory
@@ -146,6 +147,8 @@ export struct Checking {
   language: Maps.Map(u32, u32)  /// The number of each name that the language has, and 256 more for one of a type.
   given: Lists.List(Modules.Meaning)  /// What names stand for in the declaration that is read, the last one first.
   draft: Draft.Draft
+  proof: Knowledge.Knowledge  /// What is known of the numbers of the code that was written last.
+  proves: bool              /// Whether what code asks is proved.
   function: u32             /// The function that is written, or [nowhere].
   worked: Lists.List(Worked)
   brought: Maps.Map(u64, u32)  /// The number here of each function of another module that is called, by both numbers.
@@ -325,21 +328,10 @@ export positional fn limit(c: &Checking, value: Edges.End) -> u32 {
   return c.run(bytes)
 }
 
-/// Where a number of the type [type] lies, or each lane of a vector.
+/// Between which numbers one of the type [type] lies, or each lane of a vector ([Types.limits]).
 export positional fn limits(c: &Checking, type: u32) -> Bounds.Range {
-  let is = c.row(type).is
-  if is.low == 0 { return Bounds.full(is.kind) }
-  return Bounds.Range(low = c.limit_at(is.kind, is.low), high = c.limit_at(is.kind, is.high))
-}
-
-positional fn limit_at(c: &Checking, kind: Kinds.Kind, run: u32) -> Edges.End {
-  let bytes = c.text(run)
-  let number: u256 = Views.read_number(bytes, 0, 32, 0u256)
-  // A shorter run has its sign in its last bit.
-  let has = 8 * u32(min(length(bytes), 32))
-  let is_below = kind != .u256 and has < 256 and has > 0 and (number >> (has - 1)) & 1 != 0
-  let whole = if is_below then number | (greatest(u256) << has) else number
-  return Edges.read(kind, wrap(i256(whole)))
+  let types = &c.types[0] else { return Bounds.any }
+  return types.limits(type)
 }
 
 /// Whether [type] is a type at all, and no mistake.
@@ -495,6 +487,14 @@ export positional fn tell_at(c: &Checking, code: Said.Code, token: u32, say: [u8
   c.book.tell(code, at.start, at.end, say, first, second)
 }
 
+/// Notes a fault of the compiler itself at [node], which says nothing against the program: [why] is what went wrong. The
+/// first one stays.
+export positional fn stop(c: &Checking, node: u32, why: [u8]) {
+  if c.m.stops != 0 { return }
+  c.m.stops = c.run(why)
+  c.m.stops_at = node
+}
+
 /// What the language has by the name [name], whatever the module calls so.
 export positional fn spoken(c: &Checking, name: u32) -> Modules.Meaning {
   let at = c.language.get(name) else { return Modules.Meaning() }
@@ -503,7 +503,7 @@ export positional fn spoken(c: &Checking, name: u32) -> Modules.Meaning {
 }
 
 /// The whole number in the run [run], as [Types.Part.number] has it.
-export positional fn number_in_run(c: &Checking, run: u32) -> Edges.End { return c.limit_at(.i256, run) }
+export positional fn number_in_run(c: &Checking, run: u32) -> Edges.End { return Types.number_of(.i256, c.text(run)) }
 
 /// What stands for something with a mistake.
 export positional fn broken(c: &Checking) -> Found { return Found(is = .broken, type = c.unknown) }

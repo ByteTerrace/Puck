@@ -1097,7 +1097,6 @@ positional fn lane(c: &Checking.Checking, found: Checking.Found, nth: u32) -> Ch
   let step = d.maker(found.value)
   if step.op == .vector { if let one = d.reads(step)[nth] { return part_of(&c, found, one, single) } }
   let made = d.pure_in(Core.Step(op = .lane, type = single, number = nth), stack([found.value]), d.value(found.value).unit)
-  if d.is_loose(found.value) { d.loosen(made) }
   return part_of(&c, found, made, single)
 }
 
@@ -1907,13 +1906,11 @@ positional fn fitted_number(c: &Checking.Checking, own: Checking.Found, want: u3
     let at = Operators.number_in(&c, own, want, node)
     return if at == nowhere then c.broken() else Operators.value(&c, at, want)
   }
-  if own.is == .value and from.is_integer() and c.draft.is_loose(own.value) {
-    Operators.fits(&c, own.value, Operators.bare(&c, own.type), node)
-  }
+  in_own(&c, own, node)
   return own
 }
 
-/// What the value [found] is if an `else` stands behind it that takes what fails: what may be `none` is opened there.
+// What the value [found] is if an `else` stands behind it that takes what fails: what may be `none` is opened there.
 positional fn asked(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   if c.fails == nowhere or found.is != .value or c.row(found.type).is.form != .maybe { return found }
   return opened(&c, found, node)
@@ -2180,6 +2177,12 @@ positional fn as_stored(c: &Checking.Checking, found: Checking.Found, type: u32,
   return if at == nowhere then Checking.Found(is = .broken, type = type) else Operators.value(&c, at, type)
 }
 
+// Asks that the whole number [found] lies in its own type, if it may not.
+positional fn in_own(c: &Checking.Checking, found: Checking.Found, node: u32) {
+  if found.is != .value or not c.draft.is_loose(found.value) or not Operators.kind_of(&c, found.type).is_integer() { return }
+  Operators.fits(&c, found.value, Operators.bare(&c, found.type), node)
+}
+
 // Gives the name at [token] to what [found] is, of the type [type] if one is said. [part] is where the value stands.
 positional fn name_it(
   c: &Checking.Checking,
@@ -2255,6 +2258,8 @@ positional fn name_it(
       return
     }
     local.type = own.type
+    // A name that stays stands for the number itself, however great. A variable is a place, which has to hold it.
+    if changes { in_own(&c, own, part) }
   }
   local.value = own.value
   let at = declare(&c, local, token)
@@ -2343,6 +2348,7 @@ positional fn bind_several(c: &Checking.Checking, node: u32, names: u32, changes
         local.value = d.part(found.value, k, local.type)
       } else {
         let own = lane(&c, found, k)
+        if changes { in_own(&c, own, part) }
         local.type = own.type
         local.value = own.value
       }
@@ -2729,6 +2735,16 @@ positional fn cut(
   // The place says the width where it takes whole numbers as many as these are.
   let has_place = kind.is_integer() and Operators.lanes_of(&c, type) == Operators.lanes_of(&c, found.type)
   let to = if has_place then Operators.bare(&c, type) else Operators.bare(&c, found.type)
+  if op == .saturate and not d.is_loose(found.value) and c.limits(found.type).within(c.limits(to)) {
+    c.tell(
+      .T019,
+      node,
+      "`sat` goes around one operation that can leave its type\nhelp: Put it around the sum, the product or the conversion itself.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return c.broken()
+  }
   if let number = d.constant(found.value) {
     let full = Bounds.full(Operators.kind_of(&c, to))
     let made = if op == .wrap then Bounds.cyclic(Operators.kind_of(&c, to), number) else Bounds.saturate(Bounds.only(number), full).low
@@ -2986,9 +3002,9 @@ positional fn turn(c: &Checking.Checking, node: u32) {
   let asked = condition(&c, test)
   leaves_unless(&c, at, if asked == nowhere then d.number(c.plain(.bool), 1) else asked, test)
   if past != nowhere {
-    let has = d.work(Core.Step(op = .turns_left, type = c.plain(.bool), to = at), [])
+    let has = d.work(Core.Step(op = .turns_left, type = c.plain(.bool), number = at), [])
     leave_unless(&c, past, has, node)
-  } else if not own.is_free { let _ = d.check(.turns, [], 0, node, nowhere) }
+  } else if not own.is_free { asks_turns(&c, at, node) }
   d.room.push(&c.around, Checking.Around(step = at, turn = at))
   block(&c, body)
   let _ = c.around.pop()
@@ -3005,6 +3021,12 @@ positional fn turn(c: &Checking.Checking, node: u32) {
     let _ = d.close(around, [])
   }
   c.fails = fails
+}
+
+// Asks that the loop [at] turns no more often than it says.
+positional fn asks_turns(c: &Checking.Checking, at: u32, node: u32) {
+  let step = c.draft.check(.turns, [], 0, node, nowhere)
+  if let own = &c.draft.steps.used()[step] { own.number = at }
 }
 
 // Leaves the loop [at] where [asked] does not hold.
@@ -3136,7 +3158,7 @@ positional fn begin_each(
   let i = d.counter(at)
   let asked = d.pure(Core.Step(op = .less, type = c.plain(.bool)), stack([i, until]))
   leave_unless(&c, at, asked, node)
-  if own.is_there { let _ = d.check(.turns, [], 0, node, nowhere) }
+  if own.is_there { asks_turns(&c, at, node) }
   name_turn(&c, over, parts, at, node)
   return Turns(at = at, next = at, i = i)
 }
@@ -4196,6 +4218,8 @@ positional fn hand_over(
   var own = step
   own.extra = d.handed.count
   for _ in blocks.used() { d.room.push(&d.handed, Core.Handed()) }
+  // What the blocks change begins with what it is here.
+  for local in changed.used() { d.room.push(&operands, (d.locals.get(local) else Draft.Local()).value) }
   let at = d.begin_way(own, operands.used())
   let fails = c.fails
   c.fails = nowhere
@@ -5379,7 +5403,6 @@ positional fn of_lanes(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, 
     let single = Operators.spread(&c, found.type, 1)
     let step = Core.Step(op = .total, type = single)
     let made = d.pure_in(step, stack([found.value]), d.value(found.value).unit)
-    d.loosen(made)
     var total = Operators.value(&c, made, single)
     total.is_formula = Operators.kind_of(&c, single).is_fixed()
     return total
@@ -5876,7 +5899,7 @@ positional fn each_waiting(c: &Checking.Checking, over: Range, parts: Each, node
   let now = if over.over == .numbers and over.is_right then d.standing(i) else d.number(type, 0)
   let last = if end == nowhere then until else if is_reached then d.add(d.standing(end), d.number(type, 1), type) else d.standing(end)
   leave_unless(&c, at, d.pure(Core.Step(op = .less, type = c.plain(.bool)), stack([now, last])), node)
-  if flags == .limited { let _ = d.check(.turns, [], 0, node, nowhere) }
+  if flags == .limited { asks_turns(&c, at, node) }
   let turn = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
   let _ = d.enter(turn)
   c.kept.push(&c.around, Checking.Around(step = at, turn = turn))

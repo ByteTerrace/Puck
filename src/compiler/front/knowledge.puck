@@ -1,0 +1,2556 @@
+/// Walks the core of a function in the order in which it runs, and knows at each step what can be said of its numbers
+/// there ([Relations]) and of what lies in memory ([Contents]). What it finds is what everybody else asks: between which
+/// numbers each value lies where it is made ([Known.made]), and what became of each check ([Outcome]).
+///
+/// **Ways.** What a condition says holds in the region behind it. Where several ways lead out of a construct, that is
+/// known behind it which holds at the end of each: a number lies where any of them has it, and beside another number as
+/// it does in all. A way that nothing takes does not count. Where one way alone leads on, all of it stays known.
+///
+/// **Loops.** Of what a loop carries nothing is known at the beginning of a turn but what holds for every turn. A first
+/// walk finds that: it begins with the ranges of the types and with guesses of how two numbers are to each other, and
+/// sees where each turn ends. The guesses that no turn keeps are dropped, and it is walked again until all stay. What a
+/// turn adds to a number and where it puts it is then so for all turns, since the first walk knew no more than any of
+/// them does. With that the loop is walked once more, and that walk counts. A loop in a loop takes what it found the
+/// first time while its surroundings are only known better.
+///
+/// Nothing here asks the tree or tells a mistake: [Proving] does.
+module Knowledge
+import Bounds
+import Contents
+import Core
+import Edges
+import Kinds
+import Lists
+import Modules
+import Pir
+import Relations
+import Spans
+import Supplies
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+// How many regions can stand in each other.
+const most_deep: u32 = 1700
+
+/// What became of a check.
+export enum Outcome: u8 {
+  unasked = 0
+  proved = 1        /// It holds.
+  open = 2          /// It may fail, and has an `else` for that.
+  failed = 3        /// It may fail, and has none.
+  unreached = 4     /// Nothing gets there.
+}
+
+/// A check that may fail and has no `else`, or a step that leaves the function with less than it promises.
+export struct Failure {
+  step: u32 = nowhere
+  first: Bounds.Range = Bounds.Range()    /// Between which numbers its first operand lies there,
+  second: Bounds.Range = Bounds.Range()   /// and its second one.
+  holds_low: bool = false                 /// Whether the first is known to be no less than its type begins with.
+  claim: u32 = nowhere                    /// The claim among those of the module that a result may break,
+  has_room: bool = false                  /// and whether any number at all could be as it says.
+  /// Whether nobody asked what the step needs: a number that may lie outside of its type is stored or handed over. That
+  /// is a fault of the compiler.
+  is_hole: bool = false
+}
+
+/// A construct that is walked.
+export struct Open {
+  step: u32 = nowhere
+  known: Relations.Mark = Relations.Mark()
+  held: Contents.Mark = Contents.Mark()
+  atoms: u32 = 0            // How many atoms there were.
+  ways: Spans.Span = Spans.Span()
+  fails: u32 = 0            // How many ways lead to its second region by a check.
+}
+
+/// A range that a way knows of an atom.
+export struct Narrowed { atom: u32 = 0 range: Bounds.Range = Bounds.Range() }
+
+/// What a way knows that leaves a construct, or goes to the second region of an attempt for a check that fails.
+export struct Way {
+  of: u32 = nowhere         // The construct,
+  step: u32 = nowhere       // and the step that leaves it.
+  is_failure: bool = false
+  facts: Spans.Span = Spans.Span()   // In [Knowledge.facts].
+  ranges: Spans.Span = Spans.Span()  // In [Knowledge.ranges].
+  held: Spans.Span = Spans.Span()    // In [Knowledge.held].
+}
+
+/// A sum that is at most 0, kept for a way.
+export struct Kept { terms: Spans.Span = Spans.Span() plus: i256 = 0 stays: bool = true }
+
+/// A number that goes on from turn to turn: a parameter of the loop or an atom of one, or what lies at a spot that the
+/// loop writes.
+export struct Moving {
+  atom: u32 = nowhere       // The atom at the beginning of a turn,
+  param: u32 = nowhere      // the parameter that it is or is of, or none for a spot,
+  nth: u32 = nowhere        // and its number among the atoms of that, or none for the whole.
+  first: u32 = nowhere      // What it is before the loop.
+  spot: u32 = nowhere
+  type: Bounds.Range = Bounds.Range()
+  next: Bounds.Range = Bounds.Range()   // Between which numbers a turn puts it,
+  least: Edges.End = Edges.End()        // and what it adds at least
+  most: Edges.End = Edges.End()         // and at most.
+  is_met: bool = false      // Whether a turn went on by now,
+  is_walked: bool = false   // and whether one was walked at all.
+}
+
+/// That one number is at most [gap] more than another at the beginning of each turn.
+export struct Guess { high: u32 = nowhere other: u32 = nowhere gap: i256 = 0 stays: bool = true was_moved: bool = false }
+
+/// What the first walk of a loop found.
+export struct Found { step: u32 = nowhere era: u32 = 0 moving: Spans.Span = Spans.Span() guesses: Spans.Span = Spans.Span() }
+
+/// A loop whose turn is walked.
+export struct Turning {
+  step: u32 = nowhere
+  region: u32 = 0
+  turn: u32 = nowhere       // The atom that counts its turns.
+  moving: Spans.Span = Spans.Span()
+  guesses: Spans.Span = Spans.Span()
+  takes: u32 = 0            // Of a block how many values it takes before those that go on,
+  gives: u32 = 0            // and how many it gives before them.
+  is_trial: bool = false
+}
+
+export struct Knowledge {
+  r: Relations.Relations
+  c: Contents.Contents
+  body: Core.Body
+  room: Supplies.Supply
+  types: &[Types.Table]
+  heads: Modules.Heads
+  f: Modules.Function
+  outcomes: &[Outcome]      /// Of each step that is a check.
+  made: &[Bounds.Range]     /// Of each value where it is made.
+  reached: &[bool]          /// Of each step whether something gets there.
+  fails: Lists.List(Failure)
+  opened: Lists.List(Open)
+  ways: Lists.List(Way)
+  facts: Lists.List(Kept)
+  terms: Lists.List(Relations.Term)
+  ranges: Lists.List(Narrowed)
+  held: Lists.List(Contents.Held)
+  moving: Lists.List(Moving)
+  guesses: Lists.List(Guess)
+  turning: Lists.List(Turning)
+  found: Lists.List(Found)
+  era: u32                  // Goes up where something is walked again with less known.
+  quiet: u32                // How many loops around are walked for the first time.
+  has_moved: bool           // Whether a turn did not keep some guess.
+  opened_over: u32          // How many rows of memory had ended when the loop began whose numbers are gathered.
+  proofs: u32               // How many sums were asked in all.
+}
+
+// ---- Types
+
+/// What is known of the type [type].
+export positional fn row(k: &Knowledge, type: u32) -> Types.Row { return k.c.row(type) }
+
+positional fn kind_of(k: &Knowledge, type: u32) -> Kinds.Kind {
+  let is = k.row(type).is
+  return if is.form == .plain or is.form == .choice then is.kind else .none
+}
+
+/// Between which numbers one of the type [type] lies ([Types.limits]). Of what is no number nothing is said.
+export positional fn limits(k: &Knowledge, type: u32) -> Bounds.Range {
+  let types = &k.types[0] else { return Bounds.any }
+  let form = types.row(type).is.form
+  return if form == .plain or form == .choice or form == .measure then types.limits(type) else Bounds.any
+}
+
+// Whether a value of [type] is one number whose size a proof can ask about.
+positional fn is_number(k: &Knowledge, type: u32) -> bool {
+  let is = k.row(type).is
+  return (is.form == .plain and is.kind != .ptr and not is.kind.is_float()) or is.form == .choice
+}
+
+// ---- Beginning
+
+/// Walks the code [body] of the function [f] of a module whose functions say [heads], in memory of [room]. What lies in
+/// the memory of one that [is_raw] nobody knows.
+export positional fn walk(
+  k: &Knowledge,
+  body: Core.Body,
+  f: Modules.Function,
+  heads: Modules.Heads,
+  types: &[Types.Table],
+  room: Supplies.Supply,
+  is_raw: bool,
+) {
+  k.room = room
+  k.fails.clear()
+  k.opened.clear()
+  k.ways.clear()
+  k.facts.clear()
+  k.terms.clear()
+  k.ranges.clear()
+  k.held.clear()
+  k.moving.clear()
+  k.guesses.clear()
+  k.turning.clear()
+  k.found.clear()
+  k.era = 0
+  k.quiet = 0
+  k.has_moved = false
+  k.opened_over = 0
+  k.proofs = 0
+  k.body = body
+  k.f = f
+  k.heads = heads
+  k.types = types
+  k.outcomes = k.room.zeros(length(body.steps))
+  k.made = k.room.zeros(length(body.values))
+  k.reached = k.room.zeros(length(body.steps))
+  k.r.begin(room, &k.body)
+  k.c.begin(types, room, length(body.values), is_raw)
+  for v in 0..u32(min(length(body.values), greatest(u32) - 1)) {
+    let value = k.body.value(v)
+    if value.is == .constant or value.is == .param or value.is == .unset { begins(&k, v) }
+  }
+  if length(body.regions) == 0 { return }
+  run(&k, 0) else { return }
+}
+
+// ---- Values
+
+// Has the value [v] be one of its type, with its atoms.
+positional fn begins(k: &Knowledge, v: u32) { gives(&k, v, Bounds.any) }
+
+// Has the value [v] lie in [range] and in its type where it is made, unless it is a sum that may go past that.
+positional fn gives(k: &Knowledge, v: u32, range: Bounds.Range) {
+  let own = k.body.value(v)
+  var now = range
+  if own.is == .constant { now = Bounds.only(k.body.numbers[own.of] else Edges.End()) } else if is_number(&k, own.type) {
+    if own.unit == 0 and not own.is_loose { now = now.meet(k.limits(own.type)) }
+  }
+  renew(&k, v, now)
+  if let to = &k.made[v] { to = now }
+  // The atoms that somebody asks for are there with it.
+  var atom = own.first
+  while atom != nowhere bound greatest(u32) {
+    let one = k.body.value(atom)
+    let limits = if is_number(&k, one.type) then k.limits(one.type) else Bounds.any
+    renew(&k, atom, limits)
+    if let to = &k.made[atom] { to = limits }
+    atom = one.next
+  }
+  counted(&k, v)
+}
+
+// Has nothing be known of the atom [at] but that it lies in [range]. A loop makes its values anew in each walk.
+positional fn renew(k: &Knowledge, at: u32, range: Bounds.Range) {
+  k.r.room.push(&k.r.log, Relations.Undo(what = .range, atom = at, range = k.r.ranges.get(at) else Bounds.any))
+  let _ = k.r.ranges.set(index = at, item = range)
+  let _ = k.r.same.set(index = at, item = at)
+  let _ = k.r.lanes.set(index = at, item = nowhere)
+  let had = k.r.uses_of.get(at) else nowhere
+  if had != nowhere {
+    k.r.room.push(&k.r.log, Relations.Undo(what = .use, atom = at, other = had))
+    let _ = k.r.uses_of.set(index = at, item = nowhere)
+  }
+  let _ = k.c.of_value.set(index = at, item = nowhere)
+}
+
+// The length of a view is no more than a view of its elements can have.
+positional fn counted(k: &Knowledge, v: u32) {
+  let type = k.body.value(v).type
+  let is = k.row(type).is
+  if is.form != .view or is.marks & .sized != .none { return }
+  let count = atom_of(&k, v, 1)
+  if count == nowhere { return }
+  let bytes = k.row(is.of).bytes
+  let is_open = k.row(is.of).traits & .open != .none
+  let most = if bytes == 0 or is_open then greatest(u32) else greatest(u32) / bytes
+  k.r.narrow(count, Bounds.between(0, most))
+}
+
+// The atom [nth] of the value [v], or [nowhere] where nobody asked for it.
+positional fn atom_of(k: &Knowledge, v: u32, nth: u32) -> u32 {
+  let own = k.body.value(v)
+  if own.is == .result {
+    let step = k.body.step(own.of)
+    if step.op == .make { return k.body.read(step, nth) }
+    if step.op == .variant { return nowhere }
+  }
+  var at = own.first
+  while at != nowhere bound greatest(u32) {
+    let one = k.body.value(at)
+    if one.nth == nth { return at }
+    at = one.next
+  }
+  // One that is a number is its own atom.
+  return if nth == 0 and is_number(&k, own.type) then v else nowhere
+}
+
+/// Between which numbers the value [v] lies here, also by what it is made of.
+export positional fn range_of(k: &Knowledge, v: u32) -> Bounds.Range {
+  if k.r.is_idle { return Bounds.nothing }
+  let own = k.r.range(v)
+  let value = k.body.value(v)
+  if value.is != .result { return own }
+  let op = k.body.step(value.of).op
+  if op != .add and op != .subtract and op != .negate and op != .multiply and op != .shift_left { return own }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, 1)
+  if s.is_far { return own }
+  return own.meet(Bounds.Range(low = k.r.lowest(&s), high = k.r.highest(&s)))
+}
+
+// ---- Steps
+
+// Walks the region [region]. What it does not leave ends there.
+positional fn run(k: &Knowledge, region: u32) depth most_deep bound greatest(u32) {
+  let own = k.body.regions[region] else { return }
+  var at = own.first
+  while at < own.end bound greatest(u32) { at = step(&k, at) else { return } }
+}
+
+// Walks the step [at] with all regions of it, and returns the one behind.
+positional fn step(k: &Knowledge, at: u32) -> u32 depth most_deep bound greatest(u32) {
+  let own = k.body.step(at)
+  if not k.r.is_idle {
+    reach(&k, at)
+    if k.quiet == 0 and not Core.takes_loose(own.op) { holds_types(&k, at, own) }
+  }
+  match own.op {
+    branch { return branch(&k, at, own) else nowhere }
+    choose { return choose(&k, at, own) else nowhere }
+    attempt { return attempt(&k, at, own) else nowhere }
+    loop { return loop_(&k, at, own) else nowhere }
+    call, call_block {
+      if own.region != 0 { return handing(&k, at, own) else nowhere }
+      called(&k, own)
+    }
+    leave { left(&k, at, own) }
+    again { again(&k, own) }
+    answer { again(&k, own) }
+    fault, discard { }
+    check { asked(&k, at, own) }
+    assume { holds(&k, k.body.read(own, 0), true) }
+    wait { waits(&k) }
+    else { made_by(&k, own) }
+  }
+  return sat(at + 1)
+}
+
+positional fn reach(k: &Knowledge, at: u32) { k.reached[at] = true else { return } }
+
+// Notes each number that the step [own] at [at] takes and that may lie outside of its type. Some check should have asked
+// for that before, and code is made as if it had: so this is what finds a check that nobody wrote.
+positional fn holds_types(k: &Knowledge, at: u32, own: Core.Step) {
+  let all = k.body.reads(own)
+  for nth in 0..length(all) {
+    let v = all[nth]
+    let value = k.body.value(v)
+    let is_stored = own.op == .store and nth == 1 and value.type != own.type
+    if not value.is_loose and not is_stored { continue }
+    if value.unit != 0 or not is_number(&k, value.type) { continue }
+    let type = if is_stored and is_number(&k, own.type) then own.type else value.type
+    if fits(&k, v, k.limits(type)) { continue }
+    k.room.push(&k.fails, Failure(step = at, first = range_of(&k, v), is_hole = true))
+  }
+}
+
+// The step behind the last region of the step [own], which stands at [at].
+positional fn behind(k: &Knowledge, at: u32, own: Core.Step) -> u32 {
+  var end = sat(at + 1)
+  var region = own.region
+  while region != 0 bound greatest(u32) {
+    let one = k.body.regions[region] else { break }
+    end = max(end, one.end)
+    region = one.beside
+  }
+  return end
+}
+
+// What the step [own] gives, and what it does to memory.
+positional fn made_by(k: &Knowledge, own: Core.Step) {
+  let a = k.body.read(own, 0)
+  let b = k.body.read(own, 1)
+  let v = own.value
+  match own.op {
+    store {
+      stores(&k, a, b, own.type)
+      return
+    }
+    copy, fill, move_elements, erase, begin {
+      let spot = spot_of(&k, a)
+      written(&k, spot, own.op != .copy and own.op != .begin)
+      if own.op == .begin { begun(&k, spot, own.type) }
+      return
+    }
+    pack { written(&k, spot_of(&k, a), true) }
+    write, write_release, exchange, keep_stores, call_at, call_host, play, machine { k.c.all_written() }
+    room {
+      k.c.lend(spot_of(&k, a))
+      k.c.written(&k.r, spot_of(&k, a))
+    }
+    else { }
+  }
+  if own.count == 0 { return }
+  gives(&k, v, range_by(&k, own, a, b))
+  if own.op == .load { loaded(&k, own, a) } else { knows(&k, own, v, a, b) }
+}
+
+// Between which numbers the step [own] of [a] and [b] gives one.
+positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.Range {
+  let x = if a == nowhere then Bounds.any else range_of(&k, a)
+  let y = if b == nowhere then Bounds.any else range_of(&k, b)
+  let limits = k.limits(own.type)
+  match own.op {
+    add, subtract, multiply, divide, remainder, least, greatest, shift_left, shift_right, bits_and, bits_or, bits_xor {
+      return Bounds.result(own.op.machine(), x, y)
+    }
+    negate { return Bounds.result(.subtract, Bounds.exactly(0), x) }
+    absolute {
+      let far = x.low.size().greater(x.high.size())
+      let near = if x.low.near() >= 0 then x.low else if x.high.near() <= 0 then x.high.turned() else Edges.End()
+      return Bounds.Range(low = near, high = far, nonzero = x.excludes_zero())
+    }
+    clamp {
+      let z = range_of(&k, k.body.read(own, 2))
+      return Bounds.result(.least, Bounds.result(.greatest, x, y), z)
+    }
+    wrap { return if x.within(limits) or fits(&k, a, limits) then x else limits }
+    saturate { return Bounds.saturate(x, limits) }
+    round, round_wrap { return rounded(&k, own, a, x, limits) }
+    raw { return if is_number(&k, k.body.value(a).type) and x.within(limits) then x else limits }
+    select {
+      if x == Bounds.exactly(1) { return y }
+      let z = range_of(&k, k.body.read(own, 2))
+      return if x == Bounds.exactly(0) then z else y.join(z)
+    }
+    vector {
+      var all = x
+      for one in k.body.reads(own) { all = all.join(range_of(&k, one)) }
+      return all
+    }
+    lane, lane_at, insert { return if own.op == .insert then x.join(y) else x }
+    total {
+      let count = Edges.of(clamp(own.number, 1, 4))
+      return Bounds.Range(low = x.low.times(count), high = x.high.times(count))
+    }
+    count_ones, leading_zeros, trailing_zeros {
+      return Bounds.between(0, 8 * i256(kind_of(&k, k.body.value(a).type).bytes()))
+    }
+    equal, unequal, less, at_most, greater, at_least { return compared(&k, own, a, b) }
+    complement {
+      if x.is_one() and limits == Bounds.full(.bool) { return Bounds.exactly(if x.low == Edges.End() then 1 else 0) }
+      return limits
+    }
+    to_nearest, to_floor {
+      let unit = unit_of(&k, a)
+      return Bounds.Range(low = x.low.quotient(unit).more(-1), high = x.high.quotient(unit).more(1)).meet(limits)
+    }
+    whole_root {
+      return Bounds.Range(high = Edges.power(clamp(x.high.length_of() / 2 + 1, 0, 255)).more(-1).lesser(x.high))
+    }
+    amount { return k.limits(own.type) }
+    else { return Bounds.any }
+  }
+}
+
+// How many steps of the formula [v] are the number 1.
+/// How many steps of the value [v] are the number 1.
+export positional fn unit_of(k: &Knowledge, v: u32) -> Edges.End {
+  let own = k.body.value(v)
+  if own.unit != 0 { return k.body.numbers[own.unit] else Edges.of(1) }
+  let kind = kind_of(&k, own.type)
+  return if kind.is_fixed() then Edges.power(clamp(kind.fraction(), 0, 255)) else Edges.of(1)
+}
+
+// Where a formula lies that is stored as one of the type of [own]: the nearest step, held to the ends.
+positional fn rounded(k: &Knowledge, own: Core.Step, a: u32, x: Bounds.Range, limits: Bounds.Range) -> Bounds.Range {
+  if x.is_empty() { return x }
+  let from = unit_of(&k, a)
+  let kind = kind_of(&k, own.type)
+  let to = Edges.power(clamp(kind.fraction(), 0, 255))
+  if from == to { return if own.op == .round_wrap and not x.within(limits) then limits else Bounds.saturate(x, limits) }
+  let low = x.low.times(to).quotient(from)
+  let high = x.high.times(to).quotient(from)
+  // A quotient goes toward zero, and the nearest step is no further than one away.
+  let near = Bounds.Range(
+    low = if low.times(from) == x.low.times(to) then low else low.more(-1),
+    high = if high.times(from) == x.high.times(to) then high else high.more(1),
+  )
+  return if own.op == .round_wrap and not near.within(limits) then limits else Bounds.saturate(near, limits)
+}
+
+// Whether the value [v] is proved to lie in [to].
+positional fn fits(k: &Knowledge, v: u32, to: Bounds.Range) -> bool {
+  if to.is_empty() { return k.r.is_idle }
+  let low = to.low.held() else { return false }
+  let high = to.high.held() else { return false }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, 1)
+  s.more(opposite(high))
+  if s.is_far or not k.r.proves(&s) { return false }
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, -1)
+  s.more(low)
+  return not s.is_far and k.r.proves(&s)
+}
+
+// Whether a comparison holds, if that is known here.
+positional fn compared(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.Range {
+  let both = Bounds.between(0, 1)
+  if not is_number(&k, k.body.value(a).type) or unit_of(&k, a) != unit_of(&k, b) { return both }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, a, 0, 1)
+  k.r.add(&s, b, 0, -1)
+  if s.is_far { return both }
+  let low = k.r.lowest(&s).near()
+  let high = k.r.highest(&s).near()
+  let is_so = match own.op {
+    less { high < 0 }
+    at_most { high <= 0 }
+    greater { low > 0 }
+    at_least { low >= 0 }
+    equal { low == 0 and high == 0 }
+    unequal { low > 0 or high < 0 }
+    else { false }
+  }
+  let is_not = match own.op {
+    less { low >= 0 }
+    at_most { low > 0 }
+    greater { high <= 0 }
+    at_least { high < 0 }
+    equal { low > 0 or high < 0 }
+    unequal { low == 0 and high == 0 }
+    else { false }
+  }
+  return if is_so then Bounds.exactly(1) else if is_not then Bounds.exactly(0) else both
+}
+
+// What a step says of its result beside its operands.
+positional fn knows(k: &Knowledge, own: Core.Step, v: u32, a: u32, b: u32) {
+  if a == nowhere or not is_number(&k, own.type) { return }
+  let x = range_of(&k, a)
+  let y = if b == nowhere then Bounds.any else range_of(&k, b)
+  let is_positive = x.low.near() >= 0
+  match own.op {
+    wrap, saturate {
+      let limits = k.limits(own.type)
+      if x.within(limits) or (own.op == .wrap and k.r.range(v) == x) { same(&k, v, a) } else if own.op == .saturate {
+        k.r.held_to(v, limits)
+      }
+    }
+    raw { if x.within(k.limits(own.type)) and is_number(&k, k.body.value(a).type) { same(&k, v, a) } }
+    round {
+      if unit_of(&k, a) != unit_of(&k, v) { return }
+      if x.within(k.limits(own.type)) { same(&k, v, a) } else { k.r.held_to(v, k.limits(own.type)) }
+    }
+    select {
+      if x == Bounds.exactly(1) { same(&k, v, b) }
+      if x == Bounds.exactly(0) { same(&k, v, k.body.read(own, 2)) }
+    }
+    least {
+      k.r.learn_less(v, 0, a)
+      k.r.learn_less(v, 0, b)
+    }
+    greatest {
+      k.r.learn_less(a, 0, v)
+      k.r.learn_less(b, 0, v)
+    }
+    clamp {
+      k.r.learn_less(b, 0, v)
+      k.r.learn_less(v, 0, k.body.read(own, 2))
+    }
+    absolute {
+      k.r.learn_less(a, 0, v)
+      let s = stack(Relations.Sum)
+      Relations.clear(&s)
+      k.r.add(&s, a, 0, -1)
+      k.r.add(&s, v, 0, -1)
+      k.r.learn(&s)
+    }
+    divide, shift_right {
+      if not is_positive { return }
+      let by = if own.op == .divide then y else powers(y)
+      if by.low.near() < 1 { return }
+      k.r.learn_less(v, 0, a)
+      let low = by.low.held() else { return }
+      // low * v <= a
+      let s = stack(Relations.Sum)
+      Relations.clear(&s)
+      k.r.add(&s, v, 0, low)
+      k.r.add(&s, a, 0, -1)
+      k.r.learn(&s)
+      if not by.is_one() { return }
+      // a <= low * v + low - 1
+      Relations.clear(&s)
+      k.r.add(&s, a, 0, 1)
+      k.r.add(&s, v, 0, opposite(low))
+      s.more(1 - low else 0)
+      k.r.learn(&s)
+    }
+    remainder {
+      if not is_positive { return }
+      k.r.learn_less(v, 0, a)
+      if y.low.near() > 0 { k.r.learn_less(v, 1, b) }
+    }
+    bits_and {
+      if is_positive { k.r.learn_less(v, 0, a) }
+      if y.low.near() >= 0 { k.r.learn_less(v, 0, b) }
+    }
+    bits_or, bits_xor {
+      if not is_positive or y.low.near() < 0 { return }
+      let s = stack(Relations.Sum)
+      Relations.clear(&s)
+      k.r.add(&s, v, 0, 1)
+      k.r.add(&s, a, 0, -1)
+      k.r.add(&s, b, 0, -1)
+      k.r.learn(&s)
+      if own.op == .bits_xor { return }
+      k.r.learn_less(a, 0, v)
+      k.r.learn_less(b, 0, v)
+    }
+    multiply { products(&k, v, a, b, x, y) }
+    whole_root { if is_positive { k.r.learn_less(v, 0, a) } }
+    lane {
+      // It is that lane, whatever stands for the vector.
+      k.r.join(v, k.r.lane_of(a, own.number))
+    }
+    else { }
+  }
+}
+
+// Of a number of [range] two to the power of it.
+positional fn powers(range: Bounds.Range) -> Bounds.Range {
+  if range.low.near() < 0 or range.high.near() > 200 { return Bounds.Range() }
+  return Bounds.Range(low = Edges.power(clamp(range.low.near(), 0, 255)), high = Edges.power(clamp(range.high.near(), 0, 255)))
+}
+
+// What a product of two numbers that are not below zero says of itself beside either.
+positional fn products(k: &Knowledge, v: u32, a: u32, b: u32, x: Bounds.Range, y: Bounds.Range) {
+  if x.is_one() or y.is_one() or x.low.near() < 0 or y.low.near() < 0 { return }
+  beside(&k, v, a, y)
+  if a != b { beside(&k, v, b, x) }
+}
+
+positional fn beside(k: &Knowledge, v: u32, a: u32, by: Bounds.Range) {
+  let s = stack(Relations.Sum)
+  if let high = by.high.held() {
+    if high <= 1 << 64 {
+      Relations.clear(&s)
+      k.r.add(&s, v, 0, 1)
+      k.r.add(&s, a, 0, opposite(high))
+      k.r.learn(&s)
+    }
+  }
+  let low = by.low.held() else { return }
+  if low < 1 or low > 1 << 64 { return }
+  Relations.clear(&s)
+  k.r.add(&s, a, 0, low)
+  k.r.add(&s, v, 0, -1)
+  k.r.learn(&s)
+}
+
+// Has the value [v] be the same number as [a].
+positional fn same(k: &Knowledge, v: u32, a: u32) {
+  if a == nowhere { return }
+  let own = k.body.value(a)
+  let maker = if own.is == .result then k.body.step(own.of).op else .nothing
+  let is_sum = maker == .add or maker == .subtract or maker == .negate or maker == .multiply or maker == .shift_left
+  if own.is != .constant and not is_sum {
+    k.r.join(v, a)
+    return
+  }
+  // A sum is no atom: the two are at most each other.
+  k.r.learn_less(v, 0, a)
+  k.r.learn_less(a, 0, v)
+}
+
+// ---- Memory
+
+// The spot that the value [v] is, a place.
+positional fn spot_of(k: &Knowledge, v: u32) -> u32 {
+  if v == nowhere { return k.c.spot(Contents.Spot()) }
+  let had = k.c.of_value.get(v) else nowhere
+  if had != nowhere { return had }
+  let made = found_spot(&k, v) else k.c.spot(Contents.Spot())
+  let _ = k.c.of_value.set(index = v, item = made)
+  return made
+}
+
+// The type of what lies at the place [v].
+positional fn type_at(k: &Knowledge, v: u32) -> u32 {
+  let is = k.row(k.body.value(v).type).is
+  return if is.form == .reference then is.of else 0
+}
+
+positional fn found_spot(k: &Knowledge, v: u32) -> u32 depth most_deep bound greatest(u32) {
+  let own = k.body.value(v)
+  let type = type_at(&k, v)
+  if own.is == .param { return k.c.spot(Contents.Spot(is = .param, nth = own.of, type = type)) }
+  let address = Contents.Spot(is = .address, nth = k.r.root(v), type = type)
+  if own.is != .result { return k.c.spot(address) }
+  let step = k.body.step(own.of)
+  let base = k.body.read(step, 0)
+  match step.op {
+    state { return k.c.spot(Contents.Spot(is = .state, nth = step.number, type = type)) }
+    input { return k.c.spot(Contents.Spot(is = .input, nth = step.number, type = type)) }
+    stack, stack_many { return k.c.spot(Contents.Spot(is = .room, nth = own.of, type = type)) }
+    text, table { return k.c.spot(Contents.Spot(is = .constant, nth = step.number, type = type)) }
+    member { return k.c.member(found_or(&k, base), step.number, type) }
+    holding { return k.c.member(found_or(&k, base), step.number | (1 << 31), type) }
+    whole { return found_or(&k, base) }
+    holder {
+      let inner = k.c.show(found_or(&k, base))
+      return if inner.is == .member and inner.nth == step.number then inner.of else k.c.spot(address)
+    }
+    element { return element_at(&k, found_or(&k, base), k.body.read(step, 1), type) }
+    else { return k.c.spot(address) }
+  }
+}
+
+positional fn found_or(k: &Knowledge, v: u32) -> u32 depth most_deep bound greatest(u32) {
+  if v == nowhere { return k.c.spot(Contents.Spot()) }
+  let had = k.c.of_value.get(v) else nowhere
+  if had != nowhere { return had }
+  return found_spot(&k, v) else k.c.spot(Contents.Spot())
+}
+
+// The spot of the element [nth] of the array at the spot [of], or behind the element that this is.
+positional fn element_at(k: &Knowledge, of: u32, nth: u32, type: u32) -> u32 {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, nth, 0, 1)
+  var base = of
+  let inner = k.c.show(of)
+  // The first element of a slice is one of the whole.
+  if inner.is == .element and inner.type == type {
+    base = inner.of
+    if inner.index != nowhere { s.put(k.r.root(inner.index), 1) }
+    s.more(inner.plus)
+  }
+  let is_near = s.plus >= least(i64) and s.plus <= greatest(i64)
+  let plus: i64 = clamp(s.plus, least(i64), greatest(i64))
+  if not s.is_far and is_near and s.count == 0 { return k.c.spot(Contents.Spot(is = .element, of = base, plus = plus, type = type)) }
+  if not s.is_far and is_near and s.count == 1 and s.terms[0].times == 1 {
+    let step = Contents.Spot(is = .element, of = base, index = s.terms[0].atom, plus = plus, type = type)
+    return k.c.spot(step)
+  }
+  let step = Contents.Spot(is = .element, of = of, index = nth, type = type)
+  return k.c.spot(step)
+}
+
+// What a load gives: what lies there, if that is known, and else it lies there from now on.
+positional fn loaded(k: &Knowledge, own: Core.Step, a: u32) {
+  let spot = spot_of(&k, a)
+  let v = own.value
+  let value = k.body.value(v)
+  facts_at(&k, spot)
+  if is_number(&k, value.type) or k.row(value.type).is.form == .reference {
+    met(&k, v, spot)
+    return
+  }
+  var atom = value.first
+  while atom != nowhere bound greatest(u32) {
+    let one = k.body.value(atom)
+    met(&k, atom, k.c.leaf(spot, value.type, one.nth))
+    atom = one.next
+  }
+}
+
+positional fn met(k: &Knowledge, v: u32, spot: u32) {
+  let had = k.c.known(spot)
+  if had != nowhere { k.r.join(v, had) } else { k.c.hold(spot, v) }
+}
+
+// Notes that [v] is written to the place [a], as a value of [type].
+positional fn stores(k: &Knowledge, a: u32, v: u32, type: u32) {
+  let spot = spot_of(&k, a)
+  written(&k, spot, false)
+  let of = k.body.value(v).type
+  if is_number(&k, of) or k.row(of).is.form == .reference {
+    k.c.hold(spot, plain_atom(&k, v))
+    return
+  }
+  let types = &k.types[0] else { return }
+  for nth in 0..u32(min(length(types.atoms(type)), 64)) {
+    let atom = atom_of(&k, v, nth)
+    if atom != nowhere { k.c.hold(k.c.leaf(spot, type, nth), plain_atom(&k, atom)) }
+  }
+}
+
+// An atom that is the number [v], also where that is a sum or a constant.
+positional fn plain_atom(k: &Knowledge, v: u32) -> u32 { return v }
+
+// Forgets what the spot [spot] can be, or all from there on if it is [open_ended], as a copy to a view is.
+positional fn written(k: &Knowledge, spot: u32, open_ended: bool) {
+  let own = k.c.show(spot)
+  // Many elements behind the first one: the whole that this lies in.
+  let whole = if open_ended and own.is == .element then own.of else spot
+  k.c.written(&k.r, whole)
+}
+
+// What lies at [spot] begins as its type [type] says.
+positional fn begun(k: &Knowledge, spot: u32, type: u32) {
+  let types = &k.types[0] else { return }
+  let is = types.row(type).is
+  if is.form != .record { return }
+  let parts = types.parts(is.parts)
+  for nth in 0..u32(min(length(parts), 64)) {
+    let part = parts[nth]
+    let row = types.row(part.type)
+    if not is_number(&k, part.type) or row.is.lanes > 1 or part.by != 0 or row.is.kind.is_fixed() { continue }
+    let first = if part.start == 0 then Edges.End() else Types.number_of(.i256, types.run(part.start)[0..32] else "")
+    let atom = k.r.new_atom(Bounds.only(first))
+    k.c.hold(k.c.member(spot, nth, part.type), atom)
+  }
+}
+
+// Learns what the types of the structs that the spot [spot] lies in say of their members.
+positional fn facts_at(k: &Knowledge, spot: u32) {
+  if k.c.is_raw { return }
+  let types = &k.types[0] else { return }
+  var at = spot
+  for _ in 0..8 {
+    let own = k.c.show(at)
+    if own.is != .member and own.is != .atom { return }
+    at = own.of
+    let whole = k.c.show(at)
+    let facts = types.row(whole.type).is.facts
+    if facts == 0 { continue }
+    // Once while nothing of it is written.
+    let mark = k.c.spot(Contents.Spot(is = .atom, of = at, nth = nowhere, type = whole.type))
+    if k.c.known(mark) != nowhere { continue }
+    k.c.hold(mark, k.r.new_atom(Bounds.any))
+    for one in types.parts(facts) { fact_at(&k, one, at, whole.type) }
+  }
+}
+
+// Learns the fact [one] of the struct [type] that lies at [at].
+positional fn fact_at(k: &Knowledge, one: Types.Part, at: u32, type: u32) {
+  let types = &k.types[0] else { return }
+  let bytes = types.run(one.start)
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  s.more(word_in(bytes, 0))
+  for nth in 0..(max(length(bytes) / 32, 1) - 1) / 4 {
+    let part = word_in(bytes, 1 + 4 * nth)
+    let atom = word_in(bytes, 2 + 4 * nth)
+    let lane = word_in(bytes, 3 + 4 * nth)
+    let times = word_in(bytes, 4 + 4 * nth)
+    if part == Modules.amount {
+      s.put(amount_atom(&k, clamp(atom, 0, greatest(u32))), times)
+      continue
+    }
+    let parts = types.parts(types.row(type).is.parts)
+    let which: u32 = clamp(part, 0, greatest(u32))
+    let own = parts[which] else { return }
+    let spot = k.c.leaf(k.c.member(at, which, own.type), own.type, clamp(atom, 0, greatest(u32)))
+    let there = content(&k, spot)
+    s.put(k.r.root(if lane == 0 then there else k.r.lane_of(there, clamp(lane, 1, 4) - 1)), times)
+  }
+  k.r.learn(&s)
+}
+
+positional fn word_in(bytes: [u8], nth: u64) -> i256 {
+  return Types.number_of(.i256, bytes[32 * min(nth, 1 << 40)..][0..32] else "").near()
+}
+
+// The atom that lies at [spot]. One that nobody read yet gets one.
+positional fn content(k: &Knowledge, spot: u32) -> u32 {
+  let had = k.c.known(spot)
+  if had != nowhere { return had }
+  let type = k.c.show(spot).type
+  let atom = k.r.new_atom(if is_number(&k, type) then k.limits(type) else Bounds.any)
+  k.c.hold(spot, atom)
+  return atom
+}
+
+// The atom that is the number [type], one that a declaration leaves open.
+positional fn amount_atom(k: &Knowledge, type: u32) -> u32 {
+  let spot = k.c.spot(Contents.Spot(is = .constant, nth = type, type = type))
+  let all = k.c.held.used()
+  if let had = first(for it in all where it.spot == spot { it.atom }) { return had }
+  let atom = k.r.new_atom(k.limits(type))
+  k.c.room.push(&k.c.held, Contents.Held(spot = spot, atom = atom))
+  return atom
+}
+
+// ---- Conditions
+
+// Learns that the truth value [v] is [is_so].
+positional fn holds(k: &Knowledge, v: u32, is_so: bool) { known_as(&k, v, is_so) else { return } }
+
+positional fn known_as(k: &Knowledge, v: u32, is_so: bool) depth 64 bound greatest(u32) {
+  if v == nowhere or k.r.is_idle { return }
+  k.r.narrow(v, Bounds.exactly(if is_so then 1 else 0))
+  let own = k.body.value(k.r.root(v))
+  let value = if k.r.root(v) < length(k.body.values) then own else k.body.value(v)
+  if value.is != .result { return }
+  let step = k.body.step(value.of)
+  let a = k.body.read(step, 0)
+  let b = k.body.read(step, 1)
+  match step.op {
+    complement { known_as(&k, a, not is_so) }
+    bits_and, bits_or {
+      // Both hold, or neither does. Of one that is not so the other says it once the first is known.
+      if (step.op == .bits_and) == is_so {
+        known_as(&k, a, is_so)
+        known_as(&k, b, is_so)
+        return
+      }
+      let other = Bounds.exactly(if is_so then 0 else 1)
+      if k.r.range(a) == other { known_as(&k, b, is_so) } else if k.r.range(b) == other { known_as(&k, a, is_so) }
+    }
+    equal, unequal, less, at_most, greater, at_least {
+      let op = if is_so then step.op else step.op.opposite()
+      if kind_of(&k, step.number) == .bool and (op == .equal or op == .unequal) {
+        // Two truth values.
+        let one = k.r.range(a)
+        let other = k.r.range(b)
+        if other.is_one() { known_as(&k, a, (other.low.near() == 1) == (op == .equal)) }
+        if one.is_one() { known_as(&k, b, (one.low.near() == 1) == (op == .equal)) }
+        return
+      }
+      relates(&k, op, a, b)
+    }
+    every, some {
+      if (step.op == .every) != is_so { return }
+      let lanes = k.body.value(a)
+      let inner = if lanes.is == .result then k.body.step(lanes.of) else Core.Step()
+      if not inner.op.is_comparison() { return }
+      each_lane(&k, if is_so then inner.op else inner.op.opposite(), k.body.read(inner, 0), k.body.read(inner, 1))
+    }
+    select {
+      // One of the two is known to be what this is not, so it is the other.
+      let not_so = Bounds.exactly(if is_so then 0 else 1)
+      let c = k.body.read(step, 2)
+      if k.r.range(b) == not_so {
+        known_as(&k, a, false)
+        known_as(&k, c, is_so)
+      } else if k.r.range(c) == not_so {
+        known_as(&k, a, true)
+        known_as(&k, b, is_so)
+      }
+    }
+    branch { from_ways(&k, value, step, is_so) }
+    else { }
+  }
+}
+
+// Learns what the comparison [op] of two numbers says.
+positional fn relates(k: &Knowledge, op: Core.Op, a: u32, b: u32) {
+  if not is_number(&k, k.body.value(a).type) and k.row(k.body.value(a).type).is.form != .open { return }
+  let is_scaled = unit_of(&k, a) != unit_of(&k, b)
+  if is_scaled {
+    scaled(&k, op, a, b)
+    return
+  }
+  match op {
+    less { k.r.learn_less(a, 1, b) }
+    at_most { k.r.learn_less(a, 0, b) }
+    greater { k.r.learn_less(b, 1, a) }
+    at_least { k.r.learn_less(b, 0, a) }
+    equal {
+      k.r.learn_less(a, 0, b)
+      k.r.learn_less(b, 0, a)
+    }
+    unequal {
+      let x = range_of(&k, a)
+      let y = range_of(&k, b)
+      if y.is_one() { k.r.narrow(a, x.without(y.low)) }
+      if x.is_one() { k.r.narrow(b, y.without(x.low)) }
+      apart(&k, a, b)
+    }
+    else { }
+  }
+}
+
+// Two numbers of formulas that count in different steps: each lies within the ends of the other.
+positional fn scaled(k: &Knowledge, op: Core.Op, a: u32, b: u32) {
+  let p = unit_of(&k, a)
+  let q = unit_of(&k, b)
+  let x = range_of(&k, a)
+  let y = range_of(&k, b)
+  // a / p against b / q
+  if op == .less or op == .at_most or op == .equal {
+    k.r.narrow(a, Bounds.up_to(y.high.times(p).quotient(q).more(1)))
+    k.r.narrow(b, Bounds.from(x.low.times(q).quotient(p).more(-1)))
+  }
+  if op == .greater or op == .at_least or op == .equal {
+    k.r.narrow(a, Bounds.from(y.low.times(p).quotient(q).more(-1)))
+    k.r.narrow(b, Bounds.up_to(x.high.times(q).quotient(p).more(1)))
+  }
+}
+
+// Of two that are not the same, one of which is known to be no greater, that is the less.
+positional fn apart(k: &Knowledge, a: u32, b: u32) {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, a, 0, 1)
+  k.r.add(&s, b, 0, -1)
+  if s.is_far { return }
+  let other = stack(Relations.Sum)
+  Relations.clear(&other)
+  other.put_all(&s, -1)
+  if k.r.proves_in(&s, 60) {
+    s.more(1)
+    k.r.learn(&s)
+  } else if k.r.proves_in(&other, 60) {
+    other.more(1)
+    k.r.learn(&other)
+  } else if s.count == 1 and s.terms[0].times == 1 {
+    // `x + 3 != 5`
+    let out = opposite(s.plus)
+    k.r.narrow(s.terms[0].atom, k.r.range(s.terms[0].atom).without(Edges.of(out)))
+  }
+}
+
+positional fn each_lane(k: &Knowledge, op: Core.Op, a: u32, b: u32) {
+  let lanes = min(k.row(k.body.value(a).type).is.lanes, 4)
+  if unit_of(&k, a) != unit_of(&k, b) {
+    scaled(&k, op, a, b)
+    return
+  }
+  for lane in 1..=max(lanes, 1) {
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    let is_less = op == .less or op == .at_most
+    let is_more = op == .greater or op == .at_least
+    if not is_less and not is_more and op != .equal { return }
+    k.r.add(&s, a, lane, if is_more then -1 else 1)
+    k.r.add(&s, b, lane, if is_more then 1 else -1)
+    if op == .less or op == .greater { s.more(1) }
+    k.r.learn(&s)
+    if op != .equal { continue }
+    let other = stack(Relations.Sum)
+    Relations.clear(&other)
+    other.put_all(&s, -1)
+    k.r.learn(&other)
+  }
+  // Where all lanes lie the vector does.
+  if lanes < 2 { return }
+  var all = k.r.range(k.r.lane_of(a, 0))
+  for lane in 1..lanes { all = all.join(k.r.range(k.r.lane_of(a, lane))) }
+  k.r.narrow(a, all)
+}
+
+// Learns that the result [value] of a construct is [is_so]: if one way alone gives that, that way was taken.
+positional fn from_ways(
+  k: &Knowledge,
+  value: Core.Value,
+  own: Core.Step,
+  is_so: bool,
+) depth 64 bound greatest(u32) {
+  var way = nowhere
+  var given = nowhere
+  var region = own.region
+  var nth: u32 = 0
+  while region != 0 bound greatest(u32) {
+    let one = k.body.regions[region] else { return }
+    // Only the last step of a region leaves it here, as a choice of values has it.
+    let last = k.body.step(sat(max(one.end, 1) - 1))
+    if last.op != .leave or last.to != value.of { return }
+    let gives = k.body.read(last, value.nth)
+    let range = k.r.range(gives)
+    let is_other = range == Bounds.exactly(if is_so then 0 else 1)
+    if not is_other {
+      if way != nowhere { return }
+      way = nth
+      given = gives
+    }
+    wrap(nth += 1)
+    region = one.beside
+  }
+  if way == nowhere {
+    k.r.is_idle = true
+    return
+  }
+  known_as(&k, k.body.read(own, 0), way == 0)
+  known_as(&k, given, is_so)
+}
+
+// ---- Ways
+
+positional fn begin_open(k: &Knowledge, at: u32) {
+  k.room.push(&k.opened, Open(
+    step = at,
+    known = k.r.mark(),
+    held = k.c.mark(),
+    atoms = k.r.ranges.count,
+    ways = Spans.Span(at = k.ways.count),
+  ))
+}
+
+positional fn open_of(k: &Knowledge, at: u32) -> Open {
+  let all = k.opened.used()
+  return first(for n in 0..length(all) where all[length(all) - 1 - n].step == at { all[length(all) - 1 - n] }) else Open()
+}
+
+positional fn branch(k: &Knowledge, at: u32, own: Core.Step) -> u32 depth most_deep bound greatest(u32) {
+  let asked = k.body.read(own, 0)
+  begin_open(&k, at)
+  let known = k.r.mark()
+  let held = k.c.mark()
+  var region = own.region
+  var nth: u32 = 0
+  while region != 0 bound greatest(u32) {
+    if own.op == .branch and asked != nowhere {
+      if refuted(&k, asked, nth == 0) { k.r.is_idle = true } else { holds(&k, asked, nth == 0) }
+    }
+    run(&k, region)
+    k.r.go_back(known)
+    k.c.go_back(held)
+    region = (k.body.regions[region] else Core.Region()).beside
+    wrap(nth += 1)
+  }
+  closes(&k, at, own)
+  return behind(&k, at, own)
+}
+
+// Whether the truth value [v] cannot be [is_so] by how two numbers are to each other here. Their ranges say it where it
+// is learned.
+positional fn refuted(k: &Knowledge, v: u32, is_so: bool) -> bool {
+  let own = k.body.value(v)
+  if own.is != .result { return false }
+  let step = k.body.step(own.of)
+  if not step.op.is_comparison() or kind_of(&k, step.number) == .bool { return false }
+  let a = k.body.read(step, 0)
+  let b = k.body.read(step, 1)
+  if not is_number(&k, k.body.value(a).type) or unit_of(&k, a) != unit_of(&k, b) { return false }
+  let op = if is_so then step.op.opposite() else step.op
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  let is_less = op == .less or op == .at_most
+  if not is_less and op != .greater and op != .at_least { return false }
+  k.r.add(&s, a, 0, if is_less then 1 else -1)
+  k.r.add(&s, b, 0, if is_less then -1 else 1)
+  if op == .less or op == .greater { s.more(1) }
+  return s.count > 1 and k.r.proves_in(&s, 40)
+}
+
+positional fn attempt(k: &Knowledge, at: u32, own: Core.Step) -> u32 depth most_deep bound greatest(u32) {
+  begin_open(&k, at)
+  let known = k.r.mark()
+  let held = k.c.mark()
+  run(&k, own.region)
+  k.r.go_back(known)
+  k.c.go_back(held)
+  let second = (k.body.regions[own.region] else Core.Region()).beside
+  if second != 0 {
+    // What is known there is what every check knew that leads to it.
+    failed_ways(&k, at, second)
+    run(&k, second)
+    k.r.go_back(known)
+    k.c.go_back(held)
+  }
+  closes(&k, at, own)
+  return behind(&k, at, own)
+}
+
+positional fn choose(k: &Knowledge, at: u32, own: Core.Step) -> u32 depth most_deep bound greatest(u32) {
+  let asked = k.body.read(own, 0)
+  begin_open(&k, at)
+  let known = k.r.mark()
+  let held = k.c.mark()
+  let rows = Spans.Span(at = own.number, count = own.other).of(k.body.ways) else []
+  var region = own.region
+  while region != 0 bound greatest(u32) {
+    chosen(&k, asked, rows, region)
+    run(&k, region)
+    k.r.go_back(known)
+    k.c.go_back(held)
+    region = (k.body.regions[region] else Core.Region()).beside
+  }
+  closes(&k, at, own)
+  return behind(&k, at, own)
+}
+
+// Learns of [asked] what the arm [region] says of it, whose [rows] are among those of all arms.
+positional fn chosen(k: &Knowledge, asked: u32, rows: [Core.Way], region: u32) {
+  if asked == nowhere { return }
+  var all = Bounds.nothing
+  var is_rest = false
+  for one in rows {
+    if one.region != region { continue }
+    if one.is_rest { is_rest = true } else { all = all.join(Bounds.Range(low = one.low, high = one.high)) }
+  }
+  if not is_rest {
+    k.r.narrow(asked, all)
+    return
+  }
+  // What no other arm takes: the ends move in as long as one of them does.
+  var left = k.r.range(asked)
+  for _ in 0..=length(rows) {
+    let before = left
+    for one in rows {
+      if one.is_rest { continue }
+      if one.low.is_within(left.low) and left.low.is_within(one.high) { left.low = one.high.more(1) }
+      if one.low.is_within(left.high) and left.high.is_within(one.high) { left.high = one.low.more(-1) }
+    }
+    if left == before { break }
+  }
+  k.r.narrow(asked, if left.is_empty() then Bounds.nothing else left)
+}
+
+// The step [own] at [at] leaves a construct with what it gives.
+positional fn left(k: &Knowledge, at: u32, own: Core.Step) {
+  if k.r.is_idle { return }
+  if own.to == nowhere {
+    promised(&k, at, own)
+    k.r.is_idle = true
+    return
+  }
+  notes(&k, own.to, at, false)
+  k.r.is_idle = true
+}
+
+// Whether the atom [atom] was there when the construct [one] began.
+positional fn was_there(k: &Knowledge, atom: u32, one: Open) -> bool {
+  var at = atom
+  for _ in 0..8 {
+    if at >= length(k.body.values) { return at < one.atoms }
+    let own = k.body.value(at)
+    match own.is {
+      constant, param, unset, none { return true }
+      result { return own.of < one.step }
+      carried { return own.of < one.step }
+      atom { at = own.of }
+    }
+  }
+  return false
+}
+
+// Notes what is known here for the construct [to], which the step [step] leaves.
+positional fn notes(k: &Knowledge, to: u32, step: u32, is_failure: bool) {
+  let one = open_of(&k, to)
+  if one.step == nowhere { return }
+  let first = first(for it in ways_since(&k, one.ways.at) where it.of == to and it.is_failure == is_failure) else Way()
+  var way = Way(of = to, step = step, is_failure = is_failure)
+  // The facts that came since it began, of numbers that were there before.
+  way.facts.at = k.facts.count
+  if first.of == nowhere {
+    for at in one.known.facts..max(one.known.facts, k.r.facts.count) {
+      if way.facts.count >= 32 { break }
+      let fact = k.r.facts.get(at) else { break }
+      let terms = fact.terms.of(k.r.terms.used()) else []
+      if not all(for it in terms { was_there(&k, it.atom, one) }) { continue }
+      let kept = Kept(terms = k.room.put_all(&k.terms, terms), plus = fact.plus)
+      k.room.push(&k.facts, kept)
+      sat(way.facts.count += 1)
+    }
+  } else {
+    // What the first way knew stays if this one knows it too.
+    for at in first.facts.at..sat(first.facts.at + first.facts.count) {
+      let fact = k.facts.get(at) else { break }
+      if not fact.stays { continue }
+      let s = stack(Relations.Sum)
+      Relations.clear(&s)
+      s.more(fact.plus)
+      for it in fact.terms.each(k.terms.used()) { s.put(k.r.root(it.atom), it.times) }
+      if k.r.proves_in(&s, 40) { continue }
+      if let row = &k.facts.used()[at] { row.stays = false }
+    }
+  }
+  way.ranges.at = k.ranges.count
+  for at in one.known.log..max(one.known.log, k.r.log.count) {
+    let it = k.r.log.get(at) else { break }
+    if it.what != .range or not was_there(&k, it.atom, one) { continue }
+    if any(for had in way.ranges.at..k.ranges.count { (k.ranges.get(had) else Narrowed()).atom == it.atom }) { continue }
+    k.room.push(&k.ranges, Narrowed(atom = it.atom, range = k.r.range(it.atom)))
+  }
+  way.ranges.count = sat(k.ranges.count - way.ranges.at)
+  way.held.at = k.held.count
+  for it in k.c.held.used() { if not it.is_over { k.room.push(&k.held, it) } }
+  way.held.count = sat(k.held.count - way.held.at)
+  k.room.push(&k.ways, way)
+}
+
+// Goes on behind the construct [own] at [at] with what all ways out of it know.
+positional fn closes(k: &Knowledge, at: u32, own: Core.Step) {
+  let one = k.opened.pop() else { return }
+  k.r.go_back(one.known)
+  k.c.go_back(one.held)
+  meets(&k, at, one, false)
+  for nth in 0..own.count { given(&k, at, one, sat(own.value + nth), nth) }
+  drops(&k, one)
+}
+
+// The ways from the one with the number [from] on.
+positional fn ways_since(k: &Knowledge, from: u32) -> [Way] {
+  let all = k.ways.used()
+  return all[min(from, length(all))..]
+}
+
+// Forgets the ways of the construct [one].
+positional fn drops(k: &Knowledge, one: Open) {
+  let first = k.ways.get(one.ways.at) else { return }
+  k.ways.truncate(one.ways.at)
+  k.facts.truncate(first.facts.at)
+  k.ranges.truncate(first.ranges.at)
+  k.held.truncate(first.held.at)
+}
+
+positional fn is_way(it: Way, of: u32, is_failure: bool) -> bool { return it.of == of and it.is_failure == is_failure }
+
+// Learns what all ways know that leave the construct [at], or that lead to its second region.
+positional fn meets(k: &Knowledge, at: u32, one: Open, is_failure: bool) {
+  let from = one.ways.at
+  let count = count(for it in ways_since(&k, from) where is_way(it, at, is_failure))
+  if count == 0 {
+    // Nothing gets behind it.
+    k.r.is_idle = true
+    return
+  }
+  let first = first(for it in ways_since(&k, from) where is_way(it, at, is_failure)) else { return }
+  // What lies in memory is what lies there in each.
+  let before = k.c.held.count
+  for nth in 0..before {
+    let it = k.c.held.get(nth) else { break }
+    if it.is_over { continue }
+    let is_kept = all(for way in ways_since(&k, from) {
+      not is_way(way, at, is_failure) or lies(&k, way, it.spot) == it.atom
+    })
+    if is_kept { continue }
+    if let row = &k.c.held.used()[nth] { row.is_over = true }
+    k.c.room.push(&k.c.over, nth)
+  }
+  for nth in 0..first.held.count {
+    let it = k.held.get(i64(first.held.at) + nth) else { break }
+    if k.c.known(it.spot) != nowhere { continue }
+    merged(&k, at, from, is_failure, it, count, one)
+  }
+  // A number lies where any of them has it.
+  for nth in 0..first.ranges.count {
+    let it = k.ranges.get(i64(first.ranges.at) + nth) else { break }
+    var all = it.range
+    for way in ways_since(&k, from) {
+      if not is_way(way, at, is_failure) { continue }
+      all = all.join(range_in(&k, way, it.atom))
+    }
+    k.r.narrow(it.atom, all)
+  }
+  for nth in 0..first.facts.count {
+    let it = k.facts.get(i64(first.facts.at) + nth) else { break }
+    if not it.stays { continue }
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    s.more(it.plus)
+    for term in it.terms.each(k.terms.used()) { s.put(k.r.root(term.atom), term.times) }
+    k.r.learn(&s)
+  }
+}
+
+// Between which numbers the way [way] has the atom [atom].
+positional fn range_in(k: &Knowledge, way: Way, atom: u32) -> Bounds.Range {
+  let own = first(for it in way.ranges.each(k.ranges.used()) where it.atom == atom { it.range }) else k.r.range(atom)
+  return own
+}
+
+// What lies at [spot] where the way [way] leaves.
+positional fn lies(k: &Knowledge, way: Way, spot: u32) -> u32 {
+  return first(for it in way.held.each(k.held.used()) where it.spot == spot { it.atom }) else nowhere
+}
+
+// Has [it], which the first way knows of memory, lie there behind all of them: the same number, or one that lies where
+// any of them has it.
+positional fn merged(
+  k: &Knowledge,
+  at: u32,
+  from: u32,
+  is_failure: bool,
+  it: Contents.Held,
+  count: u32,
+  one: Open,
+) {
+  var is_one = true
+  var all = Bounds.nothing
+  for way in ways_since(&k, from) {
+    if not is_way(way, at, is_failure) { continue }
+    let own = lies(&k, way, it.spot)
+    if own == nowhere { return }
+    is_one = is_one and own == it.atom
+    all = all.join(range_in(&k, way, own))
+  }
+  let type = k.c.show(it.spot).type
+  if is_one and was_there(&k, it.atom, one) {
+    k.c.hold(it.spot, it.atom)
+    return
+  }
+  // One that a way alone made is still the number that lies there, whichever way was taken.
+  if is_one and count == 1 {
+    k.c.hold(it.spot, it.atom)
+    return
+  }
+  if not is_number(&k, type) { return }
+  k.c.hold(it.spot, k.r.new_atom(all.meet(k.limits(type))))
+}
+
+// What the construct at [at] gives as its value [v], the [nth].
+positional fn given(k: &Knowledge, at: u32, one: Open, v: u32, nth: u32) {
+  let type = k.body.value(v).type
+  begins(&k, v)
+  if k.r.is_idle { return }
+  if is_number(&k, type) {
+    joined(&k, at, one, v, nth, nowhere)
+    return
+  }
+  var atom = k.body.value(v).first
+  while atom != nowhere bound greatest(u32) {
+    let own = k.body.value(atom)
+    joined(&k, at, one, atom, nth, own.nth)
+    atom = own.next
+  }
+}
+
+// What the value [v] is behind the construct [at]: what each way gives as its value [nth], or the atom [of] of that.
+positional fn joined(k: &Knowledge, at: u32, one: Open, v: u32, nth: u32, of: u32) {
+  let from = min(one.ways.at, k.ways.count)
+  var all = Bounds.nothing
+  var alone = nowhere
+  var count: u32 = 0
+  for way in ways_since(&k, from) {
+    if not is_way(way, at, false) { continue }
+    let whole = k.body.read(k.body.step(way.step), nth)
+    let own = if of == nowhere then whole else atom_of(&k, whole, of)
+    if own == nowhere { return }
+    all = all.join(range_in(&k, way, own).meet(summed(&k, way, own)))
+    alone = own
+    wrap(count += 1)
+  }
+  let row = k.body.value(v)
+  if row.unit == 0 and not row.is_loose and is_number(&k, row.type) { all = all.meet(k.limits(row.type)) }
+  k.r.narrow(v, all)
+  if let to = &k.made[v] { to = all }
+  if count == 1 and is_number(&k, row.type) { same(&k, v, alone) } else if count > 1 { partners(&k, at, from, v, nth, of, one) }
+}
+
+// The range of [v] by what it is made of, in the way [way].
+positional fn summed(k: &Knowledge, way: Way, v: u32) -> Bounds.Range {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, 1)
+  if s.is_far { return Bounds.any }
+  var low = Edges.of(s.plus)
+  var high = low
+  for term in s.used() {
+    let range = range_in(&k, way, term.atom)
+    let by = Edges.of(term.times)
+    low = low.plus((if term.times > 0 then range.low else range.high).times(by))
+    high = high.plus((if term.times > 0 then range.high else range.low).times(by))
+  }
+  return if low.is_far() or high.is_far() then Bounds.any else Bounds.Range(low = low, high = high)
+}
+
+// Learns how [v] is to the numbers that the ways out of [at] made it of, where all agree.
+positional fn partners(k: &Knowledge, at: u32, from: u32, v: u32, nth: u32, of: u32, one: Open) {
+  if not is_number(&k, k.body.value(v).type) { return }
+  let near = stack(Lists.List(u32))
+  for way in ways_since(&k, from) {
+    if not is_way(way, at, false) { continue }
+    let whole = k.body.read(k.body.step(way.step), nth)
+    let own = if of == nowhere then whole else atom_of(&k, whole, of)
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    k.r.add(&s, own, 0, 1)
+    for term in s.used() { near_by(&k, &near, term.atom, one, true) }
+  }
+  for other in near.used() {
+    var high = Edges.least
+    var low = Edges.least
+    for way in ways_since(&k, from) {
+      if not is_way(way, at, false) { continue }
+      let whole = k.body.read(k.body.step(way.step), nth)
+      let own = if of == nowhere then whole else atom_of(&k, whole, of)
+      high = high.greater(difference(&k, way, own, other))
+      low = low.greater(difference(&k, way, other, own))
+    }
+    // v - other <= high, other - v <= low
+    learned_gap(&k, v, other, high)
+    learned_gap(&k, other, v, low)
+  }
+}
+
+positional fn learned_gap(k: &Knowledge, a: u32, b: u32, gap: Edges.End) {
+  let most = gap.held() else { return }
+  if gap.is_far() { return }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, a, 0, 1)
+  k.r.add(&s, b, 0, -1)
+  s.more(opposite(most))
+  // What the ranges say is no news.
+  if s.is_far or not Edges.End().is_below(k.r.highest(&s)) { return }
+  k.r.learn(&s)
+}
+
+// Puts the atom [atom] behind [to], and those that a fact has beside it, if they were there before [one].
+positional fn near_by(k: &Knowledge, to: &Lists.List(u32), atom: u32, one: Open, goes_on: bool) {
+  if to.count >= 6 { return }
+  if was_there(&k, atom, one) and not any(for had in to.used() { had == atom }) { k.room.push(&to, atom) }
+  if not goes_on { return }
+  var at = k.r.uses_of.get(atom) else nowhere
+  for _ in 0..8 {
+    let use = k.r.uses.get(at) else { return }
+    at = use.next
+    let fact = k.r.facts.get(use.fact) else { return }
+    if fact.terms.count != 2 { continue }
+    for nth in 0..2 {
+      let term = k.r.terms.get(i64(fact.terms.at) + nth) else { break }
+      if term.atom != atom { near_by_one(&k, &to, term.atom, one) }
+    }
+  }
+}
+
+positional fn near_by_one(k: &Knowledge, to: &Lists.List(u32), atom: u32, one: Open) {
+  if to.count >= 6 or not was_there(&k, atom, one) or any(for had in to.used() { had == atom }) { return }
+  k.room.push(&to, atom)
+}
+
+// How much [a] is more than [b] at most, in the way [way].
+positional fn difference(k: &Knowledge, way: Way, a: u32, b: u32) -> Edges.End {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, a, 0, 1)
+  k.r.add(&s, b, 0, -1)
+  if s.is_far { return Edges.most }
+  var high = Edges.of(s.plus)
+  for term in s.used() {
+    let range = range_in(&k, way, term.atom)
+    high = high.plus((if term.times > 0 then range.high else range.low).times(Edges.of(term.times)))
+  }
+  let best = k.r.most_of(&s)
+  return if best.is_below(high) then best else high
+}
+
+// Knows in the second region [region] of the attempt [at] what each check knew that leads to it.
+positional fn failed_ways(k: &Knowledge, at: u32, region: u32) {
+  let one = open_of(&k, at)
+  meets(&k, at, one, true)
+  let params = (k.body.regions[region] else Core.Region()).params
+  for nth in 0..params.count {
+    let v = sat(params.at + nth)
+    begins(&k, v)
+    var all = Bounds.nothing
+    for way in ways_since(&k, one.ways.at) {
+      if not is_way(way, at, true) { continue }
+      let given = k.body.operands[u64(k.body.step(way.step).extra) + nth] else { break }
+      all = all.join(range_in(&k, way, given).meet(summed(&k, way, given)))
+    }
+    if is_number(&k, k.body.value(v).type) { k.r.narrow(v, all) }
+  }
+}
+
+// ---- What a step does to memory
+
+// Forgets what the step [own] can write, and notes to whom an address is given.
+positional fn effects(k: &Knowledge, own: Core.Step) {
+  let a = k.body.read(own, 0)
+  match own.op {
+    store { written(&k, spot_of(&k, a), false) }
+    copy, begin { written(&k, spot_of(&k, a), false) }
+    fill, move_elements, erase, pack { written(&k, spot_of(&k, a), true) }
+    room {
+      k.c.lend(spot_of(&k, a))
+      k.c.written(&k.r, spot_of(&k, a))
+    }
+    write, write_release, exchange, keep_stores, call_at, call_host, call_block { k.c.all_written() }
+    play, machine { k.c.all_written() }
+    wait { k.c.forgotten() }
+    call { reaches(&k, own) }
+    else { }
+  }
+}
+
+// The function that the call [own] goes to.
+positional fn callee(k: &Knowledge, own: Core.Step) -> Modules.Function {
+  return k.heads.functions[own.number] else Modules.Function()
+}
+
+positional fn param_type(k: &Knowledge, f: Modules.Function, nth: u32) -> u32 {
+  return (k.heads.params[i64(f.params.at) + nth] else Modules.Param()).type
+}
+
+// Forgets what the function of the call [own] can write of what it is given.
+positional fn reaches(k: &Knowledge, own: Core.Step) {
+  let f = callee(&k, own)
+  if f.role == .script {
+    k.c.all_written()
+    return
+  }
+  var nth: u32 = 0
+  var goes_on = false
+  for at in 0..f.params.count {
+    let type = param_type(&k, f, at)
+    let is = k.row(type).is
+    if is.form == .behaviour { continue }
+    let v = k.body.read(own, nth)
+    wrap(nth += 1)
+    if v == nowhere { continue }
+    if is.form == .reference {
+      let spot = spot_of(&k, v)
+      k.c.lend(spot)
+      if is.marks & .one != .none { continue }
+      k.c.written(&k.r, spot)
+      goes_on = goes_on or k.row(is.of).traits & .holds_view != .none
+    } else if is.form == .view {
+      let address = atom_of(&k, v, 0)
+      if address == nowhere {
+        goes_on = true
+        continue
+      }
+      let spot = spot_of(&k, address)
+      k.c.lend(spot)
+      if is.marks & .writes != .none { written(&k, spot, true) }
+      goes_on = goes_on or k.row(is.of).traits & .holds_view != .none
+    } else if k.row(type).traits & (.holds_view | .addressed | .open) != .none { goes_on = true }
+  }
+  if goes_on { k.c.reached() }
+  if u8(f.effect) >= u8(Pir.Effect.node) { k.c.all_written() }
+}
+
+// ---- Calls
+
+positional fn called(k: &Knowledge, own: Core.Step) {
+  effects(&k, own)
+  if own.count == 0 { return }
+  begins(&k, own.value)
+  if own.op == .call { claimed(&k, own, own.value) }
+}
+
+// Learns what the function of the call [own] promises of its result [v].
+positional fn claimed(k: &Knowledge, own: Core.Step, v: u32) {
+  let f = callee(&k, own)
+  for claim in f.claims.each(k.heads.claims) {
+    if not claim.of_result { continue }
+    let s = stack(Relations.Sum)
+    if claim_of(&k, f, claim, own, v, &s) { k.r.learn(&s) }
+  }
+}
+
+// Puts what [claim] of the function [f] says into [s], for the operands of [own] and the result [v]. Returns `false`
+// where it names what nobody asked for.
+positional fn claim_of(
+  k: &Knowledge,
+  f: Modules.Function,
+  claim: Modules.Claim,
+  own: Core.Step,
+  v: u32,
+  s: &Relations.Sum,
+) -> bool {
+  Relations.clear(&s)
+  s.more(claim.plus)
+  for term in claim.terms.each(k.heads.terms) {
+    if term.of == Modules.amount {
+      put_amount(&k, &s, given_for(&k, own, term.atom), term.times)
+      continue
+    }
+    let whole = if term.of == Modules.result then v else k.body.read(own, operand_of(&k, f, term.of))
+    let atom = if whole == nowhere then nowhere else atom_of(&k, whole, term.atom)
+    if atom == nowhere { return false }
+    k.r.add(&s, atom, term.lane, term.times)
+  }
+  return not s.is_far
+}
+
+// Which operand of a call of [f] is for the parameter [nth]. A block is none.
+positional fn operand_of(k: &Knowledge, f: Modules.Function, nth: u32) -> u32 {
+  return count(for at in 0..nth where k.row(param_type(&k, f, at)).is.form != .behaviour)
+}
+
+// The number that the call [own] gives for [type], one that its function leaves open.
+positional fn given_for(k: &Knowledge, own: Core.Step, type: u32) -> u32 {
+  if own.op != .call or own.other == 0 { return type }
+  let types = &k.types[0] else { return type }
+  return types.types(own.other)[k.row(type).is.count] else type
+}
+
+// Adds the number that the type [type] is so many [times] to [s].
+positional fn put_amount(k: &Knowledge, s: &Relations.Sum, type: u32, times: i256) {
+  put_amount_in(&k, &s, type, times) else { s.is_far = true }
+}
+
+positional fn put_amount_in(k: &Knowledge, s: &Relations.Sum, type: u32, times: i256) depth 32 bound 4096 {
+  let is = k.row(type).is
+  let types = &k.types[0] else { return }
+  if is.form == .measure and is.by == 0 {
+    let made = times * is.count else {
+      s.is_far = true
+      return
+    }
+    s.more(made)
+    return
+  }
+  let parts = types.types(is.by)
+  let op = Pir.Op(wrap(u8(is.lanes))) else .nothing
+  let less = opposite(times)
+  if is.form == .measure and (op == .add or op == .subtract) and length(parts) == 2 {
+    put_amount_in(&k, &s, parts[0], times)
+    put_amount_in(&k, &s, parts[1], if op == .add then times else less)
+    return
+  }
+  if is.form == .measure and op == .multiply and length(parts) == 2 {
+    let by = k.row(parts[1]).is
+    if by.form == .measure and by.by == 0 {
+      let made = times * by.count else {
+        s.is_far = true
+        return
+      }
+      put_amount_in(&k, &s, parts[0], made)
+      return
+    }
+  }
+  s.put(k.r.root(amount_atom(&k, type)), times)
+}
+
+// ---- What leaves the function
+
+// Asks what the function promises of what it gives back, where the step [own] at [at] leaves it.
+positional fn promised(k: &Knowledge, at: u32, own: Core.Step) {
+  var is_right = true
+  let v = k.body.read(own, 0)
+  // None promises nothing.
+  if v == nowhere or is_nothing(&k, v) { return }
+  for nth in 0..k.f.claims.count {
+    let which = sat(k.f.claims.at + nth)
+    let claim = k.heads.claims[which] else { return }
+    if not claim.of_result { continue }
+    let s = stack(Relations.Sum)
+    if given_sum(&k, claim, v, &s) and k.r.proves(&s) { continue }
+    is_right = false
+    if k.quiet != 0 { continue }
+    let whole = claim.terms.each(k.heads.terms)
+    let of = first(for term in whole where term.of == Modules.result { given_atom(&k, v, term.atom) }) else nowhere
+    k.room.push(&k.fails, Failure(
+      step = at,
+      first = if of == nowhere then Bounds.any else range_of(&k, of),
+      claim = which,
+      has_room = has_room(&k, claim),
+    ))
+  }
+  comes(&k, at, if is_right then .proved else .failed)
+}
+
+// Puts what [claim] says of the result [v] into [s]. Returns `false` where it names what nobody asked for.
+positional fn given_sum(k: &Knowledge, claim: Modules.Claim, v: u32, s: &Relations.Sum) -> bool {
+  Relations.clear(&s)
+  s.more(claim.plus)
+  for term in claim.terms.each(k.heads.terms) {
+    if term.of == Modules.amount {
+      put_amount(&k, &s, term.atom, term.times)
+      continue
+    }
+    let whole = if term.of == Modules.result then v else param_value(&k, term.of)
+    let atom = given_atom(&k, whole, term.atom)
+    if atom == nowhere { return false }
+    k.r.add(&s, atom, term.lane, term.times)
+  }
+  return not s.is_far
+}
+
+// Whether the least number of the type of the result is one that [claim] allows, which says where its range ends.
+positional fn has_room(k: &Knowledge, claim: Modules.Claim) -> bool {
+  if not claim.is_end { return false }
+  let is = k.row(k.f.gives).is
+  let low = k.limits(if is.form == .maybe then is.of else k.f.gives).low.held() else { return false }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  s.more(claim.plus)
+  s.more(low)
+  for term in claim.terms.each(k.heads.terms) {
+    if term.of == Modules.result { continue }
+    if term.of == Modules.amount {
+      put_amount(&k, &s, term.atom, term.times)
+      continue
+    }
+    let atom = given_atom(&k, param_value(&k, term.of), term.atom)
+    if atom == nowhere { return false }
+    k.r.add(&s, atom, term.lane, term.times)
+  }
+  return not s.is_far and k.r.proves(&s)
+}
+
+// Whether [v] is known to be none.
+positional fn is_nothing(k: &Knowledge, v: u32) -> bool {
+  if k.row(k.body.value(v).type).is.form != .maybe { return false }
+  let flag = atom_of(&k, v, 0)
+  return flag != nowhere and k.r.range(flag) == Bounds.exactly(0)
+}
+
+// The atom [nth] of [v], also of a value that is made of others.
+positional fn given_atom(k: &Knowledge, v: u32, nth: u32) -> u32 { return if v == nowhere then nowhere else atom_of(&k, v, nth) }
+
+// The value of the parameter [nth] of the function.
+positional fn param_value(k: &Knowledge, nth: u32) -> u32 {
+  let all = k.body.values
+  return first(for v in 0..u32(min(length(all), greatest(u32))) where all[v].is == .param and all[v].of == nth) else nowhere
+}
+
+// ---- Checks
+
+// Asks the check [own] at [at], and knows from there on what it says.
+positional fn asked(k: &Knowledge, at: u32, own: Core.Step) {
+  if k.r.is_idle {
+    comes(&k, at, .unreached)
+    return
+  }
+  let a = k.body.read(own, 0)
+  let b = k.body.read(own, 1)
+  let is_so = is_true(&k, own, a, b)
+  comes(&k, at, if is_so then .proved else if own.to != nowhere then .open else .failed)
+  if not is_so and own.to != nowhere {
+    let known = k.r.mark()
+    let held = k.c.mark()
+    if own.asks == .given or own.asks == .holds { holds(&k, a, false) }
+    if not k.r.is_idle { notes(&k, own.to, at, true) }
+    k.r.go_back(known)
+    k.c.go_back(held)
+  }
+  if not is_so and own.to == nowhere and k.quiet == 0 {
+    let first = if a == nowhere then Bounds.any else range_of(&k, a)
+    let second = if b == nowhere then Bounds.any else range_of(&k, b)
+    var low_holds = false
+    if own.asks == .fits and length(type_ends(&k, own.type)) > 0 {
+      let s = stack(Relations.Sum)
+      past(&k, a, own.type, false, &s)
+      low_holds = not s.is_far and k.r.proves(&s)
+    }
+    k.room.push(&k.fails, Failure(step = at, first = first, second = second, holds_low = low_holds))
+  }
+  learns(&k, own, a, b)
+}
+
+// Notes what became of the check at [at].
+positional fn comes(k: &Knowledge, at: u32, outcome: Outcome) { k.outcomes[at] = outcome else { return } }
+
+positional fn is_true(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> bool {
+  match own.asks {
+    fits { return fits_type(&k, a, own.type) }
+    within { return is_least(&k, a, 0) and k.r.is_less(a, 1, b) }
+    ends_within { return is_least(&k, a, 0) and k.r.is_less(a, 0, b) }
+    ordered, limits, long_enough { return at_most(&k, a, b) }
+    same_count { return k.r.is_less(a, 0, b) and k.r.is_less(b, 0, a) }
+    nibble { return fits(&k, a, Bounds.between(0, 15)) }
+    nonzero {
+      let x = range_of(&k, a)
+      return x.excludes_zero() or is_least(&k, a, 1) or is_most(&k, a, -1)
+    }
+    divides {
+      let x = range_of(&k, a)
+      let y = range_of(&k, b)
+      let is_least_one = x.low == Bounds.full(kind_of(&k, own.type)).low
+      return not is_least_one or y.low.near() > -1 or y.high.near() < -1
+    }
+    shifts { return fits(&k, a, Bounds.between(0, i256(kind_of(&k, own.type).width()) - 1)) }
+    positive { return is_least(&k, a, 0) }
+    given, holds { return k.r.range(a) == Bounds.exactly(1) }
+    claim {
+      let f = k.heads.functions[own.other] else { return true }
+      let claim = k.heads.claims[i64(f.claims.at) + own.number] else { return true }
+      let s = stack(Relations.Sum)
+      asked_sum(&k, claim, own, &s)
+      return not s.is_far and k.r.proves(&s)
+    }
+    keeps {
+      let s = stack(Relations.Sum)
+      return kept_sum(&k, own, a, &s) and k.r.proves(&s)
+    }
+    widens { return fits_type(&k, a, k.body.value(a).type) }
+    scales { return not range_of(&k, a).low.is_far() and not range_of(&k, a).high.is_far() }
+    turns { return in_turns(&k, own) }
+    trips { return is_most(&k, a, greatest(u32)) }
+    lasts { return is_most(&k, a, greatest(u32)) and is_least(&k, b, 1) }
+    else { return true }
+  }
+}
+
+// Whether [a] is at most [b], two numbers that can count in different steps.
+positional fn at_most(k: &Knowledge, a: u32, b: u32) -> bool {
+  let p = unit_of(&k, a)
+  let q = unit_of(&k, b)
+  if p == q { return k.r.is_less(a, 0, b) }
+  return range_of(&k, a).high.times(q).is_within(range_of(&k, b).low.times(p))
+}
+
+positional fn is_least(k: &Knowledge, v: u32, low: i256) -> bool {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, -1)
+  s.more(low)
+  return not s.is_far and k.r.proves(&s)
+}
+
+positional fn is_most(k: &Knowledge, v: u32, high: i256) -> bool {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, 1)
+  s.more(opposite(high))
+  return not s.is_far and k.r.proves(&s)
+}
+
+// The two sums of which [v] fits the type [type] if both are at most 0: past its greatest number, and below its least.
+positional fn past(k: &Knowledge, v: u32, type: u32, is_high: bool, s: &Relations.Sum) {
+  let limits = k.limits(type)
+  let by = type_ends(&k, type)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, if is_high then 1 else -1)
+  let open = by[if is_high then 1 else 0] else 0
+  if open != 0 {
+    put_amount(&k, &s, open, if is_high then -1 else 1)
+    return
+  }
+  let end = (if is_high then limits.high else limits.low).held() else {
+    // Past what a proof counts with only the ranges say it.
+    let x = range_of(&k, v)
+    let is_so = if is_high then x.high.is_within(limits.high) else limits.low.is_within(x.low)
+    Relations.clear(&s)
+    s.more(if is_so then 0 else 1)
+    return
+  }
+  s.more(if is_high then opposite(end) else end)
+}
+
+// The numbers left open that are the ends of [type], or 0 for one that is known.
+positional fn type_ends(k: &Knowledge, type: u32) -> [u32] {
+  let types = &k.types[0] else { return [] }
+  let is = types.row(type).is
+  return if is.form == .plain then types.types(is.by) else []
+}
+
+positional fn fits_type(k: &Knowledge, v: u32, type: u32) -> bool {
+  let limits = k.limits(type)
+  let is_open = length(type_ends(&k, type)) > 0
+  let x = range_of(&k, v)
+  let kind = kind_of(&k, type)
+  let has = unit_of(&k, v)
+  let due = if kind.is_fixed() then Edges.power(kind.fraction()) else Edges.of(1)
+  // A formula counts other steps than the type that it goes to.
+  if has != due {
+    return limits.low.times(has).is_within(x.low.times(due)) and x.high.times(due).is_within(limits.high.times(has))
+  }
+  if not is_open and x.within(limits) { return true }
+  for side in 0..2 {
+    let s = stack(Relations.Sum)
+    past(&k, v, type, side == 0, &s)
+    if s.is_far or not k.r.proves(&s) { return by_lanes(&k, v, limits) }
+  }
+  return true
+}
+
+// Whether each lane of the vector [v] lies in [limits].
+positional fn by_lanes(k: &Knowledge, v: u32, limits: Bounds.Range) -> bool {
+  let lanes = min(k.row(k.body.value(v).type).is.lanes, 4)
+  if lanes < 2 { return false }
+  let low = limits.low.held() else { return false }
+  let high = limits.high.held() else { return false }
+  for lane in 1..=lanes {
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    k.r.add(&s, v, lane, 1)
+    s.more(opposite(high))
+    if s.is_far or not k.r.proves(&s) { return false }
+    Relations.clear(&s)
+    k.r.add(&s, v, lane, -1)
+    s.more(low)
+    if s.is_far or not k.r.proves(&s) { return false }
+  }
+  return true
+}
+
+// The sum that the check [own] of a claim asks to be at most 0. Its operands are the numbers that the claim names.
+positional fn asked_sum(k: &Knowledge, claim: Modules.Claim, own: Core.Step, s: &Relations.Sum) {
+  Relations.clear(&s)
+  s.more(claim.plus)
+  var nth: u32 = 0
+  for term in claim.terms.each(k.heads.terms) {
+    let v = k.body.read(own, nth)
+    wrap(nth += 1)
+    if v == nowhere {
+      if term.of == Modules.amount { put_amount(&k, &s, term.atom, term.times) } else { s.is_far = true }
+      continue
+    }
+    k.r.add(&s, v, term.lane, term.times)
+  }
+}
+
+// The sum that the fact [Core.Step.number] of the struct [Core.Step.type] says of the value [v].
+positional fn kept_sum(k: &Knowledge, own: Core.Step, v: u32, s: &Relations.Sum) -> bool {
+  let types = &k.types[0] else { return false }
+  let is = types.row(own.type).is
+  let one = types.parts(is.facts)[own.number] else { return false }
+  let bytes = types.run(one.start)
+  Relations.clear(&s)
+  s.more(word_in(bytes, 0))
+  for nth in 0..(max(length(bytes) / 32, 1) - 1) / 4 {
+    let part = word_in(bytes, 1 + 4 * nth)
+    let atom = word_in(bytes, 2 + 4 * nth)
+    let lane = word_in(bytes, 3 + 4 * nth)
+    let times = word_in(bytes, 4 + 4 * nth)
+    if part == Modules.amount {
+      put_amount(&k, &s, clamp(atom, 0, greatest(u32)), times)
+      continue
+    }
+    let first = types.firsts(own.type)[clamp(part, 0, greatest(u32))] else 0
+    let number = atom_of(&k, v, sat(first + u32(clamp(atom, 0, 65535))))
+    if number == nowhere { return false }
+    k.r.add(&s, number, clamp(lane, 0, 4), times)
+  }
+  return not s.is_far
+}
+
+// Knows what the check [own] says, which holds from here on.
+positional fn learns(k: &Knowledge, own: Core.Step, a: u32, b: u32) {
+  match own.asks {
+    fits {
+      for side in 0..2 {
+        let s = stack(Relations.Sum)
+        past(&k, a, own.type, side == 0, &s)
+        k.r.learn(&s)
+      }
+      if length(type_ends(&k, own.type)) == 0 { k.r.narrow(a, k.limits(own.type)) }
+    }
+    within {
+      k.r.learn_less(a, 1, b)
+      k.r.narrow(a, Bounds.from(Edges.End()))
+      is_from(&k, a, 0)
+    }
+    ends_within {
+      k.r.learn_less(a, 0, b)
+      is_from(&k, a, 0)
+    }
+    ordered, limits, long_enough { if unit_of(&k, a) == unit_of(&k, b) { k.r.learn_less(a, 0, b) } }
+    same_count {
+      k.r.learn_less(a, 0, b)
+      k.r.learn_less(b, 0, a)
+    }
+    nibble { k.r.narrow(a, Bounds.between(0, 15)) }
+    nonzero { k.r.narrow(a, k.r.range(a).without(Edges.End())) }
+    shifts {
+      is_from(&k, a, 0)
+      k.r.narrow(a, Bounds.between(0, i256(kind_of(&k, own.type).width()) - 1))
+    }
+    positive { is_from(&k, a, 0) }
+    given, holds { holds(&k, a, true) }
+    claim {
+      let f = k.heads.functions[own.other] else { return }
+      let claim = k.heads.claims[i64(f.claims.at) + own.number] else { return }
+      let s = stack(Relations.Sum)
+      asked_sum(&k, claim, own, &s)
+      k.r.learn(&s)
+    }
+    keeps {
+      let s = stack(Relations.Sum)
+      if kept_sum(&k, own, a, &s) { k.r.learn(&s) }
+    }
+    turns {
+      let turn = turn_of(&k, own.number)
+      if turn != nowhere { k.r.narrow(turn, Bounds.up_to(Edges.of(i256(k.body.step(own.number).number) - 1))) }
+    }
+    else { }
+  }
+}
+
+// Learns that [v] is at least [low].
+positional fn is_from(k: &Knowledge, v: u32, low: i256) {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, v, 0, -1)
+  s.more(low)
+  k.r.learn(&s)
+}
+
+// ---- Loops
+
+const from_moving: u32 = 1 << 31
+
+// The atom that counts the turns of the loop [step], if that is walked.
+positional fn turn_of(k: &Knowledge, step: u32) -> u32 {
+  let all = k.turning.used()
+  return first(for n in 0..length(all) where all[length(all) - 1 - n].step == step { all[length(all) - 1 - n].turn }) else nowhere
+}
+
+positional fn in_turns(k: &Knowledge, own: Core.Step) -> bool {
+  let turn = turn_of(&k, own.number)
+  if turn == nowhere { return false }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  s.put(k.r.root(turn), 1)
+  s.more(1 - i256(k.body.step(own.number).number))
+  return k.r.proves(&s)
+}
+
+// Forgets what any step from [from] to before [end] can write.
+positional fn touched(k: &Knowledge, from: u32, end: u32) {
+  for at in from..max(from, end) { effects(&k, k.body.step(at)) }
+}
+
+positional fn loop_(k: &Knowledge, at: u32, own: Core.Step) -> u32 depth most_deep bound greatest(u32) {
+  let end = behind(&k, at, own)
+  let region = k.body.regions[own.region] else { return end }
+  begin_open(&k, at)
+  let first = k.moving.count
+  let guessed = k.guesses.count
+  let lies = k.c.held.count
+  k.opened_over = k.c.over.count
+  touched(&k, sat(at + 1), end)
+  if not k.r.is_idle {
+    let known = k.r.mark()
+    let held = k.c.mark()
+    let had = first(for it in k.found.used() where it.step == at and it.era == k.era) else Found()
+    var found = had
+    if had.step == nowhere {
+      gathers(&k, at, own, region.params, lies)
+      guesses(&k, at, end, guessed, first)
+      found = Found(
+        step = at,
+        moving = Spans.since(at = first, end = k.moving.count),
+        guesses = Spans.since(at = guessed, end = k.guesses.count),
+      )
+      if found.moving.count > 0 { tries(&k, at, own, found, known, held) }
+      found.era = k.era
+      let row = first_position(for it in k.found.used() where it.step == at) else nowhere
+      if row == nowhere { k.room.push(&k.found, found) } else { let _ = k.found.set(index = row, item = found) }
+    }
+    begin_turn(&k, at, own, found, false)
+    run(&k, own.region)
+    let _ = k.turning.pop()
+  }
+  closes(&k, at, own)
+  return end
+}
+
+// Walks the loop at [at] until all of the guesses stay that are left.
+positional fn tries(
+  k: &Knowledge,
+  at: u32,
+  own: Core.Step,
+  found: Found,
+  known: Relations.Mark,
+  held: Contents.Mark,
+) depth most_deep bound greatest(u32) {
+  for _ in 0..5 {
+    let ways = Open(ways = Spans.Span(at = k.ways.count))
+    let kept = k.facts.count
+    let ranges = k.ranges.count
+    let lies = k.held.count
+    sat(k.quiet += 1)
+    for nth in found.moving.at..sat(found.moving.at + found.moving.count) {
+      if let one = &k.moving.used()[nth] {
+        one.next = Bounds.nothing
+        one.is_met = false
+      }
+    }
+    k.has_moved = false
+    begin_turn(&k, at, own, found, true)
+    run(&k, own.region)
+    let _ = k.turning.pop()
+    sat(k.quiet -= 1)
+    k.r.go_back(known)
+    k.c.go_back(held)
+    // What it said of ways out is no more than a guess.
+    k.ways.truncate(ways.ways.at)
+    k.facts.truncate(kept)
+    k.ranges.truncate(ranges)
+    k.held.truncate(lies)
+    if not k.has_moved { return }
+    // What a loop in it found was found with more known.
+    wrap(k.era += 1)
+  }
+  // Nothing stayed for long enough.
+  for nth in found.guesses.at..sat(found.guesses.at + found.guesses.count) {
+    if let one = &k.guesses.used()[nth] { one.stays = false }
+  }
+  for nth in found.moving.at..sat(found.moving.at + found.moving.count) {
+    if let one = &k.moving.used()[nth] { one.is_met = false }
+  }
+}
+
+// Lists the numbers that go on from turn to turn: what the loop carries, and what lies in memory where a turn writes.
+// The rows of memory up to [lies] were there before the loop.
+positional fn gathers(k: &Knowledge, at: u32, own: Core.Step, params: Spans.Span, lies: u32) {
+  let counts: u32 = if own.flags & .counts != .none then 1 else 0
+  for nth in counts..max(counts, params.count) {
+    let v = sat(params.at + nth)
+    let type = k.body.value(v).type
+    let before = k.body.read(own, nth)
+    if is_number(&k, type) {
+      moves(&k, Moving(param = v, first = before, type = k.limits(type)))
+      continue
+    }
+    var atom = k.body.value(v).first
+    while atom != nowhere bound greatest(u32) {
+      let one = k.body.value(atom)
+      let first = if before == nowhere then nowhere else atom_of(&k, before, one.nth)
+      if is_number(&k, one.type) { moves(&k, Moving(param = v, nth = one.nth, first = first, type = k.limits(one.type))) }
+      atom = one.next
+    }
+  }
+  let _ = at
+  var count: u32 = 0
+  for row in 0..lies {
+    let it = k.c.held.get(row) else { break }
+    let type = k.c.show(it.spot).type
+    let is_ended = it.is_over and ended_since(&k, k.opened_over, row)
+    if not is_ended or not is_number(&k, type) or k.row(type).is.lanes > 1 or count >= 24 { continue }
+    if k.c.known(it.spot) != nowhere { continue }
+    moves(&k, Moving(first = it.atom, spot = it.spot, type = k.limits(type)))
+    wrap(count += 1)
+  }
+}
+
+// Whether the row [row] of memory is among those that ended since [from] had.
+positional fn ended_since(k: &Knowledge, from: u32, row: u32) -> bool {
+  let all = k.c.over.used()
+  return any(for ended in all[min(from, length(all))..] where ended == row)
+}
+
+positional fn moves(k: &Knowledge, one: Moving) { k.room.push(&k.moving, one) }
+
+// Guesses which numbers of the loop at [at] stay beside each other: those that a comparison or an index in it has
+// together. Each is at most as much more than the other as before the loop.
+positional fn guesses(k: &Knowledge, at: u32, end: u32, from: u32, first: u32) {
+  if k.moving.count == first { return }
+  for step in sat(at + 1)..max(sat(at + 1), end) {
+    let own = k.body.step(step)
+    let asks = own.op == .check and (own.asks == .within or own.asks == .ends_within or own.asks == .ordered or own.asks == .fits)
+    if not own.op.is_comparison() and not asks { continue }
+    if k.guesses.count >= sat(from + 24) { return }
+    let a = k.body.read(own, 0)
+    let b = k.body.read(own, 1)
+    if a == nowhere or not is_number(&k, k.body.value(a).type) or k.row(k.body.value(a).type).is.lanes > 1 { continue }
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    k.r.add(&s, a, 0, 1)
+    if b != nowhere and own.asks != .fits { k.r.add(&s, b, 0, -1) }
+    if s.is_far or s.count < 2 { continue }
+    for x in 0..s.count {
+      for y in 0..s.count {
+        if x == y { continue }
+        guess(&k, at, from, first, s.terms[x].atom, s.terms[y].atom)
+      }
+    }
+  }
+}
+
+// The number of [k.moving] that the atom [atom] of a turn is, marked as one, or the atom itself if it was there before
+// the loop at [at], or [nowhere].
+positional fn place_of(k: &Knowledge, at: u32, first: u32, atom: u32) -> u32 {
+  if atom < length(k.body.values) {
+    let own = k.body.value(atom)
+    for nth in first..max(first, k.moving.count) {
+      let one = k.moving.get(nth) else { break }
+      if one.spot != nowhere {
+        let maker = if own.is == .result then k.body.step(own.of) else Core.Step()
+        if maker.op == .load and spot_of(&k, k.body.read(maker, 0)) == one.spot { return nth | from_moving }
+        continue
+      }
+      if one.nth == nowhere and one.param == atom { return nth | from_moving }
+      if one.nth != nowhere and own.is == .atom and own.of == one.param and own.nth == one.nth { return nth | from_moving }
+    }
+  }
+  return if was_there(&k, atom, open_of(&k, at)) then atom else nowhere
+}
+
+positional fn guess(k: &Knowledge, at: u32, from: u32, first: u32, x: u32, y: u32) {
+  let a = place_of(&k, at, first, x)
+  let b = place_of(&k, at, first, y)
+  if a == nowhere or b == nowhere or a == b or (a < from_moving and b < from_moving) { return }
+  for nth in from..max(from, k.guesses.count) {
+    let had = k.guesses.get(nth) else { break }
+    if had.high == a and had.other == b { return }
+  }
+  let one = begun_at(&k, a)
+  let other = begun_at(&k, b)
+  if one == nowhere or other == nowhere { return }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, one, 0, 1)
+  k.r.add(&s, other, 0, -1)
+  let gap = k.r.most_of(&s).held() else { return }
+  if gap > 1 << 64 or gap < -(1 << 64) { return }
+  k.room.push(&k.guesses, Guess(high = a, other = b, gap = gap))
+}
+
+// What the number [place] is before the loop.
+positional fn begun_at(k: &Knowledge, place: u32) -> u32 {
+  return if place < from_moving then place else (k.moving.get(place & ~from_moving) else Moving()).first
+}
+
+// The atom of the number [place] in the turn that is walked.
+positional fn now_at(k: &Knowledge, place: u32) -> u32 {
+  return if place < from_moving then place else (k.moving.get(place & ~from_moving) else Moving()).atom
+}
+
+// Begins with a turn of the loop at [at]: of what goes on nothing is known but what [found] says holds for each.
+positional fn begin_turn(k: &Knowledge, at: u32, own: Core.Step, found: Found, is_trial: bool) {
+  let params = (k.body.regions[own.region] else Core.Region()).params
+  for nth in 0..params.count { begins(&k, sat(params.at + nth)) }
+  let long = Bounds.Range(low = Edges.End(), high = Edges.power(64))
+  let is_limited = own.flags & .limited != .none
+  let turn = k.r.new_atom(if is_limited then Bounds.between(0, own.number) else long)
+  k.room.push(&k.turning, Turning(step = at, region = own.region, turn = turn, moving = found.moving, guesses = found.guesses, is_trial = is_trial))
+  if own.flags & .counts != .none {
+    let from = k.body.read(own, 0)
+    // The counter is as many turns behind where it began, which is the least that it is.
+    k.r.learn_less(from, 0, params.at)
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    k.r.add(&s, params.at, 0, 1)
+    k.r.add(&s, from, 0, -1)
+    s.put(turn, -1)
+    k.r.learn(&s)
+    let other = stack(Relations.Sum)
+    Relations.clear(&other)
+    other.put_all(&s, -1)
+    k.r.learn(&other)
+  }
+  for nth in found.moving.at..sat(found.moving.at + found.moving.count) {
+    let one = &k.moving.used()[nth] else { break }
+    one.atom = if one.spot != nowhere then k.r.new_atom(one.type)
+        else if one.nth == nowhere then one.param
+        else atom_of(&k, one.param, one.nth)
+    if one.spot != nowhere { k.c.hold(one.spot, one.atom) }
+    if is_trial or one.atom == nowhere { continue }
+    settles(&k, one, turn)
+  }
+  for nth in found.guesses.at..sat(found.guesses.at + found.guesses.count) {
+    let one = k.guesses.get(nth) else { break }
+    if not one.stays { continue }
+    let a = now_at(&k, one.high)
+    let b = now_at(&k, one.other)
+    if a == nowhere or b == nowhere { continue }
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    k.r.add(&s, a, 0, 1)
+    k.r.add(&s, b, 0, -1)
+    s.more(opposite(one.gap))
+    k.r.learn(&s)
+  }
+}
+
+// Knows of the number [one] in the turn [turn] what the first walk found: where any turn puts it, and how far as many
+// turns bring it.
+positional fn settles(k: &Knowledge, one: Moving, turn: u32) {
+  let first = if one.first == nowhere then one.type else range_of(&k, one.first)
+  if not one.is_met {
+    // No turn goes on, so there is one alone.
+    if one.next.is_empty() and one.first != nowhere and one.is_walked { same(&k, one.atom, one.first) }
+    return
+  }
+  k.r.narrow(one.atom, first.join(one.next))
+  if one.first == nowhere { return }
+  far(&k, one.atom, one.first, one.most, turn)
+  far(&k, one.first, one.atom, one.least.turned(), turn)
+}
+
+// Learns that [a] is at most [each] more than [b] for each turn before [turn].
+positional fn far(k: &Knowledge, a: u32, b: u32, each: Edges.End, turn: u32) {
+  let by = each.held() else { return }
+  if each.is_far() or by > 1 << 128 { return }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, a, 0, 1)
+  k.r.add(&s, b, 0, -1)
+  if by > 0 { s.put(k.r.root(turn), opposite(by)) }
+  k.r.learn(&s)
+}
+
+// The turn that is walked goes on with the next one of the loop [Core.Step.to], or a block ends, by the step [own].
+positional fn again(k: &Knowledge, own: Core.Step) {
+  let all = k.turning.used()
+  let nth = first(for n in 0..length(all) where all[length(all) - 1 - n].step == own.to { length(all) - 1 - n }) else {
+    k.r.is_idle = true
+    return
+  }
+  let turning = all[nth] else Turning()
+  if k.r.is_idle or not turning.is_trial {
+    k.r.is_idle = true
+    return
+  }
+  let params = (k.body.regions[turning.region] else Core.Region()).params
+  for at in turning.moving.at..sat(turning.moving.at + turning.moving.count) {
+    let one = &k.moving.used()[at] else { break }
+    let next = goes_to(&k, own, one, params.at, turning)
+    one.is_walked = true
+    if next == nowhere or one.atom == nowhere {
+      one.next = one.type
+      one.least = Edges.least
+      one.most = Edges.most
+      one.is_met = true
+      continue
+    }
+    one.next = one.next.join(range_of(&k, next).meet(one.type))
+    let up = stack(Relations.Sum)
+    Relations.clear(&up)
+    k.r.add(&up, next, 0, 1)
+    k.r.add(&up, one.atom, 0, -1)
+    let down = stack(Relations.Sum)
+    Relations.clear(&down)
+    down.put_all(&up, -1)
+    let most = k.r.most_of(&up)
+    let least = k.r.most_of(&down).turned()
+    one.most = if one.is_met then one.most.greater(most) else most
+    one.least = if one.is_met then one.least.lesser(least) else least
+    one.is_met = true
+  }
+  for at in turning.guesses.at..sat(turning.guesses.at + turning.guesses.count) {
+    let one = &k.guesses.used()[at] else { break }
+    if not one.stays { continue }
+    let a = next_at(&k, own, one.high, params.at, turning)
+    let b = next_at(&k, own, one.other, params.at, turning)
+    let s = stack(Relations.Sum)
+    Relations.clear(&s)
+    if a != nowhere { k.r.add(&s, a, 0, 1) }
+    if b != nowhere { k.r.add(&s, b, 0, -1) }
+    let gap = s.plus
+    s.more(opposite(one.gap))
+    if a != nowhere and b != nowhere and k.r.proves(&s) { continue }
+    k.has_moved = true
+    s.plus = gap
+    let far_ = if a == nowhere or b == nowhere then Edges.most else k.r.most_of(&s)
+    let now = far_.held() else greatest(i256)
+    // One that moves once may stop there. One that moves each time goes on.
+    if one.was_moved or far_.is_far() or now > 1 << 64 { one.stays = false } else {
+      one.gap = max(now, one.gap)
+      one.was_moved = true
+    }
+  }
+  k.r.is_idle = true
+}
+
+// What the number [one] is in the next turn, which the step [own] begins.
+positional fn goes_to(k: &Knowledge, own: Core.Step, one: Moving, params: u32, turning: Turning) -> u32 {
+  if one.spot != nowhere { return k.c.known(one.spot) }
+  let nth = sat(one.param - params) - turning.takes else { return nowhere }
+  let whole = k.body.read(own, sat(turning.gives + nth))
+  if whole == nowhere { return nowhere }
+  return if one.nth == nowhere then whole else atom_of(&k, whole, one.nth)
+}
+
+positional fn next_at(k: &Knowledge, own: Core.Step, place: u32, params: u32, turning: Turning) -> u32 {
+  if place < from_moving { return place }
+  return goes_to(&k, own, k.moving.get(place & ~from_moving) else Moving(), params, turning)
+}
+
+// ---- Blocks that a call hands over
+
+// Walks the call [own] at [at] with the blocks that it hands over: each can run any number of times, one after another
+// in any order, and what it changes goes on from one time to the next.
+positional fn handing(k: &Knowledge, at: u32, own: Core.Step) -> u32 depth most_deep bound greatest(u32) {
+  let end = behind(&k, at, own)
+  begin_open(&k, at)
+  let lies = k.c.held.count
+  effects(&k, own)
+  touched(&k, sat(at + 1), end)
+  let f = callee(&k, own)
+  let first = k.moving.count
+  let gives: u32 = if own.type == 0 then 0 else 1
+  let changed = sat(own.count - gives)
+  let args = sat(own.operands.count - changed)
+  if not k.r.is_idle {
+    let known = k.r.mark()
+    let held = k.c.mark()
+    // Of what the blocks change nothing is known, but where they put it.
+    for is_trial in stack([true, false]) {
+      let ways = k.ways.count
+      let kept = k.facts.count
+      let ranges = k.ranges.count
+      let rows = k.held.count
+      if is_trial {
+        if changed == 0 { continue }
+        sat(k.quiet += 1)
+        for nth in 0..changed {
+          moves(&k, Moving(
+            param = nth,
+            first = k.body.read(own, sat(args + nth)),
+            type = moving_type(&k, k.body.value(sat(sat(own.value + gives) + nth)).type),
+          ))
+        }
+      }
+      var region = own.region
+      while region != 0 bound greatest(u32) {
+        block(&k, at, own, f, region, changed, first, is_trial)
+        k.r.go_back(known)
+        k.c.go_back(held)
+        region = (k.body.regions[region] else Core.Region()).beside
+      }
+      if not is_trial { continue }
+      sat(k.quiet -= 1)
+      k.ways.truncate(ways)
+      k.facts.truncate(kept)
+      k.ranges.truncate(ranges)
+      k.held.truncate(rows)
+    }
+  }
+  let one = k.opened.pop() else { return end }
+  let _ = one
+  let _ = lies
+  if own.count == 0 { return end }
+  if gives == 1 {
+    begins(&k, own.value)
+    if own.op == .call { claimed(&k, own, own.value) }
+  }
+  for nth in 0..changed {
+    let v = sat(sat(own.value + gives) + nth)
+    begins(&k, v)
+    let it = k.moving.get(i64(first) + nth) else { break }
+    if not is_number(&k, k.body.value(v).type) { continue }
+    let before = if it.first == nowhere then it.type else range_of(&k, it.first)
+    k.r.narrow(v, before.join(it.next))
+    if it.first == nowhere { continue }
+    if it.most.near() <= 0 { k.r.learn_less(v, 0, it.first) }
+    if it.least.near() >= 0 { k.r.learn_less(it.first, 0, v) }
+  }
+  return end
+}
+
+positional fn moving_type(k: &Knowledge, type: u32) -> Bounds.Range {
+  return if is_number(&k, type) then k.limits(type) else Bounds.any
+}
+
+// Walks the block [region] of the call [own] at [at].
+positional fn block(
+  k: &Knowledge,
+  at: u32,
+  own: Core.Step,
+  f: Modules.Function,
+  region: u32,
+  changed: u32,
+  first: u32,
+  is_trial: bool,
+) depth most_deep bound greatest(u32) {
+  let params = (k.body.regions[region] else Core.Region()).params
+  let takes = sat(params.count - changed)
+  for nth in 0..params.count { begins(&k, sat(params.at + nth)) }
+  let last = k.body.step(sat(max((k.body.regions[region] else Core.Region()).end, 1) - 1))
+  let gives = if last.op == .answer then sat(last.operands.count - changed) else 0
+  for nth in 0..changed {
+    let v = sat(sat(params.at + takes) + nth)
+    if let one = &k.moving.used()[u64(first) + nth] {
+      one.param = v
+      one.atom = if is_number(&k, k.body.value(v).type) then v else nowhere
+      if not is_trial and one.atom != nowhere { settles(&k, one, k.r.new_atom(Bounds.Range(high = Edges.power(64)))) }
+    }
+  }
+  let _ = f
+  let turn = k.r.new_atom(Bounds.Range(high = Edges.power(64)))
+  k.room.push(&k.turning, Turning(
+    step = at,
+    region = region,
+    turn = turn,
+    moving = Spans.Span(at = first, count = if k.moving.count > first then changed else 0),
+    takes = takes,
+    gives = gives,
+    is_trial = is_trial,
+  ))
+  run(&k, region)
+  let _ = k.turning.pop()
+}
+
+// ---- Scripts
+
+// Another tick is played behind a `wait`: nothing is as it was, and what goes on was read anew from the state.
+positional fn waits(k: &Knowledge) { k.c.forgotten() }
+
+positional fn opposite(times: i256) -> i256 { return if times == least(i256) then 0 else -times }

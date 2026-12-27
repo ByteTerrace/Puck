@@ -303,6 +303,7 @@ export positional fn ends(c: &Checking.Checking, node: u32, said: u32, inclusive
   if not put(&c, &sum, node, .function, count) { return false }
   if let one = &c.m.claims.used()[from] {
     one.said = c.run(c.kept.joined([if inclusive then "result <= " else "result < ", c.tree.text_of(node)]))
+    one.is_end = true
   }
   let _ = said
   return true

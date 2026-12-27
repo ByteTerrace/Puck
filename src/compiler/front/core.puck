@@ -150,7 +150,7 @@ export enum Op {
   call               /// Calls the function [Step.number].
   call_block         /// Calls what the parameter [Step.number] is.
   given_block        /// Whether a call hands over something for the parameter [Step.number].
-  turns_left         /// Whether the loop [Step.to] may turn once more, by its `bound`.
+  turns_left         /// Whether the loop [Step.number] may turn once more, by its `bound`.
   call_at            /// Calls the function at the address that the first operand is, by [Step.sort].
   call_host          /// Calls the function [Step.number] of the table of the host.
   draw               /// Draws from the random source [Step.number], at the index that the operand is.
@@ -182,11 +182,64 @@ export enum Op {
   note               /// Says that the operand is what the name [Step.number] stands for now.
 }
 
+/// When the number that a step gives is one of the type of the step. Nobody has to ask for a check of one that is.
+export enum Holds {
+  no           /// It may lie outside, as a sum does.
+  always       /// Whatever its operands are.
+  by_all       /// Where all of its operands are such numbers,
+  by_rest      /// or all but the first one.
+}
+
+/// When a step that does [op], in a type of numbers of [kind], gives a number of that type. An op that nobody says
+/// anything of gives one that may lie outside: so one that is new asks for too many checks and never for too few.
+export positional fn holds(op: Op, kind: Kinds.Kind) -> Holds {
+  return match op {
+    remainder, least, greatest, shift_right, bits_and, bits_or, bits_xor, whole_root, vector, lane, lane_at, insert {
+      .by_all
+    }
+    clamp, select { .by_rest }
+    // What says itself how a number comes to be one of the type.
+    wrap, saturate, round, round_wrap, raw, to_float, direction { .always }
+    // The ends of a `unit64` are not where a quotient or a root of such ends.
+    quotient, root { if kind == .unit64 then .no else .always }
+    // Steps on the bits of numbers that were asked to be of the type before.
+    complement, rotate_left, rotate_right, swap_bytes, deposit, gather { .always }
+    count_ones, leading_zeros, trailing_zeros, multiply_carryless, checksum, carry { .always }
+    // Truth values and what counts something in a type that has all of it.
+    every, some, equal, unequal, less, at_most, greater, at_least, is_same { .always }
+    given_block, turns_left, goes_on, hash, rank, bytes_of, amount, clock, positions { .always }
+    // What lies in memory or is handed over was asked to be of its type when it got there.
+    load, read, read_acquire, exchange, look_up, input, reveal, draw { .always }
+    call, call_block, call_at, call_host, play, machine, shade, sample { .always }
+    // Values of several, whose parts were asked one by one, and places.
+    make, variant, member, element, whole, holding, stack, stack_many, text, table, cell, state, holder, room, pack, offset,
+        address, place_at {
+      .always
+    }
+    // Of a construct the ways out of it say it.
+    branch, choose, attempt, loop { .always }
+    else { .no }
+  }
+}
+
+/// Whether a step that does [op] takes numbers that may lie outside of their type: it works with the exact ones, or asks
+/// something of them. Any other needs them in their type, which has to be proved before it.
+export positional fn takes_loose(op: Op) -> bool {
+  return match op {
+    add, subtract, multiply, divide, remainder, scale, quotient, negate, absolute, least, greatest, clamp { true }
+    shift_right, bits_and, wrap, saturate, round, round_wrap, to_nearest, to_floor, root, select { true }
+    vector, lane, lane_at, insert, total, equal, unequal, less, at_most, greater, at_least { true }
+    check, assume, note, leave, again, answer, nothing { true }
+    else { false }
+  }
+}
+
 /// What a check asks. The first operand is what it is about.
 export enum Check {
   none
-  fits               /// The first lies in the type [Step.type].
-  within             /// The first is no less than 0 and less than the second.
+  /// The first lies in the type [Step.type]. Of a whole number that becomes one with a point [Step.sort] is that kind.
+  fits
+  within             /// The first is no less than 0 and less than the second. Of a table [Step.sort] is 1.
   ends_within        /// The first is no less than 0 and at most the second: the end of a slice.
   ordered            /// The first is at most the second.
   long_enough        /// As many bytes as the first says lie within those that the second counts.
@@ -207,7 +260,7 @@ export enum Check {
   lives              /// What the place leads to is still there.
   apart              /// Two draws have not the same index.
   falls              /// The depth of a call is less than that of the caller.
-  turns              /// The loop has turned no more often than it says.
+  turns              /// The loop [Step.number] has turned no more often than it says.
   trips              /// The first, how often a loop without a `bound` turns, is no more than such a loop may.
   /// The first, so many ticks, is at most 4294967295, and the second is above zero: how long a `wait` lasts.
   lasts
@@ -364,6 +417,12 @@ export positional fn value(b: &Body, at: u32) -> Value { return b.values[at] els
 
 /// The values that [step] reads.
 export positional fn reads(b: &Body, step: Step) -> [u32] { return step.operands.of(b.operands) else [] }
+
+/// The step that gives the value [at], or an empty one.
+export positional fn maker(b: &Body, at: u32) -> Step {
+  let one = b.value(at)
+  return if one.is == .result then b.step(one.of) else Step()
+}
 
 /// The operand [nth] of [step], or [nowhere].
 export positional fn read(b: &Body, step: Step, nth: u32) -> u32 { return b.reads(step)[nth] else nowhere }

@@ -5,6 +5,7 @@ import Core
 import Modules
 import Opening
 import Preparing
+import Proving
 import Reckoning
 import Signing
 import Stating
@@ -52,10 +53,11 @@ positional fn split_names(c: &Checking.Checking, block: u32) {
   }
 }
 
-/// Keeps the code that is written as that of the function [at].
+/// Keeps the code that is written as that of the function [at], and tells what it asks and nobody proves.
 export positional fn keep(c: &Checking.Checking, at: u32) {
   let d = &c.draft
   if let whole = &d.regions.used()[0] { whole.end = d.steps.count }
+  Proving.all(&c, at)
   let to = &c.m.core
   let code = Core.Code(
     steps = c.kept.put_all(&to.steps, d.steps.used()),

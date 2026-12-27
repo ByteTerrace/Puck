@@ -382,8 +382,8 @@ export positional fn ticks_left(c: &Checking.Checking, script: Checking.Found) -
 
 // ---- Going on
 
-/// What the code that goes on with a script has at hand: the script, and its struct. One that takes the name of a member
-/// of a population in a struct is told where that population lies, and the slot.
+// What the code that goes on with a script has at hand: the script, and its struct. One that takes the name of a member
+// of a population in a struct is told where that population lies, and the slot.
 struct Turn { own: Modules.Script of: u32 crowd: u32 = nowhere slot: u32 = nowhere }
 
 /// Goes on with each script that is due, behind what a `tick` says, however that ended.

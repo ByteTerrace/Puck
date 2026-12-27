@@ -123,7 +123,8 @@ export positional fn element(c: &Checking.Checking, found: Checking.Found, node:
   let long = c.plain(.u64)
   if by_of(&c, found) == 0 {
     let count = d.number(long, count_of(&c, found))
-    let _ = d.check(.within, stack([nth, count]), found.type, c.part_or(node, 1), c.fails)
+    let step = d.check(.within, stack([nth, count]), found.type, c.part_or(node, 1), c.fails)
+    if let one = &d.steps.used()[step] { one.sort = 1 }
   }
   let is_row = found.value != nowhere
   let of = if is_row then c.row(found.type).is.of else own.type

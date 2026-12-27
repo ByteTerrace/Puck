@@ -1,0 +1,841 @@
+/// Tells what a proof was missing ([Knowledge]): for each check that may fail and has no `else` the mistake that it is,
+/// with what is known of the numbers there and an edit that would mend it.
+///
+/// The words hang on the check and on what the source has at its place. Nothing is worked out here.
+module Proving
+import Bounds
+import Checking
+import Core
+import Edges
+import Kinds
+import Knowledge
+import Literals
+import Modules
+import Naming
+import Operators
+import Typing
+
+const nowhere: u32 = Checking.nowhere
+
+/// Proves what the code that is written asks, that of the function [at], and tells what is not proved.
+export positional fn all(c: &Checking.Checking, at: u32) {
+  if not c.proves { return }
+  let f = c.m.functions.get(at) else { return }
+  let body = stack(Core.Body)
+  c.draft.show(&body)
+  c.proof.walk(body, f, c.m.heads(), c.types, c.work, c.m.is_raw)
+  tell(&c, &c.proof)
+}
+
+positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
+  for one in k.fails.used() {
+    let own = k.body.step(one.step)
+    if one.is_hole {
+      c.stop(own.node, "a number that may lie outside of its type goes on, and nobody asked")
+    } else if own.op == .leave { promised(&c, &k, own, one) } else { asked(&c, &k, own, one) }
+  }
+}
+
+// ---- What a number is
+
+positional fn text(c: &Checking.Checking, kind: Kinds.Kind, number: Edges.End) -> [u8] {
+  if number.is_far() { return "" }
+  if not kind.is_fixed() { return c.kept.joined([number.decimal(stack([u8; Edges.most_digits]))]) }
+  let digits = stack([u8; Literals.longest_text])
+  return c.kept.joined([Literals.text(bits = Bounds.bits(kind, number.at), kind = kind, to = digits)])
+}
+
+/// The numbers of [range], in steps of [kind], as a mistake says them.
+export positional fn shown(c: &Checking.Checking, kind: Kinds.Kind, range: Bounds.Range) -> [u8] {
+  let full = Bounds.full(kind)
+  if range.low == full.low and range.high == full.high { return c.kept.joined(["any `", kind.name(), "`"]) }
+  let low = text(&c, kind, range.low)
+  if range.is_one() { return c.kept.joined(["`", low, "`"]) }
+  return c.kept.joined(["`", low, if range.high.is_far() then ".." else "..=", text(&c, kind, range.high), "`"])
+}
+
+// The range [range] of the value [v] in steps of [kind].
+positional fn in_steps(k: &Knowledge.Knowledge, v: u32, range: Bounds.Range, kind: Kinds.Kind) -> Bounds.Range {
+  let unit = k.unit_of(v)
+  let due = if kind.is_fixed() then Edges.power(kind.fraction()) else Edges.of(1)
+  if unit == due or range.is_empty() { return range }
+  let low = range.low.times(due)
+  let high = range.high.times(due)
+  if low.is_far() or high.is_far() { return Bounds.any }
+  return Bounds.Range(low = low.quotient(unit), high = high.quotient(unit))
+}
+
+positional fn kind_at(c: &Checking.Checking, k: &Knowledge.Knowledge, v: u32) -> Kinds.Kind {
+  return Operators.kind_of(&c, k.body.value(v).type)
+}
+
+// ---- Checks
+
+positional fn asked(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step, one: Knowledge.Failure) {
+  let a = k.body.read(own, 0)
+  let b = k.body.read(own, 1)
+  match own.asks {
+    fits, widens { fit(&c, &k, own, one, a) }
+    within { within(&c, &k, own, one, a) }
+    ends_within { ends_within(&c, &k, own, one, a) }
+    positive { positive(&c, &k, own, one, a) }
+    ordered { ordered(&c, own, one) }
+    same_count { same_count(&c, own, one) }
+    long_enough { long_enough(&c, own, one) }
+    limits { limits(&c, &k, own, one, a, b) }
+    nibble { table(&c, own.node, kind_at(&c, &k, a), one.first, 16) }
+    nonzero { divisor(&c, &k, own, one, a) }
+    divides { overflow(&c, own.node, Operators.kind_of(&c, own.type)) }
+    shifts { shift(&c, &k, own, one, a) }
+    given { missing(&c, own) }
+    holds { missing(&c, own) }
+    claim { relation(&c, own) }
+    keeps { kept(&c, own) }
+    scales { wide(&c, own.node) }
+    turns { }
+    trips { trips(&c, own) }
+    lasts { lasts(&c, &k, own, one, b) }
+    whole_steps, apart, falls, lives, none { }
+  }
+}
+
+// ---- Numbers and their types
+
+// A number may not fit the type of its place.
+positional fn fit(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step, one: Knowledge.Failure, v: u32) {
+  let node = own.node
+  let to = c.row(own.type).is
+  let kind = to.kind
+  let from = kind_at(&c, &k, v)
+  let maker = k.body.maker(v)
+  if to.by != 0 {
+    let ends = c.types_in(to.by)
+    let nth = if one.holds_low then 1 else 0
+    open_end(&c, node, Typing.told(&c, ends[nth] else 0), nth == 0)
+    return
+  }
+  let got = in_steps(&k, v, one.first, if from.is_fixed() then from else kind)
+  if own.sort != 0 {
+    needs(&c, node, Kinds.Kind(own.sort) else kind, got, from)
+    return
+  }
+  if to.low != 0 {
+    ranged(&c, node, kind, got, c.limits(own.type))
+    return
+  }
+  if (maker.op == .quotient or maker.op == .root) and kind == .unit64 {
+    past_unit(&c, node)
+    return
+  }
+  if maker.op == .to_nearest or maker.op == .to_floor {
+    let say = "Cannot prove that the result of {a} fits `{b}`\nhelp: Limit the input before rounding or choose a wider result type.\nplaceholder: 0"
+    c.tell(.R007, node, say, c.quoted(node, "rounding"), kind.name())
+    return
+  }
+  if maker.op == .absolute and kind.is_signed() and got.high == Bounds.full(kind).low.turned() {
+    opposite(&c, node, kind, Operators.lanes_of(&c, own.type))
+    return
+  }
+  let full = Bounds.full(kind)
+  if maker.op == .divide and kind.is_signed() and full.low.is_within(got.low) and got.high == full.low.turned() {
+    overflow(&c, node, kind)
+    return
+  }
+  if kind == .unit64 and k.body.value(v).unit != 0 {
+    unnamed(&c, node, in_steps(&k, v, one.first, .fixed64), Operators.lanes_of(&c, own.type))
+    return
+  }
+  needs(&c, node, kind, got, from)
+}
+
+positional fn needs(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bounds.Range, source: Kinds.Kind) {
+  c.tell(.R001, node, "Cannot prove that {a} fits `{b}`", c.quoted(node, "this value"), kind.name())
+  let b = &c.book
+  if not got.is_empty() and source != .none {
+    b.c = shown(&c, source, got)
+    b.more(0, 0, "\nnote: The inferred range is {c}.")
+  }
+  b.more(0, 0, "\nhelp: Narrow the operands, use a wider type or decide how to handle overflow.")
+  let is_call = c.kind(node) == .Invoke
+  let is_conversion = kind.is_integer() and is_call and c.word(c.first(node), 0) == kind.name()
+  let is_counted = node > 0 and is_compound(&c, node)
+  if is_conversion or is_counted or (c.kind(node) == .Unary and c.word(node, 0) == "-") {
+    Naming.instead(&c, node, "\nplaceholder: sat({})")
+  } else if kind.is_fixed() {
+    Naming.instead(&c, node, "\nplaceholder: 0")
+  } else if kind == source and c.kind(node) == .Binary {
+    Naming.instead(&c, node, "\nplaceholder: wrap({})")
+  } else {
+    Naming.instead(&c, node, "\nplaceholder: sat({b}({}))")
+  }
+}
+
+// Whether [node] is the sum of an assignment such as `+=`, which has no operator of its own.
+positional fn is_compound(c: &Checking.Checking, node: u32) -> bool { return c.tree.adds(wrap(node - 1)) }
+
+// A number of the right kind may lie outside of what its place declares.
+positional fn ranged(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bounds.Range, want: Bounds.Range) {
+  let is_outside = not got.is_empty() and (want.high.is_below(got.low) or got.high.is_below(want.low))
+  let value = c.quoted(node, if is_outside then "This value" else "this value")
+  let actual = shown(&c, kind, got)
+  let expected = shown(&c, kind, want)
+  let b = &c.book
+  if is_outside {
+    c.tell(.R015, node, "{a} is outside the range {b}", if got.is_one() then actual else value, expected)
+    b.more(0, 0, "\nhelp: Adjust the value or use `clamp(...)` to limit it to the declared range.")
+  } else {
+    c.tell(.R015, node, "Cannot prove that {a} is in the range {b}", value, expected)
+    b.more(0, 0, "\nhelp: Narrow the value or use `clamp(...)` to limit it to the declared range.")
+  }
+  b.c = actual
+  if not is_outside or not got.is_one() { b.more(0, 0, "\nnote: The inferred range is {c}.") }
+  clamped(&c, node)
+}
+
+// The edit that holds [node] to the range of its place. The sign of `+=` belongs inside the clamp, and its `=` outside.
+positional fn clamped(c: &Checking.Checking, node: u32) {
+  if is_compound(&c, node) {
+    let b = &c.book
+    b.a = c.tree.text_of(c.first(node))
+    b.b = c.own(node)
+    b.c = c.tree.text_of(c.part(node, 1))
+    Naming.instead(&c, node, "\nplaceholder: {a} = clamp({a} {b} {c})")
+  } else {
+    Naming.instead(&c, node, "\nplaceholder: clamp({})")
+  }
+}
+
+// The number [node] may lie past the [end] of its place, which hangs on what the declaration leaves open.
+positional fn open_end(c: &Checking.Checking, node: u32, end: [u8], is_least: bool) {
+  c.tell(
+    .R015,
+    node,
+    if is_least
+        then "Cannot prove that `{}` is at least `{a}`, where this place begins\nhelp: Compare it first, or put an `else` behind the value."
+        else "Cannot prove that `{}` is at most `{a}`, where this place ends\nhelp: Compare it first, or put an `else` behind the value.",
+    end,
+    "",
+  )
+}
+
+positional fn opposite(c: &Checking.Checking, node: u32, kind: Kinds.Kind, lanes: u32) {
+  c.tell(
+    .R001,
+    node,
+    "Cannot prove that the absolute value fits `{a}`\nnote: The least value {b} has no positive counterpart in this type.\nhelp: Exclude the least value or handle it separately.",
+    kind.name(),
+    shown(&c, kind, Bounds.only(Bounds.full(kind).low)),
+  )
+  if lanes > 1 {
+    c.book.a = c.tree.text_of(c.first(c.first(c.part(node, 1))))
+    Naming.instead(&c, node, "\nplaceholder: {a}")
+  } else {
+    Naming.instead(&c, node, "\nplaceholder: sat({})")
+  }
+}
+
+// A root or a quotient of `unit64` may lie past the end of the type.
+positional fn past_unit(c: &Checking.Checking, node: u32) {
+  c.tell(.R007, node, "Cannot prove that {a} fits `unit64`", c.quoted(node, "this result"), "")
+  let b = &c.book
+  if c.kind(node) == .Binary {
+    b.c = c.tree.text_of(c.part(node, 0))
+    b.d = c.tree.text_of(c.part(node, 1))
+    Naming.instead(
+      &c,
+      node,
+      "\nhelp: For the whole quotient divide in the wider type, as in `fixed64({c}) / fixed64({d})`. `sat({})` stops at the ends of `unit64`.\nplaceholder: sat({})",
+    )
+    return
+  }
+  b.c = c.tree.text_of(c.first(c.first(c.part(node, 1))))
+  Naming.instead(
+    &c,
+    node,
+    "\nhelp: For the whole root take it in the wider type, as in `sqrt(fixed64({c}))`. `sat({})` stops at the end of `unit64`.\nplaceholder: sat({})",
+  )
+}
+
+// The `let` or `var` whose name takes what [node] gives, or none if that goes somewhere else first.
+positional fn binding_of(c: &Checking.Checking, node: u32) -> u32 {
+  var at = c.tree.parent(node)
+  while at != nowhere bound greatest(u32) {
+    match c.kind(at) {
+      Let, Var { return if c.kind(c.first(at)) == .Bindings then nowhere else at }
+      Value, Block, Arm, Match, Group, Instead { at = c.tree.parent(at) }
+      else { return nowhere }
+    }
+  }
+  return nowhere
+}
+
+// A formula of `unit64` in [node] goes to a name of which nobody wrote the type, and may lie past that.
+positional fn unnamed(c: &Checking.Checking, node: u32, got: Bounds.Range, lanes: u32) {
+  let b = &c.book
+  let type = if lanes > 1 then c.kept.joined(["unit64x", c.kept.decimal(lanes)]) else "unit64"
+  c.tell(.R001, node, "Cannot prove that {a} fits `{b}`", c.quoted(node, "this value"), type)
+  b.c = shown(&c, .fixed64, got.saturate(Bounds.full(.fixed64)))
+  b.more(0, 0, "\nnote: The inferred range is {c}, and nobody wrote the type of what takes it.")
+  var inner = Typing.ungrouped(&c, node)
+  // Of a lane the parts of the vector become `fixed64`, and what takes the lane stays behind them.
+  var takes = ""
+  if c.kind(inner) == .Select or c.kind(inner) == .Element {
+    let whole = c.tree.span(inner)
+    inner = c.first(inner)
+    takes = b.source[c.tree.span(inner).end..whole.end] else ""
+    inner = Typing.ungrouped(&c, inner)
+  }
+  let op = if c.kind(inner) == .Binary then c.own(inner) else ""
+  let is_sum = op == "+" or op == "-"
+  let name = binding_of(&c, node)
+  if op == "" { b.c = "make its parts `fixed64`, as in `fixed64(w) * 3`" } else {
+    let left = c.tree.text_of(c.part(inner, 0))
+    let right = c.tree.text_of(c.part(inner, 1))
+    b.c = c.kept.joined([
+      if takes == "" then "write `fixed64(" else "write `(fixed64(", left, ") ", op, if is_sum then " fixed64(" else " ",
+      right, if is_sum then ")" else "", if takes == "" then "`" else c.kept.joined([")", takes, "`"])
+    ])
+  }
+  b.d = if name == nowhere then "`sat(...)` around it stops"
+      else c.kept.joined(["`let s: ", type, " = ...` or `sat(...)` around it stops"])
+  b.more(0, 0, "\nhelp: For the whole number {c}. {d} at the ends of `unit64`.")
+  b.c = type
+  if name != nowhere {
+    let end = c.tree.tokens.token(sat(c.tree.node(name).first + 1)).end
+    b.more(end, end, "\nplaceholder: : {c}")
+  } else {
+    Naming.instead(&c, node, "\nplaceholder: sat({})")
+  }
+}
+
+// The bounds of the formula [node] are too far apart.
+positional fn wide(c: &Checking.Checking, node: u32) {
+  c.tell(
+    .R016,
+    node,
+    "Cannot fit the bounds of {a} in a 256-bit formula\nhelp: Narrow the inputs or round an intermediate result before the next operation.\nplaceholder: 0.0",
+    c.quoted(node, "this expression"),
+    "",
+  )
+}
+
+// ---- Operators
+
+// The divisor [v], which stands at the node of [own], may be zero.
+positional fn divisor(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step, one: Knowledge.Failure, v: u32) {
+  let node = own.node
+  let kind = kind_at(&c, &k, v)
+  let is_zero = one.first == Bounds.exactly(0)
+  c.tell(
+    .R002,
+    node,
+    if is_zero then "Divisor is zero" else "Cannot prove that divisor {a} is nonzero",
+    c.quoted(node, "here"),
+    shown(&c, kind, one.first),
+  )
+  let b = &c.book
+  b.more(0, 0, "\nnote: The inferred divisor is {b}.")
+  b.more(
+    0,
+    0,
+    if k.body.value(v).is == .constant then "\nhelp: Divide by another number."
+        else if Operators.lanes_of(&c, own.type) > 1 then "\nhelp: Check each lane for zero before dividing."
+        else "\nhelp: Check for zero before dividing or handle it with `else`.",
+  )
+  if kind.is_fixed() { Naming.instead(&c, c.tree.parent(node), "\nplaceholder: 0") } else {
+    Naming.instead(&c, node, "\nplaceholder: 1")
+  }
+}
+
+positional fn overflow(c: &Checking.Checking, node: u32, kind: Kinds.Kind) {
+  c.tell(
+    .R003,
+    node,
+    "Cannot rule out signed division overflow for `{a}`\nnote: Dividing {b} by `-1` overflows.\nhelp: Exclude that pair or handle it with `else`.\nplaceholder: 0",
+    kind.name(),
+    shown(&c, kind, Bounds.only(Bounds.full(kind).low)),
+  )
+}
+
+positional fn shift(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step, one: Knowledge.Failure, v: u32) {
+  let node = own.node
+  let around = c.tree.parent(node)
+  let bits = Operators.kind_of(&c, own.type).width()
+  let left = if c.kind(around) == .Binary then Typing.ungrouped(&c, c.first(around)) else nowhere
+  let is_high = (bits == 64 or bits == 128)
+      and left != nowhere
+      and c.own(around) == ">>"
+      and c.kind(left) == .Binary
+      and c.own(left) == "*"
+      and one.first == Bounds.exactly(bits)
+  let b = &c.book
+  b.number = bits
+  c.tell(
+    .R004,
+    node,
+    "Cannot prove that shift count {a} is below {number} and nonnegative\nnote: The inferred count is {b}.",
+    c.quoted(node, "here"),
+    shown(&c, kind_at(&c, &k, v), one.first),
+  )
+  if is_high {
+    b.more(
+      0,
+      0,
+      "\nhelp: For the high half of the product, write `mul_wide(a, b) >> {number}` with both operands of the same type.",
+    )
+  } else {
+    Naming.instead(&c, node, "\nhelp: Check the count against the width of the number.\nplaceholder: 0")
+  }
+}
+
+positional fn limits(
+  c: &Checking.Checking,
+  k: &Knowledge.Knowledge,
+  own: Core.Step,
+  one: Knowledge.Failure,
+  low: u32,
+  high: u32,
+) {
+  let node = own.node
+  let kind = Operators.kind_of(&c, own.type)
+  let from = in_steps(&k, low, one.first, kind)
+  let to = in_steps(&k, high, one.second, kind)
+  c.tell(
+    .R006,
+    node,
+    if to.high.is_below(from.low) then "The lower bound of `clamp` exceeds the upper bound"
+        else "Cannot prove that the bounds of `clamp` are in order",
+    shown(&c, kind, from),
+    shown(&c, kind, to),
+  )
+  let b = &c.book
+  b.more(
+    0,
+    0,
+    "\nnote: The lower bound is {a} and the upper bound is {b}.\nhelp: Put the smaller bound first in each lane.",
+  )
+  if c.kind(node) != .Invoke { return }
+  let args = c.part(node, 1)
+  let first = c.part(args, 1)
+  let last = c.part(args, 2)
+  b.a = c.tree.text_of(first)
+  b.b = c.tree.text_of(last)
+  // Neither is written twice. They may have effects, or still have ranges that overlap.
+  if k.body.value(low).is == .constant and k.body.value(high).is == .constant {
+    b.more(c.tree.span(first).start, c.tree.span(last).end, "\nplaceholder: {b}, {a}")
+  } else {
+    b.c = c.tree.text_of(c.first(c.first(args)))
+    Naming.instead(&c, node, "\nplaceholder: min(max({c}, {a}), {b})")
+  }
+}
+
+// ---- Elements
+
+// An index may lie outside of what it goes into.
+positional fn within(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step, one: Knowledge.Failure, v: u32) {
+  let kind = kind_at(&c, &k, v)
+  if own.sort != 0 or c.row(own.type).is.lanes > 1 {
+    table(&c, own.node, kind, one.first, u32(clamp(one.second.high.near(), 0, greatest(u32))))
+    return
+  }
+  if is_no_count(one.first) {
+    count(&c, own.node, kind, one.first)
+    return
+  }
+  outside(&c, own.node, kind, one.first, one.second, 1, false)
+}
+
+positional fn is_no_count(range: Bounds.Range) -> bool { return not range.within(Bounds.full(.u64)) }
+
+positional fn ends_within(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step, one: Knowledge.Failure, v: u32) {
+  let node = own.node
+  let is_last = c.tree.tokens.text(sat(c.tree.node(node).first - 1)) == "..="
+  let past: i256 = if is_last then 1 else 0
+  // The end that is written is the last element, of which the one behind was asked.
+  let got = if is_last then Bounds.result(.subtract, one.first, Bounds.exactly(1)) else one.first
+  let kind = kind_at(&c, &k, v)
+  if is_no_count(got) { count(&c, node, kind, got) } else { outside(&c, node, kind, got, one.second, past, true) }
+}
+
+// The index or the length [node] may be negative or past what a count can be.
+positional fn count(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bounds.Range) {
+  c.tell(
+    .R011,
+    node,
+    "Cannot prove that {a} is a nonnegative index or length that fits in `u64`\nnote: Its inferred range is {b}.\nhelp: Check the bounds before using this value.\nplaceholder: 0",
+    c.quoted(node, "this value"),
+    shown(&c, kind, got),
+  )
+}
+
+// [past] is one for a subscript or an end that is taken too, and zero for one that is not.
+positional fn outside(
+  c: &Checking.Checking,
+  node: u32,
+  kind: Kinds.Kind,
+  got: Bounds.Range,
+  extent: Bounds.Range,
+  past: i256,
+  is_end: bool,
+) {
+  let b = &c.book
+  let is_beyond = got.high.near() < 0 or extent.high.is_below(got.low.more(past))
+  b.c = c.quoted(node, "this value")
+  b.d = shown(&c, .u64, extent)
+  c.tell(
+    .R011,
+    node,
+    if is_beyond then "{a} {c} is outside the bounds of this view"
+        else "Cannot prove that {b} {c} is within the bounds of this view",
+    if is_end then "End" else "Index",
+    if is_end then "end" else "index",
+  )
+  b.a = shown(&c, kind, got)
+  b.more(0, 0, "\nnote: The inferred {b} is {a}. The view length is {d}.")
+  b.more(
+    0,
+    0,
+    if past == 1 then "\nhelp: Check that {c} is less than the length before use."
+        else "\nhelp: Check that {c} is at most the length before use.",
+  )
+  if is_end { empty_part(&c, c.tree.parent(node)) } else { other_index(&c, node, extent.low.near() > 0) }
+}
+
+// The edit for the index [node]. A view that may be empty has none that is right, not even zero.
+positional fn other_index(c: &Checking.Checking, node: u32, is_filled: bool) {
+  if is_filled {
+    Naming.instead(&c, node, "\nplaceholder: 0")
+    return
+  }
+  let item = c.tree.parent(node)
+  let statement = c.tree.parent(item)
+  if c.kind(statement) == .Assign and c.first(statement) == item {
+    let b = &c.book
+    b.a = c.tree.text_of(node)
+    b.b = c.tree.text_of(c.first(item))
+    b.c = c.tree.text_of(statement)
+    Naming.instead(&c, statement, "\nplaceholder: if {a} < length({b}) { {c} }")
+  } else if c.kind(item) == .Element {
+    Naming.instead(&c, item, "\nplaceholder: 0")
+  } else {
+    Naming.instead(&c, node, "\nplaceholder: 0")
+  }
+}
+
+// The edit that takes nothing in place of the part [node] of a view.
+positional fn empty_part(c: &Checking.Checking, node: u32) {
+  if c.kind(node) != .Part { return }
+  let base = c.tree.span(c.first(node))
+  c.book.more(base.end, c.tree.span(node).end, "\nplaceholder: [0..0]")
+}
+
+// The start of a part may lie behind its end.
+positional fn ordered(c: &Checking.Checking, own: Core.Step, one: Knowledge.Failure) {
+  let part = c.tree.parent(own.node)
+  let is_open = c.part(part, 2) == nowhere
+  c.tell(
+    if is_open then .R011 else .R012,
+    own.node,
+    if is_open then "Cannot prove that the slice starts within the view"
+        else "Cannot prove that the slice starts at or before its exclusive end",
+    shown(&c, .u64, one.first),
+    shown(&c, .u64, one.second),
+  )
+  c.book.more(
+    0,
+    0,
+    "\nnote: The start is {a} and the exclusive end is {b}.\nhelp: Check the order of the bounds or handle a failed slice with `else`.",
+  )
+  empty_part(&c, part)
+}
+
+// A view has another number of elements than its place takes.
+positional fn same_count(c: &Checking.Checking, own: Core.Step, one: Knowledge.Failure) {
+  let b = &c.book
+  let node = own.node
+  if not one.second.is_one() {
+    c.tell(
+      .R011,
+      node,
+      "Cannot prove that {a} has as many elements as its place takes\nnote: It has {b}, and {c} are due.\nhelp: Compare the two lengths first.\nplaceholder: 0",
+      c.quoted(node, "this view"),
+      shown(&c, .u64, one.first),
+    )
+    return
+  }
+  let want = u32(clamp(one.second.low.near(), 0, greatest(u32)))
+  b.number = want
+  c.tell(
+    .R011,
+    node,
+    "Cannot prove that {a} has exactly {number} elements\nnote: Its inferred length is {b}.\nhelp: Pass a view of the required length.",
+    c.quoted(node, "this view"),
+    shown(&c, .u64, one.first),
+  )
+  if one.first.low.near() > want {
+    let end = c.tree.span(node).end
+    b.more(end, end, "\nplaceholder: [0..{number}]")
+  } else {
+    Naming.instead(&c, node, "\nplaceholder: 0")
+  }
+}
+
+// A view may have fewer elements than a load or a store takes.
+positional fn long_enough(c: &Checking.Checking, own: Core.Step, one: Knowledge.Failure) {
+  let node = own.node
+  let call = c.tree.parent(c.tree.parent(c.tree.parent(node)))
+  let word = if c.kind(call) == .Invoke then c.word(call, 0) else c.word(node, 0)
+  let b = &c.book
+  b.number = u32(clamp(one.first.high.near(), 0, greatest(u32)))
+  c.tell(
+    .R011,
+    if c.kind(call) == .Invoke then call else node,
+    if one.second.high.is_below(one.first.low) then "This view is too short for `{a}`"
+        else "Cannot prove that this view is long enough for `{a}`",
+    word,
+    shown(&c, .u64, one.second),
+  )
+  b.more(
+    0,
+    0,
+    "\nnote: The access needs {number} bytes. The view has {b} of them.\nhelp: Check the length or use a larger view.",
+  )
+  Naming.instead(&c, if c.kind(call) == .Invoke then call else node, if word == "store" then "\nplaceholder: " else "\nplaceholder: 0")
+}
+
+// A table, a lane or a shader input has a fixed number of elements.
+positional fn table(c: &Checking.Checking, node: u32, kind: Kinds.Kind, got: Bounds.Range, count: u32) {
+  let b = &c.book
+  b.number = count
+  b.c = shown(&c, kind, got)
+  let all = c.tree.parent(node)
+  c.tell(
+    .R005,
+    node,
+    if got.low.near() >= count or got.high.near() < 0 then "Index {a} is outside {b}"
+        else "Cannot prove that index {a} is inside {b}",
+    c.quoted(node, "here"),
+    if c.kind(all) == .Element then c.quoted(c.first(all), "this table") else "this table",
+  )
+  Naming.instead(
+    &c,
+    node,
+    "\nnote: The inferred index is {c}. There are {number} elements.\nhelp: Use an index from zero up to but excluding {number}.\nplaceholder: 0",
+  )
+}
+
+// A number may be below zero: a count, the start of a part, or what a root is taken of.
+positional fn positive(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step, one: Knowledge.Failure, v: u32) {
+  let node = own.node
+  let kind = kind_at(&c, &k, v)
+  if not kind.is_fixed() {
+    count(&c, node, kind, one.first)
+    return
+  }
+  let is_vector = Operators.lanes_of(&c, own.type) > 1
+  c.tell(
+    .R014,
+    node,
+    if one.first.high.near() < 0 then "`sqrt` needs a nonnegative argument, but {a} is negative"
+        else if is_vector then "Cannot prove that {a} is nonnegative in every lane of `sqrt`"
+        else "Cannot prove that {a} is nonnegative for `sqrt`",
+    c.quoted(node, "this value"),
+    "",
+  )
+  if k.body.value(v).unit == 0 {
+    c.book.b = shown(&c, kind, one.first)
+    c.book.more(0, 0, "\nnote: The inferred range is {b}.")
+  }
+  Naming.instead(
+    &c,
+    node,
+    "\nhelp: Check the sign first or use `max` if negative inputs should give zero.\nplaceholder: max({}, 0)",
+  )
+}
+
+// ---- What may be missing
+
+positional fn missing(c: &Checking.Checking, own: Core.Step) {
+  let node = own.node
+  let is = c.row(own.type).is
+  if is.form == .population {
+    c.tell(
+      .T048,
+      node,
+      "The member `{}` may be gone\nhelp: Check the lookup with `if let` or give it an `else` branch.",
+      "",
+      "",
+    )
+    return
+  }
+  if c.kind(node) == .Invoke and c.word(node, 0) == "room" {
+    c.tell(
+      .T032,
+      node,
+      "The source may have too little memory left for this\nhelp: Give it a name and say what happens then, as in `let made = room(...) else { return none }`, or open it with `if let`.\nplaceholder: {} else { return 0 }",
+      "",
+      "",
+    )
+    return
+  }
+  if c.kind(c.tree.parent(node)) == .Select {
+    c.tell(
+      .T032,
+      node,
+      "This value may be `none`, which has no members\nhelp: Open it first, as in `if let one = {}`, and take the member of `one`.",
+      "",
+      "",
+    )
+    return
+  }
+  c.tell(
+    .T032,
+    node,
+    "This value may be `none`\nhelp: Give a value to use in that case.\nplaceholder: ({} else 0)",
+    "",
+    "",
+  )
+}
+
+// ---- What a function and a struct say of their numbers
+
+// A call may break what the `where` of its function asks.
+positional fn relation(c: &Checking.Checking, own: Core.Step) {
+  let f = c.m.functions.get(own.other) else { return }
+  let claim = c.m.claims.get(i64(f.claims.at) + own.number) else { return }
+  c.tell(
+    .R020,
+    own.node,
+    "Cannot prove `{a}` for call {b}\nhelp: Check the required relation before making this call.\nplaceholder: ",
+    c.text(claim.said),
+    c.quoted(own.node, "here"),
+  )
+}
+
+// A value may break what the `where` of its struct says.
+positional fn kept(c: &Checking.Checking, own: Core.Step) {
+  let is = c.row(own.type).is
+  let fact = c.listed(is.facts)[own.number] else { return }
+  let is_assigned = c.kind(own.node) == .Assign
+  c.tell(
+    .R021,
+    own.node,
+    if is_assigned
+        then "Cannot prove `{a}` of `{b}` after this assignment\nhelp: Check the relation before writing the member or replace the whole value.\nplaceholder: "
+        else "Cannot prove `{a}` for this value of `{b}`\nhelp: Check the relation before constructing the value or handle failure with `else`.\nplaceholder: 0",
+    c.text(fact.name),
+    Typing.told(&c, own.type),
+  )
+}
+
+// What a function gives back at the step [own] may break what it promises.
+positional fn promised(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step, one: Knowledge.Failure) {
+  let claim = c.m.claims.get(one.claim) else { return }
+  let node = own.node
+  if claim.is_end {
+    past_end(&c, &k, own, one, claim)
+    return
+  }
+  c.tell(
+    .R020,
+    node,
+    "Cannot prove the promised `{a}` for result {b}\nhelp: Check the result before returning it or weaken the promise.\nplaceholder: 0",
+    c.text(claim.said),
+    c.quoted(node, "here"),
+  )
+}
+
+// The result may lie past the end that its type has from a parameter.
+positional fn past_end(
+  c: &Checking.Checking,
+  k: &Knowledge.Knowledge,
+  own: Core.Step,
+  one: Knowledge.Failure,
+  claim: Modules.Claim,
+) {
+  let f = k.f
+  let is = c.row(f.gives).is
+  let is_optional = is.form == .maybe
+  let type = if is_optional then is.of else f.gives
+  let kind = Operators.kind_of(&c, type)
+  let low = c.limits(type).low
+  let is_open = claim.plus == 1
+  let end = c.tree.text_of(claim.node)
+  let b = &c.book
+  let node = own.node
+  b.c = shown(&c, kind, one.first)
+  c.tell(
+    .R015,
+    node,
+    "Cannot prove that {a} is in the range `{b}`",
+    c.quoted(node, "this result"),
+    c.kept.joined([text(&c, kind, low), "..=", end, if is_open then " - 1" else ""]),
+  )
+  if one.has_room {
+    b.more(
+      0,
+      0,
+      "\nnote: The inferred range is {c}.\nhelp: Use `clamp(...)` to clamp the result to the range, or guard the return with `if`.",
+    )
+    clamped(&c, node)
+    return
+  }
+  b.more(
+    0,
+    0,
+    "\nnote: The inferred range is {c}. The declared range `{b}` may be empty.\nhelp: Ensure the range is nonempty, or make the result optional and return `none` for an empty range.",
+  )
+  if is_optional { Naming.instead(&c, node, "\nplaceholder: none") } else {
+    b.a = kind.name()
+    Naming.instead(&c, c.tree.parent(claim.node), "\nplaceholder: {a}")
+  }
+}
+
+// ---- Loops and waits
+
+positional fn trips(c: &Checking.Checking, own: Core.Step) {
+  let node = own.node
+  let around = c.tree.parent(c.tree.parent(node))
+  let is_statement = c.kind(around) == .For
+  c.tell(
+    .R009,
+    node,
+    if is_statement
+        then "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own, or add `bound` with a limit and an `else`.\nplaceholder: 1"
+        else "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own.\nplaceholder: 1",
+    "",
+    "",
+  )
+}
+
+// A `wait` may last no tick at all, or more than its count has.
+positional fn lasts(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step, one: Knowledge.Failure, v: u32) {
+  let node = own.node
+  let kind = kind_at(&c, &k, v)
+  if one.second.low.near() < 1 {
+    c.tell(
+      .R015,
+      node,
+      "A `wait` lasts at least one tick\nnote: The inferred range of {a} is {b}.",
+      c.quoted(node, "this number"),
+      shown(&c, kind, one.second),
+    )
+    Naming.instead(
+      &c,
+      node,
+      if own.number != 0
+          then "\nhelp: Declare a range above zero, or wait only if the number is above zero.\nplaceholder: 1"
+          else "\nhelp: Declare a range that starts at 1, or wait only if the number is above zero.\nplaceholder: 1",
+    )
+    return
+  }
+  let rate = k.range_of(k.body.read(k.body.maker(k.body.read(own, 0)), 1)).high.near()
+  c.book.c = shown(&c, .u32, Bounds.exactly(greatest(u32) / max(1, rate)))
+  c.tell(
+    .R015,
+    node,
+    "Cannot prove that this `wait` fits its count of ticks\nnote: It can last {a} ticks at {b} ticks per second, and a `wait` lasts `4294967295` at most.\nhelp: Declare a range for the number of seconds, up to {c}.\nplaceholder: 1",
+    shown(&c, .u64, Bounds.only(one.first.high)),
+    shown(&c, .u32, Bounds.exactly(rate)),
+  )
+}
