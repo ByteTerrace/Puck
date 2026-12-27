@@ -8,6 +8,7 @@ import Bytes
 import ChannelDownloads
 import ContentStore
 import DurableFiles
+import FileAccess
 import FileErrors
 import HttpConnections
 import Lists
@@ -244,12 +245,47 @@ positional fn give(w: &Work, a: &Asked, h: &HttpConnections.Head) -> bool {
 
 // ---- Papers
 
-// Reads the record at [path] in the store.
-positional fn record(m: &Shell.Shell, path: [u8]) -> [u8]? { return m.read(m.room.joined([StorePaths.root(), path])) }
+// What the store has where something is looked for. Only of what the system calls absent it is said that it is not there.
+// What cannot be read stops the request ([fail]): who took it for nothing would write over it, or let an old head in.
+enum Found { there absent unread }
+
+// Reads the record or the text at [path] in the store, which is empty unless [found] says that it is there.
+positional fn record(m: &Shell.Shell, path: [u8], found: &[Found; 1]) -> [u8] {
+  let file = stack(Texts.Cursor)
+  found[0] = read_record(path, &file)
+  if found[0] != .there { return "" }
+  let text = m.room.copy(file.rest)
+  if length(text) != length(file.rest) { found[0] = not_whole(path, "the system gives no memory") }
+  FileAccess.drop(file = file.rest)
+  return text
+}
+
+positional fn read_record(path: [u8], to: &Texts.Cursor) -> Found {
+  let at = StorePaths.path_of(after = path, name = "", out = stack([u8; 1024]))
+  return match FileAccess.read_file(path = at, most = most_text, to = &to) {
+    good { .there }
+    absent { .absent }
+    wrong { not_whole(path, "it has more than 1048576 bytes") }
+    refused, cut { .unread }
+  }
+}
+
+// Notes for [fail] why what lies at [path] in the store is of no use.
+positional fn not_whole(path: [u8], why: [u8]) -> Found {
+  let at = StorePaths.path_of(after = path, name = "", out = stack([u8; 1024]))
+  let _ = FileErrors.note_why(what = "read", path = at, why = ": ", more = why)
+  return .unread
+}
 
 positional fn give_record(w: &Work, folder: [u8], name: [u8], lacks: [u8]) -> bool {
   let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
-  let text = record(&m, m.room.joined([folder, name])) else { return w.say(404, lacks, name, "`") }
+  let found = stack([Found; 1])
+  let text = record(&m, m.room.joined([folder, name]), found)
+  match found[0] {
+    there { }
+    absent { return w.say(404, lacks, name, "`") }
+    unread { return w.fail() }
+  }
   w.put(plain)
   return w.reply(200, text)
 }
@@ -262,13 +298,26 @@ positional fn write_record(m: &Shell.Shell, folder: [u8], name: [u8], bytes: [u8
 // A head that the store has.
 struct Kept { name: [u8; 32] text: [u8] manifest: Release.Manifest }
 
-// Reads the head of [channel], or returns false if it has none.
-positional fn head_of(m: &Shell.Shell, channel: [u8], to: &Kept) -> bool {
-  let line = record(&m, m.room.joined(["/heads/", channel])) else { return false }
-  let digits = line[0..64] else { return false }
-  if not Texts.read_hex(text = digits, to = to.name) { return false }
-  to.text = record(&m, m.room.joined(["/objects/", digits])) else { return false }
-  return Release.manifest(text = to.text, m = &to.manifest) == .none
+// Reads the head of [channel]. It has none only if nothing is where the head is named. Of one that is named and whose
+// manifest is missing or damaged nobody knows the sequence, and any old one would seem to follow it.
+positional fn head_of(m: &Shell.Shell, channel: [u8], to: &Kept) -> Found {
+  let head = m.room.joined(["/heads/", channel])
+  let found = stack([Found; 1])
+  let line = record(&m, head, found)
+  if found[0] != .there { return found[0] }
+  let digits = line[0..64] else { return not_whole(head, "it names no manifest") }
+  if not Texts.read_hex(text = digits, to = to.name) { return not_whole(head, "it names no manifest") }
+  to.text = record(&m, m.room.joined(["/objects/", digits]), found)
+  match found[0] {
+    there { }
+    absent { return not_whole(head, "the manifest that it names is not there") }
+    unread { return .unread }
+  }
+  if ContentStore.hashes(bytes = to.text, name = to.name)
+      and Release.manifest(text = to.text, m = &to.manifest) == .none {
+    return .there
+  }
+  return not_whole(head, "the manifest that it names is damaged")
 }
 
 // The seconds of `Prefer: wait=N`, at most [most_wait].
@@ -311,7 +360,11 @@ positional fn give_head(w: &Work, channel: [u8], h: &HttpConnections.Head) -> bo
   while true unbounded {
     let seen = atomic_add(u32, news(), 0)
     let k = stack(Kept)
-    if not head_of(&m, channel, &k) { return w.say(404, "no head for the channel `", channel, "`") }
+    match head_of(&m, channel, &k) {
+      there { }
+      absent { return w.say(404, "no head for the channel `", channel, "`") }
+      unread { return w.fail() }
+    }
     if known != quoted(&m, k.name) {
       w.put_tag(k.name)
       w.put(plain)
@@ -328,19 +381,34 @@ positional fn give_head(w: &Work, channel: [u8], h: &HttpConnections.Head) -> bo
 
 // ---- Objects
 
-// The bytes that the object [name] has in the store, given out or waiting, or none if it is not there.
-positional fn size_of(name: [u8; 32]) -> u64? {
-  var file = Os.open_read(path = ContentStore.path_of(folder = .objects, name = name, out = stack([u8; 1024])))
-  if file == 0 {
-    file = Os.open_read(path = ContentStore.path_of(folder = .waiting, name = name, out = stack([u8; 1024])))
+// Opens the object [name] in [folder] to [file].
+positional fn open_object(folder: ContentStore.Folder, name: [u8; 32], file: &[u64; 1]) -> Found {
+  let path = ContentStore.path_of(folder = folder, name = name, out = stack([u8; 1024]))
+  file[0] = FileAccess.open_read(path = path)
+  if file[0] != 0 { return .there }
+  if Os.absent() { return .absent }
+  let _ = FileErrors.note(what = "open", path = path)
+  return .unread
+}
+
+// Writes how many bytes the object [name] has in the store, given out or waiting, to [bytes].
+positional fn size_of(name: [u8; 32], bytes: &[u64; 1]) -> Found {
+  let file = stack([u64; 1])
+  for folder in stack([ContentStore.Folder.objects, .waiting]) {
+    let found = open_object(folder, name, file)
+    if found == .absent { continue }
+    if found == .unread { return found }
+    let count = Os.file_size(file = file[0]) else {
+      let path = ContentStore.path_of(folder = folder, name = name, out = stack([u8; 1024]))
+      let _ = FileErrors.note(what = "size", path = path)
+      Os.close(file = file[0])
+      return .unread
+    }
+    Os.close(file = file[0])
+    bytes[0] = count
+    return .there
   }
-  if file == 0 { return none }
-  let bytes = Os.file_size(file = file) else {
-    Os.close(file = file)
-    return none
-  }
-  Os.close(file = file)
-  return bytes
+  return .absent
 }
 
 struct Range { first: u64 last: u64 }
@@ -368,13 +436,17 @@ positional fn number_of(digits: [u8]) -> u64 {
 }
 
 positional fn give_object(w: &Work, name: [u8; 32], h: &HttpConnections.Head) -> bool {
-  let file = Os.open_read(path = ContentStore.path_of(folder = .objects, name = name, out = stack([u8; 1024])))
-  if file == 0 {
-    if h.method == "HEAD" { return w.reply(404, "") }
-    return w.say(404, "no head names the object `", view_from_pointer(&[Shell.Shell], w.m, 1)[0].room.hex(name), "`")
+  let file = stack([u64; 1])
+  match open_object(.objects, name, file) {
+    there { }
+    absent {
+      if h.method == "HEAD" { return w.reply(404, "") }
+      return w.say(404, "no head names the object `", view_from_pointer(&[Shell.Shell], w.m, 1)[0].room.hex(name), "`")
+    }
+    unread { return if h.method == "HEAD" then w.fail_bare() else w.fail() }
   }
-  let is_sent = w.send_file(name, file, &h)
-  Os.close(file = file)
+  let is_sent = w.send_file(name, file[0], &h)
+  Os.close(file = file[0])
   return is_sent
 }
 
@@ -453,12 +525,24 @@ positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
 
 // Says that the store does not work, and ends the connection.
 positional fn fail(w: &Work) -> bool {
-  Shell.warn("puck-channel: ")
-  Shell.warn(Bytes.borrow_c_string(p = FileErrors.last()))
-  Shell.warn("\n")
+  tell_failure()
   w.put(closing)
   let _ = w.say(500, "the store failed", "", "")
   return false
+}
+
+// The same as an answer to `HEAD`, which has no body.
+positional fn fail_bare(w: &Work) -> bool {
+  tell_failure()
+  w.put(closing)
+  let _ = w.reply(500, "")
+  return false
+}
+
+fn tell_failure() {
+  Shell.warn("puck-channel: ")
+  Shell.warn(Bytes.borrow_c_string(p = FileErrors.last()))
+  Shell.warn("\n")
 }
 
 // ---- What changes records
@@ -481,15 +565,18 @@ positional fn take_text(w: &Work, a: &Asked, h: &HttpConnections.Head, count: u6
   return goes_on
 }
 
-// The hashes among those of [listed] that the store has not, sorted and each on a line.
-positional fn missing(m: &Shell.Shell, listed: [u8]) -> [u8] {
+// The hashes among those of [listed] that the store has not, sorted and each on a line, or `none` if one cannot be read.
+positional fn missing(m: &Shell.Shell, listed: [u8]) -> [u8]? {
   let names = stack(Lists.List(Shell.Path))
   let r = stack(Texts.Cursor(rest = listed))
   let line = stack(Release.Listed)
   let name = stack([u8; 32])
   while Release.next_listed(r = &r, to = &line) bound 1048576 {
-    if Texts.read_hex(text = line.digits, to = name) and size_of(name) == none {
-      m.room.push(&names, Shell.Path(text = line.digits))
+    if not Texts.read_hex(text = line.digits, to = name) { continue }
+    match size_of(name, stack([u64; 1])) {
+      there { }
+      absent { m.room.push(&names, Shell.Path(text = line.digits)) }
+      unread { return none }
     }
   }
   let sorted = &names.used()
@@ -510,20 +597,30 @@ positional fn wrong_size(listed: [u8]) -> [u8] {
   let r = stack(Texts.Cursor(rest = listed))
   let line = stack(Release.Listed)
   let name = stack([u8; 32])
+  let bytes = stack([u64; 1])
   while Release.next_listed(r = &r, to = &line) bound 1048576 {
     if not Texts.read_hex(text = line.digits, to = name) { return line.digits }
-    let bytes = size_of(name) else { return line.digits }
+    // [missing] has just seen all of them.
+    if size_of(name, bytes) != .there { return line.digits }
     let said = Texts.parse_u64(text = line.size) else { return line.digits }
-    if bytes != said { return line.digits }
+    if bytes[0] != said { return line.digits }
   }
   return ""
 }
 
-// The certificate with the hash [signer], or nothing if the store has none. Another object is none, and nobody is told
-// that it is there.
-positional fn certificate_of(m: &Shell.Shell, signer: [u8; 32]) -> [u8] {
-  for folder in stack(["/objects/", "/waiting/"]) {
-    let text = record(&m, m.room.joined([folder, m.room.hex(signer)])) else ""
+// The certificate with the hash [signer], or nothing if the store has none, or `none` if it cannot be read. Another object
+// is none, and nobody is told that it is there.
+positional fn certificate_of(m: &Shell.Shell, signer: [u8; 32]) -> [u8]? {
+  for folder in stack([ContentStore.Folder.objects, .waiting]) {
+    // Any object can have this name, and a certificate is no longer than a record.
+    let file = stack(Texts.Cursor)
+    match folder.open_object(name = signer, to = &file) {
+      good { }
+      absent, wrong { continue }
+      refused, cut { return none }
+    }
+    let text = m.room.copy(file.rest)
+    FileAccess.drop(file = file.rest)
     if Release.certificate(text = text, c = stack(Release.Certificate)) == .none { return text }
   }
   return ""
@@ -540,14 +637,14 @@ positional fn turned_down(
   signature: [u8; P384.signature_bytes],
 ) -> bool? {
   let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
-  let certificate = certificate_of(&m, signer)
+  let certificate = certificate_of(&m, signer) else { return w.fail() }
   if certificate == "" {
     w.put(plain)
     return w.reply(409, m.room.joined([m.room.hex(signer), "\n"]))
   }
   let refused = check(certificate = certificate, channel = channel, signed = signed, signature = signature)
   if refused != .none { return w.say(422, Papers.told(refused), "", "") }
-  let lacks = missing(&m, listed)
+  let lacks = missing(&m, listed) else { return w.fail() }
   if lacks == "" { return none }
   w.put(plain)
   return w.reply(409, lacks)
@@ -588,7 +685,9 @@ positional fn take_head(w: &Work, channel: [u8], h: &HttpConnections.Head, body:
   if parsed != .none { return w.say(422, Papers.told(parsed), "", "") }
   if next.channel != channel { return w.say(422, "the manifest is for the channel `", next.channel, "`") }
   let last = stack(Kept)
-  let has_last = head_of(&m, channel, &last)
+  let found = head_of(&m, channel, &last)
+  if found == .unread { return w.fail() }
+  let has_last = found == .there
   let is_first = (h.header("If-None-Match") else "") == "*"
   if not is_first and h.header("If-Match") == none {
     return w.say(428, "use `If-None-Match: *` for the first manifest and `If-Match: \"<parent>\"` for others", "", "")
@@ -624,7 +723,13 @@ positional fn take_build(w: &Work, key: [u8; 32], h: &HttpConnections.Head, body
   if parsed != .none { return w.say(422, Papers.told(parsed), "", "") }
   if b.key != key { return w.say(422, "the build has the key `", m.room.hex(b.key), "`") }
   let name = m.room.hex(key)
-  if record(&m, m.room.joined(["/builds/", name])) != none { return w.reply(412, "") }
+  let there = stack([Found; 1])
+  let _ = record(&m, m.room.joined(["/builds/", name]), there)
+  match there[0] {
+    there { return w.reply(412, "") }
+    absent { }
+    unread { return w.fail() }
+  }
   if let answered = w.turned_down(b.channel, b.listed, b.signer, b.signed, b.signature) { return answered }
   if not give_out(b.listed, b.signer) { return w.fail() }
   if not write_record(&m, "/builds", name, body) { return w.fail() }
@@ -638,12 +743,14 @@ fn see_number(given: ptr, name: ptr) {
   store(u64, given, max(load(u64, given), number))
 }
 
-// The number of the last report of [channel].
-positional fn last_report(m: &Shell.Shell, channel: [u8]) -> u64 {
+// The number of the last report of [channel], which is 0 before the first, or `none` if the reports cannot be listed: a
+// report with a number that is taken would write over the one that has it.
+positional fn last_report(m: &Shell.Shell, channel: [u8]) -> u64? {
   let last = stack(8)
   let path = StorePaths.path_of(after = m.room.joined(["/reports/", channel]), name = "", out = stack([u8; 1024]))
-  let _ = Os.each_file(path = path, given = last, visit = address(see_number))
-  return load(u64, last)
+  if Os.each_file(path = path, given = last, visit = address(see_number)) { return load(u64, last) }
+  let _ = FileErrors.note(what = "list", path = path)
+  return none
 }
 
 positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
@@ -651,8 +758,9 @@ positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
   let wrong = Papers.report(body, false, &read)
   if wrong != "" { return w.say(422, wrong, "", "") }
   let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
+  let last = last_report(&m, channel) else { return w.fail() }
   let number = stack(Lists.List(u8))
-  m.room.push_number(&number, sat(last_report(&m, channel) + 1))
+  m.room.push_number(&number, sat(last + 1))
   let folder = m.room.joined(["/reports/", channel])
   if not StorePaths.make_folder("/reports", "") or not write_record(&m, folder, number.used(), body) {
     return w.fail()
@@ -672,7 +780,7 @@ positional fn give_reports(w: &Work, a: &Asked, h: &HttpConnections.Head) -> boo
   let m = &view_from_pointer(&[Shell.Shell], w.m, 1)[0]
   while true unbounded {
     let seen = atomic_add(u32, news(), 0)
-    let last = last_report(&m, a.key)
+    let last = last_report(&m, a.key) else { return w.fail() }
     if last > a.after {
       let to = stack(Lists.List(u8))
       let folder = m.room.joined(["/reports/", a.key, "/"])
@@ -681,7 +789,14 @@ positional fn give_reports(w: &Work, a: &Asked, h: &HttpConnections.Head) -> boo
         n += 1
         let number = stack(Lists.List(u8))
         m.room.push_number(&number, n)
-        let one = record(&m, m.room.joined([folder, number.used()])) else { continue }
+        let found = stack([Found; 1])
+        let one = record(&m, m.room.joined([folder, number.used()]), found)
+        match found[0] {
+          there { }
+          absent { continue }
+          // Whoever asks goes on behind the last one that it got, and would never hear of this one.
+          unread { return w.fail() }
+        }
         m.room.push_all(&to, "report ")
         m.room.push_all(&to, number.used())
         m.room.push_all(&to, " ")

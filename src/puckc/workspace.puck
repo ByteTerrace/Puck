@@ -35,13 +35,14 @@ positional fn above(m: &Shell.Shell, from: [u8]) -> [u8]? {
 }
 
 /// Puts the paths of the sources that [paths] name behind [to], from the root on and each once. Returns the first path
-/// that names nothing, or an empty one.
-export positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Shell.Path)) -> [u8] {
+/// that names nothing, or an empty one, or `none` once it said which folder cannot be read.
+export positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Shell.Path)) -> [u8]? {
   let all = stack(Lists.List(Shell.Path))
+  var is_whole = true
   for one in paths {
     let path = m.whole(one.text)
     if Shell.is_folder(path) {
-      m.list_all(path, ".puck", &all)
+      is_whole = m.list_all(path, ".puck", &all) and is_whole
     } else if Shell.is_file(path) {
       m.room.push(&all, Shell.Path(text = path))
     } else {
@@ -52,6 +53,7 @@ export positional fn list(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(
     if any(for other in to.used() { other.text == one.text }) { continue }
     m.room.push(&to, one)
   }
+  if not is_whole { return none }
   return ""
 }
 
@@ -96,11 +98,12 @@ positional fn word_after(line: [u8], from: [u8]) -> [u8] {
   return rest[0..end] else rest
 }
 
-/// Finds the modules of the standard library.
+/// Finds the modules of the standard library. Of a folder that cannot be read it says so, and who imports a module in
+/// there does not find it.
 export positional fn open_library(m: &Shell.Shell, l: &Library) {
   let root = home(&m)
   if root == "" { return }
-  m.list_all(m.room.joined([root, "/src/std"]), ".puck", &l.files)
+  let _ = m.list_all(m.room.joined([root, "/src/std"]), ".puck", &l.files)
   read_library(&m, &l)
 }
 
@@ -117,7 +120,7 @@ positional fn read_library(m: &Shell.Shell, l: &Library) {
 export positional fn follow_library(m: &Shell.Shell, l: &Library, before: &Library) {
   let root = home(&m)
   if root == "" { return }
-  m.list_all(m.room.joined([root, "/src/std"]), ".puck", &l.files)
+  let _ = m.list_all(m.room.joined([root, "/src/std"]), ".puck", &l.files)
   let own = l.files.used()
   let was = before.files.used()
   l.is_old = length(own) == length(was)
@@ -158,7 +161,7 @@ export positional fn text_at(m: &Shell.Shell, l: &Library, path: [u8]) -> [u8]? 
 
 /// Puts the files of [paths] behind [files], and those of the standard library whose modules they import or name. A
 /// name that is something else there, such as a type of the module, can bring a file that nobody needs. Returns how
-/// many of the first are, or `none` once it said which path names nothing.
+/// many of the first are, or `none` once it said which path names nothing or which folder cannot be read.
 export positional fn gather(m: &Shell.Shell, l: &Library, paths: [Shell.Path], files: &Lists.List(Shell.Path)) -> u32? {
   let before = files.count
   let count: u32? = gather_all(&m, &l, paths, &files)
@@ -171,7 +174,7 @@ export positional fn gather(m: &Shell.Shell, l: &Library, paths: [Shell.Path], f
 }
 
 positional fn gather_all(m: &Shell.Shell, l: &Library, paths: [Shell.Path], files: &Lists.List(Shell.Path)) -> u32? {
-  let missing = list(&m, paths, &files)
+  let missing = list(&m, paths, &files) else { return none }
   if missing != "" {
     let _ = refuse(first = "path not found: `", second = missing, third = "`")
     return none

@@ -271,8 +271,9 @@ positional fn drop_place(at: ptr) {
 // sessions started is theirs, so it is not told.
 positional fn roots(m: &Shell.Shell, w: &Work) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([Workspace.home(&m), "/out/run"]), true, &all)
-  for k in 0..runs_most { if w.runs[k].is_there { m.list(m.room.joined([w.runs[k].out, "/run"]), true, &all) } }
+  // A folder that cannot be read has been said, and the stores of the others can be told of.
+  let _ = m.list(m.room.joined([Workspace.home(&m), "/out/run"]), true, &all)
+  for k in 0..runs_most { if w.runs[k].is_there { let _ = m.list(m.room.joined([w.runs[k].out, "/run"]), true, &all) } }
   let open = stack(Lists.List(Shell.Path))
   for one in all.used() {
     if Shell.is_file(m.room.joined([one.text, Consoles.notice_name])) { m.room.push(&open, one) }
@@ -683,7 +684,7 @@ positional fn kept(to: &Texts.Writer, text: [u8]) -> [u8] {
 positional fn is_ready(m: &Shell.Shell, r: &Run) -> bool {
   if r.number != 0 { return true }
   let all = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([r.out, "/run"]), true, &all)
+  if not m.list(m.room.joined([r.out, "/run"]), true, &all) { return false }
   for one in all.used() {
     if not Shell.is_file(m.room.joined([one.text, Consoles.notice_name])) { continue }
     let at = new_place(one.text)
@@ -733,7 +734,7 @@ positional fn forget(m: &Shell.Shell, r: &Run) {
   if r.bond_kept != 0 { Os.close(file = r.bond_kept) }
   Os.close(file = r.bond_given)
   Os.close(file = r.log)
-  remove_all(&m, r.out)
+  let _ = m.remove_all(r.out)
   Shell.remove(r.log_path)
   Os.release(at = address(r.program))
   r = Run()
@@ -873,37 +874,19 @@ positional fn end_all(m: &Shell.Shell, w: &Work) {
     if is_over(&r) { forget(&m, &r) } else { Os.end_process(process = atomic_add(u32, address(r.process), 0)) }
   }
   if w.lock != 0 { Os.close(file = w.lock) }
-  remove_all(&m, w.folder)
+  let _ = m.remove_all(w.folder)
 }
 
 // Removes what sessions left behind that could not do it themselves. One that lives holds the file `lock` of its folder.
 positional fn clean(m: &Shell.Shell, folder: [u8]) {
   let all = stack(Lists.List(Shell.Path))
-  m.list(folder, true, &all)
+  if not m.list(folder, true, &all) { return }
   for one in all.used() {
     if Paths.name_of(one.text) == "kept" { continue }
     let path = m.room.joined([one.text, "/lock\0"])
     let lock = Os.lock_file(path = address(path))
     if lock == 0 { continue }
     Os.close(file = lock)
-    remove_all(&m, one.text)
+    let _ = m.remove_all(one.text)
   }
-}
-
-// Removes the folder [path] with all that lies in it, as far as nobody has a file there open.
-positional fn remove_all(m: &Shell.Shell, path: [u8]) {
-  let folders = stack(Lists.List(Shell.Path))
-  m.room.push(&folders, Shell.Path(text = path))
-  var next: u32 = 0
-  while next < folders.count bound 65536 {
-    let one = folders.used()[next] else { break }
-    next += 1
-    m.list(one.text, true, &folders)
-    let files = stack(Lists.List(Shell.Path))
-    m.list(one.text, false, &files)
-    for file in files.used() { Shell.remove(file.text) }
-  }
-  // What lies in a folder comes behind it.
-  let all = folders.used()
-  for k in 0..length(all) { Shell.remove_folder((all[length(all) - 1 - k]).text) }
 }

@@ -101,7 +101,8 @@ export positional fn compiler(m: &Shell.Shell, root: [u8], system: Programs.Syst
 }
 
 /// Puts the paths in [line], with a blank between them, behind [to], each below [root]. `*` stands for all files right
-/// in a folder, and `!` takes one of them out again.
+/// in a folder, and `!` takes one of them out again. Of a folder that cannot be read it says so, and a program without
+/// the modules in there does not pass the check.
 export positional fn paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.List(Shell.Path)) {
   let words = stack(Texts.Cursor(rest = line))
   while length(words.rest) > 0 bound 64 {
@@ -117,7 +118,7 @@ export positional fn paths(m: &Shell.Shell, root: [u8], line: [u8], to: &Lists.L
       continue
     }
     let files = stack(Lists.List(Shell.Path))
-    m.list(path[0..length(path) - 2] else "", false, &files)
+    let _ = m.list(path[0..length(path) - 2] else "", false, &files)
     for one in files.used() { if Texts.ends_with(text = one.text, end = ".puck") { m.room.push(&to, one) } }
   }
 }
