@@ -44,9 +44,10 @@ struct Made {
 // What the thread of the host runs. Only a function of this module has an address here.
 fn host_thread(given: ptr) -> u32 { return Stores.play(given = given) }
 
-/// What a run says with `--json` beside the answers of its console: that it plays in the [store], that the worlds got
+/// What a run says with `--json` beside the answers of its console: that it plays in the [store], and whether one of its
+/// worlds goes on from its save there, that the worlds got
 /// an edit of the sources, or not, and with which exit [code] it ends.
-struct Event { event: [u8] store: [u8] = "" applied: bool? = none code: u32? = none }
+struct Event { event: [u8] store: [u8] = "" goes_on: bool? = none applied: bool? = none code: u32? = none }
 
 positional fn tell(m: &Shell.Shell, o: &Stores.Options, one: Event) {
   if not o.json { return }
@@ -559,7 +560,7 @@ positional fn play_in(
   if reads and not LineChannel.begin(&channel, &m, p.root, p.bond.kept, o.console, o.json) {
     return Checkouts.refuse(first = "cannot start a thread", second = "", third = "")
   }
-  if reads { tell(&m, &o, Event(event = "store", store = JsonRooms.as_text(p.root, &m.room))) }
+  if reads { tell(&m, &o, Event(event = "store", store = JsonRooms.as_text(p.root, &m.room), goes_on = p.goes_on)) }
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
     // A run of a few milliseconds is over before a longer pause ends, and nobody would have looked at it.
     let is_soon = f.by.begun != null and f.started_at == 0

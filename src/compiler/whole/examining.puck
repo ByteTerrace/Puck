@@ -29,6 +29,7 @@ import Modules
 import Pages
 import Paths
 import Pir
+import Ruling
 import Said
 import Shell
 import Sourcing
@@ -71,6 +72,7 @@ export struct Told {
   properties: u32 = 0
   identities: u32 = 0
   failed: u32 = 0
+  rules: u32 = 0           /// How many lines of `rules` were proved.
   arrows: Upholding.Found = Upholding.Found()  /// What came of the lines with `=>` of these.
   units: &[Tally] = []     /// The same for each unit of the program, in memory of that.
   cut: u32 = 0             /// How many had more instructions than run one at a time ([Tries.scribbles]).
@@ -158,6 +160,7 @@ export positional fn check_tried(
   }
   let room = stack(Supplies.Supply)
   room.open(&working.source)
+  told.rules = Ruling.prove(&room, &h.program, crew, &by)
   let all = stack(Lists.List(Trying.Block))
   Trying.blocks(&room, &h.program, &h.versions, &all)
   // Without all blocks and what came of each, nothing says that they held.
@@ -422,7 +425,15 @@ positional fn run_all(
     }
     failed[k] = true else { break }
     told.failed = sat(told.failed + 1)
-    let how: [u8] = if is_done then "" else " stopped early in the interpreter"
+    let how: [u8] = match out.stop {
+      done { "" }
+      refused { " stopped in the interpreter, at a step whose claim does not hold" }
+      astray { " stopped in the interpreter, at memory that is not there" }
+      endless { " stopped in the interpreter, in a loop that turns more often than it says" }
+      deep, many { " stopped in the interpreter, in calls that go deeper than they say" }
+      full { " stopped in the interpreter, which has no more memory" }
+      else { " stopped early in the interpreter" }
+    }
     tell(&h, &room, one, k, out.kept, how, "")
   }
 }
