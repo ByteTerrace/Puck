@@ -1,4 +1,4 @@
-/// Trials of what nobody can make again, a world with its saves, a private key and the records of a channel, with a
+/// Trials of what nobody can make again, a world with its saves, and a private key, with a
 /// `puckc` and a `puck-channel` that are started as a person starts them:
 ///
 ///     losstrials <puckc> <puck-channel> <folder>
@@ -8,6 +8,7 @@
 /// - `run --fresh` takes away the worlds of a store. It goes through no link into another folder, and takes nothing
 ///   away if there is a folder that it cannot read.
 /// - `run` begins no new world where it cannot read the entry of the one that is there.
+/// - `key` keeps a key that it cannot read, and nobody else can read the one that it makes.
 ///
 /// It has the system close files and folders, with `icacls` or `chmod`, so it is of no use for a user who may read all.
 /// To link it for Windows, and for Linux with `src/host/linux` and `--platform linux`:
@@ -54,6 +55,7 @@ fn command(start: ptr) -> u32 {
   Shell.make_folders(path(&r, ""))
   try_fresh(&r)
   try_entries(&r)
+  try_key(&r)
   Shell.say_number(r.good)
   Shell.say(" held, ")
   Shell.say_number(r.bad)
@@ -190,4 +192,30 @@ positional fn try_entries(r: &Run) {
   hold(&r, "and writes no new one over it", held(&r, index) == before, "")
   let fresh = play(&r, "--fresh\0")
   hold(&r, "`--fresh` begins anew there", fresh.code == 0, fresh.said)
+}
+
+// ---- A key
+
+positional fn try_key(r: &Run) {
+  let m = &r.shell
+  let file = path(&r, "keys/own.key")
+  let words = m.room.joined(["key\0", file, "\0"])
+  let first = run(&r, r.channel, words)
+  let secret = m.read(file) else ""
+  hold(&r, "`key` makes a key", first.code == 0 and length(first.said) == 195 and length(secret) == 48, first.said)
+  let again = run(&r, r.channel, words)
+  hold(&r, "and says the same one again", again.code == 0 and again.said == first.said, again.said)
+  if Shell.system == "win" {
+    // An entry that comes from the folder has this mark.
+    let who = run(&r, m.room.joined([m.variable("SystemRoot"), "/System32/icacls.exe"]), m.room.joined([file, "\0"]))
+    hold(&r, "which takes no rights from its folder", Texts.find(text = who.said, part = "(I)") == none, who.said)
+  } else {
+    let mode = run(&r, "/usr/bin/stat", m.room.joined(["-c\0%a\0", file, "\0"]))
+    hold(&r, "which is for its owner alone", mode.said == "600\n", mode.said)
+  }
+  close(&r, file, false)
+  let refused = run(&r, r.channel, words)
+  hold(&r, "`key` fails at a key that it cannot read", refused.code != 0, refused.said)
+  open_again(&r, file, false)
+  hold(&r, "and leaves it as it was", (m.read(file) else "") == secret, "")
 }

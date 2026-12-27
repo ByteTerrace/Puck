@@ -369,6 +369,36 @@ export positional fn replace(m: &Shell, path: [u8], bytes: [u8]) -> bool {
   return m.placed(path, bytes, false, false, patience, "")
 }
 
+/// Writes [bytes], a secret, to a new file at [path] with the folders on its way, and returns once it lies on the disk.
+/// It never takes the place of what is there: the system makes the file only where nothing is, in one step, so nobody
+/// comes in between. From that step on only the user of this process can open it ([Os.open_private]). Returns `false`
+/// if it is not written ([why]).
+export positional fn write_secret(m: &Shell, path: [u8], bytes: [u8]) -> bool {
+  if m.lacks() { return false }
+  let above = folders_of(path)
+  let at = ended(path, stack([u8; 1024]))
+  let file = Os.open_private(path = at)
+  if file == 0 {
+    m.refused = said_of(path, above)
+    return false
+  }
+  let is_whole = Os.write(file = file, bytes = bytes) and Os.sync(file = file)
+  if not is_whole { m.heed() }
+  Os.close(file = file)
+  if not is_whole {
+    // This one is its own, and nobody has got anything out of it.
+    let _ = Os.remove(path = at)
+    return false
+  }
+  // Its name has to last too, where the system does not see to that with the file.
+  let folder = Paths.folder_of(m.whole(path))
+  if Os.sync_dir(path = ended(if folder == "" then "/" else folder, stack([u8; 1024]))) or Os.no_directory_sync() {
+    return true
+  }
+  m.heed()
+  return false
+}
+
 // `DurableFiles` of the host has a way of its own to do this. Its drafts lie under `tmp/` of one store, whose lock
 // says who may write and clears what a crash left, and are flushed with all folders above them. Here a draft lies
 // beside its file in any folder, and its bytes are never flushed. What is left to share are the three calls of [Os].
