@@ -204,6 +204,7 @@ world nightshift {
     moths = Moths,
   )
   Glass(
+    watch = Watch,
     house = Greenhouse,
     shift = Shift,
     keeper = Keeper,
@@ -213,6 +214,7 @@ world nightshift {
     beetles = Beetle,
     light = Light,
   )
+  export view = Glass.view
   export reset = Shift.reset
   export fault = Watch.fault
   export last = Watch.last

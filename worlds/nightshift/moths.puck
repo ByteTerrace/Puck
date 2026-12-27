@@ -20,6 +20,7 @@ const wander = 10
 export state {
   failed: bool = false
   worst: u32 = 0
+  crowd: [u16; 25 * 14]
   /// Position in metres and stable identity of each moth.
   swarm: [SpatialGrid.Point; count]
   /// Flight direction and speed, measured in metres per second.
@@ -182,10 +183,16 @@ tick {
       failed = true
     }
   }
+  for j in 0..350 { crowd[j] = 0 }
   safe = 0
   for i in 0..count {
     let p = fly(walls = house.walls[..], p = swarm[i].position, velocity = velocity[i])
     swarm[i].position = p
+    let cell: i32 in 0..350 = floor(clamp(p.x, -64, 64) / sight) + 25 * floor(clamp(p.y, -64, 64) / sight) else {
+      failed = true
+      continue
+    }
+    sat(crowd[cell] += 1)
     let at = Greenhouse.tile(at = (p.x, p.y))
     if light.glow[at.y][at.x] >= Light.power / 2 { safe += 1 }
   }

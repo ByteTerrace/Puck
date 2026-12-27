@@ -43,6 +43,7 @@ export state {
   last: Entry
   history: Histories.History(Entry, 256)
   distance: [[u8; area]; 6]
+  sight: [u32; area]
   built: bool = false
 }
 
@@ -97,9 +98,40 @@ fn expected(distance: [[u8; area]; 6], past: [u32; 6], j: u32 in 0..area) -> u32
   return if arrivals == 0 then 0 else sat(12 - tzcnt(arrivals))
 }
 
+// Closed squares count even at a corner. Rebuild only when the walls move.
+fn visible(walls: [[bool; w]; h], a: Greenhouse.Tile, b: Greenhouse.Tile) -> bool {
+  let by = b.center() - a.center()
+  if sum(by * by) >= 64 { return false }
+  for y in min(a.y, b.y)..=max(a.y, b.y) {
+    for x in min(a.x, b.x)..=max(a.x, b.x) {
+      if not walls[y][x] { continue }
+      let box = Boxes.Box(minimum = (fixed64(x), fixed64(y)), maximum = (fixed64(x + 1), fixed64(y + 1)))
+      if let hit = Boxes.clip_segment(of = box, from = a.center(), by = by) { return false }
+    }
+  }
+  return true
+}
+
+example {
+  let walls = stack([[bool; w]; h])
+  let a = Greenhouse.Tile(x = 2, y = 2)
+  let b = Greenhouse.Tile(x = 4, y = 4)
+  visible(walls = walls, a = a, b = b)
+  walls[2][3] = true
+  not visible(walls = walls, a = a, b = b) and not visible(walls = walls, a = b, b = a)
+}
+
 tick {
   if not built or house.changed {
     for i in 0..6 { distances(walls = house.walls[..], start = Lamps.tile(i = i), out = &distance[i]) }
+    for j in 0..area {
+      let b = Greenhouse.Tile(x = j % w, y = j / w)
+      var mask: u32 = 0
+      for i in 0..6 {
+        if visible(walls = house.walls[..], a = Lamps.tile(i = i), b = b) { mask = mask | (1u32 << i) }
+      }
+      sight[j] = mask
+    }
     built = true
   }
   // Check the entire field between successive propagation steps.
