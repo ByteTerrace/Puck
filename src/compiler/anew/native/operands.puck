@@ -68,6 +68,18 @@ positional fn reader(c: &Lir.Code, n: u32, got: u32) -> u32 {
   return 0
 }
 
+// The greatest number that is the same one in every size with a sign or without.
+const most_alike: u64 = 0x7F
+
+// Whether the comparison at [at] can be one of the [bytes] bytes that a load gives, which are fewer than it has: what
+// asks for its flags only wants to know whether that is the number [other].
+positional fn is_alike(c: &Lir.Code, at: u32, other: Lir.Arg) -> bool {
+  if other.what != .number or other.number > most_alike { return false }
+  let asks = c.ins.used()[sat(at + 1)] else { return false }
+  let next = c.ins.used()[sat(at + 2)] else Lir.Ins()
+  return asks.op == .jcc and (asks.cond == .equal or asks.cond == .unequal) and next.op != .jcc
+}
+
 /// Takes the loads of [c] into the instructions that read them.
 export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
   let reads: &[u32] = room.zeros(c.regs.count)
@@ -83,20 +95,24 @@ export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
   for n in 0..c.ins.count {
     let load = c.ins.used()[n] else { break }
     if load.op != .load or load.order != 0 { continue }
-    if load.bytes != 4 and load.bytes != 8 { continue }
     let got = c.defined(load)[0] else { continue }
     if got.what != .value or (reads[got.value] else 0) != 1 { continue }
     if (c.regs.used()[got.value] else Lir.Reg()).vector { continue }
     let at = reader(&c, n, got.value)
     if at == 0 { continue }
     var next = c.ins.used()[at] else { break }
-    if next.takes != 0 or load.bytes != next.size { continue }
+    if next.takes != 0 { continue }
     let which = takes(&c, next, got.value)
     if which == 0 { continue }
     let uses = c.used(next)
     let a = uses[0] else { continue }
     let b = uses[1] else { continue }
     let other = if a.what == .value and a.value == got.value then b else a
+    if load.bytes != next.size {
+      // No comparison here is one of two bytes.
+      if load.bytes == 2 or load.bytes > next.size or which != first_in_memory or not is_alike(&c, at, other) { continue }
+      next.size = load.bytes
+    }
     let address = c.used(load)
     let base = address[0] else { continue }
     let index = address[1] else { continue }

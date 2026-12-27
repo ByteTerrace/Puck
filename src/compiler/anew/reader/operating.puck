@@ -73,7 +73,17 @@ export positional fn for_each_lane(c: &Writing.Writer, node: u32, type: u32) -> 
   if Operators.lanes_of(&c, type) < 2 { return type }
   let kind = c.s.kind(Typing.ungrouped(&c.s, node))
   let is_choice = kind == .Conditional or kind == .Match or kind == .Instead or kind == .Binary or kind == .Unary
-  return if is_choice and Calling.lanes_in(&c, node) == 1 then lane_beside(&c, node, type) else type
+  let is_single = is_choice and Calling.lanes_in(&c, node) == 1 and not holds_written(&c, node)
+  return if is_single then lane_beside(&c, node, type) else type
+}
+
+// Whether a factor of [node] is a vector that is written there, or a choice between such. The lanes that [Calling]
+// counts are those of the type that is known, which can be that of a single number beside them.
+positional fn holds_written(c: &Writing.Writer, node: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+  let one = Typing.ungrouped(&c.s, node)
+  if is_vector_node(&c, one) or chooses_written(&c, one) { return true }
+  if c.s.kind(one) != .Binary { return false }
+  return holds_written(&c, c.s.first(one)) or holds_written(&c, c.s.part(one, 1))
 }
 
 /// The type of the single number [node] without one beside something of the [type]. Whole numbers beside a vector of

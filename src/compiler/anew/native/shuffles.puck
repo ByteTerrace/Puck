@@ -20,7 +20,7 @@ export struct Act { move: u32 = 0 ring: u32 = 0 }
 
 struct Work {
   pairs: [Pair]
-  table: &[u32]          // By the number of a place, as [slot_of] scatters it, the move that writes it and 1.
+  table: &[u32]          // By the number of a place, as [enter] scatters it, the move that writes it and 1.
   readers: &[u32]        // By move how many others still read the place that it writes.
   done: &[bool]
 }
@@ -122,4 +122,34 @@ example {
   let all = acts.used()
   length(all) == 5 and all[0].move == 1 and all[1].move == 0 and all[2].move == 2
   all[3].move == 3 and all[3].ring == 2 and all[4].move == 4
+}
+
+// Eight places that each get what any of them held before: what comes of the moves one after the other is what comes of
+// all at once. Of a ring the first place written over waits for the last move.
+property(from: u64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let acts = stack(Lists.List(Act))
+  let pairs = stack([Pair; 8])
+  let held = stack([u64; 9])
+  for k in 0..8u32 {
+    pairs[k] = Pair(to = k + 1, from = 1 + ((from >> (3 * k)) & 7))
+    held[k + 1] = k + 1
+  }
+  order(pairs, &room, &acts)
+  var aside: u64 = 0
+  var ring: u32 = 0
+  for act in acts.used() {
+    let one = pairs[act.move] else Pair()
+    if act.ring != 0 {
+      aside = held[one.to] else 0
+      ring = act.ring
+    }
+    let gets = if ring == 1 then aside else (held[one.from] else 0)
+    if let place = &held[one.to] { place = gets }
+    ring = sat(ring - 1)
+  }
+  all(for k in 0..8u32 { held[k + 1] == 1 + ((from >> (3 * k)) & 7) })
 }

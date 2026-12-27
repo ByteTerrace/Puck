@@ -636,10 +636,19 @@ export positional fn arithmetic(
   var made = whole(&c, op, a, b, node, y, yields)
   let is_shift = op == .shift_left or op == .shift_right
   made.is_cut = made.is_cut or (a.is == .value and a.is_cut) or (b.is == .value and b.is_cut and not is_shift)
-  made.is_quotient = op == .divide or a.is_quotient or b.is_quotient
+  // A quotient of numbers that are known and that comes out whole leaves no fraction out.
+  made.is_quotient = (op == .divide and not comes_out(&c, a, b)) or a.is_quotient or b.is_quotient
   let are_values = a.is == .value and b.is == .value and not is_shift
   made.is_mixed = a.is_mixed or b.is_mixed or (are_values and kind_of(&c, a.type) != kind_of(&c, b.type))
   return made
+}
+
+// Whether [a] and [b] are known whole numbers of which the first is a multiple of the second.
+positional fn comes_out(c: &Writing.Writer, a: Writing.Found, b: Writing.Found) -> bool {
+  let p = exact_of(&c, a) else { return false }
+  let q = exact_of(&c, b) else { return false }
+  let r = &c.s.m.exacts
+  return not q.is_zero() and r.is_whole(r.divide(p, q))
 }
 
 positional fn storage(c: &Writing.Writer, node: u32) {
