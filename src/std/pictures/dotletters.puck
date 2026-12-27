@@ -8,11 +8,13 @@ module DotLetters
 export const width: u32 = 5
 export const height: u32 = 6
 
-/// The dots of the letter with a code of ASCII. Small letters look like capitals, and what has no glyph has no dots.
+/// The dots of the letter with a code of ASCII. Small letters look like capitals. An open box stands for a letter that
+/// has no glyph, so that it is seen.
 export fn dots(code: u32) -> u32 {
   let capital = if code >= 97 and code <= 122 then code - 32 else code
   // The rows from the top, one bit for each dot, the leftmost first.
   return match capital {
+    ' ' { 0 }
     '!' { 0x08421004 }
     '"' { 0x14a00000 }
     '#' { 0x15f51f54 }
@@ -71,7 +73,7 @@ export fn dots(code: u32) -> u32 {
     'X' { 0x22a21151 }
     'Y' { 0x23151084 }
     'Z' { 0x3e11111f }
-    else { 0 }
+    else { 0x3f18c63f }
   }
 }
 
@@ -98,7 +100,7 @@ export fn is_lit(dots: u32, at: Tx2) -> bool where T in fixed64, float32 {
 example {
   dots(code = 'A') == dots(code = 'a')
   dots(code = ' ') == 0
-  dots(code = '~') == 0
+  dots(code = '~') == 0x3f18c63f
   dots(code = 'Z') == 0x3e11111f
   dots(code = '0') == 0x1d19d72e
   digit(value = 407, place = 0, least = 1) == dots(code = '7')
