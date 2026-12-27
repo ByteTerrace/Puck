@@ -1,9 +1,9 @@
 /// Reads the XML of Khronos's registry into a flat tree: elements with their attributes, and the texts between them. It
 /// takes what such a file has, checks no names, and leaves entities such as `&lt;` as they are. The module is raw
-/// because [Shell] is.
+/// because Program is.
 raw module Markup
 import Lists
-import Shell
+import Program
 import Texts
 
 /// An element, or a text if it has no [name]. What lies in it is behind it, up to [end].
@@ -15,7 +15,7 @@ export struct Tree { nodes: Lists.List(Node) }
 const deepest: u32 = 256
 
 /// Reads [text] into [t]. Returns `false` if it is no whole XML.
-export positional fn read(m: &Shell.Shell, text: [u8], t: &Tree) -> bool {
+export positional fn read(m: &Program.Program, text: [u8], t: &Tree) -> bool {
   m.room.push(&t.nodes, Node(name = "#"))
   let open = stack([u32; deepest])
   var depth: u32 = 1
@@ -108,7 +108,7 @@ export positional fn child(t: &Tree, node: u32, name: [u8], after: u32) -> u32 {
 }
 
 /// All text in [node].
-export positional fn value(m: &Shell.Shell, t: &Tree, node: u32) -> [u8] {
+export positional fn value(m: &Program.Program, t: &Tree, node: u32) -> [u8] {
   let to = stack(Lists.List(u8))
   for i in node..t.end(node) {
     let one = t.nodes.used()[i] else { break }

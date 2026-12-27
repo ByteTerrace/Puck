@@ -2,12 +2,15 @@
 /// The module is raw because Windows takes addresses.
 raw module Signing
 import Arenas
+import Console
+import FileSystem
 import Lists
 import Os
 import Paths
 import Pe
-import Shell
+import Program
 import Supplies
+import SystemErrors
 import Texts
 import Utf16
 
@@ -22,12 +25,12 @@ export struct Settings {
 }
 
 positional fn bad(path: [u8], why: [u8], what: [u8]) -> bool {
-  Shell.warn("puck-channel: REL29 signing settings `")
-  Shell.warn(path)
-  Shell.warn("`: ")
-  Shell.warn(why)
-  Shell.warn(what)
-  Shell.warn("\n")
+  Console.write_error("puck-channel: REL29 signing settings `")
+  Console.write_error(path)
+  Console.write_error("`: ")
+  Console.write_error(why)
+  Console.write_error(what)
+  Console.write_error("\n")
   return false
 }
 
@@ -35,8 +38,11 @@ positional fn bad(path: [u8], why: [u8], what: [u8]) -> bool {
 const files: [[u8]] = ["tool", "library", "metadata", "certificate"]
 
 /// Reads the settings in the file at [path] to [to]. Returns `false` once it said what is wrong with them.
-export positional fn read(m: &Shell.Shell, path: [u8], to: &Settings) -> bool {
-  let text = m.read(path) else { return bad(path, "the file cannot be read: ", m.why()) }
+export positional fn read(m: &Program.Program, path: [u8], to: &Settings) -> bool {
+  let why = stack(SystemErrors.Failure)
+  let text = FileSystem.read(path, 1 << 20, &m.room, &why) else {
+    return bad(path, "the file cannot be read: ", m.reason(&why))
+  }
   let r = stack(Texts.Cursor(rest = text))
   var has_title = false
   while length(r.rest) > 0 bound 65536 {
@@ -74,12 +80,13 @@ export positional fn read(m: &Shell.Shell, path: [u8], to: &Settings) -> bool {
   if to.thumbprint != "" and not is_print { return bad(path, "`thumbprint` has to have 40 hex digits", "") }
   // The certificates of Artifact Signing last three days, and only a time stamp makes a signature last longer.
   if to.timestamp == "" and to.certificate == "" { return bad(path, "`timestamp` is missing", "") }
+  let own = m.environment.whole_path(path, &m.room, &why) else { return bad(path, "it is no path: ", m.reason(&why)) }
   for key in files {
     let named = to.of(key)
     if named == "" { continue }
-    let folder = Paths.folder_of(m.whole(path))
-    let full = m.whole(if Paths.is_whole(named) then named else m.room.joined([folder, "/", named]))
-    if not Shell.is_file(full) { return bad(path, "there is no file ", full) }
+    let there = if Paths.is_whole(named) then named else m.room.joined([Paths.folder_of(own), "/", named])
+    let full = m.environment.whole_path(there, &m.room, &why) else ""
+    if FileSystem.kind_behind(full, &why) != .file { return bad(path, "there is no file ", there) }
     to.set(key, full)
   }
   return true
@@ -103,8 +110,12 @@ positional fn set(s: &Settings, key: [u8], value: [u8]) {
   if key == "timestamp" { s.timestamp = value }
 }
 
+positional fn variable(m: &Program.Program, name: [u8]) -> [u8] {
+  return m.environment.variable(name, &m.room, stack(SystemErrors.Failure)) else ""
+}
+
 // [text] with the values of the variables that it names as `%NAME%`. An unknown one stays as it is.
-positional fn expanded(m: &Shell.Shell, text: [u8]) -> [u8] {
+positional fn expanded(m: &Program.Program, text: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
   let r = stack(Texts.Cursor(rest = text))
   while true bound 1024 {
@@ -116,7 +127,7 @@ positional fn expanded(m: &Shell.Shell, text: [u8]) -> [u8] {
       r.rest = rest
       break
     }
-    let value = m.variable(name)
+    let value = variable(&m, name)
     if value == "" {
       m.room.push_all(&to, "%")
       m.room.push_all(&to, name)
@@ -131,15 +142,15 @@ positional fn expanded(m: &Shell.Shell, text: [u8]) -> [u8] {
 
 // A path for a file with [end] that nobody else has and nobody can guess, or an empty text once it said that there is
 // none.
-positional fn draft(m: &Shell.Shell, name: [u8], end: [u8]) -> [u8] {
-  let own = m.variable("TEMP")
+positional fn draft(m: &Program.Program, name: [u8], end: [u8]) -> [u8] {
+  let own = variable(&m, "TEMP")
   let bytes = stack([u8; 16])
   let made = drawn_name(&m.room, bytes, end, () { Os.random(to = bytes) })
   if made == "" {
     let _ = failed(name, "the system gives no random numbers for the name of a file", "")
     return ""
   }
-  return m.whole(m.room.joined([if own != "" then own else "/tmp", "/", made]))
+  return m.room.joined([if own != "" then own else "/tmp", "/", made])
 }
 
 // The name of such a file by the [bytes] that [draw] fills, or an empty text if it says that it did not.
@@ -163,23 +174,40 @@ example {
 }
 
 // The path with the NUL that the system wants.
-positional fn ended(m: &Shell.Shell, path: [u8]) -> ptr { return address(m.room.joined([path, "\0"])) }
+positional fn ended(m: &Program.Program, path: [u8]) -> ptr { return address(m.room.joined([path, "\0"])) }
+
+// Takes a file away that this made for a moment, and says so if it stays.
+positional fn drop(m: &Program.Program, path: [u8]) {
+  let why = stack(SystemErrors.Failure)
+  if FileSystem.remove(path, &why) or why.kind == .absent { return }
+  Console.write_error(m.room.joined(["puck-channel: `", path, "` stays: ", m.reason(&why), "\n"]))
+}
+
+// Writes [program] to a new file, where it can be run.
+positional fn put(path: [u8], program: [u8], why: &SystemErrors.Failure) -> bool {
+  return FileSystem.write(path, program, .visible, FileSystem.How(over = .nothing, rights = .program), &why)
+}
 
 /// Signs [program], which is called [name] in messages. Returns `none` once it said why it cannot.
-export positional fn sign(m: &Shell.Shell, name: [u8], program: [u8], by: &Settings) -> [u8]? {
+export positional fn sign(m: &Program.Program, name: [u8], program: [u8], by: &Settings) -> [u8]? {
   let path = draft(&m, name, ".exe")
   if path == "" { return none }
   let said = draft(&m, name, ".log")
   if said == "" { return none }
   let made = signed(&m, name, program, &by, path, said) else ""
-  Shell.remove(path)
-  Shell.remove(said)
+  drop(&m, path)
+  drop(&m, said)
   if made == "" { return none }
   return made
 }
 
-positional fn signed(m: &Shell.Shell, name: [u8], program: [u8], by: &Settings, path: [u8], said: [u8]) -> [u8]? {
-  if not m.write(path, program, true) { return failed(name, "cannot write the program to sign: ", m.why()) }
+positional fn read_back(m: &Program.Program, path: [u8], why: &SystemErrors.Failure) -> [u8]? {
+  return FileSystem.read(path, greatest(u32), &m.room, &why)
+}
+
+positional fn signed(m: &Program.Program, name: [u8], program: [u8], by: &Settings, path: [u8], said: [u8]) -> [u8]? {
+  let why = stack(SystemErrors.Failure)
+  if not put(path, program, &why) { return failed(name, "cannot write the program to sign: ", m.reason(&why)) }
   let words = stack(Lists.List(u8))
   put_word(&m, &words, "sign")
   put_word(&m, &words, "/v")
@@ -201,16 +229,17 @@ positional fn signed(m: &Shell.Shell, name: [u8], program: [u8], by: &Settings, 
     put_word(&m, &words, if by.thumbprint != "" then by.thumbprint else by.certificate)
   }
   put_word(&m, &words, path)
-  let log = Os.open_new(path = ended(&m, said))
-  if log == 0 {
-    m.heed()
-    return failed(name, "cannot write what SignTool says: ", m.why())
+  if not FileSystem.write(said, "", .visible, FileSystem.How(over = .nothing), &why) {
+    return failed(name, "cannot write what SignTool says: ", m.reason(&why))
   }
+  // SignTool writes there itself, so it needs a handle that it can inherit.
+  let log = Os.open_append(path = ended(&m, said))
+  if log == 0 { return failed(name, "cannot open the file for what SignTool says", "") }
   let code = Os.run_program_into(path = ended(&m, by.tool), arguments = words.used(), to = log) else greatest(u32)
   Os.close(file = log)
   // Also 2 is a failure: SignTool warns with it that there is no time stamp.
-  if code != 0 { return failed(name, "REL28 SignTool failed and said:\n", m.read(said) else "") }
-  let now = m.read(path) else { return failed(name, "cannot read the signed program: ", m.why()) }
+  if code != 0 { return failed(name, "REL28 SignTool failed and said:\n", read_back(&m, said, &why) else "") }
+  let now = read_back(&m, path, &why) else { return failed(name, "cannot read the signed program: ", m.reason(&why)) }
   let told = stack(Texts.Writer)
   let bare = Pe.stamp(file = now, version = "", text = "", from = &m.room.from, told = &told) else {
     return failed(name, "REL28 SignTool made another program", "")
@@ -225,27 +254,27 @@ positional fn signed(m: &Shell.Shell, name: [u8], program: [u8], by: &Settings, 
   return now
 }
 
-positional fn put_word(m: &Shell.Shell, to: &Lists.List(u8), word: [u8]) {
+positional fn put_word(m: &Program.Program, to: &Lists.List(u8), word: [u8]) {
   m.room.push_all(&to, word)
   m.room.push(&to, 0)
 }
 
 positional fn failed(name: [u8], why: [u8], more: [u8]) -> [u8]? {
-  Shell.warn("puck-channel: ")
-  Shell.warn(name)
-  Shell.warn(": ")
-  Shell.warn(why)
-  Shell.warn(more)
-  Shell.warn("\n")
+  Console.write_error("puck-channel: ")
+  Console.write_error(name)
+  Console.write_error(": ")
+  Console.write_error(why)
+  Console.write_error(more)
+  Console.write_error("\n")
   return none
 }
 
 /// Whether Windows trusts [program]. It does not count as trusted where it cannot be asked.
-export positional fn is_trusted(m: &Shell.Shell, program: [u8]) -> bool {
+export positional fn is_trusted(m: &Program.Program, program: [u8]) -> bool {
   let path = draft(&m, "the program before", ".exe")
   if path == "" { return false }
-  let is_good = m.write(path, program, true) and trust(&m, path) == 0
-  Shell.remove(path)
+  let is_good = put(path, program, stack(SystemErrors.Failure)) and trust(&m, path) == 0
+  drop(&m, path)
   return is_good
 }
 
@@ -268,7 +297,7 @@ struct TrustData {
 
 // What Windows says of the program at [path], and 0 if it trusts it: it asks no person and checks the revocation of the
 // whole chain.
-positional fn trust(m: &Shell.Shell, path: [u8]) -> u32 {
+positional fn trust(m: &Program.Program, path: [u8]) -> u32 {
   let nothing: u32 = 0x800B0001      // TRUST_E_PROVIDER_UNKNOWN
   if Os.system != "win" { return nothing }
   let verify = Os.symbol(library = "wintrust.dll", name = "WinVerifyTrust")

@@ -1,11 +1,13 @@
 /// `puck-channel`: serves a channel, makes its keys and certificates, signs and publishes.
-raw module Channel takes Arenas, Boots, Bytes, ChannelDownloads, ContentStore, Cpu, DurableFiles, Faults, FileAccess, FileErrors, FramePrograms, Gates, HttpConnections, Keys, ReachableSaves, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Publishing, Release, Serving, Shell, Signing, StoreLocks, StorePaths, TickEnvs
+raw module Channel takes Arenas, Boots, Bytes, ChannelDownloads, Console, ContentStore, Cpu, Disk, DurableFiles, Environment, Faults, FileAccess, FileErrors, FramePrograms, Gates, HttpConnections, Keys, Memory, Migrations, Os, Pages, Papers, Pe, Plans, Program, Publishing, ReachableSaves, Release, Services, Serving, Signing, Startup, StoreLocks, StorePaths, Streams, Threads, TickEnvs
 import ChannelDownloads
+import Console
 import ContentStore
+import Environment
+import FileSystem
 import FramePrograms
 import Keys
 import LayoutWriter
-import ReachableSaves
 import Lists
 import Migrations
 import P384
@@ -13,19 +15,21 @@ import Papers
 import Paths
 import Plans
 import Processors
+import Program
 import Publishing
+import ReachableSaves
 import Readers
 import Refusals
 import Release
 import Serving
 import Sha256
-import Shell
 import Signing
 import StorePaths
+import SystemErrors
 import Texts
 import Views
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 28) }
 
 const usage: [[u8]] = [
   "puck-channel serve <store> <root-public-key> [<ip:port>]",
@@ -62,18 +66,21 @@ const usage: [[u8]] = [
 
 positional fn tell_usage() {
   for line in usage {
-    Shell.warn(line)
-    Shell.warn("\n")
+    Console.write_error(line)
+    Console.write_error("\n")
   }
 }
 
 fn command(start: ptr) -> u32 {
-  let m = stack(Shell.Shell)
-  if not m.open(start = start) {
-    Shell.warn("puck-channel: the system gives no memory\n")
-    return 1
-  }
-  let all = m.arguments() else { return 2 }
+  let m = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not m.open(start, &why) { return m.end(1) }
+  let all = stack(Lists.List(Environment.Argument))
+  if not m.environment.arguments(&m.room, &all, &why) { return m.end(2) }
+  return m.end(done(&m, start, all.used()))
+}
+
+positional fn done(m: &Program.Program, start: ptr, all: [Environment.Argument]) -> u32 {
   let word = at(all, 0)
   let count = length(all)
   let rest = all[1..] else all[0..0]
@@ -96,25 +103,37 @@ fn command(start: ptr) -> u32 {
   return 2
 }
 
-positional fn at(words: [Shell.Path], i: u64) -> [u8] { return (words[i] else Shell.Path()).text }
+positional fn at(words: [Environment.Argument], i: u64) -> [u8] { return (words[i] else Environment.Argument()).text }
 
 positional fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
-  Shell.warn("puck-channel: ")
-  Shell.warn(first)
-  Shell.warn(second)
-  Shell.warn(third)
-  Shell.warn("\n")
+  Console.write_error("puck-channel: ")
+  Console.write_error(first)
+  Console.write_error(second)
+  Console.write_error(third)
+  Console.write_error("\n")
   return 1
 }
 
 // Says that the file at [path] cannot be read or written, as [what] says, and why.
-positional fn cannot(m: &Shell.Shell, what: [u8], path: [u8]) -> u32 {
-  return refuse(m.room.joined(["cannot ", what, " `", path]), "`: ", m.why())
+positional fn cannot(m: &Program.Program, what: [u8], path: [u8], why: &SystemErrors.Failure) -> u32 {
+  return refuse(m.room.joined(["cannot ", what, " `", path]), "`: ", m.reason(&why))
+}
+
+// Reads the file at [path], which is a paper, a key or an object of a release.
+positional fn read(m: &Program.Program, path: [u8], why: &SystemErrors.Failure) -> [u8]? {
+  return FileSystem.read(path, Papers.most_object, &m.room, &why)
+}
+
+// Gives [bytes], with which another program goes on, and returns the exit code: half of them are no signature.
+positional fn give(m: &Program.Program, bytes: [u8]) -> u32 {
+  let why = stack(SystemErrors.Failure)
+  if Console.send(bytes, &why) { return 0 }
+  return refuse("cannot write to standard output: ", m.reason(&why), "")
 }
 
 // ---- Serving
 
-positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], server: [u8]) -> u32 {
+positional fn serve(m: &Program.Program, start: ptr, folder: [u8], root: [u8], server: [u8]) -> u32 {
   let key = stack([u8; P384.key_bytes])
   if not Texts.read_hex(text = root, to = key) or not P384.on_curve(key = key) {
     return refuse("the root key has to be the 194 lowercase hex digits that `puck-channel root` prints", "", "")
@@ -122,8 +141,9 @@ positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], serve
   let to = ChannelDownloads.endpoint(server = server) else {
     return refuse("`", server, "` is no address such as 127.0.0.1:7311")
   }
-  let path = m.whole(folder)
-  Shell.make_folders(m.room.joined([path, "/"]))
+  let why = stack(SystemErrors.Failure)
+  let path = m.environment.whole_path(folder, &m.room, &why) else { return cannot(&m, "use", folder, &why) }
+  if not FileSystem.create_folders(path, .stored, &why) { return cannot(&m, "make the folder", why.path, &why) }
   StorePaths.set_root(at = address(m.room.joined([path, "\0"])))
   if ContentStore.enter(create = true) != .good
       or not StorePaths.make_folder("/objects", "")
@@ -133,22 +153,23 @@ positional fn serve(m: &Shell.Shell, start: ptr, folder: [u8], root: [u8], serve
   if Serving.open(start = start, root = key, ipv4 = to.ipv4, port = to.port) == none {
     return refuse("cannot listen on `", server, "`")
   }
-  Shell.say("puck-channel serving ")
-  Shell.say(path)
-  Shell.say(" on ")
-  Shell.say(server)
-  Shell.say(", root ")
-  Shell.say(root)
-  Shell.say("\n")
+  Console.write("puck-channel serving ")
+  Console.write(path)
+  Console.write(" on ")
+  Console.write(server)
+  Console.write(", root ")
+  Console.write(root)
+  Console.write("\n")
   Serving.serve()
   return 0
 }
 
 // ---- Keys
 
-positional fn read_secret(m: &Shell.Shell, path: [u8], to: &[u8; Keys.secret_bytes]) -> bool {
-  let bytes = m.read(path) else {
-    let _ = cannot(&m, "read", path)
+positional fn read_secret(m: &Program.Program, path: [u8], to: &[u8; Keys.secret_bytes]) -> bool {
+  let why = stack(SystemErrors.Failure)
+  let bytes = read(&m, path, &why) else {
+    let _ = cannot(&m, "read", path, &why)
     return false
   }
   if length(bytes) != Keys.secret_bytes {
@@ -163,31 +184,32 @@ positional fn read_secret(m: &Shell.Shell, path: [u8], to: &[u8; Keys.secret_byt
 // there is none, only the step that makes the file says. On Linux the file has the mode 0600 from that step on. On
 // Windows it has an access list of its own from then on, which takes nothing from the folder and names two: its owner and
 // the system. An administrator can still take the file over.
-positional fn key(m: &Shell.Shell, path: [u8]) -> u32 {
+positional fn key(m: &Program.Program, path: [u8]) -> u32 {
   let secret = stack([u8; Keys.secret_bytes])
-  if m.read(path) == none {
-    let why = m.why()
+  let why = stack(SystemErrors.Failure)
+  if read(&m, path, &why) == none {
+    let unread = m.reason(&why)
     if not Keys.new_secret(secret) { return refuse("the system makes no key", "", "") }
-    if not m.write_secret(path, m.room.copy(secret)) {
-      let first = m.room.joined(["cannot read `", path, "`: ", why])
-      return refuse(first, ". No new key takes its place: ", m.why())
+    let how = FileSystem.How(over = .nothing, rights = .private)
+    if not FileSystem.write(path, m.room.copy(secret), .stored, how, &why) {
+      let first = m.room.joined(["cannot read `", path, "`: ", unread])
+      return refuse(first, ". No new key takes its place: ", m.reason(&why))
     }
   } else if not read_secret(&m, path, secret) {
     return 1
   }
   let public = stack([u8; P384.key_bytes])
   if not Keys.public_key(secret, public) { return refuse("`", path, "` is no private key of P-384") }
-  Shell.say(m.room.hex(public))
-  Shell.say("\n")
-  return 0
+  return give(&m, m.room.joined([m.room.hex(public), "\n"]))
 }
 
-positional fn certify(m: &Shell.Shell, secret_path: [u8], key_path: [u8], channels: [u8], expiry: [u8]) -> u32 {
+positional fn certify(m: &Program.Program, secret_path: [u8], key_path: [u8], channels: [u8], expiry: [u8]) -> u32 {
   let secret = stack([u8; Keys.secret_bytes])
   if not read_secret(&m, secret_path, secret) { return 1 }
   let root = stack([u8; P384.key_bytes])
   if not Keys.public_key(secret, root) { return refuse("`", secret_path, "` is no private key of P-384") }
-  let file = m.read(key_path) else { return cannot(&m, "read", key_path) }
+  let why = stack(SystemErrors.Failure)
+  let file = read(&m, key_path, &why) else { return cannot(&m, "read", key_path, &why) }
   let end = first_position(for c in file where c <= ' ') else wrap(u32(length(file)))
   let digits = file[0..end] else file
   let to = stack(Lists.List(u8))
@@ -203,17 +225,17 @@ positional fn certify(m: &Shell.Shell, secret_path: [u8], key_path: [u8], channe
   let text = Papers.signed_text(&m, to.used(), secret) else { return refuse("the system makes no signature", "", "") }
   let wrong = Release.certificate(text = text, c = &stack(Release.Certificate))
   if wrong != .none { return refuse(Papers.told(wrong), "", "") }
-  Shell.say(text)
-  return 0
+  return give(&m, text)
 }
 
 // ---- Signing
 
-positional fn sign_build(m: &Shell.Shell, secret_path: [u8], body_path: [u8], certificate_path: [u8]) -> u32 {
+positional fn sign_build(m: &Program.Program, secret_path: [u8], body_path: [u8], certificate_path: [u8]) -> u32 {
   let secret = stack([u8; Keys.secret_bytes])
   if not read_secret(&m, secret_path, secret) { return 1 }
-  let body = m.read(body_path) else { return cannot(&m, "read", body_path) }
-  let certificate = m.read(certificate_path) else { return cannot(&m, "read", certificate_path) }
+  let why = stack(SystemErrors.Failure)
+  let body = read(&m, body_path, &why) else { return cannot(&m, "read", body_path, &why) }
+  let certificate = read(&m, certificate_path, &why) else { return cannot(&m, "read", certificate_path, &why) }
   let b = stack(Release.Association)
   let wrong = Release.association(text = body, is_body = true, b = &b)
   if wrong != .none { return refuse(Papers.told(wrong), "", "") }
@@ -227,14 +249,14 @@ positional fn sign_build(m: &Shell.Shell, secret_path: [u8], body_path: [u8], ce
     return refuse("the signer of the build, the certificate and the key do not belong together", "", "")
   }
   let text = Papers.signed_text(&m, body, secret) else { return refuse("the system makes no signature", "", "") }
-  Shell.say(text)
-  return 0
+  return give(&m, text)
 }
 
-positional fn sign_input(m: &Shell.Shell, kind: [u8], secret_path: [u8], body_path: [u8]) -> u32 {
+positional fn sign_input(m: &Program.Program, kind: [u8], secret_path: [u8], body_path: [u8]) -> u32 {
   let secret = stack([u8; Keys.secret_bytes])
   if not read_secret(&m, secret_path, secret) { return 1 }
-  let body = m.read(body_path) else { return cannot(&m, "read", body_path) }
+  let why = stack(SystemErrors.Failure)
+  let body = read(&m, body_path, &why) else { return cannot(&m, "read", body_path, &why) }
   let public = stack([u8; P384.key_bytes])
   if not Keys.public_key(secret, public) { return refuse("`", secret_path, "` is no private key of P-384") }
   let signer = stack([u8; 32])
@@ -256,26 +278,29 @@ positional fn sign_input(m: &Shell.Shell, kind: [u8], secret_path: [u8], body_pa
     made = Papers.signed_text(&m, body, secret) else ""
   }
   if made == "" { return refuse("the system makes no signature", "", "") }
-  Shell.say(made)
-  return 0
+  return give(&m, made)
 }
 
-positional fn sign_programs(m: &Shell.Shell, settings_path: [u8], programs: [Shell.Path]) -> u32 {
+positional fn sign_programs(m: &Program.Program, settings_path: [u8], programs: [Environment.Argument]) -> u32 {
   let settings = stack(Signing.Settings)
   if not Signing.read(&m, settings_path, &settings) { return 1 }
+  let why = stack(SystemErrors.Failure)
   for one in programs {
-    let program = m.read(one.text) else { return cannot(&m, "read", one.text) }
+    let program = read(&m, one.text, &why) else { return cannot(&m, "read", one.text, &why) }
     if not Publishing.may_release(&m, "win", program) { return 1 }
     let bare = Publishing.stamped(&m, program, "", "") else { return 1 }
     let signed = Signing.sign(&m, Paths.name_of(one.text), bare, &settings) else { return 1 }
-    if not m.write(one.text, signed, true) { return cannot(&m, "write", one.text) }
+    // It keeps the rights that it had.
+    if not FileSystem.write(one.text, signed, .stored, FileSystem.How(), &why) {
+      return cannot(&m, "write", one.text, &why)
+    }
     let name = stack([u8; 32])
     Sha256.hash(data = signed, out = name)
-    Shell.say("signed ")
-    Shell.say(one.text)
-    Shell.say(" ")
-    Shell.say(m.room.hex(name))
-    Shell.say("\n")
+    Console.write("signed ")
+    Console.write(one.text)
+    Console.write(" ")
+    Console.write(m.room.hex(name))
+    Console.write("\n")
   }
   return 0
 }
@@ -283,7 +308,7 @@ positional fn sign_programs(m: &Shell.Shell, settings_path: [u8], programs: [She
 // ---- Publishing
 
 // Reads who publishes where from the first words of publish and release.
-positional fn read_publisher(m: &Shell.Shell, words: [Shell.Path], p: &Publishing.Publisher) -> bool {
+positional fn read_publisher(m: &Program.Program, words: [Environment.Argument], p: &Publishing.Publisher) -> bool {
   p.server = at(words, 0)
   p.channel = at(words, 1)
   if ChannelDownloads.endpoint(server = p.server) == none {
@@ -295,8 +320,9 @@ positional fn read_publisher(m: &Shell.Shell, words: [Shell.Path], p: &Publishin
     return false
   }
   if not read_secret(&m, at(words, 2), p.secret) { return false }
-  p.certificate = m.read(at(words, 3)) else {
-    let _ = cannot(&m, "read", at(words, 3))
+  let why = stack(SystemErrors.Failure)
+  p.certificate = read(&m, at(words, 3), &why) else {
+    let _ = cannot(&m, "read", at(words, 3), &why)
     return false
   }
   let wrong = Release.certificate(text = p.certificate, c = stack(Release.Certificate))
@@ -324,21 +350,22 @@ positional fn read_role(word: [u8], to: &Role) -> bool {
   return any(for kind in stack(["host", "node", "world", "code", "object"]) { to.kind == kind })
 }
 
-positional fn publish(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+positional fn publish(m: &Program.Program, words: [Environment.Argument]) -> u32 {
   let p = stack(Publishing.Publisher)
   if not read_publisher(&m, words, &p) { return 1 }
+  let why = stack(SystemErrors.Failure)
   let products = stack(Lists.List(Publishing.Product))
   let files = words[4..] else words[0..0]
   for word in files {
     let role = stack(Role)
     if not read_role(word.text, &role) {
-      Shell.warn("puck-channel: unknown product `")
-      Shell.warn(word.text)
-      Shell.warn("`\n")
+      Console.write_error("puck-channel: unknown product `")
+      Console.write_error(word.text)
+      Console.write_error("`\n")
       tell_usage()
       return 2
     }
-    let bytes = m.read(role.value) else { return cannot(&m, "read", role.value) }
+    let bytes = read(&m, role.value, &why) else { return cannot(&m, "read", role.value, &why) }
     // A code table says itself which plan it is of.
     let plan = if role.kind == "code" then m.room.hex(bytes[16..48] else "") else ""
     m.room.push(&products, Publishing.Product(kind = role.kind, name = role.name, plan = plan, bytes = bytes))
@@ -350,10 +377,11 @@ positional fn publish(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 // ---- Releasing
 
 // Reads the product [name] from [folder].
-positional fn product(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8]? {
+positional fn product(m: &Program.Program, folder: [u8], name: [u8]) -> [u8]? {
   let path = m.room.joined([folder, "/o/", name])
-  let bytes = m.read(path) else {
-    let _ = cannot(&m, "read", path)
+  let why = stack(SystemErrors.Failure)
+  let bytes = read(&m, path, &why) else {
+    let _ = cannot(&m, "read", path, &why)
     return none
   }
   let hash = stack([u8; 32])
@@ -366,7 +394,7 @@ positional fn product(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8]? {
 }
 
 // Puts the digest [name] for [who] behind [to] unless it is there, or it is empty or zero.
-positional fn need(m: &Shell.Shell, to: &Lists.List(Needed), who: [u8], name: [u8]) {
+positional fn need(m: &Program.Program, to: &Lists.List(Needed), who: [u8], name: [u8]) {
   if length(name) != 32 or all(for b in name { b == 0 }) { return }
   let digits = m.room.hex(name)
   if any(for one in to.used() { one.who == who and one.name == digits }) { return }
@@ -377,7 +405,7 @@ positional fn need(m: &Shell.Shell, to: &Lists.List(Needed), who: [u8], name: [u
 const for_all: [u8] = "all"
 
 // Whether the layout [name] is as the compiler writes it. Else says what is wrong.
-positional fn is_canonical(m: &Shell.Shell, name: [u8], bytes: [u8]) -> bool {
+positional fn is_canonical(m: &Program.Program, name: [u8], bytes: [u8]) -> bool {
   let mark = m.arena.mark()
   let fault = LayoutWriter.reread(bytes, &m.room.from)
   if fault != .none {
@@ -398,7 +426,7 @@ struct Needed { who: [u8] name: [u8] }
 // Puts the digests of all that a plan needs behind [to], by whom it is for, and its code tables for all processors that
 // it has one for behind [tables]. Returns false once it said why the plan cannot be released.
 positional fn collect(
-  m: &Shell.Shell,
+  m: &Program.Program,
   folder: [u8],
   bytes: [u8],
   to: &Lists.List(Needed),
@@ -408,12 +436,13 @@ positional fn collect(
   Sha256.hash(data = bytes, out = name)
   let digits = m.room.hex(name)
   var has_code = false
+  let why = stack(SystemErrors.Failure)
   for who in Processors.names {
     if who == "" { continue }
     let path = m.room.joined([folder, "/code/", who, "/", digits])
-    if Shell.is_absent(path) { continue }
+    if FileSystem.kind_behind(path, &why) == .absent { continue }
     // Without this one the release would go out, and nobody with such a processor could play it.
-    let line = m.read(path) else { return cannot(&m, "read", path) == 0 }
+    let line = read(&m, path, &why) else { return cannot(&m, "read", path, &why) == 0 }
     let table = product(&m, folder, line[0..64] else "") else { return false }
     has_code = true
     m.room.push(&tables, Publishing.Product(kind = "code", name = who, plan = digits, bytes = table))
@@ -425,7 +454,7 @@ positional fn collect(
 }
 
 positional fn collect_for(
-  m: &Shell.Shell,
+  m: &Program.Program,
   folder: [u8],
   name: [u8],
   bytes: [u8],
@@ -493,7 +522,7 @@ positional fn collect_for(
 
 // Whether each processor that one of the worlds has code for can run all of them. Else a world would be there for some
 // players and not for others.
-positional fn is_complete(m: &Shell.Shell, products: [Publishing.Product], tables: [Publishing.Product]) -> bool {
+positional fn is_complete(m: &Program.Program, products: [Publishing.Product], tables: [Publishing.Product]) -> bool {
   for one in tables {
     for other in products {
       if other.kind != "world" { continue }
@@ -508,17 +537,18 @@ positional fn is_complete(m: &Shell.Shell, products: [Publishing.Product], table
   return true
 }
 
-positional fn digest_text(m: &Shell.Shell, bytes: [u8]) -> [u8] {
+positional fn digest_text(m: &Program.Program, bytes: [u8]) -> [u8] {
   let name = stack([u8; 32])
   Sha256.hash(data = bytes, out = name)
   return m.room.hex(name)
 }
 
-positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+positional fn release(m: &Program.Program, words: [Environment.Argument]) -> u32 {
   let p = stack(Publishing.Publisher)
   if not read_publisher(&m, words, &p) { return 1 }
   let folder = at(words, 4)
   let products = stack(Lists.List(Publishing.Product))
+  let why = stack(SystemErrors.Failure)
   let stamping = stack(Publishing.Stamping)
   stamping.stamps = true
   var is_unsigned = false
@@ -539,17 +569,16 @@ positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
     let role = stack(Role)
     if not read_role(word.text, &role) or role.kind == "object" or role.kind == "code" {
-      Shell.warn("puck-channel: unknown role `")
-      Shell.warn(word.text)
-      Shell.warn("`\n")
+      Console.write_error("puck-channel: unknown role `")
+      Console.write_error(word.text)
+      Console.write_error("`\n")
       tell_usage()
       return 2
     }
     var bytes: [u8] = ""
-    if Shell.is_file(role.value) {
-      bytes = m.read(role.value) else { return cannot(&m, "read", role.value) }
+    if role.kind == "host" or FileSystem.kind_behind(role.value, &why) == .file {
+      bytes = read(&m, role.value, &why) else { return cannot(&m, "read", role.value, &why) }
     } else {
-      if role.kind == "host" { return cannot(&m, "read", role.value) }
       bytes = product(&m, folder, role.value) else { return 1 }
     }
     if role.kind == "host" {
@@ -561,7 +590,7 @@ positional fn release(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     m.room.push(&products, Publishing.Product(kind = role.kind, name = role.name, bytes = bytes))
   }
   if is_windows and is_unsigned == stamping.signs {
-    Shell.warn("puck-channel: a Windows host needs either `signing=<settings-file>` or `unsigned`\n")
+    Console.write_error("puck-channel: a Windows host needs either `signing=<settings-file>` or `unsigned`\n")
     return 2
   }
   if not is_complete(&m, products.used(), tables.used()) { return 1 }

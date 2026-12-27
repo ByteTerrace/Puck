@@ -6,7 +6,7 @@ raw module HttpConnections
 import HttpMessages
 import Lists
 import Os
-import Shell
+import Supplies
 import Texts
 import Views
 
@@ -34,7 +34,7 @@ export enum Fault {
   too_long
 }
 
-/// The head of a request or a response. It borrows from the room that [read_head] got.
+/// The head of a request or a response. It borrows from the memory that [read_head] got.
 export struct Head {
   method: [u8] = ""    /// Empty in a response.
   target: [u8] = ""
@@ -140,27 +140,27 @@ export positional fn send(c: &Connection, bytes: [u8]) -> bool {
 }
 
 /// Sends the head of a response: its [status], the lines [headers], each with its end, and the length of the body
-/// unless that is none. The head is put together in room of [m].
+/// unless that is none. The head is put together in [room].
 export positional fn send_response_head(
   c: &Connection,
-  m: &Shell.Shell,
+  room: &Supplies.Supply,
   status: u32,
   headers: [u8],
   bytes: u64?,
 ) -> bool {
   let to = stack(Lists.List(u8))
-  m.room.push_all(&to, "HTTP/1.1 ")
-  m.room.push_number(&to, status)
-  m.room.push_all(&to, " ")
-  m.room.push_all(&to, HttpMessages.reason_phrase(status))
-  m.room.push_all(&to, "\r\n")
-  m.room.push_all(&to, headers)
+  room.push_all(&to, "HTTP/1.1 ")
+  room.push_number(&to, status)
+  room.push_all(&to, " ")
+  room.push_all(&to, HttpMessages.reason_phrase(status))
+  room.push_all(&to, "\r\n")
+  room.push_all(&to, headers)
   if let n = bytes {
-    m.room.push_all(&to, "Content-Length: ")
-    m.room.push_number(&to, n)
-    m.room.push_all(&to, "\r\n")
+    room.push_all(&to, "Content-Length: ")
+    room.push_number(&to, n)
+    room.push_all(&to, "\r\n")
   }
-  m.room.push_all(&to, "\r\n")
+  room.push_all(&to, "\r\n")
   return c.send(to.used())
 }
 
@@ -194,9 +194,9 @@ export positional fn read_body_part(c: &Connection, most: u64) -> [u8]? {
   return part
 }
 
-/// Reads [count] bytes of a body into room of [m].
-export positional fn read_body(c: &Connection, m: &Shell.Shell, count: u64) -> [u8]? {
-  let made: &[u8] = m.room.zeros(count)
+/// Reads [count] bytes of a body into [room].
+export positional fn read_body(c: &Connection, room: &Supplies.Supply, count: u64) -> [u8]? {
+  let made: &[u8] = room.zeros(count)
   if length(made) != count { return none }
   var at: u64 = 0
   while at < count unbounded {
@@ -218,8 +218,8 @@ export positional fn skip_body(c: &Connection, count: u64) -> bool {
   return true
 }
 
-/// Reads the next head to [to], in room of [m]. After [Fault.body_length] [to.fields] has all that came, for [header].
-export positional fn read_head(c: &Connection, m: &Shell.Shell, to: &Head) -> Fault {
+/// Reads the next head to [to], in [room]. After [Fault.body_length] [to.fields] has all that came, for [header].
+export positional fn read_head(c: &Connection, room: &Supplies.Supply, to: &Head) -> Fault {
   to = Head()
   while true unbounded {
     let come: [u8] = c.buffer[c.at..max(c.at, c.filled)] else ""
@@ -227,7 +227,7 @@ export positional fn read_head(c: &Connection, m: &Shell.Shell, to: &Head) -> Fa
       incomplete { if not c.more() { return if length(come) == 0 then .closed else .incomplete } }
       too_long { return .too_long }
       complete(bytes) {
-        let text = m.room.copy(come[0..bytes] else "")
+        let text = room.copy(come[0..bytes] else "")
         sat(c.at += bytes)
         return read(text, &to)
       }

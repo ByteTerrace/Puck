@@ -44,9 +44,7 @@ positional fn read(m: &Program.Program, path: [u8]) -> [u8] {
 positional fn write(m: &Program.Program, path: [u8], text: [u8], how: FileSystem.How) {
   let why = stack(SystemErrors.Failure)
   if FileSystem.write(path, text, .visible, how, &why) { return }
-  for part in stack([why.path, ": ", SystemErrors.said_of(&why, stack([u8; SystemErrors.longest])), "\n"]) {
-    Console.write_error(part)
-  }
+  Console.write_error(m.room.joined([why.path, ": ", m.reason(&why), "\n"]))
 }
 
 positional fn is_file(path: [u8]) -> bool {
@@ -55,9 +53,7 @@ positional fn is_file(path: [u8]) -> bool {
 
 // [path] from the root on, since the runs stand in other folders.
 positional fn whole(m: &Program.Program, path: [u8]) -> [u8] {
-  let here = m.environment.working_folder(&m.room, stack(SystemErrors.Failure)) else ""
-  let to: &[u8] = m.room.zeros(sat(length(here) + length(path) + 2))
-  return Paths.whole(path = path, here = here, to = &to) else ""
+  return m.environment.whole_path(path, &m.room, stack(SystemErrors.Failure)) else ""
 }
 
 positional fn own_path(m: &Program.Program) -> [u8] {
@@ -107,7 +103,7 @@ positional fn next_line(m: &Program.Program, i: &Input) -> bool {
       return true
     }
     let some = stack([u8; 65536])
-    let count = Os.read(file = Os.input(), to = some) else 0
+    let count = Console.read(some, stack(SystemErrors.Failure)) else 0
     if count == 0 { return false }
     let new: [u8] = some[0..count] else ""
     m.room.push_all(&i.rest, new)

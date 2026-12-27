@@ -1,12 +1,13 @@
 /// What Khronos's registry of Vulkan (`vk.xml`) says of the types, values, constants, extensions and commands of a
 /// 64-bit desktop. The first thing that is missing or unknown is told, and [Registry.failed] says so from then on. The
-/// module is raw because [Shell] is.
+/// module is raw because Program is.
 raw module Registry
+import Console
 import Integers
-import Phrases
 import Lists
 import Markup
-import Shell
+import Phrases
+import Program
 import Texts
 
 /// A name and the element that declares it.
@@ -49,11 +50,11 @@ export struct Registry {
 export positional fn fail(r: &Registry, first: [u8], name: [u8], second: [u8]) {
   if r.failed { return }
   r.failed = true
-  Shell.warn("puck-vulkan: ")
-  Shell.warn(first)
-  Shell.warn(name)
-  Shell.warn(second)
-  Shell.warn("\n")
+  Console.write_error("puck-vulkan: ")
+  Console.write_error(first)
+  Console.write_error(name)
+  Console.write_error(second)
+  Console.write_error("\n")
 }
 
 // Whether a list of APIs with commas has Vulkan, and not only its safety critical sister.
@@ -70,7 +71,7 @@ positional fn is_ours(r: &Registry, node: u32) -> bool {
   return not r.tree.has(node, "api") or has_vulkan(r.tree.attribute(node, "api"))
 }
 
-positional fn name_of(m: &Shell.Shell, r: &Registry, node: u32) -> [u8] {
+positional fn name_of(m: &Program.Program, r: &Registry, node: u32) -> [u8] {
   if r.tree.has(node, "name") { return r.tree.attribute(node, "name") }
   let own = r.tree.child(node, "name", 0)
   if own != 0 { return Markup.value(&m, &r.tree, own) }
@@ -81,7 +82,7 @@ positional fn name_of(m: &Shell.Shell, r: &Registry, node: u32) -> [u8] {
 }
 
 /// Reads the registry in [text] to [r].
-export positional fn read(m: &Shell.Shell, text: [u8], r: &Registry) {
+export positional fn read(m: &Program.Program, text: [u8], r: &Registry) {
   if not Markup.read(&m, text, &r.tree) {
     r.fail("the registry is no whole XML", "", "")
     return
@@ -126,7 +127,7 @@ export positional fn read(m: &Shell.Shell, text: [u8], r: &Registry) {
   read_version(&m, &r)
 }
 
-positional fn read_group(m: &Shell.Shell, r: &Registry, node: u32) {
+positional fn read_group(m: &Program.Program, r: &Registry, node: u32) {
   let group = r.tree.attribute(node, "name")
   if r.tree.attribute(node, "bitwidth") == "64" { m.room.push(&r.wide, Known(name = group, node = node)) }
   var one = r.tree.child(node, "enum", 0)
@@ -144,7 +145,7 @@ positional fn read_group(m: &Shell.Shell, r: &Registry, node: u32) {
 }
 
 // Reads the values that a version or an extension adds to groups.
-positional fn read_set(m: &Shell.Shell, r: &Registry, node: u32, number: u32) {
+positional fn read_set(m: &Program.Program, r: &Registry, node: u32, number: u32) {
   var part = r.tree.child(node, "require", 0)
   while part != 0 bound greatest(u32) {
     var one = if r.is_ours(part) then r.tree.child(part, "enum", 0) else 0
@@ -160,7 +161,7 @@ positional fn read_set(m: &Shell.Shell, r: &Registry, node: u32, number: u32) {
 }
 
 // Adds a value: a number, a bit, or a place among the 1000 values of an extension, which are below zero with `dir`.
-positional fn add(m: &Shell.Shell, r: &Registry, group: [u8], node: u32, extension: u32) {
+positional fn add(m: &Program.Program, r: &Registry, group: [u8], node: u32, extension: u32) {
   let name = r.tree.attribute(node, "name")
   if r.tree.has(node, "alias") or any(for one in r.values.used() { one.name == name }) { return }
   var number: i128 = 0
@@ -240,7 +241,7 @@ positional fn next_part(r: &Texts.Cursor) -> [u8] {
 // The numbers of `VK_MAKE_API_VERSION(0, major, minor, patch)` in a define.
 struct Made { major: [u8] minor: [u8] patch: [u8] }
 
-positional fn made(m: &Shell.Shell, r: &Registry, name: [u8], to: &Made) -> bool {
+positional fn made(m: &Program.Program, r: &Registry, name: [u8], to: &Made) -> bool {
   let node = known(r.types.used(), name)
   if node == 0 { return false }
   let text = Markup.value(&m, &r.tree, node)
@@ -254,7 +255,7 @@ positional fn made(m: &Shell.Shell, r: &Registry, name: [u8], to: &Made) -> bool
   return Texts.parse_u64(text = to.major) != none and Texts.parse_u64(text = to.minor) != none
 }
 
-positional fn read_version(m: &Shell.Shell, r: &Registry) {
+positional fn read_version(m: &Program.Program, r: &Registry) {
   let own = stack(Made)
   let node = known(r.types.used(), "VK_HEADER_VERSION")
   if node == 0 or not made(&m, &r, "VK_HEADER_VERSION_COMPLETE", &own) {
@@ -270,7 +271,7 @@ positional fn read_version(m: &Shell.Shell, r: &Registry) {
 }
 
 /// The constant [name] and its bits.
-export positional fn constant(m: &Shell.Shell, r: &Registry, name: [u8]) -> Number {
+export positional fn constant(m: &Program.Program, r: &Registry, name: [u8]) -> Number {
   let own = stack(Made)
   if made(&m, &r, name, &own) {
     let major = min(Texts.parse_u64(text = own.major) else 0, 127)
@@ -345,25 +346,25 @@ export positional fn is_bits(r: &Registry, name: [u8]) -> bool {
           }))
 }
 
-positional fn inner_type(m: &Shell.Shell, r: &Registry, name: [u8]) -> [u8] {
+positional fn inner_type(m: &Program.Program, r: &Registry, name: [u8]) -> [u8] {
   let node = r.type(name)
   let own = r.tree.child(node, "type", 0)
   return if own == 0 then "" else Markup.value(&m, &r.tree, own)
 }
 
 /// Whether a set has 64 bits.
-export positional fn is_wide(m: &Shell.Shell, r: &Registry, flags: [u8]) -> bool {
+export positional fn is_wide(m: &Program.Program, r: &Registry, flags: [u8]) -> bool {
   let own = r.bits(flags)
   return (own != "" and known(r.wide.used(), own) != 0) or inner_type(&m, &r, flags) == "VkFlags64"
 }
 
 /// Whether a handle is an address, and no number of 64 bits.
-export positional fn is_dispatchable(m: &Shell.Shell, r: &Registry, handle: [u8]) -> bool {
+export positional fn is_dispatchable(m: &Program.Program, r: &Registry, handle: [u8]) -> bool {
   return inner_type(&m, &r, handle) == "VK_DEFINE_HANDLE"
 }
 
 /// The members of the structure or union [name].
-export positional fn members(m: &Shell.Shell, r: &Registry, name: [u8]) -> [Declared] {
+export positional fn members(m: &Program.Program, r: &Registry, name: [u8]) -> [Declared] {
   let own = r.category(name)
   if own != "struct" and own != "union" { r.fail("`", name, "` is no structure or union") }
   return declared_in(&m, &r, r.type(name), "member")
@@ -373,7 +374,7 @@ export positional fn members(m: &Shell.Shell, r: &Registry, name: [u8]) -> [Decl
 export struct Command { result: [u8] parameters: [Declared] }
 
 /// Reads the command [name] to [to].
-export positional fn command(m: &Shell.Shell, r: &Registry, name: [u8], to: &Command) {
+export positional fn command(m: &Program.Program, r: &Registry, name: [u8], to: &Command) {
   to.result = "void"
   to.parameters = []
   var node = known(r.commands.used(), name)
@@ -387,7 +388,7 @@ export positional fn command(m: &Shell.Shell, r: &Registry, name: [u8], to: &Com
   to.parameters = declared_in(&m, &r, node, "param")
 }
 
-positional fn declared_in(m: &Shell.Shell, r: &Registry, node: u32, kind: [u8]) -> [Declared] {
+positional fn declared_in(m: &Program.Program, r: &Registry, node: u32, kind: [u8]) -> [Declared] {
   let all = stack(Lists.List(Declared))
   var one = r.tree.child(node, kind, 0)
   while one != 0 bound greatest(u32) {
@@ -398,7 +399,7 @@ positional fn declared_in(m: &Shell.Shell, r: &Registry, node: u32, kind: [u8]) 
 }
 
 // Reads a declaration of C such as `const <type>char</type>* <name>pName</name>` with what surrounds its elements.
-positional fn declared(m: &Shell.Shell, r: &Registry, node: u32) -> Declared {
+positional fn declared(m: &Program.Program, r: &Registry, node: u32) -> Declared {
   let type = r.tree.child(node, "type", 0)
   let name = r.tree.child(node, "name", 0)
   var made = Declared(
@@ -434,7 +435,7 @@ positional fn declared(m: &Shell.Shell, r: &Registry, node: u32) -> Declared {
 }
 
 /// The bytes and the alignment that [name] has in C.
-export positional fn layout(m: &Shell.Shell, r: &Registry, name: [u8]) -> Size depth 32 bound 65536 {
+export positional fn layout(m: &Program.Program, r: &Registry, name: [u8]) -> Size depth 32 bound 65536 {
   let scalar: u32 = if name == "char" or name == "int8_t" or name == "uint8_t" then 1
       else if name == "int16_t" or name == "uint16_t" then 2
       else if name == "int32_t" or name == "uint32_t" or name == "int" or name == "float" then 4
