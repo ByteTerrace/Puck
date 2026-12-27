@@ -89,6 +89,7 @@ export state {
   cap: u32 in 1..=limit = 256
   gathered: bool = false
   frozen: bool = false
+  edited: bool = false  /// Positions have changed since the last sample.
   view: View = .nothing
   focus: u32 in 0..limit = 0
   fault: Drill.Fault = .clean
@@ -121,8 +122,10 @@ fn fill(s: &State, start: u32) {
     s.turned[i] = 0
   }
 }
+/// Start the same size of crowd anew. Stay frozen if frozen, cancelling any remaining steps.
 export fn again(s: &State, who: asker in 0..2, seed: u32) {
   s.gathered = false
+  s.to_go = 0
   s.seed = seed
   s.age = 0
   s.health = Health()
@@ -131,8 +134,10 @@ export fn again(s: &State, who: asker in 0..2, seed: u32) {
   s.best = 0
   s.fault = .clean
   s.fill(start = 0)
+  s.refresh()
 }
 begin { state.again(who = 0, seed = next_random(sea)) }
+/// Changing the size starts a new score. Keep the founders, history and any steps still owed.
 export fn crowd(s: &State, who: asker in 0..2, n: u32 in 1..=limit) {
   let prior = s.living
   if prior == n { return }
@@ -140,6 +145,7 @@ export fn crowd(s: &State, who: asker in 0..2, n: u32 in 1..=limit) {
   s.even = 0
   s.best = 0
   s.fill(start = prior)
+  if s.gathered { s.gather(who = who) } else { s.refresh() }
 }
 export fn drill(s: &State, who: asker in 0..2, ranges: u32 in 0..=64, length: u32 in 1..=limit) {
   s.ranges = ranges
@@ -151,10 +157,22 @@ export fn go(s: &State, who: asker in 0..2, ticks: u32) { s.frozen = true s.to_g
 /// What the tick of this number counted, while it is among the last 256.
 export fn before(s: &State, who: asker in 0..2, tick: u32) -> Sample? { return s.recent.last(wrap(s.age - tick)) }
 export fn counts(s: &State, who: asker in 0..2) -> Counts {
-  let now = s.recent.entries[(s.recent.next + 255) % 256]
+  var now = s.recent.entries[(s.recent.next + 255) % 256]
+  if s.edited {
+    // No tick need follow a hand edit. Count the new positions without advancing history.
+    now = Sample()
+    if s.gathered {
+      now.pairs = s.living * (s.living - 1)
+    } else {
+      let ranked = stack([Mote; limit])
+      for t in 0..s.living { ranked[t] = mote(&s, s.order[t]) }
+      for i in 0..s.living { wrap(now.pairs += walk(&s, i, ranked).count) }
+    }
+  }
   var met: u32 = 0
   for k in 0..256 {
     let mine = s.starts[k + 1] - s.starts[k]
+    now.busiest = max(now.busiest, mine)
     var near: u32 = 0
     for d in 0..9 {
       let row = spread(wrap(evens(u32(k) >> 1) + u32(d) / 3 - 1) & 15) << 1
@@ -189,6 +207,18 @@ export fn spoil(s: &State, who: asker in 0..2, what: Drill.Fault) { s.fault = wh
 export fn gather(s: &State, who: asker in 0..2) {
   s.gathered = true
   for i in 0..s.living { s.place[i] = (2147483648, 2147483648) }
+  s.refresh()
+}
+
+// The next question can arrive before the next tick, even while frozen.
+fn refresh(s: &State) {
+  s.edited = true
+  let pending = s.fault
+  s.fault = .clean
+  let r = stack(Drill.Report)
+  let _ = s.arrange(r = &r)
+  s.record(r = r)
+  s.fault = pending
 }
 export fn digest(s: &State, who: asker in 0..2) -> u64 {
   var h: u64 = hash(s.age, hash(s.seed, hash(s.even, hash(s.best))))
@@ -468,15 +498,10 @@ fn step(s: &State, stick: fixed64x2 in -1..=1, whom: u32 in 0..=3) {
   let reports = stack([Drill.Report; 1])
   s.is_led = stick != 0
   s.led = whom
-  if s.frozen and s.to_go == 0 {
-    // A hand can change the positions while motion is stopped.
-    let pending = s.fault
-    s.fault = .clean
-    let _ = s.arrange(r = &reports[0])
-    s.fault = pending
-    s.record(r = reports[0])
-    return
-  }
+  let target: u32x2 = (u32(round((stick.x + 1) * 2147483647)), u32(round((stick.y + 1) * 2147483647)))
+  s.hand = target
+  if s.frozen and s.to_go == 0 { return }
+  s.edited = false
   sat(s.to_go -= 1)
   if not s.gathered {
     for i in 0..s.living {
@@ -487,8 +512,6 @@ fn step(s: &State, stick: fixed64x2 in -1..=1, whom: u32 in 0..=3) {
   }
   s.gathered = false
   let peak = s.arrange(r = &reports[0])
-  let target: u32x2 = (u32(round((stick.x + 1) * 2147483647)), u32(round((stick.y + 1) * 2147483647)))
-  s.hand = target
   var sample = s.evolve(r = &reports[0], target = target, active = stick != 0, whom = whom)
   sample.busiest = peak
   wrap(s.age += 1)
@@ -881,6 +904,37 @@ example {
   disordered(next, 1, next, 1)
 }
 
+// A question while frozen sees the edit. Only a step adds a sample.
+example {
+  let s = stack(State)
+  s.crowd(who = 0, n = 3)
+  s.freeze(who = 0, on = true)
+  s.gather(who = 0)
+  s.go(who = 0, ticks = 2)
+  s.step(stick = (0, 0), whom = 3)
+  s.age == 1 and s.even == 1 and s.best == 1
+  s.crowd(who = 0, n = 1)
+  let one = s.counts(who = 0)
+  one.best == 0 and one.even == 0 and one.contacts == 0 and one.busiest == 1
+  one.meetings == 1 and one.most_meetings == 1
+  s.step(stick = (0, 0), whom = 3)
+  s.step(stick = (1, 0), whom = 0)
+  s.age == 2 and s.to_go == 0 and s.even == 0
+  s.is_led and s.led == 0 and s.hand == (4294967294, 2147483647)
+  let first = s.before(who = 0, tick = 1) else { return false }
+  first.pairs == 6
+  s.gather(who = 0)
+  s.crowd(who = 0, n = 7)
+  let all = s.counts(who = 0)
+  all.meetings == 49 and all.contacts == 42 and all.busiest == 7
+  s.go(who = 0, ticks = 3)
+  s.again(who = 0, seed = 7)
+  s.step(stick = (0, 0), whom = 3)
+  s.age == 0 and s.to_go == 0 and s.frozen and not s.gathered
+  s.before(who = 0, tick = 1) == none
+  s.counts(who = 0).contacts == 2
+}
+
 // With three founders each colour has its fifth. With six motes a single blue falls short.
 example {
   let s = stack(State)
@@ -904,6 +958,7 @@ example {
   s.crowd(who = 0, n = 3)
   s.drill(who = 0, ranges = 0, length = 1)
   for i in 0..257 { s.step(stick = (0, 0), whom = 3) }
+  s.best == 257 and s.even == 257
   s.before(who = 0, tick = 0) == none
   s.before(who = 0, tick = 1) == none
   s.before(who = 0, tick = 2) != none
