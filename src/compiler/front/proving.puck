@@ -657,17 +657,6 @@ positional fn positive(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core
 
 positional fn missing(c: &Checking.Checking, own: Core.Step) {
   let node = own.node
-  let is = c.row(own.type).is
-  if is.form == .population {
-    c.tell(
-      .T048,
-      node,
-      "The member `{}` may be gone\nhelp: Check the lookup with `if let` or give it an `else` branch.",
-      "",
-      "",
-    )
-    return
-  }
   if c.kind(node) == .Invoke and c.word(node, 0) == "room" {
     c.tell(
       .T032,

@@ -68,6 +68,8 @@ export positional fn all(to: &Read, given: Given, with_tests: bool, by: &Pages.S
   c.proves = given.proves
   c.function = nowhere
   c.fails = nowhere
+  c.nobody = nowhere
+  c.missed = nowhere
   c.m.exacts.pool = Wholes.Pool(words = c.kept.zeros(exact_words), used = 0, full = false)
   c.unknown = c.typed(Types.Type(form = .special, name = c.run("unknown")))
   c.m.name = (given.others[given.here] else Modules.Shown(name = 0)).name

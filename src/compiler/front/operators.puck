@@ -335,7 +335,8 @@ export positional fn rounded(c: &Checking.Checking, at: u32, type: u32, node: u3
     return constant(&c, r.divide(r.of(number), r.of(c.draft.unit(at))), type)
   }
   let made = if is_stored then at else c.draft.pure(Core.Step(op = .round, type = base), stack([at]))
-  if type != base { fits(&c, made, type, node) }
+  // A quotient or a root of `unit64` is stored by itself, and may lie past the end of that.
+  if type != base or c.draft.is_loose(made) { fits(&c, made, type, node) }
   return made
 }
 
@@ -635,8 +636,13 @@ positional fn shifted(
   // One number by a count for each lane is a vector of it.
   let first = if own_lanes == 1 and lanes > 1 then d.pure(Core.Step(op = .vector, type = type), all[0..min(lanes, 4)]) else single
   let number = d.constant(count) else Edges.of(-1)
-  let is_known = number.near() >= 0 and number.near() < bits
-  if not is_known { let _ = d.check(.shifts, stack([count]), type, y, c.fails) }
+  // One number is shifted down exactly, also by more bits than its type has. Lanes work in their width.
+  let is_far = op == .shift_right and lanes == 1 and own_lanes == 1
+  let is_known = number.near() >= 0 and number.near() < (if is_far then 256 else bits)
+  if not is_known {
+    let step = d.check(.shifts, stack([count]), type, y, c.fails)
+    if let one = &d.steps.used()[step] { one.sort = if is_far then 1 else 0 }
+  }
   if op == .shift_right {
     return value(&c, d.pure(Core.Step(op = op, type = type), stack([first, count])), type)
   }

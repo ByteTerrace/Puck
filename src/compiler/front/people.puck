@@ -175,17 +175,36 @@ export positional fn lives(c: &Checking.Checking, at: Checking.Found, name: u32,
   return d.operands.get(given.at) else nowhere
 }
 
-/// The member that [name] names in the population [at], where it lies. A check asks whether it lives.
+/// The member that [name] names in the population [at], where it lies. It may be gone, so somebody has to say what
+/// happens then.
 export positional fn member(c: &Checking.Checking, at: Checking.Found, name: u32, node: u32) -> Checking.Found {
   let d = &c.draft
   let of = c.row(at.type).is.of
+  if c.fails == nowhere {
+    if c.nobody == nowhere {
+      may_be_gone(&c, node)
+      return Checking.Found(is = .broken, type = of)
+    }
+    c.missed = node
+  }
   let there = lives(&c, at, name, node)
-  let _ = d.check(.given, stack([there]), at.type, node, c.fails)
+  let _ = d.check(.given, stack([there]), at.type, node, if c.fails == nowhere then c.nobody else c.fails)
   return Checking.Found(
     is = .place,
     type = of,
     value = element_of(&c, at, .members, d.atom(name, 0)),
     writes = at.writes,
+  )
+}
+
+/// Tells that the member which [node] names may be gone.
+export positional fn may_be_gone(c: &Checking.Checking, node: u32) {
+  c.tell(
+    .T048,
+    node,
+    "The member `{}` may be gone\nhelp: Check the lookup with `if let` or give it an `else` branch.",
+    "",
+    "",
   )
 }
 

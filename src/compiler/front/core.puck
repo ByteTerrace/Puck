@@ -249,7 +249,7 @@ export enum Check {
   same_count         /// The two are equal: how many elements two sides have.
   nonzero            /// It is not zero.
   divides            /// The first divided by the second is a number of their type: it is not the least one by -1.
-  shifts             /// It is no less than 0 and less than the bits of the type.
+  shifts             /// It is no less than 0 and less than the bits of the type, or than 256 for a [Step.sort] of 1.
   positive           /// It is no less than 0.
   given              /// What may be none is there: the operand is whether it is.
   holds              /// The truth value holds.

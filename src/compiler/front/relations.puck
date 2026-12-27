@@ -6,11 +6,11 @@
 /// fact. A value never changes, so nothing has to be forgotten; what a condition says is taken back where its code ends
 /// ([go_back]).
 ///
-/// **A proof** of a sum being at most 0 goes backwards. It takes one atom out of the sum, by a fact that says how great
-/// that is beside others, and asks the sum that is left, until the ranges alone say it. That is the elimination of
-/// Fourier and Motzkin, on demand and one fact at a time, as ABCD asks for differences (Bodik, Gupta and Sarkar, 2000).
+/// **A proof** asks how great a sum can be, and goes backwards. It takes one atom out of the sum, by a fact that says how
+/// great that is beside others, and asks the sum that is left, until the ranges alone say enough. That is the elimination
+/// of Fourier and Motzkin, on demand and one fact at a time, as ABCD asks for differences (Bodik, Gupta and Sarkar, 2000).
 /// All numbers are whole, so a sum is divided by what its factors have in common and rounded. The least of two is one of
-/// them: where a fact cannot say it the sum is asked for both.
+/// them: where a fact cannot say it the sum is asked for both, and is no more than the greater answer.
 ///
 ///     goal: gone - i <= 0            // of `a[i - gone]` in `for i in gone..8`
 ///     fact: gone - i <= 0            // the counter begins there
@@ -44,8 +44,11 @@ const most_open: u32 = 3 * most_steps + 3
 
 const met_count: u64 = 64
 
-// How far a range that got narrower is told to the facts around it.
-const most_told: u32 = 24
+/// A sum that a proof asked, by a hash, and how great it is at most.
+export struct Met { sum: u64 = 0 most: Edges.End = Edges.End() }
+
+// How many ranges that got narrower are told to the facts around them.
+const most_told: u32 = 40
 
 /// The atom [atom], so many [times].
 export struct Term { atom: u32 = nowhere times: i256 = 0 }
@@ -91,8 +94,9 @@ export struct Relations {
   stops: Lists.List(Stop)
   is_idle: bool             /// Whether nothing gets here, by what is known.
   left: u32                 /// How many more sums the proof may ask that runs.
-  told: u32
-  met: &[u64]               // Which sums the proof asked already, by a hash.
+  changed: Lists.List(u32)  // The atoms whose ranges got narrower and whose facts were not told by now.
+  met: &[Met]               // The sums that the proof asked already,
+  proof: u64                // which has this number.
 }
 
 // ---- Beginning, and going back
@@ -194,8 +198,14 @@ export positional fn lane_of(r: &Relations, value: u32, lane: u32) -> u32 {
   return sat(first + min(lane, 3))
 }
 
-/// Has [atom] lie in [to] as well. Where it then lies nowhere nothing gets here.
+/// Has [atom] lie in [to] too, and the facts around it say what follows for others.
 export positional fn narrow(r: &Relations, atom: u32, to: Bounds.Range) {
+  r.closer(atom, to)
+  r.settle()
+}
+
+// Has [atom] lie in [to] too. Its facts are told later.
+positional fn closer(r: &Relations, atom: u32, to: Bounds.Range) {
   if r.is_idle { return }
   let at = r.root(atom)
   let was = r.ranges.get(at) else Bounds.any
@@ -203,22 +213,26 @@ export positional fn narrow(r: &Relations, atom: u32, to: Bounds.Range) {
   if now == was { return }
   r.room.push(&r.log, Undo(what = .range, atom = at, range = was))
   let _ = r.ranges.set(index = at, item = now)
-  if now.is_empty() {
-    r.is_idle = true
-    return
+  if now.is_empty() { r.is_idle = true }
+  // Two facts can narrow each other's atoms by one again and again, so only so many are told.
+  if r.changed.count < most_told { r.room.push(&r.changed, at) }
+}
+
+// Has the facts around each number that lies closer now say more of the others.
+positional fn settle(r: &Relations) {
+  for nth in 0..most_told {
+    if r.is_idle { break }
+    let at = r.changed.get(nth) else { break }
+    r.tells(at)
   }
-  // The facts around it say more of the others now.
-  if r.told >= most_told { return }
-  sat(r.told += 1)
-  r.tells(at)
-  sat(r.told -= 1)
+  r.changed.clear()
 }
 
 // Has the facts that [atom] stands in narrow the ranges of the others.
-positional fn tells(r: &Relations, atom: u32) depth most_told + 2 bound greatest(u32) {
+positional fn tells(r: &Relations, atom: u32) {
   var at = r.uses_of.get(atom) else nowhere
   var count: u32 = 0
-  while at != nowhere and count < 64 bound nowhere {
+  while at != nowhere and count < 32 bound nowhere {
     let one = r.uses.get(at) else { return }
     r.follow(r.facts.get(one.fact) else Fact(), atom)
     at = one.next
@@ -243,15 +257,15 @@ positional fn follow(r: &Relations, fact: Fact, but: u32) {
     if least.is_far() { continue }
     // times * atom <= -least
     let room = least.turned()
-    if own.times > 0 { r.narrow(own.atom, Bounds.up_to(floor(room, own.times))) } else {
-      r.narrow(own.atom, Bounds.from(floor(room, opposite(own.times)).turned()))
+    if own.times > 0 { r.closer(own.atom, Bounds.up_to(floor(room, own.times))) } else {
+      r.closer(own.atom, Bounds.from(floor(room, opposite(own.times)).turned()))
     }
   }
 }
 
 // The greatest whole number that is no more than [a] over [by], which is above zero.
 positional fn floor(a: Edges.End, by: i256) -> Edges.End {
-  if a.is_far() { return a }
+  if a.is_far() or by == 1 { return a }
   let whole = Edges.of(by)
   let made = a.quotient(whole)
   let is_below = a.near() < 0 and made.times(whole) != a
@@ -469,6 +483,7 @@ export positional fn learn(r: &Relations, s: &Sum) {
   let fact = Fact(terms = r.room.put_all(&r.terms, own.used()), plus = own.plus)
   if own.count == 1 {
     r.follow(fact, nowhere)
+    r.settle()
     return
   }
   // One that the ranges say already is no news, but between two atoms it can lead from one to the other.
@@ -479,16 +494,28 @@ export positional fn learn(r: &Relations, s: &Sum) {
     let _ = r.uses_of.set(index = one.atom, item = r.room.put(&r.uses, Use(fact = at, next = before, times = one.times)))
   }
   r.follow(fact, nowhere)
+  r.settle()
 }
 
 // Divides [s] by what all of its factors have in common. Whole numbers leave no rest, so the number gets nearer.
 positional fn divide(s: &Sum) {
-  var by: i256 = 0
-  for one in s.used() { by = common(by, if one.times < 0 then opposite(one.times) else one.times) }
+  let by = factor(&s)
   if by <= 1 { return }
+  let end = floor(Edges.of(opposite(s.plus)), by)
   for k in 0..s.count { s.terms[k].times = s.terms[k].times / by }
   // terms <= floor(-plus / by)
-  s.plus = floor(Edges.of(opposite(s.plus)), by).turned().near()
+  s.plus = end.turned().near()
+}
+
+// What the factors of all atoms of [s] have in common, or 1 for a sum without any.
+positional fn factor(s: &Sum) -> i256 in 1.. {
+  var by: i256 = 0
+  for one in s.used() {
+    let size = if one.times < 0 then opposite(one.times) else one.times
+    if size == 1 { return 1 }
+    by = common(by, size)
+  }
+  return max(by, 1)
 }
 
 positional fn common(a: i256, b: i256) -> i256 {
@@ -520,36 +547,38 @@ export positional fn proves(r: &Relations, s: &Sum) -> bool { return r.proves_in
 export positional fn proves_in(r: &Relations, s: &Sum, asked: u32) -> bool {
   if r.is_idle { return true }
   if s.is_far { return false }
-  let own = stack(Sum)
-  own = s
-  divide(&own)
-  if not Edges.End().is_below(r.highest(&own)) { return true }
+  let zero = Edges.End()
+  if r.highest(&s).is_within(zero) { return true }
   // First what one fact says, then what two say, and so on.
   for steps in 1..=most_steps {
     if steps == 5 or steps == 6 { continue }
     r.left = asked
-    Views.fill(to = r.met, value = 0)
-    if goes(&r, &own, steps) { return true }
+    if r.asks(&s, steps, zero).is_within(zero) { return true }
     // One that was asked whole gets no further with more.
     if r.left > 0 and steps >= 4 { return false }
   }
   return false
 }
 
-/// The least of a few numbers that [s] is proved to be at most: what the ranges say, or one near nothing.
+/// The least number that [s] is found to be at most.
 export positional fn most_of(r: &Relations, s: &Sum) -> Edges.End {
   if r.is_idle { return Edges.least }
   if s.is_far { return Edges.most }
-  let high = r.highest(&s)
-  let asked = stack(Sum)
-  asked = s
-  // Most differences that a proof turns on are small.
-  for near in stack([-1i256, 0, 1]) {
-    if not Edges.of(near).is_below(high) { break }
-    asked.plus = s.plus - near else { continue }
-    if r.proves_in(&asked, 60) { return Edges.of(near) }
-  }
-  return high
+  r.left = 48
+  return r.asks(&s, 4, Edges.least)
+}
+
+// Begins a proof of how great [s] is at most. One that finds [goal] looks no further.
+positional fn asks(r: &Relations, s: &Sum, steps: u32, goal: Edges.End) -> Edges.End {
+  wrap(r.proof += 0x9E3779B97F4A7C15)
+  let own = stack(Sum)
+  own = s
+  let g = factor(&own)
+  let plus = own.plus
+  own.plus = 0
+  if g > 1 { for k in 0..own.count { own.terms[k].times = own.terms[k].times / g } }
+  let found = goes(&r, &own, steps, floor(goal.plus(Edges.of(plus).turned()), g)) else { return r.highest(&s) }
+  return found.times(Edges.of(g)).plus(Edges.of(plus))
 }
 
 /// The least that [s] can be by the ranges alone.
@@ -573,18 +602,22 @@ positional fn hash_of(s: &Sum) -> u64 {
   return all | 1
 }
 
-positional fn is_met(r: &Relations, s: &Sum, steps: u32) -> bool {
-  let own = wrap(hash_of(&s) + steps)
-  let at = own % met_count
-  if (r.met[at] else 0) == own { return true }
-  r.met[at] = own else { return false }
-  return false
-}
-
-positional fn goes(r: &Relations, s: &Sum, steps: u32) -> bool depth most_open bound greatest(u32) {
-  if s.is_far { return false }
-  if not Edges.End().is_below(r.highest(&s)) { return true }
-  if steps == 0 or r.left == 0 or is_met(&r, &s, steps) { return false }
+// How great [s] is at most, by up to [steps] facts one after the other. One that finds [goal] looks no further. The sum
+// has no number beside its atoms, whose factors have nothing in common.
+positional fn goes(
+  r: &Relations,
+  s: &Sum,
+  steps: u32,
+  goal: Edges.End,
+) -> Edges.End depth most_open bound greatest(u32) {
+  if s.is_far { return Edges.most }
+  var best = r.highest(&s)
+  if best.is_within(goal) or steps == 0 or r.left == 0 { return best }
+  let key = wrap(hash_of(&s) + steps + r.proof)
+  let row = key % met_count
+  let had = r.met[row] else Met()
+  if had.sum == key { return best.lesser(had.most) }
+  if let one = &r.met[row..][0..1] { one[0] = Met(sum = key, most = best) }
   sat(r.left -= 1)
   for k in 0..s.count {
     let own = s.terms[k]
@@ -595,38 +628,58 @@ positional fn goes(r: &Relations, s: &Sum, steps: u32) -> bool depth most_open b
       at = one.next
       if (one.times > 0) != (own.times > 0) { continue }
       let next = stack(Sum)
-      if not without(&r, &s, own, one, &next) { continue }
-      if goes(&r, &next, steps - 1) { return true }
+      let of_s = without(&r, &s, own, one, &next) else { continue }
+      best = best.lesser(after(&r, &next, of_s, steps - 1, goal))
+      if best.is_within(goal) { return best }
     }
-    if splits(&r, &s, own, steps) { return true }
+    best = best.lesser(splits(&r, &s, own, steps, goal))
+    if best.is_within(goal) { return best }
   }
-  return false
+  if let one = &r.met[row..][0..1] { if one[0].sum == key { one[0].most = best } }
+  return best
 }
 
-// Puts into [to] what is left of [s] where the fact of [by] takes the term [own] out of it.
-positional fn without(r: &Relations, s: &Sum, own: Term, by: Use, to: &Sum) -> bool {
-  let fact = r.facts.get(by.fact) else { return false }
+// How great a sum is at most of which [of_s] times are no more than [next].
+positional fn after(
+  r: &Relations,
+  next: &Sum,
+  of_s: i256 in 1..,
+  steps: u32,
+  goal: Edges.End,
+) -> Edges.End depth most_open bound greatest(u32) {
+  let g = factor(&next)
+  let plus = Edges.of(next.plus)
+  next.plus = 0
+  if g > 1 { for k in 0..next.count { next.terms[k].times = next.terms[k].times / g } }
+  // of_s * s <= g * next + plus, and s is whole.
+  let due = goal.times(Edges.of(of_s)).plus(Edges.of(of_s).more(-1)).plus(plus.turned())
+  let found = goes(&r, &next, steps, if goal.is_far() then Edges.least else floor(due, g))
+  if found.is_far() { return found }
+  return floor(found.times(Edges.of(g)).plus(plus), of_s)
+}
+
+// Puts into [to] what is left of [s] where the fact of [by] takes the term [own] out of it, and returns how many times
+// [s] that is at least. Gives `none` where that counts too far.
+positional fn without(r: &Relations, s: &Sum, own: Term, by: Use, to: &Sum) -> i256 in 1..? {
+  let fact = r.facts.get(by.fact) else { return none }
   let a = if own.times < 0 then opposite(own.times) else own.times
   let b = if by.times < 0 then opposite(by.times) else by.times
-  let both = max(common(a, b), 1)
+  let both = if a == 1 or b == 1 then 1 else max(common(a, b), 1)
   clear(&to)
   // b * s - a * fact, where a of the one is as much as b of the other.
   let of_s = b / both
   let of_fact = a / both
+  if of_s < 1 { return none }
   to.put_all(&s, of_s)
-  // The sum in question is whole: so many times it is below as many where it is at most 0.
-  to.more(1 - of_s else 0)
-  let plus = fact.plus * of_fact else { return false }
-  let left = to.plus - plus else { return false }
+  let plus = fact.plus * of_fact else { return none }
+  let left = to.plus - plus else { return none }
   to.plus = left
   for one in fact.terms.each(r.terms.used()) {
-    let times = one.times * of_fact else { return false }
+    let times = one.times * of_fact else { return none }
     let atom = r.root(one.atom)
     to.put(atom, opposite(times))
   }
-  if to.is_far { return false }
-  divide(&to)
-  return true
+  return if to.is_far then none else of_s
 }
 
 /// Notes that the value [value] is what its step makes of a number where that is held to [ends].
@@ -637,20 +690,20 @@ export positional fn held_to(r: &Relations, value: u32, ends: Bounds.Range) {
   r.room.push(&r.stops, Stop(value = value, ends = ends))
 }
 
-// Whether [s] holds for the number that the step [step] holds to the ends of its type: that is the number itself, or the
-// end that it goes past.
+// How great [s] is at most where the term [own] is the number that the step [step] holds to the ends of its type: that is
+// the number itself, or the end that it goes past.
 positional fn stops(
   r: &Relations,
   s: &Sum,
   own: Term,
   step: Core.Step,
   steps: u32,
-) -> bool depth most_open bound greatest(u32) {
-  let ends = first(for it in r.stops.used() where it.value == own.atom { it.ends }) else { return false }
+  goal: Edges.End,
+) -> Edges.End depth most_open bound greatest(u32) {
+  let ends = first(for it in r.stops.used() where it.value == own.atom { it.ends }) else { return Edges.most }
   let inner = stack(Sum)
   clear(&inner)
   add(&r, &inner, r.body.read(step, 0), 0, 1)
-  if steps == 0 { return false }
   let is_high = own.times > 0
   // Above it is no more than the number or the least of the type, whichever is more.
   let end = if is_high then ends.low else ends.high
@@ -659,46 +712,51 @@ positional fn stops(
   next = s
   next.put(own.atom, opposite(own.times))
   next.put_all(&inner, own.times)
-  if next.is_far { return false }
-  divide(&next)
-  if not goes(&r, &next, steps - 1) { return false }
-  if not goes_past { return true }
-  let number = end.held() else { return false }
-  let made = number * own.times else { return false }
+  if next.is_far { return Edges.most }
+  let one = after(&r, &next, 1, sat(steps - 1), goal)
+  if not goes_past or (goal != Edges.least and not one.is_within(goal)) { return one }
+  let number = end.held() else { return Edges.most }
+  let made = number * own.times else { return Edges.most }
   let last = stack(Sum)
   last = s
   last.put(own.atom, opposite(own.times))
   last.more(made)
-  if last.is_far { return false }
-  divide(&last)
-  return goes(&r, &last, steps - 1)
+  if last.is_far { return Edges.most }
+  return one.greater(after(&r, &last, 1, sat(steps - 1), goal))
 }
 
-// Whether [s] holds for each of the numbers of which the term [own] is one: the least or the greatest of two, or what a
-// choice gives.
-positional fn splits(r: &Relations, s: &Sum, own: Term, steps: u32) -> bool depth most_open bound greatest(u32) {
+// How great [s] is at most for each of the numbers of which the term [own] is one: the least or the greatest of two, or
+// what a choice gives.
+positional fn splits(
+  r: &Relations,
+  s: &Sum,
+  own: Term,
+  steps: u32,
+  goal: Edges.End,
+) -> Edges.End depth most_open bound greatest(u32) {
   let value = r.body.value(own.atom)
-  if own.atom >= length(r.body.values) or value.is != .result or steps < 1 { return false }
+  if own.atom >= length(r.body.values) or value.is != .result or steps < 1 { return Edges.most }
   let step = r.body.step(value.of)
-  if step.op == .saturate or step.op == .round { return stops(&r, &s, own, step, steps) }
+  if step.op == .saturate or step.op == .round { return stops(&r, &s, own, step, steps, goal) }
   let is_both = match step.op {
     least { own.times < 0 }
     greatest { own.times > 0 }
     select { true }
     else { false }
   }
-  if not is_both or r.body.value(own.atom).type == 0 { return false }
+  if not is_both or value.type == 0 { return Edges.most }
   let from: u32 = if step.op == .select then 1 else 0
+  var all = Edges.least
   for k in from..=from + 1 {
     let next = stack(Sum)
     next = s
     next.put(own.atom, opposite(own.times))
     add(&r, &next, r.body.read(step, k), 0, own.times)
-    if next.is_far { return false }
-    divide(&next)
-    if not goes(&r, &next, steps - 1) { return false }
+    if next.is_far { return Edges.most }
+    all = all.greater(after(&r, &next, 1, steps - 1, goal))
+    if not all.is_within(goal) and goal != Edges.least { return all }
   }
-  return true
+  return all
 }
 
 // ---- What is said of two values

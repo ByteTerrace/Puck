@@ -930,10 +930,32 @@ positional fn selected(c: &Checking.Checking, node: u32) -> Checking.Found {
       return variant(&c, node, nowhere, type)
     }
   }
+  let last = c.tree.tokens.text(last_token(&c, node))
+  if (last == "running" or last == "ticks_left") and may_name_nobody(&c, base) { return asked_of_nobody(&c, node, base) }
   let found = lanes_made(&c, expression(&c, base, 0))
   if found.is == .broken { return found }
   if found.is == .constant and Constants.is_table(&c, found) { return no_member(&c, node, found) }
   return member(&c, led(&c, if found.is == .constant then Constants.value_of(&c, found, base) else found), node)
+}
+
+// `flock[id].graze.running` or `.ticks_left`: what the script [base] says of that, or nothing where the member is gone.
+positional fn asked_of_nobody(c: &Checking.Checking, node: u32, base: u32) -> Checking.Found {
+  let d = &c.draft
+  let at = begin_nobody(&c, node)
+  let from = expression(&c, base, 0)
+  c.nobody = nowhere
+  let is_script = from.is != .broken and Waiting.is_script(&c, from.type)
+  if from.is != .broken and not is_script and c.missed != nowhere { People.may_be_gone(&c, c.missed) }
+  let found = if from.is == .broken then from else member(&c, led(&c, from), node)
+  let type = if found.is == .value then found.type else c.plain(.u32)
+  d.leave(at, stack([if found.is == .value then found.value else nowhere]))
+  d.end()
+  let _ = d.enter(at)
+  d.leave(at, stack([d.number(type, 0)]))
+  d.end()
+  let given = d.close(at, stack([type]))
+  if found.is != .value or not is_script { return c.broken() }
+  return Operators.value(&c, d.operands.get(given.at) else nowhere, type)
 }
 
 // [found], where nobody but itself says its type: lanes in brackets make a vector.
@@ -3951,6 +3973,19 @@ positional fn called_behind(c: &Checking.Checking, node: u32, callee: u32, args:
       return variant(&c, callee, args, (m.declared.get(there.at) else Modules.Declared()).type)
     }
   }
+  // Of a member that is gone no script starts or stops.
+  if (name == "stop" or Scripting.is_named(&c, name)) and may_name_nobody(&c, base) {
+    let one = begin_nobody(&c, node)
+    let found = expression(&c, base, 0)
+    c.nobody = nowhere
+    let own = led(&c, found)
+    if own.is != .broken and not is_scripted(&c, own, name) and c.missed != nowhere {
+      People.may_be_gone(&c, c.missed)
+      all_of(&c, args)
+    } else if own.is == .broken { all_of(&c, args) } else { let _ = on_value(&c, node, callee, own, name, args, want) }
+    end_nobody(&c, one)
+    return Checking.Found(is = .nothing)
+  }
   // The value in front of the dot goes first into what the module of its type has by that name.
   let found = expression(&c, base, 0)
   if found.is == .broken {
@@ -3959,6 +3994,44 @@ positional fn called_behind(c: &Checking.Checking, node: u32, callee: u32, args:
   }
   let own = if found.is == .constant then Constants.value_of(&c, found, base) else found
   return on_value(&c, node, callee, led(&c, own), name, args, want)
+}
+
+// Whether [node] leads through a member of a population, and nothing says what happens if that is gone.
+positional fn may_name_nobody(c: &Checking.Checking, node: u32) -> bool {
+  if c.fails != nowhere or c.nobody != nowhere { return false }
+  var at = node
+  while c.kind(at) == .Select or c.kind(at) == .Element or c.kind(at) == .Group bound nowhere {
+    if c.kind(at) == .Element and Calling.is_population(&c, c.first(at)) { return true }
+    at = c.first(at)
+  }
+  return false
+}
+
+// Whether [name] is a script of what [found] is, or asks something of one that that is.
+positional fn is_scripted(c: &Checking.Checking, found: Checking.Found, name: [u8]) -> bool {
+  if Waiting.is_script(&c, found.type) { return true }
+  let run = c.run(name)
+  return any(for one in c.parts(found.type) where one.name == run { Waiting.is_script(&c, one.type) })
+}
+
+// Begins what is only done with a member that is there, and returns the construct.
+positional fn begin_nobody(c: &Checking.Checking, node: u32) -> u32 {
+  let at = c.draft.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = c.draft.enter(at)
+  c.nobody = at
+  c.missed = nowhere
+  return at
+}
+
+// Ends it. Nothing is done where the member is gone.
+positional fn end_nobody(c: &Checking.Checking, at: u32) {
+  let d = &c.draft
+  d.leave(at, [])
+  d.end()
+  let _ = d.enter(at)
+  d.leave(at, [])
+  d.end()
+  let _ = d.close(at, [])
 }
 
 // A call of what another module exports.

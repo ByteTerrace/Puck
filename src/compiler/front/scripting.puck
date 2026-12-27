@@ -107,6 +107,12 @@ positional fn names_own(c: &Checking.Checking, node: u32) -> bool {
   return any(for one in c.m.scripts.used() { one.name == name })
 }
 
+/// Whether a script of the module has the name [name].
+export positional fn is_named(c: &Checking.Checking, name: [u8]) -> bool {
+  let run = c.run(name)
+  return any(for one in c.m.scripts.used() { one.name == run })
+}
+
 /// Whether something can begin the script [own] anew while it runs: code of the module that starts its state over, or
 /// for a struct whoever writes a whole one there.
 export positional fn starts_over(c: &Checking.Checking, own: Modules.Script) -> bool {
