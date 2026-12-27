@@ -15,15 +15,18 @@ export state {
   tries: u32 in 0..64 = 0
   offered: u32 = 0
   fooled: u32 = 0                 // copies that were taken, or refused for another reason
-  forges: u32 = 0                 // how many more lies are to be believable
+  forges: u32 = 0                 // how many more believable lies are to be taken
+  is_forged: bool = false         // the copy at the gate is one
 }
 
-/// Has the next [count] copies claim more gates than their sheep has gone through.
+/// Has copies claim more gates than their sheep has gone through, until [count] of them were taken. The east refuses
+/// one while its sheep is there.
 export fn forge(own: &State, who: asker in 0..2, count: u32) { own.forges = count }
 
 tick {
   if let word = gate.answer {
     if word != .doubled { sat(fooled += 1) }
+    if word == .taken and is_forged { sat(forges -= 1) }
   }
   if let one = memory.answer {
     if one.word == .taken and one.gate == .right and one.asked != 0 { copy = one }
@@ -35,10 +38,9 @@ tick {
     return
   }
   copy = none
-  let is_forged = forges > 0
-  sat(forges -= 1)
+  is_forged = forges > 0
   let hop: u32 = if is_forged then sat(one.hop + 1000) else one.hop
-  if gate.ask(sheep = Meadow.Sheep(at = (0, 4.5), pace = (0.5, 0), mark = one.mark % Meadow.marks, hop = hop)) {
+  if gate.ask(sheep = Meadow.Sheep(at = (0, 4.5), pace = (0.5, 0), mark = one.mark, hop = hop)) {
     wrap(offered += 1)
   }
 }
