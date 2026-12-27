@@ -90,10 +90,26 @@ example {
 
 // The repository of the folder that the command runs in, or none, and then it said so.
 positional fn home_of(m: &Shell.Shell) -> Repositories.Home? {
-  let home = Repositories.home_of(&m, "")
+  let home = found(&m)
   if home.top != "" { return home }
   let _ = Workspace.refuse(first = "`", second = m.here, third = "` lies in no Git repository")
   return none
+}
+
+positional fn found(m: &Shell.Shell) -> Repositories.Home {
+  var top = m.here
+  while top != "" bound greatest(u32) {
+    let mark = m.room.joined([top, "/.git"])
+    if Shell.is_folder(mark) { return Repositories.of_main(top, mark) }
+    if let text = m.read(mark) {
+      let git = Repositories.git_of(top, text, &m.room)
+      let common = Repositories.common_of(git, m.read(m.room.joined([git, "/commondir"])) else "", &m.room)
+      let is_there = git != "" and Shell.is_folder(git) and Shell.is_folder(common)
+      return if is_there then Repositories.of_side(top, git, common) else Repositories.Home()
+    }
+    top = Paths.folder_of(top)
+  }
+  return Repositories.Home()
 }
 
 // Has Git do [words], each with a NUL behind it, in the calling worktree. Returns its exit code.
@@ -151,7 +167,8 @@ positional fn make(m: &Shell.Shell, name: [u8]) -> u32 {
   let other = other_case(&m, heads, name, false) else { return 1 }
   if other != "" { return Workspace.refuse(first = "use the spelling of ", second = other, third = "") }
   let branch = m.room.joined(["refs/heads/", name])
-  let packed = Repositories.packed_spelling(&m, home, branch)
+  let refs = m.read(m.room.joined([home.common, "/packed-refs"])) else ""
+  let packed = Repositories.packed_spelling(refs, branch)
   if packed != "" and packed != branch {
     return Workspace.refuse(first = "use the spelling of ", second = packed, third = "")
   }

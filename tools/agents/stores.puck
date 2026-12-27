@@ -16,33 +16,36 @@
 ///     message-1.txt           a message for the run, and
 ///     message-1.taken.json    the turn that took it
 ///
-/// A record is written whole beside its place and moved there. The module is raw because [Shell] is.
+/// A record is written whole beside its place and moved there. [Children] and the locks of [Os] take addresses, so the
+/// module is raw.
 raw module Stores
 import Arenas
 import Children
 import Clis
+import FileSystem
 import Json
 import JsonRooms
 import Lists
 import Os
 import Paths
+import Program
 import Readings
 import Records
 import Repositories
-import Shell
 import Supplies
+import SystemErrors
 import Texts
 
 /// Where a run lies.
 export struct Place { folder: [u8] = "" }
 
 /// The folder of all runs of the repository [home].
-export positional fn store_of(m: &Shell.Shell, home: Repositories.Home) -> [u8] {
+export positional fn store_of(m: &Program.Program, home: Repositories.Home) -> [u8] {
   return m.room.joined([home.main, "/.claude/agents"])
 }
 
 /// Where the run [id] of the store [store] lies.
-export positional fn place_of(m: &Shell.Shell, store: [u8], id: [u8]) -> Place {
+export positional fn place_of(m: &Program.Program, store: [u8], id: [u8]) -> Place {
   return Place(folder = m.room.joined([store, "/", id]))
 }
 
@@ -55,136 +58,243 @@ export positional fn is_name(name: [u8]) -> bool {
 }
 
 /// The path of the file [name] of the turn [turn].
-export positional fn turn_file(m: &Shell.Shell, p: Place, turn: u32, name: [u8]) -> [u8] {
+export positional fn turn_file(m: &Program.Program, p: Place, turn: u32, name: [u8]) -> [u8] {
   return m.room.joined([p.folder, "/turn-", m.room.decimal(turn), name])
 }
 
 /// The path of the file of the message [number] with [name] behind that.
-export positional fn message_file(m: &Shell.Shell, p: Place, number: u32, name: [u8]) -> [u8] {
+export positional fn message_file(m: &Program.Program, p: Place, number: u32, name: [u8]) -> [u8] {
   return m.room.joined([p.folder, "/message-", m.room.decimal(number), name])
+}
+
+// ---- Files
+
+// The most bytes that a file of a run can have.
+const most: u64 = 1 << 30
+
+/// What the file at [path] holds, or nothing if it cannot be read. Where that has to be told, [read_or_say] does.
+export positional fn read(m: &Program.Program, path: [u8]) -> [u8] {
+  return read_or_say(&m, path, stack(SystemErrors.Failure)) else ""
+}
+
+/// What the file at [path] holds, or `none` and the reason in [why].
+export positional fn read_or_say(m: &Program.Program, path: [u8], why: &SystemErrors.Failure) -> [u8]? {
+  return FileSystem.read(path, most, &m.room, &why)
+}
+
+/// Whether a file is at [path].
+export positional fn is_file(path: [u8]) -> bool {
+  return FileSystem.kind_of(path, stack(SystemErrors.Failure)) == .file
+}
+
+/// Whether a folder is at [path], or behind a link there.
+export positional fn is_folder(path: [u8]) -> bool {
+  return FileSystem.kind_behind(path, stack(SystemErrors.Failure)) == .folder
+}
+
+/// Notes in [why] what the system said last to a call of [Os] for [path]. It has to follow at once.
+export positional fn heed(why: &SystemErrors.Failure, path: [u8]) {
+  let code = Os.last_error()
+  let is_windows = Os.system == "win"
+  let kind = SystemErrors.kind_of(code, is_windows)
+  why = SystemErrors.Failure(kind = kind, code = code, is_windows = is_windows, path = path)
+}
+
+/// The repository that the folder [from] lies in, which goes from the root on.
+export positional fn home_of(m: &Program.Program, from: [u8]) -> Repositories.Home {
+  var top = from
+  while top != "" bound greatest(u32) {
+    let mark = m.room.joined([top, "/.git"])
+    if is_folder(mark) { return Repositories.of_main(top, mark) }
+    let text = read(&m, mark)
+    if text != "" {
+      let git = Repositories.git_of(top, text, &m.room)
+      let common = Repositories.common_of(git, read(&m, m.room.joined([git, "/commondir"])), &m.room)
+      let is_there = git != "" and is_folder(git) and is_folder(common)
+      return if is_there then Repositories.of_side(top, git, common) else Repositories.Home()
+    }
+    top = Paths.folder_of(top)
+  }
+  return Repositories.Home()
+}
+
+/// The commit that the worktree [home] is at, or nothing if its files do not tell it.
+export positional fn commit_of(m: &Program.Program, home: Repositories.Home) -> [u8] {
+  let head = read(&m, m.room.joined([home.git, "/HEAD"]))
+  let name = Repositories.reference_of(head)
+  if name == "" { return Texts.trimmed(head) }
+  let own = Texts.trimmed(read(&m, m.room.joined([home.common, "/", name])))
+  return if own != "" then own
+      else Repositories.packed_commit(read(&m, m.room.joined([home.common, "/packed-refs"])), name)
 }
 
 // ---- Records
 
-positional fn reader_of(m: &Shell.Shell, path: [u8]) -> Json.Reader {
+positional fn reader_of(m: &Program.Program, path: [u8]) -> Json.Reader {
   // Nothing is no JSON, so a file that is not there gives no record.
-  return Json.Reader(text = m.read(path) else "", allows = .unknown_names)
+  return Json.Reader(text = read(&m, path), allows = .unknown_names)
 }
 
 /// Reads the record of the run at [p]. Returns whether there is one.
-export positional fn read_run(m: &Shell.Shell, p: Place, to: &Records.Run) -> bool {
+export positional fn read_run(m: &Program.Program, p: Place, to: &Records.Run) -> bool {
   let r = stack(reader_of(&m, m.room.joined([p.folder, "/run.json"])))
   return JsonRooms.read_in(r = &r, to = &to, more = &m.room)
 }
 
 /// Reads the claim of a turn.
-export positional fn read_turn(m: &Shell.Shell, p: Place, turn: u32, to: &Records.Turn) -> bool {
+export positional fn read_turn(m: &Program.Program, p: Place, turn: u32, to: &Records.Turn) -> bool {
   let r = stack(reader_of(&m, turn_file(&m, p, turn, ".json")))
   return JsonRooms.read_in(r = &r, to = &to, more = &m.room)
 }
 
 /// Reads how a turn ended.
-export positional fn read_end(m: &Shell.Shell, p: Place, turn: u32, to: &Records.End) -> bool {
+export positional fn read_end(m: &Program.Program, p: Place, turn: u32, to: &Records.End) -> bool {
   let r = stack(reader_of(&m, turn_file(&m, p, turn, ".end.json")))
   return JsonRooms.read_in(r = &r, to = &to, more = &m.room)
 }
 
 /// Reads the summary of a turn.
-export positional fn read_summary(m: &Shell.Shell, p: Place, turn: u32, to: &Records.Summary) -> bool {
+export positional fn read_summary(m: &Program.Program, p: Place, turn: u32, to: &Records.Summary) -> bool {
   let r = stack(reader_of(&m, turn_file(&m, p, turn, ".summary.json")))
   return JsonRooms.read_in(r = &r, to = &to, more = &m.room)
 }
 
 /// Reads the process of a turn that [name] says, `.supervisor.json` or `.process.json`.
-export positional fn read_process(m: &Shell.Shell, p: Place, turn: u32, name: [u8], to: &Records.Process) -> bool {
+export positional fn read_process(m: &Program.Program, p: Place, turn: u32, name: [u8], to: &Records.Process) -> bool {
   let r = stack(reader_of(&m, turn_file(&m, p, turn, name)))
   return JsonRooms.read_in(r = &r, to = &to, more = &m.room)
 }
 
-// Puts [text] and the end of its line at [path], whole.
-positional fn put(m: &Shell.Shell, path: [u8], text: [u8]) -> bool {
-  return m.write(path, m.room.joined([text, "\n"]), false)
+// Puts [text], a record, and the end of its line at [path], whole. Without a text there was no memory for it.
+positional fn put(
+  m: &Program.Program,
+  path: [u8],
+  text: [u8],
+  lasts: FileSystem.Lasts,
+  over: FileSystem.Over,
+  why: &SystemErrors.Failure,
+) -> bool {
+  if text == "" or m.room.short {
+    why = SystemErrors.Failure(kind = .no_memory, path = path)
+    return false
+  }
+  return FileSystem.write(path, m.room.joined([text, "\n"]), lasts, FileSystem.How(over = over), &why)
 }
 
-/// Writes the record of a run.
-export positional fn write_run(m: &Shell.Shell, p: Place, it: Records.Run) -> bool {
-  let text = JsonRooms.text_of(value = it, indent = 2, more = &m.room) else { return false }
-  return put(&m, m.room.joined([p.folder, "/run.json"]), text)
+/// Writes the record of a run, which is new.
+export positional fn write_run(m: &Program.Program, p: Place, it: Records.Run, why: &SystemErrors.Failure) -> bool {
+  let text = JsonRooms.text_of(value = it, indent = 2, more = &m.room) else ""
+  return put(&m, m.room.joined([p.folder, "/run.json"]), text, .stored, .nothing, &why)
 }
 
-/// Claims the turn [turn], whose prompt lies there before.
-export positional fn write_turn(m: &Shell.Shell, p: Place, turn: u32, it: Records.Turn) -> bool {
-  let text = JsonRooms.text_of(value = it, indent = 2, more = &m.room) else { return false }
-  return put(&m, turn_file(&m, p, turn, ".json"), text)
+/// Claims the turn [turn] of the run at [p], which gets [prompt]. Whoever does this holds the [lock] of the run. A
+/// claim that is there stays, whoever made it.
+export positional fn claim(
+  m: &Program.Program,
+  p: Place,
+  turn: u32,
+  it: Records.Turn,
+  prompt: [u8],
+  why: &SystemErrors.Failure,
+) -> bool {
+  let text = JsonRooms.text_of(value = it, indent = 2, more = &m.room) else ""
+  return FileSystem.write(turn_file(&m, p, turn, ".prompt.txt"), prompt, .stored, FileSystem.How(), &why)
+      and put(&m, turn_file(&m, p, turn, ".json"), text, .stored, .nothing, &why)
 }
 
-/// Claims the turn [turn] of the run at [p], which gets [prompt]. Whoever does this holds the [lock] of the run.
-export positional fn claim(m: &Shell.Shell, p: Place, turn: u32, it: Records.Turn, prompt: [u8]) -> bool {
-  return m.write(turn_file(&m, p, turn, ".prompt.txt"), prompt, false) and write_turn(&m, p, turn, it)
+/// Puts the message [number], which is new, into the run at [p]. Whoever does this holds the [lock] of the run.
+export positional fn write_message(
+  m: &Program.Program,
+  p: Place,
+  number: u32,
+  text: [u8],
+  why: &SystemErrors.Failure,
+) -> bool {
+  let how = FileSystem.How(over = .nothing)
+  return FileSystem.write(message_file(&m, p, number, ".txt"), text, .stored, how, &why)
 }
 
 /// Writes how a turn ended.
-export positional fn write_end(m: &Shell.Shell, p: Place, turn: u32, it: Records.End) -> bool {
-  let text = JsonRooms.text_of(value = it, indent = 2, more = &m.room) else { return false }
-  return put(&m, turn_file(&m, p, turn, ".end.json"), text)
+export positional fn write_end(
+  m: &Program.Program,
+  p: Place,
+  turn: u32,
+  it: Records.End,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let text = JsonRooms.text_of(value = it, indent = 2, more = &m.room) else ""
+  return put(&m, turn_file(&m, p, turn, ".end.json"), text, .stored, .anything, &why)
 }
 
 /// Writes the summary of a turn. Nobody waits for the disk.
-export positional fn write_summary(m: &Shell.Shell, p: Place, turn: u32, it: Records.Summary) -> bool {
-  let text = JsonRooms.text_of(value = it, indent = 0, more = &m.room) else { return false }
-  return m.replace(turn_file(&m, p, turn, ".summary.json"), m.room.joined([text, "\n"]))
+export positional fn write_summary(
+  m: &Program.Program,
+  p: Place,
+  turn: u32,
+  it: Records.Summary,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let text = JsonRooms.text_of(value = it, indent = 0, more = &m.room) else ""
+  return put(&m, turn_file(&m, p, turn, ".summary.json"), text, .visible, .anything, &why)
 }
 
-/// Writes down a process of a turn.
-export positional fn write_process(m: &Shell.Shell, p: Place, turn: u32, name: [u8], it: Records.Process) -> bool {
-  let text = JsonRooms.text_of(value = it, indent = 2, more = &m.room) else { return false }
-  return put(&m, turn_file(&m, p, turn, name), text)
+/// Writes down a process of a turn. After a loss of power there is none, so nobody waits for the disk.
+export positional fn write_process(
+  m: &Program.Program,
+  p: Place,
+  turn: u32,
+  name: [u8],
+  it: Records.Process,
+  why: &SystemErrors.Failure,
+) -> bool {
+  let text = JsonRooms.text_of(value = it, indent = 2, more = &m.room) else ""
+  return put(&m, turn_file(&m, p, turn, name), text, .visible, .anything, &why)
 }
 
 /// Notes that the turn [turn] took a message or is to stop, in the file at [path].
-export positional fn write_noted(m: &Shell.Shell, path: [u8], turn: u32) -> bool {
+export positional fn write_noted(m: &Program.Program, path: [u8], turn: u32, why: &SystemErrors.Failure) -> bool {
   let it = Records.Noted(turn = turn, at = Os.unix_seconds())
-  let text = JsonRooms.text_of(value = it, indent = 0, more = &m.room) else { return false }
-  return put(&m, path, text)
+  let text = JsonRooms.text_of(value = it, indent = 0, more = &m.room) else ""
+  return put(&m, path, text, .stored, .anything, &why)
 }
 
 // ---- What there is
 
 /// The number of the last turn of a run, or 0 if none was claimed.
-export positional fn last_turn(m: &Shell.Shell, p: Place) -> u32 {
+export positional fn last_turn(m: &Program.Program, p: Place) -> u32 {
   var last: u32 = 0
-  while last < greatest(u32) and Shell.is_file(turn_file(&m, p, last + 1, ".json")) unbounded { last += 1 }
+  while last < greatest(u32) and is_file(turn_file(&m, p, last + 1, ".json")) unbounded { last += 1 }
   return last
 }
 
 /// Whether somebody asked for the end of the turn [turn].
-export positional fn is_stopped(m: &Shell.Shell, p: Place, turn: u32) -> bool {
-  return Shell.is_file(turn_file(&m, p, turn, ".stop.json"))
+export positional fn is_stopped(m: &Program.Program, p: Place, turn: u32) -> bool {
+  return is_file(turn_file(&m, p, turn, ".stop.json"))
 }
 
 /// Puts the numbers of the messages that no turn took yet behind [to], in their order. Returns how many messages the
 /// run has.
-export positional fn waiting(m: &Shell.Shell, p: Place, to: &Lists.List(u32)) -> u32 {
+export positional fn waiting(m: &Program.Program, p: Place, to: &Lists.List(u32)) -> u32 {
   var number: u32 = 0
-  while number < greatest(u32) and Shell.is_file(message_file(&m, p, number + 1, ".txt")) unbounded {
+  while number < greatest(u32) and is_file(message_file(&m, p, number + 1, ".txt")) unbounded {
     number += 1
-    if not Shell.is_file(message_file(&m, p, number, ".taken.json")) { m.room.push(&to, number) }
+    if not is_file(message_file(&m, p, number, ".taken.json")) { m.room.push(&to, number) }
   }
   return number
 }
 
 /// The texts of the messages [numbers], with an empty line between them.
-export positional fn texts_of(m: &Shell.Shell, p: Place, numbers: [u32]) -> [u8] {
+export positional fn texts_of(m: &Program.Program, p: Place, numbers: [u32]) -> [u8] {
   let all = stack(Lists.List(u8))
   for number in numbers {
     if all.count > 0 { m.room.push_all(&all, "\n\n") }
-    m.room.push_all(&all, m.read(message_file(&m, p, number, ".txt")) else "")
+    m.room.push_all(&all, read(&m, message_file(&m, p, number, ".txt")))
   }
   return all.used()
 }
 
 /// Whether the process that is written down in the file [name] of the turn lives. One of another system is not asked.
-export positional fn is_alive(m: &Shell.Shell, p: Place, turn: u32, name: [u8]) -> bool {
+export positional fn is_alive(m: &Program.Program, p: Place, turn: u32, name: [u8]) -> bool {
   let own = stack(Records.Process)
   if not read_process(&m, p, turn, name, &own) or own.system != Os.system { return false }
   let started = Children.started_at(own.process) else { return false }
@@ -192,21 +302,22 @@ export positional fn is_alive(m: &Shell.Shell, p: Place, turn: u32, name: [u8]) 
 }
 
 /// Ends the process that is written down there, if it is still that one.
-export positional fn end_process(m: &Shell.Shell, p: Place, turn: u32, name: [u8]) {
+export positional fn end_process(m: &Program.Program, p: Place, turn: u32, name: [u8]) {
   let own = stack(Records.Process)
   if read_process(&m, p, turn, name, &own) and own.system == Os.system { Children.end_same(own.process, own.started) }
 }
 
-/// Takes the lock of the run at [p], and waits for who has it. Returns 0 if somebody keeps it for half a minute or the
-/// system refuses. [Os.close] gives it back, and so does the end of the process.
-export positional fn lock(m: &Shell.Shell, p: Place) -> u64 {
+/// Takes the lock of the run at [p], and waits for who has it. Returns 0 and says [why] if somebody keeps it for half a
+/// minute or the system refuses. [Os.close] gives it back, and so does the end of the process.
+export positional fn lock(m: &Program.Program, p: Place, why: &SystemErrors.Failure) -> u64 {
   let path = m.room.joined([p.folder, "/lock\0"])
   let until = sat(Os.now_ns() + 30000000000)
   while true unbounded {
     let file = Os.lock_file(path = address(path))
     if file != 0 { return file }
-    m.heed()
-    if not Os.in_use() or Os.now_ns() > until { return 0 }
+    let is_held = Os.in_use()
+    heed(&why, p.folder)
+    if not is_held or Os.now_ns() > until { return 0 }
     Os.sleep_ms(milliseconds = 10)
   }
   return 0
@@ -214,33 +325,35 @@ export positional fn lock(m: &Shell.Shell, p: Place) -> u64 {
 
 /// Reads the events of the turn [turn] behind the byte [from] into [to], and returns how many bytes it has read then.
 export positional fn read_events(
-  m: &Shell.Shell,
+  m: &Program.Program,
   p: Place,
   turn: u32,
   cli: Clis.Cli,
   from: u64,
   to: &Readings.Reading,
 ) -> u64 {
-  let f = stack(Shell.File)
-  if not f.open_file(turn_file(&m, p, turn, ".events.jsonl")) { return from }
+  let why = stack(SystemErrors.Failure)
+  let f = stack(FileSystem.File)
+  if not FileSystem.open(&f, turn_file(&m, p, turn, ".events.jsonl"), .reads, &why) { return from }
   var through = from
-  if f.left > from and from <= 0x7FFFFFFFFFFFFFFF {
-    let bytes: &[u8] = m.room.zeros(sat(f.left - from))
+  let left = sat((FileSystem.size_of(&f, &why) else 0) - from)
+  if left > 0 {
+    let bytes: &[u8] = m.room.zeros(left)
     let spare = stack(Arenas.Arena)
-    if Os.seek(file = f.own, at = from) and length(bytes) > 0 and spare.open(by = &m.system, first = 1 << 20) {
-      let is_read = f.fill(&bytes)
+    if length(bytes) > 0 and spare.open(by = &m.system, first = 1 << 20) {
+      let is_read = FileSystem.read_at(&f, from, &bytes, &why) == left
       if is_read { through = sat(from + Clis.fold_all(cli, &to, bytes, &m.room, &spare)) }
       spare.close()
     }
   }
-  f.close_file()
+  let _ = FileSystem.close(&f, &why)
   return through
 }
 
-/// The last bytes of the file at [path], up to [most], in one line.
-export positional fn tail(m: &Shell.Shell, path: [u8], most: u64) -> [u8] {
-  let text = Texts.trimmed(m.read(path) else "")
-  let from = sat(length(text) - most)
+/// The last bytes of the file at [path], up to [count], in one line.
+export positional fn tail(m: &Program.Program, path: [u8], count: u64) -> [u8] {
+  let text = Texts.trimmed(read(&m, path))
+  let from = sat(length(text) - count)
   let own = m.room.copy(JsonRooms.as_text(text[from..], &m.room))
   for i in 0..length(own) { if own[i] < ' ' { own[i] = ' ' } }
   return own
@@ -255,19 +368,19 @@ export struct Seen {
 }
 
 /// Tells how the run [id] of [store] is. Returns `false` if there is none.
-export positional fn see(m: &Shell.Shell, store: [u8], id: [u8], to: &Seen) -> bool {
+export positional fn see(m: &Program.Program, store: [u8], id: [u8], to: &Seen) -> bool {
   for _ in 0..3 {
     let fresh = stack(Seen)
     to = fresh
     if not look(&m, store, id, &to) { return false }
     // A turn can end between the look for its end and the one for its processes. Then it is not lost.
     let p = place_of(&m, store, id)
-    if to.status.state != .lost or not Shell.is_file(turn_file(&m, p, to.status.turn, ".end.json")) { break }
+    if to.status.state != .lost or not is_file(turn_file(&m, p, to.status.turn, ".end.json")) { break }
   }
   return true
 }
 
-positional fn look(m: &Shell.Shell, store: [u8], id: [u8], to: &Seen) -> bool {
+positional fn look(m: &Program.Program, store: [u8], id: [u8], to: &Seen) -> bool {
   let p = place_of(&m, store, id)
   if not read_run(&m, p, &to.run) { return false }
   let turn = last_turn(&m, p)
@@ -324,7 +437,13 @@ positional fn look(m: &Shell.Shell, store: [u8], id: [u8], to: &Seen) -> bool {
 }
 
 // Why the turn is in [state], as far as its records tell.
-positional fn why(m: &Shell.Shell, state: Records.State, told: Readings.Told, end: Records.End, errors: [u8]) -> [u8] {
+positional fn why(
+  m: &Program.Program,
+  state: Records.State,
+  told: Readings.Told,
+  end: Records.End,
+  errors: [u8],
+) -> [u8] {
   if state == .running or state == .succeeded { return "" }
   if state == .lost {
     return "its supervisor is gone and wrote no end: the machine started anew, or somebody ended the process"

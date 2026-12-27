@@ -1,13 +1,14 @@
 /// Writes `src/gpu/vulkan/vulkan.puck`: what the engine uses of Vulkan, by the list `engine.txt`, as the registry has
 /// it. The names lose their `Vk`, `vk` or `VK_`. Every member has a default, its zero or its prescribed `sType`, so a
 /// structure is written with only the members that matter, and a command takes the one structure that it reads by
-/// value. The module is raw because [Shell] is.
+/// value. The module is raw because Program is.
 raw module Wrappers
+import Console
+import Lists
 import Paths
 import Phrases
-import Lists
+import Program
 import Registry
-import Shell
 import Texts
 import Views
 
@@ -36,7 +37,7 @@ const kinds: [[u8]] = [
 ]
 
 /// Reads the list in [text]. Returns `false` once it said what is wrong with it.
-export positional fn list(m: &Shell.Shell, text: [u8], to: &Lists.List(Item)) -> bool {
+export positional fn list(m: &Program.Program, text: [u8], to: &Lists.List(Item)) -> bool {
   let lines = stack(Texts.Cursor(rest = text))
   while lines.rest != "" bound greatest(u32) {
     let words = stack(Texts.Cursor(rest = lines.read_part('\n')))
@@ -56,10 +57,10 @@ export positional fn list(m: &Shell.Shell, text: [u8], to: &Lists.List(Item)) ->
 }
 
 positional fn wrong(first: [u8], name: [u8]) -> bool {
-  Shell.warn("puck-vulkan: engine.txt: ")
-  Shell.warn(first)
-  Shell.warn(name)
-  Shell.warn("`\n")
+  Console.write_error("puck-vulkan: engine.txt: ")
+  Console.write_error(first)
+  Console.write_error(name)
+  Console.write_error("`\n")
   return false
 }
 
@@ -89,7 +90,7 @@ const reserved: [[u8]] = [
   "match",
 ]
 
-positional fn word(m: &Shell.Shell, name: [u8]) -> [u8] {
+positional fn word(m: &Program.Program, name: [u8]) -> [u8] {
   return if any(for one in reserved { one == name }) then m.room.joined([name, "_"]) else name
 }
 
@@ -105,7 +106,7 @@ positional fn vendor(name: [u8]) -> [u8] {
 }
 
 // `VK_PIPELINE_STAGE_2` for `VkPipelineStageFlagBits2`: how the names of the values of a type begin.
-positional fn prefix(m: &Shell.Shell, type: [u8]) -> [u8] {
+positional fn prefix(m: &Program.Program, type: [u8]) -> [u8] {
   let bare = type[0..sat(length(type) - length(vendor(type)))]
   let to = stack(Lists.List(u8))
   let middle = "FlagBits"
@@ -130,7 +131,7 @@ positional fn prefix(m: &Shell.Shell, type: [u8]) -> [u8] {
 
 // The name of a value without its type's, its `_BIT` and its vendor. One that would begin with a digit keeps the last
 // word before that, as `type_2d`.
-positional fn value_name(m: &Shell.Shell, group: [u8], value: [u8]) -> [u8] {
+positional fn value_name(m: &Program.Program, group: [u8], value: [u8]) -> [u8] {
   let front = prefix(&m, group)
   var name = value
   if let at = Texts.find(text = name, part = "_BIT_") {
@@ -153,7 +154,7 @@ positional fn value_name(m: &Shell.Shell, group: [u8], value: [u8]) -> [u8] {
 }
 
 // [text] with `/` for each `_`, so that [Paths.name_of] finds its last word.
-positional fn slashed(m: &Shell.Shell, text: [u8]) -> [u8] {
+positional fn slashed(m: &Program.Program, text: [u8]) -> [u8] {
   let made: &[u8] = m.room.zeros(length(text))
   for i in 0..length(made) {
     let c = text[i] else { break }
@@ -184,14 +185,14 @@ positional fn has_group(b: &Bindings, group: [u8]) -> bool {
 }
 
 // The enum or the set that the file has for [type], or the number that it is.
-positional fn number_type(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, type: [u8]) -> [u8] {
+positional fn number_type(m: &Program.Program, b: &Bindings, r: &Registry.Registry, type: [u8]) -> [u8] {
   if not r.is_bits(type) { return if has_group(&b, type) then own(type) else "i32" }
   let bits = r.bits(type)
   if bits != "" and has_group(&b, bits) { return own(if r.category(type) == "enum" then r.flags(type) else type) }
   return if Registry.is_wide(&m, &r, type) then "u64" else "u32"
 }
 
-positional fn scalar(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, type: [u8]) -> [u8] {
+positional fn scalar(m: &Program.Program, b: &Bindings, r: &Registry.Registry, type: [u8]) -> [u8] {
   if type == "char" or type == "uint8_t" { return "u8" }
   if type == "uint16_t" { return "u16" }
   if type == "uint32_t" { return "u32" }
@@ -229,7 +230,7 @@ positional fn is_words(b: &Bindings, r: &Registry.Registry, one: Registry.Declar
   return not is_listed(&b, "structures", name) and chosen(&b, name) == ""
 }
 
-positional fn member_type(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, one: Registry.Declared) -> [u8] {
+positional fn member_type(m: &Program.Program, b: &Bindings, r: &Registry.Registry, one: Registry.Declared) -> [u8] {
   if is_words(&b, &r, one) {
     let size = Registry.layout(&m, &r, one.type)
     let words: u32 = sat(size.bytes / max(size.align, 1) * max(one.count, 1))
@@ -250,7 +251,7 @@ positional fn is_reference(b: &Bindings, r: &Registry.Registry, one: Registry.De
       and (one.is_constant or one.length == "")
 }
 
-positional fn parameter_type(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, one: Registry.Declared) -> [u8] {
+positional fn parameter_type(m: &Program.Program, b: &Bindings, r: &Registry.Registry, one: Registry.Declared) -> [u8] {
   if one.pointers == 0 { return scalar(&m, &b, &r, one.type) }
   return if is_reference(&b, &r, one) then m.room.joined(["&", own(r.settled(one.type))]) else "ptr"
 }
@@ -258,12 +259,12 @@ positional fn parameter_type(m: &Shell.Shell, b: &Bindings, r: &Registry.Registr
 // ---- The file
 
 // The value that the member `sType` of [structure] has to have, or an empty text.
-positional fn type_value(m: &Shell.Shell, r: &Registry.Registry, structure: [u8]) -> [u8] {
+positional fn type_value(m: &Program.Program, r: &Registry.Registry, structure: [u8]) -> [u8] {
   let first = Registry.members(&m, &r, structure)[0] else { return "" }
   return if first.name == "sType" then first.value else ""
 }
 
-positional fn choose(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, name: [u8]) {
+positional fn choose(m: &Program.Program, b: &Bindings, r: &Registry.Registry, name: [u8]) {
   let value = stack(Registry.Value)
   r.value(name, &value)
   for i in 0..b.choices.count {
@@ -276,7 +277,7 @@ positional fn choose(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, name:
   m.room.push(&b.choices, Choice(group = value.group, number = value.number, name = name))
 }
 
-positional fn gather(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry) {
+positional fn gather(m: &Program.Program, b: &Bindings, r: &Registry.Registry) {
   for one in b.items { if one.kind == "values" { choose(&m, &b, &r, one.name) } }
   for one in b.items {
     if one.kind != "structures" { continue }
@@ -299,7 +300,7 @@ positional fn gather(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry) {
 }
 
 /// Writes the file for the list [items], not formatted yet. [Registry.Registry.failed] says whether it is any good.
-export positional fn write(m: &Shell.Shell, r: &Registry.Registry, items: [Item]) -> [u8] {
+export positional fn write(m: &Program.Program, r: &Registry.Registry, items: [Item]) -> [u8] {
   let b = stack(Bindings)
   b.items = items
   gather(&m, &b, &r)
@@ -337,11 +338,11 @@ const head: [[u8]] = [
   "",
 ]
 
-positional fn constants(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
-  let names = stack(Lists.List(Shell.Path))
-  for one in b.items { if one.kind == "constants" { m.room.push(&names, Shell.Path(text = one.name)) } }
+positional fn constants(m: &Program.Program, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
+  let names = stack(Lists.List(Phrases.Phrase))
+  for one in b.items { if one.kind == "constants" { m.room.push(&names, Phrases.Phrase(text = one.name)) } }
   let sorted = &names.used()
-  m.sort_paths(&sorted)
+  m.room.sort(items = &sorted, less = (one, other) { Views.is_less(a = one.text, b = other.text) })
   for one in sorted {
     let number = Registry.constant(&m, &r, one.text)
     let text = if number.number > 0xFFFFFF then Phrases.hexadecimal(&m, u128(number.number))
@@ -350,7 +351,7 @@ positional fn constants(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s:
   }
 }
 
-positional fn enums(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
+positional fn enums(m: &Program.Program, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
   let all = b.choices.used()
   var group: [u8] = ""
   for i in 0..=length(all) {
@@ -382,7 +383,13 @@ positional fn enums(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Li
 
 // What a member has when nobody says: the zero of its type. An array and a structure begin as zeros, or as what their
 // own members say.
-positional fn zero(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, one: Registry.Declared, type: [u8]) -> [u8] {
+positional fn zero(
+  m: &Program.Program,
+  b: &Bindings,
+  r: &Registry.Registry,
+  one: Registry.Declared,
+  type: [u8],
+) -> [u8] {
   if type == "ptr" { return " = null" }
   if one.count != 0 or not is_scalar(&r, one.type) { return "" }
   for it in b.choices.used() {
@@ -398,7 +405,7 @@ positional fn zero(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, one: Re
   return " = 0"
 }
 
-positional fn structures(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
+positional fn structures(m: &Program.Program, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
   for item in b.items {
     if item.kind != "unions" { continue }
     let dot = first_position(for c in item.name where c == '.') else {
@@ -426,7 +433,7 @@ positional fn structures(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s
   for item in b.items { if item.kind == "structures" { structure(&m, &b, &r, &s, item.name) } }
 }
 
-positional fn structure(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8), name: [u8]) {
+positional fn structure(m: &Program.Program, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8), name: [u8]) {
   let members = Registry.members(&m, &r, name)
   Phrases.add(&m, &s, ["\n"])
   var is_first = true
@@ -459,7 +466,7 @@ positional fn structure(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s:
   Phrases.add(&m, &s, [" }\n"])
 }
 
-positional fn extensions(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
+positional fn extensions(m: &Program.Program, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
   Phrases.add(&m, &s, ["\n// ---- extensions, by the names a driver has for them\n\n"])
   for one in b.items {
     if one.kind != "extensions" { continue }
@@ -472,7 +479,7 @@ positional fn extensions(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s
 
 const outcome: [u8] = "VkResult"
 
-positional fn gives(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, result: [u8]) -> [u8] {
+positional fn gives(m: &Program.Program, b: &Bindings, r: &Registry.Registry, result: [u8]) -> [u8] {
   return if result == "void" then "" else m.room.joined([" -> ", scalar(&m, &b, &r, result)])
 }
 
@@ -500,7 +507,7 @@ const loading: [[u8]] = [
   "",
 ]
 
-positional fn commands(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
+positional fn commands(m: &Program.Program, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8)) {
   Phrases.add(&m, &s, [
       "\n// ---- commands\n\n// The first argument of each is its address. No allocator is ever given.\nforeign c {\n",
       "  positional fn vkGetProcAddr(scope: ptr, pName: ptr) -> ptr\n",
@@ -542,7 +549,13 @@ positional fn commands(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: 
   }
 }
 
-positional fn foreign_commands(m: &Shell.Shell, b: &Bindings, r: &Registry.Registry, s: &Lists.List(u8), kind: [u8]) {
+positional fn foreign_commands(
+  m: &Program.Program,
+  b: &Bindings,
+  r: &Registry.Registry,
+  s: &Lists.List(u8),
+  kind: [u8],
+) {
   for one in b.items {
     if one.kind != kind { continue }
     let c = stack(Registry.Command)
@@ -560,7 +573,7 @@ positional fn foreign_commands(m: &Shell.Shell, b: &Bindings, r: &Registry.Regis
 // Writes the function that calls a command with the handle of what it belongs to and without an allocator. The structure
 // that a command reads comes by value; where it could read many, their number is one and is no parameter.
 positional fn wrapper(
-  m: &Shell.Shell,
+  m: &Program.Program,
   b: &Bindings,
   r: &Registry.Registry,
   s: &Lists.List(u8),
@@ -610,7 +623,7 @@ positional fn wrapper(
 }
 
 // `createInstance` for `vkCreateInstance`.
-positional fn small_first(m: &Shell.Shell, name: [u8]) -> [u8] {
+positional fn small_first(m: &Program.Program, name: [u8]) -> [u8] {
   let made: &[u8] = m.room.zeros(sat(length(name) - 2))
   for i in 0..length(made) { made[i] = name[i + 2] else 0 }
   let first = made[0] else { return "" }
