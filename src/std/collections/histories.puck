@@ -1,0 +1,61 @@
+/// The last entries of something that a world writes down each tick, to be asked what led up to a moment.
+///
+///     state { recent: Histories.History(Summary, 256) }
+///     tick { recent.write(Summary(energy = energy, contacts = met)) }
+///
+/// Entries are numbered from 0 in the order in which they were written, and [at] finds one by its number. So a world
+/// that writes one entry a tick finds that of any tick that is still there. When all places are taken the oldest entry
+/// goes, and [first] says how many went.
+///
+/// It lies in state as a whole, without a view, so it is saved, replayed and hashed as other state is. Outside of
+/// worlds, where the storage can be a view, [Rings] has `push_latest`.
+module Histories
+
+/// The last `N` entries. The [count] says how many were ever written.
+export struct History {
+  /// How many entries were written, which is the number of the next one.
+  count: u32 = 0
+  /// Entry `n` lies at `n % N`. Read it by [at], which knows whether it is still there.
+  entries: [T; N]
+} where T in any, N in 1..=4096
+
+/// Writes [entry] behind the others, in the place of the oldest if all are taken. Its number is the [History.count]
+/// from before. Returns `false` and writes nothing after 2^32 - 1 entries, which at 60 a second is two years.
+export fn write(to: &History(T, N), entry: T) -> bool extra where T in any, N in 1..=4096 {
+  let number = to.count
+  if number == greatest(u32) { return false }
+  to.entries[number % N] = entry
+  to.count = number + 1
+  return true
+}
+
+/// Returns the number of the oldest entry that is still there, which is also how many went. An empty history gives 0.
+export fn first(of: &History(T, N)) -> u32 where T in any, N in 1..=4096 { return max(of.count, N) - N }
+
+/// Returns the entry with this [number], or `none` if it went or was never written.
+export fn at(of: &History(T, N), number: u32) -> T? where T in any, N in 1..=4096 {
+  if number >= of.count or number < of.first() { return none }
+  return of.entries[number % N]
+}
+
+/// Returns the latest entry, or `none` before the first.
+export fn latest(of: &History(T, N)) -> T? where T in any, N in 1..=4096 {
+  if of.count == 0 { return none }
+  return of.at(of.count - 1)
+}
+
+example {
+  let h = stack(History(u32, 4))
+  h.latest() == none and h.at(0) == none and h.first() == 0
+  for i in 0..6 { h.write(i * 10) }
+  h.first() == 2 and h.at(1) == none and h.at(2) == 20 and h.latest() == 50 and h.at(6) == none
+}
+
+property(n: u32 in 0..=300, back: u32 in 0..=300) {
+  let h = stack(History(u32, N))
+  for i in 0..n { h.write(i) }
+  h.count == n
+  h.first() == (if n > N then n - N else 0)
+  let there = h.at(back) else { return back >= n or back < h.first() }
+  there == back and back < n and back >= h.first()
+}
