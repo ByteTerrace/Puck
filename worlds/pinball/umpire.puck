@@ -104,9 +104,8 @@ export state {
   before: Fault?
   /// What nobody looked at in this scene: ways for which there was no room. Each tick begins elsewhere among them.
   unseen: u64 = 0
-  /// How often somebody edited the rules under a promise, and what the rules come to now ([Eclipse.rules]).
+  /// How often the table retired its promises on a change to [Eclipse.rules].
   edits: u32 = 0
-  rules: u32 = 0
   /// Where the body was whose promise was broken.
   broken_at: fixed64x2 in -32..=32 = (0, 0)
   /// The last ticks.
@@ -253,12 +252,13 @@ example {
 
 tick {
   let told = game.now.told
-  if rules == 0 { rules = Eclipse.rules() }
+  if game.edited { sat(edits += 1) }
   if generation != game.now.generation {
     if fault != none { before = fault }
     fault = none
     faults = 0
     unseen = 0
+    stood = 0
     is_broken = false
   }
 
@@ -274,24 +274,21 @@ tick {
   // The toy played this tick before the table did.
   let slot = game.now.ticks % Eclipse.promised
   if game.promises[slot].tick == game.now.ticks and game.promises[slot].future == game.future {
-    if let there = Eclipse.parting(a = game.promises[slot].sums, b = sums) {
-      // An edit of the rules makes the toy no liar.
-      let are = Eclipse.rules()
-      if are != rules {
-        rules = are
-        sat(edits += 1)
-      } else {
+    if let there = game.now.discrepancy(promise = game.promises[slot], actual = sums) {
+      if not is_broken {
         is_broken = true
-        broken_at = if there.body < game.now.count then clamp(game.now.bodies[there.body].p) else (0, 0)
-        state.report(
-          tick = game.now.ticks,
-          check = .promise,
-          a = u32(there.part),
-          b = there.body,
-          measured = game.now.count,
-          allowed = 0,
-        )
+        broken_at = if there.body < Eclipse.told_apart and there.body < game.now.count
+            then clamp(game.now.bodies[there.body].p)
+            else (0, 0)
       }
+      state.report(
+        tick = game.now.ticks,
+        check = .promise,
+        a = u32(there.part),
+        b = there.body,
+        measured = game.now.count,
+        allowed = 0,
+      )
     } else if not is_broken {
       sat(true_ones += 1)
     }

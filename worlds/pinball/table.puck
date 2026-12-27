@@ -446,17 +446,21 @@ fn settle(run: &Run, i: u32 in 0..most, normal: unit64x2 in -1..=1, carried: boo
   c.rested = c.since
 }
 
-// How fast somebody who sank in goes out: so much that the depth is made good when the tick ends. A sweep that begins
-// too deep allows a few raw steps more each time. In a crowd the others push somebody into the rubber again and again
-// within a tick, and without this each push would take these steps anew.
-fn relief(gap: fixed64, now: unit64 in 0..=1) -> fixed64 in 0..=1 {
-  if gap >= -0.0002 { return 0 }
-  return clamp(-gap / max(fixed64(1 - now), 0.001) + 0.002)
+// A sunk disc needs a little outward speed, not another kick on top of the rebound. In the last sixteenth
+// leave any residual depth for the next sweep. At the bell there is no time left in which to clear it.
+// This is velocity only. Replanning sweeps the entire corrected path against the adjacent rail too.
+fn relief(gap: fixed64, now: unit64 in 0..=1, leaving: fixed64) -> fixed64 in 0..=0.016 {
+  if gap >= -0.0002 or now == 1 { return 0 }
+  return clamp(-gap / max(fixed64(1 - now), 0.0625) + 0.002 - max(leaving, 0))
 }
 
 example {
-  relief(gap = 0, now = 0) == 0 and relief(gap = -0.0001, now = 0.5) == 0
-  relief(gap = -0.0005, now = 0.75) >= 0.003 and relief(gap = -0.0005, now = 1) > 0.4
+  relief(gap = -0.0001, now = 0.5, leaving = 0) == 0
+  relief(gap = -0.0005, now = 0.75, leaving = 0) >= 0.003
+  relief(gap = -0.0005, now = 0.75, leaving = 0.01) == 0
+  // Once over 0.4, even when the clock had stopped.
+  relief(gap = -0.0005, now = 1, leaving = 0) == 0
+  relief(gap = -0.0005, now = 0.9999, leaving = 0) < 0.011
 }
 
 fn strike(run: &Run, i: u32 in 0..most, event: Event, by_rail: u32, arm: u32 in 0..=2) {
@@ -489,7 +493,9 @@ fn strike(run: &Run, i: u32 in 0..most, event: Event, by_rail: u32, arm: u32 in 
   if bat {
     let side = if arm == 0 then run.left else run.right
     let gap = beside(p = c.body.p, rail = side.rubber_at(event.at)) - radius(of = c.body.kind)
-    v += event.normal * (min(c.met, 200) * 0.002 + relief(gap = gap, now = event.at))
+    if event.surface != 0 and event.at < 1 { v += event.normal * (min(c.met, 200) * 0.002) }
+    let leaving: fixed64 = sum((v - event.surface) * event.normal)
+    v += event.normal * relief(gap = gap, now = event.at, leaving = leaving)
   }
   // Who is pressed against a rail by others sinks in by a raw step here and there, and comes out again like this.
   if settles and by_rail < Field.arms {
@@ -856,6 +862,17 @@ property(t: fixed64 in 0..=1, speed: fixed64 in 0..=4, right: bool, down: bool) 
   let d = rail.b - rail.a
   let g = Segments.closest_points(a = (b.p, 0), a_by = (0, 0, 0), b = (rail.a, 0), b_by = (d, 0)).separation
   g.y < 0 and sum(g * g) >= 1.374 * 1.374
+}
+
+// Aim back at the hinge where moving rubber meets the guide. Test both sides down to 24 raw steps of sink.
+property(right: bool, sink: i64 in 0..=24, speed: fixed64 in 0..=4) {
+  let sign: fixed64 = if right then 1 else -1
+  let rail = bat(right, false).rail
+  let normal = Vectors.unit(v = (-sign * (rail.b.y - rail.a.y), -abs(rail.b.x - rail.a.x))) else { return false }
+  let start = rail.a + (rail.b - rail.a) * 0.25 + normal * (1.375 - from_raw(sink))
+  let b = shot(clamp(start), (sign * speed, 0), true, true).body
+  beside(p = b.p, rail = Field.rails[if right then 14 else 13]) >= 0.7495
+  beside(p = b.p, rail = bat(right, true).rail) >= 0.7495
 }
 
 // A ball just above the rubber meets it in the first eighth of a stroke. It then outruns the tip for the rest of the tick.
