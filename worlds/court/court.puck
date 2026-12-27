@@ -49,9 +49,10 @@ const paddle_speed: fixed64 = 0.2
 export const paddle_far: fixed64 = 12.5
 // How fast a ball begins, in a slice of a tick.
 const speed: fixed64 = 0.12 / Bounces.slices
-/// How far the energy may be from what it was, as a part of it. With 2,048 balls it is off by 0.009, and by 0.049 in
-/// the worst of 400 rounds with a hand that jerks at random and drives balls to seven times the speed of a serve. That
-/// one is a ball that rattles between panes. The size of a slice may be why, which nobody has proven.
+/// How far the energy may be from what it was, as a part of the most that the balls have had. A contact is off by a part
+/// of the energy that goes through it, and that stays in the book when the paddle takes nearly all of it from a ball.
+/// It is off by less than 0.05 in the worst of 800 rounds of one ball and 200 of two, with a hand that jerks at random
+/// and drives balls to seven times the speed of a serve. The size of a slice may be why, which nobody has proven.
 export const energy_slack: fixed64 = 0.06
 // A round that is over goes back this many ticks in one.
 const haste: u32 = 4
@@ -122,6 +123,7 @@ export state {
   marks: [u64; stops] = 0
   // These observations concern the last slice entering the tick, not the first slice leaving it.
   drift: [fixed64; longest + 1] = 0
+  tops: [fixed64; longest + 1] = 0           // the most energy that the balls had until then, of which that is a part
   contacts: [u32; longest + 1] = 0
   first_energy: fixed64 = 0                  /// of all balls, times [Bounces.scale]
   work: fixed64 = 0                          /// what the paddle gave
@@ -371,7 +373,7 @@ fn ahead(own: &State) {
     if after != before + p.outer { own.note(what = .momentum, number = p.touches) }
     own.pairs = p.touches
     own.most_met = max(own.most_met, p.touches)
-    if s + 1 == Bounces.slices { own.weigh(energy = energy) }
+    if s + 1 == Bounces.slices { own.weigh(clock = clock, energy = energy) }
   }
   // A brick goes once nothing touches it any more, so that no push that it still owes is lost.
   var left: u32 in 0..=bricks = 0
@@ -394,10 +396,12 @@ fn ahead(own: &State) {
   if clock % stride == 0 { own.marks[clock / stride] = own.digest() }
 }
 
-// Compares [energy] with what the round began with.
-fn weigh(own: &State, energy: fixed64) {
+// Compares [energy] with what the round began with and the paddle gave.
+fn weigh(own: &State, clock: u32 in 1..=longest, energy: fixed64) {
   let all = own.first_energy + own.work
-  let off = fixed64((energy - all) / max(all, 1))
+  let top = max(own.tops[clock - 1], own.first_energy, all)
+  own.tops[clock] = top
+  let off = fixed64((energy - all) / max(top, 1))
   own.off = off
   own.worst_drift = max(own.worst_drift, abs(off))
   own.worst_ever = max(own.worst_ever, own.worst_drift)
@@ -437,6 +441,7 @@ fn behind(own: &State) {
   own.paddles[clock] = 0
   own.rests[clock] = patience
   own.drift[clock] = 0
+  own.tops[clock] = 0
   own.contacts[clock] = 0
   if clock % stride == 0 { own.marks[clock / stride] = 0 }
   own.clock = clock - 1
@@ -973,6 +978,27 @@ example {
   own.at[0].y > Bounces.lost and not is_lost(at = own.at[0])
   for _ in 0..12 { own.ahead() }
   is_lost(at = own.at[0]) and own.worst_drift < 0.02 and own.wrong == Wrong()
+}
+
+// The paddle catches a ball that it had struck and takes nine tenths of its energy. What the contacts before were off
+// by is much of what is left, and little of what went through them.
+example {
+  let own = stack(State)
+  own.balls = 1
+  own.at[0] = (8.1091, 10.25418)
+  own.way[0] = (-0.03372, 0.0013)
+  own.paddle = 4.88657
+  own.paddles[0] = own.paddle
+  own.first_energy = sum(own.way[0] * own.way[0]) * Bounces.scale / 2
+  own.marks[0] = own.digest()
+  for _ in 0..5 {
+    own.steer(to = 4, most_move = 0.10416)
+    own.ahead()
+  }
+  own.first_energy + own.work < own.first_energy / 5
+  own.wrong == Wrong()
+  for _ in 0..5 { own.behind() }
+  own.wrong == Wrong()
 }
 
 // A hand that jerks, and time that turns whenever it likes.
