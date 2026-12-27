@@ -926,6 +926,13 @@ property(registers: u32, how: u32 in 0..1 << 19, disp: i32) {
   }
 }
 
+// Each row on each length of a vector, with no mask and one of the first registers for all operands. Then EVEX is only
+// there where the length asks for it, and what is drawn above hardly ever says that.
+property(length_of: u32 in 0..3, has_memory: bool, registers: u32 in 0..16) {
+  let how = (length_of << 12) | (if has_memory then 1 else 0)
+  for i: u16 in 0..length(Instructions.rows) { comes_back(i, registers * 0x108421, how, -3) }
+}
+
 // The code of the instruction called [name] on [size] bytes.
 positional fn is_code(name: [u8], note: Note, size: u8, code: [u8]) -> bool {
   let own = Instructions.find(name = name) else { return false }
