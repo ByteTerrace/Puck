@@ -126,7 +126,8 @@ const changes_most: u32 = 128
 export const contacts_most: u32 = PlayerDevices.touches_most
 /// How much of what an input method has not decided yet is known.
 export const composed_most: u32 = 256
-const waiting_most: u32 = 256
+// As many characters as one ring can bring, so that a long paste waits for the ticks that take it.
+const waiting_most: u32 = events_most
 
 /// A finger, the tip of a pen or the mouse. [sort] is none where nobody touches.
 export struct Contact {
@@ -1040,6 +1041,55 @@ fn next_letter(k: &Keys) -> u32 {
   return 0
 }
 
+// Tells [reader] how all controls of [player] are now, after a tick with more changes than were noted. A short press can be
+// missing then, but nothing goes on that was let go.
+positional fn catch_up(
+  state: &Connected,
+  reader: &Bindings.Reader,
+  binds: [Bindings.Bind],
+  player: u32 in 0..4,
+  now: u32,
+) {
+  let slot = &state.entries[player]
+  for nth in 0u32..32 {
+    let is_on = slot.buttons & Gamepads.Buttons(1u32 << nth) != .none
+    tells(&reader, binds, Controls.first_button + nth, if is_on then 1 else 0, now)
+  }
+  for nth in 0u32..2 {
+    tells(&reader, binds, Controls.left_stick + nth, slot.sticks[nth], now)
+    tells(&reader, binds, Controls.left_trigger + nth, slot.triggers[nth], now)
+  }
+  if player != 0 { return }
+  let keys = &state.keys
+  for place in 1u32..256 {
+    let is_on = (keys.down[place >> 6] >> (place & 63)) & 1 != 0
+    tells(&reader, binds, place, if is_on then 1 else 0, now)
+  }
+  for nth in 0u32..16 {
+    tells(&reader, binds, Controls.first_click + nth, if (keys.buttons >> nth) & 1 != 0 then 1 else 0, now)
+  }
+  var fingers: u32 = 0
+  var has_pen = false
+  for i in 0..contacts_most {
+    let one = &keys.contacts.all[i]
+    if not one.is_told { continue }
+    if one.sort == .pen { has_pen = true } else { fingers = fingers | (1u32 << one.finger) }
+  }
+  for nth in 0u32..Controls.fingers {
+    tells(&reader, binds, Controls.first_finger + nth, if (fingers >> nth) & 1 != 0 then 1 else 0, now)
+  }
+  tells(&reader, binds, Controls.pen, if has_pen then 1 else 0, now)
+}
+positional fn tells(
+  r: &Bindings.Reader,
+  binds: [Bindings.Bind],
+  control: u32 in 0..Controls.most,
+  value: i32,
+  now: u32,
+) {
+  r.hear(binds = binds, change = Controls.Change(control = u16(control), value = value, time = now))
+}
+
 /// What [player] wants by the table [binds], which is the same as at the last call or was [Bindings.change_table]d.
 export fn given_of(
   state: &Connected,
@@ -1051,6 +1101,7 @@ export fn given_of(
   let slot = &state.entries[player]
   let given = stack(Bindings.Given)
   for i in 0..slot.count { reader.hear(binds = binds, change = slot.changes[i]) }
+  if slot.count >= changes_most { state.catch_up(&reader, binds, player, now) }
   // A finger stands for a gamepad, unless the table says itself what fingers do.
   let has_fingers = any(for it in binds where it.control >= Controls.first_finger and it.control <= Controls.pen)
   if player == 0 and not has_fingers {
@@ -1320,6 +1371,53 @@ property(seed: u64) {
     if one.control == Controls.left_stick { left = one.value }
   }
   down == u32(slot.buttons) and left == slot.sticks[0]
+}
+
+// With more changes in a tick than are noted, what is held in the end is still what is down, whichever device it is of.
+property(seed: u64) {
+  let t = stack(Trial)
+  let reader = stack(Bindings.Reader)
+  let binds = stack([
+    Bindings.Bind(control = 256, command = 0),
+    Bindings.Bind(control = 257, command = 1),
+    Bindings.Bind(control = 30, command = 2),
+    Bindings.Bind(control = Controls.first_click, command = 3)
+  ])
+  t.begins()
+  t.says(.gamepad, 4, 3, 1, 0)
+  for i in 0..300 {
+    let drawn = SplitMix64.at(seed = seed, index = i)
+    let value = i32((drawn >> 50) & 1)
+    match u32((drawn >> 40) & 3) {
+      0 { t.says(.button, 0, 3, value, 0) }
+      1 { t.says(.button, 1, 3, value, 0) }
+      2 { t.says(.key, 30, 0, value, 0) }
+      else { t.says(.pointer_button, 1, 0, value, 0) }
+    }
+  }
+  not t.takes()
+  let slot = &t.state.entries[0]
+  let given = t.state.given_of(reader = &reader, binds = binds, player = 0, now = 16000)
+  let keys = &t.state.keys
+  given.on == (u32(slot.buttons) & 3) | (u32((keys.down[0] >> 30) & 1) << 2) | (u32(keys.buttons & 1) << 3)
+}
+
+// What somebody pastes comes whole, however many ticks it takes.
+example {
+  let t = stack(Trial)
+  t.begins()
+  for i in 0u32..1000 { t.ring.put_scalar(kind = .text, scalar = 'a' + i % 26, time = 0) }
+  not t.takes()
+  var came: u32 = 0
+  for turn in 0..16 {
+    let words = stack(TextInput.Text)
+    t.state.words_of(words = &words)
+    for one in TextInput.typed(text = words) {
+      if one != 'a' + came % 26 { return false }
+      came = sat(came + 1)
+    }
+  }
+  came == 1000 and t.state.keys.typed == 0
 }
 
 // Two parts, a world and a view beside it. What is held as the focus goes over ends for the one, and is nothing to the
