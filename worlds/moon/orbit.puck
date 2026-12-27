@@ -26,10 +26,11 @@ export struct Beat { era: u32 = 0 age: u32 in 0..=duration = 0 ship: Ship }
 export fn step(axis: &Axis, acceleration: fixed64, hz: u32 in 1..=960) -> bool {
   let u = hz * i128(raw(axis.v)) + axis.pull.remainder
   let distance = i64(2 * u + raw(acceleration)) else { return false }
-  axis.pull = Rates.step(rate = axis.pull, per_second = acceleration, hz = hz)
-  axis.travel = Rates.step(rate = axis.travel, per_second = from_raw(distance), hz = 2 * hz * hz)
-  axis.v += axis.pull.step
-  axis.p += axis.travel.step
+  let pull = Rates.step(rate = axis.pull, per_second = acceleration, hz = hz)
+  let travel = Rates.step(rate = axis.travel, per_second = from_raw(distance), hz = 2 * hz * hz)
+  let v = i64(i128(raw(axis.v)) + raw(pull.step)) else { return false }
+  let p = i64(i128(raw(axis.p)) + raw(travel.step)) else { return false }
+  axis = Axis(p = from_raw(p), v = from_raw(v), pull = pull, travel = travel)
   return true
 }
 
@@ -179,7 +180,7 @@ export fn search(
           + abs(ship.y.v)
           + abs(ship.x.v + 550)
           + (if ship.y.p > 0 then 100000 + ship.y.p else 0)
-      if cost < best.cost {
+      if i == 0 or cost < best.cost {
         best = Prediction(branch = i, after = at, point = (ship.x.p, ship.y.p), cost = cost)
       }
       break
@@ -187,6 +188,19 @@ export fn search(
   }
   best.work = work
   return best
+}
+
+// The default cost used to beat every real candidate beyond a billion mm.
+example {
+  let report = stack(Report)
+  let far = Ship(x = Axis(p = 2000000000))
+  let answer = search(start = far, age = 0, branches = 1, horizon = 1, tick_number = 0, report = &report) else {
+    return false
+  }
+  answer.after == 1 and answer.point.x == far.x.p and answer.cost > 1000000000
+  let edge = stack(Axis(p = greatest(fixed64), v = 1))
+  not edge.step(acceleration = 1, hz = 60)
+  edge == Axis(p = greatest(fixed64), v = 1)
 }
 
 export enum Fault { clear velocity position impulse_remainder distance_remainder fuel ground overflow }
