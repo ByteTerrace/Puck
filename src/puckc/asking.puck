@@ -73,7 +73,9 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let a = stack(Answers.Answer)
   if not a.open(&m, paths) { return 1 }
+  m.lap("reading the programs")
   let code = answer(&a, &m, asked)
+  m.lap("telling it")
   a.flush()
   a.table.close()
   return code
@@ -347,8 +349,11 @@ positional fn answer(a: &Answers.Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
     // An `else` takes a variant where nothing names that.
     if n.member != "" and enum_of(&a, n) != nowhere { t.room.push(&wanted, whole_of(&a, n)) }
   }
+  m.lap("finding it")
   if not check(&a, &m, wanted.used()) { return 1 }
+  m.lap("checking who can use it")
   t.settle(links = true)
+  m.lap("reading the links")
   for n in items.used() {
     if items.count > 1 {
       a.say_where(n.page, a.span(n.page, n.item).start)
@@ -787,7 +792,6 @@ positional fn spread(a: &Answers.Answer, way: &Graphs.Graph, marks: &[bool]) {
 // what is wrong.
 positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name]) -> bool {
   let t = &a.table
-  t.keeps = true
   let mentions = mentions(&a)
   let count = u64(t.sources.count)
   let parts: &[bool] = t.room.zeros(count * t.programs.count)
@@ -834,6 +838,7 @@ positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name])
     }
     spread(&a, &naming.names, &part)
   }
+  m.lap("finding who can use it")
   for p in 0..t.programs.count {
     let part = parts[count * p..count * p + count] else { break }
     if not any(for x in part { x }) { continue }
@@ -1173,6 +1178,14 @@ export positional fn say_choice(a: &Answers.Answer, kind: u32, lanes: u32, has_t
   if lanes > 1 { a.say_count("x", lanes, "") }
 }
 
+// All that the checker works out of the page [at], which it checks once more for that. The check of the programs keeps
+// only what others need. Returns the address of the [Checker.Checked], or 0.
+positional fn examined(a: &Answers.Answer, at: u32) -> u64 {
+  let page = page(&a, at)
+  if page.session == 0 { return 0 }
+  return Sessions.examined(&Symbols.session_at(page.session)[0], page.part)
+}
+
 positional fn say_versions(a: &Answers.Answer, n: Symbols.Name, tree: &Grammar.Tree) {
   let kind = tree.kind(n.item)
   if kind != .Function and kind != .Struct { return }
@@ -1182,9 +1195,10 @@ positional fn say_versions(a: &Answers.Answer, n: Symbols.Name, tree: &Grammar.T
     if tree.kind(at) == .Where { is_generic = true }
     at = tree.node(at).next
   }
-  let made = page(&a, n.page).made
-  if not is_generic or made == 0 or kind != .Function { return }
-  let c = &Sessions.whole_of(made)[0].checking
+  if not is_generic or kind != .Function { return }
+  let place = examined(&a, n.page)
+  if place == 0 { return }
+  let c = &Sessions.checked_at(place)[0].checking
   var count: u32 = 0
   for f in c.functions.used() {
     let whole = c.functions.get(f.whole) else { continue }
@@ -1217,9 +1231,9 @@ positional fn say_time(a: &Answers.Answer, n: Symbols.Name) {
     a.text.text.truncate(before)
     return
   }
-  if n.of == "tick" or n.of == "begin" {
-    let made = &Sessions.whole_of(page.made)[0].checking
-    if any(for i in made.inputs.used() { i.is_number }) {
+  let place = if n.of == "tick" or n.of == "begin" then examined(&a, n.page) else 0
+  if place != 0 {
+    if any(for i in Sessions.checked_at(place)[0].checking.inputs.used() { i.is_number }) {
       a.say(" (using default module numbers; run `puckc compose` for per-instance estimates)")
     }
   }
