@@ -19,23 +19,29 @@ export const microsoft: u16 = 0x045E
 export const sony: u16 = 0x054C
 export const nintendo: u16 = 0x057E
 export const valve: u16 = 0x28DE
+export const dualsense: u16 = 0x0CE6
 /// The DualSense Edge, which has four buttons more than a DualSense.
 export const edge: u16 = 0x0DF2
+/// The Pro Controller of the Switch, the Steam Controllers of 2015 and of 2026, and the controls of a Steam Deck.
+export const switch_pro: u16 = 0x2009
+export const steam: u16 = 0x1102
+export const triton: u16 = 0x1302
+export const deck: u16 = 0x1205
 /// The gamepad that Steam makes in software for a game, whatever the player holds.
 export const steam_virtual: u16 = 0x11FF
 
 positional struct Known { vendor: u16 product: u16 family: Family receives: bool = false }
 const known: [Known] = [
-  (sony, 0x0CE6, .dualsense),
+  (sony, dualsense, .dualsense),
   (sony, edge, .dualsense),
-  (nintendo, 0x2009, .switch_pro),
-  (valve, 0x1102, .steam),
+  (nintendo, switch_pro, .switch_pro),
+  (valve, steam, .steam),
   (valve, 0x1142, .steam, true),
-  (valve, 0x1302, .triton),
+  (valve, triton, .triton),
   (valve, 0x1303, .triton),
   (valve, 0x1304, .triton, true),
   (valve, 0x1305, .triton, true),
-  (valve, 0x1205, .deck)
+  (valve, deck, .deck)
 ]
 
 /// Returns the family of a device, or [Family.none] for one that no list has.
@@ -81,8 +87,8 @@ const names: [[u8]] = [
 
 example {
   of(vendor = sony, product = edge) == .dualsense and of(vendor = microsoft, product = 0x0B13) == .xbox
-  of(vendor = valve, product = 0x1205) == .deck and of(vendor = valve, product = steam_virtual) == .none
-  is_receiver(vendor = valve, product = 0x1304) and not is_receiver(vendor = valve, product = 0x1302)
+  of(vendor = valve, product = deck) == .deck and of(vendor = valve, product = steam_virtual) == .none
+  is_receiver(vendor = valve, product = 0x1304) and not is_receiver(vendor = valve, product = triton)
   is_told_in(family = .deck, page = 0xFFFF, usage = 1) and not is_told_in(family = .deck, page = 1, usage = 2)
   name(family = .deck) == "Steam Deck"
 }
