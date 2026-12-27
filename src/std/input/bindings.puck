@@ -112,6 +112,11 @@ export struct Reader {
   touched: u16
 }
 
+// The mouse goes so many steps for a way of 1, and what turns or slides goes so many. No tick counts more of either.
+const mouse_steps = 100
+const way_steps = 65536
+const most_steps = 1000000
+
 // How long a tap is at most, how long a hold is at least, and how near two presses are, in milliseconds.
 const usual_after: [u16; 5] = [0, 250, 400, 300, 0]
 
@@ -245,7 +250,7 @@ fn come_due(r: &Reader, binds: [Bind], i: u32 in 0..binds_most, now: u32) {
   // A tap waits for as long as a second press after the first one can come.
   let waits_for = if row.pends then double_of(binds = binds, control = binds[i].control) else binds[i]
   let due = wrap(row.since + time_of(bind = waits_for))
-  if wrap(now - due) >= 0x80000000 { return }
+  if wrap(now - due) >= Controls.half_round { return }
   if binds[i].how == .double { row.waits = false }
   if row.waits and binds[i].how == .hold {
     row.waits = false
@@ -359,7 +364,7 @@ export fn take(r: &Reader, binds: [Bind], from: u32, span: u32 in 1..=100000000,
     if (r.began >> c) & 1 == 0 { continue }
     let after = wrap(r.began_when[c] - from)
     // What came while the last tick was still at work belongs to its end, and so to the beginning of this one.
-    let part = if after >= 0x80000000 then 0 else min(u64(after) * 256 / span, 255)
+    let part = if after >= Controls.half_round then 0 else min(u64(after) * 256 / span, 255)
     bytes[c >> 3] = bytes[c >> 3] | (part << ((c & 7) * 8))
   }
   given.times = (bytes[0], bytes[1], bytes[2], bytes[3])
@@ -407,9 +412,9 @@ fn way_of(r: &Reader, binds: [Bind], asked: [u8], command: u32 in 0..ways) -> fi
       most_far = max(most_far, abs(bind.scale))
     } else if Controls.is_motion(control) and control >= Controls.mouse {
       let to = &r.moved[(control - Controls.mouse) & 3]
-      let unit: fixed64 = if control == Controls.mouse then 100 else 65536
-      let x = clamp(fixed64(clamp(to[0], -1000000, 1000000)) * bind.scale / unit, -256, 256)
-      let y = clamp(fixed64(clamp(to[1], -1000000, 1000000)) * bind.scale / unit, -256, 256)
+      let unit: fixed64 = if control == Controls.mouse then mouse_steps else way_steps
+      let x = clamp(fixed64(clamp(to[0], -most_steps, most_steps)) * bind.scale / unit, -256, 256)
+      let y = clamp(fixed64(clamp(to[1], -most_steps, most_steps)) * bind.scale / unit, -256, 256)
       moves = clamp(moves + (x, y * turned), -256, 256)
     } else {
       let far: fixed64 in -64..=64 = if control == Controls.left_trigger or control == Controls.right_trigger
@@ -443,7 +448,7 @@ fn bent(part: fixed64 in 0..=1, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=
 /// A stick without its [dead] middle and bent by [curve], in the direction in which it was pushed. [value] is that of a
 /// [Controls.Change].
 export fn shaped(value: i32, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=1) -> fixed64x2 in -1..=1 {
-  let to: fixed64x2 = (fixed64(Controls.lower(value)) / 32767, fixed64(Controls.upper(value)) / 32767)
+  let to: fixed64x2 = (fixed64(Controls.lower(value)) / Controls.full, fixed64(Controls.upper(value)) / Controls.full)
   let far = Vectors.magnitude(v = to)
   if far == 0 { return fixed64x2(0) }
   let goes = bent(part = clamp(far, 0, 1), dead = dead, curve = curve)
@@ -452,10 +457,15 @@ export fn shaped(value: i32, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=1) 
 
 /// A trigger without its first [dead] part and bent by [curve].
 export fn pulled(value: i32, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=1) -> fixed64 in 0..=1 {
-  return bent(part = clamp(fixed64(clamp(value, 0, 32767)) / 32767, 0, 1), dead = dead, curve = curve)
+  return bent(part = clamp(fixed64(clamp(value, 0, Controls.full)) / Controls.full, 0, 1), dead = dead, curve = curve)
 }
 
-property(x: i16 in -32767..=32767, y: i16 in -32767..=32767, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=1) {
+property(
+  x: i16 in -Controls.full..=Controls.full,
+  y: i16 in -Controls.full..=Controls.full,
+  dead: fixed64 in 0..=0.9,
+  curve: fixed64 in 0..=1,
+) {
   let to = shaped(value = Controls.pair(x, y), dead = dead, curve = curve)
   // It never turns the push around, and never goes farther than the ring.
   to.x * x >= 0 and to.y * y >= 0

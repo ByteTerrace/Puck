@@ -14,7 +14,7 @@ import Motion
 import Gamepads
 
 /// A finger on a touchpad, in 1/65,535 of it from the upper left corner on.
-export struct Touch { is_down: bool = false x: u16 = 0 y: u16 = 0 force: u16 = 65535 }
+export struct Touch { is_down: bool = false x: u16 = 0 y: u16 = 0 force: u16 = PlayerDevices.whole }
 
 /// The fingers that a gamepad can tell of: two on its touchpad or the right one of two, and one on the left one.
 export const touches_most: u32 = 3
@@ -24,8 +24,8 @@ export struct Report {
   buttons: Gamepads.Buttons = .none
   left: i32 = 0                /// The left stick as [Controls.pair], from -32767 to 32767 and +y down.
   right: i32 = 0
-  left_trigger: u16 in 0..=32767 = 0
-  right_trigger: u16 in 0..=32767 = 0
+  left_trigger: u16 in 0..=Controls.full = 0
+  right_trigger: u16 in 0..=Controls.full = 0
   power: GamepadModels.Power = .unknown
   charge: u8 in 0..=100 = 0
   touch: Touch = Touch()
@@ -111,7 +111,7 @@ positional fn told_touch(
   let at = if now.is_down then now else was
   let place = wrap(i32((u32(at.y) << 16) | at.x))
   let code = Devices.contact_code(sort = sort, id = id, phase = phase)
-  if at.force != 65535 {
+  if at.force != PlayerDevices.whole {
     // Only this thread writes. Once there are two places the contact cannot fail behind its force.
     if wrap(ring.written.value - ring.taken.read()) >= sat(ring.capacity - 1) { return was }
     if not t.put(&ring, .force, code, at.force, time) { return was }
@@ -128,34 +128,47 @@ export positional fn leave(t: &Teller, ring: &Devices.Ring, time: u32) -> bool {
   return true
 }
 
+// The hash FNV-1a of 32 bits: what it begins with, and what each step multiplies by.
+const hash_begins: u32 = 0x811C9DC5
+const hash_by: u32 = 0x01000193
+
 /// The number of a device by which the stream knows it: the same whenever it comes, wherever it is plugged in, if
 /// [name] is what the device says of itself.
 export positional fn number_of(vendor: u16, product: u16, name: [u8]) -> u32 in 1.. {
-  var sum: u32 = 0x811C9DC5
-  for b in name { sum = wrap((sum ^ b) * 0x01000193) }
-  let last = wrap((sum ^ product) * 0x01000193) ^ (u32(vendor) << 7)
+  var sum = hash_begins
+  for b in name { sum = wrap((sum ^ b) * hash_by) }
+  let last = wrap((sum ^ product) * hash_by) ^ (u32(vendor) << 7)
   return max(last, 1)
 }
 
 /// Brings a number from [low] to [high] to -32767 to 32767.
-export positional fn centred(value: i32, low: i32, high: i32) -> i32 in -32767..=32767 {
+export positional fn centred(value: i32, low: i32, high: i32) -> i32 in -Controls.full..=Controls.full {
   if high <= low { return 0 }
   let at = clamp(value, low, high)
-  return clamp((at - i64(low)) * 65534 / max(high - i64(low), 1) - 32767, -32767, 32767)
+  return clamp(
+    (at - i64(low)) * (2 * Controls.full) / max(high - i64(low), 1) - Controls.full,
+    -Controls.full,
+    Controls.full,
+  )
 }
 
 /// Brings a trigger that rests up to [low] and is pulled at [high] to 0 to 32767.
-export positional fn pulled(value: i32, low: i32, high: i32) -> u16 in 0..=32767 {
+export positional fn pulled(value: i32, low: i32, high: i32) -> u16 in 0..=Controls.full {
   if value <= low or high <= low { return 0 }
-  return u16(clamp((min(value, high) - i64(low)) * 32767 / max(high - i64(low), 1), 0, 32767))
+  return u16(clamp((min(value, high) - i64(low)) * Controls.full / max(high - i64(low), 1), 0, Controls.full))
 }
 
 /// A stick of which each half of an axis has a way of its own: [middle], and how far it goes [below] and [above] that.
-export positional fn calibrated(value: i32, middle: i32, below: i32, above: i32) -> i32 in -32767..=32767 {
+export positional fn calibrated(
+  value: i32,
+  middle: i32,
+  below: i32,
+  above: i32,
+) -> i32 in -Controls.full..=Controls.full {
   let past = i64(value) - middle
   let way = i64(if past < 0 then below else above)
   if way <= 0 { return 0 }
-  return i32(clamp(past * 32767 / way, -32767, 32767))
+  return i32(clamp(past * Controls.full / way, -Controls.full, Controls.full))
 }
 
 example {
@@ -224,6 +237,9 @@ export struct Device {
   name: [u8; 6]                /// The address by which Bluetooth knows it, or zeros.
 }
 
+// A report that comes later than this, in microseconds, comes after a gap.
+const longest_way: u32 = 100000
+
 /// Goes on by [step] microseconds of the clock of the device, and returns when that was for the stream. A report comes
 /// some time after what it tells of, and never before. So the shortest way that one ever took is the measure for all,
 /// and a press has the time at which the device saw it, not that at which somebody looked.
@@ -231,7 +247,7 @@ export positional fn stamp(d: &Device, step: u32, time: u32) -> u32 {
   wrap(d.micros += step)
   let ahead = wrap(time - d.micros)
   let later = wrap(ahead - d.ahead)
-  if not d.has_ahead or later >= 0x80000000 or later > 100000 {
+  if not d.has_ahead or later >= Controls.half_round or later > longest_way {
     d.ahead = ahead
     d.has_ahead = true
   } else {
@@ -260,16 +276,18 @@ export positional fn take_motion(
   step: u32,
   time: u32,
 ) {
-  let own: fixed64x3 = d.tracker.add_sample(rate = rate, pull = pull, micros = step) * 64 + d.rest
-  let x = i32(clamp(round(own.x), -32767, 32767))
-  let y = i32(clamp(round(own.y), -32767, 32767))
-  let z = i32(clamp(round(own.z), -32767, 32767))
+  let own: fixed64x3 = d.tracker.add_sample(rate = rate, pull = pull, micros = step)
+      * (Devices.turn_steps / Motion.turn_steps)
+      + d.rest
+  let x = i32(clamp(round(own.x), -Controls.full, Controls.full))
+  let y = i32(clamp(round(own.y), -Controls.full, Controls.full))
+  let z = i32(clamp(round(own.z), -Controls.full, Controls.full))
   d.rest = clamp(own - (x, y, z), -1, 1)
   d.pull = pull
-  let heavy = pull * 4096
-  let a = i32(clamp(round(heavy.x), -32767, 32767))
-  let b = i32(clamp(round(heavy.y), -32767, 32767))
-  let c = i32(clamp(round(heavy.z), -32767, 32767))
+  let heavy = pull * Devices.gravity_steps
+  let a = i32(clamp(round(heavy.x), -Controls.full, Controls.full))
+  let b = i32(clamp(round(heavy.y), -Controls.full, Controls.full))
+  let c = i32(clamp(round(heavy.z), -Controls.full, Controls.full))
   let q = d.tracker.pose
   let all = stack([
     Controls.pair(x, y),
@@ -281,7 +299,7 @@ export positional fn take_motion(
   for k in 0u16..5 { let _ = d.teller.put(&ring, .motion, k, all[k], time) }
 }
 
-positional fn part_of(q: unit64) -> i32 { return i32(clamp(round(q * 32767), -32767, 32767)) }
+positional fn part_of(q: unit64) -> i32 { return i32(clamp(round(q * Controls.full), -Controls.full, Controls.full)) }
 
 /// The brightest of the three colors of a light, for a lamp that has one.
 export positional fn brightness(light: u32) -> u32 in 0..=255 {
