@@ -741,6 +741,8 @@ world marks {
   Marks(player = gamepad)
   Town(press = Marks)
   Sight(press = Marks, player = gamepad)
+  Platen(press = Marks)
+  export sound = Platen.sound
   export roll = Marks.roll
   export open_ticket = Marks.open_ticket
   export show = Sight.show
