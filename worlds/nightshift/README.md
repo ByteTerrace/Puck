@@ -202,8 +202,9 @@ the north and south shortcuts. Busiest counts the last steering snapshot.
   the neighbours' pull. [Chorus](chorus.puck) independently bins nearby
   slots, visits the occupied cells by the same rotation and inspection
   budget, and recomputes the three forces before velocities change.
-  It shares direction normalization, the coincident pair direction and
-  the tuning in `Moths.instinct`. Editing the weights or `wander` takes
+  It takes directions with `unit_vector` and works out coincident pairs
+  from their slot numbers on the floor plane. It shares the final speed
+  limit in `Flocks.clamp_length` and the tuning in `Moths.instinct`. Editing the weights or `wander` takes
   effect on the next turn for both flight and audit. Watch takes the
   keeper's button states as inputs and shares crossing and crate geometry.
 * A shift is won in the tick in which the keeper stands at the arrow with six
