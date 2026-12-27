@@ -1,0 +1,120 @@
+/// Which text the library had when a world was built. A world that keeps what it once worked out, such as a future that
+/// it has promised, asks here whether that is still from the same rules: `file` reads only what lies below a source, so
+/// no world can read the library itself.
+///
+/// It knows the modules in [sources]. An edit of any of them, even of a comment, gives another [edition]. Whoever
+/// relies on that holds the list against its own imports, as an example, with [has_all].
+module Editions
+import Texts
+
+struct Source { name: [u8] text: [u8] key: u64 }
+
+// `file` can only be a whole constant, and a key for each keeps the work for one constant small enough for `--why`.
+const angles_text: [u8] = file("maths/angles.puck")
+const angles_key = stamp(text = angles_text)
+const bits_text: [u8] = file("maths/bits.puck")
+const bits_key = stamp(text = bits_text)
+const boxes_text: [u8] = file("physics/boxes.puck")
+const boxes_key = stamp(text = boxes_text)
+const broadphase_text: [u8] = file("physics/broadphase.puck")
+const broadphase_key = stamp(text = broadphase_text)
+const cylinders_text: [u8] = file("physics/cylinders.puck")
+const cylinders_key = stamp(text = cylinders_text)
+const integers_text: [u8] = file("maths/integers.puck")
+const integers_key = stamp(text = integers_text)
+const lattices_text: [u8] = file("procedural/lattices.puck")
+const lattices_key = stamp(text = lattices_text)
+const multipliers_text: [u8] = file("hashing/multipliers.puck")
+const multipliers_key = stamp(text = multipliers_text)
+const philox_text: [u8] = file("procedural/philox.puck")
+const philox_key = stamp(text = philox_text)
+const powers_text: [u8] = file("maths/powers.puck")
+const powers_key = stamp(text = powers_text)
+const primes_text: [u8] = file("maths/primes.puck")
+const primes_key = stamp(text = primes_text)
+const random_text: [u8] = file("procedural/random.puck")
+const random_key = stamp(text = random_text)
+const rates_text: [u8] = file("maths/rates.puck")
+const rates_key = stamp(text = rates_text)
+const rotations_text: [u8] = file("maths/rotations.puck")
+const rotations_key = stamp(text = rotations_text)
+const segments_text: [u8] = file("physics/segments.puck")
+const segments_key = stamp(text = segments_text)
+const sorts_text: [u8] = file("collections/sorts.puck")
+const sorts_key = stamp(text = sorts_text)
+const springs_text: [u8] = file("physics/springs.puck")
+const springs_key = stamp(text = springs_text)
+const sweeps_text: [u8] = file("physics/sweeps.puck")
+const sweeps_key = stamp(text = sweeps_text)
+const transforms_text: [u8] = file("maths/transforms.puck")
+const transforms_key = stamp(text = transforms_text)
+const vectors_text: [u8] = file("maths/vectors.puck")
+const vectors_key = stamp(text = vectors_text)
+const views_text: [u8] = file("memory/views.puck")
+const views_key = stamp(text = views_text)
+
+const sources: [Source] = [
+  Source(name = "Angles", text = angles_text, key = angles_key),
+  Source(name = "Bits", text = bits_text, key = bits_key),
+  Source(name = "Boxes", text = boxes_text, key = boxes_key),
+  Source(name = "BroadPhase", text = broadphase_text, key = broadphase_key),
+  Source(name = "Cylinders", text = cylinders_text, key = cylinders_key),
+  Source(name = "Integers", text = integers_text, key = integers_key),
+  Source(name = "Lattices", text = lattices_text, key = lattices_key),
+  Source(name = "Multipliers", text = multipliers_text, key = multipliers_key),
+  Source(name = "Philox", text = philox_text, key = philox_key),
+  Source(name = "Powers", text = powers_text, key = powers_key),
+  Source(name = "Primes", text = primes_text, key = primes_key),
+  Source(name = "Random", text = random_text, key = random_key),
+  Source(name = "Rates", text = rates_text, key = rates_key),
+  Source(name = "Rotations", text = rotations_text, key = rotations_key),
+  Source(name = "Segments", text = segments_text, key = segments_key),
+  Source(name = "Sorts", text = sorts_text, key = sorts_key),
+  Source(name = "Springs", text = springs_text, key = springs_key),
+  Source(name = "Sweeps", text = sweeps_text, key = sweeps_key),
+  Source(name = "Transforms", text = transforms_text, key = transforms_key),
+  Source(name = "Vectors", text = vectors_text, key = vectors_key),
+  Source(name = "Views", text = views_text, key = views_key)
+]
+
+/// A number for a text. Another text has another one, but for a chance of 1 in 2^64.
+export fn stamp(text: [u8]) -> u64 {
+  var x: u64 = 14695981039346656037
+  for byte in text { x = wrap((x ^ byte) * 1099511628211) }
+  return x
+}
+
+fn stamp_all() -> u64 {
+  var x: u64 = 0
+  for s in sources { x = rotl(x, 7) ^ s.key }
+  return x
+}
+
+/// The text of all that this module knows.
+export const edition: u64 = stamp_all()
+
+/// Whether an edit of anything that [text] imports would be seen here. The modules in [besides] are left out, with a
+/// space between them: those of the world itself, and those that its rules do not hang on.
+export fn has_all(text: [u8], besides: [u8]) -> bool {
+  let lines = stack(Texts.Cursor(rest = text))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = Texts.trimmed(lines.read_part('\n'))
+    if not Texts.starts_with(text = line, front = "import ") { continue }
+    let name = Texts.nth_part(line, ' ', 1)
+    if not Texts.has_word(besides, name) and not any(for s in sources { s.name == name }) { return false }
+  }
+  return true
+}
+
+// The list is whole: it has all that one of its modules imports, and each text is that of the module.
+example {
+  for s in sources {
+    has_all(text = s.text, besides = "")
+    s.key == stamp(text = s.text)
+    Texts.find_word(text = s.text, word = s.name, from = 0) != none
+  }
+  has_all(text = "module A\nimport Rates\nimport B\n", besides = "B C")
+  not has_all(text = "module A\nimport Rates\nimport B\n", besides = "C")
+}
+
+example { stamp(text = "a") != stamp(text = "b") and stamp(text = "ab") != stamp(text = "ba") }

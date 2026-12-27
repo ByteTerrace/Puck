@@ -11,6 +11,7 @@ module Eclipse
 import Field
 import Bindings
 import Controls
+import Editions
 import GamepadModels
 import Lattices
 import Random
@@ -861,23 +862,27 @@ fn is_other(own: &State) -> bool {
   return own.now.discrepancy(promise = there, actual = is) != none
 }
 
-// Read the four local sources at build time. A sample game cannot exercise every rule. A mismatch cannot tell us
+// Read the four local sources at build time, and ask [Editions] for those of the library. A sample game cannot exercise every rule. A mismatch cannot tell us
 // when the rule changed either. Retire the entire old string before the first tick under new rules.
 const game_text: [u8] = file("eclipse.puck")
 const field_text: [u8] = file("field.puck")
 const table_text: [u8] = file("table.puck")
 const cushion_text: [u8] = file("cushions.puck")
-fn stamp(text: [u8]) -> u64 {
-  var x: u64 = 14695981039346656037
-  for b in text { x = wrap((x ^ b) * 1099511628211) }
-  return x
-}
 
-const game_key = stamp(text = game_text)
-const table_key = stamp(text = table_text)
-const field_key = stamp(text = field_text)
-const rubber_key = stamp(text = cushion_text)
-export const rules: u64 = game_key ^ rotl(table_key, 14) ^ field_key ^ rubber_key
+const game_key = Editions.stamp(text = game_text)
+const table_key = Editions.stamp(text = table_text)
+const field_key = Editions.stamp(text = field_text)
+const rubber_key = Editions.stamp(text = cushion_text)
+export const rules: u64 = game_key ^ rotl(table_key, 14) ^ field_key ^ rubber_key ^ Editions.edition
+
+// No module that the rules hang on is missing there. The controls only say what a hand does, and that cuts the string.
+const own_modules: [u8] = "Table Cushions Field Editions Bindings Controls GamepadModels"
+example {
+  Editions.has_all(text = game_text, besides = own_modules)
+  Editions.has_all(text = field_text, besides = own_modules)
+  Editions.has_all(text = table_text, besides = own_modules)
+  Editions.has_all(text = cushion_text, besides = own_modules)
+}
 
 tick {
   edited = edition != rules
