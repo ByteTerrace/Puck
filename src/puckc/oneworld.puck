@@ -63,7 +63,8 @@ export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) ->
   return undone(&m, &wrong, home, out) and is_good
 }
 
-positional fn praise(m: &Shell.Shell, parts: [[u8]]) { Shell.say(m.room.joined(parts)) }
+// Says what is well, or what cannot be known here.
+positional fn tell(m: &Shell.Shell, parts: [[u8]]) { Shell.say(m.room.joined(parts)) }
 
 // ---- The plans
 
@@ -119,7 +120,7 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
     }
   }
   if differ != 0 or files.count == 0 { return false }
-  praise(
+  tell(
     &m,
     [
       m.room.decimal(files.count),
@@ -144,7 +145,7 @@ positional fn same_refusals(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], o
     }
   }
   if is_good {
-    praise(&m, ["what a budget refuses is refused for Windows, for Linux and for a page\n"])
+    tell(&m, ["what a budget refuses is refused for Windows, for Linux and for a page\n"])
   }
   return is_good
 }
@@ -188,10 +189,7 @@ positional fn same_by_seed(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], ou
   let seed = m.room.joined([home, "/bootstrap/seed/puckc", Shell.suffix])
   // Each way to make the digest of a source has its own tag, which lies in a compiler as it is.
   if Texts.find(text = m.read(seed) else "", part = SourceDigests.tag) == none {
-    let _ = wrong.add(
-      &m,
-      ["the seed makes the digest of a source in another way, so nothing says whether both make one world\n"],
-    )
+    tell(&m, ["the seed makes the digest of a source in another way, so nothing says whether both make one world\n"])
     return true
   }
   let folder = m.room.joined([out, "/seed"])
@@ -206,10 +204,7 @@ positional fn same_by_seed(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], ou
     let own = rules_in(&m, m.room.joined([out, "/", systems[0].word]), name)
     let theirs = rules_in(&m, folder, name)
     if ended != 0 or theirs == "" {
-      let _ = wrong.add(
-        &m,
-        ["the seed makes no plans that this compiler reads, so nothing says whether both make one world\n"],
-      )
+      tell(&m, ["the seed makes no plans that this compiler reads, so nothing says whether both make one world\n"])
       return true
     }
     if own == theirs { continue }
@@ -217,7 +212,7 @@ positional fn same_by_seed(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], ou
     let _ = wrong.add(&m, [name, " has other rules by the compiler of the seed\n"])
   }
   if differ != 0 { return false }
-  praise(&m, [m.room.decimal(files.count), " worlds have the same rules by the compiler of the seed\n"])
+  tell(&m, [m.room.decimal(files.count), " worlds have the same rules by the compiler of the seed\n"])
   return true
 }
 
@@ -533,7 +528,7 @@ positional fn are_told_apart(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], 
   }
   if not is_good { return false }
   let others: u32 = sat(length(edits) - kept)
-  let _ = wrong.add(
+  tell(
     &m,
     [
       "a world is the same after ",
@@ -710,7 +705,7 @@ positional fn plays(m: &Shell.Shell, wrong: &Wrongs.Wrong, folder: [u8], out: [u
     if ended != whole { is_good = wrong.add(&m, [name, " does not go on ", forms[k].said, " as it began: ", ended]) }
   }
   if is_good {
-    let _ = wrong.add(
+    tell(
       &m,
       [
         name,
@@ -801,7 +796,7 @@ positional fn replayed(m: &Shell.Shell, wrong: &Wrongs.Wrong, file: [u8], out: [
     return wrong.add(&m, [name, " is another world after an edit that was undone, or the edit left it the same\n"])
   }
   if is_good {
-    let _ = wrong.add(
+    tell(
       &m,
       [
         name,
@@ -937,6 +932,6 @@ positional fn undone(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8
   if fresh == "" or again != fresh {
     return wrong.add(&m, [edited, " is another world after an edit that was undone: ", again, "  and not ", fresh])
   }
-  praise(&m, [edited, " is the world that it was after an edit that was undone\n"])
+  tell(&m, [edited, " is the world that it was after an edit that was undone\n"])
   return true
 }
