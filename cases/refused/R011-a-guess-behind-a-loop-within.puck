@@ -1,0 +1,77 @@
+module GuessBrokenAheadOfALoopWithin
+// The first `continue` breaks what holds before the loop, and the loop within comes after it.
+fn f(marks: [u8; 100], n: u32) -> u32 {
+  let v = stack([u32; 2])
+  var end: u32 = 0
+  var start: u32 = 0
+  for x in 0..100 {
+    if marks[x] == 0 { end = 0 start = 0 continue }
+    if marks[x] == 1 { end = min(end + 1, 1000) continue }
+    var sum: u32 = 0
+    for j in 0..n { wrap(sum += j) }
+    v[0] = sum
+  }
+  if end >= start { return v[end - start] }  // says R011
+  return 0
+}
+
+module GuessBrokenAheadOfNoLoop
+fn f(marks: [u8; 100], n: u32) -> u32 {
+  let v = stack([u32; 2])
+  var end: u32 = 0
+  var start: u32 = 0
+  for x in 0..100 {
+    if marks[x] == 0 { end = 0 start = 0 continue }
+    if marks[x] == 1 { end = min(end + 1, 1000) continue }
+    v[0] = n
+  }
+  if end >= start { return v[end - start] }  // says R011
+  return 0
+}
+
+module GuessBrokenAheadOfACall
+// The same with a block that is handed over in the place of the loop within.
+fn each(n: u32, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+fn f(marks: [u8; 100], n: u32) -> u32 {
+  let v = stack([u32; 2])
+  var end: u32 = 0
+  var start: u32 = 0
+  for x in 0..100 {
+    if marks[x] == 0 { end = 0 start = 0 continue }
+    if marks[x] == 1 { end = min(end + 1, 1000) continue }
+    var sum: u32 = 0
+    each(n = n, do = (i) { wrap(sum += i) })
+    v[0] = sum
+  }
+  if end >= start { return v[end - start] }  // says R011
+  return 0
+}
+
+module GuessBrokenInABlock
+// The block that is handed over breaks what holds before the call, ahead of a loop of its own.
+fn each(n: u32, do: fn(i: u32)) { for i in 0..n { do(i = i) } }
+fn f(marks: [u8; 100], n: u32) -> u32 {
+  let v = stack([u32; 2])
+  var end: u32 = 0
+  each(n = 100, do = (i) {
+    end = min(end + 1, 1000)
+    var sum: u32 = 0
+    for j in 0..n { wrap(sum += j) }
+    v[0] = sum
+  })
+  return v[end]  // says R011
+}
+
+module GuessBrokenInOneOfTwoBlocks
+// One block breaks it, and the loop is in the other.
+fn both(n: u32, one: fn(), two: fn()) { for i in 0..n { one() two() } }
+fn f(n: u32) -> u32 {
+  let v = stack([u32; 2])
+  var end: u32 = 0
+  both(n = n, one = () { end = min(end + 1, 1000) }, two = () {
+    var sum: u32 = 0
+    for j in 0..n { wrap(sum += j) }
+    v[0] = sum
+  })
+  return v[end]  // says R011
+}
