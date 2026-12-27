@@ -4,16 +4,20 @@ seed 7
 
 1    gamepad 1 triton
 30   stick 1 left 1 0
+90   press 1 north
+91   release 1 north
 120  stick 1 left 0 -1
 200  stick 1 left 0 0
 210  press 1 south
 214  release 1 south
+240  press 1 north
+241  release 1 north
 260  press 1 left
 330  release 1 left
 340  press 1 east
 346  release 1 east
 400  stick 1 left -0.7 0.7
 520  stick 1 left 0 0
-600  holds nightshift 5ecd3aa4cf670720323886e66b0ba1c5
-900  holds nightshift 92399c938ae0406ab9bee49232cc50ad
+600  holds nightshift 5b904aab1ce9b3f746b680f940c90d32
+900  holds nightshift 748e823490e561cd7c6e5eff0c9a777c
 900  end

@@ -1,0 +1,181 @@
+/// Water on the land, and the soil that it takes along, on a grid without an edge. Both only go from a cell to the next
+/// one, in whole numbers, so none of it is ever lost.
+///
+/// A step reads what was and gives every cell what goes between it and its four neighbours. Both cells of a pair work
+/// that out for themselves and come to the same number with opposite signs. So the order of the cells does not matter:
+/// several cores share the rows, and the card can do the same step.
+module Rivers
+import Lattices
+
+/// The grid is so many cells wide and high.
+export const across = 128
+const last = across - 1
+/// How far the ground can go from the level of the sea, and how much water a cell can have, in 1/65536 of a hill.
+export const highest = 1 << 27
+export const deepest = 1 << 28
+
+/// How much water goes to another cell, or comes from there if it is negative. A cell gives a quarter of its water at
+/// most to each side, so never more than it has, and so little of the difference that nothing swings.
+export fn flow(
+  top: i32 in -highest..=highest + deepest,
+  water: i32 in 0..=deepest,
+  to_top: i32 in -highest..=highest + deepest,
+  to_water: i32 in 0..=deepest,
+) -> i32 in -deepest / 4..=deepest / 4 {
+  return if top > to_top then min(water >> 2, (top - to_top) >> 3) else -min(to_water >> 2, (to_top - top) >> 3)
+}
+
+/// How much soil that water takes along: the more the more water goes and the steeper it goes down. Uphill it takes
+/// none.
+export fn soil(
+  flow: i32 in -deepest / 4..=deepest / 4,
+  ground: i32 in -highest..=highest,
+  to_ground: i32 in -highest..=highest,
+) -> i32 in -deepest..=deepest {
+  return if flow > 0 then (if ground > to_ground then min(flow >> 7, (ground - to_ground) >> 5) else 0)
+      else (if to_ground > ground then -min((-flow) >> 7, (to_ground - ground) >> 5) else 0)
+}
+
+/// Makes one step of the row [y] of [was_ground] and [was_water] in [ground] and [water].
+export fn step(
+  ground: &[i32 in -highest..=highest; across],
+  water: &[i32 in 0..=deepest; across],
+  y: i32 in 0..across,
+  was_ground: [[i32 in -highest..=highest; across]; across],
+  was_water: [[i32 in 0..=deepest; across]; across],
+) {
+  let (up, down) = ((y + last) & last, (y + 1) & last)
+  // The row once more with what lies beyond its two ends, so that the loop over it reads only neighbours in memory.
+  let g = stack([i32 in -highest..=highest; across + 2])
+  let w = stack([i32 in 0..=deepest; across + 2])
+  for x in 0..across {
+    g[x + 1] = was_ground[y][x]
+    w[x + 1] = was_water[y][x]
+  }
+  g[0] = was_ground[y][last]
+  w[0] = was_water[y][last]
+  g[across + 1] = was_ground[y][0]
+  w[across + 1] = was_water[y][0]
+  for x in 0..across {
+    let own = g[x + 1]
+    let wet = w[x + 1]
+    let top = own + wet
+    let gu = was_ground[up][x]
+    let wu = was_water[up][x]
+    let gd = was_ground[down][x]
+    let wd = was_water[down][x]
+    let west = flow(top = top, water = wet, to_top = g[x] + w[x], to_water = w[x])
+    let east = flow(top = top, water = wet, to_top = g[x + 2] + w[x + 2], to_water = w[x + 2])
+    let north = flow(top = top, water = wet, to_top = gu + wu, to_water = wu)
+    let south = flow(top = top, water = wet, to_top = gd + wd, to_water = wd)
+    // Nothing is cut off here unless a cell leaves its range, and then the sums of the world do not come out.
+    water[x] = clamp(wet - west - east - north - south)
+    ground[x] = clamp(
+      own
+          - soil(flow = west, ground = own, to_ground = g[x])
+          - soil(flow = east, ground = own, to_ground = g[x + 2])
+          - soil(flow = north, ground = own, to_ground = gu)
+          - soil(flow = south, ground = own, to_ground = gd),
+    )
+  }
+}
+
+/// What a cell has: its ground and its water.
+export struct Cell { ground: i32 water: i32 }
+
+// What the test below needs of a world.
+struct Grids {
+  ground: [[i32 in -highest..=highest; across]; across]
+  water: [[i32 in 0..=deepest; across]; across]
+  was_ground: [[i32 in -highest..=highest; across]; across]
+  was_water: [[i32 in 0..=deepest; across]; across]
+}
+
+/// The first cell of the row [y] in which [step] and a plain way come to something else, and what that came to. The
+/// plain way goes over the cells that have something to give, and hands each neighbour its part.
+export fn differs(
+  y: i32 in 0..across,
+  ground: [[i32 in -highest..=highest; across]; across],
+  water: [[i32 in 0..=deepest; across]; across],
+  was_ground: [[i32 in -highest..=highest; across]; across],
+  was_water: [[i32 in 0..=deepest; across]; across],
+) -> Difference? {
+  let all = stack([Cell; across])
+  for x in 0..across { all[x] = Cell(ground = was_ground[y][x], water = was_water[y][x]) }
+  for dy in -1..=1 {
+    let from = (y + dy) & last
+    for x in 0..across {
+      let own = was_ground[from][x]
+      let wet = was_water[from][x]
+      for side in 0..4 {
+        let nx = if side == 0 then (x + last) & last else if side == 1 then (x + 1) & last else x
+        let ny = if side == 2 then (from + last) & last else if side == 3 then (from + 1) & last else from
+        let fall = own + wet - was_ground[ny][nx] - was_water[ny][nx]
+        if fall <= 0 { continue }
+        let gives = min(wet / 4, fall / 8)
+        let steep = own - was_ground[ny][nx]
+        let takes = if steep > 0 then min(gives / 128, steep / 32) else 0
+        if from == y { all[x] = Cell(ground = wrap(all[x].ground - takes), water = wrap(all[x].water - gives)) }
+        if ny == y { all[nx] = Cell(ground = wrap(all[nx].ground + takes), water = wrap(all[nx].water + gives)) }
+      }
+    }
+  }
+  for x in 0..across {
+    let made = Cell(ground = ground[y][x], water = water[y][x])
+    if all[x] != made { return Difference(x = x, plain = all[x], made = made) }
+  }
+  return none
+}
+export struct Difference { x: i32 plain: Cell made: Cell }
+
+/// All that lies in the cells of one kind.
+export positional fn whole_ground(of: [[i32 in -highest..=highest; across]; across]) -> i64 {
+  var all: i64 = 0
+  for y in 0..across { wrap(all += sum(for one in of[y] { i64(one) })) }
+  return all
+}
+export positional fn whole_water(of: [[i32 in 0..=deepest; across]; across]) -> i64 {
+  var all: i64 = 0
+  for y in 0..across { wrap(all += sum(for one in of[y] { i64(one) })) }
+  return all
+}
+
+// On any land, with anything between dry ground and deep lakes, nothing is lost and both ways come to the same. One unit
+// of water too much shows in the row where it lies.
+property(seed: u32, rough: u32 in 0..=16, wet: u32 in 0..=16, y: i32 in 0..across) {
+  let s = stack(Grids)
+  for v in 0..across {
+    for u in 0..across {
+      let word = Lattices.hash2(seed = seed, x = u, y = v)
+      s.was_ground[v][u] = i32((word & 0xFFFF) >> (16 - rough)) - 20000
+      s.was_water[v][u] = i32((word >> 16) >> (16 - wet))
+    }
+  }
+  for v in 0..across {
+    step(ground = &s.ground[v], water = &s.water[v], y = v, was_ground = s.was_ground, was_water = s.was_water)
+  }
+  whole_ground(s.ground) == whole_ground(s.was_ground)
+  whole_water(s.water) == whole_water(s.was_water)
+  differs(y = y, ground = s.ground, water = s.water, was_ground = s.was_ground, was_water = s.was_water) == none
+  s.water[y][5] = clamp(s.water[y][5] + 1)
+  differs(y = y, ground = s.ground, water = s.water, was_ground = s.was_ground, was_water = s.was_water) != none
+}
+
+// A single high spring on the seam gives a quarter to each side, including
+// the two neighbours on the opposite edges. Check the amounts independently.
+example {
+  let s = stack(Grids)
+  s.was_water[0][0] = 4096
+  s.was_ground[0][0] = 4096
+  for y in 0..across {
+    step(ground = &s.ground[y], water = &s.water[y], y = y, was_ground = s.was_ground, was_water = s.was_water)
+    differs(y = y, ground = s.ground, water = s.water, was_ground = s.was_ground, was_water = s.was_water) == none
+  }
+  s.water[0][0] == 0 and s.ground[0][0] == 4064
+  for side in 0..2 {
+    let i = if side == 0 then 1 else last
+    s.water[i][0] == 1024 and s.water[0][i] == 1024
+    s.ground[i][0] == 8 and s.ground[0][i] == 8
+  }
+  whole_water(s.water) == 4096 and whole_ground(s.ground) == 4096
+}

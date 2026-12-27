@@ -9,6 +9,7 @@
 /// it tries all of them. With folders of their own, some can run beside others, but not `channels` beside `loss`.
 raw module ConsoleTrials takes Arenas, Boots, Bytes, Children, Cpu, Faults, Gates, Memory, Os, Pages, Shell
 import Children
+import Consoles
 import Json
 import JsonRooms
 import Lists
@@ -63,8 +64,8 @@ fn command(start: ptr) -> u32 {
   if any(for one in all where one.text == "--window") {
     try_pictures(&m, &b)
     try_results(&m, &b)
-    try_steps(&m, &b, "short", "ShortSteps", 36)
-    try_steps(&m, &b, "long", "LongSteps", 33)
+    try_shader(&m, &b, "short", "ShortSteps", 36)
+    try_shader(&m, &b, "long", "LongSteps", 33)
   }
   Shell.say(m.room.joined([m.room.decimal(b.wrong), " wrong\n"]))
   return if b.wrong == 0 then 0 else 1
@@ -621,6 +622,21 @@ positional fn try_loss(m: &Shell.Shell, b: &Bench) {
   expect(&m, &b, "a lost session: its own worlds end", ran and is_gone, own)
   let _ = close(&next)
   let _ = close(&first)
+  // The worlds of another puckc: what lies in the store says that they speak an older version.
+  let path = "out/run/boats+tide/console"
+  let notice = m.read(path) else ""
+  let front = m.room.joined(["puck-console ", m.room.decimal(Consoles.version), "\n"])
+  let rest_of = notice[length(front)..] else ""
+  let is_there = Texts.starts_with(text = notice, front = front)
+  let _ = m.write(path, m.room.joined(["puck-console 1\n", rest_of]), false)
+  let last = stack(Talk)
+  let _ = client(&m, &b, &last)
+  let says = "these worlds speak version 1 of the console"
+  let seen = call(&m, &last, "worlds", "")
+  expect(&m, &b, "another version: `worlds` says so", is_there and has(seen, says), seen)
+  let told = lines(&m, &last, "Tide.fish")
+  expect(&m, &b, "another version: a line is refused at once", has(told, says), told)
+  let _ = close(&last)
   put(&m, &node, "quit")
   let _ = close(&node)
 }
@@ -681,7 +697,7 @@ positional fn try_results(m: &Shell.Shell, b: &Bench) {
 }
 
 // The card comes to the same as the tick in each step of `tests/shadertrials/<folder>`, whose module is [module].
-positional fn try_steps(m: &Shell.Shell, b: &Bench, folder: [u8], module: [u8], steps: u32 in 0..=256) {
+positional fn try_shader(m: &Shell.Shell, b: &Bench, folder: [u8], module: [u8], steps: u32 in 0..=256) {
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
   let path = m.room.joined(["\"path\":\"tests/shadertrials/", folder, "\",\"window\":true,\"paused\":true"])
