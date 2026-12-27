@@ -269,6 +269,17 @@ export fn takes(p: &Router, player: u32 in 0..people, control: u32 in 0..Control
   return is_mine or was
 }
 
+/// The buttons of a disconnected gamepad disappear together. A synthetic release could complete a tap.
+export positional fn forget_pad(p: &Router, player: u32 in 0..people) {
+  let own = &p.own[player]
+  for control in Controls.first_button..Controls.first_button + 32 {
+    let keep = ~(1u64 << (control & 63))
+    own.down[control >> 6] = own.down[control >> 6] & keep
+    own.taken[control >> 6] = own.taken[control >> 6] & keep
+  }
+  own.reader.forget_pad(binds = p.binds)
+}
+
 positional fn has_down(own: &Own, control: u32 in 0..Controls.most) -> bool {
   return control == 0 or (own.down[control >> 6] >> (control & 63)) & 1 != 0
 }

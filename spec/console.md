@@ -110,12 +110,15 @@ through the pipe of `--owner` ([ABI §5](abi.md#5-the-hosttable-v1)), which `puc
 127.0.0.1 that the system chooses, and writes `<store>/console` with rights for the user alone:
 
 ```
-puck-console 1
+puck-console <version>
 process <number>
 port <number>
 opened <ns by the clock of the host>
 secret <64 hexadecimal digits>
 ```
+
+These lines are the same in each version, as is what the first message and a refusal look like. So a channel that meets
+another version can say so at once, and says which.
 
 The file goes when the host ends. One of a host that was killed leads to a port where nobody can prove the secret.
 

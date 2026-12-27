@@ -1,0 +1,32 @@
+# Leads all motes over the seam, then one colour after the other, and looks at each view meanwhile. The herd has to
+# come out the same whatever is looked at: without the presses of `west` the last line holds too.
+world cells
+seed 7
+
+1    gamepad 1
+30   stick 1 left 1 -1
+120  press 1 west
+124  release 1 west
+150  stick 1 left -0.4 0.3
+200  press 1 south
+260  press 1 west
+264  release 1 west
+320  release 1 south
+330  press 1 east
+340  press 1 west
+344  release 1 west
+420  release 1 east
+430  press 1 north
+440  press 1 west
+444  release 1 west
+500  press 1 west
+504  release 1 west
+520  release 1 north
+560  press 1 west
+564  release 1 west
+580  stick 1 left 0 0
+600  holds cells 51dede597c4882b93658da48bd898d82
+1400 press 1 west
+1404 release 1 west
+1500 holds cells 74cefa15caeda1e06b22ce1e5e7ca2d2
+1500 end

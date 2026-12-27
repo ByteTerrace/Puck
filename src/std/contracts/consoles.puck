@@ -11,7 +11,8 @@ import Sha256
 import Texts
 import Views
 
-/// The version of all of this. An end that has another one says so and stops.
+/// The version of all of this. An end that has another one says so and stops. So that it can, three things are the same
+/// in each version: a [Notice], the bytes of [Kind.hello] from a channel, and [Kind.refused].
 export const version: u32 = 2
 /// How many operations the node keeps, the ones under way among them.
 export const operations_most: u32 = 64
@@ -486,7 +487,10 @@ export positional fn read_recent(r: &Readers.Reader) -> Recent {
 export const notice_name: [u8] = "/console"
 
 /// What stands there. Whoever can read it is the owner: the host makes it so that no other user can.
-export struct Notice { process: u32 = 0 port: u32 in 0..=65535 = 0 opened: u64 = 0 secret: [u8; secret_bytes] = 0 }
+export struct Notice {
+  version: u32 = 0      /// What the node speaks, which can be another version than [version].
+  process: u32 = 0 port: u32 in 0..=65535 = 0 opened: u64 = 0 secret: [u8; secret_bytes] = 0
+}
 
 export positional fn write_notice(w: &Texts.Writer, it: &Notice) {
   w.write("puck-console ")
@@ -502,12 +506,14 @@ export positional fn write_notice(w: &Texts.Writer, it: &Notice) {
   w.write("\n")
 }
 
-/// Reads what [write_notice] wrote. Returns `false` for any other text.
+/// Reads what [write_notice] wrote, in this version or another one. Returns `false` for any other text.
 export positional fn read_notice(text: [u8], to: &Notice) -> bool {
   let r = stack(Texts.Cursor(rest = text))
   let first = r.read_until('\n') else { return false }
   let rest = stack(Texts.Cursor(rest = first))
-  if not rest.consume_prefix("puck-console ") or Texts.parse_u64(text = rest.rest) != version { return false }
+  if not rest.consume_prefix("puck-console ") { return false }
+  let speaks = Texts.parse_u64(text = rest.rest) else { return false }
+  to.version = speaks else { return false }
   let process = number_after(&r, "process ") else { return false }
   to.process = process else { return false }
   to.port = number_after(&r, "port ") else { return false }
@@ -534,8 +540,17 @@ property(process: u32, port: u32 in 1..=65535, opened: u64, secret: [u8; secret_
   let all = w.written() else { return false }
   let same = stack(Notice)
   read_notice(all, &same) and same.process == process and same.port == port and same.opened == opened
-  same.secret == secret
+  same.secret == secret and same.version == version
   cut >= length(all) or not read_notice(all[0..cut], &same)
+}
+
+example {
+  let one = stack(Notice)
+  let secret = "0000000000000000000000000000000000000000000000000000000000000000"
+  let older = stack(Texts.Writer(to = stack([u8; 256])))
+  for part in stack(["puck-console 1\nprocess 5\nport 6\nopened 7\nsecret ", secret, "\n"]) { older.write(part) }
+  read_notice(older.written() else "", &one) and one.version == 1 and one.process == 5 and one.port == 6
+  not read_notice("puck-console one\nprocess 5\nport 6\nopened 7\nsecret 0\n", &one)
 }
 
 // ---- What the values are
