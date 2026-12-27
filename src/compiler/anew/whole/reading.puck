@@ -26,6 +26,7 @@ import Formerly
 import Grammar
 import Lists
 import Machines
+import Made
 import Modules
 import Ordering
 import Pages
@@ -73,6 +74,7 @@ export struct Read {
   /// What this reading sees and learns of where views lie. Its rows lie in [kept], so they go with it.
   lies: Summaries.Shapes
   seen_lies: u32             // How many of its rows came from other modules.
+  stopped: Made.Stopped      /// Where the reader stopped in bodies.
 }
 
 /// The module that is read: the node [node] of the [tree], among the modules [others] the one with the number [here].
@@ -148,7 +150,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Answering.place(&c)
   Formerly.all(&c)
   let cores = max(given.crew.cores, 1)
-  if not bodies(&c, &to.machine, given.crew, &by) { return false }
+  if not bodies(&c, &to.machine, given.crew, &by, &to.stopped) { return false }
   if length(given.before) > 0 and not Inheriting.all(&c.s, given.before) { return false }
   Establishing.constants(&to.proving, &c)
   // What a call does is part of what a proof knows of it, so the summaries come first.
@@ -282,6 +284,7 @@ positional fn bodies(
   machine: &Machines.Machine,
   crew: Crews.Crew,
   by: &Pages.System,
+  stopped: &Made.Stopped,
 ) -> bool {
   let todo = stack(Lists.List(Spreading.Apart))
   for k in 0..c.s.m.functions.count {
@@ -297,7 +300,7 @@ positional fn bodies(
     let _ = c.s.kept.put_all(&worked, c.s.worked.used())
     c.s.kept.push(&todo, Spreading.Apart(at = k, worked = worked.used()))
   }
-  return Spreading.all(&c, todo.used(), crew, &by)
+  return Spreading.all(&c, todo.used(), crew, &by, &stopped)
 }
 
 // Reads each item behind what it names, and then what stands behind all of them.

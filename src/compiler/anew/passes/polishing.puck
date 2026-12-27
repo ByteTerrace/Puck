@@ -122,6 +122,9 @@ positional fn works(
   let has_secret: &[bool] = notes.zeros(m.symbols.count)
   if length(words) == 0 or not rules(&notes, tables) { return false }
   finds(&m, callees, has_secret)
+  // The guard of a program for ISA 2 is made for every processor, and all that goes into it too. So what it guards, a
+  // root like itself, stays a function of its own.
+  for symbol in order.roots { if let of = &callees[symbol] { of.stays = true } }
   let d = &view_from_pointer(&[Desk], address(words), 1)[0]
   d.m = view_from_pointer(&[Pir.Module], address(m), 1)
   d.tables = tables

@@ -17,6 +17,15 @@ export struct Shown {
   address: u32 = nowhere count: u32 = nowhere of: u32 = 0 writes: bool = false is_there: bool = false
 }
 
+/// [found], which [node] gave as the base of `[..]`, with what it shows read before an index or an end is: a call in
+/// one of those may write where it lies. An array and a population stay where they lie.
+export positional fn taken(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+  if found.is != .place { return found }
+  let is = c.s.row(found.type).is
+  let reads = is.form == .view or (is.form == .plain and is.lanes > 1)
+  return if reads then Settling.load(&c, found, node) else found
+}
+
 export positional fn shown(c: &Writing.Writer, found: Writing.Found, node: u32) -> Shown {
   let d = &c.draft
   if found.is == .place and c.s.row(found.type).is.form == .array {

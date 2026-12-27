@@ -5,6 +5,7 @@ module SecrecyTells
 import Comparables
 import Core
 import Grammar
+import Memory
 import Modules
 import Revealed
 import Said
@@ -41,9 +42,6 @@ struct Walk {
   given: [u32]
   home: u32 = 0           /// The node of the function.
   worst: Worst
-  shown: &[Revealed.Shown] = []  /// What was shown to all so far,
-  until: &[u32] = []             /// up to which step each can still be read through what showed it,
-  showed: u32 = 0                /// and how much of it.
 }
 
 // Takes [why] at the step [at] if it comes before what is taken. A `return` comes last.
@@ -139,8 +137,8 @@ positional fn varies(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) ->
   let is_choice = step.op == .select or Core.is_comparison(step.op) or Core.is_way(step.op)
   if not is_choice and step.count > 0 and SecretShapes.is_never_secret(&types, made) { return true }
   return match step.op {
-    quotient, root, whole_root, saturate, round, round_wrap, to_nearest, to_floor, to_float, count_ones,
-        leading_zeros, trailing_zeros, deposit, gather, checksum, hash, rank, pack, positions, direction {
+    quotient, root, whole_root, saturate, round, round_wrap, to_nearest, to_floor, to_float, count_ones, leading_zeros,
+        trailing_zeros, deposit, gather, checksum, hash, rank, pack, positions, direction {
       true
     }
     divide, remainder {
@@ -314,150 +312,6 @@ positional fn members_made(w: &Walk, types: &Types.Table, at: u32, step: Core.St
   if Secrecies.mask(&w.s, &w.body, step.value) & ~allowed != 0 { find(&w, at, .stored) }
 }
 
-// Whether the memory of the view or place [v] was shown to all before the step [at].
-positional fn was_shown(w: &Walk, at: u32, v: u32) -> bool {
-  if w.showed == 0 or v == nowhere { return false }
-  let to = Revealed.origin(&w.body, v) else { return false }
-  for k in 0..w.showed {
-    if at >= (w.until[k] else greatest(u32)) { continue }
-    if Revealed.is_shown(w.shown[k..sat(k + 1)] else [], to, at) { return true }
-  }
-  return false
-}
-
-// The value that [v] is, or is an atom of.
-positional fn whole_of(b: &Core.Body, v: u32) -> u32 {
-  var at = v
-  while true bound greatest(u32) {
-    let one = b.values[at] else { break }
-    if one.is != .atom { break }
-    at = one.of
-  }
-  return at
-}
-
-// Whether a value of [type] can hold a view.
-positional fn can_show(types: &Types.Table, type: u32) -> bool {
-  let row = types.row(type)
-  return row.is.form == .view or row.is.form == .reference or row.traits & .holds_view != .none
-}
-
-// Whether the call [step] can put a view that it is handed where its caller still has it.
-positional fn can_keep(types: &Types.Table, m: &Modules.Module, step: Core.Step) -> bool {
-  let f = m.functions.get(step.number) else { return true }
-  return any(for param in f.params.each(m.params.used()) {
-    SecretShapes.writes(&types, param.type) and can_show(&types, types.row(param.type).is.of)
-  })
-}
-
-// Whether what stands in the regions of [step] can run more than once: a loop, and a call that is handed blocks.
-positional fn runs_again(step: Core.Step) -> bool {
-  return step.op == .loop or (step.op == .call and step.region != 0)
-}
-
-// Behind which step nobody reads what the step [at] showed to all: the last that reads the view that it gave, or what
-// was made of it. A view that is stored, carried round a loop or handed out of a construct or the function can be read
-// for good. So a buffer can take the next secret once nothing looks at what was revealed of it.
-positional fn read_until(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32) -> u32 {
-  let first = w.body.step(at)
-  let made = stack([u32; 32])
-  var count: u32 = 0
-  for n in 0..first.count {
-    let v = sat(first.value + n)
-    if not can_show(&types, type_of(&w, v)) { continue }
-    made[count] = v else { return greatest(u32) }
-    wrap(count += 1)
-  }
-  if first.op == .call and can_keep(&types, &m, first) { return greatest(u32) }
-  var last = at
-  let steps = u32(min(length(w.body.steps), 1 << 30))
-  for k in sat(at + 1)..max(sat(at + 1), steps) {
-    let step = w.body.step(k)
-    var reads = false
-    for n in 0..step.operands.count {
-      let v = w.body.read(step, n)
-      // To ask how long a view is reads nothing of it.
-      if v == nowhere or Secrecies.is_count(&types, &w.body, v) { continue }
-      let own = whole_of(&w.body, v)
-      if not any(for j in 0..count { made[j] == own }) { continue }
-      reads = true
-      let is_put = n > 0 and (step.op == .store or step.op == .write or step.op == .fill or step.op == .exchange)
-      if is_put or step.op == .leave or step.op == .answer { return greatest(u32) }
-      if step.op == .loop {
-        // What a loop takes along is what its turns begin with.
-        let region = w.body.regions[step.region] else { return greatest(u32) }
-        made[count] = sat(region.params.at + n) else { return greatest(u32) }
-        wrap(count += 1)
-      } else if step.op == .again {
-        // Taken on to the next turn it stays in the loop. One that a turn made itself outlives that.
-        let region = w.body.regions[w.body.step(step.to).region] else { return greatest(u32) }
-        let into = sat(region.params.at + n)
-        if not any(for j in 0..count { made[j] == into }) { return greatest(u32) }
-      }
-    }
-    // A check that fails hands what the variables stand for to its `else`, beside what it reads.
-    if step.op == .check and step.to != nowhere {
-      let region = w.body.regions[w.body.step(step.to).region] else { return greatest(u32) }
-      let other = w.body.regions[region.beside] else { return greatest(u32) }
-      for n in 0..other.params.count {
-        let v = w.body.operands[sat(step.extra + n)] else { continue }
-        let own = whole_of(&w.body, v)
-        if any(for j in 0..count { made[j] == own }) { return greatest(u32) }
-      }
-    }
-    if not reads { continue }
-    if step.op == .call_block or step.op == .call_at or step.op == .call_host { return greatest(u32) }
-    if step.op == .call and can_keep(&types, &m, step) { return greatest(u32) }
-    last = if runs_again(step) then max(k, sat(w.body.behind(k) - 1)) else max(last, k)
-    for n in 0..step.count {
-      let v = sat(step.value + n)
-      let is_within = step.op == .element or step.op == .member or step.op == .whole or step.op == .holding
-      if not is_within and not can_show(&types, type_of(&w, v)) { continue }
-      made[count] = v else { return greatest(u32) }
-      wrap(count += 1)
-    }
-  }
-  // A read within a loop or a block that began behind what showed it can be read again: in the next turns, or when the
-  // call runs the block once more.
-  var until = sat(last + 1)
-  for k in sat(at + 1)..max(sat(at + 1), last) {
-    if not runs_again(w.body.step(k)) { continue }
-    let end = w.body.behind(k)
-    if last < end { until = max(until, end) }
-  }
-  return until
-}
-
-// Holds the step [at] to writing no secret into memory that was shown to all.
-positional fn behind_shown(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, step: Core.Step) {
-  match step.op {
-    store, write, write_release, exchange, fill {
-      if step.flags & .made != .none { return }
-      for k in 1..step.operands.count {
-        if hidden(&w, step, k) and was_shown(&w, at, w.body.read(step, 0)) { find(&w, at, .behind) }
-      }
-    }
-    copy, move_elements {
-      if shows(&w, step, 1) != 0 and was_shown(&w, at, w.body.read(step, 0)) { find(&w, at, .behind) }
-    }
-    call {
-      // A view through which a function writes secrets takes them there.
-      let f = m.functions.get(step.number) else { return }
-      var k: u32 = 0
-      for param in f.params.each(m.params.used()) {
-        if types.row(param.type).is.form == .behaviour { continue }
-        let v = w.body.read(step, k)
-        wrap(k += 1)
-        if SecretShapes.writes(&types, param.type) and SecretShapes.behind(&types, param.type, w.given) != 0
-            and was_shown(&w, at, v) {
-          find(&w, at, .behind)
-        }
-      }
-    }
-    else { }
-  }
-}
-
 // Looks at the step [at] of the function [of].
 positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, of: u32) {
   let step = w.body.step(at)
@@ -560,14 +414,7 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
       )
     }
     address {
-      book.tell(
-        .SEC02,
-        at.start,
-        at.end,
-        Secrecies.secret_place,
-        "",
-        "",
-      )
+      book.tell(.SEC02, at.start, at.end, Secrecies.secret_place, "", "")
     }
     timing {
       book.tell(
@@ -591,24 +438,10 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
       )
     }
     shown {
-      book.tell(
-        .SEC04,
-        at.start,
-        at.end,
-        SecretShapes.shown_to_all,
-        "",
-        "",
-      )
+      book.tell(.SEC04, at.start, at.end, SecretShapes.shown_to_all, "", "")
     }
     written {
-      book.tell(
-        .SEC04,
-        at.start,
-        at.end,
-        SecretShapes.written_public,
-        "",
-        "",
-      )
+      book.tell(.SEC04, at.start, at.end, SecretShapes.written_public, "", "")
     }
     side {
       book.tell(
@@ -664,7 +497,8 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
 }
 
 /// Tells into [book] the first step of [body] that breaks a rule for secrets, by what [s] worked out for it. The body
-/// is the code of the function [of] of [m].
+/// is the code of the function [of] of [m]. What it takes lasts as long as [from] says, and `false` says that this had
+/// not enough.
 export positional fn check(
   s: &Secrecies.Secrecies,
   types: &Types.Table,
@@ -674,26 +508,20 @@ export positional fn check(
   body: &Core.Body,
   tree: &Grammar.Tree,
   book: &Said.Book,
-) {
+  from: &Memory.Source,
+) -> bool {
   // A function that only hands another one on holds no secret, and can still have it handed one.
-  if not s.holds and length(body.handed) == 0 { return }
-  let f = m.functions.get(of) else { return }
+  if not s.holds and length(body.handed) == 0 { return true }
+  let f = m.functions.get(of) else { return true }
   let w = stack(Walk(body = body, s = s, given = [], home = f.node))
-  let shown = stack([Revealed.Shown; 16])
-  let showed = stack([u32; 1])
-  w.shown = shown
-  let until = stack([u32; 16])
-  w.until = until
-  for at in 0..length(body.steps) {
-    look(&w, &types, &m, wrap(at), of)
-    behind_shown(&w, &types, &m, wrap(at), w.body.step(wrap(at)))
-    Revealed.note(&types, &m, others, &w.body, wrap(at), shown, &showed)
-    let now = min(showed[0], 16)
-    if now > w.showed {
-      let read = read_until(&w, &types, &m, wrap(at))
-      for n in w.showed..now { until[n] = read else { break } }
-      w.showed = now
-    }
+  let seen = stack(Revealed.Revealed)
+  if s.holds and not seen.open(&types, &m, others, &body, &from) { return false }
+  for k in 0..length(body.steps) {
+    let at: u32 = wrap(k)
+    look(&w, &types, &m, at, of)
+    if seen.is_written(&s, &types, &m, &body, at) { find(&w, at, .behind) }
   }
+  if seen.room.short { return false }
   if w.worst.step != nowhere { say(&w, &tree, &book) }
+  return true
 }

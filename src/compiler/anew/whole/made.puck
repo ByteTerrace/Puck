@@ -43,6 +43,14 @@ export positional fn base(m: &Modules.Module) -> Base {
   )
 }
 
+/// Where the reader stopped in bodies that cores wrote. Counted and named for now, they stop nothing: a module that
+/// is stopped gets no summaries.
+export struct Stopped {
+  count: u32 = 0
+  node: u32 = 0    /// [Modules.Module.stops_at] of the first of them,
+  what: u32 = 0    /// and its [Modules.Module.stops].
+}
+
 /// What the body of the function [at] wrote.
 export struct Made {
   is_done: bool = false       /// Whether a core wrote it.
@@ -72,6 +80,7 @@ export struct Joined {
   /// The number of each constant of another module that has a row here, by the name of that module and its number there.
   constants: Maps.Map(u64, u32)
   homes: Maps.Map(u32, u32)   // The number among the others of each module, by the name that it has itself.
+  stopped: Stopped = Stopped()
 }
 
 /// Begins to join bodies to the module of [c], which has the rows of its declarations.
@@ -116,9 +125,9 @@ export positional fn join(c: &Writing.Writer, j: &Joined, made: &Made) {
     }
   }
   mistakes(&c, made.mistakes, made.edits, made.words)
-  if c.s.m.stops == 0 {
-    c.s.m.stops = made.stops
-    c.s.m.stops_at = made.stops_at
+  if made.stops != 0 {
+    if j.stopped.count == 0 { j.stopped = Stopped(node = made.stops_at, what = made.stops) }
+    j.stopped.count = sat(j.stopped.count + 1)
   }
 }
 

@@ -7,6 +7,7 @@
 module IselLanes
 import Features
 import IselFloats
+import IselRanges
 import IselWide
 import IselWords
 import Kinds
@@ -171,10 +172,11 @@ positional fn by_lane(s: &Leaves.Work, value: u32, op: Pir.Op, mode: Pir.Mode, a
   lanes_of(&s, a, &x)
   lanes_of(&s, b, &y)
   let out = stack(Lists.List(Lir.Arg))
+  let reach = IselRanges.Reach(first = IselRanges.of(&s, a), second = IselRanges.of(&s, b))
   for k in 0..x.count {
     let one = x.get(k) else { break }
     let other = y.get(k) else (y.get(0) else Lir.number(0))
-    s.room.push(&out, IselWords.binary(&s, op, mode, kind, kind, kind, one, other))
+    s.room.push(&out, IselWords.binary(&s, op, mode, kind, kind, kind, one, other, reach))
   }
   build(&s, value, out.used())
 }
@@ -219,10 +221,11 @@ positional fn divides(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
   lanes_of(&s, a, &x)
   divisor_of(&s, b, &y)
   let out = stack(Lists.List(Lir.Arg))
+  let reach = IselRanges.Reach(first = IselRanges.of(&s, a), second = IselRanges.of(&s, b))
   for k in 0..u32(max(type.lanes, 1)) {
     let one = x.get(k) else (x.get(0) else Lir.number(0))
     let other = y.get(k) else (y.get(0) else Lir.number(0))
-    s.room.push(&out, IselWords.binary(&s, op, .proved, kind, kind, kind, one, other))
+    s.room.push(&out, IselWords.binary(&s, op, .proved, kind, kind, kind, one, other, reach))
   }
   build(&s, value, out.used())
 }
@@ -269,17 +272,15 @@ positional fn by_lane_one(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32) {
   build(&s, value, out.used())
 }
 
-positional fn has(s: &Leaves.Work, asked: Features.Features) -> bool { return Features.has(s.features, asked) }
-
 // Whether there is one instruction for [op] on lanes of [width] bytes by [mode]. `vpmullq` takes its time by MXCSR on
 // Intel's lists, so a function with secrets multiplies words one by one.
 positional fn is_one(s: &Leaves.Work, op: Pir.Op, width: u32, mode: Pir.Mode) -> bool {
   return match op {
     add, subtract { mode != .saturate or width <= 2 }
     multiply {
-      mode != .saturate and (width == 2 or width == 4 or (width == 8 and has(&s, .avx512) and not s.hides))
+      mode != .saturate and (width == 2 or width == 4 or (width == 8 and s.has(.avx512) and not s.hides))
     }
-    least, greatest { width < 8 or has(&s, .avx512) }
+    least, greatest { width < 8 or s.has(.avx512) }
     bits_and, bits_or, bits_xor { true }
     else { false }
   }
@@ -353,7 +354,7 @@ positional fn bits_in(cut: &Cut, tables: &[u8], value: u32) -> u8 {
 /// the first, so that each table takes as many as it can of those that only it reads (the covering of logic by tables,
 /// as for an FPGA; Cong and Ding, FlowMap, 1994, here by the greedy way). One walk over the steps.
 export positional fn fold(s: &Leaves.Work) {
-  if not has(&s, .avx512) { return }
+  if not s.has(.avx512) { return }
   let body = s.body
   let folded: &[u32] = s.room.zeros(length(body.values))
   s.folded = folded
@@ -429,7 +430,7 @@ positional fn reverses(s: &Leaves.Work, value: u32, a: u32) {
     return
   }
   // One instruction takes a lane from anywhere for lanes of 4 bytes, of 2 with AVX-512 and of 1 with VBMI.
-  let single = h.width == 4 or (h.width == 2 and has(&s, .avx512)) or (h.width == 1 and has(&s, .vbmi) and not s.hides)
+  let single = h.width == 4 or (h.width == 2 and s.has(.avx512)) or (h.width == 1 and s.has(.vbmi) and not s.hides)
   let order = stack(Lists.List(u64))
   if single {
     for k in 0..h.lanes { s.room.push(&order, u64(h.lanes - 1 - k)) }
@@ -455,7 +456,7 @@ positional fn shifts(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
   // Down with its sign, a lane of 8 bytes is shifted with AVX-512 alone, and one of 1 byte never. That has rotations
   // of lanes of 4 and 8 bytes too, by one number in both directions and by a count for each lane to the left.
   let rotates = op == .rotate_left or op == .rotate_right
-  let wide = has(&s, .avx512)
+  let wide = s.has(.avx512)
   let is_turned = rotates and wide and h.width >= 4 and (is_fixed or op == .rotate_left)
   let is_signed_down = op == .shift_right and signed and (h.width == 1 or (h.width == 8 and not wide))
   let is_hard = (rotates and not is_turned) or is_signed_down
@@ -617,7 +618,7 @@ positional fn squeezes(s: &Leaves.Work, value: u32, a: u32, bits: u32) {
 // list says that these take the same time for all operands, and [bits] may be a secret.
 positional fn packs(s: &Leaves.Work, value: u32, a: u32, bits: u32) -> bool {
   let h = shape_of(&s, s.type_of(value))
-  if h.pieces != 1 or h.bytes < 16 or s.hides or not has(&s, if h.width >= 4 then .avx512 else .vbmi2) { return false }
+  if h.pieces != 1 or h.bytes < 16 or s.hides or not s.has(if h.width >= 4 then .avx512 else .vbmi2) { return false }
   let ins = Lir.Ins(op = .vector_pack, size = h.bytes, disp = wrap(i32(h.width)))
   s.set(value, [made(&s, ins, h.bytes, [s.leaf(a, 0), s.leaf(bits, 0)])])
   return true
@@ -720,7 +721,7 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
     }
     lanes_ones {
       // One result for each 8 bytes, whatever the lanes.
-      if has(&s, .vpopcntdq) and not s.hides and h.bytes >= 16 {
+      if s.has(.vpopcntdq) and not s.hides and h.bytes >= 16 {
         leafwise_one(&s, value, said(.vector_unary, op, 8, false, h.bytes, 0), a)
       } else {
         by_halves(&s, value, a, true)
@@ -755,7 +756,7 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
       let join: Pir.Op = if op == .lanes_total then .add else .least
       for k in 1..x.count {
         let one = x.get(k) else { break }
-        found = IselWords.binary(&s, join, .wrap, kind, kind, kind, found, one)
+        found = IselWords.binary(&s, join, .wrap, kind, kind, kind, found, one, IselRanges.Reach())
       }
       s.set(value, [found])
     }
@@ -805,7 +806,7 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
       }
     }
     lanes_zeros {
-      if has(&s, .avx512) and not s.hides and Leaves.is_packed(of) and h.width >= 4 {
+      if s.has(.avx512) and not s.hides and Leaves.is_packed(of) and h.width >= 4 {
         leafwise_one(&s, value, said(.vector_unary, op, h.width, false, h.bytes, 0), a)
       } else {
         by_lane_one(&s, value, .leading_zeros, a)
@@ -905,7 +906,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     return true
   }
   // A table that a pass in front made (`Pir.Op.table`).
-  if op == .table and has(&s, .avx512) and Leaves.is_packed(gives) {
+  if op == .table and s.has(.avx512) and Leaves.is_packed(gives) {
     tabled(&s, value, Leaves.Ternary(a = a, b = b, c = c, table = wrap(u8(step.number & 255))))
     return true
   }
@@ -995,7 +996,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     }
   } else if op == .clamp {
     let signed = gives.kind.is_signed()
-    if h.width < 8 or has(&s, .avx512) {
+    if h.width < 8 or s.has(.avx512) {
       let out = stack(Lists.List(Lir.Arg))
       for p in 0..h.pieces {
         let up = made(&s, said(.vector, .greatest, h.width, signed, h.bytes, 0), h.bytes, [s.leaf(a, p), s.leaf(b, p)])

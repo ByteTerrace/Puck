@@ -328,7 +328,7 @@ positional fn target(w: &Work, binding: [u8], by: u32) -> u32 {
     let has_one = first_position(for k in w.chosen where (w.sheets[k].name else "") == one.name) else Blueprints.none
     if has_one == Blueprints.none { continue }
     if found != Blueprints.none {
-      let first = modules[found].name else ""
+      let first = w.sheets[found].name else ""
       let place = w.world.tree.span(w.instances()[has_one].at else w.world.at)
       let say = "Two modules implement `{a}` here\nnote: `{b}` sees `{c}` and `{d}`.\nhelp: Choose one for `{a}`."
       let importer = w.sheets[by].name else ""
@@ -338,7 +338,8 @@ positional fn target(w: &Work, binding: [u8], by: u32) -> u32 {
       }
       return found
     }
-    found = i
+    // The sheet of that instance: one with numbers of its own has its own code and input rate.
+    found = w.chosen[has_one] else i
   }
   if found == Blueprints.none { w.unbound(binding, w.sheets[by].name else "") }
   return found

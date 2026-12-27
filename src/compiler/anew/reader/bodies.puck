@@ -1781,6 +1781,7 @@ positional fn element(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found
     let _ = expression(&c, at, 0)
     return found
   }
+  found = Indexing.taken(&c, found, base)
   let by = Indexing.counted_by(&c, found)
   var which = nowhere
   if by == 0 {
@@ -1802,7 +1803,7 @@ export positional fn index(c: &Writing.Writer, node: u32) -> u32 {
 
 positional fn slice(c: &Writing.Writer, node: u32) -> Writing.Found {
   let base = c.s.first(node)
-  let found = expression(&c, base, 0)
+  let found = Indexing.taken(&c, expression(&c, base, 0), base)
   let one = c.s.part(node, 1)
   let two = c.s.part(node, 2)
   var from = nowhere

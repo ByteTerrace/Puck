@@ -267,8 +267,15 @@ positional fn back(c: &Writing.Writer, base: Made.Base) {
 }
 
 /// Reads the bodies [todo] of the module of [c] on the cores of [crew], which take their memory from [by], and joins
-/// what they made in the order of [todo]. Returns `false` if there is no memory.
-export positional fn all(c: &Writing.Writer, todo: [Apart], crew: Crews.Crew, by: &Pages.System) -> bool {
+/// what they made in the order of [todo]. Says in [stopped] where the reader stopped. Returns `false` if there is no
+/// memory.
+export positional fn all(
+  c: &Writing.Writer,
+  todo: [Apart],
+  crew: Crews.Crew,
+  by: &Pages.System,
+  stopped: &Made.Stopped,
+) -> bool {
   if length(todo) > most {
     c.s.stop(c.s.node, "Too many functions in this module to read in parallel")
     return true
@@ -307,6 +314,7 @@ export positional fn all(c: &Writing.Writer, todo: [Apart], crew: Crews.Crew, by
     }
     Made.join(&c, &j, &made)
   }
+  stopped = j.stopped
   for k in 0..length(hands) {
     let hand = &hands[k]
     close(&hand)
