@@ -7,7 +7,7 @@
 ///     input level: [u8]                      // the bytes of a file that is given at the start
 ///     input net: Tide.cast                   // a question to another world
 module Feeding
-import Asking
+import Enquiring
 import Constants
 import Core
 import Edges
@@ -52,7 +52,7 @@ positional fn typed(
     if c.s.count(own.node) > 1 { no_default(&c, own.node) }
     own.type = asked
     if c.s.kind(node) != .ArrayType or not c.s.is_known(asked) { return }
-    let count = Typing.counted(&c.s, c.s.part(node, 1), Asking.most_places)
+    let count = Typing.counted(&c.s, c.s.part(node, 1), Enquiring.most_places)
     own.type = if count == 0 then c.s.desk.unknown
         else c.s.typed(Types.Type(form = .array, of = asked, count = c.s.row(count).is.count))
     return

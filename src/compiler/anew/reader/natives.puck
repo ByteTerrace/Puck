@@ -271,7 +271,12 @@ positional fn bits_counted(
   if found.is == .broken { return found }
   let kind = Operators.kind_of(&c, found.type)
   if not kind.is_integer() or Operators.lanes_of(&c, found.type) != 1 { return no_whole(&c, found, x) }
-  let one = held(&c, found, found.type, x)
+  var one = held(&c, found, found.type, x)
+  // A conversion that loses nothing hands its operand on, which the count has to see in the width of what it gives.
+  if one.is == .value and Operators.kind_of(&c, c.draft.type_of(one.value)) != kind {
+    let narrow = c.draft.pure(Core.Step(op = .wrap, type = Operators.bare(&c, found.type)), stack([one.value]))
+    one = Operators.value(&c, narrow, found.type)
+  }
   let op: Core.Op = if own.op == .count_ones then .count_ones
       else if own.op == .leading_zeros then .leading_zeros
       else .trailing_zeros

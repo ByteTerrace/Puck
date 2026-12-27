@@ -32,107 +32,107 @@ import Types
 
 const nowhere: u32 = Core.nowhere
 
-// Whether a value of [type] is an address that is no view's.
-positional fn is_bare(types: &Types.Table, type: u32) -> bool {
-  let row = types.row(type)
-  return row.is.form == .plain and row.is.kind == .ptr
-}
-
-// What the declaration of [f] says of the memory that it gives back.
-positional fn declared(types: &Types.Table, m: &Modules.Module, f: Modules.Function) -> Summaries.Whole {
-  var made = Summaries.Whole()
+// Puts what the declaration of [f] says of the memory that it gives back into [to]. Returns how many sentences that is.
+positional fn declared(types: &Types.Table, m: &Modules.Module, f: Modules.Function, to: &[Summaries.Said]) -> u32 {
+  var count: u32 = 0
   for end in f.ends.each(m.ends.used()) {
     // The path is the members from the parameter on, each one more than its number.
-    var path: u32 = 0
-    for step in types.types(end.path) { path = Abodes.extended(path, step) }
-    made.ends = Summaries.entered(made.ends, Summaries.entry(end.param, false, path))
-    if end.since != nowhere { made.since = sat(end.since + 1) }
+    var path: u128 = 0
+    for step in types.types(end.path) { path = Abodes.pushed(path, step) }
+    let what = Summaries.Entry(outer = wrap(u64(path & 0xFFFFFFFFFFFFFFFF)), rest = u64(min(end.param, 14)))
+    let since: u64 = if end.since != nowhere then u64(end.since) + 1 else 0
+    to[count] = Summaries.Said(what = Summaries.as_said(what, .ends), by = Summaries.Entry(outer = since)) else { break }
+    wrap(count += 1)
   }
-  return made
+  return count
 }
 
-// Puts rows for the summary of the function [at] into the module, which says nothing yet, and of one whose code
-// nobody reads that it keeps all.
-positional fn open_rows(types: &Types.Table, m: &Modules.Module, at: u32, keep: &Supplies.Supply) {
-  let f = m.functions.get(at) else { return }
-  if f.marks & .imported != .none { return }
-  let is_read = Callorder.has_code(&m, at)
-  if not is_read and f.ends.count == 0 { return }
-  var whole = declared(&types, &m, f)
-  if not is_read { whole.result = Summaries.params }
+// Whether [all] has the sentence [one].
+positional fn has(all: [Modules.Kept], one: Modules.Kept) -> bool {
+  return any(for had in all {
+    had.words.x == one.words.x and had.words.y == one.words.y and had.words.z == one.words.z
+        and had.words.w == one.words.w
+  })
+}
+
+// Has the function [at] of [m] say [made] beside what it said, which only grows where functions call each other. Returns
+// whether that is more.
+positional fn says(m: &Modules.Module, at: u32, made: [Modules.Kept], keep: &Supplies.Supply) -> bool {
+  let f = m.functions.get(at) else { return false }
+  let had = f.keeps.of(m.kept.used()) else []
+  if not any(for one in made { not has(had, one) }) or length(had) >= Lifetimes.most_said { return false }
   let first = m.kept.count
-  for k in 0..5 { keep.push(&m.kept, Summaries.row_of(whole, k)) }
-  for _ in 0..min(f.params.count, 16) {
-    let each = if is_read then Summaries.Each()
-        else Summaries.Each(into = Summaries.outer, shown = Summaries.outer)
-    keep.push(&m.kept, Summaries.row_for(each))
+  let before = u32(length(had))
+  for k in 0..before {
+    let one = m.kept.get(i64(f.keeps.at) + k) else { break }
+    keep.push(&m.kept, one)
+  }
+  for one in made {
+    if m.kept.count - first >= Lifetimes.most_said { break }
+    let so_far = m.kept.used()[first..] else []
+    if not has(so_far, one) { keep.push(&m.kept, one) }
   }
   if let row = &m.functions.used()[at] { row.keeps = Spans.since(at = first, end = m.kept.count) }
+  return true
 }
 
-// Writes what [l] found of the function [at] into its rows. Returns whether that is more than they said.
+// Has a function whose code nobody reads say what its declaration does.
+positional fn open_rows(types: &Types.Table, m: &Modules.Module, at: u32, keep: &Supplies.Supply) {
+  let f = m.functions.get(at) else { return }
+  if f.marks & .imported != .none or Callorder.has_code(&m, at) { return }
+  let all = stack([Summaries.Said; 16])
+  let rows = stack([Modules.Kept; 16])
+  let count = min(declared(&types, &m, f, all), 16)
+  for k in 0..count { rows[k] = Summaries.row_of(all[k]) }
+  let _ = says(&m, at, rows[0..count], &keep)
+}
+
+// Has the function [at] say what [l] found. Returns whether that is more than it said.
 positional fn publish(
   types: &Types.Table,
   m: &Modules.Module,
   at: u32,
   l: &Lifetimes.Lifetimes,
   reveals: u64,
+  keep: &Supplies.Supply,
 ) -> bool {
   let f = m.functions.get(at) else { return false }
-  var whole = declared(&types, &m, f)
-  whole.result = whole.result | l.result
-  for k in 0..Summaries.most_entries {
-    let ends = Summaries.entry_at(l.ends, k)
-    if ends != 0 { whole.ends = Summaries.entered(whole.ends, ends) }
-    let late = Summaries.entry_at(l.late, k)
-    if late != 0 { whole.late = Summaries.entered(whole.late, late) }
-    let read = Summaries.entry_at(l.reads, k)
-    if read != 0 { whole.reads = Summaries.entered(whole.reads, read) }
+  let rows = stack([Modules.Kept; 64])
+  let all = stack([Summaries.Said; 64])
+  all[0] = Summaries.Said(what = Summaries.as_said(Summaries.Entry(), .read))
+  var count: u32 = sat(declared(&types, &m, f, &all[1..]) + 1)
+  for n in 0..min(f.params.count, 16) {
+    let shows = ((reveals >> n) & 1) | (((reveals >> (n + 16)) & 1) << 1)
+    if shows == 0 { continue }
+    let what = Summaries.as_said(Summaries.Entry(rest = n), .reveals)
+    all[count] = Summaries.Said(what = what, by = Summaries.Entry(rest = shows)) else { break }
+    wrap(count += 1)
   }
-  if whole.since == 0 { whole.since = l.since }
-  // That it writes where it gives back says to a caller that what is read there later is something else.
-  var ends = u64x4(0)
-  for k in 0..Summaries.most_entries {
-    let had = Summaries.entry_at(whole.ends, k)
-    if had == 0 { continue }
-    let is_written = l.wrote & Abodes.bit(had & 0xF) != 0
-    ends = Summaries.entered(ends, had | (if is_written then 0x40u32 else 0))
-  }
-  whole.ends = ends
-  for k in 0..4u32 {
-    let moved = Summaries.word_at(l.moves, k)
-    if moved != 0 { whole.moves = Summaries.added(whole.moves, moved) }
-  }
-  // One that takes a bare address may have put it anywhere.
+  // One that takes a bare address may have put all that it was handed anywhere.
   var is_raw = false
-  for k in 0..f.params.count {
-    let param = m.params.get(sat(i64(f.params.at) + k)) else Modules.Param()
-    if is_bare(&types, param.type) { is_raw = true }
+  for n in 0..f.params.count {
+    let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
+    let row = types.row(param.type)
+    if row.is.form == .plain and row.is.kind == .ptr { is_raw = true }
   }
-  var is_new = false
-  for k in 0..f.keeps.count {
-    var made = Modules.Kept()
-    if k < 5 {
-      made = Summaries.row_of(whole, k)
-    } else {
-      var each = l.each(wrap(k - 5))
-      let nth = u32(min(k - 5, 15))
-      each.reveals = ((reveals >> nth) & 1) | (((reveals >> (nth + 16)) & 1) << 1)
-      if is_raw {
-        each.into = each.into | Summaries.outer
-        each.shown = each.shown | Summaries.outer
+  if is_raw {
+    let what = Summaries.as_said(Summaries.Entry(rest = Summaries.outside), .puts)
+    for n in 0..min(f.params.count, 14) {
+      let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
+      let row = types.row(param.type)
+      if not Summaries.leads(&types, param.type) or (row.is.form == .plain and row.is.kind == .ptr) { continue }
+      for by in stack([Summaries.present | n, Summaries.present | Summaries.shown | n]) {
+        all[count] = Summaries.Said(what = what, by = Summaries.Entry(rest = by)) else { break }
+        wrap(count += 1)
       }
-      made = Summaries.row_for(each)
-    }
-    let place = u64(f.keeps.at) + k
-    let had = m.kept.used()[place] else { continue }
-    let is_same = had.words.x == made.words.x and had.words.y == made.words.y
-    if not is_same or had.words.z != made.words.z or had.words.w != made.words.w {
-      m.kept.used()[place] = made else { continue }
-      is_new = true
     }
   }
-  return is_new
+  for k in 0..min(l.says, 64) {
+    all[count] = l.said[k] else { break }
+    wrap(count += 1)
+  }
+  for k in 0..min(count, 64) { rows[k] = Summaries.row_of(all[k]) }
+  return says(&m, at, rows[0..min(count, 64)], &keep)
 }
 
 // Whether a function of [group] calls one of it.
@@ -156,11 +156,11 @@ positional fn keeps(
   let f = m.functions.get(at) else { return false }
   let body = stack(Core.Body)
   if not Core.show(&m.core, f.code, &body) { return false }
-  let l = stack(Lifetimes.Lifetimes(body = body))
+  let l = stack(Lifetimes.Lifetimes)
   let had = facts.count
   if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return false }
   let reveals = Revealed.of_params(&types, &m, others, &body)
-  let is_new = publish(&types, &m, at, &l, reveals)
+  let is_new = publish(&types, &m, at, &l, reveals, &keep)
   return is_new or facts.count != had
 }
 
@@ -234,7 +234,7 @@ export positional fn function(
   if not s.work(&types, &m, at, &body, [], &from) { return false }
   SecrecyTells.check(&s, &types, &m, others, at, &body, &tree, &book)
   Comparables.check(&types, &m, &body, &tree, &book)
-  let l = stack(Lifetimes.Lifetimes(body = body))
+  let l = stack(Lifetimes.Lifetimes)
   if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return false }
   LifetimeTells.tell(&l, &types, &m, at, &tree, &book)
   return true

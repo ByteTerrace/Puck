@@ -6,7 +6,7 @@
 /// The question asked most is what a type node says, up to a million times: a few maps and rows for each.
 module Typing
 import Amounts
-import Asking
+import Enquiring
 import Bounds
 import Core
 import Desks
@@ -536,7 +536,7 @@ positional fn named(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Des
     return asked(&s, node, what)
   }
   if words == 1 and given == 0 {
-    if first == Asking.word
+    if first == Enquiring.word
         and what.means == .nothing
         and (at == .parameter or s.kind(s.tree.parent(node)) == .RangedType) {
       return s.plain(.u32)
@@ -580,7 +580,7 @@ export positional fn asked(s: &Subjects.Subject, node: u32, there: Meant) -> u32
     )
     return s.desk.unknown
   }
-  let made = Asking.record_of(&s, there.home, at)
+  let made = Enquiring.record_of(&s, there.home, at)
   if made != 0 { return made }
   s.tell(
     .T036,

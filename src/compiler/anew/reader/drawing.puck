@@ -504,11 +504,54 @@ export positional fn all(c: &Writing.Writer) {
     sat(words += u64(pass.elements) * pass.words)
     var frame = pass.kernel != nowhere or pass.first_word != 0
     for own in stack([pass.kernel, pass.vertex, pass.fragment]) {
+      if own != nowhere { bare_constants(&c, own) }
+    }
+    for own in stack([pass.kernel, pass.vertex, pass.fragment]) {
       if own != nowhere { frame = walk(&c, own, &read) or frame }
     }
     pass.frame = frame
   }
   lay_out(&c, &read)
+}
+
+// Tells each constant that the stage [at] counts or compares with as it stands, whose type no shader has. `shown` gives
+// it one.
+positional fn bare_constants(c: &Writing.Writer, at: u32) {
+  let f = c.s.m.functions.get(at) else { return }
+  if f.node == nowhere { return }
+  for node in f.node..max(f.node, c.s.tree.node(f.node).next) {
+    if c.s.kind(node) != .Binary { continue }
+    let left = c.s.part(node, 0)
+    let right = c.s.part(node, 1)
+    bare(&c, left, right)
+    bare(&c, right, left)
+  }
+}
+
+positional fn bare(c: &Writing.Writer, node: u32, other: u32) {
+  if node == nowhere or other == nowhere or c.s.kind(node) != .Name { return }
+  let what = c.s.meaning(c.s.name(node, 0))
+  if what.means != .constant { return }
+  let own = c.s.m.constants.get(what.at) else { return }
+  let is = c.s.row(own.type).is
+  if is.form == .plain and is.kind.is_integer() and is.kind.bytes() < 4 {
+    c.s.tell(
+      .E003,
+      node,
+      "A shader has no numbers of the type that `{a}` holds\nhelp: `shown` converts them.\nsuggestion: shown({a})",
+      c.s.word(node, 0),
+      "",
+    )
+  } else if is.form == .choice and is.marks & .set == .none and c.s.kind(other) == .Invoke
+      and c.s.word(other, 0) == "shown" {
+    c.s.tell(
+      .T001,
+      node,
+      "`{a}` has no type that a shader has\nhelp: `shown` converts it.\nsuggestion: shown({a})",
+      c.s.word(node, 0),
+      "",
+    )
+  }
 }
 
 // The step that makes the place from which all members and elements on the way are taken, through a snapshot.

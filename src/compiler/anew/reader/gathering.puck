@@ -14,7 +14,7 @@ import Edges
 import Indexing
 import Lists
 import Operators
-import Referring
+import Designating
 import Settling
 import Turnings
 import Typing
@@ -105,7 +105,9 @@ export positional fn no_query(c: &Writing.Writer, node: u32) {
     c.s.tell(
       .E002,
       node,
-      "A constant cannot run a loop for `{a}`\nhelp: Run the loop in a function or write its result here.",
+      if c.s.kind(node) == .Match
+          then "A constant cannot contain a `{a}`\nhelp: Make the choice in a function or write its result here."
+          else "A constant cannot run a loop for `{a}`\nhelp: Run the loop in a function or write its result here.",
       name,
       "",
     )
@@ -458,7 +460,7 @@ export positional fn own_item(c: &Writing.Writer, q: &Query) -> Writing.Found {
   if not q.over.is_right { return c.broken() }
   let token = if q.parts.second == nowhere then q.parts.names else q.parts.second
   let name = d.find(c.s.run(c.s.tree.tokens.text(token)))
-  if name != nowhere { return Referring.of_local(&c, name, q.node) }
+  if name != nowhere { return Designating.of_local(&c, name, q.node) }
   let i = q.turns.i
   if q.over.over == .numbers { return Operators.value(&c, i, q.over.type) }
   if q.over.over == .table { return Constants.element(&c, q.over.found, q.parts.from, i) }

@@ -5,7 +5,7 @@
 ///
 /// The reader writes such code as any other and asks for it to be run ([Reckoning.run_or_ask]). One run for each number
 /// that takes one.
-module Running
+module Evaluating
 import Constants
 import Core
 import Edges

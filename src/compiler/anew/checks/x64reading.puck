@@ -31,6 +31,7 @@ const with_compare: u8 = 7
 const widened: u128 = Instructions.letters("movzx")
 const widened_signed: u128 = Instructions.letters("movsx")
 const tests: u128 = Instructions.letters("test")
+const chosen_by: u128 = Instructions.letters("cmov$c")
 // Which of the sixteen conditions `jne` is.
 const unequal: u8 = 5
 const rsp: u8 = 4
@@ -148,6 +149,8 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     if name != address_of {
       if to.has_base { to.address = to.address | one(to.base) }
       if to.has_index { to.address = to.address | one(to.index) }
+      // A mask says which lanes of the memory are touched.
+      if i.veil & Instructions.masked != 0 { to.address = to.address | one(48 + (i.veil & Instructions.masked)) }
     }
   }
   let first = operand(r, i, 0)
@@ -179,6 +182,7 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.is_number = true
     to.value = 0
   }
+  to.chooses = name == chosen_by
   // A write of 1 or 2 bytes of a general register, and of a part of a vector register from another one without VEX,
   // leaves the rest.
   let is_merged = is_scalar(first) and not i.memory and not i.vex and not i.evex

@@ -8,7 +8,7 @@ module Bodies
 import Applications
 import Assignments
 import Branches
-import Building
+import Constructing
 import Builtins
 import Calling
 import Choosing
@@ -26,6 +26,7 @@ import Intrinsics
 import Invocations
 import Keeping
 import Launches
+import Lending
 import Lettings
 import Lists
 import Matches
@@ -35,7 +36,7 @@ import Operating
 import Operators
 import Pauses
 import People
-import Referring
+import Designating
 import Rooms
 import Scripting
 import Stirring
@@ -320,9 +321,9 @@ positional fn write(c: &Writing.Writer, to: Writing.Found, from: u32, node: u32)
     return
   }
   let is_array = c.s.row(to.type).is.form == .array
-  var found = whole(&c, from, if is_array then Building.cell_of(&c, to.type) else to.type)
+  var found = whole(&c, from, if is_array then Constructing.cell_of(&c, to.type) else to.type)
   // A list that waits is read with what the place takes.
-  let wants = Building.wants_elements(&c, to, found)
+  let wants = Constructing.wants_elements(&c, to, found)
   if wants != 0 { found = expression(&c, found.node, wants) }
   Assignments.fills(&c, to, found, since, node, from)
 }
@@ -383,7 +384,7 @@ positional fn stepped(
   c.sense = sense
   if sum.is == .broken { return nowhere }
   if becomes == .nothing { return stored(&c, sum, type, node) }
-  return stored(&c, Building.cut(&c, sum, becomes, type, around, node), type, around)
+  return stored(&c, Constructing.cut(&c, sum, becomes, type, around, node), type, around)
 }
 
 // ---- Branches
@@ -426,7 +427,7 @@ positional fn branch_there(c: &Writing.Writer, node: u32, test: u32) {
       var there = own
       there.can_miss = false
       there.is_gone = false
-      let _ = Referring.declare(&c, there, token)
+      let _ = Designating.declare(&c, there, token)
       block(&c, body)
       Branches.leaves(&c, asked)
       c.draft.end_names(asked.names)
@@ -551,6 +552,10 @@ positional fn matched(
 ) -> Writing.Found depth most_deep bound greatest(u32) {
   let is_placed = c.in_place == node
   let test = c.s.first(node)
+  if c.is_expression {
+    Gathering.no_query(&c, node)
+    return c.broken()
+  }
   if is_value { Choosing.in_the_middle(&c, node) }
   let asked = stack(Matches.Asked)
   Matches.begins(&c, node, expression(&c, test, 0), want, is_value, &asked)
@@ -638,7 +643,7 @@ positional fn branch_way(
       var there = own
       there.can_miss = false
       there.is_gone = false
-      let _ = Referring.declare(&c, there, sat(c.s.tree.node(test).first + 1))
+      let _ = Designating.declare(&c, there, sat(c.s.tree.node(test).first + 1))
     }
     let way = c.s.part(node, k + 1)
     ways[k] = if c.s.kind(way) == .If then branch_way(&c, inner.at, way, due, is_placed)
@@ -980,7 +985,7 @@ positional fn routed(
       Invocations.not_callable(&c, callee)
       return c.broken()
     }
-    starts { return started(&c, node, Referring.script_place(&c, callee, route.at), args) }
+    starts { return started(&c, node, Designating.script_place(&c, callee, route.at), args) }
     starts_member { return started(&c, node, Launches.member_script(&c, node, led, route.at), args) }
     stops {
       if c.s.count(args) != 0 { unread(&c, args) }
@@ -1316,7 +1321,7 @@ positional fn expressed(c: &Writing.Writer, node: u32, want: u32) -> Writing.Fou
   match c.s.kind(node) {
     Number { return Written.number(&c, node) }
     Text { return Written.text(&c, node) }
-    Name { return Settling.no_address(&c, node, Referring.name(&c, node)) }
+    Name { return Settling.no_address(&c, node, Designating.name(&c, node)) }
     Group {
       if c.s.count(node) == 1 { return expression(&c, c.s.first(node), want) }
       if not Expressing.makes(&c, node, want) { return Settling.waiting(&c, node) }
@@ -1355,13 +1360,13 @@ positional fn expressed(c: &Writing.Writer, node: u32, want: u32) -> Writing.Fou
 
 // A variant with a dot, with the arguments [args] or none.
 positional fn variant(c: &Writing.Writer, node: u32, args: u32, type: u32) -> Writing.Found {
-  let state = stack(Building.begins_variant(&c, node, args, type))
+  let state = stack(Constructing.begins_variant(&c, node, args, type))
   if state.is_done {
     if state.unread { unread(&c, args) }
     return state.made
   }
   let given = expression(&c, state.one, state.wants)
-  return Building.variant(&c, &state, given)
+  return Constructing.variant(&c, &state, given)
 }
 
 // Arguments of a call that was refused are read for what is told of them.
@@ -1458,7 +1463,7 @@ positional fn listed_turns(
     let names = d.locals.count
     let counter = d.number(c.s.plain(.u32), i)
     let own = Draft.Local(node = node, type = c.s.plain(.u32), stands = .value, value = counter, counts = true)
-    let _ = Referring.declare(&c, own, parts.names)
+    let _ = Designating.declare(&c, own, parts.names)
     var given = Writing.Found()
     if is_one {
       given = expression(&c, last, Written.wants_element(&c, &state, last))
@@ -1474,7 +1479,7 @@ positional fn listed_turns(
 }
 
 positional fn members(c: &Writing.Writer, node: u32, args: u32, type: u32, is_said: bool) -> Writing.Found {
-  let state = stack(Building.begins_members(&c, node, args, type, is_said))
+  let state = stack(Constructing.begins_members(&c, node, args, type, is_said))
   if state.is_done {
     if state.unread { unread(&c, args) }
     return state.made
@@ -1482,16 +1487,17 @@ positional fn members(c: &Writing.Writer, node: u32, args: u32, type: u32, is_sa
   for nth in state.order {
     let one = state.taken[nth] else { break }
     if one.node == nowhere { continue }
-    let given = expression(&c, one.node, Building.wants_member(&c, &state, nth))
-    Building.member_given(&c, &state, nth, given)
+    let given = expression(&c, one.node, Constructing.wants_member(&c, &state, nth))
+    Constructing.member_given(&c, &state, nth, given)
   }
-  return Building.members(&c, &state)
+  return Constructing.members(&c, &state)
 }
 
 positional fn unary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
   let sign = c.s.own(node)
   let x = c.s.first(node)
   if sign == "&" {
+    Lending.kept(&c, node)
     let given = expression(&c, x, Operating.wants_borrowed(&c, want))
     return Operating.borrowed(&c, node, given, want)
   }
@@ -1707,7 +1713,7 @@ positional fn slice(c: &Writing.Writer, node: u32) -> Writing.Found {
 // `T(..)` of a declared type.
 positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, want: u32) -> Writing.Found {
   let args = c.s.part(node, 1)
-  let call = Building.built(&c, node, at, home, want)
+  let call = Constructing.built(&c, node, at, home, want)
   match call.what {
     broken {
       unread(&c, args)
@@ -1715,24 +1721,24 @@ positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, want: u32
     }
     record { return members(&c, node, args, call.type, call.is_said) }
     variant {
-      let wants = Building.wants_number(&c, node, call.type, args)
+      let wants = Constructing.wants_number(&c, node, call.type, args)
       if wants == 0 {
         unread(&c, args)
         return c.broken()
       }
       let given = expression(&c, c.s.first(c.s.first(args)), wants)
-      return Building.numbered(&c, node, call.type, given)
+      return Constructing.numbered(&c, node, call.type, given)
     }
     address {
       let given = expression(&c, c.s.first(c.s.first(args)), 0)
-      return Building.at_address(&c, node, call.type, given)
+      return Constructing.at_address(&c, node, call.type, given)
     }
   }
 }
 
 // `T(x)` of a number type.
 positional fn converted(c: &Writing.Writer, node: u32, args: u32, type: u32) -> Writing.Found {
-  let state = stack(Building.begins_convert(&c, node, args, type))
+  let state = stack(Constructing.begins_convert(&c, node, args, type))
   if state.one == nowhere {
     unread(&c, args)
     return c.broken()
@@ -1743,7 +1749,7 @@ positional fn converted(c: &Writing.Writer, node: u32, args: u32, type: u32) -> 
     c.sense = state.sense
     given = again(&c, given, type)
   }
-  return Building.convert(&c, &state, given)
+  return Constructing.convert(&c, &state, given)
 }
 
 // A built-in by its name. A query (`Intrinsics.is_query`) is your `Queries`.

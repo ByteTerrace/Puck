@@ -462,6 +462,7 @@ export positional fn of_struct(c: &Writing.Writer, node: u32, type: u32) -> u32 
   let parts = c.s.parts(type)
   Reckoning.begin(&c)
   c.is_constant = false
+  c.is_expression = false
   for k in 0..length(parts) {
     let own = parts[k]
     // What stays in memory is known by its place, so that its numbers are none that a fact can name.

@@ -110,6 +110,7 @@ export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, no
     if next == 0 { is_right = false } else { type = next }
   }
   if is_right and count > 0 and type == 0 and is_exact { type = type_of_numbers(&c, ways, want, node) }
+  if is_right and want == 0 and c.s.row(type).is.form == .view and not as_long(&c, ways, node) { is_right = false }
   if not is_right or type == 0 {
     // The variables that the ways changed stand for something all the same.
     let _ = d.close(at, [])
@@ -263,6 +264,43 @@ positional fn disturbs(c: &Writing.Writer, node: u32) -> bool {
     }
   }
   return false
+}
+
+// Whether the views that the [ways] give say as much of their length, of which a way that is all of an array, as
+// `v[..]`, says how many elements it has. One that does not is told.
+positional fn as_long(c: &Writing.Writer, ways: [Way], node: u32) -> bool {
+  var first_many: u32 = 0
+  var first_type: u32 = 0
+  var has_first = false
+  for one in ways {
+    if one.left == nowhere { continue }
+    let many = all_of(&c, one.node)
+    let type = one.found.type
+    if not has_first {
+      first_many = many
+      first_type = type
+      has_first = true
+    } else if many != first_many {
+      Operators.apart(&c, first_type, type, node)
+      return false
+    }
+  }
+  return true
+}
+
+// How many elements the array has of which [node] is all, as `v[..]`, or 0 if it is no such slice.
+positional fn all_of(c: &Writing.Writer, node: u32) -> u32 {
+  let one = Typing.ungrouped(&c.s, node)
+  if c.s.kind(one) != .Part or c.s.part(one, 1) != nowhere or c.s.part(one, 2) != nowhere { return 0 }
+  // A constant table shows a view like any other.
+  var root = c.s.first(one)
+  while c.s.kind(root) == .Select or c.s.kind(root) == .Element bound nowhere { root = c.s.first(root) }
+  if c.s.kind(root) != .Name { return 0 }
+  let name = c.s.name(root, 0)
+  if c.draft.find(name) == nowhere and c.s.meaning(name).means == .constant { return 0 }
+  var is = c.s.row(Calling.hint(&c, c.s.first(one))).is
+  if is.form == .reference { is = c.s.row(is.of).is }
+  return if is.form == .array then is.count else 0
 }
 
 /// How many elements the view of [type] shows that the [ways] gave, where all of them show as many and that is known,

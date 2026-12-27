@@ -1,0 +1,189 @@
+/// The door of `puckc check` to the new compiler: modules go in, however many, and what is wrong with them comes out in
+/// words, then what their `example`, `property` and `identity` blocks found.
+///
+///     if not h.open(&m.system) { return }
+///     Examining.add(&m, &h, "src/std/maths/Trig.puck", text, true)     // one for each file
+///     if Examining.check(&h, crew, &told, &m.system) { .. } else { say(h.program.messages.used()) }
+///     h.close()
+///
+/// All modules are read once, in one program, on the cores of the crew, so the same files give the same messages on any
+/// number of them. Each block runs in the interpreter, by itself, with cells that are zeros, so one that faults stops
+/// no other. What a block would do as machine code is not tried here: whoever links the program gets the last check for
+/// secrets of its code.
+///
+/// The cost is that of reading the program, and of each block the steps that it runs.
+raw module Examining
+import Arenas
+import Crews
+import Interpreter
+import Lists
+import Making
+import Modules
+import Pages
+import Paths
+import Pir
+import Shell
+import Sourcing
+import Supplies
+import Trying
+
+// The addresses that the arena of a run begins with.
+const first_bytes: u64 = 1 << 26
+
+// Where the report of a block lies for the interpreter, and its bytes.
+const report_at: u64 = 4096
+const report_bytes: u32 = 4096
+
+// A cell of the interpreter has so many bytes.
+const cell_bytes: u32 = 64
+
+/// How many blocks there were and how many of them did not hold.
+export struct Told {
+  examples: u32 = 0
+  properties: u32 = 0
+  identities: u32 = 0
+  failed: u32 = 0
+}
+
+/// Takes the file [path] with its [text], whose modules are checked if [is_asked] and else only known by name, and
+/// reads the files beside it that its constants take with `file("..")`. The text has to stay as long as [h].
+export positional fn add(m: &Shell.Shell, h: &Making.Making, path: [u8], text: [u8], is_asked: bool) {
+  Making.add(&h, path, text, is_asked)
+  let names = stack(Lists.List([u8]))
+  Sourcing.beside_names(&h.program, path, &names)
+  let folder = Paths.folder_of(path)
+  for name in names.used() {
+    let at: [u8] = if folder == "" then name else m.room.joined([folder, "/", name])
+    if let found = m.read(at) {
+      Making.add_beside(&h, path, name, found, true)
+    } else {
+      Making.add_beside(&h, path, name, "", false)
+    }
+  }
+}
+
+/// Checks all asked modules of [h] and runs their blocks. Returns `false`, with what is wrong in the messages of
+/// [Making.program], if something does not hold.
+export positional fn check(h: &Making.Making, crew: Crews.Crew, told: &Told, by: &Pages.System) -> bool {
+  if not Making.steps(&h, Making.Order(examples = true, crew = crew)) { return false }
+  let working = stack(Arenas.Arena)
+  if not working.open(by = &by, first = first_bytes) {
+    Sourcing.complain(&h.program, "puckc", "the system gives no memory to run the blocks")
+    return false
+  }
+  run_all(&h, &working, &told)
+  working.close()
+  return h.program.wrong == 0
+}
+
+// Runs each block of the program in the interpreter and tells of those that do not hold.
+positional fn run_all(h: &Making.Making, working: &Arenas.Arena, told: &Told) {
+  let room = stack(Supplies.Supply)
+  room.open(&working.source)
+  let m = &h.steps
+  let all = stack(Lists.List(Trying.Block))
+  Trying.blocks(&room, &h.program, &h.versions, &all)
+  if all.count == 0 { return }
+  // By symbol the row of each function and the number of each cell, from 1.
+  let rows: &[u32] = room.zeros(m.symbols.count)
+  let cells: &[u32] = room.zeros(m.symbols.count)
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    rows[f.name] = sat(k + 1) else { continue }
+  }
+  for k in 0..m.cells.count {
+    let name = m.cells.get(k) else { break }
+    cells[name] = sat(k + 1) else { continue }
+  }
+  let r = stack(Interpreter.Run)
+  r.module = m
+  r.memory = room.zeros(report_bytes)
+  r.base = report_at
+  r.weight = 1
+  if room.short or not r.open(from = &room.from) {
+    Sourcing.complain(&h.program, "puckc", "the system gives no memory to run the blocks")
+    return
+  }
+  for k in 0..all.count {
+    let one = all.get(k) else { break }
+    match one.test.sort {
+      example { told.examples = sat(told.examples + 1) }
+      property { told.properties = sat(told.properties + 1) }
+      identity { told.identities = sat(told.identities + 1) }
+      else {}
+    }
+    let name: [u8] = room.joined(["'asks.", room.decimal(k)])
+    let row = rows[Pir.find(of = &m, name = name) else 0] else 0
+    if row == 0 {
+      Sourcing.complain(&h.program, "puckc", "a fault of puckc: a block has no function")
+      return
+    }
+    let stop = run(&r, &room, row - 1)
+    let is_done = stop == .done
+    let kept = Trying.read(kept_of(&r, &room, &m, cells, k))
+    if is_done and kept.what == 0 { continue }
+    told.failed = sat(told.failed + 1)
+    tell(&h, &room, one, kept, is_done)
+    // What stopped in the middle left calls open.
+    if not is_done { Interpreter.unwind(&r, 0) }
+  }
+}
+
+// Runs the function in row [row] on cells that are zeros, to its end or to what stops it.
+positional fn run(r: &Interpreter.Run, room: &Supplies.Supply, row: u32) -> Interpreter.Stop {
+  Interpreter.clear_cells(&r)
+  r.left = greatest(u64) >> 1
+  let arguments = Interpreter.arguments(&r, 1, &room.from) else { return .full }
+  arguments[0] = report_at else { return .full }
+  var stop = Interpreter.enter(&r, row, &room.from)
+  while stop == .none unbounded { stop = Interpreter.go(&r, &room.from) }
+  return stop
+}
+
+// The bytes of the cells of the block at [nth], one behind the other.
+positional fn kept_of(
+  r: &Interpreter.Run,
+  room: &Supplies.Supply,
+  m: &Pir.Module,
+  cells: [u32],
+  nth: u32,
+) -> [u8] {
+  let names = stack(Lists.List([u8]))
+  Trying.cell_names(&room, nth, &names)
+  let all = stack(Lists.List(u8))
+  for name in names.used() {
+    let number = cells[Pir.find(of = &m, name = name) else 0] else 0
+    if number == 0 { continue }
+    let from = u64(number - 1) * u64(cell_bytes)
+    let bytes = r.cells[from..from + u64(cell_bytes)] else { continue }
+    room.push_all(&all, bytes)
+  }
+  return all.used()
+}
+
+// Says which block did not hold, and for which input.
+positional fn tell(h: &Making.Making, room: &Supplies.Supply, one: Trying.Block, kept: Trying.Kept, is_done: bool) {
+  let word: [u8] = match one.test.sort {
+    property { "the `property`" }
+    identity { "the `identity`" }
+    else { "the `example`" }
+  }
+  let text = stack(Lists.List(u8))
+  room.push_all(&text, word)
+  var line: u32 = 1
+  if not is_done {
+    room.push_all(&text, " stopped in the interpreter before its end")
+  } else if one.test.sort != .example and kept.input == Trying.no_input {
+    room.push_all(&text, if kept.what == Trying.too_few
+      then " cannot be tried: too few inputs can be made"
+      else " cannot be tried: too few inputs meet one of its conditions")
+  } else {
+    room.push_all(&text, " does not hold")
+    line = kept.what
+    if kept.input != Trying.no_input {
+      room.push_all(&text, " for ")
+      let _ = Trying.told(&room, &h.program, &h.versions, one, kept.input, &text)
+    }
+  }
+  Sourcing.failed(&h.program, one.version.home, one.test.node, line, text.used())
+}

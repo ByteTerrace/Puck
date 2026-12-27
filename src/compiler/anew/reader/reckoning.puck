@@ -10,13 +10,14 @@ import Core
 import Desks
 import Dispatching
 import Filed
+import Kinds
 import Draft
 import Edges
 import Lists
 import Modules
 import Naming
 import Operators
-import Referring
+import Designating
 import RuleLines
 import SeatLayouts
 import Settling
@@ -36,6 +37,7 @@ export positional fn begin(c: &Writing.Writer) {
   c.around.clear()
   c.split.clear()
   c.is_constant = true
+  c.is_expression = false
   c.gives = 0
   c.plays = false
   c.shades = false
@@ -152,6 +154,7 @@ export positional fn value(
   // It can run by itself, so nothing in it was worked out for what stands in front.
   c.draft.rests()
   c.gives = type
+  c.is_expression = c.s.kind(node) != .Block
   let at = if c.s.kind(node) == .Block then Bodies.block_value(&c, node, type) else placed(&c, node, type)
   return at != nowhere and numbers(&c, at, from, node, &to)
 }
@@ -348,7 +351,7 @@ positional fn turned(
   var made: u32 = 0
   for i in low..max(low, high) bound Constants.most {
     let names = d.locals.count
-    let _ = Referring.declare(
+    let _ = Designating.declare(
       &c,
       Draft.Local(node = node, type = type, stands = .value, value = d.number(type, i), counts = true),
       token,
@@ -398,6 +401,7 @@ export positional fn constant(
   }
   let type = if own.is_said then c.s.first(own.node) else nowhere
   let part = c.s.part(own.node, sat(c.s.count(own.node) - 1))
+  c.is_expression = part != nowhere and c.s.kind(Typing.ungrouped(&c.s, part)) != .Block
   let is_known = if part == nowhere or part == type then false
       else if type == nowhere then unsaid(&c, &row, part)
       else said(&c, &row, type, part)
@@ -444,8 +448,39 @@ positional fn unsaid(
   }
   let made = Bodies.named_value(&c, found, node)
   if made.is != .value { return false }
+  // A text stays where it is, and a name alone does not say that the constant is another one of the same.
+  if c.s.row(made.type).is.form == .view and (c.s.kind(inner) == .Name or c.s.kind(inner) == .Select) {
+    c.s.tell(
+      .T011,
+      inner,
+      "A value of `{a}` stays in memory\nhelp: Say the type of the constant.\nplaceholder: {}[..]",
+      Typing.told(&c.s, made.type),
+      "",
+    )
+    return false
+  }
   own.type = made.type
-  return keeps(&c, &own, made.value, node)
+  if not keeps(&c, &own, made.value, node) { return false }
+  // What a function gives has no type once a constant without one holds it.
+  if is_given(&c, inner) and c.s.row(made.type).is.form == .plain and c.s.row(made.type).is.lanes <= 1
+      and c.s.row(made.type).is.kind.is_integer() {
+    let number = c.s.m.numbers.get(i64(own.numbers.at)) else { return false }
+    own.holds = .exact
+    own.exact = c.s.m.exacts.of(number)
+    own.type = 0
+  }
+  return true
+}
+
+// Whether [node] calls a function whose result can be a number without a type.
+positional fn is_given(c: &Writing.Writer, node: u32) -> bool {
+  if c.s.kind(node) != .Invoke { return false }
+  let callee = c.s.first(node)
+  if c.s.kind(callee) != .Name { return false }
+  let word = c.s.word(callee, 0)
+  let what = c.s.called(c.s.name(callee, 0))
+  return what.means == .function
+      or (what.means == .built_in and (word == "tzcnt" or word == "lzcnt" or word == "popcount"))
 }
 
 // Has [own] be the constant [at] by another name.
@@ -522,6 +557,19 @@ positional fn said(
       "",
     )
     return false
+  }
+  if own.is_exported and c.s.row(to).is.form == .choice {
+    for one in c.s.m.declared.used() {
+      if one.is_exported or one.type != to { continue }
+      c.s.tell(
+        .T029,
+        type,
+        "Callers outside this module cannot name `{a}`\nhelp: Export the type or keep this declaration in the module.",
+        Typing.told(&c.s, to),
+        "",
+      )
+      return false
+    }
   }
   own.type = to
   c.gives = to

@@ -68,6 +68,10 @@ export positional fn made(
     )
     return c.broken()
   }
+  if own.op == .shade_angle and lanes != 2 {
+    c.s.tell(.T001, node, "`angle_turns` needs a `float32x2` direction\nplaceholder: 0", "", "")
+    return c.broken()
+  }
   let type = Operators.spread(&c, base, if own.op == .shade_angle then 1 else lanes)
   let d = &c.draft
   // A single number beside a vector stays one: who makes the steps has it stand in all lanes.
@@ -174,20 +178,30 @@ positional fn shown(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Wr
     return c.broken()
   }
   if one.is == .broken { return one }
+  // What a variant holds is read from one tick, which only a snapshot has.
+  let row = c.s.row(one.type)
+  if row.is.form == .choice and row.traits & .holds != .none
+      and (one.is != .place or root(&c, one.value).op != .sample) {
+    c.s.tell(
+      .E007,
+      node,
+      "A table of `{a}` has no snapshot\nhelp: Keep numbers in the table, and make the value in the stage.\nplaceholder: 0",
+      Typing.told(&c.s, one.type),
+      "",
+    )
+    return c.broken()
+  }
   if one.is != .place {
     // Only a difference is taken on the words that a snapshot has; all else would be worked out on what was converted.
-    if one.is == .value and Operators.kind_of(&c, one.type).is_fixed() {
-      let op = c.draft.maker(one.value).op
-      if op != .subtract and op != .load {
-        c.s.tell(
-          .E007,
-          node,
-          "Cannot interpolate the difference {a}\nhelp: Subtract two matching `fixed64` state fields inside `shown`.\nplaceholder: 0",
-          c.s.tree.text_of(node),
-          "",
-        )
-        return c.broken()
-      }
+    if one.is == .value and not is_taken(&c, one) {
+      c.s.tell(
+        .E007,
+        node,
+        "Cannot interpolate the difference {a}\nhelp: Subtract two matching `fixed64` state fields inside `shown`.\nplaceholder: 0",
+        c.s.tree.text_of(node),
+        "",
+      )
+      return c.broken()
     }
     return converted(&c, one, moment, node)
   }
@@ -195,6 +209,23 @@ positional fn shown(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Wr
   if root(&c, one.value).op != .sample { return one }
   // The name of a `let` stands for the place, so that each member is read where it is used.
   return Writing.Found(is = .place, type = one.type, value = one.value, is_made = true)
+}
+
+// Whether `shown(..)` can stand around the value [one]: nothing that a stage is handed, and of fixed-point numbers only
+// what a place holds or the difference of two places of one type.
+positional fn is_taken(c: &Writing.Writer, one: Writing.Found) -> bool {
+  let made = c.draft.value(one.value).is
+  if made == .param or made == .carried { return false }
+  if not Operators.kind_of(&c, one.type).is_fixed() { return true }
+  let step = c.draft.maker(one.value)
+  if step.op != .subtract { return step.op == .load or step.op == .nothing }
+  let sides = c.draft.reads(step)
+  let a = sides[0] else nowhere
+  let b = sides[1] else nowhere
+  if c.draft.maker(a).op != .load or c.draft.maker(b).op != .load { return false }
+  let x = c.s.row(c.draft.type_of(a)).is
+  let y = c.s.row(c.draft.type_of(b)).is
+  return x.kind == y.kind and x.lanes == y.lanes
 }
 
 // The place [at] as the snapshot [moment] has it.
@@ -309,9 +340,13 @@ export positional fn converted(
   return c.broken()
 }
 
-// Whether a number of [type] is another type in a shader.
-positional fn changes(c: &Writing.Writer, type: u32, moment: Modules.Reads) -> bool {
+// Whether a number of [type], or one in it, is another type in a shader.
+positional fn changes(c: &Writing.Writer, type: u32, moment: Modules.Reads) -> bool depth 64 bound greatest(u32) {
   let is = c.s.row(type).is
+  if is.form == .record {
+    return any(for part in c.s.parts(type) { changes(&c, part.type, moment) else true })
+  }
+  if is.form == .array or is.form == .maybe { return changes(&c, is.of, moment) else true }
   if is.form != .plain { return false }
   let kind = is.kind
   if kind == .bool or kind == .float32 or kind == .i32 or kind == .u32 { return false }

@@ -1,76 +1,213 @@
 /// The places that memory lies in and that a view can come from, as [Lifetimes] tells them apart: at most 63 of one
 /// function, each a bit of a set. The 64th bit is [outer], memory that nobody takes back.
 ///
-/// A place is a root and a path of members from there, up to three of them. So `d.a` and `d.text` are two places of one
-/// parameter `d`, and a write to one says nothing of the other. An element of an array is a place of its own, in the
-/// first array on the way, named by the number that the code writes out or by the value that is its index: in core a
-/// value never changes. Two written numbers are two elements; any other two may be one.
+/// A place is some memory, the [Abode.base], and the way from its start ([Abode.path]): members, elements and what an
+/// optional holds, up to eight steps of 16 bits, the first lowest. An element is named by the number that the code
+/// writes out or by the value that is its index: in core a value never changes within a turn. Two written numbers are
+/// two elements; any other two may be one.
 module Abodes
+import Givers
+import Types
 
 /// The bit of memory that lasts as long as the program.
 export const outer: u64 = 1u64 << 63
 
-/// Where the numbers of elements end that the code writes out. Behind it an element is named by the value that is its
-/// index.
-export const by_value: u32 = 256
-
-/// How many places are told apart. Those behind are all the last one.
+/// How many places are told apart. Those behind are all the last one, of which nothing is known.
 export const most: u32 = 63
 
-/// What a place is.
+/// The step from a view to what it shows, in the few ways that go on behind one,
+export const through: u32 = 0xFFE
+/// and where the steps for elements begin: by a number that is written out,
+export const numbered: u32 = 0x1000
+/// by one that is not known,
+export const any_element: u32 = 0x2000
+/// by the parameter behind this, as a sentence of a raw module names it for a caller,
+export const by_param: u32 = 0x2100
+/// what a variant holds,
+export const held: u32 = 0x3000
+/// and by the value behind this.
+export const by_value: u32 = 0x4000
+
+/// What memory is.
 export enum Kind: u8 {
   nothing = 0
-  place = 1     /// In what a parameter was handed: the root is that parameter.
-  found = 2     /// What a view that lies at a place shows, as it was before the function wrote there.
+  place = 1     /// What a parameter was handed: the root is that parameter.
+  found = 2     /// What the place [Abode.root] showed when the function was called. It stays that memory for good.
   local = 3     /// Room of the frame: the root is the step that makes it.
   room = 4      /// What a source or a call gave: the root is the step.
+  result = 5    /// What the function gives, as a place.
+  given = 6     /// What a block gave that the function was handed.
 }
 
 /// One of them.
 export struct Abode {
   kind: Kind = .nothing
-  is_own: bool = false   /// Of a `found` one: whether the root is room of the function and no parameter.
+  nth: u32 = 0           /// Which of several of one root, with [earlier] for that of a turn before.
   root: u32 = 0
-  path: u32 = 0          /// The members from the root on, a byte each: one more than the number, the first lowest.
-  elem: u32 = 0          /// One more than the number of the element on the way, [by_value] and more for the value
-                         /// that is its index, or 0 where it may be any.
-  type: u32 = 0          /// The struct at the root, if there is one.
-  born: u32 = 0          /// The step that made it, or that last had a callee write there.
+  path: u128 = 0
+  base: u32 = 0          /// The place with the empty path in the same memory.
+  type: u32 = 0          /// The type at the start of the memory, or 0. Only the base has it, as all that follows.
+  is_sum: bool = false   /// Of what was found: whether it stands for all that the members of a struct showed.
+  level: u32 = 0         /// Of what was found: how many views lie on the way.
+  born: u32 = 0          /// The step that made it.
   source: u64 = 0        /// Of a `room` what it was taken from,
   lies: u64 = 0          /// and where that has its memory.
   ender: u32 = 0         /// The step that gave its memory back.
+  spared: u64 = 0        /// Of what is there [still] the places that gave back all without ending it.
   kin: u64 = 0           /// Of a `room` the others that it grew from or that grew from it: they can lie in one place.
 }
 
-/// Whether an element named [a] may be the one named [b].
-export positional fn may_be(a: u32, b: u32) -> bool {
-  return a == 0 or b == 0 or a == b or a >= by_value or b >= by_value
-}
+/// Of [Abode.nth]: that it was made in an earlier turn.
+export const earlier: u32 = 1u32 << 30
+/// Or that it is there still where one way before this ended it and another one did not.
+export const still: u32 = 1u32 << 31
 
 /// The bit of the place [at].
 export positional fn bit(at: u32) -> u64 { return 1u64 << min(at, 63) }
 
-/// [path] and behind it the member that [step] says, one more than its number. A longer path stays as it is.
-export positional fn extended(path: u32, step: u32) -> u32 {
-  let next = step & 0xFF
-  if path == 0 { return next }
-  if path < 0x100 { return path | (next << 8) }
-  if path < 0x10000 { return path | (next << 16) }
-  return path
+/// The step [nth] of [path], or 0 behind its end.
+export positional fn step(path: u128, nth: u32) -> u32 { return u32((path >> (min(nth, 7) * 16)) & 0xFFFF) }
+
+/// How many steps [path] has.
+export positional fn steps(path: u128) -> u32 in 0..=8 {
+  var count: u32 in 0..=8 = 0
+  while count < 8 and step(path, count) != 0 bound 9 { count += 1 }
+  return count
 }
 
-/// [path] and then all members of [behind].
-export positional fn joined(path: u32, behind: u32) -> u32 {
+/// Whether [one] is a step to an element.
+export positional fn is_element(one: u32) -> bool { return one >= numbered and (one < held or one >= by_value) }
+
+/// [path] and behind it [one]. Behind the eighth nothing is told apart, so that the last one may be any.
+export positional fn pushed(path: u128, one: u32) -> u128 {
+  let count = steps(path)
+  if count >= 8 { return (path & ~(u128(0xFFFF) << 112)) | (u128(any_element) << 112) }
+  return path | (u128(one & 0xFFFF) << (count * 16))
+}
+
+/// [path] without its last step.
+export positional fn popped(path: u128) -> u128 {
+  let count = steps(path)
+  if count == 0 { return path }
+  return path & ((u128(1) << (min(count - 1, 7) * 16)) - 1)
+}
+
+/// The last step of [path], or 0.
+export positional fn last(path: u128) -> u32 {
+  let count = steps(path)
+  return if count == 0 then 0 else step(path, count - 1)
+}
+
+/// [path] and then all of [behind].
+export positional fn joined(path: u128, behind: u128) -> u128 {
   var made = path
-  for k in 0..3 {
-    let step = (behind >> (k * 8)) & 0xFF
-    if step != 0 { made = extended(made, step) }
+  for k in 0..steps(behind) { made = pushed(made, step(behind, k)) }
+  return made
+}
+
+/// [path] without its first [count] steps.
+export positional fn rest(path: u128, count: u32) -> u128 { return if count >= 8 then 0 else path >> (count * 16) }
+
+/// The first [count] steps of [path].
+export positional fn begun(path: u128, count: u32) -> u128 {
+  return if count >= 8 then path else path & ((u128(1) << (count * 16)) - 1)
+}
+
+/// Whether [path] names one place and not one of several.
+export positional fn is_one(path: u128) -> bool {
+  for k in 0..8u32 { if step(path, k) == any_element { return false } }
+  return true
+}
+
+/// The first four steps of [path] in a byte each, without any value of a function, or 0 where that cannot say it.
+export positional fn packed(path: u128) -> u32 {
+  var made: u32 = 0
+  for k in 0..4u32 {
+    let one = step(path, k)
+    if one == 0 { break }
+    let byte = if one < 0xC0 then one else if one == through then 0xFDu32 else if one < numbered then too_great else if one - numbered < 0x3D
+        then one - numbered + 0xC0 else if is_element(one) then 0xFF else 0xFE
+    if byte == too_great { return 0 }
+    made = made | (byte << (k * 8))
+  }
+  return if steps(path) > 4 then 0 else made
+}
+
+/// The path that [packed] made this of.
+export positional fn unpacked(of: u32) -> u128 {
+  var made: u128 = 0
+  for k in 0..4u32 {
+    let byte = (of >> (k * 8)) & 0xFF
+    if byte == 0 { break }
+    let one = if byte < 0xC0 then byte else if byte == 0xFF then any_element else if byte == 0xFE then held else if byte == 0xFD then through
+        else numbered + (byte - 0xC0)
+    made = pushed(made, one)
   }
   return made
 }
 
-/// Whether the path [of] begins the path [path].
-export positional fn begins(of: u32, path: u32) -> bool {
-  let mask: u32 = if of == 0 then 0 else if of < 0x100 then 0xFF else if of < 0x10000 then 0xFFFF else 0xFFFFFF
-  return path & mask == of
+const too_great: u32 = 0x100
+
+/// How two paths lie to each other as far as both go: not at all, maybe along each other, or surely.
+export enum Along: u8 { apart = 0 maybe = 1 sure = 2 }
+
+/// How [a] and [b] lie to each other.
+export positional fn along(a: u128, b: u128) -> Along {
+  var made: Along = .sure
+  for k in 0..8u32 {
+    let x = step(a, k)
+    let y = step(b, k)
+    if x == 0 or y == 0 { break }
+    if x == y {
+      if x == any_element { made = .maybe }
+      continue
+    }
+    if not is_element(x) or not is_element(y) { return .apart }
+    if x < any_element and y < any_element { return .apart }
+    made = .maybe
+  }
+  return made
+}
+
+/// The element that lies [by] behind the element [from], both as steps.
+export positional fn moved_on(from: u32, by: u32) -> u32 {
+  if by == numbered { return from }
+  if from == numbered { return by }
+  if from < any_element and by < any_element {
+    let sum = (from - numbered else 0) + (by - numbered else 0)
+    return if sum < 0xFFF then numbered + sum else any_element
+  }
+  return any_element
+}
+
+/// The type of what lies at [path] in memory that begins with one of [type], or 0.
+export positional fn type_at(types: &Types.Table, type: u32, path: u128) -> u32 {
+  var at = type
+  for k in 0..8u32 {
+    let one = step(path, k)
+    if one == 0 or at == 0 { break }
+    let row = types.row(at)
+    if is_element(one) {
+      // Memory of several begins with the type of one of them.
+      if row.is.form == .array or row.is.form == .population { at = row.is.of } else if k != 0 { return 0 }
+    } else if one == through {
+      if row.is.form != .view and row.is.form != .reference { return 0 }
+      at = row.is.of
+    } else if one >= held {
+      at = if row.is.form == .maybe then row.is.of else 0
+    } else {
+      let part = types.parts(row.is.parts)[one - 1] else { return 0 }
+      if row.is.form != .record { return 0 }
+      at = part.type
+    }
+  }
+  return at
+}
+
+/// What the source at [path] in memory of [type] says.
+export positional fn says(types: &Types.Table, type: u32, path: u128) -> Givers.Says {
+  let own = last(path)
+  if own == 0 or own >= numbered { return .nothing }
+  let around = type_at(&types, type, popped(path))
+  return if around == 0 then .nothing else Givers.says(&types, around, own)
 }

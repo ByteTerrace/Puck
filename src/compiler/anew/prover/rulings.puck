@@ -94,6 +94,7 @@ export positional fn asked(k: &Proof.Knowledge, at: u32, own: Core.Step) {
     }
     var row = Proven.Shortfall(step = at, first = first, second = second, holds_low = low_holds)
     if own.asks == .widens { row.cut = cut_at(&k, a, own.type) }
+    // For the words alone: one side is a stored number, and the other can lie between two of its steps.
     if own.asks == .whole_steps { row.is_never = missed(&k, own, a, b) == .between }
     if own.asks == .lasts {
       // Seconds times ticks a second: the ticks a second are the second factor of what made the number.
@@ -104,10 +105,12 @@ export positional fn asked(k: &Proof.Knowledge, at: u32, own: Core.Step) {
   }
   let known = k.r.mark()
   learns(&k, own, a, b)
-  // One that never holds is told, and what comes behind it is looked at as if nobody had asked.
-  if is_so or own.to != nowhere or not k.r.is_idle { return }
+  // A check that was not proved never ends the way behind it: of one with an `else` nobody is told, and code that is
+  // taken for dead is left out. So what comes behind is looked at as if nobody had asked.
+  if is_so or not k.r.is_idle { return }
   k.r.go_back(known)
-  if Proof.is_sure(&k) { if let one = &k.fails.used()[sat(k.fails.count - 1)] { one.is_never = one.step == at } }
+  if own.to != nowhere or not Proof.is_sure(&k) { return }
+  if let one = &k.fails.used()[sat(k.fails.count - 1)] { one.is_never = one.step == at }
 }
 
 // Knows that the check [own] does not hold. Of one that asks two things nobody knows which one failed.

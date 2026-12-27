@@ -6,7 +6,7 @@
 /// The walk takes the code, the function, the heads, the types and whether the module is raw, and the results that are
 /// kept between builds ([Recalling]) hang on that. Heads lead to the other modules, whose code and names the store does
 /// not ask about. So the walk gets them [bare]: of each nothing but its constants and their numbers.
-raw module Proving
+raw module Establishing
 import BuildCaches
 import Core
 import Proven

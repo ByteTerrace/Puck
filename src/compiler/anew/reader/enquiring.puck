@@ -7,7 +7,7 @@
 ///     if net.ask(size = 20) { ... }
 ///
 /// The node carries a question to the world that has the function, and the answer back ([Core] has no step for it).
-module Asking
+module Enquiring
 import Core
 import Lists
 import Modules

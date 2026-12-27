@@ -1,41 +1,121 @@
 /// What a function does with the memory that it is handed: its summary for [Lifetimes], which lies in the rows of its
-/// module as [Modules.Kept], so that whoever imports the module reads it too. The parameters are bits: the lower 16
-/// of 32 for a view or a reference that was handed over, and the 16 above them for what that shows, the 16th for
-/// all from there on. [outer] stands for memory that nobody takes back, as a state.
+/// module as [Modules.Kept], so that whoever imports the module reads it too.
 ///
-/// Five rows are of the function, and one for each parameter follows.
+/// It is a list of sentences ([Said]), each about places as a caller sees them ([Entry]): what is put where, what is
+/// given back, and what is read. The first says whether anybody read the code of the function at all.
 module Summaries
 import Modules
 import Types
 
-/// The bit of memory that lasts as long as the program.
-export const outer: u64 = 1u64 << 63
-/// The bits of the parameters,
-export const params: u64 = 0xFFFFFFFF
-/// and of those what was handed over itself.
-export const shallow: u64 = 0xFFFF
+/// A place that a caller knows: a parameter, the way from it in [outer], four steps of [Abodes], and with [shown] what
+/// lies there and three steps from that. With [deep] it is what that shows in turn.
+export struct Entry { outer: u64 = 0 rest: u64 = 0 }
 
-/// The bit of the parameter [nth].
-export positional fn param_bit(nth: u64) -> u64 { return 1u64 << u32(min(nth, 15)) }
+/// What a sentence says of its two entries, in the bits 12 to 15 of the first.
+export enum Verb: u32 {
+  nothing = 0
+  read = 1      /// The code was read. Of a function without this one nothing is known.
+  puts = 2      /// The second lies in the first from the call on, and with [sure] nothing else does.
+  ends = 3      /// The memory that was taken from the first is given back, from the mark on that a parameter says.
+  reads = 4     /// What lay there at the call is read,
+  late = 5      /// also behind something that was given back,
+  after = 6     /// or behind a block that was run.
+  moves = 7     /// The block that the first shows is no longer there, if the source at the second frees it.
+  gives = 8     /// A block is handed the second, as its parameter and the members from that which the first says.
+  splits = 11   /// What is put depends on what the function gives, so that there are sentences for either ([only]).
+  takes = 10    /// The memory that the first is was taken from the second, and is [over] when the function returns.
+  reveals = 9   /// The parameter is shown to all, for 1, or what it shows, for 2.
+}
 
-/// What stands for what the parameters in [of] show: two views deep is as far as callers tell places apart.
-export positional fn inside(of: u64) -> u64 { return ((of & shallow) << 16) | (of & (params ^ shallow)) }
+/// What an entry says beside the parameter, which has the lowest four bits.
+export const shown: u64 = 0x10
+export const deep: u64 = 0x20
+export const over: u64 = 0x80
+/// Of the second entry: there is one, also where that is the first parameter itself.
+export const present: u64 = 0x40
+/// Of what is put: only where the function gives `true` or something, or with [failing] where it does not.
+export const only: u64 = 0x40
+export const failing: u64 = 0x800
+export const outside: u64 = 0x100  /// Memory that nobody knows.
+export const sure: u64 = 0x200
+export const result: u64 = 0x400   /// What the function gives, in place of a parameter.
+export const own: u64 = 0x800      /// Of what ends: only what a block took.
+
+export const still: u64 = 0x800    /// Of what is put: only where the call did not end it.
+/// In place of the parameter with [outside]: what a block gives that the function was handed,
+export const given: u64 = 0xF
+/// or memory that the function took, by the number [inner].
+export const site: u64 = 0xE
+
+/// One sentence.
+export struct Said { what: Entry = Entry() by: Entry = Entry() }
 
 /// Whether a value of [type] can lead to memory. One of an open type may.
 export positional fn leads(types: &Types.Table, type: u32) -> bool {
   return types.row(type).traits & (.addressed | .holds_view | .holds_address | .open) != .none
 }
 
-/// How many places of its parameters a function can say that it gives back, and reads behind that.
-export const most_entries: u32 = 8
+/// [of] as what [verb] says.
+export positional fn as_said(of: Entry, verb: Verb) -> Entry {
+  return Entry(outer = of.outer, rest = of.rest | (u64(u32(verb)) << 12))
+}
 
-/// A place of a parameter, in one word: which parameter, whether what it shows is meant, and the members from there.
-export positional fn entry(param: u32, is_shown: bool, path: u32) -> u32 {
-  return min(param, 15) | (if is_shown then 0x10u32 else 0) | 0x20 | (path << 8)
+/// What a sentence that begins with [of] says.
+export positional fn verb(of: Entry) -> u32 { return u32((of.rest >> 12) & 0xF) }
+
+/// Which parameter [of] speaks of.
+export positional fn param(of: Entry) -> u32 { return u32(of.rest & 0xF) }
+
+/// The way behind what lies there.
+export positional fn inner(of: Entry) -> u64 { return of.rest >> 16 }
+
+/// Whether [of] says [flag].
+export positional fn has(of: Entry, flag: u64) -> bool { return of.rest & flag != 0 }
+
+/// The row that says [of], and the other way round.
+export positional fn row_of(of: Said) -> Modules.Kept {
+  let words: u64x4 = (of.what.outer, of.what.rest, of.by.outer, of.by.rest)
+  return Modules.Kept(words = words)
+}
+export positional fn said(of: Modules.Kept) -> Said {
+  return Said(
+    what = Entry(outer = of.words.x, rest = of.words.y),
+    by = Entry(outer = of.words.z, rest = of.words.w),
+  )
+}
+
+/// The rows of the function [at] of [m], or none for one that has no summary. One that [m] imports has them in its own
+/// module, among [others].
+export positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> [Modules.Kept] {
+  let f = m.functions.get(at) else { return [] }
+  if f.marks & .imported == .none { return f.keeps.of(m.kept.used()) else [] }
+  for k in 0..length(others) {
+    let one = &others[k]
+    if one.own != f.home and one.name != f.home { continue }
+    let there = &one.module[0] else { return [] }
+    let its = there.functions.get(f.there) else { return [] }
+    return its.keeps.of(there.kept.used()) else []
+  }
+  return []
+}
+
+/// Whether anybody read the code of what [all] says.
+export positional fn is_read(all: [Modules.Kept]) -> bool {
+  return any(for one in all { verb(said(one).what) == u32(Verb.read) })
+}
+
+/// Whether the function [at] shows its parameter [nth] to all, 1, and what that shows, 2 ([Revealed]).
+export positional fn reveals(m: &Modules.Module, others: &[Modules.Shown], at: u32, nth: u32) -> u64 {
+  for one in rows(&m, others, at) {
+    let row = said(one)
+    if verb(row.what) == u32(Verb.reveals) and param(row.what) == nth { return row.by.rest & 3 }
+  }
+  return 0
 }
 
 /// That some function puts into the member [view] of a struct of the type [type] memory that was taken from a source
-/// in its member [source]. So whoever gives that back ends what the other shows.
+/// in its member [source]. So whoever gives that back ends what the other shows. Both are ways as
+/// [Abodes.packed] has them.
 export struct Lies { type: u32 = 0 view: u32 = 0 source: u32 = 0 how: How = .taken }
 
 /// What a [Lies] says of the member [Lies.view].
@@ -44,156 +124,4 @@ export enum How: u8 {
   shows = 1    /// It shows what lies at the member [Lies.source].
   copy = 2     /// It is, or holds, a copy of the source at [Lies.source].
   kin = 3      /// Its block and that at [Lies.source] grew from each other.
-}
-
-/// What a function says of all of its parameters.
-export struct Whole {
-  result: u64 = 0   /// What the result can lead to.
-  since: u32 = 0    /// One more than the parameter that says from which mark on it gives back, or 0.
-  ends: u64x4 = u64x4(0)  /// Whose memory it gives back, as entries, two in a word. 0 is none.
-  late: u64x4 = u64x4(0)  /// What it reads behind that.
-  /// The blocks that it moves or cuts short, a word each: the entry of the view in the low half, and in the high half
-  /// that of the source, or 0 where it does so whatever the source is. With a source it does so only if that frees what
-  /// it moves, which the caller may know.
-  moves: u64x4 = u64x4(0)
-  /// What it reads of what its parameters showed when it was called, as entries. A caller may not have ended that.
-  reads: u64x4 = u64x4(0)
-}
-
-/// What it says of one of them.
-export struct Each {
-  into: u64 = 0     /// What may hold a view of it behind the call: parameters, or [outer].
-  shown: u64 = 0    /// What may hold a view of what it shows.
-  reveals: u64 = 0  /// Whether it shows the parameter to all, 1, and what that shows, 2 ([Revealed]).
-  /// The first members under it that the function writes, a bit for each, one more than its number, and bit 0 for
-  /// all of it. Members up to the 30th are told apart.
-  writes: u64 = 0
-  /// Those that it writes at one place for sure, so that what was over there is not what is there now,
-  fills: u64 = 0
-  spoils: u64 = 0   /// and those where what it wrote is over again when it returns.
-}
-
-/// The bit of the member that [path] begins with, one more than its number. Bit 0 stands for all of a struct.
-export positional fn member_bit(path: u32) -> u64 { return 1u64 << min(path & 0xFF, 30) }
-
-/// The entry [nth] of [all], or 0.
-export positional fn entry_at(all: u64x4, nth: u32) -> u32 {
-  let word = match nth >> 1 {
-    0 { all.x }
-    1 { all.y }
-    2 { all.z }
-    else { all.w }
-  }
-  return wrap(u32((word >> ((nth & 1) * 32)) & 0xFFFFFFFF))
-}
-
-/// [all] with the entry [made], unless it has that or has no room.
-export positional fn entered(all: u64x4, made: u32) -> u64x4 {
-  for k in 0..most_entries {
-    let had = entry_at(all, k)
-    if had == made { return all }
-    if had != 0 { continue }
-    let word = u64(made) << ((k & 1) * 32)
-    var next = all
-    match k >> 1 {
-      0 { next.x = next.x | word }
-      1 { next.y = next.y | word }
-      2 { next.z = next.z | word }
-      else { next.w = next.w | word }
-    }
-    return next
-  }
-  return all
-}
-
-/// The word [nth] of [all], or 0.
-export positional fn word_at(all: u64x4, nth: u32) -> u64 {
-  return match nth {
-    0 { all.x }
-    1 { all.y }
-    2 { all.z }
-    else { all.w }
-  }
-}
-
-/// [all] with the word [made], unless it has that or has no room.
-export positional fn added(all: u64x4, made: u64) -> u64x4 {
-  for k in 0..4u32 {
-    let had = word_at(all, k)
-    if had == made { return all }
-    if had != 0 { continue }
-    var next = all
-    match k {
-      0 { next.x = made }
-      1 { next.y = made }
-      2 { next.z = made }
-      else { next.w = made }
-    }
-    return next
-  }
-  return all
-}
-
-/// The rows of the function [at] of [m], or none for one that has no summary. One that [m] imports has them in its own
-/// module, among [others].
-positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> [Modules.Kept] {
-  let f = m.functions.get(at) else { return [] }
-  if f.marks & .imported == .none { return f.keeps.of(m.kept.used()) else [] }
-  for k in 0..length(others) {
-    let one = &others[k]
-    if one.own != f.home and one.name != f.home { continue }
-    let there = &one.module[0] else { return [] }
-    let own = there.functions.get(f.there) else { return [] }
-    return own.keeps.of(there.kept.used()) else []
-  }
-  return []
-}
-
-/// What the function [at] says of all its parameters. Of one without a summary the result can lead to all of them.
-export positional fn whole(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> Whole {
-  let all = rows(&m, others, at)
-  if length(all) < 5 { return Whole(result = params) }
-  let words = all[0].words
-  return Whole(
-    result = words.x,
-    since = wrap(u32(words.y & 0xFF)),
-    ends = all[1].words,
-    late = all[2].words,
-    moves = all[3].words,
-    reads = all[4].words,
-  )
-}
-
-/// What it says of its parameter [nth].
-export positional fn each(m: &Modules.Module, others: &[Modules.Shown], at: u32, nth: u32) -> Each {
-  let all = rows(&m, others, at)
-  if length(all) < 5 { return Each(into = outer, shown = outer) }
-  let row = all[sat(min(nth, 15) + 5)] else { return Each() }
-  return Each(
-    into = row.words.x,
-    shown = row.words.y,
-    reveals = row.words.z & 3,
-    writes = row.words.w & 0xFFFFFFFF,
-    fills = row.words.w >> 32,
-    spoils = row.words.z >> 2,
-  )
-}
-
-/// The row [nth] of the five that say [of] of all the parameters of a function.
-export positional fn row_of(of: Whole, nth: u32) -> Modules.Kept {
-  let first: u64x4 = (of.result, u64(of.since), 0, 0)
-  return Modules.Kept(words = match nth {
-    0 { first }
-    1 { of.ends }
-    2 { of.late }
-    3 { of.moves }
-    else { of.reads }
-  })
-}
-
-/// The row that says [of] of one parameter.
-export positional fn row_for(of: Each) -> Modules.Kept {
-  let made = (of.reveals & 3) | ((of.spoils & 0xFFFFFFFF) << 2)
-  let words: u64x4 = (of.into, of.shown, made, (of.writes & 0xFFFFFFFF) | ((of.fills & 0xFFFFFFFF) << 32))
-  return Modules.Kept(words = words)
 }

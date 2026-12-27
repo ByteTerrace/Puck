@@ -2,7 +2,7 @@
 ///
 /// It costs one step, and one for each atom of a struct that is assigned in a variable.
 module Assignments
-import Building
+import Constructing
 import Core
 import Draft
 import Edges
@@ -170,9 +170,9 @@ export positional fn fills(
   node: u32,
   from: u32,
 ) {
-  Building.keeps_apart(&c, to.value, found)
+  Constructing.keeps_apart(&c, to.value, found)
   People.again(&c, to.value, since, node)
-  Building.fill(&c, to, found, from)
+  Constructing.fill(&c, to, found, from)
   if found.is != .broken { Stirring.stirred(&c, to.value, to.type) }
 }
 

@@ -252,7 +252,7 @@ export positional fn fits(c: &Writing.Writer, at: u32, type: u32, node: u32) {
   let own = c.draft.value(at)
   let is_held = not own.is_loose and c.s.limits(own.type).within(c.s.limits(type)) and same_steps(&c, own.type, type)
   let by = c.s.row(type).is.by
-  // An `else` around has something to do as soon as a number of another type goes there ([Proving]).
+  // An `else` around has something to do as soon as a number of another type goes there ([Establishing]).
   let is_same = c.fails == nowhere or (kind_of(&c, own.type) == kind_of(&c, type) and c.s.row(type).is.low == 0)
   if is_held and is_same and (by == 0 or by == c.s.row(own.type).is.by) { return }
   let last = c.draft.steps.last() else Core.Step()

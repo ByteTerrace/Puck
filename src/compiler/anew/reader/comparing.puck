@@ -310,7 +310,9 @@ positional fn side_of(
   if kind.is_float() { return Operators.constant(&c, found.exact, single) }
   let r = &c.s.m.exacts
   if kind.is_fixed() {
+    // What a formula makes is no stored number, whatever it counts.
     let is_stored = other.is == .value
+        and not other.is_formula
         and d.value(other.value).unit == 0
         and Operators.kind_of(&c, other.type).is_fixed()
     if is_stored { return Operators.constant(&c, found.exact, single) }

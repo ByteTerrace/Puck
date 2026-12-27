@@ -11,7 +11,7 @@ import Lists
 import Operators
 import People
 import Playing
-import Referring
+import Designating
 import Rooms
 import Settling
 import Typing
@@ -420,7 +420,7 @@ positional fn name_turn(c: &Writing.Writer, over: Range, parts: Each, at: u32, n
     local.stands = .nothing
     local.type = c.s.desk.unknown
     if parts.second != nowhere and c.s.tree.tokens.text(parts.second) != "_" {
-      let _ = Referring.declare(&c, local, parts.second)
+      let _ = Designating.declare(&c, local, parts.second)
     }
   } else if over.over == .table {
     let own = Constants.element(&c, over.found, parts.from, i)
@@ -443,5 +443,5 @@ positional fn name_turn(c: &Writing.Writer, over: Range, parts: Each, at: u32, n
       local.of = at
     }
   }
-  if is_named { let _ = Referring.declare(&c, local, parts.names) }
+  if is_named { let _ = Designating.declare(&c, local, parts.names) }
 }

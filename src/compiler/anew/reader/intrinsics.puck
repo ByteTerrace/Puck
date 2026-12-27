@@ -2,8 +2,8 @@
 module Intrinsics
 import Addressing
 import Amounts
-import Asking
-import Building
+import Enquiring
+import Constructing
 import Builtins
 import Calling
 import Chances
@@ -449,10 +449,10 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     let type = Operators.spread(&c, state.conversion, lanes)
     // A number without a type is one of what it is converted to.
     if of.is == .exact and of.by == 0 { of.by = type }
-    var made = Building.cut(&c, of, becomes, type, node, one)
+    var made = Constructing.cut(&c, of, becomes, type, node, one)
     made.is_cut = of.is == .value and Operators.kind_of(&c, of.type) == Operators.kind_of(&c, type)
     let is_other = lanes == 1 and is_number
-    return if becomes == .wrap and is_other then Building.cut(&c, made, .wrap, want, node, one) else made
+    return if becomes == .wrap and is_other then Constructing.cut(&c, made, .wrap, want, node, one) else made
   }
   let is_vector = given.is == .value and Operators.lanes_of(&c, given.type) > 1
   let found = Settling.settled(&c, given, if is_number or is_vector then want else c.s.plain(.i32), one)
@@ -472,7 +472,7 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   }
   let says_type = is_number
       and (found.is == .exact or (becomes == .wrap and Operators.lanes_of(&c, found.type) <= 1))
-  return Building.cut(&c, found, becomes, if says_type then want else 0, node, one)
+  return Constructing.cut(&c, found, becomes, if says_type then want else 0, node, one)
 }
 
 // ---- Arguments that are values
@@ -664,6 +664,17 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
     is_all(&state, c.broken())
     return
   }
+  if c.is_expression {
+    c.s.tell(
+      .A004,
+      node,
+      "Cannot evaluate {a} as a constant\nhelp: Use a compile-time value without access to runtime storage, or compute it in a function.\nplaceholder: 0",
+      c.s.quoted(node, "this expression"),
+      "",
+    )
+    is_all(&state, c.broken())
+    return
+  }
   let d = &c.draft
   let one = argument(&c, &state, 0)
   let kind = c.s.kind(one)
@@ -837,7 +848,7 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     var made = Settling.place(&c, at, type, true)
     made.is_made = true
     if c.s.row(type).traits & .in_place != .none {
-      Building.fill(&c, made, given, one)
+      Constructing.fill(&c, made, given, one)
       return if given.is == .broken then given else made
     }
     let own = Settling.stored(&c, given, type, one)
@@ -849,6 +860,12 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let own = Settling.value(&c, given, one)
   let found = Settling.named_value(&c, Settling.settled(&c, own, 0, one), one)
   if found.is != .value { return c.broken() }
+  // A whole number here says how many bytes there are, which takes a constant.
+  let of = c.s.row(found.type).is
+  if of.form == .plain and of.lanes <= 1 and of.kind.is_integer() {
+    Typing.no_count(&c.s, one, 1 << 20)
+    return c.broken()
+  }
   let at = d.work(Core.Step(op = .stack, type = d.place_type(found.type, true)), [])
   let _ = d.put(Core.Step(op = .store, type = found.type), stack([at, found.value]))
   var made = Settling.place(&c, at, found.type, true)
@@ -1039,6 +1056,27 @@ positional fn next_draw(c: &Writing.Writer, state: &Invoked) -> u32 {
   return one
 }
 
+// Tells `E005` if the draw [node] in the script of a struct could give two structs the same word: it says its index
+// itself, or there are too many of the structs. A timeless source does not count the structs.
+positional fn shares_words(c: &Writing.Writer, source: u32, says_index: bool, node: u32) -> bool {
+  let f = c.s.m.functions.get(c.function) else { return false }
+  if f.role != .script or (c.s.m.randoms.get(source) else Modules.Random()).is_timeless { return false }
+  let own = c.s.m.scripts.get(c.script) else { return false }
+  if own.of == 0 or (not says_index and own.many <= 1 << 16) { return false }
+  c.s.book.number = own.many
+  c.s.tell(
+    .E005,
+    node,
+    if says_index
+        then "A script of `{a}` draws with `random_at`\nnote: The scripts of two `{a}` would take the same word at the same index.\nhelp: Write `next_random`, which gives each its own words."
+        else "Script `{b}` runs for {number} structs, too many for `next_random`\nnote: Each of them has 65536 draws of its own in a tick, and a source has 2^32.\nhelp: Draw in `tick`, and pass the word to the script.",
+    c.s.text(own.of),
+    c.s.text(own.name),
+  )
+  Naming.instead(&c.s, node, "\nplaceholder: 0")
+  return true
+}
+
 positional fn drawn(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let own = Builtins.row(state.at)
   let node = state.node
@@ -1046,6 +1084,7 @@ positional fn drawn(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   let d = &c.draft
   let word = c.s.plain(.u32)
   var at = nowhere
+  if source != nowhere and shares_words(&c, source, own.does == .draw_at, node) { return c.broken() }
   if own.does == .draw_at {
     let part = argument(&c, &state, 1)
     let is_timeless = source != nowhere and (c.s.m.randoms.get(source) else Modules.Random()).is_timeless
@@ -1247,7 +1286,7 @@ export positional fn of_lanes(c: &Writing.Writer, state: &OfLanes, given: Writin
 
 /// The parts of the question that [line] asks, for which `Bodies` reads the arguments as those of a call.
 export positional fn question_parts(c: &Writing.Writer, line: Writing.Found) -> [Types.Part] {
-  let type = Asking.question_of(&c.s, line.type)
+  let type = Enquiring.question_of(&c.s, line.type)
   return if type == 0 then [] else c.s.parts(type)
 }
 
@@ -1255,7 +1294,7 @@ export positional fn question_parts(c: &Writing.Writer, line: Writing.Found) -> 
 export positional fn asked_there(c: &Writing.Writer, node: u32, line: Writing.Found, values: [u32]) -> Writing.Found {
   let d = &c.draft
   let bool_type = c.s.plain(.bool)
-  let type = Asking.question_of(&c.s, line.type)
+  let type = Enquiring.question_of(&c.s, line.type)
   if line.is != .place { return c.broken() }
   let all = c.s.parts(line.type)
   let waits = c.s.run("waits")
@@ -1414,7 +1453,7 @@ export positional fn on_people(
     return c.broken()
   }
   let come = People.coming(&c, at, node)
-  Building.fill(&c, Settling.place(&c, come.there, of, true), found, one)
+  Constructing.fill(&c, Settling.place(&c, come.there, of, true), found, one)
   Stirring.came(&c, at, come.slot, Settling.place(&c, come.there, of, true))
   return People.come(&c, come, node)
 }

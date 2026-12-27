@@ -11,7 +11,7 @@ import Lists
 import Modules
 import Operating
 import Operators
-import Referring
+import Designating
 import Scripting
 import Settling
 import Stirring
@@ -435,7 +435,7 @@ export positional fn begins_each(
   state.type = type
   state.is_counted = over.is_right and over.over == .numbers
   let first = if over.is_right then over.from else d.number(type, 0)
-  state.i = Referring.declare(
+  state.i = Designating.declare(
     &c,
     Draft.Local(
       node = node,

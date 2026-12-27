@@ -184,14 +184,14 @@ positional fn further(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot, base: 
     return one
   }
   if own.op == .whole { return one }
-  if from.what == constants and from.index != nowhere {
-    l.lack(l.at)
-    return none
-  }
   let by = l.body.read(own, 1)
   let nth = l.as_type(by, Pir.single(kind = .u32))
   if from.what == constants {
-    one.index = nth
+    // The elements of a table of arrays lie one behind the other.
+    let word = Pir.single(kind = .u32)
+    let each = l.row(l.type_at(base)).is.count
+    one.index = if from.index == nowhere then nth
+        else l.both(.add, .proved, l.both(.multiply, .proved, from.index, l.constant(word, each)), nth)
     return one
   }
   if from.what == results {
@@ -323,7 +323,7 @@ positional fn load(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot) {
   let found = stack(Lists.List(u32))
   for k in 0..u32(min(length(atoms), 1 << 16)) {
     let spot = l.spot(type, k)
-    let stored = l.stored_kind(atoms[k] else 0)
+    let stored = l.stored_kind(atoms[k])
     var one = field(from, stored, max(u32(spot.type.lanes), 1))
     one.offset = sat(one.offset + u32(clamp(spot.at, 0, 1 << 30)))
     let placed = Sampled.placed(&l, one)

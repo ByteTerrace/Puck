@@ -191,6 +191,20 @@ positional fn member(
   let value = begun(&c, node)
   if value == nowhere { return own }
   let row = c.s.row(type)
+  // One value does not begin all of an array of structs, as a number does for one of numbers.
+  if row.is.form == .array and c.s.row(row.is.of).is.form == .record and c.s.kind(value) == .Invoke
+      and c.s.called(c.s.name(c.s.first(value), 0)).means != .constant {
+    c.s.tell(
+      .A004,
+      value,
+      "An array, or a struct that has one, begins here as its members say\nhelp: Leave the value out, and give the members defaults.",
+      "",
+      "",
+    )
+    let equals = c.s.tree.tokens.token(sat(c.s.tree.node(value).first - 1))
+    c.s.book.more(equals.start, c.s.tree.span(value).end, "\nplaceholder: ")
+    return own
+  }
   if row.traits & .entries != .none {
     c.s.tell(
       .T045,

@@ -26,11 +26,28 @@ export positional fn all(
   for at in node..c.s.tree.node(node).next {
     match c.s.kind(at) {
       RangedType, Where { each(&c, at, 0) }
-      ArrayType { each(&c, at, 1) }
+      ArrayType {
+        each(&c, at, 1)
+        counts_by_name(&c, c.s.part(at, 1))
+      }
       Bound, Between { each(&c, at, 0) }
       else { }
     }
   }
+}
+
+// Tells a length [node] that a call gives. A number for a type comes by the name of a constant.
+positional fn counts_by_name(c: &Writing.Writer, node: u32) {
+  if node == nowhere or c.s.kind(node) != .Invoke or Typing.names_open(&c.s, node) { return }
+  let callee = c.s.first(node)
+  if c.s.kind(callee) != .Name or c.s.called(c.s.name(callee, 0)).means != .function { return }
+  c.s.tell(
+    .R013,
+    node,
+    "A call gives a number for a type only by the name of a constant\nhelp: Name it in a `const`, and write that name here.\nplaceholder: 1",
+    "",
+    "",
+  )
 }
 
 positional fn each(

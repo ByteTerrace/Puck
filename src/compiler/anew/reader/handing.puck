@@ -18,7 +18,7 @@ import Modules
 import Naming
 import Opens
 import Operators
-import Referring
+import Designating
 import Turnings
 import Types
 import Writing
@@ -173,7 +173,7 @@ positional fn name_param(c: &Writing.Writer, at: u32, type: u32, token: u32, nod
     local.type = is.of
     local.writes = is.marks & .one == .none
   }
-  let _ = Referring.declare(&c, local, token)
+  let _ = Designating.declare(&c, local, token)
   c.draft.call_value(at, c.s.run(c.s.tree.tokens.text(token)))
 }
 
@@ -196,7 +196,7 @@ export positional fn broken_begins(c: &Writing.Writer, node: u32) -> Broken {
   for token in sat(c.s.tree.node(node).first + 1)..c.s.tree.node(body).first {
     let text = c.s.tree.tokens.text(token)
     if text == "(" or text == ")" or text == "," or text == "_" { continue }
-    let _ = Referring.declare(&c, Draft.Local(node = node, type = c.s.desk.unknown, stands = .nothing), token)
+    let _ = Designating.declare(&c, Draft.Local(node = node, type = c.s.desk.unknown, stands = .nothing), token)
   }
   let at = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
   let _ = d.enter(at)

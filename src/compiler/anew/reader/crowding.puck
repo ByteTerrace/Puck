@@ -6,7 +6,7 @@
 ///
 /// It costs two walks over the parameters of a test.
 module Crowding
-import Building
+import Constructing
 import Core
 import Draft
 import Lists
@@ -99,7 +99,13 @@ positional fn crowd(c: &Writing.Writer, param: Modules.Param) {
   let found = element(&c, first, each, d.counter(adding), node)
   let one = People.coming(&c, here, node)
   let to = Settling.place(&c, one.there, of, true)
-  Building.fill(&c, to, if each == of then found else payload(&c, found, of), node)
+  // A member that stays in memory is copied from its place in the list, and any other is stored.
+  if each == of and found.is == .place {
+    Constructing.fill(&c, to, found, node)
+  } else {
+    let made = if each == of then found else payload(&c, found, of)
+    let _ = d.put(Core.Step(op = .store, flags = .made, type = of), stack([to.value, made.value]))
+  }
   let _ = People.come(&c, one, node)
   closes(&c, adding)
   // A slot is freed behind all of that, so that the next element does not take it.

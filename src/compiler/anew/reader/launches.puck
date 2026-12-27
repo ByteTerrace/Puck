@@ -11,7 +11,7 @@ import Matches
 import Modules
 import Naming
 import Operators
-import Referring
+import Designating
 import Scripting
 import Settling
 import Stirring
@@ -145,7 +145,7 @@ export positional fn begins_script(c: &Writing.Writer, at: u32, node: u32) -> bo
     let param = c.s.param_of(f, k)
     let value = d.part(held, k, param.type)
     let local = Draft.Local(node = param.node, type = param.type, stands = .value, value = value)
-    let _ = Referring.declare(&c, local, c.s.tree.node(param.node).first)
+    let _ = Designating.declare(&c, local, c.s.tree.node(param.node).first)
     d.call_value(value, param.name)
   }
   if c.can_restart { Scripting.mark(&c, there) }

@@ -25,10 +25,10 @@ import Modules
 import Ordering
 import Pages
 import Preparing
-import Proving
+import Establishing
 import Recalling
 import Reckoning
-import Running
+import Evaluating
 import Said
 import Scripting
 import Shading
@@ -59,7 +59,7 @@ export struct Read {
   work: Arenas.Arena
   writer: Writing.Writer
   machine: Machines.Machine  /// What runs the code of constants. It opens with the first run.
-  proving: Proving.Provers
+  proving: Establishing.Provers
   hands: &[Spreading.Hand] = []  /// What each core wrote bodies with, which stays as long as the module.
   /// What the results of an earlier build hang on beside the text of a function ([Recalling]), or nothing without a
   /// store.
@@ -133,7 +133,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   let hands = Spreading.hands(&c.s.kept, cores)
   to.hands = hands
   if not bodies(&c, &to.machine, given.crew, hands, &by) { return false }
-  Proving.constants(&to.proving, &c)
+  Establishing.constants(&to.proving, &c)
   // What a call does is part of what a proof knows of it, so the summaries come first.
   if let lies = &given.lies[0] {
     if not given.is_wrong and c.s.m.stops == 0 {
@@ -150,7 +150,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if given.proves and cores > 1 {
     if not Dividing.bodies(&c, given.crew, &by, given.cache, to.stamp) { return false }
   } else {
-    Proving.bodies(&to.proving, &c, given.cache, to.stamp)
+    Establishing.bodies(&to.proving, &c, given.cache, to.stamp)
   }
   Shading.all(&c)
   Cycles.all(&c)
@@ -175,7 +175,7 @@ positional fn formula(c: &Writing.Writer, at: u32) {
 // Whether the item has to be read once more: it wanted code run, which was done now, and what it told and left to
 // prove goes, to come again.
 positional fn again(c: &Writing.Writer, machine: &Machines.Machine, told: Said.Mark, asked: u32) -> bool {
-  if not Running.answer(&machine, &c) { return false }
+  if not Evaluating.answer(&machine, &c) { return false }
   c.s.book.cut(told)
   c.s.m.asked.truncate(asked)
   return true
@@ -264,15 +264,15 @@ positional fn bodies(
 positional fn ordered(
   c: &Writing.Writer,
   machine: &Machines.Machine,
-  proving: &Proving.Provers,
+  proving: &Establishing.Provers,
   items: [Ordering.Item],
 ) {
   for item in items {
     worked_out(&c, &machine, item)
-    Proving.constants(&proving, &c)
+    Establishing.constants(&proving, &c)
   }
   fed(&c, &machine)
-  Proving.constants(&proving, &c)
+  Establishing.constants(&proving, &c)
   Scripting.look(&c)
 }
 
@@ -312,12 +312,12 @@ export positional fn close(to: &Read) {
 export positional fn tests(to: &Read, others: &[Modules.Shown], by: &Pages.System) -> bool {
   let c = &to.writer
   c.s.see(others)
-  Proving.anew(&to.proving)
+  Establishing.anew(&to.proving)
   // The numbers in the types of all tests are worked out before the first one is read.
   prepared(&c, &to.machine, c.s.node)
   Tests.all(&c, c.s.node)
-  Proving.constants(&to.proving, &c)
-  Proving.tests(&to.proving, &c)
+  Establishing.constants(&to.proving, &c)
+  Establishing.tests(&to.proving, &c)
   return has_room(&c.s) and not c.work.short
 }
 

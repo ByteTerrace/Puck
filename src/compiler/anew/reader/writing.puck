@@ -178,6 +178,9 @@ export struct Writer {
   shades: bool              /// Whether a shader runs this.
   moment: Modules.Reads     /// Inside `shown(..)` and its like, which snapshot a load of the state reads.
   draws: bool               /// Whether random numbers can be drawn here.
+  /// Whether what is worked out is the value of a constant by itself, and no block: that has no memory, no `match`
+  /// and no slice.
+  is_expression: bool
   is_constant: bool         /// Whether a constant is worked out,
   gives: u32                /// and the type of what a `return` in its block gives.
   decides: bool             /// Whether nobody else says the type of the call that is read, which else waits for it.

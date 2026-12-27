@@ -450,7 +450,8 @@ export positional fn is_free(c: &Writing.Writer, name: u32, token: u32) {
 export positional fn clashes(c: &Writing.Writer, name: u32, what: Modules.Means) -> bool {
   if any(for one in c.s.m.scripts.used() { one.name == name and one.of != 0 }) { return true }
   return match what {
-    nothing, function, built_in, kind, lanes { false }
+    // A pass is named where it is drawn, and no variable stands there.
+    nothing, function, built_in, kind, lanes, pass { false }
     field, input { c.plays }
     else { true }
   }

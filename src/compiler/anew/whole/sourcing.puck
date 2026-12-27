@@ -146,6 +146,33 @@ export positional fn add(p: &Program, path: [u8], text: [u8], is_asked: bool, by
   }
 }
 
+/// Lists behind [to] the names of the files that the modules of the source at [path] take with `file("..")`, which
+/// lie beside it. Whoever has the sources reads them and hands each to [put_beside] before [read].
+export positional fn beside_names(p: &Program, path: [u8], to: &Lists.List([u8])) {
+  for n in 0..p.units.count {
+    let unit = p.units.get(n) else { break }
+    if unit.path != path { continue }
+    let tree = &tree_of(unit)[0] else { continue }
+    let node = tree.node(unit.node)
+    for k in node.first..node.end {
+      let kind = tree.tokens.kinds[k] else { break }
+      if kind != .String or k < 2 or tree.tokens.text(wrap(k - 2)) != "file" { continue }
+      if tree.tokens.text(wrap(k - 1)) == "(" { p.room.push(&to, tree.tokens.value(k)) }
+    }
+  }
+}
+
+/// Tells that the block at the node [node] of the unit [k] failed with [what], at the line [line] of the block, counted
+/// from 1 where it begins.
+export positional fn failed(p: &Program, k: u32, node: u32, line: u32, what: [u8]) {
+  let unit = p.units.get(k) else { return }
+  let tree = &tree_of(unit)[0] else { return }
+  let source = tree.tokens.source
+  var at: u32 = max(line, 1)
+  for n in 0..min(tree.start(node), length(source)) { if source[n] == '\n' { at = sat(at + 1) } }
+  complain(&p, p.room.joined([unit.path, ":", p.room.decimal(at)]), what)
+}
+
 /// Says that a running world has the state [state] of the module [name], which its `migrate` takes over. Said before
 /// [read].
 export positional fn runs(p: &Program, name: [u8], state: [u8]) {

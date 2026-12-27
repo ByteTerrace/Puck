@@ -11,7 +11,7 @@ import Kinds
 import Modules
 import Naming
 import Playing
-import Referring
+import Designating
 import Settling
 import Typing
 import Waiting
@@ -90,7 +90,7 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
     kind { return Route(means = .conversion, at = c.s.plain(Kinds.nth(what.at) else .none)) }
     given {
       if Amounts.is_one(&c.s.desk, what.at) {
-        let _ = Referring.no_value(&c, callee, what)
+        let _ = Designating.no_value(&c, callee, what)
         return Route()
       }
       return Route(means = .conversion, at = what.at)
@@ -106,7 +106,7 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
     return Route()
   }
   if what.means != .nothing {
-    let _ = Referring.no_value(&c, callee, what)
+    let _ = Designating.no_value(&c, callee, what)
     return Route()
   }
   Naming.unknown_function(&c.s, callee, c.s.word(callee, 0))
@@ -116,7 +116,7 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
 // `x.f(..)`, `Module.f(..)`, `Module.Struct(..)` or `Enum.variant(..)`.
 positional fn behind(c: &Writing.Writer, callee: u32) -> Route {
   let base = c.s.first(callee)
-  if c.s.kind(base) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere and not Referring.is_state(&c, base) {
+  if c.s.kind(base) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere and not Designating.is_state(&c, base) {
     let what = c.s.meaning(c.s.name(base, 0))
     if what.means == .type {
       let type = (c.s.m.declared.get(what.at) else Modules.Declared()).type

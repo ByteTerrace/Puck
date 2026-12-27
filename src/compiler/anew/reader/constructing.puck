@@ -1,5 +1,5 @@
 /// Values of declared types: structs, variants, conversions, and what fills the places that they are built in.
-module Building
+module Constructing
 import Bounds
 import Calling
 import Constants
@@ -11,7 +11,8 @@ import Modules
 import Naming
 import Opens
 import Operators
-import Referring
+import Designating
+import Edges
 import Rooms
 import Settling
 import Stirring
@@ -524,7 +525,7 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
   let is = c.s.row(own.type).is
   if is.form == .choice { return Call(what = .variant, type = own.type) }
   if is.form != .record {
-    return Call(made = Referring.no_value(&c, c.s.first(node), Modules.Meaning(means = .type)))
+    return Call(made = Designating.no_value(&c, c.s.first(node), Modules.Meaning(means = .type)))
   }
   if c.s.count(args) == 1 and not Calling.is_named_argument(&c, c.s.first(args)) and is.marks & .positional == .none {
     return Call(what = .address, type = own.type)
@@ -683,8 +684,57 @@ export positional fn numbered(c: &Writing.Writer, node: u32, type: u32, given: W
       return Operators.value(&c, d.number_in(type, number, 0), type)
     }
   }
-  if is.marks & .set == .none { let _ = d.check(.fits, stack([made]), type, node, c.fails) }
+  if is.marks & .set == .none {
+    if one_run(&c, type) {
+      let _ = d.check(.fits, stack([made]), type, node, c.fails)
+    } else {
+      let holds = is_named_number(&c, type, made)
+      let _ = d.check(.holds, stack([holds]), c.s.plain(.bool), node, c.fails)
+    }
+  }
   return Operators.value(&c, d.pure(Core.Step(op = .raw, type = type), stack([made])), type)
+}
+
+// Whether the numbers of the enum [type] follow each other in the order of its variants, so that the two ends of them
+// say which numbers it has.
+positional fn one_run(c: &Writing.Writer, type: u32) -> bool {
+  var before = Edges.End()
+  var has_before = false
+  for one in c.s.parts(type) {
+    let number = c.s.number_in_run(one.number)
+    if has_before and number.near() != sat(before.near() + 1) { return false }
+    before = number
+    has_before = true
+  }
+  return true
+}
+
+// Whether a variant of the enum [type] has the number [made]: it lies in one of the runs of numbers that follow each
+// other.
+positional fn is_named_number(c: &Writing.Writer, type: u32, made: u32) -> u32 {
+  let d = &c.draft
+  let parts = c.s.parts(type)
+  let of = d.type_of(made)
+  var all = nowhere
+  var low = Edges.End()
+  var high = Edges.End()
+  let count: u32 = min(length(parts), 65536)
+  for k in 0..=count {
+    let number = if k < count then c.s.number_in_run(parts[k].number) else Edges.End()
+    if k > 0 and (k == count or number.near() != sat(high.near() + 1)) {
+      let bool_type = c.s.plain(.bool)
+      let from = d.number_in(of, low, 0)
+      let above = d.pure(Core.Step(op = .at_least, type = bool_type), stack([made, from]))
+      let below = d.pure(Core.Step(op = .at_most, type = bool_type), stack([made, d.number_in(of, high, 0)]))
+      let within = d.pure(Core.Step(op = .bits_and, type = bool_type), stack([above, below]))
+      all = if all == nowhere then within
+          else d.pure(Core.Step(op = .bits_or, type = bool_type), stack([all, within]))
+      low = number
+    }
+    if k == 0 { low = number }
+    high = number
+  }
+  return all
 }
 
 // ---- Conversions

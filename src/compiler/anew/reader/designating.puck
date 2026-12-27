@@ -1,5 +1,5 @@
 /// Names: what one stands for where it is read, and how a body declares one.
-module Referring
+module Designating
 import Amounts
 import Calling
 import Constants

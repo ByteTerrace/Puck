@@ -19,6 +19,7 @@ export positional fn begin(c: &Writing.Writer, at: u32, f: Modules.Function) {
   Signing.name_version(&c, f)
   Reckoning.begin(&c)
   c.is_constant = false
+  c.is_expression = false
   c.function = at
   c.untils.clear()
   c.makings.clear()

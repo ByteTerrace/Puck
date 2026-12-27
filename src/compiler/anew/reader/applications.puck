@@ -11,6 +11,7 @@ import Cycles
 import Draft
 import JsonCode
 import Keeping
+import Lending
 import Lists
 import Matches
 import Modules
@@ -71,6 +72,7 @@ export positional fn begins(
     return c.broken()
   }
   if leads == 1 and length(taken) > 0 { taken[0] = Writing.Taken(node = led_node, found = led) }
+  Lending.call(&c, node, args, if leads == 1 then led_node else nowhere)
   // A method on a field of `tick` changes it through a reference.
   if leads == 1 and c.s.row(c.s.param_of(f, 0).type).is.form == .reference
       and Operating.is_value_field(&c, led_node) {

@@ -13,7 +13,7 @@ import Lists
 import Made
 import Modules
 import Pages
-import Proving
+import Establishing
 import Recalling
 import Said
 import Spreading
@@ -56,21 +56,21 @@ fn prove_some(given: ptr) -> u32 {
     return 0
   }
   let place = hand.kept.take(size(Writing.Writer))
-  let room = hand.kept.take(size(Proving.Provers))
+  let room = hand.kept.take(size(Establishing.Provers))
   if place == null or room == null { return 0 }
   let c = &view_from_pointer(&[Writing.Writer], place, 1)[0]
   Spreading.copy(&c, &main, &hand)
   // Each walk notes its turns in the steps of its own function, where the module has them.
   c.s.m.core = main.s.m.core
-  let prover = &view_from_pointer(&[Proving.Provers], room, 1)[0]
-  if not Proving.open(&prover, &by) { return 0 }
+  let prover = &view_from_pointer(&[Establishing.Provers], room, 1)[0]
+  if not Establishing.open(&prover, &by) { return 0 }
   let clean = c.s.book.mark()
   while true bound most {
     let nth = atomic_add(u32, address(s.next), 1)
     if nth >= s.count { break }
     let is_known = view_from_pointer([bool], s.known, min(s.count, most))[nth] else false
     if is_known { continue }
-    Proving.function(&prover, &c, nth, false)
+    Establishing.function(&prover, &c, nth, false)
     let mistakes = stack(Lists.List(Said.Mistake))
     let _ = c.s.kept.put_all(&mistakes, c.s.book.mistakes.used())
     let edits = stack(Lists.List(Said.Edit))
@@ -93,11 +93,11 @@ fn prove_some(given: ptr) -> u32 {
     }
     c.s.book.cut(clean)
   }
-  Proving.close(&prover)
+  Establishing.close(&prover)
   return 0
 }
 
-/// Does [Proving.bodies] for the module of [c] on the cores of [crew], which take their memory from [by]. Returns
+/// Does [Establishing.bodies] for the module of [c] on the cores of [crew], which take their memory from [by]. Returns
 /// `false` if there is no memory, so that a function is left unproved.
 export positional fn bodies(
   c: &Writing.Writer,
@@ -118,7 +118,7 @@ export positional fn bodies(
   let known: &[bool] = c.s.kept.zeros(count)
   if length(found) < count or length(hands) < many or length(known) < count { return false }
   // What the store has is put in place before any core begins.
-  for k in 0..count { if Proving.recalls(&c, cache, of, k) { known[k] = true } }
+  for k in 0..count { if Establishing.recalls(&c, cache, of, k) { known[k] = true } }
   // The threads are waited for here, but what each works with names it, so it lies where those do.
   let words: &[u64] = c.s.kept.zeros(size(Shared) / 8 + 1)
   if length(words) == 0 { return false }
@@ -148,7 +148,7 @@ export positional fn bodies(
     Made.mistakes(&c, one.mistakes, one.edits, one.words)
     let from = c.loose.count
     for loose in one.loose { c.s.kept.push(&c.loose, loose) }
-    if length(of) != 0 and length(one.mistakes) == 0 and Proving.is_proved(&c, k) {
+    if length(of) != 0 and length(one.mistakes) == 0 and Establishing.is_proved(&c, k) {
       if let store = &cache[0] { Recalling.keep_proof(&c, &store, of, k, from) }
     }
   }

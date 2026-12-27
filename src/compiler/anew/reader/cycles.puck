@@ -18,8 +18,10 @@ import Desks
 import Graphs
 import Lists
 import Modules
+import Naming
 import Opens
 import Spans
+import Views
 
 const nowhere: u32 = Core.nowhere
 
@@ -44,6 +46,89 @@ export positional fn all(c: &Writing.Writer) {
     count = max(count, own.cycle)
   }
   for cycle in 1..=count { hold(&c, cycle, calls.used()) }
+  selves(&c, calls.used())
+}
+
+// A function that is reached from a script, and the step of the script's own code that leads there.
+struct Reached { function: u32 = 0 step: u32 = nowhere }
+
+// Refuses a script that starts or stops itself, also through functions: its next `wait` would write another place over
+// that. [calls] stand in the order of the callers. One walk over the calls for each script that somebody changes.
+positional fn selves(c: &Writing.Writer, calls: [Call]) {
+  if c.sets.count == 0 { return }
+  let count = c.s.m.functions.count
+  // Where the calls of each function begin.
+  let from: &[u32] = c.work.zeros(sat(count + 1))
+  let is_seen: &[bool] = c.work.zeros(count)
+  if c.work.short { return }
+  for one in calls {
+    from[sat(one.from + 1)] = sat(from[sat(one.from + 1)] + 1) else { continue }
+  }
+  for k in 0..count {
+    let had = from[k] else 0
+    from[sat(k + 1)] = sat(from[sat(k + 1)] + had) else { continue }
+  }
+  let way = stack(Lists.List(Reached))
+  for k in 0..c.s.m.scripts.count {
+    let own = c.s.m.scripts.get(k) else { break }
+    if not any(for one in c.sets.used() { one.script == k }) { continue }
+    Views.fill(to = is_seen, value = false)
+    way.clear()
+    c.work.push(&way, Reached(function = own.function))
+    while way.count > 0 bound greatest(u32) {
+      let by = way.pop() else { break }
+      if (is_seen[by.function] else true) { continue }
+      is_seen[by.function] = true else { continue }
+      for one in c.sets.used() {
+        if one.by != by.function or one.script != k { continue }
+        // That of a member may start itself on another one. If that is the same after all, the mark of the run is gone,
+        // and its next `wait` writes nothing.
+        if own.comes and (by.function != own.function or not names_own(&c, one.node, own)) { continue }
+        self_change(&c, one.node, own, by)
+      }
+      for n in (from[by.function] else 0)..(from[sat(by.function + 1)] else 0) {
+        let call = calls[n] else { break }
+        let step = if by.step == nowhere then call.step else by.step
+        c.work.push(&way, Reached(function = call.to, step = step))
+      }
+    }
+  }
+}
+
+// Whether the call [node] starts or stops the script [own] of what that was given itself.
+positional fn names_own(c: &Writing.Writer, node: u32, own: Modules.Script) -> bool {
+  var root = c.s.first(node)
+  while c.s.kind(root) == .Select or c.s.kind(root) == .Element or c.s.kind(root) == .Group bound greatest(u32) {
+    root = c.s.first(root)
+  }
+  return c.s.kind(root) == .Name and c.s.word(root, 0) == c.s.word(own.led, 0)
+}
+
+// Tells that the script [own] changes itself by the call [node], which the function [by] makes.
+positional fn self_change(c: &Writing.Writer, node: u32, own: Modules.Script, by: Reached) {
+  var site = node
+  var through = ""
+  if by.function != own.function {
+    let body = stack(Core.Body)
+    if not code_of(&c, own.function, &body) { return }
+    let first = body.step(by.step)
+    site = first.node
+    through = c.s.text(at(&c, first.number).name)
+  }
+  c.s.tell(
+    .E016,
+    site,
+    if through == "" then "Script `{a}` can start or stop itself"
+        else "Script `{a}` can start or stop itself through `{b}`",
+    c.s.text(own.name),
+    through,
+  )
+  Naming.instead(
+    &c.s,
+    site,
+    "\nnote: The next wait would overwrite the new state.\nhelp: Start or stop it from outside the script.\nplaceholder: ",
+  )
+  if node != site { Naming.instead(&c.s, node, "\nplace: changes the script here") }
 }
 
 positional fn at(c: &Writing.Writer, number: u32) -> Modules.Function {

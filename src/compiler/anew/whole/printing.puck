@@ -41,6 +41,7 @@ export struct Press {
   linked: Linked.Program
   own: Lists.List(u8)      // Which digests of its own code the program has.
   windows: bool
+  who: Resources.Identity  /// What a file for Windows says of itself. Set it before [made]; all empty says nothing.
   is_wide: bool
 }
 
@@ -170,11 +171,10 @@ positional fn deepen(p: &Press, file: &[u8]) {
 positional fn write(p: &Press, image: &Binaries.Image, window: bool, told: &Texts.Writer) -> &[u8]? {
   let from = &p.linker.room.from
   if not p.windows { return Elffile.write(image = &image, from = &from, told = &told) }
-  let who = stack(Resources.Identity)
   let file = Pefile.write(
     image = &image,
     subsystem = if window then .window else .console,
-    who = &who,
+    who = &p.who,
     from = &from,
     told = &told,
   ) else { return none }

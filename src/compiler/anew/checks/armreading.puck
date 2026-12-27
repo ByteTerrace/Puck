@@ -240,6 +240,7 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.has_base = m != 31
     to.base = wrap(u8(m))
   }
+  to.chooses = name == "csel" or name == "fcsel"
   to.compares = name == "subs" and (Arm64Instructions.field(row, word, 'd') & 31) == 31
   return true
 }

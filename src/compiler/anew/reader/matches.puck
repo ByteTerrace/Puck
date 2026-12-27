@@ -10,7 +10,7 @@ import Edges
 import Lists
 import Naming
 import Operators
-import Referring
+import Designating
 import Rooms
 import Settling
 import Types
@@ -204,7 +204,7 @@ positional fn broken_arm(c: &Writing.Writer, node: u32) {
   for at in whole.first..max(whole.first, whole.end) {
     let text = c.s.tree.tokens.text(at)
     if text == "(" or text == ")" or text == "," or text == "_" { continue }
-    let _ = Referring.declare(&c, Draft.Local(node = node, type = c.s.desk.unknown, stands = .nothing), at)
+    let _ = Designating.declare(&c, Draft.Local(node = node, type = c.s.desk.unknown, stands = .nothing), at)
   }
 }
 
@@ -267,7 +267,7 @@ positional fn named_arm(c: &Writing.Writer, m: &Asked, arm: u32, region: u32, to
   } else {
     local.value = held(&c, found.value, found.type, last)
   }
-  let _ = Referring.declare(&c, local, token)
+  let _ = Designating.declare(&c, local, token)
 }
 
 /// What the enum value [at] holds as its variant [nth].

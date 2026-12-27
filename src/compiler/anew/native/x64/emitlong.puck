@@ -302,8 +302,10 @@ positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   let lea = name("lea")
   w.three(name("xorps"), 16, Seats.xmm15, Seats.xmm15, Seats.xmm15)
   w.memory(lea, 8, Seats.r10, m)
+  // The loop counts in 16s. What an `erase` of a part leaves behind the last of them goes by words.
+  let whole = bytes - bytes % 16
   var end = m
-  end.disp = sat(m.disp + sat(i32(min(bytes, 1 << 30))))
+  end.disp = sat(m.disp + sat(i32(min(whole, 1 << 30))))
   w.memory(lea, 8, Seats.r11, end)
   let again = w.n.new_label()
   w.n.bind(again, 0)
@@ -311,6 +313,12 @@ positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   w.with(EmitWords.alu_row(0), 8, Seats.r10, 16)
   alu(&w, 7, Seats.r10, Seats.r11)
   w.n.jump_if_so(.unequal, again)
+  for k in 0..2u64 {
+    if 8 * k >= bytes % 16 { break }
+    var one = end
+    one.disp = sat(end.disp + wrap(i32(8 * k)))
+    w.into_number(name("mov"), 8, one, 0)
+  }
 }
 
 // Zeros over the bytes, 8 at a time, from the end down. How many is no secret.

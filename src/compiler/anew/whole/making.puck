@@ -27,6 +27,7 @@ import Pages
 import Pir
 import PirText
 import Printing
+import Resources
 import Sha256
 import ShaderStages
 import Sourcing
@@ -65,6 +66,8 @@ export struct Making {
   steps: Pir.Module               /// What the target was given.
   /// Where the code of functions is kept between builds. Whoever wants that opens it before [make].
   cache: BuildCaches.Cache
+  /// What a file for Windows says of itself. Whoever wants that sets it before [make].
+  who: Resources.Identity
   /// The program or the module of WebAssembly, once it is made and checked.
   image: [u8] = []
   texts: Lists.List(u8)            // All sources that were added, one behind the other.
@@ -135,6 +138,19 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   return true
 }
 
+/// Makes the steps of the program that [order] asks for and no code for any processor, for who runs them in the
+/// interpreter ([Examining]). Once for each [Making], in place of [make].
+export positional fn steps(h: &Making, order: Order) -> bool {
+  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  let asked = stack(Asked)
+  if not prepare(&h, order, &asked, &told) { return false }
+  if not order.examples { return true }
+  if put_behind(&h, order, asked, &told) { return true }
+  // What [Trying] could not draw it has told already.
+  if h.program.wrong > 0 { return false }
+  return said(&h, "a fault of puckc: the steps behind the program cannot be read: ", &told)
+}
+
 /// Makes what [order] asks for, once for each [Making]. Returns `false`, and tells why in the messages of
 /// [Making.program], where there is nothing.
 export positional fn make(h: &Making, order: Order) -> bool {
@@ -159,6 +175,7 @@ export positional fn make(h: &Making, order: Order) -> bool {
   }
   if not h.press.open(order.target, order.windows, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
+  h.press.who = h.who
   let calls = if deepens(order) then Deepening.first else begins(order)
   let file = h.press.made(&h.steps, &h.program, &origins, &h.versions, calls, order.window, &h.cache, &by, &told) else {
     return said(&h, "", &told)
@@ -434,6 +451,13 @@ positional fn web(
   }
   h.image = made.bytes
   return true
+}
+
+/// Each place where the program that was made turns a secret into a public value, a line for each, which `puckc link`
+/// lists. Nothing before [make].
+export positional fn reveals(h: &Making) -> [u8] {
+  if not h.pressed { return "" }
+  return h.press.linked.reveals.used()
 }
 
 /// Gives back all memory, and with that all that was made.

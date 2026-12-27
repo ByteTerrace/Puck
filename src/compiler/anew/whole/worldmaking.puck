@@ -237,9 +237,10 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
       if any(for x in plan.migrations { x.from == mark }) { continue }
       let text = first_position(for name in layouts where name == block.layout) else { continue }
       let state = order.layouts[text] else { continue }
-      if let place = &found[k] {
-        if length(place) > 0 and place != state { return refuse(&w, module, two_before) }
-        place = state
+      if k < length(found) {
+        let had = found[k]
+        if length(had) > 0 and had != state { return refuse(&w, module, two_before) }
+        found[k] = state
       }
     }
   }
@@ -291,7 +292,7 @@ positional fn migrated_mark(w: &Maker, key: [u8], said: [u8]) -> [u8] {
 
 // Tells what is wrong with the declaration.
 positional fn tell(w: &Maker, work: &Worlds.Work, name: [u8]) {
-  let words = work.book.words.used()
+  let words: [u8] = work.book.words.used()
   for one in work.book.mistakes.used() {
     let line = stack(Lists.List(u8))
     w.room.push_all(&line, Said.name_of(one.code))
@@ -350,7 +351,7 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
       if not numbered(&w, module, order, own, &sheet) { return false }
       w.room.push(&sheets, sheet)
     }
-    let _ = chosen.set(index = n, item = sat(sat(u64(modules.count) + at)))
+    let _ = chosen.set(index = n, item = clamp(u64(modules.count) + min(at, greatest(u32)), 0, greatest(u32)))
   }
   let row = Targets.row(order.target)
   let asked = stack(Composing.Order)
@@ -451,17 +452,15 @@ positional fn worked_out(w: &Maker, name: [u8], order: Order, changes: &Lists.Li
   let at = other.units.count
   Sourcing.add(&other, name, text.used(), true, &by)
   let is_right = Sourcing.read(&other, false, order.crew, &by) and other.wrong == 0
-  let read = &Sourcing.read_of(&other, at)[0]
   var is_whole = is_right
   if is_right {
-    if let own = &read {
+    if let own = &Sourcing.read_of(&other, at)[0] {
       let s = &own.writer.s
       for n in 0..changes.count {
         var one = changes.get(n) else { break }
         if one.said == "" { continue }
         let named = w.room.joined(["n", w.room.decimal(n)])
-        let found = first(for it in s.m.constants.used() where s.text(it.name) == named { it })
-        if let constant = found {
+        if let constant = first(for it in s.m.constants.used() where s.text(it.name) == named { it }) {
           let values = constant.numbers.of(s.m.numbers.used()) else []
           one.values = w.room.copy(values)
           let _ = changes.set(index = n, item = one)
@@ -506,11 +505,12 @@ positional fn numbered(w: &Maker, k: u32, order: Order, own: [Change], sheet: &C
   let m = &read.writer.s.m
   let constants = m.constants.count
   let numbers = m.numbers.count
-  let was: &[u32] = w.room.zeros(length(own))
+  // Which constant each of them had.
+  let was = stack(Lists.List(u32))
   for n in 0..length(own) {
-    var input = m.inputs.get(own[n].input) else { continue }
-    var row = m.constants.get(input.constant) else { continue }
-    if let place = &was[n] { place = input.constant }
+    var input = m.inputs.get(own[n].input) else { return refuse(&w, sheet.name, no_memory) }
+    var row = m.constants.get(input.constant) else { return refuse(&w, sheet.name, no_memory) }
+    w.room.push(&was, input.constant)
     let from = m.numbers.count
     for value in own[n].values { w.room.push(&m.numbers, value) }
     row.numbers = Spans.since(at = from, end = m.numbers.count)
@@ -520,7 +520,7 @@ positional fn numbered(w: &Maker, k: u32, order: Order, own: [Change], sheet: &C
   let is_right = code(&w, k, order, &sheet)
   for n in 0..length(own) {
     var input = m.inputs.get(own[n].input) else { continue }
-    input.constant = was[n] else { continue }
+    input.constant = was.get(n) else { continue }
     let _ = m.inputs.set(index = own[n].input, item = input)
   }
   m.constants.truncate(constants)
@@ -628,9 +628,12 @@ positional fn shows(w: &Maker, s: &Subjects.Subject, sheet: &Composing.Sheet) {
     let one = s.m.shown.get(k) else { break }
     let bytes = s.row(one.type).bytes
     // A plan counts the inputs without the numbers.
-    let input = if one.input == nowhere then Blueprints.none else clamp(count(for n in 0..min(one.input, s.m.inputs.count) {
-      not (s.m.inputs.get(n) else Modules.Input()).is_number
-    }))
+    var input = Blueprints.none
+    if one.input != nowhere {
+      let inputs = s.m.inputs.used()
+      let before = count(for n in 0..min(one.input, length(inputs)) where not inputs[n].is_number)
+      input = clamp(before, 0, greatest(u32))
+    }
     let own = Composing.Shown(input = input, member = one.member, offset = one.offset, bytes = sat(u32(bytes)))
     all[k] = own
     sheet.shown_bytes = sat(one.offset + u32(bytes))
@@ -665,7 +668,7 @@ positional fn imaged(
   sheet.tick = Blueprints.none
   sheet.begin = Blueprints.none
   for n in 0..min(length(at), min(length(names), length(symbols))) {
-    let f = s.m.functions.get(at[n] else nowhere) else { continue }
+    let f = s.m.functions.get(at[n]) else { continue }
     if f.role == .tick { sheet.tick = sat(u32(n)) }
     names[n] = if f.role == .tick then "tick" else s.text(f.name)
     symbols[n] = v.asked(k, at[n], 0)

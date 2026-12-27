@@ -40,6 +40,8 @@ export struct Maker {
   called: Lists.List(Lastcheck.Called)
   flats: Lists.List(Lastcheck.Flat)
   buffered: &[u64] = []
+  started: &[u64] = []
+  frozen: [u64; 4] = 0                   /// The shapes of memory that is only read, a bit each.
   cpu: Chips.Row             /// The processor whose code is checked.
   promise: Lastcheck.Promise
 }
@@ -53,6 +55,8 @@ export positional fn begin(p: &Maker, chip: Chips.Chip, room: &Supplies.Supply) 
   p.flats = Lists.List(memory = [])
   p.cpu = Chips.row(chip)
   p.buffered = p.room.zeros(64)
+  p.started = p.room.zeros(64)
+  p.frozen = 0
   p.promise = Lastcheck.Promise()
   p.promise.stack_register = p.cpu.stack_register
   p.promise.slot_base = p.cpu.slot_base
@@ -118,14 +122,15 @@ positional fn is_flat(types: &Types.Table, type: u32) -> bool depth 64 bound gre
 
 // The shape of what lies behind an address: a value of [type], or many of them one behind the other. 0 where nothing
 // of it is secret.
-positional fn shape(p: &Maker, types: &Types.Table, type: u32, is_many: bool) -> u8 {
+positional fn shape(p: &Maker, types: &Types.Table, type: u32, is_many: bool, is_written: bool) -> u8 {
   if type == 0 or types.row(type).traits & .hides == .none { return 0 }
-  let key = u64(type) * 2 + (if is_many then 1u64 else 0)
+  let key = u64(type) * 4 + (if is_many then 2u64 else 0) + (if is_written then 1u64 else 0)
   let had = p.shaped.used()
   for k in 0..length(had) { if had[k] == key { return wrap(u8(min(k, 252) + 1)) } }
   if p.shaped.count >= most_shapes { return 1 }
   p.room.push(&p.shaped, key)
   let made: u8 = wrap(u8(p.shaped.count))
+  if not is_written { p.frozen[made / 64] = p.frozen[made / 64] | (1u64 << (made % 64)) }
   lay(&p, &types, type, 0, made, if is_many then i64(types.row(type).bytes) else 0)
   return made
 }
@@ -147,7 +152,7 @@ positional fn words(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(W
       let behind = if is_many then SecretShapes.element_of(&types, row.is.of) else row.is.of
       let is_written = row.is.marks & .writes != .none
       p.room.push(&to, Word(
-        shape = shape(&p, &types, behind, is_many),
+        shape = shape(&p, &types, behind, is_many, is_written),
         is_filled = is_written,
         is_flat = is_flat(&types, behind),
       ))
@@ -175,6 +180,7 @@ struct Laid {
   flat: [u8; 128]
   slot_shapes: [u8; 64]
   slot_leads: u64 = 0
+  slot_fills: u64 = 0
   spoils: bool = false
 }
 
@@ -186,10 +192,12 @@ positional fn general(p: &Maker, nth: u32, is_result: bool) -> u32 {
   return u32(found)
 }
 
-positional fn lies(p: &Maker, all: [Word], is_result: bool, to: &Laid) {
+// Returns how many slots of the stack are taken behind these words, of which [before] were: those of results lie
+// behind those of operands.
+positional fn lies(p: &Maker, all: [Word], is_result: bool, before: u32, to: &Laid) -> u32 {
   var whole: u32 = 0
   var vector: u32 = 0
-  var slot: u32 = 0
+  var slot: u32 = before
   for word in all {
     var at: u32 = 128
     if word.is_vector {
@@ -215,11 +223,15 @@ positional fn lies(p: &Maker, all: [Word], is_result: bool, to: &Laid) {
       if word.shape != 0 {
         to.slot_leads = to.slot_leads | own
         if slot < 64 { to.slot_shapes[slot] = word.shape }
-        if word.is_filled { to.spoils = true }
+        if word.is_filled {
+          to.spoils = true
+          to.slot_fills = to.slot_fills | own
+        }
       }
       slot = sat(slot + 1)
     }
   }
+  return slot
 }
 
 // The words of all parameters and of a result, as the convention of a module has them: of parameters with the types
@@ -270,15 +282,17 @@ export positional fn takes_types(p: &Maker, types: &Types.Table, params: [u32], 
   let given = stack(Lists.List(Word))
   signature(&p, &types, params, gives, &taken, &given)
   let into = stack(Laid)
-  lies(&p, taken.used(), false, &into)
+  let slots = lies(&p, taken.used(), false, 0, &into)
   p.promise.secret = into.secret
   p.promise.shapes = into.shapes
   p.promise.slots = into.secret_slots
   p.promise.slot_shapes = into.slot_shapes
   let out = stack(Laid)
-  lies(&p, given.used(), true, &out)
+  let _ = lies(&p, given.used(), true, slots, &out)
   p.promise.results = out.hands
   p.promise.gives = out.secret
+  p.promise.result_leads = out.leads
+  p.promise.answers = out.public_slots
 }
 
 /// Says that the instruction behind which the code is at [next] calls the function [callee] of [m].
@@ -303,15 +317,18 @@ export positional fn calls_types(
   let given = stack(Lists.List(Word))
   signature(&p, &types, params, gives, &taken, &given)
   let into = stack(Laid)
-  lies(&p, taken.used(), false, &into)
+  let slots = lies(&p, taken.used(), false, 0, &into)
   let out = stack(Laid)
-  lies(&p, given.used(), true, &out)
+  let _ = lies(&p, given.used(), true, slots, &out)
   let one = stack(Lastcheck.Called)
   one.next = next
   one.hands = into.hands
   one.takes = if is_outside then 0 else into.secret
   one.leads = if is_outside then 0 else into.leads
-  one.fills = into.fills
+  one.fills = if is_outside then 0 else into.fills
+  one.slot_fills = if is_outside then 0 else into.slot_fills
+  one.secret_answers = if is_outside then 0 else out.secret_slots
+  one.public_answers = if is_outside then out.public_slots | out.secret_slots else out.public_slots
   one.slots = if is_outside then into.secret_slots | into.public_slots else into.public_slots
   one.gives = if is_outside then 0 else out.secret
   one.kills = ~p.cpu.survive
@@ -403,6 +420,12 @@ export positional fn routine(p: &Maker, name: [u8], next: u32) -> bool {
 export positional fn buffers(p: &Maker, at: i64, bytes: i64) {
   var from = sat(at + i64(Lastcheck.half_words) * 8)
   let end = sat(from + bytes)
+  let first = from / 8
+  if first >= 0 and first < 4096 {
+    let k: u32 = wrap(u32(first / 64))
+    let had = p.started[k] else { return }
+    p.started[k] = had | (1u64 << wrap(u32(first % 64))) else { return }
+  }
   while from < end bound greatest(u32) {
     let word = from / 8
     if word >= 0 and word < 4096 {
@@ -420,4 +443,6 @@ export positional fn ends(p: &Maker) {
   p.promise.calls = p.called.used()
   p.promise.flats = p.flats.used()
   p.promise.buffers = p.buffered
+  p.promise.starts = p.started
+  p.promise.read_only = p.frozen
 }

@@ -1,4 +1,4 @@
-/// The side of a question to another world that has the function ([Asking] has the other one). For each function that
+/// The side of a question to another world that has the function ([Enquiring] has the other one). For each function that
 /// takes an `asker`, and for each exported script, a function that no source writes stands between it and the node.
 ///
 ///     export fn cast(own: &State, who: asker in 0..40, size: u32) -> u32 { ... }     // writes `cast'asked`
@@ -11,7 +11,7 @@
 ///
 /// It costs one walk over the functions and scripts of a module, and a few steps of code for each parameter.
 module Answering
-import Asking
+import Enquiring
 import Calling
 import Core
 import Lists
@@ -64,7 +64,7 @@ positional fn row(c: &Writing.Writer, to: u32, gives: u32) {
   param(&c, "answer", address, target.node)
   // Nobody proves what a question says. The node numbers those who ask within the range that the function says.
   let asker = if target.asker == 0 then c.s.plain(.u32) else c.s.param_of(target, sat(target.asker - 1)).type
-  param(&c, Asking.word, asker, target.node)
+  param(&c, Enquiring.word, asker, target.node)
   let made = Modules.Function(
     name = c.s.run(c.s.kept.joined([c.s.text(target.name), suffix])),
     node = target.node,
@@ -103,6 +103,7 @@ export positional fn write(c: &Writing.Writer, at: u32) {
   Opening.end(&c.s)
   Reckoning.begin(&c)
   c.is_constant = false
+  c.is_expression = false
   c.function = at
   c.plays = true
   c.draws = false
@@ -123,7 +124,7 @@ export positional fn write(c: &Writing.Writer, at: u32) {
     answer = taken[2] else nowhere,
     who = taken[3] else nowhere,
     to = f.chooses,
-    record = Asking.record_of(&c.s, c.s.here, f.chooses),
+    record = Enquiring.record_of(&c.s, c.s.here, f.chooses),
     node = f.node,
   )
   let script = first_position(for one in c.s.m.scripts.used() where one.function == f.chooses)
@@ -152,7 +153,7 @@ positional fn there(c: &Writing.Writer, at: u32, type: u32, writes: bool) -> Wri
 // on: the number of who asks, and what the question says under the name of each of the others.
 positional fn said(c: &Writing.Writer, a: Asked, first: u32, to: &Lists.List(u32)) {
   let f = c.s.m.functions.get(a.to) else { return }
-  let type = Asking.question_of(&c.s, a.record)
+  let type = Enquiring.question_of(&c.s, a.record)
   let parts: [Types.Part] = if type == 0 then [] else c.s.parts(type)
   for nth in first..max(first, f.params.count) {
     if nth + 1 == f.asker {

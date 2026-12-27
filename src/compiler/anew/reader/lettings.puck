@@ -7,7 +7,7 @@ import Desks
 import Dispatching
 import Draft
 import Operators
-import Referring
+import Designating
 import Rooms
 import Settling
 import Types
@@ -32,7 +32,7 @@ export positional fn population(c: &Writing.Writer, node: u32, people: u32) {
     value = at,
     writes = true,
   )
-  let _ = Referring.declare(&c, own, sat(c.s.tree.node(node).first + 1))
+  let _ = Designating.declare(&c, own, sat(c.s.tree.node(node).first + 1))
 }
 
 /// Declares a name without a value, of the type [type] if one is said.
@@ -48,7 +48,7 @@ export positional fn unset(c: &Writing.Writer, node: u32, type: u32) {
     )
   }
   let own = Draft.Local(node = node, type = if type == 0 then c.s.desk.unknown else type, stands = .value, changes = true)
-  let _ = Referring.declare(&c, own, token)
+  let _ = Designating.declare(&c, own, token)
 }
 
 /// Begins the construct in which a value with an `else` is read.
@@ -120,13 +120,13 @@ export positional fn names(
     local.value = nowhere
     local.stands = if type == 0 then .nothing else .value
     if type != 0 { local.value = d.unknown_value(type) }
-    let _ = Referring.declare(&c, local, token)
+    let _ = Designating.declare(&c, local, token)
     return
   }
   if own.is == .nothing {
     Operators.mismatch(&c, own, 0, part)
     local.stands = .nothing
-    let _ = Referring.declare(&c, local, token)
+    let _ = Designating.declare(&c, local, token)
     return
   }
   // Something in memory goes by where it lies, if the source asks for that or if no value of it can be made.
@@ -153,7 +153,7 @@ export positional fn names(
     // Without a `&` it is only read, as the value that it stands for would be.
     local.writes = own.writes and (is_borrowed or is_made)
     local.changes = false
-    let _ = Referring.declare(&c, local, token)
+    let _ = Designating.declare(&c, local, token)
     return
   }
   own = Settling.load(&c, own, part)
@@ -166,7 +166,7 @@ export positional fn names(
     if not d.is_dead and not c.is_constant { c.s.missed(node) }
     local.stands = .nothing
     local.type = c.s.desk.unknown
-    let _ = Referring.declare(&c, local, token)
+    let _ = Designating.declare(&c, local, token)
     return
   }
   if type == 0 {
@@ -179,7 +179,7 @@ export positional fn names(
   }
   local.value = own.value
   if type != 0 and own.is == .value { d.says_type(own.value) }
-  let at = Referring.declare(&c, local, token)
+  let at = Designating.declare(&c, local, token)
   d.call_value(own.value, (d.locals.get(at) else Draft.Local()).name)
 }
 
@@ -230,7 +230,7 @@ export positional fn splits(
         local.value = lane.value
       }
     }
-    let _ = Referring.declare(&c, local, token)
+    let _ = Designating.declare(&c, local, token)
   }
 }
 

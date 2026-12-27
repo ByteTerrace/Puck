@@ -115,7 +115,7 @@ export positional fn note(
       if types.row(param.type).is.form == .behaviour { continue }
       let v = body.read(step, k)
       wrap(k += 1)
-      let said = Summaries.each(&m, others, step.number, n).reveals
+      let said = Summaries.reveals(&m, others, step.number, n)
       if said == 0 or v == Core.nowhere { continue }
       let of = origin(&body, v) else { continue }
       if said & 1 != 0 { add(Shown(of = of, at = at), to, &count) }

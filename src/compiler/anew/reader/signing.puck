@@ -6,7 +6,7 @@
 ///
 /// Each of up to 20,000 heads is read once.
 module Signing
-import Asking
+import Enquiring
 import Core
 import Desks
 import Drawing
@@ -174,7 +174,7 @@ positional fn read(c: &Writing.Writer, f: &Modules.Function) {
   if f.role == .entry { entry(&c, f) }
   if f.state == .broken { return }
   if f.role == .script and f.marks & .exported != .none { exported(&c, f) }
-  if f.role == .plain and f.asker != 0 { Asking.check(&c.s, f) }
+  if f.role == .plain and f.asker != 0 { Enquiring.check(&c.s, f) }
 }
 
 // The type that stands behind the parameters of [node], or [nowhere].
@@ -201,7 +201,7 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
     let said = c.s.first(one)
     let type = Typing.in_place(&c.s, Typing.said(&c.s, said, .parameter))
     if not c.s.is_known(type) { f.state = .broken }
-    if Asking.is_asker(&c.s, said) and f.asker == 0 { f.asker = sat(sat(c.s.m.params.count - from) + 1) }
+    if Enquiring.is_asker(&c.s, said) and f.asker == 0 { f.asker = sat(sat(c.s.m.params.count - from) + 1) }
     if f.role == .script and c.s.is_known(type) { kept(&c, &f, type, one) }
     let name = c.s.name(one, 0)
     let is_twice = any(for k in from..max(from, c.s.m.params.count) {
@@ -221,11 +221,23 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
     has_block = has_block or (is_other and is_block)
     let param = Modules.Param(name = name, type = type, node = one, can_miss = is_other and is_block)
     c.s.kept.push(&c.s.m.params, param)
+    // A value of an unknown size is handed to nobody.
+    if c.s.is_known(type) and c.s.row(type).traits & (.packs | .in_place) == .packs {
+      c.s.tell(
+        .T049,
+        one,
+        "This optional value hangs on a type or a number left open\nhelp: Use a concrete type for the parameter, or keep the payload and a `bool` separately.\nplaceholder: u32",
+        "",
+        "",
+      )
+      f.state = .broken
+    }
     if f.marks & .exported != .none and f.role != .script and c.s.is_known(type) {
       let is = c.s.row(type).is
       let hands_on = is.form == .behaviour or (is.form == .reference and is.marks & .one == .none)
       if not hands_on { shown(&c, type, one) }
-      if c.s.m.params.count > from + 1 and is.form == .reference and is.of == c.s.m.state and c.s.m.state != 0 {
+      let is_state = is.form == .reference and is.of == c.s.m.state and c.s.m.state != 0 and not c.s.m.is_raw
+      if c.s.m.params.count > from + 1 and is_state {
         c.s.tell(
           .T036,
           one,
@@ -293,7 +305,7 @@ positional fn exported(c: &Writing.Writer, f: Modules.Function) {
     )
     return
   }
-  Asking.whole(&c.s, f, c.s.child(f.node, .Parameters), 0)
+  Enquiring.whole(&c.s, f, c.s.child(f.node, .Parameters), 0)
 }
 
 // Tells why the parameter [node] cannot begin as something, unless it is a block that a call can leave out.
@@ -465,6 +477,7 @@ positional fn clauses(c: &Writing.Writer, f: &Modules.Function, gives: u32, ends
   if not has_some or f.state == .broken { return }
   Reckoning.begin(&c)
   c.is_constant = false
+  c.is_expression = false
   let from = c.s.m.claims.count
   Stating.enter(&c, f)
   if f.gives != 0 {

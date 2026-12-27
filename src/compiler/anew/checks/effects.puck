@@ -33,6 +33,11 @@ export enum Lack: u8 {
   unit_vector = 5
   long_product = 6
   integers = 7
+  recursion = 8
+  wide_lanes = 9
+  long_table = 10
+  memory = 11
+  imported = 12
 }
 
 /// What is known of the functions of a module beside their effects.
@@ -77,6 +82,18 @@ positional fn makes_address(types: &Types.Table, b: &Core.Body, step: Core.Step)
   return from.is.form != .plain or from.is.kind != .ptr
 }
 
+// Whether a parameter or the result of the function [at] of [m] is a bare address.
+positional fn takes_address(types: &Types.Table, m: &Modules.Module, at: u32) -> bool {
+  let f = m.functions.get(at) else { return false }
+  if is_bare(&types, f.gives) { return true }
+  return any(for param in f.params.each(m.params.used()) { is_bare(&types, param.type) })
+}
+
+positional fn is_bare(types: &Types.Table, type: u32) -> bool {
+  let row = types.row(type)
+  return row.is.form == .plain and row.is.kind == .ptr
+}
+
 // What the step [step] does by itself. [in_table] says that what it reads lies in a constant, which is looked up.
 positional fn of_step(step: Core.Step, in_table: bool) -> Pir.Effect {
   return match step.op {
@@ -106,7 +123,19 @@ positional fn lacking(types: &Types.Table, b: &Core.Body, step: Core.Step) -> La
     reveal { return .reveals }
     deposit, gather { return .picks_bits }
     direction { return .unit_vector }
+    table {
+      // A table of a shader lies in its code.
+      let array = types.row(types.row(step.type).is.of).is
+      return if array.form == .array and array.count > 256 then .long_table else .nothing
+    }
+    load {
+      return if reads_view(&types, &b, b.read(step, 0)) then .memory else .nothing
+    }
+    add, subtract, multiply, divide, remainder, clamp, least, greatest, negate, absolute, wrap {
+      return if is_short(&types, step.type) then .integers else .nothing
+    }
     saturate {
+      if is_short(&types, step.type) { return .integers }
       let v = b.read(step, 0)
       let maker = if v == nowhere then Core.Step() else b.maker(v)
       let kind = types.row((b.values[v] else Core.Value()).type).is.kind
@@ -118,6 +147,32 @@ positional fn lacking(types: &Types.Table, b: &Core.Body, step: Core.Step) -> La
     }
     else { return .nothing }
   }
+}
+
+// Whether [type] is a whole number of less than 32 bits, which shaders do not count with.
+positional fn is_short(types: &Types.Table, type: u32) -> bool {
+  let is = types.row(type).is
+  return is.form == .plain and is.kind.is_integer() and Kinds.bytes(of = is.kind) < 4
+}
+
+// Whether the place [at] lies behind a view that the function is handed, which is an address that no shader has.
+positional fn reads_view(types: &Types.Table, b: &Core.Body, at: u32) -> bool {
+  var v = at
+  while v != nowhere bound nowhere {
+    let value = b.values[v] else { return false }
+    if value.is == .result {
+      let maker = b.maker(v)
+      if maker.op != .element and maker.op != .member and maker.op != .holding and maker.op != .whole { return false }
+      v = b.read(maker, 0)
+      continue
+    }
+    if value.is == .atom {
+      v = value.of
+      continue
+    }
+    return value.is == .param and types.row(value.type).is.form == .view
+  }
+  return false
 }
 
 // Works out what the function [at] does, apart from what the functions of its own group do.
@@ -141,7 +196,14 @@ positional fn walk_one(
   supply.open(&from)
   let in_table: &[bool] = supply.zeros(length(body.values))
   if supply.short { return false }
-  for value in body.values { effect = joined(effect, of_type(&types, value.type)) }
+  // Who takes or gives a bare address works for a node, whatever it does with it.
+  if takes_address(&types, &m, at) { effect = .node }
+  for value in body.values {
+    effect = joined(effect, of_type(&types, value.type))
+    // Shaders have numbers of 128 bits, and no vectors of them.
+    let is = types.row(value.type).is
+    if is.form == .plain and is.lanes > 1 and Kinds.bytes(of = is.kind) == 16 { lack = .wide_lanes }
+  }
   for k in 0..length(body.steps) {
     let step = body.step(wrap(k))
     let first = body.read(step, 0)
@@ -163,6 +225,11 @@ positional fn walk_one(
       is_shaded = is_shaded or to.effect == .gpu or (e.shades[step.number] else false)
       is_endless = is_endless or (e.endless[step.number] else false)
       why = e.lacks[step.number] else .nothing
+      if step.number == at {
+        why = .recursion
+      } else if why == .nothing and to.marks & .unshaded != .none {
+        why = .imported
+      }
     }
     if why != .nothing and lack == .nothing {
       lack = why
@@ -170,6 +237,7 @@ positional fn walk_one(
     }
   }
   f.effect = effect
+  if lack != .nothing { f.marks = f.marks | .unshaded }
   e.shades[at] = is_shaded else { return false }
   e.endless[at] = is_endless else { return false }
   e.lacks[at] = lack else { return false }
@@ -216,9 +284,14 @@ export positional fn work(
       if lack == .nothing { lack = e.lacks[k] else .nothing }
     }
     if length(group) < 2 { continue }
+    // Those that call each other are recursive, which no shader can be.
+    if lack == .nothing { lack = .recursion }
     for k in group {
       if not Callorder.has_code(&m, k) { continue }
-      if let f = &m.functions.used()[k] { f.effect = effect }
+      if let f = &m.functions.used()[k] {
+        f.effect = effect
+        f.marks = f.marks | .unshaded
+      }
       e.shades[k] = is_shaded else { continue }
       e.endless[k] = is_endless else { continue }
       e.lacks[k] = lack else { continue }
@@ -305,12 +378,18 @@ positional fn reason(lack: Lack) -> [u8] {
     unit_vector { "`unit_vector` in the function body" }
     long_product { "`sat` around a product of 128 bits in the function body" }
     integers { "this operation on integers in the function body" }
+    recursion { "recursion" }
+    wide_lanes { "a vector of numbers of 128 bits" }
+    long_table { "a table of more than 256 elements" }
+    memory { "a view that the function is handed" }
+    imported { "something that the function of another module does" }
   }
 }
 
 positional fn shader(e: &Effects, at: u32, f: Modules.Function, tree: &Grammar.Tree, book: &Said.Book) {
-  let is_recursive = f.cycle != 0 and f.cycle != greatest(u32)
   let lack: Lack = e.lacks[at] else .nothing
+  // The cycles of calls are numbered later, so what [walk_one] saw counts.
+  let is_recursive = lack == .recursion
   let mark = e.marks[at] else 0
   let span = tree.span(if is_recursive or mark == 0 then f.node else mark)
   let what = if is_recursive then "recursion" else reason(lack)
@@ -368,9 +447,8 @@ export positional fn check(
     if not Core.show(&m.core, f.code, &body) { continue }
     let is_shaded = e.shades[at] else false
     if f.role == .pass or (is_shaded and not is_played(f) and f.role != .test) {
-      let is_recursive = f.cycle != 0 and f.cycle != greatest(u32)
       let lacks = (e.lacks[at] else .nothing) != .nothing
-      if is_recursive or lacks or f.effect == .node { shader(&e, at, f, &tree, &book) }
+      if lacks or f.effect == .node { shader(&e, at, f, &tree, &book) }
     } else if is_shaded {
       // What only a shader can run is told at the call that would run it.
       let site = call_beyond(&e, &m, &body, true)

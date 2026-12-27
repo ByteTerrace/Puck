@@ -138,9 +138,12 @@ export positional fn plain(l: &Lowered, type: u32) -> Pir.Type {
   })
 }
 
+/// Whether what is made now runs on a card.
+export positional fn is_carded(l: &Lowered) -> bool { return l.f.role == .pass or l.f.marks & .shades != .none }
+
 // A card has no numbers of less than 32 bits. So in a function of shaders a tag, an enum or a set of flags is a word.
 positional fn carded(l: &Lowered, type: Pir.Type) -> Pir.Type {
-  if l.f.role != .pass and l.f.marks & .shades == .none { return type }
+  if not l.is_carded() { return type }
   if not type.kind.is_integer() or type.kind.bytes() >= 4 { return type }
   return Pir.vector(kind = if type.kind.is_signed() then .i32 else .u32, lanes = type.lanes)
 }
@@ -194,7 +197,8 @@ export positional fn words_in(l: &Lowered, v: u32) -> u32 in 0..=Widths.most_wor
   let kind = l.plain(l.body.value(v).type).kind
   if kind == .none or kind == .ptr or kind.is_float() { return 0 }
   if let words = l.widths.words(v) { return words }
-  l.lack(l.at)
+  // A card has the numbers of a shader as their types say, also one whose range nobody knows, as a floor of a float.
+  if not l.is_carded() { l.lack(l.at) }
   return 0
 }
 
@@ -784,7 +788,7 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
     if is.form == .choice and row.traits & .holds != .none {
       found.in_words = true
       if left == 0 {
-        found.type = Pir.single(kind = .u8)
+        found.type = l.carded(Pir.single(kind = .u8))
         return found
       }
       let parts = types.parts(is.parts)
@@ -930,7 +934,8 @@ positional fn gathers_one(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to:
       l.c.room.push_all(&to, words.used())
     } else {
       // Whichever it is says which words count.
-      let is_it = l.both(.equal, .proved, l.as_type(tag, Pir.single(kind = .u8)), l.number(Pir.single(kind = .u8), own))
+      let byte = l.carded(Pir.single(kind = .u8))
+      let is_it = l.both(.equal, .proved, l.as_type(tag, byte), l.number(byte, own))
       let begins = sat(to.count - words.count)
       for w in 0..words.count {
         let _ = to.set(

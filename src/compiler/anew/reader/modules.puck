@@ -121,6 +121,7 @@ export flags Marks: u32 {
   loops = 4096         /// It has a loop without a limit.
   closed = 8192       /// It is [Function.whole] with the types [Function.given] for what that leaves open.
   led = 16384         /// It lies at the address that its first parameter is, and no module has code for it.
+  unshaded = 32768    /// No shader can run it, which whoever imports it has to know.
 }
 
 /// A function.
