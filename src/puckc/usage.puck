@@ -875,6 +875,29 @@ const lines: [Line] = [
     true,
     "                                          --longest finds the longest times too, which takes twice as long."
   ),
+  ("worktree", false, "puckc worktree <name>"),
+  ("worktree", false, "puckc worktree remove <name>"),
+  (
+    "worktree",
+    false,
+    "                                          Make a Git worktree at .worktrees/<name> of the main checkout, on a branch"
+  ),
+  (
+    "worktree",
+    false,
+    "                                          of that name that begins at the commit where you stand, or on that branch"
+  ),
+  (
+    "worktree",
+    false,
+    "                                          if it is there. The last line is its path. remove takes the worktree away"
+  ),
+  (
+    "worktree",
+    false,
+    "                                          unless something in it is not committed, and leaves the branch. With --hook"
+  ),
+  ("worktree", false, "                                          it does what Claude Code asks for on standard input."),
   ("mcp", false, "puckc mcp [--tool-timeout <seconds>]"),
   (
     "mcp",

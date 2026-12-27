@@ -79,8 +79,14 @@ need. Keep what a later step reads as text or numbers of its own, not as a view 
 
 ## Several agents on one machine
 
-Give each agent a worktree of its own, and all of them one build cache, outside the worktrees: `PUCK_CACHE_AT=<dir>`,
-or `--cache-at <dir>` for one command. A build then takes what another tree made of the same sources, and after an
+Give each agent a worktree of its own. `puckc worktree shapes` has Git make one at `.worktrees/shapes` of the main
+checkout, wherever it is called, on a branch `shapes` that begins at the commit where you stand, or on that branch if it
+is there. The last line says the path. `puckc worktree remove shapes` takes it away again and leaves the branch. Git
+refuses that while something in it is not committed. Claude Code makes its own worktrees the same way: its
+[settings](../../.claude/settings.json) name `puckc worktree --hook` for that. For the app of Codex choose the folder under
+Settings, Worktrees, Worktree root.
+
+Give all of them one build cache, outside the worktrees: `PUCK_CACHE_AT=<dir>`, or `--cache-at <dir>` for one command. A build then takes what another tree made of the same sources, and after an
 edit checks and makes only what differs. Commands have to run from the root of their worktree, since the paths of the
 sources as they are named from there are part of what is compared. Any number of commands can use the folder at once.
 Only what `reference` caches is of one tree, and `seed`, `hashes` and `times` take nothing from there.

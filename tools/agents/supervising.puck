@@ -11,9 +11,9 @@ import Letters
 import Lists
 import Os
 import Pages
-import Processes
 import Readings
 import Records
+import Repositories
 import Shell
 import Stores
 import Supplies
@@ -190,7 +190,7 @@ positional fn publish(m: &Shell.Shell, w: &Work) {
 // Runs the turn and puts into [end] how it ended.
 positional fn run_turn(m: &Shell.Shell, w: &Work, end: &Records.End) {
   let own = w.run
-  let program = find_program(&m, Clis.name_of(own.cli))
+  let program = m.find_program(Clis.name_of(own.cli))
   if program == "" {
     end.reason = .not_started
     end.detail = missing(&m, own.cli)
@@ -198,7 +198,13 @@ positional fn run_turn(m: &Shell.Shell, w: &Work, end: &Records.End) {
   }
   let drawn = stack([u8; 16])
   let _ = Os.random(to = drawn)
+  let home = Repositories.home_of(&m, own.worktree)
+  // Without the profile there, Codex would refuse what adds to it.
+  let settings = m.read(m.room.joined([home.top, "/.codex/config.toml"])) else ""
+  let is_named = home.git != home.common and Texts.find(text = settings, part = "[permissions.puck]") != none
   let order = Talks.Order(
+    git = if is_named then home.git else "",
+    common = if is_named then home.common else "",
     prompt = m.read(Stores.turn_file(&m, w.p, w.turn, ".prompt.txt")) else "",
     session = w.claim.session,
     folder = own.worktree,
@@ -397,21 +403,6 @@ positional fn one_turn(m: &Shell.Shell, p: Stores.Place, turn: u32) -> u32 {
 }
 
 // ---- Starting one
-
-/// The path of the program [name] by the variable `PATH`, or nothing if there is none.
-export positional fn find_program(m: &Shell.Shell, name: [u8]) -> [u8] {
-  let room: &[u8] = m.room.zeros(32768)
-  let count = Processes.long_variable("PATH", address(room), length(room))
-  if count <= 0 { return "" }
-  let rest = stack(Texts.Cursor(rest = room[0..count] else ""))
-  while rest.rest != "" bound greatest(u32) {
-    let folder = rest.read_part(if Os.system == "win" then ';' else ':')
-    if folder == "" { continue }
-    let path = m.whole(m.room.joined([folder, "/", name, Os.suffix]))
-    if Shell.is_file(path) { return path }
-  }
-  return ""
-}
 
 /// What to say of a CLI that is not there.
 export positional fn missing(m: &Shell.Shell, cli: Clis.Cli) -> [u8] {

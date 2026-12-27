@@ -1,0 +1,149 @@
+/// `puckc worktree`: a worktree of the repository for each agent and each piece of work, all of them in `.worktrees` of
+/// the main checkout, whichever program asks and wherever it stands. Git makes and removes them. This finds the place
+/// and says from which commit the branch goes on.
+///
+/// Claude Code has its worktrees made by a program that its settings name, and tells it on standard input what it wants
+/// ([Wish]). `--hook` is for that.
+raw module Worktrees
+import Json
+import JsonRooms
+import Lists
+import Os
+import Repositories
+import Shell
+import Texts
+import Usage
+import Workspace
+
+const folder: [u8] = "/.worktrees/"
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn worktree(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let first = (words[0] else Shell.Path()).text
+  let second = (words[1] else Shell.Path()).text
+  if length(words) == 1 and first == "--hook" { return serve(&m) }
+  if (first[0..1] else "") == "-" { return Usage.unknown(command = "worktree", option = first) }
+  if length(words) == 1 and first != "remove" { return make(&m, first) }
+  if length(words) == 2 and first == "remove" { return remove(&m, second) }
+  return Usage.tell("worktree")
+}
+
+// Whether a worktree and its branch can be called [name]: parts of letters, digits, `.`, `_` and `-` with a `/`
+// between them, each of which is a name for Git and a folder on every system.
+positional fn is_name(name: [u8]) -> bool {
+  if name == "" or length(name) > 100 { return false }
+  let rest = stack(Texts.Cursor(rest = name))
+  while true bound 101 {
+    let part = rest.read_part('/')
+    let first = part[0] else { return false }
+    let last = part[length(part) - 1] else { return false }
+    if not Texts.is_name_byte(c = first) or last == '.' or Texts.ends_with(text = part, end = ".lock") { return false }
+    if not all(for c in part { Texts.is_name_byte(c = c) or c == '-' or c == '.' }) { return false }
+    if Texts.find(text = part, part = "..") != none { return false }
+    if rest.rest == "" { break }
+  }
+  return name[length(name) - 1] != '/' else false
+}
+
+example {
+  is_name("shapes") and is_name("fix/a-b_c.2") and is_name("agent-a1945e2e29639354d")
+  let wrong: [[u8]] = [
+    "\u{e4}",
+    "",
+    "/a",
+    "a/",
+    "a//b",
+    "..",
+    "a/..",
+    "a..b",
+    "-a",
+    ".a",
+    "a.",
+    "a.lock",
+    "a b",
+    "a\\b",
+    "C:/a",
+    "a\"",
+    "a*",
+  ]
+  not any(for name in wrong { is_name(name) })
+}
+
+// The repository of the folder that the command runs in, or none, and then it said so.
+positional fn home_of(m: &Shell.Shell) -> Repositories.Home? {
+  let home = Repositories.home_of(&m, "")
+  if home.top != "" { return home }
+  let _ = Workspace.refuse(first = "`", second = m.here, third = "` lies in no Git repository")
+  return none
+}
+
+// Has Git do [words], each with a NUL behind it, in the main checkout. Returns its exit code.
+positional fn git(m: &Shell.Shell, home: Repositories.Home, words: [u8]) -> u32 {
+  let program = m.find_program("git")
+  if program == "" { return Workspace.refuse(first = "no folder of `PATH` has `git", second = Os.suffix, third = "`") }
+  let path = m.room.joined([program, "\0"])
+  let code = Os.run_program(path = address(path), arguments = m.room.joined(["-C\0", home.main, "\0", words])) else {
+    return Workspace.refuse(first = "cannot start `", second = program, third = "`")
+  }
+  return code
+}
+
+// Makes the worktree [name] on the branch of that name, which begins where the worktree stands that the command runs in.
+// A branch that is there already is taken as it is. The last line says where the worktree lies.
+positional fn make(m: &Shell.Shell, name: [u8]) -> u32 {
+  if not is_name(name) {
+    return Workspace.refuse(
+      first = "a worktree is called by letters, digits, `.`, `_`, `-` and `/`, not `",
+      second = name,
+      third = "`",
+    )
+  }
+  let home = home_of(&m) else { return 2 }
+  let path = m.room.joined([home.main, folder, name])
+  let is_there = Repositories.commit_named(&m, home, m.room.joined(["refs/heads/", name])) != ""
+  let from = Repositories.commit_of(&m, home)
+  let words = if is_there then m.room.joined(["worktree\0add\0", path, "\0", name, "\0"])
+      else m.room.joined(["worktree\0add\0-b\0", name, "\0", path, "\0", from, "\0"])
+  let code = git(&m, home, words)
+  if code != 0 { return code }
+  Shell.say(path)
+  Shell.say("\n")
+  return 0
+}
+
+// Removes the worktree [name], or the one at the path [name]. Git refuses if something in it is not committed. The branch
+// stays.
+positional fn remove(m: &Shell.Shell, name: [u8]) -> u32 {
+  let home = home_of(&m) else { return 2 }
+  let path = if is_name(name) then m.room.joined([home.main, folder, name]) else m.whole(name)
+  return git(&m, home, m.room.joined(["worktree\0remove\0", path, "\0"]))
+}
+
+// ---- Claude Code
+
+// What Claude Code writes for a hook, as far as it is of interest here.
+struct Wish { event: [u8] = "" as "hook_event_name" name: [u8] = "" path: [u8] = "" as "worktree_path" }
+
+positional fn wish_in(m: &Shell.Shell, text: [u8], to: &Wish) -> bool {
+  let r = stack(Json.Reader(text = text, allows = .unknown_names))
+  return JsonRooms.read_in(r = &r, to = &to, more = &m.room)
+}
+
+const longest_wish: u32 = 1 << 20
+
+positional fn serve(m: &Shell.Shell) -> u32 {
+  let room: &[u8] = m.room.zeros(longest_wish)
+  var count: u64 = 0
+  while count < length(room) bound longest_wish {
+    let got = Os.read(file = Os.input(), to = &room[count..]) else { break }
+    if got == 0 { break }
+    count = min(count + got, length(room))
+  }
+  let wish = stack(Wish())
+  if not wish_in(&m, room[0..count], &wish) {
+    return Workspace.refuse(first = "standard input has no message of a hook", second = "", third = "")
+  }
+  if wish.event == "WorktreeCreate" { return make(&m, wish.name) }
+  if wish.event == "WorktreeRemove" { return remove(&m, wish.path) }
+  return Workspace.refuse(first = "there is nothing to do for the hook `", second = wish.event, third = "`")
+}

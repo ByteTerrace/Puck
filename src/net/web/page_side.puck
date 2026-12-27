@@ -74,11 +74,7 @@ fn sleep(milliseconds: u32) { Os.sleep_ms(milliseconds = milliseconds) }
 fn random(to: ptr, count: u64) -> u32 { return if Os.random(to = &space_at(to, count)) then 1 else 0 }
 
 fn variable(name: ptr, to: ptr, space: u64) -> i64 {
-  let all = stack([u8; 1024])
-  let value = Os.variable(name = name, to = &all) else { return -1 }
-  let room = &space_at(to, space)
-  if length(value) > length(room) { return -1 }
-  for i in 0..length(value) { room[i] = value[i] }
+  let value = Os.variable(name = name, to = &space_at(to, space)) else { return -1 }
   return i64(length(value))
 }
 

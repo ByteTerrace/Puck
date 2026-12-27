@@ -14,6 +14,8 @@ export struct Order {
   prompt: [u8] = ""
   session: [u8] = ""    /// The session that it goes on with, or nothing for a new one.
   folder: [u8] = ""     /// The folder that the agent works in, from the root on.
+  git: [u8] = ""        /// The folder that Git has for it and
+  common: [u8] = ""     /// the one for all worktrees, or nothing if both lie in [folder] or need no word.
   model: [u8] = ""      /// The model and
   effort: [u8] = ""     /// the effort, or nothing for what the CLI takes by itself.
   chance: u64 = 0       /// Two drawn numbers for the names of messages.

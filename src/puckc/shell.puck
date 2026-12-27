@@ -148,9 +148,20 @@ export positional fn cache_in(m: &Shell, out: [u8]) -> [u8] {
 
 /// The value of the variable [name] of the environment, or nothing.
 export positional fn variable(m: &Shell, name: [u8]) -> [u8] {
-  let word = stack([u8; 1024])
-  let there = Os.variable(name = ended(name, stack([u8; 1024])), to = &word) else { return "" }
+  let there = Os.variable(name = ended(name, stack([u8; 1024])), to = stack([u8; 1 << 17])) else { return "" }
   return m.room.copy(there)
+}
+
+/// The path of the program [name] in the first folder of `PATH` that has it, or nothing.
+export positional fn find_program(m: &Shell, name: [u8]) -> [u8] {
+  let rest = stack(Texts.Cursor(rest = m.variable("PATH")))
+  while rest.rest != "" bound greatest(u32) {
+    let folder = rest.read_part(if Os.system == "win" then ';' else ':')
+    if folder == "" { continue }
+    let path = m.whole(m.room.joined([folder, "/", name, Os.suffix]))
+    if is_file(path) { return path }
+  }
+  return ""
 }
 
 // [text] with the NUL that the system wants behind it. A text that is too long becomes an empty one, which names nothing.
