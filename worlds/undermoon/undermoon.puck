@@ -205,6 +205,7 @@ export fn advance(own: &Game, wish: Hero.Wish) {
     sat(own.rounds += 1)
     own.seen = 0
     own.bare = 0
+    own.hero.now.v = (0, 0)
     own.found = morning
   }
 }
@@ -321,6 +322,7 @@ fn play_hers(own: &State, way: fixed64 in -1..=1) {
     own.is_hers = false
     own.now.seen = 0
     own.now.bare = 0
+    own.now.hero.now.v = (0, 0)
     own.now.found = morning
   }
 }
