@@ -47,7 +47,7 @@ export struct Scene {
   living: [u32; 2]
   keeps: [Courts.Keep; 2]
   papers: u32 in 0..=2             /// how many lines are [said] below
-  is_named: bool                   /// whether the other two are, under both halves of the strip
+  labels: u32                      /// 1 and 2 if the other two are, under the left and the right half of the strip
   said: [[u32; line_most]; 4]
 }
 
@@ -69,6 +69,11 @@ export state {
   captains: [Minds.Captain; 2]
   calls: [u32; 2]                         /// ticks for which the captain of a court still holds the tide back
   idle: u32 = patience                    /// ticks since somebody last touched the pad
+  is_played: bool = false                 /// whether anybody has touched the pad in this match
+  lesson: Lesson = .goal                  /// what the player is told, until it is done
+  moved: bool = false                     /// whether the ring has moved in that time
+  is_open: bool = false                   /// whether one can walk through the ford
+  lesson_at: u32 = 0                      /// the tick at which that began
   over: u32 = 0                           /// ticks since a keep fell
   sent_to: fixed64x2 = (0, 0)
   sent_at: u32 = 0
@@ -76,6 +81,9 @@ export state {
   scene: Scene
   commands: [Bindings.Bind; 24]
 }
+
+/// What a player learns, one thing after another. Each stays until it is done, so that nobody is told too late.
+export enum Lesson { goal move gather send captain back none }
 
 // Who leaves the pad alone for so long is played for, and so is a world that nobody has touched yet.
 const patience: u32 = 2700
@@ -127,6 +135,9 @@ fn make(own: &State, seed: u32) {
     for i in 0..Courts.lost_most { own.drowned_at[c][i] = 0 }
   }
   own.over = 0
+  own.is_played = own.idle < patience
+  if own.is_played { own.eye = Slants.seen(Shores.keeps[1], 5) }
+  own.lesson_at = 0
   own.sent_at = 0
   own.picks = 0
   for y in 0..across { for x in 0..across { own.scene.ground[y][x] = own.sea.ground[y][x] } }
@@ -134,7 +145,9 @@ fn make(own: &State, seed: u32) {
 }
 
 const line_most = 44
-const told_until: u32 = 1860
+// So long the view stays with the keep of the others when a match begins, and goes to that of the player from there.
+const looks_over: u32 = 80
+const goal_for: u32 = 230
 const names: [[u8]] = ["CRAB", "HERON", "GULL"]
 const ways: [[u8]] = [
   "THEIR CAPTAIN IS A CRAB: IT WILL LURE YOU",
@@ -157,17 +170,23 @@ positional fn letter(own: &State, row: u32 in 0..4, text: [u8]) {
 // What the paper says: who leads the others, then how to play, and in the end whose the coast is.
 positional fn say(own: &State) {
   own.scene.papers = 0
-  // The strip is told of as long as it is new, and whenever the tide does go back.
-  own.scene.is_named = own.over == 0 and own.idle < patience and (own.ticks < told_until or own.is_back)
-  if own.scene.is_named {
-    letter(
-      &own,
-      2,
-      if not own.is_back then "LT OR SHIFT: TIDE BACK"
-          else if own.calls[1] != 0 then "THEY TURN IT BACK"
-          else "YOU TURN IT BACK",
-    )
-    letter(&own, 3, "THE TIDE TO COME")
+  own.scene.labels = 0
+  if own.over == 0 and own.idle < patience {
+    let is_told = own.lesson == .send or own.lesson == .captain or own.lesson == .back
+    if own.lesson == .back or own.is_back {
+      own.scene.labels = 1
+      letter(
+        &own,
+        2,
+        if not own.is_back then "LT OR SHIFT: TIDE BACK"
+            else if own.calls[1] != 0 then "THEY TURN IT BACK"
+            else "YOU TURN IT BACK",
+      )
+    }
+    if is_told or own.is_back {
+      own.scene.labels = own.scene.labels | 2
+      letter(&own, 3, "THE TIDE TO COME")
+    }
   }
   let is_ours = own.armies.keeps[0].life > 0
   let is_theirs = own.armies.keeps[1].life > 0
@@ -187,20 +206,60 @@ positional fn say(own: &State) {
       write(&own, w.to[0..w.used])
     }
   } else if is_watched {
-    write(&own, "NOBODY AT THE PAD: BOTH CAPTAINS PLAY")
+    write(&own, "NOBODY AT THE PAD: PRESS ANYTHING TO PLAY")
     w.write("THE ")
     w.write(first)
     w.write(" AGAINST THE ")
     w.write(second)
     write(&own, w.to[0..w.used])
-  } else if own.ticks < 300 {
-    write(&own, "YOU LEAD THE STRIPED ONES. KEEP YOUR AMBER")
-    write(&own, "AND BREAK THAT OF THE BEETLES PAST THE FORD")
-  } else if own.ticks < 540 {
-    write(&own, ways[Minds.number(own.captains[1].temper)])
-  } else if own.ticks < told_until {
-    write(&own, "HOLD A OR SPACE: THE RING GATHERS SOLDIERS")
-    write(&own, "X OR F: SEND THEM TO IT    Y OR E: TAKE ALL")
+  } else {
+    let captain: [u8] = ways[Minds.number(own.captains[1].temper)]
+    match own.lesson {
+      goal {
+        // What is told of is what one sees at that time.
+        if own.ticks < looks_over + 25 {
+          write(&own, "THE BEETLES ARE AGAINST YOU")
+          write(&own, "BREAK THIS AMBER OF THEIRS")
+        } else {
+          write(&own, "THE STRIPED ONES ARE YOURS")
+          write(&own, "KEEP THIS AMBER WHOLE")
+        }
+      }
+      move { write(&own, "LEFT STICK OR WASD: MOVE THE RING TO THEM") }
+      gather { write(&own, "HOLD A OR SPACE TO GATHER, Y OR E FOR ALL") }
+      send {
+        write(&own, "X OR F: SEND THEM TO THE RING")
+        write(&own, "THEY STOP AT DEEP WATER, SO MIND THE TIDE")
+      }
+      captain {
+        write(&own, captain)
+        if not own.is_open { write(&own, "YOURS WAIT WHERE THE WATER IS TOO DEEP") }
+      }
+      back {
+        write(&own, "LT OR SHIFT TURNS BACK THE TIDE")
+        write(&own, "BUT NO SOLDIER GOES BACK WITH IT")
+      }
+      none { if own.ticks < goal_for { write(&own, captain) } }
+    }
+  }
+}
+
+// Goes on to the next lesson once this one is done, or has stood there for long enough.
+positional fn learn(own: &State) {
+  let since = wrap(u32(own.ticks - own.lesson_at))
+  let next: Lesson = match own.lesson {
+    goal { if own.ticks >= goal_for then .move else .goal }
+    move { if own.picks != 0 then .send else if since > 45 and own.moved then .gather else .move }
+    gather { if own.sent_at != 0 then .captain else if own.picks != 0 then .send else .gather }
+    send { if own.sent_at != 0 then .captain else .send }
+    captain { if since > 240 then .back else .captain }
+    back { if since > 900 or (own.is_back and own.calls[1] == 0) then .none else .back }
+    none { .none }
+  }
+  if next != own.lesson {
+    own.moved = false
+    own.lesson = next
+    own.lesson_at = own.ticks
   }
 }
 
@@ -285,15 +344,23 @@ tick {
   let push = Bindings.way(given = told, command = walk)
   let step = Slants.pushed(clamp(push.x, -1, 1), clamp(-push.y, -1, 1)) * 0.32
   hand = clamp(hand + step, 8, across - 8)
+  moved = moved or push != (0, 0)
   let high = ground_under(&state, hand)
   // Whoever plays sees the keep that fell, wherever the hand is.
   let fell = if armies.keeps[1].life <= 0 then 1 else 0
-  let to = if over != 0 then Slants.seen(armies.keeps[fell].at, 5) else Slants.seen(hand, high * 0.5)
+  let to = if over != 0 then Slants.seen(armies.keeps[fell].at, 5)
+      else if is_played and ticks < looks_over then Slants.seen(armies.keeps[1].at, 5)
+      else Slants.seen(hand, high * 0.5)
   eye = eye + (to - eye) / 24
   let was_wide = gathers
   gathers = if Bindings.is_on(given = told, command = gather) then clamp(gathers + 0.22, least_ring, 14) else 0
 
   idle = if push != (0, 0) or told.on | told.began != 0 then 0 else sat(idle + 1)
+  // Whoever comes to a match that the captains play among themselves gets one of their own, from its beginning.
+  if idle == 0 and not is_played {
+    lesson = .goal
+    make(own = &state, seed = seed)
+  }
   // The ring gathers whom it holds when it is let go, and all others are free again.
   if Bindings.has_ended(given = told, command = gather) {
     picks = Courts.pick(own = &armies, court = 0, at = hand, wide = max(least_ring, was_wide))
@@ -348,6 +415,8 @@ tick {
     }
   }
   over = if armies.keeps[0].life <= 0 or armies.keeps[1].life <= 0 then sat(over + 1) else 0
+  is_open = scene.water[Lattices.whole(Shores.ford.y) & last][Lattices.whole(Shores.ford.x) & last] <= Courts.too_deep
+  if idle < patience { learn(&state) }
   portray(&state)
   if over > 600 { make(own = &state, seed = wrap(seed + 1)) }
 }
@@ -396,6 +465,7 @@ export fn order(
   own.picks = Courts.pick(own = &own.armies, court = 0, at = (fixed64(from.x), fixed64(from.y)), wide = fixed64(wide))
   own.armies.send(court = 0, to = (fixed64(to.x), fixed64(to.y)), is_fighting = true)
   own.idle = 0
+  own.is_played = true
   return own.picks
 }
 /// Puts the hand to a place.
@@ -446,6 +516,15 @@ positional fn hour_of(within: float32) -> Cels.Hour { return if within > 0 then 
 
 positional fn view_at(eye: float32x2) -> Slants.View { return Slants.View(eye = eye, half = half_seen) }
 
+// How far the ground goes down at the border of the map, in the picture only: the sea is deep there at any tide, so it
+// goes on into the open sea without an end that one could see. Nobody walks so far out.
+const shelf_wide: float32 = 12
+positional fn shelf(at: float32x2) -> float32 {
+  let inside = min(min(at.x, last - at.x), min(at.y, last - at.y))
+  let t = clamp(1 - (inside + Cels.torn(at * 0.17) * 2.2) / shelf_wide, 0, 1)
+  return t * t * 3.6
+}
+
 // The land for the picture: its height in cells, how steep it goes up along x and along y, and by how much the sun would
 // have to be higher to get there.
 pass lie: compute(across * across) {
@@ -472,7 +551,7 @@ pass lie: compute(across * across) {
       }
       over = max(over, high - here - gone * day.sun.z / flat)
     }
-    return (here, (east - west) * 0.5, (north - south) * 0.5, over)
+    return (here - shelf((float32(x), float32(y))), (east - west) * 0.5, (north - south) * 0.5, over)
   }
 }
 
@@ -483,7 +562,9 @@ pass wet: compute(across * across) {
     let (x, y) = (i & last, (i >> 7) & last)
     let ground = latest(scene.ground[y][x])
     let water = latest(scene.water[y][x])
-    if water > 60 { return float32(wrap(i32(ground + water))) * unit }
+    let level = float32(Tides.level(latest(scene.steps))) * unit
+    let most_high: float32 = if shelf((float32(x), float32(y))) > 0.1 then level else 1000
+    if water > 60 { return min(float32(wrap(i32(ground + water))) * unit, most_high) }
     var sum_of: float32 = 0
     var count: float32 = 0
     for k in 0..9 {
@@ -495,7 +576,7 @@ pass wet: compute(across * across) {
       }
     }
     let here = float32(ground) * unit
-    return if count > 0 then min(sum_of / count, here - 0.01) else here - 0.4
+    return min(if count > 0 then min(sum_of / count, here - 0.01) else here - 0.4, most_high)
   }
 }
 
@@ -530,8 +611,8 @@ positional fn land_paint(s: Spot, track: float32) -> float32x3 {
   let edge = Cellular.border(on = Lattices.Lattice(seed = 11), cell = (0, 0), at = s.at / 3.4)
   let ridge = 1 - Cels.held(edge + s.tear * 0.03, 0.05, s.pixel / 3.4)
   let low = Cels.held(0.62 - s.height + s.tear * 0.05, 0, 0.02)
-  let salt = Cels.mix((0.8, 0.74, 0.8), (0.66, 0.47, 0.55), low)
-  let crust = Cels.mix(salt, (0.95, 0.9, 0.84), ridge * (1 - low * 0.6))
+  let salt = Cels.mix((0.69, 0.61, 0.69), (0.58, 0.41, 0.5), low)
+  let crust = Cels.mix(salt, (0.82, 0.75, 0.74), ridge * (1 - low * 0.6))
   if track > 0 and s.dusk > 0 { return living_light }
   return Cels.lit(hour, Cels.mix(crust, (0.2, 0.12, 0.24), track), light)
 }
@@ -557,25 +638,25 @@ positional fn sea_paint(s: Spot, depth: float32, clock: float32, rewound: float3
   let hour = hour_of(s.dusk)
   // The crust at the shore, and lines that run in to it, or out while the tide goes back.
   let crest = depth + s.tear * 0.045
+  // How far the shore is, in cells: on flat salt the water is thin for a long way, and only its edge is foam.
+  let away = depth / max(far(s.slope), 0.05) + s.tear * 0.22
+  let foam: float32x3 = if s.dusk > 0 then living_light * (0.75, 0.8, 0.95) else Cels.lit(hour, (0.97, 0.92, 0.82), 1)
   // Amber burns on the shore as long as it goes back.
-  let wide = 0.07 + rewound * 0.09
-  if crest < wide {
-    return if crest >= 0.07 then Cels.amber
-        else if s.dusk > 0 then living_light * (0.75, 0.8, 0.95)
-        else Cels.lit(hour, (0.97, 0.92, 0.82), 1)
-  }
+  if rewound > 0 and crest < 0.07 + rewound * 0.09 { return if away < 0.3 then foam else Cels.amber }
+  if away < 0.3 { return foam }
   let run = fract(crest * 2.2 + clock)
-  let line: float32 = if crest < 0.62 and run < 0.07 and s.tear > -0.35 then 1 else 0
+  // A pool is as deep everywhere, and a line would fill all of it at once.
+  let line: float32 = if far(s.slope) > 0.1 and away < 2.6 and run < 0.07 and s.tear > -0.35 then 1 else 0
   let deep = Cels.held(depth + s.tear * 0.05, 0.75, 0.01)
   let middle = Cels.held(depth + s.tear * 0.05, 0.3, 0.01)
-  let water = Cels.mix(Cels.mix((0.16, 0.45, 0.43), (0.045, 0.27, 0.28), middle), Paints.teal, deep)
+  let water = Cels.mix(Cels.mix((0.1, 0.36, 0.35), (0.04, 0.24, 0.255), middle), Paints.teal, deep)
   let glint: float32 = if s.tear > 0.78 then 0.12 else 0
   let open = 1 - Cels.held(s.over + s.tear * 0.07, 0.03, s.pixel)
   let shown_sea = Cels.mix(water, (0.85, 0.9, 0.8), glint)
   return Cels.mix(
     Cels.lit(hour, shown_sea, 0.35 + 0.65 * open),
     Cels.mix(if s.dusk > 0 then living_light * 0.5 else (0.93, 0.89, 0.78), Cels.amber, rewound * 2),
-    line * 0.75,
+    line * 0.6,
   )
 }
 
@@ -629,7 +710,7 @@ pass water: graphics(screen, depth) {
   vertex(
     i: vertex_index,
     n: instance_index,
-  ) -> (position, at: float32x2, surface: float32, height: float32, over: float32) {
+  ) -> (position, at: float32x2, surface: float32, height: float32, slope: float32x2, over: float32) {
     let c = corner(i)
     let view = view_at(shown(eye))
     if n == cells_drawn {
@@ -640,6 +721,7 @@ pass water: graphics(screen, depth) {
         at,
         level,
         -3,
+        (0, 0),
         -4
       )
     }
@@ -652,17 +734,18 @@ pass water: graphics(screen, depth) {
       at,
       surface,
       it.x,
+      (it.y, it.z),
       it.w
     )
   }
-  fragment(at: float32x2, surface: float32, height: float32, over: float32) -> color0 {
+  fragment(at: float32x2, surface: float32, height: float32, slope: float32x2, over: float32) -> color0 {
     let depth = surface - height
     if depth < 0 { discard }
     let on = Slants.seen(at, surface)
     let spot = Spot(
       at = at,
       height = surface,
-      slope = (0, 0),
+      slope = slope,
       over = over,
       tear = Cels.torn(on * strokes),
       pixel = half_seen * 2 / screen_size.y,
@@ -1035,7 +1118,9 @@ pass clock: graphics(screen) {
 
 // How many stand on each side, beside the strip, and what the hand can do, below. Each letter is a square of its own.
 const digits_most = 8
-const letters_from = 6
+const letters_from = 8
+// The figure of a soldier beside the number of its army.
+const is_figure: u32 = 0x40000000
 // Beside the 30 dots of a letter, since a blank has none.
 const is_letter: u32 = 0x80000000
 pass words: graphics(screen) {
@@ -1053,14 +1138,24 @@ pass words: graphics(screen) {
         return ((p.x * dot / screen_size.x * 2, 1 - p.y * dot / screen_size.y * 2, 0, 1), c, 0, Paints.ink)
       }
       let side: float32 = if n & 1 == 0 then -1 else 1
+      if n >= 6 {
+        let mid = side * 0.42 * screen_size.x / dot / 2 + side * 47
+        let p: float32x2 = (mid + (c.x * 2 - 1) * 14, 2.5 + c.y * 23.3)
+        return (
+          (p.x * dot / screen_size.x * 2, p.y * dot / screen_size.y * 2 - 1, 0, 1),
+          ((c.x * 2 - 1) * -side * 1.38, 1.98 - c.y * 2.3),
+          is_figure | u32(n & 1),
+          Paints.cream
+        )
+      }
       if n >= 4 {
-        if not latest(scene.is_named) { return (nowhere, (0, 0), 0, (0, 0, 0)) }
+        if latest(scene.labels) & (if n == 4 then 1 else 2) == 0 { return (nowhere, (0, 0), 0, (0, 0, 0)) }
         let p: float32x2 = (side * 0.21 * screen_size.x / dot + (c.x * 2 - 1) * 70, 35 + c.y * 11)
         return (
           (p.x * dot / screen_size.x * 2, p.y * dot / screen_size.y * 2 - 1, 0, 1),
           c,
           0,
-          if n == 4 and latest(is_back) then Cels.amber else Paints.ink
+          if n == 4 then Cels.amber else Paints.ink
         )
       }
       let mid = side * 0.42 * screen_size.x / dot / 2 + side * 20
@@ -1084,7 +1179,9 @@ pass words: graphics(screen) {
     }
     let t = k - digits_most
     let row = t / line_most
-    if (if row < 2 then row >= papers else not latest(scene.is_named)) { return (nowhere, (0, 0), 0, (0, 0, 0)) }
+    if (if row < 2 then row >= papers else latest(scene.labels) & u32(row - 1) == 0) {
+      return (nowhere, (0, 0), 0, (0, 0, 0))
+    }
     let code = latest(scene.said[clamp(row, 0, 3)][clamp(t % line_most, 0, line_most - 1)])
     let p: float32x2 = ((float32(t % line_most) - line_most / 2) * 6.1 + c.x * 5, 24 - float32(row) * 12 - c.y * 6)
     if row >= 2 {
@@ -1094,7 +1191,7 @@ pass words: graphics(screen) {
         (q.x * dot / screen_size.x * 2, q.y * dot / screen_size.y * 2 - 1, 0, 1),
         c,
         DotLetters.dots(code = code) | is_letter,
-        if row == 2 and latest(is_back) then Paints.ink else Paints.cream
+        if row == 2 then Paints.ink else Paints.cream
       )
     }
     return (
@@ -1105,7 +1202,15 @@ pass words: graphics(screen) {
     )
   }
   fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
-    if bits & is_letter != 0 and not DotLetters.is_lit(dots = bits, at = at) { discard }
+    if bits & is_letter != 0 {
+      if not DotLetters.is_lit(dots = bits, at = at) { discard }
+      return (ink, 1)
+    }
+    if bits & is_figure != 0 {
+      let one = if bits & 1 == 0 then strider(at, 0.1, 0, 0) else beetle(at, 0.1, 0, 0)
+      if one.off > 0.06 { discard }
+      return (if one.off > 0 then Paints.ink else one.paint, 1)
+    }
     return (ink, 1)
   }
   draw 6, instances = letters_from + digits_most + 4 * line_most

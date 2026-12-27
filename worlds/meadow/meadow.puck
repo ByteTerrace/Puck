@@ -11,10 +11,15 @@
 /// gates, and `.storm` cuts ways and shuts gates by chance meanwhile. At rest some hundred sheep walk about.
 ///
 /// The window shows `east`, from behind the shepherd of the player ([Dogs]): the left stick runs, the right one looks,
-/// A leaps and holds the cloak open as wings, X throws the crook, and whoever runs at a wall vaults it. Sheep flee from
-/// a shepherd. Through the pass on the right one gets into the next pasture, and the window goes along. After dark the
-/// sheep glow, in a wave through the flock, and go home to the barn. The stones at the right pass are red while the way
-/// in is shut.
+/// A leaps and holds the cloak open as wings, X, B and Y throw the crook, and whoever runs at a wall vaults it. Sheep
+/// flee from a shepherd. Through the pass on the right one gets into the next pasture, and the window goes along. After
+/// dark the sheep glow, in a wave through the flock, and go home to the barn. The stones at the right pass are red
+/// while the way in is shut.
+///
+/// The first sheep of the rustler stands there already when somebody comes into `east`, and holds those near it. Its
+/// place is open, so that a sharp eye finds it first. For as long as none was found, whoever lays the hands down sees
+/// what the shepherd wants: the shadow of the shepherd throws the shadow of the crook at it, and from there a light
+/// runs to a stone of the middle wall. So it does when one is found.
 ///
 /// While somebody plays in `east`, the rustler brings a sheep that is there twice every now and then, and so does
 /// `rustler.forge(count = 1)`. It leads others astray until the crook of a shepherd hits it, or `east.order(what =
@@ -64,6 +69,8 @@ const stutter: u32 = 3               // a double moves in one of so many ticks o
 const pass: fixed64 = 4              // how long the way between two pastures is, which belongs to both
 const halfway: fixed64 = 2           // how far a sheep walks into it before it knows whether it may
 const peace: u32 = 1200              // how long whoever plays has peace from the rustler, in sixtieths of a second
+const wish_after: fixed64 = 1.5      // seconds of rest until the shadow of the shepherd shows what to do
+const wish_far: fixed64 = 9          // how far it throws at most
 const knock: fixed64 = 0.7           // how near a crook has to come to frighten a sheep
 const looked_at: u32 = 16            // how many sheep a pasture follows through a tick
 const barn_door: fixed64x2 = (8, 2.35)    // where they go in at dusk, in front of the barn
@@ -150,6 +157,15 @@ export struct Ledger {
 /// What is left of a double that was struck, for the picture.
 export struct Burst { at: fixed64x2 in -4..=20 = (0, 0) left: u32 in 0..=60 = 0 }
 
+/// What the shepherd [who] wants and does not do: hit the forged sheep at [at]. Only the shadow says so, over and over,
+/// for [age] seconds now.
+export struct Wish {
+  is_there: bool = false
+  who: u32 in 0..Dogs.most = 0
+  at: fixed64x2 in -4..=20 = (0, 0)
+  age: fixed64 in 0..=60 = 0
+}
+
 // A forged sheep on this grass, and the gates that the one whose number it has was known to have gone through.
 export struct Double { id: flock.Id mark: u32 in 0..marks before: u32 }
 
@@ -165,6 +181,7 @@ input out: u32 in 0..=room = 24          // how many it lets out at first
 input leftward: [enter; lanes]
 input rightward: [enter; lanes]
 input wanted: u32?                       // what the warden finds wrong, as `Warden.wanted`
+input greets: bool = false                // whether a forged sheep is here already when the first player comes
 input dogs: Dogs
 input lens: Lens
 
@@ -193,6 +210,8 @@ export state {
   sixtieths: u32 = 1                // in a tick
   calm: u32 = 0                     // sixtieths of a second that somebody has played here without a double
   burst: Burst
+  wish: Wish
+  is_greeted: bool = false          // the first player has got the first forged sheep
   doubles: [Double?; most_doubles] = none
   forged: [Forged?; most_doubles] = none      // the same ones, as the warden is told of them
 }
@@ -323,6 +342,29 @@ export fn order(own: &State, who: asker in 0..2, what: Order) -> u32 {
 
 /// Whether somebody has had peace here for long enough, so that a rustler may try something.
 export fn is_calm(own: &State, who: asker in 0..1) -> bool { return own.calm >= peace }
+
+// Has the first forged sheep stand on the grass, as if the rustler had been here in the night.
+fn greet(own: &State) {
+  for nth in 0..64u32 {
+    // The number of one that is not here.
+    let mark = (quarter * 3 + nth * 997) % marks
+    let word = greeted(
+      own = &own,
+      sheep = Sheep(at = (16, 4.5), pace = (0.5, 0), mark = mark, hop = lied, is_double = true),
+    )
+    if word == .doubled or word == .early { continue }
+    if word != .taken { return }
+    for one in own.doubles {
+      let it = one else { continue }
+      let sheep = &own.flock[it.id] else { continue }
+      if it.mark != mark { continue }
+      sheep.at = (6.3, 6)
+      sheep.pace = (-0.02, 0)
+      sheep.came = 0
+    }
+    return
+  }
+}
 
 /// Hits at [at], and says whether a double stood there. It is gone then as if it had never come: the sheep whose number
 /// it had is known here again as it was before.
@@ -468,6 +510,10 @@ tick {
   let is_played = any(for one in dogs.at where one != none)
   let is_haunted = any(for one in doubles where one != none)
   calm = if is_played and not is_haunted then sat(calm + clock) else 0
+  if greets and is_played and not is_greeted {
+    is_greeted = true
+    if not is_haunted and book.struck == 0 { greet(own = &state) }
+  }
 
   let hour: u32 in 0..day = u32(book.tick % (day / clock)) * clock % day
   book.hour = hour
@@ -511,6 +557,18 @@ tick {
   let falsely = stack([Sheep?; most_doubles])
   for k in 0..most_doubles { if let one = doubles[k] { if let it = flock[one.id] { falsely[k] = it } } }
   book.doubles = count(for one in falsely where one != none)
+  wish = Wish()
+  if book.struck == 0 {
+    for k in 0..Dogs.most {
+      let dog = dogs.at[k] else { continue }
+      if wish.is_there or dogs.rest[k] < wish_after { continue }
+      for one in falsely {
+        let it = one else { continue }
+        if abs(it.at.x - dog.x) > wish_far { continue }
+        wish = Wish(is_there = true, who = k, at = it.at, age = max(dogs.rest[k] - wish_after, 0))
+      }
+    }
+  }
   if is_dusk and book.doubles != 0 { is_kept_out = true }
 
   // A few sheep, others in each tick, are followed on their way through it.
@@ -543,7 +601,9 @@ tick {
     } else {
       if frozen { continue }
       let draw = random_at(grass, id.slot)
-      if draw % 128 == 0 { sheep.pace = (sheep.pace.x, Random.fraction(draw) - 0.5) }
+      // The first one stands and waits, until somebody comes near.
+      let is_rooted = sheep.is_double and abs(sheep.pace.x) < 0.1
+      if draw % 128 == 0 and not is_rooted { sheep.pace = (sheep.pace.x, Random.fraction(draw) - 0.5) }
       sheep.fear = sat(sheep.fear - clock)
       var leader: u32 = most_doubles
       for k in 0..most_doubles {
@@ -579,7 +639,7 @@ tick {
       let square = square_of(at = sheep.at)
       var slowed: fixed64 in 0..=1 = 1
       // Nobody waits for others on the way home.
-      if crowd[square] > 2 and not is_dusk {
+      if crowd[square] > 2 and not is_dusk and not is_rooted {
         let above = if square >= across then crowd[square - across] else room
         let below = if square + across < squares then crowd[square + across] else room
         let push = clamp((i32(above) - i32(below)) * 0.03, -0.5, 0.5)
@@ -837,6 +897,30 @@ example {
   own.calm == 0 and own.burst.left == 59
 }
 
+// The first who comes finds a forged sheep on the grass, which stands. Who rests sees the wish, until one was struck.
+example {
+  let own = stack(State)
+  let dogs = stack(Dogs.State)
+  let gates = stack([enter; lanes])
+  greet(own = &own)
+  dogs.put(who = 0, at = (4, 5), hit = none)
+  for _ in 0..60 {
+    tick(own = &own, leftward = gates, rightward = gates, wanted = none, dogs = &dogs)
+  }
+  own.book.doubles == 1 and not own.wish.is_there and own.book.leapt == 0
+  dogs.put(who = 0, at = (4, 5), hit = none)
+  dogs.wait_for(who = 0, seconds = 3)
+  tick(own = &own, leftward = gates, rightward = gates, wanted = none, dogs = &dogs)
+  let wish = own.wish
+  wish.is_there and wish.age == 1.5 and abs(wish.at.x - 6.3) < 0.1 and wish.at.y == 6
+  dogs.put(who = 0, at = (4, 5), hit = wish.at)
+  dogs.wait_for(who = 0, seconds = 3)
+  for _ in 0..3 {
+    tick(own = &own, leftward = gates, rightward = gates, wanted = none, dogs = &dogs)
+  }
+  own.book.struck == 1 and own.book.doubles == 0 and not own.wish.is_there and own.book.come == 0
+}
+
 // ---- The picture
 //
 // The passes are here because no pass of another module can read a population. All that they compute with is in [Basin].
@@ -1061,19 +1145,28 @@ pass shadows: graphics(screen, depth) {
           fract(shown(dogs.bodies[k].stride) * 1.1),
           clamp(Basin.long2(way) / 1.8, 0, 1)
         )
+        // The shadow has thrown its own crook, though the shepherd holds one.
+        if latest(wish.is_there) and latest(wish.who) == k and Basin.wish_at(float32(latest(wish.age))).y > 0 {
+          kind.w = kind.w + 2
+        }
       }
     }
     if not is_there { return (Basin.none_at, (0, 0), kind, 0) }
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
     let v = Basin.view_of(shared[0], shared[1], screen_size)
     let flat = Basin.unit2((s.way.x, s.way.y))
+    // The shadow that gives a sheep away draws itself up when the shadow of the crook comes down on it.
+    var long = min(s.long, 11)
+    if is_wrong and latest(wish.is_there) {
+      if Basin.wish_at(float32(latest(wish.age))).z > 0 { long = max(long * 1.5, 2.2) }
+    }
     let away = if is_wrong then flat else Basin.unit2(-flat * (1 - longing) + home * longing)
     let beside: float32x2 = (away.y, -away.x)
     let seen_from = Basin.turned(face, beside)
     let end = Basin.corner(u32(i) % 6)
     let part = (float32(u32(i) / 6) + end.y) / float32(Basin.folds)
     let high = part * 1.12
-    let there = at + beside * end.x * tall * wide + away * (high * tall + up) * min(s.long, 11)
+    let there = at + beside * end.x * tall * wide + away * (high * tall + up) * long
     let p = Cameras.project(v, (there, Highland.height(there, shared[1].w) + 0.012))
     let is_left = seen_from.x < 0
     // A little nearer than it is, so that no plane of the land comes through.
@@ -1085,7 +1178,15 @@ pass shadows: graphics(screen, depth) {
     )
   }
   fragment(p: float32x2, kind: float32x4, deep: float32) -> color0 {
-    let is_paper = if kind.x > 0.5 then Basin.shepherd_at(p, kind.y, kind.z, kind.w, 0, kind.x - 1)
+    let is_paper = if kind.x > 0.5
+        then Basin.shepherd_at(
+          p,
+          kind.y,
+          kind.z,
+          if kind.w > 1.5 then kind.w - 2 else kind.w,
+          if kind.w > 1.5 then 8 else 0,
+          kind.x - 1,
+        )
         else Basin.sheep_at(p, kind.y, kind.z, false)
     if is_paper == 0 { discard }
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
@@ -1143,6 +1244,17 @@ pass stones: graphics(screen, depth) {
     let more = Basin.lot((place + 9, course + float32(k) * 5))
     let shift = (if course == 1 then 0.5 else 0.12) + luck * 0.25
     let is_cap = course == 2
+    let is_ours = k == Basin.rims and is_cap and nth > 0
+    let from_middle = place - Basin.sat_floor(count / 2)
+    let rank = abs(from_middle) * 2 - (if from_middle > 0 then 1 else 0)
+    var is_shining = false
+    // The light of the last one that was found is on its way for half a second, and its stone turns when that is there.
+    let light = Basin.light_at(float32(latest(burst.left)) / 60)
+    let found = float32(min(latest(book.struck), 100)) - (if light > 0 and light < 2 then 1 else 0)
+    if is_ours and rank == 0 and latest(wish.is_there) {
+      is_shining = Basin.wish_at(float32(latest(wish.age))).w == 2
+    }
+    if is_ours and light == 2 and rank == found - 1 { is_shining = true }
     let half: float32x3 = if nth == 0 then (long / 2, 0.055, r.tall * 0.42)
         else (
           long / count * (0.4 + more * 0.07),
@@ -1156,7 +1268,7 @@ pass stones: graphics(screen, depth) {
       // The core is straight and the land is not, so it lies as low as the lowest place of the wall.
       for part in 0..17u32 { base = min(base, Highland.height(r.from + whole * float32(part) / 16, shared[1].w)) }
     }
-    let high = if nth == 0 then r.tall * 0.42 else r.tall / 3 * (course + 0.5)
+    let high = if nth == 0 then r.tall * 0.42 else r.tall / 3 * (course + 0.5) + (if is_shining then 0.12 else 0)
     let there = ground + way * c.x * half.x + side * c.y * half.y
     let p = Cameras.project(v, (there, base + high + c.z * half.z))
     let turn = way * normal.x + side * normal.y
@@ -1166,8 +1278,10 @@ pass stones: graphics(screen, depth) {
     var paint: float32x3 = if bright > 0.05 or (is_cap and normal.z > 0.5) then lit
         else Basin.mix(Basin.stone * 0.42, Basin.rock_shade, 0.35 + luck * 0.3)
     if nth == 0 { paint = Paints.ink }
-    // A stone of the middle wall turns to brass for each double that was found.
-    if k == Basin.rims and is_cap and place < float32(min(latest(book.struck), 100)) { paint = Paints.brass }
+    // A stone of the middle wall turns to brass for each double that was found, from the middle on to both sides.
+    if is_ours and rank < found { paint = Paints.brass }
+    // And one shines for a moment when the wish of the shepherd comes true in the shadows.
+    if is_shining { paint = Paints.brass }
     if is_wanted and k >= 4 and k < 6 and is_cap { paint = Basin.vermilion }
     (p, Basin.seen(paint, s, p.w, 0), p.w)
   }
@@ -1345,14 +1459,84 @@ pass crooks: graphics(screen, depth) {
     ((p.x, p.y, p.z * (if is_cast then 1.02 else 1), p.w), q, (p.w, if is_cast then 1 else 0))
   }
   fragment(p: float32x2, deep: float32x2) -> color0 {
-    if abs(p.x) > 0.25 { discard }
-    let staff = Basin.beam(p, (0, -0.24), (0, 0.14), (0.012, 0.012))
-    let bow = abs(Basin.long2(p - (0.045, 0.15)) - 0.045) - 0.012
-    if staff > 0 and (bow > 0 or (p.x < 0.05 and p.y < 0.14)) { discard }
+    if not Basin.is_crook(p) { discard }
     let s = Basin.sun_of(shared[1], shared[2], shared[3])
     (Basin.seen(if deep.y > 0.5 then Basin.cast else Paints.brass, s, deep.x, 0), 1)
   }
   draw 6, instances = 2 * Dogs.most
+}
+
+// What the shepherd wants, as a shadow play on the grass: the shadow of the crook flies to the forged sheep and back, and
+// a track of dashes stands behind it on the way there.
+pass wishes: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, deep: float32x2) {
+    if not latest(wish.is_there) { return (Basin.none_at, (0, 0), (0, 0)) }
+    let v = Basin.view_of(shared[0], shared[1], screen_size)
+    let play = Basin.wish_at(float32(latest(wish.age)))
+    let from = shown(dogs.bodies[latest(wish.who)].at)
+    let to: float32x2 = (float32(latest(wish.at.x)), float32(latest(wish.at.y)))
+    let whole = to - from
+    let way = Basin.unit2(whole)
+    let side: float32x2 = (-way.y, way.x)
+    let end = Basin.corner(u32(i))
+    let part = float32(u32(n)) / 12
+    if n == 0 {
+      if play.y == 0 { return (Basin.none_at, (0, 0), (0, 0)) }
+      let turn = play.x * 2 + 0.25
+      let q: float32x2 = (end.x * 0.26, end.y * 0.52 - 0.26)
+      let on: float32x2 = (q.x * cos_turns(turn) - q.y * sin_turns(turn), q.x * sin_turns(turn) + q.y * cos_turns(turn))
+      let there = from + whole * play.x + (way * on.x + side * on.y) * 1.9
+      let p = Cameras.project(v, (there, Highland.height(there, shared[1].w) + 0.016))
+      return ((p.x, p.y, p.z * 1.02, p.w), q, (p.w, 0))
+    }
+    if play.y != 1 or part > play.x - 0.04 or part < 0.1 { return (Basin.none_at, (0, 0), (0, 0)) }
+    let there = from + whole * part + way * end.x * 0.09 + side * (end.y - 0.5) * 0.07
+    let p = Cameras.project(v, (there, Highland.height(there, shared[1].w) + 0.016))
+    ((p.x, p.y, p.z * 1.02, p.w), end, (p.w, 1))
+  }
+  fragment(p: float32x2, deep: float32x2) -> color0 {
+    if deep.y < 0.5 and not Basin.is_crook(p) { discard }
+    let s = Basin.sun_of(shared[1], shared[2], shared[3])
+    // By night there are no shadows to speak with, and it is light.
+    (if s.night > 0.5 then Basin.glow else Basin.seen(Basin.cast, s, deep.x, 0), 1)
+  }
+  draw 6, instances = 12
+}
+
+// The light that runs from a sheep that was found, or that the shepherd wishes to find, to its stone in the wall: chips
+// of brass paper in a high bow, the first one the largest.
+pass lights: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2) {
+    var from: float32x2 = (float32(latest(burst.at.x)), float32(latest(burst.at.y)))
+    var part = Basin.light_at(float32(latest(burst.left)) / 60)
+    var rank = float32(min(latest(book.struck), 100)) - 1
+    if part == 0 and latest(wish.is_there) {
+      from = (float32(latest(wish.at.x)), float32(latest(wish.at.y)))
+      part = Basin.wish_at(float32(latest(wish.age))).w
+      rank = 0
+    }
+    let on = part - float32(u32(n)) * 0.045
+    if part <= 0 or part >= 2 or on < 0 { return (Basin.none_at, (0, 0)) }
+    let v = Basin.view_of(shared[0], shared[1], screen_size)
+    let r = Basin.run_at(Basin.rims)
+    // The stones turn from the middle on to both sides, and one is this long.
+    let beside = Basin.sat_floor((rank + 1) / 2) * (if fract(rank / 2) > 0.1 then 1 else -1) * 0.23
+    let to = (r.from + r.to) / 2 + Basin.unit2(r.to - r.from) * beside
+    let there = from + (to - from) * on
+    let end = Basin.corner(u32(i))
+    let high = Highland.height(there, shared[1].w) + 0.16 + 2.2 * on * (1 - on)
+    // As large far away as it is near, since that is where the eye has to follow it.
+    let wide = 0.024 * Cameras.project(v, (there, high)).w * (1 - float32(u32(n)) / 11)
+    let p = Cameras.project(v, (there + v.right * end.x * wide, high + (end.y - 0.5) * 2 * wide))
+    (p, (end.x, end.y * 2 - 1))
+  }
+  fragment(p: float32x2) -> color0 {
+    // A square of paper on its corner, with an edge of ink.
+    let off = abs(p.x) + abs(p.y)
+    if off > 1 { discard }
+    (if off > 0.72 then Paints.ink else Paints.brass, 1)
+  }
+  draw 6, instances = 9
 }
 
 // What is left of a double: the scraps of its paper. They fly up, turn and come down.
@@ -1436,7 +1620,7 @@ world east {
   port wanted from warden.wanted
   Lens()
   Dogs(gamepads = gamepads, onward = onward)
-  Meadow(nth = 1, leftward = leftward, rightward = rightward, wanted = wanted, dogs = Dogs, lens = Lens)
+  Meadow(nth = 1, greets = true, leftward = leftward, rightward = rightward, wanted = wanted, dogs = Dogs, lens = Lens)
   export enter = Meadow.enter
   export is_calm = Meadow.is_calm
   export arrive = Dogs.arrive
