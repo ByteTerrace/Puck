@@ -205,11 +205,25 @@ positional fn named_by(c: &Checking.Checking, item: Item, node: u32, all: &Named
     let state = first_position(for one in c.m.declared.used() where one.sort == .state) else nowhere
     if state != nowhere { all.put(Item(sort = .type, at = state)) }
   }
-  if what.means == .function and (item.sort == .constant or item.sort == .type) {
+  // The `where` of a struct speaks of its members, also of one that is called as a function is.
+  let is_member = kind == .Name and item.sort == .type and is_in_fact(&c, node)
+  if what.means == .function and (item.sort == .constant or item.sort == .type) and not is_member {
     let is_called = c.kind(c.tree.parent(node)) == .Invoke and c.first(c.tree.parent(node)) == node
     all.put(Item(sort = if is_called then .body else .head, at = what.at))
   }
   if what.means == .function and item.sort == .body { all.put(Item(sort = .body, at = what.at)) }
+}
+
+// Whether [node] stands in the clause of a struct or a state that says something of its members.
+positional fn is_in_fact(c: &Checking.Checking, node: u32) -> bool {
+  var at = node
+  while at != nowhere bound nowhere {
+    let kind = c.kind(at)
+    if kind == .Fact { return true }
+    if kind == .Struct or kind == .State { return false }
+    at = c.tree.parent(at)
+  }
+  return false
 }
 
 struct Named { items: [Item; 5] count: u32 in 0..=5 = 0 }
