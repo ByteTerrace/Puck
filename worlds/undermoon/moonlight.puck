@@ -153,13 +153,15 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
     // Her back, a small head, and two feathered feelers that go before her.
     limb = min(limb, capsule(p = e, a = back - (ahead * 1.6, 0.2), b = back + (ahead * 1.4, 0.3), r = 1.15))
     limb = min(limb, capsule(p = e, a = back + (ahead * 2.8, 0.2), b = back + (ahead * 3.1, 0), r = 0.75))
+    var feeler: float32 = 100
     for k in 0..2 {
       let root: float32x2 = back + (ahead * 3.3, 0.6)
       let tip: float32x2 = root + (ahead * (4.6 - float32(k) * 1.6), 2.2 + float32(k) * 1.5)
       let along = clamp((e.x - root.x) / (tip.x - root.x), 0, 1)
       let comb = if fract(along * 9) < 0.5 then float32(0.5) else 0.14
-      limb = min(limb, capsule(p = e, a = root, b = tip, r = comb * (1.1 - along)))
+      feeler = min(feeler, capsule(p = e, a = root, b = tip, r = comb * (1.1 - along)))
     }
+    limb = min(limb, feeler)
     // Her underside and the legs have her own light on them.
     let is_near = clamp(1 - far / 12, 0, 1)
     ink = mixed(
@@ -171,6 +173,12 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
       ),
       share = 0.5 - limb * 5,
     )
+    // In her night she is the one that one plays, and wears the color of that: flat and dark in her legs and her back, and
+    // bright in her feelers, which go where one goes.
+    if shown(game.is_hers) {
+      let own_paint = Cels.kingfisher * (if feeler < 0.02 then float32(1.3) else 0.4 + 0.25 * is_near)
+      ink = mixed(a = ink, b = own_paint, share = (0.5 - limb * 5) * 0.92)
+    }
     // Red air before a black form would wash it out.
     var clear = clamp(0.5 - limb * 5, 0, 1) * 0.65
     // The lantern: rings of thin skin with light behind them, broad above and narrow below.
@@ -379,10 +387,8 @@ pass figures: graphics(screen, blend = over) {
     // Once it is home, it lies beside the first.
     let is_laid = not shown(game.is_hers) and not shown(game.is_hers_next) and shown(game.now.found) > 0
     if n == 3 and not shown(game.is_hers) and not is_laid { return ((2, 2, 0, 1), p, 3) }
-    let carried: float32x2 = (
-      if shown(game.now.hero.now.faces) < 0 then -0.42 else 0.42,
-      if shown(game.hers.is_curled) then 0.55 else 1.05
-    )
+    // High over its head as it walks, where nobody takes it for a shield, and in its arms as it lies.
+    let carried: float32x2 = if shown(game.hers.is_curled) then (0.45, 0.55) else (0.04, 2.42)
     let at: float32x2 = if n == 0 then (float32(Canyon.egg), 1.2)
         else if n == 1 then shell + (0, 1)
         else if n == 3 and is_laid then (float32(Canyon.egg) + 0.95, 0.42)
@@ -392,7 +398,7 @@ pass figures: graphics(screen, blend = over) {
       (
         Layers.seen(
           view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y)))),
-          at = at + p * (if n == 3 then float32(0.62) else 1),
+          at = at + p * (if n == 3 then float32(0.78) else 1),
           depth = 0,
           screen = screen_size,
         ),
@@ -407,12 +413,13 @@ pass figures: graphics(screen, blend = over) {
     let sharp: float32 = 40
     if n == 0 or n == 3 {
       let y = if n == 0 then p.y + 0.62 else p.y
-      let r = sqrt(p.x * p.x * (1 + y * 0.22) + y * y * 0.62) - 0.46
+      let r = sqrt(p.x * p.x * (1.1 + y * 0.6) + y * y * 0.58) - 0.46
       if r > 0.05 { discard }
-      let spots = rough(at = p * 3.1 + (0.4, 0.2))
+      // It has the rings of her lantern, so that one sees whose it is.
+      let ring = fract((y + p.x * p.x * 0.35) * 2.7 + 0.35)
       let shell: float32x3 = if p.x + y * 0.5 > 0.12 + rough(at = p * 5) * 0.12 then (0.36, 0.26, 0.42)
           else (0.92, 0.82, 0.64)
-      return (if r > 0 then (0.018, 0.012, 0.035) else if spots > 0.24 then shell * (0.35, 0.26, 0.4) else shell, 1)
+      return (if r > 0 then (0.018, 0.012, 0.035) else if ring < 0.24 then shell * (0.5, 0.16, 0.2) else shell, 1)
     }
     if n == 1 {
       let left = float32(latest(game.now.hero.shed)) / float32(Hero.husk_ticks)

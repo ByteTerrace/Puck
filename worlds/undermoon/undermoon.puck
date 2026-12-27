@@ -364,9 +364,9 @@ tick {
     now.hero.now.at.x + (if now.hero.now.faces < 0 then -3 else 3),
     5 + max(now.hero.now.at.y - 3, 0) / 2
   )
-  // In her night it holds the small one and the light.
-  let aside: fixed64 = if is_hers then clamp((hers.light - hers.body.now.at.x) * 0.3, -5, 5) else 0
-  view = clamp(view + (to + (aside, 0) - view) / 20)
+  // In her night it is with her, and holds the small one at the side: one is who the picture goes with.
+  let hers_to: fixed64x2 = (hers.body.now.at.x + clamp((hers.light - hers.body.now.at.x) * 0.55, -8, 8), to.y)
+  view = clamp(view + ((if is_hers then hers_to else to) - view) / 20)
 
   if fault.rule == .none {
     for b in Canyon.blocks {
