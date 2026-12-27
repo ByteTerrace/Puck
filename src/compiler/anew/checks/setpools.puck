@@ -1,0 +1,238 @@
+/// Sets of small numbers that have a number themselves: two sets with the same members are one, so whether two are the
+/// same is one comparison, and what two sets have together is worked out once and looked up from then on. A set never
+/// changes. The one without members is 0, and one with a single member needs no row.
+///
+/// The members lie sorted in one list. A new set costs its members, one that is there already the same and a look-up.
+module SetPools
+import Arenas
+import Growable
+import Indexes
+import Lists
+import Memory
+import Supplies
+
+/// The set without members.
+export const empty: u32 = 0
+
+// A set of one member is that with this bit, so members and the numbers of rows are below it. The highest bit is free
+// for who stores a set beside a truth value.
+const single: u32 = 1 << 30
+
+/// The greatest number that can be a member.
+export const most: u32 = single - 1
+
+// How many answers of [both] are kept, each in the place that its operands hash to: about as many as one function asks.
+const kept_answers: u32 = 512
+
+/// Where the members of a set lie, and how many there are.
+export struct Row { at: u32 = 0 count: u32 = 0 }
+/// What [both] found.
+export struct Answer { a: u32 = 0 b: u32 = 0 made: u32 = 0 }
+
+/// The sets of one function.
+export struct Pool {
+  room: Supplies.Supply
+  rows: Lists.List(Row)
+  members: Lists.List(u32)
+  index: Indexes.Index
+  answers: &[Answer] = []
+}
+
+/// Opens [p], which holds nothing, with memory from [from]. [Supplies.Supply.short] of its room says whether that was
+/// enough.
+export positional fn open(p: &Pool, from: &Memory.Source) {
+  p.room.open(&from)
+  p.answers = []
+  let rows = stack(Lists.List(Row))
+  p.rows = rows
+  let members = stack(Lists.List(u32))
+  p.members = members
+  let index = stack(Indexes.Index)
+  p.index = index
+}
+
+/// The set with the member [of] alone.
+export positional fn one(of: u32) -> u32 { return single | min(of, most) }
+
+/// Whether [set] has one member and no more.
+export positional fn is_single(set: u32) -> bool { return set & single != 0 }
+
+/// How many members [set] has.
+export positional fn size(p: &Pool, set: u32) -> u32 {
+  if set == empty { return 0 }
+  if set & single != 0 { return 1 }
+  return (p.rows.get(i64(set) - 1) else Row()).count
+}
+
+/// The member [nth] of [set], from the smallest on.
+export positional fn member(p: &Pool, set: u32, nth: u32) -> u32 {
+  if set & single != 0 { return set & most }
+  let row = p.rows.memory[sat(set - 1)] else Row()
+  return p.members.memory[u64(row.at) + nth] else 0
+}
+
+/// Whether [set] has the member [one].
+export positional fn has(p: &Pool, set: u32, one: u32) -> bool {
+  if set == empty { return false }
+  if set & single != 0 { return set & most == one }
+  let row = p.rows.get(i64(set) - 1) else Row()
+  var low = row.at
+  var end = sat(row.at + row.count)
+  while low < end bound 40 {
+    let middle = low + (end - low) / 2
+    let had = p.members.get(middle) else 0
+    if had == one { return true }
+    if had < one { low = sat(middle + 1) } else { end = middle }
+  }
+  return false
+}
+
+// The set of the members from [at] on, which stand sorted at the end of the list and leave it if the set is there.
+positional fn settle(p: &Pool, at: u32) -> u32 {
+  let count = sat(p.members.count - at)
+  if count == 0 { return empty }
+  if count == 1 {
+    let own = p.members.get(at) else 0
+    p.members.truncate(at)
+    return one(own)
+  }
+  let next: u32 in 0..=Indexes.most = p.rows.count else { return empty }
+  let members: [u32] = p.members.used()
+  let rows: [Row] = p.rows.used()
+  let mine: [u32] = members[at..] else []
+  var sum: u64 = 0
+  for k in mine { sum = hash(k, sum) }
+  let found: u32? = Growable.find_or_insert(
+    into = &p.index,
+    hash = (seed) { hash(sum, seed) },
+    number = next,
+    same = (n) {
+      let row = rows[n] else Row()
+      (members[row.at..sat(row.at + row.count)] else []) == mine and row.count == count
+    },
+    from = &p.room.from,
+  )
+  if found == none { p.room.mark_short() }
+  let number = found else next
+  if number != next {
+    p.members.truncate(at)
+    return sat(number + 1)
+  }
+  p.room.push(&p.rows, Row(at = at, count = count))
+  return sat(next + 1)
+}
+
+/// The members of either set.
+export positional fn both(p: &Pool, a: u32, b: u32) -> u32 {
+  if a == b or b == empty { return a }
+  if a == empty { return b }
+  let x = min(a, b)
+  let y = max(a, b)
+  if length(p.answers) == 0 { p.answers = p.room.zeros(kept_answers) }
+  let slot = u32(hash((u64(x) << 32) | y) % kept_answers)
+  let had = p.answers[slot] else Answer()
+  if had.a == x and had.b == y { return had.made }
+  let at = p.members.count
+  let many = size(&p, x)
+  let more = size(&p, y)
+  var i: u32 = 0
+  var j: u32 = 0
+  while i < many or j < more bound greatest(u32) {
+    let left = if i < many then member(&p, x, i) else greatest(u32)
+    let right = if j < more then member(&p, y, j) else greatest(u32)
+    if left <= right { i = sat(i + 1) }
+    if right <= left { j = sat(j + 1) }
+    p.room.push(&p.members, min(left, right))
+  }
+  let made = settle(&p, at)
+  if let to = &p.answers[slot] { to = Answer(a = x, b = y, made = made) }
+  return made
+}
+
+/// [set] and the member [k].
+export positional fn with(p: &Pool, set: u32, k: u32) -> u32 { return both(&p, set, one(k)) }
+
+/// The set of [items], in whatever order they stand and however often.
+export positional fn gathered(p: &Pool, items: [u32]) -> u32 {
+  let at = p.members.count
+  p.room.push_all(&p.members, items)
+  let mine: &[u32] = p.members.used()[at..] else []
+  if not all(for n in 1..length(mine) { mine[n - 1] < mine[n] }) {
+    p.room.sort(mine)
+    var last: u32 = 0
+    for n in 1..length(mine) {
+      if mine[n] == (mine[last] else 0) { continue }
+      last = sat(last + 1)
+      mine[last] = mine[n] else { break }
+    }
+    p.members.truncate(sat(sat(at + last) + 1))
+  }
+  return settle(&p, at)
+}
+
+/// The members of [set] of which [keeps] holds.
+export positional fn those(p: &Pool, set: u32, keeps: fn(k: u32) -> bool) -> u32 {
+  let many = size(&p, set)
+  if many == 0 { return empty }
+  if many == 1 { return if keeps(k = member(&p, set, 0)) then set else empty }
+  let at = p.members.count
+  for n in 0..many {
+    let k = member(&p, set, n)
+    if keeps(k = k) { p.room.push(&p.members, k) }
+  }
+  if p.members.count - at == many {
+    p.members.truncate(at)
+    return set
+  }
+  return settle(&p, at)
+}
+
+/// The members of [a] that [b] has not.
+export positional fn without(p: &Pool, a: u32, b: u32) -> u32 {
+  if a == b { return empty }
+  if a == empty or b == empty { return a }
+  if is_single(b) and not has(&p, a, member(&p, b, 0)) { return a }
+  let at = p.members.count
+  let many = size(&p, a)
+  let more = size(&p, b)
+  var j: u32 = 0
+  for i in 0..many {
+    let k = member(&p, a, i)
+    while j < more and member(&p, b, j) < k bound greatest(u32) { j = sat(j + 1) }
+    if j < more and member(&p, b, j) == k { continue }
+    p.room.push(&p.members, k)
+  }
+  if p.members.count - at == many {
+    p.members.truncate(at)
+    return a
+  }
+  return settle(&p, at)
+}
+
+/// The members that both sets have.
+export positional fn common(p: &Pool, a: u32, b: u32) -> u32 {
+  if a == b { return a }
+  if a == empty or b == empty { return empty }
+  return without(&p, a, without(&p, a, b))
+}
+
+/// [set] with [other] in place of its member [k].
+export positional fn swapped(p: &Pool, set: u32, k: u32, other: u32) -> u32 {
+  if k == other { return set }
+  return with(&p, without(&p, set, one(k)), other)
+}
+
+example {
+  let p = stack(Pool)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  open(&p, &arena.source)
+  let a = both(&p, one(3), one(9))
+  let b = both(&p, one(9), both(&p, one(3), one(3)))
+  a == b and size(&p, a) == 2 and member(&p, a, 0) == 3 and member(&p, a, 1) == 9
+  has(&p, a, 9) and not has(&p, a, 4) and not is_single(a) and is_single(one(3))
+  without(&p, a, one(3)) == one(9) and without(&p, a, one(4)) == a and without(&p, a, a) == empty
+  let c = with(&p, a, 5)
+  size(&p, c) == 3 and common(&p, c, a) == a and swapped(&p, c, 5, 3) == a
+  those(&p, c, (k) { k > 3 }) == both(&p, one(5), one(9))
+}

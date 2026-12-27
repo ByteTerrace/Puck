@@ -1,0 +1,54 @@
+/// Products of long numbers beside each other are as they are, however far they go: past 2^256 there is an order too.
+module FarProducts
+const low = -57896044618658097711785492504343953926634992332820282019728792003956564819968
+
+fn is_less(y: i16 in -29009..=-9626) -> u32 {
+  if y * low - 6 <= y * low { return 5 }
+  return 7
+}
+
+fn is_more(y: i16 in -9..=9, x: i16 in -9..=9) -> u32 {
+  if y * low <= x * low { return 5 }
+  return 7
+}
+
+// Twice this square has 512 bits, and none of them is a sign.
+fn is_above(x: i256) -> bool { return x * x + x * x >= x }
+
+fn is_full(x: u256) -> bool { return x * x > x }
+
+example {
+  is_less(y = -23831) == 5
+  is_more(y = 3, x = 2) == 5 and is_more(y = 2, x = 3) == 7 and is_more(y = 2, x = 2) == 5
+  is_above(x = least(i256)) and is_above(x = -1) and is_above(x = 0) and is_above(x = greatest(i256))
+  is_full(x = greatest(u256)) and not is_full(x = 1)
+}
+
+/// What is known by itself is as long as it is, too.
+module Known
+const high: i256 = greatest(i256)
+
+fn cube() -> i256 { return wrap(high * high * high) }
+
+fn times(x: i256) -> i256 { return wrap(high * high * x) }
+
+example {
+  cube() == high and times(x = 7) == 7
+  // One of these alone fits a type as it is, and a shift keeps its bits.
+  shifted(x = 1, y = 2) == 224
+}
+
+fn shifted(x: u8, y: u8) -> u8 { return 255u8 << 5 }
+
+/// A number with a point is no whole number, whatever it is worth, and goes on as one.
+module Points
+const one = 1.0
+const third = 1.0 / 3
+
+fn a_third() -> fixed64 { return one / 3 }
+
+fn four() -> fixed64 { return third * 12 }
+
+fn half() -> fixed64 { return one * 3 / 2 }
+
+example { a_third() == 21845.0 / 65536 and four() == 4 and half() == 1.5 }

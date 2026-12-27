@@ -6,6 +6,7 @@ import Alterations
 import Answers
 import CachedModules
 import Checkout
+import Checkouts
 import Comments
 import Documents
 import Estimates
@@ -25,7 +26,6 @@ import Symbols
 import Texts
 import Usage
 import Views
-import Workspace
 
 const nowhere: u32 = Pir.nowhere
 
@@ -202,7 +202,7 @@ positional fn shown_in(text: [u8], word: [u8]) -> Shown {
 
 // Puts the sentences of the specification that show [word] behind [to].
 positional fn describe(m: &Shell.Shell, word: [u8], to: &Lists.List(Sentence)) {
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   if home == "" or not (Comments.is_word(word) or word == "sum" or word == "all" or word == "any") { return }
   for name in stack(["/spec/lang.md", "/spec/arithmetic.md"]) {
     let path = m.room.joined([home, name])

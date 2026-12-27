@@ -1,0 +1,60 @@
+/// What each instruction of x86-64 needs of the processor, beside the table of [Instructions]: the features of those
+/// that come with a level of `spec/abi.md` §1 by their names, and AVX-512 for all that is written with EVEX or works
+/// on masks. Code that a target cannot run is not written ([lacking]).
+///
+/// Each note costs a walk over the few names here.
+module X64Needs
+import Assembler
+import Features
+import Instructions
+
+// An instruction that has a feature of its own, by its name as the table of [Instructions] has it.
+struct Need { name: u128 needs: Features.Features }
+
+const named: [Need] = [
+  Need(name = Instructions.letters("adcx"), needs = .adx),
+  Need(name = Instructions.letters("adox"), needs = .adx),
+  Need(name = Instructions.letters("aesdec"), needs = .aes),
+  Need(name = Instructions.letters("aesdeclast"), needs = .aes),
+  Need(name = Instructions.letters("aesenc"), needs = .aes),
+  Need(name = Instructions.letters("aesenclast"), needs = .aes),
+  Need(name = Instructions.letters("aesimc"), needs = .aes),
+  Need(name = Instructions.letters("aeskeygenassist"), needs = .aes),
+  Need(name = Instructions.letters("gf2p8affineqb"), needs = .gfni),
+  Need(name = Instructions.letters("pclmulqdq"), needs = .pclmulqdq),
+  Need(name = Instructions.letters("permb"), needs = .vbmi),
+  Need(name = Instructions.letters("permi2b"), needs = .vbmi),
+  Need(name = Instructions.letters("permt2b"), needs = .vbmi),
+  Need(name = Instructions.letters("pcompressb"), needs = .vbmi2),
+  Need(name = Instructions.letters("pcompressw"), needs = .vbmi2),
+  Need(name = Instructions.letters("pexpandb"), needs = .vbmi2),
+  Need(name = Instructions.letters("pexpandw"), needs = .vbmi2),
+  Need(name = Instructions.letters("pmadd52huq"), needs = .ifma),
+  Need(name = Instructions.letters("pmadd52luq"), needs = .ifma),
+  Need(name = Instructions.letters("popcntd"), needs = .vpopcntdq),
+  Need(name = Instructions.letters("popcntq"), needs = .vpopcntdq)
+]
+
+// What the instruction of the note [n], whose row is [r], needs.
+positional fn needed(r: Instructions.Row, n: Assembler.Note) -> Features.Features {
+  var far = n.veil != 0
+  for one in stack([n.a, n.b, n.c]) {
+    far = far or (Assembler.is_vector(one) and one >= Assembler.first_vector + 16)
+  }
+  var found: Features.Features = .none
+  if r.takes_evex(n.size, far) or r.forms & .masks != .none { found = .avx512 }
+  for one in named { if one.name == r.name { found = found | one.needs } }
+  // Carry-less products of more than 16 bytes are an extension of their own.
+  if n.size > 16 and r.name == Instructions.letters("pclmulqdq") { found = found | .vpclmulqdq }
+  return found
+}
+
+/// The letters of the first instruction of [notes] that a processor with [on] cannot run, or `none`.
+export positional fn lacking(notes: [Assembler.Note], on: Features.Features) -> u128? {
+  for n in notes {
+    if n.what != .instruction { continue }
+    let r = Instructions.rows[n.row] else { continue }
+    if not Features.has(on, needed(r, n)) { return r.name }
+  }
+  return none
+}

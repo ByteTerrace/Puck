@@ -763,7 +763,7 @@ export positional fn has_word(words: [u8], word: [u8]) -> bool {
   while at < length(words) bound Views.most {
     let end = end_of_word(words, at)
     if words[at..end] == word { return true }
-    at = wrap(end + 1)
+    at = end + 1
   }
   return false
 }
@@ -796,7 +796,7 @@ export fn is_name_byte(c: u8) -> bool { return is_name_start(c = c) or is_digit(
 
 /// Returns whether [c] can be a part of a word in any language: a letter, a digit or a byte of a longer character of
 /// UTF-8. It does not ask what that character is.
-export fn is_word_byte(c: u8) -> bool { return is_letter(c = c) or is_digit(c = c) or c >= 128 }
+export fn is_word_byte(c: u8) -> bool { return is_letter(c = c) or is_digit(c = c) or c >= ByteWords.top }
 
 /// Returns whether [c] is a hexadecimal digit as [write_hex] writes it: `0` to `9` or `a` to `f`.
 export fn is_lower_hex(c: u8) -> bool { return nibble(c = c) != none }
@@ -922,7 +922,7 @@ fn digits_of(text: [u8], zero: T) -> T? where T in u64, u128 {
   var at: u64 = front
   while at + 8 <= count bound Views.most {
     let part = AsciiWords.eight_digits(load(u64, text[at..])) else { return none }
-    n = n * 100000000 + part else { return none }
+    n = n * word_tens + part else { return none }
     at += 8
   }
   return n
@@ -1103,6 +1103,10 @@ property(bytes: [u8; most_bytes], n: u32 in 0..=most_bytes, at: u32 in 0..2 * mo
 /// `u256` has 78 digits.
 export const longest_number: u32 = 78
 
+// What is less fits the digits of a word, and of half a word.
+const word_tens = 100000000
+const half_tens = 10000
+
 // The digit 0 in each byte of a word.
 const zero_digits: u64 = greatest(u64) / greatest(u8) * '0'
 
@@ -1131,18 +1135,18 @@ export positional fn padded(
   // the bits of its size are right without a sign.
   var rest = value
   var at: u32 in 0..=longest_number = longest_number
-  if bits(T) < 32 or (value < 100000000 and value > -100000000) {
+  if bits(T) < 32 or (value < word_tens and value > -word_tens) {
     let half: u32 = wrap(u32(value))
     var few: u32 = if value < 0 then wrap(0 - half) else half
-    if least <= 4 and few < 10000 {
+    if least <= 4 and few < half_tens {
       // No jump hangs on how many digits there are.
-      let digits = AsciiWords.four_digits_of(min(few, 9999))
+      let digits = AsciiWords.four_digits_of(min(few, half_tens - 1))
       store(u32, to[longest_number - 4..], digits)
       // The number itself says that sooner than its digits do.
       let behind = 1 + u32(few >= 10) + u32(few >= 100) + u32(few >= 1000)
       at = longest_number - max(behind, least)
     } else if least <= 8 {
-      let digits = AsciiWords.digits_of(min(few, 99999999))
+      let digits = AsciiWords.digits_of(min(few, word_tens - 1))
       store(u64, to[longest_number - 8..], digits)
       // A number with fewer than five digits comes here only where [least] asks for as many.
       let behind = 5 + u32(few >= 100000) + u32(few >= 1000000) + u32(few >= 10000000)
@@ -1157,9 +1161,9 @@ export positional fn padded(
     }
   } else {
     // Eight digits at a time take one division. Types without so many do not get here.
-    let eight = T(min(100000000, greatest(T)))
+    let eight = T(min(word_tens, greatest(T)))
     while at >= 8 and rest != 0 bound longest_number / 8 {
-      let digits = AsciiWords.digits_of(min(u32(abs(i64(rest % eight))), 99999999))
+      let digits = AsciiWords.digits_of(min(u32(abs(i64(rest % eight))), word_tens - 1))
       rest /= eight
       at -= 8
       store(u64, to[at..], digits)
@@ -1673,7 +1677,7 @@ fn shortest_text(
 const point_at: u32 = 24
 
 // Five digits behind a point, of which the first [count] are no zeros that could be left out.
-struct Fraction { value: u32 in 0..100000 count: u32 in 1..=most_shortest }
+struct Fraction { value: u32 in 0..shortest_parts count: u32 in 1..=most_shortest }
 
 // Does what [shortest] does for the [part] of a `fixed64`, with a product for each number of digits and no jump that hangs
 // on them.
@@ -1693,7 +1697,7 @@ positional fn short_fraction(part: u32 in 1..one_raw) -> Fraction {
       else if three.fits then three.value * 100
       else if four.fits then four.value * 10
       else five
-  return Fraction(value = min(value, 99999), count = clamp(tzcnt(fits) + 1, 1, most_shortest))
+  return Fraction(value = min(value, shortest_parts - 1), count = clamp(tzcnt(fits) + 1, 1, most_shortest))
 }
 
 struct Rounded { value: u32 in 0..=one_raw fits: bool }
@@ -1724,7 +1728,7 @@ export positional fn decimal_fixed64(value: fixed64, to: &[u8; longest_number]) 
   let steps = raw(value)
   let size = abs(steps)
   let whole = size >> raw_bits
-  if whole >= 100000000 { return shortest_text(steps = steps, point = raw_bits, most = most_shortest, to = &to) }
+  if whole >= word_tens { return shortest_text(steps = steps, point = raw_bits, most = most_shortest, to = &to) }
   // The point has a place of its own, and what stands around it is written as words of eight digits.
   let digits = AsciiWords.digits_of(whole)
   store(u64, to[point_at - 8..], digits)

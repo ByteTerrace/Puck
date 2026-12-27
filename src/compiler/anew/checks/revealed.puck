@@ -1,0 +1,705 @@
+/// Which memory a function has shown to all with `reveal`, and where a secret is written into it while somebody can
+/// still read what was shown (`spec/secrets.md` §1). A call shows what its function says that it shows of what it is
+/// handed, and a secret is written by a store, by a copy and by a call that writes secrets through a view.
+///
+///     let seen = stack(Revealed.Revealed)
+///     if not seen.open(&types, &m, others, &body, &arena.source) { return false }
+///     if length(seen.shown.used()) != 0 { for each step { if seen.is_written(&s, at) { ... } } }
+///
+/// What is not known counts against the function: memory that nobody can name may be any, and a view that goes where it
+/// cannot be followed can be read for good. A function that shows nothing costs one look at each step.
+module Revealed
+import Callorder
+import Core
+import Lists
+import Memory
+import Modules
+import Secrecies
+import SecretShapes
+import Summaries
+import Supplies
+import Types
+import Views
+
+const nowhere: u32 = Core.nowhere
+
+/// Memory: a part of what the value [root] is or leads to, by the way from there, or memory that nobody knows with
+/// [nowhere] for that. The first member stands in the lowest byte of [path], one more than its number.
+export struct Origin {
+  root: u32 = nowhere
+  path: u128 = 0
+  is_whole: bool = false  /// Whether all that can be reached from there is meant too, however far.
+}
+
+// The step of a path that goes through a view or a reference which lies there, and the one that stands for each member
+// whose number has no byte of its own.
+const through: u128 = 0xFF
+const some_member: u128 = 0xFE
+const step_bits: u32 = 8
+const most_steps: u32 = 16
+
+/// Memory that the step [at] showed to all by its operand [by]: the [Revealed.places] of [of]. Somebody can read it by
+/// that from behind the step [first] to in front of the step [until].
+export struct Shown { at: u32 = 0 of: Run = Run() by: u32 = 0 first: u32 = 0 until: u32 = 0 }
+
+/// Some of [Revealed.places].
+export struct Run { at: u32 = 0 count: u32 = 0 }
+
+/// How a value was met on the way back to where memory comes from: with the way [path] behind it, in the search [turn].
+export struct Met { turn: u32 = 0 path: u128 = 0 is_whole: bool = false is_twice: bool = false }
+
+/// A value that is still to be looked at.
+export struct Waiting { value: u32 = 0 path: u128 = 0 is_whole: bool = false }
+
+/// The steps `at..end` that can run more than once: a loop, and a call that is handed blocks.
+export struct Turning { at: u32 = 0 end: u32 = 0 }
+
+/// What is known of one function.
+export struct Revealed {
+  shown: Lists.List(Shown)
+  places: Lists.List(Origin)
+  exits: Secrecies.Exits
+  met: &[Met] = []
+  waiting: Lists.List(Waiting)
+  turnings: Lists.List(Turning)
+  // Of each value whether what is looked for now can be read by it.
+  reads: &[bool] = []
+  turn: u32 = 0
+  room: Supplies.Supply
+}
+
+// ---- Places
+
+// Goes on with the value [v], from which the step [step] leads to what [one] stands for. A way that is too long loses
+// its end, and stands for all behind that.
+positional fn wait_behind(r: &Revealed, v: u32, step: u128, one: Waiting) {
+  let is_full = one.path >> (step_bits * (most_steps - 1)) != 0
+  wait(&r, v, wrap(one.path << step_bits) | step, one.is_whole or is_full)
+}
+
+positional fn goes_through(path: u128) -> bool {
+  return any(for k in 0..most_steps { (path >> (k * step_bits)) & 0xFF == through })
+}
+
+// Whether two places have memory in common. One that lies in the other does, as long as no view stands between them.
+positional fn is_along(a: Origin, b: Origin) -> bool {
+  if a.root == nowhere or b.root == nowhere { return true }
+  if a.root != b.root { return false }
+  for k in 0..most_steps {
+    let x = (a.path >> (k * step_bits)) & 0xFF
+    let y = (b.path >> (k * step_bits)) & 0xFF
+    if x == 0 { return a.is_whole or not goes_through(b.path >> (k * step_bits)) }
+    if y == 0 { return b.is_whole or not goes_through(a.path >> (k * step_bits)) }
+    if x != y and x != some_member and y != some_member { return false }
+  }
+  return true
+}
+
+// Whether a value of [type] can show memory. One of an open type may be a view.
+positional fn can_show(types: &Types.Table, type: u32) -> bool {
+  let row = types.row(type)
+  return row.is.form == .view or row.is.form == .reference or row.traits & (.holds_view | .open) != .none
+}
+
+positional fn wait(r: &Revealed, v: u32, path: u128, is_whole: bool) {
+  if v != nowhere { r.room.push(&r.waiting, Waiting(value = v, path = path, is_whole = is_whole)) }
+}
+
+positional fn find(r: &Revealed, root: u32, path: u128, is_whole: bool) {
+  r.room.push(&r.places, Origin(root = root, path = path, is_whole = is_whole))
+}
+
+// Whether the value [v] was met with nothing less than [one] in this search. A value that is met by a second way counts
+// as a whole from then on, so a search in a loop comes to its end.
+positional fn was_met(r: &Revealed, one: &Waiting) -> bool {
+  let had = &r.met[one.value] else { return true }
+  if had.turn != r.turn {
+    had = Met(turn = r.turn, path = one.path, is_whole = one.is_whole)
+    return false
+  }
+  if had.is_twice or (had.path == one.path and (had.is_whole or not one.is_whole)) { return true }
+  one.path = 0
+  one.is_whole = true
+  had = Met(turn = r.turn, is_whole = true, is_twice = true)
+  return false
+}
+
+// Goes on with what each way that leaves the construct [at] by [op] takes along as its operand [nth].
+positional fn wait_ways(r: &Revealed, b: &Core.Body, at: u32, op: Core.Op, nth: u32, one: Waiting) {
+  var way = r.exits.lefts[at] else nowhere
+  while way != nowhere bound greatest(u32) {
+    let left = b.step(way)
+    if left.op == op { wait(&r, b.read(left, nth), one.path, one.is_whole) }
+    way = r.exits.nexts[way] else nowhere
+  }
+}
+
+// How many values the blocks of the call [step] change.
+positional fn changed_by(step: Core.Step) -> u32 { return sat(step.count - (if step.type != 0 then 1 else 0)) }
+
+// Goes on with the value [k] of those that the blocks of the call [at] change: as it began and as each block left it.
+positional fn wait_changed(r: &Revealed, b: &Core.Body, at: u32, k: u32, one: Waiting) {
+  let step = b.step(at)
+  let changed = changed_by(step)
+  wait(&r, b.read(step, sat(sat(step.operands.count - changed) + k)), one.path, one.is_whole)
+  var way = r.exits.lefts[at] else nowhere
+  while way != nowhere bound greatest(u32) {
+    let left = b.step(way)
+    if left.op == .answer {
+      wait(&r, b.read(left, sat(sat(left.operands.count - changed) + k)), one.path, one.is_whole)
+    }
+    way = r.exits.nexts[way] else nowhere
+  }
+}
+
+// Goes on with all that the function which the call [at] calls can get at: what it is handed, and what the blocks
+// answer. A block of the caller of this function answers what nobody knows here.
+positional fn wait_handed(r: &Revealed, types: &Types.Table, b: &Core.Body, at: u32) {
+  let step = b.step(at)
+  for v in b.reads(step) { if v != nowhere and can_show(&types, b.value(v).type) { wait(&r, v, 0, true) } }
+  var way = r.exits.lefts[at] else nowhere
+  while way != nowhere bound greatest(u32) {
+    let left = b.step(way)
+    if left.op == .answer {
+      for v in b.reads(left) { if v != nowhere and can_show(&types, b.value(v).type) { wait(&r, v, 0, true) } }
+    }
+    way = r.exits.nexts[way] else nowhere
+  }
+}
+
+// Whether the operand [nth] of [step] is put into the memory at the first one.
+positional fn puts(step: Core.Step, nth: u32) -> bool {
+  return nth > 0
+      and (step.op == .store
+          or step.op == .write
+          or step.op == .write_release
+          or step.op == .exchange
+          or step.op == .fill)
+}
+
+// Goes on with each view that the function puts into memory: one that is read there may be any of them.
+positional fn wait_stored(r: &Revealed, types: &Types.Table, m: &Modules.Module, b: &Core.Body) {
+  for at in 0..length(b.steps) {
+    let step = b.step(wrap(at))
+    for n in 1..max(step.operands.count, 1) {
+      let v = b.read(step, n)
+      if puts(step, n) and v != nowhere and can_show(&types, b.value(v).type) { wait(&r, v, 0, true) }
+    }
+    if step.op == .call and can_keep(&types, &m, step) { wait_handed(&r, &types, &b, wrap(at)) }
+  }
+}
+
+// Goes on from the value that a region begins with, as [one] met it.
+positional fn from_region(r: &Revealed, types: &Types.Table, b: &Core.Body, value: Core.Value, one: Waiting) {
+  let step = b.step(value.of)
+  let region = b.regions[value.region] else Core.Region()
+  let k = sat(one.value - region.params.at)
+  if region.owner != value.of or k >= region.params.count {
+    find(&r, nowhere, 0, true)
+    return
+  }
+  match step.op {
+    loop {
+      wait(&r, b.read(step, k), one.path, one.is_whole)
+      wait_ways(&r, &b, value.of, .again, k, one)
+    }
+    attempt {
+      var way = r.exits.lefts[value.of] else nowhere
+      while way != nowhere bound greatest(u32) {
+        let check = b.step(way)
+        if check.op == .check { wait(&r, b.operands[sat(check.extra + k)] else nowhere, one.path, one.is_whole) }
+        way = r.exits.nexts[way] else nowhere
+      }
+    }
+    call {
+      let own = sat(region.params.count - changed_by(step))
+      if k >= own {
+        wait_changed(&r, &b, value.of, sat(k - own), one)
+      } else {
+        wait_handed(&r, &types, &b, value.of)
+        // It can also be of what that function has itself, which nobody else has a name for.
+        find(&r, one.value, one.path, one.is_whole)
+      }
+    }
+    else { find(&r, nowhere, 0, true) }
+  }
+}
+
+// Goes on from what the step [of] gives as the value [one].
+positional fn from_step(r: &Revealed, types: &Types.Table, m: &Modules.Module, b: &Core.Body, of: u32, one: Waiting) {
+  let step = b.step(of)
+  let nth = sat(one.value - step.value)
+  match step.op {
+    stack, stack_many, text, table, cell, state, input, room { find(&r, one.value, one.path, one.is_whole) }
+    member {
+      wait_behind(&r, b.read(step, 0), min(u128(step.number) + 1, some_member), one)
+    }
+    element, whole, holding, offset, address, reveal { wait(&r, b.read(step, 0), one.path, one.is_whole) }
+    // Around a place lies more than the way to it says.
+    holder { find(&r, nowhere, 0, true) }
+    load, read, read_acquire, exchange {
+      wait_behind(&r, b.read(step, 0), through, one)
+      if can_show(&types, b.value(one.value).type) { wait_stored(&r, &types, &m, &b) }
+    }
+    branch, choose, attempt, loop { wait_ways(&r, &b, of, .leave, nth, one) }
+    select {
+      wait(&r, b.read(step, 1), one.path, one.is_whole)
+      wait(&r, b.read(step, 2), one.path, one.is_whole)
+    }
+    call {
+      let own: u32 = if step.type != 0 then 1 else 0
+      if nth >= own { wait_changed(&r, &b, of, sat(nth - own), one) } else { wait_handed(&r, &types, &b, of) }
+      for k in 0..Callorder.handed_by(&types, &m, step) {
+        if (b.handed[sat(step.extra + k)] else Core.Handed()).is == .param { find(&r, nowhere, 0, true) }
+      }
+    }
+    call_block, call_at, call_host, machine { find(&r, nowhere, 0, true) }
+    else { for v in b.reads(step) { wait(&r, v, 0, true) } }
+  }
+}
+
+// Puts all memory to which the value [v] can lead, by the way [path] behind it, into [Revealed.places].
+positional fn origins(
+  r: &Revealed,
+  types: &Types.Table,
+  m: &Modules.Module,
+  b: &Core.Body,
+  v: u32,
+  path: u128,
+  is_whole: bool,
+) -> Run {
+  let first = r.places.count
+  r.turn = sat(r.turn + 1)
+  r.waiting.clear()
+  wait(&r, v, path, is_whole)
+  while r.waiting.count > 0 bound greatest(u32) {
+    let one = stack(Waiting)
+    one = r.waiting.pop() else { break }
+    if was_met(&r, &one) { continue }
+    let value = b.value(one.value)
+    match value.is {
+      atom { if not Secrecies.is_count(&types, &b, one.value) { wait(&r, value.of, one.path, one.is_whole) } }
+      param { find(&r, one.value, one.path, one.is_whole) }
+      result { from_step(&r, &types, &m, &b, value.of, one) }
+      carried { from_region(&r, &types, &b, value, one) }
+      // A number that is written out leads nowhere, as that of an empty view.
+      constant, unset, none { }
+    }
+  }
+  return Run(at = first, count = sat(r.places.count - first))
+}
+
+positional fn places_of(r: &Revealed, of: Run) -> [Origin] {
+  return r.places.used()[of.at..][0..of.count] else []
+}
+
+positional fn meets(r: &Revealed, a: Run, b: Run) -> bool {
+  return any(for one in places_of(&r, a) { any(for other in places_of(&r, b) { is_along(one, other) }) })
+}
+
+// ---- What a call shows
+
+/// What a function shows of its parameter [Told.param].
+export struct Told {
+  param: u32 = 0
+  itself: bool = false    /// The memory that it leads to,
+  beyond: bool = false    /// and whatever can be reached from there.
+}
+
+const says_itself: u64 = 1
+const says_beyond: u64 = 2
+
+/// The sentence of a summary that says [of].
+export positional fn sentence(of: Told) -> Summaries.Said {
+  let how = (if of.itself then says_itself else 0) | (if of.beyond then says_beyond else 0)
+  let what = Summaries.as_said(Summaries.Entry(outer = u64(of.param)), .reveals)
+  return Summaries.Said(what = what, by = Summaries.Entry(rest = how))
+}
+
+// What the function that says [rows] shows of its parameter [nth].
+positional fn told_of(rows: [Modules.Kept], nth: u32) -> Told {
+  var made = Told(param = nth)
+  for row in rows {
+    let one = Summaries.said(row)
+    if Summaries.verb(one.what) != u32(Summaries.Verb.reveals) or one.what.outer != u64(nth) { continue }
+    made.itself = made.itself or one.by.rest & says_itself != 0
+    made.beyond = made.beyond or one.by.rest & says_beyond != 0
+  }
+  return made
+}
+
+// Whether a value of [type] can lead to a secret, also one of a type that is left open.
+positional fn can_hide(types: &Types.Table, type: u32) -> bool {
+  return types.row(type).traits & (.hides | .leads | .open) != .none
+}
+
+// Whether the call [step] can put a view that it is handed where its caller still has it.
+positional fn can_keep(types: &Types.Table, m: &Modules.Module, step: Core.Step) -> bool {
+  let f = m.functions.get(step.number) else { return true }
+  let given = types.types(step.other)
+  return any(for param in f.params.each(m.params.used()) { is_kept_by(&types, param.type, given) })
+}
+
+// Whether a view can be put behind a parameter of [type], where a call gives [given] for what is left open.
+positional fn is_kept_by(types: &Types.Table, type: u32, given: [u32]) -> bool {
+  let own = SecretShapes.put_in(&types, type, given)
+  if not SecretShapes.writes(&types, own) { return false }
+  // What came out of [given] is the caller's own type, and leaves open what that does.
+  let rest = if own == type then given else []
+  let behind = SecretShapes.put_in(&types, types.row(own).is.of, rest)
+  let row = types.row(behind)
+  if row.is.form == .view or row.is.form == .reference or row.traits & .holds_view != .none { return true }
+  return row.traits & .open != .none and any(for one in rest { can_show(&types, one) })
+}
+
+// Whether the step [step] can show something: a `reveal` that gives a view, and a call that is handed secrets.
+positional fn may_reveal(types: &Types.Table, m: &Modules.Module, b: &Core.Body, step: Core.Step) -> bool {
+  if step.op == .reveal { return step.count != 0 and can_show(&types, b.value(step.value).type) }
+  if step.op != .call { return false }
+  let f = m.functions.get(step.number) else { return true }
+  if f.role == .foreign { return false }
+  return any(for param in f.params.each(m.params.used()) { can_hide(&types, param.type) })
+}
+
+// Notes what the step [at] shows.
+positional fn note(
+  r: &Revealed,
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  b: &Core.Body,
+  at: u32,
+) {
+  let step = b.step(at)
+  if not may_reveal(&types, &m, &b, step) { return }
+  if step.op == .reveal {
+    let of = origins(&r, &types, &m, &b, b.read(step, 0), 0, false)
+    r.room.push(&r.shown, Shown(at = at, of = of))
+    return
+  }
+  let f = m.functions.get(step.number) else Modules.Function()
+  let rows = Summaries.rows(&m, others, step.number)
+  // Of a function of another module that has no code here, as that of an interface, nobody knows what it shows.
+  let is_unknown = f.code.regions.count == 0 and not Summaries.is_read(rows)
+  var k: u32 = 0
+  var nth: u32 = 0
+  for param in f.params.each(m.params.used()) {
+    let own = nth
+    nth = sat(nth + 1)
+    if types.row(param.type).is.form == .behaviour { continue }
+    let v = b.read(step, k)
+    k = sat(k + 1)
+    if v == nowhere or not can_hide(&types, param.type) { continue }
+    var told = told_of(rows, own)
+    if is_unknown { told = Told(param = own, itself = true, beyond = true) }
+    if not told.itself and not told.beyond { continue }
+    let of = origins(&r, &types, &m, &b, v, 0, told.beyond)
+    r.room.push(&r.shown, Shown(at = at, of = of, by = sat(k - 1)))
+  }
+}
+
+// ---- How long what was shown can be read
+
+// The value that [v] is, or is an atom of.
+positional fn whole_of(b: &Core.Body, v: u32) -> u32 {
+  var at = v
+  while true bound greatest(u32) {
+    let one = b.values[at] else { break }
+    if one.is != .atom { break }
+    at = one.of
+  }
+  return at
+}
+
+// Notes that what was shown can be read by the value [v]. Returns whether that is new.
+positional fn mark(r: &Revealed, types: &Types.Table, b: &Core.Body, v: u32) -> bool {
+  let own = whole_of(&b, v)
+  if v == nowhere or (r.reads[own] else true) { return false }
+  if not can_show(&types, b.value(own).type) and not is_place(b.maker(own).op) { return false }
+  r.reads[own] = true else { return false }
+  return true
+}
+
+// Whether what a step that does [op] gives is a place or an address, whatever its type says.
+positional fn is_place(op: Core.Op) -> bool {
+  return match op {
+    element, member, whole, holding, holder, offset, address, place_at { true }
+    else { false }
+  }
+}
+
+// Marks what the blocks of the call [at] begin with: of what they change the value [k], or all that they are handed.
+positional fn mark_blocks(r: &Revealed, types: &Types.Table, b: &Core.Body, at: u32, k: u32?) -> bool {
+  let step = b.step(at)
+  let changed = changed_by(step)
+  var is_more = false
+  var region = step.region
+  while region != 0 bound greatest(u32) {
+    let one = b.regions[region] else { break }
+    let own = sat(one.params.count - changed)
+    if let nth = k {
+      if mark(&r, &types, &b, sat(sat(one.params.at + own) + nth)) { is_more = true }
+    } else {
+      for n in 0..own { if mark(&r, &types, &b, sat(one.params.at + n)) { is_more = true } }
+    }
+    region = one.beside
+  }
+  if let nth = k {
+    if mark(&r, &types, &b, sat(sat(step.value + sat(step.count - changed)) + nth)) { is_more = true }
+  } else if step.type != 0 and mark(&r, &types, &b, step.value) {
+    is_more = true
+  }
+  return is_more
+}
+
+// Has [one] be there from the first step of all turnings around it on, and for good: a view of it went where nobody
+// follows it.
+positional fn keep(r: &Revealed, one: &Shown) {
+  one.until = greatest(u32)
+  for turning in r.turnings.used() {
+    if turning.at < one.at and one.at < turning.end { one.first = min(one.first, turning.at) }
+  }
+}
+
+// Has [one] be there through all turns of the step [at], which takes a view of it along from one to the next.
+positional fn turn_with(r: &Revealed, one: &Shown, at: u32) {
+  for turning in r.turnings.used() {
+    if turning.at != at { continue }
+    if at < one.at and one.at < turning.end { one.first = min(one.first, at) }
+    one.until = max(one.until, turning.end)
+  }
+}
+
+// Follows the operand [nth] of the step [at], by which what [one] says can be read. Returns whether more values can do
+// that now.
+positional fn follow(
+  r: &Revealed,
+  types: &Types.Table,
+  m: &Modules.Module,
+  b: &Core.Body,
+  at: u32,
+  nth: u32,
+  one: &Shown,
+) -> bool {
+  let step = b.step(at)
+  one.until = max(one.until, sat(at + 1))
+  // A turning that began behind what showed it reads it again in its next turn.
+  for turning in r.turnings.used() {
+    let has_both = turning.at < one.at and one.at < turning.end
+    if not has_both and turning.at <= at and at < turning.end { one.until = max(one.until, turning.end) }
+  }
+  if puts(step, nth) {
+    keep(&r, &one)
+    return false
+  }
+  match step.op {
+    leave {
+      if step.to == nowhere {
+        keep(&r, &one)
+        return false
+      }
+      return mark(&r, &types, &b, sat(b.step(step.to).value + nth))
+    }
+    again {
+      turn_with(&r, &one, step.to)
+      let region = b.regions[b.step(step.to).region] else Core.Region()
+      return mark(&r, &types, &b, sat(region.params.at + nth))
+    }
+    loop {
+      let region = b.regions[step.region] else Core.Region()
+      return nth < region.params.count and mark(&r, &types, &b, sat(region.params.at + nth))
+    }
+    answer {
+      let call = b.step(step.to)
+      turn_with(&r, &one, step.to)
+      let own = sat(step.operands.count - changed_by(call))
+      if nth >= own { return mark_blocks(&r, &types, &b, step.to, sat(nth - own)) }
+      if call.op != .call or can_keep(&types, &m, call) { keep(&r, &one) }
+      return mark_blocks(&r, &types, &b, step.to, none)
+    }
+    call {
+      let own = sat(step.operands.count - changed_by(step))
+      if nth >= own { return mark_blocks(&r, &types, &b, at, sat(nth - own)) }
+      if can_keep(&types, &m, step) { keep(&r, &one) }
+      return mark_blocks(&r, &types, &b, at, none)
+    }
+    call_block, call_at, call_host, machine {
+      keep(&r, &one)
+      return false
+    }
+    else {
+      var is_more = false
+      for n in 0..step.count { if mark(&r, &types, &b, sat(step.value + n)) { is_more = true } }
+      return is_more
+    }
+  }
+}
+
+// Marks what the `else` of the check [step] begins with where that can read what [one] says.
+positional fn follow_else(r: &Revealed, types: &Types.Table, b: &Core.Body, at: u32, one: &Shown) -> bool {
+  let step = b.step(at)
+  if step.op != .check or step.to == nowhere { return false }
+  let first = b.regions[b.step(step.to).region] else { return false }
+  let second = b.regions[first.beside] else { return false }
+  var is_more = false
+  for n in 0..second.params.count {
+    let v = b.operands[sat(step.extra + n)] else { continue }
+    if not (r.reads[whole_of(&b, v)] else false) { continue }
+    if mark(&r, &types, &b, sat(second.params.at + n)) { is_more = true }
+  }
+  return is_more
+}
+
+// Works out from where to where what [one] says can be read by the views that came of it.
+positional fn watch(r: &Revealed, types: &Types.Table, m: &Modules.Module, b: &Core.Body, one: &Shown) {
+  Views.fill(to = r.reads, value = false)
+  let step = b.step(one.at)
+  one.first = one.at
+  one.until = sat(one.at + 1)
+  var is_more = false
+  for n in 0..step.count { if mark(&r, &types, &b, sat(step.value + n)) { is_more = true } }
+  if step.op == .call {
+    // It can have put a view into something, or handed one to its blocks.
+    if can_keep(&types, &m, step) { keep(&r, &one) }
+    if mark_blocks(&r, &types, &b, one.at, none) { is_more = true }
+  }
+  let count: u32 = u32(min(length(b.steps), greatest(u32) - 1))
+  while is_more bound greatest(u32) {
+    is_more = false
+    for at in one.first..max(one.first, count) {
+      let next = b.step(at)
+      for nth in 0..next.operands.count {
+        let v = b.read(next, nth)
+        // To ask how long a view is reads nothing of it.
+        if v == nowhere or Secrecies.is_count(&types, &b, v) { continue }
+        if not (r.reads[whole_of(&b, v)] else false) { continue }
+        if follow(&r, &types, &m, &b, at, nth, &one) { is_more = true }
+      }
+      if follow_else(&r, &types, &b, at, &one) { is_more = true }
+    }
+  }
+}
+
+// ---- What a function asks
+
+/// Works out what the function of [body] shows and how long that can be read. All comes from [from], and `false` says
+/// that this had not enough.
+export positional fn open(
+  r: &Revealed,
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  b: &Core.Body,
+  from: &Memory.Source,
+) -> bool {
+  if not look(&r, &types, &m, others, &b, &from) { return false }
+  if r.shown.count == 0 { return true }
+  for at in 0..length(b.steps) {
+    let step = b.step(wrap(at))
+    if step.op != .loop and (step.op != .call or step.region == 0) { continue }
+    r.room.push(&r.turnings, Turning(at = wrap(at), end = b.behind(wrap(at))))
+  }
+  r.reads = r.room.zeros(length(b.values))
+  if r.room.short { return false }
+  for k in 0..r.shown.count { if let one = &r.shown.used()[k] { watch(&r, &types, &m, &b, &one) } }
+  return true
+}
+
+// Works out what the function of [b] shows.
+positional fn look(
+  r: &Revealed,
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  b: &Core.Body,
+  from: &Memory.Source,
+) -> bool {
+  r.room.open(&from)
+  if not any(for step in b.steps { may_reveal(&types, &m, &b, step) }) { return true }
+  if not Secrecies.leaving(&b, &r.room, &r.exits) { return false }
+  r.met = r.room.zeros(length(b.values))
+  for at in 0..length(b.steps) { note(&r, &types, &m, others, &b, wrap(at)) }
+  return not r.room.short
+}
+
+// Whether what is shown can still be read behind the step [at], where a secret is written into [to].
+positional fn is_read_behind(r: &Revealed, at: u32, to: Run) -> bool {
+  return any(for one in r.shown.used() {
+    at > one.first and at < one.until and at != one.at and meets(&r, one.of, to)
+  })
+}
+
+positional fn is_hidden(s: &Secrecies.Secrecies, b: &Core.Body, v: u32) -> bool {
+  return v != nowhere and s.is_secret(&b, v)
+}
+
+/// Whether the step [at] writes a secret into memory that was shown to all and can still be read, as [s] knows of the
+/// secrets of [b].
+export positional fn is_written(
+  r: &Revealed,
+  s: &Secrecies.Secrecies,
+  types: &Types.Table,
+  m: &Modules.Module,
+  b: &Core.Body,
+  at: u32,
+) -> bool {
+  if r.shown.count == 0 { return false }
+  let step = b.step(at)
+  if step.op == .copy or step.op == .move_elements {
+    let from = b.read(step, 1)
+    if from == nowhere or s.held(&b, from).shows == 0 { return false }
+    return is_read_behind(&r, at, origins(&r, &types, &m, &b, b.read(step, 0), 0, false))
+  }
+  if step.op == .call { return is_written_by(&r, &types, &m, &b, at) }
+  let is_secret = any(for n in 1..max(step.operands.count, 1) { puts(step, n) and is_hidden(&s, &b, b.read(step, n)) })
+  return is_secret and is_read_behind(&r, at, origins(&r, &types, &m, &b, b.read(step, 0), 0, false))
+}
+
+// The same for the call [at]: a view through which a function writes secrets takes them there. What one call shows it
+// can also write by another of its views.
+positional fn is_written_by(r: &Revealed, types: &Types.Table, m: &Modules.Module, b: &Core.Body, at: u32) -> bool {
+  let step = b.step(at)
+  let f = m.functions.get(step.number) else { return false }
+  let given = types.types(step.other)
+  var k: u32 = 0
+  for param in f.params.each(m.params.used()) {
+    if types.row(param.type).is.form == .behaviour { continue }
+    let v = b.read(step, k)
+    k = sat(k + 1)
+    if v == nowhere or not can_hide(&types, param.type) { continue }
+    let type = SecretShapes.put_in(&types, param.type, given)
+    if not SecretShapes.writes(&types, type) or SecretShapes.behind(&types, param.type, given) == 0 { continue }
+    let to = origins(&r, &types, &m, &b, v, 0, false)
+    if is_read_behind(&r, at, to) { return true }
+    if any(for one in r.shown.used() { one.at == at and one.by != k - 1 and meets(&r, one.of, to) }) { return true }
+  }
+  return false
+}
+
+/// Puts behind [to] what the function of [b] shows of its parameters, each of them once. What nobody can follow may be
+/// memory of any parameter that can lead to a secret. All comes from [from], and `false` says that this had not enough.
+export positional fn of_params(
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  b: &Core.Body,
+  to: &Lists.List(Told),
+  from: &Memory.Source,
+) -> bool {
+  let r = stack(Revealed)
+  if not look(&r, &types, &m, others, &b, &from) { return false }
+  if r.places.count == 0 { return true }
+  for at in 0..length(b.values) {
+    let value = b.value(wrap(at))
+    if value.is != .param or not can_hide(&types, value.type) { continue }
+    var told = Told(param = value.of)
+    for one in r.places.used() {
+      if one.root != nowhere and one.root != at { continue }
+      let is_beyond = goes_through(one.path)
+      told.itself = told.itself or one.root == nowhere or not is_beyond
+      told.beyond = told.beyond or is_beyond or one.is_whole
+    }
+    if told.itself or told.beyond { r.room.push(&to, told) }
+  }
+  return not r.room.short
+}

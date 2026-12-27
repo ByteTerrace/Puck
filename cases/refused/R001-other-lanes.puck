@@ -1,0 +1,18 @@
+// What a `where` says of one lane it says of no other.
+module Behind_a_Place
+struct B { v: u32x2 } where v.x <= 5
+// says R001 placeholder
+fn f(b: &B) -> u32 { return b.v.y * 9 }
+
+module By_Value
+struct B { v: u32x2 } where v.x <= 5
+// says R001 placeholder
+fn f(b: B) -> u32 { return b.v.y * 9 }
+
+module Of_a_View
+struct B { v: u32x4 } where v.z <= 5
+fn f(b: &[B], i: u32) -> u32 {
+  let one = &b[i] else { return 0 }
+  // says R001 placeholder
+  return one.v.w * 9
+}

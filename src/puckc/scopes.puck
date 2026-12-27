@@ -2,13 +2,13 @@
 /// modules are looked up.
 raw module Scopes
 import Checkout
+import Checkouts
 import KeptFiles
 import KeptPrograms
 import Lists
 import Shell
 import Usage
 import Views
-import Workspace
 
 /// With [root], [paths] are the folders for its modules. Without, they are the program, with `--and` between several.
 export struct Scope { root: [u8] = "" paths: Lists.List(Shell.Path) }
@@ -60,7 +60,7 @@ export positional fn paths(m: &Shell.Shell, scope: &Scope) -> [Shell.Path]? {
   if scope.root == "" { return scope.paths.used() }
   let own = stack(KeptPrograms.Store)
   if not own.open(&m) {
-    let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
     return none
   }
   own.begin_round()

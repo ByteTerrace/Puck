@@ -1,0 +1,25 @@
+// What a struct says of its members is asked of one that is put together in its place, and not believed before.
+module Turned
+struct S { lo: u32 = 0 hi: u32 = 1 pad: [u8; 1] = 0 } where lo <= hi
+// says R021 placeholder
+fn f(s: &S) { s = S(lo = 2, hi = 1) }
+
+module Later
+struct S { lo: u32 = 0 hi: u32 = 1 pad: [u8; 1] = 0 } where lo <= hi
+fn f(s: &S, a: [u8], n: u32) -> u8 {
+  s = S(lo = 2, hi = 3)
+  // says R011 placeholder
+  return a[n]
+}
+
+module Drawn
+struct S { lo: u32 = 0 hi: u32 = 1 pad: [u8; 1] = 0 } where lo <= hi
+// says R021 placeholder
+fn f(s: &S, n: u32, k: u32) { s = S(lo = n, hi = k) }
+
+module Right
+struct S { lo: u32 = 0 hi: u32 = 1 pad: [u8; 1] = 0 } where lo <= hi
+fn f(s: &S, n: u32) -> u32 {
+  s = S(lo = n, hi = max(n, 5))
+  return s.hi - s.lo
+}

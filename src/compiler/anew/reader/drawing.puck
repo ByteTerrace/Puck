@@ -1,0 +1,704 @@
+/// The passes of a module: the rows of their stages, what each stage takes and gives, and what a pass says of how it
+/// is drawn. Behind all bodies, what the stages read of the state and the inputs gets one layout.
+///
+///     pass lamps: graphics(screen, clear = (0, 0, 0, 1)) {
+///       vertex(i: vertex_index) -> (position, ink: float32x3) { ((corner(i), 0, 1), (1, 0, 0)) }
+///       fragment(ink: float32x3) -> color0 { (ink, 1) }
+///       draw 3
+///     }
+///
+/// Each stage is a function of the role [Modules.Role.pass], whose body is read as any other ([Bodies]).
+///
+/// Costs one walk over the steps of each stage, and a look through the members that are read for each of them.
+module Drawing
+import Core
+import Edges
+import Exacts
+import Lists
+import Modules
+import Operators
+import Pir
+import Spans
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+// The most vertices, instances or elements of a pass, since the index of one in a shader is an i32.
+const most_counted: u32 = greatest(i32)
+
+// A workgroup covers 64 elements (spec/frame.md §3), and Vulkan guarantees 65535 groups along X.
+const most_elements: u32 = 65535 * 64
+
+/// Gives each stage of the pass [at], whose node is [node], its function.
+export positional fn enter(c: &Writing.Writer, at: u32, node: u32) {
+  let kind = c.s.word(node, 3)
+  if kind == "compute" {
+    let only = c.s.child(node, .Kernel)
+    if only == nowhere or c.s.count(node) != 2 {
+      c.s.tell(
+        .N012,
+        node,
+        "A compute pass needs exactly one `kernel`\nhelp: Use `kernel(i: element_index) -> u32 { u32(i) }`.",
+        "",
+        "",
+      )
+      return
+    }
+    let made = stage(&c, at, node, only, .compute)
+    if let own = &c.s.m.passes.used()[at] { own.kernel = made }
+    return
+  }
+  if kind != "graphics" {
+    c.s.tell(
+      .N005,
+      node,
+      "Unknown pass type `{a}`\nhelp: Use `graphics(screen)` or `compute(n)` for `n` elements.",
+      kind,
+      "",
+    )
+    return
+  }
+  let places = c.s.child(node, .Vertex)
+  let colours = c.s.child(node, .Fragment)
+  let draw = c.s.child(node, .Draw)
+  if places == nowhere or colours == nowhere or draw == nowhere or c.s.count(node) != 4 {
+    missing(&c, node, places, colours, draw)
+    return
+  }
+  let a = stage(&c, at, node, places, .vertex)
+  let b = stage(&c, at, node, colours, .fragment)
+  if let own = &c.s.m.passes.used()[at] {
+    own.vertex = a
+    own.fragment = b
+  }
+}
+
+positional fn missing(c: &Writing.Writer, node: u32, places: u32, colours: u32, draw: u32) {
+  if places != nowhere and colours != nowhere and draw != nowhere {
+    c.s.tell(
+      .N012,
+      node,
+      "A graphics pass allows one `vertex`, `fragment` and `draw`\nhelp: Move extras to a separate pass.",
+      "",
+      "",
+    )
+    return
+  }
+  c.s.tell(
+    .N012,
+    node,
+    "This graphics pass lacks `{a}`\nhelp: Include `vertex`, `fragment` and `draw`.\nplaceholder: ",
+    if places == nowhere then "vertex" else if colours == nowhere then "fragment" else "draw",
+    "",
+  )
+}
+
+// The row of the stage [node], whose name nothing in the source can call.
+positional fn stage(c: &Writing.Writer, at: u32, pass_node: u32, node: u32, which: Pir.Stage) -> u32 {
+  let name = c.s.run(c.s.kept.joined([c.s.word(pass_node, 1), "'", c.s.word(node, 0)]))
+  let row = Modules.Function(
+    name = name,
+    node = node,
+    home = c.s.m.name,
+    role = .pass,
+    marks = .shades,
+    stage = which,
+    of_pass = at,
+  )
+  return c.s.kept.put(&c.s.m.functions, row)
+}
+
+// ---- What a stage takes and gives
+
+/// Works out the signature of the stage [f], the function [at]. The one of a vertex or a kernel reads what its pass
+/// says of itself too, so that it is read once.
+export positional fn head(c: &Writing.Writer, at: u32, f: Modules.Function) {
+  let own = stack(f)
+  own.state = .begun
+  let from = c.s.m.params.count
+  match own.stage {
+    compute { kernel_head(&c, &own) }
+    vertex { vertex_head(&c, &own) }
+    fragment { fragment_head(&c, &own) }
+    none { }
+  }
+  own.params = Spans.since(at = from, end = c.s.m.params.count)
+  let _ = c.s.m.functions.set(index = at, item = own)
+}
+
+// A keyword of the item itself, skipping parameters and expressions.
+positional fn keyword(c: &Writing.Writer, node: u32, nth: u32) -> [u8] {
+  let at = c.s.tree.own_token_of(id = node, kind = .Name, nth = nth) else { return "" }
+  return c.s.tree.tokens.text(at)
+}
+
+// The one word that [node] is, or nothing.
+positional fn word(c: &Writing.Writer, node: u32) -> [u8] {
+  let one = c.s.tree.node(node)
+  return if one.end == one.first + 1 then c.s.word(node, 0) else ""
+}
+
+positional fn count(c: &Writing.Writer, node: u32) -> u32 {
+  if c.s.kind(node) != .Group or c.s.count(node) == 1 {
+    let made = Typing.constant(&c.s, node, .i64) else Typing.Constant()
+    if made.is_broken { return 1 }
+    if made.is_there and c.s.m.exacts.is_whole(made.number) {
+      let n = c.s.m.exacts.end(made.number).near()
+      if n >= 1 and n <= most_counted { return clamp(n, 1, most_counted) }
+    }
+  }
+  c.s.tell(
+    .R008,
+    node,
+    "The count `{a}` must be constant and in `1..=2147483647`\nhelp: Use a positive integer in range.",
+    c.s.tree.text_of(node),
+    "",
+  )
+  return 1
+}
+
+// The type of the index of one of [many] things.
+positional fn index_type(c: &Writing.Writer, many: u32) -> u32 {
+  let low = c.s.limit(Edges.of(0))
+  let high = c.s.limit(Edges.of(i256(many) - 1))
+  return c.s.typed(Types.Type(form = .plain, kind = .i32, lanes = 1, low = low, high = high))
+}
+
+positional fn param(c: &Writing.Writer, node: u32, type: u32) {
+  let name = c.s.name(node, 0)
+  c.s.kept.push(&c.s.m.params, Modules.Param(name = name, type = type, node = node))
+}
+
+positional fn kernel_head(c: &Writing.Writer, f: &Modules.Function) {
+  let pass = c.s.m.passes.get(f.of_pass) else { return }
+  let args = c.s.child(pass.node, .Arguments)
+  let params = c.s.child(f.node, .Parameters)
+  if args == nowhere or c.s.count(args) != 1 or c.s.own(c.s.first(args)) != "" {
+    c.s.tell(
+      .T018,
+      if args == nowhere then pass.node else args,
+      "A compute pass takes one element count\nhelp: For a grid, multiply its dimensions.\nplaceholder: (1)",
+      "",
+      "",
+    )
+    f.state = .broken
+    return
+  }
+  if params == nowhere or c.s.count(params) != 1 or word(&c, c.s.first(c.s.first(params))) != "element_index" {
+    c.s.tell(
+      .N005,
+      if params == nowhere then f.node else params,
+      "A `kernel` takes only the element index\nplaceholder: (i: element_index)",
+      "",
+      "",
+    )
+    f.state = .broken
+    return
+  }
+  let where_ = c.s.first(c.s.first(args))
+  var n = count(&c, where_)
+  if n > most_elements {
+    c.s.tell(.T018, where_, "A compute pass needs between 1 and 4194240 elements\nplaceholder: 4194240", "", "")
+    n = 1
+    f.state = .broken
+  }
+  let said = c.s.part(f.node, 1)
+  f.gives = Typing.said(&c.s, said, .result)
+  let is = c.s.row(f.gives).is
+  let is_number = is.kind.is_integer() or is.kind == .float32 or is.kind == .fixed64 or is.kind == .unit64
+  if not c.s.is_known(f.gives)
+      or is.form != .plain
+      or is.lanes < 1
+      or is.lanes > 4
+      or (is.kind.bytes() != 4 and is.kind.bytes() != 8)
+      or not is_number {
+    if c.s.is_known(f.gives) {
+      c.s.tell(
+        .E003,
+        said,
+        "A `kernel` result needs 32 or 64 bits per numeric lane, unlike `{a}`\nplaceholder: u32",
+        Typing.told(&c.s, f.gives),
+        "",
+      )
+    }
+    f.state = .broken
+    return
+  }
+  if let own = &c.s.m.passes.used()[f.of_pass] {
+    own.elements = n
+    own.words = sat(is.lanes * (is.kind.bytes() / 4))
+  }
+  param(&c, c.s.first(params), index_type(&c, n))
+}
+
+positional fn four(c: &Writing.Writer) -> u32 { return Operators.spread(&c, c.s.plain(.float32), 4) }
+
+// What goes from a vertex to a fragment: `float32`, `i32` or `u32`, or a vector of these.
+positional fn passed(c: &Writing.Writer, node: u32) -> u32 {
+  let said = c.s.first(node)
+  let type = Typing.said(&c.s, said, .parameter)
+  let is = c.s.row(type).is
+  if c.s.is_known(type)
+      and (is.form != .plain or (is.kind != .float32 and is.kind != .i32 and is.kind != .u32)) {
+    c.s.tell(
+      .E003,
+      said,
+      "Vertex outputs and fragment inputs differ\nhelp: Match their names, types and order.\nplaceholder: float32",
+      "",
+      "",
+    )
+  }
+  return type
+}
+
+// A record without names to write, whose members have the [parts].
+positional fn made_of(c: &Writing.Writer, name: [u8], parts: [Types.Part]) -> u32 {
+  let types = &c.s.desk.types[0] else { return c.s.desk.unknown }
+  return c.s.typed(Types.Type(
+    form = .record,
+    marks = .positional,
+    name = c.s.run(name),
+    home = c.s.run(""),
+    parts = types.enter_parts(parts),
+  ))
+}
+
+// The position, and behind it what the vertex passes on.
+positional fn outputs(c: &Writing.Writer, node: u32) -> u32 {
+  let position = four(&c)
+  var one = c.s.child(node, .Parameter)
+  if one == nowhere { return position }
+  let parts = stack(Lists.List(Types.Part))
+  c.s.work.push(&parts, Types.Part(name = c.s.run("position"), type = position))
+  while one != nowhere and c.s.kind(one) == .Parameter bound nowhere {
+    c.s.work.push(&parts, Types.Part(name = c.s.name(one, 0), type = passed(&c, one)))
+    one = c.s.after(node, one)
+  }
+  return made_of(&c, "a vertex's values", parts.used())
+}
+
+positional fn binding(c: &Writing.Writer, node: u32, expected: [u8]) {
+  c.s.tell(
+    .N005,
+    node,
+    "This stage needs a different output binding\nhelp: Use `{a}`.\nplaceholder: {a}",
+    expected,
+    "",
+  )
+}
+
+positional fn vertex_head(c: &Writing.Writer, f: &Modules.Function) {
+  let pass = c.s.m.passes.get(f.of_pass) else { return }
+  settings(&c, f.of_pass, pass.node)
+  if keyword(&c, f.node, 1) != "position" { binding(&c, f.node, "position") }
+  f.gives = outputs(&c, f.node)
+  let set = c.s.m.passes.get(f.of_pass) else { return }
+  let params = c.s.child(f.node, .Parameters)
+  if params == nowhere { return }
+  var one = c.s.first(params)
+  var nth: u32 = 0
+  while one != nowhere bound nowhere {
+    let said = c.s.first(one)
+    let name = word(&c, said)
+    if name != "vertex_index" and name != "instance_index" {
+      c.s.tell(
+        .N005,
+        said,
+        "Unknown vertex input `{a}`\nhelp: Use `vertex_index` or `instance_index`.\nplaceholder: vertex_index",
+        c.s.tree.text_of(said),
+        "",
+      )
+      f.state = .broken
+    }
+    let is_instance = name == "instance_index"
+    if is_instance { if let own = &c.s.m.passes.used()[f.of_pass] { own.instance_at = nth } }
+    param(&c, one, index_type(&c, if is_instance then set.instances else set.vertices))
+    wrap(nth += 1)
+    one = c.s.after(params, one)
+  }
+}
+
+positional fn fragment_head(c: &Writing.Writer, f: &Modules.Function) {
+  let pass = c.s.m.passes.get(f.of_pass) else { return }
+  let before = c.s.m.functions.get(pass.vertex) else { return }
+  if keyword(&c, f.node, 1) != "color0" { binding(&c, f.node, "color0") }
+  let one_colour = four(&c)
+  f.gives = one_colour
+  let second = keyword(&c, f.node, 2)
+  if second != "" {
+    if second != "position" {
+      binding(&c, f.node, "position")
+      f.state = .broken
+    } else if not pass.depth {
+      c.s.tell(
+        .T018,
+        f.node,
+        "A fragment position needs a depth buffer\nhelp: Add `depth` to the graphics pass.",
+        "",
+        "",
+      )
+      f.state = .broken
+    } else {
+      f.gives = made_of(
+        &c,
+        "a fragment's values",
+        [
+          Types.Part(name = c.s.run("color0"), type = one_colour),
+          Types.Part(name = c.s.run("position"), type = one_colour),
+        ],
+      )
+    }
+  }
+  if before.state == .broken { f.state = .broken }
+  let params = c.s.child(f.node, .Parameters)
+  if params == nowhere { return }
+  let given = c.s.parts(before.gives)
+  let is_record = c.s.row(before.gives).is.form == .record
+  var one = c.s.first(params)
+  var nth: u64 = 1
+  while one != nowhere bound nowhere {
+    let type = passed(&c, one)
+    let part = given[nth] else Types.Part()
+    if is_record and part.name != 0 {
+      if part.name != c.s.name(one, 0) or part.type != type {
+        c.s.tell(
+          .T033,
+          one,
+          "The vertex shader passes `{a}: {b}` here\nsuggestion: {a}: {b}",
+          c.s.text(part.name),
+          Typing.told(&c.s, part.type),
+        )
+      }
+    } else {
+      c.s.tell(
+        .E003,
+        one,
+        "Vertex outputs and fragment inputs differ\nhelp: Match their names, types and order.\nplaceholder: float32",
+        "",
+        "",
+      )
+    }
+    param(&c, one, type)
+    wrap(nth += 1)
+    one = c.s.after(params, one)
+  }
+}
+
+// ---- What a pass says of itself
+
+// The options of the graphics pass [at] and its `draw`.
+positional fn settings(c: &Writing.Writer, at: u32, node: u32) {
+  let own = c.s.m.passes.get(at) else { return }
+  let row = stack(own)
+  let args = c.s.child(node, .Arguments)
+  let screen = if args == nowhere then nowhere else c.s.first(args)
+  if screen == nowhere or c.s.own(screen) != "" or word(&c, c.s.first(screen)) != "screen" {
+    c.s.tell(
+      .T018,
+      if args == nowhere then node else args,
+      "A graphics pass must start with `screen`",
+      "",
+      "",
+    )
+  }
+  // Only the first graphics pass may clear, since a later one would wipe what that drew.
+  let passes = c.s.m.passes.used()
+  let is_first = not any(for one in passes[0..min(at, length(passes))] { one.vertex != nowhere })
+  var one = if screen == nowhere then nowhere else c.s.after(args, screen)
+  while one != nowhere bound nowhere {
+    let name = c.s.own(one)
+    let value = c.s.first(one)
+    let option = word(&c, value)
+    if name == "" and option == "depth" {
+      row.depth = true
+    } else if name == "blend" and (option == "over" or option == "add") {
+      row.blend = if option == "over" then .over else .add
+    } else if name == "clear" and is_first {
+      cleared(&c, value, &row)
+    } else {
+      let say: [u8] = if name == "clear" then "Only the first graphics pass can clear the screen"
+          else if name == "blend" then "Use `over` or `add` for blending"
+          else "Unknown graphics pass option"
+      c.s.tell(.T018, one, say, "", "")
+    }
+    one = c.s.after(args, one)
+  }
+  let draw = c.s.child(node, .Draw)
+  row.vertices = count(&c, c.s.first(draw))
+  let instances = c.s.part(draw, 1)
+  if instances != nowhere {
+    if keyword(&c, draw, 1) != "instances" {
+      c.s.tell(
+        .T018,
+        draw,
+        "The second `draw` count needs the name `instances`\nhelp: Write `draw 3, instances = 2`.",
+        "",
+        "",
+      )
+    }
+    row.instances = count(&c, instances)
+  }
+  let _ = c.s.m.passes.set(index = at, item = row)
+}
+
+/// Tells that the call [node] of `shown` or its like stands where no shader runs.
+export positional fn outside_shader(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .E001,
+    node,
+    "Only a shader can read a snapshot with `{a}`\nhelp: Use the value itself here.\nplaceholder: {b}",
+    c.s.word(node, 0),
+    c.s.tree.text_of(c.s.first(c.s.part(c.s.part(node, 1), 0))),
+  )
+}
+
+/// Whether [word] is that of a call which reads a snapshot.
+export positional fn is_snapshot_word(word: [u8]) -> bool {
+  return word == "shown" or word == "shown_now" or word == "shown_before" or word == "latest"
+}
+
+// The colour [node] that clears the screen: four numbers as they stand, or a constant of the type `float32x4`.
+positional fn cleared(c: &Writing.Writer, node: u32, to: &Modules.Pass) {
+  let bits = stack([u32; 4])
+  var is_right = false
+  if c.s.kind(node) == .Group and c.s.count(node) == 4 {
+    is_right = true
+    for k in 0..4 {
+      let made = Typing.constant(&c.s, c.s.part(node, k), .float32) else Typing.Constant()
+      if not made.is_there { is_right = false } else { bits[k] = Operators.float32_of(&c, made.number) }
+    }
+  } else if c.s.kind(node) == .Name {
+    let what = c.s.meaning(c.s.name(node, 0))
+    if what.means == .constant {
+      let own = c.s.m.constants.get(what.at) else Modules.Constant()
+      if own.holds == .value and own.type == four(&c) and own.numbers.count == 4 {
+        is_right = true
+        for k in 0..4 {
+          let number = c.s.m.numbers.get(i64(own.numbers.at) + k) else Edges.End()
+          bits[k] = clamp(number.near(), 0, greatest(u32))
+        }
+      }
+    }
+  }
+  if not is_right {
+    // A snapshot among them is what is wrong first: no snapshot is read where the pass is declared.
+    for at in node..max(node, c.s.tree.node(node).next) {
+      if c.s.kind(at) == .Invoke and c.s.kind(c.s.first(at)) == .Name and is_snapshot_word(c.s.word(at, 0)) {
+        outside_shader(&c, at)
+        return
+      }
+    }
+    c.s.tell(
+      .T018,
+      node,
+      "The clear color must be constant\nhelp: Use four constant components.\nplaceholder: (0, 0, 0, 1)",
+      "",
+      "",
+    )
+    return
+  }
+  to.clears = true
+  to.clear = (bits[0], bits[1], bits[2], bits[3])
+}
+
+// ---- Behind all bodies
+
+/// Says where the results of each pass begin and which passes read the block of the frame, and lays out what they read
+/// of the state and the inputs.
+export positional fn all(c: &Writing.Writer) {
+  if c.s.m.passes.count == 0 { return }
+  let read = stack(Lists.List(Modules.Snapped))
+  var words: u64 = 0
+  for k in 0..c.s.m.passes.count {
+    let pass = &c.s.m.passes.used()[k] else { break }
+    if words > greatest(i32) {
+      c.s.tell(
+        .T018,
+        pass.node,
+        "The compute passes exceed the module's element limit\nhelp: Reduce an element count.",
+        "",
+        "",
+      )
+      return
+    }
+    pass.first_word = clamp(words, 0, greatest(u32))
+    sat(words += u64(pass.elements) * pass.words)
+    var frame = pass.kernel != nowhere or pass.first_word != 0
+    for own in stack([pass.kernel, pass.vertex, pass.fragment]) {
+      if own != nowhere { bare_constants(&c, own) }
+    }
+    for own in stack([pass.kernel, pass.vertex, pass.fragment]) {
+      if own != nowhere { frame = walk(&c, own, &read) or frame }
+    }
+    pass.frame = frame
+  }
+  lay_out(&c, &read)
+}
+
+// Tells each constant that the stage [at] counts or compares with as it stands, whose type no shader has. `shown` gives
+// it one.
+positional fn bare_constants(c: &Writing.Writer, at: u32) {
+  let f = c.s.m.functions.get(at) else { return }
+  if f.node == nowhere { return }
+  for node in f.node..max(f.node, c.s.tree.node(f.node).next) {
+    if c.s.kind(node) != .Binary { continue }
+    let left = c.s.part(node, 0)
+    let right = c.s.part(node, 1)
+    bare(&c, left, right)
+    bare(&c, right, left)
+  }
+}
+
+positional fn bare(c: &Writing.Writer, node: u32, other: u32) {
+  if node == nowhere or other == nowhere or c.s.kind(node) != .Name { return }
+  let what = c.s.meaning(c.s.name(node, 0))
+  if what.means != .constant { return }
+  let own = c.s.m.constants.get(what.at) else { return }
+  let is = c.s.row(own.type).is
+  if is.form == .plain and is.kind.is_integer() and is.kind.bytes() < 4 {
+    c.s.tell(
+      .E003,
+      node,
+      "A shader cannot use the numbers in `{a}` directly\nhelp: Convert them with `shown`.\nsuggestion: shown({a})",
+      c.s.word(node, 0),
+      "",
+    )
+  } else if is.form == .choice and is.marks & .set == .none and c.s.kind(other) == .Invoke
+      and c.s.word(other, 0) == "shown" {
+    c.s.tell(
+      .T001,
+      node,
+      "A shader cannot use the type of `{a}` directly\nhelp: Convert it with `shown`.\nsuggestion: shown({a})",
+      c.s.word(node, 0),
+      "",
+    )
+  }
+}
+
+// The step that makes the place from which all members and elements on the way are taken, through a snapshot.
+positional fn root(b: &Core.Body, at: u32) -> Core.Step {
+  var step = b.maker(at)
+  while step.op == .member or step.op == .element or step.op == .holding or step.op == .whole
+      or step.op == .sample bound nowhere {
+    if step.op == .sample and step.sort == u8(Modules.Reads.computed) { break }
+    step = b.maker(b.read(step, 0))
+  }
+  return step
+}
+
+// Whether the place [at] is one that a snapshot has.
+positional fn is_sampled(b: &Core.Body, at: u32) -> bool {
+  var step = b.maker(at)
+  while step.op == .member or step.op == .element or step.op == .holding or step.op == .whole bound nowhere {
+    step = b.maker(b.read(step, 0))
+  }
+  return step.op == .sample
+}
+
+// Notes what the stage [at] reads of the snapshot, and tells where it works with the state itself. Returns whether it
+// needs the block of the frame.
+positional fn walk(c: &Writing.Writer, at: u32, read: &Lists.List(Modules.Snapped)) -> bool {
+  let f = c.s.m.functions.get(at) else { return false }
+  let body = stack(Core.Body)
+  if not Core.show(&c.s.m.core, f.code, &body) { return false }
+  var frame = false
+  for step in body.steps {
+    if step.op == .sample {
+      // Any read of a snapshot needs the offsets that the frame pushes.
+      if step.sort != u8(Modules.Reads.computed) and step.sort != u8(Modules.Reads.corner) { frame = true }
+      continue
+    }
+    if step.op == .member {
+      // The members that are taken of a whole state are those that the layout has.
+      let base = body.maker(body.read(step, 0))
+      if base.op == .sample and base.sort >= u8(Modules.Reads.between) and base.sort <= u8(Modules.Reads.before) {
+        note(&c, body.maker(body.read(base, 0)), step.number, step.node, &read)
+      }
+      continue
+    }
+    let reads = step.op == .load
+    let writes = step.op == .store or step.op == .copy or step.op == .fill or step.op == .move_elements
+        or step.op == .erase or step.op == .begin
+    if not reads and not writes { continue }
+    let from = root(&body, body.read(step, 0))
+    if from.op != .state and from.op != .input { continue }
+    if reads and is_sampled(&body, body.read(step, 0)) { continue }
+    c.s.tell(
+      .E005,
+      step.node,
+      if reads then "Shaders cannot read `{a}` directly\nhelp: Use `shown` or `latest`.\nsuggestion: shown({a})"
+          else "A shader cannot write `{a}`\nhelp: Change the state in `tick`.\nplaceholder: ",
+      c.s.tree.text_of(step.node),
+      "",
+    )
+  }
+  return frame
+}
+
+positional fn note(
+  c: &Writing.Writer,
+  from: Core.Step,
+  member: u32,
+  node: u32,
+  read: &Lists.List(Modules.Snapped),
+) {
+  var input: u32 = nowhere
+  var state = c.s.m.state
+  if from.op == .input {
+    input = from.number
+    let own = c.s.m.inputs.get(input) else { return }
+    state = if own.is_owner then own.type else 0
+  }
+  let part = c.s.parts(state)[member] else Types.Part()
+  if state == 0 or member == nowhere {
+    c.s.tell(
+      .E001,
+      node,
+      "A snapshot needs a state field from this module or its owner\nhelp: Select a field.",
+      "",
+      "",
+    )
+    return
+  }
+  let type = part.type
+  if any(for one in read.used() { one.input == input and one.member == member }) { return }
+  c.s.work.push(&read, Modules.Snapped(input = input, member = member, type = type))
+}
+
+// Whether [a] lies in front of [b]. The state has no input, and one more than none is 0.
+positional fn earlier(a: Modules.Snapped, b: Modules.Snapped) -> bool {
+  let x = wrap(a.input + 1)
+  let y = wrap(b.input + 1)
+  return x < y or (x == y and a.member < b.member)
+}
+
+positional fn lay_out(c: &Writing.Writer, read: &Lists.List(Modules.Snapped)) {
+  // A module shows its passes a few dozen members at most, so each is put where it belongs one after the other.
+  for k in 1..max(read.count, 1) {
+    var at = k
+    while at > 0 bound greatest(u32) {
+      let one = read.get(at) else { break }
+      let before = read.get(at - 1) else { break }
+      if not earlier(one, before) { break }
+      let _ = read.set(index = at - 1, item = one)
+      let _ = read.set(index = at, item = before)
+      at -= 1
+    }
+  }
+  var offset: u64 = 0
+  for one in read.used() {
+    let row = c.s.row(one.type)
+    let align: u64 = max(row.align, 4)
+    let at = sat(sat(offset + (align - 1)) / align * align)
+    offset = sat(at + row.bytes)
+    if offset > greatest(u32) {
+      c.s.tell(.R013, c.s.node, "The shader snapshot exceeds 4294967295 bytes", "", "")
+      return
+    }
+    var own = one
+    own.offset = clamp(at, 0, greatest(u32))
+    c.s.kept.push(&c.s.m.shown, own)
+  }
+}

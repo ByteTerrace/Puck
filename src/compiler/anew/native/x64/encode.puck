@@ -1,0 +1,747 @@
+/// Makes the bytes of an x86-64 function from its instructions of [Lir]: the frame by `spec/abi.md` §1, the parameters,
+/// calls and returns, and every other instruction by the module of its sort. `Assembler` turns the notes into bytes.
+///
+/// A function has one frame or none. It begins `push rbp; mov rbp, rsp`, pushes what it has to keep and takes its
+/// room, and rsp stays where it is from there on. It ends in one place, since PIR returns at the end of its body alone.
+/// What stands of the frame at each place of the code is read off the notes that make and undo it.
+module Encode
+import Allot
+import Assembler
+import Chips
+import EmitLong
+import Emitted
+import EmitVector
+import EmitWords
+import Instructions
+import Integers
+import Jumps
+import Leaves
+import Lir
+import LiveRanges
+import Lists
+import Memory
+import Notes
+import Operations
+import Reused
+import Seats
+import Stays
+import Tails
+import ThreadedJumps
+import Unwinding
+import X64Needs
+
+// How far apart a large frame is touched: less than a page, so that no touch skips the page that guards the stack, and
+// not a whole one, so that the touches do not all fall into one set of the first cache.
+const stride: u32 = 4032
+
+// The rows of the instructions that are asked for by name, each found once.
+const the_add: Instructions.Named = Seats.named("add")
+const the_lea: Instructions.Named = Seats.named("lea")
+const the_mov: Instructions.Named = Seats.named("mov")
+const the_ret: Instructions.Named = Seats.named("ret")
+const the_test: Instructions.Named = Seats.named("test")
+const the_zeroupper: Instructions.Named = Seats.named("zeroupper")
+
+// ---- The frame
+
+// Lays out the frame of the function in [s], whose values have the places [homes]. With [lends] it has room for
+// registers that are lent.
+positional fn lay(s: &Leaves.Work, homes: &Allot.Homes, lends: bool, frame: &Seats.Frame) -> bool {
+  var written = homes.used
+  var needs = false
+  for k in 0..s.code.ins.count {
+    let i = s.code.ins.used()[k] else { break }
+    written = written | i.clobbers | Chips.by_itself(s.chip, i)
+    if i.op == .call { needs = true }
+  }
+  for place in s.code.places.used() { if not place.in_register { needs = true } }
+  frame.saved = wrap(written & Chips.row(s.chip).kept)
+  let pushed: u64 = 8 * u64(popcount(frame.saved))
+  let top = Integers.align_up(x = pushed, to = 16) else pushed
+  let down: &[u32] = s.room.zeros(s.code.buffers.count)
+  var at = top
+  for k in 0..length(down) {
+    at = sat(at + (s.code.buffers.get(k) else 0))
+    down[k] = sat(u32(at))
+  }
+  frame.buffers = down
+  frame.slots = sat(u32(at))
+  var lowest = sat(at + homes.slots)
+  if s.temp {
+    lowest = sat(lowest + 32)
+    frame.temp = sat(u32(lowest))
+  }
+  if lends {
+    frame.lent = sat(u32(sat(lowest + 8)))
+    lowest = sat(lowest + 8 * Seats.waiting_slots)
+  }
+  let outgoing = 8 * u64(s.outgoing)
+  frame.framed = needs or pushed != 0 or lowest != top or outgoing != 0
+  if not frame.framed { return true }
+  let all = Integers.align_up(x = sat(lowest + outgoing), to = 16) else greatest(u64)
+  if all > 1 << 30 { return false }
+  frame.room = sat(u32(sat(all - pushed)))
+  return true
+}
+
+positional fn on_register(name: [u8], r: u8) -> Assembler.Note {
+  return Assembler.Note(row = Seats.named(name).row, size = 8, a = r, count = 1)
+}
+
+positional fn on_stack(member: u8, bytes: u32) -> Assembler.Note {
+  return Assembler.Note(
+    number = i64(bytes),
+    row = the_add.row,
+    member = member,
+    size = 8,
+    a = Seats.rsp,
+    count = 1,
+    numbered = true,
+  )
+}
+
+// Notes an instruction behind which [behind] steps of the frame stand, where [before] did.
+positional fn framing(w: &Seats.Work, note: Assembler.Note, before: u32, behind: u32) {
+  w.n.add(Assembler.stepped(note, before, behind))
+}
+
+// Touches each page below the stack pointer of a frame that reaches past one.
+positional fn touch(w: &Seats.Work, bytes: u32) {
+  let steps = bytes / stride
+  if steps == 0 { return }
+  let test = the_test
+  if steps <= 8 {
+    for p in 0..steps {
+      let m = Seats.Mem(base = Seats.rsp, disp = sat(i32(-(i64(p) + 1) * stride)))
+      Seats.into(&w, test, 4, m, Seats.rax)
+    }
+    return
+  }
+  let lea = the_lea
+  let far = Seats.Mem(base = Seats.rsp, disp = sat(i32(-i64(steps) * stride)))
+  Seats.memory(&w, lea, 8, Seats.r11, far)
+  Seats.pair(&w, the_mov, 8, Seats.rax, Seats.rsp)
+  let again = w.n.new_label()
+  w.n.bind(again, steps)
+  Seats.with(&w, EmitWords.alu_row(5), 8, Seats.rax, i64(stride))
+  Seats.into(&w, test, 4, Seats.Mem(base = Seats.rax), Seats.rax)
+  Seats.pair(&w, EmitWords.alu_row(7), 8, Seats.rax, Seats.r11)
+  w.n.jump_if_so(.unequal, again)
+}
+
+positional fn enter(w: &Seats.Work, steps: &Lists.List(Unwinding.Step)) {
+  if not w.frame.framed { return }
+  w.n.supply.push(&steps, Unwinding.Step(register = Seats.rbp))
+  framing(&w, on_register("push", Seats.rbp), 0, 1)
+  w.n.supply.push(&steps, Unwinding.Step(does = .base))
+  framing(&w, Assembler.Note(row = Notes.mov, size = 8, a = Seats.rbp, b = Seats.rsp, count = 2), 1, 2)
+  var stands: u32 = 2
+  for r: u8 in 0..16 {
+    if (w.frame.saved >> r) & 1 == 0 { continue }
+    w.n.supply.push(&steps, Unwinding.Step(register = r))
+    framing(&w, on_register("push", r), stands, sat(stands + 1))
+    stands = sat(stands + 1)
+  }
+  if w.frame.room != 0 {
+    touch(&w, w.frame.room)
+    w.n.supply.push(&steps, Unwinding.Step(does = .room, bytes = w.frame.room))
+    framing(&w, on_stack(5, w.frame.room), stands, sat(stands + 1))
+  }
+}
+
+positional fn exit(w: &Seats.Work) {
+  if not w.frame.framed { return }
+  // What stands: rbp and what it is, the registers, and the room.
+  var stands: u32 = sat(sat(2 + popcount(w.frame.saved)) + (if w.frame.room != 0 then 1 else 0))
+  if w.frame.room != 0 {
+    framing(&w, on_stack(0, w.frame.room), stands, sat(stands - 1))
+    stands = sat(stands - 1)
+  }
+  for j: u8 in 0..16 {
+    let r: u8 = 15 - j
+    if (w.frame.saved >> r) & 1 == 0 { continue }
+    framing(&w, on_register("pop", r), stands, sat(stands - 1))
+    stands = sat(stands - 1)
+  }
+  framing(&w, on_register("pop", Seats.rbp), stands, 0)
+}
+
+// ---- Calls
+
+// Where the convention has a word: in a register, or in a slot of 8 bytes, [past] bytes and its number of slots from
+// [base].
+positional fn at_place(number: u32, in_register: bool, base: u8, past: i32) -> Notes.Spot {
+  if in_register { return Notes.register(u8(number & 63)) }
+  return Notes.slot(base, sat(past + i32(8 * min(number, 1 << 24))), 1)
+}
+
+// What an `if` or a loop hands on gets its values all at once.
+positional fn hand_on(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let defs = s.code.defined(i)
+  let uses = s.code.used(i)
+  let moves: &[Seats.Move] = s.room.zeros(length(defs))
+  for k in 0..length(moves) {
+    let u = uses[k] else { break }
+    moves[k] = w.giving(defs[k] else Lir.Arg(), u)
+  }
+  w.move_all(moves)
+}
+
+// Puts the words that lie where the convention has them, on the stack from [past] bytes above [base] on, into [defs].
+positional fn receive(w: &Seats.Work, s: &Leaves.Work, defs: [Lir.Arg], places: [Operations.Place], base: u8, past: i32) {
+  let moves: &[Seats.Move] = s.room.zeros(length(defs))
+  for k in 0..length(moves) {
+    let d = defs[k] else { break }
+    let place = places[k] else { break }
+    if d.what != .value { continue }
+    moves[k] = w.taking(d, at_place(place.number, place.in_register, base, past))
+  }
+  w.move_all(moves)
+}
+
+positional fn parameters(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let call = s.code.calls.get(i.call) else { return }
+  receive(&w, &s, s.code.defined(i), call.arguments.of(s.code.places.used()) else [], Seats.rbp, 16)
+}
+
+positional fn leave(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins, outside: bool) {
+  let call = s.code.calls.get(i.call) else { return }
+  let uses = s.code.used(i)
+  let places = call.results.of(s.code.places.used()) else []
+  let moves: &[Seats.Move] = s.room.zeros(length(uses))
+  for k in 0..length(moves) {
+    let u = uses[k] else { break }
+    let place = places[k] else { break }
+    moves[k] = Seats.Move(to = at_place(place.number, place.in_register, Seats.rbp, 16), from = Seats.spot(&w, u))
+  }
+  w.move_all(moves)
+  // Nothing behind the return gives them back, and the caller may have a value there.
+  w.give_back()
+  // Code of others can be slow while the upper halves hold something.
+  if outside and w.n.vexed { Seats.bare(&w, the_zeroupper) }
+  exit(&w)
+  Seats.bare(&w, the_ret)
+}
+
+positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let call = s.code.calls.get(i.call) else { return }
+  let uses = s.code.used(i)
+  let arguments = call.arguments.of(s.code.places.used()) else []
+  // The address to call is the last operand, and goes to r11 with the others.
+  let has_pointer = length(uses) > length(arguments)
+  let moves: &[Seats.Move] = s.room.zeros(length(uses))
+  for k in 0..length(moves) {
+    let u = uses[k] else { break }
+    var to = Notes.register(Seats.r11)
+    if let place = arguments[k] { to = at_place(place.number, place.in_register, Seats.rsp, 0) }
+    moves[k] = Seats.Move(to = to, from = w.spot(u))
+  }
+  w.move_all(moves)
+  w.give_back()
+  if call.thunk != Lir.none_such {
+    if w.n.vexed { Seats.bare(&w, the_zeroupper) }
+    if not has_pointer and call.target != Lir.none_such {
+      let slot = Notes.Spot(symbol = call.target, at = .outside, register = Instructions.no_register)
+      let _ = w.move(Notes.register(Seats.r11), slot)
+    }
+    w.n.call(call.thunk)
+  } else if call.target == Lir.none_such {
+    w.n.call_register(Seats.r11)
+  } else if call.through {
+    w.n.call_at(call.target)
+  } else {
+    w.n.call(call.target)
+  }
+  let changed = Chips.row(s.chip).changed
+  w.stays.called(changed)
+  let defs = s.code.defined(i)
+  receive(&w, &s, defs, call.results.of(s.code.places.used()) else [], Seats.rsp, 0)
+  // What a loop keeps in a register that the call changed is read again. That is a call that is rarely made.
+  for r: u8 in 0..32 {
+    if ((w.stays.kept & changed) >> r) & 1 == 0 { continue }
+    let v = w.stays.holds[r].value
+    if any(for d in defs { d.what == .value and w.stays.whole(d.value) == v }) { continue }
+    let _ = w.move(Notes.register(r), w.home(v))
+  }
+}
+
+// ---- Carries
+
+// Marks each carry that stays in the flag: no `setc` writes it out, and nothing reads it back. That is one that nobody
+// reads, one that the instruction behind it takes as its carry, and one that only the choices right behind it ask.
+positional fn chain(s: &Leaves.Work, direct: &[bool]) {
+  let reads: &[u32] = s.room.zeros(length(direct))
+  if s.room.short { return }
+  for k in 0..s.code.ins.count {
+    let i = s.code.ins.used()[k] else { break }
+    for one in s.code.used(i) {
+      if one.what != .value { continue }
+      let n = reads[one.value] else { continue }
+      reads[one.value] = sat(n + 1) else { continue }
+    }
+  }
+  for k in 0..s.code.ins.count {
+    let i = s.code.ins.used()[k] else { break }
+    if i.op != .overflows { continue }
+    let over = s.code.defined(i)[1] else { continue }
+    if over.what != .value { continue }
+    let asked = reads[over.value] else { continue }
+    // A product has no carry, and the flag of numbers with a sign is another.
+    if asked != 0 and (i.member == 7 or i.signed or not taken_behind(&s, k, over, asked)) { continue }
+    direct[over.value] = true else { continue }
+  }
+}
+
+// Whether all [asked] reads of [over], which the instruction at [at] gives, take it from the flag: the carry of the
+// instruction behind, or choices that follow one another and ask it and nothing else.
+positional fn taken_behind(s: &Leaves.Work, at: u32, over: Lir.Arg, asked: u32) -> bool {
+  let from = s.code.ins.used()[at] else { return false }
+  var found: u32 = 0
+  for k in at + 1..s.code.ins.count {
+    let next = s.code.ins.used()[k] else { break }
+    if next.cold != from.cold { break }
+    if next.op == .nothing { continue }
+    let uses = s.code.used(next)
+    if next.op == .overflows and found == 0 {
+      let carry = uses[2] else { return false }
+      return next.member != 7 and asked == 1 and is_same(carry, over)
+    }
+    if next.op != .select or (next.cond != .equal and next.cond != .unequal) { break }
+    let a = uses[0] else { return false }
+    let b = uses[1] else { return false }
+    if not is_same(a, over) or b.what != .number or b.number != 0 { break }
+    sat(found += 1)
+  }
+  return found == asked
+}
+
+positional fn is_same(a: Lir.Arg, b: Lir.Arg) -> bool {
+  return a.what == b.what and a.value == b.value and a.past == b.past and a.number == b.number
+}
+
+// Whether [i] asks the flags what [last], right in front of it, asked them. A choice and a truth value read what they
+// compare after what they define is written, so those lie elsewhere, and between the two stand moves alone.
+positional fn asks_again(c: &Lir.Code, last: Lir.Ins, i: Lir.Ins) -> bool {
+  if last.op != .select and last.op != .set { return false }
+  if i.op != .select and i.op != .set { return false }
+  if last.size != i.size or last.cold != i.cold { return false }
+  let before = c.used(last)
+  let now = c.used(i)
+  for k in 0..2 {
+    let a = before[k] else { return false }
+    let b = now[k] else { return false }
+    if not is_same(a, b) { return false }
+  }
+  return true
+}
+
+// Whether the jump at [at] goes to what comes right behind it in the bytes anyway: between the two stand labels and
+// moves of values to where they already are.
+positional fn goes_on(w: &Seats.Work, c: &Lir.Code, at: u32) -> bool {
+  let jump = c.ins.used()[at] else { return false }
+  for k in at..c.ins.count {
+    let i = c.ins.used()[k] else { return false }
+    if k == at or i.cold != jump.cold { continue }
+    if i.op == .nothing {
+      continue
+    } else if i.op == .label {
+      if i.label == jump.label { return true }
+    } else if i.op == .moves {
+      let defs = c.defined(i)
+      let uses = c.used(i)
+      for n in 0..length(defs) {
+        let d = defs[n] else { return false }
+        let u = uses[n] else { return false }
+        if d.what != .value or u.what != .value or not Notes.same(w.home(d.value), w.home(u.value)) { return false }
+      }
+    } else {
+      return false
+    }
+  }
+  return false
+}
+
+// Puts in their slots, or back from there, the registers that wait around the call [at].
+positional fn wait(w: &Seats.Work, homes: &Allot.Homes, at: u32, back: bool) {
+  var next = homes.saved[at] else { return }
+  while next != 0 bound greatest(u32) {
+    let one = homes.saves.used()[next - 1] else { break }
+    next = one.next
+    let down = i64(w.frame.slots) + one.slot + one.bytes
+    let slot = Notes.slot(Seats.rbp, sat(i32(-down)), u8(min(one.bytes, 64) / 8))
+    let register = Notes.register(one.register)
+    let _ = if back then w.move(register, slot) else w.move(slot, register)
+  }
+}
+
+// ---- Loops
+
+// Has the loop that begins at the instruction [n], if one does, keep values of the frame that it reads in registers
+// that nothing else has from its first instruction to its last, the ones first that it reads most. Each is read from
+// its slot once, in front of the loop.
+positional fn settle_in(w: &Seats.Work, s: &Leaves.Work, homes: &Allot.Homes, lives: &LiveRanges.Lives, n: u32, i: Lir.Ins) {
+  if homes.slots == 0 or i.cold or not w.stays.is_entered(i.label) { return }
+  let loop = first(for one in s.code.loops.used() where one.head == n) else { return }
+  if length(w.costs) == 0 { w.costs = s.room.zeros(s.code.regs.count) }
+  if s.room.short { return }
+  let costs = w.costs
+  let readers = stack(Lists.List(u32))
+  keep_read(&w, &s, &homes, &lives, costs, &readers, n, loop.end)
+  for v in readers.used() { costs[v] = 0 else { break } }
+}
+
+// Does that for the loop from the instruction [n] to [end]. [costs] and [readers] are to work in.
+positional fn keep_read(
+  w: &Seats.Work,
+  s: &Leaves.Work,
+  homes: &Allot.Homes,
+  lives: &LiveRanges.Lives,
+  costs: &[u32],
+  readers: &Lists.List(u32),
+  n: u32,
+  end: u32,
+) {
+  for k in n..sat(end + 1) {
+    let one = s.code.ins.used()[k] else { break }
+    if one.cold { continue }
+    let cost = lives.cost_at(k)
+    for a in s.code.used(one) {
+      if not w.stays.is_framed(a) { continue }
+      let v = w.stays.whole(a.value)
+      let had = costs[v] else { break }
+      if had == 0 { s.room.push(&readers, v) }
+      costs[v] = sat(had + cost) else { break }
+    }
+  }
+  // The registers that are left, until none is for one of the two kinds.
+  var left = w.generals | w.vectors
+  for _ in 0..readers.count {
+    var best = Lir.none_such
+    var most: u32 = 0
+    for v in readers.used() {
+      let kind = if (w.regs[v] else Lir.Reg()).vector then w.vectors else w.generals
+      let cost = if left & kind == 0 then 0 else (costs[v] else 0)
+      if cost > most {
+        most = cost
+        best = v
+      }
+    }
+    if best == Lir.none_such { return }
+    costs[best] = 0 else { return }
+    // What works in registers for a moment has to find one still.
+    let is_general = not (w.regs[best] else Lir.Reg()).vector
+    if is_general and homes.strain_through(&s.code, &lives, n, end) >= Allot.own_cost * most { continue }
+    let kind = if (w.regs[best] else Lir.Reg()).vector then w.vectors else w.generals
+    let had = w.stays.find(Lir.Arg(what = .value, value = best))
+    var r = w.stays.free_through(kind, end)
+    if r == Stays.nowhere {
+      left = left & ~kind
+      continue
+    }
+    if had != Stays.nowhere and w.stays.free_through(1u64 << (had & 63), end) == had { r = had }
+    if lives.is_live(best, wrap(LiveRanges.points * n)) {
+      let from = if had == Stays.nowhere then w.home(best) else Notes.register(had)
+      let _ = w.move(Notes.register(r), from)
+    }
+    w.stays.keep(r, best, end)
+    if is_general { homes.takes_through(n, end) }
+  }
+}
+
+// ---- The bytes
+
+// How often [Tails] and [Jumps] take turns at most: each round leaves less code, and what is left behind the last one
+// is right as it is.
+const rounds: u32 = 16
+
+// Takes out of the notes what the places of the values made needless: words of the frame that a register has already,
+// equal ends of blocks, and jumps to jumps. The notes up to [first] make the frame.
+positional fn tidy(w: &Seats.Work, homes: &Allot.Homes, first: u32) {
+  let n = &w.n
+  let top = i64(w.frame.slots)
+  Reused.run(&n, first, Reused.Words(low = sat(i32(-(top + homes.slots))), high = sat(i32(-top))))
+  // First what the registers hold: at a label that joining makes, that would be forgotten. What is left out of an end,
+  // or a jump that goes elsewhere, can make other ends equal.
+  for round in 0..rounds {
+    let joined = Tails.run(&n, first, round != 0)
+    if round != 0 and not joined { break }
+    let _ = Jumps.run(&n, first)
+  }
+  let _ = ThreadedJumps.run(&n, first)
+}
+
+// The tables behind the code, by their numbers.
+positional fn tables_of(s: &Leaves.Work) -> &[Assembler.Table] {
+  let tables: &[Assembler.Table] = s.room.zeros(s.code.tables)
+  for k in 0..s.code.ins.count {
+    let i = s.code.ins.used()[k] else { break }
+    if i.op != .table { continue }
+    let count: u32 = wrap(u32(i.number))
+    let ways: &[u32] = s.room.zeros(count)
+    for j in 0..length(ways) { ways[j] = wrap(u32(j)) }
+    tables[i.label] = Assembler.Table(ways = ways, arms = count, is_long = true) else { break }
+  }
+  return tables
+}
+
+// What the assembler made of the notes.
+struct Written {
+  code: &[u8]
+  placed: &[Assembler.Placed]
+  labels: &[u32]
+  made: Assembler.Finished
+}
+
+// Has the assembler write the notes. Returns whether there was room.
+positional fn write(w: &Seats.Work, s: &Leaves.Work, tables: &[Assembler.Table], to: &Written) -> bool {
+  let notes = w.n.body.used()
+  // An instruction has 15 bytes at most, and the gap in front of a loop 63.
+  var behind: u64 = 0
+  for one in tables { behind = sat(behind + sat(u64(Assembler.bytes_of(one)) + 4)) }
+  to.placed = s.room.zeros(length(notes))
+  to.labels = s.room.zeros(w.n.labels)
+  to.code = s.room.zeros(sat(64 * u64(length(notes)) + 64 + behind))
+  if s.room.short or w.n.supply.short { return false }
+  to.made = Assembler.assemble(
+    notes = notes,
+    vexed = w.n.vexed,
+    to = to.code,
+    placed = to.placed,
+    labels = to.labels,
+    tables = tables,
+  )
+  return true
+}
+
+positional fn finish(
+  w: &Seats.Work,
+  s: &Leaves.Work,
+  homes: &Allot.Homes,
+  first: u32,
+  steps: &Lists.List(Unwinding.Step),
+  out: &Emitted.Code,
+) {
+  w.n.gather()
+  tidy(&w, &homes, first)
+  let tables = tables_of(&s)
+  let done = stack(Written)
+  var fits = write(&w, &s, tables, &done)
+  // Now it is known which jumps are no shorter than the end that they go to.
+  if fits and done.made.wrong == 0 and Jumps.copy_ends(&w.n, first, done.placed) {
+    fits = write(&w, &s, tables, &done)
+  }
+  if not fits {
+    out.fault = .room
+    return
+  }
+  let made = done.made
+  if made.wrong != 0 {
+    out.fault = .instruction
+    return
+  }
+  let notes = w.n.body.used()
+  // An instruction that the target does not have is not written.
+  if let name = X64Needs.lacking(notes, s.features) {
+    out.missing = name
+    out.fault = .lacks
+    return
+  }
+  let code = done.code
+  let placed = done.placed
+  out.bytes = code[0..made.length] else { return }
+  out.line = made.line
+  let end = Assembler.Placed(at = made.code, size = 0, field = 0)
+  out.body = (placed[w.n.split] else end).at
+  for k in 0..w.n.marks.count {
+    let mark = w.n.marks.used()[k] else { break }
+    let at = (placed[mark.note] else end).at
+    w.n.supply.push(&out.told, Emitted.Told(at = at, mark = mark.mark, number = mark.number))
+  }
+  for o in w.n.outside.used() {
+    let p = placed[o.note] else { continue }
+    // A table lies behind the code of this function, so its distance is known here.
+    if o.table {
+      let to = tables[o.symbol] else { continue }
+      let past = to.at - (p.at + p.size) else { continue }
+      let place = &code[u64(p.at) + p.field..] else { continue }
+      store(u32, place, past) else { continue }
+      continue
+    }
+    w.n.supply.push(&out.references, Emitted.Reference(
+      at = sat(p.at + p.field),
+      next = sat(p.at + p.size),
+      symbol = o.symbol,
+      past = o.past,
+      called = o.called,
+    ))
+  }
+  // What the last check for secrets is told of the frame. Where the buffers lie is told of every function: also one
+  // that has no secret of its own is checked, if it calls some that has.
+  for b in 0..length(w.frame.buffers) {
+    let down = w.frame.buffers[b] else 0
+    let number = (u64(down) << 32) | (s.code.buffers.get(b) else 0)
+    w.n.supply.push(&out.told, Emitted.Told(at = 0, mark = .buffer, number = number))
+  }
+  if s.hides {
+    w.n.supply.push(&out.told, Emitted.Told(at = 0, mark = .secrets, number = 0))
+    for one in s.hidden.used() {
+      let number = (u64(one.buffer) << 48) | (u64(one.from & 0xFFFFFF) << 24) | (one.to & 0xFFFFFF)
+      w.n.supply.push(&out.told, Emitted.Told(at = 0, mark = .hidden, number = number))
+    }
+    for k in 0..length(notes) {
+      let one = notes[k]
+      if one.buffer == 0 or one.what != .instruction { continue }
+      let at = (placed[k] else end).at
+      w.n.supply.push(&out.told, Emitted.Told(at = at, mark = .reaches, number = one.buffer - 1))
+    }
+  }
+  // Which jump goes through which table, for who reads the bytes.
+  for k in 1..length(notes) {
+    let one = notes[k]
+    let bits: u64 = wrap(one.number)
+    if one.what != .jump or one.row != Notes.table_way or bits & 0xFFFFFFFF != 0 { continue }
+    let to = tables[one.disp] else { continue }
+    let jump = placed[sat(u64(k) - 1)] else { continue }
+    let ways = Notes.Ways(at = to.at, count = Assembler.distances(to), each = Assembler.each_of(to))
+    w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .ways, number = Notes.number_of(ways)))
+  }
+  out.steps = steps
+  let whole: u8 = u8(min(steps.count, 15))
+  let ret = the_ret.row
+  for k in 0..length(notes) {
+    let one = notes[k]
+    let p = placed[k] else { break }
+    if one.frame != 0 {
+      let stands = Assembler.stands(one)
+      w.n.supply.push(&out.changes, Unwinding.Change(
+        at = sat(p.at + p.size),
+        from = p.at,
+        stands = stands,
+        ends = stands < Assembler.stood(one),
+      ))
+    }
+    // What stands behind the return runs with the whole frame.
+    if whole != 0 and one.what == .instruction and one.row == ret {
+      if let next = placed[sat(u64(k) + 1)] {
+        w.n.supply.push(&out.changes, Unwinding.Change(at = next.at, from = next.at, stands = whole))
+      }
+    }
+  }
+  out.frame = if w.frame.framed then 16 + 8 * u64(popcount(w.frame.saved)) + w.frame.room else 8
+  if w.n.supply.short { out.fault = .room }
+}
+
+/// Makes the code of the function in [s], whose values have the places [homes], into [out]. [outside] says whether code
+/// of others calls it. [from] gives memory for the bytes.
+export positional fn encode(
+  s: &Leaves.Work,
+  homes: &Allot.Homes,
+  lives: &LiveRanges.Lives,
+  outside: bool,
+  from: &Memory.Source,
+  out: &Emitted.Code,
+) {
+  // Hardly any function has a place where all registers are taken, and none pays for the room of what is lent there.
+  if attempt(&s, &homes, &lives, outside, false, &from, &out) { return }
+  out.statements.count = 0
+  if not attempt(&s, &homes, &lives, outside, true, &from, &out) { out.fault = .instruction }
+}
+
+// Does it, with a frame that has room for registers that are lent, or without. Returns `false` where some instruction
+// found too few registers, and then [out] has nothing.
+positional fn attempt(
+  s: &Leaves.Work,
+  homes: &Allot.Homes,
+  lives: &LiveRanges.Lives,
+  outside: bool,
+  lends: bool,
+  from: &Memory.Source,
+  out: &Emitted.Code,
+) -> bool {
+  let w = stack(Seats.Work)
+  w.n.supply.open(&from)
+  if not lay(&s, &homes, lends, &w.frame) {
+    out.fault = .frame
+    return true
+  }
+  w.homes = homes.of
+  w.regs = s.code.regs.used()
+  w.hides = s.hides
+  w.features = s.features
+  w.n.hides = s.hides
+  // An instruction without VEX has to keep the upper half of its register, so behind code that left something there each
+  // waits for the one before it. All functions have VEX, then, but for those with an instruction that has no such form:
+  // they clear the upper halves where they begin, unless they have vectors of 32 bytes themselves.
+  let has_old = any(for i in s.code.ins.used() { EmitVector.is_old(i) })
+  w.n.vexed = not has_old or any(for one in s.code.regs.used() { one.bytes >= 32 })
+  w.n.broad = any(for one in s.code.regs.used() { one.bytes == 64 })
+  w.n.labels = s.code.labels
+  let direct: &[bool] = s.room.zeros(s.code.regs.count)
+  if s.room.short {
+    out.fault = .room
+    return true
+  }
+  let row = Chips.row(s.chip)
+  w.generals = Chips.set_of(row.generals)
+  w.vectors = Chips.set_of(row.vectors)
+  let usable = (w.generals & (row.changed | w.frame.saved)) | w.vectors
+  if not w.stays.open(&s.code, &homes, usable, &s.room) {
+    out.fault = .room
+    return true
+  }
+  chain(&s, direct)
+  w.direct = direct
+  let steps = stack(Lists.List(Unwinding.Step))
+  enter(&w, &steps)
+  if not w.n.vexed { Seats.bare(&w, the_zeroupper) }
+  let first = w.n.here()
+  var statement: u32 = 0
+  var last = Lir.Ins()
+  for k in 0..s.code.ins.count {
+    let i = s.code.ins.used()[k] else { break }
+    w.tested = asks_again(&s.code, last, i)
+    last = i
+    w.own = i.clobbers | Chips.by_itself(s.chip, i)
+    w.through = Stays.nowhere
+    w.stays.begin(&s.code, &s.room, k, i)
+    w.n.aside = i.cold
+    if i.statement != statement {
+      statement = i.statement
+      w.n.mark(.begin, out.statements.count)
+      w.n.supply.push(&out.statements, statement)
+    }
+    if i.op == .jump or i.op == .jcc { w.stays.goes(&s.room, i.label) }
+    if i.op == .jump and goes_on(&w, &s.code, k) {
+      w.stays.stop()
+      continue
+    }
+    if i.op == .label { settle_in(&w, &s, &homes, &lives, k, i) }
+    if i.op == .moves {
+      hand_on(&w, &s, i)
+    } else if i.op == .params {
+      parameters(&w, &s, i)
+    } else if i.op == .call {
+      wait(&w, &homes, k, false)
+      invoke(&w, &s, i)
+      wait(&w, &homes, k, true)
+    } else if i.op == .leave {
+      leave(&w, &s, i, outside)
+    } else if not EmitWords.emit(&w, &s.code, i)
+        and not EmitLong.emit(&w, &s.code, i)
+        and not EmitVector.emit(&w, &s.code, i) {
+      out.fault = .instruction
+    }
+    w.give_back()
+    if i.op == .label { w.stays.bind(&s.room, i.label) }
+    if i.op == .table {
+      let ways: u32 = wrap(u32(i.number))
+      for j in 0..ways { w.stays.goes(&s.room, s.code.ways.get(i64(i.disp) + j) else 0) }
+    }
+    if i.op == .jump or i.op == .table or i.op == .leave or i.op == .fault { w.stays.stop() } else { w.stays.settle() }
+  }
+  if w.stuck { return false }
+  w.n.aside = false
+  if w.differs { s.differs = true }
+  if out.fault == .none { finish(&w, &s, &homes, first, &steps, &out) }
+  return true
+}

@@ -1,0 +1,349 @@
+/// What stands behind a dot: a member, a lane, a variant, and what a type or another module has by a name.
+module Dotting
+import Constructing
+import Calling
+import Constants
+import Core
+import Modules
+import Naming
+import Operating
+import Operators
+import People
+import Designating
+import Scripting
+import Settling
+import Stirring
+import Types
+import Typing
+import Waiting
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+/// What is due of the vector [node] where one lane of it goes to a place of the type [want]: a `fixed64` says so to the
+/// products of each lane too, as `a * (v * 3).x` is `a * (v.x * 3)`.
+export positional fn due_in_lanes(c: &Writing.Writer, node: u32, want: u32) -> u32 {
+  let one = Operating.formula_in(&c, want)
+  let lanes = if one == 0 then 0 else Operators.lanes_of(&c, Calling.hint(&c, node))
+  return if lanes < 2 then 0 else Operators.spread(&c, one, lanes)
+}
+
+/// What another module has by the name behind the dot.
+export positional fn of_module(c: &Writing.Writer, node: u32) -> Writing.Found {
+  let base = c.s.first(node)
+  let at = c.s.module_named(c.s.name(base, 0))
+  if at == nowhere {
+    Naming.unknown_name(&c, base, c.s.word(base, 0))
+    return c.broken()
+  }
+  let there = Typing.meant(&c.s, node, 3)
+  if there.is_broken { return c.broken() }
+  if there.means == .constant { return Constants.found(&c, there.home, there.at) }
+  if there.means == .function {
+    return Writing.Found(is = .function, at = Calling.imported(&c, there.home, there.at), node = node)
+  }
+  let name = c.s.word(node, 2)
+  let m = &c.s.home_of(at)[0] else { return c.broken() }
+  if there.means == .type {
+    c.s.tell(.N008, node, "`{a}` names a type where a value is needed\nplaceholder: 0", name, "")
+    return c.broken()
+  }
+  let near = Naming.near_shown(&c.s, &m, .constant, name)
+  c.s.tell_at(
+    .N010,
+    Settling.last_token(&c, node),
+    if near == "" then "Module `{a}` does not export constant `{b}`"
+        else "Module `{a}` does not export constant `{b}`\nhelp: Did you mean `{c}`?\nsuggestion: {c}",
+    c.s.word(node, 0),
+    name,
+  )
+  let _ = m
+  return c.broken()
+}
+
+/// The member of [found] that `.name` of [node] names.
+export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+  let name = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  let is = c.s.row(found.type).is
+  let d = &c.draft
+  if Waiting.is_script(&c, found.type) { return of_script(&c, node, found, name) }
+  if found.is == .place and is.form == .population and name == "count" { return People.count(&c, found, node) }
+  if found.is_owned and is_hidden(&c, found.type) {
+    c.s.tell(
+      .N010,
+      node,
+      "Module `{a}` keeps its state private\nhelp: Call an exported function in `{a}`.\nplaceholder: 0",
+      c.s.text(is.home),
+      "",
+    )
+    return c.broken()
+  }
+  if is.form == .record and (found.is == .place or found.is == .value) {
+    let run = c.s.run(name)
+    let parts = c.s.parts(found.type)
+    let nth = first_position(for one in parts where one.name == run) else { return no_member(&c, node, found) }
+    let type = parts[nth].type
+    if found.is == .value { return Settling.member_of_copy(&c, found.value, d.part(found.value, nth, type), type) }
+    let at = d.pure(
+      Core.Step(op = .member, type = d.place_type(type, found.writes), number = nth),
+      stack([found.value]),
+    )
+    return Settling.place(&c, at, type, found.writes)
+  }
+  if is.form == .plain and is.lanes > 1 {
+    let nth: u32 = if name == "x" then 0
+        else if name == "y" then 1
+        else if name == "z" then 2
+        else if name == "w" then 3
+        else 9
+    if nth < is.lanes {
+      let whole = Settling.load(&c, found, c.s.first(node))
+      return Settling.lane(&c, whole, nth)
+    }
+    c.s.tell(
+      .N010,
+      node,
+      if length(name) > 1
+          then "Vector `{a}` has no lane `{b}`\nhelp: Group lanes in parentheses, as in `(v.y, v.x)`.\nplaceholder: x"
+          else "Vector `{a}` has no lane `{b}`\nplaceholder: x",
+      Typing.told(&c.s, found.type),
+      name,
+    )
+    return c.broken()
+  }
+  if is.form == .maybe and found.is != .exact {
+    c.s.tell(
+      .T032,
+      c.s.first(node),
+      "This value may be `none`\nhelp: Use `if let one = {}` and read the member from `one`.",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  return no_member(&c, node, found)
+}
+
+/// Whether the state of the type [type], of another module, is one that this does not show.
+export positional fn is_hidden(c: &Writing.Writer, type: u32) -> bool {
+  let m = &c.s.home_of(c.s.module_named(c.s.row(type).is.home))[0] else { return false }
+  return not m.is_state_exported
+}
+
+/// What the member [name] of the [script] gives, of a field or of a copy, which [node] asks.
+export positional fn of_script(c: &Writing.Writer, node: u32, script: Writing.Found, name: [u8]) -> Writing.Found {
+  if name == "running" { return Operating.truth(&c, Scripting.is_running(&c, script)) }
+  if name == Waiting.answer_name and length(c.s.parts(script.type)) > Waiting.answer {
+    if script.is == .place {
+      // Only what the script returns is written there.
+      var last = Stirring.member_of(&c, script, Waiting.answer)
+      last.writes = false
+      return last
+    }
+    let type = (c.s.parts(script.type)[Waiting.answer] else Types.Part()).type
+    return Operators.value(&c, c.draft.part(script.value, Waiting.answer, type), type)
+  }
+  if name != "ticks_left" {
+    Scripting.no_member(&c, node, name)
+    return c.broken()
+  }
+  let is_own = c.s.row(script.type).is.home == c.s.m.name
+  if not is_own or (not c.plays and not c.is_test) {
+    Scripting.ticks_in_function(&c, node)
+    return c.broken()
+  }
+  return Operators.value(&c, Scripting.ticks_left(&c, script), c.s.plain(.u32))
+}
+
+export positional fn no_member(c: &Writing.Writer, node: u32, found: Writing.Found) -> Writing.Found {
+  let name = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  if found.is == .exact {
+    c.s.tell(.N010, node, "`{a}` has no member `{b}`", "integer", name)
+    return c.broken()
+  }
+  Naming.no_member(&c.s, node, found.type, name)
+  return c.broken()
+}
+
+/// Whether [node] leads through a member of a population, and nothing says what happens if that is gone.
+export positional fn may_name_nobody(c: &Writing.Writer, node: u32) -> bool {
+  if c.fails != nowhere or c.nobody != nowhere { return false }
+  var at = node
+  while c.s.kind(at) == .Select or c.s.kind(at) == .Element or c.s.kind(at) == .Group bound nowhere {
+    if c.s.kind(at) == .Element and Calling.is_population(&c, c.s.first(at)) { return true }
+    at = c.s.first(at)
+  }
+  return false
+}
+
+/// Whether [name] is a script of what [found] is, or asks something of one that that is.
+export positional fn is_scripted(c: &Writing.Writer, found: Writing.Found, name: [u8]) -> bool {
+  if Waiting.is_script(&c, found.type) { return true }
+  let run = c.s.run(name)
+  return any(for one in c.s.parts(found.type) where one.name == run { Waiting.is_script(&c, one.type) })
+}
+
+/// Begins what is only done with a member that is there, and returns the construct.
+export positional fn begin_nobody(c: &Writing.Writer, node: u32) -> u32 {
+  let at = c.draft.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = c.draft.enter(at)
+  c.nobody = at
+  c.missed = nowhere
+  return at
+}
+
+/// Ends it. Nothing is done where the member is gone.
+export positional fn end_nobody(c: &Writing.Writer, at: u32) {
+  let d = &c.draft
+  d.leave(at, [])
+  d.end()
+  let _ = d.enter(at)
+  d.leave(at, [])
+  d.end()
+  let _ = d.close(at, [])
+}
+
+/// The state before, which `migrate` reads as `old`.
+export positional fn earlier(c: &Writing.Writer, node: u32) -> Writing.Found {
+  let role = (c.s.m.functions.get(c.function) else Modules.Function()).role
+  if role != .migrate {
+    Naming.unknown_name(&c, c.s.first(node), "old")
+    return c.broken()
+  }
+  // Without the state before nobody knows its fields, and nothing is told of them.
+  if c.older == 0 { return c.broken() }
+  let d = &c.draft
+  let there = d.pure(Core.Step(op = .state, type = d.place_type(c.older, false), number = 1), [])
+  return member(&c, Settling.place(&c, there, c.older, false), node)
+}
+
+// ---- `x.name`
+
+/// What of `x.name` is read: nothing, since the name says what it is, or `x`.
+export enum Asks {
+  nothing     /// It is [Behind.made].
+  member      /// `x` is read as [Behind.wants], and [behind] says what the name makes of it.
+  nobody      /// `x` names a member of a population that may be gone: [begins_nobody_asked].
+}
+
+export struct Behind { what: Asks = .nothing part: u32 = nowhere wants: u32 = 0 made: Writing.Found = Writing.Found() }
+
+// Whether something in front of [node] has said its type: the other side of a `==`, or an element of the same list.
+positional fn is_behind(c: &Writing.Writer, node: u32) -> bool {
+  var at = node
+  var around = c.s.tree.parent(at)
+  while c.s.kind(around) == .Unary and c.s.own(around) == "~" bound nowhere {
+    at = around
+    around = c.s.tree.parent(at)
+  }
+  if c.s.kind(around) == .List { return c.s.first(around) != at }
+  if c.s.kind(around) != .Binary or c.s.part(around, 1) != at { return false }
+  let sign = c.s.own(around)
+  if sign == "==" or sign == "!=" { return true }
+  // Of flags the other side says the type too, where it is more than a word of that type.
+  return (sign == "&" or sign == "|" or sign == "^") and c.s.kind(c.s.first(around)) == .Name
+}
+
+// What a type has by the name behind the dot.
+positional fn of_type(c: &Writing.Writer, node: u32, what: Modules.Meaning) -> Behind {
+  let type = if what.means == .type then (c.s.m.declared.get(what.at) else Modules.Declared()).type else 0
+  let is = c.s.row(type).is
+  if is.form == .choice { return Behind(made = Constructing.begins_variant(&c, node, nowhere, type).made) }
+  if type == c.s.desk.unknown { return Behind(made = c.broken()) }
+  c.s.tell(.N008, c.s.first(node), "`{a}` names a type where a value is needed\nplaceholder: 0", c.s.word(node, 0), "")
+  return Behind(made = c.broken())
+}
+
+/// What of the parts of [node], where a [want] is due, has to be read.
+export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind {
+  let base = c.s.first(node)
+  if c.s.kind(base) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere and not Designating.is_state(&c, base) {
+    let word = c.s.word(base, 0)
+    let what = c.s.meaning(c.s.name(base, 0))
+    if word == "old" and what.means == .nothing { return Behind(made = earlier(&c, node)) }
+    if what.means == .type or what.means == .kind {
+      let is = c.s.row(want).is
+      // Only where the type was there before this word is read: elsewhere it can be the word that gives it.
+      if what.means == .type and is_behind(&c, node) and is.form == .choice and is.marks & .optional == .none
+          and (c.s.m.declared.get(what.at) else Modules.Declared()).type == want {
+        c.s.tell(
+          .T037,
+          base,
+          "The enum qualifier `{}` is redundant\nhelp: Omit the type before the dot.\nfix: ",
+          c.s.word(base, 0),
+          "",
+        )
+      }
+      return of_type(&c, node, what)
+    }
+    // A stage's `screen_size` is a value that nobody declares.
+    let is_screen = c.shades and word == "screen_size"
+    if (what.means == .nothing and not is_screen) or what.means == .module { return Behind(made = of_module(&c, node)) }
+  }
+  // A field goes by its own name. `state` stands for the whole, which a method takes.
+  let around = c.s.tree.parent(node)
+  let is_method = c.s.kind(around) == .Invoke and c.s.first(around) == node
+  if c.s.kind(base) == .Name and Designating.is_state(&c, base) and not is_method {
+    Naming.no_state(&c.s, base)
+    return Behind(made = c.broken())
+  }
+  // `Lists.Sort.food` names the variant of an enum of another module.
+  if c.s.kind(base) == .Select and c.s.kind(c.s.first(base)) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere {
+    let there = Typing.meant(&c.s, base, 3)
+    if there.means == .type {
+      let m = &c.s.home_of(there.home)[0] else { return Behind(made = c.broken()) }
+      let type = (m.declared.get(there.at) else Modules.Declared()).type
+      return Behind(made = Constructing.begins_variant(&c, node, nowhere, type).made)
+    }
+  }
+  let last = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  if (last == "running" or last == "ticks_left") and may_name_nobody(&c, base) {
+    return Behind(what = .nobody, part = base)
+  }
+  return Behind(what = .member, part = base, wants = due_in_lanes(&c, base, want))
+}
+
+/// What the name in [node] makes of [found], which `x` gave.
+export positional fn behind(c: &Writing.Writer, node: u32, found: Writing.Found) -> Writing.Found {
+  let base = c.s.first(node)
+  if found.is == .broken { return found }
+  if found.is == .constant and Constants.is_table(&c, found) { return no_member(&c, node, found) }
+  return member(
+    &c, Settling.led(&c, if found.is == .constant then Constants.value_of(&c, found, base) else found), node
+  )
+}
+
+/// What stands around the part of `flock[id].graze.running`.
+export struct Gone { node: u32 = nowhere at: u32 = nowhere }
+
+/// Begins what is only asked of a member that is there, before `x` is read with no type that is due.
+export positional fn begins_nobody_asked(c: &Writing.Writer, node: u32) -> Gone {
+  return Gone(node = node, at = begin_nobody(&c, node))
+}
+
+/// `.running` or `.ticks_left` of [from], the script that `x` gave, or nothing where the member is gone.
+export positional fn asked_of_nobody(c: &Writing.Writer, state: &Gone, from: Writing.Found) -> Writing.Found {
+  let d = &c.draft
+  let at = state.at
+  let node = state.node
+  c.nobody = nowhere
+  let is_script = from.is != .broken and Waiting.is_script(&c, from.type)
+  if from.is != .broken and not is_script and c.missed != nowhere { People.may_be_gone(&c, c.missed) }
+  let found = if from.is == .broken then from else member(&c, Settling.led(&c, from), node)
+  let type = if found.is == .value then found.type else c.s.plain(.u32)
+  d.leave(at, stack([if found.is == .value then found.value else nowhere]))
+  d.end()
+  let _ = d.enter(at)
+  d.leave(at, stack([d.number(type, 0)]))
+  d.end()
+  let given = d.close(at, stack([type]))
+  if found.is != .value or not is_script { return c.broken() }
+  return Operators.value(&c, d.operands.get(given.at) else nowhere, type)
+}
+
+/// The member of the population [found] that `.name` in [node] names, by the id that the index gave as [id], which is
+/// read as a value of the type of its names.
+export positional fn member_named(c: &Writing.Writer, found: Writing.Found, node: u32, id: u32) -> Writing.Found {
+  if id == nowhere { return c.broken() }
+  return People.member(&c, found, id, node)
+}

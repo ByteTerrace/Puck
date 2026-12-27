@@ -1,0 +1,64 @@
+/// A block that grows stays where an arena can leave it, and one that gets shorter gives back its end. Each count here
+/// looks no smaller than the one before it and is not.
+module ShrunkByItsCount
+import Arenas
+
+struct Desk { a: Arenas.Arena many: u64 text: &[u8] }
+
+// The number was changed between the two times that it was read.
+fn changed(d: &Desk, block: &[u8]) -> u8 {
+  if length(block) > d.many { return 0 }
+  d.many = 1
+  let less = room([u8; d.many], &d.a.source, block) else { return 0 }
+  less[0] = 1 else { return 0 }
+  return block[0] else 0  // says E019
+}
+
+// Or by a call.
+fn clear(d: &Desk) { d.many = 1 }
+fn changed_by_a_call(d: &Desk, block: &[u8]) -> u8 {
+  if length(block) > d.many { return 0 }
+  clear(d = &d)
+  let less = room([u8; d.many], &d.a.source, block) else { return 0 }
+  less[0] = 1 else { return 0 }
+  return block[0] else 0  // says E019
+}
+
+// Or later in the turn before, for all that stands behind it.
+fn changed_in_a_turn(d: &Desk, block: &[u8]) -> u8 {
+  if length(block) > d.many { return 0 }
+  var sum: u8 = 0
+  for _ in 0..2u32 {
+    let less = room([u8; d.many], &d.a.source, block) else { return 0 }  // says E019
+    less[0] = 1 else { return 0 }
+    sum = wrap(sum + (block[0] else 0))  // says E019
+    d.many = 1
+  }
+  return sum
+}
+
+// The low bits of a longer one.
+fn wrapped(d: &Desk, block: &[u8]) -> u8 {
+  let count: u8 = wrap(length(block) + 1)
+  let less = room([u8; count], &d.a.source, block) else { return 0 }
+  less[0] = 1 else { return 0 }
+  return block[0] else 0  // says E019
+}
+
+// The most that a small number holds.
+fn cut(d: &Desk, block: &[u8]) -> u8 {
+  let long: u64 = sat(length(block) + 1)
+  let count = sat(u8(long))
+  let less = room([u8; count], &d.a.source, block) else { return 0 }
+  less[0] = 1 else { return 0 }
+  return block[0] else 0  // says E019
+}
+
+// What is added is below 0.
+fn added(d: &Desk, more: i32 in -8..=8) -> u8 {
+  let block = room([u8; 8], &d.a.source) else { return 0 }
+  let eight: i32 = 8
+  let less = room([u8; eight + more], &d.a.source, block) else { return 0 }
+  less[0] = 1 else { return 0 }
+  return block[7]  // says E019
+}

@@ -1,0 +1,13 @@
+// A number without a type has that of the `unit64` beside it, which goes from -2 up to but not 2. How often a product
+// takes one is no such number if it is whole.
+module Turns
+// says T002 "outside the range of `unit64`"
+positional fn sum(o: unit64) -> unit64 { return o + 2 }
+// says T002 "outside the range of `unit64`"
+positional fn most(o: unit64) -> unit64 { return max(o, 3) }
+// says T002 "outside the range of `unit64`"
+positional fn part(o: unit64) -> unit64 { return o * 2.5 }
+// says T002 "outside the range of `unit64`"
+positional fn way(o: unit64, c: bool) -> unit64 { return o + (if c then 1 else 2) }
+positional fn often(o: unit64) -> unit64 { return o * 3 }
+positional fn down(o: unit64) -> unit64 { return o + (-2) }

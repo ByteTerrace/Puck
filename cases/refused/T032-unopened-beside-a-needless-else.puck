@@ -1,0 +1,12 @@
+// The needless `else` stops nothing, and the optional that nothing opened is refused beside it.
+module Both
+
+fn second(v: [u32; 4]) -> u32 {
+  // says T032 "always present"
+  return v[1] else 0
+}
+
+fn bare(v: u32?) -> u32 {
+  // says T032 "may be `none`"
+  return v
+}

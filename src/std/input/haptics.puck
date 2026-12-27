@@ -52,3 +52,11 @@ export struct Effects {
 /// What a device does while no world says anything: it shows whose it is.
 export positional fn at_rest(player: u32 in 0..4) -> Effects { return Effects(light = colors[player]) }
 const colors: [u32; 4] = [0x000040, 0x400000, 0x004000, 0x200020]
+
+// Without a word from a world a light shows whose gamepad it is, another one for each player, and nothing moves
+// (`spec/input.md` §8).
+property(player: u32 in 0..4, other: u32 in 0..4) {
+  let at = at_rest(player)
+  at.light != 0 and (at.light == at_rest(other).light) == (player == other)
+  at == Effects(light = at.light)
+}

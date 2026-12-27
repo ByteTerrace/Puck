@@ -1,11 +1,12 @@
 /// The compiler as a program. Each command has a module of its own, and this one only finds out which is meant.
-raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Attacking, Boards, Boots, Building, Builds, Bytes, CardTimes, Cases, Changing, Checkout, Checks, Clocks, CodeAhead, CodeKeys, Coded, Codes, Columns, Commands, Comments, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Each, Editing, Elf, Estimates, Explaining, Faults, FieldTimes, Files, Finding, Floats, Folders, FramePrograms, Followed, Formats, Gates, Gathered, Holders, Holdings, Images, Installs, Invited, CacheFiles, CachedModules, CachedTrials, LinkChecks, Linking, MachineNames, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Numbered, Often, OneWorld, Os, Outcomes, PageBuilds, PageServing, Pages, Passing, Pe, Piecing, Planted, Planting, Priced, Prices, Probes, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replays, Reserves, Root, Running, Runs, Saves, Seeding, Sessions, ShaderLinks, Shell, SessionCache, Shifts, SourceDigests, Symbols, Systems, Terminal, TickEnvs, Ticked, Timing, TrialCode, TrialCrews, TrialPages, TrialWeb, Twice, Types, Usage, Using, Varied, Weavings, WebPages, Weighed, Why, Workloads, Workspace, HttpConnections, Replaying, PresentBuffers, CodeMaps, CommandTimes, Profiling, Sampler, Watched, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, TrialPasses, Askings, Consoling, Descriptions, InputLines, LineChannel, McpServing, Nodes, Pictures, Stills, Letters, Worktrees, SharedWords, Wrongs, Partings, Takers, KeptFiles, KeptPrograms, Namings, McpCommands, McpWorkers, CarriedNames, Rewriting, Scopes, Attending
+raw module Puckc takes Alone, Alterations, Answers, Arenas, Arrows, Asking, Askings, Attacking, Attending, Boards, Boots, Building, Builds, Bytes, CacheFiles, CachedModules, CachedTrials, CardTimes, CarriedNames, Cases, Changing, Checkout, Checkouts, Checks, Clocks, CodeAhead, CodeKeys, CodeMaps, Coded, Codes, Columns, CommandTimes, Commands, Comments, Consoling, ContentStore, Costs, CostsAhead, Coverage, Cpu, Crews, DatagramServing, Derivation, Descriptions, DurableFiles, Each, Editing, Elf, Estimates, Expectations, Explaining, Faults, FieldTimes, FileAccess, FileErrors, Files, Finding, Floats, Folders, Followed, Formats, FramePrograms, Gates, Gathered, Holders, Holdings, HttpConnections, Images, InputLines, Installs, Invited, KeptFiles, KeptPrograms, Letters, LineChannel, LinkChecks, Linking, MachineNames, McpCommands, McpServing, McpWorkers, Measured, Measuring, Memory, MemoryMap, Messages, Moving, Namings, Nodes, Numbered, Often, OneWorld, Os, Outcomes, PageBuilds, PageServing, Pages, Partings, Passing, Pe, Pictures, Piecing, Planted, Planting, PresentBuffers, Priced, Prices, Probes, Profiling, Programs, Proving, Ranked, Reached, Refactors, Referring, Renaming, Replaying, Replays, Reserves, Rewriting, Root, Running, Runs, Sampler, Saves, Scopes, Seeding, SessionCache, SessionSources, Sessions, ShaderLinks, SharedWords, Shell, Shifts, SourceDigests, Stills, StoreLocks, StorePaths, Stores, Symbols, Systems, Takers, Terminal, TickEnvs, Ticked, Timing, TrialCode, TrialCrews, TrialPages, TrialPasses, TrialWeb, Twice, Types, Usage, Using, Varied, Watched, Weavings, WebPages, Weighed, Why, Workloads, Workspace, Worktrees, Wrongs
 import Attacking
 import Asking
 import Attending
 import Building
 import CacheFiles
 import Changing
+import Checkouts
 import Checks
 import Commands
 import Cpu
@@ -41,7 +42,6 @@ import Usage
 import Using
 import WebPages
 import Why
-import Workspace
 import Worktrees
 
 entry(start: ptr) -> u32 {
@@ -63,80 +63,13 @@ fn command(start: ptr) -> u32 {
   }
   let all = m.arguments() else { return 2 }
   let rest = stack(Lists.List(Shell.Path))
-  if not put_rest(&m, all, &rest) { return 2 }
+  if not Checkouts.put_rest(&m, all, &rest) { return 2 }
   let caches = stack(Commands.Caches)
   Commands.begin(&m, &caches)
   let code = done(&m, (all[0] else Shell.Path(text = "help")).text, rest.used())
   MemoryMap.say_highest(&m)
   // Whoever got no memory may have gone on without it, and then what the command says can lack something.
   return if MemoryMap.say_full(&m) then max(code, 1) else code
-}
-
-// The options of every command that have a word behind them.
-const with_value: [[u8]] = ["--cores", "--cache-at", "--in", "--within"]
-
-// Puts the words of [all] behind the first one into [rest], without the options that every command takes: `--cores`
-// with a number and `--cache-at` with a folder, which win over `PUCK_CORES` and `PUCK_CACHE_AT`, `--in` with the folder
-// to work in, `--within` with the one that alone may be written, and `--cache-report`, `--cache-verify` and
-// `--cache-fault`, which add to `PUCK_CACHE` ([Shell.use_cache]). Nobody but [Cases] says `--cache-read-only`. Returns
-// `false` once it said what is wrong with one.
-positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(Shell.Path)) -> bool {
-  let number = m.variable("PUCK_CORES")
-  if number != "" and not m.hold(number) { return is_no_number("PUCK_CORES", number) }
-  var folder = m.variable("PUCK_CACHE_AT")
-  var at: u64 = 1
-  while at < length(all) bound 1024 {
-    let one = all[at]
-    // What stands behind this is for a program that the command starts.
-    if one.text == "--" {
-      m.room.push_all(&rest, all[at..])
-      break
-    }
-    at += 1
-    if one.text == "--cache-read-only" {
-      m.only_reads_cache = true
-      continue
-    }
-    if one.text == "--cache-report" or one.text == "--cache-verify" or one.text == "--cache-fault" {
-      m.use_cache(one.text[length("--cache-")..] else "")
-      continue
-    }
-    if not any(for option in with_value { option == one.text }) {
-      m.room.push(&rest, one)
-      continue
-    }
-    let next = (all[at] else Shell.Path()).text
-    at += 1
-    if one.text == "--in" {
-      if m.work_in(next) { continue }
-      let _ = Workspace.refuse(first = "`--in` takes a folder, and there is no `", second = next, third = "`")
-      return false
-    }
-    if one.text == "--cores" {
-      if not m.hold(next) { return is_no_number("--cores", next) }
-      continue
-    }
-    if next == "" {
-      let _ = Workspace.refuse(first = "`", second = one.text, third = "` takes a folder")
-      return false
-    }
-    if one.text == "--within" { m.within = m.whole(next) } else { folder = next }
-  }
-  if folder != "" {
-    m.shared = m.whole(folder)
-    if length(m.shared) > Shell.longest {
-      let _ = Workspace.refuse(first = "the path of the folder of `--cache-at` is too long", second = "", third = "")
-      return false
-    }
-  }
-  return true
-}
-
-positional fn is_no_number(name: [u8], number: [u8]) -> bool {
-  for text in stack(["puckc: `", name, "` takes a number of cores from 1 to 64, not `", number, "`\n"]) {
-    Shell.warn(text)
-  }
-  return false
 }
 
 // Does the command [word] with the words behind it. Returns the exit code.

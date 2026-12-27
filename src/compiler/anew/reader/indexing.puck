@@ -1,0 +1,219 @@
+/// Elements and slices of what shows several.
+module Indexing
+import Constants
+import Core
+import Dotting
+import Operators
+import People
+import Settling
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+/// What a base of `[..]` shows: a view, or an array at a place, as the place of its first element and their number.
+export struct Shown {
+  address: u32 = nowhere count: u32 = nowhere of: u32 = 0 writes: bool = false is_there: bool = false
+}
+
+/// [found], which [node] gave as the base of `[..]`, with what it shows read before an index or an end is: a call in
+/// one of those may write where it lies. An array and a population stay where they lie.
+export positional fn taken(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+  if found.is != .place { return found }
+  let is = c.s.row(found.type).is
+  let reads = is.form == .view or (is.form == .plain and is.lanes > 1)
+  return if reads then Settling.load(&c, found, node) else found
+}
+
+export positional fn shown(c: &Writing.Writer, found: Writing.Found, node: u32) -> Shown {
+  let d = &c.draft
+  if found.is == .place and c.s.row(found.type).is.form == .array {
+    return Shown(
+      address = found.value,
+      count = c.elements(found.type),
+      of = c.s.row(found.type).is.of,
+      writes = found.writes,
+      is_there = true,
+    )
+  }
+  if c.s.row(found.type).is.form != .view or (found.is != .place and found.is != .value) { return Shown() }
+  let own = Settling.load(&c, found, node)
+  if own.is != .value { return Shown() }
+  let is = c.s.row(own.type).is
+  return Shown(
+    address = d.atom(own.value, 0),
+    count = Settling.count_in(&c, own.value),
+    of = is.of,
+    writes = is.marks & .writes != .none,
+    is_there = true,
+  )
+}
+
+/// The place of the first element that [all] shows, also of an array.
+export positional fn first_of(c: &Writing.Writer, all: Shown) -> u32 {
+  let d = &c.draft
+  let step = Core.Step(op = .element, type = d.place_type(all.of, all.writes))
+  return d.pure(step, stack([all.address, d.number(c.s.plain(.u64), 0)]))
+}
+
+export positional fn no_elements(c: &Writing.Writer, node: u32, type: [u8]) {
+  c.s.tell(.T020, node, "A value of type `{a}` has no elements", type, "")
+}
+
+// ---- An index
+
+/// Begins an index, before it is read, and returns what stood around.
+export positional fn begins_index(c: &Writing.Writer) -> Writing.Sense {
+  let sense = c.sense
+  let long = c.s.plain(.u64)
+  c.sense = Writing.Sense(meets = true, is_free = true, ends = long)
+  return sense
+}
+
+/// The number that the index [node] gave as [given], or [nowhere]. [sense] is what [begins_index] gave.
+export positional fn index(c: &Writing.Writer, sense: Writing.Sense, given: Writing.Found, node: u32) -> u32 {
+  let long = c.s.plain(.u64)
+  let own = Settling.value(&c, given, node)
+  let found = Settling.asked(&c, Settling.settled(&c, own, long, node), node)
+  c.sense = sense
+  if found.is == .broken { return nowhere }
+  if found.is == .exact {
+    if c.s.m.exacts.is_whole(found.exact) { return c.draft.number_in(long, c.s.m.exacts.end(found.exact), 0) }
+  } else if found.is == .value and Operators.is_whole(&c, found.type) {
+    return found.value
+  }
+  c.s.tell(
+    .T001,
+    node,
+    "Indices and lengths must be integers\nhelp: Use an integer value.\nplaceholder: 0",
+    "",
+    "",
+  )
+  return nowhere
+}
+
+/// The enum or the number type whose values the index of an element of [found] is one of, or 0 for a number.
+export positional fn counted_by(c: &Writing.Writer, found: Writing.Found) -> u32 {
+  if found.is == .broken { return 0 }
+  if found.is == .constant { return Constants.by_of(&c, found) }
+  let is = c.s.row(found.type).is
+  // A shader names a member by its slot, a number.
+  if is.form == .population { return if c.shades then 0 else Typing.names_of(&c.s, found.type) }
+  return (if is.form == .array then c.s.types_in(is.given)[0] else 0) else 0
+}
+
+/// The element of [given], which the first part of [node] gave, at [which]: what [index] made of the second part, or
+/// that part as a value of [counted_by].
+export positional fn element(c: &Writing.Writer, node: u32, given: Writing.Found, which: u32) -> Writing.Found {
+  let base = c.s.first(node)
+  let at = c.s.part(node, 1)
+  let found = given
+  if found.is == .broken { return found }
+  if found.is == .constant { return Constants.element(&c, found, node, which) }
+  let is = c.s.row(found.type).is
+  if is.form == .population {
+    return if c.shades then People.shown_slot(&c, found, which, node) else Dotting.member_named(&c, found, node, which)
+  }
+  if is.form == .plain and is.lanes > 1 { return lane_named(&c, Settling.load(&c, found, base), node, which) }
+  let all = shown(&c, found, base)
+  if not all.is_there {
+    if found.is == .exact or found.is == .waiting {
+      no_elements(&c, base, "integer")
+    } else {
+      no_elements(&c, base, Typing.told(&c.s, found.type))
+    }
+    return c.broken()
+  }
+  if Settling.is_packed(&c, all.of, node) { return c.broken() }
+  let d = &c.draft
+  // The row of a table can have an element for each variant of an enum. Every one of these has one.
+  let by = (if is.form == .array then c.s.types_in(is.given)[0] else 0) else 0
+  if which == nowhere { return c.broken() }
+  let nth = if by == 0 then which else d.pure(Core.Step(op = .raw, type = c.s.plain(.u64)), stack([which]))
+  if by == 0 { let _ = d.check(.within, stack([nth, all.count]), found.type, at, c.fails) }
+  let there = d.pure(Core.Step(op = .element, type = d.place_type(all.of, all.writes)), stack([all.address, nth]))
+  return Settling.place(&c, there, all.of, all.writes)
+}
+
+/// The lane [nth] of the vector [found], as the index in [node] names it.
+export positional fn lane_named(c: &Writing.Writer, found: Writing.Found, node: u32, nth: u32) -> Writing.Found {
+  if found.is != .value { return c.broken() }
+  let at = c.s.part(node, 1)
+  if nth == nowhere { return c.broken() }
+  let d = &c.draft
+  let lanes = Operators.lanes_of(&c, found.type)
+  if let known = d.constant(nth) {
+    if known.near() >= 0 and known.near() < lanes { return Settling.lane(&c, found, sat(u32(known.near()))) }
+  }
+  let _ = d.check(.within, stack([nth, d.number(c.s.plain(.u32), lanes)]), found.type, at, c.fails)
+  let single = Operators.spread(&c, found.type, 1)
+  let made = d.pure_in(Core.Step(op = .lane_at, type = single), stack([found.value, nth]), d.value(found.value).unit)
+  return Settling.part_of(&c, found, made, single)
+}
+
+/// The slice [node] of [found], which its first part gave. [from] and [to] are what [index] made of its ends, or
+/// [nowhere] for one that is not written.
+export positional fn slice(c: &Writing.Writer, node: u32, found: Writing.Found, from: u32, to: u32) -> Writing.Found {
+  let base = c.s.first(node)
+  if found.is == .broken { return found }
+  if c.is_expression {
+    c.s.tell(
+      .A004,
+      node,
+      "{a} is not constant\nhelp: Compute the value in a function.\nplaceholder: 0",
+      c.s.quoted(node, "This expression"),
+      "",
+    )
+    return c.broken()
+  }
+  let own = if found.is == .constant then Constants.value_of(&c, found, base) else found
+  let all = shown(&c, own, base)
+  if not all.is_there {
+    no_elements(&c, base, if own.is == .exact then "integer" else Typing.told(&c.s, own.type))
+    return c.broken()
+  }
+  let d = &c.draft
+  let long = c.s.plain(.u64)
+  let one = c.s.part(node, 1)
+  let two = c.s.part(node, 2)
+  let is_whole = one == nowhere
+  let start = if is_whole then d.number(long, 0) else from
+  let last = if two == nowhere then all.count else to
+  if start == nowhere or last == nowhere { return c.broken() }
+  let sign = c.s.tree.tokens.text(sat(c.s.tree.node(two).first - 1))
+  let is_inclusive = two != nowhere and sign == "..="
+  let stop = if is_inclusive then d.add(last, d.number(long, 1), long) else last
+  if two != nowhere {
+    let _ = d.check(.ends_within, stack([stop, all.count]), found.type, two, c.fails)
+  }
+  if not is_whole {
+    // The start is asked of what it is beside the end that is written, or beside all that is shown.
+    let _ = d.check(.positive, stack([start]), found.type, one, c.fails)
+    let _ = d.check(.ordered, stack([start, stop]), found.type, one, c.fails)
+  }
+  // What a name in `tick` or `begin` keeps of a field only reads it, unless a `&` says that it writes.
+  let writes = all.writes and not is_kept_of_state(&c, node)
+  let type = d.place_type(all.of, writes)
+  let first = d.pure(Core.Step(op = .element, type = type), stack([all.address, start]))
+  let view = c.s.typed(Types.Type(form = .view, marks = if writes then .writes else .none, of = all.of))
+  return Operators.value(&c, d.make(view, stack([first, d.subtract(stop, start, long)])), view)
+}
+
+// Whether the slice [node] is what a `let` or `var` without a type gives its name, and shows a field or an input that
+// `tick` or `begin` names, or lies in one.
+positional fn is_kept_of_state(c: &Writing.Writer, node: u32) -> bool {
+  if not c.plays { return false }
+  let parent = c.s.tree.parent(node)
+  if c.s.kind(parent) != .Let and c.s.kind(parent) != .Var { return false }
+  if Typing.is_type(c.s.kind(c.s.first(parent))) { return false }
+  var at = node
+  while c.s.kind(at) != .Name bound nowhere {
+    let kind = c.s.kind(at)
+    if kind != .Part and kind != .Element and kind != .Select and kind != .Group { return false }
+    at = c.s.first(at)
+  }
+  if c.draft.find(c.s.name(at, 0)) != nowhere { return false }
+  let what = c.s.meaning(c.s.name(at, 0))
+  return what.means == .field or what.means == .input
+}

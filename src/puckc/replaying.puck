@@ -6,6 +6,7 @@ raw module Replaying
 import Arenas
 import Building
 import Blueprints
+import Checkouts
 import Controls
 import Devices
 import GamepadModels
@@ -20,13 +21,12 @@ import Readers
 import ReplayedDevices
 import ReplayFiles
 import Replays
-import Running
 import Sessions
 import Shell
+import Stores
 import TextInput
 import Texts
 import Views
-import Workspace
 
 const people: u32 = ReplayFiles.gamepads_most
 const gamepad: [u8; 32] = layout(Gamepads.Gamepad)
@@ -77,10 +77,10 @@ export positional fn replay(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     }
   }
   if file == "" { return refuse("name the file of a replay", "", "") }
-  let bytes = m.read(file) else { return Workspace.cannot(&m, "read", file) }
+  let bytes = m.read(file) else { return Checkouts.cannot(&m, "read", file) }
   if not Identities.is_replay(bytes = bytes) {
     let head = stack(ReplayFiles.Head)
-    if not Running.is_right(&m, file, bytes, &head) { return 1 }
+    if not Stores.is_right(&m, file, bytes, &head) { return 1 }
     let r = stack(ReplayFiles.Reader)
     let _ = r.check(bytes, stack(ReplayFiles.Head))
     Shell.say(m.room.joined([m.shown(file), " is right: ", m.room.decimal(r.last_tick()), " ticks of"]))
@@ -96,11 +96,11 @@ export positional fn replay(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     Shell.say(text)
     return 0
   }
-  return if m.write(out, text, false) then 0 else Workspace.cannot(&m, "write", out)
+  return if m.write(out, text, false) then 0 else Checkouts.cannot(&m, "write", out)
 }
 
 positional fn refuse(first: [u8], second: [u8], third: [u8]) -> u32 {
-  return Workspace.refuse(first = first, second = second, third = third)
+  return Checkouts.refuse(first = first, second = second, third = third)
 }
 
 // The replay [bytes] of the file [path] as a text, or `none` once it said why there is none. The plan of its world lies
@@ -117,7 +117,7 @@ positional fn printed(m: &Shell.Shell, path: [u8], bytes: [u8]) -> [u8]? {
   let made = m.room.hex(head.rules)
   // The store says which of its plans has these rules ([Builds]).
   var digest = (m.read(m.room.joined([root, "/rules/", made])) else "")[0..64] else ""
-  if Building.lacking(&m, digest, objects) != "" {
+  if Stores.lacking(&m, digest, objects) != "" {
     let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([root, "/edit"])) else ""))
     while length(lines.rest) > 0 bound greatest(u32) {
       let line = lines.read_part('\n')

@@ -82,8 +82,11 @@ export fn open(ring: &Ring, now: u64) {
   ring.capacity = events_most
 }
 
+/// So many nanoseconds, in which the clock of the system counts, are a microsecond, in which the events do.
+export const microsecond = 1000
+
 /// The time of an event at [now], the clock of the system in nanoseconds.
-export fn time_at(ring: &Ring, now: u64) -> u32 { return wrap(u32(wrap(now - ring.opened) / 1000)) }
+export fn time_at(ring: &Ring, now: u64) -> u32 { return wrap(u32(wrap(now - ring.opened) / microsecond)) }
 
 /// Appends one event to [ring]. Returns `false` if it is full or not open. Call only from the thread that writes.
 export fn put(ring: &Ring, kind: Kind, code: u16, device: u32, value: i32, time: u32) -> bool {
@@ -128,6 +131,17 @@ export const contacts_most: u32 = PlayerDevices.touches_most
 export const composed_most: u32 = 256
 // One full ring can arrive while a previous paste is still waiting.
 const waiting_most: u32 = events_most * 2
+// Up to [PlayerDevices.presses_most] from each source, so removing a pad still leaves the first desk presses.
+const timed_most: u32 = PlayerDevices.presses_most * 2
+// With so many places left for changes only what is pressed is kept in full.
+const spare_changes: u32 = 20
+
+/// How a [Kind.motion] counts: so many steps for a turn, and so many for 1 g.
+export const turn_steps = 1 << 18
+export const gravity_steps = 4096
+// [Controls.turning] counts 65,536 for a turn, each so many of [turn_steps], and no event more than so many of those.
+const told_step = turn_steps >> 16
+const most_turn = 100000
 
 /// A finger, the tip of a pen or the mouse. [sort] is none where nobody touches.
 export struct Contact {
@@ -138,7 +152,7 @@ export struct Contact {
   ended: bool = false
   is_told: bool = false        // Whether [Controls] knows of it, by the number [finger].
   finger: u8 in 0..Controls.fingers = 0
-  force: u16 = 65535
+  force: u16 = PlayerDevices.whole
   x: i32 = 0
   y: i32 = 0
   from_x: i32 = 0
@@ -180,9 +194,8 @@ export struct Slot {
   contacts: Contacts           /// Fingers on the touchpads of the gamepad.
   /// All that happened since the last [rest], in its order.
   changes: [Controls.Change; changes_most]
-  // Up to eight from each source, so removing a pad still leaves the first eight desk presses.
-  timed: [Controls.Change; 16]
-  recorded: u32 in 0..=16
+  timed: [Controls.Change; timed_most]
+  recorded: u32 in 0..=timed_most
   count: u32 in 0..=changes_most
   rested_at: u32
 }
@@ -329,7 +342,11 @@ export fn mine_of(state: &Connected, player: u32 in 0..4, now: u32) -> Bindings.
   let slot = &state.entries[player]
   let from = slot.asked_at
   slot.asked_at = now
-  let given = state.focus.told_of(player = player, from = from, span = clamp(wrap(now - from), 1, 100000000))
+  let given = state.focus.told_of(
+    player = player,
+    from = from,
+    span = clamp(wrap(now - from), 1, Bindings.longest_tick),
+  )
   state.renew()
   return given
 }
@@ -407,7 +424,7 @@ positional fn goes(state: &Connected, player: u32 in 0..4, event: &Event) {
 
 positional fn elapsed(s: &Slot, time: u32) -> u32 {
   let past = wrap(time - s.rested_at)
-  return if past >= 0x80000000 then 0 else past
+  return if past >= Controls.half_round then 0 else past
 }
 
 // The binding stream can fill with motion alone. Keep the earliest presses separately, stable on ties.
@@ -415,7 +432,7 @@ positional fn record(s: &Slot, press: Controls.Change) {
   let pad = Bindings.on_pad(press.control)
   let at = s.elapsed(press.time)
   var same: u32 = 0
-  var last: u32 in 0..=16 = s.recorded
+  var last: u32 in 0..=timed_most = s.recorded
   for i in 0..s.recorded {
     if Bindings.on_pad(s.timed[i].control) == pad {
       same += 1
@@ -424,13 +441,13 @@ positional fn record(s: &Slot, press: Controls.Change) {
   }
   var place = s.recorded
   if same >= PlayerDevices.presses_most {
-    if last >= 16 or s.elapsed(s.timed[last].time) <= at { return }
+    if last >= timed_most or s.elapsed(s.timed[last].time) <= at { return }
     place = last
-  } else if s.recorded < 16 {
+  } else if s.recorded < timed_most {
     s.recorded += 1
   }
-  if place >= 16 { return }
-  for k in 0..16 {
+  if place >= timed_most { return }
+  for k in 0..timed_most {
     if place == 0 or s.elapsed(s.timed[place - 1].time) <= at { break }
     s.timed[place] = s.timed[place - 1]
     place -= 1
@@ -447,7 +464,7 @@ positional fn note(s: &Slot, control: u32 in 0..Controls.most, value: i32, time:
       if one.control != control { continue }
       let x = i32(Controls.lower(one.value)) + Controls.lower(value)
       let y = i32(Controls.upper(one.value)) + Controls.upper(value)
-      if abs(x) > 32767 or abs(y) > 32767 { continue }
+      if abs(x) > Controls.full or abs(y) > Controls.full { continue }
       one.value = Controls.pair(x, y)
       return
     }
@@ -457,8 +474,7 @@ positional fn note(s: &Slot, control: u32 in 0..Controls.most, value: i32, time:
     if let i = last {
       if i >= changes_most { return }
       let was = s.changes[i].value
-      // With 20 places left only what is pressed is kept in full.
-      if (sides(was) == sides(value) or s.count + 20 > changes_most) {
+      if (sides(was) == sides(value) or s.count + spare_changes > changes_most) {
         s.changes[i].value = value
         return
       }
@@ -520,7 +536,7 @@ positional fn changed(s: &Slot, event: &Event) {
     }
     axis {
       // Clamp out -32768 so axis magnitudes stay symmetric (`spec/arithmetic.md` §2).
-      let to = clamp(event.value, -32767, 32767)
+      let to = clamp(event.value, -Controls.full, Controls.full)
       let axis = Axis(event.code) else { return }
       if axis == .left_trigger or axis == .right_trigger {
         let nth: u32 = if axis == .left_trigger then 0 else 1
@@ -561,7 +577,7 @@ positional fn changed(s: &Slot, event: &Event) {
       one.from_x = one.x
       one.from_y = one.y
     }
-    force { s.contacts.force = u16(clamp(event.value, 0, 65535)) }
+    force { s.contacts.force = u16(clamp(event.value, 0, PlayerDevices.whole)) }
     power {
       s.power = GamepadModels.Power(event.code) else .unknown
       s.charge = u8(clamp(event.value, 0, 100))
@@ -582,11 +598,13 @@ positional fn moves(s: &Slot, code: u32, value: i32, time: u32) {
     sat(s.turned[1] += y)
     // To the right is against the turn around an axis that goes up, and so is down against that around x. A change counts
     // in 1/65,536 of a turn, and what is less waits.
-    let across = clamp(s.rest_turns[0] - y, -100000, 100000)
-    let along = clamp(s.rest_turns[1] - x, -100000, 100000)
-    s.rest_turns[0] = across % 4
-    s.rest_turns[1] = along % 4
-    if across / 4 != 0 or along / 4 != 0 { s.note(Controls.turning, Controls.pair(across / 4, along / 4), time) }
+    let across = clamp(s.rest_turns[0] - y, -most_turn, most_turn)
+    let along = clamp(s.rest_turns[1] - x, -most_turn, most_turn)
+    s.rest_turns[0] = across % told_step
+    s.rest_turns[1] = along % told_step
+    if across / told_step != 0 or along / told_step != 0 {
+      s.note(Controls.turning, Controls.pair(across / told_step, along / told_step), time)
+    }
   }
   if code == 1 { sat(s.turned[2] += x) }
 }
@@ -598,7 +616,7 @@ positional fn leave(s: &Slot) {
   s.recorded = 0
   for i in 0..total {
     let press = s.timed[i]
-    if Bindings.on_pad(press.control) or s.recorded == 16 { continue }
+    if Bindings.on_pad(press.control) or s.recorded == timed_most { continue }
     s.timed[s.recorded] = press
     s.recorded += 1
   }
@@ -643,7 +661,7 @@ positional fn touched(c: &Contacts, event: &Event) -> u32 in 0..contacts_most? {
       else event.value & 0xFFFF)
   let y = i32(if sort == .finger or sort == .pen or sort == .mouse then i32(Controls.upper(event.value))
       else (event.value >> 16) & 0xFFFF)
-  let force = c.force else 65535
+  let force = c.force else PlayerDevices.whole
   c.force = none
   if phase == .begin and own == none {
     let free = first(for i in 0..contacts_most where c.all[i].sort == .none) else { return none }
@@ -723,7 +741,7 @@ positional fn touch(state: &Connected, event: &Event) {
   let keys = &state.keys
   let slot = &state.entries[0]
   if event.kind == .force {
-    keys.contacts.force = u16(clamp(event.value, 0, 65535))
+    keys.contacts.force = u16(clamp(event.value, 0, PlayerDevices.whole))
     return
   }
   let phase = event.code >> 10
@@ -851,9 +869,14 @@ positional fn type_or_point(state: &Connected, event: &Event) {
   keys.here = true
 }
 
+/// An event of a wheel has so much for a step, as Windows has it (`WHEEL_DELTA`).
+export const wheel_step = 120
+// So many steps at once are told.
+const most_wheel = 8
+
 // Each step of a wheel is a press. One that turns without steps gives a press with each event.
 positional fn steps(s: &Slot, control: u32 in 0..Controls.most, value: i32, time: u32) {
-  for k in 0..clamp(abs(i64(value)) / 120, 1, 8) { s.note(control, 1, time) }
+  for k in 0..clamp(abs(i64(value)) / wheel_step, 1, most_wheel) { s.note(control, 1, time) }
 }
 
 // The mouse as a contact while its left button is down.
@@ -911,10 +934,13 @@ fn scalar_of(value: i32, count: u32) -> u32 in 0..Utf8.scalar_end? {
   return one.scalar
 }
 
+// The control character behind the signs of ASCII.
+const delete: u32 = 0x7F
+
 // Takes what is typed.
 positional fn write(k: &Keys, event: &Event) {
   if event.kind == .letter {
-    if event.code >= 128 { return }
+    if event.code >= length(k.letters.of) { return }
     k.letters.of[event.code] = u32(clamp(event.value, 0, i32(Utf8.scalar_end - 1)))
     let word = (event.code >> 6) & 1
     k.told[word] = k.told[word] | (1u64 << (event.code & 63))
@@ -934,7 +960,7 @@ positional fn write(k: &Keys, event: &Event) {
     return
   }
   // Keys that write nothing send control characters. They are told as keys.
-  if scalar < ' ' or scalar == 0x7F { return }
+  if scalar < ' ' or scalar == delete { return }
   if k.typed >= waiting_most {
     sat(k.missed += 1)
     return
@@ -948,7 +974,7 @@ export fn type_from(k: &Keys) -> u32 in 0..Utf8.scalar_end? {
   if k.typed == 0 { return none }
   let scalar = k.waiting[k.first % waiting_most]
   k.first = wrap(k.first + 1) % waiting_most
-  k.typed = sat(k.typed - 1)
+  k.typed = k.typed - 1
   if scalar >= Utf8.scalar_end { return none }
   return scalar
 }
@@ -988,17 +1014,17 @@ fn by_finger(state: &Connected, now: u32, no_mouse: bool) -> Played {
   for i in 0..contacts_most {
     let one = &keys.contacts.all[i]
     if (one.sort != .finger and not (no_mouse and one.sort == .mouse)) or one.ended { continue }
-    count = sat(count + 1)
+    count = count + 1
     if let was = oldest {
-      if was < contacts_most and wrap(one.since - keys.contacts.all[was].since) < 0x80000000 { continue }
+      if was < contacts_most and wrap(one.since - keys.contacts.all[was].since) < Controls.half_round { continue }
     }
     oldest = i
   }
   if let i = oldest {
     if i < contacts_most {
       let one = &keys.contacts.all[i]
-      as.x = (i64(one.x) - one.from_x) * 32767 / reach
-      as.y = (i64(one.y) - one.from_y) * 32767 / reach
+      as.x = (i64(one.x) - one.from_x) * Controls.full / reach
+      as.y = (i64(one.y) - one.from_y) * Controls.full / reach
     }
   }
   if count > 1 { as.buttons = .east }
@@ -1008,7 +1034,9 @@ fn by_finger(state: &Connected, now: u32, no_mouse: bool) -> Played {
   return as
 }
 
-positional fn part(value: i64) -> fixed64 in -1..=1 { return fixed64(clamp(value, -32767, 32767)) / 32767 }
+positional fn part(value: i64) -> fixed64 in -1..=1 {
+  return fixed64(clamp(value, -Controls.full, Controls.full)) / Controls.full
+}
 
 /// The gamepad of [player]. For the first one a finger on the screen stands for one too, and with [all] also the keys
 /// and the mouse, for a world that has no seat for them.
@@ -1030,8 +1058,8 @@ export fn gamepad_of(state: &Connected, player: u32 in 0..4, now: u32, all: bool
         let bit = 1u64 << (it.key & 63)
         if state.keys.struck[word] & bit != 0 { pressed = pressed | it.button }
         if state.keys.down[word] & bit == 0 { continue }
-        x = sat(x + i64(it.x) * 32767)
-        y = sat(y + i64(it.y) * 32767)
+        x = sat(x + i64(it.x) * Controls.full)
+        y = sat(y + i64(it.y) * Controls.full)
         buttons = buttons | it.button
       }
     }
@@ -1042,9 +1070,9 @@ export fn gamepad_of(state: &Connected, player: u32 in 0..4, now: u32, all: bool
     left_stick = left,
     right_stick = (part(Controls.lower(slot.sticks[1])), part(Controls.upper(slot.sticks[1]))),
     left_trigger = if buttons & .left_trigger != .none and slot.triggers[0] == 0 then 1
-        else clamp(fixed64(clamp(slot.triggers[0], 0, 32767)) / 32767, 0, 1),
+        else clamp(fixed64(clamp(slot.triggers[0], 0, Controls.full)) / Controls.full, 0, 1),
     right_trigger = if buttons & .right_trigger != .none and slot.triggers[1] == 0 then 1
-        else clamp(fixed64(clamp(slot.triggers[1], 0, 32767)) / 32767, 0, 1),
+        else clamp(fixed64(clamp(slot.triggers[1], 0, Controls.full)) / Controls.full, 0, 1),
     buttons = buttons,
     pressed = pressed,
   )
@@ -1075,18 +1103,18 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
       id = one.id,
       begins = one.began,
       ends = one.ended,
-      x = u16(clamp(one.x, 0, 65535)),
-      y = u16(clamp(one.y, 0, 65535)),
+      x = u16(clamp(one.x, 0, PlayerDevices.whole)),
+      y = u16(clamp(one.y, 0, PlayerDevices.whole)),
       force = one.force,
       cancelled = one.cancelled,
     )
-    count = sat(count + 1)
+    count = count + 1
   }
   let span = max(u64(wrap(now - slot.rested_at)), 1)
   let presses = stack([u32; PlayerDevices.presses_most])
   for i in 0..min(slot.recorded, PlayerDevices.presses_most) {
     let one = slot.timed[i]
-    let at = min(u64(slot.elapsed(one.time)) * 65536 / span, 65535)
+    let at = min(u64(slot.elapsed(one.time)) * PlayerDevices.press_steps / span, PlayerDevices.press_steps - 1)
     presses[i] = PlayerDevices.pressed(control = clamp(one.control, 1, Controls.most - 1), at = u16(at))
   }
   devices.presses = (presses[0], presses[1], presses[2], presses[3])
@@ -1115,7 +1143,7 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
         force = one.force,
         cancelled = one.cancelled,
       )
-      count = sat(count + 1)
+      count = count + 1
     }
   }
   devices.touches = (touches[0], touches[1], touches[2], touches[3])
@@ -1125,30 +1153,30 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
 }
 
 // A place of the window in 1/65,535 of the picture that has the focus of the first player.
-positional fn place_of(state: &Connected, x: i32, y: i32) -> u32x2 in 0..=65535 {
+positional fn place_of(state: &Connected, x: i32, y: i32) -> u32x2 in 0..=PlayerDevices.whole {
   if state.focus.count == 0 { return (in_window(x, state.width), in_window(y, state.height)) }
   let at = state.focus.on_holder(window = state.size_of(), point = (x, y))
-  return (u32(floor(clamp(at.x, 0, 1) * 65535)), u32(floor(clamp(at.y, 0, 1) * 65535)))
+  return (u32(floor(clamp(at.x, 0, 1) * PlayerDevices.whole)), u32(floor(clamp(at.y, 0, 1) * PlayerDevices.whole)))
 }
 positional fn in_window(at: i32, size: u32) -> u16 {
   if size <= 1 { return 0 }
-  return u16(clamp(i64(at) * 65535 / (i64(size) - 1), 0, 65535))
+  return u16(clamp(i64(at) * PlayerDevices.whole / (i64(size) - 1), 0, PlayerDevices.whole))
 }
 
 positional fn motion_of(s: &Slot) -> PlayerDevices.Motion {
   let m = &s.motion
   return PlayerDevices.Motion(
-    turned = (fixed64(s.turned[0]) / 262144, fixed64(s.turned[1]) / 262144, fixed64(s.turned[2]) / 262144),
+    turned = (fixed64(s.turned[0]) / turn_steps, fixed64(s.turned[1]) / turn_steps, fixed64(s.turned[2]) / turn_steps),
     pull = (
-      fixed64(Controls.upper(m[1])) / 4096,
-      fixed64(Controls.lower(m[2])) / 4096,
-      fixed64(Controls.upper(m[2])) / 4096
+      fixed64(Controls.upper(m[1])) / gravity_steps,
+      fixed64(Controls.lower(m[2])) / gravity_steps,
+      fixed64(Controls.upper(m[2])) / gravity_steps
     ),
     pose = (
-      unit64(fixed64(Controls.lower(m[3])) / 32767),
-      unit64(fixed64(Controls.upper(m[3])) / 32767),
-      unit64(fixed64(Controls.lower(m[4])) / 32767),
-      unit64(fixed64(Controls.upper(m[4])) / 32767)
+      unit64(fixed64(Controls.lower(m[3])) / Controls.full),
+      unit64(fixed64(Controls.upper(m[3])) / Controls.full),
+      unit64(fixed64(Controls.lower(m[4])) / Controls.full),
+      unit64(fixed64(Controls.upper(m[4])) / Controls.full)
     ),
   )
 }
@@ -1231,7 +1259,10 @@ export fn given_of(
   if player == 0 {
     let finger = if has_fingers then Played() else by_finger(state = &state, now = now, no_mouse = false)
     let to = if finger.x == 0 and finger.y == 0 then slot.sticks[0]
-        else Controls.pair(clamp(finger.x, -32767, 32767), clamp(finger.y, -32767, 32767))
+        else Controls.pair(
+          clamp(finger.x, -Controls.full, Controls.full),
+          clamp(finger.y, -Controls.full, Controls.full),
+        )
     if reader.sticks[0] != to { tells(&reader, binds, Controls.left_stick, to, now) }
     for nth in 0u32..2 {
       let one = Gamepads.Buttons(1u32 << nth)
@@ -1245,7 +1276,7 @@ export fn given_of(
   reader.take(
     binds = binds,
     from = slot.rested_at,
-    span = clamp(wrap(now - slot.rested_at), 1, 100000000),
+    span = clamp(wrap(now - slot.rested_at), 1, Bindings.longest_tick),
     given = &given,
   )
   given.took = slot.took
@@ -1324,7 +1355,13 @@ export fn rest(state: &Connected, player: u32 in 0..4, now: u32) {
 
 struct Trial { ring: Ring state: Connected }
 positional fn says(t: &Trial, kind: Kind, code: u32 in 0..=65535, device: u32, value: i32, at: u32) {
-  let _ = t.ring.put(kind = kind, code = u16(code), device = device, value = value, time = wrap(at * 1000))
+  let _ = t.ring.put(
+    kind = kind,
+    code = u16(code),
+    device = device,
+    value = value,
+    time = wrap(at * Controls.millisecond),
+  )
 }
 positional fn takes(t: &Trial) -> bool { return t.ring.take(&t.state) }
 positional fn begins(t: &Trial) { t.ring.open(0) }

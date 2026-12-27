@@ -1,0 +1,28 @@
+/// A decimal beside a whole number makes a formula, of the fixed-point type of the place or of `fixed64`.
+module DecimalsBesideWholeNumbers
+positional fn above(n: i16) -> fixed64 { return n + 0.125 }
+positional fn named(n: i16) -> fixed64 {
+  let x = n * 0.125
+  return x
+}
+positional fn within(a: fixed64, n: i16) -> bool { return a <= n + 0.125 }
+positional fn before(a: fixed64, n: i16) -> bool { return n + 0.125 >= a }
+positional fn nearest(n: i16) -> i16 { return round(n * 0.125) }
+positional fn short(n: i16 in 0..=1) -> unit64 { return n * 0.5 }
+positional fn lanes(n: i16x2) -> fixed64x2 { return n * 0.5 }
+positional fn limits(a: fixed64, n: i16) -> fixed64 { return clamp(a, n - 0.125, n + 0.125) }
+positional fn whole(a: fixed64x2, n: i32x2) -> fixed64x2 { return a + n }
+
+example {
+  above(3) == 3.125
+  named(3) == 0.375
+  within(3.125, 3)
+  not within(3.25, 3)
+  before(3.125, 3)
+  nearest(12) == 2
+  short(1) == 0.5
+  lanes((3, -5)) == (1.5, -2.5)
+  limits(9, 2) == 2.125
+  limits(2, 2) == 2
+  whole((0.5, 1), (3, -4)) == (3.5, -3)
+}

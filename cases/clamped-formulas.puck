@@ -1,0 +1,29 @@
+/// A `clamp` between the ends of its place takes the exact number of a formula, whatever steps that counts, and is
+/// rounded once.
+module ClampedFormulas
+struct Way { by: fixed64x2 in -1..=1 }
+positional fn halved(way: unit64x2) -> Way { return Way(by = clamp(way * 0.5)) }
+positional fn alone(way: unit64) -> fixed64 in -1..=1 { return clamp(way * 0.5) }
+positional fn lanes(way: fixed64x2) -> fixed64x2 in -1..=1 { return clamp(way * 0.5) }
+positional fn tenths(n: fixed64) -> fixed64 in 0..=0.5 { return clamp(n * 0.3) }
+positional fn small(n: unit64) -> unit64 in 0..=0.5 { return clamp(n * 3) }
+positional fn named(n: fixed64) -> fixed64 in 0..=0.5 {
+  let third: fixed64 in 0..=0.25 = clamp(n / 3)
+  return third
+}
+positional fn counted(n: i32) -> i32 in 0..=5 { return clamp(n + 1) }
+
+example {
+  halved((1, 0)).by == (0.5, 0)
+  alone(1) == 0.5
+  lanes((1, -3)) == (0.5, -1)
+  tenths(1) == 0.3
+  tenths(9) == 0.5
+  small(0.125) == 0.375
+  small(1) == 0.5
+  small(-1) == 0
+  named(0.375) == 0.125
+  named(1) == 0.25
+  counted(7) == 5
+  counted(1) == 2
+}

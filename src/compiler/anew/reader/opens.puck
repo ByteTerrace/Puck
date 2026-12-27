@@ -1,0 +1,283 @@
+/// Types that a declaration leaves open, as `where T in any` says it. A type with such in it is one as any other, and
+/// [closed] puts those that a call or a place gives in place of them.
+///
+///     export fn push(to: &List(T), item: T, from: &Memory.Source) -> bool where T in zeroed
+///     let _ = Growable.push(to = &numbers, item = 5, from = &room)      // T is what the elements of `numbers` are
+///
+/// Which types that are stands in a list of theirs, a run as [Types.Type.given]. For each, what a view, a reference or
+/// a struct holds decides ([reads]), then the values, which have to agree, then what the place asks for.
+module Opens
+import Amounts
+import Bounds
+import Core
+import Desks
+import Kinds
+import Types
+import Views
+
+const nowhere: u32 = Core.nowhere
+
+/// Whether something in [type] is left open.
+export positional fn is_open(desk: &Desks.Desk, type: u32) -> bool {
+  return desk.row(type).traits & .open != .none
+}
+
+/// Whether [one] and [other] are the same declaration, whatever types they are given.
+export positional fn is_one(desk: &Desks.Desk, one: u32, other: u32) -> bool {
+  let a = desk.row(one).is
+  let b = desk.row(other).is
+  return a.form == b.form and a.name == b.name and a.home == b.home and (a.form == .record or a.form == .choice)
+}
+
+/// [type] with the types [with] in place of those that it leaves open, by their numbers. What a written type has to
+/// keep to is asked of it at [node] too.
+export positional fn closed(desk: &Desks.Desk, type: u32, with: [u32], node: u32) -> u32 {
+  let _ = node
+  if not is_open(&desk, type) { return type }
+  return nested_closed(&desk, type, with) else desk.unknown
+}
+
+positional fn nested_closed(
+  desk: &Desks.Desk,
+  type: u32,
+  with: [u32],
+) -> u32 depth Desks.most_nested bound greatest(u32) {
+  var is = desk.row(type).is
+  if is.form == .open { return with[is.count] else type }
+  if desk.row(type).traits & .open == .none { return type }
+  if is.of != 0 { is.of = nested_closed(&desk, is.of, with) else desk.unknown }
+  if is.form == .plain and is.marks & .follows != .none and not is_open(&desk, is.of) {
+    // `secret_as(B, u32)`, where `B` is said now: a secret if that is one.
+    let hides = desk.row(is.of).traits & .hides != .none
+    is.marks = is.marks & ~.follows
+    if hides { is.marks = is.marks | .secret }
+    is.of = 0
+  }
+  if is.by != 0 {
+    let was = Amounts.by(&desk, type)
+    let now = stack([u32; 2])
+    for k in 0..min(length(was), 2) {
+      now[k] = if was[k] == 0 then 0 else (nested_closed(&desk, was[k], with) else desk.unknown)
+    }
+    if is.form == .measure {
+      let made = Amounts.worked(&desk, Amounts.op_of(is), now[0], now[1], false)
+      return if made == 0 then desk.unknown else made
+    }
+    is = Amounts.closed(&desk, is, now[0..min(length(was), 2)])
+  }
+  if is.form == .record or is.form == .choice or is.form == .behaviour or is.form == .entry {
+    let types = &desk.types[0] else { return type }
+    let was = types.parts(is.parts)
+    let parts: &[Types.Part] = desk.room.zeros(length(was))
+    for k in 0..min(length(parts), length(was)) {
+      parts[k] = was[k]
+      parts[k].type = nested_closed(&desk, was[k].type, with) else desk.unknown
+      if was[k].by != 0 {
+        parts[k].by = nested_closed(&desk, was[k].by, with) else desk.unknown
+        if let count = Amounts.known(&desk, parts[k].by) {
+          parts[k].by = 0
+          let bytes = stack([u8; 32])
+          Views.write_number(&bytes, 0, 32, u256(count))
+          parts[k].start = desk.run(bytes)
+        }
+      }
+      if was[k].bits != 0 { parts[k].bits = nested_closed(&desk, was[k].bits, with) else desk.unknown }
+    }
+    if is.facts != 0 { is.facts = moved_facts(&desk, is.facts, was, parts) }
+    is.parts = types.enter_parts(parts)
+  }
+  if is.given != 0 {
+    let was = desk.types_in(is.given)
+    let given: &[u32] = desk.room.zeros(length(was))
+    for k in 0..min(length(given), length(was)) { given[k] = nested_closed(&desk, was[k], with) else desk.unknown }
+    is.given = desk.list_of(given)
+  }
+  return desk.typed(is)
+}
+
+// The [facts] of a struct with the members [was], which are the members [now]: a fact names an atom of a member by its
+// number there, and a member can have more of them now.
+positional fn moved_facts(desk: &Desks.Desk, facts: u32, was: [Types.Part], now: [Types.Part]) -> u32 {
+  let types = &desk.types[0] else { return facts }
+  let all: &[Types.Part] = desk.room.zeros(length(types.parts(facts)))
+  for k in 0..length(all) {
+    let one = types.parts(facts)[k] else { break }
+    let bytes = desk.room.copy(types.run(one.start))
+    for nth in 0..Types.fact_terms(bytes) {
+      let term = Types.fact_term(bytes, nth)
+      let a = (was[term.member] else Types.Part()).type
+      let b = (now[term.member] else Types.Part()).type
+      if a != b { Types.move_fact_term(&bytes, nth, types.atom_in(a, b, term.atom)) }
+    }
+    all[k] = one
+    all[k].start = desk.run(bytes)
+  }
+  return types.enter_parts(all)
+}
+
+/// What the arguments of one call say of the types that its function leaves open. What says it exactly, as the elements
+/// of a view, goes before what only gives a value, and that before what the place of the result asks for.
+export struct Taking {
+  given: &[u32]             /// The type for each, or 0,
+  /// and how surely: 3 for one that is exact, 2 for a value, 1 for the place, and 0 for a sum that can leave its type.
+  sure: &[u8]
+  clash: u32                /// The first of them that two arguments say differently, or [Core.nowhere],
+  other: u32                /// and what the second one said.
+}
+
+/// Begins with nothing said of [count] types.
+export positional fn begin(t: &Taking, desk: &Desks.Desk, count: u64) {
+  t.given = desk.room.zeros(count)
+  t.sure = desk.room.zeros(count)
+  t.clash = nowhere
+}
+
+/// Whether each has a type.
+export positional fn is_whole(t: &Taking) -> bool { return all(for one in t.given { one != 0 }) }
+
+/// Notes that [type] stands for the open type with the number [open].
+export positional fn note(t: &Taking, open: u32, type: u32, sure: u8) {
+  let had = t.given[open] else { return }
+  if had != 0 and had != type and (t.sure[open] else 0) == sure and t.clash == nowhere {
+    t.clash = open
+    t.other = type
+  }
+  if had != 0 and (t.sure[open] else 0) >= sure { return }
+  t.given[open] = type else { return }
+  t.sure[open] = sure else { return }
+}
+
+/// Reads what [said], the type of an argument, says of what [takes], the type of its parameter, leaves open.
+export positional fn reads(t: &Taking, desk: &Desks.Desk, takes: u32, said: u32, sure: u8) {
+  nested_reads(&t, &desk, takes, said, sure) else { return }
+}
+
+positional fn differ_in_count(desk: &Desks.Desk, a: u32, b: u32) -> bool {
+  let x = desk.row(a).is
+  let y = desk.row(b).is
+  return x.form == .view and y.form == .view and x.of == y.of and x.marks & ~.sized == y.marks & ~.sized
+}
+
+positional fn nested_reads(
+  t: &Taking,
+  desk: &Desks.Desk,
+  takes: u32,
+  said: u32,
+  sure: u8,
+) depth Desks.most_nested bound greatest(u32) {
+  if not is_open(&desk, takes) or not desk.is_known(said) { return }
+  let to = desk.row(takes).is
+  let from = desk.row(said).is
+  if to.form == .open {
+    if to.marks & .number != .none { return }
+    let type = bare(&desk, said, sure)
+    // Views that differ only in how many elements they show meet as one that does not say it, as two texts do.
+    let had = t.given[to.count] else { return }
+    if had != 0 and had != type and differ_in_count(&desk, had, type) {
+      var is = desk.row(type).is
+      is.marks = is.marks & ~.sized
+      is.count = 0
+      t.given[to.count] = desk.typed(is) else { return }
+      return
+    }
+    // Of two values of whole numbers one of whose types has all of the other's, the type is that one.
+    if had != 0 and had != type and sure == 2 and (t.sure[to.count] else 0) == sure {
+      let wide = wider_whole(&desk, had, type)
+      if wide != 0 {
+        t.given[to.count] = wide else { return }
+        return
+      }
+    }
+    t.note(to.count, type, sure)
+    return
+  }
+  if to.form == .maybe {
+    nested_reads(&t, &desk, to.of, if from.form == .maybe then from.of else said, sure) else { return }
+    return
+  }
+  if to.form == .plain {
+    if to.marks & .follows != .none { nested_reads(&t, &desk, to.of, said, 1) else { return } }
+    if to.by != 0 and from.form == .plain { reads_ends(&t, &desk, to.by, from.by, takes, said) }
+    return
+  }
+  let shows = to.form == .view or to.form == .array
+  if shows and (from.form == .view or from.form == .array or from.form == .table) {
+    nested_reads(&t, &desk, to.of, from.of, 3) else { return }
+    let of = Amounts.by(&desk, takes)
+    if length(of) == 1 {
+      let own = Amounts.by(&desk, said)
+      let is_sized = from.form != .view or from.marks & .sized != .none
+      if is_sized {
+        reads_number(&t, &desk, of[0], if length(own) == 1 then own[0] else Amounts.number(&desk, from.count))
+      }
+    }
+    return
+  }
+  if to.form == .reference {
+    nested_reads(&t, &desk, to.of, if from.form == .reference then from.of else said, 3) else { return }
+    return
+  }
+  if (to.form == .record or to.form == .choice) and is_one(&desk, takes, said) {
+    let wants = desk.types_in(to.given)
+    let has = desk.types_in(from.given)
+    for k in 0..min(length(wants), length(has)) {
+      if Amounts.is_one(&desk, wants[k]) {
+        reads_number(&t, &desk, wants[k], has[k])
+      } else {
+        nested_reads(&t, &desk, wants[k], has[k], 3) else { return }
+      }
+    }
+  }
+}
+
+// Which of the types [a] and [b] of single whole numbers has all numbers of the other, or 0 if neither does.
+positional fn wider_whole(desk: &Desks.Desk, a: u32, b: u32) -> u32 {
+  let x = desk.row(a).is
+  let y = desk.row(b).is
+  if x.form != .plain or y.form != .plain or x.lanes != 1 or y.lanes != 1 or x.low != 0 or y.low != 0 { return 0 }
+  if not x.kind.is_integer() or not y.kind.is_integer() { return 0 }
+  if Bounds.full(x.kind).within(Bounds.full(y.kind)) { return b }
+  return if Bounds.full(y.kind).within(Bounds.full(x.kind)) then a else 0
+}
+
+// Reads what the number [said] says of [takes], where that is a number left open.
+positional fn reads_number(t: &Taking, desk: &Desks.Desk, takes: u32, said: u32) {
+  let to = desk.row(takes).is
+  if to.form == .open { t.note(to.count, said, 3) }
+}
+
+// The same for the ends [by] of a number, whose limits are those of [said].
+positional fn reads_ends(t: &Taking, desk: &Desks.Desk, by: u32, own: u32, takes: u32, said: u32) {
+  let wants = Amounts.listing(&desk, by)
+  let has = Amounts.listing(&desk, own)
+  let ends = desk.limits(said)
+  let _ = takes
+  if length(wants) != 2 or desk.row(said).is.low == 0 { return }
+  if wants[1] != 0 {
+    let open = desk.row(wants[1]).is
+    let known: u32 = if length(has) == 2 and has[1] != 0 then has[1]
+        else Amounts.number(&desk, clamp(ends.high.near(), 0, greatest(u32)))
+    if open.form == .open {
+      t.note(open.count, known, 3)
+    } else if open.form == .measure {
+      // `0..N` ends one below `N`.
+      let parts = Amounts.listing(&desk, open.by)
+      let is_less = length(parts) == 2 and Amounts.op_of(open) == .subtract and Amounts.known(&desk, parts[1]) == 1
+      let first = if length(parts) == 2 then desk.row(parts[0]).is else Types.Type()
+      if is_less and first.form == .open {
+        t.note(first.count, Amounts.worked(&desk, .add, known, Amounts.number(&desk, 1), false), 3)
+      }
+    }
+  }
+}
+
+/// The type that a value of [type] stands for where a type is left open: a number goes without the range of its place,
+/// unless what holds it says that range [sure].
+export positional fn bare(desk: &Desks.Desk, type: u32, sure: u8) -> u32 {
+  var is = desk.row(type).is
+  if sure == 3 or is.form != .plain or is.low == 0 { return type }
+  is.low = 0
+  is.high = 0
+  is.by = 0
+  return desk.typed(is)
+}

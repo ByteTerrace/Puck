@@ -15,6 +15,53 @@ const absolute: u16 = 3
 const dropped: u16 = 3
 /// How many codes of keys and buttons there are.
 export const codes: u32 = 0x300
+/// How many codes of axes there are.
+export const axes: u32 = 64
+
+// Buttons and keys as `input-event-codes.h` names them. Some drivers give paddles the codes from
+// BTN_TRIGGER_HAPPY1 on, and that of Valve gives its touchpads and the button with three dots codes of a joystick.
+const key_back: u32 = 158
+const key_record: u32 = 167
+const key_homepage: u32 = 172
+const btn_thumb: u32 = 0x121
+const btn_thumb2: u32 = 0x122
+const btn_base: u32 = 0x126
+const btn_a: u32 = 0x130
+const btn_b: u32 = 0x131
+const btn_x: u32 = 0x133
+const btn_y: u32 = 0x134
+const btn_tl: u32 = 0x136
+const btn_tr: u32 = 0x137
+const btn_tl2: u32 = 0x138
+const btn_tr2: u32 = 0x139
+const btn_select: u32 = 0x13A
+const btn_start: u32 = 0x13B
+const btn_mode: u32 = 0x13C
+const btn_thumbl: u32 = 0x13D
+const btn_thumbr: u32 = 0x13E
+const btn_dpad_up: u32 = 0x220
+const btn_dpad_down: u32 = 0x221
+const btn_dpad_left: u32 = 0x222
+const btn_dpad_right: u32 = 0x223
+const btn_gripl: u32 = 0x224
+const btn_gripr: u32 = 0x225
+const btn_gripl2: u32 = 0x226
+const btn_gripr2: u32 = 0x227
+const btn_trigger_happy: u32 = 0x2C0
+// Axes: the pedals, which can be triggers, the cross, and the second pair of pulls, which are the triggers and shoulders
+// of a controller of Valve.
+const abs_z: u32 = 2
+const abs_rx: u32 = 3
+const abs_ry: u32 = 4
+const abs_rz: u32 = 5
+const abs_gas: u32 = 9
+const abs_brake: u32 = 10
+const abs_hat0x: u32 = 0x10
+const abs_hat0y: u32 = 0x11
+const abs_hat1x: u32 = 0x12
+const abs_hat1y: u32 = 0x13
+const abs_hat2x: u32 = 0x14
+const abs_hat2y: u32 = 0x15
 
 /// The range of an axis, as `struct input_absinfo` has it.
 export struct Range { value: i32 = 0 low: i32 = 0 high: i32 = 0 fuzz: i32 = 0 flat: i32 = 0 resolution: i32 = 0 }
@@ -49,27 +96,34 @@ export enum Outcome: u8 {
   again = 2       /// Events were lost. Everything has to be asked for again ([reload]).
 }
 
-positional fn has(all: [u64; 12], code: u32 in 0..codes) -> bool { return (all[code >> 6] >> (code & 63)) & 1 != 0 }
+positional fn has(all: [u64; codes / 64], code: u32 in 0..codes) -> bool {
+  return (all[code >> 6] >> (code & 63)) & 1 != 0
+}
 
 /// Begins with a gamepad. [held] says which keys it can have, [can] which axes, and [ranges] has those.
 export fn open(
   p: &Gamepad,
-  held: [u64; 12],
+  held: [u64; codes / 64],
   can: u64,
-  ranges: [Range; 64],
+  ranges: [Range; axes],
   vendor: u16,
   is_steam: bool,
   by_label: bool,
 ) {
   // With an axis for the right stick of its own, the triggers can be where that would be else.
-  let has_right = can & (1 << 3) != 0 and can & (1 << 4) != 0
-  let left_pull = if can & (1 << 0x15) != 0 then 0x15u32 else if not has_right or can & (1 << 10) != 0 then 10 else 2
-  let right_pull = if can & (1 << 0x14) != 0 then 0x14u32 else if not has_right or can & (1 << 9) != 0 then 9 else 5
+  let has_right = can & (1 << abs_rx) != 0 and can & (1 << abs_ry) != 0
+  let left_pull = if can & (1 << abs_hat2y) != 0 then abs_hat2y
+      else if not has_right or can & (1 << abs_brake) != 0 then abs_brake
+      else abs_z
+  let right_pull = if can & (1 << abs_hat2x) != 0 then abs_hat2x
+      else if not has_right or can & (1 << abs_gas) != 0 then abs_gas
+      else abs_rz
   let wanted = stack([
-    0u32, 1, if has_right then 3 else 2, if has_right then 4 else 5, left_pull, right_pull, 0x13, 0x12, 0x10, 0x11
+    0u32, 1, if has_right then abs_rx else abs_z, if has_right then abs_ry else abs_rz, left_pull, right_pull,
+    abs_hat1y, abs_hat1x, abs_hat0x, abs_hat0y
   ])
   for k in 0..roles {
-    let code = wanted[k] & 63
+    let code = wanted[k] & (axes - 1)
     let range = ranges[code]
     p.axes[k] = Heard(
       is_there = can & (1u64 << code) != 0 and range.high > range.low,
@@ -84,7 +138,7 @@ export fn open(
   // on that axis and on that of the cross, which has only three places.
   for k in 0u32..2 {
     let one = &p.axes[u32(u8(Role.left_shoulder)) + k]
-    if has(held, 0x136 + k) or one.low < 0 { one.is_there = false }
+    if has(held, btn_tl + k) or one.low < 0 { one.is_there = false }
   }
   if p.axes[8].high > 1 {
     p.axes[8].is_there = false
@@ -94,63 +148,63 @@ export fn open(
   p.is_microsoft = vendor == GamepadModels.microsoft
   p.by_place = vendor == GamepadModels.sony or vendor == GamepadModels.nintendo
   p.by_label = by_label
-  p.has_left_pull = not p.axes[4].is_there and has(held, 0x138)
-  p.has_right_pull = not p.axes[5].is_there and has(held, 0x139)
+  p.has_left_pull = not p.axes[4].is_there and has(held, btn_tl2)
+  p.has_right_pull = not p.axes[5].is_there and has(held, btn_tr2)
 }
 
 // The button that a code is.
 positional fn button_of(p: &Gamepad, code: u32) -> Gamepads.Buttons {
   match code {
-    0x130 { return if p.by_label then .east else .south }
-    0x131 { return if p.by_label then .south else .east }
-    0x133, 0x134 {
-      let is_upper = (code == 0x133) == p.by_place
+    btn_a { return if p.by_label then .east else .south }
+    btn_b { return if p.by_label then .south else .east }
+    btn_x, btn_y {
+      let is_upper = (code == btn_x) == p.by_place
       return if is_upper != p.by_label then .north else .west
     }
-    0x136 { return .left_shoulder }
-    0x137 { return .right_shoulder }
-    0x13A, 158 { return .back }
-    0x13B { return .start }
-    0x13C, 172 { return .guide }
-    0x13D { return .left_stick }
-    0x13E { return .right_stick }
-    167 { return .capture }
-    0x220 { return .up }
-    0x221 { return .down }
-    0x222 { return .left }
-    0x223 { return .right }
+    btn_tl { return .left_shoulder }
+    btn_tr { return .right_shoulder }
+    btn_select, key_back { return .back }
+    btn_start { return .start }
+    btn_mode, key_homepage { return .guide }
+    btn_thumbl { return .left_stick }
+    btn_thumbr { return .right_stick }
+    key_record { return .capture }
+    btn_dpad_up { return .up }
+    btn_dpad_down { return .down }
+    btn_dpad_left { return .left }
+    btn_dpad_right { return .right }
     // With two on each side the first pair is the upper one.
-    0x224 { return .left_paddle }
-    0x225 { return .right_paddle }
-    0x226 { return .left_paddle_low }
-    0x227 { return .right_paddle_low }
+    btn_gripl { return .left_paddle }
+    btn_gripr { return .right_paddle }
+    btn_gripl2 { return .left_paddle_low }
+    btn_gripr2 { return .right_paddle_low }
     else { }
   }
   if p.is_microsoft {
     match code {
-      0x2C4 { return .right_paddle }
-      0x2C5 { return .right_paddle_low }
-      0x2C6 { return .left_paddle }
-      0x2C7 { return .left_paddle_low }
+      btn_trigger_happy + 4 { return .right_paddle }
+      btn_trigger_happy + 5 { return .right_paddle_low }
+      btn_trigger_happy + 6 { return .left_paddle }
+      btn_trigger_happy + 7 { return .left_paddle_low }
       else { return .none }
     }
   }
   if not p.is_valve { return .none }
   return match code {
-    0x121 { .touchpad_left }
-    0x122 { .touchpad }
-    0x126 { .quick }
-    0x2C0 { .left_paddle }
-    0x2C1 { .right_paddle }
-    0x2C2 { .left_paddle_low }
-    0x2C3 { .right_paddle_low }
+    btn_thumb { .touchpad_left }
+    btn_thumb2 { .touchpad }
+    btn_base { .quick }
+    btn_trigger_happy { .left_paddle }
+    btn_trigger_happy + 1 { .right_paddle }
+    btn_trigger_happy + 2 { .left_paddle_low }
+    btn_trigger_happy + 3 { .right_paddle_low }
     else { .none }
   }
 }
 
 positional fn set(p: &Gamepad, code: u32, down: bool) {
-  if code == 0x138 { p.left_pull = down }
-  if code == 0x139 { p.right_pull = down }
+  if code == btn_tl2 { p.left_pull = down }
+  if code == btn_tr2 { p.right_pull = down }
   let one = p.button_of(code)
   p.buttons = if down then p.buttons | one else p.buttons & ~one
 }
@@ -174,12 +228,12 @@ export fn hear(p: &Gamepad, type: u16, code: u16, value: i32) -> Outcome {
 }
 
 /// Takes everything anew: the keys that are down now, and where the axes are.
-export fn reload(p: &Gamepad, down: [u64; 12], ranges: [Range; 64]) {
+export fn reload(p: &Gamepad, down: [u64; codes / 64], ranges: [Range; axes]) {
   p.buttons = .none
   p.left_pull = false
   p.right_pull = false
   for code in 0..codes { if has(down, code) { p.set(code, true) } }
-  for k in 0..roles { p.axes[k].value = ranges[p.axes[k].code & 63].value }
+  for k in 0..roles { p.axes[k].value = ranges[p.axes[k].code & (axes - 1)].value }
   // The kernel says 0 for an axis that has told nothing yet. On one that begins there that is a corner, which no thumb
   // reaches in both ways at once.
   for k in 0u32..2 {
@@ -201,25 +255,25 @@ positional fn stick(p: &Gamepad, first: u32 in 0..=2) -> i32 {
   if not x.is_there or not y.is_there { return 0 }
   return Controls.pair(centred(x.value, x.low, x.high), centred(y.value, y.low, y.high))
 }
-positional fn centred(value: i32, low: i32, high: i32) -> i32 in -32767..=32767 {
+positional fn centred(value: i32, low: i32, high: i32) -> i32 in -Controls.full..=Controls.full {
   let middle = middle_of(low, high)
   let below = i32(i64(middle) - low) else 0
   let above = i32(i64(high) - middle) else 0
   return GamepadReports.calibrated(value, middle, below, above)
 }
-positional fn far(p: &Gamepad, k: u32 in 0..roles) -> u16 in 0..=32767 {
+positional fn far(p: &Gamepad, k: u32 in 0..roles) -> u16 in 0..=Controls.full {
   let one = &p.axes[k]
   if not one.is_there { return 0 }
-  let rest = i32(clamp(min(i64(one.low) + one.flat, i64(one.high) - 1), -2147483648, 2147483647))
+  let rest = i32(clamp(min(i64(one.low) + one.flat, i64(one.high) - 1), least(i32), greatest(i32)))
   return GamepadReports.pulled(one.value, rest, one.high)
 }
 
 /// What the gamepad does now, with [power] and [charge] of its battery.
 export fn report_of(p: &Gamepad, power: GamepadModels.Power, charge: u8 in 0..=100) -> GamepadReports.Report {
   var all = p.buttons
-  // Half of the way presses a shoulder that has no button.
-  if p.far(6) >= 16384 { all = all | .left_shoulder }
-  if p.far(7) >= 16384 { all = all | .right_shoulder }
+  // A pull that counts as a press presses a shoulder that has no button.
+  if p.far(6) >= Controls.goes_down { all = all | .left_shoulder }
+  if p.far(7) >= Controls.goes_down { all = all | .right_shoulder }
   if p.axes[8].is_there {
     if p.axes[8].value < 0 { all = all | .left }
     if p.axes[8].value > 0 { all = all | .right }
@@ -232,14 +286,14 @@ export fn report_of(p: &Gamepad, power: GamepadModels.Power, charge: u8 in 0..=1
     buttons = all,
     left = p.stick(0),
     right = p.stick(2),
-    left_trigger = if p.has_left_pull then (if p.left_pull then 32767 else 0) else p.far(4),
-    right_trigger = if p.has_right_pull then (if p.right_pull then 32767 else 0) else p.far(5),
+    left_trigger = if p.has_left_pull then (if p.left_pull then Controls.full else 0) else p.far(4),
+    right_trigger = if p.has_right_pull then (if p.right_pull then Controls.full else 0) else p.far(5),
     power = power,
     charge = charge,
   )
 }
 
-struct Trial { p: Gamepad held: [u64; 12] ranges: [Range; 64] }
+struct Trial { p: Gamepad held: [u64; codes / 64] ranges: [Range; axes] }
 positional fn can(t: &Trial, code: u32 in 0..codes) { t.held[code >> 6] = t.held[code >> 6] | (1u64 << (code & 63)) }
 positional fn says(t: &Trial, type: u16, code: u16, value: i32) -> GamepadReports.Report {
   let _ = t.p.hear(type = type, code = code, value = value)
@@ -284,7 +338,7 @@ example {
   t.ranges[9] = Range(high = 1023)
   t.ranges[10] = Range(high = 1023)
   t.p.open(held = t.held, can = 0x627, ranges = t.ranges, vendor = 0x045E, is_steam = false, by_label = false)
-  t.p.reload(down = stack([u64; 12]), ranges = t.ranges)
+  t.p.reload(down = stack([u64; codes / 64]), ranges = t.ranges)
   t.p.report_of(power = .battery, charge = 40) == GamepadReports.Report(power = .battery, charge = 40)
   t.says(3, 5, 0).right == Controls.pair(0, -32767) and t.says(3, 9, 1023).right_trigger == 32767
   t.says(1, 0x2C7, 1).buttons == .left_paddle_low and t.says(1, 167, 1).buttons & .capture != .none

@@ -1,0 +1,470 @@
+/// The short sequences of A64 that the encoder, the routines and the thunks write: a number, a place in memory, a jump
+/// by a condition, and the two that are long, a division of two words by one and the square root of two words. Each
+/// notes its instructions in [Arm64Assembler]; none knows of values, steps or frames.
+///
+/// `x16` and `x17` hold an address or a number on the way, and `x14` and `x15` are the encoder's (`spec/arm64.md` §2).
+/// `x18` is never named.
+module Arm64Moves
+import Arm64Assembler
+import Arm64Instructions
+import Features
+import Lists
+import Unwinding
+
+/// Where so many steps of a frame stand from: [Unwinding.Change] with its two places as labels, whose bytes are known
+/// only once all is assembled.
+export struct Mark { from: u32 at: u32 stands: u8 part: u8 ends: bool }
+
+/// An instruction that names memory of the buffer [buffer] of the frame, or its address, at a label.
+export struct Naming { at: u32 buffer: u32 }
+
+/// The sequences that are noted.
+export struct Work {
+  steps: Lists.List(Unwinding.Step)  /// How the frames are made,
+  marks: Lists.List(Mark)            /// and where how much of one stands.
+  full: u8                           /// The steps of the whole frame of a function,
+  tells: bool                        /// Whether it is noted what names a buffer, for the last check for secrets,
+  named: u32                         /// the buffer and 1 that the next instructions name, or 0,
+  names: Lists.List(Naming)          /// and all that did.
+  returned: bool                     /// and whether it was given back and the code behind has it still.
+  n: Arm64Assembler.Notes
+  wrong: bool          /// Whether an instruction was asked for that the table does not have.
+  features: Features.Features  /// What the processor has beside its oldest instructions,
+  lacks: u32           /// and the row and 1 of the first instruction asked for that it does not have.
+}
+
+/// Conditions, by their numbers (Arm ARM C1.2.4). The opposite of one differs in the lowest bit.
+export const eq: u32 = 0
+export const ne: u32 = 1
+export const hs: u32 = 2
+export const lo: u32 = 3
+export const mi: u32 = 4
+export const pl: u32 = 5
+export const vs: u32 = 6
+export const vc: u32 = 7
+export const hi: u32 = 8
+export const ls: u32 = 9
+export const ge: u32 = 10
+export const lt: u32 = 11
+export const gt: u32 = 12
+export const le: u32 = 13
+
+/// The registers of a text: the frame pointer, the return address, zero or the stack pointer as the instruction says,
+/// and the two for an address and a number on the way.
+export const fp: u32 = 29
+export const lr: u32 = 30
+export const zr: u32 = 31
+export const sp: u32 = 31
+export const at: u32 = 16
+export const by: u32 = 17
+const t: u32 = 15
+const most: u64 = 0x7FFFFFFFFFFFFFFF
+const u: u32 = 8
+
+positional fn row(text: [u8]) -> u16 { return Arm64Instructions.row_of(text) }
+
+positional fn run(number: u64) -> u32 { return Arm64Instructions.run_for(number, true) else 0 }
+
+const add_i: u16 = row("add Pd,Pn,Ui,Lh")
+const sub_i: u16 = row("sub Pd,Pn,Ui,Lh")
+const subs_i: u16 = row("subs Rd,Pn,Ui,Lh")
+const add_r: u16 = row("add Rd,Rn,Rm,Yh")
+const adds_r: u16 = row("adds Rd,Rn,Rm,Yh")
+const sub_r: u16 = row("sub Rd,Rn,Rm,Yh")
+const subs_r: u16 = row("subs Rd,Rn,Rm,Yh")
+const add_e: u16 = row("add Pd,Pn,Em,Oo")
+const sub_e: u16 = row("sub Pd,Pn,Em,Oo")
+const sbcs: u16 = row("sbcs Rd,Rn,Rm")
+const and_i: u16 = row("and Pd,Rn,Ki")
+const orr_i: u16 = row("orr Pd,Rn,Ki")
+const and_r: u16 = row("and Rd,Rn,Rm,Yh")
+const orr_r: u16 = row("orr Rd,Rn,Rm,Yh")
+const orn_r: u16 = row("orn Rd,Rn,Rm,Yh")
+const eor_r: u16 = row("eor Rd,Rn,Rm,Yh")
+const movn: u16 = row("movn Rd,Ui,Mh")
+const movz: u16 = row("movz Rd,Ui,Mh")
+const movk: u16 = row("movk Rd,Ui,Mh")
+const adrp: u16 = row("adrp Xd,Ai*")
+const sbfm: u16 = row("sbfm Xd,Xn,#r,#s")
+const ubfm: u16 = row("ubfm Xd,Xn,#r,#s")
+const udiv: u16 = row("udiv Rd,Rn,Rm")
+const lslv: u16 = row("lslv Rd,Rn,Rm")
+const lsrv: u16 = row("lsrv Rd,Rn,Rm")
+const clz: u16 = row("clz Rd,Rn")
+const madd: u16 = row("madd Rd,Rn,Rm,Ra")
+const msub: u16 = row("msub Rd,Rn,Rm,Ra")
+const umulh: u16 = row("umulh Xd,Xn,Xm")
+const csel: u16 = row("csel Rd,Rn,Rm,Cc")
+const csinc: u16 = row("csinc Rd,Rn,Rm,Cc")
+const b: u16 = row("b Ji")
+const bl: u16 = row("bl Ji")
+const b_if: u16 = row("b. Cc,Ji")
+const cbz: u16 = row("cbz Rd,Ji")
+const cbnz: u16 = row("cbnz Rd,Ji")
+const udf: u16 = row("udf #i")
+const loads: [u16; 8] = [
+  row("ldrb Wd,[n+U*1]"),
+  row("ldrh Wd,[n+U*2]"),
+  row("ldr Wd,[n+U*4]"),
+  row("ldr Xd,[n+U*8]"),
+  row("ldrsb Xd,[n+U*1]"),
+  row("ldrsh Xd,[n+U*2]"),
+  row("ldrsw Xd,[n+U*4]"),
+  row("ldr Xd,[n+U*8]")
+]
+const near_loads: [u16; 8] = [
+  row("ldurb Wd,[n+I*1]"),
+  row("ldurh Wd,[n+I*1]"),
+  row("ldur Wd,[n+I*1]"),
+  row("ldur Xd,[n+I*1]"),
+  row("ldursb Xd,[n+I*1]"),
+  row("ldursh Xd,[n+I*1]"),
+  row("ldursw Xd,[n+I*1]"),
+  row("ldur Xd,[n+I*1]")
+]
+const stores: [u16; 4] = [row("strb Wd,[n+U*1]"), row("strh Wd,[n+U*2]"), row("str Wd,[n+U*4]"), row("str Xd,[n+U*8]")]
+const near_stores: [u16; 4] = [
+  row("sturb Wd,[n+I*1]"),
+  row("sturh Wd,[n+I*1]"),
+  row("stur Wd,[n+I*1]"),
+  row("stur Xd,[n+I*1]")
+]
+// The same of vector registers, for 4, 8 and 16 bytes.
+const vector_loads: [u16; 3] = [row("ldr Sd,[n+U*4]"), row("ldr Dd,[n+U*8]"), row("ldr Qd,[n+U*16]")]
+const near_vector_loads: [u16; 3] = [row("ldur Sd,[n+I*1]"), row("ldur Dd,[n+I*1]"), row("ldur Qd,[n+I*1]")]
+const vector_stores: [u16; 3] = [row("str Sd,[n+U*4]"), row("str Dd,[n+U*8]"), row("str Qd,[n+U*16]")]
+const near_vector_stores: [u16; 3] = [row("stur Sd,[n+I*1]"), row("stur Dd,[n+I*1]"), row("stur Qd,[n+I*1]")]
+
+// ---- Instructions
+
+/// A label at this place.
+export positional fn here(w: &Work) -> u32 {
+  let label = w.n.new_label()
+  w.n.bind(label)
+  return label
+}
+
+/// Says the next step of the frame of the part [part].
+export positional fn declare(w: &Work, does: Unwinding.Does, register: u32, part: u8, bytes: u32) {
+  let step = Unwinding.Step(does = does, register = wrap(u8(register & 0xFF)), part = part, bytes = bytes)
+  w.n.room.push(&w.steps, step)
+}
+
+/// Says that [count] steps of [part] stand behind the instructions from the label [from] to here, the last of which
+/// makes or undoes one. It [ends] the function if only such and a return follow.
+export positional fn stands(w: &Work, from: u32, count: u8, part: u8, ends: bool) {
+  let to = w.here()
+  w.n.room.push(&w.marks, Mark(from = from, at = to, stands = count, part = part, ends = ends))
+}
+
+/// The same where no instruction makes the difference, only the place in the code.
+export positional fn stands_here(w: &Work, count: u8, part: u8) {
+  let to = w.here()
+  w.n.room.push(&w.marks, Mark(from = to, at = to, stands = count, part = part, ends = false))
+}
+
+/// Notes the instruction of the [row] with [values] in its [fields].
+export positional fn i(w: &Work, row: u16, fields: [u8], values: [u32]) {
+  if row >= length(Arm64Instructions.rows) {
+    w.wrong = true
+    return
+  }
+  let own = Arm64Instructions.rows[row] else { return }
+  if w.lacks == 0 and not Features.has(w.features, own.needs) { w.lacks = sat(u32(row) + 1) }
+  w.n.put(Arm64Instructions.made(row, fields, values))
+}
+
+/// The same by the text of a row, for those that are asked for in one place.
+export positional fn by_name(w: &Work, text: [u8], fields: [u8], values: [u32]) { w.i(row(text), fields, values) }
+
+positional fn wide_bit(wide: bool) -> u32 { return if wide then 1 else 0 }
+
+/// One of three registers, on 64 bits if [wide] and else on 32, whose result has zeros above.
+export positional fn rrr(w: &Work, row: u16, wide: bool, d: u32, n: u32, m: u32) {
+  w.i(row, "fdnm", [wide_bit(wide), d, n, m])
+}
+
+/// One of two.
+export positional fn rr(w: &Work, row: u16, wide: bool, d: u32, n: u32) { w.i(row, "fdn", [wide_bit(wide), d, n]) }
+
+/// `mov d, n` of general registers.
+export positional fn move(w: &Work, d: u32, n: u32) { if d != n { w.i(orr_r, "fdnm", [1, d, zr, n]) } }
+
+/// Has [d] hold [value]: by a run of ones, or by its parts of 16 bits (Arm ARM C3.5.3, C3.5.4).
+export positional fn set_number(w: &Work, d: u32, value: u64) {
+  var zeros: u32 = 0
+  var ones: u32 = 0
+  for k in 0..4 {
+    let part = (value >> (16 * k)) & 0xFFFF
+    if part == 0 { zeros += 1 }
+    if part == 0xFFFF { ones += 1 }
+  }
+  if zeros < 3 and ones < 3 {
+    if let run = Arm64Instructions.run_for(value, true) {
+      w.i(orr_i, "fdni", [1, d, zr, run])
+      return
+    }
+  }
+  let turned = ones > zeros
+  let rest: u64 = if turned then 0xFFFF else 0
+  var begun = false
+  for k: u32 in 0..4 {
+    let part: u32 = wrap(u32((value >> (16 * k)) & 0xFFFF))
+    if part == rest { continue }
+    if not begun {
+      w.i(if turned then movn else movz, "fdih", [1, d, if turned then part ^ 0xFFFF else part, k])
+    } else {
+      w.i(movk, "fdih", [1, d, part, k])
+    }
+    begun = true
+  }
+  if not begun { w.i(if turned then movn else movz, "fdih", [1, d, 0, 0]) }
+}
+
+// Notes that the instruction which comes next names the buffer that is said.
+positional fn names_it(w: &Work) {
+  if w.tells and w.named != 0 { w.n.room.push(&w.names, Naming(at = w.here(), buffer = sat(w.named - 1))) }
+}
+
+/// Has [d] hold [n] and [value] more. Either may be the stack pointer.
+export positional fn add_number(w: &Work, d: u32, n: u32, value: i64) {
+  let size: u64 = wrap(u64(abs(value)))
+  let row = if value < 0 then sub_i else add_i
+  if size < 4096 {
+    if size != 0 or d != n {
+      w.names_it()
+      w.i(row, "fdni", [1, d, n, wrap(u32(size))])
+    }
+  } else if size < 1 << 24 {
+    if size & 0xFFF == 0 { w.names_it() }
+    w.i(row, "fdnih", [1, d, n, wrap(u32(size >> 12)), 1])
+    if size & 0xFFF != 0 {
+      w.names_it()
+      w.i(row, "fdni", [1, d, d, wrap(u32(size & 0xFFF))])
+    }
+  } else {
+    w.set_number(by, size)
+    w.names_it()
+    w.i(if value < 0 then sub_e else add_e, "fdnmo", [1, d, n, by, 3])
+  }
+}
+
+positional fn log(bytes: u32) -> u32 in 0..=4 { return clamp(tzcnt(max(bytes, 1)), 0, 4) }
+
+// Reads or writes at [base] and [past] bytes with the rows [far], which count the place in [bytes], or [near].
+positional fn reach(w: &Work, far: u16, near: u16, r: u32, base: u32, past: i64, bytes: u32) {
+  let size: i64 = max(bytes, 1)
+  let is_far = past >= 0 and past % size == 0 and past / size < 4096
+  if not is_far and (past < -256 or past >= 256) {
+    w.add_number(at, base, past)
+    w.names_it()
+    w.i(far, "dni", [r, at, 0])
+    return
+  }
+  w.names_it()
+  if is_far {
+    w.i(far, "dni", [r, base, wrap(u32(past / size))])
+  } else {
+    w.i(near, "dni", [r, base, wrap(u32(wrap(u64(past)) & 0x1FF))])
+  }
+}
+
+/// Reads 1, 2, 4 or 8 [bytes] at [base] and [past] bytes into [r], with zeros above them or with their sign.
+export positional fn read(w: &Work, r: u32, base: u32, past: i64, bytes: u32, signed: bool) {
+  let k = log(bytes) + (if signed then 4 else 0)
+  if bytes > 8 { w.wrong = true }
+  w.reach(loads[k] else udf, near_loads[k] else udf, r, base, past, bytes)
+}
+
+/// Writes the low [bytes] of [r] there.
+export positional fn write(w: &Work, r: u32, base: u32, past: i64, bytes: u32) {
+  let k = log(bytes)
+  if bytes > 8 { w.wrong = true }
+  w.reach(stores[k] else udf, near_stores[k] else udf, r, base, past, bytes)
+}
+
+/// Reads 4, 8 or 16 [bytes] into the vector register [v], with zeros above them,
+export positional fn read_vector(w: &Work, v: u32, base: u32, past: i64, bytes: u32) {
+  let k = min(sat(log(bytes) - 2), 2)
+  w.reach(vector_loads[k], near_vector_loads[k], v, base, past, bytes)
+}
+
+/// or writes them.
+export positional fn write_vector(w: &Work, v: u32, base: u32, past: i64, bytes: u32) {
+  let k = min(sat(log(bytes) - 2), 2)
+  w.reach(vector_stores[k], near_vector_stores[k], v, base, past, bytes)
+}
+
+/// Goes on at [label].
+export positional fn jump(w: &Work, label: u32) { w.n.jump(Arm64Instructions.begin(b), .jump, label) }
+
+/// Goes on there if the condition [c] holds.
+export positional fn jump_if(w: &Work, c: u32, label: u32) {
+  w.n.jump(Arm64Instructions.made(b_if, "c", [c]), .near, label)
+}
+
+/// Goes on there if [r] is zero, or if it is not.
+export positional fn jump_if_zero(w: &Work, r: u32, wide: bool, is_zero: bool, label: u32) {
+  w.n.jump(Arm64Instructions.made(if is_zero then cbz else cbnz, "fd", [wide_bit(wide), r]), .near, label)
+}
+
+/// `cmp n, m`, and `cmp n, #number` for one below 4096.
+export positional fn compare(w: &Work, wide: bool, n: u32, m: u32) { w.rrr(subs_r, wide, zr, n, m) }
+export positional fn compare_number(w: &Work, wide: bool, n: u32, value: u32) {
+  w.i(subs_i, "fdni", [wide_bit(wide), zr, n, value])
+}
+
+/// [d] is [n] if [c] holds, and else [m].
+export positional fn choose(w: &Work, wide: bool, d: u32, n: u32, m: u32, c: u32) {
+  w.i(csel, "fdnmc", [wide_bit(wide), d, n, m, c])
+}
+
+/// [d] is 1 if [c] holds, and else 0.
+export positional fn set(w: &Work, d: u32, c: u32) { w.i(csinc, "fdnmc", [1, d, zr, zr, c ^ 1]) }
+
+/// `lsl`, `lsr` and `asr` of 64 bits by a number below 64 (Arm ARM C6.2.212, C6.2.215, C6.2.17).
+export positional fn shift_left(w: &Work, d: u32, n: u32, count: u32) {
+  w.i(ubfm, "dnrs", [d, n, (64 - count) & 63, 63 - (count & 63)])
+}
+export positional fn shift_right(w: &Work, d: u32, n: u32, count: u32, signed: bool) {
+  w.i(if signed then sbfm else ubfm, "dnrs", [d, n, count & 63, 63])
+}
+
+/// Has [r] hold the address of [symbol] and [past] bytes (`spec/arm64.md` §2).
+export positional fn address_of(w: &Work, r: u32, symbol: u32, past: i32) {
+  w.n.link(Arm64Instructions.made(adrp, "d", [r]), .page, symbol, past)
+  w.n.link(Arm64Instructions.made(add_i, "fdn", [1, r, r]), .low, symbol, past)
+}
+
+// One digit of 32 bits of [divide_words] in [q]: the quotient of `x1` by the upper half of the divisor, made less while
+// it is too great for the lower half and the next digit of the dividend, which is the upper half of `x0` if [first]
+// and else the lower one. What is left with that digit is in `x1` after it.
+positional fn divide_digit(w: &Work, q: u32, first: bool) {
+  let again = w.n.new_label()
+  let lower = w.n.new_label()
+  let fits = w.n.new_label()
+  w.rrr(udiv, true, q, 1, 4)
+  w.i(msub, "fdnma", [1, 7, q, 4, 1])
+  w.n.bind(again)
+  w.shift_right(16, q, 32, false)
+  w.jump_if_zero(16, true, false, lower)
+  w.i(madd, "fdnma", [1, 16, q, 5, zr])
+  if first { w.shift_right(17, 0, 32, false) } else { w.i(ubfm, "dnrs", [17, 0, 0, 31]) }
+  w.i(orr_r, "fdnmhs", [1, 17, 17, 7, 0, 32])
+  w.compare(true, 16, 17)
+  w.jump_if(ls, fits)
+  w.n.bind(lower)
+  w.i(sub_i, "fdni", [1, q, q, 1])
+  w.rrr(add_r, true, 7, 7, 4)
+  w.shift_right(16, 7, 32, false)
+  w.jump_if_zero(16, true, true, again)
+  w.n.bind(fits)
+  if first { w.shift_right(17, 0, 32, false) } else { w.i(ubfm, "dnrs", [17, 0, 0, 31]) }
+  w.i(orr_r, "fdnmhs", [1, 17, 17, 1, 0, 32])
+  w.i(msub, "fdnma", [1, 1, q, 2, 17])
+}
+
+/// Two words by one word: `x1:x0` by `x2`, which is above `x1`. The quotient is in `x0` after it and what is left in
+/// `x1`; `x2` to `x8`, `x16` and `x17` change. The divisor moves up until its top bit is set, and the quotient comes in
+/// two digits of 32 bits, each by a division of the processor that is right or up to two too great (Warren, Hacker's
+/// Delight, 2nd ed., §9-4).
+export positional fn divide_words(w: &Work) {
+  let long = w.n.new_label()
+  let done = w.n.new_label()
+  w.jump_if_zero(1, true, false, long)
+  w.rrr(udiv, true, 3, 0, 2)
+  w.i(msub, "fdnma", [1, 1, 3, 2, 0])
+  w.move(0, 3)
+  w.jump(done)
+  w.n.bind(long)
+  w.rr(clz, true, 3, 2)
+  w.rrr(lslv, true, 2, 2, 3)
+  w.rrr(lslv, true, 1, 1, 3)
+  w.shift_right(4, 0, 1, false)
+  w.i(orn_r, "fdnm", [1, 5, zr, 3])
+  w.rrr(lsrv, true, 4, 4, 5)
+  w.rrr(orr_r, true, 1, 1, 4)
+  w.rrr(lslv, true, 0, 0, 3)
+  w.shift_right(4, 2, 32, false)
+  w.i(ubfm, "dnrs", [5, 2, 0, 31])
+  w.divide_digit(6, true)
+  w.divide_digit(8, false)
+  w.rrr(lsrv, true, 1, 1, 3)
+  w.i(add_r, "fdnmhs", [1, 0, 8, 6, 0, 32])
+  w.n.bind(done)
+}
+
+/// The square root of a number of two words in [low] and [high], in `x13`: rounded down, or to the nearest whole number
+/// if [nearest]. It is made of
+// whole numbers only (`spec/arm64.md` §4). The number moves up by an even count of bits until its upper word is full.
+// The root of that word comes by Newton's steps from above, a division by it gives the lower half of the root of both
+// words, which is right or 1 too much (P. Zimmermann, "Karatsuba Square Root", 1999, algorithm SqrtRem), and the root
+// moves down by half the count.
+export positional fn root_of_pair(w: &Work, low: u32, high: u32, nearest: bool) {
+  let top: u32 = 11
+  let bottom: u32 = 12
+  let back: u32 = 14
+  let d: u32 = 13
+  w.compare_number(true, high, 0)
+  w.choose(true, top, low, high, eq)
+  w.choose(true, bottom, zr, low, eq)
+  w.set_number(back, 32)
+  w.choose(true, back, back, zr, eq)
+  w.rr(clz, true, 16, top)
+  w.i(and_i, "fdni", [1, 16, 16, run(0xFFFFFFFFFFFFFFFE)])
+  w.shift_right(by, bottom, 1, false)
+  w.set_number(u, 63)
+  w.rrr(sub_r, true, u, u, 16)
+  w.rrr(lsrv, true, by, by, u)
+  w.rrr(lslv, true, top, top, 16)
+  w.rrr(orr_r, true, top, top, by)
+  w.rrr(lslv, true, bottom, bottom, 16)
+  w.shift_right(16, 16, 1, false)
+  w.rrr(add_r, true, back, back, 16)
+  // The root of the upper word, from the power of two above it downwards while a step makes it less.
+  w.rr(clz, true, u, top)
+  w.set_number(t, 65)
+  w.rrr(sub_r, true, u, t, u)
+  w.shift_right(u, u, 1, false)
+  w.set_number(t, 1)
+  w.rrr(lslv, true, t, t, u)
+  let again = w.n.new_label()
+  let found = w.n.new_label()
+  w.n.bind(again)
+  w.rrr(udiv, true, u, top, t)
+  w.rrr(add_r, true, u, u, t)
+  w.shift_right(u, u, 1, false)
+  w.compare(true, u, t)
+  w.jump_if(hs, found)
+  w.move(t, u)
+  w.jump(again)
+  w.n.bind(found)
+  // Half of what the root leaves and the next 32 bits, by the root, is the lower half: at most 32 ones.
+  w.i(msub, "fdnma", [1, 16, t, t, top])
+  w.shift_left(16, 16, 31)
+  w.shift_right(by, bottom, 33, false)
+  w.rrr(add_r, true, 16, 16, by)
+  w.rrr(udiv, true, u, 16, t)
+  w.set_number(by, 0xFFFFFFFF)
+  w.compare(true, u, by)
+  w.choose(true, u, u, by, lo)
+  w.i(add_r, "fdnmhs", [1, d, u, t, 0, 32])
+  // One less where its square is above the number.
+  w.i(madd, "fdnma", [1, 16, d, d, zr])
+  w.rrr(umulh, true, by, d, d)
+  w.compare(true, bottom, 16)
+  w.rrr(sbcs, true, by, top, by)
+  w.i(sub_i, "fdni", [1, 16, d, 1])
+  w.choose(true, d, 16, d, lo)
+  w.rrr(lsrv, true, d, d, back)
+  if nearest {
+    // One more where the number is above the root times the next number.
+    w.i(add_i, "fdni", [1, 16, d, 1])
+    w.i(madd, "fdnma", [1, by, d, 16, zr])
+    w.rrr(umulh, true, 16, d, 16)
+    w.compare(true, by, low)
+    w.rrr(sbcs, true, 16, 16, high)
+    w.i(csinc, "fdnmc", [1, d, d, d, hs])
+  }
+}
+

@@ -1132,13 +1132,13 @@ Node entries must list all transitive raw modules and platform implementations i
 `keep_stores(p)` keeps every store in front of it to what the address `p` leads to, as if somebody read it all there. Otherwise a function may leave out what it writes to a buffer of its own that nobody reads again, and zeros over a secret are such stores: [Secrets](../src/std/net/secrets.puck) wipes and erases with it. It takes no instruction, and makes the function `node`.
 
 `erase(&v)` writes zeros over all that a view shows, in any module, and no pass leaves them out, whoever reads them
-afterwards. A buffer of `stack(...)` whose type holds a [secret](secrets.md) needs no call: it is erased before every return.
+afterwards. So zeros have to be [a value](../cases/refused/SEC08-no-zero.puck) of its elements (`SEC08`). A buffer of `stack(...)` whose type holds a [secret](secrets.md) needs no call: it is erased before every return.
 `reveal(x)` gives a secret as a public value, a whole number of up to 64 bits, a truth value or a view of whole numbers.
 It stays a call in the machine code, so each place where a secret becomes public can be found there.
 
 `pause()` lets a little time pass and leaves its core to the thread beside it: call it in a loop that waits for another thread. It makes the function `node`. In the interpreter and in WebAssembly [no time passes](pir.md#36-steps-not-every-processor-has).
 
-`time_stamp()` reads the processor's time-stamp counter as a `u64` (`rdtsc`), with an `lfence` on each side, so that all before it is done and nothing behind it has begun: the difference of two of them is the time between them in ticks of that counter, which are not cycles of the core where its frequency changes. It is for programs that measure, such as [sametime](../tools/sametime/sametime.puck), and makes the function `node`. The interpreter and a page of the web give 0.
+`time_stamp()` reads the processor's time-stamp counter as a `u64` (`rdtsc`), with an `lfence` on each side, so that all before it is done and nothing behind it has begun: the difference of two of them is the time between them in ticks of that counter, which are not cycles of the core where its frequency changes. It is for programs that measure, such as [sametime](../tools/sametime/sametime.puck), and makes the function `node`. On ARM64 it is the counter of the system, which can give the same number twice. The interpreter and a page of the web give 0.
 
 `core_cycles()` reads in the same way the counter of the cycles that the core ran (APERF, by `rdpru`), which a processor of AMD has from Zen 2 on: guard it with CPUID leaf 8000_0008h, `ebx` bit 4, since it faults elsewhere. Where the clock of a core slows down or speeds up, the time-stamp counter goes on as before and this one follows the core, so it tells what the core did and not how long that took.
 Guard `cpuid`, `xcr0`, and SHA steps with [feature checks](pir.md#36-steps-not-every-processor-has) and host calls with the [HostTable check](abi.md#5-the-hosttable-v1). `const gamepad: [u8; 32] = layout(Gamepads.Gamepad)` names the hash of a seat's layout.

@@ -1,0 +1,19 @@
+/// A name without a type stands for a sum of one type however great that is. One of two types, or of more than sums,
+/// has to fit.
+module NamesOfTwoTypes
+fn mixed(a: u32, b: u8) -> bool {
+  let c = a + b  // says R001 "fits `u32`"
+  return c > 9
+}
+fn halved(a: u32, b: u32) -> bool {
+  let c = a + b / 2  // says R001 "fits `u32`"
+  return c > 9
+}
+fn chosen(a: u32, b: u32, is_both: bool) -> bool {
+  let c = if is_both then a + b else 3  // says R001 "fits `u32`"
+  return c > 9
+}
+fn right(a: u32, b: u32) -> bool {
+  let c = a - b + a * 3
+  return c < 0
+}

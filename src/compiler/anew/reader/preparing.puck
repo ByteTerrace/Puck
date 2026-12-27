@@ -1,0 +1,109 @@
+/// Works out the numbers in types that are more than a number, a name and what these add up to: `[u8; steps[3]]`, or
+/// `u32 in 0..=wrap(top * top)`. That takes the whole of what an expression can be ([Bodies]), which nothing that reads
+/// a type can call. So it is done before, and [Typing.constant] finds the numbers in [Subjects.Subject.worked].
+module Preparing
+import Bodies
+import Core
+import Edges
+import Lists
+import Operators
+import Reckoning
+import Settling
+import Subjects
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// Works out what stands in the types of [node], and writes it down. What is no constant stays as it is, and whoever
+/// reads the type tells it.
+export positional fn all(
+  c: &Writing.Writer,
+  node: u32,
+) {
+  c.s.worked.clear()
+  if node == nowhere { return }
+  for at in node..c.s.tree.node(node).next {
+    match c.s.kind(at) {
+      RangedType, Where { each(&c, at, 0) }
+      ArrayType {
+        each(&c, at, 1)
+        counts_by_name(&c, c.s.part(at, 1))
+      }
+      Bound, Between { each(&c, at, 0) }
+      else { }
+    }
+  }
+}
+
+// Tells a length [node] that a call gives. A number for a type comes by the name of a constant.
+positional fn counts_by_name(c: &Writing.Writer, node: u32) {
+  if node == nowhere or c.s.kind(node) != .Invoke or Typing.names_open(&c.s, node) { return }
+  let callee = c.s.first(node)
+  if c.s.kind(callee) != .Name or c.s.called(c.s.name(callee, 0)).means != .function { return }
+  // A length can be a call with numbers that are left open or with constants, so only one with numbers as they are
+  // written is told.
+  let args = c.s.part(node, 1)
+  for k in 0..c.s.count(args) {
+    let arg = c.s.part(args, k)
+    let value = c.s.part(arg, sat(c.s.count(arg) - 1))
+    if c.s.kind(value) != .Number { return }
+  }
+  c.s.tell(
+    .R013,
+    node,
+    "A numeric type argument needs a named constant\nhelp: Declare it with `const` and pass its name.\nplaceholder: 1",
+    "",
+    "",
+  )
+}
+
+positional fn each(
+  c: &Writing.Writer,
+  node: u32,
+  first: u32,
+) {
+  for k in first..c.s.count(node) { number(&c, c.s.part(node, k)) }
+}
+
+positional fn number(
+  c: &Writing.Writer,
+  node: u32,
+) {
+  let kind = c.s.kind(node)
+  let is_more = kind == .Binary or kind == .Invoke or kind == .Element or kind == .Conditional or kind == .Unary
+  if not is_more or Typing.names_open(&c.s, node) { return }
+  // Whatever is told of one that is no constant is told again where it is read.
+  let mark = c.s.book.mark()
+  if let known = Typing.constant(&c.s, node, .none) { if known.is_there or known.is_broken { c.s.book.cut(mark) return } }
+  Reckoning.begin(&c)
+  let from = c.draft.steps.count
+  c.draft.rests()
+  let found = Bodies.expression(&c, node, 0)
+  let settled_one = if found.is == .waiting then Bodies.settled(&c, found, 0, node) else found
+  let own = if settled_one.is == .place then Settling.load(&c, settled_one, node) else settled_one
+  var made = Subjects.Worked(node = node)
+  if own.is == .exact {
+    made.number = own.exact
+    made.is_there = true
+  } else if own.is == .value and Operators.is_whole(&c, own.type) {
+    // What takes code to work out, as a call, is run.
+    if let end = known_or_run(&c, own.value, from, node) {
+      made.number = c.s.m.exacts.of(end)
+      made.type = own.type
+      made.is_there = true
+    }
+  }
+  if made.is_there { Reckoning.to_prove(&c) }
+  c.s.book.cut(mark)
+  if made.is_there { c.s.work.push(&c.s.worked, made) }
+}
+
+// The number that the value [at] is, which was written since the step [from] for [node], or `none` while nobody knows
+// it. What takes code to work out, as a call, is run.
+positional fn known_or_run(c: &Writing.Writer, at: u32, from: u32, node: u32) -> Edges.End? {
+  if let known = c.draft.constant(at) { return known }
+  let all = stack(Lists.List(Edges.End))
+  if not Reckoning.run_or_ask(&c, at, from, node, &all) { return none }
+  return all.get(0)
+}

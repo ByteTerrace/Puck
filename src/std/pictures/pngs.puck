@@ -35,14 +35,17 @@ positional fn filtered(row: [u8], above: [u8], at: u64, filter: u32) -> u8 {
   return if filter == 2 then wrap(own - (above[at] else 0)) else own
 }
 
+/// The most pixels to a side.
+export const widest = 16384
+
 /// Returns the picture of [width] by [height] pixels whose bytes are [pixels], four for each, a row behind the other
 /// from the top, as a file in room of [r]. It is empty if there are fewer bytes than that or none, or if [r] has too
 /// little.
 export positional fn png(
   r: &Supplies.Supply,
   pixels: [u8],
-  width: u32 in 0..=16384,
-  height: u32 in 0..=16384,
+  width: u32 in 0..=widest,
+  height: u32 in 0..=widest,
   order: Order,
 ) -> [u8] {
   let line = u64(width) * 3
@@ -67,7 +70,7 @@ export positional fn png(
       var sum: u64 = 0
       for at in 0..line {
         let one = filtered(row, above, at, f)
-        sat(sum += min(one, wrap(0 - u64(one)) & 255))
+        sat(sum += min(one, wrap(0 - u64(one)) & greatest(u8)))
       }
       if sum < least {
         least = sum

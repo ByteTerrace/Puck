@@ -46,17 +46,22 @@ export positional fn along(c: Camera, push: fixed64x2 in -1..=1) -> fixed64x2 {
   return (right.x * push.x - right.y * push.y, right.y * push.x + right.x * push.y)
 }
 
+/// How far from the middle of a world a camera can go, how far a body goes in a second, and how many ticks that has.
+export const farthest = 65536
+export const fastest = 256
+export const most_ticks = 240
+
 /// One tick on, behind a body at [at] that goes [way] in a second, while the player pushes [look].
 export fn follow(
   c: Camera,
   style: Style,
-  at: fixed64x2 in -65536..=65536,
-  way: fixed64x2 in -256..=256,
+  at: fixed64x2 in -farthest..=farthest,
+  way: fixed64x2 in -fastest..=fastest,
   look: fixed64x2 in -1..=1,
-  ticks_per_second: u32 in 1..=240,
+  ticks_per_second: u32 in 1..=most_ticks,
 ) -> Camera {
   let right = right_of(turn = c.turn)
-  let aside = clamp(right.x * way.x + right.y * way.y, -256, 256)
+  let aside = clamp(right.x * way.x + right.y * way.y, -fastest, fastest)
   let turned = if look.x != 0 then look.x * style.hand else aside * style.behind
   let nodded = c.tilt + look.y * style.hand / 2 / ticks_per_second
   return Camera(
@@ -73,7 +78,7 @@ export fn follow(
 }
 
 /// The same camera, seen from a place that lies [by] away: for a body that goes over to another world.
-export fn moved(c: Camera, by: fixed64x2 in -65536..=65536) -> Camera {
+export fn moved(c: Camera, by: fixed64x2 in -farthest..=farthest) -> Camera {
   var there = c
   there.spot.position = there.spot.position + by
   there.spot.target = there.spot.target + by

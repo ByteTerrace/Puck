@@ -16,6 +16,7 @@
 raw module Each
 import Arenas
 import Cases
+import Checkouts
 import Commands
 import Coverage
 import Json
@@ -242,12 +243,12 @@ export positional fn work(m: &Shell.Shell, own: [u8], json: bool) -> u32 {
   Workspace.open_library(&m, &l)
   let folder = Paths.folder_of(own)
   let list = m.read(m.room.joined([folder, "/list"])) else {
-    return Workspace.cannot(&m, "read", m.room.joined([folder, "/list"]))
+    return Checkouts.cannot(&m, "read", m.room.joined([folder, "/list"]))
   }
   let records = Os.open_append(path = address(m.room.joined([own, "\0"])))
   if records == 0 {
     m.heed()
-    return Workspace.cannot(&m, "write", own)
+    return Checkouts.cannot(&m, "write", own)
   }
   let lines = stack(Texts.Cursor(rest = list))
   let each = clamp(Texts.parse_u64(text = lines.read_part('\n')) else 1, 1, 1024)
@@ -295,7 +296,7 @@ export positional fn work(m: &Shell.Shell, own: [u8], json: bool) -> u32 {
   if not is_written { m.heed() }
   Os.close(file = records)
   if is_written { return 0 }
-  return Workspace.cannot(&m, "write", own)
+  return Checkouts.cannot(&m, "write", own)
 }
 
 // Takes the next files that no other worker has, for the worker [name]: whoever makes the mark of a range has its
@@ -371,13 +372,13 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> 
   r.began = Shell.now()
   r.least = greatest(u32)
   if length(r.all) != files.count {
-    return Workspace.refuse(first = "the system gives no memory to check these files", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory to check these files", second = "", third = "")
   }
   if files.count > 0 {
     r.program = m.room.joined([m.own_path(), "\0"])
     r.compiler = m.room.hex(Commands.own_digest(&m))
     if r.compiler == "" {
-      return Workspace.refuse(
+      return Checkouts.refuse(
         first = "`check --each` cannot tell whether its processes are this puckc: ",
         second = "the one that linked it puts no digest into a program. ",
         third = "Link it once more with this one",
@@ -385,7 +386,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool) -> 
     }
     r.folder = made_folder(&m)
     if r.folder == "" {
-      return Workspace.cannot(&m, "make a folder for this run in", root)
+      return Checkouts.cannot(&m, "make a folder for this run in", root)
     }
     // Each round ends a file at least, or is the last.
     for nth in 1..=files.count {

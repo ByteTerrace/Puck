@@ -5,6 +5,7 @@
 /// The worlds play as `run` plays them, so each hand goes the whole way of a real one, from the reports of a gamepad to
 /// the seat. A check cannot do that beside the world: the stream of the devices is raw, which no world may use.
 raw module Attacking
+import Checkouts
 import FieldTimes
 import Hands
 import Identities
@@ -13,8 +14,8 @@ import Paths
 import Replaying
 import Running
 import Shell
+import Stores
 import Texts
-import Workspace
 
 struct Asked {
   path: [u8] = ""
@@ -88,7 +89,7 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
       Shell.say(text)
       return 0
     }
-    return if m.write(o.out, text, false) then 0 else Workspace.cannot(&m, "write", o.out)
+    return if m.write(o.out, text, false) then 0 else Checkouts.cannot(&m, "write", o.out)
   }
   let folder = if o.out != "" then o.out else m.room.joined(["out/hand/", o.plan.world])
   let still = m.room.joined([folder, "/still"])
@@ -126,7 +127,7 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     o.plan.seed = wrap(first_seed + nth)
     let text = written(&m, &room, o.plan) else { return too_long() }
     let name = m.room.joined([folder, "/", Hands.name_of(o.plan.mood), "-", m.room.decimal(o.plan.seed), ".replay"])
-    if not m.write(name, text, false) { return Workspace.cannot(&m, "write", name) }
+    if not m.write(name, text, false) { return Checkouts.cannot(&m, "write", name) }
     let seed = m.room.copy(Hands.seed_of(o.plan.seed, digits))
     let told = stack(Lists.List(u8))
     let times = stack(FieldTimes.Times)
@@ -321,7 +322,7 @@ positional fn written(m: &Shell.Shell, room: &[u8], plan: Hands.Plan) -> [u8]? {
 
 // Plays the world from its first tick, and returns the lines of its last state that begin with the field, which are none
 // if it has no such, or `none` if it did not end. Each line that is added to [told] begins with a world that played. The
-// [Running.Watcher] at [watcher] looks on, or nobody if that is null.
+// [Stores.Watcher] at [watcher] looks on, or nobody if that is null.
 positional fn held(
   m: &Shell.Shell,
   o: Asked,
@@ -336,7 +337,7 @@ positional fn held(
     m.room.push(&words, Shell.Path(text = one))
   }
   for one in how { m.room.push(&words, Shell.Path(text = one)) }
-  let silent = stack(Running.Watcher(
+  let silent = stack(Stores.Watcher(
     given = null,
     begun = null,
     stopped = null,

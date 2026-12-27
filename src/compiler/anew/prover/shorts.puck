@@ -1,0 +1,163 @@
+/// A sum of atoms whose factors take 40 bits and whose number and ends take 128, which is what nearly every sum is. A
+/// proof asks this form ([Relations]) and goes on with that of 256 bits only where something does not fit here.
+///
+/// Every operation that can go past these widths says so: it gives `none`, or `.unfit`, and never a number that is held
+/// to an end.
+///
+/// Each costs a few operations of a word or two. A common divisor is looked for only where no factor is 1 or -1.
+module Shorts
+import Bounds
+import Edges
+import Integers
+
+/// The most atoms of one, as many as a long sum has.
+export const most: u32 = 16
+
+/// The furthest that a factor, an end and the number of a sum can be, in both directions. An end holds every number of
+/// 64 bits. A factor times an end takes 121 bits, so sixteen of them and the number fit in 128.
+export const widest: i64 = 1 << 40
+export const furthest: i128 = 1 << 80
+export const farthest: i128 = 1 << 100
+
+export struct Short {
+  atoms: [u32; most]
+  times: [i64 in -widest..=widest; most]
+  count: u32 in 0..=most
+  plus: i128 in -farthest..=farthest
+}
+
+/// Whether an end fits: it is there, no number reaches it, it is too long and stands for the nearest one that fits
+/// ([ends_of]), or nothing stands for it.
+export enum Side { held far cut unfit }
+
+/// The ends of a range, as far as they fit. Whoever keeps a range keeps these beside it, since a proof asks them for each
+/// atom of each sum.
+export struct Ends {
+  low: i128 in -furthest..=furthest = 0
+  high: i128 in -furthest..=furthest = 0
+  low_is: Side = .held
+  high_is: Side = .held
+}
+
+/// The ends of [range]. One that is too long is cut to the furthest that fits, which has the range be smaller than it
+/// is. What is not proved of the smaller one is not proved of the range either, and that is all that it is good for.
+export positional fn ends_of(range: Bounds.Range) -> Ends {
+  let low = side_of(range.low.turned())
+  let high = side_of(range.high)
+  return Ends(
+    low = if low == .cut then -furthest else (held(range.low) else 0),
+    high = if high == .cut then furthest else (held(range.high) else 0),
+    low_is = low,
+    high_is = high,
+  )
+}
+
+// What the upper end [end] is. A lower one is asked turned around.
+positional fn side_of(end: Edges.End) -> Side {
+  if end.is_far() { return .far }
+  if held(end) != none { return .held }
+  return if Edges.of(furthest).is_below(end) then .cut else .unfit
+}
+
+/// The atom [atom] of a short sum, so many [times], or of a fact where that has it [is_short].
+export struct Term { atom: u32 = 0 times: i64 in -widest..=widest = 0 is_short: bool = true }
+
+/// The atom [atom] so many [times], if that fits.
+export positional fn term(atom: u32, times: i256) -> Term {
+  let short = factor_of(times) else { return Term(atom = atom, is_short = false) }
+  return Term(atom = atom, times = short)
+}
+
+/// How great a sum is at most: [at], or nothing that anybody knows where it [is_open]. If it [is_cut] an end that was cut
+/// is in it ([ends_of]), so the sum may be greater, and is no less.
+export struct Top { at: i128 = 0 is_open: bool = false is_cut: bool = false }
+
+/// What became of an atom that was added: it is there, the sum has too many atoms, or a factor does not fit.
+export enum Put { done full unfit }
+
+/// The factor [n], if it fits.
+export positional fn factor_of(n: i256) -> i64 in -widest..=widest? {
+  if n < -i256(widest) or n > i256(widest) { return none }
+  return i64(n)
+}
+
+/// The number [n] of a sum, if it fits.
+export positional fn number_of(n: i256) -> i128 in -farthest..=farthest? {
+  if n < -i256(farthest) or n > i256(farthest) { return none }
+  return i128(n)
+}
+
+/// The end [end] of a range, if it fits.
+export positional fn held(end: Edges.End) -> i128 in -furthest..=furthest? {
+  if end.laps != 0 or end.at < -i256(furthest) or end.at > i256(furthest) { return none }
+  return i128(end.at)
+}
+
+/// The greatest whole number that is no more than [a] over [by], which is above zero.
+export positional fn floor(a: i128, by: i64) -> i128 {
+  if by <= 1 { return a }
+  return Integers.floor_divide(a = a, b = i128(by))
+}
+
+/// [times] without its sign.
+export positional fn size(times: i64 in -widest..=widest) -> i64 in 0..=widest {
+  return if times >= 0 then times else -times
+}
+
+/// Adds the atom [atom] so many [times]. An atom that comes to nothing goes, and the last one takes its place, as in a
+/// long sum: so both forms look at their atoms in one order.
+export positional fn put(s: &Short, atom: u32, times: i64) -> Put {
+  if times == 0 { return .done }
+  for k in 0..s.count {
+    if s.atoms[k] != atom { continue }
+    let now = s.times[k] + times else { return .unfit }
+    if now < -widest or now > widest { return .unfit }
+    if now != 0 {
+      s.times[k] = now
+      return .done
+    }
+    let last = max(s.count, 1) - 1
+    s.atoms[k] = s.atoms[last]
+    s.times[k] = s.times[last]
+    s.count = last
+    return .done
+  }
+  if s.count >= most { return .full }
+  if times < -widest or times > widest { return .unfit }
+  s.atoms[s.count] = atom
+  s.times[s.count] = times
+  s.count += 1
+  return .done
+}
+
+/// The greatest number by which both [a] and [b] can be divided, neither of which is below zero.
+export positional fn common(a: i64 in 0..=widest, b: i64 in 0..=widest) -> i64 in 0..=widest {
+  if a == 1 or b == 1 { return 1 }
+  return clamp(i128(Integers.gcd(a = u64(a), b = u64(b))), 0, widest)
+}
+
+/// What the factors of all atoms of [s] have in common, or 1 for a sum without any.
+export positional fn factor(s: &Short) -> i64 in 1..=widest {
+  var by: i64 in 0..=widest = 0
+  for k in 0..s.count {
+    let one = size(s.times[k])
+    if one == 1 { return 1 }
+    by = common(by, one)
+  }
+  return max(by, 1)
+}
+
+/// The lower of two ends.
+export positional fn lower(a: Top, b: Top) -> Top {
+  if a.is_open { return b }
+  if b.is_open { return a }
+  return if b.at < a.at or (b.at == a.at and a.is_cut) then b else a
+}
+
+/// The greater of two ends that are both there.
+export positional fn greater(a: Top, b: Top) -> Top {
+  return Top(at = max(a.at, b.at), is_cut = a.is_cut or b.is_cut)
+}
+
+/// Whether [a] is known to be at most [goal].
+export positional fn is_at_most(a: Top, goal: i128) -> bool { return not a.is_open and a.at <= goal }

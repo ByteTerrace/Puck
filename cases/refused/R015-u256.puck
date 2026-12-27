@@ -1,0 +1,6 @@
+// A default above the range of an unsigned member is refused as the number that it is.
+module WideRefused
+
+// says R015
+struct A { n: u256 in 1..=5 = greatest(u256) }
+

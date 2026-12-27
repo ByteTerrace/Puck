@@ -1,0 +1,29 @@
+/// What runs first in a program for Linux: it lets the stack grow as far as the system permits at all, and calls
+/// `entry`. A program for Windows says in its file how much stack it takes. An ELF file cannot, and the limit that a
+/// user's shell sets, commonly 8 MiB, would end a deep recursion that the linker counted as sound. Linux reads the
+/// limit when a touch of the stack needs a new page, so raising it in the running program is enough (`setrlimit(2)`).
+///
+/// It is steps in text, which go behind those of the program. Its names have a `'`, so no name of a source is one of
+/// them.
+module Deepening
+import Lists
+import Supplies
+
+/// The function that such a program begins with.
+export const first: [u8] = "deep'begin"
+
+/// Puts behind [to] the steps of the function, which calls [behind]. [libc] is the oldest version of the C library of
+/// the processor. `RLIMIT_STACK` is 3, and a limit is two words: the one that holds, and the one up to which a program
+/// may raise it.
+export positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), libc: [u8], behind: [u8]) {
+  let from: [u8] = room.joined([" sysv \"libc.so.6\" \""])
+  let version: [u8] = room.joined(["\" version \"", libc, "\" (i32, ptr) -> (i32) effect node\n"])
+  room.push_all(&to, room.joined(["\nextern @deep'limit", from, "getrlimit", version]))
+  room.push_all(&to, room.joined(["\nextern @deep'raise", from, "setrlimit", version]))
+  room.push_all(&to, "\nfn @deep'begin(%start: ptr) -> (u32) effect node {\n")
+  room.push_all(&to, "  %stack = const i32 3\n  %both = stack 16\n")
+  room.push_all(&to, "  %got = call @deep'limit(%stack, %both) -> (i32)\n")
+  room.push_all(&to, "  %most = load u64, %both + 8\n  store %most, %both + 0\n")
+  room.push_all(&to, "  %set = call @deep'raise(%stack, %both) -> (i32)\n")
+  room.push_all(&to, room.joined(["  %made = call @", behind, "(%start) -> (u32)\n  return %made\n}\n"]))
+}

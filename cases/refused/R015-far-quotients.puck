@@ -1,0 +1,17 @@
+/// A bound that is worked out on the way to a proof can lie past all numbers that are counted here. What is left of it
+/// when it is divided again is a number like any other, and no bound that lies past them all.
+module FarQuotients
+const most: i256 = greatest(i256)
+const from: u128 = 95347420415155444508828635458418874179
+const until: u128 = 187453739545525155453120214944212608059
+const by: u128 = 1 << 127
+
+fn sum(x: u128 in from..=until, y: u32 in 0..=1) -> i256 in most - 7..=most {
+  return x + ((x * y) / by)  // says R015
+}
+fn less(x: u128 in from..=until, y: u32 in 0..=1) -> i256 in least(i256)..=least(i256) + 7 {
+  return -x - ((x * y) / by)  // says R015
+}
+fn within(x: u128 in from..=until, y: u32 in 0..=1) -> u128 in from..=until + 1 {
+  return x + ((x * y) / by)
+}

@@ -28,6 +28,8 @@ fn same(a: [secret u8; 16], b: [secret u8; 16]) -> bool {
 - `reveal(x)` gives a secret as a public value: a whole number of up to 64 bits,
   a truth value, or a view of whole numbers. It is the one way, and it is a call
   that is never put into its caller, so each one stands in the machine code.
+  The view that it gives shows what lies there from then on: as long as the view
+  is still read, no secret is written into that memory (`SEC04`).
 - `if c then a else b` as a value runs both sides for a secret `c` and has no jump.
   `c and d` and `c or d` ask both. Each side can run where the other is meant:
   it reads no memory, writes nothing, calls nothing and cannot fail.
@@ -106,6 +108,19 @@ code does.
    guarantee therefore holds under this assumption, and
    [`tools/sametime`](../tools/sametime/sametime.puck) measures it
    ([§6](#6-tests)).
+   Nothing is guaranteed for ARM64 yet. The manual promises the same time for
+   the values that instructions work on, and for those that loads and stores
+   move, only while the bit DIT of the processor state is set. A processor has
+   that bit from ARMv8.4 on, and the compiler does not set it. Older ones, as
+   the Cortex-A72, have no such mode and no promise. The check of the machine
+   code reads ARM64 all the same: no jump, address or call goes by a secret
+   there, and a secret meets only instructions of a list that follows the one
+   of the manual for DIT, without `sdiv`, `udiv`, `crc32` and all
+   floating-point arithmetic. Arm's page of DIT does not name the check's
+   `fmov`, `mov[znki]` or `adr[p]`, and names `crc32c`, which it refuses. What
+   is left on such a processor is the time of multiplications and of table
+   look-ups in registers (`mul`, `madd`, `umulh`, `tbl`): no list says that it
+   is the same for all operands, and `tools/sametime` has not measured it.
 2. **Memory.** An access lands inside the object that its address was made
    from, and an access by an index lands in the array that it indexes. The
    checker proves this of a source. Three shapes are known in which a module

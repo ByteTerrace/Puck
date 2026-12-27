@@ -1,0 +1,136 @@
+/// What the linker takes and gives: the code of one function as it is made and kept, the same with its names looked up,
+/// and a whole program or image once all of it has its place. It names no processor: what differs between them is asked
+/// of [Targets].
+module Linked
+import Depths
+import Emitted
+import Lists
+import Pir
+import Selection
+import Spans
+import Targets
+import Unwinding
+
+const nowhere: u32 = Pir.nowhere
+
+/// How much stack a function of the system and a call through a pointer may take. Drivers compile pipelines on it, and
+/// Linux commonly allows 8 MiB in all.
+export const foreign_stack: u64 = 8 << 20
+
+/// How much stack the host takes under the steps of a loop that it runs for its caller.
+export const split_stack: u64 = 4096
+
+/// The name of the function with which a program starts.
+export const process_start: [u8] = "process start"
+
+/// Whom code is made for.
+export struct Goal {
+  which: Targets.Which = .x64   /// The target whose code every processor of the kind runs,
+  wide: Targets.Which = .x64    /// and the one for those that have more. It is [which] where there is no other.
+  platform: Pir.Convention = .win64
+  executable: bool = false      /// Whether it is a program, which calls the functions of the system by itself.
+  returns: bool = false         /// Whether a program returns to who started it, as an application of UEFI does.
+  wider: bool = false           /// Whether loops and copies of structs are widened ([Wider]), which is off until tried.
+}
+
+// ---- The code of one function, by names
+
+/// A place in the code that names something by its whole name, so that it means the same in every build.
+export struct Named {
+  at: u32
+  next: u32
+  past: i32
+  sort: Selection.Sort = .function
+  called: bool = false
+  kind: u8 = 0                  /// [Emitted.Reference.kind].
+  name: [u8] = ""
+}
+
+/// The bytes of a constant with its name, which is made of them.
+export struct Pooled { name: [u8] bytes: [u8] }
+
+/// The code of a function as a maker of code gives it and as it is kept between builds. All of it lies in the memory
+/// that it was made in.
+export struct Fresh {
+  bytes: [u8]
+  steps: [Unwinding.Step]
+  changes: [Unwinding.Change]
+  links: [Named]
+  constants: [Pooled]
+  told: [Emitted.Told]          /// For `begin` the number is where in the source the statement begins.
+  line: u32
+  frame: u64
+  body: u32
+  differs: bool                 /// Whether the other target may get other code.
+  points: bool                  /// Whether it calls a function by an address.
+}
+
+// ---- The same, with its names looked up
+
+/// Bytes of the code at [at] that say how far a place lies from [next]: [past] bytes behind the start of what [symbol]
+/// names. How they say it is the processor's ([Targets.aim] by [kind]).
+export struct Fixup { at: u32 next: u32 past: i32 symbol: u32 sort: Selection.Sort called: bool kind: u8 }
+
+/// The bytes of a constant that code reads.
+export struct Constant { symbol: u32 bytes: [u8] }
+
+/// The code of one function of a program.
+export struct Piece {
+  name: u32
+  row: u32                      /// Its function in the module, from 1, or 0 for one that the linker made.
+  bytes: [u8]
+  steps: [Unwinding.Step]
+  changes: [Unwinding.Change]
+  fixups: [Fixup]
+  constants: [Constant]
+  told: [Emitted.Told]
+  line: u32                     /// What it begins on a multiple of.
+  frame: u64
+  body: u32                     /// Where what seldom runs begins.
+  differs: bool
+  points: bool
+}
+
+/// How many bytes of [of] are code: what stands behind them are the tables of its jumps.
+export positional fn code_bytes(of: Piece) -> u32 {
+  let all = u32(min(length(of.bytes), nowhere))
+  return min(first(for one in of.told where one.mark == .data { one.at }) else all, all)
+}
+
+// ---- A whole
+
+/// A function that has its place.
+export struct Placed {
+  piece: Piece
+  offset: u32
+  stands: bool                  /// Whether the code there is its own, and not that of another version.
+  stack: u64                    /// The most that it takes, with all that it calls here.
+  outside: Spans.Span           /// In [Program.outside].
+  cycle: u32                    /// The number of the cycle of calls that it lies on, or 0.
+}
+
+/// What was linked for one target.
+export struct Program {
+  which: Targets.Which = .x64
+  text: Lists.List(u8)
+  tables: Lists.List(u8)        /// The tables of the module, and behind them the constants of the code.
+  functions: Lists.List(Placed)  /// In the order in which they lie, and each version that shares code behind it.
+  fixups: Lists.List(Fixup)     /// Those that lead out of the code.
+  outside: Lists.List(Depths.Outside)
+  tables_at: Lists.List(u32)    /// By symbol where a table begins, from 1, or 0.
+  placed_at: Lists.List(u32)    /// By symbol which of [functions] it is, from 1, or 0.
+  platforms: Lists.List(u32)    /// The signatures of functions of the system that are called through a slot.
+  reveals: Lists.List(u8)       /// Each place where a secret becomes public, a line for each.
+  splits: bool                  /// Whether a loop runs on several cores.
+}
+
+/// The entry of [symbol] in a table by symbols, 0 behind its end.
+export positional fn entry(of: &Lists.List(u32), symbol: u32) -> u32 { return of.get(symbol) else 0 }
+
+/// Where the code of the function [symbol] begins in the text of [p], or `none` where it has none.
+export positional fn offset_of(p: &Program, symbol: u32) -> u32? {
+  let place = entry(&p.placed_at, symbol)
+  if place == 0 { return none }
+  let one = &p.functions.used()[place - 1] else { return none }
+  return one.offset
+}

@@ -1,0 +1,155 @@
+/// The compiler as a program that can make itself, and the root that pulls in every part, so that whoever links it has
+/// checked them all.
+///
+///     selfmaking link|x64|wide|arm|web|shaders <out> [--polish] [--halves] [--linux|--windows] <sources>.. [-- @<list>]
+///
+/// `link` makes the program that begins at the `entry` of the sources, as for the compiler itself, and writes beside it
+/// `<out>.map`, a line for each function with where it lies in the code. The other words make a program that runs the
+/// examples of the sources. What stands behind `--` is only read where something needs it. With `--polish` the steps go
+/// through the passes ([Polishing]). With `--halves` the functions that lifetimes did not judge whole are named.
+raw module Selfmaking takes MachineNames, Checkouts, Holdings, Derivation, Polishing, Comments, Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Holdings, Takers, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, Making, CodeKeys, Printing, Inspecting, Elffile, Pefile, Waves, Sourcing, Dividing, Establishing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, PresentBuffers, Examining, Hosting, Trapping, Upholding, Arm64Reader
+import Arm64Listing
+import Arm64Reader
+import Assembling
+import BuildCaches
+import Commands
+import Composing
+import Examining
+import Hosting
+import Lists
+import Making
+import OwnCode
+import Modimage
+import Os
+import Pir
+import PirText
+import Planfaces
+import PlantedLeaks
+import Reseeding
+import Shell
+import Trapping
+import WebIndex
+import WebLanes
+import WebModules
+import WebReader
+import WorldStacks
+import Worldmaking
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) { return 1 }
+  let all = m.arguments() else { return 2 }
+  // As many threads as somebody says, as for `puckc`. The bytes that come out are the same for any number.
+  let number = m.variable("PUCK_CORES")
+  if number != "" and not m.hold(number) { return 6 }
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) { return 3 }
+  // What is kept from one build to the next, for whoever names a folder for it.
+  let folder = m.variable("PUCK_CACHE_AT")
+  // Nobody could say who made a result of a program that has no digest of itself, so it keeps none.
+  let own: [u8] = if folder == "" then "" else OwnCode.digest_of(OwnCode.program, "")
+  let kept: [u8] = if length(own) == 0 then "" else m.room.joined([folder, "/", cache_pack])
+  if kept != "" {
+    if not BuildCaches.open(s = &h.cache, by = &m.system) { return 3 }
+    h.cache.compiler = m.room.copy(own)
+    let _ = BuildCaches.begin(&h.cache, cache_pack)
+    if let had = m.read(kept) { BuildCaches.read(&h.cache, had) }
+  }
+  var is_asked = true
+  var polishes = false
+  var names_halves = false
+  // The system that the program is for: the one that makes it, unless a word names the other.
+  var is_for_linux = Os.system == linux_name
+  for k in 2..length(all) {
+    let one = all[k].text
+    if one == halves_switch {
+      names_halves = true
+      continue
+    }
+    if one == polish_switch {
+      polishes = true
+      continue
+    }
+    if one == linux_switch or one == windows_switch {
+      is_for_linux = one == linux_switch
+      continue
+    }
+    if one == "--" {
+      is_asked = false
+      continue
+    }
+    if length(one) > 1 and one[0] == '@' {
+      let list = m.read(one[1..]) else { continue }
+      var from: u64 = 0
+      for j in 0..length(list) {
+        if list[j] != '\n' { continue }
+        if j > from { take(&m, &h, list[from..j], is_asked) }
+        from = j + 1
+      }
+      continue
+    }
+    take(&m, &h, one, is_asked)
+  }
+  let word = (all[0] else Shell.Path()).text
+  let out = (all[1] else Shell.Path()).text
+  let crew = Commands.deep_crew(&m)
+  var order = if word == "link" then Making.Order(target = .x64, crew = crew)
+      else if word == "wide" then Making.Order(target = .x64_wide, examples = true, crew = crew)
+      else if word == "arm" then Making.Order(target = .arm64, examples = true, crew = crew)
+      else if word == "web" then Making.Order(target = .web, examples = true, crew = crew)
+      else if word == "shaders" then Making.Order(target = .x64, examples = true, shaders = true, crew = crew)
+      else Making.Order(target = .x64, examples = true, crew = crew)
+  order.polishes = polishes
+  order.windows = not is_for_linux
+  let is_made = Making.make(&h, order)
+  Shell.say(h.program.messages.used())
+  if not is_made { return 4 }
+  tell_halves(&m, &h, names_halves)
+  if kept != "" {
+    // Nothing is written where all was there already.
+    let fresh = BuildCaches.write(&h.cache, &m.room)
+    // The program is made all the same.
+    if fresh != "" and not m.write(kept, fresh, false) { Shell.say("what was kept for the next build is not written\n") }
+  }
+  // A program that the cache gave back has no map but the one that lies there.
+  if word == "link" and h.pressed { map(&m, &h, out) }
+  return if m.write(out, h.image, true) then 0 else 5
+}
+
+const polish_switch: [u8] = "--polish"
+
+// The file in the folder of `PUCK_CACHE_AT`.
+const cache_pack: [u8] = "selfmaking.cache"
+
+const halves_switch: [u8] = "--halves"
+
+const linux_switch: [u8] = "--linux"
+const windows_switch: [u8] = "--windows"
+
+// As [Os.system] and the switch call it.
+const linux_name: [u8] = "linux"
+
+// Says how many functions lifetimes did not judge whole, and with [names] which.
+positional fn tell_halves(m: &Shell.Shell, h: &Making.Making, names: bool) {
+  let lines = stack(Lists.List(u8))
+  let count = Making.halves(&h, &lines)
+  if count == 0 { return }
+  Shell.say(m.room.joined([m.room.decimal(count), " functions were not judged whole for lifetimes\n"]))
+  if names { Shell.say(lines.used()) }
+}
+
+// Writes where each function of the program lies, by which a fault or a sample is given its name.
+positional fn map(m: &Shell.Shell, h: &Making.Making, out: [u8]) {
+  let all = stack(Lists.List(u8))
+  for one in h.press.linked.functions.used() {
+    let name = Pir.text(of = &h.steps, symbol = one.piece.name)
+    m.room.push_all(&all, m.room.joined([m.room.decimal(one.offset), " ", name, "\n"]))
+  }
+  let _ = m.write(m.room.joined([out, ".map"]), all.used(), false)
+}
+
+positional fn take(m: &Shell.Shell, h: &Making.Making, path: [u8], is_asked: bool) {
+  if let text = m.read(path) { Examining.add(&m, &h, path, text, is_asked) }
+}

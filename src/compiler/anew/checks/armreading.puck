@@ -1,0 +1,568 @@
+/// Says of each instruction of ARM64 what the last check asks ([Lastcheck.Seen]), from its bytes alone, by the table of
+/// [Arm64Instructions]. The general registers come first among the bits of a set, then the stack pointer, then the
+/// vector registers.
+///
+/// It asks nobody who made the code. Of the registers that a row reads it says too many rather than too few.
+module ArmReading
+import Arm64Instructions
+import Arm64Moves
+import Chips
+import Lastcheck
+import Texts
+
+// How the names of the instructions that read and write in one step begin.
+const atomics: [[u8]] = ["cas", "swp", "ldadd", "ldclr", "ldeor", "ldset"]
+
+// How the names of loads and stores begin.
+const load_front: [u8] = "ld"
+const store_front: [u8] = "st"
+// The two that move a pair of registers.
+const pairs: [[u8]] = ["ldp", "stp"]
+
+// The names that take the same time whatever they work on, as the manual says of a processor that has the bit DIT set
+// (Arm ARM, "Data Independent Timing"). Loads and stores, whose names are not here, are among them too, and what is not
+// here counts as one whose time depends on its operands.
+const steady: [[u8]] = [
+  "add",
+  "adds",
+  "sub",
+  "subs",
+  "adc",
+  "adcs",
+  "sbc",
+  "sbcs",
+  "and",
+  "ands",
+  "orr",
+  "orn",
+  "eor",
+  "eon",
+  "bic",
+  "bics",
+  "movn",
+  "movz",
+  "movk",
+  "adr",
+  "adrp",
+  "sbfm",
+  "bfm",
+  "ubfm",
+  "extr",
+  "lslv",
+  "lsrv",
+  "asrv",
+  "rorv",
+  "rbit",
+  "rev16",
+  "rev",
+  "rev32",
+  "rev64",
+  "clz",
+  "cls",
+  "madd",
+  "msub",
+  "smaddl",
+  "umaddl",
+  "smulh",
+  "umulh",
+  "csel",
+  "csinc",
+  "csinv",
+  "csneg",
+  "ccmn",
+  "ccmp",
+  "b",
+  "b.",
+  "cbz",
+  "cbnz",
+  "tbz",
+  "tbnz",
+  "bl",
+  "ret",
+  "nop",
+  "movi",
+  "cmgt",
+  "cmhi",
+  "cmge",
+  "cmhs",
+  "cmeq",
+  "cmle",
+  "cmlt",
+  "cmtst",
+  "sshl",
+  "ushl",
+  "smax",
+  "umax",
+  "smin",
+  "umin",
+  "mla",
+  "mul",
+  "addp",
+  "not",
+  "bsl",
+  "bit",
+  "bif",
+  "saddlp",
+  "uaddlp",
+  "cnt",
+  "abs",
+  "neg",
+  "xtn",
+  "xtn2",
+  "smaxv",
+  "umaxv",
+  "sminv",
+  "uminv",
+  "addv",
+  "smull",
+  "smull2",
+  "umull",
+  "umull2",
+  "pmull",
+  "pmull2",
+  "dup",
+  "smov",
+  "umov",
+  "ins",
+  "uzp1",
+  "uzp2",
+  "trn1",
+  "trn2",
+  "zip1",
+  "zip2",
+  "ext",
+  "tbl",
+  "sshr",
+  "ushr",
+  "shl",
+  "shrn",
+  "shrn2",
+  "sshll",
+  "sshll2",
+  "ushll",
+  "ushll2",
+  "aese",
+  "aesd",
+  "aesmc",
+  "aesimc",
+  "fmov",
+]
+
+// The rest of the names that work on registers. Each of them writes all of its first operand anew, or stands in
+// [keeping] too. A name that is in neither list is none that is known here, so a new row of the table is refused until
+// somebody has said what it keeps.
+const unsteady: [[u8]] = [
+  "crc32cb",
+  "crc32ch",
+  "crc32cw",
+  "crc32cx",
+  "sdiv",
+  "udiv",
+  "sqadd",
+  "sqsub",
+  "uqadd",
+  "uqsub",
+  "sqxtn",
+  "sqxtn2",
+  "sqxtun",
+  "sqxtun2",
+  "uqxtn",
+  "uqxtn2",
+  "fabs",
+  "fadd",
+  "fcmeq",
+  "fcmge",
+  "fcmgt",
+  "fcmp",
+  "fcmpe",
+  "fcsel",
+  "fcvt",
+  "fcvtas",
+  "fcvtms",
+  "fcvtmu",
+  "fcvtns",
+  "fcvtnu",
+  "fcvtps",
+  "fcvtzs",
+  "fcvtzu",
+  "fdiv",
+  "fmax",
+  "fmaxnm",
+  "fmin",
+  "fminnm",
+  "fmul",
+  "fneg",
+  "frinta",
+  "frintm",
+  "frintn",
+  "frintp",
+  "frintz",
+  "fsqrt",
+  "fsub",
+  "scvtf",
+  "ucvtf",
+  "mrs",
+  "msr",
+  "dmb",
+  "isb",
+  "yield",
+]
+
+// Those that keep a part of what their first operand held.
+const keeping: [[u8]] = [
+  "movk",
+  "bfm",
+  "bsl",
+  "bit",
+  "bif",
+  "mla",
+  "ins",
+  "xtn2",
+  "sqxtn2",
+  "uqxtn2",
+  "sqxtun2",
+  "shrn2",
+  "aese",
+  "aesd",
+]
+
+// `msr DIT, #1` and `msr DIT, #0`, whose operands are part of the opcode (Arm ARM C6.2, MSR (immediate)).
+const evens: u32 = 0xD503415F
+const evens_no_more: u32 = 0xD503405F
+// The number by which `mrs` and `msr` name DIT, S3_3_C4_C2_5.
+const even_time: u32 = 0x5A15
+
+// An instruction is a word of 4 bytes, and the field of a register in it has five bits.
+const word_bytes: u32 = 4
+const last_register: u32 = 31
+// In the place of the stack pointer the number 31 is that, and else it is a register that is always zero.
+const zero: u32 = Arm64Moves.zr
+const first_vector: u32 = Chips.arm64_vectors
+// The extension of an index that takes all 8 of its bytes, which the manual calls LSL or UXTX (Arm ARM C3.2.5).
+const whole_index: u32 = 3
+// `movz` puts 16 bits in one of the four quarters of a register.
+const quarter_bits: u32 = 16
+// `lsl #12` of a number that is added.
+const high_shift: u32 = 12
+// `tbl` looks up in four registers at most, one behind the other.
+const most_table: u32 = 4
+// More operands than any line of the table has.
+const most_operands: u32 = 8
+
+// The register that the field [letter] of [word] names.
+positional fn numbered(row: u16, word: u32, letter: u8) -> u32 in 0..=last_register {
+  return Arm64Instructions.field(row, word, letter) & last_register
+}
+
+positional fn is_steady(name: [u8]) -> bool { return any(for one in steady { one == name }) }
+
+positional fn is_unsteady(name: [u8]) -> bool { return any(for one in unsteady { one == name }) }
+
+positional fn keeps_first(name: [u8]) -> bool { return any(for one in keeping { one == name }) }
+
+positional fn letter_of(token: [u8]) -> u8 { return token[1] else ' ' }
+
+// The register of the operand [token] of the word [word] of the row [row], as a bit, or none for one that is no
+// register or that is the zero register.
+positional fn register(row: u16, word: u32, token: [u8]) -> u128 {
+  let kind = token[0] else ' '
+  let letter = letter_of(token)
+  let is_general = kind == 'R' or kind == 'P' or kind == 'X' or kind == 'W' or kind == 'E'
+  let is_vector = kind == 'B'
+      or kind == 'H'
+      or kind == 'S'
+      or kind == 'D'
+      or kind == 'Q'
+      or kind == 'F'
+      or kind == 'Z'
+      or kind == 'V'
+      or kind == 'G'
+      or kind == 'g'
+      or kind == 'T'
+  if not is_general and not is_vector { return 0 }
+  let at = numbered(row, word, letter)
+  if is_vector { return Lastcheck.bit(first_vector + at) }
+  if at == zero and kind != 'P' { return 0 }
+  return Lastcheck.bit(at)
+}
+
+// How many bytes a load or a store moves by the operand [token].
+positional fn width(name: [u8], token: [u8], wide: bool) -> u32 {
+  if name == "ldrb"
+      or name == "strb"
+      or name == "ldurb"
+      or name == "sturb"
+      or name == "ldrsb"
+      or name == "ldursb"
+      or name == "ldaxrb"
+      or name == "stlxrb"
+      or name == "ldarb"
+      or name == "stlrb" {
+    return 1
+  }
+  if name == "ldrh"
+      or name == "strh"
+      or name == "ldurh"
+      or name == "sturh"
+      or name == "ldrsh"
+      or name == "ldursh"
+      or name == "ldaxrh"
+      or name == "stlxrh"
+      or name == "ldarh"
+      or name == "stlrh" {
+    return 2
+  }
+  if name == "ldrsw" or name == "ldursw" { return 4 }
+  let kind = token[0] else ' '
+  return match kind {
+    'B' { 1 }
+    'H' { 2 }
+    'S', 'W' { 4 }
+    'D', 'X' { 8 }
+    'Q' { 16 }
+    else { if wide then 8 else 4 }
+  }
+}
+
+// The number behind the `*` of [token], or 1.
+positional fn scale(token: [u8]) -> i64 {
+  var made: i64 = 0
+  var is_behind = false
+  for c in token {
+    if c == '*' {
+      is_behind = true
+    } else if is_behind and c >= '0' and c <= '9' {
+      made = sat(sat(made * 10) + i64(c - '0'))
+    }
+  }
+  return if is_behind then made else 1
+}
+
+// Takes the operand in brackets [token] of the word [word] into [to].
+positional fn memory(row: u16, word: u32, token: [u8], to: &Lastcheck.Seen) {
+  let base = numbered(row, word, token[1] else 'n')
+  to.has_base = true
+  to.base = wrap(u8(base))
+  to.address = to.address | Lastcheck.bit(base)
+  let third = token[2] else ' '
+  let is_post = third == ']'
+  let fourth = token[3] else ' '
+  if (length(token) > 4 and token[4..5] == "m") or (third == '+' and fourth == 'm') {
+    let index = numbered(row, word, 'm')
+    to.has_index = true
+    to.index = wrap(u8(index))
+    // All 8 bytes of it and once.
+    to.counts_once = Arm64Instructions.field(row, word, 'o') == whole_index
+        and (Arm64Instructions.field(row, word, 's') == 0 or scale(token) == 0)
+    to.address = to.address | Lastcheck.bit(index)
+    return
+  }
+  // `[n+U*8]`, `[n+I*1]`, `[n+I*1]!` and `[n]+I*1`.
+  var is_signed = false
+  var has_number = false
+  for c in token {
+    if c == 'I' { is_signed = true }
+    if c == 'I' or c == 'U' { has_number = true }
+  }
+  if not has_number { return }
+  let raw: i64 = if is_signed then Arm64Instructions.signed_field(row, word, 'i')
+      else i64(Arm64Instructions.field(row, word, 'i'))
+  let by = sat(raw * scale(token))
+  let is_written_back = token[sat(length(token) - 1)..] == "!"
+  if is_post or is_written_back {
+    to.has_bump = true
+    to.bumped = wrap(u8(base))
+    to.bump = by
+  }
+  to.offset = if is_post then 0 else by
+}
+
+/// What the instruction at [at] of [code] is, with a length of 0 for bytes that are none.
+export positional fn read(code: [u8], at: u32) -> Lastcheck.Seen {
+  let made = stack(Lastcheck.Seen)
+  return if fill(code, at, &made) then made else Lastcheck.Seen()
+}
+
+positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
+  if at % word_bytes != 0 { return false }
+  let bytes = code[at..sat(at + word_bytes)] else { return false }
+  if length(bytes) < word_bytes { return false }
+  let word = load(u32, bytes)
+  if word == evens or word == evens_no_more {
+    to.length = word_bytes
+    to.flows = .on
+    to.is_same_time = true
+    to.is_number = true
+    to.value = if word == evens then Lastcheck.is_even else 0
+    to.writes = Lastcheck.bit(Lastcheck.even_time)
+    return true
+  }
+  let row = Arm64Instructions.read(word, true) else { return false }
+  let name = Arm64Instructions.name_of(row)
+  let operands = Arm64Instructions.operands_of(row)
+  let line = Arm64Instructions.rows[row] else { return false }
+  to.length = word_bytes
+  to.flows = .on
+  if name == "ret" {
+    // By another register than the one of the return address it is a jump where a register says.
+    to.flows = if numbered(row, word, 'n') == Chips.arm64_link then .back else .away
+    return true
+  }
+  if name == "udf" or name == "brk" {
+    to.flows = .stops
+    return true
+  }
+  if name == "br" or name == "blr" {
+    to.flows = .away
+    return true
+  }
+  if name == "bl" {
+    to.flows = .call
+    return true
+  }
+  let is_on_register = name == "cbz" or name == "cbnz" or name == "tbz" or name == "tbnz"
+  if name == "b" or name == "b." or is_on_register {
+    let target = sat(i64(at) + sat(Arm64Instructions.signed_field(row, word, 'i') * word_bytes))
+    if target < 0 or target > greatest(u32) { return false }
+    to.target = wrap(u32(target))
+    to.flows = if name == "b" then .jump else .branch
+    to.is_same_time = true
+    if name == "b." {
+      to.reads = Lastcheck.flag_bit
+      to.is_unequal = Arm64Instructions.field(row, word, 'c') == Arm64Moves.ne
+    } else if is_on_register {
+      to.reads = register(row, word, Texts.nth_part(operands, ',', 0))
+      to.is_unequal = name == "cbnz"
+    }
+    return true
+  }
+  let is_atomic = any(for front in atomics {
+    Texts.starts_with(text = name, front = front)
+  })
+  let is_load = Texts.starts_with(text = name, front = load_front)
+  let is_store = Texts.starts_with(text = name, front = store_front)
+  let is_timed = is_steady(name)
+  if not (is_atomic or is_load or is_store or is_timed or is_unsteady(name)) { return false }
+  to.is_same_time = is_timed or ((is_load or is_store) and not is_atomic)
+  let is_pair = any(for one in pairs { one == name })
+  let wide = Arm64Instructions.field(row, word, 'f') == 1
+  var nth: u32 = 0
+  var has_memory = false
+  var data: u32 = 0
+  while nth < most_operands bound most_operands {
+    let token = Texts.nth_part(operands, ',', nth)
+    if length(token) == 0 { break }
+    let first = token[0]
+    if first == '[' {
+      memory(row, word, token, &to)
+      has_memory = true
+    } else {
+      var own = register(row, word, token)
+      // A table of several registers, one behind the other.
+      if first == 'T' {
+        let table = numbered(row, word, letter_of(token))
+        for k: u32 in 1..most_table {
+          if i64(k) < scale(token) { own = own | Lastcheck.bit(first_vector + ((table + k) & last_register)) }
+        }
+      }
+      let is_status = Texts.starts_with(text = name, front = "stlx") and nth == 0
+      if (is_load or is_store or is_atomic) and not is_status {
+        // The zero register is a register of its width too. An atomic one names two and touches one.
+        let by = width(name, token, wide)
+        to.bytes = if is_atomic then by else min(sat(to.bytes + by), 64)
+      }
+      if own != 0 {
+        data += if data < 4 then 1u32 else 0
+        // One register twice is no pair that anybody could take apart.
+        if is_pair and nth == 1 and own & (to.reads | to.writes) == 0 { to.second = own }
+        if is_load or is_store or is_atomic {
+          // A store reads all but the register that says whether it went through, which it writes.
+          if is_load and not is_atomic { to.writes = to.writes | own }
+          if is_status {
+            to.writes = to.writes | own
+            // Where another thread came between, it stores nothing.
+            to.is_sparse = true
+          }
+          if (is_store and not is_status) or is_atomic { to.reads = to.reads | own }
+          if is_atomic and nth == 1 { to.writes = to.writes | own }
+          if Texts.starts_with(text = name, front = "cas") and nth == 0 { to.writes = to.writes | own }
+        } else if nth == 0
+            and not Texts.starts_with(text = name, front = "fcmp")
+            and not Texts.starts_with(text = name, front = "ccm") {
+          to.writes = to.writes | own
+          if keeps_first(name) { to.reads = to.reads | own }
+        } else {
+          to.reads = to.reads | own
+        }
+      }
+    }
+    nth += 1
+  }
+  if has_memory {
+    to.loads = is_load or is_atomic
+    to.stores = is_store or is_atomic
+  }
+  // One register, whose bytes stay in their order: the names of those that widen a number with its sign have an `s`
+  // more.
+  let widens = any(for k in 2..length(name) { name[k] == 's' })
+  to.is_copy = (is_load or is_store) and not is_atomic and (data == 1 or to.second != 0) and not widens
+  if line.sets_flags { to.writes = to.writes | Lastcheck.flag_bit }
+  // A register of the system can be the one that has the flags.
+  if line.reads_flags or name == "mrs" { to.reads = to.reads | Lastcheck.flag_bit }
+  if (name == "mrs" or name == "msr") and Arm64Instructions.field(row, word, 'i') == even_time {
+    let own = Lastcheck.bit(numbered(row, word, 'd'))
+    let mode = Lastcheck.bit(Lastcheck.even_time)
+    to.is_same_time = true
+    to.is_moving = true
+    to.has_base = true
+    to.reads = if name == "mrs" then mode else own
+    to.writes = if name == "mrs" then own else mode
+    to.base = wrap(u8(if name == "mrs" then Lastcheck.even_time else numbered(row, word, 'd')))
+    // The zero register switches it off.
+    return numbered(row, word, 'd') != zero
+  }
+  let n = numbered(row, word, 'n')
+  let m = numbered(row, word, 'm')
+  let shift = Arm64Instructions.field(row, word, 's')
+  // What gives the same whatever it read.
+  if (name == "eor" or name == "sub") and n == m and shift == 0 and Texts.nth_part(operands, ',', 2) != "Ui" {
+    let third = Texts.nth_part(operands, ',', 2)
+    let lead = third[0] else ' '
+    if lead == 'R' or lead == 'V' {
+      to.reads = 0
+      to.is_number = true
+    }
+  }
+  if name == "movz" {
+    let half = Arm64Instructions.field(row, word, 'h') & 3
+    to.is_number = true
+    let moved: i64 = wrap(u64(Arm64Instructions.field(row, word, 'i') & u32(greatest(u16))) << (half * quarter_bits))
+    to.value = moved
+  }
+  if (name == "add" or name == "sub") and Texts.nth_part(operands, ',', 2) == "Ui" and wide {
+    let by = i64(Arm64Instructions.field(row, word, 'i'))
+        << (if Arm64Instructions.field(row, word, 'h') == 1 then high_shift else 0)
+    to.is_moving = true
+    to.has_base = true
+    to.base = wrap(u8(n))
+    to.offset = if name == "add" then by else wrap(0 - by)
+  }
+  if name == "orr" and n == zero and shift == 0 and Texts.nth_part(operands, ',', 2) == "Rm" and wide {
+    to.is_moving = m != zero
+    to.is_number = m == zero
+    to.has_base = m != zero
+    to.base = wrap(u8(m))
+  }
+  let is_plain = shift == 0 and wide and Texts.nth_part(operands, ',', 2) == "Rm"
+  if name == "add" and is_plain and n != zero and m != zero {
+    to.is_moving = true
+    to.has_base = true
+    to.base = wrap(u8(n))
+    to.has_index = true
+    to.index = wrap(u8(m))
+    to.counts_once = true
+  }
+  to.chooses = Texts.starts_with(text = name, front = "cs") or name == "fcsel"
+  to.compares = name == "subs" and is_plain and numbered(row, word, 'd') == zero
+  return true
+}

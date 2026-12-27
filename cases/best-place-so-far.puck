@@ -1,0 +1,23 @@
+/// A number whose place the counter of a loop takes, as the best place so far, stays below the end as that does.
+module BestPlaceSoFar
+positional fn greatest_of(all: [u32]) -> u32 {
+  if length(all) == 0 { return 0 }
+  var best: u64 = 0
+  for i in 0..length(all) { if all[i] > all[best] { best = i } }
+  return all[best]
+}
+positional fn last_even(all: [u32], from: u64) -> u32 {
+  if from >= length(all) { return 1 }
+  var best = from
+  var i = from
+  while i < length(all) bound 64 {
+    if all[i] % 2 == 0 { best = i }
+    i += 1
+  }
+  return all[best]
+}
+
+example {
+  greatest_of(stack([3u32, 9, 4])) == 9 and greatest_of([]) == 0
+  last_even(stack([3u32, 8, 5, 6, 7]), 1) == 6 and last_even(stack([3u32, 5]), 0) == 3 and last_even([], 0) == 1
+}

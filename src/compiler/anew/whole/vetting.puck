@@ -1,0 +1,141 @@
+/// Holds the functions of a module to the rules for lifetimes and secrets ([Auditing.function]) on as many cores as a
+/// crew lends. The summaries of the module stand before this, so each function stands alone: a core reads the module,
+/// which none of them writes, and writes into a book and arenas of its own. Whoever asks puts what was told together in
+/// the order of the source, so any number of cores says the same.
+///
+/// One walk for each function, and a copy of the facts about views for each core.
+raw module Vetting
+import Auditing
+import Crews
+import Grammar
+import Lists
+import Modules
+import Pages
+import Said
+import Spreading
+import Summaries
+import Supplies
+import Types
+
+// The most functions of a module that are checked at once, and the most cores.
+export const most: u32 = 1 << 20
+const most_hands: u32 = 256
+
+/// What the check of one function found.
+export struct Found {
+  is_done: bool = false
+  is_secret: bool = false        /// Whether its code holds a secret, or a view of one.
+  mistakes: [Said.Mistake] = []
+  edits: [Said.Edit] = []
+  words: [u8] = []
+}
+
+/// What is checked: the functions [todo] of the module [m], whose [tree] has the source.
+export struct Asked {
+  types: ptr
+  m: ptr
+  others: &[Modules.Shown]
+  tree: ptr
+  facts: ptr
+  todo: [u32] = []
+}
+
+struct Shared {
+  asked: Asked
+  by: ptr
+  found: ptr
+  count: u32
+  next: u32
+}
+
+fn check_some(given: ptr) -> u32 {
+  let hand = &view_from_pointer(&[Spreading.Hand], given, 1)[0]
+  let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
+  let asked = &s.asked
+  let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
+  let types = &view_from_pointer(&[Types.Table], asked.types, 1)[0]
+  let m = &view_from_pointer(&[Modules.Module], asked.m, 1)[0]
+  let tree = &view_from_pointer(&[Grammar.Tree], asked.tree, 1)[0]
+  let found = view_from_pointer(&[Found], s.found, min(s.count, most))
+  let first_bytes: u64 = 1 << 24
+  if not hand.kept.open(by = &by, first = first_bytes) or not hand.work.open(by = &by, first = first_bytes) {
+    return 0
+  }
+  let keep = stack(Supplies.Supply)
+  keep.open(&hand.kept.source)
+  let told = &view_from_pointer(&[Summaries.Shapes], asked.facts, 1)[0]
+  let facts = stack(Summaries.Shapes)
+  facts.copy(&told, &keep)
+  let book = stack(Said.Book)
+  book.source = tree.tokens.source
+  book.supply.open(&hand.kept.source)
+  let clean = book.mark()
+  while true bound most {
+    let nth = atomic_add(u32, address(s.next), 1)
+    if nth >= s.count { break }
+    let at = asked.todo[nth] else { break }
+    hand.work.reset(0)
+    let is_secret = stack([bool; 1])
+    let from = &hand.work.source
+    if not Auditing.function(&types, &m, asked.others, at, &tree, &facts, &keep, &book, &from, &is_secret) { continue }
+    let mistakes = stack(Lists.List(Said.Mistake))
+    keep.push_all(&mistakes, book.mistakes.used())
+    let edits = stack(Lists.List(Said.Edit))
+    keep.push_all(&edits, book.edits.used())
+    let words = stack(Lists.List(u8))
+    keep.push_all(&words, book.words.used())
+    // What a check noted of views is of its function alone: each one sees what the summaries told, whichever core has
+    // it and whatever that one checked before.
+    if facts.rows.count != told.rows.count {
+      facts.rows.count = 0
+      facts.heads.count = 0
+      facts.copy(&told, &keep)
+    }
+    // A check without memory is left undone, as all behind it, and is told as such.
+    if hand.kept.lacks or hand.work.lacks or keep.short or book.supply.short { break }
+    if let to = &found[nth] {
+      to = Found(
+        is_done = true,
+        is_secret = is_secret[0],
+        mistakes = mistakes.used(),
+        edits = edits.used(),
+        words = words.used(),
+      )
+    }
+    book.cut(clean)
+  }
+  return 0
+}
+
+/// Checks what [asked] says, on the cores of [crew], into [found], which has a place for each function of [Asked.todo].
+/// What they found lies in the [hands], one for each core, which the caller closes behind the last look. Returns
+/// `false` if the system gave no memory, so that a function is left unchecked.
+export positional fn all(
+  asked: &Asked,
+  crew: Crews.Crew,
+  hands: &[Spreading.Hand],
+  found: &[Found],
+  room: &Supplies.Supply,
+  by: &Pages.System,
+) -> bool {
+  let count: u32 = u32(min(length(asked.todo), most))
+  if count == 0 { return true }
+  let many = min(min(max(crew.cores, 1), count), u32(min(length(hands), most_hands)))
+  // The threads are waited for here, but what each works with names it, so it lies where those do.
+  let words: &[u64] = room.zeros(size(Shared) / 8 + 1)
+  if many == 0 or length(words) == 0 or length(found) < count { return false }
+  let s = &view_from_pointer(&[Shared], address(words), 1)[0]
+  s.asked = asked
+  s.by = address(by)
+  s.found = address(found)
+  s.count = count
+  let cores = stack(Lists.List(u64))
+  for k in 0..many {
+    let hand = &hands[k] else { break }
+    hand.shared = address(s)
+    room.push(&cores, u64(address(hand)))
+  }
+  Crews.try_run(crew, address(check_some), cores.used())
+  for k in 0..count { if not found[k].is_done { return false } }
+  return true
+}

@@ -1,0 +1,30 @@
+/// One way of a choice is a `fixed64` and another a whole number, which counts ones. What is known of the whole says
+/// which way was taken only where both are looked at in the same steps, and a sum that one way keeps is asked of the
+/// other in its own.
+module Ways
+positional fn told(c: bool, a: fixed64 in 0..=9, n: i32 in 0..=9) -> u32 {
+  if (if c then a else n) > 5 { return if c then 1 else 2 }
+  return 0
+}
+positional fn turned(c: bool, a: fixed64 in 0..=9, n: i32 in 0..=9) -> u32 {
+  if (if c then n else a) > 5 { return if c then 1 else 2 }
+  return 0
+}
+positional fn of_three(k: u32, a: fixed64 in 0..=9, n: i32 in 0..=9) -> u32 {
+  if (match k { 0 { a } 1 { n } else { 0 } }) >= 6 { return if k == 0 then 1 else 2 }
+  return 0
+}
+positional fn below(c: bool, a: fixed64 in 0..=9, n: i32 in 0..=9, x: fixed64 in 1..=9, y: fixed64 in 0..=9) -> u32 {
+  if a > x + y { return 9 }
+  return if (if c then a else n) <= x + y then 1 else 0
+}
+example { told(false, 0, 7) == 2 }
+example { told(true, 7, 0) == 1 }
+example { told(false, 9, 3) == 0 }
+example { turned(false, 7, 0) == 2 }
+example { turned(true, 0, 7) == 1 }
+example { of_three(1, 0, 7) == 2 }
+example { of_three(0, 7, 0) == 1 }
+example { of_three(3, 9, 9) == 0 }
+example { below(false, 0, 9, 1, 0) == 0 }
+example { below(true, 1, 9, 1, 0) == 1 }

@@ -1,0 +1,411 @@
+/// The words for an index, a length or a part that may lie outside of its view, for what may be missing, and for what a
+/// `where`, a loop and a `wait` ask.
+///
+/// Each is asked once for each mistake of its sort.
+module Overruns
+import Bounds
+import Core
+import Edges
+import Proven
+import Kinds
+import Modules
+import Naming
+import Phrasing
+import Subjects
+import Typing
+
+const nowhere: u32 = Core.nowhere
+
+// An index may lie outside of what it goes into.
+export positional fn within(
+  s: &Subjects.Subject,
+  body: &Core.Body,
+  f: Modules.Function,
+  own: Core.Step,
+  one: Proven.Shortfall,
+  v: u32,
+) {
+  let kind = Phrasing.kind_at(&s, &body, v)
+  // What a shader reads has a fixed number of elements too.
+  let is_fixed = one.second.is_one() and (f.marks & .shades != .none or is_of_table(&body, one.step, v))
+  if own.sort != 0 or s.row(own.type).is.lanes > 1 or is_fixed {
+    table(&s, own.node, kind, one.first, u32(clamp(one.second.high.near(), 0, greatest(u32))))
+    return
+  }
+  if is_no_count(one.first) {
+    count(&s, own.node, kind, one.first)
+    return
+  }
+  outside(&s, own.node, kind, one.first, one.second, 1, false)
+}
+
+// How many steps can lie between the check of an index and the element that it is for: what brings both to one type.
+const most_between: u32 = 4
+
+// Whether the index [v], which the check at [at] asks, is one into a table of constants or into a row of one.
+positional fn is_of_table(body: &Core.Body, at: u32, v: u32) -> bool {
+  let step = first(for nth in at..sat(at + most_between) where body.step(nth).op == .element
+      and body.read(body.step(nth), 1) == v {
+    nth
+  }) else { return false }
+  var base = body.read(body.step(step), 0)
+  while base != nowhere bound greatest(u32) {
+    let maker = body.maker(base)
+    if maker.op == .table { return true }
+    if maker.op != .element { return false }
+    base = body.read(maker, 0)
+  }
+  return false
+}
+
+positional fn is_no_count(range: Bounds.Range) -> bool { return not range.within(Bounds.full(.u64)) }
+
+export positional fn ends_within(
+  s: &Subjects.Subject,
+  body: &Core.Body,
+  own: Core.Step,
+  one: Proven.Shortfall,
+  v: u32,
+) {
+  let node = own.node
+  let is_last = s.tree.tokens.text(sat(s.tree.node(node).first - 1)) == "..="
+  let past: i256 = if is_last then 1 else 0
+  // The end that is written is the last element, of which the one behind was asked.
+  let got = if is_last then Bounds.result(.subtract, one.first, Bounds.exactly(1)) else one.first
+  let kind = Phrasing.kind_at(&s, &body, v)
+  if is_no_count(got) { count(&s, node, kind, got) } else { outside(&s, node, kind, got, one.second, past, true) }
+}
+
+// The index or the length [node] may be negative or past what a count can be.
+export positional fn count(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, got: Bounds.Range) {
+  s.tell(
+    .R011,
+    node,
+    "{a} may fall outside `u64`\nnote: Its range is {b}.\nhelp: Check both bounds first.\nplaceholder: 0",
+    s.quoted(node, "This value"),
+    Phrasing.shown(&s, kind, got),
+  )
+}
+
+// [past] is one for a subscript or an end that is taken too, and zero for one that is not.
+positional fn outside(
+  s: &Subjects.Subject,
+  node: u32,
+  kind: Kinds.Kind,
+  got: Bounds.Range,
+  extent: Bounds.Range,
+  past: i256,
+  is_end: bool,
+) {
+  let b = &s.book
+  let is_beyond = got.high.near() < 0 or extent.high.is_below(got.low.more(past))
+  b.c = s.quoted(node, "this value")
+  b.d = Phrasing.shown(&s, .u64, extent)
+  s.tell(
+    .R011,
+    node,
+    if is_beyond then "{a} is out of bounds at {c}"
+        else "The {b} may be out of bounds at {c}",
+    if is_end then "The slice end" else "The index",
+    if is_end then "slice end" else "index",
+  )
+  b.a = Phrasing.shown(&s, kind, got)
+  b.more(0, 0, "\nnote: The inferred {b} is {a}. The view length is {d}.")
+  b.more(
+    0,
+    0,
+    if past == 1 then "\nhelp: Check that {c} is less than the view length."
+        else "\nhelp: Check that {c} is at most the view length.",
+  )
+  if is_end { empty_part(&s, s.tree.parent(node)) } else { other_index(&s, node, extent.low.near() > 0) }
+}
+
+// The edit for the index [node]. A view that may be empty has none that is right, not even zero.
+positional fn other_index(s: &Subjects.Subject, node: u32, is_filled: bool) {
+  if is_filled {
+    Naming.instead(&s, node, "\nplaceholder: 0")
+    return
+  }
+  let item = s.tree.parent(node)
+  let statement = s.tree.parent(item)
+  if s.kind(statement) == .Assign and s.first(statement) == item {
+    let b = &s.book
+    b.a = s.tree.text_of(node)
+    b.b = s.tree.text_of(s.first(item))
+    b.c = s.tree.text_of(statement)
+    Naming.instead(&s, statement, "\nplaceholder: if {a} < length({b}) { {c} }")
+  } else if s.kind(item) == .Element {
+    Naming.instead(&s, item, "\nplaceholder: 0")
+  } else {
+    Naming.instead(&s, node, "\nplaceholder: 0")
+  }
+}
+
+// The edit that takes nothing in place of the part [node] of a view.
+positional fn empty_part(s: &Subjects.Subject, node: u32) {
+  if s.kind(node) != .Part { return }
+  let base = s.tree.span(s.first(node))
+  s.book.more(base.end, s.tree.span(node).end, "\nplaceholder: [0..0]")
+}
+
+// The start of a part may lie behind its end.
+export positional fn ordered(s: &Subjects.Subject, own: Core.Step, one: Proven.Shortfall) {
+  let part = s.tree.parent(own.node)
+  let is_open = s.part(part, 2) == nowhere
+  s.tell(
+    if is_open then .R011 else .R012,
+    own.node,
+    if is_open then "The slice may start outside the view"
+        else "The slice may start past its exclusive end",
+    Phrasing.shown(&s, .u64, one.first),
+    Phrasing.shown(&s, .u64, one.second),
+  )
+  s.book.more(
+    0,
+    0,
+    "\nnote: The start is {a} and the exclusive end is {b}.\nhelp: Handle a failed slice with `else`.",
+  )
+  empty_part(&s, part)
+}
+
+// A view has another number of elements than its place takes.
+export positional fn same_count(s: &Subjects.Subject, own: Core.Step, one: Proven.Shortfall) {
+  let b = &s.book
+  let node = own.node
+  if not one.second.is_one() {
+    b.c = Phrasing.shown(&s, .u64, one.second)
+    s.tell(
+      .R011,
+      node,
+      "Cannot prove that {a} has as many elements as its place takes\nnote: It has {b}, and {c} are due.\nhelp: Compare the two lengths first.\nplaceholder: 0",
+      s.quoted(node, "this view"),
+      Phrasing.shown(&s, .u64, one.first),
+    )
+    return
+  }
+  let want = u32(clamp(one.second.low.near(), 0, greatest(u32)))
+  b.number = want
+  s.tell(
+    .R011,
+    node,
+    "{a} needs length {number}\nnote: Its inferred length is {b}.\nhelp: Check the length first.",
+    s.quoted(node, "This view"),
+    Phrasing.shown(&s, .u64, one.first),
+  )
+  if one.first.low.near() > want {
+    let end = s.tree.span(node).end
+    b.more(end, end, "\nplaceholder: [0..{number}]")
+  } else {
+    Naming.instead(&s, node, "\nplaceholder: 0")
+  }
+}
+
+// A view may have fewer elements than a load or a store takes.
+export positional fn long_enough(s: &Subjects.Subject, own: Core.Step, one: Proven.Shortfall) {
+  let node = own.node
+  let call = s.tree.parent(s.tree.parent(s.tree.parent(node)))
+  let word = if s.kind(call) == .Invoke then s.word(call, 0) else s.word(node, 0)
+  let b = &s.book
+  b.number = u32(clamp(one.first.high.near(), 0, greatest(u32)))
+  s.tell(
+    .R011,
+    if s.kind(call) == .Invoke then call else node,
+    if one.second.high.is_below(one.first.low) then "This view is too short for `{a}`"
+        else "This view may be too short for `{a}`",
+    word,
+    Phrasing.shown(&s, .u64, one.second),
+  )
+  b.more(
+    0,
+    0,
+    "\nnote: This access needs {number} bytes and the view has {b}.\nhelp: Check the length first.",
+  )
+  Naming.instead(
+    &s,
+    if s.kind(call) == .Invoke then call else node,
+    if word == "store" then "\nplaceholder: " else "\nplaceholder: 0",
+  )
+}
+
+// A view cannot have as many elements as somebody asks for.
+export positional fn counts(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
+  if is_no_count(one.first) {
+    count(&s, own.node, Phrasing.kind_at(&s, &body, v), one.first)
+    return
+  }
+  let most = s.limits(s.count_type(s.row(own.type).is.of)).high
+  if own.sort != 0 {
+    let types = &s.desk.types[0] else { return }
+    s.tell(
+      .R008,
+      own.node,
+      "This stack buffer may exceed 1048576 bytes\nnote: At most {a} elements fit.\nhelp: Limit the length.",
+      s.kept.copy(types.count_limits(own.type, true).high.decimal(stack([u8; Edges.most_digits]))),
+      "",
+    )
+    return
+  }
+  s.tell(
+    .R011,
+    own.node,
+    "This view may be too long\nnote: Length {a} may exceed {b}.\nhelp: Check the length.\nplaceholder: 0",
+    Phrasing.shown(&s, .u64, one.first),
+    Phrasing.shown(&s, .u64, Bounds.only(most)),
+  )
+}
+
+// A table, a lane or a shader input has a fixed number of elements.
+export positional fn table(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, got: Bounds.Range, count: u32) {
+  let b = &s.book
+  b.number = count
+  b.c = Phrasing.shown(&s, kind, got)
+  let all = s.tree.parent(node)
+  s.tell(
+    .R005,
+    node,
+    if got.low.near() >= count or got.high.near() < 0 then "Index {a} is outside {b}"
+        else "Index {a} may be out of bounds for {b}",
+    s.quoted(node, "here"),
+    if s.kind(all) == .Element then s.quoted(s.first(all), "this table") else "this table",
+  )
+  Naming.instead(
+    &s,
+    node,
+    "\nnote: The index is {c} for length {number}.\nhelp: Use an index in `0..{number}`.\nplaceholder: 0",
+  )
+}
+
+export positional fn missing(s: &Subjects.Subject, own: Core.Step) {
+  let node = own.node
+  if s.kind(node) == .Invoke and s.word(node, 0) == "room" {
+    s.tell(
+      .T032,
+      node,
+      "`room` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { return 0 }",
+      "",
+      "",
+    )
+    return
+  }
+  if s.kind(s.tree.parent(node)) == .Select {
+    s.tell(
+      .T032,
+      node,
+      "This value may be `none`\nhelp: Use `if let one = {}` and read the member from `one`.",
+      "",
+      "",
+    )
+    return
+  }
+  s.tell(
+    .T032,
+    node,
+    "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else 0)",
+    "",
+    "",
+  )
+}
+
+// A call may break what the `where` of its function asks.
+export positional fn relation(s: &Subjects.Subject, own: Core.Step) {
+  let f = s.m.functions.get(own.other) else { return }
+  let claim = s.m.claims.get(i64(f.claims.at) + own.number) else { return }
+  s.tell(
+    .R020,
+    own.node,
+    "`{a}` may fail for the call {b}\nhelp: Check the condition first.\nplaceholder: ",
+    s.text(claim.said),
+    s.quoted(own.node, "here"),
+  )
+}
+
+// A value may break what the `where` of its struct says.
+export positional fn kept(s: &Subjects.Subject, f: Modules.Function, own: Core.Step) {
+  let is = s.row(own.type).is
+  let fact = s.listed(is.facts)[own.number] else { return }
+  if is.marks & .state != .none {
+    state_kept(&s, f, own.node, s.text(fact.name))
+    return
+  }
+  if s.kind(own.node) == .Invoke and s.count(s.part(own.node, 1)) == 0 {
+    s.tell(
+      .R021,
+      own.node,
+      "Initial values of `{a}` violate `{b}`\nhelp: Adjust the member defaults.\nplaceholder: 0",
+      Typing.told(&s, own.type),
+      s.text(fact.name),
+    )
+    return
+  }
+  let is_assigned = s.kind(own.node) == .Assign
+  s.tell(
+    .R021,
+    own.node,
+    if is_assigned
+        then "This assignment may break `{a}` in `{b}`\nhelp: Check the condition first.\nplaceholder: "
+        else "`{a}` may fail for `{b}`\nhelp: Handle failure with `else`.\nplaceholder: 0",
+    s.text(fact.name),
+    Typing.told(&s, own.type),
+  )
+}
+
+// The state may not be as it [says] where [node] hands it on: a call, a `return`, or a block where the code ends.
+positional fn state_kept(s: &Subjects.Subject, f: Modules.Function, node: u32, says: [u8]) {
+  let is_end = s.kind(node) == .Block
+  s.tell_at(
+    .R021,
+    if is_end then sat(s.tree.node(node).end - 1) else s.tree.node(node).first,
+    "State may violate `{a}` {b}\nnote: Other code relies on it.\nhelp: Update the fields first.\nplaceholder: ",
+    says,
+    if is_end then s.kept.joined(["where `", s.text(f.name), "` ends"])
+        else if s.kind(node) == .Return then "at this `return`"
+        else "before this call",
+  )
+}
+
+export positional fn trips(s: &Subjects.Subject, own: Core.Step) {
+  let node = own.node
+  let around = s.tree.parent(s.tree.parent(node))
+  let is_statement = s.kind(around) == .For
+  s.tell(
+    .R009,
+    node,
+    if is_statement
+        then "This loop may exceed 4294967295 iterations\nhelp: Add `bound` and `else`.\nplaceholder: 1"
+        else "This loop may exceed 4294967295 iterations\nhelp: Limit the range.\nplaceholder: 1",
+    "",
+    "",
+  )
+}
+
+// A `wait` may last no tick at all, or more than its count has.
+export positional fn lasts(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
+  let node = own.node
+  let kind = Phrasing.kind_at(&s, &body, v)
+  if one.second.low.near() < 1 {
+    s.tell(
+      .R015,
+      node,
+      "A `wait` must last at least one tick\nnote: The inferred range of {a} is {b}.",
+      s.quoted(node, "this number"),
+      Phrasing.shown(&s, kind, one.second),
+    )
+    Naming.instead(
+      &s,
+      node,
+      if own.number != 0
+          then "\nhelp: Check that the duration is positive before waiting.\nplaceholder: 1"
+          else "\nhelp: Check that the tick count is at least one.\nplaceholder: 1",
+    )
+    return
+  }
+  let rate = one.third.high.near()
+  s.book.c = Phrasing.shown(&s, .u32, Bounds.exactly(greatest(u32) / max(1, rate)))
+  s.tell(
+    .R015,
+    node,
+    "`wait` may exceed 4294967295 ticks\nnote: Up to {a} ticks at {b} Hz.\nhelp: Use at most {c} s.\nplaceholder: 1",
+    Phrasing.shown(&s, .u64, Bounds.only(one.first.high)),
+    Phrasing.shown(&s, .u32, Bounds.exactly(rate)),
+  )
+}

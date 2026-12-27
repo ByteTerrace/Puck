@@ -1,0 +1,19 @@
+// 65,792 draws, of which two have one index: `256 * 0 + 256` is `256 * 1 + 0`. Then two loops of 60,001 and 60,000 turns, and
+// three, of which only the last turn of the longest one meets another.
+module Rain
+random land timeless
+random sea timeless
+random sky timeless
+state { s: u32 = 0 }
+tick {
+  // says R019 placeholder
+  for i in 0..257 { for k in 0..256 { s = s ^ random_at(land, u64(256 * k + i)) } }
+  // says R019 placeholder
+  for i in 0..60001 { for k in 0..60000 { s = s ^ random_at(sea, u64(60000 * k + i)) } }
+  for i in 0..100 {
+    for j in 0..100 {
+      // says R019 placeholder
+      for k in 0..101 { s = s ^ random_at(sky, u64(10000 * i + 100 * j + k)) }
+    }
+  }
+}

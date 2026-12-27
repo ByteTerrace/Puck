@@ -1,0 +1,39 @@
+/// What takes the place of a number in a loop is no further off after many turns than after one.
+module BestInALoop
+const octaves = 5
+positional fn is_one(octave: u32 in 0..octaves) -> u32 { return octave }
+positional fn last_below(at: i32 in 0..=60000) -> u32 {
+  var octave: u32 = 0
+  for k in 1..octaves { if at >= 6 << k { octave = k } }
+  return is_one(octave)
+}
+positional fn two_behind(of: [u8]) -> u32 in 0..=255 {
+  var last: u32 = 0
+  var before: u32 = 0
+  for one in of {
+    before = last
+    last = one
+  }
+  return before
+}
+positional fn nearest(of: [i8], to: i8) -> i32 in -128..=127 {
+  var best: i32 = 0
+  var far: u32 = 255
+  for one in of {
+    let away = abs(i32(one) - to)
+    if away < far {
+      far = away
+      best = one
+    }
+  }
+  return best
+}
+
+example {
+  last_below(0) == 0
+  last_below(12) == 1
+  last_below(60000) == 4
+  two_behind(stack([3u8, 200, 9])) == 200
+  nearest(stack([3i8, -128, 90]), 100) == 90
+  nearest(stack([3i8, -128, 90]), -100) == -128
+}

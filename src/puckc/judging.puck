@@ -12,6 +12,7 @@
 /// for are to be chance.
 module Judging
 import Arenas
+import Checkouts
 import Columns
 import Excerpts
 import Json
@@ -24,7 +25,6 @@ import Supplies
 import Texts
 import Usage
 import Views
-import Workspace
 
 const nowhere: u32 = Names.nowhere
 // In the place of a number that a run does not have.
@@ -120,16 +120,16 @@ export positional fn judge(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for of in 0..2u32 {
     for run in 0..files[of].count {
       let path = files[of].get(run) else { break }
-      let text = m.read(path) else { return Workspace.cannot(&m, "read", path) }
+      let text = m.read(path) else { return Checkouts.cannot(&m, "read", path) }
       let r = stack(Json.Reader(text = text))
       if not w.take(&m.room, &r, of) {
         let line = stack([u8; 300])
-        return Workspace.refuse(first = path, second = ":", third = r.message(&line))
+        return Checkouts.refuse(first = path, second = ":", third = r.message(&line))
       }
     }
   }
   if w.is_rows == w.is_decisions or w.is_rows != has_other {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = if w.is_rows then "runs of `measure --json` need the runs of the other side behind --against"
           else if w.is_decisions then "a run of `measure --decisions` has both sides, so --against takes none"
           else "nothing was timed in these runs",
@@ -139,7 +139,7 @@ export positional fn judge(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let runs = w.runs[0]
   if runs < 2 or runs > most_runs or (has_other and w.runs[1] != runs) {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "--judge takes 2 to 64 runs, and behind --against as many of the other side",
       second = "",
       third = "",
@@ -148,7 +148,7 @@ export positional fn judge(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let all = w.judged(&m.room, runs, unit_of(share))
   let p = stack(Excerpts.Page)
   if m.room.short or not p.open(&m.system) {
-    return Workspace.refuse(first = "the system gives no memory for the runs", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory for the runs", second = "", third = "")
   }
   if is_json { say_json(&p, &w, all) } else { say(&p, &w, all, runs, share) }
   Shell.say(p.text.used())

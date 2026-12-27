@@ -4,6 +4,7 @@
 /// digests, so there is no need to play it.
 raw module Twice
 import Building
+import Checkouts
 import Coverage
 import Linking
 import Lists
@@ -11,18 +12,17 @@ import Paths
 import Processors
 import Shell
 import Systems
-import Workspace
 
 const seeds: [u64; 2] = [0x9E3779B97F4A7C15, 0x0123456789ABCDEF]
 /// `puckc hashes`.
 export positional fn hashes(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if length(words) != 0 {
-    let _ = Workspace.refuse(first = "hashes takes nothing", second = "", third = "")
+    let _ = Checkouts.refuse(first = "hashes takes nothing", second = "", third = "")
     return 2
   }
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   if home == "" {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "hashes needs the checkout, of which it links the compiler",
       second = "",
       third = "",

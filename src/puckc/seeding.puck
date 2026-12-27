@@ -1,25 +1,34 @@
-/// `puckc seed`: the compiler as programs for Windows and Linux, of which a checkout makes itself.
+/// `puckc seed`: the compiler as programs for Windows and Linux, of which a checkout makes itself. It is two programs for
+/// each system: `puckc`, the new compiler, and beside it `puckc-tools`, the old checker with all commands, to which the
+/// new one hands what it cannot do yet. The old compiler makes both.
 ///
 /// This compiler makes one of the sources in the checkout, that one makes the next, and only programs that make
 /// themselves again byte for byte take the place of those in `bootstrap/seed`.
 raw module Seeding
 import Builds
+import Checkouts
 import Coverage
 import Linking
 import Lists
 import Messages
 import Os
 import Paths
-import Programs
 import Resources
+import Scopes
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Systems
 import Texts
 import Workspace
 
-const names: [[u8]] = ["/puckc.exe", "/puckc"]
+const names: [[u8]] = ["/puckc-tools.exe", "/puckc-tools", "/puckc.exe", "/puckc"]
+// The module at which the program `puckc` begins, and the folders for what it imports, an earlier one first.
+const root: [u8] = "/src/compiler/anew/whole/commanding.puck"
+const folders: [u8] = "src/compiler/anew src/compiler src/compiler/cache src/compiler/checker src/puckc"
+// What it takes beside them on every system, the library among it.
+const beside: [u8] = "src/std src/puckc/shell.puck src/host/gates.puck src/host/faults.puck src/host/store src/host/installs.puck src/host/terminal.puck src/host/test-root/root.puck"
 // What that compiler finds out of the lines with `=>` of its sources, and what calls in them, in the library, the worlds,
 // the node and the host cost, which a checkout takes from there ([SessionCache]).
 const known: [u8] = "/lines"
@@ -29,14 +38,14 @@ const replaced: [u8] = "old-"
 /// Does the command with these arguments and returns its exit code. `--make` with a folder only writes the programs
 /// that this compiler makes there.
 export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   if home == "" {
-    return Workspace.refuse(first = "seed needs the checkout, whose sources it compiles", second = "", third = "")
+    return Checkouts.refuse(first = "seed needs the checkout, whose sources it compiles", second = "", third = "")
   }
   if length(words) == 2 and (words[0]).text == "--make" {
     return make(&m, home, (words[1]).text)
   }
-  if length(words) > 0 { return Workspace.refuse(first = "seed takes no arguments", second = "", third = "") }
+  if length(words) > 0 { return Checkouts.refuse(first = "seed takes no arguments", second = "", third = "") }
   let out = m.room.joined([home, "/out/seed"])
   let first = m.room.joined([out, "/1"])
   let second = m.room.joined([out, "/2"])
@@ -56,7 +65,7 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     last = second
     lines = third
     if not is_same(&m, second, third) {
-      return Workspace.refuse(
+      return Checkouts.refuse(
         first = "the compiler does not make itself again: compare 2 and 3 in `",
         second = out,
         third = "`",
@@ -68,22 +77,22 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for name in names {
     let to = m.room.joined([home, "/bootstrap/seed", name])
     let from = m.room.joined([last, name])
-    let bytes = m.read(from) else { return Workspace.cannot(&m, "read", from) }
+    let bytes = m.read(from) else { return Checkouts.cannot(&m, "read", from) }
     if (m.read(to) else "") == bytes { continue }
     is_new = true
     // This program can be the one that gives way. Nobody can take it away until it has ended, so the next `seed` does that.
     let aside = m.room.joined([out, "/", replaced, m.room.decimal(Os.now_ns()), Shell.suffix])
-    if not m.write_program(to, bytes, aside) { return Workspace.cannot(&m, "write", to) }
+    if not m.write_program(to, bytes, aside) { return Checkouts.cannot(&m, "write", to) }
     Shell.remove(aside)
   }
   let from = m.room.joined([lines, known])
   let to = m.room.joined([home, "/bootstrap/seed", known])
   let bytes = m.read(from) else {
-    return Workspace.cannot(&m, "read", from)
+    return Checkouts.cannot(&m, "read", from)
   }
   if (m.read(to) else "") != bytes {
     is_new = true
-    if not m.write(to, bytes, false) { return Workspace.cannot(&m, "write", to) }
+    if not m.write(to, bytes, false) { return Checkouts.cannot(&m, "write", to) }
   }
   Shell.say(if is_new then "bootstrap/seed is the compiler of these sources, which makes itself\n"
       else "bootstrap/seed is right: it makes itself\n")
@@ -113,10 +122,10 @@ positional fn is_same(m: &Shell.Shell, one: [u8], other: [u8]) -> bool {
 
 // Has the compiler in the folder [by] write its programs to [to].
 positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8]) -> u32 {
-  let program = m.room.joined([by, "/puckc", Shell.suffix, "\0"])
+  let program = m.room.joined([by, "/puckc-tools", Shell.suffix, "\0"])
   let arguments = m.room.joined(["seed\0--make\0", to, "\0", m.held()])
   let code = Os.run_program(path = address(program), arguments = arguments) else {
-    return Workspace.refuse(first = "cannot start the compiler in `", second = by, third = "`")
+    return Checkouts.refuse(first = "cannot start the compiler in `", second = by, third = "`")
   }
   return code
 }
@@ -139,7 +148,7 @@ positional fn weigh_others(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     let code = weigh_images(&m, [one], to)
     if code != 0 { return code }
   }
-  for system in stack([Programs.System.windows, .linux]) {
+  for system in stack([Systems.System.windows, .linux]) {
     paths.count = 0
     Systems.host(&m, home, system, &paths)
     let l = stack(Workspace.Library)
@@ -158,12 +167,12 @@ positional fn weigh_others(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
 // Checks what [paths] name in [s], which knows only the lines that this command has found out. Returns the exit code.
 positional fn checked(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Session, paths: [Shell.Path]) -> u32 {
   if not s.open(by = &m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not Workspace.give(&m, &l, &s, paths) { return 2 }
+  if not SessionSources.give(&m, &l, &s, paths) { return 2 }
   SessionCache.hold_lines(&m, &s)
   if not s.check() {
-    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   return if Messages.say(&m, &s) then 1 else 0
 }
@@ -178,7 +187,7 @@ positional fn weigh_images(m: &Shell.Shell, paths: [Shell.Path], to: [u8]) -> u3
   let code = checked(&m, &l, &s, paths)
   if code != 0 { return code }
   if not b.open(&m, to, m.room.joined([to, "/o"])) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   // An image that was cached would ask for no price.
   b.is_lean = true
@@ -189,12 +198,33 @@ positional fn weigh_images(m: &Shell.Shell, paths: [Shell.Path], to: [u8]) -> u3
   return if is_done then 0 else 1
 }
 
+// Puts the files of the new compiler for [system] behind [to]: those that its root needs, and what is taken beside
+// them. Returns `false` once it was said why not.
+positional fn new_compiler(m: &Shell.Shell, home: [u8], system: Systems.System, to: &Lists.List(Shell.Path)) -> bool {
+  let host = if system == .windows then "src/host/win" else "src/host/linux"
+  let scope = stack(Scopes.Scope)
+  scope.root = m.whole(m.room.joined([home, root]))
+  let words = stack(Texts.Cursor(rest = m.room.joined([folders, " ", beside, " ", host])))
+  while length(words.rest) > 0 bound 64 {
+    let folder = m.whole(m.room.joined([home, "/", words.read_part(' ')]))
+    m.room.push(&scope.paths, Shell.Path(text = folder))
+  }
+  let files = Scopes.paths(&m, &scope) else { return false }
+  m.room.push_all(&to, files)
+  Systems.paths(&m, home, m.room.joined([beside, " ", host]), &to)
+  return true
+}
+
 // Writes the compiler for both systems to the folder [to], and what the compiler that runs found out of its lines.
 positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
   for name in names {
-    let system: Programs.System = if name == "/puckc.exe" then .windows else .linux
+    let system: Systems.System = if Texts.ends_with(text = name, end = ".exe") then .windows else .linux
     let paths = stack(Lists.List(Shell.Path))
-    Systems.compiler(&m, home, system, &paths)
+    if Texts.starts_with(text = name, front = "/puckc-tools") {
+      Systems.compiler(&m, home, system, &paths)
+    } else if not new_compiler(&m, home, system, &paths) {
+      return 1
+    }
     let l = stack(Workspace.Library)
     Workspace.open_library(&m, &l)
     let s = stack(Sessions.Session)
@@ -206,13 +236,13 @@ positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
     s.close()
     if file == "" { return 1 }
     let path = m.room.joined([to, name])
-    if not m.write(path, file, true) { return Workspace.cannot(&m, "write", path) }
+    if not m.write(path, file, true) { return Checkouts.cannot(&m, "write", path) }
   }
   let failed = weigh_others(&m, home, to)
   if failed != 0 { return failed }
   let lines = m.room.joined([to, known])
   if not SessionCache.write_lines(&m, lines) {
-    return Workspace.cannot(&m, "write", lines)
+    return Checkouts.cannot(&m, "write", lines)
   }
   return 0
 }

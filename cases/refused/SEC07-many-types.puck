@@ -1,0 +1,28 @@
+// The last of many open types counts as the first one does.
+module A
+positional fn f(
+  x0: T0,
+  x1: T1,
+  x2: T2,
+  x3: T3,
+  x4: T4,
+  x5: T5,
+  x6: T6,
+  x7: T7,
+  x8: T8,
+  x9: T9,
+  x10: T10,
+  x11: T11,
+  x12: T12,
+  x13: T13,
+  x14: T14,
+  x15: T15,
+  x16: T16,
+  y: T16,
+) -> bool where T0 in any, T1 in any, T2 in any, T3 in any, T4 in any, T5 in any, T6 in any, T7 in any, T8 in any, T9 in any, T10 in any, T11 in any, T12 in any, T13 in any, T14 in any, T15 in any, T16 in any {
+  return x16 == y
+}
+positional fn g(a: secret u8) -> bool {
+  // says SEC07
+  return f(0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, a, a)
+}

@@ -1,0 +1,17 @@
+/// A view that a call gives to write to goes on into another call.
+module ViewsHandedOn
+struct Room { all: &[u8] }
+fn front(room: &Room, count: u64) -> &[u8] { return &room.all[0..count] else &room.all[0..1] else [] }
+fn fill(to: &[u8]) -> u64 {
+  for i in 0..length(to) { to[i] = 7 }
+  return length(to)
+}
+fn both(room: &Room, count: u64) -> u64 { return fill(to = &front(room = &room, count = count)) }
+
+example {
+  let room = stack(Room(all = stack([u8; 8])))
+  both(room = &room, count = 3) == 3
+  (room.all[2] else 0) == 7
+  (room.all[3] else 9) == 0
+  both(room = &room, count = 9) == 1
+}

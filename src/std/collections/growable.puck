@@ -463,7 +463,7 @@ export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, fr
   // The old slots stay as they are where the source keeps them. Long ones that grow where they lie leave no block behind.
   if from.keeps and (from.stays_from == 0 or size(before) < from.stays_from) {
     let block = room([u64; slots], &from) else { return false }
-    return of.move_into(block)
+    return of.move_into_zeroed(block)
   }
   // Resizing can free the old slots before rehashing. Copy them first. Explicitly freeing the original would end
   // every view for the checker even with a source that retains storage.

@@ -1,0 +1,161 @@
+/// Says what [Lifetimes] found wrong in a function, in the words of the messages.
+module LifetimeTells
+import Core
+import Grammar
+import Lifetimes
+import Modules
+import Said
+import Types
+
+// The words of the source that the node [node] spans.
+positional fn words(tree: &Grammar.Tree, node: u32) -> [u8] {
+  let at = tree.span(node)
+  return tree.tokens.source[at.start..at.end] else ""
+}
+
+// The name of the function [at] of [m], or nothing.
+positional fn called(types: &Types.Table, m: &Modules.Module, at: u32) -> [u8] {
+  let f = m.functions.get(at) else { return "" }
+  return types.run(f.name)
+}
+
+positional fn parameter(types: &Types.Table, m: &Modules.Module, at: u32, nth: u32) -> [u8] {
+  let f = m.functions.get(at) else { return "" }
+  let one = m.params.get(sat(i64(f.params.at) + nth)) else { return "" }
+  return types.run(one.name)
+}
+
+// A view of a local buffer gets out.
+positional fn escaped(
+  types: &Types.Table,
+  m: &Modules.Module,
+  tree: &Grammar.Tree,
+  book: &Said.Book,
+  one: Lifetimes.Fault,
+  node: u32,
+) {
+  let at = tree.span(node)
+  let kind = tree.kind(node)
+  if one.why == .kept {
+    let name = called(&types, &m, one.callee)
+    let param = parameter(&types, &m, one.callee, one.param)
+    let say = if one.has_into and one.is_shown
+        then "`{a}` may store a local buffer view from `{b}` through `{c}`"
+        else if one.has_into then "`{a}` may store `{b}`, a view of a local buffer, through `{c}`"
+        else if one.is_shown
+        then "`{a}` may store a local buffer view from `{b}` in memory it allocates"
+        else "`{a}` may store `{b}`, a view of a local buffer, in memory it allocates"
+    book.c = if one.has_into then parameter(&types, &m, one.callee, one.into) else ""
+    book.tell(.E011, at.start, at.end, say, name, param)
+    book.more(
+      0,
+      0,
+      "\nnote: The buffer expires on return.\nhelp: Use a buffer that outlives the stored view.",
+    )
+    book.more(at.start, at.end, "\nplaceholder: ")
+    return
+  }
+  let is_given = one.why == .returned
+  book.tell(
+    .E011,
+    at.start,
+    at.end,
+    if is_given then "The result may contain a view of a local buffer"
+        else "This view may outlive its local buffer",
+    "",
+    "",
+  )
+  book.more(
+    0,
+    0,
+    "\nnote: The buffer expires when this call or block ends.\nhelp: Copy the elements into the caller's buffer.",
+  )
+  if is_given and kind == .Return {
+    let value = tree.span(sat(node + 1))
+    book.more(value.start, value.end, "\nplaceholder: []")
+  } else if kind != .Function {
+    book.more(at.start, at.end, "\nplaceholder: ")
+  }
+}
+
+/// Tells into [book] each fault that [l] found in the function [of] of [m].
+export positional fn tell(
+  l: &Lifetimes.Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  of: u32,
+  tree: &Grammar.Tree,
+  book: &Said.Book,
+) {
+  let f = m.functions.get(of) else { return }
+  for one in l.faults.used() {
+    let step = l.body.step(one.at)
+    let node = if step.node == 0 then f.node else step.node
+    if one.why == .returned or one.why == .stored or one.why == .kept {
+      escaped(&types, &m, &tree, &book, one, node)
+      continue
+    }
+    let at = tree.span(node)
+    let value = l.body.values[one.value] else Core.Value()
+    let name = if value.name == 0 then "" else types.run(value.name)
+    if one.why == .silent or one.why == .silent_put {
+      book.tell(
+        .E019,
+        at.start,
+        at.end,
+        if one.why == .silent_put
+            then "The source lacks a resize policy\nhelp: Set `frees` or `keeps` in the member default."
+            else "This source lacks a resize policy\nhelp: Set `frees` if memory can be reused or `keeps` if not.",
+        "",
+        "",
+      )
+      continue
+    }
+    if one.why == .expired {
+      book.tell(
+        .E014,
+        at.start,
+        at.end,
+        "A write may invalidate {a}\nnote: The payload can change.\nhelp: Take a new reference.\nplaceholder: 0",
+        if name == "" then "this reference" else name,
+        "",
+      )
+      continue
+    }
+    if one.why == .again {
+      book.tell(
+        .E019,
+        at.start,
+        at.end,
+        if name == "" then "This view refers to a buffer from an earlier loop iteration"
+            else "`{a}` refers to a buffer from an earlier loop iteration",
+        name,
+        "",
+      )
+      book.more(0, 0, "\nhelp: Allocate the buffer before the loop.")
+      continue
+    }
+    let by = l.body.step(one.by).node
+    let end = tree.span(if by == 0 then node else by)
+    book.c = words(&tree, if by == 0 then node else by)
+    let is_inside = one.why == .inside
+    book.tell(
+      .E019,
+      at.start,
+      at.end,
+      if is_inside then "`{a}` reads through `{b}` after `{c}` released the memory"
+          else if one.why == .given and name == "" then "This view refers to memory released by `{c}`"
+          else if one.why == .given then "`{a}` refers to memory released by `{c}`"
+          else if name == "" then "This view outlives the memory released by `{c}`"
+          else "`{a}` outlives the memory released by `{c}`",
+      if is_inside then called(&types, &m, one.callee) else name,
+      if is_inside then parameter(&types, &m, one.callee, one.param) else "",
+    )
+    book.more(
+      0,
+      0,
+      "\nhelp: Copy the elements you need before releasing the memory.",
+    )
+    book.more(end.start, end.end, "\nplace: The memory becomes unavailable here")
+  }
+}

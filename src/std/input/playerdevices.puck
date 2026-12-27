@@ -62,6 +62,9 @@ export struct Touch {
   force: fixed64 in 0..=1 = 0  /// How hard, or 1 where the device does not say.
 }
 
+/// The far edge of the screen or the touchpad in a touch as [State] holds it, and the most that a finger presses.
+export const whole = 65535
+
 // A touch in 64 bits: how hard, y and x in 16 bits each, whether it began and ended, its number in 6 and a cancellation bit and its sort in 7.
 const force_at: u32 = 48
 const y_at: u32 = 32
@@ -70,7 +73,7 @@ const began: u64 = 1 << 15
 const cancelled_bit: u64 = 1 << 7
 const ended: u64 = 1 << 14
 
-/// A touch as [State] holds it. [x], [y] and [force] go up to 65,535.
+/// A touch as [State] holds it. [x], [y] and [force] go up to [whole].
 export fn packed(
   sort: Sort,
   id: u32 in 0..64,
@@ -105,11 +108,14 @@ export fn touch(devices: State, nth: u32) -> Touch? {
     began = bits & began != 0,
     cancelled = bits & cancelled_bit != 0,
     ended = bits & ended != 0,
-    x = fixed64((bits >> x_at) & 0xFFFF) / 65535,
-    y = fixed64((bits >> y_at) & 0xFFFF) / 65535,
-    force = fixed64((bits >> force_at) & 0xFFFF) / 65535,
+    x = fixed64((bits >> x_at) & whole) / whole,
+    y = fixed64((bits >> y_at) & whole) / whole,
+    force = fixed64((bits >> force_at) & whole) / whole,
   )
 }
+
+/// A press is kept with so many places in the tick.
+export const press_steps = 65536
 
 /// A press and when it was, as a part of the tick: 0 at the beginning.
 export struct Press { control: u16 in 0..Controls.most = 0 at: fixed64 in 0..1 = 0 }
@@ -119,10 +125,10 @@ export fn press(devices: State, nth: u32) -> Press? {
   if nth >= presses_most { return none }
   let bits = if nth < 4 then devices.presses[nth & 3] else devices.presses_more[nth & 3]
   if bits == 0 { return none }
-  return Press(control = u16(bits & 511), at = fixed64(bits >> 16) / 65536)
+  return Press(control = u16(bits & (Controls.most - 1)), at = fixed64(bits >> 16) / press_steps)
 }
 
-/// A press as [State] holds it, [at] as many of 65,536 parts of the tick.
+/// A press as [State] holds it, [at] as many of [press_steps] parts of the tick.
 export fn pressed(control: u32 in 1..Controls.most, at: u16) -> u32 in 1.. { return (u32(at) << 16) | control }
 
 example {

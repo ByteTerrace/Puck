@@ -54,7 +54,7 @@ export positional fn nearest(word: [u8], words: [u8]) -> [u8] {
   while at < length(words) bound Views.most {
     let end = Texts.end_of_word(words, at)
     if closer(word, words[at..end], best) { best = words[at..end] }
-    at = wrap(end + 1)
+    at = end + 1
   }
   return best
 }

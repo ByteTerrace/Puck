@@ -1,0 +1,14 @@
+/// A list in an arena that somebody else opened outlives the buffer that it is told of.
+module ViewsInAnOpenedArena
+import Arenas
+import Lists
+import Pages
+import Supplies
+
+struct Table { arena: Arenas.Arena room: Supplies.Supply runs: Lists.List([u8]) }
+
+positional fn enter(t: &Table, run: [u8]) { t.room.push(&t.runs, run) }
+
+fn outlives(t: &Table) {
+  enter(&t, stack([1u8, 2]))  // says E011
+}

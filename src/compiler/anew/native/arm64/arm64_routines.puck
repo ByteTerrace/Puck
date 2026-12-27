@@ -1,0 +1,522 @@
+/// The functions of ARM64 that every program can call without naming one, as the routines of x86-64: what takes more
+/// instructions than belong at each place that needs it. They give the same numbers as those of x86-64 and as the
+/// helpers of the web, which are made of whole numbers too.
+///
+/// The words that a routine takes lie in `x0` and the registers after it, in the order of its operands, and those that
+/// it gives lie there too. A `float32` comes back in `v0`. A routine may change every register that a call may change
+/// (`spec/arm64.md` §2).
+module Arm64Routines
+import ArmEncode
+import ArmPlaces
+import Arm64Instructions
+import Arm64Moves
+import Emitted
+import Memory
+const fp: u32 = Arm64Moves.fp
+const lr: u32 = Arm64Moves.lr
+const zr: u32 = Arm64Moves.zr
+const sp: u32 = 31
+const eq: u32 = Arm64Moves.eq
+const ne: u32 = Arm64Moves.ne
+const hs: u32 = Arm64Moves.hs
+const lo: u32 = Arm64Moves.lo
+const mi: u32 = Arm64Moves.mi
+const pl: u32 = Arm64Moves.pl
+const ls: u32 = Arm64Moves.ls
+const ge: u32 = Arm64Moves.ge
+
+positional fn row(text: [u8]) -> u16 { return Arm64Instructions.row_of(text) }
+
+const add_i: u16 = row("add Pd,Pn,Ui,Lh")
+const sub_i: u16 = row("sub Pd,Pn,Ui,Lh")
+const add_r: u16 = row("add Rd,Rn,Rm,Yh")
+const adds_r: u16 = row("adds Rd,Rn,Rm,Yh")
+const sub_r: u16 = row("sub Rd,Rn,Rm,Yh")
+const subs_r: u16 = row("subs Rd,Rn,Rm,Yh")
+const adc: u16 = row("adc Rd,Rn,Rm")
+const adcs: u16 = row("adcs Rd,Rn,Rm")
+const sbc: u16 = row("sbc Rd,Rn,Rm")
+const sbcs: u16 = row("sbcs Rd,Rn,Rm")
+const orr_r: u16 = row("orr Rd,Rn,Rm,Yh")
+const orn_r: u16 = row("orn Rd,Rn,Rm,Yh")
+const eor_r: u16 = row("eor Rd,Rn,Rm,Yh")
+const extr: u16 = row("extr Xd,Xn,Xm,#s")
+const udiv: u16 = row("udiv Rd,Rn,Rm")
+const lslv: u16 = row("lslv Rd,Rn,Rm")
+const lsrv: u16 = row("lsrv Rd,Rn,Rm")
+const clz: u16 = row("clz Rd,Rn")
+const madd: u16 = row("madd Rd,Rn,Rm,Ra")
+const msub: u16 = row("msub Rd,Rn,Rm,Ra")
+const smulh: u16 = row("smulh Xd,Xn,Xm")
+const umulh: u16 = row("umulh Xd,Xn,Xm")
+const csinc: u16 = row("csinc Rd,Rn,Rm,Cc")
+const csinv: u16 = row("csinv Rd,Rn,Rm,Cc")
+const csneg: u16 = row("csneg Rd,Rn,Rm,Cc")
+const ccmp_i: u16 = row("ccmp Rn,Ux,Uv,Cc")
+const bl: u16 = row("bl Ji")
+const ret: u16 = row("ret -")
+const fmov_sw: u16 = row("fmov Sd,Wn")
+const fmov_ws: u16 = row("fmov Wd,Sn")
+const fmul: u16 = row("fmul Fd,Fn,Fm")
+const ucvtf: u16 = row("ucvtf Fd,Rn")
+const stp_before: u16 = row("stp Xd,Xa,[n+I*8]!")
+const ldp_after: u16 = row("ldp Xd,Xa,[n]+I*8")
+
+const most: u64 = 0x7FFFFFFFFFFFFFFF
+const ones: u64 = 0xFFFFFFFFFFFFFFFF
+
+// The bytes that the direction of a vector keeps for itself, and those of the root of each lane.
+const lanes_frame: u32 = 64
+const way_frame: u32 = 80
+
+positional fn r3(w: &Arm64Moves.Work, named: u16, d: u32, n: u32, m: u32) { w.rrr(named, true, d, n, m) }
+positional fn mul(w: &Arm64Moves.Work, d: u32, n: u32, m: u32) { w.i(madd, "fdnma", [1, d, n, m, zr]) }
+positional fn return_now(w: &Arm64Moves.Work) { w.i(ret, "", []) }
+positional fn call_at(w: &Arm64Moves.Work, label: u32) { w.n.jump(Arm64Instructions.begin(bl), .jump, label) }
+
+// The size of the two words in [low] and [high], whose sign fills [sign].
+positional fn size_of_pair(w: &Arm64Moves.Work, low: u32, high: u32, sign: u32) {
+  w.shift_right(sign, high, 63, true)
+  give_sign(&w, low, high, sign)
+}
+
+// The two words with the sign that fills [sign].
+positional fn give_sign(w: &Arm64Moves.Work, low: u32, high: u32, sign: u32) {
+  r3(&w, eor_r, low, low, sign)
+  r3(&w, eor_r, high, high, sign)
+  r3(&w, subs_r, low, low, sign)
+  r3(&w, sbc, high, high, sign)
+}
+
+// Moves the two words in [low] and [high] up by the count in [by], which is below 128.
+positional fn shift_pair(w: &Arm64Moves.Work, low: u32, high: u32, by: u32) {
+  r3(&w, lslv, 16, high, by)
+  w.shift_right(17, low, 1, false)
+  w.i(orn_r, "fdnm", [1, 7, zr, by])
+  r3(&w, lsrv, 17, 17, 7)
+  r3(&w, orr_r, 16, 16, 17)
+  r3(&w, lslv, 17, low, by)
+  w.compare_number(true, by, 64)
+  w.choose(true, high, 17, 16, hs)
+  w.choose(true, low, zr, 17, hs)
+}
+
+// `x1:x0` divided by `x3:x2`, which is not zero, without signs: the quotient in `x1:x0` and the rest in `x3:x2`. A
+// divisor of one word takes one division of the processor and one of two words by one. For a wider one the quotient
+// by its upper 64 bits is right or one too great, and is made one less before it is tried (Warren, Hacker's Delight,
+// 2nd ed., §9-5).
+positional fn divide(w: &Arm64Moves.Work) {
+  let wide = w.n.new_label()
+  let go = w.n.new_label()
+  let done = w.n.new_label()
+  w.move(9, 0)
+  w.move(10, 1)
+  w.move(11, 2)
+  w.move(12, 3)
+  w.jump_if_zero(12, true, false, wide)
+  r3(&w, udiv, 13, 10, 11)
+  w.i(msub, "fdnma", [1, 1, 13, 11, 10])
+  w.move(0, 9)
+  w.move(2, 11)
+  w.divide_words()
+  w.move(2, 1)
+  w.move(1, 13)
+  w.set_number(3, 0)
+  return_now(&w)
+  w.n.bind(wide)
+  w.compare(true, 9, 11)
+  r3(&w, sbcs, 14, 10, 12)
+  w.jump_if(hs, go)
+  w.move(2, 9)
+  w.move(3, 10)
+  w.set_number(0, 0)
+  w.set_number(1, 0)
+  return_now(&w)
+  w.n.bind(go)
+  // Half of the dividend by the upper 64 bits of the divisor, whose top bit is set.
+  w.rr(clz, true, 13, 12)
+  r3(&w, lslv, 2, 12, 13)
+  w.shift_right(14, 11, 1, false)
+  w.i(orn_r, "fdnm", [1, 15, zr, 13])
+  r3(&w, lsrv, 14, 14, 15)
+  r3(&w, orr_r, 2, 2, 14)
+  w.i(extr, "dnms", [0, 10, 9, 1])
+  w.shift_right(1, 10, 1, false)
+  w.divide_words()
+  r3(&w, lsrv, 0, 0, 15)
+  w.i(sub_i, "fdni", [1, 14, 0, 1])
+  w.compare_number(true, 0, 0)
+  w.choose(true, 0, 0, 14, eq)
+  mul(&w, 2, 0, 11)
+  r3(&w, umulh, 3, 0, 11)
+  w.i(madd, "fdnma", [1, 3, 0, 12, 3])
+  r3(&w, subs_r, 2, 9, 2)
+  r3(&w, sbc, 3, 10, 3)
+  w.compare(true, 2, 11)
+  r3(&w, sbcs, 14, 3, 12)
+  w.jump_if(lo, done)
+  r3(&w, subs_r, 2, 2, 11)
+  r3(&w, sbc, 3, 3, 12)
+  w.i(add_i, "fdni", [1, 0, 0, 1])
+  w.n.bind(done)
+  w.set_number(1, 0)
+  return_now(&w)
+}
+
+// The product of `x1:x0` and `x3:x2` in `x1:x0`, or the most that 128 bits hold. It is too large if both high words
+// count, if what they make across does not fit the high word, or if the sum passes the top.
+positional fn multiply(w: &Arm64Moves.Work) {
+  mul(&w, 4, 0, 2)
+  r3(&w, umulh, 5, 0, 2)
+  mul(&w, 6, 1, 2)
+  r3(&w, umulh, 7, 1, 2)
+  mul(&w, 9, 0, 3)
+  r3(&w, umulh, 10, 0, 3)
+  w.compare_number(true, 1, 0)
+  w.i(ccmp_i, "fnxvc", [1, 3, 0, 4, ne])
+  w.set(11, ne)
+  r3(&w, orr_r, 12, 7, 10)
+  w.compare_number(true, 12, 0)
+  w.set(12, ne)
+  r3(&w, orr_r, 11, 11, 12)
+  r3(&w, adds_r, 5, 5, 6)
+  w.set(12, hs)
+  r3(&w, orr_r, 11, 11, 12)
+  r3(&w, adds_r, 5, 5, 9)
+  w.set(12, hs)
+  r3(&w, orr_r, 11, 11, 12)
+  w.compare_number(true, 11, 0)
+  w.i(csinv, "fdnmc", [1, 0, 4, zr, eq])
+  w.i(csinv, "fdnmc", [1, 1, 5, zr, eq])
+}
+
+// The same with signs: the product of the sizes, which the greatest number of that sign holds back. That is 2^127 - 1,
+// and one more below zero.
+positional fn multiply_signed(w: &Arm64Moves.Work) {
+  size_of_pair(&w, 0, 1, 14)
+  size_of_pair(&w, 2, 3, 15)
+  r3(&w, eor_r, 13, 14, 15)
+  multiply(&w)
+  w.set_number(4, ones)
+  w.set_number(5, most)
+  r3(&w, subs_r, 4, 4, 13)
+  r3(&w, sbc, 5, 5, 13)
+  w.compare(true, 4, 0)
+  r3(&w, sbcs, 6, 5, 1)
+  w.choose(true, 0, 4, 0, lo)
+  w.choose(true, 1, 5, 1, lo)
+  give_sign(&w, 0, 1, 13)
+}
+
+// `x1:x0` as a floating point number in `v0`. One rounding: the top 64 bits as a word, its last bit standing for every
+// bit below, then a power of two.
+positional fn float(w: &Arm64Moves.Work) {
+  let big = w.n.new_label()
+  let out = w.n.new_label()
+  w.jump_if_zero(1, true, false, big)
+  w.i(ucvtf, "fzdn", [1, 0, 0, 0])
+  w.jump(out)
+  w.n.bind(big)
+  w.rr(clz, true, 2, 1)
+  r3(&w, lslv, 3, 1, 2)
+  w.shift_right(4, 0, 1, false)
+  w.i(orn_r, "fdnm", [1, 5, zr, 2])
+  r3(&w, lsrv, 4, 4, 5)
+  r3(&w, orr_r, 3, 3, 4)
+  r3(&w, lslv, 4, 0, 2)
+  w.compare_number(true, 4, 0)
+  w.set(4, ne)
+  r3(&w, orr_r, 3, 3, 4)
+  w.i(ucvtf, "fzdn", [1, 0, 0, 3])
+  // 2 to the count of bits that went, as a `float32`: its exponent stands 23 bits up, with 127 for 0.
+  w.set_number(4, 127 + 64)
+  r3(&w, sub_r, 4, 4, 2)
+  w.shift_left(4, 4, 23)
+  w.i(fmov_sw, "dn", [1, 4])
+  w.i(fmul, "dnm", [0, 0, 1])
+  w.n.bind(out)
+}
+
+// The same with a sign, which goes to the top bit of the result.
+positional fn float_signed(w: &Arm64Moves.Work) {
+  size_of_pair(&w, 0, 1, 13)
+  float(&w)
+  w.shift_left(13, 13, 31)
+  w.i(fmov_ws, "dn", [2, 0])
+  r3(&w, orr_r, 2, 2, 13)
+  w.i(fmov_sw, "dn", [0, 2])
+}
+
+// The next 64 bits of the quotient of `x1:x0` by `x3:x2`, which is greater and has its top bit, in `x0`, and the rest
+// in `x2:x1` (Knuth, The Art of Computer Programming 2, 4.3.1 D): the quotient by the high word is right or too great,
+// and is made less while the rest is below zero.
+positional fn next_word(w: &Arm64Moves.Work) {
+  let skip = w.n.new_label()
+  let again = w.n.new_label()
+  let done = w.n.new_label()
+  w.move(9, 0)
+  w.move(10, 1)
+  w.move(11, 2)
+  w.move(12, 3)
+  w.set_number(13, ones)
+  w.compare(true, 10, 12)
+  w.jump_if(hs, skip)
+  w.move(0, 9)
+  w.move(1, 10)
+  w.move(2, 12)
+  w.divide_words()
+  w.move(13, 0)
+  w.n.bind(skip)
+  // The rest has three words: x14 is the lowest, x0 and x1 are above it.
+  mul(&w, 14, 13, 11)
+  r3(&w, umulh, 15, 13, 11)
+  mul(&w, 0, 13, 12)
+  r3(&w, umulh, 1, 13, 12)
+  r3(&w, subs_r, 0, 9, 0)
+  r3(&w, sbc, 1, 10, 1)
+  w.compare_number(true, 14, 0)
+  w.i(csinc, "fdnmc", [1, 15, 15, 15, eq])
+  r3(&w, subs_r, 0, 0, 15)
+  r3(&w, sbc, 1, 1, zr)
+  r3(&w, sub_r, 14, zr, 14)
+  w.n.bind(again)
+  w.compare_number(true, 1, 0)
+  w.jump_if(ge, done)
+  w.i(sub_i, "fdni", [1, 13, 13, 1])
+  r3(&w, adds_r, 14, 14, 11)
+  r3(&w, adcs, 0, 0, 12)
+  r3(&w, adc, 1, 1, zr)
+  w.jump(again)
+  w.n.bind(done)
+  w.move(2, 0)
+  w.move(1, 14)
+  w.move(0, 13)
+  return_now(&w)
+}
+
+// -1/2 as a `unit64`.
+const minus_half: u64 = 0xE000000000000000
+
+// What the lane in `x0` is of a vector of length 1, by the sum of the squares of all lanes in `x2:x1`: the root of a
+// quotient of 124 bits, to the nearest step of 2 to the -62. The quotient comes in two words by [next_word], the root
+// of it rounded down, and one more where the root leaves more than itself, or as much and the quotient left something.
+positional fn way(w: &Arm64Moves.Work, next: u32) {
+  let some = w.n.new_label()
+  let general = w.n.new_label()
+  let out = w.n.new_label()
+  w.jump_if_zero(0, true, false, some)
+  return_now(&w)
+  w.n.bind(some)
+  // Four lanes of the least number have squares that make 2^128, which reads 0 in two words, and nothing else does.
+  let summed = w.n.new_label()
+  r3(&w, orr_r, 3, 1, 2)
+  w.jump_if_zero(3, true, false, summed)
+  w.set_number(0, minus_half)
+  return_now(&w)
+  w.n.bind(summed)
+  // A frame of its own, the second of the routine, with its record lowest and what it keeps above.
+  w.declare(.room, 0, 1, way_frame)
+  w.declare(.saves, fp, 1, 0)
+  w.declare(.base, 0, 1, 0)
+  let pushed = w.here()
+  w.i(stp_before, "dani", [fp, lr, sp, wrap(0u32 - way_frame / 8) & 0x7F])
+  w.stands(pushed, 2, 1, false)
+  let pointed = w.here()
+  w.i(add_i, "fdn", [1, fp, sp])
+  w.stands(pointed, 3, 1, false)
+    w.write(0, sp, 16, 8)
+  w.compare_number(true, 0, 0)
+  w.i(csneg, "fdnmc", [1, 3, 0, 0, pl])
+  mul(&w, 4, 3, 3)
+  r3(&w, umulh, 5, 3, 3)
+  r3(&w, eor_r, 6, 4, 1)
+  r3(&w, eor_r, 7, 5, 2)
+  r3(&w, orr_r, 6, 6, 7)
+  w.jump_if_zero(6, true, false, general)
+  // The only lane that counts is 1 or -1.
+  w.set_number(1, 0x4000000000000000)
+  w.set_number(2, 0xC000000000000000)
+  w.compare_number(true, 0, 0)
+  w.choose(true, 0, 2, 1, mi)
+  w.jump(out)
+  w.n.bind(general)
+  // Both move up until the sum has its top bit.
+  w.rr(clz, true, 6, 1)
+  w.i(add_i, "fdni", [1, 6, 6, 64])
+  w.rr(clz, true, 8, 2)
+  w.compare_number(true, 2, 0)
+  w.choose(true, 6, 8, 6, ne)
+  shift_pair(&w, 4, 5, 6)
+  shift_pair(&w, 1, 2, 6)
+  w.write(1, sp, 24, 8)
+  w.write(2, sp, 32, 8)
+  w.move(3, 2)
+  w.move(2, 1)
+  w.move(0, 4)
+  w.move(1, 5)
+  call_at(&w, next)
+  w.write(0, sp, 56, 8)
+  w.write(1, sp, 40, 8)
+  w.write(2, sp, 48, 8)
+  w.move(0, 1)
+  w.move(1, 2)
+  w.read(2, sp, 24, 8, false)
+  w.read(3, sp, 32, 8, false)
+  call_at(&w, next)
+  // The quotient of 124 bits in x10:x9, of which x8 is the 60 bits of the second word.
+  w.shift_right(8, 0, 4, false)
+  w.read(7, sp, 56, 8, false)
+  w.i(orr_r, "fdnmhs", [1, 9, 8, 7, 0, 60])
+  w.shift_right(10, 7, 4, false)
+  // What the quotient leaves, in x5:x4.
+  w.read(4, sp, 40, 8, false)
+  w.read(5, sp, 48, 8, false)
+  w.read(1, sp, 24, 8, false)
+  w.read(2, sp, 32, 8, false)
+  w.i(extr, "dnms", [5, 5, 4, 4])
+  w.shift_left(4, 4, 60)
+  mul(&w, 11, 8, 1)
+  r3(&w, umulh, 12, 8, 1)
+  w.i(madd, "fdnma", [1, 12, 8, 2, 12])
+  r3(&w, subs_r, 4, 4, 11)
+  r3(&w, sbc, 5, 5, 12)
+  w.root_of_pair(9, 10, false)
+  w.i(msub, "fdnma", [1, 9, 13, 13, 9])
+  w.i(extr, "dnms", [11, 2, 1, 2])
+  w.shift_right(12, 2, 2, false)
+  w.compare(true, 11, 4)
+  r3(&w, sbcs, 14, 12, 5)
+  w.set(14, lo)
+  w.compare(true, 9, 13)
+  w.choose(true, 14, 14, zr, eq)
+  w.i(csinc, "fdnmc", [1, 14, 14, zr, ls])
+  r3(&w, add_r, 0, 13, 14)
+  w.read(1, sp, 16, 8, false)
+  w.compare_number(true, 1, 0)
+  w.i(csneg, "fdnmc", [1, 0, 0, 0, pl])
+  w.n.bind(out)
+  let popped = w.here()
+  w.i(ldp_after, "dani", [fp, lr, sp, way_frame / 8])
+  w.stands(popped, 0, 1, true)
+  return_now(&w)
+}
+
+// The direction of a vector of [count] lanes in `fixed64`, which lie in `x0` and the registers after it and return
+// there as `unit64`: each lane by [way], with the sum of the squares of all.
+positional fn direct(w: &Arm64Moves.Work, count: u32 in 2..=4) {
+  let each = w.n.new_label()
+  let next = w.n.new_label()
+  w.declare(.room, 0, 0, lanes_frame)
+  w.declare(.saves, fp, 0, 0)
+  w.declare(.base, 0, 0, 0)
+  let pushed = w.here()
+  w.i(stp_before, "dani", [fp, lr, sp, wrap(0u32 - lanes_frame / 8) & 0x7F])
+  w.stands(pushed, 2, 0, false)
+  let pointed = w.here()
+  w.i(add_i, "fdn", [1, fp, sp])
+  w.stands(pointed, 3, 0, false)
+  for k in 0..count { w.write(k, sp, 16 + 8 * i64(k), 8) }
+  w.set_number(9, 0)
+  w.set_number(10, 0)
+  for k in 0..count {
+    w.read(3, sp, 16 + 8 * i64(k), 8, false)
+    mul(&w, 4, 3, 3)
+    r3(&w, smulh, 5, 3, 3)
+    r3(&w, adds_r, 9, 9, 4)
+    r3(&w, adc, 10, 10, 5)
+  }
+  w.write(9, sp, 48, 8)
+  w.write(10, sp, 56, 8)
+  for k in 0..count {
+    w.read(0, sp, 16 + 8 * i64(k), 8, false)
+    w.read(1, sp, 48, 8, false)
+    w.read(2, sp, 56, 8, false)
+    call_at(&w, each)
+    w.write(0, sp, 16 + 8 * i64(k), 8)
+  }
+  for k in 0..count { w.read(k, sp, 16 + 8 * i64(k), 8, false) }
+  let popped = w.here()
+  w.i(ldp_after, "dani", [fp, lr, sp, lanes_frame / 8])
+  w.stands(popped, 0, 0, true)
+  return_now(&w)
+  // The two that it calls stand outside of its frame.
+  w.n.bind(each)
+  w.stands_here(0, 0)
+  way(&w, next)
+  w.n.bind(next)
+  w.stands_here(0, 0)
+  next_word(&w)
+}
+
+/// Notes the code of the routine [name] into [w]. Returns the bytes of stack that it takes, or `none` if it is no
+/// routine of ARM64.
+export positional fn note(w: &Arm64Moves.Work, name: [u8]) -> u32? {
+  let lanes: u32 = if name == "wide direction2" then 2
+      else if name == "wide direction3" then 3
+      else if name == "wide direction4" then 4
+      else 0
+  if lanes >= 2 {
+    direct(&w, lanes)
+    return lanes_frame + way_frame
+  }
+  if name == "wide reveal" {
+    return_now(&w)
+  } else if name == "wide erase" {
+    erase(&w)
+  } else if name == "wide divide" {
+    divide(&w)
+  } else if name == "wide mul_sat_u128" {
+    multiply(&w)
+    return_now(&w)
+  } else if name == "wide mul_sat_i128" {
+    multiply_signed(&w)
+    return_now(&w)
+  } else if name == "wide float32_u128" {
+    float(&w)
+    return_now(&w)
+  } else if name == "wide float32_i128" {
+    float_signed(&w)
+    return_now(&w)
+  } else {
+    return none
+  }
+  return 0
+}
+
+/// Makes the code of the routine [name] into [out], in room from [from].
+export positional fn make(name: [u8], from: &Memory.Source, out: &Emitted.Code) {
+  out.fault = .room
+  let w = stack(ArmPlaces.Work)
+  var ran = false
+  let fits = w.m.n.room.run(from = &from, work = () {
+    var taken: u64 = 0
+    if let bytes = note(&w.m, name) { taken = u64(bytes) } else { w.refused = true }
+    ArmEncode.finish(&w, taken, &from, &out)
+    ran = true
+  })
+  if not fits or not ran { out.fault = .room }
+}
+
+// Writes zeros over the `x1` bytes from `x0` on, words first and then what is left. It reads nothing of what lies
+// there, and takes as long as the count says.
+positional fn erase(w: &Arm64Moves.Work) {
+  let words = w.n.new_label()
+  let few = w.n.new_label()
+  let bytes = w.n.new_label()
+  let done = w.n.new_label()
+  w.n.bind(words)
+  w.compare_number(true, 1, 8)
+  w.jump_if(lo, few)
+  w.by_name("str Xd,[n]+I*1", "dni", [zr, 0, 8])
+  w.i(sub_i, "fdni", [1, 1, 1, 8])
+  w.jump(words)
+  w.n.bind(few)
+  w.jump_if_zero(1, true, true, done)
+  w.n.bind(bytes)
+  w.write(zr, 0, 0, 1)
+  w.i(add_i, "fdni", [1, 0, 0, 1])
+  w.i(sub_i, "fdni", [1, 1, 1, 1])
+  w.jump_if_zero(1, true, false, bytes)
+  w.n.bind(done)
+  return_now(&w)
+}

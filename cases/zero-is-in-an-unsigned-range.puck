@@ -1,0 +1,11 @@
+/// A bound of an unsigned type that has its highest bit is no number below zero, so zero is in the range.
+module ZeroInRange
+
+struct S { x: u256 in 0..=greatest(u256) }
+
+fn low(k: u64) -> u256 {
+  let all = stack([S; 2])
+  return all[k & 1].x
+}
+
+example { low(k = 0) == 0u256 }

@@ -1,0 +1,219 @@
+/// Whether a count is proved to be no smaller than another one, which a block needs to grow without giving back its end
+/// (`spec/lang.md`, "Proofs and lifetimes"). It goes by the way the two are made, by what their types allow and by what
+/// the conditions around the step say. So it holds for the summaries, which are worked out before anything is proved.
+///
+/// Asked once for each `room` that is given what was there, over a few steps of each count.
+module Nosmaller
+import Core
+import Types
+
+/// That the first value is no smaller than the second, on the way at hand.
+export struct Known { more: u32 = 0 less: u32 = 0 }
+
+/// The code that is asked about, and what is known on the way at hand.
+export struct Asked { body: Core.Body known: [Known] = [] }
+
+// How many steps of a count are looked at in a row. A sum of more terms is not followed to its end.
+const most_deep: u32 = 6
+
+// Beyond this no sum or product is worked out: what lies there is no count.
+const far: i256 = 1 << 100
+
+/// The number that the value [v] is, where the code writes it out.
+export positional fn number(body: &Core.Body, v: u32) -> i256? {
+  let one = body.value(v)
+  if one.is != .constant { return none }
+  let is = body.numbers[one.of] else { return none }
+  return is.near()
+}
+
+// Between which numbers a value lies, as far as that is known.
+struct Span { low: i256 = least(i256) high: i256 = greatest(i256) }
+
+positional fn limits(types: &Types.Table, of: &Asked, v: u32) -> Span {
+  let all = Types.limits(&types, of.body.value(v).type)
+  return Span(low = all.low.near(), high = all.high.near())
+}
+
+// Between which numbers [v] lies, by its type or, where it is worked out, by what it is made of: a sum is exact
+// whatever its type says until something converts it.
+positional fn span(types: &Types.Table, of: &Asked, v: u32, left: u32) -> Span depth 8 bound greatest(u32) {
+  if let one = number(&of.body, v) { return Span(low = one, high = one) }
+  let step = of.body.maker(v)
+  if step.op != .add and step.op != .subtract and step.op != .multiply and step.op != .greatest and step.op != .least {
+    // What else works out a number is not held to its type either.
+    let is_held = step.op == .nothing
+        or step.op == .load
+        or step.op == .call
+        or step.op == .wrap
+        or step.op == .saturate
+        or step.op == .loop
+        or step.op == .branch
+    return if is_held then limits(&types, &of, v) else Span()
+  }
+  if left == 0 { return Span() }
+  let a = span(&types, &of, of.body.read(step, 0), left - 1)
+  let b = span(&types, &of, of.body.read(step, 1), left - 1)
+  if step.operands.count != 2 or min(a.low, b.low) < -far or max(a.high, b.high) > far { return Span() }
+  return match step.op {
+    add { Span(low = sat(a.low + b.low), high = sat(a.high + b.high)) }
+    subtract { Span(low = sat(a.low - b.high), high = sat(a.high - b.low)) }
+    greatest { Span(low = max(a.low, b.low), high = max(a.high, b.high)) }
+    least { Span(low = min(a.low, b.low), high = min(a.high, b.high)) }
+    else {
+      if a.low < 0 or b.low < 0 { return Span() }
+      Span(low = sat(a.low * b.low), high = sat(a.high * b.high))
+    }
+  }
+}
+
+/// The value that [v] converts, as long as the conversion keeps every number that this can be, or [v].
+export positional fn unconverted(types: &Types.Table, of: &Asked, v: u32) -> u32 {
+  var at = v
+  while true bound greatest(u32) {
+    let step = of.body.maker(at)
+    if step.op != .raw and step.op != .wrap and step.op != .saturate { break }
+    let from = of.body.read(step, 0)
+    let own = limits(&types, &of, at)
+    let its = span(&types, &of, from, most_deep)
+    if its.low < own.low or its.high > own.high { break }
+    at = from
+  }
+  return at
+}
+
+// Whether what the steps [a] and [b] read from one place is the same number: nothing between them writes to it. Where
+// [b] stands in a loop that [a] does not stand in, all of that loop lies between them.
+positional fn is_unchanged(body: &Core.Body, a: u32, b: u32) -> bool {
+  let place = body.read(body.step(a), 0)
+  var until = b
+  var k = sat(a + 1)
+  while k < until bound greatest(u32) {
+    let step = body.step(k)
+    let end = body.behind(k)
+    if step.op == .loop and k < b and end > b { until = max(until, end) }
+    if Core.may_write(step.op) and not (step.op == .store and is_apart(&body, body.read(step, 0), place)) { return false }
+    k = sat(k + 1)
+  }
+  return true
+}
+
+// Whether the places [a] and [b] are two members of one struct, or lie in two.
+positional fn is_apart(body: &Core.Body, a: u32, b: u32) -> bool {
+  let x = body.maker(a)
+  let y = body.maker(b)
+  if x.op != .member and y.op != .member { return false }
+  if x.op == .member and y.op == .member and body.read(x, 0) == body.read(y, 0) { return x.number != y.number }
+  // One of them can lie deeper than the other.
+  let up = if x.op == .member then of_member(&body, x, b) else false
+  return up or (if y.op == .member then of_member(&body, y, a) else false)
+}
+
+// Whether the place [other] lies in another member of the struct around that of the step [one], or of one around that.
+positional fn of_member(body: &Core.Body, one: Core.Step, other: u32) -> bool {
+  var at = other
+  for _ in 0..8 {
+    let step = body.maker(at)
+    if step.op != .member { return false }
+    var mine = one
+    while true bound greatest(u32) {
+      if body.read(mine, 0) == body.read(step, 0) { return mine.number != step.number }
+      let around = body.maker(body.read(mine, 0))
+      if around.op != .member { break }
+      mine = around
+    }
+    at = body.read(step, 0)
+  }
+  return false
+}
+
+/// Whether the two values are one by the way they are made. A place that is read twice
+/// gives the same as long as nothing between the two can have changed it.
+export positional fn is_same(body: &Core.Body, a: u32, b: u32) -> bool depth 12 bound greatest(u32) {
+  if a == b { return true }
+  let one = body.value(a)
+  let other = body.value(b)
+  if one.is != other.is { return false }
+  if one.is == .atom { return one.nth == other.nth and is_same(&body, one.of, other.of) }
+  if one.is == .constant {
+    let x = number(&body, a) else { return false }
+    let y = number(&body, b) else { return false }
+    return x == y
+  }
+  if one.is != .result { return false }
+  let first = body.step(one.of)
+  let second = body.step(other.of)
+  if first.op != second.op or first.number != second.number or first.operands.count != second.operands.count {
+    return false
+  }
+  if first.op != .load and first.op != .member and first.op != .element and first.op != .make { return false }
+  if first.op == .load and not is_unchanged(&body, min(one.of, other.of), max(one.of, other.of)) { return false }
+  return all(for k in 0..first.operands.count { is_same(&body, body.read(first, k), body.read(second, k)) })
+}
+
+/// Whether [v] is no smaller than [base].
+export positional fn at_least(types: &Types.Table, of: &Asked, v: u32, base: u32) -> bool {
+  return is_least(&types, &of, v, base, most_deep)
+}
+
+positional fn is_least(
+  types: &Types.Table,
+  of: &Asked,
+  v: u32,
+  base: u32,
+  left: u32,
+) -> bool depth 8 bound greatest(u32) {
+  let body = &of.body
+  if is_same(&body, v, base) { return true }
+  let its = span(&types, &of, base, left)
+  let own = span(&types, &of, v, left)
+  if own.low >= its.high { return true }
+  if left == 0 { return false }
+  for one in of.known {
+    if one.less != base and is_same(&body, one.more, v) and is_least(&types, &of, one.less, base, left - 1) { return true }
+    if one.less == base and is_same(&body, one.more, v) { return true }
+  }
+  let step = body.maker(v)
+  let first = body.read(step, 0)
+  let second = body.read(step, 1)
+  return match step.op {
+    // What is added has to be no smaller than 0.
+    add {
+      (is_from(&types, &of, second, 0, left) and is_least(&types, &of, first, base, left - 1))
+          or (is_from(&types, &of, first, 0, left) and is_least(&types, &of, second, base, left - 1))
+    }
+    multiply {
+      (is_from(&types, &of, second, 1, left) and is_from(&types, &of, first, 0, left) and is_least(&types, &of, first, base, left - 1))
+          or (is_from(&types, &of, first, 1, left) and is_from(&types, &of, second, 0, left) and is_least(&types, &of, second, base, left - 1))
+    }
+    greatest { any(for k in 0..step.operands.count { is_least(&types, &of, body.read(step, k), base, left - 1) }) }
+    least { all(for k in 0..step.operands.count { is_least(&types, &of, body.read(step, k), base, left - 1) }) }
+    select { is_least(&types, &of, second, base, left - 1) and is_least(&types, &of, body.read(step, 2), base, left - 1) }
+    // The low bits of a number are that only where they hold all that it can be.
+    wrap { first != v and unconverted(&types, &of, v) != v and is_least(&types, &of, first, base, left - 1) }
+    // What is too large becomes the largest, which [base] must not be above.
+    saturate {
+      its.high <= limits(&types, &of, v).high and is_least(&types, &of, first, base, left - 1)
+    }
+    else { false }
+  }
+}
+
+// Whether [v] is [number] or more.
+positional fn is_from(types: &Types.Table, of: &Asked, v: u32, number: i256, left: u32) -> bool {
+  return span(&types, &of, v, left).low >= number
+}
+
+/// What the condition [v] says on the way where it holds, for [holds], and else on the other one.
+export positional fn said(body: &Core.Body, v: u32, holds: bool) -> Known? {
+  let one = body.value(v)
+  if one.is != .result { return none }
+  let step = body.step(one.of)
+  let a = body.read(step, 0)
+  let b = body.read(step, 1)
+  return match step.op {
+    less, at_most { if holds then Known(more = b, less = a) else Known(more = a, less = b) }
+    greater, at_least { if holds then Known(more = a, less = b) else Known(more = b, less = a) }
+    else { none }
+  }
+}

@@ -1,0 +1,422 @@
+/// Says of each instruction of x86-64 what the last check asks ([Lastcheck.Seen]), from its bytes alone, by the table
+/// of [Instructions]. The general registers come first among the bits of a set, then the vector registers, then the
+/// masks.
+///
+/// It asks nobody who made the code.
+module X64Reading
+import Chips
+import Instructions
+import Lastcheck
+import Texts
+
+const nowhere: u8 = Instructions.no_register
+// Where the vector registers begin among the bits of a set, of which there are 32 with EVEX, and the masks behind them.
+const first_vector: u32 = Chips.x64_vectors
+const first_mask: u32 = first_vector + 32
+// The general registers, of which the table numbers some with a bit more than they have.
+const last_general: u8 = first_vector - 1
+const all_generals: u32 = (1 << first_vector) - 1
+// The bytes of a vector register that an instruction without VEX works on, which leaves those above as they were.
+const old_vector_bytes: u8 = 16
+// The prefixes in front of the opcode (Intel SDM Vol. 2, 2.1.1): another size of operands, the two for a repetition and
+// the one that locks memory. REX is a byte whose upper half is 4 (2.2.1).
+const prefixes: [u8] = [0x66, 0xF2, 0xF3, 0xF0]
+const rex: u8 = 0x40
+const rex_mask: u8 = 0xF0
+// The number of `vpternlog` has the result for each of the eight ways in which three bits can stand.
+const never: u8 = 0
+const always: u8 = 0xFF
+const family: u128 = Instructions.letters("$a")
+const move: u128 = Instructions.letters("mov")
+const move_number: u128 = Instructions.letters("movabs")
+const address_of: u128 = Instructions.letters("lea")
+const push: u128 = Instructions.letters("push")
+const pop: u128 = Instructions.letters("pop")
+const calls: u128 = Instructions.letters("call")
+const returns: u128 = Instructions.letters("ret")
+const count_jump: u128 = Instructions.letters("jrcxz")
+const state_out: u128 = Instructions.letters("stmxcsr")
+const nothing: u128 = Instructions.letters("nop")
+const frame_off: u128 = Instructions.letters("leave")
+const xor_singles: u128 = Instructions.letters("xorps")
+const xor_vector: u128 = Instructions.letters("pxor")
+const xor_doubles: u128 = Instructions.letters("pxord")
+const xor_quads: u128 = Instructions.letters("pxorq")
+const with_add: u8 = member_of("add")
+const with_subtract: u8 = member_of("sub")
+const with_xor: u8 = member_of("xor")
+const with_compare: u8 = member_of("cmp")
+const widened: u128 = Instructions.letters("movzx")
+const widened_signed: u128 = Instructions.letters("movsx")
+const tests: u128 = Instructions.letters("test")
+const chosen_by: u128 = Instructions.letters("cmov$c")
+// What moves whole registers as they are.
+const copies: [u128] = [
+  Instructions.letters("mov"),
+  Instructions.letters("movss"),
+  Instructions.letters("movd"),
+  Instructions.letters("movq"),
+  Instructions.letters("movups"),
+  Instructions.letters("movupd"),
+  Instructions.letters("movaps"),
+  Instructions.letters("movdqa"),
+  Instructions.letters("movdqa64"),
+  Instructions.letters("movdqu8"),
+  Instructions.letters("movdqu16"),
+  Instructions.letters("movdqu32"),
+  Instructions.letters("movdqu64")
+]
+const bit_tests: [u128] = [
+  Instructions.letters("bt"),
+  Instructions.letters("bts"),
+  Instructions.letters("btr"),
+  Instructions.letters("btc")
+]
+// What gives the same lanes whatever stands in a register, if that is both of its operands.
+const same_lanes: [u128] = [
+  Instructions.letters("pcmpeqb"),
+  Instructions.letters("pcmpeqw"),
+  Instructions.letters("pcmpeqd"),
+  Instructions.letters("pcmpeqq"),
+  Instructions.letters("kxorq"),
+  Instructions.letters("kxnorb"),
+  Instructions.letters("kxnorw"),
+  Instructions.letters("kxnord"),
+  Instructions.letters("kxnorq")
+]
+const table_doubles: u128 = Instructions.letters("pternlogd")
+const table_quads: u128 = Instructions.letters("pternlogq")
+const unequal: u8 = member_of("jne")
+const rsp: u8 = Chips.x64_stack
+const rcx: u8 = 1
+
+// Which member of its family in the table the instruction [name] is.
+positional fn member_of(name: [u8]) -> u8 {
+  let one = Instructions.find(name = name) else { return nowhere }
+  return one.member
+}
+
+// An operand as the table has it: a letter for its field and one for its width, or two zeros for none.
+struct Operand { field: u8 = 0 width: u8 = 0 }
+
+const most_operands: u32 = 4
+const operand_bits: u32 = 16
+
+// Operand [k] of the row [r], also one that this form of the instruction does not write out.
+positional fn listed(r: Instructions.Row, k: u32) -> Operand {
+  let both = r.operands >> (operand_bits * min(k, most_operands - 1))
+  return Operand(field = wrap(u8(both & 0xFF)), width = wrap(u8((both >> 8) & 0xFF)))
+}
+
+// The general register that the operand [o] of [i] is, or [nowhere] for memory, a vector, a mask and a number.
+positional fn general(o: Operand, i: Instructions.Step) -> u8 {
+  if o.width > '9' { return nowhere }
+  if o.field == 'r' { return i.reg & last_general }
+  if o.field == 'v' { return i.first & last_general }
+  if o.field == 'o' { return i.rm & last_general }
+  if (o.field == 'm' or o.field == 'q') and not i.memory { return i.rm & last_general }
+  if o.field == 'c' { return rcx }
+  return nowhere
+}
+
+// Operand [k] of the row [r] as [i] has it: without VEX the register that it would name is the first operand.
+positional fn operand(r: Instructions.Row, i: Instructions.Step, k: u32) -> Operand {
+  var left = k
+  for n in 0..most_operands {
+    let one = listed(r, n)
+    if one.field == 'v' and n < 2 and not i.vex and not i.evex and r.forms & .general == .none { continue }
+    if left == 0 or one.field == 0 { return one }
+    left = sat(left - 1)
+  }
+  return Operand()
+}
+
+positional fn one(at: u8) -> u128 { return Lastcheck.bit(at) }
+
+// Whether the operand [o] is 1 or 2 bytes of a register, and whether it is one. Behind a write of one byte the second
+// one is what it was, so only who reads the lowest byte alone reads nothing else ([Lastcheck.Seen.is_low]).
+positional fn is_short(o: Operand) -> bool { return is_byte(o) or o.width == '2' }
+
+// Whether the operand [o] is a number that stands in the instruction.
+positional fn is_number(o: Operand) -> bool { return o.field == 'i' or o.field == 'u' }
+
+positional fn is_byte(o: Operand) -> bool { return o.width == '1' }
+
+// Whether the operand [o] of [i], which begins at [at] of [code], is one of the bytes 8 to 15 of a register. Without a
+// REX prefix the numbers 4 to 7 name those of rax to rbx, and here they would pass for rsp to rdi.
+positional fn is_upper_byte(code: [u8], at: u32, o: Operand, i: Instructions.Step) -> bool {
+  let number = general(o, i)
+  if o.width != '1' or number < 4 or number > 7 or i.vex or i.evex { return false }
+  var p: u64 = at
+  var byte = code[p] else 0
+  if is_prefix(byte) {
+    p = sat(p + 1)
+    byte = code[p] else 0
+  }
+  return byte & rex_mask != rex
+}
+
+// Whether two prefixes stand in front of the instruction at [at]. Which of them counts the table of instructions does
+// not say, and the assembler writes one at most.
+positional fn has_two_prefixes(code: [u8], at: u32) -> bool {
+  let first = code[at] else 0
+  let second = code[sat(at + 1)] else 0
+  return is_prefix(first) and is_prefix(second)
+}
+
+positional fn is_prefix(byte: u8) -> bool { return any(for one in prefixes { one == byte }) }
+
+positional fn is_scalar(o: Operand) -> bool {
+  return o.width == 'b' or o.width == 'h' or o.width == 's' or o.width == 'd'
+}
+
+// The set of these general registers, vector registers and masks.
+positional fn set_of(generals: u32, vectors: u32, masks: u8) -> u128 {
+  return u128(generals & all_generals) | (u128(vectors) << first_vector) | (u128(masks) << first_mask)
+}
+
+/// What the instruction at [at] of [code] is, with a length of 0 for bytes that are none.
+export positional fn read(code: [u8], at: u32) -> Lastcheck.Seen {
+  let made = stack(Lastcheck.Seen)
+  return if fill(code, at, &made) then made else Lastcheck.Seen()
+}
+
+// How many bytes a distance in a table has.
+const each_distance: u8 = 4
+// The instructions of a jump through a table: the address of the table, the distance, the difference and the jump.
+const steps_by_table: u32 = 4
+
+/// Where the four instructions begin that end with the jump at [jump] and take it through the table that begins at the
+/// byte [lies] of [code], or none if they do anything else:
+///
+///     lea t, [rip + table]; mov d, [t + k * 4]; sub t, d; jmp t
+///
+/// So it goes as far back from the table as one of its entries says. The number k is said to be one of the entries, as
+/// each index is said to stay in its array (`spec/secrets.md` §3.2).
+export positional fn by_table(code: [u8], jump: u32, lies: u32) -> u32? {
+  // The places of the last four, the oldest one first.
+  var first: u32 = 0
+  var second: u32 = 0
+  var third: u32 = 0
+  var count: u32 = 0
+  var at: u32 = 0
+  while at <= jump bound greatest(u32) {
+    let i = Instructions.read(code, at) else { return none }
+    count = sat(count + 1)
+    if at == jump { break }
+    first = second
+    second = third
+    third = at
+    at = i.next
+  }
+  if count < steps_by_table or at != jump { return none }
+  let a = Instructions.read(code, first) else { return none }
+  let b = Instructions.read(code, second) else { return none }
+  let c = Instructions.read(code, third) else { return none }
+  let d = Instructions.read(code, jump) else { return none }
+  let table = a.reg & last_general
+  let distance = b.reg & last_general
+  let is_place = name_of(a) == address_of
+      and a.memory
+      and a.base == nowhere
+      and a.index == nowhere
+      and a.disp == lies
+      and a.wide
+  let is_distance = name_of(b) == move
+      and b.memory
+      and not b.stores
+      and b.size == each_distance
+      and b.base == table
+      and b.index != nowhere
+      and b.scale == each_distance
+      and b.disp == 0
+      and distance != table
+  let r = Instructions.rows[c.row] else { return none }
+  let is_difference = name_of(c) == family
+      and c.member == with_subtract
+      and not c.memory
+      and c.size == 8
+      and general(operand(r, c, 0), c) == table
+      and general(operand(r, c, 1), c) == distance
+  let is_jump = Instructions.is_way(of = d) and not d.memory and d.rm & last_general == table
+  return if is_place and is_distance and is_difference and is_jump then first else none
+}
+
+positional fn name_of(i: Instructions.Step) -> u128 {
+  let r = Instructions.rows[i.row] else { return 0 }
+  return r.name
+}
+
+positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
+  if has_two_prefixes(code, at) { return false }
+  let i = Instructions.read(code, at) else { return false }
+  let r = Instructions.rows[i.row] else { return false }
+  let name = r.name
+  let u = Instructions.uses(of = i)
+  to.length = sat(i.next - at)
+  to.flows = .on
+  to.is_same_time = Instructions.timing(of = i) == .listed
+      or Instructions.timing(of = i) == .kin
+      or Instructions.timing(of = i) == .none
+  if name == returns {
+    to.flows = .back
+    return true
+  }
+  if Instructions.is_last(of = i) {
+    to.flows = .stops
+    return true
+  }
+  if name == calls {
+    // By its distance, or through a slot beside the code. Any other goes where a register says.
+    let is_slot = i.memory and i.base == nowhere
+    to.flows = if listed(r, 0).field == 't' or is_slot then .call else .away
+    return true
+  }
+  if Instructions.is_way(of = i) {
+    to.flows = .away
+    return true
+  }
+  if Instructions.is_jump(of = i) {
+    let target = Instructions.target(of = i)
+    if target < 0 or target > greatest(u32) { return false }
+    to.target = wrap(u32(target))
+    let is_count = name == count_jump
+    to.flows = if Instructions.is_conditional(of = i) then .branch else .jump
+    to.reads = if is_count then one(rcx) else if to.flows == .branch then Lastcheck.flag_bit else 0
+    to.is_unequal = not is_count and i.member == unequal
+    return true
+  }
+  if name == nothing { return true }
+  if name == frame_off { return false }
+  if name == push or name == pop {
+    let register = i.rm & last_general
+    to.has_base = true
+    to.base = rsp
+    to.bytes = 8
+    to.is_copy = true
+    to.has_bump = true
+    to.bumped = rsp
+    if name == push {
+      to.stores = true
+      to.reads = one(register)
+      to.offset = -8
+      to.bump = -8
+    } else {
+      to.loads = true
+      to.writes = one(register)
+      to.bump = 8
+      // One that is read into the stack pointer itself is what was read.
+      if register == rsp { to.has_bump = false }
+    }
+    return true
+  }
+  if i.memory {
+    to.has_base = i.base != nowhere
+    to.base = if to.has_base then i.base & last_general else 0
+    to.has_index = i.index != nowhere
+    to.index = if to.has_index then i.index & last_general else 0
+    to.offset = i.disp
+    to.counts_once = to.has_index and i.scale == 1
+    to.bytes = i.size
+    // One that packs lanes or takes them apart counts its address in lanes and touches as much as a vector has.
+    if r.size == 'B' or r.size == 'H' or r.size == 'S' or r.size == 'D' { to.bytes = i.vector }
+    if name != address_of {
+      if to.has_base { to.address = to.address | one(to.base) }
+      if to.has_index { to.address = to.address | one(to.index) }
+      // A mask says which lanes of the memory are touched.
+      let mask = i.veil & Instructions.masked
+      if mask != 0 { to.address = to.address | Lastcheck.bit(first_mask + mask) }
+    }
+  }
+  to.is_copy = i.memory and i.veil == 0 and any(for one in copies { one == name })
+  let first = operand(r, i, 0)
+  let second = operand(r, i, 1)
+  if is_upper_byte(code, at, first, i) or is_upper_byte(code, at, second, i) { return false }
+  // With a register a test of a bit in memory goes as far from there as that says.
+  if i.memory and general(second, i) != nowhere and any(for one in bit_tests { one == name }) { return false }
+  if name == address_of {
+    let target = general(first, i)
+    if target == nowhere { return false }
+    to.writes = one(target)
+    // What is worked out of a secret is one, whether it is meant as an address or not.
+    if to.has_base { to.reads = to.reads | one(to.base) }
+    if to.has_index { to.reads = to.reads | one(to.index) }
+    // One beside the code leads to memory that is public. It is no number that is known, which would say no memory.
+    to.is_moving = to.has_base or to.has_index
+    return true
+  }
+  // With a number the field that would name a second register belongs to the opcode, and can look like the first one.
+  let names_two = second.field != 0 and not is_number(second)
+  let same = not i.memory and names_two and (if i.vex or i.evex then i.first == i.rm else i.reg == i.rm)
+  let clears = same and name == family and (i.member == with_xor or i.member == with_subtract)
+  let wipes = same
+      and i.veil == 0
+      and (name == xor_singles or name == xor_vector or name == xor_doubles or name == xor_quads)
+  to.reads = set_of(u.reads, u.vector_reads, u.mask_reads) | (if u.asks then Lastcheck.flag_bit else 0)
+  to.writes = set_of(u.writes, u.vector_writes, u.mask_writes) | (if u.tells then Lastcheck.flag_bit else 0)
+  to.loads = i.memory and u.loads
+  to.stores = i.memory and (u.stores or name == state_out)
+  if clears or wipes {
+    to.reads = 0
+    to.is_number = true
+    to.value = 0
+  }
+  let is_filled = same and any(for one in same_lanes { one == name })
+  let is_constant = (name == table_doubles or name == table_quads)
+      and (i.immediate & 0xFF == never or i.immediate & 0xFF == always)
+  if i.veil == 0 and not i.memory and (is_filled or is_constant) { to.reads = 0 }
+  // A mask that keeps what it leaves out writes a part of the memory alone.
+  to.is_sparse = to.stores and i.veil & Instructions.masked != 0
+  // Only a form with VEX or EVEX clears what lies above the lanes that it writes.
+  let is_coded = i.vex or i.evex
+  to.is_wide = is_coded and i.vector > old_vector_bytes
+  to.keeps_wide = not is_coded and u.vector_writes != 0
+  to.chooses = name == chosen_by
+  // A write of 1 or 2 bytes of a general register, and of a part of a vector register from another one without VEX,
+  // leaves the rest.
+  let is_merged = is_scalar(first) and not i.memory and not i.vex and not i.evex
+  to.is_part = (is_short(first) and general(first, i) != nowhere and not i.memory) or is_merged
+  to.is_low = ((name == widened or name == widened_signed or name == move) and is_byte(second))
+      or ((name == tests or (name == family and i.member == with_compare)) and is_byte(first))
+  to.keeps_flags = u.tells and r.left_in_flags(i.member, i.immediate) == .some
+  // A shift takes another time for a count of zero, whatever is shifted.
+  if any(for k in 0..most_operands { listed(r, k).field == 'c' }) { to.counts = one(rcx) }
+  to.compares = name == family and i.member == with_compare and i.size == 8
+  let target = general(first, i)
+  let source = general(second, i)
+  let has_number = is_number(second)
+  if name == move and target != nowhere and not i.memory and has_number and i.size == 4 {
+    to.is_number = true
+    to.value = i.immediate & i64(greatest(u32))
+    return true
+  }
+  if i.size != 8 and name != move_number { return true }
+  if (name == move or name == move_number) and target != nowhere and not i.memory {
+    if has_number {
+      to.is_number = true
+      to.value = i.immediate
+    } else if source != nowhere {
+      to.is_moving = true
+      to.has_base = true
+      to.base = source
+    }
+  } else if name == family
+      and target != nowhere
+      and not i.memory
+      and has_number
+      and (i.member == with_add or i.member == with_subtract) {
+    // A sum of an address and a number is an address of the same thing. The flags are told besides.
+    to.is_moving = true
+    to.has_base = true
+    to.base = target
+    to.offset = if i.member == with_add then i.immediate else wrap(0 - i.immediate)
+  } else if name == family and i.member == with_add and target != nowhere and source != nowhere and not i.memory {
+    to.is_moving = true
+    to.has_base = true
+    to.base = target
+    to.has_index = true
+    to.index = source
+    to.counts_once = true
+  }
+  return true
+}

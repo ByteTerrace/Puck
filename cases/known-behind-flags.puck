@@ -1,0 +1,30 @@
+/// A loop that hands on a truth value says behind it what it knew with that. What came to be known since then stays.
+module Flags
+positional fn next(a: u32 in 0..3) -> u32 in 0..3 { return a }
+fn counted(depth: u32 in 0..3) -> u32 {
+  var d = depth
+  var is_last = false
+  for nth in 0..3 {
+    is_last = nth == 2
+    d = d / 2
+  }
+  if d < 2 { return next(d + 1) + (if is_last then 10 else 0) }
+  return d
+}
+example { counted(depth = 2) == 11 }
+
+// One way of `a or b or c` alone leaves what the whole asks, also in memory.
+enum Phase { on done }
+state { requested: u32 = 0 phase: Phase = .on tries: u32 in 0..=2 = 0 }
+tick { if requested != 0 or phase == .done or tries >= 2 { tries = 0 } else { tries += 1 } }
+example {
+  let own = stack(State)
+  own.step()
+  own.step()
+  let twice = own.tries
+  own.step()
+  return twice == 2 and own.tries == 0
+}
+fn step(own: &State) {
+  if own.requested != 0 or own.phase == .done or own.tries >= 2 { own.tries = 0 } else { own.tries += 1 }
+}

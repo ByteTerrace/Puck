@@ -14,3 +14,14 @@ tick {
   n = many(of = units)
   if let id = camp.army.add(Unit()) { n = first(of = camp.army, id = id) }
 }
+example {
+  let own = stack(State)
+  own.units.add(Unit())
+  tick(own = &own)
+  own.n == 0
+  own.camp.army.count == 1
+  own.units.count == 1
+  tick(own = &own)
+  own.camp.army.count == 2
+  own.n == 0
+}

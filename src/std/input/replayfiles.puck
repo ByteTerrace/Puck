@@ -114,12 +114,15 @@ export positional fn is_text(bytes: [u8]) -> bool {
 
 export positional fn open(r: &Reader, text: [u8]) { r.whole = text }
 
+// A line turns the wheel by no more steps.
+const most_steps = 200
+
 positional fn refuse(r: &Reader, why: [u8]) -> bool {
   if r.wrong != "" { return false }
   r.wrong = why
   r.wrong_line = Texts.line_of(r.whole, min(r.word, length(r.whole)))
   let start = Texts.line_start(r.whole, min(r.word, length(r.whole)))
-  r.wrong_column = u32(min(sat(r.word - start), 65534)) + 1
+  r.wrong_column = u32(min(sat(r.word - start), greatest(u16) - 1)) + 1
   return false
 }
 
@@ -129,8 +132,8 @@ positional fn next_line(r: &Reader) -> bool {
     let rest = r.whole[r.at..]
     let long = Texts.end_of_part(rest, '\n')
     r.word = r.at
-    r.end = sat(r.at + long)
-    r.at = sat(r.end + 1)
+    r.end = r.at + long
+    r.at = r.end + 1
     if r.end != 0 and r.whole[r.end - 1] == '\r' { r.end -= 1 }
     if r.skip_blanks() { return true }
   }
@@ -183,9 +186,9 @@ positional fn pair(r: &Reader, least: fixed64, most: fixed64, why: [u8]) -> fixe
 
 const no_place: [u8] = "a place takes two whole numbers from -32768 to 32767"
 positional fn place(r: &Reader) -> fixed64x2? {
-  let to = r.pair(-32768, 32767, no_place) else { return none }
-  let x = i32(clamp(floor(to.x), -32768, 32767))
-  let y = i32(clamp(floor(to.y), -32768, 32767))
+  let to = r.pair(least(i16), greatest(i16), no_place) else { return none }
+  let x = i32(clamp(floor(to.x), least(i16), greatest(i16)))
+  let y = i32(clamp(floor(to.y), least(i16), greatest(i16)))
   if fixed64(x) == to.x and fixed64(y) == to.y { return to }
   let _ = r.refuse(no_place)
   return none
@@ -283,7 +286,9 @@ export positional fn read_step(r: &Reader, s: &Step) -> bool {
   if s.tick == 0 or s.tick > tick_most { return r.refuse("a line begins with its tick, a whole number from 1 on") }
   if plus < length(first_word) {
     let after = Texts.parse_u64(text = first_word[plus + 1..]) else greatest(u64)
-    if after >= 1000000 { return r.refuse("behind the `+` stands how many microseconds of the tick have passed") }
+    if after >= Controls.second {
+      return r.refuse("behind the `+` stands how many microseconds of the tick have passed")
+    }
     s.after = u32(after)
   }
   if s.tick < r.tick or (s.tick == r.tick and s.after < r.after) {
@@ -331,10 +336,10 @@ positional fn read_act(r: &Reader, s: &Step) -> bool {
     }
     wheel {
       let why: [u8] = "`wheel` takes the steps that it turns, away from the player and, if it goes there, to the right"
-      let x = r.number(-200, 200, why) else { return false }
+      let x = r.number(-most_steps, most_steps, why) else { return false }
       s.at = (x, 0)
       if r.peek() == "" { return true }
-      let y = r.number(-200, 200, why) else { return false }
+      let y = r.number(-most_steps, most_steps, why) else { return false }
       s.at = (x, y)
       return true
     }
@@ -356,7 +361,7 @@ positional fn read_act(r: &Reader, s: &Step) -> bool {
     text, compose {
       // One blank behind the word, and then all of the line, also a `#`.
       let start = min(sat(r.word + 1), length(r.whole))
-      r.end = sat(start + Texts.end_of_part(r.whole[start..], '\n'))
+      r.end = start + Texts.end_of_part(r.whole[start..], '\n')
       if (r.whole[r.word] else ' ') == '\n' { r.end = r.word }
       s.words = r.whole[start..r.end] else ""
       if Texts.ends_with(text = s.words, end = "\r") { s.words = s.words[0..length(s.words) - 1] else "" }
@@ -366,12 +371,14 @@ positional fn read_act(r: &Reader, s: &Step) -> bool {
     }
     seat {
       s.world = r.take()
-      let nth = Texts.parse_u64(text = r.peek()) else 65536
-      if nth > 65535 { return r.refuse("`seat` takes a world, the number of its seat from 0 on, and bytes in base 16") }
+      let nth = Texts.parse_u64(text = r.peek()) else greatest(u16) + 1
+      if nth > greatest(u16) {
+        return r.refuse("`seat` takes a world, the number of its seat from 0 on, and bytes in base 16")
+      }
       s.number = u32(nth)
       r.pass(r.peek())
       s.words = r.peek()
-      if not is_hex(s.words, 131070) or length(s.words) % 2 != 0 {
+      if not is_hex(s.words, 2 * greatest(u16)) or length(s.words) % 2 != 0 {
         return r.refuse("the bytes of a seat are pairs of digits in base 16, with small letters")
       }
       r.pass(s.words)
@@ -499,7 +506,7 @@ export positional fn check(r: &Reader, text: [u8], head: &Head) -> bool {
   while r.read_step(&s) bound greatest(u32) {
     if s.tick != tick { count = 0 }
     tick = s.tick
-    if s.act == .seat or s.act == .holds or s.act == .end { count = sat(count + 1) }
+    if s.act == .seat or s.act == .holds or s.act == .end { count = count + 1 }
     if count > beside_most { return r.refuse("one tick has at most 64 lines with `seat`, `holds` or `end`") }
     if (s.act == .holds or s.act == .seat) and world_in(&head, s.world) == none {
       // A world that a question starts has no name of its own here.

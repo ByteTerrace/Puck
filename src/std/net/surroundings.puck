@@ -159,6 +159,10 @@ export positional fn give_memory(to: &Pages.System) -> bool {
   return true
 }
 
+/// So many nanoseconds are a millisecond, and so many a second.
+export const millisecond: u64 = 1000000
+export const second: u64 = 1000000000
+
 /// The nanoseconds of a clock that only goes forward.
 export fn now() -> u64 {
   let f = own(.now)
@@ -456,4 +460,10 @@ export positional fn kept_text(name: [u8], to: &[u8]) -> u64? {
     keeps_text(at = f, how = 0, name = address(name), text = null, count = 0, to = address(to), room = length(to)),
     length(to),
   )
+}
+
+// What a call returns counts only if it is a length within the room that was given.
+property(count: i64, room: u64) {
+  let fits = count >= 0 and u64(count) <= room
+  (told(count, room) != none) == fits
 }

@@ -4,7 +4,9 @@
 raw module Numbered
 import Answers
 import BuildCaches
+import Builds
 import CachedModules
+import Checkouts
 import Columns
 import Held
 import Images
@@ -19,7 +21,6 @@ import Texts
 import Uses
 import Views
 import Workloads
-import Workspace
 
 const nowhere: u32 = Pir.nowhere
 const shape_names: [[u8]] = ["0", "1", "another single bit", "every bit below one", "none of these"]
@@ -92,13 +93,13 @@ export positional fn say(
     let source = a.table.sources.get(p.source) else Symbols.Source()
     if p.made == 0 or p.kind != .Module or source.standard == has_paths { continue }
     if not compile(&made, &a, &m, &CachedModules.made_at(p.made)[0].module, p.name, upper) {
-      return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+      return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
     }
   }
   let _ = Uses.tally(uses = made.constants.used(), to = &made.ranked, from = &a.table.room.from)
   let shapes = stack([u32; 5])
   if not written(&a, &c, &made, has_paths, upper, most, &shapes) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
   name_twice(&a, most)
   say_shapes(&a, &made, shapes)
@@ -118,7 +119,7 @@ positional fn compile(
 ) -> bool {
   let r = &a.table.room
   let w = stack(Images.Work)
-  if not w.open(by = &m.system, system = Systems.own) { return false }
+  if not w.open(by = &m.system, system = Builds.program_system(Systems.own)) { return false }
   w.begin(name)
   w.add(&own, true, 0, [])
   let roots = stack(Lists.List([u8]))

@@ -15,14 +15,15 @@ fn spent(turns: u32 in 0..=1000, x: u64) -> u64 {
 }
 
 fn goes_on() -> bool {
-  if not Cpu.is_there() { return spent(turns = 10, x = 1) == 0 }
-  // Each read stands between two `lfence`, which take more than a tick, so no two reads give the same.
+  // ARM64 has no `cpuid` to ask and has a counter all the same. Where `cpuid` answers there has to be one.
+  if not Cpu.is_there() and time_stamp() == 0 { return spent(turns = 10, x = 1) == 0 }
+  // A counter can be slower than the code, so two reads in a row may give the same number. Behind a thousand turns it
+  // has gone on, which shows that two reads are not made one.
   let first = time_stamp()
   let second = time_stamp()
   let third = time_stamp()
-  let short = spent(turns = 1, x = 1)
   let long = spent(turns = 1000, x = 1)
-  return first < second and second < third and short > 0 and long > 0 and long < 1 << 40
+  return first <= second and second <= third and long > 0 and long < 1 << 40
 }
 example { goes_on() }
 

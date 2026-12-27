@@ -1,0 +1,20 @@
+/// The other side of `cases/views-that-move-on.puck`: the arena takes back what the view goes over.
+module ViewsThatMoveTooFar
+import Arenas
+
+struct Walk { a: Arenas.Arena rest: [u8] last: [u8] }
+
+fn moves_on(w: &Walk) -> u32 {
+  w.rest = room([u8; 40], &w.a.source) else { return 0 }
+  var count: u32 = 0
+  while length(w.rest) >= 3 bound greatest(u32) {
+    w.last = w.rest[0..3]
+    w.rest = w.rest[3..]
+    count += w.last[0] else { return 0 }
+    if count == 7 {
+      w.a.reset(0)
+      return w.last[0] else 0  // says E019
+    }
+  }
+  return count
+}

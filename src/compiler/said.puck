@@ -72,6 +72,7 @@ export struct Mistake {
   name: Run = Run()
   edits: Run = Run()
   code: Code
+  is_softened: bool = false   /// Whether whoever told it says that it is only a remark ([soften]).
 }
 
 /// One edit: the bytes of the source that it replaces, and the text that takes their place.
@@ -171,6 +172,16 @@ export positional fn tell(b: &Book, code: Code, start: u32, end: u32, say: [u8],
   b.b = second
   b.more(start, end, say)
 }
+
+/// Has the mistake that was told last be a remark, for a code that stands for a mistake elsewhere: `T032` is one for
+/// a `T?` that is used unopened, and a remark for an `else` that nothing needs.
+export positional fn soften(b: &Book) {
+  let mistakes = b.mistakes.used()
+  if b.told and length(mistakes) != 0 { mistakes[length(mistakes) - 1].is_softened = true }
+}
+
+/// Whether [one] is only a remark: by its code, or since it was told as one.
+export positional fn remarks(one: Mistake) -> bool { return one.is_softened or is_remark(one.code) }
 
 /// Adds the parts that [say] has to the mistake that was told last, an edit in the place of the bytes `start..end`.
 export positional fn more(b: &Book, start: u32, end: u32, say: [u8]) {
@@ -694,7 +705,7 @@ const rules: [[u8]; Code] = [
   """,
   SEC06 = "A choice by a secret, `if c then a else b` or `c and d`, runs both sides, so each side can run where the other is meant: it writes nothing, calls nothing that does, and cannot fail.",
   SEC07 = "A function that leaves a type open and decides by `==`, `rank` or `hash` of its values is given no secret for that type.",
-  SEC08 = "`erase` takes a view that can be written, of whole numbers or of structs of them, and `reveal` a whole number of up to 64 bits, a truth value or a view of whole numbers.",
+  SEC08 = "`erase` takes a view that can be written, of whole numbers or of structs of them, if zeros are a value of its elements, and `reveal` a whole number of up to 64 bits, a truth value or a view of whole numbers.",
   SEC09 = "A function that holds a secret calls no function by its address.",
   W013 = "A world runs no `raw` module, and a node entry runs only the raw modules it allows.",
   W014 = "An owner input binds an earlier instance of the module it names, never the instance itself or a later one.",

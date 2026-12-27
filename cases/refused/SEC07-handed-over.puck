@@ -1,0 +1,7 @@
+// A function that decides by `==` does so with a secret too if it is handed over by its name.
+module A
+positional fn alike(a: T, b: T) -> bool where T in any { return a == b }
+positional fn asks(a: secret u8, b: secret u8, rule: fn(a: secret u8, b: secret u8) -> bool) -> bool {
+  return rule(a = a, b = b)
+}
+positional fn f(a: secret u8, b: secret u8) -> bool { return asks(a, b, alike) }  // says SEC07

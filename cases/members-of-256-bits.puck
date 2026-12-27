@@ -1,0 +1,19 @@
+/// A member of 256 bits that is read out of one struct and put into another one keeps all of its words.
+module LongMembers
+struct Key { of: u256 = 0 nth: u32 = 0 }
+
+fn moved(a: u256, b: u256, times: u32 in 0..4) -> bool {
+  let keys = stack([Key; 3])
+  let one = stack(Key(of = a, nth = 1))
+  keys[0] = Key(of = one.of, nth = 2)
+  keys[1] = Key(of = b)
+  for _ in 0..times {
+    let was = keys[0]
+    keys[0] = Key(of = keys[1].of, nth = keys[0].nth)
+    keys[1] = Key(of = was.of, nth = keys[1].nth)
+  }
+  let first = if times % 2 == 0 then a else b
+  let second = if times % 2 == 0 then b else a
+  return keys[0] == Key(of = first, nth = 2) and keys[1] == Key(of = second) and keys[2] == Key()
+}
+property(a: u256, b: u256, times: u32 in 0..4) { moved(a = a, b = b, times = times) }

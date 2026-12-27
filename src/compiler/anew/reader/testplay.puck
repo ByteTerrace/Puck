@@ -1,0 +1,175 @@
+/// A test that plays the `tick` or the `begin` of its module: which value goes to the state and to each input.
+///
+///     tick(own = &own, keys = &keys)
+///
+/// `Bodies` reads the values, between the halves here. It costs one step for each input.
+module Testplay
+import Calling
+import Core
+import Keeping
+import Modules
+import Playing
+import Settling
+import Stirring
+import Types
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// What stands between the halves of such a call.
+export struct Tick {
+  node: u32 = nowhere
+  at: u32 = nowhere        /// The function that is played.
+  nodes: &[u32] = []       /// The value that the call gives each input, or nowhere.
+  given: &[u32] = []       /// What the step takes: the state, the number of the tick, and the inputs.
+  state: u32 = nowhere     /// The node of the value for the state,
+  type: u32 = 0            /// and what that is wanted as, or 0 where the module has none.
+  is_right: bool = false
+}
+
+/// Begins the call [node] with the arguments [args], which plays the function [at]. One that is not [Tick.is_right]
+/// has its arguments read for their mistakes.
+export positional fn begins(c: &Writing.Writer, node: u32, at: u32, args: u32) -> Tick {
+  let count = c.s.m.inputs.count
+  let nodes: &[u32] = c.work.zeros(count)
+  if not Playing.matched(&c, args, nodes) { return Tick() }
+  let given: &[u32] = c.work.zeros(count + 2)
+  let type = if c.s.m.state == 0 then 0
+      else c.s.typed(Types.Type(form = .reference, marks = .writes, of = c.s.m.state))
+  return Tick(
+    node = node,
+    at = at,
+    nodes = nodes,
+    given = given,
+    state = c.s.first(c.s.first(args)),
+    type = type,
+    is_right = true,
+  )
+}
+
+/// Takes [own], the place of the state, or nowhere.
+export positional fn takes_state(c: &Writing.Writer, t: &Tick, own: u32) {
+  let d = &c.draft
+  let long = c.s.plain(.u64)
+  var tick = d.number(long, 1)
+  if (c.s.m.functions.get(t.at) else Modules.Function()).role == .tick and c.ticks != nowhere {
+    tick = d.standing(c.ticks)
+    d.assign(c.ticks, d.pure(Core.Step(op = .wrap, type = long), stack([d.add(tick, d.number(long, 1), long)])))
+  }
+  if t.type != 0 and own == nowhere { t.is_right = false }
+  let given = t.given
+  if length(given) >= 2 {
+    given[0] = own
+    given[1] = tick
+  }
+}
+
+/// How the value for an input is read.
+export enum Reads {
+  ready      /// Nothing is left to read: the input is [Input.value].
+  unknown    /// For its mistakes alone, since nobody knows the type.
+  owner      /// As the state of another module, which [owner] takes.
+  elements   /// As what fills the array at [Input.to], wanted as [Input.want].
+  whole      /// As all of a place of the type [Input.want], which [takes] takes.
+}
+
+export struct Input {
+  reads: Reads = .ready
+  node: u32 = nowhere
+  want: u32 = 0
+  value: u32 = nowhere              /// The place of the input.
+  to: Writing.Found = Writing.Found()
+}
+
+/// Begins the input number [k].
+export positional fn input(c: &Writing.Writer, t: &Tick, k: u32) -> Input {
+  let d = &c.draft
+  let node = t.nodes[k] else nowhere
+  if node == nowhere { return Input(value = d.number(c.s.plain(.ptr), 0)) }
+  let input = c.s.m.inputs.get(k) else Modules.Input()
+  if not c.s.is_known(input.type) { return Input(reads = .unknown, node = node) }
+  if input.is_owner { return Input(reads = .owner, node = node, want = input.type) }
+  let at = d.work(Core.Step(op = .stack, type = d.place_type(input.type, true), node = node), [])
+  let _ = d.put(Core.Step(op = .begin, flags = .made, type = input.type), stack([at]))
+  if input.shows == 0 { return Input(reads = .whole, node = node, want = input.type, value = at) }
+  // The array of another world, or none.
+  if Calling.is_nothing_word(&c, node) { return Input(value = at) }
+  let array = c.s.row(input.type).is.of
+  let _ = d.put(Core.Step(op = .store, type = c.s.plain(.bool)), stack([at, d.number(c.s.plain(.bool), 1)]))
+  let held = d.pure(Core.Step(op = .holding, type = d.place_type(array, true), number = 1), stack([at]))
+  return Input(
+    reads = .elements,
+    node = node,
+    want = c.s.row(array).is.of,
+    value = at,
+    to = Settling.place(&c, held, array, true),
+  )
+}
+
+/// The place that [found], the state of another module, gives the input [one], or nowhere if that is wrong.
+export positional fn owner(c: &Writing.Writer, one: Input, found: Writing.Found) -> u32 {
+  let node = one.node
+  if found.is == .broken { return nowhere }
+  if found.is == .place and found.type == one.want and found.is_lent { return found.value }
+  let home = c.s.text(c.s.row(one.want).is.home)
+  if found.is == .place and found.type == one.want {
+    c.s.tell(.T036, node, "This input needs `&{a}`, but `{}` has no `&`", home, "")
+    let at = c.s.tree.span(node)
+    c.s.book.more(at.start, at.start, "\nplaceholder: &")
+    return nowhere
+  }
+  c.s.tell(
+    .T036,
+    node,
+    "This input needs `&{a}`\nhelp: Create `stack({a}.State)` and pass it with `&`.\nplaceholder: 0",
+    home,
+    "",
+  )
+  return nowhere
+}
+
+/// What is left to do with a value that was read for all of an input.
+export enum Then {
+  done      /// Nothing: the input is [Taken.value].
+  write     /// It is written where it lies, at [Taken.to].
+  store     /// It is stored at [Taken.value].
+}
+
+export struct Taken { next: Then = .done value: u32 = nowhere to: Writing.Found = Writing.Found() }
+
+/// Takes [found], which was read for all of the input [one].
+export positional fn takes(c: &Writing.Writer, one: Input, found: Writing.Found) -> Taken {
+  if found.is == .broken { return Taken() }
+  let type = one.want
+  if found.is == .place and c.s.row(found.type).same == c.s.row(type).same { return Taken(value = found.value) }
+  let is = c.s.row(type).is
+  if is.form == .array and found.is == .value and c.s.row(found.type).is.form == .view {
+    let asks = c.s.row(is.of).is.marks & .asks != .none
+    let marks: Types.Marks = if asks then .sized | .writes else .sized
+    let shown = c.s.typed(Types.Type(form = .view, marks = marks, of = is.of, count = is.count))
+    let view = Settling.view_in(&c, found, shown, one.node)
+    return if view == nowhere then Taken() else Taken(value = c.draft.atom(view, 0))
+  }
+  if c.s.row(type).traits & .in_place != .none {
+    return Taken(next = .write, value = one.value, to = Settling.place(&c, one.value, type, true))
+  }
+  return Taken(next = .store, value = one.value)
+}
+
+/// Takes [value], the place of the input number [k].
+export positional fn given(t: &Tick, k: u32, value: u32) {
+  if value == nowhere { t.is_right = false }
+  let at = u64(k) + 2
+  if at < length(t.given) { t.given[at] = value }
+}
+
+/// Plays it.
+export positional fn ends(c: &Writing.Writer, t: &Tick) -> Writing.Found {
+  if not t.is_right { return c.broken() }
+  let own = t.given[0] else nowhere
+  Keeping.plays(&c, own, t.node)
+  let _ = c.draft.put(Core.Step(op = .play, node = t.node, number = t.at), t.given)
+  Keeping.begun(&c, own)
+  if c.has_rows { Stirring.stirred(&c, own, c.s.m.state) }
+  return Writing.Found(is = .nothing)
+}

@@ -1,0 +1,18 @@
+/// The modules of std that the compiler knows by their names, since something that the language has goes through them.
+/// Whoever renames one changes its line here.
+module Relied
+
+/// Keeps the slots of a population.
+export const populations: [u8] = "Populations"
+
+/// Hashes a value for a table: what `hash` calls.
+export const hashes: [u8] = "MulCrc"
+
+/// Compares, copies and fills what views show.
+export const views: [u8] = "Views"
+
+/// Has the struct `Source`, which `room` asks for memory.
+export const memory: [u8] = "Memory"
+
+/// The struct of [memory] that is asked.
+export const source: [u8] = "Source"

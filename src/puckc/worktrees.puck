@@ -5,6 +5,7 @@
 /// Claude Code has its worktrees made by a program that its settings name, and tells it on standard input what it wants
 /// ([Wish]). `--hook` is for that.
 raw module Worktrees
+import Checkouts
 import Json
 import JsonRooms
 import Lists
@@ -14,7 +15,6 @@ import Repositories
 import Shell
 import Texts
 import Usage
-import Workspace
 
 const folder: [u8] = "/.worktrees/"
 
@@ -92,7 +92,7 @@ example {
 positional fn home_of(m: &Shell.Shell) -> Repositories.Home? {
   let home = found(&m)
   if home.top != "" { return home }
-  let _ = Workspace.refuse(first = "`", second = m.here, third = "` lies in no Git repository")
+  let _ = Checkouts.refuse(first = "`", second = m.here, third = "` lies in no Git repository")
   return none
 }
 
@@ -115,12 +115,12 @@ positional fn found(m: &Shell.Shell) -> Repositories.Home {
 // Has Git do [words], each with a NUL behind it, in the calling worktree. Returns its exit code.
 positional fn git(m: &Shell.Shell, home: Repositories.Home, words: [u8]) -> u32 {
   let program = m.find_program("git")
-  if program == "" { return Workspace.refuse(first = "no folder of `PATH` has `git", second = Os.suffix, third = "`") }
+  if program == "" { return Checkouts.refuse(first = "no folder of `PATH` has `git", second = Os.suffix, third = "`") }
   let path = m.room.joined([program, "\0"])
   // On Windows Git leaves half of a folder behind if a path in it has more than 259 characters, unless it is told.
   let front = "-c\0core.longpaths=true\0-C\0"
   let code = Os.run_program(path = address(path), arguments = m.room.joined([front, home.top, "\0", words])) else {
-    return Workspace.refuse(first = "cannot start `", second = program, third = "`")
+    return Checkouts.refuse(first = "cannot start `", second = program, third = "`")
   }
   return code
 }
@@ -147,7 +147,7 @@ positional fn other_case(m: &Shell.Shell, base: [u8], name: [u8], folders: bool)
 // Makes the worktree on the branch of its name, starting at the caller's HEAD unless the branch already exists.
 positional fn make(m: &Shell.Shell, name: [u8]) -> u32 {
   if not is_name(name) {
-    return Workspace.refuse(first = "invalid worktree name ", second = name, third = " (see puckc help worktree)")
+    return Checkouts.refuse(first = "invalid worktree name ", second = name, third = " (see puckc help worktree)")
   }
   let home = home_of(&m) else { return 2 }
   let base = m.room.joined([home.main, "/.worktrees"])
@@ -156,21 +156,21 @@ positional fn make(m: &Shell.Shell, name: [u8]) -> u32 {
   let limit = min(Shell.longest, Os.longest_path)
   let private = m.room.joined([home.common, "/worktrees/", Paths.name_of(name)])
   if length(path) + length("/.git") > limit or length(private) + 40 > limit {
-    return Workspace.refuse(first = "worktree path too long: ", second = path, third = "")
+    return Checkouts.refuse(first = "worktree path too long: ", second = path, third = "")
   }
   let dir_other = other_case(&m, base, name, true) else { return 1 }
-  if dir_other != "" { return Workspace.refuse(first = "use the spelling of ", second = dir_other, third = "") }
+  if dir_other != "" { return Checkouts.refuse(first = "use the spelling of ", second = dir_other, third = "") }
   if Shell.is_folder(path) or Shell.is_file(path) {
-    return Workspace.refuse(first = "worktree path already exists: ", second = path, third = "")
+    return Checkouts.refuse(first = "worktree path already exists: ", second = path, third = "")
   }
   let heads = m.room.joined([home.common, "/refs/heads"])
   let other = other_case(&m, heads, name, false) else { return 1 }
-  if other != "" { return Workspace.refuse(first = "use the spelling of ", second = other, third = "") }
+  if other != "" { return Checkouts.refuse(first = "use the spelling of ", second = other, third = "") }
   let branch = m.room.joined(["refs/heads/", name])
   let refs = m.read(m.room.joined([home.common, "/packed-refs"])) else ""
   let packed = Repositories.packed_spelling(refs, branch)
   if packed != "" and packed != branch {
-    return Workspace.refuse(first = "use the spelling of ", second = packed, third = "")
+    return Checkouts.refuse(first = "use the spelling of ", second = packed, third = "")
   }
   let is_there = packed == branch or Shell.is_file(m.room.joined([heads, "/", name]))
   let words = if is_there then m.room.joined(["worktree\0add\0-q\0", path, "\0", name, "\0"])
@@ -184,11 +184,11 @@ positional fn make(m: &Shell.Shell, name: [u8]) -> u32 {
 
 // Only Claude supplies a path. A missing path must never stand for the current worktree.
 positional fn remove(m: &Shell.Shell, name: [u8]) -> u32 {
-  if not is_name(name) { return Workspace.refuse(first = "invalid worktree name ", second = name, third = "") }
+  if not is_name(name) { return Checkouts.refuse(first = "invalid worktree name ", second = name, third = "") }
   let home = home_of(&m) else { return 2 }
   let base = m.room.joined([home.main, "/.worktrees"])
   let other = other_case(&m, base, name, true) else { return 1 }
-  if other != "" { return Workspace.refuse(first = "use the spelling of ", second = other, third = "") }
+  if other != "" { return Checkouts.refuse(first = "use the spelling of ", second = other, third = "") }
   let path = m.room.joined([base, "/", name])
   return git(&m, home, m.room.joined(["worktree\0remove\0", path, "\0"]))
 }
@@ -214,11 +214,11 @@ positional fn serve(m: &Shell.Shell) -> u32 {
     count = min(count + got, length(room))
   }
   if count == length(room) {
-    return Workspace.refuse(first = "worktree hook input is too long", second = "", third = "")
+    return Checkouts.refuse(first = "worktree hook input is too long", second = "", third = "")
   }
   let wish = stack(Wish())
   if not wish_in(&m, room[0..count], &wish) {
-    return Workspace.refuse(first = "standard input has no message of a hook", second = "", third = "")
+    return Checkouts.refuse(first = "standard input has no message of a hook", second = "", third = "")
   }
   if wish.event == "WorktreeCreate" { return make(&m, wish.name) }
   if wish.event == "WorktreeRemove" {
@@ -226,11 +226,11 @@ positional fn serve(m: &Shell.Shell) -> u32 {
     let base = m.room.joined([home.main, folder])
     let rest = if Paths.is_whole(wish.path) then name_under(base, m.whole(wish.path), Os.system == "win") else ""
     if rest == "" {
-      return Workspace.refuse(first = "expected a worktree path under ", second = base, third = "")
+      return Checkouts.refuse(first = "expected a worktree path under ", second = base, third = "")
     }
     return remove(&m, rest)
   }
-  return Workspace.refuse(first = "there is nothing to do for the hook `", second = wish.event, third = "`")
+  return Checkouts.refuse(first = "there is nothing to do for the hook `", second = wish.event, third = "`")
 }
 
 // The worktree name behind [base] in [whole], comparing the repository prefix case-insensitively on Windows.

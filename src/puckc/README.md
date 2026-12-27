@@ -5,6 +5,10 @@
 [programs checked as cases](../../cases/README.md), [product keys](../../spec/plan.md#1-products-and-their-keys)
 and the [seed](../../bootstrap/seed/README.md), with which a checkout begins.
 
+In the seed this program is `puckc-tools`, and `puckc` is that of the [new compiler](../compiler/anew/whole/commanding.puck),
+which does `check`, `link`, `build`, `compose`, `run`, `states` and `explain` itself. It [hands on](../compiler/anew/whole/forwarding.puck)
+all other commands, and each of these with an option that it does not have yet.
+
 If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in
 the checker in [Reasons](../compiler/checker/reasons.puck).

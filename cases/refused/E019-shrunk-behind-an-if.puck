@@ -1,0 +1,29 @@
+// Behind an `if` that leaves on one side only the other side is known, so a block that got shorter there is over.
+module ShrunkBehindAnIf
+import Memory
+
+fn left(block: &[u32], count: u64, from: &Memory.Source) -> u32 {
+  if count >= length(block) { return 0 }
+  let few = room([u32; count], &from, block) else { return 0 }
+  return block[0]  // says E019
+}
+
+fn left_by_the_other(block: &[u32], count: u64, from: &Memory.Source) -> u32 {
+  if count < length(block) { } else { return 0 }
+  let few = room([u32; count], &from, block) else { return 0 }
+  return block[0]  // says E019
+}
+
+// Two blocks that grew from each other end together, also where a call made them.
+struct Two { short: &[u32] long: &[u32] }
+fn grow(to: &Two, from: &Memory.Source) -> bool {
+  to.short = room([u32; 4], &from) else { return false }
+  to.long = room([u32; 8], &from, to.short) else { return false }
+  return true
+}
+fn grown_by_a_call(to: &Two, from: &Memory.Source) -> u32 {
+  if not grow(to = &to, from = &from) { return 0 }
+  let short = to.short
+  let _ = room([u32; 0], &from, to.long)
+  return short[0] else 0  // says E019
+}

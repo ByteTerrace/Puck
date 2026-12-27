@@ -1,0 +1,247 @@
+/// What a world gives each instance of a module: the state of another module, a number, what the player at a seat does,
+/// or a value of another world.
+///
+///     input keys: Keys                       // the state of the module Keys
+///     input speed: u32 in 0..=9 = 3          // a number, which is 3 where the world says nothing
+///     input gamepads: [Gamepads.Gamepad?; 2]     // a seat with two places
+///     input level: [u8]                      // the bytes of a file that is given at the start
+///     input net: Tide.cast                   // a question to another world
+module Feeding
+import Enquiring
+import Constants
+import Core
+import Edges
+import Modules
+import Naming
+import Operators
+import Playing
+import Preparing
+import Reckoning
+import Said
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// Works out the types of all inputs. The types, the constants and the signatures of the module are known.
+export positional fn all(
+  c: &Writing.Writer,
+) {
+  for k in 0..c.s.m.inputs.count {
+    let own = c.s.m.inputs.get(k) else { break }
+    if own.node == nowhere { continue }
+    Preparing.all(&c, own.node)
+    Reckoning.begin(&c)
+    let row = stack(own)
+    typed(&c, &row)
+    let _ = Reckoning.end(&c)
+    let _ = c.s.m.inputs.set(index = k, item = row)
+  }
+  // Read here, where the inputs are known and the source is at hand: a test of another module asks it
+  // ([Intrinsics.state_here]).
+  for k in 0..c.s.m.functions.count {
+    let f = c.s.m.functions.get(k) else { break }
+    if f.role != .begin or f.node == nowhere { continue }
+    let owner = Playing.reads_owner(&c, f.node)
+    if let own = &c.s.m.functions.used()[k] { own.owner_read = owner }
+  }
+}
+
+positional fn typed(
+  c: &Writing.Writer,
+  own: &Modules.Input,
+) {
+  own.type = c.s.desk.unknown
+  let node = c.s.first(own.node)
+  if is_owner(&c, node) {
+    owner(&c, &own, node)
+    return
+  }
+  if let asked = question(&c, node) {
+    if c.s.count(own.node) > 1 { no_default(&c, own.node) }
+    own.type = asked
+    if c.s.kind(node) != .ArrayType or not c.s.is_known(asked) { return }
+    let count = Typing.counted(&c.s, c.s.part(node, 1), Enquiring.most_places)
+    own.type = if count == 0 then c.s.desk.unknown
+        else c.s.typed(Types.Type(form = .array, of = asked, count = c.s.row(count).is.count))
+    return
+  }
+  if c.s.kind(node) == .MaybeType and c.s.kind(c.s.first(node)) == .ArrayType {
+    if c.s.count(own.node) > 1 { no_default(&c, own.node) }
+    let array = Typing.said(&c.s, c.s.first(node), .input)
+    if not c.s.is_known(array) { return }
+    let row = c.s.row(array)
+    if row.traits & (.floating | .addressed | .holds_address | .holds_view) != .none {
+      cannot_come(&c, node)
+      return
+    }
+    // It lies in the other world, and what reading it gives is a view that may be missing.
+    own.type = c.s.typed(Types.Type(form = .maybe, of = array))
+    let view = c.s.typed(Types.Type(form = .view, marks = .sized, of = row.is.of, count = row.is.count))
+    own.shows = c.s.typed(Types.Type(form = .maybe, of = view))
+    return
+  }
+  let type = Typing.said(&c.s, node, .input)
+  if not c.s.is_known(type) or not Typing.keeps(&c.s, type, node, .input) { return }
+  own.type = type
+  let row = c.s.row(type)
+  let is_bare = row.is.form == .choice and row.traits & .holds == .none
+  own.is_number = row.is.form == .plain or is_bare
+  if own.is_number {
+    if row.traits & .addressed != .none { cannot_come(&c, node) } else { begin(&c, &own) }
+    return
+  }
+  if c.s.count(own.node) > 1 { no_default(&c, own.node) }
+  // Data that is given at the start is a view of bytes.
+  if row.is.form == .view {
+    data(&c, node, type)
+    return
+  }
+  // A seat gives zeros where nobody plays, and a port gives nothing until the value is there.
+  let is_begun = row.traits & (.can_start | .lodges) == (.can_start | .lodges) and row.traits & .begins_apart == .none
+  let of = c.s.row(row.is.of).is
+  let is_places = row.is.form == .array and of.form == .maybe and c.s.row(of.of).is.form == .record
+  if (row.is.form == .record and is_begun) or is_places or row.is.form == .maybe { return }
+  cannot_come(&c, node)
+}
+
+// ---- The state of another module
+
+/// Tells each input whose owner no module is, where nothing else was told: a source that was not handed in is the
+/// likeliest reason, and then every other fault of the module says more.
+export positional fn unowned(c: &Writing.Writer) {
+  if any(for one in c.s.book.mistakes.used() { not Said.remarks(one) }) { return }
+  for input in c.s.m.inputs.used() {
+    if not input.is_owner { continue }
+    let type = c.s.first(input.node)
+    if c.s.module_named(c.s.name(type, 0)) == nowhere { Naming.no_owner(&c.s, type) }
+  }
+}
+
+// Whether the type [node] is a name that nothing here has, so that it means a module.
+positional fn is_owner(c: &Writing.Writer, node: u32) -> bool {
+  let whole = c.s.tree.node(node)
+  if c.s.kind(node) != .NamedType or whole.end != whole.first + 1 { return false }
+  let means = c.s.meaning(c.s.name(node, 0)).means
+  return (means == .nothing or means == .module) and Typing.vector_named(&c.s, c.s.word(node, 0)) == none
+}
+
+positional fn owner(c: &Writing.Writer, own: &Modules.Input, node: u32) {
+  let name = c.s.name(node, 0)
+  own.is_owner = true
+  let at = c.s.module_named(name)
+  // Told by [unowned], behind all else.
+  if at == nowhere { return }
+  if c.s.count(own.node) > 1 { no_default(&c, own.node) }
+  for one in c.s.m.sees.used() {
+    if one.name != name or not one.is_imported or one.node == nowhere { continue }
+    c.s.tell(
+      .N002,
+      one.node,
+      "Duplicate `import {a}`\nnote: An `input` imports `{a}`.\nhelp: Remove the `import`.\nsuggestion: ",
+      c.s.text(name),
+      "",
+    )
+  }
+  let m = &c.s.home_of(at)[0] else { return }
+  let is_used = m.state != 0 and (m.is_state_exported or any(for f in m.functions.used() { works_on(&c, &m, f) }))
+  if not is_used {
+    c.s.tell(
+      .T036,
+      own.node,
+      "An owner input needs a module that exports its state or an operation on it\nplaceholder: ",
+      "",
+      "",
+    )
+    return
+  }
+  own.type = m.state
+}
+
+// Whether others can call the function [f] of the module [m] on the state of that.
+positional fn works_on(c: &Writing.Writer, m: &Modules.Module, f: Modules.Function) -> bool {
+  let first = m.params.get(f.params.at) else Modules.Param()
+  let is = c.s.row(first.type).is
+  return f.marks & .exported != .none and f.params.count > 0 and is.form == .reference and is.of == m.state
+}
+
+// ---- Questions
+
+// The type of what the type [node] asks for, by itself or from each of several places, or `none` if it is no question.
+positional fn question(c: &Writing.Writer, node: u32) -> u32? {
+  let named = if c.s.kind(node) == .ArrayType then c.s.first(node) else node
+  if c.s.kind(named) != .NamedType { return none }
+  let whole = c.s.tree.node(named)
+  let there = Typing.meant(&c.s, named, wrap(whole.end - whole.first))
+  if there.means != .function and there.means != .script { return none }
+  return Typing.asked(&c.s, named, there)
+}
+
+// ---- Numbers and data
+
+// Notes what the number [own] is where the world says nothing.
+positional fn begin(
+  c: &Writing.Writer,
+  own: &Modules.Input,
+) {
+  let is = c.s.row(own.type).is
+  if is.kind.bytes() > 16 {
+    cannot_come(&c, c.s.first(own.node))
+    return
+  }
+  let value = c.s.part(own.node, 1)
+  own.is_begun = value != nowhere
+  if own.is_begun {
+    let run = Reckoning.start(&c, value, own.type)
+    if run == 0 { return }
+    let numbers: &[Edges.End] = c.s.work.zeros(Constants.atoms_in(&c, own.type))
+    Constants.read_run(&c, run, own.type, numbers)
+    own.constant = Constants.keep(&c, own.type, numbers)
+    return
+  }
+  // The code of the module has zero there, or the least number if zero is none.
+  let ends = c.s.limits(own.type)
+  let least = if ends.low.near() <= 0 and ends.high.near() >= 0 then Edges.End() else ends.low
+  let numbers: &[Edges.End] = c.s.work.zeros(Constants.atoms_in(&c, own.type))
+  for k in 0..length(numbers) { numbers[k] = least }
+  own.constant = Constants.keep(&c, own.type, numbers)
+}
+
+positional fn data(c: &Writing.Writer, node: u32, type: u32) {
+  let is = c.s.row(type).is
+  let of = c.s.row(is.of)
+  let is_bytes = of.is.form == .plain and is.marks & (.writes | .sized) == .none and of.bytes == 1
+  if not is_bytes {
+    cannot_come(&c, node)
+    return
+  }
+  // Whoever gives the file writes any byte, and nothing holds them to a range where they arrive.
+  if of.traits & .total != .none { return }
+  c.s.tell(
+    .T031,
+    node,
+    if of.is.low == 0
+        then "Some bits cannot represent `{a}`\nhelp: Read an integer and check it first.\nplaceholder: [u8]"
+        else "Some bits fall outside `{a}`\nhelp: Read an integer and check its range.\nplaceholder: [u8]",
+    Typing.told(&c.s, Operators.bare(&c, is.of)),
+    "",
+  )
+}
+
+// ---- Mistakes
+
+positional fn cannot_come(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .T009,
+    node,
+    "Seats and ports cannot supply this type\nhelp: Use a supported input type such as a number.\nplaceholder: u32",
+    "",
+    "",
+  )
+}
+
+positional fn no_default(c: &Writing.Writer, node: u32) {
+  c.s.tell(.T009, node, "Only a numeric input can have a default value\nhelp: Remove the default.", "", "")
+  c.s.book.more(c.s.tree.span(c.s.first(node)).end, c.s.tree.span(node).end, "\nplaceholder: ")
+}

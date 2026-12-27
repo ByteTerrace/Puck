@@ -21,6 +21,7 @@ raw module SessionCache
 import CacheDigests
 import CachedModules
 import CachedTrials
+import Checkouts
 import Commands
 import Crews
 import Folders
@@ -35,7 +36,6 @@ import Sessions
 import Shell
 import Supplies
 import Texts
-import Workspace
 
 // How many files a module with one text has at most where checkouts share them. Each of them follows from other
 // interfaces, and agents that edit those side by side have some of each. With more, one is written over.
@@ -57,7 +57,7 @@ export positional fn check(m: &Shell.Shell, s: &Sessions.Session, out: [u8]) -> 
 /// command runs. With [alone] nothing else imports the sources that were asked for, as with the programs that are
 /// cases, and only what they import is cached.
 export positional fn check_here(m: &Shell.Shell, s: &Sessions.Session, alone: bool) -> bool {
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   let out = if home == "" then "" else m.room.joined([home, "/out"])
   if not take(&m, &s, out, alone) { return false }
   give(&m, &s, out, alone)
@@ -79,7 +79,7 @@ positional fn take(m: &Shell.Shell, s: &Sessions.Session, out: [u8], alone: bool
   if not caches.lines.is_open {
     // A checkout has those of its library from the seed, for all that a compiler proves and prices as that one does.
     let _ = caches.lines.open(&m.system)
-    read_results(&m, &caches.lines, m.room.joined([Workspace.home(&m), "/bootstrap/seed/lines"]), true)
+    read_results(&m, &caches.lines, m.room.joined([Checkouts.home(&m), "/bootstrap/seed/lines"]), true)
   }
   take_results(&m, &caches.lines, folder, "lines")
   if s.before == 0 {
@@ -186,7 +186,7 @@ fn write_one(given: ptr, file: ptr) -> u32 {
   let one = &view_from_pointer(&[Questions.File], file, 1)[0]
   let mark = m.arena.mark()
   let path = m.room.joined([own.folder, "/", one.name])
-  if not m.write(path, one.text, false) { let _ = Workspace.cannot(&m, "write", path) }
+  if not m.write(path, one.text, false) { let _ = Checkouts.cannot(&m, "write", path) }
   m.arena.reset(mark)
   return 0
 }
@@ -411,7 +411,7 @@ export positional fn give_prices(m: &Shell.Shell) {
 /// [check_here].
 export positional fn hold(m: &Shell.Shell, s: &Sessions.Session) {
   let caches = &Commands.caches_of(&m)[0]
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   let folder = m.cache_in(if home == "" then "" else m.room.joined([home, "/out"]))
   if folder == "" or s.own == "" { return }
   if not take_blocks(&m, &caches.trials, folder, "trials", s.verifies) { return }

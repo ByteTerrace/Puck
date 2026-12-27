@@ -1,0 +1,350 @@
+/// Values as they are written: numbers, texts, lanes in brackets and lists.
+module Written
+import Constructing
+import Calling
+import Constants
+import Core
+import Lists
+import Operators
+import Settling
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+// How many of these can be open at once. The parser lets nothing stand deeper than 100 in each other, and each of
+// those takes a few.
+const most_deep: u32 = 1600
+
+export positional fn number(c: &Writing.Writer, node: u32) -> Writing.Found {
+  let made = Typing.number(&c.s, node) else { return c.broken() }
+  if made.type == 0 { return Operators.exact(made.number) }
+  let at = Operators.constant_in(&c, made.number, made.type, node)
+  return if at == nowhere then c.broken() else Operators.value(&c, at, made.type)
+}
+
+/// The bytes of a text, as a view of them.
+export positional fn text(c: &Writing.Writer, node: u32) -> Writing.Found {
+  let bytes = c.s.tree.tokens.value(c.s.tree.node(node).first)
+  return Constants.text(&c, bytes)
+}
+
+/// Tells that nobody can write to the list [node].
+export positional fn no_room_in(c: &Writing.Writer, node: u32) -> Writing.Found {
+  c.s.tell(
+    .T011,
+    node,
+    "A list cannot supply writable storage\nhelp: Pass a writable buffer.\nplaceholder: []",
+    "",
+    "",
+  )
+  return c.broken()
+}
+
+// ---- Lanes in brackets
+
+/// What stands between the parts of lanes in brackets that make a vector.
+export struct Lanes {
+  node: u32 = nowhere
+  type: u32 = 0             /// The type of the vector where one is due, or 0 where the lanes say it.
+  due: u32 = 0              /// The type of one lane that a product in it is of, or 0.
+  lane: u32 = 0             /// The type of the first lane that says one.
+  found: Lists.List(Writing.Found)
+  nodes: Lists.List(u32)
+}
+
+/// Begins the lanes of [node] for the vector type [type], or with a [type] of 0 for one that they say themselves, in
+/// which the products are of the fixed-point type [due].
+export positional fn begins_lanes(c: &Writing.Writer, node: u32, type: u32, due: u32) -> Lanes {
+  let one = if due == 0 then 0 else Operators.spread(&c, due, 1)
+  let state = stack(Lanes)
+  state.node = node
+  state.type = type
+  state.due = one
+  return state
+}
+
+/// What the lane [part] is wanted as. A vector in the brackets gives each of its lanes.
+export positional fn wants_lane(c: &Writing.Writer, state: &Lanes, part: u32) -> u32 {
+  let lane = if state.type != 0 then Operators.lane_of(&c, state.type)
+      else if state.lane == 0 then state.due
+      else state.lane
+  // Vectors that are written there, also as the ways of a choice, are wanted with all of their lanes.
+  let kind = c.s.kind(Typing.ungrouped(&c.s, part))
+  let is_written = kind == .Group or kind == .Conditional or kind == .Match
+  let many = if is_written then Calling.lanes_in(&c, part) else 1
+  if many > 1 { return if lane == 0 then 0 else Operators.spread(&c, lane, many) }
+  if state.type != 0 { return Settling.wants_whole(&c, part, lane) }
+  return lane
+}
+
+/// The type as which the lane that gave [own] is read once more, by the look of all, or 0.
+export positional fn again_lane(c: &Writing.Writer, state: &Lanes, own: Writing.Found) -> u32 {
+  if own.is != .waiting or state.type != 0 or c.s.kind(own.node) == .Group { return 0 }
+  var look = if state.lane == 0 then Calling.hint(&c, state.node) else state.lane
+  // Decimals in a shader are `float32` where nothing says more, also those that a lane chooses between.
+  if look == 0 and c.shades and Calling.decimal_in(&c, own.node) != nowhere { look = c.s.plain(.float32) }
+  // A choice between vectors that are written there has their lanes.
+  return if look == 0 then 0 else Operators.spread(&c, look, max(Calling.lanes_in(&c, own.node), 1))
+}
+
+/// Takes what the lane [part] gave.
+export positional fn lane_given(c: &Writing.Writer, state: &Lanes, part: u32, given: Writing.Found) {
+  var own = Settling.value(&c, given, part)
+  if state.type == 0 and own.is == .value and Operators.lanes_of(&c, own.type) >= 1 and state.lane == 0 {
+    state.lane = Operators.spread(&c, Operators.bare(&c, own.type), 1)
+  }
+  // A lane is read in its turn, before a later one can write it.
+  own = Settling.load(&c, own, part)
+  let count = if own.is == .value then Operators.lanes_of(&c, own.type) else 1
+  if count < 2 {
+    c.draft.room.push(&state.found, own)
+    c.draft.room.push(&state.nodes, part)
+    return
+  }
+  for k in 0..min(count, 4) {
+    c.draft.room.push(&state.found, Settling.lane(&c, own, k))
+    c.draft.room.push(&state.nodes, part)
+  }
+}
+
+// The sign of the operator of which [node] is one side, maybe in brackets, or nothing if it is none.
+positional fn sign_over(c: &Writing.Writer, node: u32) -> [u8] {
+  var at = node
+  var above = c.s.tree.parent(at)
+  while at != 0 and c.s.kind(above) == .Group and c.s.count(above) == 1 bound nowhere {
+    at = above
+    above = c.s.tree.parent(at)
+  }
+  return if at != 0 and c.s.kind(above) == .Binary then c.s.own(above) else ""
+}
+
+/// The vector that the lanes make where its type is due.
+export positional fn tuple(c: &Writing.Writer, state: &Lanes) -> Writing.Found {
+  let type = state.type
+  let node = state.node
+  let is = c.s.row(type).is
+  let one = Operators.lane_of(&c, type)
+  if state.found.count != is.lanes and not any(for it in state.found.used() { it.is == .broken }) {
+    c.s.book.number = is.lanes
+    c.s.tell(
+      .T004,
+      node,
+      "`{a}` needs {number} lanes\nhelp: Supply one number per lane.\nplaceholder: {a}(0)",
+      Typing.told(&c.s, type),
+      "",
+    )
+    return c.broken()
+  }
+  let all = stack(Lists.List(u32))
+  var is_right = true
+  var is_formula = false
+  // What is added to is not stored yet, so a decimal in a lane is rounded with the whole sum, as it is by itself.
+  let sign = sign_over(&c, node)
+  let is_summed = sign == "+" or sign == "-"
+  for k in 0..state.found.count {
+    // A formula goes on as it is, and is rounded where the whole goes.
+    let found = state.found.get(k) else c.broken()
+    let is_exact = (c.sense.exact_lanes or is_summed) and found.is == .exact and Operators.kind_of(&c, one).is_fixed()
+    let goes_on = is_exact or (found.is == .value
+        and found.is_formula
+        and Operators.kind_of(&c, found.type).is_fixed()
+        and Operators.bare(&c, found.type) == Operators.bare(&c, one))
+    let own = if is_exact then Operators.in_fixed(&c, found, one, state.nodes.get(k) else node)
+        else if goes_on then found.value
+        else Settling.stored(&c, found, one, state.nodes.get(k) else node)
+    is_right = is_right and own != nowhere
+    is_formula = is_formula or goes_on
+    c.draft.room.push(&all, own)
+  }
+  if not is_right { return c.broken() }
+  if is_formula { return Operators.vector_of(&c, all.used(), Operators.bare(&c, type)) }
+  return Operators.value(&c, c.draft.pure(Core.Step(op = .vector, type = type), all.used()), type)
+}
+
+/// Tells that lanes in the brackets of [node] are due as a [type] that is no vector.
+export positional fn no_vector(c: &Writing.Writer, node: u32, type: u32) -> Writing.Found {
+  let count = Calling.lanes_in(&c, node)
+  let lanes: u16 = wrap(u16(min(count, 4)))
+  let own = c.s.typed(Types.Type(form = .plain, kind = .i32, lanes = lanes))
+  Operators.mismatch(&c, Writing.Found(is = .value, type = own), type, node)
+  return c.broken()
+}
+
+/// The vector that the lanes make where nobody else says its type, or what still waits.
+export positional fn own_tuple(c: &Writing.Writer, state: &Lanes) -> Writing.Found {
+  let node = state.node
+  let found = &state.found
+  // Decimals in a shader are `float32` where nothing says more.
+  let is_float = state.lane == 0 and c.shades and Calling.decimal_in(&c, node) != nowhere
+  let each = if is_float then c.s.plain(.float32) else state.lane
+  let type = if each == 0 or found.count < 2 or found.count > 4 then 0
+      else Operators.spread(&c, each, found.count)
+  if any(for one in found.used() { one.is == .broken }) { return c.broken() }
+  // What is no number says no type for a lane, and never will.
+  for k in 0..found.count {
+    let one = found.get(k) else c.broken()
+    if (one.is == .value or one.is == .place) and Operators.kind_of(&c, one.type) == .none {
+      c.s.tell(
+        .T001,
+        state.nodes.get(k) else node,
+        "A tuple needs numbers, but one value has type `{a}`\nhelp: Bind each value with `let`.",
+        Typing.told(&c.s, one.type),
+        "",
+      )
+      return c.broken()
+    }
+  }
+  if type == 0 { return Settling.waiting(&c, node) }
+  let lane = Operators.spread(&c, type, 1)
+  let all = stack(Lists.List(u32))
+  let is_fixed = Operators.kind_of(&c, lane).is_fixed()
+  // As a side of `==` itself the vector is compared as it is, so a decimal in it rounds to the type.
+  let sign = sign_over(&c, node)
+  let is_compared = sign == "==" or sign == "!="
+  for k in 0..found.count {
+    let one = found.get(k) else c.broken()
+    let part = state.nodes.get(k) else node
+    // A formula goes on as it is, and is rounded where the whole goes.
+    let goes_on = is_fixed
+        and ((one.is == .exact and not is_compared) or (one.is == .value and Operators.bare(&c, one.type) == lane))
+    let own = if goes_on then Operators.in_fixed(&c, one, lane, part) else Settling.stored(&c, one, lane, part)
+    if own == nowhere { return c.broken() }
+    c.draft.room.push(&all, own)
+  }
+  return Operators.vector_of(&c, all.used(), type)
+}
+
+// ---- Lists
+
+/// What stands between the elements of a list.
+export struct Listed {
+  node: u32 = nowhere
+  of: u32 = 0               /// The type of one element,
+  whole: u32 = 0            /// and of the array of them all.
+  writes: bool = false
+  keeps: bool = false       /// Whether whoever gets it keeps it.
+  is_right: bool = true
+  is_done: bool = false     /// Whether [made] is all of it, and no element is read.
+  made: Writing.Found = Writing.Found()
+  values: Lists.List(u32)
+  taken: Lists.List(Writing.Taken)  /// Of elements that are built in place, what each gave.
+}
+
+/// Begins the list [node] for the type [type] of a view or an array.
+export positional fn begins_list(c: &Writing.Writer, node: u32, type: u32, keeps: bool) -> Listed {
+  let is = c.s.row(type).is
+  let count = c.s.count(node)
+  let state = stack(Listed)
+  state.node = node
+  state.of = is.of
+  state.writes = is.marks & .writes != .none
+  state.keeps = keeps
+  state.is_done = true
+  if is.form != .view and is.form != .array {
+    c.s.tell(.T011, node, "This value must be `{a}`, but it is a list", Typing.told(&c.s, type), "")
+    state.made = c.broken()
+    return state
+  }
+  // In a constant the turns give the elements, which are then counted ([counted]).
+  if c.s.kind(c.s.first(node)) == .For and not c.is_constant {
+    c.s.tell(
+      .T011,
+      node,
+      "A list built with `for` needs a constant table\nhelp: Declare it with `const`.\nplaceholder: []",
+      "",
+      "",
+    )
+    state.made = c.broken()
+    return state
+  }
+  if count > 0 and state.writes and not keeps {
+    state.made = no_room_in(&c, node)
+    return state
+  }
+  let d = &c.draft
+  state.whole = c.s.typed(Types.Type(form = .array, of = is.of, count = max(count, 1)))
+  if count == 0 {
+    let address = d.number(d.place_type(is.of, state.writes), 0)
+    let view = c.s.typed(Types.Type(form = .view, marks = is.marks & .writes, of = is.of))
+    state.made = Operators.value(&c, d.make(view, stack([address, d.number(c.s.plain(.u64), 0)])), view)
+    return state
+  }
+  state.is_done = false
+  return state
+}
+
+/// Sets how many elements the list has, of which the turns of a `for` gave some.
+export positional fn counted(c: &Writing.Writer, state: &Listed, many: u32) {
+  if many > 0 {
+    state.whole = c.s.typed(Types.Type(form = .array, of = state.of, count = many))
+    return
+  }
+  let d = &c.draft
+  let address = d.number(d.place_type(state.of, state.writes), 0)
+  let view = c.s.typed(Types.Type(form = .view, marks = if state.writes then .writes else .none, of = state.of))
+  state.made = Operators.value(&c, d.make(view, stack([address, d.number(c.s.plain(.u64), 0)])), view)
+  state.is_done = true
+}
+
+// Whether the elements of the list are built where they lie.
+positional fn is_built(c: &Writing.Writer, state: &Listed) -> bool {
+  return c.s.row(state.of).traits & .in_place != .none
+}
+
+/// What the element [part] is wanted as.
+export positional fn wants_element(c: &Writing.Writer, state: &Listed, part: u32) -> u32 {
+  return Settling.wants_whole(&c, part, state.of)
+}
+
+/// Takes what the element [part] gave.
+export positional fn element_given(c: &Writing.Writer, state: &Listed, part: u32, given: Writing.Found) {
+  if c.s.kind(part) == .Argument {
+    c.s.tell(
+      .T033,
+      part,
+      "A list takes values by position\nhelp: Leave out the element name.\nplaceholder: 0",
+      "",
+      "",
+    )
+    state.is_right = false
+    return
+  }
+  if is_built(&c, &state) {
+    state.is_right = state.is_right and given.is != .broken
+    c.work.push(&state.taken, Writing.Taken(node = part, found = given))
+    return
+  }
+  let own = Settling.stored(&c, given, state.of, part)
+  state.is_right = state.is_right and own != nowhere
+  c.draft.room.push(&state.values, own)
+}
+
+/// The list, once all of its elements are there.
+export positional fn list(c: &Writing.Writer, state: &Listed) -> Writing.Found {
+  if state.is_done { return state.made }
+  if not state.is_right { return c.broken() }
+  let d = &c.draft
+  let long = c.s.plain(.u64)
+  let of = state.of
+  let whole = state.whole
+  if is_built(&c, &state) {
+    let room = d.work(Core.Step(op = .stack, type = d.place_type(whole, true)), [])
+    for k in 0..state.taken.count {
+      let one = state.taken.get(k) else { break }
+      let at = d.pure(Core.Step(op = .element, type = d.place_type(of, true)), stack([room, d.number(long, k)]))
+      Constructing.fill(&c, Settling.place(&c, at, of, true), one.found, one.node)
+    }
+    let view = Settling.whole_view(&c, room, whole, state.writes or state.keeps)
+    return Operators.value(&c, view, d.type_of(view))
+  }
+  if not state.keeps { if let known = Constants.shown(&c, state.values.used(), of) { return known } }
+  let room = d.work(Core.Step(op = .stack, type = d.place_type(whole, true)), [])
+  for k in 0..state.values.count {
+    let at = d.pure(Core.Step(op = .element, type = d.place_type(of, true)), stack([room, d.number(long, k)]))
+    let _ = d.put(Core.Step(op = .store, flags = .made, type = of), stack([at, (state.values.get(k) else nowhere)]))
+  }
+  let view = Settling.whole_view(&c, room, whole, state.writes or state.keeps)
+  return Operators.value(&c, view, d.type_of(view))
+}

@@ -1,0 +1,42 @@
+/// The other side of `cases/opened-and-given-back.puck`: an arena that is opened only on one way, what was taken since it
+/// was opened, and a copy of an arena, whose end is that of the one that it was made of.
+module GivenBackNotOpened
+import Arenas
+import Pages
+
+struct Desk { arena: Arenas.Arena other: Arenas.Arena text: [u8] }
+
+fn fill(d: &Desk) { d.text = room([u8; 4], &d.arena.source) else { return } }
+
+fn opened_perhaps(d: &Desk, by: &Pages.System, n: u32) {
+  if n == 0 { let _ = d.arena.open(by = &by, first = 65536) }
+  d.arena.close()
+}
+
+fn behind_that(d: &Desk, by: &Pages.System) -> u8 {
+  opened_perhaps(d = &d, by = &by, n = 1)
+  return d.text[0] else 0  // says E019
+}
+
+fn taken_since(d: &Desk, by: &Pages.System) -> u8 {
+  if not d.arena.open(by = &by, first = 65536) { return 0 }
+  let new = room([u8; 4], &d.arena.source) else { return 0 }
+  d.arena.close()
+  return new[0]  // says E019
+}
+
+fn by_a_copy(d: &Desk) -> u8 {
+  d.other = d.arena
+  d.other.close()
+  return d.text[0] else 0  // says E019
+}
+
+fn copies(d: &Desk) {
+  d.other = d.arena
+  d.other.close()
+}
+
+fn behind_the_copy(d: &Desk) -> u8 {
+  copies(d = &d)
+  return d.text[0] else 0  // says E019
+}

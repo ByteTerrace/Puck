@@ -145,23 +145,26 @@ export fn resize(of: &Reserve, at: ptr, had: u64, bytes: u64) -> ptr {
 fn resized(of: &Reserve, at: ptr, had: u64, bytes: u64, start: fn(one: ptr, by: ptr, first: u64) -> bool) -> ptr {
   if bytes > Views.most { return null }
   if at == null or had == 0 { return allocate(of = &of, bytes = bytes, start = start) }
+  // A block of the shared arena has no range to look for. So a small block does not pay for a look at each of them.
   let ranges = of.ranges
-  for k in 0..length(ranges) {
-    let one = &ranges[k]
-    let arena = &one.arena
-    if not arena.is_open() or one.at != at { continue }
-    if bytes < had {
-      if bytes == 0 { arena.close() } else { arena.reset(sat(arena.in_use() - (had - bytes))) }
-      return at
+  if not of.small.holds(at = at, bytes = had) {
+    for k in 0..length(ranges) {
+      let one = &ranges[k]
+      let arena = &one.arena
+      if not arena.is_open() or one.at != at { continue }
+      if bytes < had {
+        if bytes == 0 { arena.close() } else { arena.reset(sat(arena.in_use() - (had - bytes))) }
+        return at
+      }
+      // What does not fit goes on in a range that is as long as this block needs. Without one the arena takes what it can.
+      let end = u64(at) - u64(arena.base) else 0
+      if bytes > sat(arena.most - end) {
+        let _ = arena.widen(range_for(bytes = bytes, long = of.long, guarded = of.guarded))
+      }
+      let to = Arenas.resize(of = &arena, at = at, had = had, bytes = bytes)
+      if to != null { one.at = to }
+      return to
     }
-    // What does not fit goes on in a range that is as long as this block needs. Without one the arena takes what it can.
-    let end = u64(at) - u64(arena.base) else 0
-    if bytes > sat(arena.most - end) {
-      let _ = arena.widen(range_for(bytes = bytes, long = of.long, guarded = of.guarded))
-    }
-    let to = Arenas.resize(of = &arena, at = at, had = had, bytes = bytes)
-    if to != null { one.at = to }
-    return to
   }
   if bytes < large or bytes <= had { return Arenas.resize(of = &of.small, at = at, had = had, bytes = bytes) }
   let to = allocate(of = &of, bytes = bytes, start = start)

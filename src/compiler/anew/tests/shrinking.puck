@@ -1,0 +1,152 @@
+/// Makes an input that fails smaller: views lose elements and numbers go toward zero.
+module Shrinking
+import Dealing
+import Domains
+import Emptied
+import Kinds
+import Lists
+import Satisfying
+import Supplies
+
+// How much an input is, to see which of two is smaller.
+positional fn weight(of: &Domains.Input) -> u256 {
+  var all: u256 = of.numbers.count
+  for n in of.numbers.used() { all = sat(all + (if n >> 255 != 0 then wrap(0u256 - n) else n)) }
+  return all
+}
+
+// Whether [to] can stand for [now], of which the item [item] was made smaller, or its number [nth] if it is a view. The
+// numbers that a fact names with that go to the nearest that it allows, if this makes a smaller input too.
+positional fn follows(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  now: &Domains.Input,
+  to: &Domains.Input,
+  item: u32,
+  nth: u32,
+) -> bool {
+  if Satisfying.allows(&i, &to) { return true }
+  let d = stack(Dealing.Dice)
+  if nth != Domains.nowhere {
+    let one = i.items.get(item) else { return false }
+    let run = to.runs.get(item) else { return false }
+    let each = max(one.element.count, 1)
+    let values = Domains.element_of(&to, one, run, nth / each)
+    let fixed = sat(one.element.at + nth % each)
+    Satisfying.adjust(&i, &r, &d, i.inner.used(), &values, one.element.at, false, true, false, fixed)
+    Satisfying.adjust(&i, &r, &d, i.inner.used(), &values, one.element.at, true, true, false, fixed)
+  } else {
+    Satisfying.adjust(&i, &r, &d, i.items.used(), &i.values, 0, false, true, false, item)
+    Satisfying.adjust(&i, &r, &d, i.items.used(), &i.values, 0, true, true, false, item)
+    for at in i.tied.used() {
+      let one = i.items.get(at) else { break }
+      let run = to.runs.get(at) else { break }
+      if one.many and (i.values[at] else 0) > run.count / max(one.element.count, 1) { return false }
+    }
+    Satisfying.put_values(&i, &r, &d, &to)
+  }
+  return Satisfying.allows(&i, &to) and weight(&to) < weight(&now)
+}
+
+positional fn is_negative(kind: Kinds.Kind, n: u256) -> bool { return kind.is_signed() and n >> 255 != 0 }
+
+positional fn size_of(kind: Kinds.Kind, n: u256) -> u256 {
+  return if n >> 255 != 0 and not (kind == .u256) then wrap(0u256 - n) else n
+}
+
+/// The next input that is simpler than [now], of which [step] says how many were tried. Returns `false` behind the
+/// last. Whoever finds that it fails too keeps it and begins again at 0. What stands beside a number in a fact gets
+/// smaller with it.
+export positional fn smaller(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  now: &Domains.Input,
+  step: &Steps,
+  to: &Domains.Input,
+) -> bool {
+  // For each item the cuts halve in size, then so do the steps toward zero for each number.
+  while step.item < i.items.count unbounded {
+    let one = i.items.used()[step.item] else { return false }
+    let run = now.runs.get(step.item) else { return false }
+    if one.many and not step.cuts_done {
+      // Takes out half of the elements, then a quarter, and at last one.
+      let each = max(one.element.count, 1)
+      let count = run.count / each
+      if step.size == 0 { step.size = max(count / 2, 1) }
+      if count == 0 or sat(step.at + step.size) > count {
+        step.at = 0
+        if step.size <= 1 or count == 0 { step.cuts_done = true } else { step.size /= 2 }
+        step.nth = 0
+        continue
+      }
+      cut(&r, &now, step.item, wrap(run.at + step.at * each), wrap(step.size * each), &to)
+      step.at = sat(step.at + step.size)
+      if not follows(&i, &r, &now, &to, step.item, Domains.nowhere) { continue }
+      return true
+    }
+    if step.number >= run.count {
+      step.item = sat(step.item + 1)
+      step.number = 0
+      step.nth = 0
+      step.size = 0
+      step.at = 0
+      step.cuts_done = false
+      continue
+    }
+    let part = i.inner.get(wrap(one.element.at + step.number % max(one.element.count, 1))) else one
+    let own = if one.many then part else one
+    // Text stays readable.
+    if step.nth > 3 or (one.many and own.kind == .u8 and one.element.count == 1) {
+      step.number = sat(step.number + 1)
+      step.nth = 0
+      continue
+    }
+    let at: u32 = wrap(run.at + step.number)
+    let n = now.numbers.get(at) else { return false }
+    let u = Domains.unit(own.kind)
+    // If halving loses the failure, try taking off a quarter, then an eighth, down to one.
+    // Going straight to one can spend the whole budget counting down to a boundary.
+    if step.nth == 3 and step.less == 0 { step.less = max(size_of(own.kind, n) / 2, 1) }
+    let next: u256 = if step.nth == 0 then 0
+        else if step.nth == 1 then u
+        else if step.nth == 2 then wrap(0u256 - u)
+        else if n >> 255 != 0 and own.kind != .u256 then wrap(n + step.less)
+        else sat(n - step.less)
+    if step.nth == 3 { step.less /= 2 }
+    if step.less == 0 { step.nth = sat(step.nth + 1) }
+    if own.closed and not any(for k in 0..own.known.count { Domains.known(&i, own, k) == next }) { continue }
+    if not own.closed and not Domains.holds(own, next) { continue }
+    if size_of(own.kind, next) >= size_of(own.kind, n) { continue }
+    Domains.copy(&r, &now, &to)
+    let _ = to.numbers.set(index = at, item = next)
+    if not follows(&i, &r, &now, &to, step.item, if one.many then step.number else Domains.nowhere) { continue }
+    return true
+  }
+  return false
+}
+
+/// How far [smaller] is.
+export struct Steps {
+  item: u32 = 0
+  number: u32 = 0
+  nth: u32 = 0
+  less: u256 = 0
+  size: u32 = 0
+  at: u32 = 0
+  cuts_done: bool = false
+}
+
+positional fn cut(r: &Supplies.Supply, now: &Domains.Input, item: u32, from: u32, count: u32, to: &Domains.Input) {
+  Emptied.empty(&to.numbers, true)
+  Emptied.empty(&to.runs, true)
+  for k in 0..now.runs.count {
+    var run = now.runs.used()[k] else { break }
+    if k == item { run.count = sat(run.count - count) }
+    if k > item { run.at = sat(run.at - count) }
+    r.push(&to.runs, run)
+  }
+  for k in 0..now.numbers.count {
+    if k >= from and k < sat(from + count) { continue }
+    r.push(&to.numbers, now.numbers.used()[k] else 0)
+  }
+}

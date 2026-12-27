@@ -8,6 +8,7 @@
 raw module Attending
 import Asking
 import Changing
+import Checkouts
 import Consoles
 import KeptPrograms
 import Lists
@@ -18,7 +19,6 @@ import Shell
 import Texts
 import Usage
 import Views
-import Workspace
 
 /// The most bytes that the words of a request have: as many as those of a command line.
 export const most_words: u32 = 32768
@@ -62,9 +62,9 @@ export positional fn attend(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let given = Texts.parse_u64(text = (words[1] else Shell.Path()).text) else 0
   let from = if first == "" then Os.input() else given
   let at = Os.reserve(bytes = size(KeptPrograms.Store) + most_words)
-  if at == null { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+  if at == null { return Checkouts.refuse(first = "the system gives no memory", second = "", third = "") }
   let kept = &view_from_pointer(&[KeptPrograms.Store], at, 1)[0]
-  if not kept.open(&m) { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+  if not kept.open(&m) { return Checkouts.refuse(first = "the system gives no memory", second = "", third = "") }
   m.kept = at
   let room = view_from_pointer(&[u8], at + size(KeptPrograms.Store), most_words)
   let front = stack([u8; request_bytes])

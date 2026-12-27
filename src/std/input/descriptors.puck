@@ -10,16 +10,20 @@ export const most: u32 = 16
 /// A descriptor that was read.
 export struct Descriptor { count: u32 in 0..=most collections: [Collection; most] is_numbered: bool }
 
+// No descriptor is longer. A prefix that begins an item with a length of its own.
+const longest = 65536
+const long_item: u8 = 0xFE
+
 /// Reads [bytes] into [d], which holds nothing.
 export fn read(d: &Descriptor, bytes: [u8]) {
   var at: u64 = 0
   var page: u32 = 0
   var usage: u32? = none
   var depth: u32 = 0
-  while at < length(bytes) bound 65536 else { return } {
+  while at < length(bytes) bound longest else { return } {
     let prefix = bytes[at]
     // A long item says its length. None has a meaning.
-    if prefix == 0xFE {
+    if prefix == long_item {
       at = min(at + 3 + (bytes[at + 1] else 0), length(bytes))
       continue
     }
@@ -36,8 +40,8 @@ export fn read(d: &Descriptor, bytes: [u8]) {
         if depth == 0 and d.count < most {
           let first = usage else 0
           d.collections[d.count] = Collection(
-            page = u16(if first > 0xFFFF then first >> 16 else page & 0xFFFF),
-            usage = u16(first & 0xFFFF),
+            page = u16(if first > greatest(u16) then first >> 16 else page & greatest(u16)),
+            usage = u16(first & greatest(u16)),
           )
           d.count += 1
         }
@@ -62,7 +66,7 @@ example {
     0xC0, 0x06, 0xFF, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x09, 0x02, 0x81, 0x02, 0xC0
   ])
   d.count == 2 and d.collections[0] == Collection(page = 1, usage = 2)
-  d.collections[1] == Collection(page = 0xFFFF, usage = 1) and d.is_numbered
+  d.collections[1] == Collection(page = greatest(u16), usage = 1) and d.is_numbered
 }
 property(bytes: [u8]) {
   let d = stack(Descriptor)

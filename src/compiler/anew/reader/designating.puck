@@ -1,0 +1,242 @@
+/// Names: what one stands for where it is read, and how a body declares one.
+module Designating
+import Amounts
+import Calling
+import Constants
+import Core
+import Draft
+import Modules
+import Naming
+import Operators
+import Scripting
+import Settling
+import Shading
+import Stirring
+import Types
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+/// What the name [node] stands for.
+export positional fn name(c: &Writing.Writer, node: u32) -> Writing.Found {
+  let text = c.s.word(node, 0)
+  if text == "true" or text == "false" {
+    let type = c.s.plain(.bool)
+    return Operators.value(&c, c.draft.number(type, if text == "true" then 1 else 0), type)
+  }
+  if Calling.is_nothing_word(&c, node) { return Settling.waiting(&c, node) }
+  if text == "null" {
+    let type = c.s.plain(.ptr)
+    return Operators.value(&c, c.draft.number(type, 0), type)
+  }
+  let run = c.s.name(node, 0)
+  let local = c.draft.find(run)
+  if local != nowhere { return of_local(&c, local, node) }
+  return named(&c, c.s.meaning(run), node)
+}
+
+/// What the variable or parameter [at] stands for where [node] names it.
+export positional fn of_local(c: &Writing.Writer, at: u32, node: u32) -> Writing.Found {
+  let own = c.draft.locals.get(at) else { return c.broken() }
+  if own.stands == .nothing or not c.s.is_known(own.type) { return c.broken() }
+  if own.stands == .place { return Settling.place(&c, own.value, own.type, own.writes) }
+  if own.stands == .block { return Writing.Found(is = .handed, type = own.type, at = at) }
+  if own.is_exact { return Operators.exact(own.exact) }
+  let now = c.draft.standing(at)
+  if now == nowhere {
+    if c.draft.is_dead { return c.broken() }
+    c.s.tell(
+      .A001,
+      node,
+      "`{a}` is read before it has a value\nhelp: Give it a value on every path to this read.",
+      c.s.text(own.name),
+      "",
+    )
+    let there = c.s.tree.tokens.token(name_token(&c, own.node))
+    c.s.book.more(there.start, there.end, "\nplace: declared here")
+    // What follows from it is not told again.
+    c.draft.assign(at, c.draft.number(own.type, 0))
+    return c.broken()
+  }
+  var found = Operators.value(&c, now, own.type)
+  found.is_cut = own.is_cut
+  return found
+}
+
+/// The token of the name that the declaration [node] gives.
+export positional fn name_token(c: &Writing.Writer, node: u32) -> u32 {
+  let first = c.s.tree.node(node).first
+  let kind = c.s.kind(node)
+  return if kind == .Let or kind == .Var or kind == .For then sat(first + 1) else first
+}
+
+/// What [what] gives, which [node] names.
+export positional fn named(c: &Writing.Writer, what: Modules.Meaning, node: u32) -> Writing.Found {
+  let d = &c.draft
+  match what.means {
+    constant { return Constants.found(&c, nowhere, what.at) }
+    pass {
+      if c.shades { return Shading.results(&c, node, what.at) }
+      return no_value(&c, node, what)
+    }
+    given {
+      if Amounts.is_one(&c.s.desk, what.at) {
+        let type = c.s.plain(.u64)
+        return Operators.value(&c, c.amount(what.at, type), type)
+      }
+      return no_value(&c, node, what)
+    }
+    lanes { return Operators.exact(c.s.m.exacts.whole(what.at)) }
+    field {
+      if not c.plays { return no_value(&c, node, what) }
+      let part = c.s.parts(c.s.m.state)[what.at] else { return c.broken() }
+      if is_unread(&c, node, part.type) {
+        c.s.tell(
+          .N009,
+          node,
+          "`migrate` cannot read `{a}` directly\nhelp: Use `old` with the previous field name.\nplaceholder: old.",
+          c.s.word(node, 0),
+          "",
+        )
+        return c.broken()
+      }
+      let at = d.pure(Core.Step(op = .member, type = d.place_type(part.type, true), number = what.at), stack([c.state]))
+      return Settling.place(&c, at, part.type, true)
+    }
+    input {
+      if not c.plays { return no_value(&c, node, what) }
+      return input(&c, what.at)
+    }
+    function { return Writing.Found(is = .function, at = what.at, node = node) }
+    script { return script_place(&c, node, what.at) }
+    else {
+      if is_state(&c, node) { return Settling.place(&c, c.state, c.s.m.state, true) }
+      if c.shades and what.means == .nothing and c.s.word(node, 0) == "screen_size" { return Shading.screen(&c) }
+      return no_value(&c, node, what)
+    }
+  }
+}
+
+// Whether [node] reads, in a `migrate`, a field of [type] that is no array: the block gives it its value, and what it
+// held stands in `old`.
+positional fn is_unread(c: &Writing.Writer, node: u32, type: u32) -> bool {
+  if (c.s.m.functions.get(c.function) else Modules.Function()).role != .migrate { return false }
+  if c.s.row(type).traits & .in_place != .none { return false }
+  var at = node
+  while true bound greatest(u32) {
+    let parent = c.s.tree.parent(at)
+    let kind = c.s.kind(parent)
+    if c.s.first(parent) != at { return true }
+    if kind == .Assign { return false }
+    if kind != .Select and kind != .Element and kind != .Part and kind != .Group { return true }
+    at = parent
+  }
+  return true
+}
+
+/// Whether [node] is the word `state` where that is the whole state.
+export positional fn is_state(c: &Writing.Writer, node: u32) -> bool {
+  if not c.plays or c.s.m.state == 0 or c.s.kind(node) != .Name or c.s.word(node, 0) != "state" { return false }
+  let run = c.s.name(node, 0)
+  return c.s.meaning(run).means == .nothing and c.draft.find(run) == nowhere
+}
+
+/// What the state has for the script [at] of the module, which [node] names.
+export positional fn script_place(c: &Writing.Writer, node: u32, at: u32) -> Writing.Found {
+  let own = c.s.m.scripts.get(at) else { return c.broken() }
+  if own.type == 0 { return c.broken() }
+  if not c.plays {
+    Scripting.in_function(&c, node, node)
+    return c.broken()
+  }
+  return Stirring.member_of(&c, Settling.place(&c, c.state, c.s.m.state, true), own.field)
+}
+
+/// What the world gives an instance as the input [at].
+export positional fn input(c: &Writing.Writer, at: u32) -> Writing.Found {
+  let own = c.s.m.inputs.get(at) else { return c.broken() }
+  if not c.s.is_known(own.type) { return c.broken() }
+  let d = &c.draft
+  if own.is_number {
+    return Operators.value(&c, d.pure(Core.Step(op = .input, type = own.type, number = at), []), own.type)
+  }
+  var there = d.pure(Core.Step(op = .input, type = d.place_type(own.type, false), number = at), [])
+  // Inside `shown(..)` it is that of a snapshot.
+  if c.moment != .none {
+    let step = Core.Step(op = .sample, sort = u8(c.moment), type = d.type_of(there))
+    there = d.pure(step, stack([there]))
+  }
+  var found = Settling.place(&c, there, own.type, false)
+  found.is_owned = own.is_owner
+  if own.shows == 0 { return found }
+  // The array of another world lies there, or none: what is read of it is a view.
+  let flag = d.work(Core.Step(op = .load, type = c.s.plain(.bool)), stack([there]))
+  let array = c.s.row(own.type).is.of
+  let held = d.pure(Core.Step(op = .holding, type = d.place_type(array, false), number = 1), stack([there]))
+  let first = d.pure(
+    Core.Step(op = .element, type = d.place_type(c.s.row(array).is.of, false)),
+    stack([held, d.number(c.s.plain(.u64), 0)]),
+  )
+  return Operators.value(&c, d.make(own.shows, stack([flag, first])), own.shows)
+}
+
+/// Tells that [node] names something that is no value here.
+export positional fn no_value(c: &Writing.Writer, node: u32, what: Modules.Meaning) -> Writing.Found {
+  let text = c.s.word(node, 0)
+  match what.means {
+    type, kind, given {
+      c.s.tell(.N008, node, "`{a}` names a type where a value is needed\nplaceholder: 0", text, "")
+    }
+    built_in {
+      if text == "print" or c.s.kind(c.s.tree.parent(node)) == .Invoke { return c.broken() }
+      Naming.unknown_name(&c, node, text)
+    }
+    cell {
+      c.s.tell(
+        .N008,
+        node,
+        if c.s.m.is_raw
+            then "`{a}` names a cell\nhelp: Use `address({a})` to access its bytes.\nsuggestion: address({a})"
+            else "`{a}` names a cell\nhelp: Use `address({a})` to access its bytes.\nplaceholder: 0",
+        text,
+        "",
+      )
+    }
+    field, input { Naming.unreachable(&c, node, text, what) }
+    module { c.s.tell(.N008, node, "`{a}` names a module where a value is needed\nplaceholder: 0", text, "") }
+    script {
+      c.s.tell(
+        .N008,
+        node,
+        "`{a}` names a script\nhelp: Read a member such as `{a}.running`.\nplaceholder: 0",
+        text,
+        "",
+      )
+    }
+    else { Naming.unknown_name(&c, node, text) }
+  }
+  return c.broken()
+}
+
+/// Declares the name at the token [token], which has to be free, and returns its number.
+export positional fn declare(c: &Writing.Writer, local: Draft.Local, token: u32) -> u32 {
+  var own = local
+  own.name = c.s.run(c.s.tree.tokens.text(token))
+  Naming.is_free(&c, own.name, token)
+  // The place that assigns to its members takes it apart.
+  let is_split = own.changes
+      and own.stands == .value
+      and c.s.row(own.type).is.form == .record
+      and any(for one in c.split.used() where one == own.name)
+  if not is_split { return c.draft.declare(own) }
+  let value = own.value
+  own.value = nowhere
+  let atoms = c.draft.atoms_of(own.type)
+  own.atoms = u32(min(length(atoms), Types.most_atoms))
+  let at = c.draft.declare(own)
+  for k in 0..own.atoms {
+    let one = if value == nowhere then nowhere else c.draft.atom(value, k)
+    let _ = c.draft.declare(Draft.Local(type = atoms[k], stands = .value, value = one, changes = true, of = at))
+  }
+  return at
+}

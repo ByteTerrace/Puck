@@ -1,0 +1,12 @@
+/// What only shaders have runs in no tick, no test and no constant, also where another function lies between.
+module FunctionsOfShaders
+state { at: fixed64 = 0 }
+positional fn wave(turns: float32) -> float32 { return cos_turns(turns) }
+positional fn twice(turns: float32) -> float32 { return 2 * wave(turns) }
+tick {
+  if twice(0.25) > 1 { at = 1 }  // says E003 "`twice(0.25)`" "into a shader"
+}
+
+example {
+  wave(0) == 1  // says E003 "`wave(0)`" "into a shader"
+}

@@ -1,0 +1,44 @@
+/// The other side of `cases/lists-of-inner-turns.puck`: lists that an arena took back in an inner or an outer turn.
+module ListsTakenInTurns
+import Arenas
+import Lists
+import Supplies
+
+// The list outlives the turn, and its block does not.
+export positional fn of_a_turn_before(a: &Arenas.Arena, n: u32) -> u64 {
+  var sum: u64 = 0
+  let key = stack(Lists.List(u32))
+  for k in 0..n {
+    a.reset(0)
+    let room = stack(Supplies.Supply)
+    room.open(&a.source)
+    sum = wrap(sum + (key.used()[0] else 0))  // says E019
+    for j in 0..3u32 { room.push(&key, j) }  // says E019
+  }
+  return sum
+}
+
+export positional fn behind_the_inner_loop(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  let room = stack(Supplies.Supply)
+  room.open(&a.source)
+  for _ in 0..n {
+    let key = stack(Lists.List(u32))
+    for j in 0..3u32 { room.push(&key, j) }
+    a.reset(0)
+    sum = wrap(sum + (key.used()[0] else 0))  // says E019
+  }
+  return sum
+}
+
+export positional fn in_the_inner_loop(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  for _ in 0..n {
+    let key: &[u32] = room([u32; 4], &a.source) else []
+    for _ in 0..3u32 {
+      sum = wrap(sum + (key[0] else 0))  // says E019
+      a.reset(0)
+    }
+  }
+  return sum
+}

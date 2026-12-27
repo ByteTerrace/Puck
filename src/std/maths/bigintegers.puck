@@ -102,7 +102,7 @@ fn top(a: [u64], n: u64 in 0..=most_words) -> u64 in 0..=most_words where n <= l
 positional fn pair(high: u64, low: u64) -> u128 { return (u128(high) << word_bits) | low }
 
 // Returns the high word of [of].
-positional fn upper(of: u128) -> u64 { return wrap(of >> word_bits) }
+positional fn upper(of: u128) -> u64 { return of >> word_bits }
 
 // Returns the high word of [high] and [low] after a shift to the left. The bits that come from [low] move in two steps,
 // since a shift by [word_bits] - [by] would be one by [word_bits] if [by] is 0.
@@ -923,7 +923,7 @@ export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) 
     let low = pair(high % by, x[0])
     z[1] = high / by
     z[0] = wrap(low / by)
-    let rest: u64 = wrap(low % by)
+    let rest: u64 = low % by
     return rest
   }
   let shift = lzcnt(by)
@@ -1113,7 +1113,7 @@ export fn shift_left(a: [u64], by: u64, out: &[u64]) -> bool {
   } else if count > 0 {
     let back = word_bits - part
     let x = a[0..count]
-    to[0] = wrap(x[0] << part)
+    to[0] = x[0] << part
     let more = &to[1..count]
     for i in 0..length(more) { more[i] = wrap(x[i + 1] << part) | (x[i] >> back) }
     if count < length(to) { to[count] = x[count - 1] >> back }
@@ -1501,7 +1501,7 @@ workload words_64(seed: u64, n: u64 in 64..=64) {
 // Returns the remainder of [of] by [prime].
 positional fn left(of: [u64]) -> u64 {
   var rest: u64 = 0
-  for k in 0..length(of) bound ample { rest = wrap(pair(rest, of[length(of) - 1 - k]) % prime) }
+  for k in 0..length(of) bound ample { rest = pair(rest, of[length(of) - 1 - k]) % prime }
   return rest
 }
 

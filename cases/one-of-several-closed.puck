@@ -70,3 +70,36 @@ export positional fn one_of_three(t: &Two, v: [u8], c: bool) -> u64 {
   close(&one)
   return max(n, max(see(&t.first), max(see(&t.second), see(&t.third))))
 }
+positional fn open(d: &Desk, memory: &[u8]) {
+  d.arena.over(memory)
+  d.room.open(&d.arena.source)
+}
+// `twice` and `in_turns` write into a desk that was closed, which faults when it runs: they are only checked.
+// `see` of a desk that holds "ab" is its 2 bytes and the 'a' of its text: 99. A closed one holds nothing: 0.
+example {
+  let one = stack([u8; 1024])
+  let two = stack([u8; 1024])
+  let t = stack(Two)
+  open(&t.first, one)
+  open(&t.second, two)
+  put(&t.second, "x")
+  in_branches(&t, "ab", true) == 121
+}
+example {
+  let one = stack([u8; 1024])
+  let two = stack([u8; 1024])
+  let t = stack(Two)
+  open(&t.first, one)
+  open(&t.second, two)
+  closed_then_emptied(&t, "ab", true) == 0
+}
+example {
+  let one = stack([u8; 1024])
+  let two = stack([u8; 1024])
+  let three = stack([u8; 1024])
+  let t = stack(Two)
+  open(&t.first, one)
+  open(&t.second, two)
+  open(&t.third, three)
+  one_of_three(&t, "ab", true) == 99
+}

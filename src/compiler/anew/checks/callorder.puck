@@ -1,0 +1,174 @@
+/// The functions of a module in the order in which summaries are worked out: callees before callers, and those of a
+/// cycle of calls one behind the other as one group (Tarjan, Depth-First Search and Linear Graph Algorithms, 1972). One
+/// walk over all steps and all calls of the module, with a stack of its own instead of calls.
+///
+///     let order = stack(Callorder.Order)
+///     if not order.sort(&m, &arena.source) { return false }
+///     for g in 0..order.count { for f in order.group(g) { ... } }
+module Callorder
+import Core
+import Lists
+import Memory
+import Modules
+import Spans
+import Supplies
+import Types
+
+const nowhere: u32 = greatest(u32)
+
+/// The groups of functions.
+export struct Order {
+  functions: &[u32] = []  /// All functions, group by group.
+  ends: &[u32] = []       /// Behind which of these each group ends.
+  count: u32 = 0          /// How many groups there are.
+  /// The calls of each function: where they begin in [calls], and behind the last where they end.
+  firsts: &[u32] = []
+  calls: &[u32] = []
+}
+
+/// The functions of the group [at].
+export positional fn group(of: &Order, at: u32) -> [u32] {
+  let first: u32 = if at == 0 then 0 else (of.ends[wrap(at - 1)] else 0)
+  let end = of.ends[at] else first
+  return of.functions[first..max(first, end)] else []
+}
+
+/// The functions of this module that [at] calls or hands over, with one entry for each call.
+export positional fn callees(of: &Order, at: u32) -> [u32] {
+  let first = of.firsts[at] else 0
+  let end = of.firsts[sat(at + 1)] else first
+  return of.calls[first..max(first, end)] else []
+}
+
+/// Whether the function [at] of [m] has code of its own here.
+export positional fn has_code(m: &Modules.Module, at: u32) -> bool {
+  let f = m.functions.get(at) else { return false }
+  return f.marks & .imported == .none and f.code.regions.count > 0
+}
+
+/// How many functions the call [step] hands over, by their names, as blocks or as it was handed them itself: that many
+/// of [Core.Body.handed] from [Core.Step.extra] on.
+export positional fn handed_by(types: &Types.Table, m: &Modules.Module, step: Core.Step) -> u32 {
+  if step.op != .call { return 0 }
+  let f = m.functions.get(step.number) else { return 0 }
+  return count(for param in f.params.each(m.params.used()) where types.row(param.type).is.form == .behaviour)
+}
+
+/// The function that [step] runs as the one [nth] of [runs]: the one that it calls, or one that it hands over by its
+/// name, which that function can run. None for a block, whose steps stand in the code themselves.
+export positional fn run_by(b: &Core.Body, step: Core.Step, nth: u32) -> u32? {
+  if nth == 0 { return if step.op == .call then step.number else none }
+  let one = b.handed[sat(step.extra + nth) - 1] else { return none }
+  return if one.is == .function then one.number else none
+}
+
+/// The run of the types that the function which [run_by] gives has for what it leaves open.
+export positional fn given_to(b: &Core.Body, step: Core.Step, nth: u32) -> u32 {
+  return if nth == 0 then step.other else (b.handed[sat(step.extra + nth) - 1] else Core.Handed()).types
+}
+
+/// How many functions [step] can run.
+export positional fn runs(types: &Types.Table, m: &Modules.Module, step: Core.Step) -> u32 {
+  return if step.op == .call then sat(handed_by(&types, &m, step) + 1) else 0
+}
+
+// Puts which functions of the module [at] calls behind [to].
+positional fn note(m: &Modules.Module, at: u32, room: &Supplies.Supply, to: &Lists.List(u32)) {
+  if not has_code(&m, at) { return }
+  let f = m.functions.get(at) else { return }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return }
+  let count = m.functions.count
+  for step in body.steps {
+    if step.op == .call and step.number < count { room.push(&to, step.number) }
+  }
+  for one in body.handed {
+    if one.is == .function and one.number < count { room.push(&to, one.number) }
+  }
+}
+
+/// Works out the order of the functions of [m]. All of it comes from [from], and `false` says that this had not enough.
+export positional fn sort(of: &Order, m: &Modules.Module, from: &Memory.Source) -> bool {
+  let count = m.functions.count
+  let room = stack(Supplies.Supply)
+  room.open(&from)
+  let calls = stack(Lists.List(u32))
+  let firsts: &[u32] = room.zeros(sat(u64(count) + 1))
+  for k in 0..count {
+    firsts[k] = calls.count else { break }
+    note(&m, k, &room, &calls)
+  }
+  firsts[count] = calls.count else { return false }
+  of.firsts = firsts
+  of.calls = calls.used()
+  let functions: &[u32] = room.zeros(count)
+  let ends: &[u32] = room.zeros(count)
+  // One more than the number in which a function was met, the lowest that it reaches, and whether it waits for its
+  // group.
+  let met: &[u32] = room.zeros(count)
+  let low: &[u32] = room.zeros(count)
+  let is_open: &[bool] = room.zeros(count)
+  let next: &[u32] = room.zeros(count)
+  let path: &[u32] = room.zeros(count)
+  let open: &[u32] = room.zeros(count)
+  if room.short { return false }
+  var seen: u32 = 0
+  var deep: u32 = 0
+  var waiting: u32 = 0
+  var done: u32 = 0
+  var groups: u32 = 0
+  for root in 0..count {
+    if (met[root] else 1) != 0 { continue }
+    var at = root
+    var is_new = true
+    while true bound greatest(u32) {
+      if is_new {
+        wrap(seen += 1)
+        met[at] = seen else { return false }
+        low[at] = seen else { return false }
+        is_open[at] = true else { return false }
+        open[waiting] = at else { return false }
+        wrap(waiting += 1)
+        next[at] = 0 else { return false }
+        is_new = false
+      }
+      let all = of.callees(at)
+      let nth = next[at] else 0
+      if nth < length(all) {
+        next[at] = sat(nth + 1) else { return false }
+        let to = all[nth]
+        if (met[to] else 0) == 0 {
+          path[deep] = at else { return false }
+          wrap(deep += 1)
+          at = to
+          is_new = true
+        } else {
+          let is_waiting = is_open[to] else false
+          if is_waiting { low[at] = min(low[at], met[to] else 0) else { return false } }
+        }
+        continue
+      }
+      if (low[at] else 0) == (met[at] else 0) {
+        while waiting > 0 bound greatest(u32) {
+          waiting = wrap(waiting - 1)
+          let one = open[waiting] else { return false }
+          is_open[one] = false else { return false }
+          functions[done] = one else { return false }
+          wrap(done += 1)
+          if one == at { break }
+        }
+        ends[groups] = done else { return false }
+        wrap(groups += 1)
+      }
+      if deep == 0 { break }
+      deep = wrap(deep - 1)
+      let back = path[deep] else { return false }
+      low[back] = min(low[back], low[at] else 0) else { return false }
+      at = back
+    }
+  }
+  of.functions = functions
+  of.ends = ends
+  of.count = groups
+  return true
+}

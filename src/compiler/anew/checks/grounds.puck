@@ -1,0 +1,273 @@
+/// The places of one function ([Abodes]), each once and by its number: found by what it is, and from each one those that
+/// can have to do with it, which lie on the same way in the same memory or in some that may be the same.
+///
+/// For that each place stands at a *shape*: its way from the start of the memory with all elements as one, and in front
+/// of it, for what a parameter showed, the way to the view that showed it. Two places that may be along each other have
+/// shapes of which one leads to the other. So who asks goes up a few steps and down over what lies below, past nothing
+/// else. Only places of which something was said ([meet]) are found so: the others hold nothing.
+///
+/// A place costs one look-up and one row. There is no greatest number of them but the one that a [SharedMaps] takes.
+module Grounds
+import Abodes
+import Growable
+import Indexes
+import Lists
+import Memory
+import SetPools
+import SharedMaps
+import Supplies
+
+const outer: u32 = Abodes.outer
+
+/// In place of a number: there is none.
+export const nowhere: u32 = greatest(u32)
+
+/// One step of the ways of all places: the shape in front of it, the first place that stands there, and what goes on
+/// from here, each as one more than a number or 0.
+export struct Shape { parent: u32 = 0 step: u32 = 0 first: u32 = 0 below: u32 = 0 beside: u32 = 0 }
+
+/// The places of a function. The one with the number [Abodes.outer] is there from the start.
+export struct Grounds {
+  room: Supplies.Supply
+  all: Lists.List(Abodes.Abode)
+  index: Indexes.Index
+  shapes: Lists.List(Shape)
+  shape_index: Indexes.Index
+  rooms: Lists.List(u32)     /// Those that are memory which a source or a call gave, each by its start.
+  todo: Lists.List(u32)      // The shapes that are left to look below ([below]).
+  /// Whether there are more places than a map can hold. Those behind are [outer] then, of which nothing is known.
+  is_full: bool = false
+}
+
+/// Opens [g], which holds nothing, with memory from [from].
+export positional fn open(g: &Grounds, from: &Memory.Source) {
+  g.room.open(&from)
+  let all = stack(Lists.List(Abodes.Abode))
+  g.all = all
+  let index = stack(Indexes.Index)
+  g.index = index
+  g.shape_index = index
+  let shapes = stack(Lists.List(Shape))
+  g.shapes = shapes
+  let numbers = stack(Lists.List(u32))
+  g.rooms = numbers
+  g.todo = numbers
+  g.is_full = false
+  g.room.push(&g.all, Abodes.Abode())
+}
+
+/// The place [at].
+export positional fn abode(g: &Grounds, at: u32) -> Abodes.Abode { return g.all.get(at) else Abodes.Abode() }
+
+/// The start of the memory that the place [at] lies in.
+export positional fn base_of(g: &Grounds, at: u32) -> Abodes.Abode { return abode(&g, abode(&g, at).base) }
+
+// Puts [one] behind the others, or gives [outer] where there is no room for it.
+positional fn added(g: &Grounds, one: Abodes.Abode) -> u32 {
+  if g.all.count >= SharedMaps.most {
+    g.is_full = true
+    return outer
+  }
+  g.room.push(&g.all, one)
+  return if g.room.short then outer else sat(g.all.count - 1)
+}
+
+/// The memory of that kind, root and number, if it is there.
+export positional fn known(g: &Grounds, of: Abodes.Abode) -> u32? {
+  let all: [Abodes.Abode] = g.all.used()
+  return g.index.find(hash = (seed) { of_memory(of, seed) }, same = (n) { is_same_memory(all[n] else Abodes.Abode(), n, of) })
+}
+
+positional fn of_memory(of: Abodes.Abode, seed: u64) -> u64 {
+  let words: u64x4 = ((u64(of.turn) << 32) | u8(of.kind), of.root, of.nth, of.way)
+  return hash(words, seed)
+}
+
+positional fn is_same_memory(had: Abodes.Abode, at: u32, of: Abodes.Abode) -> bool {
+  return had.base == at and had.kind == of.kind and had.root == of.root and had.nth == of.nth and had.turn == of.turn
+      and had.way == of.way
+}
+
+/// The memory of that kind, root and number, which is made if it is not there.
+export positional fn memory(g: &Grounds, of: Abodes.Abode) -> u32 depth 2 {
+  if let had = known(&g, of) { return had }
+  // What is there still where another way ended it stands where that does.
+  var stands = nowhere
+  if of.nth & Abodes.still != 0 and not of.is_sum {
+    var first = of
+    first.nth = of.nth & ~Abodes.still
+    stands = abode(&g, memory(&g, first)).shape
+  }
+  let next: u32 in 0..=Indexes.most = g.all.count else { return outer }
+  var one = of
+  one.path = 0
+  one.base = next
+  one.next = 0
+  one.is_met = false
+  one.is_seen = false
+  one.shape = if stands != nowhere then stands
+      else if of.kind == .found and not of.is_sum then shape_at(&g, sat(abode(&g, of.root).shape + 1), Abodes.through)
+      else new_shape(&g, 0, 0)
+  let made = added(&g, one)
+  if made == outer { return outer }
+  let all: [Abodes.Abode] = g.all.used()
+  let found: u32? = Growable.find_or_insert(
+    into = &g.index,
+    hash = (seed) { of_memory(of, seed) },
+    number = next,
+    same = (n) { is_same_memory(all[n] else Abodes.Abode(), n, of) },
+    from = &g.room.from,
+  )
+  if found == none { g.room.mark_short() }
+  if of.kind == .room { g.room.push(&g.rooms, made) }
+  return made
+}
+
+positional fn of_place(base: u32, path: u128, seed: u64) -> u64 {
+  let words: u64x4 = (base, wrap(path & 0xFFFFFFFFFFFFFFFF), wrap(path >> 64), 1)
+  return hash(words, seed)
+}
+
+/// The place at [path] in the memory [base].
+export positional fn within(g: &Grounds, base: u32, path: u128) -> u32 {
+  if path == 0 or base == outer { return base }
+  let next: u32 in 0..=Indexes.most = g.all.count else { return outer }
+  let all: [Abodes.Abode] = g.all.used()
+  let found: u32? = Growable.find_or_insert(
+    into = &g.index,
+    hash = (seed) { of_place(base, path, seed) },
+    number = next,
+    same = (n) {
+      let had = all[n] else Abodes.Abode()
+      had.base == base and had.path == path
+    },
+    from = &g.room.from,
+  )
+  if found == none { g.room.mark_short() }
+  let number = found else next
+  if number != next { return number }
+  var at = sat(abode(&g, base).shape + 1)
+  for k in 0..Abodes.steps(path) { at = sat(shape_at(&g, at, Abodes.step(path, k)) + 1) }
+  let one = Abodes.Abode(kind = abode(&g, base).kind, path = path, base = base, shape = sat(at - 1))
+  let made = added(&g, one)
+  return made
+}
+
+/// The place that [k] names with the step [one] behind it. A view begins with its first element, so an element behind
+/// that is counted from there, unless it is [is_new]: one of an array that lies at the place.
+export positional fn stepped(g: &Grounds, k: u32, one: u32, is_new: bool) -> u32 {
+  if k == outer { return outer }
+  let at = abode(&g, k)
+  let had = Abodes.last(at.path)
+  if Abodes.is_element(one) and not is_new and Abodes.is_element(had) {
+    return within(&g, at.base, Abodes.pushed(Abodes.popped(at.path), Abodes.moved_on(had, one)))
+  }
+  return within(&g, at.base, Abodes.pushed(at.path, one))
+}
+
+/// Whether two pieces of memory are the same: not, maybe or surely. What two places of a row showed may be one, if the
+/// places may be.
+export positional fn meets(g: &Grounds, a: u32, b: u32) -> Abodes.Along depth 5 bound 100 {
+  if a == b { return .sure }
+  let one = abode(&g, a)
+  let other = abode(&g, b)
+  if one.kind != other.kind or one.shape != other.shape or one.is_sum or other.is_sum { return .apart }
+  if one.kind == .room or one.kind == .local { return .sure }
+  if one.kind == .place { return if one.root == other.root then .sure else .apart }
+  if one.kind != .found or one.level != other.level { return .apart }
+  let x = abode(&g, one.root)
+  let y = abode(&g, other.root)
+  let how = Abodes.along(x.path, y.path)
+  if how == .apart { return .apart }
+  let there = meets(&g, x.base, y.base)
+  return if there == .sure then how else there
+}
+
+/// How the place [n] lies to the place [k]: along the same way in the same memory.
+export positional fn along(g: &Grounds, n: u32, k: u32) -> Abodes.Along {
+  if n == k and Abodes.is_one(abode(&g, n).path) { return .sure }
+  let a = abode(&g, n)
+  let b = abode(&g, k)
+  if a.kind != b.kind { return .apart }
+  let there = if a.base == b.base then Abodes.Along.sure else meets(&g, a.base, b.base)
+  if there == .apart { return .apart }
+  let how = Abodes.along(a.path, b.path)
+  return if how == .sure then there else how
+}
+
+// ---- Shapes
+
+positional fn new_shape(g: &Grounds, parent: u32, step: u32) -> u32 {
+  g.room.push(&g.shapes, Shape(parent = parent, step = step))
+  let own = g.shapes.count
+  if parent != 0 {
+    if let around = &g.shapes.used()[sat(parent - 1)] {
+      let beside = around.below
+      around.below = own
+      if let made = &g.shapes.used()[sat(own - 1)] { made.beside = beside }
+    }
+  }
+  return sat(own - 1)
+}
+
+// The shape that [step] leads to from the one with the number [parent] less one. All elements are one step.
+positional fn shape_at(g: &Grounds, parent: u32, step: u32) -> u32 {
+  let one = if Abodes.is_element(step) then Abodes.any_element else step
+  let next: u32 in 0..=Indexes.most = g.shapes.count else { return 0 }
+  let all: [Shape] = g.shapes.used()
+  let found: u32? = Growable.find_or_insert(
+    into = &g.shape_index,
+    hash = (seed) { hash((u64(parent) << 32) | one, seed) },
+    number = next,
+    same = (n) {
+      let had = all[n] else Shape()
+      had.parent == parent and had.step == one
+    },
+    from = &g.room.from,
+  )
+  if found == none { g.room.mark_short() }
+  let number = found else next
+  return if number != next then number else new_shape(&g, parent, one)
+}
+
+/// Notes that something is said of the place [k], so that who asks near it finds it.
+export positional fn meet(g: &Grounds, k: u32) {
+  let one = &g.all.used()[k] else { return }
+  if one.is_met or k == outer { return }
+  one.is_met = true
+  let there = &g.shapes.used()[one.shape] else { return }
+  one.next = there.first
+  there.first = sat(k + 1)
+}
+
+/// One more than the first place of which something was said that stands where the way to [k] is without its last [up]
+/// steps, or 0. [Abodes.Abode.next] is the one behind it.
+export positional fn met_above(g: &Grounds, k: u32, up: u32) -> u32 {
+  var at = abode(&g, k).shape
+  for _ in 0..min(up, 8) { at = sat((g.shapes.get(at) else Shape()).parent - 1) }
+  return (g.shapes.get(at) else Shape()).first
+}
+
+/// Puts the places of which something was said that can lie at the place [k] or in it into [to], in memory of [room].
+export positional fn below(g: &Grounds, k: u32, to: &Lists.List(u32), room: &Supplies.Supply) {
+  if k == outer { return }
+  let from = g.todo.count
+  g.room.push(&g.todo, abode(&g, k).shape)
+  while g.todo.count > from bound greatest(u32) {
+    let shape = g.todo.pop() else { break }
+    let one = g.shapes.get(shape) else { break }
+    var at = one.first
+    while at != 0 bound greatest(u32) {
+      let own = sat(at - 1)
+      if along(&g, own, k) != .apart { room.push(&to, own) }
+      at = abode(&g, own).next
+    }
+    var next = one.below
+    while next != 0 bound greatest(u32) {
+      let under = g.shapes.get(sat(next - 1)) else { break }
+      // What a view there shows is other memory.
+      if under.step != Abodes.through { g.room.push(&g.todo, sat(next - 1)) }
+      next = under.beside
+    }
+  }
+}

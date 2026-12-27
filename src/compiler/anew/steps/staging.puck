@@ -1,0 +1,246 @@
+/// What only a stage of a shader has in its steps (`spec/pir.md` §5 and §6, `spec/frame.md` §3): its bindings, the
+/// block that every pipeline pushes, the steps of floating-point math that a card wants prepared, and `discard`.
+///
+/// Each thing costs a few steps and rows, whatever the stage does.
+module Staging
+import Bounds
+import Counting
+import Lists
+import Lowered
+import Output
+import Pir
+import Shots
+import Spans
+import Weaving
+
+// ---- The pushed block
+
+const fields: [[u8]] = ["now", "before", "between", "width", "height", "work"]
+
+/// The names of the block in [o], which gets the block itself once. [has_work] says whether a pass of the module
+/// computes. A word each, and the two offsets and `work` are whole numbers (`spec/frame.md` §3).
+export positional fn frame(o: &Output.Output, has_work: bool) -> Shots.Pushed {
+  let made = Shots.Pushed(
+    block = o.symbol("frame"),
+    now = o.symbol("now"),
+    before = o.symbol("before"),
+    between = o.symbol("between"),
+    width = o.symbol("width"),
+    height = o.symbol("height"),
+    work = o.symbol("work"),
+  )
+  if any(for had in o.m.pushes.used() { had.name == made.block }) { return made }
+  let count: u32 in 0..=6 = if has_work then 6 else 5
+  let members = stack(Lists.List(Pir.Member))
+  for k in 0..count {
+    let kind = if k < 2 or k == 5 then Pir.single(kind = .u32) else Pir.single(kind = .float32)
+    let row = Pir.Member(name = o.symbol(fields[k]), offset = 4 * k, type = kind)
+    o.now.push(&members, row)
+  }
+  let all = o.room.put_all(&o.m.members, members.used())
+  o.room.push(&o.m.pushes, Pir.Push(name = made.block, size = 4 * count, members = all))
+  return made
+}
+
+/// What the member [member] of the pushed block holds, a number of [type].
+export positional fn pushed(l: &Lowered.Lowered, frame: Shots.Pushed, member: u32, type: Pir.Type) -> u32 {
+  return l.give(Pir.Step(op = .push, symbol = frame.block, member = member), [], type)
+}
+
+/// The width and height of the screen in pixels.
+export positional fn screen(l: &Lowered.Lowered, frame: Shots.Pushed) -> u32 {
+  let real = Pir.single(kind = .float32)
+  let width = pushed(&l, frame, frame.width, real)
+  let height = pushed(&l, frame, frame.height, real)
+  return l.give(Pir.Step(op = .vector), stack([width, height]), Pir.vector(kind = .float32, lanes = 2))
+}
+
+// ---- Bindings
+
+// A workgroup covers 64 elements (`spec/frame.md` §3).
+const group: u32 = 64
+
+positional fn named(o: &Output.Output, name: [u8]) -> Pir.Binding { return Pir.Binding(name = o.symbol(name)) }
+
+positional fn location(o: &Output.Output, nth: u32) -> Pir.Binding {
+  return Pir.Binding(name = o.symbol("location"), number = nth, numbered = true)
+}
+
+/// Gives the function [row] of [o], whose parameters and results stand in [o] in the order of the source, its stage and
+/// what each of them is bound to. Of a vertex stage [instance_at] says which parameter is the number of the
+/// instance, and
+/// any other is that of the vertex. [elements] is how many a kernel computes. A fragment that gives two results
+/// gives the
+/// second as its depth, and then takes where it is as a last parameter.
+export positional fn bind(o: &Output.Output, row: &Pir.Function, stage: Pir.Stage, instance_at: u32, elements: u32) {
+  row.stage = stage
+  let given = o.m.params.used()
+  let results = o.m.outcomes.used()
+  if stage == .compute {
+    // What the source takes is the number of the element, and PIR takes where the invocation is.
+    if let param = &given[row.params.at] { param = Pir.Param(binding = named(&o, "global_id")) }
+    if let out = &results[row.gives.at] {
+      out.binding = Pir.Binding(name = o.symbol("element"), number = elements, numbered = true)
+    }
+    row.local = (group, 1, 1)
+    return
+  }
+  let has_depth = stage == .fragment and row.gives.count == 2
+  for nth in 0..row.params.count {
+    let param = &given[u64(row.params.at) + nth] else { return }
+    if has_depth and nth + 1 == row.params.count {
+      param.binding = named(&o, "frag_coord")
+    } else if stage == .fragment {
+      param.binding = location(&o, nth)
+    } else {
+      param.binding = named(&o, if nth == instance_at then "instance_index" else "vertex_index")
+    }
+  }
+  for nth in 0..row.gives.count {
+    let out = &results[u64(row.gives.at) + nth] else { return }
+    if has_depth and nth == 1 {
+      out.type = Pir.single(kind = .float32)
+      out.binding = named(&o, "frag_depth")
+    } else if stage == .fragment {
+      out.binding = location(&o, nth)
+    } else {
+      out.binding = if nth == 0 then named(&o, "position") else location(&o, sat(nth - 1))
+    }
+  }
+}
+
+/// The number of the element that a kernel computes, from where the card says the invocation is.
+export positional fn element(l: &Lowered.Lowered, id: u32, elements: u32) -> u32 {
+  let word = Pir.single(kind = .u32)
+  let x = l.give(Pir.Step(op = .extract, number = 0), stack([id]), word)
+  let nth = l.of_one(.wrap, x, Pir.single(kind = .i32))
+  // The card runs no invocation past the last element (`spec/pir.md` §6).
+  return Counting.claimed(&l, nth, Bounds.between(0, i256(max(elements, 1)) - 1), false)
+}
+
+/// The element [nth] of what an earlier kernel computed, a value of [type]. [back] is how many words that pass
+/// begins in front of this one, [words] how many one element of it takes, and [skip] how many of these lie in front
+/// of what is read.
+export positional fn computed(
+  l: &Lowered.Lowered,
+  frame: Shots.Pushed,
+  nth: u32,
+  back: u32,
+  words: u32,
+  skip: u32,
+  type: Pir.Type,
+) -> u32 {
+  let word = Pir.single(kind = .u32)
+  let start = pushed(&l, frame, frame.work, word)
+  let front = l.both(.subtract, .wrap, start, l.constant(word, back))
+  let base = l.both(.add, .wrap, front, l.constant(word, skip))
+  let offset = l.both(.multiply, .wrap, nth, l.constant(word, words))
+  let at = l.both(.add, .wrap, base, offset)
+  return l.give(Pir.Step(op = .computed), stack([at]), type)
+}
+
+// ---- Floating-point math
+
+// The nearest numbers of 32 bits to 2 pi and to the reciprocal of that rounded one.
+const turn: u32 = 0x40C90FDB
+const inverse_turn: u32 = 0x3E22F983
+
+// The number whose bits are [bits] in each lane of [type].
+positional fn real(l: &Lowered.Lowered, type: Pir.Type, bits: u32) -> u32 { return l.constant(type, bits) }
+
+positional fn times(l: &Lowered.Lowered, a: u32, bits: u32) -> u32 {
+  return l.both(.multiply, .proved, a, real(&l, l.c.type(a), bits))
+}
+
+// The angle of the two sides in [sides], in turns. A vector of length zero has the angle zero, also on a card whose
+// `atan2(0, 0)` says otherwise.
+positional fn angle(l: &Lowered.Lowered, sides: u32) -> u32 {
+  let one = Pir.single(kind = .float32)
+  let flag = Pir.single(kind = .bool)
+  let x = l.give(Pir.Step(op = .extract, number = 0), stack([sides]), one)
+  let y = l.give(Pir.Step(op = .extract, number = 1), stack([sides]), one)
+  let zero = real(&l, one, 0)
+  let a = l.give(Pir.Step(op = .equal), stack([x, zero]), flag)
+  let b = l.give(Pir.Step(op = .equal), stack([y, zero]), flag)
+  let absent = l.give(Pir.Step(op = .bits_and), stack([a, b]), flag)
+  let radians = l.give(Pir.Step(op = .shade_angle), stack([y, x]), one)
+  let turns = times(&l, radians, inverse_turn)
+  return l.give(Pir.Step(op = .select), stack([absent, zero, turns]), one)
+}
+
+/// The step [op] of shaders on [args], each a `float32` or a vector of it of one width, but the edges and the exponent,
+/// which can be one number for all lanes. Sines take turns, angles give turns, and a power of a number below zero is
+/// that of zero.
+export positional fn math(l: &Lowered.Lowered, op: Pir.Op, args: [u32]) -> u32 {
+  let first = args[0] else { return l.truth(false) }
+  var type = l.c.type(first)
+  for one in args { if l.c.type(one).lanes > type.lanes { type = l.c.type(one) } }
+  let reads = stack(Lists.List(u32))
+  for one in args {
+    if l.c.type(one).lanes == type.lanes {
+      l.c.room.push(&reads, one)
+      continue
+    }
+    let repeated = stack(Lists.List(u32))
+    for _ in 0..type.lanes { l.c.room.push(&repeated, one) }
+    l.c.room.push(&reads, l.give(Pir.Step(op = .vector), repeated.used(), type))
+  }
+  let x = reads.used()[0] else { return first }
+  if op == .shade_angle { return angle(&l, x) }
+  if op == .shade_power { let _ = reads.set(index = 0, item = l.both(.greatest, .proved, x, real(&l, type, 0))) }
+  if op == .shade_sine or op == .shade_cosine {
+    let part = l.give(Pir.Step(op = .shade_fraction), stack([x]), type)
+    let _ = reads.set(index = 0, item = times(&l, part, turn))
+  }
+  return l.give(Pir.Step(op = op), reads.used(), type)
+}
+
+// Reverse Z: a fragment may move only behind the point that was rasterized. The divisor is at least 1e-20.
+const smallest_w: u32 = 0x1E3CE508
+
+/// The depth for the position [place] that a fragment returns, which lies behind where it was rasterized, at [own].
+export positional fn behind(l: &Lowered.Lowered, place: u32, own: u32) -> u32 {
+  let one = Pir.single(kind = .float32)
+  let z = l.give(Pir.Step(op = .extract, number = 2), stack([place]), one)
+  let w = l.give(Pir.Step(op = .extract, number = 3), stack([place]), one)
+  let divisor = l.both(.greatest, .proved, w, real(&l, one, smallest_w))
+  let near = l.both(.divide, .proved, z, divisor)
+  let limit = l.give(Pir.Step(op = .extract, number = 2), stack([own]), one)
+  let far = l.both(.least, .proved, near, limit)
+  return l.both(.greatest, .proved, far, real(&l, one, 0))
+}
+
+// ---- Corners
+
+/// The corner of a triangle that [index] numbers: (-1/2, -1/2), (0, 1/2) and (1/2, -1/2). The subtraction wraps for
+/// any number.
+export positional fn corner(l: &Lowered.Lowered, index: u32) -> u32 {
+  let whole = Pir.single(kind = .i32)
+  let type = Pir.single(kind = .float32)
+  // [index] is a value of the steps and none of core.
+  let i = if l.c.type(index) == whole then index else l.of_one(.wrap, index, whole)
+  let one = l.constant(whole, 1)
+  let from = l.both(.subtract, .wrap, i, one)
+  let x = l.of_one(.convert, from, type)
+  let half = l.constant(type, 0x3F000000)
+  let across = l.both(.multiply, .proved, x, half)
+  let top = l.both(.equal, .proved, i, one)
+  let up = l.give(Pir.Step(op = .select), stack([top, half, l.constant(type, 0xBF000000)]), type)
+  return l.give(Pir.Step(op = .vector), stack([across, up]), Pir.vector(kind = .float32, lanes = 2))
+}
+
+// ---- Discard
+
+/// Ends the fragment without a colour. PIR has this step as the only one of an arm, so it stands in one that is always
+/// taken.
+export positional fn discards(w: &Weaving.Loom) {
+  let always = w.l.truth(true)
+  let around = w.l.region
+  let kept = w.l.undone.count
+  let row = w.l.put(Pir.Step(op = .branch, answers = .mostly), stack([always]))
+  Weaving.enters(&w, row, false, kept)
+  let _ = w.l.put(Pir.Step(op = .discard), [])
+  let _ = w.l.put(Pir.Step(op = .yield), [])
+  w.l.region = around
+  w.l.ends(kept)
+}

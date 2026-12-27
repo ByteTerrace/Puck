@@ -1,0 +1,104 @@
+/// What this `puckc` does not do itself goes to the program beside it, `puckc-tools`, which is the `puckc` of the old
+/// checker: the commands that it has not, and those of its own with an option that it has not yet. That one gets the
+/// words as they were, and the streams, the folder and the end of this one are its.
+raw module Forwarding
+import Os
+import Lists
+import Paths
+import Shell
+
+// The program that stands beside this one.
+const beside: [u8] = "puckc-tools"
+
+// The most bytes of a word that the system takes on to another program.
+const longest_word: u64 = 4095
+
+// An option of a command of its own that only the other program has yet. Whoever writes one takes its row out.
+positional struct Lacking { command: [u8] option: [u8] }
+
+const lacking: [Lacking] = [
+  ("check", "--why"),
+  ("check", "--say"),
+  ("check", "--invited"),
+  ("check", "--scribble"),
+  ("check", "--passes"),
+  ("check", "--web"),
+  ("check", "--reference"),
+  ("check", "--root"),
+  ("link", "--reference"),
+  ("run", "--console"),
+  ("run", "--paused"),
+  ("run", "--json"),
+  ("states", "--keep"),
+  ("states", "--one"),
+  ("explain", "--check")
+]
+
+// The commands that this program does itself. Of them only `run` keeps what it made for the next time, so only it has
+// something to tell of that.
+const own: [[u8]] = ["check", "link", "build", "compose", "run", "states", "explain"]
+const keeping: [u8] = "run"
+
+/// Whether the command [word] is one of this program.
+export positional fn is_own(word: [u8]) -> bool { return any(for one in own { one == word }) }
+
+/// The first word among [all], the command in front, that asks what this program cannot do yet, or nothing. A word
+/// behind `--` is for a program that the command starts.
+export positional fn wanting(m: &Shell.Shell, all: [Shell.Path]) -> [u8] {
+  let command = (all[0] else Shell.Path()).text
+  let asked = m.variable("PUCK_CACHE")
+  if command != keeping and (asked == "report" or asked == "verify" or asked == "fault") { return "PUCK_CACHE" }
+  for one in all {
+    let word = one.text
+    if word == "--" { break }
+    if command != keeping and (word == "--cache-report" or word == "--cache-verify" or word == "--cache-fault") {
+      return word
+    }
+    if any(for row in lacking { row.command == command and row.option == word }) { return word }
+  }
+  return ""
+}
+
+example {
+  is_own("check") and not is_own("rename")
+}
+
+/// Says in one line that the command goes by the old checker for [why], and has the other program do it. Returns its
+/// exit code.
+export positional fn by_old(m: &Shell.Shell, command: [u8], why: [u8]) -> u32 {
+  Shell.warn(m.room.joined(["puckc: ", command, " ", why, " still goes by the old checker\n"]))
+  return over(&m)
+}
+
+/// Has the other program do the command with the words that this one was given. Returns its exit code.
+export positional fn over(m: &Shell.Shell) -> u32 {
+  let all = m.arguments() else { return 2 }
+  return given(&m, all)
+}
+
+/// Has the other program do the command [all]. Returns its exit code.
+export positional fn given(m: &Shell.Shell, all: [Shell.Path]) -> u32 {
+  let program = m.room.joined([Paths.folder_of(m.own_path()), "/", beside, Os.suffix])
+  if not Shell.is_file(program) {
+    Shell.warn(m.room.joined(["puckc: this needs `", program, "`, which is not there\n"]))
+    return 2
+  }
+  let words = stack(Lists.List(u8))
+  for one in all {
+    if length(one.text) > longest_word {
+      Shell.warn("puckc: a word of more than 4095 bytes cannot be handed on\n")
+      return 2
+    }
+    m.room.push_all(&words, one.text)
+    m.room.push(&words, 0)
+  }
+  // An interrupt from the console reaches both. This one outlives it, to pass on how the other ended.
+  let _ = Os.listen_quit()
+  let code = Os.run_program(path = address(m.room.joined([program, "\0"])), arguments = words.used()) else {
+    Os.quit_ended()
+    Shell.warn(m.room.joined(["puckc: cannot start `", program, "` with these words\n"]))
+    return 2
+  }
+  Os.quit_ended()
+  return code
+}

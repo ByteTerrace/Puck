@@ -3,6 +3,7 @@
 raw module Ranked
 import Answers
 import Checkout
+import Checkouts
 import Columns
 import Conditions
 import Gathered
@@ -13,7 +14,6 @@ import Shell
 import Texts
 import Usage
 import Views
-import Workspace
 
 const nowhere: u32 = greatest(u32)
 // The columns that stand in every table, unless nothing is in them.
@@ -55,7 +55,7 @@ export positional fn facts(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     } else if Shell.is_file(one.text) or Shell.is_folder(one.text) {
       m.room.push(&paths, one)
     } else if condition != "" {
-      let _ = Workspace.refuse(first = "facts takes paths and one condition in quotes.", second = "", third = "")
+      let _ = Checkouts.refuse(first = "facts takes paths and one condition in quotes.", second = "", third = "")
       return 2
     } else {
       condition = one.text
@@ -72,7 +72,7 @@ export positional fn facts(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let one = Conditions.columns[k]
     if g.timed or not one.is_timed or (k != column and not Conditions.names(parts.used(), k)) { continue }
     let last = "` is a time or a count of runs, and --sizes asks for none."
-    let _ = Workspace.refuse(first = "`", second = one.name, third = last)
+    let _ = Checkouts.refuse(first = "`", second = one.name, third = last)
     return 2
   }
   let a = stack(Answers.Answer)
@@ -114,7 +114,7 @@ positional fn tell_words(m: &Shell.Shell, wrong: [u8]) -> u32 {
     r.push(&all, ' ')
     r.push_all(&all, one.said)
   }
-  let _ = Workspace.refuse(first = all.used(), second = "", third = "")
+  let _ = Checkouts.refuse(first = all.used(), second = "", third = "")
   return 2
 }
 

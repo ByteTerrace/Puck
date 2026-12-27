@@ -152,7 +152,7 @@ positional fn read_name(t: &Tree, r: &Json.Reader, at: u64, open: &Lists.List(Op
 
 // Puts the node for the text [own] behind the others, which begins with the `"` at [at] in the source.
 positional fn put_text(t: &Tree, own: Json.Text, at: u64, digest: u16, more: &Supplies.Supply) {
-  let count: u32 = wrap(u32(length(own.text)))
+  let count: u32 = u32(length(own.text))
   // Every escape is longer than what it says, so only a text without one takes its own length there and two quotes.
   let is_apart = sat(own.end - at) != u64(count) + 2
   if is_apart {
@@ -166,13 +166,13 @@ positional fn put_text(t: &Tree, own: Json.Text, at: u64, digest: u16, more: &Su
     digest = digest,
     at = if is_apart then t.texts.count else wrap(u32(at + 1)),
     length = count,
-    end = sat(t.nodes.count + 1),
+    end = t.nodes.count + 1,
   )
   if is_apart { more.push_all(&t.texts, own.text) }
   more.push(&t.nodes, node)
 }
 
-positional fn digest_of(name: [u8]) -> u16 { return wrap(u16(wrap(Json.word_of(name) * Multipliers.golden) >> 48)) }
+positional fn digest_of(name: [u8]) -> u16 { return u16(wrap(Json.word_of(name) * Multipliers.golden) >> (bits(u64) - bits(u16))) }
 
 positional fn read_single(t: &Tree, r: &Json.Reader, at: u64, more: &Supplies.Supply) -> u64 {
   let c = r.text[at] else 0
@@ -349,7 +349,7 @@ export positional fn first_of(t: &Tree, at: u32) -> u32 {
 positional fn next_kept(t: &Tree, name: u32, end: u32) -> u32 {
   var at = name
   while at < end bound Views.most {
-    if node(&t, at).kind != .nothing { return sat(at + 1) }
+    if node(&t, at).kind != .nothing { return at + 1 }
     at = max(node(&t, sat(at + 1)).end, sat(at + 1))
   }
   return nowhere

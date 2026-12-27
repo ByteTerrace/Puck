@@ -1,0 +1,10 @@
+/// A value that stands as several words fills five elements as it fills four.
+module FilledWithLongNumbers
+struct Both { four: [u256; 4] five: [u256; 5] }
+fn filled(x: u256) -> u256 {
+  let s = stack(Both)
+  s.four = x
+  s.five = x
+  return s.four[3] ^ s.five[4] ^ x
+}
+example { filled(x = 1) == 1 and filled(x = 340282366920938463463374607431768211461) == 340282366920938463463374607431768211461 }

@@ -1,0 +1,20 @@
+/// No square is below zero, and no sum of squares, by lanes or one by one.
+module SquaresArePositive
+positional fn far(v: fixed64x3) -> fixed64 { return sqrt(sum(v * v)) }
+positional fn flat(v: fixed64x2) -> fixed64 { return sqrt(v.x * v.x + v.y * v.y) }
+positional fn rounded(v: fixed64x2) -> fixed64 {
+  let w = v * v
+  return sqrt(w.x + w.y)
+}
+positional fn whole(v: i64x3 in -1000..=1000) -> u64 { return u64(sum(v * v)) }
+positional fn any_length(v: TxN) -> T where T in fixed64, float32, N in 2..=4 { return sqrt(sum(v * v)) }
+
+example {
+  let two: fixed64x2 = (3, 4)
+  far((2, 3, 6)) == 7
+  flat((-3, 4)) == 5
+  rounded((-3, 4)) == 5
+  whole((-1000, 0, 1000)) == 2000000
+  any_length(two) == 5
+  any_length((1.0float32, 2, 2)) == 3.0
+}

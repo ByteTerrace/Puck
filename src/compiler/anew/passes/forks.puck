@@ -1,0 +1,619 @@
+/// Makes one `switch` of branches that stand in each other and together ask one number which of several constants it is
+/// (`spec/pir.md` §3.12), as a `match` or a chain of `else if` does.
+///
+/// It works on the rows of [Pir] behind all that changes steps, large structs by their address among it, and in front
+/// of the targets. So what each arm knows was learnt from the branches by then, and nothing but the targets has to know
+/// of a step of many ways. That order is the reason for a walk of its own: the frame of `Pools` is gone by then.
+///
+/// Every question of a fork compares the one number with constants and asks nothing else. So the numbers that lead to
+/// an arm are a set of stretches, which is cut in two at each branch on the way. A branch joins the one around it if
+/// the side that it stands in has nothing else: then that side is gone, and the arms hand on what it handed on.
+///
+/// The cost is a loop over the steps, and a copy of the functions in which a fork was found.
+module Forks
+import Evaluator
+import Kinds
+import Lists
+import Pir
+import Pools
+import Pourings
+import Spans
+import Supplies
+
+const nowhere: u32 = Pir.nowhere
+
+// Fewer questions than that are no more jumps as branches than as a search for the way.
+const least_questions: u32 = 3
+// A chain with more questions goes on in its last arm with a fork of its own, since each question looks at all
+// stretches that are left.
+const most_questions: u32 = 1024
+// A list may always have so many numbers, which is each number of a byte,
+const always_fits: i128 = 256
+// and else so many for each stretch: two bytes for a number beside the six to nine of a comparison with its jump.
+const sparsest: i128 = 12
+// Up to so many numbers in front of the first one that is asked for stay in the list, which saves a subtraction.
+const in_front: i128 = 8
+// More than any number of 64 bits, on both sides.
+const edge: i128 = 1 << 66
+// How many truth values one question may be made of, one in the other. One that is deeper is an arm.
+const most_parts: u32 = 64
+
+/// The numbers from [low] to [high].
+export struct Stretch { low: i128 in -edge..=edge = 0 high: i128 in -edge..=edge = 0 }
+
+/// One way of a fork.
+export struct Arm {
+  region: u32 = 0                     /// What runs in it, or 0 for nothing,
+  gives: Spans.Span = Spans.Span()    /// the values that it hands on, in [Finder.outs],
+  set: Spans.Span = Spans.Span()      /// and the numbers that lead here, in [Finder.pieces].
+}
+
+/// Branches that are written as one step. Its ways stand in [Finder.arms], the one for all other numbers last.
+export struct Fork {
+  index: u32 = nowhere                /// The number that is asked for,
+  low: i128 in -edge..=edge = 0       /// the least one that the list has,
+  list: Spans.Span = Spans.Span()     /// for each from there on its way, in [Finder.list],
+  arms: Spans.Span = Spans.Span()
+}
+
+/// A branch that is still to be gone through: the numbers that get there, and what its side hands on.
+export struct Task { step: u32 = 0 set: Spans.Span = Spans.Span() gives: Spans.Span = Spans.Span() }
+/// Numbers and the arm that they lead to.
+export struct Owned { low: i128 in -edge..=edge = 0 high: i128 in -edge..=edge = 0 arm: u32 = 0 }
+
+/// What was found in a function.
+export struct Finder {
+  room: Supplies.Supply
+  b: Pir.Body
+  times: &[u32]                /// How often each value is read by what is written.
+  is_out: &[bool]              /// Of each step whether it is not written: only questions of a fork read it.
+  fork_of: &[u32]              /// Of each step the fork that begins with it, and one more, or 0.
+  joined: &[bool]              /// Whether a step was looked at within another one.
+  forks: Lists.List(Fork)
+  arms: Lists.List(Arm)
+  outs: Lists.List(u32)
+  list: Lists.List(u32)
+  pieces: Lists.List(Stretch)
+  tasks: Lists.List(Task)
+  sorted: Lists.List(Owned)
+  undone: Lists.List(u32)      /// The values that were read once less, to give back.
+  now: &[u32]                  /// Of each value the one that it is in the copy.
+}
+
+/// Writes the function whose code is [body] into [to], with a `switch` for each fork. Returns `false` if there is none,
+/// or no memory in [f.room], which is open. Then [to] has nothing.
+export positional fn run(f: &Finder, body: Pir.Body, to: &Pourings.Rows) -> bool {
+  f.b = body
+  let steps = length(body.steps)
+  // Three branches are the least, so most functions end here.
+  var asked: u32 = 0
+  for one in body.steps { if one.op == .branch { asked = sat(asked + 1) } }
+  if asked < least_questions { return false }
+  f.times = f.room.zeros(length(body.values))
+  for v in body.operands { Pools.note(&f.times, v, sat((f.times[v] else 0) + 1)) }
+  f.is_out = f.room.zeros(steps)
+  f.fork_of = f.room.zeros(steps)
+  f.joined = f.room.zeros(steps)
+  f.forks = Lists.List(memory = [])
+  f.arms = Lists.List(memory = [])
+  f.outs = Lists.List(memory = [])
+  f.list = Lists.List(memory = [])
+  f.pieces = Lists.List(memory = [])
+  f.tasks = Lists.List(memory = [])
+  f.sorted = Lists.List(memory = [])
+  f.undone = Lists.List(memory = [])
+  // A step stands in front of those within it, so the outer branches come first.
+  for at in 0..steps {
+    if body.steps[at].op != .branch or (f.joined[at] else true) { continue }
+    begins(&f, wrap(u32(at)))
+  }
+  if f.forks.count == 0 or f.room.short { return false }
+  f.now = f.room.zeros(length(body.values))
+  to.steps = Lists.List(memory = [])
+  to.values = Lists.List(memory = [])
+  to.regions = Lists.List(memory = [])
+  to.operands = Lists.List(memory = [])
+  to.numbers = Lists.List(memory = [])
+  to.names = Lists.List(memory = [])
+  f.room.push_all(&to.numbers, body.numbers)
+  f.room.push_all(&to.names, body.names)
+  let _ = region(&f, &to, 0, nowhere, nowhere) else { return false }
+  return not f.room.short
+}
+
+// ---- What is asked
+
+positional fn step_at(f: &Finder, at: u32) -> Pir.Step { return f.b.steps[at] else Pir.Step() }
+
+positional fn type_of(f: &Finder, v: u32) -> Pir.Type { return (f.b.values[v] else Pir.Value()).type }
+
+// The step that gives [v], or [nowhere].
+positional fn maker(f: &Finder, v: u32) -> u32 { return (f.b.values[v] else Pir.Value(step = nowhere)).step }
+
+// The operand [nth] of the step [at], or [nowhere].
+positional fn read(f: &Finder, at: u32, nth: u32) -> u32 {
+  return Pir.reads(of = &f.b, step = f.step_at(at))[nth] else nowhere
+}
+
+// The number that [v] is, if it is a constant.
+positional fn number(f: &Finder, v: u32) -> i128? {
+  let one = f.step_at(f.maker(v))
+  let type = f.type_of(v)
+  if one.op != .constant or type.lanes != 1 { return none }
+  let bits = f.b.numbers[one.extra.at] else { return none }
+  let own: i128 = Evaluator.number(type.kind, bits) else { return none }
+  return own
+}
+
+positional fn is_whole(type: Pir.Type) -> bool {
+  return type.lanes == 1 and type.kind.is_integer() and type.kind.bytes() <= 8
+}
+
+// The number whose value [v0] has in whatever whole type, without what is claimed of it.
+positional fn core(f: &Finder, v0: u32) -> u32 {
+  var v = v0
+  for _ in 0..most_parts {
+    let at = f.maker(v)
+    let op = f.step_at(at).op
+    if op != .prove and op != .convert { break }
+    let from = f.read(at, 0)
+    if not is_whole(f.type_of(from)) { break }
+    v = from
+  }
+  return v
+}
+
+// Between which numbers [v0] always lies: by the types and the claims that it went through.
+positional fn range_of(f: &Finder, v0: u32) -> Pools.Range {
+  var v = v0
+  var all = Pools.full(f.type_of(v))
+  for _ in 0..most_parts {
+    let at = f.maker(v)
+    let one = f.step_at(at)
+    if one.op != .prove and one.op != .convert { break }
+    let from = f.read(at, 0)
+    if not is_whole(f.type_of(from)) { break }
+    if one.op == .prove {
+      let ends = one.extra.of(f.b.numbers) else []
+      let kind = f.type_of(v).kind
+      let low: i128 = Evaluator.number(kind, ends[0] else 0) else { break }
+      let high: i128 = Evaluator.number(kind, ends[1] else 0) else { break }
+      all = Pools.meets(all, Pools.Range(is_known = true, low = low, high = high))
+    }
+    all = Pools.meets(all, Pools.full(f.type_of(from)))
+    v = from
+  }
+  return all
+}
+
+// The number that the question [v0] compares with a constant first, or [nowhere].
+positional fn asked_in(f: &Finder, v0: u32) -> u32 {
+  var v = v0
+  for _ in 0..most_parts {
+    let at = f.maker(v)
+    let op = f.step_at(at).op
+    let a = f.read(at, 0)
+    if op.is_comparison() {
+      let b = f.read(at, 1)
+      let is_second = f.number(a) != none
+      let found = if is_second then b else a
+      return if is_second != (f.number(b) != none) and is_whole(f.type_of(found)) then found else nowhere
+    }
+    if op != .complement and op != .bits_and and op != .bits_or { return nowhere }
+    v = a
+  }
+  return nowhere
+}
+
+// The numbers of [all] for which the question [v] about the number [subject] holds, or nothing if it asks something
+// else.
+positional fn holds(f: &Finder, v: u32, subject: u32, all: Stretch) -> Spans.Span? depth most_parts bound greatest(u32) {
+  let type = f.type_of(v)
+  if type.lanes != 1 or type.kind != .bool { return none }
+  let at = f.maker(v)
+  let op = f.step_at(at).op
+  let a = f.read(at, 0)
+  let b = f.read(at, 1)
+  if op == .complement {
+    let of = holds(&f, a, subject, all) else { return none }
+    return without(&f, all, of)
+  }
+  if op == .bits_and or op == .bits_or {
+    let x = holds(&f, a, subject, all) else { return none }
+    let y = holds(&f, b, subject, all) else { return none }
+    if op == .bits_and { return both(&f, x, y) }
+    let less = without(&f, all, x)
+    let more = without(&f, all, y)
+    let neither = both(&f, less, more)
+    return without(&f, all, neither)
+  }
+  if not op.is_comparison() { return none }
+  let is_second = f.number(a) != none
+  let limit = f.number(if is_second then a else b) else { return none }
+  if f.core(if is_second then b else a) != subject or limit > edge - 1 or limit < 1 - edge { return none }
+  // As the question of the number and not of the constant.
+  let asks = if is_second then op.mirrored() else op
+  if asks == .unequal {
+    let at_one = put(&f, limit, limit, all)
+    return without(&f, all, at_one)
+  }
+  if asks == .equal { return put(&f, limit, limit, all) }
+  if asks == .less { return put(&f, all.low, limit - 1, all) }
+  if asks == .at_most { return put(&f, all.low, limit, all) }
+  if asks == .greater { return put(&f, limit + 1, all.high, all) }
+  return if asks == .at_least then put(&f, limit, all.high, all) else none
+}
+
+// The numbers of [all] from [low] to [high].
+positional fn put(f: &Finder, low: i128 in -edge..=edge, high: i128 in -edge..=edge, all: Stretch) -> Spans.Span {
+  let at = f.pieces.count
+  let one = Stretch(low = max(low, all.low), high = min(high, all.high))
+  if one.low <= one.high { f.room.push(&f.pieces, one) }
+  return Spans.since(at = at, end = f.pieces.count)
+}
+
+// The numbers of [all] that are not in [set].
+positional fn without(f: &Finder, all: Stretch, set: Spans.Span) -> Spans.Span {
+  let at = f.pieces.count
+  var from = all.low
+  for k in 0..set.count {
+    let one = f.pieces.get(i64(set.at) + k) else { break }
+    if one.low > from { f.room.push(&f.pieces, Stretch(low = from, high = clamp(one.low - 1))) }
+    from = clamp(one.high + 1)
+  }
+  if from <= all.high { f.room.push(&f.pieces, Stretch(low = from, high = all.high)) }
+  return Spans.since(at = at, end = f.pieces.count)
+}
+
+// The numbers that are in both sets.
+positional fn both(f: &Finder, a: Spans.Span, b: Spans.Span) -> Spans.Span {
+  let at = f.pieces.count
+  var i: u32 = 0
+  var j: u32 = 0
+  while i < a.count and j < b.count bound greatest(u32) {
+    let x = f.pieces.get(i64(a.at) + i) else { break }
+    let y = f.pieces.get(i64(b.at) + j) else { break }
+    let low = max(x.low, y.low)
+    let high = min(x.high, y.high)
+    if low <= high { f.room.push(&f.pieces, Stretch(low = low, high = high)) }
+    if x.high < y.high { i += 1 } else { j += 1 }
+  }
+  return Spans.since(at = at, end = f.pieces.count)
+}
+
+// ---- What is left out
+
+// One step that read [v] is not written: neither is what only that read, if it does nothing but give a number. What
+// lies deeper than [most_parts] is written for nobody, which costs a step and is not wrong.
+positional fn leaves_out(f: &Finder, v: u32) { drops(&f, v) else { return } }
+
+positional fn drops(f: &Finder, v: u32) depth most_parts bound greatest(u32) {
+  let times = f.times[v] else { return }
+  if times == 0 { return }
+  f.room.push(&f.undone, v)
+  Pools.note(&f.times, v, times - 1)
+  let at = f.maker(v)
+  let one = f.step_at(at)
+  let is_number = one.op == .constant or one.op == .prove or one.op == .convert or one.op.is_comparison()
+      or one.op == .complement or one.op == .bits_and or one.op == .bits_or
+  if times > 1 or not is_number or at == nowhere { return }
+  Pools.note(&f.is_out, at, true)
+  for k in 0..one.operands.count { drops(&f, f.read(at, k)) else { return } }
+}
+
+// Gives back what was taken since [to].
+positional fn returns(f: &Finder, to: u32) {
+  while f.undone.count > to bound greatest(u32) {
+    let v = f.undone.pop() else { return }
+    Pools.note(&f.times, v, sat((f.times[v] else 0) + 1))
+    Pools.note(&f.is_out, f.maker(v), false)
+  }
+}
+
+// The branch that is all that the region [r] has, and which asks for [subject] too, or [nowhere]. What only its
+// question reads is left out then.
+positional fn goes_on(f: &Finder, r: u32, subject: u32, all: Stretch) -> u32 {
+  let region = f.b.regions[r] else { return nowhere }
+  if r == 0 or region.end < 2 { return nowhere }
+  var found = nowhere
+  var at = region.first
+  while at < region.end bound greatest(u32) {
+    if f.step_at(at).op == .branch {
+      if found != nowhere { return nowhere }
+      found = at
+    }
+    at = Pir.after(of = &f.b, at = at)
+  }
+  if found == nowhere or f.step_at(found).answers == .mostly { return nowhere }
+  let asks = f.read(found, 0)
+  let pieces = f.pieces.count
+  let is_one = holds(&f, asks, subject, all) != none
+  f.pieces.truncate(pieces)
+  if not is_one { return nowhere }
+  let mark = f.undone.count
+  leaves_out(&f, asks)
+  at = region.first
+  while at < region.end bound greatest(u32) {
+    let is_own = at == found or f.step_at(at).op == .yield or (f.is_out[at] else false)
+    if not is_own {
+      returns(&f, mark)
+      return nowhere
+    }
+    at = Pir.after(of = &f.b, at = at)
+  }
+  return found
+}
+
+// ---- One fork
+
+// The operands of the last step of the region [r].
+positional fn ends(f: &Finder, r: u32) -> [u32] {
+  let region = f.b.regions[r] else { return [] }
+  if region.end == 0 { return [] }
+  return Pir.reads(of = &f.b, step = f.step_at(region.end - 1))
+}
+
+// The values that the side [r] of the branch [at] hands on, for those that stand in [given] around it.
+positional fn handed(f: &Finder, at: u32, r: u32, given: Spans.Span) -> Spans.Span {
+  if r == 0 { return given }
+  let results = f.step_at(at).results
+  let first = f.outs.count
+  for k in 0..given.count {
+    var v = f.outs.get(i64(given.at) + k) else nowhere
+    if v >= results.at and v - results.at < results.count { v = f.ends(r)[v - results.at] else nowhere }
+    f.room.push(&f.outs, v)
+  }
+  return Spans.since(at = first, end = f.outs.count)
+}
+
+// Looks whether a fork begins with the branch [root].
+positional fn begins(f: &Finder, root: u32) {
+  let first = f.step_at(root)
+  if first.answers == .mostly { return }
+  let index = f.asked_in(f.read(root, 0))
+  if index == nowhere { return }
+  let subject = f.core(index)
+  let range = f.range_of(index)
+  if not range.is_known { return }
+  let all = Stretch(low = clamp(range.low), high = clamp(range.high))
+  let mark = f.undone.count
+  let arms = f.arms.count
+  let outs = f.outs.count
+  f.pieces.clear()
+  f.tasks.clear()
+  // The fork reads the number, whoever else does.
+  Pools.note(&f.times, index, sat((f.times[index] else 0) + 1))
+  leaves_out(&f, f.read(root, 0))
+  for k in 0..first.results.count { f.room.push(&f.outs, wrap(first.results.at + k)) }
+  f.room.push(&f.pieces, all)
+  let given = Spans.since(at = outs, end = f.outs.count)
+  f.room.push(&f.tasks, Task(step = root, set = Spans.Span(at = 0, count = 1), gives = given))
+  var asked: u32 = 0
+  while f.tasks.count > 0 bound greatest(u32) {
+    let task = f.tasks.pop() else { break }
+    let one = f.step_at(task.step)
+    asked = sat(asked + 1)
+    Pools.note(&f.joined, task.step, true)
+    let yes = holds(&f, f.read(task.step, 0), subject, all) else {
+      asked = 0
+      break
+    }
+    let no = without(&f, all, yes)
+    for side in 0..2 {
+      let r = if side == 0 then one.region else one.other
+      let set = both(&f, task.set, if side == 0 then yes else no)
+      // No number gets there.
+      if set.count == 0 { continue }
+      let gives = handed(&f, task.step, r, task.gives)
+      let next = if asked < most_questions then goes_on(&f, r, subject, all) else nowhere
+      if next != nowhere {
+        f.room.push(&f.tasks, Task(step = next, set = set, gives = gives))
+      } else {
+        f.room.push(&f.arms, Arm(region = r, gives = gives, set = set))
+      }
+    }
+  }
+  if asked >= least_questions and not f.room.short {
+    if let fork = listed(&f, arms, all) {
+      var row = fork
+      row.index = index
+      f.room.push(&f.forks, row)
+      Pools.note(&f.fork_of, root, f.forks.count)
+      return
+    }
+  }
+  // Each stays a branch.
+  returns(&f, mark)
+  Pools.note(&f.times, index, sat((f.times[index] else 1) - 1))
+  f.arms.truncate(arms)
+  f.outs.truncate(outs)
+}
+
+// Makes the list of the arms from [first] on, by the numbers that lead to each, if it is not too long.
+positional fn listed(f: &Finder, first: u32, all: Stretch) -> Fork? {
+  let count = sat(f.arms.count - first)
+  if count < 2 or count > Pir.most_ways { return none }
+  f.sorted.clear()
+  for k in 0..count {
+    let set = (f.arms.get(i64(first) + k) else Arm()).set
+    for j in 0..set.count {
+      let one = f.pieces.get(i64(set.at) + j) else { break }
+      f.room.push(&f.sorted, Owned(low = one.low, high = one.high, arm = k))
+    }
+  }
+  f.room.sort(items = f.sorted.used(), less = (a, b) { a.low < b.low })
+  // The way of the greatest numbers takes all that the list does not name.
+  let last = f.sorted.get(i64(f.sorted.count) - 1) else { return none }
+  let other = last.arm
+  let ahead = f.sorted.get(0) else { return none }
+  let from = f.sorted.get(if ahead.arm == other then 1 else 0) else { return none }
+  var low = from.low
+  if all.low >= 0 and low <= in_front { low = 0 }
+  let size: i128 = last.low - low
+  if size < 1 or size > Pir.most_ways or size > max(always_fits, sparsest * f.sorted.count) { return none }
+  // It stands last among the arms.
+  if let one = f.arms.get(i64(first) + other) {
+    let _ = f.arms.remove(index = i64(first) + other)
+    f.room.push(&f.arms, one)
+  }
+  let at = f.list.count
+  var next = low
+  for one in f.sorted.used() {
+    let way: u32 = if one.arm == other then count - 1 else if one.arm > other then sat(one.arm - 1) else one.arm
+    // Numbers in front of the first one that is asked for.
+    while next < one.low and next < last.low bound Pir.most_ways {
+      f.room.push(&f.list, count - 1)
+      next = clamp(next + 1)
+    }
+    while next <= one.high and next < last.low bound Pir.most_ways {
+      f.room.push(&f.list, way)
+      next = clamp(next + 1)
+    }
+  }
+  if f.room.short { return none }
+  return Fork(
+    low = low,
+    list = Spans.since(at = at, end = f.list.count),
+    arms = Spans.since(at = first, end = f.arms.count),
+  )
+}
+
+// ---- The copy
+
+// Copies the region [r], which belongs to the step [owner] in the region [parent] of the copy, and returns its number.
+positional fn region(f: &Finder, to: &Pourings.Rows, r: u32, owner: u32, parent: u32) -> u32
+  depth 250
+  bound greatest(u32) {
+  let had = f.b.regions[r] else Pir.Region()
+  let mine = to.regions.count
+  f.room.push(&to.regions, Pir.Region(first = to.steps.count, owner = owner, parent = parent, often = had.often))
+  let params = values(&f, &to, had.params, nowhere, mine)
+  let _ = inside(&f, &to, r, mine, true) else { return nowhere }
+  if let made = &to.regions.used()[mine] {
+    made.params = params
+    made.end = to.steps.count
+  }
+  return mine
+}
+
+// Gives each value of [span] its row in the copy.
+positional fn values(f: &Finder, to: &Pourings.Rows, span: Spans.Span, step: u32, r: u32) -> Spans.Span {
+  let at = to.values.count
+  for k in 0..span.count {
+    let v = wrap(u64(span.at) + k)
+    var row = f.b.values[v] else Pir.Value()
+    row.step = step
+    row.region = r
+    Pools.note(&f.now, v, f.room.put(&to.values, row))
+  }
+  return Spans.since(at = at, end = to.values.count)
+}
+
+// Copies the steps of the region [r] into the region [mine] of the copy, the last one only if it [has_end]. Returns
+// whether all went well.
+positional fn inside(f: &Finder, to: &Pourings.Rows, r: u32, mine: u32, has_end: bool) -> bool
+  depth 250
+  bound greatest(u32) {
+  let region_ = f.b.regions[r] else { return false }
+  var at = region_.first
+  while at < region_.end bound greatest(u32) {
+    let had = f.step_at(at)
+    let nth = f.fork_of[at] else 0
+    let is_end = had.op == .yield or had.op == .next or had.op == .leave
+    if nth != 0 {
+      let _ = fork(&f, &to, had, f.forks.get(nth - 1) else Fork(), mine) else { return false }
+    } else if not (f.is_out[at] else false) and (has_end or not is_end) {
+      let here = to.steps.count
+      let row = stack(had)
+      let first = to.operands.count
+      for v in Pir.reads(of = &f.b, step = had) { f.room.push(&to.operands, f.now[v] else nowhere) }
+      row.operands = Spans.since(at = first, end = to.operands.count)
+      row.results = values(&f, &to, had.results, here, mine)
+      f.room.push(&to.steps, row)
+      var one = had.region
+      var last: u32 = 0
+      while one != 0 bound greatest(u32) {
+        let own = f.b.regions[one] else { return false }
+        let made = region(&f, &to, one, here, mine) else { return false }
+        joins(&to, here, last, made)
+        last = made
+        one = Pir.next_region(had, one, own)
+      }
+    }
+    at = Pir.after(of = &f.b, at = at)
+  }
+  return true
+}
+
+// Has the region [made] be the next one of the step [step] behind [last], or the first one for 0.
+positional fn joins(to: &Pourings.Rows, step: u32, last: u32, made: u32) {
+  let one = &to.steps.used()[step] else { return }
+  if last == 0 {
+    one.region = made
+    return
+  }
+  if one.op == .switch { if let before = &to.regions.used()[last] { before.beside = made } }
+  one.other = made
+}
+
+// Writes a step [row] that gives one number of [type] from [reads], in the region [r] of the copy, and returns that.
+positional fn step(f: &Finder, to: &Pourings.Rows, row: &Pir.Step, type: Pir.Type, reads: [u32], r: u32) -> u32 {
+  let at = to.values.count
+  let first = to.names.count
+  // No other name has these two dots.
+  f.room.push_all(&to.names, "k..")
+  f.room.push_number(&to.names, at)
+  let name = Spans.since(at = first, end = to.names.count)
+  f.room.push(&to.values, Pir.Value(type = type, name = name, step = to.steps.count, region = r))
+  row.operands = f.room.put_all(&to.operands, reads)
+  row.results = Spans.Span(at = at, count = 1)
+  f.room.push(&to.steps, row)
+  return at
+}
+
+// Writes the branches that begin with [root] as the step [of] of many ways. The number that it goes by is unsigned and
+// has 32 or 64 bits, and begins with the least one of the list.
+positional fn fork(f: &Finder, to: &Pourings.Rows, root: Pir.Step, of: Fork, r: u32) -> bool
+  depth 250
+  bound greatest(u32) {
+  let had = f.type_of(of.index).kind
+  let kind: Kinds.Kind = if had.bytes() == 8 then .u64 else .u32
+  let type = Pir.single(kind = kind)
+  var by = f.now[of.index] else nowhere
+  if had != kind {
+    // A number below zero becomes one behind all that the list has, once the least one is taken away.
+    let op: Pir.Op = if had.is_signed() then .wrap else .convert
+    by = step(&f, &to, &stack(Pir.Step(op = op, mark = root.mark)), type, [by], r)
+  }
+  if of.low != 0 {
+    let one = Spans.Span(at = f.room.put(&to.numbers, Evaluator.bits(kind, of.low)), count = 1)
+    let less = step(&f, &to, &stack(Pir.Step(op = .constant, extra = one, mark = root.mark)), type, [], r)
+    by = step(&f, &to, &stack(Pir.Step(op = .subtract, mode = .wrap, mark = root.mark)), type, [by, less], r)
+  }
+  let here = to.steps.count
+  let row = stack(Pir.Step(op = .switch, mark = root.mark))
+  row.operands = f.room.put_all(&to.operands, [by])
+  let list = to.numbers.count
+  for way in Spans.each(span = of.list, items = f.list.used()) { f.room.push(&to.numbers, way) }
+  row.extra = Spans.since(at = list, end = to.numbers.count)
+  row.results = values(&f, &to, root.results, here, r)
+  f.room.push(&to.steps, row)
+  var last: u32 = 0
+  for k in 0..of.arms.count {
+    let arm = f.arms.get(i64(of.arms.at) + k) else { return false }
+    let mine = to.regions.count
+    f.room.push(&to.regions, Pir.Region(first = to.steps.count, owner = here, parent = r))
+    joins(&to, here, last, mine)
+    last = mine
+    if arm.region != 0 { let _ = inside(&f, &to, arm.region, mine, false) else { return false } }
+    let first = to.operands.count
+    for nth in 0..arm.gives.count {
+      let v = f.outs.get(i64(arm.gives.at) + nth) else nowhere
+      f.room.push(&to.operands, f.now[v] else nowhere)
+    }
+    let reads = Spans.since(at = first, end = to.operands.count)
+    f.room.push(&to.steps, Pir.Step(op = .yield, operands = reads))
+    if let ended = &to.regions.used()[mine] { ended.end = to.steps.count }
+  }
+  return true
+}

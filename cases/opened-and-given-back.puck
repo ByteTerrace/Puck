@@ -1,0 +1,19 @@
+/// A function opens an arena and gives it back when it goes wrong behind that. That ends what was taken since, and nothing
+/// that lay there before the call, which was refused as over (E019).
+module OpenedAndGivenBack
+import Arenas
+import Pages
+
+struct Desk { arena: Arenas.Arena other: Arenas.Arena text: [u8] }
+
+fn fill(d: &Desk) { d.text = room([u8; 4], &d.arena.source) else { return } }
+
+fn opens(d: &Desk, by: &Pages.System, wants: u64) {
+  if not d.arena.open(by = &by, first = 65536) { return }
+  if d.arena.most < wants { d.arena.close() }
+}
+
+fn from_before(d: &Desk, by: &Pages.System) -> u8 {
+  opens(d = &d, by = &by, wants = 1 << 20)
+  return d.text[0] else 0
+}

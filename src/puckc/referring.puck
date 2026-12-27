@@ -21,6 +21,7 @@ import Arenas
 import Arrows
 import CacheDigests
 import CachedModules
+import Checkouts
 import Coded
 import Codes
 import Crews
@@ -40,7 +41,6 @@ import Supplies
 import Symbols
 import Texts
 import Views
-import Workspace
 
 const nowhere: u32 = Pir.nowhere
 
@@ -136,7 +136,7 @@ positional fn tree_of(a: &Answers.Answer, page: u32) -> &[Grammar.Tree] where le
 /// Finds what there is in the programs of [a], which has their files.
 export positional fn lay_out(a: &Answers.Answer, j: &Job, m: &Shell.Shell) {
   let t = &a.table
-  let home = Workspace.home(&m)
+  let home = Checkouts.home(&m)
   let leaves: &[Leaf] = t.room.zeros(t.pages.count)
   j.leaves = leaves
   j.home = home

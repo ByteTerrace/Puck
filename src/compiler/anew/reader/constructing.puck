@@ -1,0 +1,895 @@
+/// Values of declared types: structs, variants, conversions, and what fills the places that they are built in.
+module Constructing
+import Addressing
+import Bounds
+import Calling
+import Constants
+import Converting
+import Core
+import Keeping
+import Lists
+import Modules
+import Naming
+import Opens
+import Operators
+import Designating
+import Edges
+import Rooms
+import Settling
+import Stirring
+import Successors
+import Types
+import Typing
+import Waiting
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+// How many of these can be open at once. The parser lets nothing stand deeper than 100 in each other, and each of
+// those takes a few.
+const most_deep: u32 = 1600
+
+/// Whether the members of the struct [type] have as many lanes as what the arguments [args] give them by their look.
+export positional fn takes_lanes(c: &Writing.Writer, type: u32, args: u32) -> bool {
+  let parts = c.s.parts(type)
+  var one = c.s.first(args)
+  var nth: u64 = 0
+  while one != nowhere bound nowhere {
+    let said = Calling.name_of(&c, one)
+    let run = if said == "" then 0 else c.s.run(said)
+    let at = if run == 0 then nth else (first_position(for it in parts where it.name == run) else 0)
+    let part = parts[at] else Types.Part()
+    let looks = Calling.hint(&c, c.s.first(one))
+    // Numbers in brackets have no type, and say how many lanes they are all the same.
+    let inner = Typing.ungrouped(&c.s, c.s.first(one))
+    let has = if looks == 0 and c.s.kind(inner) == .Group then Calling.lanes_in(&c, inner)
+        else Operators.lanes_of(&c, looks)
+    let due = Operators.lanes_of(&c, part.type)
+    // A vector goes into no member of one number, as that of the family with one lane has.
+    if has > 1 and due >= 1 and has != due { return false }
+    // A struct of a family with another number of lanes is another type.
+    let is_struct = looks != 0 and c.s.row(looks).is.form == .record and c.s.row(part.type).is.form == .record
+    if is_struct and c.s.row(looks).same != c.s.row(part.type).same { return false }
+    wrap(nth += 1)
+    one = c.s.after(args, one)
+  }
+  return true
+}
+
+/// The type of what an array of arrays has in the end.
+export positional fn cell_of(c: &Writing.Writer, type: u32) -> u32 {
+  var of = type
+  while c.s.row(of).is.form == .array bound Writing.most_nested { of = c.s.row(of).is.of }
+  return of
+}
+
+/// Whether the places [a] and [b] can never be the same memory, by the way that leads to each.
+export positional fn is_apart(c: &Writing.Writer, a: u32, b: u32) -> bool {
+  let d = &c.draft
+  let x = stack(Lists.List(u32))
+  let y = stack(Lists.List(u32))
+  way_to(&c, a, &x)
+  way_to(&c, b, &y)
+  let p = x.get(i64(x.count) - 1) else nowhere
+  let q = y.get(i64(y.count) - 1) else nowhere
+  if p != q {
+    // Room that the function makes is not what somebody handed to it.
+    let one = d.maker(p).op == .stack
+    let other = d.maker(q).op == .stack
+    return (one and other) or (one and is_handed(&c, q)) or (other and is_handed(&c, p))
+  }
+  for k in 2..=min(x.count, y.count) {
+    let one = d.maker(x.get(i64(x.count) - k) else nowhere)
+    let other = d.maker(y.get(i64(y.count) - k) else nowhere)
+    if one.op != other.op { return false }
+    if one.op == .member and one.number != other.number { return true }
+    if one.op != .element { continue }
+    let i = d.reads(one)[1] else nowhere
+    let j = d.reads(other)[1] else nowhere
+    if i == j { continue }
+    let m = d.constant(i) else { return false }
+    let n = d.constant(j) else { return false }
+    if m != n { return true }
+  }
+  return false
+}
+
+/// Puts the places on the way to [at] behind [to], from it up to where the way begins.
+export positional fn way_to(c: &Writing.Writer, at: u32, to: &Lists.List(u32)) {
+  var one = at
+  for _ in 0..Types.most_deep {
+    c.draft.room.push(&to, one)
+    let step = c.draft.maker(one)
+    if step.op != .member and step.op != .element and step.op != .whole { return }
+    one = c.draft.reads(step)[0] else { return }
+  }
+}
+
+/// Whether the place [at] is one that the function was given: by a parameter, or as the state or an input.
+export positional fn is_handed(c: &Writing.Writer, at: u32) -> bool {
+  let d = &c.draft
+  let own = d.value(at)
+  let whole = if own.is == .atom then d.value(own.of) else own
+  let op = d.maker(at).op
+  return whole.is == .param or op == .state or op == .input or op == .text or op == .table
+}
+
+/// [found] as a number that a `wrap` or a `sat` makes of it, for a place of the type [type] or none for 0.
+export positional fn cut(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  op: Core.Op,
+  type: u32,
+  node: u32,
+  inner: u32,
+) -> Writing.Found {
+  let d = &c.draft
+  if found.is == .broken { return found }
+  d.node = node
+  let kind = Operators.kind_of(&c, type)
+  let own = Operators.kind_of(&c, found.type)
+  if found.is == .value and own.is_fixed() { return cut_fixed(&c, found, op, node, inner) }
+  if found.is == .exact and found.type != 0 {
+    // A product of two numbers that are known, past what any type has.
+    let to = if kind.is_integer() then Operators.bare(&c, type) else Operators.bare(&c, found.type)
+    let made = if op == .wrap then Bounds.cyclic(Operators.kind_of(&c, to), c.s.m.exacts.low_bits(found.exact))
+        else if found.exact.top.size < 0 then Bounds.full(Operators.kind_of(&c, to)).low
+        else Bounds.full(Operators.kind_of(&c, to)).high
+    var one = Operators.value(&c, d.number_in(to, made, 0), to)
+    one.is_cut = true
+    return one
+  }
+  if found.is == .exact {
+    // The width of a bare number is nobody's, whatever the place has.
+    let place = if found.by != 0 and kind.is_integer() then type else found.by
+    if place == 0 {
+      c.s.tell(
+        .T039,
+        node,
+        "`{a}` requires a concrete integer type\nhelp: Give one operand a type, for example `{b}`.",
+        if op == .wrap then "wrap" else "sat",
+        c.s.kept.joined(["u32(", c.s.tree.text_of(inner), ")"]),
+      )
+      return c.broken()
+    }
+    if not c.s.m.exacts.is_whole(found.exact) {
+      let _ = Operators.constant_in(&c, found.exact, place, inner)
+      return c.broken()
+    }
+    let to = Operators.bare(&c, place)
+    let width = Operators.kind_of(&c, to)
+    let end = c.s.m.exacts.end(found.exact)
+    let made = if op == .wrap then Bounds.cyclic(width, c.s.m.exacts.low_bits(found.exact))
+        else Bounds.saturate(Bounds.only(end), Bounds.full(width)).low
+    var one = Operators.value(&c, d.number_in(to, made, 0), to)
+    one.is_cut = true
+    return one
+  }
+  if found.is != .value or not own.is_integer() {
+    if (found.is == .value and own.is_float()) or own == .none or own == .bool {
+      c.s.tell(
+        .T019,
+        node,
+        "`wrap` and `sat` need an integer here\nhelp: Convert to an integer first.\nplaceholder: 0",
+        "",
+        "",
+      )
+    }
+    return c.broken()
+  }
+  asks_inner(&c, found.value, op, node)
+  // The place says the width where it takes whole numbers as many as these are.
+  let has_place = kind.is_integer() and Operators.lanes_of(&c, type) == Operators.lanes_of(&c, found.type)
+  let to = if has_place then Operators.bare(&c, type) else Operators.bare(&c, found.type)
+  if op == .wrap {
+    // One of the type already stays what it is.
+    if to == Operators.bare(&c, found.type) and not d.is_loose(found.value) { return found }
+    // What was cut to its own type before is the same number where the place is wider, or it is told.
+    Operators.widens(&c, found, to, inner)
+  }
+  if let number = d.constant(found.value) {
+    let full = Bounds.full(Operators.kind_of(&c, to))
+    let made = if op == .wrap then Bounds.cyclic(Operators.kind_of(&c, to), number)
+        else Bounds.saturate(Bounds.only(number), full).low
+    var known = Operators.value(&c, d.number_in(to, made, 0), to)
+    known.is_cut = true
+    return known
+  }
+  var one = Operators.value(&c, d.pure(Core.Step(op = op, type = to), stack([found.value])), to)
+  one.is_cut = true
+  one.is_quotient = found.is_quotient
+  return one
+}
+
+// `sat` answers for the one operation that it goes around, and `wrap` keeps the low bits alone. So a product that
+// goes into what `sat` holds has to fit, and so does one that loses its sign in either.
+positional fn asks_inner(c: &Writing.Writer, at: u32, op: Core.Op, node: u32) {
+  let d = &c.draft
+  let own = d.maker(at)
+  let is_held = op == .saturate
+      and (own.op == .add or own.op == .subtract or own.op == .multiply or own.op == .negate)
+  if not is_held and own.op != .absolute { return }
+  let first = d.reads(own)[0] else nowhere
+  let second = d.reads(own)[1] else nowhere
+  for one in stack([first, second]) {
+    if one == nowhere { continue }
+    // A sum turns what is taken from it around, so what the source wrote stands behind that.
+    var what = one
+    if d.maker(one).op == .negate { what = d.reads(d.maker(one))[0] else nowhere }
+    if what == nowhere or d.constant(what) != none or not d.is_loose(what) { continue }
+    // Only a product inside is asked about. A sum is exact as far as it goes, and is not held in the order of the
+    // source, which moves its numbers to the end.
+    if d.maker(what).op == .multiply { Operators.fits(&c, what, Operators.bare(&c, d.type_of(what)), node) }
+  }
+}
+
+export positional fn cut_fixed(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  op: Core.Op,
+  node: u32,
+  inner: u32,
+) -> Writing.Found {
+  let type = Operators.bare(&c, found.type)
+  let kind = Operators.kind_of(&c, type)
+  let maker = c.draft.maker(found.value).op
+  let is_sum = found.is_formula or c.draft.is_loose(found.value) or maker == .quotient or maker == .root
+  if kind != .unit64 or (not is_sum and op == .saturate) {
+    let _ = inner
+    c.s.tell(
+      .T019,
+      node,
+      if op == .wrap
+          then "`wrap` and `sat` need an integer here\nhelp: Convert to an integer first.\nplaceholder: 0"
+          else "`sat` needs one operation that can overflow\nhelp: Apply it to that operation.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  let step = Core.Step(op = if op == .wrap then .round_wrap else .round, type = type)
+  var one = Operators.value(&c, c.draft.pure(step, stack([found.value])), type)
+  one.is_cut = true
+  return one
+}
+
+// ---- What fills a place
+
+/// The type as which the list that [found] is, which goes into the array [to], is read once more: a view of its
+/// elements, which are all worked out before the first is written. 0 where [found] is read as it is.
+export positional fn wants_elements(c: &Writing.Writer, to: Writing.Found, found: Writing.Found) -> u32 {
+  let is = c.s.row(to.type).is
+  if found.is != .waiting or is.form != .array or c.s.kind(found.node) != .List { return 0 }
+  if c.s.count(found.node) != is.count or is.by != 0 { return 0 }
+  return c.s.typed(Types.Type(form = .view, of = is.of))
+}
+
+export positional fn put_made(
+  c: &Writing.Writer,
+  to: Writing.Found,
+  found: Writing.Found,
+) depth most_deep bound greatest(u32) {
+  let making = c.makings.get(found.at) else { return }
+  let d = &c.draft
+  let parts = c.s.parts(to.type)
+  let _ = d.put(Core.Step(op = .begin, type = to.type), stack([to.value]))
+  for k in 0..length(parts) {
+    let one = making.taken[k] else { break }
+    if one.node == nowhere { continue }
+    let there = Stirring.member_of(&c, to, sat(u32(k)))
+    if c.s.row(parts[k].type).traits & .in_place == .none {
+      // The struct is half made here, so what its type says of the member is not yet asked or believed.
+      let _ = d.put(Core.Step(op = .store, flags = .fresh, type = parts[k].type), stack([there.value, one.value]))
+    } else {
+      fill(&c, there, one.found, one.node) else { return }
+    }
+  }
+  // What is made in its place has no value that an `else` could leave out.
+  let fails = c.fails
+  c.fails = nowhere
+  Keeping.made(&c, to.value, to.type, found.node)
+  c.fails = fails
+  Stirring.stirred(&c, to.value, to.type)
+}
+
+export positional fn keeps_apart(
+  c: &Writing.Writer,
+  to: u32,
+  found: Writing.Found,
+) depth most_deep bound greatest(u32) {
+  if found.is != .made { return }
+  let d = &c.draft
+  let making = c.makings.get(found.at) else { return }
+  let parts = c.s.parts(making.type)
+  for k in 0..length(making.taken) {
+    let one = &making.taken[k]
+    if one.found.is == .made { keeps_apart(&c, to, one.found) }
+    let shows = one.found.is == .value and c.s.row(one.found.type).is.form == .view
+    if one.found.is != .place and not shows { continue }
+    if is_apart(&c, to, if shows then d.atom(one.found.value, 0) else one.found.value) { continue }
+    let type = (parts[k] else Types.Part()).type
+    let room = Settling.place(&c, d.work(Core.Step(op = .stack, type = d.place_type(type, true)), []), type, true)
+    fill(&c, room, one.found, one.node) else { return }
+    one.found = room
+  }
+}
+
+export positional fn fill(
+  c: &Writing.Writer,
+  to: Writing.Found,
+  found: Writing.Found,
+  node: u32,
+) depth most_deep bound greatest(u32) {
+  let d = &c.draft
+  let is = c.s.row(to.type).is
+  if found.is == .broken {
+    // Nothing is written, so somebody has to have said why.
+    if not d.is_dead { c.s.missed(node) }
+    return
+  }
+  if is_length_open(&c, to.type) {
+    c.s.tell(
+      .T049,
+      node,
+      "How long this is hangs on a type or a number left open, so it is not copied or filled as a whole\nhelp: Write its members, and go over its elements or hand them to `Views.copy_items` or `Views.fill` as a view.",
+      "",
+      "",
+    )
+    return
+  }
+  if is.form == .array and found.is != .made {
+    array_from(&c, to, found, node)
+    return
+  }
+  if is.form == .array {
+    // The same in each place.
+    let long = c.s.plain(.u64)
+    let ends = stack([d.number(long, 0), c.elements(to.type)])
+    let at = d.begin_loop(Core.Step(op = .loop, flags = .counts | .made, type = long, node = node), ends, long, [])
+    Settling.leave_unless(&c, at, Stirring.ask(&c, .less, d.counter(at), ends[1]), node)
+    let step = Core.Step(op = .element, type = d.place_type(is.of, true))
+    fill(
+      &c, Settling.place(&c, d.pure(step, stack([to.value, d.counter(at)])), is.of, true), found, node
+    ) else { return }
+    d.again(at)
+    d.end()
+    let _ = d.close(at, [])
+    return
+  }
+  if found.is == .made and found.type == to.type {
+    put_made(&c, to, found) else { return }
+    return
+  }
+  // Inside `migrate` a place of the state before is taken as it lies, where its type is the one of now.
+  if found.is == .place and (found.type == to.type or (c.older != 0 and Successors.are_same(&c.s, found.type, to.type))) {
+    if c.s.row(to.type).traits & .peopled != .none and not is_copied_whole(&c, to.type) {
+      c.s.tell(
+        .T048,
+        node,
+        "A value containing a population cannot be copied\nhelp: Access the members in place.",
+        "",
+        "",
+      )
+      return
+    }
+    let _ = d.put(Core.Step(op = .copy, type = to.type), stack([to.value, found.value]))
+    return
+  }
+  let has = c.s.row(if found.is == .made or found.is == .place then found.type else c.s.desk.unknown)
+  if is.form == .record and has.is.form == .record and has.traits & .in_place != .none {
+    c.s.tell(
+      .T011,
+      node,
+      "This value must be `{a}`, but `{b}` contains an array and cannot pass by value\nplaceholder: {a}()",
+      Typing.told(&c.s, to.type),
+      Typing.told(&c.s, found.type),
+    )
+    return
+  }
+  Operators.mismatch(&c, found, to.type, node)
+}
+
+// Whether how long a place of [type] is hangs on something left open, as an array with an open length or a struct
+// with arrays of what is open does. A view of what is open with a known length is written by its elements.
+positional fn is_length_open(c: &Writing.Writer, type: u32) -> bool {
+  let row = c.s.row(type)
+  let is_run = row.is.form == .array or row.is.form == .view
+  if row.traits & .open == .none or not (is_run or row.traits & .in_place != .none) { return false }
+  return not (is_run and row.is.by == 0 and c.s.row(row.is.of).traits & .in_place == .none)
+}
+
+// Whether a value of [type], which contains a population, is copied whole all the same. The names of the members are of
+// that one place, so a copy would have members without names. That is no loss for a population that is a field of the
+// state, for the whole state, or in a `migrate`, where what is copied is gone after it.
+positional fn is_copied_whole(c: &Writing.Writer, type: u32) -> bool {
+  let is = c.s.row(type).is
+  let role = (c.s.m.functions.get(c.function) else Modules.Function()).role
+  if type == c.s.m.state or role == .migrate { return true }
+  return is.form == .population and not any(for byte in c.s.text(is.name) { byte == '.' })
+}
+
+export positional fn array_from(
+  c: &Writing.Writer,
+  to: Writing.Found,
+  found: Writing.Found,
+  node: u32,
+) {
+  let d = &c.draft
+  let is = c.s.row(to.type).is
+  let same = found.is == .place and (found.type == to.type or c.s.row(found.type).same == c.s.row(to.type).same)
+  if same {
+    let _ = d.put(Core.Step(op = .copy, type = to.type), stack([to.value, found.value]))
+    return
+  }
+  // Elements that are written were read as a view by now ([wants_elements]).
+  if found.is == .waiting and c.s.kind(found.node) == .List {
+    c.s.tell(
+      .T001,
+      node,
+      "The array has a different element type or length\nhelp: Match both to the declaration.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return
+  }
+  let own = if found.is == .constant then Constants.value_of(&c, found, node) else found
+  let from = c.s.row(own.type).is
+  if (own.is == .value or own.is == .place) and (from.form == .view or from.form == .array) {
+    let view = Settling.view_in(
+      &c,
+      own,
+      c.s.typed(Types.Type(form = .view, marks = .sized, of = is.of, count = is.count, by = is.by)),
+      node,
+    )
+    if view == nowhere { return }
+    let _ = d.put(Core.Step(op = .move_elements, type = is.of), stack([to.value, d.atom(view, 0), c.elements(to.type)]))
+    return
+  }
+  // One value for all, also for those of the arrays in it.
+  let cell = cell_of(&c, to.type)
+  let made = Settling.stored(&c, own, cell, node)
+  if made == nowhere {
+    if not d.is_dead { c.s.missed(node) }
+    return
+  }
+  let long = c.s.plain(.u64)
+  var count = c.elements(to.type)
+  var of = is.of
+  while c.s.row(of).is.form == .array bound Writing.most_nested {
+    count = d.pure(Core.Step(op = .multiply, type = long), stack([count, c.elements(of)]))
+    of = c.s.row(of).is.of
+  }
+  let _ = d.put(Core.Step(op = .fill, type = cell), stack([to.value, made, count]))
+}
+
+// ---- A struct by its members
+
+/// What stands between the members of `T(a = .., b = ..)`.
+export struct Members {
+  node: u32 = nowhere
+  type: u32 = 0
+  opens: [u32] = []
+  taken: &[Writing.Taken] = []  /// What stands for each member.
+  order: [u64] = []         /// The members in the order in which their parts are read.
+  seen: Opens.Taking
+  is_right: bool = true
+  is_built: bool = false    /// Whether it lies nowhere yet, so that only a place can take it.
+  is_done: bool = false     /// Whether [made] is all of it,
+  unread: bool = false      /// and the arguments are read all the same, for what is told of them.
+  made: Writing.Found = Writing.Found()
+}
+
+/// Begins the struct [type] with the arguments [args] in [node]. With [is_said] the place says all of the type.
+export positional fn begins_members(c: &Writing.Writer, node: u32, args: u32, type: u32, is_said: bool) -> Members {
+  let parts = c.s.parts(type)
+  let state = stack(Members)
+  state.node = node
+  state.type = type
+  state.taken = Calling.room(&c, length(parts))
+  state.is_built = c.s.row(type).traits & .in_place != .none
+  if not Calling.members_given(&c, node, args, type, state.taken) {
+    state.is_done = true
+    state.unread = true
+    state.made = c.broken()
+    return state
+  }
+  if not state.is_built and not is_said { state.opens = Calling.opens_of(&c, type) }
+  state.seen.begin(&c.s.desk, length(state.opens))
+  state.order = Calling.written_order(&c, state.taken)
+  return state
+}
+
+/// What the part of the member [nth] is wanted as. A member that no argument gives has no part.
+export positional fn wants_member(c: &Writing.Writer, state: &Members, nth: u64) -> u32 {
+  let part = c.s.parts(state.type)[nth] else { return 0 }
+  let node = (state.taken[nth] else Writing.Taken()).node
+  // Nobody gives a population a value, so none is wanted of it ([member_given] tells it).
+  if c.s.row(part.type).is.form == .population { return 0 }
+  if state.is_built and c.s.row(part.type).traits & .in_place != .none {
+    let is = c.s.row(part.type).is
+    return Settling.wants_whole(&c, node, if is.form == .array then cell_of(&c, part.type) else part.type)
+  }
+  if length(state.opens) != 0 and Opens.is_open(&c.s.desk, part.type) {
+    // Where only the number of lanes is open, brackets say it, and the member the type of each lane.
+    let is = c.s.row(part.type).is
+    let inner = if node == nowhere then nowhere else Typing.ungrouped(&c.s, node)
+    if is.form != .plain or inner == nowhere or c.s.kind(inner) != .Group { return 0 }
+    return Operators.spread(&c, part.type, Calling.lanes_in(&c, inner))
+  }
+  return Settling.wants_whole(&c, node, part.type)
+}
+
+/// Takes what the part of the member [nth] gave.
+export positional fn member_given(c: &Writing.Writer, state: &Members, nth: u64, given: Writing.Found) {
+  let part = c.s.parts(state.type)[nth] else { return }
+  let one = &state.taken[nth] else { return }
+  if Waiting.is_script(&c, part.type) {
+    if given.is != .broken { Waiting.not_written(&c, one.node, part.type) }
+    state.is_right = false
+    return
+  }
+  if c.s.row(part.type).is.form == .population {
+    if given.is != .broken {
+      c.s.tell(.T048, one.node, "A population starts without members\nhelp: Use `add` to create a member.", "", "")
+    }
+    state.is_right = false
+    return
+  }
+  if state.is_built and c.s.row(part.type).traits & .in_place != .none {
+    one.found = given
+    if one.found.is == .broken { state.is_right = false }
+    return
+  }
+  if length(state.opens) == 0 or not Opens.is_open(&c.s.desk, part.type) {
+    one.value = Settling.stored(&c, given, part.type, one.node)
+    if one.value == nowhere { state.is_right = false }
+    return
+  }
+  one.found = Settling.value(&c, given, one.node)
+  if one.found.is == .constant { one.found = Constants.value_of(&c, one.found, one.node) }
+  if one.found.is == .broken { state.is_right = false }
+  state.seen.reads(&c.s.desk, part.type, one.found.type, 2)
+  Calling.reads_list(&c, &state.seen, part.type, one.found)
+}
+
+/// The struct, once all of its parts are there.
+export positional fn members(c: &Writing.Writer, state: &Members) -> Writing.Found {
+  if state.is_done { return state.made }
+  if not state.is_right { return c.broken() }
+  let d = &c.draft
+  let node = state.node
+  let type = state.type
+  let opens = state.opens
+  let taken = state.taken
+  if state.is_built {
+    c.work.push(&c.makings, Writing.Making(type = type, taken = taken))
+    return Writing.Found(is = .made, type = type, at = sat(c.makings.count - 1), node = node)
+  }
+  let parts = c.s.parts(type)
+  var made_type = type
+  if length(opens) > 0 {
+    if not Calling.members_say(&c, node, type, &state.seen) { return c.broken() }
+    made_type = Opens.closed(&c.s.desk, type, state.seen.given, node)
+  }
+  let now = c.s.parts(made_type)
+  let atoms = stack(Lists.List(u32))
+  for k in 0..length(now) {
+    let one = taken[k] else { break }
+    let is_open = length(opens) > 0 and Opens.is_open(&c.s.desk, (parts[k] else Types.Part()).type)
+    let own = if one.node == nowhere then Constants.begun(&c, now[k])
+        else if is_open then Settling.stored(&c, one.found, now[k].type, one.node)
+        else one.value
+    if own == nowhere { return c.broken() }
+    for m in 0..length(d.atoms_of(now[k].type)) { d.room.push(&atoms, d.atom(own, sat(u32(m)))) }
+  }
+  let at = d.make_fresh(made_type, atoms.used())
+  Keeping.made(&c, at, made_type, node)
+  return Operators.value(&c, at, made_type)
+}
+
+// ---- `T(..)`
+
+/// What `T(..)` of a declared type is.
+export enum Builds {
+  broken      /// Told. The arguments are read all the same.
+  variant     /// The number of an enum: [numbered].
+  address     /// A struct at an address: [at_address].
+  record      /// A struct by its members: [begins_members].
+}
+
+export struct Call { what: Builds = .broken type: u32 = 0 is_said: bool = false made: Writing.Found = Writing.Found() }
+
+/// What the call [node] of the type that is declared [at] in the module [home] makes, where a [want] is due.
+export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, want: u32) -> Call {
+  let m = &c.s.home_of(home)[0] else { return Call(made = c.broken()) }
+  let own = m.declared.get(at) else { return Call(made = c.broken()) }
+  let args = c.s.part(node, 1)
+  if own.state == .broken or not c.s.is_known(own.type) { return Call(made = c.broken()) }
+  let is = c.s.row(own.type).is
+  if is.form == .choice { return Call(what = .variant, type = own.type) }
+  if is.form != .record {
+    return Call(made = Designating.no_value(&c, c.s.first(node), Modules.Meaning(means = .type)))
+  }
+  if c.s.count(args) == 1 and not Calling.is_named_argument(&c, c.s.first(args)) {
+    // One whose members go by their order is meant by a pointer alone, which none of them is in front.
+    let by_order = is.marks & .positional != .none
+    if not by_order or (c.s.m.is_raw and c.s.row(Calling.hint(&c, c.s.first(c.s.first(args)))).is.kind == .ptr) {
+      return Call(what = .address, type = own.type)
+    }
+  }
+  var type = own.type
+  if own.opens != 0 {
+    // `Lists.List(u32)` alone is a type, and the members say what it leaves open otherwise.
+    // Where `stack` says only the name, the place has the declared type itself, which says nothing of what that leaves
+    // open. In a function that leaves a type open the same type says its own.
+    let around = c.s.m.functions.get(c.function) else Modules.Function()
+    if c.s.row(want).is.form == .record and (want != own.type or around.opens != 0)
+        and Opens.is_one(&c.s.desk, want, own.type) {
+      return Call(what = .record, type = want, is_said = true)
+    }
+  } else if own.lanes != 0 {
+    // One of a family with as many lanes as the place says, or as what its members are given.
+    let is_said = c.s.row(want).is.home == is.home
+        and any(for it in m.declared.used() { it.node == own.node and it.type == want })
+    let is_one = first(for it in m.declared.used() where it.node == own.node and takes_lanes(&c, it.type, args) {
+      it.type
+    }) else own.type
+    type = if is_said then want else is_one
+    // With neither there is nothing to say how many.
+    if not is_said and c.s.count(args) == 0 {
+      c.s.tell(
+        .T041,
+        node,
+        "The lane count of `{a}` is unknown\nhelp: Specify it in an argument or result type.\nplaceholder: 0",
+        c.s.word(c.s.first(node), 0),
+        "",
+      )
+      return Call(made = c.broken())
+    }
+  }
+  return Call(what = .record, type = type)
+}
+
+/// The struct [type] at the address that the one argument gave as [given].
+export positional fn at_address(c: &Writing.Writer, node: u32, type: u32, given: Writing.Found) -> Writing.Found {
+  let d = &c.draft
+  let one = c.s.first(c.s.part(c.s.part(node, 1), 0))
+  let found = Settling.settled(&c, Settling.value(&c, given, one), c.s.plain(.ptr), one)
+  if found.is == .broken { return found }
+  if found.is != .value or Operators.kind_of(&c, found.type) != .ptr {
+    Calling.unnamed_members(&c, node, type)
+    return c.broken()
+  }
+  Rooms.needs_raw(&c.s, node, c.s.kept.joined(["`", Typing.told(&c.s, type), "(...)`"]))
+  if c.s.row(type).traits & .holds_view != .none {
+    c.s.tell(
+      .T031,
+      node,
+      "`{a}` contains a view\nhelp: Pass the struct instead of its address.\nplaceholder: stack({a})",
+      Typing.told(&c.s, type),
+      "",
+    )
+    return c.broken()
+  }
+  if Addressing.in_cell(&c, found.value, i64(c.s.row(type).bytes), type, one) { return c.broken() }
+  let step = Core.Step(op = .place_at, type = d.place_type(type, true))
+  return Settling.place(&c, d.pure(step, stack([found.value])), type, true)
+}
+
+// ---- A variant
+
+/// What stands around the one part that a variant holds.
+export struct Holding {
+  type: u32 = 0
+  nth: u32 = 0
+  one: u32 = nowhere        /// The part, which is read where [is_done] says nothing else,
+  wants: u32 = 0            /// and what it is wanted as.
+  is_done: bool = true
+  unread: bool = false      /// Whether the arguments are read all the same, for what is told of them.
+  made: Writing.Found = Writing.Found()
+}
+
+/// Begins the variant that the name behind the dot in [node] names, of the enum [type], with the arguments [args] or
+/// none.
+export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, type: u32) -> Holding {
+  let state = stack(Holding(type = type))
+  let d = &c.draft
+  let is = c.s.row(type).is
+  let name = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  if is.form != .choice {
+    if c.s.is_known(type) { Naming.no_enum(&c.s, node, type) }
+    state.made = c.broken()
+    return state
+  }
+  let run = c.s.run(name)
+  let parts = c.s.parts(type)
+  let nth = first_position(for one in parts where one.name == run) else {
+    Naming.no_variant(&c.s, node, type, name)
+    state.made = c.broken()
+    return state
+  }
+  let part = parts[nth]
+  let atoms = d.atoms_of(type)
+  if length(atoms) == 1 {
+    // It is a number alone.
+    if args != nowhere {
+      Rooms.holds_nothing(&c, args, name)
+      state.made = c.broken()
+      return state
+    }
+    state.made = Operators.value(&c, d.number_in(type, Settling.number_of(&c, type, nth), 0), type)
+    return state
+  }
+  if part.type == 0 {
+    if args != nowhere {
+      Rooms.holds_nothing(&c, args, name)
+      state.made = c.broken()
+      return state
+    }
+    state.made = Operators.value(&c, d.variant(type, nth, []), type)
+    return state
+  }
+  if args == nowhere or c.s.count(args) != 1 or Calling.is_named_argument(&c, c.s.first(args)) {
+    Rooms.payload(&c, node, args)
+    state.made = c.broken()
+    return state
+  }
+  state.nth = sat(u32(nth))
+  state.one = c.s.first(c.s.first(args))
+  state.wants = Settling.wants_whole(&c, state.one, part.type)
+  state.is_done = false
+  return state
+}
+
+/// The variant, whose part gave [given].
+export positional fn variant(c: &Writing.Writer, state: &Holding, given: Writing.Found) -> Writing.Found {
+  let d = &c.draft
+  let type = state.type
+  let nth = state.nth
+  let part = c.s.parts(type)[nth] else { return c.broken() }
+  let made = Settling.stored(&c, given, part.type, state.one)
+  if made == nowhere { return c.broken() }
+  let all = stack(Lists.List(u32))
+  for k in 0..length(d.atoms_of(part.type)) { d.room.push(&all, d.atom(made, sat(u32(k)))) }
+  return Operators.value(&c, d.variant(type, nth, all.used()), type)
+}
+
+/// The type as which the one argument of `T(x)` of an enum with numbers is read, or 0 where the call is wrong, which
+/// is told. Then the arguments are read for what is told of them.
+export positional fn wants_number(c: &Writing.Writer, node: u32, type: u32, args: u32) -> u32 {
+  let is = c.s.row(type).is
+  if is.marks & (.numbered | .set) == .none {
+    c.s.tell(
+      .T038,
+      node,
+      "The variants of `{a}` have no numbers\nhelp: Name a variant, or give each variant a number.",
+      Typing.told(&c.s, type),
+      "",
+    )
+    return 0
+  }
+  if c.s.count(args) != 1 {
+    Calling.one_argument(&c, node, args, Typing.told(&c.s, type))
+    return 0
+  }
+  return Settling.wants_whole(&c, c.s.first(c.s.first(args)), c.s.plain(is.kind))
+}
+
+/// The variant with the number that [given] is.
+export positional fn numbered(c: &Writing.Writer, node: u32, type: u32, given: Writing.Found) -> Writing.Found {
+  let d = &c.draft
+  let is = c.s.row(type).is
+  let one = c.s.first(c.s.first(c.s.part(node, 1)))
+  let made = Settling.stored(&c, given, c.s.plain(is.kind), one)
+  if made == nowhere { return c.broken() }
+  if let number = d.constant(made) {
+    if is.marks & .set != .none or Rooms.has_number(&c, type, number) {
+      return Operators.value(&c, d.number_in(type, number, 0), type)
+    }
+  }
+  if is.marks & .set == .none {
+    if one_run(&c, type) {
+      let _ = d.check(.fits, stack([made]), type, node, c.fails)
+    } else {
+      let holds = is_named_number(&c, type, made)
+      let _ = d.check(.holds, stack([holds]), c.s.plain(.bool), node, c.fails)
+    }
+  }
+  return Operators.value(&c, d.pure(Core.Step(op = .raw, type = type), stack([made])), type)
+}
+
+// Whether the numbers of the enum [type] follow each other in the order of its variants, so that the two ends of them
+// say which numbers it has.
+positional fn one_run(c: &Writing.Writer, type: u32) -> bool {
+  var before = Edges.End()
+  var has_before = false
+  for one in c.s.parts(type) {
+    let number = c.s.number_in_run(one.number)
+    if has_before and number.near() != sat(before.near() + 1) { return false }
+    before = number
+    has_before = true
+  }
+  return true
+}
+
+// Whether a variant of the enum [type] has the number [made]: it lies in one of the runs of numbers that follow each
+// other.
+positional fn is_named_number(c: &Writing.Writer, type: u32, made: u32) -> u32 {
+  let d = &c.draft
+  let parts = c.s.parts(type)
+  let of = d.type_of(made)
+  var all = nowhere
+  var low = Edges.End()
+  var high = Edges.End()
+  let count: u32 = min(length(parts), 65536)
+  for k in 0..=count {
+    let number = if k < count then c.s.number_in_run(parts[k].number) else Edges.End()
+    if k > 0 and (k == count or number.near() != sat(high.near() + 1)) {
+      let bool_type = c.s.plain(.bool)
+      let from = d.number_in(of, low, 0)
+      let above = d.pure(Core.Step(op = .at_least, type = bool_type), stack([made, from]))
+      let below = d.pure(Core.Step(op = .at_most, type = bool_type), stack([made, d.number_in(of, high, 0)]))
+      let within = d.pure(Core.Step(op = .bits_and, type = bool_type), stack([above, below]))
+      all = if all == nowhere then within
+          else d.pure(Core.Step(op = .bits_or, type = bool_type), stack([all, within]))
+      low = number
+    }
+    if k == 0 { low = number }
+    high = number
+  }
+  return all
+}
+
+// ---- Conversions
+
+/// What stands around the one part of a conversion.
+export struct Turning {
+  node: u32 = nowhere
+  type: u32 = 0
+  one: u32 = nowhere        /// The part, or none where the call is wrong: then its arguments are read, and no more.
+  wants: u32 = 0
+  sense: Writing.Sense = Writing.Sense()
+}
+
+/// Begins the conversion [node] with the arguments [args] to [type].
+export positional fn begins_convert(c: &Writing.Writer, node: u32, args: u32, type: u32) -> Turning {
+  let state = stack(Turning(node = node, type = type, sense = c.sense))
+  if c.s.count(args) != 1 or Calling.is_named_argument(&c, c.s.first(args)) {
+    Calling.one_argument(&c, node, args, Typing.told(&c.s, type))
+    return state
+  }
+  state.one = c.s.first(c.s.first(args))
+  let to = Operators.kind_of(&c, type)
+  c.sense.meets = to.is_integer()
+  c.sense.is_free = false
+  c.sense.ends = if to.is_integer() then Operators.bare(&c, type) else 0
+  state.wants = if to.is_fixed() then type else 0
+  return state
+}
+
+/// What the conversion makes of [given].
+export positional fn convert(c: &Writing.Writer, state: &Turning, given: Writing.Found) -> Writing.Found {
+  let type = state.type
+  let node = state.node
+  let one = state.one
+  if one == nowhere { return c.broken() }
+  let to = Operators.kind_of(&c, type)
+  let found = Settling.value(&c, given, one)
+  c.sense = state.sense
+  if found.is == .broken { return found }
+  let own = Settling.settled(&c, found, type, one)
+  let is_whole = own.is == .value
+      and Operators.lanes_of(&c, own.type) == 1
+      and Operators.kind_of(&c, own.type).is_integer()
+  if c.sense.cuts and is_whole and to.is_integer() and Operators.lanes_of(&c, type) == 1 {
+    // In a `wrap` nobody asks whether it fits. The source says the type, so what a `wrap` lost before is meant.
+    var meant = own
+    meant.is_cut = false
+    var low = cut(&c, meant, .wrap, type, node, one)
+    low.is_cut = false
+    return low
+  }
+  var made = Converting.made(&c, own, type, node, one)
+  made.is_quotient = own.is_quotient and to.is_integer()
+  return made
+}

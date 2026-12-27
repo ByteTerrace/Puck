@@ -1,0 +1,17 @@
+/// A `first` that finds none begins with nothing, and where what it looks for holds an address, the address of nothing
+/// is one too.
+module FoundNothingWithAnAddress
+
+struct Item { key: [u8] at: u32 }
+
+fn find(all: [Item], said: u32) -> u32 {
+  if let one = first(for item in all where item.at == said) { return 7 }
+  return 1
+}
+
+fn found(said: u32) -> u32 {
+  let all = stack([Item(key = "a", at = 0)])
+  return find(all = all, said = said)
+}
+
+example { found(said = 0) == 7 and found(said = 2) == 1 }

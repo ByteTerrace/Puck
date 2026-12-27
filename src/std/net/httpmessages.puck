@@ -66,8 +66,14 @@ export struct ResponseHead {
 
 // ---- Statuses
 
+/// The statuses that there can be. Those below [Status.ok] only say that a response is under way, but for one: behind
+/// it the connection speaks something else.
+export const least_status = 100
+export const greatest_status = 599
+const switching = 101
+
 /// The statuses that code here gives or tells apart, by their names in RFC 9110, section 15, and RFC 6585. A service
-/// can give any other from 100 to 599.
+/// can give any other from [least_status] to [greatest_status].
 export enum Status: u32 {
   ok = 200
   created = 201
@@ -172,10 +178,13 @@ export positional fn is_token(text: [u8]) -> bool {
   return text != "" and all(for c in text { is_token_letter(c) })
 }
 
+// The first byte behind the signs of ASCII.
+const delete = 0x7F
+
 /// Returns whether [text] can stand in a line of a head: it has no control byte but tabs. Bytes above 127 can stand
 /// there, and nobody says what they mean (RFC 9110, section 5.5).
 export positional fn is_line_text(text: [u8]) -> bool {
-  return all(for c in text { (c >= ' ' or c == '\t') and c != 127 })
+  return all(for c in text { (c >= ' ' or c == '\t') and c != delete })
 }
 
 // Reads a line up to its `\r\n`.
@@ -251,7 +260,7 @@ export positional fn read_request_head(head: [u8], to: &RequestHead) -> Fault {
   line.rest = read_line(&r) else { return .first_line }
   to.method = line.read_until(' ') else { return .first_line }
   to.target = line.read_until(' ') else { return .first_line }
-  if not is_token(to.method) or to.target == "" or any(for c in to.target { c <= ' ' or c > 126 }) {
+  if not is_token(to.method) or to.target == "" or any(for c in to.target { c <= ' ' or c >= delete }) {
     return .first_line
   }
   to.is_1_0 = line.rest == "HTTP/1.0"
@@ -273,12 +282,12 @@ export positional fn read_response_head(head: [u8], was_head: bool, to: &Respons
   // Many servers leave out the blank behind the status if no words follow.
   if line.rest != "" and not line.consume_prefix(" ") { return .first_line }
   let status = Texts.parse_u64(text = digits) else { return .first_line }
-  if status < 100 or status > 599 { return .first_line }
+  if status < least_status or status > greatest_status { return .first_line }
   to.status = u32(status)
   to.fields = without_end(r.rest) else { return .field_line }
   let fault = read_body(to.fields, to.is_1_0, &to.body)
   if fault != .none { return fault }
-  if was_head or status < 200 or status == 204 or status == 304 {
+  if was_head or status < u32(Status.ok) or status == u32(Status.no_content) or status == u32(Status.not_modified) {
     to.body = Body()
   } else if to.body.framing == .none {
     to.body.framing = .until_close
@@ -289,7 +298,9 @@ export positional fn read_response_head(head: [u8], was_head: bool, to: &Respons
 /// Returns whether the real response stands behind this one, which only says that it is under way (RFC 9110, section
 /// 15.2). A client passes over [most_interim] of them. The status 101 is none of these: behind it the connection speaks
 /// something else, which nobody asked for who did not send `Upgrade`.
-export positional fn is_interim(head: &ResponseHead) -> bool { return head.status < 200 and head.status != 101 }
+export positional fn is_interim(head: &ResponseHead) -> bool {
+  return head.status < u32(Status.ok) and head.status != switching
+}
 
 /// How many responses with [is_interim] a client passes over before it gives up.
 export const most_interim: u32 = 8

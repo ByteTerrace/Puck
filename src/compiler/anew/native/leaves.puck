@@ -1,0 +1,370 @@
+/// What all parts of the selection work on: the function that is chosen for, the registers that stand for each value of
+/// PIR, and the names that the code speaks of.
+///
+/// A value of PIR is a row of leaves, one for each register: a number of 128 bits has two, the low word first, a vector
+/// of 32 bytes or a `u32x4` has one, and any other vector one for each lane. A leaf can be a number or an address too,
+/// which takes no register until somebody reads it. So a constant costs no register and is never moved ahead of need.
+///
+/// A register of a whole number of less than 8 bytes holds it with zeros above if it has no sign. One with a sign is
+/// right in its low 4 bytes, and what lies above those is not said.
+module Leaves
+import Chips
+import Features
+import Hidden
+import Kinds
+import Lir
+import Lists
+import Operations
+import Pir
+import Selection
+import Spans
+import Supplies
+
+/// Whether [f], whose steps [body] shows, has to do with secrets: it takes or gives one, keeps a struct that has one in
+/// its frame, or calls a function that takes or gives one. [names] says what each symbol of [m] is.
+export positional fn has_secrets(m: &Pir.Module, names: [Selection.Entry], f: Pir.Function, body: &Pir.Body) -> bool {
+  if Hidden.is_signed(&m, f) { return true }
+  for step in body.steps {
+    if step.op == .stack and step.shape != 0 { return true }
+    if step.op != .call { continue }
+    let one = names[step.symbol] else Selection.Entry()
+    if one.what == .external {
+      if Hidden.is_signed_outside(m.externals.get(one.row) else Pir.External()) { return true }
+    } else if one.what == .function {
+      if Hidden.is_signed(&m, m.functions.get(one.row) else Pir.Function()) { return true }
+    }
+  }
+  return false
+}
+
+/// Some steps of bits on vectors that one instruction works out: what it reads, and its table ([Lir.Op.vector_table]).
+export struct Ternary { a: u32 = 0 b: u32 = 0 c: u32 = 0 table: u8 = 0 }
+
+/// The function that is chosen for.
+export struct Work {
+  chip: Chips.Chip             /// The processor that the code is chosen for.
+  room: Supplies.Supply
+  code: Lir.Code
+  body: Pir.Body
+  names: [Selection.Entry]
+  platform: Pir.Convention
+  executable: bool             /// Whether it is a program, which calls the system by itself.
+  features: Features.Features  /// What the processor has beside its oldest instructions.
+  hides: bool                  /// Whether it has to do with secrets.
+  spans: &[Spans.Span]         /// By value of PIR its leaves, in [leaves].
+  lows: &[i64]                 /// By value the least that it can be, and the most: [IselRanges].
+  highs: &[i64]
+  leaves: Lists.List(Lir.Arg)
+  uses: &[u32]                 /// By value how many operands read it.
+  folded: &[u32]               /// By value 1 if a table takes its step, and 2 and the place of its own in [tables].
+  tables: Lists.List(Ternary)
+  symbols: Lists.List(Selection.Symbol)
+  pooled: Lists.List(Selection.Pooled)
+  fault: Selection.Fault
+  outgoing: u32                /// The most slots that a call takes on the stack.
+  pointers: bool               /// Whether a call goes through an address that has to wait in the frame.
+  temp: bool                   /// Whether a vector is put together or taken apart in the frame.
+  differs: bool                /// Whether the other target gets other code.
+  erased: Lists.List(u32)      /// The buffers that zeros go over before the function returns.
+  hidden: Lists.List(Operations.Hidden)  /// The secret bytes of the buffers, as their types declare them.
+}
+
+/// Says why there is no code.
+export positional fn refuse(s: &Work, why: Selection.Fault) { if s.fault == .none { s.fault = why } }
+
+/// The type of the value [value] of PIR.
+export positional fn type_of(s: &Work, value: u32) -> Pir.Type { return (s.body.values[value] else Pir.Value()).type }
+
+/// Whether a vector of [type] lies in a vector register.
+export positional fn is_packed(type: Pir.Type) -> bool {
+  if type.lanes < 2 or not type.kind.is_integer() or type.kind.bytes() > 8 { return false }
+  let bytes = type.kind.bytes() * u32(type.lanes)
+  return bytes == 32 or bytes == 64 or (type.kind == .u32 and type.lanes == 4)
+}
+
+/// Whether [type] is a truth value for each lane of a vector of 64 bytes. It is one general register with a bit for each
+/// lane, which an instruction takes through a mask register.
+export positional fn is_mask(type: Pir.Type) -> bool { return type.kind == .bool and type.lanes >= 8 }
+
+/// Whether [kind] takes two words.
+export positional fn is_pair(kind: Kinds.Kind) -> bool { return kind.bytes() == 16 }
+
+/// The bytes that the processor works on for numbers of [kind]: 4 or 8.
+export positional fn size_of(kind: Kinds.Kind) -> u8 { return if kind.bytes() <= 4 then 4 else 8 }
+
+/// Whether the numbers of [kind] are compared and extended with their sign.
+export positional fn has_sign(kind: Kinds.Kind) -> bool {
+  let sort = kind.sort()
+  return sort == .signed or sort == .fixed or sort == .normal
+}
+
+/// Whether the processor has [asked]. Where it does not, one that has would get other code ([Work.differs]), so every
+/// choice of an instruction by a feature asks here.
+export positional fn has(s: &Work, asked: Features.Features) -> bool {
+  if Features.has(s.features, asked) { return true }
+  s.differs = true
+  return false
+}
+
+/// How many vector registers a packed vector of [type] takes on the processor at hand.
+export positional fn pieces(s: &Work, type: Pir.Type) -> u32 {
+  let bytes = type.kind.bytes() * u32(type.lanes)
+  var holds = u32(max(Chips.row(s.chip).vector_bytes, 16))
+  if bytes > holds and s.chip == .x64 and s.has(.avx512) { holds = 64 }
+  return if bytes > holds then bytes / holds else 1
+}
+
+/// How many leaves a value of [type] has.
+export positional fn count_of(s: &Work, type: Pir.Type) -> u32 {
+  if is_packed(type) { return s.pieces(type) }
+  if is_mask(type) { return 1 }
+  return u32(max(type.lanes, 1)) * (if is_pair(type.kind) then 2 else 1)
+}
+
+/// A new register for a leaf of [type].
+export positional fn new_leaf(s: &Work, type: Pir.Type) -> Lir.Arg {
+  if is_packed(type) {
+    let bytes = u8(min(type.kind.bytes() * u32(type.lanes) / max(s.pieces(type), 1), 64))
+    return s.code.reg(&s.room, true, bytes)
+  }
+  return s.code.reg(&s.room, type.kind == .float32, 8)
+}
+
+/// Gives the value [value] registers of its own.
+export positional fn define(s: &Work, value: u32) -> [Lir.Arg] {
+  let type = s.type_of(value)
+  let wide = is_packed(type) or is_mask(type)
+  if type.kind == .float16 or type.kind == .open or (type.lanes > 32 and not wide) { s.refuse(.kind) }
+  let at = s.leaves.count
+  for _ in 0..s.count_of(type) {
+    let made = s.new_leaf(type)
+    s.room.push(&s.leaves, made)
+  }
+  if let span = &s.spans[value] { span = Spans.since(at = at, end = s.leaves.count) }
+  return s.leaves_of(value)
+}
+
+/// Has the value [value] be [args], which take no step of their own.
+export positional fn set(s: &Work, value: u32, args: [Lir.Arg]) {
+  let at = s.leaves.count
+  s.room.push_all(&s.leaves, args)
+  if let span = &s.spans[value] { span = Spans.since(at = at, end = s.leaves.count) }
+}
+
+/// The leaves of [value].
+export positional fn leaves_of(s: &Work, value: u32) -> [Lir.Arg] {
+  let span = s.spans[value] else { return [] }
+  return span.of(s.leaves.used()) else []
+}
+
+/// Leaf [k] of [value]. A single number stands for every lane.
+export positional fn leaf(s: &Work, value: u32, k: u32) -> Lir.Arg {
+  let all = s.leaves_of(value)
+  return all[k] else (all[0] else Lir.Arg(what = .number))
+}
+
+/// The number of the symbol [name], which it gets here if the code has not named it yet.
+export positional fn named(s: &Work, sort: Selection.Sort, name: [u8], bytes: u32) -> u32 {
+  // A function speaks of few names, and most of them lately.
+  let all = s.symbols.used()
+  for j in 0..length(all) {
+    let k = length(all) - 1 - j
+    if all[k].sort == sort and all[k].name == name { return wrap(u32(k)) }
+  }
+  return s.room.put(&s.symbols, Selection.Symbol(name = s.room.copy(name), sort = sort, bytes = bytes))
+}
+
+/// The address of the symbol [symbol] as an operand.
+export positional fn address_of(symbol: u32, past: i32) -> Lir.Arg {
+  return Lir.Arg(what = .symbol, value = symbol, past = past)
+}
+
+/// Adds [ins], which defines one general register, and gives that.
+export positional fn make(s: &Work, ins: Lir.Ins, uses: [Lir.Arg]) -> Lir.Arg {
+  let made = s.code.word(&s.room)
+  let _ = s.code.add(&s.room, ins, [made], uses)
+  // Where the first operand ends here, its register saves a copy.
+  if let first = uses[0] { s.alike(made, first) }
+  return made
+}
+
+/// Says that a copy is saved if [a] and [b] share a register.
+export positional fn alike(s: &Work, a: Lir.Arg, b: Lir.Arg) {
+  if a.what != .value or b.what != .value { return }
+  let x: u32 = a.value
+  let y: u32 = b.value
+  if let one = &s.code.regs.used()[x] { if one.like == 0 { one.like = wrap(y + 1) } }
+  if let one = &s.code.regs.used()[y] { if one.like == 0 { one.like = wrap(x + 1) } }
+}
+
+/// The same for a vector register of [bytes].
+export positional fn make_vector(s: &Work, ins: Lir.Ins, bytes: u8, uses: [Lir.Arg]) -> Lir.Arg {
+  let made = s.code.reg(&s.room, true, bytes)
+  let _ = s.code.add(&s.room, ins, [made], uses)
+  return made
+}
+
+/// Adds [ins] that defines [defs].
+export positional fn put(s: &Work, ins: Lir.Ins, defs: [Lir.Arg], uses: [Lir.Arg]) {
+  let _ = s.code.add(&s.room, ins, defs, uses)
+}
+
+/// Gives each of [to] the value at the same place of [from], all at once.
+export positional fn moves(s: &Work, to: [Lir.Arg], from: [Lir.Arg]) {
+  if length(to) == 0 { return }
+  for k in 0..length(to) { s.alike(to[k], from[k] else Lir.Arg()) }
+  s.put(Lir.Ins(op = .moves), to, from)
+}
+
+/// [a] with its low [bytes] extended to `size` bytes.
+export positional fn extend(s: &Work, a: Lir.Arg, bytes: u32, signed: bool, size: u8) -> Lir.Arg {
+  // A number stays one: a division by it takes no division instruction only while it is one.
+  if a.what == .number and bytes >= 1 and bytes < 8 {
+    let mask = greatest(u64) >> (sat(64 - 8 * bytes) & 63)
+    let low = a.number & mask
+    let is_below = signed and low > mask >> 1
+    return Lir.number(if is_below then low | ~mask else low)
+  }
+  return s.make(Lir.Ins(op = .extend, size = size, signed = signed, number = i64(min(bytes, 8))), [a])
+}
+
+/// [a], which is of [kind], in all 8 bytes of a register.
+export positional fn whole(s: &Work, a: Lir.Arg, kind: Kinds.Kind) -> Lir.Arg {
+  if kind.bytes() >= 8 or not has_sign(kind) { return a }
+  return s.extend(a, kind.bytes(), true, 8)
+}
+
+/// `op` of the two words [a] and [b] in [size] bytes: 0 add, 1 or, 4 and, 5 subtract, 6 xor.
+export positional fn alu(s: &Work, member: u8, size: u8, a: Lir.Arg, b: Lir.Arg) -> Lir.Arg {
+  // Adding, taking away and the bits of `or` and `xor` with 0 give the word itself. In 4 bytes they also clear what
+  // stands above, so there they are written.
+  if size == 8 and b.what == .number and b.number == 0 and member != 4 { return a }
+  return s.make(Lir.Ins(op = .alu, size = size, member = member), [a, b])
+}
+
+/// [a] shifted by [by]: [member] 0 left, 1 down with zeros, 2 down with the sign.
+export positional fn shifted(s: &Work, member: u8, size: u8, a: Lir.Arg, by: Lir.Arg) -> Lir.Arg {
+  return s.make(Lir.Ins(op = .shift, size = size, member = member), [a, by])
+}
+
+/// [yes] if [a] and [b], compared in [size] bytes, meet [cond], or else [no].
+export positional fn select(
+  s: &Work,
+  cond: Lir.Ins,
+  a: Lir.Arg,
+  b: Lir.Arg,
+  yes: Lir.Arg,
+  no: Lir.Arg,
+) -> Lir.Arg {
+  var ins = cond
+  ins.op = .select
+  return s.make(ins, [a, b, yes, no])
+}
+
+/// Calls the routine [name] with the words [args], which gives its results to [defs].
+export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], defs: [Lir.Arg]) {
+  let l = stack(Chips.locator(s.chip))
+  let at = s.code.places.count
+  for _ in 0..length(args) {
+    let place = l.take(.puck, .u64)
+    s.room.push(&s.code.places, place)
+  }
+  let taken = Spans.since(at = at, end = s.code.places.count)
+  let from = s.code.places.count
+  let gives = Chips.row(s.chip).results
+  for k in 0..length(defs) {
+    let register = gives[k] else { break }
+    s.room.push(&s.code.places, Operations.Place(number = register, in_register = true))
+  }
+  s.outgoing = max(s.outgoing, l.stacked)
+  let call = Lir.Call(
+    arguments = taken,
+    results = Spans.since(at = from, end = s.code.places.count),
+    target = s.named(.function, name, 1),
+  )
+  s.call(call, defs, args)
+}
+
+/// Adds the call [call].
+export positional fn call(s: &Work, call: Lir.Call, defs: [Lir.Arg], uses: [Lir.Arg]) {
+  let number = s.room.put(&s.code.calls, call)
+  s.put(Lir.Ins(op = .call, clobber = .after, call = number), defs, uses)
+}
+
+/// The kind of the word in which a value of [kind] is handed over.
+export positional fn word_of(s: &Work, kind: Kinds.Kind) -> Kinds.Kind {
+  if is_pair(kind) { return .u64 }
+  if kind == .fixed64 or kind == .unit64 { return .i64 }
+  if kind == .fixed32 { return .i32 }
+  if kind == .snorm16 { return .i16 }
+  if kind == .float16 or kind == .open or kind == .none { s.refuse(.kind) }
+  return kind
+}
+
+/// Puts behind [kinds] the kind of each word that a value of [type] is handed over in.
+export positional fn put_kinds(s: &Work, type: Pir.Type, kinds: &Lists.List(Kinds.Kind)) {
+  let kind = s.word_of(type.kind)
+  for _ in 0..u32(max(type.lanes, 1)) * (if is_pair(type.kind) then 2 else 1) { s.room.push(&kinds, kind) }
+}
+
+/// Puts behind [to] the words that hand [value] over, extended to 8 bytes as the convention asks (`spec/abi.md` §1).
+export positional fn hand(s: &Work, value: u32, to: &Lists.List(Lir.Arg)) {
+  let type = s.type_of(value)
+  if is_packed(type) {
+    s.temp = true
+    let per = max(u32(type.lanes) / max(s.pieces(type), 1), 1)
+    for k in 0..u32(type.lanes) {
+      let whole_of = s.leaf(value, k / per)
+      let ins = Lir.Ins(
+        op = .lane_get,
+        signed = type.kind.is_signed(),
+        disp = i32(type.kind.bytes()),
+        number = i64(k % per),
+      )
+      let made = s.make(ins, [whole_of])
+      s.room.push(&to, made)
+    }
+    return
+  }
+  let kind = s.word_of(type.kind)
+  for a in s.leaves_of(value) {
+    let made = if kind.bytes() < 8 then s.whole(a, kind) else a
+    s.room.push(&to, made)
+  }
+}
+
+/// Puts behind [to] a register for each word in which [value] comes from outside. [gather] makes vectors of them.
+export positional fn expect(s: &Work, value: u32, to: &Lists.List(Lir.Arg)) {
+  let type = s.type_of(value)
+  if not is_packed(type) {
+    let made = s.define(value)
+    s.room.push_all(&to, made)
+    return
+  }
+  let at = s.leaves.count
+  for _ in 0..type.lanes {
+    let made = s.code.word(&s.room)
+    s.room.push(&s.leaves, made)
+    s.room.push(&to, made)
+  }
+  if let span = &s.spans[value] { span = Spans.since(at = at, end = s.leaves.count) }
+}
+
+/// Puts the words of a packed [value] that [expect] made room for into its vector register.
+export positional fn gather(s: &Work, value: u32) {
+  let type = s.type_of(value)
+  if not is_packed(type) { return }
+  s.temp = true
+  let words = stack(Lists.List(Lir.Arg))
+  s.room.push_all(&words, s.leaves_of(value))
+  let made = s.define(value)
+  let per = max(u32(type.lanes) / max(s.pieces(type), 1), 1)
+  for p in 0..length(made) {
+    let from = min(u64(p) * per, words.count)
+    let part = words.used()[from..min(from + per, words.count)] else { break }
+    let to = made[p..=p] else { break }
+    // A register of 32 bytes has its upper half made only if the step says so.
+    let bytes: u8 = wrap(u8(min(per * type.kind.bytes(), 32)))
+    s.put(Lir.Ins(op = .lanes_build, size = bytes, disp = i32(type.kind.bytes())), to, part)
+  }
+}

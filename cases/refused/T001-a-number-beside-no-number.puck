@@ -1,0 +1,22 @@
+// A number without a type is none of what holds no single number: not a text, a `bool`, flags or lanes.
+module NumberBesideNoNumber
+
+flags F: u8 { x = 1 y = 2 }
+
+positional fn text(a: bool) -> u32 {
+  // says T001
+  let v = if a then "x" else 3
+  return 0
+}
+
+positional fn truth(a: bool, b: bool) -> u32 {
+  // says T001
+  let v = if a then b else 3
+  return 0
+}
+
+// says T001
+positional fn set(a: bool, s: F) -> F { return if a then s else 0 }
+
+// says T001
+positional fn lanes(a: bool, v: u32x4) -> u32x4 { return if a then v else 3 }

@@ -1,0 +1,623 @@
+/// The one frame that all passes over the steps of a function work on: its values as a pool in which equal ones are one,
+/// and its effects as short lists of what has to stay in order.
+///
+/// **Why this form.** A pass for each gain walks the code anew, finds uses, dominance and loops anew, and has to run
+/// again behind each other one, since each makes work for the others. Here a value that nothing but its operands decide
+/// has no place at all ([Node]): it floats, as in a sea of nodes, and is found by what it is. So equal values are one,
+/// what nobody needs is never written, and what a loop does not change leaves it, and none of the three is a pass.
+/// Whole equality saturation would keep every form of a value and choose at the end. Its acyclic form with one form for
+/// each value, the best that the rules know when it is made, gives nearly all of that for the time of one walk.
+/// A rule is a few lines in `Folds`, on nodes, and never looks at where a step stands.
+///
+/// **What stays in order** is an [Item]: a load, a store, a call, a check that can fail, a branch and a loop. They lie
+/// in [Region]s that stand in each other as in PIR (`spec/pir.md` §1), so dominance is the way up from a region, and
+/// needs no table.
+///
+/// **What holds only here.** `prove` and a few steps that may fail say something that a condition in front of them
+/// showed. Such a node is *pinned*: [Node.early] is the outermost region in which it may stand, and what is made of it
+/// stands no further out. A sum that is claimed to fit ([Pir.Mode.proved]) may stand further out, and then claims
+/// nothing (`Pourings`).
+///
+/// The cost is a look into one table for each value and a way up through the loops around it.
+module Pools
+import Evaluator
+import Kinds
+import Lists
+import Pir
+import Rewrites
+import Rules
+import Spans
+import Supplies
+
+export const nowhere: u32 = Pir.nowhere
+
+/// Between which numbers a value of one lane lies, in its steps, if that [is_known].
+export struct Range { is_known: bool = false low: i128 = 0 high: i128 = 0 }
+
+/// What an address leads to, by what it was made of.
+export enum Root: u8 {
+  other = 0        /// Something that nobody here knows.
+  buffer = 1       /// A buffer of the frame.
+  given = 2        /// What the function was handed, which was there before its buffers.
+  table = 3        /// Numbers that nobody writes.
+  cell = 4         /// A cell of the program.
+}
+
+/// A value. One of the kind `.nothing` without operands is given by an [Item] or a region, and one with an operand is
+/// the second answer of that ([Pir.has_carry]).
+export struct Node {
+  op: Pir.Op = .nothing
+  mode: Pir.Mode = .proved
+  traits: Pir.Traits = .none
+  root: Root = .other          /// Of an address.
+  uses: u32 = 0                /// How often the code that was read has it as an operand. A guess that only gains hang on.
+  is_pinned: bool = false      /// Whether it holds only in [early] and within.
+  type: Pir.Type = Pir.Type()
+  kids: Spans.Span = Spans.Span()   /// Its operands, in [Pool.kids].
+  extra: Spans.Span = Spans.Span()  /// The lanes of a constant or the ends of a `prove`, in [Pool.numbers].
+  number: i64 = 0
+  symbol: u32 = 0
+  shape: u32 = 0
+  holds: u32 = 0
+  mark: u32 = 0
+  item: u32 = nowhere          /// The item that gives it.
+  home: u32 = 0                /// What it claims holds in this region and within.
+  early: u32 = 0               /// The outermost region in which it can stand.
+  /// Of an address the value that it was made of by `offset` and `index`.
+  from: u32 = nowhere
+  slot: u32 = nowhere          /// Of the address of a buffer its number among the buffers.
+  range: Range = Range()       /// What is always so,
+  seen: Range = Range()        /// and what is so behind the conditions that hold now.
+  each: Range = Range()        /// Of a vector where each of its lanes always lies. [range] says nothing of one.
+  truth: u8 = 0                /// Whether it is known to hold now (1) or not to (2).
+  stands: u32 = nowhere        /// What stands for it now: a number that a condition says it is.
+  alias: u32 = nowhere         /// What stands for it everywhere, as the start of what a loop never changes.
+  /// Of a value that a branch gives, and that is one of two others by the condition [asks].
+  asks: u32 = nowhere
+  yes: u32 = nowhere
+  no: u32 = nowhere
+  next: u32 = nowhere          // The next one of its place in the table.
+}
+
+/// Steps that run one after another: a function, a side of a branch or the turn of a loop.
+export struct Region {
+  parent: u32 = nowhere
+  owner: u32 = nowhere         /// The item that it belongs to.
+  depth: u32 = 0               /// How many regions are around it,
+  loops: u32 = 0               /// and how many of them, itself among them, are loops.
+  is_loop: bool = false
+  is_open: bool = true         /// Whether the walk is in it. What stands in a closed one cannot be read any more.
+  /// Whether something in it can already have ended the program. What stands behind that is not certain to run in the
+  /// first turn.
+  is_barred: bool = false
+  acts: bool = false           /// Whether something in it does more than give values.
+  first: u32 = nowhere         /// Its items,
+  last: u32 = nowhere
+  params: Spans.Span = Spans.Span()  /// what it starts with,
+  ends: Spans.Span = Spans.Span()    /// and what it ends with, both in [Pool.kids].
+  until: u32 = nowhere         /// Of a loop the condition for another turn, or [nowhere].
+}
+
+/// A step that stays in order.
+export struct Item {
+  step: Pir.Step = Pir.Step()
+  reads: Spans.Span = Spans.Span()   /// Its operands, in [Pool.kids].
+  gives: Spans.Span = Spans.Span()   /// The nodes that it gives, there too. Of a loop as many as it carries.
+  region: u32 = 0
+  next: u32 = nowhere
+  side: u32 = nowhere                /// The regions of a branch or a loop.
+  other: u32 = nowhere
+  gives_only: bool = false           /// Whether nobody misses it if nobody reads what it gives.
+  is_gone: bool = false
+  is_live: bool = false
+}
+
+/// What a condition changed, to take back.
+export struct Undone { node: u32 = 0 seen: Range = Range() truth: u8 = 0 stands: u32 = nowhere }
+
+/// What stands for the nodes from [from] up to [to] while the walk is in a side of a branch again that it had left:
+/// [now], by their distance from [from].
+export struct Moves { from: u32 = 0 to: u32 = 0 now: [u32] = [] }
+
+/// The rules of the operators, which `puckc proofs` proves for every input (`src/std/maths/operatorrules.puck`), and
+/// of each operation those that begin with it.
+export struct Table {
+  terms: Lists.List(Rules.Term)
+  rows: Lists.List(u32)              /// Where each rule begins in [terms], all of one operation beside each other,
+  of: Lists.List(Spans.Span)         /// and by the number of the operation which of these are its own.
+}
+
+export struct Pool {
+  room: Supplies.Supply
+  table: &[Table]                    /// The rules, alone in a view.
+  around: Lists.List(Rewrites.Node)  /// What a rule sees around the value that is made,
+  shown: Lists.List(u32)             /// the node that each of these is, or [nowhere],
+  opened: Lists.List(bool)           /// and whether it says of what it is made.
+  module: &[Pir.Module]             /// The module whose tables are read, alone in a view.
+  nodes: Lists.List(Node)
+  kids: Lists.List(u32)
+  numbers: Lists.List(u128)
+  regions: Lists.List(Region)
+  items: Lists.List(Item)
+  here: u32                         /// The region that the walk is in.
+  mark: u32                         /// Where the step that is read comes from.
+  heads: &[u32]                     // The first node of each place in the table, less one.
+  held: u32                         // How many nodes are in it.
+  undone: Lists.List(Undone)
+  moves: Lists.List(Moves)          /// The outermost first.
+}
+
+/// Has [p] hold the region of a function and nothing else, in memory of [p.room], which is open.
+export positional fn begin(p: &Pool, m: &[Pir.Module], steps: u64) {
+  p.module = m
+  p.nodes = Lists.List(memory = [])
+  p.kids = Lists.List(memory = [])
+  p.numbers = Lists.List(memory = [])
+  p.regions = Lists.List(memory = [])
+  p.items = Lists.List(memory = [])
+  p.undone = Lists.List(memory = [])
+  p.moves = Lists.List(memory = [])
+  p.around = Lists.List(memory = [])
+  p.shown = Lists.List(memory = [])
+  p.opened = Lists.List(memory = [])
+  p.held = 0
+  p.here = 0
+  p.mark = 0
+  var places: u64 = 256
+  while places < steps and places < 1 << 24 bound 32 { places = places * 2 }
+  p.heads = p.room.zeros(places)
+  p.room.push(&p.regions, Region())
+}
+
+export positional fn node(p: &Pool, n: u32) -> Node { return p.nodes.get(n) else Node() }
+
+export positional fn type(p: &Pool, n: u32) -> Pir.Type { return p.node(n).type }
+
+export positional fn region(p: &Pool, r: u32) -> Region { return p.regions.get(r) else Region() }
+
+/// The nodes of a list.
+export positional fn listed(p: &Pool, span: Spans.Span) -> [u32] { return span.of(p.kids.used()) else [] }
+
+/// The operand [nth] of [n], or [nowhere].
+export positional fn kid(p: &Pool, n: u32, nth: u32) -> u32 { return p.listed(p.node(n).kids)[nth] else nowhere }
+
+/// Whether [n] can be read in the region that the walk is in.
+export positional fn is_seen(p: &Pool, n: u32) -> bool { return p.region(p.node(n).early).is_open }
+
+/// The outermost region in which what [kids] decide alone can stand.
+export positional fn early_of(p: &Pool, kids: [u32]) -> u32 {
+  var found: u32 = 0
+  var deep: u32 = 0
+  for n in kids {
+    let early = p.node(n).early
+    let depth = p.region(early).depth
+    if depth > deep {
+      deep = depth
+      found = early
+    }
+  }
+  return found
+}
+
+/// The outermost region in which what is certain to run here, and is made of what can stand in [early], runs too: the
+/// first turn of a loop is certain once its beginning is reached, as long as nothing in front ended the program.
+export positional fn outward(p: &Pool, early: u32) -> u32 {
+  var r = p.here
+  while r != early bound 4096 {
+    let region = p.region(r)
+    if not region.is_loop or region.is_barred { break }
+    r = region.parent
+  }
+  return r
+}
+
+/// Notes that something here can end the program.
+export positional fn bars(p: &Pool) {
+  var r = p.here
+  while r != nowhere bound 65536 {
+    let one = &p.regions.used()[r] else { return }
+    if one.is_barred { return }
+    one.is_barred = true
+    r = one.parent
+  }
+}
+
+/// Notes that something here does more than give values.
+export positional fn acts(p: &Pool) {
+  var r = p.here
+  while r != nowhere bound 65536 {
+    let one = &p.regions.used()[r] else { return }
+    if one.acts { return }
+    one.acts = true
+    r = one.parent
+  }
+}
+
+/// Puts [item] into [to] at the place [at], if that has it.
+export positional fn note(to: &[T], at: u64, item: T) where T in any { to[at] = item else { return } }
+
+// ---- Values
+
+positional fn mixed(hash: u64, by: u64) -> u64 { return wrap((hash ^ by) * 0x9e3779b97f4a7c15) ^ (hash >> 29) }
+
+positional fn hash_of(p: &Pool, like: &Node, kids: [u32], numbers: [u128]) -> u64 {
+  var h = mixed(u64(u8(like.op)) | (u64(u8(like.mode)) << 8) | (u64(u8(like.traits)) << 16), wrap(u64(like.number)))
+  h = mixed(h, u64(u8(like.type.kind)) | (u64(like.type.lanes) << 8) | (u64(like.symbol) << 32))
+  if like.shape != 0 or like.holds != 0 { h = mixed(h, u64(like.shape) | (u64(like.holds) << 32)) }
+  for n in kids { h = mixed(h, n) }
+  for n in numbers { h = mixed(mixed(h, wrap(u64(n))), u64(n >> 64)) }
+  return h ^ (h >> 32)
+}
+
+/// The node like [like] of [kids], with [numbers] for a constant or a `prove`. If there is one already it is that. What
+/// is pinned is only found where it holds.
+export positional fn ask(p: &Pool, like: &Node, kids: [u32], numbers: [u128]) -> u32 {
+  let h = hash_of(&p, &like, kids, numbers)
+  if u64(p.held) >= length(p.heads) { p.widen() }
+  let mask = length(p.heads)
+  if mask == 0 { return 0 }
+  var at = p.heads[h % mask]
+  while at != 0 bound greatest(u32) {
+    let n = at - 1
+    let one = &p.nodes.used()[n] else { break }
+    if one.op == like.op
+        and one.mode == like.mode
+        and one.traits == like.traits
+        and one.type == like.type
+        and one.number == like.number
+        and one.symbol == like.symbol
+        and one.shape == like.shape
+        and one.holds == like.holds
+        and p.listed(one.kids) == kids
+        and (one.extra.of(p.numbers.used()) else []) == numbers
+        and (not one.is_pinned or p.region(one.early).is_open) {
+      if not p.region(one.home).is_open { one.home = p.outward(one.early) }
+      return n
+    }
+    at = wrap(one.next + 1)
+  }
+  let row = stack(Node)
+  row = like
+  row.kids = p.room.put_all(&p.kids, kids)
+  row.extra = p.room.put_all(&p.numbers, numbers)
+  row.mark = p.mark
+  row.early = p.early_of(kids)
+  row.home = p.outward(row.early)
+  if like.is_pinned { row.early = row.home }
+  row.seen = like.range
+  row.next = wrap((p.heads[h % mask] else 0) - 1)
+  let made = p.room.put(&p.nodes, row)
+  note(&p.heads, h % mask, wrap(made + 1))
+  p.held = sat(p.held + 1)
+  return made
+}
+
+/// The node [op] of [kids] and nothing else, if there is one.
+export positional fn find(p: &Pool, op: Pir.Op, type: Pir.Type, kids: [u32]) -> u32? {
+  let like = stack(Node)
+  like = Node()
+  like.op = op
+  like.type = type
+  let h = hash_of(&p, &like, kids, [])
+  let mask = length(p.heads)
+  if mask == 0 { return none }
+  var at = p.heads[h % mask]
+  while at != 0 bound greatest(u32) {
+    let one = p.node(at - 1)
+    if one.op == op and one.type == type and p.listed(one.kids) == kids and not one.is_pinned { return at - 1 }
+    at = wrap(one.next + 1)
+  }
+  return none
+}
+
+// Makes the table four times as large.
+positional fn widen(p: &Pool) {
+  let wide = length(p.heads) * 4
+  if wide > 1 << 26 { return }
+  let heads: &[u32] = p.room.zeros(wide)
+  if length(heads) == 0 { return }
+  for n in 0..p.nodes.count {
+    let one = &p.nodes.used()[n] else { break }
+    if one.op == .nothing and one.kids.count == 0 { continue }
+    let h = hash_of(&p, &one, p.listed(one.kids), one.extra.of(p.numbers.used()) else [])
+    let at = h % length(heads)
+    one.next = wrap(heads[at] - 1)
+    heads[at] = n + 1
+  }
+  p.heads = heads
+}
+
+/// A value of [type] that an item or a region gives, in the region [r].
+export positional fn given(p: &Pool, type: Pir.Type, r: u32, item: u32) -> u32 {
+  let row = stack(Node)
+  row = Node()
+  row.type = type
+  row.early = r
+  row.home = r
+  row.item = item
+  row.range = full(type)
+  row.seen = row.range
+  return p.room.put(&p.nodes, row)
+}
+
+/// The constant of [type] whose lanes have the bits [lanes].
+export positional fn constant(p: &Pool, type: Pir.Type, lanes: [u128]) -> u32 {
+  let like = stack(Node)
+  like = Node()
+  like.op = .constant
+  like.type = type
+  if length(lanes) == 1 and full(type).is_known {
+    let is: i128 = Evaluator.number(type.kind, lanes[0]) else least(i128)
+    like.range = Range(is_known = true, low = is, high = is)
+  }
+  if type.lanes > 1 and full(lane(type)).is_known {
+    for k in 0..length(lanes) {
+      let is: i128 = Evaluator.number(type.kind, lanes[k]) else least(i128)
+      let own = Range(is_known = true, low = is, high = is)
+      like.each = if k == 0 then own else joins(like.each, own)
+    }
+  }
+  return p.ask(&like, [], lanes)
+}
+
+/// The constant of [type] whose lanes are all [number].
+export positional fn number(p: &Pool, type: Pir.Type, number: i128) -> u32 {
+  let bits = Evaluator.bits(type.kind, number)
+  if type.lanes <= 1 { return p.constant(type, [bits]) }
+  let all = stack([u128; 64])
+  let lanes = min(u32(type.lanes), 64)
+  for k in 0..lanes { all[k] = bits }
+  return p.constant(type, all[0..lanes])
+}
+
+export positional fn truth(p: &Pool, holds: bool) -> u32 {
+  return p.constant(Pir.single(kind = .bool), [if holds then 1 else 0])
+}
+
+export positional fn is_constant(p: &Pool, n: u32) -> bool { return p.node(n).op == .constant }
+
+/// The lanes of the constant [n], or nothing for what is none.
+export positional fn lanes(p: &Pool, n: u32) -> [u128] {
+  let one = p.node(n)
+  return if one.op == .constant then (one.extra.of(p.numbers.used()) else []) else []
+}
+
+/// The number that [n] is, if it is a constant of one lane whose range is known.
+export positional fn value(p: &Pool, n: u32) -> i128? {
+  let one = p.node(n)
+  if one.op != .constant or not one.range.is_known { return none }
+  return one.range.low
+}
+
+/// Whether [n] is the truth value [holds], as a constant.
+export positional fn is_truth(p: &Pool, n: u32, holds: bool) -> bool {
+  let one = p.node(n)
+  return one.op == .constant and one.type.kind == .bool and one.type.lanes <= 1
+      and one.range.low == (if holds then 1 else 0)
+}
+
+/// What stands for [n] here.
+export positional fn stand(p: &Pool, n: u32) -> u32 {
+  var at = n
+  while true bound 64 {
+    let one = p.node(at)
+    let to = if one.alias != nowhere then one.alias else one.stands
+    if to == nowhere {
+      let now = if p.moves.count == 0 then at else p.moved(at)
+      if now == at { return at }
+      at = now
+      continue
+    }
+    at = to
+  }
+  return at
+}
+
+/// The same, and for a truth value of which a condition says what it is that.
+export positional fn known(p: &Pool, n: u32) -> u32 {
+  let at = p.stand(n)
+  let truth = p.node(at).truth
+  return if truth == 0 then at else p.truth(truth == 1)
+}
+
+// What [n] is in the sides that the walk went back to.
+positional fn moved(p: &Pool, n: u32) -> u32 {
+  var at = n
+  for one in p.moves.used() { if at >= one.from and at < one.to { at = one.now[at - one.from] else at } }
+  return at
+}
+
+/// [n] without the claims around it: the same number, wherever it is read.
+export positional fn bare(p: &Pool, n: u32) -> u32 {
+  var at = n
+  while p.node(at).op == .prove bound 64 { at = p.kid(at, 0) }
+  return at
+}
+
+// ---- Ranges
+
+/// The numbers that one lane of [type] can be, for whole and fixed-point numbers of up to 64 bits, `i128` and truth
+/// values.
+export positional fn full(type: Pir.Type) -> Range {
+  if type.lanes != 1 { return Range() }
+  let kind = type.kind
+  if kind == .bool { return Range(is_known = true, low = 0, high = 1) }
+  if kind == .i128 { return Range(is_known = true, low = least(i128), high = greatest(i128)) }
+  let bytes = kind.bytes()
+  if bytes == 0 or bytes > 8 { return Range() }
+  if kind.sort() == .unsigned { return Range(is_known = true, high = (1i128 << (bytes * 8)) - 1) }
+  if kind.sort() != .signed and kind.sort() != .fixed { return Range() }
+  let half = 1i128 << (bytes * 8 - 1)
+  // The least number of the bits is none of these types (spec/arithmetic.md 2).
+  let has_least = kind != .fixed64 and kind != .fixed32
+  return Range(is_known = true, low = if has_least then -half else 1 - half, high = half - 1)
+}
+
+/// The type of one lane of [type].
+export positional fn lane(type: Pir.Type) -> Pir.Type { return Pir.single(kind = type.kind) }
+
+/// Between which numbers [n] always lies, or each of its lanes.
+export positional fn each(p: &Pool, n: u32) -> Range {
+  let one = p.node(n)
+  if one.type.lanes <= 1 { return one.range }
+  return if one.each.is_known then one.each else full(lane(one.type))
+}
+
+export positional fn meets(a: Range, b: Range) -> Range {
+  if not a.is_known { return b }
+  if not b.is_known { return a }
+  let both = Range(is_known = true, low = max(a.low, b.low), high = min(a.high, b.high))
+  // What contradicts itself stands where nothing gets.
+  return if both.low > both.high then a else both
+}
+
+export positional fn joins(a: Range, b: Range) -> Range {
+  if not a.is_known or not b.is_known { return Range() }
+  return Range(is_known = true, low = min(a.low, b.low), high = max(a.high, b.high))
+}
+
+export positional fn within(a: Range, b: Range) -> bool {
+  return a.is_known and b.is_known and a.low >= b.low and a.high <= b.high
+}
+
+/// Says that [n], which something gives, always lies in [range].
+export positional fn limit(p: &Pool, n: u32, range: Range) {
+  let one = &p.nodes.used()[n] else { return }
+  one.range = meets(one.range, range)
+  one.seen = meets(one.seen, range)
+}
+
+// ---- What conditions say
+
+/// How much was noted, for [forgets].
+export positional fn noted(p: &Pool) -> u32 { return p.undone.count }
+
+/// Takes back what was noted since [to].
+export positional fn forgets(p: &Pool, to: u32) {
+  while p.undone.count > to bound greatest(u32) {
+    let was = p.undone.pop() else { return }
+    let one = &p.nodes.used()[was.node] else { continue }
+    one.seen = was.seen
+    one.truth = was.truth
+    one.stands = was.stands
+  }
+}
+
+positional fn keeps(p: &Pool, n: u32) {
+  let one = p.node(n)
+  p.room.push(&p.undone, Undone(node = n, seen = one.seen, truth = one.truth, stands = one.stands))
+}
+
+// Notes that [n] lies in [range] here.
+positional fn narrows(p: &Pool, n: u32, range: Range) {
+  let one = p.node(n)
+  let now = meets(one.seen, range)
+  if now == one.seen or one.op == .constant { return }
+  p.keeps(n)
+  if let row = &p.nodes.used()[n] { row.seen = now }
+}
+
+/// Notes that the truth value [n] holds here, or that it does not.
+export positional fn learns(p: &Pool, n: u32, holds: bool) depth 24 bound 65536 {
+  let one = p.node(n)
+  if one.op == .constant or one.truth != 0 { return }
+  p.keeps(n)
+  if let row = &p.nodes.used()[n] { row.truth = if holds then 1 else 2 }
+  let a = p.kid(n, 0)
+  let b = p.kid(n, 1)
+  if one.op == .complement { learns(&p, a, not holds) else { return } }
+  if (one.op == .bits_and and holds) or (one.op == .bits_or and not holds) {
+    learns(&p, a, holds) else { return }
+    learns(&p, b, holds) else { return }
+  }
+  if one.op == .less {
+    let x = p.seen(a)
+    let y = p.seen(b)
+    if not x.is_known or not y.is_known { return }
+    if holds {
+      p.tells(a, Range(is_known = true, low = least(i128), high = sat(y.high - 1)))
+      p.tells(b, Range(is_known = true, low = sat(x.low + 1), high = greatest(i128)))
+    } else {
+      p.tells(a, Range(is_known = true, low = y.low, high = greatest(i128)))
+      p.tells(b, Range(is_known = true, low = least(i128), high = x.high))
+    }
+  }
+  if one.op == .equal {
+    let x = p.seen(a)
+    let y = p.seen(b)
+    if holds {
+      p.tells(a, y)
+      p.tells(b, x)
+      // Zero and minus zero are equal and not the same, so only other numbers stand for each other.
+      let is_same = p.is_constant(b) and not p.is_constant(a) and not p.type(a).kind.is_float()
+      if is_same and p.node(a).stands == nowhere {
+        p.keeps(a)
+        if let row = &p.nodes.used()[a] { row.stands = b }
+      }
+      return
+    }
+    let is = p.value(b) else { return }
+    if not x.is_known { return }
+    if x.low == is { p.tells(a, Range(is_known = true, low = sat(is + 1), high = greatest(i128))) }
+    if x.high == is { p.tells(a, Range(is_known = true, low = least(i128), high = sat(is - 1))) }
+  }
+}
+
+/// Notes that [n], and the number that it is a claim or a wider form of, lies in [range] here.
+export positional fn tells(p: &Pool, n: u32, range: Range) {
+  var at = n
+  for _ in 0..8 {
+    p.narrows(at, range)
+    let op = p.node(at).op
+    if op != .prove and op != .convert { return }
+    let kid = p.kid(at, 0)
+    // Only a whole number stays the same number in another type.
+    if op == .convert and (not p.type(kid).kind.is_integer() or not p.type(at).kind.is_integer()) { return }
+    at = kid
+  }
+}
+
+/// Between which numbers [n] lies here.
+export positional fn seen(p: &Pool, n: u32) -> Range { return p.node(n).seen }
+
+// ---- Regions and items
+
+/// Puts the item [row] at the end of the region [r], with [reads], and returns its number.
+export positional fn put(p: &Pool, row: &Item, reads: [u32], r: u32) -> u32 {
+  row.reads = p.room.put_all(&p.kids, reads)
+  row.region = r
+  row.next = nowhere
+  let made = p.room.put(&p.items, row)
+  let own = &p.regions.used()[r] else { return made }
+  if own.last == nowhere { own.first = made } else if let last = &p.items.used()[own.last] { last.next = made }
+  own.last = made
+  return made
+}
+
+/// Opens a region within the one that the walk is in, and goes there.
+export positional fn opens(p: &Pool, is_loop: bool) -> u32 {
+  let above = p.region(p.here)
+  let row = Region(
+    parent = p.here,
+    depth = sat(above.depth + 1),
+    loops = sat(above.loops + (if is_loop then 1 else 0)),
+    is_loop = is_loop,
+  )
+  let made = p.room.put(&p.regions, row)
+  if made != nowhere { p.here = made }
+  return made
+}
+
+/// Goes back to the region [r], which was closed last of those in the one that the walk is in.
+export positional fn opens_again(p: &Pool, r: u32) {
+  let one = &p.regions.used()[r] else { return }
+  one.is_open = true
+  p.here = r
+}
+
+/// Leaves the region [r] for the one around it.
+export positional fn closes(p: &Pool, r: u32) {
+  let one = &p.regions.used()[r] else { return }
+  one.is_open = false
+  p.here = one.parent
+}

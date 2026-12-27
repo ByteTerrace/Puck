@@ -9,6 +9,7 @@ raw module Proving
 import Arenas
 import Arrows
 import CacheDigests
+import Checkouts
 import Columns
 import Commands
 import Lists
@@ -20,6 +21,7 @@ import RuleDomains
 import RuleProofs
 import Rules
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Supplies
@@ -71,7 +73,7 @@ export positional fn proofs(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     if text == "" or (only != 0 and only != nth) { continue }
     let task = &tasks[some] else { break }
     if Rules.read(text = text, to = &task.terms, from = &m.room.from) != none or task.terms.count < 3 {
-      return Workspace.refuse(first = "cannot read the rule `", second = text, third = "`")
+      return Checkouts.refuse(first = "cannot read the rule `", second = text, third = "`")
     }
     wrap(some += 1)
     task.shell = u64(address(m))
@@ -84,7 +86,7 @@ export positional fn proofs(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   if not desk.open(by = &m.system, first = 1 << 27) { return 1 }
   RuleProofs.begin(&lemmas, &desk)
   desk.close()
-  let home = if asked == "" then Workspace.home(&m) else ""
+  let home = if asked == "" then Checkouts.home(&m) else ""
   let path = if home == "" or Commands.own_digest(&m) == "" then "" else m.room.joined([home, "/out/cache/rules"])
   let known = if path == "" then "" else (m.read_cached(path) else "")
   let all = stack(Lists.List(u64))
@@ -100,7 +102,7 @@ export positional fn proofs(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   let keys = stack(Lists.List(u8))
   for k in 0..some {
     let one = &tasks[k] else { break }
-    if one.is_short { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+    if one.is_short { return Checkouts.refuse(first = "the system gives no memory", second = "", third = "") }
     let is: RuleDomains.Verdict = if one.is_known then .whole else RuleDomains.verdict(&one.domain)
     if is == .whole {
       wrap(whole += 1)
@@ -115,7 +117,7 @@ export positional fn proofs(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   Shell.say_number(whole)
   Shell.say(" rules are proved for all types that they allow.\n")
   if is_wrong { return 1 }
-  let root = Workspace.home(&m)
+  let root = Checkouts.home(&m)
   if only != 0 or root == "" { return 0 }
   Shell.say("\n")
   let paths = stack([Shell.Path; 1])
@@ -197,11 +199,11 @@ positional fn lines(m: &Shell.Shell, paths: [Shell.Path], has_places: bool) -> u
   Workspace.open_library(&m, &library)
   let s = stack(Sessions.Session)
   if not s.open(by = &m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not Workspace.give(&m, &library, &s, paths) { return 2 }
+  if not SessionSources.give(&m, &library, &s, paths) { return 2 }
   if not SessionCache.check_here(&m, &s, false) {
-    return Workspace.refuse(first = "the system gives no memory to check that", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory to check that", second = "", third = "")
   }
   let is_wrong = Messages.say(&m, &s)
   let r = &m.room

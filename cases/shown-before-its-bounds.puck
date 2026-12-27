@@ -1,0 +1,37 @@
+/// What `[..]` shows is read before its index and its ends: a call in one of those writes the view anew, and the old
+/// one is still what is shown.
+module ShownBeforeItsBounds
+
+struct Holder { text: [u8] }
+
+fn turn(h: &Holder, to: [u8]) -> u64 {
+  h.text = to
+  return 1
+}
+
+fn element(h: &Holder) -> u8 {
+  h.text = "abc"
+  return h.text[turn(h = &h, to = "xyz")] else 0
+}
+
+fn from(h: &Holder) -> u8 {
+  h.text = "abc"
+  let t = h.text[turn(h = &h, to = "xyz")..] else ""
+  return t[0] else 0
+}
+
+fn through(h: &Holder) -> u8 {
+  h.text = "abc"
+  let t = h.text[0..turn(h = &h, to = "xyz") + 1] else ""
+  return t[1] else 0
+}
+
+fn main() -> i32 {
+  let h = stack(Holder(text = ""))
+  if element(h = &h) != 'b' { return 1 }
+  if from(h = &h) != 'b' { return 1 }
+  if through(h = &h) != 'b' { return 1 }
+  return 0
+}
+
+example { main() == 0 }

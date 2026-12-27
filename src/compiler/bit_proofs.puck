@@ -27,7 +27,7 @@ import Merged
 import Pir
 import Polynomials
 import Questions
-import Reports
+import ReportPlaces
 import Solver
 import Spans
 import Supplies
@@ -42,6 +42,9 @@ export const never: u32 = nowhere
 export struct Most {
   gates: u32 = 400000   /// The gates that it makes.
   quick: u64 = 20000    /// The steps of a proof before it is worth while to ask for one case after another.
+  /// Whether a function that another one calls stays as it is, and a loop: all that is known of such code is that it
+  /// gives the same for the same numbers. Code that does anything else is gone through as ever ([is_quiet]).
+  keeps_calls: bool = false
 }
 
 // The most steps of the code that make the gates.
@@ -178,6 +181,10 @@ export struct Walk {
   lines: Lists.List(Line)
   left: u32
   quick: u64                      // What [Most.quick] says.
+  keeps_calls: bool               // What [Most.keeps_calls] says, and the functions of which that holds by now.
+  stays: Lists.List(u32)
+  turned: Lists.List([u32])       // What each loop that stayed does ([told_loop]).
+  quiet: Lists.List(u32)          // Functions that do nothing but to give numbers ([is_quiet]).
   closed: [u32]                   // The bits whose gates nobody looks at now ([ask_closed]).
   only: u32                       // Which facts are asked with, each by the bit of its [Ways.Why], or 0 for all.
   cases: Lists.List(Case)         // What is known in the case that is asked for now.
@@ -302,11 +309,16 @@ positional fn watched(
     }
   }
   for limit in limits { lies(&w, limit) }
-  let _ = call(&m, &w, one.name, args.used(), true, watch) else false
+  let is_done = call(&m, &w, one.name, args.used(), true, watch) else false
   // Lines that the walk did not come to are not proved.
-  let all = count(for s in body.steps where s.op == .store and s.number == Reports.used_at)
+  let all = count(for s in body.steps where ReportPlaces.place_of(&body, s) == ReportPlaces.used_at)
   let why = if w.c.is_full then Why.gates else if w.left == 0 then Why.turns else w.why
   for _ in w.lines.count..all { w.c.room.push(&w.lines, Line(why = why)) }
+  // A test without a claim, whose condition is false for its types, was made for a version that is left out.
+  if is_done and all == 0 and any(for asked in w.asks.used() { asked == Circuits.no }) {
+    w.line_at = never
+    w.c.room.push(&w.lines, Line(outcome = .proved))
+  }
   // How far it looks is the same on every machine, so an answer that is missing for want of memory is none.
   if w.c.room.short or w.here.room.short or w.here.sums.room.short or w.is_cramped { room.mark_short() }
 }
@@ -328,6 +340,7 @@ export positional fn begin_at(w: &Walk, room: &Supplies.Supply, most: Most, desk
   w.is_small = length(desk) < desk_bytes
   w.left = most_steps
   w.quick = most.quick
+  w.keeps_calls = most.keeps_calls
   Circuits.begin(&w.c, most.gates)
   Ways.begin(&w.here, &room)
 }
@@ -1441,6 +1454,15 @@ positional fn region(
       let args = stack(Lists.List(Spans.Span))
       for v in reads { w.c.room.push(&args, value(&w, &f, v)) }
       if step.extra.count != 0 { return give_up(&w, .outside) }
+      let is_met = any(for symbol in w.stays.used() { symbol == step.symbol })
+      let is_kept = w.keeps_calls and (is_met or not f.is_test) and is_quiet(&m, &w, step.symbol)
+      if is_kept and not is_met { w.c.room.push(&w.stays, step.symbol) }
+      if is_kept {
+        leave_it(&w, &f, step, Pir.Step(op = .call, symbol = step.symbol), reads)
+        watch(what = .works, a = at, b = 0)
+        at = Pir.after(of = &f.body, at = at)
+        continue
+      }
       let is_done = call(&m, &w, step.symbol, args.used(), false, watch) else give_up(&w, .outside)
       if not is_done { return false }
       take(&w, &f, step)
@@ -1450,14 +1472,23 @@ positional fn region(
     } else if step.op == .switch {
       let is_done = switch(&m, &w, &f, step, reads, watch) else false
       if not is_done { return false }
+    } else if step.op == .loop and w.keeps_calls and keeps_loop(&m, &w, &f, step, reads) {
+      // Its results are any numbers then, the same ones for the same loop.
     } else if step.op == .loop {
       let is_done = loop(&m, &w, &f, step, reads, watch) else false
       if not is_done { return false }
     } else if step.op == .store {
       if not f.is_test { return give_up(&w, .memory) }
       let bit = Circuits.at(&w.c, value(&w, &f, reads[0] else nowhere), 0)
-      if step.number == Reports.asks_at { w.c.room.push(&w.asks, bit) }
-      if step.number == Reports.used_at { line(&w, bit, watch) }
+      let place = ReportPlaces.place_of(&f.body, step) else 0
+      if place == ReportPlaces.asks_at { w.c.room.push(&w.asks, bit) }
+      if place == ReportPlaces.used_at { line(&w, bit, watch) }
+    } else if step.op == .load and load_table(&m, &w, &f, step) {
+      // It has the element then.
+    } else if (step.op == .address or step.op == .index) and leads_to_table(&m, &f, step) {
+      // [load_table] asks for it.
+    } else if f.is_test and step.op == .offset {
+      // A place in the report, which nothing but [ReportPlaces.place_of] asks for.
     } else if step.region != 0 or not is_worked(step.op) or not work(&m, &w, &f, step, reads) {
       return give_up(&w, .memory)
     }
@@ -1469,7 +1500,7 @@ positional fn region(
 
 // Whether what [op] gives hangs on its operands alone, and it does nothing else.
 positional fn is_worked(op: Pir.Op) -> bool {
-  return op == .lookup or (op.within(.constant, .insert) and op != .enabled_state and op != .processor)
+  return op == .lookup or op == .reveal or (op.within(.constant, .insert) and op != .enabled_state and op != .processor)
 }
 
 // Gives the results of [step] what [Walk.out] has.
@@ -1632,10 +1663,133 @@ positional fn pass_by(w: &Walk, f: &Frame, nth: u32) {
   if nth == 0 { return }
   for at in own.first..own.end {
     let step = f.body.steps[at] else { return }
-    if step.op != .store or step.number != Reports.used_at { continue }
+    if ReportPlaces.place_of(&f.body, step) != ReportPlaces.used_at { continue }
     if w.lines.count == 0 { w.line_at = never }
     conclude(&w, Line(outcome = .proved))
   }
+}
+
+// Gives the results of [step] numbers of which nothing is known but that the same [code] gives the same for what it
+// [reads].
+positional fn leave_it(w: &Walk, f: &Frame, step: Pir.Step, code: Pir.Step, reads: [u32]) {
+  let all = operands(&w, &f, reads, 1, 0)
+  for k in 0..step.results.count {
+    let v = wrap(step.results.at + k)
+    let type = type_of(&f, v)
+    set(&w, &f, v, Unknowns.word(&w.unknowns, &w.c, code, k, all, type.kind, wrap(type.kind.width() * type.lanes)))
+  }
+}
+
+// Does so for a loop. Returns `false` where it has a step that this does not know how to tell.
+positional fn keeps_loop(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step, reads: [u32]) -> bool {
+  let from = stack(Lists.List(u32))
+  let code = told_loop(&m, &w, &f, step, &from) else { return false }
+  var nth: u32 = w.turned.count
+  for k in 0..w.turned.count { if (w.turned.get(k) else []) == code { nth = min(nth, k) } }
+  if nth == w.turned.count { w.c.room.push(&w.turned, code) }
+  let all = stack(Lists.List(u32))
+  w.c.room.push_all(&all, reads)
+  w.c.room.push_all(&all, from.used())
+  leave_it(&w, &f, step, Pir.Step(op = .loop, symbol = nth), all.used())
+  return true
+}
+
+// All that the loop [step] does, in numbers: two loops with the same ones give the same for the same numbers. A value
+// is told by when it comes up first, so nothing hangs on where the loop stands. Those from outside of it go to [from]
+// in that order.
+positional fn told_loop(
+  m: &Pir.Module,
+  w: &Walk,
+  f: &Frame,
+  step: Pir.Step,
+  from: &Lists.List(u32),
+) -> [u32]? {
+  let room = &w.c.room
+  let own = f.body.regions[step.region] else { return none }
+  let all = stack(Lists.List(u32))
+  let met = stack(Lists.List(u32))
+  room.push_all(&all, [u8(step.traits), wrap(u32(step.number)), wrap(u32(step.number >> 32)), step.results.count])
+  tell_new(&w, &f, own.params, &met, &all)
+  for at in own.first..own.end {
+    let one = f.body.steps[at] else { return none }
+    let is_call = one.op == .call and one.extra.count == 0 and is_quiet(&m, &w, one.symbol)
+    if one.op == .switch or (not is_call and not is_silent(&m, &f, one)) { return none }
+    room.push_all(&all, [u8(one.op), u8(one.mode), u8(one.traits), one.symbol, one.shape, one.operands.count])
+    room.push_all(&all, [wrap(u32(one.number)), wrap(u32(one.number >> 32)), one.extra.count])
+    if one.op == .constant or one.op == .prove {
+      for number in one.extra.each(f.body.numbers) {
+        for part in 0..4u32 { room.push(&all, wrap(u32(number >> (32 * part)))) }
+      }
+    } else if one.extra.count != 0 {
+      return none
+    }
+    for v in Pir.reads(of = &f.body, step = one) {
+      let is_there = any(for had in met.used() { had == v })
+      var nth: u32 = 0
+      if is_there {
+        while met.get(nth) != v bound nowhere { nth += 1 }
+      } else {
+        while nth < from.count and from.get(nth) != v bound nowhere { nth += 1 }
+        if nth == from.count { room.push(&from, v) }
+      }
+      room.push(&all, wrap(2 * nth + (if is_there then 1 else 0)))
+    }
+    for region in stack([one.region, one.other]) {
+      if region == 0 { continue }
+      let inner = f.body.regions[region] else { return none }
+      room.push_all(&all, [wrap(inner.first - own.first), wrap(inner.end - inner.first)])
+      tell_new(&w, &f, inner.params, &met, &all)
+    }
+    tell_new(&w, &f, one.results, &met, &all)
+  }
+  return all.used()
+}
+
+// Puts what the values [new] are behind [to], and these behind [met].
+positional fn tell_new(w: &Walk, f: &Frame, new: Spans.Span, met: &Lists.List(u32), to: &Lists.List(u32)) {
+  for k in 0..new.count {
+    let v = wrap(new.at + k)
+    let type = type_of(&f, v)
+    w.c.room.push(&met, v)
+    w.c.room.push_all(&to, [u8(type.kind), u32(type.lanes)])
+  }
+}
+
+// Whether the step [step] of [f], which is no call, gives numbers that hang on what it reads alone, and does nothing
+// else. Of memory it can read a table, which nobody writes.
+positional fn is_silent(m: &Pir.Module, f: &Frame, step: Pir.Step) -> bool {
+  let op = step.op
+  if op == .branch or op == .switch or op == .loop or op == .yield or op == .next or op == .leave { return true }
+  if op == .load { return spot_of(&m, &f, Pir.reads(of = &f.body, step = step)[0] else nowhere) != none }
+  if op == .address or op == .index { return leads_to_table(&m, &f, step) }
+  return is_worked(op) and not any(for v in Pir.reads(of = &f.body, step = step) { type_of(&f, v).kind == .ptr })
+}
+
+// Whether all steps of the function [symbol], and of all that it calls, are such, and it takes no address: then it gives
+// the same for the same numbers, wherever it is called.
+positional fn is_quiet(m: &Pir.Module, w: &Walk, symbol: u32) -> bool {
+  let open = stack(Lists.List(u32))
+  let met = stack(Lists.List(u32))
+  w.c.room.push(&open, symbol)
+  while open.count != 0 bound nowhere {
+    let next = open.pop() else { return false }
+    if any(for had in met.used() { had == next }) or any(for had in w.quiet.used() { had == next }) { continue }
+    w.c.room.push(&met, next)
+    let f = stack(Frame)
+    let one = m.functions.get(i64(w.rows[next] else 0) - 1) else { return false }
+    // One that counts its calls does that in memory.
+    if one.takes.count != 0 or one.depth != 0 or one.calls != 0 { return false }
+    if not Pir.show(of = &m, function = one, to = &f.body) { return false }
+    if any(for k in 0..one.params.count { type_of(&f, k).kind == .ptr }) { return false }
+    for step in f.body.steps {
+      if step.op == .call and step.extra.count == 0 { w.c.room.push(&open, step.symbol) } else if not is_silent(&m, &f, step) {
+        return false
+      }
+    }
+  }
+  if w.c.room.short { return false }
+  w.c.room.push_all(&w.quiet, met.used())
+  return true
 }
 
 positional fn loop(
@@ -1706,7 +1860,7 @@ positional fn work(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step, reads: [
   let b_type = type_of(&f, reads[1] else nowhere)
   let d_type = type_of(&f, reads[2] else nowhere)
   let op = step.op
-  if op == .prove {
+  if op == .prove or op == .reveal {
     set(&w, &f, result, a)
     return true
   }
@@ -1863,6 +2017,51 @@ positional fn operands(w: &Walk, f: &Frame, reads: [u32], lanes: u16, k: u32) ->
   return all.used()
 }
 
+// The step of [f] that gives the value [v], if one does.
+positional fn maker_of(f: &Frame, v: u32) -> Pir.Step {
+  return first(for one in f.body.steps where one.results.count != 0 and one.results.at == v { one }) else Pir.Step()
+}
+
+// Where an address lies: in the element [at] of the table [name], each of [bytes].
+struct Spot { name: u32 at: u32 bytes: i64 }
+
+// Where the address [v] lies, if it is one of an element of a table.
+positional fn spot_of(m: &Pir.Module, f: &Frame, v: u32) -> Spot? {
+  let index = maker_of(&f, v)
+  let reads = Pir.reads(of = &f.body, step = index)
+  let table = maker_of(&f, reads[0] else nowhere)
+  if index.op != .index or index.shape != 0 or table.op != .address { return none }
+  if not any(for it in m.tables.used() { it.name == table.symbol }) { return none }
+  return Spot(name = table.symbol, at = reads[1] else nowhere, bytes = index.number)
+}
+
+// Whether nothing is done with the address that [step] gives but to load an element of a table with it.
+positional fn leads_to_table(m: &Pir.Module, f: &Frame, step: Pir.Step) -> bool {
+  let v = step.results.at
+  for one in f.body.steps {
+    let reads = Pir.reads(of = &f.body, step = one)
+    let times = count(for of in reads where of == v)
+    if times == 0 { continue }
+    let is_first = (reads[0] else nowhere) == v and times == 1
+    let is_base = step.op == .address and one.op == .index
+    let is_read = step.op == .index and one.op == .load and spot_of(&m, &f, v) != none
+    if not is_first or (not is_base and not is_read) { return false }
+  }
+  return true
+}
+
+// Gives [step] the element of a table that it loads, as a [Pir.Op.lookup] has it. Returns `false` where it loads
+// something else.
+positional fn load_table(m: &Pir.Module, w: &Walk, f: &Frame, step: Pir.Step) -> bool {
+  let spot = spot_of(&m, &f, Pir.reads(of = &f.body, step = step)[0] else nowhere) else { return false }
+  let table = first(for it in m.tables.used() where it.name == spot.name { it }) else { return false }
+  let type = type_of(&f, step.results.at)
+  if step.number != 0 or step.extra.count != 0 or type != table.type or i64(type.kind.bytes()) != spot.bytes { return false }
+  let of = Pir.Step(op = .lookup, symbol = spot.name)
+  set(&w, &f, step.results.at, looked_up(&m, &w, of, value(&w, &f, spot.at), type.kind.width()))
+  return true
+}
+
 // An element of a table, whose index the checker proved to be one.
 positional fn looked_up(m: &Pir.Module, w: &Walk, step: Pir.Step, at: Spans.Span, wide: u32) -> Spans.Span {
   let c = &w.c
@@ -1930,8 +2129,19 @@ positional fn comes_first(w: &Walk, a: Spans.Span, b: Spans.Span) -> bool {
 }
 
 // The product [of] of two words, which may be the same as a sum of products that is there already.
-positional fn multiplied(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span {
+positional fn multiplied(w: &Walk, own: Pir.Step, lane: Lane) -> Spans.Span {
   let c = &w.c
+  var step = own
+  var of = lane
+  let is_whole = of.from.is_integer() and of.by.is_integer() and of.to.is_integer()
+  if own.op == .multiply_wide and is_whole and of.from.width() + of.by.width() <= of.to.width() {
+    // Nothing of the product is lost there, so it is that of the two in as many bits as it has, each with its sign.
+    step = Pir.Step(op = .multiply, mode = .wrap)
+    of.x = Circuits.wide(&c, lane.x, lane.to.width(), lane.from.has_sign())
+    of.y = Circuits.wide(&c, lane.y, lane.to.width(), lane.by.has_sign())
+    of.from = lane.to
+    of.by = lane.to
+  }
   let grows = of.to.is_fixed() or step.op == .multiply_wide or step.mode == .saturate
   if grows { return times(&w, step, of) }
   if let had = Polynomials.product(&w.here.sums, &c, of.x, of.y) {
@@ -2208,7 +2418,8 @@ positional fn put_powers(w: &Walk) -> bool {
 positional fn split_power(w: &Walk, word: Spans.Span) -> bool {
   let c = &w.c
   if word.count < 2 or Circuits.known(&c, word) != none { return false }
-  let below = Circuits.difference(&c, word, Circuits.number(&c, 1, word.count))
+  // As the code has it, whether that adds -1 or takes 1 away.
+  let below = summed(&w, word, Circuits.number(&c, 1, word.count), true)
   let is_more = Circuits.any_of(&c, Circuits.paired(&c, .both, word, below))
   let was = w.only
   w.only = types_alone
@@ -2307,6 +2518,10 @@ export positional fn one_lane(w: &Walk, step: Pir.Step, of: Lane) -> Spans.Span?
     let from = c.bits.count
     c.room.push(&c.bits, bit)
     return Spans.Span(at = from, count = 1)
+  }
+  if op == .greatest and has_sign and has_bits_of(&w, of.y, opposite_of(&w, of.x)) {
+    // The size of a number, which hangs on its sign alone.
+    return Circuits.chosen(&c, Circuits.at(&c, of.x, wide - 1 else 0), of.y, of.x)
   }
   if op == .least or op == .greatest or op == .clamp {
     let below = Circuits.less(&c, of.x, of.y, has_sign)
@@ -2411,6 +2626,11 @@ positional fn rooted(w: &Walk, step: Pir.Step, x: Spans.Span) -> Spans.Span {
   let whole = multiplied(&w, times, Lane(x = long, y = long, z = long, from = .u128, by = .u128, to = .u128))
   Ways.say(&w.here, &c, .root, Circuits.same(&c, whole, Circuits.wide(&c, square, 128, false)))
   return root
+}
+
+// What [x] is with the other sign, in as many bits.
+positional fn opposite_of(w: &Walk, x: Spans.Span) -> Spans.Span {
+  return summed(&w, Circuits.number(&w.c, 0, x.count), x, true)
 }
 
 // What puts bits at the places of a known mask, or takes them from there, or multiplies by it without carries.

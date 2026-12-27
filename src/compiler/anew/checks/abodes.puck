@@ -1,0 +1,193 @@
+/// The places that memory lies in and that a view can come from, as [Lifetimes] tells them apart, and the ways to them.
+/// [Grounds] has those of one function.
+///
+/// A place is some memory, the [Abode.base], and the way from its start ([Abode.path]): members, elements and what an
+/// optional holds, up to eight steps of 16 bits, the first lowest. An element is named by the number that the code
+/// writes out or by the value that is its index: in core a value never changes within a turn. Two written numbers are
+/// two elements; any other two may be one.
+module Abodes
+import Givers
+import Types
+
+/// The place that stands for memory that lasts as long as the program, and for all of which nobody knows more.
+export const outer: u32 = 0
+
+/// The step from a view to what it shows, in the few ways that go on behind one,
+export const through: u32 = 0xFFE
+/// and where the steps for elements begin: by a number that is written out,
+export const numbered: u32 = 0x1000
+/// by one that is not known,
+export const any_element: u32 = 0x2000
+/// by the parameter behind this, as a sentence of a raw module names it for a caller,
+export const by_param: u32 = 0x2100
+/// what a variant holds,
+export const held: u32 = 0x3000
+/// and by the value behind this.
+export const by_value: u32 = 0x4000
+
+/// What memory is.
+export enum Kind: u8 {
+  nothing = 0
+  place = 1     /// What a parameter was handed: the root is that parameter.
+  found = 2     /// What the place [Abode.root] showed when the function was called. It stays that memory for good.
+  local = 3     /// Room of the frame: the root is the step that makes it.
+  room = 4      /// What a source or a call gave: the root is the step.
+  result = 5    /// What the function gives, as a place.
+  given = 6     /// What a block gave that the function was handed.
+}
+
+/// One of them.
+export struct Abode {
+  kind: Kind = .nothing
+  nth: u32 = 0           /// Which of several of one root,
+  turn: u32 = 0          /// and of which loop it is what a turn before made: one more than the step of that, or 0.
+  root: u32 = 0
+  path: u128 = 0
+  base: u32 = 0          /// The place with the empty path in the same memory.
+  type: u32 = 0          /// The type at the start of the memory, or 0. Only the base has it, as all that follows.
+  is_sum: bool = false   /// Of what was found: whether it stands for all that the members of a struct showed.
+  level: u32 = 0         /// Of what was found: how many views lie on the way.
+  born: u32 = 0          /// The step that made it,
+  way: u64 = 0           /// and by which answers that step was come to, where it is walked for each apart ([Forkings]).
+  source: u32 = 0        /// Of a `room` what it was taken from, a set of places ([SetPools]),
+  lies: u32 = 0          /// and where that has its memory.
+  ender: u32 = 0         /// The step that gave its memory back.
+  spared: u32 = 0        /// Of what is there [still] the places that gave back all without ending it.
+  kin: u32 = 0           /// Of a `room` the others that it grew from or that grew from it: they can lie in one place.
+  shape: u32 = 0         /// Where it stands among the ways of all places ([Grounds]),
+  next: u32 = 0          /// and the next one there of which something was said.
+  is_met: bool = false   /// Whether something was.
+  /// Of a `room` whether something but the places that a call put it in may lead to it: a value, or a copy.
+  is_seen: bool = false
+}
+
+/// Of [Abode.nth]: that it is there still where one way before this ended it and another one did not.
+export const still: u32 = 1u32 << 31
+
+/// The step [nth] of [path], or 0 behind its end.
+export positional fn step(path: u128, nth: u32) -> u32 { return u32((path >> (min(nth, 7) * 16)) & 0xFFFF) }
+
+/// How many steps [path] has. No step is 0, so the highest one that is there says it.
+export positional fn steps(path: u128) -> u32 in 0..=8 {
+  return (bits(u128) - lzcnt(path) + step_bits - 1) / step_bits
+}
+
+const step_bits: u32 = 16
+
+/// Whether [one] is a step to an element.
+export positional fn is_element(one: u32) -> bool { return one >= numbered and (one < held or one >= by_value) }
+
+/// [path] and behind it [one]. Behind the eighth nothing is told apart, so that the last one may be any.
+export positional fn pushed(path: u128, one: u32) -> u128 {
+  let count = steps(path)
+  if count >= 8 { return (path & ~(u128(0xFFFF) << 112)) | (u128(any_element) << 112) }
+  return path | (u128(one & 0xFFFF) << (count * 16))
+}
+
+/// [path] without its last step.
+export positional fn popped(path: u128) -> u128 {
+  let count = steps(path)
+  if count == 0 { return path }
+  return path & ((u128(1) << (min(count - 1, 7) * 16)) - 1)
+}
+
+/// The last step of [path], or 0.
+export positional fn last(path: u128) -> u32 {
+  let count = steps(path)
+  return if count == 0 then 0 else step(path, count - 1)
+}
+
+/// [path] and then all of [behind].
+export positional fn joined(path: u128, behind: u128) -> u128 {
+  var made = path
+  for k in 0..steps(behind) { made = pushed(made, step(behind, k)) }
+  return made
+}
+
+/// [path] without its first [count] steps.
+export positional fn rest(path: u128, count: u32) -> u128 { return if count >= 8 then 0 else path >> (count * 16) }
+
+/// The first [count] steps of [path].
+export positional fn begun(path: u128, count: u32) -> u128 {
+  return if count >= 8 then path else path & ((u128(1) << (count * 16)) - 1)
+}
+
+/// Whether [path] names one place and not one of several.
+export positional fn is_one(path: u128) -> bool {
+  for k in 0..8u32 { if step(path, k) == any_element { return false } }
+  return true
+}
+
+/// [path] as it holds in each function: an element by a value is any one.
+export positional fn general(path: u128) -> u128 {
+  var made: u128 = 0
+  for k in 0..steps(path) {
+    let one = step(path, k)
+    made = pushed(made, if one >= by_value or (one >= any_element and one < held) then any_element else one)
+  }
+  return made
+}
+
+/// How two paths lie to each other as far as both go: not at all, maybe along each other, or surely.
+export enum Along: u8 { apart = 0 maybe = 1 sure = 2 }
+
+/// How [a] and [b] lie to each other.
+export positional fn along(a: u128, b: u128) -> Along {
+  let both = min(steps(a), steps(b))
+  var made: Along = .sure
+  for k in 0..both {
+    let x = step(a, k)
+    let y = step(b, k)
+    if x == y {
+      if x == any_element { made = .maybe }
+      continue
+    }
+    if not is_element(x) or not is_element(y) { return .apart }
+    if x < any_element and y < any_element { return .apart }
+    made = .maybe
+  }
+  return made
+}
+
+/// The element that lies [by] behind the element [from], both as steps.
+export positional fn moved_on(from: u32, by: u32) -> u32 {
+  if by == numbered { return from }
+  if from == numbered { return by }
+  if from < any_element and by < any_element {
+    let sum = (from - numbered else 0) + (by - numbered else 0)
+    return if sum < 0xFFF then numbered + sum else any_element
+  }
+  return any_element
+}
+
+/// The type of what lies at [path] in memory that begins with one of [type], or 0.
+export positional fn type_at(types: &Types.Table, type: u32, path: u128) -> u32 {
+  var at = type
+  for k in 0..8u32 {
+    let one = step(path, k)
+    if one == 0 or at == 0 { break }
+    let row = types.row(at)
+    if is_element(one) {
+      // Memory of several begins with the type of one of them.
+      if row.is.form == .array or row.is.form == .population { at = row.is.of } else if k != 0 { return 0 }
+    } else if one == through {
+      if row.is.form != .view and row.is.form != .reference { return 0 }
+      at = row.is.of
+    } else if one >= held {
+      at = if row.is.form == .maybe then row.is.of else 0
+    } else {
+      let part = types.parts(row.is.parts)[one - 1] else { return 0 }
+      if row.is.form != .record { return 0 }
+      at = part.type
+    }
+  }
+  return at
+}
+
+/// What the source at [path] in memory of [type] says.
+export positional fn says(types: &Types.Table, type: u32, path: u128) -> Givers.Says {
+  let own = last(path)
+  if own == 0 or own >= numbered { return .nothing }
+  let around = type_at(&types, type, popped(path))
+  return if around == 0 then .nothing else Givers.says(&types, around, own)
+}

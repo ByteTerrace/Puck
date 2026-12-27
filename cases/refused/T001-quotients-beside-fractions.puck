@@ -1,0 +1,20 @@
+/// A quotient of whole numbers left its fraction out, and nothing with a point takes it for the exact one: no place, no
+/// other way of a choice, and whatever is done with it as a whole number in between.
+module QuotientsBesideFractions
+fn chosen(a: fixed64, n: i32 in -9..=9, is_first: bool) -> fixed64 {
+  return if is_first then a else n / 4  // says T001 "`fixed64`" "`i32`"
+}
+fn matched(a: fixed64, n: i32 in -9..=9, way: u32) -> fixed64 {
+  // says T001 "`fixed64`" "`i32`"
+  return match way { 0 { a } 1 { 0 } else { abs(n) / 4 } }
+}
+fn rest(n: i32) -> fixed64 {
+  return (n / 4) % 3  // says T001 "`fixed64`" "`i32`"
+}
+fn low(n: i32) -> fixed64 {
+  return wrap(n / 4)  // says T001 "`fixed64`" "`i32`"
+}
+fn right(a: fixed64, n: i32 in -9..=9, is_first: bool) -> fixed64 {
+  return if is_first then a else fixed64(n) / 4
+}
+fn right_too(n: i32 in -9..=9) -> fixed64 { return fixed64(n / 4) }

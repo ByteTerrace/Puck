@@ -1,0 +1,13 @@
+// A constant that is written from a text of JSON is one declaration: a second of its name is refused like any other.
+module WrittenAndAgain
+import Json
+
+const x: u8 = Json.constant("1")
+// says N002
+const x: u8 = 2
+
+module WrittenFromTwo
+import Json
+
+// says T033
+const x: u8 = Json.constant("1", "2")

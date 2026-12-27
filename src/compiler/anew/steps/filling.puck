@@ -1,0 +1,199 @@
+/// Puts types in the place of those that a function leaves open, in its core ([Core]). What comes of it is code as the
+/// checker would have written it for these types, so `Knowledge` and [Lowering] need not know where it is from.
+///
+///     fn found(items: [T], at: u64) -> T? { return if at < length(items) then items[at] else none }
+///
+/// A type that is left open is one single value of whatever holds it: a `T?` is made of two, whether it is there and
+/// the `T`. For a struct of three members in its place it is made of four. So the numbers by which the values behind it
+/// are known change, and whatever was made of one `T` is made of the members of that.
+///
+/// A single value that is a struct now becomes one made of its own single values. The step that makes it stands behind
+/// all others, in no region: it does nothing by itself.
+module Filling
+import Core
+import Desks
+import Lists
+import Modules
+import Opens
+import Spans
+import Supplies
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+// The code that types are put into.
+struct Filled {
+  steps: Lists.List(Core.Step)
+  values: Lists.List(Core.Value)
+  operands: Lists.List(u32)
+  was: [Core.Value]         // The values as they were, and what types take the place of those left open.
+  with: [u32]
+}
+
+/// Has [body], the core of the function [f], be that with the types [given], a run, in place of those that it leaves
+/// open. What is made lies in [room], and the types belong to the [desk].
+export positional fn fill(
+  room: &Supplies.Supply,
+  desk: &Desks.Desk,
+  given: u32,
+  body: &Core.Body,
+  f: &Modules.Function,
+) {
+  let w = stack(Filled)
+  w.was = body.values
+  w.with = desk.types_in(given)
+  room.push_all(&w.steps, body.steps)
+  room.push_all(&w.values, body.values)
+  room.push_all(&w.operands, body.operands)
+  let steps = w.steps.used()
+  for k in 0..length(steps) {
+    let own = &steps[k]
+    own.type = if own.op == .check and own.asks == .claim then closed_run(&desk, own.type, given)
+        else closed(&desk, own.type, w.with)
+    if own.op == .bytes_of or own.op == .is_same or own.op == .hash or own.op == .rank {
+      own.number = closed(&desk, own.number, w.with)
+    }
+    if own.op == .holder or own.op == .pack { own.other = closed(&desk, own.other, w.with) }
+  }
+  let values = w.values.used()
+  for k in 0..length(values) { values[k].type = closed(&desk, values[k].type, w.with) }
+  let count = u32(min(length(body.values), nowhere - 1))
+  for v in 0..count { moves(&room, &desk, &w, v) }
+  for k in 0..length(body.steps) {
+    let own = body.steps[k] else { break }
+    if own.op == .make or own.op == .variant { remakes(&room, &desk, &w, sat(u32(k)), own) }
+  }
+  body.steps = w.steps.used()
+  body.values = w.values.used()
+  body.operands = w.operands.used()
+  f.said = f.gives
+  f.gives = closed(&desk, f.gives, w.with)
+}
+
+/// The types that the run [run] lists, with those that [given] lists in the place of what is left open.
+export positional fn closed_run(desk: &Desks.Desk, run: u32, given: u32) -> u32 {
+  if given == 0 or run == 0 { return run }
+  let with = desk.types_in(given)
+  let to: &[u32] = desk.room.zeros(length(desk.types_in(run)))
+  for k in 0..length(to) { to[k] = Opens.closed(&desk, desk.types_in(run)[k] else 0, with, nowhere) }
+  return desk.list_of(to)
+}
+
+positional fn closed(desk: &Desks.Desk, type: u32, with: [u32]) -> u32 {
+  return if type == 0 then 0 else Opens.closed(&desk, type, with, nowhere)
+}
+
+positional fn value(w: &Filled, at: u32) -> Core.Value { return w.values.get(at) else Core.Value() }
+
+// How many single values one of the type [type] is made of, or 1 for one that is one itself.
+positional fn atoms_of(desk: &Desks.Desk, type: u32) -> [u32] {
+  let types = &desk.types[0] else { return [] }
+  return types.atoms(type)
+}
+
+positional fn is_single(desk: &Desks.Desk, type: u32) -> bool {
+  let all = atoms_of(&desk, type)
+  return length(all) == 1 and all[0] == type
+}
+
+// Has the single value [v] of another one be known by the number that it has there now.
+positional fn moves(room: &Supplies.Supply, desk: &Desks.Desk, w: &Filled, v: u32) {
+  let own = value(&w, v)
+  if own.is != .atom { return }
+  let open = (w.was[own.of] else Core.Value()).type
+  let type = value(&w, own.of).type
+  if open == type { return }
+  let types = &desk.types[0] else { return }
+  let nth = types.atom_in(open, type, own.nth)
+  if is_single(&desk, own.type) {
+    if let row = &w.values.used()[v] { row.nth = nth }
+    return
+  }
+  // It is several now. The value that it was one of has these in its place.
+  forgets(&w, own.of, v)
+  let count = u32(min(length(atoms_of(&desk, own.type)), 1 << 20))
+  let all = stack(Lists.List(u32))
+  for k in 0..count { room.push(&all, atom(&room, &desk, &w, own.of, sat(nth + k))) }
+  let step = room.put(
+    &w.steps,
+    Core.Step(
+      op = .make,
+      flags = .made,
+      type = own.type,
+      operands = room.put_all(&w.operands, all.used()),
+      value = v,
+      count = 1,
+    ),
+  )
+  if let row = &w.values.used()[v] {
+    row = Core.Value(is = .result, type = own.type, of = step, region = own.region, name = own.name)
+  }
+}
+
+// Takes the single value [v] out of those by which the value [of] is known.
+positional fn forgets(w: &Filled, of: u32, v: u32) {
+  let next = value(&w, v).next
+  let whole = &w.values.used()[of] else { return }
+  if whole.first == v {
+    whole.first = next
+    return
+  }
+  var at = whole.first
+  while at != nowhere bound nowhere {
+    let one = &w.values.used()[at] else { return }
+    if one.next == v {
+      one.next = next
+      return
+    }
+    at = one.next
+  }
+}
+
+// The single value [nth] of the value [of], as a value of its own.
+positional fn atom(room: &Supplies.Supply, desk: &Desks.Desk, w: &Filled, of: u32, nth: u32) -> u32 {
+  let own = value(&w, of)
+  let type = atoms_of(&desk, own.type)[nth] else 0
+  if own.is == .result {
+    let step = w.steps.get(own.of) else Core.Step()
+    if step.op == .make { return w.operands.get(i64(step.operands.at) + nth) else nowhere }
+  }
+  // Nothing is all zeros, and so is a variable without a value.
+  if own.is == .constant or own.is == .unset {
+    return room.put(&w.values, Core.Value(is = own.is, type = type, of = own.of, region = own.region))
+  }
+  var at = own.first
+  while at != nowhere bound nowhere {
+    let one = value(&w, at)
+    if one.nth == nth and at >= length(w.was) { return at }
+    at = one.next
+  }
+  let made = room.put(
+    &w.values,
+    Core.Value(is = .atom, type = type, of = of, nth = nth, region = own.region, next = own.first),
+  )
+  if let row = &w.values.used()[of] { row.first = made }
+  return made
+}
+
+// Has the step [at], which was [own] and makes a value of single ones, make it of all that it is made of now.
+positional fn remakes(room: &Supplies.Supply, desk: &Desks.Desk, w: &Filled, at: u32, own: Core.Step) {
+  let types = &desk.types[0] else { return }
+  let parts = types.parts(types.row(own.type).is.parts)
+  let open = if own.op == .variant then (parts[own.number] else Types.Part()).type else own.type
+  if open == 0 or types.row(open).traits & .open == .none { return }
+  let all = stack(Lists.List(u32))
+  for k in 0..own.operands.count {
+    let v = w.operands.get(i64(own.operands.at) + k) else nowhere
+    let one = atoms_of(&desk, open)[k] else 0
+    let type = closed(&desk, one, w.with)
+    if one == type or is_single(&desk, type) {
+      room.push(&all, v)
+      continue
+    }
+    for nth in 0..u32(min(length(atoms_of(&desk, type)), 1 << 20)) {
+      room.push(&all, atom(&room, &desk, &w, v, nth))
+    }
+  }
+  let operands = room.put_all(&w.operands, all.used())
+  if let step = &w.steps.used()[at] { step.operands = operands }
+}

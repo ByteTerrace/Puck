@@ -1,0 +1,39 @@
+/// A loop empties an arena at each turn and grows a list in it from a loop inside. The block of the inner loop's last
+/// turn and that of the outer one's counted as one, so the list was refused as over (E019) while it was still there.
+module ListsOfInnerTurns
+import Arenas
+import Lists
+import Supplies
+
+positional fn lengths(a: &Arenas.Arena, n: u32) -> u64 {
+  var sum: u64 = 0
+  for k in 0..n {
+    a.reset(0)
+    let room = stack(Supplies.Supply)
+    room.open(&a.source)
+    let key = stack(Lists.List(u32))
+    room.push(&key, k)
+    for j in 0..3u32 { room.push(&key, j) }
+    sum = wrap(sum + length(key.used()))
+  }
+  return sum
+}
+
+// A block that only the inner loop puts anywhere.
+positional fn blocks(a: &Arenas.Arena, n: u32) {
+  for _ in 0..n {
+    a.reset(0)
+    var key: &[u32] = []
+    for _ in 0..3u32 {
+      if length(key) > 0 { key[0] = 1 }
+      key = room([u32; 5], &a.source) else []
+    }
+  }
+}
+
+example {
+  let a = stack(Arenas.Arena)
+  a.over(stack([u8; 4096]))
+  blocks(&a, 2)
+  lengths(&a, 3) == 12
+}

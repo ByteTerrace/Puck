@@ -1,0 +1,9 @@
+// What an interface declares is a function: a constant or a struct of that name is none.
+// says N014
+module ConstantDoor implements Way
+export const half: u32 = 1
+interface Way { fn half() -> u32 pure }
+
+// says N014
+module StructDoor implements Way
+export struct half { x: u32 }

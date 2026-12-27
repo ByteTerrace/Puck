@@ -1,0 +1,1909 @@
+/// The one module that recurses. Modules form no cycle and a block takes no `&T`, so whatever reads a node stands here:
+/// which parts a node has, in which order they are read, and to whom what they gave goes. No rule of the language is
+/// here. The rules lie in the modules below, which take what was read and give halves where something happens between
+/// two parts.
+///
+/// It costs one step for each node of the tree.
+module Bodies
+import Applications
+import Assignments
+import Branches
+import Constructing
+import Builtins
+import Calling
+import Choosing
+import Constants
+import Core
+import Dotting
+import Draft
+import Exits
+import Expressing
+import Gathering
+import Handing
+import IdentityLines
+import Indexing
+import Intrinsics
+import Invocations
+import Keeping
+import Launches
+import Lending
+import Lettings
+import Lists
+import Matches
+import Modules
+import Naming
+import Operating
+import Operators
+import Pauses
+import People
+import Designating
+import Rooms
+import Scripting
+import Stirring
+import Settling
+import Standalones
+import Testing
+import Testplay
+import Turnings
+import Types
+import Typing
+import Waiting
+import Writing
+import Written
+
+const nowhere: u32 = Core.nowhere
+
+// How many of these can be open at once. The parser lets nothing stand deeper than 100 in each other, and each of
+// those takes a few.
+const most_deep: u32 = 1600
+
+// ---- Statements
+
+/// Does what the statements of [node] say, and ends their names.
+export positional fn block(c: &Writing.Writer, node: u32) {
+  let names = c.draft.locals.count
+  statements(&c, node, nowhere)
+  c.draft.end_names(names)
+}
+
+// Does what the statements of the block [node] say, up to before [last].
+positional fn statements(c: &Writing.Writer, node: u32, last: u32) {
+  var one = c.s.first(node)
+  while one != nowhere and one != last bound nowhere {
+    if c.draft.is_dead {
+      Exits.unreached(&c, one)
+      return
+    }
+    statement(&c, one)
+    one = c.s.after(node, one)
+  }
+}
+
+/// Does what the statement [node] says.
+export positional fn statement(c: &Writing.Writer, node: u32) depth most_deep bound greatest(u32) {
+  let sense = c.sense
+  c.sense = Writing.Sense()
+  c.draft.node = node
+  if c.is_test {
+    if c.s.kind(c.s.tree.parent(node)) == .Block { Testing.on_its_own(&c, node) }
+    Testing.begin(&c, node)
+  }
+  match c.s.kind(node) {
+    Let, Var { bind(&c, node) }
+    Assign { assign(&c, node) }
+    If { branch(&c, node) }
+    For { each(&c, node) }
+    While { turn(&c, node) }
+    Match { let _ = matched(&c, node, 0, false) }
+    Return { give_back(&c, node) }
+    Break { Exits.leave_loop(&c, node, false) }
+    Continue { Exits.leave_loop(&c, node, true) }
+    Call { call_line(&c, node) }
+    Value { value_line(&c, node) }
+    Block { block(&c, node) }
+    Discard { Standalones.discards(&c, node) }
+    Wait { if c.script == nowhere { Rooms.no_script(&c, node) } else { wait(&c, node) } }
+    Until { if c.script == nowhere { Rooms.no_script(&c, node) } else { until(&c, node) } }
+    Identity { identity(&c, node) }
+    else { }
+  }
+  c.sense = sense
+}
+
+// ---- What a statement reads
+
+// What [node] gives where it is all of what a place of the type [type] takes.
+positional fn whole(c: &Writing.Writer, node: u32, type: u32) -> Writing.Found {
+  let due = Settling.wants_whole(&c, node, type)
+  return expression(&c, node, due)
+}
+
+// What [node] gives as a value: what lies at a place is loaded.
+positional fn value(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  return Settling.value(&c, expression(&c, node, want), node)
+}
+
+// The same stored as a place of the type [type] has it, or [nowhere].
+positional fn placed(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+  return stored(&c, whole(&c, node, type), type, node)
+}
+
+// [found] as a value of the type [type].
+positional fn as_stored(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> Writing.Found {
+  return Lettings.as_stored(&c, stored(&c, found, type, node), type)
+}
+
+// Whether the name that is given to what [tried] found at [part] stands for its place: the source says `&`, or what
+// may be there stays in memory and has no value.
+positional fn is_referred(c: &Writing.Writer, tried: Writing.Found, part: u32) -> bool {
+  if tried.is != .place { return false }
+  if c.s.kind(part) == .Unary and c.s.own(part) == "&" { return true }
+  let row = c.s.row(tried.type)
+  return row.is.form == .maybe and c.s.row(row.is.of).traits & .in_place != .none
+}
+
+// [found] behind which an `else` stands that leaves: what may be `none` is opened, and a place stays one.
+positional fn opened_there(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+  if found.is == .place and c.s.row(found.type).is.form != .maybe { return found }
+  let own = Settling.load(&c, settled(&c, found, 0, node), node)
+  return Choosing.fitted(&c, own, 0, node)
+}
+
+// [found], which stands at [node], as something that a name without a type can stand for.
+positional fn nameable(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+  var own = found
+  if own.is == .constant { own = Constants.value_of(&c, own, node) }
+  if own.is == .waiting {
+    own = if c.s.kind(own.node) == .Group then own_tuple(&c, own.node) else own
+    if own.is == .waiting { own = settled(&c, own, 0, node) }
+  }
+  return own
+}
+
+// ---- `let` and `var`
+
+// What the binding [node] gives its name, whose value is [part] and whose `else` is [other].
+positional fn given_to(
+  c: &Writing.Writer,
+  node: u32,
+  part: u32,
+  other: u32,
+  type: u32,
+  is_dropped: bool,
+) -> Writing.Found {
+  if other == nowhere {
+    c.is_discarded = is_dropped and c.s.kind(part) == .Invoke
+    let found = whole(&c, part, type)
+    c.is_discarded = false
+    // There is nothing to drop where a call gives nothing.
+    if is_dropped and found.is == .nothing { Operators.mismatch(&c, found, 0, part) }
+    if is_dropped or type == 0 { return found }
+    return as_stored(&c, found, type, part)
+  }
+  let t = Lettings.tries(&c, node)
+  let tried = whole(&c, part, type)
+  // `&v[0]` of a `T?` is the place of what it holds, as in an `if let`.
+  let is_place = is_referred(&c, tried, part)
+  let found = if is_place then Branches.opened_place(&c, tried, part)
+      else if type != 0 then as_stored(&c, tried, type, part)
+      else opened_there(&c, tried, part)
+  Lettings.turns(&c, t, found)
+  block(&c, other)
+  return Lettings.ends(&c, t, part, other, found)
+}
+
+// `let x = e`, with or without a type and an `else`, and `let (a, b) = e`.
+positional fn bind(c: &Writing.Writer, node: u32) {
+  let changes = c.s.kind(node) == .Var
+  var part = c.s.first(node)
+  if c.s.kind(part) == .Bindings {
+    let names = part
+    part = c.s.after(node, names)
+    let found = nameable(&c, given_to(&c, node, part, c.s.after(node, part), 0, false), part)
+    Lettings.splits(&c, Settling.load(&c, found, part), names, part, changes)
+    return
+  }
+  var type: u32 = 0
+  let token = sat(c.s.tree.node(node).first + 1)
+  if Typing.is_type(c.s.kind(part)) {
+    if changes and Typing.is_population(&c.s, part) {
+      Lettings.population(&c, node, Typing.said(&c.s, part, .local))
+      return
+    }
+    type = Typing.said(&c.s, part, .local)
+    part = c.s.after(node, part)
+  }
+  if part == nowhere {
+    Lettings.unset(&c, node, type)
+    return
+  }
+  let is_dropped = c.s.tree.tokens.text(token) == "_"
+  let found = given_to(&c, node, part, c.s.after(node, part), type, is_dropped)
+  if is_dropped {
+    // What still waits for a type has not run: the calls in a tuple that is thrown away are made all the same.
+    if found.is == .waiting { let _ = nameable(&c, found, part) }
+    return
+  }
+  let is_sum = Lettings.is_sum(&c, part)
+  // All of an array, as `row.v[..]`, is that array, and no `var` without a type can go on from it to a part.
+  if changes and type == 0 and c.s.kind(part) == .Part and c.s.part(part, 1) == nowhere
+      and c.s.part(part, 2) == nowhere {
+    let of = c.s.row(Calling.hint(&c, c.s.first(part))).is
+    if of.form == .array {
+      c.s.tell(
+        .T026,
+        node,
+        "A reference of type `{a}` cannot be reassigned",
+        c.s.kept.joined(["&", Typing.told(&c.s, Calling.hint(&c, c.s.first(part)))]),
+        "",
+      )
+    }
+  }
+  Lettings.names(&c, nameable(&c, found, part), type, node, part, token, changes, is_sum)
+}
+
+// ---- Assignments
+
+// `x = e`, `x += e`, `wrap(x += e)` and `x = e else { .. }`.
+positional fn assign(c: &Writing.Writer, node: u32) {
+  let one = c.s.first(node)
+  let last = c.s.part(node, max(c.s.count(node), 1) - 1)
+  if c.s.count(node) <= 1 or c.s.kind(last) != .Block {
+    assigns(&c, node, one)
+    return
+  }
+  let t = Assignments.tries(&c, node, one)
+  assigns(&c, node, one)
+  Assignments.turns(&c, t)
+  block(&c, last)
+  Assignments.ends(&c, t, last)
+}
+
+positional fn assigns(c: &Writing.Writer, node: u32, one: u32) {
+  // `x += e` is a sum, whose sign ends with the `=`; `wrap(x += e)` has it in its brackets.
+  if c.s.kind(one) == .Binary and c.s.tree.adds(node) {
+    step_by(&c, one, .nothing, one, node)
+    return
+  }
+  // Where a script or a part of one is written, that is what is told, whatever else is wrong with it.
+  let type = Waiting.script_named(&c, if c.s.kind(one) == .Select then c.s.first(one) else one)
+  if type != 0 {
+    Waiting.not_written(&c, one, type)
+    let _ = expression(&c, c.s.part(node, 1), 0)
+    return
+  }
+  if c.s.kind(one) == .Invoke {
+    let argument = c.s.part(c.s.part(one, 1), 0)
+    let inner = c.s.first(argument)
+    let word = c.s.word(one, 0)
+    if c.s.kind(inner) == .Binary and (word == "wrap" or word == "sat") and c.s.tree.adds(argument) {
+      step_by(&c, inner, if word == "wrap" then .wrap else .saturate, one, node)
+      return
+    }
+  }
+  let from = c.s.part(node, 1)
+  let to = Assignments.target_of(&c, one)
+  if to.is_there {
+    let all = Assignments.all_shown(&c, to)
+    let is_list = c.s.kind(Typing.ungrouped(&c.s, from)) == .List
+    if all.is == .place and is_list {
+      // The name is that of a view, and a view takes no list, though what it shows takes a whole value.
+      let _ = Written.no_room_in(&c, from)
+    } else if all.is == .place {
+      write(&c, all, from, node)
+    } else if not Assignments.can_set(&c, one, to) {
+      let _ = value(&c, from, to.type)
+    } else {
+      Assignments.sets(&c, to, placed(&c, from, to.type), node)
+    }
+    return
+  }
+  if let lane = lane_there(&c, one) {
+    let single = Operators.lane_of(&c, lane.vector.type)
+    let since = c.draft.steps.count
+    let made = placed(&c, from, single)
+    People.again(&c, lane.vector.value, since, node)
+    Assignments.puts_lane(&c, lane.vector, lane.nth, made, node)
+    return
+  }
+  let found = expression(&c, one, 0)
+  if found.is != .place or not found.writes {
+    if found.is != .broken { Naming.cannot_write(&c, one, found) }
+    let _ = value(&c, from, if found.is == .place then found.type else 0)
+    return
+  }
+  write(&c, found, from, node)
+}
+
+// The lane [nth] of the vector that lies at [vector].
+struct Lane { vector: Writing.Found nth: u32 = 0 }
+
+// The lane that `body.at.x` or `v[2]` at [node] names, where the vector lies in memory that can be written, or `none`.
+positional fn lane_there(c: &Writing.Writer, node: u32) -> Lane? {
+  let is_element = c.s.kind(node) == .Element
+  if not is_element and c.s.kind(node) != .Select { return none }
+  let base = c.s.first(node)
+  let is = c.s.row(Calling.hint(&c, base)).is
+  if is.form != .plain or is.lanes < 2 { return none }
+  let found = expression(&c, base, 0)
+  if found.is != .place or not found.writes { return none }
+  if not is_element {
+    let nth = Assignments.lane_of_name(c.s.tree.tokens.text(Settling.last_token(&c, node)))
+    return if nth < is.lanes then Lane(vector = found, nth = nth) else none
+  }
+  let known = c.draft.constant(index(&c, c.s.part(node, 1))) else { return none }
+  if known.near() < 0 or known.near() >= is.lanes { return none }
+  return Lane(vector = found, nth = clamp(known.near(), 0, 3))
+}
+
+// Writes what [from] gives to the place [to].
+positional fn write(c: &Writing.Writer, to: Writing.Found, from: u32, node: u32) {
+  if Waiting.is_script(&c, to.type) {
+    Waiting.not_written(&c, node, to.type)
+    let _ = expression(&c, from, 0)
+    return
+  }
+  let since = c.draft.steps.count
+  if c.s.row(to.type).traits & .in_place == .none {
+    Assignments.stores(&c, to, placed(&c, from, to.type), since, node)
+    return
+  }
+  let is_array = c.s.row(to.type).is.form == .array
+  var found = whole(&c, from, if is_array then Constructing.cell_of(&c, to.type) else to.type)
+  // A list that waits is read with what the place takes.
+  let wants = Constructing.wants_elements(&c, to, found)
+  if wants != 0 { found = expression(&c, found.node, wants) }
+  Assignments.fills(&c, to, found, since, node, from)
+}
+
+// `x += e`, where a sum that does not fit [becomes] another number: the target is worked out once, then read, and then
+// what is added. The assignment is [all].
+positional fn step_by(c: &Writing.Writer, node: u32, becomes: Core.Op, around: u32, all: u32) {
+  let x = c.s.first(node)
+  let y = c.s.part(node, 1)
+  let op = Operating.signed(c.s.own(node))
+  let to = Assignments.target_of(&c, x)
+  if to.is_there {
+    if not Assignments.can_set(&c, x, to) {
+      let _ = value(&c, y, to.type)
+      return
+    }
+    let was = expression(&c, x, 0)
+    Assignments.sets(&c, to, stepped(&c, op, was, y, node, becomes, to.type, around), all)
+    return
+  }
+  if let lane = lane_there(&c, x) {
+    let vector = Settling.load(&c, lane.vector, x)
+    let single = Operators.lane_of(&c, lane.vector.type)
+    let since = c.draft.steps.count
+    let was = Settling.lane(&c, vector, lane.nth)
+    let made = stepped(&c, op, was, y, node, becomes, single, around)
+    People.again(&c, lane.vector.value, since, all)
+    Assignments.puts_lane(&c, lane.vector, lane.nth, made, all)
+    return
+  }
+  let found = expression(&c, x, 0)
+  if found.is != .place or not found.writes {
+    if found.is != .broken { Naming.cannot_write(&c, x, found) }
+    let _ = value(&c, y, 0)
+    return
+  }
+  let was = Settling.load(&c, found, x)
+  let since = c.draft.steps.count
+  Assignments.stores_sum(&c, found, stepped(&c, op, was, y, node, becomes, found.type, around), since, all)
+}
+
+positional fn stepped(
+  c: &Writing.Writer,
+  op: Core.Op,
+  was: Writing.Found,
+  y: u32,
+  node: u32,
+  becomes: Core.Op,
+  type: u32,
+  around: u32,
+) -> u32 {
+  let sense = c.sense
+  c.sense = Assignments.sense_of(becomes)
+  var by = value(&c, y, if Operating.is_formula_type(&c, type) then type else 0)
+  // Numbers that waited, as `x += if a then 1 else 3`, are of the target's type.
+  by = again(&c, by, type)
+  let sum = Operating.combined(&c, op, was, by, node, type)
+  c.sense = sense
+  if sum.is == .broken { return nowhere }
+  if becomes == .nothing { return stored(&c, sum, type, node) }
+  return stored(&c, Constructing.cut(&c, sum, becomes, type, around, node), type, around)
+}
+
+// ---- Branches
+
+// `if c { } else { }`, also with `if let`.
+positional fn branch(c: &Writing.Writer, node: u32) {
+  let test = c.s.first(node)
+  if c.s.kind(test) == .Let {
+    branch_there(&c, node, test)
+    return
+  }
+  let ways = Branches.begins(&c, node, condition(&c, test))
+  for k: u32 in 0..2 {
+    Branches.enters(&c, ways)
+    arm_part(&c, c.s.part(node, k + 1))
+    Branches.leaves(&c, ways)
+  }
+  Branches.ends(&c, ways)
+}
+
+// A way of an `if`: a block, the `if` behind an `else`, or nothing.
+positional fn arm_part(c: &Writing.Writer, part: u32) {
+  if part == nowhere { return }
+  if c.s.kind(part) == .If { statement(&c, part) } else { block(&c, part) }
+}
+
+// Reads what an `if let` tests, whose value is [part], and gives its name what was there.
+positional fn binds_test(c: &Writing.Writer, test: u32, part: u32) {
+  let token = sat(c.s.tree.node(test).first + 1)
+  var type: u32 = 0
+  let first = c.s.first(test)
+  if first != part and Typing.is_type(c.s.kind(first)) { type = Typing.said(&c.s, first, .local) }
+  let tried = expression(&c, part, type)
+  let is_place = is_referred(&c, tried, part)
+  let found = if is_place then Branches.opened_place(&c, tried, part)
+      else if type != 0 then as_stored(&c, tried, type, part)
+      else opened_there(&c, tried, part)
+  c.fails = nowhere
+  let is_sum = Lettings.is_sum(&c, part)
+  Lettings.names(&c, nameable(&c, found, part), type, test, part, token, false, is_sum)
+}
+
+// `if let y = x { } else { }`.
+positional fn branch_there(c: &Writing.Writer, node: u32, test: u32) {
+  let body = c.s.part(node, 1)
+  let other = c.s.part(node, 2)
+  let part = c.s.part(test, sat(c.s.count(test) - 1))
+  let token = sat(c.s.tree.node(test).first + 1)
+  // A block that a call can leave out is known where the function is made.
+  if c.s.kind(part) == .Name {
+    let local = c.draft.find(c.s.name(part, 0))
+    let own = c.draft.locals.get(local) else Draft.Local()
+    if local != nowhere and own.stands == .block {
+      let asked = Branches.asks_block(&c, node, own)
+      Branches.enters(&c, asked)
+      var there = own
+      there.can_miss = false
+      there.is_gone = false
+      let _ = Designating.declare(&c, there, token)
+      block(&c, body)
+      Branches.leaves(&c, asked)
+      c.draft.end_names(asked.names)
+      Branches.enters(&c, asked)
+      arm_part(&c, other)
+      Branches.leaves(&c, asked)
+      Branches.ends(&c, asked)
+      return
+    }
+  }
+  let ways = Branches.tries(&c, node, part)
+  binds_test(&c, test, part)
+  block(&c, body)
+  Branches.leaves(&c, ways)
+  c.draft.end_names(ways.names)
+  Branches.enters(&c, ways)
+  arm_part(&c, other)
+  Branches.leaves(&c, ways)
+  Branches.ends(&c, ways)
+}
+
+// ---- Loops
+
+// `while c bound n { }`.
+positional fn turn(c: &Writing.Writer, node: u32) {
+  let w = stack(Turnings.While)
+  let body = c.s.part(node, max(c.s.count(node), 1) - 1)
+  w = if Pauses.waits_in(&c, body) then Pauses.while_begins(&c, node) else Turnings.while_begins(&c, node)
+  let test = c.s.first(node)
+  Turnings.while_opens(&c, &w, node)
+  Turnings.while_asks(&c, &w, node, test, condition(&c, test))
+  block(&c, body)
+  Turnings.while_ends(&c, &w)
+  past(&c, w.past, w.own)
+  c.fails = w.fails
+}
+
+// The `else` behind a `bound`, behind the loop.
+positional fn past(c: &Writing.Writer, over: Turnings.Past, own: Turnings.Limit) {
+  if over.around == nowhere { return }
+  Turnings.past_begins(&c, over)
+  block(&c, own.other)
+  Turnings.past_ends(&c, over)
+}
+
+// `for i in a..b { }`, and the like over what holds elements.
+positional fn each(c: &Writing.Writer, node: u32) {
+  let parts = Turnings.parts_of(&c, node)
+  let fails = c.fails
+  c.fails = nowhere
+  let over = gone_over(&c, parts)
+  let own = if parts.limit == nowhere then Turnings.Limit() else Turnings.limit(&c, parts.limit, parts.other)
+  let names = c.draft.locals.count
+  if parts.body != nowhere and Pauses.waits_in(&c, parts.body) {
+    let waiter = stack(Pauses.Waiter)
+    // One over a population cannot wait, which is told, and is written as one that does not.
+    if Pauses.begins_each(&c, &waiter, over, parts, node, own) {
+      block(&c, parts.body)
+      Pauses.ends_each(&c, &waiter)
+      past(&c, waiter.past, waiter.limit)
+      c.fails = fails
+      return
+    }
+  }
+  let around = Turnings.begin_past(&c, own, node)
+  let turns = stack(Turnings.For)
+  Turnings.each_opens(&c, over, parts, node, own, around, Turnings.assigned(&c, node), &turns)
+  if parts.body != nowhere { block(&c, parts.body) }
+  Turnings.each_ends(&c, &turns)
+  c.draft.end_names(names)
+  past(&c, around, own)
+  c.fails = fails
+}
+
+// What the `for` with the [parts] goes over.
+positional fn gone_over(c: &Writing.Writer, parts: Turnings.Each) -> Turnings.Range {
+  if parts.until == nowhere {
+    // A view or a table behind `&` is read for itself, so that what is told is that a loop takes no `&` there.
+    var from = parts.from
+    if c.s.kind(from) == .Unary and c.s.own(from) == "&" {
+      let form = c.s.row(Calling.hint(&c, c.s.first(from))).is.form
+      if form == .view or form == .array { from = c.s.first(from) }
+    }
+    // The type that the loop says for its elements is the one that a list written there has.
+    var want: u32 = 0
+    if parts.type != nowhere and c.s.kind(from) != .Name {
+      let of = Typing.said(&c.s, parts.type, .local)
+      if c.s.is_known(of) { want = c.s.typed(Types.Type(form = .view, of = of)) }
+    }
+    return Turnings.gone_over(&c, parts, expression(&c, from, want))
+  }
+  let said = if parts.type == nowhere then 0 else Typing.said(&c.s, parts.type, .local)
+  let due = if said == 0 then c.s.plain(.u32) else said
+  let a = settled(&c, value(&c, parts.from, said), due, parts.from)
+  let b = settled(&c, value(&c, parts.until, said), due, parts.until)
+  return Turnings.numbers_over(&c, parts, said, a, b)
+}
+
+// ---- `return`
+
+positional fn give_back(c: &Writing.Writer, node: u32) {
+  let due = Exits.begins(&c, node)
+  match due.reads {
+    nothing { }
+    placed {
+      let made = placed(&c, due.part, due.want)
+      Exits.names_promised(&c, made)
+      Exits.gives(&c, node, made)
+    }
+    condition { Exits.tested(&c, node, condition(&c, due.part)) }
+    dropped {
+      let _ = expression(&c, due.part, 0)
+      Exits.drops(&c)
+    }
+  }
+}
+
+// ---- `match`
+
+// `match x { .. }`, as a statement or, if it is a value, one of the type [want].
+positional fn matched(
+  c: &Writing.Writer,
+  node: u32,
+  want: u32,
+  is_value: bool,
+) -> Writing.Found depth most_deep bound greatest(u32) {
+  let is_placed = c.in_place == node
+  let test = c.s.first(node)
+  if c.is_expression {
+    Gathering.no_query(&c, node)
+    return c.broken()
+  }
+  if is_value { Choosing.in_the_middle(&c, node) }
+  let asked = stack(Matches.Asked)
+  Matches.begins(&c, node, expression(&c, test, 0), want, is_value, &asked)
+  let all = stack(Lists.List(Core.Way))
+  let ways = stack(Lists.List(Choosing.Way))
+  var arm = c.s.after(node, test)
+  while arm != nowhere bound nowhere {
+    if not Matches.arm_begins(&c, &asked, arm, &all) { break }
+    let body = c.s.part(arm, sat(c.s.count(arm) - 1))
+    if is_value {
+      c.draft.room.push(&ways, block_way(&c, asked.at, body, asked.due, is_placed))
+    } else {
+      block(&c, body)
+    }
+    Matches.arm_ends(&c, &asked)
+    arm = c.s.after(node, arm)
+  }
+  return Matches.ends(&c, &asked, all.used(), ways.used())
+}
+
+// Reads the block [node], whose last value the construct [at] gives.
+positional fn block_way(
+  c: &Writing.Writer,
+  at: u32,
+  node: u32,
+  want: u32,
+  is_placed: bool,
+) -> Choosing.Way depth most_deep bound greatest(u32) {
+  let last = if c.s.count(node) == 0 then nowhere else c.s.part(node, sat(c.s.count(node) - 1))
+  let names = c.draft.locals.count
+  let fails = c.fails
+  c.fails = nowhere
+  statements(&c, node, last)
+  c.fails = fails
+  let way = stack(Choosing.Way)
+  way.node = node
+  if last != nowhere and not c.draft.is_dead {
+    let kind = c.s.kind(last)
+    if kind == .Value {
+      let one = c.s.first(last)
+      Choosing.hands_place(&c, one, is_placed)
+      var given = Choosing.way_value(&c, one, expression(&c, one, want), want)
+      // Where nobody but the way itself says its type, lanes in brackets make a vector.
+      if want == 0 and given.is == .waiting and c.s.kind(given.node) == .Group { given = nameable(&c, given, one) }
+      way = Choosing.way_out(&c, at, given, want, one)
+    } else if kind == .Match {
+      Choosing.hands_place(&c, last, is_placed)
+      // What the arms of that one lend goes on as lent.
+      let given = Choosing.way_value(&c, last, matched(&c, last, want, true), want)
+      way = Choosing.way_out(&c, at, given, want, last)
+    } else if kind == .If and c.s.count(last) == 3 {
+      way = branch_way(&c, at, last, want, is_placed)
+    } else {
+      c.fails = nowhere
+      statement(&c, last)
+      c.fails = fails
+    }
+  }
+  Matches.way_missing(&c, at, node, &way)
+  c.draft.end_names(names)
+  return way
+}
+
+// An `if` with an `else` at the end of a block, whose ways end in values too.
+positional fn branch_way(
+  c: &Writing.Writer,
+  at: u32,
+  node: u32,
+  want: u32,
+  is_placed: bool,
+) -> Choosing.Way depth most_deep bound greatest(u32) {
+  let test = c.s.first(node)
+  // `if let f = g` of a block that a call can leave out, where `g` is one.
+  let part = if c.s.kind(test) == .Let then c.s.part(test, sat(c.s.count(test) - 1)) else nowhere
+  let local = if part != nowhere and c.s.kind(part) == .Name then c.draft.find(c.s.name(part, 0)) else nowhere
+  let own = c.draft.locals.get(local) else Draft.Local()
+  let is_left_out = local != nowhere and own.stands == .block
+  // `if let y = x` at the end of a block: its name is known in the first way alone, so the second says the type.
+  let is_let = c.s.kind(test) == .Let and not is_left_out
+  let asked = if is_left_out or is_let then nowhere else condition(&c, test)
+  let nodes = stack([
+    Matches.last_value(&c, c.s.part(node, if is_let then 2 else 1)),
+    Matches.last_value(&c, c.s.part(node, 2)),
+  ])
+  let due = Choosing.hinted(&c, nodes, want)
+  let inner = if is_left_out then Branches.asks_block(&c, node, own)
+      else if is_let then Branches.tries(&c, node, part)
+      else Branches.begins(&c, node, asked)
+  let ways = stack([Choosing.Way; 2])
+  for k: u32 in 0..2 {
+    Branches.enters(&c, inner)
+    if is_left_out and k == 0 {
+      var there = own
+      there.can_miss = false
+      there.is_gone = false
+      let _ = Designating.declare(&c, there, sat(c.s.tree.node(test).first + 1))
+    }
+    if is_let and k == 0 { binds_test(&c, test, part) }
+    let way = c.s.part(node, k + 1)
+    ways[k] = if c.s.kind(way) == .If then branch_way(&c, inner.at, way, due, is_placed)
+        else block_way(&c, inner.at, way, due, is_placed)
+    if (is_left_out or is_let) and k == 0 { c.draft.end_names(inner.names) }
+    c.draft.end()
+  }
+  c.fails = inner.fails
+  let found = Choosing.met(&c, inner.at, ways, due, node)
+  if c.draft.is_dead { return Choosing.Way(found = Writing.Found(is = .nothing), node = node) }
+  return Choosing.way_out(&c, at, found, want, node)
+}
+
+/// The value of the type [type] that the block [node] ends with, or [nowhere].
+export positional fn block_value(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+  let v = Matches.value_begins(&c, node)
+  let way = block_way(&c, v.at, node, type, true)
+  let found = Matches.value_ends(&c, v, node, type, way)
+  return if found.is == .broken then nowhere else stored(&c, found, type, Matches.last_value(&c, node))
+}
+
+// ---- Lines that stand alone, and the lines of tests
+
+// A value alone on its line: in a test a condition that has to hold, and in a stage of a pass what that gives.
+positional fn value_line(c: &Writing.Writer, node: u32) {
+  let part = c.s.first(node)
+  let is_call = c.s.kind(part) == .Invoke
+  if is_answer(&c, part, is_call) {
+    give_back(&c, node)
+    return
+  }
+  if c.is_test {
+    let found = expression(&c, part, c.s.plain(.bool))
+    if found.is == .nothing or found.is == .broken { return }
+    if Standalones.stands_alone(&c, found, node, is_call) { return }
+    let asked = Settling.condition_of(&c, found, part)
+    if asked != nowhere { Testing.holds(&c, node, asked) }
+    return
+  }
+  let found = expression(&c, part, 0)
+  if found.is == .broken and not c.draft.is_dead { c.s.missed(node) }
+  if found.is == .broken or found.is == .nothing { return }
+  if is_call { Standalones.dropped(&c, found, node) } else { Standalones.unused(&c, node) }
+}
+
+// Whether the value [part] alone on its line is what a stage gives. A call of a function that gives nothing is a line
+// like any other.
+positional fn is_answer(c: &Writing.Writer, part: u32, is_call: bool) -> bool {
+  if not c.shades or (c.s.m.functions.get(c.function) else Modules.Function()).role != .pass { return false }
+  if not is_call { return true }
+  let route = Invocations.route(&c, part, 0)
+  let does = c.s.m.functions.get(route.at) else { return true }
+  return route.means != .function or does.gives != 0
+}
+
+// A call alone on its line, whose result nobody asks for, with or without an `else`.
+positional fn call_line(c: &Writing.Writer, node: u32) {
+  let part = c.s.first(node)
+  let other = c.s.part(node, 1)
+  if other == nowhere {
+    if c.is_test {
+      value_line(&c, node)
+      return
+    }
+    let found = expression(&c, part, 0)
+    if found.is == .broken and not c.draft.is_dead { c.s.missed(node) }
+    Standalones.dropped(&c, found, node)
+    return
+  }
+  let fails = c.fails
+  let at = Standalones.tries(&c, node, part)
+  c.fails = at
+  let found = expression(&c, part, 0)
+  let is_maybe = found.is == .value and c.s.row(found.type).is.form == .maybe
+  if is_maybe { let _ = Settling.opened(&c, found, part) }
+  c.fails = fails
+  Standalones.turns(&c, at)
+  block(&c, other)
+  Standalones.ends(&c, at)
+  if found.is == .value and not is_maybe { Standalones.dropped(&c, found, node) }
+  // An `else` says what happens where there is none, and not what becomes of what there is.
+  if is_maybe and not found.can_drop and Invocations.route(&c, part, 0).means == .function {
+    c.s.tell(.T022, node, "This call leaves its result unused\nhelp: Bind the result with `let`.", "", "")
+  }
+}
+
+// A line of an `identity`: both sides have the same value where its condition holds.
+positional fn identity(c: &Writing.Writer, node: u32) {
+  if c.test.line != nowhere {
+    if c.test.line == node { claim(&c, node) }
+    return
+  }
+  let pair = c.s.first(node)
+  let x = c.s.first(pair)
+  var asked = nowhere
+  var way = nowhere
+  IdentityLines.check(&c, node)
+  let when = IdentityLines.clause(&c, node, "when")
+  if when != nowhere {
+    asked = condition(&c, when)
+    if asked != nowhere { Testing.condition(&c, IdentityLines.nth_condition(&c, node), asked, node) }
+  }
+  way = IdentityLines.clause(&c, node, "via")
+  let ways = Branches.begins(&c, node, asked)
+  Branches.enters(&c, ways)
+  let held = compared(&c, .equal, x, c.s.part(pair, 1), pair)
+  if held.is == .value { Testing.holds(&c, node, held.value) }
+  if way != nowhere {
+    // Another way to the value in the middle of `g(f(x)) == x`, which is what `f(x)` gives.
+    let inner = IdentityLines.middle(&c, node)
+    Testing.answer(&c, true)
+    let other = if inner == nowhere then c.broken() else compared(&c, .equal, inner, way, node)
+    if other.is == .value { Testing.holds(&c, node, other.value) }
+    Testing.answer(&c, false)
+  }
+  Branches.leaves(&c, ways)
+  Branches.enters(&c, ways)
+  Branches.leaves(&c, ways)
+  Branches.ends(&c, ways)
+}
+
+// The one line that a test is for: it writes whether the condition holds, and where it does whether both sides are the
+// same.
+positional fn claim(c: &Writing.Writer, node: u32) {
+  let pair = c.s.first(node)
+  let when = IdentityLines.clause(&c, node, "when")
+  var asked = nowhere
+  if when != nowhere {
+    asked = condition(&c, when)
+    if asked != nowhere { Testing.asks(&c, asked) }
+  }
+  let ways = Branches.begins(&c, node, asked)
+  Branches.enters(&c, ways)
+  let held = compared(&c, .equal, c.s.first(pair), c.s.part(pair, 1), pair)
+  if held.is == .value { Testing.says(&c, held.value) }
+  Branches.leaves(&c, ways)
+  Branches.enters(&c, ways)
+  Branches.leaves(&c, ways)
+  Branches.ends(&c, ways)
+}
+
+// ---- What a `tick` and a script do around their statements
+
+/// Writes what the `tick` says, whose block is [node] or nowhere, and then goes on with the scripts that are due,
+/// however that ended.
+export positional fn whole_tick(c: &Writing.Writer, node: u32) {
+  Exits.tick_begins(&c)
+  if node != nowhere {
+    block(&c, node)
+    Keeping.ends(&c, node)
+  }
+  Exits.tick_ends(&c)
+  Scripting.go_on(&c)
+}
+
+/// Writes the code of the script that the function [at] goes on with, whose text is the block [node].
+export positional fn script(c: &Writing.Writer, at: u32, node: u32) {
+  if not Launches.begins_script(&c, at, node) { return }
+  block(&c, node)
+  Launches.ends_body(&c, at)
+}
+
+// ---- `wait` and `until`
+
+// The number of ticks that the `wait` or `until` [node] lasts, or [nowhere].
+positional fn lasting(c: &Writing.Writer, node: u32) -> u32 {
+  let due = Pauses.wants_time(&c, node)
+  let given = expression(&c, c.s.first(node), due)
+  return Pauses.lasting(&c, node, given)
+}
+
+// Whether the `until` [node] is over.
+positional fn is_over(c: &Writing.Writer, node: u32) -> u32 {
+  let says = Pauses.condition_of(&c, node)
+  return if says == nowhere then Pauses.time_over(&c, node) else condition(&c, says)
+}
+
+// `wait 3 seconds` and `wait until c`.
+positional fn wait(c: &Writing.Writer, node: u32) {
+  let rest = stack(Pauses.Rest)
+  if not Pauses.begins_wait(&c, &rest, node) { return }
+  let lasts = if rest.asks then nowhere else lasting(&c, node)
+  if not Pauses.waits(&c, &rest, lasts) { return }
+  for k in 0..c.untils.count {
+    let one = c.untils.get(k) else { break }
+    Pauses.leaves_until(&c, one, is_over(&c, one.node))
+  }
+  Pauses.wakes(&c, &rest)
+  let asked = if rest.asks then condition(&c, c.s.first(node)) else nowhere
+  Pauses.ends_wait(&c, &rest, asked)
+}
+
+// `until staggered { } else { }`.
+positional fn until(c: &Writing.Writer, node: u32) {
+  let lasts = if Pauses.condition_of(&c, node) == nowhere then lasting(&c, node) else nowhere
+  let watch = stack(Pauses.Watch)
+  if not Pauses.begins_until(&c, &watch, node, lasts) { return }
+  Pauses.enters_until(&c, &watch, is_over(&c, node))
+  block(&c, c.s.part(node, 1))
+  Pauses.behind_body(&c, &watch)
+  let other = c.s.part(node, 2)
+  if other != nowhere { block(&c, other) }
+  Pauses.ends_until(&c, &watch)
+}
+
+// ---- Scripts, populations, the host and questions
+
+// Starts the script that the state has at [script], with the arguments [args] of [node].
+positional fn started(c: &Writing.Writer, node: u32, script: Writing.Found, args: u32) -> Writing.Found {
+  let state = stack(Launches.begins_start(&c, node, script, args))
+  if state.is_done {
+    unread(&c, args)
+    return c.broken()
+  }
+  for at in state.order {
+    let one = state.taken[at] else { break }
+    let given = expression(&c, one.node, Launches.wants_argument(&c, &state, at))
+    Launches.argument_given(&c, &state, at, given)
+  }
+  return Launches.starts(&c, &state)
+}
+
+// The values of the arguments [args] of [node] for what takes the [parts], put into [values].
+positional fn taken_by(
+  c: &Writing.Writer,
+  node: u32,
+  parts: [Types.Part],
+  args: u32,
+  values: &Lists.List(u32),
+) -> bool {
+  let taken = Calling.room(&c, length(parts))
+  if not Calling.matched_parts(&c, node, parts, args, taken) {
+    unread(&c, args)
+    return false
+  }
+  var is_right = true
+  for k in 0..length(taken) {
+    let value = placed(&c, taken[k].node, (parts[k] else Types.Part()).type)
+    if value == nowhere { is_right = false }
+    c.draft.room.push(&values, value)
+  }
+  return is_right
+}
+
+// `flock.add(s)`, `flock.remove(id)` and `flock.clear()`.
+positional fn on_people(c: &Writing.Writer, node: u32, callee: u32, at: Writing.Found, args: u32) -> Writing.Found {
+  let name = c.s.tree.tokens.text(Settling.last_token(&c, callee))
+  let state = stack(Intrinsics.begins_on_people(&c, node, callee, at, name, args))
+  var given = Writing.Found()
+  if not state.is_done { given = expression(&c, state.one, state.wants) }
+  if state.unread { unread(&c, args) }
+  return Intrinsics.on_people(&c, &state, at, given)
+}
+
+// `host.now_ns()`.
+positional fn on_host(c: &Writing.Writer, node: u32, callee: u32, line: Writing.Found, args: u32) -> Writing.Found {
+  let at = Intrinsics.host_entry(&c, node, callee)
+  if at == nowhere {
+    unread(&c, args)
+    return c.broken()
+  }
+  let values = stack(Lists.List(u32))
+  c.draft.room.push(&values, line.value)
+  if not taken_by(&c, node, Intrinsics.host_parts(&c, at), args, &values) { return c.broken() }
+  return Intrinsics.asks_host(&c, node, at, values.used())
+}
+
+// `line.ask(..)`, a question to another world.
+positional fn asked(c: &Writing.Writer, node: u32, line: Writing.Found, args: u32) -> Writing.Found {
+  let parts = Intrinsics.question_parts(&c, line)
+  let values = stack(Lists.List(u32))
+  if line.is != .place {
+    unread(&c, args)
+    return c.broken()
+  }
+  if not taken_by(&c, node, parts, args, &values) { return c.broken() }
+  return Intrinsics.asked_there(&c, node, line, values.used())
+}
+
+// ---- Calls
+
+// What the call [node] gives, where a [want] is due.
+positional fn invoked(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  let callee = c.s.first(node)
+  let args = c.s.part(node, 1)
+  var route = Invocations.route(&c, node, want)
+  var led = Writing.Found(is = .nothing)
+  if route.means == .method {
+    let base = c.s.first(callee)
+    // Of a member that is gone no script starts or stops.
+    let name = c.s.tree.tokens.text(Settling.last_token(&c, callee))
+    let of_member = (name == "stop" or Scripting.is_named(&c, name)) and Dotting.may_name_nobody(&c, base)
+    var gone = nowhere
+    if of_member { gone = Dotting.begin_nobody(&c, node) }
+    var found = expression(&c, base, 0)
+    if of_member { c.nobody = nowhere }
+    if found.is == .constant { found = Constants.value_of(&c, found, base) }
+    led = Settling.led(&c, found)
+    if of_member {
+      if led.is != .broken and not Dotting.is_scripted(&c, led, name) and c.missed != nowhere {
+        People.may_be_gone(&c, c.missed)
+        unread(&c, args)
+      } else if led.is == .broken {
+        unread(&c, args)
+      } else {
+        let _ = routed(&c, node, Invocations.on_value(&c, callee, led), led, want)
+      }
+      Dotting.end_nobody(&c, gone)
+      return Writing.Found(is = .nothing)
+    }
+    route = Invocations.on_value(&c, callee, led)
+  }
+  return routed(&c, node, route, led, want)
+}
+
+// The call [node] as [route] says what it is, with what [led] in front of its dot.
+positional fn routed(
+  c: &Writing.Writer,
+  node: u32,
+  route: Invocations.Route,
+  led: Writing.Found,
+  want: u32,
+) -> Writing.Found {
+  let callee = c.s.first(node)
+  let args = c.s.part(node, 1)
+  match route.means {
+    function { return call(&c, node, route.at, led, c.s.first(callee), want) }
+    conversion { return converted(&c, node, args, route.at) }
+    played { return ticked(&c, node, route.at, args) }
+    made { return built(&c, node, route.at, route.home, want) }
+    state { return members(&c, node, args, route.at, false) }
+    built_in {
+      if Intrinsics.is_query(&c, route.at, args) { return queried(&c, node, route.at, args, want) }
+      return built_in(&c, node, route.at, args, want)
+    }
+    variant { return variant(&c, callee, args, route.at) }
+    dotted {
+      // A variant of an enum that only the place names waits for that.
+      if not Expressing.makes(&c, callee, want) { return Settling.waiting(&c, node) }
+      let made = variant(&c, callee, args, Settling.inner_of(&c, want))
+      return Settling.held_in(&c, made, want, node)
+    }
+    block { return called_by_type(&c, args, Handing.block_call(&c, node, route.at)) }
+    entry {
+      let own = c.draft.locals.get(route.at) else Draft.Local()
+      return chosen(&c, node, Operators.value(&c, own.value, own.type))
+    }
+    element {
+      let found = expression(&c, callee, 0)
+      if found.is == .value and c.s.row(found.type).is.form == .entry { return chosen(&c, node, found) }
+      if found.is != .broken { Invocations.not_callable(&c, callee) }
+      unread(&c, args)
+      return c.broken()
+    }
+    member {
+      let one = Dotting.behind(&c, callee, led)
+      if one.is != .broken { return chosen(&c, node, one) }
+      unread(&c, args)
+      return one
+    }
+    value {
+      let _ = expression(&c, callee, 0)
+      Invocations.not_callable(&c, callee)
+      return c.broken()
+    }
+    starts { return started(&c, node, Designating.script_place(&c, callee, route.at), args) }
+    starts_member { return started(&c, node, Launches.member_script(&c, node, led, route.at), args) }
+    stops {
+      if c.s.count(args) != 0 { unread(&c, args) }
+      return Launches.stops(&c, node, led, args)
+    }
+    people { return on_people(&c, node, callee, led, args) }
+    hosted { return on_host(&c, node, callee, led, args) }
+    asks { return asked(&c, node, led, args) }
+    else {
+      unread(&c, args)
+      return c.broken()
+    }
+  }
+}
+
+// A call of what a value of an entry says.
+positional fn chosen(c: &Writing.Writer, node: u32, found: Writing.Found) -> Writing.Found {
+  return called_by_type(&c, c.s.part(node, 1), Handing.entry_call(&c, node, found))
+}
+
+// A call whose parameters a type names, with the arguments [args].
+positional fn called_by_type(c: &Writing.Writer, args: u32, typed: Handing.Typed) -> Writing.Found {
+  if not typed.is_right {
+    unread(&c, args)
+    return c.broken()
+  }
+  let t = stack(typed)
+  for k in 0..length(t.taken) {
+    let one = t.taken[k] else { break }
+    let type = Handing.part_type(&t, k)
+    let value = placed(&c, one.node, type)
+    Handing.given(&t, k, value)
+  }
+  return Handing.calls(&c, &t)
+}
+
+// The call [node] of the function [at], in front of whose dot [led] stands at [led_node], or nothing.
+positional fn call(
+  c: &Writing.Writer,
+  node: u32,
+  at: u32,
+  led: Writing.Found,
+  led_node: u32,
+  want: u32,
+) -> Writing.Found {
+  let args = c.s.part(node, 1)
+  let state = stack(Applications.Call)
+  if let ended = Applications.begins(&c, node, at, args, led, led_node, want, &state) {
+    if ended.is != .waiting { unread(&c, args) }
+    return ended
+  }
+  // The arguments are worked out as they are written, whichever parameter each is for.
+  for nth in state.order { argument(&c, &state, sat(u32(nth))) }
+  if (c.s.m.functions.get(at) else Modules.Function()).marks & .variadic != .none { followers(&c, &state, args) }
+  if let ended = Applications.chooses(&c, &state) {
+    if ended.is == .broken { broken_blocks(&c, &state) }
+    return ended
+  }
+  for k: u32 in 0..u32(min(length(state.taken), 1 << 16)) {
+    let type = Applications.due(&c, &state, k)
+    if type == 0 { continue }
+    let one = state.taken[k] else { continue }
+    // What waited for the version is all that the parameter takes, as one whose type was said at once.
+    if one.found.is == .waiting { let _ = Settling.wants_whole(&c, one.node, type) }
+    Applications.stored_as(&c, &state, k, stored(&c, one.found, type, one.node))
+  }
+  let ready = stack(Applications.Ready())
+  if let ended = Applications.readies(&c, &state, &ready) {
+    if not state.is_right { broken_blocks(&c, &state) }
+    return ended
+  }
+  let made = if length(ready.blocks) == 0 then Applications.calls(&c, &ready) else handed_over(&c, &state, &ready)
+  return Applications.ends(&c, &state, &ready, made)
+}
+
+// The call [ready], which hands over functions: walks the blocks among them.
+positional fn handed_over(c: &Writing.Writer, state: &Applications.Call, ready: &Applications.Ready) -> u32 {
+  let b = stack(Handing.Blocks())
+  Handing.begins(&c, &state, &ready, &b)
+  for k: u32 in 0..u32(min(length(b.params), 1 << 16)) {
+    let one = Handing.block_begins(&c, &state, &ready, &b, k)
+    if one.body == nowhere { continue }
+    var made = nowhere
+    // A value at the end of a block that gives none is one that nobody takes.
+    if one.gives == 0 { statements(&c, one.body, nowhere) } else { made = block_value(&c, one.body, one.gives) }
+    Handing.block_ends(&c, &b, k, one, made)
+  }
+  return Handing.ends(&c, &b, ready.type)
+}
+
+// Walks the blocks of a call that has a mistake, for the names in them alone.
+positional fn broken_blocks(c: &Writing.Writer, state: &Applications.Call) {
+  for k in 0..length(state.taken) {
+    let one = Handing.broken_begins(&c, (state.taken[k] else Writing.Taken()).node)
+    if one.body == nowhere { continue }
+    statements(&c, one.body, one.last)
+    if one.last != nowhere and not c.draft.is_dead { let _ = expression(&c, c.s.first(one.last), 0) }
+    Handing.broken_ends(&c, one)
+  }
+}
+
+// ---- Tests that play
+
+// `tick(own = &own, keys = &keys)` plays the function [at] with the state and the inputs that [args] say.
+positional fn ticked(c: &Writing.Writer, node: u32, at: u32, args: u32) -> Writing.Found {
+  let t = stack(Testplay.begins(&c, node, at, args))
+  if not t.is_right {
+    unread(&c, args)
+    return c.broken()
+  }
+  let own = if t.type == 0 then nowhere else stored(&c, expression(&c, t.state, t.type), t.type, t.state)
+  Testplay.takes_state(&c, &t, own)
+  for k: u32 in 0..u32(min(length(t.nodes), 1 << 16)) {
+    let one = Testplay.input(&c, &t, k)
+    let there = input_given(&c, one)
+    Testplay.given(&t, k, there)
+  }
+  return Testplay.ends(&c, &t)
+}
+
+// The place of what the call gives the input [one], or [nowhere] if that is wrong.
+positional fn input_given(c: &Writing.Writer, one: Testplay.Input) -> u32 {
+  match one.reads {
+    ready { return one.value }
+    unknown {
+      let _ = expression(&c, one.node, 0)
+      return nowhere
+    }
+    owner { return Testplay.owner(&c, one, expression(&c, one.node, 0)) }
+    elements {
+      let since = c.draft.steps.count
+      let found = expression(&c, one.node, one.want)
+      Assignments.fills(&c, one.to, found, since, one.node, one.node)
+      return one.value
+    }
+    whole {
+      let found = whole(&c, one.node, one.want)
+      let taken = Testplay.takes(&c, one, found)
+      match taken.next {
+        done { return taken.value }
+        write {
+          write(&c, taken.to, one.node, one.node)
+          return taken.value
+        }
+        store {
+          let made = stored(&c, found, one.want, one.node)
+          if made == nowhere { return nowhere }
+          let _ = c.draft.put(Core.Step(op = .store, type = one.want), stack([taken.value, made]))
+          return taken.value
+        }
+      }
+    }
+  }
+}
+
+// ---- Queries
+
+// `sum(for b in boats { b.cargo })` and its like, or `sum(v)` of a vector.
+positional fn queried(c: &Writing.Writer, node: u32, at: u32, args: u32, want: u32) -> Writing.Found {
+  let own = Builtins.row(at)
+  if not Calling.has_count(&c, node, args, if own.does == .extreme then c.s.count(args) else 1) { return c.broken() }
+  let one = c.s.first(c.s.first(args))
+  if c.s.kind(one) != .For { return of_lanes(&c, node, own.way, one, want) }
+  let q = stack(Gathering.begins(&c, node, own.way, one, want))
+  if not q.is_right { return c.broken() }
+  let over = gone_over(&c, q.parts)
+  if not Gathering.opens(&c, &q, over) { return c.broken() }
+  if q.parts.where_ != nowhere {
+    let asked = condition(&c, c.s.first(q.parts.where_))
+    Gathering.picks(&c, &q, asked)
+  }
+  if Gathering.only_counts(&q) {
+    Gathering.counts(&c, &q)
+  } else {
+    let due = Gathering.due(&c, q.way, want)
+    let found = if q.parts.body != nowhere then query_value(&c, q.parts.body, due) else Gathering.own_item(&c, &q)
+    Gathering.turn(&c, &q, found, due)
+  }
+  return Gathering.ends(&c, &q)
+}
+
+// The value that the block [node] of a query gives.
+positional fn query_value(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  let last = c.s.part(node, max(c.s.count(node), 1) - 1)
+  if c.s.count(node) == 1 and c.s.kind(last) == .Value {
+    return settled(&c, value(&c, c.s.first(last), want), want, c.s.first(last))
+  }
+  let v = Matches.value_begins(&c, node)
+  let way = block_way(&c, v.at, node, want, false)
+  return Matches.value_ends(&c, v, node, want, way)
+}
+
+// `sum`, `any` and `all` of the lanes of a vector, or of one number.
+positional fn of_lanes(c: &Writing.Writer, node: u32, way: Builtins.Way, one: u32, want: u32) -> Writing.Found {
+  let state = stack(Gathering.lanes_begins(&c, node, way, one))
+  if state.is_done {
+    let _ = expression(&c, one, 0)
+    return c.broken()
+  }
+  let found = if state.is_written then settled(&c, own_tuple(&c, state.inner), 0, one)
+      else settled(&c, value(&c, one, if way == .sum then want else 0), want, one)
+  return Gathering.lanes_ends(&c, &state, found)
+}
+
+// Reads the arguments of the call behind those for its parameters, which stand for `...`. A number that has no type
+// is an `i32`.
+positional fn followers(c: &Writing.Writer, state: &Applications.Call, args: u32) {
+  let named = u32(min(length(state.taken), 1 << 16))
+  let all = stack(Lists.List(u32))
+  for k in named..max(named, c.s.count(args)) {
+    let node = c.s.first(c.s.part(args, k))
+    let found = settled(&c, expression(&c, node, 0), 0, node)
+    if found.is == .broken {
+      state.is_right = false
+      continue
+    }
+    let value = if found.is == .exact
+        then Operators.number_in(&c, found, if found.by != 0 then found.by else c.s.plain(.i32), node)
+        else stored(&c, found, found.type, node)
+    let type = if found.is != .exact then found.type else c.draft.type_of(value)
+    if value == nowhere or not Calling.can_follow(&c, type, node) {
+      state.is_right = false
+      continue
+    }
+    c.work.push(&all, value)
+  }
+  state.extra = all.used()
+}
+
+// Reads the argument for the parameter [nth] of the call.
+positional fn argument(c: &Writing.Writer, state: &Applications.Call, nth: u32) {
+  let how = Applications.wants(&c, &state, nth)
+  var found = Writing.Found()
+  if how.is_read {
+    let due = Settling.wants_whole(&c, how.node, how.want)
+    // Which version a vector in brackets is for follows from its lanes, so it is made when that is chosen.
+    found = expression(&c, how.node, unmade(&c, how.node, due))
+    if found.is == .place and Applications.loads(&c, &state, nth, found) {
+      found = Settling.load(&c, found, how.node)
+    }
+  }
+  let type = Applications.takes(&c, &state, nth, found)
+  // Lanes that nobody says a type to say it themselves, before the version is chosen by them.
+  if type == 0 { if let one = &state.taken[nth] { one.found = rested(&c, one.found, 0) } }
+  let there = Applications.waits_for(&c, &state, nth)
+  if there != 0 {
+    let one = &state.taken[nth] else { return }
+    // It is all that the parameter takes, as one whose type was said at once.
+    let _ = Settling.wants_whole(&c, one.node, there)
+    one.found = settled(&c, one.found, there, one.node)
+  }
+  if type != 0 {
+    let one = state.taken[nth] else { return }
+    Applications.stored_as(&c, &state, nth, stored(&c, one.found, type, one.node))
+  }
+}
+
+// ---- Expressions
+//
+// Each reads the parts of a node in their order and hands what they gave to the module of the kind, which has every
+// rule. A part that waits for a type has written nothing, so it can be read once more with one: that is done in front
+// of whatever comes behind it, since that may write what it reads (cases/read-before-the-call.puck).
+
+/// What [node] gives, where a value of the type [want] is due, or of any type for 0.
+export positional fn expression(
+  c: &Writing.Writer,
+  node: u32,
+  want: u32,
+) -> Writing.Found depth most_deep bound greatest(u32) {
+  let sense = Expressing.begins(&c, node, want)
+  let found = expressed(&c, node, want)
+  c.sense = sense
+  return found
+}
+
+// Reads a part that waited once more, now that a type is known.
+positional fn again(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  type: u32,
+) -> Writing.Found depth most_deep bound greatest(u32) {
+  if type == 0 or found.is != .waiting or not Settling.can_still(&c, found) { return found }
+  let node = found.node
+  let kind = c.s.kind(node)
+  if kind == .Dotted or kind == .List or (kind == .Group and c.s.count(node) > 1) {
+    let sense = Expressing.begins(&c, node, type)
+    let made = made_of(&c, node, type, found.is_made)
+    c.sense = sense
+    return made
+  }
+  return expression(&c, node, type)
+}
+
+// Lanes that wait are read where they stand, with the types that they say themselves.
+positional fn rested(c: &Writing.Writer, found: Writing.Found, due: u32) -> Writing.Found {
+  if found.is != .waiting or c.s.kind(found.node) != .Group or c.s.count(found.node) < 2 { return found }
+  return own_lanes(&c, found.node, due)
+}
+
+/// [found], which [node] gave, where a [type] is due. With no type due, a number that waits for one is an `i32`.
+export positional fn settled(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> Writing.Found {
+  let is_number = type == 0
+      and found.is == .waiting
+      and found.node != nowhere
+      and Settling.is_number_node(&c, found.node)
+  if is_number {
+    return if Settling.can_still(&c, found) then numeric(&c, found.node) else c.broken()
+  }
+  return Settling.settled(&c, again(&c, found, type), type, node)
+}
+
+// The number that [node] gives by itself, of which nothing says the type: an `i32`, as any other that is written
+// without one.
+positional fn numeric(c: &Writing.Writer, node: u32) -> Writing.Found depth most_deep bound greatest(u32) {
+  var vector = Settling.vector_in(&c, node)
+  // A choice has the lanes of its ways, which in a shader need no other type for that.
+  var way = Typing.ungrouped(&c.s, node)
+  while vector == nowhere and c.shades and c.s.kind(way) == .Conditional bound nowhere {
+    vector = Settling.vector_in(&c, c.s.part(way, 1))
+    way = Typing.ungrouped(&c.s, c.s.part(way, 2))
+  }
+  if vector != nowhere {
+    // Decimals in a shader are `float32` where nothing says more.
+    if c.shades and Calling.decimal_in(&c, node) != nowhere {
+      let lanes = min(c.s.count(vector), 4)
+      return expression(&c, node, Operators.spread(&c, c.s.plain(.float32), lanes))
+    }
+    Settling.untyped(&c, Settling.waiting(&c, vector), vector)
+    return c.broken()
+  }
+  if c.s.kind(node) == .Invoke and Calling.bare_of(&c, node) == .no {
+    // Nothing says what a call gives, which tells that.
+    c.decides = true
+    let found = expression(&c, node, 0)
+    c.decides = false
+    return found
+  }
+  let point = Calling.decimal_in(&c, node)
+  if point == nowhere { return expression(&c, node, c.s.plain(.i32)) }
+  if c.shades { return expression(&c, node, c.s.plain(.float32)) }
+  c.s.tell(
+    .T039,
+    point,
+    "This decimal needs a type\nhelp: Declare the result type.\nplaceholder: fixed64({})",
+    "",
+    "",
+  )
+  return c.broken()
+}
+
+/// The value of the type [type] that [found] is as a place stores it, or [nowhere].
+export positional fn stored(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> u32 {
+  return Settling.stored(&c, again(&c, found, type), type, node)
+}
+
+/// The tuple that is written at [node], of the types that it has by itself.
+export positional fn own_tuple(c: &Writing.Writer, node: u32) -> Writing.Found { return own_lanes(&c, node, 0) }
+
+// What is made of lanes, a list or a variant with a dot, where a [type] is due.
+positional fn made_of(c: &Writing.Writer, node: u32, type: u32, keeps: bool) -> Writing.Found {
+  let kind = c.s.kind(node)
+  let held = Settling.inner_of(&c, type)
+  let made = if kind == .Group then lanes(&c, node, type)
+      else if kind == .Dotted then variant(&c, node, nowhere, held)
+      else listed(&c, node, held, keeps)
+  return Settling.held_in(&c, made, type, node)
+}
+
+positional fn expressed(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  // `if c then 1 else 2` alone says no type, so whoever knows the place has it worked out.
+  if want == 0 and Calling.bare_of(&c, node) == .hangs {
+    return Settling.waiting(&c, Typing.ungrouped(&c.s, node))
+  }
+  match c.s.kind(node) {
+    Number { return Written.number(&c, node) }
+    Text { return Written.text(&c, node) }
+    Name {
+      if Calling.says_none(&c, node, want) { return Settling.waiting(&c, node) }
+      return Settling.no_address(&c, node, Designating.name(&c, node))
+    }
+    Group {
+      if c.s.count(node) == 1 { return expression(&c, c.s.first(node), want) }
+      if not Expressing.makes(&c, node, want) { return Settling.waiting(&c, node) }
+      return made_of(&c, node, want, false)
+    }
+    Dotted {
+      if not Expressing.makes(&c, node, want) { return Settling.waiting(&c, node) }
+      return made_of(&c, node, want, false)
+    }
+    List {
+      if not Expressing.makes(&c, node, want) { return Settling.waiting(&c, node) }
+      return made_of(&c, node, want, false)
+    }
+    Unary { return unary(&c, node, want) }
+    Binary { return binary(&c, node, want) }
+    Conditional { return choice(&c, node, want) }
+    Match { return matched(&c, node, want, true) }
+    Instead { return instead(&c, node, want) }
+    Invoke { return invoked(&c, node, Expressing.begins_call(&c, node, want)) }
+    Select {
+      Expressing.begins_part(&c)
+      return Settling.no_address(&c, node, selected(&c, node, want))
+    }
+    Element {
+      Expressing.begins_part(&c)
+      return Settling.no_address(&c, node, element(&c, node, want))
+    }
+    Part {
+      Expressing.begins_part(&c)
+      return slice(&c, node)
+    }
+    Handed { return Expressing.handed(&c, node) }
+    Error, Missing { return c.broken() }
+    else { return Expressing.no_value_form(&c, node) }
+  }
+}
+
+// A variant with a dot, with the arguments [args] or none.
+positional fn variant(c: &Writing.Writer, node: u32, args: u32, type: u32) -> Writing.Found {
+  let state = stack(Constructing.begins_variant(&c, node, args, type))
+  if state.is_done {
+    if state.unread { unread(&c, args) }
+    return state.made
+  }
+  let given = expression(&c, state.one, state.wants)
+  return Constructing.variant(&c, &state, given)
+}
+
+// Arguments of a call that was refused are read for what is told of them.
+positional fn unread(c: &Writing.Writer, args: u32) {
+  var one = c.s.first(args)
+  while one != nowhere bound nowhere {
+    let part = c.s.first(one)
+    if c.s.kind(part) != .Handed and c.s.kind(part) != .For { let _ = expression(&c, part, 0) }
+    one = c.s.after(args, one)
+  }
+}
+
+// Lanes in brackets where a type is due: of a struct its members, else a vector.
+positional fn lanes(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  let type = Settling.inner_of(&c, want)
+  let is = c.s.row(type).is
+  if is.form == .record { return members(&c, node, node, type, false) }
+  if is.form != .plain or is.lanes < 2 { return Written.no_vector(&c, node, type) }
+  let state = stack(Written.begins_lanes(&c, node, type, 0))
+  gathered(&c, &state)
+  return Written.tuple(&c, &state)
+}
+
+// Lanes that say their type themselves, for where nobody else does; `due` is the type of their products, or 0.
+positional fn own_lanes(c: &Writing.Writer, node: u32, due: u32) -> Writing.Found {
+  let state = stack(Written.begins_lanes(&c, node, 0, due))
+  gathered(&c, &state)
+  return Written.own_tuple(&c, &state)
+}
+
+positional fn gathered(c: &Writing.Writer, state: &Written.Lanes) {
+  var part = c.s.first(state.node)
+  while part != nowhere bound nowhere {
+    var own = expression(&c, part, Written.wants_lane(&c, &state, part))
+    own = again(&c, own, Written.again_lane(&c, &state, own))
+    Written.lane_given(&c, &state, part, own)
+    part = c.s.after(state.node, part)
+  }
+}
+
+positional fn listed(c: &Writing.Writer, node: u32, type: u32, keeps: bool) -> Writing.Found {
+  let state = stack(Written.begins_list(&c, node, type, keeps))
+  var part = if state.is_done then nowhere else c.s.first(node)
+  var many: u32 = 0
+  var turns = false
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == .For {
+      turns = true
+      many = sat(many + listed_turns(&c, &state, part))
+    } else {
+      let given = expression(&c, part, Written.wants_element(&c, &state, part))
+      Written.element_given(&c, &state, part, given)
+      many = sat(many + 1)
+    }
+    part = c.s.after(node, part)
+  }
+  if turns { Written.counted(&c, &state, many) }
+  return Written.list(&c, &state)
+}
+
+// `for i in 0..6 { .. }` in a list of a constant: gives the list the element of each turn, and returns how many. What
+// is not known here is told by whoever works the constant out.
+positional fn listed_turns(
+  c: &Writing.Writer,
+  state: &Written.Listed,
+  node: u32,
+) -> u32 {
+  let parts = parts_of(&c, node)
+  let d = &c.draft
+  if parts.until == nowhere {
+    c.s.tell(.T048, parts.from, "A loop needs a range, a list or a population\nplaceholder: 0..0", "", "")
+    state.is_right = false
+    return 0
+  }
+  let first = index(&c, parts.from)
+  let second = index(&c, parts.until)
+  let a = d.constant(first) else {
+    c.s.kept.push(&c.s.unsure, parts.from)
+    state.is_right = false
+    return 0
+  }
+  let b = d.constant(second) else {
+    c.s.kept.push(&c.s.unsure, parts.until)
+    state.is_right = false
+    return 0
+  }
+  let low = clamp(a.near(), 0, greatest(u32))
+  let high = clamp(b.near(), 0, greatest(u32)) + (if parts.is_inclusive then 1 else 0)
+  let body = parts.body
+  let is_one = c.s.count(body) == 1 and c.s.kind(c.s.first(body)) == .Value
+  let last = if is_one then c.s.first(c.s.first(body)) else body
+  var many: u32 = 0
+  for i in low..max(low, high) bound Constants.most {
+    let names = d.locals.count
+    let counter = d.number(c.s.plain(.u32), i)
+    let own = Draft.Local(node = node, type = c.s.plain(.u32), stands = .value, value = counter, counts = true)
+    let _ = Designating.declare(&c, own, parts.names)
+    var given = Writing.Found()
+    if is_one {
+      given = expression(&c, last, Written.wants_element(&c, &state, last))
+    } else {
+      let at = block_value(&c, body, state.of)
+      given = if at == nowhere then c.broken() else Operators.value(&c, at, state.of)
+    }
+    Written.element_given(&c, &state, last, given)
+    d.end_names(names)
+    wrap(many += 1)
+  }
+  return many
+}
+
+positional fn members(c: &Writing.Writer, node: u32, args: u32, type: u32, is_said: bool) -> Writing.Found {
+  let state = stack(Constructing.begins_members(&c, node, args, type, is_said))
+  if state.is_done {
+    if state.unread { unread(&c, args) }
+    return state.made
+  }
+  for nth in state.order {
+    let one = state.taken[nth] else { break }
+    if one.node == nowhere { continue }
+    let given = expression(&c, one.node, Constructing.wants_member(&c, &state, nth))
+    Constructing.member_given(&c, &state, nth, given)
+  }
+  return Constructing.members(&c, &state)
+}
+
+positional fn unary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  let sign = c.s.own(node)
+  let x = c.s.first(node)
+  if sign == "&" {
+    Lending.kept(&c, node)
+    let given = expression(&c, x, Operating.wants_borrowed(&c, want))
+    return Operating.borrowed(&c, node, given, want)
+  }
+  if sign == "not" { return Operating.denied(&c, condition(&c, x)) }
+  let state = stack(Operating.begins_unary(&c, node, want))
+  if state.is_done { return state.made }
+  var given = value(&c, x, state.wants)
+  given = again(&c, given, Operating.again_operand(&c, &state, given))
+  return Operating.unary(&c, &state, given)
+}
+
+positional fn condition(c: &Writing.Writer, node: u32) -> u32 {
+  let sense = Settling.begins_condition(&c)
+  let given = expression(&c, node, c.s.plain(.bool))
+  let asked = Settling.condition(&c, sense, given, node)
+  if asked == nowhere and not c.draft.is_dead and not c.is_constant { c.s.missed(node) }
+  return asked
+}
+
+positional fn binary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  if Operating.is_joined(&c, node) {
+    let state = stack(Operating.begins_joined(&c, node, condition(&c, c.s.first(node))))
+    let other = condition(&c, c.s.part(node, 1))
+    return Operating.joined(&c, &state, other)
+  }
+  let x = c.s.first(node)
+  let y = c.s.part(node, 1)
+  if Operating.is_compared(&c, node) {
+    return compared(&c, Operating.signed(c.s.own(node)), x, y, node)
+  }
+  let state = stack(Operating.begins_sum(&c, node, want))
+  var first = value(&c, x, unmade(&c, x, Operating.wants_left(&c, &state)))
+  let look = Calling.hint(&c, y)
+  let looked = if look == 0 then Writing.Found(is = .nothing) else Writing.Found(is = .value, type = look)
+  first = kept_lanes(&c, first, looked, state.want, Operating.due_beside(&c, state.op, look, state.want))
+  first = again(&c, first, Operating.again_left(&c, &state, first))
+  first = rested(&c, first, 0)
+  var second = value(&c, y, unmade(&c, y, Operating.wants_right(&c, &state, first)))
+  second = kept_lanes(&c, second, first, state.want, Operating.due_beside(&c, state.op, first.type, state.want))
+  second = again(&c, second, Operating.again_right(&c, &state, second))
+  first = kept_lanes(&c, first, second, state.want, Operating.due_beside(&c, state.op, second.type, state.want))
+  first = again(&c, first, Operating.again_first(&c, &state, second))
+  return Operating.sum(&c, &state, first, second)
+}
+
+// What a part that a sum or a comparison reads is wanted as: a vector in brackets is not made before what stands
+// beside it is looked at.
+positional fn unmade(c: &Writing.Writer, node: u32, want: u32) -> u32 {
+  // Brackets where a struct is wanted are its members.
+  return if Operating.is_vector_node(&c, node) and c.s.row(want).is.form != .record then 0 else want
+}
+
+// A vector in brackets beside [other] keeps the types of its lanes, unless a whole vector of as many whole numbers
+// stands there, or one beside which the products in the lanes are of the fixed-point type [due]. Those say its type,
+// which [again] gives it.
+positional fn kept_lanes(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  other: Writing.Found,
+  want: u32,
+  due: u32,
+) -> Writing.Found {
+  if found.is != .waiting or not Operating.is_vector_node(&c, found.node) { return found }
+  let node = Typing.ungrouped(&c.s, found.node)
+  if other.is == .value or other.is == .place {
+    let is = c.s.row(other.type).is
+    let is_beside = is.form == .plain and is.lanes > 1 and is.lanes == Calling.lanes_in(&c, node)
+    if is_beside and (is.kind.is_integer() or due != 0) { return found }
+  } else if Calling.hint(&c, node) == 0 and Operators.lanes_of(&c, want) >= 2 {
+    return found
+  }
+  let own = own_lanes(&c, node, due)
+  return if own.is == .waiting then found else own
+}
+
+// A side of a comparison: what is read where it lies stays a place, and any other place is loaded.
+positional fn side(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  let found = expression(&c, node, want)
+  let is_loaded = found.is == .place and c.s.row(found.type).traits & .in_place == .none
+  return if is_loaded then Settling.value(&c, found, node) else found
+}
+
+// Also for `identity`, with the nodes that it compares.
+export positional fn compared(c: &Writing.Writer, op: Core.Op, x: u32, y: u32, node: u32) -> Writing.Found {
+  // `x == none` asks whether something is there.
+  let asked = Operating.asks_none(&c, node)
+  if asked != nowhere {
+    if Operating.asks_member(&c, op, asked) {
+      let one = Typing.ungrouped(&c.s, asked)
+      let people = expression(&c, c.s.first(one), 0)
+      var id = nowhere
+      if people.is == .place {
+        let type = Typing.names_of(&c.s, people.type)
+        let at = c.s.part(one, 1)
+        let given = expression(&c, at, Settling.wants_whole(&c, at, type))
+        id = Settling.stored(&c, given, type, at)
+      }
+      return Operating.member_there(&c, op, people, id, node)
+    }
+    let found = Settling.value(&c, expression(&c, asked, 0), asked)
+    return Operating.is_missing(&c, op, asked, node, found)
+  }
+  let state = stack(Operating.begins_compared(&c, op, x, y, node))
+  var left = side(&c, x, unmade(&c, x, Operating.wants_first(&c, &state)))
+  left = again(&c, left, Operating.rests_first(&c, &state, left))
+  left = rested(&c, left, Operating.formula_in(&c, state.said))
+  var right = side(&c, y, unmade(&c, y, Operating.wants_second(&c, &state, left)))
+  right = kept_lanes(&c, right, left, 0, Operating.formula_in(&c, state.said))
+  var first = again(&c, state.first, Operating.again_side(&c, state.first, right))
+  right = again(&c, right, Operating.again_side(&c, right, first))
+  first = unasked(&c, first, x)
+  right = unasked(&c, right, y)
+  return Operating.compared(&c, &state, first, right)
+}
+
+// A side of a comparison that still waits has nobody to ask for a type. A number there takes that of a bare constant,
+// as `if c then 6 else 0` beside `4` does.
+positional fn unasked(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+  let is_number = found.is == .waiting and found.node != nowhere and Settling.is_number_node(&c, found.node)
+  return if is_number then settled(&c, found, 0, node) else found
+}
+
+positional fn choice(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  let test = condition(&c, c.s.first(node))
+  let state = stack(Choosing.Chosen())
+  Choosing.begins_choice(&c, &state, node, want, test)
+  for k: u32 in 0..=1 {
+    let part = c.s.part(node, k + 1)
+    var given = expression(&c, part, Choosing.wants_way(&c, &state, k))
+    // Lanes that nobody gives a type say it themselves.
+    if given.is == .waiting and state.due == 0 and c.s.kind(given.node) == .Group {
+      given = own_lanes(&c, given.node, 0)
+    }
+    // A choice of numbers inside one, where no type is due, has the type that its own ways give it.
+    if given.is == .waiting and state.due == 0 and c.s.kind(Typing.ungrouped(&c.s, given.node)) == .Conditional {
+      given = settled(&c, given, 0, part)
+    }
+    Choosing.way(&c, &state, k, given)
+  }
+  return Choosing.choice(&c, &state)
+}
+
+// A block behind `else` is yours (`let .. else {}`).
+positional fn instead(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  let x = c.s.first(node)
+  let y = c.s.part(node, 1)
+  let state = stack(Choosing.Instead())
+  Choosing.begins_instead(&c, &state, node, want)
+  let tried = expression(&c, x, state.due)
+  let due = Choosing.wants_instead(&c, &state, tried)
+  var other = Writing.Found()
+  if c.s.kind(y) != .Block { other = expression(&c, y, due) }
+  return Choosing.instead(&c, &state, other)
+}
+
+positional fn selected(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  let ask = Dotting.selects(&c, node, want)
+  match ask.what {
+    nothing { return ask.made }
+    member {
+      var found = expression(&c, ask.part, unmade(&c, ask.part, ask.wants))
+      if found.is == .waiting and c.s.kind(found.node) == .Group { found = own_lanes(&c, found.node, 0) }
+      return Dotting.behind(&c, node, found)
+    }
+    nobody {
+      let state = stack(Dotting.begins_nobody_asked(&c, node))
+      let from = expression(&c, ask.part, 0)
+      return Dotting.asked_of_nobody(&c, &state, from)
+    }
+  }
+}
+
+positional fn element(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
+  let base = c.s.first(node)
+  let at = c.s.part(node, 1)
+  var found = expression(&c, base, unmade(&c, base, Dotting.due_in_lanes(&c, base, want)))
+  if found.is == .waiting and c.s.kind(found.node) == .Group { found = own_lanes(&c, found.node, 0) }
+  if found.is == .broken {
+    let _ = expression(&c, at, 0)
+    return found
+  }
+  found = Indexing.taken(&c, found, base)
+  let by = Indexing.counted_by(&c, found)
+  var which = nowhere
+  if by == 0 {
+    which = index(&c, at)
+  } else {
+    let given = expression(&c, at, Settling.wants_whole(&c, at, by))
+    which = Settling.stored(&c, given, by, at)
+  }
+  if which == nowhere { return c.broken() }
+  return Indexing.element(&c, node, found, which)
+}
+
+/// The value of the index or length [node], or [nowhere].
+export positional fn index(c: &Writing.Writer, node: u32) -> u32 {
+  let sense = Indexing.begins_index(&c)
+  let given = expression(&c, node, 0)
+  return Indexing.index(&c, sense, again(&c, given, c.s.plain(.u64)), node)
+}
+
+positional fn slice(c: &Writing.Writer, node: u32) -> Writing.Found {
+  let base = c.s.first(node)
+  let found = Indexing.taken(&c, expression(&c, base, 0), base)
+  let one = c.s.part(node, 1)
+  let two = c.s.part(node, 2)
+  var from = nowhere
+  var to = nowhere
+  if found.is != .broken {
+    if one != nowhere { from = index(&c, one) }
+    if two != nowhere { to = index(&c, two) }
+    if (one != nowhere and from == nowhere) or (two != nowhere and to == nowhere) { return c.broken() }
+  }
+  return Indexing.slice(&c, node, found, from, to)
+}
+
+// ---- Calls: what your `Invocations` calls of mine
+
+// `T(..)` of a declared type.
+positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, want: u32) -> Writing.Found {
+  let args = c.s.part(node, 1)
+  let call = Constructing.built(&c, node, at, home, want)
+  match call.what {
+    broken {
+      unread(&c, args)
+      return call.made
+    }
+    record { return members(&c, node, args, call.type, call.is_said) }
+    variant {
+      let wants = Constructing.wants_number(&c, node, call.type, args)
+      if wants == 0 {
+        unread(&c, args)
+        return c.broken()
+      }
+      let given = expression(&c, c.s.first(c.s.first(args)), wants)
+      return Constructing.numbered(&c, node, call.type, given)
+    }
+    address {
+      let given = expression(&c, c.s.first(c.s.first(args)), 0)
+      return Constructing.at_address(&c, node, call.type, given)
+    }
+  }
+}
+
+// `T(x)` of a number type.
+positional fn converted(c: &Writing.Writer, node: u32, args: u32, type: u32) -> Writing.Found {
+  let state = stack(Constructing.begins_convert(&c, node, args, type))
+  if state.one == nowhere {
+    unread(&c, args)
+    return c.broken()
+  }
+  var given = expression(&c, state.one, state.wants)
+  // A number that waited, as `u64(1 << k)`, is read once more as the type, outside the brackets' own sense.
+  if given.is == .waiting {
+    c.sense = state.sense
+    given = again(&c, given, type)
+  }
+  return Constructing.convert(&c, &state, given)
+}
+
+// A built-in by its name. A query (`Intrinsics.is_query`) is your `Queries`.
+positional fn built_in(c: &Writing.Writer, node: u32, at: u32, args: u32, want: u32) -> Writing.Found {
+  let call = stack(Intrinsics.begins(&c, node, at, args, want))
+  while true bound nowhere {
+    let part = Intrinsics.next(&c, &call)
+    if part == nowhere { break }
+    var given = expression(&c, part, if call.as_list then 0 else call.wants)
+    if call.as_list { given = listed(&c, part, call.wants, true) }
+    given = again(&c, given, Intrinsics.again(&c, &call, given))
+    given = rested(&c, given, 0)
+    Intrinsics.given(&c, &call, given)
+  }
+  if call.unread { unread(&c, args) }
+  return Intrinsics.ends(&c, &call)
+}
+
+/// The parts of the `for` [node].
+export positional fn parts_of(c: &Writing.Writer, node: u32) -> Turnings.Each { return Turnings.parts_of(&c, node) }
+
+/// What a name without a type stands for where its value is [found].
+export positional fn named_value(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+  return Settling.named_value(&c, found, node)
+}

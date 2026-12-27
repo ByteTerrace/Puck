@@ -1,0 +1,696 @@
+/// What the types of a module are: its structs, enums, sets of flags and its state, each once all that it names is
+/// known ([Ordering]).
+///
+/// Each of a few thousand types is worked out once, at a cost that grows with its members.
+module Declaring
+import Amounts
+import Constants
+import Core
+import Desks
+import Dispatching
+import Edges
+import Exporting
+import Families
+import Grammar
+import Lists
+import Modules
+import Naming
+import Opening
+import Reckoning
+import Scripting
+import Stating
+import Stirring
+import Types
+import Typing
+import UsedBits
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+// The most characters that the name of a field has, by which it is saved.
+const longest_name: u64 = 64
+
+/// Works out the type [at] of [Modules.Module.declared].
+export positional fn type(
+  c: &Writing.Writer,
+  at: u32,
+) {
+  let own = c.s.m.declared.get(at) else { return }
+  if own.state != .unknown { return }
+  Reckoning.begin(&c)
+  let row = stack(own)
+  row.state = .broken
+  let type = match own.sort {
+    record { record(&c, &row) }
+    state { state(&c, &row) }
+    choice, flags { choice(&c, &row) }
+  }
+  Opening.end(&c.s)
+  // It is read again when what it wants has run.
+  if c.s.wanted.count != 0 { return }
+  if type != 0 and c.s.is_known(type) and own.state != .broken {
+    row.type = type
+    row.state = .known
+  }
+  // A circle was told while its names were followed.
+  if (c.s.m.declared.get(at) else own).state == .broken { return }
+  let _ = c.s.m.declared.set(index = at, item = row)
+  if own.is_exported and row.state == .known { Exporting.members_shown(&c, row.type, own.node) }
+  if own.sort == .state { c.s.m.state = row.type }
+}
+
+// ---- Structs
+
+positional fn record(
+  c: &Writing.Writer,
+  own: &Modules.Declared,
+) -> u32 {
+  let node = own.node
+  if own.lanes == 0 {
+    own.opens = Opening.begin(&c.s, node)
+  } else {
+    Opening.give(&c.s, c.s.run(Families.word_of(&c.s, c.s.child(node, .Where))), .lanes, own.lanes)
+  }
+  let parts = stack(Lists.List(Types.Part))
+  let is_right = members(&c, node, .Member, &parts)
+  let has_script = any(for one in c.s.m.scripts.used() { one.of == own.name })
+  if parts.count == 0 and is_right and not has_script {
+    let end = sat(c.s.tree.span(node).end - 1)
+    c.s.tell(.T010, node, "A struct needs at least one member", "", "")
+    c.s.book.more(end, end, "\nplaceholder:  value: u32 ")
+    return 0
+  }
+  if own.is_positional and takes_one(&c, parts.used()) {
+    c.s.tell_at(
+      .T010,
+      sat(c.s.tree.node(node).first + (if own.is_exported then 1 else 0)),
+      "`{a}` is ambiguous\nnote: `{a}(p)` reads `{a}` at `p`.\nhelp: Remove `positional`.\nplaceholder: ",
+      c.s.text(own.name),
+      "",
+    )
+  }
+  if not is_right or not Scripting.members(&c, own.name, node, &parts) { return 0 }
+  for open in c.s.types_in(own.opens) {
+    let is_used = any(for one in parts.used() {
+      c.s.holds(one.type, open) or (one.by != 0 and c.s.holds(one.by, open)) or (one.bits != 0 and c.s.holds(one.bits, open))
+    })
+    if is_used { continue }
+    c.s.tell(
+      .T040,
+      c.s.child(node, .Where),
+      "No member uses this parameter\nhelp: Use it in a member type or remove it.\nplaceholder: ",
+      "",
+      "",
+    )
+    break
+  }
+  let name = if own.lanes == 0 then own.name
+      else c.s.run(c.s.kept.joined([c.s.text(own.name), "(", c.s.kept.decimal(own.lanes), ")"]))
+  return entered(&c, own, name, parts.used(), if own.is_positional then .positional else .none)
+}
+
+positional fn entered(
+  c: &Writing.Writer,
+  own: Modules.Declared,
+  name: u32,
+  parts: [Types.Part],
+  marks: Types.Marks,
+) -> u32 {
+  let types = &c.s.desk.types[0] else { return 0 }
+  var is = Types.Type(
+    form = .record,
+    marks = marks,
+    name = name,
+    home = c.s.m.name,
+    parts = types.enter_parts(parts),
+    retired = retired_names(&c, own.node),
+    given = own.opens,
+  )
+  let type = c.s.typed(is)
+  if c.s.child(own.node, .Fact) == nowhere { return type }
+  is.facts = Stating.of_struct(&c, own.node, type)
+  if is.facts == 0 { return type }
+  is.marks = is.marks | Stating.starts(&c, own.node, parts, is.facts)
+  return c.s.typed(is)
+}
+
+// Whether a call of a struct with these members can have one argument: `Pair(p)` would be a `Pair` at the address `p`.
+positional fn takes_one(c: &Writing.Writer, parts: [Types.Part]) -> bool {
+  let first = parts[0] else { return false }
+  if length(parts) == 1 { return true }
+  let is = c.s.row(first.type).is
+  if is.form != .plain or is.kind != .ptr { return false }
+  return not any(for k in 1..length(parts) {
+    parts[k].start == 0 and c.s.row(parts[k].type).traits & .begins == .none
+  })
+}
+
+// The run of the names that the members of [node] had and that nobody uses again.
+positional fn retired_names(c: &Writing.Writer, node: u32) -> u32 {
+  let all = stack(Lists.List(u32))
+  var part = c.s.first(node)
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == .Retired {
+      for k in 0..c.s.count(part) { c.s.work.push(&all, c.s.name(c.s.part(part, k), 0)) }
+    }
+    part = c.s.after(node, part)
+  }
+  return c.s.list_of(all.used())
+}
+
+// Reads the members of [node], which are of the [kind], behind [to]. Returns whether all are known.
+positional fn members(
+  c: &Writing.Writer,
+  node: u32,
+  kind: Grammar.SyntaxKind,
+  to: &Lists.List(Types.Part),
+) -> bool {
+  var is_right = true
+  var part = c.s.first(node)
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == kind {
+      let own = member(&c, part, if kind == .Field then .field else .member)
+      if any(for one in to.used() { one.name == own.name }) and kind == .Member {
+        Naming.taken(&c.s, c.s.tree.node(part).first, c.s.text(own.name), "a member")
+        is_right = false
+      } else {
+        c.s.work.push(&to, own)
+      }
+      if not c.s.is_known(own.type) { is_right = false }
+    }
+    part = c.s.after(node, part)
+  }
+  // What a member begins with can be wrong, and its type is known.
+  let _ = Reckoning.end(&c)
+  return is_right
+}
+
+positional fn member(
+  c: &Writing.Writer,
+  node: u32,
+  at: Typing.Place,
+) -> Types.Part {
+  let type = Typing.said(&c.s, c.s.first(node), at)
+  var own = Types.Part(
+    name = c.s.name(node, 0),
+    type = type,
+    was = Naming.earlier(&c.s, node, false),
+    called = called(&c, node),
+  )
+  if not c.s.is_known(type) or not Typing.keeps(&c.s, type, c.s.first(node), at) {
+    own.type = c.s.desk.unknown
+    return own
+  }
+  let is = c.s.row(type).is
+  if is.form == .population and c.s.row(is.of).traits & .peopled != .none and Stirring.waits(&c, is.of) {
+    c.s.tell(
+      .T048,
+      c.s.part(c.s.first(node), 0),
+      "Scripts cannot run in a nested population\nnote: They need state.\nhelp: Move it to `state`.\nplaceholder: u32",
+      "",
+      "",
+    )
+    own.type = c.s.desk.unknown
+    return own
+  }
+  let bits = c.s.child(node, .Bits)
+  if bits != nowhere { own.bits = UsedBits.said(&c, bits, type, at == .member) }
+  let value = begun(&c, node)
+  if value == nowhere { return own }
+  let row = c.s.row(type)
+  // One value does not begin all of an array of structs, as a number does for one of numbers.
+  let holds_structs = row.is.form == .array and c.s.row(row.is.of).is.form == .record
+  if (holds_structs or (row.is.form == .record and row.traits & .in_place != .none)) and c.s.kind(value) == .Invoke
+      and c.s.called(c.s.name(c.s.first(value), 0)).means != .constant {
+    c.s.tell(
+      .A004,
+      value,
+      "Arrays use member defaults here\nhelp: Set defaults on the members.",
+      "",
+      "",
+    )
+    let equals = c.s.tree.tokens.token(sat(c.s.tree.node(value).first - 1))
+    c.s.book.more(equals.start, c.s.tree.span(value).end, "\nplaceholder: ")
+    return own
+  }
+  if row.traits & .entries != .none {
+    c.s.tell(
+      .T045,
+      value,
+      "Function members have no default\nhelp: Name the function in the constant.\nplaceholder: ",
+      "",
+      "",
+    )
+    return own
+  }
+  if row.is.form == .population {
+    c.s.tell(.T048, value, "A population starts without members\nhelp: Use `add` to create a member.", "", "")
+    return own
+  }
+  if row.is.form == .plain and Typing.names_open(&c.s, value) {
+    let open = Typing.amount(&c.s, value)
+    return if open == 0 then own else begins_by(&c, value, own, open)
+  }
+  if row.is.form == .view and row.is.marks & (.one | .sized) == .none {
+    let is_text = row.is.marks & .writes == .none and row.is.of == c.s.plain(.u8)
+    let is_empty = c.s.kind(value) == .List and c.s.count(value) == 0
+    let is_blank = is_text and c.s.kind(value) == .Text and length(c.s.tree.tokens.value(c.s.tree.node(value).first)) == 0
+    if not is_empty and not is_blank {
+      c.s.tell(
+        .A004,
+        value,
+        "A view must start empty, but {a} needs storage\nhelp: Supply `{b}` when constructing the struct.",
+        c.s.quoted(value, "this default"),
+        c.s.text(own.name),
+      )
+      Naming.instead(&c.s, value, if is_text then "\nplaceholder: \"\"" else "\nplaceholder: []")
+    }
+    own.start = Constants.run_of(&c, stack([Edges.End(), Edges.End()]))
+    return own
+  }
+  own.start = Reckoning.start(&c, value, type)
+  if own.bits != 0 and own.start != 0 { UsedBits.begins(&c, value, own) }
+  return own
+}
+
+// What the member [node] begins with, or [nowhere].
+positional fn begun(c: &Writing.Writer, node: u32) -> u32 {
+  let value = c.s.after(node, c.s.first(node))
+  return if value != nowhere and Grammar.is_clause(c.s.kind(value)) then nowhere else value
+}
+
+// The member [own], which begins as the number [open] that its declaration leaves open and [value] says.
+positional fn begins_by(c: &Writing.Writer, value: u32, own: Types.Part, open: u32) -> Types.Part {
+  let is = c.s.row(own.type).is
+  let by = c.s.types_in(is.by)
+  let highest = by[1] else 0
+  let ends = Amounts.ends(&c.s.desk, open)
+  let limits = c.s.limits(own.type)
+  // It is the end of its type itself, or lies within whatever number is chosen.
+  let is_low = not ends.low.is_below(limits.low) and (by[0] else 0) == 0
+  let most = if highest == 0 then limits.high else Amounts.ends(&c.s.desk, highest).low
+  let is_high = highest == open or not most.is_below(ends.high)
+  if is.form != .plain or is.lanes != 1 or not is.kind.is_integer() or not is_low or not is_high {
+    c.s.tell(
+      .R015,
+      value,
+      "This default may fall outside the member range\nhelp: Use a bound, as in `left: u32 in 0..=N = N`.",
+      "",
+      "",
+    )
+    return own
+  }
+  var made = own
+  made.by = open
+  made.start = Constants.run_of(&c, stack([ends.high.greater(Edges.of(1))]))
+  return made
+}
+
+// What JSON calls the part [node], as a text behind its name says it, or 0.
+positional fn called(c: &Writing.Writer, node: u32) -> u32 {
+  let at = c.s.tree.own_token_of(id = node, kind = .String, nth = 0) else { return 0 }
+  return c.s.run(c.s.tree.tokens.value(at))
+}
+
+// ---- The state
+
+positional fn state(
+  c: &Writing.Writer,
+  own: &Modules.Declared,
+) -> u32 {
+  let node = own.node
+  let parts = stack(Lists.List(Types.Part))
+  // Scripts without a `state` stand for one that declares nothing.
+  if c.s.kind(node) != .State {
+    if not Scripting.members(&c, 0, node, &parts) { return 0 }
+    let types = &c.s.desk.types[0] else { return 0 }
+    return c.s.typed(Types.Type(
+      form = .record,
+      marks = .state,
+      name = own.name,
+      home = c.s.m.name,
+      parts = types.enter_parts(parts.used()),
+    ))
+  }
+  if not members(&c, node, .Field, &parts) { return 0 }
+  var part = c.s.first(node)
+  var nth: u32 = 0
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == .Field {
+      field(&c, part, parts.get(nth) else Types.Part())
+      wrap(nth += 1)
+    }
+    part = c.s.after(node, part)
+  }
+  if not Scripting.members(&c, 0, node, &parts) { return 0 }
+  let fact = c.s.child(node, .Fact)
+  if fact != nowhere and c.s.m.is_raw {
+    c.s.tell(
+      .T047,
+      fact,
+      "`raw` state cannot promise this\nnote: Other code can write it.\nhelp: Check before use.\nplaceholder: ",
+      "",
+      "",
+    )
+    return 0
+  }
+  return entered(&c, own, own.name, parts.used(), .state)
+}
+
+// Tells what the field [node] of the state cannot be. A world has to know what it begins with, so where its type does
+// not say that it does.
+positional fn field(c: &Writing.Writer, node: u32, own: Types.Part) {
+  let name = c.s.text(own.name)
+  let row = c.s.row(own.type)
+  if length(name) > longest_name {
+    c.s.tell_at(
+      .F003,
+      c.s.tree.node(node).first,
+      "This field name exceeds 64 characters\nnote: Saves use the name.\nhelp: Shorten it.",
+      "",
+      "",
+    )
+  }
+  if row.traits & .floating != .none {
+    c.s.tell(
+      .E001,
+      node,
+      "State field `{a}` cannot hold {b}\nnote: Floats vary by machine.\nhelp: Use fixed-point numbers.",
+      name,
+      c.s.quoted(c.s.first(node), "this type"),
+    )
+    Naming.instead(&c.s, c.s.first(node), "\nplaceholder: fixed64")
+    return
+  }
+  if row.traits & (.addressed | .holds_address | .holds_view) != .none {
+    c.s.tell(
+      .T008,
+      node,
+      "State cannot hold the view or address in `{a}`\nhelp: Store the data itself.\nplaceholder: {b}: u32 = 0",
+      c.s.tree.text_of(c.s.first(node)),
+      name,
+    )
+    return
+  }
+  if own.start != 0 or begun(&c, node) != nowhere { return }
+  let is_array = row.is.form == .array
+  let can = if is_array then row.traits & .can_start != .none and not is_unsaid(&c, row.is.of)
+      else row.traits & .begins != .none
+  // An element of which the members do not begin as its `where` says, and so no array of them does.
+  let fails = is_array and c.s.row(row.is.of).is.form == .record and c.s.row(row.is.of).is.marks & .fails != .none
+  let holds = row.traits & .in_place != .none and not is_unsaid(&c, own.type) and not fails
+  // A population lives in state, which keeps no function.
+  let keeps_one = row.is.form == .population and c.s.row(row.is.of).traits & .entries != .none
+  if (can or row.is.form == .population or holds) and not keeps_one { return }
+  // A function has no value to begin with, and nothing that has one can be given one.
+  if row.traits & .entries != .none or keeps_one {
+    c.s.tell(
+      .T045,
+      node,
+      "A function stands only in a constant, or is handed over\nhelp: List the functions in a constant table, and keep the number of the element here.\nplaceholder: u32",
+      "",
+      "",
+    )
+    return
+  }
+  if is_array {
+    let of = c.s.first(c.s.first(node))
+    c.s.tell(
+      .A003,
+      node,
+      "Array `{a}` lacks defaults for {b}\nhelp: Supply initial values for the elements.",
+      name,
+      c.s.quoted(of, "its elements"),
+    )
+    Naming.instead(&c.s, of, "\nplaceholder: u8")
+    return
+  }
+  c.s.tell(
+    .A003,
+    node,
+    "State field `{a}` needs an initial value\nhelp: Give the field a value allowed by its type.",
+    name,
+    "",
+  )
+  let end = c.s.tree.span(node).end
+  c.s.book.more(end, end, "\nplaceholder:  = 0")
+}
+
+// Whether a part of [type] does not say what it begins with and has to: a number that zero is none of, or an enum of
+// which somebody has to say with which variant it begins.
+positional fn is_unsaid(c: &Writing.Writer, type: u32) -> bool { return nested_unsaid(&c, type) else true }
+
+positional fn nested_unsaid(c: &Writing.Writer, type: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+  let row = c.s.row(type)
+  let is = row.is
+  if is.form == .array { return nested_unsaid(&c, is.of) else true }
+  if is.form == .record {
+    return any(for part in c.s.parts(type) where part.start == 0 { nested_unsaid(&c, part.type) else true })
+  }
+  if is.form == .population { return false }
+  let is_bare = is.form == .choice and is.marks & (.set | .optional) == .none
+  return row.traits & .has_zero == .none or (is_bare and not c.s.m.is_raw)
+}
+
+// ---- Enums
+
+positional fn choice(
+  c: &Writing.Writer,
+  own: &Modules.Declared,
+) -> u32 {
+  let node = own.node
+  let is_set = own.sort == .flags
+  let first = c.s.first(node)
+  let counts = first != nowhere and c.s.kind(first) != .EnumValue and c.s.kind(first) != .Retired
+  var kind = c.s.plain(.u8)
+  if counts {
+    kind = Typing.said(&c.s, first, .said)
+    let is = c.s.row(kind).is
+    let is_whole = is.form == .plain and is.lanes == 1 and is.kind.is_integer() and is.kind.bytes() <= 8 and is.low == 0
+    if not is_whole or is.marks & .secret != .none {
+      if c.s.is_known(kind) {
+        c.s.tell(
+          .T027,
+          first,
+          "Variant numbers need an integer type of at most 64 bits with no declared range\nplaceholder: u32",
+          "",
+          "",
+        )
+      }
+      return 0
+    }
+  }
+  let all = stack(Lists.List(Types.Part))
+  let gone = stack(Lists.List(Types.Part))
+  var is_right = true
+  var part = if counts then c.s.after(node, first) else first
+  while part != nowhere bound nowhere {
+    let is_gone = c.s.kind(part) == .Retired
+    if is_gone or c.s.kind(part) == .EnumValue {
+      if is_gone and not is_set { retired_variant(&c, part) }
+      let one = variant(&c, part, if counts then kind else 0, all.count)
+      if one.number == 0 {
+        is_right = false
+      } else if is_twice(&c, node, part, one, all.used(), gone.used(), counts) {
+        is_right = false
+      }
+      if is_gone { put(&c, &gone, one) } else { put(&c, &all, one) }
+    }
+    part = c.s.after(node, part)
+  }
+  let _ = Reckoning.end(&c)
+  if all.count == 0 {
+    let end = sat(c.s.tree.span(node).end - 1)
+    c.s.tell(.T010, node, "An enum or flag set needs a variant", "", "")
+    c.s.book.more(end, end, if counts then "\nplaceholder:  first = 1 " else "\nplaceholder:  first ")
+    return 0
+  }
+  if not counts and all.count > 256 {
+    c.s.tell(
+      .T010,
+      node,
+      "This enum exceeds 256 variants\nhelp: Specify an integer type and number each variant.",
+      "",
+      "",
+    )
+    return 0
+  }
+  let types = &c.s.desk.types[0] else { return 0 }
+  if not is_right { return 0 }
+  return c.s.typed(Types.Type(
+    form = .choice,
+    kind = c.s.row(kind).is.kind,
+    marks = if is_set then .set else if counts then .numbered else .none,
+    name = own.name,
+    home = c.s.m.name,
+    parts = types.enter_parts(all.used()),
+    retired = types.enter_parts(gone.used()),
+    called = called(&c, node),
+  ))
+}
+
+positional fn retired_variant(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .F002,
+    node,
+    "`{a}` needs a replacement\nhelp: Change `retired {a}` to `from {a}` on its successor.\nplaceholder: ",
+    c.s.word(node, 1),
+    "",
+  )
+}
+
+// The variant [node], in numbers of the type [kind], or one that has the number [nth] by its place for 0. Without a
+// number something in it is wrong.
+positional fn variant(
+  c: &Writing.Writer,
+  node: u32,
+  kind: u32,
+  nth: u32,
+) -> Types.Part {
+  let first = c.s.first(node)
+  let is_said = first != nowhere and c.s.kind(first) != .Lineage
+  let is_gone = c.s.kind(node) == .Retired
+  var own = Types.Part(
+    name = c.s.name(node, if is_gone then 1 else 0),
+    was = Naming.earlier(&c.s, node, false),
+    called = if is_gone then 0 else called(&c, node),
+  )
+  if kind == 0 {
+    own.number = c.s.limit(Edges.of(nth))
+    own.bare = Naming.earlier(&c.s, node, true)
+    return if not is_said or is_gone then own else holding(&c, node, own)
+  }
+  if not is_said {
+    c.s.tell(
+      .A003,
+      node,
+      "Variant `{a}` needs an explicit number\nhelp: Give each variant a distinct number.",
+      c.s.text(own.name),
+      "",
+    )
+    let end = c.s.tree.span(node).end
+    c.s.book.c = c.s.kept.decimal(nth)
+    c.s.book.more(end, end, "\nplaceholder:  = {c}")
+    return own
+  }
+  let numbers = stack(Lists.List(Edges.End))
+  if not Reckoning.value(&c, first, kind, &numbers) { return own }
+  own.number = c.s.limit(numbers.get(0) else Edges.End())
+  return own
+}
+
+// The variant [own], which [node] declares, with what it holds.
+positional fn holding(
+  c: &Writing.Writer,
+  node: u32,
+  own: Types.Part,
+) -> Types.Part {
+  let first = c.s.first(node)
+  var made = own
+  if c.s.kind(first) == .Number {
+    let at = c.s.tree.span(node)
+    let from = c.s.tree.tokens.token(c.s.tree.node(node).first).end
+    c.s.tell(
+      .T028,
+      node,
+      "This enum needs a type for variant numbers\nhelp: Give the enum an integer type.",
+      "",
+      "",
+    )
+    c.s.book.more(from, at.end, "\nplaceholder: ")
+    return own
+  }
+  made.type = Typing.said(&c.s, first, .payload)
+  if not c.s.is_known(made.type) or not Typing.keeps(&c.s, made.type, first, .payload) {
+    made.number = 0
+    return made
+  }
+  let row = c.s.row(made.type)
+  // What has a function says that, and not that an enum cannot hold it.
+  if row.traits & .entries != .none {
+    Dispatching.kept_outside(&c, first)
+    made.number = 0
+    return made
+  }
+  if row.traits & .kept == .none {
+    unheld(&c, first, made.type)
+    made.number = 0
+    return made
+  }
+  if row.traits & .begins != .none { made.begins = 1 }
+  let value = c.s.after(node, first)
+  if value == nowhere or c.s.kind(value) == .Lineage { return made }
+  made.start = Reckoning.start(&c, value, made.type)
+  made.begins = 1
+  return made
+}
+
+positional fn unheld(c: &Writing.Writer, node: u32, of: u32) {
+  let row = c.s.row(of)
+  let what = if row.traits & .holds_view != .none then "A view"
+      else if row.traits & .addressed != .none then "An address"
+      else if row.traits & .floating != .none then "A `float32`"
+      else if row.is.form == .array then "An array"
+      else c.s.kept.joined(["`", Typing.told(&c.s, of), "`"])
+  c.s.tell(
+    .T026,
+    node,
+    "{a} cannot be an enum payload\nhelp: {b}\nplaceholder: u32",
+    what,
+    if row.traits & .holds_view != .none then "Store an index into the data."
+        else if row.traits & .addressed != .none then "Store an index or, in a raw module, a `u64`."
+        else if row.traits & .floating != .none then "Use `fixed64`."
+        else "Store an index into the data.",
+  )
+}
+
+// Whether the variant [one] has the name or the number of another, which is told.
+positional fn is_twice(
+  c: &Writing.Writer,
+  node: u32,
+  part: u32,
+  one: Types.Part,
+  used: [Types.Part],
+  gone: [Types.Part],
+  counts: bool,
+) -> bool {
+  let same_name = any(for it in used where it.name == one.name)
+  let same_number = any(for it in used where it.number == one.number)
+      or any(for it in gone where it.number == one.number)
+  if not same_name and not same_number { return false }
+  let token = sat(c.s.tree.node(part).first + (if c.s.kind(part) == .Retired then 1 else 0))
+  if same_name or c.s.kind(part) == .Retired or not counts {
+    c.s.tell_at(
+      .N002,
+      token,
+      if same_name then "Duplicate variant `{a}` in `{b}`\nhelp: Rename one of the `{a}` variants."
+          else "Variant `{a}` in `{b}` reuses a value\nhelp: Give each variant a distinct value.",
+      c.s.text(one.name),
+      c.s.tree.declared(node),
+    )
+    Naming.instead(&c.s, part, "\nplaceholder: ")
+  } else {
+    c.s.tell(
+      .T028,
+      part,
+      "This variant reuses a number\nhelp: Choose a number no other variant uses.\nplaceholder: ",
+      "",
+      "",
+    )
+  }
+  return true
+}
+
+// Puts [one] among [all], in the order of their numbers.
+positional fn put(c: &Writing.Writer, all: &Lists.List(Types.Part), one: Types.Part) {
+  let number = c.s.number_in_run(one.number)
+  c.s.work.push(&all, one)
+  var at = sat(all.count - 1)
+  while at > 0 bound nowhere {
+    let before = all.get(i64(at) - 1) else { break }
+    if c.s.number_in_run(before.number).is_below(number) { break }
+    let _ = all.set(index = at, item = before)
+    let _ = all.set(index = i64(at) - 1, item = one)
+    sat(at -= 1)
+  }
+}

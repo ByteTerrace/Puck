@@ -22,6 +22,7 @@ import Bytes
 import CachedModules
 import CachedProofs
 import Checking
+import Checkouts
 import Columns
 import Commands
 import Crossroads
@@ -39,6 +40,7 @@ import Random
 import Runs
 import Samples
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Shifts
@@ -393,7 +395,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   // A line has two sides, which no line of a table holds.
   w.board = not lines and any(for one in asks.used() { one.function == "" and (one.module != "" or not is_named) })
   if paths.count == 0 {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "no module found for `",
       second = (named.get(0) else Shell.Path()).text,
       third = "`. Name `Module.function` or a module of the standard library, or give the paths of a program.",
@@ -401,12 +403,12 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let s = stack(Sessions.Session)
   if not s.open(by = &m.system) {
-    return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  if not SessionSources.give(&m, &library, &s, paths.used()) { return 2 }
   s.asked = .signatures
   if not SessionCache.check_here(&m, &s, false) {
-    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   let modules = stack(Lists.List(Asked))
   for ask in asks.used() {
@@ -416,7 +418,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     }
     if is_named { continue }
     let files = stack(Lists.List(Shell.Path))
-    let _ = Workspace.list(&m, stack([Shell.Path(text = ask.path)]), &files)
+    let _ = Checkouts.list(&m, stack([Shell.Path(text = ask.path)]), &files)
     for k in 0..s.parts.count {
       let part = s.parts.get(k) else { break }
       let from = s.sources.get(part.source) else { continue }
@@ -430,11 +432,11 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   for one in modules.used() { m.room.push(&asked, one.part) }
   let shares = stack(Lists.List(Shifts.Share))
   if not TrialCrews.run(&s, asked.used(), false, Commands.deep_crew(&m), &told, &shares) {
-    return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory to check the program", second = "", third = "")
   }
   if Messages.say(&m, &s) { return 1 }
   if not Runs.host_of_trials(to = &w.host, stack = Shell.stack_bytes, web = false, scribbles = false) {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = "this system does not let puckc run code that it has just made",
       second = "",
       third = "",
@@ -453,14 +455,14 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   w.clock = u64(address(clock))
   w.bench = reserved(size(Probes.Bench))
   if w.bench == 0 {
-    return Workspace.refuse(first = "the system gives no memory for the code", second = "", third = "")
+    return Checkouts.refuse(first = "the system gives no memory for the code", second = "", third = "")
   }
   let p = stack(Excerpts.Page)
   if not p.open(&m.system) { return 1 }
   var found: u32 = 0
   for ask in asks.used() {
     if ask.module == "" or s.find(ask.module) != none { continue }
-    let _ = Workspace.refuse(first = "there is no module `", second = ask.module, third = "` in what was given")
+    let _ = Checkouts.refuse(first = "there is no module `", second = ask.module, third = "` in what was given")
   }
   for k in 0..decisions.count {
     let one = decisions.get(k) else { break }
@@ -473,7 +475,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     found = sat(found + w.rows_of(&m, &s, &p, one.part, one.function, against, lines))
   }
   if found == 0 {
-    return Workspace.refuse(
+    return Checkouts.refuse(
       first = if lines then "there is no line with `=>` that holds behind what `"
           else "there is no `workload` behind what `",
       second = (named.get(0) else Shell.Path()).text,
@@ -792,7 +794,7 @@ positional fn time(w: &Work, m: &Shell.Shell, s: &Sessions.Session, names: [[u8]
 // none.
 positional fn read_decisions(m: &Shell.Shell, path: [u8], to: &Lists.List(Decided.Line)) -> bool {
   let text = m.read(path) else {
-    let _ = Workspace.cannot(&m, "read", path)
+    let _ = Checkouts.cannot(&m, "read", path)
     return false
   }
   let r = stack(Json.Reader(text = text))
@@ -800,12 +802,12 @@ positional fn read_decisions(m: &Shell.Shell, path: [u8], to: &Lists.List(Decide
     let one = stack(Decided.Line)
     if not JsonRooms.read_next_in(r = &r, to = &one, more = &m.room) {
       let line = stack([u8; 300])
-      let _ = Workspace.refuse(first = path, second = ":", third = r.message(&line))
+      let _ = Checkouts.refuse(first = path, second = ":", third = r.message(&line))
       return false
     }
     m.room.push(&to, one)
   }
-  if to.count == 0 { let _ = Workspace.refuse(first = "`", second = path, third = "` has no decision") }
+  if to.count == 0 { let _ = Checkouts.refuse(first = "`", second = path, third = "` has no decision") }
   return to.count != 0
 }
 

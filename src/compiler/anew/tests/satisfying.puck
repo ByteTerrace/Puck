@@ -1,0 +1,344 @@
+/// Has the numbers of an input be as the facts say: what a struct says of its members beside each other holds in every
+/// input, however it was made, since a test takes it as given. It also walks through all that the facts allow.
+module Satisfying
+import Dealing
+import Domains
+import Integers
+import Lists
+import Spans
+import Supplies
+
+// ---- What the facts allow
+
+// How often one goes over the numbers of one that is drawn, and how many steps may be
+// taken to count what the facts allow.
+const most_turns: u32 = 24
+export const most_counted: u64 = 1 << 23
+const most_looks: u64 = 1 << 18
+
+// The numbers from [low] to [high], or none where [high] is less.
+struct Room { low: i128 = 0 high: i128 = 0 }
+
+// Which items have their numbers while others look for theirs: those in front of [before] and behind [behind], and
+// [fixed].
+struct Placed { before: u32 = 0 behind: u32 = Domains.nowhere fixed: u32 = Domains.nowhere }
+
+positional fn is_placed(all: Placed, item: u32) -> bool {
+  return item < all.before or item > all.behind or item == all.fixed
+}
+
+positional fn reach(one: Domains.Item) -> Room {
+  let low = Domains.number_in(one.low)
+  return Room(low = low, high = sat(low + Domains.number_in(one.span)))
+}
+
+// Where the number of the item [at] of [all] can lie beside those that are [placed], whatever the others will be.
+// [values] are the numbers of the items from [from] on.
+positional fn room_of(
+  i: &Domains.Inputs,
+  all: [Domains.Item],
+  values: [u256],
+  from: u32,
+  at: u32,
+  placed: Placed,
+) -> Room {
+  let own = all[at] else { return Room(high = -1) }
+  var room = reach(own)
+  var nth = own.facts
+  while nth != 0 bound Domains.nowhere {
+    let name = i.names.get(nth - 1) else { break }
+    nth = name.next
+    let fact = i.facts.get(name.fact) else { break }
+    var rest = fact.plus
+    for other in fact.names.each(i.names.used()) {
+      if other.item == at { continue }
+      let times = i128(other.times)
+      var n: i128 = 0
+      if is_placed(placed, other.item) {
+        n = Domains.number_in(values[sat(other.item - from)] else 0)
+      } else {
+        let far = reach(all[other.item] else Domains.Item())
+        n = if times > 0 then far.low else far.high
+      }
+      rest = sat(rest + sat(times * n))
+    }
+    // The number, as often as it counts, and the rest are at most 0.
+    let times = i128(name.times)
+    if times > 0 {
+      room.high = min(room.high, Integers.floor_divide(a = sat(0 - rest), b = max(times, 1)))
+    } else {
+      room.low = max(room.low, sat(0 - Integers.floor_divide(a = sat(0 - rest), b = max(sat(0 - times), 1))))
+    }
+  }
+  return room
+}
+
+// Has each of [all] begin and end where the facts leave numbers for the others.
+export positional fn tighten(i: &Domains.Inputs, all: &[Domains.Item]) {
+  for _ in 0..4 {
+    for k in 0..length(all) {
+      if all[k].facts == 0 { continue }
+      let room = room_of(&i, all, [], 0, wrap(u32(k)), Placed())
+      if room.low > room.high { continue }
+      all[k].low = Domains.bits_of(room.low)
+      all[k].span = Domains.bits_of(sat(i256(room.high) - room.low))
+    }
+  }
+}
+
+positional fn is_met(i: &Domains.Inputs, values: [u256], from: u32, fact: Domains.Fact) -> bool {
+  var sum = fact.plus
+  for name in fact.names.each(i.names.used()) {
+    sum = sat(sum + sat(name.times * Domains.number_in(values[sat(name.item - from)] else 0)))
+  }
+  return sum <= 0
+}
+
+// Whether each fact that names the item [one] holds, which is there. With [once] it is asked of the first item alone
+// that a fact names.
+positional fn is_right(i: &Domains.Inputs, values: [u256], from: u32, one: Domains.Item, once: bool) -> bool {
+  var nth = one.facts
+  while nth != 0 bound Domains.nowhere {
+    let name = i.names.get(nth - 1) else { break }
+    let fact = i.facts.get(name.fact) else { break }
+    if (not once or fact.names.at == nth - 1) and not is_met(&i, values, from, fact) { return false }
+    nth = name.next
+  }
+  return true
+}
+
+// Whether all facts hold for [values], the numbers of the items from [from] on.
+positional fn agrees(i: &Domains.Inputs, all: [Domains.Item], values: [u256], from: u32) -> bool {
+  for k in 0..wrap(u32(length(values))) {
+    let one = all[sat(from + k)] else { break }
+    if one.facts == 0 or is_right(&i, values, from, one, true) { continue }
+    if Domains.is_given(all, values, from, sat(from + k)) { return false }
+  }
+  return true
+}
+
+// Goes once over the items that facts name, from the first on or [back] from the last. A number that these do not allow
+// beside those before it gives way to one that they do: the [nearest] one, or any. If it does [again] what did not
+// help, a number of a fact that does not hold gives way too.
+export positional fn adjust(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  d: &Dealing.Dice,
+  all: [Domains.Item],
+  values: &[u256],
+  from: u32,
+  back: bool,
+  nearest: bool,
+  again: bool,
+  fixed: u32,
+) {
+  let count: u32 = wrap(u32(length(values)))
+  for k in 0..count {
+    let nth = if back then count - 1 - k else k
+    let at = sat(from + nth)
+    let one = all[at] else { break }
+    if one.facts == 0 or at == fixed or not Domains.is_given(all, values, from, at) { continue }
+    let placed = if back then Placed(behind = at, fixed = fixed) else Placed(before = at, fixed = fixed)
+    let room = room_of(&i, all, values, from, at, placed)
+    if room.low > room.high { continue }
+    let now = Domains.number_in(values[nth] else 0)
+    let fits = now >= room.low and now <= room.high
+    if fits and (not again or is_right(&i, values, from, one, false)) { continue }
+    var next = Domains.bits_of(min(max(now, room.low), room.high))
+    if not nearest and (fits or Dealing.next(&d, 3) != 0) { next = draw_in(&i, &r, &d, one, room) }
+    values[nth] = next else { break }
+  }
+}
+
+positional fn draw_in(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  d: &Dealing.Dice,
+  one: Domains.Item,
+  room: Room,
+) -> u256 {
+  var own = one
+  own.low = Domains.bits_of(room.low)
+  own.span = Domains.bits_of(sat(i256(room.high) - room.low))
+  if one.many { return wrap(own.low + Dealing.next(&d, wrap(u32(own.span) + 1))) }
+  return Dealing.draw(&i, &r, &d, own)
+}
+
+// Has the facts hold for [values] and returns whether they do.
+positional fn settle(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  d: &Dealing.Dice,
+  all: [Domains.Item],
+  values: &[u256],
+  from: u32,
+  nearest: bool,
+) -> bool {
+  for turn in 0..most_turns {
+    if agrees(&i, all, values, from) { return true }
+    let is_near = nearest and turn < 2
+    let back = if is_near then turn == 1 else Dealing.next(&d, 2) == 1
+    adjust(&i, &r, &d, all, values, from, back, is_near, turn > 1, Domains.nowhere)
+  }
+  return agrees(&i, all, values, from)
+}
+
+// Puts the number of each item into [Inputs.values], or how many elements a view has.
+positional fn read_values(i: &Domains.Inputs, from: &Domains.Input) {
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    let run = from.runs.get(k) else { break }
+    let own = from.numbers.get(run.at) else 0
+    i.values[k] = if one.many then run.count / max(one.element.count, 1) else own else { break }
+  }
+}
+
+// Has [to] be as [Inputs.values] say. What a view has more than before is drawn.
+export positional fn put_values(i: &Domains.Inputs, r: &Supplies.Supply, d: &Dealing.Dice, to: &Domains.Input) {
+  var is_moved = false
+  for at in i.tied.used() {
+    let one = i.items.get(at) else { break }
+    let run = to.runs.get(at) else { break }
+    let number = i.values[at] else 0
+    if one.many {
+      is_moved = is_moved or number != run.count / max(one.element.count, 1)
+    } else {
+      let _ = to.numbers.set(index = run.at, item = number)
+    }
+  }
+  if not is_moved { return }
+  let made = stack(Domains.Input)
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    let run = to.runs.get(k) else { break }
+    let at = made.numbers.count
+    var count = run.count
+    if one.many and one.facts != 0 {
+      count = sat(wrap(u32(i.values[k] else 0)) * one.element.count)
+    }
+    for n in 0..count {
+      if n < run.count {
+        r.push(&made.numbers, to.numbers.get(i64(run.at) + n) else 0)
+        continue
+      }
+      let part = i.inner.get(i64(one.element.at) + n % max(one.element.count, 1)) else { break }
+      r.push(&made.numbers, Dealing.draw(&i, &r, &d, part))
+    }
+    r.push(&made.runs, Spans.since(at = at, end = made.numbers.count))
+  }
+  Domains.copy(&r, &made, &to)
+}
+
+// Has the facts hold for [to]. Returns whether they do.
+export positional fn meet(
+  i: &Domains.Inputs,
+  r: &Supplies.Supply,
+  d: &Dealing.Dice,
+  to: &Domains.Input,
+  nearest: bool,
+) -> bool {
+  if allows(&i, &to) { return true }
+  if not settle(&i, &r, &d, i.items.used(), &i.values, 0, nearest) { return false }
+  put_values(&i, &r, &d, &to)
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    let run = to.runs.get(k) else { break }
+    if not one.many { continue }
+    for nth in 0..run.count / max(one.element.count, 1) {
+      let values = Domains.element_of(&to, one, run, nth)
+      if not settle(&i, &r, &d, i.inner.used(), &values, one.element.at, nearest) { return false }
+    }
+  }
+  return allows(&i, &to)
+}
+
+/// Whether [now] is an input that the facts allow. Its numbers are in [Inputs.values] then.
+export positional fn allows(i: &Domains.Inputs, now: &Domains.Input) -> bool {
+  if i.facts.count == 0 { return true }
+  read_values(&i, &now)
+  if not agrees(&i, i.items.used(), i.values, 0) { return false }
+  for k in 0..i.items.count {
+    let one = i.items.get(k) else { break }
+    let run = now.runs.get(k) else { break }
+    if not one.many { continue }
+    for nth in 0..run.count / max(one.element.count, 1) {
+      if not agrees(&i, i.inner.used(), Domains.element_of(&now, one, run, nth), one.element.at) { return false }
+    }
+  }
+  return true
+}
+
+// ---- All that they allow
+
+// Has [Inputs.walk] go on to the next numbers that the facts allow for the first [upto] of [Inputs.tied], or to the
+// first ones. The last of them turns fastest. Returns `false` behind the last.
+positional fn go_on(i: &Domains.Inputs, upto: u32, is_first: bool) -> bool {
+  if upto == 0 { return is_first }
+  var place = if is_first then 0 else upto - 1
+  var is_new = is_first
+  for _ in 0..2 * most_looks {
+    sat(i.looks += 1)
+    let at = i.tied.get(place) else { return false }
+    let room = room_of(&i, i.items.used(), i.walk, 0, at, Placed(before = at))
+    let was = Domains.number_in(i.walk[at] else 0)
+    let next: i128 = if is_new then room.low else sat(was + 1)
+    if next <= room.high {
+      i.walk[at] = Domains.bits_of(next) else { return false }
+      if place + 1 >= upto { return true }
+      place = sat(place + 1)
+      is_new = true
+    } else {
+      if place == 0 { return false }
+      place -= 1
+      is_new = false
+    }
+  }
+  return false
+}
+
+// Has [Inputs.walk] be the numbers at [place] among all that the facts allow. From one place to the next is one step.
+export positional fn walk_to(i: &Domains.Inputs, place: u64) {
+  if i.walked == 0 or i.walked - 1 > place {
+    let _ = go_on(&i, i.tied.count, true)
+    i.walked = 1
+  }
+  while i.walked - 1 < place unbounded {
+    if not go_on(&i, i.tied.count, false) {
+      i.walked = 0
+      return
+    }
+    sat(i.walked += 1)
+  }
+}
+
+// How many inputs the facts allow of the items that they name, or 0 if that is more than [most_counted] or it takes too
+// many steps to count them.
+export positional fn count_allowed(i: &Domains.Inputs) -> u64 {
+  if i.is_counted { return i.allowed }
+  i.is_counted = true
+  i.allowed = 0
+  i.walked = 0
+  i.looks = 0
+  let last = i.tied.last() else { return 0 }
+  let before: u32 = sat(i.tied.count - 1)
+  var all: u64 = 0
+  var is_first = true
+  while go_on(&i, before, is_first) bound Domains.nowhere {
+    is_first = false
+    // The last number can be any in its room, so nobody goes through these.
+    let room = room_of(&i, i.items.used(), i.walk, 0, last, Placed(before = last))
+    if room.low <= room.high { all = sat(all + sat(sat(u64(sat(room.high - room.low))) + 1)) }
+    sat(i.looks += 1)
+    if all > most_counted or i.looks > most_looks { return 0 }
+  }
+  if i.looks > most_looks { return 0 }
+  i.allowed = all
+  return all
+}
+
+// How many inputs there are where the items that no fact names make [free] of them, or 0 if that is more than [most].
+export positional fn with_facts(i: &Domains.Inputs, free: u64, most: u64) -> u64 {
+  if i.tied.count == 0 { return free }
+  let all: u64 = sat(free * count_allowed(&i))
+  return if all > most then 0 else all
+}

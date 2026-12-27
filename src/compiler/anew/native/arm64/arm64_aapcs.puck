@@ -1,0 +1,41 @@
+/// Where each argument and result of a call lies on ARM64 (`spec/arm64.md` §2): scalars where AAPCS64 has them
+/// (6.8.2, C.1, C.9, C.14), so a call into the firmware or a system moves nothing. A result past the registers takes a
+/// slot of the caller above those of the arguments.
+module Aapcs64
+import Kinds
+import Operations
+
+/// The number of `v0` among the places.
+export const first_vector: u32 = 32
+
+/// Gives one value after another its place. It begins with zeros, takes all arguments of a call and, after
+/// [begin_results], all results.
+export struct Places {
+  general: u32 = 0     // How many of `x0` to `x7` are taken,
+  vectors: u32 = 0     // and of `v0` to `v7`.
+  stacked: u32 = 0     /// How many slots of 8 bytes on the stack.
+}
+
+/// The place of the next argument or result, which is of [kind].
+export positional fn place(p: &Places, kind: Kinds.Kind) -> Operations.Place {
+  if kind == .float32 {
+    if p.vectors < 8 {
+      let number: u32 = wrap(first_vector + p.vectors)
+      wrap(p.vectors += 1)
+      return Operations.Place(number = number, in_register = true)
+    }
+  } else if p.general < 8 {
+    let number = p.general
+    wrap(p.general += 1)
+    return Operations.Place(number = number, in_register = true)
+  }
+  let number = p.stacked
+  wrap(p.stacked += 1)
+  return Operations.Place(number = number, in_register = false)
+}
+
+/// Has [place] begin with the first result, whose slots on the stack lie behind those of the arguments.
+export positional fn begin_results(p: &Places) {
+  p.general = 0
+  p.vectors = 0
+}

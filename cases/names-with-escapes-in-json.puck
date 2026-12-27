@@ -1,0 +1,13 @@
+/// A name of JSON that has escapes is the name that it spells, also where it is read with a supply.
+module NamesWithEscapes
+import Json
+
+enum E { b a }
+flags F: u8 { x = 1 y = 2 }
+
+const e: E = Json.constant("\"\\u0061\"")
+const f: F = Json.constant("[\"\\u0079\"]")
+
+fn which() -> bool { return e == .a and f == .y }
+
+example { which() }

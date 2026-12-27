@@ -1,0 +1,266 @@
+/// What memory asks of a type and of a place: whether something can begin there by itself, whether it can be erased,
+/// and what gives room. Also what is told of loops, arms and variants that lack a part.
+module Rooms
+import Amounts
+import Core
+import Draft
+import Edges
+import Keeping
+import Kinds
+import Modules
+import Naming
+import Opens
+import Operators
+import Relied
+import Subjects
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+// ---- Memory
+
+/// Whether something of [type] can begin by itself, which `stack` and an array ask. If not, it is told at [node], or at
+/// the call [around] if what a struct says of its members is why.
+export positional fn can_begin(c: &Writing.Writer, type: u32, node: u32, around: u32) -> bool {
+  let row = c.s.row(type)
+  if row.traits & (.begins | .can_start) != .none { return true }
+  if Keeping.breaks_at_start(&c, around, type, 0) { return false }
+  c.s.tell(
+    .A003,
+    node,
+    "A buffer of {a} needs initial values\nnote: Zero is not allowed.\nhelp: Supply a value for each element.",
+    c.s.kept.joined(["`", Typing.told(&c.s, type), "`"]),
+    "",
+  )
+  return false
+}
+
+/// The same for what a source of memory gives, which is all zeros.
+export positional fn begins_as_zeros(c: &Writing.Writer, type: u32, node: u32) -> bool {
+  let row = c.s.row(type)
+  if row.traits & .has_zero != .none and row.traits & .peopled == .none { return true }
+  if row.is.form == .open {
+    c.s.tell(
+      .T049,
+      node,
+      "`room` fills elements with zeros, which `{a}` may exclude\nhelp: Use `where {a} in zeroed`.",
+      c.s.text(row.is.name),
+      "",
+    )
+    return false
+  }
+  let could = row.traits & .kept != .none
+  c.s.book.c = Typing.told(&c.s, type)
+  c.s.tell(
+    .A003,
+    node,
+    if could
+        then "{a} excludes zero\nnote: `room` fills with zeros.\nhelp: Use `{c}?` to start with `none`."
+        else "{a} excludes zero\nnote: `room` fills with zeros.\nhelp: Allow zero in each member.",
+    c.s.kept.joined(["`", c.s.book.c, "`"]),
+    "",
+  )
+  return false
+}
+
+/// Whether `erase` takes what has [type]: whole numbers, and structs and arrays of nothing else.
+export positional fn can_erase(c: &Writing.Writer, type: u32) -> bool { return erases(&c, type) else false }
+
+positional fn erases(c: &Writing.Writer, type: u32) -> bool depth Writing.most_nested bound greatest(u32) {
+  let is = c.s.row(type).is
+  if is.form == .plain { return (is.kind.is_integer() or is.kind == .bool) and is.low == 0 }
+  if is.form == .open { return is.marks & (.zeroed | .number) == .zeroed }
+  if is.form == .array { return erases(&c, is.of) else false }
+  // Zeros have to be a value of the struct: whoever reads it again learns what its `where` says.
+  return is.form == .record and c.s.row(type).traits & .has_zero != .none
+      and all(for one in c.s.parts(type) { erases(&c, one.type) else false })
+}
+
+/// Whether [found], which stands at [node], is a source of memory that can be asked. If not, it is told.
+export positional fn is_source(c: &Writing.Writer, found: Writing.Found, node: u32) -> bool {
+  let is = c.s.row(found.type).is
+  let is_one = is.form == .record and c.s.text(is.name) == Relied.source and c.s.text(is.home) == Relied.memory
+  if found.is == .place and found.writes and is_one { return true }
+  c.s.tell(
+    .T001,
+    node,
+    "`room` needs a `&Memory.Source`\nhelp: Pass the source member, as in `&arena.source`.\nplaceholder: {}.source",
+    "",
+    "",
+  )
+  return false
+}
+
+/// The type that [node] is where `stack(..)` makes room for one: a name, or a type with what it takes in brackets. It
+/// is 0 for a value, and that of a mistake if there is one, which is told.
+export positional fn type_to_make(c: &Writing.Writer, node: u32) -> u32 {
+  let kind = c.s.kind(node)
+  if Typing.is_type(kind) { return Typing.said(&c.s, node, .local) }
+  if kind == .Name or kind == .Select {
+    let type = Typing.type_in(&c.s, node)
+    return if type == 0 then 0 else Typing.alone(&c.s, node, type)
+  }
+  if kind != .Invoke { return 0 }
+  let own = Typing.declared_by(&c.s, node)
+  return if own.type == 0 then 0 else Typing.given_in(&c.s, node, c.s.part(node, 1), own)
+}
+
+/// Tells that [what] needs a raw module, if this is none.
+export positional fn needs_raw(s: &Subjects.Subject, node: u32, what: [u8]) {
+  if s.m.is_raw { return }
+  s.tell(
+    .E012,
+    node,
+    "{a} requires a `raw` module\nhelp: Use a view or move the operation into a module that handles raw addresses.",
+    what,
+    "",
+  )
+}
+
+/// Whether the population [type] can live as long as the block that declares it at [node]. One whose members hold
+/// populations or have scripts cannot, which is told.
+export positional fn can_be_local(c: &Writing.Writer, type: u32, node: u32) -> bool {
+  let of = c.s.row(c.s.row(type).is.of)
+  let waits = any(for one in c.s.m.scripts.used() { one.of != 0 and one.of == of.is.name })
+  if of.traits & .peopled == .none and not waits { return true }
+  c.s.tell(
+    .T048,
+    node,
+    if waits
+        then "This population needs state\nnote: Scripts can outlive locals.\nhelp: Move it to `state`.\nplaceholder: "
+        else "A local population cannot contain another population\nhelp: Declare it in state.\nplaceholder: ",
+    "",
+    "",
+  )
+  return false
+}
+
+/// Tells that [one] says no type, which the call [node] of a function of the language needs first.
+export positional fn no_type_there(c: &Writing.Writer, node: u32, one: u32) -> Writing.Found {
+  let name = c.s.word(node, 0)
+  c.s.tell(
+    .T001,
+    if one == nowhere then node else one,
+    if name == "size" then "`size` needs a type or a value in memory"
+        else "`{a}` needs a type here, as in `{a}(u32)`",
+    name,
+    "",
+  )
+  return c.broken()
+}
+
+// ---- Loops
+
+/// Tells that the `while` [node] says no bound.
+export positional fn unlimited(c: &Writing.Writer, node: u32) {
+  let test = c.s.tree.span(c.s.first(node))
+  c.s.tell(.R009, c.s.first(node), "This `while` needs a bound\nhelp: Set a limit on iterations.", "", "")
+  c.s.book.more(test.end, test.end, "\nplaceholder:  bound 64")
+}
+
+/// Tells that no constant number of turns stands at [node].
+export positional fn no_bound(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .R009,
+    node,
+    "A bound must be constant and in `1..=4294967295`\nhelp: Set a limit on iterations.\nplaceholder: 64",
+    "",
+    "",
+  )
+}
+
+/// Notes that the function that is written has a loop without a bound, which no simulation runs.
+export positional fn loops(c: &Writing.Writer) {
+  let f = &c.s.m.functions.used()[c.function] else { return }
+  f.marks = f.marks | .loops
+}
+
+/// Tells that only a script waits, as [node] does.
+export positional fn no_script(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .E015,
+    node,
+    if any(for one in c.around.used() { one.is_block })
+        then "This script cannot resume here\nhelp: Move `wait` outside the expression or block.\nplaceholder: "
+        else "Only a script can wait\nhelp: Move `wait` into a script.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
+// ---- Arms and variants
+
+/// Tells that [node] is no number that an arm can take.
+export positional fn no_arm_number(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .T030,
+    node,
+    "`{}` is not a constant integer\nhelp: Use a constant or test the condition with `if`.",
+    "",
+    "",
+  )
+}
+
+/// Tells that the variant [name] holds nothing, for which [node] gives a value or a name.
+export positional fn holds_nothing(c: &Writing.Writer, node: u32, name: [u8]) {
+  c.s.tell(
+    .T039,
+    node,
+    if name != "" then "`{a}` holds no value\nfix: "
+        else "Only a single variant can supply a payload\nhelp: Use a separate arm for each variant.\nplaceholder: ",
+    name,
+    "",
+  )
+}
+
+/// Tells that the variant [node] needs one value without a name, which [args] do not give.
+export positional fn payload(c: &Writing.Writer, node: u32, args: u32) {
+  if args == nowhere or c.s.count(args) == 0 {
+    c.s.tell(
+      .T039, node, "This variant needs a value\nhelp: Give the variant its argument.\nplaceholder: {}(0)", "", ""
+    )
+    return
+  }
+  c.s.tell(
+    .T039,
+    args,
+    "A variant takes one unnamed value\nhelp: Use a struct to group several values.",
+    "",
+    "",
+  )
+}
+
+/// Whether a variant of the enum [type] has the number [number].
+export positional fn has_number(c: &Writing.Writer, type: u32, number: Edges.End) -> bool {
+  return any(for one in c.s.parts(type) { c.s.number_in_run(one.number) == number })
+}
+
+/// `reveal(x)`, for [found] at [node]: a secret as a value that all may know. It is a call of its own, and what a view
+/// shows is copied, so that nothing that is written later goes with it.
+export positional fn revealed(c: &Writing.Writer, node: u32, one: u32, found: Writing.Found) -> Writing.Found {
+  let d = &c.draft
+  let row = c.s.row(found.type)
+  let is = row.is
+  let of = if is.form == .view then c.s.row(is.of).is else is
+  let is_number = of.form == .plain and (of.kind.is_integer() or of.kind == .bool) and of.lanes == 1
+  let fits = is_number and of.low == 0 and of.kind.bytes() <= 8 and not (is.form == .view and of.kind == .bool)
+  if found.is != .value or not fits {
+    if found.is == .exact { return found }
+    c.s.tell(
+      .SEC08,
+      one,
+      "`reveal` needs `bool`, an integer up to 64 bits or a view of such integers\nhelp: Reveal only public data.",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  var open = of
+  open.marks = open.marks & ~(.secret | .follows)
+  let shown = c.s.typed(open)
+  let type = if is.form != .view then shown
+      else c.s.typed(Types.Type(form = .view, marks = is.marks & .sized, of = shown, count = is.count, by = is.by))
+  return Operators.value(&c, d.work(Core.Step(op = .reveal, type = type, node = node), stack([found.value])), type)
+}

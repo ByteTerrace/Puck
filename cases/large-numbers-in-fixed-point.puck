@@ -1,0 +1,15 @@
+/// `fixed64(n)` is the nearest number of that type, which stops at its ends however large `n` is, and no other number
+/// than 0 becomes 0. In a formula it is that stored number.
+module LargeNumbersInFixedPoint
+positional fn made(n: i64) -> fixed64 { return fixed64(n) }
+positional fn part(n: i64) -> fixed64 { return fixed64(n) / 1000000 }
+positional fn over(n: i32, by: i32) -> fixed64 in -16..=16 {
+  if by == 0 { return 0 }
+  return clamp(fixed64(i64(n) * 3) / fixed64(by), -16, 16)
+}
+
+example {
+  raw(made(1 << 62)) == 9223372036854775807 and raw(made(-(1 << 62))) == -9223372036854775807
+  raw(part(1 << 62)) == 9223372036855
+  over(5, 2) == 7.5 and over(2147483647, 1) == 16 and over(1, -2147483648) == 0
+}

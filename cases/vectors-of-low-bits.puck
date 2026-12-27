@@ -1,0 +1,9 @@
+/// `wrap` around a vector that is written there cuts every lane, whose type stays what it is.
+module VectorsOfLowBits
+fn across(a: unit64x2, b: unit64x2) -> unit64x2 { return wrap((a.x * b.y, a.y * b.x)) }
+fn more(a: u32x2, by: u32) -> u32x2 { return wrap(a + by) }
+
+example {
+  across(a = (0.5, 1), b = (1, 0.25)) == (0.125, 1)
+  more(a = (4294967295, 1), by = 2) == (1, 3)
+}

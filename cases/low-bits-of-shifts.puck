@@ -1,0 +1,25 @@
+/// In a `wrap` a `<<` is exact, as a product is, and the place takes the low bits of that. So nothing is lost where the
+/// place is wider than the operands, and what is shifted may lie past their type.
+module LowBitsOfShifts
+positional fn cost(bits: u32, lane: u32) -> u32 { return wrap(bits + ((bits * lane) << 23)) }
+positional fn wider(x: u32, y: u32) -> u64 { return wrap((x * y) << 3) }
+positional fn narrower(x: u32, y: u32) -> u16 { return wrap((x * y) << 3) }
+positional fn beside(x: u32, y: u32) -> u32 { return wrap(((x * y) << 3) ^ (x + y)) }
+positional fn signed_(x: u64, y: u64) -> i64 { return wrap(i64(((x * y) << 6) - x * y)) }
+positional fn cut(x: u64, y: u64) -> u32 { return wrap(u32((x * y) << 6)) }
+positional fn widened(x: u32, y: u32) -> u64 { return wrap(u64((x * y) << 6)) }
+positional fn below(x: i32, by: u32 in 0..32) -> i32 { return wrap((x * 3) << by) }
+
+example {
+  cost(3, 5) == 125829123
+  cost(0xFFFFFFFF, 0xFFFFFFFF) == 8388607
+  wider(0x12345678, 0x9ABCDEF1) == 6343129248463304640
+  wider(0xFFFFFFFF, 0xFFFFFFFF) == 18446744004990074888
+  narrower(0x12345678, 0x9ABCDEF1) == 47040
+  beside(0xFFFFFFFF, 0xFFFFFFFF) == 4294967286
+  signed_(0xFFFFFFFFFFFFFFFF, 3) == -189
+  cut(0xFFFFFFFFFFFFFFFF, 3) == 4294967104
+  widened(0xFFFFFFFF, 3) == 824633720640
+  below(-5, 1) == -30
+  below(0x7FFFFFFF, 31) == -2147483648
+}

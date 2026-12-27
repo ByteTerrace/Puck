@@ -1,0 +1,817 @@
+/// Operators and comparisons as the tree has them: which operand is read first, and what each is due to be.
+module Operating
+import Bounds
+import Calling
+import Comparing
+import Constants
+import Core
+import Desks
+import Edges
+import Exacts
+import Modules
+import Naming
+import Operators
+import People
+import Settling
+import Types
+import Typing
+import Writing
+import Written
+
+const nowhere: u32 = Writing.nowhere
+
+export positional fn truth(
+  c: &Writing.Writer, at: u32
+) -> Writing.Found { return Operators.value(&c, at, c.s.plain(.bool)) }
+
+/// The other truth value than [at].
+export positional fn opposite(c: &Writing.Writer, at: u32) -> u32 {
+  let d = &c.draft
+  if let known = d.constant(at) { return d.number(c.s.plain(.bool), if known == Edges.End() then 1 else 0) }
+  let step = d.maker(at)
+  if step.op == .complement { return d.reads(step)[0] else at }
+  return d.pure(Core.Step(op = .complement, type = c.s.plain(.bool)), stack([at]))
+}
+
+/// The step that the sign [text] stands for.
+export positional fn signed(text: [u8]) -> Core.Op {
+  return if text == "+" then .add
+      else if text == "-" then .subtract
+      else if text == "*" then .multiply
+      else if text == "/" then .divide
+      else if text == "%" then .remainder
+      else if text == "&" then .bits_and
+      else if text == "|" then .bits_or
+      else if text == "^" then .bits_xor
+      else if text == "<<" then .shift_left
+      else if text == ">>" then .shift_right
+      else if text == "==" then .equal
+      else if text == "!=" then .unequal
+      else if text == "<" then .less
+      else if text == "<=" then .at_most
+      else if text == ">" then .greater
+      else if text == ">=" then .at_least
+      else .nothing
+}
+
+/// The type [type] if it is a `fixed64`, or 0.
+export positional fn formula_in(c: &Writing.Writer, type: u32) -> u32 {
+  return if Operators.kind_of(&c, type) == .fixed64 then Operators.bare(&c, type) else 0
+}
+
+/// The type that [op] says to the products beside something of the [other] type, in a place of the type [want]. The
+/// factors of a product of vectors have types of their own.
+export positional fn due_beside(c: &Writing.Writer, op: Core.Op, other: u32, want: u32) -> u32 {
+  let type = formula_in(&c, other)
+  if op == .multiply and Operators.lanes_of(&c, if type == 0 then want else type) > 1 { return 0 }
+  return if type == 0 then formula_in(&c, want) else type
+}
+
+/// The type that is due for the operand [node] of a sum of the [type]: a choice between single numbers is one number
+/// for each lane of a vector.
+export positional fn for_each_lane(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+  if Operators.lanes_of(&c, type) < 2 { return type }
+  let kind = c.s.kind(Typing.ungrouped(&c.s, node))
+  let is_choice = kind == .Conditional or kind == .Match or kind == .Instead or kind == .Binary or kind == .Unary
+  let is_single = is_choice and Calling.lanes_in(&c, node) == 1 and not holds_written(&c, node)
+  return if is_single then lane_beside(&c, node, type) else type
+}
+
+// Whether a factor of [node] is a vector that is written there, or a choice between such. The lanes that [Calling]
+// counts are those of the type that is known, which can be that of a single number beside them.
+positional fn holds_written(c: &Writing.Writer, node: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+  let one = Typing.ungrouped(&c.s, node)
+  if is_vector_node(&c, one) or chooses_written(&c, one) { return true }
+  if c.s.kind(one) != .Binary { return false }
+  return holds_written(&c, c.s.first(one)) or holds_written(&c, c.s.part(one, 1))
+}
+
+/// The type of the single number [node] without one beside something of the [type]. Whole numbers beside a vector of
+/// `unit64` stay such, since hardly one of them is a `unit64`.
+export positional fn lane_beside(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+  let is_unit = Operators.lanes_of(&c, type) > 1 and Operators.kind_of(&c, type) == .unit64
+  let is_whole = is_unit and Calling.hint(&c, node) == 0 and Calling.decimal_in(&c, node) == nowhere
+  return if is_whole then c.s.plain(.i32) else Operators.spread(&c, type, 1)
+}
+
+/// Whether [node], a factor of a product of vectors where a [want] is due, is a choice between vectors that are written
+/// there and whose lanes have another type. They keep that, as a name of one does.
+export positional fn is_own_factor(c: &Writing.Writer, op: Core.Op, node: u32, want: u32) -> bool {
+  if op != .multiply or Operators.lanes_of(&c, want) < 2 or not chooses_written(&c, node) { return false }
+  let type = Calling.hint(&c, node)
+  return is_formula_type(&c, type) and Operators.kind_of(&c, type) != Operators.kind_of(&c, want)
+}
+
+/// Whether [node] is a choice of which each way is a vector that is written there.
+export positional fn chooses_written(c: &Writing.Writer, node: u32) -> bool {
+  let one = Typing.ungrouped(&c.s, node)
+  return c.s.kind(one) == .Conditional and is_vector_node(&c, c.s.part(one, 1)) and is_vector_node(&c, c.s.part(one, 2))
+}
+
+/// The type that is due for the side [node] beside [first]: that of a set of flags for one whose flags say no type.
+export positional fn set_beside(c: &Writing.Writer, first: Writing.Found, node: u32, due: u32) -> u32 {
+  let is_set = first.is == .value and c.s.row(first.type).is.marks & .set != .none
+  return if is_set and Calling.waits(&c, node) then Operators.bare(&c, first.type) else due
+}
+
+/// Whether [node] is a vector that is written there.
+export positional fn is_vector_node(c: &Writing.Writer, node: u32) -> bool {
+  let one = Typing.ungrouped(&c.s, node)
+  return c.s.kind(one) == .Group and c.s.count(one) > 1
+}
+
+/// Whether a place of the type [type] says so to a product in it.
+export positional fn is_formula_type(c: &Writing.Writer, type: u32) -> bool {
+  return Operators.kind_of(&c, type).is_fixed()
+}
+
+/// What [op] makes of two sets of flags, or `none` where neither is one.
+export positional fn of_flags(
+  c: &Writing.Writer,
+  op: Core.Op,
+  a: Writing.Found,
+  b: Writing.Found,
+  node: u32,
+) -> Writing.Found? {
+  let x = c.s.row(a.type).is
+  let y = c.s.row(b.type).is
+  let is_one = a.is == .value and x.form == .choice and x.marks & .set != .none
+  let is_other = b.is == .value and y.form == .choice and y.marks & .set != .none
+  if not is_one and not is_other { return none }
+  let type = if is_one then a.type else b.type
+  if not is_one or not is_other or a.type != b.type {
+    c.s.tell(
+      .T001,
+      if is_one then c.s.part(node, 1) else c.s.first(node),
+      "Both operands must be flags of `{a}`\nplaceholder: {b}",
+      Typing.told(&c.s, type),
+      c.s.kept.joined([".", c.s.text((c.s.parts(type)[0] else Types.Part()).name)]),
+    )
+    return c.broken()
+  }
+  if op != .bits_and and op != .bits_or and op != .bits_xor {
+    c.s.tell(
+      .T006, node, "Flags are joined with `|`, `&` and `^`\nhelp: Convert them to a number to calculate.", "", ""
+    )
+    return c.broken()
+  }
+  let d = &c.draft
+  if let one = d.constant(a.value) {
+    if let other = d.constant(b.value) {
+      let made = Bounds.number(op.machine(), one, other) else Edges.End()
+      return Operators.value(&c, d.number_in(type, made, 0), type)
+    }
+  }
+  return Operators.value(&c, d.pure(Core.Step(op = op, type = type), stack([a.value, b.value])), type)
+}
+
+/// An address and so many bytes, or `none` where neither operand is an address.
+export positional fn of_address(
+  c: &Writing.Writer,
+  op: Core.Op,
+  a: Writing.Found,
+  b: Writing.Found,
+  node: u32,
+) -> Writing.Found? {
+  let is_one = a.is == .value and Operators.kind_of(&c, a.type) == .ptr
+  let is_other = b.is == .value and Operators.kind_of(&c, b.type) == .ptr
+  if not is_one and not is_other { return none }
+  let is_moved = is_one and not is_other and (op == .add or op == .subtract)
+  let long = c.s.plain(.u64)
+  var by = nowhere
+  if is_moved and b.is == .exact and c.s.m.exacts.is_whole(b.exact) {
+    by = c.draft.number_in(long, c.s.m.exacts.end(b.exact), 0)
+  } else if is_moved and b.is == .value and Operators.is_whole(&c, b.type) {
+    by = b.value
+  }
+  if by == nowhere {
+    c.s.tell(
+      .T006,
+      if is_one then c.s.part(node, 1) else node,
+      "An address moves by whole bytes\nhelp: Use an integer offset.\nplaceholder: null",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  let far = if op == .add then by else c.draft.subtract(c.draft.number(long, 0), by, long)
+  let type = c.s.plain(.ptr)
+  return Operators.value(&c, c.draft.pure(Core.Step(op = .offset, type = type), stack([a.value, far])), type)
+}
+
+// ---- One operand
+
+/// What stands between the halves of `-x`, `~x` and `not x`.
+export struct Sign {
+  node: u32 = nowhere
+  want: u32 = 0
+  sense: Writing.Sense = Writing.Sense()  /// What stood around before.
+  wants: u32 = 0            /// What the operand is wanted as.
+  made: Writing.Found = Writing.Found()   /// What it is, where [is_done] says that no part has to be read.
+  is_done: bool = false
+}
+
+/// Begins `-x` or `~x` in [node], where a [want] is due. `&x` and `not x` have halves of their own.
+export positional fn begins_unary(c: &Writing.Writer, node: u32, want: u32) -> Sign {
+  let sign = c.s.own(node)
+  let x = c.s.first(node)
+  let state = stack(Sign(node = node, want = want, sense = c.sense))
+  if sign == "-" and c.s.kind(x) == .Number {
+    state.is_done = true
+    state.made = turned_number(&c, node, x)
+    return state
+  }
+  // The other flags than some that say no type wait for that as those do.
+  if want == 0 and sign == "~" and Calling.waits(&c, x) {
+    state.is_done = true
+    state.made = Settling.waiting(&c, node)
+    return state
+  }
+  if sign == "~" { c.sense = Writing.Sense(cuts = state.sense.cuts) }
+  let is_plain = sign == "~" and c.s.row(want).is.form == .plain
+  state.wants = if is_plain then 0 else want
+  return state
+}
+
+// The least number of a type has none above it to turn around.
+positional fn turned_number(c: &Writing.Writer, node: u32, x: u32) -> Writing.Found {
+  let made = Typing.number(&c.s, x) else { return c.broken() }
+  if made.type == 0 { return Operators.exact(made.number.negated()) }
+  let at = Operators.constant_in(&c, made.number.negated(), made.type, node)
+  return if at == nowhere then c.broken() else Operators.value(&c, at, made.type)
+}
+
+/// The type as which the operand, which gave [found], is read once more, or 0 if it stands.
+export positional fn again_operand(c: &Writing.Writer, state: &Sign, found: Writing.Found) -> u32 {
+  // Beside `~` a choice of bare numbers stays waiting, which [unary] sees.
+  let around = c.s.kind(Typing.ungrouped(&c.s, c.s.first(state.node)))
+  let turns = c.s.own(state.node) == "~" and c.s.row(state.want).is.form == .plain
+  if turns and (around == .Conditional or around == .Match) { return 0 }
+  let due = formula_in(&c, state.want)
+  return beside_due(&c, found, Writing.Found(is = .nothing), state.want, due)
+}
+
+/// What `-` or `~` makes of the operand [given].
+export positional fn unary(c: &Writing.Writer, state: &Sign, given: Writing.Found) -> Writing.Found {
+  let x = c.s.first(state.node)
+  let sign = c.s.own(state.node)
+  // The bits that it turns are those of the type of what stands behind it. A choice of numbers that say none has none.
+  let around = c.s.kind(Typing.ungrouped(&c.s, x))
+  let is_plain = sign == "~" and c.s.row(state.want).is.form == .plain
+  if is_plain and given.is == .waiting and (around == .Conditional or around == .Match) {
+    c.sense = state.sense
+    return Operators.complement(&c, Operators.exact(Exacts.Number()), state.node, x)
+  }
+  let found = Settling.asked(&c, given, x)
+  c.sense = state.sense
+  if found.is == .broken { return found }
+  if sign == "~" { return Operators.complement(&c, Operators.typed(&c, found, x), state.node, x) }
+  return Operators.negated(&c, found, state.node, x)
+}
+
+/// `not x`, of which [one] is what the condition `x` says.
+export positional fn denied(c: &Writing.Writer, one: u32) -> Writing.Found {
+  return if one == nowhere then c.broken() else truth(&c, opposite(&c, one))
+}
+
+/// What the operand of the `&` in `node` is wanted as: the place says what a call gives that leaves that open.
+export positional fn wants_borrowed(c: &Writing.Writer, want: u32) -> u32 {
+  return if c.s.row(want).is.form == .view then want else 0
+}
+
+/// Whether [node] is a field or an input that `tick` and `begin` name, or a member of one, of which there is no
+/// reference: only what holds arrays is always in its place.
+export positional fn is_value_field(c: &Writing.Writer, node: u32) -> bool {
+  if not c.plays { return false }
+  let what = root_of(&c, node)
+  let type = if what.means == .field then (c.s.parts(c.s.m.state)[what.at] else Types.Part()).type
+      else if what.means == .input then (c.s.m.inputs.get(what.at) else Modules.Input()).type
+      else 0
+  return type != 0 and c.s.row(type).traits & .in_place == .none
+}
+
+/// What the name means from which [node] takes members, where it is none that the code declares.
+export positional fn root_of(c: &Writing.Writer, node: u32) -> Modules.Meaning {
+  var at = node
+  while c.s.kind(at) == .Select or (c.s.kind(at) == .Group and c.s.count(at) == 1) bound nowhere { at = c.s.first(at) }
+  if c.s.kind(at) != .Name or c.draft.find(c.s.name(at, 0)) != nowhere { return Modules.Meaning() }
+  return c.s.meaning(c.s.name(at, 0))
+}
+
+/// Tells that no reference leads to what [node] takes or stands before.
+export positional fn no_reference(c: &Writing.Writer, node: u32) -> Writing.Found {
+  c.s.tell(
+    .T026, node, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0", "", ""
+  )
+  return c.broken()
+}
+
+/// `&x`: where something lies, so that whoever gets it writes there. [given] is what `x` gave.
+export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Found, want: u32) -> Writing.Found {
+  let x = c.s.first(node)
+  if c.s.kind(Typing.ungrouped(&c.s, x)) == .List { return Written.no_room_in(&c, x) }
+  var found = Settling.settled(&c, given, wants_borrowed(&c, want), x)
+  if found.is == .broken { return found }
+  // A view is itself what shows where something lies: it is read here, once, unless a reference to the member is due.
+  if found.is == .place and c.s.row(found.type).is.form == .view and c.s.row(want).is.form != .reference {
+    found = Settling.load(&c, found, x)
+    if found.is == .broken { return found }
+  }
+  if is_value_field(&c, x) { return no_reference(&c, node) }
+  // A number is no struct, so where one of those is due nothing is referred to.
+  let is_number = c.s.row(found.type).is.form == .plain or c.s.row(found.type).is.form == .choice
+  if found.is == .place and is_number and c.s.row(want).is.form == .reference { return no_struct(&c, node) }
+  if found.is == .place {
+    if not found.writes {
+      // There is no `&` of what another module has.
+      if is_of_input(&c, found.value) { return no_struct(&c, node) }
+      Naming.cannot_borrow(&c.s, x, node)
+      return c.broken()
+    }
+    var own = found
+    own.is_lent = true
+    return own
+  }
+  if found.is == .value and c.s.row(found.type).is.form == .view {
+    if c.s.row(found.type).is.marks & .writes == .none {
+      c.s.book.number = 1
+      c.s.tell(
+        .N011,
+        node,
+        "This view is read-only\nhelp: Pass a writable view.\nplaceholder: stack([{a}; {number}])",
+        Typing.told(&c.s, c.s.row(found.type).is.of),
+        "",
+      )
+      return c.broken()
+    }
+    return found
+  }
+  return no_struct(&c, node)
+}
+
+// Tells that the `&` at [node] shows no struct that lies in memory.
+positional fn no_struct(c: &Writing.Writer, node: u32) -> Writing.Found {
+  c.s.tell(
+    .T026, node, "A reference needs a struct in memory\nhelp: Pass this value directly.\nplaceholder: 0", "", ""
+  )
+  return c.broken()
+}
+
+// Whether the place [at] is what an input shows, or a part of that.
+positional fn is_of_input(c: &Writing.Writer, at: u32) -> bool {
+  var step = c.draft.maker(at)
+  while step.op == .member or step.op == .element or step.op == .holding bound Desks.most_nested {
+    let whole = c.draft.reads(step)[0] else { return false }
+    step = c.draft.maker(whole)
+  }
+  return step.op == .input
+}
+
+// ---- Two operands
+
+/// What stands between the halves of a sum, which `Bodies` reads as: the left side, the right side, the whole.
+export struct Sum {
+  node: u32 = nowhere
+  want: u32 = 0
+  op: Core.Op = .nothing
+  sense: Writing.Sense = Writing.Sense()  /// What stood around before.
+  due_x: u32 = 0            /// The fixed-point type that is due for the left side,
+  beside_y: u32 = 0         /// and what the right one is wanted as.
+  first: Writing.Found = Writing.Found()
+}
+
+/// Begins the sum in [node], where a [want] is due. `and`, `or` and comparisons have halves of their own.
+export positional fn begins_sum(c: &Writing.Writer, node: u32, want: u32) -> Sum {
+  // Where one may be missing the sum is one that is there.
+  let due = if c.s.row(want).is.form == .maybe then c.s.row(want).is.of else want
+  return Sum(node = node, want = due, op = signed(c.s.own(node)), sense = c.sense)
+}
+
+/// What the left side is wanted as.
+export positional fn wants_left(c: &Writing.Writer, state: &Sum) -> u32 {
+  let op = state.op
+  let x = c.s.first(state.node)
+  let y = c.s.part(state.node, 1)
+  // A place of `fixed64` says so to a product of a `unit64` and a bare number, and so does one that stands beside it.
+  let is_told = is_formula_type(&c, state.want)
+  // Flags or an enum that are due say which one a variant on either side is of.
+  state.due_x = if c.s.row(state.want).is.form == .choice then state.want
+      else if not is_told then due_beside(&c, op, Calling.hint(&c, y), 0)
+      else if is_own_factor(&c, op, x, state.want) then 0
+      else state.want
+  let is_low = state.sense.is_low and op != .divide and op != .remainder and op != .shift_right
+  c.sense.is_low = is_low
+  // What is worked out on the bits of a type is asked to be of one.
+  if Operators.needs_width(op) {
+    c.sense.meets = state.sense.meets and is_low
+    c.sense.is_free = false
+  }
+  return for_each_lane(&c, x, state.due_x)
+}
+
+// A choice between written vectors whose lanes say no type, in a product where [first] still waits, has the lanes of
+// the place, or else of the single number beside it, which is [other] or 0.
+positional fn written_choice(c: &Writing.Writer, state: &Sum, first: Writing.Found, other: u32) -> u32 {
+  if state.op != .multiply or first.node == nowhere or not chooses_written(&c, first.node) { return 0 }
+  if Calling.hint(&c, first.node) != 0 { return 0 }
+  let lanes = Calling.lanes_in(&c, first.node)
+  if Operators.lanes_of(&c, state.want) == lanes { return state.want }
+  if other == 0 or Operators.lanes_of(&c, other) > 1 or Operators.kind_of(&c, other) == .none { return 0 }
+  return Operators.spread(&c, other, lanes)
+}
+
+/// The type as which the left side, which gave [first], is read once more before the right one, or 0. It comes before
+/// what stands behind the sign, so the type of that is asked for by its look.
+export positional fn again_left(c: &Writing.Writer, state: &Sum, first: Writing.Found) -> u32 {
+  if first.is != .waiting { return 0 }
+  let op = state.op
+  let y = c.s.part(state.node, 1)
+  // The count of a shift says nothing of what is shifted.
+  let is_shift = op == .shift_left or op == .shift_right
+  let look = if is_shift then state.want else Calling.hint(&c, y)
+  let chosen = written_choice(&c, &state, first, look)
+  if chosen != 0 { return chosen }
+  if Settling.is_number_node(&c, first.node) and look != 0 and Operators.kind_of(&c, look) != .none {
+    let is_single = Operators.lanes_of(&c, look) < 2 or Calling.lanes_in(&c, first.node) == 1
+    return if is_single then lane_beside(&c, first.node, look) else Operators.bare(&c, look)
+  }
+  if look != 0 {
+    let other = Writing.Found(is = .value, type = look)
+    return beside_due(&c, first, other, state.want, due_beside(&c, op, look, state.want))
+  }
+  // Nothing behind it will say a type, so the place does, before what stands behind it runs.
+  if state.want != 0 and Calling.bare_of(&c, y) != .no {
+    let due = due_beside(&c, op, 0, state.want)
+    return beside_due(&c, first, Writing.Found(is = .nothing), state.want, due)
+  }
+  return 0
+}
+
+/// Takes what the left side gave, and says what the right one is wanted as.
+export positional fn wants_right(c: &Writing.Writer, state: &Sum, first: Writing.Found) -> u32 {
+  let op = state.op
+  let y = c.s.part(state.node, 1)
+  state.first = first
+  let is_told = is_formula_type(&c, state.want)
+  // `sat(floor(x))` gives the whole number that it stands beside, but not the one of what was cut to its width.
+  if Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, y)) {
+    if first.is_cut or c.sense.cuts { return c.s.plain(.i64) }
+    if (first.is == .value or first.is == .place) and Operators.kind_of(&c, first.type).is_integer() {
+      return Operators.bare(&c, first.type)
+    }
+  }
+  let due_y = if is_told and is_own_factor(&c, op, y, state.want) then 0
+      else if is_told then state.want
+      else if state.due_x != 0 then state.due_x
+      else due_beside(&c, op, first.type, 0)
+  state.beside_y = for_each_lane(&c, y, due_y)
+  if op == .shift_left { c.sense.is_low = false }
+  if op != .shift_left and op != .shift_right and first.is == .value and Operators.is_whole(&c, first.type) {
+    c.sense.ends = Operators.bare(&c, first.type)
+  }
+  return set_beside(&c, first, y, state.beside_y)
+}
+
+/// The type as which the right side, which gave [second], is read once more, or 0.
+export positional fn again_right(c: &Writing.Writer, state: &Sum, second: Writing.Found) -> u32 {
+  let other = if state.first.is == .value or state.first.is == .place then state.first.type else 0
+  let chosen = if second.is == .waiting then written_choice(&c, &state, second, other) else 0
+  if chosen != 0 { return chosen }
+  let due = due_beside(&c, state.op, state.first.type, state.want)
+  return beside_due(&c, second, state.first, state.want, due)
+}
+
+/// The type as which the left side is read once more, now that the right one gave [second], or 0.
+export positional fn again_first(c: &Writing.Writer, state: &Sum, second: Writing.Found) -> u32 {
+  let due = due_beside(&c, state.op, second.type, state.want)
+  return beside_due(&c, state.first, second, state.want, due)
+}
+
+/// The sum of [first] and [second], as the two sides gave them in the end.
+export positional fn sum(
+  c: &Writing.Writer,
+  state: &Sum,
+  first: Writing.Found,
+  second: Writing.Found,
+) -> Writing.Found {
+  c.sense = state.sense
+  // Two without a type say none for what is made of them.
+  if state.want == 0 and first.is == .waiting and second.is == .waiting {
+    return Settling.waiting(&c, state.node)
+  }
+  let want = if state.want == 0 then state.beside_y else state.want
+  return combined(&c, state.op, first, second, state.node, want)
+}
+
+/// What [op] makes of [first] and [second], the operands of [node], both of which have their types by now.
+export positional fn combined(
+  c: &Writing.Writer,
+  op: Core.Op,
+  first: Writing.Found,
+  second: Writing.Found,
+  node: u32,
+  want: u32,
+) -> Writing.Found {
+  let x = c.s.first(node)
+  let y = c.s.part(node, 1)
+  if first.is == .broken or second.is == .broken { return c.broken() }
+  let a = Settling.asked(&c, Settling.settled(&c, first, want, x), x)
+  let b = Settling.asked(&c, Settling.settled(&c, second, want, y), y)
+  if a.is == .broken or b.is == .broken { return c.broken() }
+  // The steps from here on are those of the whole.
+  c.draft.node = node
+  let is_shift = op == .shift_left or op == .shift_right
+  if is_shift and a.is == .exact and b.is == .value {
+    // Between constants a shift is exact, whatever type the count has.
+    if let count = c.draft.constant(b.value) {
+      return Operators.arithmetic(&c, op, a, Operators.exact(c.s.m.exacts.of(count)), node, x, y, want)
+    }
+    // A bare number that a variable count shifts has the type of the place.
+    let kind = Operators.kind_of(&c, want)
+    let to = if a.by != 0 then a.by else if kind.is_integer() then Operators.spread(&c, want, 1) else c.s.plain(.i32)
+    // In a `wrap` the shift is exact all the same: one that the type cannot hold is shifted as a wider one.
+    let has = Bounds.full(Operators.kind_of(&c, to))
+    if c.sense.cuts and not Bounds.only(c.s.m.exacts.end(a.exact)).within(has) {
+      return shifted_wide(&c, op, a, b, node, x, y, to)
+    }
+    let number = Operators.constant_in(&c, a.exact, to, x)
+    if number == nowhere { return c.broken() }
+    return Operators.arithmetic(&c, op, Operators.value(&c, number, to), b, node, x, y, want)
+  }
+  if let flags = of_flags(&c, op, a, b, node) { return flags }
+  if let address = of_address(&c, op, a, b, node) { return address }
+  return Operators.arithmetic(&c, op, a, b, node, x, y, want)
+}
+
+// The low bits for [to] of the shift of [a], which [to] cannot hold, by [b].
+positional fn shifted_wide(
+  c: &Writing.Writer,
+  op: Core.Op,
+  a: Writing.Found,
+  b: Writing.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+  to: u32,
+) -> Writing.Found {
+  let wide = c.s.plain(.i64)
+  let number = Operators.constant_in(&c, a.exact, wide, x)
+  if number == nowhere { return c.broken() }
+  let whole = Operators.arithmetic(&c, op, Operators.value(&c, number, wide), b, node, x, y, wide)
+  if whole.is != .value { return whole }
+  var low = Operators.value(&c, c.draft.pure(Core.Step(op = .wrap, type = to), stack([whole.value])), to)
+  low.is_cut = true
+  return low
+}
+
+/// The type as which [found], which waits, is read once more now that the type of [other], which stands beside it, may
+/// be known, or that of the place. 0 if [found] does not wait or nothing says one.
+export positional fn beside_due(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  other: Writing.Found,
+  want: u32,
+  due: u32,
+) -> u32 {
+  if found.is != .waiting { return 0 }
+  let is_group = c.s.kind(found.node) == .Group and c.s.count(found.node) > 1
+  if other.is != .value and other.is != .place {
+    // The lanes say it where one of them does.
+    if is_group and (Calling.hint(&c, found.node) != 0 or Operators.lanes_of(&c, want) < 2) {
+      return Calling.hint(&c, found.node)
+    }
+    return want
+  }
+  // What was cut says no width to a `sat` of a rounded number, which has that of the number.
+  if (other.is_cut or c.sense.cuts) and Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, found.node)) {
+    return c.s.plain(.i64)
+  }
+  let is = c.s.row(other.type).is
+  if is_group {
+    // Products of `unit64` beside lanes of a `fixed64` are of that, as beside a single one: the lanes keep what they
+    // say, and the sum says whether the two go together.
+    if Operators.kind_of(&c, other.type) == .unit64 {
+      let own = Calling.hint(&c, found.node)
+      if own != 0 and Operators.kind_of(&c, own).is_fixed() { return Operators.bare(&c, own) }
+    }
+    let lanes = Calling.lanes_in(&c, found.node)
+    let type = if is.form == .plain and is.lanes == 1 then Operators.spread(&c, other.type, lanes) else other.type
+    return Operators.bare(&c, type)
+  }
+  // A choice of single numbers beside a vector is one for each lane.
+  let is_formula = is.form == .plain and is.lanes > 1 and Settling.is_number_node(&c, found.node)
+  let is_single = is_formula and Calling.lanes_in(&c, found.node) == 1
+  let type = if is_single then lane_beside(&c, found.node, other.type) else other.type
+  return Operators.bare(&c, type)
+}
+
+// ---- `and` and `or`
+
+/// What stands between the halves of `a and b` and `a or b`: the second is only asked where the first does not say it.
+export struct Joined {
+  node: u32 = nowhere
+  at: u32 = nowhere         /// The choice that is written, or none where the first is no condition.
+  fails: u32 = nowhere      /// The `else` that stood around.
+  known: u32 = nowhere      /// What it is where the second is not asked.
+  other: u32 = nowhere      /// What the second condition says.
+  is_and: bool = false
+}
+
+/// Whether [node] is an `and` or an `or`, and whether it is a comparison.
+export positional fn is_joined(c: &Writing.Writer, node: u32) -> bool {
+  return c.s.own(node) == "and" or c.s.own(node) == "or"
+}
+
+export positional fn is_compared(c: &Writing.Writer, node: u32) -> bool {
+  return not is_joined(&c, node) and signed(c.s.own(node)).is_comparison()
+}
+
+/// Begins with [one], which the first condition says. The second is read right behind this.
+export positional fn begins_joined(c: &Writing.Writer, node: u32, one: u32) -> Joined {
+  let d = &c.draft
+  let state = stack(Joined(node = node, fails = c.fails, is_and = c.s.own(node) == "and"))
+  c.fails = nowhere
+  if one == nowhere { return state }
+  let bool_type = c.s.plain(.bool)
+  state.at = d.begin_way(Core.Step(op = .branch, flags = .choice, type = bool_type, node = node), stack([one]))
+  state.known = d.number(bool_type, if state.is_and then 0 else 1)
+  if not state.is_and {
+    let _ = d.enter(state.at)
+    d.leave(state.at, stack([state.known]))
+    d.end()
+  }
+  let _ = d.enter(state.at)
+  return state
+}
+
+/// Ends it with [other], which the second condition says.
+export positional fn joined(c: &Writing.Writer, state: &Joined, other: u32) -> Writing.Found {
+  let d = &c.draft
+  c.fails = state.fails
+  if state.at == nowhere { return c.broken() }
+  d.leave(state.at, stack([if other == nowhere then state.known else other]))
+  d.end()
+  if state.is_and {
+    let _ = d.enter(state.at)
+    d.leave(state.at, stack([state.known]))
+    d.end()
+  }
+  let given = d.close(state.at, stack([c.s.plain(.bool)]))
+  if other == nowhere { return c.broken() }
+  return truth(&c, d.operands.get(given.at) else nowhere)
+}
+
+// ---- Comparisons
+
+/// What stands between the halves of a comparison.
+export struct Compared {
+  node: u32 = nowhere
+  op: Core.Op = .nothing
+  x: u32 = nowhere
+  y: u32 = nowhere
+  sense: Writing.Sense = Writing.Sense()  /// What stood around before.
+  said: u32 = 0             /// The type that the right side has by its look.
+  first: Writing.Found = Writing.Found()
+}
+
+/// Begins the comparison [op] of the nodes [x] and [y] in [node]. Neither is `none` ([asks_none]).
+export positional fn begins_compared(c: &Writing.Writer, op: Core.Op, x: u32, y: u32, node: u32) -> Compared {
+  let state = Compared(node = node, op = op, x = x, y = y, sense = c.sense, said = Calling.hint(&c, y))
+  c.sense = Writing.Sense(meets = true, is_free = true, compares = true)
+  return state
+}
+
+/// What the left side is wanted as: what waits for a type has that of the other side, and a `fixed64` says so to
+/// products beside it.
+export positional fn wants_first(c: &Writing.Writer, state: &Compared) -> u32 {
+  let is_led = Calling.waits(&c, state.x) and not Calling.waits(&c, state.y)
+  if is_led { return if c.s.row(state.said).is.form == .maybe then c.s.row(state.said).is.of else state.said }
+  return formula_in(&c, state.said)
+}
+
+/// The type as which the left side, which gave [first], is read once more before the right one, or 0: what stands
+/// behind the comparison may write what it reads.
+export positional fn rests_first(c: &Writing.Writer, state: &Compared, first: Writing.Found) -> u32 {
+  let said = state.said
+  let type = if c.s.row(said).is.form == .maybe then c.s.row(said).is.of else said
+  if type == 0 { return 0 }
+  return beside_due(&c, first, Writing.Found(is = .value, type = type), 0, formula_in(&c, said))
+}
+
+/// Takes the left side, and says what the right one is wanted as.
+export positional fn wants_second(c: &Writing.Writer, state: &Compared, first: Writing.Found) -> u32 {
+  state.first = side(&c, first, state.x)
+  let has = if state.first.is == .value or state.first.is == .place then Operators.bare(&c, state.first.type) else 0
+  c.sense.exact_lanes = state.first.is == .value and state.first.is_formula and c.s.kind(state.y) == .Group
+  if state.first.is_cut and Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, state.y)) { return c.s.plain(.i64) }
+  // An enum is said to the other side also where that needs no word, so that a qualifier there is known to be one too
+  // many.
+  let says = Calling.waits(&c, state.y) or c.s.row(has).is.form == .choice
+  return if says and has != 0 then has else formula_in(&c, state.first.type)
+}
+
+/// The type as which the side that gave [own] is read once more beside [other], or 0.
+export positional fn again_side(c: &Writing.Writer, own: Writing.Found, other: Writing.Found) -> u32 {
+  return beside_due(&c, own, other, 0, formula_in(&c, other.type))
+}
+
+/// Whether the comparison holds, of [first] and [second] as the sides gave them in the end.
+export positional fn compared(
+  c: &Writing.Writer,
+  state: &Compared,
+  first: Writing.Found,
+  second: Writing.Found,
+) -> Writing.Found {
+  let x = state.x
+  let y = state.y
+  c.sense = state.sense
+  let one = if first.is == .constant then Constants.value_of(&c, first, x) else first
+  let other = side(&c, second, y)
+  let two = if other.is == .constant then Constants.value_of(&c, other, y) else other
+  if one.is == .broken or two.is == .broken { return c.broken() }
+  if one.is == .nothing or two.is == .nothing {
+    c.s.tell(
+      .T007,
+      if one.is == .nothing then x else y,
+      "This call returns no value to compare\nhelp: Call a function that returns a value.\nplaceholder: 0",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  return Comparing.compared(&c, state.op, one, two, state.node, x, y)
+}
+
+// One side of a comparison. What holds an array is compared where it lies.
+positional fn side(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
+  let is_read = found.is == .place and c.s.row(found.type).traits & .in_place == .none
+  return if is_read then Settling.load(&c, found, node) else found
+}
+
+/// The side of the comparison [node] that is asked whether it is `none`, or none where neither side says that word.
+export positional fn asks_none(c: &Writing.Writer, node: u32) -> u32 {
+  let x = c.s.first(node)
+  let y = c.s.part(node, 1)
+  if Settling.is_none(&c, y) or Calling.says_none(&c, y, Calling.hint(&c, x)) { return x }
+  return if Settling.is_none(&c, x) or Calling.says_none(&c, x, Calling.hint(&c, y)) then y else nowhere
+}
+
+/// Whether [node], which is asked whether it is `none`, names a member of a population: `flock[id] == none` asks
+/// whether that lives. Its parts are the population and the number.
+export positional fn asks_member(c: &Writing.Writer, op: Core.Op, node: u32) -> bool {
+  let one = Typing.ungrouped(&c.s, node)
+  return c.s.kind(one) == .Element
+      and (op == .equal or op == .unequal)
+      and Calling.is_population(&c, c.s.first(one))
+}
+
+/// Whether the member [id] of [people] is there, or is not for `==`.
+export positional fn member_there(
+  c: &Writing.Writer,
+  op: Core.Op,
+  people: Writing.Found,
+  id: u32,
+  node: u32,
+) -> Writing.Found {
+  if id == nowhere { return c.broken() }
+  let is_there = People.lives(&c, people, id, node)
+  return truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
+}
+
+/// Whether [found], which [node] gave, is `none`, or is not for `!=`. [around] is the comparison.
+export positional fn is_missing(
+  c: &Writing.Writer,
+  op: Core.Op,
+  node: u32,
+  around: u32,
+  found: Writing.Found,
+) -> Writing.Found {
+  if found.is == .broken { return found }
+  let names = found.is == .value and c.s.row(found.type).is.marks & .names != .none
+  if names and (op == .equal or op == .unequal) {
+    let nobody = Settling.nothing_of(&c, found.type, node)
+    return Comparing.compared(&c, op, found, nobody, around, node, node)
+  }
+  if found.is != .value or c.s.row(found.type).is.form != .maybe {
+    c.s.tell(
+      .T032,
+      node,
+      "This value is never `none`\nhelp: Only a value of a type `T?` can be missing.\nplaceholder: false",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  if op != .equal and op != .unequal {
+    c.s.tell(
+      .T007,
+      around,
+      "`{a}` has no ordering\nhelp: Test for equality or match its variants.\nplaceholder: false",
+      Typing.told(&c.s, found.type),
+      "",
+    )
+    return c.broken()
+  }
+  let is_there = c.draft.atom(found.value, 0)
+  return truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
+}

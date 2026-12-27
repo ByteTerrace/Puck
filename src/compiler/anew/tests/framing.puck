@@ -1,0 +1,96 @@
+/// An input as it lies in the frame that a test's function takes it from, and back.
+module Framing
+import Domains
+import Emptied
+import Kinds
+import Lists
+import Spans
+import Supplies
+import Views
+
+/// Writes [from] into [frame], which is cleared first.
+export positional fn write(i: &Domains.Inputs, from: &Domains.Input, frame: &[u8]) {
+  Views.fill(to = frame, value = 0)
+  for k in 0..i.items.count {
+    let one = i.items.used()[k] else { break }
+    if not Domains.is_there(&i, &from, k) { continue }
+    if not one.many {
+      Views.write_number(&frame, one.at, one.kind.bytes(), Domains.number_of(&from, k))
+      continue
+    }
+    let run = from.runs.get(k) else { break }
+    let each = max(one.element.count, 1)
+    let count = run.count / each
+    Views.write_number(&frame, one.length_at, 8, u64(count))
+    for n in 0..count {
+      let numbers = Domains.element_of(&from, one, run, n)
+      for m in 0..each {
+        let at: u32 = sat(one.element.at + m)
+        let part = i.inner.get(at) else { break }
+        if not Domains.is_given(i.inner.used(), numbers, one.element.at, at) { continue }
+        let number = numbers[m] else 0
+        Views.write_number(&frame, sat(sat(one.at + sat(n * one.stride)) + part.at), part.kind.bytes(), number)
+      }
+    }
+  }
+}
+
+/// How many bytes the function may reach at the address that [leaf] is, where [write] put the input into [frame].
+export positional fn lent(i: &Domains.Inputs, leaf: Domains.Leaf, frame: [u8]) -> u32 {
+  let one = i.items.get(leaf.item) else { return leaf.bytes }
+  // What has no numbers has no item of its own.
+  if not one.many or one.at != leaf.at { return leaf.bytes }
+  let count: u64 = Views.read_number(frame, one.length_at, 8, 0u64)
+  return wrap(u32(min(sat(count * one.stride), leaf.bytes)))
+}
+
+positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind) -> u256 {
+  let bytes = kind.bytes()
+  let made = Views.read_number(frame, at, bytes, 0u256)
+  // The sign goes on in the higher bits. A full word has none to fill.
+  let has_sign = kind.is_signed() or kind == .fixed64 or kind == .fixed32 or kind == .snorm16
+  let top = 8 * bytes
+  if has_sign and top > 0 and top < 256 and (made >> (top - 1)) & 1 != 0 { return made | (~0u256 << top) }
+  return made
+}
+
+example {
+  let bytes = stack([u8; 32])
+  bytes[31] = 0x40
+  read_number(bytes, 0, .i256) == 1u256 << 254
+  bytes[31] = 0x80
+  read_number(bytes, 0, .i256) == 1u256 << 255
+  ~read_number(bytes, 31, .i8) == 127
+}
+
+/// Reads into [to] what lies in [frame], where [write] or the function put it. What is not there is 0.
+export positional fn read_back(i: &Domains.Inputs, r: &Supplies.Supply, frame: [u8], to: &Domains.Input) {
+  Emptied.empty(&to.numbers, true)
+  Emptied.empty(&to.runs, true)
+  // Whether something is there can hang on a number behind it, so all are read before.
+  for one in i.items.used() {
+    let at = to.numbers.count
+    if one.many {
+      let length = min(read_number(frame, one.length_at, .u64), one.span)
+      for n in 0..wrap(u32(length)) {
+        for k in 0..one.element.count {
+          let part = i.inner.get(wrap(one.element.at + k)) else { break }
+          r.push(&to.numbers, read_number(frame, sat(sat(one.at + sat(n * one.stride)) + part.at), part.kind))
+        }
+        let numbers = Domains.element_of(&to, one, Spans.Span(at = at), n)
+        for k in 0..length(numbers) {
+          let at_: u32 = wrap(u32(one.element.at + k))
+          if not Domains.is_given(i.inner.used(), numbers, one.element.at, at_) { numbers[k] = 0 }
+        }
+      }
+    } else {
+      r.push(&to.numbers, read_number(frame, one.at, one.kind))
+    }
+    r.push(&to.runs, Spans.since(at = at, end = to.numbers.count))
+  }
+  for k in 0..i.items.count {
+    if Domains.is_there(&i, &to, k) { continue }
+    let run = to.runs.get(k) else { break }
+    for n in 0..run.count { let _ = to.numbers.set(index = wrap(run.at + n), item = 0) }
+  }
+}
