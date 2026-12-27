@@ -6,19 +6,18 @@
 ///     if not grid.lay_out(rectangle = map, memory = stack([u64; 64])) { return }
 ///     let group = stack([u64; 6])
 ///     BitWords.add(to = group, number = map.cell(row = 3, column = 15)) else { return }
-///     grid.flood(cells = group, through = open)
+///     let _ = grid.flood(cells = group, through = open)
 ///
 /// After [flood], `group` contains the start and every cell reachable through `open`. Operations with a `to` parameter
 /// add to the destination. To trace both ways along a row, start with an empty set and accumulate two results.
 ///
-///     grid.trace(to = seen, cells = one, taken = taken, direction = Grids.left)
-///     grid.trace(to = seen, cells = one, taken = taken, direction = Grids.right)
+///     let _ = grid.trace(to = seen, cells = one, taken = taken, direction = Grids.left)
+///     let _ = grid.trace(to = seen, cells = one, taken = taken, direction = Grids.right)
 ///
 /// Sets of cells are views of words as in [BitWords], with one bit per cell number. A [BitSets.Set] lends its own, as
-/// in `cells = &group.words`. For a complete result, give each set as many words as the shape's cell mask. [shift] and
-/// [trace] skip destinations outside the output buffer. [expand] also requires enough words to copy the input. Set bits
-/// only for existing cells. Use [complement] instead of `~` to exclude holes and padding. A [Shape] describes cells and
-/// their neighbors and lives outside saved state.
+/// in `cells = &group.words`. A set that a function adds to needs as many words as the shape's cell mask. With fewer it
+/// returns `false` and changes nothing. Set bits only for existing cells. Use [complement] instead of `~` to exclude
+/// holes and padding. A [Shape] describes cells and their neighbors and lives outside saved state.
 ///
 /// For grids that fit in a `u64` or `u128`, functions ending in `_small` take and return integers. For example, on an 8
 /// by 8 board, expand twice to reach cells within two steps.
@@ -419,12 +418,14 @@ fn add_shifted(to: &[u64], cells: [u64], shift: Shift, within: [u64]) -> u64 {
 }
 
 /// Adds neighbors one step in [direction] from [cells] to [to]. Keep the two sets disjoint in memory. An unavailable
-/// direction adds nothing.
-export fn shift(on: &Shape, to: &[u64], cells: [u64], direction: u32) {
+/// direction adds nothing. Returns `false` without changes if [to] has fewer words than the shape's cell mask.
+export fn shift(on: &Shape, to: &[u64], cells: [u64], direction: u32) -> bool {
+  if length(to) < length(on.cells) { return false }
   for i in 0..on.shifts_each {
-    let shift = on.shift_at(u64(direction) * on.shifts_each + i) else { return }
+    let shift = on.shift_at(u64(direction) * on.shifts_each + i) else { break }
     let _ = add_shifted(to = to, cells = cells, shift = shift, within = on.cells)
   }
+  return true
 }
 
 property(by: Drawn, direction: u32 in 0..=most_directions) {
@@ -473,15 +474,16 @@ workload short(seed: u64, rows: u32 in 1..=small_side, columns: u32 in 1..=small
   shift(on = &grid, to = stack([u64; small_words])[0..words], cells = cells[0..words], direction = direction)
 }
 
-/// Adds [cells] and all their immediate neighbors to [to]. Keep the source and destination disjoint. If the checker
-/// cannot prove that [to] has at least as many words as [cells], handle the call with `else`. A shorter destination
-/// fails without changes. A destination that fits the input can still omit neighbors beyond its last word.
-export fn expand(on: &Shape, to: &[u64], cells: [u64]) where length(cells) <= length(to) {
-  BitWords.union_with(to = to, other = cells)
+/// Adds [cells] and all their immediate neighbors to [to]. Keep the source and destination disjoint. Returns `false`
+/// without changes if [to] has fewer words than [cells] or the shape's cell mask.
+export fn expand(on: &Shape, to: &[u64], cells: [u64]) -> bool {
+  if length(to) < length(on.cells) { return false }
+  BitWords.union_with(to = to, other = cells) else { return false }
   for number in 0..on.shift_count() {
-    let shift = on.shift_at(number) else { return }
+    let shift = on.shift_at(number) else { break }
     let _ = add_shifted(to = to, cells = cells, shift = shift, within = on.cells)
   }
+  return true
 }
 
 property(by: Drawn) {
@@ -529,31 +531,33 @@ property(by: Drawn, start: u32, steps: u32 in 0..=tried_steps) {
 }
 
 /// Adds rays from [cells] in [direction] to [to], including the first cell in [taken] on each ray. A ray stops at a
-/// missing neighbor or after returning to its start, which it then includes. Cells beyond a short destination are
-/// omitted, but the ray continues and can reach cells that fit. Keep the output separate from the sources and blockers.
-/// Work includes scanning the source words and following each ray step by step.
-export fn trace(on: &Shape, to: &[u64], cells: [u64], taken: [u64], direction: u32) {
+/// missing neighbor or after returning to its start, which it then includes. Keep the output separate from the sources
+/// and blockers. Returns `false` without changes if [to] has fewer words than the shape's cell mask. Work includes
+/// scanning the source words and following each ray step by step.
+export fn trace(on: &Shape, to: &[u64], cells: [u64], taken: [u64], direction: u32) -> bool {
+  if length(to) < length(on.cells) { return false }
   var next: u32 = 0    // Next source word to load.
   var before: u64 = 0  // Cell number of the low bit in the current word.
   var rest: u64 = 0    // Unvisited sources in the current word.
   while true bound greatest(u32) {
     if rest == 0 {
-      rest = cells[next] else { return }
+      rest = cells[next] else { return true }
       before = u64(next) * word
       next = sat(next + 1)
       continue
     }
     let start = wrap(before + tzcnt(rest))
     rest = rest & wrap(rest - 1)
-    if start > greatest(u32) { return }
+    if start > greatest(u32) { return true }
     var cell = u32(start)
     for _ in 0..most_cells {
       cell = on.neighbor(cell = cell, direction = direction) else { break }
-      // Omit a cell beyond the destination, but follow the ray: later cells can still fit.
-      BitWords.add(to = to, number = cell) else { }
+      // A neighbor exists, so there is a word for it.
+      BitWords.add(to = to, number = cell) else { return false }
       if cell == start or BitWords.contains(of = taken, number = cell) { break }
     }
   }
+  return true
 }
 
 property(by: Drawn, direction: u32 in 0..=most_directions) {
@@ -629,19 +633,21 @@ workload short(
 }
 
 /// Extends [cells] in place to every cell reachable through [through] in any direction. Starting cells remain even if
-/// excluded from [through]. Use full-sized sets because the search cannot cross a cell with no storage bit. Repeated
-/// passes stop when no new cells appear.
-export fn flood(on: &Shape, cells: &[u64], through: [u64]) {
+/// excluded from [through]. A cell beyond the end of [through] is excluded too. Repeated passes stop when no new cells
+/// appear. Returns `false` without changes if [cells] has fewer words than the shape's cell mask.
+export fn flood(on: &Shape, cells: &[u64], through: [u64]) -> bool {
+  if length(cells) < length(on.cells) { return false }
   let shifts = on.shift_count()
   // Every nonfinal pass adds at least one cell, so the cell limit plus a final check suffices.
   for _ in 0..=most_cells {
     var added: u64 = 0
     for number in 0..shifts {
-      let shift = on.shift_at(number) else { return }
+      let shift = on.shift_at(number) else { return true }
       added = added | add_shifted(to = cells, cells = cells, shift = shift, within = through)
     }
-    if added == 0 { return }
+    if added == 0 { return true }
   }
+  return true
 }
 
 property(by: Drawn) {
@@ -675,6 +681,22 @@ property(by: Drawn) {
   flooded == wanted
   trial.shape.flood(cells = flooded, through = trial.others)
   flooded == wanted
+}
+
+// The last row of the board lies in the second word, so a set of one word has no place for it.
+property(direction: u32 in 0..most_directions, start: u32 in 0..64) {
+  let grid = stack(Shape)
+  let on = Rectangle(rows = 9, columns = 9, directions = 8, joins_columns = true)
+  grid.lay_out(rectangle = on, memory = stack([u64; tried_memory]))
+  let one = stack([u64; 1])
+  set(to = one, cell = start)
+  let short = stack([u64; 1])
+  not grid.shift(to = short, cells = one, direction = direction)
+  not grid.expand(to = short, cells = one)
+  not grid.trace(to = short, cells = one, taken = [], direction = direction)
+  short[0] == 0
+  not grid.flood(cells = one, through = grid.cells)
+  one[0] == 1 << start
 }
 
 // Flood from one cell of [board] through roughly half the others.

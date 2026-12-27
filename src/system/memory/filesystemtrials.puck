@@ -173,6 +173,38 @@ example {
   not write(&b, "g", new_text, .visible) and was(&b, .held, "g") and b.why.left == .as_it_was
 }
 
+// Windows refuses who has found a file by its name just when another one takes its place. That did nothing, so it is
+// asked again: 4 is the number of Linux for such a call. One that never comes through says so.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  write(&b, "f", new_text, .visible)
+  let f = stack(FileSystem.File)
+  for times in 1..64 {
+    Disk.refuse(&b.world, 1, 4, times)
+    has(&b, "f", new_text)
+    Disk.refuse(&b.world, 1, 4, times)
+    FileSystem.open(&f, at(&b, "f"), .reads, &b.why) and FileSystem.close(&f, &b.why)
+    Disk.refuse(&b.world, 1, 4, times)
+    FileSystem.kind_of(at(&b, "f"), &b.why) == .file
+  }
+  Disk.refuse(&b.world, 1, 4, 64)
+  not FileSystem.open(&f, at(&b, "f"), .reads, &b.why) and was(&b, .broken_off, "f")
+  // Each call of a move and of a removal, and the two with which a write begins.
+  for nth in 1..12 {
+    if nth <= 2 { Disk.refuse(&b.world, nth, 4, 1) }
+    write(&b, "g", old_text, .visible)
+    Disk.refuse(&b.world, nth, 4, 1)
+    FileSystem.move(at(&b, "g"), at(&b, "h"), .stored, .anything, &b.why)
+    Disk.refuse(&b.world, 1, 4, 0)
+    has(&b, "h", old_text) and is_absent(&b, "g")
+    Disk.refuse(&b.world, nth, 4, 1)
+    FileSystem.remove(at(&b, "h"), &b.why)
+    Disk.refuse(&b.world, 1, 4, 0)
+    is_absent(&b, "h")
+  }
+}
+
 // What was written to an open file is there after a loss of power once it was stored, with its name.
 example {
   let b = stack(Bench)

@@ -34,6 +34,36 @@ positional fn refuse_words() -> u32 {
   return 2
 }
 
+// Whether the product has a name if anything else is said of it. A program without one says nothing of itself.
+positional fn is_named(who: &Resources.Identity) -> bool {
+  return who.product != "" or (who.company == "" and who.description == "" and who.version == "" and who.text == "")
+}
+
+// Fills in what may be left out: the product describes itself by its name, and people read the version as it is.
+positional fn describe(who: &Resources.Identity) {
+  if who.description == "" { who.description = who.product }
+  if who.text == "" { who.text = who.version }
+}
+
+example {
+  let who = stack(Resources.Identity)
+  let nobody = stack(Resources.Identity)
+  who.product = "Puck"
+  who.company = "Nobody"
+  who.file = "puck.exe"
+  who.version = "1.2.3.0"
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  not who.is_whole(&told)
+  describe(&who)
+  who.is_whole(&told) and who.description == "Puck" and who.text == "1.2.3.0"
+  who.description = "A compiler"
+  describe(&who)
+  who.description == "A compiler"
+  is_named(&who)
+  who.product = ""
+  not is_named(&who) and is_named(&nobody)
+}
+
 /// Does the command with these arguments and returns its exit code.
 export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
@@ -86,6 +116,14 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   }
   let system = Systems.named(platform) else { return refuse_words() }
   if paths.count == 0 { return refuse_words() }
+  if not is_named(&who) {
+    return Workspace.refuse(
+      first = "what `link` says of a program needs its name too: `--product <name>`",
+      second = "",
+      third = "",
+    )
+  }
+  describe(&who)
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
   add_services(&m, &library, system, &paths)
@@ -150,7 +188,6 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   let main = entry_of(&s)
   if main >= s.parts.count { return 1 }
   if who.product != "" { who.file = Paths.name_of(out) }
-  if who.text == "" { who.text = who.version }
   // The sources say what the checker remarks on them, and who takes the program from there does not hear it.
   let is_quiet = s.messages.count == 0
   let file = program(&m, &s, &b, name, main, system, window, upper, &who)
