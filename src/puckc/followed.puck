@@ -13,6 +13,7 @@ import Os
 import Saves
 import Shell
 import Texts
+import Wrongs
 
 // A constant of a world that a save changes: [was] behind [front] in [file]. Of two worlds that play together, [damaged]
 // is the one whose own save is damaged in the end.
@@ -37,7 +38,7 @@ const each_look: u32 = 10
 struct Child { program: [u8] arguments: Lists.List(u8) log: u64 said: [u8] process: u32 done: u32 code: u32 }
 
 /// Tries it with the worlds of the checkout at [home]. Says what went wrong, and returns whether nothing did.
-export positional fn holds(m: &Shell.Shell, home: [u8]) -> bool {
+export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) -> bool {
   var is_good = true
   for one in tries {
     let mark = m.arena.mark()
@@ -47,11 +48,7 @@ export positional fn holds(m: &Shell.Shell, home: [u8]) -> bool {
     if Os.times_asked() != 0 { return false }
     if why != "" {
       is_good = false
-      Shell.say("puckc run with saves of ")
-      Shell.say(one.world)
-      Shell.say(": ")
-      Shell.say(why)
-      Shell.say("\n")
+      let _ = wrong.add(&m, ["puckc run with saves of ", one.world, ": ", why])
       let text = m.read(c.said) else ""
       Shell.say(text[sat(length(text) - 1500)..])
     }
@@ -67,7 +64,7 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
   let folder = m.room.joined([root, "/worlds/", one.world])
   let files = stack(Lists.List(Shell.Path))
   let from = m.room.joined([home, "/worlds/", one.world])
-  m.list(from, false, &files)
+  if not m.list(from, false, &files) { return "its files cannot be listed" }
   for file in files.used() {
     let text = m.read(file.text) else {
       return m.room.joined(["cannot read `", file.text, "`: ", m.why()])
@@ -88,7 +85,7 @@ positional fn tried(m: &Shell.Shell, c: &Child, home: [u8], one: Try) -> [u8] {
   c.said = m.room.joined([root, "/", one.world, ".txt"])
   // `--fresh` keeps the log of a store, and what is counted here is what this run says there.
   let stores = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([root, "/run"]), true, &stores)
+  if not m.list(m.room.joined([root, "/run"]), true, &stores) { return "its stores cannot be listed" }
   for store in stores.used() { Shell.remove(m.room.joined([store.text, "/log.txt"])) }
   if not begin(&m, &c, folder, root, ["--fresh"]) { return "cannot start it" }
   let store = saves(&m, &c, path, front, back)

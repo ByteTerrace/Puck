@@ -171,7 +171,7 @@ positional fn done(m: &Shell.Shell, w: &Wish, verb: [u8], words: [Shell.Path]) -
 
 // The run whose id comes nearest to [id], or nothing.
 positional fn nearest_run(m: &Shell.Shell, store: [u8], id: [u8], ids: &Lists.List(Shell.Path)) -> [u8] {
-  m.list(store, true, &ids)
+  if not m.list(store, true, &ids) { return "" }
   let best = stack(Spellings.Closest(word = id))
   for one in ids.used() { best.offer(Paths.name_of(one.text)) }
   return best.name
@@ -566,10 +566,11 @@ positional fn spent(m: &Shell.Shell, s: Records.Status) -> [u8] {
   return m.room.joined([m.room.decimal(seconds / 60), " min"])
 }
 
-// Puts the runs of [store] behind [to], the latest first. [only_running] leaves out those that ended.
-positional fn all_runs(m: &Shell.Shell, store: [u8], only_running: bool, to: &Lists.List(Records.Status)) {
+// Puts the runs of [store] behind [to], the latest first. [only_running] leaves out those that ended. Returns `false`
+// once it said that they cannot be listed.
+positional fn all_runs(m: &Shell.Shell, store: [u8], only_running: bool, to: &Lists.List(Records.Status)) -> bool {
   let folders = stack(Lists.List(Shell.Path))
-  if store != "" { m.list(store, true, &folders) }
+  if store != "" and not m.list(store, true, &folders) { return false }
   for one in folders.used() {
     let seen = stack(Stores.Seen)
     if not Stores.see(&m, store, Paths.name_of(one.text), &seen) { continue }
@@ -581,6 +582,7 @@ positional fn all_runs(m: &Shell.Shell, store: [u8], only_running: bool, to: &Li
     items = &found,
     less = (a, b) { a.began > b.began or (a.began == b.began and a.id != b.id and is_before(a.id, b.id)) },
   )
+  return true
 }
 
 positional fn is_before(a: [u8], b: [u8]) -> bool {
@@ -611,7 +613,7 @@ positional fn tell_line(m: &Shell.Shell, s: Records.Status) {
 
 positional fn list(m: &Shell.Shell, w: &Wish, store: [u8]) -> u32 {
   let all = stack(Lists.List(Records.Status))
-  all_runs(&m, store, w.only_running, &all)
+  if not all_runs(&m, store, w.only_running, &all) { return 1 }
   if w.json {
     say_line(JsonRooms.text_of(value = Records.Statuses(runs = all.used()), indent = 0, more = &m.room) else "")
     return 0
@@ -658,7 +660,7 @@ positional fn probe(m: &Shell.Shell, w: &Wish, store: [u8]) -> u32 {
   let running = stack(Lists.List(Records.Status))
   let ended = stack(Lists.List(Records.Status))
   let all = stack(Lists.List(Records.Status))
-  all_runs(&m, store, false, &all)
+  if not all_runs(&m, store, false, &all) { return 1 }
   for one in all.used() {
     if one.state == .running {
       m.room.push(&running, one)

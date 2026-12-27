@@ -42,7 +42,7 @@ fn command(start: ptr) -> u32 {
     let sdk = m.variable("VULKAN_SDK")
     if sdk != "" { m.room.push(&paths, Shell.Path(text = m.room.joined([sdk, inside]))) }
     let all = stack(Lists.List(Shell.Path))
-    if Shell.system == "win" { m.list("C:/VulkanSDK", true, &all) }
+    if Shell.system == "win" and not m.list("C:/VulkanSDK", true, &all) { return 1 }
     m.room.push(&all, Shell.Path(text = "/usr"))
     for one in all.used() { m.room.push(&paths, Shell.Path(text = m.room.joined([one.text, inside]))) }
   }

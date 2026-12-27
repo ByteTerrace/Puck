@@ -188,8 +188,10 @@ positional fn is_held(p: &Publishing.Publisher, m: &Shell.Shell, folder: [u8], w
   let code = digits_of(&m, at.table)
   let has_code = has(&p, &m, code) else { return none }
   if not has_code { return false }
-  let bytes = read(&p, &m, folder, name) else { return false }
-  let table = read(&p, &m, folder, code) else { return false }
+  // The channel said that it has both, so a save can wait there. To go on as if it had none would end at plans that no
+  // save of it reaches.
+  let bytes = read(&p, &m, folder, name) else { return unread(name) }
+  let table = read(&p, &m, folder, code) else { return unread(code) }
   let plan = stack(Plans.Plan)
   if not open(&m, at.plan, bytes, table, who, &plan) { return false }
   let needed = stack(Lists.List(Shell.Path))
@@ -211,6 +213,13 @@ positional fn is_held(p: &Publishing.Publisher, m: &Shell.Shell, folder: [u8], w
     if not is_object_there { return false }
   }
   return true
+}
+
+positional fn unread(name: [u8]) -> bool? {
+  for text in stack(["puck-channel: REL36 the channel has the object `", name, "` and does not give it whole\n"]) {
+    Shell.warn(text)
+  }
+  return none
 }
 
 // Whether the server has the object [name].

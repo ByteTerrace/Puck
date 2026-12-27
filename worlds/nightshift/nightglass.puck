@@ -1,5 +1,5 @@
 /// The glass roof and everything seen through it. Only this last instance contains the settings of the picture.
-module Glass
+module NightGlass
 input tour: Tour
 input watch: Watch
 input house: Greenhouse
@@ -58,7 +58,7 @@ export fn view(own: &State, who: asker in 0..8, mode: View, item: u32 in 0..bank
   return true
 }
 
-// Glass owns no part of the shift. Turning the picture over cannot advance the pilot or a source of draws.
+// It owns no part of the shift. Turning the picture over cannot advance the pilot or a source of draws.
 example {
   let glass = stack(State)
   let shift = stack(Shift.State)

@@ -329,7 +329,7 @@ The [scheduler](../src/node/scheduler.puck) follows this order even on replay.
 1. Switch to the prepared plan before sealing input. Migrate into a fresh arena
    unless the worker already did so. If `migrate` refuses, keep the running plan and arena,
    [report refusal](input.md#6-prepare-switch-and-report) and seal without switching.
-   Co-edited worlds switch atomically.
+   Co-edited worlds switch atomically. Until all have the edit or have refused it, no question starts a world.
 2. If a present slot is free, copy the previous half. Then apply [sealed input](input.md#5-ports) to `_world`.
 3. Run all due `begin` calls in schedule order, decide arrived questions, then run
    scheduled ticks with their due [scripts](lang.md#scripts).

@@ -134,7 +134,8 @@ fn run(given: ptr) -> u32 {
 
 fn open_file(path: ptr, how: u32) -> u64 {
   if how == 0 { return Os.open_read(path = path) }
-  if how == 1 { let _ = Os.remove(path = path) }
+  if how == 2 { return Os.open_present(path = path) }
+  let _ = Os.remove(path = path)
   return Os.open_over(path = path)
 }
 

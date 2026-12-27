@@ -93,7 +93,7 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 // Takes away the programs in [folder] that gave way to new ones and have ended since.
 positional fn remove_old(m: &Shell.Shell, folder: [u8]) {
   let files = stack(Lists.List(Shell.Path))
-  m.list(folder, false, &files)
+  if not m.list(folder, false, &files) { return }
   for one in files.used() {
     if Texts.starts_with(text = Paths.name_of(one.text), front = replaced) { Shell.remove(one.text) }
   }
@@ -134,7 +134,7 @@ positional fn weigh_others(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
   let node = weigh_images(&m, paths.used(), to)
   if node != 0 { return node }
   let worlds = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([home, "/worlds"]), true, &worlds)
+  if not m.list(m.room.joined([home, "/worlds"]), true, &worlds) { return 1 }
   for one in worlds.used() {
     let code = weigh_images(&m, [one], to)
     if code != 0 { return code }

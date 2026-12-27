@@ -8,6 +8,9 @@
 /// Each entry has the number of a tick, and [add] puts it behind the others. When all places are taken the oldest entry
 /// goes. Entries never move, so an [add] changes one place of the state and costs the same however many there are.
 ///
+/// Keep `T` small and `N` as short as the question needs. The node hashes and copies the state after each tick, so a
+/// long history of large entries costs also in a tick that adds nothing.
+///
 /// It lies in state as a whole, without a view, so it is saved, replayed and hashed as other state is. Outside of
 /// worlds, where the storage can be a view, [Rings] has `push_latest`. What waits to be done is a queue, as in
 /// [Queues].
@@ -104,11 +107,27 @@ export fn back_of(of: &History(T, N), tick: u32) -> u32? where T in any, N in 1.
   return from
 }
 
-/// Returns the last entry of the tick [tick], or if that has none, of the nearest tick before it. It is the entry at
-/// [back_of]. Returns `none` if there never was one, and if it went.
+/// Returns the last entry of the tick [tick], or if that has none, of the nearest tick before it: how things stood
+/// then. It is the entry at [back_of]. Returns `none` if there never was one, and if it went. What happened in just
+/// that tick is [of_tick].
 export fn at_tick(of: &History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
   let back = of.back_of(tick) else { return none }
   return of.last(back)
+}
+
+/// Returns the last entry of just the tick [tick], and `none` if that has none or it went.
+export fn of_tick(of: &History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
+  let back = of.back_of(tick) else { return none }
+  return if of.tick_of(back) == tick then of.last(back) else none
+}
+
+// How things stood is another question than what happened.
+example {
+  let h = stack(History(u32, 4))
+  h.add(tick = 3, entry = 30)
+  h.add(tick = 6, entry = 60)
+  h.at_tick(5) == 30 and h.of_tick(5) == none
+  h.at_tick(6) == 60 and h.of_tick(6) == 60 and h.of_tick(2) == none
 }
 
 // Any gaps between ticks, and several entries in one: the same as looking from the newest entry back.
@@ -209,4 +228,22 @@ property(n: u32 in 0..=300, back: u32 in 0..=300, tick: u32 in 0..=700) {
   // An entry for every second tick: the one of this tick, or of that before.
   let there = h.at_tick(tick) else { return n == 0 or tick / 2 < h.gone }
   there == min(tick / 2, n - 1 else 0) and there >= h.gone
+}
+
+// With one place the newest entry is all there is, and each one takes the place of the last.
+example {
+  let h = stack(History(u32, 1))
+  h.add(tick = 3, entry = 30)
+  h.next == 0 and h.count == 1 and h.last(0) == 30 and h.last(1) == none
+  h.add(tick = 5, entry = 50)
+  h.last(0) == 50 and h.tick_of(0) == 5 and h.gone == 1 and h.at_tick(4) == none and h.back_of(9) == 0
+  h.drop_latest() and h.count == 0 and h.last(0) == none
+}
+
+// [History.next] has just come round: the newest entry lies in the last place, and what a shader works out finds it.
+example {
+  let h = stack(History(u32, 4))
+  for i in 0..4 { h.add(tick = i, entry = 10 * i) }
+  h.next == 0 and h.gone == 0 and h.last(0) == 30 and h.last(3) == 0 and h.back_of(1) == 2
+  all(for back in 0..4 { h.last(back) == h.entries[(h.next + 4 - 1 - back) % 4] })
 }

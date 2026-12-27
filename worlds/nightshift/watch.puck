@@ -1,6 +1,11 @@
 /// Checks the shift after the last transfer. Readers can still see the first failure after a new shift.
+///
+/// Watch keeps what it judges by. It works out the sockets, the light, the keeper's warmth and where each moth has to
+/// be from its own copy of the tick before, and takes nobody's word for what they did.
 module Watch
 import Histories
+import Lattices
+import Random
 input house: Greenhouse
 input shift: Shift
 input stores: Stores
@@ -14,7 +19,22 @@ const h = Greenhouse.height
 const area = Greenhouse.area
 
 /// The rule which failed first.
-export enum Kind { clear cells heat flight plane trapped shelter grid wall }
+export enum Kind {
+  clear
+  cells
+  heat       /// The light in a tile.
+  flight
+  plane
+  trapped
+  shelter
+  grid
+  wall
+  fuel       /// The cells in a socket, with the surge that was due.
+  warmth     /// The keeper's heat.
+  motion     /// A moth that is not where its heading takes it.
+  deaf       /// A moth that keeps its heading in the dark, turn after turn.
+  ending     /// A shift that ended, or went on, against the rules.
+}
 /// Values for wall contacts are in raw steps.
 export struct Fault {
   tick_number: u32 = 0
@@ -48,12 +68,103 @@ export state {
   distance: [[u8; area]; 6]
   sight: [u32; area]
   built: bool = false
+  /// The tick before, as it was at its end.
+  was_fuel: [u8 in 0..=2; 6]
+  was_heat: u32 in 0..=warmest = warmest
+  was_used: u32 = 0
+  was_broken: u32 = 0
+  was_rounds: u32 = 0
+  was_age: u32 = 0
+  was_places: [fixed64x2; Moths.count]
+  /// For each lamp a bit for each of the last twelve waves: whether it burned then.
+  past: [u32; 6]
+  /// Some moths that are listened to for a few turns, from [listened] on.
+  listened: u32 in 0..Moths.count = 0
+  turn: u32 in 0..listening = 0
+  headings: [fixed64x2; ears]
+  still: [u32 in 0..=listening; ears]
+}
+
+// How many moths are listened to at once, and for how many turns.
+const ears = 16
+const listening = 5
+const warmest = 900
+const fastest: fixed64 = 1.5
+
+// Lets a surge strike. The first lamp that burns, counted from a drawn one, loses a cell.
+fn strike(fuel: &[u8 in 0..=2; 6], first: u32 in 0..6) {
+  for i in 0..6 {
+    let j = (first + i) % 6
+    if fuel[j] == 2 { fuel[j] = 1 break }
+  }
+}
+
+example {
+  let fuel = stack([u8 in 0..=2; 6])
+  for i in 0..6 { fuel[i] = if i == 1 or i == 4 then 2 else i % 2 }
+  strike(fuel = &fuel, first = 2)
+  fuel[4] == 1 and fuel[1] == 2 and fuel[3] == 1
+}
+
+// The keeper's heat after a tick: a burned cell first, then a bite, and then the tile and the shield.
+fn warmed(
+  heat: u32 in 0..=warmest,
+  burned: bool,
+  bitten: bool,
+  glow: u32 in 0..=Light.power,
+  guards: bool,
+) -> u32 in 0..=warmest {
+  let fed = min(heat + (if burned then 450 else 0), warmest)
+  let hurt = if bitten then max(fed - 180, 0) else fed
+  if guards { return max(hurt - 2, 0) }
+  return if glow >= 4 then min(hurt + 6, warmest) else max(hurt - 1, 0)
+}
+
+example {
+  warmed(heat = 500, burned = false, bitten = false, glow = 3, guards = false) == 499
+  warmed(heat = 500, burned = false, bitten = false, glow = 4, guards = false) == 506
+  warmed(heat = 500, burned = false, bitten = true, glow = 12, guards = true) == 318
+  warmed(heat = 800, burned = true, bitten = false, glow = 0, guards = false) == 899
+}
+
+// Whether [to] is where a moth at [from] comes with [velocity]: along both axes, or along one of them not at all where a
+// wall is in the way.
+fn follows(walls: [[bool; w]; h], from: fixed64x2, to: fixed64x2, velocity: fixed64x2) -> bool {
+  let goal = from + velocity / 30
+  let across = Greenhouse.tile(at = (goal.x, from.y))
+  let x = if walls[across.y][across.x] then from.x else goal.x
+  let along = Greenhouse.tile(at = (x, goal.y))
+  let y = if walls[along.y][along.x] then from.y else goal.y
+  return to.x == x and to.y == y
+}
+
+example {
+  let walls = stack([[bool; w]; h])
+  let from: fixed64x2 = (4.5, 4.99)
+  follows(walls = walls, from = from, to = from + (0.05, 0.05), velocity = (1.5, 1.5))
+  not follows(walls = walls, from = from, to = from, velocity = (1.5, 1.5))
+  not follows(walls = walls, from = from, to = from + (1, 0), velocity = (0, 0))
+  walls[5][4] = true
+  follows(walls = walls, from = from, to = from + (0.05, 0), velocity = (1.5, 1.5))
+}
+
+// How a tick that was played has to leave the shift.
+fn outcome(heat: u32, is_out: bool, lit: u32, safe: u32, active: u32, target: u32) -> Shift.Phase {
+  if heat == 0 { return .lost }
+  return if is_out and lit == 6 and u64(safe) * 256 >= u64(target) * active then .won else .working
+}
+
+example {
+  outcome(heat = 1, is_out = true, lit = 6, safe = 32, active = 64, target = 128) == .won
+  outcome(heat = 1, is_out = true, lit = 5, safe = 64, active = 64, target = 128) == .working
+  outcome(heat = 1, is_out = true, lit = 6, safe = 31, active = 64, target = 128) == .working
+  outcome(heat = 1, is_out = false, lit = 6, safe = 64, active = 64, target = 128) == .working
+  outcome(heat = 0, is_out = true, lit = 6, safe = 64, active = 64, target = 128) == .lost
 }
 
 /// Reads a sample by tick, starting at one.
 export fn sample(own: &State, who: asker in 0..8, number: u32) -> Entry? {
-  let back = own.history.back_of(number) else { return none }
-  return if own.history.tick_of(back) == number then own.history.last(back) else none
+  return own.history.of_tick(number)
 }
 
 fn report(own: &State, kind: Kind, a: u32, b: u32, got: i64, need: i64) {
@@ -124,7 +235,67 @@ example {
   not visible(walls = walls, a = a, b = b) and not visible(walls = walls, a = b, b = a)
 }
 
+// In the dark a moth draws a new way each turn, so one that keeps its heading for all of them does not listen.
+fn listen(
+  own: &State,
+  velocity: [fixed64x3; Moths.count],
+  active: u32 in 1..=Moths.count,
+  glow: [[u8 in 0..=Light.power; w]; h],
+) {
+  for k in 0..ears {
+    let i = (own.listened + k) % active
+    let v: fixed64x2 = (velocity[i].x, velocity[i].y)
+    let at = Greenhouse.tile(at = own.was_places[i])
+    let keeps = own.turn != 0 and v == own.headings[k] and glow[at.y][at.x] == 0
+    own.still[k] = if keeps then min(own.still[k] + 1, listening) else 0
+    if own.still[k] == listening - 1 { own.report(kind = .deaf, a = i, b = own.turn, got = raw(v.x), need = 0) }
+    own.headings[k] = v
+  }
+  own.turn = (own.turn + 1) % listening
+  if own.turn == 0 { own.listened = (own.listened + ears) % active }
+}
+
+example {
+  let own = stack(State)
+  let velocity = stack([fixed64x3; Moths.count])
+  let glow = stack([[u8 in 0..=Light.power; w]; h])
+  for i in 0..64 { velocity[i] = (1, 0, 0) }
+  for turn in 0..listening {
+    for i in 0..64 { if i != 3 { velocity[i].y = fixed64(turn) / 8 } }
+    own.listen(velocity = velocity, active = 64, glow = glow)
+  }
+  own.fault.kind == .deaf and own.fault.subject == 3
+}
+
 tick {
+  let begins = shift.age == 0
+  // The keeper can end a shift in a tick that all have played. The clock ends it before anybody has.
+  let runs_out = was_age == 18000 and shift.age == 18000 and shift.rounds != was_rounds
+  let is_played = not runs_out and (shift.phase == .working or shift.rounds != was_rounds)
+  let every: u32 = if shift.scene == .blackout then 90 else Shift.interval
+  let fuel = stack([u8 in 0..=2; 6])
+  for i in 0..6 { fuel[i] = was_fuel[i] }
+  if begins {
+    for i in 0..6 { fuel[i] = if i * 2 < shift.initial then 2 else 0 }
+  } else if is_played and shift.age % every == 0 {
+    let draw = Lattices.hash2(seed = shift.seed, x = i32(shift.age), y = 91)
+    strike(fuel = &fuel, first = Random.below(draw = draw, n = 6))
+  }
+  // Light goes out from the sockets as they were before the keeper fed one.
+  if begins or house.changed { for i in 0..6 { past[i] = 0 } }
+  if is_played and shift.age % 3 == 0 {
+    for i in 0..6 { past[i] = ((past[i] << 1) & 4095) | (if fuel[i] == 2 then 1 else 0) }
+  }
+  let feet = Greenhouse.tile(at = keeper.pos)
+  for i in 0..6 {
+    let socket = Lamps.tile(i = i)
+    let is_fed = feet.x == socket.x and feet.y == socket.y and is_played and not begins
+    let got = lamps.fuel[i]
+    if got != fuel[i] and not (is_fed and got > fuel[i]) {
+      state.report(kind = .fuel, a = i, b = shift.age, got = got, need = fuel[i])
+    }
+    was_fuel[i] = got
+  }
   if not built or house.changed {
     for i in 0..6 { distances(walls = house.walls[..], start = Lamps.tile(i = i), out = &distance[i]) }
     for j in 0..area {
@@ -141,7 +312,7 @@ tick {
   for y in 0..h {
     if shift.phase == .working and not house.changed and shift.age != 0 and y % 3 != shift.age % 3 { continue }
     for x in 0..w {
-      let want = expected(distance = distance[..], past = light.past[..], j = y * w + x)
+      let want = expected(distance = distance[..], past = past[..], j = y * w + x)
       let got = light.glow[y][x]
       if want != got { state.report(kind = .heat, a = x, b = y, got = got, need = want) }
     }
@@ -172,7 +343,54 @@ tick {
     if light.glow[t.y][t.x] >= 6 { sat(safe += 1) }
   }
   if safe != moths.safe { state.report(kind = .shelter, a = 0, b = 0, got = moths.safe, need = safe) }
-  let t = Greenhouse.tile(at = keeper.pos)
+  if is_played and not begins {
+    let glow = light.glow[feet.y][feet.x]
+    let burned = keeper.used != was_used
+    // A bite that breaks no cell shows only in the heat.
+    let is_bitten = keeper.broken != was_broken
+    let calm = warmed(heat = was_heat, burned = burned, bitten = is_bitten, glow = glow, guards = keeper.shield)
+    let hurt = warmed(heat = was_heat, burned = burned, bitten = true, glow = glow, guards = keeper.shield)
+    if keeper.heat != calm and (keeper.heat != hurt or keeper.shield) {
+      state.report(kind = .warmth, a = feet.x, b = feet.y, got = keeper.heat, need = calm)
+    }
+    let due = outcome(
+      heat = keeper.heat,
+      is_out = feet.x == 2 and feet.y == 15,
+      lit = count(for n in lamps.fuel where n == 2),
+      safe = safe,
+      active = moths.active,
+      target = shift.target,
+    )
+    if shift.phase != due {
+      state.report(kind = .ending, a = shift.age, b = safe, got = u32(shift.phase), need = u32(due))
+    }
+    // The moths of the first tick hatched in it, wherever they are.
+    for i in 0..(if ticks == 0 then 0 else moths.active) {
+      let v: fixed64x2 = (moths.velocity[i].x, moths.velocity[i].y)
+      let p: fixed64x2 = (moths.swarm[i].position.x, moths.swarm[i].position.y)
+      if any(abs(v) > fastest) {
+        state.report(kind = .motion, a = i, b = 0, got = raw(max(abs(v.x), abs(v.y))), need = raw(fastest))
+      }
+      if not follows(walls = house.walls[..], from = was_places[i], to = p, velocity = v) {
+        state.report(kind = .motion, a = i, b = 1, got = raw(p.x), need = raw(was_places[i].x))
+      }
+    }
+    if shift.age % shift.interval_ticks == 0 {
+      state.listen(velocity = moths.velocity[..], active = moths.active, glow = light.glow[..])
+    }
+  } else if runs_out {
+    if shift.phase != .lost {
+      state.report(kind = .ending, a = shift.age, b = safe, got = u32(shift.phase), need = u32(Shift.Phase.lost))
+    }
+  }
+  if begins { turn = 0 }
+  for i in 0..moths.active { was_places[i] = (moths.swarm[i].position.x, moths.swarm[i].position.y) }
+  was_heat = keeper.heat
+  was_used = keeper.used
+  was_broken = keeper.broken
+  was_rounds = shift.rounds
+  was_age = shift.age
+  let t = feet
   for y in max(t.y - 1, 0)..=min(t.y + 1, h - 1) {
     for x in max(t.x - 1, 0)..=min(t.x + 1, w - 1) {
       if not house.walls[y][x] { continue }
