@@ -1,5 +1,5 @@
 # She runs off the first ledge and presses five ticks too late, so the time goes back and a husk falls into the pit. Then
-# she jumps onto the stone, a hop that is pressed four ticks before she lands, ducks and stands still.
+# she leaps over the stone, walks back to it, ducks beside it and stays so still that a beetle sits down on her.
 world undermoon
 seed 7
 
@@ -10,7 +10,9 @@ seed 7
 130  release 1 south
 190  press 1 south
 212  release 1 south
-260  stick 1 left 0 0
-262  press 1 east
-300  release 1 east
-420  end
+260  stick 1 left -1 0
+292  stick 1 left 0 0
+300  press 1 east
+760  release 1 east
+780  stick 1 left 1 0
+860  end

@@ -22,6 +22,10 @@ export const husk_ticks: u32 = 150
 export const falls_first: u32 = 3
 /// How long one sees that she has landed.
 export const landed_ticks: u32 = 12
+/// After how many ticks of stillness a beetle sits on her head and glows there. It flies in during the second half of
+/// them, and is gone again much sooner once she moves.
+export const guest_ticks: u32 = 360
+const guest_flees: u32 = 6
 /// The highest that the feet come above the ground of a jump, where there is no wall.
 export const highest: fixed64 = 3.01
 
@@ -77,6 +81,8 @@ export struct Body {
   still: u32 = 0
   /// Begins at [landed_ticks] as she lands from a fall, and is gone soon. No rule reads it.
   landed: u32 in 0..=landed_ticks = 0
+  /// How near the beetle is, up to [guest_ticks], where it sits.
+  guest: u32 in 0..=guest_ticks = 0
   /// For how many ticks a press that came too early still counts.
   early: u32 in 0..=grace = 0
   /// As she was before the tick in which she left the ground or a wall without a jump, how many ticks ago that is, and
@@ -96,6 +102,7 @@ export fn placed(own: &Body, at: fixed64x2) {
   own.eased = (0, 0)
   own.still = 0
   own.landed = 0
+  own.guest = 0
   own.early = 0
   own.since = 0
   own.shed = 0
@@ -316,6 +323,7 @@ export fn moved(own: &Body, wish: Wish, blocks: [Block]) {
   let has_landed = own.now.stands and not before.stands and before.v.y < -9
   own.landed = if has_landed then landed_ticks else sat(own.landed - 1)
   own.still = if is_still and own.now.is_low == before.is_low then sat(own.still + 1) else 0
+  own.guest = if own.still != 0 then min(own.guest + 1, guest_ticks) else sat(own.guest - guest_flees)
 }
 
 // ---- Tried
@@ -683,4 +691,19 @@ property(seed: u64) {
     }
   }
   true
+}
+
+// Stillness is no place to live in: a guest comes, and it glows.
+example {
+  let floor = stack([Block(lo = (-500, -2), hi = (500, 0))])
+  let own = stack(Body)
+  placed(own = &own, at = (0, 0))
+  duck(own = &own, ticks = guest_ticks, way = 0, blocks = floor)
+  own.guest == guest_ticks - 1
+  duck(own = &own, ticks = 9, way = 0, blocks = floor)
+  own.guest == guest_ticks
+  duck(own = &own, ticks = 1, way = 1, blocks = floor)
+  own.guest == guest_ticks - guest_flees
+  act(own = &own, ticks = guest_ticks / guest_flees, way = 1, blocks = floor)
+  own.guest == 0
 }

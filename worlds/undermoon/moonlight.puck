@@ -235,12 +235,14 @@ pass figures: graphics(screen, blend = over) {
       clock = float32(shown(game.now.ticks) % 6000) / 60,
     )
     let she = Pilot.drawn(p = (p.x * side, p.y + 1), look = look, sharp = sharp)
-    if she.cover <= 0 { discard }
+    let come = float32(shown(game.now.hero.guest)) / float32(Hero.guest_ticks) * 2 - 1
+    let beetle = Pilot.guest(p = (p.x * side, p.y + 1), look = look, come = come)
+    if she.cover <= 0 and beetle.y <= 0 { discard }
     // The moon stands behind her to the left, and the red light takes what it finds.
     let bare = float32(latest(game.now.bare)) / 3
-    let moon = 0.34 + 0.16 * clamp(p.y - p.x * 0.6, -1, 1)
+    let moon = 0.46 + 0.2 * clamp(p.y - p.x * 0.6, -1, 1)
     let color = she.color * (pale * moon + haze * 1.4) + she.color * danger * bare * 1.1 + she.glows
-    return (color * she.cover, she.cover)
+    return (color * she.cover + beetle, she.cover)
   }
   draw 6, instances = 3
 }
