@@ -59,6 +59,23 @@ export struct Entry {
   burning: u32 = 0
   pos: fixed64x2 = (0, 0)
 }
+// A tile and two fractions keep every raw step, including one step short of a wall.
+export struct Place { tile: u16 x: u16 y: u16 }
+
+fn pack(p: fixed64x2) -> Place {
+  let at = Greenhouse.tile(at = p)
+  return Place(tile = at.y * w + at.x, x = raw(p.x) & 65535, y = raw(p.y) & 65535)
+}
+
+fn unpack(p: Place) -> fixed64x2 {
+  return (fixed64(p.tile % w) + from_raw(i64(p.x)), fixed64(p.tile / w) + from_raw(i64(p.y)))
+}
+
+example {
+  let p: fixed64x2 = (36 - from_raw(1), 19 + from_raw(1))
+  unpack(p = pack(p = p)) == p and size(Place) == 6
+}
+
 export state {
   fault: Fault
   last: Entry
@@ -75,7 +92,7 @@ export state {
   was_broken: u32 = 0
   was_rounds: u32 = 0
   was_age: u32 = 0
-  was_places: [fixed64x2; Moths.count]
+  was_places: [Place; Moths.count]
   /// For each lamp a bit for each of the last twelve waves: whether it burned then.
   past: [u32; 6]
   /// Some moths that are listened to for a few turns, from [listened] on.
@@ -245,7 +262,7 @@ fn listen(
   for k in 0..ears {
     let i = (own.listened + k) % active
     let v: fixed64x2 = (velocity[i].x, velocity[i].y)
-    let at = Greenhouse.tile(at = own.was_places[i])
+    let at = Greenhouse.tile(at = unpack(p = own.was_places[i]))
     let keeps = own.turn != 0 and v == own.headings[k] and glow[at.y][at.x] == 0
     own.still[k] = if keeps then min(own.still[k] + 1, listening) else 0
     if own.still[k] == listening - 1 { own.report(kind = .deaf, a = i, b = own.turn, got = raw(v.x), need = 0) }
@@ -371,8 +388,17 @@ tick {
       if any(abs(v) > fastest) {
         state.report(kind = .motion, a = i, b = 0, got = raw(max(abs(v.x), abs(v.y))), need = raw(fastest))
       }
-      if not follows(walls = house.walls[..], from = was_places[i], to = p, velocity = v) {
-        state.report(kind = .motion, a = i, b = 1, got = raw(p.x), need = raw(was_places[i].x))
+      let start = unpack(p = was_places[i])
+      if not follows(walls = house.walls[..], from = start, to = p, velocity = v) {
+        let across = Greenhouse.tile(at = (start.x + v.x / 30, start.y))
+        let x = if house.walls[across.y][across.x] then start.x else start.x + v.x / 30
+        let along = Greenhouse.tile(at = (x, start.y + v.y / 30))
+        let y = if house.walls[along.y][along.x] then start.y else start.y + v.y / 30
+        if p.x != x {
+          state.report(kind = .motion, a = i, b = 1, got = raw(p.x), need = raw(x))
+        } else {
+          state.report(kind = .motion, a = i, b = 2, got = raw(p.y), need = raw(y))
+        }
       }
     }
     if shift.age % shift.interval_ticks == 0 {
@@ -384,7 +410,7 @@ tick {
     }
   }
   if begins { turn = 0 }
-  for i in 0..moths.active { was_places[i] = (moths.swarm[i].position.x, moths.swarm[i].position.y) }
+  for i in 0..moths.active { was_places[i] = pack(p = (moths.swarm[i].position.x, moths.swarm[i].position.y)) }
   was_heat = keeper.heat
   was_used = keeper.used
   was_broken = keeper.broken
