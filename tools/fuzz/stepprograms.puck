@@ -815,7 +815,12 @@ positional fn put_raw(p: &Program, kind: Kind, is_whole: bool, a: u64) {
   }
   let all = stack([u32; 8])
   spread(all, a)
-  WideNumbers.write(&p.room, &to, all, if kind == .whole and not is_whole then WideNumbers.Type(is_signed = true) else long)
+  WideNumbers.write(
+    &p.room,
+    &to,
+    all,
+    if kind == .whole and not is_whole then WideNumbers.Type(is_signed = true) else long,
+  )
   if not is_whole and kind != .whole { p.room.push_all(&to, ")") }
 }
 
