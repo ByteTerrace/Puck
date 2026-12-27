@@ -16,6 +16,7 @@ const nowhere: u32 = Core.nowhere
 
 // The most parts that a formula is looked at with.
 const most_parts: u32 = 48
+const most_looked: u32 = 4096
 
 /// Room for the formula that is looked at, and what it is read from.
 export struct Reach {
@@ -132,7 +133,7 @@ positional fn reads_twice(
   types: &[Types.Table],
   room: &Supplies.Supply,
   v: u32,
-) -> bool depth most_parts bound 4096 {
+) -> bool depth most_parts bound most_looked {
   r.reads = sat(r.reads + 1)
   if v == nowhere or r.reads > 2 * most_parts or known.body.value(v).is == .constant { return false }
   let step = known.body.maker(v)
@@ -162,7 +163,7 @@ positional fn part(
   types: &[Types.Table],
   room: &Supplies.Supply,
   v: u32,
-) -> u32 depth most_parts bound 4096 {
+) -> u32 depth most_parts bound most_looked {
   if r.is_far or v == nowhere { return too_far(&r) }
   let own = known.body.value(v)
   let table = &types[0] else { return too_far(&r) }

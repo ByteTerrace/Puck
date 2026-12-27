@@ -174,14 +174,14 @@ positional fn lanes_of_one(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   } else {
     let signed = op == .lanes_widened_signed
     let wide = i.number
-    let name = if i.disp == 1 then (
-      if wide == 2 then (if signed then "pmovsxbw" else "pmovzxbw")
-          else if wide == 4 then (if signed then "pmovsxbd" else "pmovzxbd")
-          else (if signed then "pmovsxbq" else "pmovzxbq")
-    ) else if i.disp == 2 then (
-      if wide == 4 then (if signed then "pmovsxwd" else "pmovzxwd")
-          else (if signed then "pmovsxwq" else "pmovzxwq")
-    ) else (if signed then "pmovsxdq" else "pmovzxdq")
+    let name = if i.disp == 1
+        then (if wide == 2 then (if signed then "pmovsxbw" else "pmovzxbw")
+            else if wide == 4 then (if signed then "pmovsxbd" else "pmovzxbd")
+            else (if signed then "pmovsxbq" else "pmovzxbq"))
+        else if i.disp == 2
+        then (if wide == 4 then (if signed then "pmovsxwd" else "pmovzxwd")
+            else (if signed then "pmovsxwq" else "pmovzxwq"))
+        else (if signed then "pmovsxdq" else "pmovzxdq")
     w.pair(Seats.named(name), i.size, to, from)
   }
   w.put(d, to)
@@ -409,19 +409,19 @@ positional fn lane_get(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 positional fn row_of(op: Pir.Op) -> Instructions.Named {
   let is_round = op.within(.sha1_choose, .sha1_parity_late)
   return Seats.named(if is_round then "sha1rnds4" else match op {
-    sha_rounds { "sha256rnds2" }
-    sha_first { "sha256msg1" }
-    sha_second { "sha256msg2" }
-    sha1_next_e { "sha1nexte" }
-    sha1_msg1 { "sha1msg1" }
-    sha1_msg2 { "sha1msg2" }
-    aes_round { "aesenc" }
-    aes_last_round { "aesenclast" }
-    aes_inverse_round { "aesdec" }
-    aes_inverse_last_round { "aesdeclast" }
-    aes_key_words { "aeskeygenassist" }
-    else { "aesimc" }
-  })
+        sha_rounds { "sha256rnds2" }
+        sha_first { "sha256msg1" }
+        sha_second { "sha256msg2" }
+        sha1_next_e { "sha1nexte" }
+        sha1_msg1 { "sha1msg1" }
+        sha1_msg2 { "sha1msg2" }
+        aes_round { "aesenc" }
+        aes_last_round { "aesenclast" }
+        aes_inverse_round { "aesdec" }
+        aes_inverse_last_round { "aesdeclast" }
+        aes_key_words { "aeskeygenassist" }
+        else { "aesimc" }
+      })
 }
 
 /// Whether the processor has the instruction [i] without VEX alone.
@@ -462,6 +462,9 @@ positional fn scramble(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 
 // The mask register of the instruction at hand, which holds nothing from one instruction of [Lir] to the next.
 const k1: u8 = Assembler.first_mask + 1
+// The bits of a `float32` but its sign, and the sign, as numbers of an instruction.
+const size_bits = 0x7FFFFFFF
+const sign_bit = -0x80000000
 
 // The rows of the instructions that are asked for by name, each found once.
 const the_cvtsi2ss: Instructions.Named = Seats.named("cvtsi2ss")
@@ -491,8 +494,12 @@ const the_xorps: Instructions.Named = Seats.named("xorps")
 
 // Which predicate of VPCMP says the comparison [op] (Intel SDM Vol. 2, VPCMPD).
 positional fn predicate(op: Pir.Op) -> i64 {
-  return if op == .equal then 0 else if op == .less then 1 else if op == .at_most then 2
-      else if op == .unequal then 4 else if op == .at_least then 5 else 6
+  return if op == .equal then 0
+      else if op == .less then 1
+      else if op == .at_most then 2
+      else if op == .unequal then 4
+      else if op == .at_least then 5
+      else 6
 }
 
 positional fn mask_compare(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
@@ -575,8 +582,8 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       w.get(bits, c.used(i)[0] else Lir.Arg())
       // Of a slot of the frame the number has only the lower half.
       if i.member == 0 { w.pair(the_mov, 4, bits, bits) }
-      if i.member == 1 { w.with(EmitWords.alu_row(4), 4, bits, 0x7FFFFFFF) }
-      if i.member == 2 { w.with(EmitWords.alu_row(6), 4, bits, -0x80000000) }
+      if i.member == 1 { w.with(EmitWords.alu_row(4), 4, bits, size_bits) }
+      if i.member == 2 { w.with(EmitWords.alu_row(6), 4, bits, sign_bit) }
       w.put(d, bits)
     }
     to_float { to_float(&w, &c, i) }

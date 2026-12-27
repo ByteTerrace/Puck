@@ -12,33 +12,54 @@ import Views
 const infinity: u32 = 0x7F800000
 const minus: u32 = 0x80000000
 
+// The fields of a `float32` (IEEE 754 binary32) and of a `float16` (binary16).
+const fraction_bits = 23
+const exponent_bias = 127
+const half_fraction_bits = 10
+const half_exponent_bias = 15
+const half_top_exponent = 31                  // of infinity and of what is no number
+const half_infinity = 0x7C00
+const hidden: u32 = 1 << fraction_bits        // the leading bit of a fraction
+const half_hidden: u32 = 1 << half_fraction_bits
+
+// The bits of the `float32` 65536, from which on a number is infinite as a `float16`.
+const half_beyond: u32 = 0x47800000
+
+// The fraction bits that a `float16` does not have, and what the exponent of a `float32` is more.
+const dropped = fraction_bits - half_fraction_bits
+const rebias = exponent_bias - half_exponent_bias
+
+// The exponents, as a `float32` has them, of the least normal `float16` and of the least one that is not zero.
+const least_normal = rebias + 1
+const least_part = least_normal - half_fraction_bits
+
 // The bits of the `float16` nearest to the `float32` with the bits [of].
 positional fn half_of(of: u32) -> u16 {
   let sign = u16((of >> 31) << 15)
-  let size = of & 0x7FFFFFFF
-  if size >= 0x47800000 { return sign | 0x7C00 }
-  let exponent = size >> 23
-  if exponent < 102 { return sign }
+  let size = of & (minus - 1)
+  if size >= half_beyond { return sign | half_infinity }
+  let exponent = size >> fraction_bits
+  if exponent < rebias - half_fraction_bits { return sign }
   // Its fraction with the leading bit, and how many of its bits a `float16` does not have there.
-  let whole = (size & 0x7FFFFF) | 0x800000
-  let off = if exponent >= 113 then 13 else 126 - exponent
+  let whole = (size & (hidden - 1)) | hidden
+  let off = if exponent >= least_normal then dropped else least_normal + dropped - exponent
   // It has 11 bits at most, or is the number behind them.
-  let rounded = min(Integers.nearest_shift(a = whole, b = 1 << off), 1 << 11)
-  let field = if exponent >= 113 then exponent - 113 else 0
-  return sign | u16(min((field << 10) + rounded, 0x7C00))
+  let rounded = min(Integers.nearest_shift(a = whole, b = 1 << off), 2 << half_fraction_bits)
+  let field = if exponent >= least_normal then exponent - least_normal else 0
+  return sign | u16(min((field << half_fraction_bits) + rounded, half_infinity))
 }
 
 // The bits of the `float32` that is the `float16` with the bits [of].
 positional fn whole_of(of: u16) -> u32 {
   let sign = u32(of >> 15) << 31
-  let exponent = u32(of >> 10) & 31
-  let part = u32(of) & 1023
-  if exponent == 31 { return sign | infinity | (part << 13) }
-  if exponent > 0 { return sign | ((exponent + 112) << 23) | (part << 13) }
+  let exponent = u32(of >> half_fraction_bits) & half_top_exponent
+  let part = u32(of) & (half_hidden - 1)
+  if exponent == half_top_exponent { return sign | infinity | (part << dropped) }
+  if exponent > 0 { return sign | ((exponent + rebias) << fraction_bits) | (part << dropped) }
   if part == 0 { return sign }
   let top = 31 - min(lzcnt(part), 31)
-  let shift = 23 - top
-  return sign | (((top + 103) << 23) + ((part << shift) & 0x7FFFFF))
+  let shift = fraction_bits - top
+  return sign | (((top + least_part) << fraction_bits) + ((part << shift) & (hidden - 1)))
 }
 
 property(bits: u16) { bits & 0x7C00 == 0x7C00 or half_of(whole_of(bits)) == bits }
@@ -72,9 +93,12 @@ positional fn read_float(text: [u8], half: bool) -> u128? {
   return if half then u128(half_of(bits)) else u128(bits)
 }
 
+// The bit that a small letter of ASCII has and its capital has not.
+const small_letter = 'a' - 'A'
+
 positional fn read_fixed(text: [u8], kind: Kinds.Kind) -> u128? {
   let digits = digits_of(text)
-  if any(for c in digits { c | 0x20 == 'e' }) { return none }
+  if any(for c in digits { c | small_letter == 'e' }) { return none }
   let of = whole_text(digits, is_below_zero(text))
   if kind == .unit64 {
     let near = Decimals.unit64_of(digits, of) else { return none }
@@ -140,7 +164,7 @@ positional fn write_sign(w: &Texts.Writer, bits: u128, kind: Kinds.Kind) -> u128
 
 // Writes the `float32` with the bits [bits] as [Decimals.written] does.
 positional fn write_float(w: &Texts.Writer, bits: u32) {
-  let size = bits & 0x7FFFFFFF
+  let size = bits & (minus - 1)
   let is_negative = bits & minus != 0
   if size >= infinity {
     if is_negative { w.write("-") }

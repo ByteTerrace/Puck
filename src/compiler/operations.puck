@@ -372,16 +372,26 @@ export positional fn is_value(o: Operand) -> bool { return o.value >= 0 }
 /// Whether it is what lies at an address.
 export positional fn is_memory(o: Operand) -> bool { return o.value == memory or o.value == lookup }
 
+/// Where the number of a [memory] has the number of a buffer or a symbol, its scale, its base and its index. The offset
+/// lies below.
+export const named_at = 32
+export const scale_at = 32
+export const base_at = 40
+export const index_at = 48
+
+/// The index of a [memory] that has none.
+export const no_index = 255
+
 /// The offset of an address.
 export positional fn past(o: Operand) -> i32 { return wrap(i64(o.number & 0xFFFFFFFF)) }
 
 /// The number of a buffer or a symbol.
-export positional fn named(o: Operand) -> u32 { return wrap(o.number >> 32) }
+export positional fn named(o: Operand) -> u32 { return wrap(o.number >> named_at) }
 
 /// The operand that is the base of a [memory], and the one that is its index, or 255.
-export positional fn base(o: Operand) -> u8 { return wrap(o.number >> 40) }
-export positional fn index(o: Operand) -> u8 { return wrap(o.number >> 48) }
-export positional fn scale(o: Operand) -> u8 { return wrap(o.number >> 32) }
+export positional fn base(o: Operand) -> u8 { return wrap(o.number >> base_at) }
+export positional fn index(o: Operand) -> u8 { return wrap(o.number >> index_at) }
+export positional fn scale(o: Operand) -> u8 { return wrap(o.number >> scale_at) }
 
 /// Whether [o], which uses [uses], names a buffer: memory of the frame.
 export positional fn takes_buffer(o: Operation, uses: [Operand]) -> bool {

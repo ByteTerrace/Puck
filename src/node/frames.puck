@@ -19,6 +19,20 @@ import Texts
 import Udp
 
 const report_every: u64 = 300
+// The bytes that the window of the OS keeps ([Os]).
+const os_room = 65536
+const page: u64 = 4096
+// Bytes for a line of the log.
+const line_room = 512
+// In nanoseconds.
+const second: u64 = 1000000000
+const millisecond: u64 = 1000000
+const microsecond: u64 = 1000
+// How long (ns) a thread waits for a word before it looks again: at the end of the threads, while nothing can be seen,
+// and while a still is drawn.
+const end_look: u64 = 4000000
+const unseen_look: u64 = 16000000
+const still_look: u64 = 2000000
 
 /// Where a picture for the console is, from one thread to the next: the tick thread asks, the swapchain thread makes
 /// room, the frame thread draws, the swapchain thread stores what came of it, and the tick thread takes that.
@@ -48,7 +62,7 @@ struct Tally {
 
 // What the threads share. The card has its memory right behind it.
 struct Area {
-  os: [u8; 65536]
+  os: [u8; os_room]
   opened: Window       // Written by the platform thread.
   quit: u32            // Set to 1 to end the swapchain thread, once the frame thread has ended.
   left: u32            // How many of these two have ended.
@@ -71,7 +85,7 @@ struct Area {
 struct Shown { began: u64 start: u64 world: u64 }
 
 /// Returns how many bytes [Area] and the card take, in whole pages.
-export fn room() -> u64 in 0..=greatest(u32) { return (size(Area) + Cards.room() + 4095) & 0xFFFFFFFFFFFFF000 }
+export fn room() -> u64 in 0..=greatest(u32) { return (size(Area) + Cards.room() + (page - 1)) & ~(page - 1) }
 
 positional fn card(a: &Area) -> ptr { return address(a) + size(Area) }
 
@@ -122,7 +136,7 @@ export fn open(host: Host, a: &Area, ring: ptr, most: u64) -> Refusals.Why {
     return Refusals.Why(refused) else .no_window
   }
   // If the size changes while the card opens, the first pump says so to the card.
-  a.size_seen = Os.size(window = a.os)
+  a.size_seen = Os.client_size(window = a.os)
   let why = Cards.open(host = host, card = card(&a), os = a.os, free = most != 0)
   if why != 0 {
     let _ = Os.pump(host = host, window = a.os, ring = ring, requests = null)
@@ -155,7 +169,7 @@ export fn platform(
     Os.retitle(host = host, window = a.os, title = title_of(waits, gave_up, unreached))
   }
   let moved = Os.pump(host = host, window = a.os, ring = ring, requests = requests)
-  let now = Os.size(window = a.os)
+  let now = Os.client_size(window = a.os)
   if now != a.size_seen {
     a.size_seen = now
     Cards.resized(card = card(&a))
@@ -192,7 +206,7 @@ export fn finish(host: Host, a: &Area, ring: ptr, helpers: u32) -> bool {
     if wrap(host.now_ns() - since) > limit { break }
     if not asked_quit { Cards.stop(card = card(&a)) }
     let _ = Os.pump(host = host, window = a.os, ring = ring, requests = null)
-    let _ = host.wait(word = address(a.left), expected = done, timeout = 4000000)
+    let _ = host.wait(word = address(a.left), expected = done, timeout = end_look)
   }
   if not ended_ {
     say(
@@ -396,7 +410,7 @@ export fn frame(
   let scene = &a.scene
   let is_seen = Cards.draws(card = card(&a))
   if number == 0 or not is_seen {
-    let _ = host.wait(word = address(a.quit), expected = 0, timeout = 16000000)
+    let _ = host.wait(word = address(a.quit), expected = 0, timeout = unseen_look)
     return if is_seen then scene.held else number
   }
   let did = Scenes.follow(
@@ -409,7 +423,7 @@ export fn frame(
   )
   if did & .asked != .none { a.ask(host) }
   if scene.drawing == Scenes.none {
-    let _ = host.wait(word = address(a.quit), expected = 0, timeout = 2000000)
+    let _ = host.wait(word = address(a.quit), expected = 0, timeout = still_look)
     return scene.held
   }
   draw_still(host = host, a = &a)
@@ -453,9 +467,9 @@ positional fn count(a: &Area, host: Host, now: Shown, region: ptr, present: u32,
   let last = a.last
   a.last = now
   if last.began == 0 { return }
-  a.tally.add(last, now, 1000000000 / u64(max(min(rate, 1000), 1)))
+  a.tally.add(last, now, second / u64(max(min(rate, Scenes.rate_most), 1)))
   if a.tally.counted < report_every and not a.is_done() { return }
-  let line = stack(Texts.Writer(to = stack([u8; 512])))
+  let line = stack(Texts.Writer(to = stack([u8; line_room])))
   report(w = &line, t = a.tally, region = region, present = present)
   say(host, line.shortened())
   Cards.tell(host = host, card = card(&a), which = a.scene.drawing)
@@ -469,11 +483,11 @@ positional fn add(t: &Tally, last: Shown, now: Shown, tick_time: u64) {
     // A world goes back where all of them are delayed (`turn` in `scheduler.puck`).
     let is_back = now.world < last.world
     let ticks = if is_back then sat(last.world - now.world) else sat(now.world - last.world)
-    let stepped = min(ticks, greatest(u32)) * min(tick_time, 1000000000) / 65536
+    let stepped = min(ticks, greatest(u32)) * min(tick_time, second) / Scenes.tick_steps
     let passed = wrap(now.start - last.start)
     let off = if is_back then sat(stepped + passed) else max(sat(stepped - passed), sat(passed - stepped))
     t.uneven = max(t.uneven, off)
-    if off > 1000000 { wrap(t.uneven_count += 1) }
+    if off > millisecond { wrap(t.uneven_count += 1) }
   }
   t.longest = max(t.longest, gap)
   wrap(t.total += gap)
@@ -518,15 +532,15 @@ fn report(w: &Texts.Writer, t: Tally, region: ptr, present: u32) {
   w.write("frames: ")
   w.write_number(t.counted)
   w.write(" in ")
-  w.write_number(t.total / 1000000)
+  w.write_number(t.total / millisecond)
   w.write(" ms, call-to-call mean ")
-  w.write_number(t.total / max(t.counted, 1) / 1000)
+  w.write_number(t.total / max(t.counted, 1) / microsecond)
   w.write(" us, longest ")
-  w.write_number(t.longest / 1000)
+  w.write_number(t.longest / microsecond)
   w.write(" us; shown tick ")
   report_slot(w = &w, region = region, present = present)
   w.write("; world uneven by ")
-  w.write_number(t.uneven / 1000)
+  w.write_number(t.uneven / microsecond)
   w.write(" us, ")
   w.write_number(t.uneven_count)
   w.write(" by over 1 ms")

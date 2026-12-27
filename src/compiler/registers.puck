@@ -333,10 +333,14 @@ positional fn put(w: &Work, v: u32, own: u64) {
   }
 }
 
+// The uses that count of a value, and what each is worth at one point, so that the product fits 64 bits.
+const most_uses = 1 << 39
+const per_point = 1 << 24
+
 // How much a value is worth a register: its uses for each point that it takes. A register for a step has no price.
 positional fn worth(w: &Work, v: u32) -> u64 {
   let own = w.life(v)
-  return if v >= w.temps then greatest(u64) else min(own.uses, 1 << 39) * (1 << 24) / max(sat(own.end - own.start), 1)
+  return if v >= w.temps then greatest(u64) else min(own.uses, most_uses) * per_point / max(sat(own.end - own.start), 1)
 }
 
 // How far [ahead] looks.

@@ -30,7 +30,7 @@ positional struct Need { name: [u8] isa: u32 word: Word bit: u32 }
 // All that `spec/abi.md` §1 asks for (Intel SDM, Volume 2, CPUID; AMD CPUID Specification for the extended leaf).
 const needs: [Need] = [
   ("PCLMULQDQ", 1, .one_ecx, 1 << 1),
-  ("AES", 1, .one_ecx, 1 << 25),
+  ("AES", 1, .one_ecx, aes_bit),
   ("SSE3", 1, .one_ecx, 1 << 0),
   ("SSSE3", 1, .one_ecx, 1 << 9),
   ("FMA", 1, .one_ecx, 1 << 12),

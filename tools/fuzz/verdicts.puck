@@ -34,11 +34,6 @@ export struct Told { path: [u8] = "" }
 // The most bytes that a compiler says, and of a program.
 const most: u64 = 1 << 30
 
-/// What the file at [path] holds, or nothing if it cannot be read.
-export positional fn read(m: &Program.Program, path: [u8]) -> [u8] {
-  return FileSystem.read(path, most, &m.room, stack(SystemErrors.Failure)) else ""
-}
-
 /// Runs `check` of the compiler at [puckc] on [path], with [words] between, and puts what it says into [to]. Returns
 /// whether the program does what it says.
 export positional fn check(m: &Program.Program, puckc: [u8], words: [[u8]], path: [u8], to: &Verdict) -> bool {

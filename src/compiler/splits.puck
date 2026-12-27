@@ -26,6 +26,9 @@ const inside: u8 = 2       // one of the part reads it,
 const written: u8 = 4      // or defines it,
 const behind: u8 = 8       // and one behind the part reads it.
 
+// The most values that are told apart, by the bits of a part's needs from [Frames.first_kept] on.
+const most_told = 60
+
 // A way out of the part [part] to the operation [to], where others come too: the values that move back on it, in
 // [Work.backs]. The operations for that stand [at] this one, and go on with a jump if they [turn] there. The jumps out of
 // the part go to [label] then, if [is_met].
@@ -253,7 +256,7 @@ export positional fn run(r: &Revisions.Revision) {
   var count: u8 = 0
   each_crossing(w = &w, do = (v, call) {
     if v < length(numbers) and numbers[v] == 0 {
-      count = min(sat(count + 1), 60)
+      count = min(sat(count + 1), most_told)
       numbers[v] = count
     }
     if let own = &w.ways.all[call] { own.needs = own.needs | (Frames.first_kept << ((numbers[v] else 0) & 63)) }

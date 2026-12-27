@@ -36,10 +36,23 @@ export fn rules() -> Paths.Rules { return .linux }
 const is_missing: u32 = 2
 const broken_off: u32 = 4
 const too_long: u32 = 36
+// The other numbers of Linux (errno.h, dlfcn.h, time.h).
+const eio = 5
+const erange = 34
+const rtld_now = 2
+const clock_realtime = 0
+const clock_boottime = 7
+
+const int_max = greatest(i32)
+const pointer_bytes = size(ptr)
+const second_ms = 1000
+const millisecond_ns = 1000000
+const second_ns = 1000000000
+const naps_most = 1000           // that a signal can break one [pause] into
 
 fn said() -> u32 {
-  let code = u32(load(i32, c_errno()) & 0x7FFFFFFF)
-  return if code == 0 then 5 else code
+  let code = u32(load(i32, c_errno()) & int_max)
+  return if code == 0 then eio else code
 }
 
 // All that lies from [p] on before the first NUL.
@@ -53,14 +66,14 @@ fn told(text: [u8], to: &[u8]) -> Services.Answer {
 
 export fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
   if from >= min(load(u64, start), greatest(u32)) { return Services.Word() }
-  let word = text_at(load(ptr, start + 8 + 8 * from))
+  let word = text_at(load(ptr, start + pointer_bytes + pointer_bytes * from))
   return Services.Word(count = told(text = word, to = &to).value, next = from + 1)
 }
 
 export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
   if name == "" or any(for c in name { c == '=' }) { return Services.Answer(code = is_missing) }
   // They begin behind the null that ends the arguments, and end with one.
-  var at = start + 8 * (load(u64, start) & 0xFFFFFFFF) + 16
+  var at = start + pointer_bytes * (load(u64, start) & greatest(u32)) + 2 * pointer_bytes
   while true unbounded {
     let one = load(ptr, at)
     if one == null { break }
@@ -69,7 +82,7 @@ export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
     if (line[0..length(name)] else "") == name and (line[length(name)] else ' ') == '=' {
       return told(text = value, to = &to)
     }
-    at += 8
+    at += pointer_bytes
   }
   return Services.Answer(code = is_missing)
 }
@@ -81,7 +94,7 @@ export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
   let path = stack([u8; longest])
   if c_getcwd(to = address(path), size = longest) == null {
     let code = said()
-    return Services.Answer(code = if code == 34 then too_long else code)      // ERANGE
+    return Services.Answer(code = if code == erange then too_long else code)
   }
   let text = text_at(address(path))
   // "(unreachable)" stands before a folder that this process has no way to.
@@ -98,7 +111,7 @@ export fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
 }
 
 export fn open_memory(start: ptr, to: &Pages.System) {
-  let library = c_dlopen(name = "libc.so.6\0", flags = 2)      // RTLD_NOW
+  let library = c_dlopen(name = "libc.so.6\0", flags = rtld_now)
   if library == null { return }
   to.linux(
     map = c_dlsym(library = library, name = "mmap\0"),
@@ -121,22 +134,22 @@ export fn random(to: &[u8]) -> u32 {
 }
 
 export fn pause(milliseconds: u32) {
-  let time = stack([i64(milliseconds / 1000), i64(milliseconds % 1000) * 1000000])
+  let time = stack([i64(milliseconds / second_ms), i64(milliseconds % second_ms) * millisecond_ns])
   // It writes what is left there if a signal broke it off.
-  while c_nanosleep(time = address(time), rest = address(time)) != 0 bound 1000 {
+  while c_nanosleep(time = address(time), rest = address(time)) != 0 bound naps_most {
     if said() != broken_off { return }
   }
 }
 
 export fn now() -> u64 {
   let time = stack([0u64, 0])
-  // CLOCK_BOOTTIME, since that of Windows counts the time that the machine sleeps too.
-  c_clock_gettime(clock = 7, time = address(time))
-  return wrap(time[0] * 1000000000 + time[1])
+  // Since the clock of Windows counts the time that the machine sleeps too.
+  c_clock_gettime(clock = clock_boottime, time = address(time))
+  return wrap(time[0] * second_ns + time[1])
 }
 
 export fn seconds() -> u64 {
   let time = stack([0u64, 0])
-  c_clock_gettime(clock = 0, time = address(time))      // CLOCK_REALTIME
+  c_clock_gettime(clock = clock_realtime, time = address(time))
   return time[0]
 }

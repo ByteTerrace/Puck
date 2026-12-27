@@ -46,6 +46,33 @@ export struct Row { begin: u32 = 0 end: u32 = 0 info: u32 = 0 }
 /// What the data of [describe] is written for: where in memory the code and the data begin that its numbers count from.
 export struct Origin { code: u32 = 0 data: u32 = 0 }
 
+/// The operations of an unwind table of Windows (UWOP_PUSH_NONVOL, UWOP_ALLOC_LARGE, UWOP_ALLOC_SMALL and
+/// UWOP_SAVE_XMM128), the version of the table, and its flag UNW_FLAG_CHAININFO.
+export const push_nonvol: u8 = 0
+export const alloc_large: u8 = 1
+export const alloc_small: u8 = 2
+export const save_xmm128: u8 = 8
+export const table_version: u8 = 1
+export const chain_info: u8 = 4
+
+/// The operations on call frames (DWARF 5, §6.4.2): `DW_CFA_advance_loc`, `_offset` and `_restore` have their operand
+/// in their low six bits.
+export const cfa_advance_loc: u8 = 0x40
+export const cfa_offset: u8 = 0x80
+export const cfa_restore: u8 = 0xC0
+export const cfa_advance_loc1: u8 = 2
+export const cfa_advance_loc2: u8 = 3
+export const cfa_advance_loc4: u8 = 4
+export const cfa_remember_state: u8 = 0x0A
+export const cfa_restore_state: u8 = 0x0B
+export const cfa_def_cfa: u8 = 0x0C
+export const cfa_def_cfa_register: u8 = 0x0D
+export const cfa_def_cfa_offset: u8 = 0x0E
+
+// The most bytes that UWOP_ALLOC_SMALL takes, and from how many on UWOP_ALLOC_LARGE counts bytes and not words.
+const most_small: u32 = 128
+const least_in_bytes: u32 = 512 * 1024
+
 // A stretch in the making.
 struct Stretch {
   begin: u32 = 0
@@ -81,19 +108,22 @@ positional fn put_info(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Step], 
     // UWOP_SAVE_XMM128. Of rbp Windows needs to know nothing, since rsp stays where it is.
     if step.does == .saves {
       r.push_all(&codes, [at, step.register << 4])
-    } else if step.does == .room and bytes <= 128 {
-      r.push_all(&codes, [at, 2 | (u8(clamp(bytes / 8, 1, 16) - 1) << 4)])
-    } else if step.does == .room and bytes < 512 * 1024 {
-      r.push_all(&codes, [at, 1, u8((bytes / 8) & 0xFF), u8((bytes / 8) >> 8)])
+    } else if step.does == .room and bytes <= most_small {
+      r.push_all(&codes, [at, alloc_small | (u8(clamp(bytes / 8, 1, most_small / 8) - 1) << 4)])
+    } else if step.does == .room and bytes < least_in_bytes {
+      r.push_all(&codes, [at, alloc_large, u8((bytes / 8) & 0xFF), u8((bytes / 8) >> 8)])
     } else if step.does == .room {
-      r.push_all(&codes, [at, 0x11])
+      r.push_all(&codes, [at, alloc_large | (1 << 4)])
       put_word(&r, &codes, bytes)
     } else if step.does == .keeps {
-      r.push_all(&codes, [at, 8 | (step.register << 4), u8((bytes / 16) & 0xFF), u8(((bytes / 16) >> 8) & 0xFF)])
+      r.push_all(
+        &codes,
+        [at, save_xmm128 | (step.register << 4), u8((bytes / 16) & 0xFF), u8(((bytes / 16) >> 8) & 0xFF)],
+      )
     }
   }
   let last = if count == 0 then 0 else (behind[count - 1] else 0)
-  r.push_all(&to, [1, last, u8((codes.count / 2) & 0xFF), 0])
+  r.push_all(&to, [table_version, last, u8((codes.count / 2) & 0xFF), 0])
   r.push_all(&to, codes.used())
   if to.count % 4 != 0 { r.push_all(&to, [0, 0]) }
 }
@@ -164,8 +194,7 @@ export fn describe(
         put_info(&r, &data, own, one.stands, nothing)
         continue
       }
-      // UNW_FLAG_CHAININFO
-      r.push_all(&data, [1 | (4 << 3), 0, 0, 0])
+      r.push_all(&data, [table_version | (chain_info << 3), 0, 0, 0])
       r.push(&chains, data.count)
       for word in stack([whole.begin, whole.end, whole.info]) { put_word(&r, &data, word) }
     }
@@ -214,14 +243,14 @@ positional fn told_of(steps: [Step], stands: u32) -> Told {
 // Moves the place that the next operations speak of on by [by] bytes of code (DW_CFA_advance_loc and its longer forms).
 positional fn advance(r: &Supplies.Supply, to: &Lists.List(u8), by: u32) {
   if by == 0 { return }
-  if by < 64 {
-    r.push(&to, u8(by) | 0x40)
+  if by < cfa_advance_loc {
+    r.push(&to, u8(by) | cfa_advance_loc)
     return
   }
   let bytes = stack([u8; 4])
   store(u32, bytes, by)
   let count: u32 = if by < 1 << 8 then 1 else if by < 1 << 16 then 2 else 4
-  r.push(&to, if count == 1 then 2 else if count == 2 then 3 else 4)
+  r.push(&to, if count == 1 then cfa_advance_loc1 else if count == 2 then cfa_advance_loc2 else cfa_advance_loc4)
   r.push_all(&to, bytes[0..count])
 }
 
@@ -230,19 +259,23 @@ positional fn advance(r: &Supplies.Supply, to: &Lists.List(u8), by: u32) {
 positional fn put_told(r: &Supplies.Supply, to: &Lists.List(u8), was: Told, now: Told) {
   let base = numbers[if now.based then rbp else rsp]
   if now.based != was.based and now.bytes != was.bytes {
-    r.push_all(&to, [0x0C, base])
+    r.push_all(&to, [cfa_def_cfa, base])
     r.push_leb(&to, now.bytes)
   } else if now.based != was.based {
-    r.push_all(&to, [0x0D, base])
+    r.push_all(&to, [cfa_def_cfa_register, base])
   } else if now.bytes != was.bytes {
-    r.push(&to, 0x0E)
+    r.push(&to, cfa_def_cfa_offset)
     r.push_leb(&to, now.bytes)
   }
   for k in 0..16 {
     let words = (now.saved >> (4 * k)) & 15
     if words == (was.saved >> (4 * k)) & 15 { continue }
     let number = numbers[k] & 63
-    if words == 0 { r.push(&to, 0xC0 | number) } else { r.push_all(&to, [0x80 | number, u8(words)]) }
+    if words == 0 {
+      r.push(&to, cfa_restore | number)
+    } else {
+      r.push_all(&to, [cfa_offset | number, u8(words)])
+    }
   }
 }
 
@@ -269,8 +302,7 @@ export positional fn tell(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Step
     advance(&r, &to, sat(c.at - last))
     last = c.at
     if remembers and next == kept {
-      // DW_CFA_restore_state
-      r.push(&to, 0x0B)
+      r.push(&to, cfa_restore_state)
       remembers = false
       now = next
       continue
@@ -278,8 +310,7 @@ export positional fn tell(r: &Supplies.Supply, to: &Lists.List(u8), steps: [Step
     // Behind a return mostly stands what stood in front of its end.
     let on = first(for one in changes[k..] where one.at == one.from { one }) else c
     if is_back and not remembers and on.at == on.from and told_of(steps_of(steps, on.part), on.stands) == now {
-      // DW_CFA_remember_state
-      r.push(&to, 0x0A)
+      r.push(&to, cfa_remember_state)
       kept = now
       remembers = true
     }

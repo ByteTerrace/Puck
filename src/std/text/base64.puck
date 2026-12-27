@@ -66,13 +66,17 @@ positional fn six_of(c: u32 in 0..=greatest(u8), form: Form) -> u32 {
 // How many bytes a turn takes, and the letters for them. It reads one word past the third, so a turn needs two bytes more.
 const bytes_per_turn: u64 = 24
 const letters_per_turn: u64 = 32
+const bytes_read: u64 = bytes_per_turn + 2
+
+// The bits of a byte above the six that a letter stands for.
+const above_six: u8 = 0xC0
 
 // The lowest three bytes, and a one in each half of a word: a mask times this stands in both halves.
 const three_bytes = 0xFFFFFF
 const both: u64 = 0x0000000100000001
 
 // The six bits of each of the next 32 letters, a byte for each, from the first 24 of [bytes].
-fn split(bytes: [B; 26], to: &[B; 32]) where B in u8, secret u8 {
+fn split(bytes: [B; bytes_read], to: &[B; letters_per_turn]) where B in u8, secret u8 {
   let four: u64x4 = (
     load(u64, bytes[0..8]),
     load(u64, bytes[6..14]),
@@ -89,7 +93,7 @@ fn split(bytes: [B; 26], to: &[B; 32]) where B in u8, secret u8 {
 }
 
 // The letters of 32 numbers below 64, all at once and by no table: each limit that a number reaches moves it on.
-fn letters(six: [B; 32], to: &[B; 32], form: Form) where B in u8, secret u8 {
+fn letters(six: [B; letters_per_turn], to: &[B; letters_per_turn], form: Form) where B in u8, secret u8 {
   let next_last: u8 = if form == .url then '-' else '+'
   let last: u8 = if form == .url then '_' else '/'
   for i in 0..32 {
@@ -107,16 +111,16 @@ export fn encode(bytes: [u8], to: &[u8], form: Form) -> [u8]? {
   let size = encoded_length(count, form)
   if size > length(to) { return none }
   var turns: u64 = 0
-  let six = stack([u8; 32])
-  while turns * bytes_per_turn + 26 <= count bound greatest(u32) {
+  let six = stack([u8; letters_per_turn])
+  while turns * bytes_per_turn + bytes_read <= count bound greatest(u32) {
     let from = turns * bytes_per_turn
     let at = turns * letters_per_turn
-    split(bytes = bytes[from..from + 26], to = &six)
-    let place = &to[at..at + 32] else { return none }
+    split(bytes = bytes[from..from + bytes_read], to = &six)
+    let place = &to[at..at + letters_per_turn] else { return none }
     letters(six = six, to = &place, form = form)
     turns += 1
   }
-  for k in turns * 8..(count + 2) / 3 {
+  for k in turns * (bytes_per_turn / 3)..(count + 2) / 3 {
     let a: u32 = bytes[k * 3]
     let b: u32 = bytes[k * 3 + 1] else 0
     let c: u32 = bytes[k * 3 + 2] else 0
@@ -148,7 +152,7 @@ workload long(n: u32 in 2900..=3000, seed: u64) {
 const no_letter: u8 = greatest(u8)
 
 // What each of 32 letters stands for, or [no_letter] for one that is none of this form.
-fn values(text: [B; 32], to: &[B; 32], form: Form) where B in u8, secret u8 {
+fn values(text: [B; letters_per_turn], to: &[B; letters_per_turn], form: Form) where B in u8, secret u8 {
   let next_last: u8 = if form == .url then '-' else '+'
   let last: u8 = if form == .url then '_' else '/'
   for i in 0..32 {
@@ -163,13 +167,13 @@ fn values(text: [B; 32], to: &[B; 32], form: Form) where B in u8, secret u8 {
 }
 
 // What each of 32 letters stands for, and whether all of them are letters of this form.
-fn numbers(text: [u8; 32], to: &[u8; 32], form: Form) -> bool {
+fn numbers(text: [u8; letters_per_turn], to: &[u8; letters_per_turn], form: Form) -> bool {
   values(text = text, to = &to, form = form)
   return positions(for n in to where n == no_letter) == 0
 }
 
 // The 24 bytes that 32 numbers below 64 stand for, and two more of zeros.
-fn join(six: [B; 32], to: &[B; 26]) where B in u8, secret u8 {
+fn join(six: [B; letters_per_turn], to: &[B; bytes_read]) where B in u8, secret u8 {
   let x = load(u64x4, six)
   let first = ((x << 2) & u64x4(both * 0xFC)) | ((x >> 12) & u64x4(both * 0x3))
   let second = ((x << 4) & u64x4(both * 0xF000)) | ((x >> 10) & u64x4(both * 0xF00))
@@ -197,17 +201,18 @@ export fn decode(text: [u8], to: &[u8], form: Form) -> [u8]? {
   let count = end / 4 * 3 + (if some == 0 then 0 else some - 1)
   if count > length(to) { return none }
   var turns: u64 = 0
-  let sixes = stack([u8; 32])
-  while turns * bytes_per_turn + 26 <= count and turns * letters_per_turn + 32 <= end bound greatest(u32) {
+  let sixes = stack([u8; letters_per_turn])
+  while turns * bytes_per_turn + bytes_read <= count
+      and turns * letters_per_turn + letters_per_turn <= end bound greatest(u32) {
     let from = turns * letters_per_turn
     let at = turns * bytes_per_turn
-    if not numbers(text = text[from..from + 32], to = &sixes, form = form) { return none }
-    let place = &to[at..at + 26] else { return none }
+    if not numbers(text = text[from..from + letters_per_turn], to = &sixes, form = form) { return none }
+    let place = &to[at..at + bytes_read] else { return none }
     join(six = sixes, to = &place)
     turns += 1
   }
   var wrong: u32 = 0
-  for k in turns * 8..(end + 3) / 4 {
+  for k in turns * (bytes_per_turn / 3)..(end + 3) / 4 {
     var all: u32 in 0..=three_bytes = 0
     for i in 0..4 {
       let at = k * 4 + i
@@ -305,9 +310,9 @@ export fn encode_secret(bytes: [secret u8], to: &[secret u8], form: Form) -> u64
   let count = length(bytes)
   let size = encoded_length(count, form)
   if size > length(to) { return none }
-  let part = stack([secret u8; 26])
-  let six = stack([secret u8; 32])
-  let made = stack([secret u8; 32])
+  let part = stack([secret u8; bytes_read])
+  let six = stack([secret u8; letters_per_turn])
+  let made = stack([secret u8; letters_per_turn])
   var done: u64 = 0
   var at: u64 = 0
   while done < count and at < size bound greatest(u32) {
@@ -348,9 +353,9 @@ export fn decode_secret(text: [secret u8], to: &[secret u8], form: Form) -> u64?
   if some == 1 { return none }
   let count = end / 4 * 3 + (if some == 0 then 0 else some - 1)
   if count > length(to) { return none }
-  let part = stack([secret u8; 32])
-  let six = stack([secret u8; 32])
-  let made = stack([secret u8; 26])
+  let part = stack([secret u8; letters_per_turn])
+  let six = stack([secret u8; letters_per_turn])
+  let made = stack([secret u8; bytes_read])
   var wrong: secret u8 = 0
   var at: u64 = 0
   var done: u64 = 0
@@ -358,7 +363,7 @@ export fn decode_secret(text: [secret u8], to: &[secret u8], form: Form) -> u64?
     // An `A` stands for six zeros.
     for i in 0..letters_per_turn { part[i] = if at + i < end then text[at + i] else 'A' }
     values(text = part, to = &six, form = form)
-    for i in 0..letters_per_turn { wrong = wrong | (six[i] & 0xC0) }
+    for i in 0..letters_per_turn { wrong = wrong | (six[i] & above_six) }
     join(six = six, to = &made)
     let more = min(count - done, bytes_per_turn)
     for i in 0..bytes_per_turn {

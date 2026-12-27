@@ -38,6 +38,7 @@ const system_names: [[u8]] = [
 ]
 // The first of the 31 counters of events, `PMEVCNTR<n>_EL0`.
 const first_counter: u32 = 0x5F40
+const event_counters: u32 = 31
 
 // [value] in lowercase hexadecimal digits after 0x.
 positional fn put_hex(r: &Supplies.Supply, to: &Lists.List(u8), value: u64) {
@@ -72,7 +73,7 @@ positional fn get(o: One, letter: u8) -> u32 { return Arm64Instructions.field(o.
 
 // A general register of 8 bytes if [wide], in which 31 is the stack pointer if [stack].
 positional fn put_general(r: &Supplies.Supply, to: &Lists.List(u8), number: u32, wide: bool, stack: bool) {
-  if number == 31 {
+  if number == Arm64Instructions.zero_register {
     say(&r, &to, if stack then (if wide then "sp" else "wsp") else if wide then "xzr" else "wzr")
     return
   }
@@ -130,7 +131,7 @@ positional fn put_system(r: &Supplies.Supply, to: &Lists.List(u8), bits: u32) {
       return
     }
   }
-  if bits >= first_counter and bits < first_counter + 31 {
+  if bits >= first_counter and bits < first_counter + event_counters {
     say(&r, &to, "pmevcntr")
     r.push_number(&to, bits - first_counter)
     say(&r, &to, "_el0")
@@ -158,7 +159,7 @@ positional fn names_stack(o: One) -> bool {
   let all = Arm64Instructions.operands_of(o.row)
   for k in 0..6 {
     let token = Texts.nth_part(all, ',', k)
-    if (token[0] else ' ') == 'P' and o.get(token[1] else ' ') == 31 { return true }
+    if (token[0] else ' ') == 'P' and o.get(token[1] else ' ') == Arm64Instructions.zero_register { return true }
   }
   return false
 }
@@ -166,7 +167,7 @@ positional fn names_stack(o: One) -> bool {
 // Whether the extension of the instruction is a plain shift: all bits of the register, beside the stack pointer.
 positional fn is_plain(o: One) -> bool {
   let wide = o.get('f') == 1
-  return o.get('o') == (if wide then 3 else 2) and names_stack(o)
+  return o.get('o') == (if wide then Arm64Instructions.uxtx else Arm64Instructions.uxtw) and names_stack(o)
 }
 
 // Whether the operand [token] says nothing in this instruction, so that it is not printed.
@@ -211,9 +212,9 @@ positional fn put_memory(r: &Supplies.Supply, to: &Lists.List(u8), o: One, token
   say(&r, &to, ", ")
   put_general(&r, &to, o.get(fourth), extension & 1 == 1, false)
   let shifted = o.get('s') == 1
-  if extension != 3 or shifted {
+  if extension != Arm64Instructions.uxtx or shifted {
     say(&r, &to, ", ")
-    say(&r, &to, if extension == 3 then "lsl" else Texts.nth_part(extensions, ' ', extension))
+    say(&r, &to, if extension == Arm64Instructions.uxtx then "lsl" else Texts.nth_part(extensions, ' ', extension))
     if shifted {
       say(&r, &to, " #")
       r.push_number(&to, by)
@@ -294,7 +295,7 @@ positional fn put_operand(r: &Supplies.Supply, to: &Lists.List(u8), o: One, toke
     say(&r, &to, "lsl #12")
   } else if kind == 'M' {
     say(&r, &to, "lsl #")
-    let count: u64 = 16 * u64(value)
+    let count: u64 = Arm64Instructions.move_part_bits * u64(value)
     r.push_number(&to, count)
   } else if kind == 'Y' {
     say(&r, &to, Texts.nth_part(shifts, ' ', value))
@@ -310,10 +311,16 @@ positional fn put_operand(r: &Supplies.Supply, to: &Lists.List(u8), o: One, toke
   } else if kind == 'C' or kind == 'N' {
     say(&r, &to, Texts.nth_part(conditions, ' ', if kind == 'N' then value ^ 1 else value))
   } else if kind == 'J' {
-    put_place(&r, &to, wrap(o.at + 4 * Arm64Instructions.signed_field(o.row, o.word, 'i')), name)
+    put_place(
+      &r,
+      &to,
+      wrap(o.at + Arm64Instructions.instruction_bytes * Arm64Instructions.signed_field(o.row, o.word, 'i')),
+      name,
+    )
   } else if kind == 'A' {
     let far: i64 = Arm64Instructions.signed_field(o.row, o.word, 'i') * 4 + o.get('l')
-    let place: i64 = if more == "*" then wrap((o.at & ~0xFFFi64) + far * 4096) else wrap(o.at + far)
+    let place: i64 = if more == "*" then wrap((o.at & ~0xFFFi64) + far * Arm64Instructions.adrp_page_bytes)
+        else wrap(o.at + far)
     put_place(&r, &to, place, name)
   } else if kind == '%' {
     put_system(&r, &to, value)

@@ -38,6 +38,9 @@ export const most: u32 = 512
 /// The most words of 64 bits that this takes, with the sign.
 export const most_words: u32 = most / 64 + 1
 
+// The fewest words that a number which stands as words is given.
+const fewest_words: u32 = 5
+
 /// The most bits of what is divided or shifted down where no type of 256 bits is in sight.
 export const most_divided: u32 = 128
 
@@ -431,14 +434,14 @@ export positional fn has_sign(w: &Widths, v: u32) -> bool { return w.end(v, fals
 
 positional fn count_of(low: Long, high: Long) -> u32 in 0..=most_words? {
   let bits = bits_between(low, high) else { return none }
-  return max((bits + 63) / 64, 5)
+  return max((bits + 63) / 64, fewest_words)
 }
 
 /// How many bits a number between those that the value [v] can be takes, or 0 for more than are counted.
 export positional fn bits(w: &Widths, v: u32) -> u32 { return bits_between(w.end(v, false), w.end(v, true)) else 0 }
 
-positional fn bits_of(a: Long) -> u32 in 0..=512 {
-  return if a.high != 0 then 512 - lzcnt(a.high) else 256 - lzcnt(a.low)
+positional fn bits_of(a: Long) -> u32 in 0..=most {
+  return if a.high != 0 then most - lzcnt(a.high) else 256 - lzcnt(a.low)
 }
 
 // ---- Numbers of up to 512 bits

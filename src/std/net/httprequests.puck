@@ -27,6 +27,12 @@ import Urls
 const usual_delay = 800
 // How many bytes of an answer are read at a time.
 const at_a_time = 65536
+// From this status on a response is not a success, and its body goes nowhere else.
+const past_success = 300
+// The pause doubles no more often than this. It is taken in thousandths, from so many on and up to so many more.
+const most_doublings = 16
+const pause_from = 800
+const pause_spread = 400
 
 /// What is asked for, and how.
 export struct Request {
@@ -83,7 +89,7 @@ export positional fn send_once(j: &Jobs.Job, request: &Request, response: &Respo
   response.status = j.connection.status
   response.headers = j.connection.headers.used()
   var count: u64 = 0
-  if length(request.into) > 0 and response.status < 300 {
+  if length(request.into) > 0 and response.status < past_success {
     while count < length(request.into) bound greatest(u32) {
       let got = j.connection.read_body(&request.into[count..]) else { return broke(&j, host, &response) }
       if got == 0 { break }
@@ -205,7 +211,9 @@ const longest_pause: u64 = 60000
 // [chance], and no less than the service has [asked] for. It never gets shorter by a service that asks for 0, else all
 // who wait come back at once.
 positional fn pause_of(delay: u32, turn: u32, chance: u8, asked: u64) -> u64 {
-  let usual = (u64(delay) << min(turn, 16)) * (800 + u64(chance) * 400 / 255) / 1000
+  let usual = (u64(delay) << min(turn, most_doublings))
+      * (pause_from + u64(chance) * pause_spread / greatest(u8))
+      / 1000
   return max(asked, min(usual, longest_pause))
 }
 

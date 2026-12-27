@@ -395,9 +395,9 @@ export fn raised(fault: &Call, stack: ptr, next: ptr) -> bool {
   fault.below = load(u64, stack)
   // Such a fault is `ud1 eax, [rip + text]`, bytes 0F B9 05 and the distance to the text.
   let at = fault.instruction
-  if fault.cause == .instruction and load(u16, at) == 0xB90F and load(u8, at + 2) == 5 {
+  if fault.cause == .instruction and load(u16, at) == ud1_opcode and load(u8, at + 2) == ud1_from_rip {
     fault.cause = .program
-    fault.text = at + 7 + load(i32, at + 3)      // The distance counts from the end of the instruction.
+    fault.text = at + ud1_bytes + load(i32, at + 3)      // The distance counts from the end of the instruction.
   }
   // A range runs inside the call of its tick, so the places of the ranges come first.
   let call = running(thread = fault.thread, from = 0, to = places)
@@ -406,6 +406,11 @@ export fn raised(fault: &Call, stack: ptr, next: ptr) -> bool {
   Call(call).leave_by(stack, next)
   return true
 }
+
+// `ud1 eax, [rip + distance]`: its opcode, its operand byte and its length.
+const ud1_opcode = 0xB90F
+const ud1_from_rip = 5
+const ud1_bytes = 7
 
 // What is written below the stack pointer. No address is one like this.
 const scribble: u8 = 0xCC
@@ -448,6 +453,9 @@ positional fn write_down(into: &Recorded, next: ptr, registers: ptr, order: ptr)
 // The longest name of a place in a program that [describe] reads.
 const text_most: u64 = 160
 
+/// The room for the line that [line] writes.
+export const line_room = 512
+
 /// Appends what happened and where, for example "Mill.tick loop 2 reached its iteration limit".
 export fn describe(w: &Texts.Writer, fault: &Call) {
   match fault.cause {
@@ -473,7 +481,7 @@ export fn describe(w: &Texts.Writer, fault: &Call) {
 }
 
 /// Writes the line that tells of [fault] to [to], and returns it.
-export fn line(to: &[u8; 512], fault: &Call) -> [u8] {
+export fn line(to: &[u8; line_room], fault: &Call) -> [u8] {
   let w = stack(Texts.Writer(to = to))
   w.write("fault: ")
   describe(w = &w, fault = &fault)

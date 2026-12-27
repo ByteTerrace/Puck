@@ -72,7 +72,10 @@ positional fn way3(at: i32x3, word: u32, x: float32, y: float32, z: float32) -> 
   let point: float32x3 = Lattices.fractions3(word)
   return (float32(at.x) + point.x - x, float32(at.y) + point.y - y, float32(at.z) + point.z - z)
 }
-positional fn square(v: fixed64xN in -3..=3) -> fixed64 in 0..=36 where N in 2..=3 { return sum(v * v) }
+// A squared distance that no point reaches: the search for the nearest begins with it.
+const beyond = 36
+
+positional fn square(v: fixed64xN in -3..=3) -> fixed64 in 0..=beyond where N in 2..=3 { return sum(v * v) }
 positional fn square(v: float32xN) -> float32 where N in 2..=3 { return sum(v * v) }
 
 // How far it is from the place to the nearest edge of the nine cells, squared: no point beyond is nearer.
@@ -88,8 +91,8 @@ positional fn shade(word: u32) -> T where T in fixed64, float32 {
 // [nearest] with a place in the cell, `0..1`.
 positional fn nearest_in(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> Tx3 where T in fixed64, float32 {
   let (x, y) = (Noise.in_unit(at.x), Noise.in_unit(at.y))
-  var first: T = 36
-  var second: T = 36
+  var first: T = beyond
+  var second: T = beyond
   var near: Tx2 = (2, 2)
   var next: Tx2 = (2, 2)
   var named: u32 = 0
@@ -168,7 +171,7 @@ workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
 // halfway line lies nearest is one of the 24 cells around it.
 positional fn border_in(on: Lattices.Lattice, cell: i32x2, at: Tx2) -> T where T in fixed64, float32 {
   let (x, y) = (Noise.in_unit(at.x), Noise.in_unit(at.y))
-  var first: T = 36
+  var first: T = beyond
   var near: Tx2 = (2, 2)
   var middle: i32x2 in -2..=2 = (0, 0)
   for k in 1..=2 {
@@ -221,8 +224,8 @@ workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
 // [nearest3] with a place in the cell.
 positional fn nearest_in3(on: Lattices.Lattice, cell: i32x3, at: Tx3) -> Tx3 where T in fixed64, float32 {
   let (x, y, z) = (Noise.in_unit(at.x), Noise.in_unit(at.y), Noise.in_unit(at.z))
-  var first: T = 36
-  var second: T = 36
+  var first: T = beyond
+  var second: T = beyond
   var near: Tx3 = (2, 2, 2)
   var next: Tx3 = (2, 2, 2)
   var named: u32 = 0

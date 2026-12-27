@@ -7,6 +7,20 @@ import Integers
 import Kinds
 import Pir
 
+// The fields of a `float32` (IEEE 754 binary32), and its sign bit.
+const fraction_bits = 23
+const exponent_bias = 127
+const sign_bit: u32 = 0x80000000
+
+// The bits of a `u128` above the 24 that a `float32` keeps of a number.
+const over_digits = 128 - (fraction_bits + 1)
+
+// The 25 bits that hold a number up to 2 to the 24.
+const digits_mask = (2 << (fraction_bits + 1)) - 1
+
+// The number of an `snorm16` that is 1.
+const snorm_most = 32767
+
 struct Word { bits: u32 }
 struct Real { value: float32 }
 
@@ -21,15 +35,15 @@ positional fn bits(value: float32) -> u32 {
 }
 
 // 2 to the power [n].
-positional fn power(n: u32 in 0..=127) -> float32 { return real((n + 127) << 23) }
+positional fn power(n: u32 in 0..=exponent_bias) -> float32 { return real((n + exponent_bias) << fraction_bits) }
 
 // The number nearest to [n], an even one from the middle.
 positional fn nearest(n: i256 in Evaluator.least..=Evaluator.most) -> float32 {
   let whole: u128 = wrap(u128(abs(n)))
-  let shift = 104 - min(lzcnt(whole), 104)
+  let shift = over_digits - min(lzcnt(whole), over_digits)
   // No more than 2 to the 24, up to which a `float32` has each number.
   let digits = Integers.nearest_shift(a = whole, b = 1u128 << shift)
-  let near = float32(wrap(i64(digits)) & 0x1FFFFFF) * power(shift)
+  let near = float32(wrap(i64(digits)) & digits_mask) * power(shift)
   return if n < 0 then -near else near
 }
 
@@ -65,7 +79,7 @@ export fn evaluate(
 }
 
 positional fn converted(from: Kinds.Kind, x: i256 in Evaluator.least..=Evaluator.most) -> float32 {
-  if from == .snorm16 { return max(nearest(x) / 32767, -1) }
+  if from == .snorm16 { return max(nearest(x) / snorm_most, -1) }
   return if from.is_fixed() then nearest(x) / power(from.fraction()) else nearest(x)
 }
 
@@ -80,8 +94,8 @@ positional fn compared(op: Pir.Op, x: float32, y: float32) -> bool? {
 
 // The bits of the result. `min` and `max` give the second where one is no number, as the processor does.
 positional fn made(op: Pir.Op, a: u128, b: u128, c: u128) -> u32? {
-  if op == .negate { return wrap(u32(a)) ^ 0x80000000 }
-  if op == .absolute { return wrap(u32(a)) & 0x7FFFFFFF }
+  if op == .negate { return wrap(u32(a)) ^ sign_bit }
+  if op == .absolute { return wrap(u32(a)) & (sign_bit - 1) }
   let x = real(a)
   let y = real(b)
   if op == .root { return bits(sqrt(x)) }

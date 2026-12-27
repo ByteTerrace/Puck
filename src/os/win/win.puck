@@ -84,6 +84,98 @@ foreign c {
   fn create_surface(instance: ptr, info: ptr, allocator: ptr, out: ptr) -> i32
 }
 
+// The numbers of the Windows headers (winuser.h, imm.h, wingdi.h, Xinput.h, nvapi.h, vulkan_win32.h).
+const xinput_get_state_ex = 100        // XInputGetStateEx, which is exported by its ordinal alone
+const idc_arrow: u64 = 32512
+const type_win32_surface: u32 = 1000009000     // VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR
+const pm_noremove: u32 = 0
+const pm_remove: u32 = 1
+const sw_show = 5
+const swp_nomove: u32 = 0x2
+const swp_nozorder: u32 = 0x4
+const swp_noactivate: u32 = 0x10
+const hid_usage_page_generic = 1
+const hid_usage_generic_mouse = 2
+const ridev_remove = 1
+const rid_input: u32 = 0x10000003
+const rim_typemouse = 0
+const mouse_move_absolute = 1
+const vk_back = 8
+const vk_shift = 0x10
+const vk_menu = 0x12
+const vk_numlock = 0x90
+const vk_processkey = 0xE5
+const mapvk_vsc_to_vk: u32 = 1
+const mapvk_vk_to_char: u32 = 2
+const mapvk_vk_to_vsc_ex: u32 = 4
+const sc_keymenu = 0xF100
+const sc_mask = 0xFFF0                         // Windows uses the low four bits of a system command itself.
+const mi_wp_signature = 0xFF515700
+const mi_wp_signature_mask = 0xFFFFFF00
+const pt_touch = 2
+const pt_pen = 3
+const pointer_info_mask = 100                  // POINTER_TOUCH_INFO.touchMask and POINTER_PEN_INFO.penMask
+const pen_info_pressure = 104                  // POINTER_PEN_INFO.pressure
+const touch_info_pressure = 140                // POINTER_TOUCH_INFO.pressure
+const pen_mask_pressure = 0x1
+const touch_mask_pressure = 0x4
+const pointer_message_flag_incontact = 0x4
+const pointer_message_flag_canceled = 0x8000
+const gcs_compstr = 0x8
+const gcs_cursorpos: u32 = 0x80
+const cfs_point: u32 = 0x2
+const cfs_exclude: u32 = 0x80
+const iace_default: u32 = 0x10
+const monitor_defaulttonearest: u32 = 2
+const cchdevicename = 32
+const raw_header_bytes: u32 = 24                // RAWINPUTHEADER
+const raw_mouse_bytes: u32 = size(RawMouse)
+const qdc_only_active_paths: u32 = 0x2
+const qdc_virtual_mode_aware: u32 = 0x10
+const displayconfig_device_info_get_source_name: u32 = 1
+const nvapi_initialize: u32 = 0x0150E828
+const nvapi_disp_get_display_id_by_display_name: u32 = 0xAE457190
+const nvapi_disp_get_vrr_info: u32 = 0xDF8FDA57
+
+// The keys of `input-event-codes.h` that are named here. [place_of] has the rest of them.
+const key_1: u32 = 2
+const key_backspace = 14
+const key_tab = 15
+const key_enter = 28
+const key_leftctrl = 29
+const key_leftshift = 42
+const key_rightshift = 54
+const key_numlock = 69
+const key_102nd: u32 = 86
+const key_f12 = 88                             // up to here a scan code is the number of its key
+const key_pause = 119
+
+// What begins a scan code of two or of three bytes.
+const scan_e0 = 0xE0
+const scan_e1 = 0xE1
+
+// The class of the gate of [window_proc] (`spec/abi.md` §6), which is that of a result and four arguments.
+const window_gate: u32 = 0
+const window_gate_class: u32 = 0x104
+
+const title_most = 255                         // bytes of UTF-8 in a title
+const messages_most = 4096                     // taken by one pump
+const lines_most = 16                          // of the log, told by one pump
+const poll_every: u64 = 4000000                // ns
+const millisecond_ns = 1000000
+const second_ns = 1000000000
+const clip_every = 32                          // pumps, a power of two
+const absolute_step = 32                       // so many of the 65,536 points of a screen are one step of the mouse
+const mouse_buttons_end = 6                    // behind the last button that a mouse's message says is held
+const modal_timer = 1                          // the timer that polls gamepads in a modal loop,
+const modal_every = 10                         // every so many ms
+const pressure_step = 64                       // Windows counts pressure up to 1,024.
+const composed_units = 256                     // of what an input method has not decided
+const composed_bytes = 2 * composed_units
+const paths_most = 64
+const modes_most = 128
+const vrr_every = 1000                         // ms between two looks at variable refresh
+
 // Win32 window message IDs and structs (winuser.h).
 enum Message: u32 {
   size = 0x5 layout_changed = 0x51 devices_changed = 0x219 focus_got = 0x7 focus_lost = 0x8 close = 0x10
@@ -117,14 +209,14 @@ struct CompositionForm { style: u32 at: [i32; 2] area: [i32; 4] }
 struct CandidateForm { index: u32 style: u32 at: [i32; 2] area: [i32; 4] }
 
 // Display topology, scanline, and NVAPI VRR structs (winuser.h, wingdi.h, d3dkmthk.h).
-struct MonitorInfo { size: u32 whole: [i32; 4] work: [i32; 4] flags: u32 device: [u16; 32] }
+struct MonitorInfo { size: u32 whole: [i32; 4] work: [i32; 4] flags: u32 device: [u16; cchdevicename] }
 struct Path {
   adapter: [u32; 2] source: u32 place: [u32; 5] desktop_mode: u16 target_mode: u16 kind: u32 turned: u32 scaled: u32
   rate: u32 rate_of: u32 order: u32 available: u32 status: u32 flags: u32
 }
 struct Mode { head: [u64; 5] across: u32 shown: u32 whole_across: u32 lines: u32 standard: u32 order: u32 }
-struct SourceName { type: u32 size: u32 adapter: [u32; 2] source: u32 device: [u16; 32] }
-struct Adapter { device: [u16; 32] handle: u32 id: [u32; 2] source: u32 }
+struct SourceName { type: u32 size: u32 adapter: [u32; 2] source: u32 device: [u16; cchdevicename] }
+struct Adapter { device: [u16; cchdevicename] handle: u32 id: [u32; 2] source: u32 }
 struct Scan { adapter: u32 source: u32 in_blank: u8 line: u32 }
 struct Varying { version: u32 is: u32 rest: [u32; 4] }           // NV_GET_VRR_INFO_V1: bit 0 is 1 while VRR is active
 
@@ -218,7 +310,7 @@ positional fn xinput(host: Host, symbol: ptr) -> ptr { return host.sym(library =
 
 positional fn entries_of(host: Host) -> WinGamepads.Entries {
   // The function 100 of XInput has the button of the maker too.
-  let hidden = xinput(host, ptr(u64(100)))
+  let hidden = xinput(host, ptr(u64(xinput_get_state_ex)))
   return WinGamepads.Entries(
     list_size = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_List_SizeW"),
     list = host.sym(library = "cfgmgr32.dll", symbol = "CM_Get_Device_Interface_ListW"),
@@ -272,10 +364,15 @@ fn acquire_class(host: Host) -> bool {
     c.get_data = user(host, "GetWindowLongPtrW")
     c.set_data = user(host, "SetWindowLongPtrW")
     let class = stack(Class)
-    class.procedure = host.gate(index = 0, class = 0x104, target = address(window_proc), closed = 0)
+    class.procedure = host.gate(
+      index = window_gate,
+      class = window_gate_class,
+      target = address(window_proc),
+      closed = 0,
+    )
     if class.procedure == null { return false }
     class.instance = program(host = host)
-    let arrow = ptr(u64(32512))
+    let arrow = ptr(u64(idc_arrow))
     class.cursor = load_cursor(at = user(host, "LoadCursorW"), instance = null, name = arrow)
     class.name = address(name)
     c.atom = register_class(at = user(host, "RegisterClassW"), info = address(class))
@@ -292,7 +389,7 @@ fn release_class(host: Host) {
   if c.windows != 0 { return }
   let app = program(host = host)
   unregister_class(at = user(host, "UnregisterClassW"), name = address(name), instance = app)
-  let _ = host.gate(index = 0, class = 0x104, target = null, closed = 0)
+  let _ = host.gate(index = window_gate, class = window_gate_class, target = null, closed = 0)
 }
 
 /// Opens a Win32 window and initializes gamepad input, or says `no_window`. The requested client area is capped at
@@ -300,10 +397,12 @@ fn release_class(host: Host) {
 export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title: [u8], shown: bool) -> u32 {
   let s = &Block(address(window))
   let create = user(host, "CreateWindowExW")
-  let text = stack([u16; 256])
+  let text = stack([u16; title_most + 1])
   let refused = u32(Refusals.Why.no_window)
-  if create == null or length(title) > 255 or WinGamepads.room() > 65536 - gamepads_at { return refused }
-  let _ = Utf16.from_utf8(text = title, to = &text[0..255])
+  if create == null or length(title) > title_most or WinGamepads.room() > length(window) - gamepads_at {
+    return refused
+  }
+  let _ = Utf16.from_utf8(text = title, to = &text[0..title_most])
   if not acquire_class(host = host) { return refused }
   s.fn_peek = user(host, "PeekMessageW")
   s.fn_translate = user(host, "TranslateMessage")
@@ -347,8 +446,8 @@ export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title:
   )
   if s.window != null {
     if request_size(host = host, window = s.window, width = width, height = height) {
-      // SW_SHOW makes it active.
-      if shown { show_window(at = user(host, "ShowWindow"), window = s.window, how = 5) }
+      // It makes the window active too.
+      if shown { show_window(at = user(host, "ShowWindow"), window = s.window, how = sw_show) }
       s.size_untold = true
       s.letters_untold = true
       // Until somebody writes, no input method takes a key: one would take those of a game.
@@ -391,7 +490,7 @@ fn request_size(host: Host, window: ptr, width: u32, height: u32) -> bool {
     y = 0,
     width = wrap(rect[2] - rect[0]),
     height = wrap(rect[3] - rect[1]),
-    flags = 0x16,        // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+    flags = swp_nomove | swp_nozorder | swp_noactivate,
   ) != 0
 }
 
@@ -399,7 +498,7 @@ export fn surface(host: Host, window: &[u8; 65536], instance: ptr, gipa: ptr) ->
   let create = proc(at = gipa, instance = instance, name = "vkCreateWin32SurfaceKHR")
   if create == null { return none }
   let info = stack(SurfaceInfo)
-  info.type = 1000009000
+  info.type = type_win32_surface
   info.instance = program(host = host)
   info.window = Block(address(window)).window
   let out = stack([u64; 1])
@@ -421,18 +520,18 @@ export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bo
   if s.size_untold { s.tell_size() }
   if s.close_untold { s.tell_close() }
   let msg = stack(Posted)
-  for i in 0..4096 {
-    if not s.next(msg = &msg, window = s.window, remove = 1) { break }
+  for i in 0..messages_most {
+    if not s.next(msg = &msg, window = s.window, remove = pm_remove) { break }
     s.dispatch_one(&msg)
   }
   // Drain thread messages for no window or IME windows; leave other Puck windows for their own pump and ring.
-  for i in 0..4096 {
-    if not s.next(msg = &msg, window = null, remove = 0) { break }
+  for i in 0..messages_most {
+    if not s.next(msg = &msg, window = null, remove = pm_noremove) { break }
     let to = msg.window
     let class = if to == null then 0 else class_word(at = s.fn_class_word, window = to, index = own_class)
     if class == Callbacks(address(callbacks)).atom { break }
-    let only = if to == null then ptr(u64(0xFFFFFFFFFFFFFFFF)) else to
-    if not s.next(msg = &msg, window = only, remove = 1) { break }
+    let only = if to == null then ptr(u64(greatest(u64))) else to     // (HWND)-1: only what is for no window
+    if not s.next(msg = &msg, window = only, remove = pm_remove) { break }
     s.dispatch_one(&msg)
   }
   if s.read_keys { read_keys(s = &s) }
@@ -444,7 +543,7 @@ export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bo
   let gamepads = &WinGamepads.State(address(window) + gamepads_at)
   WinGamepads.pump(s = &gamepads, ring = ring, requests = requests, now = host.now_ns())
   let lines = stack(Texts.Cursor(rest = gamepads.says[0..gamepads.said_count]))
-  for turn in 0..16 {
+  for turn in 0..lines_most {
     if length(lines.rest) == 0 { break }
     let line = lines.read_part('\n')
     host.log(text = address(line), length = length(line))
@@ -457,18 +556,18 @@ export fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr) -> bo
 /// Requests a 4 ms wait between polls of the window and gamepads.
 // Poll regularly because gamepads can buffer only a limited number of reports.
 export fn wait_events(host: Host, window: &[u8; 65536]) {
-  let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = 4000000)
+  let _ = host.wait(word = address(stack([0u32])), expected = 0, timeout = poll_every)
 }
 
 export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) {
   let set = user(host, "SetWindowTextW")
-  let text = stack([u16; 256])
-  if set == null or length(title) > 255 { return }
-  let _ = Utf16.from_utf8(text = title, to = &text[0..255])
+  let text = stack([u16; title_most + 1])
+  if set == null or length(title) > title_most { return }
+  let _ = Utf16.from_utf8(text = title, to = &text[0..title_most])
   set_title(at = set, window = Block(address(window)).window, text = address(text))
 }
 
-export fn size(window: [u8; 65536]) -> u32x2 {
+export fn client_size(window: [u8; 65536]) -> u32x2 {
   let s = &Block(address(window))
   return (s.width, s.height)
 }
@@ -495,7 +594,9 @@ fn dispatch_one(s: &Block, msg: &Posted) {
 }
 
 // The time of the stream. A modal loop of Windows can keep a pump for long.
-fn time_now(s: &Block) -> u32 { return wrap(s.time + wrap(milliseconds(at = s.fn_milliseconds) - s.pumped) * 1000) }
+fn time_now(s: &Block) -> u32 {
+  return wrap(s.time + wrap(milliseconds(at = s.fn_milliseconds) - s.pumped) * Controls.millisecond)
+}
 
 // Appends an event to the ring; returns false when no ring is active or the ring is full.
 fn put(s: &Block, kind: Devices.Kind, code: u16, device: u32, value: i32) -> bool {
@@ -546,8 +647,8 @@ fn character(s: &Block, unit: u16) {
 // tells how it was moved before it makes a way of the pointer of that.
 positional fn hold(host: Host, s: &Block, on: bool) {
   wrap(s.pumps += 1)
-  // Other windows and Windows itself end the limits of the pointer, so they are set again every 32 pumps.
-  if on and (not s.held or s.pumps & 31 == 0) {
+  // Other windows and Windows itself end the limits of the pointer, so they are set again every [clip_every] pumps.
+  if on and (not s.held or s.pumps & (clip_every - 1) == 0) {
     let rect = stack([i32; 4])
     if window_rect(at = user(host, "GetWindowRect"), window = s.window, out = address(rect)) != 0 {
       rect[0] = wrap(rect[0] + rect[2]) / 2
@@ -561,11 +662,16 @@ positional fn hold(host: Host, s: &Block, on: bool) {
   s.held = on
   s.last = 0
   let mouse = stack(RawDevice)
-  mouse.page = 1
-  mouse.usage = 2
-  mouse.flags = if on then 0 else 1        // RIDEV_REMOVE
+  mouse.page = hid_usage_page_generic
+  mouse.usage = hid_usage_generic_mouse
+  mouse.flags = if on then 0 else ridev_remove
   mouse.target = if on then s.window else null
-  let _ = register_raw(at = user(host, "RegisterRawInputDevices"), devices = address(mouse), count = 1, bytes = 16)
+  let _ = register_raw(
+    at = user(host, "RegisterRawInputDevices"),
+    devices = address(mouse),
+    count = 1,
+    bytes = size(RawDevice),
+  )
   if not on { let _ = clip_cursor(at = user(host, "ClipCursor"), rect = null) }
   let _ = show_cursor(at = user(host, "ShowCursor"), show = if on then 0 else 1)
 }
@@ -573,37 +679,38 @@ positional fn hold(host: Host, s: &Block, on: bool) {
 // Tells how the mouse was moved. One of a remote desktop says where it is in a screen of 65,536 points each way.
 positional fn moved(s: &Block, input: ptr) {
   let mouse = stack(RawMouse)
-  let bytes = stack([48u32])
+  let bytes = stack([raw_mouse_bytes])
   let got = raw_data(
     at = s.fn_raw_data,
     input = input,
-    command = 0x10000003,
+    command = rid_input,
     to = address(mouse),
     bytes = address(bytes),
-    head = 24,
+    head = raw_header_bytes,
   )
-  if got > 48 or mouse.type != 0 or not s.held { return }
+  if got > raw_mouse_bytes or mouse.type != rim_typemouse or not s.held { return }
   var x = mouse.x
   var y = mouse.y
-  if mouse.flags & 1 != 0 {
+  if mouse.flags & mouse_move_absolute != 0 {
     let was_x = s.last[0]
     let was_y = s.last[1]
     s.last[0] = x
     s.last[1] = y
     if was_x == 0 and was_y == 0 { return }
-    x = wrap(x - was_x) / 32
-    y = wrap(y - was_y) / 32
+    x = wrap(x - was_x) / absolute_step
+    y = wrap(y - was_y) / absolute_step
   }
   if x == 0 and y == 0 { return }
-  let both = (u32(clamp(y, -32768, 32767) & 0xFFFF) << 16) | u32(clamp(x, -32768, 32767) & 0xFFFF)
-  s.tell(kind = .pointer, code = 3, value = wrap(i32(both)))
+  let both = (u32(clamp(y, least(i16), greatest(i16)) & greatest(u16)) << 16)
+      | u32(clamp(x, least(i16), greatest(i16)) & greatest(u16))
+  s.tell(kind = .pointer, code = u16(Devices.Pointer.motion), value = wrap(i32(both)))
 }
 
 // The place of a key on the keyboard, as `input-event-codes.h` numbers them, or 0. Those that every keyboard had in 1981
 // have the number that it sends for them.
 fn place_of(scan: u32, extended: bool) -> u32 in 0..256 {
   let code = scan & 0xFF
-  if not extended { return if code == 0x45 then 119 else if code <= 0x58 then code else 0 }
+  if not extended { return if code == 0x45 then key_pause else if code <= key_f12 then code else 0 }
   match code {
     0x1C { return 96 }
     0x1D { return 97 }
@@ -635,10 +742,10 @@ positional fn told_place(s: &Block, code: u32, long: u64) -> u32 in 0..256 {
 }
 
 positional fn mapped(s: &Block, code: u32) -> u32 in 0..256 {
-  let scan = map_key(at = s.fn_map_key, code = code, how = 4)        // MAPVK_VK_TO_VSC_EX
-  return if scan >> 8 == 0xE1 then 119
-      else if code == 0x90 then 69
-      else place_of(scan = scan, extended = scan >> 8 == 0xE0)
+  let scan = map_key(at = s.fn_map_key, code = code, how = mapvk_vk_to_vsc_ex)
+  return if scan >> 8 == scan_e1 then key_pause
+      else if code == vk_numlock then key_numlock
+      else place_of(scan = scan, extended = scan >> 8 == scan_e0)
 }
 
 // Deduplicates key repeats so each key emits one down and one up event.
@@ -656,8 +763,8 @@ positional fn key(s: &Block, code: u32, down: bool) {
 fn read_keys(s: &Block) {
   s.read_keys = false
   let down = stack([bool; 256])
-  for code in 8..256 {
-    if code >= 0x10 and code <= 0x12 { continue }      // Shift, Ctrl and Alt: those of each side have numbers too
+  for code in vk_back..256 {
+    if code >= vk_shift and code <= vk_menu { continue }     // Shift, Ctrl and Alt: those of each side have numbers too
     if s.focused and key_state(at = s.fn_key_state, code = code) < 0 { down[s.mapped(code)] = true }
   }
   for place in 1..256 { s.key(place, down[place]) }
@@ -704,7 +811,7 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
       return 0
     }
     // An input method has taken what comes as VK_PROCESSKEY.
-    key_down, system_key_down { if wide != 0xE5 { s.key(s.told_place(u32(wide & 0xFF), long), true) } }
+    key_down, system_key_down { if wide != vk_processkey { s.key(s.told_place(u32(wide & 0xFF), long), true) } }
     key_up, system_key_up { s.key(s.told_place(u32(wide & 0xFF), long), false) }
     raw_input { s.moved(ptr(long)) }
     focus_got, focus_lost {
@@ -721,19 +828,21 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
     compose_ends { s.tell(kind = .composing, code = 0, value = 0) }
     composes { s.compose(window, long) }
     // Suppress Alt/F10 system menu (SC_KEYMENU) so its modal loop does not stall this thread.
-    command { if wide & 0xFFF0 == 0xF100 { return 0 } }
-    // Window dragging and menus run modal loops inside Windows; a 10 ms timer keeps polling gamepads during them.
-    drag_begins, menu_begins { set_timer(at = s.fn_set_timer, window = window, id = 1, ms = 10, callback = null) }
-    drag_ends, menu_ends { kill_timer(at = s.fn_kill_timer, window = window, id = 1) }
+    command { if wide & sc_mask == sc_keymenu { return 0 } }
+    // Window dragging and menus run modal loops inside Windows; [modal_timer] keeps polling gamepads during them.
+    drag_begins, menu_begins {
+      set_timer(at = s.fn_set_timer, window = window, id = modal_timer, ms = modal_every, callback = null)
+    }
+    drag_ends, menu_ends { kill_timer(at = s.fn_kill_timer, window = window, id = modal_timer) }
     timer {
-      if wide == 1 {
+      if wide == modal_timer {
         if s.ring != null {
           let passed = wrap(milliseconds(at = s.fn_milliseconds) - s.pumped)
           WinGamepads.pump(
             s = &WinGamepads.State(address(s) + gamepads_at),
             ring = s.ring,
             requests = s.requests,
-            now = wrap(s.now + u64(passed) * 1000000),
+            now = wrap(s.now + u64(passed) * millisecond_ns),
           )
         }
         return 0
@@ -745,14 +854,14 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
     }
     mouse_moved {
       if s.is_touch() { return 0 }
-      s.tell(kind = .pointer, code = 0, value = wrap(long))
-      for n in 1..6 {
+      s.tell(kind = .pointer, code = u16(Devices.Pointer.place), value = wrap(long))
+      for n in 1..mouse_buttons_end {
         if (s.taken >> n) & 1 != 0 and wide & mouse_flags[n - 1] != 0 { s.button(window, n, true) }
       }
       s.taken = 0
     }
-    wheel { s.tell(kind = .pointer, code = 1, value = wrap(i16(wide >> 16))) }
-    wheel_across { s.tell(kind = .pointer, code = 2, value = wrap(i16(wide >> 16))) }
+    wheel { s.tell(kind = .pointer, code = u16(Devices.Pointer.wheel), value = wrap(i16(wide >> 16))) }
+    wheel_across { s.tell(kind = .pointer, code = u16(Devices.Pointer.wheel_across), value = wrap(i16(wide >> 16))) }
     // Each button has three numbers in turn: pressed, released, pressed twice.
     left_down, left_up, right_down, right_up, middle_down, middle_up {
       if s.is_touch() { return 0 }
@@ -762,7 +871,7 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
     // The buttons that are still held come back with the next move over the window.
     mouse_lost {
       s.taken = s.buttons
-      for n in 1..6 { s.button(window, n, false) }
+      for n in 1..mouse_buttons_end { s.button(window, n, false) }
     }
     extra_down, extra_up {
       s.button(window, 3 + ((wide >> 16) & 3), message == .extra_down)
@@ -777,7 +886,7 @@ fn hear(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> u64? 
 
 // Windows makes the messages of a mouse of those of a finger or a pen that nobody has answered, so [contact] answers
 // them. Those that it makes anyway are signed (MI_WP_SIGNATURE), and dropped.
-fn is_touch(s: &Block) -> bool { return extra_info(at = s.fn_extra) & 0xFFFFFF00 == 0xFF515700 }
+fn is_touch(s: &Block) -> bool { return extra_info(at = s.fn_extra) & mi_wp_signature_mask == mi_wp_signature }
 
 // Tells of a finger or a pen, and returns false for anything else that points.
 positional fn contact(s: &Block, window: ptr, message: Message, wide: u64, long: u64) -> bool {
@@ -786,26 +895,27 @@ positional fn contact(s: &Block, window: ptr, message: Message, wide: u64, long:
   if s.fn_pointer_type == null or pointer_type(at = s.fn_pointer_type, id = id, out = address(type)) == 0 {
     return false
   }
-  let is_pen = type[0] == 3
-  if type[0] != 2 and not is_pen { return false }
+  let is_pen = type[0] == pt_pen
+  if type[0] != pt_touch and not is_pen { return false }
   // POINTER_TOUCH_INFO and POINTER_PEN_INFO begin with 96 bytes that both have.
   let more = stack([u8; 256])
   let has_more = pointer_more(at = if is_pen then s.fn_pen else s.fn_touch, id = id, out = address(more)) != 0
-  let mask = load(u32, more[100..104])
-  let force: u32 = if is_pen then load(u32, more[104..108]) else load(u32, more[140..144])
-  let has_force = has_more and (if is_pen then mask & 1 != 0 else mask & 4 != 0)
+  let mask = load(u32, more[pointer_info_mask..pointer_info_mask + size(u32)])
+  let force: u32 = if is_pen then load(u32, more[pen_info_pressure..pen_info_pressure + size(u32)])
+      else load(u32, more[touch_info_pressure..touch_info_pressure + size(u32)])
+  let has_force = has_more and (if is_pen then mask & pen_mask_pressure != 0 else mask & touch_mask_pressure != 0)
   let flags = wide >> 16
   // A pen that hovers touches nothing.
-  if message == .pointer_moved and flags & 4 == 0 { return is_pen }
+  if message == .pointer_moved and flags & pointer_message_flag_incontact == 0 { return is_pen }
   let place = stack([i32(wrap(i16(long))), i32(wrap(i16(long >> 16)))])
   let _ = to_client(at = s.fn_to_client, window = window, place = address(place))
-  let phase: Devices.Phase = if message == .pointer_lost or flags & 0x8000 != 0 then .cancel
+  let phase: Devices.Phase = if message == .pointer_lost or flags & pointer_message_flag_canceled != 0 then .cancel
       else if message == .pointer_down then .begin
       else if message == .pointer_up then .end
       else .move
   let sort: PlayerDevices.Sort = if is_pen then .pen else .finger
   let code = Devices.contact_code(sort = sort, id = id & 63, phase = phase)
-  if has_force { s.tell(kind = .force, code = code, value = i32(min(force * u64(64), 65535))) }
+  if has_force { s.tell(kind = .force, code = code, value = i32(min(force * u64(pressure_step), PlayerDevices.whole))) }
   s.tell(kind = .contact, code = code, value = Controls.pair(place[0], place[1]))
   return true
 }
@@ -815,13 +925,18 @@ positional fn contact(s: &Block, window: ptr, message: Message, wide: u64, long:
 // Tells what each key writes on the layout of now: those with letters, digits and signs.
 fn tell_letters(s: &Block) {
   s.letters_untold = false
-  for place in 2u32..=86 {
-    if place == 14 or place == 15 or place == 28 or place == 29 or place == 42 or (place >= 54 and place != 86) {
+  for place in key_1..=key_102nd {
+    if place == key_backspace
+        or place == key_tab
+        or place == key_enter
+        or place == key_leftctrl
+        or place == key_leftshift
+        or (place >= key_rightshift and place != key_102nd) {
       continue
     }
-    let code = map_key(at = s.fn_map_key, code = place, how = 1)         // MAPVK_VSC_TO_VK
-    let sign = map_key(at = s.fn_map_key, code = code, how = 2) & 0xFFFF      // MAPVK_VK_TO_CHAR; bit 31 is for a dead key
-    let small = if sign >= 'A' and sign <= 'Z' then sign + 32 else sign
+    let code = map_key(at = s.fn_map_key, code = place, how = mapvk_vsc_to_vk)
+    let sign = map_key(at = s.fn_map_key, code = code, how = mapvk_vk_to_char) & 0xFFFF     // bit 31 is for a dead key
+    let small = if sign >= 'A' and sign <= 'Z' then sign + ('a' - 'A') else sign
     s.tell(kind = .letter, code = u16(place), value = i32(small))
   }
 }
@@ -831,28 +946,28 @@ positional fn write_or_not(s: &Block, on: bool) {
   if s.fn_bind_context == null { return }
   if on != s.writes {
     s.writes = on
-    let how: u32 = if on then 0x10 else 0        // IACE_DEFAULT
+    let how: u32 = if on then iace_default else 0
     let _ = bind_context(at = s.fn_bind_context, window = s.window, context = null, flags = how)
     if not on { s.tell(kind = .composing, code = 0, value = 0) }
   }
   if not on or s.requests == null { return }
   let at = InputRequests.Requests(s.requests).writing
-  let x = i32(u32(at.x) * min(s.width, 65535) / 65535)
-  let y = i32(u32(at.y) * min(s.height, 65535) / 65535)
-  let below = i32(u32(at.height) * min(s.height, 65535) / 65535)
+  let x = i32(u32(at.x) * min(s.width, greatest(u16)) / greatest(u16))
+  let y = i32(u32(at.y) * min(s.height, greatest(u16)) / greatest(u16))
+  let below = i32(u32(at.height) * min(s.height, greatest(u16)) / greatest(u16))
   if s.caret[0] == x and s.caret[1] == y { return }
   let context = input_context(at = s.fn_context, window = s.window)
   if context == null { return }
   s.caret[0] = x
   s.caret[1] = y
   let form = stack(CompositionForm)
-  form.style = 2                                 // CFS_POINT
+  form.style = cfs_point
   form.at[0] = x
   form.at[1] = y
   let _ = place_form(at = s.fn_composition_form, context = context, form = address(form))
   // The list of choices keeps away from the line that is written.
   let list = stack(CandidateForm)
-  list.style = 0x80                              // CFS_EXCLUDE
+  list.style = cfs_exclude
   list.at[0] = x
   list.at[1] = y
   list.area[0] = x
@@ -867,20 +982,26 @@ positional fn write_or_not(s: &Block, on: bool) {
 positional fn compose(s: &Block, window: ptr, what: u64) {
   let context = input_context(at = s.fn_context, window = window)
   if context == null { return }
-  let units = stack([u16; 256])
+  let units = stack([u16; composed_units])
   var bytes: i32 = 0
   var caret: i32 = 0
-  if what & 8 != 0 {                             // GCS_COMPSTR, and GCS_CURSORPOS
-    bytes = composition(at = s.fn_composition, context = context, what = 8, to = address(units), bytes = 512)
-    caret = composition(at = s.fn_composition, context = context, what = 0x80, to = null, bytes = 0)
+  if what & gcs_compstr != 0 {
+    bytes = composition(
+      at = s.fn_composition,
+      context = context,
+      what = gcs_compstr,
+      to = address(units),
+      bytes = composed_bytes,
+    )
+    caret = composition(at = s.fn_composition, context = context, what = gcs_cursorpos, to = null, bytes = 0)
   }
   let _ = leave_context(at = s.fn_leave_context, window = window, context = context)
-  let count = u32(clamp(bytes, 0, 512)) / 2
+  let count = u32(clamp(bytes, 0, composed_bytes)) / 2
   // The caret counts units of 16 bits, and the stream bytes of UTF-8.
   var before: u32 = 0
   var high: u16 = 0
   for pass in 0..2 {
-    if pass == 1 { s.tell(kind = .composing, code = 0, value = i32(min(before, 65535))) }
+    if pass == 1 { s.tell(kind = .composing, code = 0, value = i32(min(before, greatest(u16)))) }
     high = 0
     for i in 0..count {
       let unit = units[i]
@@ -894,7 +1015,7 @@ positional fn compose(s: &Block, window: ptr, what: u64) {
       high = 0
       let one = Utf8.encode(scalar = scalar)
       if pass == 0 {
-        if i < u32(clamp(caret, 0, 512)) { before = sat(before + one.length) }
+        if i < u32(clamp(caret, 0, composed_bytes)) { before = sat(before + one.length) }
       } else {
         s.tell(kind = .composing, code = one.length, value = wrap(i32(one.bytes)))
       }
@@ -905,12 +1026,12 @@ positional fn compose(s: &Block, window: ptr, what: u64) {
 // Refreshes display timing metadata when the window moves to another monitor or the mode changes (WM_DISPLAYCHANGE).
 // The monitor is the one holding most of the window.
 fn follow_display(host: Host, s: &Block) {
-  let on = monitor_of(at = s.fn_monitor, window = s.window, otherwise = 2)         // MONITOR_DEFAULTTONEAREST
+  let on = monitor_of(at = s.fn_monitor, window = s.window, otherwise = monitor_defaulttonearest)
   if on == s.monitor { return }
   s.monitor = on
   forget_display(host = host, s = &s)
   let info = stack(MonitorInfo)
-  info.size = 104
+  info.size = size(MonitorInfo)
   if on == null or monitor_info(at = user(host, "GetMonitorInfoW"), monitor = on, out = address(info)) == 0 { return }
   let cycle = read_cycle(host = host, s = &s, device = info.device) else { return }
   let opened = stack(Adapter)
@@ -925,16 +1046,16 @@ fn follow_display(host: Host, s: &Block) {
 // Stores scanline counts and returns the refresh cycle (ns) across active paths for [device]. Uses virtual mode rates
 // for Windows 11 dynamic refresh rate, which limit applications, and picks the slowest mirrored path. Returns none if
 // no path matches or buffers (64 paths, 128 modes) overflow.
-fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
-  let paths = stack([Path; 64])
-  let modes = stack([Mode; 128])
-  let counts = stack([64u32, 128])
+fn read_cycle(host: Host, s: &Block, device: [u16; cchdevicename]) -> u64? {
+  let paths = stack([Path; paths_most])
+  let modes = stack([Mode; modes_most])
+  let counts = stack([u32(paths_most), modes_most])
   if query_displays(
     at = user(host, "QueryDisplayConfig"),
-    flags = 0x12,        // QDC_ONLY_ACTIVE_PATHS | QDC_VIRTUAL_MODE_AWARE
+    flags = qdc_only_active_paths | qdc_virtual_mode_aware,
     path_count = address(counts),
     paths = address(paths),
-    mode_count = address(counts) + 4,
+    mode_count = address(counts) + size(u32),
     modes = address(modes),
     topology = null,
   ) != 0 {
@@ -942,17 +1063,17 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
   }
   let ask = user(host, "DisplayConfigGetDeviceInfo")
   var longest: u64 = 0
-  for i in 0..min(counts[0], 64) {
+  for i in 0..min(counts[0], paths_most) {
     let path = &paths[i]
     let from = stack(SourceName)
-    from.type = 1        // DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME
-    from.size = 84
+    from.type = displayconfig_device_info_get_source_name
+    from.size = size(SourceName)
     from.adapter = path.adapter
     from.source = path.source
     if display_info(at = ask, packet = address(from)) != 0 { continue }
     if not same(a = device, b = from.device) { continue }
     let takes = cycle_of(rate = path.rate, per = path.rate_of)
-    let mode = &modes[min(path.target_mode, 127)]
+    let mode = &modes[min(path.target_mode, modes_most - 1)]
     if takes <= longest or mode.lines == 0 or mode.shown > mode.lines { continue }
     longest = takes
     s.lines = mode.lines
@@ -963,7 +1084,7 @@ fn read_cycle(host: Host, s: &Block, device: [u16; 32]) -> u64? {
 }
 
 // Returns the nanoseconds of one refresh, to the nearest, at [rate] refreshes in [per] seconds, or 0 without a rate.
-fn cycle_of(rate: u32, per: u32) -> u64 { return if rate == 0 then 0 else (per * 1000000000 + rate / 2) / rate }
+fn cycle_of(rate: u32, per: u32) -> u64 { return if rate == 0 then 0 else (per * second_ns + rate / 2) / rate }
 
 example {
   cycle_of(rate = 59997, per = 1000) == 16667500
@@ -972,8 +1093,8 @@ example {
 }
 
 // Compares two NUL-terminated UTF-16 display names, ignoring trailing bytes past NUL.
-fn same(a: [u16; 32], b: [u16; 32]) -> bool {
-  for i in 0..32 {
+fn same(a: [u16; cchdevicename], b: [u16; cchdevicename]) -> bool {
+  for i in 0..cchdevicename {
     if a[i] != b[i] { return false }
     if a[i] == 0 { break }
   }
@@ -985,28 +1106,28 @@ fn same(a: [u16; 32], b: [u16; 32]) -> bool {
 // report only monitor capability, not live state, so pacing treats them as fixed until
 // VK_EXT_present_timing (refreshInterval) is available: frames paced for a display that could vary and does not would
 // miss a refresh about every second.
-fn find_driver(host: Host, s: &Block, device: [u16; 32]) {
+fn find_driver(host: Host, s: &Block, device: [u16; cchdevicename]) {
   let query = host.sym(library = "nvapi64.dll", symbol = "nvapi_QueryInterface")
   if query == null { return }
-  let start = nvidia_query(at = query, id = 0x0150E828)            // NvAPI_Initialize
-  let find = nvidia_query(at = query, id = 0xAE457190)             // NvAPI_DISP_GetDisplayIdByDisplayName
-  let text = stack([u8; 33])
-  for i in 0..32 { text[i] = device[i] & 127 }
+  let start = nvidia_query(at = query, id = nvapi_initialize)
+  let find = nvidia_query(at = query, id = nvapi_disp_get_display_id_by_display_name)
+  let text = stack([u8; cchdevicename + 1])
+  for i in 0..cchdevicename { text[i] = device[i] & 127 }
   if start == null or find == null or nvidia_start(at = start) != 0 { return }
   let display = stack([u32; 1])
   if nvidia_display(at = find, name = address(text), out = address(display)) != 0 { return }
   s.nvidia = display[0]
   s.next_ask = milliseconds(at = s.fn_milliseconds)
-  s.fn_varying = nvidia_query(at = query, id = 0xDF8FDA57)
+  s.fn_varying = nvidia_query(at = query, id = nvapi_disp_get_vrr_info)
 }
 
 // Polls NVAPI VRR state once per second (no change notification is delivered).
 fn ask_varies(s: &Block) {
   let time = milliseconds(at = s.fn_milliseconds)
-  if s.fn_varying == null or wrap(time - s.next_ask) >= 0x80000000 { return }
-  s.next_ask = wrap(time + 1000)
+  if s.fn_varying == null or wrap(time - s.next_ask) >= Controls.half_round { return }
+  s.next_ask = wrap(time + vrr_every)
   let said = stack(Varying)
-  said.version = 0x10018
+  said.version = size(Varying) | (1 << 16)     // NV_GET_VRR_INFO_VER1: the size, and version 1
   let told = nvidia_refresh(at = s.fn_varying, display = s.nvidia, out = address(said)) == 0
   s.varies = if told then said.is & 1 else 0
 }

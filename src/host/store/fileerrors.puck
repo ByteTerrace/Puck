@@ -8,6 +8,9 @@ import Os
 import SystemErrors
 import Texts
 
+// The bytes of the text that [note] writes, with its NUL.
+const text_bytes = 4096
+
 struct State {
   text: ptr            // "<operation> <path>: <why>" in a page of its own.
 }
@@ -22,10 +25,10 @@ export fn note(what: [u8], path: ptr) -> bool {
 /// Does [note] with a reason that is no OS error: [why] and [more], one behind the other.
 export fn note_why(what: [u8], path: ptr, why: [u8], more: [u8]) -> bool {
   let s = &State(address(state))
-  if s.text == null { s.text = Os.reserve(bytes = 4096) }
+  if s.text == null { s.text = Os.reserve(bytes = text_bytes) }
   if s.text == null { return false }
-  Bytes.fill(to = s.text, value = 0, count = 4096)
-  let w = stack(Texts.Writer(to = view_from_pointer(&[u8], s.text, 4095)))
+  Bytes.fill(to = s.text, value = 0, count = text_bytes)
+  let w = stack(Texts.Writer(to = view_from_pointer(&[u8], s.text, text_bytes - 1)))
   w.write(what)
   w.write(" ")
   w.write(Bytes.borrow_c_string(p = path))

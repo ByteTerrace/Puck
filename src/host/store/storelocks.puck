@@ -49,9 +49,9 @@ export fn join(create: bool) -> Joined {
 // Makes the name of the store durable in the directory above it, where one just made can still be missing after a power
 // cut. That directory can belong to someone else, and the store works without this.
 fn sync_own_name() {
-  let path = StorePaths.path_of(after = "", name = "", out = stack([u8; 1024]))
-  var at = Bytes.c_string_length(text = path, limit = 1024)
-  while at > 0 bound 1024 {
+  let path = StorePaths.path_of(after = "", name = "", out = stack([u8; Os.path_room]))
+  var at = Bytes.c_string_length(text = path, limit = Os.path_room)
+  while at > 0 bound Os.path_room {
     at -= 1
     if load(u8, path + at) != '/' { continue }
     store(u8, path + max(at, 1), '\0')
@@ -70,14 +70,14 @@ fn excluded(file: u64) -> bool {
 
 // Sweep orphaned temp files only while holding an exclusive lock on <root>/open, then hold it shared for process life.
 fn hold_open() -> bool {
-  let path = StorePaths.path_of(after = "/open", name = "", out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = "/open", name = "", out = stack([u8; Os.path_room]))
   let made = stack([bool; 1])
   let alone = Os.first_lock(path = path, made = made)
   let unsupported = if alone == 0 then Os.no_locks()
       else not excluded(file = Os.lock_file(path = path)) or not excluded(file = Os.share_file(path = path))
   if alone != 0 {
     if not unsupported {
-      let tmp = StorePaths.path_of(after = "/tmp", name = "", out = stack([u8; 1024]))
+      let tmp = StorePaths.path_of(after = "/tmp", name = "", out = stack([u8; Os.path_room]))
       let _ = Os.each_file(path = tmp, given = tmp, visit = address(sweep))
     }
     Os.close(file = alone)
@@ -94,20 +94,26 @@ fn hold_open() -> bool {
   return true
 }
 
+// The hex digits of a digest, and the most bytes of the name of a temporary file with its NUL.
+const digest_digits = 64
+const name_most = length("puck-") + digest_digits + length(".exe") + 1
+
 // Match only temporary files created by this store (puck-<32 hex> or puck-<64 hex>[.exe]): a mistaken store path must
 // not delete other files.
 fn temporary_name(name: ptr) -> bool {
-  let r = stack(Texts.Cursor(rest = view_from_pointer([u8], name, Bytes.c_string_length(text = name, limit = 74))))
+  let r = stack(
+    Texts.Cursor(rest = view_from_pointer([u8], name, Bytes.c_string_length(text = name, limit = name_most))),
+  )
   if not r.consume_prefix("puck-") { return false }
   if Texts.read_hex(text = r.rest, to = stack([u8; 16])) { return true }
-  let digits = r.read_bytes(64) else { return false }
+  let digits = r.read_bytes(digest_digits) else { return false }
   return r.rest == Os.suffix and Texts.read_hex(text = digits, to = stack([u8; 32]))
 }
 
 // Deletes the file [name] of the folder [tmp] if this store left it there.
 fn sweep(tmp: ptr, name: ptr) {
   if not temporary_name(name = name) { return }
-  let _ = Os.remove(path = StorePaths.path_as(folder = tmp, name = name, out = stack([u8; 1024])))
+  let _ = Os.remove(path = StorePaths.path_as(folder = tmp, name = name, out = stack([u8; Os.path_room])))
 }
 
 /// Returns `true` if this process may write: it holds `open`, or gets it now. Else it can only read, since another one
@@ -116,7 +122,7 @@ export fn may_write() -> bool {
   let s = &State(address(state))
   if not s.read_only { return true }
   // Re-attempt joining <root>/open before writing, in case the blocking holder exited since startup.
-  let open = StorePaths.path_of(after = "/open", name = "", out = stack([u8; 1024]))
+  let open = StorePaths.path_of(after = "/open", name = "", out = stack([u8; Os.path_room]))
   if Os.share_file(path = open) == 0 { return FileErrors.note(what = "share", path = open) }
   s.read_only = false
   return true
@@ -163,7 +169,7 @@ export fn can_save(id: [u8; 32]) -> bool {
 
 fn lock_world(id: [u8; 32], until: u64) -> Taken {
   if not StorePaths.make_folder("/worlds", "") { return .unasked }
-  let path = StorePaths.path_of(after = "/worlds/", name = id, out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = "/worlds/", name = id, out = stack([u8; Os.path_room]))
   if FileAccess.lock_file(path = path, until = until) != 0 { return .taken }
   return if Os.in_use() then .busy else .unasked
 }
@@ -173,5 +179,5 @@ fn lock_world(id: [u8; 32], until: u64) -> Taken {
 /// Attempts to lock `<root>/trial` without waiting; returns the handle or `0` if held or failed. Held by the launcher
 /// while running a trial host and by updates while replacing a waiting trial.
 export fn take_trial() -> u64 {
-  return Os.lock_file(path = StorePaths.path_of(after = "/trial", name = "", out = stack([u8; 1024])))
+  return Os.lock_file(path = StorePaths.path_of(after = "/trial", name = "", out = stack([u8; Os.path_room])))
 }

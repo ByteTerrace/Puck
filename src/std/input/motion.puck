@@ -28,6 +28,13 @@ const most_bias = 16 * bias_steps
 const trust = 0.02
 // Slower than this, in turns per second, and with gravity alone it counts as lying still.
 const still = 0.016
+// It lies still only where it also feels 1 g, but for this much.
+const still_pull = 0.1
+// With less than this much g nothing says where up is.
+const weightless = 0.01
+// The sine of the angle to up, below which what is felt and up are in one line.
+const in_line = 0.01
+const radians_a_turn = 6.283185307
 // A step longer than this is a gap in the stream and no turn.
 const longest: u32 = 20000
 
@@ -36,7 +43,7 @@ const longest: u32 = 20000
 /// gyroscope says at rest.
 export fn add_sample(t: &Tracker, rate: fixed64x3 in -16..=16, pull: fixed64x3 in -16..=16, micros: u32) -> fixed64x3 {
   let heavy = Vectors.magnitude(v = pull)
-  if Vectors.magnitude(v = rate) < still and abs(heavy - 1) < 0.1 {
+  if Vectors.magnitude(v = rate) < still and abs(heavy - 1) < still_pull {
     t.bias = clamp(t.bias + (rate * bias_steps - t.bias) * trust, -most_bias, most_bias)
   }
   // The first one says from where on to count.
@@ -49,16 +56,16 @@ export fn add_sample(t: &Tracker, rate: fixed64x3 in -16..=16, pull: fixed64x3 i
   let speed: fixed64 in 0..=56 = clamp(Vectors.magnitude(v = own), 0, 56)
   let turns = unit64(speed * step / second)
   if let by = Rotations.from_axis_angle(axis = own, turns = turns) { t.pose = Rotations.compose(a = by, b = t.pose) }
-  if heavy > 0.01 {
+  if heavy > weightless {
     let up = Rotations.rotate_vector(q = Rotations.inverse(q = t.pose), v = (0, 1, 0))
     let measured: fixed64x3 = pull / heavy
     let along = Vectors.dot(a = measured, b = up)
     var axis = Vectors.cross3(a = measured, b = up)
     let far = clamp(Vectors.magnitude(v = axis), 0, 1)
     // Upside down every way is as good as the others.
-    if along < 0 and far < 0.01 { axis = if abs(up.x) < 0.7 then (0, up.z, -up.y) else (up.y, -up.x, 0) }
+    if along < 0 and far < in_line { axis = if abs(up.x) < 0.7 then (0, up.z, -up.y) else (up.y, -up.x, 0) }
     // The sine of a small angle is that angle, and of a large one it is enough to go the right way.
-    let angle = if along > 0 then unit64(far * trust / 6.283185307) else unit64(trust / 4)
+    let angle = if along > 0 then unit64(far * trust / radians_a_turn) else unit64(trust / 4)
     if let by = Rotations.from_axis_angle(axis = axis, turns = angle) { t.pose = Rotations.compose(a = by, b = t.pose) }
   }
   return own * step * turn_steps / second

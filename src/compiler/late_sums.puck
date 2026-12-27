@@ -66,7 +66,9 @@ export positional fn run(r: &Revisions.Revision) {
 positional fn parts(r: &Revisions.Revision, o: Operations.Operation) -> Sum? {
   if o.code != .address { return none }
   let near = r.use(o, 0)
-  if near.value != Operations.memory or Operations.index(near) == 255 or Operations.scale(near) != 1 { return none }
+  if near.value != Operations.memory or Operations.index(near) == Operations.no_index or Operations.scale(near) != 1 {
+    return none
+  }
   let base = r.use(o, Operations.base(near)).value
   let index = r.use(o, Operations.index(near)).value
   if Operations.past(near) == 0 or base < 0 or index < 0 or base == index { return none }
@@ -91,7 +93,10 @@ positional fn made_of(
   r.put(Operations.Operand(value = value))
   r.put(Operations.Operand(
     value = Operations.memory,
-    number = (which << 48) | (1 << 40) | (1 << 32) | u64(wrap(u32(past))),
+    number = (which << Operations.index_at)
+        | (1 << Operations.base_at)
+        | (1 << Operations.scale_at)
+        | u64(wrap(u32(past))),
   ))
   r.put(Operations.Operand(value = base))
   if is_two { r.put(Operations.Operand(value = index)) }
@@ -138,7 +143,7 @@ positional fn adds(r: &Revisions.Revision, o: Operations.Operation, of: i32, pas
   let first = r.use(o, 0)
   if o.code == .address {
     return first.value == Operations.memory
-        and Operations.index(first) == 255
+        and Operations.index(first) == Operations.no_index
         and Operations.past(first) == past
         and r.use(o, Operations.base(first)).value == of
   }

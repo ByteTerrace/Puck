@@ -243,39 +243,49 @@ export positional fn fits(n: Note) -> bool {
   return false
 }
 
+// The SIB byte of a base of rsp or r12 with no index, which ModR/M cannot name by itself.
+const sib_without_index: u8 = 0x24
+
 // Writes ModR/M and what belongs to it, with [reg] in its reg field. A displacement of one byte counts in [unit]s, which
 // are the bytes of the operand with EVEX (Intel SDM Vol. 2, §2.7.5). Returns where the distance to memory beside the code
 // lies, or 0.
 positional fn put_fields(t: &Tape, reg: u8, f: Fields, n: Note, unit: u8) -> u32 {
   let middle = (reg & 7) << 3
   if not f.memory {
-    t.put(0xC0 | middle | (f.rm & 7))
+    t.put(Instructions.mod_register | middle | (f.rm & 7))
     return 0
   }
   if n.base == Instructions.no_register {
-    t.put(middle | 5)
+    t.put(middle | Instructions.beside_code)
     t.put_number(0, 4)
     return sat(t.used - 4)
   }
   let units = n.disp / i32(max(unit, 1))
   let mod: u8 = if n.disp == 0 and n.base & 7 != 5 then 0
-      else if n.disp % i32(max(unit, 1)) == 0 and is_small(units) then 0x40
-      else 0x80
+      else if n.disp % i32(max(unit, 1)) == 0 and is_small(units) then Instructions.mod_short
+      else Instructions.mod_long
   let indexed = n.index != Instructions.no_register
   let low = n.base & 7
-  t.put(mod | middle | (if indexed then 4 else low))
+  t.put(mod | middle | (if indexed then Instructions.with_sib else low))
   if indexed {
     t.put(
       (if n.scale == 8 then 0xC0 else if n.scale == 4 then 0x80 else if n.scale == 2 then 0x40 else 0)
           | ((n.index & 7) << 3)
           | low,
     )
-  } else if low == 4 {
-    t.put(0x24)
+  } else if low == Instructions.with_sib {
+    t.put(sib_without_index)
   }
-  if mod == 0x40 { t.put_number(units, 1) } else if mod == 0x80 { t.put_number(n.disp, 4) }
+  if mod == Instructions.mod_short {
+    t.put_number(units, 1)
+  } else if mod == Instructions.mod_long {
+    t.put_number(n.disp, 4)
+  }
   return 0
 }
+
+// The two bytes of a VEX prefix with no register, no prefix and 16 bytes, the first one low.
+const plain_vex2 = 0xF8C5
 
 // Writes `n` as the row [r] says, with [f] in its fields. A [vexed] function has VEX wherever there is a form with it.
 // Returns where the distance to what lies beside the code begins, or 0.
@@ -305,16 +315,19 @@ positional fn put_instruction(t: &Tape, r: Instructions.Row, note: Note, f: Fiel
   let wide = r.is_wide(evex) or (r.forms & .either != .none and n.size == 8)
   let whole = (n.size == 32 or r.forms & .masks != .none) and r.forms & .whole != .none
   if r.forms & .short != .none {
-    t.put_number(0xF8C5, 2)
+    t.put_number(plain_vex2, 2)
   } else if r.forms & .legacy == .none or whole or evex or ((vexed or f.apart) and r.forms & .narrow != .none) {
-    let implied: u8 = if r.prefix == 0 then 0 else if r.prefix == 0x66 then 1 else if r.prefix == 0xF3 then 2 else 3
+    let implied: u8 = if r.prefix == 0 then 0
+        else if r.prefix == Instructions.operand_size_prefix then 1
+        else if r.prefix == Instructions.rep_prefix then 2
+        else 3
     let last = ((~f.first & 15) << 3) | (if evex or whole then 4 else 0) | implied
     if not evex and r.map == 1 and not wide and more & 3 == 0 {
       // The prefix of two bytes has room for the upper bit of the reg field alone.
-      t.put(0xC5)
+      t.put(Instructions.vex2_prefix)
       t.put(((~more & 4) << 5) | last)
     } else {
-      t.put(if evex then 0x62 else 0xC4)
+      t.put(if evex then Instructions.evex_prefix else Instructions.vex3_prefix)
       t.put(((~more & 7) << 5) | (if evex then ~reg & 16 else 0) | r.map)
       t.put((if wide then 0x80 else 0) | last)
     }
@@ -323,9 +336,9 @@ positional fn put_instruction(t: &Tape, r: Instructions.Row, note: Note, f: Fiel
     }
   } else {
     if r.prefix != 0 { t.put(r.prefix) }
-    if wide or more != 0 or f.low { t.put(0x40 | (if wide then 8 else 0) | (more & 7)) }
-    if r.map > 0 { t.put(0x0F) }
-    if r.map > 1 { t.put(if r.map == 2 then 0x38 else 0x3A) }
+    if wide or more != 0 or f.low { t.put(Instructions.rex_prefix | (if wide then 8 else 0) | (more & 7)) }
+    if r.map > 0 { t.put(Instructions.escape_0f) }
+    if r.map > 1 { t.put(if r.map == 2 then Instructions.escape_38 else Instructions.escape_3a) }
   }
   let fields = r.forms & .fields != .none
   let opcode: u8 = wrap(r.opcode + n.member * r.apart)
@@ -534,6 +547,9 @@ positional fn weight(notes: [Note], placed: &[Placed], first: u32, last: u32, fr
   return sat(sat(all * 8) + (if sat(at - from) <= short_loop then lines else 0))
 }
 
+// The one byte of `int3`.
+const trap_byte: u8 = 0xCC
+
 /// Writes the code of [notes] to [to], and to [placed] where that of each lies. A [vexed] function has VEX wherever
 /// there is a form with it. In [labels], which has room for each, it keeps the notes that bind them. Behind the code
 /// come the [tables], which learn where.
@@ -668,7 +684,7 @@ export fn assemble(
     }
   }
   // Between the code and a table, and behind one, stands what stops who gets there.
-  for at in made.code..made.length { to[at] = 0xCC else { break } }
+  for at in made.code..made.length { to[at] = trap_byte else { break } }
   for k in 0..length(tables) {
     let own = tables[k]
     if own.at == 0 { continue }

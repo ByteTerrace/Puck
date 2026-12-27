@@ -224,8 +224,9 @@ row is far from the model (`*`, and `is_far` in JSON) only if both loops are mor
 spread. `fits_model` in JSON only says that the model is that of this processor.
 
 The pages that the system gives move a call too, and no address shows it: a load can wait for a store to another page
-at the same offset, by a part of the two addresses that they share. [samepages](../../tools/samepages/samepages.puck)
-shows how much that is on a processor. A row whose places lie far apart is worth another run.
+at the same offset, by a part of the two addresses that they share. How much that is depends on the processor: an
+i7-1255U took 171 to 193 ns in place of 106 to count 300 keys in 16 of 256 pages, and 478 in place of 65 to copy 8,000
+bytes into one page that began 64 bytes further on than its source. A row whose places lie far apart is worth another run.
 
 Whether an instruction takes the same time whatever its operands are is another question, which the checker has to
 assume something of for code that handles secrets. [sametime](../../tools/sametime/sametime.puck) asks it of the
@@ -296,6 +297,26 @@ do not pull it along, and lists these. It takes 50 rows at least, and better som
 row up to that many seconds, of which it takes fewer once the intervals are narrow. `--isa baseline` times the code for every
 processor on one that has code of its own. `--json` prints a line of JSON for each row: `bytes` are those of the function
 alone, and `reached_bytes` those with all that it calls. The `isa` field identifies baseline, upper or both. Loop results include the number of `layouts`.
+
+### The machines that measure
+
+| | Steam Deck OLED | Steam Machine | Surface Laptop 5 |
+|---|---|---|---|
+| Says of itself | Galileo, family 23, model 145 | Fremont, family 25, model 124 | i7-1255U, family 6, model 154 |
+| Measures | Zen 2, ISA 1 | Zen 4, both ISAs | nothing |
+| Fast cores | 4 of Zen 2, up to 3.5 GHz | 2 of Zen 4, up to 4.8 GHz | 2 performance cores, up to 4.7 GHz |
+| Their threads | 0 to 7, in pairs 0-1, 2-3, 4-5, 6-7 | 0 and 6, 4 and 10 | 0 and 1, 2 and 3 |
+| Slow cores | none | 4 of Zen 4c, 3.54 GHz as measured | 8 efficient cores, up to 3.5 GHz |
+| Their threads | | 1 and 7, 2 and 8, 3 and 9, 5 and 11 | 4 to 11 |
+| Clock without boost | 2.8 GHz | 3.2 GHz | |
+| Power | 4 to 15 W for the whole chip | 30 W for the processor | 15 W, up to 55 W |
+| Last cache | 4 MB | 16 MB | 12 MB |
+
+Linux gives one highest clock for all threads of the Steam Machine. There only `acpi_cppc/highest_perf` tells the kinds
+apart: 196 for Zen 4 and 144 for Zen 4c. Clocks, power and kinds are those of [Valve](https://www.steamdeck.com/en/tech/deck),
+of [a review of the Steam Machine](https://www.club386.com/steam-machine-review/) and of
+[Intel](https://www.intel.com/content/www/us/en/products/sku/226259/intel-core-i71255u-processor-12m-cache-up-to-4-70-ghz/specifications.html).
+Threads and caches are what each system says.
 
 ## Where the time goes
 

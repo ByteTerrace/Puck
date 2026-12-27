@@ -89,6 +89,11 @@ const standard: [Gamepads.Buttons; 18] = [
 const first_gamepad: u32 = 100
 const most_gamepads: u32 = 8
 
+const by_mouse = u32(PlayerDevices.Sort.mouse)     // what [Heard.buttons] says of a touch
+const by_pen = u32(PlayerDevices.Sort.pen)
+const letters_end = 128                            // behind the last place whose letter is told
+const turn_most = 10 * Devices.wheel_step          // of a wheel at once
+
 /// What was told so far.
 export struct State {
   gamepads: [GamepadReports.Teller; most_gamepads]
@@ -105,15 +110,15 @@ export positional fn hear(h: &State, one: Heard, ring: &Devices.Ring, now: u32) 
       if one.id == every_key {
         let _ = ring.put(kind = .window, code = u16(Devices.Told.blur), device = 0, value = 0, time = time)
       }
-      if one.id < 256 {
+      if one.id < Controls.keys_end {
         let _ = ring.put(kind = .key, code = u16(one.id), device = 0, value = if on then 1 else 0, time = time)
       }
     }
     touch {
-      let sort: PlayerDevices.Sort = match one.buttons { 1 { .mouse } 3 { .pen } else { .finger } }
+      let sort: PlayerDevices.Sort = match one.buttons { by_mouse { .mouse } by_pen { .pen } else { .finger } }
       let phase: Devices.Phase = match one.way { begin { .begin } end { .end } cancel { .cancel } else { .move } }
       let code = Devices.contact_code(sort = sort, id = one.id & 63, phase = phase)
-      if one.more < 65535 {
+      if one.more < PlayerDevices.whole {
         let _ = ring.put(kind = .force, code = code, device = 0, value = i32(one.more), time = time)
       }
       let _ = ring.put(kind = .contact, code = code, device = 0, value = Controls.pair(one.x, one.y), time = time)
@@ -123,13 +128,15 @@ export positional fn hear(h: &State, one: Heard, ring: &Devices.Ring, now: u32) 
     text { if one.id < Utf8.scalar_end { let _ = ring.put_scalar(kind = .text, scalar = one.id, time = time) } }
     compose {
       if one.way == .begin {
-        let _ = ring.put(kind = .composing, code = 0, device = 0, value = i32(min(one.id, 255)), time = time)
+        let _ = ring.put(kind = .composing, code = 0, device = 0, value = i32(min(one.id, Devices.composed_most)), time = time)
       } else if one.id < Utf8.scalar_end {
         let _ = ring.put_scalar(kind = .composing, scalar = one.id, time = time)
       }
     }
     letter {
-      if one.id < 128 { let _ = ring.put(kind = .letter, code = u16(one.id), device = 0, value = one.x, time = time) }
+      if one.id < letters_end {
+        let _ = ring.put(kind = .letter, code = u16(one.id), device = 0, value = one.x, time = time)
+      }
     }
     size {
       let _ = ring.put(
@@ -146,14 +153,32 @@ export positional fn hear(h: &State, one: Heard, ring: &Devices.Ring, now: u32) 
 
 positional fn tell_mouse(one: Heard, ring: &Devices.Ring, time: u32) {
   match one.way {
-    move { let _ = ring.put(kind = .pointer, code = 3, device = 0, value = Controls.pair(one.x, one.y), time = time) }
-    place { let _ = ring.put(kind = .pointer, code = 0, device = 0, value = Controls.pair(one.x, one.y), time = time) }
+    move {
+      let value = Controls.pair(one.x, one.y)
+      let _ = ring.put(kind = .pointer, code = u16(Devices.Pointer.motion), device = 0, value = value, time = time)
+    }
+    place {
+      let value = Controls.pair(one.x, one.y)
+      let _ = ring.put(kind = .pointer, code = u16(Devices.Pointer.place), device = 0, value = value, time = time)
+    }
     turn {
       if one.y != 0 {
-        let _ = ring.put(kind = .pointer, code = 1, device = 0, value = clamp(one.y, -1200, 1200), time = time)
+        let _ = ring.put(
+          kind = .pointer,
+          code = u16(Devices.Pointer.wheel),
+          device = 0,
+          value = clamp(one.y, -turn_most, turn_most),
+          time = time,
+        )
       }
       if one.x != 0 {
-        let _ = ring.put(kind = .pointer, code = 2, device = 0, value = clamp(one.x, -1200, 1200), time = time)
+        let _ = ring.put(
+          kind = .pointer,
+          code = u16(Devices.Pointer.wheel_across),
+          device = 0,
+          value = clamp(one.x, -turn_most, turn_most),
+          time = time,
+        )
       }
     }
     begin, end, cancel {
@@ -186,8 +211,8 @@ positional fn hold_gamepad(h: &State, one: Heard, ring: &Devices.Ring, time: u32
       buttons = all,
       left = Controls.pair(one.x, one.y),
       right = Controls.pair(Controls.lower(wrap(i32(one.more))), Controls.upper(wrap(i32(one.more)))),
-      left_trigger = min(u16(one.triggers & 0xFFFF), 32767),
-      right_trigger = min(u16(one.triggers >> 16), 32767),
+      left_trigger = min(u16(one.triggers & 0xFFFF), Controls.full),
+      right_trigger = min(u16(one.triggers >> 16), Controls.full),
     ),
     time,
   )

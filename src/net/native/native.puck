@@ -66,7 +66,14 @@ positional fn space_at(at: ptr, count: u64) -> &[u8] {
   return view_from_pointer(&[u8], at, if at == null then 0 else min(count, greatest(u32)))
 }
 
-positional fn told(count: u64) -> i64 { return i64(min(count, 0x7FFFFFFFFFFFFFFF)) }
+// The greatest number that a [told] can say.
+const most_told: u64 = 0x7FFFFFFFFFFFFFFF
+// 127.0.0.1
+const loopback: u32 = 0x7F000001
+// The most milliseconds of one wait for a connection, behind which the clock is read again.
+const accept_slice = 200
+
+positional fn told(count: u64) -> i64 { return i64(min(count, most_told)) }
 
 fn memory(system: ptr) { Os.open_memory(to = &Pages.System(system)) }
 fn now() -> u64 { return Os.now_ns() }
@@ -145,7 +152,7 @@ fn keep_file(path: ptr, bytes: ptr, count: u64) -> u32 {
 
 fn connect(host: ptr, count: u64, port: u32, until: u64, why: ptr) -> u64 {
   let to = stack([u64; 1])
-  let met = Sockets.connect(host = text(host, count), port = clamp(port, 1, 65535), until = until, to = to)
+  let met = Sockets.connect(host = text(host, count), port = clamp(port, 1, greatest(u16)), until = until, to = to)
   store(u32, why, u32(match met {
       there { Surroundings.Met.there }
       unknown_name { .unknown_name }
@@ -218,8 +225,8 @@ fn hang_up(number: u64) {
 fn listen(port: u32, got: ptr) -> u64 {
   let at = stack(16)
   store(u16, at, 2)
-  store(u16, at + 2, bswap(u16(min(port, 65535))))
-  store(u32, at + 4, bswap(0x7F000001u32))
+  store(u16, at + 2, bswap(u16(min(port, greatest(u16)))))
+  store(u32, at + 4, bswap(loopback))
   let door = Os.listen(at = at)
   if door == 0 { return 0 }
   store(u32, got, bswap(load(u16, at + 2)))
@@ -245,7 +252,7 @@ fn accept(door: u64, until: u64) -> u64 {
       Link(at).socket = one
       return u64(at)
     }
-    let _ = Sockets.ready(s = own.socket, sends = false, until = min(until, Sockets.in_time(200)))
+    let _ = Sockets.ready(s = own.socket, sends = false, until = min(until, Sockets.in_time(accept_slice)))
   }
   return 0
 }

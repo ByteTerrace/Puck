@@ -6,8 +6,9 @@
 /// found without a run ([must]).
 module BeliefPrograms
 import Decisions
-import Sheets
+import Lists
 import Supplies
+import Texts
 
 /// How a program begins that no compiler may take. The code that it has to say stands behind it, if one is known.
 export const must: [u8] = "// Must be refused:"
@@ -19,13 +20,19 @@ const numbers: [[u8]; 4] = ["u8", "u16", "u32", "u64"]
 /// A drawn program.
 export struct Program {
   drawn: Decisions.Decisions
-  sheet: Sheets.Sheet
+  room: Supplies.Supply
+  sheet: Lists.List(u8)
   is_wrong: bool    // Whether it breaks one of its limits.
 }
 
-positional fn say(p: &Program, text: [u8]) { p.sheet.put(text) }
-positional fn number(p: &Program, before: [u8], n: u32) { p.sheet.count(before, n) }
-positional fn letter(p: &Program, of: [u8], nth: u32) { p.sheet.put(if nth < length(of) then of[nth..nth + 1] else "") }
+positional fn say(p: &Program, text: [u8]) { p.room.push_all(&p.sheet, text) }
+positional fn number(p: &Program, before: [u8], n: u32) {
+  p.room.push_all(&p.sheet, before)
+  p.room.push_number(&p.sheet, n)
+}
+positional fn letter(p: &Program, of: [u8], nth: u32) {
+  p.room.push_all(&p.sheet, if nth < length(of) then of[nth..nth + 1] else "")
+}
 
 // Writes the head of a program that is refused with [code] if it is wrong.
 positional fn begin(p: &Program, code: [u8]) {
@@ -468,8 +475,14 @@ positional fn told(kinds: [u32 in 0..9; 6], h: Held) -> u64 {
 
 positional fn put_long(p: &Program, x: u64) {
   say(&p, "0x")
-  p.sheet.hex(wrap(u32(x >> 32)), 8)
-  p.sheet.hex(wrap(u32(x)), 8)
+  p.room.push_all(
+    &p.sheet,
+    Texts.hexadecimal(value = wrap(u32(x >> 32)), least = 8, capitals = true, to = stack([u8; Texts.longest_number])),
+  )
+  p.room.push_all(
+    &p.sheet,
+    Texts.hexadecimal(value = wrap(u32(x)), least = 8, capitals = true, to = stack([u8; Texts.longest_number])),
+  )
 }
 
 positional fn draw_cases(p: &Program) {
@@ -641,7 +654,8 @@ positional fn draw_counts(p: &Program) {
 
 /// Draws a program from the decisions in [Program.drawn], which have begun, and writes it to [Program.sheet].
 export positional fn draw(p: &Program, room: Supplies.Supply) {
-  p.sheet.begin(room)
+  p.room = room
+  p.sheet = Lists.List(memory = [])
   p.is_wrong = p.drawn.is_so(35)
   match p.drawn.below(5) {
     0 { draw_lanes(&p) }

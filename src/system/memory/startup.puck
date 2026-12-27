@@ -33,8 +33,12 @@ export struct Given {
   code: u32 = 0
 }
 
+// By the names of `errno.h`.
+const no_entry: u32 = 2
+const no_such_call: u32 = 38
+
 fn given(start: ptr) -> Given {
-  if start == null { return Given(code = 38) }
+  if start == null { return Given(code = no_such_call) }
   return view_from_pointer([Given], start, 1)[0]
 }
 
@@ -58,7 +62,7 @@ export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
       return told(one[length(name) + 1..] else "", &to)
     }
   }
-  return Services.Answer(code = 2)
+  return Services.Answer(code = no_entry)
 }
 
 export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {

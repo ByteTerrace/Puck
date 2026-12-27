@@ -47,6 +47,9 @@ export struct Press {
   windows: bool
   who: Resources.Identity  /// What a file for Windows says of itself. Set it before [made]; all empty says nothing.
   is_wide: bool
+  /// Whether the code only runs in this process and goes nowhere, as the loops of [Measuring] that hand secrets over as
+  /// if they were none. Then nobody holds it to what is declared of them. Set it before [link_up].
+  stays_here: bool = false
   roots: [[u8]] = []       /// Functions that have code beside those that the first one reaches. Set it before [link_up].
 }
 
@@ -109,7 +112,7 @@ export positional fn link_up(
   for name in p.roots { l.room.push(&first, Merged.symbol_in(&l.room, &m, name)) }
   if not Placing.link(&l, &m, first.used(), p.is_wide, &p.linked, &cache, &told, &by) { return false }
   // Nothing of the program goes out before its bytes hold what was declared.
-  if not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.scratch) { return false }
+  if not p.stays_here and not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.scratch) { return false }
   return Binaries.fill(&l.room, &m, &p.linked, p.windows, false, &image, &told)
 }
 

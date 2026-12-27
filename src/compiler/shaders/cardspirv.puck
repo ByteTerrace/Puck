@@ -1,6 +1,24 @@
-/// The words of SPIR-V 1.6 that shaders are written in: the instructions that CardWords uses, with what stands in
-/// each, and those of GLSL.std.450. An instruction that is not here is written by nothing, and CardRules refuses it.
+/// The words of SPIR-V 1.6 that shaders are written in: the instructions that CardWords uses, with what stands in each,
+/// and those of GLSL.std.450. An instruction that is not here is written by nothing, and CardRules refuses it.
 module CardSpirv
+
+/// What a module begins with: the magic number and the version 1.6 (SPIR-V 1.6 §2.3). The word [bound_word] of the head
+/// is what every id stays below, and the first instruction stands at [header_words].
+export const magic: u32 = 0x07230203
+export const version: u32 = 0x00010600
+export const bound_word = 3
+export const header_words: u32 = 5
+
+/// The storage classes of the push block and of the buffers (§3.7), and the decoration that says a binding (§3.20).
+export const push_constant: u32 = 9
+export const storage_buffer: u32 = 12
+export const at_binding: u32 = 33
+
+/// What one more word adds to the first word of an instruction, whose upper half counts its words.
+export const per_word = 65536
+
+// Every number of an instruction that there is here is at most this.
+const most_number = 255
 
 /// The number of a built-in value (§3.21).
 export enum BuiltIn: u32 {
@@ -231,7 +249,7 @@ const rows: [Row] = [
 ]
 
 // The row of each instruction by its number, from 1, or 0.
-const places: [u8; 256] = [for k in 0..256 {
+const places: [u8; most_number + 1] = [for k in 0..most_number + 1 {
     var found: u8 = 0
     for r in 0..length(rows) { if u16(rows[r].code) == k { found = r + 1 } }
     found
@@ -239,7 +257,7 @@ const places: [u8; 256] = [for k in 0..256 {
 
 /// The name of the instruction [number] in the standard, empty for one that is not here.
 export fn name(number: u32) -> [u8] {
-  if number > 255 { return "" }
+  if number > most_number { return "" }
   let row = rows[places[number] - 1] else { return "" }
   return row.name
 }
@@ -248,13 +266,13 @@ export fn name(number: u32) -> [u8] {
 /// instruction that is not here. The letters are 't' for the id of a type, 'r' for its own id, 'i' for an id, 'l' for a
 /// number and 's' for a text. At the end 'I' stands for any more ids, and 'L' for any more numbers.
 export fn shape(number: u32) -> [u8]? {
-  if number > 255 { return none }
+  if number > most_number { return none }
   let row = rows[places[number] - 1] else { return none }
   return row.shape
 }
 
 /// The first word of an instruction with [operands] words after it.
-export fn head(code: Code, operands: u64) -> u32 { return wrap((operands + 1) * 65536 + u16(code)) }
+export fn head(code: Code, operands: u64) -> u32 { return wrap((operands + 1) * per_word + u16(code)) }
 
 example {
   name(number = 128) == "OpIAdd" and shape(number = 128) == "trii" and shape(number = 57) == none

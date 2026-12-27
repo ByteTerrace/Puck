@@ -1,7 +1,6 @@
 /// The rules that every shader keeps before it reaches a driver (`spec/frame.md` §2), checked on the words themselves.
 /// What is not in CardSpirv is refused, so that a shader has no calls, no remainder with a sign, no arrays of its own
-/// and
-/// no atomics.
+/// and no atomics.
 module CardRules
 import Memory
 import Pir
@@ -128,7 +127,7 @@ positional fn held(math: u32, a: Known, b: Known) -> Known {
 /// Whether the words of the shader [words] keep the rules. If not, [told] says which one it breaks. What is known of
 /// each id takes room from [from].
 export fn check(words: [u32], stage: Pir.Stage, from: &Memory.Source, told: &Texts.Writer) -> bool {
-  let ids = words[3] else 0
+  let ids = words[CardSpirv.bound_word] else 0
   let facts = room([Fact; ids], &from) else {
     say(&told, "FRM01 Out of memory checking the shader.")
     return false
@@ -140,7 +139,7 @@ export fn check(words: [u32], stage: Pir.Stage, from: &Memory.Source, told: &Tex
 positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts.Writer) -> bool {
   let w = stack(Walk)
   w.words = words
-  w.at = 5
+  w.at = CardSpirv.header_words
   let ids = u32(min(length(facts), greatest(u32)))
   for i in 0..length(facts) { facts[i].most = greatest(u32) }
   for _ in 0..greatest(u32) {
@@ -183,22 +182,12 @@ positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts
       let is_signed = code == .s_div
       let still = last.known.has(.constant | .nonzero) and (not is_signed or last.known.has(.not_ones))
       if not still and not last.known.has(if is_signed then .apart else .apart_from_zero) {
-        return breaks(
-          &told,
-          &w,
-          "proved division",
-          "The divisor must exclude zero and, for signed division, -1.",
-        )
+        return breaks(&told, &w, "proved division", "The divisor must exclude zero and, for signed division, -1.")
       }
     }
     if code == .shift_left_logical or code == .shift_right_logical or code == .shift_right_arithmetic {
       if last.most >= (if first.width == 64 then 64 else 32) {
-        return breaks(
-          &told,
-          &w,
-          "proved shift",
-          "The shift count must be less than the bit width.",
-        )
+        return breaks(&told, &w, "proved shift", "The shift count must be less than the bit width.")
       }
     }
   }
@@ -211,15 +200,18 @@ const tried: [u32] = [
   0x07230203, 0x10600, 0, 8, 0, 0x40015, 1, 32, 0, 0x4002B, 1, 2, 5, 0x4002B, 1, 3, 0, 0x4002B, 1, 4, 40
 ]
 
+// Where the instruction behind these begins.
+const behind = length(tried)
+
 // Whether these with an instruction behind them, which begins with [head] and works on [a] and [b], keep the rules.
 positional fn would_keep(head: u32, a: u32, b: u32) -> bool {
-  let words = stack([u32; 26])
+  let words = stack([u32; behind + 5])
   Views.copy_items(to = words, from = tried)
-  words[21] = head
-  words[22] = 1
-  words[23] = 5
-  words[24] = a
-  words[25] = b
+  words[behind] = head
+  words[behind + 1] = 1
+  words[behind + 2] = 5
+  words[behind + 3] = a
+  words[behind + 4] = b
   let facts = stack([Fact; 8])
   let room = stack([u8; 400])
   let told = stack(Texts.Writer(to = room))

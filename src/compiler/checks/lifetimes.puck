@@ -52,6 +52,21 @@ const empty: u32 = SetPools.empty
 // The part of a population with its members (`People.Part`).
 const members_part: u32 = 3
 
+// Where in [Summaries.Entry.rest] the depth stands up to which something is spared, and its bits there.
+const spared_at: u32 = 12
+const spared_field: u64 = 0xF000
+
+// Above these in [Summaries.Entry.rest] stand the steps inside of what was shown, or the number of a site: so many steps
+// fit there.
+const above_flags: u32 = 16
+const inner_steps: u32 = 3
+
+// How many constructs that stand in one another are walked.
+const most_open: u32 = 4096
+
+// The states that are kept for each construct that is open ([Lifetimes.slots]).
+const states_each: u32 = 3
+
 // How often a loop is walked at the most. All that it can add is bits, so it settles long before.
 const most_walks: u32 = 24
 
@@ -322,9 +337,9 @@ positional fn element_step(l: &Lifetimes, types: &Types.Table, v: u32) -> u32 {
   of = asked_here(&l)
   let at = Nosmaller.unconverted(&types, &of, v)
   if let nth = Nosmaller.number(&l.body, at) {
-    return if nth >= 0 and nth < 0xFFF then Abodes.numbered + u32(nth) else Abodes.any_element
+    return if nth >= 0 and nth < Abodes.numbers_apart then Abodes.numbered + u32(nth) else Abodes.any_element
   }
-  return if at < 0x3FFF then Abodes.by_value + at else Abodes.any_element
+  return if at < Abodes.last_by_value then Abodes.by_value + at else Abodes.any_element
 }
 
 // What the place [k] showed when the function was called, or [nowhere] for room that it did not have then. What lies
@@ -838,7 +853,7 @@ positional fn atom_path(types: &Types.Table, type: u32, nth: u32) -> u128 {
   var at = type
   var left = nth
   var path: u128 = 0
-  for _ in 0..8 {
+  for _ in 0..Abodes.path_steps {
     let row = types.row(at)
     if row.is.form == .maybe {
       if left == 0 { break }
@@ -853,7 +868,7 @@ positional fn atom_path(types: &Types.Table, type: u32, nth: u32) -> u128 {
     for k in 0..length(parts) {
       let many = u32(length(types.atoms(parts[k].type)))
       if left < many {
-        path = Abodes.pushed(path, u32(min(k + 1, 0xFFF)))
+        path = Abodes.pushed(path, u32(min(k + 1, Abodes.last_member)))
         next = parts[k].type
         break
       }
@@ -1529,7 +1544,7 @@ positional fn entry_of(l: &Lifetimes, k: u32) -> Summaries.Entry? depth 4 {
   }
   let root = entry_of(&l, base.root) else { return none }
   if root.rest & Summaries.shown != 0 { return Summaries.Entry(outer = root.outer, rest = root.rest | Summaries.deep) }
-  let inner = u64(told(&l, one.path, 3) & 0xFFFFFFFFFFFF) << 16
+  let inner = u64(told(&l, one.path, inner_steps) & 0xFFFFFFFFFFFF) << above_flags
   return Summaries.Entry(outer = root.outer, rest = root.rest | Summaries.shown | inner)
 }
 
@@ -1542,7 +1557,7 @@ positional fn site_of(l: &Lifetimes, k: u32, path: u128) -> Summaries.Entry {
     outer = told(&l, path, most_steps),
     rest = Summaries.outside
         | Summaries.site
-        | (number << 16)
+        | (number << above_flags)
         | (if base.nth & Abodes.still != 0 then Summaries.still else 0),
   )
 }
@@ -1628,7 +1643,7 @@ positional fn say_all(l: &Lifetimes, verb: Summaries.Verb, what: Summaries.Entry
       of.rest = of.rest | Summaries.still
       if verb == .puts and SetPools.without(&l.sets, l.leaving.spent, base.spared) != empty {
         let depth = spared_depth(&l, base.spared, what)
-        if depth > 0 { of.rest = (of.rest & ~u64(0xF000)) | (u64(depth) << 12) }
+        if depth > 0 { of.rest = (of.rest & ~u64(spared_field)) | (u64(depth) << spared_at) }
       }
     }
     of.rest = of.rest | Summaries.present
@@ -1694,7 +1709,7 @@ positional fn marks_ends(l: &Lifetimes) -> bool {
     l.room.push(&of, one)
   }
   let mask = Summaries.where_gives | Summaries.where_fails
-  let flags = mask | Summaries.own | 0xF000
+  let flags = mask | Summaries.own | spared_field
   var is_any = false
   let said = l.said.used()
   for k in 0..length(said) {
@@ -1928,7 +1943,7 @@ positional fn taken(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes
 
 // Whether a caller knows each step of [path] as it is.
 positional fn is_told(l: &Lifetimes, path: u128) -> bool {
-  for k in 0..8u32 {
+  for k in 0..Abodes.path_steps {
     let one = Abodes.step(path, k)
     if one >= Abodes.by_value and told_step(&l, one) == Abodes.any_element { return false }
   }
@@ -2890,7 +2905,7 @@ positional fn still_there(
   set: u32,
 ) -> u32 {
   if one.by.rest & Summaries.still == 0 { return set }
-  let depth = u32((one.by.rest >> 12) & 0xF)
+  let depth = u32((one.by.rest >> spared_at) & 0xF)
   return if depth == 0 then stays(&l, &types, &facts, set)
       else stays_matching(&l, &types, &facts, all, one.what, depth, ended, set)
 }
@@ -2985,7 +3000,9 @@ positional fn puts(
         var is_said = false
         for k in 0..count {
           let one = Summaries.said(all[k])
-          if not is_put(one, which, side) or one.what.rest & Summaries.result == 0 or Summaries.is_empty(one) { continue }
+          if not is_put(one, which, side) or one.what.rest & Summaries.result == 0 or Summaries.is_empty(one) {
+            continue
+          }
           if Abodes.along(way, one.what.outer) == .apart { continue }
           let more = Abodes.rest(way, Abodes.steps(one.what.outer))
           is_said = true
@@ -3110,7 +3127,9 @@ positional fn put_group(
     let one = Summaries.said(all[k] else Modules.Kept())
     let its = noted(&l, group.what + k)
     if Summaries.is_empty(one) { is_all = what.rest & Summaries.sure != 0 }
-    if its == empty or is_no_place or not escapes(&l, its, there) or is_by_address(&types, &m, f, one.by, false) { continue }
+    if its == empty or is_no_place or not escapes(&l, its, there) or is_by_address(&types, &m, f, one.by, false) {
+      continue
+    }
     fault(
       &l,
       Fault(
@@ -3749,7 +3768,7 @@ positional fn sources_in(
   let parts = types.parts(types.row(type).is.parts)
   for nth in 0..u32(length(parts)) {
     if Givers.has_source(&types, parts[nth].type) {
-      sources_in(&l, &types, parts[nth].type, Abodes.pushed(way, nth + 1), left - 1)
+      sources_in(&l, &types, parts[nth].type, Abodes.pushed(way, min(nth + 1, Abodes.last_member)), left - 1)
     }
   }
 }
@@ -4242,7 +4261,7 @@ positional fn plain(
       flow(
         &l,
         step.value,
-        behind(&l, leads(&l, &types, first), u128(min(step.number, 0xFFE) + 1), true),
+        behind(&l, leads(&l, &types, first), u128(min(step.number, Abodes.last_member - 1) + 1), true),
         refs(&l, first),
       )
     }
@@ -4267,7 +4286,7 @@ positional fn plain(
     }
     holding {
       let by = refer(&l, at, types.row(value_of(&l, first).type).is.of)
-      let to = behind(&l, leads(&l, &types, first), u128(Abodes.held + min(step.number, 0xFFF)), true)
+      let to = behind(&l, leads(&l, &types, first), u128(Abodes.held + min(step.number, Abodes.last_member)), true)
       flow(&l, step.value, to, both(&l, refs(&l, first), by))
     }
     load, read, read_acquire { if gives_view { loaded(&l, &types, step.value, leads(&l, &types, first)) } }
@@ -4567,7 +4586,7 @@ positional fn walk_parted(
   end: u32,
   nth: u32,
   facts: &Summaries.Shapes,
-) depth 4096 bound greatest(u32) {
+) depth most_open bound greatest(u32) {
   let begins = stack(State)
   begins = l.now
   let knew = l.knows
@@ -4666,7 +4685,7 @@ positional fn walk_region(
   others: &[Modules.Shown],
   at: u32,
   facts: &Summaries.Shapes,
-) depth 4096 bound greatest(u32) {
+) depth most_open bound greatest(u32) {
   let own = l.body.regions[at] else { return }
   let knew = l.knows
   walk_steps(&l, &types, &m, others, at, own.first, own.end, &facts)
@@ -4683,7 +4702,7 @@ positional fn walk_steps(
   first: u32,
   end: u32,
   facts: &Summaries.Shapes,
-) depth 4096 bound greatest(u32) {
+) depth most_open bound greatest(u32) {
   var k = first
   // Behind a way that leaves nothing is done, by the answers at hand.
   while k < end and l.now.is_reached bound greatest(u32) {
@@ -4736,7 +4755,7 @@ positional fn blocks(
   at: u32,
   step: Core.Step,
   facts: &Summaries.Shapes,
-) depth 4096 bound greatest(u32) {
+) depth most_open bound greatest(u32) {
   let f = m.functions.get(step.number) else { return }
   let rows = rows_at(&l, &types, &m, others, at, step, f, &facts)
   let count = u32(min(length(rows), greatest(u32)))
@@ -4887,7 +4906,7 @@ positional fn construct(
   at: u32,
   step: Core.Step,
   facts: &Summaries.Shapes,
-) depth 4096 bound greatest(u32) {
+) depth most_open bound greatest(u32) {
   if step.op == .call {
     for k in 0..step.operands.count {
       let v = l.body.read(step, k)
@@ -4897,9 +4916,9 @@ positional fn construct(
     return
   }
   if step.count > 0 { forget(&l, step.value, step.count) }
-  let slot = min(l.open, 4096) * 3
+  let slot = min(l.open, most_open) * states_each
   l.slot_of[at] = slot else { return }
-  for k in slot..slot + 3 { if let one = &l.slots[k] { clear(&one) } }
+  for k in slot..slot + states_each { if let one = &l.slots[k] { clear(&one) } }
   l.open += 1 else { return }
   let before = stack(State)
   let split = if step.op == .branch then split_by(&l, l.body.read(step, 0), at) else Truth.unknown
@@ -5002,7 +5021,7 @@ positional fn deepest(body: &Core.Body) -> u32 {
   for region in body.regions {
     var at = region
     var deep: u32 = 1
-    while at.owner != nowhere and deep < 4096 bound 4097 {
+    while at.owner != nowhere and deep < most_open bound most_open + 1 {
       deep += 1
       at = body.regions[at.parent] else { break }
     }

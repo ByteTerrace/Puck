@@ -1,5 +1,6 @@
 /// What there is to say of numbers that somebody took one after another, such as times: the one in the middle, between
 /// which two numbers the middle of others like them lies, and whether two rows of them are apart by more than chance.
+/// [Totals] does for rows that are too long to keep.
 module Samples
 import SplitMix64
 
@@ -206,4 +207,142 @@ example {
   certain(chances = few, share = 0.01) == 1
   certain(chances = few[1..], share = 0.03) == 0
   certain(chances = few[0..0], share = 0.05) == 0 and certain(chances = few, share = 1) == 5
+}
+
+// Welch's t (The Generalization of "Student's" Problem When Several Different Population Variances Are Involved,
+// Biometrika 34, 1947) is worked out exactly, in whole numbers. A row is kept as its count n, the sum S of its values and
+// the sum Q of their squares. With the mean S / n and the variance (n Q - S^2) / (n (n - 1)) of each row,
+//
+//     t^2 = (Sa nb - Sb na)^2 (na - 1) (nb - 1) / ((na Qa - Sa^2) nb^2 (nb - 1) + (nb Qb - Sb^2) na^2 (na - 1))
+//
+// which is one division of two whole numbers. A row has at most 2^24 values below 2^48, so the numerator is below 2^240
+// and the denominator below 2^218, and both fit numbers of 256 bits: the checker proves that, by the ranges of [Totals].
+// Whether |t| is over one of the [bars] is asked of the fraction itself, and only the number that is told is rounded down.
+
+/// The most values that a [Totals] counts.
+export const most_counted: u64 = 1 << 24
+/// The greatest value that a [Totals] takes.
+export const most_value: u64 = (1 << 48) - 1
+const most_sum: u128 = most_counted * most_value
+const most_squares: u128 = most_counted * most_value * most_value
+
+/// What a row of numbers comes to, without the numbers: how many they are, their sum, and the sum of their squares.
+export struct Totals {
+  count: u64 in 0..=most_counted = 0
+  sum: u128 in 0..=most_sum = 0
+  squares: u128 in 0..=most_squares = 0
+}
+
+/// Takes [x] into [to]. Returns `false`, and leaves [to] as it is, if it has [most_counted] values already.
+export fn add(to: &Totals, x: u64 in 0..=most_value) -> bool extra {
+  if to.count >= most_counted { return false }
+  to.count = to.count + 1
+  to.sum = min(to.sum + x, most_sum)
+  to.squares = min(to.squares + u128(x) * x, most_squares)
+  return true
+}
+
+/// Returns what the two rows come to as one, or `none` if that has more than [most_counted] values.
+export fn together(a: Totals, b: Totals) -> Totals? {
+  if a.count + b.count > most_counted { return none }
+  return Totals(
+    count = a.count + b.count,
+    sum = min(a.sum + b.sum, most_sum),
+    squares = min(a.squares + b.squares, most_squares),
+  )
+}
+
+/// The thresholds that [Difference.over] counts, of |t| in hundredths. They are those of dudect (Reparaz, Balasch and
+/// Verbauwhede, "Dude, is my code constant time?", 2017): the paper takes |t| > 4.5 for evidence of a difference, and
+/// its program says "probably not constant time" above 10 and "definitely not" above 500.
+export const bars: [u64; 3] = [450, 1000, 50000]
+
+/// The greatest |t| that is told, in hundredths: beyond that it is as large as it likes.
+export const most_told: u64 = 1000000000
+
+/// How two rows differ.
+export struct Difference {
+  hundredths: u64 in 0..=most_told = 0   /// |t| times 100, rounded down.
+  is_less: bool = false                  /// Whether the first row has the lesser mean, so that t is below 0.
+  over: u32 in 0..=3 = 0                 /// How many of the [bars] |t| is over.
+  apart: u64 = 0                         /// How far the two means are apart, in thousandths,
+  mean: u64 = 0                          /// and the mean of the second row, in thousandths too.
+}
+
+/// Returns Welch's t of the rows [a] and [b], which need not spread alike. It is all zeros for a row of fewer than two
+/// values, which says nothing of its spread, and for two rows of one and the same value.
+export fn difference(a: Totals, b: Totals) -> Difference {
+  if a.count < 2 or b.count < 2 { return Difference() }
+  let na: u256 = a.count
+  let nb: u256 = b.count
+  let left: u256 = a.sum * nb
+  let right: u256 = b.sum * na
+  let is_less = left < right
+  let between: u256 = if is_less then right - left else left - right
+  // n Q - S^2 is n times the sum of the squares of what each value is off the mean, and so never below 0.
+  let da: u256 = max(na * a.squares - a.sum * a.sum, 0)
+  let db: u256 = max(nb * b.squares - b.sum * b.sum, 0)
+  let above: u256 = between * between * (na - 1) * (nb - 1)
+  let below: u256 = da * nb * nb * (nb - 1) + db * na * na * (na - 1)
+  let apart: u64 = clamp(between * 1000 / (na * nb))
+  let mean: u64 = clamp(b.sum * 1000 / nb)
+  if below == 0 {
+    // Each row has one value alone. If these are two, no number is large enough.
+    if above == 0 { return Difference() }
+    return Difference(hundredths = most_told, is_less = is_less, over = 3, apart = apart, mean = mean)
+  }
+  let scaled: u256 = above * 10000
+  var over: u32 in 0..=3 = 0
+  for bar in bars { if scaled > bar * bar * below { over = min(over + 1, 3) } }
+  let squared: u64 = clamp(min(scaled / below, most_told * most_told))
+  let hundredths = min(isqrt(squared), most_told)
+  return Difference(hundredths = hundredths, is_less = is_less, over = over, apart = apart, mean = mean)
+}
+
+// 1, 2, 3 against 4, 5, 6: means of 2 and 5 and variances of 1, so t is -3 / sqrt(2 / 3) = -3.674. Then a row
+// against itself, two that are far apart, and two that have one value each.
+example {
+  let low = stack(Totals)
+  let high = stack(Totals)
+  for x: u64 in 1..=3 { low.add(x) and high.add(x + 3) }
+  low == Totals(count = 3, sum = 6, squares = 14) and high == Totals(count = 3, sum = 15, squares = 77)
+  let t = difference(a = low, b = high)
+  t.hundredths == 367 and t.is_less and t.over == 0 and t.apart == 3000 and t.mean == 5000
+  let back = difference(a = high, b = low)
+  back.hundredths == 367 and not back.is_less
+  difference(a = low, b = low).hundredths == 0
+  let far = difference(a = low, b = Totals(count = 3, sum = 3006, squares = 3012014))
+  far.hundredths == 122474 and far.over == 3 and far.apart == 1000000
+  let one = Totals(count = 4, sum = 8, squares = 16)
+  let other = Totals(count = 4, sum = 12, squares = 36)
+  difference(a = one, b = one).hundredths == 0 and difference(a = one, b = other).over == 3
+  difference(a = Totals(count = 1, sum = 1, squares = 1), b = high) == Difference()
+  together(a = low, b = high) == Totals(count = 6, sum = 21, squares = 91)
+  let full = stack(Totals(count = most_counted))
+  not full.add(1) and full == Totals(count = most_counted) and together(a = full, b = low) == none
+}
+
+// Two parts of a row come to what the row does, and another beginning of the numbers leaves t as it is.
+property(seed: u64, n: u32 in 2..=8, cut: u32 in 0..=8, from: u64 in 0..=1000000) {
+  let a = stack(Totals)
+  let b = stack(Totals)
+  let far = stack(Totals)
+  let back = stack(Totals)
+  let front = stack(Totals)
+  let rest = stack(Totals)
+  for k in 0..n {
+    let one = SplitMix64.at(seed = seed, index = k) % 1000
+    let other = SplitMix64.at(seed = seed, index = 8 + k) % 1000 + 300
+    let _ = far.add(one + from)
+    let _ = back.add(other + from)
+    a.add(one) and b.add(other)
+    if k < cut { let _ = front.add(one) } else { let _ = rest.add(one) }
+  }
+  together(a = front, b = rest) == a
+  let is = difference(a = a, b = b)
+  let moved = difference(a = far, b = back)
+  moved.hundredths == is.hundredths
+      and moved.is_less == is.is_less
+      and moved.over == is.over
+      and moved.apart == is.apart
 }

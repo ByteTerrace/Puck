@@ -69,7 +69,10 @@ positional fn words(to: &[u64; priced], n: u64 in 0..=priced, seed: u64) -> [u64
   return to[0..n]
 }
 
-positional fn texts(to: &[u8; 1216], n: u64 in 0..=1216, seed: u64) -> [u8] {
+// The most digits of a text that a `workload` reads: groups of [digits] for as many words as it prices.
+const priced_digits = priced * digits
+
+positional fn texts(to: &[u8; priced_digits], n: u64 in 0..=priced_digits, seed: u64) -> [u8] {
   for i in 0..n { to[i] = '0' + SplitMix64.at(seed = seed, index = i) % 10 }
   return to[0..n]
 }
@@ -1294,13 +1297,16 @@ positional fn add_upper(to: &[u64], x: [u64], y: [u64], from: u64) {
 // A number of eight digits is less than this.
 const eight_digits: u64 = 100000000
 
+// The digits of a group in front of its two times eight.
+const group_head = digits - 2 * size(u64)
+
 // Writes a group of [digits] digits, with zeros in front.
-positional fn write_group(to: &[u8; 19], n: u64) {
+positional fn write_group(to: &[u8; digits], n: u64) {
   let upper_part = n / (eight_digits * eight_digits)
   let rest = n % (eight_digits * eight_digits)
   store(u32, to[0..4], wrap(u32(AsciiWords.digits_of(upper_part) >> 40)))
-  store(u64, to[3..11], AsciiWords.digits_of(rest / eight_digits))
-  store(u64, to[11..19], AsciiWords.digits_of(rest % eight_digits))
+  store(u64, to[group_head..group_head + size(u64)], AsciiWords.digits_of(rest / eight_digits))
+  store(u64, to[group_head + size(u64)..digits], AsciiWords.digits_of(rest % eight_digits))
 }
 
 // Writes the digits of the number that [f] is as a fraction of 10^(19 m), for m groups of [digits] digits. The words

@@ -15,6 +15,10 @@ const lowest: u64 = 0x8000000000000000
 const floor_fixed: u64 = 0x8000000000000001
 const most_32: u64 = 0x7FFFFFFF
 const lowest_32: u64 = 0xFFFFFFFF80000001
+// The furthest that a number lies from 0 for [rounded_near].
+const most_near = 1 << 62
+// The least `i64`, which is also the least of a fixed-point number that is written as it is.
+const least_word: i128 = -0x8000000000000000
 
 positional fn is_fixed(kind: Kinds.Kind) -> bool { return kind.sort() == .fixed }
 
@@ -166,7 +170,7 @@ positional fn by_powers(
     return fixed_ends(&s, scaled(&s, x, by), kind)
   }
   let by = (down - up) & 63
-  let made = if size_of_most(range) <= 1 << 62 then rounded_near(&s, x, by) else rounded(&s, x, by, false)
+  let made = if size_of_most(range) <= most_near then rounded_near(&s, x, by) else rounded(&s, x, by, false)
   if IselRanges.fits(i128(range.low >> by), i128(range.high >> by) + 1, kind) { return made }
   return fixed_ends(&s, made, kind)
 }
@@ -182,12 +186,12 @@ positional fn fixed_product(
 ) -> Lir.Arg {
   let x = s.whole(a, if first == .fixed32 then .i32 else .i64)
   let y = s.whole(b, if second == .fixed32 then .i32 else .i64)
-  let bits: u32 = if first == .unit64 or second == .unit64 then 62 else 16
+  let bits: u32 = if first == .unit64 or second == .unit64 then Bits.unit64_fraction else Bits.fixed64_fraction
   if let up = shift_of(reach.second) { return by_powers(&s, x, reach.first, up, bits, kind) }
   if let up = shift_of(reach.first) { return by_powers(&s, y, reach.second, up, bits, kind) }
   // A product that stays within 62 bits is one instruction, and rounding it cannot overflow.
   let far = u128(size_of_most(reach.first)) * u128(size_of_most(reach.second))
-  if far <= 1u128 << 62 {
+  if far <= most_near {
     let made = rounded_near(&s, s.make(Lir.Ins(op = .multiply), [x, y]), bits)
     let end: i128 = i128(far >> bits) + 1
     if IselRanges.fits(0 - end, end, kind) { return made }
@@ -286,7 +290,9 @@ positional fn quotient(
   if kind.is_integer() and not kind.is_signed() and b.what == .number {
     let d = b.number & high_end(kind)
     // The rest of a division by a power of two is the bits below it.
-    if d != 0 and d & wrap(d - 1) == 0 and op == .remainder and d <= most_32 { return s.alu(4, 8, a, Lir.number(d - 1)) }
+    if d != 0 and d & wrap(d - 1) == 0 and op == .remainder and d <= most_32 {
+      return s.alu(4, 8, a, Lir.number(d - 1))
+    }
     if d != 0 {
       let q = by_unsigned(&s, a, d, kind.bytes())
       if op == .divide { return q }
@@ -296,11 +302,7 @@ positional fn quotient(
   let first = s.code.word(&s.room)
   let rest = s.code.word(&s.room)
   // Numbers of less than 4 bytes are divided in 4, where no quotient of theirs is too large.
-  let ins = Lir.Ins(
-    op = .divide,
-    size = Leaves.size_of(kind),
-    signed = kind.is_signed(),
-  )
+  let ins = Lir.Ins(op = .divide, size = Leaves.size_of(kind), signed = kind.is_signed())
   s.put(ins, [first, rest], [a, b])
   return if op == .divide then first else rest
 }
@@ -323,7 +325,8 @@ export positional fn binary(
     add { add_or_subtract(&s, 0, mode, kind, a, b, reach) }
     subtract { add_or_subtract(&s, 5, mode, kind, a, b, reach) }
     multiply {
-      if is_fixed(kind) then fixed_product(&s, kind, first, second, a, b, reach) else product(&s, mode, kind, a, b, reach)
+      if is_fixed(kind) then fixed_product(&s, kind, first, second, a, b, reach)
+          else product(&s, mode, kind, a, b, reach)
     }
     divide, remainder { quotient(&s, op, kind, a, b, reach) }
     least, greatest {
@@ -339,11 +342,7 @@ export positional fn binary(
     }
     shift_right { s.shifted(if signed then 2 else 1, size, a, b) }
     rotate_left, rotate_right {
-      let ins = Lir.Ins(
-        op = .rotate,
-        size = size,
-        member = if op == .rotate_left then 0 else 1,
-      )
+      let ins = Lir.Ins(op = .rotate, size = size, member = if op == .rotate_left then 0 else 1)
       s.make(ins, [a, b])
     }
     deposit { s.make(Lir.Ins(op = .deposit, size = size), [a, b]) }
@@ -455,7 +454,7 @@ export positional fn converted(
     return s.extend(a, to.bytes(), to.is_signed(), 4)
   }
   if op == .raw {
-    if to == .fixed64 and (from.sort() == .floating or had_range.low == -0x8000000000000000) {
+    if to == .fixed64 and (from.sort() == .floating or had_range.low == least_word) {
       return s.select(Lir.Ins(cond = .less), a, Lir.number(floor_fixed), Lir.number(floor_fixed), a)
     }
     return a
@@ -490,14 +489,14 @@ export positional fn converted(
   }
   if from == .snorm16 {
     let x = s.extend(a, 2, true, 8)
-    let low = wrap(0u64 - 32767)
+    let low = wrap(0u64 - IselFloats.snorm_most)
     let held = s.select(Lir.Ins(cond = .less), x, Lir.number(low), Lir.number(low), x)
     let up = s.shifted(0, 8, held, Lir.number(16))
-    // No quotient lies halfway, since 32767 is odd: half of it on the side of the number rounds it.
+    // No quotient lies halfway, since [IselFloats.snorm_most] is odd: half of it on the side of the number rounds it.
     let side = s.shifted(2, 8, up, Lir.number(63))
-    let half = s.alu(5, 8, s.alu(6, 8, side, Lir.number(16383)), side)
+    let half = s.alu(5, 8, s.alu(6, 8, side, Lir.number(IselFloats.snorm_most / 2)), side)
     let sum = s.alu(0, 8, up, half)
-    if let q = by_constant(&s, sum, 32767) { return q }
+    if let q = by_constant(&s, sum, IselFloats.snorm_most) { return q }
     s.refuse(.kind)
     return sum
   }

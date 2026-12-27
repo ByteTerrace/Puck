@@ -35,9 +35,17 @@ const holds: Services.Startup = Services.Startup(
 
 export fn rules() -> Paths.Rules { return .linux }
 
+// The numbers of Linux (errno.h) and of `VirtualAlloc` and `VirtualFree` (memoryapi.h).
+const eio = 5
+const not_supported: u32 = 95
+const mem_reserve = 0x2000
+const mem_release = 0x8000
+const millisecond_ns = 1000000
+const most_reserved = 1 << 40   // bytes, more than a page can have
+
 positional fn told(number: i64) -> Services.Answer {
   if number >= 0 { return Services.Answer(value = u64(number)) }
-  return Services.Answer(code = u32(-number) else 5)
+  return Services.Answer(code = u32(-number) else eio)
 }
 
 export fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
@@ -55,7 +63,7 @@ export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
   return Services.Answer(value = 1)
 }
 
-export fn own_path(start: ptr, to: &[u8]) -> Services.Answer { return Services.Answer(code = 95) }
+export fn own_path(start: ptr, to: &[u8]) -> Services.Answer { return Services.Answer(code = not_supported) }
 
 export fn random(to: &[u8]) -> u32 {
   chance(to = address(to), count = length(to))
@@ -65,7 +73,7 @@ export fn random(to: &[u8]) -> u32 {
 cell sleeping
 
 export fn pause(milliseconds: u32) {
-  let _ = wait(at = address(sleeping), expected = 0, time = u64(milliseconds) * 1000000)
+  let _ = wait(at = address(sleeping), expected = 0, time = u64(milliseconds) * millisecond_ns)
 }
 
 export fn now() -> u64 { return now_of_page() }
@@ -96,7 +104,7 @@ fn space() -> &[Memory] where length(result) == 1 {
 
 /// Reserves [bytes] bytes, which can be used at once and are zero, or returns null. For the stacks of `Threads`.
 export fn reserve(bytes: u64) -> ptr {
-  if bytes > 1 << 40 { return null }
+  if bytes > most_reserved { return null }
   let got = space()[0].space.take(bytes = bytes, grow = (end) { grow_to(end = end) != 0 }) else { return null }
   Bytes.fill(to = ptr(got.at), value = 0, count = got.used)
   return ptr(got.at)
@@ -106,10 +114,10 @@ export fn reserve(bytes: u64) -> ptr {
 // can be used, and is zero where nobody wrote. [Pages.System.flat] says so to whoever would reserve much.
 foreign sysv {
   fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
-    return if kind & 0x2000 != 0 then reserve(bytes = bytes) else at
+    return if kind & mem_reserve != 0 then reserve(bytes = bytes) else at
   }
   fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
-    if kind & 0x8000 != 0 {
+    if kind & mem_release != 0 {
       let _ = space()[0].space.give_back(at = u64(at))
     } else {
       Bytes.fill(to = at, value = 0, count = bytes)

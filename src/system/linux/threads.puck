@@ -18,6 +18,18 @@ const holds: Services.Threads = Services.Threads(start = start, wait = wait, wak
 
 foreign puck { fn body(given: ptr) -> u32 }
 
+// The numbers of Linux (errno.h, futex.h).
+const enomem = 12
+const etimedout = 110
+const futex_wait = 0
+const futex_wake = 1
+const futex_private_flag = 128
+
+const int_max = greatest(i32)
+const second_ns = 1000000000
+const stack_least = 1 << 17      // bytes
+const attributes_bytes = 64      // `pthread_attr_t` has 56 bytes on x86-64 and 64 on ARM64.
+
 struct Begun { work: ptr given: ptr }
 
 foreign sysv {
@@ -32,15 +44,15 @@ foreign sysv {
 
 export fn start(work: ptr, given: ptr, stack: u64) -> u32 {
   let block = c_malloc(bytes = size(Begun))
-  if block == null { return 12 }
+  if block == null { return enomem }
   let own = &Begun(block)
   own.work = work
   own.given = given
-  let attributes = stack(64)      // `pthread_attr_t` has 56 bytes on x86-64 and 64 on ARM64.
+  let attributes = stack(attributes_bytes)
   let thread = stack([0u64])
   var code = c_attr_init(attributes = attributes)
   if code == 0 {
-    code = c_attr_setstacksize(attributes = attributes, size = max(stack, 1 << 17))
+    code = c_attr_setstacksize(attributes = attributes, size = max(stack, stack_least))
     if code == 0 {
       code = c_create(thread = address(thread), attributes = attributes, start = address(thread_start), given = block)
     }
@@ -58,10 +70,19 @@ export fn start(work: ptr, given: ptr, stack: u64) -> u32 {
 const futex: i64 = 202
 
 export fn wait(at: ptr, expected: u32, time: u64) -> bool {
-  let until = stack([i64(min(time / 1000000000, 0x7FFFFFFF)), i64(time % 1000000000)])
-  // FUTEX_WAIT_PRIVATE
-  let done = c_syscall(futex, at, 128, expected, if time == greatest(u64) then null else address(until), 0, 0)
-  return done == 0 or load(i32, c_errno()) != 110      // ETIMEDOUT
+  let until = stack([i64(min(time / second_ns, int_max)), i64(time % second_ns)])
+  let done = c_syscall(
+    futex,
+    at,
+    futex_wait | futex_private_flag,
+    expected,
+    if time == greatest(u64) then null else address(until),
+    0,
+    0,
+  )
+  return done == 0 or load(i32, c_errno()) != etimedout
 }
 
-export fn wake(at: ptr, count: u32) { let _ = c_syscall(futex, at, 129, min(count, 0x7FFFFFFF), 0, 0, 0) }
+export fn wake(at: ptr, count: u32) {
+  let _ = c_syscall(futex, at, futex_wake | futex_private_flag, min(count, int_max), 0, 0, 0)
+}

@@ -8,7 +8,6 @@
 module RowPrograms
 import Decisions
 import Lists
-import Sheets
 import Supplies
 import Texts
 
@@ -570,8 +569,8 @@ export struct Program {
   b: u32
   m: u32
   d: u32
-  body: Sheets.Sheet
-  sheet: Sheets.Sheet
+  body: Lists.List(u8)
+  sheet: Lists.List(u8)
 }
 
 // ---- Numbers. Each lies in 64 bits, with its sign carried on if it has one.
@@ -587,13 +586,13 @@ positional fn highest(p: &Program) -> u64 {
   return if p.signed then (greatest(u64) >> 1) >> (64 - max(p.bits, 1)) else cut(&p, greatest(u64))
 }
 
-positional fn put_number(p: &Program, to: &Sheets.Sheet, a: u64) {
+positional fn put_number(p: &Program, to: &Lists.List(u8), a: u64) {
   let digits = stack([u8; Texts.longest_number])
   if p.signed and a >> 63 == 1 {
-    to.put("-")
-    to.put(Texts.decimal(wrap(0 - a), digits))
+    p.room.push_all(&to, "-")
+    p.room.push_all(&to, Texts.decimal(wrap(0 - a), digits))
   } else {
-    to.put(Texts.decimal(a, digits))
+    p.room.push_all(&to, Texts.decimal(a, digits))
   }
 }
 
@@ -609,7 +608,10 @@ positional fn draw_number(p: &Program) -> u64 {
   return cut(&p, (u64(high) << 32) | u64(p.drawn.word()))
 }
 
-positional fn put_type(p: &Program, to: &Sheets.Sheet) { to.count(if p.signed then "i" else "u", p.bits) }
+positional fn put_type(p: &Program, to: &Lists.List(u8)) {
+  p.room.push_all(&to, if p.signed then "i" else "u")
+  p.room.push_number(&to, p.bits)
+}
 
 positional fn is_so(p: &Program, order: u32, a: u64, b: u64) -> bool {
   return match order {
@@ -739,92 +741,95 @@ positional fn spell(p: &Program, one: Row, text: [u8], level: u32 in 0..=1) dept
   var is_code = false
   for c in text {
     if not is_code {
-      if c == '#' { is_code = true } else { p.room.push(&p.body.text, c) }
+      if c == '#' { is_code = true } else { p.room.push(&p.body, c) }
       continue
     }
     is_code = false
     if c == 'a' {
-      to.put("a")
+      p.room.push_all(&to, "a")
     } else if c == 'b' {
-      to.put("b")
+      p.room.push_all(&to, "b")
       p.uses_b = true
     } else if c == 'm' {
-      to.put("min(length(a), length(b))")
+      p.room.push_all(&to, "min(length(a), length(b))")
       p.uses_b = true
     } else if c == 't' {
       put_type(&p, &p.body)
     } else if c == 'Q' {
-      to.count("", queue_size)
+      p.room.push_number(&to, queue_size)
     } else if c == 'k' {
       put_k(&p, one)
     } else if c == 'q' {
-      to.put(orders[one.order])
+      p.room.push_all(&to, orders[one.order])
       put_k(&p, one)
-      if one.order == 6 { to.put(" != 0") }
-      if one.order == 7 { to.put(" == 0") }
+      if one.order == 6 { p.room.push_all(&to, " != 0") }
+      if one.order == 7 { p.room.push_all(&to, " == 0") }
     } else if c == 'r' {
-      to.put(orders[one.order])
+      p.room.push_all(&to, orders[one.order])
     } else if c == 'z' {
-      if one.order == 6 { to.put(" != 0") }
-      if one.order == 7 { to.put(" == 0") }
+      if one.order == 6 { p.room.push_all(&to, " != 0") }
+      if one.order == 7 { p.room.push_all(&to, " == 0") }
     } else if c == 'd' {
       if one.is_far_open {
-        to.put("d")
+        p.room.push_all(&to, "d")
         p.uses_d = true
       } else {
-        to.count("", one.far)
+        p.room.push_number(&to, one.far)
       }
     } else if c == 'g' {
-      to.count("", one.fixed)
+      p.room.push_number(&to, one.fixed)
     } else if c == 'i' {
-      to.count(if one.is_behind then "i64(l.count) - " else "", one.fixed)
+      p.room.push_all(&to, if one.is_behind then "i64(l.count) - " else "")
+      p.room.push_number(&to, one.fixed)
     } else if c == 'l' or c == 'h' {
       let is_first = is_less(&p, one.k, p.hit) == (c == 'l')
       put_number(&p, &p.body, if is_first then one.k else p.hit)
     } else if c == 'p' {
-      to.count(if p.signed then "i" else "u", 2 * p.bits)
+      p.room.push_all(&to, if p.signed then "i" else "u")
+      p.room.push_number(&to, 2 * p.bits)
     } else if c == 'u' {
-      to.put(if p.signed then "i64" else "u64")
+      p.room.push_all(&to, if p.signed then "i64" else "u64")
     } else if c == 'n' {
-      to.count("", p.bits)
+      p.room.push_number(&to, p.bits)
     } else if c == 's' {
-      to.count("", shift_of(&p, one))
+      p.room.push_number(&to, shift_of(&p, one))
     } else if c == 'o' {
-      to.count("", sat(p.bits - shift_of(&p, one)))
+      p.room.push_number(&to, sat(p.bits - shift_of(&p, one)))
     } else if c == 'x' {
-      to.count("", sat(p.bits - 1))
+      p.room.push_number(&to, sat(p.bits - 1))
     } else if c == 'y' {
       put_number(&p, &p.body, divisor_of(one))
     } else if c == '1' or c == '2' or c == '4' {
       put_number(&p, &p.body, cut(&p, swapped_by(c)))
     } else if c == 'e' {
-      to.count("", one.wheel)
+      p.room.push_number(&to, one.wheel)
     } else if c == 'f' {
-      to.count("", sat(one.wheel - 1))
+      p.room.push_number(&to, sat(one.wheel - 1))
     } else if c == 'N' {
-      to.count("", one.spun)
+      p.room.push_number(&to, one.spun)
     } else if c == 'j' {
       if level == 0 { spell(&p, one, picks[one.pick], 1) }
     } else if c == 'B' {
       if level == 0 { spell(&p, one, beats[one.pick % 4], 1) }
     } else if c == 'M' {
-      to.count("", beat_bits(one))
+      p.room.push_number(&to, beat_bits(one))
     } else if c == 'R' {
-      to.count("", one.fixed & beat_bits(one))
+      p.room.push_number(&to, one.fixed & beat_bits(one))
     } else if c == 'S' {
-      to.count("", one.fixed % 6)
+      p.room.push_number(&to, one.fixed % 6)
     } else if c == 'K' or c == 'L' or c == 'O' {
       put_number(&p, &p.body, if c == 'K' then one.k else if c == 'L' then p.hit else third_of(&p, one))
     } else if c == 'X' {
-      to.count(if one.other_signed then "i" else "u", other_bits(one))
+      p.room.push_all(&to, if one.other_signed then "i" else "u")
+      p.room.push_number(&to, other_bits(one))
     } else if c == 'C' {
-      to.count("", max(p.longest, 1))
+      p.room.push_number(&to, max(p.longest, 1))
     } else if c == 'E' {
-      to.count("", other_bits(one) / 2)
+      p.room.push_number(&to, other_bits(one) / 2)
     } else if c == 'G' {
-      to.count("", spread_of(one))
+      p.room.push_number(&to, spread_of(one))
     } else if c == 'V' {
-      to.count("", 1 + one.fixed % 7)
+      p.room.push_number(&to, 1 + one.fixed % 7)
     } else if c == 'W' {
       if level == 0 { spell(&p, one, widens[one.puts], 1) }
     } else if c == 'T' {
@@ -850,7 +855,7 @@ positional fn shift_of(p: &Program, one: Row) -> u32 { return 1 + one.fixed % (m
 
 positional fn put_k(p: &Program, one: Row) {
   if one.is_open {
-    p.body.put("k")
+    p.room.push_all(&p.body, "k")
     p.uses_k = true
   } else {
     put_number(&p, &p.body, one.k)
@@ -950,7 +955,7 @@ positional fn write_row(p: &Program, number: u32, one: Row) -> Uses {
   p.uses_b = false
   p.uses_k = false
   p.uses_d = false
-  p.body.begin(p.room)
+  p.body = Lists.List(memory = [])
   let shape = first(for it in shapes where it.does == one.does) else shapes[0]
   spell(&p, one, shape.text, 0)
   let own = u8(one.does)
@@ -963,61 +968,75 @@ positional fn write_row(p: &Program, number: u32, one: Row) -> Uses {
   if own >= u8(Does.bytes_equal) and own <= u8(Does.bytes_copy) { p.uses_views = true }
   if one.does == .bits_back { p.uses_bits = true }
   let to = &p.sheet
-  to.count("fn f", number)
-  to.put(if is_writer(one.does) then "(a: &[" else "(a: [")
+  p.room.push_all(&to, "fn f")
+  p.room.push_number(&to, number)
+  p.room.push_all(&to, if is_writer(one.does) then "(a: &[" else "(a: [")
   put_type(&p, &p.sheet)
   if p.uses_b {
-    to.put("], b: [")
+    p.room.push_all(&to, "], b: [")
     put_type(&p, &p.sheet)
   }
-  to.put("]")
+  p.room.push_all(&to, "]")
   if p.uses_k {
-    to.put(", k: ")
+    p.room.push_all(&to, ", k: ")
     put_type(&p, &p.sheet)
   }
-  if p.uses_d { to.put(", d: u32") }
-  to.put(") -> u32 {\n  ")
-  to.put(p.body.text.used())
-  to.put("\n}\n")
+  if p.uses_d { p.room.push_all(&to, ", d: u32") }
+  p.room.push_all(&to, ") -> u32 {\n  ")
+  p.room.push_all(&to, p.body.used())
+  p.room.push_all(&to, "\n}\n")
   return Uses(b = p.uses_b, k = p.uses_k, d = p.uses_d)
 }
 
 positional fn put_rule(p: &Program, name: [u8], add: u32, of: Rule) {
   let to = &p.sheet
-  to.put("    let ")
-  to.put(name)
-  to.put(" = ")
-  if add != 0 { to.count("", add) }
-  to.count(if add != 0 then " + wrap(t * " else "wrap(t * ", of.by)
-  to.count(" + ", of.from)
-  to.count(") % ", of.under)
-  to.put("\n")
+  p.room.push_all(&to, "    let ")
+  p.room.push_all(&to, name)
+  p.room.push_all(&to, " = ")
+  if add != 0 { p.room.push_number(&to, add) }
+  p.room.push_all(&to, if add != 0 then " + wrap(t * " else "wrap(t * ")
+  p.room.push_number(&to, of.by)
+  p.room.push_all(&to, " + ")
+  p.room.push_number(&to, of.from)
+  p.room.push_all(&to, ") % ")
+  p.room.push_number(&to, of.under)
+  p.room.push_all(&to, "\n")
 }
 
 positional fn put_fill(p: &Program, name: [u8], further: u32) {
   let to = &p.sheet
-  to.count("    for i: u32 in 0..", p.buffer)
-  to.count(" {\n      let c: u32 = wrap(i * ", p.fill.by)
-  to.count(" + t * ", p.fill.under)
-  to.count(" + ", wrap(p.fill.from + further * p.fill.by))
-  to.put(")\n      ")
-  to.put(name)
-  to.put(if p.has_ends then "[i] = if (c & 12) == 0 then edges[(c >> 4) & 7] else wrap(" else "[i] = wrap(")
+  p.room.push_all(&to, "    for i: u32 in 0..")
+  p.room.push_number(&to, p.buffer)
+  p.room.push_all(&to, " {\n      let c: u32 = wrap(i * ")
+  p.room.push_number(&to, p.fill.by)
+  p.room.push_all(&to, " + t * ")
+  p.room.push_number(&to, p.fill.under)
+  p.room.push_all(&to, " + ")
+  p.room.push_number(&to, wrap(p.fill.from + further * p.fill.by))
+  p.room.push_all(&to, ")\n      ")
+  p.room.push_all(&to, name)
+  p.room.push_all(
+    &to,
+    if p.has_ends then "[i] = if (c & 12) == 0 then edges[(c >> 4) & 7] else wrap(" else "[i] = wrap(",
+  )
   put_type(&p, &p.sheet)
-  to.count("(((c >> ", p.fill_shift)
-  to.count(") & ", p.fill_mask)
-  to.count(") | ", p.fill_or)
-  to.put(") * ")
+  p.room.push_all(&to, "(((c >> ")
+  p.room.push_number(&to, p.fill_shift)
+  p.room.push_all(&to, ") & ")
+  p.room.push_number(&to, p.fill_mask)
+  p.room.push_all(&to, ") | ")
+  p.room.push_number(&to, p.fill_or)
+  p.room.push_all(&to, ") * ")
   put_number(&p, &p.sheet, p.spread)
-  to.put(")\n    }\n")
+  p.room.push_all(&to, ")\n    }\n")
 }
 
 positional fn put_hit(p: &Program, name: [u8], place: [u8]) {
   let to = &p.sheet
-  to.put(name)
-  to.put("[")
-  to.put(place)
-  to.put("] = ")
+  p.room.push_all(&to, name)
+  p.room.push_all(&to, "[")
+  p.room.push_all(&to, place)
+  p.room.push_all(&to, "] = ")
   put_number(&p, &p.sheet, p.hit)
 }
 
@@ -1029,63 +1048,73 @@ positional fn put_calls(p: &Program, uses: [Uses], before: [u8]) -> bool {
     let own = uses[k]
     let row = p.rows.get(k) else { break }
     writes = writes or is_writer(row.does)
-    to.put(before)
-    to.count("h = wrap(h * 31 + f", k)
-    to.put("(a = a")
-    if own.b { to.put(", b = b") }
-    if own.k { to.put(", k = k") }
-    if own.d { to.put(", d = d") }
-    to.put("))\n")
+    p.room.push_all(&to, before)
+    p.room.push_all(&to, "h = wrap(h * 31 + f")
+    p.room.push_number(&to, k)
+    p.room.push_all(&to, "(a = a")
+    if own.b { p.room.push_all(&to, ", b = b") }
+    if own.k { p.room.push_all(&to, ", k = k") }
+    if own.d { p.room.push_all(&to, ", d = d") }
+    p.room.push_all(&to, "))\n")
   }
   return writes
 }
 
 // Takes each element into `h`, behind the head of a loop in [before].
 positional fn put_sum(p: &Program, before: [u8]) {
-  p.sheet.put(before)
-  p.sheet.put(if p.bits == 64 then " { h = wrap((h * 31 + wrap(u32(z))) * 31 + wrap(u32(z >> 32))) }\n"
-      else " { h = wrap(h * 31 + wrap(u32(z))) }\n")
+  p.room.push_all(&p.sheet, before)
+  p.room.push_all(
+    &p.sheet,
+    if p.bits == 64 then " { h = wrap((h * 31 + wrap(u32(z))) * 31 + wrap(u32(z >> 32))) }\n"
+        else " { h = wrap(h * 31 + wrap(u32(z))) }\n",
+  )
 }
 
 // A `property` that has the functions say the same of views that begin or end where memory does, with pages that are not
 // there beside them, and of copies in the middle of buffers.
 positional fn write_property(p: &Program, uses: [Uses]) {
   let to = &p.sheet
-  to.put("fn each(a: &[")
+  p.room.push_all(&to, "fn each(a: &[")
   put_type(&p, &p.sheet)
-  to.put("], b: [")
+  p.room.push_all(&to, "], b: [")
   put_type(&p, &p.sheet)
-  to.put("], k: ")
+  p.room.push_all(&to, "], k: ")
   put_type(&p, &p.sheet)
-  to.put(", d: u32) -> u32 {\n  var h: u32 = 0\n")
+  p.room.push_all(&to, ", d: u32) -> u32 {\n  var h: u32 = 0\n")
   let _ = put_calls(&p, uses, "  ")
   put_sum(&p, "  for z in a")
-  to.put("  return h\n}\nproperty(")
+  p.room.push_all(&to, "  return h\n}\nproperty(")
   for k in 0..2 {
-    to.put(if k == 0 then "a: [" else "b: [")
+    p.room.push_all(&to, if k == 0 then "a: [" else "b: [")
     put_type(&p, &p.sheet)
-    to.count("; ", p.longest)
-    to.count(if k == 0 then "], n: u32 in 0..=" else "], m: u32 in 0..=", p.longest)
-    to.put(", ")
+    p.room.push_all(&to, "; ")
+    p.room.push_number(&to, p.longest)
+    p.room.push_all(&to, if k == 0 then "], n: u32 in 0..=" else "], m: u32 in 0..=")
+    p.room.push_number(&to, p.longest)
+    p.room.push_all(&to, ", ")
   }
-  to.put("ends: bool, k: ")
+  p.room.push_all(&to, "ends: bool, k: ")
   put_type(&p, &p.sheet)
-  to.put(", d: u32 in 0..=40) {\n")
+  p.room.push_all(&to, ", d: u32 in 0..=40) {\n")
   for k in 0..2 {
-    to.put(if k == 0 then "  let x = view_from_pointer(&[" else "  let y = view_from_pointer([")
+    p.room.push_all(&to, if k == 0 then "  let x = view_from_pointer(&[" else "  let y = view_from_pointer([")
     put_type(&p, &p.sheet)
-    to.put(if k == 0 then "], address(a) + (if ends then " else "], address(b) + (if ends then ")
-    to.count("", p.longest)
-    to.put(if k == 0 then " - n else 0) * size(" else " - m else 0) * size(")
+    p.room.push_all(&to, if k == 0 then "], address(a) + (if ends then " else "], address(b) + (if ends then ")
+    p.room.push_number(&to, p.longest)
+    p.room.push_all(&to, if k == 0 then " - n else 0) * size(" else " - m else 0) * size(")
     put_type(&p, &p.sheet)
-    to.put(if k == 0 then "), n)\n" else "), m)\n")
-    to.put(if k == 0 then "  let one = stack([" else "  let two = stack([")
+    p.room.push_all(&to, if k == 0 then "), n)\n" else "), m)\n")
+    p.room.push_all(&to, if k == 0 then "  let one = stack([" else "  let two = stack([")
     put_type(&p, &p.sheet)
-    to.count("; ", wrap(p.longest + 16))
-    to.put(if k == 0 then "])\n  let u = &one[3..3 + n]\n  for i in 0..n { u[i] = x[i] }\n"
-        else "])\n  let v = &two[5..5 + m]\n  for i in 0..m { v[i] = y[i] }\n")
+    p.room.push_all(&to, "; ")
+    p.room.push_number(&to, wrap(p.longest + 16))
+    p.room.push_all(
+      &to,
+      if k == 0 then "])\n  let u = &one[3..3 + n]\n  for i in 0..n { u[i] = x[i] }\n"
+          else "])\n  let v = &two[5..5 + m]\n  for i in 0..m { v[i] = y[i] }\n",
+    )
   }
-  to.put("  each(a = u, b = v, k = k, d = d) == each(a = x, b = y, k = k, d = d)\n}\n")
+  p.room.push_all(&to, "  each(a = u, b = v, k = k, d = d) == each(a = x, b = y, k = k, d = d)\n}\n")
 }
 
 positional fn write_all(p: &Program, uses: [Uses]) {
@@ -1093,33 +1122,38 @@ positional fn write_all(p: &Program, uses: [Uses]) {
   let any_b = any(for one in uses { one.b })
   let any_d = any(for one in uses { one.d })
   let has_b = any_b and not p.is_shared
-  to.put("fn all(q: u32, k: ")
+  p.room.push_all(&to, "fn all(q: u32, k: ")
   put_type(&p, &p.sheet)
-  to.put(") -> u32 {\n  let one = stack([")
+  p.room.push_all(&to, ") -> u32 {\n  let one = stack([")
   put_type(&p, &p.sheet)
-  to.count("; ", p.buffer)
-  to.put("])\n")
+  p.room.push_all(&to, "; ")
+  p.room.push_number(&to, p.buffer)
+  p.room.push_all(&to, "])\n")
   if has_b {
-    to.put("  let two = stack([")
+    p.room.push_all(&to, "  let two = stack([")
     put_type(&p, &p.sheet)
-    to.count("; ", p.buffer)
-    to.put("])\n")
+    p.room.push_all(&to, "; ")
+    p.room.push_number(&to, p.buffer)
+    p.room.push_all(&to, "])\n")
   }
-  to.put("  var h: u32 = 0\n")
-  to.count("  for turn: u32 in 0..", p.turns)
-  to.put(" {\n    let t = wrap(turn + q)\n")
-  if p.rises { to.put("    let n = turn\n") } else { put_rule(&p, "n", 0, p.length) }
+  p.room.push_all(&to, "  var h: u32 = 0\n")
+  p.room.push_all(&to, "  for turn: u32 in 0..")
+  p.room.push_number(&to, p.turns)
+  p.room.push_all(&to, " {\n    let t = wrap(turn + q)\n")
+  if p.rises { p.room.push_all(&to, "    let n = turn\n") } else { put_rule(&p, "n", 0, p.length) }
   if p.is_last {
-    to.count("    let s = ", p.buffer)
-    to.put(" - n\n")
+    p.room.push_all(&to, "    let s = ")
+    p.room.push_number(&to, p.buffer)
+    p.room.push_all(&to, " - n\n")
   } else {
     put_rule(&p, "s", 8, p.start)
   }
   if any_b {
     put_rule(&p, "m", 0, p.other_length)
     if p.is_last {
-      to.count("    let e = ", p.buffer)
-      to.put(" - m\n")
+      p.room.push_all(&to, "    let e = ")
+      p.room.push_number(&to, p.buffer)
+      p.room.push_all(&to, " - m\n")
     } else {
       put_rule(&p, "e", 8, p.other_start)
     }
@@ -1127,47 +1161,53 @@ positional fn write_all(p: &Program, uses: [Uses]) {
   if any_d { put_rule(&p, "d", 0, p.far) }
   put_fill(&p, "one", 0)
   if has_b { put_fill(&p, "two", 3) }
-  if has_b and p.is_equal { to.put("    for i in 0..min(n, m) { two[e + i] = one[s + i] }\n") }
+  if has_b and p.is_equal { p.room.push_all(&to, "    for i in 0..min(n, m) { two[e + i] = one[s + i] }\n") }
   if p.has_guards {
-    to.put("    ")
+    p.room.push_all(&to, "    ")
     put_hit(&p, "one", "s - 1")
     if not p.is_last {
-      to.put("\n    ")
+      p.room.push_all(&to, "\n    ")
       put_hit(&p, "one", "s + n")
     }
-    to.put("\n")
+    p.room.push_all(&to, "\n")
     if has_b {
-      to.put("    ")
+      p.room.push_all(&to, "    ")
       put_hit(&p, "two", "e - 1")
       if not p.is_last {
-        to.put("\n    ")
+        p.room.push_all(&to, "\n    ")
         put_hit(&p, "two", "e + m")
       }
-      to.put("\n")
+      p.room.push_all(&to, "\n")
     }
   }
-  to.count("    let x = wrap(t * ", p.place.by)
-  to.count(" + ", p.place.from)
-  to.put(") % (n + 3)\n    if x < n { ")
+  p.room.push_all(&to, "    let x = wrap(t * ")
+  p.room.push_number(&to, p.place.by)
+  p.room.push_all(&to, " + ")
+  p.room.push_number(&to, p.place.from)
+  p.room.push_all(&to, ") % (n + 3)\n    if x < n { ")
   put_hit(&p, "one", "s + x")
-  to.put(" }\n")
+  p.room.push_all(&to, " }\n")
   if has_b {
     if p.is_twin {
-      to.put("    if x < m { ")
+      p.room.push_all(&to, "    if x < m { ")
       put_hit(&p, "two", "e + x")
     } else {
-      to.count("    let y = wrap(t * ", p.other_place.by)
-      to.count(" + ", p.other_place.from)
-      to.put(") % (m + 3)\n    if y < m { ")
+      p.room.push_all(&to, "    let y = wrap(t * ")
+      p.room.push_number(&to, p.other_place.by)
+      p.room.push_all(&to, " + ")
+      p.room.push_number(&to, p.other_place.from)
+      p.room.push_all(&to, ") % (m + 3)\n    if y < m { ")
       put_hit(&p, "two", "e + y")
     }
-    to.put(" }\n")
+    p.room.push_all(&to, " }\n")
   }
-  to.put("    let a = &one[s..s + n]\n")
-  if any_b { to.put(if p.is_shared then "    let b = one[e..e + m]\n" else "    let b = two[e..e + m]\n") }
+  p.room.push_all(&to, "    let a = &one[s..s + n]\n")
+  if any_b {
+    p.room.push_all(&to, if p.is_shared then "    let b = one[e..e + m]\n" else "    let b = two[e..e + m]\n")
+  }
   let writes = put_calls(&p, uses, "    ")
   if writes { put_sum(&p, "    for z in one") }
-  to.put("  }\n  return h\n}\n")
+  p.room.push_all(&to, "  }\n  return h\n}\n")
 }
 
 // ---- The model. It takes one element after the other, as the text says.
@@ -1796,7 +1836,7 @@ positional fn run(p: &Program, q: u32) -> u32 {
 export positional fn draw(p: &Program, room: Supplies.Supply) {
   p.room = room
   p.rows = Lists.List(memory = [])
-  p.sheet.begin(room)
+  p.sheet = Lists.List(memory = [])
   p.uses_views = false
   p.uses_lists = false
   p.uses_queues = false
@@ -1847,44 +1887,51 @@ export positional fn draw(p: &Program, room: Supplies.Supply) {
   let uses = stack([Uses; most_rows])
   let whole = p.sheet
   for i: u32 in 0..count { uses[i] = write_row(&p, i, p.rows.get(i) else Row()) }
-  let written = p.sheet.text.used()
+  let written = p.sheet.used()
   p.sheet = whole
-  p.sheet.begin(room)
+  p.sheet = Lists.List(memory = [])
   // Only a raw module may take views by an address, for [write_property]. Other threads may see what one does, so a
   // compiler leaves much there as it is written: half of the programs are none.
   let is_raw = p.drawn.is_so(50) and not is_long
-  p.sheet.put(if is_raw then "/// Drawn by tools/fuzz.\nraw module Made\n"
-      else "/// Drawn by tools/fuzz.\nmodule Made\n")
-  if p.uses_bits { p.sheet.put("import Bits\n") }
-  if p.uses_sets { p.sheet.put("import BitWords\n") }
-  if p.uses_lists { p.sheet.put("import Lists\n") }
-  if p.uses_queues { p.sheet.put("import Queues\n") }
-  if p.uses_views { p.sheet.put("import Views\n") }
-  p.sheet.put("\n")
+  p.room.push_all(
+    &p.sheet,
+    if is_raw then "/// Drawn by tools/fuzz.\nraw module Made\n" else "/// Drawn by tools/fuzz.\nmodule Made\n",
+  )
+  if p.uses_bits { p.room.push_all(&p.sheet, "import Bits\n") }
+  if p.uses_sets { p.room.push_all(&p.sheet, "import BitWords\n") }
+  if p.uses_lists { p.room.push_all(&p.sheet, "import Lists\n") }
+  if p.uses_queues { p.room.push_all(&p.sheet, "import Queues\n") }
+  if p.uses_views { p.room.push_all(&p.sheet, "import Views\n") }
+  p.room.push_all(&p.sheet, "\n")
   if p.has_ends {
-    p.sheet.put("const edges: [")
+    p.room.push_all(&p.sheet, "const edges: [")
     put_type(&p, &p.sheet)
-    p.sheet.put("; 8] = [")
+    p.room.push_all(&p.sheet, "; 8] = [")
     for k in 0..8u32 {
-      if k != 0 { p.sheet.put(", ") }
+      if k != 0 { p.room.push_all(&p.sheet, ", ") }
       put_number(&p, &p.sheet, end_of(&p, k))
     }
-    p.sheet.put("]\n")
+    p.room.push_all(&p.sheet, "]\n")
   }
-  p.sheet.put(written)
+  p.room.push_all(&p.sheet, written)
   write_all(&p, uses[0..count])
-  p.sheet.put("fn far(q: u32, k: ")
+  p.room.push_all(&p.sheet, "fn far(q: u32, k: ")
   put_type(&p, &p.sheet)
-  p.sheet.put(", deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
-  p.sheet.put("  if deep > 0 { return far(q = q, k = k, deep = deep - 1) }\n  return all(q = q, k = k)\n}\n\nexample {\n")
+  p.room.push_all(&p.sheet, ", deep: u32 in 0..2) -> u32 depth deep + 1 {\n")
+  p.room.push_all(
+    &p.sheet,
+    "  if deep > 0 { return far(q = q, k = k, deep = deep - 1) }\n  return all(q = q, k = k)\n}\n\nexample {\n",
+  )
   for _ in 0..3 {
     let q = p.drawn.below(1000)
-    p.sheet.count("  far(q = ", q)
-    p.sheet.put(", k = ")
+    p.room.push_all(&p.sheet, "  far(q = ")
+    p.room.push_number(&p.sheet, q)
+    p.room.push_all(&p.sheet, ", k = ")
     put_number(&p, &p.sheet, p.k)
-    p.sheet.count(", deep = 1) == ", run(&p, q))
-    p.sheet.put("\n")
+    p.room.push_all(&p.sheet, ", deep = 1) == ")
+    p.room.push_number(&p.sheet, run(&p, q))
+    p.room.push_all(&p.sheet, "\n")
   }
-  p.sheet.put("}\n\n")
+  p.room.push_all(&p.sheet, "}\n\n")
   if is_raw { write_property(&p, uses[0..count]) }
 }

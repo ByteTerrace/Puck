@@ -1,9 +1,9 @@
 /// What the words of a shader of [Cards] give, found out without a card. [run] goes through the SPIR-V of a compute
 /// stage as the standard says it, on whole numbers and on `float32` where they are converted.
 ///
-/// Each step of PIR that CardSteps lets into a shader becomes one here, by itself, with ShaderMath beside it as a
-/// build has it. What its words give is held against [Evaluator], which is what the tick comes to. So a step for which
-/// nobody lays code, or other code, fails.
+/// Each step of PIR that CardSteps lets into a shader becomes one here, by itself, with ShaderMath beside it as a build
+/// has it. What its words give is held against [Evaluator], which is what the tick comes to. So a step for which nobody
+/// lays code, or other code, fails.
 ///
 /// The module is raw because the memory of [ShaderLinks] is reached by addresses.
 raw module CardTrials
@@ -28,12 +28,17 @@ import Verifier
 
 // ---- The card
 
-// Where a pointer leads: the storage class of its variable, or the binding of a buffer, and the word there.
-const push_constant: u32 = 9
-const storage_buffer: u32 = 12
-const at_binding: u32 = 33
+// The lanes that an id has room for, the phis that a block can begin with, and the words of one with two ways in.
+const card_lanes = 4
+const most_phis = 16
+const phi_words = 7
 
-// A shader that runs. Each id has four lanes, one after another.
+// Far more than the shader of one step has of instructions, and runs of them.
+const most_instructions = 65536
+const most_steps = 200000
+
+// A shader that runs. Each id has its lanes one after another. A pointer holds where it leads: in the first lane the
+// binding of a buffer or the storage class of the push block, and in the second the word there.
 struct Card {
   words: [u32]
   lanes: &[u64]
@@ -48,10 +53,14 @@ struct Card {
 }
 
 positional fn word(c: &Card, at: u32) -> u32 { return c.words[at] else 0 }
-positional fn lane(c: &Card, id: u32, k: u32 in 0..4) -> u64 { return c.lanes[u64(id) * 4 + k] else 0 }
+positional fn lane(c: &Card, id: u32, k: u32 in 0..card_lanes) -> u64 {
+  return c.lanes[u64(id) * card_lanes + k] else 0
+}
 positional fn width(c: &Card, id: u32) -> u32 { return c.bits[id] else 0 }
 
-positional fn put(c: &Card, id: u32, k: u32 in 0..4, value: u64) { c.lanes[u64(id) * 4 + k] = value else { return } }
+positional fn put(c: &Card, id: u32, k: u32 in 0..card_lanes, value: u64) {
+  c.lanes[u64(id) * card_lanes + k] = value else { return }
+}
 
 positional fn low_bits(v: u64, bits: u32) -> u64 {
   return if bits == 1 then v & 1 else if bits <= 32 then v & 0xFFFFFFFF else v
@@ -64,9 +73,9 @@ positional fn signed(v: u64, bits: u32) -> i64 {
 
 // Notes what stands in front of the code, and returns where the first block begins, or 0.
 positional fn prepare(c: &Card) -> u32 {
-  var at: u32 = 5
+  var at: u32 = CardSpirv.header_words
   var first: u32 = 0
-  while at < length(c.words) bound 65536 {
+  while at < length(c.words) bound most_instructions {
     let head = c.word(at)
     let count = max(head >> 16, 1)
     let (a, b, d) = (c.word(wrap(at + 1)), c.word(wrap(at + 2)), c.word(wrap(at + 3)))
@@ -81,10 +90,10 @@ positional fn prepare(c: &Card) -> u32 {
     if code == .constant_true { c.put(b, 0, 1) }
     if code == .constant { c.put(b, 0, d | (if count > 4 then u64(c.word(wrap(at + 4))) << 32 else 0)) }
     if code == .constant_composite {
-      for k in 0..min(sat(count - 3), 4) { c.put(b, k, c.lane(c.word(wrap(at + 3 + k)), 0)) }
+      for k in 0..min(sat(count - 3), card_lanes) { c.put(b, k, c.lane(c.word(wrap(at + 3 + k)), 0)) }
     }
     if code == .variable { c.storage[b] = d else { return 0 } }
-    if code == .decorate and b == at_binding { c.binding[a] = d else { return 0 } }
+    if code == .decorate and b == CardSpirv.at_binding { c.binding[a] = d else { return 0 } }
     if code == .label {
       c.labels[a] = at else { return 0 }
       if first == 0 { first = at }
@@ -162,9 +171,9 @@ positional fn run(c: &Card) -> bool {
   var at = c.prepare()
   var here: u32 = 0
   var before: u32 = 0
-  let kept = stack([u64; 64])
+  let kept = stack([u64; card_lanes * most_phis])
   if at == 0 { return false }
-  for _ in 0..200000 {
+  for _ in 0..most_steps {
     let head = c.word(at)
     let count = max(head >> 16, 1)
     let next: u32 = wrap(at + count)
@@ -182,17 +191,17 @@ positional fn run(c: &Card) -> bool {
       // All phis read what was there before any of them.
       var last = next
       var nth: u32 = 0
-      while c.word(last) & 0xFFFF == u16(CardSpirv.Code.phi) and nth < 16 bound 16 {
+      while c.word(last) & 0xFFFF == u16(CardSpirv.Code.phi) and nth < most_phis bound most_phis {
         var from: u32 = 0
         for k in 0..2 { if c.word(wrap(last + 4 + 2 * k)) == before { from = c.word(wrap(last + 3 + 2 * k)) } }
         if from == 0 { return false }
-        for k in 0..4 { kept[4 * nth + k] = c.lane(from, k) }
+        for k in 0..card_lanes { kept[card_lanes * nth + k] = c.lane(from, k) }
         nth += 1
-        last = wrap(last + 7)
+        last = wrap(last + phi_words)
       }
       for i in 0..nth {
-        let own: u32 = wrap(next + 7 * i)
-        for k in 0..4 { c.put(c.word(wrap(own + 2)), k, kept[4 * i + k]) }
+        let own: u32 = wrap(next + phi_words * i)
+        for k in 0..card_lanes { c.put(c.word(wrap(own + 2)), k, kept[card_lanes * i + k]) }
         c.bits[c.word(wrap(own + 2))] = c.width(c.word(wrap(own + 1))) else { return false }
       }
       at = last
@@ -201,8 +210,8 @@ positional fn run(c: &Card) -> bool {
     at = next
     if code == .selection_merge or code == .loop_merge { continue }
     if code == .access_chain {
-      let is_buffer = (c.storage[d] else 0) == storage_buffer
-      c.put(b, 0, if is_buffer then (c.binding[d] else 0) else push_constant)
+      let is_buffer = (c.storage[d] else 0) == CardSpirv.storage_buffer
+      c.put(b, 0, if is_buffer then (c.binding[d] else 0) else CardSpirv.push_constant)
       c.put(b, 1, c.lane(c.word(wrap(next - 1)), 0))
       continue
     }
@@ -216,13 +225,13 @@ positional fn run(c: &Card) -> bool {
       // The only input is the number of the element, which is 0.
       let index = c.lane(d, 1)
       if (c.storage[d] else 0) != 0 { continue }
-      let from = if c.lane(d, 0) == push_constant then c.pushed else c.shown
+      let from = if c.lane(d, 0) == CardSpirv.push_constant then c.pushed else c.shown
       let found = from[index] else { return false }
       c.put(b, 0, found)
       continue
     }
     if code == .composite_construct {
-      for k in 0..min(sat(count - 3), 4) { c.put(b, k, c.lane(c.word(wrap(at - count + 3 + k)), 0)) }
+      for k in 0..min(sat(count - 3), card_lanes) { c.put(b, k, c.lane(c.word(wrap(at - count + 3 + k)), 0)) }
       continue
     }
     if code == .composite_extract {
@@ -230,7 +239,7 @@ positional fn run(c: &Card) -> bool {
       continue
     }
     if code == .select {
-      for k in 0..4 { c.put(b, k, c.lane(if c.lane(d, 0) != 0 then e else c.word(wrap(at - 1)), k)) }
+      for k in 0..card_lanes { c.put(b, k, c.lane(if c.lane(d, 0) != 0 then e else c.word(wrap(at - 1)), k)) }
       continue
     }
     if code == .u_mul_extended {
@@ -249,7 +258,7 @@ positional fn run(c: &Card) -> bool {
     let first = if code == .ext_inst then c.word(wrap(at - count + 5)) else d
     let second = if code == .ext_inst then c.word(wrap(at - 1)) else e
     let own = c.width(first)
-    for k in 0..clamp(c.counts[a] else 0, 1, 4) {
+    for k in 0..clamp(c.counts[a] else 0, 1, card_lanes) {
       let (x, y) = (c.lane(first, k), c.lane(second, k))
       var made: u64 = 0
       if code == .ext_inst {
@@ -506,7 +515,7 @@ const pairs: u64 = 40
 
 // Whether the shader of [k] comes to what the tick does, for each pair of numbers for which that comes to something.
 positional fn agrees(b: &Bench, k: Case) -> bool {
-  let ids = b.shader[3] else { return false }
+  let ids = b.shader[CardSpirv.bound_word] else { return false }
   let shown = stack([u32; 12])
   let computed = stack([u32; 4])
   let c = stack(Card)
@@ -550,7 +559,7 @@ positional fn agrees(b: &Bench, k: Case) -> bool {
     put_words(&shown, 8, z)
     c.shown = shown
     let mark = b.arena.mark()
-    c.lanes = b.room.zeros(u64(ids) * 4)
+    c.lanes = b.room.zeros(u64(ids) * card_lanes)
     c.bits = b.room.zeros(ids)
     c.counts = b.room.zeros(ids)
     c.labels = b.room.zeros(ids)
@@ -654,4 +663,3 @@ property(nth: u64 in 0..length(kinds)) {
   l.make(&system[0], &b.told)
   tries(&b, kinds[nth]) >= 25
 }
-

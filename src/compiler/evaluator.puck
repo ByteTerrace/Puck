@@ -77,6 +77,9 @@ export positional fn is_known(kind: Kinds.Kind) -> bool {
   return kind == .bool or sort == .unsigned or sort == .signed or sort == .fixed
 }
 
+// Every other bit, from the lowest on.
+const even_places: u64 = 0x5555555555555555
+
 /// Works out [step], whose result is of [type], for its operands [a], [b] and [c], and puts the bits of each lane into
 /// [to]. [proved] are the two numbers of an `Op.prove`. Returns how many lanes there are, or 0 where it has no answer.
 /// Of a step that `Op.has_carry` the second answer comes after the word.
@@ -153,7 +156,7 @@ export fn evaluate(
       continue
     }
     if op == .lanes_spread {
-      out[k] = deposit(wrap(u64(a.bits_at(k))), 0x5555555555555555)
+      out[k] = deposit(wrap(u64(a.bits_at(k))), even_places)
       continue
     }
     if op == .lanes_reversed {
@@ -454,8 +457,12 @@ positional fn thumbed(op: Pir.Op, x: [u128], y: [u128], out: &[u128]) -> bool {
   return true
 }
 
+// The polynomial that the field of AES is taken by (FIPS 197, 4.2), and what the substitution adds (5.1.1).
+const field_polynomial: u32 = 0x11B
+const substituted: u32 = 0x63
+
 // Twice the byte [x] in the field of AES (FIPS 197, 4.2.1), and the product of two.
-positional fn doubled(x: u32) -> u32 { return (x << 1) ^ (if x & 0x80 != 0 then 0x11B else 0) }
+positional fn doubled(x: u32) -> u32 { return (x << 1) ^ (if x & 0x80 != 0 then field_polynomial else 0) }
 positional fn product(a: u32, b: u32) -> u32 {
   var all: u32 = 0
   var x = a
@@ -472,7 +479,7 @@ const boxes: [u8; 256] = [for i in 0..256 {
     for _ in 0..254 { inverse = product(inverse, i) }
     var all = inverse
     for k in 1..5 { all = all ^ (inverse << k) ^ (inverse >> (8 - k)) }
-    wrap(u8(all ^ 0x63))
+    wrap(u8(all ^ substituted))
   }]
 
 // The way back.
@@ -545,7 +552,7 @@ positional fn one(op: Pir.Op, mode: Pir.Mode, of: Sides, x: i256 in least..=most
       return if mode == .saturate then limits(kind).high else number(kind, bits(kind, wrap(x * y)))
     }
     if not fixed { return formed(kind, mode, exact) }
-    let by = if of.first != of.second then 62 else kind.fraction()
+    let by = if of.first != of.second then unit_fraction else kind.fraction()
     let near = nearest(exact, 1i256 << by) else { return none }
     return formed(kind, .saturate, near)
   }
@@ -608,12 +615,15 @@ positional fn alone(op: Pir.Op, of: Sides, x: i256 in least..=most) -> i256? {
   return i256(turned)
 }
 
+// The polynomial of CRC-32C (RFC 3720), with the bit of its highest power on the right.
+const castagnoli: u128 = 0x82F63B78
+
 // What an operation on the bits of words gives.
 export positional fn worded(op: Pir.Op, x: u128, y: u128) -> u128 {
   var made: u128 = 0
   if op == .checksum {
     made = x ^ y
-    for _ in 0..64 { made = (made >> 1) ^ (if made & 1 == 1 then 0x82F63B78 else 0) }
+    for _ in 0..64 { made = (made >> 1) ^ (if made & 1 == 1 then castagnoli else 0) }
     return made
   }
   var place: u32 = 0
@@ -628,6 +638,13 @@ export positional fn worded(op: Pir.Op, x: u128, y: u128) -> u128 {
   }
   return made
 }
+
+// The number of an `snorm16` that is 1, and 1 in a fixed-point kind with 16 bits below the point.
+const snorm_most = 32767
+const fixed_one = 1 << 16
+
+// The bits below the point of a `unit64`.
+const unit_fraction = 62
 
 // The number that a conversion gives, or `none` for another operation too.
 positional fn converted(op: Pir.Op, of: Sides, x: i256 in least..=most) -> i256? {
@@ -646,7 +663,7 @@ positional fn converted(op: Pir.Op, of: Sides, x: i256 in least..=most) -> i256?
   if not to.is_fixed() { return if whole and (to.is_integer() or to == .ptr) then x else none }
   let above = x * (1i256 << to.fraction())
   if whole { return formed(to, .saturate, above) }
-  if from == .snorm16 { return nearest(max(x, -32767) * 65536, 32767) }
+  if from == .snorm16 { return nearest(max(x, -snorm_most) * fixed_one, snorm_most) }
   let near = nearest(above, 1i256 << from.fraction()) else { return none }
   return formed(to, .saturate, near)
 }
@@ -660,7 +677,7 @@ positional fn direction(of: &Known, count: u32 in 0..=most_lanes, to: &[u128]) -
   }
   for k in 0..count {
     let x: i256 in least..=most = of.lane(k) else { return false }
-    let above: i256 = x * x * (1i256 << 124) else { return false }
+    let above: i256 = x * x * (1i256 << (2 * unit_fraction)) else { return false }
     let low = if x == 0 then 0i256 else i256(root(above, square))
     let middle = 2 * low + 1
     let limit: i256 = middle * middle * square else { return false }

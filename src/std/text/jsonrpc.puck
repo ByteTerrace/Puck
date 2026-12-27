@@ -1,0 +1,268 @@
+/// The messages of JSON-RPC 2.0 (https://www.jsonrpc.org/specification): a request, a notification, and the answer to a
+/// request, which has a result or an error. [read] takes a line, [of] a value of JSON that was looked at before, and
+/// [request], [notification], [result] and [error] write one each.
+///
+///     let m = JsonRpc.read(&more, line, .standard)
+///     if m.kind == .wrong { send(JsonRpc.error(&more, m.id, m.fault, m.why, "", .standard)) }
+///     if m.kind == .request { send(JsonRpc.result(&more, m.id, "{}", .standard)) }
+///
+/// An id is kept as it came, so that its answer has the same. Some servers speak it without the member `jsonrpc`
+/// ([Dialect.bare]). A batch, several messages in one list, is not taken: it is wrong as any list is.
+module JsonRpc
+import Arenas
+import Json
+import JsonRooms
+import Lists
+import Supplies
+import Utf8
+
+// The codes that the specification keeps for itself.
+export const parse_error: i32 = -32700
+export const invalid_request: i32 = -32600
+export const method_not_found: i32 = -32601
+export const invalid_params: i32 = -32602
+export const internal_error: i32 = -32603
+
+/// Whether each message says `"jsonrpc":"2.0"`.
+export enum Dialect: u8 {
+  standard = 0
+  bare = 1             /// Without that member, as `codex app-server` speaks.
+}
+
+/// What a message is.
+export enum Kind: u8 {
+  request = 0
+  notification = 1     /// It has no id and gets no answer.
+  result = 2           /// The answer to a request that was done,
+  error = 3            /// and to one that was not.
+  wrong = 4            /// It is no message. [Message.fault] and [Message.why] say why.
+}
+
+/// A message. What it has of a method, an id, params, a result and an error is here also if it is wrong.
+export struct Message {
+  kind: Kind = .wrong
+  id: [u8] = ""                        /// As it stands there, a text, a number or `null`, or nothing if it has none.
+  method: [u8] = ""
+  params: Json.Value = Json.Value()
+  result: Json.Value = Json.Value()
+  error: Json.Value = Json.Value()     /// An object with `code`, `message` and perhaps `data`.
+  fault: i32 = 0                       /// The code of the error that answers a wrong message,
+  why: [u8] = ""                       /// and what is wrong with it.
+}
+
+/// Reads the text [text] of one message. What it says borrows from that and from [more].
+export positional fn read(more: &Supplies.Supply, text: [u8], dialect: Dialect) -> Message {
+  let m = stack(Message(fault = parse_error))
+  if not Utf8.valid(bytes = text) {
+    m.why = "the message is no UTF-8"
+    return m
+  }
+  // RFC 8259 only asks that no object has a name twice, and lets a text have half of a surrogate pair.
+  let whole = stack(Json.Reader(text = text, allows = .repeated_names | .halves))
+  if not whole.check() {
+    let why = whole.message(stack([u8; 200]))
+    m.why = more.joined(["the message is no JSON: ", why])
+    return m
+  }
+  return of(&more, Json.look(text), dialect)
+}
+
+/// Takes [v], the value of a text that is JSON, as a message.
+export positional fn of(more: &Supplies.Supply, v: Json.Value, dialect: Dialect) -> Message {
+  let m = stack(Message(fault = invalid_request))
+  if v.kind() != .object {
+    m.why = "a message is one object of JSON"
+    return m
+  }
+  let id = v.member("id")
+  let has_id = id.kind() == .text or id.kind() == .number or id.kind() == .empty
+  if has_id { m.id = id.written_as() }
+  m.params = v.member("params")
+  m.result = v.member("result")
+  m.error = v.member("error")
+  let method = v.member("method")
+  if method.kind() == .text { m.method = text_in(&more, method) }
+  if dialect == .standard and text_in(&more, v.member("jsonrpc")) != "2.0" {
+    m.why = "the message is not one of JSON-RPC 2.0"
+  } else if id.is_there() and not has_id {
+    m.why = "an id is a text, a number or `null`"
+  } else if method.is_there() {
+    if method.kind() != .text {
+      m.why = "a method is a text"
+    } else if m.params.is_there() and m.params.kind() != .object and m.params.kind() != .list {
+      m.why = "`params` is an object or a list"
+    } else {
+      m.kind = if id.is_there() then .request else .notification
+    }
+  } else if m.result.is_there() == m.error.is_there() {
+    m.why = "the message has no method, and not one of a result and an error"
+  } else if not id.is_there() {
+    m.why = "an answer has no id"
+  } else if m.result.is_there() {
+    m.kind = .result
+  } else if m.error.member("code").whole() == none or m.error.member("message").kind() != .text {
+    m.why = "an error has a whole number as `code` and a text as `message`"
+  } else {
+    m.kind = .error
+  }
+  if m.kind != .wrong { m.fault = 0 }
+  return m
+}
+
+// The text that [v] is, or nothing if it is none.
+positional fn text_in(more: &Supplies.Supply, v: Json.Value) -> [u8] {
+  if v.kind() != .text { return "" }
+  let r = stack(Json.Reader(text = v.text, allows = .halves))
+  return JsonRooms.read_text(&r, v.at, &more).text
+}
+
+// ---- Writing. None of these ends its line.
+
+/// A request for [method] with the id [id] as JSON has it, and [params] as JSON or nothing.
+export positional fn request(more: &Supplies.Supply, id: [u8], method: [u8], params: [u8], dialect: Dialect) -> [u8] {
+  return call(&more, id, method, params, dialect)
+}
+
+/// A notification of [method] with [params] as JSON or nothing.
+export positional fn notification(more: &Supplies.Supply, method: [u8], params: [u8], dialect: Dialect) -> [u8] {
+  return call(&more, "", method, params, dialect)
+}
+
+/// The answer to the request [id] that it was done, with [value] as JSON.
+export positional fn result(more: &Supplies.Supply, id: [u8], value: [u8], dialect: Dialect) -> [u8] {
+  let to = stack(Lists.List(u8))
+  begin(&more, &to, id, dialect)
+  more.push_all(&to, "\"result\":")
+  more.push_all(&to, value)
+  more.push(&to, '}')
+  return to.used()
+}
+
+/// The answer to the request [id] that it was not done, by [code] and in the words [says], with [data] as JSON or
+/// nothing. Without an id, as of a message that is no JSON, it is `null`.
+export positional fn error(
+  more: &Supplies.Supply,
+  id: [u8],
+  code: i32,
+  says: [u8],
+  data: [u8],
+  dialect: Dialect,
+) -> [u8] {
+  let to = stack(Lists.List(u8))
+  begin(&more, &to, if id == "" then "null" else id, dialect)
+  more.push_all(&to, "\"error\":{\"code\":")
+  more.push_number(&to, code)
+  more.push_all(&to, ",\"message\":")
+  JsonRooms.push_text(&to, JsonRooms.as_text(says, &more), &more)
+  if data != "" {
+    more.push_all(&to, ",\"data\":")
+    more.push_all(&to, data)
+  }
+  more.push_all(&to, "}}")
+  return to.used()
+}
+
+positional fn call(more: &Supplies.Supply, id: [u8], method: [u8], params: [u8], dialect: Dialect) -> [u8] {
+  let to = stack(Lists.List(u8))
+  begin(&more, &to, id, dialect)
+  more.push_all(&to, "\"method\":")
+  JsonRooms.push_text(&to, JsonRooms.as_text(method, &more), &more)
+  if params != "" {
+    more.push_all(&to, ",\"params\":")
+    more.push_all(&to, params)
+  }
+  more.push(&to, '}')
+  return to.used()
+}
+
+// The front of a message, up to the comma behind its id if [id] is not nothing.
+positional fn begin(more: &Supplies.Supply, to: &Lists.List(u8), id: [u8], dialect: Dialect) {
+  more.push(&to, '{')
+  if dialect == .standard { more.push_all(&to, "\"jsonrpc\":\"2.0\",") }
+  if id != "" {
+    more.push_all(&to, "\"id\":")
+    more.push_all(&to, id)
+    more.push(&to, ',')
+  }
+}
+
+// ---- Trials
+
+// The messages of the specification, each kind that it shows.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let a = read(&more, "{\"jsonrpc\": \"2.0\", \"method\": \"subtract\", \"params\": [42, 23], \"id\": 1}", .standard)
+  a.kind == .request and a.method == "subtract" and a.id == "1" and a.params.element(1).whole() == 23
+  let b = read(&more, "{\"jsonrpc\": \"2.0\", \"method\": \"update\", \"params\": [1,2,3,4,5]}", .standard)
+  b.kind == .notification and b.id == "" and b.method == "update"
+  let c = read(&more, "{\"jsonrpc\": \"2.0\", \"result\": 19, \"id\": \"a\\\"1\"}", .standard)
+  c.kind == .result and c.result.whole() == 19 and c.id == "\"a\\\"1\""
+  let d = read(
+    &more,
+    "{\"jsonrpc\": \"2.0\", \"error\": {\"code\": -32601, \"message\": \"Method not found\"}, \"id\": \"1\"}",
+    .standard,
+  )
+  d.kind == .error and d.error.member("code").whole() == -32601 and d.fault == 0
+  let e = read(&more, "{\"jsonrpc\":\"2.0\",\"method\":\"foo\\/bar\",\"id\":null}", .standard)
+  e.kind == .request and e.id == "null" and e.method == "foo/bar"
+  let f = read(&more, "{\"id\":2,\"result\":{}}", .bare)
+  f.kind == .result and read(&more, "{\"id\":2,\"result\":{}}", .standard).kind == .wrong
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  let cut = read(&more, "{\"jsonrpc\": \"2.0\", \"method\": \"foobar, \"params\": \"bar\", \"baz]", .standard)
+  cut.kind == .wrong and cut.fault == parse_error and cut.id == ""
+  read(&more, [0xFF, 0xFE], .standard).fault == parse_error
+  for bad in stack([
+    "{\"jsonrpc\": \"2.0\", \"method\": 1, \"params\": \"bar\"}",
+    "[]",
+    "[{\"jsonrpc\":\"2.0\",\"method\":\"a\"}]",
+    "1",
+    "{\"method\":\"ping\",\"id\":4}",
+    "{\"jsonrpc\":\"1.0\",\"method\":\"ping\",\"id\":4}",
+    "{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":true}",
+    "{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"params\":\"bar\",\"id\":4}",
+    "{\"jsonrpc\":\"2.0\",\"id\":4}",
+    "{\"jsonrpc\":\"2.0\",\"result\":1}",
+    "{\"jsonrpc\":\"2.0\",\"result\":1,\"error\":{\"code\":1,\"message\":\"m\"},\"id\":4}",
+    "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":1.5,\"message\":\"m\"},\"id\":4}",
+    "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":1},\"id\":4}",
+  ]) {
+    let m = read(&more, bad, .standard)
+    m.kind == .wrong and m.fault == invalid_request and m.why != ""
+  }
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  request(
+    &more,
+    "3",
+    "subtract",
+    "{\"subtrahend\":23}",
+    .standard,
+  ) == "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"subtract\",\"params\":{\"subtrahend\":23}}"
+  notification(&more, "a\"b", "", .standard) == "{\"jsonrpc\":\"2.0\",\"method\":\"a\\\"b\"}"
+  notification(&more, "initialized", "", .bare) == "{\"method\":\"initialized\"}"
+  result(&more, "\"a\"", "19", .standard) == "{\"jsonrpc\":\"2.0\",\"id\":\"a\",\"result\":19}"
+  error(
+    &more,
+    "",
+    parse_error,
+    "Parse error",
+    "",
+    .standard,
+  ) == "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}"
+  error(&more, "7", 1, "m", "[2]", .bare) == "{\"id\":7,\"error\":{\"code\":1,\"message\":\"m\",\"data\":[2]}}"
+  read(&more, request(&more, "1", "a", "[]", .standard), .standard).kind == .request
+}
