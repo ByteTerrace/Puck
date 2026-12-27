@@ -12,7 +12,7 @@ marks tick 36000 holds e9df07a3c7fa66440962878a82ab74ab
 moon tick 9000 holds 1d75b39d54550a50d03ea475193f35d8
 moor tick 18000 holds 1944062a50af33bc0a6992a3aa3778d1
 nightshift tick 36000 holds 27ee41689bea86ec1555da1b8d3ed4dd
-pinball tick 36000 holds bbeb500dd18d8fa44b3d4d208cc320b0
+pinball tick 36000 holds 03c64af7bfa90e227f16a422bcf4cc46
 rustler tick 1200 holds ef5e3700054815f61c0fbe9b221c1ed9
 scales tick 6000 holds c30cb6a2450a0e050d542093aca5269f
 shoal tick 36000 holds c464b70990c84c50c7c6a4a6c3aadad5

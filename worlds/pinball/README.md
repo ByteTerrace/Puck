@@ -39,10 +39,10 @@ If the toy was wrong, it cracks through the body it was wrong about, its key
 stops, and it says `NOT TRUE` until a new scene. If somebody edits the rules
 while the game runs, the table cuts the string before playing another tick.
 `Eclipse.rules` fingerprints the text of Eclipse, Table, Cushions and Field at
-build time, and that of the [library modules](../../src/std/editions.puck) that they
-stand on. Even comments there change the saved edition and count in
+build time. Even comments there change the saved edition and count in
 `Umpire.edits` on a live edit. Edits to the picture
-or umpire leave promises standing. A lie on the new string always counts.
+or umpire leave promises standing. Restart after changing the standard
+library. A lie on the new string always counts.
 
 The umpire compares each bead's position and colour directly. It also checks
 five 32-bit fingerprints covering places and kinds, speeds and gravity carry,

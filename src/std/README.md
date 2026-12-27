@@ -133,8 +133,6 @@ Which of two neighbours to take:
 - [StateMachines](collections/statemachines.puck) for a step in one load and one shift, whose shifts
   [StatePacking](collections/statepacking.puck) searches for. [Populations](collections/populations.puck) is what the
   compiler calls for a population, and no author needs it.
-- [Editions](editions.puck) says whether the text of the library changed under a world that runs, for one that keeps what
-  it once worked out.
 - [Cpu](cpu.puck) says what the processor and the system can run. It is for the node and the host, not for a world.
 - [Uuids](maths/uuids.puck) for names that nobody hands out: UUIDs of version 4 from the random bytes that you give it,
   one or a row of them, their text both ways, and the GUIDs of Windows. `Jobs.new_uuid` makes one that nobody can guess.
