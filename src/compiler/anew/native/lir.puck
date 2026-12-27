@@ -212,8 +212,9 @@ export positional fn label(c: &Code) -> u32 {
 export positional fn add(c: &Code, room: &Supplies.Supply, ins: Ins, defs: [Arg], uses: [Arg]) -> u32 {
   var made = ins
   made.first = c.args.count
-  made.defines = u32(min(length(defs), 4096))
-  made.uses = u32(min(length(uses), 4096))
+  // All of them: a count cut short would have the uses begin among the definitions.
+  made.defines = u32(min(length(defs), u64(greatest(u32))))
+  made.uses = u32(min(length(uses), u64(greatest(u32))))
   made.cold = c.cold
   made.statement = c.statement
   room.push_all(&c.args, defs)

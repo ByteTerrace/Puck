@@ -1,5 +1,5 @@
-/// The places that memory lies in and that a view can come from, as [Lifetimes] tells them apart: at most 63 of one
-/// function, each a bit of a set. The 64th bit is [outer], memory that nobody takes back.
+/// The places that memory lies in and that a view can come from, as [Lifetimes] tells them apart, and the ways to them.
+/// [Grounds] has those of one function.
 ///
 /// A place is some memory, the [Abode.base], and the way from its start ([Abode.path]): members, elements and what an
 /// optional holds, up to eight steps of 16 bits, the first lowest. An element is named by the number that the code
@@ -9,11 +9,8 @@ module Abodes
 import Givers
 import Types
 
-/// The bit of memory that lasts as long as the program.
-export const outer: u64 = 1u64 << 63
-
-/// How many places are told apart. Those behind are all the last one, of which nothing is known.
-export const most: u32 = 63
+/// The place that stands for memory that lasts as long as the program, and for all of which nobody knows more.
+export const outer: u32 = 0
 
 /// The step from a view to what it shows, in the few ways that go on behind one,
 export const through: u32 = 0xFFE
@@ -51,11 +48,16 @@ export struct Abode {
   level: u32 = 0         /// Of what was found: how many views lie on the way.
   born: u32 = 0          /// The step that made it,
   way: u64 = 0           /// and by which answers that step was come to, where it is walked for each apart ([Forkings]).
-  source: u64 = 0        /// Of a `room` what it was taken from,
-  lies: u64 = 0          /// and where that has its memory.
+  source: u32 = 0        /// Of a `room` what it was taken from, a set of places ([SetPools]),
+  lies: u32 = 0          /// and where that has its memory.
   ender: u32 = 0         /// The step that gave its memory back.
-  spared: u64 = 0        /// Of what is there [still] the places that gave back all without ending it.
-  kin: u64 = 0           /// Of a `room` the others that it grew from or that grew from it: they can lie in one place.
+  spared: u32 = 0        /// Of what is there [still] the places that gave back all without ending it.
+  kin: u32 = 0           /// Of a `room` the others that it grew from or that grew from it: they can lie in one place.
+  shape: u32 = 0         /// Where it stands among the ways of all places ([Grounds]),
+  next: u32 = 0          /// and the next one there of which something was said.
+  is_met: bool = false   /// Whether something was.
+  /// Of a `room` whether something but the places that a call put it in may lead to it: a value, or a copy.
+  is_seen: bool = false
 }
 
 /// Of [Abode.nth]: that it was made in an earlier turn.
@@ -63,18 +65,15 @@ export const earlier: u32 = 1u32 << 30
 /// Or that it is there still where one way before this ended it and another one did not.
 export const still: u32 = 1u32 << 31
 
-/// The bit of the place [at].
-export positional fn bit(at: u32) -> u64 { return 1u64 << min(at, 63) }
-
 /// The step [nth] of [path], or 0 behind its end.
 export positional fn step(path: u128, nth: u32) -> u32 { return u32((path >> (min(nth, 7) * 16)) & 0xFFFF) }
 
-/// How many steps [path] has.
+/// How many steps [path] has. No step is 0, so the highest one that is there says it.
 export positional fn steps(path: u128) -> u32 in 0..=8 {
-  var count: u32 in 0..=8 = 0
-  while count < 8 and step(path, count) != 0 bound 9 { count += 1 }
-  return count
+  return (bits(u128) - lzcnt(path) + step_bits - 1) / step_bits
 }
+
+const step_bits: u32 = 16
 
 /// Whether [one] is a step to an element.
 export positional fn is_element(one: u32) -> bool { return one >= numbered and (one < held or one >= by_value) }
@@ -135,11 +134,11 @@ export enum Along: u8 { apart = 0 maybe = 1 sure = 2 }
 
 /// How [a] and [b] lie to each other.
 export positional fn along(a: u128, b: u128) -> Along {
+  let both = min(steps(a), steps(b))
   var made: Along = .sure
-  for k in 0..8u32 {
+  for k in 0..both {
     let x = step(a, k)
     let y = step(b, k)
-    if x == 0 or y == 0 { break }
     if x == y {
       if x == any_element { made = .maybe }
       continue

@@ -16,6 +16,8 @@ import Comparables
 import Core
 import Effects
 import Grammar
+import Growable
+import Indexes
 import LifetimeTells
 import Lifetimes
 import Lists
@@ -32,66 +34,86 @@ import Types
 
 const nowhere: u32 = Core.nowhere
 
-// Puts what the declaration of [f] says of the memory that it gives back into [to]. Returns how many sentences that is.
-positional fn declared(types: &Types.Table, m: &Modules.Module, f: Modules.Function, to: &[Summaries.Said]) -> u32 {
-  var count: u32 = 0
+// Puts what the declaration of [f] says of the memory that it gives back behind the sentences [to], in memory of [room].
+positional fn declared(
+  types: &Types.Table,
+  m: &Modules.Module,
+  f: Modules.Function,
+  to: &Lists.List(Modules.Kept),
+  room: &Supplies.Supply,
+) {
   for end in f.ends.each(m.ends.used()) {
     // The path is the members from the parameter on, each one more than its number.
     var path: u128 = 0
     for step in types.types(end.path) { path = Abodes.pushed(path, step) }
     let what = Summaries.Entry(outer = wrap(u64(path & 0xFFFFFFFFFFFFFFFF)), rest = u64(min(end.param, 14)))
     let since: u64 = if end.since != nowhere then u64(end.since) + 1 else 0
-    to[count] = Summaries.Said(what = Summaries.as_said(what, .ends), by = Summaries.Entry(outer = since)) else {
-      break
-    }
-    wrap(count += 1)
+    let one = Summaries.Said(what = Summaries.as_said(what, .ends), by = Summaries.Entry(outer = since))
+    room.push(&to, Summaries.row_of(one))
   }
-  return count
-}
-
-// Whether [all] has the sentence [one].
-positional fn has(all: [Modules.Kept], one: Modules.Kept) -> bool {
-  return any(for had in all {
-    had.words.x == one.words.x
-        and had.words.y == one.words.y
-        and had.words.z == one.words.z
-        and had.words.w == one.words.w
-  })
 }
 
 // Has the function [at] of [m] say [made] beside what it said, which only grows where functions call each other. Returns
-// whether that is more.
-positional fn says(m: &Modules.Module, at: u32, made: [Modules.Kept], keep: &Supplies.Supply) -> bool {
+// whether that is more. The rows last as long as [keep], and what is needed to find one comes from [room].
+positional fn says(
+  m: &Modules.Module,
+  at: u32,
+  made: [Modules.Kept],
+  keep: &Supplies.Supply,
+  room: &Supplies.Supply,
+) -> bool {
   let f = m.functions.get(at) else { return false }
-  let had = f.keeps.of(m.kept.used()) else []
-  if not any(for one in made { not has(had, one) }) or length(had) >= Lifetimes.most_said { return false }
   let first = m.kept.count
-  let before = u32(length(had))
-  // They stand in the order in which the function does that, so those of now come first.
-  for one in made {
-    if m.kept.count - first >= Lifetimes.most_said { break }
-    let so_far = m.kept.used()[first..] else []
-    if not has(so_far, one) { keep.push(&m.kept, one) }
-  }
-  for k in 0..before {
-    if m.kept.count - first >= Lifetimes.most_said { break }
-    let one = m.kept.get(i64(f.keeps.at) + k) else { break }
-    let so_far = m.kept.used()[first..] else []
-    if not has(so_far, one) { keep.push(&m.kept, one) }
+  let own = stack(Lists.List(Modules.Kept))
+  if f.keeps.count == 0 {
+    if length(made) == 0 { return false }
+    keep.push_all(&m.kept, made)
+  } else {
+    // They stand in the order in which the function does that, so those of now come first.
+    let index = stack(Indexes.Index)
+    for one in made { add(&own, &index, one, &room) }
+    let before = own.count
+    for one in f.keeps.each(m.kept.used()) { add(&own, &index, one, &room) }
+    // All that it said before is among them, so it says more if there are more.
+    if own.count == f.keeps.count or before == 0 { return false }
+    keep.push_all(&m.kept, own.used())
   }
   if let row = &m.functions.used()[at] { row.keeps = Spans.since(at = first, end = m.kept.count) }
   return true
 }
 
+// Puts [one] behind the rows [to] if it is not among them.
+positional fn add(to: &Lists.List(Modules.Kept), index: &Indexes.Index, one: Modules.Kept, room: &Supplies.Supply) {
+  let next: u32 in 0..=Indexes.most = to.count else { return }
+  let all: [Modules.Kept] = to.used()
+  let found: u32? = Growable.find_or_insert(
+    into = &index,
+    hash = (seed) { hash(one.words, seed) },
+    number = next,
+    same = (n) { is_same(all[n] else Modules.Kept(), one) },
+    from = &room.from,
+  )
+  if found == none { room.mark_short() }
+  if (found else next) == next { room.push(&to, one) }
+}
+
+positional fn is_same(a: Modules.Kept, b: Modules.Kept) -> bool {
+  return a.words.x == b.words.x and a.words.y == b.words.y and a.words.z == b.words.z and a.words.w == b.words.w
+}
+
 // Has a function whose code nobody reads say what its declaration does.
-positional fn open_rows(types: &Types.Table, m: &Modules.Module, at: u32, keep: &Supplies.Supply) {
+positional fn open_rows(
+  types: &Types.Table,
+  m: &Modules.Module,
+  at: u32,
+  keep: &Supplies.Supply,
+  room: &Supplies.Supply,
+) {
   let f = m.functions.get(at) else { return }
   if f.marks & .imported != .none or Callorder.has_code(&m, at) { return }
-  let all = stack([Summaries.Said; 16])
-  let rows = stack([Modules.Kept; 16])
-  let count = min(declared(&types, &m, f, all), 16)
-  for k in 0..count { rows[k] = Summaries.row_of(all[k]) }
-  let _ = says(&m, at, rows[0..count], &keep)
+  let all = stack(Lists.List(Modules.Kept))
+  declared(&types, &m, f, &all, &room)
+  let _ = says(&m, at, all.used(), &keep, &room)
 }
 
 // Has the function [at] say what [l] found. Returns whether that is more than it said.
@@ -102,34 +124,25 @@ positional fn publish(
   l: &Lifetimes.Lifetimes,
   reveals: u64,
   keep: &Supplies.Supply,
+  room: &Supplies.Supply,
 ) -> bool {
   let f = m.functions.get(at) else { return false }
-  let rows = stack([Modules.Kept; 64])
-  let all = stack([Summaries.Said; 64])
-  var count: u32 = 1
+  let all = stack(Lists.List(Modules.Kept))
+  let read = Summaries.Said(
+    what = Summaries.as_said(Summaries.Entry(), .read),
+    by = Summaries.Entry(rest = u64(u8(l.gaps))),
+  )
+  room.push(&all, Summaries.row_of(read))
   for n in 0..min(f.params.count, 16) {
     let shows = ((reveals >> n) & 1) | (((reveals >> (n + 16)) & 1) << 1)
     if shows == 0 { continue }
     let what = Summaries.as_said(Summaries.Entry(rest = n), .reveals)
-    all[count] = Summaries.Said(what = what, by = Summaries.Entry(rest = shows)) else { break }
-    wrap(count += 1)
+    room.push(&all, Summaries.row_of(Summaries.Said(what = what, by = Summaries.Entry(rest = shows))))
   }
+  for one in l.said.used() { if Summaries.verb(one.what) != 0 { room.push(&all, Summaries.row_of(one)) } }
   // What is declared to end is over once all that it reads was read.
-  let ends = stack([Summaries.Said; 16])
-  let many = min(declared(&types, &m, f, ends), 16)
-  // What does not find room here is passed over by each caller.
-  let gaps = l.gaps | (if l.says + many + count > 64 then Summaries.Gaps.sentences else .none)
-  all[0] = Summaries.Said(what = Summaries.as_said(Summaries.Entry(), .read), by = Summaries.Entry(rest = u64(u8(gaps))))
-  for k in 0..min(l.says, sat(64 - count - many)) {
-    all[count] = l.said[k] else { break }
-    wrap(count += 1)
-  }
-  for k in 0..many {
-    all[count] = ends[k] else { break }
-    wrap(count += 1)
-  }
-  for k in 0..min(count, 64) { rows[k] = Summaries.row_of(all[k]) }
-  return says(&m, at, rows[0..min(count, 64)], &keep)
+  declared(&types, &m, f, &all, &room)
+  return says(&m, at, all.used(), &keep, &room)
 }
 
 // Whether a function of [group] calls one of it.
@@ -139,8 +152,8 @@ positional fn is_round(order: &Callorder.Order, group: [u32]) -> bool {
   return false
 }
 
-// Walks the function [at] for what it keeps. Returns whether its rows or the facts say more than before, or
-// `none` if there was not enough memory.
+// Walks the function [at] for what it keeps. Returns whether its rows say more than before, or `none` if there was not
+// enough memory.
 positional fn keeps(
   types: &Types.Table,
   m: &Modules.Module,
@@ -154,12 +167,14 @@ positional fn keeps(
   let f = m.functions.get(at) else { return false }
   let body = stack(Core.Body)
   if not Core.show(&m.core, f.code, &body) { return false }
+  let room = stack(Supplies.Supply)
+  room.open(&from)
   let l = stack(Lifetimes.Lifetimes)
-  let had = facts.rows.count
   if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return none }
   let reveals = Revealed.of_params(&types, &m, others, &body)
-  let is_new = publish(&types, &m, at, &l, reveals, &keep)
-  return is_new or facts.rows.count != had
+  let is_new = publish(&types, &m, at, &l, reveals, &keep, &room)
+  if room.short { return none }
+  return is_new
 }
 
 /// Works out the summaries of all functions of [m] and tells what their effects refuse. What lasts comes from [keep],
@@ -176,13 +191,22 @@ export positional fn summaries(
 ) -> bool {
   let order = stack(Callorder.Order)
   if not order.sort(&m, &from) { return false }
+  let room = stack(Supplies.Supply)
+  room.open(&from)
   let effects = stack(Effects.Effects)
   if not effects.work(&types, &m, &order, &tree, &from) { return false }
   for k in 0..m.functions.count {
-    open_rows(&types, &m, k, &keep)
+    open_rows(&types, &m, k, &keep, &room)
     // The reader noted each `rank` as if it ran in any case. The walks below say under what it does.
     if Callorder.has_code(&m, k) { if let row = &m.functions.used()[k] { row.ranks = 0 } }
   }
+  // Of each function when it was walked last and when it said more, both counted in walks, and how much was known of
+  // views then: in a cycle only who calls one that says more has to be walked again.
+  let walked: &[u32] = room.zeros(m.functions.count)
+  let grown: &[u32] = room.zeros(m.functions.count)
+  let knew: &[u32] = room.zeros(m.functions.count)
+  if room.short { return false }
+  var walks: u32 = 0
   for g in 0..order.count {
     let group = order.group(g)
     var is_new = true
@@ -190,19 +214,35 @@ export positional fn summaries(
       is_new = false
       for at in group {
         if not Callorder.has_code(&m, at) { continue }
+        let last = walked[at] else 0
+        let is_due = last == 0
+            or (knew[at] else 0) != facts.rows.count
+            or any(for to in order.callees(at) { (grown[to] else 0) > last })
+        if not is_due { continue }
         let f = m.functions.get(at) else { continue }
         let body = stack(Core.Body)
         if not Core.show(&m.core, f.code, &body) { continue }
+        walks = sat(walks + 1)
+        walked[at] = walks else { return false }
         let asked = Comparables.asked(&types, &m, at, &body)
-        if asked.compares != f.compares or asked.ranks != f.ranks {
+        var is_more = asked.compares != f.compares or asked.ranks != f.ranks
+        if is_more {
           if let row = &m.functions.used()[at] {
             row.compares = asked.compares
             row.ranks = asked.ranks
           }
-          is_new = true
         }
-        let is_more = keeps(&types, &m, others, at, &facts, &keep, &from) else { return false }
-        if is_more { is_new = true }
+        let rows = facts.rows.count
+        let says_more = keeps(&types, &m, others, at, &facts, &keep, &from) else { return false }
+        if says_more { is_more = true }
+        // What is new of views is for all to look at, which is another matter than who calls whom.
+        if facts.rows.count != rows { is_new = true }
+        knew[at] = facts.rows.count else { return false }
+        if not is_more { continue }
+        // One that calls itself is due again by this.
+        walks = sat(walks + 1)
+        grown[at] = walks else { return false }
+        is_new = true
       }
       // A function that calls none of its group is done in one walk.
       if not is_round(&order, group) { break }

@@ -200,8 +200,8 @@ export positional fn move_all(w: &Work, list: &Lists.List(Move)) {
         left = sat(left + 1)
       }
     }
-    // A step has 4096 definitions at most, and each round either makes a move or takes one out of a circle.
-    while left > 0 bound 8193 {
+    // Each round either makes a move or takes one out of a circle, so there are twice as many as moves at most.
+    while left > 0 bound 1 << 24 {
       var moved = false
       for k in 0..length(all) {
         let one = all[k]

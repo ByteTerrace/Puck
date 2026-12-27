@@ -88,8 +88,7 @@ export positional fn tell(
   book: &Said.Book,
 ) {
   let f = m.functions.get(of) else { return }
-  for k in 0..l.faulted {
-    let one = l.faults[k] else { continue }
+  for one in l.faults.used() {
     let step = l.body.step(one.at)
     let node = if step.node == 0 then f.node else step.node
     if one.why == .returned or one.why == .stored or one.why == .kept {
