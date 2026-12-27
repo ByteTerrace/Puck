@@ -21,6 +21,7 @@ import Opens
 import Pages
 import Pir
 import Promising
+import Routines
 import Sourcing
 import Supplies
 import Targets
@@ -150,9 +151,9 @@ export positional fn is_secret(p: &Sourcing.Program, o: &Origins, v: &Versions.V
   return is_one
 }
 
-/// Says to [maker] what the version that the symbol [symbol] of the steps is takes and gives, of the function [at] of
-/// [m]. An `example` takes the address of the report of the program that runs it and gives the number of a line, both
-/// public, whatever the row of its function says.
+/// Says to [maker] what the version that the symbol [symbol] of the steps is takes and gives. An `example` takes the
+/// address of the report of the program that runs it and gives the number of a line, both public, whatever the row of
+/// its function says.
 export positional fn takes(
   maker: &Promising.Maker,
   p: &Sourcing.Program,
@@ -168,12 +169,9 @@ export positional fn takes(
   let types = &Sourcing.table(&p)[0] else { return }
   let m = &module_of(&p, from.home)[0] else { return }
   let f = m.functions.get(from.function) else { return }
-  if f.role != .test {
-    let of = signed(&p, &m, from.function, from.given)
-    maker.takes_types(&types, of.params, of.gives)
-    return
-  }
-  maker.takes_report()
+  let of = signed(&p, &m, from.function, from.given)
+  // A block takes the address of the report behind what a property is asked of, and gives a number of its own.
+  maker.takes_types(&types, of.params, if f.role == .test then 0 else of.gives)
 }
 
 // Whether [symbol] is a function of [m] without a parameter and without a secret result.
@@ -279,6 +277,17 @@ positional fn call(
   calls(&maker, &p, &o, &v, &m, symbol, next)
 }
 
+// How many times the function [name] of the steps that came from the source writes zeros because that says so.
+positional fn erases_wanted(v: &Versions.Versions, name: [u8]) -> u32 {
+  let own = &v.o.m
+  let symbol = Pir.find(of = &own, name = name) else { return 0 }
+  for f in own.functions.used() {
+    if f.name != symbol { continue }
+    return u32(min(count(for one in f.steps.each(own.steps.used()) where one.op == .erase), 0xFFFFFFFF))
+  }
+  return 0
+}
+
 /// Checks each function of [code], the steps [m] as the linker placed them. Returns `false`, and tells why in the
 /// messages of [p], where one does not hold. All that it needs comes from [room].
 export positional fn linked(
@@ -312,6 +321,11 @@ export positional fn linked(
     Promising.begin(&maker, chip, &room)
     count_words(&maker, &m, piece.name)
     takes(&maker, &p, &o, &v, piece.name)
+    // Bytes of a caller that stay as they were look like any others, so what a pass has left out is counted.
+    let erases = count(for x in piece.fixups where Pir.text(of = &m, symbol = x.symbol) == Routines.erase)
+    if erases < erases_wanted(&v, name) {
+      return refuse(&p, name, "SEC20 the code leaves out an `erase` of the source")
+    }
     for x in piece.fixups {
       // Where a distance counts from its instruction, the next one stands that many bytes behind it.
       let next = if cpu.call_bytes == 0 then x.next else sat(x.at + cpu.call_bytes)

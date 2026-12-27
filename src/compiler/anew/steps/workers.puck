@@ -464,6 +464,13 @@ positional fn lowers_as(
   let facts = stack(Proven.Facts)
   Prover.walk(&t.proof, body, f, heads, t.o.types, m.is_raw, &facts)
   t.w.l.facts = facts
+  // The first proof told of each check that rests on what a choice by a secret asks. One that is left is a fault.
+  for short in facts.fails {
+    let step = body.step(short.step)
+    if short.is_hole or step.to != nowhere or Core.may_end(step) { continue }
+    if not Secrecies.hangs_on_veil(&body, short.step) { continue }
+    lacking(&t, short.step, u32(rank(step.op)), step.node)
+  }
   // What it was handed has names of the program, which get those of the worker.
   let handings: &[Weaving.Handing] = t.o.now.zeros(u64(one.handed.count))
   let taken = stack(Lists.List(Pir.Type))

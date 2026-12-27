@@ -1,0 +1,86 @@
+/// `puckc states` on the new compiler: plays the worlds of the checkout as that of the old one does, for as long and with
+/// the same seed, and holds the states that they end in against `spec/states.txt`. This is what says that the new
+/// compiler may take the place of the old one.
+///
+///     puckc states [<world>..]
+///
+/// Only as machine code of this processor: a page, a run that plays each tick twice, the replays and what is asked of all
+/// worlds together are not played yet.
+raw module Witnessing
+import Checkouts
+import Lists
+import Os
+import Paths
+import Performing
+import Shell
+import Stores
+import Texts
+
+// Ten minutes at 60 ticks a second, as `puckc states` plays them.
+const how: [[u8]] = ["--fresh", "--ticks", "36000", "--seed", "7", "--out"]
+
+/// Does `puckc states` with the words behind its name. Returns the exit code.
+export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let names = stack(Lists.List(Shell.Path))
+  for word in words {
+    if Texts.starts_with(text = word.text, front = "-") {
+      return Checkouts.refuse(first = "the new compiler has no option `", second = word.text, third = "` of states")
+    }
+    m.room.push(&names, Shell.Path(text = Paths.name_of(word.text)))
+  }
+  let home = Checkouts.home(&m)
+  if home == "" {
+    return Checkouts.refuse(first = "states needs the checkout, whose worlds it plays", second = "", third = "")
+  }
+  let folders = stack(Lists.List(Shell.Path))
+  let there = stack(Lists.List(Shell.Path))
+  if not m.list(m.room.joined([home, "/worlds"]), true, &there) { return 1 }
+  m.sort_paths(&there.used())
+  for folder in there.used() {
+    if names.count != 0 and not any(for one in names.used() { one.text == Paths.name_of(folder.text) }) { continue }
+    let sources = stack(Lists.List(Shell.Path))
+    if not m.list_all(folder.text, ".puck", &sources) { return 1 }
+    if sources.count != 0 { m.room.push(&folders, folder) }
+  }
+  let file = m.read(m.room.joined([home, "/spec/states.txt"])) else ""
+  let was = stack(Lists.List(Shell.Path))
+  let rest = stack(Texts.Cursor(rest = file))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if line != "" and (line[0] else '#') != '#' { m.room.push(&was, Shell.Path(text = line)) }
+  }
+  let out = m.room.joined([home, "/out/states-anew"])
+  var wrong: u32 = 0
+  var same: u32 = 0
+  for folder in folders.used() {
+    let all = stack(Lists.List(Shell.Path))
+    m.room.push(&all, folder)
+    for word in how { m.room.push(&all, Shell.Path(text = word)) }
+    m.room.push(&all, Shell.Path(text = out))
+    let told = stack(Lists.List(u8))
+    let code = Performing.play_with(&m, all.used(), &told)
+    if Os.times_asked() != 0 { return 1 }
+    if code != 0 {
+      Shell.say(m.room.joined([Paths.name_of(folder.text), " did not play to its end\n"]))
+      wrap(wrong += 1)
+      continue
+    }
+    let lines = stack(Texts.Cursor(rest = told.used()))
+    while length(lines.rest) > 0 bound greatest(u32) {
+      let one = Stores.shortened(&m, lines.read_part('\n')) else { continue }
+      let before = Stores.found(was.used(), Stores.world_of(one))
+      if before == one {
+        wrap(same += 1)
+        Shell.say(m.room.joined(["same: ", one, "\n"]))
+      } else {
+        wrap(wrong += 1)
+        Shell.say(m.room.joined(["differs: `", before, "` before, now `", one, "`\n"]))
+      }
+    }
+  }
+  Shell.say_number(same)
+  Shell.say(" worlds end in the state that spec/states.txt says, ")
+  Shell.say_number(wrong)
+  Shell.say(" do not\n")
+  return if wrong == 0 then 0 else 1
+}

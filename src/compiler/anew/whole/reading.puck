@@ -18,6 +18,7 @@ import Cycles
 import Declaring
 import Dividing
 import Effects
+import Inheriting
 import Predecessor
 import Entering
 import Feeding
@@ -141,6 +142,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   let hands = Spreading.hands(&c.s.kept, cores)
   to.hands = hands
   if not bodies(&c, &to.machine, given.crew, hands, &by) { return false }
+  if length(given.before) > 0 and not Inheriting.all(&c.s, given.before) { return false }
   Establishing.constants(&to.proving, &c)
   // What a call does is part of what a proof knows of it, so the summaries come first.
   if let lies = &given.lies[0] {

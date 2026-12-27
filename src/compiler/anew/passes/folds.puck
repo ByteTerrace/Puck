@@ -37,7 +37,7 @@ export positional fn make(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32
   let a = own[0]
   let b = own[1]
   let c = own[2]
-  if count == 2 and op.trades() and not like.type.kind.is_float() and not p.type(a).kind.is_float() {
+  if count == 2 and op.trades() and p.type(a) == p.type(b) and not p.type(a).kind.is_float() {
     if before(&p, b, a) {
       own[0] = b
       own[1] = a
@@ -49,7 +49,7 @@ export positional fn make(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32
       else if op.is_binary() then summed(&p, &row, first, second)
       else if op == .select then chosen(&p, like.type, a, b, c)
       else if op == .complement then turned(&p, a)
-      else if op == .convert or op == .wrap or op == .narrow then changed(&p, &row, a)
+      else if op == .convert or op == .wrap or op == .narrow or op == .raw then changed(&p, &row, a)
       else if op == .extract then taken(&p, &row, a)
       else if op == .offset and count == 1 then moved(&p, &row, a)
       else if op == .index then indexed(&p, &row, a, b)
@@ -646,9 +646,13 @@ positional fn changed(p: &Pools.Pool, row: &Pools.Node, a: u32) -> u32 {
   let had = p.type(a)
   let to = row.type
   if had == to { return a }
-  if had.lanes != 1 or to.lanes != 1 { return nowhere }
   let x = p.node(a)
   let from = p.kid(a, 0)
+  if row.op == .raw {
+    // The same bits, back and forth.
+    return if x.op == .raw and p.type(from) == to then from else nowhere
+  }
+  if had.lanes != 1 or to.lanes != 1 { return nowhere }
   if had.kind == .ptr or to.kind == .ptr {
     // Back and forth.
     return if x.op == .convert and p.type(from) == to then from else nowhere
@@ -674,7 +678,8 @@ positional fn changed(p: &Pools.Pool, row: &Pools.Node, a: u32) -> u32 {
   if row.op == .wrap and is_low and to.kind.bytes() < had.kind.bytes() and x.mode != .saturate {
     let second = p.kid(a, 1)
     if is_small(&p, from, to.kind) and is_small(&p, second, to.kind) {
-      return two(&p, x.op, .wrap, to, one(&p, .wrap, to, from), one(&p, .wrap, to, second))
+      let mode: Pir.Mode = if x.op.within(.add, .multiply) then .wrap else .proved
+      return two(&p, x.op, mode, to, one(&p, .wrap, to, from), one(&p, .wrap, to, second))
     }
   }
   return nowhere

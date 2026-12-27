@@ -346,7 +346,9 @@ export positional fn members_shown(c: &Writing.Writer, type: u32, node: u32) {
 /// Tells if the type [type] of the exported [node] is one that no other module can name.
 export positional fn shown(c: &Writing.Writer, type: u32, node: u32) {
   for one in c.s.m.declared.used() {
-    if one.is_exported or one.type == 0 or one.sort == .state or not (names(&c, type, one.type) else false) { continue }
+    // One that no declaration of the source made, as that of the elements of a list, is nobody's to export.
+    if one.is_exported or one.node == nowhere or one.type == 0 or one.sort == .state { continue }
+    if not (names(&c, type, one.type) else false) { continue }
     c.s.tell(
       .T029,
       node,

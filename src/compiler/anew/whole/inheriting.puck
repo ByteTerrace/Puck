@@ -1,0 +1,151 @@
+/// What a `migrate` owes the state that it takes over (`A002`): each field that is no array gets one value, at one
+/// stroke and outside loops, and each field that no state before gives has one here.
+///
+///     let _ = Inheriting.all(&s, before)      // [before] is the layout of the state of the worlds that run
+///
+/// Reads the tree of each `migrate`, once, and costs what its statements are.
+module Inheriting
+import Derivation
+import Desks
+import Grammar
+import Lists
+import Modules
+import Planfaces
+import Readers
+import Said
+import Subjects
+import Types
+import Views
+
+// The `migrate` that is walked, and the fields of the state.
+struct Walk { fields: [Types.Part] looped: bool }
+
+/// Tells what each `migrate` of the module of [s] does wrong. Returns `false` if there is no memory.
+export positional fn all(s: &Subjects.Subject, before: [u8]) -> bool {
+  if s.m.state == 0 { return true }
+  for k in 0..s.m.functions.count {
+    let f = s.m.functions.get(k) else { break }
+    if f.role != .migrate or f.marks & .imported != .none or f.node == 0 { continue }
+    if not one(&s, f.node, before) { return false }
+  }
+  return true
+}
+
+positional fn one(s: &Subjects.Subject, node: u32, before: [u8]) -> bool {
+  let after = stack(Lists.List(u8))
+  if not Planfaces.layout(&s, &after) { return true }
+  let derived = stack(Derivation.Derived)
+  if not Derivation.derive(
+    before = [Derivation.Block(key = "", at = 0, migrates = false, layout = before)],
+    after = [Derivation.Block(key = "", at = 0, migrates = true, layout = after.used())],
+    cuts = false,
+    to = &derived,
+    from = &s.work.from,
+  ) { return false }
+  let fields = s.parts(s.m.state)
+  let given: &[bool] = s.work.zeros(length(fields))
+  let w = Walk(fields = fields, looped = false)
+  let block = s.child(node, .Block)
+  if block == 0 or block == greatest(u32) { return true }
+  walk(&s, w, block, given)
+
+  // What is left open and gets nothing. An array needs no more than to be named.
+  let r = stack(Readers.Reader)
+  r.open(derived.open.used())
+  let names = stack(Lists.List(u8))
+  var count: u32 = 0
+  while length(r.rest) > 0 bound Views.most {
+    let name = r.string()
+    let nth = first_position(for part in fields where s.text(part.name) == name) else { continue }
+    let part = fields[nth] else { continue }
+    let is_whole = s.row(part.type).traits & .in_place == .none
+    let has_value = given[nth] else false
+    let is_named = any(for at in block..max(block, s.tree.node(block).next) {
+      s.kind(at) == .Name and s.word(at, 0) == name
+    })
+    let is_given = if is_whole then has_value else is_named
+    if is_given { continue }
+    if count != 0 { s.work.push_all(&names, ", ") }
+    s.work.push(&names, '`')
+    s.work.push_all(&names, name)
+    s.work.push(&names, '`')
+    sat(count += 1)
+  }
+  if count != 0 {
+    s.tell(
+      .A002,
+      node,
+      "`migrate` does not cover {a}\nnote: No automatic migration derives this from the running state.\nhelp: Assign it in this `migrate` block.",
+      names.used(),
+      "",
+    )
+  }
+  return true
+}
+
+// Goes through [node], and notes in [given] the fields that have a value on every way that leads behind it.
+positional fn walk(s: &Subjects.Subject, w: Walk, node: u32, given: &[bool]) depth Desks.most_nested bound greatest(u32) {
+  let kind = s.kind(node)
+  if kind == .Assign {
+    assigned(&s, w, node, given)
+    return
+  }
+  if kind == .If or kind == .Match {
+    ways(&s, w, node, given)
+    return
+  }
+  var inside = w
+  if kind == .For or kind == .While { inside.looped = true }
+  for nth in 0..s.count(node) { walk(&s, inside, s.part(node, sat(u32(nth))), given) }
+}
+
+// The ways of an `if` or a `match`: what all of them give is given behind it.
+positional fn ways(s: &Subjects.Subject, w: Walk, node: u32, given: &[bool]) depth Desks.most_nested bound greatest(u32) {
+  let is_if = s.kind(node) == .If
+  let common: &[bool] = s.work.zeros(length(given))
+  for i in 0..min(length(common), length(given)) { common[i] = true }
+  var count: u32 = 0
+  var is_complete = not is_if
+  for nth in 0..s.count(node) {
+    let part = s.part(node, sat(u32(nth)))
+    let kind = s.kind(part)
+    let is_way = if is_if then kind == .Block or kind == .If else kind == .Arm
+    if not is_way {
+      walk(&s, w, part, given)
+      continue
+    }
+    // The second way of an `if` is its `else`.
+    if is_if and count == 1 { is_complete = true }
+    sat(count += 1)
+    let own: &[bool] = s.work.zeros(length(given))
+    for i in 0..min(length(own), length(given)) { own[i] = given[i] }
+    walk(&s, w, part, own)
+    for i in 0..min(length(common), length(own)) { common[i] = common[i] and own[i] }
+  }
+  if is_complete and count != 0 {
+    for i in 0..min(length(common), length(given)) { given[i] = given[i] or common[i] }
+  }
+}
+
+positional fn assigned(s: &Subjects.Subject, w: Walk, node: u32, given: &[bool]) {
+  var target = s.first(node)
+  while s.kind(target) == .Group and s.count(target) == 1 bound Views.most { target = s.first(target) }
+  var root = target
+  while s.kind(root) == .Select or s.kind(root) == .Element or s.kind(root) == .Part
+      or (s.kind(root) == .Group and s.count(root) == 1) bound Views.most { root = s.first(root) }
+  if s.kind(root) != .Name { return }
+  let name = s.name(root, 0)
+  let nth = first_position(for part in w.fields where part.name == name) else { return }
+  let part = w.fields[nth] else { return }
+  if s.row(part.type).traits & .in_place != .none { return }
+  let was = given[nth] else false
+  let say: [u8] = if was then "`migrate` assigns state field `{a}` more than once\nhelp: Compute the final value in a local and assign it once."
+      else if w.looped then "`migrate` cannot assign state field `{a}` inside a loop\nhelp: Compute the final value in a local and assign it once."
+      else if root != target then "`migrate` must assign state field `{a}` whole, not in part\nhelp: Compute the final value in a local and assign it once."
+      else ""
+  if say != "" {
+    s.tell(.A002, target, say, s.word(root, 0), "")
+    return
+  }
+  if nth < length(given) { given[nth] = true }
+}

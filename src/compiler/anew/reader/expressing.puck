@@ -53,6 +53,18 @@ export positional fn handed(c: &Writing.Writer, node: u32) -> Writing.Found {
   return c.broken()
 }
 
+/// Tells that what is written at [node] is nothing that code has a value of, like `[n; 4]`, which is a type.
+export positional fn no_value_form(c: &Writing.Writer, node: u32) -> Writing.Found {
+  c.s.tell(
+    .R013,
+    node,
+    "This is more than the checker can work out\nnote: It stops at what no part of the checker knows yet.\nhelp: Split it with `let`, and give its parts types of their own.",
+    "",
+    "",
+  )
+  return c.broken()
+}
+
 /// Whether the call [node] is a conversion.
 export positional fn is_converted(c: &Writing.Writer, node: u32) -> bool {
   let means = if c.s.kind(c.s.first(node)) == .Name then c.s.called(c.s.name(c.s.first(node), 0)).means else .nothing

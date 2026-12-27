@@ -29,11 +29,21 @@ import Worlds
 /// A source as it was read: asked for, or of the library.
 export struct Source { path: [u8] = "" text: [u8] = "" is_asked: bool = false }
 
-// What the words of the command ask.
-struct Asked { out: [u8] = "" is_web: bool = false is_windows: bool = false }
+/// What the words of a command ask of a plan and its files.
+export struct Asked {
+  out: [u8] = ""         /// The folder under which `w`, `code` and `rules` lie.
+  is_web: bool = false
+  is_windows: bool = false
+  /// Whether this fills the store of a run: nothing is said of a plan, and `w` says only what the node has taken, which
+  /// the run writes.
+  is_store: bool = false
+}
 
-// A world or a node of the asked sources.
-struct Named { name: [u8] = "" is_node: bool = false }
+/// A world or a node of the asked sources.
+export struct Named { name: [u8] = "" is_node: bool = false }
+
+/// A plan that was made: its digest and that of its rules, 32 bytes each, and its bytes.
+export struct Planned { digest: [u8] = "" rules: [u8] = "" plan: [u8] = "" }
 
 const sign: [u8] = "/src/std/memory/memory.puck"
 
@@ -69,7 +79,10 @@ export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let folder = m.room.joined([asked.out, "/o"])
   for kind in stack(["o", "w", "rules"]) { Shell.make_folders(m.room.joined([asked.out, "/", kind])) }
   Shell.make_folders(m.room.joined([asked.out, "/code/", processor(&asked)]))
-  for one in names.used() { if not made(&m, sources.used(), one, &asked, folder) { return 1 } }
+  for one in names.used() {
+    let planned = stack(Planned)
+    if not made(&m, sources.used(), one, &asked, folder, &planned) { return 1 }
+  }
   Shell.say(m.room.joined(["object directory ", folder, "\n"]))
   return 0
 }
@@ -155,7 +168,7 @@ positional fn add_all(m: &Shell.Shell, w: &Worldmaking.Maker, sources: [Source])
 }
 
 // Puts the worlds and nodes that the asked sources declare into [to], in the order of the sources.
-positional fn worlds_of(m: &Shell.Shell, sources: [Source], to: &Lists.List(Named)) -> bool {
+export positional fn worlds_of(m: &Shell.Shell, sources: [Source], to: &Lists.List(Named)) -> bool {
   let w = stack(Worldmaking.Maker)
   if not Worldmaking.open(&w, &m.system) { return false }
   add_all(&m, &w, sources)
@@ -254,13 +267,15 @@ positional fn layouts_of(m: &Shell.Shell, folder: [u8], text: [u8], to: &Lists.L
   return true
 }
 
-// Makes the plan of [one], writes its files and says what is worth knowing of it.
-positional fn made(
+/// Makes the plan of [one], puts its files into [folder] and what leads to them under [Asked.out], and fills [to].
+/// Says what is wrong, and what is worth knowing of the plan unless it is for a store.
+export positional fn made(
   m: &Shell.Shell,
   sources: [Source],
   one: Named,
   asked: &Asked,
   folder: [u8],
+  to: &Planned,
 ) -> bool {
   let w = stack(Worldmaking.Maker)
   if not Worldmaking.open(&w, &m.system) {
@@ -276,7 +291,7 @@ positional fn made(
   resume(&m, one.name, &asked, folder, &order)
   let is_made = Worldmaking.compose(&w, one.name, order)
   Shell.say(w.program.messages.used())
-  let is_written = is_made and write(&m, &w, one, &asked, folder)
+  let is_written = is_made and write(&m, &w, one, &asked, folder, &to)
   Worldmaking.close(&w)
   return is_written
 }
@@ -287,6 +302,7 @@ positional fn write(
   one: Named,
   asked: &Asked,
   folder: [u8],
+  to: &Planned,
 ) -> bool {
   for laid in w.made.layouts { if put(&m, folder, laid.text) == "" { return false } }
   for image in w.images.used() { if put(&m, folder, image.bytes) == "" { return false } }
@@ -298,6 +314,12 @@ positional fn write(
   PlanDigests.rules(plan = w.made.plan, out = &rules)
   if not lead(&m, m.room.joined([asked.out, "/code/", processor(&asked), "/", plan]), table) { return false }
   if not one.is_node and not lead(&m, m.room.joined([asked.out, "/rules/", m.room.hex(rules)]), plan) { return false }
+  let digest: &[u8] = m.room.zeros(Pens.digest_bytes)
+  if not Texts.read_hex(text = plan, to = &digest) { return false }
+  to.digest = digest
+  to.rules = m.room.copy(rules)
+  to.plan = m.room.copy(w.made.plan)
+  if asked.is_store { return true }
   if not lead(&m, m.room.joined([asked.out, "/w/", one.name]), plan) { return false }
   say(&m, w.made.plan, w.made.table, w.made.dropped, one, plan, m.room.hex(rules))
   return true

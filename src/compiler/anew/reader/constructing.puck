@@ -315,7 +315,11 @@ export positional fn fill(
 ) depth most_deep bound greatest(u32) {
   let d = &c.draft
   let is = c.s.row(to.type).is
-  if found.is == .broken { return }
+  if found.is == .broken {
+    // Nothing is written, so somebody has to have said why.
+    if not d.is_dead { c.s.missed(node) }
+    return
+  }
   if is.form == .array and found.is != .made {
     array_from(&c, to, found, node)
     return
@@ -340,7 +344,7 @@ export positional fn fill(
     return
   }
   if found.is == .place and found.type == to.type {
-    if is.form == .population or c.s.row(to.type).traits & .peopled != .none {
+    if c.s.row(to.type).traits & .peopled != .none and not is_copied_whole(&c, to.type) {
       c.s.tell(
         .T048,
         node,
@@ -365,6 +369,16 @@ export positional fn fill(
     return
   }
   Operators.mismatch(&c, found, to.type, node)
+}
+
+// Whether a value of [type], which contains a population, is copied whole all the same. The names of the members are of
+// that one place, so a copy would have members without names. That is no loss for a population that is a field of the
+// state, for the whole state, or in a `migrate`, where what is copied is gone after it.
+positional fn is_copied_whole(c: &Writing.Writer, type: u32) -> bool {
+  let is = c.s.row(type).is
+  let role = (c.s.m.functions.get(c.function) else Modules.Function()).role
+  if type == c.s.m.state or role == .migrate { return true }
+  return is.form == .population and not any(for byte in c.s.text(is.name) { byte == '.' })
 }
 
 export positional fn array_from(
@@ -407,7 +421,10 @@ export positional fn array_from(
   // One value for all, also for those of the arrays in it.
   let cell = cell_of(&c, to.type)
   let made = Settling.stored(&c, own, cell, node)
-  if made == nowhere { return }
+  if made == nowhere {
+    if not d.is_dead { c.s.missed(node) }
+    return
+  }
   let long = c.s.plain(.u64)
   var count = c.elements(to.type)
   var of = is.of
@@ -459,6 +476,8 @@ export positional fn begins_members(c: &Writing.Writer, node: u32, args: u32, ty
 export positional fn wants_member(c: &Writing.Writer, state: &Members, nth: u64) -> u32 {
   let part = c.s.parts(state.type)[nth] else { return 0 }
   let node = (state.taken[nth] else Writing.Taken()).node
+  // Nobody gives a population a value, so none is wanted of it ([member_given] tells it).
+  if c.s.row(part.type).is.form == .population { return 0 }
   if state.is_built and c.s.row(part.type).traits & .in_place != .none {
     let is = c.s.row(part.type).is
     return Settling.wants_whole(&c, node, if is.form == .array then cell_of(&c, part.type) else part.type)
@@ -471,6 +490,13 @@ export positional fn wants_member(c: &Writing.Writer, state: &Members, nth: u64)
 export positional fn member_given(c: &Writing.Writer, state: &Members, nth: u64, given: Writing.Found) {
   let part = c.s.parts(state.type)[nth] else { return }
   let one = &state.taken[nth] else { return }
+  if c.s.row(part.type).is.form == .population {
+    if given.is != .broken {
+      c.s.tell(.T048, one.node, "A population starts without members\nhelp: Use `add` to create a member.", "", "")
+    }
+    state.is_right = false
+    return
+  }
   if state.is_built and c.s.row(part.type).traits & .in_place != .none {
     one.found = given
     if one.found.is == .broken { state.is_right = false }
@@ -512,9 +538,7 @@ export positional fn members(c: &Writing.Writer, state: &Members) -> Writing.Fou
   for k in 0..length(now) {
     let one = taken[k] else { break }
     let is_open = length(opens) > 0 and Opens.is_open(&c.s.desk, (parts[k] else Types.Part()).type)
-    // One that begins as a number left open is that number, not the greatest that it can be.
-    let own = if one.node == nowhere and now[k].by != 0 then c.amount(now[k].by, now[k].type)
-        else if one.node == nowhere then Constants.begun(&c, now[k])
+    let own = if one.node == nowhere then Constants.begun(&c, now[k])
         else if is_open then Settling.stored(&c, one.found, now[k].type, one.node)
         else one.value
     if own == nowhere { return c.broken() }

@@ -485,7 +485,9 @@ export positional fn learns(p: &Pool, n: u32, holds: bool) depth 24 bound 65536 
     if holds {
       p.tells(a, y)
       p.tells(b, x)
-      if p.is_constant(b) and p.node(a).stands == nowhere {
+      // Zero and minus zero are equal and not the same, so only other numbers stand for each other.
+      let is_same = p.is_constant(b) and not p.is_constant(a) and not p.type(a).kind.is_float()
+      if is_same and p.node(a).stands == nowhere {
         p.keeps(a)
         if let row = &p.nodes.used()[a] { row.stands = b }
       }

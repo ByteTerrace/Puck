@@ -32,6 +32,22 @@ const widened: u128 = Instructions.letters("movzx")
 const widened_signed: u128 = Instructions.letters("movsx")
 const tests: u128 = Instructions.letters("test")
 const chosen_by: u128 = Instructions.letters("cmov$c")
+// What moves whole registers as they are.
+const copies: [u128] = [
+  Instructions.letters("mov"),
+  Instructions.letters("movss"),
+  Instructions.letters("movd"),
+  Instructions.letters("movq"),
+  Instructions.letters("movups"),
+  Instructions.letters("movupd"),
+  Instructions.letters("movaps"),
+  Instructions.letters("movdqa"),
+  Instructions.letters("movdqa64"),
+  Instructions.letters("movdqu8"),
+  Instructions.letters("movdqu16"),
+  Instructions.letters("movdqu32"),
+  Instructions.letters("movdqu64")
+]
 const bit_tests: [u128] = [
   Instructions.letters("bt"),
   Instructions.letters("bts"),
@@ -201,6 +217,7 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
       if i.veil & Instructions.masked != 0 { to.address = to.address | one(48 + (i.veil & Instructions.masked)) }
     }
   }
+  to.is_copy = i.memory and i.veil == 0 and any(for one in copies { one == name })
   let first = operand(r, i, 0)
   let second = operand(r, i, 1)
   if is_upper_byte(code, at, first, i) or is_upper_byte(code, at, second, i) { return false }

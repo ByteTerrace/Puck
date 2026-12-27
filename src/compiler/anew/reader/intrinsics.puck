@@ -459,7 +459,9 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     return if becomes == .wrap and is_other then Constructing.cut(&c, made, .wrap, want, node, one) else made
   }
   let is_vector = given.is == .value and Operators.lanes_of(&c, given.type) > 1
-  let found = Settling.settled(&c, given, if is_number or is_vector then want else c.s.plain(.i32), one)
+  let settled = Settling.settled(&c, given, if is_number or is_vector then want else c.s.plain(.i32), one)
+  // What lies in memory, as a field that `tick` names, is read before its bits are kept.
+  let found = Settling.value(&c, settled, one)
   let is_whole = found.is == .value and Operators.kind_of(&c, found.type).is_integer()
   if becomes == .saturate and is_whole and not saturates(&c, one) {
     let inner = Typing.ungrouped(&c.s, one)
@@ -476,7 +478,11 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   }
   let says_type = is_number
       and (found.is == .exact or (becomes == .wrap and Operators.lanes_of(&c, found.type) <= 1))
-  return Constructing.cut(&c, found, becomes, if says_type then want else 0, node, one)
+  // As one way of a choice a `wrap` does not take the width of a wider place: it works in that of its operands.
+  let is_wider = c.way_placed == node and found.is == .value
+      and Operators.kind_of(&c, found.type).is_integer() and Operators.kind_of(&c, want).is_integer()
+      and Operators.kind_of(&c, found.type).bytes() < Operators.kind_of(&c, want).bytes()
+  return Constructing.cut(&c, found, becomes, if says_type and not is_wider then want else 0, node, one)
 }
 
 // ---- Arguments that are values

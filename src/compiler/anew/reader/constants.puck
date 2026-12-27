@@ -312,11 +312,51 @@ positional fn first_of(c: &Writing.Writer, row: u32, type: u32) -> u32 {
   return d.pure(Core.Step(op = .element, type = type), stack([whole, d.number(c.s.plain(.u64), 0)]))
 }
 
+// Whether the member [part], which says no value of its own, begins as the members of its struct say. What a member
+// begins with is said here alone: [begun] gives it as a value, and [starts] as numbers.
+positional fn as_members_say(c: &Writing.Writer, part: Types.Part) -> bool {
+  if part.start != 0 or part.by != 0 { return false }
+  let row = c.s.row(part.type)
+  return row.is.form == .record and row.traits & .begins != .none
+}
+
 /// What the member [part] of a struct begins with where nobody gives it a value.
-export positional fn begun(c: &Writing.Writer, part: Types.Part) -> u32 {
-  let numbers: &[Edges.End] = c.s.work.zeros(atoms_in(&c, part.type))
-  if part.start != 0 { read_run(&c, part.start, numbers) }
-  return value_in(&c, numbers, part.type)
+export positional fn begun(c: &Writing.Writer, part: Types.Part) -> u32 depth Desks.most_nested bound greatest(u32) {
+  // One that begins as a number left open is that number, not the greatest that it can be.
+  if part.by != 0 { return c.amount(part.by, part.type) }
+  if not as_members_say(&c, part) {
+    let numbers: &[Edges.End] = c.s.work.zeros(atoms_in(&c, part.type))
+    if part.start != 0 { read_run(&c, part.start, numbers) }
+    return value_in(&c, numbers, part.type)
+  }
+  let all = stack(Lists.List(u32))
+  for one in c.s.parts(part.type) {
+    let own = begun(&c, one)
+    if own == nowhere { return nowhere }
+    for k in 0..length(c.draft.atoms_of(one.type)) { c.draft.room.push(&all, c.draft.atom(own, sat(u32(k)))) }
+  }
+  return c.draft.make(part.type, all.used())
+}
+
+/// Puts the numbers that the member [part] begins with into [to], which has one for each lane of each of its atoms and
+/// is zeros. A number left open stays zero: nobody knows it here.
+export positional fn starts(
+  c: &Writing.Writer,
+  part: Types.Part,
+  to: &[Edges.End],
+) depth Desks.most_nested bound greatest(u32) {
+  if part.start != 0 {
+    read_run(&c, part.start, to)
+    return
+  }
+  if not as_members_say(&c, part) { return }
+  var at: u64 = 0
+  for one in c.s.parts(part.type) {
+    let past = at + atoms_in(&c, one.type)
+    if past > length(to) { return }
+    starts(&c, one, &to[at..past])
+    at = past
+  }
 }
 
 /// Reads the numbers of the run [run], as [Types.Part.start] has them, into [to].

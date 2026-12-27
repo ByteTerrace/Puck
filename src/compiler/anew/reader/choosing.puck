@@ -53,6 +53,7 @@ export positional fn hinted(c: &Writing.Writer, nodes: [u32], want: u32) -> u32 
 /// Has the way [node] of a choice be all of what a place takes if the whole choice is that.
 export positional fn hands_place(c: &Writing.Writer, node: u32, is_placed: bool) {
   c.in_place = if is_placed then Typing.ungrouped(&c.s, node) else nowhere
+  c.way_placed = c.in_place
 }
 
 /// Has the ways of a choice say in a variable which row the scripts of the member are in that each gives, if some

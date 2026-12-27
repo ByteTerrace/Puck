@@ -1,0 +1,248 @@
+/// `puckc run` on the new compiler: makes the plans of the worlds of some paths, the node and the host, and plays them
+/// in a store of their own by [Stores], which is what plays one for the old compiler too. An edit of the sources makes
+/// the plans anew and names them to the node.
+///
+/// Each world is read and made by itself ([Assembling.made]).
+///
+/// Not yet: the console (`--console`, `--paused`), since the lines of one are read by the old compiler.
+raw module Performing
+import Arenas
+import Assembling
+import Checkouts
+import Commands
+import Lists
+import Making
+import Os
+import Paths
+import ReplayFiles
+import Shell
+import Stores
+import Supplies
+import Systems
+
+// The worlds of the sources as they are now, made into the store.
+struct Made {
+  worlds: Lists.List(Stores.Made)
+  names: Lists.List(Shell.Path)
+  node: [u8] = ""
+  host: [u8] = ""
+}
+
+// What the thread of the host runs. Only a function of this module has an address here.
+fn host_thread(given: ptr) -> u32 { return Stores.play(given = given) }
+
+/// Does `puckc run` with the words behind its name. Returns the exit code.
+export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  return play_with(&m, words, stack(Lists.List(u8)))
+}
+
+/// Does the same, and puts what the run says of each world at its end behind [told].
+export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
+  let kept = stack(Arenas.Arena)
+  let p = stack(Stores.Play)
+  let code = play_in(&m, words, &told, &p, &kept)
+  kept.close()
+  if m.running != 0 { Os.close(file = m.running) }
+  m.running = 0
+  return code
+}
+
+// The sources of the node of the checkout at [home], without its window where the run has none.
+positional fn node_sources(m: &Shell.Shell, home: [u8], headless: bool, to: &Lists.List(Assembling.Source)) -> bool {
+  let paths = stack(Lists.List(Shell.Path))
+  Systems.node(&m, home, &paths)
+  if not Assembling.gather(&m, paths.used(), &to) { return false }
+  let windows = Systems.windows_of(Systems.own)
+  if not headless or windows == "" { return true }
+  let declared = m.whole(m.room.joined([home, "/", Systems.declared_of(Systems.own)]))
+  let line = m.room.joined(["\n  ", windows, "\n"])
+  for k in 0..to.count {
+    let one = &to.used()[k] else { break }
+    if one.path == declared { one.text = replaced(&m, one.text, line, "\n  Headless()\n") }
+  }
+  return true
+}
+
+// [text] with [to] in each place of [from].
+positional fn replaced(m: &Shell.Shell, text: [u8], from: [u8], to: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  var at: u64 = 0
+  while at < length(text) bound greatest(u32) {
+    if (text[at..sat(at + length(from))] else "") == from {
+      m.room.push_all(&all, to)
+      at = sat(at + max(length(from), 1))
+    } else {
+      m.room.push(&all, text[at])
+      at += 1
+    }
+  }
+  return all.used()
+}
+
+// The host of the checkout at [home] as a program, or nothing once it said why there is none.
+positional fn host(m: &Shell.Shell, home: [u8]) -> [u8] {
+  let paths = stack(Lists.List(Shell.Path))
+  Systems.host(&m, home, Systems.own, &paths)
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths.used(), &sources) { return "" }
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) {
+    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+    return ""
+  }
+  for one in sources.used() { Making.add(&h, one.path, one.text, one.is_asked) }
+  let order = stack(Making.Order(
+    target = .x64,
+    windows = Systems.own == .windows,
+    crew = Commands.deep_crew(&m),
+  ))
+  var program: [u8] = ""
+  if Making.make(&h, order) { program = m.room.copy(h.image) }
+  Shell.say(h.program.messages.used())
+  Making.close(&h)
+  return program
+}
+
+// Makes the plans of the worlds that [paths] declare into the folder of the objects of [p], and puts them into [to].
+positional fn worlds(
+  m: &Shell.Shell,
+  paths: [Shell.Path],
+  p: &Stores.Play,
+  to: &Made,
+) -> bool {
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths, &sources) { return false }
+  let names = stack(Lists.List(Assembling.Named))
+  if not Assembling.worlds_of(&m, sources.used(), &names) { return false }
+  let asked = stack(Assembling.Asked(out = p.root, is_windows = Systems.own == .windows, is_store = true))
+  for one in names.used() {
+    if one.is_node { continue }
+    let planned = stack(Assembling.Planned)
+    if not Assembling.made(&m, sources.used(), one, &asked, p.objects, &planned) { return false }
+    m.room.push(&to.worlds, Stores.Made(
+      name = one.name,
+      digest = planned.digest,
+      rules = planned.rules,
+      plan = planned.plan,
+    ))
+  }
+  return true
+}
+
+// Makes the plan of the node into the store of [p], and returns its digest, or nothing once it said why there is none.
+positional fn node(m: &Shell.Shell, home: [u8], headless: bool, p: &Stores.Play) -> [u8] {
+  let sources = stack(Lists.List(Assembling.Source))
+  if not node_sources(&m, home, headless, &sources) { return "" }
+  let asked = stack(Assembling.Asked(out = p.root, is_windows = Systems.own == .windows, is_store = true))
+  let planned = stack(Assembling.Planned)
+  let one = stack(Assembling.Named(name = Systems.node_of(Systems.own), is_node = true))
+  if not Assembling.made(&m, sources.used(), one, &asked, p.objects, &planned) { return "" }
+  return planned.digest
+}
+
+// The names of the worlds of [paths] in order, which the store is called by.
+positional fn names_of(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(Shell.Path)) -> bool {
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths, &sources) { return false }
+  let names = stack(Lists.List(Assembling.Named))
+  if not Assembling.worlds_of(&m, sources.used(), &names) { return false }
+  for one in names.used() { if not one.is_node { m.room.push(&to, Shell.Path(text = one.name)) } }
+  m.sort_paths(&to.used())
+  return true
+}
+
+// Says which plans the worlds take now.
+positional fn say_plans(m: &Shell.Shell, worlds: [Stores.Made]) {
+  for one in worlds {
+    Shell.say(m.room.joined(["world ", one.name, " plan ", m.room.hex(one.digest), "\n"]))
+  }
+}
+
+// Does the run with what stays of it however it ends.
+positional fn play_in(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  told: &Lists.List(u8),
+  p: &Stores.Play,
+  kept_arena: &Arenas.Arena,
+) -> u32 {
+  let o = stack(Stores.Options(out = "out"))
+  let paths = stack(Lists.List(Shell.Path))
+  if not Stores.read_options(&m, words, &o, &paths) { return 2 }
+  if o.console or o.json {
+    return Checkouts.refuse(first = "the new compiler has no console yet", second = "", third = "")
+  }
+  let home = Checkouts.home(&m)
+  if home == "" {
+    return Checkouts.refuse(
+      first = "run needs the checkout, of which it makes the host and the node",
+      second = "",
+      third = "",
+    )
+  }
+  let names = stack(Lists.List(Shell.Path))
+  if not names_of(&m, paths.used(), &names) { return 2 }
+  if names.count == 0 {
+    return Checkouts.refuse(first = "these paths declare no world", second = "", third = "")
+  }
+  let replay = stack(ReplayFiles.Head)
+  if o.replay != "" and not Stores.read_replay(&m, &o, &replay) { return 2 }
+  let saved = stack(Lists.List(Stores.Saved))
+  let taken = Stores.take_store(&m, &o, names.used(), &p, &saved)
+  if taken != 0 { return taken }
+  if o.joins and not Stores.join(&m, &p, names.used(), &saved) { return 1 }
+  let made = stack(Made)
+  if not worlds(&m, paths.used(), &p, &made) { return 1 }
+  let plan = node(&m, home, o.headless, &p)
+  if plan == "" { return 1 }
+  let program = host(&m, home)
+  if program == "" { return 1 }
+  let released = Stores.release(&m, &o, &p, made.worlds.used(), plan, program, [], Systems.own)
+  if released != 0 { return released }
+  if replay.count != 0 and not Stores.fits(&m, &o, &p, &replay, names.used(), made.worlds.used()) { return 2 }
+  let f = stack(Stores.Flight())
+  let launched = Stores.launch(&m, &o, &p, &f)
+  if launched != 0 { return launched }
+  if not kept_arena.open(by = &m.system, first = 1 << 24) {
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  let kept = stack(Supplies.Supply)
+  kept.open(&kept_arena.source)
+  let known = stack(Lists.List(Stores.Made))
+  for one in made.worlds.used() {
+    kept.push(&known, Stores.Made(name = kept.copy(one.name), digest = kept.copy(one.digest)))
+  }
+  let watch = stack(Stores.Watch)
+  if not watch.arena.open(by = &m.system, first = 1 << 20) {
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  // The first look sees what the files hold now.
+  let _ = Stores.has_changed(&m, &watch, paths.used())
+  if not Os.thread(start = address(host_thread), given = address(p), stack = 1 << 20) {
+    return Checkouts.refuse(first = "cannot start a thread", second = "", third = "")
+  }
+  while atomic_add(u32, address(p.done), 0) == 0 unbounded {
+    let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = f.wait)
+    let mark = m.arena.mark()
+    let process = atomic_add(u32, address(p.process), 0)
+    if Stores.tend(&m, &p, &f, process, &watch, paths.used(), known.used()) {
+      let edited = stack(Made)
+      if worlds(&m, paths.used(), &p, &edited) and Stores.publish(&m, p.root, edited.worlds.used()) {
+        say_plans(&m, edited.worlds.used())
+        known.count = 0
+        for one in edited.worlds.used() {
+          kept.push(&known, Stores.Made(name = kept.copy(one.name), digest = kept.copy(one.digest)))
+        }
+        Shell.say("edit made\n")
+      } else {
+        Shell.say("the worlds play on as they were\n")
+      }
+    }
+    m.arena.reset(mark)
+  }
+  watch.arena.close()
+  f.played = names.used()
+  // A replay in bytes plays its own world and no other.
+  if replay.count == 0 and o.replay != "" { f.played = Stores.only(names.used(), Stores.family_of(o.bytes)) }
+  return Stores.land(&m, &o, &p, &f, known.used(), &told, true)
+}

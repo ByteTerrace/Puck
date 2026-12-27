@@ -13,6 +13,7 @@
 module Keeping
 import Amounts
 import Writing
+import Constants
 import Core
 import Desks
 import Edges
@@ -68,18 +69,15 @@ export positional fn breaks(c: &Writing.Writer, parts: [Types.Part], one: Types.
 
 // The number that the lane [lane] of the atom [atom] of the member [part] begins with.
 positional fn start_of(c: &Writing.Writer, part: Types.Part, atom: i256, lane: i256) -> Edges.End {
-  if part.start == 0 { return Edges.End() }
   let types = c.draft.atoms_of(part.type)
   var at: u32 = 0
   for k in 0..length(types) {
     if atom == k { break }
     at = sat(at + max(c.s.row(types[k]).is.lanes, 1))
   }
-  let bytes = c.s.text(part.start)
-  let nth = sat(at + (if lane > 0 then sat(u32(lane - 1)) else 0))
-  let from: u32 = sat(nth * 32)
-  return if u64(from) + 32 > length(bytes) then Edges.End()
-      else Edges.of(wrap(i256(Views.read_number(bytes, from, 32, 0u256))))
+  let numbers: &[Edges.End] = c.s.work.zeros(Constants.atoms_in(&c, part.type))
+  Constants.starts(&c, part, numbers)
+  return numbers[sat(at + (if lane > 0 then sat(u32(lane - 1)) else 0))] else Edges.End()
 }
 
 // ---- Structs

@@ -60,6 +60,12 @@ const met_count: u64 = 64
 /// lie at the row among [Relations.met_terms], since two sums can have one [hash].
 export struct Met { proof: u64 = 0 hash: u64 = 0 steps: u32 = 0 count: u32 = 0 most: Edges.End = Edges.End() }
 
+/// The same of a short sum, whose terms lie among [Relations.short_terms].
+export struct ShortMet { proof: u64 = 0 hash: u64 = 0 steps: u32 = 0 count: u32 = 0 most: Shorts.Top = Shorts.Top() }
+
+/// The atom [atom] of a short sum, so many [times].
+export struct ShortTerm { atom: u32 = 0 times: i64 = 0 }
+
 // How many ranges that got narrower are told to the facts around them.
 const most_told: u32 = 40
 
@@ -121,6 +127,8 @@ export struct Relations {
   changed: Lists.List(u32)  // The atoms whose ranges got narrower and whose facts were not told by now.
   met: &[Met]               // The sums that the proof asked already,
   met_terms: &[Term]        // the terms of each,
+  short_met: &[ShortMet]    // the short ones,
+  short_terms: &[ShortTerm]  // with theirs,
   proof: u64                // and the number of that proof.
   /// Whether [go_back] looks whether all is as it was. That takes long, and is for trials of the compiler.
   is_checked: bool
@@ -139,6 +147,8 @@ export positional fn begin(r: &Relations, room: Supplies.Supply, body: &Core.Bod
   r.types = types
   r.met = r.room.zeros(met_count)
   r.met_terms = r.room.zeros(met_count * most)
+  r.short_met = r.room.zeros(met_count)
+  r.short_terms = r.room.zeros(met_count * most)
   for _ in 0..length(body.values) { let _ = r.new_atom(Bounds.any) }
 }
 
@@ -815,7 +825,7 @@ export positional fn proves_in(r: &Relations, s: &Sum, asked: u32) -> bool {
   if r.is_idle { return true }
   if s.is_far { return false }
   let short = stack(Shorts.Short)
-  if shortened(&s, &short) {
+  if shortened(&s, &short) == .short {
     if let found = short_proves(&r, &short, asked) { return found }
   }
   let zero = Edges.End()
@@ -836,7 +846,7 @@ export positional fn most_of(r: &Relations, s: &Sum) -> Edges.End {
   if r.is_idle { return Edges.least }
   if s.is_far { return Edges.most }
   let short = stack(Shorts.Short)
-  if shortened(&s, &short) {
+  if shortened(&s, &short) == .short {
     if let found = short_most(&r, &short) { return if found.is_open then Edges.most else Edges.of(found.at) }
   }
   // What one fact says is found before the many that several say.
@@ -1078,91 +1088,128 @@ positional fn splits(
   return all
 }
 
-// ---- The same in 64 bits
+// ---- The same in short numbers
 
-// The search of [goes] on the short form, without what that keeps of the sums that were asked. Each gives `none` where
-// something does not fit, or where the long search could find more: it has asked all that it may, or a number stands in
-// the sum that is one of two ([splits]). Then the long one is asked, so no proof is lost and none is made up.
+// [goes] and what belongs to it on the short form, step for step: the same facts in the same order, the same sums that
+// were asked before, and as many of them. So both find the same. Each gives `none` where a number does not fit, and then
+// the long form is asked from the beginning. Only that decides which of the two answers, and never what they say.
 
-// Puts [s] into [to], if it fits.
-positional fn shortened(s: &Sum, to: &Shorts.Short) -> bool {
+// What is left of a sum: it fits, it has too many atoms, as the long one would, or a number does not fit.
+enum Left { short far unfit }
+
+// Puts [s] into [to].
+positional fn shortened(s: &Sum, to: &Shorts.Short) -> Left {
+  if s.is_far { return .far }
   to.count = 0
-  if s.count > Shorts.most { return false }
-  let plus = Shorts.whole(s.plus) else { return false }
-  to.plus = plus
-  for one in s.used() {
-    let times = Shorts.whole(one.times) else { return false }
-    if not to.put(one.atom, times) { return false }
+  to.plus = Shorts.number_of(s.plus) else { return .unfit }
+  for k in 0..s.count {
+    to.atoms[k] = s.terms[k].atom
+    to.times[k] = Shorts.factor_of(s.terms[k].times) else { return .unfit }
   }
-  return true
+  to.count = s.count
+  return .short
 }
 
-// The greatest that [s] can be by the ranges alone.
+// Puts [s] into [to], a long sum.
+positional fn lengthened(s: &Shorts.Short, to: &Sum) {
+  clear(&to)
+  to.plus = s.plus
+  for k in 0..s.count { to.terms[k] = Term(atom = s.atoms[k], times = s.times[k]) }
+  to.count = s.count
+}
+
+// The greatest that [s] can be by the ranges alone, as [highest] has it.
 positional fn short_top(r: &Relations, s: &Shorts.Short) -> Shorts.Top? {
-  var all = s.plus
+  var all: i128 = s.plus
   var is_open = false
   for k in 0..s.count {
-    let atom = s.atoms[k]
     let times = s.times[k]
-    let range = r.range(atom)
-    let end = if times > 0 then range.high else range.low
-    if end.is_far() {
+    if let range = &r.ranges.used()[r.root(s.atoms[k])] {
+      let end = if times > 0 then range.high else range.low
+      if end.is_far() {
+        is_open = true
+        continue
+      }
+      let at = Shorts.held(end) else { return none }
+      let made = at * times
+      let sum = all + made else { return none }
+      all = sum
+    } else {
       is_open = true
-      continue
     }
-    let at = Shorts.held(end) else { return none }
-    let made = at * times else { return none }
-    let sum = all + made else { return none }
-    all = sum
   }
   return Shorts.Top(at = all, is_open = is_open)
 }
 
-// Puts into [to] what is left of [s] where the fact of [by] takes the term [nth] out of it, and returns how many times
-// [s] that is at least.
-positional fn short_without(r: &Relations, s: &Shorts.Short, nth: u32, by: Use, to: &Shorts.Short) -> i64? {
-  let fact = r.facts.get(by.fact) else { return none }
-  let own = s.times[nth] else { return none }
-  let other = Shorts.whole(by.times) else { return none }
-  let a = Shorts.size(own)
-  let b = Shorts.size(other)
-  let both = max(Shorts.common(a, b), 1)
-  let of_s = b / both
-  let of_fact = a / both
-  if of_s < 1 { return none }
-  let plus = s.plus * of_s else { return none }
-  let number = Shorts.whole(fact.plus) else { return none }
-  let less = number * of_fact else { return none }
-  let left = plus - less else { return none }
-  to.count = 0
-  to.plus = left
-  for k in 0..s.count {
-    let atom = s.atoms[k]
-    let times = s.times[k]
-    let made = times * of_s else { return none }
-    if not to.put(atom, made) { return none }
-  }
-  for one in fact.terms.each(r.terms.used()) {
-    let times = Shorts.whole(one.times) else { return none }
-    let made = times * of_fact else { return none }
-    // Neither factor is the least number, so the product has an opposite or `put` refuses it.
-    if made == least(i64) or not to.put(r.root(one.atom), -made) { return none }
-  }
-  return of_s
+// [hash_of] of a short sum.
+positional fn short_hash(s: &Shorts.Short) -> u64 {
+  var all: u64 = 0
+  for k in 0..s.count { all = wrap(all + hash(wrap(u64(s.times[k])), hash(s.atoms[k]))) }
+  return all
 }
 
-// Whether [splits] can say more of the term [atom], which counts so many [times].
-positional fn is_split(r: &Relations, atom: u32, times: i64) -> bool {
-  if atom >= length(r.body.values) { return false }
-  let value = r.body.value(atom)
-  if value.is != .result { return false }
-  return match r.body.step(value.of).op {
-    saturate, round { any(for it in r.stops.used() where it.value == atom { true }) }
-    least { times < 0 and value.type != 0 }
-    greatest { times > 0 and value.type != 0 }
-    select { value.type != 0 }
-    else { false }
+// How great [s] is at most, if the proof that runs asked it before with so many [steps] left.
+positional fn short_before(r: &Relations, s: &Shorts.Short, hash_: u64, steps: u32) -> Shorts.Top? {
+  let row = row_of(hash_, steps)
+  let had = r.short_met[row] else { return none }
+  if had.proof != r.proof or had.hash != hash_ or had.steps != steps or had.count != s.count { return none }
+  let terms = r.short_terms[row * most..][0..s.count] else { return none }
+  for k in 0..s.count {
+    if not any(for it in terms { it.atom == s.atoms[k] and it.times == s.times[k] }) { return none }
   }
+  return had.most
+}
+
+// Notes that [s] is at most [found].
+positional fn short_answers(r: &Relations, s: &Shorts.Short, hash_: u64, steps: u32, found: Shorts.Top) {
+  let row = row_of(hash_, steps)
+  let to = &r.short_terms[row * most..][0..s.count] else { return }
+  for k in 0..s.count { to[k] = ShortTerm(atom = s.atoms[k], times = s.times[k]) }
+  if let one = &r.short_met[row..][0..1] {
+    one[0] = ShortMet(proof = r.proof, hash = hash_, steps = steps, count = s.count, most = found)
+  }
+}
+
+// Puts into [to] what is left of [s] where the fact of [by] takes the term [nth] out of it, and into [of_s] how many
+// times [s] that is at least, as [without] does.
+positional fn short_without(
+  r: &Relations,
+  s: &Shorts.Short,
+  nth: u32 in 0..16,
+  by: Use,
+  to: &Shorts.Short,
+  of_s: &[i64; 1],
+) -> Left {
+  let fact = r.facts.get(by.fact) else { return .far }
+  let other = Shorts.factor_of(by.times) else { return .unfit }
+  let a = Shorts.size(s.times[nth])
+  let b = Shorts.size(other)
+  let both = if a == 1 or b == 1 then 1 else max(Shorts.common(a, b), 1)
+  let times_s = b / both
+  let times_fact = a / both
+  if times_s < 1 { return .far }
+  of_s[0] = times_s
+  let number = Shorts.number_of(fact.plus) else { return .unfit }
+  let left = i256(s.plus) * times_s - i256(number) * times_fact
+  to.plus = Shorts.number_of(left) else { return .unfit }
+  // All terms of [s] are there once, so nothing has to be looked for.
+  for k in 0..s.count {
+    to.atoms[k] = s.atoms[k]
+    to.times[k] = if times_s == 1 then s.times[k] else Shorts.factor_of(i256(s.times[k]) * times_s) else {
+      return .unfit
+    }
+  }
+  to.count = s.count
+  for one in fact.terms.each(r.terms.used()) {
+    let times = Shorts.factor_of(one.times) else { return .unfit }
+    let made = Shorts.factor_of(i256(times) * times_fact) else { return .unfit }
+    match to.put(r.root(one.atom), -made) {
+      done { }
+      full { return .far }
+      unfit { return .unfit }
+    }
+  }
+  return .short
 }
 
 // [goes] on a sum without a number whose factors have nothing in common. With [has_goal] it looks no further once it
@@ -1171,42 +1218,39 @@ positional fn short_goes(
   r: &Relations,
   s: &Shorts.Short,
   steps: u32,
-  goal: i64,
+  goal: i128,
   has_goal: bool,
 ) -> Shorts.Top? depth most_open bound greatest(u32) {
   var best = short_top(&r, &s) else { return none }
-  if has_goal and best.is_at_most(goal) { return best }
-  if steps == 0 { return best }
-  if r.left == 0 { return none }
+  if (has_goal and best.is_at_most(goal)) or steps == 0 or r.left == 0 { return best }
+  let hash_ = short_hash(&s)
+  if let had = short_before(&r, &s, hash_, steps) { return best.lower(had) }
+  // One that comes back to itself on the way finds what its ranges say.
+  short_answers(&r, &s, hash_, steps, best)
   sat(r.left -= 1)
-  var is_unsure = false
+  let next = stack(Shorts.Short)
+  let of_s = stack([1i64])
   for k in 0..s.count {
     let atom = s.atoms[k]
-    let times = s.times[k]
+    let is_up = s.times[k] > 0
     var at = r.uses_of.get(atom) else nowhere
-    while at != nowhere bound greatest(u32) {
-      if r.left == 0 {
-        is_unsure = true
-        break
-      }
+    while at != nowhere and r.left > 0 bound greatest(u32) {
       let one = r.uses.get(at) else { break }
       at = one.next
-      if (one.times > 0) != (times > 0) { continue }
-      let next = stack(Shorts.Short)
-      let of_s = short_without(&r, &s, k, one, &next) else {
-        is_unsure = true
-        continue
-      }
-      let found = short_after(&r, &next, of_s, sat(steps - 1), goal, has_goal) else {
-        is_unsure = true
-        continue
-      }
+      if (one.times > 0) != is_up { continue }
+      let left = short_without(&r, &s, k, one, &next, &of_s)
+      if left == .unfit { return none }
+      if left == .far { continue }
+      let found = short_after(&r, &next, of_s[0], steps - 1, goal, has_goal) else { return none }
       best = best.lower(found)
       if has_goal and best.is_at_most(goal) { return best }
     }
-    if is_split(&r, atom, times) { is_unsure = true }
+    if not is_split(&r, atom, is_up) { continue }
+    let found = short_splits(&r, &s, k, steps, goal, has_goal) else { return none }
+    best = best.lower(found)
+    if has_goal and best.is_at_most(goal) { return best }
   }
-  if is_unsure { return none }
+  short_answers(&r, &s, hash_, steps, best)
   return best
 }
 
@@ -1216,30 +1260,118 @@ positional fn short_after(
   next: &Shorts.Short,
   of_s: i64,
   steps: u32,
-  goal: i64,
+  goal: i128,
   has_goal: bool,
 ) -> Shorts.Top? depth most_open bound greatest(u32) {
   let g = next.factor()
   let plus = next.plus
   next.plus = 0
-  if g > 1 {
-    for k in 0..next.count {
-      next.times[k] = next.times[k] / g
-    }
-  }
-  var due: i64 = 0
+  if g > 1 { for k in 0..next.count { next.times[k] = next.times[k] / g } }
+  var due: i128 = 0
   if has_goal {
     // of_s * s <= g * next + plus, and s is whole.
-    let whole = goal * of_s else { return none }
-    let most_of_all = whole + (of_s - 1) else { return none }
-    let left = most_of_all - plus else { return none }
-    due = Shorts.floor(left, g)
+    let whole = goal * of_s + (of_s - 1) - plus else { return none }
+    due = Shorts.floor(whole, g)
   }
   let found = short_goes(&r, &next, steps, due, has_goal) else { return none }
   if found.is_open { return found }
-  let many = found.at * g else { return none }
-  let all = many + plus else { return none }
+  let all = found.at * g + plus else { return none }
   return Shorts.Top(at = Shorts.floor(all, of_s))
+}
+
+// Whether [splits] can say more of the term [atom], which counts above zero if it [is_up].
+positional fn is_split(r: &Relations, atom: u32, is_up: bool) -> bool {
+  if atom >= length(r.body.values) { return false }
+  let value = r.body.value(atom)
+  if value.is != .result { return false }
+  return match r.body.step(value.of).op {
+    saturate, round { true }
+    least { not is_up and value.type != 0 }
+    greatest { is_up and value.type != 0 }
+    select { value.type != 0 }
+    else { false }
+  }
+}
+
+// [splits] on the short form, for the term [nth]. What it puts in the place of that is read from the code, which gives a
+// long sum.
+positional fn short_splits(
+  r: &Relations,
+  s: &Shorts.Short,
+  nth: u32 in 0..16,
+  steps: u32,
+  goal: i128,
+  has_goal: bool,
+) -> Shorts.Top? depth most_open bound greatest(u32) {
+  let open = Shorts.Top(is_open = true)
+  let own = Term(atom = s.atoms[nth], times = s.times[nth])
+  let step = r.body.step(r.body.value(own.atom).of)
+  if step.op == .saturate or step.op == .round { return short_stops(&r, &s, own, step, steps, goal, has_goal) }
+  let from: u32 = if step.op == .select then 1 else 0
+  let sum = stack(Sum)
+  let next = stack(Shorts.Short)
+  var all = Shorts.Top()
+  for k in from..=from + 1 {
+    lengthened(&s, &sum)
+    sum.put(own.atom, opposite(own.times))
+    // Each of them counts steps of its own, as a whole number beside a `fixed64`.
+    let part = r.body.read(step, k)
+    let times = weighed(&r, own.atom, part, own.times)
+    if times == 0 or sum.is_far { return open }
+    add(&r, &sum, part, 0, times)
+    let left = shortened(&sum, &next)
+    if left == .unfit { return none }
+    if left == .far { return open }
+    let found = short_after(&r, &next, 1, sat(steps - 1), goal, has_goal) else { return none }
+    // The greater one counts, and one that misses the goal says that nothing is known.
+    if found.is_open or (has_goal and found.at > goal) { return open }
+    all = if k == from or found.at > all.at then found else all
+  }
+  return all
+}
+
+// [stops] on the short form.
+positional fn short_stops(
+  r: &Relations,
+  s: &Shorts.Short,
+  own: Term,
+  step: Core.Step,
+  steps: u32,
+  goal: i128,
+  has_goal: bool,
+) -> Shorts.Top? depth most_open bound greatest(u32) {
+  let open = Shorts.Top(is_open = true)
+  let ends = first(for it in r.stops.used() where it.value == own.atom { it.ends }) else { return open }
+  let inner = stack(Sum)
+  clear(&inner)
+  add(&r, &inner, r.body.read(step, 0), 0, 1)
+  let is_high = own.times > 0
+  // Above it is no more than the number or the least of the type, whichever is more.
+  let end = if is_high then ends.low else ends.high
+  let own_range = r.range(own.atom)
+  let is_there = if is_high then own_range.low.is_within(end) else end.is_within(own_range.high)
+  let goes_past = is_there and (if is_high then r.lowest(&inner).is_below(end) else end.is_below(r.highest(&inner)))
+  let sum = stack(Sum)
+  lengthened(&s, &sum)
+  sum.put(own.atom, opposite(own.times))
+  sum.put_all(&inner, own.times)
+  let next = stack(Shorts.Short)
+  let left = shortened(&sum, &next)
+  if left == .unfit { return none }
+  if left == .far { return open }
+  let one = short_after(&r, &next, 1, sat(steps - 1), goal, has_goal) else { return none }
+  if not goes_past { return one }
+  if one.is_open or (has_goal and one.at > goal) { return open }
+  let number = end.held() else { return open }
+  let made = number * own.times else { return open }
+  lengthened(&s, &sum)
+  sum.put(own.atom, opposite(own.times))
+  sum.more(made)
+  let last = shortened(&sum, &next)
+  if last == .unfit { return none }
+  if last == .far { return open }
+  let other = short_after(&r, &next, 1, sat(steps - 1), goal, has_goal) else { return none }
+  return if other.is_open or other.at > one.at then other else one
 }
 
 // Whether [s] is at most 0, asked as [proves_in] asks it.
@@ -1249,6 +1381,7 @@ positional fn short_proves(r: &Relations, s: &Shorts.Short, asked: u32) -> bool?
   for steps in 1..=most_steps {
     if steps == 5 or steps == 6 { continue }
     r.left = asked
+    wrap(r.proof += 1)
     let own = stack(Shorts.Short)
     own = s
     let found = short_after(&r, &own, 1, steps, 0, true) else { return none }
@@ -1263,6 +1396,7 @@ positional fn short_most(r: &Relations, s: &Shorts.Short) -> Shorts.Top? {
   var best = short_top(&r, &s) else { return none }
   for steps in 1..=3 {
     r.left = 24 * steps
+    wrap(r.proof += 1)
     let own = stack(Shorts.Short)
     own = s
     let found = short_after(&r, &own, 1, steps, 0, false) else { return none }

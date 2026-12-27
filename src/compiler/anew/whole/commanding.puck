@@ -1,9 +1,11 @@
 /// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
 /// [done]; what it does lies in a module of its own.
-raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Derivation, PresentBuffers, Comments, Establishing
+raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings
 import Assembling
 import Os
+import Performing
 import Shell
+import Witnessing
 
 entry(start: ptr) -> u32 {
   let missing = Os.lacking()
@@ -29,6 +31,8 @@ fn command(start: ptr) -> u32 {
 // Does the command [word] with the words behind it. Returns the exit code.
 positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "compose" { return Assembling.compose(&m, rest) }
+  if word == "run" { return Performing.run(&m, rest) }
+  if word == "states" { return Witnessing.states(&m, rest) }
   Shell.warn("puckc: the new compiler has no command `")
   Shell.warn(word)
   Shell.warn("` yet\n")

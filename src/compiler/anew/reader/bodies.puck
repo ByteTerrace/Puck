@@ -1409,7 +1409,8 @@ positional fn expressed(c: &Writing.Writer, node: u32, want: u32) -> Writing.Fou
       return slice(&c, node)
     }
     Handed { return Expressing.handed(&c, node) }
-    else { return c.broken() }
+    Error, Missing { return c.broken() }
+    else { return Expressing.no_value_form(&c, node) }
   }
 }
 

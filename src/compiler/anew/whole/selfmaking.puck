@@ -1,0 +1,88 @@
+/// The compiler as a program that can make itself, and the root that pulls in every part, so that whoever links it has
+/// checked them all.
+///
+///     selfmaking link|x64|wide|web|shaders <out> <sources>.. [-- @<list>]
+///
+/// `link` makes the program that begins at the `entry` of the sources, as for the compiler itself, and writes beside it
+/// `<out>.map`, a line for each function with where it lies in the code. The other words make a program that runs the
+/// examples of the sources. What stands behind `--` is only read where something needs it.
+raw module Selfmaking takes Derivation, Polishing, Comments, Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, Making, CodeKeys, Printing, Inspecting, Elffile, Pefile, Waves, Sourcing, Dividing, Establishing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, PresentBuffers, Examining, Hosting, Trapping, Arm64Reader
+import Arm64Listing
+import Arm64Reader
+import Assembling
+import Commands
+import Composing
+import Examining
+import Hosting
+import Lists
+import Making
+import Modimage
+import Pir
+import PirText
+import Planfaces
+import PlantedLeaks
+import Reseeding
+import Shell
+import Trapping
+import WebIndex
+import WebLanes
+import WebModules
+import WebReader
+import WorldStacks
+import Worldmaking
+
+entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+
+fn command(start: ptr) -> u32 {
+  let m = stack(Shell.Shell)
+  if not m.open(start = start) { return 1 }
+  let all = m.arguments() else { return 2 }
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) { return 3 }
+  var is_asked = true
+  for k in 2..length(all) {
+    let one = all[k].text
+    if one == "--" {
+      is_asked = false
+      continue
+    }
+    if length(one) > 1 and one[0] == '@' {
+      let list = m.read(one[1..]) else { continue }
+      var from: u64 = 0
+      for j in 0..length(list) {
+        if list[j] != '\n' { continue }
+        if j > from { take(&m, &h, list[from..j], is_asked) }
+        from = j + 1
+      }
+      continue
+    }
+    take(&m, &h, one, is_asked)
+  }
+  let word = (all[0] else Shell.Path()).text
+  let out = (all[1] else Shell.Path()).text
+  let crew = Commands.deep_crew(&m)
+  let order = if word == "link" then Making.Order(target = .x64, crew = crew)
+      else if word == "wide" then Making.Order(target = .x64_wide, examples = true, crew = crew)
+      else if word == "web" then Making.Order(target = .web, examples = true, crew = crew)
+      else if word == "shaders" then Making.Order(target = .x64, examples = true, shaders = true, crew = crew)
+      else Making.Order(target = .x64, examples = true, crew = crew)
+  let is_made = Making.make(&h, order)
+  Shell.say(h.program.messages.used())
+  if not is_made { return 4 }
+  if word == "link" { map(&m, &h, out) }
+  return if m.write(out, h.image, true) then 0 else 5
+}
+
+// Writes where each function of the program lies, by which a fault or a sample is given its name.
+positional fn map(m: &Shell.Shell, h: &Making.Making, out: [u8]) {
+  let all = stack(Lists.List(u8))
+  for one in h.press.linked.functions.used() {
+    let name = Pir.text(of = &h.steps, symbol = one.piece.name)
+    m.room.push_all(&all, m.room.joined([m.room.decimal(one.offset), " ", name, "\n"]))
+  }
+  let _ = m.write(m.room.joined([out, ".map"]), all.used(), false)
+}
+
+positional fn take(m: &Shell.Shell, h: &Making.Making, path: [u8], is_asked: bool) {
+  if let text = m.read(path) { Making.add(&h, path, text, is_asked) }
+}

@@ -195,6 +195,7 @@ export struct Writer {
   in_fact: bool             /// Whether a `where` is read, which counts exactly whatever types its numbers have.
   sense: Sense              /// What stands around the numbers that are read.
   in_place: u32             /// The last expression that is all of what some place takes, or [nowhere].
+  way_placed: u32           /// The same for the last one that is that as one way of a choice, or [nowhere].
   is_discarded: bool        /// Whether nobody asks for what is worked out, as in `let _ = ..`.
   is_test: bool
   test: Test

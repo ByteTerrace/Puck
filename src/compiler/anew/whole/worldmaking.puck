@@ -43,6 +43,8 @@ import Modules
 import Pages
 import Pens
 import Pir
+import Polishing
+import PirText
 import Placing
 import Planfaces
 import Processors
@@ -80,6 +82,8 @@ export struct Order {
   layouts: [[u8]] = []
   before_table: [u8] = []    /// The digest of the code table of that plan for this processor, or nothing,
   before_before: [u8] = []   /// and of the one that it names as the table before it.
+  polishes: bool = false     /// Whether the steps go through the passes ([Polishing]).
+  keeps_steps: bool = false  /// Whether the steps of each module are kept as text in [Maker.steps].
 }
 
 // A module with a `migrate`: what that says, and whether a state of the running plan waits for it.
@@ -89,7 +93,7 @@ export struct Taking { name: [u8] said: [u8] takes: bool }
 export struct Image { digest: [u8] = [] bytes: [u8] = [] }
 
 // A file that was added, which the reading for the numbers takes again.
-export struct Added { path: [u8] text: [u8] }
+export struct Added { path: [u8] text: [u8] is_asked: bool = false }
 
 // Where a world or a node is declared, and whether its file was given to be compiled.
 export struct Declaring { path: [u8] is_asked: bool }
@@ -112,6 +116,7 @@ export struct Maker {
   made: Composing.Composed        /// The plan, once [compose] returned `true`,
   images: Lists.List(Image)      /// and the images that it names.
   takings: Lists.List(Taking)
+  steps: Lists.List(Image)       /// The steps in front of the passes, by the name of their module, if they were asked.
   blocks: u64                    // How many blocks the running plan has.
 }
 
@@ -138,7 +143,7 @@ positional fn system(w: &Maker) -> &[Pages.System] where length(result) == 1 {
 export positional fn add(w: &Maker, path: [u8], text: [u8], is_asked: bool) {
   let by = &system(&w)[0]
   Sourcing.add(&w.program, path, text, is_asked, &by)
-  w.room.push(&w.added, Added(path = path, text = text))
+  w.room.push(&w.added, Added(path = path, text = text, is_asked = is_asked))
   // The modules of a file are all that `Sourcing` keeps, so what else it declares is found here.
   let at = Files.read(source = text, asked = .tree, by = &by)
   if u64(at) == 0 { return }
@@ -256,6 +261,32 @@ export positional fn declarations(w: &Maker, crew: Crews.Crew) -> bool {
     if is_again(&w, own) { again(&w, own) } else { declaration(&w, known, own) }
   }
   return w.program.wrong == 0
+}
+
+/// Says that worlds of the program [files] run, so that each `migrate` of what was added is held against the state of
+/// its module there. Before [declarations]. Returns `false` if that program could not be read, which is told.
+export positional fn ran_before(w: &Maker, files: [Added], crew: Crews.Crew) -> bool {
+  let by = &system(&w)[0]
+  let earlier = stack(Sourcing.Program)
+  if not Sourcing.open(&earlier, &by) { return refuse(&w, "puckc", no_memory) }
+  for file in files { Sourcing.add(&earlier, file.path, file.text, true, &by) }
+  // What the sources import and nobody asks for is what that program imports too.
+  for file in w.added.used() { if not file.is_asked { Sourcing.add(&earlier, file.path, file.text, false, &by) } }
+  let is_right = Sourcing.read(&earlier, false, crew, &by) and earlier.wrong == 0
+  if is_right {
+    let t = &Sourcing.table(&earlier)[0] else { return false }
+    for k in 0..earlier.units.count {
+      let unit = earlier.units.get(k) else { break }
+      let read = &Sourcing.read_of(&earlier, k)[0] else { continue }
+      let bytes = stack(Lists.List(u8))
+      if read.writer.s.m.state == 0 or not Planfaces.layout(&read.writer.s, &bytes) { continue }
+      Sourcing.runs(&w.program, t.run(unit.name), bytes.used())
+    }
+  } else {
+    w.room.push_all(&w.program.messages, earlier.messages.used())
+  }
+  Sourcing.close(&earlier)
+  return is_right
 }
 
 // Whether a world or node in front of the one number [own] has its name.
@@ -885,6 +916,21 @@ positional fn imaged(
   if not passes(&w, &v, &s, stages, order, &sheet) { return false }
   let m = stack(Pir.Module)
   m = v.o.m
+  if order.keeps_steps {
+    let text = stack(Lists.List(u8))
+    if not PirText.write(to = &text, of = &m, from = &v.o.room.from) { return refuse(&w, sheet.name, no_memory) }
+    w.room.push(&w.steps, Image(digest = w.room.copy(sheet.name), bytes = w.room.copy(text.used())))
+  }
+  if order.polishes {
+    let did = stack(Polishing.Polish)
+    if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(), &did) {
+      return refuse(&w, sheet.name, no_memory)
+    }
+    if not Verifier.verify(of = &m, told = &told, from = &w.room.from) {
+      let line = w.room.joined(["a fault of puckc: its passes are wrong: ", Texts.shortened(w = &told)])
+      return refuse(&w, sheet.name, line)
+    }
+  }
   // Behind the shaders, which keep their calls as they are.
   let why = stack(Texts.Writer(to = stack([u8; 4096])))
   if Targets.row(order.target).registers

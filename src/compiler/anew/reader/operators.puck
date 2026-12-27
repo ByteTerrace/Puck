@@ -862,7 +862,7 @@ positional fn whole(
     let is_answered = lanes_of(&c, type) == 1 and (d.constant(second) else Edges.of(1)) != Edges.End()
     let _ = d.check(.nonzero, stack([second]), type, y, if is_answered then c.fails else nowhere)
     // A comparison takes the exact quotient, so that the one past the type is a number like any other.
-    if kind_of(&c, type).is_signed() and op == .divide and not (c.sense.compares and lanes_of(&c, type) == 1) {
+    if kind_of(&c, type).is_signed() and op == .divide and not c.sense.compares {
       let _ = d.check(.divides, stack([first, second]), type, node, c.fails)
     }
   }

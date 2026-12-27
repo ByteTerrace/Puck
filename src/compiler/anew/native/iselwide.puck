@@ -98,11 +98,27 @@ positional fn upper(s: &Leaves.Work, x: Pair, m: u128) -> Pair {
 }
 
 positional fn shifted_down(s: &Leaves.Work, x: Pair, by: u32) -> Pair {
-  if by == 0 { return x }
-  let low = s.code.word(&s.room)
-  let high = s.code.word(&s.room)
-  s.put(Lir.Ins(op = .shift_pair, member = 1), [low, high], [x.low, x.high, Lir.number(by)])
-  return Pair(low = low, high = high)
+  return shifted_by(&s, 1, x, by)
+}
+
+// [x] shifted by the constant [by] below 128, by [member] as for [Lir.Op.shift]. A whole word is no shift at all.
+positional fn shifted_by(s: &Leaves.Work, member: u8, x: Pair, by: u32) -> Pair {
+  let rest = by & 63
+  let is_left = member == 0
+  if by & 127 == 0 { return x }
+  let from = if is_left then x.low else x.high
+  let other = if is_left then x.high else x.low
+  let back: u8 = if is_left then 1 else 0
+  if by & 127 >= 64 {
+    let moved = if rest == 0 then from else s.shifted(member, 8, from, Lir.number(rest))
+    let empty = if member == 2 then s.shifted(2, 8, from, Lir.number(63)) else Lir.number(0)
+    return if is_left then Pair(low = empty, high = moved) else Pair(low = moved, high = empty)
+  }
+  let ends = s.shifted(if is_left then 0 else 1, 8, other, Lir.number(rest))
+  let given = s.shifted(back, 8, from, Lir.number(64 - rest))
+  let joined = s.alu(1, 8, ends, given)
+  let moved = s.shifted(member, 8, from, Lir.number(rest))
+  return if is_left then Pair(low = moved, high = joined) else Pair(low = joined, high = moved)
 }
 
 // [x] without a sign divided by the constant [d], which is not 0, with no division: its time hangs on the numbers, and
@@ -233,6 +249,7 @@ export positional fn binary(s: &Leaves.Work, op: Pir.Op, mode: Pir.Mode, kind: K
   }
   if op == .shift_left or op == .shift_right {
     let member: u8 = if op == .shift_left then 0 else if signed then 2 else 1
+    if y.low.what == .number and y.low.number < 128 { return shifted_by(&s, member, x, wrap(u32(y.low.number))) }
     let low = s.code.word(&s.room)
     let high = s.code.word(&s.room)
     s.put(Lir.Ins(op = .shift_pair, member = member), [low, high], [

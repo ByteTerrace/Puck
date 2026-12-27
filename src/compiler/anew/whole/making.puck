@@ -28,6 +28,7 @@ import Modules
 import Pages
 import Pir
 import PirText
+import Polishing
 import Printing
 import Resources
 import Sha256
@@ -49,6 +50,7 @@ const first_bytes: u64 = 1 << 24
 export struct Order {
   target: Targets.Which = .x64
   windows: bool = true           /// Which system starts a program.
+  polishes: bool = false         /// Whether the steps go through the passes ([Polishing]).
   window: bool = false           /// Whether that has windows of its own and no console.
   examples: bool = false         /// Whether the program runs the examples in place of `entry`.
   is_library: bool = false       /// Whether the roots are all that the asked module exports ([library]).
@@ -188,6 +190,13 @@ export positional fn make(h: &Making, order: Order) -> bool {
       // What [Trying] could not draw it has told already.
       if h.program.wrong > 0 { return false }
       return said(&h, "a fault of puckc: the steps behind the program cannot be read: ", &told)
+    }
+  }
+  if order.polishes {
+    let did = stack(Polishing.Polish)
+    if not Polishing.run(&h.steps, &h.room, &by, Polishing.Order(), &did) { return refuse(&h, no_memory) }
+    if not Verifier.verify(of = &h.steps, told = &told, from = &h.room.from) {
+      return said(&h, "a fault of puckc: its passes are wrong: ", &told)
     }
   }
   let origins = stack(Inspecting.Origins)

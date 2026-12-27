@@ -541,6 +541,8 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       // Either side can be a general register, so the bits change in one.
       let d = c.defined(i)[0] else { return true }
       w.get(Seats.r10, c.used(i)[0] else Lir.Arg())
+      // Of a slot of the frame the number has only the lower half.
+      if i.member == 0 { w.pair(Seats.named("mov"), 4, Seats.r10, Seats.r10) }
       if i.member == 1 { w.with(EmitWords.alu_row(4), 4, Seats.r10, 0x7FFFFFFF) }
       if i.member == 2 { w.with(EmitWords.alu_row(6), 4, Seats.r10, -0x80000000) }
       w.put(d, Seats.r10)

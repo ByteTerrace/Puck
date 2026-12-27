@@ -26,6 +26,10 @@ export positional fn population(c: &Writing.Writer, node: u32, people: u32) {
   let is_right = c.s.is_known(people) and Rooms.can_be_local(&c, people, node)
   let at = d.work(Core.Step(op = .stack, type = d.place_type(if is_right then people else c.s.desk.unknown, true)), [])
   if is_right { let _ = d.put(Core.Step(op = .begin, flags = .made, type = people), stack([at])) }
+  let given = c.s.after(node, c.s.first(node))
+  if is_right and given != nowhere {
+    c.s.tell(.T048, given, "A population starts without members\nhelp: Use `add` to create a member.", "", "")
+  }
   let own = Draft.Local(
     node = node,
     type = if is_right then people else c.s.desk.unknown,
