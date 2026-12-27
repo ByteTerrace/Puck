@@ -31,11 +31,10 @@
 /// the least step there is, to see that this is found.
 ///
 /// On a Steam Deck at 1280 by 720, hold table.replay at tick 350 for all four models halfway in, or 370 for nearly full
-/// coverage by the next floor. Steam, the desktop, indexing and agents ran alongside each measurement, with no other
-/// checks running. Across all six reports from `--frames 1800`, including warmup, the card averaged 0.575 ms at tick
-/// 350 and peaked at 1.926 ms. At 370 it averaged 0.846 ms and peaked at 2.657 ms. The longest interval between calls
-/// at 370 was 4.057 ms. With no input for 36,000 ticks the walk averaged 3.84 us per tick, trying its own gait. The
-/// arena is 71,616 bytes including the seats, up from 70,656. The five lamp masks are rebuilt from the log each tick.
+/// coverage by the next floor. Over the six reports of `--frames 1800` the card took 0.59 ms on average at tick 350 and
+/// 0.86 ms at 370, and no frame came near 2 ms. Steam and the desktop ran beside it, and no other checks. With no input
+/// for 36,000 ticks the walk averaged 3.84 us per tick, trying its own gait. The arena is 71,616 bytes including the
+/// seats, up from 70,656. The five lamp masks are rebuilt from the log each tick.
 ///
 /// Run with `--paused --replay worlds/stroll/table.replay --frames 1800`, send `step(350)` and `capture` on standard
 /// input together and keep it open until the reports finish.
@@ -50,6 +49,7 @@
 module Stroll
 import Bindings
 import Controls
+import DotLetters
 import Histories
 import Springs
 import SplitMix64
@@ -1062,7 +1062,7 @@ positional fn tooth(p: float32x2) -> float32 {
 positional fn bay(x: float32) -> float32 { return abs(fract(x / 2.25) - 0.5) * 2.25 }
 
 // First ferry. A thin line of sea between the panes, seen again, broken, in the glazed clay.
-positional fn coast(p: float32x2, grain: float32) -> float32x3 {
+positional fn coast(p: float32x2, grain: float32, boat: float32) -> float32x3 {
   let x = p.x
   let y = p.y + 5.5
   let sun = length_of(of = (p - (-2.87, -5.016)) * (1, 0.61))
@@ -1076,7 +1076,7 @@ positional fn coast(p: float32x2, grain: float32) -> float32x3 {
     if abs(x + 2.87) < 0.3 + grain * 0.9 { c = gleam }
   }
   // Reflected slivers of sunlight and two sails on the horizon.
-  let sail = x - 2.84
+  let sail = x - boat
   if y < 0.77 and y > 0.288 and sail >= 0 and sail < (y - 0.288) * 0.38 { c = gleam }
   if y < 0.77 and y > 0.44 and sail <= -0.022 and sail > -(y - 0.4) * 0.51 { c = cream }
   if abs(sail) + (y - 0.77) * 1.1 < 0.24 and y > 0.77 and y < 0.847 { c = teal }
@@ -1089,9 +1089,9 @@ positional fn coast(p: float32x2, grain: float32) -> float32x3 {
   return c
 }
 
-positional fn clay(p: float32x2, grain: float32) -> float32x3 {
+positional fn clay(p: float32x2, grain: float32, boat: float32) -> float32x3 {
   let q = p + (grain * 0.021, grain * 0.016)
-  if q.y < -4.32 { return coast((p.x + grain * 0.009, p.y + grain * 0.012), grain) }
+  if q.y < -4.32 { return coast((p.x + grain * 0.009, p.y + grain * 0.012), grain, boat) }
   let tile = q * (1.12, 1.07)
   let edge = abs(fract(tile) - (0.5, 0.5))
   let seam = max(edge.x, edge.y)
@@ -1172,7 +1172,9 @@ pass floors: graphics(screen, clear = (0.026, 0.017, 0.045, 1)) {
     let cut = latest(small)
     let bad = (latest(cracks) >> (min(level, 4) + 1)) & 1 != 0
     let proof = u32(latest(views)) & 16 != 0
-    let floor_ink = clay(p, g)
+    // The boat crosses in three minutes. In each table it is one second behind.
+    let since = wrap(u32(latest(ticks)) + 13200 - min(level, 4) * 60) % 10800
+    let floor_ink = clay(p, g, 5.2 - float32(since) / 1038)
     let waiting = latest(past.count) <= (level + 1) * 60
     let c = bench(p + (g * 0.009, g * 0.012), floor_ink, cut, waiting, proof, bad)
     return (c * (1 + g * 0.195), 1)
@@ -1189,15 +1191,23 @@ pass lamps_on_clay: graphics(screen, blend = over) {
     let z = lens(k, latest(depth), latest(growing), screen_size.x, latest(past.count), latest(small))
     if z == 0 or (j == 12 and not latest(small) and (latest(glints[k]) & 4096) == 0) { return (crop, (0, 0), 0, 0) }
     let site: float32x2 = sites[j]
-    let p = ends[i] * (0.54, 0.94) + (0.17, 0.054)
+    let p = ends[i] * (0.66, 1.2) + (0.17, 0)
     let pos = (if j == 12 and not latest(small) then (0, 2.15) else site + (0.40, 0)) + p
     let turn = wrap(u32(latest(turns[j]) + 102400 - k * 15360)) % 25600
     let lit = (latest(glints[k]) >> j) & 1
     let close = abs(site - shown(me.pos))
     let by = k == latest(depth) and close.x < 0.68 and close.y < 0.68
-    let step = (latest(past.next) + 255 - k * 60) % 256
-    let hit = u32(latest(past.entries[step].wish.changed)) == 1u32 << j
-    let flags = lit + (if by then 2u32 else 0) + (if hit then 4u32 else 0)
+    // A strike rings here, a second later in the table, and once more in the table of that.
+    var rung: u32 = 24
+    for back in 0u32..24 {
+      if k * 60 + back >= latest(past.count) { break }
+      let step = (latest(past.next) + 511 - k * 60 - back) % 256
+      if (u32(latest(past.entries[step].wish.changed)) >> j) & 1 != 0 {
+        rung = back
+        break
+      }
+    }
+    let flags = lit + (if by then 2u32 else 0) + rung * 4
     return (((pos * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, float32(turn) / 25600, flags)
   }
   fragment(p: float32x2, turn: float32, flags: u32) -> color0 {
@@ -1213,7 +1223,8 @@ pass lamps_on_clay: graphics(screen, blend = over) {
     let foot = length_of(of = (q.x, y * 1.56))
     let ray = abs(q.x - y * 0.48)
     var c = violet
-    if flags & 4 != 0 and abs(r - 0.328) < 0.031 { return (gleam, 1) }
+    let age = float32(flags >> 2) / 24
+    if age < 1 and abs(r - 0.2 - age * 0.26) < 0.034 * (1 - age) + 0.004 { return (gleam, 1) }
     if ray < 0.09 and y > 0 and y < 0.81 {
       c = violet
     } else if length_of(of = (q.x - 0.39, (y - 0.8) * 0.9)) < 0.156 {
@@ -1246,7 +1257,7 @@ pass lamps_on_clay: graphics(screen, blend = over) {
         if r < 0.031 { c = if open then gleam else bronze }
       }
     }
-    if flags & 4 != 0 and r < 0.26 { c = gleam }
+    if age < 0.2 and r < 0.19 { c = gleam }
     let a: float32 = if y > 0.14 and foot > 0.216 then 0.66 else 1
     return (c * (1 + g * 0.16) * a, a)
   }
@@ -1263,19 +1274,28 @@ pass keeper: graphics(screen) {
   fragment(p: float32x2) -> color0 {
     let awake = latest(depth) == 4 and latest(ripple) > 0
     let g = tooth(p)
-    let q = p + (g * 0.02, g * 0.03)
+    let on_board = p + (g * 0.02, g * 0.03)
+    let q = (on_board + (0, 0.45)) / 0.72
     let h = q + (0.49, if awake then 0.61 else 0.24)
     let lid = length_of(of = (h.x, h.y * 0.6))
     let body = length_of(of = (q.x - 0.195, (q.y - 0.287) * 1.23))
     let wing = length_of(of = (q.x - 0.433, (q.y - 0.23) * 1.69))
-    let clock = length_of(of = (q.x, (q.y - 0.86) * 0.83))
+    let face = on_board - (0, 0.72)
+    let clock = length_of(of = face)
+    let bell = length_of(of = (abs(face.x) - 0.45, face.y + 0.42))
+    let hour = fract(abs(face) * 2.4)
     let eye = length_of(of = (h.x + 0.125, (h.y + 0.066) * 0.6))
     let mouth = h.x + 0.834
     let beak = abs(h.y - 0.17 + mouth * 0.13)
     var c = teal
-    if clock < 0.417 { c = if clock > 0.378 then bronze else if clock > 0.32 then gold else cream }
-    if abs(q.x) < 0.024 and q.y > 0.59 and q.y < 0.93 { c = outline }
-    if abs(q.x + q.y - 0.86) < 0.04 and q.y > 0.83 and q.y < 1.02 { c = outline }
+    if bell < 0.17 { c = if bell > 0.14 then outline else bronze }
+    if clock < 0.58 { c = if clock > 0.55 then outline else if clock > 0.47 then gold else cream }
+    // The marks of the hours, and the hands at a quarter to four.
+    if clock > 0.37 and clock < 0.44 and (min(abs(face.x), abs(face.y)) < 0.025 or abs(hour.x - hour.y) < 0.06) {
+      c = outline
+    }
+    if abs(face.y) < 0.022 and face.x < 0.04 and face.x > -0.36 { c = outline }
+    if abs(face.x - face.y * 0.3) < 0.03 and face.y > -0.04 and face.y < 0.25 { c = outline }
     let tail = q.x > 0.7 and q.x < 1.26 and abs(q.y + q.x * 0.68 - 0.6) < 0.305 - (q.x - 0.7) * 0.51
     if tail { c = outline }
     if body < 0.88 { c = if body > 0.847 then outline else if q.y > 0.66 then cream else gleam }
@@ -1298,7 +1318,8 @@ pass keeper: graphics(screen) {
   draw 6
 }
 
-// The visitor wears vermilion. His earlier selves wear sea green. The train leaves a trail of little soles.
+// The visitor wears vermilion. The earlier self beside them is cut from paper, without a face: it stands where it stood,
+// also if that is the same place. Those on the tables wear sea green. The train leaves a trail of little soles.
 pass travellers: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, kind: u32, gait: float32) {
     let j = u32(n)
@@ -1328,7 +1349,8 @@ pass travellers: graphics(screen, blend = over) {
     let stride = sin_turns(float32(when % 27) / 27) * min(1, length_of(of = pace) * 35)
     let tiny = if live then latest(small) else latest(past.entries[step].wish.tiny)
     let covered = if live then latest(is_covered) else latest(past.entries[step].wish.covered)
-    let kind = if not live and k == latest(depth) then 1u32 else if covered then 2u32 else 0u32
+    let wrong = not live and (latest(cracks) >> k) & 1 != 0
+    let kind = if wrong then 4u32 else if not live and k == latest(depth) then 1u32 else if covered then 2u32 else 0u32
     let p = ends[i] * (0.74, 1.55) + (0.211, 0.12)
     let pos = where_ + p * (if tiny then 0.42 else 1)
     return (((pos * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, kind, stride)
@@ -1374,49 +1396,90 @@ pass travellers: graphics(screen, blend = over) {
     if hat < 0.239 and y < -0.55 { c = if hat > 0.223 then outline else if x > 0.095 then dark else bright }
     if brim < 0.295 { c = if brim > 0.26 then outline else dark }
     if pom < 0.064 { c = if pom > 0.052 then outline else gold }
+    if kind == 1 {
+      if y > 0.08 { discard }
+      if c.x + c.y + c.z < 0.09 { return (teal * 0.85, 0.85) }
+      return (cream * 0.55, 0.55)
+    }
+    if kind == 4 and y <= 0.08 and c.x + c.y + c.z < 0.09 { return (carmine, 1) }
     let alpha: float32 = if y > 0.08 then 0.74 else 1
     return (c * (1 + g * 0.2) * alpha, alpha)
   }
   draw 6, instances = 133
 }
 
-// A strike in an older world leaves an expanding hollow ring. A broken table splits even without proof.
+// Where the crack of a table runs: along nothing, if that is 0.
+positional fn vein(p: float32x2) -> float32 {
+  return p.x - p.y * 0.4 + abs(fract(p.y * 1.75) - 0.5) * 0.32 + abs(fract(p.y * 5.6) - 0.5) * 0.12
+}
+
+// A strike in an older world leaves an expanding hollow ring. A broken table splits even without proof, through the one
+// who is wrong, and the good floors within it stay whole. A follower that is wrong has a red ring and its number.
 pass evidence: graphics(screen) {
-  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, part: u32) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, part: u32, bits: u32) {
     let k = u32(n % 4) + 1
     let bad = (latest(cracks) >> k) & 1 != 0
     let ok = u32(latest(views)) & 16 != 0
     let p = ends[i]
     if n < 4 {
-      if not ok { return (crop, p, 0) }
+      if not ok { return (crop, p, 0, 0) }
       let pos = (-0.09 + float32(n) * 0.06, 0.952) + p * (0.025, 0.021)
-      return ((pos, 0, 1), p, if latest(past.count) <= k * 60 then 0 else if bad then 2 else 1)
+      return ((pos, 0, 1), p, if latest(past.count) <= k * 60 then 0 else if bad then 2 else 1, 0)
     }
     if n == 8 {
-      if latest(ripple) == 0 or latest(depth) == 0 { return (crop, p, 0) }
+      if latest(ripple) == 0 or latest(depth) == 0 { return (crop, p, 0, 0) }
       let z = lens(latest(depth), latest(depth), latest(growing), screen_size.x, latest(past.count), false)
       let size = 1.6 - float32(latest(ripple)) * 0.032
       let pos = (shown(pool) + p * size * (1, 1.38)) * z
-      return (((pos - shown(me.eye.position) * 0.06) / room, 0, 1), p, 4)
+      return (((pos - shown(me.eye.position) * 0.06) / room, 0, 1), p, 4, 0)
     }
-    if not bad { return (crop, p, 0) }
+    if n > 8 {
+      if u32(latest(fault.rule)) != 1 { return (crop, p, 0, 0) }
+      let at = shown(train[min(latest(fault.at), 127)].pos)
+      let part = u32(n) - 9
+      let pos = if part == 0 then at + p * (0.27, 0.45)
+          else at + (0.39 - float32(part) * 0.26, -0.86) + p * (0.11, 0.24)
+      let bits = if part == 0 then 0
+          else DotLetters.digit(value = min(latest(fault.at), 127) + 1, place = part - 1, least = 1)
+      return (((pos - shown(me.eye.position) * 0.06) / room, 0, 1), p, 5 + part, bits)
+    }
+    if not bad { return (crop, p, 0, 0) }
     let z = lens(k, latest(depth), latest(growing), screen_size.x, latest(past.count), latest(small))
-    return (((p * room * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, 3)
+    return (((p * room * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, 3, k)
   }
-  fragment(p: float32x2, part: u32) -> color0 {
+  fragment(p: float32x2, part: u32, bits: u32) -> color0 {
     if part == 4 {
       let r = length_of(of = p)
       if abs(r - 0.79) > 0.026 and abs(r - 0.96) > 0.013 { discard }
       return (jade, 1)
     }
     if part == 3 {
-      let vein = p.x - p.y * 0.4 + abs(fract(p.y * 1.75) - 0.5) * 0.32 + abs(fract(p.y * 5.6) - 0.5) * 0.12
-      if abs(vein) > 0.045 { discard }
-      return (if vein < 0.012 then outline else carmine, 1)
+      let step = (latest(past.next) + 255 - min(bits, 4) * 60) % 256
+      let who: float32x2 = (
+        float32(latest(past.entries[step].walker.pos.x)),
+        float32(latest(past.entries[step].walker.pos.y))
+      )
+      let off = vein(p) - vein(who / room)
+      // It opens around them, so that they are seen.
+      let gap = length_of(of = (p * room - who + (0, 0.62)) * (1, 0.6))
+      if gap < 0.62 { discard }
+      let inner = abs(p * room)
+      if inner.x < 1.62 and inner.y < 1.55 and bits < 4 and (latest(cracks) >> (bits + 1)) & 1 == 0 { discard }
+      if abs(off) > 0.045 { discard }
+      return (if off < 0.012 then outline else carmine, 1)
+    }
+    if part == 5 {
+      let far = length_of(of = p)
+      if far > 1 or far < 0.8 or fract((p.x + p.y) * 3) < 0.2 { discard }
+      return (carmine, 1)
+    }
+    if part > 5 {
+      if not DotLetters.is_lit(dots = bits, at = (p + (1, 1)) * 0.5) { discard }
+      return (carmine, 1)
     }
     return (if part == 0 then violet else if part == 1 then jade else carmine, 1)
   }
-  draw 6, instances = 9
+  draw 6, instances = 12
 }
 // The views. Each is a run of instances: 256 bars of the past, 128 places, then the stick, the commands and the lamp.
 pass laid_over: graphics(screen, blend = over) {

@@ -654,6 +654,8 @@ const unreached = "4294967295"
 positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Recorded], both: Edits) -> [u8] {
   let words = stack(Lists.List([u8]))
   m.room.push_all(&words, ["run", store, "--ticks", unreached])
+  // Around the switches the node also runs ticks once more, as it does after a fault.
+  if both.changed != "" { m.room.push(&words, "--twice") }
   for one in recorded {
     let bytes = m.read(m.room.joined([from, "/saves/", one.digest])) else ""
     if not m.write(m.room.joined([store, "/saves/", one.digest]), bytes, false) { return "" }
