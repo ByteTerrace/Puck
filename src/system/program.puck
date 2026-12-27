@@ -30,8 +30,8 @@ export struct Program {
   environment: Environment.Environment
 }
 
-/// Opens [p] for the process that began with [start]. If the system gives no memory, it says so on standard error and
-/// returns `false`.
+/// Opens [p] for the process that began with [start]. It returns `false` if the system gives no memory, which [end] then
+/// says.
 ///
 /// `PUCK_GUARD=1` has each arena be found out that is used after its end ([Arenas.guard]). `PUCK_HASHES` gives the
 /// number that tables hash with, which is chance without it ([Pages.System]).
@@ -66,7 +66,7 @@ export positional fn reason(p: &Program, failure: &SystemErrors.Failure) -> [u8]
 /// system: `return p.end(0)`.
 export positional fn end(p: &Program, code: u32) -> u32 {
   let why = stack(SystemErrors.Failure)
-  if p.room.short { Console.write_error("the system gives no memory\n") }
+  if lacks(&p.room) { Console.write_error("the system gives no memory\n") }
   if Console.has_lost(&why) and why.path != "standard error" {
     for text in stack([
       "not all was written to ",
@@ -78,12 +78,17 @@ export positional fn end(p: &Program, code: u32) -> u32 {
       Console.write_error(text)
     }
   }
-  return code_of(code, p.room.short or Console.has_lost(&why))
+  return code_of(code, lacks(&p.room) or Console.has_lost(&why))
 }
 
 positional fn said(why: &SystemErrors.Failure, to: &[u8; SystemErrors.longest]) -> [u8] {
   return SystemErrors.said_of(&why, &to)
 }
+
+// Whether there was no memory for something, or for the program itself.
+positional fn lacks(room: &Supplies.Supply) -> bool { return room.short or not room.is_open }
+
+example { lacks(stack(Supplies.Supply)) }
 
 positional fn code_of(code: u32, is_wrong: bool) -> u32 { return if code == 0 and is_wrong then 1 else code }
 
