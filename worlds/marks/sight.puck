@@ -6,7 +6,7 @@ module Sight
 import Bits
 import Gamepads
 import Histories
-import Letters
+import DotLetters
 import Press
 import Town
 
@@ -181,8 +181,8 @@ pass words: graphics(screen) {
     if row < 3 {
       let three = latest(says)
       let value = if row == 0 then three.x else if row == 1 then three.y else three.z
-      let bits = if x < label then Letters.dots(code = shown(labels[u32(which) * 3 + row][x]))
-          else Letters.digit(value = value, place = line - 1 - x, least = 1)
+      let bits = if x < label then DotLetters.dots(code = shown(labels[u32(which) * 3 + row][x]))
+          else DotLetters.digit(value = value, place = line - 1 - x, least = 1)
       let p = (-15.2 + float32(x) * 0.36, 6.6 + float32(row) * 0.6) + c * (0.15, 0.2)
       return (on_screen(p = p, size = screen_size), at, bits, (1, 0.9, 0.6))
     }
@@ -190,7 +190,7 @@ pass words: graphics(screen) {
     let s = row - 3
     if which != .draws or s >= Marks.slots { return (none_there, at, 0, (0, 0, 0)) }
     let index = latest(press.offers[min(s, Marks.slots - 1)].words)
-    let bits = Letters.digit(
+    let bits = DotLetters.digit(
       value = if x < 9 then index.x % 1000000000 else index.y % 1000000000,
       place = (17 - x) % 9,
       least = 9,
@@ -199,7 +199,7 @@ pass words: graphics(screen) {
     return (on_screen(p = p, size = screen_size), at, bits, (0.6, 0.9, 1))
   }
   fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
-    if not Letters.is_lit(dots = bits, at = at) { discard }
+    if not DotLetters.is_lit(dots = bits, at = at) { discard }
     (ink, 1)
   }
   draw 6, instances = 6 * line

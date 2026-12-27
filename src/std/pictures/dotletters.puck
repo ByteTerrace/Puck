@@ -1,8 +1,8 @@
-/// Letters, digits and signs of 5 x 6 dots, for a pass that has to say a number or a word.
+/// DotLetters, digits and signs of 5 x 6 dots, for a pass that has to say a number or a word.
 ///
 /// A vertex stage asks [dots] for a letter or [digit] for a place of a number, and hands the bits flat to the fragment
 /// stage, which asks [is_lit]. Nothing is stored in a texture, and a glyph that is small on the screen stays whole.
-module Letters
+module DotLetters
 
 /// How many dots a glyph is wide and high.
 export const width: u32 = 5

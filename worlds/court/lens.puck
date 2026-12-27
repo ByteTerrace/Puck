@@ -6,7 +6,7 @@ module Lens
 import Bounces
 import Gamepads
 import Histories
-import Letters
+import DotLetters
 
 input court: Court
 input player: Gamepads.Gamepad
@@ -245,7 +245,7 @@ pass words: graphics(screen) {
       return (
         on_screen(p = p, size = screen_size),
         at,
-        Letters.digit(value = gone, place = place, least = 1),
+        DotLetters.digit(value = gone, place = place, least = 1),
         (0.35 + 0.65 * fresh, 0.6, 0.75 - 0.5 * fresh)
       )
     }
@@ -255,12 +255,12 @@ pass words: graphics(screen) {
     let p = (-15.4 + float32(x) * 0.36, 2.2 + float32(row) * 0.6) + c * (0.15, 0.2)
     let three = latest(says)
     let value = if row == 0 then three.x else if row == 1 then three.y else three.z
-    let bits = if x < label then Letters.dots(code = shown(labels[u32(which) * 3 + row][x]))
-        else Letters.digit(value = value, place = line - 1 - x, least = 1)
+    let bits = if x < label then DotLetters.dots(code = shown(labels[u32(which) * 3 + row][x]))
+        else DotLetters.digit(value = value, place = line - 1 - x, least = 1)
     return (on_screen(p = p, size = screen_size), at, bits, (1, 0.9, 0.6))
   }
   fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
-    if not Letters.is_lit(dots = bits, at = at) { discard }
+    if not DotLetters.is_lit(dots = bits, at = at) { discard }
     (ink, 1)
   }
   draw 6, instances = tags + 3 * line

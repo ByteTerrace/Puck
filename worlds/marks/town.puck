@@ -1,7 +1,7 @@
 /// The picture of the night printer: houses by the sea whose windows a brass press lights, and what the water makes of
 /// them.
 module Town
-import Letters
+import DotLetters
 import Press
 
 input press: Marks
@@ -178,10 +178,10 @@ pass numbers: graphics(screen) {
     let p = (x - 0.66 * float32(place), -8.1) + c * (0.27, 0.36)
     let low = is_paper and value < 15
     let ink: float32x3 = if low then (1, 0.3, 0.2) else if is_paper then (0.9, 0.85, 0.7) else (1, 0.72, 0.3)
-    (on_screen(p = p, size = screen_size), at, Letters.digit(value = value, place = place, least = 1), ink)
+    (on_screen(p = p, size = screen_size), at, DotLetters.digit(value = value, place = place, least = 1), ink)
   }
   fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
-    if not Letters.is_lit(dots = bits, at = at) { discard }
+    if not DotLetters.is_lit(dots = bits, at = at) { discard }
     (ink, 1)
   }
   draw 6, instances = 2 * digits

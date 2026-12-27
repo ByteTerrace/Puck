@@ -5,7 +5,7 @@
 module Window
 import Bounces
 import Lattices
-import Letters
+import DotLetters
 
 input court: Court
 
@@ -61,13 +61,13 @@ pass night: graphics(screen, clear = (0.004, 0.005, 0.015, 1)) {
 // How many bricks stand, large and far behind.
 pass count: graphics(screen, blend = add) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
-    let bits = Letters.digit(value = latest(court.left), place = n, least = 1)
+    let bits = DotLetters.digit(value = latest(court.left), place = n, least = 1)
     let p = (2.4 - float32(n) * 2.4, 3.2) + square[i] * (1.0, 1.2)
     let ink: float32x3 = if latest(court.is_back) then (0.09, 0.035, 0.03) else (0.02, 0.05, 0.1)
     (on_screen(p = p, size = screen_size), square[i] * 0.5 + (0.5, 0.5), bits, ink)
   }
   fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
-    if not Letters.is_lit(dots = bits, at = at) { discard }
+    if not DotLetters.is_lit(dots = bits, at = at) { discard }
     (ink, 1)
   }
   draw 6, instances = places
