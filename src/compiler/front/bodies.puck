@@ -1659,9 +1659,10 @@ positional fn binary(c: &Checking.Checking, node: u32, want: u32) -> Checking.Fo
 positional fn binary_in(c: &Checking.Checking, node: u32, op: Core.Op, x: u32, y: u32, want: u32) -> Checking.Found {
   // A place of `fixed64` says so to a product of a `unit64` and a bare number, and so does one that stands beside it.
   let is_told = is_formula_type(&c, want)
-  let beside_x = if not is_told then due_beside(&c, op, Calling.hint(&c, y), 0)
+  let due_x = if not is_told then due_beside(&c, op, Calling.hint(&c, y), 0)
       else if is_own_factor(&c, op, x, want) then 0
       else want
+  let beside_x = for_each_lane(&c, x, due_x)
   let sense = c.sense
   let is_low = sense.is_low and op != .divide and op != .remainder and op != .shift_right
   c.sense.is_low = is_low
@@ -1677,16 +1678,22 @@ positional fn binary_in(c: &Checking.Checking, node: u32, op: Core.Op, x: u32, y
     let is_shift = op == .shift_left or op == .shift_right
     let type = if is_shift then want else Calling.hint(&c, y)
     if type != 0 and Operators.kind_of(&c, type) != .none {
-      first = numeric(&c, first.node, Operators.spread(&c, type, 1))
+      let is_single = Operators.lanes_of(&c, type) < 2 or Calling.lanes_in(&c, first.node) == 1
+      first = numeric(&c, first.node, if is_single then lane_beside(&c, first.node, type) else Operators.bare(&c, type))
     }
   }
   let is_count = op == .shift_left or op == .shift_right
   let look = if is_count then want else Calling.hint(&c, y)
   first = rested(&c, first, look, want, due_beside(&c, op, look, want), x)
-  let beside_y = if is_told and is_own_factor(&c, op, y, want) then 0
+  if want != 0 and Calling.bare_of(&c, y) != .no {
+    // Nothing behind it will say a type, so the place does, before what stands behind it runs.
+    first = beside(&c, first, Checking.Found(is = .nothing), want, due_beside(&c, op, 0, want), x)
+  }
+  let due_y = if is_told and is_own_factor(&c, op, y, want) then 0
       else if is_told then want
-      else if beside_x != 0 then beside_x
+      else if due_x != 0 then due_x
       else due_beside(&c, op, first.type, 0)
+  let beside_y = for_each_lane(&c, y, due_y)
   if op == .shift_left { c.sense.is_low = false }
   if op != .shift_left and op != .shift_right and first.is == .value and Operators.is_whole(&c, first.type) {
     c.sense.ends = Operators.bare(&c, first.type)
@@ -1709,6 +1716,23 @@ positional fn due_beside(c: &Checking.Checking, op: Core.Op, other: u32, want: u
   let type = formula_in(&c, other)
   if op == .multiply and Operators.lanes_of(&c, if type == 0 then want else type) > 1 { return 0 }
   return if type == 0 then formula_in(&c, want) else type
+}
+
+// The type that is due for the operand [node] of a sum of the [type]: a choice between single numbers is one number for
+// each lane of a vector.
+positional fn for_each_lane(c: &Checking.Checking, node: u32, type: u32) -> u32 {
+  if Operators.lanes_of(&c, type) < 2 { return type }
+  let kind = c.kind(Typing.ungrouped(&c, node))
+  let is_choice = kind == .Conditional or kind == .Match or kind == .Instead or kind == .Binary or kind == .Unary
+  return if is_choice and Calling.lanes_in(&c, node) == 1 then lane_beside(&c, node, type) else type
+}
+
+// The type of the single number [node] without one beside something of the [type]. Whole numbers beside a vector of
+// `unit64` stay such, since hardly one of them is a `unit64`.
+positional fn lane_beside(c: &Checking.Checking, node: u32, type: u32) -> u32 {
+  let is_unit = Operators.lanes_of(&c, type) > 1 and Operators.kind_of(&c, type) == .unit64
+  let is_whole = is_unit and Calling.hint(&c, node) == 0 and Calling.decimal_in(&c, node) == nowhere
+  return if is_whole then c.plain(.i32) else Operators.spread(&c, type, 1)
 }
 
 // Whether [node], a factor of a product of vectors where a [want] is due, is a choice between vectors that are written
@@ -1813,7 +1837,11 @@ positional fn beside(
       let type = if is.form == .plain and is.lanes == 1 then Operators.spread(&c, other.type, lanes) else other.type
       return settled(&c, found, Operators.bare(&c, type), node)
     }
-    return settled(&c, found, Operators.bare(&c, other.type), node)
+    // A choice of single numbers beside a vector is one for each lane.
+    let is_formula = is.form == .plain and is.lanes > 1 and is_number_node(&c, found.node)
+    let is_single = is_formula and Calling.lanes_in(&c, found.node) == 1
+    let type = if is_single then lane_beside(&c, found.node, other.type) else other.type
+    return settled(&c, found, Operators.bare(&c, type), node)
   }
   return settled(&c, found, want, node)
 }
@@ -2160,6 +2188,7 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
   }
   var unit = Edges.of(1)
   let is_fixed = Operators.kind_of(&c, type).is_fixed()
+  let is_instead = d.step(at).op == .attempt
   let is_free = c.sense.is_free or c.sense.is_low or c.is_for_several()
   let has_point = is_fixed or Operators.kind_of(&c, type).is_float()
   var is_quotient = false
@@ -2177,7 +2206,9 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
       // It is the number that it is, whatever the type of the others has. Whoever takes the choice asks whether that fits,
       // since here all ways are over and none of them runs what is written now.
       own = Operators.number_beside(&c, one.found.exact, type, false, one.node)
-      if own == nowhere { is_right = false }
+      // What stands behind an `else` is alone in its place.
+      let is_alone = is_instead and Operators.is_written(&c, one.node)
+      if own == nowhere or (is_fixed and not is_alone and Operators.is_too_long(&c, one.node)) { is_right = false }
       let _ = d.operands.set(index = one.left, item = own)
     }
     let says_none = (one.found.is == .exact and one.found.by == 0) or one.found.past != nowhere
@@ -3735,6 +3766,7 @@ positional fn begin_each(
   let type = if over.is_right then over.type else c.plain(.u32)
   let from = if over.is_right then over.from else d.number(type, 0)
   let until = if over.is_right then over.until else d.unknown_value(type)
+  if not own.is_there and over.is_right { counted(&c, over, parts) }
   let flags: Core.Traits = if own.is_there then .counts | .limited else .counts
   let step = Core.Step(op = .loop, flags = flags, type = type, node = node, number = own.count)
   let at = d.begin_loop(step, stack([from, until]), type, changed)
@@ -3744,6 +3776,15 @@ positional fn begin_each(
   asks_left(&c, at, own, past, node)
   name_turn(&c, over, parts, at, node)
   return Turns(at = at, next = at, i = i)
+}
+
+// Asks that a loop over [over] which says no bound takes no more turns than 32 bits count. Between the ends of narrower
+// types without an inclusive one there are never more, and no view shows more elements.
+positional fn counted(c: &Checking.Checking, over: Range, parts: Each) {
+  let is_narrow = Operators.kind_of(&c, over.type).bytes() <= 4
+  if over.over != .numbers or (is_narrow and not parts.is_inclusive) { return }
+  let trips = c.draft.subtract(over.until, over.from, over.type)
+  let _ = c.draft.check(.trips, stack([trips]), 0, if parts.until == nowhere then parts.from else parts.until, nowhere)
 }
 
 // Ends the last turn of the loop [turns], and that.
@@ -3821,16 +3862,12 @@ positional fn numbers_over(c: &Checking.Checking, parts: Each, node: u32) -> Ran
   var type = said
   if type == 0 {
     let is_below = (a.is == .exact and a.exact.top.size < 0) or (b.is == .exact and b.exact.top.size < 0)
-    if a.is == .value and b.is == .value {
-      type = Operators.wider(&c, a.type, b.type)
-      if type == 0 {
-        Operators.apart(&c, a.type, b.type, parts.until)
-        return Range()
-      }
-    } else {
-      type = if a.is == .value then Operators.bare(&c, a.type)
-          else if b.is == .value then Operators.bare(&c, b.type)
-          else c.plain(if is_below then .i32 else .u32)
+    type = if a.is == .value then Operators.bare(&c, a.type)
+        else if b.is == .value then Operators.bare(&c, b.type)
+        else c.plain(if is_below then .i32 else .u32)
+    if b.is == .value and Operators.kind_of(&c, b.type) != Operators.kind_of(&c, type) {
+      Operators.mismatch(&c, b, type, parts.until)
+      return Range()
     }
   }
   let from = end_of(&c, a, type, said, parts.from)
@@ -3844,6 +3881,8 @@ positional fn numbers_over(c: &Checking.Checking, parts: Each, node: u32) -> Ran
 positional fn end_of(c: &Checking.Checking, found: Checking.Found, type: u32, said: u32, node: u32) -> u32 {
   if found.is == .exact { return Operators.number_beside(&c, found.exact, type, true, node) }
   if said != 0 { return Operators.number_in(&c, found, Operators.bare(&c, type), node) }
+  // The name of a turn is each number from one end to the other.
+  Operators.fits(&c, found.value, Operators.bare(&c, type), node)
   return found.value
 }
 
@@ -5679,7 +5718,7 @@ positional fn saturates(c: &Checking.Checking, node: u32) -> bool {
 // The call [node] of the row [at] of those names, with the arguments [args].
 positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, want: u32) -> Checking.Found {
   let is_placed = c.in_place == node
-  let ends = c.sense.ends
+  let ends = if c.sense.ends != 0 or not is_placed then c.sense.ends else Operators.bare(&c, inner_of(&c, want))
   let own = Builtins.row(at)
   let one = c.first(c.first(args))
   if own.does == .query or (own.way != .none and c.kind(one) == .For) { return queried(&c, node, own, args, want) }
@@ -5816,8 +5855,14 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
   }
   if any(for it in taken { it.found.is == .broken }) { return c.broken() }
   // `clamp(x)` takes the ends of the place that it is all of, and in a formula those of the type of that.
-  let is_part = own.does == .clamp and count == 1 and not is_placed
-  return Natives.made(&c, node, own, taken, if is_part then ends else want)
+  let is_alone = own.does == .clamp and count == 1
+  return Natives.made(
+    &c,
+    node,
+    own,
+    taken,
+    if not is_alone then want else if is_placed then inner_of(&c, want) else ends,
+  )
 }
 
 // A conversion to a whole number: the type, and the node of what is converted.

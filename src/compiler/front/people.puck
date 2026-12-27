@@ -111,17 +111,8 @@ positional fn bytes_at(c: &Checking.Checking, from: u32, bytes: u32) -> u32 {
 
 // What the function [name] of `Populations` gives for [args], or [nowhere].
 positional fn keep(c: &Checking.Checking, name: [u8], args: [u32], node: u32) -> u32 {
+  if not Naming.relies_on(&c, Relied.populations, node) { return nowhere }
   let at = c.module_named(c.run(Relied.populations))
-  if at == nowhere {
-    c.tell(
-      .N004,
-      node,
-      "Cannot find module `{a}`\nhelp: Pass its file or directory on the command line (for example `puckc check mine src/std`).",
-      Relied.populations,
-      "",
-    )
-    return nowhere
-  }
   let m = &c.home_of(at)[0] else { return nowhere }
   let there = Modules.shown(&m, c.run(name)) else { return nowhere }
   let of = Calling.imported(&c, at, there.at)

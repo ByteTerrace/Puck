@@ -8,7 +8,9 @@ import Draft
 import Edges
 import Exacts
 import Lists
+import Naming
 import Operators
+import Relied
 import Types
 import Typing
 
@@ -71,6 +73,7 @@ export positional fn compared(
     let one = if a.is == .place then a.value else nowhere
     let other = if b.is == .place then b.value else nowhere
     if one == nowhere or other == nowhere { return unlike(&c, a, b, node, x, y) }
+    if not Naming.relies_on(&c, Relied.views, node) { return c.broken() }
     let count = d.number(c.plain(.u64), 1)
     let made = d.work(Core.Step(op = .is_same, type = c.plain(.bool), number = a.type), stack([one, other, count]))
     return truth(&c, if op == .equal then made else opposite(&c, made))
@@ -305,6 +308,7 @@ positional fn side_of(
         and d.value(other.value).unit == 0
         and Operators.kind_of(&c, other.type).is_fixed()
     if is_stored { return Operators.constant(&c, found.exact, single) }
+    if Operators.is_too_long(&c, node) { return nowhere }
     return Operators.number_beside(&c, found.exact, single, false, node)
   }
   if not r.is_whole(found.exact) {
@@ -437,7 +441,7 @@ positional fn views(
   let one = shown(&c, a)
   let two = shown(&c, b)
   if bare_of(&c, one.of) != bare_of(&c, two.of) { return unlike(&c, a, b, node, x, y) }
-  if not can_compare(&c, one.of) or c.row(one.of).traits & (.holds_view | .floating) != .none {
+  if not is_bitwise(&c, one.of) {
     c.tell(
       if c.row(one.of).traits & .open != .none then .T049 else .T011,
       node,
@@ -473,6 +477,7 @@ positional fn views(
   if p.op == .text and q.op == .text {
     return truth(&c, bool_of(&c, (c.text(p.number) == c.text(q.number)) == (op == .equal)))
   }
+  if not Naming.relies_on(&c, Relied.views, node) { return c.broken() }
   let step = Core.Step(op = .is_same, type = bool_type, node = node, number = one.of)
   if one.count == two.count {
     let made = d.work(step, stack([one.address, two.address, one.count]))
@@ -505,10 +510,41 @@ positional fn bare_of(c: &Checking.Checking, type: u32) -> u32 {
   return c.typed(is)
 }
 
-/// Whether two values of [type] can be compared as a whole: nothing in it is an address or a floating-point number.
+/// Whether two values of [type] can be compared as a whole: nothing in it is an address, and what lies in memory alone
+/// is the same just if its bytes are.
 export positional fn can_compare(c: &Checking.Checking, type: u32) -> bool {
   let row = c.row(type)
   if row.is.form == .plain { return not row.is.kind.is_float() or row.is.lanes == 1 }
   if row.is.form == .open { return true }
-  return row.traits & (.floating | .holds_address | .peopled | .entries) == .none
+  let is_alone = row.traits & .in_place != .none and row.traits & .holds_view == .none
+  return if is_alone then is_bitwise(&c, type) else row.traits & (.holds_address | .peopled | .entries) == .none
+}
+
+// Whether two of [type] are the same just if all their bytes in memory are: there are none between its members, and
+// nothing in it shows something else or has two ways to say one number.
+positional fn is_bitwise(c: &Checking.Checking, type: u32) -> bool { return nested_bitwise(&c, type) else false }
+
+positional fn nested_bitwise(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound greatest(u32) {
+  let row = c.row(type)
+  match row.is.form {
+    plain {
+      let kind = row.is.kind
+      return row.is.lanes == 1 and (kind.is_integer() or kind.is_fixed() or kind == .bool)
+    }
+    // What a variant does not fill of the room for all is zero.
+    choice, maybe { return row.traits & (.holds_view | .addressed | .floating) == .none }
+    array { return nested_bitwise(&c, row.is.of) else false }
+    record {
+      var bytes: u64 = 0
+      for one in c.parts(type) {
+        if not (nested_bitwise(&c, one.type) else false) { return false }
+        // Behind an array whose length is left open no bytes lie between only if it ends where any member can begin.
+        let own = c.row(one.type)
+        if own.traits & .open != .none and own.align != row.align { return false }
+        bytes = sat(bytes + own.bytes)
+      }
+      return bytes == row.bytes
+    }
+    else { return false }
+  }
 }

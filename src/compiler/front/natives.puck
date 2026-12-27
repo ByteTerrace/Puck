@@ -9,7 +9,9 @@ import Edges
 import Exacts
 import Kinds
 import Lists
+import Naming
 import Operators
+import Relied
 import Shading
 import Types
 import Typing
@@ -691,6 +693,7 @@ positional fn hashed(c: &Checking.Checking, taken: [Checking.Taken], node: u32) 
     return c.broken()
   }
   if c.shades { c.tell(.E003, node, "A shader cannot use {a}", "`hash`", "") }
+  if not Naming.relies_on(&c, Relied.hashes, node) { return c.broken() }
   let one = held(&c, first, first.type, node_at(taken, 0, node))
   if row.traits & .open != .none { c.compares(first.type, node) }
   let seed = if length(taken) < 2 then c.draft.number(long, 0)

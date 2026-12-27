@@ -2335,7 +2335,7 @@ positional fn plain(w: &Lowering, at: u32, own: Core.Step) {
     stack_many {
       let size = max(l.row(l.type_at(own.value)).bytes, 1)
       let word = Pir.single(kind = .u64)
-      let most = clamp(l.range(a).high.near(), 0, 1 << 32) * size
+      let most = clamp(l.range_here(a).high.near(), 0, 1 << 32) * size
       let bytes = l.both(.multiply, .proved, l.as_type(a, word), l.constant(word, size))
       let made = l.give(
         Pir.Step(op = .stack, number = i64(clamp(most, 1, 1 << 40))),
@@ -2400,7 +2400,7 @@ positional fn plain(w: &Lowering, at: u32, own: Core.Step) {
     }
     bytes_of { l.set(own.value, l.constant(l.class(own.value), l.row(own.number).bytes)) }
     hash { l.set(own.value, hashed(&w, a, b)) }
-    rank { l.set(own.value, ranked(&l, a)) }
+    rank { l.set(own.value, ranked(&l, a, own.number)) }
     given_block { l.set(own.value, l.truth(handing(&w, own.number).symbol != 0)) }
     call, call_block { calls(&w, at, own) }
     offset {
@@ -2581,13 +2581,19 @@ positional fn folded(w: &Lowering, bits: u32, hash: u32) -> u32 {
   return made
 }
 
-// A word with the order of the values of the type of [v].
-positional fn ranked(l: &Lowered.Lowered, v: u32) -> u32 {
+// A word with the order of the values of [type], of which [v] is one.
+positional fn ranked(l: &Lowered.Lowered, v: u32, type: u32) -> u32 {
   let word = Pir.single(kind = .u64)
-  var x = l.as_type(v, l.plain(l.body.value(v).type))
-  let kind = l.c.type(x).kind
+  // The value itself can be one of a wider type of which it is known that it fits.
+  let kind = l.plain(type).kind
+  var x = l.as_type(v, Pir.single(kind = kind))
   if kind == .bool { return l.into(x, word) }
   let has_sign = kind.is_signed() or kind.is_fixed()
+  let width = kind.width()
+  if kind.is_integer() and has_sign and width > 0 and width < 64 {
+    let long = Pir.single(kind = .i64)
+    return l.of_one(.wrap, l.both(.add, .proved, l.into(x, long), l.constant(long, 1u128 << (width - 1))), word)
+  }
   if kind == .fixed32 { x = l.into(l.steps_of(x), Pir.single(kind = .i64)) }
   let bits = l.to_bits(x)
   if not has_sign { return l.resized(bits, word) }

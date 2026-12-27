@@ -64,7 +64,7 @@ positional fn enter(c: &Checking.Checking, node: u32) {
         name = name,
         node = node,
         oldest = if from == nowhere then name else c.name(c.first(from), 0),
-        is_timeless = c.word(node, 0) == "timeless" or c.word(node, 1) == "timeless",
+        is_timeless = c.word(node, 1) == "timeless" or c.word(node, 2) == "timeless",
       )
       if is_new(&c, name, node) { put(&c, name, .random, c.kept.put(&c.m.randoms, row), node) }
     }

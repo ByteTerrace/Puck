@@ -623,7 +623,7 @@ export positional fn heard(c: &Checking.Checking, found: Checking.Found) -> Hear
   if found.is != .waiting { return Heard() }
   if c.kind(found.node) == .Group { return Heard(lanes = lanes_in(&c, found.node)) }
   if bare_of(&c, found.node) != .hangs { return Heard() }
-  return Heard(lanes = 1, has_point = decimal_in(&c, found.node) != nowhere)
+  return Heard(lanes = lanes_in(&c, found.node), has_point = decimal_in(&c, found.node) != nowhere)
 }
 
 // The versions of the function [at], in the order in which its `where` lists them.
@@ -1361,6 +1361,13 @@ export positional fn hint(c: &Checking.Checking, node: u32) -> u32 {
   return if c.is_known(type) then type else 0
 }
 
+// The node of the value that the [arm] of a `match` gives, or [nowhere].
+positional fn value_of_arm(c: &Checking.Checking, arm: u32) -> u32 {
+  let body = c.part(arm, sat(c.count(arm) - 1))
+  let last = c.part(body, sat(c.count(body) - 1))
+  return if c.kind(last) == .Value then c.first(last) else nowhere
+}
+
 positional fn nested_hint(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound greatest(u32) {
   let one = c.first(node)
   match c.kind(node) {
@@ -1412,9 +1419,8 @@ positional fn nested_hint(c: &Checking.Checking, node: u32) -> u32 depth Checkin
     Match {
       var arm = c.after(node, one)
       while arm != nowhere bound nowhere {
-        let body = c.part(arm, sat(c.count(arm) - 1))
-        let last = c.part(body, sat(c.count(body) - 1))
-        let type = if c.kind(last) == .Value then (nested_hint(&c, c.first(last)) else 0) else 0
+        let from = value_of_arm(&c, arm)
+        let type = if from != nowhere then (nested_hint(&c, from) else 0) else 0
         if type != 0 { return type }
         arm = c.after(node, arm)
       }
@@ -1437,12 +1443,28 @@ positional fn nested_hint(c: &Checking.Checking, node: u32) -> u32 depth Checkin
   }
 }
 
-/// How many lanes the vector has that the group [node] writes. A vector in it gives all of its own.
+/// How many lanes the formula [node] has, whose type may not be known yet. A vector in a group gives all of its own.
 export positional fn lanes_in(c: &Checking.Checking, node: u32) -> u32 { return nested_lanes(&c, node) else 1 }
 
 positional fn nested_lanes(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound greatest(u32) {
   let one = Typing.ungrouped(&c, node)
-  if c.kind(one) != .Group { return max(Operators.lanes_of(&c, nested_hint(&c, one) else 0), 1) }
+  let kind = c.kind(one)
+  if kind != .Group {
+    let type = nested_hint(&c, one) else 0
+    if type != 0 { return max(Operators.lanes_of(&c, type), 1) }
+    if kind == .Unary { return nested_lanes(&c, c.first(one)) else 1 }
+    let is_call = kind == .Invoke and (nested_bare(&c, one) else .no) != .no
+    if not is_call and kind != .Binary and kind != .Conditional and kind != .Match { return 1 }
+    var most: u32 = 1
+    let around = if is_call then c.part(one, 1) else one
+    var part = if is_call or kind == .Binary then c.first(around) else c.after(one, c.first(one))
+    while part != nowhere bound nowhere {
+      let from = if is_call then c.first(part) else if kind == .Match then value_of_arm(&c, part) else part
+      if from != nowhere { most = max(most, nested_lanes(&c, from) else 1) }
+      part = c.after(around, part)
+    }
+    return most
+  }
   var count: u32 = 0
   var part = c.first(one)
   while part != nowhere bound nowhere {
@@ -1783,7 +1805,12 @@ positional fn nested_bare(c: &Checking.Checking, node: u32) -> Bare depth Checki
       let is_one = what.means == .constant and (c.m.constants.get(what.at) else Modules.Constant()).holds == .exact
       return if is_one or what.means == .lanes then .number else .no
     }
-    Group { return if c.count(node) == 1 then (nested_bare(&c, one) else .no) else .no }
+    Group {
+      if c.count(node) == 1 { return nested_bare(&c, one) else .no }
+      // A vector without a type is none that is known.
+      for k in 0..c.count(node) { if (nested_bare(&c, c.part(node, k)) else .no) == .no { return .no } }
+      return .hangs
+    }
     Unary { return if c.own(node) == "-" then (nested_bare(&c, one) else .no) else .no }
     Binary {
       let sign = c.own(node)

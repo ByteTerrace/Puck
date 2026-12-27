@@ -381,6 +381,20 @@ export positional fn no_owner(c: &Checking.Checking, node: u32) {
   )
 }
 
+/// Whether the program has the module [name] of the library, which something at [node] stands for that the language
+/// has. Tells it if not.
+export positional fn relies_on(c: &Checking.Checking, name: [u8], node: u32) -> bool {
+  if c.module_named(c.run(name)) != Checking.nowhere { return true }
+  c.tell(
+    .N004,
+    node,
+    "Cannot find module `{a}`\nhelp: Pass its file or directory on the command line (for example `puckc check mine src/std`).",
+    name,
+    "",
+  )
+  return false
+}
+
 /// Tells that the import at [node] names no module.
 export positional fn missing_import(c: &Checking.Checking, node: u32) {
   let name = c.word(node, 1)

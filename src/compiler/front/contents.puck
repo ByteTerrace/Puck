@@ -60,6 +60,8 @@ export struct Mark {
   held: u32 = 0
   over: u32 = 0
   log: u32 = 0
+  writes: u32 = 0
+  states: u32 = 0
   digest: u64 = 0           // What all rows said, if [Contents.is_checked].
 }
 
@@ -75,7 +77,10 @@ export struct Contents {
   lent: Lists.List(bool)    /// Of each spot whether somebody else was given its address.
   held: Lists.List(Held)
   over: Lists.List(u32)     // The rows of [held] that ended, one after the other.
-  writes: u32               /// How often something was written, or may have been.
+  /// The number of the state that memory is in: each write, or what may be one, makes another one. Two moments with one
+  /// number had no write between them.
+  writes: u32
+  states: u32               // How many states there were by now, on whichever way.
   /// Whether [go_back] looks whether all is as it was. That takes long, and is for trials of the compiler.
   is_checked: bool
   differs: bool             /// Whether something was not as it was.
@@ -105,6 +110,8 @@ export positional fn mark(c: &Contents) -> Mark {
     held = c.held.count,
     over = c.over.count,
     log = c.log.count,
+    writes = c.writes,
+    states = c.states,
     digest = if c.is_checked then c.digest() else 0,
   )
 }
@@ -113,7 +120,7 @@ export positional fn mark(c: &Contents) -> Mark {
 //
 // - [Contents.spots], with the lists by which they are found, are names of places. That one has a name says nothing.
 // - [Contents.lent] only grows. Room that one way lent is lent behind it too, and of what is lent less is known.
-// - [Contents.writes] only counts. Two moments with one count had no write between them.
+// - [Contents.states] only counts, so that no two states have one number.
 positional fn digest(c: &Contents) -> u64 {
   var all: u64 = 1
   for one in c.held.used() { all = hash(one, hash(all)) }
@@ -141,7 +148,16 @@ export positional fn go_back(c: &Contents, to: Mark) {
     if let one = &c.held.used()[at] { one.is_over = false }
   }
   c.held.truncate(to.held)
+  c.writes = to.writes
   if c.is_checked and c.digest() != to.digest { c.differs = true }
+}
+
+/// Goes on where ways meet that began at [from], after [go_back]: memory is as it was there only if none of them wrote.
+export positional fn goes_on(c: &Contents, from: Mark) { if c.states != from.states { c.changes() } }
+
+positional fn changes(c: &Contents) {
+  wrap(c.states += 1)
+  c.writes = c.states
 }
 
 // ---- Spots
@@ -323,7 +339,7 @@ export positional fn hold(c: &Contents, at: u32, atom: u32) {
 
 /// Forgets what lies wherever something at the spot [at] can.
 export positional fn written(c: &Contents, r: &Relations.Relations, at: u32) {
-  wrap(c.writes += 1)
+  c.changes()
   for k in 0..c.held.count {
     let one = c.held.get(k) else { break }
     if one.is_over or not c.meets(&r, one.spot, at) { continue }
@@ -338,7 +354,7 @@ positional fn ends(c: &Contents, row: u32) {
 
 /// Forgets what lies anywhere but in room of the function that nobody was lent.
 export positional fn all_written(c: &Contents) {
-  wrap(c.writes += 1)
+  c.changes()
   for k in 0..c.held.count {
     let one = c.held.get(k) else { break }
     let root = c.root(one.spot)
@@ -351,7 +367,7 @@ export positional fn all_written(c: &Contents) {
 /// Forgets what somebody can write through a view that nobody follows to its root: what lies behind an address, in room
 /// that was lent, or in what the function was given itself.
 export positional fn reached(c: &Contents) {
-  wrap(c.writes += 1)
+  c.changes()
   for k in 0..c.held.count {
     let one = c.held.get(k) else { break }
     if one.is_over { continue }
@@ -364,7 +380,7 @@ export positional fn reached(c: &Contents) {
 
 /// Forgets all of it.
 export positional fn forgotten(c: &Contents) {
-  wrap(c.writes += 1)
+  c.changes()
   for k in 0..c.held.count {
     let one = c.held.get(k) else { break }
     if not one.is_over and c.show(one.spot).is != .amount { c.ends(k) }

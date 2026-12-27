@@ -261,14 +261,19 @@ export positional fn join(r: &Relations, atom: u32, other: u32) {
   r.narrow(b, was)
 }
 
-/// Has [atom] be the number [other] and lie in [range] again, with the [lanes] that it had if it had some, as it was
-/// where a way left that alone leads on.
+/// Has [atom] be the number [other] and lie in [range] too, with the [lanes] that it had if it had some, as it was
+/// where a way left that alone leads on. What came to be known since then stays.
 export positional fn bring(r: &Relations, atom: u32, other: u32, range: Bounds.Range, lanes: u32) {
-  if lanes != nowhere { r.set_lanes(atom, lanes) }
-  r.room.push(&r.log, Undo(what = .same, atom = atom, other = r.same.get(atom) else atom))
-  let _ = r.same.set(index = atom, item = other)
-  r.room.push(&r.log, Undo(what = .range, atom = atom, range = r.ranges.get(atom) else Bounds.any))
-  let _ = r.ranges.set(index = atom, item = range)
+  if lanes != nowhere {
+    let has = r.lanes.get(atom) else nowhere
+    if has == nowhere {
+      r.set_lanes(atom, lanes)
+    } else {
+      for lane in 0..4 { r.join(sat(lanes + lane), sat(has + lane)) }
+    }
+  }
+  if other != atom { r.join(atom, other) }
+  r.narrow(atom, range)
 }
 
 /// The atom for the lane [lane] of the vector [value].
@@ -995,7 +1000,11 @@ positional fn splits(
     let next = stack(Sum)
     next = s
     next.put(own.atom, opposite(own.times))
-    add(&r, &next, r.body.read(step, k), 0, own.times)
+    // Each of them counts steps of its own, as a whole number beside a `fixed64`.
+    let part = r.body.read(step, k)
+    let times = weighed(&r, &next, own.atom, part, own.times)
+    if times == 0 or next.is_far { return Edges.most }
+    add(&r, &next, part, 0, times)
     if next.is_far { return Edges.most }
     all = all.greater(after(&r, &next, 1, steps - 1, goal))
     if not all.is_within(goal) and goal != Edges.least { return Edges.most }

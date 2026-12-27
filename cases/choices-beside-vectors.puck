@@ -1,0 +1,23 @@
+/// A choice between single numbers beside a vector is one number for each lane, and one between vectors has the type of
+/// the other vector.
+module Choices
+positional fn scaled(v: fixed64x2, c: u32) -> fixed64x2 { return v * (if c == 0 then 0.875 else -0.875) }
+positional fn lanes(v: fixed64x2, c: u32) -> fixed64x2 { return v * (if c == 0 then (0.875, 0.5) else (-0.875, 0.25)) }
+positional fn matched(v: fixed64x2, c: u32) -> fixed64x2 {
+  return v * (match c {
+        0 { 0.875 }
+        1 { 0.5 }
+        else { 0.25 }
+      })
+}
+positional fn floats(v: float32x2, c: u32) -> float32x2 { return v - v * (if c == 0 then (0.5, 1) else (1, 0.5)) }
+positional fn wholes(v: i32x2, c: u32) -> i32x2 { return wrap(v * (if c == 0 then 3 else -3)) }
+positional fn least(v: i32x2, c: u32) -> i32x2 { return min(v, (if c == 0 then (1, 2) else (2, 1))) }
+positional fn turns(v: unit64x2, c: u32) -> unit64x2 { return v * (if c == 0 then 1 else 2) }
+example { scaled((8, 16), 0) == (7, 14) and scaled((8, 16), 1) == (-7, -14) }
+example { lanes((8, 16), 0) == (7, 8) and lanes((8, 16), 1) == (-7, 4) }
+example { matched((8, 16), 0) == (7, 14) and matched((8, 16), 1) == (4, 8) and matched((8, 16), 2) == (2, 4) }
+example { floats((8, 16), 0) == (4, 0) and floats((8, 16), 1) == (0, 8) }
+example { wholes((8, 16), 0) == (24, 48) and wholes((8, 16), 1) == (-24, -48) }
+example { least((8, 16), 0) == (1, 2) and least((0, 16), 1) == (0, 1) }
+example { turns((0.25, 0.5), 0) == (0.25, 0.5) and turns((0.25, 0.5), 1) == (0.5, 1) }

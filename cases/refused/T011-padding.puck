@@ -1,0 +1,16 @@
+// A struct with an array is compared by its bytes, and nobody knows those between its members. A view of structs is too.
+module Padding
+struct Before { a: u8 = 0 v: [u32; 2] = 0 }
+struct Behind { v: [u32; 2] = 0 a: u8 = 0 }
+struct Within { a: u8 = 0 b: u32 = 0 }
+struct Around { w: Within v: [u32; 1] = 0 }
+// says T011 "cannot be compared as a whole"
+fn before(x: Before, y: Before) -> bool { return x == y }
+// says T011 "cannot be compared as a whole"
+fn behind(x: &Behind, y: &Behind) -> bool { return x != y }
+// says T011 "cannot be compared as a whole"
+fn around(x: &Around, y: &Around) -> bool { return x == y }
+// says T011 "cannot be compared as a whole"
+fn views(x: [Within], y: [Within]) -> bool { return x == y }
+// says T011 "cannot be compared as a whole"
+fn lanes(x: [u32x2], y: [u32x2]) -> bool { return x == y }

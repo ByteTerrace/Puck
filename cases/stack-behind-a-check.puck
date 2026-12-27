@@ -1,0 +1,15 @@
+/// What stands behind a check of a length takes no more of the stack than the check lets through.
+module Stacks
+fn total(v: [u32]) -> u64 {
+  if length(v) > 8 { return 0 }
+  let own = stack([u32; length(v)])
+  for i in 0..length(v) { own[i] = v[i] }
+  return sum(for x in own { u64(x) })
+}
+fn within(v: [u32]) -> u64 where length(v) <= 8 {
+  let own = stack([u32; length(v)])
+  for i in 0..length(v) { own[i] = v[i] }
+  return sum(for x in own { u64(x) })
+}
+example { total(v = stack([1, 2, 3])) == 6 }
+example { within(v = stack([1, 2, 3])) == 6 }

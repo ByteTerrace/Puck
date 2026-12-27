@@ -574,7 +574,8 @@ positional fn know(t: &Table, row: &Row) {
       } else {
         row.bytes = too_large
       }
-      startable | (of.traits & (.open | .packs | .holds_name | .broken | .hides | .leads))
+      // Whoever says nothing of one means `none`.
+      startable | .begins | (of.traits & (.open | .packs | .holds_name | .broken | .hides | .leads))
     }
     record { t.know_record(&row) }
     choice { t.know_choice(&row) }

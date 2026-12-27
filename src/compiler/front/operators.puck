@@ -19,6 +19,9 @@ const nowhere: u32 = Checking.nowhere
 // The whole numbers that go into a formula of fixed-point numbers.
 const most_whole: i256 = (1 << 47) - 1
 
+// How many digits a decimal that is written in a formula has behind its point.
+const most_digits = 9
+
 // ---- What a value is
 
 /// The kind of the numbers that a value of [type] is, or none for what is no number.
@@ -168,7 +171,7 @@ export positional fn number_beside(
 ) -> u32 {
   let kind = kind_of(&c, type)
   let r = &c.m.exacts
-  if kind.is_fixed() { return in_formula(&c, number, type) }
+  if kind.is_fixed() { return if is_past_unit(&c, number, type, node) then nowhere else in_formula(&c, number, type) }
   if not r.is_whole(number) or is_alone or kind.is_float() { return constant_in(&c, number, type, node) }
   return whole_beside(&c, number, type, node)
 }
@@ -281,11 +284,60 @@ export positional fn outside(c: &Checking.Checking, type: u32, node: u32) {
   )
 }
 
+// Tells that [number], which has the [type] of what stands beside it, is none of that if it is a `unit64`.
+positional fn is_past_unit(c: &Checking.Checking, number: Exacts.Number, type: u32, node: u32) -> bool {
+  if kind_of(&c, type) != .unit64 { return false }
+  let r = &c.m.exacts
+  if r.compare(number, r.whole(-2)) >= 0 and r.compare(number, r.whole(2)) < 0 { return false }
+  outside(&c, type, node)
+  return true
+}
+
+/// Whether [node] is a number as it is written, which can have a sign.
+export positional fn is_written(c: &Checking.Checking, node: u32) -> bool {
+  var at = Typing.ungrouped(&c, node)
+  while c.kind(at) == .Unary and c.own(at) == "-" bound nowhere { at = Typing.ungrouped(&c, c.first(at)) }
+  return c.kind(at) == .Number
+}
+
+/// Tells whether a decimal in the formula [node] is written with more digits behind its point than one can have there.
+export positional fn is_too_long(c: &Checking.Checking, node: u32) -> bool {
+  for at in node..max(node, c.tree.node(node).next) {
+    if c.kind(at) != .Number or digits_behind(text = c.word(at, 0)) <= most_digits { continue }
+    c.tell(
+      .R016,
+      at,
+      "Decimal literal `{}` has more than nine fractional digits\nhelp: Round it to at most nine places before using it in a formula.\nplaceholder: 0.0",
+      "",
+      "",
+    )
+    return true
+  }
+  return false
+}
+
+// How many digits the number [text] has behind its point.
+fn digits_behind(text: [u8]) -> u32 {
+  var count: u32 = 0
+  var is_behind = false
+  for byte in text {
+    if byte == '.' {
+      is_behind = true
+    } else if is_behind and byte >= '0' and byte <= '9' {
+      count = sat(count + 1)
+    } else if is_behind and byte != '_' {
+      break
+    }
+  }
+  return count
+}
+
 /// Has the constant [number], which stands at [node], be a value of [type], or tells why it is none.
 export positional fn constant_in(c: &Checking.Checking, number: Exacts.Number, type: u32, node: u32) -> u32 {
   let is = c.row(type).is
   let r = &c.m.exacts
   if is.kind == .float32 { return constant(&c, number, type) }
+  if is.kind.is_fixed() and not is_written(&c, node) and is_too_long(&c, node) { return nowhere }
   if is.kind.is_integer() and not r.is_whole(number) {
     c.tell(
       .T003,
@@ -921,6 +973,14 @@ positional fn fixed(
     type = spread(&c, yields, lanes_of(&c, type))
   }
   let d = &c.draft
+  // A whole number beside a product is only how often that is taken. Any other number has the type of what is beside it.
+  let is_scale = op == .multiply or op == .divide
+  if a.is == .exact and not (is_scale and c.m.exacts.is_whole(a.exact)) and is_past_unit(&c, a.exact, type, x) {
+    return c.broken()
+  }
+  if b.is == .exact and not (is_scale and c.m.exacts.is_whole(b.exact)) and is_past_unit(&c, b.exact, type, y) {
+    return c.broken()
+  }
   let one = in_fixed(&c, a, type, x)
   let other = in_fixed(&c, b, type, y)
   if one == nowhere or other == nowhere { return c.broken() }
@@ -1031,10 +1091,10 @@ positional fn formula_of(c: &Checking.Checking, step: Core.Step, all: [u32], uni
   let d = &c.draft
   if unit.is_far() {
     c.tell(
-      .R018,
+      .R016,
       d.node,
-      "This formula needs more than 256 bits\nhelp: Give a part of it a name, which rounds that.",
-      "",
+      "Cannot fit the bounds of {a} in a 256-bit formula\nhelp: Narrow the inputs or round an intermediate result before the next operation.\nplaceholder: 0.0",
+      c.quoted(d.node, "this expression"),
       "",
     )
     return c.broken()
@@ -1048,29 +1108,12 @@ positional fn formula_of(c: &Checking.Checking, step: Core.Step, all: [u32], uni
 export positional fn in_fixed(c: &Checking.Checking, found: Checking.Found, type: u32, node: u32) -> u32 {
   if dropped(&c, found, kind_of(&c, type), node) { return nowhere }
   if found.is == .exact {
-    if not nine_digits(&c, found.exact) {
-      c.tell(
-        .R016,
-        node,
-        "A decimal in a formula can have at most nine digits behind its point\nhelp: Give it a name with a type, or leave some digits out.",
-        "",
-        "",
-      )
-      return nowhere
-    }
-    return in_formula(&c, found.exact, type)
+    return if is_too_long(&c, node) then nowhere else in_formula(&c, found.exact, type)
   }
   if kind_of(&c, found.type).is_integer() {
     beside(&c, found.value, Bounds.between(-most_whole, most_whole), kind_of(&c, type), node)
   }
   return found.value
-}
-
-// Whether [number] has at most nine digits behind its point, or is a quotient of such.
-positional fn nine_digits(c: &Checking.Checking, number: Exacts.Number) -> bool {
-  let _ = &c
-  let _ = number
-  return true
 }
 
 // ---- Floating-point numbers
