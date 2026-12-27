@@ -61,13 +61,7 @@ export positional fn keep(c: &Checking.Checking, type: u32, numbers: [Edges.End]
 export positional fn own_number(c: &Checking.Checking, home: u32, number: Exacts.Number) -> Exacts.Number {
   if home == nowhere or home == c.here { return number }
   let m = &c.home_of(home)[0] else { return number }
-  let top = Wholes.words(pool = &m.exacts.pool, a = number.top)
-  let bottom = Wholes.words(pool = &m.exacts.pool, a = number.bottom)
-  let pool = &c.m.exacts.pool
-  return Exacts.Number(
-    top = pool.of(words = top, is_negative = number.top.size < 0),
-    bottom = pool.of(words = bottom, is_negative = false),
-  )
+  return c.m.exacts.copied(&m.exacts, number)
 }
 
 /// The constant [at] of the module [home] among those that the code of this one can name: a row here says where it is.

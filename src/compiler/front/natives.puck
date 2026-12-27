@@ -335,9 +335,16 @@ positional fn whole(
   want: u32,
 ) -> Checking.Found {
   if found.is == .broken { return found }
-  let r = &c.m.exacts
   if found.is == .exact {
-    return Operators.exact(if own.op == .round then r.nearest(found.exact) else r.floor(found.exact))
+    // Which steps it is rounded from is what its type says.
+    c.tell(
+      if c.m.exacts.is_whole(found.exact) then .T001 else .T039,
+      x,
+      "`{b}` needs a fixed-point or floating-point argument\nhelp: Give the argument a type.\nplaceholder: {a}({})",
+      "fixed64",
+      c.word(node, 0),
+    )
+    return c.broken()
   }
   let from = Operators.kind_of(&c, found.type)
   if found.is != .value or not from.is_fixed() {

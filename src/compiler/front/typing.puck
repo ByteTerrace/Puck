@@ -1366,24 +1366,14 @@ export positional fn constant(
     }
     let made = r.divide(a.number, b.number)
     // A quotient of whole numbers is one.
-    let is_whole = both_whole and not has_point(&c, node)
-    return Constant(number = if is_whole then r.toward_zero(made) else made, type = type, is_there = true)
+    return Constant(number = if both_whole then r.toward_zero(made) else made, type = type, is_there = true)
   }
   if not both_whole { return none }
-  let made = Bounds.number(op, r.end(a.number), r.end(b.number)) else { return none }
-  return Constant(number = r.of(made), type = type, is_there = true)
-}
-
-// Whether a number with a point stands in [node]: then nothing there is rounded.
-positional fn has_point(c: &Checking.Checking, node: u32) -> bool {
-  for at in node..max(node, c.tree.node(node).next) {
-    if c.kind(at) == .Number and any(for one in c.word(at, 0) where one == '.') { return true }
-    if c.kind(at) == .Name or c.kind(at) == .Select {
-      let one = named_constant(&c, at) else { continue }
-      if one.is_there and one.type == 0 and not c.m.exacts.is_whole(one.number) { return true }
-    }
-  }
-  return false
+  var made = Bounds.number(op, r.end(a.number), r.end(b.number)) else { return none }
+  if op != .shift_left and op != .shift_right { return Constant(number = r.of(made), type = type, is_there = true) }
+  // What is shifted says the type, and `<<` keeps as many bits as that has.
+  if op == .shift_left and a.type != 0 { made = Bounds.cyclic(c.row(a.type).is.kind, made) }
+  return Constant(number = r.of(made), type = a.type, is_there = true)
 }
 
 /// The number that is written at [node].
@@ -1439,14 +1429,7 @@ positional fn named_constant(c: &Checking.Checking, node: u32) -> Constant? {
   if own.state == .broken { return Constant(is_broken = true) }
   if own.holds == .exact {
     // The digits of another module lie in its own memory.
-    let bits = Wholes.words(pool = &m.exacts.pool, a = own.exact.top)
-    let below = Wholes.words(pool = &m.exacts.pool, a = own.exact.bottom)
-    let pool = &c.m.exacts.pool
-    let number = Exacts.Number(
-      top = pool.of(words = bits, is_negative = own.exact.top.size < 0),
-      bottom = pool.of(words = below, is_negative = false),
-    )
-    return Constant(number = number, is_there = true)
+    return Constant(number = c.m.exacts.copied(&m.exacts, own.exact), is_there = true)
   }
   let is = c.row(own.type).is
   if own.holds != .value or own.numbers.count != 1 or is.form != .plain or is.lanes != 1 { return none }

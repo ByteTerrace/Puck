@@ -14,8 +14,24 @@ import Wholes
 /// Where their digits lie.
 export struct Room { pool: Wholes.Pool }
 
-/// A fraction in lowest terms, whose [bottom] is above zero.
-export struct Number { top: Wholes.Whole = Wholes.Whole() bottom: Wholes.Whole = Wholes.Whole() }
+/// A fraction in lowest terms, whose [bottom] is above zero. One that is written with a point, or made of such a one,
+/// is a decimal whatever it is worth: `1.0 / 3` is a third, and `1 / 3` is 0.
+export struct Number {
+  top: Wholes.Whole = Wholes.Whole()
+  bottom: Wholes.Whole = Wholes.Whole()
+  has_point: bool = false
+}
+
+/// The number [a] of the room [from] with digits in [r].
+export positional fn copied(r: &Room, from: &Room, a: Number) -> Number {
+  let top = Wholes.words(pool = &from.pool, a = a.top)
+  let bottom = Wholes.words(pool = &from.pool, a = a.bottom)
+  return Number(
+    top = r.pool.of(words = top, is_negative = a.top.size < 0),
+    bottom = r.pool.of(words = bottom, is_negative = false),
+    has_point = a.has_point,
+  )
+}
 
 /// The whole number [value].
 export fn whole(r: &Room, value: i64) -> Number {
@@ -68,32 +84,48 @@ export positional fn decimal(r: &Room, digits: [u8]) -> Number? {
   var bottom = r.pool.number(1)
   let ten = r.pool.number(10)
   for _ in 0..min(places, 1200) { bottom = r.pool.multiply(bottom, ten) }
-  return r.over(top, bottom)
+  return with_point(r.over(top, bottom), true)
 }
 
-/// Whether [a] is a whole number.
-export positional fn is_whole(r: &Room, a: Number) -> bool { return r.pool.value(a.bottom) == 1 }
+// [a], of which [has_point] says whether it is a decimal.
+positional fn with_point(a: Number, has_point: bool) -> Number {
+  var made = a
+  made.has_point = has_point
+  return made
+}
+
+/// Whether [a] is a whole number, and no decimal.
+export positional fn is_whole(r: &Room, a: Number) -> bool { return not a.has_point and r.pool.value(a.bottom) == 1 }
 
 /// Whether [a] is zero.
 export positional fn is_zero(a: Number) -> bool { return a.top.size == 0 }
 
 /// [a] with the other sign.
-export positional fn negated(a: Number) -> Number { return Number(top = a.top.negated(), bottom = a.bottom) }
+export positional fn negated(a: Number) -> Number {
+  return Number(top = a.top.negated(), bottom = a.bottom, has_point = a.has_point)
+}
 
 export positional fn add(r: &Room, a: Number, b: Number) -> Number {
   let top = r.pool.add(r.pool.multiply(a.top, b.bottom), r.pool.multiply(b.top, a.bottom))
-  return r.over(top, r.pool.multiply(a.bottom, b.bottom))
+  return with_point(r.over(top, r.pool.multiply(a.bottom, b.bottom)), a.has_point or b.has_point)
 }
 
 export positional fn subtract(r: &Room, a: Number, b: Number) -> Number { return r.add(a, b.negated()) }
 
 export positional fn multiply(r: &Room, a: Number, b: Number) -> Number {
-  return r.over(r.pool.multiply(a.top, b.top), r.pool.multiply(a.bottom, b.bottom))
+  let made = r.over(r.pool.multiply(a.top, b.top), r.pool.multiply(a.bottom, b.bottom))
+  return with_point(made, a.has_point or b.has_point)
 }
 
 /// [a] over [b], which is not zero.
 export positional fn divide(r: &Room, a: Number, b: Number) -> Number {
-  return r.over(r.pool.multiply(a.top, b.bottom), r.pool.multiply(a.bottom, b.top))
+  let made = r.over(r.pool.multiply(a.top, b.bottom), r.pool.multiply(a.bottom, b.top))
+  return with_point(made, a.has_point or b.has_point)
+}
+
+/// The lesser of the two, or the greater one for [is_greatest]. It is a decimal if one of them is.
+export positional fn extreme(r: &Room, a: Number, b: Number, is_greatest: bool) -> Number {
+  return with_point(if (r.compare(a, b) < 0) == is_greatest then b else a, a.has_point or b.has_point)
 }
 
 /// Whether [a] is less than [b] (-1), equal to it (0) or greater (1).
@@ -156,6 +188,15 @@ example {
   let far = Edges.positive(greatest(u256))
   r.end(r.of(far)) == far and r.end(r.of(far.turned())) == far.turned()
   r.end(r.multiply(r.of(far), r.of(far))) == Edges.most
+}
+
+example {
+  // What has a point once keeps it.
+  let r = stack(Room(pool = Wholes.Pool(words = stack([u64; 512]), used = 0, full = false)))
+  let one = r.decimal("1.0") else { return false }
+  not r.is_whole(one) and r.is_whole(r.whole(1)) and r.compare(one, r.whole(1)) == 0
+  not r.is_whole(r.multiply(one, r.whole(3))) and not r.is_whole(r.divide(r.whole(6), one).negated())
+  not r.is_whole(r.extreme(r.whole(3), one, true)) and r.is_whole(r.nearest(one)) and r.is_whole(r.floor(one))
 }
 
 /// The low 256 bits of the whole number [a], as those of a number with a sign.

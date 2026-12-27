@@ -510,10 +510,7 @@ positional fn of_constants(
     found.is_cut = not r.is_whole(made)
     return found
   }
-  if op == .least or op == .greatest {
-    let side = r.compare(a.exact, b.exact)
-    return exact(if (side < 0) == (op == .least) then a.exact else b.exact)
-  }
+  if op == .least or op == .greatest { return exact(r.extreme(a.exact, b.exact, op == .greatest)) }
   if not is_whole {
     whole_only(&c, op, node)
     return c.broken()

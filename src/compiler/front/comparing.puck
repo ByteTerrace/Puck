@@ -147,7 +147,7 @@ positional fn numbers(
   if a.is == .exact and b.is == .exact {
     let side = r.compare(a.exact, b.exact)
     let holds = op.machine().holds(side, 0)
-    if not r.is_whole(a.exact) and not r.is_whole(b.exact) {
+    if not r.is_whole(a.exact) or not r.is_whole(b.exact) {
       c.tell(
         .T039,
         node,
