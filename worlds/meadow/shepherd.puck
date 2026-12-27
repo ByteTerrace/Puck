@@ -11,7 +11,7 @@ export enum Drill {
 }
 
 const pastures: u32 = 4
-const rates: [u32; pastures] = [60, 60, 12, 4]      // their ticks in a second
+const rates: [u32; pastures] = [60, 60, 30, 20]      // their ticks in a second
 const few: u32 = 24
 // At rest there is a small storm by itself every so many ticks, so that a run that nobody drills sees trouble too.
 const routine: u32 = 1200

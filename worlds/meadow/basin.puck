@@ -144,7 +144,16 @@ export positional fn sheep_at(p: float32x2, side: float32, step_by: float32, is_
 
 // A shepherd, in the same way. [side] goes from 0, seen from behind, to 1, and [flies] says how much the cloak does.
 // 1 cloak, 2 its shaded part, 3 ink, 4 brass, 5 skin and shirt.
-export positional fn shepherd_at(p: float32x2, side: float32, step_by: float32, flies: float32, up: float32) -> u32 {
+export positional fn shepherd_at(
+  p: float32x2,
+  side: float32,
+  step_by: float32,
+  flies: float32,
+  raised: float32,
+) -> u32 {
+  // Whoever has thrown the crook does not hold it.
+  let is_thrown = raised > 4
+  let up = if is_thrown then raised - 8 else raised
   let swing = sin_turns(step_by)
   let lifted = clamp(up * 8, 0, 1)
   let reach = (0.05 + 0.17 * side) * swing * (1 - lifted) * flies
@@ -166,7 +175,7 @@ export positional fn shepherd_at(p: float32x2, side: float32, step_by: float32, 
   // The crook, in the right hand.
   let staff = beam(q, (0.24, 0.05), (0.21, 1.02), (0.014, 0.014))
   let bow = abs(long2(q - (0.28, 1.03)) - 0.065) - 0.015
-  if staff < 0 or (bow < 0 and not (q.x < 0.3 and q.y < 1.02)) { return 4 }
+  if not is_thrown and (staff < 0 or (bow < 0 and not (q.x < 0.3 and q.y < 1.02))) { return 4 }
   // The cloak: three planes from the shoulders, which stream behind who runs.
   let back = flies * side * 0.42
   let sway = sin_turns(step_by * 0.5) * 0.03 * flies

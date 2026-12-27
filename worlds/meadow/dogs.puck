@@ -36,7 +36,7 @@ export const style: Cameras.Style = Cameras.Style(
 
 /// Somebody who runs, as handed over with all that a player sees.
 export struct Body {
-  at: fixed64x2 in -4..=20 = (4, 5)
+  at: fixed64x2 in -4..=21 = (4, 5)
   way: fixed64x2 in -8..=8 = (0, 0)      /// how far in a second
   face: fixed64x2 in -8..=8 = (1, 0)     /// the last way that was one
   up: fixed64 in 0..=4 = 0               /// above the grass
@@ -45,6 +45,16 @@ export struct Body {
   camera: Cameras.Camera
 }
 
+/// A crook in the air. It goes away from who threw it for half of its time, and then comes back.
+export struct Crook {
+  at: fixed64x2 in -32..=32 = (0, 0)
+  way: fixed64x2 in -16..=16 = (0, 0)      /// how far in a second
+  left: fixed64 in 0..=2 = 0               /// for how many seconds it still flies, or 0 in the hand
+}
+
+const flight: fixed64 = 0.9
+const thrown: fixed64 = 6.5
+
 input gamepads: [Gamepads.Gamepad?; most]
 input onward: [arrive; most]
 input rate: u32 in 1..=240 = 60          // the ticks of this pasture in a second
@@ -52,6 +62,9 @@ input rate: u32 in 1..=240 = 60          // the ticks of this pasture in a secon
 export state {
   at: [fixed64x2?; most] = none          // where the shepherd of each player is
   bodies: [Body; most]
+  crooks: [Crook; most]
+  /// Where the crook of each player strikes in this tick.
+  hit: [fixed64x2?; most] = none
   alone: [u32 in 0..=patience; most] = 0      // for how many ticks one has had no gamepad
   waited: [u32; most] = 0                // for how many ticks one has asked to go over
   slowest: u32 = 0                       // the longest that anybody did
@@ -133,6 +146,31 @@ fn run(
   return b
 }
 
+// One tick of a crook, whose owner stands at [home].
+fn fly(crook: Crook, home: fixed64x2 in -4..=20, rate: u32 in 1..=240) -> Crook {
+  var c = crook
+  c.left = max(crook.left - 1 / fixed64(rate), 0)
+  if c.left == 0 { return Crook() }
+  if c.left < flight / 2 {
+    // So fast that it is in the hand when its time is over.
+    let share = clamp(1 / (max(c.left, 1 / fixed64(rate)) * rate), 0, 1)
+    c.at = clamp(crook.at + (home - crook.at) * share, -32, 32)
+  } else {
+    c.at = clamp(crook.at + crook.way / rate, -32, 32)
+  }
+  return c
+}
+
+example {
+  var one = Crook(at = (4, 4), way = (thrown, 0), left = flight)
+  var far: fixed64 = 0
+  for _ in 0..60 {
+    one = fly(crook = one, home = (5, 5), rate = 60)
+    far = max(far, one.at.x)
+  }
+  far > 6.5 and far < 7 and one.left == 0
+}
+
 tick {
   for k in 0..most {
     if let taken = onward[k].answer {
@@ -140,6 +178,8 @@ tick {
       waited[k] = 0
       if taken {
         at[k] = none
+        hit[k] = none
+        crooks[k] = Crook()
         wrap(went += 1)
         continue
       }
@@ -150,7 +190,11 @@ tick {
     let is_going = onward[k].waits
     if gamepads[k] == none and not is_going {
       if alone[k] < patience { alone[k] += 1 } else { at[k] = none }
-      if at[k] == none { continue }
+      if at[k] == none {
+        hit[k] = none
+        crooks[k] = Crook()
+        continue
+      }
     } else {
       alone[k] = 0
     }
@@ -165,6 +209,14 @@ tick {
       rate = rate,
     )
     at[k] = bodies[k].at
+    if crooks[k].left == 0 and not is_going and (gamepad.pressed & .west) != .none {
+      let face = bodies[k].face
+      let long = max(sqrt(face.x * face.x + face.y * face.y), 0.01)
+      crooks[k] = Crook(at = bodies[k].at, way = clamp(face / long * thrown, -16, 16), left = flight)
+    } else if crooks[k].left > 0 {
+      crooks[k] = fly(crook = crooks[k], home = Land.kept(at = bodies[k].at), rate = rate)
+    }
+    hit[k] = if crooks[k].left > 0 then crooks[k].at else none
     if is_going {
       sat(waited[k] += 1)
       if bodies[k].at.x == halfway { sat(stood += 1) }
