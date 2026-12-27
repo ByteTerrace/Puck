@@ -418,8 +418,9 @@ pass figures: graphics(screen, blend = over) {
       let lies = latest(game.now.hero.husk.stands)
       let look = Pilot.Look(v = (3, -18), stands = 0)
       let turned = if lies then float32(0.25) else (1 - left) * 1.2
-      let light = Pilot.husk(p = (p.x * side, p.y + 1), look = look, turned = turned, sharp = sharp)
-      return (light * smooth(from = 0, to = 0.4, x = left), 0)
+      let shell = Pilot.husk(p = (p.x * side, p.y + 1), look = look, air = haze * 1.7, turned = turned, sharp = sharp)
+      let there = shell.cover * smooth(from = 0, to = 0.4, x = left)
+      return (shell.color * there, there)
     }
     let side: float32 = if latest(game.now.hero.now.faces) < 0 then -1 else 1
     let look = Pilot.Look(
@@ -434,14 +435,16 @@ pass figures: graphics(screen, blend = over) {
       clock = float32(shown(game.now.ticks) % 6000) / 60,
     )
     let she = Pilot.drawn(p = (p.x * side, p.y + 1), look = look, sharp = sharp)
-    if she.cover <= 0 { discard }
+    let come = float32(shown(game.now.hero.guest)) / float32(Hero.guest_ticks) * 2 - 1
+    let beetle = Pilot.guest(p = (p.x * side, p.y + 1), look = look, come = come)
+    if she.cover <= 0 and beetle.y <= 0 { discard }
     // The moon stands behind her to the left, and the red light takes what it finds.
     let bare = float32(latest(game.now.bare)) / 3
     let moon = if p.y - p.x * 0.6 + rough(at = p * 5) * 0.2 > 0 then float32(0.95) else 0.6
     // Whoever keeps still long enough is a stone, and is painted as one.
     let paint = if look.still >= 1 then mixed(a = she.color, b = sand, share = 0.6) * 0.6 else she.color
     let color = paint * (pale * moon + haze * 1.4) + paint * danger * bare * 1.1 + she.glows * (1 - look.still)
-    return (color * she.cover, she.cover)
+    return (color * she.cover + beetle, she.cover)
   }
   draw 6, instances = 4
 }
