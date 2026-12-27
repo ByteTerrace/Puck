@@ -8,8 +8,8 @@
 /// first:
 ///
 /// - Twice the area of all panes and the dust of rounding is that of the sheet, to the last unit.
-/// - Each pane is convex, has the area that it says, and lies in the sheet. No place lies in two of them, and none in
-///   none.
+/// - One pane per tick is checked for convexity, minimum area, exact area and bounds. One point of the sheet must
+///   be within eight units of a pane, and strictly deeper than eight units in at most one pane.
 /// - A touch that did not begin now was there in the tick before.
 ///
 /// The dial is [storm]: so many panes, and so many strokes in each tick. [look] lays views over the picture, and
@@ -382,15 +382,21 @@ fn audit(own: &State) {
   own.audited = nth
   let pane = &own.pieces[nth].pane
   // Sum signed trapezoids independently of the shoelace sum used to make a pane.
+  var low = pane.corners[0]
+  var high = low
   var anew: i64 = 0
   for i in 0..pane.count {
     let a = pane.corners[i]
     let b = if i + 1 < pane.count then pane.corners[i + 1] else pane.corners[0]
+    low = min(low, a)
+    high = max(high, a)
     anew += (i64(a.x) + b.x) * (i64(b.y) - a.y)
   }
   if anew != pane.twice { own.blame(rule = .kept, at = nth, is = pane.twice, due = anew) }
   if twice != Glass.sheet { own.blame(rule = .area, at = own.count, is = twice, due = Glass.sheet) }
-  if not Glass.is_convex(of = pane) { own.blame(rule = .shape, at = nth, is = pane.count, due = 0) }
+  if pane.twice < Glass.least or (low != pane.low) or (high != pane.high) or not Glass.is_convex(of = pane) {
+    own.blame(rule = .shape, at = nth, is = pane.count, due = 0)
+  }
   // The multiples of the plastic number's powers lie evenly over the sheet.
   let across = (i64(wrap(own.ticks * 3242174889)) * (2 * Glass.half)) >> 32
   let along = (i64(wrap(own.ticks * 2447445414)) * (2 * Glass.half)) >> 32
@@ -413,6 +419,13 @@ example {
   own.pieces[0].pane.twice = 1
   own.audit()
   own.fault.rule == .kept and own.fault.due == Glass.sheet
+}
+
+example {
+  let own = stack(State)
+  own.pieces[0].pane.high = (0, 0)
+  own.audit()
+  own.fault.rule == .shape
 }
 
 // ---- Hands on the world
