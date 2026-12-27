@@ -69,6 +69,7 @@ export state {
   /// Where the crook of each player strikes in this tick.
   hit: [fixed64x2?; most] = none
   alone: [u32 in 0..=patience; most] = 0      // for how many ticks one has had no gamepad
+  rest: [fixed64 in 0..=60; most] = 0    // for how many seconds the hands of each player have done nothing
   waited: [u32; most] = 0                // for how many ticks one has asked to go over
   slowest: u32 = 0                       // the longest that anybody did
   stood: u32 = 0                         // for how many ticks somebody stood in the pass, as no word had come
@@ -92,6 +93,7 @@ export fn arrive(own: &State, who: asker in 0..most, body: Body) -> bool {
   own.at[who] = there
   own.alone[who] = 0
   own.waited[who] = 0
+  own.rest[who] = 0
   wrap(own.came += 1)
   return true
 }
@@ -101,6 +103,9 @@ export fn put(own: &State, who: u32 in 0..most, at: fixed64x2 in -4..=20, hit: f
   own.at[who] = at
   own.hit[who] = hit
 }
+
+/// Has the player do nothing for so many [seconds], for the same.
+export fn wait_for(own: &State, who: u32 in 0..most, seconds: fixed64 in 0..=60) { own.rest[who] = seconds }
 
 // One tick of a body that is pushed to [push] and looks to [look]. Whoever [is_going] over is not steered.
 fn run(
@@ -234,7 +239,14 @@ tick {
       alone[k] = 0
     }
     let gamepad = gamepads[k] else Gamepads.Gamepad()
-    if at[k] == none { bodies[k] = fresh(at = (4, 5)) }
+    if at[k] == none {
+      bodies[k] = fresh(at = (4, 5))
+      rest[k] = 0
+    }
+    let is_busy = abs(gamepad.push.x) + abs(gamepad.push.y) > 0.3 or gamepad.buttons != .none
+    // After a minute it goes back by twenty rounds of what the picture shows meanwhile (`Basin.wish_at`).
+    let longer = min(rest[k] + 1 / fixed64(rate), 60)
+    rest[k] = if is_busy then 0 else if longer >= 59.5 then longer - 56 else longer
     bodies[k] = run(
       body = bodies[k],
       push = gamepad.push,
@@ -245,7 +257,7 @@ tick {
       rate = rate,
     )
     at[k] = bodies[k].at
-    if crooks[k].left == 0 and not is_going and (gamepad.pressed & .west) != .none {
+    if crooks[k].left == 0 and not is_going and (gamepad.pressed & (.west | .east | .north)) != .none {
       let aim = aimed(camera = bodies[k].camera, push = gamepad.push)
       bodies[k].face = aim
       crooks[k] = Crook(at = bodies[k].at, way = clamp(aim * thrown, -16, 16), left = flight)
@@ -338,4 +350,17 @@ example {
     one = run(body = one, push = (0, 1), look = (0, 0), leaps = false, holds = false, is_going = false, rate = 60)
   }
   one.at.x == 0.15 and abs(one.camera.spot.position.x - 0.15) < 0.05
+}
+
+// The rest of a player goes on without an end, and any key ends it.
+example {
+  let own = stack(State)
+  let gates = stack([arrive; most])
+  let gamepads = stack([Gamepads.Gamepad?; most])
+  gamepads[0] = Gamepads.Gamepad()
+  for _ in 0..60 * 61 { tick(own = &own, gamepads = gamepads, onward = gates) }
+  own.rest[0] > 4 and own.rest[0] < 6
+  gamepads[0] = Gamepads.Gamepad(buttons = .east)
+  tick(own = &own, gamepads = gamepads, onward = gates)
+  own.rest[0] == 0
 }
