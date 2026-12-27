@@ -55,6 +55,7 @@ export state {
   round: u32 = 0
   edge: u32 = 0                  /// The last row that was woven in this round.
   found: Found
+  skipped: u32 = 0  /// Woven ticks jumped over, never compared.
 }
 
 positional fn word(v: fixed64) -> u64 { return wrap(u64(raw(v))) }
@@ -147,7 +148,17 @@ fn follow(own: &State, now: u32, round: u32, words: [u64; threads]) {
     own.loom.weave(tick = now, threads = own.words)
     return
   }
-  if now == own.clock { return }
+  if now == own.clock {
+    // During the grace at the end, a changed word would otherwise be
+    // thrown away by the first backwards step.
+    if own.words != words {
+      own.loom.weave(tick = now, threads = own.words)
+      let _ = own.loom.unweave(tick = now, threads = words)
+      own.name()
+      own.words = words
+    }
+    return
+  }
   if now > own.clock {
     // The row that time turned at had its second time, and gets a third one.
     own.loom.weave(tick = own.clock, threads = own.words)
@@ -159,8 +170,11 @@ fn follow(own: &State, now: u32, round: u32, words: [u64; threads]) {
   }
   // Time can go back several ticks in one, and nobody sees those in between.
   let steps = own.clock - now
-  for t in 1..min(steps, rows) { own.loom.cut(tick = now + t) }
-  if steps < rows { own.loom.cut(tick = own.clock) }
+  for t in 0..min(steps, rows) {
+    let at: u32 = own.clock - t else { break }
+    if t > 0 and own.loom.woven[at % rows] and own.loom.ticks[at % rows] == at { sat(own.skipped += 1) }
+    own.loom.cut(tick = at)
+  }
   own.clock = now
   own.words = words
   let _ = own.loom.unweave(tick = now, threads = own.words)
@@ -199,6 +213,30 @@ example {
   }
   own.loom.looks == 20 and own.loom.snags == 1
   own.found.part == .place and own.found.number == 7 and own.found.tick == 23 and own.found.bit == 66
+}
+
+example {
+  let own = stack(State)
+  let w = stack([u64; threads])
+  for t in 0u32..=260 {
+    w[0] = t
+    own.follow(now = t, round = 1, words = w)
+  }
+  w[0] = 256
+  own.follow(now = 256, round = 1, words = w)
+  own.loom.looks == 1 and own.skipped == 3
+  for _ in 0..2 {
+    w[0] = 257
+    own.follow(now = 257, round = 1, words = w)
+    w[0] = 256
+    own.follow(now = 256, round = 1, words = w)
+  }
+  own.loom.looks == 3 and own.loom.snags == 0
+  w[0] = 257
+  own.follow(now = 256, round = 1, words = w)
+  own.found.tick == 256 and own.found.part == .place and own.found.bit == 0
+  own.follow(now = 0, round = 1, words = w)
+  all(for on in own.loom.woven { not on })
 }
 
 // A rotation repeats after 1,536 balls. The group bits still distinguish
