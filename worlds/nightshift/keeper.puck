@@ -21,7 +21,9 @@ const route: [fixed64x2; stops] = [
   (18.5, 13.5), (18.5, 15.5), (14.5, 15.5), (18.5, 15.5), (6.5, 15.5), (2.5, 15.5)
 ]
 
-state {
+export state {
+  used: u32 = 0
+  from_pos: fixed64x2 = (2.5, 5.5)
   pos: fixed64x2 in 0..=Greenhouse.width = (2.5, 5.5)
   pace: Rates.Rate2
   bag: u8 in 0..=4 = 0
@@ -99,8 +101,10 @@ tick {
   if burn and not burns and heat < warmth and bag > 0 {
     heat = clamp(heat + 450)
     bag -= 1
+    sat(used += 1)
   }
   burns = burn
+  from_pos = pos
   let from = pos
   if not stun.running {
     pace = pace.step2(per_second = stick.push * 3, hz = 30)
@@ -122,7 +126,7 @@ tick {
   if bag > 0 { bag -= lamps.feed(at = pos, carried = bag) }
   let here = Greenhouse.tile(at = pos)
   heat = temperature(heat = heat, glow = light.glow[here.y][here.x], guarding = shield)
-  ready = lamps.ready() and moths.safe >= shift.target
+  ready = lamps.ready() and moths.safe * 256 >= shift.target * Moths.count
   if heat == 0 {
     shift.finish(success = false)
   } else if here.x == exit_x and here.y == exit_y and ready {
@@ -232,7 +236,7 @@ pass pieces: graphics(screen) {
       color = inks[n - 16]
       var fraction = if n == 16 then float32(shown(heat)) / warmth
           else if n == 17 then float32(shown(bag)) / 4
-          else if n == 18 then min(1, float32(shown(moths.safe)) / float32(shown(shift.target)))
+          else if n == 18 then min(1, float32(shown(moths.safe)) * 256 / (Moths.count * float32(shown(shift.target))))
           else 1 - float32(shown(shift.age) % Shift.interval) / Shift.interval
       if shown(shift.phase) != .working {
         fraction = 1
@@ -267,5 +271,18 @@ world nightshift {
     moths = Moths,
     gamepads = gamepad,
   )
+  Watch(
+    house = Greenhouse,
+    shift = Shift,
+    stores = Stores,
+    lamps = Lamps,
+    light = Light,
+    keeper = Keeper,
+    moths = Moths,
+  )
+  export reset = Shift.reset
+  export fault = Watch.fault
+  export last = Watch.last
+  export sample = Watch.sample
   budget { cpu 4 MiB, gpu 1 MiB }
 }

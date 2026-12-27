@@ -7,10 +7,9 @@ import SpatialGrid
 input house: Greenhouse
 input light: Light
 input shift: Shift
-random flight
 
 /// Number of moths sharing the greenhouse.
-export const count = 256
+export const count = 64
 const width = Greenhouse.width
 const height = Greenhouse.height
 const kept = 8
@@ -19,6 +18,8 @@ const sight = 1.5
 const wander = 10
 
 export state {
+  failed: bool = false
+  worst: u32 = 0
   /// Position in metres and stable identity of each moth.
   swarm: [SpatialGrid.Point; count]
   /// Flight direction and speed, measured in metres per second.
@@ -68,6 +69,35 @@ fn steer(own: &State, glow: [[u8 in 0..=Light.power; width]; height], seed: u32)
     placed = placed,
     cells = stack([SpatialGrid.Cell; count]),
   ) else { return false }
+  own.worst = max(for c in cells { c.points.count }) else 0
+  // Audit a different full-budget query each turn. A limited query may legitimately miss closer moths.
+  let who = own.turns % count
+  let origin = own.swarm[who].position
+  let found = stack([SpatialGrid.Neighbor; 1])
+  let got = SpatialGrid.query(
+    origin = origin,
+    radius = sight,
+    width = sight,
+    excluded = who,
+    budget = count,
+    ordinal = own.turns,
+    placed = placed,
+    cells = cells,
+    found = found,
+  ) else { return false }
+  var best = greatest(u64)
+  var nearest: u32 = count
+  for j in 0..count {
+    if j == who { continue }
+    let delta = raw(clamp(own.swarm[j].position - origin, -64, 64))
+    let d = u64(sum(delta * delta)) else { return false }
+    if d <= raw(fixed64(sight)) * raw(fixed64(sight)) and d < best { nearest = j best = d }
+  }
+  if got == 0 {
+    if nearest != count { return false }
+  } else if found[0].index != nearest or found[0].distance_squared_raw != best {
+    return false
+  }
   let next = stack([fixed64x3; count])
   let weights = Flocks.Weights(
     radius = 0.7,
@@ -138,13 +168,19 @@ tick {
   if shift.phase != .working { return }
   if turns == 0 or shift.age == 0 {
     turns = 0
+    failed = false
     for i in 0..count {
-      swarm[i] = hatch(i = i, roll = next_random(flight))
+      swarm[i] = hatch(i = i, roll = Lattices.hash2(seed = shift.seed, x = i, y = 79))
+      if shift.scene == .knot { swarm[i].position = (6.5, 5.5, 0) }
       velocity[i] = (0, 0, 0)
     }
   }
   if turns == 0 or shift.age % 6 == 0 {
-    if state.steer(glow = light.glow[..], seed = next_random(flight)) { sat(turns += 1) }
+    if state.steer(glow = light.glow[..], seed = Lattices.hash2(seed = shift.seed, x = shift.age, y = 87)) {
+      sat(turns += 1)
+    } else {
+      failed = true
+    }
   }
   safe = 0
   for i in 0..count {

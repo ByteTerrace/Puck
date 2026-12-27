@@ -11,7 +11,15 @@ export enum Phase {
   lost
 }
 
+/// Starting arrangement of the six sockets.
+export enum Scene { rounds blackout whiteout knot }
+
+random weather
 export state {
+  scene: Scene = .rounds
+  seed: u32 = 0
+  requested: bool = false
+  initial: u32 in 0..=12 = 0
   /// Ticks since the start of this shift. Zero tells every owner to reset.
   age: u32 in 0..=18000 = 0
   /// Current result.
@@ -50,7 +58,20 @@ script rest() {
   age = 0
 }
 
+begin { seed = next_random(weather) }
+
+/// Starts a new run from the given weather seed.
+export fn reset(own: &State, who: asker in 0..8, scene: Scene, seed: u32) -> bool {
+  own = State(scene = scene, seed = seed, requested = true)
+  return true
+}
+
 tick {
+  if requested {
+    requested = false
+    initial = if scene == .whiteout then 12 else if scene == .knot then 2 else 0
+    return
+  }
   if phase != .working { return }
   if age == 18000 {
     state.finish(false)
