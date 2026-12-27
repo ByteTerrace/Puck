@@ -14,7 +14,8 @@
 /// the steps that work on bits, and a [Op.check] that asks whether a number fits where it goes. So a conversion that
 /// keeps a number is no step, and one value stands for it in every type. The type of a value says what its number was
 /// meant as, and for what is stored or handed over also where it lies. Fixed-point numbers are exact as well until
-/// [Op.round] stores one: a value counts steps of its own, of which [Value.unit] says how many are the number 1.
+/// [Op.round] stores one: a value counts steps of its own, of which [Value.unit] says how many are the number 1. A step
+/// takes its operands, and a construct what its ways give, as the numbers that they are, whichever steps each counts.
 ///
 /// **A struct is one value**, and so are a view, what may be none and what is one of several things. The single values
 /// that it is made of ([Types.atoms]) are values too, but only those that somebody asks for ([Maker.atom]). So reading a

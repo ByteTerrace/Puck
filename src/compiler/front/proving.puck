@@ -57,13 +57,7 @@ export positional fn shown(c: &Checking.Checking, kind: Kinds.Kind, range: Bound
 
 // The range [range] of the value [v] in steps of [kind].
 positional fn in_steps(k: &Knowledge.Knowledge, v: u32, range: Bounds.Range, kind: Kinds.Kind) -> Bounds.Range {
-  let unit = k.unit_of(v)
-  let due = if kind.is_fixed() then Edges.power(kind.fraction()) else Edges.of(1)
-  if unit == due or range.is_empty() { return range }
-  let low = range.low.times(due)
-  let high = range.high.times(due)
-  if low.is_far() or high.is_far() { return Bounds.any }
-  return Bounds.Range(low = low.quotient(unit), high = high.quotient(unit))
+  return Knowledge.in_steps(range, k.unit_of(v), if kind.is_fixed() then Edges.power(kind.fraction()) else Edges.of(1))
 }
 
 positional fn kind_at(c: &Checking.Checking, k: &Knowledge.Knowledge, v: u32) -> Kinds.Kind {

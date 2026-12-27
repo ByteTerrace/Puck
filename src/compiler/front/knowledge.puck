@@ -23,6 +23,7 @@ import Kinds
 import Lists
 import Modules
 import Pir
+import Reaches
 import Relations
 import Spans
 import Supplies
@@ -142,6 +143,7 @@ export struct Turning {
 export struct Knowledge {
   r: Relations.Relations
   c: Contents.Contents
+  reach: Reaches.Reach
   body: Core.Body
   room: Supplies.Supply
   types: &[Types.Table]
@@ -404,6 +406,8 @@ positional fn holds_types(k: &Knowledge, at: u32, own: Core.Step) {
     let v = all[nth]
     let value = k.body.value(v)
     if value.unit != 0 or not is_number(&k, value.type) { continue }
+    // What holds nothing yet has zeros, whatever its members say of themselves.
+    if value.is == .constant and (own.op == .make or own.op == .variant) and range_of(&k, v) == Bounds.exactly(0) { continue }
     let due = due_limits(&k, own, nth, value.type)
     if not value.is_loose and k.limits(value.type).within(due) { continue }
     if fits(&k, v, due) or by_lanes(&k, v, due) { continue }
@@ -549,6 +553,15 @@ positional fn revealed(k: &Knowledge, v: u32, a: u32) {
   }
 }
 
+// Knows how far the formula [v] of fixed-point numbers reaches, also where a name stands in it more than once.
+positional fn reached(k: &Knowledge, v: u32) {
+  if v == nowhere or not kind_of(&k, k.body.value(v).type).is_fixed() { return }
+  let op = k.body.maker(v).op
+  let is_made = op == .add or op == .subtract or op == .multiply or op == .negate or op == .absolute
+  if not is_made and op != .least and op != .greatest and op != .vector and op != .select { return }
+  if let range = k.reach.of(&k.r, k.types, &k.room, v) { k.r.narrow(v, range) }
+}
+
 // Knows that the sum [v] lies in its type, where its parts say that by how they are beside each other.
 positional fn nearer(k: &Knowledge, v: u32) {
   if v == nowhere { return }
@@ -567,11 +580,24 @@ positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
       nearer(&k, a)
       nearer(&k, b)
     }
+    round, round_wrap, to_nearest, to_floor, root, quotient, less, at_most, greater, at_least, equal, unequal {
+      reached(&k, a)
+      reached(&k, b)
+    }
     else { }
   }
-  let x = if a == nowhere then Bounds.any else range_of(&k, a)
-  let y = if b == nowhere then Bounds.any else range_of(&k, b)
   let limits = k.limits(own.type)
+  // The parts of a formula count in its steps, but for those of a product, whose steps are the product of theirs.
+  let unit = unit_of(&k, own.value)
+  let is_formula = own.op == .add
+      or own.op == .subtract
+      or own.op == .least
+      or own.op == .greatest
+      or own.op == .clamp
+      or own.op == .select
+      or own.op == .vector
+  let x = if a == nowhere then Bounds.any else if is_formula and own.op != .select then range_in_steps(&k, a, unit) else range_of(&k, a)
+  let y = if b == nowhere then Bounds.any else if is_formula then range_in_steps(&k, b, unit) else range_of(&k, b)
   match own.op {
     add, subtract, multiply, divide, remainder, least, greatest, shift_left, shift_right, bits_and, bits_or, bits_xor {
       return Bounds.result(own.op.machine(), x, y)
@@ -583,21 +609,25 @@ positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
       return Bounds.Range(low = near, high = far, nonzero = x.excludes_zero())
     }
     clamp {
-      let z = range_of(&k, k.body.read(own, 2))
+      let z = range_in_steps(&k, k.body.read(own, 2), unit)
       return Bounds.result(.least, Bounds.result(.greatest, x, y), z)
     }
     wrap { return if x.within(limits) or fits(&k, a, limits) then x else limits }
     saturate { return Bounds.saturate(x, limits) }
-    round, round_wrap { return rounded(&k, own, a, x, limits) }
+    round, round_wrap {
+      let from = unit_of(&k, a)
+      let near = Bounds.Range(low = nearest(x.low.times(unit), from), high = nearest(x.high.times(unit), from))
+      return if own.op == .round_wrap and not near.within(limits) then limits else Bounds.saturate(near, limits)
+    }
     raw { return if is_number(&k, k.body.value(a).type) and x.within(limits) then x else limits }
     select {
       if x == Bounds.exactly(1) { return y }
-      let z = range_of(&k, k.body.read(own, 2))
+      let z = range_in_steps(&k, k.body.read(own, 2), unit)
       return if x == Bounds.exactly(0) then z else y.join(z)
     }
     vector {
       var all = x
-      for one in k.body.reads(own) { all = all.join(range_of(&k, one)) }
+      for one in k.body.reads(own) { all = all.join(range_in_steps(&k, one, unit)) }
       return all
     }
     lane, lane_at, insert { return if own.op == .insert then x.join(y) else x }
@@ -614,11 +644,26 @@ positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
       return limits
     }
     to_nearest, to_floor {
-      let unit = unit_of(&k, a)
-      return Bounds.Range(low = x.low.quotient(unit).more(-1), high = x.high.quotient(unit).more(1)).meet(limits)
+      if kind_of(&k, k.body.value(a).type).is_float() { return Bounds.any }
+      let from = unit_of(&k, a)
+      if own.op == .to_floor { return Bounds.Range(low = floor(x.low, from), high = floor(x.high, from)) }
+      return Bounds.Range(low = nearest(x.low, from), high = nearest(x.high, from))
     }
-    whole_root {
-      return Bounds.Range(high = Edges.power(clamp(x.high.length_of() / 2 + 1, 0, 255)).more(-1).lesser(x.high))
+    whole_root { return Bounds.Range(low = root_of(x.low), high = root_of(x.high)) }
+    root {
+      if kind_of(&k, own.type).is_float() { return Bounds.any }
+      // The root of a / p, in steps of its own: that of a * t * t / p.
+      let from = unit_of(&k, a)
+      let high = floor(x.high.times(unit).times(unit), from).more(1)
+      if high.is_far() { return limits }
+      let low = floor(x.low.greater(Edges.End()).times(unit).times(unit), from)
+      let near = Bounds.Range(low = root_of(low), high = root_of(high).more(1))
+      return if kind_of(&k, own.type) == .unit64 then near else Bounds.saturate(near, limits)
+    }
+    quotient {
+      if kind_of(&k, own.type).is_float() { return Bounds.any }
+      let near = quotients(x, y, unit_of(&k, a), unit_of(&k, b), unit)
+      return if kind_of(&k, own.type) == .unit64 then near else Bounds.saturate(near, limits)
     }
     amount { return k.limits(own.type) }
     // No type takes more than what a view can show.
@@ -653,21 +698,71 @@ export positional fn unit_of(k: &Knowledge, v: u32) -> Edges.End {
   return if kind.is_fixed() then Edges.power(clamp(kind.fraction(), 0, 255)) else Edges.of(1)
 }
 
-// Where a formula lies that is stored as one of the type of [own]: the nearest step, held to the ends.
-positional fn rounded(k: &Knowledge, own: Core.Step, a: u32, x: Bounds.Range, limits: Bounds.Range) -> Bounds.Range {
-  if x.is_empty() { return x }
-  let from = unit_of(&k, a)
-  let kind = kind_of(&k, own.type)
-  let to = Edges.power(clamp(kind.fraction(), 0, 255))
-  if from == to { return if own.op == .round_wrap and not x.within(limits) then limits else Bounds.saturate(x, limits) }
-  let low = x.low.times(to).quotient(from)
-  let high = x.high.times(to).quotient(from)
-  // A quotient goes toward zero, and the nearest step is no further than one away.
-  let near = Bounds.Range(
-    low = if low.times(from) == x.low.times(to) then low else low.more(-1),
-    high = if high.times(from) == x.high.times(to) then high else high.more(1),
-  )
-  return if own.op == .round_wrap and not near.within(limits) then limits else Bounds.saturate(near, limits)
+// Between which numbers the value [v] lies in steps of which [unit] are the number 1.
+positional fn range_in_steps(k: &Knowledge, v: u32, unit: Edges.End) -> Bounds.Range {
+  return if v == nowhere then Bounds.any else in_steps(range_of(&k, v), unit_of(&k, v), unit)
+}
+
+/// The numbers of [range], of whose steps [from] are the number 1, in steps of which [to] are, rounded outward.
+export positional fn in_steps(range: Bounds.Range, from: Edges.End, to: Edges.End) -> Bounds.Range {
+  if from == to or range.is_empty() { return range }
+  let low = floor(range.low.times(to), from)
+  let high = floor(range.high.times(to).turned(), from).turned()
+  return Bounds.Range(low = low, high = high, nonzero = range.nonzero)
+}
+
+// The greatest whole number that is no more than [a] over [by], which is above zero.
+positional fn floor(a: Edges.End, by: Edges.End) -> Edges.End {
+  if a.is_far() or by == Edges.of(1) { return a }
+  let made = a.quotient(by)
+  return if a.near() < 0 and made.times(by) != a then made.more(-1) else made
+}
+
+// The whole number nearest to [a] over [by], the even one of two.
+positional fn nearest(a: Edges.End, by: Edges.End) -> Edges.End {
+  if a.is_far() or by == Edges.of(1) { return a }
+  let below = floor(a, by)
+  let rest = a.minus(below.times(by))
+  let twice = rest.times(Edges.of(2))
+  let is_odd = below.rest(Edges.of(2)) != Edges.End()
+  return if by.is_below(twice) or (twice == by and is_odd) then below.more(1) else below
+}
+
+// The greatest whole number whose square is no more than [n], or 0 for less than nothing.
+positional fn root_of(n: Edges.End) -> Edges.End {
+  if n.near() <= 0 { return Edges.End() }
+  if not n.is_within(Edges.positive(greatest(u256))) { return Edges.most }
+  let whole: u256 = n.bits()
+  var root: u128 = 0
+  for k in 0..128 {
+    let next = root | (1u128 << (127 - k))
+    if mul_wide(next, next) <= whole { root = next }
+  }
+  return Edges.positive(root)
+}
+
+// Where the quotient of a number of [x] by one of [y] lies, of whose steps [p] and [q] are the number 1, in steps of
+// which [unit] are. Nothing is divided by zero.
+positional fn quotients(x: Bounds.Range, y: Bounds.Range, p: Edges.End, q: Edges.End, unit: Edges.End) -> Bounds.Range {
+  var all = Bounds.nothing
+  let times = q.times(unit)
+  // Below zero and above it the ends of the divisor say where the ends lie.
+  for side in 0..2 {
+    let part = if side == 0 then y.meet(Bounds.from(Edges.of(1))) else y.meet(Bounds.up_to(Edges.of(-1)))
+    if part.is_empty() { continue }
+    for a in stack([x.low, x.high]) {
+      for b in stack([part.low, part.high]) {
+        if a.is_far() or b.is_far() { return Bounds.any }
+        let over = (if side == 0 then a else a.turned()).times(times)
+        let under = b.size().times(p)
+        if over.is_far() or under.is_far() { return Bounds.any }
+        let low = floor(over, under)
+        let high = floor(over.turned(), under).turned()
+        all = all.join(Bounds.Range(low = low, high = high))
+      }
+    }
+  }
+  return all
 }
 
 // Whether the value [v] is proved to lie in [to].
@@ -888,7 +983,7 @@ positional fn beside(k: &Knowledge, v: u32, a: u32, by: Bounds.Range) {
 
 // Has the value [v] be the same number as [a].
 positional fn same(k: &Knowledge, v: u32, a: u32) {
-  if a == nowhere { return }
+  if a == nowhere or unit_of(&k, v) != unit_of(&k, a) { return }
   let own = k.body.value(a)
   let maker = if own.is == .result then k.body.step(own.of).op else .nothing
   let is_sum = maker == .add or maker == .subtract or maker == .negate or maker == .multiply or maker == .shift_left
@@ -2019,7 +2114,7 @@ positional fn joined(k: &Knowledge, at: u32, one: Open, v: u32, nth: u32, of: u3
     let whole = k.body.read(k.body.step(way.step), nth)
     let own = if of == nowhere then whole else atom_of(&k, whole, of)
     if own == nowhere { return }
-    all = all.join(range_in(&k, way, own).meet(summed(&k, way, own)))
+    all = all.join(in_steps(range_in(&k, way, own).meet(summed(&k, way, own)), unit_of(&k, own), unit_of(&k, v)))
     alone = own
     wrap(count += 1)
   }
@@ -2052,7 +2147,10 @@ positional fn partners(k: &Knowledge, at: u32, from: u32, v: u32, nth: u32, of: 
   if not is_number(&k, k.body.value(v).type) { return }
   let near = stack(Lists.List(u32))
   for way in ways_since(&k, from) {
-    if is_way(way, at, false) { others_of(&k, &near, way, given_in(&k, way, nth, of)) }
+    if not is_way(way, at, false) { continue }
+    let given = given_in(&k, way, nth, of)
+    if given == nowhere or unit_of(&k, given) != unit_of(&k, v) { return }
+    others_of(&k, &near, way, given)
   }
   for other in near.used() {
     var high = Edges.least
@@ -2437,6 +2535,10 @@ positional fn asked(k: &Knowledge, at: u32, own: Core.Step) {
   }
   let a = k.body.read(own, 0)
   let b = k.body.read(own, 1)
+  if own.asks != .given and own.asks != .holds {
+    reached(&k, a)
+    reached(&k, b)
+  }
   let is_so = is_true(&k, own, a, b)
   comes(&k, at, if is_so then .proved else if own.to != nowhere then .open else .failed)
   if not is_so and own.to != nowhere {

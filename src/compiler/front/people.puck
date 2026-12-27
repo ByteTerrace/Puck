@@ -400,6 +400,7 @@ export positional fn begin(
   if may_move(&c, node, at.type) {
     own = written_down(&c, at, node, changed)
     let k = d.counter(own.inner)
+    assume_below(&c, k, max(c.row(at.type).is.count, 1), node)
     let twice = d.pure(Core.Step(op = .multiply, type = long), stack([k, d.number(long, 2)]))
     let slot = load(&c, element_at(&c, own.left, twice), word)
     let age = load(&c, element_at(&c, own.left, d.add(twice, d.number(long, 1), long)), word)
@@ -415,17 +416,20 @@ export positional fn begin(
   }
   let words = (max(c.row(at.type).is.count, 1) - 1) / 64 + 1
   var base = nowhere
+  // How many members had their turn. Only what is known of the others that are counted hangs on it.
+  let turns = d.declare(Draft.Local(type = word, stands = .value, value = d.number(word, 0), changes = true))
+  let all = stack(Lists.List(u32))
+  d.room.push_all(&all, changed)
+  d.room.push(&all, turns)
   if words > 1 {
     let step = Core.Step(op = .loop, flags = .counts, type = word, node = node)
-    own.outer = d.begin_loop(step, stack([d.number(word, 0), d.number(word, words)]), word, changed)
+    own.outer = d.begin_loop(step, stack([d.number(word, 0), d.number(word, words)]), word, all.used())
     let i = d.counter(own.outer)
     ends_unless(&c, own.outer, d.pure(Core.Step(op = .less, type = c.plain(.bool)), stack([i, d.number(word, words)])), node)
     base = d.pure(Core.Step(op = .multiply, type = word), stack([i, d.number(word, 64)]))
   }
   let first = load(&c, element_of(&c, at, .rows, if words > 1 then d.counter(own.outer) else d.number(word, 0)), long)
   own.left = d.declare(Draft.Local(type = long, stands = .value, value = first, changes = true))
-  let all = stack(Lists.List(u32))
-  d.room.push_all(&all, changed)
   d.room.push(&all, own.left)
   own.inner = d.begin_loop(Core.Step(op = .loop, flags = .made, node = node), [], 0, all.used())
   if own.outer == nowhere { own.outer = own.inner }
@@ -437,6 +441,9 @@ export positional fn begin(
   let rest = d.pure(Core.Step(op = .bits_and, type = long), stack([left, d.subtract(left, d.number(long, 1), long)]))
   d.assign(own.left, rest)
   assume_below(&c, slot, max(c.row(at.type).is.count, 1), node)
+  let had = d.standing(turns)
+  assume_below(&c, had, max(c.row(at.type).is.count, 1), node)
+  d.assign(turns, d.add(had, d.number(word, 1), word))
   let age = load(&c, element_of(&c, at, .ages, slot), word)
   named(&c, own, d.make(Typing.names_of(&c, at.type), stack([slot, age, number])), slot, names, second, node)
   return own

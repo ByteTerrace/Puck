@@ -587,8 +587,13 @@ positional fn whole(
   if let x = d.constant(first) {
     if let z = d.constant(second) {
       if (op == .divide or op == .remainder) and z == Edges.End() {
-        zero(&c, y)
-        return c.broken()
+        // Only where something gets here it is a mistake.
+        if c.is_constant {
+          zero(&c, y)
+          return c.broken()
+        }
+        let _ = d.check(.nonzero, stack([second]), type, y, c.fails)
+        return value(&c, d.unknown_value(type), type)
       }
       if let number = Bounds.number(op.machine(), x, z) { return value(&c, d.number_in(type, number, 0), type) }
       if op == .multiply {
@@ -711,8 +716,12 @@ positional fn fixed(
   if op == .divide {
     if let number = d.constant(other) {
       if number == Edges.End() {
-        zero(&c, y)
-        return c.broken()
+        if c.is_constant {
+          zero(&c, y)
+          return c.broken()
+        }
+        let _ = d.check(.nonzero, stack([other]), type, y, c.fails)
+        return value(&c, d.unknown_value(type), type)
       }
       // A constant divisor is a factor, exactly.
       let r = &c.m.exacts

@@ -397,6 +397,12 @@ positional fn gather(
   let step = r.body.step(own.of)
   let first = r.body.read(step, 0)
   let second = r.body.read(step, 1)
+  // Sums are of steps, so what counts others than its parts is one number.
+  let is_apart = r.body.value(first).unit != own.unit or (second != nowhere and r.body.value(second).unit != own.unit)
+  if is_apart and step.op != .vector and step.op != .lane and step.op != .insert {
+    atomic(&r, &s, value, lane, times)
+    return
+  }
   match step.op {
     add {
       gather(&r, &s, first, lane, times)

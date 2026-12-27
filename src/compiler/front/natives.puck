@@ -326,7 +326,7 @@ positional fn whole(
   }
   let to = Operators.kind_of(&c, want)
   let lanes = Operators.lanes_of(&c, found.type)
-  let type = Operators.spread(&c, c.plain(if to.is_integer() and to.bytes() <= 16 then to else .i64), lanes)
+  let type = Operators.spread(&c, c.plain(if to.is_integer() then to else .i64), lanes)
   let op: Core.Op = if own.op == .round then .to_nearest else .to_floor
   let made = c.draft.pure(Core.Step(op = op, type = type), stack([found.value]))
   return Operators.value(&c, made, type)

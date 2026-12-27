@@ -4259,6 +4259,8 @@ positional fn call_made(
   if not is_right { return c.broken() }
   Calling.claims(&c, own, of, taken, given, node)
   let type = Opens.closed(&c, own.gives, t.given, node)
+  let known = worked_out(&c, own, taken)
+  if known != 0 { return Operators.value(&c, c.amount(known, type), type) }
   let step = Core.Step(op = .call, type = type, node = node, number = of, other = given)
   let made = hand_over(&c, node, step, own, taken, t.given)
   if c.has_rows { for k in 0..length(taken) { Stirring.handed(&c, c.param_of(own, k).type, taken[k].value) } }
@@ -4268,6 +4270,23 @@ positional fn call_made(
   result.can_drop = own.marks & .extra != .none
   result.is_asked = own.claims.count > 0
   return result
+}
+
+// The number that [own] works out of what [taken] gives, as one that a type can take, or 0 where the function does more
+// or some argument is no such number.
+positional fn worked_out(c: &Checking.Checking, own: Modules.Function, taken: [Checking.Taken]) -> u32 {
+  if own.formula == 0 { return 0 }
+  let given = stack(Lists.List(u32))
+  for one in taken {
+    let maker = c.draft.maker(one.value)
+    if maker.op == .amount { c.work.push(&given, maker.type) } else {
+      let number = c.draft.constant(one.value) else { return 0 }
+      if number.near() < 0 or number.near() > greatest(u32) { return 0 }
+      c.work.push(&given, Amounts.number(&c, clamp(number.near(), 0, greatest(u32))))
+    }
+  }
+  let made = Opens.closed(&c, own.formula, given.used(), nowhere)
+  return if Amounts.is_one(&c, made) then made else 0
 }
 
 // The type of [found], with how many elements it shows where that is known.
@@ -6051,6 +6070,10 @@ positional fn each_waiting(c: &Checking.Checking, over: Range, parts: Each, node
   d.end()
   let _ = d.close(turn, [])
   if not d.is_dead and over.over == .numbers and over.is_right {
+    // Behind a `wait` nobody knows any more that the turn began in front of the end. Only this loop writes the two.
+    let now_there = if end == nowhere then until else if is_reached then d.add(d.standing(end), d.number(type, 1), type) else d.standing(end)
+    let is_before = d.pure(Core.Step(op = .less, type = c.plain(.bool)), stack([d.standing(i), now_there]))
+    let _ = d.put(Core.Step(op = .assume, node = node), stack([is_before]))
     d.set(i, d.add(d.standing(i), d.number(type, 1), type))
   }
   d.again(at)
