@@ -220,8 +220,33 @@ positional fn entered(p: &Program, to: &Maps.Map(u32, u32), name: u32, value: u3
   if not Growable.put(into = &to, key = name, value = value, from = &p.room.from) { p.room.mark_short() }
 }
 
-// The module that the node [id] names, or [nowhere].
-positional fn named(names: &Names, t: &Types.Table, tree: &Grammar.Tree, id: u32) -> u32 {
+// Notes in [to] the names that the module at the node [node] declares. Where one is seen it wins over a module of the
+// same name (`spec/lang.md` §1), so it needs none.
+positional fn declarations(
+  p: &Program,
+  t: &Types.Table,
+  tree: &Grammar.Tree,
+  node: u32,
+  to: &Maps.Map(u32, u32),
+) {
+  let end = tree.node(node).next
+  var id = sat(node + 1)
+  while id < end bound greatest(u32) {
+    if tree.kind(id) != .Import {
+      if let token = tree.name_token(id) { entered(&p, &to, t.enter_run(tree.tokens.text(token)), id) }
+    }
+    id = max(tree.node(id).next, sat(id + 1))
+  }
+}
+
+// The module that the node [id] names, or [nowhere], in a module that declares the names [own].
+positional fn named(
+  names: &Names,
+  own: &Maps.Map(u32, u32),
+  t: &Types.Table,
+  tree: &Grammar.Tree,
+  id: u32,
+) -> u32 {
   let kind = tree.kind(id)
   let first = tree.node(id).first
   let next = tree.tokens.text(sat(first + 1))
@@ -238,6 +263,7 @@ positional fn named(names: &Names, t: &Types.Table, tree: &Grammar.Tree, id: u32
   }
   if kind != .Import and ((kind != .Name and kind != .NamedType) or next != ".") { return nowhere }
   let run = t.enter_run(tree.tokens.text(if kind == .Import then sat(first + 1) else first))
+  if kind != .Import and own.get(run) != none { return nowhere }
   return names.modules.get(run) else nowhere
 }
 
@@ -334,7 +360,7 @@ positional fn twice(p: &Program, k: u32) {
   }
 }
 
-// Tells that the `import` [node] of the unit [k] leads to the unit [at], which is read for the sake of this one.
+// Tells that the `import` or the use at [node] of the unit [k] leads to the unit [at], which is read for the sake of this one.
 positional fn cycle(p: &Program, k: u32, node: u32, at: u32) {
   let one = p.units.get(k) else { return }
   let t = &table(&p)[0] else { return }
@@ -406,6 +432,8 @@ positional fn read_unit(
       p.room.push_all(&imported, (p.units.get(at) else Unit()).stamp)
     }
   }
+  let own = stack(Maps.Map(u32, u32))
+  declarations(&p, &t, &tree, unit.node, &own)
   // What tests alone name can use this module, so it is read later.
   var id = unit.node
   while id < end bound greatest(u32) {
@@ -413,9 +441,10 @@ positional fn read_unit(
       id = max(tree.node(id).next, id + 1)
       continue
     }
-    let at = named(&names, &t, &tree, id)
+    let at = named(&names, &own, &t, &tree, id)
     if at != nowhere and at != k {
-      if unit.is_asked and tree.kind(id) == .Import and (p.units.get(at) else Unit()).state == 1 {
+      // Imports and uses together form no cycle.
+      if unit.is_asked and (p.units.get(at) else Unit()).state == 1 {
         cycle(&p, k, id, at)
       }
       if not read_unit(&p, &names, at, crew, &by, sat(deep + 1)) { return false }
@@ -536,8 +565,10 @@ positional fn read_tests(
   if not one.is_asked or one.read == 0 { return true }
   let tree = &tree_of(one)[0]
   let t = &table(&p)[0] else { return false }
+  let own = stack(Maps.Map(u32, u32))
+  declarations(&p, &t, &tree, one.node, &own)
   for id in one.node..max(one.node, tree.node(one.node).next) {
-    let at = named(&names, &t, &tree, id)
+    let at = named(&names, &own, &t, &tree, id)
     if at != nowhere and at != k and not read_unit(&p, &names, at, crew, &by, 0) { return false }
   }
   let to = &view_from_pointer(&[Reading.Read], ptr(one.read), 1)[0]

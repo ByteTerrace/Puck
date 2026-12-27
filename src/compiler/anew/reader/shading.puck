@@ -235,12 +235,15 @@ positional fn is_taken(c: &Writing.Writer, one: Writing.Found) -> bool {
   // What a constant has is the same in every snapshot.
   if made == .constant { return true }
   if not Operators.kind_of(&c, one.type).is_fixed() { return true }
-  let step = c.draft.maker(behind_lanes(&c, one.value))
-  if step.op != .subtract { return step.op == .load or step.op == .nothing }
+  let from = behind(&c, one.value)
+  let step = c.draft.maker(from)
+  if step.op != .subtract {
+    return step.op == .load or step.op == .look_up or step.op == .nothing or c.draft.value(from).is == .constant
+  }
   let sides = c.draft.reads(step)
   let a = sides[0] else nowhere
   let b = sides[1] else nowhere
-  if c.draft.maker(behind_lanes(&c, a)).op != .load or c.draft.maker(behind_lanes(&c, b)).op != .load { return false }
+  if c.draft.maker(behind(&c, a)).op != .load or c.draft.maker(behind(&c, b)).op != .load { return false }
   let x = c.s.row(c.draft.type_of(a)).is
   let y = c.s.row(c.draft.type_of(b)).is
   return x.kind == y.kind and x.lanes == y.lanes
@@ -248,26 +251,24 @@ positional fn is_taken(c: &Writing.Writer, one: Writing.Found) -> bool {
 
 /// Whether the struct value [whole] is one that a constant table or a constant has, which no `shown` changes.
 export positional fn is_of_table(c: &Writing.Writer, whole: u32) -> bool {
-  let d = &c.draft
-  var at = whole
-  while true bound nowhere {
-    let own = d.value(at)
-    if own.is == .atom {
-      at = own.of
-    } else if d.maker(at).op == .make {
-      at = d.reads(d.maker(at))[0] else nowhere
-    } else {
-      break
-    }
-  }
-  return d.maker(at).op == .look_up or d.value(at).is == .constant
+  let from = behind(&c, whole)
+  return c.draft.maker(from).op == .look_up or c.draft.value(from).is == .constant
 }
 
-// The value that [at] is a lane of, or [at] itself. A lane of what a place holds is what a place holds.
-positional fn behind_lanes(c: &Writing.Writer, at: u32) -> u32 {
+// The value that [at] was taken out of, or [at] itself: a lane, a member or an element of what a place or a table
+// holds is what it holds, and a struct built of such is one too.
+positional fn behind(c: &Writing.Writer, at: u32) -> u32 {
+  let d = &c.draft
   var value = at
-  while c.draft.maker(value).op == .lane bound nowhere {
-    value = c.draft.reads(c.draft.maker(value))[0] else nowhere
+  while true bound nowhere {
+    let own = d.value(value)
+    if own.is == .atom {
+      value = own.of
+      continue
+    }
+    let step = d.maker(value)
+    if step.op != .lane and step.op != .member and step.op != .element and step.op != .make { break }
+    value = d.reads(step)[0] else nowhere
   }
   return value
 }

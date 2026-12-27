@@ -23,7 +23,7 @@ export struct Bench {
 
 /// Opens [t]. Returns `false` if the system gives no memory.
 export positional fn open(t: &Bench, by: &Pages.System) -> bool {
-  return t.code.arena.open(by = by, first = first_bytes)
+  return t.code.arena.open(by = &by, first = first_bytes)
 }
 
 /// Gives back all memory.

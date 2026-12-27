@@ -484,15 +484,19 @@ positional fn web(
   if not Inspecting.web(&h.program, &origins, &h.versions, &m, &by) { return false }
   let exports = stack(Lists.List(WebTarget.Export))
   let shown = &(h.program.shown.get(root) else Modules.Shown(name = 0)).module[0] else { return refuse(&h, no_memory) }
+  // By symbol of the steps whether others call it, found once for all. The steps may number their names anew, so a
+  // version is looked up by its name.
+  let is_called: &[bool] = h.room.zeros(m.symbols.count)
+  for one in h.versions.all.used() {
+    if one.home != root { continue }
+    let of = shown.functions.get(one.function) else { continue }
+    if not exported(of) { continue }
+    let symbol = Pir.find(of = &m, name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)) else { continue }
+    is_called[symbol] = true else { continue }
+  }
   for f in m.functions.used() {
     let name = Pir.text(of = &m, symbol = f.name)
-    var is_shown = name == start
-    for one in h.versions.all.used() {
-      // The steps may number their names anew, so the names themselves are held against each other.
-      if one.home != root or Pir.text(of = &h.versions.o.m, symbol = one.symbol) != name { continue }
-      let of = shown.functions.get(one.function) else { continue }
-      if exported(of) { is_shown = true }
-    }
+    var is_shown = name == start or (is_called[f.name] else false)
     // A function of a source that has the name of `entry` is not the one that the page calls.
     if name == "entry" and start != "entry" { is_shown = false }
     let found: [u8] = if name == start then "entry" else name

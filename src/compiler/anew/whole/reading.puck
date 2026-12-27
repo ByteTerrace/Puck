@@ -21,6 +21,7 @@ import Effects
 import Predecessor
 import Entering
 import Feeding
+import Formerly
 import Grammar
 import Lists
 import Machines
@@ -134,6 +135,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   ordered(&c, &to.machine, &to.proving, items)
   // What answers another world stands behind a signature, so all of those are known.
   Answering.place(&c)
+  Formerly.all(&c)
   let cores = max(given.crew.cores, 1)
   let hands = Spreading.hands(&c.s.kept, cores)
   to.hands = hands

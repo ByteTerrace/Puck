@@ -1,0 +1,87 @@
+/// The names that members, fields, variants and flags had before, which stand after `from`, and those that `retired`
+/// keeps from being used again. What is saved goes by them, so each stands only once in what declares it: `F001` for a
+/// name after `from` that stands there already, `F002` for one that is retired and stands there.
+///
+/// It costs one look for each name of a declaration at all names that stand before it.
+module Formerly
+import Grammar
+import Lists
+import Modules
+import Writing
+
+const nowhere: u32 = greatest(u32)
+
+/// Checks all structs, states, enums and sets of flags of the module, once its scripts are placed, since a script has
+/// a field in what it belongs to.
+export positional fn all(c: &Writing.Writer) {
+  for one in c.s.m.declared.used() {
+    match one.sort {
+      record { declaration(&c, one.node, .Member, one.name, true) }
+      state { declaration(&c, one.node, .Field, 0, true) }
+      choice { declaration(&c, one.node, .EnumValue, 0, false) }
+      flags { declaration(&c, one.node, .EnumValue, 0, false) }
+    }
+  }
+}
+
+// The declaration [block] with parts of [kind]. With [scripts] those of the struct [of], or of the state if that is 0,
+// have fields there too.
+positional fn declaration(c: &Writing.Writer, block: u32, kind: Grammar.SyntaxKind, of: u32, scripts: bool) {
+  if block == nowhere { return }
+  let all = stack(Lists.List(u32))
+  var part = c.s.first(block)
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == kind { c.s.work.push(&all, c.s.name(part, 0)) }
+    part = c.s.after(block, part)
+  }
+  if scripts { for one in c.s.m.scripts.used() { if one.of == of { c.s.work.push(&all, one.name) } } }
+  part = c.s.first(block)
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == kind or c.s.kind(part) == .Retired { take(&c, &all, c.s.child(part, .Lineage), false) }
+    part = c.s.after(block, part)
+  }
+  if scripts {
+    for one in c.s.m.scripts.used() { if one.of == of { take(&c, &all, c.s.child(one.node, .Lineage), false) } }
+  }
+  part = c.s.first(block)
+  while part != nowhere bound nowhere {
+    if c.s.kind(part) == .Retired {
+      if kind == .EnumValue { note(&c, &all, c.s.word(part, 1), part, true) } else { take(&c, &all, part, true) }
+    }
+    part = c.s.after(block, part)
+  }
+}
+
+// Notes each name in [node], or nothing if that is [nowhere].
+positional fn take(c: &Writing.Writer, all: &Lists.List(u32), node: u32, is_retired: bool) {
+  if node == nowhere { return }
+  var one = c.s.first(node)
+  while one != nowhere bound nowhere {
+    if c.s.kind(one) == .Name { note(&c, &all, c.s.word(one, 0), one, is_retired) }
+    one = c.s.after(node, one)
+  }
+}
+
+positional fn note(c: &Writing.Writer, all: &Lists.List(u32), name: [u8], node: u32, is_retired: bool) {
+  let run = c.s.run(name)
+  if any(for one in all.used() { one == run }) {
+    if is_retired {
+      c.s.tell(
+        .F002,
+        node,
+        "Cannot retire `{a}` because it is already declared\nnote: Declaring a retired name again reuses its saved identity.\nhelp: Keep only one declaration for the saved name `{a}`.",
+        name,
+        "",
+      )
+    } else {
+      c.s.tell(
+        .F001,
+        node,
+        "`{a}` cannot be used in `from` because it is already declared\nnote: Saved identities cannot be reused.\nhelp: Remove `from {a}`, or replace the old declaration to rename it.",
+        name,
+        "",
+      )
+    }
+  }
+  c.s.work.push(&all, run)
+}

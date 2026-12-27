@@ -37,6 +37,9 @@ const asking: [u8] = "'asks."
 /// Where each function of the steps comes from, by its symbol.
 export struct Origins {
   by_symbol: &[u32] = []   // One more than the number of its version, or 0.
+  // By symbol whether it has to do with a secret, once that was asked: 1 if not, 2 if so. A program asks at each call,
+  // and the answer takes its types.
+  answered: &[u8] = []
 }
 
 // A function of the sources, and what stands in this version of it for the types that it leaves open.
@@ -48,6 +51,7 @@ struct Signed { params: [u32] = [] gives: u32 = 0 }
 /// Notes where the functions of [v] come from, in room from [room].
 export positional fn origins(o: &Origins, v: &Versions.Versions, room: &Supplies.Supply) {
   o.by_symbol = room.zeros(v.o.m.symbols.count)
+  o.answered = room.zeros(v.o.m.symbols.count)
   let all = v.all.used()
   for k in 0..v.all.count {
     let one = all[k] else { break }
@@ -61,6 +65,7 @@ export positional fn origins(o: &Origins, v: &Versions.Versions, room: &Supplies
 /// taken for another one, and one with secrets would pass as public.
 export positional fn renumbered(o: &Origins, v: &Versions.Versions, m: &Pir.Module, room: &Supplies.Supply) {
   o.by_symbol = room.zeros(m.symbols.count)
+  o.answered = room.zeros(m.symbols.count)
   let all = v.all.used()
   for k in 0..v.all.count {
     let one = all[k] else { break }
@@ -136,8 +141,13 @@ positional fn hides(p: &Sourcing.Program, from: Origin) -> bool {
 
 /// Whether the function with the symbol [symbol] of the steps has to do with a secret, as its source says.
 export positional fn is_secret(p: &Sourcing.Program, o: &Origins, v: &Versions.Versions, symbol: u32) -> bool {
+  let had = o.answered[symbol] else 0
+  if had != 0 { return had == 2 }
   let from = origin(&o, &v, symbol) else { return false }
-  return hides(&p, from)
+  let is_one = hides(&p, from)
+  let answer: u8 = if is_one then 2 else 1
+  o.answered[symbol] = answer else { return is_one }
+  return is_one
 }
 
 /// Says to [maker] what the version that the symbol [symbol] of the steps is takes and gives, of the function [at] of

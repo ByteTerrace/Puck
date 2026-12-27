@@ -463,6 +463,11 @@ export positional fn combined(
     // A bare number that a variable count shifts has the type of the place.
     let kind = Operators.kind_of(&c, want)
     let to = if a.by != 0 then a.by else if kind.is_integer() then Operators.spread(&c, want, 1) else c.s.plain(.i32)
+    // In a `wrap` the shift is exact all the same: one that the type cannot hold is shifted as a wider one.
+    let has = Bounds.full(Operators.kind_of(&c, to))
+    if c.sense.cuts and not Bounds.only(c.s.m.exacts.end(a.exact)).within(has) {
+      return shifted_wide(&c, op, a, b, node, x, y, to)
+    }
     let number = Operators.constant_in(&c, a.exact, to, x)
     if number == nowhere { return c.broken() }
     return Operators.arithmetic(&c, op, Operators.value(&c, number, to), b, node, x, y, want)
@@ -470,6 +475,27 @@ export positional fn combined(
   if let flags = of_flags(&c, op, a, b, node) { return flags }
   if let address = of_address(&c, op, a, b, node) { return address }
   return Operators.arithmetic(&c, op, a, b, node, x, y, want)
+}
+
+// The low bits for [to] of the shift of [a], which [to] cannot hold, by [b].
+positional fn shifted_wide(
+  c: &Writing.Writer,
+  op: Core.Op,
+  a: Writing.Found,
+  b: Writing.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+  to: u32,
+) -> Writing.Found {
+  let wide = c.s.plain(.i64)
+  let number = Operators.constant_in(&c, a.exact, wide, x)
+  if number == nowhere { return c.broken() }
+  let whole = Operators.arithmetic(&c, op, Operators.value(&c, number, wide), b, node, x, y, wide)
+  if whole.is != .value { return whole }
+  var low = Operators.value(&c, c.draft.pure(Core.Step(op = .wrap, type = to), stack([whole.value])), to)
+  low.is_cut = true
+  return low
 }
 
 /// The type as which [found], which waits, is read once more now that the type of [other], which stands beside it, may
