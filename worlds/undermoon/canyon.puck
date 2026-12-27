@@ -21,7 +21,7 @@ export const share: fixed64 in 0..=0.75 = Layers.share(light = light_depth, cast
 export const start: fixed64x2 = (2, 0)
 /// Where somebody who was caught begins again, if they were that far.
 export const rests: [fixed64x2] = [(2, 0), (37.5, 2.25), (69, 2.75), (91, 0)]
-/// Where the egg lies that the light has been looking for.
+/// Where the egg lies that she with the lantern has been looking for.
 export const egg: fixed64 = 111
 
 export const blocks: [Hero.Block] = [
@@ -96,12 +96,7 @@ export fn near(
     let from = max(max(left, light.x - sight), hollow.left)
     let until = min(min(right, light.x + sight), hollow.right)
     if from >= until or n == near_most { continue }
-    to[n] = Hero.Block(
-      lo = clamp((from, hollow.top - 0.6)),
-      hi = clamp((until, hollow.top)),
-      is_slat = true,
-      is_raft = true,
-    )
+    to[n] = Hero.Block(lo = (from, hollow.top - 0.6), hi = (until, hollow.top), is_slat = true, is_raft = true)
     n += 1
   }
   return n

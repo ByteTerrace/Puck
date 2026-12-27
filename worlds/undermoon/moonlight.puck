@@ -68,7 +68,7 @@ fn columns_at(p: float32x2, soft: float32, inset: float32) -> float32 {
 fn reaches(p: float32x2, depth: float32, light: float32, soft: float32) -> float32 {
   let from: float32x2 = (light, float32(Undermoon.height))
   let share = clamp(1 - depth / light_far, 0.02, 1)
-  // It looks at the lane as far to each side as [Undermoon.sight].
+  // It falls on the lane as far to each side as [Undermoon.sight].
   let side = abs(p.x - light) / (float32(Undermoon.sight) * share)
   let beam = 1 - smooth(from = 0.99, to = 1.01, x = side)
   if beam <= 0 or depth >= column_far { return beam }
@@ -82,7 +82,7 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
     let view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y))))
     let light = float32(shown(game.now.light))
     let anger = float32(shown(game.now.seen)) / float32(Undermoon.patience)
-    // In the morning the eye closes, and all red goes out of the world.
+    // In the morning her lantern turns pale, and all red goes out of the world.
     let dawn = morning_of(found = shown(game.now.found))
     let wide: float32x2 = on * (screen_size.x / screen_size.y, -1)
     // The sky, brighter low down, with a pale moon and a dark one.
@@ -109,15 +109,59 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
       ink = mixed(a = ink, b = rock, share = (tower - p.y) * 4)
     }
 
-    // The light itself: an eye that opens as it finds somebody.
+    // Who carries the light: she walks behind the canyon on six long legs, with a lantern for a belly. A foot stays
+    // where it was put until it is its turn to step. When she has found her egg she bows.
+    let bow = dawn * 7
     let e = Layers.behind(view = view, on = on, depth = light_far, screen = screen_size)
         - (light, float32(Undermoon.height))
-    let far = sqrt(e.x * e.x + e.y * e.y)
+    let far = sqrt(e.x * e.x + (e.y + bow) * (e.y + bow))
     let glow = 1 / (1 + far * far * 0.05)
-    ink = ink + (danger * (0.5 + anger * 0.7) * (1 - dawn) + pale * 0.7 * dawn) * glow
-    let lid = abs(e.y) * (1 + dawn * 7) + e.x * e.x * 0.16
-    ink = mixed(a = ink, b = (1.6, 0.5, 0.25), share = (1.1 + anger - lid) * 3)
-    ink = mixed(a = ink, b = (0.05, 0, 0.02), share = (0.5 - dawn - sqrt(e.x * e.x * 5 + e.y * e.y * 0.6)) * 6)
+    ink = ink + (danger * (0.35 + anger * 0.6) * (1 - dawn) + pale * 0.5 * dawn) * glow
+    let ahead: float32 = if latest(game.now.goes) < 0 then -1 else 1
+    let back: float32x2 = (0, 4.6 - bow)
+    var limb: float32 = 100
+    for k in 0..6 {
+      let home = (float32(k) - 2.5) * 5.2
+      let u = fract((light + home) / 11 + float32(k) * 0.5)
+      let is_up = u > 0.7
+      let rel = if is_up then ((u - 0.7) / 0.3 - 0.5) * 7.7 else (0.35 - u) * 11
+      let lift = if is_up then Angles.sin(turns = (u - 0.7) / 0.6) * 4 else 0
+      let foot: float32x2 = (home * 1.25 + rel, -32 + lift)
+      let knee: float32x2 = (foot.x * 0.62, 12.5 - abs(home) * 0.32 + lift * 0.5 - bow * 0.35)
+      let shin = (e.y - foot.y) / (knee.y - foot.y)
+      limb = min(limb, capsule(p = e, a = back, b = knee, r = 0.3))
+      limb = min(limb, capsule(p = e, a = knee, b = foot, r = 0.12 + 0.26 * clamp(shin, 0, 1)))
+    }
+    // Her back, a small head, and two feathered feelers that go before her.
+    limb = min(limb, capsule(p = e, a = back - (ahead * 1.6, 0.2), b = back + (ahead * 1.4, 0.3), r = 1.15))
+    limb = min(limb, capsule(p = e, a = back + (ahead * 2.8, 0.2), b = back + (ahead * 3.1, 0), r = 0.75))
+    for k in 0..2 {
+      let root: float32x2 = back + (ahead * 3.3, 0.6)
+      let tip: float32x2 = root + (ahead * (4.6 - float32(k) * 1.6), 2.2 + float32(k) * 1.5)
+      let along = clamp((e.x - root.x) / (tip.x - root.x), 0, 1)
+      let comb = if fract(along * 9) < 0.5 then float32(0.5) else 0.14
+      limb = min(limb, capsule(p = e, a = root, b = tip, r = comb * (1.1 - along)))
+    }
+    // Her underside and the legs have her own light on them.
+    let is_near = clamp(1 - far / 12, 0, 1)
+    ink = mixed(
+      a = ink,
+      b = mixed(
+        a = (0.03, 0.02, 0.075),
+        b = mixed(a = danger, b = pale, share = dawn) * 0.5,
+        share = is_near * is_near,
+      ),
+      share = 0.5 - limb * 5,
+    )
+    // The lantern: rings of thin skin with light behind them, broad above and narrow below.
+    let y = e.y + bow - 0.6
+    let round = sqrt(e.x * e.x * max(1 - y * 0.13, 0.5) + y * y * 0.42) - 1.75 - anger * 0.35
+    let band = fract((y + e.x * e.x * 0.09) * 0.72 + 0.2)
+    let skin: float32x3 = if band < 0.2 then (0.42, 0.03, 0.05)
+        else if round > -0.7 then (1, 0.2, 0.1)
+        else (1.3, 0.62, 0.36)
+    let calm: float32x3 = if band < 0.2 then (0.5, 0.36, 0.34) else (1.15, 1, 0.8)
+    ink = mixed(a = ink, b = mixed(a = skin, b = calm, share = dawn), share = 0.5 - round * 5)
 
     // The columns that throw the shadows, dark against it, with a rim where the light goes past them.
     let p = Layers.behind(view = view, on = on, depth = column_far, screen = screen_size)
@@ -125,10 +169,12 @@ pass behind: graphics(screen, clear = (0, 0, 0, 1)) {
     let is_column = columns_at(p = p, soft = 0.12, inset = worn)
     if is_column > 0 {
       let deep = columns_at(p = p, soft = 1.1, inset = worn)
+      // Only the side that looks at the light has it on.
+      let faced = columns_at(p = p + (clamp((light - p.x) * 0.2, -0.45, 0.45), 0.3), soft = 0.1, inset = worn)
       let bed = beds(p = p, seed = 3)
       let near_light = clamp(1 - abs(p.x - light) / 20, 0, 1)
       let rock = mixed(a = sand * (0.2 + 0.16 * bed), b = haze, share = 0.45 - p.y * 0.02)
-          + (danger * 0.5 * (1 - dawn) + pale * 0.12 * dawn) * (if deep < 0.86 then float32(1) else 0) * near_light
+          + (danger * 0.5 * (1 - dawn) + pale * 0.12 * dawn) * (if faced < 0.5 then float32(1) else 0) * near_light
           + pale * smooth(from = 0.55, to = 0.95, x = 1 - deep) * 0.05
       ink = mixed(a = ink, b = rock, share = is_column)
     }
@@ -295,7 +341,7 @@ fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
 // The one who plays, and the egg.
 pass figures: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, n: u32) {
-    let hero = (float32(shown(game.now.hero.at.x)), float32(shown(game.now.hero.at.y)))
+    let hero = (float32(shown(game.now.hero.now.at.x)), float32(shown(game.now.hero.now.at.y)))
         + (float32(shown(game.now.hero.eased.x)), float32(shown(game.now.hero.eased.y)))
     let p = corners[i] * 2.4
     let at: float32x2 = if n == 0 then (float32(Canyon.egg), 1.2) else hero + (0, 1)
@@ -324,14 +370,14 @@ pass figures: graphics(screen, blend = over) {
           else (0.92, 0.82, 0.64)
       return (if r > 0 then (0.018, 0.012, 0.035) else if spots > 0.24 then shell * (0.35, 0.26, 0.4) else shell, 1)
     }
-    let v: float32x2 = (float32(latest(game.now.hero.v.x)), float32(latest(game.now.hero.v.y)))
-    let is_left = latest(game.now.hero.is_left)
-    let low = if latest(game.now.hero.is_down) then float32(0.55) else 1
+    let v: float32x2 = (float32(latest(game.now.hero.now.v.x)), float32(latest(game.now.hero.now.v.y)))
+    let is_left = latest(game.now.hero.now.faces) < 0
+    let low = if latest(game.now.hero.now.is_low) then float32(0.55) else 1
     let q: float32x2 = (if is_left then -p.x else p.x, (p.y + 1) / low)
     let speed = abs(v.x) / 7.5
-    let step = Angles.sin(turns = float32(shown(game.now.hero.at.x)) * 0.36)
-    let lift = Angles.cos(turns = float32(shown(game.now.hero.at.x)) * 0.36)
-    let air = latest(game.now.hero.stands) == 0
+    let step = Angles.sin(turns = float32(shown(game.now.hero.now.at.x)) * 0.36)
+    let lift = Angles.cos(turns = float32(shown(game.now.hero.now.at.x)) * 0.36)
+    let air = not latest(game.now.hero.now.stands)
     let lean = speed * 0.12
     let stride = if air then float32(0.55) else step * speed
     let up = if air then float32(0.6) else max(lift, 0) * speed
@@ -414,8 +460,8 @@ pass before: graphics(screen, blend = over) {
     // It never hides the one who plays: there it is torn open.
     let view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y))))
     let hero: float32x2 = (
-      float32(shown(game.now.hero.at.x)) + float32(shown(game.now.hero.eased.x)),
-      float32(shown(game.now.hero.at.y)) + float32(shown(game.now.hero.eased.y)) + 1
+      float32(shown(game.now.hero.now.at.x)) + float32(shown(game.now.hero.eased.x)),
+      float32(shown(game.now.hero.now.at.y)) + float32(shown(game.now.hero.eased.y)) + 1
     )
     let off = Layers.behind(view = view, on = on, depth = 0, screen = screen_size) - hero
     let hole = sqrt(off.x * off.x + off.y * off.y) + rough(at = p * 1.3) * 0.7 + rough(at = p * 4) * 0.25

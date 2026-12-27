@@ -57,20 +57,60 @@ export fn wall_energy(at: fixed64x2 in -reach..=reach, by: fixed64x2) -> fixed64
   return stored(by = (by.x, 0)) + (if at.y < 0 then stored(by = (0, by.y)) else 0)
 }
 
-/// What pushes a disc at [at] out of the brick [of].
+/// How round the corners of a brick are. A sharp one turns the push around within a step of a fast disc.
+export const round: fixed64 = 0.2
+
+// The brick [of] without its round rim.
+fn core(of: Boxes.Box(2)) -> Boxes.Box(2) {
+  return of.expanded(fixed64x2(-round))
+}
+
+// How deep a middle that is in a brick lies below its edges, and how that rises with x and y.
+struct Inside { deep: fixed64 slope: fixed64x2 }
+
+// One over the root of the sum of one over the squares of all four ways out. At an edge that is the way out through it,
+// and further in it bends over without a crease, up to the middle, where nothing pushes. The shortest way out alone has a
+// crease there: a disc that is fast enough to cross it came out with energy that nobody gave.
+fn inside(of: Boxes.Box(2), at: fixed64x2) -> Inside {
+  let less = max(at - of.minimum, 0)
+  let more = max(of.maximum - at, 0)
+  let ways: fixed64x4 = (less.x, more.x, less.y, more.y)
+  let least = min(ways.x, ways.y, ways.z, ways.w)
+  // Each part is the shortest way over this one, so from 0 to 1, and that also for a way of nothing.
+  let parts: fixed64x4 in 0..=1 = (
+    part_of(least = least, way = ways.x),
+    part_of(least = least, way = ways.y),
+    part_of(least = least, way = ways.z),
+    part_of(least = least, way = ways.w)
+  )
+  let whole = max(sqrt(sum(parts * parts)), 1)
+  let r: fixed64x4 in 0..=1 = clamp(parts / whole)
+  let cubes = r * r * r
+  return Inside(deep = least / whole, slope = (cubes.x - cubes.y, cubes.z - cubes.w))
+}
+
+fn part_of(least: fixed64, way: fixed64) -> fixed64 in 0..=1 {
+  return if way <= least or way <= 0 then 1 else clamp(least / way, 0, 1)
+}
+
+/// What pushes a disc at [at] out of the brick [of]. It is strongest around its edge, and one that comes with about six
+/// times the speed of a serve goes through.
 export fn by_brick(of: Boxes.Box(2), at: fixed64x2 in -reach..=reach) -> fixed64x2 {
-  if of.contains(at) {
-    // The shortest way out, upwards or to the left if two are as short.
-    let less = at - of.minimum
-    let more = of.maximum - at
-    let deep: fixed64 = min(less.x, less.y, more.x, more.y)
-    let all: fixed64 in 0..=reach = clamp(deep + radius)
-    if less.y == deep { return push((0, -1), all) }
-    if less.x == deep { return push((-1, 0), all) }
-    if more.y == deep { return push((0, 1), all) }
-    return push((1, 0), all)
+  let core = core(of = of)
+  if core.contains(at) {
+    let it = inside(of = core, at = at)
+    let deep: fixed64 in 0..=reach = clamp(it.deep + round + radius)
+    return -it.slope * (deep * deep * stiff)
   }
-  return apart(from = clamp(at - of.closest_point(at)), size = radius)
+  return apart(from = clamp(at - core.closest_point(at)), size = round + radius)
+}
+
+/// What the brick [of] gives back to a disc at [at] on which it pushes with [by], times [scale].
+export fn brick_energy(of: Boxes.Box(2), at: fixed64x2 in -reach..=reach, by: fixed64x2) -> fixed64 {
+  let core = core(of = of)
+  if not core.contains(at) { return stored(by = by) }
+  let deep: fixed64 in 0..=reach = clamp(inside(of = core, at = at).deep + round + radius)
+  return deep * deep * stiff * deep * scale / 3
 }
 
 /// What pushes a disc at [at] off the paddle at [paddle].
@@ -88,8 +128,8 @@ property(from: fixed64x2 in -1..=1) {
 property(at: fixed64x2 in -20..=20) {
   let brick = Boxes.around(center = (0, 0), half = (0.9, 0.4))
   let out = by_brick(of = brick, at = at)
-  // Whoever is outside by more than a radius is left alone, and whoever is inside is not.
-  brick.contains(at) == false or out != 0
+  // Whoever is outside by more than a radius is left alone, and whoever is inside is not, but for the very middle.
+  brick.contains(at) == false or out != 0 or all(abs(at) < (0.05, 0.05))
   brick.expanded(fixed64x2(radius)).contains(at) or out == 0
 }
 
@@ -113,4 +153,23 @@ example {
   abs(depth(by = by) - 0.2) < 0.001
   // Integrate the quadratic spring up to depth 0.2, then multiply by the energy scale.
   abs(stored(by = by) - 5.4613) < 0.1
+}
+
+// Whoever goes through a brick in small steps gets back what he paid, on every line and across the middle as well.
+property(from: fixed64x2 in -1..=1, to: fixed64x2 in -1..=1) {
+  let brick = Boxes.around(center = (0, 0), half = (0.9, 0.4))
+  let steps: u32 = 256
+  let first = by_brick(of = brick, at = from)
+  var paid = brick_energy(of = brick, at = from, by = first)
+  var was = first
+  var worst: fixed64 = 0
+  for k in 1..=steps {
+    let at: fixed64x2 in -1..=1 = clamp(from + (to - from) * fixed64(k) / steps)
+    let step = (to - from) / steps
+    let push = by_brick(of = brick, at = at)
+    paid -= sum((push + was) * step) * scale / 2
+    was = push
+    worst = max(worst, abs(paid - brick_energy(of = brick, at = at, by = push)))
+  }
+  worst < 2
 }

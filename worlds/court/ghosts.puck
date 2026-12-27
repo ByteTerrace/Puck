@@ -18,18 +18,21 @@ export state {
   now: [fixed64x2; most] = nowhere              /// the ghosts of this tick
   clock: u32 = 0
   round: u32 = 0
-  until: u32 = 0                                /// the last tick that any past of this round came to
+  ticks: [u32; rows] = 0     /// the tick owning each ring of this round
 }
 
 fn follow(own: &State, now: u32, round: u32, at: [fixed64x2; Court.most], n: u32 in 0..=Court.most) {
   let is_new = round != own.round
-  if is_new { own.until = 0 } else { own.until = max(own.until, own.clock) }
+  if is_new { own.ticks = 0 }
   let is_on = is_new or now > own.clock
   own.round = round
   own.clock = now
   let row = now % rows
   // While time runs back the balls themselves are on the way that the ghosts will take.
-  let has_ghosts = is_on and now < own.until and own.until - now < rows
+  // An older branch can have overwritten the same slot 256 ticks later.
+  // The last tick itself still has a ghost, even if it was the winning one.
+  let has_ghosts = is_on and now > 0 and own.ticks[row] == now
+  if is_on { own.ticks[row] = now }
   for i in 0..most {
     own.now[i] = if has_ghosts and i < n then own.places[row][i] else nowhere
     if is_on { own.places[row][i] = if i < n then at[i] else nowhere }
@@ -61,8 +64,19 @@ example {
     own.now[3] == (t, 1)
   }
   own.now[4] == nowhere
-  // No past came further, and another round has none.
   own.follow(now = 40, round = 1, at = at, n = 4)
+  own.now[3] == (40, 1)
+  own.follow(now = 41, round = 1, at = at, n = 4)
+  own.now[3] == nowhere
+  // A long console turn followed by a short second turn. Tick 2
+  // never had a ghost in this branch, even though 258 did.
+  own.follow(now = 258, round = 1, at = at, n = 4)
+  own.follow(now = 0, round = 1, at = at, n = 4)
+  own.follow(now = 1, round = 1, at = at, n = 4)
+  own.follow(now = 0, round = 1, at = at, n = 4)
+  own.follow(now = 1, round = 1, at = at, n = 4)
+  own.now[3] == at[3]
+  own.follow(now = 2, round = 1, at = at, n = 4)
   own.now[3] == nowhere
   own.follow(now = 5, round = 2, at = at, n = 4)
   own.now[3] == nowhere
@@ -75,21 +89,27 @@ fn on_screen(p: float32x2, size: float32x2) -> float32x4 {
 }
 
 // The frames of the panes that will fall by themselves, brighter in their last second.
-pass frames: graphics(screen, blend = add) {
+pass frames: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, much: float32) {
     let k = min(u32(n), Court.bricks - 1)
     let clock = latest(court.clock)
     let when = latest(court.echo[k])
-    if when <= clock or latest(court.gone[k]) != 0 or latest(court.is_back) { return ((2, 2, 0, 1), (0, 0), 0) }
+    if when <= clock or latest(court.gone[k]) != 0 { return ((2, 2, 0, 1), (0, 0), 0) }
     let middle = (float32(k % Court.columns) * 1.9 - 14.25, float32(k / Court.columns) * 0.9 - 7.6)
     let p = square[i] * (0.95, 0.45)
     let near = 1 - clamp(float32(when - clock) / 60, 0, 1)
     return (on_screen(p = middle + p, size = screen_size), p, 0.6 + 0.4 * near)
   }
   fragment(p: float32x2, much: float32) -> color0 {
-    let edge = max(abs(p.x) - 0.87, abs(p.y) - 0.37)
-    let line = exp(-abs(edge) * 15)
-    ((0.3, 1, 0.78) * line * much, 1)
+    // Ink under the luminous wire keeps it legible on bright glass.
+    // Its two tips close in on the middle during the last second.
+    let edge = abs(max(abs(p.x) - 0.84, abs(p.y) - 0.34))
+    if edge > 0.076 { discard }
+    let rim = (0.015, 0.025, 0.085)
+    if edge > 0.037 { return (rim, 1) }
+    let filled = abs(p.x) > (1 - much) * 2.1
+    let ink = if filled then (0.38, 1, 0.79) else (0.08, 0.32, 0.39)
+    (ink, 1)
   }
   draw 6, instances = Court.bricks
 }
