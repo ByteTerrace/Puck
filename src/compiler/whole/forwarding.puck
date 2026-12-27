@@ -32,7 +32,7 @@ const has: [Has] = [
   ("why", "--tick --seed --deeper --compare-seed --compare-path --compare-run --replay --world --out --data --text"),
   ("page", "--out --serve --serve-existing --port --network"),
   ("hand", "--random-seed --mood --ticks --pads --world --out-file --watch --seeds --out"),
-  ("check", "--links --root --each --fix --json --unjudged --platform --passes --scribble --update-cases --worker"),
+  ("check", "--links --root --each --fix --json --unjudged --platform --passes --scribble --arm64 --update-cases --worker"),
   ("link", "--platform --isa --root --out-file --subsystem --reveals --product --company --version --version-text --description"),
   ("build", "--out --platform"),
   ("compose", "--out --platform"),

@@ -60,8 +60,9 @@ const cell_bytes: u32 = 64
 
 /// What the blocks are tried with beside the usual. [passes] has both the interpreter and the processor run what the
 /// passes make of them, as in a linked program. [web] has the processor run what was made of their WebAssembly, and
-/// [scribbles] has it overwrite the memory below the stack behind each of their first instructions.
-export struct Tries { passes: bool = false web: bool = false scribbles: bool = false }
+/// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
+/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]).
+export struct Tries { passes: bool = false web: bool = false scribbles: bool = false arm64: [u8] = "" }
 
 // So many instructions of a block run one at a time. The system takes some µs to stop behind each.
 const most_stepped: u64 = 20000
