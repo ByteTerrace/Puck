@@ -25,15 +25,15 @@ positional fn carried(s: &Leaves.Work, member: u8, signed: bool, x: Lir.Arg, y: 
 }
 
 positional fn sum(s: &Leaves.Work, member: u8, signed: bool, x: Pair, y: Pair) -> Pair {
-  let low = s.carried(member, false, x.low, y.low, Lir.number(0))
-  let high = s.carried(member, signed, x.high, y.high, low.high)
+  let low = carried(&s, member, false, x.low, y.low, Lir.number(0))
+  let high = carried(&s, member, signed, x.high, y.high, low.high)
   return Pair(low = low.low, high = high.low)
 }
 
 // [x] + [y] or [x] - [y], stopped at the ends.
 positional fn stopped(s: &Leaves.Work, member: u8, signed: bool, x: Pair, y: Pair) -> Pair {
-  let low = s.carried(member, false, x.low, y.low, Lir.number(0))
-  let high = s.carried(member, signed, x.high, y.high, low.high)
+  let low = carried(&s, member, false, x.low, y.low, Lir.number(0))
+  let high = carried(&s, member, signed, x.high, y.high, low.high)
   let over = high.high
   var end_low = Lir.number(if member == 0 then greatest(u64) else 0)
   var end_high = end_low
@@ -66,7 +66,7 @@ positional fn product(s: &Leaves.Work, mode: Pir.Mode, signed: bool, x: Pair, y:
 // The size of [x], and in [sign] all bits set where it is below 0.
 positional fn size(s: &Leaves.Work, x: Pair, sign: Lir.Arg) -> Pair {
   let turned = Pair(low = s.alu(6, 8, x.low, sign), high = s.alu(6, 8, x.high, sign))
-  return s.sum(5, false, turned, Pair(low = sign, high = sign))
+  return sum(&s, 5, false, turned, Pair(low = sign, high = sign))
 }
 
 positional fn quotient(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pair) -> Pair {
@@ -77,8 +77,8 @@ positional fn quotient(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pa
   if signed {
     first = s.shifted(2, 8, x.high, Lir.number(63))
     second = s.shifted(2, 8, y.high, Lir.number(63))
-    a = s.size(x, first)
-    b = s.size(y, second)
+    a = size(&s, x, first)
+    b = size(&s, y, second)
   }
   let made: [Lir.Arg; 4] = [
     s.code.word(&s.room),
@@ -91,7 +91,7 @@ positional fn quotient(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pa
   if not signed { return found }
   // A quotient is below 0 where one of the two is, and a rest where the first one is.
   let sign = if op == .divide then s.alu(6, 8, first, second) else first
-  return s.size(found, sign)
+  return size(&s, found, sign)
 }
 
 // Whether [x] is less than [y].
@@ -102,8 +102,8 @@ positional fn is_less(s: &Leaves.Work, signed: bool, x: Pair, y: Pair) -> Lir.Ar
     a = s.alu(6, 8, a, Lir.number(lowest))
     b = s.alu(6, 8, b, Lir.number(lowest))
   }
-  let low = s.carried(5, false, x.low, y.low, Lir.number(0))
-  return s.carried(5, false, a, b, low.high).high
+  let low = carried(&s, 5, false, x.low, y.low, Lir.number(0))
+  return carried(&s, 5, false, a, b, low.high).high
 }
 
 /// Whether [x] and [y] compare as [op] says.
@@ -116,7 +116,7 @@ export positional fn compare(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair,
     return s.make(Lir.Ins(op = .set, cond = cond), [any, Lir.number(0)])
   }
   let turned = op == .greater or op == .at_most
-  let made = s.is_less(signed, if turned then y else x, if turned then x else y)
+  let made = is_less(&s, signed, if turned then y else x, if turned then x else y)
   if op == .less or op == .greater { return made }
   return s.alu(6, 4, made, Lir.number(1))
 }
@@ -126,17 +126,17 @@ export positional fn binary(s: &Leaves.Work, op: Pir.Op, mode: Pir.Mode, kind: K
   let signed = kind.is_signed()
   if op == .add or op == .subtract {
     let member: u8 = if op == .add then 0 else 5
-    if mode == .saturate { return s.stopped(member, signed, x, y) }
-    return s.sum(member, false, x, y)
+    if mode == .saturate { return stopped(&s, member, signed, x, y) }
+    return sum(&s, member, false, x, y)
   }
-  if op == .multiply { return s.product(mode, signed, x, y) }
-  if op == .divide or op == .remainder { return s.quotient(op, signed, x, y) }
+  if op == .multiply { return product(&s, mode, signed, x, y) }
+  if op == .divide or op == .remainder { return quotient(&s, op, signed, x, y) }
   if op == .bits_and or op == .bits_or or op == .bits_xor {
     let member: u8 = if op == .bits_and then 4 else if op == .bits_or then 1 else 6
     return Pair(low = s.alu(member, 8, x.low, y.low), high = s.alu(member, 8, x.high, y.high))
   }
   if op == .least or op == .greatest {
-    let less = s.is_less(signed, x, y)
+    let less = is_less(&s, signed, x, y)
     let ins = Lir.Ins(cond = if op == .least then .unequal else .equal, size = 4)
     return Pair(
       low = s.select(ins, less, Lir.number(0), x.low, y.low),
@@ -161,8 +161,8 @@ export positional fn binary(s: &Leaves.Work, op: Pir.Op, mode: Pir.Mode, kind: K
 /// The result of [op] on [x] of [kind].
 export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, x: Pair) -> Pair {
   let zero = Pair(low = Lir.number(0), high = Lir.number(0))
-  if op == .negate { return s.sum(5, false, zero, x) }
-  if op == .absolute { return s.size(x, s.shifted(2, 8, x.high, Lir.number(63))) }
+  if op == .negate { return sum(&s, 5, false, zero, x) }
+  if op == .absolute { return size(&s, x, s.shifted(2, 8, x.high, Lir.number(63))) }
   if op == .complement {
     let all = Lir.number(greatest(u64))
     return Pair(low = s.alu(6, 8, x.low, all), high = s.alu(6, 8, x.high, all))

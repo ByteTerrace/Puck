@@ -104,7 +104,7 @@ positional fn build(l: &Lives, room: &Supplies.Supply) {
   let count = l.lost.count
   if count == 0 { return }
   var levels: u32 = 1
-  while levels < 31 and (1u64 << levels) <= count { levels = wrap(levels + 1) }
+  while levels < 31 and (1u64 << levels) <= count bound 64 { levels = wrap(levels + 1) }
   let table: &[u64] = room.zeros(u64(levels) * count)
   if room.short { return }
   l.table = table
@@ -140,7 +140,7 @@ export positional fn lost_in(l: &Lives, start: u32, end: u32) -> u64 {
   if low <= from { return 0 }
   let span = low - from
   var level: u32 = 0
-  while level < 30 and (2u64 << level) <= span { level = wrap(level + 1) }
+  while level < 30 and (2u64 << level) <= span bound 64 { level = wrap(level + 1) }
   let row = u64(level) * length(all)
   let size = 1u64 << (level & 31)
   let a = l.table[row + from] else greatest(u64)

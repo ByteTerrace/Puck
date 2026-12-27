@@ -189,7 +189,7 @@ export struct Listed {
 export positional fn begins_list(c: &Writing.Writer, node: u32, type: u32, keeps: bool) -> Listed {
   let is = c.s.row(type).is
   let count = c.s.count(node)
-  var state = Listed(node = node, of = is.of, keeps = keeps, writes = is.marks & .writes != .none, is_done = true)
+  var state = Listed(node = node, of = is.of, writes = is.marks & .writes != .none, keeps = keeps, is_done = true)
   if is.form != .view and is.form != .array {
     c.s.tell(.T011, node, "Expected `{a}`, but found a list", Typing.told(&c.s, type), "")
     state.made = c.broken()

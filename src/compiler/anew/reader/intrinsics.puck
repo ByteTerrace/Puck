@@ -281,14 +281,14 @@ export positional fn next(c: &Writing.Writer, state: &Invoked) -> u32 {
   let own = Builtins.row(state.at)
   let k = state.count
   return match own.does {
-    stack { next_room(&c, state) }
-    grant { next_grant(&c, state) }
-    length, size, address { argument(&c, state, 0) }
-    wrap, sat { next_cut(&c, state) }
-    load, store, share, swap_if, claim, keep { next_addressed(&c, state) }
-    draw_at { next_draw(&c, state) }
-    snapshot, shade, corner, draw, erase, reveal, pack { argument(&c, state, k) }
-    else { next_value(&c, state) }
+    stack { next_room(&c, &state) }
+    grant { next_grant(&c, &state) }
+    length, size, address { argument(&c, &state, 0) }
+    wrap, sat { next_cut(&c, &state) }
+    load, store, share, swap_if, claim, keep { next_addressed(&c, &state) }
+    draw_at { next_draw(&c, &state) }
+    snapshot, shade, corner, draw, erase, reveal, pack { argument(&c, &state, k) }
+    else { next_value(&c, &state) }
   }
 }
 
@@ -357,7 +357,7 @@ positional fn begins_cut(c: &Writing.Writer, state: &Invoked) {
 // Around a conversion what is converted is read, and else the argument itself.
 positional fn next_cut(c: &Writing.Writer, state: &Invoked) -> u32 {
   let cuts = Builtins.row(state.at).does == .wrap
-  let one = argument(&c, state, 0)
+  let one = argument(&c, &state, 0)
   state.sense = c.sense
   if state.conversion != 0 {
     c.sense = Writing.Sense(cuts = cuts, is_low = cuts, meets = true)
@@ -470,7 +470,7 @@ positional fn next_value(c: &Writing.Writer, state: &Invoked) -> u32 {
   let node = (state.taken[k] else Writing.Taken()).node
   // The table lies where it is.
   if own.does == .look_up and k == 0 { return node }
-  let word = word_of(&c, state, k)
+  let word = word_of(&c, &state, k)
   state.wants = if word != 0 then Settling.wants_whole(&c, node, word)
       else if own.does == .ask and c.s.kind(node) == .Group then Operators.spread(&c, c.s.plain(.u32), 4)
       else state.due
@@ -714,7 +714,7 @@ positional fn listed_type(c: &Writing.Writer, node: u32, want: u32) -> u32 {
 }
 
 positional fn next_room(c: &Writing.Writer, state: &Invoked) -> u32 {
-  let one = argument(&c, state, 0)
+  let one = argument(&c, &state, 0)
   if state.number == 1 { return c.s.part(one, 1) }
   if state.number == 2 {
     state.wants = state.due
@@ -800,13 +800,13 @@ positional fn begins_grant(c: &Writing.Writer, state: &Invoked) {
 // The count of the array type, the source, and what was had before.
 positional fn next_grant(c: &Writing.Writer, state: &Invoked) -> u32 {
   let k = state.count
-  let type = argument(&c, state, 0)
+  let type = argument(&c, &state, 0)
   if k == 0 { return c.s.part(type, 1) }
   if k == 2 {
     let of = Typing.said(&c.s, c.s.first(type), .element)
     state.wants = c.s.typed(Types.Type(form = .view, marks = .writes, of = of))
   }
-  return argument(&c, state, k)
+  return argument(&c, &state, k)
 }
 
 positional fn ends_grant(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
@@ -947,7 +947,7 @@ positional fn begins_draw(c: &Writing.Writer, state: &Invoked) {
 
 // The index of `random_at(source, index)`.
 positional fn next_draw(c: &Writing.Writer, state: &Invoked) -> u32 {
-  let one = argument(&c, state, 1)
+  let one = argument(&c, &state, 1)
   let is_timeless = state.number != nowhere
       and (c.s.m.randoms.get(state.number) else Modules.Random()).is_timeless
   state.wants = Settling.wants_whole(&c, one, if is_timeless then c.s.plain(.u64) else c.s.plain(.u32))

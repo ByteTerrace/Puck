@@ -13,7 +13,6 @@ import People
 import Settling
 import Stirring
 import Types
-import Typing
 import Writing
 
 const nowhere: u32 = Core.nowhere

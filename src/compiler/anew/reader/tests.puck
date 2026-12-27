@@ -9,9 +9,9 @@ module Tests
 import Amounts
 import Bodies
 import Core
+import Desks
 import Writing
 import Draft
-import Lists
 import Modules
 import Naming
 import Opening
@@ -20,7 +20,6 @@ import Signing
 import Spans
 import Starting
 import Testing
-import Types
 import Typing
 
 const nowhere: u32 = Core.nowhere

@@ -29,7 +29,7 @@ export struct Call {
   decides: bool = false           /// Whether nobody else says the type of the call.
   is_right: bool = false
   taken: &[Writing.Taken] = []
-  order: [u32] = []               /// The parameters in the order in which the source writes their arguments.
+  order: [u64] = []               /// The parameters in the order in which the source writes their arguments.
 }
 
 /// How one argument is read.

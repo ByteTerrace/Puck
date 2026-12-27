@@ -145,7 +145,7 @@ positional fn is_still(w: &Walk, step: Core.Step) -> bool {
 // Looks through both sides of the choice [step], which goes by a secret.
 positional fn sides(w: &Walk, at: u32, step: Core.Step) {
   let end = w.body.behind(at)
-  for k in at + 1..max(at + 1, end) {
+  for k in sat(at + 1)..max(sat(at + 1), end) {
     let one = w.body.step(k)
     let leaves = one.op == .leave and (one.to == nowhere or one.to < at)
     if leaves or not is_still(&w, one) {

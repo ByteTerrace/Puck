@@ -59,7 +59,7 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
     kind { return Route(means = .conversion, at = c.s.plain(Kinds.nth(what.at) else .none)) }
     given {
       if Amounts.is_one(&c.s.desk, what.at) {
-        Referring.no_value(&c, callee, what)
+        let _ = Referring.no_value(&c, callee, what)
         return Route()
       }
       return Route(means = .conversion, at = what.at)
@@ -71,7 +71,7 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
   }
   if let vector = Typing.vector_named(&c.s, c.s.word(callee, 0)) { return Route(means = .conversion, at = vector) }
   if what.means != .nothing {
-    Referring.no_value(&c, callee, what)
+    let _ = Referring.no_value(&c, callee, what)
     return Route()
   }
   Naming.unknown_function(&c.s, callee, c.s.word(callee, 0))

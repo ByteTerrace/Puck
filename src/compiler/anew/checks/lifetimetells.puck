@@ -21,7 +21,7 @@ positional fn called(types: &Types.Table, m: &Modules.Module, at: u32) -> [u8] {
 
 positional fn parameter(types: &Types.Table, m: &Modules.Module, at: u32, nth: u32) -> [u8] {
   let f = m.functions.get(at) else { return "" }
-  let one = m.params.get(sat(f.params.at + nth)) else { return "" }
+  let one = m.params.get(sat(i64(f.params.at) + nth)) else { return "" }
   return types.run(one.name)
 }
 

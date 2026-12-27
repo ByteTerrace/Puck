@@ -117,7 +117,7 @@ export positional fn sort(of: &Order, m: &Modules.Module, from: &Memory.Source) 
           is_new = true
         } else {
           let is_waiting = is_open[to] else false
-          if is_waiting { low[at] = min(low[at] else 0, met[to] else 0) else { return false } }
+          if is_waiting { low[at] = min(low[at], met[to] else 0) else { return false } }
         }
         continue
       }
@@ -136,7 +136,7 @@ export positional fn sort(of: &Order, m: &Modules.Module, from: &Memory.Source) 
       if deep == 0 { break }
       deep = wrap(deep - 1)
       let back = path[deep] else { return false }
-      low[back] = min(low[back] else 0, low[at] else 0) else { return false }
+      low[back] = min(low[back], low[at] else 0) else { return false }
       at = back
     }
   }

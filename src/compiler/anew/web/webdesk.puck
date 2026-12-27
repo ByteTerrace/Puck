@@ -247,7 +247,7 @@ export positional fn get(w: &Work, slot: Slot) {
 export positional fn set(w: &Work, slot: Slot) { w.set_local(clamp(slot.number)) }
 
 export positional fn help(w: &Work, name: [u8]) {
-  let place = WebHelps.place(w.plan.helps, w.plan.help_index, name)
+  let place = WebHelps.place(w.plan.helps, &w.plan.help_index, name)
   if place >= length(w.plan.helps) { w.refuse(name) }
   w.asked[place] = true else { return }
   if w.plan.wide {

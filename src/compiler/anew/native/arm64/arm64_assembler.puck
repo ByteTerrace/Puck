@@ -37,6 +37,7 @@ export struct Notes {
   labels: u32
   fixups: Lists.List(Fixup)
   bytes: Lists.List(u8)
+  places: &[u32]       /// By label how many bytes of the code lie before it, once [finish] has run.
   far: bool            /// Whether a jump does not reach even when grown.
 }
 
@@ -120,6 +121,7 @@ export positional fn finish(n: &Notes) -> bool {
     }
     if not grew { break }
   }
+  n.places = at
   n.bytes.count = 0
   n.fixups.count = 0
   for k in 0..length(notes) {

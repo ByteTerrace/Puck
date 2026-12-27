@@ -39,7 +39,7 @@ export const rows: [Row] = [
 ]
 
 /// The row of [which].
-export positional fn row(which: Which) -> Row { return rows[u8(which)] else Row() }
+export positional fn row(which: Which) -> Row { return rows[u8(which)] }
 
 /// Makes the code of the function that [w] shows, for the processor in [w], into [out]. [Leaves.Work] has the body, the
 /// names and the room, and [kept] are the steps whose buffers a secret may come to though no type says so. [outside]

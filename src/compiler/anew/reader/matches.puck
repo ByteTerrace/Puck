@@ -101,7 +101,7 @@ export positional fn arm_begins(c: &Writing.Writer, m: &Asked, arm: u32, all: &L
   if not m.is_right {
     broken_arm(&c, arm)
   } else if m.is_enum {
-    named_arm(&c, m, arm, region, &all)
+    named_arm(&c, &m, arm, region, &all)
   } else {
     numbered_arm(&c, arm, m.found, region, &all)
   }

@@ -17,7 +17,6 @@ const nowhere: u32 = Core.nowhere
 
 export struct Provers {
   proof: Proof.Knowledge
-  facts: Facts.Facts        // Of the last walk, until the next one.
   is_open: bool
   asked: u32                /// How many of [Modules.Module.asked] are proved.
 }
@@ -54,21 +53,22 @@ export positional fn tests(p: &Provers, c: &Writing.Writer) {
   for k in 0..c.s.m.functions.count { function(&p, &c, k, true) }
 }
 
-// Walks the code [code] of the function [f], which has the number [at], and tells what is not proved. Returns whether
-// there is something to walk.
-positional fn walk(
-  p: &Provers,
-  c: &Writing.Writer,
-  code: Core.Code,
-  f: Modules.Function,
-  at: u32,
-  is_quiet: bool,
-) -> bool {
+// Walks the code [code] of the function [f], which has the number [at], tells what is not proved, and notes in each
+// loop how often it turns. What the walk found lies in the memory of [p] until the next one, so all that reads it is
+// here.
+positional fn walk(p: &Provers, c: &Writing.Writer, code: Core.Code, f: Modules.Function, at: u32, is_quiet: bool) {
   let body = stack(Core.Body)
-  if code.steps.count == 0 or not c.s.m.core.show(code, &body) { return false }
-  Prover.walk(&p.proof, body, f, c.s.m.heads(c.s.others), c.s.desk.types, c.s.m.is_raw, &p.facts)
-  Shortfalls.failed(&c.s, &body, f, at, &p.facts, is_quiet, &c.loose)
-  return true
+  if code.steps.count == 0 or not c.s.m.core.show(code, &body) { return }
+  let facts = stack(Facts.Facts)
+  Prover.walk(&p.proof, body, f, c.s.m.heads(c.s.others), c.s.desk.types, c.s.m.is_raw, &facts)
+  Shortfalls.failed(&c.s, &body, f, at, &facts, is_quiet, &c.loose)
+  if at == nowhere { return }
+  let steps = c.s.m.core.steps.used()
+  for k in 0..code.steps.count {
+    if let step = &steps[sat(code.steps.at + k)] {
+      if step.op == .loop { step.other = sat(u32(Facts.turns(&facts, k) else 0)) }
+    }
+  }
 }
 
 positional fn function(p: &Provers, c: &Writing.Writer, at: u32, is_test: bool) {
@@ -77,14 +77,9 @@ positional fn function(p: &Provers, c: &Writing.Writer, at: u32, is_test: bool) 
   if (f.role == .test) != is_test or f.marks & .imported != .none or f.state != .known { return }
   let told = c.s.book.mistakes.count
   // What is needless for one of the types that are left open can be there for another, and a mistake says nothing.
-  if not walk(&p, &c, f.code, f, at, f.opens != 0 or f.whole != nowhere or f.is_wrong) { return }
+  walk(&p, &c, f.code, f, at, f.opens != 0 or f.whole != nowhere or f.is_wrong)
   let new = c.s.book.mistakes.used()[told..] else []
   if any(for one in new { not Said.is_remark(one.code) }) {
     if let own = &c.s.m.functions.used()[at] { own.is_wrong = true }
-  }
-  let steps = c.s.m.core.steps.used()
-  for k in 0..f.code.steps.count {
-    let row = sat(f.code.steps.at + k)
-    if steps[row].op == .loop { steps[row].other = sat(u32(p.facts.turns(k) else 0)) }
   }
 }

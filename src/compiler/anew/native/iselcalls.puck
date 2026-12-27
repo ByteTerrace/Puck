@@ -47,7 +47,7 @@ export positional fn parameters(s: &Leaves.Work) {
     s.expect(value, &to)
   }
   var l = Chips.locator(s.chip)
-  let call = s.room.put(&s.code.calls, Lir.Call(arguments = s.places_for(&l, kinds.used())))
+  let call = s.room.put(&s.code.calls, Lir.Call(arguments = places_for(&s, &l, kinds.used())))
   s.put(Lir.Ins(op = .params, call = call), to.used(), [])
   for k in 0..entry.params.count { s.gather(wrap(entry.params.at + k)) }
 }
@@ -64,7 +64,7 @@ export positional fn erase_buffers(s: &Leaves.Work) {
 
 /// Ends the function with the operands of [step].
 export positional fn leave(s: &Leaves.Work, step: Pir.Step) {
-  s.erase_buffers()
+  erase_buffers(&s)
   let entry = s.body.regions[0] else { return }
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
@@ -76,7 +76,7 @@ export positional fn leave(s: &Leaves.Work, step: Pir.Step) {
   }
   var l = Chips.locator(s.chip)
   for kind in takes.used() { let _ = l.take(.puck, kind) }
-  let results = s.places_from(&l, gives.used())
+  let results = places_from(&s, &l, gives.used())
   let call = s.room.put(&s.code.calls, Lir.Call(results = results))
   s.put(Lir.Ins(op = .leave, call = call), [], uses.used())
 }
@@ -105,8 +105,8 @@ positional fn send(s: &Leaves.Work, step: Pir.Step, from: u32, to: Lir.Call, poi
   }
   var l = Chips.locator(s.chip)
   var call = to
-  call.arguments = s.places_for(&l, takes.used())
-  call.results = s.places_from(&l, gives.used())
+  call.arguments = places_for(&s, &l, takes.used())
+  call.results = places_from(&s, &l, gives.used())
   s.outgoing = max(s.outgoing, l.stacked)
   s.call(call, defs.used(), uses.used())
   for k in 0..step.results.count { s.gather(wrap(step.results.at + k)) }
@@ -145,19 +145,19 @@ export positional fn call_step(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) 
   let entry = s.names[step.symbol] else Selection.Entry()
   let name = Pir.text(of = &m, symbol = step.symbol)
   if entry.what != .external {
-    s.send(step, 0, Lir.Call(target = s.named(.function, name, 1)), Lir.Arg())
+    send(&s, step, 0, Lir.Call(target = s.named(.function, name, 1)), Lir.Arg())
     return
   }
   let e = m.externals.get(entry.row) else Pir.External()
   if e.convention == .puck {
     let target = s.named(if s.executable then .function else .import, name, 1)
-    s.send(step, 0, Lir.Call(target = target, through = not s.executable), Lir.Arg())
+    send(&s, step, 0, Lir.Call(target = target, through = not s.executable), Lir.Arg())
     return
   }
   // An import has the convention of a platform, whatever the image does.
   let own = if e.convention == .c then s.platform else e.convention
-  let thunk = s.outbound(step, 0, own, e.variadic)
-  s.send(step, 0, Lir.Call(target = s.named(.import, name, 1), thunk = thunk, through = true), Lir.Arg())
+  let thunk = outbound(&s, step, 0, own, e.variadic)
+  send(&s, step, 0, Lir.Call(target = s.named(.import, name, 1), thunk = thunk, through = true), Lir.Arg())
 }
 
 /// Calls the function at the first operand of [step].
@@ -165,16 +165,16 @@ export positional fn call_pointer(s: &Leaves.Work, step: Pir.Step) {
   let reads = Pir.reads(&s.body, step)
   let pointer = s.leaf(reads[0] else 0, 0)
   if step.convention == .puck {
-    s.send(step, 1, Lir.Call(), pointer)
+    send(&s, step, 1, Lir.Call(), pointer)
     return
   }
   let variadic = step.traits & .variadic == .variadic
-  let thunk = s.outbound(step, 1, step.convention, variadic)
+  let thunk = outbound(&s, step, 1, step.convention, variadic)
   if step.convention == .c and not s.executable {
-    s.send(step, 1, Lir.Call(target = thunk, through = true), pointer)
+    send(&s, step, 1, Lir.Call(target = thunk, through = true), pointer)
     return
   }
-  s.send(step, 1, Lir.Call(thunk = thunk), pointer)
+  send(&s, step, 1, Lir.Call(thunk = thunk), pointer)
 }
 
 /// Hands the turns of a loop to those who run them on several cores (`spec/abi.md` §8).
@@ -182,8 +182,8 @@ export positional fn split(s: &Leaves.Work, m: &Pir.Module, step: Pir.Step) {
   let body = Pir.text(of = &m, symbol = step.symbol)
   let reads = Pir.reads(&s.body, step)
   var l = Chips.locator(s.chip)
-  let arguments = s.places_for(&l, [.ptr, .u32, .u32, .u32, .ptr])
-  let results = s.places_from(&l, [.u32])
+  let arguments = places_for(&s, &l, [.ptr, .u32, .u32, .u32, .ptr])
+  let results = places_from(&s, &l, [.u32])
   let code = s.named(.function, body, 1)
   let call = Lir.Call(
     arguments = arguments,

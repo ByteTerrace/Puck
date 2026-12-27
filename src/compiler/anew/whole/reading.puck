@@ -150,7 +150,7 @@ positional fn forget(c: &Writing.Writer) {
 // Works out the numbers in the types of [node], and runs what of them takes code.
 positional fn prepared(c: &Writing.Writer, machine: &Machines.Machine, node: u32) {
   forget(&c)
-  bound most_rounds {
+  while true bound most_rounds {
     let told = c.s.book.mark()
     let asked = c.s.m.asked.count
     c.s.nth = 0
@@ -161,7 +161,7 @@ positional fn prepared(c: &Writing.Writer, machine: &Machines.Machine, node: u32
 
 positional fn declared_type(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
   forget(&c)
-  bound most_rounds {
+  while true bound most_rounds {
     let told = c.s.book.mark()
     let asked = c.s.m.asked.count
     c.s.nth = 0
@@ -172,7 +172,7 @@ positional fn declared_type(c: &Writing.Writer, machine: &Machines.Machine, at: 
 
 positional fn constant(c: &Writing.Writer, machine: &Machines.Machine, at: u32) {
   forget(&c)
-  bound most_rounds {
+  while true bound most_rounds {
     let told = c.s.book.mark()
     let asked = c.s.m.asked.count
     c.s.nth = 0
@@ -183,7 +183,7 @@ positional fn constant(c: &Writing.Writer, machine: &Machines.Machine, at: u32) 
 
 positional fn fed(c: &Writing.Writer, machine: &Machines.Machine) {
   forget(&c)
-  bound most_rounds {
+  while true bound most_rounds {
     let told = c.s.book.mark()
     let asked = c.s.m.asked.count
     c.s.nth = 0
@@ -213,7 +213,7 @@ positional fn bodies(
     if f.state != .begun or f.node == nowhere or f.role != .plain or f.first != nowhere { continue }
     prepared(&c, &machine, f.node)
     let worked = stack(Lists.List(Subjects.Worked))
-    c.s.kept.put_all(&worked, c.s.worked.used())
+    let _ = c.s.kept.put_all(&worked, c.s.worked.used())
     c.s.kept.push(&todo, Spreading.Apart(at = k, worked = worked.used()))
   }
   return Spreading.all(&c, todo.used(), crew, hands, by)

@@ -164,11 +164,11 @@ export positional fn write(
     let scratch = stack(Supplies.Supply)
     scratch.open(&work.source)
     let part = &parts[k] else { break }
-    make(&p, &m, k, &scratch, &room, part)
+    make(&p, &m, k, &scratch, &room, &part)
     if part.refusal != "" or part.short { break }
   }
   work.close()
-  return join(&p, &room, &m, exports, parts, told, &made)
+  return join(&p, &room, &m, exports, parts, &told, &made)
 }
 
 /// Gives everything of [m] that has a number in the module of WebAssembly its number, in room from [room]. Returns
@@ -177,12 +177,12 @@ export positional fn plan(room: &Supplies.Supply, m: &Pir.Module, order: Order, 
   let d = &p.desk
   d.names = Selection.index(&room, &m)
   d.helps = WebHelps.list(&room, WebHelps.lines)
-  d.help_index = WebHelps.by_name(&room, d.helps)
+  WebHelps.by_name(&room, d.helps, &d.help_index)
   d.wide = order.is_wide
   put_constants(&p, &room, &m, order.counts)
   let pointers = count(for step in m.steps.used() where step.op == .call_pointer)
   let most = u64(m.externals.count) + m.functions.count + length(d.helps) + pointers + 2
-  d.signatures.index = Indexes.Index(slots = room.zeros(Indexes.slots_for(min(most, u64(Indexes.most_keys)))))
+  d.signatures.index = Indexes.Index(slots = room.zeros(Indexes.slots_for(count = min(most, u64(Indexes.most_keys)))))
   put_imports(&p, &room, &m)
   number_code(&p, &room, &m)
   return not room.short
@@ -480,7 +480,7 @@ positional fn put_functions(w: &Whole, p: &Plan, m: &Pir.Module, parts: [Part], 
     room.push_leb(&w.functions, signature)
     room.push_all(&w.codes, part.code)
     for j in 0..length(part.asked) {
-      let is_asked = part.asked[j] else false
+      let is_asked = part.asked[j]
       if is_asked { w.asked[j] = true else { break } }
     }
     w.note_stacks(&p, &m, k, f, part, u64(takes.count) + gives.count)
@@ -515,7 +515,7 @@ positional fn note_stacks(w: &Whole, p: &Plan, m: &Pir.Module, k: u32, f: Pir.Fu
   let own = Depths.Frame(bytes = part.frame, unknown = unknown, depth = f.depth, is_counted = f.counted)
   w.frames[k] = own else { return }
   var kept = own
-  kept.bytes = caches_of(sat(numbers + (part.locals + part.doubles)))
+  kept.bytes = caches_of(sat(numbers + sat(part.locals + part.doubles)))
   w.kept[k] = kept else { return }
 }
 
@@ -523,7 +523,7 @@ positional fn note_stacks(w: &Whole, p: &Plan, m: &Pir.Module, k: u32, f: Pir.Fu
 positional fn put_helps(w: &Whole, p: &Plan) -> bool {
   let d = &p.desk
   let helps = d.helps
-  WebHelps.mark_called(&w.room, helps, d.help_index, w.asked)
+  WebHelps.mark_called(&w.room, helps, &d.help_index, w.asked)
   for k in 0..length(helps) {
     let one = helps[k]
     let takes = WebBytes.typed(&w.room, one.takes)
@@ -531,7 +531,7 @@ positional fn put_helps(w: &Whole, p: &Plan) -> bool {
     w.room.push_leb(&w.functions, (WebDesk.number_of_signature(&d.signatures, takes, gives) else 0))
     let is_asked = w.asked[k] else false
     if is_asked {
-      WebHelps.write(&w.room, &w.codes, helps, d.help_index, k, d.first_help, d.wide)
+      WebHelps.write(&w.room, &w.codes, helps, &d.help_index, k, d.first_help, d.wide)
     } else {
       WebHelps.write_unasked(&w.room, &w.codes)
     }

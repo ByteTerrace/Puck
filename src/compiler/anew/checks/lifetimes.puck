@@ -429,7 +429,7 @@ positional fn argument(
 ) -> u32 {
   var k: u32 = 0
   for n in 0..f.params.count {
-    let param = m.params.get(sat(f.params.at + n)) else Modules.Param()
+    let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
     if types.row(param.type).is.form == .behaviour { continue }
     if n == nth { return l.body.read(step, k) }
     wrap(k += 1)
@@ -583,7 +583,7 @@ positional fn calls(
   var gives: u64 = 0
   var k: u32 = 0
   for n in 0..f.params.count {
-    let param = m.params.get(sat(f.params.at + n)) else Modules.Param()
+    let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
     if types.row(param.type).is.form == .behaviour { continue }
     let v = l.body.read(step, k)
     wrap(k += 1)
@@ -627,8 +627,8 @@ positional fn number(l: &Lifetimes, v: u32) -> i256? {
 }
 
 // Whether the count [count] is at least that of the elements of the view [old], by numbers that the code writes out.
-positional fn is_no_smaller(l: &Lifetimes, count: u32, old: u32) -> bool {
-  let step = l.body.maker(old)
+positional fn is_no_smaller(l: &Lifetimes, count: u32, prior: u32) -> bool {
+  let step = l.body.maker(prior)
   if step.op != .make { return false }
   let a = number(&l, count) else { return false }
   let b = number(&l, l.body.read(step, 1)) else { return false }
@@ -644,7 +644,7 @@ positional fn take_room(l: &Lifetimes, at: u32, step: Core.Step) {
     if from & Abodes.bit(k) == 0 { continue }
     var one = abode(&l, k)
     if one.kind == .place or one.kind == .local {
-      one.path = if one.path < 0x100 then 0 else if one.path < 0x1_0000 then one.path & 0xFF else one.path & 0xFFFF
+      one.path = if one.path < 0x100 then 0 else if one.path < 0x10000 then one.path & 0xFF else one.path & 0xFFFF
     }
     around = around | Abodes.bit(place(&l, one))
   }
@@ -662,11 +662,11 @@ positional fn take_room(l: &Lifetimes, at: u32, step: Core.Step) {
   }
   l.now.dead = l.now.dead & ~Abodes.bit(own)
   if step.operands.count > 2 {
-    let old = l.body.read(step, 2)
-    let had = leads(&l, old)
+    let prior = l.body.read(step, 2)
+    let had = leads(&l, prior)
     put_in(&l, Abodes.bit(own), contents(&l, had), false)
     // One that is proved no smaller leaves what was there.
-    if not is_no_smaller(&l, l.body.read(step, 1), old) {
+    if not is_no_smaller(&l, l.body.read(step, 1), prior) {
       for k in 0..l.count {
         if k == own or had & Abodes.bit(k) == 0 or abode(&l, k).kind != .room { continue }
         l.now.dead = l.now.dead | Abodes.bit(k)
@@ -1031,7 +1031,7 @@ export positional fn walk(
   for v in 0..values {
     let one = body.values[v]
     if one.is != .param { continue }
-    let param = m.params.get(sat(f.params.at + one.of)) else Modules.Param()
+    let param = m.params.get(sat(i64(f.params.at) + one.of)) else Modules.Param()
     if not Summaries.leads(&types, param.type) { continue }
     let row = types.row(param.type)
     let around = if row.is.form == .reference or row.is.form == .view then row.is.of else 0

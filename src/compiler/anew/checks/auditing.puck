@@ -83,7 +83,7 @@ positional fn publish(types: &Types.Table, m: &Modules.Module, at: u32, l: &Life
   // One that takes a bare address may have put it anywhere.
   var is_raw = false
   for k in 0..f.params.count {
-    let param = m.params.get(sat(f.params.at + k)) else Modules.Param()
+    let param = m.params.get(sat(i64(f.params.at) + k)) else Modules.Param()
     if is_bare(&types, param.type) { is_raw = true }
   }
   var is_new = false

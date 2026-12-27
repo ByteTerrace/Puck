@@ -1,0 +1,189 @@
+/// Says of each instruction of x86-64 what the last check asks ([Lastcheck.Seen]), from its bytes alone, by the table
+/// of [Instructions]. The general registers are the bits 0 to 15, the vector registers 16 to 47, the masks 48 to 55.
+///
+/// It asks nobody who made the code.
+module X64Reading
+import Instructions
+import Lastcheck
+import Texts
+
+const nowhere: u8 = Instructions.no_register
+const family: u128 = Instructions.letters("$a")
+const move: u128 = Instructions.letters("mov")
+const move_number: u128 = Instructions.letters("movabs")
+const address_of: u128 = Instructions.letters("lea")
+const push: u128 = Instructions.letters("push")
+const pop: u128 = Instructions.letters("pop")
+const calls: u128 = Instructions.letters("call")
+const returns: u128 = Instructions.letters("ret")
+const count_jump: u128 = Instructions.letters("jrcxz")
+const state_out: u128 = Instructions.letters("stmxcsr")
+const nothing: u128 = Instructions.letters("nop")
+const frame_off: u128 = Instructions.letters("leave")
+const xor_singles: u128 = Instructions.letters("xorps")
+const xor_vector: u128 = Instructions.letters("pxor")
+const xor_doubles: u128 = Instructions.letters("pxord")
+const xor_quads: u128 = Instructions.letters("pxorq")
+const with_add: u8 = 0
+const with_subtract: u8 = 5
+const with_xor: u8 = 6
+const with_compare: u8 = 7
+// Which of the sixteen conditions `jne` is.
+const unequal: u8 = 5
+const rsp: u8 = 4
+
+// The general register that the operand [o] of [i] is, or [nowhere] for memory, a vector, a mask and a number.
+positional fn general(o: u16, i: Instructions.Step) -> u8 {
+  let field = o & 0xFF
+  let width = o >> 8
+  if width > '9' { return nowhere }
+  if field == 'r' { return i.reg & 15 }
+  if field == 'v' { return i.first & 15 }
+  if field == 'o' { return i.rm & 15 }
+  if (field == 'm' or field == 'q') and not i.memory { return i.rm & 15 }
+  if field == 'c' { return 1 }
+  return nowhere
+}
+
+// The field and the width of operand [k] of the row [r] as [i] has it, or 0 behind the last.
+positional fn operand(r: Instructions.Row, i: Instructions.Step, k: u32) -> u16 {
+  var left = k
+  for n in 0..4 {
+    let field = (r.operands >> (16 * n)) & 0xFF
+    if field == 0 { return 0 }
+    if field == 'v' and n < 2 and not i.vex and not i.evex and r.forms & .general == .none { continue }
+    if left == 0 { return wrap((r.operands >> (16 * n)) & 0xFFFF) }
+    left = sat(left - 1)
+  }
+  return 0
+}
+
+positional fn one(at: u8) -> u128 { return Lastcheck.bit(at) }
+
+/// Reads the instruction at [at] of [code] into [to].
+export positional fn read(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
+  let i = Instructions.read(code, at) else { return false }
+  let r = Instructions.rows[i.row] else { return false }
+  let name = r.name
+  let u = Instructions.uses(of = i)
+  to.length = sat(i.next - at)
+  to.flows = .on
+  to.is_same_time = Instructions.timing(of = i) == .listed
+      or Instructions.timing(of = i) == .kin
+      or Instructions.timing(of = i) == .none
+  if name == returns {
+    to.flows = .back
+    return true
+  }
+  if Instructions.is_last(of = i) {
+    to.flows = .stops
+    return true
+  }
+  if name == calls {
+    // By its distance, or through a slot beside the code. Any other goes where a register says.
+    let is_slot = i.memory and i.base == nowhere
+    to.flows = if i.opcode != 0xFF or is_slot then .call else .away
+    return true
+  }
+  if Instructions.is_way(of = i) {
+    to.flows = .away
+    return true
+  }
+  if Instructions.is_jump(of = i) {
+    let target = Instructions.target(of = i)
+    if target < 0 or target > greatest(u32) { return false }
+    to.target = wrap(u32(target))
+    let is_count = name == count_jump
+    to.flows = if Instructions.is_conditional(of = i) then .branch else .jump
+    to.reads = if is_count then one(1) else if to.flows == .branch then Lastcheck.flag_bit else 0
+    to.is_unequal = not is_count and i.member == unequal
+    return true
+  }
+  if name == nothing { return true }
+  if name == frame_off { return false }
+  if name == push or name == pop {
+    let register = i.rm & 15
+    to.has_base = true
+    to.base = rsp
+    to.bytes = 8
+    to.has_bump = true
+    to.bumped = rsp
+    if name == push {
+      to.stores = true
+      to.reads = one(register)
+      to.offset = -8
+      to.bump = -8
+    } else {
+      to.loads = true
+      to.writes = one(register)
+      to.bump = 8
+      // One that is read into the stack pointer itself is what was read.
+      if register == rsp { to.has_bump = false }
+    }
+    return true
+  }
+  if i.memory {
+    to.has_base = i.base != nowhere
+    to.base = if to.has_base then i.base & 15 else 0
+    to.has_index = i.index != nowhere
+    to.index = if to.has_index then i.index & 15 else 0
+    to.offset = i.disp
+    to.bytes = i.size
+    if name != address_of {
+      if to.has_base { to.address = to.address | one(to.base) }
+      if to.has_index { to.address = to.address | one(to.index) }
+    }
+  }
+  let first = operand(r, i, 0)
+  let second = operand(r, i, 1)
+  if name == address_of {
+    let target = general(first, i)
+    if target == nowhere { return false }
+    to.writes = one(target)
+    // An address beside the code is a number.
+    to.is_moving = to.has_base or to.has_index
+    to.is_number = not to.is_moving
+    return true
+  }
+  let same = not i.memory and second != 0 and (if i.vex or i.evex then i.first == i.rm else i.reg == i.rm)
+  let clears = same and name == family and (i.member == with_xor or i.member == with_subtract)
+  let wipes = same and i.veil == 0
+      and (name == xor_singles or name == xor_vector or name == xor_doubles or name == xor_quads)
+  let reads = (u64(u.reads) & 0xFFFF) | (u64(u.vector_reads) << 16) | (u64(u.mask_reads) << 48)
+  let writes = (u64(u.writes) & 0xFFFF) | (u64(u.vector_writes) << 16) | (u64(u.mask_writes) << 48)
+  to.reads = u128(reads) | (if u.asks then Lastcheck.flag_bit else 0)
+  to.writes = u128(writes) | (if u.tells then Lastcheck.flag_bit else 0)
+  to.loads = i.memory and u.loads
+  to.stores = i.memory and (u.stores or name == state_out)
+  if clears or wipes {
+    to.reads = 0
+    to.is_number = true
+    to.value = 0
+  }
+  // A shift takes another time for a count of zero, whatever is shifted.
+  if any(for k in 0..4 { (r.operands >> (16 * k)) & 0xFF == 'c' }) { to.counts = one(1) }
+  to.compares = name == family and i.member == with_compare
+  if i.size != 8 and name != move_number { return true }
+  let target = general(first, i)
+  let source = general(second, i)
+  let has_number = second & 0xFF == 'i' or second & 0xFF == 'u'
+  if (name == move or name == move_number) and target != nowhere and not i.memory {
+    if has_number {
+      to.is_number = true
+      to.value = i.immediate
+    } else if source != nowhere {
+      to.is_moving = true
+      to.has_base = true
+      to.base = source
+    }
+  } else if name == family and target != nowhere and not i.memory and has_number
+      and (i.member == with_add or i.member == with_subtract) {
+    // A sum of an address and a number is an address of the same thing. The flags are told besides.
+    to.is_moving = true
+    to.has_base = true
+    to.base = target
+    to.offset = if i.member == with_add then i.immediate else wrap(0 - i.immediate)
+    to.writes = one(target)
+  }
+  return true
+}

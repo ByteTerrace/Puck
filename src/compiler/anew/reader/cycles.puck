@@ -12,9 +12,9 @@
 /// - A depth that is a number, and a `bound`, are counted while the code runs ([Core.Check.calls]). [Versions] makes
 ///   the code for that by what is noted here in [Modules.Cycle].
 module Cycles
-import Bounds
 import Writing
 import Core
+import Desks
 import Graphs
 import Lists
 import Modules

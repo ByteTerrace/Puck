@@ -259,7 +259,7 @@ export positional fn put_kinds(s: &Work, type: Pir.Type, kinds: &Lists.List(Kind
   for _ in 0..u32(max(type.lanes, 1)) * (if is_pair(type.kind) then 2 else 1) { s.room.push(&kinds, kind) }
 }
 
-/// Puts behind [to] the words that hand [value] over, extended to 8 bytes as the convention asks (`spec/abi.md` ง1).
+/// Puts behind [to] the words that hand [value] over, extended to 8 bytes as the convention asks (`spec/abi.md` ยง1).
 export positional fn hand(s: &Work, value: u32, to: &Lists.List(Lir.Arg)) {
   let type = s.type_of(value)
   if is_packed(type) {
@@ -314,6 +314,7 @@ export positional fn gather(s: &Work, value: u32) {
   for p in 0..length(made) {
     let from = min(u64(p) * per, words.count)
     let part = words.used()[from..min(from + per, words.count)] else { break }
-    s.put(Lir.Ins(op = .lanes_build, disp = i32(type.kind.bytes())), made[p..=p] else { break }, part)
+    let to = made[p..=p] else { break }
+    s.put(Lir.Ins(op = .lanes_build, disp = i32(type.kind.bytes())), to, part)
   }
 }

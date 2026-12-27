@@ -1,0 +1,233 @@
+/// Scripts from outside and from their first line: a start, a stop, what a `tick` goes on with behind it, and how the
+/// code of a script begins and ends. What is read is read by `Bodies`, between the halves here.
+module Launches
+import Builtins
+import Calling
+import Chances
+import Core
+import Draft
+import Keeping
+import Lists
+import Matches
+import Modules
+import Naming
+import Operators
+import Referring
+import Scripting
+import Settling
+import Stirring
+import Types
+import Waiting
+import Writing
+
+const nowhere: u32 = Writing.nowhere
+
+// ---- Start and stop
+
+/// What stands between the arguments of a start.
+export struct Launch {
+  node: u32 = nowhere
+  script: Writing.Found = Writing.Found()  /// The place of the script in the state.
+  nth: u32 = 0              /// Its number among those of the module,
+  function: u32 = 0         /// and that of its function.
+  taken: &[Writing.Taken] = []
+  order: [u64] = []         /// The parameters in the order in which their arguments are read.
+  is_right: bool = true
+  is_done: bool = false     /// Whether nothing starts, which is told. The arguments are read all the same.
+}
+
+/// Begins the start of the script that the state has at [script], with the arguments [args] of [node].
+export positional fn begins_start(c: &Writing.Writer, node: u32, script: Writing.Found, args: u32) -> Launch {
+  let nth = Scripting.numbered(&c, script.type)
+  var state = Launch(node = node, script = script, nth = nth, is_done = true)
+  let own = c.s.m.scripts.get(nth) else { return state }
+  let f = c.s.m.functions.get(own.function) else Modules.Function()
+  if script.is != .place or f.state == .broken { return state }
+  if f.marks & .exported != .none and not c.is_test {
+    Scripting.is_exported(&c, node)
+    return state
+  }
+  state.function = own.function
+  state.taken = Calling.room(&c, f.params.count)
+  if not Calling.matched(&c, node, own.function, args, 0, state.taken) { return state }
+  state.order = Calling.written_order(&c, state.taken)
+  state.is_done = false
+  return state
+}
+
+/// What the argument for the parameter [at] is wanted as.
+export positional fn wants_argument(c: &Writing.Writer, state: &Launch, at: u64) -> u32 {
+  let f = c.s.m.functions.get(state.function) else { return 0 }
+  return Settling.wants_whole(&c, (state.taken[at] else Writing.Taken()).node, c.s.param_of(f, at).type)
+}
+
+/// Takes what the argument for the parameter [at] gave.
+export positional fn argument_given(c: &Writing.Writer, state: &Launch, at: u64, given: Writing.Found) {
+  let f = c.s.m.functions.get(state.function) else { return }
+  let one = &state.taken[at] else { return }
+  one.value = Settling.stored(&c, given, c.s.param_of(f, at).type, one.node)
+  if one.value == nowhere { state.is_right = false }
+}
+
+/// Starts the script, once its arguments are there. Either this or a stop only writes to the state: a script goes on
+/// behind the tick.
+export positional fn starts(c: &Writing.Writer, state: &Launch) -> Writing.Found {
+  if state.is_done or not state.is_right { return c.broken() }
+  let f = c.s.m.functions.get(state.function) else { return c.broken() }
+  let node = state.node
+  let taken = state.taken
+  Calling.claims(&c, f, state.function, taken, 0, node)
+  let d = &c.draft
+  let held = stack(Lists.List(u32))
+  for k in 0..length(taken) {
+    for m in 0..length(d.atoms_of(c.s.param_of(f, k).type)) {
+      d.room.push(&held, d.atom(taken[k].value, sat(u32(m))))
+    }
+  }
+  Scripting.set(&c, state.script, true, held.used())
+  Stirring.started(&c, state.script.value)
+  c.s.kept.push(&c.sets, Writing.Set(by = c.function, script = state.nth, node = node, starts = true))
+  return Writing.Found(is = .nothing)
+}
+
+/// Stops the script that the state has at [script], as the call [node] with the arguments [args] says. Where the call
+/// has arguments, which is told, they are read for what is told of them.
+export positional fn stops(c: &Writing.Writer, node: u32, script: Writing.Found, args: u32) -> Writing.Found {
+  if c.s.count(args) != 0 {
+    Calling.wrong_count(&c, node, args, Builtins.BuiltIn(takes = 0))
+    return c.broken()
+  }
+  if script.is != .place {
+    let base = c.s.first(c.s.first(node))
+    let whose = c.s.text((c.s.m.scripts.get(Scripting.numbered(&c, script.type)) else Modules.Script()).of)
+    Scripting.copied(&c, node, c.s.first(base), Naming.last_name(&c.s, base), false, whose)
+    return c.broken()
+  }
+  Scripting.set(&c, script, false, [])
+  let nth = Scripting.numbered(&c, script.type)
+  c.s.kept.push(&c.sets, Writing.Set(by = c.function, script = nth, node = node))
+  return Writing.Found(is = .nothing)
+}
+
+// ---- A tick
+
+/// Begins what the `tick` says, which `Bodies` reads behind this.
+export positional fn begins_tick(c: &Writing.Writer) {
+  let d = &c.draft
+  c.played = d.begin_way(Core.Step(op = .attempt, flags = .made), [])
+  let _ = d.enter(c.played)
+}
+
+/// Ends it: the scripts that are due go on, however the block [node] ended.
+export positional fn ends_tick(c: &Writing.Writer, node: u32) {
+  let d = &c.draft
+  if node != nowhere { Keeping.ends(&c, node) }
+  d.leave(c.played, [])
+  d.end()
+  let _ = d.close(c.played, [])
+  c.played = nowhere
+  Scripting.go_on(&c)
+}
+
+// ---- The code of a script
+
+/// Begins the code of the script that the function [at] goes on with, whose text is the block [node]: from where it
+/// stands up to its next `wait` or its end. Returns whether the block is to be read behind this.
+export positional fn begins_script(c: &Writing.Writer, at: u32, node: u32) -> bool {
+  let d = &c.draft
+  let nth = first_position(for one in c.s.m.scripts.used() where one.function == at) else { return false }
+  let own = c.s.m.scripts.get(nth) else { return false }
+  let f = c.s.m.functions.get(at) else { return false }
+  if own.type == 0 or f.state == .broken {
+    d.is_dead = true
+    return false
+  }
+  c.script = sat(u32(nth))
+  c.can_restart = Scripting.starts_over(&c, own)
+  let there = Stirring.member_of(&c, Scripting.whose(&c, own), own.field)
+  c.script_at = there.value
+  c.entry_names = d.locals.count
+  let tag = Stirring.tag(&c, there)
+  Chances.begin(&c, node, if own.of == 0 then nowhere else Chances.number_given(&c))
+  let _ = d.put(Core.Step(op = .goes_on, node = own.node), stack([tag]))
+  d.enters()
+  let held = kept_there(&c, there, Waiting.begins)
+  for k in 0..f.params.count {
+    let param = c.s.param_of(f, k)
+    let value = d.part(held, k, param.type)
+    let local = Draft.Local(node = param.node, type = param.type, stands = .value, value = value)
+    let _ = Referring.declare(&c, local, c.s.tree.node(param.node).first)
+    d.call_value(value, param.name)
+  }
+  if c.can_restart { Scripting.mark(&c, there) }
+  // Its start proved what the `where` says. Only code that was changed since can say something else, and then the
+  // script does not begin.
+  for claim in f.claims.each(c.s.m.claims.used()) {
+    let holds = claim_holds(&c, f, claim, held)
+    let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = own.node), stack([holds]))
+    let _ = d.enter(way)
+    d.leave(way, [])
+    d.end()
+    let _ = d.enter(way)
+    ends_script(&c, nowhere)
+    d.end()
+    let _ = d.close(way, [])
+  }
+  return true
+}
+
+/// Ends the code of the script of the function [at], behind its block.
+export positional fn ends_body(c: &Writing.Writer, at: u32) {
+  if c.draft.is_dead { return }
+  let f = c.s.m.functions.get(at) else { return }
+  if f.gives != 0 { return }
+  ends_script(&c, nowhere)
+}
+
+// Whether what a start gave, which is [held], is as the [claim] of the script [f] says.
+positional fn claim_holds(c: &Writing.Writer, f: Modules.Function, claim: Modules.Claim, held: u32) -> u32 {
+  let d = &c.draft
+  let type = c.s.plain(.i64)
+  var sum = d.number(type, claim.plus)
+  for term in claim.terms.each(c.s.m.terms.used()) {
+    let param = c.s.param_of(f, term.of)
+    var one = d.atom(d.part(held, term.of, param.type), term.atom)
+    if term.lane != 0 {
+      let single = Operators.spread(&c, d.type_of(one), 1)
+      one = d.pure(Core.Step(op = .lane, type = single, number = term.lane - 1), stack([one]))
+    }
+    let times = d.number(type, term.times)
+    sum = d.add(sum, d.pure(Core.Step(op = .multiply, type = type), stack([one, times])), type)
+  }
+  return Stirring.ask(&c, .at_most, sum, d.number(type, 0))
+}
+
+/// What the script at [there] kept at the place [nth], where it stands, or [nowhere] if that is nothing.
+export positional fn kept_there(c: &Writing.Writer, there: Writing.Found, nth: u32) -> u32 {
+  let at = Stirring.member_of(&c, there, Waiting.stands)
+  if (c.s.parts(at.type)[nth] else Types.Part()).type == 0 { return nowhere }
+  let whole = Operators.loaded(&c, at)
+  return Matches.held(&c, whole.value, at.type, nth)
+}
+
+/// Has the script that is written run no more, and gives the [answer] if it has one.
+export positional fn ends_script(c: &Writing.Writer, answer: u32) {
+  if c.draft.is_dead { return }
+  stands(&c, c.draft.number(c.s.plain(.u64), 0), Waiting.idle, [], answer)
+  c.draft.give_back([])
+}
+
+/// Has the script that is written go on from the place [nth] at the tick [when], where it finds [held]. If something
+/// can begin it anew while it runs that is only written if the mark of this run is still there.
+export positional fn stands(c: &Writing.Writer, when: u32, nth: u32, held: [u32], answer: u32) {
+  let own = c.s.m.scripts.get(c.script) else { return }
+  let there = Settling.place(&c, c.script_at, own.type, true)
+  if not c.can_restart {
+    Scripting.goes(&c, there, when, nth, held, answer)
+    return
+  }
+  let mark = c.draft.number(c.s.plain(.u64), Stirring.goes_now)
+  let way = Stirring.when(&c, Stirring.ask(&c, .equal, Stirring.due(&c, there), mark))
+  Scripting.goes(&c, there, when, nth, held, answer)
+  Stirring.over(&c, way)
+}

@@ -1,0 +1,267 @@
+/// Where the operands of an instruction of [Lir] are on ARM64 once [Allot] has chosen, and the moves between such
+/// places: one at a time, and many at once.
+///
+/// The encoder's registers hold nothing from one instruction of [Lir] to the next (`Chips`): `x8` breaks a circle of
+/// moves, `x13` to `x15` take operands that lie elsewhere, `x16` and `x17` take an address or a number on the way, and
+/// `v29` to `v31` serve vectors. A move changes no flag.
+module ArmPlaces
+import Allot
+import Arm64Assembler
+import Arm64Instructions
+import Arm64Moves
+import Lir
+import Lists
+
+/// What kind of place.
+export enum Where: u8 {
+  none = 0
+  general = 1          /// The register [Spot.reg].
+  vector = 2           /// The vector register [Spot.reg].
+  memory = 3           /// The [Spot.bytes] at the register [Spot.reg] and [Spot.off].
+  number = 4           /// [Spot.number].
+  frame_address = 5    /// The address [Spot.off] bytes above the frame pointer.
+  symbol = 6           /// The address of symbol [Spot.symbol] and [Spot.off] bytes.
+  contents = 7         /// The 8 bytes at symbol [Spot.symbol].
+}
+
+/// A place that a value is read from or written to.
+export struct Spot {
+  at: Where = .none
+  reg: u32 = 0
+  off: i64 = 0
+  number: u64 = 0
+  symbol: u32 = 0
+  bytes: u32 = 8       /// How many count: 8, or 16 for a whole vector.
+}
+
+/// One of many moves that happen at once.
+export struct Move { to: Spot = Spot() from: Spot = Spot() }
+
+/// The frame of a function. All places count up from the frame pointer, which is where the stack pointer stands but
+/// while a call hands over words on the stack.
+export struct Frame {
+  size: u32 = 0                /// The bytes of the frame, with its record.
+  saved: u64 = 0               /// The registers of the caller that it keeps, a bit for each.
+  slots: u32 = 0               /// Where the slots of values begin.
+  buffers: &[u32]              /// By buffer where that begins.
+}
+
+/// The sequences of a function while they are noted, and where its values are.
+export struct Work {
+  m: Arm64Moves.Work
+  homes: [Allot.Home]
+  regs: [Lir.Reg]
+  frame: Frame
+  division: u32        /// The label of the fault of division and 1, or 0 while nothing goes there.
+  refused: bool        /// Whether an instruction asked for what ARM64 has no sequence for.
+}
+
+/// The places of the two scratch vector registers for operands, and of the third for work in between.
+export const first_vector: u32 = 30
+export const second_vector: u32 = 31
+export const spare_vector: u32 = 29
+
+/// The number of `v0` among the registers of [Allot] and of a convention.
+export const vector_base: u32 = 32
+
+const x8: u32 = 8
+const x15: u32 = 15
+const zr: u32 = Arm64Moves.zr
+const sp: u32 = Arm64Moves.sp
+const fp: u32 = Arm64Moves.fp
+
+/// The general register [r].
+export positional fn general(r: u32) -> Spot { return Spot(at = .general, reg = r) }
+
+/// The vector register [v], of which [bytes] count.
+export positional fn vector(v: u32, bytes: u32) -> Spot { return Spot(at = .vector, reg = v, bytes = bytes) }
+
+/// The [bytes] at [base] and [off].
+export positional fn memory(base: u32, off: i64, bytes: u32) -> Spot {
+  return Spot(at = .memory, reg = base, off = off, bytes = bytes)
+}
+
+/// The register that a convention numbers [number].
+export positional fn register(number: u32) -> Spot {
+  if number >= vector_base { return vector(sat(number - vector_base), 8) }
+  return general(number)
+}
+
+/// Where the value [number] of [Lir] is.
+export positional fn home(w: &Work, number: u32) -> Spot {
+  let own = w.regs[number] else Lir.Reg()
+  let held = w.homes[number] else { return Spot() }
+  let bytes: u32 = if own.vector and own.bytes > 8 then 16 else 8
+  if held.in_register {
+    if u32(held.register) >= vector_base { return vector(sat(u32(held.register) - vector_base), bytes) }
+    return general(held.register)
+  }
+  return memory(fp, sat(i64(w.frame.slots) + held.slot), bytes)
+}
+
+/// Where the operand [a] is.
+export positional fn spot(w: &Work, a: Lir.Arg) -> Spot {
+  if a.what == .value { return w.home(a.value) }
+  if a.what == .number { return Spot(at = .number, number = a.number) }
+  if a.what == .buffer {
+    let from = w.frame.buffers[a.value] else 0
+    return Spot(at = .frame_address, off = sat(i64(from) + a.past))
+  }
+  if a.what == .symbol { return Spot(at = .symbol, symbol = a.value, off = a.past) }
+  if a.what == .contents { return Spot(at = .contents, symbol = a.value) }
+  return Spot()
+}
+
+/// Whether the operand [a] is held in a vector register or in a slot of one.
+export positional fn is_vector(w: &Work, a: Lir.Arg) -> bool {
+  return a.what == .value and (w.regs[a.value] else Lir.Reg()).vector
+}
+
+// Has the general register [r] hold what [from] is.
+positional fn into_general(w: &Work, r: u32, from: Spot) {
+  match from.at {
+    none { }
+    general { w.m.move(r, from.reg) }
+    vector { w.m.by_name("fmov Xd,Dn", "dn", [r, from.reg]) }
+    memory { w.m.read(r, from.reg, from.off, 8, false) }
+    number { w.m.set_number(r, from.number) }
+    frame_address { w.m.add_number(r, fp, from.off) }
+    symbol { w.m.address_of(r, from.symbol, wrap(i32(from.off & 0x7FFFFFFF))) }
+    contents {
+      w.m.n.link(word_of("adrp Xd,Ai*", "d", [r]), .page, from.symbol, 0)
+      w.m.n.link(word_of("ldr Xd,[n+U*8]", "dn", [r, r]), .low, from.symbol, 0)
+    }
+  }
+}
+
+// The instruction of the row that begins with [text], with [values] in its [fields].
+positional fn word_of(text: [u8], fields: [u8], values: [u32]) -> u32 {
+  return Arm64Instructions.made(Arm64Instructions.row_of(text), fields, values)
+}
+
+/// Writes to [to] what [from] is.
+export positional fn move(w: &Work, to: Spot, from: Spot) {
+  if to.at == .general {
+    w.into_general(to.reg, from)
+    return
+  }
+  if to.at == .vector {
+    if from.at == .vector {
+      if from.reg != to.reg { w.m.by_name("mov Vd.b,Vn.b", "qdnm", [1, to.reg, from.reg, from.reg]) }
+    } else if from.at == .memory {
+      w.m.read_vector(to.reg, from.reg, from.off, min(from.bytes, to.bytes))
+    } else if from.at == .general {
+      w.m.by_name("fmov Dd,Xn", "dn", [to.reg, from.reg])
+    } else if from.at != .none {
+      w.into_general(x15, from)
+      w.m.by_name("fmov Dd,Xn", "dn", [to.reg, x15])
+    }
+    return
+  }
+  if to.at != .memory { return }
+  if from.at == .vector {
+    w.m.write_vector(from.reg, to.reg, to.off, to.bytes)
+  } else if from.at == .memory and to.bytes > 8 {
+    w.m.read_vector(spare_vector, from.reg, from.off, to.bytes)
+    w.m.write_vector(spare_vector, to.reg, to.off, to.bytes)
+  } else if from.at == .general {
+    w.m.write(from.reg, to.reg, to.off, 8)
+  } else if from.at == .number and from.number == 0 {
+    w.m.write(zr, to.reg, to.off, 8)
+  } else if from.at != .none {
+    w.into_general(x15, from)
+    w.m.write(x15, to.reg, to.off, 8)
+  }
+}
+
+// Whether a write of [to] changes what [from] reads.
+positional fn overwrites(to: Spot, from: Spot) -> bool {
+  if to.at != from.at { return false }
+  if to.at == .general or to.at == .vector { return to.reg == from.reg }
+  return to.at == .memory and to.reg == from.reg and to.off == from.off
+}
+
+/// Makes all the moves of [list] at once: each reads what was there before any of them. It asks each move of each
+/// other, and the lists are the operands of one step, which are few.
+export positional fn move_all(w: &Work, list: &Lists.List(Move)) {
+  let count = list.count
+  var left: u32 = 0
+  if let all = &list.used()[0..count] {
+    for k in 0..length(all) {
+      // A move onto itself is done.
+      if overwrites(all[k].to, all[k].from) or all[k].to.at == .none { all[k].to = Spot() } else { left = sat(left + 1) }
+    }
+    while left > 0 bound 2 * length(all) + 1 {
+      var moved = false
+      for k in 0..length(all) {
+        let one = all[k]
+        if one.to.at == .none { continue }
+        let waits = any(for j in 0..length(all) { j != k and all[j].to.at != .none and overwrites(one.to, all[j].from) })
+        if waits { continue }
+        w.move(one.to, one.from)
+        all[k].to = Spot()
+        left = sat(left - 1)
+        moved = true
+      }
+      if moved { continue }
+      // All that are left wait for each other. What the first one writes goes aside, and its readers read it there.
+      for k in 0..length(all) {
+        let one = all[k]
+        if one.to.at == .none { continue }
+        let aside = if one.to.at == .vector or one.to.bytes > 8 then vector(second_vector, 16) else general(x8)
+        w.move(aside, one.to)
+        for j in 0..length(all) {
+          if all[j].to.at != .none and overwrites(one.to, all[j].from) { all[j].from = aside }
+        }
+        break
+      }
+    }
+  }
+}
+
+/// The general register that holds the operand [a]: its own, `xzr` for the number 0, or [scratch], which is filled.
+/// Only for places of an instruction where 31 is zero.
+export positional fn read(w: &Work, a: Lir.Arg, scratch: u32) -> u32 {
+  if a.what == .number and a.number == 0 { return zr }
+  return w.real(a, scratch)
+}
+
+/// The same, but never `xzr`: for a base, and for where 31 is the stack pointer.
+export positional fn real(w: &Work, a: Lir.Arg, scratch: u32) -> u32 {
+  let from = w.spot(a)
+  if from.at == .general { return from.reg }
+  w.into_general(scratch, from)
+  return scratch
+}
+
+/// The vector register that holds the operand [a]: its own, or [scratch].
+export positional fn read_in_vector(w: &Work, a: Lir.Arg, scratch: u32) -> u32 {
+  let from = w.spot(a)
+  if from.at == .vector { return from.reg }
+  w.move(vector(scratch, if from.at == .memory then from.bytes else 8), from)
+  return scratch
+}
+
+/// The general register in which the definition [a] is made: its own, or [scratch]. [close] stores it then.
+export positional fn open(w: &Work, a: Lir.Arg, scratch: u32) -> u32 {
+  let to = w.spot(a)
+  return if to.at == .general then to.reg else scratch
+}
+
+/// The same of a vector.
+export positional fn open_vector(w: &Work, a: Lir.Arg, scratch: u32) -> u32 {
+  let to = w.spot(a)
+  return if to.at == .vector then to.reg else scratch
+}
+
+/// Puts what the general register [r] holds where the definition [a] is.
+export positional fn close(w: &Work, a: Lir.Arg, r: u32) {
+  if a.what == .value { w.move(w.spot(a), general(r)) }
+}
+
+/// Puts what the vector register [v] holds where the definition [a] is.
+export positional fn close_vector(w: &Work, a: Lir.Arg, v: u32) {
+  if a.what != .value { return }
+  let to = w.spot(a)
+  w.move(to, vector(v, to.bytes))
+}

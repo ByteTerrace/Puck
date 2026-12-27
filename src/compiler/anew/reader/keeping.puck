@@ -14,6 +14,7 @@ module Keeping
 import Amounts
 import Writing
 import Core
+import Desks
 import Edges
 import Lists
 import Modules

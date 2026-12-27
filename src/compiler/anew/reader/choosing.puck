@@ -319,13 +319,14 @@ export struct Chosen {
   fails: u32 = nowhere
   rows: u32 = nowhere
   is_placed: bool = false
-  ways: [Way; 2]
+  first: Way = Way()        /// What the two ways gave.
+  second: Way = Way()
 }
 
 /// Begins the choice [node], where a [want] is due, behind its condition, which says [test].
 export positional fn begins_choice(c: &Writing.Writer, node: u32, want: u32, test: u32) -> Chosen {
   let d = &c.draft
-  var state = Chosen(node = node, test = test, is_placed = c.in_place == node, fails = c.fails)
+  var state = Chosen(node = node, test = test, fails = c.fails, is_placed = c.in_place == node)
   state.due = hinted(&c, stack([c.s.part(node, 1), c.s.part(node, 2)]), want)
   state.rows = begin_rows(&c)
   state.at = d.begin_way(
@@ -345,14 +346,15 @@ export positional fn wants_way(c: &Writing.Writer, state: &Chosen, k: u32 in 0..
 /// Ends the way [k] with what its part gave.
 export positional fn way(c: &Writing.Writer, state: &Chosen, k: u32 in 0..=1, given: Writing.Found) {
   let part = c.s.part(state.node, k + 1)
-  state.ways[k] = way_out(&c, state.at, way_value(&c, part, given, state.due), state.due, part)
+  let one = way_out(&c, state.at, way_value(&c, part, given, state.due), state.due, part)
+  if k == 0 { state.first = one } else { state.second = one }
   c.draft.end()
 }
 
 /// What the choice gives.
 export positional fn choice(c: &Writing.Writer, state: &Chosen) -> Writing.Found {
   c.fails = state.fails
-  let made = met(&c, state.at, state.ways, state.due, state.node)
+  let made = met(&c, state.at, stack([state.first, state.second]), state.due, state.node)
   end_rows(&c, state.rows, made)
   return if state.test == nowhere then c.broken() else lent(&c, made)
 }
@@ -368,7 +370,8 @@ export struct Instead {
   rows: u32 = nowhere
   is_placed: bool = false
   tried: Writing.Found = Writing.Found()
-  ways: [Way; 2]
+  first: Way = Way()        /// What the two ways gave.
+  second: Way = Way()
 }
 
 /// Begins [node], where a [want] is due, before `a` is read.
@@ -376,7 +379,7 @@ export positional fn begins_instead(c: &Writing.Writer, node: u32, want: u32) ->
   let d = &c.draft
   let x = c.s.first(node)
   let y = c.s.part(node, 1)
-  var state = Instead(node = node, is_placed = c.in_place == node, fails = c.fails)
+  var state = Instead(node = node, fails = c.fails, is_placed = c.in_place == node)
   state.due = hinted(&c, stack([x, y]), want)
   let is_opened = want == 0 and c.s.row(state.due).is.form == .maybe
   if is_opened and not Settling.is_none(&c, Typing.ungrouped(&c.s, y)) { state.due = c.s.row(state.due).is.of }
@@ -394,7 +397,7 @@ export positional fn wants_instead(c: &Writing.Writer, state: &Instead, given: W
   let x = c.s.first(state.node)
   state.tried = fitted(&c, way_value(&c, x, given, state.due), state.due, x)
   c.fails = state.fails
-  state.ways[0] = way_out(&c, state.at, state.tried, state.due, x)
+  state.first = way_out(&c, state.at, state.tried, state.due, x)
   d.end()
   let _ = d.enter(state.at)
   hands_place(&c, c.s.part(state.node, 1), state.is_placed)
@@ -407,9 +410,9 @@ export positional fn instead(c: &Writing.Writer, state: &Instead, given: Writing
   let y = c.s.part(state.node, 1)
   let due = if state.due != 0 then state.due else open_type(&c, state.tried)
   let other = if c.s.kind(y) == .Block then c.broken() else way_value(&c, y, given, due)
-  state.ways[1] = way_out(&c, state.at, other, due, y)
+  state.second = way_out(&c, state.at, other, due, y)
   c.draft.end()
-  let made = met(&c, state.at, state.ways, state.due, state.node)
+  let made = met(&c, state.at, stack([state.first, state.second]), state.due, state.node)
   end_rows(&c, state.rows, made)
   if state.tried.is != .broken { Settling.surely(&c, state.at, x) }
   return lent(&c, made)

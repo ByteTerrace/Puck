@@ -443,19 +443,18 @@ export positional fn wide_code(name: [u8]) -> WebRules.Op? {
   return first(for one in wide_codes where one.text == name { one.op })
 }
 
-/// The helpers [all] by their names, in memory of [room].
-export positional fn by_name(room: &Supplies.Supply, all: [Help]) -> Indexes.Index {
+/// Has [index] find each of the helpers [all] by its name, in memory of [room].
+export positional fn by_name(room: &Supplies.Supply, all: [Help], index: &Indexes.Index) {
   let count = min(length(all), u64(Indexes.most_keys))
-  var index = Indexes.Index(slots = room.zeros(Indexes.slots_for(count)))
+  index = Indexes.Index(slots = room.zeros(Indexes.slots_for(count = count)))
   for k in 0..length(all) {
     let next: u32 in 0..=Indexes.most = wrap(u32(k)) else { break }
     let _ = index.find_or_insert_text(text = all[k].name, number = next, same = (_) { false })
   }
-  return index
 }
 
 /// Marks in [asked] all helpers that those which it has call.
-export positional fn mark_called(room: &Supplies.Supply, all: [Help], index: Indexes.Index, asked: &[bool]) {
+export positional fn mark_called(room: &Supplies.Supply, all: [Help], index: &Indexes.Index, asked: &[bool]) {
   let work = stack(Lists.List(u32))
   for k in 0..length(all) {
     let is_asked = asked[k] else false
@@ -468,7 +467,7 @@ export positional fn mark_called(room: &Supplies.Supply, all: [Help], index: Ind
     while length(rest.rest) > 0 bound greatest(u32) {
       let word = rest.read_part(' ')
       if (word[0] else 0) != '@' { continue }
-      let to = place(all, index, word[1..] else "")
+      let to = place(all, &index, word[1..] else "")
       let is_asked = asked[to] else true
       if is_asked { continue }
       asked[to] = true else { continue }
@@ -478,7 +477,7 @@ export positional fn mark_called(room: &Supplies.Supply, all: [Help], index: Ind
 }
 
 /// The place of the helper [name] in [all], which [index] has, or a number past the last.
-export positional fn place(all: [Help], index: Indexes.Index, name: [u8]) -> u32 {
+export positional fn place(all: [Help], index: &Indexes.Index, name: [u8]) -> u32 {
   return index.find_text(text = name, same = (n) { (all[n].name else "") == name }) else greatest(u32)
 }
 
@@ -522,7 +521,7 @@ export positional fn write(
   room: &Supplies.Supply,
   to: &Lists.List(u8),
   all: [Help],
-  index: Indexes.Index,
+  index: &Indexes.Index,
   nth: u32,
   first: u32,
   wide: bool,
@@ -538,7 +537,7 @@ export positional fn write(
   let rest = stack(Texts.Cursor(rest = one.code))
   while length(rest.rest) > 0 bound greatest(u32) {
     let word = rest.read_part(' ')
-    if word != "" { put(&room, &code, word, all, index, first, wide) }
+    if word != "" { put(&room, &code, word, all, &index, first, wide) }
   }
   WebRules.put(&room, &code, .end)
   WebBytes.text(&room, &to, code.used())
@@ -587,7 +586,7 @@ positional fn put(
   to: &Lists.List(u8),
   word: [u8],
   all: [Help],
-  index: Indexes.Index,
+  index: &Indexes.Index,
   first: u32,
   wide: bool,
 ) {
@@ -600,7 +599,7 @@ positional fn put(
       }
     }
     WebRules.put(&room, &to, .call)
-    room.push_leb(&to, u64(first) + place(all, index, name))
+    room.push_leb(&to, u64(first) + place(all, &index, name))
     return
   }
   let own = meaning(word)

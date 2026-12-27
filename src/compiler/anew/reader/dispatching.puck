@@ -13,12 +13,11 @@ module Dispatching
 import Calling
 import Writing
 import Core
+import Desks
 import Edges
 import Lists
 import Modules
 import Spans
-import Types
-import Typing
 
 const nowhere: u32 = Core.nowhere
 

@@ -11,7 +11,7 @@ import Types
 /// The bit of memory that lasts as long as the program.
 export const outer: u64 = 1u64 << 63
 /// The bits of the parameters,
-export const params: u64 = 0xFFFF_FFFF
+export const params: u64 = 0xFFFFFFFF
 /// and of those what was handed over itself.
 export const shallow: u64 = 0xFFFF
 
@@ -60,7 +60,7 @@ export positional fn entry_at(all: u64x4, nth: u32) -> u32 {
     2 { all.z }
     else { all.w }
   }
-  return wrap(u32((word >> ((nth & 1) * 32)) & 0xFFFF_FFFF))
+  return wrap(u32((word >> ((nth & 1) * 32)) & 0xFFFFFFFF))
 }
 
 /// [all] with the entry [made], unless it has that or has no room.
@@ -120,8 +120,9 @@ export positional fn each(m: &Modules.Module, others: &[Modules.Shown], at: u32,
 
 /// The row [nth] of the three that say [of] of all the parameters of a function.
 export positional fn row_of(of: Whole, nth: u32) -> Modules.Kept {
+  let first: u64x4 = (of.result, u64(of.since), 0, 0)
   return Modules.Kept(words = match nth {
-    0 { u64x4(of.result, u64(of.since), 0, 0) }
+    0 { first }
     1 { of.ends }
     else { of.late }
   })
@@ -129,5 +130,6 @@ export positional fn row_of(of: Whole, nth: u32) -> Modules.Kept {
 
 /// The row that says [of] of one parameter.
 export positional fn row_for(of: Each) -> Modules.Kept {
-  return Modules.Kept(words = u64x4(of.into, of.shown, 0, 0))
+  let words: u64x4 = (of.into, of.shown, 0, 0)
+  return Modules.Kept(words = words)
 }

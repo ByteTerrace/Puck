@@ -1168,7 +1168,7 @@ positional fn use_local(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
 
 // The symbol of the function of [WebLanes] with this name.
 positional fn twin(w: &Work, name: [u8]) -> u32 {
-  let at = WebHelps.place(w.twins, w.twin_names, name)
+  let at = WebHelps.place(w.twins, &w.twin_names, name)
   let own = &w.functions.used()[sat(w.first_twin + at)] else {
     w.refuse("an instruction has no twin on words")
     return 0

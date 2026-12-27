@@ -41,7 +41,7 @@ export positional fn extended(path: u32, step: u32) -> u32 {
   let next = step & 0xFF
   if path == 0 { return next }
   if path < 0x100 { return path | (next << 8) }
-  if path < 0x1_0000 { return path | (next << 16) }
+  if path < 0x10000 { return path | (next << 16) }
   return path
 }
 
@@ -57,6 +57,6 @@ export positional fn joined(path: u32, behind: u32) -> u32 {
 
 /// Whether the path [of] begins the path [path].
 export positional fn begins(of: u32, path: u32) -> bool {
-  let mask: u32 = if of == 0 then 0 else if of < 0x100 then 0xFF else if of < 0x1_0000 then 0xFFFF else 0xFF_FFFF
+  let mask: u32 = if of == 0 then 0 else if of < 0x100 then 0xFF else if of < 0x10000 then 0xFFFF else 0xFFFFFF
   return path & mask == of
 }

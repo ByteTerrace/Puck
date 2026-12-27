@@ -49,7 +49,7 @@ struct End {
   head: u32 = 0                       // For a loop: where it begins again,
   counter: Lir.Arg = Lir.Arg()        // what counts its turns, if anything does,
   counts: bool = false                // whether it stops at so many,
-  bound: u32 = 0                      // and how many.
+  turns: u32 = 0                      // and how many.
 }
 
 // How deep regions may stand in each other.
@@ -203,12 +203,18 @@ positional fn fetch(w: &Work, a: Address, more: i64, type: Pir.Type, to: [Lir.Ar
   let bytes = type.kind.bytes()
   if Leaves.is_packed(type) {
     let each = bytes * u32(type.lanes) / max(w.s.pieces(type), 1)
-    for k in 0..length(to) { w.read(a, sat(more + i64(k) * each), each, false, to[k..=k] else { break }) }
+    for k in 0..length(to) {
+      let one = to[k..=k] else { break }
+      w.read(a, sat(more + i64(k) * each), each, false, one)
+    }
     return
   }
   let each: u32 = if bytes > 8 then 8 else bytes
   let signed = bytes < 8 and Leaves.has_sign(type.kind)
-  for k in 0..length(to) { w.read(a, sat(more + i64(k) * each), each, signed, to[k..=k] else { break }) }
+  for k in 0..length(to) {
+    let one = to[k..=k] else { break }
+    w.read(a, sat(more + i64(k) * each), each, signed, one)
+  }
 }
 
 positional fn keep(w: &Work, a: Address, more: i64, value: u32) {
@@ -217,7 +223,10 @@ positional fn keep(w: &Work, a: Address, more: i64, value: u32) {
   let all = w.s.leaves_of(value)
   if Leaves.is_packed(type) {
     let each = bytes * u32(type.lanes) / max(w.s.pieces(type), 1)
-    for k in 0..length(all) { w.write(a, sat(more + i64(k) * each), each, all[k] else { break }) }
+    for k in 0..length(all) {
+      let one = all[k] else { break }
+      w.write(a, sat(more + i64(k) * each), each, one)
+    }
     return
   }
   let each: u32 = if bytes > 8 then 8 else bytes
@@ -542,7 +551,9 @@ positional fn carry(w: &Work, step: Pir.Step) {
     signed = kind.is_signed(),
     size = Leaves.size_of(kind),
   )
-  s.put(ins, [word[0] else Lir.Arg(), over[0] else Lir.Arg()], [
+  let low = word[0] else { return }
+  let top = over[0] else { return }
+  s.put(ins, [low, top], [
     s.leaf(reads[0] else 0, 0),
     s.leaf(reads[1] else 0, 0),
     carried
@@ -565,7 +576,7 @@ positional fn atomic(w: &Work, step: Pir.Step) {
   if step.op == .store_release {
     let value = reads[1] else 0
     w.keep(Address(base = base), 0, value)
-    s.ordered(order)
+    ordered(&s, order)
     return
   }
   let value = step.results.at
@@ -573,7 +584,7 @@ positional fn atomic(w: &Work, step: Pir.Step) {
   if step.op == .load_acquire {
     let to = s.define(value)
     w.fetch(Address(base = base), 0, s.type_of(value), to)
-    s.ordered(order)
+    ordered(&s, order)
     return
   }
   let out = s.define(value)
@@ -742,8 +753,8 @@ positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bou
     s.room.push_all(&targets, made)
     s.room.push_all(&from, s.leaves_of(reads[k] else 0))
   }
-  let bound: u32 = wrap(u32(step.number))
-  var at = End(bound = bound, counts = bound != 0 and step.traits & .ends != .ends)
+  let most: u32 = wrap(u32(step.number))
+  var at = End(turns = most, counts = most != 0 and step.traits & .ends != .ends)
   if indexed {
     let made = s.define(body.params.at)
     at.counter = made[0] else Lir.Arg()
@@ -794,7 +805,7 @@ positional fn turn_over(w: &Work, step: Pir.Step, at: End) {
   if at.counts {
     let exit = s.code.label()
     if asks { s.code.jump_if(&s.room, Notes.other(cond), exit) }
-    s.code.compare(&s.room, 4, at.counter, Lir.number(at.bound))
+    s.code.compare(&s.room, 4, at.counter, Lir.number(at.turns))
     s.code.jump_if(&s.room, .unequal, at.head)
     s.code.bind(&s.room, exit)
   } else if asks {

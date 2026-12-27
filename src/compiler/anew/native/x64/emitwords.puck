@@ -148,7 +148,7 @@ positional fn choose(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let yes = uses[2] else { return }
   let no = uses[3] else { return }
-  w.flags(c, i)
+  flags(&w, c, i)
   let own = w.register_of(d)
   let to = w.target(d, Seats.r10)
   var cond = i.cond
@@ -162,7 +162,7 @@ positional fn choose(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
   w.get(to, first)
   let from = w.held(second, Seats.r11)
-  w.move_if(cond, 8, to, from)
+  move_if(&w, cond, 8, to, from)
   w.put(d, to)
 }
 
@@ -258,10 +258,10 @@ positional fn saturate(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.get(Seats.r10, a)
   w.read(alu_row(i.member), 8, Seats.r10, b, Seats.r11)
   if i.signed {
-    w.move_if(.overflow, 8, Seats.r10, Seats.rax)
+    move_if(&w, .overflow, 8, Seats.r10, Seats.rax)
   } else {
     w.n.load(Seats.r11, if i.member == 0 then greatest(u64) else 0)
-    w.move_if(.below, 8, Seats.r10, Seats.r11)
+    move_if(&w, .below, 8, Seats.r10, Seats.r11)
   }
   w.put(d, Seats.r10)
 }
@@ -278,7 +278,7 @@ positional fn overflows(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.get(Seats.rax, a)
     let from = w.held(b, Seats.r11)
     w.one(Seats.named("mul"), i.size, from)
-    w.answer(Seats.r11, .overflow)
+    answer(&w, Seats.r11, .overflow)
     w.put(over, Seats.r11)
     w.put(d, Seats.rax)
     return
@@ -313,7 +313,7 @@ positional fn overflows(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
       w.read(alu_row(member), i.size, Seats.r10, b, Seats.r11)
     }
   }
-  w.answer(Seats.r11, if i.signed then .overflow else .below)
+  answer(&w, Seats.r11, if i.signed then .overflow else .below)
   w.put(d, Seats.r10)
   w.put(over, Seats.r11)
 }
@@ -326,8 +326,8 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     label { w.n.bind(i.label, wrap(i.number)) }
     jump { w.n.jump(i.label) }
     jcc { w.n.jump_if_so(i.cond, i.label) }
-    compare { w.flags(c, i) }
-    alu, multiply { w.two_operands(c, i) }
+    compare { flags(&w, c, i) }
+    alu, multiply { two_operands(&w, c, i) }
     negate, invert {
       let d = defs[0] else { return true }
       let to = w.target(d, Seats.r10)
@@ -335,9 +335,9 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       w.one(Seats.named(if i.op == .negate then "neg" else "not"), i.size, to)
       w.put(d, to)
     }
-    shift { w.shift(c, i) }
-    rotate { w.rotate(c, i) }
-    extend { w.extend(c, i) }
+    shift { shift(&w, c, i) }
+    rotate { rotate(&w, c, i) }
+    extend { extend(&w, c, i) }
     step {
       let d = defs[0] else { return true }
       let from = w.held(uses[0] else Lir.Arg(), Seats.r10)
@@ -347,14 +347,14 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     }
     set {
       let d = defs[0] else { return true }
-      w.flags(c, i)
+      flags(&w, c, i)
       let to = w.target(d, Seats.r10)
-      w.answer(to, i.cond)
+      answer(&w, to, i.cond)
       w.put(d, to)
     }
-    select { w.choose(c, i) }
-    load { w.load(c, i) }
-    store { w.store(c, i) }
+    select { choose(&w, c, i) }
+    load { load(&w, c, i) }
+    store { store(&w, c, i) }
     address {
       let d = defs[0] else { return true }
       let m = w.place(uses[0] else Lir.Arg(), uses[1] else Lir.Arg(), i.scale, i.disp)
@@ -362,7 +362,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       w.memory(Seats.named("lea"), 8, to, m)
       w.put(d, to)
     }
-    count { w.count(c, i) }
+    count { count(&w, c, i) }
     absolute {
       let d = defs[0] else { return true }
       let a = uses[0] else { return true }
@@ -370,11 +370,11 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       w.one(Seats.named("neg"), i.size, Seats.r11)
       // Where the negated number is below 0 the number itself was not.
       let from = w.held(a, Seats.r10)
-      w.move_if(.sign, i.size, Seats.r11, from)
+      move_if(&w, .sign, i.size, Seats.r11, from)
       w.put(d, Seats.r11)
     }
-    saturate { w.saturate(c, i) }
-    overflows { w.overflows(c, i) }
+    saturate { saturate(&w, c, i) }
+    overflows { overflows(&w, c, i) }
     else { return false }
   }
   return true

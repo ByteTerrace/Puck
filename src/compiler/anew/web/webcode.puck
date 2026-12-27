@@ -152,7 +152,7 @@ positional fn stack_room(w: &WebDesk.Work, step: Pir.Step) {
       else w.lane_of(w.operand(step, 0), 0).low
   // The frame has the bytes in steps of 16, so zeros over all of a small buffer do no harm where fewer are asked.
   if (some.known and some.number <= 64) or bytes <= 32 {
-    let zeroed = if some.known then some.number else bytes
+    let zeroed = min(if some.known then some.number else bytes, 64)
     for k in 0..(zeroed + 7) / 8 {
       w.get(own)
       w.long(0)
@@ -983,9 +983,9 @@ positional fn squeeze(w: &WebDesk.Work, step: Pir.Step) {
   }
   for half in 0..2u32 {
     let to = w.slot_of(step.results.at, half)
-    w.get(out[half * 2] else WebDesk.Slot())
+    w.get(out[half * 2])
     w.op(.i64x2_splat)
-    w.get(out[half * 2 + 1] else WebDesk.Slot())
+    w.get(out[half * 2 + 1])
     w.op(.i64x2_replace_lane)
     w.byte(1)
     w.set(to)

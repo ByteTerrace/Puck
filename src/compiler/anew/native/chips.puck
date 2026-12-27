@@ -35,7 +35,7 @@ export const rows: [Row] = [
   ),
   Row(
     chip = .arm64,
-    // x8 and x13 to x17 are the encoder's, x18 is the system's, x29 and x30 the frame's; v30 and v31 the encoder's.
+    // x8 and x13 to x17 are the encoder's, x18 is the system's, x29 and x30 the frame's; v29 to v31 the encoder's.
     generals = [9, 10, 11, 12, 0, 1, 2, 3, 4, 5, 6, 7, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28],
     vectors = [
       32,
@@ -66,8 +66,7 @@ export const rows: [Row] = [
       57,
       58,
       59,
-      60,
-      61
+      60
     ],
     vector_base = 32,
     vector_bytes = 16,
@@ -78,7 +77,7 @@ export const rows: [Row] = [
 ]
 
 /// The row of [chip].
-export positional fn row(chip: Chip) -> Row { return rows[u8(chip)] else Row() }
+export positional fn row(chip: Chip) -> Row { return rows[u8(chip)] }
 
 /// The places that the words of a call take on [chip], to begin with.
 export positional fn locator(chip: Chip) -> Conventions.Locator {

@@ -1,0 +1,99 @@
+/// Chooses the instructions for numbers of `float32` (`spec/arithmetic.md`), each in a vector register of its own. It
+/// says the step of PIR and no instruction of a processor: the encoder of the processor picks that.
+///
+/// A step costs a few instructions, whatever the function does.
+module IselFloats
+import Kinds
+import Leaves
+import Lir
+import Pir
+
+const most: u64 = 0x7FFFFFFFFFFFFFFF
+
+// A new register for a float.
+positional fn fresh(s: &Leaves.Work) -> Lir.Arg { return s.code.reg(&s.room, true, 8) }
+
+positional fn floated(s: &Leaves.Work, ins: Lir.Ins, uses: [Lir.Arg]) -> Lir.Arg {
+  let made = fresh(&s)
+  s.put(ins, [made], uses)
+  return made
+}
+
+/// [a] and [b] by the step [op]: `add`, `subtract`, `multiply`, `divide`, `least` or `greatest`.
+export positional fn binary(s: &Leaves.Work, op: Pir.Op, a: Lir.Arg, b: Lir.Arg) -> Lir.Arg {
+  return floated(&s, Lir.Ins(op = .float, size = 4, member = u8(rank(op))), [a, b])
+}
+
+/// The step [op] of [a] alone: `negate`, `absolute` or `root`.
+export positional fn unary(s: &Leaves.Work, op: Pir.Op, a: Lir.Arg) -> Lir.Arg {
+  if op == .root { return floated(&s, Lir.Ins(op = .float_root, size = 4), [a]) }
+  if op == .negate { return floated(&s, Lir.Ins(op = .float_bits, size = 4, member = 2), [a]) }
+  if op == .absolute { return floated(&s, Lir.Ins(op = .float_bits, size = 4, member = 1), [a]) }
+  s.refuse(.shader)
+  return a
+}
+
+/// Whether [a] and [b] compare as the step [op] says, as 1 or 0 in a general register. Of a number that is none, only
+/// `unequal` holds.
+export positional fn compare(s: &Leaves.Work, op: Pir.Op, a: Lir.Arg, b: Lir.Arg) -> Lir.Arg {
+  return s.make(Lir.Ins(op = .float_set, size = 4, member = u8(rank(op))), [a, b])
+}
+
+// The float next to the signed word [a] divided by [by].
+positional fn of_word(s: &Leaves.Work, a: Lir.Arg, by: i64) -> Lir.Arg {
+  return floated(&s, Lir.Ins(op = .to_float, size = 4, number = by), [a])
+}
+
+// The float next to the word [a] without a sign. One past the signed words is halved, with its lowest bit kept so that
+// the rounding comes out the same, converted and doubled.
+positional fn of_unsigned(s: &Leaves.Work, a: Lir.Arg) -> Lir.Arg {
+  let half = s.alu(1, 8, s.shifted(1, 8, a, Lir.number(1)), s.alu(4, 8, a, Lir.number(1)))
+  let is_high = Lir.Ins(cond = .above, size = 8)
+  let near = s.select(is_high, a, Lir.number(most), half, a)
+  let made = of_word(&s, near, 1)
+  let doubled = binary(&s, .add, made, made)
+  let flag = s.select(is_high, a, Lir.number(most), Lir.number(1), Lir.number(0))
+  // Chosen by their bits, since no processor here chooses between floats by a test of words.
+  let bits = s.make(Lir.Ins(op = .float_bits, size = 4), [made])
+  let other = s.make(Lir.Ins(op = .float_bits, size = 4), [doubled])
+  let chosen = s.select(Lir.Ins(cond = .unequal, size = 4), flag, Lir.number(0), other, bits)
+  return floated(&s, Lir.Ins(op = .float_bits, size = 4), [chosen])
+}
+
+/// [x], a number of [from], as one of [to] by the step [op], one of which is `float32`. Of a number of two words [high]
+/// is the upper one.
+export positional fn converted(
+  s: &Leaves.Work,
+  op: Pir.Op,
+  from: Kinds.Kind,
+  to: Kinds.Kind,
+  x: Lir.Arg,
+  high: Lir.Arg,
+) -> Lir.Arg {
+  if op == .raw {
+    // The same bits, in the other kind of register.
+    if to == .float32 { return floated(&s, Lir.Ins(op = .float_bits, size = 4), [x]) }
+    return s.make(Lir.Ins(op = .float_bits, size = 4), [x])
+  }
+  if from == .float32 {
+    if to != .float32 { s.refuse(.kind) }
+    return x
+  }
+  if Leaves.is_pair(from) {
+    let made = fresh(&s)
+    s.routine(if from == .i128 then "wide float32_i128" else "wide float32_u128", [x, high], [made])
+    return made
+  }
+  if from == .u64 or from == .ptr { return of_unsigned(&s, x) }
+  if from == .snorm16 {
+    let held = s.extend(x, 2, true, 8)
+    let low = wrap(0u64 - 32767)
+    let near = s.select(Lir.Ins(cond = .less, size = 8), held, Lir.number(low), Lir.number(low), held)
+    return of_word(&s, near, 32767)
+  }
+  if from == .fixed32 { return of_word(&s, s.whole(x, .i32), 1 << 16) }
+  if from == .fixed64 { return of_word(&s, x, 1 << 16) }
+  if from == .unit64 { return of_word(&s, x, 1 << 62) }
+  // A number of 32 bits without a sign has zeros above, so it is the same as a signed word.
+  return of_word(&s, if from == .bool then x else s.whole(x, from), 1)
+}

@@ -10,13 +10,8 @@
 module Testing
 import Writing
 import Core
-import Draft
-import Edges
 import Kinds
-import Modules
-import Operators
 import Texts
-import Types
 
 const nowhere: u32 = Core.nowhere
 

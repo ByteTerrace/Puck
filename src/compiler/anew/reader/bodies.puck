@@ -144,7 +144,7 @@ positional fn nameable(c: &Writing.Writer, found: Writing.Found, node: u32) -> W
 // ---- `let` and `var`
 
 // What the binding [node] gives its name, whose value is [part] and whose `else` is [other].
-positional fn bound(
+positional fn given_to(
   c: &Writing.Writer,
   node: u32,
   part: u32,
@@ -174,7 +174,7 @@ positional fn bind(c: &Writing.Writer, node: u32) {
   if c.s.kind(part) == .Bindings {
     let names = part
     part = c.s.after(node, names)
-    let found = nameable(&c, bound(&c, node, part, c.s.after(node, part), 0, false), part)
+    let found = nameable(&c, given_to(&c, node, part, c.s.after(node, part), 0, false), part)
     Lettings.splits(&c, Settling.load(&c, found, part), names, part, changes)
     return
   }
@@ -193,9 +193,9 @@ positional fn bind(c: &Writing.Writer, node: u32) {
     return
   }
   let is_dropped = c.s.tree.tokens.text(token) == "_"
-  let found = bound(&c, node, part, c.s.after(node, part), type, is_dropped)
+  let found = given_to(&c, node, part, c.s.after(node, part), type, is_dropped)
   if is_dropped { return }
-  let is_sum = Lettings.is_sum(&c, part) else false
+  let is_sum = Lettings.is_sum(&c, part)
   Lettings.names(&c, nameable(&c, found, part), type, node, part, token, changes, is_sum)
 }
 
@@ -415,7 +415,7 @@ positional fn branch_there(c: &Writing.Writer, node: u32, test: u32) {
       else if type != 0 then as_stored(&c, tried, type, part)
       else opened_there(&c, tried, part)
   c.fails = nowhere
-  let is_sum = Lettings.is_sum(&c, part) else false
+  let is_sum = Lettings.is_sum(&c, part)
   Lettings.names(&c, nameable(&c, found, part), type, test, part, token, false, is_sum)
   block(&c, body)
   Branches.leaves(&c, ways)
@@ -747,7 +747,7 @@ positional fn call(
     return ended
   }
   // The arguments are worked out as they are written, whichever parameter each is for.
-  for nth in state.order { argument(&c, &state, nth) }
+  for nth in state.order { argument(&c, &state, sat(u32(nth))) }
   if let ended = Applications.chooses(&c, &state) { return ended }
   for k: u32 in 0..u32(min(length(state.taken), 1 << 16)) {
     let type = Applications.due(&c, &state, k)

@@ -301,7 +301,7 @@ positional fn read_code(
   // The twins come behind the functions of the module.
   w.first_twin = w.functions.count
   w.twins = WebHelps.list(&room, WebLanes.lines)
-  w.twin_names = WebHelps.by_name(&room, w.twins)
+  WebHelps.by_name(&room, w.twins, &w.twin_names)
   let twins = w.twins
   for k in 0..length(twins) {
     let one = twins[k]
@@ -353,7 +353,7 @@ positional fn read_code(
 // Gives the function [at], which is a twin, its code. Few modules ask for more than some of them.
 positional fn write_twin(w: &WebReader.Work, room: &Supplies.Supply, at: u32) {
   let code = stack(Lists.List(u8))
-  WebHelps.write(&room, &code, w.twins, w.twin_names, sat(at - w.first_twin), w.first_twin, false)
+  WebHelps.write(&room, &code, w.twins, &w.twin_names, sat(at - w.first_twin), w.first_twin, false)
   let body = stack(Readers.Reader(rest = code.used()))
   let own = &w.functions.used()[at] else { return }
   own.code = WebBytes.text_of(&body)
