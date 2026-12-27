@@ -100,26 +100,19 @@ positional fn asked(n: &Node, kind: Consoles.Kind, bytes: [u8]) -> [u8]? {
   return none
 }
 
-/// What became of an operation that was handed in.
-export enum Taken: u8 {
-  has = 0              /// The node has it.
-  full = 1             /// It has no place for another one.
-  gone = 2             /// The connection broke. Only [outcome] on another one tells whether the node has it.
-}
-
 /// Hands in the operation [id] of [session] with [steps]. One that the node has already is not done a second time.
 export positional fn run(
   n: &Node,
   id: [u8; Consoles.id_bytes],
   session: [u8; Consoles.id_bytes],
   steps: [u8],
-) -> Taken {
+) -> Consoles.Taken {
   let front = stack([u8; ConsoleWires.front_bytes])
   if length(steps) > Consoles.asked_most { return .full }
   ConsoleWires.put_front(front, u8(Consoles.Kind.run), u32(length(steps)) + 2 * Consoles.id_bytes)
   if n.is_open and n.link.send(front) and n.link.send(id) and n.link.send(session) and n.link.send(steps) {
-    let all = n.hear()
-    if length(all) == 2 and all[0] == u8(Consoles.Kind.run) { return if all[1] == 1 then .has else .full }
+    let taken = Consoles.taken_of(n.hear())
+    if taken != .gone { return taken }
   }
   n.close()
   return .gone
