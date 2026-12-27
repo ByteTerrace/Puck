@@ -9,7 +9,7 @@ import Keys
 import Lists
 import P384
 import Papers
-import Pe
+import Pefile
 import Program
 import Release
 import Sha256
@@ -300,7 +300,7 @@ export positional fn may_release(m: &Program.Program, platform: [u8], host: [u8]
 /// [host] without a signature, and with [version] and [text] unless [version] is empty.
 export positional fn stamped(m: &Program.Program, host: [u8], version: [u8], text: [u8]) -> [u8]? {
   let told = stack(Texts.Writer)
-  let made = Pe.stamp(file = host, version = version, text = text, from = &m.room.from, told = &told) else {
+  let made = Pefile.stamp(file = host, version = version, text = text, from = &m.room.from, told = &told) else {
     return none
   }
   return made
@@ -327,7 +327,7 @@ positional fn host(
       let _ = refused("REL26 the server does not give the Windows host of the release before")
       return none
     }
-    let is_signed = Pe.is_signed(file = held.body)
+    let is_signed = Pefile.is_signed(file = held.body)
     if let was = stamped(&m, held.body, "0.0.0.0", "0.0.0.0") {
       let now = stamped(&m, given, "0.0.0.0", "0.0.0.0") else ""
       if was == now and (not stamping.signs or (is_signed and Signing.is_trusted(&m, held.body))) { return held.body }

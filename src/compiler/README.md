@@ -1,8 +1,8 @@
 # The compiler
 
-It takes modules, tells what is wrong with them, and makes programs of those that are right. It lies in [`anew`](anew),
-one folder for each part. The modules beside that folder are the old checker, by which `puckc-tools` still goes, and what
-both share: grammar, literals, ranges, [PIR](../../spec/pir.md), its verifier and its interpreter.
+It takes modules, tells what is wrong with them, and makes programs of those that are right. It lies in this folder,
+one folder for each part. The modules beside the folders are what the parts share: grammar, literals, ranges,
+[PIR](../../spec/pir.md), its verifier and its interpreter.
 
 ```text
 source -> tree -> READER -> core -> PROVER -> facts -> CHECKS -> STEPS -> PIR -> passes -> TARGETS -> link
@@ -12,16 +12,16 @@ source -> tree -> READER -> core -> PROVER -> facts -> CHECKS -> STEPS -> PIR ->
 
 | Part | Folder | Reads | Writes |
 |---|---|---|---|
-| Reader | [`reader`](anew/reader) | the tree | declarations and core: the program as it was meant, in the types of its source |
-| Prover | [`prover`](anew/prover) | core | facts: what a number can be, which checks hold, how often a loop turns |
-| Checks | [`checks`](anew/checks) | core, facts | lifetimes, effects and secrets, and at the end a look at the machine code for secrets |
-| Steps | [`steps`](anew/steps) | all of these | PIR, the form of the machine level |
-| Passes | [`passes`](anew/passes) | PIR | better PIR |
-| Targets | [`targets`](anew/targets), [`native`](anew/native), [`web`](anew/web), [`shaders`](anew/shaders) | PIR only | code |
-| Link | [`link`](anew/link) | code | a program or a module of a running one |
-| Tests | [`tests`](anew/tests) | blocks | inputs for properties, and the smallest one that fails |
-| Worlds | [`worlds`](anew/worlds) | world files | the plan of a node |
-| Whole | [`whole`](anew/whole) | everything | the order of it all, the store, and the commands |
+| Reader | [`reader`](reader) | the tree | declarations and core: the program as it was meant, in the types of its source |
+| Prover | [`prover`](prover) | core | facts: what a number can be, which checks hold, how often a loop turns |
+| Checks | [`checks`](checks) | core, facts | lifetimes, effects and secrets, and at the end a look at the machine code for secrets |
+| Steps | [`steps`](steps) | all of these | PIR, the form of the machine level |
+| Passes | [`passes`](passes) | PIR | better PIR |
+| Targets | [`targets`](targets), [`native`](native), [`web`](web), [`shaders`](shaders) | PIR only | code |
+| Link | [`link`](link) | code | a program or a module of a running one |
+| Tests | [`tests`](tests) | blocks | inputs for properties, and the smallest one that fails |
+| Worlds | [`worlds`](worlds) | world files | the plan of a node |
+| Whole | [`whole`](whole) | everything | the order of it all, the store, and the commands |
 
 ## Rules
 
@@ -46,7 +46,7 @@ choice by a secret into a branch, drops an `erase` or gives another number.
 
 ## Targets
 
-x86-64, ARM64, WebAssembly and shaders are equals. Nothing in front of [`Targets`](anew/targets/targets.puck) knows which
+x86-64, ARM64, WebAssembly and shaders are equals. Nothing in front of [`Targets`](targets/targets.puck) knows which
 one it is for: what differs is a function or a number of its row. Each target answers each step of PIR in a `match` without
 `else`, so a step that somebody adds is missing in all of them until it is written, and all give the same result to the bit.
 The order of memory is what PIR says, and not what one processor happens to do.

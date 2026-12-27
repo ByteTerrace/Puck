@@ -5,12 +5,12 @@ and `puckc help <command>` for the arguments, defaults and limits of one command
 Use `-h` or `--help` alone or immediately before or after a command for the same page.
 The [command table](commandline.puck) supplies the options for help and argument checking.
 Each command has a module here. The compiler itself is in
-[src/compiler](../compiler/sessions.puck). See [language rules](../../spec/lang.md),
+src/compiler. See [language rules](../../spec/lang.md),
 [programs checked as cases](../../cases/README.md), [product keys](../../spec/plan.md#1-products-and-their-keys)
 and the [seed](../../bootstrap/seed/README.md), with which a checkout begins.
 
-In the seed this program is `puckc-tools`, and `puckc` is that of the [new compiler](../compiler/anew/whole/commanding.puck),
-which does `check`, `link`, `build`, `compose`, `run`, `states` and `explain` itself. It [hands on](../compiler/anew/whole/forwarding.puck)
+In the seed this program is `puckc-tools`, and `puckc` is that of the [new compiler](../compiler/whole/commanding.puck),
+which does `check`, `link`, `build`, `compose`, `run`, `states` and `explain` itself. It [hands on](../compiler/whole/forwarding.puck)
 all other commands, and each of these with an option that it does not have yet.
 
 ## Choosing a command
@@ -40,9 +40,9 @@ A rejected invocation does no work. `format`, `check --fix`, `check --update-cas
 
 If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in
-the checker in [Reasons](../compiler/checker/reasons.puck).
+the checker in Reasons.
 
-`check --each` gives its files to [processes of puckc itself](each.puck), one for each core
+`check --each` gives its files to processes of puckc itself, one for each core
 or as many as `--cores` says. A fault that ends puckc on one file so ends one of these:
 that file fails with the code of the process and the line of the fault, the others are
 checked, and the command ends with 1. [Cases](../../cases/README.md#how-they-run) shows
@@ -74,7 +74,7 @@ When a module fails, it shows nothing to those that import or name it. They are 
 is told, and what only follows from the missing module is passed over.
 An ordinary check stops at the first fault of an item. Only a failed item is checked
 again to write messages while its names and proofs are available. Keep the words and
-edits together by subject, as in [TellRanges](../compiler/checker/tell_ranges.puck).
+edits together by subject, as in TellRanges.
 
 [Files](../compiler/files.puck) owns one arena per source. Preorder makes each subtree
 a contiguous interval. Index side tables by the same node numbers.
@@ -82,7 +82,7 @@ Keep the assembler, decoder and listing on the same [instruction table](../compi
 
 ## Memory that is given back
 
-`PUCK_MEMORY=1` tells what the [memory](memorymap.puck) of a command holds after each phase.
+`PUCK_MEMORY=1` tells what the memory of a command holds after each phase.
 
 The checker refuses a view that is used after its memory was [given back](../../spec/lang.md#functions-that-give-memory-back),
 where it can trace it. A read that it cannot trace, such as one through an address, is often silent, since another
@@ -107,7 +107,7 @@ command that asks for more is refused like one without memory. It says what held
 reserves it. With `PUCK_GUARD=1` the addresses that closed arenas have used count too, since nobody gets them again.
 Arenas begin with 1 MiB at most there.
 
-A command over many programs lets each go ([`Symbols.let_go`](../compiler/symbols.puck)) once its pages have what they
+A command over many programs lets each go (`Symbols.let_go`) once its pages have what they
 need. Keep what a later step reads as text or numbers of its own, not as a view into a session.
 
 ## Several agents on one machine
@@ -137,8 +137,8 @@ sources as they are named from there are part of what is compared. Any number of
 
 A command works on one thread for each core of the machine, or on as many as `--cores` says, up to all threads of the
 processor: with twice as many as there are cores each core has two. It checks
-modules [at the same time](../compiler/sessions.puck), each once all that it needs is checked, and settles their lines
-with `=>` side by side. `check` also [tries their blocks](../compiler/trial_crews.puck) that way. Each thread more
+modules at the same time, each once all that it needs is checked, and settles their lines
+with `=>` side by side. `check` also tries their blocks that way. Each thread more
 takes memory for the modules that are under way: linking the compiler takes about 410 MB on one core, 540 MB on four
 and 710 MB on eight, and a check of the library with an empty cache 110, 230 and 380 MB. A check of the compiler with
 all its blocks takes 0.7, 1.1 and 1.5 GB, and with `--platform web` 1.1, 1.9 and 2.6 GB. So give each of several agents its
@@ -169,7 +169,7 @@ callee changes. See [how to read estimates](../../spec/budget.md#reading-an-esti
 ## Measuring
 
 `puckc measure` times the call of a [`workload`](../../spec/lang.md#what-a-function-usually-gets) on the processor
-that it runs on, beside what the [price model](../compiler/costs.puck) says of the same machine code. Name
+that it runs on, beside what the price model says of the same machine code. Name
 `Module.function` for its blocks, a module or a path for all of theirs. `--compare-function Module.other` times the same
 calls of a second function of that module, and `--lines` the two sides of each line with `=>` behind what is named,
 with inputs that meet its condition.
@@ -189,7 +189,7 @@ that wait for their mask.
 taken in a new order, so a drawn length is guessed wrong far more often than in a program, where every second call has
 the length of the one before. The lengths came from a compiler whose three functions also wrote theirs down.
 
-[Probes](../compiler/probes.puck) puts each function into two loops. In one no call waits for another, and nothing
+Probes puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
 cases are those of the block, drawn once and taken in a new order in every pass, since a processor learns jumps
 that come again. Their records are written and read once before each loop, and are no more than the first cache holds
@@ -204,7 +204,7 @@ counters and the first turns count for nothing. `empty` is the same sample of a 
 calls that wait of one that gives its first argument back: the call, the loads of the arguments and the way from an
 answer to the next arguments. It is printed and taken off, and the price of the model stands beside what is left. For
 calls that do not wait that is the price of a turn of the same loop, whose calls overlap, less that of the loop around
-nothing ([`Costs.overlapped`](../compiler/costs.puck)): a time between two calls, and not the time of one until it is
+nothing (`Costs.overlapped`): a time between two calls, and not the time of one until it is
 done, which the price model tells and which is longer. For calls that wait it is the time from one answer to the next.
 The ratio of the two is only told on the processor that the model has, in cycles of its core. Where no sample is left,
 or the middle one lies under the least that a call takes, so that twice the calls did not take twice as long, the
@@ -300,7 +300,7 @@ alone, and `reached_bytes` those with all that it calls. The `isa` field identif
 
 ## Where the time goes
 
-`puckc profile` [looks](profiling.puck) about every millisecond where each thread of a run is, and tells how often it met
+`puckc profile` looks about every millisecond where each thread of a run is, and tells how often it met
 each function and each line of the source:
 
     puckc profile worlds/nightshift
@@ -341,7 +341,7 @@ The host and the node come from the checkout above the current folder, or else a
 line of a run names that folder and the digest of the host, so start each side of a comparison in its own.
 Use separate output directories for unrelated runs with the same world names.
 Resume from the checkpoint’s plan. On edits migrate from what the node
-[actually runs](running.puck). A refused field never enters the lineage
+actually runs. A refused field never enters the lineage
 and needs no retirement. Keep the previous plans and layouts through failed
 builds, restarts and momentarily empty files.
 
@@ -398,13 +398,13 @@ for code:
 | `check` | `folder`, `root`, `paths`, `links`, `fix`, `trace`, `each`, `passes`, `invited`, `scribble`, `platform`, `reference`, `wait_ms` | With `links`, reports broken links in `said`. For sources, `diagnostics` lists each problem and any suggested edits. |
 | `puckc` | `folder`, `words`, `wait_ms` | Does any other command, one word in each element of `words`. |
 
-Each call says the `folder` that it works in, so one server is enough for all worktrees. A [command](mcpcommands.puck)
+Each call says the `folder` that it works in, so one server is enough for all worktrees. A command
 writes and removes nothing outside of that folder but what is cached, except that `worktree` makes its folder beside the
 checkout. `--in <dir>` and `--within <dir>` do both on a command line. With `root`, the paths are the folders in which
 modules are looked up. `wait` with `cancel` ends a command that writes no sources. Longer answers than 40,000 bytes name
 the file with the rest.
 
-`rename`, `change`, `move` and `ask` are done by a [process](mcpworkers.puck) that stays as long as the session, one for
+`rename`, `change`, `move` and `ask` are done by a process that stays as long as the session, one for
 each of up to four folders. It keeps the programs that it has read, so only what changed is looked at again.
 
 And these are for worlds:
@@ -461,7 +461,7 @@ the mouse work too. A world goes on from its save on the next visit. `?play=pinb
 
 A change of the text beside the picture goes into the world that plays, as with `puckc run`, and its state stays. The page
 starts `puckc run` with the first change and gives it the word `--joins`, which only a page takes: the world plays already,
-and the edit begins from the plan that the [log](running.puck) says it plays, whether it has a save or not. The
+and the edit begins from the plan that the log says it plays, whether it has a save or not. The
 line below takes the commands of `puckc` over the sources in the page, such as `check --fix worlds/pinball`,
 `ask Lists`, `run worlds/slice --ticks 600` or `why worlds/slice shape.pos --tick 5 --seed 7`. `show <path>` prints a
 file that one of them wrote.
@@ -475,7 +475,7 @@ twice, and what a pass reads six times more, once for each pass that reads it.
 `puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a
 program for one. No browser is needed to try them: `check --platform web` runs each test as WebAssembly too, `states` plays
 every world as that, and so do `run --platform web` and, for browsers with wide arithmetic, `run --platform web --isa upper`. What passed
-as machine code and what passed as WebAssembly is [cached](../compiler/cache/cached_trials.puck) apart, so a change of
+as machine code and what passed as WebAssembly is cached apart, so a change of
 one back end tries only that.
 
 `check --passes` also has the interpreter run what the [passes](../../spec/pir.md#312-one-of-many-ways) make of each block,
@@ -486,12 +486,12 @@ there. A claim that no jump rests on can be false on a way that is not taken, wh
 reads what it is about. The run of that input ends there, and nothing behind the claim is compared, which it says too: of
 all sources, worlds and cases that is so for seven blocks: four of
 [loops-over-each-kind.puck](../../cases/loops-over-each-kind.puck) that ask for the top bits of numbers, and three of
-[the price model](../compiler/costs.puck).
+the price model.
 Without anything kept it takes many times as long as `check`.
 
 Plain `check` tries the blocks with the code that the limits of the inliner give: that the sources do what they say, on
-every processor. A linked program and an image also have the copies that the [price
-model](../compiler/invited.puck) puts in the place of calls. `check --invited` tries the blocks with these, and what
+every processor. A linked program and an image also have the copies that the price
+model puts in the place of calls. `check --invited` tries the blocks with these, and what
 passed so is cached apart. It is for changes of the compiler, and before a merge.
 
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
@@ -511,7 +511,7 @@ before a merge.
 
 `puckc hand <path>` writes what a random player does as a replay. Each `--random-seed` is one, and `--mood` says how wild it
 is: `calm`, `eager` or `frantic` ([Hands](../std/trials/hands.puck)). With `--watch <Module.field>` it plays the world
-with `--seeds` of them, from their reports through the drivers and the seat, and [reads](fieldtimes.puck) that field
+with `--seeds` of them, from their reports through the drivers and the seat, and reads that field
 after each tick. Where it moves, the world plays once more with the same seed and without anybody. The command names each
 hand with which the field is something else after the same tick, and says the first such tick, what both hold there, and
 when a fault took itself back. So a clock is no find, and a fault of one tick is. A field of more than about 200 KiB is refused:
@@ -527,24 +527,24 @@ does not end, or whose log names no recording, is named too, and the command lea
 
 ## What a save does again
 
-`run` keeps the [session](../compiler/sessions.puck) of the last save. The next one takes
+`run` keeps the session of the last save. The next one takes
 from it each module that would come out the same: its text is, and so is every interface that the
 checker looked into and all code that its constants ran. The value of a constant that an interface shows
-counts only where the text [names it](../compiler/shown_constants.puck). A module that is checked again and shows
+counts only where the text names it. A module that is checked again and shows
 what it showed before stops the change there.
 
-Another process takes the modules from [files](sessioncache.puck) in `<out>/cache`, or in the
+Another process takes the modules from files in `<out>/cache`, or in the
 [folder that several trees share](#several-agents-on-one-machine): `compose`, `build`, `run`,
 `why` do, and `link` in the folder of what it writes. `check`,
 `ask --code` and the commands that look for names have theirs in `out/cache` of the checkout,
 wherever they run. The file of a module is
-[the memory that it lies in](../compiler/cache/cached_modules.puck), with a digest of the compiler, the text and
+the memory that it lies in, with a digest of the compiler, the text and
 all that the checker read of others. Only the compiler that wrote it can read it. A module with tests
 that a command was asked for is checked once more with them.
 `check --each` caches only what the cases import or name, and `seed` takes nothing.
 
 That a line with `=>` holds is cached by itself, in the file `lines` for all modules and commands. Its
-[key](../compiler/cache/cached_proofs.puck) covers all that this follows from: the code of both sides, of `when`
+key covers all that this follows from: the code of both sides, of `when`
 and of all that they call, what is known of the parameters, and the prover. A comment, another name or
 another file asks nothing again, and an edit asks only about the lines that reach it. That a line does
 not hold is never cached, so each check finds it out and says so. A proof is checked when it is found.
@@ -555,7 +555,7 @@ too much is not cached: each check judges the price that it finds.
 ### What a check does again
 
 `check` caches for each file that nothing is wrong with it, with its blocks counted and what was remarked on it, in the
-file `verdicts`. The next one looks at the texts first. A file whose [stamp](../compiler/anew/whole/verdicts.puck) is there is not
+file `verdicts`. The next one looks at the texts first. A file whose [stamp](../compiler/whole/verdicts.puck) is there is not
 read, not proved and not tried, and what is said of it is said again. With nothing changed no file is read at all.
 
 A stamp covers the whole puckc, the processor, the text of the file itself, and the code of all that it leads to: what its code
@@ -600,7 +600,7 @@ file that is damaged counts as empty.
 and the compiler. No other command asks for these.
 
 Behind the lines with `=>`, `proofs` counts the calls of the functions that have such a line, in the code that
-[Swaps](../compiler/swaps.puck) sees: each version of a function is there, and no function stands in another yet. That
+Swaps sees: each version of a function is there, and no function stands in another yet. That
 is the code of each module with all versions that it has, whether a program calls them or not, and without its blocks. A
 column says what became of a call: a line was `used`, it is `gone` with a call that read it, or why it stayed. Of
 several lines the one counts that came furthest:
@@ -614,13 +614,13 @@ several lines the one counts that came furthest:
 - `dear`: all holds, and the right side costs more with what is known there. `unpriced`: the model has no price.
 - `shader`: the call stands in code for shaders, which no line changes.
 
-The pass itself notes this while it decides, if [asked](../puckc/arrows.puck), so the count is what the compiler does.
+The pass itself notes this while it decides, if asked, so the count is what the compiler does.
 With `--calls` each call has a line with its place and with what the pass knows there, such as
 "needs `(b & (b - 1)) == 0`, known: `b` in 1..=4096".
 
 `proofs --passes [<path>...]` asks something else: of each function in these sources, or in the library, whether what
-[the passes](../../spec/pir.md) leave gives the same as the code that the checker made, [for every
-input](../compiler/pass_proofs.puck) there is. It is for changes of a pass. Trials run a block for some inputs, and
+[the passes](../../spec/pir.md) leave gives the same as the code that the checker made, for every
+input there is. It is for changes of a pass. Trials run a block for some inputs, and
 this one goes through both versions with bits that nobody knows. What a step claimed before the passes is known then.
 What a step claims behind them has to follow, as machine code trusts it. A mistake is told with an input that shows it,
 once the interpreter has run both with that, and makes the exit code 1:
@@ -661,7 +661,7 @@ function and the byte of its code that calls for it: `reveal` of a source is a c
 whole. `puckc ask <function> --code` shows that byte under its line.
 
 With `link --isa upper` all code of the program is that of ISA 2, which `link` else leaves out: it makes one image for every
-processor. Such a program [begins](../compiler/programs.puck) with code of ISA 1 that asks for all that ISA 2 needs. Where
+processor. Such a program begins with code of ISA 1 that asks for all that ISA 2 needs. Where
 the processor or its system lacks something, it says what on stderr and ends with 1. So a program made by hand can run
 the code that `check` tries for that target.
 
@@ -677,8 +677,8 @@ took longest, without the time for their lines with `=>`, which hangs on how man
 processes it started and how many files one ended, and how many marks and bytes of records there were. Images of
 several modules are made at the same time, each on a thread of its own, so their parts together can take longer than
 the edit. Each has only its own functions from the last build, and none that another image makes just then. The
-machine code of the functions that an image or a program has to make is [made on several
-threads](../compiler/code_ahead.puck) too. What comes out never hangs on how many there are, and neither does what is
+machine code of the functions that an image or a program has to make is made on several
+threads too. What comes out never hangs on how many there are, and neither does what is
 cached: `puckc hashes` links the compiler once on several cores and once on one, and `--cache-verify` with `--cores 1`
 finds out again what more of them cached. `--cache-verify`, or `PUCK_CACHE=verify`, checks every module, proves and
 prices every line, tries every block and makes every program, image, function and shader again that was cached, and
@@ -687,19 +687,19 @@ stops at the first that differs: then a key leaves something out. A result that 
 comparison works: it does what `--cache-verify` does and changes one word of the first result that it takes, of a
 trial by its code and of one by its texts with `check` and of a line with `link`, so it has to stop, and says so too
 if there was none to change. Neither can find anything in a folder with nothing in it. `puckc edits` makes edits of
-[20 kinds](varied.puck) in a program, saves each, and compares it with a full build. Taking an edit back is the first
+20 kinds in a program, saves each, and compares it with a full build. Taking an edit back is the first
 save of a new process. Its counts say what a save did, and how much of that came out as something else. `--random-seed`
 repeats a run. A module that was cached has no types and no shown interfaces any more: take what a later step needs of
 these while it is checked.
 
 `puckc states` plays each world four times: as machine code, as both [forms](../../spec/web.md#4-modules) of
-WebAssembly that became machine code again ([WasmReader](../compiler/wasm_reader.puck)), and as code for every x86-64
+WebAssembly that became machine code again (WasmReader), and as code for every x86-64
 while the node goes back every few ticks and plays them once more, as it does [after a
 fault](../../spec/plan.md#a-tick-that-fails). In the first three ways it plays
 each [replay beside a world](../../spec/input.md#a-test-of-a-world), and looks at what [a replay that somebody
 watches](../../spec/input.md#what-a-watched-replay-may-leave) leaves in a store, and that none plays [without its
 data](../../spec/input.md#data-of-a-replay). It then asks whether a world is
-[one thing everywhere](../../spec/plan.md#2-one-world-everywhere) ([OneWorld](oneworld.puck), alone with `--one`): one plan
+[one thing everywhere](../../spec/plan.md#2-one-world-everywhere) (OneWorld, alone with `--one`): one plan
 for Windows, Linux and a page, the same [rules](../../spec/plan.md#the-rules) by the compiler of the seed, after an edit
 that is undone and after new names that only the source has, other rules after an edit of what the world does, one chain
 and state after each tick whatever the code is made for, saves that go on with other code, and the same budgets refused
@@ -752,8 +752,8 @@ Use `--compare-path abc` for a folder called `abc` and `--compare-seed abc` for 
 `rename`, `move` and `change` take paths with `--and` between programs, or `--root <file>` and the folders in which
 its modules are looked up. Of two modules of one name the one in the earlier folder counts.
 
-They [keep](keptprograms.puck) what each name stood for when its module was right last. A mistake elsewhere stops no
-rename: it writes the places of which it is [sure](namings.puck), and lists those that it left because nobody can say
+They keep what each name stood for when its module was right last. A mistake elsewhere stops no
+rename: it writes the places of which it is sure, and lists those that it left because nobody can say
 now what they stand for. If nothing else in reach has the new name, only names can change, and nothing is checked
 again. Else those modules are checked in which the new name can mean something else, and the PIR of their functions has
 to be the same up to names, as for each move. That excludes stop messages, links, test blocks and machine code. `move`
@@ -790,16 +790,16 @@ outside `.puck` files separately.
   past a loop’s head: a loop entered further in would have two.
 - **Comparisons.** Reverse the branch on the original result. Opposite
   ordered relations are both false for NaN.
-- **Constants.** Restrict [constant folding](../compiler/worked.puck) to
+- **Constants.** Restrict constant folding to
   simulation calls. Node code can query the processor.
-- **Several cores.** [Split](../compiler/shares.puck) runs before inlining, so the
+- **Several cores.** Split runs before inlining, so the
   function of a range is inlined, priced and cached like any other. A pass that
   follows it may not assume that a `stack` buffer is untouched by a call that
   does not get its address: the context hands addresses on.
 - **Addresses.** Fold narrower arithmetic into a 64-bit address only
   when it cannot wrap. Views may overlap. Preserve [load order](../compiler/joins.puck)
   and the width of each read, but for the vector lanes that
-  [packed.puck](../compiler/packed.puck) reads or writes as one access
+  packed.puck reads or writes as one access
   ([PIR §3.4](../../spec/pir.md#34-words-that-threads-share)). Read no byte
   the program does not. Only `lookup` proves a read stays in an
   immutable table.

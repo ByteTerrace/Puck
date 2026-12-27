@@ -9,7 +9,7 @@ import FileSystem
 import Lists
 import Os
 import Paths
-import Pe
+import Pefile
 import Program
 import Supplies
 import SystemErrors
@@ -234,10 +234,10 @@ positional fn signed(m: &Program.Program, name: [u8], program: [u8], by: &Settin
   if end.code != 0 { return failed(name, "REL28 SignTool failed and said:\n", said.used()) }
   let now = read_back(&m, path, &why) else { return failed(name, "cannot read the signed program: ", m.reason(&why)) }
   let told = stack(Texts.Writer)
-  let bare = Pe.stamp(file = now, version = "", text = "", from = &m.room.from, told = &told) else {
+  let bare = Pefile.stamp(file = now, version = "", text = "", from = &m.room.from, told = &told) else {
     return failed(name, "REL28 SignTool made another program", "")
   }
-  if not Pe.is_signed(file = now) or bare != program { return failed(name, "REL28 SignTool made another program", "") }
+  if not Pefile.is_signed(file = now) or bare != program { return failed(name, "REL28 SignTool made another program", "") }
   let status = trust(&m, path)
   if status != 0 {
     let code_bytes = stack([u8; 4])

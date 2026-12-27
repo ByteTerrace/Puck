@@ -30,7 +30,7 @@ uses stored endpoints. Clamping before or after one rounding gives the same resu
 A lane stays exact through sums, products, negation, `abs`, `min`, `max`,
 `clamp`, either branch of `if`, constant division and the `sum` of lanes. An `else` behind the whole
 changes nothing in that, also where a branch can fail.
-[Formula limits](../src/compiler/checker/formulas.puck) include the rounding
+Formula limits include the rounding
 step. At the finest common scale, the largest magnitude allowed by the
 ranges must fit 256 bits. For `floor` and `round`, include 1 as well.
 
@@ -111,8 +111,8 @@ Apply operations and conversions lane by lane. See [vector comparisons](lang.md#
 | `raw` / `unit_from_raw` | `unit64` ↔ `i64` unchanged |
 | `raw` / `float32_from_raw` | the 32 bits of a `float32` as a `u32`, and back, unchanged; non-`sim` only |
 | [decimal text](../src/std/text/decimals.puck) of any length, with a point and an exponent → any number | `Decimals` returns the exact whole number, `RNE(d × S)` for fixed point, or the nearest number of IEEE 754 with ties to even. Out of range is none. |
-| stored `fixed64` → `unit64` / reverse | [Source](../src/compiler/checker/fixed.puck) must prove `−131072 ≤ raw ≤ 131071`. [PIR](../src/compiler/evaluator.puck) shifts left 46 and saturates. The reverse gives `RNE(raw / 2^46)`. |
-| integer `i` → `unit64` | [Source](../src/compiler/checker/numbers.puck) requires `−2 ≤ i ≤ 1` (`R001`). The [evaluator](../src/compiler/evaluator.puck) clamps `i × 2^62` to signed 64 bits. |
+| stored `fixed64` → `unit64` / reverse | Source must prove `−131072 ≤ raw ≤ 131071`. [PIR](../src/compiler/evaluator.puck) shifts left 46 and saturates. The reverse gives `RNE(raw / 2^46)`. |
+| integer `i` → `unit64` | Source requires `−2 ≤ i ≤ 1` (`R001`). The [evaluator](../src/compiler/evaluator.puck) clamps `i × 2^62` to signed 64 bits. |
 | `fixed32` → `fixed64` / `fixed64` → `fixed32` | sign-extension (exact) / `S_31(raw)` |
 | integer `i` (any width) → `fixed64` / `fixed32` | `S_63(i × 2^16)` / `S_31(i × 2^16)` |
 | fixed point → integer `T`, `round` / `floor` | `RNE(raw / S)` / `floor(raw / S)`. The context supplies `T` (default `i64`). Prove the result fits (`R007`) or round to `i64` before `wrap` or `narrow`. |
@@ -174,7 +174,7 @@ it as `shl` where the exact result is proved to fit and as `shl.wrap` elsewhere.
 | `mul.wide a b` | PIR multiplies matching 64-bit integers exactly in 128 bits. |
 | `clmul a b` | The carryless `u64 × u64 → u128` product is the XOR of `a × 2^i` for each set bit `i` of `b`. It is below `2^127`. |
 | `crc32 h x` | Update raw `u32` CRC-32C state with `u64 x`, low byte first, without inversion. Start at `r = x xor h`. Repeat `r = (r >> 1) xor (if (r & 1) != 0 then 0x82F63B78 else 0)` 64 times. |
-| `hash a … s` | [Pack](../src/compiler/checker/hash_steps.puck) lanes in order into little-endian `u64` words, starting a new word when a piece cannot fit. Booleans take one byte. Both floating zeros encode as zero. `float16` widens to `float32`. `snorm16` contributes four bytes after conversion to `fixed64`. From `h = s` (zero by default), apply [`h = MulCrc.fold_word(word, h)`](../src/std/hashing/mul_crc.puck) per word, including one zero word for empty input. Tables read only the high 32 bits. |
+| `hash a … s` | Pack lanes in order into little-endian `u64` words, starting a new word when a piece cannot fit. Booleans take one byte. Both floating zeros encode as zero. `float16` widens to `float32`. `snorm16` contributes four bytes after conversion to `fixed64`. From `h = s` (zero by default), apply [`h = MulCrc.fold_word(word, h)`](../src/std/hashing/mul_crc.puck) per word, including one zero word for empty input. Tables read only the high 32 bits. |
 | `rank a` | A `u64` in the order of the type of `a`. Unsigned integers keep their value, `bool` gives 0 or 1, and an enum its number. A type with a sign, also `fixed64` and `unit64`, has the sign bit of its bits turned, and a `fixed32` is widened to `fixed64` before that. So the least signed integer and the least `unit64` give 0, the least `fixed64` gives 1 and the least `fixed32` 2^63 − 2^31 + 1. |
 | `bits.deposit a m`, `bits.extract a m` | For matching `u32` or `u64`, deposit sends bit `k` to the `k`th lowest set bit of `m`. Extract reverses the mapping. Other bits are zero. |
 | `add.carry a b c`, `sub.borrow a b c`, `mul.carry a b` | Return the low bits of `a + b + c`, `a − b − c` or `a × b` for two `u32`, `i32`, `u64` or `i64` of one type, and whether the exact result falls outside that type. Carry and borrow are `bool` in both directions. |
@@ -207,12 +207,12 @@ timeless:   c = (low32(j >> 2), high32(j >> 2), 0, s)       for j in u64
 
 [Origins](../src/std/contracts/origins.puck) makes both. The node gives it the [WorldId](input.md#1-identities)
 and the instance's oldest [plan key](plan.md#the-rules-section-in-order).
-The [compiler](../src/compiler/checker/draws.puck) gives it the source's oldest
+The compiler gives it the source's oldest
 name and `begin`, `tick` or the script's oldest name. For a timeless source
 the block name is empty. The tick comes from [TickEnv](abi.md#entry-points).
 Examples use `SHA-256("example")` and the module name.
 
-The [sequential counter](../src/compiler/checker/draws.puck) faults
+The sequential counter faults
 before incrementing 2³² − 1. Receiver scripts partition the index by struct
 number `k`, giving `j = 65536 k + count`. Count 65535 faults. This permits
 65,536 receivers with independent per-tick draws. Timeless draws remain indexed.

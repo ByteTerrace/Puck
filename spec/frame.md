@@ -48,14 +48,14 @@ and has finished using wait semaphores by queue or device idle.
 
 ## 2. The GPU subset
 
-[ShaderRules](../src/compiler/shader_rules.puck) checks emitted modules (`FRM01`).
+ShaderRules checks emitted modules (`FRM01`).
 
 Target 1 uses SPIR-V 1.6, `Shader`, `Logical` addressing and `GLSL450`.
 List all referenced globals, including push constants, on the single entry
 `main`. A push block has at most 128 bytes (`FRM03`). Require `shaderInt64` for `Int64`. A program that is refused, also
 for what follows, is logged (`FRM10`), and the one before it is drawn on.
 
-[Allowed instructions](../src/compiler/spirv.puck) exclude calls that can lose
+Allowed instructions exclude calls that can lose
 a device, function arrays that can spill and signed remainder instructions
 with unreliable negative operands. See [lowering](pir.md#6-lowering-to-spir-v).
 
