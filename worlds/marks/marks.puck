@@ -7,7 +7,9 @@
 /// What it is hard on: chance and bits. Three strips are on offer, drawn by weights that the player moves by melting
 /// what is of no use. Each draw is made a second time and each choice worked out a second way, each window is turned
 /// one by one beside the marks that light it, and all sheets are counted. `Marks.wrong` says what did not hold, and
-/// `marks.roll(draws = 1048576)` has as many draws more in each tick, whose counts are held against the weights.
+/// `marks.roll(draws = 1048576)` has as many draws more in each tick, whose counts are held against the weights. A draw
+/// takes 15 ns on the laptop with the least card. So the whole dial is 16 ms a tick, the slowest 17.6, and there the
+/// draws give in. At rest a tick takes 3.4 us.
 module Marks
 import Bits
 import Gamepads
