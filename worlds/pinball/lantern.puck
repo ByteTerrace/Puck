@@ -1002,12 +1002,18 @@ pass cabinet: graphics(screen) {
     if row == 6 { label = if paired then 14 else if shown(game.now.lamps) == Eclipse.both_lit then 16 else 6 }
     if row == 7 and paired { label = 15 }
     if row == 10 { label = if shown(game.now.stock) == 0 then 17 else if playing then 18 else 10 }
+    let since = since_cut(now = shown(game.now.ticks), parted = shown(game.parted), lost = shown(game.lost))
     if row == 11 {
-      if shown(game.ahead) == 0 { label = 24 } else if shown(game.lead) != 60 { label = 25 }
+      if since < stays {
+        label = 26
+      } else if shown(game.ahead) == 0 {
+        label = 24
+      } else if shown(game.lead) != 60 {
+        label = 25
+      }
     }
     if row == 12 {
-      let since = since_cut(now = shown(game.now.ticks), parted = shown(game.parted), lost = shown(game.lost))
-      if shown(broke) { label = 19 } else if since < stays { label = 26 } else if since < 30 { label = 20 }
+      if shown(broke) { label = 19 } else if since < 30 { label = 20 }
     }
     // The lowest button is named as on what the player has in hand.
     if row == 9 {

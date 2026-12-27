@@ -26,11 +26,11 @@ copy of it, played on by the same solver as if no hand moved any more, 60
 ticks ahead of the table. The beads on its string are where the balls will
 be, one for every fourth tick. A string has the colour of its ball. Large and
 full is soon, small and pale is late. A new arrival starts a new string even
-if it occupies the same slot. The sign above the toy shows the actual lead
-in ticks when it differs from one second.
+if it occupies the same slot. The sign above the toy says how many ticks
+it is ahead, when that is not a second.
 
 When a hand moves, that future is gone. A visible string longer than eight
-ticks stays intact for ten ticks and goes pale. Its beads fall as the new
+ticks stays intact for ten ticks under the sign `OLD FUTURE` and goes pale. Its beads fall as the new
 string appears. The toy begins again from the
 table, eight ticks in each tick, until it is a second ahead. The key in its
 side whirls meanwhile. That tick had no promise, so `CAME TRUE` leaves it out.
