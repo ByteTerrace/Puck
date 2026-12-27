@@ -31,6 +31,7 @@ export enum Kind {
   grid
   wall
   fuel       /// The cells in a socket, with the surge that was due.
+  depot
   patrol
   bite
   warmth     /// The keeper's heat.
@@ -92,6 +93,9 @@ export state {
   was_fuel: [u8 in 0..=2; 6]
   was_heat: u32 in 0..=warmest = warmest
   was_used: u32 = 0
+  held: bool = false
+  crates: [u32 in 0..=5; 3] = [5, 5, 5]
+  refills: u32 = 0
   was_broken: u32 = 0
   was_rounds: u32 = 0
   was_age: u32 = 0
@@ -202,6 +206,59 @@ fn report(own: &State, kind: Kind, a: u32, b: u32, got: i64, need: i64) {
       permitted = need,
     )
   }
+}
+
+// The three depots refill before the walk, even during a blackout with ten times as many surges.
+fn supply(
+  own: &State,
+  age: u32,
+  at: fixed64x2,
+  carrying: u32 in 0..=4,
+  stock: [u8 in 0..=5; 3],
+  credits: u32,
+) -> u32 in 0..=4 {
+  var bag: u32 in 0..=4 = carrying
+  if age == 0 { own.refills = 0 }
+  for i in 0..3 {
+    var n: u32 in 0..=5 = if age == 0 then 5 else own.crates[i]
+    if age % 900 == 0 and n < 5 { n += 1 sat(own.refills += 1) }
+    let crate = Stores.depots[i]
+    if age > 0 and bag < 4 and all(abs(at - crate) <= 1) and Greenhouse.reaches(at = at, crate = crate) {
+      let taken = min(n, 4 - bag)
+      n -= taken
+      bag += taken
+    }
+    own.crates[i] = n
+    if n != stock[i] { own.report(kind = .depot, a = i, b = age, got = stock[i], need = n) }
+  }
+  if credits != own.refills { own.report(kind = .depot, a = 3, b = age, got = credits, need = own.refills) }
+  return bag
+}
+
+example {
+  let own = stack(State)
+  let stock = stack([u8 in 0..=5; 3])
+  stock[0] = 1
+  stock[1] = 5
+  stock[2] = 5
+  own.supply(age = 1, at = (2.5, 5.5), carrying = 0, stock = stock, credits = 0) == 4
+  own.fault.kind == .clear
+  own.supply(age = 900, at = (8, 5), carrying = 4, stock = stock, credits = 0) == 4
+  own.fault.kind == .depot and own.fault.subject == 0 and own.fault.permitted == 2
+}
+
+fn deliver(own: &State, i: u32 in 0..6, before: u32 in 0..=2, got: u32, available: u32 in 0..=4) -> u32 in 0..=2 {
+  let taken = min(available, 2 - before)
+  let need = before + taken
+  if got != need { own.report(kind = .fuel, a = i, b = available, got = got, need = need) }
+  own.was_fuel[i] = need
+  return taken
+}
+
+example {
+  let own = stack(State)
+  own.deliver(i = 2, before = 1, got = 1, available = 4) == 1
+  own.fault.kind == .fuel and own.fault.permitted == 2
 }
 
 // Count raw travel independently of Rates and of the patrol's stored direction.
@@ -359,6 +416,12 @@ tick {
   let runs_out = was_age == 18000 and shift.age == 18000 and shift.rounds != was_rounds
   let is_played = not runs_out and (shift.phase == .working or shift.rounds != was_rounds)
   var is_bitten = false
+  var bag: u32 in 0..=4 = if begins then 0 else min(last.pack, 4)
+  let burned = is_played and not begins and keeper.burns and not held and was_heat < warmest and bag > 0
+  let used: u32 = if begins then 0 else sat(was_used + (if burned then 1 else 0))
+  if keeper.used != used { state.report(kind = .cells, a = shift.age, b = bag, got = keeper.used, need = used) }
+  if burned { bag = max(bag - 1, 0) }
+  held = keeper.burns
   if begins { stunned = 0 }
   if is_played {
     let from: fixed64x2 = if begins or ticks == 0 then (2.5, 5.5) else last.pos
@@ -368,12 +431,22 @@ tick {
         state.report(kind = .bite, a = shift.age, b = stunned, got = raw(keeper.pos.x), need = raw(from.x))
       }
       is_bitten = state.bitten(hit = hit, shield = keeper.shield)
-      let breaks = is_bitten and last.pack > (if keeper.used != was_used then 1 else 0)
+      let breaks = is_bitten and bag > 0
+      if breaks { bag = max(bag - 1, 0) }
       let due: u32 = sat(was_broken + (if breaks then 1 else 0))
       if keeper.broken != due {
         state.report(kind = .bite, a = shift.age, b = stunned, got = keeper.broken, need = due)
       }
     }
+  }
+  if is_played {
+    bag = state.supply(
+      age = shift.age,
+      at = keeper.pos,
+      carrying = bag,
+      stock = stores.stock[..],
+      credits = stores.credits,
+    )
   }
   let every: u32 = if shift.scene == .blackout then 90 else Shift.interval
   let fuel = stack([u8 in 0..=2; 6])
@@ -393,12 +466,10 @@ tick {
   for i in 0..6 {
     let socket = Lamps.tile(i = i)
     let is_fed = feet.x == socket.x and feet.y == socket.y and is_played and not begins
-    let got = lamps.fuel[i]
-    if got != fuel[i] and not (is_fed and got > fuel[i]) {
-      state.report(kind = .fuel, a = i, b = shift.age, got = got, need = fuel[i])
-    }
-    was_fuel[i] = got
+    let given = state.deliver(i = i, before = fuel[i], got = lamps.fuel[i], available = if is_fed then bag else 0)
+    bag = max(bag - given, 0)
   }
+  if bag != keeper.bag { state.report(kind = .cells, a = feet.x, b = feet.y, got = keeper.bag, need = bag) }
   if not built or house.changed {
     for i in 0..6 { distances(walls = house.walls[..], start = Lamps.tile(i = i), out = &distance[i]) }
     for j in 0..area {
@@ -448,7 +519,6 @@ tick {
   if safe != moths.safe { state.report(kind = .shelter, a = 0, b = 0, got = moths.safe, need = safe) }
   if is_played and not begins {
     let glow = light.glow[feet.y][feet.x]
-    let burned = keeper.used != was_used
     let calm = warmed(heat = was_heat, burned = burned, bitten = is_bitten, glow = glow, guards = keeper.shield)
     if keeper.heat != calm {
       state.report(kind = .warmth, a = feet.x, b = feet.y, got = keeper.heat, need = calm)
