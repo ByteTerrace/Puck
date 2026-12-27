@@ -6,9 +6,13 @@ const low: unit64 = least(unit64)
 const high: unit64 = greatest(unit64)
 fn fixed(x: fixed64 in left..=right) -> fixed64 { return x }
 fn unit(x: unit64 in low..=high) -> unit64 { return x }
+// `from_raw` holds back the least `i64`, so the two do not cancel.
+fn there_and_back(x: i64) -> i64 { return raw(from_raw(x)) }
 example {
   raw(fixed(x = left)) == -greatest(i64)
   raw(fixed(x = right)) == greatest(i64)
   raw(unit(x = low)) == least(i64)
   raw(unit(x = high)) == greatest(i64)
+  there_and_back(x = least(i64)) == -greatest(i64)
+  there_and_back(x = 5) == 5
 }
