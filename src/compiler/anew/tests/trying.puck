@@ -41,9 +41,8 @@ const more: u64 = 4 * u64(Domains.cases)
 // The conditions of an `identity` lie in the report, a byte each.
 const conditions_at: u32 = 8
 const most_conditions: u32 = 16
-// A cell has so many bytes, and the report of a block lies in so many of them.
+// A cell has so many bytes.
 const cell_bytes: u32 = 64
-const report_cells: u32 = Domains.report_bytes / cell_bytes
 // How many smaller inputs are tried at most.
 const most_smaller: u32 = 2000
 
@@ -77,15 +76,13 @@ export positional fn blocks(
   }
 }
 
-/// Lists behind [to] the names of the cells that keep what came of the block at [nth]: [read] takes their bytes, one
-/// cell behind the other.
+/// Lists behind [to] the name of the cell that keeps what came of the block at [nth]: [read] takes its bytes.
 export positional fn cell_names(room: &Supplies.Supply, nth: u32, to: &Lists.List([u8])) {
   let name: [u8] = room.joined(["'asks.", room.decimal(nth)])
   room.push(&to, room.joined([name, "'kept"]))
-  for k in 0..report_cells { room.push(&to, room.joined([name, "'report.", room.decimal(k)])) }
 }
 
-/// What the bytes [cells] of a block say. Its report, [Domains.report_bytes] long, lies behind the first cell.
+/// What the bytes [cells] of the cell of a block say.
 export positional fn read(cells: [u8]) -> Kept {
   return Kept(input = Views.read_number(cells, 0, 4, 0u32), what = Views.read_number(cells, 4, 4, 0u32))
 }
@@ -105,7 +102,6 @@ export positional fn put(
   for k in 0..all.count {
     let one = all.get(k) else { break }
     let name: [u8] = room.joined(["'asks.", room.decimal(k)])
-    for n in 0..report_cells { say(&room, &text, ["\ncell @", name, "'report.", room.decimal(n), "\n"]) }
     say(&room, &text, ["\ncell @", name, "'kept\n"])
     if one.test.sort == .example {
       if not put_example(&room, &p, &v, &text, one, name) { return false }
@@ -493,20 +489,10 @@ positional fn put_one(
   say(&room, &text, ["%frame) -> (u32)\n  return %got\n}\n"])
 }
 
-// Ends the function `'asks.N`: keeps %number and %what and the report, which %frame has, and returns whether %what is
-// not 0.
+// Ends the function `'asks.N`: keeps %number and %what, and returns whether %what is not 0.
 positional fn put_keeping(room: &Supplies.Supply, text: &Lists.List(u8), name: [u8]) {
   say(&room, &text, ["  %kept = address @", name, "'kept\n"])
   say(&room, &text, ["  store %number, %kept + 0\n  store %what, %kept + 4\n"])
-  for c in 0..report_cells {
-    let cell: [u8] = room.decimal(c)
-    say(&room, &text, ["  %to.", cell, " = address @", name, "'report.", cell, "\n"])
-    for w in 0..cell_bytes / 8 {
-      let n: [u8] = room.decimal(sat(sat(c * 8) + w))
-      say(&room, &text, ["  %r.", n, " = load u64, %frame + ", room.decimal(sat(sat(c * cell_bytes) + 8 * w)), "\n"])
-      say(&room, &text, ["  store %r.", n, ", %to.", cell, " + ", room.decimal(8 * w), "\n"])
-    }
-  }
   say(&room, &text, ["  %wrong = ne %what, %none\n  %failure = const u32 1\n"])
   say(&room, &text, ["  %code = select %wrong, %failure, %none\n  return %code\n}\n"])
 }

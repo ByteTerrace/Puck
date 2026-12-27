@@ -106,7 +106,7 @@ export positional fn check_coded(
     let failed: &[bool] = room.zeros(all.count)
     // Whether the interpreter gave a block up, which then only machine code can say something of.
     let left: &[bool] = room.zeros(all.count)
-    run_all(&h, &room, all.used(), failed, left, &told)
+    run_all(&h, &room, all.used(), failed, left, &told, crew, &by)
     if Hosting.is_there(host) and not room.short {
       run_coded(&h, &room, order, host, all.used(), failed, &told)
     } else {
@@ -134,7 +134,72 @@ positional fn numbered_cells(room: &Supplies.Supply, m: &Pir.Module) -> &[u32] {
   return cells
 }
 
-// Runs each block of the program in the interpreter and tells of those that do not hold, which it marks in [failed].
+// What came of a block in the interpreter.
+struct Outcome { stop: Interpreter.Stop = .done kept: Trying.Kept = Trying.Kept() }
+
+// What the cores that run blocks in the interpreter share, none of which writes but its own outcomes.
+struct Trials {
+  module: ptr
+  rows: ptr          // By symbol the row of each function, from 1,
+  cells: ptr         // and the number of each cell, from 1.
+  symbols: u32
+  outcomes: ptr      // One for each block.
+  count: u32
+  next: u32          // The next block that nobody has taken.
+  by: ptr
+  is_short: u32
+}
+
+// What one core runs blocks with. An arena has no all-zero value by its type, though its bytes are.
+struct Tester { trials: ptr kept: Arenas.Arena }
+
+// So many cores run blocks at most.
+const most_testers: u32 = 256
+// And so many blocks a program has at most.
+const most_blocks: u32 = 1 << 20
+
+fn try_some(given: ptr) -> u32 {
+  let tester = &view_from_pointer(&[Tester], given, 1)[0]
+  let t = &view_from_pointer(&[Trials], tester.trials, 1)[0]
+  let by = &view_from_pointer(&[Pages.System], t.by, 1)[0]
+  if not tester.kept.open(by = &by, first = first_bytes) {
+    atomic_exchange(u32, address(t.is_short), 1)
+    return 0
+  }
+  let room = stack(Supplies.Supply)
+  room.open(&tester.kept.source)
+  let m = &view_from_pointer(&[Pir.Module], t.module, 1)[0]
+  let rows = view_from_pointer([u32], t.rows, t.symbols)
+  let cells = view_from_pointer([u32], t.cells, t.symbols)
+  let outcomes = view_from_pointer(&[Outcome], t.outcomes, min(t.count, most_blocks))
+  let r = stack(Interpreter.Run)
+  r.module = m
+  r.memory = room.zeros(report_bytes)
+  r.base = report_at
+  r.weight = 1
+  if room.short or not r.open(from = &room.from) {
+    atomic_exchange(u32, address(t.is_short), 1)
+    return 0
+  }
+  while true bound most_blocks {
+    let k = atomic_add(u32, address(t.next), 1)
+    let out = &outcomes[k] else { break }
+    let row = rows[(Pir.find(of = &m, name = asking(&room, k)) else 0)] else 0
+    if row == 0 {
+      out.stop = .none
+      continue
+    }
+    out.stop = run(&r, &room, row - 1)
+    out.kept = Trying.read(kept_of(&room, &m, cells, k, r.cells))
+    // What stopped in the middle left calls open.
+    if out.stop != .done { Interpreter.unwind(&r, 0) }
+  }
+  if room.short { atomic_exchange(u32, address(t.is_short), 1) }
+  return 0
+}
+
+// Runs each block of the program in the interpreter, on the cores of [crew], and tells of those that do not hold, in
+// their order, which it marks in [failed]. Those that it gives up are marked in [left].
 positional fn run_all(
   h: &Making.Making,
   room: &Supplies.Supply,
@@ -142,25 +207,50 @@ positional fn run_all(
   failed: &[bool],
   left: &[bool],
   told: &Told,
+  crew: Crews.Crew,
+  by: &Pages.System,
 ) {
   let m = &h.steps
-  // By symbol the row of each function, from 1.
   let rows: &[u32] = room.zeros(m.symbols.count)
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     rows[f.name] = sat(k + 1) else { continue }
   }
   let cells = numbered_cells(&room, &m)
-  let r = stack(Interpreter.Run)
-  r.module = m
-  r.memory = room.zeros(report_bytes)
-  r.base = report_at
-  r.weight = 1
-  if room.short or not r.open(from = &room.from) {
+  let count: u32 = u32(min(length(all), most_blocks))
+  let outcomes: &[Outcome] = room.zeros(count)
+  let many = min(min(max(crew.cores, 1), count), most_testers)
+  let words: &[u64] = room.zeros(size(Trials) / 8 + 1)
+  let held: &[u64] = room.zeros(u64(many) * (size(Tester) / 8 + 1))
+  if room.short or length(words) == 0 or u64(length(held)) * 8 < u64(many) * size(Tester) or many == 0 {
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
     return
   }
-  for k in 0..length(all) {
+  let t = &view_from_pointer(&[Trials], address(words), 1)[0]
+  t.module = address(h.steps)
+  t.rows = address(rows)
+  t.cells = address(cells)
+  t.symbols = m.symbols.count
+  t.outcomes = address(outcomes)
+  t.count = count
+  t.by = address(by)
+  let testers = view_from_pointer(&[Tester], address(held), many)
+  let cores = stack(Lists.List(u64))
+  for k in 0..many {
+    let one = &testers[k] else { break }
+    one.trials = address(t)
+    room.push(&cores, u64(address(one)))
+  }
+  Crews.try_run(crew, address(try_some), cores.used())
+  for k in 0..length(testers) {
+    let one = &testers[k]
+    one.kept.close()
+  }
+  if t.is_short != 0 or t.next < count {
+    Sourcing.complain(&h.program, "puckc", "out of memory running tests")
+    return
+  }
+  for k in 0..count {
     let one = all[k] else { break }
     match one.test.sort {
       example { told.examples = sat(told.examples + 1) }
@@ -168,28 +258,22 @@ positional fn run_all(
       identity { told.identities = sat(told.identities + 1) }
       else {}
     }
-    let name = asking(&room, wrap(u32(k)))
-    let row = rows[(Pir.find(of = &m, name = name) else 0)] else 0
-    if row == 0 {
+    let out = outcomes[k] else { break }
+    if out.stop == .none {
       Sourcing.complain(&h.program, "puckc", "puckc bug finding test code. Report a minimal program")
       return
     }
-    let stop = run(&r, &room, row - 1)
-    let is_done = stop == .done
-    let kept = Trying.read(kept_of(&room, &m, cells, wrap(u32(k)), r.cells))
-    if is_done and kept.what == 0 { continue }
+    let is_done = out.stop == .done
+    if is_done and out.kept.what == 0 { continue }
     // What the interpreter gives up on has not failed.
-    if stop == .tired {
+    if out.stop == .tired {
       left[k] = true else { break }
-      Interpreter.unwind(&r, 0)
       continue
     }
     failed[k] = true else { break }
     told.failed = sat(told.failed + 1)
     let how: [u8] = if is_done then "" else " stopped early in the interpreter"
-    tell(&h, &room, one, kept, how, "")
-    // What stopped in the middle left calls open.
-    if not is_done { Interpreter.unwind(&r, 0) }
+    tell(&h, &room, one, out.kept, how, "")
   }
 }
 

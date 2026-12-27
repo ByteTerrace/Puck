@@ -23,8 +23,14 @@ export struct Home { in_register: bool = false register: u8 = 0 slot: u32 = 0 }
 /// A register that a value keeps across a call that is rarely made: it waits in its slot while that runs.
 export struct Save { register: u8 = 0 bytes: u8 = 8 slot: u32 = 0 next: u32 = 0 }
 
+/// What [Splitting] asks of the second choice. By value: the one that a piece holds a copy of, and 1, or 0, and
+/// whether it stays in the frame since pieces of it go into registers. Neither is joined with another, and a piece
+/// that gets no register lies where its value does. Both are empty at the first choice.
+export struct Pieces { under: [u32] framed: [bool] }
+
 /// The places of all values.
 export struct Homes {
+  one: &[u32]          /// By value the one that it is joined with, which stands for itself.
   of: &[Home]
   slots: u32           /// The bytes that the slots take.
   used: u64            /// The registers that are used.
@@ -46,6 +52,7 @@ struct Scan {
   partner: &[u32]      // and a value and 1 whose register would save a move, or 0.
   taken: &[u64]        // By register [words] words with a bit for each point at which it holds something.
   words: u64
+  pieces: Pieces
 }
 
 // The value that [v] has become a part of.
@@ -110,11 +117,16 @@ positional fn merged(lives: &LiveRanges.Lives, x: u32, y: u32) -> Chain {
   return Chain(head = head, tail = tail)
 }
 
+// Whether [v] is a piece or a value that has some.
+positional fn apart(s: &Scan, v: u32) -> bool {
+  return (s.pieces.under[v] else 0) != 0 or (s.pieces.framed[v] else false)
+}
+
 // Has [b] be a part of [a] if both can lie in one place: then their stretches are one chain.
 positional fn join(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, first: u32, second: u32) {
   let a = s.root(first)
   let b = s.root(second)
-  if a == b { return }
+  if a == b or s.apart(a) or s.apart(b) { return }
   let one = c.regs.used()[a] else { return }
   let other = c.regs.used()[b] else { return }
   if one.vector != other.vector or one.bytes != other.bytes { return }
@@ -145,19 +157,16 @@ positional fn join(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, first: u32,
 
 // Joins what the moves of the loops join, the innermost first, then what the others do.
 positional fn coalesce(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives) {
-  var deepest: u32 = 0
-  for n in 0..c.ins.count { deepest = max(deepest, lives.depth[n] else 0) }
-  deepest = min(deepest, 3)
-  for j in 0..=deepest {
-    let depth: u32 = sat(deepest - j)
-    for n in 0..c.ins.count {
-      let i = c.ins.used()[n] else { break }
-      if i.op != .moves or min(lives.depth[n] else 0, 3) != depth { continue }
+  for j in 0..4u32 {
+    let moves = lives.moves[3 - j].used()
+    for k in 0..length(moves) {
+      let n = moves[length(moves) - 1 - k] else { break }
+      let i = c.ins.used()[n] else { continue }
       let defs = c.defined(i)
       let uses = c.used(i)
-      for k in 0..length(defs) {
-        let d = defs[k] else { break }
-        let u = uses[k] else { break }
+      for o in 0..length(defs) {
+        let d = defs[o] else { break }
+        let u = uses[o] else { break }
         if d.what == .value and u.what == .value { s.join(&c, &lives, d.value, u.value) }
       }
     }
@@ -171,10 +180,11 @@ positional fn want(s: &Scan, a: Lir.Arg, place: Operations.Place) {
 }
 
 // Has what a call, the entry or the return move to a register of the convention wish for that one.
-positional fn wishes(s: &Scan, c: &Lir.Code) {
-  for n in 0..c.ins.count {
-    let i = c.ins.used()[n] else { break }
-    if i.op != .call and i.op != .params and i.op != .leave { continue }
+positional fn wishes(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives) {
+  let agreed = lives.agreed.used()
+  for at in 0..length(agreed) {
+    let n = agreed[length(agreed) - 1 - at] else { break }
+    let i = c.ins.used()[n] else { continue }
     let call = c.calls.get(i.call) else { continue }
     let arguments = call.arguments.of(c.places.used()) else []
     let results = call.results.of(c.places.used()) else []
@@ -225,6 +235,7 @@ positional fn take(s: &Scan, register: u8, from: u32, to: u32) {
 
 // Gives the value [v] a register if one is free for all its stretches.
 positional fn give(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, to: &Homes, row: Chips.Row, v: u32) {
+  if (s.pieces.framed[v] else false) { return }
   let own = c.regs.used()[v] else { return }
   let chain = lives.first[v] else { return }
   let order = if own.vector then row.vectors else row.generals
@@ -276,10 +287,12 @@ export positional fn choose(
   lives: &LiveRanges.Lives,
   chip: Chips.Chip,
   room: &Supplies.Supply,
+  pieces: Pieces,
   to: &Homes,
 ) {
   let count = c.regs.count
   let scan = stack(Scan)
+  scan.pieces = pieces
   scan.of = room.zeros(count)
   scan.wish = room.zeros(count)
   scan.partner = room.zeros(count)
@@ -297,7 +310,7 @@ export positional fn choose(
     scan.partner[v] = own.like else { break }
   }
   scan.coalesce(&c, &lives)
-  scan.wishes(&c)
+  scan.wishes(&c, &lives)
   let lost = lives.lost.used()
   // Around a call that stands behind the body, x86-64 saves what lives across it, so it takes no register from
   // anybody. It has 5 registers that a call keeps.
@@ -337,6 +350,10 @@ export positional fn choose(
   }
   if splits { scan.save(&c, &lives, &room, &to, row) }
   scan.lay(&c, &lives, &room, &to)
+  let one: &[u32] = room.zeros(count)
+  if room.short { return }
+  for v in 0..count { one[v] = scan.root(v) else { break } }
+  to.one = one
 }
 
 // Notes around each cold call the registers that hold a value which lives across it and that the call changes.
@@ -348,11 +365,10 @@ positional fn save(
   to: &Homes,
   row: Chips.Row,
 ) {
+  // In the order of the code, as the search below asks.
   let calls = stack(Lists.List(u32))
-  for n in 0..c.ins.count {
-    let i = c.ins.used()[n] else { break }
-    if i.op == .call and i.cold { room.push(&calls, n) }
-  }
+  let seldom = lives.seldom.used()
+  for k in 0..length(seldom) { room.push(&calls, seldom[length(seldom) - 1 - k]) }
   if calls.count == 0 { return }
   to.saved = room.zeros(c.ins.count)
   // By register where its value waits, and how many bytes there are: at any call one value has a register.
@@ -418,7 +434,7 @@ positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Suppl
   if room.short { return }
   for j in 0..count {
     let v: u32 = sat(sat(count - 1) - j)
-    if (s.of[v] else 1) != 0 or (to.of[v] else Home()).in_register { continue }
+    if (s.of[v] else 1) != 0 or (to.of[v] else Home()).in_register or (s.pieces.under[v] else 0) != 0 { continue }
     let head = lives.first[v] else { continue }
     if head == 0 { continue }
     let begins = lives.segments.used()[head - 1] else { continue }
@@ -468,6 +484,12 @@ positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Suppl
     let whole = s.root(v)
     if whole == v { continue }
     let home = to.of[whole] else { continue }
+    to.of[v] = home else { continue }
+  }
+  for v in 0..count {
+    let under = s.pieces.under[v] else { break }
+    if under == 0 or (to.of[v] else Home()).in_register { continue }
+    let home = to.of[under - 1] else { continue }
     to.of[v] = home else { continue }
   }
 }
