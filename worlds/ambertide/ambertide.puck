@@ -46,8 +46,9 @@ export struct Scene {
   bodies: [Body; crowd_most]       /// the soldiers, and after them the husks
   living: [u32; 2]
   keeps: [Courts.Keep; 2]
-  papers: u32 in 0..=2             /// how many lines are [said]
-  said: [[u32; line_most]; 2]
+  papers: u32 in 0..=2             /// how many lines are [said] below
+  is_named: bool                   /// whether the other two are, under both halves of the strip
+  said: [[u32; line_most]; 4]
 }
 
 export state {
@@ -78,6 +79,8 @@ export state {
 
 // Who leaves the pad alone for so long is played for, and so is a world that nobody has touched yet.
 const patience: u32 = 2700
+// The ring of the hand holds whoever stands so near to it.
+const least_ring: fixed64 = 2.5
 
 const walk = 0
 const gather = 4
@@ -134,9 +137,9 @@ const line_most = 44
 const told_until: u32 = 1860
 const names: [[u8]] = ["CRAB", "HERON", "GULL"]
 const ways: [[u8]] = [
-  "A CRAB LEADS THEM: IT LURES YOU ON THE SAND",
-  "A HERON LEADS THEM: IT WAITS AND COMES ONCE",
-  "A GULL LEADS THEM: IT COMES AT ONCE",
+  "THEIR CAPTAIN IS A CRAB: IT WILL LURE YOU",
+  "THEIR CAPTAIN IS A HERON: IT WAITS FOR YOU",
+  "THEIR CAPTAIN IS A GULL: IT COMES AT ONCE",
 ]
 
 // Puts a line on the paper at the top, in its middle.
@@ -144,6 +147,9 @@ positional fn write(own: &State, text: [u8]) {
   let row = own.scene.papers
   if row >= 2 { return }
   own.scene.papers = row + 1
+  letter(&own, row, text)
+}
+positional fn letter(own: &State, row: u32 in 0..4, text: [u8]) {
   let from = (line_most - min(length(text), line_most)) / 2
   for i in 0..line_most { own.scene.said[row][i] = u32(if i >= from then (text[i - from] else ' ') else ' ') }
 }
@@ -151,6 +157,18 @@ positional fn write(own: &State, text: [u8]) {
 // What the paper says: who leads the others, then how to play, and in the end whose the coast is.
 positional fn say(own: &State) {
   own.scene.papers = 0
+  // The strip is told of as long as it is new, and whenever the tide does go back.
+  own.scene.is_named = own.over == 0 and own.idle < patience and (own.ticks < told_until or own.is_back)
+  if own.scene.is_named {
+    letter(
+      &own,
+      2,
+      if not own.is_back then "LT OR SHIFT: TIDE BACK"
+          else if own.calls[1] != 0 then "THEY TURN IT BACK"
+          else "YOU TURN IT BACK",
+    )
+    letter(&own, 3, "THE TIDE TO COME")
+  }
   let is_ours = own.armies.keeps[0].life > 0
   let is_theirs = own.armies.keeps[1].life > 0
   let is_watched = own.idle >= patience
@@ -175,11 +193,14 @@ positional fn say(own: &State) {
     w.write(" AGAINST THE ")
     w.write(second)
     write(&own, w.to[0..w.used])
-  } else if own.ticks < 360 {
+  } else if own.ticks < 300 {
+    write(&own, "YOU LEAD THE STRIPED ONES. KEEP YOUR AMBER")
+    write(&own, "AND BREAK THAT OF THE BEETLES PAST THE FORD")
+  } else if own.ticks < 540 {
     write(&own, ways[Minds.number(own.captains[1].temper)])
   } else if own.ticks < told_until {
-    write(&own, "HOLD A OR SPACE: GATHER    X OR F: SEND THEM")
-    write(&own, "LT OR SHIFT: TURN THE TIDE BACK    Y: ALL")
+    write(&own, "HOLD A OR SPACE: THE RING GATHERS SOLDIERS")
+    write(&own, "X OR F: SEND THEM TO IT    Y OR E: TAKE ALL")
   }
 }
 
@@ -206,8 +227,10 @@ positional fn portray(own: &State) {
         marks = marks | is_striking
       }
       if own.armies.life[c][i] < 60 { marks = marks | is_hurt }
-      // The one hop back of somebody who has cold feet.
-      marks = marks | (u32(own.armies.hop[c][i]) << hop_from)
+      // The one hop back of somebody who has cold feet. Whoever has won dances.
+      let dance = if own.over > 60 and own.armies.keeps[c].life > 0 then (own.ticks + i * 11) % 24 else 0
+      let hop = if dance != 0 then (if dance < 7 then dance else 0) else u32(own.armies.hop[c][i])
+      marks = marks | ((hop & 7) << hop_from)
       own.scene.bodies[k] = Body(at = own.armies.at[c][i], way = own.armies.way[c][i], marks = marks)
     }
     // Soldiers do not go back with the tide. Who drowned in water that has not come yet stands there as a husk, until
@@ -263,15 +286,17 @@ tick {
   let step = Slants.pushed(clamp(push.x, -1, 1), clamp(-push.y, -1, 1)) * 0.32
   hand = clamp(hand + step, 8, across - 8)
   let high = ground_under(&state, hand)
-  let to = Slants.seen(hand, high * 0.5)
+  // Whoever plays sees the keep that fell, wherever the hand is.
+  let fell = if armies.keeps[1].life <= 0 then 1 else 0
+  let to = if over != 0 then Slants.seen(armies.keeps[fell].at, 5) else Slants.seen(hand, high * 0.5)
   eye = eye + (to - eye) / 24
   let was_wide = gathers
-  gathers = if Bindings.is_on(given = told, command = gather) then clamp(gathers + 0.22, 1.5, 14) else 0
+  gathers = if Bindings.is_on(given = told, command = gather) then clamp(gathers + 0.22, least_ring, 14) else 0
 
   idle = if push != (0, 0) or told.on | told.began != 0 then 0 else sat(idle + 1)
   // The ring gathers whom it holds when it is let go, and all others are free again.
   if Bindings.has_ended(given = told, command = gather) {
-    picks = Courts.pick(own = &armies, court = 0, at = hand, wide = max(2.5, was_wide))
+    picks = Courts.pick(own = &armies, court = 0, at = hand, wide = max(least_ring, was_wide))
   }
   if Bindings.has_begun(given = told, command = all) {
     picks = Courts.pick(own = &armies, court = 0, at = hand, wide = 180)
@@ -833,7 +858,7 @@ pass crowd: graphics(screen, depth) {
       return (if is_night then (0.1, 0.12, 0.26) else (0.62, 0.52, 0.62), 1)
     }
     // Who obeys has a rim of cream outside of the ink.
-    let rim = if kind & is_picked != 0 then pixel * 1.8 else 0
+    let rim = if kind & is_picked != 0 then pixel * 2.8 else 0
     if drawn.off > ink + rim { discard }
     if drawn.off > ink { return (Paints.cream, 1) }
     // At night whoever lives has a line of light instead of one of ink, and the lit side keeps the colour of its army.
@@ -845,32 +870,78 @@ pass crowd: graphics(screen, depth) {
   draw 6, instances = 2 * crowd_most
 }
 
+// The dragonfly, seen from above. Its wings are open by [beat], and 1 is as wide as they go.
+positional fn dragonfly(q: float32x2, beat: float32, body: float32x3, wing: float32x3) -> Drawn {
+  let x = abs(q.x)
+  let one = oval((x, q.y - x * 0.2), (1.05 * beat, 0.52), (0.95 * beat, 0.2))
+  let two = oval((x, q.y + x * 0.22), (0.95 * beat, 0.2), (0.85 * beat, 0.19))
+  let long = min(beside(q, (0, -1.7), (0, 0.8)) - (0.1 + clamp(q.y, 0, 0.5) * 0.12), far(q - (0, 0.98)) - 0.24)
+  return if long < 0 then Drawn(off = long, paint = body, light = 0)
+      else Drawn(off = min(long, min(one, two)), paint = wing, light = 1)
+}
+
+// When a keep falls its amber cracks from above for so many ticks. Then it stands open, and who was in it flies away.
+const cracks_for = 80
+// How far a crack runs to the side at a height.
+positional fn crack_at(y: float32) -> float32 { return (abs(fract(y * 0.62) - 0.5) - 0.25) * 1.5 + y * 0.05 }
+
 // The hearts of both keeps: amber as high as a house, with a dragonfly in it that has been there for ever. It goes dark
-// from above as the keep loses its life.
+// from above as the keep loses its life. The last two are the dragonflies that are free.
 pass hearts: graphics(screen, depth) {
-  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, life: float32, nth: u32) {
-    let keep = latest(scene.keeps[n])
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, life: float32, open: float32, nth: u32) {
+    let keep = latest(scene.keeps[n & 1])
+    let since = float32(latest(over))
+    let open = if keep.life > 0 then 0 else since
+    if n >= 2 and open < cracks_for { return ((2, 2, 0, 1), (0, 0), 0, 0, 0) }
     let at: float32x2 = (float32(keep.at.x), float32(keep.at.y))
     let high = lie[(Lattices.whole(at.y) & last) * across + (Lattices.whole(at.x) & last)].x
     let c = corner(i)
-    let p: float32x2 = (c.x * 8 - 4, c.y * 8.6 - 0.6)
     let view = view_at(shown(eye))
+    // It climbs in wider and wider rounds.
+    let t = max(0, open - cracks_for) / 60
+    let round = sin_turns(t * 0.31) * min(t * 1.9, 9)
+    let climbs = if n < 2 then 0 else 3 + t * (0.7 + t * 0.32)
+    let p: float32x2 = if n < 2 then (c.x * 16 - 8, c.y * 8.6 - 0.6) else (c.x * 6 - 3, c.y * 6 - 3)
+    let aside = if n < 2 then p.x else p.x + round
     let stands = Slants.placed(view = view, at = at, height = high, across = 400, screen = screen_size)
-    let up = Slants.placed(view = view, at = at, height = high + p.y / 0.866, across = 400, screen = screen_size)
+    let up = Slants.placed(
+      view = view,
+      at = at,
+      height = high + (p.y + climbs) / 0.866,
+      across = 400,
+      screen = screen_size,
+    )
     return (
-      (stands.x + p.x / half_seen * screen_size.y / screen_size.x, up.y, up.z, 1),
+      (stands.x + aside / half_seen * screen_size.y / screen_size.x, up.y, if n < 2 then up.z else 0.999, 1),
       p,
       float32(max(0, keep.life)) / 1800,
+      open,
       u32(n)
     )
   }
-  fragment(p: float32x2, life: float32, nth: u32) -> color0 {
+  fragment(p: float32x2, life: float32, open: float32, nth: u32) -> color0 {
     let pixel = half_seen * 2 / screen_size.y
-    let tear = Cels.torn(p * 2.2)
+    if nth >= 2 {
+      // Whoever lives has a line of light.
+      let lean = cos_turns((open - cracks_for) / 60 * 0.31) * 0.09
+      let q: float32x2 = (p.x * cos_turns(lean) + p.y * sin_turns(lean), p.y * cos_turns(lean) - p.x * sin_turns(lean))
+      let beat = 0.72 + abs(fract(open / 9) - 0.5) * 0.56
+      let free = dragonfly(q, beat, (0.02, 0.09, 0.16), Cels.kingfisher * 1.3)
+      let light = Cels.line(0.09, pixel) * 1.3
+      if free.off > light { discard }
+      return (if free.off > 0 then living_light else free.paint, 1)
+    }
+    // Both halves lean away from each other and sink into the salt.
+    let apart = clamp((open - cracks_for) / 34, 0, 1)
+    let fall = apart * apart * 2.1
+    let half: float32 = if p.x < crack_at(p.y) then -1 else 1
+    let on: float32x2 = (p.x - half * fall * (0.35 + max(0, p.y) * 0.24), p.y + fall * 0.55)
+    if fall > 0 and (on.x - crack_at(on.y)) * half < 0 { discard }
+    let tear = Cels.torn(on * 2.2)
     // Five planes cut the stone.
     let side: float32 = if nth == 0 then 1 else -1
-    let x = p.x * side
-    let y = p.y
+    let x = on.x * side
+    let y = on.y
     let off = max(
       max(max(-y - 0.2, x * 0.93 + y * 0.18 - 2.5), -x * 0.96 + y * 0.12 - 2.4),
       max(x * 0.55 + y * 0.83 - 5.6, -x * 0.72 + y * 0.69 - 4.7),
@@ -882,20 +953,22 @@ pass hearts: graphics(screen, depth) {
     let within = far((x + 0.1, (y - 3.1) * 0.9)) / 3.2
     let heat = Cels.glow(within, tear)
     let face: float32x3 = if is_left then (1, 0.5, 0.05) else (0.72, 0.2, 0.02)
-    var paint = Cels.mix(face, (1, 0.74, 0.22), heat)
-    // The dragonfly.
+    let stone = Cels.mix(face, (1, 0.74, 0.22), heat)
     let q: float32x2 = (x * 0.94 + (y - 3) * 0.34, (y - 3) * 0.94 - x * 0.34)
-    let body = beside(q, (0, -1.7), (0, 0.8)) - (0.1 + clamp(q.y, 0, 0.5) * 0.12)
-    let wing_a = oval((abs(q.x), q.y - abs(q.x) * 0.2), (1.05, 0.52), (0.95, 0.2))
-    let wing_b = oval((abs(q.x), q.y + abs(q.x) * 0.22), (0.95, 0.2), (0.85, 0.19))
-    if min(wing_a, wing_b) < 0 {
-      paint = if min(wing_a, wing_b) > -0.05 then (0.45, 0.12, 0.02) else (1, 0.86, 0.45)
-    }
-    if body < 0 or far(q - (0, 0.98)) < 0.24 { paint = (0.3, 0.07, 0.03) }
+    let caught = dragonfly(q, 1, (0.3, 0.07, 0.03), (1, 0.86, 0.45))
     let is_dead = y + tear * 0.2 > life * 7.2 - 0.3
+    if open > 0 {
+      let split = abs(on.x - crack_at(on.y))
+      let is_cracked = y > 7 - open / cracks_for * 7.6
+      if is_cracked and split < 0.1 + 0.12 * min(1, open / cracks_for) { return (living_light, 1) }
+      // What is left of it once it is out is its mould.
+      if apart > 0 and caught.off < 0 { return (Paints.ink, 1) }
+    }
+    let rimmed = if caught.off < 0 and caught.off > -0.05 and caught.light > 0 then (0.45, 0.12, 0.02) else caught.paint
+    let paint = if caught.off < 0 then rimmed else stone
     return (if is_dead then Cels.shaded(day, paint * (0.5, 0.45, 0.6)) else paint, 1)
   }
-  draw 6, instances = 2
+  draw 6, instances = 4
 }
 
 // The ring of the hand, on whatever lies there, and one that closes where it has just sent somebody.
@@ -907,7 +980,7 @@ pass rings: graphics(screen, depth) {
     let since = float32(min(u32(wrap(latest(ticks) - latest(sent_at))), 999))
     let is_sent = n >= 2 * around
     if is_sent and (latest(sent_at) == 0 or since > 34) { return ((2, 2, 0, 1), (0, 0, 0)) }
-    let wide = if is_sent then 3.4 - since * 0.09 else max(0.7, float32(shown(gathers)))
+    let wide = if is_sent then 3.4 - since * 0.09 else max(float32(least_ring), float32(shown(gathers)))
     let turn = (float32(n % around) + c.x) / around
     let pixel = half_seen * 2 / screen_size.y
     let edge: float32 = if is_ink then 2.6 * pixel else 1.1 * pixel
@@ -962,7 +1035,7 @@ pass clock: graphics(screen) {
 
 // How many stand on each side, beside the strip, and what the hand can do, below. Each letter is a square of its own.
 const digits_most = 8
-const letters_from = 4
+const letters_from = 6
 // Beside the 30 dots of a letter, since a blank has none.
 const is_letter: u32 = 0x80000000
 pass words: graphics(screen) {
@@ -979,7 +1052,17 @@ pass words: graphics(screen) {
         let p: float32x2 = ((c.x * 2 - 1) * 139, 21 - float32(n) * 12 + (c.y - 0.5) * 12)
         return ((p.x * dot / screen_size.x * 2, 1 - p.y * dot / screen_size.y * 2, 0, 1), c, 0, Paints.ink)
       }
-      let side: float32 = if n == 2 then -1 else 1
+      let side: float32 = if n & 1 == 0 then -1 else 1
+      if n >= 4 {
+        if not latest(scene.is_named) { return (nowhere, (0, 0), 0, (0, 0, 0)) }
+        let p: float32x2 = (side * 0.21 * screen_size.x / dot + (c.x * 2 - 1) * 70, 35 + c.y * 11)
+        return (
+          (p.x * dot / screen_size.x * 2, p.y * dot / screen_size.y * 2 - 1, 0, 1),
+          c,
+          0,
+          if n == 4 and latest(is_back) then Cels.amber else Paints.ink
+        )
+      }
       let mid = side * 0.42 * screen_size.x / dot / 2 + side * 20
       let p: float32x2 = (mid + (c.x * 2 - 1) * 15, 8 + c.y * 14)
       return (
@@ -1001,9 +1084,19 @@ pass words: graphics(screen) {
     }
     let t = k - digits_most
     let row = t / line_most
-    if row >= papers { return (nowhere, (0, 0), 0, (0, 0, 0)) }
-    let code = latest(scene.said[clamp(row, 0, 1)][clamp(t % line_most, 0, line_most - 1)])
+    if (if row < 2 then row >= papers else not latest(scene.is_named)) { return (nowhere, (0, 0), 0, (0, 0, 0)) }
+    let code = latest(scene.said[clamp(row, 0, 3)][clamp(t % line_most, 0, line_most - 1)])
     let p: float32x2 = ((float32(t % line_most) - line_most / 2) * 6.1 + c.x * 5, 24 - float32(row) * 12 - c.y * 6)
+    if row >= 2 {
+      let mid = (float32(row) * 2 - 5) * 0.21 * screen_size.x / dot
+      let q: float32x2 = (mid + p.x, 37.5 + c.y * 6)
+      return (
+        (q.x * dot / screen_size.x * 2, q.y * dot / screen_size.y * 2 - 1, 0, 1),
+        c,
+        DotLetters.dots(code = code) | is_letter,
+        if row == 2 and latest(is_back) then Paints.ink else Paints.cream
+      )
+    }
     return (
       (p.x * dot / screen_size.x * 2, 1 - p.y * dot / screen_size.y * 2, 0, 1),
       c,
@@ -1015,7 +1108,7 @@ pass words: graphics(screen) {
     if bits & is_letter != 0 and not DotLetters.is_lit(dots = bits, at = at) { discard }
     return (ink, 1)
   }
-  draw 6, instances = letters_from + digits_most + 2 * line_most
+  draw 6, instances = letters_from + digits_most + 4 * line_most
 }
 
 world ambertide {

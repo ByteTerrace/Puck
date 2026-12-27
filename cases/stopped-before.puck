@@ -1,0 +1,15 @@
+// `why` tells of the last run alone. The first one here stops, the second ends well, and both stand in one log.
+// puckc run --headless --fresh --ticks 6 --out out/own fails "tick 3"
+// puckc run --headless --fresh --ticks 2 --out out/own
+// puckc why --out out/own fails "did not stop in the last run"
+module Stopping
+state { ticks: u32 = 0 }
+tick {
+  wrap(ticks += 1)
+  while ticks == 3 bound 4 { }
+}
+world stopping {
+  rate 60
+  Stopping()
+  budget { cpu 64 KiB, gpu 0 }
+}

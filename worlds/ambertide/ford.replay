@@ -14,9 +14,9 @@ seed a
 1604 release 1 north
 1610 press 1 west
 1614 release 1 west
-1900 holds ambertide f1f1bc817011bc783a4d66c699338893
+1900 holds ambertide 6252792eceea76b2a967814d08bb919e
 2000 trigger 1 left 1
 2150 trigger 1 left 0
-2150 holds ambertide a4a36ba7e0f9d8f635bc27ca74c9df36
-4200 holds ambertide eae0448f390dec46826f56cdaec37234
+2150 holds ambertide 7b381aeb57af6848bab1f913032abf1d
+4200 holds ambertide d1bb28bbcc7266a4b66b95fe933a84f3
 4200 end

@@ -128,7 +128,11 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
       Shell.say(m.room.joined([name, " did not come to its end\n"]))
       continue
     }
-    count_heard(&m, told.used(), &heard)
+    if not count_heard(&m, told.used(), &heard) {
+      sat(unfinished += 1)
+      Shell.say(m.room.joined([name, " came to its end, and its log names nothing that was recorded\n"]))
+      continue
+    }
     if ends == quiet {
       Shell.remove(name)
       continue
@@ -152,7 +156,7 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     Shell.say(quiet)
   } else {
     Shell.say(m.room.joined([o.path, ": ", m.room.decimal(found), " of ", count, " hands change ", o.watch]))
-    Shell.say(m.room.joined([", and ", m.room.decimal(unfinished), " did not come to their end\n"]))
+    Shell.say(m.room.joined([", and ", m.room.decimal(unfinished), " did not come to their end or told nothing\n"]))
   }
   for one in heard.used() {
     Shell.say(m.room.joined(["  `", one.world, "` got something new in ", m.room.decimal(one.ticks), " ticks\n"]))
@@ -163,12 +167,15 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
 // In how many ticks of all runs a world got something new from its players.
 struct Heard { world: [u8] ticks: u64 }
 
-// Adds what the worlds heard in the run that said [told].
-positional fn count_heard(m: &Shell.Shell, told: [u8], to: &Lists.List(Heard)) {
+// Adds what the worlds heard in the run that said [told]. Returns whether that names a recording, as each run does that
+// was listened to, also if nobody played.
+positional fn count_heard(m: &Shell.Shell, told: [u8], to: &Lists.List(Heard)) -> bool {
+  var is_named = false
   let lines = stack(Texts.Cursor(rest = told))
   while length(lines.rest) > 0 bound 4096 {
     let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
     if line.read_part(' ') != "recorded" { continue }
+    is_named = true
     let world = line.read_part(' ')
     let bytes = m.read(line.rest) else ""
     let ticks = Replaying.changes_in(bytes[size(Identities.ReplayHead)..] else "")
@@ -180,6 +187,7 @@ positional fn count_heard(m: &Shell.Shell, told: [u8], to: &Lists.List(Heard)) {
     let one = &to.used()[nth] else { continue }
     sat(one.ticks += ticks)
   }
+  return is_named
 }
 
 fn too_long() -> u32 {

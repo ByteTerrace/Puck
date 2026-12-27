@@ -1727,6 +1727,10 @@ positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, most: u32,
       if not quiet { Shell.say(m.room.joined(["recorded ", count, " ticks of ", name, " in ", file, "\n"])) }
       continue
     }
+    if Texts.starts_with(text = said, front = "it is not recorded: ") {
+      if not quiet { Shell.warn(m.room.joined(["puckc: ", line, "\n"])) }
+      continue
+    }
     if not Texts.starts_with(text = said, front = "after tick ") { continue }
     let tick = Texts.nth_part(said, ' ', 2)
     let now = Texts.nth_part(said, ' ', 8)[0..32] else { continue }
