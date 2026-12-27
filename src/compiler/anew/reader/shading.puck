@@ -122,9 +122,9 @@ export positional fn results(c: &Writing.Writer, node: u32, at: u32) -> Writing.
   }
   if at >= own.of_pass {
     c.s.tell(
-      .E001,
+      .E003,
       node,
-      "`{a}` runs behind this pass\nhelp: Declare it in front of the pass that reads it.",
+      "A compute pass cannot read `{a}` yet\nhelp: Read the output of an earlier pass.\nplaceholder: 0",
       c.s.word(node, 0),
       "",
     )
@@ -310,6 +310,12 @@ positional fn root(c: &Writing.Writer, at: u32) -> Core.Step {
   return step
 }
 
+/// Whether the place [at] is all that the kernel of an earlier pass wrote.
+export positional fn is_all_results(c: &Writing.Writer, at: u32) -> bool {
+  let from = root(&c, at)
+  return from.op == .sample and from.sort == u8(Modules.Reads.computed) and from.value == at
+}
+
 /// What lies at the place [found], as a shader reads it.
 export positional fn read(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
   let from = root(&c, found.value)
@@ -397,13 +403,18 @@ export positional fn converted(
     let type = Operators.spread(&c, c.s.plain(if is.kind.is_signed() then .i32 else .u32), lanes)
     return Operators.value(&c, value.value, type)
   }
-  c.s.tell(
-    .E003,
-    node,
-    "A shader has no numbers of the type `{a}`\nhelp: Read it with `latest`.",
-    Typing.told(&c.s, value.type),
-    "",
-  )
+  // A snapshot keeps numbers of at most 32 bits, and `latest` those of 64.
+  if is.kind.bytes() <= Kinds.Kind.i64.bytes() {
+    c.s.tell(
+      .E007,
+      node,
+      "The integer in `{a}` is too wide for this snapshot\nhelp: Use at most 32 bits with `shown` or 64 with `latest`.\nplaceholder: 0",
+      c.s.tree.text_of(node),
+      "",
+    )
+  } else {
+    c.s.tell(.E003, node, "A shader has no numbers of the type `{a}`", Typing.told(&c.s, value.type), "")
+  }
   return c.broken()
 }
 

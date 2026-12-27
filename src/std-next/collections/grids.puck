@@ -540,7 +540,7 @@ export fn trace(on: &Shape, to: &[u64], cells: [u64], taken: [u64], direction: u
     if rest == 0 {
       rest = cells[next] else { return }
       before = u64(next) * word
-      next = sat(next + 1)
+      next = next + 1
       continue
     }
     let start = before + tzcnt(rest)

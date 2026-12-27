@@ -391,6 +391,8 @@ export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -
     )
     return c.broken()
   }
+  // A pass is told about its elements, which is more to the point.
+  if c.shades and Shading.is_all_results(&c, found.value) { return Shading.read(&c, found, node) }
   if c.s.row(found.type).traits & .in_place != .none {
     let is = c.s.row(found.type).is
     if is.form == .population {
