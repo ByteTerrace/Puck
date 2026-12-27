@@ -1,0 +1,98 @@
+/// How the one in the canyon moves: runs, jumps, and forgives a press that comes a little early or late. A tick hangs
+/// on nothing but the body, the wish and the blocks, so many of them can try a way ahead of the one who plays.
+module Hero
+
+/// Something in the lane that a body stands on or stops at.
+export struct Block {
+  lo: fixed64x2 in -128..=128 = (0, 0)
+  hi: fixed64x2 in -128..=128 = (0, 0)
+  is_slat: bool = false      /// holds only who comes from above
+}
+
+/// What the player means in a tick.
+export struct Wish {
+  way: fixed64 in -1..=1 = 0
+  jump: bool = false        /// held
+  jumped: bool = false      /// begun in this tick
+  down: bool = false
+}
+
+export struct Body {
+  at: fixed64x2 in -256..=256 = (0, 0)      /// the middle between the feet
+  eased: fixed64x2 in -8..=8 = (0, 0)      /// how far from there the picture shows it
+  v: fixed64x2 in -64..=64 = (0, 0)         /// metres in a second
+  is_left: bool = false                     /// looks to the left
+  is_down: bool = false                     /// ducks
+  stands: u32 in 0..=6 = 0                  /// ticks for which it still counts as standing
+  wants: u32 in 0..=6 = 0                   /// ticks for which a press still counts
+}
+
+export const tall: fixed64 = 1.95
+export const half: fixed64 = 0.35
+const pace: fixed64 = 7.5
+const leap: fixed64 = 16.5
+
+/// How high it reaches, as it stands or ducks.
+export fn reach(of: Body) -> fixed64 in 0..=2 { return if of.is_down then 1.1 else tall }
+
+fn meets(at: fixed64x2 in -256..=256, block: Block) -> bool {
+  return at.x + half > block.lo.x and at.x - half < block.hi.x and at.y + tall > block.lo.y and at.y < block.hi.y
+}
+
+/// Plays one tick.
+export fn moved(own: &Body, wish: Wish, blocks: [Block]) {
+  if wish.jumped { own.wants = 6 }
+  let stood = own.stands > 0
+  own.is_down = wish.down and stood
+  let want: fixed64 = if own.is_down then 0 else wish.way * pace
+  let grip: fixed64 = if stood then 1.8 else 1.1
+  own.v.x = clamp(own.v.x + clamp(want - own.v.x, -grip, grip))
+  if wish.way > 0 { own.is_left = false } else if wish.way < 0 { own.is_left = true }
+  if own.wants > 0 and stood {
+    own.v.y = leap
+    own.wants = 0
+    own.stands = 0
+  }
+  let falls: fixed64 = if own.v.y > 0 and wish.jump then 46 else if own.v.y > 0 then 110 else 70
+  own.v.y = clamp(own.v.y - falls / 60, -22, leap)
+  sat(own.wants -= 1)
+  sat(own.stands -= 1)
+
+  var to: fixed64x2 in -256..=256 = clamp(own.at + (own.v.x / 60, 0))
+  for b in blocks {
+    if b.is_slat or not meets(at = to, block = b) { continue }
+    to.x = clamp(if own.v.x > 0 then b.lo.x - half else b.hi.x + half)
+    own.v.x = 0
+  }
+  let was = own.at.y
+  to.y = clamp(to.y + own.v.y / 60)
+  for b in blocks {
+    if not meets(at = to, block = b) { continue }
+    if b.is_slat and (own.v.y > 0 or was < b.hi.y or (wish.down and wish.jump)) { continue }
+    if own.v.y > 0 {
+      to.y = clamp(b.lo.y - tall)
+    } else {
+      to.y = clamp(b.hi.y)
+      own.stands = 6
+    }
+    own.v.y = 0
+  }
+  own.at = to
+}
+
+example {
+  let own = stack(Body)
+  let ground = stack([Block; 1])
+  ground[0] = Block(lo = (-50, -5), hi = (50, 0))
+  own.at = (2, 0)
+  for t in 0..10 { own.moved(wish = Wish(), blocks = ground) }
+  own.at == (2, 0) and own.stands == 6
+  // Early by some ticks, and it still jumps.
+  var high: fixed64 = 0
+  own.at.y = 0.4
+  for t in 0..60 {
+    own.moved(wish = Wish(jump = t < 30, jumped = t == 2), blocks = ground)
+    high = max(high, own.at.y)
+  }
+  high > 2.5 and high < 3.2 and own.at.y == 0
+}

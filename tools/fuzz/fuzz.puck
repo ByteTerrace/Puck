@@ -2,7 +2,7 @@
 /// [README](README.md).
 ///
 ///     fuzz <kind> [--seed <s>] [--count <n> | --only <k>] [--puckc <path> [--web] [--passes] [--invited] [--scribble]] [--out <dir>] [--shrink [--tries <n>]]
-raw module Fuzz takes Arenas, Boots, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Threads, Verdicts
+raw module Fuzz takes Arenas, Bytes, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Verdicts
 import Arenas
 import ChoicePrograms
 import ClosingPrograms
@@ -97,7 +97,7 @@ struct Wish {
   count: u32
   only: u32        // The program to draw alone, or [nowhere].
   puckc: [u8]
-  words: [u8]          // What its `check` gets in front of the path, each with a NUL behind it.
+  words: Lists.List([u8])    // What its `check` gets in front of the path.
   out: [u8]
   shrinks: bool
   tries: u32
@@ -133,7 +133,6 @@ positional fn understood(m: &Program.Program, wish: &Wish) -> bool {
   wish.count = 100
   wish.only = nowhere
   wish.puckc = ""
-  wish.words = ""
   wish.tries = 3000
   var out: [u8] = "out/fuzz"
   var at: u64 = 1
@@ -144,20 +143,8 @@ positional fn understood(m: &Program.Program, wish: &Wish) -> bool {
       wish.shrinks = true
       continue
     }
-    if word == "--web" {
-      wish.words = m.room.joined([wish.words, "--web\0"])
-      continue
-    }
-    if word == "--passes" {
-      wish.words = m.room.joined([wish.words, "--passes\0"])
-      continue
-    }
-    if word == "--invited" {
-      wish.words = m.room.joined([wish.words, "--invited\0"])
-      continue
-    }
-    if word == "--scribble" {
-      wish.words = m.room.joined([wish.words, "--scribble\0"])
+    if word == "--web" or word == "--passes" or word == "--invited" or word == "--scribble" {
+      m.room.push(&wish.words, word)
       continue
     }
     let next = (all[at] else Environment.Argument()).text
@@ -371,12 +358,13 @@ positional fn tell(path: [u8], verdict: &Verdicts.Verdict) {
 // Has the compiler check all programs, and tells which it gets wrong. One that ends it hides those behind it, so then
 // each is checked by itself.
 positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> u32 {
-  let said = m.room.joined([wish.out, "/said.txt"])
-  let alone = m.room.joined([wish.out, "/alone.txt"])
   let all = stack(Verdicts.Verdict)
   let one = stack(Verdicts.Verdict)
-  let _ = Verdicts.check(&m, wish.puckc, m.room.joined([wish.words, "--each\0"]), wish.out, said, &all)
-  let text = Verdicts.read(&m, said)
+  let words = stack(Lists.List([u8]))
+  m.room.push_all(&words, wish.words.used())
+  m.room.push(&words, "--each")
+  let _ = Verdicts.check(&m, wish.puckc, words.used(), wish.out, &all)
+  let text = all.said
   var wrong: u32 = 0
   if Verdicts.is_whole(&all) and text != "" {
     let files = stack(Lists.List(Verdicts.Told))
@@ -387,7 +375,7 @@ positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> 
         refused = sat(refused + 1)
         continue
       }
-      if Verdicts.check(&m, wish.puckc, wish.words, file.path, alone, &one) {
+      if Verdicts.check(&m, wish.puckc, wish.words.used(), file.path, &one) {
         // The compiler stopped on it, which can be for want of memory where many run at a time.
         Console.write(Paths.name_of(file.path))
         Console.write(": right alone, but not among the others: ")
@@ -406,7 +394,7 @@ positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> 
     Console.write("the compiler did not get through all programs, so each is checked by itself\n")
     for k in first..end {
       let path = m.room.joined([name_of(&m, &wish, k), ".puck"])
-      if Verdicts.check(&m, wish.puckc, wish.words, path, alone, &one) { continue }
+      if Verdicts.check(&m, wish.puckc, wish.words.used(), path, &one) { continue }
       if Verdicts.may_say(Verdicts.read(&m, path), one.word) { continue }
       tell(path, &one)
       wrong = sat(wrong + 1)
@@ -423,12 +411,11 @@ positional fn judged(m: &Program.Program, wish: &Wish, first: u32, end: u32) -> 
 
 // Makes the program that was drawn smaller, and writes it beside itself.
 positional fn shrunk(m: &Program.Program, wish: &Wish, desk: &Desk) -> u32 {
-  let said = m.room.joined([wish.out, "/said.txt"])
   let whole = m.room.joined([name_of(&m, &wish, wish.only), ".puck"])
   let small = m.room.joined([name_of(&m, &wish, wish.only), "-small.puck"])
   let before = stack(Verdicts.Verdict)
   let after = stack(Verdicts.Verdict)
-  if Verdicts.check(&m, wish.puckc, wish.words, whole, said, &before) {
+  if Verdicts.check(&m, wish.puckc, wish.words.used(), whole, &before) {
     Console.write("the compiler gets it right, so there is nothing to make smaller\n")
     return 1
   }
@@ -443,7 +430,7 @@ positional fn shrunk(m: &Program.Program, wish: &Wish, desk: &Desk) -> u32 {
     let size = length(text)
     let is_found = best.is_smaller(&desk.drawn, size)
         and FileSystem.write(small, text, .visible, FileSystem.How(), &wish.why)
-        and not Verdicts.check(&m, wish.puckc, wish.words, small, said, &after)
+        and not Verdicts.check(&m, wish.puckc, wish.words.used(), small, &after)
         and Verdicts.is_same(&after, &before)
     if is_found then size else 0
   })
@@ -451,7 +438,7 @@ positional fn shrunk(m: &Program.Program, wish: &Wish, desk: &Desk) -> u32 {
   desk.drawn.begin_again(desk.room, best.given.used())
   let text = draw(&desk, wish.kind.kind)
   if not FileSystem.write(small, text, .visible, FileSystem.How(), &wish.why) { return unwritten(&m, &wish) }
-  let _ = Verdicts.check(&m, wish.puckc, wish.words, small, said, &after)
+  let _ = Verdicts.check(&m, wish.puckc, wish.words.used(), small, &after)
   tell(small, &after)
   Console.write_number(from)
   Console.write(" bytes became ")

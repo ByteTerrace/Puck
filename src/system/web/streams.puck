@@ -5,7 +5,7 @@ import Services
 
 foreign sysv "page" { fn say(kind: u32, text: ptr, count: u64) }
 
-const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write)
+const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
 
 export fn standard(which: Services.Standard) -> u64 { return u64(which) }
 
@@ -15,3 +15,5 @@ export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
   say(kind = if stream == u64(Services.Standard.error) then 2 else 1, text = address(bytes), count = length(bytes))
   return Services.Answer(value = length(bytes))
 }
+
+export fn replace(which: Services.Standard, stream: u64) -> u32 { return 95 }

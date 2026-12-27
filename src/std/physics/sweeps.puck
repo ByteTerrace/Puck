@@ -581,7 +581,9 @@ export fn sweep_moving(
       within = min(within, max(long - loose, 0))
     }
     let room = move.room_ahead(from = now, within = within, n = n)
-    // It may start too deep, with the middle lines crossed, and later by rounding.
+    // It may start too deep, with the middle lines crossed, and later by rounding. Then it may go one step deeper still, in
+    // each sweep anew. A limit that each step may move by a hair is no limit: whoever sweeps a body many times in a tick,
+    // while others press on it, has to give it a way out itself.
     let sunk = if i == 0 then min(room.now, 0) else clamp(room.now, -room.step, 0)
     let free = stays(a = room.now - sunk, b = room.half - sunk, c = room.end - sunk)
     if free == whole { return .clear }

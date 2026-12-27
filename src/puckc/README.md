@@ -516,9 +516,8 @@ All of them read the one [skill](../../.claude/skills/puck-vnext/SKILL.md) of th
 `.claude/skills`, the others in `.agents/skills`, which is a link to that folder. When `core.symlinks` is false,
 Git checks out a text file instead. Follow the link in [AGENTS.md](../../AGENTS.md) to read the skill directly.
 
-[ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link it with
-the library, [Shell](shell.puck), `src/system/*.puck`, `src/host/faults.puck`, `src/host/gates.puck` and the folders
-`src/system/<system>`, `src/host/<system>` and `src/host/children/<system>`, and run it at the root.
+[ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link
+that folder alone, and run it at the root.
 
 ## A page of the web
 
@@ -543,6 +542,9 @@ file that one of them wrote.
 
 `puckc link` puts the modules of [`src/system`](../system/README.md) that a program imports to it by itself, those of the
 system behind `--platform`. A path on the command line that has a module of that name goes before them.
+
+Below the line of a world `compose` names the [fields that take the most of its memory](takers.puck). The state is there
+twice, and what a pass reads six times more, once for each pass that reads it.
 
 `puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a
 program for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays

@@ -130,7 +130,8 @@ export fn pause(milliseconds: u32) {
 
 export fn now() -> u64 {
   let time = stack([0u64, 0])
-  c_clock_gettime(clock = 1, time = address(time))      // CLOCK_MONOTONIC
+  // CLOCK_BOOTTIME, since that of Windows counts the time that the machine sleeps too.
+  c_clock_gettime(clock = 7, time = address(time))
   return wrap(time[0] * 1000000000 + time[1])
 }
 

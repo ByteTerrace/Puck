@@ -114,11 +114,30 @@ export fn cut(to: &Loom(W, H), tick: u32) where W in 1..=1024, H in 1..=4096 {
 export fn clear(to: &Loom(W, H)) where W in 1..=1024, H in 1..=4096 {
   for i in 0..H {
     to.woven[i] = false
+    to.ticks[i] = 0
     for k in 0..W { to.cloth[i][k] = 0 }
   }
   to.looks = 0
   to.snags = 0
   to.snag = none
+}
+
+// An old cut must not drop a newer occupant. Even a one-row loom
+// can turn twice. Clearing it must leave no trace of its last tick.
+example {
+  let l = stack(Loom(1, 1))
+  let words = stack([u64; 1])
+  words[0] = 1u64 << 63
+  l.weave(tick = 1, threads = words)
+  l.weave(tick = 2, threads = words)
+  l.cut(tick = 1)
+  l.unweave(tick = 2, threads = words) == true
+  l.weave(tick = 2, threads = words)
+  words[0] = 0
+  l.unweave(tick = 2, threads = words) == false
+  l.snag == Snag(tick = 2, place = 0, bit = 63, was = 1u64 << 63, now = 0)
+  l.clear()
+  l.ticks[0] == 0 and not l.woven[0] and l.cloth[0][0] == 0 and l.snag == none
 }
 
 property(seed: u64, back: u32 in 0..12, thread: u32 in 0..6, bit: u32 in 0..64) {

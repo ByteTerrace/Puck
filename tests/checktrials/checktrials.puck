@@ -12,19 +12,20 @@
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
 /// - Whether `profile` names the function and the line where a program spends nearly all of its time.
 ///
-/// To link it for Windows, and for Linux with `src/host/linux` and `--platform linux`:
+/// To link it for Windows, and for Linux with `--platform linux`:
 ///
-///     puckc link tests/checktrials tools/fuzz/verdicts.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/checktrials.exe
+///     puckc link tests/checktrials tools/fuzz/verdicts.puck --platform windows --out out/checktrials.exe
 ///     out/checktrials.exe bootstrap/seed/puckc.exe out/checktrials
-raw module CheckTrials takes Arenas, Boots, Bytes, CheckTrials, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Threads, Verdicts
+raw module CheckTrials takes Arenas, Bytes, CheckTrials, Children, Console, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time, Verdicts
+import Children
 import Console
 import Environment
 import FileSystem
 import Lists
-import Os
 import Program
 import SystemErrors
 import Texts
+import Time
 import Verdicts
 
 entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
@@ -162,11 +163,9 @@ positional fn edited(r: &Run, text: [u8], was: [u8], now: [u8]) -> [u8] {
 
 // Holds that the program passes, or that it does not.
 positional fn passes(r: &Run, what: [u8], is_right: bool) {
-  let words = r.program.room.joined(["--cache-at\0", path(&r, "kept"), "\0"])
-  let said = path(&r, "said.txt")
   let v = stack(Verdicts.Verdict)
-  let _ = Verdicts.check(&r.program, r.puckc, words, path(&r, "program"), said, &v)
-  hold(&r, what, v.code == (if is_right then 0 else 1), Verdicts.read(&r.program, said))
+  let _ = Verdicts.check(&r.program, r.puckc, ["--cache-at", path(&r, "kept")], path(&r, "program"), &v)
+  hold(&r, what, v.code == (if is_right then 0 else 1), v.said)
 }
 
 positional fn is_file(path: [u8]) -> bool {
@@ -242,17 +241,12 @@ entry(start: ptr) -> u32 {
 positional fn try_profile(r: &Run) {
   let m = &r.program
   write(&r, "hot/hot.puck", hot)
-  let said = path(&r, "profile.txt")
-  let to = Os.open_append(path = address(m.room.joined([said, "\0"])))
-  let code: u32 = Os.run_program_into(
-    path = address(m.room.joined([r.puckc, "\0"])),
-    arguments = m.room.joined(["profile\0", path(&r, "hot"), "\0--json\0"]),
-    to = to,
-  )
-      else Verdicts.broken
-  if to != 0 { Os.close(file = to) }
-  let text = Verdicts.read(&m, said)
-  hold(&r, "a program is profiled", code == 0, text)
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
+  let words = stack(["profile", path(&r, "hot"), "--json"])
+  let end = Children.run(order, words, Children.Within(), &m.room, &said, &r.why) else Children.End(code = 1)
+  let text = said.used()
+  hold(&r, "a program is profiled", end.code == 0, text)
   // The first row of each kind has what was met most.
   let rows = stack(Texts.Cursor(rest = text))
   let function = rows.read_part('\n')
@@ -285,17 +279,6 @@ example { turned(5) != 0 }
 example { turned(6) != 0 }
 
 """
-
-// A `check --each`, as the thread that waits for it sees it.
-struct Each { program: [u8] arguments: [u8] to: u64 code: u32 done: u32 }
-
-fn follow(given: ptr) -> u32 {
-  let e = &view_from_pointer(&[Each], given, 1)[0]
-  e.code = Os.run_program_into(path = address(e.program), arguments = e.arguments, to = e.to) else Verdicts.broken
-  atomic_exchange(u32, address(e.done), 1)
-  Os.wake(at = address(e.done), count = 1)
-  return 0
-}
 
 // The number of the process that has begun the file [name] and not ended it, by the records under `out/each`, or 0. The
 // first record of a process has its number. Those that were there [before] are of runs that have ended, and their numbers
@@ -331,37 +314,30 @@ positional fn try_ended(r: &Run) {
     hold(&r, "the runs before can be listed", false, m.reason(&r.why))
     return
   }
-  let e = stack(Each)
-  e.program = m.room.joined([r.puckc, "\0"])
-  e.arguments = m.room.joined([
-    "check\0--each\0",
-    path(&r, "ended"),
-    "\0--cores\0",
-    "2\0--cache-at\0",
-    path(&r, "kept"),
-    "\0"
-  ])
-  e.to = Os.open_append(path = address(m.room.joined([said, "\0"])))
-  if e.to == 0 or not Os.thread(start = address(follow), given = address(e), stack = 1 << 20) {
-    hold(&r, "a run of `check --each` starts", false, "")
+  // It may say more than a pipe holds before anybody reads that.
+  let f = stack(FileSystem.File)
+  let _ = FileSystem.open(&f, said, .appends, &r.why)
+  let order = Children.Order(path = r.puckc, output = .file(f.number), errors = .file(f.number))
+  let words = stack(["check", "--each", path(&r, "ended"), "--cores", "2", "--cache-at", path(&r, "kept")])
+  let c = stack(Children.Child)
+  if f.number == 0 or not Children.start(&c, order, words, &r.why) {
+    hold(&r, "a run of `check --each` starts", false, m.reason(&r.why))
     return
   }
   let slow_one = m.environment.whole_path(path(&r, "ended/b_slow.puck"), &m.room, &r.why) else ""
   var process: u32 = 0
-  while process == 0 and atomic_add(u32, address(e.done), 0) == 0 unbounded {
+  while process == 0 and Children.ended(&c, 20) == none unbounded {
     let mark = m.arena.mark()
     process = process_at(&r, slow_one, before.used())
     m.arena.reset(mark)
-    Os.sleep_ms(milliseconds = 20)
   }
   hold(&r, "a process begins the slow file", process != 0, Verdicts.read(&m, said))
-  if process != 0 { Os.end_process(process = process) }
-  while atomic_add(u32, address(e.done), 0) == 0 unbounded {
-    let _ = Os.wait_u32(at = address(e.done), expected = 0, timeout = greatest(u64))
-  }
-  Os.close(file = e.to)
+  if let one = Children.at(process) { let _ = Children.end_process(one) }
+  let end = Children.ended(&c, greatest(u32)) else Children.End()
+  Children.close(&c)
+  let _ = FileSystem.close(&f, &r.why)
   let text = Verdicts.read(&m, said)
-  hold(&r, "the run ends with 1", e.code == 1, text)
+  hold(&r, "the run ends with 1", end.code == 1, text)
   let named = stack(Lists.List(Verdicts.Told))
   Verdicts.told(&m, text, &named)
   let first = (named.get(0) else Verdicts.Told()).path
