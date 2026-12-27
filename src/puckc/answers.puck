@@ -8,12 +8,16 @@ import Documents
 import Excerpts
 import Grammar
 import Interfaces
+import KeptPrograms
 import Kinds
+import Lists
 import Literals
 import Pages
 import Pens
 import Pir
+import Scopes
 import Shell
+import Spans
 import Symbols
 import Texts
 import Views
@@ -31,6 +35,8 @@ export struct Lines { starts: [u32] }
 /// It is large and stays where it is while it is open.
 export struct Answer {
   table: Symbols.Table
+  kept: ptr         // The [KeptPrograms.Store] that has the trees of [table] ([open_kept]), or null.
+  own: KeptPrograms.Store
   library: Workspace.Library
   text: Excerpts.Page
   faces: &[Faced]   // By the pages of [table],
@@ -43,13 +49,49 @@ export positional fn open(a: &Answer, m: &Shell.Shell, words: [Shell.Path]) -> b
   return Checkout.open(&m, &a.library, &a.table, words) and a.begin(&m)
 }
 
+/// Does [open] for the programs of [scope], and lets what is read of them stay with [m] for the next command, if that
+/// keeps programs. [close_kept] has to follow.
+export positional fn open_kept(a: &Answer, m: &Shell.Shell, scope: &Scopes.Scope) -> bool {
+  a.kept = if m.kept == null then address(a.own) else m.kept
+  let kept = &store_of(&a)[0]
+  if m.kept == null and not kept.open(&m) { return no_memory() }
+  kept.begin_round()
+  let programs = stack(Lists.List(u32))
+  if not Scopes.find(&m, &kept, &scope, &programs) { return false }
+  let t = &a.table
+  let sources = kept.list_in(&m, programs.used(), &t, stack(Lists.List(u32)), stack(Lists.List(u32)))
+  if length(sources) == 0 { return no_memory() }
+  for k in 0..programs.count {
+    let from = t.members.count
+    let program = programs.get(k) else { break }
+    for file in kept.files_in(program) { t.room.push(&t.members, sources[file] else nowhere) }
+    if let one = &t.programs.used()[k] { one.files = Spans.since(at = from, end = t.members.count) }
+  }
+  return a.begin(&m)
+}
+
+/// Gives back what [open_kept] took.
+export positional fn close_kept(a: &Answer, m: &Shell.Shell) {
+  for k in 0..a.table.sources.count { if let one = &a.table.sources.used()[k] { one.file = 0 } }
+  a.text.arena.close()
+  a.table.close()
+  store_of(&a)[0].end_round(&m)
+}
+
+positional fn store_of(a: &Answer) -> &[KeptPrograms.Store] where length(result) == 1 {
+  return view_from_pointer(&[KeptPrograms.Store], a.kept, 1)
+}
+
+fn no_memory() -> bool {
+  let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  return false
+}
+
 /// Begins [a], whose table has all programs.
 export positional fn begin(a: &Answer, m: &Shell.Shell) -> bool {
   a.faces = a.table.room.zeros(a.table.pages.count)
   a.lines = a.table.room.zeros(a.table.sources.count)
-  if a.text.open(&m.system) and not a.table.room.short { return true }
-  let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
-  return false
+  return (a.text.open(&m.system) and not a.table.room.short) or no_memory()
 }
 
 /// Has [a], which is not open, answer what [of] does, in memory of its own. So several threads can answer at the same

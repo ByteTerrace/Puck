@@ -261,6 +261,45 @@ positional fn next_tick(r: &Readers.Reader, to: &Tick) -> bool {
   return not r.cut
 }
 
+/// In how many of [ticks], which follow the head of a replay, a seat got something else than in the tick before. That
+/// is none if nobody played.
+export positional fn changes_in(ticks: [u8]) -> u32 {
+  let r = stack(Readers.Reader)
+  r.open(ticks)
+  let one = stack(Tick)
+  var last: [u8] = ""
+  var count: u32 = 0
+  while next_tick(&r, &one) bound greatest(u32) {
+    let from = one.commands.rest
+    for _ in 0..Readers.half(r = &one.commands) {
+      let _ = one.commands.half()
+      one.commands.skip_string()
+    }
+    let now = from[2..sat(length(from) - length(one.commands.rest))] else ""
+    if now != last { sat(count += 1) }
+    last = now
+  }
+  return count
+}
+
+// Nobody has a seat in the first tick. Then a byte comes, stays, and is another one.
+example {
+  let ticks = stack([u8; 107])
+  let at = stack([0u32, 23, 51, 79])
+  let is = stack([0u8, 5, 5, 6])
+  for k in 0u32..4 {
+    let own = &ticks[at[k]..][0..20] else { continue }
+    store(u64, own, u64(k) + 1)
+    if k == 0 { continue }
+    own[13] = 1
+    own[17] = 1
+    own[19] = is[k]
+  }
+  changes_in(ticks[0..23]) == 0
+  changes_in(ticks[0..79]) == 1
+  changes_in(ticks) == 2
+}
+
 // Notes who got a place with the players in [r] or lost one.
 positional fn move_players(m: &Shell.Shell, w: &Writing, r: &Readers.Reader) {
   for i in 0..Readers.half(r = &r) {

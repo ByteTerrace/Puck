@@ -133,6 +133,17 @@ export fn file_size(file: u64) -> u64? { return file_size_of(file = clamp(file))
 /// When a file was taken last: nobody keeps that here.
 export fn marked(path: ptr) -> u64? { return none }
 
+/// Tells whether there is a file or a folder at [path]. Nobody keeps here when it was written, so only its size tells
+/// one version from another. Nobody else writes the files of a page.
+export fn version(path: ptr) -> u128? {
+  if is_directory(path = path) { return 1 << 64 }
+  let file = open_read(path = path)
+  if file == 0 { return none }
+  let bytes = file_size(file = file) else 0
+  close(file = file)
+  return (1 << 64) | u128(bytes)
+}
+
 /// Notes that a file is taken.
 export fn mark(path: ptr) { }
 
@@ -262,6 +273,9 @@ export fn working_directory(to: &[u8; 1024]) -> [u8]? {
   to[0] = '/'
   return to[0..1]
 }
+
+/// It stays there.
+export fn work_in(path: ptr) -> bool { return false }
 
 /// Writes the variable [name] that the page has for the program to [to] and returns it, or `none` if there is none or
 /// [to] is too short.

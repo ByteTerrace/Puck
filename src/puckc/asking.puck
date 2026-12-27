@@ -15,10 +15,13 @@ import Graphs
 import Kinds
 import Lists
 import Mentions
+import Names
 import Spellings
 import Pir
+import Scopes
 import Sessions
 import Shell
+import Spans
 import Symbols
 import Texts
 import Usage
@@ -32,13 +35,19 @@ const most_told: u32 = 6
 
 /// Does the command with the words behind its name. Returns the exit code.
 export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let paths = stack(Lists.List(Shell.Path))
+  let scope = stack(Scopes.Scope)
   var asked: [u8] = ""
+  var is_root = false
   var is_listing = false
   var is_upper = false
   var is_called = false
   for one in words {
-    if one.text == "--code" {
+    if is_root {
+      scope.root = one.text
+      is_root = false
+    } else if one.text == "--root" {
+      is_root = true
+    } else if one.text == "--code" {
       is_listing = true
     } else if one.text == "--called" {
       is_called = true
@@ -49,32 +58,35 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     } else if one.text != "--and" and (one.text[0..2] else "") == "--" {
       return Usage.unknown(command = "ask", option = one.text)
     } else {
-      m.room.push(&paths, one)
+      m.room.push(&scope.paths, one)
     }
   }
-  if asked == "" { return Usage.tell("ask") }
+  if asked == "" or is_root { return Usage.tell("ask") }
   if is_called and not is_listing { return Usage.unknown(command = "ask", option = "--called") }
   if is_listing {
+    let paths = Scopes.paths(&m, &scope) else { return 1 }
     let all = stack(Lists.List(Shell.Path))
     m.room.push(&all, Shell.Path(text = asked))
-    m.room.push_all(&all, paths.used())
+    m.room.push_all(&all, paths)
     if is_called and Estimates.is_whole(asked) { return Estimates.called_all(&m, all.used(), is_upper) }
     let rule = stack(Lists.List(u8))
     let code = Estimates.listing(&m, all.used(), is_upper, is_called, &rule)
-    return if code != 0 or rule.count == 0 then code else say_callers(&m, paths.used(), asked)
+    return if code != 0 or rule.count == 0 then code else say_callers(&m, &scope, asked)
   }
   let a = stack(Answers.Answer)
-  if not a.open(&m, paths.used()) { return 1 }
+  if not a.open_kept(&m, &scope) { return 1 }
+  m.lap("reading the programs")
   let code = answer(&a, &m, asked)
+  m.lap("telling it")
   a.flush()
-  a.table.close()
+  a.close_kept(&m)
   return code
 }
 
 // Says who calls the function [asked], which has code only in what they make of it.
-positional fn say_callers(m: &Shell.Shell, paths: [Shell.Path], asked: [u8]) -> u32 {
+positional fn say_callers(m: &Shell.Shell, scope: &Scopes.Scope, asked: [u8]) -> u32 {
   let a = stack(Answers.Answer)
-  if not a.open(&m, paths) { return 1 }
+  if not a.open_kept(&m, &scope) { return 1 }
   let t = &a.table
   let name = Symbols.written(asked)
   let all = stack(Lists.List(Symbols.Name))
@@ -94,7 +106,7 @@ positional fn say_callers(m: &Shell.Shell, paths: [Shell.Path], asked: [u8]) -> 
     })
   }
   a.flush()
-  t.close()
+  a.close_kept(&m)
   return 0
 }
 
@@ -339,8 +351,11 @@ positional fn answer(a: &Answers.Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
     // An `else` takes a variant where nothing names that.
     if n.member != "" and enum_of(&a, n) != nowhere { t.room.push(&wanted, whole_of(&a, n)) }
   }
+  m.lap("finding it")
   if not check(&a, &m, wanted.used()) { return 1 }
-  t.settle(links = true)
+  m.lap("checking who can use it")
+  settle(&a, wanted.used())
+  m.lap("reading the links")
   for n in items.used() {
     if items.count > 1 {
       a.say_where(n.page, a.span(n.page, n.item).start)
@@ -351,6 +366,60 @@ positional fn answer(a: &Answers.Answer, m: &Shell.Shell, asked: [u8]) -> u32 {
     tell(&a, n, all.used())
   }
   return 0
+}
+
+// Puts the references in order that lead to a page of [wanted] or stand in one, with the links that can name one of
+// them. To sort all others would take most of the time.
+positional fn settle(a: &Answers.Answer, wanted: [Symbols.Name]) {
+  let t = &a.table
+  let is_near: &[bool] = t.room.zeros(t.pages.count)
+  for n in wanted { is_near[n.page] = true else { continue } }
+  var kept: u32 = 0
+  for k in 0..t.references.count {
+    let one = t.references.get(k) else { break }
+    let is_one = (is_near[one.to] else false) or (is_near[one.from] else false)
+    if not is_one { continue }
+    t.references.used()[kept] = one else { break }
+    kept += 1
+  }
+  t.references.truncate(kept)
+  let members = stack(t.members)
+  let spans = stack(Lists.List(Spans.Span))
+  t.members = Lists.List(memory = [])
+  for k in 0..t.programs.count {
+    let program = &t.programs.used()[k] else { break }
+    t.room.push(&spans, program.files)
+    let from = t.members.count
+    for at in program.files.each(members.used()) {
+      if is_twice(&a, at) or can_link(&a, at, wanted) { t.room.push(&t.members, at) }
+    }
+    program.files = Spans.since(at = from, end = t.members.count)
+  }
+  t.settle(links = true)
+  t.members = members
+  for k in 0..t.programs.count {
+    if let program = &t.programs.used()[k] { program.files = spans.get(k) else program.files }
+  }
+}
+
+// Whether another file has a module of the same name as the source [at]. Of these a link names that of its own program.
+positional fn is_twice(a: &Answers.Answer, at: u32) -> bool {
+  let pages = (a.table.sources.get(at) else Symbols.Source()).pages
+  for k in pages.at..pages.end() {
+    let name = page(&a, k).name
+    if any(for one in a.table.pages.used() { one.name == name and one.source != at }) { return true }
+  }
+  return false
+}
+
+positional fn can_link(a: &Answers.Answer, at: u32, wanted: [Symbols.Name]) -> bool {
+  let text = (a.table.sources.get(at) else Symbols.Source()).text
+  for n in wanted {
+    let l = stack(Look)
+    look_of(&a, n, &l)
+    if page(&a, n.page).source == at or is_linked(text, &l) { return true }
+  }
+  return false
 }
 
 positional fn say_modules(a: &Answers.Answer, asked: [u8]) -> u32 {
@@ -728,16 +797,29 @@ positional fn mentions(a: &Answers.Answer) -> [bool] {
   let t = &a.table
   let wide = u64(t.pages.count)
   let all: &[bool] = t.room.zeros(wide * t.sources.count)
-  let pages = t.pages.used()
+  // The pages of one name lie in a chain, each with one more than the place of the next, or 0.
+  let names = stack(Names.Names)
+  let first: &[u32] = t.room.zeros(t.pages.count)
+  let next: &[u32] = t.room.zeros(t.pages.count)
+  for k in 0..t.pages.count {
+    let name = names.number(page(&a, k).name, &t.room.from)
+    next[k] = first[name] else { continue }
+    first[name] = k + 1 else { continue }
+  }
   for k in 0..t.sources.count {
     let tree = &t.tree(k)[0].tree
     let row = &all[wide * k..wide * k + wide] else { break }
     for i in 0..wrap(u32(length(tree.tokens.kinds))) {
       if (tree.tokens.kinds[i] else .End) != .Name { continue }
       let text = tree.tokens.text(i)
-      let first = text[0] else ' '
-      if first < 'A' or first > 'Z' { continue }
-      for n in 0..length(pages) { if pages[n].name == text { row[n] = true else { break } } }
+      let letter = text[0] else ' '
+      if letter < 'A' or letter > 'Z' { continue }
+      let name = names.find(text) else { continue }
+      var at = first[name] else 0
+      while at != 0 bound nowhere {
+        row[at - 1] = true else { break }
+        at = next[at - 1] else 0
+      }
     }
   }
   return all
@@ -779,7 +861,6 @@ positional fn spread(a: &Answers.Answer, way: &Graphs.Graph, marks: &[bool]) {
 // what is wrong.
 positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name]) -> bool {
   let t = &a.table
-  t.keeps = true
   let mentions = mentions(&a)
   let count = u64(t.sources.count)
   let parts: &[bool] = t.room.zeros(count * t.programs.count)
@@ -826,6 +907,7 @@ positional fn check(a: &Answers.Answer, m: &Shell.Shell, wanted: [Symbols.Name])
     }
     spread(&a, &naming.names, &part)
   }
+  m.lap("finding who can use it")
   for p in 0..t.programs.count {
     let part = parts[count * p..count * p + count] else { break }
     if not any(for x in part { x }) { continue }
@@ -1165,6 +1247,14 @@ export positional fn say_choice(a: &Answers.Answer, kind: u32, lanes: u32, has_t
   if lanes > 1 { a.say_count("x", lanes, "") }
 }
 
+// All that the checker works out of the page [at], which it checks once more for that. The check of the programs keeps
+// only what others need. Returns the address of the [Checker.Checked], or 0.
+positional fn examined(a: &Answers.Answer, at: u32) -> u64 {
+  let page = page(&a, at)
+  if page.session == 0 { return 0 }
+  return Sessions.examined(&Symbols.session_at(page.session)[0], page.part)
+}
+
 positional fn say_versions(a: &Answers.Answer, n: Symbols.Name, tree: &Grammar.Tree) {
   let kind = tree.kind(n.item)
   if kind != .Function and kind != .Struct { return }
@@ -1174,9 +1264,10 @@ positional fn say_versions(a: &Answers.Answer, n: Symbols.Name, tree: &Grammar.T
     if tree.kind(at) == .Where { is_generic = true }
     at = tree.node(at).next
   }
-  let made = page(&a, n.page).made
-  if not is_generic or made == 0 or kind != .Function { return }
-  let c = &Sessions.whole_of(made)[0].checking
+  if not is_generic or kind != .Function { return }
+  let place = examined(&a, n.page)
+  if place == 0 { return }
+  let c = &Sessions.checked_at(place)[0].checking
   var count: u32 = 0
   for f in c.functions.used() {
     let whole = c.functions.get(f.whole) else { continue }
@@ -1209,9 +1300,9 @@ positional fn say_time(a: &Answers.Answer, n: Symbols.Name) {
     a.text.text.truncate(before)
     return
   }
-  if n.of == "tick" or n.of == "begin" {
-    let made = &Sessions.whole_of(page.made)[0].checking
-    if any(for i in made.inputs.used() { i.is_number }) {
+  let place = if n.of == "tick" or n.of == "begin" then examined(&a, n.page) else 0
+  if place != 0 {
+    if any(for i in Sessions.checked_at(place)[0].checking.inputs.used() { i.is_number }) {
       a.say(" (using default module numbers; run `puckc compose` for per-instance estimates)")
     }
   }

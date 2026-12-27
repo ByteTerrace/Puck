@@ -1,0 +1,263 @@
+/// She has a lantern on a chain, and it is a night of moths. Swing it. What the lantern or the chain meets bursts, and
+/// each one that bursts makes the lantern hotter. When the moon opens its eye, break it.
+///
+/// Move with the stick, WASD or the arrows: the lantern has weight, so go round and it comes round. The lowest button
+/// or Space pulls the chain in, and whatever turns then turns faster. Whoever does nothing for a while sees it played.
+module Moonbreaker
+import Bindings
+import Controls
+import GamepadModels
+import Vectors
+
+const walk = 0
+const reel = 1
+const usual: [Bindings.Bind] = [
+  Bindings.Bind(control = Controls.left_stick, command = walk, dead = 0.15),
+  Bindings.Bind(control = 105, command = walk, toward = .left),
+  Bindings.Bind(control = 30, command = walk, toward = .left),
+  Bindings.Bind(control = 106, command = walk, toward = .right),
+  Bindings.Bind(control = 32, command = walk, toward = .right),
+  Bindings.Bind(control = 103, command = walk, toward = .up),
+  Bindings.Bind(control = 17, command = walk, toward = .up),
+  Bindings.Bind(control = 108, command = walk, toward = .down),
+  Bindings.Bind(control = 31, command = walk, toward = .down),
+  Bindings.Bind(control = 256, command = reel),
+  Bindings.Bind(control = 57, command = reel)
+]
+
+input told: Bindings.Given
+random luck
+
+export const most: u32 = 640
+export const bursts: u32 = 256
+export const trail: u32 = 28
+export const moon_size: fixed64 = 3.7
+export const strong: u32 = 4
+/// When the eye opens, in ticks of a round, and how long the night is after it broke.
+export const opens: u32 = 540
+export const after: u32 = 480
+const long: fixed64 = 6.2
+const short: fixed64 = 2.6
+
+/// In [wing] is what makes it another one than its neighbour, and 0 for none.
+export struct Moth { p: fixed64x2 in -64..=64 v: fixed64x2 in -64..=64 wing: u32 = 0 }
+/// Something that burst, with the way that it was struck. Moths are 0, stone of the moon is 1, and earth is 2.
+export struct Burst { p: fixed64x2 in -64..=64 v: fixed64x2 in -64..=64 at: u32 = 0 kind: u32 = 0 }
+
+export state {
+  commands: [Bindings.Bind; 16]
+  hand: GamepadModels.Family = .none
+  quiet: u32 = 1000000
+  clock: u32 = 1000                      /// goes on in a frozen moment too
+  round: u32 = 0                         /// ticks of this round
+  frozen: u32 in 0..=30 = 0
+  shake: fixed64 in 0..=2 = 0
+  flash: fixed64 in 0..=2 = 0
+  her: fixed64x2 in -64..=64 = (-3, 9)
+  her_v: fixed64x2 in -64..=64 = (0, 0)
+  lamp: fixed64x2 in -64..=64 = (-3, 3)
+  lamp_v: fixed64x2 in -64..=64 = (6, 0)
+  rope: fixed64 in 1..=8 = long
+  turn: fixed64x2 in -2..=2 = (1, 0)
+  turned: u32 in 0..64 = 0
+  moths: [Moth; most]
+  burst: [Burst; bursts]
+  next: u32 in 0..bursts = 0
+  trace: [fixed64x2 in -64..=64; trail] = fixed64x2(0)
+  heat: fixed64 in 0..=1 = 0
+  kills: u32 = 0
+  moon: fixed64x2 in -64..=64 = (8, 13.6)
+  hurt: u32 in 0..=strong = 0
+  sore: u32 in 0..=60 = 0
+  broken: u32 = 0                        /// the clock as it broke, or 0
+}
+
+begin { for i in 0..length(usual) { commands[i] = usual[i] } }
+
+fn add_burst(own: &State, p: fixed64x2, v: fixed64x2, kind: u32) {
+  own.burst[own.next] = Burst(p = clamp(p), v = clamp(v), at = own.clock, kind = kind)
+  own.next = (own.next + 1) % bursts
+}
+
+fn from_line(p: fixed64x2, a: fixed64x2, b: fixed64x2) -> fixed64 {
+  let d = b - a
+  let t: fixed64 = clamp(sum((p - a) * d) / max(sum(d * d), 0.01), 0, 1)
+  return Vectors.magnitude(v = p - a - d * t)
+}
+
+tick {
+  sat(clock += 1)
+  let is_new = told.on != 0 or told.began != 0 or any(abs(told.way) > fixed64x2(0))
+  if told.took != .none { hand = told.took }
+  sat(quiet += 1)
+  if is_new { quiet = 0 }
+  shake = clamp(shake * 0.88)
+  flash = clamp(flash * 0.86)
+  if frozen > 0 {
+    frozen = sat(frozen - 1)
+    return
+  }
+  // Slowly, as the moon comes down.
+  if broken != 0 and clock - min(broken, clock) < 150 and clock % 3 != 0 { return }
+  sat(round += 1)
+
+  // ---- Who plays
+  turned = (turned + 1) % 56
+  turn = if turned == 0 then (1, 0)
+      else clamp((turn.x * 0.993712 - turn.y * 0.111964, turn.x * 0.111964 + turn.y * 0.993712))
+  let is_open = round >= opens and broken == 0
+  var way: fixed64x2 = clamp((told.way.x, -told.way.y), -1, 1)
+  var pulls = Bindings.is_on(given = told, command = reel)
+  if quiet >= 300 {
+    let middle: fixed64x2 = if is_open then (moon.x - 7, moon.y - 3) else (sin_like(at = round) * 7, 8.6)
+    let to = middle + turn * 2.1
+    way = clamp((to - her) * 0.9, -1, 1)
+    pulls = not is_open and round % 170 < 40
+  }
+
+  // ---- She and the lantern
+  her_v = clamp(her_v * 0.87 + way * 2.3)
+  her = (clamp(her.x + her_v.x / 60, -13, 13), clamp(her.y + her_v.y / 60, 5, 13.5))
+  let was = rope
+  rope = clamp(rope + ((if pulls then short else long) - rope) * 0.13)
+  lamp_v = clamp((lamp_v - (0, 0.42)) * 0.9985)
+  var to = lamp + lamp_v / 60
+  let d = to - her
+  let far = max(Vectors.magnitude(v = d), 0.1)
+  if far > rope {
+    let n = d / far
+    to = her + n * rope
+    let out: fixed64 = sum((lamp_v - her_v) * n)
+    if out > 0 { lamp_v = clamp(lamp_v - n * out) }
+    // What turns on a shorter chain turns faster.
+    let along: fixed64x2 = (-n.y, n.x)
+    let around: fixed64 = sum(lamp_v * along)
+    lamp_v = clamp(lamp_v + along * (around * clamp(was / rope - 1, -0.1, 0.1)))
+  }
+  if to.y < 1.9 {
+    to.y = 1.9
+    if lamp_v.y < -9 {
+      shake = clamp(shake + 0.35)
+      for k in 0..4 { state.add_burst(p = to - (0, 0.8), v = (lamp_v.x / 3 + k * 4 - 6, 9), kind = 2) }
+    }
+    lamp_v = (lamp_v.x, abs(lamp_v.y) * 0.55)
+  }
+  lamp = clamp(to)
+  let speed = Vectors.magnitude(v = lamp_v)
+  for k in 0..trail - 1 { trace[trail - 1 - k] = trace[trail - 2 - k] }
+  trace[0] = lamp
+
+  // ---- The moon
+  heat = clamp(heat * 0.993)
+  sore = sat(sore - 1)
+  if broken == 0 {
+    let rests: fixed64x2 = if is_open then (5 + sin_like(at = round % 256 * 2) * 1.5, 11.6) else (8, 13.6)
+    moon = clamp(moon + (rests - moon) * 0.02)
+    let by = lamp - moon
+    let gap = max(Vectors.magnitude(v = by), 0.1)
+    if is_open and gap < moon_size + 0.8 and sore == 0 {
+      let n = by / gap
+      let into: fixed64 = -sum(lamp_v * n)
+      if into > 9 {
+        hurt = min(hurt + 1, strong)
+        sore = 34
+        frozen = 9
+        shake = clamp(shake + 1)
+        flash = 1
+        heat = clamp(heat + 0.2)
+        lamp_v = clamp(lamp_v + n * (into * 1.7))
+        moon = clamp(moon - n * 0.9)
+        for k in 0..14 {
+          let out: fixed64x2 = (chance(draw = next_random(luck)), chance(draw = next_random(luck)))
+          state.add_burst(p = moon + n * moon_size, v = n * 12 + out * 11, kind = 1)
+        }
+        if hurt == strong {
+          broken = clock
+          frozen = 22
+          shake = 2
+          flash = 2
+          for i in 0..most { moths[i].v = clamp(moths[i].v * 3) }
+        }
+      }
+    }
+  } else if clock - min(broken, clock) > after {
+    broken = 0
+    hurt = 0
+    round = 0
+    moon = (8, 24)
+  }
+
+  // ---- The moths
+  var comes: u32 = if broken != 0 then 0 else min(2 + round / 160, 6)
+  if sore > 20 { comes = 14 }
+  var struck: u32 = 0
+  for i in 0..most {
+    let m = moths[i]
+    if m.wing == 0 {
+      if comes == 0 { continue }
+      comes -= 1
+      let a = next_random(luck)
+      let up = chance(draw = next_random(luck))
+      let side: fixed64 = if a % 2 == 0 then -18 else 18
+      // Out of the wound while there is one, and else from both sides.
+      moths[i] = if sore > 20 then Moth(p = moon, v = clamp((chance(draw = a) * 16, up * 16)), wing = a | 1)
+          else Moth(p = clamp((side, 9 + up * 7)), v = clamp((-side / 3, up * 3)), wing = a | 1)
+      continue
+    }
+    let v = flown(m = m, lamp = lamp, clock = clock, is_free = broken != 0)
+    let p: fixed64x2 in -64..=64 = clamp(m.p + v / 60)
+    let gap = Vectors.magnitude(v = lamp - p)
+    let is_struck = broken == 0
+        and speed > 7
+        and (gap < 1.25 + heat * 0.5 or (gap < rope * 0.8 and from_line(p = p, a = her, b = lamp) < 0.3))
+    if is_struck {
+      state.add_burst(p = p, v = lamp_v * 0.6 + v * 0.3, kind = 0)
+      moths[i].wing = 0
+      sat(struck += 1)
+      continue
+    }
+    if p.y > 21 and broken != 0 { moths[i].wing = 0 continue }
+    moths[i].p = (p.x, max(p.y, 1.5))
+    moths[i].v = v
+  }
+  sat(kills += struck)
+  heat = clamp(heat + fixed64(min(struck, 20)) * 0.012)
+  if struck > 0 { shake = clamp(shake + fixed64(min(struck, 10)) * 0.03) }
+  if struck >= 7 { frozen = 2 }
+}
+
+// How a moth flies on. A light draws them and turns them round it, each at a distance of its own.
+fn flown(m: Moth, lamp: fixed64x2 in -64..=64, clock: u32, is_free: bool) -> fixed64x2 in -64..=64 {
+  let own_way: fixed64 in 0..=1 = clamp(fixed64(m.wing % 64) / 64)
+  let by: fixed64x2 = lamp - m.p
+  let gap: fixed64 in 0.05..=256 = clamp(Vectors.magnitude(v = by))
+  let n: fixed64x2 in -1..=1 = clamp(by / gap)
+  let around: fixed64x2 in -1..=1 = if m.wing % 128 < 64 then (-n.y, n.x) else (n.y, -n.x)
+  let pull: fixed64 in -0.5..=0.6 = clamp((gap - 2 - own_way * 6) * 0.16)
+  let beat = (clock % 40 + m.wing / 128 % 40) % 40
+  let flutter: fixed64x2 = (if beat < 20 then 0.13 else -0.13, if beat % 20 < 10 then 0.16 else -0.12)
+  let push: fixed64x2 in -4..=4 = if is_free then clamp((n.x * -0.05, 0.34 + own_way * 0.3))
+      else clamp(n * pull + around * (0.12 + own_way * 0.2) + flutter)
+  return clamp((m.v + push) * 0.965)
+}
+
+// From -1 to 1.
+fn chance(draw: u32) -> fixed64 in -1..=1 { return clamp(fixed64(draw >> 16) / 32768 - 1) }
+
+// Goes from -1 to 1 and back in 512 ticks, softly.
+fn sin_like(at: u32) -> fixed64 in -1..=1 {
+  let t = fixed64(at % 512) / 256
+  let u: fixed64 = if t > 1 then 2 - t else t
+  return clamp(u * u * (3 - 2 * u) * 2 - 1)
+}
+
+world moonbreaker {
+  rate 60
+  seat told
+  Moonbreaker(told = told)
+  export commands = Moonbreaker.commands
+  Moonlit(game = Moonbreaker)
+  Moonpeal(game = Moonbreaker)
+  export sound = Moonpeal.sound
+  budget { cpu 8 MiB, gpu 8 MiB }
+}

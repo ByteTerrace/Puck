@@ -14,6 +14,7 @@ import Pens
 import PlanDigests
 import ReplayFiles
 import Running
+import Saves
 import Shell
 import SourceDigests
 import Stores
@@ -64,6 +65,7 @@ export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) ->
     m.arena.reset(mark)
   }
   is_good = replays(&m, &wrong, home, out) and is_good
+  is_good = wakes(&m, &wrong, home, out) and is_good
   return undone(&m, &wrong, home, out) and is_good
 }
 
@@ -614,34 +616,12 @@ positional fn run_to(m: &Shell.Shell, folder: [u8], out: [u8], form: Form, count
   return run(&m, folder, out, form, count, more) != ""
 }
 
-// The one store that lies under [out].
+// The store under [out] whose worlds have played. The folder of one that was cleared stays, and has no log any more.
 positional fn store_in(m: &Shell.Shell, out: [u8]) -> [u8] {
   let all = stack(Lists.List(Shell.Path))
   if not m.list(m.room.joined([out, "/run"]), true, &all) { return "" }
-  return (all.get(0) else Shell.Path()).text
-}
-
-// A replay in bytes that a store has: its world, its digest and how many ticks it has.
-struct Recorded { family: [u8] = "" digest: [u8] = "" ticks: [u8] = "" }
-
-// The replays that the log of [store] says were recorded.
-positional fn recordings(m: &Shell.Shell, store: [u8]) -> [Recorded] {
-  let all = stack(Lists.List(Recorded))
-  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/log.txt"])) else ""))
-  while length(lines.rest) > 0 bound greatest(u32) {
-    let line = lines.read_part('\n')
-    // `world <name> <id>: recorded <n> ticks as <digest>`
-    if Texts.nth_part(line, ' ', 0) != "world" or Texts.nth_part(line, ' ', 3) != "recorded" { continue }
-    m.room.push(
-      &all,
-      Recorded(
-        family = Texts.nth_part(line, ' ', 1),
-        digest = Texts.nth_part(line, ' ', 7)[0..64] else "",
-        ticks = Texts.nth_part(line, ' ', 4),
-      ),
-    )
-  }
-  return all.used()
+  for one in all.used() { if Shell.is_file(m.room.joined([one.text, "/log.txt"])) { return one.text } }
+  return ""
 }
 
 // What the file `edit` of a store said while the sources were changed, and once they were as before: a line for each world.
@@ -654,12 +634,12 @@ const unreached = "4294967295"
 // What [store] says of each tick as it plays [recorded], which lie in the store [from]: the chain and the state. A world
 // that [both] gives another plan goes over to that on the way, and back. A node plays one replay of a family at a time,
 // so where a world begins others of one family, as harbor its voyages, they play one after another.
-positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Recorded], both: Edits) -> [u8] {
+positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Saves.Recorded], both: Edits) -> [u8] {
   let text = stack(Lists.List(u8))
   var left = length(recorded)
   for round in 0..length(recorded) {
     if left == 0 { continue }
-    let some = stack(Lists.List(Recorded))
+    let some = stack(Lists.List(Saves.Recorded))
     for i in 0..length(recorded) { if before(recorded, i) == round { m.room.push(&some, recorded[i]) } }
     left = sat(left - some.count)
     let said = replay_each(&m, store, from, some.used(), both)
@@ -670,13 +650,13 @@ positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Record
 }
 
 // How many before the one at [i] are of its family.
-positional fn before(recorded: [Recorded], i: u64) -> u64 {
+positional fn before(recorded: [Saves.Recorded], i: u64) -> u64 {
   let own = recorded[i].family else { return 0 }
   return count(for k in 0..i where recorded[k].family == own)
 }
 
 // The same for worlds of which no two are of one family.
-positional fn replay_each(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Recorded], both: Edits) -> [u8] {
+positional fn replay_each(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Saves.Recorded], both: Edits) -> [u8] {
   let words = stack(Lists.List([u8]))
   m.room.push_all(&words, ["run", store, "--ticks", unreached])
   // Around the switches the node also runs ticks once more, as it does after a fault.
@@ -713,10 +693,9 @@ positional fn replay_each(m: &Shell.Shell, store: [u8], from: [u8], recorded: [R
 // ended, and of which one can change with a save: that hangs on the order in which they begin.
 positional fn ends_of(m: &Shell.Shell, store: [u8]) -> [u8] {
   let all = stack(Lists.List(Shell.Path))
-  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/log.txt"])) else ""))
+  let lines = stack(Texts.Cursor(rest = Saves.last_run(m.read(m.room.joined([store, "/log.txt"])) else "")))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
-    if Texts.starts_with(text = line, front = "the host starts") { all.count = 0 }
     // `world <name> <id>: checkpoint <digest> after tick <n>`
     if Texts.nth_part(line, ' ', 3) != "checkpoint" or Texts.nth_part(line, ' ', 5) != "after" { continue }
     m.room.push(&all, Shell.Path(text = line))
@@ -746,11 +725,15 @@ positional fn plays(m: &Shell.Shell, wrong: &Wrongs.Wrong, folder: [u8], out: [u
   let whole = run(&m, folder, first, forms[0], ticks, ["--fresh", "--record"])
   let store = store_in(&m, first)
   let whole_ends = ends_of(&m, store)
-  let recorded = recordings(&m, store)
+  let recorded = Saves.recordings(&m, store)
   let expected = if whole == "" or whole_ends == "" or length(recorded) == 0 then ""
       else replay(&m, store, store, recorded, Edits())
   if expected == "" { return wrong.add(&m, [name, " was not recorded and played again\n"]) }
   var is_good = true
+  // Worlds that begin while others play need room for what is recorded of them too.
+  if Texts.find(text = m.read(m.room.joined([store, "/log.txt"])) else "", part = "has no room for a replay") != none {
+    is_good = wrong.add(&m, [name, " has worlds that were not recorded for want of room\n"])
+  }
   for k in 1..length(forms) {
     let own = m.room.joined([out, "/", forms[k].word])
     if not m.clear(m.room.joined([own, "/run"])) { return false }
@@ -800,7 +783,7 @@ positional fn tell_parting(
   tape: [u8],
   out: [u8],
   form: Form,
-  recorded: [Recorded],
+  recorded: [Saves.Recorded],
   line: [u8],
 ) {
   let family = Texts.nth_part(line, ' ', 1)
@@ -827,7 +810,7 @@ positional fn tell_parting(
           and run_to(&m, folder, other, form, m.room.decimal(count), ["--fresh"])
       else run_replay(&m, folder, one, short, []) and run_replay(&m, folder, other, short, ["--end", form.word])
   if are_there {
-    let _ = Why.tell_saves(&m, folder, family, one, other, forms[0].said, form.said)
+    let _ = Why.tell_saves(&m, folder, family, one, other, forms[0].said, form.said, false)
   }
 }
 
@@ -865,7 +848,7 @@ example {
 
 // Lines are sorted as text to ignore worker order. Tick 10 comes before
 // tick 2 there. Compare fractions of the same recording across rates.
-positional fn first_apart(a: [u8], b: [u8], recorded: [Recorded]) -> [u8] {
+positional fn first_apart(a: [u8], b: [u8], recorded: [Saves.Recorded]) -> [u8] {
   let one = stack(Texts.Cursor(rest = a))
   let other = stack(Texts.Cursor(rest = b))
   var first: [u8] = ""
@@ -889,7 +872,7 @@ positional fn first_apart(a: [u8], b: [u8], recorded: [Recorded]) -> [u8] {
 }
 
 example {
-  let logs = stack([Recorded(family = "a", ticks = "60"), Recorded(family = "b", ticks = "240")])
+  let logs = stack([Saves.Recorded(family = "a", ticks = "60"), Saves.Recorded(family = "b", ticks = "240")])
   let lines = "world a 1: tick 10 chain a\nworld a 1: tick 2 chain b\nworld b 2: tick 7 chain c\n"
   first_apart(lines, "", logs) == "world b 2: tick 7"
   first_apart(lines, "x\ny\nworld b 2: tick 7 chain c\n", logs) == "world a 1: tick 2"
@@ -930,7 +913,7 @@ positional fn replayed(m: &Shell.Shell, wrong: &Wrongs.Wrong, file: [u8], out: [
   let first = m.room.joined([out, "/own"])
   if not run_replay(&m, folder, first, file, ["--record"]) { return wrong.add(&m, [name, " was not played\n"]) }
   let store = store_in(&m, first)
-  let recorded = recordings(&m, store)
+  let recorded = Saves.recordings(&m, store)
   let expected = if length(recorded) == 0 then "" else replay(&m, store, store, recorded, Edits())
   if expected == "" { return wrong.add(&m, [name, " was not recorded and played again\n"]) }
   var is_good = true
@@ -1108,6 +1091,39 @@ positional fn is_back(whole: [u8], part: [u8], both: Edits, first: [u8]) -> bool
 }
 
 // ---- An edit that is undone
+
+// The world of a family that only questions begin, and a field more in its state.
+const asleep = "harbor"
+const asleep_file = "/cellar.puck"
+const asleep_was = "export state {\n"
+const asleep_now = "export state {\n  shelves: u32 = 5\n"
+
+// Worlds that a question wakes after an edit between two runs take that over with the state that they slept with. No
+// entry names their saves, so the run has to know by itself from which plan they come.
+positional fn wakes(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]) -> bool {
+  let folder = m.room.joined([out, "/worlds/asleep"])
+  let own = m.room.joined([out, "/asleep"])
+  let _ = copied(&m, m.room.joined([home, "/worlds/", asleep]), folder)
+  if not m.clear(m.room.joined([own, "/run"])) { return false }
+  let path = m.room.joined([folder, asleep_file])
+  let text = m.read(path) else ""
+  let at = Texts.find(text = text, part = asleep_was) else {
+    return wrong.add(&m, [asleep, asleep_file, " has no state to add a field to\n"])
+  }
+  let begun = run_to(&m, folder, own, forms[0], ticks, ["--fresh"])
+  let changed = m.room.joined([text[0..at], asleep_now, text[at + length(asleep_was)..]])
+  if not m.write(path, changed, false) { return wrong.add(&m, ["cannot write `", path, "`\n"]) }
+  let goes_on = begun and run_to(&m, folder, own, forms[0], ticks, [])
+  let log = m.read(m.room.joined([store_in(&m, own), "/log.txt"])) else ""
+  if not goes_on or Texts.find(text = log, part = ": resumes after tick ") == none {
+    return wrong.add(&m, [asleep, " does not go on after an edit between two runs\n"])
+  }
+  if Texts.find(text = log, part = " refused prepare ") != none {
+    return wrong.add(&m, [asleep, " has worlds that do not take an edit over when a question wakes them\n"])
+  }
+  tell(&m, ["the worlds of ", asleep, " that a question wakes take over an edit between two runs\n"])
+  return true
+}
 
 positional fn undone(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]) -> bool {
   let text = m.read(m.room.joined([home, "/worlds/", edited, source])) else ""

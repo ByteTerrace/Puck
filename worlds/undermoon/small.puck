@@ -1,0 +1,237 @@
+/// Her night: the same canyon, seen by the one with the lantern. A small one carries her egg home and walks by itself,
+/// but only in a shadow inside of her light. In the red it curls up as a stone, and in the full dark it sits down. She
+/// says only where she goes, and the lantern swings below her. So to help somebody, one has to look beside them.
+///
+/// A glance drops nobody: a shadow that goes away under the small one holds until shade is there again.
+module Small
+import Canyon
+import Hero
+
+export const height: fixed64 = 14
+export const sight: fixed64 = 14
+/// For how many ticks the small one goes on where it should not, and how many of shade it needs to get up again.
+export const courage: u32 = 20
+// How fast it walks and hops, as a part of what the hero can. While it walks a metre, the light that keeps it in the
+// same shadow goes back by 1 / 0.3 - 1 metres, and [stride] has to be enough for that.
+const pace: fixed64 = 0.4
+const leap: fixed64 = 0.65
+/// How fast she goes, in metres a second.
+export const stride: fixed64 = 8
+// The lantern hangs from her: how hard it is drawn below her, and what the air takes of its swing.
+const pull: fixed64 = 9
+const drag: fixed64 = 1.2
+// How fast a shadow goes while the light goes with a speed of 1.
+const drift: fixed64 = 1 - 1 / (1 - Canyon.share)
+
+export struct Night {
+  body: Hero.Body
+  her: fixed64 = 8                      /// where she is
+  light: fixed64 = 8                    /// where the lantern is
+  swing: fixed64 = 0                    /// metres in a second
+  brave: u32 in 0..=courage = courage
+  is_curled: bool = false
+  is_hopping: bool = false
+  is_held: bool = false                 /// a shadow that is gone still holds at [held]
+  held: fixed64 = 0
+  ledge: fixed64x2 = (2, 0)             /// where it stood last on stone
+  fell: u32 = 0
+  is_home: bool = false
+  ticks: u32 = 0
+}
+
+/// The first moment teaches the rule without a word. The small one lies curled up at the far edge of her red. She goes
+/// to the left, and at once the shadow of the first column comes over it: it gets up and walks to the right, against
+/// her, so that nobody can take it for the one that they steer. The longer she goes on, the longer it stays in that
+/// shadow. Too far, and it is in the red again. To the right it is dark, and it waits.
+export fn begun(own: &Night) {
+  own.body.placed(at = Canyon.start)
+  own.her = Canyon.start.x + 13.7
+  own.light = own.her
+  own.brave = 0
+  own.is_curled = true
+}
+
+/// Whether the small one dares to walk where it is: in a shadow, and with her light around it.
+export fn is_calm(own: &Night) -> bool {
+  let at = own.body.now.at + (0, 1)
+  return abs(at.x - own.light) < sight and Canyon.is_shaded(at = clamp(at), light = (clamp(own.light), height))
+}
+
+fn is_below(at: fixed64x2, block: Hero.Block) -> bool {
+  return block.hi.y == at.y and block.lo.x < at.x + Hero.half and block.hi.x > at.x - Hero.half
+}
+
+// Whether it comes to stand further on if it goes on from here, with a hop or without.
+fn arrives(own: &Night, hops: bool, blocks: [Hero.Block]) -> bool {
+  let there = stack(Hero.Body)
+  there = own.body
+  let from = own.body.now.at
+  for t in 0u32..70 {
+    there.moved(
+      wish = Hero.Wish(way = if hops then leap else pace, jump = hops, jumped = hops and t == 0),
+      blocks = blocks,
+    )
+    if there.now.at.y < from.y - 5 { return false }
+    if t > 3 and there.now.stands { return there.now.at.x > from.x + 0.3 }
+  }
+  return false
+}
+
+/// Which way she goes if nobody plays. Of the places from which her light would shade the small one she takes the
+/// rightmost: that is the shadow of the column that is furthest on, and so the one that goes with it for longest.
+export fn tended(own: &Night) -> fixed64 in -1..=1 {
+  let at = own.body.now.at + (0.5, 1)
+  var aim = own.her
+  var last: fixed64 = -1000
+  var is_in = false
+  // From the right, half a metre at a time, to the first shade and through it.
+  for k in 0..56 {
+    let l = at.x + 13.5 - fixed64(k) / 2
+    let is = l >= 0 and l <= 116 and Canyon.is_shaded(at = clamp(at), light = (clamp(l), height))
+    if is {
+      if not is_in { last = l }
+      is_in = true
+      aim = (last + l) / 2
+    } else if is_in {
+      break
+    }
+  }
+  return clamp((aim - own.her) * 0.7 - own.swing * 0.05)
+}
+
+/// One tick, in which she goes [way].
+export fn advance(own: &Night, way: fixed64 in -1..=1) {
+  if own.is_home { return }
+  sat(own.ticks += 1)
+  own.her = clamp(own.her + way * stride / 60, 0, 116)
+  own.swing += ((own.her - own.light) * pull - own.swing * drag) / 60
+  let was = own.light
+  own.light = clamp(own.light + own.swing / 60, -8, 124)
+
+  let blocks = stack([Hero.Block; Canyon.near_most])
+  var n = Canyon.near(at = clamp(own.body.now.at), light = (clamp(own.light), height), sight = sight, to = &blocks)
+  let m = own.body.now
+  let is_on_stone = m.stands and any(for b in blocks[0..n] { not b.is_raft and is_below(at = m.at, block = b) })
+  if is_on_stone {
+    own.ledge = m.at
+    own.is_held = false
+  } else if m.stands {
+    // It goes with the shadow that it stands on, and one that goes away holds on.
+    let to: fixed64x2 = (m.at.x + (own.light - was) * drift, m.at.y)
+    let has_raft = any(for b in blocks[0..n] { b.is_raft and is_below(at = to, block = b) })
+    if own.is_held {
+      if own.brave == courage and any(for b in blocks[0..n] { b.is_raft and is_below(at = m.at, block = b) }) {
+        own.is_held = false
+      }
+    } else if has_raft {
+      own.body.now.at = to
+    } else {
+      own.is_held = true
+      own.held = m.at.x
+      own.brave = 0
+    }
+  }
+  if own.is_held and n < Canyon.near_most {
+    blocks[n] = Hero.Block(lo = (own.held - 0.6, -0.6), hi = (own.held + 0.6, 0), is_slat = true, is_raft = true)
+    n += 1
+  }
+
+  if own.is_calm() { own.brave = min(own.brave + 1, courage) } else { sat(own.brave -= 1) }
+  if own.brave == 0 { own.is_curled = true } else if own.brave == courage { own.is_curled = false }
+
+  var wish = Hero.Wish()
+  if not own.body.now.stands {
+    wish = Hero.Wish(way = if own.is_hopping then leap else pace, jump = own.is_hopping)
+  } else {
+    own.is_hopping = false
+    if not own.is_curled {
+      let at = own.body.now.at
+      let next: fixed64x2 = (at.x + 0.1, at.y)
+      let goes_on = any(for b in blocks[0..n] { is_below(at = next, block = b) })
+      let is_stopped = any(for b in blocks[0..n] {
+        not b.is_slat
+            and b.lo.x >= at.x + Hero.half
+            and b.lo.x < at.x + Hero.half + 0.3
+            and b.hi.y > at.y + Hero.step
+            and b.lo.y < at.y + Hero.tall
+      })
+      if goes_on and not is_stopped {
+        wish.way = pace
+      } else if not is_stopped and own.arrives(hops = false, blocks = blocks[0..n]) {
+        wish.way = pace
+      } else if own.arrives(hops = true, blocks = blocks[0..n]) {
+        wish = Hero.Wish(way = leap, jump = true, jumped = true)
+        own.is_hopping = true
+      }
+    }
+  }
+  own.body.moved(wish = wish, blocks = blocks[0..n])
+  if own.body.now.at.y < -9 {
+    sat(own.fell += 1)
+    own.body.placed(at = own.ledge)
+    own.is_held = false
+    own.is_hopping = false
+  }
+  if own.body.now.at.x > Canyon.egg - 1.5 and own.body.now.stands { own.is_home = true }
+}
+
+// In the red it curls up. In a shadow it walks, and in the full dark it sits down.
+example {
+  let red = stack(Night)
+  red.begun()
+  red.body.placed(at = (20.5, 0))
+  red.her = 20.5
+  red.light = 20.5
+  let shade = stack(Night)
+  shade.begun()
+  shade.her = 8
+  shade.light = 8
+  let dark = stack(Night)
+  dark.begun()
+  dark.her = 100
+  dark.light = 100
+  for t in 0..60 {
+    red.advance(way = 0)
+    shade.advance(way = 0)
+    dark.advance(way = 0)
+  }
+  red.is_curled and red.body.now.stands and red.body.now.at.x < 22
+  not shade.is_curled and shade.body.now.at.x > 4
+  dark.is_curled and dark.body.now.at.x < 4
+}
+
+// The first moment: nothing stirs until she goes, and then the shadow comes and the small one walks.
+example {
+  let own = stack(Night)
+  own.begun()
+  for t in 0..300 { own.advance(way = 0) }
+  own.is_curled and own.body.now.at == Canyon.start and not own.is_calm()
+  let dark = stack(Night)
+  dark = own
+  var woke: u32 = 0
+  for t in 0u32..60 {
+    own.advance(way = -1)
+    dark.advance(way = 1)
+    if not own.is_curled and woke == 0 { woke = t }
+  }
+  woke > 0 and woke < 50 and own.body.now.at.x > Canyon.start.x + 0.3 and own.light < Canyon.start.x + 12
+  dark.is_curled and dark.light > Canyon.start.x + sight
+}
+
+// Over the hollow a glance drops nobody, wherever the light goes from there.
+example {
+  for to in 0..3 {
+    let own = stack(Night)
+    own.begun()
+    own.light = 80
+    own.her = 80
+    // In the middle of the shadow that the column from 78 to 82 throws.
+    own.body.placed(at = (80, 0))
+    for t in 0..5 { own.advance(way = 0) }
+    own.body.now.stands and not own.is_held
+    own.her = if to == 0 then 20 else if to == 1 then 60 else 110
+    own.light = own.her
+    for t in 0..120 { own.advance(way = 0) }
+    own.is_held and own.is_curled and own.fell == 0 and own.body.now.at.y == 0
+  }
+}

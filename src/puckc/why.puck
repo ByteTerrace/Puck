@@ -666,8 +666,8 @@ positional fn are_laid_alike(a: &Program, b: &Program) -> bool {
 
 // ---- Two saves
 
-// The last save of the world of a program in a run, and its tick.
-struct Saved { bytes: [u8] = "" tick: u64 = 0 }
+// The last save of the world of a program in a run, its tick, and the first eight digits of the id of that world.
+struct Saved { bytes: [u8] = "" tick: u64 = 0 id: [u8] = "" }
 
 positional fn saved_in(m: &Shell.Shell, p: &Program, out: [u8], to: &Saved) -> bool {
   let root = store_of(&m, &p, out)
@@ -682,6 +682,9 @@ positional fn saved_in(m: &Shell.Shell, p: &Program, out: [u8], to: &Saved) -> b
     return refuse(&m, ["The save in `", root, "` belongs to other rules. Give the sources at that save."])
   }
   to.tick = last.tick
+  let id = stack([u8; 32])
+  entry.identity.world_id(id)
+  to.id = m.room.hex(id[0..4])
   to.bytes = Saves.arena_of(&m, root, &last) else { return refuse(&m, ["The save in `", root, "` is damaged."]) }
   return true
 }
@@ -706,7 +709,8 @@ positional fn compare_save(m: &Shell.Shell, o: &Options, p: &Program, h: &Replay
 }
 
 /// Says in which fields the last saves of a world in the runs under [one] and [other] differ, whose sources are in
-/// [path]. [front] and [back] stand behind what each of them holds.
+/// [path]. [front] and [back] stand behind what each of them holds. With [asks_when] it says the first tick at which
+/// they did, by their recordings.
 export positional fn tell_saves(
   m: &Shell.Shell,
   path: [u8],
@@ -715,6 +719,7 @@ export positional fn tell_saves(
   other: [u8],
   front: [u8],
   back: [u8],
+  asks_when: bool,
 ) -> bool {
   let p = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
   if not compile(&m, path, one, &p) or not choose(&m, &p, world) { return false }
@@ -749,9 +754,78 @@ export positional fn tell_saves(
   } else {
     say(&m, [p.plan.family, " differs at tick ", tick])
     let _ = Partings.tell(&m, &h.map, a.bytes, b.bytes, front, back)
+    if asks_when { tell_first(&m, &p, one, a.id, other, b.id, front, back) }
   }
   h.close()
   return true
+}
+
+// The recording of the world [id] of [p] in the run under [out], with where it lies in [at], or nothing if there is none.
+positional fn recording_in(m: &Shell.Shell, p: &Program, out: [u8], id: [u8], at: &Shell.Path) -> [u8] {
+  let root = store_of(&m, &p, out)
+  for one in Saves.recordings(&m, root) {
+    if one.family == p.plan.family and one.id == id { at.text = m.room.joined([root, "/saves/", one.digest]) }
+  }
+  return m.read(at.text) else ""
+}
+
+// Opens [h] with the recording of the world [id] in the run under [out].
+positional fn open_recording(m: &Shell.Shell, p: &Program, out: [u8], id: [u8], h: &Replays.History) -> bool {
+  let o = stack(Options)
+  o.out = out
+  let at = stack(Shell.Path)
+  let tape = recording_in(&m, &p, out, id, &at)
+  if not Identities.is_replay(bytes = tape) {
+    let log = m.read(m.room.joined([store_of(&m, &p, out), "/log.txt"])) else ""
+    return refuse(
+      &m,
+      [
+        "`", out, "` has no recording of ", p.plan.family, " ", id,
+        ". Make the run with --record to be told the first tick at which they differ. If it was, its log ",
+        if Saves.is_full(log) then "is full, and may lack the line." else "says why."
+      ],
+    )
+  }
+  o.tape = at.text
+  let head = &Identities.ReplayHead(address(tape))
+  if not open_history(&m, &p, &head.identity, 0, &h, data_of(&m, &p, &o, ticks_of(tape), 1)) { return false }
+  return h.take_tape(tape, 0) or refuse(&m, [h.trouble])
+}
+
+// Says at which tick the states of the two runs, of the worlds [first] and [second], first differed, which only their recordings can tell.
+positional fn tell_first(
+  m: &Shell.Shell,
+  p: &Program,
+  one: [u8],
+  first: [u8],
+  other: [u8],
+  second: [u8],
+  front: [u8],
+  back: [u8],
+) {
+  let a = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
+  let b = &view_from_pointer(&[Replays.History], large(&m, size(Replays.History)), 1)[0]
+  if not open_recording(&m, &p, one, first, &a) or not open_recording(&m, &p, other, second, &b) { return }
+  let most = min(a.taped(), b.taped())
+  var t: u64 = 0
+  while t <= most unbounded {
+    if a.play_to(t) != .on or b.play_to(t) != .on {
+      say(&m, ["The recordings do not play beyond tick ", m.room.decimal(t), "."])
+      break
+    }
+    if not Partings.is_same(&a.map, a.memory, b.memory) {
+      let both = if first == second then first else m.room.joined([first, " and ", second])
+      say(&m, [p.plan.family, " ", both, " first differs at tick ", m.room.decimal(t)])
+      let _ = Partings.tell(&m, &a.map, a.memory, b.memory, front, back)
+      break
+    }
+    if t == most {
+      say(&m, ["What both were given makes one state of them, so a run did not do what its recording says."])
+    }
+    wrap(t += 1)
+  }
+  a.close()
+  b.close()
 }
 
 positional fn stopped_at(m: &Shell.Shell, h: &Replays.History, path: [u8]) -> bool {
@@ -1006,7 +1080,7 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
   let log = m.read(m.room.joined([root, "/log.txt"])) else {
     return refuse(&m, ["There is no run in `", root, "`. Give the directory of the run with --out."])
   }
-  let rest = stack(Texts.Cursor(rest = log))
+  let rest = stack(Texts.Cursor(rest = Saves.last_run(log)))
   let stop = stack(Stopped)
   var is_there = false
   while rest.rest != "" bound nowhere {
@@ -1116,6 +1190,7 @@ export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
         o.against,
         m.room.joined(["in ", o.out]),
         m.room.joined(["in ", o.against]),
+        true,
       )
       else explain(&m, &o, path, (paths.get(1) else Shell.Path()).text)
   return if is_done then 0 else 1

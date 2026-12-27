@@ -1,0 +1,169 @@
+/// What the names of a module stand for after a rename, made of what they stood for before it. So nobody has to check a
+/// module again only because something has another name now.
+///
+/// Both are lines as `References.write` has them: the bytes from and to, the number of the use, the module, the name
+/// and the member, with a tab between. For a variable the module is `local`, the name is the byte where it is declared,
+/// and the member is what it is called.
+module CarriedNames
+import Arenas
+import Grammar
+import Lists
+import Supplies
+import Texts
+import Views
+
+/// Something that has the name [now] and had [was]: a declaration [of] the module [home], or with [member] that one of
+/// the declaration. A variable has neither.
+export struct Renamed { home: [u8] = "" of: [u8] = "" member: [u8] = "" was: [u8] = "" now: [u8] = "" }
+
+/// The lines of a module that is called [own] with the [names] that they have after [all], or `none` if the two trees
+/// of its source have not the same words in the same order but for those.
+export positional fn carried(
+  room: &Supplies.Supply,
+  own: [u8],
+  names: [u8],
+  all: [Renamed],
+  was: &Grammar.Tree,
+  now: &Grammar.Tree,
+) -> [u8]? {
+  let before = words_of(&room, &was)
+  let after = words_of(&room, &now)
+  if length(before) != length(after) { return none }
+  for k in 0..length(before) {
+    let first = was.tokens.text(before[k].token)
+    let second = now.tokens.text(after[k].token)
+    if first != second and not any(for one in all { one.was == first and one.now == second }) { return none }
+  }
+  let to = stack(Lists.List(u8))
+  let rest = stack(Texts.Cursor(rest = names))
+  while rest.rest != "" bound Views.most {
+    let line = read_line(rest.read_part('\n'))
+    let there = place_of(before, line.start) else { return none }
+    let token = now.tokens.token((after[there] else Word()).token)
+    room.push_number(&to, token.start)
+    room.push(&to, '\t')
+    room.push_number(&to, token.end)
+    room.push(&to, '\t')
+    room.push_all(&to, line.use)
+    room.push(&to, '\t')
+    room.push_all(&to, line.home)
+    room.push(&to, '\t')
+    if line.home == "local" {
+      let declared = place_of(before, number(line.name)) else { return none }
+      room.push_number(&to, (after[declared] else Word()).start)
+      room.push(&to, '\t')
+      room.push_all(&to, now.tokens.text((after[there] else Word()).token))
+    } else {
+      put_meaning(&room, own, line, all, &to)
+    }
+    room.push(&to, '\n')
+  }
+  return to.used()
+}
+
+// A token that is a name, and where it begins.
+struct Word { token: u32 = 0 start: u32 = 0 }
+
+positional fn words_of(room: &Supplies.Supply, tree: &Grammar.Tree) -> [Word] {
+  let kinds = tree.tokens.kinds
+  let all: &[Word] = room.zeros(count(for kind in kinds where kind == .Name))
+  var next: u64 = 0
+  for k in 0..length(kinds) {
+    if kinds[k] != .Name { continue }
+    let token = wrap(u32(k))
+    if let to = &all[next] { to = Word(token = token, start = tree.tokens.token(token).start) }
+    next += 1
+  }
+  return all
+}
+
+// The place in [all] of the word that begins at the byte [start].
+positional fn place_of(all: [Word], start: u32) -> u64? {
+  let at = Views.partition_point(items = all, before = (it) { it.start < start })
+  let one = all[at] else { return none }
+  if one.start != start { return none }
+  return at
+}
+
+// A line, without the end of its word, which follows from that.
+struct Line { start: u32 use: [u8] home: [u8] name: [u8] member: [u8] }
+
+positional fn read_line(text: [u8]) -> Line {
+  let parts = stack(Texts.Cursor(rest = text))
+  let start = number(parts.read_part('\t'))
+  let _ = parts.read_part('\t')
+  let use = parts.read_part('\t')
+  let home = parts.read_part('\t')
+  let name = parts.read_part('\t')
+  return Line(start = start, use = use, home = home, name = name, member = parts.rest)
+}
+
+positional fn number(text: [u8]) -> u32 { return sat(u32(Texts.parse_u64(text = text) else 0)) }
+
+// Writes the name and the member of [line], which stands in the module [own], as they are after [all].
+positional fn put_meaning(room: &Supplies.Supply, own: [u8], line: Line, all: [Renamed], to: &Lists.List(u8)) {
+  let home = if line.home == "" then own else line.home
+  // A version of a function has a mark behind its name, and what an input asks for has `.question`.
+  let end = first_position(for c in line.name where c == '\'' or c == '.') else length(line.name)
+  let base = line.name[0..end] else line.name
+  var name = base
+  var member = line.member
+  for one in all {
+    if one.of == "" or one.home != home { continue }
+    if one.member == "" {
+      if one.was == base { name = one.now }
+      continue
+    }
+    let is_state = one.of == "state" and line.name == "State"
+    if (one.of == line.name or is_state) and one.member == line.member { member = one.now }
+  }
+  room.push_all(&to, name)
+  room.push_all(&to, line.name[end..] else "")
+  room.push(&to, '\t')
+  room.push_all(&to, member)
+}
+
+// The lines [names] of the module in [was] after [all], where it reads as in [now].
+positional fn is_carried(was: [u8], now: [u8], names: [u8], all: [Renamed], wanted: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 16]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let before = stack(Grammar.Parsed)
+  let after = stack(Grammar.Parsed)
+  if not Grammar.read(source = was, to = &before, from = &arena.source) { return false }
+  if not Grammar.read(source = now, to = &after, from = &arena.source) { return false }
+  return (carried(&room, "Shop", names, all, &before.tree, &after.tree) else "none") == wanted
+}
+
+const shop: [u8] = "module Shop\nfn price(of: u32) -> u32 { return of }\n"
+const shop_lines: [u8] = "15\t20\t1\t\tprice'u32\t\n46\t48\t3\tlocal\t21\tof\n"
+
+example {
+  // A function and what lies behind it.
+  is_carried(
+    shop,
+    "module Shop\nfn fee(of: u32) -> u32 { return of }\n",
+    shop_lines,
+    [Renamed(home = "Shop", of = "price", was = "price", now = "fee")],
+    "15\t18\t1\t\tfee'u32\t\n44\t46\t3\tlocal\t19\tof\n",
+  )
+  // A variable, where the lines were broken anew.
+  is_carried(
+    shop,
+    "module Shop\n\nfn price(it: u32) -> u32 {\n  return it\n}\n",
+    shop_lines,
+    [Renamed(was = "of", now = "it")],
+    "16\t21\t1\t\tprice'u32\t\n49\t51\t3\tlocal\t22\tit\n",
+  )
+  // What another module calls so stays.
+  is_carried(shop, shop, shop_lines, [Renamed(home = "Box", of = "price", was = "price", now = "fee")], shop_lines)
+  // The members of a declaration that has another name go with it.
+  is_carried(shop, shop, "15\t20\t3\tBox\tThing\tcost\n", [
+      Renamed(home = "Box", of = "Thing", was = "Thing", now = "Good"),
+      Renamed(home = "Box", of = "Thing", member = "cost", was = "cost", now = "price")
+    ], "15\t20\t3\tBox\tGood\tprice\n")
+  // Where another word stands, or one more, nobody can say it.
+  is_carried(shop, "module Shop\nfn fee(of: u32) -> u32 { return of }\n", shop_lines, [], "none")
+  is_carried(shop, "module Shop\nfn price(of: u32) -> u32 { return of + of }\n", shop_lines, [], "none")
+}

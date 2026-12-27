@@ -202,6 +202,16 @@ export fn marked(path: ptr) -> u64? {
   return u64(max(load(i64, told + 112), 0))
 }
 
+/// Tells the versions of the file or folder at [path] apart: when it was written last, in the finest steps that the
+/// system has, and in the low 64 bits its size. It is `none` if there is none.
+export fn version(path: ptr) -> u128? {
+  let told = stack(256)
+  // STATX_MTIME and STATX_SIZE. The seconds lie at 112, their billionths behind them and the size at 40.
+  if sys_syscall(332, -100, path, 0, 0x240, told) != 0 { return none }
+  let time = wrap(u64(max(load(i64, told + 112), 0)) * 1000000000 + load(u32, told + 120))
+  return (u128(time) << 64) | u128(load(u64, told + 40))
+}
+
 /// Has the file at [path] count as written now. Its bytes stay.
 export fn mark(path: ptr) { let _ = sys_syscall(280, -100, path, null, 0) }      // utimensat
 
@@ -407,6 +417,10 @@ export fn is_directory(path: ptr) -> bool {
   sys_close(fd = directory)
   return true
 }
+
+/// Has this process, and those that it starts from now on, work in the directory at [path]. Returns `false` if there is
+/// none.
+export fn work_in(path: ptr) -> bool { return sys_syscall(80, path) == 0 }      // chdir
 
 /// Writes the directory that this process works in to [to], with a NUL behind it. Returns it without the NUL, or `none`
 /// if it is too long.

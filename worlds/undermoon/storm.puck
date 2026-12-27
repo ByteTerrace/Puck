@@ -1,0 +1,1093 @@
+/// The picture of the stampede. All of it stands in one light, which is the lantern: what lies between that and a place
+/// throws a shadow, on stone, on water and into the air. The canyon floor is under a hand of water, so all is there
+/// twice.
+module Storm
+import Hero
+import Pilot
+import Stampede
+
+input game: Undermoon
+
+const pillars = Stampede.pillars
+const courses = 6
+const prisms = 7
+const each = courses * prisms
+const fallen = pillars * each
+const great = 26
+const great_size: float32 = 1.7
+const great_tall: float32 = 1.5
+const steps_each = 10
+const lying = Stampede.ridges * steps_each
+const stones_all = fallen + lying
+const tall: float32 = 3
+const wide: float32 = 0.62
+const gravity: float32 = 15
+
+const ember: float32x3 = (1, 0.27, 0.07)
+const gold: float32x3 = (1, 0.58, 0.2)
+const moonlight: float32x3 = (0.2, 0.33, 0.62)
+const nowhere: float32x4 = (2, 2, 0, 1)
+const corners: [float32x2; 6] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
+
+fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
+fn cross3(a: float32x3, b: float32x3) -> float32x3 {
+  return (a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
+}
+fn far3(a: float32x3) -> float32 { return sqrt(a.x * a.x + a.y * a.y + a.z * a.z) }
+fn unit3(a: float32x3) -> float32x3 { return a / max(far3(a = a), 0.0001) }
+fn mix3(a: float32x3, b: float32x3, t: float32) -> float32x3 { return a + (b - a) * clamp(t, 0, 1) }
+
+// The same corners for a function, which can have no table.
+fn corner_of(k: i32) -> float32x2 {
+  return (if k == 0 or k == 3 or k == 5 then -1 else 1, if k == 2 or k >= 4 then 1 else -1)
+}
+
+// A number from 0 to 1 that looks like chance.
+fn luck(a: float32, b: float32) -> float32 {
+  let q = fract((a, b) * (0.1031, 0.1137))
+  let r = q + sum(q * (q + (33.33, 17.17)))
+  return fract((r.x + r.y) * (r.x * 7.13 + r.y * 3.7))
+}
+fn noise(p: float32x2) -> float32 {
+  let f = fract(p)
+  let i = p - f
+  let u = f * f * (3 - 2 * f)
+  let a = luck(a = i.x, b = i.y)
+  let b = luck(a = i.x + 1, b = i.y)
+  let c = luck(a = i.x, b = i.y + 1)
+  let d = luck(a = i.x + 1, b = i.y + 1)
+  return a + (b - a) * u.x + (c - a + (a - b - c + d) * u.x) * u.y
+}
+
+// Light as film takes it.
+fn film(c: float32x3) -> float32x3 {
+  let x = max(c, float32x3(0)) * 0.85
+  return clamp(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14), 0, 1)
+}
+
+// ---- What a frame is about. Each place of [frame] is one of these.
+
+const f_eye = 0
+const f_right = 1
+const f_up = 2
+const f_ahead = 3
+const f_lamp = 4       // where the lantern is, and how strong
+const f_body = 5       // where her body is, and how far she bows
+const f_hero = 6
+const f_mood = 7       // the time in seconds, how far the lantern is open, the end, and the shaking
+const f_feet = 8       // the way since a foot came down is the fourth
+const f_knees = 14
+const f_hips = 20
+const f_all = 26
+
+pass frame: compute(f_all) {
+  kernel(n: element_index) -> float32x4 {
+    if not latest(game.is_rush) { return (0, 0, 0, 0) }
+    let clock = float32(shown(game.rush.time)) / 60
+    let shake = float32(shown(game.rush.shake))
+    let since = float32(shown(game.rush.since))
+    let ends: float32 = if latest(game.rush.act) == .ends then 1 else 0
+    let open = ends * smoothstep(float32(Stampede.opens), float32(Stampede.opens) + 90, since)
+    let eye = shown(game.rush.eye)
+        + (sin_turns(clock * 9.1), sin_turns(clock * 11.3 + 0.2), sin_turns(clock * 7.7 + 0.6)) * shake * 0.22
+    let look = shown(game.rush.look) + (0, sin_turns(clock * 13.7) * 0.35 * shake, 0)
+    let ahead = unit3(a = look - eye)
+    let right = unit3(a = (ahead.z, 0, -ahead.x))
+    let up = cross3(a = ahead, b = right)
+    let zoom: float32 = 1.32
+    if n == f_eye { return (eye.x, eye.y, eye.z, 0) }
+    if n == f_right { return (right.x, right.y, right.z, zoom * screen_ratio) }
+    if n == f_up { return (up.x, up.y, up.z, zoom) }
+    if n == f_ahead { return (ahead.x, ahead.y, ahead.z, 0) }
+    let b = float32(shown(game.rush.her_drawn))
+    let pace = float32(shown(game.rush.pace))
+    let bob = sin_turns(b / 6.5) * 0.35 * clamp(pace / 6, 0, 1)
+    let high = float32(shown(game.rush.high)) + bob
+    let hero = shown(game.rush.drawn) + shown(game.rush.hero.eased)
+    if n == f_body { return (b, high, 2.6, 0) }
+    if n == f_hero { return (hero.x, hero.y, 0, 0) }
+    if n == f_mood { return (clock, open, ends * since / 60, shake) }
+    if n == f_lamp {
+      let swings = sin_turns(clock * 0.9) * 0.9 * clamp(pace / 6, 0, 1)
+      // At the end it hangs over the one who brought the egg.
+      let over = ends * smoothstep(50, 150, since)
+      let x = b + 2.4 + swings + over * (hero.x - b - 2.6)
+      let y = high - 5.6 - over * 0.2
+      return (
+        x,
+        y,
+        2.4 - over * 1.2,
+        (1 + 0.12 * sin_turns(clock * 3.1) * sin_turns(clock * 7.3) + shake * 0.35)
+            * (1
+                + open * 0.35
+                + ends
+                    * 2.6
+                    * smoothstep(-6, 4, since - float32(Stampede.opens))
+                    * exp(-max(since - float32(Stampede.opens), 0) * 0.035))
+      )
+    }
+    let m = max(n - f_feet, 0)
+    let k = m % 6
+    let kind = m / 6
+    let side: float32 = if k % 2 == 0 then 1 else -1
+    let row = float32(k / 2) - 1
+    let hip: float32x3 = (b + row * 1.7 + 0.4, high - 0.3, 2.6 + side * 1.1)
+    if kind == 2 { return (hip.x, hip.y, hip.z, 0) }
+    let stride: float32 = 13
+    let u = fract(b / stride + float32(k) * 0.5 + row * 0.31 + 5)
+    let reach = row * 3.4 + 4.6
+    let is_up = u > 0.62
+    let s = (u - 0.62) / 0.38
+    let along = if is_up then reach - 0.62 * stride * (1 - s * s * (3 - 2 * s)) else reach - u * stride
+    let lift = if is_up then sin_turns(s * 0.5) * 5.2 else 0
+    // At the end those before her make room for the one who looks.
+    let room = if side < 0 then ends * smoothstep(20, 80, since) else 0
+    let aside = room * (if row < 0 then -4.5 else if row > 0 then 3.4 else -6.5)
+    let foot: float32x3 = (b + along + aside, lift + sin_turns(room * 0.5) * 2.4, 2.6 + side * (5.4 + abs(row) * 0.7))
+    if kind == 0 { return (foot.x, foot.y, foot.z, u * stride + ends * max(since - 40, 0) * 0.14) }
+    let knee = (hip + foot) * 0.5
+    return (knee.x + row * 1.2, max(hip.y, foot.y) + 3.4 + lift * 0.35, 2.6 + side * (5.8 + abs(row)), 0)
+  }
+}
+
+const screen_ratio: float32 = 0.5625
+
+struct Eyes { eye: float32x3 right: float32x3 up: float32x3 ahead: float32x3 zoom: float32x2 }
+
+fn eyes_of(a: float32x4, b: float32x4, c: float32x4, d: float32x4) -> Eyes {
+  return Eyes(
+    eye = (a.x, a.y, a.z),
+    right = (b.x, b.y, b.z),
+    up = (c.x, c.y, c.z),
+    ahead = (d.x, d.y, d.z),
+    zoom = (b.w, c.w),
+  )
+}
+
+fn seen(v: Eyes, at: float32x3) -> float32x4 {
+  let q = at - v.eye
+  return (dot3(a = q, b = v.right) * v.zoom.x, -dot3(a = q, b = v.up) * v.zoom.y, 0.1, dot3(a = q, b = v.ahead))
+}
+
+// ---- Stones
+
+// Where a stone is and how far it has turned.
+pass stones: compute(stones_all) {
+  kernel(n: element_index) -> float32x4 {
+    if not latest(game.is_rush) { return (0, 0, 0, 0) }
+    if n >= fallen {
+      let m = n - fallen
+      let b = Stampede.blocks[clamp(m / steps_each, 0, Stampede.ridges - 1)]
+      let nth = m % steps_each
+      let x = float32(b.lo.x) + (if nth % 2 == 0 then 0.45 else float32(b.hi.x) - float32(b.lo.x) - 0.45)
+      return (x, float32(b.hi.y) - tall / 2, float32(nth / 2) * 1.02 - 0.5, 0)
+    }
+    let k = n / each
+    let j = n % each
+    let q = j % prisms
+    let s = float32(j / prisms)
+    let a = float32(q) / 6
+    let out: float32 = if q == 6 then 0 else 1.1
+    let l1 = luck(a = float32(n), b = 3.1)
+    let l2 = luck(a = float32(n), b = 7.7)
+    let l3 = luck(a = float32(n), b = 12.9)
+    let l4 = luck(a = float32(k * 7 + q), b = 1.3)
+    let from: float32x3 = (
+      -8 + float32(k) * float32(Stampede.apart) + cos_turns(a) * out,
+      tall * (s + 0.5) - l4 * 2.4,
+      float32(Stampede.beside[k % 8]) + sin_turns(a) * out
+    )
+    let was = latest(game.rush.broke[clamp(k, 0, pillars - 1)])
+    if k == great {
+      // It tips over its foot, and lies across the way.
+      let begun = float32(latest(game.rush.falls))
+      let gone = if begun < 0 then 0
+          else clamp((float32(shown(game.rush.time)) - begun) / float32(Stampede.great_ticks), 0, 1)
+      let lean = pow(gone, 6) * 0.25
+      let foot: float32 = 5.8
+      let deep = 2.2 + sin_turns(a) * out * great_size
+      let up = tall * great_tall * (s + 0.5)
+      let (c, d) = (cos_turns(lean), sin_turns(lean))
+      let on: float32x3 = (
+        -8 + float32(k) * float32(Stampede.apart) + cos_turns(a) * out * great_size,
+        up * c + deep * d,
+        foot + deep * c - up * d
+      )
+      if was == 0 { return (on.x, on.y, on.z, lean) }
+      let t = (float32(shown(game.rush.time)) - float32(was)) / 60 - l1 * 0.06
+      if t <= 0 { return (on.x, on.y, on.z, lean) }
+      let v: float32x3 = (2 + 7 * l1, 4 + 13 * l2, (l3 - 0.5) * 10)
+      let lands = (v.y + sqrt(v.y * v.y + 2 * gravity * on.y)) / gravity
+      let still = min(t, lands)
+      return (
+        on.x + v.x * still,
+        max(on.y + v.y * still - gravity / 2 * still * still, 0.5),
+        on.z + v.z * still,
+        lean + (0.4 + l3) * still
+      )
+    }
+    if was == 0 { return (from.x, from.y, from.z, 0) }
+    // The lowest go first, and the rest comes down on them.
+    let t = (float32(shown(game.rush.time)) - float32(was)) / 60 - s * 0.075 - l1 * 0.05
+    if t <= 0 { return (from.x, from.y, from.z, 0) }
+    let kick = 1 - s * 0.1
+    let toward: float32 = if from.z > 0 then -1 else 1
+    let v: float32x3 = ((3 + 13 * l1 * l1) * kick, (2 + 11 * l2) * kick, (l3 - 0.35) * 9 * toward * kick)
+    let floor_at: float32 = 0.35
+    let falls = max(from.y - floor_at, 0)
+    let speed = sqrt(v.y * v.y + 2 * gravity * falls)
+    let lands = (v.y + speed) / gravity
+    let after = max(t - lands, 0)
+    let on = min(t, lands)
+    let slid = (1 - exp(-2.6 * after)) / 2.6 * 0.5
+    let y = if after > 0 then max(speed * 0.3 * after - gravity / 2 * after * after, 0) + floor_at
+        else from.y + v.y * t - gravity / 2 * t * t
+    // None stays on the way. A few fly over it.
+    let far = from.z + v.z * (on + slid) * (if l2 > 0.86 and k < 33 then 2.4 else 1)
+    let clear = if from.z > 0 and (l2 <= 0.86 or k >= 33) then max(far, 1.5 + l1) else far
+    let turned = (0.4 + l3 * 1.3) * (on + slid * 1.5)
+    return (from.x + v.x * (on + slid), y, clear, turned)
+  }
+}
+
+struct Corner { at: float32x3 normal: float32x3 }
+
+// The corner [i] of a prism with six sides.
+fn prism(i: i32, r: float32, half: float32) -> Corner {
+  if i < 36 {
+    let c = corner_of(k = max(i, 0) % 6)
+    let k = float32(i / 6)
+    let a = (k + (if c.x > 0 then 1 else 0)) / 6
+    let m = (k + 0.5) / 6
+    return Corner(at = (cos_turns(a) * r, c.y * half, sin_turns(a) * r), normal = (cos_turns(m), 0, sin_turns(m)))
+  }
+  let j = i - 36
+  let is_top = j < 12
+  let fan = (j % 12) / 3
+  let w = j % 3
+  let a = float32(if w == 0 then 0 else fan + w) / 6
+  let side: float32 = if is_top then 1 else -1
+  return Corner(at = (cos_turns(a) * r, side * half, sin_turns(a) * r), normal = (0, side, 0))
+}
+
+// Turns [v] about [axis].
+fn turned(v: float32x3, axis: float32x3, turns: float32) -> float32x3 {
+  let c = cos_turns(turns)
+  let s = sin_turns(turns)
+  return v * c + cross3(a = axis, b = v) * s + axis * (dot3(a = axis, b = v) * (1 - c))
+}
+
+fn stone_corner(i: i32, n: i32, pose: float32x4) -> Corner {
+  let is_great = n / each == great and n < fallen
+  let c = prism(
+    i = i,
+    r = (wide - 0.02) * (if is_great then great_size else 1),
+    half = tall / 2 * (if is_great then great_tall else 1),
+  )
+  let axis: float32x3 = if is_great then (-1, 0, 0)
+      else unit3(
+        a = (
+          luck(a = float32(n), b = 21.3) - 0.5,
+          (luck(a = float32(n), b = 25.7) - 0.5) * 0.5,
+          luck(a = float32(n), b = 29.9) - 0.5
+        ),
+      )
+  return Corner(
+    at = (pose.x, pose.y, pose.z) + turned(v = c.at, axis = axis, turns = pose.w),
+    normal = turned(v = c.normal, axis = axis, turns = pose.w),
+  )
+}
+
+// ---- What the lantern sees. Each place of [shade] is a direction from it, on an unfolded octahedron, and holds how far
+// one can look that way.
+
+const shade_side = 160
+pass shade: compute(shade_side * shade_side) {
+  kernel(n: element_index) -> float32 {
+    if not latest(game.is_rush) { return 0 }
+    let e = ((float32(n % shade_side), float32(n / shade_side)) + 0.5) / float32(shade_side) * 2 - 1
+    let up = 1 - abs(e.x) - abs(e.y)
+    let d = unit3(
+      a = if up >= 0 then (e.x, up, e.y)
+          else (
+            (1 - abs(e.y)) * (if e.x >= 0 then float32(1) else -1),
+            up,
+            (1 - abs(e.x)) * (if e.y >= 0 then float32(1) else -1)
+          ),
+    )
+    let lamp = frame[f_lamp]
+    let from: float32x3 = (lamp.x, lamp.y, lamp.z)
+    var most: float32 = 200
+    let flat = d.x * d.x + d.z * d.z
+    for k in 0..pillars {
+      let x = -8 + float32(k) * float32(Stampede.apart)
+      let z = float32(Stampede.beside[k % 8])
+      if abs(x - from.x) > 34 { continue }
+      let was = latest(game.rush.broke[k])
+      let is_great = k == great
+      if was == 0 and (not is_great or latest(game.rush.falls) < 0) {
+        let c: float32x2 = (x - from.x, z - from.z)
+        let t = c.x * d.x + c.y * d.z
+        let off = c.x * c.x + c.y * c.y - t * t / max(flat, 0.0001)
+        if t <= 0 or off > 2.5 { continue }
+        let hit = (t - sqrt((2.5 - off) * flat)) / max(flat, 0.0001)
+        if from.y + d.y * hit < 17 { most = min(most, max(hit, 0.1)) }
+        continue
+      }
+      if was != 0 and float32(shown(game.rush.time)) - float32(was) > 200 { continue }
+      for j in 0..each {
+        let s = stones[k * each + j]
+        let c = (s.x, s.y, s.z) - from
+        let t = dot3(a = c, b = d)
+        if t <= 0 { continue }
+        let off = dot3(a = c, b = c) - t * t
+        if off < (if is_great then 3.4 else 0.8) { most = min(most, t) }
+      }
+    }
+    // The one who runs.
+    let hero = frame[f_hero]
+    for j in 0..3 {
+      let c = (hero.x, hero.y + 0.4 + float32(j) * 0.6, 0) - from
+      let t = dot3(a = c, b = d)
+      if t > 0 and dot3(a = c, b = c) - t * t < 0.12 { most = min(most, t - 0.3) }
+    }
+    return most
+  }
+}
+
+// Where on [shade] a direction is.
+fn unfolded(d: float32x3) -> float32x2 {
+  let q = d / max(abs(d.x) + abs(d.y) + abs(d.z), 0.0001)
+  let e: float32x2 = if q.y >= 0 then (q.x, q.z)
+      else (
+        (1 - abs(q.z)) * (if q.x >= 0 then float32(1) else -1),
+        (1 - abs(q.x)) * (if q.z >= 0 then float32(1) else -1)
+      )
+  return (e * 0.5 + 0.5) * float32(shade_side) - 0.5
+}
+
+fn cell_of(x: i32, y: i32) -> i32 in 0..shade_side * shade_side {
+  return clamp(y, 0, shade_side - 1) * shade_side + clamp(x, 0, shade_side - 1)
+}
+
+// How much of the lantern comes to a place, from 0 to 1.
+fn lit(d: float32x3, soft: float32, map: fn(n: i32 in 0..shade_side * shade_side) -> float32) -> float32 {
+  let e = unfolded(d = d)
+  let f = fract(e)
+  let x = i32(sat(floor(e.x)))
+  let y = i32(sat(floor(e.y)))
+  let r = far3(a = d) - soft
+  let a: float32 = if map(n = cell_of(x = x, y = y)) > r then 1 else 0
+  let b: float32 = if map(n = cell_of(x = sat(x + 1), y = y)) > r then 1 else 0
+  let c: float32 = if map(n = cell_of(x = x, y = sat(y + 1))) > r then 1 else 0
+  let g: float32 = if map(n = cell_of(x = sat(x + 1), y = sat(y + 1))) > r then 1 else 0
+  return (a + (b - a) * f.x) * (1 - f.y) + (c + (g - c) * f.x) * f.y
+}
+
+// ---- The air
+
+const air_x = 80
+const air_y = 45
+const air_z = 32
+const air_cells = air_x * air_y * air_z
+const thin: float32 = 0.13
+fn deep_of(k: float32) -> float32 { return 1.6 * exp(k * thin) }
+
+fn hue(open: float32) -> float32x3 { return mix3(a = ember, b = gold, t = open) }
+
+pass air: compute(air_cells) {
+  kernel(n: element_index) -> float32x4 {
+    if not latest(game.is_rush) { return (0, 0, 0, 0) }
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let k = float32(n / (air_x * air_y))
+    let on = (
+      (float32(n % air_x) + 0.5) / float32(air_x) * 2 - 1,
+      1 - (float32(n / air_x % air_y) + 0.5) / float32(air_y) * 2
+    )
+    let ray = v.ahead + v.right * (on.x / v.zoom.x) + v.up * (on.y / v.zoom.y)
+    let w = deep_of(k = k + 0.5)
+    let at = v.eye + ray * w
+    let lamp = frame[f_lamp]
+    let mood = frame[f_mood]
+    let d = at - (lamp.x, lamp.y, lamp.z)
+    let r2 = dot3(a = d, b = d)
+    if at.y < -0.3 { return (0, 0, 0, 0) }
+    let drift = noise(p = (at.x * 0.22 - mood.x * 0.5, at.y * 0.3 + at.z * 0.21 + mood.x * 0.2))
+    let dense = 0.007 + 0.034 * exp(-at.y * 0.5) * (0.2 + drift * 1.5) + 0.034 * drift * exp(-r2 * 0.006)
+    let light = hue(open = mood.y)
+        * (lamp.w * lit(d = d, soft = 0, map = (at_it) { shade[at_it] }) * 46 * (1 - mood.y * 0.62) / (6 + r2))
+    let step = deep_of(k = k + 1) - deep_of(k = k)
+    let c = (light + moonlight * 0.04) * (dense * step)
+    return (c.x, c.y, c.z, dense * step)
+  }
+}
+
+// The light that the air adds up to each depth, and how much of what is behind it comes through.
+pass fog: compute(air_cells) {
+  kernel(n: element_index) -> float32x4 {
+    if not latest(game.is_rush) { return (0, 0, 0, 0) }
+    var sum_of: float32x3 = (0, 0, 0)
+    var thick: float32 = 0
+    let column = n % (air_x * air_y)
+    for k in 0..air_z {
+      if k * (air_x * air_y) > n { break }
+      let one = air[clamp(column + k * (air_x * air_y), 0, air_cells - 1)]
+      sum_of += (one.x, one.y, one.z) * exp(-thick)
+      thick += one.w
+    }
+    return (sum_of.x, sum_of.y, sum_of.z, exp(-thick))
+  }
+}
+
+fn fog_at(x: i32, y: i32, z: i32, haze: fn(n: i32 in 0..air_cells) -> float32x4) -> float32x4 {
+  if z < 0 { return (0, 0, 0, 1) }
+  return haze(
+    n = clamp(
+      (clamp(z, 0, air_z - 1) * air_y + clamp(y, 0, air_y - 1)) * air_x + clamp(x, 0, air_x - 1),
+      0,
+      air_cells - 1,
+    ),
+  )
+}
+
+// The air between the eye and the place [on] of the screen, [w] away: its light, and how much comes through it.
+fn haze_at(on: float32x2, w: float32, haze: fn(n: i32 in 0..air_cells) -> float32x4) -> float32x4 {
+  let e: float32x2 = ((on.x * 0.5 + 0.5) * float32(air_x) - 0.5, (0.5 + on.y * 0.5) * float32(air_y) - 0.5)
+  let f = fract(e)
+  let x = i32(sat(floor(e.x)))
+  let y = i32(sat(floor(e.y)))
+  let z = clamp(log_of(x = max(w, 1.6) / 1.6) / thin, 0, float32(air_z)) - 1
+  let g = fract(z)
+  // Behind all the air there is one layer to look at, not two.
+  if z >= float32(air_z) - 1 {
+    let o = fog_at(x = x, y = y, z = air_z, haze = haze) * (1 - f.x)
+        + fog_at(x = sat(x + 1), y = y, z = air_z, haze = haze) * f.x
+    let u = fog_at(x = x, y = sat(y + 1), z = air_z, haze = haze) * (1 - f.x)
+        + fog_at(x = sat(x + 1), y = sat(y + 1), z = air_z, haze = haze) * f.x
+    return o * (1 - f.y) + u * f.y
+  }
+  let k = i32(sat(floor(z)))
+  let a = fog_at(x = x, y = y, z = k, haze = haze) * (1 - f.x) + fog_at(x = sat(x + 1), y = y, z = k, haze = haze) * f.x
+  let b = fog_at(x = x, y = sat(y + 1), z = k, haze = haze) * (1 - f.x)
+      + fog_at(x = sat(x + 1), y = sat(y + 1), z = k, haze = haze) * f.x
+  let l = sat(k + 1)
+  let p = fog_at(x = x, y = y, z = l, haze = haze) * (1 - f.x) + fog_at(x = sat(x + 1), y = y, z = l, haze = haze) * f.x
+  let q = fog_at(x = x, y = sat(y + 1), z = l, haze = haze) * (1 - f.x)
+      + fog_at(x = sat(x + 1), y = sat(y + 1), z = l, haze = haze) * f.x
+  return (a * (1 - f.y) + b * f.y) * (1 - g) + (p * (1 - f.y) + q * f.y) * g
+}
+
+// What comes to the eye of the light [c] from there.
+fn through(c: float32x3, on: float32x2, w: float32, haze: fn(n: i32 in 0..air_cells) -> float32x4) -> float32x3 {
+  let one = haze_at(on = on, w = w, haze = haze)
+  return c * one.w + (one.x, one.y, one.z)
+}
+
+// The natural logarithm of what is not below 1, by halves: no more than the air needs.
+fn log_of(x: float32) -> float32 {
+  var y = x
+  var most: float32 = 0
+  for _ in 0..7 {
+    if y < 2 { break }
+    y = y / 2
+    most += 0.6931472
+  }
+  let t = (y - 1) / (y + 1)
+  return most + 2 * t * (1 + t * t * (0.33333 + t * t * 0.2))
+}
+
+fn on_of(v: Eyes, at: float32x3) -> float32x3 {
+  let p = seen(v = v, at = at)
+  return (p.x / max(p.w, 0.01), p.y / max(p.w, 0.01), p.w)
+}
+
+// Light on something solid. `gloss` is how much it shines.
+struct Lamp { lamp: float32x4 mood: float32x4 eye: float32x4 }
+
+fn solid(
+  at: float32x3,
+  normal: float32x3,
+  paint: float32x3,
+  gloss: float32,
+  by: Lamp,
+  map: fn(n: i32 in 0..shade_side * shade_side) -> float32,
+) -> float32x3 {
+  let lamp = by.lamp
+  let mood = by.mood
+  let a = by.eye
+  let d = (lamp.x, lamp.y, lamp.z) - at
+  let r2 = dot3(a = d, b = d)
+  let way = d / sqrt(r2)
+  let see = unit3(a = (a.x, a.y, a.z) - at)
+  let open = lit(d = -d, soft = 0.9, map = map)
+  let falls = lamp.w * 60 / (5 + r2)
+  let bright = max(dot3(a = normal, b = way), 0)
+  let half = unit3(a = way + see)
+  let shine = pow(max(dot3(a = normal, b = half), 0), 40) * gloss
+  let moonward: float32x3 = (0.5, 0.62, -0.6)
+  let edge = pow(1 - max(dot3(a = normal, b = see), 0), 3)
+  let sky = max(dot3(a = normal, b = moonward), 0) * 0.55 + 0.1
+  return paint * hue(open = mood.y) * (bright * open * falls)
+      + hue(open = mood.y) * (shine * open * falls)
+      + paint * moonlight * sky
+      + moonlight * (edge * 0.16 * (0.4 + gloss))
+}
+
+// ---- The passes that draw
+
+// How the sky is in a direction. Of the water one sees the same.
+fn sky_at(ray: float32x3, clock: float32) -> float32x3 {
+  let d = unit3(a = (ray.x, abs(ray.y), ray.z))
+  let up = d.y
+  var c = mix3(a = (0.05, 0.095, 0.21), b = (0.006, 0.01, 0.034), t = up * 1.9)
+  let m = d - unit3(a = (-0.36, 0.62, 0.72))
+  let r = far3(a = m)
+  c = c + (0.55, 0.62, 0.78) * (0.05 / (0.05 + r * r * 12) * 0.35)
+  if r < 0.13 {
+    let spots = noise(p = (m.x, m.y) * 26) * 0.5 + noise(p = (m.x + 3, m.y) * 60) * 0.25
+    c = (1.5, 1.5, 1.42) * (0.62 + spots * 0.6) * smoothstep(0.13, 0.126, r)
+  }
+  // The walls of the canyon, far behind.
+  let s = d.x / max(d.z, 0.12)
+  let rim = 0.26 + noise(p = (s * 2.1 + 4, 0.5)) * 0.24 + noise(p = (s * 9, 2.5)) * 0.05
+  if up < rim * clamp(d.z * 2, 0, 1) {
+    let bands = noise(p = (s * 1.5, up * 34))
+    c = (0.016, 0.022, 0.05) * (0.7 + bands * 0.9) + (0.02, 0.03, 0.06) * (1 - up / max(rim, 0.01))
+  }
+  return c
+}
+
+pass sky: graphics(screen, depth) {
+  vertex(i: vertex_index) -> (position, on: float32x2) {
+    ((if latest(game.is_rush) then corners[i] else float32x2(2), 0.0000001, 1), corners[i])
+  }
+  fragment(on: float32x2) -> color0 {
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let ray = v.ahead + v.right * (on.x / v.zoom.x) - v.up * (on.y / v.zoom.y)
+    (film(c = through(c = sky_at(ray = ray, clock = 0), on = on, w = 200, haze = (at_it) { fog[at_it] })), 1)
+  }
+  draw 6
+}
+
+// Whether nothing of a stone at [at] can be seen.
+fn is_away(v: Eyes, at: float32x3) -> bool {
+  let p = seen(v = v, at = at)
+  return p.w < -4 or p.w > 70 or abs(p.x) > p.w + 5
+}
+
+fn basalt(n: float32, at: float32x3) -> float32x3 {
+  let tone = 0.13 + 0.1 * luck(a = n, b = 41.7)
+  let grain = noise(p = (at.x + at.z, at.y) * 2.3) * 0.5 + noise(p = (at.x - at.z, at.y * 0.7) * 8) * 0.35
+  return (0.92, 0.88, 1) * (tone * (0.55 + grain))
+}
+
+// Upside down below the water, and a little restless.
+fn mirrored(at: float32x3, clock: float32) -> float32x3 {
+  let high = max(at.y, 0)
+  let wave = sin_turns(high * 0.55 + clock * 0.9 + at.x * 0.1) * 0.05 + sin_turns(high * 1.7 - clock * 1.3) * 0.022
+  return (at.x + wave * min(high, 4), -high, at.z)
+}
+
+pass stones_below: graphics(screen, depth) {
+  vertex(
+    i: vertex_index,
+    late: instance_index,
+  ) -> (position, at: float32x3, normal: float32x3, nth: float32, thick: float32x4) {
+    if not latest(game.is_rush) { return (nowhere, (0, 0, 0), (0, 1, 0), 0, (0, 0, 0, 1)) }
+    // Whoever looks stands further along the way than all of them, so the last pillar is the nearest. What it covers
+    // is not painted.
+    let n = stones_all - 1 - late
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let pose = stones[n]
+    if is_away(v = v, at = (pose.x, pose.y, pose.z)) {
+      return (nowhere, (0, 0, 0), (0, 1, 0), 0, (0, 0, 0, 1))
+    }
+    let c = stone_corner(i = i, n = n, pose = pose)
+    let there = mirrored(at = c.at, clock = frame[f_mood].x)
+    let on = on_of(v = v, at = there)
+    let thick = haze_at(on = (clamp(on.x, -1, 1), clamp(on.y, -1, 1)), w = on.z, haze = (at_it) { fog[at_it] })
+    (seen(v = v, at = there), c.at, c.normal, float32(n), thick)
+  }
+  fragment(at: float32x3, normal: float32x3, nth: float32, thick: float32x4) -> color0 {
+    let c = solid(
+      at = at,
+      normal = normal,
+      paint = (0.12, 0.115, 0.13) * (0.6 + luck(a = nth, b = 41.7) * 0.8),
+      gloss = 0.05,
+      by = Lamp(lamp = frame[f_lamp], mood = frame[f_mood], eye = frame[f_eye]),
+      map = (at_it) { shade[at_it] },
+    )
+    (film(c = c * (0.8 * thick.w) + (thick.x, thick.y, thick.z)), 1)
+  }
+  draw 60, instances = stones_all
+}
+
+// Her body, bone by bone. [a] and [b] are the ends, and the radius of each is the fourth.
+struct Bone { a: float32x4 b: float32x4 kind: i32 }
+const bones = 30
+const bone_corners = 504
+
+// The corner [i] of a bone, which is round at both ends.
+fn bone_corner(i: i32, a: float32x4, b: float32x4) -> Corner {
+  let band = i / 72
+  let c = corner_of(k = max(i, 0) % 6)
+  let ring = band + (if c.y > 0 then 1 else 0)
+  let turn = (float32((max(i, 0) % 72) / 6) + (if c.x > 0 then 1 else 0)) / 12
+  let axis = unit3(a = (b.x - a.x, b.y - a.y + 0.0001, b.z - a.z))
+  let one = unit3(a = cross3(a = axis, b = if abs(axis.y) > 0.9 then (1, 0, 0) else (0, 1, 0)))
+  let other = cross3(a = axis, b = one)
+  let is_first = ring < 4
+  let lean = (if is_first then float32(ring) / 3 - 1 else float32(ring - 4) / 3) * 0.25
+  let normal = axis * sin_turns(lean) + (one * cos_turns(turn) + other * sin_turns(turn)) * cos_turns(lean)
+  let end = if is_first then a else b
+  return Corner(at = (end.x, end.y, end.z) + normal * end.w, normal = normal)
+}
+
+pass skeleton: compute(bones * 2) {
+  kernel(n: element_index) -> float32x4 {
+    if not latest(game.is_rush) { return (0, 0, 0, 0) }
+    let k = n / 2
+    let is_b = n % 2 == 1
+    let body = frame[f_body]
+    let lamp = frame[f_lamp]
+    let hero = frame[f_hero]
+    let mood = frame[f_mood]
+    if k < 18 {
+      let leg = k % 6
+      let hip = frame[f_hips + leg]
+      let knee = frame[f_knees + leg]
+      let foot = frame[f_feet + leg]
+      if k < 6 { return if is_b then (knee.x, knee.y, knee.z, 0.42) else (hip.x, hip.y, hip.z, 0.62) }
+      let ankle = foot + (knee - foot) * 0.22
+      if k < 12 { return if is_b then (ankle.x, ankle.y, ankle.z, 0.26) else (knee.x, knee.y, knee.z, 0.5) }
+      return if is_b then (foot.x, foot.y, foot.z, 0.05) else (ankle.x, ankle.y, ankle.z, 0.3)
+    }
+    let at: float32x3 = (body.x, body.y, body.z)
+    let beat = sin_turns(mood.x * 0.8) * 0.12
+    let p: float32x4 = match k {
+      18 { if is_b then (at.x + 1.4, at.y + 0.5, at.z, 1.7) else (at.x - 1.2, at.y + 0.3, at.z, 1.5) }
+      19 { if is_b then (at.x - 3, at.y + 0.9 + beat, at.z, 1.9) else (at.x - 6.4, at.y - 0.3 + beat, at.z, 0.9) }
+      20 { if is_b then (at.x + 4, at.y - 0.2, at.z, 0.85) else (at.x + 3.3, at.y + 0.2, at.z, 1.05) }
+      21 {
+        if is_b then (at.x + 8.2, at.y + 2.6 + beat * 3, at.z + 2.4, 0.03)
+            else (at.x + 4.2, at.y + 0.5, at.z + 0.4, 0.14)
+      }
+      22 {
+        if is_b then (at.x + 8.2, at.y + 2.6 - beat * 3, at.z - 2.4, 0.03)
+            else (at.x + 4.2, at.y + 0.5, at.z - 0.4, 0.14)
+      }
+      23 { if is_b then (lamp.x, lamp.y + 1.9, lamp.z, 0.1) else (at.x + 0.6, at.y - 1, at.z, 0.22) }
+      24 { if is_b then (lamp.x, lamp.y + 0.5, lamp.z, 1.45) else (lamp.x, lamp.y - 0.45, lamp.z, 1.25) }
+      25 { if is_b then (hero.x + 0.52, hero.y + 1.22, -0.3, 0.13) else (hero.x + 0.52, hero.y + 1.08, -0.3, 0.17) }
+      26 { (at.x + 4.75, at.y + 0.12, at.z - 0.5, 0.24) }
+      27 { (at.x + 4.75, at.y + 0.12, at.z + 0.5, 0.24) }
+      28 {
+        if is_b then (at.x + 5.6, at.y - 1.7 - beat * 2, at.z - 0.15, 0.04)
+            else (at.x + 4.5, at.y - 0.7, at.z - 0.55, 0.22)
+      }
+      else {
+        if is_b then (at.x + 5.6, at.y - 1.7 - beat * 2, at.z + 0.15, 0.04)
+            else (at.x + 4.5, at.y - 0.7, at.z + 0.55, 0.22)
+      }
+    }
+    return p
+  }
+}
+
+fn hide(at: float32x3) -> float32x3 {
+  let scales = noise(p = (at.x * 2 + at.z, at.y * 3.1)) * noise(p = (at.z * 6, at.y * 7 + at.x * 3))
+  return (0.09, 0.055, 0.1) * (0.5 + scales * 2.4)
+}
+
+// The lantern: thin skin between ribs, with something white in it that beats.
+fn lantern(normal: float32x3, see: float32x3, at: float32x3, lamp: float32x4, mood: float32x4) -> float32x3 {
+  let facing = max(dot3(a = normal, b = see), 0)
+  let round = fract(atan_like(x = normal.x, z = normal.z) * 14)
+  let rib = smoothstep(0.1, 0.2, min(round, 1 - round))
+      * smoothstep(0.03, 0.1, abs(fract((at.y - lamp.y) * 0.9 + 0.25) - 0.5))
+  let veins = noise(p = (normal.x * 6 + mood.x * 0.4, normal.y * 9))
+  let core = pow(facing, 3) * (3.4 + mood.y * 1.2)
+  return (hue(open = mood.y) * (1.5 + veins * 1.1 + mood.y * 0.5) + (1, 0.8, 0.5) * core) * (0.12 + rib * 0.88) * lamp.w
+}
+
+// Something that grows evenly around the circle, from 0 to 1.
+fn atan_like(x: float32, z: float32) -> float32 {
+  let r = x / max(abs(x) + abs(z), 0.0001)
+  return if z >= 0 then (1 - r) * 0.25 else 0.75 + r * 0.25
+}
+
+fn bone_light(
+  at: float32x3,
+  normal: float32x3,
+  k: i32,
+  by: Lamp,
+  map: fn(n: i32 in 0..shade_side * shade_side) -> float32,
+) -> float32x3 {
+  let e = by.eye
+  let see = unit3(a = (e.x, e.y, e.z) - at)
+  if k == 24 { return lantern(normal = normal, see = see, at = at, lamp = by.lamp, mood = by.mood) }
+  let edge = 1 - max(dot3(a = normal, b = see), 0)
+  if k == 26 or k == 27 { return hue(open = by.mood.y) * (2.2 + 3 * pow(1 - edge, 2)) + (0.8, 0.5, 0.3) }
+  if k == 25 {
+    return (0.95, 0.86, 0.66) * (0.35 + edge * 0.5)
+        + solid(at = at, normal = normal, paint = (0.6, 0.55, 0.45), gloss = 0.2, by = by, map = map)
+  }
+  return solid(at = at, normal = normal, paint = hide(at = at), gloss = 0.7, by = by, map = map)
+}
+
+pass bones_below: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x3, normal: float32x3, k: i32) {
+    if not latest(game.is_rush) { return (nowhere, (0, 0, 0), (0, 1, 0), 0) }
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let c = bone_corner(i = i, a = skeleton[n * 2], b = skeleton[n * 2 + 1])
+    (seen(v = v, at = mirrored(at = c.at, clock = frame[f_mood].x)), c.at, c.normal, n)
+  }
+  fragment(at: float32x3, normal: float32x3, k: i32) -> color0 {
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let on = on_of(v = v, at = (at.x, -at.y, at.z))
+    (
+      film(
+        c = through(
+          c = bone_light(
+            at = at,
+            normal = normal,
+            k = k,
+            by = Lamp(lamp = frame[f_lamp], mood = frame[f_mood], eye = frame[f_eye]),
+            map = (at_it) { shade[at_it] },
+          )
+              * 0.8,
+          on = (on.x, on.y),
+          w = on.z,
+          haze = (at_it) { fog[at_it] },
+        ),
+      ),
+      1
+    )
+  }
+  draw bone_corners, instances = bones
+}
+
+// The water over the floor. It gives back what stands in it, the more the flatter one looks at it, and each foot that
+// comes down sends a ring over it.
+pass water: graphics(screen, depth, blend = over) {
+  vertex(i: vertex_index) -> (position, at: float32x3) {
+    if not latest(game.is_rush) { return (nowhere, (0, 0, 0)) }
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let at: float32x3 = (v.eye.x + corners[i].x * 160, 0, v.eye.z + corners[i].y * 160)
+    (seen(v = v, at = at), at)
+  }
+  fragment(at: float32x3) -> color0 {
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let lamp = frame[f_lamp]
+    let mood = frame[f_mood]
+    let hero = frame[f_hero]
+    var slope: float32x2 = (
+      noise(p = (at.x * 0.9 + mood.x * 0.7, at.z * 1.7)) - 0.5,
+      noise(p = (at.x * 1.1 + 7, at.z * 1.5 - mood.x * 0.9)) - 0.5
+    )
+        * 0.07
+    var foam: float32 = 0
+    let speckles = noise(p = (at.x, at.z) * 6)
+    for k in 0..6 {
+      let foot = frame[f_feet + k]
+      let d: float32x2 = (at.x - foot.x, at.z - foot.z)
+      let r = sqrt(d.x * d.x + d.y * d.y) + 0.001
+      let gone = foot.w
+      let ring = r - gone * 0.95
+      if abs(ring) > 1.6 and r > 2 { continue }
+      let fades = clamp(1 - gone / 9, 0, 1)
+      let wave = exp(-ring * ring * 5) * fades
+      slope += d / r * (sin_turns(ring * 0.8) * wave * 0.85)
+      foam += wave * wave * 0.5 * speckles + exp(-r * r * 1.4) * fades * 0.5
+    }
+    let h: float32x2 = (at.x - hero.x, at.z)
+    if hero.y < 0.05 { foam += exp(-dot2(a = h, b = h) * 3) * 0.4 * noise(p = (at.x, at.z) * 9 + mood.x * 3) }
+    let normal = unit3(a = (-slope.x, 1, -slope.y))
+    let see = unit3(a = v.eye - at)
+    let d = (lamp.x, lamp.y, lamp.z) - at
+    let r2 = dot3(a = d, b = d)
+    let way = d / sqrt(r2)
+    let open = lit(d = -d, soft = 0.4, map = (at_it) { shade[at_it] })
+    let falls = lamp.w * 60 / (5 + r2)
+    let half = unit3(a = way + see)
+    let toward = max(dot3(a = normal, b = half), 0)
+    let light = hue(open = mood.y)
+    let glint = light * (pow(toward, 420) * 7 + pow(toward, 60) * 0.22) * open * falls
+    let clear = pow(1 - clamp(dot3(a = normal, b = see), 0, 1), 3)
+    let back = clamp(0.2 + clear * 0.8, 0, 0.94)
+    let bed = noise(p = (at.x, at.z) * 0.8) * 0.6 + noise(p = (at.x, at.z) * 3.1) * 0.4
+    let floor_is = (0.05, 0.075, 0.09) * (0.4 + bed)
+    let c = floor_is * light * (open * falls * way.y * 1.5)
+        + floor_is * moonlight * 0.5
+        + (light * (open * falls * 0.35) + moonlight * 0.5) * foam
+        + glint
+    let on = on_of(v = v, at = at)
+    let cover = clamp(1 - back + foam * 0.7, 0, 1)
+    let final = film(c = through(c = c / max(cover, 0.05), on = (on.x, on.y), w = on.z, haze = (at_it) { fog[at_it] }))
+    (final * cover, cover)
+  }
+  draw 6
+}
+
+fn dot2(a: float32x2, b: float32x2) -> float32 { return a.x * b.x + a.y * b.y }
+
+pass stones_above: graphics(screen, depth) {
+  vertex(
+    i: vertex_index,
+    late: instance_index,
+  ) -> (position, at: float32x3, normal: float32x3, nth: float32, thick: float32x4) {
+    if not latest(game.is_rush) { return (nowhere, (0, 0, 0), (0, 1, 0), 0, (0, 0, 0, 1)) }
+    // Whoever looks stands further along the way than all of them, so the last pillar is the nearest. What it covers
+    // is not painted.
+    let n = stones_all - 1 - late
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let pose = stones[n]
+    if is_away(v = v, at = (pose.x, pose.y, pose.z)) {
+      return (nowhere, (0, 0, 0), (0, 1, 0), 0, (0, 0, 0, 1))
+    }
+    let c = stone_corner(i = i, n = n, pose = pose)
+    let on = on_of(v = v, at = c.at)
+    let thick = haze_at(on = (clamp(on.x, -1, 1), clamp(on.y, -1, 1)), w = on.z, haze = (at_it) { fog[at_it] })
+    (seen(v = v, at = c.at), c.at, c.normal, float32(n), thick)
+  }
+  fragment(at: float32x3, normal: float32x3, nth: float32, thick: float32x4) -> color0 {
+    let wet = smoothstep(0.7, 0, at.y)
+    let paint = basalt(n = nth, at = at) * (1 - wet * 0.5)
+    let c = solid(
+      at = at,
+      normal = normal,
+      paint = paint,
+      gloss = 0.05 + wet * 0.5,
+      by = Lamp(lamp = frame[f_lamp], mood = frame[f_mood], eye = frame[f_eye]),
+      map = (at_it) { shade[at_it] },
+    )
+    (film(c = c * thick.w + (thick.x, thick.y, thick.z)), 1)
+  }
+  draw 60, instances = stones_all
+}
+
+pass bones_above: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x3, normal: float32x3, k: i32) {
+    if not latest(game.is_rush) { return (nowhere, (0, 0, 0), (0, 1, 0), 0) }
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let c = bone_corner(i = i, a = skeleton[n * 2], b = skeleton[n * 2 + 1])
+    (seen(v = v, at = c.at), c.at, c.normal, n)
+  }
+  fragment(at: float32x3, normal: float32x3, k: i32) -> color0 {
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let on = on_of(v = v, at = at)
+    (
+      film(
+        c = through(
+          c = bone_light(
+            at = at,
+            normal = normal,
+            k = k,
+            by = Lamp(lamp = frame[f_lamp], mood = frame[f_mood], eye = frame[f_eye]),
+            map = (at_it) { shade[at_it] },
+          ),
+          on = (on.x, on.y),
+          w = on.z,
+          haze = (at_it) { fog[at_it] },
+        ),
+      ),
+      1
+    )
+  }
+  draw bone_corners, instances = bones
+}
+
+// The one who runs, and the same in the water.
+pass runner: graphics(screen, depth, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, at: float32x3, below: float32) {
+    if not latest(game.is_rush) { return (nowhere, (0, 0), (0, 0, 0), 0) }
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let hero = frame[f_hero]
+    let p = corners[i] * 2.4
+    let flat = unit3(a = (v.right.x, 0, v.right.z))
+    let at = (hero.x, hero.y + 1 + p.y, 0) + flat * p.x
+    let is_below = n == 0
+    let there = if is_below then mirrored(at = at, clock = frame[f_mood].x) else at
+    if is_below and at.y < -0.5 { return (seen(v = v, at = (at.x, 0, at.z)), p, at, 1) }
+    (seen(v = v, at = there), p, at, if is_below then 1 else 0)
+  }
+  fragment(p: float32x2, at: float32x3, below: float32) -> color0 {
+    if at.y < 0 { discard }
+    let side: float32 = if latest(game.rush.hero.now.faces) < 0 then -1 else 1
+    let look = Pilot.Look(
+      v = (float32(shown(game.rush.hero.now.v.x)) * side, float32(shown(game.rush.hero.now.v.y))),
+      walked = float32(shown(game.rush.drawn.x)) * side,
+      stands = if latest(game.rush.hero.now.stands) then 1 else 0,
+      wall = if latest(game.rush.hero.now.wall) != 0 then 1 else 0,
+      landed = float32(shown(game.rush.hero.landed)) / float32(Hero.landed_ticks),
+      clock = float32(shown(game.rush.ticks) % 6000) / 60,
+    )
+    let she = Pilot.drawn(p = (p.x * side, p.y + 1), look = look, sharp = 40)
+    if she.cover <= 0 { discard }
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let lamp = frame[f_lamp]
+    let mood = frame[f_mood]
+    let d = (lamp.x, lamp.y, lamp.z) - at
+    let r2 = dot3(a = d, b = d)
+    let open = lit(d = -d, soft = 1.1, map = (at_it) { shade[at_it] })
+    let falls = lamp.w * 60 / (5 + r2)
+    // Which way the lantern is on the screen: that side of her burns.
+    let q = (dot3(a = d, b = v.right), dot3(a = d, b = v.up))
+    let way = q / max(sqrt(q.x * q.x + q.y * q.y), 0.01)
+    let beside = p + way * 0.085
+    let other = Pilot.drawn(p = (beside.x * side, beside.y + 1), look = look, sharp = 40)
+    let rim = clamp(she.cover - other.cover, 0, 1)
+    let c = she.color * (moonlight * 1.5 + (0.12, 0.1, 0.12) + hue(open = mood.y) * (open * falls * 0.5))
+        + she.glows
+        + hue(open = mood.y) * (rim * (0.25 + open * 0.75) * falls * 2)
+        + moonlight * rim * 0.4
+    let on = on_of(v = v, at = at)
+    let final = film(c = through(c = c, on = (on.x, on.y), w = on.z, haze = (at_it) { fog[at_it] }))
+    let there = she.cover * (if below > 0.5 then 0.45 else 1)
+    (final * there, there)
+  }
+  draw 6, instances = 2
+}
+
+// ---- What glows: the halo of the lantern, sparks off the stone, spray at the feet, and at the end what was in it.
+
+const sparks = 40 * 14
+const spray = 6 * 26
+const embers = 260
+const moths = 1400
+const glowing = 1 + sparks + spray + embers + moths
+pass glows: graphics(screen, depth, blend = add) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3, kind: i32) {
+    if not latest(game.is_rush) { return (nowhere, (0, 0), (0, 0, 0), 0) }
+    let v = eyes_of(a = frame[f_eye], b = frame[f_right], c = frame[f_up], d = frame[f_ahead])
+    let lamp = frame[f_lamp]
+    let mood = frame[f_mood]
+    let p = corners[i]
+    let light = hue(open = mood.y)
+    let none_at: float32x3 = (0, 0, 0)
+    let l1 = luck(a = float32(n), b = 51.3)
+    let l2 = luck(a = float32(n), b = 57.1)
+    let l3 = luck(a = float32(n), b = 63.7)
+    let l4 = luck(a = float32(n), b = 71.9)
+    if n == 0 {
+      let size = 9 + mood.y * 3
+      let at = (lamp.x, lamp.y, lamp.z) + v.right * (p.x * size) + v.up * (p.y * size) - v.ahead * 1.6
+      return (seen(v = v, at = at), p, light * lamp.w * 0.75, 0)
+    }
+    if n < 1 + sparks {
+      let m = n - 1
+      let k = clamp(m / 14, 0, pillars - 1)
+      let was = latest(game.rush.broke[k])
+      let t = (float32(shown(game.rush.time)) - float32(was)) / 60 - l4 * 0.1
+      let life = 0.5 + l4 * 0.9
+      if was == 0 or t < 0 or t > life { return (nowhere, p, none_at, 1) }
+      let go: float32x3 = (4 + l1 * 18, 3 + l2 * 13, (l3 - 0.5) * 16)
+      let from: float32x3 = (-8 + float32(k) * float32(Stampede.apart), 1 + l3 * 8, float32(Stampede.beside[k % 8]))
+      let slow = (1 - exp(-t * 1.6)) / 1.6
+      let at = from + go * slow - (0, 7 * t * t, 0)
+      let fly = go * exp(-t * 1.6) - (0, 14 * t, 0)
+      let to = at - fly * 0.045
+      return (
+        streak(v = v, a = at, b = to, p = p, size = 0.05 + l1 * 0.05),
+        p,
+        (3, 1.2, 0.35) * (1 - t / life) * 2.2,
+        1
+      )
+    }
+    if n < 1 + sparks + spray {
+      let m = n - 1 - sparks
+      let foot = frame[f_feet + clamp(m / 26, 0, 5)]
+      let t = foot.w / 8.5
+      if t > 0.8 or foot.y > 0.1 or frame[f_mood].z > 2 { return (nowhere, p, none_at, 1) }
+      let go: float32x3 = (cos_turns(l1) * (1.5 + l3 * 4), 4 + l2 * 8, sin_turns(l1) * (1.5 + l3 * 4))
+      let at = (foot.x, 0.05, foot.z) + go * t - (0, 9 * t * t, 0)
+      if at.y < 0 { return (nowhere, p, none_at, 1) }
+      let to = at - (go - (0, 18 * t, 0)) * 0.03
+      return (
+        streak(v = v, a = at, b = to, p = p, size = 0.035 + l3 * 0.05),
+        p,
+        (light * 0.9 + moonlight * 0.7) * (0.9 - t),
+        1
+      )
+    }
+    if n < 1 + sparks + spray + embers {
+      let t = fract(mood.x * (0.12 + l4 * 0.14) + l1)
+      let wind = sin_turns(t * 2 + l2) * 1.2
+      let at: float32x3 = (
+        lamp.x - 16 + l1 * 40 + wind,
+        t * 13 * (0.4 + l3),
+        -6 + l2 * 18 + sin_turns(t * 1.7 + l1) * 0.8
+      )
+      let size = 0.025 + l4 * 0.035
+      let blink = sin_turns(t * 0.5) * (0.5 + 0.5 * sin_turns(t * 9 + l3))
+      return (seen(v = v, at = at + v.right * (p.x * size) + v.up * (p.y * size)), p, light * blink * 2.4, 1)
+    }
+    // The moths.
+    let born = float32(Stampede.opens) / 60 + 0.5 + l1 * l1 * 3.2
+    let t = mood.z - born
+    if t < 0 { return (nowhere, p, none_at, 2) }
+    let out = (1 - exp(-t * 0.75)) * (2.2 + l2 * 15)
+    let turn = l3 + t * (0.32 - l2 * 0.2) * (if l4 > 0.5 then float32(1) else -1) * 0.7
+    let rise = (l4 - 0.3) * 6 * (1 - exp(-t * 0.9)) + t * t * 0.16 * (0.4 + l1) + sin_turns(t * 0.6 + l3) * 0.5
+    let at: float32x3 = (lamp.x + cos_turns(turn) * out, max(lamp.y + rise, 0.3), lamp.z + sin_turns(turn) * out * 0.8)
+    let size = (0.1 + l4 * 0.13) * smoothstep(0, 0.5, t)
+    let flap = 0.25 + 0.75 * abs(sin_turns(t * (2.3 + l2 * 1.4) + l1))
+    let tilt = sin_turns(t * 0.4 + l3) * 0.12
+    let r: float32x2 = (
+      p.x * flap * cos_turns(tilt) - p.y * sin_turns(tilt),
+      p.x * flap * sin_turns(tilt) + p.y * cos_turns(tilt)
+    )
+    let there = at + v.right * (r.x * size) + v.up * (r.y * size)
+    (seen(v = v, at = there), p, mix3(a = (1.9, 0.62, 0.12), b = (1.5, 1, 0.42), t = l2) * 1.1, 2)
+  }
+  fragment(p: float32x2, ink: float32x3, kind: i32) -> color0 {
+    let r2 = p.x * p.x + p.y * p.y
+    if kind == 0 {
+      let r = sqrt(r2)
+      if r > 1 { discard }
+      return (film(c = ink * (0.012 / (0.012 + r2) * 0.6 + (1 - r) * (1 - r) * 0.22) * (1 - r)), 0)
+    }
+    if kind == 1 {
+      if r2 > 1 { discard }
+      return (film(c = ink * (1 - r2)), 0)
+    }
+    // Two wings, broad above and narrow below, and a dark body.
+    let x = abs(p.x)
+    let upper = 1 - sqrt((x - 0.52) * (x - 0.52) * 4.2 + (p.y - 0.28 - x * 0.3) * (p.y - 0.28 - x * 0.3) * 5.5)
+    let lower = 1 - sqrt((x - 0.34) * (x - 0.34) * 9 + (p.y + 0.4) * (p.y + 0.4) * 7)
+    let wing = max(upper, lower)
+    let soft = max(1 - sqrt(r2), 0) * 0.14
+    let shape = smoothstep(0, 0.14, wing) * (0.55 + 0.45 * smoothstep(0.7, 0.2, wing)) * smoothstep(0.02, 0.07, x)
+    (film(c = ink * (shape + soft)), 0)
+  }
+  draw 6, instances = glowing
+}
+
+fn streak(v: Eyes, a: float32x3, b: float32x3, p: float32x2, size: float32) -> float32x4 {
+  let way = a - b
+  let across = unit3(a = cross3(a = way, b = v.ahead))
+  let middle = if p.y > 0 then a else b
+  return seen(v = v, at = middle + across * (p.x * size) + unit3(a = way) * (p.y * size))
+}
+
+// It comes out of the dark, and goes back there. Whoever is caught sees red first.
+pass veil: graphics(screen, blend = over) {
+  vertex(i: vertex_index) -> (position, on: float32x2) {
+    ((if latest(game.is_rush) then corners[i] else float32x2(2), 0, 1), corners[i])
+  }
+  fragment(on: float32x2) -> color0 {
+    let since = float32(shown(game.rush.since))
+    let act = latest(game.rush.act)
+    let left: float32 = if act == .ends then float32(Stampede.end) - since
+        else if act == .caught then float32(Stampede.looks) - since
+        else 100
+    let dark = if act == .runs then 1 - smoothstep(0, 26, since) else 1 - smoothstep(2, 50, left)
+    let hot: float32 = if act == .caught then exp(-since * 0.07) else 0
+    let r2 = on.x * on.x + on.y * on.y
+    let edge = clamp(r2 * 0.22 - 0.06, 0, 0.5)
+    let cover = clamp(max(dark, max(hot * 0.8, edge)), 0, 1)
+    if cover <= 0.004 { discard }
+    ((1, 0.32, 0.1) * (hot * 0.8 * (1 - dark)), cover)
+  }
+  draw 6
+}

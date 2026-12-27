@@ -74,11 +74,7 @@ export positional fn cannot(m: &Shell.Shell, what: [u8], path: [u8]) -> u32 {
 // [system], so that nobody has to name them. Whoever gives a module of that name, such as a disk made of memory, has
 // his own.
 /// Puts the modules of `src/system` that the files of [paths] import behind these.
-export positional fn add_services(
-  m: &Shell.Shell,
-  system: Systems.System,
-  paths: &Lists.List(Shell.Path),
-) {
+export positional fn add_services(m: &Shell.Shell, system: Systems.System, paths: &Lists.List(Shell.Path)) {
   let root = home(&m)
   let files = stack(Lists.List(Shell.Path))
   // [SessionSources.gather] says which path names nothing.
@@ -140,7 +136,7 @@ example {
 }
 
 // The name of a program that nobody gave one: that of the module among [files] that has an `entry`. It is nothing if
-// there is none or another one, which [entry_of] says.
+// there is none or another one. The caller says so.
 export positional fn name_of_entry(m: &Shell.Shell, files: [Shell.Path], suffix: [u8]) -> [u8] {
   var name: [u8] = ""
   for path in files {
@@ -175,10 +171,14 @@ export positional fn put_program(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 
   return 0
 }
 
+// The options of every command that have a word behind them.
+const with_value: [[u8]] = ["--cores", "--cache-at", "--in", "--within"]
+
 /// Puts the words of [all] behind the first one into [rest], without the options that every command takes: `--cores`
-/// with a number and `--cache-at` with a folder, which win over `PUCK_CORES` and `PUCK_CACHE_AT`, and `--cache-report`,
-/// `--cache-verify` and `--cache-fault`, which add to `PUCK_CACHE` ([Shell.use_cache]). Nobody but [Cases] says
-/// `--cache-read-only`. Returns `false` once it said what is wrong with one.
+/// with a number and `--cache-at` with a folder, which win over `PUCK_CORES` and `PUCK_CACHE_AT`, `--in` with the
+/// folder to work in, `--within` with the one that alone may be written, and `--cache-report`, `--cache-verify` and
+/// `--cache-fault`, which add to `PUCK_CACHE` ([Shell.use_cache]). Nobody but [Cases] says `--cache-read-only`. Returns
+/// `false` once it said what is wrong with one.
 export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(Shell.Path)) -> bool {
   let number = m.variable("PUCK_CORES")
   if number != "" and not m.hold(number) { return is_no_number("PUCK_CORES", number) }
@@ -200,21 +200,26 @@ export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.L
       m.use_cache(one.text[length("--cache-")..] else "")
       continue
     }
-    if one.text != "--cores" and one.text != "--cache-at" {
+    if not any(for option in with_value { option == one.text }) {
       m.room.push(&rest, one)
       continue
     }
     let next = (all[at] else Shell.Path()).text
     at += 1
+    if one.text == "--in" {
+      if m.work_in(next) { continue }
+      let _ = refuse(first = "`--in` needs a directory, and there is no `", second = next, third = "`")
+      return false
+    }
     if one.text == "--cores" {
       if not m.hold(next) { return is_no_number("--cores", next) }
       continue
     }
     if next == "" {
-      let _ = refuse(first = "`--cache-at` needs a directory", second = "", third = "")
+      let _ = refuse(first = "`", second = one.text, third = "` needs a directory")
       return false
     }
-    folder = next
+    if one.text == "--within" { m.within = m.whole(next) } else { folder = next }
   }
   if folder != "" {
     m.shared = m.whole(folder)

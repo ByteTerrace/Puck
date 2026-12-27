@@ -1,0 +1,26 @@
+// `hand` looks at a field after each tick. `verdict` is wrong while a button is down, and right again when that is up, so
+// the last state often says nothing of it. `clock` moves by itself in the same way with and without a player.
+// puckc hand --watch Flash.verdict --mood eager --seeds 3 --ticks 240 --out out/own fails "It is the same again"
+// puckc hand --watch Flash.clock --mood eager --seeds 3 --ticks 240 --out out/own
+module Flash
+import Gamepads
+input player: Gamepads.Gamepad
+
+export enum Verdict: u8 { fine = 0 wrong = 1 }
+
+export state {
+  verdict: Verdict = .fine
+  clock: u32 = 0
+}
+
+tick {
+  wrap(clock += 1)
+  verdict = if Gamepads.is_down(gamepad = player, some = .south) then .wrong else .fine
+}
+
+world flash {
+  rate 60
+  seat gamepad
+  Flash(player = gamepad)
+  budget { cpu 64 KiB, gpu 0 }
+}

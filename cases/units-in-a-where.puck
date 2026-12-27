@@ -1,6 +1,8 @@
 /// A fact with fixed-point numbers speaks of what they are worth, and not of their steps.
 module UnitsInAWhere
 fn after(a: fixed64, b: fixed64) -> u32 where a + 1 <= b { return 1 }
+fn climbed(a: fixed64, n: i16, b: fixed64) -> bool where a + n <= b { return true }
+fn climbs(a: fixed64, n: i16, b: fixed64) -> bool { return climbed(a = a, n = n, b = b) else false }
 fn below(a: fixed64, n: u32 in 0..=100000) -> u32 where n <= a { return n }
 fn within(a: unit64 in 0..=1, b: unit64 in 0..=1) -> u32 where a + b <= 1 { return 2 }
 struct Span { low: fixed64 = 0 high: fixed64 = 2 } where low + 1 <= high
@@ -10,6 +12,9 @@ fn asked(a: fixed64, b: fixed64) -> u32 { return after(a = a, b = b) else 9 }
 example {
   after(a = 1, b = 2) == 1
   after(a = 0.5, b = 1.75) == 1
+  asked(a = 1, b = 1.5) == 9 and asked(a = 1, b = 2) == 1
+  climbs(a = 0.5, n = 2, b = 2.5)
+  not climbs(a = 0.5, n = 2, b = 2.25)
   below(a = 1.5, n = 1) == 1
   below(a = 1000, n = 1000) == 1000
   within(a = 0.25, b = 0.25) == 2

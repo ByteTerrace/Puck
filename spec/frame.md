@@ -143,7 +143,7 @@ and `ONE, ONE` for `add`.
 Wait for acquire at `COLOR_ATTACHMENT_OUTPUT`, transition from `UNDEFINED` for color writes, then to `PRESENT_SRC_KHR` with stage `NONE` and access 0
 (`Drawing.transition`). Signal at `ALL_COMMANDS` to include the final transition.
 
-At prepare, check the header (up to 16 passes) and that no pass is cut off, compute pass extents and the start of each shown range.
+At prepare, check the header (up to 32 passes) and that no pass is cut off, compute pass extents and the start of each shown range.
 For signed releases, trust the composer’s remaining checks on the program
 identified by its digest. See [program lifetimes](../src/gpu/README.md#program-slots).
 

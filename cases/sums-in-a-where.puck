@@ -1,4 +1,4 @@
-/// What a `where` says of sums, of the lanes of vectors and of numbers that count steps, and what follows from it.
+/// What a `where` says of sums and of the lanes of vectors, and what follows from it.
 module Sums_In_A_Where
 
 /// A pile of [free] coins and [held] ones, of which there are [all].
@@ -36,12 +36,6 @@ export fn weighed(a: u64, b: i64, c: i32) -> bool where 3 * a - b <= 7 * c + 5 {
 /// The same, or `false` where they do not.
 export fn is_light(a: u64, b: i64, c: i32) -> bool { return weighed(a = a, b = b, c = c) else false }
 
-/// Whether [a] and [n] steps are below [b].
-export fn climbed(a: fixed64, n: i16, b: fixed64) -> bool where a + n <= b { return true }
-
-/// The same, or `false` where they are not.
-export fn climbs(a: fixed64, n: i16, b: fixed64) -> bool { return climbed(a = a, n = n, b = b) else false }
-
 /// Whether all of [parts] are at most [most] together, which each caller proves or asks.
 export fn sum_fits(parts: i32x3, most: i32) -> bool where sum(parts) <= most { return true }
 
@@ -66,8 +60,6 @@ example {
   not is_light(a = 5, b = 0, c = 1)
   is_light(a = 5, b = 3, c = 1)
   not is_light(a = greatest(u64), b = least(i64), c = greatest(i32))
-  climbs(a = 0.5, n = 2, b = 2.5)
-  not climbs(a = 0.5, n = 2, b = 2.25)
   asked_sum(parts = (1, 2, 3), most = 6)
   not asked_sum(parts = (greatest(i32), 2, 3), most = greatest(i32))
   small(a = 3, b = 4) == 7
