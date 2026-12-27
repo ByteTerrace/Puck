@@ -27,6 +27,9 @@
 /// Two mistakes that it keeps you from: a pass that never ran looks as if it had found nothing, if it does not count
 /// the places that it looked at. And a wrong place says little without what is wrong there.
 ///
+/// The same holds for a watch in a tick, such as `Umpire` in pinball or `Warden` in meadow. That it found nothing is
+/// good news only beside a count of what it did not look at, so let it keep one, and say both together.
+///
 /// The count does not say which places they were: one that is counted twice hides one that is left out. So give each
 /// place to one element of one pass, as the rows above do.
 ///
