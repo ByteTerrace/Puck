@@ -17,7 +17,8 @@ It says `begun` and four numbers, and ends with 0. The numbers are the same, for
 questions. With any argument it reads one byte too many, and has to be stopped.
 
 For Windows take `src/host/win`, `--platform windows` and `out/pages/pages.exe`. To check it, give
-`check` the same paths.
+`check` the same paths, and `src/system/*.puck` with `src/system/linux` or `src/system/win` besides, which `link` finds by
+itself.
 
 A compiler whose last block of a loop ends one element too far is stopped here, and so is one whose
 block of turns that go down lies one element too low.
