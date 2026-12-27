@@ -8,7 +8,7 @@
 /// - [gives]: a number is one of its type, since core asks before one that may lie outside goes on.
 /// - [knows]: each line is what the arithmetic of the step says of its result beside its operands, for every number.
 /// - [scales]: a scaling is exact, so so many times the one are so many times the other.
-/// - [looked_up], [revealed]: the number is one of the table, or the very one that was secret.
+/// - `looked_up`, [revealed]: the number is one of the table, or the very one that was secret.
 module Results
 import Bounding
 import Bounds
@@ -89,7 +89,7 @@ export positional fn made_by(k: &Proof.Knowledge, own: Core.Step) {
     address { k.c.lend(Whereabouts.spot_of(&k, a)) }
     // The report of a test is nothing that the program knows of.
     write { if own.flags & .made == .none { Whereabouts.effects(&k, own) } }
-    write_release, exchange, keep_stores, call_at, call_host, play, machine, room { Whereabouts.effects(&k, own) }
+    write_release, exchange, keep_stores, call_at, call_host, play, machine, shade, room { Whereabouts.effects(&k, own) }
     else { }
   }
   if own.count == 0 { return }

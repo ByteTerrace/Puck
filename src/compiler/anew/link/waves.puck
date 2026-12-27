@@ -55,6 +55,7 @@ struct Shared {
   name_count: u32
   platform: u8             // The members of the goal that making a function asks, as numbers, so that zeros make one.
   executable: bool
+  wider: bool
   by: ptr
   jobs: ptr
   count: u32
@@ -85,7 +86,7 @@ fn work(given: ptr) -> u32 {
   let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
   let jobs = view_from_pointer(&[Job], s.jobs, min(s.count, most))
   if not open(&hand, &by) { return 0 }
-  let goal = Linked.Goal(platform = Pir.Convention(s.platform) else .puck, executable = s.executable)
+  let goal = Linked.Goal(platform = Pir.Convention(s.platform) else .puck, executable = s.executable, wider = s.wider)
   while true bound most {
     let nth = atomic_add(u32, address(s.next), 1)
     let job = &jobs[nth] else { break }
@@ -129,6 +130,7 @@ export positional fn make(
   s.name_count = u32(min(length(names), most))
   s.platform = u8(goal.platform)
   s.executable = goal.executable
+  s.wider = goal.wider
   s.by = address(by)
   s.jobs = address(jobs)
   s.count = count

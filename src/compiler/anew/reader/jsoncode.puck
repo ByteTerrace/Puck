@@ -6,7 +6,7 @@
 ///
 /// It has no code. The first check of a module notes with which types such functions are called ([stand_in]), and
 /// [write] makes a source of Puck of that, with a function for each type and for each struct, enum and list in it. The
-/// module is checked again with this behind its own items, as [Sessions] does it, and then each call goes to the
+/// module is checked again with this behind its own items, as `Sessions` does it, and then each call goes to the
 /// function that was made for it. So what is made is code like any other: the checker proves it, each back end makes
 /// it, and what a type says of its values is what the code tests.
 ///

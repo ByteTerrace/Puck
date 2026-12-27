@@ -837,8 +837,12 @@ positional fn zero_bytes(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.m.rrr(add_r, true, x17, x16, x17)
   let again = w.m.n.new_label()
   let done = w.m.n.new_label()
-  w.m.compare(true, x16, x17)
-  w.m.jump_if(Arm64Moves.eq, done)
+  // A count that is a number is above 128 here, so the loop is never empty. A way around it would be one on which the
+  // check sees no zeros.
+  if count.what != .number {
+    w.m.compare(true, x16, x17)
+    w.m.jump_if(Arm64Moves.eq, done)
+  }
   w.m.n.bind(again)
   w.m.write(zr, x16, 0, 8)
   w.m.add_number(x16, x16, 8)
@@ -1303,6 +1307,11 @@ positional fn tell(w: &ArmPlaces.Work, s: &Leaves.Work, out: &Emitted.Code) {
     let down: u32 = u32(max(i64(w.frame.size) - i64(w.frame.buffers[b] else 0), 0))
     let number = (u64(down) << 32) | (s.code.buffers.get(b) else 0)
     w.m.n.room.push(&out.told, Emitted.Told(at = 0, mark = .buffer, number = number))
+  }
+  // Which bytes of a buffer are secret, where its type says so.
+  for one in s.hidden.used() {
+    let number = (u64(one.buffer) << 48) | (u64(one.from & 0xFFFFFF) << 24) | (one.to & 0xFFFFFF)
+    w.m.n.room.push(&out.told, Emitted.Told(at = 0, mark = .hidden, number = number))
   }
   if w.m.n.room.short { out.fault = .room }
 }

@@ -202,12 +202,16 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
           if i64(k) < scale(token) { own = own | Lastcheck.bit(sat(32 + (sat(table + k) & 31))) }
         }
       }
+      let is_status = Texts.starts_with(text = name, front = "stlx") and nth == 0
+      if (is_load or is_store or is_atomic) and not is_status {
+        // The zero register is a register of its width too. An atomic one names two and touches one.
+        let by = width(name, token, wide)
+        to.bytes = if is_atomic then by else min(sat(to.bytes + by), 64)
+      }
       if own != 0 {
         data += if data < 4 then 1u32 else 0
         if is_load or is_store or is_atomic {
-          to.bytes = min(sat(to.bytes + width(name, token, wide)), 64)
           // A store reads all but the register that says whether it went through, which it writes.
-          let is_status = Texts.starts_with(text = name, front = "stlx") and nth == 0
           if is_load and not is_atomic { to.writes = to.writes | own }
           if is_status {
             to.writes = to.writes | own

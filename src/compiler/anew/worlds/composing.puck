@@ -118,7 +118,7 @@ export struct Order {
   sheets: [Sheet]
   chosen: [u32]
   cuts: bool           /// Whether a state may lose what no longer fits.
-  source: [u8]         /// The digest of what the source says of the ticks ([SourceDigests]),
+  source: [u8]         /// The digest of what the source says of the ticks (`SourceDigests`),
   pictures: [u8]       /// and of the passes.
   processor: Processors.Processor  /// Whom the images are for,
   graphics: u32 = graphics_vulkan  /// and the shaders ([graphics_vulkan]).
@@ -352,7 +352,8 @@ positional fn unbound(w: &Work, binding: [u8], by: [u8]) {
   for i in 0..length(known) {
     w.world.open(i)
     if w.world.is_unreadable {
-      w.halt(.order, w.supply.joined(["the interface of `", known[i].name else "", "` cannot be read"]))
+      let unread: [u8] = known[i].name
+      w.halt(.order, w.supply.joined(["the interface of `", unread, "` cannot be read"]))
     }
     let one = &known[i]
     if one.bytes != "" and w.digest(one.bytes) == binding { name = one.face.module }

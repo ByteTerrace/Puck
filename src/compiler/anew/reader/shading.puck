@@ -11,7 +11,9 @@ import Builtins
 import Core
 import Drawing
 import Kinds
+import Lists
 import Modules
+import Naming
 import Operators
 import Pir
 import Types
@@ -267,7 +269,9 @@ positional fn behind(c: &Writing.Writer, at: u32) -> u32 {
       continue
     }
     let step = d.maker(value)
-    if step.op != .lane and step.op != .member and step.op != .element and step.op != .make { break }
+    if step.op != .lane and step.op != .member and step.op != .element and step.op != .make and step.op != .vector {
+      break
+    }
     value = d.reads(step)[0] else nowhere
   }
   return value
@@ -417,6 +421,37 @@ export positional fn all(c: &Writing.Writer) {
     if f.marks & .shades != .none or f.role == .plain or f.role == .pass { continue }
     let at = called_at(&c, f)
     if at != nowhere { cannot_run(&c, at) }
+  }
+  uneven(&c)
+}
+
+// Tells `E003` for each division that cards may do differently, as its proof noted in the step, in all code that a
+// shader runs: that of the passes and of the shaders, and of what they call.
+positional fn uneven(c: &Writing.Writer) {
+  let count = c.s.m.functions.count
+  let is_seen: &[bool] = c.work.zeros(count)
+  if c.work.short { return }
+  let way = stack(Lists.List(u32))
+  for k in 0..count {
+    let f = c.s.m.functions.get(k) else { break }
+    if f.role == .pass or f.marks & .shades != .none { c.work.push(&way, k) }
+  }
+  while way.count > 0 bound greatest(u32) {
+    let at = way.pop() else { break }
+    if (is_seen[at] else true) { continue }
+    is_seen[at] = true else { continue }
+    let f = c.s.m.functions.get(at) else { continue }
+    let body = stack(Core.Body)
+    if f.marks & .imported != .none or not Core.show(&c.s.m.core, f.code, &body) { continue }
+    for step in body.steps {
+      if step.op == .call { c.work.push(&way, step.number) }
+      if (step.op != .divide and step.op != .remainder) or step.sort != 1 { continue }
+      let what = if step.op == .remainder
+          then "integer remainder with possibly negative operands in the function body"
+          else "signed division when the divisor range includes `-1` and `0` in the function body"
+      c.s.tell(.E003, step.node, "A shader cannot use {a}", what, "")
+      Naming.instead(&c.s, step.node, "\nhelp: Compute the value outside the shader or use operations available in a shader.\nplaceholder: 0")
+    }
   }
 }
 

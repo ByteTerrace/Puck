@@ -25,6 +25,7 @@
 raw module Worldmaking
 import Arenas
 import Blueprints
+import ByBlock
 import BuildCaches
 import CardTarget
 import Composing
@@ -420,9 +421,10 @@ positional fn tell(w: &Maker, work: &Worlds.Work, own: u32) {
       if source[k] == '\n' { line = sat(line + 1) column = 1 } else { column = sat(column + 1) }
     }
     let from: [u8] = words[one.problem.start..] else ""
+    let problem: [u8] = from[0..one.problem.length] else from
     let text = w.room.joined([
       said.path, ":", w.room.decimal(line), ":", w.room.decimal(column), ": ", Said.name_of(one.code), ": ",
-      from[0..one.problem.length] else from, "\n",
+      problem, "\n",
     ])
     w.room.push_all(&w.program.messages, text)
     if not Said.is_remark(one.code) { w.program.wrong = sat(w.program.wrong + 1) }
@@ -823,10 +825,10 @@ positional fn imaged(
   for one in v.all.used() {
     if one.lacks == nowhere { continue }
     let name = Pir.text(of = &v.o.m, symbol = one.symbol)
-    let at = Sourcing.place_of(&w.program, one.home, one.node, 0)
+    let place = Sourcing.place_of(&w.program, one.home, one.node, 0)
     let op = w.room.decimal(one.op)
     let line = w.room.joined(
-      ["a fault of puckc: the function `", name, "` has a step that has no code: op ", op, " at ", at],
+      ["a fault of puckc: the function `", name, "` has a step that has no code: op ", op, " at ", place],
     )
     return refuse(&w, sheet.name, line)
   }
@@ -838,6 +840,12 @@ positional fn imaged(
   if not passes(&w, &v, &s, stages, order, &sheet) { return false }
   let m = stack(Pir.Module)
   m = v.o.m
+  // Behind the shaders, which keep their calls as they are.
+  let why = stack(Texts.Writer(to = stack([u8; 4096])))
+  if Targets.row(order.target).registers
+      and not ByBlock.run(&m, roots.used(), &w.room, &system(&w)[0], &why) {
+    return refuse(&w, sheet.name, Texts.shortened(w = &why))
+  }
   if not counted(&w, &m, roots.used(), &sheet) { return refuse(&w, sheet.name, no_memory) }
   let origins = stack(Inspecting.Origins)
   Inspecting.origins(&origins, &v, &w.room)

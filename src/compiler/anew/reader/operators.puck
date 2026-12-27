@@ -459,7 +459,7 @@ export positional fn wider(c: &Writing.Writer, a: u32, b: u32) -> u32 {
 }
 
 /// The type in which two single whole numbers meet where neither has all numbers of the other, or 0 if they do not meet
-/// here ([Writing.Writer.meets]): the wider one, or the first of two that are as wide.
+/// here (`Writing.Writer.meets`): the wider one, or the first of two that are as wide.
 export positional fn together(c: &Writing.Writer, a: u32, b: u32) -> u32 {
   let x = kind_of(&c, a)
   let y = kind_of(&c, b)

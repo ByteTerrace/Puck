@@ -2,7 +2,7 @@
 /// `anew/link`: the linker, the last check, and the writer of the file. The file comes out of [made] alone, and only
 /// behind the check.
 ///
-///     press.open(which, windows, crew, &by)
+///     press.open(which, windows, wider, crew, &by)
 ///     let file = press.made(&steps, &program, &origins, &versions, window, &cache, &by, &told)
 ///     press.close()
 ///
@@ -46,7 +46,14 @@ export struct Press {
 }
 
 /// Opens [p] for programs of the target [which]. Returns `false` if the system gives no memory.
-export positional fn open(p: &Press, which: Targets.Which, windows: bool, crew: Crews.Crew, by: &Pages.System) -> bool {
+export positional fn open(
+  p: &Press,
+  which: Targets.Which,
+  windows: bool,
+  wider: bool,
+  crew: Crews.Crew,
+  by: &Pages.System,
+) -> bool {
   p.windows = windows
   p.is_wide = Targets.is_above(which)
   let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
@@ -55,6 +62,7 @@ export positional fn open(p: &Press, which: Targets.Which, windows: bool, crew: 
     wide = which,
     platform = platform,
     executable = true,
+    wider = wider,
   )
   if not p.linker.open(goal, &by) { return false }
   if crew.cores > 1 { p.linker.lend(crew) }

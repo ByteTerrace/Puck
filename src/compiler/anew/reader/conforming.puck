@@ -17,7 +17,7 @@ import Typing
 
 const nowhere: u32 = Core.nowhere
 
-/// Notes which interface the module of [c] implements, which begins at [node], and tells if there is none of that name,
+/// Notes which interface the module of `c` implements, which begins at [node], and tells if there is none of that name,
 /// or if that is one for a system and the module is not raw.
 export positional fn begin(s: &Subjects.Subject, node: u32) {
   if s.m.is_interface {
@@ -72,7 +72,7 @@ positional fn missing(s: &Subjects.Subject, node: u32) {
   s.book.more(s.tree.tokens.token(sat(at - 1)).start, s.tree.tokens.token(at).end, "\nplaceholder: ")
 }
 
-/// Tells what the module of [c], which begins at [node], shows otherwise than its interface declares. All of it was
+/// Tells what the module of `c`, which begins at [node], shows otherwise than its interface declares. All of it was
 /// read by now.
 export positional fn all(s: &Subjects.Subject, node: u32) {
   if s.m.implements == 0 { return }

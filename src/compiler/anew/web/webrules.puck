@@ -1,11 +1,11 @@
 /// The instructions of WebAssembly that the compiler writes and reads: the bytes of each, what stands behind them, and
 /// what it takes and gives (WebAssembly 3.0, chapters 3 and 5, with the proposals for threads and wide arithmetic). No
-/// other module has the bytes of one. [WebCode], [WebHelps] and [WebLanes] write by these names, [WebFolds] and
-/// [WebReader] read by them, and the reader holds a module to this table as a browser holds it to the specification.
+/// other module has the bytes of one. [WebCode], [WebHelps] and `WebLanes` write by these names, [WebFolds] and
+/// `WebReader` read by them, and the reader holds a module to this table as a browser holds it to the specification.
 /// So whoever writes another instruction puts it in here first.
 ///
 /// Who writes and who reads each say for themselves what an instruction is for: a mistake in that shows when a trial
-/// goes through both. One in this table would not, so [WebIndex] compares it with the text of the specification.
+/// goes through both. One in this table would not, so `WebIndex` compares it with the text of the specification.
 module WebRules
 import Lists
 import Readers

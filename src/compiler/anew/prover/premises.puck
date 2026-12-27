@@ -90,9 +90,12 @@ export positional fn learns_apart(k: &Proof.Knowledge, a: u32, b: u32, gap: i256
   k.r.learn(&s)
 }
 
-// Learns what the comparison [op] of two numbers says.
+// Learns what the comparison [op] of two numbers says. Of floating-point numbers nothing is learned: a sum of these is
+// rounded, and one that is less than another need not be less by one step. Of two vectors that are not the same nobody
+// knows which lanes differ.
 positional fn relates(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
-  if not Proof.is_number(&k, k.body.value(a).type) and Proof.row(&k, k.body.value(a).type).is.form != .open { return }
+  if not Proof.is_number(&k, k.body.value(a).type) { return }
+  if op == .unequal and lanes_of(&k, a, b) > 1 { return }
   let x = Proof.range_of(&k, a)
   let y = Proof.range_of(&k, b)
   let is_past = x.low.is_far() or x.high.is_far() or y.low.is_far() or y.high.is_far()
@@ -120,6 +123,8 @@ positional fn relates(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
     k.r.learn_less(k.body.read(maker, 0), 0, a)
     for q in k.shares.used() { Results.shares(&k, a, q) }
   }
+  divided(&k, a)
+  divided(&k, b)
   match op {
     less { k.r.learn_less(a, 1, b) }
     at_most { k.r.learn_less(a, 0, b) }
@@ -136,6 +141,35 @@ positional fn relates(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
     }
     else { }
   }
+}
+
+// How many lanes the greater of [a] and [b] has: a single number can stand beside a vector.
+positional fn lanes_of(k: &Proof.Knowledge, a: u32, b: u32) -> u32 {
+  return max(Proof.row(&k, k.body.value(a).type).is.lanes, Proof.row(&k, k.body.value(b).type).is.lanes)
+}
+
+// Has what a comparison says of the remainder [v] of a number that is not below zero by a constant say it of that
+// number: at an end of its range it moves to the nearest one with such a remainder.
+//
+//     if k % 128 < 127 { }     // `k`, which is at most 16383, is at most 16382 here
+positional fn divided(k: &Proof.Knowledge, v: u32) {
+  let maker = k.body.maker(v)
+  if maker.op != .remainder { return }
+  let of = k.body.read(maker, 0)
+  let by = Proof.range_of(&k, k.body.read(maker, 1))
+  let range = Proof.range_of(&k, of)
+  let rest = k.r.range(v)
+  if not by.is_one() or by.low.is_far() or by.low.near() < 1 or rest.is_empty() { return }
+  if range.is_empty() or range.low.near() < 0 or range.high.is_far() { return }
+  let top = range.high.rest(by.low)
+  let bottom = range.low.rest(by.low)
+  k.r.narrow(
+    of,
+    Bounds.Range(
+      low = if bottom.is_below(rest.low) then range.low.plus(rest.low.minus(bottom)) else range.low,
+      high = if rest.high.is_below(top) then range.high.minus(top.minus(rest.high)) else range.high,
+    ),
+  )
 }
 
 // Two numbers that count in different steps, or of which one is past what a proof counts with: each lies within the
@@ -187,8 +221,10 @@ positional fn apart(k: &Proof.Knowledge, a: u32, b: u32) {
   }
 }
 
+// Learns what the comparison [op] says of each lane of [a] and [b], as [relates] does of two numbers.
 positional fn each_lane(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
-  let lanes = min(Proof.row(&k, k.body.value(a).type).is.lanes, 4)
+  let lanes = Proof.row(&k, k.body.value(a).type).is.lanes
+  if not Proof.is_number(&k, k.body.value(a).type) or lanes > Relations.most_lanes { return }
   if Proof.unit_of(&k, a) != Proof.unit_of(&k, b) { return }
   for lane in 1..=max(lanes, 1) {
     let s = stack(Relations.Sum)
@@ -229,6 +265,10 @@ positional fn from_ways(
     // Only the last step of a region leaves it here, as a choice of values has it.
     let last = k.body.step(sat(max(one.end, 1) - 1))
     if last.op != .leave or last.to != value.of { return }
+    for at in one.first..max(one.first, max(one.end, 1) - 1) {
+      let other = k.body.step(at)
+      if other.op == .leave and other.to == value.of { return }
+    }
     let gives = k.body.read(last, value.nth)
     let range = k.r.range(gives)
     let is_other = range == Bounds.exactly(if is_so then 0 else 1)

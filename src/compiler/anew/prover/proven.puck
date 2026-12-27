@@ -1,4 +1,4 @@
-/// What the proof found of one function, for [Checks] and [Steps]: between which numbers each value lies, what became
+/// What the proof found of one function, for `Checks` and [Steps]: between which numbers each value lies, what became
 /// of each check, which steps are reached and how often each loop turns.
 ///
 ///     Prover.walk(&proof, body, f, heads, types, is_raw, &facts)

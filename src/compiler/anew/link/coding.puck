@@ -19,6 +19,7 @@ import Selection
 import Supplies
 import Targets
 import Texts
+import Wider
 
 // The addresses that each arena of a bench begins with.
 const first_worked: u64 = 1 << 26
@@ -31,17 +32,20 @@ const second_name: u32 = 2
 export struct Bench {
   working: Arenas.Arena     /// What a function is made with,
   emitting: Arenas.Arena    /// and what comes of it.
+  wider: Wider.Bench
 }
 
 /// Opens [b]. Returns `false` if the system gives no memory.
 export positional fn open(b: &Bench, by: &Pages.System) -> bool {
   return b.working.open(by = &by, first = first_worked) and b.emitting.open(by = &by, first = first_worked)
+      and Wider.open(&b.wider, &by)
 }
 
 /// Gives back what [open] took.
 export positional fn close(b: &Bench) {
   b.working.close()
   b.emitting.close()
+  Wider.close(&b.wider)
 }
 
 positional fn renew(b: &Bench) {
@@ -198,6 +202,13 @@ export positional fn function(
     return tell_fault(&told, name, which, .room, .none, 0)
   }
   w.s.hides = holds(&m, names, f, &w.s.body)
+  var differs = false
+  if goal.wider {
+    if not Wider.run(&b.wider, Targets.row(which).features, f, w.s.hides, &w.s.body) {
+      return tell_fault(&told, name, which, .room, .none, 0)
+    }
+    differs = b.wider.differs
+  }
   let out = stack(Emitted.Code)
   // Where a function has to do with a secret its encoder erases all buffers of its frame, so none has to be named.
   Targets.compile(&w, &m, [], f.inbound != .puck, &b.emitting.source, &out)
@@ -220,7 +231,7 @@ export positional fn function(
     room.push(&constants, Linked.Pooled(name = room.copy(own.name), bytes = room.copy(one.bytes)))
   }
   made.constants = constants.used()
-  made.differs = w.s.differs
+  made.differs = w.s.differs or differs
   made.points = any(for step in f.steps.each(m.steps.used()) { step.op == .call_pointer })
   if room.short { return tell_fault(&told, name, which, .room, .none, 0) }
   return true

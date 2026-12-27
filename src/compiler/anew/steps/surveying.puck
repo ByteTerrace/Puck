@@ -371,5 +371,5 @@ export positional fn off_of(w: &Weaving.Loom, test: u32) -> Core.Step {
   return w.l.body.step(Weaving.region(&w, first.beside).first)
 }
 
-/// Whether the block of the region [region] takes what the function around it was handed ([hands_over]).
+/// Whether the block of the region [region] takes what the function around it was handed (`hands_over`).
 export positional fn takes_on(w: &Weaving.Loom, region: u32) -> bool { return passes_on(&w, region) }

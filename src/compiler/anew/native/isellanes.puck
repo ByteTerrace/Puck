@@ -890,7 +890,12 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
   let is_in = any(for v in reads { Leaves.is_packed(s.type_of(v)) })
   if not is_out and not is_in { return false }
   let h = shape_of(&s, if is_out then gives else s.type_of(a))
-  if op == .vector {
+  if op == .vector and length(reads) == 1 and s.type_of(a).lanes <= 1 and gives.lanes > 1 {
+    // One number in every lane, which only a pass says so.
+    let out = stack(Lists.List(Lir.Arg))
+    for _ in 0..h.pieces { s.room.push(&out, all_lanes(&s, s.leaf(a, 0), h.width, h.bytes)) }
+    s.set(value, out.used())
+  } else if op == .vector {
     // An operand can be a vector itself, whose lanes all go in.
     let x = stack(Lists.List(Lir.Arg))
     for v in reads { lanes_of(&s, v, &x) }

@@ -34,7 +34,7 @@ export enum Is {
   function      /// The function [Found.at], by its name.
   handed        /// The parameter [Found.at], which is a function.
   constant      /// The constant [Found.at], of which nothing was read yet.
-  /// A struct that lies nowhere yet and holds an array: its members are at [Checking.makings], [Found.at].
+  /// A struct that lies nowhere yet and holds an array: its members are at `Checking.makings`, [Found.at].
   made
 }
 
@@ -135,10 +135,10 @@ export struct Scoped {
   type: u32 = 0             /// The type with which the state keeps it, or 0 if the source says none.
 }
 
-/// A `wait`, and what is kept there, in [Checking.stays].
+/// A `wait`, and what is kept there, in `Checking.stays`.
 export struct Stand { node: u32 = nowhere kept: Spans.Span = Spans.Span() }
 
-/// That a `wait` keeps the name [scoped] of [Checking.scopes], as the member [name].
+/// That a `wait` keeps the name [scoped] of `Checking.scopes`, as the member [name].
 export struct Keep { scoped: u32 = 0 name: u32 = 0 }
 
 /// That the code of the function [by] starts or stops the script [script], where the call [node] does.

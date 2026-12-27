@@ -141,6 +141,7 @@ export struct Promise {
   slots: u64 = 0          /// The words of operands above the return address that come in with a secret, a bit each.
   calls: [Called] = []
   reaches: [Reach] = []   /// What the calls reach, where that is known.
+  is_unknown: bool = false  /// Whether the code does not go by the declared types, so that nothing holds.
   junk: u128 = 0          /// The registers in which a caller may have left anything.
   slot_end: u32 = 64      /// How many words above the return address are operands and results.
   shown: [u64] = []       /// By byte of the frame whether the type of the buffer there calls it public.
@@ -205,6 +206,9 @@ struct State {
   secret: u128 = 0        // Of each register whether what an instruction on its low part reads may be secret,
   upper: u128 = 0         // and whether the rest of it may be, where [secret] does not say so.
   wide: u128 = 0          // Of each vector register whether what lies above its 16 low bytes may be secret.
+  // Of each vector register whether what lies there is what an older instruction left, so that [shape] says nothing of
+  // it: one without VEX writes the 16 low bytes alone.
+  short: u128 = 0
   varies: u128 = 0        // Of each register whether it leads somewhere behind [at] that is not known.
   shape: [u8; 128]
   at: [i64; 128]
@@ -221,10 +225,11 @@ positional fn joined(promise: &Promise, to: &State, from: &State) -> bool {
     return true
   }
   var is_more = to.secret | from.secret != to.secret or to.upper | from.upper != to.upper
-      or to.wide | from.wide != to.wide
+      or to.wide | from.wide != to.wide or to.short | from.short != to.short
   to.secret = to.secret | from.secret
   to.upper = to.upper | from.upper
   to.wide = to.wide | from.wide
+  to.short = to.short | from.short
   let stray = if to.stray == 0 then from.stray else if from.stray == 0 then to.stray else met(to.stray, from.stray)
   if stray != to.stray {
     to.stray = stray
@@ -680,7 +685,8 @@ positional fn touch(promise: &Promise, s: &State, i: &Seen, reads: bool, found: 
   var made = Loaded()
   let is_secret = i.stores and reads
   let to = way(&s, &i)
-  let carried = if i.stores then led(&s, i.reads) else Led()
+  // One or two bytes of an address lead nowhere.
+  let carried = if i.stores and not i.is_low then led(&s, i.reads) else Led()
   // Nobody can follow an access of which it is not said how wide it is.
   if i.bytes == 0 {
     found = Finding(at = at, why = .unknown)
@@ -936,6 +942,7 @@ positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, 
   s.upper = s.upper & ~one.kills
   s.varies = s.varies & ~one.kills
   if one.leaves != 0 { s.wide = s.wide | one.kills }
+  s.short = s.short | one.kills
   for k in 0..128 { if one.kills & bit(k) != 0 { s.shape[k] = 0 } }
   if has_stack {
     // The words of the operands and all below them were the callee's, which may have put anything there.
@@ -1062,9 +1069,15 @@ positional fn step(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
     s.secret = if made then s.secret | i.writes else s.secret & ~i.writes
     s.upper = if i.is_part then s.upper | (i.writes & had & ~flag_bit) else s.upper & ~i.writes
     if not i.keeps_wide { s.wide = if made and i.is_wide then s.wide | i.writes else s.wide & ~i.writes }
+    s.short = if i.keeps_wide then s.short | i.writes else s.short & ~i.writes
     if (i.keeps_flags or i.counts != 0) and i.writes & had & flag_bit != 0 { s.secret = s.secret | flag_bit }
     for k in 0..128 {
       if i.writes & bit(k) == 0 { continue }
+      if i.is_part {
+        // What was there is there still but for its low part, so it is no number that anybody knows.
+        s.shape[k] = if is_address(s.shape[k]) then blurred(s.shape[k]) else 0
+        continue
+      }
       s.shape[k] = if k == 127 then 0 else shape
       s.at[k] = from
       s.varies = if is_loose then s.varies | bit(k) else s.varies & ~bit(k)
@@ -1094,6 +1107,7 @@ positional fn erased(s: &State, first: u32, last: u32, loose: u128, read: fn(at:
       let is_zero = i.has_base and not i.has_index and not i.loads and not i.is_sparse and i.offset == 0
           and step_by == 0
           and all(for k in 0..128 { i.reads & bit(k) == 0 or (s.shape[k] == number and s.at[k] == 0) })
+          and (i.bytes <= 16 or i.reads & s.short == 0)
       if not is_zero or width != 0 { return }
       to = i.base
       width = i64(i.bytes)
@@ -1126,6 +1140,10 @@ export positional fn check(
   from: &Memory.Source,
 ) -> bool {
   if length == 0 { return true }
+  if promise.is_unknown {
+    found = Finding(why = .unknown)
+    return false
+  }
   let supply = stack(Supplies.Supply)
   supply.open(&from)
   // One more than the number of the block that begins at a byte.
@@ -1250,6 +1268,7 @@ positional fn enter(promise: &Promise, s: &State) {
   // What a caller left in a register that it does not hand over may be a secret of its own.
   s.secret = promise.secret | promise.junk
   s.wide = promise.junk
+  s.short = greatest(u128)
   s.shape = promise.shapes
   s.is_reached = true
   let stack_register = promise.stack_register

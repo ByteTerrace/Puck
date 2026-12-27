@@ -21,6 +21,7 @@ import Bounding
 import Bounds
 import Contents
 import Core
+import Edges
 import Proven
 import Lists
 import Meetings
@@ -148,6 +149,33 @@ export positional fn walk(
   counts_turns(&k)
   holds_all_asked(&k)
   shows(&k, &to)
+}
+
+/// Whether the step [at] of [body] divides whole numbers with a sign so that cards may differ in what they give: a
+/// remainder of one that can be below zero, or by one that can be zero or below, or a quotient by one that can be -1
+/// and 0. By what [facts] say of the operands there. Of a step that nothing gets to nobody asks.
+export positional fn differs_on_cards(types: &Types.Table, body: &Core.Body, facts: &Proven.Facts, at: u32) -> bool {
+  let own = body.step(at)
+  let is = types.row(own.type).is
+  if (own.op != .divide and own.op != .remainder) or not facts.is_reached(at) { return false }
+  if is.form != .plain or not is.kind.is_integer() or not is.kind.is_signed() { return false }
+  let x = range_there(&types, &body, &facts, at, body.read(own, 0))
+  let y = range_there(&types, &body, &facts, at, body.read(own, 1))
+  if own.op == .remainder { return x.low.near() < 0 or y.low.near() <= 0 }
+  return y.low.near() <= 0 and y.high.near() >= -1
+}
+
+positional fn range_there(
+  types: &Types.Table,
+  body: &Core.Body,
+  facts: &Proven.Facts,
+  at: u32,
+  v: u32,
+) -> Bounds.Range {
+  let own = body.value(v)
+  if own.is == .constant { return Bounds.only(body.numbers[own.of] else Edges.End()) }
+  if let found = facts.range_at(at, v) { return found }
+  return if own.is_loose or own.unit != 0 then Bounds.any else types.limits(own.type)
 }
 
 // Notes how often each loop turns.

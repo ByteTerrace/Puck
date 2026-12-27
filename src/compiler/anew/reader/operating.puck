@@ -263,7 +263,7 @@ export positional fn denied(c: &Writing.Writer, one: u32) -> Writing.Found {
   return if one == nowhere then c.broken() else truth(&c, opposite(&c, one))
 }
 
-/// What the operand of the `&` in [node] is wanted as: the place says what a call gives that leaves that open.
+/// What the operand of the `&` in `node` is wanted as: the place says what a call gives that leaves that open.
 export positional fn wants_borrowed(c: &Writing.Writer, want: u32) -> u32 {
   return if c.s.row(want).is.form == .view then want else 0
 }

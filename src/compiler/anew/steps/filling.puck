@@ -1,5 +1,5 @@
 /// Puts types in the place of those that a function leaves open, in its core ([Core]). What comes of it is code as the
-/// checker would have written it for these types, so [Knowledge] and [Lowering] need not know where it is from.
+/// checker would have written it for these types, so `Knowledge` and [Lowering] need not know where it is from.
 ///
 ///     fn found(items: [T], at: u64) -> T? { return if at < length(items) then items[at] else none }
 ///

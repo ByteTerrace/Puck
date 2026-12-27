@@ -125,9 +125,14 @@ positional fn walk(p: &Provers, c: &Writing.Writer, code: Core.Code, f: Modules.
   Shortfalls.failed(&c.s, &body, f, at, &facts, is_quiet, &c.loose)
   if at == nowhere { return }
   let steps = c.s.m.core.steps.used()
+  let types = &c.s.desk.types[0] else { return }
   for k in 0..code.steps.count {
     if let step = &steps[sat(code.steps.at + k)] {
       if step.op == .loop { step.other = sat(u32(Proven.turns(&facts, k) else 0)) }
+      // Cards may do such a division differently, which [Shading] tells of where a shader runs it.
+      if (step.op == .divide or step.op == .remainder) and Prover.differs_on_cards(&types, &body, &facts, k) {
+        step.sort = 1
+      }
     }
   }
 }

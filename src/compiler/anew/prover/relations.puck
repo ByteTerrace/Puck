@@ -40,6 +40,10 @@ const nowhere: u32 = Core.nowhere
 /// The most different atoms of one sum.
 export const most: u32 = 16
 
+/// The most lanes of a vector in the source: no name of a type says more. The wide vectors of a processor come up only
+/// behind the proof, where loops are made of blocks.
+export const most_lanes: u32 = 4
+
 // How deep sums stand in each other in the code.
 const most_deep: u32 = 48
 
@@ -622,12 +626,12 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
     total {
       let from = r.body.value(first)
       let maker = if from.is == .result then r.body.step(from.of) else Core.Step()
-      let lanes = if maker.op == .vector then min(maker.operands.count, 4) else step.number
+      let lanes = if maker.op == .vector then maker.operands.count else step.number
       let one = weighed(&r, value, first, times)
-      if lanes == 0 or lane != 0 or one == 0 {
+      if lanes == 0 or lanes > most_lanes or lane != 0 or one == 0 {
         atomic(&r, &s, value, lane, times)
       } else {
-        for k in 1..=min(lanes, 4) { gather(&r, &s, first, k, one) }
+        for k in 1..=lanes { gather(&r, &s, first, k, one) }
       }
     }
     else { atomic(&r, &s, value, lane, times) }

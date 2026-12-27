@@ -51,8 +51,16 @@ export struct Maker {
   shown: &[u64] = []                     /// and by byte of the frame whether a type calls it public there.
   frozen: [u64; 4] = 0                   /// The shapes of memory that is only read, a bit each.
   cpu: Chips.Row             /// The processor whose code is checked.
+  /// How many words the code hands over and gives back at the next function that is told of, or [not_counted]. More than
+  /// its types come to are what a pass added, as how deep a recursion may still go: they are public to the function, and
+  /// each call of it is held to that. Fewer are a convention that nobody knows here, and nothing holds then.
+  all_takes: u32 = greatest(u32)
+  all_gives: u32 = greatest(u32)
   promise: Lastcheck.Promise
 }
+
+/// What stands for a number of words that nobody counted.
+export const not_counted: u32 = greatest(u32)
 
 /// Begins anew, for code of [chip]. All comes from the source of [room].
 export positional fn begin(p: &Maker, chip: Chips.Chip, room: &Supplies.Supply) {
@@ -67,6 +75,8 @@ export positional fn begin(p: &Maker, chip: Chips.Chip, room: &Supplies.Supply) 
   p.buffered = p.room.zeros(64)
   p.started = p.room.zeros(64)
   p.frozen = 0
+  p.all_takes = not_counted
+  p.all_gives = not_counted
   p.promise = Lastcheck.Promise()
   p.promise.stack_register = p.cpu.stack_register
   p.promise.slot_base = p.cpu.slot_base
@@ -287,7 +297,8 @@ positional fn handed(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(
 }
 
 // The words of all parameters and of a result, as the convention of a module has them: of parameters with the types
-// [params] in their order, and of a result of the type [result_type], or 0 for none.
+// [params] in their order, and of a result of the type [result_type], or 0 for none. Returns `false` where the code
+// hands over fewer words than that.
 positional fn signature(
   p: &Maker,
   types: &Types.Table,
@@ -295,9 +306,16 @@ positional fn signature(
   result_type: u32,
   takes: &Lists.List(Word),
   gives: &Lists.List(Word),
-) {
+) -> bool {
   handed(&p, &types, result_type, &gives)
   for type in params { if types.row(type).is.form != .behaviour { handed(&p, &types, type, &takes) } }
+  let (all_takes, all_gives) = (p.all_takes, p.all_gives)
+  p.all_takes = not_counted
+  p.all_gives = not_counted
+  let fits = takes.count <= all_takes and gives.count <= all_gives
+  if all_takes != not_counted { while takes.count < all_takes bound greatest(u32) { p.room.push(&takes, Word()) } }
+  if all_gives != not_counted { while gives.count < all_gives bound greatest(u32) { p.room.push(&gives, Word()) } }
+  return fits
 }
 
 // Puts the declared types of the parameters of [f] behind [to].
@@ -321,7 +339,7 @@ export positional fn takes(p: &Maker, types: &Types.Table, m: &Modules.Module, o
 export positional fn takes_types(p: &Maker, types: &Types.Table, params: [u32], gives: u32) {
   let taken = stack(Lists.List(Word))
   let given = stack(Lists.List(Word))
-  signature(&p, &types, params, gives, &taken, &given)
+  p.promise.is_unknown = not signature(&p, &types, params, gives, &taken, &given)
   let into = stack(Laid)
   let slots = lies(&p, taken.used(), false, 0, &into)
   p.promise.secret = into.secret
@@ -358,7 +376,8 @@ export positional fn calls_types(
 ) {
   let taken = stack(Lists.List(Word))
   let given = stack(Lists.List(Word))
-  signature(&p, &types, params, gives, &taken, &given)
+  // What is not told is refused.
+  if not signature(&p, &types, params, gives, &taken, &given) { return }
   let into = stack(Laid)
   let slots = lies(&p, taken.used(), false, 0, &into)
   let out = stack(Laid)

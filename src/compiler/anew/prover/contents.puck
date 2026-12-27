@@ -281,6 +281,16 @@ positional fn can_meet(c: &Contents, a: u32, b: u32) -> bool {
   return true
 }
 
+// Whether the spot [above], from which the way to [at] goes on by [left] steps, is no element but where a part of the
+// array begins: what lies [Spot.index] elements behind it is another element of the same array.
+//
+//     let s = &v[i..]     // `s[j]` lies behind `v[i]`, and is `v[k]` for a `k` of `i + j`
+positional fn is_part(c: &Contents, above: Spot, at: u32, left: u32) -> bool {
+  if above.is != .element or left == 0 { return false }
+  let next = c.show(c.above(at, left - 1))
+  return next.is == .element and next.type == above.type
+}
+
 /// Whether what lies at one of two spots can lie at the other as well.
 export positional fn meets(c: &Contents, r: &Relations.Relations, a: u32, b: u32) -> bool {
   if a == b { return true }
@@ -293,7 +303,8 @@ export positional fn meets(c: &Contents, r: &Relations.Relations, a: u32, b: u32
   for k in 1..=min(p, q) {
     let one = c.show(c.above(a, sat(p - k)))
     let other = c.show(c.above(b, sat(q - k)))
-    if one.is != other.is { return true }
+    if one == other { continue }
+    if one.is != other.is or c.is_part(one, a, sat(p - k)) or c.is_part(other, b, sat(q - k)) { return true }
     if one.is != .element {
       if one.nth != other.nth { return false }
       continue

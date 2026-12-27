@@ -190,7 +190,7 @@ export positional fn moves(s: &Work, to: [Lir.Arg], from: [Lir.Arg]) {
   s.put(Lir.Ins(op = .moves), to, from)
 }
 
-/// [a] with its low [bytes] extended to [size] bytes.
+/// [a] with its low [bytes] extended to `size` bytes.
 export positional fn extend(s: &Work, a: Lir.Arg, bytes: u32, signed: bool, size: u8) -> Lir.Arg {
   // A number stays one: a division by it takes no division instruction only while it is one.
   if a.what == .number and bytes >= 1 and bytes < 8 {
@@ -208,7 +208,7 @@ export positional fn whole(s: &Work, a: Lir.Arg, kind: Kinds.Kind) -> Lir.Arg {
   return s.extend(a, kind.bytes(), true, 8)
 }
 
-/// [op] of the two words [a] and [b] in [size] bytes: 0 add, 1 or, 4 and, 5 subtract, 6 xor.
+/// `op` of the two words [a] and [b] in [size] bytes: 0 add, 1 or, 4 and, 5 subtract, 6 xor.
 export positional fn alu(s: &Work, member: u8, size: u8, a: Lir.Arg, b: Lir.Arg) -> Lir.Arg {
   return s.make(Lir.Ins(op = .alu, size = size, member = member), [a, b])
 }

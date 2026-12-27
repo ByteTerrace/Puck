@@ -41,6 +41,9 @@ export positional fn hinted(c: &Writing.Writer, nodes: [u32], want: u32) -> u32 
   if not waits { return 0 }
   for one in nodes {
     let type = Calling.hint(&c, one)
+    // A view that one way shows says nothing of the others: whether all say as much of their length is asked where
+    // they meet.
+    if c.s.row(type).is.form == .view { return 0 }
     if type != 0 { return if misses and c.s.row(type).is.form != .maybe then Typing.optional(&c.s, type) else type }
   }
   return 0
@@ -94,6 +97,9 @@ export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, no
   var is_formula = false
   var is_cut = false
   var count: u32 = 0
+  // Choices between numbers without a type say a type only if no other way does.
+  var all_bare = true
+  var bare: u32 = 0
   for one in ways {
     if one.found.is == .broken { is_right = false }
     if one.left == nowhere { continue }
@@ -106,8 +112,22 @@ export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, no
     is_exact = false
     is_formula = is_formula or one.found.is_formula
     is_cut = is_cut or one.found.is_cut
+    if d.value(one.found.value).is_bare {
+      bare = if bare == 0 then one.found.type else bare
+      continue
+    }
+    all_bare = false
     let next = meeting(&c, type, one.found.type, node)
     if next == 0 { is_right = false } else { type = next }
+  }
+  if is_right and bare != 0 {
+    // Whoever takes the choice asks whether such a number fits the type that the others say.
+    if type == 0 {
+      type = bare
+    } else if not Operators.kind_of(&c, type).is_integer() {
+      let next = meeting(&c, type, bare, node)
+      if next == 0 { is_right = false } else { type = next }
+    }
   }
   if is_right and count > 0 and type == 0 and is_exact { type = type_of_numbers(&c, ways, want, node) }
   if is_right and want == 0 and c.s.row(type).is.form == .view and not as_long(&c, ways, node) { is_right = false }
@@ -160,6 +180,9 @@ export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, no
     is_formula = true
   }
   var found = Operators.value(&c, made, type)
+  if all_bare and made != nowhere and Operators.kind_of(&c, type).is_integer() {
+    if let own = &d.values.used()[made] { own.is_bare = true }
+  }
   found.is_formula = is_formula
   found.is_cut = is_cut
   found.is_quotient = is_quotient and not has_point

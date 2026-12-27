@@ -590,7 +590,8 @@ positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
     let is_known = next != nowhere and one.atom != nowhere
     let now = if is_known then Proof.range_there(&k, next).meet(one.type) else one.type
     one.next = one.next.join(now)
-    if not now.within(one.guess) {
+    // One that can be zero is no number of a guess without it, also where that lies between the ends.
+    if not now.within(one.guess) or (one.guess.excludes_zero() and not now.excludes_zero()) {
       if one.is_open or goes_on(&k, next, one.atom, false) {
         // What lies outside of the guess opens it on that side.
         if now.low.is_below(one.guess.low) { one.guess.low = one.type.low }

@@ -20,8 +20,8 @@ import Writing
 const nowhere: u32 = Core.nowhere
 
 // How deep a node can stand below its module: statements and expressions nest up to 100 deep (spec/lang.md), and
-// the declaration of a function and its body stand around them.
-const most_levels: u32 = 103
+// the declaration of a function, its body and the line stand around them.
+const most_levels: u32 = 104
 
 struct Open { at: u32 = 0 next: u32 = 0 kind: Grammar.SyntaxKind = .File level: u32 = 0 }
 

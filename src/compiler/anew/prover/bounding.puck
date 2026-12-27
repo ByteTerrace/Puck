@@ -1,5 +1,5 @@
 /// Whether a number is proved to lie between two ends, also where an end is a number that a declaration leaves open,
-/// and what is learned where it does. Each question is one proof or two ([Relations.Relations.proves]).
+/// and what is learned where it does. Each question is one proof or two (`Relations.Relations.proves`).
 ///
 /// **What is learned here, and why it is so:**
 /// - [between_ends]: a number of a type whose ends are left open lies between them, as every number of a type does.
@@ -242,8 +242,8 @@ export positional fn fits_type(k: &Proof.Knowledge, v: u32, type: u32) -> bool {
 
 // Whether each lane of the vector [v] lies in [limits].
 export positional fn by_lanes(k: &Proof.Knowledge, v: u32, limits: Bounds.Range) -> bool {
-  let lanes = min(Proof.row(&k, k.body.value(v).type).is.lanes, 4)
-  if lanes < 2 { return false }
+  let lanes = Proof.row(&k, k.body.value(v).type).is.lanes
+  if lanes < 2 or lanes > Relations.most_lanes { return false }
   let low = Relations.counted(limits.low) else { return false }
   let high = Relations.counted(limits.high) else { return false }
   for lane in 1..=lanes {

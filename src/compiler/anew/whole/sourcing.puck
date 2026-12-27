@@ -360,7 +360,8 @@ positional fn twice(p: &Program, k: u32) {
   }
 }
 
-// Tells that the `import` or the use at [node] of the unit [k] leads to the unit [at], which is read for the sake of this one.
+// Tells that the `import` or the use at [node] of the unit [k] leads to the unit [at], which is read for the sake of
+// this one.
 positional fn cycle(p: &Program, k: u32, node: u32, at: u32) {
   let one = p.units.get(k) else { return }
   let t = &table(&p)[0] else { return }
@@ -385,13 +386,15 @@ positional fn reaches(p: &Program, names: &Names, from: u32, to: u32) -> bool {
     if unit.file == 0 { continue }
     let tree = &view_from_pointer(&[Files.File], ptr(unit.file), 1)[0].tree
     let end = tree.node(unit.node).next
+    let declared = stack(Maps.Map(u32, u32))
+    declarations(&p, &t, &tree, unit.node, &declared)
     var id = unit.node
     while id < end bound greatest(u32) {
       if tree.kind(id) == .Example {
         id = max(tree.node(id).next, id + 1)
         continue
       }
-      let at = named(&names, &t, &tree, id)
+      let at = named(&names, &declared, &t, &tree, id)
       if at == to and k != to { return true }
       if at != nowhere and not (seen[at] else true) {
         seen[at] = true else { continue }
@@ -432,8 +435,8 @@ positional fn read_unit(
       p.room.push_all(&imported, (p.units.get(at) else Unit()).stamp)
     }
   }
-  let own = stack(Maps.Map(u32, u32))
-  declarations(&p, &t, &tree, unit.node, &own)
+  let declared = stack(Maps.Map(u32, u32))
+  declarations(&p, &t, &tree, unit.node, &declared)
   // What tests alone name can use this module, so it is read later.
   var id = unit.node
   while id < end bound greatest(u32) {
@@ -441,7 +444,7 @@ positional fn read_unit(
       id = max(tree.node(id).next, id + 1)
       continue
     }
-    let at = named(&names, &own, &t, &tree, id)
+    let at = named(&names, &declared, &t, &tree, id)
     if at != nowhere and at != k {
       // Imports and uses together form no cycle.
       if unit.is_asked and (p.units.get(at) else Unit()).state == 1 {

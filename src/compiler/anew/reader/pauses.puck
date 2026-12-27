@@ -515,10 +515,10 @@ export positional fn ends_each(c: &Writing.Writer, state: &Waiter) {
   d.end()
   let _ = d.close(state.turn, [])
   if not d.is_dead and state.is_counted {
-    // Behind a `wait` nobody knows any more that the turn began in front of the end. Only this loop writes the two.
+    // Behind a `wait` the counter comes out of the kept state, which a save or an edit can have put past the end.
     let before = stack([d.standing(state.i), end_now(&c, &state)])
     let is_before = d.pure(Core.Step(op = .less, type = c.s.plain(.bool)), before)
-    let _ = d.put(Core.Step(op = .assume, node = state.node), stack([is_before]))
+    Settling.leave_unless(&c, state.at, is_before, state.node)
     d.set(state.i, d.add(d.standing(state.i), d.number(state.type, 1), state.type))
   }
   d.again(state.at)

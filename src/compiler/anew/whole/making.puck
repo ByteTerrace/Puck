@@ -16,6 +16,7 @@ raw module Making
 import Arenas
 import Binaries
 import BuildCaches
+import ByBlock
 import CardTarget
 import Crews
 import Deepening
@@ -55,6 +56,7 @@ export struct Order {
   /// Whether what is wrong in one module leaves the others to be made, those that do not name it. [steps] alone asks
   /// that, since a program has all of its modules or none.
   keeps_on: bool = false
+  wider: bool = false            /// Whether loops and copies of structs are widened ([Linked.Goal.wider]).
   /// The threads, none for one after the other. The lowering goes as deep as the constructs of a function, so they
   /// have the stacks of `Commands.deep_crew`, and without threads the caller's own has to be as deep.
   crew: Crews.Crew = Crews.Crew()
@@ -165,6 +167,14 @@ export positional fn steps(h: &Making, order: Order) -> bool {
   return said(&h, "a fault of puckc: the steps behind the program cannot be read: ", &told)
 }
 
+// Has large structs go by their address (`spec/abi.md` §1), where the program has [calls] called from outside.
+positional fn by_block(h: &Making, calls: [u8], by: &Pages.System, told: &Texts.Writer) -> bool {
+  let roots = stack([u32; 2])
+  roots[0] = Pir.find(of = &h.steps, name = calls) else 0
+  roots[1] = Pir.find(of = &h.steps, name = "entry") else 0
+  return ByBlock.run(&h.steps, roots, &h.room, &by, &told)
+}
+
 /// Makes what [order] asks for, once for each [Making]. Returns `false`, and tells why in the messages of
 /// [Making.program], where there is nothing.
 export positional fn make(h: &Making, order: Order) -> bool {
@@ -187,10 +197,11 @@ export positional fn make(h: &Making, order: Order) -> bool {
   if not order.examples and h.versions.row_of(h.versions.symbol("entry")) == none {
     return refuse(&h, "no module has a function `entry`, where a program begins")
   }
-  if not h.press.open(order.target, order.windows, order.crew, &by) { return refuse(&h, no_memory) }
+  if not h.press.open(order.target, order.windows, order.wider, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
   h.press.who = h.who
   let calls = if deepens(order) then Deepening.first else begins(order)
+  if not by_block(&h, calls, &by, &told) { return said(&h, "", &told) }
   let file = h.press.made(&h.steps, &h.program, &origins, &h.versions, calls, order.window, &h.cache, &by, &told) else {
     return said(&h, "", &told)
   }
@@ -209,7 +220,7 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   if h.pressed { return refuse(&h, "a fault of puckc: a program is linked twice") }
   let origins = stack(Inspecting.Origins)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
-  if not h.press.open(order.target, order.windows, order.crew, &by) { return refuse(&h, no_memory) }
+  if not h.press.open(order.target, order.windows, order.wider, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
   let m = stack(Pir.Module)
   if h.press.link_up(&h.steps, &h.program, &origins, &h.versions, begins(order), &h.cache, &by, &told, &m, &image) {

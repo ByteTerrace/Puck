@@ -221,7 +221,8 @@ positional fn met(k: &Proof.Knowledge, v: u32, spot: u32) {
   }
 }
 
-// Notes that [v] is written to the place [a], as a value of [type].
+// Notes that [v] is written to the place [a], as a value of [type]. One that counts steps of its own is no number that a
+// later load can give.
 export positional fn stores(k: &Proof.Knowledge, a: u32, v: u32, type: u32) {
   let spot = spot_of(&k, a)
   // What the struct around says holds up to here, and is asked again behind the write.
@@ -229,24 +230,30 @@ export positional fn stores(k: &Proof.Knowledge, a: u32, v: u32, type: u32) {
   written(&k, spot, false)
   let of = k.body.value(v).type
   if Proof.is_number(&k, of) or Proof.row(&k, of).is.form == .reference {
-    k.c.hold(spot, plain_atom(&k, v))
+    if not Proof.is_number(&k, of) or Proof.unit_of(&k, v) == Proof.step_of(&k, type) { k.c.hold(spot, v) }
     return
   }
   let types = &k.types[0] else { return }
   for nth in 0..u32(min(length(types.atoms(type)), 64)) {
     let atom = Proof.atom_of(&k, v, nth)
-    if atom != nowhere { k.c.hold(k.c.leaf(spot, type, nth), plain_atom(&k, atom)) }
+    if atom != nowhere { k.c.hold(k.c.leaf(spot, type, nth), atom) }
   }
 }
-
-// An atom that is the number [v], also where that is a sum or a constant.
-positional fn plain_atom(k: &Proof.Knowledge, v: u32) -> u32 { return v }
 
 // Forgets what the spot [spot] can be, or all from there on if it is [open_ended], as a copy to a view is.
 export positional fn written(k: &Proof.Knowledge, spot: u32, open_ended: bool) {
   let own = k.c.show(spot)
-  // Many elements behind the first one: the whole that this lies in.
-  let whole = if open_ended and own.is == .element then own.of else spot
+  if not open_ended or own.is != .element {
+    k.c.written(&k.r, spot)
+    return
+  }
+  // Many elements behind the first one: the whole array, also where the view is a part of a part of it.
+  var whole = own.of
+  for _ in 0..most_deep {
+    let one = k.c.show(whole)
+    if one.is != .element or one.type != own.type { break }
+    whole = one.of
+  }
   k.c.written(&k.r, whole)
 }
 
@@ -400,8 +407,7 @@ export positional fn effects(k: &Proof.Knowledge, own: Core.Step) {
       written(&k, spot_of(&k, a), true)
       k.c.all_written()
     }
-    keep_stores, call_at, call_host, call_block { k.c.all_written() }
-    play, machine { k.c.all_written() }
+    keep_stores, call_at, call_host, call_block, play, machine, shade { k.c.all_written() }
     wait { k.c.forgotten() }
     call { reaches(&k, own) }
     else { }
@@ -420,10 +426,19 @@ positional fn reaches(k: &Proof.Knowledge, own: Core.Step) {
   }
   var nth: u32 = 0
   var goes_on = false
+  var blocks: u32 = 0
   for at in 0..f.params.count {
     let type = Proof.param_type(&k, f, at)
     let is = Proof.row(&k, type).is
-    if is.form == .behaviour { continue }
+    if is.form == .behaviour {
+      // What a block here writes is seen in its steps. One that this function was handed itself can write whatever its
+      // caller sees, and so can a function that works with addresses.
+      let given = k.body.handed[u64(own.extra) + blocks] else Core.Handed(is = .param)
+      wrap(blocks += 1)
+      let other = k.heads.functions[given.number] else Modules.Function()
+      if given.is == .param or (given.is == .function and u8(other.effect) >= u8(Pir.Effect.node)) { goes_on = true }
+      continue
+    }
     let v = k.body.read(own, nth)
     wrap(nth += 1)
     if v == nowhere { continue }

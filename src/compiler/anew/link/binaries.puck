@@ -1,6 +1,6 @@
 /// A program before it is a file, whichever system is to start it and whichever processor runs it: its code and
-/// constants, the functions of the system that it calls, and the places in its code that wait for an address. [Elffile]
-/// makes the file that Linux starts, and [Pefile] the one that Windows or the firmware of UEFI starts. What the files
+/// constants, the functions of the system that it calls, and the places in its code that wait for an address. `Elffile`
+/// makes the file that Linux starts, and `Pefile` the one that Windows or the firmware of UEFI starts. What the files
 /// of the processors differ in is a row of numbers ([machine]).
 ///
 /// Both files are the same few parts under other names, so both writers go the same way. They bind the imports, which

@@ -241,6 +241,29 @@ positional fn tell(p: &Sourcing.Program, name: [u8], found: Lastcheck.Finding) -
   return refuse(&p, "puckc", text.used())
 }
 
+// How many words a value of [type] is where a function takes or gives it.
+positional fn words_in(type: Pir.Type) -> u32 {
+  let bytes: u32 = type.kind.bytes()
+  return sat(max(u32(type.lanes), 1) * (if bytes >= 32 then 4 else if bytes >= 16 then 2 else 1))
+}
+
+// Says to [maker] how many words the function [symbol] of the steps [m] takes and gives in all, for what is said next.
+positional fn count_words(maker: &Promising.Maker, m: &Pir.Module, symbol: u32) {
+  for f in m.functions.used() {
+    if f.name != symbol or f.values.count < f.params.count { continue }
+    var takes: u32 = 0
+    for k in 0..f.params.count {
+      let value = m.values.get(sat(i64(f.values.at) + k)) else { return }
+      takes = sat(takes + words_in(value.type))
+    }
+    var gives: u32 = 0
+    for one in f.gives.each(m.outcomes.used()) { gives = sat(gives + words_in(one.type)) }
+    maker.all_takes = takes
+    maker.all_gives = gives
+    return
+  }
+}
+
 // Says to [maker] what a call to the symbol [symbol] takes and gives, behind which the code is at [next].
 positional fn call(
   p: &Sourcing.Program,
@@ -253,6 +276,7 @@ positional fn call(
 ) {
   // A routine of the compiler says itself what it takes ([Promising.routine]).
   if maker.routine(Pir.text(of = &m, symbol = symbol), next) { return }
+  count_words(&maker, &m, symbol)
   calls(&maker, &p, &o, &v, &m, symbol, next)
 }
 
@@ -287,6 +311,7 @@ export positional fn linked(
     if not checked { continue }
     let maker = stack(Promising.Maker)
     Promising.begin(&maker, chip, &room)
+    count_words(&maker, &m, piece.name)
     takes(&maker, &p, &o, &v, piece.name)
     for x in piece.fixups {
       // Where a distance counts from its instruction, the next one stands that many bytes behind it.
