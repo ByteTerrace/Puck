@@ -572,21 +572,44 @@ positional fn move(own: &State, push: fixed64x2 in -1..=1) {
 
 // ---- The tick
 
+// One order may wait for the next step. A held button repeats when there is room.
+// A tap counts even if released between ticks. Dam wins over dig, dig over rain.
+positional fn steer(own: &State, pad: Gamepads.Gamepad) {
+  let buttons = pad.buttons | pad.pressed
+  let action: Order = if buttons & .north != .none then .dam else if buttons & .east != .none then .dig
+      else if buttons & .south != .none then .rain else .nothing
+  own.idle = if pad.push != (0, 0) or action != .nothing then 0 else sat(own.idle + 1)
+  if action != .nothing and own.order == .nothing {
+    ask_for(&own, action, if action == .rain then own.boat.at else own.boat.at + own.boat.heading * 1.4)
+  }
+}
+
+example {
+  let own = stack(State)
+  own.pace = 0
+  steer(&own, Gamepads.Gamepad(pressed = .west))
+  own.idle == 601
+  steer(&own, Gamepads.Gamepad(pressed = .south))
+  own.order == .rain
+  steer(&own, Gamepads.Gamepad(buttons = .north))
+  own.idle == 0 and own.order == .rain
+  obey(&own)
+  own.water[last][last] == 700
+  obey(&own)
+  own.water[last][last] == 700
+  own.dam(who = 1, x = 0, y = last)
+  not own.dig(who = 0, x = last, y = 0)
+  obey(&own)
+  own.ground[last][0] == 7000 and own.ground[0][0] == 3000
+}
+
 input helm: Gamepads.Gamepad
 
 tick {
   wrap(ticks += 1)
   let on = Land.ground(seed)
-  // Who holds the helm.
-  let is_touched = helm.push != (0, 0) or helm.pressed != .none
-  idle = if is_touched then 0 else sat(idle + 1)
-  if Gamepads.is_pressed(gamepad = helm, some = .west) { view = View((u32(view) + 1) & 7) }
-  if order == .nothing {
-    let front = boat.at + boat.heading * 1.4
-    if Gamepads.is_down(gamepad = helm, some = .south) { ask_for(&state, .rain, boat.at) }
-    if Gamepads.is_down(gamepad = helm, some = .east) { ask_for(&state, .dig, front) }
-    if Gamepads.is_down(gamepad = helm, some = .north) { ask_for(&state, .dam, front) }
-  }
+  if Gamepads.is_pressed(gamepad = helm, some = .west) { view = View((u32(view) + 1) & 15) }
+  steer(&state, helm)
 
   // The land.
   let owed = credit + pace
