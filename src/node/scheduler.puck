@@ -2670,6 +2670,7 @@ positional fn rank_of(node: &State, w: &World, one: &Plans.Answer, row: u32) -> 
   let asks = x.asks_of()
   for a in 0..length(asks) bound 65535 {
     if place >= asks[a].places or not names_family(asks[a].source, &w) { continue }
+    if export_of(asks[a].source) != one.key { continue }      // Its questions to each function count from 1.
     if open_question(record_of(&asks[a], place, x.state_of())) == decided { return in_use }
   }
   return 2

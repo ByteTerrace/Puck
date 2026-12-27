@@ -33,6 +33,7 @@ fn command(start: ptr) -> u32 {
   try_messages(&m, &b)
   try_worlds(&m, &b)
   try_steps(&m, &b)
+  try_rows(&m, &b)
   try_sessions(&m, &b)
   try_channels(&m, &b)
   try_replay(&m, &b)
@@ -263,6 +264,23 @@ positional fn try_steps(m: &Shell.Shell, b: &Bench) {
     m.room.joined([far, " ", m.room.decimal(took)]),
   )
   let _ = close(&t)
+}
+
+// Runs [name] of `tests/rows` for so many ticks and returns what that said. What it leaves goes to the folder [out].
+positional fn counted(m: &Shell.Shell, b: &Bench, name: [u8], ticks: [u8], out: [u8], fresh: [u8]) -> [u8] {
+  let t = stack(Talk)
+  let from = m.room.joined(["run\0tests/rows/", name, ".puck\0--seed\07\0--ticks\0", ticks, "\0", fresh])
+  let _ = begin(&m, &b, &t, m.room.joined([from, "--out\0", b.folder, "/", out, "\0"]))
+  let said = stack(Lists.List(u8))
+  while not t.is_over unbounded { m.room.push_all(&said, m.room.joined([line_of(&m, &t), "\n"])) }
+  let _ = close(&t)
+  return said.used()
+}
+
+// Which asker gets which row of a function (`tests/rows`).
+positional fn try_rows(m: &Shell.Shell, b: &Bench) {
+  let guests = counted(&m, &b, "guests", "3000", "guests", "--fresh\0")
+  expect(&m, &b, "rows: a guest waits at two functions of a house", has(guests, "Street.done = 12"), guests)
 }
 
 // Two sessions, each with a world of its own.
