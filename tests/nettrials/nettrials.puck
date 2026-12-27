@@ -17,6 +17,7 @@ import Native
 import Os
 import PageStand
 import Stands
+import StorageTrials
 import Surroundings
 import Texts
 import ThingStand
@@ -142,6 +143,7 @@ entry(start: ptr) -> u32 {
     base.room.push(&r.spoken, text)
   }
   VectorTrials.all(&r)
+  StorageTrials.resumed(&r)
   AzureTrials.all(&r)
   AwsTrials.all(&r)
   return finish(&r, &side)
