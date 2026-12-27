@@ -625,6 +625,8 @@ seed 7
   [players begin](#where-a-player-is). `+8000` is 8 ms into the tick, for a world that asks when somebody pressed.
 - The words are the controls of a player and not the bytes of a device or the commands of a world:
   [`Controls`](../src/std/input/controls.puck) has their names. A gamepad has the number of its player.
+  Times never go backwards, including across players. When writing a recording as text, put untimed lines first,
+  merge timed presses in time order, keeping ties in their original order, and put `end` at the last time of that tick.
   `puckc help replay` lists all.
 - `holds <world> <state>` says what a world holds once the tick is over: the [state hash](layout.md#9-the-state-hash) with
   zeros for the code, as `spec/states.txt` has it. So the same rules hold the same state, whatever machine code they are.
