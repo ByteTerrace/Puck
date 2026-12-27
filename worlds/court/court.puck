@@ -57,6 +57,7 @@ export enum Fault: u8 {
   crowded = 4         /// There were more pairs than there is room for.
   bricks = 5          /// The bricks that stand and those that went are not all.
   energy = 6          /// The balls have more or less energy than they began with and the paddle gave.
+  overflow = 7        /// A position would have saturated, losing the step on return.
 }
 
 /// A named situation to begin with.
@@ -312,7 +313,15 @@ fn ahead(own: &State) {
   own.paddles[clock] = own.paddle
   for s in 0..Bounces.slices {
     own.work += own.given(clock = clock, slice = s)
-    for i in 0..own.balls { own.at[i] += own.way[i] }
+    for i in 0..own.balls {
+      // A damaged save can put a drained ball one step from the end of
+      // fixed64. Report it on this slice and keep the low bits for the inverse.
+      let at = own.at[i]
+      let delta = own.way[i]
+      let next: fixed64x2 = (from_raw(wrap(raw(at.x) + raw(delta.x))), from_raw(wrap(raw(at.y) + raw(delta.y))))
+      if next != at + delta { own.note(what = .overflow, number = i) }
+      own.at[i] = next
+    }
     let paddle = own.paddle_at(clock = clock, slice = s + 1)
     let p = own.push_all(clock = clock, paddle = paddle, push = &push, touched = &touched)
     var before: fixed64x2 = (0, 0)
@@ -375,7 +384,9 @@ fn behind(own: &State) {
     let _ = own.push_all(clock = clock, paddle = paddle, push = &push, touched = &touched)
     for i in 0..own.balls {
       own.way[i] -= push[i]
-      own.at[i] -= own.way[i]
+      let at = own.at[i]
+      let delta = own.way[i]
+      own.at[i] = (from_raw(wrap(raw(at.x) - raw(delta.x))), from_raw(wrap(raw(at.y) - raw(delta.y))))
     }
     own.work -= own.given(clock = clock, slice = slice)
   }
@@ -753,6 +764,19 @@ example {
   own.left < bricks and own.wrong == Wrong()
   for _ in 0..30 { own.behind() }
   own.wrong == Wrong()
+}
+
+example {
+  let own = stack(State)
+  own.balls = 1
+  own.at[0] = (from_raw(9223372036854775807i64), 20)
+  own.way[0] = (speed, 0)
+  own.first_energy = speed * speed * Bounces.scale / 2
+  own.marks[0] = own.digest()
+  own.ahead()
+  own.wrong.what == .overflow and own.wrong.clock == 1 and own.wrong.times == 1
+  own.behind()
+  own.digest() == own.marks[0] and own.wrong.times == 1
 }
 
 world court {
