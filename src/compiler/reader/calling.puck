@@ -2015,6 +2015,15 @@ export positional fn takes_width_beside(c: &Writing.Writer, node: u32) -> bool {
   return c.s.count(args) == 1 and is_built_in(&c, Typing.ungrouped(&c.s, c.s.first(c.s.first(args))), .whole)
 }
 
+/// Whether the call [node] of `floor` or `round` is all that a `sat` around it takes ([takes_width_beside]).
+export positional fn is_held(c: &Writing.Writer, node: u32) -> bool {
+  var around = c.s.tree.parent(node)
+  while around != nowhere and c.s.kind(around) != .Invoke bound greatest(u32) { around = c.s.tree.parent(around) }
+  return around != nowhere
+      and takes_width_beside(&c, around)
+      and Typing.ungrouped(&c.s, c.s.first(c.s.first(c.s.part(around, 1)))) == node
+}
+
 positional fn is_built_in(c: &Writing.Writer, node: u32, does: Builtins.Does) -> bool {
   if c.s.kind(node) != .Invoke or c.s.kind(c.s.first(node)) != .Name { return false }
   let what = c.s.called(c.s.name(c.s.first(node), 0))
