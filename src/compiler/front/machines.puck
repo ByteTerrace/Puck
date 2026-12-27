@@ -27,7 +27,7 @@ import Views
 const nowhere: u32 = greatest(u32)
 
 /// The steps that one value may take.
-export const patience: u64 = 1 << 24
+export const patience: u64 = 1 << 22
 
 export struct Machine {
   made: Versions.Versions
