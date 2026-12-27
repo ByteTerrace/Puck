@@ -1190,7 +1190,11 @@ export fn words_of(state: &Connected, words: &TextInput.Text) {
 }
 
 /// Forgets what was typed, where nobody wrote.
-export fn forget_words(state: &Connected) { state.keys.typed = 0 }
+export fn forget_words(state: &Connected) {
+  state.keys.typed = 0
+  state.keys.composed_count = 0
+  state.keys.caret = 0
+}
 
 /// Ends a turn of [player] at [now]: whoever asks next gets what happens from here on.
 export fn rest(state: &Connected, player: u32 in 0..4, now: u32) {

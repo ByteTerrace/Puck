@@ -498,7 +498,9 @@ input. If no world claims the player, repeat initial assignment with
    of the first matching seat.
    The earliest open question at that place takes precedence.
 2. From the next tick until delivery, the asking world sees the device
-   at rest. A connected device supplies zeros. An absent device gives `none`.
+   at rest. A connected device supplies zeros. An absent device gives `none`. If the first player goes along,
+   the text seat is empty too. Discard queued text and unfinished composition at that boundary and while waiting,
+   even on refusal. Neither world receives typing from those ticks. Layout letters wait until delivery resumes.
 3. On `true` or a present `T?`, the deciding world sets the incremented mark
    immediately and reads the device from its next tick. The asker loses it
    on delivery. On `false` or `none`, the player stays with the asker.
