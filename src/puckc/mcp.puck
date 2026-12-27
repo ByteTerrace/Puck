@@ -245,7 +245,7 @@ const tools_said: [Declared] = [
     "capture",
     "Take a picture",
     false,
-    "Gives the picture of the world in the window as a PNG, exactly as one tick left it. Needs a run with a window: `start` with `window`."
+    "Gives the picture of the world in the window as a PNG, exactly as one tick left it, and in `results` what its compute passes of up to 256 words gave on the card. Needs a run with a window: `start` with `window`."
   ),
   (
     .worlds,

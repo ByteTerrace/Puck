@@ -1,16 +1,17 @@
 #!/bin/sh
-# Holds the rules of AGENTS.md for every tool that pushes: nothing goes to `main`, no push rewrites or drops commits that
-# the remote has, and no commit goes out with a Co-Authored-By trailer. Deleting another branch is allowed.
+# Holds the rules of AGENTS.md for every tool that pushes: nothing goes to `main`, no push drops commits.
+# The owner decides whether to delete another branch.
 #
 # Once in each clone: git config core.hooksPath .githooks
 # The owner can say PUCK_ALLOW_MAIN_PUSH=1 or PUCK_ALLOW_FORCE_PUSH=1 for one push.
 
-zero="0000000000000000000000000000000000000000"
-
-# Git names the remote in $1. The trailers of commits that it has already are not looked at. A remote that was never
-# fetched, or an address in its place, has no refs here. What any remote has counts as published then.
-published="--remotes=$1"
-[ -n "$(git for-each-ref --count=1 "refs/remotes/$1/")" ] || published="--remotes"
+# Git uses an all-zero object name for a missing ref, with the width of the repository's hash.
+missing() {
+    case "$1" in
+        ""|*[!0]*) return 1 ;;
+        *) return 0 ;;
+    esac
+}
 
 while read -r local_ref local_sha remote_ref remote_sha; do
     [ -z "$remote_ref" ] && continue
@@ -20,12 +21,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         exit 1
     fi
 
-    [ "$local_sha" = "$zero" ] && continue
+    missing "$local_sha" && continue
 
-    # A commit of the remote that this clone does not have cannot be an ancestor either.
-    if [ "$remote_sha" != "$zero" ] && [ "${PUCK_ALLOW_FORCE_PUSH:-0}" != "1" ] &&
-        ! git merge-base --is-ancestor "$remote_sha" "$local_sha" 2>/dev/null; then
-        echo "pre-push: $remote_ref has commits that this push would drop. Fetch and merge them." >&2
+    if ! missing "$remote_sha" && [ "${PUCK_ALLOW_FORCE_PUSH:-0}" != "1" ] &&
+        ! git merge-base --is-ancestor "$remote_sha" "$local_sha"; then
+        echo "pre-push: cannot confirm that $remote_ref keeps its commits. Fetch and merge them." >&2
         exit 1
     fi
 done

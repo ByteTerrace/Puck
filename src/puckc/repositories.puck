@@ -15,19 +15,22 @@ export struct Home {
 /// Finds the worktree that [from] lies in, and the main checkout of its repository.
 export positional fn home_of(m: &Shell.Shell, from: [u8]) -> Home {
   var top = m.whole(from)
-  while top != "" bound 256 {
+  while top != "" bound greatest(u32) {
     let mark = m.room.joined([top, "/.git"])
     if Shell.is_folder(mark) { return Home(top = top, git = mark, common = mark, main = top) }
     if let text = m.read(mark) {
       // A worktree beside the main checkout has a file with the way to its folder, and that one the way to the common one.
       let r = stack(Texts.Cursor(rest = Texts.trimmed(text)))
-      if r.consume_prefix("gitdir:") {
-        let git = behind(&m, top, Texts.trimmed(r.rest))
-        let common = m.read(m.room.joined([git, "/commondir"])) else ""
-        let all = if common == "" then git else behind(&m, git, Texts.trimmed(common))
-        let main = if Paths.name_of(all) == ".git" then Paths.folder_of(all) else all
-        return Home(top = top, git = git, common = all, main = main)
-      }
+      if not r.consume_prefix("gitdir:") { return Home() }
+      let target = Texts.trimmed(r.rest)
+      if target == "" { return Home() }
+      let git = behind(&m, top, target)
+      if not Shell.is_folder(git) { return Home() }
+      let common = Texts.trimmed(m.read(m.room.joined([git, "/commondir"])) else "")
+      let all = if common == "" then git else behind(&m, git, common)
+      if not Shell.is_folder(all) { return Home() }
+      let main = if Paths.name_of(all) == ".git" then Paths.folder_of(all) else all
+      return Home(top = top, git = git, common = all, main = main)
     }
     top = Paths.folder_of(top)
   }
@@ -47,14 +50,36 @@ export positional fn commit_of(m: &Shell.Shell, home: Home) -> [u8] {
   return if r.consume_prefix("ref: ") then commit_named(&m, home, Texts.trimmed(r.rest)) else head
 }
 
-/// The commit that the reference [name] of the repository [home] leads to, such as `refs/heads/shapes`, or nothing.
-export positional fn commit_named(m: &Shell.Shell, home: Home, name: [u8]) -> [u8] {
+// The commit that the reference [name] of the repository [home] leads to, such as `refs/heads/shapes`, or nothing.
+positional fn commit_named(m: &Shell.Shell, home: Home, name: [u8]) -> [u8] {
   if let own = m.read(m.room.joined([home.common, "/", name])) { return Texts.trimmed(own) }
-  let packed = stack(Texts.Cursor(rest = m.read(m.room.joined([home.common, "/packed-refs"])) else ""))
+  let found = packed_ref(m.read(m.room.joined([home.common, "/packed-refs"])) else "", name)
+  return if found.name == name then found.commit else ""
+}
+
+/// The spelling of a packed reference that matches [name] even if only the case differs, or nothing.
+export positional fn packed_spelling(m: &Shell.Shell, home: Home, name: [u8]) -> [u8] {
+  return packed_ref(m.read(m.room.joined([home.common, "/packed-refs"])) else "", name).name
+}
+
+struct Ref { name: [u8] = "" commit: [u8] = "" }
+
+positional fn packed_ref(text: [u8], name: [u8]) -> Ref {
+  let packed = stack(Texts.Cursor(rest = text))
+  var found = Ref()
   while packed.rest != "" bound greatest(u32) {
     let line = stack(Texts.Cursor(rest = Texts.trimmed(packed.read_part('\n'))))
     let commit = line.read_part(' ')
-    if line.rest == name { return commit }
+    if line.rest == name { return Ref(name = name, commit = commit) }
+    if Texts.is_same_word(a = line.rest, b = name) { found = Ref(name = line.rest, commit = commit) }
   }
-  return ""
+  return found
+}
+
+example {
+  let refs = "# pack-refs\nabc refs/heads/Fix\n^abc\n123 refs/heads/fix\n"
+  packed_ref(refs, "refs/heads/Fix").commit == "abc"
+  packed_ref(refs, "refs/heads/fix").commit == "123"
+  packed_ref("abc refs/heads/Fix\n", "refs/heads/fix").name == "refs/heads/Fix"
+  packed_ref(refs, "refs/heads/other").name == ""
 }

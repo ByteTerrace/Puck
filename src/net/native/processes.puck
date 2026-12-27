@@ -2,7 +2,6 @@
 /// output comes back, the browser of the user, and reads and writes of several threads at places of one file. The
 /// module is raw because the system takes addresses.
 raw module Processes
-import Bytes
 import Os
 import Texts
 import Utf16

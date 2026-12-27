@@ -233,16 +233,19 @@ rest on are not the same code: `Merged` and what is kept of a function take it a
 
 ### 3.4 Words that threads share
 
-`atomic.exchange`, `atomic.add` (mod `2^w`), `atomic.and`, `atomic.or`, `atomic.xor` and `atomic.swap_if` require naturally aligned `u32`/`u64`, return the old value, and are sequentially consistent (`xchg`, `lock xadd`, `lock cmpxchg` on x86-64).
+`atomic.exchange`, `atomic.add` (mod `2^w`), `atomic.and`, `atomic.or`, `atomic.xor` and `atomic.swap_if` require naturally aligned `u32`/`u64`, and return the old value (`xchg`, `lock xadd`, `lock cmpxchg` on x86-64).
 The three on bits are a `lock and`, `lock or` or `lock xor` where nothing reads the old value. No instruction of x86-64 gives it, so where something does they are a `lock cmpxchg` that begins anew if another thread wrote the word in between. In WebAssembly they are the `atomic.rmw.and`, `or` and `xor` of their width.
-Aligned 1/2/4/8-byte plain `load`/`store` are never torn, and have no order for another thread, also where a processor would keep one: two stores can be seen in either order, and two loads can be done in either order. A pass may count on that. An atomic step is a full barrier: each load and store of its thread in front of it comes before it for all threads, and each behind it after it.
+Aligned 1/2/4/8-byte plain `load`/`store` are never torn, and have no order for another thread, also where a processor would keep one: two stores can be seen in either order, and two loads can be done in either order. A pass may count on that.
+
+An atomic step is a `load.acquire` and a `store.release` in one, and all atomic steps have one order that every thread sees. A `load.acquire` behind one, in the same thread, comes after it in that order too. A plain load behind one may be done before other threads see what the step wrote. A `swap_if` that finds another value writes nothing and is a `load.acquire` and no more.
+So a thread that writes one word and then looks at another, against one that does the same the other way round, writes with an atomic step and looks with `load.acquire` or another atomic step, on both sides. x86-64 keeps more, since each `lock` is a full barrier there. WebAssembly does not, whose plain accesses have no order around an atomic one, nor ARM64, where a plain load can pass the store of an exclusive pair. No program and no back end may count on more than what stands here.
 
 Two more steps read and write a naturally aligned `u8`, `u16`, `u32` or `u64` and say which order counts:
 
 | Step | Promise |
 |---|---|
 | `%x = load.acquire u32, %p + n` | Every later load and store of the thread comes after it. If it reads what a `store.release` or an atomic step wrote, the thread sees all that the writer stored before that. |
-| `store.release %p + n, %x` | Every earlier load and store of the thread comes before it. No load behind it is promised to come after it, a `load.acquire` neither: a writer that stores one word and then reads another, against a reader that does the same the other way round, takes an atomic step on each side. |
+| `store.release %p + n, %x` | Every earlier load and store of the thread comes before it. No load behind it is promised to come after it, a `load.acquire` neither: a store that has to come before a load behind it is an atomic step. |
 
 They are `node` only and stand among loads and stores as an atomic step does: no pass moves a load or a store across
 one, leaves out a store in front of one, or takes what was read in front of one for what is read behind it. On x86-64

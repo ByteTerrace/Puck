@@ -142,13 +142,13 @@ Which of two neighbours to take:
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
   it. A `Queues.Queue(Order, 8)` holds up to eight orders. Its `pop` moves the others up and restores the last slot
   so the bytes and hash of a queue started with its defaults depend only on what still waits. A ring has any size,
-  in memory that its owner gives, and nothing in it moves. The call says what
-  happens when it is full: `push` refuses, `push_latest` lets the oldest go, and `push_ring` of
-  [Growable](collections/growable.puck) takes more memory. Files and devices write into `unused()` of a ring and read
-  from `used()`, without a copy between. Work that has to stay known once it is done is a list and the index of the next
+  in memory that its owner gives. Its `pop` moves nothing. When full, `push` refuses, `push_or_overwrite` returns the
+  oldest element it replaces, and `push_ring` of [Growable](collections/growable.puck) asks for more memory.
+  Files and devices fill the two parts of `unused()` before `commit` or read from `used()` before `drop_first`,
+  without a copy between. Work that has to stay known once it is done is a list and the index of the next
   one, and what is found by its number is an array.
 - For what happened last, a [history](collections/histories.puck) in a state: `Histories.History(Summary, 256)` keeps the
-  last 256 entries, and finds one by its number.
+  last 256 entries, and finds one by its tick.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
   reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.

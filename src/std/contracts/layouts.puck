@@ -652,6 +652,18 @@ export fn advance(w: &Walk) -> bool {
   return false
 }
 
+/// Goes to the last element of the array in which the current leaf lies as an element, and returns the bytes from the
+/// end of that leaf to the end of the array. They are 0 if it lies in none, or if it has a value in it or slots.
+export fn pass_array(w: &Walk) -> u64 {
+  let one = w.types[w.type] else { return 0 }
+  let level = &w.levels[w.depth]
+  let whole = w.types[level.type] else { return 0 }
+  if whole.kind != .array or one.held or one.kind == .pool { return 0 }
+  let passed = u64(level.left) * one.stride()
+  level.left = 0
+  return passed
+}
+
 fn taken(bits: [u8], slot: u32) -> bool {
   let part = bits[slot / 8] else { return false }
   return (part >> (slot & 7)) & 1 != 0
@@ -680,7 +692,10 @@ export fn forget(types: [Type], text: [u8], block: &[u8]) {
   w.begin(types = types, text = text, block = block)
   while w.advance() bound greatest(u32) {
     let one = types[w.type] else { return }
-    if one.kind != .handle { continue }
+    if one.kind != .handle {
+      let _ = w.pass_array()
+      continue
+    }
     let name = &block[w.at..w.at + Measures.handle_bytes] else { return }
     if load(u32, name) >= one.count { Views.clear(of = name) }
   }
@@ -750,10 +765,18 @@ export fn mistake(types: [Type], text: [u8], block: [u8], w: &Walk) -> Mistake {
         return Mistake(why = why, at = wrap(found.at + lane * part.bytes), levels = found.levels)
       }
     }
+    // Of elements that any bytes are a value of, the others need no look: a large state is full of them.
+    if is_any(of = one, part = part) { wrap(covered += w.pass_array()) }
   }
   if w.broken.why != .none { return w.broken }
   let rest = block[covered..] else { return Mistake(why = .size, at = 0) }
   return if Views.is_zero(of = rest) then Mistake(why = .none, at = 0) else stray(block = block, from = covered)
+}
+
+// Whether any bytes are a value of the type [of], a number or a vector of the numbers [part].
+fn is_any(of: Type, part: Type) -> bool {
+  let is_less = part.kind == .truth or part.kind == .fixed64 or part.kind == .fixed32 or part.kind == .snorm16
+  return width(kind = u32(part.kind)) != 0 and not is_less and part.bounds == 0 and of.bounds == 0
 }
 
 fn holds_pools(types: [Type], k: u32) -> bool {
@@ -844,4 +867,24 @@ property(at: u32 in 0..32, byte: u8 in 1..=255) {
     let found = mistake(types = l.types, text = l.text, block = block, w = &stack(Walk))
     found.why == .padding and found.at == at
   }
+}
+
+// A struct with `a: [u32; 3]` and `b: bool`: 16 bytes, of which the last three belong to nothing.
+const words_and_truth: [u8] = [
+  0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 2, 1, 0, 0, 0, 16, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0,
+  6, 0, 0, 0, 17, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0, 18, 0, 0, 0, 2, 0, 0, 0, 1, 0, 'a', 1, 0, 'a', 1, 0, 0,
+  0, 0, 0, 0, 0, 0, 0, 1, 0, 'b', 1, 0, 'b', 2, 0, 0, 0, 12, 0, 0, 0, 0, 0, 0, 0
+]
+
+// The rest of an array is passed over if nothing can be wrong with it, and what follows is not.
+property(at: u32 in 0..16, byte: u8 in 1..=255) {
+  let l = stack(Layout)
+  l.open(types = stack([Type; 32]), text = words_and_truth) == .none
+  let block = stack([u8; 16])
+  block[at] = byte
+  let found = mistake(types = l.types, text = l.text, block = block, w = &stack(Walk))
+  found.why == (if at < 12 or (at == 12 and byte == 1) then Wrong.none
+          else if at == 12 then Wrong.number
+          else Wrong.padding)
+  found.why == .none or found.at == at
 }

@@ -90,6 +90,9 @@ positional fn tried(m: &Shell.Shell, home: [u8]) -> [u8] {
     dungeon,
     m.room.joined(["world left\nrules left ", stranger.rules, "\nseed 7\n60 end\n"])
   ])
+  if not m.write(m.room.joined([store, "/log.txt"]), long_log(&m), false) {
+    return m.room.joined(["cannot write the log of `", store, "`: ", m.why()])
+  }
   let before = held(&m, store)
   if before == "" { return "there is no store" }
   for k in 0..length(tries) {
@@ -279,13 +282,21 @@ positional fn with_command(m: &Shell.Shell, from: [u8], at: u64) -> [u8] {
   return m.room.joined([from[0..sat(sat(length(from) - rest) - size(u16))], "\u{1}\0\u{7}\0\0\0", r.rest])
 }
 
-// The files of [store] with the digests of what they hold, but for the log.
+// A log so long that the host moves it aside when it starts (`spec/release.md` §4), so that every trial sees that.
+positional fn long_log(m: &Shell.Shell) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for _ in 0..4096 { m.room.push_all(&all, "a line of the log of an earlier run\n") }
+  return all.used()
+}
+
+// The files of [store] with the digests of what they hold, but for the log and the one that was moved aside.
 positional fn held(m: &Shell.Shell, store: [u8]) -> [u8] {
   let files = stack(Lists.List(Shell.Path))
   m.list_all(store, "", &files)
   let all = stack(Lists.List(u8))
   for file in files.used() {
     if Texts.ends_with(text = file.text, end = "/log.txt") { continue }
+    if Texts.ends_with(text = file.text, end = "/log-before.txt") { continue }
     let digest = m.room.hex(CacheDigests.digest(&m.room, m.read(file.text) else ""))
     m.room.push_all(&all, m.room.joined([file.text, " ", digest, "\n"]))
   }
