@@ -435,7 +435,7 @@ world moon {
   Look(flight = Flight, pad_input = gamepad, twin = twin)
   export launch = Flight.launch
   export dial = Flight.dial
-  export lens = Look.lens
+  export show = Look.show
   export wrong = Flight.wrong
   export beat = Flight.beat
   export tape = Flight.tape

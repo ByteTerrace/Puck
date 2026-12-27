@@ -7,13 +7,15 @@ input pad_input: Gamepads.Gamepad
 // What the world beside this one found, which flies the same tape at another rate.
 input twin: u32?
 
+export enum View: u8 { none = 0 carries = 1 paths = 2 tape = 3 }
+
 const samples: u32 = 120
 // Up to 48 fading plume grains can coincide with the 40 at touchdown.
 const grains: u32 = 88
 struct Grain { p: fixed64x2 v: fixed64x2 life: u32 in 0..=48 }
 
 state {
-  mode: u32 in 0..=3 = 0
+  mode: View = .none
   dust: [Grain; ..=grains]
   trail: [fixed64x2; samples]
   ghost: [fixed64x2; samples]
@@ -29,16 +31,19 @@ state {
   is_apart: bool = false
 }
 
-/// 0 flight, 1 vertical impulses and travel carries, 2 branch intercept, 3 previous tape and burns.
-export fn lens(own: &State, _who: asker in 0..8, mode: u32 in 0..=3) -> bool {
-  own.mode = mode
-  return true
+/// Switch the overlay and return the previous one.
+export fn show(own: &State, _who: asker in 0..8, view: View) -> View {
+  let was = own.mode
+  own.mode = view
+  return was
 }
 
 random grit
 tick {
   if let faults = twin { is_apart = faults != 0 }
-  if pad_input.is_pressed(.right_shoulder) or pad_input.is_pressed(.left_shoulder) { mode = (mode + 1) % 4 }
+  if pad_input.is_pressed(.right_shoulder) or pad_input.is_pressed(.left_shoulder) {
+    mode = match mode { none { .carries } carries { .paths } paths { .tape } tape { .none } }
+  }
   let ship = flight.run.ship
   let time = flight.run.age
   if time < age {
@@ -84,8 +89,9 @@ tick {
 example {
   let craft = stack(Flight.State)
   let view = stack(State)
-  for i in 0..4 {
-    view.lens(_who = 0, mode = i)
+  let names: [View] = [.none, .carries, .paths, .tape]
+  for i in names {
+    let _ = view.show(_who = 0, view = i)
     tick(own = &view, flight = &craft)
     view.age == 0 and view.mode == i and view.used == 1
   }
@@ -306,7 +312,7 @@ pass words: graphics(screen) {
     let c = quad[i]
     let at = c * 0.5 + (0.5, 0.5)
     let k = u32(n)
-    let which = shown(mode)
+    let which = u32(latest(mode))
     let nothing: float32x4 = (2, 2, 0, 1)
     if which == 0 { return (nothing, at, 0, (0, 0, 0)) }
     let row = if k < 12 then 0 else (k - 12) / 12 + 1
@@ -341,7 +347,7 @@ pass instruments: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
     let q = quad[i]
     let k = float32(n)
-    let mode = shown(mode)
+    let mode = u32(latest(mode))
     let ship = shown(flight.run.ship)
     var p: float32x2 = (0, 0)
     var half = float32x2(0)
@@ -382,8 +388,8 @@ pass instruments: graphics(screen) {
         c = if margin < -1100 then (1, 0.12, 0.07) else if margin < 1500 then (0.11, 1, 0.66) else (1, 0.73, 0.15)
       }
     } else if mode == 1 and n < 183 {
-      let at = (n - 55) % 64
-      let pair = shown(carry[(at + i32(shown(cursor))) % 64])
+      let at = (u32(n) - 55) % 64
+      let pair = shown(carry[(at + latest(cursor)) % 64])
       let y = if n < 119 then pair.x else pair.y
       half = (0.004, 0.002 + abs(y) * 0.075)
       p = (-0.41 + float32(at) * 0.019, -0.814 - y * 0.075)
