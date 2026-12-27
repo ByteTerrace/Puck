@@ -1,0 +1,29 @@
+# Strike the starting lamp. The table gets it at 267 and the next table at 327.
+world stroll
+seed 7
+207 key space
+207 holds stroll cbb34a30c5b47d467200f6209787a723
+250 key w down
+266 holds stroll 96ee2a8dd65e815ab25febf2be2b9a33
+267 holds stroll f5999ed15321d2b4ea2ea6ec0c6e2057
+327 holds stroll 96b575abda32473c287801e31a4bfcb5
+# Halfway through the first zoom, then all the way in.
+350 holds stroll 1d25fc2ecf1ae0136662fcaa70ca16b1
+397 holds stroll d43ff3f5e59b3005ed7ba49bc087c066
+710 key w up
+710 holds stroll dc9e92dea0d632bc3db0364653a04a47
+# Strike at the end of history. Only the bird wakes.
+720 key space
+726 holds stroll 85cda71c269e75a511c8b65c945e0671
+# Step off the right edge. Back under the table, strike the thirteenth lamp.
+741 key d down
+900 key d up
+935 holds stroll d34785af68518f41fdb26c5d024b42f7
+945 key w down
+1009 key w up
+1040 key space
+1040 holds stroll e475cbae5beb7fcc491602e4ada81bee
+1060 key h down
+1090 key h up
+1100 holds stroll 7ef47835ac49e0698c2886f83e991ec6
+1100 end

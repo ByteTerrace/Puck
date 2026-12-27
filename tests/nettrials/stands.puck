@@ -43,7 +43,15 @@ export struct Pending {
 }
 
 /// A piece of a thing, on its way up or in its place.
-export struct Piece { door: Door box: [u8] name: [u8] id: [u8] bytes: [u8] }
+export struct Piece {
+  door: Door
+  box: [u8]
+  name: [u8]
+  id: [u8]                    // Empty once nobody can take it any more.
+  bytes: [u8]
+  is_chosen: bool = false
+  is_committed: bool = false
+}
 
 /// A thing in a container.
 export struct Thing {
@@ -247,7 +255,7 @@ export struct Ticket {
 }
 
 struct Claims {
-  aud: [u8] sub: [u8] kind: [u8] scp: [u8] = "" nonce: [u8] = "" nbf: u64 exp: u64 serial: u64
+  aud: [u8] sub: [u8] oid: [u8] kind: [u8] scp: [u8] = "" nonce: [u8] = "" nbf: u64 exp: u64 serial: u64
 }
 
 positional fn put_base64(t: &Talk, to: &Lists.List(u8), bytes: [u8]) {
@@ -265,6 +273,7 @@ export positional fn issue(t: &Talk, ticket: &Ticket) -> [u8] {
     value = Claims(
       aud = ticket.audience,
       sub = ticket.subject,
+      oid = ticket.subject,
       kind = ticket.kind,
       scp = ticket.scope,
       nonce = ticket.nonce,
@@ -546,6 +555,11 @@ positional fn respond(s: &Stand, t: &Talk) -> bool {
         cuts[0].count = sat(cuts[0].count - 1)
         is_whole = false
       }
+      let lost = &count_of(&s, j.room.joined(["lose", j.room.decimal(u32(t.door))]))
+      if length(lost) > 0 and lost[0].count > 0 and t.method != "GET" and t.method != "HEAD" and t.status < 300 {
+        lost[0].count = sat(lost[0].count - 1)
+        let _ = answer(&t, 500, "text/plain", "it was done, but nobody knows")
+      }
     }
   }
   b.unlock()
@@ -563,7 +577,7 @@ positional fn cross(t: &Talk) {
   put_header(
     &t,
     "Access-Control-Expose-Headers",
-    "ETag, Content-Range, Content-Length, Last-Modified, Date, Retry-After, WWW-Authenticate, x-ms-error-code, x-ms-request-id, x-ms-version-id, x-ms-meta-maker",
+    "ETag, Content-Range, Content-Length, Last-Modified, Date, Retry-After, WWW-Authenticate, x-ms-error-code, x-ms-request-id, x-ms-version-id, x-ms-meta-maker, x-ms-meta-a, x-ms-meta-a1, x-ms-meta-a_b, x-ms-meta-ab",
   )
   if t.method != "OPTIONS" { return }
   put_header(&t, "Access-Control-Allow-Methods", "GET, HEAD, PUT, POST, DELETE")
@@ -571,13 +585,14 @@ positional fn cross(t: &Talk) {
   put_header(&t, "Access-Control-Max-Age", "600")
 }
 
-// What a trial sets and asks: `/stand/fail?status=503&times=2&after=1`, `/stand/cut?times=1`, `/stand/clock?ahead=60`,
-// `/stand/revoke` and `/stand/count?name=...`.
+// What a trial sets and asks: `/stand/fail?status=503&times=2&after=1`, `/stand/cut?times=1`, `/stand/lose?times=1`
+// for a write that is done and says that it failed, `/stand/clock?ahead=60`, `/stand/revoke` and
+// `/stand/count?name=...`.
 positional fn control(s: &Stand, t: &Talk) {
   let j = &job_of(&t)[0]
   let act = Texts.nth_part(t.path, '/', 2)
   let times = Texts.parse_u64(text = asked(&t, "times")) else 1
-  if act == "fail" or act == "cut" {
+  if act == "fail" or act == "cut" or act == "lose" {
     let row = &count_of(&s, j.room.joined([act, j.room.decimal(u32(t.door))]))
     if length(row) > 0 {
       row[0].count = times

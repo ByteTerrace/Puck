@@ -43,6 +43,8 @@ export fn weight(of: Kind) -> i64 in 1..=9 { return match of { silver { 9 } gold
 
 /// Where a body is and where it goes.
 export struct Body {
+  /// Arrival number stays with this body as drains compact the table.
+  number: u32 = 0
   /// Centre in table units.
   p: fixed64x2 in -far..=far = (15, 22)
   /// Table units per tick.
@@ -66,6 +68,7 @@ export enum What {
   ball(u16 in 0..most)
   scoop
   drain
+  retry       /// The next safe point of an inconclusive scoop cast.
   nothing
 }
 
@@ -99,7 +102,7 @@ export struct Course {
   /// How many events it had, and whether it had so many that it stands still for the rest of the tick.
   met: u32 = 0
   jammed: bool = false
-  /// Whether a flipper pressed it so often against something that it is let through until the next tick.
+  /// Whether pressure against a flipper stopped the stroke.
   pinned: bool = false
 }
 
@@ -132,6 +135,8 @@ export struct Report {
   cut: u32 = 0
   /// Bodies that met so much that they stood still for the rest of the tick, which takes momentum.
   jams: u32 = 0
+  /// Flipper pressure stopped play, or the stroke was cancelled and played again at rest.
+  stalled: bool = false
   /// Whether the broad phase could not tell all pairs.
   is_blind: bool = false
   /// How many legs there were, whether or not there was room for all.
@@ -203,9 +208,11 @@ fn arrive(run: &Run, i: u32 in 0..most, now: unit64 in 0..=1, what: What, normal
 // Where a line at the height [y] is on the way, or `none`.
 fn passes(from: fixed64, by: fixed64, y: fixed64) -> unit64 in 0..=1? {
   if by == 0 { return none }
-  let share = (y - from) / by
-  if share < 0 or share >= 1 { return none }
-  return clamp(unit64(share))
+  // A fixed64 quotient can round a crossing to 1 and leave a gate open for ever.
+  let d = i128(raw(y)) - raw(from)
+  if (d < 0 and by > 0) or (d > 0 and by < 0) or abs(d) > abs(i128(raw(by))) { return none }
+  let t: i64 = (d * raw(unit64(1))) / raw(by) else { return none }
+  return clamp(unit_from_raw(t))
 }
 
 // Looks for the first thing that stands on the course of [i], bodies aside.
@@ -220,6 +227,7 @@ fn scan(run: &Run, i: u32 in 0..most) {
     run.high[i] = (-2 * far, -2 * far)
     return
   }
+  if c.since == 1 { return }
   let b = c.body
   let r = radius(of = b.kind)
   let rest = 1 - c.since
@@ -238,23 +246,29 @@ fn scan(run: &Run, i: u32 in 0..most) {
     }
     run.offer(i = i, found = rail.cast(at = b.p, by = by, radius = r), share = rest, what = .rail(k))
   }
-  if high.y > Field.highest and not run.all[i].pinned {
+  if high.y > Field.highest {
     for k in 0..2 {
       let bat = if k == 0 then run.left else run.right
       run.offer(i = i, found = bat.cast(at = b.p, by = b.v, radius = r, since = c.since), share = 0, what = .bat(k))
     }
   }
-  if b.serving and by.y < 0 {
+  if b.serving and b.p.y <= Field.opening {
+    c.earlier(Event(at = c.since, what = .gate))
+  } else if b.serving and by.y < 0 {
     if let f = passes(from = b.p.y, by = by.y, y = Field.opening) {
       c.earlier(Event(at = clamp(c.since + f * rest), what = .gate))
     }
   }
   if b.kind != .moon {
     // The centre has to cross the mouth of the scoop.
-    match Field.scoop.cast(at = b.p, by = by, radius = 0) {
-      contact(hit) { c.earlier(Event(at = clamp(c.since + hit.fraction * rest), what = .scoop)) }
-      clear { }
-      inconclusive(_) { sat(run.report.unsure += 1) }
+    if Vectors.within_distance(a = b.p, b = Field.scoop.a, radius = Field.scoop.radius) {
+      c.earlier(Event(at = c.since, what = .scoop))
+    } else {
+      match Field.scoop.cast(at = b.p, by = by, radius = 0) {
+        contact(hit) { c.earlier(Event(at = clamp(c.since + hit.fraction * rest), what = .scoop)) }
+        clear { }
+        inconclusive(f) { sat(run.report.unsure += 1) c.earlier(Event(at = clamp(c.since + f * rest), what = .retry)) }
+      }
     }
     if b.p.y >= Field.drain { c.earlier(Event(at = c.since, what = .drain)) }
     if by.y > 0 {
@@ -273,8 +287,35 @@ fn note(run: &Run, i: u32 in 0..most) {
   run.mate[i] = match next.what { ball(k) { k } else { most } }
 }
 
-// Takes [event] if it is before the one that is known.
-fn earlier(c: &Course, event: Event) { if event.at < c.next.at { c.next = event } }
+// Use the same priority for one course and across courses. Each pair is offered both ways,
+// so the smaller slot of a tied pair wins first, then its smaller partner.
+fn priority(of: What) -> u32 {
+  return match of {
+    gate { 0 }
+    rail(k) { 1 + k }
+    bat(k) { 1 + Field.arms + k }
+    ball(_) { 3 + Field.arms }
+    scoop { 4 + Field.arms }
+    drain { 5 + Field.arms }
+    retry { 6 + Field.arms }
+    nothing { 7 + Field.arms }
+  }
+}
+
+fn earlier(c: &Course, event: Event) {
+  if event.at > c.next.at { return }
+  if event.at == c.next.at {
+    let a = priority(of = event.what)
+    let b = priority(of = c.next.what)
+    if a > b { return }
+    if a == b {
+      let k = match event.what { ball(j) { j } else { return } }
+      let previous = match c.next.what { ball(j) { j } else { return } }
+      if k >= previous { return }
+    }
+  }
+  c.next = event
+}
 
 // What a sweep found, as an event of [i]. The sweep was over the last [share] of the tick, or all of it for 0.
 fn offer(run: &Run, i: u32 in 0..most, found: Sweeps.SweepResult, share: unit64 in 0..=1, what: What) {
@@ -306,7 +347,26 @@ fn meet(run: &Run, i: u32 in 0..most, k: u32 in 0..most, now: unit64 in 0..=1) {
   let rest = 1 - now
   let by: fixed64x2 in -2 * fastest..=2 * fastest = clamp((a.body.v - b.body.v) * rest)
   let thick = radius(of = a.body.kind) + radius(of = b.body.kind)
-  if any(abs(d) > abs(by) + fixed64x2(thick)) or sum(d * by) >= 0 { return }
+  if any(abs(d) > abs(by) + fixed64x2(thick)) { return }
+  // The sweep allows three raw steps along a touching surface. In a packed bed those become another
+  // three steps every tick. Check the whole relative motion before rounding it down to the time left.
+  let apart = raw(d)
+  let motion = raw(a.body.v - b.body.v)
+  if sum(apart * motion) >= 0 { return }
+  // Use the same depth as knock's separation impulse. Calling every resting touch an event
+  // spends the entire patience of a pile on changes too small to round to one step.
+  let limit = raw(thick) - 12
+  if sum(apart * apart) < limit * limit {
+    let normal = Vectors.unit(v = d) else { return }
+    let n: unit64x2 in -1..=1 = clamp(normal)
+    let one = &run.all[i]
+    one.earlier(Event(at = now, what = .ball(k), normal = n))
+    let two = &run.all[k]
+    two.earlier(Event(at = now, what = .ball(i), normal = -n))
+    run.note(i)
+    run.note(k)
+    return
+  }
   let other = Cushions.Rail((0, 0), (0, 0), radius(of = b.body.kind))
   match other.cast(at = d, by = by, radius = radius(of = a.body.kind)) {
     clear { }
@@ -392,6 +452,7 @@ fn strike(run: &Run, i: u32 in 0..most, event: Event, by_rail: u32, bat: bool) {
     sat(c.met += 1)
     if c.met > 4 * patience {
       c.pinned = true
+      run.report.stalled = true
       sat(run.report.jams += 1)
     }
   }
@@ -501,11 +562,13 @@ fn knock(run: &Run, i: u32 in 0..most, k: u32 in 0..most, event: Event) {
   let apart: fixed64 = if gap < from_raw(-12) then min(0.0002 - gap / 16, 0.005) else 0
   // Who is stuck is a wall for the others.
   if a.jammed {
-    run.turn(i = k, v = b.body.v + event.normal * into)
+    let v = b.body.v + event.normal * (into - apart)
+    run.turn(i = k, v = if is_still(v = v) then (0, 0) else v)
     return
   }
   if b.jammed {
-    run.turn(i = i, v = a.body.v - event.normal * into)
+    let v = a.body.v - event.normal * (into - apart)
+    run.turn(i = i, v = if is_still(v = v) then (0, 0) else v)
     return
   }
   if into > -slow {
@@ -561,6 +624,7 @@ fn happen(run: &Run, i: u32 in 0..most, now: unit64 in 0..=1) {
   let touches = event.normal != 0
   match event.what {
     nothing { }
+    retry { }
     gate { c.body.serving = false }
     scoop { c.exit = .sunk }
     drain { c.exit = .drained }
@@ -651,21 +715,26 @@ export fn play(
     run.turn(i = i, v = v)
     run.scan(i)
   }
-  run.look_around()
+  run.start_pairs()
   var now: unit64 in 0..=1 = 0
+
   for _ in 0..budget {
     var first: unit64 in 0..=1 = 1
     var who: u32 in 0..=most = n
     for i in 0..n {
-      if run.when[i] < first {
-        first = run.when[i]
-        who = i
+      if run.when[i] > first { continue }
+      if run.when[i] == first {
+        if all[i].next.what == .nothing { continue }
+        if who < n and priority(of = all[i].next.what) >= priority(of = all[who].next.what) { continue }
       }
+      first = run.when[i]
+      who = i
     }
     if who >= n { break }
     now = first
     run.happen(i = who, now = now)
     sat(run.report.events += 1)
+    if run.report.stalled { run.report.left = clamp(1 - now) break }
   }
   if run.report.events >= budget and any(for i in 0..n { all[i].next.at < 1 }) { run.report.left = clamp(1 - now) }
   let end: unit64 in 0..=1 = if run.report.left == 0 then 1 else now
@@ -855,4 +924,100 @@ property(side: u32 in 0..2, count: u32 in 1..=24, wait: u32 in 1..=40, push: fix
     )
     told.left == 0
   }
+}
+
+example {
+  let c = stack(Course)
+  c.earlier(Event(at = 0.5, what = .drain))
+  c.earlier(Event(at = 0.5, what = .ball(8)))
+  c.earlier(Event(at = 0.5, what = .ball(2)))
+  c.next.what == .ball(2)
+  c.earlier(Event(at = 0.5, what = .rail(5)))
+  c.earlier(Event(at = 0.5, what = .gate))
+  c.next.what == .gate
+  passes(from = 0, by = 4, y = 4) == 1
+  let f = passes(from = 0, by = 4, y = 4 - from_raw(1)) else { return false }
+  f < 1
+  let all = stack([Course; most])
+  all[0].body = Body(p = (2, Field.drain))
+  all[1].body = Body(p = (15, Field.opening), v = (0, 2), serving = true)
+  all[2].body = Body(p = (0, -5), v = (0, 2))
+  let legs = stack([Leg; 12])
+  let report = play(all = &all, count = 3, left = bat(false, false), right = bat(true, false), budget = 10, legs = legs)
+  legs[0].what == .gate and legs[1].what == .scoop and legs[2].what == .drain
+  report.left == 0 and all[1].body.v.y < 0 and all[1].since == 1
+}
+
+fn start_pairs(run: &Run) {
+  let n = run.count
+  run.look_around()
+  // An incomplete list is a fault, never authority to fly through an omitted neighbour.
+  if run.report.is_blind {
+    for i in 0..n {
+      for k in 0..i {
+        if not any(run.low[k] > run.high[i]) and not any(run.high[k] < run.low[i]) { run.meet(i = i, k = k, now = 0) }
+      }
+    }
+  }
+}
+
+// 132 overlapping bounds have 8,646 pairs. Even the last two have to meet.
+example {
+  let all = stack([Course; most])
+  for i in 0..132 {
+    let x = (i % 12) * 0.6 - 3.3
+    let row: u32 in 0..11 = i / 12 else { return false }
+    let y = row * 0.6 - 3
+    all[i].body = Body(p = (x, y), v = (0, 32), kind = .meteor)
+  }
+  all[131].body.v.x = -1
+  let run = stack(Run(
+    all = &all,
+    count = 132,
+    left = bat(false, false),
+    right = bat(true, false),
+    legs = stack([Leg; 1]),
+    when = stack([unit64 in 0..=1; most]),
+    mate = stack([u32 in 0..=most; most]),
+    low = stack([fixed64x2; most]),
+    high = stack([fixed64x2; most]),
+  ))
+  for i in 0..132 { run.scan(i) }
+  run.start_pairs()
+  run.report.is_blind
+  run.all[130].next.what == .ball(131)
+}
+
+// Two meteors just beyond the separation threshold with only three raw steps of closing speed must not use another sweep skin.
+example {
+  let all = stack([Course; most])
+  all[0].body = Body(p = (0, 9), kind = .meteor)
+  all[1].body = Body(p = (0.5 - from_raw(13), 9), v = (from_raw(-3), 0), kind = .meteor)
+  let told = play(
+    all = &all,
+    count = 2,
+    left = bat(false, false),
+    right = bat(true, false),
+    budget = 32,
+    legs = stack([Leg; 4]),
+  )
+  told.left == 0 and told.events == 1
+  all[1].body.p.x - all[0].body.p.x >= 0.5
+}
+
+// A second ball resting over the mouth gets the impulse. The server has not yet cleared the gate.
+example {
+  let all = stack([Course; most])
+  all[0].body = Body(p = (15, -15), v = (0, -4), serving = true)
+  all[1].body = Body(p = (15, -17.25))
+  let told = play(
+    all = &all,
+    count = 2,
+    left = bat(false, false),
+    right = bat(true, false),
+    budget = 32,
+    legs = stack([Leg; 8]),
+  )
+  told.left == 0 and all[0].body.serving and not all[1].body.serving
+  all[1].body.p.y < -19 and all[0].body.p.y > Field.opening
 }

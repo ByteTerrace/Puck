@@ -8,9 +8,11 @@
 /// `false` means that nobody answered, and the job says why. A response with a status of 400 is a response.
 ///
 /// What is tried again: a connection that did not stand or broke, and the statuses 408, 429, 500, 502, 503 and 504. It
-/// waits longer each time, by chance a fifth more or less so that many programs do not come back at once, and as long
-/// as the service says in `Retry-After` (RFC 9110, section 10.2.3) if it says so. Nothing else is tried again, least of
-/// all a refusal: whoever may not do something may not do it a second later either.
+/// waits longer each time, by chance a fifth more or less so that many programs do not come back at once, and never
+/// less than the service says in `Retry-After` (RFC 9110, section 10.2.3). If that is more than a minute it does not
+/// wait, and the answer says how long it would have been. Nothing else is tried again, least of all a refusal: whoever
+/// may not do something may not do it a second later either. This is the one rule for all services, and its numbers are
+/// those of `RetryOptions` and `DelayStrategy` in Azure.Core.
 module HttpRequests
 import Dates
 import Http
@@ -28,6 +30,10 @@ export struct Request {
   most: u64 = 1 << 22          /// The most bytes that the response may have.
   into: &[u8] = []             /// Where the body of a response below 300 goes, if it has any bytes.
   tries: u32 = 4               /// How often it is sent, at most.
+  /// Whether another try would meet what the first one did, as a write with a condition does. If its answer is lost it
+  /// is not sent again then, but only after a 429 or a 503, with which a service says that it did not begin.
+  is_once: bool = false
+  also: [u32] = []             /// Statuses that are tried again beside the usual ones, as an endpoint asks for it.
   delay: u32 = 800             /// The milliseconds before the second time.
 }
 
@@ -188,16 +194,33 @@ example {
 // The longest that anybody waits between two tries.
 const longest_pause: u64 = 60000
 
+// The milliseconds behind the try number [turn]: from four fifths to six fifths of a pause that doubles each time, by
+// [chance], and no less than the service has [asked] for. It never gets shorter by a service that asks for 0, else all
+// who wait come back at once.
+positional fn pause_of(delay: u32, turn: u32, chance: u8, asked: u64) -> u64 {
+  let usual = (u64(delay) << min(turn, 16)) * (800 + u64(chance) * 400 / 255) / 1000
+  return max(asked, min(usual, longest_pause))
+}
+
+example {
+  pause_of(800, 0, 0, 0) == 640 and pause_of(800, 0, 255, 0) == 960 and pause_of(800, 2, 0, 1000) == 2560
+  pause_of(800, 1, 0, 7000) == 7000 and pause_of(800, 20, 255, 0) == longest_pause and pause_of(1, 0, 0, 90000) == 90000
+}
+
+/// Whether [response], or none because of [why], brings another try of [request].
+export positional fn is_worth_it(request: &Request, response: &Response, why: Jobs.Why) -> bool {
+  return is_retryable(response.status, why) or any(for one in request.also { one == response.status })
+}
+
 /// Decides behind the try number [turn], from 0, whether there is another one, and waits for its time. There is none if
 /// the time of the job is over by then ([Jobs.limit]), and none without random numbers, as all who wait would come back
 /// at once. Then the response or the reason of the last try stays.
 export positional fn wait_to_retry(j: &Jobs.Job, request: &Request, response: &Response, turn: u32) -> bool {
-  if turn + 1 >= request.tries or not is_retryable(response.status, j.why) { return false }
+  if turn + 1 >= request.tries or not is_worth_it(&request, &response, j.why) { return false }
+  if request.is_once and response.status != 429 and response.status != 503 { return false }
   let chance = stack([u8; 1])
   if not Surroundings.random(chance) { return false }
-  // From four fifths to six fifths of the pause, which doubles each time.
-  let usual = (u64(request.delay) << min(turn, 16)) * (800 + u64(chance[0]) * 400 / 255) / 1000
-  let wanted = retry_after(&response, j.now()) else min(usual, longest_pause)
+  let wanted = pause_of(request.delay, turn, chance[0], retry_after(&response, j.now()) else 0)
   if wanted > longest_pause or wanted >= j.left(greatest(u32)) { return false }
   Surroundings.sleep(u32(wanted))
   return true
@@ -208,15 +231,15 @@ export positional fn send(j: &Jobs.Job, request: &Request, response: &Response) 
   request.message.headers = request.headers
   for turn in 0..max(request.tries, 1) bound 64 {
     let is_answered = send_once(&j, &request, &response)
-    if is_answered and not is_retryable(response.status, .nothing) { return true }
+    if is_answered and not is_worth_it(&request, &response, .nothing) { return true }
     if not wait_to_retry(&j, &request, &response, turn) { return is_answered }
     request.message.headers = request.headers
   }
   return false
 }
 
-/// Notes why [response] is a no, with the [code] and the [message] that the service gives, and returns `false`. [what]
-/// says what was asked for.
+/// Notes why [response] is a no, with the [code] and the first line of the [message] that the service gives, the pause
+/// that it wants and the number of the request, and returns `false`. [what] says what was asked for.
 export positional fn fail_with_status(
   j: &Jobs.Job,
   response: &Response,
@@ -246,6 +269,16 @@ export positional fn fail_with_status(
   if message != "" {
     j.add(": ")
     j.add_foreign(Texts.nth_part(message, '\n', 0))
+  }
+  if let pause = retry_after(&response, j.now()) {
+    if pause > longest_pause { j.add(j.room.joined([" (again in ", j.room.decimal(pause / 1000), " s)"])) }
+  }
+  // The support of the service asks for it.
+  let number = header(&response, "x-ms-request-id")
+  if number != "" {
+    j.add(" (request ")
+    j.add_foreign(number)
+    j.add(")")
   }
   j.note(response.status, code)
   return false

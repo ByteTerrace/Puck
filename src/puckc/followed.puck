@@ -13,6 +13,7 @@ import Os
 import Saves
 import Shell
 import Texts
+import Wrongs
 
 // A constant of a world that a save changes: [was] behind [front] in [file]. Of two worlds that play together, [damaged]
 // is the one whose own save is damaged in the end.
@@ -37,7 +38,7 @@ const each_look: u32 = 10
 struct Child { program: [u8] arguments: Lists.List(u8) log: u64 said: [u8] process: u32 done: u32 code: u32 }
 
 /// Tries it with the worlds of the checkout at [home]. Says what went wrong, and returns whether nothing did.
-export positional fn holds(m: &Shell.Shell, home: [u8]) -> bool {
+export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) -> bool {
   var is_good = true
   for one in tries {
     let mark = m.arena.mark()
@@ -47,11 +48,7 @@ export positional fn holds(m: &Shell.Shell, home: [u8]) -> bool {
     if Os.times_asked() != 0 { return false }
     if why != "" {
       is_good = false
-      Shell.say("puckc run with saves of ")
-      Shell.say(one.world)
-      Shell.say(": ")
-      Shell.say(why)
-      Shell.say("\n")
+      let _ = wrong.add(&m, ["puckc run with saves of ", one.world, ": ", why])
       let text = m.read(c.said) else ""
       Shell.say(text[sat(length(text) - 1500)..])
     }

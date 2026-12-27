@@ -1,0 +1,122 @@
+/// An application of Entra ID and the identity that stands for it. The application trusts that identity (a federated
+/// credential), so there is no secret that somebody has to keep, renew or lose.
+///
+///     let app = stack(EntraApps.App)
+///     if not EntraApps.with_managed_identity(&j, &app, tenant, client, identity, "") { return false }
+///
+/// [Entra.client_credentials] gets tokens for the application itself, and [Entra.on_behalf_of] for its caller. Make an
+/// application once, at the start of the program: it lies in the memory of the base, and so does what is given here.
+///
+/// The module is raw because the source of a proof has the address of its function.
+raw module EntraApps
+import Admissions
+import Credentials
+import EntraTenants
+import Jobs
+import ManagedIdentities
+import Secrets
+import Texts
+
+/// An application. Make one with the functions here.
+export struct App {
+  tenant: [u8] = ""
+  client: [u8] = ""
+  source: Credentials.Credential   // Who stands for it. A public client has none.
+  scope: [u8] = ""                 // What [source] is asked for.
+}
+
+/// The application [client] of [tenant], for which the user-assigned identity of this machine with the client id
+/// [identity] stands. Entra ID takes none that belongs to the machine itself ("Configure an application to trust a
+/// managed identity"). An empty [authority] is the usual one ([EntraTenants.authority_of]).
+export positional fn with_managed_identity(
+  j: &Jobs.Job,
+  to: &App,
+  tenant: [u8],
+  client: [u8],
+  identity: [u8],
+  authority: [u8],
+) -> bool {
+  let host = EntraTenants.authority_of(&j, authority)
+  if host == "" { return false }
+  let machine = stack(Credentials.Credential)
+  return ManagedIdentities.user_assigned(&j, &machine, .client, identity)
+      and with_federated_credential(&j, &to, tenant, client, &machine, exchange_scope(host))
+}
+
+/// The application of the pod that this runs in ("Workload identity" of Azure Kubernetes Service): the platform sets
+/// `AZURE_TENANT_ID` and `AZURE_CLIENT_ID`, and writes a token into the file `AZURE_FEDERATED_TOKEN_FILE`. It writes a
+/// new one long before that is over, so the file is read each time. Fails as [Jobs.Why.unavailable] where the platform
+/// did not set them.
+export positional fn of_workload(j: &Jobs.Job, to: &App) -> bool {
+  let tenant = j.variable("AZURE_TENANT_ID")
+  let client = j.variable("AZURE_CLIENT_ID")
+  let path = j.variable("AZURE_FEDERATED_TOKEN_FILE")
+  if tenant == "" or client == "" or path == "" {
+    return j.fail(
+      .unavailable,
+      [
+        "workload identity: this is no pod with one, since `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_FEDERATED_TOKEN_FILE` are not all set"
+      ],
+    )
+  }
+  let room = &j.base_of()[0].room
+  let own = room.copy(stack([TokenFile(path = room.copy(path))]))
+  let source = stack(Credentials.Credential(
+    name = "workload identity",
+    gives = u64(address(give_file)),
+    own = u64(address(own)),
+    key = room.copy(path),
+    is_kept = false,
+  ))
+  return with_federated_credential(&j, &to, tenant, client, &source, "")
+}
+
+/// The application [client] of [tenant], for which [source] stands with the token that it gives for [scope]. The two
+/// others do it this way. The program can bring a source of its own, such as the issuer of another platform, if the
+/// application trusts that. Two sources with one name and one [Credentials.Credential.key] are the same one.
+export positional fn with_federated_credential(
+  j: &Jobs.Job,
+  to: &App,
+  tenant: [u8],
+  client: [u8],
+  source: &Credentials.Credential,
+  scope: [u8],
+) -> bool {
+  j.clear()
+  if not EntraTenants.is_tenant(tenant) or not EntraTenants.is_one(tenant) {
+    return j.fail(.wrong, ["the application needs the id or a domain of its tenant, and not a name for many"])
+  }
+  if client == "" { return j.fail(.wrong, ["the application needs its client id"]) }
+  let room = &j.base_of()[0].room
+  to = App(tenant = room.copy(tenant), client = room.copy(client), source = source, scope = room.copy(scope))
+  return not room.short or j.short()
+}
+
+/// Returns the scope for the token of a managed identity that an application trusts, by the cloud that signs in at
+/// [authority]. An authority of one's own is taken for the public cloud. Elsewhere name the scope yourself, for
+/// [with_federated_credential].
+export positional fn exchange_scope(authority: [u8]) -> [u8] {
+  if Texts.is_same_word(a = authority, b = EntraTenants.government_authority) {
+    return "api://AzureADTokenExchangeUSGov/.default"
+  }
+  if Texts.is_same_word(a = authority, b = EntraTenants.china_authority) {
+    return "api://AzureADTokenExchangeChina/.default"
+  }
+  return "api://AzureADTokenExchange/.default"
+}
+
+struct TokenFile { path: [u8] }
+
+const file_bytes: u64 = 64 * 1024      // A token of Kubernetes has about 1 KiB.
+
+fn give_file(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let path = view_from_pointer([TokenFile], own, 1)[0].path
+  let token = Texts.trimmed(j.file(path, file_bytes) else "")
+  if token == "" {
+    let _ = j.fail(.wrong, ["workload identity: there is no token in `", path, "`, or this user cannot read it"])
+    return 0
+  }
+  Credentials.grant_at(to)[0].value = Secrets.lying(token)
+  return 1
+}

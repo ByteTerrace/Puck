@@ -798,6 +798,18 @@ decision tick.
 | Compute pass | Follow sampled fields at a tick. Kernel results last one frame. |
 
 `--against` stops at the first difference even if values later agree.
+Without a field it names every field that differs, one in a line with its first place and how many more places do. It says
+that two ways part there, and never which of them is right.
+
+| Against | Compared |
+|---|---|
+| `why <path> --tick n --seed 7 --against 8`, or `--against <other sources>` | Two histories, up to the first tick at which any field differs |
+| `why <path> --replay <recording> --against <run>` | What the recording makes of the world, and the save in that run |
+| `why <path> --out <run> --against <other run>` | The last saves of two runs, which have to be of one tick |
+
+A save is all that a run keeps of its states, so between two saves the first tick is not known. `states` plays a recording
+with each code and has a digest of every tick, so there it goes to the first tick that differs and names the fields.
+
 Prefix a directory named in hex with `./` to distinguish it from a seed.
 
 ## Renaming

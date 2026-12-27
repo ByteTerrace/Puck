@@ -1,25 +1,40 @@
 /// Azure Blob Storage behind the interface of [Storage]: block blobs in a container.
 ///
 ///     let box = stack(Storage.Box)
-///     if not AzureBlobs.open(&j, &box, "https://<account>.blob.core.windows.net", "saves", &who) { return false }
+///     let options = stack(AzureBlobs.Options)
+///     let is_open = AzureBlobs.open(&j, &box, "https://<account>.blob.core.windows.net", "saves", &who, &options)
 ///
-/// [Credentials] of any kind let it in: a token of Entra ID, the key of the account or a signature ([AzureSignatures]).
-/// A token goes to the host of the box alone, whichever cloud or private endpoint that is in.
+/// What opens a container is a principal with a role ([Entra], [ManagedIdentities]), a link that somebody handed over
+/// ([open_link]), or nothing where it is public ([Credentials.anonymous]). The key of an account is left out on
+/// purpose: take a principal, or a link by one.
 ///
-/// An upload in parts is one in blocks: each is staged under a name, and the last step puts the list of them in the
-/// place of the blob. Blocks that nobody puts together are gone after a week, and nothing else has to be taken away.
+/// The endpoint can have any name: that of the account, or one of Azure Front Door or another network before it. The
+/// program vouches for it, and the credential goes there and nowhere else. For a name that is not the account's own:
 ///
-/// Every body goes with its CRC-64, and the service refuses one that arrived otherwise. A link is a user delegation SAS
-/// if the box has a principal, and a service SAS if it has the key of the account. The key for the first is asked for
-/// once and kept while it holds, seven days at most.
+/// - A domain that is mapped to the account itself has no TLS, and nothing goes without that. It needs Front Door too.
+/// - Front Door that signs in to the account by its managed identity puts its own token in the place of any other one.
+///   Then, and for a container that everybody may read, take [Credentials.anonymous].
+/// - A signature in the address is made for the account and holds under the other name as well. In the rules of the
+///   cache it needs "Use Query String", else whoever has none gets what somebody else has fetched.
+/// - With a rule for its cache Front Door keeps what was written with `Cache-Control: public`, which nothing here does.
+///   Whoever asks gets it then, also a private blob that was once read with a token, and an old one after a write.
+/// - Behind each change of its rules some machines of Front Door do not know them for 20 minutes and more. Every other
+///   request can end with a 404 of its own then, which is [Jobs.Why.unreachable] and says nothing about a blob, or with
+///   a 401 where Front Door was to sign in.
+/// - [Storage.link] has to know the account: say it in [Options.account].
 ///
-/// The principal may be let into one container only, or on a condition: such as names below one prefix. Then a list of
-/// all of it, and a container that has to be made first, are refused with 403 though a read or a write is not. This
-/// says so, and does not try again.
+/// A write takes the place of a blob with its metadata and index tags, and a note that of its metadata alone. What a
+/// container does beside that, the service does by itself: with versions kept, an old one stays behind each write and
+/// delete, and with soft delete what is deleted stays for some days. A lease, a hold or a policy against changes has a
+/// write or a delete refused. Leases, access tiers, index tags and policies are set by the tools of whoever runs the
+/// account. For programs that write the same blob the conditions of [Storage.How] do without a lease.
+///
+/// Nobody sees the parts of an upload that failed. The service drops them after a week, or once a blob of that name is
+/// written. So an upload also fails if somebody else writes the same name meanwhile (`InvalidBlockList`).
 raw module AzureBlobs
 import Admissions
-import AzureSignatures
 import Base64
+import BlobLinks
 import Crcs
 import Credentials
 import Dates
@@ -30,49 +45,175 @@ import Lists
 import Secrets
 import Storage
 import Texts
-import Trusted
 import Urls
+import Uuids
 import Xml
 
 /// The scope of all storage accounts, in every cloud.
 export const scope: [u8] = "https://storage.azure.com/.default"
 
+const binary: [u8] = "application/octet-stream"
+const kind_header: [u8] = "x-ms-blob-content-type"
+const checksum: [u8] = "x-ms-content-crc64"
+const metadata_prefix: [u8] = "x-ms-meta-"
+// How long a link holds if nobody says it ([Storage.Link.seconds]).
+const hour: u32 = 60 * 60
+// How many things a page of a list has if nobody says it ([Storage.Page.most]). The service gives 5000 at most, and
+// each can have a name of 1024 characters.
+const page_size: u32 = 1000
+const longest_list: u64 = 64 << 20
+// "Put Block": how many blocks a blob has at most, and how large one is.
+const most_blocks: u32 = 50000
+const largest_block: u64 = 4000 << 20
+
+// ---- Names
+
+// "Naming and referencing containers, blobs, and metadata". Those with a `$` are the four that the service has.
+positional fn is_container(name: [u8]) -> bool {
+  return any(for own in stack(["$root", "$logs", "$web", "$blobchangefeed"]) { name == own })
+      or (length(name) >= 3
+          and length(name) <= 63
+          and not Texts.starts_with(text = name, front = "-")
+          and not Texts.ends_with(text = name, end = "-")
+          and Texts.find(text = name, part = "--") == none
+          and all(for c in name { (c >= 'a' and c <= 'z') or Texts.is_digit(c = c) or c == '-' }))
+}
+
+// Whether the service takes [name] for that name. It drops the dots at the end of each part between slashes, takes a
+// `\` for a `/`, and follows `..` out of the container, also with percent signs. A byte that is no letter it refuses,
+// and here it could end a line of what a link signs. What else it does not take it says itself.
+positional fn is_blob(name: [u8]) -> bool {
+  return name != ""
+      and not any(for c in name { c < ' ' or c == 127 })
+      and not Texts.ends_with(text = name, end = ".")
+      and Texts.find(text = name, part = "./") == none
+      and Texts.find(text = name, part = "\\") == none
+}
+
+example {
+  is_container("$root") and is_container("$web") and is_container("a-b") and is_container("a1b")
+  for bad in stack(["", "ab", "a--b", "-ab", "ab-", "a$b", "ABC", "a.b", "a/b", "$other"]) { not is_container(bad) }
+  let long = stack([u8; 64])
+  for i in 0..length(long) { long[i] = 'a' }
+  is_container(long[0..63]) and not is_container(long)
+  for good in stack(["folder/é + 100%", "a//b", "a/", "/a", "a/%2e%2e/b", ".hidden", "a/.b/..c", " a "]) {
+    is_blob(good)
+  }
+  for bad in stack(["", ".", "..", "./x", "../open/x", "a/../b", "x/./b", "a.", "a./b", "a\\b", "a\nb"]) {
+    not is_blob(bad)
+  }
+}
+
+positional fn is_here(host: [u8]) -> bool {
+  return host == "127.0.0.1" or host == "::1" or Texts.is_same_word(a = host, b = "localhost")
+}
+
+// The name of the account in a host of Azure, or an empty text for every other host. As `UriExtensions` of the .NET SDK
+// does it, but only for whole hosts: `-secondary`, and `-ipv6` or `-dualstack` behind it, are not of the name.
+positional fn account_in(host: [u8]) -> [u8] {
+  let r = stack(Texts.Cursor(rest = host))
+  var name = r.read_part('.')
+  // "Azure DNS zone endpoints" have a zone in between, such as `z01`.
+  if Texts.starts_with(text = r.rest, front = "z") and Texts.ends_with(text = r.rest, end = ".storage.azure.net") {
+    let _ = r.read_part('.')
+  }
+  if not any(for own in stack([
+    "blob.core.windows.net",
+    "blob.core.usgovcloudapi.net",
+    "blob.core.chinacloudapi.cn",
+    "blob.storage.azure.net",
+  ]) {
+    r.rest == own
+  }) {
+    return ""
+  }
+  for end in stack(["-ipv6", "-dualstack", "-secondary"]) {
+    if Texts.ends_with(text = name, end = end) { name = name[0..length(name) - length(end)] else name }
+  }
+  return name
+}
+
+example {
+  for host in stack([
+    "abc.blob.core.windows.net",
+    "abc-secondary.blob.core.windows.net",
+    "abc-ipv6.blob.core.windows.net",
+    "abc-secondary-dualstack.blob.core.windows.net",
+    "abc.blob.core.usgovcloudapi.net",
+    "abc.blob.core.chinacloudapi.cn",
+    "abc.z01.blob.storage.azure.net",
+  ]) {
+    account_in(host) == "abc"
+  }
+  for host in stack([
+    "abc.example.com",
+    "abc.blob.example.com",
+    "abc.azurefd.net",
+    "abc.blob.core.windows.net.example.com",
+    "abc.x.blob.core.windows.net",
+    "blob.core.windows.net",
+    "10.0.0.1",
+    "localhost",
+  ]) {
+    account_in(host) == ""
+  }
+}
+
+// ---- The container
+
 struct Service {
   endpoint: [u8]             // Without a `/` at its end.
   origin: [u8]
-  account: [u8]
+  account: [u8]              // Empty if nobody says it.
   container: [u8]
   who: Credentials.Credential
 }
 
-/// Opens [container] at [endpoint], such as `https://<account>.blob.core.windows.net`, with [who]. A stand-in of a test
-/// has the account in the path: `http://127.0.0.1:10000/<account>`.
+/// What the address of an endpoint may leave open.
+export struct Options {
+  /// The name of the storage account, for links. Else that of a host of Azure's own.
+  account: [u8] = ""
+}
+
+/// Opens [container] at [endpoint] with [who]. The endpoint is an address with TLS, without the container. A path in it
+/// stands before that of the container. A stand-in on this machine, such as Azurite, can do without TLS and has the
+/// account in the path: `http://127.0.0.1:10000/<account>`.
+///
+/// It asks nobody and lies in the memory of the job, as a server opens one for each caller. So it is over with
+/// [Jobs.begin] and [Jobs.close].
 export positional fn open(
   j: &Jobs.Job,
   to: &Storage.Box,
   endpoint: [u8],
   container: [u8],
   who: &Credentials.Credential,
+  options: &Options,
 ) -> bool {
   j.clear()
   to = Storage.Box()
-  var base = endpoint
-  while Texts.ends_with(text = base, end = "/") bound greatest(u32) { base = base[0..sat(length(base) - 1)] }
+  let base = if Texts.ends_with(text = endpoint, end = "/") then endpoint[0..sat(length(endpoint) - 1)] else endpoint
   let url = stack(Urls.Url)
-  if not Urls.read(text = base, to = &url) or not Trusted.may_go(&url) or url.query != "" or url.fragment != "" {
+  if not Urls.read(text = base, to = &url) or any(for c in base { c == '?' or c == '#' }) {
+    return j.fail(.wrong, ["blob storage: the endpoint is an address like `https://<account>.blob.core.windows.net`"])
+  }
+  if not Urls.has_scheme(url = &url, scheme = "https")
+      and not (Urls.has_scheme(url = &url, scheme = "http") and is_here(url.host)) {
+    return j.fail(.wrong, ["`", url.host, "`: nothing goes without TLS, but to a stand-in on this machine"])
+  }
+  let known = account_in(url.host)
+  if known != "" and url.path != "" {
+    return j.fail(.wrong, ["`", url.host, "`: the endpoint of an account has no path, and the container goes extra"])
+  }
+  if not is_container(container) {
     return j.fail(
       .wrong,
-      ["blob storage: `", HttpRequests.host_of(endpoint), "` is no address with `https` of an account"],
+      ["`", container, "` is no name of a container: it has 3 to 63 small letters, digits and single `-` between them"],
     )
   }
-  // Letters, digits and single hyphens, or one of the names that the service has for itself.
-  let is_name = length(container) >= 3
-      and length(container) <= 63
-      and all(for c in container { (c >= 'a' and c <= 'z') or Texts.is_digit(c = c) or c == '-' or c == '$' })
-  if not is_name { return j.fail(.wrong, ["blob storage: `", container, "` is no name of a container"]) }
-  let is_near = Trusted.is_near(url.host)
-  let account = if is_near then Texts.nth_part(url.path, '/', 1) else Texts.nth_part(url.host, '.', 0)
-  let room = &j.base_of()[0].room
+  let account = if options.account != "" then options.account
+      else if is_here(url.host) then Texts.nth_part(url.path, '/', 1)
+      else known
+  let room = &j.room
   let own: &[Service] = room.copy(stack([
     Service(
       endpoint = room.copy(base),
@@ -82,8 +223,16 @@ export positional fn open(
       who = who,
     )
   ]))
-  to = Storage.Box(name = room.copy(container), does = u64(address(act)), own = u64(address(own)))
-  return not room.short or j.short()
+  if room.short { return j.short() }
+  to = Storage.Box(name = own[0].container else "", does = u64(address(act)), own = u64(address(own)))
+  return true
+}
+
+// The service behind [box], or nothing once the job says that it is another one.
+positional fn service_of(j: &Jobs.Job, box: &Storage.Box) -> &[Service] {
+  if box.does == u64(address(act)) { return view_from_pointer(&[Service], ptr(box.own), 1) }
+  let _ = j.fail(.wrong, ["this is no container of Blob Storage"])
+  return []
 }
 
 fn act(job: ptr, own: ptr, act: u32, call: ptr) -> u32 {
@@ -91,20 +240,24 @@ fn act(job: ptr, own: ptr, act: u32, call: ptr) -> u32 {
   let s = &view_from_pointer(&[Service], own, 1)[0]
   let c = &Storage.call_at(call)[0]
   let wanted = Storage.Act(act) else { return 0 }
+  if c.how.version != "" and wanted != .get and wanted != .look and wanted != .remove {
+    let _ = j.fail(.wrong, ["blob storage: a version can be read and deleted, and nothing else"])
+    return 0
+  }
   let is_done = match wanted {
     put { put(&j, &s, &c) }
     get { get(&j, &s, &c) }
     look { look(&j, &s, &c) }
     list { list(&j, &s, &c) }
-    remove { remove(&j, &s, &c) }
+    remove { delete_blob(&j, &s, &c, "") }
     note { note(&j, &s, &c) }
     make { make(&j, &s) }
     begin { begin(&j, &c) }
     part { stage(&j, &s, &c) }
     finish { finish(&j, &s, &c) }
-    drop { true }
     link { link(&j, &s, &c) }
   }
+  if j.room.short { let _ = j.short() return 0 }
   return if is_done then 1 else 0
 }
 
@@ -147,7 +300,7 @@ positional fn prepare(j: &Jobs.Job, q: &Sent, what: [u8], method: [u8], url: [u8
   q.request.message.url = url
   q.request.message.body = body
   q.request.message.sends_zero_length = method == "PUT" or method == "POST"
-  put_header(&j, &q, "x-ms-version", AzureSignatures.version)
+  put_header(&j, &q, "x-ms-version", BlobLinks.version)
 }
 
 positional fn put_header(j: &Jobs.Job, q: &Sent, name: [u8], value: [u8]) {
@@ -157,29 +310,40 @@ positional fn put_header(j: &Jobs.Job, q: &Sent, name: [u8], value: [u8]) {
 positional fn put_conditions(j: &Jobs.Job, q: &Sent, how: &Storage.How) {
   put_header(&j, &q, "If-Match", how.if_match)
   put_header(&j, &q, "If-None-Match", how.if_none_match)
+  let method = q.request.message.method
+  // A second try behind a lost answer would meet the blob that the first one wrote, and call it somebody else's.
+  q.request.is_once = (how.if_match != "" or how.if_none_match != "") and method != "GET" and method != "HEAD"
 }
 
 positional fn put_metadata(j: &Jobs.Job, q: &Sent, how: &Storage.How) -> bool {
-  for one in how.metadata {
+  let metadata = how.metadata
+  for i in 0..length(metadata) {
+    let one = metadata[i]
     let is_name = one.name != ""
         and not Texts.is_digit(c = one.name[0] else '0')
         and all(for c in one.name { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '_' })
-    if not is_name or any(for c in one.value { c < ' ' or c >= 127 }) {
+    if not is_name or one.value != Texts.trimmed(one.value) or any(for c in one.value { c < ' ' or c >= 127 }) {
       return j.fail(
         .wrong,
-        ["blob storage: `", one.name, "` cannot be metadata: a name has letters, digits and `_`, and a value is ASCII"],
+        [
+          "the metadata `", one.name,
+          "`: a name has letters, digits and `_` and no digit in front, and a value is ASCII without a blank at its ends"
+        ],
       )
     }
-    j.room.push(&q.headers, Http.Header(name = j.room.joined(["x-ms-meta-", one.name]), value = one.value))
+    if any(for before in metadata[0..i] { Texts.is_same_word(a = before.name, b = one.name) }) {
+      return j.fail(.wrong, ["the metadata `", one.name, "` is there twice"])
+    }
+    j.room.push(&q.headers, Http.Header(name = j.room.joined([metadata_prefix, one.name]), value = one.value))
   }
   return true
 }
 
 // The CRC-64 of a body in Base64, its lowest byte first.
 positional fn sum_of(j: &Jobs.Job, bytes: [u8]) -> [u8] {
-  let sum = stack([u8; 8])
+  let sum = stack([u8; size(u64)])
   store(u64, sum, Crcs.of(data = bytes, kind = .crc64nvme))
-  let to: &[u8] = j.room.zeros(12)
+  let to: &[u8] = j.room.zeros(Base64.encoded_length(length(sum), .plain))
   return Base64.encode(bytes = sum, to = &to, form = .plain) else ""
 }
 
@@ -189,18 +353,43 @@ positional fn send(j: &Jobs.Job, s: &Service, q: &Sent) -> bool {
   q.request.headers = q.headers.used()
   let want = stack(Credentials.Want(scope = scope, origin = s.origin))
   if not Credentials.send(&j, &s.who, &want, &q.request, &q.response) { return false }
-  if q.response.status < 300 { return true }
+  if q.response.status >= 200 and q.response.status < 300 { return true }
   let d = stack(Xml.Document)
-  let is_read = q.response.body != "" and d.read(q.response.body, &j.room)
+  let is_read = q.response.body != "" and d.read(q.response.body, &j.room) and d.name_of(0) == "Error"
   let told = HttpRequests.header(&q.response, "x-ms-error-code")
   let code = if told != "" then told else if is_read then d.text_of(0, "Code") else ""
-  let _ = HttpRequests.fail_with_status(&j, &q.response, q.what, code, if is_read then d.text_of(0, "Message") else "")
-  if code == "AuthorizationPermissionMismatch" {
-    j.add(" (the principal has no role that lets it do that here, or a condition of its role does not hold for this name)")
-  } else if code == "AuthorizationFailure" or code == "PublicAccessNotPermitted" {
-    j.add(" (the network rules of the account may keep this machine out, or the signature is not good for that)")
+  let all = stack(Lists.List(u8))
+  if is_read {
+    // Behind the message stands what it is about, in an element of its own.
+    for name in stack(["Message", "AuthenticationErrorDetail", "HeaderName", "QueryParameterName"]) {
+      let text = Texts.nth_part(d.text_of(0, name), '\n', 0)
+      if text != "" { for part in stack([if all.count > 0 then " " else "", text]) { j.room.push_all(&all, part) } }
+    }
   }
+  let _ = HttpRequests.fail_with_status(&j, &q.response, q.what, code, all.used())
+  if code == "" and HttpRequests.header(&q.response, "x-ms-request-id") == "" {
+    // Front Door answers 404 with a page of its own until all of it knows a route. A blob is not gone by that.
+    if j.why == .absent { j.why = .unreachable }
+    j.add(": no answer of the account, but of what stands before it")
+    return false
+  }
+  j.add(if BlobLinks.is_over(&j, &s.who) then ": the link is over, so ask whoever made it for another one"
+      else advice(code))
   return false
+}
+
+// What to do about a mistake, where the service does not say it.
+positional fn advice(code: [u8]) -> [u8] {
+  if code == "SnapshotsPresent" { return ": `AzureBlobs.remove_with_snapshots` deletes both" }
+  if code == "LeaseIdMissing" { return ": somebody has a lease on it, which ends by itself or by a release" }
+  if code == "InvalidBlockList" { return ": somebody else wrote this blob meanwhile, so the upload has to begin again" }
+  if code == "AuthorizationPermissionMismatch" {
+    return ": the principal has no role that lets it do that here, or a condition of its role does not hold for this name"
+  }
+  if code == "AuthorizationFailure" {
+    return ": the network rules of the account may keep this machine out, or the signature is not good for that"
+  }
+  return ""
 }
 
 positional fn text_after(text: [u8], front: [u8]) -> [u8] {
@@ -217,32 +406,46 @@ positional fn describe(j: &Jobs.Job, response: &HttpRequests.Response, t: &Stora
   t.version = HttpRequests.header(&response, "x-ms-version-id")
   let all = stack(Lists.List(Storage.Pair))
   for one in response.headers {
-    let name = text_after(one.name, "x-ms-meta-")
+    let name = text_after(one.name, metadata_prefix)
     if name != "" { j.room.push(&all, Storage.Pair(name = name, value = one.value)) }
   }
   t.metadata = all.used()
 }
 
-positional fn is_named(j: &Jobs.Job, c: &Storage.Call) -> bool {
-  return c.name != "" or j.fail(.wrong, ["blob storage: a blob needs a name"])
+positional fn kind_of(how: &Storage.How) -> [u8] { return if how.kind == "" then binary else how.kind }
+
+// Fills the thing of [c] with what [response] and the call say of [bytes] bytes that were written.
+positional fn describe_written(j: &Jobs.Job, response: &HttpRequests.Response, c: &Storage.Call, bytes: u64) {
+  let t = &Storage.thing_of(&c)[0]
+  describe(&j, &response, &t)
+  t.size = bytes
+  t.kind = kind_of(&c.how)
+  t.metadata = c.how.metadata
+}
+
+positional fn is_named(j: &Jobs.Job, name: [u8]) -> bool {
+  return is_blob(name)
+      or j.fail(
+        .wrong,
+        [
+          "`", name,
+          "` is no name of a blob here: it is empty, or has a line break, a `\\`, or a dot at its end or before a `/`, for which the service takes another one"
+        ],
+      )
 }
 
 // ---- What the service does
 
 positional fn put(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
-  if not is_named(&j, &c) { return false }
+  if not is_named(&j, c.name) { return false }
   let q = stack(Sent)
   prepare(&j, &q, "putting a blob", "PUT", address_of(&j, &s, c.name, ""), c.bytes)
   put_header(&j, &q, "x-ms-blob-type", "BlockBlob")
-  put_header(&j, &q, "x-ms-blob-content-type", if c.how.kind == "" then "application/octet-stream" else c.how.kind)
-  put_header(&j, &q, "x-ms-content-crc64", sum_of(&j, c.bytes))
+  put_header(&j, &q, kind_header, kind_of(&c.how))
+  put_header(&j, &q, checksum, sum_of(&j, c.bytes))
   put_conditions(&j, &q, &c.how)
   if not put_metadata(&j, &q, &c.how) or not send(&j, &s, &q) { return false }
-  let t = &Storage.thing_of(&c)[0]
-  describe(&j, &q.response, &t)
-  t.size = length(c.bytes)
-  t.kind = c.how.kind
-  t.metadata = c.how.metadata
+  describe_written(&j, &q.response, &c, length(c.bytes))
   return true
 }
 
@@ -251,7 +454,7 @@ positional fn version_query(j: &Jobs.Job, how: &Storage.How) -> [u8] {
 }
 
 positional fn get(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
-  if not is_named(&j, &c) { return false }
+  if not is_named(&j, c.name) { return false }
   if length(c.into) == 0 {
     c.got = 0
     return look(&j, &s, &c)
@@ -259,17 +462,30 @@ positional fn get(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   let q = stack(Sent)
   prepare(&j, &q, "reading a blob", "GET", address_of(&j, &s, c.name, version_query(&j, &c.how)), "")
   let last: u64 = c.from + (length(c.into) - 1) else greatest(u64)
-  put_header(&j, &q, "x-ms-range", j.room.joined(["bytes=", j.room.decimal(c.from), "-", j.room.decimal(last)]))
+  // And not `x-ms-range`: Front Door with a rule for its cache answers that with all of the blob, or with a 502.
+  put_header(&j, &q, "Range", j.room.joined(["bytes=", j.room.decimal(c.from), "-", j.room.decimal(last)]))
   put_conditions(&j, &q, &c.how)
   q.request.into = c.into
   let is_there = send(&j, &s, &q)
   if not Storage.take_range(&j, &c, &q.response, is_there, "reading a blob") { return false }
-  if is_there { describe(&j, &q.response, &Storage.thing_of(&c)[0]) }
+  if not is_there { return true }
+  describe(&j, &q.response, &Storage.thing_of(&c)[0])
+  return is_as_wanted(&j, &q, &c.how)
+}
+
+// Whether the blob that [q] was answered with is the one that the conditions of [how] want. Front Door with a rule for
+// its cache takes the conditions of a read away and says nothing of it, so a download could be made of two blobs.
+positional fn is_as_wanted(j: &Jobs.Job, q: &Sent, how: &Storage.How) -> bool {
+  let tag = HttpRequests.header(&q.response, "ETag")
+  if how.if_match != "" and how.if_match != "*" and tag != how.if_match {
+    return j.fail(.unmet, [q.what, ": the blob is another one than the condition wants"])
+  }
+  if tag != "" and tag == how.if_none_match { return j.fail(.unchanged, [q.what, ": the blob is still the same"]) }
   return true
 }
 
 positional fn look(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
-  if not is_named(&j, &c) { return false }
+  if not is_named(&j, c.name) { return false }
   let q = stack(Sent)
   prepare(&j, &q, "looking at a blob", "HEAD", address_of(&j, &s, c.name, version_query(&j, &c.how)), "")
   put_conditions(&j, &q, &c.how)
@@ -280,7 +496,7 @@ positional fn look(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   t.size = Texts.parse_u64(text = HttpRequests.header(&q.response, "Content-Length")) else {
     return j.fail(.failed, ["looking at a blob: the service does not say how large it is"])
   }
-  return true
+  return is_as_wanted(&j, &q, &c.how)
 }
 
 // The text of a name in a list. One that XML cannot hold stands there with percent signs, and says so.
@@ -288,34 +504,36 @@ positional fn listed_name(j: &Jobs.Job, d: &Xml.Document, at: u32) -> [u8] {
   let node = d.nodes.get(d.child(at, "Name")) else Xml.Node()
   if Texts.find(text = node.attributes, part = "Encoded=\"true\"") == none { return node.text }
   let to: &[u8] = j.room.zeros(length(node.text))
-  return Urls.decode(text = node.text, form = false, to = &to) else node.text
+  return Urls.decode(text = node.text, form = false, to = &to) else ""
 }
 
 positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   let page = &Storage.page_of(&c)[0]
   let query = stack(Lists.List(u8))
   j.room.push_all(&query, "restype=container&comp=list&maxresults=")
-  j.room.push_number(&query, if page.most == 0 then 1000 else min(page.most, 5000))
-  if page.prefix != "" { for text in stack(["&prefix=", encoded(&j, page.prefix)]) { j.room.push_all(&query, text) } }
-  if page.delimiter != "" {
-    for text in stack(["&delimiter=", encoded(&j, page.delimiter)]) { j.room.push_all(&query, text) }
+  j.room.push_number(&query, if page.most == 0 then page_size else page.most)
+  for one in stack([
+    Storage.Pair(name = "&prefix=", value = page.prefix),
+    Storage.Pair(name = "&delimiter=", value = page.delimiter),
+    Storage.Pair(name = "&marker=", value = page.marker)
+  ]) {
+    if one.value == "" { continue }
+    j.room.push_all(&query, one.name)
+    j.room.push_all(&query, encoded(&j, one.value))
   }
-  if page.marker != "" { for text in stack(["&marker=", encoded(&j, page.marker)]) { j.room.push_all(&query, text) } }
   let q = stack(Sent)
   prepare(&j, &q, "listing a container", "GET", address_of(&j, &s, "", query.used()), "")
-  q.request.most = 1 << 26
+  q.request.most = longest_list
   if not send(&j, &s, &q) { return false }
   let d = stack(Xml.Document)
-  if not d.read(q.response.body, &j.room) or d.name_of(0) != "EnumerationResults" {
-    return j.fail(.failed, ["listing a container: the answer is no list"])
-  }
-  let blobs = d.child(0, "Blobs")
-  var at = blobs
+  let is_read = d.read(q.response.body, &j.room)
+  let blobs = if is_read and d.name_of(0) == "EnumerationResults" then d.child(0, "Blobs") else Xml.nowhere
+  if blobs == Xml.nowhere { return j.fail(.failed, ["listing a container: the answer is no list"]) }
   // Blobs and folders stand among each other in the order of their names.
   let all = d.nodes.used()
-  let end = (d.nodes.get(blobs) else Xml.Node()).end
-  at = blobs + 1 else { return true }
-  while blobs != Xml.nowhere and at < end bound greatest(u32) {
+  let end = (all[blobs] else Xml.Node()).end
+  var at = blobs + 1
+  while at < end bound greatest(u32) {
     let one = all[at] else { break }
     if one.name == "BlobPrefix" {
       j.room.push(&page.things, Storage.Thing(name = listed_name(&j, &d, at), is_folder = true))
@@ -328,29 +546,45 @@ positional fn list(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
           name = listed_name(&j, &d, at),
           size = Texts.parse_u64(text = d.text_of(known, "Content-Length")) else 0,
           // A list has the tags without the quotes that a header has.
-          etag = if Texts.starts_with(text = tag, front = "\"") then tag else j.room.joined(["\"", tag, "\""]),
+          etag = if tag == "" or Texts.starts_with(text = tag, front = "\"") then tag
+              else j.room.joined(["\"", tag, "\""]),
           modified = Dates.read_http(text = d.text_of(known, "Last-Modified")) else 0,
           kind = d.text_of(known, "Content-Type"),
           version = d.text_of(at, "VersionId"),
+          // An account with a hierarchical namespace lists each folder as a blob without bytes too.
+          is_folder = d.text_of(known, "ResourceType") == "directory",
         ),
       )
     }
     at = max(one.end, at + 1) else { break }
   }
-  page.marker = j.room.copy(d.text_of(0, "NextMarker"))
+  page.marker = d.text_of(0, "NextMarker")
   return not j.room.short or j.short()
 }
 
-positional fn remove(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
-  if not is_named(&j, &c) { return false }
+positional fn delete_blob(j: &Jobs.Job, s: &Service, c: &Storage.Call, snapshots: [u8]) -> bool {
+  if not is_named(&j, c.name) { return false }
   let q = stack(Sent)
   prepare(&j, &q, "deleting a blob", "DELETE", address_of(&j, &s, c.name, version_query(&j, &c.how)), "")
+  put_header(&j, &q, "x-ms-delete-snapshots", snapshots)
   put_conditions(&j, &q, &c.how)
   return send(&j, &s, &q)
 }
 
+/// Takes the blob [name] away together with its snapshots, while [Storage.remove] is refused as long as there are some
+/// (`SnapshotsPresent`). It says `true` as well if there was none.
+export positional fn remove_with_snapshots(j: &Jobs.Job, box: &Storage.Box, name: [u8], how: &Storage.How) -> bool {
+  j.clear()
+  let s = &service_of(&j, &box)[0] else { return false }
+  let c = stack(Storage.Call(name = name, how = how, link = Storage.Link(may = Storage.May(0))))
+  if delete_blob(&j, &s, &c, "include") { return true }
+  if Jobs.code(&j) != "BlobNotFound" { return false }
+  j.clear()
+  return true
+}
+
 positional fn note(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
-  if not is_named(&j, &c) { return false }
+  if not is_named(&j, c.name) { return false }
   let q = stack(Sent)
   prepare(&j, &q, "noting metadata", "PUT", address_of(&j, &s, c.name, "comp=metadata"), "")
   put_conditions(&j, &q, &c.how)
@@ -365,6 +599,7 @@ positional fn make(j: &Jobs.Job, s: &Service) -> bool {
   let q = stack(Sent)
   prepare(&j, &q, "making a container", "PUT", address_of(&j, &s, "", "restype=container"), "")
   if send(&j, &s, &q) { return true }
+  // One that is being deleted is a 409 as well.
   if Jobs.code(&j) != "ContainerAlreadyExists" { return false }
   j.clear()
   return true
@@ -373,8 +608,14 @@ positional fn make(j: &Jobs.Job, s: &Service) -> bool {
 // ---- In blocks
 
 positional fn begin(j: &Jobs.Job, c: &Storage.Call) -> bool {
-  if not is_named(&j, &c) { return false }
-  let bytes = stack([u8; 8])
+  if not is_named(&j, c.name) { return false }
+  if c.size > largest_block * most_blocks {
+    return j.fail(.wrong, ["blob storage: a blob has at most 50000 blocks of 4000 MiB"])
+  }
+  // What is wrong with the metadata is said here and not behind the last block.
+  if not put_metadata(&j, &stack(Sent), &c.how) { return false }
+  // Two uploads of one name at a time must not take the blocks of each other.
+  let bytes = stack([u8; Uuids.size_of_bytes])
   if not j.random(bytes) { return false }
   c.upload = j.room.hex(bytes)
   return true
@@ -382,152 +623,223 @@ positional fn begin(j: &Jobs.Job, c: &Storage.Call) -> bool {
 
 // All names of the blocks of a blob have to be of one length.
 positional fn block_name(j: &Jobs.Job, upload: [u8], number: u32) -> [u8] {
-  let text = j.room.joined([upload, Texts.padded(number, 6, &stack([u8; Texts.longest_number]))])
+  let text = j.room.joined([upload, Texts.padded(number, 5, &stack([u8; Texts.longest_number]))])
   let to: &[u8] = j.room.zeros(Base64.encoded_length(length(text), .plain))
   return Base64.encode(bytes = text, to = &to, form = .plain) else ""
 }
 
 positional fn stage(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
-  let id = block_name(&j, c.upload, c.number)
-  let query = j.room.joined(["comp=block&blockid=", encoded(&j, id)])
+  let query = j.room.joined(["comp=block&blockid=", encoded(&j, block_name(&j, c.upload, c.number))])
   let q = stack(Sent)
   prepare(&j, &q, "putting a block", "PUT", address_of(&j, &s, c.name, query), c.bytes)
-  put_header(&j, &q, "x-ms-content-crc64", sum_of(&j, c.bytes))
-  if not send(&j, &s, &q) { return false }
-  c.part = Storage.Part(number = c.number, id = id)
-  return true
+  put_header(&j, &q, checksum, sum_of(&j, c.bytes))
+  return send(&j, &s, &q)
 }
 
 positional fn finish(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
   let body = stack(Lists.List(u8))
   j.room.push_all(&body, "<?xml version=\"1.0\" encoding=\"utf-8\"?><BlockList>")
-  for one in c.parts { Xml.put_element(&j.room, &body, "Latest", one.id) }
+  // `Latest` and not `Uncommitted`: if the answer is lost, a second try finds the blocks in the blob that the first one
+  // made. No other upload has blocks of these names.
+  for number in 1..=c.number { Xml.put_element(&j.room, &body, "Latest", block_name(&j, c.upload, number)) }
   j.room.push_all(&body, "</BlockList>")
   let q = stack(Sent)
   prepare(&j, &q, "putting the blocks together", "PUT", address_of(&j, &s, c.name, "comp=blocklist"), body.used())
-  put_header(&j, &q, "x-ms-blob-content-type", if c.how.kind == "" then "application/octet-stream" else c.how.kind)
-  put_header(&j, &q, "x-ms-content-crc64", sum_of(&j, body.used()))
+  put_header(&j, &q, kind_header, kind_of(&c.how))
+  put_header(&j, &q, checksum, sum_of(&j, body.used()))
   put_conditions(&j, &q, &c.how)
   if not put_metadata(&j, &q, &c.how) or not send(&j, &s, &q) { return false }
-  let t = &Storage.thing_of(&c)[0]
-  describe(&j, &q.response, &t)
-  t.size = c.size
-  t.kind = c.how.kind
-  t.metadata = c.how.metadata
+  describe_written(&j, &q.response, &c, c.size)
   return true
 }
 
 // ---- A link
 
-const longest_link: u32 = 7 * 86400
-
-// What a job says where [AzureSignatures.signed] made nothing and had memory.
-const no_key: [u8] = "a link: the key that signs it is no Base64"
-
-// The letters of what a link lets do, in the order that the service wants.
-positional fn letters(j: &Jobs.Job, may: Storage.May, has_name: bool) -> [u8] {
-  let none_said = may == Storage.May(0)
+// The letters of what a link lets do.
+positional fn letters(j: &Jobs.Job, may: Storage.May) -> [u8] {
+  let own = if may == Storage.May(0) then Storage.May.read else may
   return j.room.joined([
-    if none_said or may & .read != Storage.May(0) then "r" else "", if may & .write != Storage.May(0) then "cw" else "",
-    if may & .delete != Storage.May(0) then "d" else "",
-    if may & .list != Storage.May(0) and not has_name then "l" else ""
+    if own & .read != Storage.May(0) then "r" else "", if own & .write != Storage.May(0) then "cw" else "",
+    if own & .delete != Storage.May(0) then "d" else "", if own & .list != Storage.May(0) then "l" else ""
   ])
 }
 
 positional fn link(j: &Jobs.Job, s: &Service, c: &Storage.Call) -> bool {
-  let now = j.now()
   let wanted = &c.link
-  let life = min(if wanted.seconds == 0 then 3600 else wanted.seconds, longest_link)
-  let terms = stack(AzureSignatures.Terms(
+  if c.name != "" and wanted.may & .list != Storage.May(0) {
+    return j.fail(.wrong, ["a link: only one for all of the container can list it"])
+  }
+  // A second time if the service has shown that the clock of this machine is wrong.
+  for _ in 0..2 {
+    let ahead = j.base_of()[0].ahead
+    let terms = stack(BlobLinks.Terms(
+      name = c.name,
+      permissions = letters(&j, wanted.may),
+      expiry = sat(j.now() + (if wanted.seconds == 0 then hour else wanted.seconds)),
+      addresses = wanted.addresses,
+      version = wanted.version,
+      correlation = wanted.correlation,
+    ))
+    c.url = signed_address(&j, &s, &terms)
+    if j.base_of()[0].ahead == ahead { break }
+    j.clear()
+  }
+  return Secrets.is_there(c.url)
+}
+
+/// Returns the address of the blob, the folder or the container that [terms] say, signed by the principal of [box] (a
+/// user delegation SAS). [Storage.link] does the same for what is asked for most. Without an expiry it holds for an
+/// hour, and it ends within seven days. An empty secret once the job says why not.
+export positional fn delegated_link(j: &Jobs.Job, box: &Storage.Box, terms: &BlobLinks.Terms) -> Secrets.Secret {
+  j.clear()
+  let s = &service_of(&j, &box)[0] else { return Secrets.Secret() }
+  let own = stack(terms)
+  if own.expiry == 0 { own.expiry = sat(max(j.now(), own.start) + hour) }
+  return signed_address(&j, &s, &own)
+}
+
+// Signs [t] for the account, and returns its address at the endpoint.
+positional fn signed_address(j: &Jobs.Job, s: &Service, t: &BlobLinks.Terms) -> Secrets.Secret {
+  // Every principal has a token, which goes as it is. A link and nobody have something else, and neither can sign.
+  if s.who.applies != 0 {
+    let _ = j.fail(
+      .wrong,
+      [
+        "a link is signed by a principal, and this container is open by `", s.who.name,
+        "`: open it with the credential of a user, an application or a managed identity"
+      ],
+    )
+    return Secrets.Secret()
+  }
+  if s.account == "" {
+    let _ = j.fail(
+      .wrong,
+      ["a link is signed for the account, and the endpoint does not name it: say it in `AzureBlobs.Options.account`"],
+    )
+    return Secrets.Secret()
+  }
+  if t.name != "" and not is_named(&j, t.name) { return Secrets.Secret() }
+  let now = j.now()
+  if not BlobLinks.check(&j, &t, now) { return Secrets.Secret() }
+  let d = stack(BlobLinks.DelegationKey)
+  if not delegation(&j, &s, now, t.expiry, &d) { return Secrets.Secret() }
+  let at = stack(BlobLinks.Place(
     account = s.account,
     container = s.container,
-    blob = c.name,
-    permissions = letters(&j, wanted.may, c.name != ""),
-    expiry = sat(now + life),
-    addresses = wanted.addresses,
     is_open = Texts.starts_with(text = s.origin, front = "http:"),
-    version_id = wanted.version,
-    correlation = wanted.correlation,
   ))
-  let key = stack(Secrets.Secret)
-  let account = AzureSignatures.key_of(&s.who, &key)
-  let d = stack(AzureSignatures.Delegation)
-  if account == "" and not delegation(&j, &s, now, terms.expiry, &d) { return false }
-  terms.expiry = min(terms.expiry, Dates.read_rfc3339(text = d.expiry) else terms.expiry)
-  let pairs = AzureSignatures.signed(&j, &terms, &d, if account != "" then Secrets.reveal(key) else d.value)
-  if pairs == "" { return if j.room.short then j.short() else j.fail(.wrong, [no_key]) }
-  c.url = address_of(&j, &s, c.name, pairs)
-  if wanted.version != "" { c.url = j.room.joined([c.url, "&versionid=", encoded(&j, wanted.version)]) }
-  return not j.room.short or j.short()
+  let pairs = BlobLinks.sign(&j, &at, &t, &d)
+  if not Secrets.is_there(pairs) { return Secrets.Secret() }
+  let url = address_of(&j, &s, t.name, Secrets.reveal(pairs))
+  if j.room.short {
+    let _ = j.short()
+    return Secrets.Secret()
+  }
+  return Secrets.lying(url)
 }
 
-/// Returns the address of the blob or the container that [terms] say, with a signature by the principal of [box] in it
-/// (a user delegation SAS), for what [Storage.link] has no word for: a start, whom the service takes for the one who
-/// asks ([AzureSignatures.Terms.agent]), or the only user who may take it. The account and the container are those of
-/// [box], and it ends after seven days at the latest. An empty text once the job says why not.
-export positional fn delegated_link(j: &Jobs.Job, box: &Storage.Box, terms: &AzureSignatures.Terms) -> [u8] {
-  j.clear()
-  if box.does != u64(address(act)) {
-    let _ = j.fail(.wrong, ["a link: the box is none of Blob Storage"])
-    return ""
-  }
-  let s = &view_from_pointer(&[Service], ptr(box.own), 1)[0]
-  let now = j.now()
-  let own = stack(terms)
-  own.account = s.account
-  own.container = s.container
-  own.expiry = min(if terms.expiry == 0 then sat(now + 3600) else terms.expiry, sat(now + longest_link))
-  own.is_open = Texts.starts_with(text = s.origin, front = "http:")
-  let d = stack(AzureSignatures.Delegation)
-  if not delegation(&j, &s, now, own.expiry, &d) { return "" }
-  own.expiry = min(own.expiry, Dates.read_rfc3339(text = d.expiry) else own.expiry)
-  let pairs = AzureSignatures.signed(&j, &own, &d, d.value)
-  if pairs == "" {
-    let _ = if j.room.short then j.short() else j.fail(.wrong, [no_key])
-    return ""
-  }
-  return address_of(&j, &s, own.blob, pairs)
-}
-
-// Gets the key of a user delegation for this account, a kept one if that holds until [until]. The role of the principal
-// has to allow `generateUserDelegationKey` on the account, which is more than a role on a container.
-positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &AzureSignatures.Delegation) -> bool {
-  let want = stack(Credentials.Want(scope = "user delegation key", origin = s.origin))
-  let name = Credentials.name_of(&s.who, &want, s.origin)
+// Gets the key of a user delegation for this account, a kept one if that holds until [until].
+//
+// A key begins in the past, by as much as the .NET SDK advises for clocks that do not agree. It ends seven days after
+// the clock of the service at most, and a second more has it refused, against its page not counted from the start. So
+// it is asked for an hour less, unless a link needs that hour.
+positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &BlobLinks.DelegationKey) -> bool {
+  // The key of a credential tells whose it is. One without a key lives as long as the base, so its address does: a
+  // chain, and a token that the program got elsewhere.
+  let who = &s.who
+  let part = if who.key != "" then "" else j.room.joined([" ", j.room.decimal(who.gives), " ", j.room.decimal(who.own)])
+  let name = Credentials.name_of(
+    &who,
+    &stack(Credentials.Want(scope = "the key of a delegation")),
+    j.room.joined([s.origin, " ", s.account, part]),
+  )
   let kept = stack(Admissions.Grant)
-  if not Credentials.recall(&j, name, &kept) or kept.expires < until {
-    let expiry = min(sat(now + (longest_link - 60)), Dates.seconds_end - 1)
+  let is_kept = Credentials.recall(&j, name, &kept) and kept.expires >= until
+  if not is_kept {
+    let end = min(max(until, sat(now + (BlobLinks.week - hour))), Dates.seconds_end - 1)
+    kept.expires = end
     let body = stack(Lists.List(u8))
-    j.room.push_all(&body, "<?xml version=\"1.0\" encoding=\"utf-8\"?><KeyInfo>")
     let to = stack([u8; Dates.longest])
-    // The clocks of the two need not agree to the second.
-    Xml.put_element(&j.room, &body, "Start", Dates.rfc3339(seconds = min(sat(now - 300), expiry), to = &to))
-    Xml.put_element(&j.room, &body, "Expiry", Dates.rfc3339(seconds = expiry, to = &to))
+    j.room.push_all(&body, "<?xml version=\"1.0\" encoding=\"utf-8\"?><KeyInfo>")
+    Xml.put_element(&j.room, &body, "Start", Dates.rfc3339(seconds = min(sat(now - 15 * 60), end), to = &to))
+    Xml.put_element(&j.room, &body, "Expiry", Dates.rfc3339(seconds = end, to = &to))
     j.room.push_all(&body, "</KeyInfo>")
     let q = stack(Sent)
     let url = j.room.joined([s.endpoint, "/?restype=service&comp=userdelegationkey"])
-    prepare(&j, &q, "getting a user delegation key", "POST", url, body.used())
-    if not send(&j, &s, &q) { return false }
-    let answer = stack(Xml.Document)
-    if not answer.read(q.response.body, &j.room) or answer.text_of(0, "Value") == "" {
-      return j.fail(.failed, ["getting a user delegation key: the answer has none in it"])
+    prepare(&j, &q, "getting the key of a user delegation", "POST", url, body.used())
+    let is_sent = send(&j, &s, &q)
+    learn_clock(&j, &q.response, if is_sent then 5 else 1)
+    if not is_sent {
+      if j.why == .refused {
+        j.add(". The role `Storage Blob Delegator` on the account, and not on the container, gives one")
+      }
+      return false
     }
     kept.value = Secrets.lying(q.response.body)
-    kept.expires = expiry
-    Credentials.remember(&j, name, &kept, false)
   }
   let answer = stack(Xml.Document)
-  if not answer.read(Secrets.reveal(kept.value), &j.room) {
-    return j.fail(.failed, ["a user delegation key cannot be read"])
-  }
-  d = AzureSignatures.Delegation(
+  let is_read = answer.read(Secrets.reveal(kept.value), &j.room)
+  d = BlobLinks.DelegationKey(
     object = answer.text_of(0, "SignedOid"),
     tenant = answer.text_of(0, "SignedTid"),
     start = answer.text_of(0, "SignedStart"),
     expiry = answer.text_of(0, "SignedExpiry"),
     service = answer.text_of(0, "SignedService"),
     version = answer.text_of(0, "SignedVersion"),
-    value = answer.text_of(0, "Value"),
+    value = Secrets.lying(answer.text_of(0, "Value")),
   )
-  return d.object != "" or j.fail(.failed, ["getting a user delegation key: the answer does not say whose it is"])
+  if j.room.short { return j.short() }
+  if not is_read or not Secrets.is_there(d.value) or (Dates.read_rfc3339(text = d.expiry) else 0) < until {
+    return j.fail(.failed, ["the service gave no key of a user delegation that holds as long as the link"])
+  }
+  if not is_kept {
+    // Not in a file, but gone with the sign-out of whoever it is of.
+    let own = stack(who)
+    own.lasts = false
+    Credentials.remember_for(&j, &own, name, &kept)
+  }
+  return true
+}
+
+// Has the clock of all jobs go by that of the service, which wrote [response], if they are [least] seconds apart or
+// more.
+positional fn learn_clock(j: &Jobs.Job, response: &HttpRequests.Response, least: u32) {
+  let theirs = Dates.read_http(text = HttpRequests.header(&response, "Date")) else { return }
+  let off = i64(min(theirs, 1 << 40)) - i64(min(j.now(), 1 << 40))
+  if off > -i64(least) and off < i64(least) { return }
+  let b = &j.base_of()[0]
+  b.lock()
+  b.ahead = sat(b.ahead + off)
+  b.unlock()
+}
+
+/// Opens the container that [link] leads into, with what the link lets do. Returns the name of the blob or the folder
+/// that it is for, or an empty name if it is for all of the container, and `none` once the job says why not. A link to
+/// a version or a snapshot reads that one. [user] goes along: the one that the link is bound to, or
+/// [Credentials.anonymous] with any other link ([BlobLinks.sas]). It is over with the job, as with [open].
+export positional fn open_link(
+  j: &Jobs.Job,
+  to: &Storage.Box,
+  link: Secrets.Secret,
+  user: &Credentials.Credential,
+) -> [u8]? {
+  j.clear()
+  to = Storage.Box()
+  let r = stack(Texts.Cursor(rest = Secrets.reveal(link)))
+  let place = r.read_part('?')
+  let url = stack(Urls.Url)
+  if not Urls.read(text = place, to = &url) or url.fragment != "" {
+    let _ = j.fail(.wrong, ["a link: it is an address with a signature behind a `?`"])
+    return none
+  }
+  let who = stack(Credentials.Credential)
+  if not BlobLinks.sas(&j, &who, Secrets.lying(r.rest), &user) { return none }
+  // A stand-in on this machine has the account ahead of the container.
+  let path = stack(Texts.Cursor(rest = url.path))
+  for _ in 0..if is_here(url.host) then 2 else 1 { let _ = path.read_part('/') }
+  let endpoint = place[0..sat(length(place) - length(path.rest))]
+  let container = path.read_part('/')
+  if not open(&j, &to, endpoint, container, &who, &stack(Options)) { return none }
+  let name: &[u8] = j.room.zeros(length(path.rest))
+  return Urls.decode(text = path.rest, form = false, to = &name)
 }

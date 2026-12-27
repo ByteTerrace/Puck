@@ -6,10 +6,10 @@ input tour: Tour
 export const interval = 30 * 30
 
 /// The outcome stays visible for three seconds between shifts.
-export enum Phase {
-  working
-  won
-  lost
+export enum Phase: u32 {
+  working = 0
+  won = 1
+  lost = 2
 }
 
 /// Starting arrangement of the six sockets.
@@ -25,6 +25,7 @@ export state {
   scene: Scene = .rounds
   seed: u32 = 0
   requested: bool = false
+  fresh: bool = false
   initial: u32 in 0..=12 = 0
   /// Ticks since the start of this shift. Zero tells every owner to reset.
   age: u32 in 0..=18000 = 0
@@ -117,6 +118,7 @@ tick {
       requested = true,
     )
   }
+  fresh = requested
   if requested {
     requested = false
     initial = if scene == .whiteout then 12 else if scene == .knot or scene == .blackout then 2 else 0

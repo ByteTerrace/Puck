@@ -4,6 +4,7 @@ import Http
 import HttpRequests
 import Jobs
 import Lists
+import Secrets
 import Sha256
 import Stands
 import Storage
@@ -31,6 +32,17 @@ export positional fn all(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, doo
   trouble(&r, &j, &box, door)
 }
 
+/// Metadata whose names a service may sort in another order than that of their bytes, and with blanks that it may not
+/// fold.
+export positional fn odd_metadata(j: &Jobs.Job) -> [Storage.Pair] {
+  return j.room.copy(stack([
+    Storage.Pair(name = "ab", value = "one  two \"three  four\""),
+    Storage.Pair(name = "a1", value = "2"),
+    Storage.Pair(name = "a_b", value = "3"),
+    Storage.Pair(name = "a", value = "4")
+  ]))
+}
+
 /// Whether the first [count] of [bytes] are [wanted].
 export positional fn is_text(bytes: [u8], count: u64, wanted: [u8]) -> bool {
   return (bytes[0..count] else "") == wanted
@@ -54,6 +66,18 @@ positional fn small(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   TrialRuns.hold(&r, "its metadata", maker.name == "maker" and maker.value == "a trial", maker.name)
   let some = Storage.get(&j, &box, "plain", 3, &to[0..4] else [], &nothing, &thing) else 0
   TrialRuns.works(&r, &j, "get a range of it", some == 4 and is_text(to, 4, "3456") and thing.size == 10)
+  let odd = stack(Storage.How(metadata = odd_metadata(&j)))
+  let is_odd = Storage.put(&j, &box, "odd", "x", &odd, &thing) and Storage.look(&j, &box, "odd", &nothing, &thing)
+  TrialRuns.works(
+    &r,
+    &j,
+    "metadata of any order",
+    is_odd
+        and length(thing.metadata) == 4
+        and any(for one in thing.metadata { one.name == "ab" and one.value == "one  two \"three  four\"" })
+        and thing.kind == "application/octet-stream"
+        and Storage.remove(&j, &box, "odd", &nothing),
+  )
   let past = Storage.get(&j, &box, "plain", 10, &to, &nothing, &thing) else 1
   TrialRuns.works(&r, &j, "get nothing behind its end", past == 0 and j.why == .nothing)
   let is_empty = Storage.put(&j, &box, "empty", "", &nothing, &thing)
@@ -154,7 +178,7 @@ positional fn fetch(j: &Jobs.Job, method: [u8], url: [u8], body: [u8], response:
 positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   let response = stack(HttpRequests.Response)
   let reads = stack(Storage.Link(may = .read, seconds = 600))
-  let link = Storage.link(&j, &box, "a b/ü + 100% & 'more'.txt", &reads)
+  let link = Secrets.reveal(Storage.link(&j, &box, "a b/ü + 100% & 'more'.txt", &reads))
   let is_read = link != "" and fetch(&j, "GET", link, "", &response)
   TrialRuns.works(&r, &j, "a link lets anybody read", is_read and response.status == 200 and response.body == names[2])
   let _ = fetch(&j, "DELETE", link, "", &response)
@@ -168,13 +192,13 @@ positional fn links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   )
   TrialRuns.hold(&r, "nor for another name", link != "" and response.status == 403, "")
   let writes = stack(Storage.Link(may = .write, seconds = 600))
-  let up = Storage.link(&j, &box, "by-link", &writes)
+  let up = Secrets.reveal(Storage.link(&j, &box, "by-link", &writes))
   let is_written = up != "" and fetch(&j, "PUT", up, "written by link", &response) and response.status < 300
   let to: &[u8] = j.room.zeros(64)
   let count = Storage.get(&j, &box, "by-link", 0, &to, &stack(Storage.How), &stack(Storage.Thing)) else 0
   TrialRuns.works(&r, &j, "a link lets anybody write", is_written and is_text(to, count, "written by link"))
   let short = stack(Storage.Link(may = .read, seconds = 60))
-  let soon = Storage.link(&j, &box, "plain", &short)
+  let soon = Secrets.reveal(Storage.link(&j, &box, "plain", &short))
   TrialRuns.step(&r, &j, 120)
   let _ = fetch(&j, "GET", soon, "", &response)
   TrialRuns.hold(&r, "a link ends when it said", soon != "" and response.status == 403, "")
@@ -197,6 +221,19 @@ positional fn trouble(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box, door: 
   TrialRuns.give_random(source)
   let is_once = TrialRuns.count(&r, "failed") == asked + 1
   TrialRuns.fails(&r, &j, "but not without random numbers for the pause", is_again or not is_once, .busy, "503")
+  let new = stack(Storage.How(if_none_match = "*"))
+  let _ = Storage.remove(&j, &box, "own", &nothing)
+  let _ = TrialRuns.tell(&r, door, "lose?times=1")
+  let is_lost = Storage.put(&j, &box, "own", "1", &new, &thing)
+  TrialRuns.fails(&r, &j, "a write with a condition whose answer is lost does not meet itself", is_lost, .failed, "500")
+  let _ = TrialRuns.tell(&r, door, "fail?status=503&times=1")
+  let _ = Storage.remove(&j, &box, "own", &nothing)
+  let _ = TrialRuns.tell(&r, door, "fail?status=503&times=1")
+  let is_late = Storage.put(&j, &box, "own", "1", &new, &thing)
+  TrialRuns.works(&r, &j, "but comes again where the service had no time to begin", is_late)
+  let _ = TrialRuns.tell(&r, door, "lose?times=1")
+  let is_twice = Storage.put(&j, &box, "own", "2", &nothing, &thing)
+  TrialRuns.works(&r, &j, "one without a condition comes again anyway", is_twice)
   let to: &[u8] = j.room.zeros(5000)
   let long: &[u8] = j.room.zeros(5000)
   TrialRuns.fill(&long, 0)

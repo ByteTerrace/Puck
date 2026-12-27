@@ -1,5 +1,5 @@
-/// The table of [Surroundings] for a program on Windows or Linux: the clock, files, sockets, TLS and ciphers of the
-/// system.
+/// The table of [Surroundings] for a program on Windows or Linux: the clock, files, sockets, TLS and sealed bytes of
+/// the system.
 ///
 ///     Native.begin()
 ///
@@ -7,12 +7,11 @@
 /// The module is raw because the table has addresses.
 raw module Native
 import Bytes
-import Ciphers
 import Console
 import FileSystem
 import Os
 import Pages
-import Processes
+import Seals
 import Services
 import Sockets
 import Surroundings
@@ -54,13 +53,8 @@ export fn begin() {
   Surroundings.put(&t, .hang_up, address(hang_up))
   Surroundings.put(&t, .listen, address(listen))
   Surroundings.put(&t, .accept, address(accept))
-  Surroundings.put(&t, .sign, address(sign))
-  Surroundings.put(&t, .certificates, address(certificates))
   Surroundings.put(&t, .protect, address(protect))
-  Surroundings.put(&t, .run, address(run))
-  Surroundings.put(&t, .show, address(show))
   Surroundings.put(&t, .say, address(say))
-  Surroundings.put(&t, .prompt, address(prompt))
   Surroundings.take(at)
 }
 
@@ -256,32 +250,12 @@ fn accept(door: u64, until: u64) -> u64 {
   return 0
 }
 
-// ---- Ciphers and programs
-
-fn sign(how: u32, key: ptr, to: ptr, space: u64) -> i64 {
-  let way = Surroundings.Way(how) else { return -1 }
-  return Ciphers.sign(way, &Surroundings.Key(key), to, u32(min(space, 65536)))
-}
-
-fn certificates(key: ptr, to: ptr, space: u64) -> i64 {
-  return Ciphers.certificates(&Surroundings.Key(key), &space_at(to, space))
-}
+// ---- Sealed bytes, and the console
 
 fn protect(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
-  return Ciphers.protect(opens != 0, text(bytes, count), &space_at(to, space))
-}
-
-fn run(line: ptr, to: ptr, space: u64, patience: u32, code: ptr) -> i64 {
-  return Processes.run(Bytes.borrow_c_string(p = line), &space_at(to, space), patience, code)
+  return Seals.protect(opens != 0, text(bytes, count), &space_at(to, space))
 }
 
 fn say(link: u64, bytes: ptr, count: u64, until: u64) -> u32 {
   return if Console.write_error(text(bytes, count)) then 1 else 0
 }
-
-fn prompt(opens: u32, bytes: ptr, count: u64, to: ptr, space: u64) -> i64 {
-  Console.write_error(text(bytes, count))
-  return Processes.read_line(&space_at(to, space))
-}
-
-fn show(url: ptr) -> u32 { return if Processes.show(Bytes.borrow_c_string(p = url)) then 1 else 0 }
