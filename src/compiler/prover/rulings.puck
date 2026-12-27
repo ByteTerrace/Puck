@@ -42,7 +42,7 @@ export positional fn promised(k: &Proof.Knowledge, at: u32, own: Core.Step) {
     if Sayings.given_sum(&k, claim, v, &s) and k.r.proves(&s) { continue }
     is_right = false
     if not Proof.is_sure(&k) { continue }
-    let whole = claim.terms.each(k.heads.terms)
+    let whole = claim.terms.view(k.heads.terms) else []
     let of = first(for term in whole where term.of == Modules.result {
       Sayings.given_atom(&k, v, Sayings.atom_in(&k, v, Sayings.said_gives(&k), term))
     }) else nowhere
@@ -301,7 +301,7 @@ positional fn is_less_deep(k: &Proof.Knowledge, own: Core.Step) -> bool {
   s.more(f.falls_by)
   s.more(1)
   var nth: u32 = 0
-  for term in f.falls.each(k.heads.terms) {
+  for term in (f.falls.view(k.heads.terms) else []) {
     let v = k.body.read(own, nth)
     wrap(nth += 1)
     if v == nowhere { return false }
@@ -313,7 +313,7 @@ positional fn is_less_deep(k: &Proof.Knowledge, own: Core.Step) -> bool {
   }
   let less = Relations.opposite(k.f.falls_by)
   s.more(less)
-  for term in k.f.falls.each(k.heads.terms) {
+  for term in (k.f.falls.view(k.heads.terms) else []) {
     if term.of == Modules.amount {
       Bounding.put_amount(&k, &s, term.atom, k.given, Relations.opposite(term.times))
       continue

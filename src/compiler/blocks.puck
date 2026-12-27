@@ -252,7 +252,9 @@ positional fn calls_any(
 ) -> bool {
   let calls = if keys.is_gone(f.name) then (keys.codes[f.name] else CachedSteps.Code()).calls else []
   return any(for call in calls { call % 2 == 0 and holds(one = w.all[call / 2] else Own()) })
-      or any(for s in f.steps.each(m.steps.used()) { s.op == .call and holds(one = w.all[s.symbol] else Own()) })
+      or any(for s in (f.steps.view(m.steps.used()) else []) {
+        s.op == .call and holds(one = w.all[s.symbol] else Own())
+      })
 }
 
 // Makes the function in row [row]. Returns `false`, and leaves it as it was, if there is no memory.
@@ -273,8 +275,8 @@ const told_each: u32 = 13
 // Puts what the function in row [row] takes behind [to], and has one of which there is only the head take that.
 positional fn tell_head(c: &Edited.Code, m: &Pir.Module, row: u32, to: &Lists.List(u32)) {
   let f = m.functions.get(row) else { return }
-  let params = f.params.each(m.params.used())
-  let values = f.values.each(m.values.used())
+  let params = f.params.view(m.params.used()) else []
+  let values = f.values.view(m.values.used()) else []
   for k in 0..length(params) {
     let type = (values[k] else Pir.Value()).type
     let one = params[k]
@@ -335,7 +337,7 @@ positional fn put_own(keys: &CachedSteps.Keys, w: &Work, own: Own) {
   keys.put(stack([(if own.changes then 1u32 else 0) | (if own.secret then 2 else 0)]))
   if not own.changes { return }
   keys.put(stack([own.gives, own.parts.count]))
-  for part in own.parts.each(w.parts.used()) { keys.put(stack([part.count, part.bytes])) }
+  for part in (own.parts.view(w.parts.used()) else []) { keys.put(stack([part.count, part.bytes])) }
 }
 
 // How many registers a value of [type] takes.
@@ -376,10 +378,10 @@ positional fn plan(c: &Edited.Code, w: &Work, m: &Pir.Module, f: Pir.Function, o
     c.rows.push(&w.parts, if by_address then Part(count = count, bytes = bytes) else Part(count = 1))
     wrap(k += if by_address then count else 1)
   }
-  own.parts = Spans.since(at = at, end = w.parts.count)
+  own.parts = Spans.between(at = at, end = w.parts.count)
   var words: u32 = 0
   var bytes: u32 = 0
-  let gives = f.gives.of(m.outcomes.used()) else []
+  let gives = f.gives.view(m.outcomes.used()) else []
   for one in gives {
     wrap(words += words_of(one.type))
     bytes = wrap(place_for(one.type, bytes) + bytes_of(one.type))
@@ -601,7 +603,7 @@ positional fn take(c: &Edited.Code, w: &Work, m: &Pir.Module, own: Own) {
   // Where each parameter that is left stands now.
   let places: &[u32] = c.room.zeros(length(was))
   var k: u32 = 0
-  let parts = own.parts.of(w.parts.used()) else []
+  let parts = own.parts.view(w.parts.used()) else []
   for part in parts {
     let first = was[k] else { break }
     if part.count == 1 {
@@ -1032,7 +1034,7 @@ positional fn call(c: &Edited.Code, w: &Work, at: u32) {
     c.set_gives(at, c.no_values())
   }
   var k: u32 = 0
-  let parts = own.parts.of(w.parts.used()) else []
+  let parts = own.parts.view(w.parts.used()) else []
   for part in parts {
     if part.count == 1 {
       let now = read(&c, &w, values[k] else nowhere, at, w.calls)
@@ -1095,7 +1097,7 @@ positional fn taken_whole(c: &Edited.Code, w: &Work, values: [u32], depth: u32) 
     if step.op == .call {
       var next: u64 = 0
       let own = w.all[step.symbol] else Own()
-      for part in (if own.changes then own.parts else Spans.Span()).each(w.parts.used()) {
+      for part in ((if own.changes then own.parts else Spans.Span()).view(w.parts.used()) else []) {
         if next == from and part.count > 1 { count = part.count }
         next = sat(next + part.count)
       }

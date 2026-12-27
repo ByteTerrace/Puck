@@ -147,7 +147,8 @@ positional fn waited(c: &Writing.Writer, node: u32, all: &Lists.List(u32)) {
   let own = c.s.m.scripts.get(c.script) else { return }
   let nth = Waiting.number(&c, own, node)
   if nth == 0 { return }
-  for keep in Waiting.stand_at(&c, own, nth).kept.each(c.stays.used()) {
+  let stand = Waiting.stand_at(&c, own, nth)
+  for keep in (stand.kept.view(c.stays.used()) else []) {
     let one = c.scopes.get(keep.scoped) else { break }
     let local = d.find(if one.sort == .end then Waiting.end_of(&c, one.node) else one.name)
     let has = d.locals.get(local) else { continue }

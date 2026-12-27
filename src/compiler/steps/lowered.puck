@@ -33,8 +33,8 @@ export const nowhere: u32 = Pir.nowhere
 export struct Place { base: u32 = nowhere at: i64 = 0 }
 
 /// A piece of a value: its type, and how many bytes behind the beginning of the value it lies in memory. Of what may be
-/// none [flag] is the number of the piece that says whether it is there.
-/// [kept] is the kind in which a lane lies in memory where the code has a wider one, as on a card.
+/// none [flag] is the number of the piece that says whether it is there. [kept] is the kind in which a lane lies in
+/// memory where the code has a wider one, as on a card.
 export struct Piece { type: Pir.Type = Pir.Type() at: u32 = 0 flag: u32 = nowhere kept: Kinds.Kind = .none }
 
 /// The kind in which a lane of [one] lies in memory.
@@ -556,7 +556,7 @@ export positional fn one(l: &Lowered, v: u32) -> u32 {
 
 /// The pieces of [v] if it stands whole, or as several.
 export positional fn run_of(l: &Lowered, v: u32) -> [u32] {
-  return (l.runs[v] else Spans.Span()).of(l.pieces.used()) else []
+  return (l.runs[v] else Spans.Span()).view(l.pieces.used()) else []
 }
 
 /// Has [x] be the value [v].

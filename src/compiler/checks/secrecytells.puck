@@ -204,7 +204,7 @@ positional fn hands(
     if takes_room(&types, f, own) { find(&w, at, .room) }
     if decides_secret(&types, f, own) { find(&w, at, .open) }
     var k: u64 = 0
-    for param in f.params.each(m.params.used()) {
+    for param in (f.params.view(m.params.used()) else []) {
       if types.row(param.type).is.form == .behaviour { continue }
       let part = parts[k] else { break }
       wrap(k += 1)
@@ -213,7 +213,7 @@ positional fn hands(
     if not takes(&types, is.of, given, f.gives, own) { find(&w, at, .handed) }
   } else if one.is == .param {
     let f = m.functions.get(of) else { return }
-    let mine = (f.params.each(m.params.used())[one.number] else Modules.Param()).type
+    let mine = ((f.params.view(m.params.used()) else [])[one.number] else Modules.Param()).type
     if mine == 0 { return }
     let has = types.row(mine).is
     let taken = types.parts(has.parts)
@@ -272,7 +272,7 @@ positional fn calls(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, 
   if decides_secret(&types, f, given) { find(&w, at, .open) }
   var k: u32 = 0
   var nth: u32 = 0
-  for param in f.params.each(m.params.used()) {
+  for param in (f.params.view(m.params.used()) else []) {
     if types.row(param.type).is.form == .behaviour {
       let one = w.body.handed[sat(step.extra + nth)] else Core.Handed()
       wrap(nth += 1)
@@ -301,7 +301,7 @@ positional fn calls(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, 
 // Holds what a call of a block that was handed over hands it.
 positional fn call_block(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, step: Core.Step, of: u32) {
   let f = m.functions.get(of) else { return }
-  let param = f.params.each(m.params.used())[step.number] else Modules.Param()
+  let param = (f.params.view(m.params.used()) else [])[step.number] else Modules.Param()
   let parts = types.parts(types.row(param.type).is.parts)
   for k in 0..step.operands.count {
     goes(&w, &types, &m, at, w.body.read(step, k), (parts[k] else Types.Part()).type, .handed)

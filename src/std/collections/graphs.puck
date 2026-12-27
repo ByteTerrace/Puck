@@ -38,7 +38,7 @@ export struct Graph {
 
 /// Returns outgoing destinations of vertex [at] in edge order. An unknown vertex or invalid span gives an empty view.
 export fn leads(of: &Graph, at: u32) -> [u32] {
-  return Spans.each(span = of.ways[at] else Spans.Span(), items = of.ends)
+  return Spans.view(span = of.ways[at] else Spans.Span(), items = of.ends) else []
 }
 
 /// Builds a graph of [count] vertices, returning `false` without replacing [to] if allocation fails. Supply [edges] in

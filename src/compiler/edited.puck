@@ -137,7 +137,7 @@ export positional fn list(c: &Code, items: [u32]) -> Spans.Span { return c.room.
 
 /// The values of a list.
 export positional fn listed(c: &Code, span: Spans.Span) -> [u32] {
-  return span.of(c.operands.used()) else []
+  return span.view(c.operands.used()) else []
 }
 
 /// The marked ones of [items] as a list, or behind the one before it if no other list was made since.
@@ -258,7 +258,7 @@ export positional fn fresh_lane(c: &Code, like: u32, nth: u32, tag: [u8], number
 positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], number: u32) -> u32 {
   let at = c.names.count
   let before = (c.values.get(like) else Pir.Value()).name
-  let start = before.of(c.names.used()) else ""
+  let start = before.view(c.names.used()) else ""
   c.room.push_all(&c.names, start)
   if nth != nowhere {
     c.room.push_all(&c.names, ".")
@@ -266,7 +266,7 @@ positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], nu
   }
   c.room.push_all(&c.names, tag)
   if number != 0 { c.room.push_number(&c.names, number) }
-  let name = Spans.since(at = at, end = c.names.count)
+  let name = Spans.between(at = at, end = c.names.count)
   c.room.push(&c.notes, Note())
   return c.room.put(&c.values, Pir.Value(type = type, name = name, step = nowhere))
 }
@@ -552,7 +552,7 @@ export positional fn is_marked(c: &Code, value: u32) -> bool {
 /// The lanes of [value] where they are known: it is a constant, or this turn found them. Empty otherwise, and for a
 /// floating-point number.
 export positional fn known(c: &Code, value: u32) -> [u128] {
-  return Spans.of(span = c.known_at(value), items = c.numbers.used()) else []
+  return Spans.view(span = c.known_at(value), items = c.numbers.used()) else []
 }
 
 /// Where [known] has them in [Code.numbers].
@@ -581,7 +581,7 @@ positional fn allows(c: &Code, at: u32, known: Spans.Span) -> bool {
   let most = c.claimed(at, 1)
   let nonzero = c.step(at).traits & .nonzero == .nonzero
   let kind = c.type(c.read_at(at, 0)).kind
-  for bits in known.each(c.numbers.used()) {
+  for bits in (known.view(c.numbers.used()) else []) {
     let number = Evaluator.number(kind, bits)
     if number < least or number > most or (number == 0 and nonzero) { return false }
   }
@@ -682,7 +682,7 @@ export positional fn work_out(c: &Code, at: u32) {
     d.type = c.type(third)
     d.lanes = c.known(third)
     if length(a.lanes) == 0 or length(b.lanes) == 0 or length(d.lanes) == 0 { return }
-    let proved = step.extra.of(c.numbers.used()) else a.lanes[0..0]
+    let proved = step.extra.view(c.numbers.used()) else a.lanes[0..0]
     count = Evaluator.evaluate(step = step, type = type, a = &a, b = &b, c = &d, proved = proved, to = &found)
   }
   // A step with two results gives one lane for each.
@@ -883,7 +883,7 @@ export positional fn bring(c: &Code, body: &Pir.Body, owner: u32, tag: [u8], num
   for v in body.values {
     var value = v
     if number != 0 {
-      value.name = c.room.put_all(&c.names, v.name.of(body.names) else "")
+      value.name = c.room.put_all(&c.names, v.name.view(body.names) else "")
       c.room.push_all(&c.names, tag)
       c.room.push_number(&c.names, number)
       value.name.count = wrap(c.names.count - value.name.at)
@@ -1028,7 +1028,7 @@ positional fn numbered(
     numbers[v] = wrap(to.values.count + 1) else { continue }
     c.room.push(&to.values, value)
   }
-  return Spans.since(at = at, end = to.values.count)
+  return Spans.between(at = at, end = to.values.count)
 }
 
 /// Puts [to], with the numbers and names of [c], behind the rows of [m].
@@ -1105,7 +1105,7 @@ positional fn copy_out(c: &Code, functions: &[Pir.Function], part: Part, list: &
   }
   for k in 0..length(functions) {
     let f = &functions[k] else { break }
-    set_part(&f, part, c.rows.put_all(&list, part_of(f, part).each(given)))
+    set_part(&f, part, c.rows.put_all(&list, part_of(f, part).view(given) else []))
   }
 }
 

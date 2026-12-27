@@ -475,11 +475,11 @@ positional fn asks(v: &Versions) {
     for k in 0..want.handed.count {
       var row = t.handed.get(i64(want.handed.at) + i64(k)) else { break }
       row.symbol = Merging.name(&v.o, &t.o.m, row.symbol)
-      row.taken = v.o.room.put_all(&v.lists, row.taken.each(t.types.used()))
+      row.taken = v.o.room.put_all(&v.lists, row.taken.view(t.types.used()) else [])
       v.o.room.push(&v.handings, row)
     }
-    one.handed = Spans.since(at = from, end = v.handings.count)
-    one.threads = v.o.room.put_all(&v.lists, want.threads.each(t.types.used()))
+    one.handed = Spans.between(at = from, end = v.handings.count)
+    one.threads = v.o.room.put_all(&v.lists, want.threads.view(t.types.used()) else [])
     adds(&v, one)
   }
 }

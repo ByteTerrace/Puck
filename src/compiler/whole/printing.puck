@@ -159,7 +159,7 @@ positional fn guarded(p: &Press, m: &Pir.Module) {
     if was or symbol == behind { continue }
     plain[symbol] = true else { break }
     let f = m.functions.get(wrap((rows[symbol] else 0) - 1)) else { continue }
-    for step in f.steps.each(m.steps.used()) { if step.op == .call { room.push(&open, step.symbol) } }
+    for step in (f.steps.view(m.steps.used()) else []) { if step.op == .call { room.push(&open, step.symbol) } }
   }
   l.plain = plain
 }

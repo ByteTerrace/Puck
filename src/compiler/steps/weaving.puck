@@ -230,7 +230,9 @@ export positional fn veils(w: &Loom, at: u32) {
 }
 
 // How many variables the blocks of the call [own] change.
-export positional fn changed_by(own: Core.Step) -> u32 { return if own.type == 0 then own.count else sat(own.count - 1) }
+export positional fn changed_by(own: Core.Step) -> u32 {
+  return if own.type == 0 then own.count else sat(own.count - 1)
+}
 
 // The type of the parameter [param] with the types [given] put into it.
 export positional fn param_type(w: &Loom, param: Modules.Param, given: u32) -> u32 {
@@ -357,8 +359,8 @@ export positional fn exits(w: &Loom, one: Exit) {
 
 positional fn with_threads(w: &Loom, values: Spans.Span) -> Spans.Span {
   let all = stack(Lists.List(u32))
-  w.l.c.room.push_all(&all, values.each(w.values.used()))
-  w.l.c.room.push_all(&all, w.threads.each(w.values.used()))
+  w.l.c.room.push_all(&all, values.view(w.values.used()) else [])
+  w.l.c.room.push_all(&all, w.threads.view(w.values.used()) else [])
   return w.l.c.room.put_all(&w.values, all.used())
 }
 
@@ -378,8 +380,8 @@ export positional fn dead(w: &Loom) { exits(&w, Exit()) }
 // The types of [values], behind those of [Loom.types].
 positional fn typed(w: &Loom, values: Spans.Span) -> Spans.Span {
   let at = w.types.count
-  for v in values.each(w.values.used()) { w.l.c.room.push(&w.types, w.l.c.type(v)) }
-  return Spans.since(at = at, end = w.types.count)
+  for v in (values.view(w.values.used()) else []) { w.l.c.room.push(&w.types, w.l.c.type(v)) }
+  return Spans.between(at = at, end = w.types.count)
 }
 
 // Gives each goal of the join that is open a place for each of its values. The first places can be those of a loop,
@@ -397,7 +399,7 @@ export positional fn close(w: &Loom) -> Closed {
   if own.direct != nowhere {
     // One way alone gets out, and stands where the join began.
     let one = w.exits.get(own.direct) else Exit()
-    let made = w.l.c.room.put_all(&w.values, one.values.each(w.values.used()))
+    let made = w.l.c.room.put_all(&w.values, one.values.view(w.values.used()) else [])
     cut(&w, own)
     return Closed(goals = Spans.Span(at = goals, count = count), places = made)
   }
@@ -470,7 +472,7 @@ positional fn goal(w: &Loom, from: u32, slots: &Lists.List(Pir.Type), to: u32, v
   // For each type that the goal has met, the first slot that it has not looked at: all of that type before are its own.
   let types = stack(Lists.List(Pir.Type))
   let next = stack(Lists.List(u32))
-  for v in values.each(w.values.used()) {
+  for v in (values.view(w.values.used()) else []) {
     let type = w.l.c.type(v)
     var which: u32 = 0
     while which < types.count and types.get(which) != type bound greatest(u32) { which = sat(which + 1) }
@@ -693,7 +695,7 @@ export positional fn says(w: &Loom, v: u32) {
 }
 
 export positional fn brought_by(w: &Loom, at: u32) -> [u32] {
-  return (w.brought[at] else Spans.Span()).of(w.values.used()) else []
+  return (w.brought[at] else Spans.Span()).view(w.values.used()) else []
 }
 
 // Gives what the ways out of the loop [at] need a place among what it carries, and ends its turn. The loop is the step
@@ -787,7 +789,7 @@ export positional fn close_loop(w: &Loom, at: u32, row: u32, begins: [u32], para
 
 // The value of [values] whose place, one of [there], is [k], or [nowhere].
 positional fn value_at(w: &Loom, there: Spans.Span, values: Spans.Span, k: u32) -> u32 {
-  let which = first_position(for it in there.each(w.values.used()) where it == k) else { return nowhere }
+  let which = first_position(for it in (there.view(w.values.used()) else []) where it == k) else { return nowhere }
   return w.values.get(i64(values.at) + which) else nowhere
 }
 

@@ -94,7 +94,7 @@ positional fn joined(c: &Edited.Code, at: u32, later: u32, moved: [u32]) -> bool
   c.list_marked(c.gives(at))
   for one in moved { c.list_marked(c.gives(one)) }
   c.list_marked(c.gives(later))
-  let results = Spans.since(at = from, end = c.operands.count)
+  let results = Spans.between(at = from, end = c.operands.count)
   let otherwise = if first.other != 0 then first.other else c.region(at)
   let behind = c.place(later).after
   // The side that is decided comes first. What it takes is still there for the other one, which takes what is left of

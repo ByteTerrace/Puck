@@ -76,7 +76,8 @@ export struct Made {
 /// What all joins of a module share.
 export struct Joined {
   base: Base = Base()
-  /// The number of each constant of another module that has a row here, by the name of that module and its number there.
+  /// The number of each constant of another module that has a row here, by the name of that module and its number
+  /// there.
   constants: Maps.Map(u64, u32)
   homes: Maps.Map(u32, u32)   // The number among the others of each module, by the name that it has itself.
   stopped: Stopped = Stopped()
@@ -167,7 +168,7 @@ positional fn constants(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32])
       let at = c.s.m.numbers.count
       let from = own.numbers.at - j.base.numbers
       for n in 0..own.numbers.count { c.s.kept.push(&c.s.m.numbers, made.numbers[sat(from + n)] else Edges.End()) }
-      own.numbers = Spans.since(at = at, end = c.s.m.numbers.count)
+      own.numbers = Spans.between(at = at, end = c.s.m.numbers.count)
     }
     let row = c.s.kept.put(&c.s.m.constants, own)
     to[k] = row else { continue }
@@ -195,7 +196,7 @@ positional fn brought(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32]) {
       one.terms = moved(&c, &c.s.m.terms, made.terms, claim.terms, j.base.terms)
       c.s.kept.push(&c.s.m.claims, one)
     }
-    row.claims = Spans.since(at = claims, end = c.s.m.claims.count)
+    row.claims = Spans.between(at = claims, end = c.s.m.claims.count)
     row.falls = moved(&c, &c.s.m.terms, made.terms, own.falls, j.base.terms)
     row.ends = moved(&c, &c.s.m.ends, made.ends, own.ends, j.base.ends)
     row.keeps = moved(&c, &c.s.m.kept, made.keeps, own.keeps, j.base.keeps)
@@ -229,7 +230,7 @@ positional fn moved(
     let first = of.at - base
     for n in 0..of.count { if let one = from[sat(first + n)] { c.s.kept.push(&to, one) } }
   }
-  return Spans.since(at = at, end = to.count)
+  return Spans.between(at = at, end = to.count)
 }
 
 // Puts the code of the body behind that of the module, with the numbers of its functions and constants mended.

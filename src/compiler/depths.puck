@@ -143,7 +143,9 @@ positional fn settle(d: &Work, at: u32) depth deepest bound most_calls {
     // The deepest calls out of the cycle can come at its full depth.
     let open: u64 = sat(d.way(at) + sat(all.counted * sat(all.depth - (if own.is_counted then 1 else 0))))
     bytes = sat(open + all.below)
-    for one in all.outside.each(d.beyond.used()) { d.put_outside(&outside, one.symbol, sat(open + one.stack)) }
+    for one in (all.outside.view(d.beyond.used()) else []) {
+      d.put_outside(&outside, one.symbol, sat(open + one.stack))
+    }
   } else {
     bytes = sat(own.bytes + d.under(at, own.bytes, 0, &outside))
   }
@@ -179,7 +181,7 @@ positional fn under(
   outside: &Lists.List(Outside),
 ) -> u64 depth deepest bound most_calls {
   var most = d.frame(at).unknown
-  for one in (d.calls_of[at] else Spans.Span()).each(d.calls) {
+  for one in ((d.calls_of[at] else Spans.Span()).view(d.calls) else []) {
     if one.to == nowhere {
       d.put_outside(&outside, one.symbol, sat(open + one.above))
       continue
@@ -210,7 +212,7 @@ positional fn way(d: &Work, at: u32) -> u64 depth deepest bound most_calls {
   let together = if part == 0 then alone else d.on_proved.leads(part - 1)
   for k in together {
     var above: u64 = 0
-    for one in (d.calls_of[k] else Spans.Span()).each(d.calls) {
+    for one in ((d.calls_of[k] else Spans.Span()).view(d.calls) else []) {
       if one.to == nowhere or (d.cycle[one.to] else 0) != cycle or d.frame(one.to).is_counted { continue }
       if part != 0 and (d.proved[one.to] else 0) == part {
         above = max(above, one.above)
@@ -234,7 +236,7 @@ positional fn takes(frames: [Frame], calls: [Call], stacks: [u64], outside: [Out
   if not d.begin(&arena.source, frames, calls) { return false }
   d.measure(frames)
   let last = d.outside[length(frames) - 1] else { return false }
-  let there = last.each(d.all_outside.used())
+  let there = last.view(d.all_outside.used()) else []
   return d.stacks == stacks
       and length(there) == length(outside)
       and all(for k in 0..length(there) { there[k].symbol == outside[k].symbol and there[k].stack == outside[k].stack })

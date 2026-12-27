@@ -133,7 +133,7 @@ export positional fn put(of: &Supply, to: &Lists.List(T), item: T) -> u32 where 
 export positional fn put_all(of: &Supply, to: &Lists.List(T), items: [T]) -> Spans.Span where T in zeroed {
   let at = to.count
   of.push_all(&to, items)
-  return Spans.since(at = at, end = to.count)
+  return Spans.between(at = at, end = to.count)
 }
 
 workload(n: u32 in 1..=8, had: u32 in 0..=16) {

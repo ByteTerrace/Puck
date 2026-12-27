@@ -223,7 +223,7 @@ positional fn is_handed(
   let own = &(p.shown.get(one.home) else Modules.Shown(name = 0)).module[0] else { return false }
   let f = own.functions.get(one.function) else { return false }
   var place: u32 = 0
-  for param in f.params.each(own.params.used()) {
+  for param in (f.params.view(own.params.used()) else []) {
     let is_same = param.type == type and param.fills == 0 and count != 0
     if is_same and all(for k in 0..count { Replacing.plain(&body, reads[sat(place + k)] else nowhere) == at + k }) {
       return true
@@ -247,7 +247,7 @@ positional fn list_limits(room: &Supplies.Supply, c: &Claim) {
     if one.many or one.partial { continue }
     let lane = lane_at(places.used(), one.at) else { continue }
     var limit = BitProofs.Limit(lane = lane, kind = one.kind, low = one.low, span = one.span)
-    if one.closed { limit.known = one.known.each(i.known.used()) }
+    if one.closed { limit.known = one.known.view(i.known.used()) else [] }
     let by = stack(Lists.List(BitProofs.Named))
     if not list_named(&i, &room, places.used(), one, &by) { continue }
     limit.by = by.used()
@@ -292,7 +292,7 @@ positional fn list_fact(
 ) {
   let ties = stack(Lists.List(BitProofs.Tied))
   let by = stack(Lists.List(BitProofs.Named))
-  for name in fact.names.each(i.names.used()) {
+  for name in (fact.names.view(i.names.used()) else []) {
     let one = i.items.get(name.item) else { return }
     let lane = lane_at(places, one.at) else { return }
     if one.many or not list_named(&i, &room, places, one, &by) { return }
@@ -456,7 +456,7 @@ positional fn settle(own: &Worker, m: &Pir.Module, rows: &[u32], c: &Claim) -> b
   if c.why.outcome == .differs {
     for input in stack([c.why.input, c.why.other]) {
       if input.count == 0 and length(c.places) != 0 { continue }
-      put_input(&c, &stays, input.each(numbers.used()))
+      put_input(&c, &stays, input.view(numbers.used()) else [])
       Framing.write(&c.inputs, &c.input, &r.memory)
       r.left = most_steps
       if run(&r, &work, &c) != .fails { continue }
@@ -553,7 +553,7 @@ positional fn put_input(c: &Claim, room: &Supplies.Supply, lanes: [u256]) {
       let high = u256(greatest(u256)) << wide
       value = if is_below then value | high else value & ~high
     }
-    let known = one.known.each(i.known.used())
+    let known = one.known.view(i.known.used()) else []
     let can_be = if one.closed then any(for it in known { it == value }) else Domains.holds(one, value)
     let least: u256 = if one.closed then (known[0] else 0) else one.low
     room.push(&to.numbers, if can_be then value else least)

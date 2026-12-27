@@ -70,8 +70,10 @@ export positional fn asks(c: &Writing.Writer, f: Modules.Function) {
     let own = d.value(v)
     let form = c.s.row(own.type).is.form
     if own.is != .param or (form != .record and form != .view) { continue }
-    for claim in f.claims.each(c.s.m.claims.used()) {
-      for term in claim.terms.each(c.s.m.terms.used()) { if term.of == own.of { let _ = d.atom(v, term.atom) } }
+    for claim in (f.claims.view(c.s.m.claims.used()) else []) {
+      for term in (claim.terms.view(c.s.m.terms.used()) else []) {
+        if term.of == own.of { let _ = d.atom(v, term.atom) }
+      }
     }
   }
 }
@@ -199,14 +201,7 @@ positional fn steps_of(kind: Kinds.Kind) -> Edges.End {
 }
 
 // Puts the claim that [sum] is at most 0 behind the others. Returns whether it is one, and tells what is not.
-positional fn put(
-  c: &Writing.Writer,
-  sum: &Linear.Sum,
-  kind: Kinds.Kind,
-  ask: u32,
-  whose: Whose,
-  count: u32,
-) -> bool {
+positional fn put(c: &Writing.Writer, sum: &Linear.Sum, kind: Kinds.Kind, ask: u32, whose: Whose, count: u32) -> bool {
   let d = &c.draft
   // A whole number stands as it is beside a `fixed64` alone, and only where each of its type is one of those.
   let is_mixed = any(for one in sum.used() {
@@ -252,7 +247,7 @@ positional fn put(
   c.s.kept.push(
     &c.s.m.claims,
     Modules.Claim(
-      terms = Spans.since(at = from, end = c.s.m.terms.count),
+      terms = Spans.between(at = from, end = c.s.m.terms.count),
       plus = sum.plus,
       node = ask,
       said = c.s.run(c.s.tree.text_of(ask)),
@@ -300,11 +295,7 @@ positional fn refuse(c: &Writing.Writer, value: u32, ask: u32, whose: Whose) {
   }
   let is = c.s.row(own.type).is
   if of.is == .param and is.form == .plain and is.kind.bytes() > 8 {
-    refused(
-      &c,
-      ask,
-      "The type of {a} is wider than 64 bits\nhelp: Compare smaller integers or fixed-point values.",
-    )
+    refused(&c, ask, "The type of {a} is wider than 64 bits\nhelp: Compare smaller integers or fixed-point values.")
     return
   }
   no_fact(&c, ask)
@@ -316,11 +307,7 @@ positional fn refused(c: &Writing.Writer, node: u32, say: [u8]) {
 }
 
 positional fn no_fact(c: &Writing.Writer, node: u32) {
-  refused(
-    &c,
-    node,
-    "This condition cannot use {a}\nhelp: Compare sums, as in `start + count <= length(v)`.",
-  )
+  refused(&c, node, "This condition cannot use {a}\nhelp: Compare sums, as in `start + count <= length(v)`.")
 }
 
 positional fn far(c: &Writing.Writer, node: u32) {
@@ -328,11 +315,7 @@ positional fn far(c: &Writing.Writer, node: u32) {
 }
 
 positional fn memory_fact(c: &Writing.Writer, node: u32) {
-  refused(
-    &c,
-    node,
-    "Reading {a} accesses memory\nhelp: Compare parameters, view lengths or `result`.",
-  )
+  refused(&c, node, "Reading {a} accesses memory\nhelp: Compare parameters, view lengths or `result`.")
 }
 
 positional fn inner_fact(c: &Writing.Writer, node: u32) {
@@ -413,7 +396,7 @@ export positional fn depth(c: &Writing.Writer, f: &Modules.Function, node: u32) 
     c.s.tell(.E017, part, "The depth calculation must fit in `i256`", "", "")
     return
   }
-  f.falls = Spans.since(at = from, end = c.s.m.terms.count)
+  f.falls = Spans.between(at = from, end = c.s.m.terms.count)
   f.falls_by = sum.plus
   deep(&c, &f, part, range)
 }
@@ -489,7 +472,7 @@ export positional fn of_struct(c: &Writing.Writer, node: u32, type: u32) -> u32 
     let one = c.s.m.claims.get(k) else { break }
     let numbers = stack(Lists.List(i256))
     c.s.work.push(&numbers, one.plus)
-    for term in one.terms.each(c.s.m.terms.used()) {
+    for term in (one.terms.view(c.s.m.terms.used()) else []) {
       c.s.work.push_all(&numbers, [i256(term.of), i256(term.atom), i256(term.lane), term.times])
     }
     let bytes: &[u8] = c.s.work.zeros(32 * u64(numbers.count))
@@ -507,7 +490,7 @@ export positional fn of_struct(c: &Writing.Writer, node: u32, type: u32) -> u32 
 positional fn names_a_part(c: &Writing.Writer, from: u32, parts: [Types.Part]) -> bool {
   for k in from..max(from, c.s.m.claims.count) {
     let one = c.s.m.claims.get(k) else { break }
-    if not any(for term in one.terms.each(c.s.m.terms.used()) {
+    if not any(for term in (one.terms.view(c.s.m.terms.used()) else []) {
       term.lane != 0 or c.s.row((parts[term.of] else Types.Part()).type).is.form != .plain
     }) {
       continue

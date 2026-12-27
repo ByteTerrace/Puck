@@ -101,7 +101,7 @@ export positional fn find(s: &Cache, key: [u8]) -> [u32]? {
     let _ = s.words.set(index = span.at, item = (s.words.get(span.at) else 0) ^ 1)
     s.has_injected = true
   }
-  return span.each(s.words.used())
+  return span.view(s.words.used()) else []
 }
 
 /// The same for several threads at a time, while nobody changes [s]. Who takes what it gives has to [find] it later, so
@@ -110,7 +110,7 @@ export positional fn look(s: &Cache, key: [u8]) -> [u32]? {
   if not s.is_open or key == "" { return none }
   let one = s.entries.get(s.place(key) else greatest(u32)) else { return none }
   if one.is_dropped { return none }
-  return one.words.each(s.words.used())
+  return one.words.view(s.words.used()) else []
 }
 
 /// Puts [words] in under [key]. What is there already stays.
@@ -230,7 +230,7 @@ positional fn write_within(s: &Cache, there: [u8], room: &Supplies.Supply, limit
   }
   for one in s.entries.used() {
     if one.is_new and not one.is_dropped {
-      room.push(&own, Row(key = one.key, words = one.words.each(s.words.used())))
+      room.push(&own, Row(key = one.key, words = (one.words.view(s.words.used()) else [])))
     }
   }
   let left = min(others.count, sat(limit - own.count))

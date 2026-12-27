@@ -25,10 +25,10 @@ import Writing
 
 const nowhere: u32 = Core.nowhere
 
-/// Tells what was not proved of the function [f], which has the number [function] in its module, or
-/// [Core.nowhere] for what a constant is made with: [facts] are what the walk over [body] found. With [is_quiet] no
-/// `else` is called needless: the function
-/// is one for several types, or something in it is wrong already. A call whose depth is not proved goes to [loose].
+/// Tells what was not proved of the function [f], which has the number [function] in its module, or [Core.nowhere] for
+/// what a constant is made with: [facts] are what the walk over [body] found. With [is_quiet] no `else` is called
+/// needless: the function is one for several types, or something in it is wrong already. A call whose depth is not
+/// proved goes to [loose].
 export positional fn failed(
   s: &Subjects.Subject,
   body: &Core.Body,
@@ -104,13 +104,7 @@ export positional fn failed(
   }
   // Without a clause the types of what it takes say so, and no code would be made of it in silence.
   if facts.is_void and clause == nowhere and not is_quiet {
-    s.tell(
-      .T047,
-      f.node,
-      "No arguments fit all parameter types\nhelp: Check the parameter ranges.",
-      "",
-      "",
-    )
+    s.tell(.T047, f.node, "No arguments fit all parameter types\nhelp: Check the parameter ranges.", "", "")
   }
   // A number goes on though a check of it failed, and that was told.
   let is_told_already = any(for one in facts.fails where not one.is_hole { is_told_of(&body, function, one) })
@@ -124,7 +118,10 @@ export positional fn failed(
     let own = body.step(one.step)
     let say = if one.is_mixed then "Two numbers that meet here count in different units"
         else if own.op == .check then "The walk never came to a range check here"
-        else s.kept.joined(["No range check stands before a number here that is ", Phrasing.shown(&s, .i256, one.first)])
+        else s.kept.joined([
+          "No range check stands before a number here that is ",
+          Phrasing.shown(&s, .i256, one.first)
+        ])
     s.stop(own.node, say)
     return
   }
@@ -142,7 +139,7 @@ positional fn matches(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fac
     let v = body.read(own, 0)
     if v == nowhere { continue }
     let can = facts.range_at(step, v) else facts.range(v) else { continue }
-    let rows = Spans.Span(at = own.number, count = own.other).of(body.ways) else []
+    let rows = Spans.Span(at = own.number, count = own.other).view(body.ways) else []
     let kind = Phrasing.kind_at(&s, &body, v)
     if not is_quiet {
       for one in rows {
@@ -279,13 +276,7 @@ positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fa
     let is_there = own.op == .attempt and own.other != 0 and facts.is_reached(sat(u32(at)))
     if not is_there or (runs[at] else false) { continue }
     if s.kind(own.node) == .If {
-      s.tell(
-        .T032,
-        own.other,
-        "This value is always present\nhelp: Replace `if let` with `let`.",
-        "",
-        "",
-      )
+      s.tell(.T032, own.other, "This value is always present\nhelp: Replace `if let` with `let`.", "", "")
       // The old checker still wants the test where this one needs none.
       Said.soften(&s.book)
       continue

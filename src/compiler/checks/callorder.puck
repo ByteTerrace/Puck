@@ -51,7 +51,7 @@ export positional fn has_code(m: &Modules.Module, at: u32) -> bool {
 export positional fn handed_by(types: &Types.Table, m: &Modules.Module, step: Core.Step) -> u32 {
   if step.op != .call { return 0 }
   let f = m.functions.get(step.number) else { return 0 }
-  return count(for param in f.params.each(m.params.used()) where types.row(param.type).is.form == .behaviour)
+  return count(for param in (f.params.view(m.params.used()) else []) where types.row(param.type).is.form == .behaviour)
 }
 
 /// The function that [step] runs as the one [nth] of [runs]: the one that it calls, or one that it hands over by its
