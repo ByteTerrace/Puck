@@ -1,0 +1,6 @@
+/// Another file of the program of `cases/edited-with-others.puck`. It has the word `turned` too, so an edit of that
+/// name has it checked, and then the text beside it has to be found.
+module Note
+const text: [u8] = file("note.txt")
+positional fn turned(k: u32) -> u8 { return text[k] else 0 }
+example { turned(0) == 'b' }

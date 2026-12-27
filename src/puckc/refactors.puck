@@ -347,7 +347,9 @@ positional fn spread(t: &Symbols.Table, files: [u32], marks: &[bool]) {
       if (tree.tokens.kinds[k] else .End) != .Name { continue }
       let text = tree.tokens.text(k)
       let first = text[0] else ' '
-      if first < 'A' or first > 'Z' or any(for had in near.used() { had.text == text }) { continue }
+      // A module is named with a capital. A world has a small letter, and only a port names one: `from grid.lamp`.
+      let is_module = first >= 'A' and first <= 'Z'
+      if (not is_module and not is_sender(&tree, k)) or any(for had in near.used() { had.text == text }) { continue }
       t.room.push(&near, Shell.Path(text = text))
     }
     for to in files {
@@ -362,6 +364,13 @@ positional fn spread(t: &Symbols.Table, files: [u32], marks: &[bool]) {
       t.room.push(&open, to)
     }
   }
+}
+
+// Whether the word at [k] may be the world of a port, which stands behind `from`, or behind `from new`.
+positional fn is_sender(tree: &Grammar.Tree, k: u32) -> bool {
+  if (tree.tokens.kinds[k + 1] else .End) != .Dot { return false }
+  let before = if k > 0 then tree.tokens.text(sat(k - 1)) else ""
+  return before == "from" or (before == "new" and k > 1 and tree.tokens.text(sat(k - 2)) == "from")
 }
 
 positional fn is_among(all: [Shell.Path], name: [u8]) -> bool { return any(for one in all { one.text == name }) }
