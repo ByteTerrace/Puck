@@ -189,6 +189,9 @@ export positional fn stop_in(r: &Reader, name: [u8], wants: [u8]) -> u64 {
   return 0
 }
 
+// So many bytes are looked at together.
+const in_block = 32
+
 // ---- Between values
 
 // The blanks by their lower half, and for each other half a byte that has another one.
@@ -212,15 +215,15 @@ positional fn past_many(r: &Reader, from: u64) -> u64 {
   let text = r.text
   var at = from
   while at < length(text) bound Views.most {
-    if let block = text[at..][0..32] {
+    if let block = text[at..][0..in_block] {
       let others = positions(for b in block where look_up(blanks, b & 15) != b)
       if others == 0 {
-        at += 32
+        at += in_block
         continue
       }
       at += tzcnt(others)
     } else {
-      while at < length(text) and Texts.is_blank(c = text[at]) bound 32 { at += 1 }
+      while at < length(text) and Texts.is_blank(c = text[at]) bound in_block { at += 1 }
     }
     if at >= length(text) or text[at] != '/' or r.allows & .comments == .none { return at }
     let end = past_remark(text, at)
@@ -383,7 +386,7 @@ positional fn plain_until(text: [u8], from: u64) -> Plain {
   var at = from
   var is_wide = false
   while at < length(text) bound Views.most {
-    let block = text[at..][0..32] else { break }
+    let block = text[at..][0..in_block] else { break }
     let stops = positions(for b in block where b == '"' or b == '\\' or b < ' ')
     let wides = positions(for b in block where b >= 128)
     if stops != 0 {
@@ -392,7 +395,7 @@ positional fn plain_until(text: [u8], from: u64) -> Plain {
       return Plain(end = at + tzcnt(stops), is_wide = is_wide or wides & before != 0)
     }
     is_wide = is_wide or wides != 0
-    at += 32
+    at += in_block
   }
   if at >= length(text) { return Plain(end = at, is_wide = is_wide) }
   return in_last(text, at, is_wide)
@@ -400,10 +403,10 @@ positional fn plain_until(text: [u8], from: u64) -> Plain {
 
 // The same where fewer than 32 bytes are left: the last 32 of the text, without those that lie in front of [at].
 positional fn in_last(text: [u8], at: u64, is_wide: bool) -> Plain {
-  if length(text) >= 32 {
-    let first = length(text) - 32
-    let block = text[first..][0..32] else { return Plain(end = at, is_wide = is_wide) }
-    let skips: u32 = clamp(at - first, 0, 31)
+  if length(text) >= in_block {
+    let first = length(text) - in_block
+    let block = text[first..][0..in_block] else { return Plain(end = at, is_wide = is_wide) }
+    let skips: u32 = clamp(at - first, 0, in_block - 1)
     let stops = positions(for b in block where b == '"' or b == '\\' or b < ' ') >> skips
     let wides = positions(for b in block where b >= 128) >> skips
     if stops == 0 { return Plain(end = length(text), is_wide = is_wide or wides != 0) }
@@ -412,7 +415,7 @@ positional fn in_last(text: [u8], at: u64, is_wide: bool) -> Plain {
   }
   var here = at
   var has_wide = is_wide
-  while here < length(text) bound 32 {
+  while here < length(text) bound in_block {
     let c = text[here]
     if c == '"' or c == '\\' or c < ' ' { break }
     if c >= 128 { has_wide = true }
@@ -449,15 +452,15 @@ positional fn short_at_end(text: [u8], at: u64) -> u64 where result <= length(te
 // Returns the place of the `"` that ends the text which begins with the one at [at], if that is less than 32 bytes further
 // and all in between is plain ASCII, or else 0.
 positional fn short_text(text: [u8], at: u64) -> u64 where result <= length(text) {
-  if length(text) < 32 or at > length(text) - 32 { return short_at_end(text, at) }
-  let block = text[at..at + 32]
+  if length(text) < in_block or at > length(text) - in_block { return short_at_end(text, at) }
+  let block = text[at..at + in_block]
   if block[0] != '"' { return 0 }
   let quotes = positions(for b in block where b == '"')
   let others = positions(for b in block where b == '\\' or b < ' ' or b >= 128)
   let next = quotes & (quotes - 1 else 0)
   // What stands behind the end does not matter.
   if next == 0 or others & (next - 1) & ~next != 0 { return 0 }
-  return at + min(tzcnt(next), 31)
+  return at + min(tzcnt(next), in_block - 1)
 }
 
 positional fn long_text(r: &Reader, at: u64) -> Text {
@@ -798,9 +801,9 @@ positional fn has_word(r: &Reader, at: u64, word: [u8]) -> bool {
 
 // ---- Any value
 
-// [pass] keeps a bit for each list and object that is open, whether it is an object. The innermost 64 are in one number,
-// and here is what that was at each 64th.
-const open_words: u32 = deepest / 64 + 1
+// [pass] keeps a bit for each list and object that is open, whether it is an object. The innermost ones are in one
+// number, and here is what that was each time that it was full.
+const open_words: u32 = deepest / bits(u64) + 1
 
 /// Goes past the value that begins at [at], which is no blank, and returns the place behind it. All of it is checked,
 /// so it is JSON as [Reader.allows] has it, and no object in it has a name twice unless that is allowed.
@@ -838,7 +841,7 @@ positional fn pass_nested(r: &Reader, at: u64, memory: &[u64]) -> u64 {
     let c = text[here]
     if c | 0x20 == '{' {
       if deep >= r.most_deep { return stop(&r, .deep, here) }
-      if deep & 63 == 0 { words[(deep / 64) % open_words] = kinds }
+      if deep & (bits(u64) - 1) == 0 { words[(deep / bits(u64)) % open_words] = kinds }
       kinds = (kinds << 1) | (if c == '{' then 1 else 0)
       deep = deep + 1
       here = past_blanks(&r, here + 1)
@@ -867,7 +870,7 @@ positional fn pass_nested(r: &Reader, at: u64, memory: &[u64]) -> u64 {
       here = sat(here + 1)
       deep = sat(deep - 1)
       if deep <= first { return here }
-      kinds = if deep & 63 == 0 then words[(deep / 64) % open_words] else kinds >> 1
+      kinds = if deep & (bits(u64) - 1) == 0 then words[(deep / bits(u64)) % open_words] else kinds >> 1
       here = if kinds & 1 == 1 then next_member(&r, here) else next_element(&r, here)
       if here == 0 { return 0 }
     }
@@ -1489,15 +1492,15 @@ positional fn write_path(text: [u8], at: u64, around: bool, w: &Texts.Writer) {
 positional fn text_end(text: [u8], from: u64) -> u64 where result <= length(text) {
   var at = from
   while at < length(text) bound Views.most {
-    if let block = text[at..][0..32] {
+    if let block = text[at..][0..in_block] {
       let stops = positions(for b in block where b == '"' or b == '\\')
       if stops == 0 {
-        at += 32
+        at += in_block
         continue
       }
       at += tzcnt(stops)
     } else {
-      while at < length(text) and text[at] != '"' and text[at] != '\\' bound 32 { at += 1 }
+      while at < length(text) and text[at] != '"' and text[at] != '\\' bound in_block { at += 1 }
     }
     if at >= length(text) { break }
     if text[at] == '"' { return at }
@@ -1642,9 +1645,12 @@ positional fn put_line(w: &Writer, at: u64, piece: [u8]) -> u64 {
   return if length(piece) > 1 then put(&w, end, " ") else end
 }
 
+// The most blanks in front of a line.
+const most_blanks = 4096
+
 positional fn new_line(w: &Writer, at: u64) -> u64 {
   var end = put(&w, at, "\n")
-  for _ in 0..min(u64(w.deep) * w.indent, 4096) { end = put_word(&w, end, ' ', 1) }
+  for _ in 0..min(u64(w.deep) * w.indent, most_blanks) { end = put_word(&w, end, ' ', 1) }
   return end
 }
 
@@ -1668,7 +1674,7 @@ export positional fn put_truth(w: &Writer, at: u64, is_so: bool) -> u64 {
 /// Writes the whole number [value].
 export positional fn put_whole(w: &Writer, at: u64, value: T) -> u64 where T in integer {
   // Most are short, and look the same in the canonical form.
-  if value >= 0 and value < 100000000 { return put_short(&w, at, u32(value)) }
+  if value >= 0 and value < word_tens { return put_short(&w, at, u32(value)) }
   return put_number(&w, at, Texts.decimal(value, stack([u8; Texts.longest_number])))
 }
 
@@ -1677,7 +1683,10 @@ workload(value: u32 in 0..=10000000) {
   put_whole(&w, 0, value)
 }
 
-positional fn put_short(w: &Writer, at: u64, value: u32 in 0..100000000) -> u64 {
+// What is less fits the eight digits of a word.
+const word_tens = 100000000
+
+positional fn put_short(w: &Writer, at: u64, value: u32 in 0..word_tens) -> u64 {
   let digits = AsciiWords.digits_of(value)
   let zeros = min(ByteWords.place_of(ByteWords.marks_of_some(digits ^ ByteWords.eight_times('0'))), 7)
   return put_word(&w, at, digits >> (8 * zeros), 8 - zeros)
@@ -1901,12 +1910,12 @@ positional fn blanks_end(text: [u8], from: u64) -> u64 {
   if next > ' ' { return from + 1 }
   var at = from
   while at < length(text) bound Views.most {
-    let block = text[at..][0..32] else { break }
+    let block = text[at..][0..in_block] else { break }
     let others = positions(for b in block where look_up(blanks, b & 15) != b)
     if others != 0 { return at + tzcnt(others) }
-    at += 32
+    at += in_block
   }
-  while at < length(text) and Texts.is_blank(c = text[at]) bound 32 { at += 1 }
+  while at < length(text) and Texts.is_blank(c = text[at]) bound in_block { at += 1 }
   return at
 }
 
