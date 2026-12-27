@@ -1041,11 +1041,20 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
         and one.control < Controls.most
         and one.control != Controls.left_trigger
         and one.control != Controls.right_trigger
-    if not is_press or told >= PlayerDevices.presses_most { continue }
+    if not is_press { continue }
     let after = wrap(one.time - slot.rested_at)
     let at = if after >= 0x80000000 then 0 else min(u64(after) * 65536 / span, 65535)
-    presses[told] = PlayerDevices.pressed(control = max(one.control, 1), at = u16(at))
-    told = sat(told + 1)
+    // A report can arrive after a newer one from another device. Preserve arrival order on ties.
+    var place = min(told, PlayerDevices.presses_most)
+    for k in 0..PlayerDevices.presses_most {
+      if place == 0 or (presses[place - 1] >> 16) <= at { break }
+      if place < PlayerDevices.presses_most { presses[place] = presses[place - 1] }
+      place -= 1
+    }
+    if place < PlayerDevices.presses_most {
+      presses[place] = PlayerDevices.pressed(control = max(one.control, 1), at = u16(at))
+      told = min(told + 1, PlayerDevices.presses_most)
+    }
   }
   devices.presses = (presses[0], presses[1], presses[2], presses[3])
   devices.presses_more = (presses[4], presses[5], presses[6], presses[7])
@@ -1810,4 +1819,16 @@ example {
   let words = stack(TextInput.Text)
   t.state.words_of(words = &words)
   words.composed_count == 4 and words.caret == 0
+}
+
+example {
+  let t = stack(Trial)
+  t.begins()
+  t.says(.gamepad, 5, 7, 1, 0)
+  t.says(.button, 0, 7, 1, 8)
+  t.says(.key, 30, 0, 1, 4)
+  not t.takes()
+  let a = t.state.devices_of(player = 0, now = 16000, moves = false)
+  let first_hit = PlayerDevices.press(devices = a, nth = 0) else { return false }
+  first_hit.control == 30 and first_hit.at == 0.25
 }
