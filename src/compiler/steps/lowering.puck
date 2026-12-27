@@ -179,6 +179,7 @@ positional fn runs(w: &Weaving.Loom, from: u32, end: u32) depth Weaving.most_dee
   while at < end bound greatest(u32) {
     let own = w.l.body.step(at)
     if not Weaving.is_reached(&w, at) { break }
+    if w.l.c.tells { w.l.c.origin = wrap(own.node << 2) }
     match own.op {
       branch, choose, attempt, loop {
         if construct(&w, at, own) { return }
@@ -473,6 +474,7 @@ positional fn side(w: &Weaving.Loom, region: Core.Region, to: &Lists.List(u32)) 
   var at = region.first
   while at + 1 < region.end bound greatest(u32) {
     let own = w.l.body.step(at)
+    if w.l.c.tells { w.l.c.origin = wrap(own.node << 2) }
     if Weaving.is_reached(&w, at) {
       match own.op {
         branch, choose, attempt, loop { if construct(&w, at, own) { w.l.lack(at) } }

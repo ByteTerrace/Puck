@@ -4,13 +4,21 @@
 ///
 /// Each world is read and made by itself ([Assembling.made]).
 ///
-/// Not yet: the console (`--console`, `--paused`), since the lines of one are read by the old compiler.
+/// With `--json` all that it says goes to standard error, and standard output has a line of JSON for each answer of the
+/// console and for each [Event]: `store` when the host starts, `edit` for each save of the sources with whether the
+/// worlds got it, and `end`. So a program that runs this one reads fields and no sentences.
 raw module Performing
 import Arenas
 import Assembling
 import Blueprints
+import CardTimes
 import Checkouts
+import CommandLine
 import Commands
+import Consoling
+import Descriptions
+import JsonRooms
+import LineChannel
 import Lists
 import Making
 import Os
@@ -36,17 +44,54 @@ struct Made {
 // What the thread of the host runs. Only a function of this module has an address here.
 fn host_thread(given: ptr) -> u32 { return Stores.play(given = given) }
 
-/// Does `puckc run` with the words behind its name. Returns the exit code.
-export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  return play_with(&m, words, stack(Lists.List(u8)))
+/// What a run says with `--json` beside the answers of its console: that it plays in the [store], that the worlds got
+/// an edit of the sources, or not, and with which exit [code] it ends.
+struct Event { event: [u8] store: [u8] = "" applied: bool? = none code: u32? = none }
+
+positional fn tell(m: &Shell.Shell, o: &Stores.Options, one: Event) {
+  if not o.json { return }
+  let text = JsonRooms.text_of(value = one, indent = 0, more = &m.room) else { return }
+  let _ = Os.out(text = m.room.joined([text, "\n"]))
 }
 
-/// Does the same, and puts what the run says of each world at its end behind [told].
+/// Does `puckc run` with the words behind its name. Returns the exit code.
+export positional fn run(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  return play_reading(&m, words, stack(Lists.List(u8)), true, null)
+}
+
+/// Does the same without the lines on standard input, and puts what the run says of each world at its end behind
+/// [told].
 export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
+  return play_reading(&m, words, &told, false, null)
+}
+
+/// The same with the [Stores.Watcher] at [watcher], or null for none. Unless [words] say how the run goes, its ticks
+/// come as fast as they compute.
+export positional fn play_watched(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8), watcher: ptr) -> u32 {
+  return play_reading(&m, words, &told, false, watcher)
+}
+
+foreign puck {
+  fn watch_begun(given: ptr, process: u32)
+  fn watch_stopped(given: ptr)
+  fn watch_ended(given: ptr, run: ptr)
+}
+
+/// What a [Stores.Watcher] gets of a run that has ended.
+export struct Run { sources: [Shell.Path] home: [u8] root: [u8] objects: [u8] host: [u8] through: Stores.Through }
+
+positional fn play_reading(
+  m: &Shell.Shell,
+  words: [Shell.Path],
+  told: &Lists.List(u8),
+  reads: bool,
+  watcher: ptr,
+) -> u32 {
   let kept = stack(Arenas.Arena)
   let p = stack(Stores.Play)
   let s = stack(Standing.Store)
-  let code = play_in(&m, words, &told, &p, &kept, &s)
+  let by = view_from_pointer([Stores.Watcher], watcher, if watcher == null then 0 else 1)
+  let code = play_in(&m, words, &told, reads, by, &p, &kept, &s)
   Standing.close(&m, &s)
   kept.close()
   if m.running != 0 { Os.close(file = m.running) }
@@ -127,8 +172,14 @@ positional fn declared(
     for _ in 0..pen.word(0) {
       let is_node = pen.flag(false)
       let name = m.room.copy(pen.long_text(""))
+      let exports = stack(Lists.List([u8]))
+      for _ in 0..pen.word(0) {
+        let one = pen.long_text("")
+        if not pen.is_whole() { break }
+        m.room.push(&exports, m.room.copy(one))
+      }
       if not pen.is_whole() { break }
-      m.room.push(&to, Assembling.Named(name = name, is_node = is_node))
+      m.room.push(&to, Assembling.Named(name = name, is_node = is_node, exports = exports.used()))
     }
     if pen.is_whole() { return true }
     to.count = 0
@@ -140,6 +191,8 @@ positional fn declared(
   for one in to.used() {
     let _ = pen.flag(one.is_node)
     let _ = pen.long_text(one.name)
+    let _ = pen.word(sat(u32(length(one.exports))))
+    for each in one.exports { let _ = pen.long_text(each) }
   }
   if pen.is_whole() { Standing.keep(&s, key, pen.text.used()) }
   return true
@@ -296,6 +349,16 @@ positional fn names_of(
   return true
 }
 
+// Puts what the worlds of [paths] export behind [to], by the names that they give it.
+positional fn exports_of(m: &Shell.Shell, s: &Standing.Store, paths: [Shell.Path], to: &Lists.List([u8])) -> bool {
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths, &sources) { return false }
+  let names = stack(Lists.List(Assembling.Named))
+  if not declared(&m, &s, sources.used(), &names) { return false }
+  for one in names.used() { m.room.push_all(&to, one.exports) }
+  return true
+}
+
 // Names the plan of each save as the one that its world has, so that the plan made next takes over its states.
 positional fn takes_over(m: &Shell.Shell, root: [u8], saved: [Stores.Saved]) -> bool {
   for one in saved {
@@ -317,16 +380,24 @@ positional fn play_in(
   m: &Shell.Shell,
   words: [Shell.Path],
   told: &Lists.List(u8),
+  reads: bool,
+  watcher: [Stores.Watcher],
   p: &Stores.Play,
   kept_arena: &Arenas.Arena,
   s: &Standing.Store,
 ) -> u32 {
-  let o = stack(Stores.Options(out = "out"))
+  let o = stack(Stores.Options(out = "out", quiet = any(for one in watcher { one.quiet })))
   let paths = stack(Lists.List(Shell.Path))
   if not Stores.read_options(&m, words, &o, &paths) { return 2 }
-  if o.console or o.json {
-    return Checkouts.refuse(first = "this build of `run` has no console", second = "", third = "")
+  let by = watcher[0]
+      else Stores.Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
+  if by.given != null and o.ticks == 0 and o.frames == 0 and not o.headless {
+    // A replay without a window comes as fast as it computes too, and ends by itself.
+    if o.replay == "" { o.ticks = Stores.no_end }
+    o.headless = true
   }
+  // The answers have standard output for themselves. Without lines there are none.
+  if (o.console or o.json) and reads { Shell.turn_aside() }
   let home = Checkouts.home(&m)
   if home == "" {
     return Checkouts.refuse(
@@ -341,6 +412,14 @@ positional fn play_in(
   m.lap("naming the worlds")
   if names.count == 0 {
     return Checkouts.refuse(first = "no world declared in these paths", second = "", third = "")
+  }
+  // A misspelled export must not destroy an existing save with --fresh.
+  let exports = stack(Lists.List([u8]))
+  if not exports_of(&m, &s, paths.used(), &exports) { return 2 }
+  for one in o.kept.used() {
+    if not any(for key in exports.used() { key == one.name }) {
+      return Checkouts.refuse(first = "no world exports `", second = one.name, third = "`")
+    }
   }
   let replay = stack(ReplayFiles.Head)
   if o.replay != "" and not Stores.read_replay(&m, &o, &replay) { return 2 }
@@ -364,7 +443,16 @@ positional fn play_in(
   let released = Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), Systems.own)
   if released != 0 { return released }
   if replay.count != 0 and not Stores.fits(&m, &o, &p, &replay, names.used(), made.worlds.used()) { return 2 }
-  let f = stack(Stores.Flight())
+  let noted = m.room.joined([p.root, Consoling.sources_name])
+  if not Descriptions.note_sources(&m, noted, paths.used()) { return Checkouts.cannot(&m, "write", noted) }
+  // Read now, since an edit can change them.
+  let drawn = stack(Lists.List(CardTimes.Known))
+  if o.frames != 0 {
+    for one in made.worlds.used() {
+      CardTimes.know(&m, Descriptions.passes(&m, noted, one.name), one.plan, &drawn)
+    }
+  }
+  let f = stack(Stores.Flight(by = by))
   let launched = Stores.launch(&m, &o, &p, &f)
   if launched != 0 { return launched }
   if not kept_arena.open(by = &m.system, first = 1 << 24) {
@@ -386,10 +474,30 @@ positional fn play_in(
   if not Os.thread(start = address(host_thread), given = address(p), stack = 1 << 20) {
     return Checkouts.refuse(first = "cannot start a thread", second = "", third = "")
   }
+  let channel = stack(LineChannel.Channel)
+  if reads and not LineChannel.begin(&channel, &m, p.root, p.bond.kept, o.console, o.json) {
+    return Checkouts.refuse(first = "cannot start a thread", second = "", third = "")
+  }
+  if reads { tell(&m, &o, Event(event = "store", store = JsonRooms.as_text(p.root, &m.room))) }
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
-    let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = f.wait)
+    // A run of a few milliseconds is over before a longer pause ends, and nobody would have looked at it.
+    let is_soon = f.by.begun != null and f.started_at == 0
+    let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = if is_soon then 1 else f.wait)
     let mark = m.arena.mark()
     let process = atomic_add(u32, address(p.process), 0)
+    if process != 0 and f.started_at == 0 and by.begun != null {
+      watch_begun(at = by.begun, given = by.given, process = process)
+    }
+    let now = Shell.now()
+    if by.seconds != 0
+        and f.started_at != 0
+        and f.asked_at == 0
+        and sat(now - f.started_at) / 1000000000 >= by.seconds {
+      if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
+      f.asked_at = now
+      Os.close(file = p.bond.kept)
+      p.bond.kept = 0
+    }
     if Stores.tend(&m, &p, &f, process, &watch, paths.used(), known.used()) {
       let edited = stack(Made)
       if worlds(&m, &s, paths.used(), &p, &edited) and Stores.publish(&m, p.root, edited.worlds.used()) {
@@ -399,15 +507,34 @@ positional fn play_in(
           kept.push(&known, Stores.Made(name = kept.copy(one.name), digest = kept.copy(one.digest)))
         }
         Shell.say("edit applied\n")
+        if reads { tell(&m, &o, Event(event = "edit", applied = true)) }
       } else {
         Shell.say("worlds continue with the previous code\n")
+        if reads { tell(&m, &o, Event(event = "edit", applied = false)) }
       }
     }
     m.arena.reset(mark)
   }
   watch.arena.close()
+  if reads { LineChannel.finish(&channel) }
+  if o.frames != 0 { CardTimes.say(&m, Stores.heard(&m, p.root)[f.begun..] else "", drawn.used()) }
   f.played = names.used()
   // A replay in bytes plays its own world and no other.
   if replay.count == 0 and o.replay != "" { f.played = Stores.only(names.used(), Stores.family_of(o.bytes)) }
-  return Stores.land(&m, &o, &p, &f, known.used(), &told, true)
+  let is_kept = o.kept.count != 0 or any(for one in exports.used() { one == "parting" })
+  if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
+  let code = Stores.land(&m, &o, &p, &f, known.used(), &told, is_kept)
+  if f.ends_told {
+    let run = stack(Run(
+      sources = paths.used(),
+      home = home,
+      root = p.root,
+      objects = p.objects,
+      host = p.host[0..sat(length(p.host) - 1)] else "",
+      through = o.through,
+    ))
+    watch_ended(at = by.ended, given = by.given, run = address(run))
+  }
+  if reads { tell(&m, &o, Event(event = "end", code = code)) }
+  return code
 }

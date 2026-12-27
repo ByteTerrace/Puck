@@ -5,7 +5,7 @@ import CommandLine
 import Excerpts
 import Files
 import Lists
-import FileEdits
+import Overwriting
 import Said
 import Shell
 import Usage
@@ -30,7 +30,7 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let _ = Checkouts.refuse(first = "path not found: `", second = missing, third = "`")
     return CommandLine.failed
   }
-  let pending = stack(Lists.List(FileEdits.Rewrite))
+  let pending = stack(Lists.List(Overwriting.Rewrite))
   var is_wrong = false
   var is_other = false
   for one in files.used() {
@@ -66,7 +66,7 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       if writes {
         m.room.push(
           &pending,
-          FileEdits.Rewrite(path = one.text, was = text, now = m.room.copy(file.text), known = known),
+          Overwriting.Rewrite(path = one.text, was = text, now = m.room.copy(file.text), known = known),
         )
       } else {
         Shell.say(m.room.joined(["needs formatting: ", shown, "\n"]))
@@ -77,7 +77,7 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   // Read and parse the complete input before changing the first file.
   if is_wrong { return CommandLine.failed }
   if writes and pending.count > 0 {
-    if not FileEdits.write_all(&m, &pending.used()) { return CommandLine.failed }
+    if not Overwriting.write_all(&m, &pending.used()) { return CommandLine.failed }
     for edit in pending.used() {
       Shell.say(m.room.joined(["formatted ", m.shown(edit.path), "\n"]))
     }

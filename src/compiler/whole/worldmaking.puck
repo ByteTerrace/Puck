@@ -40,13 +40,14 @@ import Interfaces
 import Linked
 import Lists
 import Merged
+import Merging
 import Modimage
 import Modules
+import Output
 import Pages
 import Pens
 import Pir
 import Polishing
-import PirText
 import Placing
 import Planfaces
 import Processors
@@ -97,6 +98,19 @@ export struct Order {
 // A module with a `migrate`: what that says, and whether a state of the running plan waits for it.
 export struct Taking { name: [u8] said: [u8] takes: bool }
 
+/// The steps of the code of a module in front of the passes, the names of its functions for others in the order of its
+/// image, with the places of `tick` and `begin` among them, or `Blueprints.none`, and by function of the steps the unit
+/// that its source is of. The mark of a step is the node there, times 4.
+export struct Steps { name: [u8] output: u64 roots: [[u8]] tick: u32 begin: u32 homes: [u32] }
+
+/// The module of [of].
+export positional fn module_of(of: Steps) -> &[Pir.Module] where length(result) == 1 {
+  return view_from_pointer(&[Pir.Module], address(view_from_pointer(&[Output.Output], ptr(of.output), 1)[0].m), 1)
+}
+
+/// Which of [Maker.steps] is the code of the instance [key].
+export struct Played { key: [u8] steps: u32 }
+
 /// An image of code, by its digest.
 export struct Image { digest: [u8] = [] bytes: [u8] = [] }
 
@@ -129,7 +143,8 @@ export struct Maker {
   images: Lists.List(Image)      /// and the images that it names.
   takings: Lists.List(Taking)
   said: Lists.List(Built)        /// Each module of the plan, once [compose] returned `true`.
-  steps: Lists.List(Image)       /// The steps in front of the passes, by the name of their module, if they were asked.
+  steps: Lists.List(Steps)       /// If [Order.keeps_steps] asks for them,
+  played: Lists.List(Played)     /// and whose code they are.
   blocks: u64                    // How many blocks the running plan has.
 }
 
@@ -143,6 +158,8 @@ export positional fn open(w: &Maker, by: &Pages.System) -> bool {
 
 /// Gives back all memory, and with that all that was made.
 export positional fn close(w: &Maker) {
+  for one in w.steps.used() { Output.close(&view_from_pointer(&[Output.Output], ptr(one.output), 1)[0]) }
+  w.steps.clear()
   Sourcing.close(&w.program)
   w.kept.close()
 }
@@ -222,6 +239,24 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   tell(&w, &work, sat(u32(own)))
   if not is_checked or w.program.wrong > 0 { return false }
   return composed(&w, &work, name, order)
+}
+
+/// Reads all that was added for [world_of]. Returns `false`, with what is wrong in the messages of [Maker.program], if
+/// the program has mistakes.
+export positional fn read_all(w: &Maker, crew: Crews.Crew) -> bool {
+  return Sourcing.read(&w.program, false, crew, &system(&w)[0]) and w.program.wrong == 0
+}
+
+/// Fills [work], which is empty, with what the declaration of the world [name] says ([Worlds.Work.world]), behind
+/// [read_all]. The numbers of its modules are those of [Sourcing.Program.units]. Returns `false` where there is no such
+/// world or something is wrong with it.
+export positional fn world_of(w: &Maker, name: [u8], work: &Worlds.Work) -> bool {
+  let homes = w.homes.used()
+  let own = first_position(for home in homes where is_called(home, name)) else { return false }
+  work.from = w.kept.source
+  work.homes = homes
+  work.known = known_modules(&w)
+  return work.check(sat(u32(own)))
 }
 
 // Whether [home] declares the world or node [name].
@@ -632,6 +667,11 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
     }
     let _ = chosen.set(index = n, item = clamp(u64(modules.count) + min(at, greatest(u32)), 0, greatest(u32)))
   }
+  for n in 0..length(instances) {
+    var kept: u32 = 0
+    if let sheet = sheets.get(chosen.get(n) else 0) { kept = sheet.kept }
+    if kept != 0 { w.room.push(&w.played, Played(key = w.room.copy(instances[n].key), steps = sat(kept - 1))) }
+  }
   let row = Targets.row(order.target)
   let asked = stack(Composing.Order)
   asked.modules = modules.count
@@ -972,6 +1012,7 @@ positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   let types = Sourcing.table(&w.program)
   if not versions.begin(types, w.program.shown.used(), k, &by) { return refuse(&w, sheet.name, no_memory) }
   versions.crew = order.crew
+  versions.tells = order.keeps_steps
   let is_right = imaged(&w, &versions, k, order, &sheet)
   versions.close()
   return is_right
@@ -1030,9 +1071,29 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   let m = stack(Pir.Module)
   m = v.o.m
   if order.keeps_steps {
-    let text = stack(Lists.List(u8))
-    if not PirText.write(to = &text, of = &m, from = &v.o.room.from) { return refuse(&w, sheet.name, no_memory) }
-    w.room.push(&w.steps, Image(digest = w.room.copy(sheet.name), bytes = w.room.copy(text.used())))
+    let shelf: &[u64] = w.room.zeros(size(Output.Output) / 8 + 1)
+    if length(shelf) == 0 { return refuse(&w, sheet.name, no_memory) }
+    let own = &view_from_pointer(&[Output.Output], address(shelf), 1)[0]
+    if not Output.open(&own, v.o.types, v.o.others, k, &system(&w)[0]) { return refuse(&w, sheet.name, no_memory) }
+    Merging.module(&own, &m)
+    let home_of: &[u32] = w.room.zeros(own.m.functions.count)
+    for one in v.all.used() {
+      let symbol = Pir.find(of = &own.m, name = Pir.text(of = &m, symbol = one.symbol)) else { continue }
+      for n in 0..own.m.functions.count {
+        if (own.m.functions.get(n) else Pir.Function()).name == symbol { home_of[n] = one.home else { break } }
+      }
+    }
+    let shown: &[[u8]] = w.room.zeros(roots.count)
+    for n in 0..length(shown) { shown[n] = w.room.copy(Pir.text(of = &m, symbol = roots.get(n) else 0)) }
+    w.room.push(&w.steps, Steps(
+      name = w.room.copy(sheet.name),
+      output = u64(address(own)),
+      roots = shown,
+      tick = sheet.tick,
+      begin = sheet.begin,
+      homes = home_of,
+    ))
+    sheet.kept = w.steps.count
   }
   // Counted before the passes, so a world is as deep with them as without ([WorldStacks]).
   if not counted(&w, &m, roots.used(), &sheet) { return refuse(&w, sheet.name, no_memory) }
