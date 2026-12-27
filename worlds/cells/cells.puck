@@ -9,7 +9,7 @@
 /// What it stresses: a sort by Morton code and a walk over neighbours of up to 16,384 motes, and beside them up to 64
 /// stable sorts of 16,384 keys, each checked to the last key in the tick that made it. The dials are `cells.crowd(n =
 /// 16384)` and `cells.drill(ranges = 64, length = 16384)`. Without ranges the crowd is alone. The walk gives in first:
-/// with 12,288 motes single ticks take longer than a sixtieth of a second.
+/// the closer the motes clump, the fewer pairs the grid can spare it.
 ///
 /// Look into it: `cells.look(view = .heat)`, `cells.follow(id = 7)`, `cells.counts()`, `cells.before(tick = 500)`.
 /// Hands on it: `cells.gather()`, `cells.freeze(on = true)` and `cells.go(ticks = 1)`, `cells.again(seed = 7)`.
@@ -37,17 +37,17 @@ export enum View: u32 {
 // in the drill), the probe for the reference, or axis 0/1 for close forces.
 // The mutual checksum covers the whole crowd and cannot localise a bad pair.
 export struct Health {
-  order: u32 = 0
+  order: u32 = 0  /// Includes wrong cell starts (place is the cell).
   ties: u32 = 0
   permutation: u32 = 0
   mutual: u32 = 0
   recoil: u32 = 0
-  reference: u32 = 0
+  reference: u32 = 0  /// Includes conversions.
   census: u32 = 0
   drill_order: u32 = 0
   drill_ties: u32 = 0
   drill_permutation: u32 = 0
-  regenerated: u32 = 0
+  regenerated: u32 = 0  /// Includes short drills (place is the number checked).
   tick: u32 = 0
   kind: Drill.Fault = .clean
   place: u32 = 0
@@ -89,6 +89,7 @@ export state {
   cap: u32 in 1..=limit = 256
   gathered: bool = false
   frozen: bool = false
+  edited: bool = false  /// Positions have changed since the last sample.
   view: View = .nothing
   focus: u32 in 0..limit = 0
   fault: Drill.Fault = .clean
@@ -121,8 +122,10 @@ fn fill(s: &State, start: u32) {
     s.turned[i] = 0
   }
 }
+/// Start the same size of crowd anew. Stay frozen if frozen, cancelling any remaining steps.
 export fn again(s: &State, who: asker in 0..2, seed: u32) {
   s.gathered = false
+  s.to_go = 0
   s.seed = seed
   s.age = 0
   s.health = Health()
@@ -131,12 +134,18 @@ export fn again(s: &State, who: asker in 0..2, seed: u32) {
   s.best = 0
   s.fault = .clean
   s.fill(start = 0)
+  s.refresh()
 }
 begin { state.again(who = 0, seed = next_random(sea)) }
+/// Changing the size starts a new score. Keep the founders, history and any steps still owed.
 export fn crowd(s: &State, who: asker in 0..2, n: u32 in 1..=limit) {
   let prior = s.living
+  if prior == n { return }
   s.living = n
+  s.even = 0
+  s.best = 0
   s.fill(start = prior)
+  if s.gathered { s.gather(who = who) } else { s.refresh() }
 }
 export fn drill(s: &State, who: asker in 0..2, ranges: u32 in 0..=64, length: u32 in 1..=limit) {
   s.ranges = ranges
@@ -146,12 +155,25 @@ export fn freeze(s: &State, who: asker in 0..2, on: bool) { s.frozen = on s.to_g
 /// Goes on for so many ticks and is frozen then.
 export fn go(s: &State, who: asker in 0..2, ticks: u32) { s.frozen = true s.to_go = ticks }
 /// What the tick of this number counted, while it is among the last 256.
-export fn before(s: &State, who: asker in 0..2, tick: u32) -> Sample? { return s.recent.at_tick(tick) }
+export fn before(s: &State, who: asker in 0..2, tick: u32) -> Sample? { return s.recent.last(wrap(s.age - tick)) }
 export fn counts(s: &State, who: asker in 0..2) -> Counts {
-  let now = s.recent.entries[(s.recent.next + 255) % 256]
+  var now = s.recent.entries[(s.recent.next + 255) % 256]
+  if s.edited {
+    // No tick need follow a hand edit. Count the new positions without advancing history.
+    now = Sample()
+    if s.gathered {
+      now.pairs = s.living * (s.living - 1)
+    } else {
+      let ranked = stack([Position; limit])
+      let colours = stack([u8 in 0..3; limit])
+      s.pack(ranked = ranked, colours = colours)
+      for i in 0..s.living { wrap(now.pairs += walk(&s, i, ranked, colours).count) }
+    }
+  }
   var met: u32 = 0
   for k in 0..256 {
     let mine = s.starts[k + 1] - s.starts[k]
+    now.busiest = max(now.busiest, mine)
     var near: u32 = 0
     for d in 0..9 {
       let row = spread(wrap(evens(u32(k) >> 1) + u32(d) / 3 - 1) & 15) << 1
@@ -186,6 +208,18 @@ export fn spoil(s: &State, who: asker in 0..2, what: Drill.Fault) { s.fault = wh
 export fn gather(s: &State, who: asker in 0..2) {
   s.gathered = true
   for i in 0..s.living { s.place[i] = (2147483648, 2147483648) }
+  s.refresh()
+}
+
+// The next question can arrive before the next tick, even while frozen.
+fn refresh(s: &State) {
+  s.edited = true
+  let pending = s.fault
+  s.fault = .clean
+  let r = stack(Drill.Report)
+  let _ = s.arrange(r = &r)
+  s.record(r = r)
+  s.fault = pending
 }
 export fn digest(s: &State, who: asker in 0..2) -> u64 {
   var h: u64 = hash(s.age, hash(s.seed, hash(s.even, hash(s.best))))
@@ -235,7 +269,24 @@ fn arrange(s: &State, r: &Drill.Report) -> u32 {
     total = min(limit, total + count)
   }
   s.starts[256] = total
+  if s.fault == .starts { s.starts[0] = 1 }
+  s.check_starts(r = &r)
+  if s.fault == .starts { s.starts[0] = 0 }
   return peak
+}
+
+// Recount by position, including empty cells and the end of the last cell.
+fn check_starts(s: &State, r: &Drill.Report) {
+  let sizes = stack([u32; 256])
+  for i in 0..s.living { wrap(sizes[cell(s.place[i])] += 1) }
+  var at: u32 = 0
+  for k in 0..257 {
+    if s.starts[k] != at {
+      r.note(what = .starts, place = k, expected = at, found = s.starts[k])
+      return
+    }
+    if k < 256 { wrap(at += sizes[k]) }
+  }
 }
 
 // At most 2^28 contacts, each under 2^22 per axis. Even a one-sided
@@ -251,43 +302,88 @@ struct Force {
 }
 const pull: [i32] = [170, -240, 480, 480, 170, -240, -240, 480, 170]
 
+struct Position { p: u32x2 code: u32 }
+struct Mote {
+  p: u32x2
+  code: u32
+  kind: u32 in 0..3
+}
+positional fn mote(s: &State, i: u32 in 0..limit) -> Mote {
+  return Mote(p = s.place[i], code = Drill.mix(i), kind = s.kind[i])
+}
+
+// A separate byte per colour saves three padding bytes per mote on the stack.
+fn pack(s: &State, ranked: &[Position; limit], colours: &[u8 in 0..3; limit]) {
+  for t in 0..s.living {
+    let id = s.order[t]
+    ranked[t] = Position(p = s.place[id], code = Drill.mix(id))
+    colours[t] = s.kind[id]
+  }
+}
+
 // Signed division truncates toward zero on both sides of the seam.
-// Reject the antipode before taking a square or using a negated displacement.
-positional fn meet(s: &State, i: u32 in 0..limit, j: u32 in 0..limit, f: Force) -> Force {
-  if i == j { return f }
-  let dx: i32 = wrap(i32(s.place[j].x - s.place[i].x))
-  let dy: i32 = wrap(i32(s.place[j].y - s.place[i].y))
-  if dx <= -268435456 or dx >= 268435456 or dy <= -268435456 or dy >= 268435456 { return f }
+// Two half turns give 2^31 together, which fits in u32.
+positional fn contact(one: Mote, two: Mote, f: Force) -> Force {
+  let dx: i32 = wrap(i32(two.p.x - one.p.x))
+  let dy: i32 = wrap(i32(two.p.y - one.p.y))
   let x = dx / 65536
   let y = dy / 65536
-  let d = x * x + y * y
+  let d: u32 = wrap(u32(x * x + y * y))
   if d >= 16777216 { return f }
   var a = f
   wrap(a.count += 1)
-  wrap(a.balance += Drill.mix(i) - Drill.mix(j))
-  let k = s.kind[i]
-  let other = s.kind[j]
-  if d < 1048576 {
-    wrap(a.close_x -= x * 4096)
-    wrap(a.close_y -= y * 4096)
-  } else {
-    let strength = pull[k * 3 + other]
-    wrap(a.x += x * strength)
-    wrap(a.y += y * strength)
-  }
-  if d < 2250000 and other == (k + 1) % 3 { a.convert = true }
+  wrap(a.balance += one.code - two.code)
+  let k = one.kind
+  let other = two.kind
+  let close = d < 1048576
+  let strength = if close then 0 else pull[k * 3 + other]
+  wrap(a.close_x -= if close then x * 4096 else 0)
+  wrap(a.close_y -= if close then y * 4096 else 0)
+  wrap(a.x += x * strength)
+  wrap(a.y += y * strength)
+  a.convert = f.convert or (d < 2250000 and other == (k + 1) % 3)
   return a
 }
 
-positional fn nearby(s: &State, i: u32 in 0..limit) -> Force {
-  let p = s.place[i]
+positional fn walk(s: &State, i: u32 in 0..limit, ranked: [Position; limit], colours: [u8 in 0..3; limit]) -> Force {
+  let one = mote(&s, i)
+  let p = one.p
   var a = Force()
   for y in 0..3 {
     let row = spread(wrap((p.y >> 28) + y - 1) & 15) << 1
     for x in 0..3 {
       let col = spread(wrap((p.x >> 28) + x - 1) & 15)
       let key = (row | col) & 255
-      for t in s.starts[key]..s.starts[key + 1] { a = meet(&s, i, s.order[t], a) }
+      for t in s.starts[key]..s.starts[key + 1] {
+        let it = ranked[t]
+        a = contact(one, Mote(p = it.p, code = it.code, kind = colours[t]), a)
+      }
+    }
+  }
+  // The mote itself adds one contact, no force, no checksum and no conversion.
+  wrap(a.count -= 1)
+  return a
+}
+
+// One mote against the whole crowd. Quantise before testing the circle.
+// Even the two half turns fit together in i64. Keep this independent of contact.
+positional fn plain(s: &State, i: u32 in 0..limit) -> Force {
+  var a = Force()
+  for j in 0..s.living {
+    if j == i { continue }
+    let dx: i32 = wrap(i32(s.place[j].x - s.place[i].x))
+    let dy: i32 = wrap(i32(s.place[j].y - s.place[i].y))
+    let x = dx / 65536
+    let y = dy / 65536
+    let square = i64(x) * x + i64(y) * y
+    if square < 4096 * 4096 {
+      wrap(a.count += 1)
+      let hunter = (s.kind[i] + 1) % 3 == s.kind[j]
+      let pull_here = if s.kind[i] == s.kind[j] then 170 else if hunter then -240 else 480
+      let scale = if square < 1024 * 1024 then -4096 else pull_here
+      wrap(a.x += x * scale)
+      wrap(a.y += y * scale)
+      if hunter and square < 1500 * 1500 { a.convert = true }
     }
   }
   return a
@@ -295,10 +391,17 @@ positional fn nearby(s: &State, i: u32 in 0..limit) -> Force {
 
 fn evolve(s: &State, r: &Drill.Report, target: u32x2, active: bool, whom: u32) -> Sample {
   let n = s.living
+  // In each cell the inner loop reads positions and colours in order.
+  let ranked = stack([Position; limit])
+  let colours = stack([u8 in 0..3; limit])
+  s.pack(ranked = ranked, colours = colours)
   let next = stack([u8 in 0..3; n])
   let probe = s.age % n
-  var exact = Force()
-  for j in 0..n { exact = meet(&s, probe, j, exact) }
+  let exact = plain(&s, probe)
+  let original = s.kind[probe]
+  let due = probe >= 3 and probe % 8 == s.age % 8
+  let wanted = if exact.convert and due then (original + 1) % 3 else original
+  var hunted = false
   var pairs: u32 = 0
   var turned: u32 = 0
   var balance: u32 = 0
@@ -312,12 +415,13 @@ fn evolve(s: &State, r: &Drill.Report, target: u32x2, active: bool, whom: u32) -
   var counted: u32 = 0
   let velocities = stack([i32x2; n])
   for i in 0..n {
-    var a = nearby(&s, i)
+    var a = walk(&s, i, ranked, colours)
     if i == probe and s.fault == .reference { wrap(a.count += 1) }
     let x_push: i64 = wrap(a.x + a.close_x)
     let y_push: i64 = wrap(a.y + a.close_y)
     observed_x = observed_x | (if i == probe then x_push else 0)
     observed_y = observed_y | (if i == probe then y_push else 0)
+    hunted = hunted or (i == probe and a.convert)
     counted = counted | (if i == probe then a.count else 0)
     if i == probe and s.fault == .mutual { wrap(a.balance += 1) }
     if i == probe and s.fault == .recoil { wrap(a.close_x += 1) }
@@ -352,8 +456,8 @@ fn evolve(s: &State, r: &Drill.Report, target: u32x2, active: bool, whom: u32) -
     )
   }
   if counted != exact.count { r.note(what = .reference, place = probe, expected = exact.count, found = counted) }
-  let wanted_x: i64 = wrap(exact.x + exact.close_x)
-  let wanted_y: i64 = wrap(exact.y + exact.close_y)
+  let wanted_x = exact.x
+  let wanted_y = exact.y
   if observed_x != wanted_x {
     r.note(what = .reference, place = probe, expected = wrap(u64(wanted_x)), found = wrap(u64(observed_x)))
   }
@@ -368,6 +472,18 @@ fn evolve(s: &State, r: &Drill.Report, target: u32x2, active: bool, whom: u32) -
     if next[i] != s.kind[i] { s.turned[i] = wrap(s.age + 1) }
     s.kind[i] = next[i]
   }
+  if s.fault == .conversion { hunted = not hunted }
+  if hunted != exact.convert {
+    r.note(
+      what = .conversion,
+      place = probe,
+      expected = if exact.convert then 1 else 0,
+      found = if hunted then 1 else 0,
+    )
+  }
+  if s.kind[probe] != wanted {
+    r.note(what = .conversion, place = probe, expected = wanted, found = s.kind[probe])
+  }
   return Sample(coral = red, mint = green, blue = blue, pairs = pairs, turned = turned)
 }
 
@@ -380,32 +496,27 @@ fn record(s: &State, r: Drill.Report) {
     s.health.expected = r.expected
     s.health.found = r.found
   }
-  if (r.mask & Drill.bit(.order)) != 0 { sat(s.health.order += 1) }
+  if (r.mask & (Drill.bit(.order) | Drill.bit(.starts))) != 0 { sat(s.health.order += 1) }
   if (r.mask & Drill.bit(.ties)) != 0 { sat(s.health.ties += 1) }
   if (r.mask & Drill.bit(.permutation)) != 0 { sat(s.health.permutation += 1) }
   if (r.mask & Drill.bit(.mutual)) != 0 { sat(s.health.mutual += 1) }
   if (r.mask & Drill.bit(.recoil)) != 0 { sat(s.health.recoil += 1) }
-  if (r.mask & Drill.bit(.reference)) != 0 { sat(s.health.reference += 1) }
+  if (r.mask & (Drill.bit(.reference) | Drill.bit(.conversion))) != 0 { sat(s.health.reference += 1) }
   if (r.mask & Drill.bit(.census)) != 0 { sat(s.health.census += 1) }
   if (r.mask & Drill.bit(.drill_order)) != 0 { sat(s.health.drill_order += 1) }
   if (r.mask & Drill.bit(.drill_ties)) != 0 { sat(s.health.drill_ties += 1) }
   if (r.mask & Drill.bit(.drill_permutation)) != 0 { sat(s.health.drill_permutation += 1) }
-  if (r.mask & Drill.bit(.regenerated)) != 0 { sat(s.health.regenerated += 1) }
+  if (r.mask & (Drill.bit(.regenerated) | Drill.bit(.extent))) != 0 { sat(s.health.regenerated += 1) }
 }
 
 fn step(s: &State, stick: fixed64x2 in -1..=1, whom: u32 in 0..=3) {
   let reports = stack([Drill.Report; 1])
   s.is_led = stick != 0
   s.led = whom
-  if s.frozen and s.to_go == 0 {
-    // A hand can change the positions while motion is stopped.
-    let pending = s.fault
-    s.fault = .clean
-    let _ = s.arrange(r = &reports[0])
-    s.fault = pending
-    s.record(r = reports[0])
-    return
-  }
+  let target: u32x2 = (u32(round((stick.x + 1) * 2147483647)), u32(round((stick.y + 1) * 2147483647)))
+  s.hand = target
+  if s.frozen and s.to_go == 0 { return }
+  s.edited = false
   sat(s.to_go -= 1)
   if not s.gathered {
     for i in 0..s.living {
@@ -416,13 +527,11 @@ fn step(s: &State, stick: fixed64x2 in -1..=1, whom: u32 in 0..=3) {
   }
   s.gathered = false
   let peak = s.arrange(r = &reports[0])
-  let target: u32x2 = (u32(round((stick.x + 1) * 2147483647)), u32(round((stick.y + 1) * 2147483647)))
-  s.hand = target
   var sample = s.evolve(r = &reports[0], target = target, active = stick != 0, whom = whom)
   sample.busiest = peak
   wrap(s.age += 1)
   s.recent.add(tick = s.age, entry = sample)
-  let is_even = min(sample.coral, min(sample.mint, sample.blue)) >= max(1, s.living / 5)
+  let is_even = min(sample.coral, min(sample.mint, sample.blue)) >= (s.living + 4) / 5
   s.even = if is_even then sat(s.even + 1) else 0
   s.best = max(s.best, s.even)
   s.record(r = reports[0])
@@ -722,8 +831,7 @@ example {
   all.contacts + 200 <= all.meetings and all.meetings < 4000
   let last = s.before(who = 0, tick = 4) else { return false }
   last.pairs == all.contacts
-  let later = s.before(who = 0, tick = 5) else { return true }
-  later == last
+  s.before(who = 0, tick = 5) == none
 }
 
 // Two motes on opposite sides of both seams are close enough to repel.
@@ -741,6 +849,141 @@ example {
   s.recent.entries[0].pairs == 2
   s.speed[0] == (4096, 4096)
   s.speed[1] == (-4096, -4096)
+}
+
+example {
+  let s = stack(State)
+  s.living = 2
+  s.place[0] = (0, 0)
+  s.place[1] = (1 << 28, 0)
+  let r = stack(Drill.Report)
+  let peak = s.arrange(r = &r)
+  peak == 1
+  r.first == .clean
+  s.starts[1] = 2
+  s.check_starts(r = &r)
+  r.first == .starts
+  r.place == 1
+  r.expected == 1
+  r.found == 2
+}
+
+// Last lattice point in reach, first outside, and the switch from repulsion to attraction.
+example {
+  let s = stack(State)
+  s.living = 2
+  s.place[0] = (0, 0)
+  s.kind[0] = 0
+  s.kind[1] = 0
+  for x in stack([4095u32, 4096, 1023, 1024]) {
+    s.place[1] = (x << 16, 0)
+    let r = stack(Drill.Report)
+    let _ = s.arrange(r = &r)
+    let a = contact(mote(&s, 0), mote(&s, 1), Force())
+    a.count == (if x == 4096 then 0 else 1)
+    let push: i64 = wrap(a.x + a.close_x)
+    push == (if x == 4096 then 0 else if x == 1023 then -1023 * 4096 else x * 170)
+    let _ = s.evolve(r = &r, target = (0, 0), active = false, whom = 3)
+    r.first == .clean
+  }
+}
+
+// A hunter exactly 1500 units away exerts force but cannot turn its prey.
+example {
+  let prey = Mote(p = (0, 0), code = 0, kind = 0)
+  let hunter = Mote(p = (1500 << 16, 0), code = 1, kind = 1)
+  let a = contact(prey, hunter, Force())
+  a.count == 1 and a.x == -360000 and not a.convert
+}
+
+// At age three the fourth mote can turn. The founders never turn.
+example {
+  let s = stack(State)
+  s.living = 4
+  s.again(who = 0, seed = 7)
+  s.age = 3
+  s.gather(who = 0)
+  s.step(stick = (0, 0), whom = 3)
+  s.kind[3] == 1 and s.turned[3] == 4
+  s.recent.entries[0].turned == 1 and s.health.kind == .clean
+  for i in 0..3 { s.kind[i] == i and s.turned[i] == 0 }
+}
+
+// The card must accept increasing keys even when ids decrease.
+example {
+  let next: u32x2 = (1 << 28, 0)
+  not disordered((0, 0), 1, next, 0)
+  disordered(next, 0, (0, 0), 1)
+  not disordered(next, 0, next, 1)
+  disordered(next, 1, next, 0)
+  disordered(next, 1, next, 1)
+}
+
+// A question while frozen sees the edit. Only a step adds a sample.
+example {
+  let s = stack(State)
+  s.crowd(who = 0, n = 3)
+  s.freeze(who = 0, on = true)
+  s.gather(who = 0)
+  s.go(who = 0, ticks = 2)
+  s.step(stick = (0, 0), whom = 3)
+  s.age == 1 and s.even == 1 and s.best == 1
+  s.crowd(who = 0, n = 1)
+  let one = s.counts(who = 0)
+  one.best == 0 and one.even == 0 and one.contacts == 0 and one.busiest == 1
+  one.meetings == 1 and one.most_meetings == 1
+  s.step(stick = (0, 0), whom = 3)
+  s.step(stick = (1, 0), whom = 0)
+  s.age == 2 and s.to_go == 0 and s.even == 0
+  s.is_led and s.led == 0 and s.hand == (4294967294, 2147483647)
+  let first = s.before(who = 0, tick = 1) else { return false }
+  first.pairs == 6
+  s.gather(who = 0)
+  s.crowd(who = 0, n = 7)
+  let all = s.counts(who = 0)
+  all.meetings == 49 and all.contacts == 42 and all.busiest == 7
+  s.go(who = 0, ticks = 3)
+  s.again(who = 0, seed = 7)
+  s.step(stick = (0, 0), whom = 3)
+  s.age == 0 and s.to_go == 0 and s.frozen and not s.gathered
+  s.before(who = 0, tick = 1) == none
+  s.counts(who = 0).contacts == 2
+}
+
+// With three founders each colour has its fifth. With six motes a single blue falls short.
+example {
+  let s = stack(State)
+  s.crowd(who = 0, n = 3)
+  s.step(stick = (0, 0), whom = 3)
+  s.best == 1 and s.even == 1
+  s.crowd(who = 0, n = 6)
+  s.kind[5] = 0
+  s.step(stick = (0, 0), whom = 3)
+  s.even == 0 and s.best == 0
+  s.kind[2] = 0
+  s.gather(who = 0)
+  s.step(stick = (0, 0), whom = 3)
+  let last = s.before(who = 0, tick = 3) else { return false }
+  last.blue == 0 and s.even == 0
+}
+
+// Exactly the last 256 tick numbers, even over the end of u32.
+example {
+  let s = stack(State)
+  s.crowd(who = 0, n = 3)
+  s.drill(who = 0, ranges = 0, length = 1)
+  for i in 0..257 { s.step(stick = (0, 0), whom = 3) }
+  s.best == 257 and s.even == 257
+  s.before(who = 0, tick = 0) == none
+  s.before(who = 0, tick = 1) == none
+  s.before(who = 0, tick = 2) != none
+  s.before(who = 0, tick = 258) == none
+  s.again(who = 0, seed = 7)
+  s.age = greatest(u32) - 1
+  for i in 0..2 { s.step(stick = (0, 0), whom = 3) }
+  s.before(who = 0, tick = greatest(u32)) != none
+  s.before(who = 0, tick = 0) != none
+  s.before(who = 0, tick = 1) == none
 }
 
 world cells {
