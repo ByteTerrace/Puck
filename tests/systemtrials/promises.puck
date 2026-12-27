@@ -422,11 +422,11 @@ positional fn try_threads(r: &Run) {
   var is_whole = length(log) == 2 * rounds * 100
   for i in 0..length(log) { if log[i] != log[i / 100 * 100] { is_whole = false } }
   hold(&r, "what two append stays together", is_whole)
-  // A wait without an end is not over, and one with an end is.
+  // A wait without an end is not over, and one with an end is. Each can come back early.
   let never = Threads.wait(at = address(s.bell), expected = 1, time = greatest(u64))
   let from = Time.now()
-  let is_late = not Threads.wait(at = address(s.bell), expected = 0, time = 30000000)
-  hold(&r, "a wait ends in time", never and is_late and sat(Time.now() - from) >= 20000000)
+  while Threads.wait(at = address(s.bell), expected = 0, time = 30000000) bound 1000 { }
+  hold(&r, "a wait ends in time", never and sat(Time.now() - from) >= 20000000)
   s.going = 1
   let _ = Threads.start(work = address(ring), given = address(s), stack = 1 << 17)
   var returns: u32 = 0

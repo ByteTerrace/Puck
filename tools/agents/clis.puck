@@ -44,40 +44,51 @@ export positional fn named(name: [u8]) -> Cli? { return first(for one in all whe
 
 example { named("codex") == .codex and named("gemini") == none and name_of(.agy) == "agy" }
 
-/// The arguments that it is started with for a turn of [order], and [others] of the user behind them, each with a NUL.
-/// The prompt is none of them: it goes to its standard input.
-export positional fn arguments(cli: Cli, order: Talks.Order, others: [[u8]], more: &Supplies.Supply) -> [u8] {
-  let to = stack(Lists.List(u8))
+const always: [[u8]] = [
+  "--print",
+  "--verbose",
+  "--output-format",
+  "stream-json",
+  "--input-format",
+  "stream-json",
+  "--replay-user-messages",
+  "--permission-prompts",
+  "none",
+]
+
+/// The arguments that it is started with for a turn of [order], and [others] of the user behind them. The prompt is
+/// none of them: it goes to its standard input.
+export positional fn arguments(cli: Cli, order: Talks.Order, others: [[u8]], more: &Supplies.Supply) -> [[u8]] {
+  let to = stack(Lists.List([u8]))
   match cli {
     claude {
-      more.push_all(&to, "--print\0--verbose\0--output-format\0stream-json\0--input-format\0stream-json\0")
-      more.push_all(&to, "--replay-user-messages\0--permission-prompts\0none\0")
-      if order.session != "" { more.push_all(&to, more.joined(["--resume\0", order.session, "\0"])) }
-      if order.model != "" { more.push_all(&to, more.joined(["--model\0", order.model, "\0"])) }
-      if order.effort != "" { more.push_all(&to, more.joined(["--effort\0", order.effort, "\0"])) }
+      for one in always { more.push(&to, one) }
+      option(&to, "--resume", order.session, &more)
+      option(&to, "--model", order.model, &more)
+      option(&to, "--effort", order.effort, &more)
     }
-    codex { more.push_all(&to, "app-server\0") }
-    agy { more.push_all(&to, "acp\0") }
+    codex { more.push(&to, "app-server") }
+    agy { more.push(&to, "acp") }
   }
-  for one in others {
-    more.push_all(&to, one)
-    more.push(&to, 0)
-  }
+  more.push_all(&to, others)
   return to.used()
+}
+
+positional fn option(to: &Lists.List([u8]), name: [u8], value: [u8], more: &Supplies.Supply) {
+  if value == "" { return }
+  more.push(&to, name)
+  more.push(&to, value)
 }
 
 example {
   let t = stack(Talks.Trial)
   t.begin(Talks.Order())
   let order = Talks.Order(session = "s", model = "m")
-  arguments(.agy, order, ["--sandbox"], &t.talk.more) == "acp\0--sandbox\0"
-  arguments(.codex, order, [], &t.talk.more) == "app-server\0"
-  arguments(
-    .claude,
-    order,
-    [],
-    &t.talk.more,
-  ) == "--print\0--verbose\0--output-format\0stream-json\0--input-format\0stream-json\0--replay-user-messages\0--permission-prompts\0none\0--resume\0s\0--model\0m\0"
+  let more = &t.talk.more
+  more.joined(arguments(.agy, order, ["--sandbox", "x"], &more)) == "acp--sandboxx"
+  more.joined(arguments(.codex, order, [], &more)) == "app-server"
+  let all = arguments(.claude, order, [], &more)
+  length(all) == length(always) + 4 and more.joined(all[length(always)..] else []) == "--resumes--modelm"
 }
 
 /// Reads the line [line] of [cli] into [to]. A line that is no JSON says nothing.

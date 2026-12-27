@@ -1,9 +1,9 @@
 /// Has a `puckc` check drawn programs, and reads what it said. The compiler is another process, and any one: so it can
 /// end by a fault or for want of memory without an end to the trial.
 raw module Verdicts
+import Children
 import FileSystem
 import Lists
-import Os
 import Program
 import SystemErrors
 import Texts
@@ -13,6 +13,7 @@ export struct Verdict {
   code: u32 = 0      /// The code that it ended with, or [broken].
   word: [u8] = ""    /// The code of the first message, such as `X004`.
   line: [u8] = ""    /// The line with that message.
+  said: [u8] = ""    /// All that it said.
 }
 
 /// The code of a compiler that the system ended, or did not start.
@@ -38,39 +39,25 @@ export positional fn read(m: &Program.Program, path: [u8]) -> [u8] {
   return FileSystem.read(path, most, &m.room, stack(SystemErrors.Failure)) else ""
 }
 
-/// Runs `check` of the compiler at [puckc] on [path], with [words] between, each with a NUL behind it. What it says
-/// comes into the file [said], and what that means into [to]. Returns whether the program does what it says.
-export positional fn check(
-  m: &Program.Program,
-  puckc: [u8],
-  words: [u8],
-  path: [u8],
-  said: [u8],
-  to: &Verdict,
-) -> bool {
+/// Runs `check` of the compiler at [puckc] on [path], with [words] between, and puts what it says into [to]. Returns
+/// whether the program does what it says.
+export positional fn check(m: &Program.Program, puckc: [u8], words: [[u8]], path: [u8], to: &Verdict) -> bool {
   let why = stack(SystemErrors.Failure)
   to = Verdict(code = broken)
-  // What another run said counts no more.
-  if not FileSystem.write(said, "", .visible, FileSystem.How(), &why) {
-    to.line = m.room.joined(["cannot write `", why.path, "`: ", m.reason(&why)])
+  let all = stack(Lists.List([u8]))
+  m.room.push(&all, "check")
+  m.room.push_all(&all, words)
+  m.room.push(&all, path)
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = puckc, output = .pipe, errors = .pipe)
+  let end = Children.run(order, all.used(), Children.Within(), &m.room, &said, &why) else {
+    to.line = m.room.joined(["cannot run `", why.path, "`: ", m.reason(&why)])
     return false
   }
-  let file = Os.open_append(path = address(m.room.joined([said, "\0"])))
-  if file == 0 {
-    to.line = m.room.joined(["cannot open `", said, "`"])
-    return false
-  }
-  let code: u32 = Os.run_program_into(
-    path = address(m.room.joined([puckc, "\0"])),
-    arguments = m.room.joined(["check\0", words, path, "\0"]),
-    to = file,
-  )
-      else broken
-  Os.close(file = file)
-  let line = first_error(read(&m, said))
-  to.code = code
-  to.word = word_of(line)
-  to.line = line
+  to.said = said.used()
+  to.code = end.code
+  to.line = first_error(to.said)
+  to.word = word_of(to.line)
   return is_right(&to)
 }
 
