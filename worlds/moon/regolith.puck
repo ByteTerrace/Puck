@@ -1,0 +1,75 @@
+/// Inside the suit. The valve hisses on the firing side. The main engine shakes the hull. Hear the latch catch, then
+/// the struts or breaking glass.
+module Regolith
+input flight: Flight
+const samples: u32 = 400
+
+export state {
+  sound: [i16x2; samples] = i16x2(0)
+  bits: u32 = 17
+  hull: i32 = 0
+  aboard: bool = false
+  era: u32 = 0
+}
+
+fn cabin(own: &State, jets: u8, latch: bool, down: u32 in 0..=90, safe: bool) {
+  own.sound = i16x2(0)
+  if jets == 0 and not latch and (down == 0 or down <= 78) {
+    own.hull = 0
+    return
+  }
+  let pan = match jets & 3 { 1 { -2 } 2 { 2 } else { 0 } }
+  for i in 0..samples {
+    own.bits = wrap(1664525 * own.bits + 1013904223)
+    let air = i32(own.bits >> 18) - 8192
+    own.hull = sat(own.hull + sat(air - own.hull) / 14)
+    let j = i32(i)
+    let metal = i64(air) - own.hull
+    var level: i64 = 0
+    if jets & 4 != 0 { level += i64(own.hull) * 2 }
+    if pan != 0 { level += metal / 6 }
+    if latch {
+      let snap = max(0, 80 - j, 65 - abs(j - 250))
+      level += metal * snap / 88
+    }
+    if down > 78 {
+      let t = (90 - i32(down)) * 400 + j
+      if safe {
+        let feet = max(0, 900 - t, 650 - abs(t - 1450))
+        level += i64(own.hull) * feet / 170
+      } else {
+        level += (4 * i64(own.hull) + metal / 2) * (4800 - t) / 4800
+      }
+    }
+    let s: i32 in -14000..=14000 = clamp(level)
+    own.sound[i] = (s * (4 - pan) / 6, s * (4 + pan) / 6)
+  }
+}
+
+tick {
+  let latch = not aboard and flight.run.boarded != none and era == flight.era
+  era = flight.era
+  aboard = flight.run.boarded != none
+  let safe = match flight.run.result { landed(_) { true } else { false } }
+  let jets: u8 = if flight.rest == 0 then flight.run.command else 0
+  let down = if flight.run.result == .timeout then 0 else flight.rest
+  state.cabin(jets = jets, latch = latch, down = down, safe = safe)
+}
+
+example {
+  let own = stack(State)
+  own.cabin(jets = 1, latch = false, down = 0, safe = false)
+  any(for s in own.sound { abs(i32(s.x)) > 800 })
+  all(for s in own.sound { abs(i32(s.x)) >= abs(i32(s.y)) })
+  own.cabin(jets = 6, latch = false, down = 0, safe = false)
+  all(for s in own.sound { abs(i32(s.x)) <= abs(i32(s.y)) and abs(i32(s.y)) <= 14000 })
+  own.cabin(jets = 0, latch = true, down = 0, safe = false)
+  any(for s in own.sound { abs(i32(s.x)) > 1000 })
+  own.cabin(jets = 0, latch = false, down = 81, safe = true)
+  all(for s in own.sound { s == 0 })
+  own.cabin(jets = 0, latch = false, down = 81, safe = false)
+  any(for s in own.sound { s != 0 })
+  let craft = stack(Flight.State)
+  tick(own = &own, flight = &craft)
+  all(for s in own.sound { s == 0 })
+}

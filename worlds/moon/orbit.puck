@@ -19,17 +19,34 @@ export struct Ship {
   fuel: u32 in 0..=tank = tank
 }
 
-export struct Beat { era: u32 = 0 age: u32 in 0..=duration = 0 ship: Ship }
+export struct Beat { era: u32 = 0 age: u32 in 0..=duration = 0 ship: Ship issued: u64 = 0 }
+
+/// Latest comparison sent back to the display. Each byte of wave is one quarter-step's vertical travel remainder,
+/// scaled for the instrument.
+export struct Verification {
+  pulse: u64 = 0
+  era: u32 = 0
+  age: u32 in 0..=duration = 0
+  checks: u32 = 0
+  faults: u32 = 0
+  wave: u32 = 0
+}
+
+// Include requests after fuel runs out. They are still part of the tape.
+export fn entry(index: u32, command: u8) -> u64 {
+  return if command == 0 then 0 else hash(command, index)
+}
 
 // The exact incoming speed in sixtieths of a raw step includes the unspent impulse.
 // Carry the midpoint numerator through a second divider. Halving pull.step loses odd bits.
 export fn step(axis: &Axis, acceleration: fixed64, hz: u32 in 1..=960) -> bool {
   let u = hz * i128(raw(axis.v)) + axis.pull.remainder
   let distance = i64(2 * u + raw(acceleration)) else { return false }
-  axis.pull = Rates.step(rate = axis.pull, per_second = acceleration, hz = hz)
-  axis.travel = Rates.step(rate = axis.travel, per_second = from_raw(distance), hz = 2 * hz * hz)
-  axis.v += axis.pull.step
-  axis.p += axis.travel.step
+  let pull = Rates.step(rate = axis.pull, per_second = acceleration, hz = hz)
+  let travel = Rates.step(rate = axis.travel, per_second = from_raw(distance), hz = 2 * hz * hz)
+  let v = i64(i128(raw(axis.v)) + raw(pull.step)) else { return false }
+  let p = i64(i128(raw(axis.p)) + raw(travel.step)) else { return false }
+  axis = Axis(p = from_raw(p), v = from_raw(v), pull = pull, travel = travel)
   return true
 }
 
@@ -88,12 +105,116 @@ property(tape: [u8], parts: u32 in 1..=16) {
 
 export fn dock(age: u32) -> fixed64 { return 3600 - fixed64(age) * 550 / 60 }
 
+export enum Approach { safe left right fast sliding high }
+
+/// Equality belongs to the pad, even when its centre is a fraction of a raw step.
+export fn approach(ship: Ship, age: u32 in 0..=duration) -> Approach {
+  let x = exact(of = ship.x, hz = 60)
+  let y = exact(of = ship.y, hz = 60)
+  if y.place > 0 { return .high }
+  let miss = x.place - (3600 * 60 - i128(age) * 550) * 120 * 65536
+  if miss < -6500i128 * 7200 * 65536 { return .left }
+  if miss > 6500i128 * 7200 * 65536 { return .right }
+  if abs(y.speed) > 2200i128 * 60 * 65536 { return .fast }
+  if abs(x.speed + 550i128 * 60 * 65536) > 2000i128 * 60 * 65536 { return .sliding }
+  return .safe
+}
+
+example {
+  let edge = stack(Ship(x = Axis(p = 10100, v = 1450), y = Axis(v = -2200)))
+  approach(ship = edge, age = 0) == .safe
+  edge.x.travel.remainder = 1
+  approach(ship = edge, age = 0) == .right
+  edge.x.travel.remainder = 0
+  edge.x.pull.remainder = 1
+  approach(ship = edge, age = 0) == .sliding
+  edge.y.pull.remainder = -1
+  approach(ship = edge, age = 0) == .fast
+  edge.y.travel.remainder = 1
+  approach(ship = edge, age = 0) == .high
+}
+
 export struct Prediction {
   branch: u32 = 0
   after: u32 = 0
   point: fixed64x2 = (0, 0)
   cost: fixed64 = 1000000000
   work: u32 = 0
+}
+
+/// Commands below are indexed from zero. The first burn acts on tick side + 1.
+export struct Plan {
+  side: u32 = 0
+  lift: u32 = 0
+  touchdown: u32 = 0
+  ship: Ship
+  cost: fixed64 = 0
+  tried: u32 = 0
+  safe: u32 = 0
+}
+
+// Once per rescue, after five seconds of coasting. Vary the left and lift
+// independently. The pilot wants a gentle catch near centre, leaving the
+// quicker approaches with more fuel for the player to discover.
+export fn plan(start: Ship) -> Plan? {
+  var best = Plan()
+  var safe: u32 = 0
+  for i in 0..512 {
+    let side = 414 + i % 32
+    let lift = 446 + i / 32
+    let ship = stack(Ship)
+    ship = start
+    for age in 300..900 {
+      let jets: u8 = (if age >= side and age < side + 108 then 1 else 0) | (if age >= lift then 4 else 0)
+      if not move(ship = &ship, command = jets) { return none }
+      if ship.y.p > 0 { continue }
+      let status = approach(ship = ship, age = age + 1)
+      if status == .high { continue }
+      if status != .safe { break }
+      safe += 1
+      let cost = abs(ship.x.p - dock(age = age + 1)) + abs(ship.y.v)
+      if safe == 1 or cost < best.cost {
+        best = Plan(side = side, lift = lift, touchdown = age + 1, ship = ship, cost = cost)
+      }
+      break
+    }
+  }
+  best.tried = 512
+  best.safe = safe
+  return best
+}
+
+// Judge the pilot without taking any steps. In units of 1/7200 mm the
+// vertical pulse adds a square and the horizontal one a difference of
+// squares. Every candidate finishes the 108 side burns before tick 600,
+// the earliest possible impact, with the same sideways speed.
+example {
+  let start = Ship(x = Axis(p = -18000, v = 6000), y = Axis(p = 60750, v = -8100))
+  let answer = plan(start = start) else { return false }
+  var safe: u32 = 0
+  var best: i64 = greatest(i64)
+  var chosen = (0i64, 0i64, 0i64)
+  for lift in 446i64..462 {
+    for t in 600i64..=900 {
+      let burn = t - lift
+      if 81000 * 7200 - 1620 * t * t + 3721 * burn * burn > 0 { continue }
+      let speed = abs(-1620 * t + 3721 * burn)
+      if speed > 2200 * 60 { break }
+      for side in 414i64..446 {
+        let miss = abs(-51600 * 7200 + 6550 * t * 120 - 3653 * 108 * (2 * (t - side) - 108))
+        if miss > 6500 * 7200 { continue }
+        safe += 1
+        let cost = miss + speed * 120
+        if cost < best {
+          best = cost
+          chosen = (side, lift, t)
+        }
+      }
+      break
+    }
+  }
+  safe == 128 and answer.safe == safe
+  chosen == (i64(answer.side), i64(answer.lift), i64(answer.touchdown))
 }
 
 // Sum a constant acceleration over n ticks, plus a rectangular pulse starting at f for b ticks.
@@ -121,6 +242,27 @@ fn end_of_arc(
   report.compare(what = .position, at = tick_number, number = number, expected = travel, got = dx)
 }
 
+example {
+  let report = stack(Report)
+  for i in 0..2 {
+    let off = if i == 0 then Axis(v = from_raw(1)) else Axis(p = from_raw(1))
+    end_of_arc(
+      start = Axis(),
+      finish = off,
+      n = 1,
+      f = 0,
+      b = 0,
+      constant_pull = 0,
+      pulse = 0,
+      number = 2 + i,
+      tick_number = 1,
+      report = &report,
+    )
+    report.count == 1 and report.what == (if i == 0 then Fault.velocity else Fault.position)
+    report = Report()
+  }
+}
+
 // First coast, then sample different ignition times, burn lengths and lateral corrections.
 // Score first touchdown more highly than a close flyby. Simulate the same actuator and fuel limits as play.
 export fn search(
@@ -145,7 +287,8 @@ export fn search(
       let jets: u8 = if i == 0 or j < fire or j >= until_tick then 0 else side | 4
       if not move(ship = &ship, command = jets) { return none }
       work += 1 else { return none }
-      if ship.y.p > 0 and j + 1 < horizon { continue }
+      let airborne = ship.y.p > 0 or (ship.y.p == 0 and ship.y.travel.remainder > 0)
+      if airborne and j + 1 < horizon { continue }
       let at = j + 1
       let burnt = if i == 0 then 0 else min(max(min(at, until_tick) - fire, 0), start.fuel)
       let thrust: i32 = match side { 1 { -3653 } 2 { 3653 } else { 0 } }
@@ -178,8 +321,8 @@ export fn search(
       let cost = abs(ship.x.p - dock(age = age + at))
           + abs(ship.y.v)
           + abs(ship.x.v + 550)
-          + (if ship.y.p > 0 then 100000 + ship.y.p else 0)
-      if cost < best.cost {
+          + (if airborne then 100000 + ship.y.p else 0)
+      if i == 0 or cost < best.cost {
         best = Prediction(branch = i, after = at, point = (ship.x.p, ship.y.p), cost = cost)
       }
       break
@@ -189,7 +332,20 @@ export fn search(
   return best
 }
 
-export enum Fault { clear velocity position impulse_remainder distance_remainder fuel ground overflow }
+// The default cost used to beat every real candidate beyond a billion mm.
+example {
+  let report = stack(Report)
+  let far = Ship(x = Axis(p = 2000000000))
+  let answer = search(start = far, age = 0, branches = 1, horizon = 1, tick_number = 0, report = &report) else {
+    return false
+  }
+  answer.after == 1 and answer.point.x == far.x.p and answer.cost > 1000000000
+  let edge = stack(Axis(p = greatest(fixed64), v = 1))
+  not edge.step(acceleration = 1, hz = 60)
+  edge == Axis(p = greatest(fixed64), v = 1)
+}
+
+export enum Fault { clear velocity position impulse_remainder distance_remainder fuel ground overflow tape plan }
 export struct Report {
   what: Fault = .clear
   tick: u64 = 0

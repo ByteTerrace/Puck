@@ -151,6 +151,8 @@ Which of two neighbours to take:
   one, and what is found by its number is an array.
 - For what happened last, a [history](collections/histories.puck) in a state: `Histories.History(Summary, 256)` keeps the
   last 256 entries, and finds one by its tick.
+- For what should be the same twice, a [loom](collections/looms.puck): `Looms.Loom(64, 256)` lays the second time of a
+  tick over the first. What does not vanish names the tick, the word and the bit, as after a rewind or a correction.
 - [Spans](collections/spans.puck) for many small groups in one large list: where each begins and how many it has.
 - [Graphs](collections/graphs.puck) for what leads to what among numbered things: which lie on a cycle, what is
   reached from some of them, the shortest way from one to another, and an order with each behind what it leads to.

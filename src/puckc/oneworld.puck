@@ -16,6 +16,7 @@ import Running
 import Shell
 import SourceDigests
 import Texts
+import Why
 import Wrongs
 
 // By the words behind `--platform`, and the folder of a store with the code tables of each ([Processors.names]).
@@ -704,6 +705,7 @@ positional fn plays(m: &Shell.Shell, wrong: &Wrongs.Wrong, folder: [u8], out: [u
         &m,
         [name, " has another chain or state ", forms[k].said, ": ", first_apart(expected, there), "\n"],
       )
+      tell_parting(&m, folder, m.room.joined([own, "/apart"]), forms[k], recorded, first_apart(expected, there))
     }
     // And a save goes on with another.
     let begun = run(&m, folder, own, forms[0], half, ["--fresh"]) != ""
@@ -722,6 +724,35 @@ positional fn plays(m: &Shell.Shell, wrong: &Wrongs.Wrong, folder: [u8], out: [u
     )
   }
   return is_good
+}
+
+positional fn number_in(text: [u8]) -> u32 {
+  let all = Texts.parse_u64(text = text) else 0
+  let made: u32 = all else 0
+  return made
+}
+
+// Plays the worlds of [folder] once more with the code of this processor and with that of [form], up to the tick that
+// [line] says, and names the fields that differ there. [line] is of [first_apart]: `world <name> <id>: tick <n>`.
+positional fn tell_parting(m: &Shell.Shell, folder: [u8], out: [u8], form: Form, recorded: [Recorded], line: [u8]) {
+  let family = Texts.nth_part(line, ' ', 1)
+  let tick = number_in(Texts.nth_part(line, ' ', 4))
+  if tick == 0 { return }
+  // `--ticks` counts those of the fastest world.
+  var most: u32 = 1
+  var own: u32 = 0
+  for one in recorded {
+    let n = number_in(one.ticks)
+    most = max(most, n)
+    if one.family == family { own = n }
+  }
+  let count: u64 = (u64(tick) * most + sat(own - 1)) / max(own, 1)
+  let one = m.room.joined([out, "/own"])
+  let other = m.room.joined([out, "/", form.word])
+  if run_to(&m, folder, one, forms[0], m.room.decimal(count), ["--fresh"])
+      and run_to(&m, folder, other, form, m.room.decimal(count), ["--fresh"]) {
+    let _ = Why.tell_saves(&m, folder, family, one, other, forms[0].said, form.said)
+  }
 }
 
 // The first line of [b] that is not that of [a], up to its chain.

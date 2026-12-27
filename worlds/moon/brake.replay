@@ -1,19 +1,28 @@
-# Fly to pickup, take the stick, rewind during the burn and land beside the first track.
+# Brake on the last safe tick, rewind under thrust and rescue with 218 left.
+# The second controller never steers. Unplug the first while lifting on the next flight.
 world moon
 world twin
 seed 7
 
 1 gamepad 1
-310 holds moon 9e1991ccf58aebb13611de799cfbea5d
+2 gamepad 2
+3 press 2 south
+310 holds moon 1d5ad9d014a9edf5e571872637ca9d38
 421 stick 1 left -1 0
-452 press 1 south
+455 press 1 south
+500 leave 2
 529 stick 1 left 0 0
-650 holds moon 4c04fa3c4626d56788fce20ab88e8c28
+650 holds moon 7f4647c054d69b4ba0e1818fcef8cfb4
 651 press 1 west
 652 release 1 west
-786 holds moon e9379cf90525f590cf135611ec89f1e1
-906 holds moon 86a79e54b758d8d75e378a5007354591
-907 release 1 south
-949 holds moon 3351b30c7be1c3ce74ab582fb562a021
-949 holds twin b797d04d03d8385e4ede0c3505b80555
-950 end
+786 holds moon 12583e672242432c5bc2cf44b56a15ed
+906 holds moon 2a6715e260a87644e0afb84997002512
+907 leave 1
+920 gamepad 1
+949 holds moon efb0aa87715d1cdbdab55748151a5591
+949 holds twin 42bddb8543b131ba05ba31427d5c40ad
+955 press 1 south
+958 leave 1
+965 holds moon 76ddbd155f8bf54034ea51800b063157
+965 holds twin a4a454648e196730d9e283d8455f3e09
+966 end

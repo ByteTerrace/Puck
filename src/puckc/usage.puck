@@ -202,6 +202,11 @@ const lines: [Line] = [
   (
     "why",
     false,
+    "puckc why <path> --against <seed|path|run> [--tick n] [--seed s] [--replay <file>] [--world <name>] [--out <dir>]"
+  ),
+  (
+    "why",
+    false,
     "                                          Explain the last assignment and the values that led to it."
   ),
   (
@@ -214,6 +219,17 @@ const lines: [Line] = [
     false,
     "                                          --against finds the first difference in that field through tick n."
   ),
+  (
+    "why",
+    false,
+    "                                          Without a field it names every field that differs: at the first tick of two"
+  ),
+  (
+    "why",
+    false,
+    "                                          histories, between a replay in bytes and the save of a run, or between the"
+  ),
+  ("why", false, "                                          saves of the runs in --out and --against."),
   (
     "why",
     false,

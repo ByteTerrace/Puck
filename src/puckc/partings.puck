@@ -1,0 +1,171 @@
+/// Which fields two states of one world hold otherwise: by their names, in the order of the arena, with what each
+/// holds. `puckc why --against` says it without a field, and `puckc states` where two codes come to two states.
+///
+/// The bytes of the two arenas are compared by page, as a state is hashed by page ([Fingerprints]), and only in a page
+/// that differs is anything named. It says that two ways part here and never which of them is right.
+raw module Partings
+import Fingerprints
+import Lists
+import Located
+import Shell
+import Views
+
+// So many fields are written out, and so many counted at most.
+const shown: u64 = 12
+const most_counted: u64 = 4096
+
+/// Whether the two arenas hold the same in all fields. Beside those an arena has what the world was given, such as its
+/// seed.
+export positional fn is_same(map: &Located.Map, one: [u8], other: [u8]) -> bool {
+  for a in map.areas.used() {
+    let to = u64(a.at) + a.bytes
+    if (one[a.at..to] else "") != (other[a.at..to] else "") { return false }
+  }
+  return true
+}
+
+/// Says each field in which the arenas [one] and [other] of the world of [map] differ, one in a line with its first
+/// place that does and how many more do, as `front` and `back` call the two. Returns how many places there are.
+export positional fn tell(m: &Shell.Shell, map: &Located.Map, one: [u8], other: [u8], front: [u8], back: [u8]) -> u64 {
+  var fields: u64 = 0
+  var places: u64 = 0
+  var here: u64 = 0
+  var bytes: u64 = 0
+  var given: u64 = 0
+  let last = stack(Lists.List(u8))
+  let field = stack(Lists.List(u8))
+  let count = min(length(one), length(other))
+  var from: u64 = 0
+  while from < count bound greatest(u32) {
+    let to = min(from + Fingerprints.page_bytes, count)
+    let a = one[from..to]
+    let b = other[from..to]
+    let start = from
+    from = to
+    if a == b { continue }
+    for k in 0..min(length(a), length(b)) {
+      if a[k] == b[k] { continue }
+      if not is_field(&map, start + k) {
+        wrap(given += 1)
+        continue
+      }
+      wrap(bytes += 1)
+      if places >= most_counted { continue }
+      let named = stack(Located.Named)
+      Located.name_at(&m.room, &map, u32(start + k), true, &named)
+      if places > 0 and named.text == last.used() { continue }
+      last.count = 0
+      m.room.push_all(&last, named.text)
+      wrap(places += 1)
+      let own = field_of(named.text)
+      if fields > 0 and own == field.used() {
+        wrap(here += 1)
+        continue
+      }
+      if fields > 0 and fields <= shown { end_line(&m, here) }
+      here = 0
+      field.count = 0
+      m.room.push_all(&field, own)
+      wrap(fields += 1)
+      if fields <= shown { say_one(&m, &map, named.text, start + k, one, other, front, back) }
+    }
+  }
+  if fields > 0 and fields <= shown { end_line(&m, here) }
+  if fields > shown { Shell.say(m.room.joined(["  and ", m.room.decimal(fields - shown), " fields more\n"])) }
+  if given > 0 {
+    Shell.say(m.room.joined(["  what it was given differs in ", m.room.decimal(given), " bytes\n"]))
+  }
+  if places == 0 { return 0 }
+  Shell.say(m.room.joined(
+    [
+      m.room.decimal(places),
+      if places >= most_counted then " places or more" else if places == 1 then " place" else " places",
+      " in ",
+      m.room.decimal(fields),
+      if fields == 1 then " field, " else " fields, ",
+      m.room.decimal(bytes),
+      if bytes == 1 then " byte\n" else " bytes\n"
+    ],
+  ))
+  return places
+}
+
+// The field of an instance that a name is of: `Court.at` of `Court.at[3].x`.
+positional fn field_of(name: [u8]) -> [u8] {
+  var dots: u32 = 0
+  for k in 0..length(name) {
+    if name[k] == '[' or name[k] == ' ' { return name[0..k] }
+    if name[k] != '.' { continue }
+    if dots == 1 { return name[0..k] }
+    dots = 1
+  }
+  return name
+}
+
+example {
+  field_of("Court.at[3].x") == "Court.at"
+  field_of("Court.wrong.what") == "Court.wrong"
+  field_of("Court.clock") == "Court.clock"
+  field_of("Flock.birds (occupancy word 0)") == "Flock.birds"
+}
+
+positional fn end_line(m: &Shell.Shell, more: u64) {
+  if more == 0 {
+    Shell.say("\n")
+    return
+  }
+  Shell.say(m.room.joined([", and ", m.room.decimal(more), if more == 1 then " place more\n" else " places more\n"]))
+}
+
+positional fn is_field(map: &Located.Map, at: u64) -> bool {
+  return any(for a in map.areas.used() { at >= a.at and at < u64(a.at) + a.bytes })
+}
+
+positional fn say_one(
+  m: &Shell.Shell,
+  map: &Located.Map,
+  name: [u8],
+  at: u64,
+  one: [u8],
+  other: [u8],
+  front: [u8],
+  back: [u8],
+) {
+  let found = stack(Located.Found)
+  // What has no name that can be asked for, such as the tag of an optional, says its byte.
+  if Located.find(&m.room, &map, name, &found) {
+    Shell.say(m.room.joined(
+      [
+        "  ",
+        name,
+        " = ",
+        Located.value(&m.room, &map, &found.place, one),
+        " ",
+        front,
+        ", ",
+        Located.value(&m.room, &map, &found.place, other),
+        " ",
+        back
+      ],
+    ))
+    return
+  }
+  let a: u64 = one[at] else 0
+  let b: u64 = other[at] else 0
+  Shell.say(m.room.joined(
+    [
+      "  ",
+      name,
+      " at byte ",
+      m.room.decimal(at),
+      " = ",
+      m.room.decimal(a),
+      " ",
+      front,
+      ", ",
+      m.room.decimal(b),
+      " ",
+      back
+    ],
+  ))
+}
