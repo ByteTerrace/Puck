@@ -1,0 +1,30 @@
+# Somebody stamps, melts, keeps a row, and stamps twice on the same place, which has to be as if nothing had been.
+world marks
+seed 7
+
+1    gamepad 1
+20   stick 1 left 1 0
+60   stick 1 left 0 0
+70   press 1 south
+74   release 1 south
+90   press 1 east
+94   release 1 east
+100  press 1 west
+104  release 1 west
+120  press 1 left
+220  release 1 left
+230  press 1 south
+234  release 1 south
+260  press 1 left_shoulder
+264  release 1 left_shoulder
+300  press 1 north
+304  release 1 north
+330  press 1 right
+470  release 1 right
+480  press 1 south
+484  release 1 south
+500  press 1 left_shoulder
+504  release 1 left_shoulder
+600  holds marks
+4000 holds marks
+4000 end
