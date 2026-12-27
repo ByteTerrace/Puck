@@ -8,7 +8,7 @@
 /// `messages`, `worlds`, `steps`, `rows`, `edits`, `late`, `looks`, `sessions`, `channels`, `replay` and `loss`.
 /// Without a part it tries all of them. With folders of their own, some can run beside others, but not `channels`
 /// beside `loss`.
-raw module ConsoleTrials takes Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
+raw module ConsoleTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Memory, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
 import Consoles
@@ -17,10 +17,10 @@ import FileSystem
 import Json
 import JsonRooms
 import Lists
-import Os
 import Program
 import SystemErrors
 import Texts
+import Time
 
 entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
 
@@ -133,25 +133,26 @@ positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = tex
 
 struct Talk { child: Children.Child rest: Lists.List(u8) from: u32 number: u32 is_over: bool }
 
-// The file for the errors of the next program, without those of the runs before. The program writes there itself, so it
-// needs a handle that it can inherit.
-positional fn new_errors(m: &Program.Program, b: &Bench) -> u64 {
+// Starts the program at [path] with [words], each of which ends with a NUL, in the checkout. What it says to standard
+// error goes to a file, without those of the runs before.
+positional fn launch(m: &Program.Program, b: &Bench, c: &Children.Child, path: [u8], words: [u8]) -> bool {
   sat(b.count += 1)
-  let path = m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"])
-  if not write(&b, path, "") {
-    expect(&m, &b, m.room.joined(["a file for errors: ", path]), false, m.reason(&b.why))
-  }
-  return Os.open_append(path = address(m.room.joined([path, "\0"])))
+  let log = m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"])
+  let f = stack(FileSystem.File)
+  let all = stack(Lists.List([u8]))
+  let rest = stack(Texts.Cursor(rest = words))
+  while rest.rest != "" bound greatest(u32) { m.room.push(&all, rest.read_part('\0')) }
+  let is_open = write(&b, log, "") and FileSystem.open(&f, log, .appends, &b.why)
+  let order = Children.Order(path = path, folder = b.here, input = .pipe, output = .pipe, errors = .file(f.number))
+  let is_begun = is_open and Children.start(&c, order, all.used(), &b.why)
+  if not is_begun { expect(&m, &b, m.room.joined(["starts ", path]), false, m.reason(&b.why)) }
+  let _ = FileSystem.close(&f, &b.why)
+  return is_begun
 }
 
-// Starts the compiler with [words], each of which ends with a NUL. What it says to standard error goes to a file.
+// Starts the compiler with [words].
 positional fn begin(m: &Program.Program, b: &Bench, t: &Talk, words: [u8]) -> bool {
-  let errors = new_errors(&m, &b)
-  let path = m.room.joined([b.puckc, "\0"])
-  let here = m.room.joined([b.here, "\0"])
-  let is_there = Children.start(address(path), words, address(here), errors, &t.child)
-  Os.close(file = errors)
-  return is_there
+  return launch(&m, &b, &t.child, b.puckc, words)
 }
 
 // The errors of the program that was started last.
@@ -160,7 +161,8 @@ positional fn errors(m: &Program.Program, b: &Bench) -> [u8] {
 }
 
 positional fn put(m: &Program.Program, t: &Talk, line: [u8]) {
-  let _ = Os.write(file = t.child.input, bytes = m.room.joined([line, "\n"]))
+  // One that is gone says nothing more, which the trial sees.
+  let _ = Children.send(&t.child, m.room.joined([line, "\n"]), stack(SystemErrors.Failure))
 }
 
 // The next line that the program says, or nothing at its end.
@@ -173,7 +175,7 @@ positional fn line_of(m: &Program.Program, t: &Talk) -> [u8] {
       return m.room.copy(all[0..end])
     }
     let some = stack([u8; 65536])
-    let count = Os.read(file = t.child.output, to = some) else 0
+    let count = Children.read(&t.child, some, stack(SystemErrors.Failure)) else 0
     if count == 0 { t.is_over = true }
     let new: [u8] = some[0..count] else ""
     m.room.push_all(&t.rest, new)
@@ -181,18 +183,12 @@ positional fn line_of(m: &Program.Program, t: &Talk) -> [u8] {
   return ""
 }
 
-// Tells the program that nothing more comes, and returns its code. Only one that does not end by itself is ended: on
-// Linux that would take the others with it.
+// Tells the program that nothing more comes, and returns its code. One that does not end by itself is ended.
 positional fn close(t: &Talk) -> u32 {
-  Os.close(file = t.child.input)
-  for _ in 0..3000 {
-    if let code = Children.ended(&t.child) {
-      Os.close(file = t.child.output)
-      return code
-    }
-    Os.sleep_ms(milliseconds = 10)
-  }
-  return Children.end_all(&t.child)
+  Children.close_input(&t.child)
+  let end = Children.ended(&t.child, 30000) else Children.end(&t.child)
+  Children.close(&t.child)
+  return end.code
 }
 
 // ---- A client of the protocol
@@ -344,9 +340,9 @@ positional fn try_steps(m: &Program.Program, b: &Bench) {
   let t = stack(Talk)
   let _ = client(&m, &b, &t)
   let _ = call(&m, &t, "start", "\"path\":\"worlds/slice\",\"paused\":true")
-  let began = Os.now_ns()
+  let began = Time.now()
   let far = lines(&m, &t, "step(3000)")
-  let took = sat(Os.now_ns() - began)
+  let took = sat(Time.now() - began)
   let is_there = is_done(far) and member(far, "/lines/0/tick") == "3000"
   expect(
     &m,
@@ -462,10 +458,10 @@ positional fn try_edits(m: &Program.Program, b: &Bench) {
     let before: [u8] = text[0..at] else ""
     let after: [u8] = text[sat(at + length(front))..] else ""
     if not write(&b, path, m.room.joined([before, "const mark: u32 = ", one.new, after])) { is_there = false }
-    let began = Os.now_ns()
+    let began = Time.now()
     var said: [u8] = ""
-    while member(said, "/lines/0/value") != one.new and sat(Os.now_ns() - began) < 10000000000 bound 2000 {
-      Os.sleep_ms(milliseconds = 50)
+    while member(said, "/lines/0/value") != one.new and sat(Time.now() - began) < 10000000000 bound 2000 {
+      Time.pause(50)
       put(&m, &t, one.shown)
       said = line_of(&m, &t)
     }
@@ -484,10 +480,10 @@ positional fn changed(m: &Program.Program, b: &Bench, t: &Talk, path: [u8], by: 
   let at = Texts.find(text = text, part = by.from) else { return "the text to change is not there" }
   let rest = text[at + length(by.from)..]
   if not write(&b, path, m.room.joined([text[0..at], by.to, rest])) { return "cannot write" }
-  let began = Os.now_ns()
+  let began = Time.now()
   var said: [u8] = ""
-  while not has(said, by.value) and sat(Os.now_ns() - began) < 10000000000 bound 2000 {
-    Os.sleep_ms(milliseconds = 20)
+  while not has(said, by.value) and sat(Time.now() - began) < 10000000000 bound 2000 {
+    Time.pause(20)
     put(&m, &t, by.line)
     said = line_of(&m, &t)
   }
@@ -716,21 +712,17 @@ positional fn try_replay(m: &Program.Program, b: &Bench) {
 // Plays the recording [name] of the tide with the host in [store], longer than that goes, and returns what that said.
 positional fn replay(m: &Program.Program, b: &Bench, store: [u8], name: [u8], to: &[u8]) -> [u8] {
   let c = stack(Children.Child)
-  let path = m.room.joined([store, "/puck", Os.suffix, "\0"])
+  let path = m.room.joined([store, "/puck", Environment.program_end()])
   let words = m.room.joined(["run\0", store, "\0--ticks\0200\0--replay\0", name, "\0"])
-  let here = m.room.joined([b.here, "\0"])
-  let errors = new_errors(&m, &b)
-  let is_there = Children.start(address(path), words, address(here), errors, &c)
-  Os.close(file = errors)
-  if not is_there { return "the host did not start" }
-  Os.close(file = c.input)
+  if not launch(&m, &b, &c, path, words) { return "the host did not start" }
+  Children.close_input(&c)
   var used: u64 = 0
   while true unbounded {
-    let count = Os.read(file = c.output, to = &to[min(used, length(to))..]) else 0
+    let count = Children.read(&c, &to[min(used, length(to))..], &b.why) else 0
     if count == 0 { break }
     sat(used += count)
   }
-  Os.close(file = c.output)
+  Children.close(&c)
   let said: [u8] = to[0..used] else ""
   let told = read(&m, &b, m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]))
   return m.room.joined([said, told])
@@ -783,8 +775,8 @@ positional fn try_loss(m: &Program.Program, b: &Bench) {
   let own = call(&m, &first, "start", "\"path\":\"worlds/slice\"")
   let process = Json.look(own).member("run").whole() else 0
   let number = u32(process) else 0
-  let ran = number != 0 and Children.started_at(number) != none
-  Os.end_process(process = first.child.process)
+  let ran = number != 0 and Children.at(number) != none
+  let _ = Children.end_process(first.child.process)
   let next = stack(Talk)
   let _ = client(&m, &b, &next)
   let id = member(late, "/operation")
@@ -794,9 +786,9 @@ positional fn try_loss(m: &Program.Program, b: &Bench) {
   expect(&m, &b, "a lost session: and what it came to", is_done(rest), rest)
   var is_gone = false
   for _ in 0..1500 {
-    is_gone = Children.started_at(number) == none
+    is_gone = Children.at(number) == none
     if is_gone { break }
-    Os.sleep_ms(milliseconds = 10)
+    Time.pause(10)
   }
   expect(&m, &b, "a lost session: its own worlds end", ran and is_gone, own)
   let _ = close(&next)

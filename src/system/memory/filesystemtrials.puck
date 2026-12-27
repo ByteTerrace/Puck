@@ -391,3 +391,17 @@ property(steps: [u16]) {
     b.room.open(&b.arena.source)
   }
 }
+
+// A lock is for one, and says at once if it cannot be had.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  let one = stack(FileSystem.File)
+  let other = stack(FileSystem.File)
+  FileSystem.lock(&one, at(&b, "lock"), 0, &b.why) and not FileSystem.lock(&other, at(&b, "lock"), 0, &b.why)
+  b.why.kind == .held and b.why.path == at(&b, "lock")
+  FileSystem.close(&one, &b.why) and FileSystem.lock(&other, at(&b, "lock"), 0, &b.why)
+  FileSystem.close(&other, &b.why) and Disk.open_count(&b.world) == 0
+  Disk.link(&b.world, at(&b, "l"), at(&b, "lock"))
+  not FileSystem.lock(&one, at(&b, "l"), 0, &b.why) and b.why.kind == .is_link
+}

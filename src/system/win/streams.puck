@@ -7,6 +7,7 @@ import Utf8
 
 foreign win64 "kernel32.dll" {
   fn GetStdHandle(which: u32) -> ptr
+  fn SetStdHandle(which: u32, handle: ptr) -> i32
   fn GetConsoleMode(console: ptr, mode: ptr) -> i32
   fn WriteConsoleW(console: ptr, units: ptr, count: u32, written: ptr, reserved: ptr) -> i32
   fn ReadConsoleW(console: ptr, units: ptr, count: u32, read: ptr, control: ptr) -> i32
@@ -15,11 +16,14 @@ foreign win64 "kernel32.dll" {
   fn GetLastError() -> u32
 }
 
-const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write)
+const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
+
+fn name_of(which: Services.Standard) -> u32 {
+  return match which { input { 0xFFFFFFF6 } output { 0xFFFFFFF5 } error { 0xFFFFFFF4 } }
+}
 
 export fn standard(which: Services.Standard) -> u64 {
-  let name: u32 = match which { input { 0xFFFFFFF6 } output { 0xFFFFFFF5 } error { 0xFFFFFFF4 } }
-  let stream = u64(GetStdHandle(which = name))
+  let stream = u64(GetStdHandle(which = name_of(which = which)))
   return if stream == greatest(u64) then 0 else stream
 }
 
@@ -120,4 +124,8 @@ example {
       and to[0] == 0xFFFD
       and to[1] == 'a'
   readable(text = stack([u8; 3000]), to = to) == Part(bytes = 2047, units = 2047)
+}
+
+export fn replace(which: Services.Standard, stream: u64) -> u32 {
+  return if SetStdHandle(which = name_of(which = which), handle = ptr(stream)) == 0 then said() else 0
 }

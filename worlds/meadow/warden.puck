@@ -11,7 +11,8 @@
 /// - Those that came out of a gate are what went in: with the same way, place and number of gates (`altered`). That is
 ///   compared only in a look in which nobody is between two pastures. `unweighed` counts the others.
 /// - All are in the barn by the end of the night, if nobody kept them out (`late`).
-/// - No pasture disagrees with itself (`astray`).
+/// - No pasture disagrees with itself (`astray`), and nobody in it goes further in a tick than one can run (`leapt`).
+///   Each pasture follows 16 of its sheep through a tick, others each time, and says in `unseen` how many it did not.
 ///
 /// It once said `fine` while sheep waited for ever at a gate that an edit had taken from them: none was lost and none
 /// was there twice. So [Meadow] itself compares those who wait with the questions that are open. It also said `fine` of
@@ -43,6 +44,7 @@ export enum Verdict {
   altered
   late
   astray
+  leapt      /// a sheep went further in a tick than one can run
   blind      /// a pasture has not begun or has stopped, so nobody can say anything
 }
 
@@ -151,6 +153,8 @@ export fn judged(of: Shown) -> Look {
     look.verdict = .late
   } else if astray != 0 {
     look.verdict = .astray
+  } else if any(for p in 0..pastures { of.books[p].leapt != 0 }) {
+    look.verdict = .leapt
   }
   return look
 }

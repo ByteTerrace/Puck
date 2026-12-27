@@ -2,10 +2,10 @@
 /// time later, as if a word had been said twice or a machine had come back from an old save. The east has seen that
 /// sheep with that many gates, so it has to refuse each copy as `doubled`: `fooled` stays 0.
 ///
-/// `forge` shows that the alarm works, within some seconds: a black sheep with the number of another one, that claims
-/// more gates than that has gone through. A pasture where the other one is not takes it in, since no pasture alone can
-/// know better, and the warden then has to say `doubled`. Once the two meet at a gate it is the honest one that is sent
-/// away.
+/// `forge` makes a double that is believed: with the number of another sheep, and more gates than that has gone
+/// through. A pasture where the honest one is not takes it in, since no pasture alone can know better, and the warden
+/// then has to say `doubled`. It leads others astray until somebody strikes it, and may be known by what it cannot
+/// forge: its shadow, its trace on the grass, and the time, for it goes by the clock of the place where it was made.
 module Rustler
 import Meadow
 
@@ -39,7 +39,15 @@ tick {
     wrap(forged += 1)
     is_forged = true
     let mark = wrap(forged * 2531) % Meadow.marks
-    let _ = gate.ask(sheep = Meadow.Sheep(at = (0, 4.5), pace = (0.5, 0), mark = mark, hop = sat(Meadow.lied + forged)))
+    let _ = gate.ask(
+      sheep = Meadow.Sheep(
+        at = (16, 4.5),
+        pace = (0.5, 0),
+        mark = mark,
+        hop = sat(Meadow.lied + forged),
+        is_double = true,
+      ),
+    )
     return
   }
   if memory.waits { return }
@@ -50,7 +58,7 @@ tick {
   }
   copy = none
   is_forged = false
-  if gate.ask(sheep = Meadow.Sheep(at = (0, 4.5), pace = (0.5, 0), mark = one.mark, hop = one.hop)) {
+  if gate.ask(sheep = Meadow.Sheep(at = (16, 4.5), pace = (0.5, 0), mark = one.mark, hop = one.hop, is_double = true)) {
     wrap(offered += 1)
   }
 }

@@ -1,15 +1,17 @@
 # Files, arguments and output
 
-A tool, a converter or a server reads files, takes arguments and says what came of it. Four modules of
+A tool, a converter or a server reads files, takes arguments, runs other programs and says what came of it. Six modules of
 [`src/system`](../src/system/README.md) do that in the same way on Windows, Linux and in a page of the web. No tick can
 call them (`E002`): what a world needs of outside comes as an [input](input.md).
 
 | Module | For |
 |---|---|
 | [`Program`](../src/system/program.puck) | memory, a deep stack, an exit code that tells the truth |
-| [`Environment`](../src/system/environment.puck) | arguments, variables, the folder that it stands in, its own path |
+| [`Environment`](../src/system/environment.puck) | arguments, variables, the folder that it stands in, its own path, which system this is, chance |
 | [`Console`](../src/system/console.puck) | text for a person, bytes for another program, and what comes in |
-| [`FileSystem`](../src/system/filesystem.puck) | files and folders |
+| [`FileSystem`](../src/system/filesystem.puck) | files and folders, and locks |
+| [`Children`](../src/system/children.puck) | other programs |
+| [`Time`](../src/system/time.puck) | how long something took, what time it is, a pause |
 
 ## A program
 
@@ -94,6 +96,37 @@ folder that a person named, and `kind_of` before you take something away.
 What each disk promises for these words stands with its sources in the head of
 [`FileSystem`](../src/system/filesystem.puck). No link is written over or gone into. `\` is a letter on Linux.
 
+`FileSystem.lock` keeps others who ask for the same file out until `close`, or until the program ends, whatever ends it. A
+number in a file does not do that: the program that wrote it can be gone, and another one can have its number.
+
+## Other programs
+
+```
+fn head_of(m: &Program.Program, why: &SystemErrors.Failure) -> [u8]? {
+  let folders = m.environment.variable("PATH", &m.room, &why) else { return none }
+  let git = FileSystem.find_program("git", folders, &m.room, &why) else { return none }
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = git, output = .pipe)
+  let end = Children.run(order, ["rev-parse", "HEAD"], Children.Within(milliseconds = 5000), &m.room, &said, &why)
+      else { return none }
+  if end.code != 0 { return none }
+  return said.used()
+}
+```
+
+| | For |
+|---|---|
+| `Children.run` | one that is waited for. What it says comes into memory or goes to a file |
+| `Children.start` | one that goes on beside this program, to `send` to and to `read` from. `close` ends it with all that it started |
+| `Children.detach` | one that goes on when this program has ended |
+
+A program gets its arguments as they are, and no shell is between: there is nothing to quote. All that is started ends
+with this program, but for `detach`. The head of [`Children`](../src/system/children.puck) says what each system does, and
+what Windows and Linux do not promise.
+
+A process is a [Process](../src/system/children.puck): its number and when it began. Write down both if you want to find
+it again.
+
 ## Trying what goes wrong
 
 Check a module with `src/system/memory` in the place of a system. Its [disk](../src/system/memory/disk.puck) lies in an
@@ -107,3 +140,6 @@ example {
   not keep(path, "a text", &why) and why.kind == .no_room
 }
 ```
+
+A function of an example can also play [another program](../src/system/memory/processes.puck): one that says too much, one
+that ends with a code, or one that never ends.

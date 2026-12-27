@@ -1,11 +1,11 @@
 /// Asks clang what C headers say. Each name that is wanted becomes a constant of a C++ source, and clang's LLVM IR says
 /// what it is worth. Nothing that clang makes is run, so the headers may be those of another system. The module is raw
-/// because [Os] is.
+/// because [Program] is.
 raw module Headers
+import Children
 import FileSystem
 import Lists
 import Models
-import Os
 import Phrases
 import Program
 import SystemErrors
@@ -49,7 +49,7 @@ struct Question { asked: Asked = .function code: [u8] = "" of: [u8] = "" path: [
 /// The program clang and what it is called with.
 export struct Clang {
   path: [u8]
-  options: Lists.List(Phrases.Phrase)     /// The target and the folders of the headers.
+  options: Lists.List([u8])     /// The target and the folders of the headers.
   folder: [u8]                        /// Where its files go.
 }
 
@@ -92,13 +92,14 @@ export positional fn read(
     ask(&m, &all, .offset, one.of, one.path, ["constexpr puck::Row<1> puck_@ = {{", place, "}};"])
   }
   // The first run finds what the headers do not have, and the second one leaves it out.
+  let errors = stack(Lists.List(u8))
   for _ in 0..2 {
-    let said = run(&m, &clang, before, all.used()) else { return false }
+    let said = run(&m, &clang, before, all.used(), &errors) else { return false }
     if said != "" {
       answer(&m, &all, said, &s)
       return true
     }
-    if not refuse(&m, &clang, &all, before) { return false }
+    if not refuse(&m, &all, before, errors.used()) { return false }
   }
   Models.told(&m, ["clang still refuses a question after those that it had refused were left out"])
   return false
@@ -109,7 +110,8 @@ positional fn file(m: &Program.Program, clang: &Clang, name: [u8]) -> [u8] {
 }
 
 // What clang makes of the questions, an empty text if it refuses them, or `none` once it is said that it does not run.
-positional fn run(m: &Program.Program, clang: &Clang, before: [u8], all: [Question]) -> [u8]? {
+// What it says beside that goes to [errors].
+positional fn run(m: &Program.Program, clang: &Clang, before: [u8], all: [Question], errors: &Lists.List(u8)) -> [u8]? {
   let code = stack(Lists.List(u8))
   Phrases.add(&m, &code, ["#line 1 \"ask.cpp\"\n", before])
   for line in asks { Phrases.add(&m, &code, [line, "\n"]) }
@@ -126,47 +128,35 @@ positional fn run(m: &Program.Program, clang: &Clang, before: [u8], all: [Questi
   }
   let source = file(&m, &clang, "ask.cpp")
   let made = file(&m, &clang, "ask.ll")
-  let errors = file(&m, &clang, "ask.txt")
   let why = stack(SystemErrors.Failure)
-  // What clang said and made before counts no more.
+  // What clang made before counts no more.
   let is_ready = FileSystem.write(source, code.used(), .visible, FileSystem.How(), &why)
-      and FileSystem.write(errors, "", .visible, FileSystem.How(), &why)
       and (FileSystem.remove(made, &why) or why.kind == .absent)
   if not is_ready {
     Models.told(&m, ["cannot write `", why.path, "`: ", m.reason(&why)])
     return none
   }
-  let words = stack(Lists.List(u8))
-  for one in always {
-    Phrases.add(&m, &words, [one, "\0"])
-  }
-  for one in clang.options.used() { Phrases.add(&m, &words, [one.text, "\0"]) }
-  Phrases.add(&m, &words, ["-o\0", made, "\0", source, "\0"])
-  let log = Os.open_append(path = address(m.room.joined([errors, "\0"])))
-  if log == 0 {
-    Models.told(&m, ["cannot open `", errors, "`"])
+  let words = stack(Lists.List([u8]))
+  for one in always { m.room.push(&words, one) }
+  m.room.push_all(&words, clang.options.used())
+  m.room.push(&words, "-o")
+  m.room.push(&words, made)
+  m.room.push(&words, source)
+  let order = Children.Order(path = clang.path, output = .pipe, errors = .pipe)
+  errors.clear()
+  let end = Children.run(order, words.used(), Children.Within(), &m.room, &errors, &why) else {
+    Models.told(&m, ["cannot run `", why.path, "`: ", m.reason(&why)])
     return none
   }
-  let end = Os.run_program_into(
-    path = address(m.room.joined([clang.path, "\0"])),
-    arguments = words.used(),
-    to = log,
-  ) else {
-    Os.close(file = log)
-    Models.told(&m, ["`", clang.path, "` does not start"])
-    return none
-  }
-  Os.close(file = log)
-  if end != 0 { return "" }
+  if end.code != 0 { return "" }
   if let said = Phrases.read(&m, made, &why) { return said }
   Models.told(&m, ["cannot read `", made, "`: ", m.reason(&why)])
   return none
 }
 
 // Leaves out the questions that clang has refused.
-positional fn refuse(m: &Program.Program, clang: &Clang, all: &Lists.List(Question), before: [u8]) -> bool {
+positional fn refuse(m: &Program.Program, all: &Lists.List(Question), before: [u8], errors: [u8]) -> bool {
   let first: u64 = u64(count(for c in before where c == '\n')) + length(asks) + 1
-  let errors = Phrases.read(&m, file(&m, &clang, "ask.txt"), stack(SystemErrors.Failure)) else ""
   let lines = stack(Texts.Cursor(rest = errors))
   var refused: u32 = 0
   while lines.rest != "" bound greatest(u32) {

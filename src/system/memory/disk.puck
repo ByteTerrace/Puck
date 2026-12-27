@@ -37,6 +37,8 @@ const holds: Services.Disk = Services.Disk(
   next_in = next_in,
   close_folder = close_folder,
   may_run = may_run,
+  lock = lock,
+  unlock = unlock,
 )
 
 // By the names of `errno.h`.
@@ -84,7 +86,12 @@ export struct Name {
 }
 
 export struct Open {
-  world: ptr = null node: u32 in 0..most_names = 0 at: u64 = 0 is_open: bool = false use: Services.Use = .reads
+  world: ptr = null
+  node: u32 in 0..most_names = 0
+  at: u64 = 0
+  is_open: bool = false
+  is_lock: bool = false
+  use: Services.Use = .reads
 }
 
 /// The disk. Begin it with [begin], and leave it where it is.
@@ -321,6 +328,7 @@ fn opened(w: &World, node: u32 in 0..most_names, use: Services.Use) -> Services.
     one.node = node
     one.at = 0
     one.is_open = true
+    one.is_lock = false
     one.use = use
     return Services.Answer(value = u64(address(one)))
   }
@@ -550,3 +558,18 @@ export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
 }
 
 export fn close_folder(folder: u64) -> u32 { return close(file = folder) }
+
+fn is_locked(w: &World, node: u32) -> bool {
+  return any(for one in w.opens { one.is_open and one.is_lock and one.node == node })
+}
+
+export fn lock(path: [u8]) -> Services.Answer {
+  let place = locate(path, true)
+  let all = &world_at(at = place.world)
+  if place.is_there and length(all) != 0 and is_locked(w = &all[0], node = place.node) { return answer(code = 11) }
+  let own = open(path = path, use = .appends)
+  if own.code == 0 { view_from_pointer(&[Open], ptr(own.value), 1)[0].is_lock = true }
+  return own
+}
+
+export fn unlock(file: u64) -> u32 { return close(file = file) }
