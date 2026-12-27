@@ -17,6 +17,7 @@ import Modules
 import Naming
 import Operators
 import Referring
+import RuleLines
 import SeatLayouts
 import Settling
 import Spans
@@ -387,6 +388,11 @@ export positional fn constant(
   if Filed.is_one(&c, own.node) {
     // The next reading has it as a constant like any other ([Filed]).
     Filed.constant(&c, own.node)
+    let _ = c.s.m.constants.set(index = at, item = row)
+    return
+  }
+  if c.s.kind(own.node) == .Rules {
+    if RuleLines.constant(&c.s, &row, own.node) { row.state = .known }
     let _ = c.s.m.constants.set(index = at, item = row)
     return
   }

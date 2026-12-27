@@ -17,6 +17,9 @@ export const nowhere: u32 = Pir.nowhere
 
 /// The bytes of a report, which lies in front of the arguments.
 export const report_bytes: u32 = 576
+/// Where the first argument lies in a frame: everything in front of it is the report and the room behind that, which
+/// are zeros before each input.
+export const data_at: u32 = 640
 /// How many inputs are drawn at first, and again where names say more.
 export const cases: u32 = 400
 /// How many elements a view has at most.
@@ -58,6 +61,10 @@ export struct Leaf {
   bytes: u32 = 0
 }
 
+/// That a value of the frame at [at] is the address of the buffer at [data], behind which lie [bytes]. No frame has an
+/// address in it, so whoever calls the function passes that of the buffer itself.
+export struct Patch { at: u32 = 0 data: u32 = 0 bytes: u32 = 0 }
+
 /// That the numbers of some items, each as often as [names] say, and [plus] are at most 0 together, as a `where` has
 /// it. It counts only where these are there.
 export struct Fact { names: Spans.Span = Spans.Span() plus: i128 = 0 }
@@ -74,6 +81,7 @@ export struct Inputs {
   bytes: u32               /// How many bytes one input takes in memory.
   /// While they are listed: of each number that a value is made of the item that it is, or [nowhere].
   atoms: Lists.List(u32)
+  patches: Lists.List(Patch)  /// Likewise where an address lies in the frame.
   /// Whether the inputs in [nth] follow each other as numbers do whose digits are the items, so that [turn] goes on.
   turns: bool
   // Whether facts name what is not always there. Then [nth] makes all inputs that the types allow without these.

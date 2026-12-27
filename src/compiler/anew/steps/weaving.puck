@@ -27,6 +27,7 @@ import Opens
 import Pir
 import Secrecies
 import SecretShapes
+import Shots
 import Spans
 
 const nowhere: u32 = Lowered.nowhere
@@ -179,6 +180,7 @@ export struct Loom {
   inputs: [Modules.Input]   /// What the module has of these, by which a tick and a test that plays it read them,
   scripts: [Modules.Script]  /// and its scripts.
   module: [u8]              /// What the module is called.
+  stage: Shots.Stage        /// Of a function of shaders what its pass says, and what it has read of the snapshot.
 }
 
 /// A loop whose turn is written.

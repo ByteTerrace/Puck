@@ -47,6 +47,8 @@ export positional fn settle(o: &Output.Output) {
     let f = all[k]
     var made = f.effect
     let body = stack(Pir.Body)
+    // A stage runs on a card, and so does its block that reads what every stage is pushed.
+    if f.stage != .none or f.push != 0 { made = .gpu }
     if Pir.show(of = &o.m, function = f, to = &body) {
       for value in body.values { if value.type.kind.is_float() { made = joined(made, .floats) } }
       for step in body.steps {
@@ -79,7 +81,11 @@ export positional fn settle(o: &Output.Output) {
           call_pointer, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, exchange_if, load_acquire,
               store_release { made = .node }
           pause, stamp, processor, enabled_state, keep_stores, erase { made = .node }
-          else { if step.op.within(.sha_rounds, .aes_inverse_mix) { made = .node } }
+          discard, push, shown, computed { made = joined(made, .gpu) }
+          else {
+            if step.op.within(.sha_rounds, .aes_inverse_mix) { made = .node }
+            if step.op.within(.shade_root, .shade_nearest) { made = joined(made, .gpu) }
+          }
         }
       }
       for value in body.values { if value.type.kind == .ptr and made == .pure { made = .sim } }

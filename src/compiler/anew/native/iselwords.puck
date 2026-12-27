@@ -158,6 +158,33 @@ positional fn by_constant(s: &Leaves.Work, x: Lir.Arg, d: i64) -> Lir.Arg? {
   return q
 }
 
+// The upper 64 bits of the product of two numbers of 64 bits without a sign.
+positional fn upper(s: &Leaves.Work, x: Lir.Arg, factor: u64) -> Lir.Arg {
+  let low = s.code.word(&s.room)
+  let high = s.code.word(&s.room)
+  s.put(Lir.Ins(op = .wide), [low, high], [x, Lir.number(factor)])
+  return high
+}
+
+// The same as [by_constant] for a number without a sign of [bytes], with zeros above, by [d], which is not 0.
+positional fn by_unsigned(s: &Leaves.Work, x: Lir.Arg, d: u64, bytes: u32) -> Lir.Arg {
+  if d == 1 { return x }
+  if d & wrap(d - 1) == 0 { return s.shifted(1, 8, x, Lir.number(u64(popcount(wrap(d - 1))))) }
+  // With 32 bits to spare, m = ceil(2^64 / d) does: (m d - 2^64) x < d x < 2^64, so that the top is right.
+  if bytes <= 4 { return upper(&s, x, wrap(greatest(u64) / max(d, 1) + 1)) }
+  if let found = Integers.inverse_of(u128(max(d, 2)), u128(greatest(u64)), 64) {
+    let top = upper(&s, x, wrap(found.factor))
+    return s.shifted(1, 8, top, Lir.number(u64(found.shift)))
+  }
+  // A multiplier of 65 bits, whose top one adds the number itself: the mean of the two is taken without a carry.
+  let log = u64(sat(63 - lzcnt(d)))
+  let scaled_one = (1u128 << (wrap(u32(sat(64 + log))) & 127)) / u128(max(d, 1))
+  let factor: u64 = wrap(u64((2 * (scaled_one & u128(greatest(u64))) + 1) & u128(greatest(u64))))
+  let top = upper(&s, x, factor)
+  let half = s.shifted(1, 8, s.alu(5, 8, x, top), Lir.number(1))
+  return s.shifted(1, 8, s.alu(0, 8, half, top), Lir.number(log))
+}
+
 positional fn quotient(
   s: &Leaves.Work,
   op: Pir.Op,
@@ -183,6 +210,14 @@ positional fn quotient(
         if op == .divide { return q }
         return s.alu(5, 8, x, s.make(Lir.Ins(op = .multiply), [q, Lir.number(wrap(d))]))
       }
+    }
+  }
+  if kind.is_integer() and not kind.is_signed() and b.what == .number {
+    let d = b.number & high_end(kind)
+    if d != 0 {
+      let q = by_unsigned(&s, a, d, kind.bytes())
+      if op == .divide { return q }
+      return s.alu(5, 8, a, s.make(Lir.Ins(op = .multiply), [q, Lir.number(d)]))
     }
   }
   let first = s.code.word(&s.room)

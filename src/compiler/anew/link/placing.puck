@@ -325,7 +325,8 @@ positional fn slot(l: &Linker, m: &Pir.Module, r: &Reached, name: u32) {
 positional fn had(l: &Linker, name: u32, wide: bool) -> Linked.Piece? {
   let there = if wide then Linked.entry(&l.wide_at, name) else Linked.entry(&l.low_at, name)
   if there == 0 { return none }
-  return if wide then l.wide.get(there - 1) else l.low.get(there - 1)
+  if wide { return l.wide.get(there - 1) }
+  return l.low.get(there - 1)
 }
 
 // Takes all that waits, wave by wave: what one wave calls is the next.

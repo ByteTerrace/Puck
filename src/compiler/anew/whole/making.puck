@@ -16,6 +16,7 @@
 raw module Making
 import Arenas
 import BuildCaches
+import CardTarget
 import Crews
 import Emitted
 import Guarding
@@ -29,10 +30,12 @@ import PirText
 import Sealing
 import Selection
 import Sha256
+import ShaderStages
 import Sourcing
 import Supplies
 import Targets
 import Texts
+import Trying
 import Verifier
 import Versions
 import WebTarget
@@ -48,6 +51,7 @@ export struct Order {
   window: bool = false           /// Whether that has windows of its own and no console.
   examples: bool = false         /// Whether the program runs the examples in place of `entry`.
   is_library: bool = false       /// Whether the roots are all that the asked module exports ([library]).
+  shaders: bool = false          /// Whether the shaders of the stages are made, as tables in the steps.
   /// The threads, none for one after the other. The lowering goes as deep as the constructs of a function, so they
   /// have the stacks of `Commands.deep_crew`, and without threads the caller's own has to be as deep.
   crew: Crews.Crew = Crews.Crew()
@@ -127,6 +131,11 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
     return said(&h, "a fault of puckc: its steps are wrong: ", &told)
   }
+  // The shaders of all stages that were asked go into the steps as tables, before anything is linked.
+  if order.shaders
+      and not ShaderStages.put(&h.versions.o.room, &by, &h.versions.o.m, CardTarget.Order(), &told) {
+    return said(&h, "", &told)
+  }
   h.steps = h.versions.o.m
   return true
 }
@@ -141,6 +150,8 @@ export positional fn make(h: &Making, order: Order) -> bool {
   let row = Targets.row(order.target)
   if order.examples or row.upper {
     if not put_behind(&h, order, asked, &told) {
+      // What [Trying] could not draw it has told already.
+      if h.program.wrong > 0 { return false }
       return said(&h, "a fault of puckc: the steps behind the program cannot be read: ", &told)
     }
   }
@@ -251,6 +262,7 @@ positional fn root_of(h: &Making) -> u32? {
 positional fn asks(h: &Making, order: Order, asked: &Asked) {
   let p = &h.program
   let root = asked.root
+  if order.shaders and order.target != .web { asks_stages(&h) }
   if Targets.row(order.target).upper {
     asked.older = asks_of(&h, Guarding.asker, Guarding.baseline)
     asked.newer = asks_of(&h, Guarding.asker, Guarding.upper)
@@ -261,9 +273,10 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
       if not unit.is_asked { continue }
       let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
       for test in m.tests.used() {
-        if test.sort != .example { continue }
+        if test.sort == .workload { continue }
         let _ = h.versions.asked(k, test.function, 0)
-        asked.examples = sat(asked.examples + 1)
+        // Properties and identities have a function of [Trying] around them, which calls theirs.
+        if test.sort == .example { asked.examples = sat(asked.examples + 1) }
       }
     }
     return
@@ -274,6 +287,21 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
     for k in 0..m.functions.count {
       let f = m.functions.get(k) else { break }
       if exported(f) { let _ = h.versions.asked(root, k, 0) }
+    }
+  }
+}
+
+// Asks for the code of each stage of a shader in the asked modules, which nothing on a processor calls, so the linker
+// never reaches it. A module of WebAssembly takes all of its steps, so it asks for none.
+positional fn asks_stages(h: &Making) {
+  let p = &h.program
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { break }
+    if not unit.is_asked or unit.read == 0 { continue }
+    let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
+    for n in 0..m.functions.count {
+      let f = m.functions.get(n) else { break }
+      if f.role == .pass and f.marks & .imported == .none { let _ = h.versions.asked(k, n, 0) }
     }
   }
 }
@@ -306,9 +334,13 @@ positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Wr
   let room = &h.room
   let text = stack(Lists.List(u8))
   if not PirText.write(to = &text, of = &h.versions.o.m, from = &room.from) { return false }
-  if order.examples and not put_runner(&h, asked.examples, &text) {
-    told.write("an example has no code")
-    return false
+  if order.examples {
+    let tried = stack(Lists.List([u8]))
+    if not Trying.put(&room, &h.program, &h.versions, &text, &tried) { return false }
+    if not put_runner(&h, asked.examples, tried.used(), &text) {
+      told.write("an example has no code")
+      return false
+    }
   }
   if Targets.row(order.target).upper {
     let older = Pir.text(of = &h.versions.o.m, symbol = asked.older)
@@ -318,9 +350,9 @@ positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Wr
   return PirText.read(source = text.used(), to = &h.steps, told = &told, from = &room.from)
 }
 
-// Puts a function behind the steps that calls each of the [count] examples and returns what is not 0 of what they
-// return.
-positional fn put_runner(h: &Making, count: u32, text: &Lists.List(u8)) -> bool {
+// Puts a function behind the steps that calls each of the [count] examples, and each of the functions [tried] that try
+// properties and identities, and returns what is not 0 of what they return.
+positional fn put_runner(h: &Making, count: u32, tried: [[u8]], text: &Lists.List(u8)) -> bool {
   let room = &h.room
   room.push_all(&text, room.joined(["\nfn @", runner, "(%start: ptr) -> (u32) effect node {\n  %report = stack 128\n"]))
   room.push_all(&text, "  %all.0 = const u32 0\n  %bytes = const u64 64\n")
@@ -345,10 +377,19 @@ positional fn put_runner(h: &Making, count: u32, text: &Lists.List(u8)) -> bool 
     room.push_number(&text, nth)
     room.push(&text, '\n')
   }
+  let examples = nth
+  for name in tried {
+    nth = sat(nth + 1)
+    put_clearing(&h, nth, &text)
+    let got: [u8] = room.decimal(nth)
+    room.push_all(&text, room.joined(["  %got.", got, " = call @", name, "(%report) -> (u32)\n"]))
+    let before: [u8] = room.decimal(sat(nth - 1))
+    room.push_all(&text, room.joined(["  %all.", got, " = or %all.", before, ", %got.", got, "\n"]))
+  }
   room.push_all(&text, "  return %all.")
   room.push_number(&text, nth)
   room.push_all(&text, "\n}\n")
-  return nth >= count
+  return examples >= count
 }
 
 // Puts zeros into all cells before the example [nth], which finds them as a program of its own would.

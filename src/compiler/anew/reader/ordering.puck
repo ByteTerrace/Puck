@@ -84,7 +84,8 @@ positional fn node_of(c: &Writing.Writer, item: Item) -> u32 {
 
 positional fn opened(c: &Writing.Writer, item: Item) -> Open {
   let node = node_of(&c, item)
-  if node == nowhere { return Open(item = item) }
+  // The lines of `rules` name nothing of the module.
+  if node == nowhere or c.s.kind(node) == .Rules { return Open(item = item) }
   let block = c.s.child(node, .Block)
   let end = c.s.tree.node(node).next
   let is_function = item.sort == .head or item.sort == .body

@@ -69,7 +69,95 @@ positional fn size(s: &Leaves.Work, x: Pair, sign: Lir.Arg) -> Pair {
   return sum(&s, 5, false, turned, Pair(low = sign, high = sign))
 }
 
+positional fn number_pair(of: u128) -> Pair {
+  return Pair(low = Lir.number(wrap(u64(of))), high = Lir.number(wrap(u64(of >> 64))))
+}
+
+// The two words of the product of two words without a sign.
+positional fn long_product(s: &Leaves.Work, x: Lir.Arg, y: Lir.Arg) -> Pair {
+  let low = s.code.word(&s.room)
+  let high = s.code.word(&s.room)
+  s.put(Lir.Ins(op = .wide), [low, high], [x, y])
+  return Pair(low = low, high = high)
+}
+
+// The upper 128 bits of the product of [x] and the constant [m].
+positional fn upper(s: &Leaves.Work, x: Pair, m: u128) -> Pair {
+  let zero = Lir.number(0)
+  let by = number_pair(m)
+  let lows = long_product(&s, x.low, by.low)
+  let first = long_product(&s, x.low, by.high)
+  let second = long_product(&s, x.high, by.low)
+  let highs = long_product(&s, x.high, by.high)
+  // What stands in bit 64 to 127, whose carries go up.
+  let some = sum(&s, 0, false, Pair(low = lows.high, high = zero), Pair(low = first.low, high = zero))
+  let middle = sum(&s, 0, false, some, Pair(low = second.low, high = zero))
+  let one = sum(&s, 0, false, highs, Pair(low = first.high, high = zero))
+  let two = sum(&s, 0, false, one, Pair(low = second.high, high = zero))
+  return sum(&s, 0, false, two, Pair(low = middle.high, high = zero))
+}
+
+positional fn shifted_down(s: &Leaves.Work, x: Pair, by: u32) -> Pair {
+  if by == 0 { return x }
+  let low = s.code.word(&s.room)
+  let high = s.code.word(&s.room)
+  s.put(Lir.Ins(op = .shift_pair, member = 1), [low, high], [x.low, x.high, Lir.number(by)])
+  return Pair(low = low, high = high)
+}
+
+// [x] without a sign divided by the constant [d], which is not 0, with no division: its time hangs on the numbers, and
+// the number that is divided may be a secret. The factor has 129 bits, of which the top one adds the number itself
+// (Granlund and Montgomery, Division by Invariant Integers using Multiplication, 1994, figure 4.1).
+positional fn by_constant(s: &Leaves.Work, x: Pair, d: u128) -> Pair {
+  if d == 1 { return x }
+  let upper_word: u64 = wrap(u64(d >> 64))
+  let lower_word: u64 = wrap(u64(d))
+  let top: u64 = if upper_word != 0 then upper_word else lower_word
+  let log = wrap(u32(sat((if upper_word != 0 then 127u64 else 63u64) - u64(lzcnt(top))))) & 127
+  if d & wrap(d - 1) == 0 { return shifted_down(&s, x, log) }
+  // 2^(log + 1) - d, which is less than [d], times 2^128, divided by [d] bit by bit.
+  var rest: u128 = if log == 127 then wrap(0 - d) else wrap((1u128 << ((log + 1) & 127)) - d)
+  var factor: u128 = 0
+  for _ in 0..128 {
+    let carry = rest >> 127
+    rest = wrap(rest << 1)
+    factor = wrap(factor << 1)
+    if carry != 0 or rest >= d {
+      rest = wrap(rest - d)
+      factor = factor | 1
+    }
+  }
+  let product_ = upper(&s, x, wrap(factor + 1))
+  let half = shifted_down(&s, sum(&s, 5, false, x, product_), 1)
+  return shifted_down(&s, sum(&s, 0, false, half, product_), log)
+}
+
+// [x] divided by the constant [d], or what is left of it, with the sign that [signed] numbers give.
+positional fn by_number(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, d: u128) -> Pair {
+  let is_negative = signed and d >> 127 != 0
+  let size_d: u128 = if is_negative then wrap(0 - d) else d
+  var first = Lir.number(0)
+  var a = x
+  if signed {
+    first = s.shifted(2, 8, x.high, Lir.number(63))
+    a = size(&s, x, first)
+  }
+  let q = by_constant(&s, a, size_d)
+  if op == .divide {
+    if not signed { return q }
+    let sign = if is_negative then s.alu(6, 8, first, Lir.number(greatest(u64))) else first
+    return size(&s, q, sign)
+  }
+  let back = product(&s, .wrap, false, q, number_pair(size_d))
+  let rest = sum(&s, 5, false, a, back)
+  return if signed then size(&s, rest, first) else rest
+}
+
 positional fn quotient(s: &Leaves.Work, op: Pir.Op, signed: bool, x: Pair, y: Pair) -> Pair {
+  if y.low.what == .number and y.high.what == .number {
+    let d = (u128(y.high.number) << 64) | u128(y.low.number)
+    if d != 0 { return by_number(&s, op, signed, x, d) }
+  }
   var a = x
   var b = y
   var first = Lir.number(0)
@@ -185,7 +273,10 @@ export positional fn root(s: &Leaves.Work, x: Pair) -> Lir.Arg {
 /// The number [a] of [from], which is a word or less, as two words.
 export positional fn widened(s: &Leaves.Work, from: Kinds.Kind, a: Lir.Arg) -> Pair {
   let low = s.whole(a, from)
-  let high = if Leaves.has_sign(from) then s.shifted(2, 8, low, Lir.number(63)) else Lir.number(0)
+  if not Leaves.has_sign(from) { return Pair(low = low, high = Lir.number(0)) }
+  // A number stays one in both words, so that a division by it sees it.
+  let high = if low.what == .number then Lir.number(if low.number >> 63 != 0 then greatest(u64) else 0)
+      else s.shifted(2, 8, low, Lir.number(63))
   return Pair(low = low, high = high)
 }
 

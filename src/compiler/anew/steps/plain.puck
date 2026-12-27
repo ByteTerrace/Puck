@@ -11,6 +11,8 @@ import Lists
 import Lowered
 import Modules
 import Pir
+import Showing
+import Staging
 import Storing
 import Surveying
 import Ticking
@@ -111,6 +113,7 @@ export positional fn faults(w: &Weaving.Loom, at: u32, own: Core.Step) {
 export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
   let l = &w.l
   l.at = at
+  if l.f.role == .pass and Showing.step(&w, own) { return }
   if Counting.step(&l, at, own) { return }
   let a = l.body.read(own, 0)
   let b = l.body.read(own, 1)
@@ -210,6 +213,12 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
     bytes_of { l.set(own.value, l.constant(l.class(own.value), l.row(own.number).bytes)) }
     hash { l.set(own.value, hashed(&w, a, b)) }
     rank { l.set(own.value, ranked(&l, a, own.number)) }
+    shade {
+      let reads = stack(Lists.List(u32))
+      for v in l.body.reads(own) { l.c.room.push(&reads, l.one(v)) }
+      l.set(own.value, Staging.math(&l, Pir.Op(wrap(u8(own.number))) else .shade_root, reads.used()))
+    }
+    discard { Staging.discards(&w) }
     given_block { l.set(own.value, l.truth(Invoking.handing(&w, own.number).symbol != 0)) }
     call, call_block { Invoking.calls(&w, at, own) }
     offset {

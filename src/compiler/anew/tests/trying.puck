@@ -1,0 +1,324 @@
+/// Asks each `property` and `identity` of a program that runs its examples: for each block a table of the frames of its
+/// inputs, and a function that copies one after the other, calls the block's function with it and stops at the first
+/// input that does not hold. The inputs are drawn while the program is made, so that the same program asks the same on
+/// every processor.
+///
+/// The function returns 0, or what the block's function returned for that input, as an example does. Its number stays
+/// in the cell `'asks.N'kept`, with the beginning of the report behind it. A block that cannot be asked is refused, and
+/// nothing passes in silence.
+///
+/// The cost is that of drawing each input once, and of the text of its frame.
+module Trying
+import Corners
+import Domains
+import Enrolling
+import Exhausting
+import Framing
+import Lists
+import Modules
+import Pir
+import Sourcing
+import Spans
+import Supplies
+import Types
+import Versions
+import Views
+import Workers
+
+// The most bytes that the frames of one block take in the program. Drawn inputs past that are left out.
+const most_table: u32 = 1 << 22
+// How many inputs have to be made, unless all that there are were tried, and have to meet each condition of an
+// `identity`.
+const enough: u32 = 32
+// For a condition of an `identity`, which few inputs may meet, so many more are drawn.
+const more: u64 = 4 * u64(Domains.cases)
+// The conditions of an `identity` lie in the report, a byte each.
+const conditions_at: u32 = 8
+const most_conditions: u32 = 16
+
+/// Puts behind [text], which has the steps of the program of [v], a table and a function for each `property` and
+/// `identity` of the modules of [p], and behind [names] the name of each function. Returns `false`, and says why in the
+/// messages of [p], if one of them cannot be asked.
+export positional fn put(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  v: &Versions.Versions,
+  text: &Lists.List(u8),
+  names: &Lists.List([u8]),
+) -> bool {
+  var nth: u32 = 0
+  for k in 0..v.all.count {
+    let one = v.all.get(k) else { break }
+    let m = &(p.shown.get(one.home) else Modules.Shown(name = 0)).module[0] else { continue }
+    let test = test_of(&m, one.function) else { continue }
+    let name: [u8] = room.joined(["'asks.", room.decimal(nth)])
+    if not block(&room, &p, &v, &text, &m, one, test, name) { return false }
+    room.push(&names, name)
+    nth = sat(nth + 1)
+  }
+  return true
+}
+
+// The `property` or `identity` that the function [function] of [m] is, if it is one.
+positional fn test_of(m: &Modules.Module, function: u32) -> Modules.Test? {
+  for test in m.tests.used() {
+    if test.function == function and (test.sort == .property or test.sort == .identity) { return test }
+  }
+  return none
+}
+
+positional fn refuse(p: &Sourcing.Program, room: &Supplies.Supply, parts: [[u8]]) -> bool {
+  Sourcing.complain(&p, "puckc", room.joined(parts))
+  return false
+}
+
+// Puts [parts] behind [to], one after the other.
+positional fn say(room: &Supplies.Supply, to: &Lists.List(u8), parts: [[u8]]) {
+  for part in parts { room.push_all(&to, part) }
+}
+
+// The numbers that the code of the function [at] of [m] names, behind those in [to].
+positional fn numbers_of(room: &Supplies.Supply, m: &Modules.Module, at: u32, to: &Lists.List(u256)) {
+  let f = m.functions.get(at) else { return }
+  for number in f.code.numbers.each(m.core.numbers.used()) { room.push(&to, number.bits()) }
+}
+
+positional fn block(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  v: &Versions.Versions,
+  text: &Lists.List(u8),
+  m: &Modules.Module,
+  one: Workers.Version,
+  test: Modules.Test,
+  name: [u8],
+) -> bool {
+  let types = Sourcing.table(&p)
+  let t = &types[0] else { return refuse(&p, &room, ["a fault of puckc: there are no types"]) }
+  let own = m.functions.get(one.function) else { return refuse(&p, &room, ["a fault of puckc: a test is missing"]) }
+  let sort: [u8] = if test.sort == .identity then "identity" else "property"
+  let about: [u8] = t.run(own.name)
+  let row = v.row_of(one.symbol) else {
+    return refuse(&p, &room, ["a fault of puckc: a `", sort, "` of `", about, "` has no code"])
+  }
+  let f = v.o.m.functions.get(row) else { return refuse(&p, &room, ["a fault of puckc: a test is missing"]) }
+  // The numbers of what is tested come first, since only the first few count.
+  let named = stack(Lists.List(u256))
+  numbers_of(&room, &m, test.of, &named)
+  numbers_of(&room, &m, one.function, &named)
+  let i = stack(Domains.Inputs)
+  let why = Enrolling.list(&i, &room, types, &m, one.function, named.used())
+  if why != "" { return refuse(&p, &room, ["a `", sort, "` of `", about, "` cannot be asked: ", why]) }
+  if f.params.count != sat(i.leaves.count + 1) {
+    return refuse(&p, &room, ["a fault of puckc: a `", sort, "` of `", about, "` takes other values than are drawn"])
+  }
+  let is_identity = test.sort == .identity
+  let few = Exhausting.whole(&i, Domains.cases)
+  let is_all = few != 0
+  let words: u32 = (max(i.bytes, Domains.data_at) - Domains.data_at) / 8
+  var count: u64 = few
+  if not is_all {
+    count = sat(Corners.draws(&i) + (if is_identity then more else 0))
+    count = min(count, max(u64(most_table / max(sat(words * 8), 1)), u64(enough)))
+  }
+  // The frames, one behind the other.
+  let table = stack(Lists.List(u8))
+  let frame: &[u8] = room.zeros(i.bytes)
+  let input = stack(Domains.Input)
+  var made: u64 = 0
+  for place in 0..count {
+    let is_made = if is_all then Exhausting.nth(&i, &room, place, &input) else Corners.make(&i, &room, place, &input)
+    if room.short { return refuse(&p, &room, ["the system gives no memory"]) }
+    if not is_made { continue }
+    Framing.write(&i, &input, frame)
+    for w in 0..words {
+      if table.count > 0 { room.push_all(&table, ", ") }
+      let at: u32 = sat(Domains.data_at + sat(w * 8))
+      room.push_all(&table, room.decimal(Views.read_number(frame, at, 8, 0u64)))
+    }
+    made = sat(made + 1)
+  }
+  let is_scarce = not is_all and made < u64(enough)
+  if made == 0 {
+    // Nothing to try is not the same as holding.
+    say(&room, &text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
+    say(&room, &text, ["  %one = const u32 1\n  return %one\n}\n"])
+    return true
+  }
+  if words > 0 {
+    say(&room, &text, ["\ntable @", name, "'frames u64 ["])
+    room.push_all(&text, table.used())
+    room.push_all(&text, "]\n")
+  }
+  say(&room, &text, ["\ncell @", name, "'kept\n"])
+  say(&room, &text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
+  say(&room, &text, ["  %frame = stack ", room.decimal(i.bytes), "\n"])
+  say(&room, &text, ["  %zero = const u64 0\n  %one = const u64 1\n  %none = const u32 0\n"])
+  say(&room, &text, ["  %head = const u64 ", room.decimal(Domains.data_at), "\n"])
+  say(&room, &text, ["  %count = const u64 ", room.decimal(made), "\n"])
+  if words > 0 {
+    say(&room, &text, ["  %words = const u64 ", room.decimal(words), "\n"])
+    say(&room, &text, ["  %table = address @", name, "'frames\n"])
+    say(&room, &text, ["  %data = offset %frame + ", room.decimal(Domains.data_at), "\n"])
+  }
+  if is_identity {
+    // Two in a byte says that no condition wrote it.
+    say(&room, &text, ["  %twos = const u64 144680345676153346\n  %yes = const u8 1\n  %two = const u8 2\n"])
+    say(&room, &text, ["  %add = const u32 1\n  %counts = stack 64\n  %seen = stack 64\n"])
+  }
+  say(&room, &text, ["  %turns, %bad = loop bound ", room.decimal(made)])
+  say(&room, &text, [" carry(%k: u64 = %zero, %was: u32 = %none) -> (u64, u32) {\n"])
+  say(&room, &text, ["    erase %frame, %head\n"])
+  if words > 0 { put_copy(&room, &text, words) }
+  put_cells(&room, &v, &text)
+  if is_identity { say(&room, &text, ["    store %frame + 8, %twos\n    store %frame + 16, %twos\n"]) }
+  put_call(&room, &i, &text, Pir.text(of = &v.o.m, symbol = one.symbol))
+  if is_identity { put_counting(&room, &text) }
+  say(&room, &text, ["    %k2 = add %k, %one\n    %in = lt %k2, %count\n    %good = eq %got, %none\n"])
+  say(&room, &text, ["    %more = and %good, %in\n    next %k2, %got while %more\n  }\n"])
+  put_keeping(&room, &text, name)
+  // Behind the loop: what the block failed with, or that too few inputs were made or met a condition.
+  say(&room, &text, ["  %scarce = const u32 ", if is_scarce then "1" else "0", "\n"])
+  var last: [u8] = "%scarce"
+  if is_identity {
+    let left = excused(&v, &m, one, test)
+    let need: u64 = if is_all then 1 else u64(enough)
+    say(&room, &text, ["  %need = const u32 ", room.decimal(need), "\n  %short = const u32 1\n"])
+    for k in 0..most_conditions {
+      if (left >> k) & 1 != 0 { continue }
+      let n: [u8] = room.decimal(k)
+      let at: [u8] = room.decimal(4 * k)
+      say(&room, &text, ["  %c.", n, " = load u32, %counts + ", at, "\n"])
+      say(&room, &text, ["  %s.", n, " = load u32, %seen + ", at, "\n"])
+      say(&room, &text, ["  %low.", n, " = lt %c.", n, ", %need\n"])
+      say(&room, &text, ["  %there.", n, " = ne %s.", n, ", %none\n"])
+      say(&room, &text, ["  %lack.", n, " = and %low.", n, ", %there.", n, "\n"])
+      let next: [u8] = room.joined(["%so.", n])
+      say(&room, &text, ["  ", next, " = select %lack.", n, ", %short, ", last, "\n"])
+      last = next
+    }
+  }
+  say(&room, &text, ["  %code = select %failed, %bad, ", last, "\n  return %code\n}\n"])
+  return true
+}
+
+// Copies the frame at %k from the table behind the report.
+positional fn put_copy(room: &Supplies.Supply, text: &Lists.List(u8), words: u32) {
+  say(&room, &text, ["    %first = mul %k, %words\n"])
+  say(&room, &text, ["    %copied = loop bound ", room.decimal(words), " carry(%j: u64 = %zero) -> (u64) {\n"])
+  say(&room, &text, ["      %from = add %first, %j\n      %there = index %table, %from, 8\n"])
+  say(&room, &text, ["      %x = load u64, %there + 0\n      %to = index %data, %j, 8\n      store %to + 0, %x\n"])
+  say(&room, &text, ["      %j2 = add %j, %one\n      %again = lt %j2, %words\n      next %j2 while %again\n    }\n"])
+}
+
+// Each input finds the cells as a program of its own would.
+positional fn put_cells(room: &Supplies.Supply, v: &Versions.Versions, text: &Lists.List(u8)) {
+  for k in 0..v.o.m.cells.count {
+    let cell = v.o.m.cells.get(k) else { break }
+    let n: [u8] = room.decimal(k)
+    if k == 0 { say(&room, &text, ["    %line = const u64 64\n"]) }
+    say(&room, &text, ["    %cell.", n, " = address @", Pir.text(of = &v.o.m, symbol = cell), "\n"])
+    say(&room, &text, ["    erase %cell.", n, ", %line\n"])
+  }
+}
+
+// Loads the values from the frame and calls the block's function [callee], whose report is the frame's beginning.
+positional fn put_call(
+  room: &Supplies.Supply,
+  i: &Domains.Inputs,
+  text: &Lists.List(u8),
+  callee: [u8],
+) {
+  for k in 0..i.leaves.count {
+    let leaf = i.leaves.get(k) else { break }
+    let n: [u8] = room.decimal(k)
+    let at: [u8] = room.decimal(leaf.at)
+    if leaf.points {
+      say(&room, &text, ["    %a.", n, " = offset %frame + ", at, "\n"])
+    } else if leaf.type.kind == .bool {
+      say(&room, &text, ["    %byte.", n, " = load u8, %frame + ", at, "\n"])
+      say(&room, &text, ["    %nil.", n, " = const u8 0\n"])
+      say(&room, &text, ["    %a.", n, " = ne %byte.", n, ", %nil.", n, "\n"])
+    } else {
+      say(&room, &text, ["    %a.", n, " = load ", leaf.type.kind.name()])
+      if leaf.type.lanes > 1 { say(&room, &text, ["x", room.decimal(leaf.type.lanes)]) }
+      say(&room, &text, [", %frame + ", at, "\n"])
+    }
+  }
+  say(&room, &text, ["    %got = call @", callee, "("])
+  for k in 0..i.leaves.count { say(&room, &text, ["%a.", room.decimal(k), ", "]) }
+  say(&room, &text, ["%frame) -> (u32)\n"])
+}
+
+// Counts for each condition whether this input met it, and notes whether any wrote it.
+positional fn put_counting(room: &Supplies.Supply, text: &Lists.List(u8)) {
+  for k in 0..most_conditions {
+    let n: [u8] = room.decimal(k)
+    let at: [u8] = room.decimal(4 * k)
+    say(&room, &text, ["    %b.", n, " = load u8, %frame + ", room.decimal(conditions_at + k), "\n"])
+    say(&room, &text, ["    %met.", n, " = eq %b.", n, ", %yes\n"])
+    say(&room, &text, ["    %one.", n, " = select %met.", n, ", %add, %none\n"])
+    say(&room, &text, ["    %had.", n, " = load u32, %counts + ", at, "\n"])
+    say(&room, &text, ["    %has.", n, " = add %had.", n, ", %one.", n, "\n"])
+    say(&room, &text, ["    store %counts + ", at, ", %has.", n, "\n"])
+    say(&room, &text, ["    %set.", n, " = ne %b.", n, ", %two\n"])
+    say(&room, &text, ["    %mark.", n, " = select %set.", n, ", %add, %none\n"])
+    say(&room, &text, ["    %old.", n, " = load u32, %seen + ", at, "\n"])
+    say(&room, &text, ["    %new.", n, " = or %old.", n, ", %mark.", n, "\n"])
+    say(&room, &text, ["    store %seen + ", at, ", %new.", n, "\n"])
+  }
+}
+
+// Keeps in the cell the number of the input that failed, what it failed with and 56 bytes of its report, which the
+// frame still has.
+positional fn put_keeping(room: &Supplies.Supply, text: &Lists.List(u8), name: [u8]) {
+  say(&room, &text, ["  %failed = ne %bad, %none\n  if %failed {\n"])
+  say(&room, &text, ["    %kept = address @", name, "'kept\n"])
+  say(&room, &text, ["    %last = sub %turns, %one\n    %number = wrap u32, %last\n"])
+  say(&room, &text, ["    store %kept + 0, %number\n    store %kept + 4, %bad\n"])
+  for k in 0..7u32 {
+    let n: [u8] = room.decimal(k)
+    say(&room, &text, ["    %r.", n, " = load u64, %frame + ", room.decimal(8 * k), "\n"])
+    say(&room, &text, ["    store %kept + ", room.decimal(8 + 8 * k), ", %r.", n, "\n"])
+  }
+  say(&room, &text, ["    yield\n  }\n"])
+}
+
+// Whether the code of the test in the row [row] knows without any input that its condition [nth] does not hold: that
+// says something of the types alone, such as `bits(T) <= 64`.
+positional fn is_never(v: &Versions.Versions, row: u32, nth: u32) -> bool {
+  let body = stack(Pir.Body)
+  let own = v.o.m.functions.get(row) else { return false }
+  if not Pir.show(of = &v.o.m, function = own, to = &body) { return false }
+  let store = first(for s in body.steps where s.op == .store and s.number == i64(conditions_at + nth)) else {
+    return false
+  }
+  let value = body.values[Pir.reads(of = &body, step = store)[0] else Pir.nowhere] else { return false }
+  let made = body.steps[value.step] else { return false }
+  if made.op != .constant or made.extra.count != 1 { return false }
+  return (body.numbers[made.extra.at] else 1) == 0
+}
+
+// The conditions, a bit each, that this version of the `identity` [test] cannot meet by its types while another version
+// of the same block can: those leave it out on purpose.
+positional fn excused(
+  v: &Versions.Versions,
+  m: &Modules.Module,
+  one: Workers.Version,
+  test: Modules.Test,
+) -> u32 {
+  var all: u32 = 0
+  let row = v.row_of(one.symbol) else { return 0 }
+  for nth in 0..most_conditions {
+    if not is_never(&v, row, nth) { continue }
+    for k in 0..v.all.count {
+      let other = v.all.get(k) else { break }
+      if other.home != one.home or other.function == one.function { continue }
+      let of = test_of(&m, other.function) else { continue }
+      if of.node != test.node { continue }
+      let there = v.row_of(other.symbol) else { continue }
+      if not is_never(&v, there, nth) { all = all | (1u32 << nth) }
+    }
+  }
+  return all
+}

@@ -3,10 +3,12 @@ module Choosing
 import Bounds
 import Calling
 import Core
+import Desks
 import Dispatching
 import Draft
 import Edges
 import Exacts
+import Grammar
 import Operating
 import Operators
 import Settling
@@ -163,6 +165,99 @@ export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, no
   found.past = past
   found.exact = far
   return found
+}
+
+/// Tells `T022` if the `match` [node] stands in the middle of an expression and some arm of it does more than say a
+/// value, where what stands around would have to run before the arms or could not go on behind one. Such a `match` is
+/// read where only names and numbers stand in front of it and no arm leaves or changes a variable.
+export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
+  if only_says(&c, node) else false { return }
+  var at = node
+  var above = c.s.tree.parent(at)
+  while at != 0 and c.s.kind(above) == .Group and c.s.count(above) == 1 bound nowhere {
+    at = above
+    above = c.s.tree.parent(at)
+  }
+  if at == 0 { return }
+  let around = c.s.kind(above)
+  let ends = around == .Let or around == .Var or around == .Return or around == .Value
+  // All that the line gives or stores.
+  if ends and at == c.s.part(above, sat(c.s.count(above) - 1)) { return }
+  if around == .Assign and at == c.s.part(above, 1) { return }
+  while above != 0 and not is_a_line(c.s.kind(above)) bound nowhere { above = c.s.tree.parent(above) }
+  let line = c.s.kind(above)
+  if above == 0 or line == .Block or line == .Constant or line == .For { return }
+  let is_first = line != .If and line != .While and only_names_before(&c, above, node)
+  if is_first and not disturbs(&c, node) { return }
+  c.s.tell(
+    .T022,
+    node,
+    "An arm here has statements, which cannot run in the middle of this expression\nhelp: Give the match its own statement, as in `let one = match kind { ... }`, and use that name here.\nplaceholder: 0",
+    "",
+    "",
+  )
+}
+
+positional fn is_a_line(kind: Grammar.SyntaxKind) -> bool {
+  return kind == .Let or kind == .Var or kind == .Assign or kind == .Return or kind == .Call or kind == .Value
+      or kind == .If or kind == .While or kind == .For or kind == .Block or kind == .Constant
+}
+
+// Whether each arm of the `match` [node] is one value, or one such `match`.
+positional fn only_says(c: &Writing.Writer, node: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+  var arm = c.s.after(node, c.s.first(node))
+  while arm != nowhere bound nowhere {
+    let body = c.s.part(arm, sat(c.s.count(arm) - 1))
+    let one = c.s.first(body)
+    let says = (c.s.kind(one) == .Value and c.s.count(one) == 1) or (c.s.kind(one) == .Match and only_says(&c, one))
+    if c.s.count(body) != 1 or not says { return false }
+    arm = c.s.after(node, arm)
+  }
+  return true
+}
+
+// Whether all that stands between the line [line] and [node], and in front of [node] in it, stays the same whatever
+// runs before it, and nothing on the way says whether [node] runs.
+positional fn only_names_before(c: &Writing.Writer, line: u32, node: u32) -> bool {
+  var at = node
+  while at != line bound nowhere {
+    let above = c.s.tree.parent(at)
+    let kind = c.s.kind(above)
+    var part = c.s.first(above)
+    while part != at and part != nowhere bound nowhere {
+      for one in part..max(part, c.s.tree.node(part).next) {
+        let is = c.s.kind(one)
+        let holds = is == .Argument or is == .Group or is == .Between or is == .RangedType or is == .Bindings
+            or (kind == .Invoke and one == part and is == .Select)
+        if not holds and is != .Name and is != .Number and is != .Text and is != .NamedType { return false }
+      }
+      part = c.s.after(above, part)
+    }
+    // What stands behind an `else` may not run.
+    if kind == .Instead and at != c.s.first(above) { return false }
+    if above != line {
+      let is_way = kind == .Unary or kind == .Instead or kind == .Element or kind == .Part or kind == .Between
+          or kind == .Select or kind == .Invoke or kind == .Group or kind == .Arguments or kind == .Argument
+          or (kind == .Binary and c.s.own(above) != "and" and c.s.own(above) != "or")
+      if not is_way { return false }
+    }
+    at = above
+  }
+  return true
+}
+
+// Whether an arm of the `match` [node] leaves the function or a loop, or changes a variable that stands around it.
+positional fn disturbs(c: &Writing.Writer, node: u32) -> bool {
+  for one in node..max(node, c.s.tree.node(node).next) {
+    let kind = c.s.kind(one)
+    if kind == .Return or kind == .Break or kind == .Continue { return true }
+    if kind == .Assign {
+      var to = c.s.first(one)
+      while c.s.kind(to) == .Select or c.s.kind(to) == .Element bound nowhere { to = c.s.first(to) }
+      if c.s.kind(to) == .Name and c.draft.find(c.s.name(to, 0)) != nowhere { return true }
+    }
+  }
+  return false
 }
 
 /// How many elements the view of [type] shows that the [ways] gave, where all of them show as many and that is known,

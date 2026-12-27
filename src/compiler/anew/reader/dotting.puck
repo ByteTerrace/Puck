@@ -83,7 +83,7 @@ export positional fn member(c: &Writing.Writer, found: Writing.Found, node: u32)
     let parts = c.s.parts(found.type)
     let nth = first_position(for one in parts where one.name == run) else { return no_member(&c, node, found) }
     let type = parts[nth].type
-    if found.is == .value { return Operators.value(&c, d.part(found.value, nth, type), type) }
+    if found.is == .value { return Settling.member_of_copy(&c, found.value, d.part(found.value, nth, type), type) }
     let at = d.pure(
       Core.Step(op = .member, type = d.place_type(type, found.writes), number = nth),
       stack([found.value]),

@@ -27,7 +27,9 @@ import Lowered
 import Modules
 import Plain
 import Pir
+import Showing
 import Spans
+import Staging
 import Surveying
 import Weaving
 
@@ -41,7 +43,14 @@ export positional fn writes(w: &Weaving.Loom, region: u32) {
   Surveying.asks(&w)
   Surveying.brings(&w)
   let own = Weaving.region(&w, region)
-  if region == 0 { Invoking.takes_params(&w) } else { Invoking.takes_block(&w, region) }
+  let is_stage = region == 0 and w.l.f.role == .pass
+  if is_stage {
+    Showing.takes_params(&w)
+  } else if region == 0 {
+    Invoking.takes_params(&w)
+  } else {
+    Invoking.takes_block(&w, region)
+  }
   Weaving.begin_join(&w, false)
   runs(&w, own.first, own.end) else { w.l.lack(0) }
   let closed = Weaving.close(&w)
@@ -53,6 +62,11 @@ export positional fn writes(w: &Weaving.Loom, region: u32) {
     Invoking.nothing_given(&w, region, &all)
   }
   w.l.c.room.push_all(&all, w.threads.of(w.values.used()) else [])
+  // A fragment may move only behind where it was rasterized.
+  if is_stage and w.stage.frag_coord != Pir.nowhere and all.count == 2 {
+    let depth = Staging.behind(&w.l, all.get(1) else Pir.nowhere, w.stage.frag_coord)
+    let _ = all.set(index = 1, item = depth)
+  }
   let _ = w.l.put(Pir.Step(op = .leave), all.used())
   w.l.c.remove(w.l.first)
 }
@@ -744,7 +758,8 @@ positional fn bounds(w: &Weaving.Loom, at: u32, own: Core.Step, row: u32, turns_
     if most == 0 and w.l.f.role == .script { most = 1 << 32 }
   }
   if let found = Proven.turns(&w.l.facts, at) {
-    let proved: i64 = clamp(found, 1, 1 << 32)
+    // A loop with a limit asks for it inside, so it takes one turn more than its body has, in which it leaves.
+    let proved: i64 = clamp(sat(found + (if own.flags & .limited != .none then 1u64 else 0u64)), 1, 1 << 32)
     most = if most == 0 then proved else min(most, proved)
   }
   let step = &w.l.c.steps.used()[row] else { return }

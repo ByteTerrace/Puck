@@ -1,0 +1,53 @@
+/// The shaders of a program: each function of its steps that is a stage goes to the writer of shaders, and what comes
+/// of it lies in the program as a table, which what launches the pass names. The words of SPIR-V of the stage `F` are
+/// the table `F.spirv`, and its WGSL the table `F.wgsl`.
+///
+/// ShaderMath is not yet put beside the steps, so a stage with a step that a card has no instruction for is refused.
+///
+/// One walk over the functions, and the cost of each shader.
+module ShaderStages
+import CardTarget
+import Lists
+import Pages
+import Pir
+import Pushes
+import Supplies
+import Targets
+import Texts
+
+/// Writes the shader of each stage of [m], which the verifier has passed, and puts its table into [m]. [room] is the
+/// one that [m] grows in. Returns `false` if there is no shader for one, and [told] says why, with the code of the
+/// mistake first, or nothing for want of room.
+export positional fn put(
+  room: &Supplies.Supply,
+  by: &Pages.System,
+  m: &Pir.Module,
+  order: CardTarget.Order,
+  told: &Texts.Writer,
+) -> bool {
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if f.stage == .none { continue }
+    // A new name can move the text of all names.
+    let name = stack(Lists.List(u8))
+    room.push_all(&name, Pir.text(of = &m, symbol = f.name))
+    let made = stack(CardTarget.Made)
+    made = CardTarget.Made()
+    if not Targets.shaded(&room, &by, &m, name.used(), order, &told, &made) { return false }
+    room.push_all(&name, if order.text then ".wgsl" else ".spirv")
+    let symbol = Pir.symbol(of = &m, name = name.used(), from = &room.from) else {
+      room.mark_short()
+      return false
+    }
+    let at = m.data.count
+    if order.text {
+      room.push_all(&m.data, made.text)
+    } else {
+      for word in made.words { Pushes.number(&room, &m.data, word) }
+    }
+    let count = if order.text then sat(m.data.count - at) else u32(min(length(made.words), greatest(u32)))
+    let type = Pir.single(kind = if order.text then .u8 else .u32)
+    room.push(&m.tables, Pir.Table(name = symbol, type = type, count = count, at = at))
+  }
+  return not room.short
+}

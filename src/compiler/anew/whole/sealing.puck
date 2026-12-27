@@ -94,7 +94,7 @@ positional fn signed(p: &Sourcing.Program, m: &Modules.Module, at: u32, given: u
   desk.unknown = 0
   desk.room.open(&p.room.from)
   let with = desk.types_in(given)
-  for k in 0..length(params) { params[k] = Opens.closed(&desk, params[k] else 0, with, nowhere) else { break } }
+  for k in 0..length(params) { params[k] = Opens.closed(&desk, params[k], with, nowhere) }
   return Signed(params = params, gives = if f.gives == 0 then 0 else Opens.closed(&desk, f.gives, with, nowhere))
 }
 

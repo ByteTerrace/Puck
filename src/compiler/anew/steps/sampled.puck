@@ -35,6 +35,7 @@ export struct Field {
   when: Moment = .latest
   less: u32 = nowhere      /// The offset of what a coordinate is shown relative to, or [nowhere],
   less_past: u32 = nowhere  /// and the bytes behind that.
+  stayed: u32 = nowhere    /// Whether the two ticks have the same member there, or [nowhere].
 }
 
 /// What all reads of a function share.
@@ -194,7 +195,7 @@ positional fn from(l: &Lowered.Lowered, f: Frame, one: Field, member: u32, at: u
   if kind.bytes() < 4 { return narrow(&l, kind, at, one.past, low) }
   if kind.bytes() == 8 {
     let high = load(&l, by(&l, .add, start, 1))
-    if one.when == .latest { return exact(&l, kind, low, high) }
+    if one.when == .latest or not kind.is_fixed() { return exact(&l, kind, low, high) }
     if kind == .unit64 { return turns(&l, Pair(low = low, high = high)) }
     if one.less == nowhere { return metres(&l, low, high) }
     let other = words(&l, f, member, sat(one.less + sat(at - one.offset)), one.less_past)
@@ -212,7 +213,34 @@ positional fn lane(l: &Lowered.Lowered, f: Frame, one: Field, at: u32, kind: Kin
   let before = from(&l, f, one, f.push.before, at, kind)
   let delta = if now == nowhere then way(&l, f, one, at, before) else two(&l, .subtract, now, before)
   let between = Staging.pushed(&l, f.push, f.push.between, Pir.single(kind = .float32))
-  return two(&l, .add, before, two(&l, .multiply, delta, between))
+  let made = two(&l, .add, before, two(&l, .multiply, delta, between))
+  if one.stayed == nowhere { return made }
+  // A slot that was taken anew shows the later member where it begins, with no way from the one before.
+  let later = if now == nowhere then from(&l, f, one, f.push.now, at, kind) else now
+  return l.chosen(one.stayed, made, later)
+}
+
+// ---- Populations
+
+// The word [nth] of an array of words that begins [at] bytes into a half, [past] bytes further.
+positional fn entry(l: &Lowered.Lowered, f: Frame, member: u32, at: u32, past: u32, nth: u32) -> u32 {
+  let bytes = by(&l, .multiply, nth, 4)
+  let all = if past == nowhere then bytes else two(&l, .add, past, bytes)
+  return load(&l, address(&l, f, member, at, all))
+}
+
+/// Whether the slot [slot] is taken by the bits at [at], in the half that [member] names.
+export positional fn taken(l: &Lowered.Lowered, f: Frame, member: u32, at: u32, past: u32, slot: u32) -> u32 {
+  let held = entry(&l, f, member, at, past, by(&l, .shift_right, slot, 5))
+  let bit = Counting.claimed(&l, by(&l, .bits_and, slot, 31), Bounds.between(0, 31), false)
+  let flag = by(&l, .bits_and, two(&l, .shift_right, held, bit), 1)
+  return two(&l, .unequal, flag, word(&l, 0))
+}
+
+/// Whether the slot [slot] has the generation at [at] in the tick before that it has in the latest one.
+export positional fn same(l: &Lowered.Lowered, f: Frame, at: u32, past: u32, slot: u32) -> u32 {
+  let now = entry(&l, f, f.push.now, at, past, slot)
+  return two(&l, .equal, now, entry(&l, f, f.push.before, at, past, slot))
 }
 
 /// What the field [one], whose index is worked out ([placed]), shows, as a value of lanes of [kind].

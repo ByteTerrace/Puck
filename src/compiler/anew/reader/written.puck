@@ -204,7 +204,8 @@ export positional fn begins_list(c: &Writing.Writer, node: u32, type: u32, keeps
     state.made = c.broken()
     return state
   }
-  if c.s.kind(c.s.first(node)) == .For {
+  // In a constant the turns give the elements, which are then counted ([counted]).
+  if c.s.kind(c.s.first(node)) == .For and not c.is_constant {
     c.s.tell(
       .T011,
       node,
@@ -229,6 +230,19 @@ export positional fn begins_list(c: &Writing.Writer, node: u32, type: u32, keeps
   }
   state.is_done = false
   return state
+}
+
+/// Sets how many elements the list has, of which the turns of a `for` gave some.
+export positional fn counted(c: &Writing.Writer, state: &Listed, many: u32) {
+  if many > 0 {
+    state.whole = c.s.typed(Types.Type(form = .array, of = state.of, count = many))
+    return
+  }
+  let d = &c.draft
+  let address = d.number(d.place_type(state.of, state.writes), 0)
+  let view = c.s.typed(Types.Type(form = .view, marks = if state.writes then .writes else .none, of = state.of))
+  state.made = Operators.value(&c, d.make(view, stack([address, d.number(c.s.plain(.u64), 0)])), view)
+  state.is_done = true
 }
 
 // Whether the elements of the list are built where they lie.

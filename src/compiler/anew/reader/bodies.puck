@@ -247,7 +247,11 @@ positional fn assigns(c: &Writing.Writer, node: u32, one: u32) {
   let to = Assignments.target_of(&c, one)
   if to.is_there {
     let all = Assignments.all_shown(&c, to)
-    if all.is == .place {
+    let is_list = c.s.kind(Typing.ungrouped(&c.s, from)) == .List
+    if all.is == .place and is_list {
+      // The name is that of a view, and a view takes no list, though what it shows takes a whole value.
+      let _ = Written.no_room_in(&c, from)
+    } else if all.is == .place {
       write(&c, all, from, node)
     } else if not Assignments.can_set(&c, one, to) {
       let _ = value(&c, from, to.type)
@@ -533,6 +537,7 @@ positional fn matched(
 ) -> Writing.Found depth most_deep bound greatest(u32) {
   let is_placed = c.in_place == node
   let test = c.s.first(node)
+  if is_value { Choosing.in_the_middle(&c, node) }
   let asked = stack(Matches.Asked)
   Matches.begins(&c, node, expression(&c, test, 0), want, is_value, &asked)
   let all = stack(Lists.List(Core.Way))
@@ -1386,12 +1391,72 @@ positional fn gathered(c: &Writing.Writer, state: &Written.Lanes) {
 positional fn listed(c: &Writing.Writer, node: u32, type: u32, keeps: bool) -> Writing.Found {
   let state = stack(Written.begins_list(&c, node, type, keeps))
   var part = if state.is_done then nowhere else c.s.first(node)
+  var many: u32 = 0
+  var turns = false
   while part != nowhere bound nowhere {
-    let given = expression(&c, part, Written.wants_element(&c, &state, part))
-    Written.element_given(&c, &state, part, given)
+    if c.s.kind(part) == .For {
+      turns = true
+      many = sat(many + listed_turns(&c, &state, part))
+    } else {
+      let given = expression(&c, part, Written.wants_element(&c, &state, part))
+      Written.element_given(&c, &state, part, given)
+      many = sat(many + 1)
+    }
     part = c.s.after(node, part)
   }
+  if turns { Written.counted(&c, &state, many) }
   return Written.list(&c, &state)
+}
+
+// `for i in 0..6 { .. }` in a list of a constant: gives the list the element of each turn, and returns how many. What
+// is not known here is told by whoever works the constant out.
+positional fn listed_turns(
+  c: &Writing.Writer,
+  state: &Written.Listed,
+  node: u32,
+) -> u32 depth most_deep bound greatest(u32) {
+  let parts = parts_of(&c, node)
+  let d = &c.draft
+  if parts.until == nowhere {
+    c.s.tell(.T048, parts.from, "A loop needs a range, a list or a population\nplaceholder: 0..0", "", "")
+    state.is_right = false
+    return 0
+  }
+  let from = d.constant(index(&c, parts.from) else nowhere)
+  let until = d.constant(index(&c, parts.until) else nowhere)
+  let a = from else {
+    c.s.kept.push(&c.s.unsure, parts.from)
+    state.is_right = false
+    return 0
+  }
+  let b = until else {
+    c.s.kept.push(&c.s.unsure, parts.until)
+    state.is_right = false
+    return 0
+  }
+  let low = clamp(a.near(), 0, greatest(u32))
+  let high = clamp(b.near(), 0, greatest(u32)) + (if parts.is_inclusive then 1 else 0)
+  let body = parts.body
+  let is_one = c.s.count(body) == 1 and c.s.kind(c.s.first(body)) == .Value
+  let last = if is_one then c.s.first(c.s.first(body)) else body
+  var many: u32 = 0
+  for i in low..max(low, high) bound Constants.most {
+    let names = d.locals.count
+    let counter = d.number(c.s.plain(.u32), i)
+    let own = Draft.Local(node = node, type = c.s.plain(.u32), stands = .value, value = counter, counts = true)
+    let _ = Referring.declare(&c, own, parts.names)
+    var given = Writing.Found()
+    if is_one {
+      given = expression(&c, last, Written.wants_element(&c, &state, last))
+    } else {
+      let at = block_value(&c, body, state.of)
+      given = if at == nowhere then c.broken() else Operators.value(&c, at, state.of)
+    }
+    Written.element_given(&c, &state, last, given)
+    d.end_names(names)
+    wrap(many += 1)
+  }
+  return many
 }
 
 positional fn members(c: &Writing.Writer, node: u32, args: u32, type: u32, is_said: bool) -> Writing.Found {
@@ -1520,9 +1585,22 @@ export positional fn compared(c: &Writing.Writer, op: Core.Op, x: u32, y: u32, n
   left = rested(&c, left, Operating.formula_in(&c, state.said))
   var right = side(&c, y, unmade(&c, y, Operating.wants_second(&c, &state, left)))
   right = kept_lanes(&c, right, left, 0, Operating.formula_in(&c, state.said))
-  let first = again(&c, state.first, Operating.again_side(&c, state.first, right))
+  var first = again(&c, state.first, Operating.again_side(&c, state.first, right))
   right = again(&c, right, Operating.again_side(&c, right, first))
+  first = unasked(&c, first, x)
+  right = unasked(&c, right, y)
   return Operating.compared(&c, &state, first, right)
+}
+
+// A side of a comparison that still waits has nobody to ask for a type. A number there takes that of a bare constant,
+// as `if c then 6 else 0` beside `4` does.
+positional fn unasked(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  node: u32,
+) -> Writing.Found depth most_deep bound greatest(u32) {
+  let is_number = found.is == .waiting and found.node != nowhere and Settling.is_number_node(&c, found.node)
+  return if is_number then settled(&c, found, 0, node) else found
 }
 
 positional fn choice(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {

@@ -2,13 +2,16 @@
 /// the frame, the registers that carry it to the function, and what the facts say of the numbers. It also gives each
 /// number those that are tried more often than others: the ends, and what the code names.
 ///
-/// The registers of a value are its pieces, in the order in which `spec/abi.md` §1 hands them over, as the steps do.
+/// Which values carry a parameter to the function, and in which order, the steps say ([Claiming.leaves],
+/// [Lowered.pieces_of]).
 /// Each parameter is walked once, so the cost goes with the numbers that it has.
 module Enrolling
+import Claiming
 import Domains
 import Kinds
 import Emptied
 import Lists
+import Lowered
 import Modules
 import Pir
 import Satisfying
@@ -26,16 +29,22 @@ const slot: u32 = 64
 export positional fn list(
   i: &Domains.Inputs,
   r: &Supplies.Supply,
-  t: &Types.Table,
+  types: &[Types.Table],
   m: &Modules.Module,
   f: u32,
   named: [u256],
 ) -> [u8] {
-  i.bytes = aligned(Domains.report_bytes + slot, slot)
+  i.bytes = Domains.data_at
+  let t = &types[0] else { return "there are no types" }
+  // What the steps say of a value that is handed over is asked of them.
+  let l = stack(Lowered.Lowered)
+  l.types = types
+  l.c.room.open(&r.from)
   let own = m.functions.get(f) else { return "there is no such test" }
   let count: u32 = max(own.params.count, 1) - 1
   let firsts: &[u32] = if own.claims.count == 0 then [] else r.zeros(u64(count))
   Emptied.empty(&i.atoms, true)
+  Emptied.empty(&i.patches, true)
   for k in 0..count {
     let param = m.params.get(wrap(own.params.at + k)) else { break }
     if k < length(firsts) { firsts[k] = i.atoms.count }
@@ -44,7 +53,9 @@ export positional fn list(
     if is.form == .behaviour { return "a function cannot be drawn" }
     if is.form == .reference and of.form == .population { return "a population cannot be drawn yet" }
     let before = i.items.count
-    take(&i, &r, &t, param.type, Domains.nowhere, true)
+    let at = take_room(&i, t.row(param.type).bytes)
+    spots(&i, &r, &t, &i.items, param.type, at, Domains.nowhere, 0)
+    if not hand_over(&i, &r, &l, &t, param.type, at, before) { return "a parameter cannot be handed over" }
     for nth in before..i.items.count { if let one = &i.items.used()[nth] { one.owner = k } }
   }
   // What the test itself asks of them.
@@ -162,7 +173,7 @@ positional fn spots(
     if is.facts != 0 { note(&i, &r, &t, &to, is.facts, firsts) }
     return
   }
-  if is.form == .array or (is.form == .view and is.marks & .sized != .none) {
+  if is.form == .array {
     let each = stride(&t, is.of)
     let before = i.atoms.count
     for k in 0..is.count { spots(&i, &r, &t, &to, is.of, sat(at + sat(k * each)), tag, named) }
@@ -171,10 +182,47 @@ positional fn spots(
     atom(&i, &r, Domains.nowhere)
     return
   }
+  if is.form == .reference or (is.form == .view and is.marks & .sized != .none) {
+    // A struct can be copied with the bytes behind its last member.
+    let bytes = sat((if is.form == .view then is.count else 1) * stride(&t, is.of))
+    let data = take_room(&i, bytes)
+    r.push(&i.patches, Domains.Patch(at = at, data = data, bytes = bytes))
+    let before = i.atoms.count
+    if is.form == .view {
+      let each = stride(&t, is.of)
+      for k in 0..is.count { spots(&i, &r, &t, &to, is.of, sat(data + sat(k * each)), tag, named) }
+    } else {
+      spots(&i, &r, &t, &to, is.of, data, tag, named)
+    }
+    i.atoms.truncate(before)
+    atom(&i, &r, Domains.nowhere)
+    return
+  }
   if is.form == .view {
-    // A view in memory is empty, so its address and its length count nothing.
+    // Only a parameter or a member of one that is handed over by value: what lies in memory has no view.
+    let each = stride(&t, is.of)
+    let bytes = sat(Domains.longest * each)
+    let data = take_room(&i, bytes)
+    r.push(&i.patches, Domains.Patch(at = at, data = data, bytes = bytes))
+    let before = i.atoms.count
+    let first = i.inner.count
+    spots(&i, &r, &t, &i.inner, is.of, 0, Domains.nowhere, 0)
+    let element = Spans.since(at = first, end = i.inner.count)
+    i.atoms.truncate(before)
+    // No fact names an address. The length is what the item counts.
     atom(&i, &r, Domains.nowhere)
-    atom(&i, &r, Domains.nowhere)
+    atom(&i, &r, to.count)
+    r.push(&to, Domains.Item(
+      many = true,
+      type = type,
+      at = data,
+      tag = tag,
+      named = named,
+      span = Domains.longest,
+      element = element,
+      length_at = sat(at + 8),
+      stride = each,
+    ))
     return
   }
   if is.form == .choice {
@@ -214,145 +262,43 @@ positional fn spots(
   for k in 0..u32(max(is.lanes, 1)) { r.push(&to, spot(&t, type, is.kind, sat(at + k * bytes), tag, named)) }
 }
 
-// Puts behind the leaves what a value of [type] that lies at [at] is where it is handed over, whose first number is the
-// item [item].
-positional fn pieces(
+// Puts behind the leaves the values that carry the parameter of [type] to the function, which lies at [at] in the
+// frame as in memory and whose first number is the item [item]. Which these are and in which order, the steps say.
+positional fn hand_over(
   i: &Domains.Inputs,
   r: &Supplies.Supply,
+  l: &Lowered.Lowered,
   t: &Types.Table,
   type: u32,
   at: u32,
   item: u32,
-) depth Domains.deepest bound Domains.nowhere {
+) -> bool {
   let row = t.row(type)
-  let is = row.is
-  if is.form == .record {
-    let parts = t.parts(is.parts)
-    let offsets = t.types(row.offsets)
-    for k in 0..length(parts) { pieces(&i, &r, &t, parts[k].type, sat(at + (offsets[k] else 0)), item) }
-    return
-  }
-  if is.form == .view {
-    leaf(&i, &r, Pir.single(kind = .ptr), at, item)
-    if is.marks & .sized == .none { leaf(&i, &r, Pir.single(kind = .u64), sat(at + 8), item) }
-    return
-  }
-  if is.form == .maybe {
-    leaf(&i, &r, Pir.single(kind = .bool), at, item)
-    pieces(&i, &r, &t, is.of, sat(at + row.room), item)
-    return
-  }
-  if is.form == .choice and row.traits & .holds != .none {
-    if row.bytes <= 8 {
-      let kind: Kinds.Kind = if row.bytes == 1 then .u8
-          else if row.bytes == 2 then .u16
-          else if row.bytes == 4 then .u32
-          else .u64
-      leaf(&i, &r, Pir.single(kind = kind), at, item)
-    } else {
-      for k in 0..row.bytes / 8 { leaf(&i, &r, Pir.single(kind = .u64), sat(at + 8 * k), item) }
+  let kinds = stack(Lists.List(Pir.Type))
+  Claiming.leaves(&l, type, &kinds)
+  // Where each lies: the pieces of the value, and of one that may be none behind them whether it is there.
+  let is_maybe = row.is.form == .maybe
+  let all = stack(Lists.List(Lowered.Piece))
+  let inner = if is_maybe then row.is.of else type
+  l.pieces_of(inner, if is_maybe then sat(at + row.room) else at, &all) else { return false }
+  if kinds.count != all.count and not (is_maybe and kinds.count == sat(all.count + 1)) { return false }
+  for k in 0..kinds.count {
+    let kind = kinds.get(k) else { break }
+    let piece = if k < all.count then (all.get(k) else Lowered.Piece()).at else at
+    var one = Domains.Leaf(type = kind, at = piece, item = item)
+    if kind.kind == .ptr {
+      for patch in i.patches.used() {
+        if patch.at != piece { continue }
+        one.at = patch.data
+        one.bytes = patch.bytes
+        one.points = true
+      }
+      // An address that nothing lies behind cannot be drawn.
+      if not one.points { return false }
     }
-    return
+    r.push(&i.leaves, one)
   }
-  if is.form == .reference {
-    leaf(&i, &r, Pir.single(kind = .ptr), at, item)
-    return
-  }
-  if is.kind.bytes() == 32 {
-    for k in 0..4u32 { leaf(&i, &r, Pir.single(kind = .u64), sat(at + 8 * k), item) }
-    return
-  }
-  leaf(&i, &r, Pir.vector(kind = is.kind, lanes = wrap(u8(max(is.lanes, 1)))), at, item)
-}
-
-positional fn leaf(i: &Domains.Inputs, r: &Supplies.Supply, type: Pir.Type, at: u32, item: u32) {
-  r.push(&i.leaves, Domains.Leaf(type = type, at = at, item = item))
-}
-
-// Takes a parameter or a member of one of [type] apart. One that [is_top] is a whole parameter. It is there only where
-// the item [tag] says so, if that is one.
-positional fn take(
-  i: &Domains.Inputs,
-  r: &Supplies.Supply,
-  t: &Types.Table,
-  type: u32,
-  tag: u32,
-  is_top: bool,
-) depth Domains.deepest bound Domains.nowhere {
-  let row = t.row(type)
-  let is = row.is
-  let named: u256 = if tag == Domains.nowhere then 0 else 1
-  if is.form == .record and is.marks & .names == .none and row.traits & .in_place == .none {
-    let parts = t.parts(is.parts)
-    let firsts: &[u32] = if is.facts == 0 then [] else r.zeros(length(parts))
-    for k in 0..length(parts) {
-      if k < length(firsts) { firsts[k] = i.atoms.count }
-      take(&i, &r, &t, parts[k].type, tag, false)
-    }
-    if is.facts != 0 { note(&i, &r, &t, &i.items, is.facts, firsts) }
-    return
-  }
-  if is.form == .maybe {
-    let own = i.items.count
-    atom(&i, &r, own)
-    let at = take_room(&i, 1)
-    r.push(&i.items, flag(type, at, tag, named))
-    // As a whole parameter what it holds comes first, and in a struct whether it is there.
-    if not is_top { leaf(&i, &r, Pir.single(kind = .bool), at, own) }
-    take(&i, &r, &t, is.of, own, false)
-    if is_top { leaf(&i, &r, Pir.single(kind = .bool), at, own) }
-    return
-  }
-  if is.form == .reference or (is.form == .view and is.marks & .sized != .none) {
-    // A struct can be copied with the bytes behind its last member.
-    let bytes = sat((if is.form == .view then is.count else 1) * stride(&t, is.of))
-    let at = take_room(&i, bytes)
-    r.push(&i.leaves, Domains.Leaf(
-      type = Pir.single(kind = .ptr),
-      at = at,
-      points = true,
-      item = i.items.count,
-      bytes = bytes,
-    ))
-    let before = i.atoms.count
-    spots(&i, &r, &t, &i.items, if is.form == .view then type else is.of, at, tag, named)
-    i.atoms.truncate(before)
-    atom(&i, &r, Domains.nowhere)
-    return
-  }
-  if is.form == .view {
-    let each = stride(&t, is.of)
-    let bytes = sat(Domains.longest * each)
-    let at = take_room(&i, bytes)
-    let length_at = take_room(&i, 8)
-    let own = i.items.count
-    r.push(&i.leaves, Domains.Leaf(type = Pir.single(kind = .ptr), at = at, points = true, item = own, bytes = bytes))
-    leaf(&i, &r, Pir.single(kind = .u64), length_at, own)
-    let before = i.atoms.count
-    let first = i.inner.count
-    spots(&i, &r, &t, &i.inner, is.of, 0, Domains.nowhere, 0)
-    let element = Spans.since(at = first, end = i.inner.count)
-    i.atoms.truncate(before)
-    // No fact names an address. The length is what the item counts.
-    atom(&i, &r, Domains.nowhere)
-    atom(&i, &r, own)
-    r.push(&i.items, Domains.Item(
-      many = true,
-      type = type,
-      at = at,
-      tag = tag,
-      named = named,
-      span = Domains.longest,
-      element = element,
-      length_at = length_at,
-      stride = each,
-    ))
-    return
-  }
-  let at = take_room(&i, row.bytes)
-  let item = i.items.count
-  pieces(&i, &r, &t, type, at, item)
-  spots(&i, &r, &t, &i.items, type, at, tag, named)
+  return true
 }
 
 // ---- Facts

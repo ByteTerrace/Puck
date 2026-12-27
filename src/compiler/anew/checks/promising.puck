@@ -22,7 +22,7 @@ struct Word {
   secret: bool = false
   shape: u8 = 0
   is_filled: bool = false
-  is_flat: bool = false    // Whether what lies behind it holds no address, and is one thing.
+  is_flat: bool = false    // Whether what lies behind it holds no address.
 }
 
 // The most shapes of one check, and the elements of an array of which each is said for itself.
@@ -137,7 +137,7 @@ positional fn words(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(W
       p.room.push(&to, Word(
         shape = shape(&p, &types, behind, is_many),
         is_filled = is_written,
-        is_flat = not is_many and is_flat(&types, behind),
+        is_flat = is_flat(&types, behind),
       ))
       continue
     }

@@ -1208,6 +1208,8 @@ export positional fn absolute(c: &Writing.Writer, found: Writing.Found, node: u3
   if kind_of(&c, found.type).sort() == .unsigned
       and c.s.row(found.type).traits & .open == .none
       and not c.draft.is_loose(found.value) {
+    // Under a `wrap` a number without a type that is shifted has the type only since that stands around it.
+    if c.sense.cuts and is_shifted_number(&c, found.value) { return found }
     c.s.tell(
       .T019,
       node,
@@ -1220,6 +1222,12 @@ export positional fn absolute(c: &Writing.Writer, found: Writing.Found, node: u3
   var made = turned(&c, .absolute, found, node)
   made.is_quotient = found.is_quotient
   return made
+}
+
+positional fn is_shifted_number(c: &Writing.Writer, at: u32) -> bool {
+  let step = c.draft.maker(at)
+  if step.op != .shift_left and step.op != .shift_right { return false }
+  return c.draft.constant(c.draft.reads(step)[0] else nowhere) != none
 }
 
 positional fn turned(c: &Writing.Writer, op: Core.Op, found: Writing.Found, node: u32) -> Writing.Found {

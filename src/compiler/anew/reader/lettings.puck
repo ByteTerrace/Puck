@@ -135,6 +135,8 @@ export positional fn names(
   let stays = own.is == .place
       and c.s.row(own.type).is.form != .array
       and c.s.row(own.type).traits & .in_place != .none
+      // The record of a question is read where its input is, and a name for it would ask nobody ([Settling.load]).
+      and c.s.row(own.type).is.marks & .asks == .none
   if own.is == .place and (is_borrowed or is_made or stays) {
     if changes {
       c.s.tell(

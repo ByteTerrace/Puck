@@ -23,6 +23,9 @@ import Prover
 import Relied
 import SecretShapes
 import Secrecies
+import Shots
+import Showing
+import Staging
 import Spans
 import Surveying
 import Tables
@@ -435,6 +438,7 @@ positional fn lowers_as(
   t.w.inputs = m.inputs.used()
   t.w.scripts = m.scripts.used()
   t.w.module = t.o.text(t.o.name_of(one.home))
+  t.w.stage = stage_of(&t, one, &m, &f)
   t.w.veiled = one.veiled
   let noted = (if one.function == nowhere then Noted() else k.noted[one.home]) else Noted()
   t.w.addressed = k.addressed[u64(noted.at)..][0..noted.count] else []
@@ -482,6 +486,29 @@ positional fn lowers_as(
     writes(&t, &k, one, body, f, heads, handings, taken.used(), threads.used(), region, name, own)
     for inner in t.w.blocks.used() { queues(&t, &blocks, is_there, inner) }
   }
+}
+
+// What the pass of [f] says to whoever writes it, if it is a stage of one.
+positional fn stage_of(t: &Worker, one: Version, m: &Modules.Module, f: &Modules.Function) -> Shots.Stage {
+  let passes = m.passes.used()
+  var sort: Pir.Stage = .none
+  var pushed = Shots.Pushed()
+  if f.role == .pass {
+    let here = passes[f.of_pass] else Modules.Pass()
+    sort = if here.kernel == one.function then .compute
+        else if here.vertex == one.function then .vertex
+        else .fragment
+    pushed = Staging.frame(&t.o, any(for pass in passes { pass.kernel != nowhere }))
+  }
+  return Shots.Stage(
+    snapped = m.shown.used(),
+    passes = passes,
+    of_pass = f.of_pass,
+    sort = sort,
+    frag_coord = nowhere,
+    pushed = pushed,
+    shots = Lists.List(memory = []),
+  )
 }
 
 positional fn queues(t: &Worker, blocks: &Lists.List(u32), is_there: &[bool], region: u32) {
@@ -555,6 +582,9 @@ positional fn writes(
   let passes = region == 0 or Surveying.takes_on(&t.w, region)
   t.w.taken = if passes then taken else []
   t.w.threads_ = if passes then threads else []
+  // Its room is renewed with that of the function before.
+  t.w.stage.shots = Lists.List(memory = [])
+  t.w.stage.frag_coord = nowhere
   Lowering.writes(&t.w, region)
   if t.w.l.lacks != nowhere { lacking(&t, t.w.l.lacks, u32(rank(t.w.l.body.step(t.w.l.lacks).op))) }
   for link in t.w.links.used() { resolves(&t, &k, one, own, link) }
@@ -617,6 +647,13 @@ positional fn puts(
     made.depth = f.most_open
     made.counted = Modules.counts(f)
     made.calls = cycle.most
+  }
+  if f.role == .pass {
+    if region == 0 {
+      Showing.binds(&t.w, &t.o, &made)
+    } else if (t.w.stage.passes[f.of_pass] else Modules.Pass()).frame {
+      made.push = t.w.stage.pushed.block
+    }
   }
   Edited.put_into(&t.w.l.written, &t.o.m, &c, &t.o.room)
   Pir.finish(of = &t.o.m, function = &made)

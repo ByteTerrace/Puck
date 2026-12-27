@@ -416,6 +416,27 @@ positional fn is_behind_read_view(c: &Writing.Writer, at: u32) -> bool {
   return from.of == c.s.row(step.type).is.of and from.marks & .writes == .none
 }
 
+/// The member [made] of the struct value [whole]. Where that is a copy of what was read through a view that only reads,
+/// a view in it writes nothing either, though the type of the member says that it can.
+export positional fn member_of_copy(c: &Writing.Writer, whole: u32, made: u32, type: u32) -> Writing.Found {
+  let d = &c.draft
+  var at = whole
+  while true bound nowhere {
+    let own = d.value(at)
+    if own.is == .atom {
+      at = own.of
+    } else if d.maker(at).op == .make {
+      at = d.reads(d.maker(at))[0] else nowhere
+    } else {
+      break
+    }
+  }
+  let step = d.maker(at)
+  let member = Operators.value(&c, made, type)
+  let is_copy = step.op == .load and is_behind_read_view(&c, d.reads(step)[0] else nowhere)
+  return if is_copy then only_read(&c, member) else member
+}
+
 // The value [found], which was read through a view that only reads: a view in it writes nothing either.
 positional fn only_read(c: &Writing.Writer, found: Writing.Found) -> Writing.Found {
   var is = c.s.row(found.type).is

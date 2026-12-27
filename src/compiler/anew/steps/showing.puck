@@ -8,11 +8,13 @@
 ///
 /// A step of core costs a look through the values of the snapshot that the function has, of which a shader has few.
 module Showing
+import Claiming
 import Core
 import Kinds
 import Lists
 import Lowered
 import Modules
+import Output
 import Pir
 import Sampled
 import Shots
@@ -26,20 +28,21 @@ const whole_of: u8 = 0
 const place: u8 = 1
 const results: u8 = 2
 const number: u8 = 3
+const asked: u8 = 4
 
-positional fn shot_of(w: &Weaving.Loom, s: &Shots.Stage, value: u32) -> Shots.Shot? {
-  let all = s.shots.used()
+positional fn shot_of(w: &Weaving.Loom, value: u32) -> Shots.Shot? {
+  let all = w.stage.shots.used()
   for k in 0..length(all) {
     let one = all[length(all) - 1 - k]
-    if one.value == value { return one }
+    if one.value == value and one.what != asked { return one }
   }
   return none
 }
 
-positional fn notes(w: &Weaving.Loom, s: &Shots.Stage, value: u32, shot: Shots.Shot) {
+positional fn notes(w: &Weaving.Loom, value: u32, shot: Shots.Shot) {
   var one = shot
   one.value = value
-  w.l.c.room.push(&s.shots, one)
+  w.l.c.room.push(&w.stage.shots, one)
 }
 
 positional fn is_latest(one: Shots.Shot) -> bool { return one.when == u8(rank(Modules.Reads.latest)) }
@@ -57,25 +60,57 @@ positional fn field(one: Shots.Shot, kind: Kinds.Kind, lanes: u32) -> Sampled.Fi
     stride = one.stride,
     past = one.past,
     when = when,
+    stayed = one.stayed,
   )
 }
 
-positional fn frame(w: &Weaving.Loom, s: &Shots.Stage) -> Sampled.Frame { return Sampled.Frame(push = s.pushed) }
+positional fn frame(w: &Weaving.Loom) -> Sampled.Frame { return Sampled.Frame(push = w.stage.pushed) }
 
 // The kind in which a number of [kind] is shown.
 positional fn shown_as(one: Shots.Shot, kind: Kinds.Kind) -> Kinds.Kind {
   return if kind.is_fixed() and not is_latest(one) then .float32 else kind
 }
 
+// Whether [op] finds a place behind another one.
+positional fn is_way(op: Core.Op) -> bool { return op == .member or op == .element or op == .holding or op == .whole }
+
+// The step with which the way to the place [v] begins.
+positional fn begins(w: &Weaving.Loom, v: u32) -> Core.Step {
+  var step = w.l.body.maker(v)
+  while is_way(step.op) bound greatest(u32) { step = w.l.body.maker(w.l.body.read(step, 0)) }
+  return step
+}
+
+// Where the place [v] lies in the snapshot [when]. A `sample` stands on the state or an input, or on a way from there
+// whose steps wrote nothing.
+positional fn located(w: &Weaving.Loom, v: u32, when: u8) -> Shots.Shot? depth 64 bound 4096 {
+  let own = w.l.body.maker(v)
+  if own.op == .state { return Shots.Shot(what = whole_of, when = when) }
+  if own.op == .input { return Shots.Shot(what = whole_of, when = when, input = own.number) }
+  if own.op == .sample {
+    var one = shot_of(&w, v) else { return none }
+    one.when = when
+    return one
+  }
+  if not is_way(own.op) { return none }
+  let base = w.l.body.read(own, 0)
+  let from = located(&w, base, when) else { return none }
+  return further(&w, own, from, base)
+}
+
 // What `sample` gives: the screen and a corner are values, and all else is a place to go on from.
-positional fn sample(w: &Weaving.Loom, s: &Shots.Stage, own: Core.Step) {
+positional fn sample(w: &Weaving.Loom, own: Core.Step) {
   let l = &w.l
   if own.sort == u8(rank(Modules.Reads.screen)) {
-    l.set(own.value, Staging.screen(&l, s.pushed))
+    l.set(own.value, Staging.screen(&l, w.stage.pushed))
     return
   }
   if own.sort == u8(rank(Modules.Reads.computed)) {
-    notes(&w, &s, own.value, Shots.Shot(what = results, when = own.sort, of_kernel = own.number))
+    notes(&w, own.value, Shots.Shot(what = results, when = own.sort, of_kernel = own.number))
+    return
+  }
+  if own.sort == u8(rank(Modules.Reads.present)) {
+    present(&w, own)
     return
   }
   let a = l.body.read(own, 0)
@@ -83,40 +118,77 @@ positional fn sample(w: &Weaving.Loom, s: &Shots.Stage, own: Core.Step) {
     l.set(own.value, Staging.corner(&l, l.one(a)))
     return
   }
-  let maker = l.body.maker(a)
-  let input = if maker.op == .input then maker.number else nowhere
-  notes(&w, &s, own.value, Shots.Shot(what = whole_of, when = own.sort, input = input))
-}
-
-// The place of the member of a struct at the place [base], which is [from].
-positional fn member(w: &Weaving.Loom, s: &Shots.Stage, own: Core.Step, from: Shots.Shot, base: u32) {
-  var one = from
-  if from.what == whole_of {
-    var found: u32 = nowhere
-    for row in s.snapped { if row.input == from.input and row.member == own.number { found = row.offset } }
-    if found == nowhere {
-      w.l.lack(w.l.at)
-      return
-    }
-    one.offset = found
-  } else {
-    let types = &w.l.types[0] else { return }
-    let offsets = types.types(w.l.row(w.l.type_at(base)).offsets)
-    one.offset = sat(one.offset + (offsets[own.number] else 0))
+  let found = located(&w, a, own.sort) else {
+    l.lack(l.at)
+    return
   }
-  one.what = place
-  notes(&w, &s, own.value, one)
+  notes(&w, own.value, found)
 }
 
-// The place of an element behind the first, by [by].
-positional fn element(w: &Weaving.Loom, s: &Shots.Stage, own: Core.Step, from: Shots.Shot, by: u32) {
+// Whether a member lives in a slot of a population. For a picture between two ticks it is noted whether it is the same
+// one in both, which the reads of its members ask.
+positional fn present(w: &Weaving.Loom, own: Core.Step) {
+  let l = &w.l
+  let pool = l.body.read(own, 0)
+  let nth = l.body.read(own, 1)
+  let from = shot_of(&w, pool) else {
+    l.lack(l.at)
+    return
+  }
+  let types = &l.types[0] else { return }
+  let offsets = types.types(l.row(l.type_at(pool)).offsets)
+  // The bits of the slots that are taken, their generations, and where the members begin.
+  let rows = sat(from.offset + (offsets[0] else 0))
+  let ages = sat(from.offset + (offsets[1] else 0))
+  let members = sat(from.offset + (offsets[3] else 0))
+  let slot = l.as_type(nth, Pir.single(kind = .u32))
+  let is_before = from.when == u8(rank(Modules.Reads.before))
+  let half = if is_before then w.stage.pushed.before else w.stage.pushed.now
+  l.set(own.value, Sampled.taken(&l, frame(&w), half, rows, from.past, slot))
+  if from.when != u8(rank(Modules.Reads.between)) { return }
+  let stayed = Sampled.same(&l, frame(&w), ages, from.past, slot)
+  w.l.c.room.push(&w.stage.shots, Shots.Shot(what = asked, index = nth, past = members, stayed = stayed))
+}
+
+// What the step [own] finds behind the place [base], which is [from].
+positional fn further(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot, base: u32) -> Shots.Shot? {
   let l = &w.l
   var one = from
+  if own.op == .member {
+    if from.what == whole_of {
+      var found: u32 = nowhere
+      for row in w.stage.snapped { if row.input == from.input and row.member == own.number { found = row.offset } }
+      if found == nowhere {
+        l.lack(l.at)
+        return none
+      }
+      one.offset = found
+      one.what = place
+      return one
+    }
+    let types = &l.types[0] else { return none }
+    let offsets = types.types(l.row(l.type_at(base)).offsets)
+    one.offset = sat(one.offset + (offsets[own.number] else 0))
+    return one
+  }
+  if own.op == .holding {
+    one.offset = sat(one.offset + l.row(l.type_at(base)).room)
+    return one
+  }
+  if own.op == .whole { return one }
+  let by = l.body.read(own, 1)
   let nth = l.as_type(by, Pir.single(kind = .u32))
   if from.what == results {
+    // What a kernel wrote has one number of an element in front, and no array within that.
+    if from.index != nowhere {
+      l.lack(l.at)
+      return none
+    }
     one.index = nth
-    notes(&w, &s, own.value, one)
-    return
+    return one
+  }
+  for had in w.stage.shots.used() {
+    if had.what == asked and had.index == by and had.past == from.offset { one.stayed = had.stayed }
   }
   // An index in front of this one is worked out into the bytes that it says.
   if one.stride != 0 {
@@ -126,27 +198,51 @@ positional fn element(w: &Weaving.Loom, s: &Shots.Stage, own: Core.Step, from: S
   one.index = nth
   one.stride = max(l.row(l.type_at(own.value)).bytes, 1)
   one.what = place
-  notes(&w, &s, own.value, one)
+  return one
 }
 
-// Reads what lies at the place of [from].
-positional fn load(w: &Weaving.Loom, s: &Shots.Stage, own: Core.Step, from: Shots.Shot) {
+// Reads what a kernel wrote at [from], a number or a struct of them.
+positional fn fetches(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot) {
   let l = &w.l
   let type = l.body.value(own.value).type
   let plain = l.plain(type)
-  if from.what == results {
-    let here = s.passes[s.of_pass] else { return }
-    let there = s.passes[from.of_kernel] else { return }
-    let back = if here.first_word >= there.first_word then here.first_word - there.first_word else 0
-    l.set(own.value, Staging.computed(&l, s.pushed, from.index, back, there.words, plain))
+  let here = w.stage.passes[w.stage.of_pass] else { return }
+  let there = w.stage.passes[from.of_kernel] else { return }
+  let back = if here.first_word >= there.first_word then here.first_word - there.first_word else 0
+  if from.index == nowhere {
+    l.lack(l.at)
     return
   }
   if plain.kind != .none {
+    l.set(own.value, Staging.computed(&l, w.stage.pushed, from.index, back, there.words, from.offset / 4, plain))
+    return
+  }
+  let types = &l.types[0] else { return }
+  let atoms = types.atoms(type)
+  let found = stack(Lists.List(u32))
+  for k in 0..u32(min(length(atoms), 1 << 16)) {
+    let spot = l.spot(type, k)
+    let skip = sat(from.offset + u32(clamp(spot.at, 0, 1 << 30))) / 4
+    l.c.room.push(&found, Staging.computed(&l, w.stage.pushed, from.index, back, there.words, skip, spot.type))
+  }
+  l.set_run(own.value, found.used())
+}
+
+// Reads what lies at the place of [from].
+positional fn load(w: &Weaving.Loom, own: Core.Step, from: Shots.Shot) {
+  if from.what == results {
+    fetches(&w, own, from)
+    return
+  }
+  let l = &w.l
+  let type = l.body.value(own.value).type
+  let plain = l.plain(type)
+  if plain.kind != .none {
     let one = Sampled.placed(&l, field(from, plain.kind, max(u32(plain.lanes), 1)))
-    l.set(own.value, Sampled.read(&l, frame(&w, &s), one, shown_as(from, plain.kind)))
+    l.set(own.value, Sampled.read(&l, frame(&w), one, shown_as(from, plain.kind)))
     var kept = from
     kept.what = number
-    notes(&w, &s, own.value, kept)
+    notes(&w, own.value, kept)
     return
   }
   // A struct is its numbers, each read by itself.
@@ -158,13 +254,13 @@ positional fn load(w: &Weaving.Loom, s: &Shots.Stage, own: Core.Step, from: Shot
     var one = field(from, spot.type.kind, max(u32(spot.type.lanes), 1))
     one.offset = sat(one.offset + u32(clamp(spot.at, 0, 1 << 30)))
     let placed = Sampled.placed(&l, one)
-    l.c.room.push(&found, Sampled.read(&l, frame(&w, &s), placed, shown_as(from, spot.type.kind)))
+    l.c.room.push(&found, Sampled.read(&l, frame(&w), placed, shown_as(from, spot.type.kind)))
   }
   l.set_run(own.value, found.used())
 }
 
 // The difference of two coordinates that were read, taken on their words and then made a number.
-positional fn apart(w: &Weaving.Loom, s: &Shots.Stage, own: Core.Step, a: Shots.Shot, b: Shots.Shot) {
+positional fn apart(w: &Weaving.Loom, own: Core.Step, a: Shots.Shot, b: Shots.Shot) {
   let l = &w.l
   let plain = l.plain(own.type)
   let lanes = max(u32(plain.lanes), 1)
@@ -172,58 +268,111 @@ positional fn apart(w: &Weaving.Loom, s: &Shots.Stage, own: Core.Step, a: Shots.
   var one = Sampled.placed(&l, field(a, plain.kind, lanes))
   one.less = other.offset
   one.less_past = other.past
-  l.set(own.value, Sampled.read(&l, frame(&w, &s), one, .float32))
+  if one.stayed == nowhere { one.stayed = other.stayed }
+  l.set(own.value, Sampled.read(&l, frame(&w), one, .float32))
   var kept = a
   kept.what = number
-  notes(&w, &s, own.value, kept)
+  notes(&w, own.value, kept)
 }
 
-/// Writes the step [own] if it has to do with the snapshot. Returns `false` for any other.
-export positional fn step(w: &Weaving.Loom, s: &Shots.Stage, own: Core.Step) -> bool {
+// Whether the value [v] was read and stands as a `float32` for a fixed-point number that core still takes it for.
+positional fn is_converted(w: &Weaving.Loom, v: u32) -> bool {
+  let one = shot_of(&w, v) else { return false }
+  return one.what == number and not is_latest(one) and w.l.plain(w.l.body.value(v).type).kind.is_fixed()
+}
+
+/// Writes the step [own] of a stage if it has to do with the state, an input or the snapshot. Returns `false` for any
+/// other.
+export positional fn step(w: &Weaving.Loom, own: Core.Step) -> bool {
   if own.op == .sample {
-    sample(&w, &s, own)
+    sample(&w, own)
     return true
   }
-  if s.shots.count == 0 { return false }
-  let a = w.l.body.read(own, 0)
-  let from = shot_of(&w, &s, a) else { return false }
-  match own.op {
-    member {
-      member(&w, &s, own, from, a)
-      return true
-    }
-    element {
-      element(&w, &s, own, from, w.l.one(w.l.body.read(own, 1)))
-      return true
-    }
-    holding {
-      var one = from
-      one.offset = sat(one.offset + w.l.row(w.l.type_at(a)).room)
-      notes(&w, &s, own.value, one)
-      return true
-    }
-    whole {
-      notes(&w, &s, own.value, from)
-      return true
-    }
-    load {
-      load(&w, &s, own, from)
-      return true
-    }
-    to_float {
-      if from.what != number or is_latest(from) { return false }
-      w.l.set(own.value, w.l.one(a))
-      notes(&w, &s, own.value, from)
-      return true
-    }
-    subtract {
-      let other = shot_of(&w, &s, w.l.body.read(own, 1)) else { return false }
-      let kind = w.l.plain(own.type).kind
-      if from.what != number or other.what != number or not kind.is_fixed() or kind.bytes() != 8 { return false }
-      if is_latest(from) { return false }
-      apart(&w, &s, own, from, other)
-      return true
-    }
-    else { return false }
+  // Where the state and the inputs lie no shader knows. A way from there leads to a `sample` alone.
+  if own.op == .state { return true }
+  if own.op == .input {
+    let input = w.inputs[own.number] else { return false }
+    return not input.is_number
   }
+  if own.operands.count == 0 { return false }
+  let a = w.l.body.read(own, 0)
+  if is_way(own.op) {
+    if let from = shot_of(&w, a) {
+      if let made = further(&w, own, from, a) { notes(&w, own.value, made) }
+      return true
+    }
+    let root = begins(&w, a).op
+    return root == .state or root == .input
+  }
+  if w.stage.shots.count == 0 { return false }
+  if own.op == .load {
+    let from = shot_of(&w, a) else { return false }
+    load(&w, own, from)
+    return true
+  }
+  if own.op == .to_float {
+    let from = shot_of(&w, a) else { return false }
+    if from.what != number or is_latest(from) { return false }
+    w.l.set(own.value, w.l.one(a))
+    notes(&w, own.value, from)
+    return true
+  }
+  if own.op == .subtract and is_converted(&w, a) {
+    let from = shot_of(&w, a) else { return false }
+    let b = w.l.body.read(own, 1)
+    let other = shot_of(&w, b) else { return false }
+    if is_converted(&w, b) and w.l.plain(own.type).kind.bytes() == 8 {
+      apart(&w, own, from, other)
+      return true
+    }
+  }
+  // No other step has code for a number that was converted where it was read.
+  for v in w.l.body.reads(own) { if is_converted(&w, v) { w.l.lack(w.l.at) } }
+  return false
+}
+
+// ---- What the stage takes and is bound to
+
+/// Has each parameter of a stage be what stands for it at the beginning. A kernel takes where the invocation is, and a
+/// fragment that gives a depth takes where it is last.
+export positional fn takes_params(w: &Weaving.Loom) {
+  let params = stack(Lists.List(u32))
+  let heads = w.l.f.params
+  let here = w.stage.passes[w.stage.of_pass] else Modules.Pass()
+  let id = Pir.vector(kind = .u32, lanes = 3)
+  for nth in 0..heads.count {
+    let param = w.l.heads.params[i64(heads.at) + nth] else { break }
+    let v = Weaving.param_value(&w, nth)
+    if w.stage.sort == .compute {
+      let made = w.l.named(id, param.name, nowhere)
+      w.l.c.room.push(&params, made)
+      if v != nowhere { w.l.sets(v, Staging.element(&w.l, made, here.elements)) }
+      continue
+    }
+    let all = stack(Lists.List(Pir.Type))
+    Claiming.leaves(&w.l, param.type, &all)
+    let own = stack(Lists.List(u32))
+    for one in all.used() {
+      let made = w.l.named(one, param.name, if all.count > 1 then own.count else nowhere)
+      w.l.c.room.push(&params, made)
+      w.l.c.room.push(&own, made)
+    }
+    if v != nowhere { Weaving.takes(&w.l, v, param.type, own.used()) }
+  }
+  if w.stage.sort == .compute and params.count == 0 { w.l.c.room.push(&params, w.l.fresh(id)) }
+  let given = stack(Lists.List(Pir.Type))
+  Claiming.leaves(&w.l, w.l.f.gives, &given)
+  if w.stage.sort == .fragment and given.count == 2 {
+    w.stage.frag_coord = w.l.fresh(Pir.vector(kind = .float32, lanes = 4))
+    w.l.c.room.push(&params, w.stage.frag_coord)
+  }
+  while w.says.count < params.count bound greatest(u32) { w.l.c.room.push(&w.says, Claiming.Said()) }
+  w.l.c.set_params(w.l.region, params.used())
+}
+
+/// Gives the function [row], whose parameters and results stand in [o], its stage and bindings.
+export positional fn binds(w: &Weaving.Loom, o: &Output.Output, row: &Pir.Function) {
+  let here = w.stage.passes[w.stage.of_pass] else { return }
+  if here.frame { row.push = w.stage.pushed.block }
+  Staging.bind(&o, &row, w.stage.sort, here.instance_at, here.elements)
 }

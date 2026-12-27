@@ -95,7 +95,7 @@ export struct Called {
 }
 
 /// The call behind which the code is at [next] writes behind the register [hand] of its [Called.fills], and reaches no
-/// more from there than the bytes of [shape].
+/// more from there than the bytes of [shape], or of many such one behind the other: no address lies among them.
 export struct Flat { next: u32 = 0 hand: u8 = 0 shape: u8 = 0 }
 
 /// What the declaration of a function comes to.
@@ -271,21 +271,43 @@ positional fn spoil(promise: &Promise, s: &State) -> bool {
   return is_one
 }
 
+// Marks as secret the words of buffers from the one at [from] on, for as far as words of buffers follow each other.
+// That is all of the one buffer that the address lies in, and more. Returns `false` where no buffer is there.
+positional fn spoil_from(promise: &Promise, s: &State, from: i64) -> bool {
+  var word = word_of(from)
+  var is_one = false
+  while word < most_words bound greatest(u32) {
+    let row = promise.buffers[word / 64] else { break }
+    if row & (1u64 << (word % 64)) == 0 { break }
+    set_word(&s.words, word, true)
+    is_one = true
+    word = sat(word + 1)
+  }
+  return is_one
+}
+
 // A callee may write secrets behind the address [from] of the frame. Where the secret bytes of [shape] are all that it
-// reaches from there, their words may hold one. Else, and where the address is not known, all buffers may.
+// reaches from there, their words may hold one, and where it may be many of them, the rest of the buffer may. Without a
+// shape it may reach more through what lies there, and where the address is not known, all buffers may.
 positional fn filled(promise: &Promise, s: &State, shape: u8, from: i64, is_loose: bool) {
-  var is_known = shape != 0 and not is_loose
+  if shape == 0 or is_loose {
+    if not spoil(&promise, &s) { set_word(&s.words, word_of(from), true) }
+    return
+  }
+  var is_many = false
   for one in promise.stretches {
     if one.shape != shape { continue }
     let first = word_of(sat(from + one.from))
     let last = word_of(sat(sat(from + one.to) - 1))
     if one.every != 0 or first >= most_words or last >= most_words {
-      is_known = false
+      is_many = true
       continue
     }
     for k in first..=last { set_word(&s.words, k, true) }
   }
-  if not is_known and not spoil(&promise, &s) { set_word(&s.words, word_of(from), true) }
+  if is_many and not spoil_from(&promise, &s, from) and not spoil(&promise, &s) {
+    set_word(&s.words, word_of(from), true)
+  }
 }
 
 // The shape of all that the call behind which the code is at [next] reaches through the register [hand], or 0 where it

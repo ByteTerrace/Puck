@@ -907,7 +907,14 @@ positional fn shared(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 // and 2 is not there (`spec/arm64.md` §4). A read of a counter can be done early unless `isb` stands around it
 // (D12.2.1).
 positional fn counter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  if i.number == 1 or i.number == 2 or i.number < 0 or i.number > 33 {
+  // Counters 1 and 2 are not there, and `cpuid` here says so to whoever asks before reading one (`spec/pir.md` §3.6).
+  // Whoever reads one all the same stops, as on a processor of x86-64 that has no `rdpru`.
+  if i.number == 1 or i.number == 2 {
+    w.m.by_name("udf #i", "i", [0])
+    w.close(def(&s, i, 0), zr)
+    return
+  }
+  if i.number < 0 or i.number > 33 {
     w.refused = true
     return
   }

@@ -5,6 +5,7 @@
 /// What no processor has as one instruction is done lane by lane in general registers, which costs a few instructions a
 /// lane and nothing more.
 module IselLanes
+import IselFloats
 import IselWide
 import IselWords
 import Kinds
@@ -137,6 +138,54 @@ positional fn by_lane(s: &Leaves.Work, value: u32, op: Pir.Op, mode: Pir.Mode, a
   build(&s, value, out.used())
 }
 
+// Puts behind [to] the lanes of the divisor [value], as numbers where the code says them: a division by a number takes
+// no division instruction, and a vector register keeps no number. A `prove` hands its operand on.
+positional fn divisor_of(s: &Leaves.Work, value: u32, to: &Lists.List(Lir.Arg)) {
+  var v = value
+  var maker = Pir.Step()
+  for _ in 0..8 {
+    let own = s.body.values[v] else Pir.Value()
+    maker = s.body.steps[own.step] else Pir.Step()
+    if maker.op != .prove { break }
+    v = s.body.reads(maker)[0] else v
+  }
+  let lanes = u32(max(s.type_of(v).lanes, 1))
+  if maker.op == .constant {
+    let all = maker.extra.of(s.body.numbers) else []
+    for k in 0..lanes {
+      let bits: u128 = all[k] else (all[0] else 0)
+      s.room.push(&to, Lir.number(wrap(u64(bits))))
+    }
+    return
+  }
+  // A vector that is put together from single numbers.
+  if maker.op == .vector {
+    let reads = s.body.reads(maker)
+    if length(reads) == u64(lanes) and all(for one in reads { s.type_of(one).lanes <= 1 }) {
+      for one in reads { s.room.push(&to, s.leaf(one, 0)) }
+      return
+    }
+  }
+  lanes_of(&s, v, &to)
+}
+
+// A quotient or a rest, which no processor has for vectors.
+positional fn divides(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
+  let type = s.type_of(value)
+  let kind = type.kind
+  let x = stack(Lists.List(Lir.Arg))
+  let y = stack(Lists.List(Lir.Arg))
+  lanes_of(&s, a, &x)
+  divisor_of(&s, b, &y)
+  let out = stack(Lists.List(Lir.Arg))
+  for k in 0..u32(max(type.lanes, 1)) {
+    let one = x.get(k) else (x.get(0) else Lir.number(0))
+    let other = y.get(k) else (y.get(0) else Lir.number(0))
+    s.room.push(&out, IselWords.binary(&s, op, .proved, kind, kind, kind, one, other))
+  }
+  build(&s, value, out.used())
+}
+
 // A conversion where one side has lanes of two words, which lie in general registers, and the other may lie in a
 // vector register.
 positional fn by_lane_pair(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32) {
@@ -218,7 +267,9 @@ positional fn shifts(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
     leafwise_one(&s, value, said(.vector_immediate, op, h.width, signed, h.bytes, wrap(count)), a)
     return
   }
-  if not is_hard and Leaves.is_packed(s.type_of(b)) and h.width >= 4 {
+  // A vector of counts is read beside the lanes, so it has lanes of the same width.
+  let counts = s.type_of(b)
+  if not is_hard and Leaves.is_packed(counts) and counts.kind.bytes() == h.width and h.width >= 4 {
     leafwise(&s, value, said(.vector, op, h.width, signed, h.bytes, 0), a, b)
     return
   }
@@ -601,6 +652,20 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     lanes_of(&s, a, &x)
     let _ = x.set(index = step.number, item = s.leaf(b, 0))
     build(&s, value, x.used())
+  } else if op == .select and s.type_of(a).lanes > 1 {
+    // A truth value for each lane chooses for its own.
+    let x = stack(Lists.List(Lir.Arg))
+    let y = stack(Lists.List(Lir.Arg))
+    lanes_of(&s, b, &x)
+    lanes_of(&s, c, &y)
+    let out = stack(Lists.List(Lir.Arg))
+    let is_set = Lir.Ins(size = 4, cond = .unequal)
+    for k in 0..u32(max(gives.lanes, 1)) {
+      let yes = x.get(k) else (x.get(0) else Lir.number(0))
+      let no = y.get(k) else (y.get(0) else Lir.number(0))
+      s.room.push(&out, s.select(is_set, s.leaf(a, k), Lir.number(0), yes, no))
+    }
+    build(&s, value, out.used())
   } else if op == .select {
     // A truth value of 1 is a vector of all bits, and that of 0 one of none.
     let is_so = s.alu(5, 8, Lir.number(0), s.leaf(a, 0))
@@ -632,6 +697,8 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
       by_lane(&s, value, .greatest, .proved, a, b)
       by_lane(&s, value, .least, .proved, value, c)
     }
+  } else if op == .divide or op == .remainder {
+    divides(&s, value, op, a, b)
   } else if op.within(.shift_left, .rotate_right) {
     shifts(&s, value, op, a, b)
   } else if op == .complement {
@@ -645,6 +712,14 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
       and s.type_of(a).kind.bytes() == gives.kind.bytes() {
     // The same bits under another name.
     s.set(value, s.leaves_of(a))
+  } else if gives.kind == .float32 {
+    // Floats lie in registers of their own, one for each lane.
+    let x = stack(Lists.List(Lir.Arg))
+    lanes_of(&s, a, &x)
+    let out = stack(Lists.List(Lir.Arg))
+    let from = s.type_of(a).kind
+    for one in x.used() { s.room.push(&out, IselFloats.converted(&s, op, from, .float32, one, Lir.Arg())) }
+    s.set(value, out.used())
   } else if Leaves.is_pair(gives.kind) != Leaves.is_pair(s.type_of(a).kind)
       and (op == .wrap or op == .convert or op == .raw or op == .narrow) {
     by_lane_pair(&s, value, op, a)
