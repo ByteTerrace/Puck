@@ -81,7 +81,7 @@ positional fn heard_of(m: &Shell.Shell, s: &Sessions.Session, to: &Lists.List(Ex
     let shown = stack(Lists.List(u8))
     put_message(&m, &s, k, &shown)
     m.room.push(&to, Expectations.Heard(
-      source = one.source,
+      path = from.path,
       line = Texts.line_of(from.text, one.said.start),
       code = Said.name_of(one.said.code),
       trust = Messages.trust(&m, &s, k),

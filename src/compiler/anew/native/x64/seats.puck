@@ -41,6 +41,7 @@ export struct Work {
   hides: bool
   features: Features.Features
   direct: [bool]             /// By value whether it is a carry that the flag holds until the next instruction takes it.
+  tested: bool               /// Whether the flags still hold the test that the instruction at hand asks for.
 }
 
 /// A place in memory.

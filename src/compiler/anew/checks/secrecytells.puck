@@ -275,7 +275,8 @@ positional fn calls(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, 
     // What is open in the parameter is what the call gives for it.
     let to = SecretShapes.put_in(&types, param.type, given)
     let before = w.given
-    w.given = given
+    // What came out of `given` is the caller's own type: what the call gives says nothing of it.
+    w.given = if to == param.type then given else []
     goes(&w, &types, &m, at, v, to, .handed)
     w.given = before
   }

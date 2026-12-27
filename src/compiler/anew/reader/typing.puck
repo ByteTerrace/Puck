@@ -195,18 +195,19 @@ positional fn reference(
     }
     return array(&s, inner, at, true) else s.desk.unknown
   }
-  let of = nested_said(&s, inner, .said) else s.desk.unknown
-  if not s.is_known(of) { return s.desk.unknown }
+  // Where no reference can stand, that is what is said of it, also if nothing has the name behind the `&`.
   if at != .parameter and at != .behaviour {
     s.tell(
       .T026,
       node,
       "Only a parameter can declare a reference to a struct\nhelp: Keep the struct itself here or let a local take its type from the value.\nplaceholder: {a}",
-      told(&s, of),
+      s.tree.text_of(inner),
       "",
     )
     return s.desk.unknown
   }
+  let of = nested_said(&s, inner, .said) else s.desk.unknown
+  if not s.is_known(of) { return s.desk.unknown }
   let is = s.row(of).is
   let is_data = is.form == .open and is.marks & .data != .none
   if is.form != .record and is.form != .population and not is_data {

@@ -1,0 +1,40 @@
+/// Claims that somebody else signed: the compact form of JWS (RFC 7515) with the claims of JWT (RFC 7519).
+///
+/// [claims] shows what stands in one. That is no check: whoever got a token over a connection of its own from the
+/// service that made it can go by it, and nobody else can.
+module Jwts
+import Base64
+import Jobs
+import JsonTrees
+import Texts
+
+/// Returns the bytes that [text] stands for, or `none`.
+export positional fn bytes_of(j: &Jobs.Job, text: [u8], form: Base64.Form) -> [u8]? {
+  return Base64.decode(text = text, to = &j.room.zeros(length(text)), form = form)
+}
+
+/// Reads the claims of [token] into [to]. Returns `false` if it is no such token.
+export positional fn claims(j: &Jobs.Job, token: [u8], to: &JsonTrees.Tree) -> bool {
+  let text = Texts.nth_part(token, '.', 1)
+  if text == "" { return false }
+  let bytes = bytes_of(&j, text, .url) else { return false }
+  return to.read_from(bytes, &j.room)
+}
+
+// The token of RFC 7515, appendix A.1.
+example {
+  let j = stack(Jobs.Job)
+  j.arena.over(stack([u8; 8192]))
+  j.room.open(&j.arena.source)
+  let claimed = stack(JsonTrees.Tree)
+  claims(
+    &j,
+    "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+    &claimed,
+  )
+  JsonTrees.text_of(&claimed, "iss") == "joe"
+  JsonTrees.amount_of(&claimed, "exp") == 1300819380
+  let root = JsonTrees.member(&claimed, 0, "http://example.com/is_root")
+  JsonTrees.truth(&claimed, root) == true
+  not claims(&j, "eyJ0eXAiOiJKV1QifQ", &claimed)
+}

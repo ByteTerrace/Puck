@@ -266,9 +266,32 @@ export positional fn made(
   resume(&m, one.name, &asked, folder, &order)
   let is_made = Worldmaking.compose(&w, one.name, order)
   Shell.say(w.program.messages.used())
+  if is_made and not asked.is_store { say_modules(&m, w.said.used()) }
   let is_written = is_made and write(&m, &w, one, &asked, folder, &to)
   Worldmaking.close(&w)
   return is_written
+}
+
+// A line for each module of a plan, with the digests of its images and of its interface.
+positional fn say_modules(m: &Shell.Shell, built: [Worldmaking.Built]) {
+  for one in built {
+    Shell.say("module ")
+    Shell.say(one.name)
+    if length(one.given) != 0 { Shell.say(" with numbers of a world") }
+    if any(for c in one.image { c != 0 }) {
+      Shell.say(" image ")
+      Shell.say(m.room.hex(one.image))
+      if one.upper != one.image {
+        Shell.say(" upper image ")
+        Shell.say(m.room.hex(one.upper))
+      }
+    } else {
+      Shell.say(" no image (`link` makes a program of it)")
+    }
+    Shell.say(" interface ")
+    Shell.say(m.room.hex(one.interface))
+    Shell.say("\n")
+  }
 }
 
 positional fn write(

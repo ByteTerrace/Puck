@@ -37,7 +37,10 @@ export positional fn takes_lanes(c: &Writing.Writer, type: u32, args: u32) -> bo
     let at = if run == 0 then nth else (first_position(for it in parts where it.name == run) else 0)
     let part = parts[at] else Types.Part()
     let looks = Calling.hint(&c, c.s.first(one))
-    let has = Operators.lanes_of(&c, looks)
+    // Numbers in brackets have no type, and say how many lanes they are all the same.
+    let inner = Typing.ungrouped(&c.s, c.s.first(one))
+    let has = if looks == 0 and c.s.kind(inner) == .Group then Calling.lanes_in(&c, inner)
+        else Operators.lanes_of(&c, looks)
     let due = Operators.lanes_of(&c, part.type)
     // A vector goes into no member of one number, as that of the family with one lane has.
     if has > 1 and due >= 1 and has != due { return false }
@@ -588,7 +591,9 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
   var type = own.type
   if own.opens != 0 {
     // `Lists.List(u32)` alone is a type, and the members say what it leaves open otherwise.
-    if c.s.row(want).is.form == .record and Opens.is_one(&c.s.desk, want, own.type) {
+    // A place that leaves something open itself says nothing of it.
+    if c.s.row(want).is.form == .record and Opens.is_one(&c.s.desk, want, own.type)
+        and not Opens.is_open(&c.s.desk, want) {
       return Call(what = .record, type = want, is_said = true)
     }
   } else if own.lanes != 0 {

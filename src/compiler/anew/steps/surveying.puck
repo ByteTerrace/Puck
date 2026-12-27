@@ -80,6 +80,8 @@ positional fn captured(w: &Weaving.Loom, own: Core.Region, v: u32, to: &Lists.Li
 
 // Whether something in the region [region] reads what the node says of the tick.
 export positional fn asks_env(w: &Weaving.Loom, region: u32) -> bool {
+  // A stage has no tick to ask: what it reads of the state and of the node is pushed to it.
+  if w.l.is_carded() { return false }
   let own = Weaving.region(&w, region)
   return any(for at in own.first..max(own.first, own.end) { reads_env(w.l.body.step(at).op) })
 }

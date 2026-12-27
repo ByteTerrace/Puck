@@ -187,7 +187,7 @@ positional fn choose(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let yes = uses[2] else { return }
   let no = uses[3] else { return }
-  flags(&w, &c, i)
+  if not w.tested { flags(&w, &c, i) }
   let own = w.register_of(d)
   let to = w.target(d, Seats.r10)
   var cond = i.cond
@@ -395,7 +395,7 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     }
     set {
       let d = defs[0] else { return true }
-      flags(&w, &c, i)
+      if not w.tested { flags(&w, &c, i) }
       let to = w.target(d, Seats.r10)
       answer(&w, to, i.cond)
       w.put(d, to)

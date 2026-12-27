@@ -33,6 +33,7 @@ import Said
 import Sha256
 import Spreading
 import Subjects
+import Texts
 import Summaries
 import Supplies
 import Types
@@ -87,10 +88,24 @@ export struct Program {
   /// What is wrong, each with the lines of source that it is about ([Excerpts.show]).
   messages: Lists.List(u8)
   page: Excerpts.Page      // Where a message is written before it goes behind the others.
+  told: Lists.List(Told)   /// The same messages in their parts, for who holds them against something.
   wrong: u32               /// How many of them are more than remarks.
   faulty: Lists.List([u8])  /// The paths of the sources in which something is wrong,
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
   again: bool              // Whether the tests of a module asked for something to be written.
+}
+
+/// One message: where it begins, what it says, how far its edits are trusted, and how it is shown.
+export struct Told {
+  path: [u8] = ""
+  line: u32 = 0
+  code: [u8] = ""
+  edits: u32 = 0           /// How many edits it has,
+  trust: Said.Trust = .fix /// and how far all of them are trusted.
+  problem: [u8] = ""
+  note: [u8] = ""
+  help: [u8] = ""
+  shown: [u8] = ""
 }
 
 /// A file beside the source at [path].
@@ -751,6 +766,11 @@ positional fn place(p: &Program, path: [u8], source: [u8], start: u32) {
   p.room.push_all(&p.messages, ": ")
 }
 
+positional fn words_of(words: [u8], run: Said.Run) -> [u8] {
+  let from = words[run.start..] else ""
+  return from[0..run.length] else from
+}
+
 // Writes the message [one] of the file [path] as `puckc` shows every message.
 positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, edits: [Said.Edit], words: [u8]) {
   p.page.text.truncate(0)
@@ -764,6 +784,19 @@ positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, edit
   ))
   Excerpts.show(&p.page, &shown, [])
   p.room.push_all(&p.messages, p.page.text.used())
+  let mends = Excerpts.mends(&p.room, one, edits)
+  let at = Texts.position(source, one.start)
+  p.room.push(&p.told, Told(
+    path = path,
+    line = at.line,
+    code = Said.name_of(one.code),
+    edits = wrap(u32(length(mends))),
+    trust = Excerpts.trust(mends),
+    problem = p.room.copy(words_of(words, one.problem)),
+    note = p.room.copy(words_of(words, one.note)),
+    help = p.room.copy(words_of(words, one.help)),
+    shown = p.room.copy(p.page.text.used()),
+  ))
   if Said.is_remark(one.code) { return }
   p.wrong = sat(p.wrong + 1)
   // What the comments of a source lack takes nothing from its code.

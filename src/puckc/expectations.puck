@@ -159,7 +159,7 @@ export positional fn put_place(m: &Shell.Shell, to: &Lists.List(u8), path: [u8],
 
 /// A message as a case is held against it: where it begins, what it says, and how it is shown.
 export struct Heard {
-  source: u32 = 0
+  path: [u8] = ""
   line: u32 = 0
   code: [u8] = ""
   trust: [u8] = ""
@@ -180,15 +180,15 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
     if from.named { read(&m, from.text, wrap(u32(k)), &open) }
   }
   for said in heard {
-    let from = sources[said.source] else { break }
-    var is_met = false
+        var is_met = false
     for n in 0..open.count {
       let wanted = open.get(n) else { break }
-      if wanted.met or wanted.source != said.source or wanted.line != said.line or wanted.code != said.code { continue }
+      if wanted.met or wanted.line != said.line or wanted.code != said.code { continue }
+      if (sources[wanted.source] else Spoken()).path != said.path { continue }
       is_met = true
       if let own = &open.used()[n] { own.met = true }
       if wanted.trust != "" and wanted.trust != said.trust {
-        put_place(&m, &to, from.path, said.line)
+        put_place(&m, &to, said.path, said.line)
         put(&m, &to, "the case says that the edit of ")
         put(&m, &to, said.code)
         put(&m, &to, " is trusted as `")
@@ -208,7 +208,7 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
             or (Texts.find(text = said.note, part = part) != none)
             or (Texts.find(text = said.help, part = part) != none)
         if is_there { continue }
-        put_place(&m, &to, from.path, said.line)
+        put_place(&m, &to, said.path, said.line)
         put(&m, &to, "the case says that ")
         put(&m, &to, said.code)
         put(&m, &to, " holds \"")
@@ -219,7 +219,7 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
       break
     }
     if is_met { continue }
-    put_place(&m, &to, from.path, said.line)
+    put_place(&m, &to, said.path, said.line)
     put(&m, &to, "the check says what the case does not say:\n")
     put(&m, &to, said.shown)
   }

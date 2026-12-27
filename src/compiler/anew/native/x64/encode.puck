@@ -272,6 +272,26 @@ positional fn chain(s: &Leaves.Work, direct: &[bool]) {
   }
 }
 
+positional fn is_same(a: Lir.Arg, b: Lir.Arg) -> bool {
+  return a.what == b.what and a.value == b.value and a.past == b.past and a.number == b.number
+}
+
+// Whether [i] asks the flags what [last], right in front of it, asked them. A choice and a truth value read what they
+// compare after what they define is written, so those lie elsewhere, and between the two stand moves alone.
+positional fn asks_again(c: &Lir.Code, last: Lir.Ins, i: Lir.Ins) -> bool {
+  if last.op != .select and last.op != .set { return false }
+  if i.op != .select and i.op != .set { return false }
+  if last.size != i.size or last.cold != i.cold { return false }
+  let before = c.used(last)
+  let now = c.used(i)
+  for k in 0..2 {
+    let a = before[k] else { return false }
+    let b = now[k] else { return false }
+    if not is_same(a, b) { return false }
+  }
+  return true
+}
+
 // ---- The bytes
 
 positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwinding.Step), out: &Emitted.Code) {
@@ -403,8 +423,11 @@ export positional fn encode(
   let steps = stack(Lists.List(Unwinding.Step))
   enter(&w, &steps)
   var statement: u32 = 0
+  var last = Lir.Ins()
   for k in 0..s.code.ins.count {
     let i = s.code.ins.used()[k] else { break }
+    w.tested = asks_again(&s.code, last, i)
+    last = i
     w.n.aside = i.cold
     if i.statement != statement {
       statement = i.statement
