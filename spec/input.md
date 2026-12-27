@@ -405,6 +405,12 @@ The composition caret is a byte offset between characters. Round it back to the 
 Commit a composition once, even when a browser reports the same edit at both the end of composition and input.
 Losing keyboard focus cancels an unfinished dead key on Linux even if the world keeps writing.
 
+In a continuous raw seat, a newly down key, mouse button or pad button also has its pressed bit. The first
+eight physical presses are in time order, stable on ties, even when the binding changes fill up. Each key,
+click or pad press has its mask bit. Wheel steps and finger or pen starts have control numbers but no mask.
+The south and east buttons made from screen contacts have no separate timed entry. A replacement pad starts
+from rest. A record alone cannot distinguish a fresh press from a stale one with the same time and bits.
+
 The mouse, screen and gamepad share twelve contact places per player, in order of arrival. A place stays taken
 through the tick that tells of the end. `PlayerDevices.State.missed_touches` counts new contacts turned away
 since the last tick. They need a fresh begin to take a place. A cancelled contact ends with both `ended` and
