@@ -9,13 +9,10 @@ Each command has a module here. The compiler itself is in
 [programs checked as cases](../../cases/README.md), [product keys](../../spec/plan.md#1-products-and-their-keys)
 and the [seed](../../bootstrap/seed/README.md), with which a checkout begins.
 
-<<<<<<< ours
 In the seed this program is `puckc-tools`, and `puckc` is that of the [new compiler](../compiler/anew/whole/commanding.puck),
 which does `check`, `link`, `build`, `compose`, `run`, `states` and `explain` itself. It [hands on](../compiler/anew/whole/forwarding.puck)
 all other commands, and each of these with an option that it does not have yet.
 
-||||||| base
-=======
 ## Choosing a command
 
 | To produce | Command | Default location |
@@ -41,7 +38,6 @@ Give refactorings their names first and `profile` its paths first. Only `profile
 Exit 0 means success, 1 means failed work or a difference, and 2 means invalid arguments.
 A rejected invocation does no work. `format`, `check --fix`, `check --update-cases` and `states --keep` write all changed files or none; `check --fix` leaves unfixable errors to report after applying automatic fixes. Review those changes before keeping them.
 
->>>>>>> theirs
 If the checker stops with neither code nor a message, the command ends with
 `CHK01` and the place. That is a fault of puckc, not of the program. Leave gaps in
 the checker in [Reasons](../compiler/checker/reasons.puck).
