@@ -773,11 +773,13 @@ positional fn open_recording(m: &Shell.Shell, p: &Program, out: [u8], id: [u8], 
   let at = stack(Shell.Path)
   let tape = recording_in(&m, &p, out, id, &at)
   if not Identities.is_replay(bytes = tape) {
+    let log = m.read(m.room.joined([store_of(&m, &p, out), "/log.txt"])) else ""
     return refuse(
       &m,
       [
         "`", out, "` has no recording of ", p.plan.family, " ", id,
-        ". Make the run with --record to be told the first tick at which they differ. If it was, its log says why."
+        ". Make the run with --record to be told the first tick at which they differ. If it was, its log ",
+        if Saves.is_full(log) then "is full, and may lack the line." else "says why."
       ],
     )
   }
@@ -1075,7 +1077,7 @@ positional fn tell_stop(m: &Shell.Shell, o: &Options, path: [u8]) -> bool {
   let log = m.read(m.room.joined([root, "/log.txt"])) else {
     return refuse(&m, ["There is no run in `", root, "`. Give the directory of the run with --out."])
   }
-  let rest = stack(Texts.Cursor(rest = log))
+  let rest = stack(Texts.Cursor(rest = Saves.last_run(log)))
   let stop = stack(Stopped)
   var is_there = false
   while rest.rest != "" bound nowhere {

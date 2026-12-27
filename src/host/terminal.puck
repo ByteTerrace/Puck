@@ -175,9 +175,10 @@ export fn enter(create: bool, who: [u8]) -> bool {
 }
 
 /// Log size limits (bytes): rotate to log-before.txt above 128 KiB on startup; drop non-ending lines above 256 KiB.
-/// Whoever starts a host and reads its log from the end of the old one has to know the first.
+/// Whoever starts a host and reads its log from the end of the old one has to know the first, and whoever misses a line
+/// the second.
 export const log_aside: u64 = 131072
-const log_most: u64 = 262144
+export const log_most: u64 = 262144
 
 fn open_log() {
   let at = ending_at()
