@@ -13,7 +13,9 @@
 raw module KeptPrograms
 import Arenas
 import CachedModules
+import CarriedNames
 import Commands
+import Crews
 import Grammar
 import KeptFiles
 import Lists
@@ -48,6 +50,8 @@ export struct Module {
   seen: u64 = 0
   is_right: bool = false
   face: u64 = 0
+  /// Whether all that is said here follows from a rename and not from a check: then [made] is of the text before.
+  is_carried: bool = false
   made: u64 = 0                // The address of its [CachedModules.Made], for the next check of others, or 0.
   /// What its names stood for when it was right last, as `References.write` has it, and the tree of that, or 0.
   names: [u8] = ""
@@ -582,6 +586,7 @@ positional fn check(s: &Store, m: &Shell.Shell, program: u32, marks: [bool]) -> 
     one.tree = s.tree(one.file)
     one.is_right = part.state == .checked and part.made != 0
     if not one.is_right { continue }
+    one.is_carried = false
     one.face = digest(part.shown)
     note_names(&m, &one, CachedModules.made_at(part.made)[0].names)
     one.made = session.hand_made(wrap(u32(k)))
@@ -600,17 +605,170 @@ positional fn check(s: &Store, m: &Shell.Shell, program: u32, marks: [bool]) -> 
 
 // Keeps [names], which the module [one] has as it is now.
 positional fn note_names(m: &Shell.Shell, one: &Module, names: [u8]) {
-  if one.memory != 0 { arena_at(one.memory)[0].close() }
-  one.memory = 0
-  one.names = ""
-  one.good = 0
-  let at = u64(Arenas.root(by = &m.system, first = length(names) + Pages.step, bytes = size(Arenas.Arena)))
-  if at == 0 { return }
+  let at = names_arena(&m.system, length(names))
+  let own = if at == 0 then "" else copied(at, names)
+  put_names(&one, at, own)
+}
+
+// The address of an arena for the names of one module, or 0 if the system gives no memory.
+positional fn names_arena(by: &Pages.System, bytes: u64) -> u64 {
+  return u64(Arenas.root(by = &by, first = sat(bytes + Pages.step), bytes = size(Arenas.Arena)))
+}
+
+positional fn copied(arena: u64, text: [u8]) -> [u8] {
   let room = stack(Supplies.Supply)
-  room.open(&arena_at(at)[0].source)
-  one.memory = at
-  one.names = room.copy(names)
-  one.good = one.tree
+  room.open(&arena_at(arena)[0].source)
+  return room.copy(text)
+}
+
+// Has [one] have [names], which lie in the arena [memory], as it is now.
+positional fn put_names(one: &Module, memory: u64, names: [u8]) {
+  if one.memory != 0 { arena_at(one.memory)[0].close() }
+  one.memory = memory
+  one.names = names
+  one.good = if memory == 0 then 0 else one.tree
+}
+
+// ---- After a rename
+
+/// By their places in [Store.modules] which modules were checked as they are now in the program that each names, by its
+/// place in [Store.programs] and one more. The others have 0.
+export positional fn exact(s: &Store, m: &Shell.Shell, programs: [u32]) -> [u32] {
+  let all: &[u32] = m.room.zeros(s.modules.count)
+  for program in programs {
+    let map = stack(Map)
+    s.map(&m, program, &map)
+    for at in modules_in(&s, program) {
+      let is_exact = (map.of[at] else .wrong) == .exact
+      if is_exact { all[at] = wrap(program + 1) else { continue } }
+    }
+  }
+  return all
+}
+
+// A module whose names go with a rename.
+struct Carry {
+  at: u32
+  by: u64                      // The [Pages.System].
+  name: [u8]
+  names: [u8]
+  all: u64                     // The addresses of the [CarriedNames.Renamed],
+  count: u32                   // and how many.
+  was: u64                     // The trees.
+  now: u64
+  memory: u64 = 0
+  carried: [u8] = ""
+}
+
+const most_renamed: u32 = 1 << 20
+
+fn carry_one(given: ptr) -> u32 {
+  let c = &view_from_pointer(&[Carry], given, 1)[0]
+  c.memory = names_arena(&Pages.System(ptr(c.by)), 4 * u64(length(c.names)))
+  if c.memory == 0 { return 0 }
+  let room = stack(Supplies.Supply)
+  room.open(&arena_at(c.memory)[0].source)
+  let all = view_from_pointer([CarriedNames.Renamed], ptr(c.all), min(c.count, most_renamed))
+  let was = &KeptFiles.tree_at(c.was)[0].tree
+  let now = &KeptFiles.tree_at(c.now)[0].tree
+  if let made = CarriedNames.carried(&room, c.name, c.names, all, &was, &now) {
+    if not room.short {
+      c.carried = made
+      return 0
+    }
+  }
+  arena_at(c.memory)[0].close()
+  c.memory = 0
+  return 0
+}
+
+/// Has what is known of the modules go with a rename that gave [all] their names and changed nothing else, now that the
+/// store has the new texts. [before] is what [exact] gave with the old ones. A module of which this cannot be said is
+/// checked again when somebody needs it.
+export positional fn carry(s: &Store, m: &Shell.Shell, before: [u32], all: [CarriedNames.Renamed]) {
+  if length(all) == 0 { return }
+  let carries = stack(Lists.List(Carry))
+  for at in 0..s.modules.count {
+    let one = s.module(at)
+    let tree = s.tree(one.file)
+    let was_exact = (before[at] else 0) != 0 and one.good == one.tree and one.good != 0
+    if not was_exact or tree == 0 { continue }
+    let is_touched = tree != one.tree
+        or any(for wish in all { Texts.find_word(text = one.names, word = wish.was, from = 0) != none })
+    if not is_touched { continue }
+    m.room.push(
+      &carries,
+      Carry(
+        at = at,
+        by = u64(address(m.system)),
+        name = one.name,
+        names = one.names,
+        all = u64(address(all)),
+        count = clamp(length(all)),
+        was = one.tree,
+        now = tree,
+      ),
+    )
+  }
+  let given = stack(Lists.List(u64))
+  for k in 0..carries.count { if let one = &carries.used()[k] { m.room.push(&given, u64(address(one))) } }
+  Crews.run(Commands.crew(&m), address(carry_one), given.used())
+  for file in 0..s.files.files.count { read_modules(&s, &m, file) }
+  for c in carries.used() {
+    let one = &s.modules.used()[c.at] else { break }
+    if c.memory == 0 { continue }
+    one.is_carried = true
+    // Nobody knows the digest of what it shows now, only that it is another one.
+    if one.tree != c.now { one.face = digest(m.room.joined([m.room.decimal(one.face), all[0].now])) }
+    one.tree = c.now
+    put_names(&one, c.memory, c.carried)
+  }
+  for program in 0..s.programs.count {
+    if not any(for one in before { one == program + 1 }) { continue }
+    let map = stack(Map)
+    s.map(&m, program, &map)
+    for at in 0..s.modules.count {
+      if (before[at] else 0) != program + 1 { continue }
+      if let one = &s.modules.used()[at] { one.seen = seen_by(&s, &map, one) }
+    }
+  }
+}
+
+// What [verify] compares.
+struct Said { at: u32 names: [u8] }
+
+/// Checks the modules of the program [program] that [carry] took along, and returns the name of one that a check says
+/// something else of, or nothing. Only `--cache-verify` asks for this.
+export positional fn verify(s: &Store, m: &Shell.Shell, program: u32) -> [u8] {
+  let said = stack(Lists.List(Said))
+  let all = stack(Lists.List(u32))
+  for at in modules_in(&s, program) {
+    let one = s.module(at)
+    if not one.is_carried { continue }
+    m.room.push(&all, at)
+    m.room.push(&said, Said(at = at, names = m.room.copy(one.names)))
+  }
+  s.forget_carried(&m, program, all.used())
+  let map = stack(Map)
+  if not s.settle(&m, program, all.used(), &map) { return "" }
+  for one in said.used() { if s.module(one.at).names != one.names { return s.module(one.at).name } }
+  return ""
+}
+
+/// Has the modules [wanted] of the program [program], and all that these need, count as not checked where that follows
+/// from a rename alone: for somebody who needs what a check makes of them.
+export positional fn forget_carried(s: &Store, m: &Shell.Shell, program: u32, wanted: [u32]) {
+  let map = stack(Map)
+  s.map(&m, program, &map)
+  let near: &[bool] = m.room.zeros(s.modules.count)
+  for at in wanted { spread(&s, &m, &map, at, &near) }
+  for at in 0..length(near) {
+    if not near[at] { continue }
+    if let one = &s.modules.used()[at] {
+      if one.is_carried { one.tree = 0 }
+      one.is_carried = false
+    }
+  }
 }
 
 positional fn arena_at(at: u64) -> &[Arenas.Arena] where length(result) == 1 {

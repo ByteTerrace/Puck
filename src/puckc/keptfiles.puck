@@ -150,6 +150,17 @@ export positional fn look(s: &Store, m: &Shell.Shell, all: [u32]) {
   }
 }
 
+/// Has the file [at] have the text of the [Files.File] at the address [tree], since a command wrote it so, as the
+/// version [version]. The tree is of the store from then on.
+export positional fn put(s: &Store, at: u32, version: u128, tree: u64) {
+  let one = &s.files.used()[at] else { return }
+  s.drop(&one)
+  one.version = version
+  one.tree = tree
+  one.text = text_at(tree)
+  one.heads = heads_of(&s.room, one.text)
+}
+
 // Has [one] have no text. Its tree stays until [settle].
 positional fn drop(s: &Store, one: &Kept) {
   if one.memory != 0 { Os.release(at = ptr(one.memory)) }

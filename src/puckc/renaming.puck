@@ -3,6 +3,7 @@
 raw module Renaming
 import Alterations
 import CachedModules
+import CarriedNames
 import Comments
 import Grammar
 import LinkChecks
@@ -89,13 +90,13 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
   if not is_readable(&w, todo.used()) { return 1 }
   put_comments(&w, every.used(), todo.used()[0..asks] else [])
   m.lap("reading the comments")
-  let _ = w.finish(&m)
+  let _ = w.finish(&m) else { return 1 }
   m.lap("laying out the new texts")
   let why = check_needed(&w, every.used(), todo.used())
   if why != "" and not is_checked(&w, &m, todo.used(), what, why) { return 1 }
   m.lap("making sure")
   look_at_json(&w, todo.used())
-  if not w.save(&m) or not rename_files(&w, &m, todo.used()) { return 1 }
+  if not w.save(&m, renamed_in(&w, todo.used())) or not rename_files(&w, &m, todo.used()) { return 1 }
   m.lap("writing the files")
   w.say_done(what, "")
   say_open(&w, &m, todo.used())
@@ -105,6 +106,33 @@ positional fn renamed(w: &Refactors.Work, m: &Shell.Shell, asked: [u8], now: [u8
 }
 
 fn no_memory() -> u32 { return Workspace.refuse(first = "the system gives no memory", second = "", third = "") }
+
+// What each of [all] changes in what is known of the modules. The files of a module that is renamed itself lie elsewhere
+// then, so of these programs nothing is said.
+positional fn renamed_in(w: &Refactors.Work, all: [Wish]) -> [CarriedNames.Renamed] {
+  let made = stack(Lists.List(CarriedNames.Renamed))
+  for one in all {
+    let n = one.name
+    if n.of == "" and one.start == nowhere { return [] }
+    let page = page(&w, n.page)
+    // What an input asks for is a member of its question.
+    let of = if n.is_parameter then w.names.table.room.joined([n.of, ".question"]) else n.of
+    for home in stack([page.name, page.implements]) {
+      if home == "" { continue }
+      w.names.table.room.push(
+        &made,
+        CarriedNames.Renamed(
+          home = home,
+          of = if one.start == nowhere then of else "",
+          member = if one.start == nowhere then n.member else "",
+          was = one.was,
+          now = one.now,
+        ),
+      )
+    }
+  }
+  return made.used()
+}
 
 // ---- Whether it stays the same
 
@@ -239,7 +267,11 @@ positional fn look_at_json(w: &Refactors.Work, all: [Wish]) {
       var is_near = false
       while sees.rest != "" bound nowhere { if sees.read_part('\n') == "Json" { is_near = true } }
       if not is_near { continue }
-      if Texts.find_word(text = module.module.data.used(), word = one.was, from = 0) == none { continue }
+      // After a rename nobody made the data anew, so there the source tells.
+      let is_old = w.names.is_carried(k)
+      let data: [u8] = module.module.data.used()
+      let text = if is_old then w.names.table.text_of(k) else data
+      if Texts.find_word(text = text, word = one.was, from = 0) == none { continue }
       w.look_at(k, 0, w.names.table.room.joined(["`", one.was, "` can be a name in the JSON of this module"]))
     }
   }
@@ -817,7 +849,7 @@ positional fn rename_files(w: &Refactors.Work, m: &Shell.Shell, all: [Wish]) -> 
       Refactors.say("`", to, "` already exists, so the file keeps its name")
       continue
     }
-    if not m.write(to, (w.next[source] else Shell.Path()).text, false) {
+    if not m.write(to, (w.next[source] else Refactors.Next()).text, false) {
       let _ = Workspace.cannot(&m, "write", to)
       return false
     }

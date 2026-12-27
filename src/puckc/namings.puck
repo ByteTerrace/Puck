@@ -166,6 +166,7 @@ positional fn gather_in(n: &Namings, m: &Shell.Shell, marks: [bool]) -> bool {
   for settled in 0..2 {
     t.references.count = 0
     n.open_places.count = 0
+    Views.fill(to = n.before, value = false)
     let wanted: &[bool] = m.room.zeros(t.pages.count)
     for k in 0..length(maps) { n.take(&m, (n.programs[k] else nowhere), &maps[k], marks, wanted) }
     let is_enough = not any(for one in wanted { one })
@@ -207,6 +208,7 @@ export positional fn settle(n: &Namings, m: &Shell.Shell, pages: [u32]) -> bool 
       if any(for one in files_of(&n, k) { one == kept.module(at).file }) { m.room.push(&some, at) }
     }
     if some.count == 0 { continue }
+    kept.forget_carried(&m, program, some.used())
     let map = stack(KeptPrograms.Map)
     if not kept.settle(&m, program, some.used(), &map) { return false }
     for page in pages {
@@ -240,6 +242,11 @@ export positional fn sources_in(n: &Namings, m: &Shell.Shell, nth: u32) -> [u32]
 /// The address of the `CachedModules.Made` of the page [at], or 0.
 export positional fn made_of(n: &Namings, at: u32) -> u64 {
   return store(&n)[0].module(n.modules.get(at) else nowhere).made
+}
+
+/// Whether [made_of] is of the text that the page [at] had before a rename.
+export positional fn is_carried(n: &Namings, at: u32) -> bool {
+  return store(&n)[0].module(n.modules.get(at) else nowhere).is_carried
 }
 
 /// The page with the mistake for which the page [at] cannot be checked: itself or one that it needs, or

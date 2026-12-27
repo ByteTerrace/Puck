@@ -2,16 +2,21 @@
 /// collect edits, check those files again as they will be, and write them.
 raw module Refactors
 import Alterations
+import CarriedNames
 import Checkout
 import Commands
+import Crews
 import Files
 import Grammar
+import KeptFiles
 import KeptPrograms
 import Lists
 import Mentions
 import Messages
 import Namings
+import Pages
 import Pir
+import Rewriting
 import Scopes
 import Sessions
 import Shell
@@ -26,6 +31,9 @@ import Workspace
 
 const nowhere: u32 = Pir.nowhere
 
+/// What a source will be: its text, and the address of the [Files.File] with the tree of that, or 0.
+export struct Next { text: [u8] = "" file: u64 = 0 is_kept: bool = false }
+
 /// It is large and stays where it is while it is open.
 export struct Work {
   names: Namings.Namings           /// The programs, and what names something in them.
@@ -34,7 +42,7 @@ export struct Work {
   own: KeptPrograms.Store
   edits: Alterations.Edits
   look: Lists.List(Shell.Path)     /// What the author should look at, a line each.
-  next: &[Shell.Path]              /// The new text of each source that has one.
+  next: &[Next]                    /// The new text of each source that has one.
   errors: u32                      /// How many mistakes [recheck] said.
 }
 
@@ -399,25 +407,45 @@ export positional fn why_not(w: &Work, m: &Shell.Shell, at: u32) -> [u8] {
   return room.joined([", which needs `", page(&w, by).name, "`, and that has a mistake"])
 }
 
-/// Makes the new text of each source with an edit, as it should be written if it can be read. Returns how many.
-export positional fn finish(w: &Work, m: &Shell.Shell) -> u32 {
+// A text to be laid out as it should be written, and the address of the [Files.File] of that.
+struct Layout { at: u64 text: [u8] by: u64 file: u64 = 0 }
+
+fn lay_out(given: ptr) -> u32 {
+  let l = &view_from_pointer(&[Layout], given, 1)[0]
+  let by = &Pages.System(ptr(l.by))
+  let made = Files.read(source = l.text, asked = .text, by = &by)
+  if u64(made) == 0 { return 0 }
+  let file = &view_from_pointer(&[Files.File], made, 1)[0]
+  // What cannot be read stays as the edits leave it.
+  let text = if length(file.mistakes) == 0 then file.text else l.text
+  l.file = u64(Files.read(source = text, asked = .tree, by = &by))
+  file.arena.close()
+  return 0
+}
+
+/// Makes the new text of each source with an edit, as it should be written if it can be read. Returns how many, or none
+/// if the system gives no memory.
+export positional fn finish(w: &Work, m: &Shell.Shell) -> u32? {
   let t = &w.names.table
   w.next = t.room.zeros(t.sources.count)
-  var count: u32 = 0
+  let layouts = stack(Lists.List(Layout))
   for k in 0..length(w.next) {
     let at = wrap(u32(k))
     if not Alterations.is_edited(&w.edits, at) { continue }
-    sat(count += 1)
-    var text = Alterations.applied(&t, &w.edits, at)
-    let made = Files.read(source = text, asked = .text, by = &m.system)
-    if u64(made) != 0 {
-      let file = &view_from_pointer(&[Files.File], made, 1)[0]
-      if length(file.mistakes) == 0 { text = w.names.table.room.joined([file.text]) }
-      file.arena.close()
-    }
-    if let to = &w.next[k] { to.text = text }
+    m.room.push(&layouts, Layout(at = k, text = Alterations.applied(&t, &w.edits, at), by = u64(address(m.system))))
   }
-  return count
+  let given = stack(Lists.List(u64))
+  for k in 0..layouts.count { if let one = &layouts.used()[k] { m.room.push(&given, u64(address(one))) } }
+  Crews.run(Commands.crew(&m), address(lay_out), given.used())
+  for one in layouts.used() {
+    let to = &w.next[one.at] else { break }
+    to = Next(text = KeptFiles.text_at(one.file), file = one.file)
+  }
+  if any(for one in layouts.used() { one.file == 0 }) or t.room.short {
+    let _ = no_memory()
+    return none
+  }
+  return layouts.count
 }
 
 // The source [at] as it will be: with another text and the tree of that, or as it is.
@@ -428,9 +456,9 @@ positional fn put_after(w: &Work, m: &Shell.Shell, at: u32) -> bool {
   let is_edited = Alterations.is_edited(&w.edits, at)
   let before = one.pages
   if is_edited {
-    one.text = (w.next[at] else Shell.Path()).text
-    one.file = u64(Files.read(source = one.text, asked = .tree, by = &m.system))
-    if one.file == 0 { return false }
+    let next = w.next[at] else Next()
+    one.text = next.text
+    one.file = next.file
   }
   let from = after.pages.count
   if is_edited {
@@ -570,29 +598,61 @@ positional fn is_sender(tree: &Grammar.Tree, k: u32) -> bool {
 
 positional fn is_among(all: [Shell.Path], name: [u8]) -> bool { return any(for one in all { one.text == name }) }
 
-/// Writes the new texts, all of them or none. Returns `false` once it said what is in the way: a file outside of where
-/// the command may write, or one that somebody wrote since it was read.
-export positional fn save(w: &Work, m: &Shell.Shell) -> bool {
-  let all = stack(Lists.List(Shell.Rewrite))
+/// Writes the new texts, all of them or none. If these give [renamed] other names and change nothing else, what is
+/// known of the modules goes with them. Returns `false` once it said what is in the way: a file outside of where the
+/// command may write, or one that somebody wrote since it was read.
+export positional fn save(w: &Work, m: &Shell.Shell, renamed: [CarriedNames.Renamed]) -> bool {
+  let kept = &kept_of(&w)[0]
+  let all = stack(Lists.List(Rewriting.Rewrite))
   var is_inside = true
   for k in 0..w.names.table.sources.count {
     if not Alterations.is_edited(&w.edits, k) { continue }
     let one = w.names.table.sources.get(k) else { break }
-    m.room.push(&all, Shell.Rewrite(path = one.path, was = one.text, now = (w.next[k] else Shell.Path()).text))
+    let next = &w.next[k] else { break }
+    let file = w.names.files.get(k) else { break }
+    let known = (kept.files.files.get(file) else KeptFiles.Kept()).version
+    m.room.push(&all, Rewriting.Rewrite(path = one.path, was = one.text, now = next.text, known = known))
     if m.may_write(one.path) { continue }
     if is_inside { say("No files changed: these lie outside of `", m.within, "`, where alone this may write:") }
     is_inside = false
     say("  ", one.path, "")
   }
   if not is_inside { return false }
-  let wrong = m.rewrite(all.used())
-  if wrong == "" { return true }
-  if m.is_other {
-    say("No files changed: somebody wrote `", wrong, "` meanwhile. Say it again.")
+  let came = Rewriting.write(&m, &all.used())
+  if came.wrong == "" {
+    keep(&w, &m, all.used(), renamed)
+    return true
+  }
+  if came.is_other {
+    say("No files changed: somebody wrote `", came.wrong, "` meanwhile. Say it again.")
   } else {
-    let _ = Workspace.cannot(&m, "write", wrong)
+    let _ = Workspace.cannot(&m, "write", came.wrong)
   }
   return false
+}
+
+// Has the store have the texts that were [written], in the order of the sources, so that the next command reads none of
+// them again.
+positional fn keep(w: &Work, m: &Shell.Shell, written: [Rewriting.Rewrite], renamed: [CarriedNames.Renamed]) {
+  let kept = &kept_of(&w)[0]
+  let before: [u32] = if length(renamed) == 0 then [] else kept.exact(&m, w.names.programs)
+  var nth: u64 = 0
+  for k in 0..length(w.next) {
+    let one = &w.next[k] else { break }
+    if one.file == 0 { continue }
+    let file = w.names.files.get(wrap(u32(k))) else { break }
+    kept.files.put(file, (written[nth] else Rewriting.Rewrite()).written, one.file)
+    one.is_kept = true
+    nth += 1
+  }
+  kept.carry(&m, before, renamed)
+  if not m.verifies_cache { return }
+  for program in w.names.programs {
+    let wrong = kept.verify(&m, program)
+    if wrong != "" {
+      say("--cache-verify: a check says something else of `", wrong, "` than what followed from the rename")
+    }
+  }
 }
 
 /// Says what was done and which files have it, and then what to look at.
@@ -613,10 +673,9 @@ export positional fn say_done(w: &Work, what: [u8], end: [u8]) {
 
 /// Gives back the memory of [w]. What stays read and checked for the next command does so.
 export positional fn close(w: &Work, m: &Shell.Shell) {
-  for k in 0..w.after.sources.count {
-    let one = &w.after.sources.used()[k] else { break }
-    if not Alterations.is_edited(&w.edits, k) { one.file = 0 }
-  }
+  // Of the trees some are the store's, and the others go here.
+  for k in 0..w.after.sources.count { if let one = &w.after.sources.used()[k] { one.file = 0 } }
+  for one in w.next { if one.file != 0 and not one.is_kept { KeptFiles.tree_at(one.file)[0].arena.close() } }
   w.after.close()
   w.names.close()
   kept_of(&w)[0].end_round(&m)
