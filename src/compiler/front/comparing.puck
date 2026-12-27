@@ -72,12 +72,16 @@ export positional fn compared(
     return truth(&c, if op == .equal then made else opposite(&c, made))
   }
   // Two that are known are compared here.
-  if let one = d.constant(a.value) { if let other = d.constant(b.value) { return truth(&c, bool_of(&c, (one == other) == (op == .equal))) } }
+  if let one = d.constant(a.value) {
+    if let other = d.constant(b.value) { return truth(&c, bool_of(&c, (one == other) == (op == .equal))) }
+  }
   let step = Core.Step(op = op, type = c.plain(.bool), number = a.type)
   return truth(&c, d.pure(step, stack([a.value, b.value])))
 }
 
-positional fn bool_of(c: &Checking.Checking, holds: bool) -> u32 { return c.draft.number(c.plain(.bool), if holds then 1 else 0) }
+positional fn bool_of(c: &Checking.Checking, holds: bool) -> u32 {
+  return c.draft.number(c.plain(.bool), if holds then 1 else 0)
+}
 
 positional fn opposite(c: &Checking.Checking, at: u32) -> u32 {
   return c.draft.pure(Core.Step(op = .complement, type = c.plain(.bool)), stack([at]))
@@ -109,7 +113,12 @@ positional fn unlike(
   let p = c.row(a.type).is
   let q = c.row(b.type).is
   if p.form == .maybe or q.form == .maybe {
-    Operators.mismatch(&c, if p.form == .maybe then a else b, if p.form == .maybe then b.type else a.type, if p.form == .maybe then x else y)
+    Operators.mismatch(
+      &c,
+      if p.form == .maybe then a else b,
+      if p.form == .maybe then b.type else a.type,
+      if p.form == .maybe then x else y,
+    )
     return c.broken()
   }
   c.tell(
@@ -169,8 +178,10 @@ positional fn numbers(
     return c.broken()
   }
   // A formula that can be of either type is of that of the other side.
-  let p = if a.is_free and Operators.kind_of(&c, b.type) == .fixed64 then Operators.with_kind(&c, a.type, .fixed64) else a.type
-  let q = if b.is_free and Operators.kind_of(&c, a.type) == .fixed64 then Operators.with_kind(&c, b.type, .fixed64) else b.type
+  let p = if a.is_free and Operators.kind_of(&c, b.type) == .fixed64 then Operators.with_kind(&c, a.type, .fixed64)
+      else a.type
+  let q = if b.is_free and Operators.kind_of(&c, a.type) == .fixed64 then Operators.with_kind(&c, b.type, .fixed64)
+      else b.type
   let first = Operators.kind_of(&c, p)
   let second = Operators.kind_of(&c, q)
   let is_float = first.is_float() or second.is_float()
@@ -178,7 +189,10 @@ positional fn numbers(
   if (is_float and is_fixed) or (is_fixed and first.is_fixed() and second.is_fixed() and first != second) {
     return unlike(&c, a, b, node, x, y)
   }
-  let base = if a.is == .exact then q else if b.is == .exact then p else if is_fixed and not first.is_fixed() then q else p
+  let base = if a.is == .exact then q
+      else if b.is == .exact then p
+      else if is_fixed and not first.is_fixed() then q
+      else p
   let left = side_of(&c, a, base, b, x)
   let right = side_of(&c, b, base, a, y)
   if left == nowhere or right == nowhere { return c.broken() }
@@ -281,16 +295,14 @@ positional fn with_none(
   let yes = d.number(bool_type, 1)
   let first = if p.form == .maybe then d.atom(a.value, 0) else yes
   let second = if q.form == .maybe then d.atom(b.value, 0) else yes
-  let both = if first == yes then second else if second == yes then first
+  let both = if first == yes then second
+      else if second == yes then first
       else d.pure(Core.Step(op = .bits_and, type = bool_type), stack([first, second]))
   var made = d.pure(Core.Step(op = .bits_and, type = bool_type), stack([both, same.value]))
   if p.form == .maybe and q.form == .maybe {
     // Both can be missing, which is the same too.
     let alike = d.pure(Core.Step(op = .equal, type = bool_type, number = bool_type), stack([first, second]))
-    let neither = d.pure(
-      Core.Step(op = .bits_and, type = bool_type),
-      stack([alike, opposite(&c, first)]),
-    )
+    let neither = d.pure(Core.Step(op = .bits_and, type = bool_type), stack([alike, opposite(&c, first)]))
     made = d.pure(Core.Step(op = .bits_or, type = bool_type), stack([made, neither]))
   }
   return truth(&c, if op == .equal then made else opposite(&c, made))
@@ -388,7 +400,9 @@ positional fn views(
   // Two texts that are written are compared here.
   let p = d.maker(one.address)
   let q = d.maker(two.address)
-  if p.op == .text and q.op == .text { return truth(&c, bool_of(&c, (c.text(p.number) == c.text(q.number)) == (op == .equal))) }
+  if p.op == .text and q.op == .text {
+    return truth(&c, bool_of(&c, (c.text(p.number) == c.text(q.number)) == (op == .equal)))
+  }
   let step = Core.Step(op = .is_same, type = bool_type, node = node, number = one.of)
   if one.count == two.count {
     let made = d.work(step, stack([one.address, two.address, one.count]))

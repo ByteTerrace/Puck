@@ -77,7 +77,8 @@ export positional fn start(c: &Checking.Checking, node: u32, type: u32) -> u32 {
   if row.is.form != .array { return if value(&c, node, type, &all) then Constants.run_of(&c, all.used()) else 0 }
   // An array begins with what a list says of each element, or with one value for all.
   let inner = Typing.ungrouped(&c, node)
-  let is_right = if c.kind(inner) == .List then listed(&c, inner, type, &all) else value(&c, node, cell_of(&c, type), &all)
+  let is_right = if c.kind(inner) == .List then listed(&c, inner, type, &all)
+      else value(&c, node, cell_of(&c, type), &all)
   return if is_right then Constants.run_of(&c, all.used()) else 0
 }
 
@@ -220,7 +221,11 @@ positional fn turned(
   var made: u32 = 0
   for i in low..max(low, high) bound Constants.most {
     let names = d.locals.count
-    let _ = Bodies.declare(&c, Draft.Local(node = node, type = type, stands = .value, value = d.number(type, i), counts = true), token)
+    let _ = Bodies.declare(
+      &c,
+      Draft.Local(node = node, type = type, stands = .value, value = d.number(type, i), counts = true),
+      token,
+    )
     let last = if c.count(body) == 1 and c.kind(c.first(body)) == .Value then c.first(c.first(body)) else body
     let is_right = if last == body then value(&c, body, of, &to) else (element(&c, last, of, &to) else false)
     d.end_names(names)
@@ -411,7 +416,9 @@ positional fn array(c: &Checking.Checking, own: &Modules.Constant, type: u32, no
     let all = stack(Lists.List(Edges.End))
     if c.kind(inner) == .List {
       if not (listed(&c, inner, whole, &all) else false) { return false }
-    } else if not (element(&c, node, whole, &all) else false) { return false }
+    } else if not (element(&c, node, whole, &all) else false) {
+      return false
+    }
     return holds(&c, &own, is.of, is.count, 0, all.used())
   }
   if by == c.unknown { return false }
@@ -527,7 +534,9 @@ positional fn table_unsaid(c: &Checking.Checking, own: &Modules.Constant, node: 
       let found = Bodies.expression(&c, part, 0)
       if found.is == .broken { return false }
       let made = if found.is == .exact then Bodies.named_value(&c, found, part) else found
-      if made.is == .value and (found.is != .exact or c.after(node, part) == nowhere) { of = Operators.bare(&c, made.type) }
+      if made.is == .value and (found.is != .exact or c.after(node, part) == nowhere) {
+        of = Operators.bare(&c, made.type)
+      }
       part = c.after(node, part)
     }
   }

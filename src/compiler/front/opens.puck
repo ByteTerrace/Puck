@@ -4,8 +4,8 @@
 ///     export fn push(to: &List(T), item: T, from: &Memory.Source) -> bool where T in zeroed
 ///     let _ = Growable.push(to = &numbers, item = 5, from = &room)      // T is what the elements of `numbers` are
 ///
-/// Which types that are stands in a list of theirs, a run as [Types.Type.given]. For each, what a view, a reference or a
-/// struct holds decides ([Taking.reads]), then the values, which have to agree, then what the place asks for.
+/// Which types that are stands in a list of theirs, a run as [Types.Type.given]. For each, what a view, a reference or
+/// a struct holds decides ([Taking.reads]), then the values, which have to agree, then what the place asks for.
 module Opens
 import Amounts
 import Checking
@@ -171,7 +171,9 @@ positional fn nested_reads(
     let wants = c.types_in(to.given)
     let has = c.types_in(from.given)
     for k in 0..min(length(wants), length(has)) {
-      if Amounts.is_one(&c, wants[k]) { reads_number(&t, &c, wants[k], has[k]) } else {
+      if Amounts.is_one(&c, wants[k]) {
+        reads_number(&t, &c, wants[k], has[k])
+      } else {
         nested_reads(&t, &c, wants[k], has[k], 3) else { return }
       }
     }
@@ -195,7 +197,9 @@ positional fn reads_ends(t: &Taking, c: &Checking.Checking, by: u32, own: u32, t
     let open = c.row(wants[1]).is
     let known: u32 = if length(has) == 2 and has[1] != 0 then has[1]
         else Amounts.number(&c, clamp(ends.high.near(), 0, greatest(u32)))
-    if open.form == .open { t.note(open.count, known, 3) } else if open.form == .measure {
+    if open.form == .open {
+      t.note(open.count, known, 3)
+    } else if open.form == .measure {
       // `0..N` ends one below `N`.
       let parts = Amounts.listing(&c, open.by)
       let is_less = length(parts) == 2 and Amounts.op_of(open) == .subtract and Amounts.known(&c, parts[1]) == 1

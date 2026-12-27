@@ -14,7 +14,13 @@ import Typing
 const nowhere: u32 = Checking.nowhere
 
 /// The value [found], which stands at [x], as one of the type [type], for the call [node].
-export positional fn made(c: &Checking.Checking, found: Checking.Found, type: u32, node: u32, x: u32) -> Checking.Found {
+export positional fn made(
+  c: &Checking.Checking,
+  found: Checking.Found,
+  type: u32,
+  node: u32,
+  x: u32,
+) -> Checking.Found {
   let d = &c.draft
   if found.is == .broken or not c.is_known(type) { return c.broken() }
   let to = c.row(type).is
@@ -122,7 +128,8 @@ positional fn single(c: &Checking.Checking, found: Checking.Found, type: u32, x:
   }
   if to.is_float() {
     if from == to { return found.value }
-    let own = if from.is_fixed() then Operators.rounded(&c, found.value, Operators.bare(&c, found.type), x) else found.value
+    let own = if from.is_fixed() then Operators.rounded(&c, found.value, Operators.bare(&c, found.type), x)
+        else found.value
     return d.pure(Core.Step(op = .to_float, type = type), stack([own]))
   }
   if from.is_float() {
@@ -151,13 +158,7 @@ positional fn single(c: &Checking.Checking, found: Checking.Found, type: u32, x:
 }
 
 positional fn of_address(c: &Checking.Checking, x: u32) -> Checking.Found {
-  c.tell(
-    .E012,
-    x,
-    "Using the pointer `{}` requires a `raw` module\nhelp: Pass a view instead.",
-    "",
-    "",
-  )
+  c.tell(.E012, x, "Using the pointer `{}` requires a `raw` module\nhelp: Pass a view instead.", "", "")
   return c.broken()
 }
 

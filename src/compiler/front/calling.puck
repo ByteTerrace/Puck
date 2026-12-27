@@ -84,7 +84,9 @@ export positional fn matched(
   let names: &[u32] = c.work.zeros(due.count)
   for k in 0..length(names) { names[k] = c.param_of(f, due.used()[k] else 0).name }
   if has != due.count {
-    if f.role == .foreign and f.marks & .positional != .none { given_count(&c, args, due.count) } else {
+    if f.role == .foreign and f.marks & .positional != .none {
+      given_count(&c, args, due.count)
+    } else {
       too_many_or_few(&c, args, names)
     }
     return false
@@ -134,7 +136,9 @@ positional fn by_name(
     let run = if said == "" then 0 else c.run(said)
     let own: u32 = if run == 0 then nowhere else (first_position(for one in names where one == run) else nowhere)
     at[k] = own else { break }
-    if own == nowhere or any(for m in 0..k { at[m] == own }) { is_whole = false } else {
+    if own == nowhere or any(for m in 0..k { at[m] == own }) {
+      is_whole = false
+    } else {
       if own < before { is_apart = true }
       before = own
     }
@@ -157,7 +161,11 @@ positional fn by_name(
       // The first that no argument names is meant.
       let lacks = first_position(for name in names where not is_said(&c, args, name)) else k
       named(&c, one, c.text(names[lacks] else 0))
-    } else if said != "" { named(&c, one, due) } else { needs_names(&c, args, names) }
+    } else if said != "" {
+      named(&c, one, due)
+    } else {
+      needs_names(&c, args, names)
+    }
     return false
   }
   return true
@@ -264,7 +272,8 @@ export positional fn members_given(
       let one = c.part(args, sat(u32(k)))
       let said = name_of(&c, one)
       let run = if said == "" then 0 else c.run(said)
-      let nth: u32 = if run == 0 then nowhere else (first_position(for part in parts where part.name == run) else nowhere)
+      let nth: u32 = if run == 0 then nowhere
+          else (first_position(for part in parts where part.name == run) else nowhere)
       if (taken[nth] else Checking.Taken(node = 0)).node != nowhere {
         Naming.wrong_member(&c, type, one)
         return false
@@ -404,13 +413,7 @@ positional fn without_names(c: &Checking.Checking, node: u32, args: u32) {
 // Tells that the values in [args] belong to [places], which are in another order.
 positional fn order(c: &Checking.Checking, args: u32, places: [u32], is_struct: bool) {
   let _ = is_struct
-  c.tell(
-    .T033,
-    args,
-    "These values are out of order\nhelp: Write them in the order of the declaration.",
-    "",
-    "",
-  )
+  c.tell(.T033, args, "These values are out of order\nhelp: Write them in the order of the declaration.", "", "")
   // The values as they have to stand, one for each place that is written.
   var nth: u32 = 0
   for place in 0..256u32 {
@@ -485,13 +488,7 @@ export positional fn has_count(c: &Checking.Checking, node: u32, args: u32, need
 export positional fn wrong_count(c: &Checking.Checking, node: u32, args: u32, own: Builtins.BuiltIn) {
   let name = c.tree.text_of(c.first(node))
   if own.does == .swap_if and c.kind(c.tree.parent(node)) == .Call {
-    c.tell(
-      .T018,
-      node,
-      "`{a}` needs the type, address, expected value and new value\nplaceholder: ",
-      name,
-      "",
-    )
+    c.tell(.T018, node, "`{a}` needs the type, address, expected value and new value\nplaceholder: ", name, "")
     return
   }
   if own.does != .clamp and not own.more {
@@ -652,7 +649,11 @@ positional fn reads_as_secret(c: &Checking.Checking, to: u32, given: u32) -> boo
   let x = c.row(is.of).is
   let y = c.row(has.of).is
   let is_plain = x.form == .plain and y.form == .plain
-  return is_plain and x.kind == y.kind and x.lanes == y.lanes and x.marks & .secret != .none and y.marks & .secret == .none
+  return is_plain
+      and x.kind == y.kind
+      and x.lanes == y.lanes
+      and x.marks & .secret != .none
+      and y.marks & .secret == .none
 }
 
 // Whether what has the type [given] can stand where [to] does, whatever the limits of its numbers are.
@@ -700,14 +701,18 @@ positional fn chosen(c: &Checking.Checking, at: u32, all: [u32], heards: [Heard]
         else those(&c, all, (one) { reads_as_secret(&c, c.param_of(one, nth).type, own.type) })
     let is = c.row(own.type).is
     let is_single = is.form == .plain and is.lanes == 1 and is.kind.is_integer()
-    if left.all & fit != 0 { left.all = left.all & fit } else {
+    if left.all & fit != 0 {
+      left.all = left.all & fit
+    } else {
       let singles = those(&c, all, (one) {
         let to = c.row(c.param_of(one, nth).type).is
         to.form == .plain and to.lanes == 1 and to.kind.is_integer()
       })
       let is_of_one = have_one_kind(&c, all, nth)
       // Only the lanes are open there, so a single number of any type says that it is one.
-      if is_single and is_of_one and left.all & singles != 0 { left.all = left.all & singles } else if left.wrong == nowhere {
+      if is_single and is_of_one and left.all & singles != 0 {
+        left.all = left.all & singles
+      } else if left.wrong == nowhere {
         left.wrong = sat(u32(nth))
         left.type = own.type
       }
@@ -791,15 +796,9 @@ export positional fn is_exact_here(c: &Checking.Checking) -> bool {
   }
 }
 
-/// Which version of the function [at] the call [node] goes to with the arguments [taken], or [Checking.nowhere], which is
-/// told.
-export positional fn version(
-  c: &Checking.Checking,
-  node: u32,
-  at: u32,
-  taken: [Checking.Taken],
-  want: u32,
-) -> u32 {
+/// Which version of the function [at] the call [node] goes to with the arguments [taken], or [Checking.nowhere], which
+/// is told.
+export positional fn version(c: &Checking.Checking, node: u32, at: u32, taken: [Checking.Taken], want: u32) -> u32 {
   let all = versions_of(&c, at)
   let left = chosen(&c, at, all, heard_all(&c, taken), want)
   let first = all[tzcnt(left.all)] else { return nowhere }
@@ -838,14 +837,7 @@ export positional fn hangs(c: &Checking.Checking, at: u32, taken: [Checking.Take
 
 // Tells that the call [node] does not say which version of [at] it means, with [first] of those that are left as the
 // example.
-positional fn unsettled(
-  c: &Checking.Checking,
-  node: u32,
-  at: u32,
-  first: u32,
-  left: Left,
-  taken: [Checking.Taken],
-) {
+positional fn unsettled(c: &Checking.Checking, node: u32, at: u32, first: u32, left: Left, taken: [Checking.Taken]) {
   let f = c.m.functions.get(at) else { return }
   var own = c.m.functions.get(first) else { return }
   // A character is a byte.
@@ -876,11 +868,7 @@ positional fn unsettled(
     c.book.c = Typing.told(&c, type)
     c.book.d = c.tree.text_of(one)
     if is_ambiguous {
-      Naming.instead(
-        &c,
-        one,
-        "\nhelp: Choose a type for this argument, for example `{c}({d})`.\nplaceholder: {c}({d})",
-      )
+      Naming.instead(&c, one, "\nhelp: Choose a type for this argument, for example `{c}({d})`.\nplaceholder: {c}({d})")
       return
     }
     let converts = is_unit and c.row(type).is.kind == .fixed64
@@ -1173,7 +1161,9 @@ export positional fn imported(c: &Checking.Checking, home: u32, at: u32) -> u32 
     let next = brought(&c, &m, row, one, made)
     if last == nowhere {
       if let f = &c.m.functions.used()[made] { f.first = next }
-    } else if let f = &c.m.functions.used()[last] { f.next = next }
+    } else if let f = &c.m.functions.used()[last] {
+      f.next = next
+    }
     last = next
     one = row.next
   }
@@ -1268,11 +1258,14 @@ export positional fn by_its_name(c: &Checking.Checking, at: u32, type: u32, node
   let own = c.m.functions.get(found.number) else { return Core.Handed() }
   let types = c.types_in(found.types)
   let gives = closed(&c, own.gives, types, node)
-  let is_given = if is.of == 0 then gives == 0 or own.marks & .extra != .none else gives != 0 and goes_as(&c, gives, is.of)
+  let is_given = if is.of == 0 then gives == 0 or own.marks & .extra != .none
+      else gives != 0 and goes_as(&c, gives, is.of)
   let is_right = found.is == .function
       and own.params.count == length(parts)
       and is_given
-      and all(for k in 0..length(parts) { goes_as(&c, parts[k].type, closed(&c, c.param_of(own, k).type, types, node)) })
+      and all(for k in 0..length(parts) {
+        goes_as(&c, parts[k].type, closed(&c, c.param_of(own, k).type, types, node))
+      })
   if not is_right {
     no_stand(&c, node)
     return Core.Handed()
@@ -1327,10 +1320,7 @@ export positional fn hint(c: &Checking.Checking, node: u32) -> u32 {
   return if c.is_known(type) then type else 0
 }
 
-positional fn nested_hint(
-  c: &Checking.Checking,
-  node: u32,
-) -> u32 depth Checking.most_nested bound greatest(u32) {
+positional fn nested_hint(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound greatest(u32) {
   let one = c.first(node)
   match c.kind(node) {
     Number {
@@ -1482,7 +1472,9 @@ positional fn of_call(
     at = what.at
   } else if c.kind(callee) == .Select {
     let there = Typing.meant(&c, callee, 3)
-    if there.means == .function { at = imported(&c, there.home, there.at) } else if there.means == .nothing {
+    if there.means == .function {
+      at = imported(&c, there.home, there.at)
+    } else if there.means == .nothing {
       let is = c.row(inner(&c, nested_hint(&c, c.first(callee)) else 0)).is
       if is.form != .record and is.form != .choice { return 0 }
       at = function_of(&c, is.home, Naming.last_name(&c, callee))
@@ -1533,12 +1525,7 @@ positional fn hinted(
 
 /// Whether only the place says which types the function [at] is called with: what it gives names one that no argument
 /// [taken] says anything of, by its look. The first [leads] of them are worked out. Nothing is written for that.
-export positional fn is_said_by_place(
-  c: &Checking.Checking,
-  at: u32,
-  taken: [Checking.Taken],
-  leads: u32,
-) -> bool {
+export positional fn is_said_by_place(c: &Checking.Checking, at: u32, taken: [Checking.Taken], leads: u32) -> bool {
   let f = c.m.functions.get(at) else { return false }
   if f.gives == 0 or (f.first == nowhere and not Opens.is_open(&c, f.gives)) { return false }
   let types: &[u32] = c.work.zeros(length(taken))
@@ -1756,13 +1743,7 @@ positional fn waits_below(c: &Checking.Checking, node: u32) -> bool depth Checki
 
 /// The type of the value [last] at the end of the block [node], whose names stand for [parts] with the types [given] in
 /// place of those that are open. Nothing is written for it.
-export positional fn hint_in(
-  c: &Checking.Checking,
-  node: u32,
-  parts: [Types.Part],
-  given: [u32],
-  last: u32,
-) -> u32 {
+export positional fn hint_in(c: &Checking.Checking, node: u32, parts: [Types.Part], given: [u32], last: u32) -> u32 {
   let d = &c.draft
   let names = d.locals.count
   let whole = c.tree.node(node)

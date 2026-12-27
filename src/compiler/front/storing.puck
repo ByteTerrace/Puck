@@ -1,5 +1,5 @@
-/// Writes the steps that move much of memory at once: copies, zeros and rows of one value. What is short is written out,
-/// 16 bytes at a time, and what is longer or not known is a loop, which the passes make wide.
+/// Writes the steps that move much of memory at once: copies, zeros and rows of one value. What is short is written
+/// out, 16 bytes at a time, and what is longer or not known is a loop, which the passes make wide.
 module Storing
 import Bounds
 import Core
@@ -19,7 +19,11 @@ const block: u32 = 16
 export positional fn copies(l: &Lowered.Lowered, to: Lowered.Place, from: Lowered.Place, bytes: u32) {
   let quad = Pir.vector(kind = .u32, lanes = 4)
   if bytes <= most_plain {
-    pieces(&l, bytes, (type, at) { l.write(l.read(type, Lowered.behind(from, at), .none), Lowered.behind(to, at), .none) })
+    pieces(
+      &l,
+      bytes,
+      (type, at) { l.write(l.read(type, Lowered.behind(from, at), .none), Lowered.behind(to, at), .none) },
+    )
     return
   }
   turns(&l, bytes / block, (k) {
@@ -51,8 +55,13 @@ positional fn pieces(l: &Lowered.Lowered, bytes: u32, do: fn(type: Pir.Type, at:
   let _ = l.region
   while at < bytes bound 300 {
     let left = bytes - at
-    let size: u32 = if left >= 16 then 16 else if left >= 8 then 8 else if left >= 4 then 4 else if left >= 2 then 2 else 1
-    let type = if size == 16 then Pir.vector(kind = .u32, lanes = 4) else Pir.single(kind = if size == 8 then .u64 else if size == 4 then .u32 else if size == 2 then .u16 else .u8)
+    let size: u32 = if left >= 16 then 16
+        else if left >= 8 then 8
+        else if left >= 4 then 4
+        else if left >= 2 then 2
+        else 1
+    let type = if size == 16 then Pir.vector(kind = .u32, lanes = 4)
+        else Pir.single(kind = if size == 8 then .u64 else if size == 4 then .u32 else if size == 2 then .u16 else .u8)
     do(type = type, at = at)
     at = sat(at + size)
   }
@@ -227,7 +236,11 @@ positional fn starts(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Ty
     if types.row(part.type).is.form == .array {
       let of = types.row(part.type).is.of
       let size = max(types.row(of).bytes, 1)
-      turns(&l, types.row(part.type).is.count, (k_) { begins_as(&l, of, types.run(part.start), step(&l, place, k_, size)) })
+      turns(
+        &l,
+        types.row(part.type).is.count,
+        (k_) { begins_as(&l, of, types.run(part.start), step(&l, place, k_, size)) },
+      )
       continue
     }
     begins_as(&l, part.type, types.run(part.start), place)
@@ -245,7 +258,11 @@ positional fn begins_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.P
     let lanes = stack(Lists.List(u32))
     for _ in 0..max(own.lanes, 1) {
       let number = Types.number_of(.i256, run[32 * min(next, 1 << 40)..][0..32] else "")
-      if own.kind.bytes() < 32 { l.c.room.push(&lanes, l.number(Pir.lane(of = own), number)) } else { long(&l, number, Lowered.behind(to, spot.at)) }
+      if own.kind.bytes() < 32 {
+        l.c.room.push(&lanes, l.number(Pir.lane(of = own), number))
+      } else {
+        long(&l, number, Lowered.behind(to, spot.at))
+      }
       wrap(next += 1)
     }
     if own.kind.bytes() >= 32 { continue }
@@ -278,7 +295,10 @@ export positional fn same(l: &Lowered.Lowered, a: Lowered.Place, b: Lowered.Plac
     own.other = other
   }
   l.region = first
-  let loop_ = l.put(Pir.Step(op = .loop, traits = .ends, number = i64(clamp(most_of(l.range(count)), 1, 1 << 32))), stack([zero, l.truth(true)]))
+  let loop_ = l.put(
+    Pir.Step(op = .loop, traits = .ends, number = i64(clamp(most_of(l.range(count)), 1, 1 << 32))),
+    stack([zero, l.truth(true)]),
+  )
   let region = l.c.region(loop_)
   if let own = &l.c.steps.used()[loop_] { own.region = region }
   let k = l.fresh(word)

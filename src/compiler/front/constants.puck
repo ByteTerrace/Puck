@@ -132,7 +132,10 @@ export positional fn element(c: &Checking.Checking, found: Checking.Found, node:
     // The rows lie one behind the other, so the element of a row is one of the whole.
     var at = nth
     if is_row {
-      let before = d.pure(Core.Step(op = .multiply, type = long), stack([found.value, d.number(long, c.row(found.type).is.count)]))
+      let before = d.pure(
+        Core.Step(op = .multiply, type = long),
+        stack([found.value, d.number(long, c.row(found.type).is.count)]),
+      )
       at = d.add(before, nth, long)
     }
     if c.row(of).is.form == .array { return Checking.Found(is = .constant, type = of, value = at, at = found.at) }
@@ -365,13 +368,10 @@ export positional fn shown(c: &Checking.Checking, values: [u32], of: u32) -> Che
   for one in values { if not known(&c, one, &numbers) { return none } }
   let count = u32(min(length(values), most))
   let at = c.kept.put_all(&c.m.numbers, numbers.used())
-  let row = c.kept.put(&c.m.constants, Modules.Constant(
-    state = .known,
-    holds = .table,
-    type = of,
-    numbers = at,
-    count = count,
-  ))
+  let row = c.kept.put(
+    &c.m.constants,
+    Modules.Constant(state = .known, holds = .table, type = of, numbers = at, count = count),
+  )
   let d = &c.draft
   let array = c.typed(Types.Type(form = .array, of = of, count = count))
   let whole = d.pure(Core.Step(op = .table, type = d.place_type(array, false), number = row), [])

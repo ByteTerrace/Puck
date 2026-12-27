@@ -1,5 +1,5 @@
-/// Makes the code of a program from its roots: of each function that is reached its version for the types and the blocks
-/// with which it is called. All of it goes into one module of steps ([Pir]), where nothing is left open.
+/// Makes the code of a program from its roots: of each function that is reached its version for the types and the
+/// blocks with which it is called. All of it goes into one module of steps ([Pir]), where nothing is left open.
 ///
 ///     versions.begin(types, others, &system)
 ///     let _ = versions.asked(home = 0, function = 3, given = 0)
@@ -71,7 +71,13 @@ export struct Versions {
 const first_bytes: u64 = 1 << 24
 
 /// Begins a program without functions, whose modules are [others]. Returns `false` if the system gives no memory.
-export positional fn begin(v: &Versions, types: &[Types.Table], others: &[Modules.Shown], root: u32, by: &Pages.System) -> bool {
+export positional fn begin(
+  v: &Versions,
+  types: &[Types.Table],
+  others: &[Modules.Shown],
+  root: u32,
+  by: &Pages.System,
+) -> bool {
   if not v.kept.open(by = &by, first = first_bytes) { return false }
   if not v.work.open(by = &by, first = first_bytes) { return false }
   if not v.w.l.c.arena.open(by = &by, first = first_bytes) or not v.w.l.proof.open(&by) { return false }
@@ -184,14 +190,17 @@ positional fn entered(
     row.taken = v.room.put_all(&v.lists, one.taken.each(v.w.types.used()))
     v.room.push(&v.handings, row)
   }
-  v.room.push(&v.all, Version(
-    home = home,
-    function = function,
-    given = given,
-    handed = Spans.since(at = at, end = v.handings.count),
-    threads = v.room.put_all(&v.lists, threads),
-    symbol = made,
-  ))
+  v.room.push(
+    &v.all,
+    Version(
+      home = home,
+      function = function,
+      given = given,
+      handed = Spans.since(at = at, end = v.handings.count),
+      threads = v.room.put_all(&v.lists, threads),
+      symbol = made,
+    ),
+  )
   return made
 }
 
@@ -256,7 +265,9 @@ positional fn lowers(v: &Versions, nth: u32) {
     wrap(at += 1)
     let name = block_name(&v, one.symbol, region)
     writes(&v, nth, body, f, heads, handings, taken.used(), threads.used(), region, name)
-    for inner in v.w.blocks.used() { if not any(for had in blocks.used() { had == inner }) { v.now.push(&blocks, inner) } }
+    for inner in v.w.blocks.used() {
+      if not any(for had in blocks.used() { had == inner }) { v.now.push(&blocks, inner) }
+    }
   }
 }
 
@@ -315,7 +326,9 @@ positional fn resolved(v: &Versions, one: Version, name: u32, link: Lowering.Lin
       for own in link.handed.each(v.w.handed.used()) {
         var row = own
         if row.region != 0 { row.symbol = block_name(&v, one.symbol, row.region) }
-        if row.function != nowhere { row.symbol = asked(&v, one.home, row.function, closed_run(&v, row.given, one.given)) }
+        if row.function != nowhere {
+          row.symbol = asked(&v, one.home, row.function, closed_run(&v, row.given, one.given))
+        }
         v.now.push(&handed, row)
       }
       let step = v.w.l.c.step(link.row)
@@ -329,7 +342,8 @@ positional fn resolved(v: &Versions, one: Version, name: u32, link: Lowering.Lin
       return known(&v, one.home, link.number, closed_run(&v, link.other, one.given), handed.used(), threads.used())
     }
     relied {
-      return if link.number == Lowering.folds_word then relied(&v, Relied.hashes, "fold_word") else relied(&v, Relied.views, "equal")
+      return if link.number == Lowering.folds_word then relied(&v, Relied.hashes, "fold_word")
+          else relied(&v, Relied.views, "equal")
     }
     text { return text_table(&v, link.number) }
     table { return table(&v, one.home, link.number, link.other) }
@@ -343,7 +357,8 @@ positional fn resolved(v: &Versions, one: Version, name: u32, link: Lowering.Lin
 positional fn relied(v: &Versions, home: [u8], name: [u8]) -> u32 {
   let there = first_position(for one in v.others where text(&v, one.name) == home) else { return 0 }
   let m = &(v.others[there] else Modules.Shown(name = 0)).module[0] else { return 0 }
-  let at = first_position(for one in m.functions.used() where text(&v, one.name) == name and one.marks & .imported == .none) else { return 0 }
+  let at = first_position(for one in m.functions.used() where text(&v, one.name) == name
+      and one.marks & .imported == .none) else { return 0 }
   return asked(&v, u32(there), u32(at), 0)
 }
 
@@ -375,7 +390,9 @@ positional fn puts(v: &Versions, name: u32, region: u32) {
 positional fn closed_run(v: &Versions, run: u32, given: u32) -> u32 {
   if given == 0 or run == 0 { return run }
   let to = stack(Lists.List(u32))
-  for type in v.w.desk.types_in(run) { v.now.push(&to, Opens.closed(&v.w.desk, type, v.w.desk.types_in(given), nowhere)) }
+  for type in v.w.desk.types_in(run) {
+    v.now.push(&to, Opens.closed(&v.w.desk, type, v.w.desk.types_in(given), nowhere))
+  }
   return v.w.desk.list_of(to.used())
 }
 
@@ -385,8 +402,11 @@ positional fn closes(v: &Versions, given: u32, body: &Core.Body, f: &Modules.Fun
   let steps: &[Core.Step] = v.now.zeros(length(body.steps))
   for k in 0..length(steps) {
     var own = body.steps[k] else { break }
-    own.type = if own.op == .check and own.asks == .claim then closed_run(&v, own.type, given) else closed(&v, own.type, with)
-    if own.op == .bytes_of or own.op == .is_same or own.op == .hash or own.op == .rank { own.number = closed(&v, own.number, with) }
+    own.type = if own.op == .check and own.asks == .claim then closed_run(&v, own.type, given)
+        else closed(&v, own.type, with)
+    if own.op == .bytes_of or own.op == .is_same or own.op == .hash or own.op == .rank {
+      own.number = closed(&v, own.number, with)
+    }
     if own.op == .holder or own.op == .pack { own.other = closed(&v, own.other, with) }
     steps[k] = own
   }
@@ -435,7 +455,15 @@ positional fn bytes_table(v: &Versions, name: u32, bytes: [u8]) {
   v.room.push_all(&v.m.data, bytes)
   // A table has one number at least.
   if length(bytes) == 0 { v.room.push(&v.m.data, 0) }
-  v.room.push(&v.m.tables, Pir.Table(name = name, type = Pir.single(kind = .u8), count = max(u32(min(length(bytes), greatest(u32))), 1), at = at))
+  v.room.push(
+    &v.m.tables,
+    Pir.Table(
+      name = name,
+      type = Pir.single(kind = .u8),
+      count = max(u32(min(length(bytes), greatest(u32))), 1),
+      at = at,
+    ),
+  )
 }
 
 // The table of the constant [at] of the module [home]: all of it for a [column] of 0, one of the numbers of each element,
@@ -451,7 +479,9 @@ positional fn table(v: &Versions, home: u32, at: u32, column: u32) -> u32 {
 }
 
 positional fn table_of(v: &Versions, home: u32, at: u32, column: u32) -> u32 {
-  if let had = first(for one in v.tabled.used() where one.home == home and one.constant == at and one.column == column { one.symbol }) {
+  if let had = first(for one in v.tabled.used() where one.home == home and one.constant == at and one.column == column {
+    one.symbol
+  }) {
     return had
   }
   let m = &(v.others[home] else Modules.Shown(name = 0)).module[0] else { return 0 }
@@ -467,7 +497,9 @@ positional fn table_of(v: &Versions, home: u32, at: u32, column: u32) -> u32 {
     v.now.push_all(&name, "'const")
     v.now.push_number(&name, at)
   }
-  if column == nowhere { v.now.push_all(&name, "'text") } else if column > 0 {
+  if column == nowhere {
+    v.now.push_all(&name, "'text")
+  } else if column > 0 {
     v.now.push_all(&name, "'")
     v.now.push_number(&name, column - 1)
   }
@@ -501,7 +533,10 @@ positional fn table_of(v: &Versions, home: u32, at: u32, column: u32) -> u32 {
     let kind = types.row(atoms[0] else 0).is.kind
     for number in numbers { put_number(&v, kind, number) }
     let lanes = max(types.row(atoms[0] else 0).is.lanes, 1)
-    v.room.push(&v.m.tables, Pir.Table(name = made, type = Pir.single(kind = kind), count = max(count * lanes else count, 1), at = first))
+    v.room.push(
+      &v.m.tables,
+      Pir.Table(name = made, type = Pir.single(kind = kind), count = max(count * lanes else count, 1), at = first),
+    )
     return made
   }
   let which = column - 1
@@ -515,7 +550,15 @@ positional fn table_of(v: &Versions, home: u32, at: u32, column: u32) -> u32 {
   if is_place {
     for k in 0..which {
       if types.row(atoms[k] else 0).is.form != .reference { continue }
-      for row in 0..count { let _ = placed(&v, home, numbers[u64(row) * width + (firsts.get(k) else 0)] else Edges.End(), atoms[k] else 0, &bytes) }
+      for row in 0..count {
+        let _ = placed(
+          &v,
+          home,
+          numbers[u64(row) * width + (firsts.get(k) else 0)] else Edges.End(),
+          atoms[k] else 0,
+          &bytes,
+        )
+      }
     }
   }
   for row in 0..count {
@@ -524,7 +567,10 @@ positional fn table_of(v: &Versions, home: u32, at: u32, column: u32) -> u32 {
       put_number(&v, kind, if is_place then Edges.of(placed(&v, home, number, type, &bytes)) else number)
     }
   }
-  v.room.push(&v.m.tables, Pir.Table(name = made, type = Pir.vector(kind = kind, lanes = wrap(u8(lanes))), count = max(count, 1), at = first))
+  v.room.push(
+    &v.m.tables,
+    Pir.Table(name = made, type = Pir.vector(kind = kind, lanes = wrap(u8(lanes))), count = max(count, 1), at = first),
+  )
   return made
 }
 
@@ -602,7 +648,8 @@ positional fn effect_of(v: &Versions, f: Pir.Function) -> Pir.Effect {
     match step.op {
       load, store, stack, offset, index, address, load_lanes, store_lanes { made = joined(made, .sim) }
       call { if let other = Pir.function(of = &v.m, symbol = step.symbol) { made = joined(made, other.effect) } }
-      call_pointer, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, exchange_if, load_acquire, store_release { made = .node }
+      call_pointer, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, exchange_if, load_acquire,
+          store_release { made = .node }
       pause, stamp, processor, enabled_state, keep_stores, erase { made = .node }
       else { if step.op.within(.sha_rounds, .aes_inverse_mix) { made = .node } }
     }

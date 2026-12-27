@@ -38,7 +38,8 @@ export positional fn widened(l: &Lowered.Lowered, x: u32) -> [u32] {
   let wide = l.into(steps, long)
   l.c.room.push(&to, l.of_one(.wrap, wide, word_type()))
   l.c.room.push(&to, l.of_one(.wrap, l.both(.shift_right, .proved, wide, l.constant(long, 64)), word_type()))
-  let sign = if is_signed then l.of_one(.wrap, l.both(.shift_right, .proved, wide, l.constant(long, 127)), word_type()) else zero
+  let sign = if is_signed then l.of_one(.wrap, l.both(.shift_right, .proved, wide, l.constant(long, 127)), word_type())
+      else zero
   l.c.room.push(&to, sign)
   l.c.room.push(&to, sign)
   return to.used()
@@ -98,7 +99,9 @@ export positional fn opposite(l: &Lowered.Lowered, a: [u32]) -> [u32] {
 }
 
 /// The same number below zero.
-export positional fn turned(l: &Lowered.Lowered, a: [u32]) -> [u32] { return sum(&l, constant(&l, Edges.End()), a, true) }
+export positional fn turned(l: &Lowered.Lowered, a: [u32]) -> [u32] {
+  return sum(&l, constant(&l, Edges.End()), a, true)
+}
 
 /// [yes] if [cond] holds, else [no].
 export positional fn chosen(l: &Lowered.Lowered, cond: u32, yes: [u32], no: [u32]) -> [u32] {
@@ -154,14 +157,18 @@ export positional fn shifted(l: &Lowered.Lowered, a: [u32], by: u32 in 0..256, i
   let rest = by % 64
   let fill = if is_signed and not is_up then sign_of(&l, a) else l.zero(word_type())
   for k in 0..words {
-    let near = if is_up then (if k >= skips then at(&l, a, k - skips) else l.zero(word_type())) else (if k + skips < words then at(&l, a, k + skips) else fill)
+    let near = if is_up then (if k >= skips then at(&l, a, k - skips) else l.zero(word_type()))
+        else (if k + skips < words then at(&l, a, k + skips) else fill)
     if rest == 0 {
       l.c.room.push(&to, near)
       continue
     }
-    let far = if is_up then (if k > skips then at(&l, a, k - skips - 1) else l.zero(word_type())) else (if k + skips + 1 < words then at(&l, a, k + skips + 1) else fill)
-    let one = if is_up then l.both(.shift_left, .wrap, near, l.constant(word_type(), rest)) else l.both(.shift_right, .proved, near, l.constant(word_type(), rest))
-    let other = if is_up then l.both(.shift_right, .proved, far, l.constant(word_type(), 64 - rest)) else l.both(.shift_left, .wrap, far, l.constant(word_type(), 64 - rest))
+    let far = if is_up then (if k > skips then at(&l, a, k - skips - 1) else l.zero(word_type()))
+        else (if k + skips + 1 < words then at(&l, a, k + skips + 1) else fill)
+    let one = if is_up then l.both(.shift_left, .wrap, near, l.constant(word_type(), rest))
+        else l.both(.shift_right, .proved, near, l.constant(word_type(), rest))
+    let other = if is_up then l.both(.shift_right, .proved, far, l.constant(word_type(), 64 - rest))
+        else l.both(.shift_left, .wrap, far, l.constant(word_type(), 64 - rest))
     l.c.room.push(&to, l.both(.bits_or, .proved, one, other))
   }
   return to.used()
@@ -289,7 +296,13 @@ export positional fn compared(l: &Lowered.Lowered, op: Pir.Op, a: [u32], b: [u32
   // a < b borrows. The others are that turned round.
   let is_turned = op == .greater or op == .at_most
   let to = stack(Lists.List(u32))
-  let borrow = summed(&l, flipped(&l, if is_turned then b else a, is_signed), flipped(&l, if is_turned then a else b, is_signed), true, &to)
+  let borrow = summed(
+    &l,
+    flipped(&l, if is_turned then b else a, is_signed),
+    flipped(&l, if is_turned then a else b, is_signed),
+    true,
+    &to,
+  )
   return if op == .less or op == .greater then borrow else l.of_one(.complement, borrow, Pir.single(kind = .bool))
 }
 

@@ -9,10 +9,11 @@
 ///     d.leave(choice, stack([n]))
 ///     let given = d.close(choice, stack([type]))
 ///
-/// A variable stands for one value after another, so the code has none (static single assignment). Every way that leaves
-/// a construct notes which variables stand for something else than where the construct began, and [close] gives those a
-/// value of their own on which the ways do not agree (Braun and others, Simple and Efficient Construction of Static
-/// Single Assignment Form, 2013). A loop has to know before its first turn which variables it changes: the tree says it.
+/// A variable stands for one value after another, so the code has none (static single assignment). Every way that
+/// leaves a construct notes which variables stand for something else than where the construct began, and [close] gives
+/// those a value of their own on which the ways do not agree (Braun and others, Simple and Efficient Construction of
+/// Static Single Assignment Form, 2013). A loop has to know before its first turn which variables it changes: the tree
+/// says it.
 ///
 /// A step that only works something out is there once wherever its value can be seen: `v[i]` is one place however often
 /// it is written. Sums with a constant are brought into one form, `x + 1 + 1` and `2 + x` alike.
@@ -235,8 +236,8 @@ export positional fn call_value(d: &Draft, at: u32, name: u32) {
   if let one = &d.values.used()[at] { if one.name == 0 and one.is != .constant { one.name = name } }
 }
 
-/// Asks at [node] what [asks] says of [operands]. Where that does not hold the way goes to the `else` of the
-/// construct [to], if there is one.
+/// Asks at [node] what [asks] says of [operands]. Where that does not hold the way goes to the `else` of the construct
+/// [to], if there is one.
 export positional fn check(d: &Draft, asks: Core.Check, operands: [u32], type: u32, node: u32, to: u32) -> u32 {
   let at = d.put(Core.Step(op = .check, asks = asks, type = type, node = node, to = to), operands)
   if to == nowhere or d.is_dead { return at }
@@ -352,13 +353,16 @@ export positional fn number_in(d: &Draft, type: u32, number: Edges.End, unit: u3
   if found == none { d.room.mark_short() }
   let at = d.room.put(&d.numbers, number)
   let t = &d.types[0] else { return nowhere }
-  return d.room.put(&d.values, Core.Value(
-    is = .constant,
-    type = type,
-    of = at,
-    unit = unit,
-    is_loose = unit == 0 and not Bounds.only(number).within(t.limits(type)),
-  ))
+  return d.room.put(
+    &d.values,
+    Core.Value(
+      is = .constant,
+      type = type,
+      of = at,
+      unit = unit,
+      is_loose = unit == 0 and not Bounds.only(number).within(t.limits(type)),
+    ),
+  )
 }
 
 /// The whole number [number] of the type [type].
@@ -408,16 +412,14 @@ positional fn atom_at(d: &Draft, of: u32, nth: u32) -> u32 {
     if one.nth == nth { return at }
     at = one.next
   }
-  let made = d.room.put(&d.values, Core.Value(
-    is = .atom,
-    type = type,
-    of = of,
-    nth = nth,
-    region = own.region,
-    next = own.first,
-  ))
+  let made = d.room.put(
+    &d.values,
+    Core.Value(is = .atom, type = type, of = of, nth = nth, region = own.region, next = own.first),
+  )
   if let row = &d.values.used()[of] { row.first = made }
-  if own.is == .carried or (own.is == .result and Core.is_way(step.op)) { d.room.push(&d.asked, Asked(value = of, nth = nth)) }
+  if own.is == .carried or (own.is == .result and Core.is_way(step.op)) {
+    d.room.push(&d.asked, Asked(value = of, nth = nth))
+  }
   return made
 }
 
@@ -563,7 +565,8 @@ export positional fn begin_way(d: &Draft, step: Core.Step, operands: [u32]) -> u
 // The construct of the step [at], as far as it is written.
 positional fn opened(d: &Draft, at: u32) -> Open {
   let all = d.open_ones.used()
-  return first(for k in 0..length(all) where all[length(all) - 1 - k].step == at { all[length(all) - 1 - k] }) else Open()
+  return first(for k in 0..length(all) where all[length(all) - 1 - k].step == at { all[length(all) - 1 - k] })
+      else Open()
 }
 
 /// Begins the next region of the construct [at].
@@ -614,7 +617,11 @@ positional fn enter_failed(d: &Draft, at: u32) {
       value = now
       way = left.next
     }
-    if is_missing { d.set(local, nowhere) } else if is_one and d.sees(d.value(value).region) { d.set(local, value) } else {
+    if is_missing {
+      d.set(local, nowhere)
+    } else if is_one and d.sees(d.value(value).region) {
+      d.set(local, value)
+    } else {
       let made = d.carry(at, own.type, merged.count, own.name)
       if let row = &d.values.used()[made] { row.unit = d.value(value).unit }
       d.set(local, made)
@@ -758,7 +765,8 @@ export positional fn close(d: &Draft, at: u32, types: [u32]) -> Spans.Span {
     for k in 0..count {
       let local = (d.moved.get(from + k) else Core.Moved()).local
       let there = way.moved.of(d.moved.used()) else []
-      let value = first(for it in there where it.local == local { it.value }) else (d.locals.get(local) else Local()).value
+      let value = first(for it in there where it.local == local { it.value })
+          else (d.locals.get(local) else Local()).value
       all[u64(nth) * count + k] = value else { break }
     }
     wrap(nth += 1)
@@ -859,14 +867,10 @@ export positional fn begin_loop(d: &Draft, step: Core.Step, counts: [u32], type:
 }
 
 positional fn carry(d: &Draft, step: u32, type: u32, nth: u32, name: u32) -> u32 {
-  return d.room.put(&d.values, Core.Value(
-    is = .carried,
-    type = type,
-    of = step,
-    nth = nth,
-    region = d.region,
-    name = name,
-  ))
+  return d.room.put(
+    &d.values,
+    Core.Value(is = .carried, type = type, of = step, nth = nth, region = d.region, name = name),
+  )
 }
 
 /// Has the variable [local], which open loops carry, begin with [value] and be of the type [type]: what it stands for
@@ -1010,9 +1014,11 @@ export positional fn assign(d: &Draft, at: u32, value: u32) {
 /// The name [name], as far as it is seen here, or [Core.nowhere].
 export positional fn find(d: &Draft, name: u32) -> u32 {
   let all = d.locals.used()
-  return first(for k in 0..length(all) where all[length(all) - 1 - k].name == name and not all[length(all) - 1 - k].is_gone {
+  return first(for k in 0..length(all) where all[length(all) - 1 - k].name == name
+      and not all[length(all) - 1 - k].is_gone {
     u32(length(all) - 1 - k)
-  }) else nowhere
+  })
+      else nowhere
 }
 
 /// Ends all names but the first [count], which nobody sees any more.

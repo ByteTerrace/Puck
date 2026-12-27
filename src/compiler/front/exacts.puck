@@ -130,7 +130,9 @@ export positional fn nearest(r: &Room, a: Number) -> Number {
 export positional fn end(r: &Room, a: Number) -> Edges.End {
   let words = Wholes.words(pool = &r.pool, a = a.top)
   var made = Edges.End()
-  if length(words) > 5 { made = Edges.most } else {
+  if length(words) > 5 {
+    made = Edges.most
+  } else {
     for k in 0..length(words) {
       let one = words[length(words) - 1 - k]
       made = made.times(Edges.power(64)).plus(Edges.of(one))

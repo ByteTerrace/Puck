@@ -6,9 +6,9 @@
 ///     wrap(a * b + c)      // 32 bits all the way, though the product has up to 64
 ///     (a + b) >> 1         // the sum in 64 bits, since the shift needs all of it
 ///
-/// Fixed-point numbers are whole numbers of steps, of which [Lowered.unit] are the number 1. A formula of them is worked
-/// out in 64 or 128 bits and rounded once, to the nearest step and of two to the even one. A single product, sum or
-/// quotient of stored numbers is one step of a processor with the same answer.
+/// Fixed-point numbers are whole numbers of steps, of which [Lowered.unit] are the number 1. A formula of them is
+/// worked out in 64 or 128 bits and rounded once, to the nearest step and of two to the even one. A single product, sum
+/// or quotient of stored numbers is one step of a processor with the same answer.
 module Counting
 import Bounds
 import Core
@@ -45,7 +45,14 @@ export positional fn step(l: &Lowered.Lowered, at: u32, own: Core.Step) -> bool 
     count_ones, leading_zeros, trailing_zeros { l.sets(v, counted(&l, own, a)) }
     multiply_carryless {
       let word = Pir.single(kind = .u64)
-      l.sets(v, l.give(Pir.Step(op = .multiply_carryless), stack([l.as_type(a, word), l.as_type(b, word)]), Pir.single(kind = .u128)))
+      l.sets(
+        v,
+        l.give(
+          Pir.Step(op = .multiply_carryless),
+          stack([l.as_type(a, word), l.as_type(b, word)]),
+          Pir.single(kind = .u128),
+        ),
+      )
     }
     checksum {
       let half = Pir.single(kind = .u32)
@@ -60,7 +67,12 @@ export positional fn step(l: &Lowered.Lowered, at: u32, own: Core.Step) -> bool 
     scale { l.sets(v, scaled(&l, own, a)) }
     quotient { l.sets(v, quotient(&l, own, a, b)) }
     root { l.sets(v, root(&l, own, a)) }
-    whole_root { l.sets(v, l.into(l.of_one(.whole_root, l.as_type(a, Pir.single(kind = .u64)), Pir.single(kind = .u64)), l.class(v))) }
+    whole_root {
+      l.sets(
+        v,
+        l.into(l.of_one(.whole_root, l.as_type(a, Pir.single(kind = .u64)), Pir.single(kind = .u64)), l.class(v)),
+      )
+    }
     raw { l.sets(v, bits(&l, own, a)) }
     to_float { l.sets(v, floated(&l, own, a)) }
     vector { vector(&l, own) }
@@ -137,7 +149,9 @@ positional fn takes_long(l: &Lowered.Lowered, own: Core.Step) -> bool {
       let unit = l.unit(own.value)
       var all = Bounds.nothing
       for v in reads { all = all.join(spread(&l, v, unit)) }
-      return not l.class(own.value).kind.is_float() and not is_stored(&l, own, l.class(own.value)) and is_long(holding(&l, all, own.value))
+      return not l.class(own.value).kind.is_float()
+          and not is_stored(&l, own, l.class(own.value))
+          and is_long(holding(&l, all, own.value))
     }
     round, round_wrap, to_nearest {
       let unit = if own.op == .to_nearest then Edges.of(1) else l.unit(own.value)
@@ -200,7 +214,11 @@ positional fn by_words(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> b
     least, greatest {
       let x = words_in(&l, a, unit)
       let y = words_in(&l, b, unit)
-      gives(&l, &made, Quads.chosen(&l, Quads.compared(&l, if own.op == .least then .less else .greater, x, y, is_signed), x, y))
+      gives(
+        &l,
+        &made,
+        Quads.chosen(&l, Quads.compared(&l, if own.op == .least then .less else .greater, x, y, is_signed), x, y),
+      )
     }
     clamp {
       let x = words_in(&l, a, unit)
@@ -215,8 +233,15 @@ positional fn by_words(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> b
       let is_up = own.op == .shift_left
       if by.is_one() {
         let count = by.low.near()
-        gives(&l, &made, if count < 256 then Quads.shifted(&l, x, clamp(count, 0, 255), is_up, is_signed) else Quads.constant(&l, Edges.End()))
-      } else { gives(&l, &made, Quads.shifted_by(&l, x, l.as_type(b, Pir.single(kind = .u64)), is_up, is_signed)) }
+        gives(
+          &l,
+          &made,
+          if count < 256 then Quads.shifted(&l, x, clamp(count, 0, 255), is_up, is_signed)
+              else Quads.constant(&l, Edges.End()),
+        )
+      } else {
+        gives(&l, &made, Quads.shifted_by(&l, x, l.as_type(b, Pir.single(kind = .u64)), is_up, is_signed))
+      }
     }
     divide, remainder {
       let is_rest = own.op == .remainder
@@ -238,7 +263,11 @@ positional fn by_words(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> b
     round, round_wrap, to_nearest {
       let to = if own.op == .to_nearest then Edges.of(1) else unit
       let near_ = nearest_long(&l, words(&l, a), l.unit(a), to)
-      if own.op != .round { gives(&l, &made, near_) } else { gives(&l, &made, held_long(&l, near_, Bounds.any, limits(&l, own.type))) }
+      if own.op != .round {
+        gives(&l, &made, near_)
+      } else {
+        gives(&l, &made, held_long(&l, near_, Bounds.any, limits(&l, own.type)))
+      }
     }
     to_floor {
       let has = l.unit(a)
@@ -250,14 +279,22 @@ positional fn by_words(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> b
       let down = l.body.numbers[own.other] else Edges.of(1)
       let factor = unit.times(up).quotient(l.unit(a).times(down))
       let x = words(&l, a)
-      gives(&l, &made, if factor.near() < 0 then Quads.turned(&l, times_long(&l, x, factor.turned())) else times_long(&l, x, factor))
+      gives(
+        &l,
+        &made,
+        if factor.near() < 0 then Quads.turned(&l, times_long(&l, x, factor.turned())) else times_long(&l, x, factor),
+      )
     }
     else { return false }
   }
   let class = l.class(v)
-  if is_long(class) { l.set_run(v, made.used()) } else if class.kind.is_fixed() {
+  if is_long(class) {
+    l.set_run(v, made.used())
+  } else if class.kind.is_fixed() {
     l.set(v, l.stored(Quads.narrowed(&l, made.used(), Pir.single(kind = .i64)), class))
-  } else { l.set(v, Quads.narrowed(&l, made.used(), class)) }
+  } else {
+    l.set(v, Quads.narrowed(&l, made.used(), class))
+  }
   return true
 }
 
@@ -323,7 +360,11 @@ positional fn quotient_long(l: &Lowered.Lowered, n: [u32], d: [u32]) -> [u32] {
 positional fn sum(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
   let type = l.class(own.value)
   if type.kind.is_float() or type.kind == .bool {
-    return l.give(Pir.Step(op = own.op.machine()), stack([l.as_type(a, broad(&l, a, type)), l.as_type(b, broad(&l, b, type))]), type)
+    return l.give(
+      Pir.Step(op = own.op.machine()),
+      stack([l.as_type(a, broad(&l, a, type)), l.as_type(b, broad(&l, b, type))]),
+      type,
+    )
   }
   if is_long(type) {
     l.lack(l.body.value(own.value).of)
@@ -341,7 +382,12 @@ positional fn sum(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
     }
     let p = l.as_type(a, broad(&l, a, type))
     let q = l.as_type(b, broad(&l, b, type))
-    let made = l.both(.multiply, mode(&l, own.value, a, b, type), if l.c.type(p).lanes < type.lanes then q else p, if l.c.type(p).lanes < type.lanes then p else q)
+    let made = l.both(
+      .multiply,
+      mode(&l, own.value, a, b, type),
+      if l.c.type(p).lanes < type.lanes then q else p,
+      if l.c.type(p).lanes < type.lanes then p else q,
+    )
     return times(&l, made, unit.quotient(l.unit(a).times(l.unit(b))))
   }
   let is_bits = own.op == .bits_and or own.op == .bits_or or own.op == .bits_xor
@@ -381,13 +427,16 @@ export positional fn proved(l: &Lowered.Lowered, x: u32, range: Bounds.Range) ->
   if near.is_empty() { return x }
   let numbers = stack([Bounds.bits(type.kind, near.low.near()), Bounds.bits(type.kind, near.high.near())])
   let extra = l.c.room.put_all(&l.c.numbers, numbers)
-  let traits: Pir.Traits = if near.excludes_zero() and near.low.near() <= 0 and near.high.near() >= 0 then .nonzero else .none
+  let traits: Pir.Traits = if near.excludes_zero() and near.low.near() <= 0 and near.high.near() >= 0 then .nonzero
+      else .none
   return l.give(Pir.Step(op = .prove, traits = traits, extra = extra), stack([x]), type)
 }
 
 positional fn divided(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
   let result = l.class(own.value)
-  if result.kind.is_float() { return l.both(own.op.machine(), .proved, l.as_type(a, result), l.as_type(b, broad(&l, b, result))) }
+  if result.kind.is_float() {
+    return l.both(own.op.machine(), .proved, l.as_type(a, result), l.as_type(b, broad(&l, b, result)))
+  }
   var type = holding(&l, hull(&l, a, b), a)
   type.lanes = result.lanes
   if is_long(type) {
@@ -405,9 +454,16 @@ positional fn divided(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u3
 positional fn extreme(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
   let result = l.class(own.value)
   let unit = l.unit(own.value)
-  if result.kind.is_float() { return l.both(own.op.machine(), .proved, l.as_type(a, result), l.as_type(b, broad(&l, b, result))) }
+  if result.kind.is_float() {
+    return l.both(own.op.machine(), .proved, l.as_type(a, result), l.as_type(b, broad(&l, b, result)))
+  }
   if is_stored(&l, own, result) {
-    return l.both(own.op.machine(), .proved, widened(&l, l.as_type(a, broad(&l, a, result)), result), l.as_type(b, broad(&l, b, result)))
+    return l.both(
+      own.op.machine(),
+      .proved,
+      widened(&l, l.as_type(a, broad(&l, a, result)), result),
+      l.as_type(b, broad(&l, b, result)),
+    )
   }
   var type = holding(&l, spread(&l, a, unit).join(spread(&l, b, unit)), own.value)
   type.lanes = result.lanes
@@ -432,7 +488,10 @@ positional fn spread(l: &Lowered.Lowered, v: u32, unit: Edges.End) -> Bounds.Ran
 positional fn is_stored(l: &Lowered.Lowered, own: Core.Step, type: Pir.Type) -> bool {
   if not type.kind.is_fixed() { return false }
   return all(for v in l.body.reads(own) {
-    l.class(v).kind == type.kind or (l.body.value(v).is == .constant and l.unit(v) == l.unit(own.value) and l.range(v).within(Bounds.full(type.kind)))
+    l.class(v).kind == type.kind
+        or (l.body.value(v).is == .constant
+            and l.unit(v) == l.unit(own.value)
+            and l.range(v).within(Bounds.full(type.kind)))
   })
 }
 
@@ -443,7 +502,11 @@ positional fn held(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
   if result.kind.is_float() or is_stored(&l, own, result) {
     let x = widened(&l, l.as_type(a, broad(&l, a, result)), result)
     let low = widened(&l, l.as_type(b, broad(&l, b, result)), result)
-    return l.give(Pir.Step(op = .clamp), stack([x, low, widened(&l, l.as_type(most, broad(&l, most, result)), result)]), result)
+    return l.give(
+      Pir.Step(op = .clamp),
+      stack([x, low, widened(&l, l.as_type(most, broad(&l, most, result)), result)]),
+      result,
+    )
   }
   var type = holding(&l, spread(&l, a, unit).join(spread(&l, b, unit)).join(spread(&l, most, unit)), own.value)
   type.lanes = result.lanes
@@ -550,7 +613,9 @@ positional fn counted(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let type = Pir.single(kind = if width == 64 then .u64 else .u32)
   let x = l.resized(l.to_bits(l.as_type(a, from)), type)
   if width >= 32 or op == .count_ones { return l.into(l.of_one(op, x, type), result) }
-  if op == .leading_zeros { return l.into(l.both(.subtract, .proved, l.of_one(op, x, type), l.constant(type, 32 - width)), result) }
+  if op == .leading_zeros {
+    return l.into(l.both(.subtract, .proved, l.of_one(op, x, type), l.constant(type, 32 - width)), result)
+  }
   let stops = l.both(.bits_or, .proved, x, l.constant(type, 1u128 << width))
   return l.into(l.of_one(op, stops, type), result)
 }
@@ -570,7 +635,12 @@ positional fn carried(l: &Lowered.Lowered, own: Core.Step) {
   if type.kind == .u32 or type.kind == .u64 {
     let word = l.fresh(type)
     let out = l.fresh(truth)
-    let _ = l.c.append(Pir.Step(op = if is_sum then .add_carry else .subtract_borrow), stack([x, y, c]), stack([word, out]), l.region)
+    let _ = l.c.append(
+      Pir.Step(op = if is_sum then .add_carry else .subtract_borrow),
+      stack([x, y, c]),
+      stack([word, out]),
+      l.region,
+    )
     l.set_run(own.value, stack([word, out]))
     return
   }
@@ -671,7 +741,9 @@ positional fn rounded(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let has = l.unit(a)
   if type.lanes > 1 {
     let lanes = stack(Lists.List(u32))
-    for k in 0..type.lanes { l.c.room.push(&lanes, nearest(&l, own, a, lane_of(&l, a, k), has, unit, Pir.lane(of = type), all)) }
+    for k in 0..type.lanes {
+      l.c.room.push(&lanes, nearest(&l, own, a, lane_of(&l, a, k), has, unit, Pir.lane(of = type), all))
+    }
     return l.vector(lanes.used(), type)
   }
   if is_long(l.class(a)) {
@@ -711,7 +783,13 @@ positional fn fits_steps(l: &Lowered.Lowered, a: u32, has: Edges.End, unit: Edge
 }
 
 // [x] times [unit] over [has], as the nearest whole number, of two the even one. [range] says where [x] lies.
-positional fn divided_nearest(l: &Lowered.Lowered, x: u32, range: Bounds.Range, has: Edges.End, unit: Edges.End) -> u32 {
+positional fn divided_nearest(
+  l: &Lowered.Lowered,
+  x: u32,
+  range: Bounds.Range,
+  has: Edges.End,
+  unit: Edges.End,
+) -> u32 {
   if has == unit { return x }
   let g = common(has, unit)
   let up = unit.quotient(g)
@@ -770,7 +848,9 @@ positional fn whole(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   }
   if from.lanes > 1 {
     let lanes = stack(Lists.List(u32))
-    for k in 0..from.lanes { l.c.room.push(&lanes, l.into(whole_one(&l, own, a, lane_of(&l, a, k), has), Pir.lane(of = result))) }
+    for k in 0..from.lanes {
+      l.c.room.push(&lanes, l.into(whole_one(&l, own, a, lane_of(&l, a, k), has), Pir.lane(of = result)))
+    }
     return l.vector(lanes.used(), result)
   }
   if is_long(from) {
@@ -784,11 +864,18 @@ positional fn whole_one(l: &Lowered.Lowered, own: Core.Step, a: u32, x: u32, has
   let steps = if l.c.type(x).kind.is_fixed() then l.steps_of(x) else x
   if own.op == .to_nearest { return divided_nearest(&l, steps, l.range(a), has, Edges.of(1)) }
   let type = l.c.type(steps)
-  if let by = power_of(has) { return if by == 0 then steps else l.both(.shift_right, .proved, steps, l.constant(type, by)) }
+  if let by = power_of(has) {
+    return if by == 0 then steps else l.both(.shift_right, .proved, steps, l.constant(type, by))
+  }
   let d = l.number(type, has)
   let q = l.both(.divide, .proved, steps, d)
   let r = l.both(.subtract, .wrap, steps, l.both(.multiply, .wrap, q, d))
-  return l.both(.add, .wrap, q, l.chosen(l.both(.less, .proved, r, l.zero(type)), l.number(type, Edges.of(-1)), l.zero(type)))
+  return l.both(
+    .add,
+    .wrap,
+    q,
+    l.chosen(l.both(.less, .proved, r, l.zero(type)), l.number(type, Edges.of(-1)), l.zero(type)),
+  )
 }
 
 // A formula times a constant fraction: it counts other steps of the same number.
@@ -836,7 +923,10 @@ positional fn quotient_one(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32, 
   let n = if x == nowhere then words(&l, a) else Quads.widened(&l, x)
   let d = if y == nowhere then words(&l, b) else Quads.widened(&l, y)
   let made = quotient_long(&l, times_long(&l, n, q.quotient(g)), times_long(&l, d, p.quotient(g)))
-  return l.stored(Quads.narrowed(&l, held_long(&l, made, Bounds.any, limits(&l, own.type)), Pir.single(kind = .i64)), type)
+  return l.stored(
+    Quads.narrowed(&l, held_long(&l, made, Bounds.any, limits(&l, own.type)), Pir.single(kind = .i64)),
+    type,
+  )
 }
 
 positional fn root(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
@@ -915,14 +1005,19 @@ positional fn lane_at(l: &Lowered.Lowered, v: u32, a: u32, b: u32) -> u32 {
   let which = l.one(b)
   let type = l.c.type(which)
   var found = lane_of(&l, a, 0)
-  for k in 1..max(count, 1) { found = l.chosen(l.both(.equal, .proved, which, l.constant(type, k)), lane_of(&l, a, k), found) }
+  for k in 1..max(count, 1) {
+    found = l.chosen(l.both(.equal, .proved, which, l.constant(type, k)), lane_of(&l, a, k), found)
+  }
   return l.into(found, l.class(v))
 }
 
 positional fn inserted(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) {
   let type = l.class(own.value)
   let x = l.as_type(a, type)
-  l.sets(own.value, l.give(Pir.Step(op = .insert, number = own.number), stack([x, l.as_type(b, Pir.lane(of = type))]), type))
+  l.sets(
+    own.value,
+    l.give(Pir.Step(op = .insert, number = own.number), stack([x, l.as_type(b, Pir.lane(of = type))]), type),
+  )
 }
 
 positional fn total(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
@@ -942,7 +1037,9 @@ positional fn total(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
 positional fn reduced(l: &Lowered.Lowered, op: Core.Op, a: u32) -> u32 {
   let x = l.one(a)
   var all = l.lane(x, 0)
-  for k in 1..max(l.c.type(x).lanes, 1) { all = l.both(if op == .every then .bits_and else .bits_or, .proved, all, l.lane(x, k)) }
+  for k in 1..max(l.c.type(x).lanes, 1) {
+    all = l.both(if op == .every then .bits_and else .bits_or, .proved, all, l.lane(x, k))
+  }
   return all
 }
 

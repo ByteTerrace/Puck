@@ -2,8 +2,8 @@
 ///
 ///     where taken + 1 <= bag and result <= length(words)
 ///
-/// Each comparison is written as code of its own, in which the names stand for what a call hands over, and read as a sum
-/// ([Linear]): the one side less the other is at most 0. That is the claim ([Modules.Claim]), and `==` makes two.
+/// Each comparison is written as code of its own, in which the names stand for what a call hands over, and read as a
+/// sum ([Linear]): the one side less the other is at most 0. That is the claim ([Modules.Claim]), and `==` makes two.
 module Stating
 import Amounts
 import Bodies
@@ -110,9 +110,13 @@ positional fn read(
     return
   }
   let is_one = c.kind(one) == .Binary and Bodies.signed(c.own(one)).is_comparison() and c.own(one) != "!="
-  if is_one { compared(&c, one, one, whose, count, false) } else if c.kind(one) == .Number {
+  if is_one {
+    compared(&c, one, one, whose, count, false)
+  } else if c.kind(one) == .Number {
     c.tell(.T001, one, "A `where` needs a comparison, and `{}` is a number\nplaceholder: true", "", "")
-  } else { no_fact(&c, one) }
+  } else {
+    no_fact(&c, one)
+  }
   let _ = clause
 }
 
@@ -186,18 +190,23 @@ positional fn put(c: &Checking.Checking, sum: &Linear.Sum, ask: u32, whose: Whos
     if best.of == Modules.result { of_result = true }
     c.kept.push(&c.m.terms, best)
   }
-  if sum.is_far or sum.count > most_named or any(for one in sum.used() { one.times > most_times or one.times < -most_times }) {
+  if sum.is_far
+      or sum.count > most_named
+      or any(for one in sum.used() { one.times > most_times or one.times < -most_times }) {
     far(&c, ask)
     return false
   }
   let _ = d
-  c.kept.push(&c.m.claims, Modules.Claim(
-    terms = Spans.since(at = from, end = c.m.terms.count),
-    plus = sum.plus,
-    node = ask,
-    said = c.run(c.tree.text_of(ask)),
-    of_result = of_result,
-  ))
+  c.kept.push(
+    &c.m.claims,
+    Modules.Claim(
+      terms = Spans.since(at = from, end = c.m.terms.count),
+      plus = sum.plus,
+      node = ask,
+      said = c.run(c.tree.text_of(ask)),
+      of_result = of_result,
+    ),
+  )
   return true
 }
 
@@ -216,7 +225,9 @@ positional fn term_of(c: &Checking.Checking, term: Linear.Term, count: u32) -> M
   let of = if own.is == .atom then d.value(own.of) else own
   if of.is != .param or (of.of >= count and of.of != Modules.result) { return none }
   let is = c.row(own.type).is
-  if is.form != .plain or is.kind.bytes() > 8 or is.kind.is_float() or is.kind == .bool or is.kind == .ptr { return none }
+  if is.form != .plain or is.kind.bytes() > 8 or is.kind.is_float() or is.kind == .bool or is.kind == .ptr {
+    return none
+  }
   return Modules.Term(of = of.of, atom = if own.is == .atom then own.nth else 0, lane = term.lane, times = term.times)
 }
 
@@ -396,7 +407,9 @@ export positional fn of_struct(c: &Checking.Checking, node: u32, type: u32) -> u
   let first = c.m.terms.count
   var part = c.first(node)
   while part != nowhere bound nowhere {
-    if c.kind(part) == .Fact { read(&c, part, c.first(part), .members, u32(min(length(parts), 1 << 20))) else { far(&c, part) } }
+    if c.kind(part) == .Fact {
+      read(&c, part, c.first(part), .members, u32(min(length(parts), 1 << 20))) else { far(&c, part) }
+    }
     part = c.after(node, part)
   }
   let all = stack(Lists.List(Types.Part))
@@ -475,5 +488,6 @@ positional fn start_of(c: &Checking.Checking, part: Types.Part, atom: i256, lane
   let bytes = c.text(part.start)
   let nth = sat(at + (if lane > 0 then sat(u32(lane - 1)) else 0))
   let from: u32 = sat(nth * 32)
-  return if u64(from) + 32 > length(bytes) then Edges.End() else Edges.of(wrap(i256(Views.read_number(bytes, from, 32, 0u256))))
+  return if u64(from) + 32 > length(bytes) then Edges.End()
+      else Edges.of(wrap(i256(Views.read_number(bytes, from, 32, 0u256))))
 }

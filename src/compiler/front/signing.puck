@@ -1,8 +1,8 @@
 /// What each function takes and gives, and what it says of that. It is known of all of them before the first body is
 /// read, so that no call waits for the function that it calls.
 ///
-/// A function with a version for each type or number of lanes gets a row for each ([Modules.Function.first]), and each is
-/// read by itself, with what is true of its type.
+/// A function with a version for each type or number of lanes gets a row for each ([Modules.Function.first]), and each
+/// is read by itself, with what is true of its type.
 module Signing
 import Amounts
 import Asking
@@ -206,7 +206,12 @@ positional fn params(c: &Checking.Checking, f: &Modules.Function, node: u32) {
     })
     let what = c.meaning(name).means
     if is_twice or Naming.clashes(&c, name, what) {
-      Naming.taken(&c, c.tree.node(one).first, c.text(name), if is_twice then "a parameter" else Naming.means_word(what))
+      Naming.taken(
+        &c,
+        c.tree.node(one).first,
+        c.text(name),
+        if is_twice then "a parameter" else Naming.means_word(what),
+      )
     }
     let is_other = c.count(one) > 1
     let is_block = c.row(type).is.form == .behaviour and c.word(c.part(one, 1), 0) == "none"
@@ -240,7 +245,8 @@ positional fn kept(c: &Checking.Checking, f: &Modules.Function, type: u32, node:
     c.tell(
       if is_exported then .T036 else .T011,
       c.first(node),
-      if is_exported then "This type cannot cross between worlds\nhelp: Pass a value with no views or references.\nplaceholder: u32"
+      if is_exported
+          then "This type cannot cross between worlds\nhelp: Pass a value with no views or references.\nplaceholder: u32"
           else "A script cannot keep this type across a wait\nhelp: Pass a number or another value the state can hold.\nplaceholder: u32",
       "",
       "",
@@ -322,11 +328,7 @@ export positional fn shown(c: &Checking.Checking, type: u32, node: u32) {
 }
 
 // Whether whoever writes [type] writes [one] too. The members of a struct with a name are asked where that is declared.
-positional fn names(
-  c: &Checking.Checking,
-  type: u32,
-  one: u32,
-) -> bool depth Checking.most_nested bound greatest(u32) {
+positional fn names(c: &Checking.Checking, type: u32, one: u32) -> bool depth Checking.most_nested bound greatest(u32) {
   let is = c.row(type).is
   if type == one or Opens.is_one(&c, type, one) { return true }
   if is.of != 0 and (names(&c, is.of, one) else false) { return true }
@@ -380,7 +382,9 @@ positional fn says(c: &Checking.Checking, type: u32, open: u32) -> bool {
 positional fn extra(c: &Checking.Checking, f: Modules.Function) {
   if f.gives != 0 and c.row(f.gives).is.form != .maybe { return }
   let own = c.tree.node(f.node)
-  let token = first(for at in own.first..max(own.first, own.end) where c.tree.tokens.text(at) == "extra") else { return }
+  let token = first(for at in own.first..max(own.first, own.end) where c.tree.tokens.text(at) == "extra") else {
+    return
+  }
   c.tell_at(
     .T022,
     token,
@@ -402,13 +406,7 @@ positional fn unused(c: &Checking.Checking, f: Modules.Function) {
     var part = c.first(f.node)
     while part != nowhere bound nowhere {
       if c.kind(part) == .Where and Families.word_of(&c, part) == name {
-        c.tell(
-          .T040,
-          part,
-          "Neither a parameter nor the result of `{a}` says what `{b}` is",
-          c.text(f.name),
-          name,
-        )
+        c.tell(.T040, part, "Neither a parameter nor the result of `{a}` says what `{b}` is", c.text(f.name), name)
         Naming.instead(&c, part, "\nplaceholder: ")
       }
       part = c.after(f.node, part)
@@ -623,7 +621,11 @@ positional fn foreign(c: &Checking.Checking, at: u32, f: Modules.Function) {
       word,
       "",
     )
-    Naming.at_token(&c, sat(c.tree.node(all).first + 1), if by == .c then "\nplaceholder: win64" else "\nplaceholder: c")
+    Naming.at_token(
+      &c,
+      sat(c.tree.node(all).first + 1),
+      if by == .c then "\nplaceholder: win64" else "\nplaceholder: c",
+    )
     return
   }
   if is_variadic and by == .puck {

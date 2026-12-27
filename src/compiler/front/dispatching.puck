@@ -5,8 +5,8 @@
 ///     actions[at](m = &m)     // calls `actions'call`, which takes `at` and `m` and calls one of the three
 ///
 /// So each place in an element that has a function gets one that chooses, which no source writes. It is code like any
-/// other, with a call of each function that stands there: what these do to memory, whom they call and what a shader or a
-/// simulation may not do is known of a call of an element as of any call. Other modules call the one of this module.
+/// other, with a call of each function that stands there: what these do to memory, whom they call and what a shader or
+/// a simulation may not do is known of a call of an element as of any call. Other modules call the one of this module.
 ///
 /// In a constant such a place holds the number of one of [Modules.Module.functions].
 module Dispatching
@@ -47,18 +47,21 @@ export positional fn declare(c: &Checking.Checking, at: u32) {
       c.kept.push(&c.m.params, Modules.Param(name = part.name, type = part.type))
     }
     let name = Calling.chooser_name(&c, own.name, nth)
-    let row = c.kept.put(&c.m.functions, Modules.Function(
-      name = name,
-      node = own.node,
-      home = c.m.name,
-      role = .chosen,
-      marks = if own.is_exported then .exported else .none,
-      state = .begun,
-      params = Spans.since(at = from, end = c.m.params.count),
-      gives = is.of,
-      chooses = at,
-      nth = nth,
-    ))
+    let row = c.kept.put(
+      &c.m.functions,
+      Modules.Function(
+        name = name,
+        node = own.node,
+        home = c.m.name,
+        role = .chosen,
+        marks = if own.is_exported then .exported else .none,
+        state = .begun,
+        params = Spans.since(at = from, end = c.m.params.count),
+        gives = is.of,
+        chooses = at,
+        nth = nth,
+      ),
+    )
     c.mean(Modules.Meaning(name = name, means = .function, at = row, is_exported = own.is_exported))
     wrap(nth += 1)
   }

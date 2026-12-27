@@ -45,7 +45,8 @@ export enum Is {
   function      /// The function [Found.at], by its name.
   handed        /// The parameter [Found.at], which is a function.
   constant      /// The constant [Found.at], of which nothing was read yet.
-  made          /// A struct that lies nowhere yet and holds an array: its members are at [Checking.makings], [Found.at].
+  /// A struct that lies nowhere yet and holds an array: its members are at [Checking.makings], [Found.at].
+  made
 }
 
 /// What an expression gives, and its type.
@@ -69,8 +70,8 @@ export struct Found {
   is_owned: bool = false    /// Whether it is the state of another module, which only the functions of that change.
 }
 
-/// An argument of a call, or what stands for a member of a struct: where it is, what it gives, and that as its place has
-/// it. One that the source leaves out is [nowhere].
+/// An argument of a call, or what stands for a member of a struct: where it is, what it gives, and that as its place
+/// has it. One that the source leaves out is [nowhere].
 export struct Taken { node: u32 = nowhere value: u32 = nowhere found: Found = Found() }
 
 /// A struct whose members are worked out, and which only a place can take: a value for each, or what fills an array.
@@ -89,7 +90,9 @@ export struct Around { step: u32 = nowhere turn: u32 = nowhere is_block: bool = 
 export struct Until { node: u32 = nowhere over: u32 = nowhere }
 
 /// The number that the node [node] of a type is, which was worked out before the type was read ([Preparing]).
-export struct Worked { node: u32 = nowhere type: u32 = 0 is_there: bool = false number: Exacts.Number = Exacts.Number() }
+export struct Worked {
+  node: u32 = nowhere type: u32 = 0 is_there: bool = false number: Exacts.Number = Exacts.Number()
+}
 
 /// What says a name that a script keeps.
 export enum Declares {
@@ -502,8 +505,8 @@ export positional fn tell_at(c: &Checking, code: Said.Code, token: u32, say: [u8
   c.book.tell(code, at.start, at.end, say, first, second)
 }
 
-/// Notes a fault of the compiler itself at [node], which says nothing against the program: [why] is what went wrong. The
-/// first one stays.
+/// Notes a fault of the compiler itself at [node], which says nothing against the program: [why] is what went wrong.
+/// The first one stays.
 export positional fn stop(c: &Checking, node: u32, why: [u8]) {
   if c.m.stops != 0 { return }
   c.m.stops = c.run(why)

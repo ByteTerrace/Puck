@@ -1,5 +1,5 @@
-/// What a `where` leaves open: types, as `T in any`, numbers that types take, as `N in 1..=64`, and what a function has a
-/// version for each of: listed types, as `T in u32, u64`, and lanes, as `N in 2..=4`.
+/// What a `where` leaves open: types, as `T in any`, numbers that types take, as `N in 1..=64`, and what a function has
+/// a version for each of: listed types, as `T in u32, u64`, and lanes, as `N in 2..=4`.
 ///
 /// A name of these stands in [Checking.Checking.given] while the declaration is read.
 module Opening
@@ -25,7 +25,8 @@ export positional fn begin(c: &Checking.Checking, node: u32) -> u32 {
   var part = c.first(node)
   while part != nowhere bound nowhere {
     if c.kind(part) == .Where and all.count < most {
-      let type = if Families.is_range(&c, part) then (if Families.is_lanes(&c, node, part) then 0 else number(&c, part, all.count))
+      let type = if Families.is_range(&c, part)
+          then (if Families.is_lanes(&c, node, part) then 0 else number(&c, part, all.count))
           else open(&c, node, part, all.count)
       if type != 0 {
         c.work.push(&all, type)
@@ -171,13 +172,7 @@ positional fn twice(c: &Checking.Checking, part: u32, say: [u8]) {
 positional fn is_used(c: &Checking.Checking, node: u32, part: u32) {
   let word = Families.word_of(&c, part)
   if is_said(&c, node, word) { return }
-  c.tell(
-    .T040,
-    part,
-    "Neither a parameter nor the result of `{a}` says what `{b}` is",
-    c.tree.declared(node),
-    word,
-  )
+  c.tell(.T040, part, "Neither a parameter nor the result of `{a}` says what `{b}` is", c.tree.declared(node), word)
   let after = c.after(node, part)
   let at = c.tree.span(part)
   if c.word(part, 0) == "where" and after != nowhere and c.kind(after) == .Where {
@@ -194,7 +189,9 @@ export positional fn is_said(c: &Checking.Checking, node: u32, name: [u8]) -> bo
     let kind = c.kind(part)
     if kind == .Parameters {
       if any(for k in 0..c.count(part) { Families.is_in(&c, c.first(c.part(part, k)), name) }) { return true }
-    } else if Typing.is_type(kind) and Families.is_in(&c, part, name) { return true }
+    } else if Typing.is_type(kind) and Families.is_in(&c, part, name) {
+      return true
+    }
     part = c.after(node, part)
   }
   return false

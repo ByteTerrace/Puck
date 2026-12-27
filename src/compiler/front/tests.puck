@@ -1,9 +1,10 @@
 /// Which tests a module has. Behind a function or a constant stand its tests: a `property` or an `identity` for all
-/// values of what it takes, an `example`, and at last a `workload`, which says what usual calls are like. Each becomes a
-/// function ([Testing]).
+/// values of what it takes, an `example`, and at last a `workload`, which says what usual calls are like. Each becomes
+/// a function ([Testing]).
 ///
-/// A function with several versions has a `property` for each of them, but for those of `float32`, which is not the same
-/// on every machine. An open type is `u32` in a test: code that only moves its values cannot tell one type from another.
+/// A function with several versions has a `property` for each of them, but for those of `float32`, which is not the
+/// same on every machine. An open type is `u32` in a test: code that only moves its values cannot tell one type from
+/// another.
 module Tests
 import Amounts
 import Bodies
@@ -41,7 +42,9 @@ export positional fn all(c: &Checking.Checking, node: u32) {
   let own = stack(Owner())
   var one = c.first(node)
   while one != nowhere bound nowhere {
-    if c.kind(one) == .Example { test(&c, &own, one) } else {
+    if c.kind(one) == .Example {
+      test(&c, &own, one)
+    } else {
       own = Owner(node = one, function = function_of(&c, one))
     }
     one = c.after(node, one)
@@ -74,7 +77,9 @@ positional fn test(c: &Checking.Checking, own: &Owner, node: u32) {
       else if word == "property" then .property
       else if word == "identity" then .identity
       else .workload
-  if sort == .workload { timed(&c, &own, node) } else if own.workloads > 0 {
+  if sort == .workload {
+    timed(&c, &own, node)
+  } else if own.workloads > 0 {
     c.tell_at(
       .X001,
       c.tree.node(node).first,
@@ -136,7 +141,9 @@ positional fn made(c: &Checking.Checking, own: &Owner, node: u32, sort: Modules.
   var is_right = true
   while one != nowhere bound nowhere {
     let type = Typing.in_place(&c, Typing.said(&c, c.first(one), .parameter))
-    if not c.is_known(type) { is_right = false } else if not can_draw(&c, type, sort) {
+    if not c.is_known(type) {
+      is_right = false
+    } else if not can_draw(&c, type, sort) {
       undrawable(&c, node, one, type, sort)
       is_right = false
     }
@@ -225,7 +232,8 @@ export positional fn is_drawn(
   if is.form == .plain { return is_number(&c, type) or is.kind == .snorm16 }
   if is.form == .reference {
     let of = c.row(is.of).is
-    return of.form == .population or (of.form == .record and is.of != c.m.state and (is_drawn(&c, is.of, true) else false))
+    return of.form == .population
+        or (of.form == .record and is.of != c.m.state and (is_drawn(&c, is.of, true) else false))
   }
   if is.form == .population { return true }
   if is.form == .array { return lies and (is_drawn(&c, is.of, true) else false) }
@@ -234,7 +242,9 @@ export positional fn is_drawn(
     return all(for one in c.parts(type) { is_drawn(&c, one.type, lies) else false })
   }
   if is.form == .maybe { return (lies or c.row(is.of).is.form != .view) and (is_drawn(&c, is.of, lies) else false) }
-  if is.form == .choice { return all(for one in c.parts(type) where one.type != 0 { is_drawn(&c, one.type, true) else false }) }
+  if is.form == .choice {
+    return all(for one in c.parts(type) where one.type != 0 { is_drawn(&c, one.type, true) else false })
+  }
   if is.form != .view or lies or is.marks & (.writes | .one) != .none { return false }
   let count = if is.marks & .sized != .none then is.count else most_elements
   return u64(count) * c.row(is.of).bytes <= most_bytes and (is_drawn(&c, is.of, true) else false)

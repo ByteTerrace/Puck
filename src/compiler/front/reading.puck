@@ -164,7 +164,9 @@ export positional fn read_body(c: &Checking.Checking, at: u32) {
   }
   let d = &c.draft
   if not d.is_dead {
-    if f.gives == 0 or f.role == .script { d.give_back([]) } else {
+    if f.gives == 0 or f.role == .script {
+      d.give_back([])
+    } else {
       c.tell_at(
         .A007,
         c.tree.node(f.node).first,

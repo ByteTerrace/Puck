@@ -13,6 +13,8 @@ export positional fn made(
   let _ = length(found)
   let name = c.word(node, 0)
   let _ = own
-  if not c.shades { c.tell(.E006, node, "`{a}` needs a shader stage\nhelp: Use it inside a pass.\nplaceholder: 0", name, "") }
+  if not c.shades {
+    c.tell(.E006, node, "`{a}` needs a shader stage\nhelp: Use it inside a pass.\nplaceholder: 0", name, "")
+  }
   return c.broken()
 }

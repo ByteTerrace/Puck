@@ -128,7 +128,9 @@ positional fn follow(c: &Checking.Checking, m: &Marks, first: Item, to: &Lists.L
       if state == 1 and needs.items[k].sort != .body { circle(&c, needs.items[k], one.at) }
       if state == 0 and next == nowhere { next = k }
     }
-    if next != nowhere { open(&c, &m, needs.items[next] else Item(), &open_ones) } else {
+    if next != nowhere {
+      open(&c, &m, needs.items[next] else Item(), &open_ones)
+    } else {
       if let own = &open_ones.used()[last] { own.at = sat(own.at + 1) }
     }
   }

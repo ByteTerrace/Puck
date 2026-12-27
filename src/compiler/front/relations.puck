@@ -1,16 +1,16 @@
-/// What is known of the numbers of a function where a walk stands in it: between which numbers each lies, and which sums
-/// of several are at most 0.
+/// What is known of the numbers of a function where a walk stands in it: between which numbers each lies, and which
+/// sums of several are at most 0.
 ///
 /// An atom is a number that no step takes apart: what a load gives, a parameter, a quotient, a lane, or what lies at a
 /// place. Sums, differences and multiples of numbers are read from the code ([gather]), so `i + 1` needs no atom and no
 /// fact. A value never changes, so nothing has to be forgotten; what a condition says is taken back where its code ends
 /// ([go_back]).
 ///
-/// **A proof** asks how great a sum can be, and goes backwards. It takes one atom out of the sum, by a fact that says how
-/// great that is beside others, and asks the sum that is left, until the ranges alone say enough. That is the elimination
-/// of Fourier and Motzkin, on demand and one fact at a time, as ABCD asks for differences (Bodik, Gupta and Sarkar, 2000).
-/// All numbers are whole, so a sum is divided by what its factors have in common and rounded. The least of two is one of
-/// them: where a fact cannot say it the sum is asked for both, and is no more than the greater answer.
+/// **A proof** asks how great a sum can be, and goes backwards. It takes one atom out of the sum, by a fact that says
+/// how great that is beside others, and asks the sum that is left, until the ranges alone say enough. That is the
+/// elimination of Fourier and Motzkin, on demand and one fact at a time, as ABCD asks for differences (Bodik, Gupta and
+/// Sarkar, 2000). All numbers are whole, so a sum is divided by what its factors have in common and rounded. The least
+/// of two is one of them: where a fact cannot say it the sum is asked for both, and is no more than the greater answer.
 ///
 ///     goal: gone - i <= 0            // of `a[i - gone]` in `for i in gone..8`
 ///     fact: gone - i <= 0            // the counter begins there
@@ -347,7 +347,9 @@ positional fn follow(r: &Relations, fact: Fact, but: u32) {
     if least.is_far() { continue }
     // times * atom <= -least
     let room = least.turned()
-    if own.times > 0 { r.closer(own.atom, Bounds.up_to(floor(room, own.times))) } else {
+    if own.times > 0 {
+      r.closer(own.atom, Bounds.up_to(floor(room, own.times)))
+    } else {
       r.closer(own.atom, Bounds.from(floor(room, opposite(own.times)).turned()))
     }
   }
@@ -466,13 +468,7 @@ positional fn scaled(s: &Sum, times: i256, by: Edges.End) -> i256 {
   return made
 }
 
-positional fn gather(
-  r: &Relations,
-  s: &Sum,
-  value: u32,
-  lane: u32,
-  times: i256,
-) depth most_deep bound 4096 {
+positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256) depth most_deep bound 4096 {
   if times == 0 or s.is_far { return }
   let own = r.body.value(value)
   if own.is == .constant {
@@ -504,14 +500,20 @@ positional fn gather(
     }
     negate { gather(&r, &s, first, lane, opposite(times)) }
     multiply {
-      if let by = known(&r, second, lane) { gather(&r, &s, first, lane, scaled(&s, times, by)) } else if let by = known(&r, first, lane) {
+      if let by = known(&r, second, lane) {
+        gather(&r, &s, first, lane, scaled(&s, times, by))
+      } else if let by = known(&r, first, lane) {
         gather(&r, &s, second, lane, scaled(&s, times, by))
-      } else { atomic(&r, &s, value, lane, times) }
+      } else {
+        atomic(&r, &s, value, lane, times)
+      }
     }
     shift_left {
       let count = known(&r, second, 0) else Edges.of(-1)
       let by = count.near()
-      if by < 0 or by > 200 or lane != 0 { atomic(&r, &s, value, lane, times) } else {
+      if by < 0 or by > 200 or lane != 0 {
+        atomic(&r, &s, value, lane, times)
+      } else {
         gather(&r, &s, first, lane, scaled(&s, times, Edges.power(sat(u32(by)))))
       }
     }
@@ -522,15 +524,21 @@ positional fn gather(
       if lane == 0 { atomic(&r, &s, value, lane, times) } else { gather(&r, &s, r.body.read(step, lane - 1), 0, times) }
     }
     insert {
-      if lane == 0 { atomic(&r, &s, value, lane, times) } else if step.number == lane - 1 {
+      if lane == 0 {
+        atomic(&r, &s, value, lane, times)
+      } else if step.number == lane - 1 {
         gather(&r, &s, second, 0, times)
-      } else { gather(&r, &s, first, lane, times) }
+      } else {
+        gather(&r, &s, first, lane, times)
+      }
     }
     total {
       let from = r.body.value(first)
       let maker = if from.is == .result then r.body.step(from.of) else Core.Step()
       let lanes = if maker.op == .vector then min(maker.operands.count, 4) else step.number
-      if lanes == 0 or lane != 0 { atomic(&r, &s, value, lane, times) } else {
+      if lanes == 0 or lane != 0 {
+        atomic(&r, &s, value, lane, times)
+      } else {
         for k in 1..=min(lanes, 4) { gather(&r, &s, first, k, times) }
       }
     }
@@ -592,7 +600,10 @@ export positional fn learn(r: &Relations, s: &Sum) {
   for one in own.used() {
     let before = r.uses_of.get(one.atom) else nowhere
     r.room.push(&r.log, Undo(what = .use, atom = one.atom, other = before))
-    let _ = r.uses_of.set(index = one.atom, item = r.room.put(&r.uses, Use(fact = at, next = before, times = one.times)))
+    let _ = r.uses_of.set(
+      index = one.atom,
+      item = r.room.put(&r.uses, Use(fact = at, next = before, times = one.times)),
+    )
   }
   r.follow(fact, nowhere)
   r.settle()

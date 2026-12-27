@@ -3,8 +3,8 @@
 ///
 /// A population is a place with five parts ([Part]): a bit for each slot, the generation of each slot, a number that no
 /// other population has, the members, and how many populations were made in members. The name of a member has its slot,
-/// the generation of that when it was added, and the number of the population. `none` has zeros, and no member is called
-/// so, as generations begin with 1.
+/// the generation of that when it was added, and the number of the population. `none` has zeros, and no member is
+/// called so, as generations begin with 1.
 ///
 /// A loop takes the members that live when it begins, in the order of their slots:
 ///
@@ -55,10 +55,7 @@ export positional fn part_type(c: &Checking.Checking, type: u32, part: Part) -> 
 positional fn part_of(c: &Checking.Checking, at: Checking.Found, part: Part) -> u32 {
   let d = &c.draft
   let type = part_type(&c, at.type, part)
-  return d.pure(
-    Core.Step(op = .member, type = d.place_type(type, at.writes), number = u32(part)),
-    stack([at.value]),
-  )
+  return d.pure(Core.Step(op = .member, type = d.place_type(type, at.writes), number = u32(part)), stack([at.value]))
 }
 
 // A view of all elements of the part [part].
@@ -77,10 +74,7 @@ positional fn view_of(c: &Checking.Checking, at: Checking.Found, part: Part, wri
 positional fn element_of(c: &Checking.Checking, at: Checking.Found, part: Part, nth: u32) -> u32 {
   let d = &c.draft
   let of = c.row(part_type(&c, at.type, part)).is.of
-  return d.pure(
-    Core.Step(op = .element, type = d.place_type(of, at.writes)),
-    stack([part_of(&c, at, part), nth]),
-  )
+  return d.pure(Core.Step(op = .element, type = d.place_type(of, at.writes)), stack([part_of(&c, at, part), nth]))
 }
 
 /// The member in the slot [slot] of the population at [at].
@@ -149,10 +143,7 @@ export positional fn count(c: &Checking.Checking, at: Checking.Found, node: u32)
 // Has it known that [value] is below [end], which `Populations` sees to.
 positional fn assume_below(c: &Checking.Checking, value: u32, end: u32, node: u32) {
   let d = &c.draft
-  let asked = d.pure(
-    Core.Step(op = .less, type = c.plain(.bool)),
-    stack([value, d.number(c.plain(.u64), end)]),
-  )
+  let asked = d.pure(Core.Step(op = .less, type = c.plain(.bool)), stack([value, d.number(c.plain(.u64), end)]))
   let _ = d.put(Core.Step(op = .assume, node = node), stack([asked]))
 }
 
@@ -279,7 +270,9 @@ export positional fn coming(c: &Checking.Checking, at: Checking.Found, node: u32
 positional fn room_for(c: &Checking.Checking, at: Checking.Found, node: u32) -> u32 {
   let d = &c.draft
   let many = pools(&c, c.row(at.type).is.of) else 0
-  if many == 0 { return keep(&c, "allocate", stack([view_of(&c, at, .rows, true), view_of(&c, at, .ages, true)]), node) }
+  if many == 0 {
+    return keep(&c, "allocate", stack([view_of(&c, at, .rows, true), view_of(&c, at, .ages, true)]), node)
+  }
   let long = c.plain(.u64)
   let made = load(&c, part_of(&c, at, .made), long)
   let last = d.number(long, i256(greatest(u32)) - many)
@@ -356,7 +349,10 @@ positional fn numbered(
   }
   if row.is.form == .array {
     for nth in 0..row.is.count {
-      let one = d.pure(Core.Step(op = .element, type = d.place_type(row.is.of, true)), stack([there, d.number(long, nth)]))
+      let one = d.pure(
+        Core.Step(op = .element, type = d.place_type(row.is.of, true)),
+        stack([there, d.number(long, nth)]),
+      )
       numbered(&c, at, one, row.is.of) else { return }
     }
     return
@@ -426,7 +422,12 @@ export positional fn begin(
     let step = Core.Step(op = .loop, flags = .counts, type = word, node = node)
     own.outer = d.begin_loop(step, stack([d.number(word, 0), d.number(word, words)]), word, all.used())
     let i = d.counter(own.outer)
-    ends_unless(&c, own.outer, d.pure(Core.Step(op = .less, type = c.plain(.bool)), stack([i, d.number(word, words)])), node)
+    ends_unless(
+      &c,
+      own.outer,
+      d.pure(Core.Step(op = .less, type = c.plain(.bool)), stack([i, d.number(word, words)])),
+      node,
+    )
     base = d.pure(Core.Step(op = .multiply, type = word), stack([i, d.number(word, 64)]))
   }
   let first = load(&c, element_of(&c, at, .rows, if words > 1 then d.counter(own.outer) else d.number(word, 0)), long)
@@ -464,18 +465,12 @@ positional fn ends_unless(c: &Checking.Checking, at: u32, asked: u32, node: u32)
 }
 
 // Gives the member in [slot], which [name] names, the names at the tokens [names] and [second].
-positional fn named(
-  c: &Checking.Checking,
-  own: Round,
-  name: u32,
-  slot: u32,
-  names: u32,
-  second: u32,
-  node: u32,
-) {
+positional fn named(c: &Checking.Checking, own: Round, name: u32, slot: u32, names: u32, second: u32, node: u32) {
   let d = &c.draft
   let of = c.row(own.at.type).is.of
-  if second != nowhere { declare(&c, Draft.Local(node = node, type = Typing.names_of(&c, own.at.type), stands = .value, value = name), names) }
+  if second != nowhere {
+    declare(&c, Draft.Local(node = node, type = Typing.names_of(&c, own.at.type), stands = .value, value = name), names)
+  }
   let there = element_of(&c, own.at, .members, slot)
   let token = if second == nowhere then names else second
   // What holds an array stays where it is, as what a `&` asks for does.
@@ -623,7 +618,9 @@ positional fn can_move(c: &Checking.Checking, node: u32, type: u32) -> bool {
   } else if c.kind(callee) == .Select {
     let there = Typing.meant(&c, callee, 3)
     if there.means == .type { return false }
-    if there.means == .function { at = Calling.imported(&c, there.home, there.at) } else {
+    if there.means == .function {
+      at = Calling.imported(&c, there.home, there.at)
+    } else {
       let base = Calling.hint(&c, c.first(callee))
       if base == 0 { return true }
       let is = c.row(base).is
@@ -642,7 +639,11 @@ positional fn can_move(c: &Checking.Checking, node: u32, type: u32) -> bool {
 }
 
 // Whether who is given a value of [type] can remove members of the population [of].
-positional fn reaches(c: &Checking.Checking, type: u32, of: u32) -> bool depth Checking.most_nested bound greatest(u32) {
+positional fn reaches(
+  c: &Checking.Checking,
+  type: u32,
+  of: u32,
+) -> bool depth Checking.most_nested bound greatest(u32) {
   let is = c.row(type).is
   // What another module does with its state can reach the states of others.
   if is.form == .owner { return true }

@@ -86,13 +86,7 @@ export positional fn lanes_of(c: &Checking.Checking, part: u32) -> Lanes? {
   let end = number(&c, c.part(part, 1))
   let high = if c.tree.tokens.text(c.tree.node(first).end) == ".." then sat(end - 1) else end
   if low >= 1 and high <= most and low <= high { return Lanes(low = low, high = high) }
-  c.tell(
-    .T040,
-    part,
-    "Lane counts must form a nonempty range within `1..=4`\nhelp: Write its ends as numbers.",
-    "",
-    "",
-  )
+  c.tell(.T040, part, "Lane counts must form a nonempty range within `1..=4`\nhelp: Write its ends as numbers.", "", "")
   c.book.more(c.tree.span(first).start, c.tree.span(part).end, "\nplaceholder: 2..=3")
   return none
 }
@@ -120,14 +114,17 @@ export positional fn enter(c: &Checking.Checking, node: u32) {
     )
   }
   for k in lanes.low..=min(lanes.high, most) {
-    let at = c.kept.put(&c.m.declared, Modules.Declared(
-      name = name,
-      node = node,
-      sort = .record,
-      is_exported = c.tree.is_exported(node),
-      is_positional = c.tree.is_positional(node),
-      lanes = k,
-    ))
+    let at = c.kept.put(
+      &c.m.declared,
+      Modules.Declared(
+        name = name,
+        node = node,
+        sort = .record,
+        is_exported = c.tree.is_exported(node),
+        is_positional = c.tree.is_positional(node),
+        lanes = k,
+      ),
+    )
     if k > lanes.low { continue }
     c.mean(Modules.Meaning(name = name, means = .type, at = at, is_exported = c.tree.is_exported(node)))
   }

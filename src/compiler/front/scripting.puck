@@ -2,12 +2,12 @@
 ///
 ///     script rest() { wait 3 seconds phase = .working }     // the field `rest` of the state, with `due` and `at`
 ///
-/// The field says at which tick the script goes on, and in `at` where: `none` for one that does not run, `start` for one
-/// that begins with the next pass over the scripts, and then a variant for each `wait` ([Waiting]). A tick ends with a
-/// call for each script that is due.
+/// The field says at which tick the script goes on, and in `at` where: `none` for one that does not run, `start` for
+/// one that begins with the next pass over the scripts, and then a variant for each `wait` ([Waiting]). A tick ends
+/// with a call for each script that is due.
 ///
-/// The code of a script is one function in core, with a [Core.Op.wait] where the source waits. Behind that stands what is
-/// known there: the variables are what the state kept of them, and nothing else is as it was.
+/// The code of a script is one function in core, with a [Core.Op.wait] where the source waits. Behind that stands what
+/// is known there: the variables are what the state kept of them, and nothing else is as it was.
 module Scripting
 import Checking
 import Constants
@@ -335,16 +335,9 @@ export positional fn is_due(c: &Checking.Checking, script: Checking.Found) -> u3
   return c.draft.pure(Core.Step(op = .bits_and, type = c.plain(.bool)), stack([came, is_running(&c, script)]))
 }
 
-/// Has the script at [script] go on from the place [nth] at the tick [when], where it finds [held], the single values of
-/// what that keeps. If it ended, [gives] is what it returned, or [Checking.nowhere].
-export positional fn goes(
-  c: &Checking.Checking,
-  script: Checking.Found,
-  when: u32,
-  nth: u32,
-  held: [u32],
-  gives: u32,
-) {
+/// Has the script at [script] go on from the place [nth] at the tick [when], where it finds [held], the single values
+/// of what that keeps. If it ended, [gives] is what it returned, or [Checking.nowhere].
+export positional fn goes(c: &Checking.Checking, script: Checking.Found, when: u32, nth: u32, held: [u32], gives: u32) {
   let d = &c.draft
   Stirring.store(&c, Stirring.member_of(&c, script, Waiting.due).value, when)
   let at = Stirring.member_of(&c, script, Waiting.stands)
@@ -586,7 +579,12 @@ positional fn go_among(c: &Checking.Checking, t: Turn, at: Checking.Found, numbe
   let room = c.typed(Types.Type(form = .array, of = long, count = max(sat(rows * count), 1)))
   let turns = d.work(Core.Step(op = .stack, type = d.place_type(room, true)), [])
   let _ = d.put(Core.Step(op = .begin, flags = .made, type = room), stack([turns]))
-  let there_is = d.declare(Draft.Local(type = c.plain(.bool), stands = .value, value = d.number(c.plain(.bool), 0), changes = true))
+  let there_is = d.declare(Draft.Local(
+    type = c.plain(.bool),
+    stands = .value,
+    value = d.number(c.plain(.bool), 0),
+    changes = true,
+  ))
   let look = begin_turns(&c, rows, stack([there_is]))
   var nth = d.counter(look)
   let mark = Stirring.word(&c, at, d.add(d.number(long, rows), nth, long))
@@ -634,12 +632,15 @@ positional fn go_among(c: &Checking.Checking, t: Turn, at: Checking.Found, numbe
     let before = d.pure(Core.Step(op = .multiply, type = word), stack([one.slot, d.number(word, count)]))
     let which = d.add(number, d.add(before, d.number(word, k), word), word)
     let has = if count == 1 then nowhere
-        else Stirring.when(&c, Stirring.ask(
+        else Stirring.when(
           &c,
-          .unequal,
-          Stirring.both(&c, .bits_and, Stirring.load(&c, word_of(&c, turns, nth, count, k)), bit),
-          zero,
-        ))
+          Stirring.ask(
+            &c,
+            .unequal,
+            Stirring.both(&c, .bits_and, Stirring.load(&c, word_of(&c, turns, nth, count, k)), bit),
+            zero,
+          ),
+        )
     let script = script_in(&c, t, there)
     let stands = Stirring.ask(&c, .unequal, Stirring.due(&c, script), zero)
     let asked = d.pure(Core.Step(op = .bits_and, type = c.plain(.bool)), stack([is_due(&c, script), stands]))
@@ -656,7 +657,8 @@ positional fn go_among(c: &Checking.Checking, t: Turn, at: Checking.Found, numbe
 positional fn word_of(c: &Checking.Checking, turns: u32, nth: u32, count: u32, k: u32) -> u32 {
   let d = &c.draft
   let long = c.plain(.u64)
-  let start = if count == 1 then nth else d.pure(Core.Step(op = .multiply, type = long), stack([nth, d.number(long, count)]))
+  let start = if count == 1 then nth
+      else d.pure(Core.Step(op = .multiply, type = long), stack([nth, d.number(long, count)]))
   let step = Core.Step(op = .element, type = d.place_type(long, true))
   return d.pure(step, stack([turns, d.add(start, d.number(long, k), long)]))
 }
@@ -700,7 +702,12 @@ positional fn settled(c: &Checking.Checking, at: Checking.Found) {
   let row = Stirring.word(&c, at, nth)
   let before = Stirring.load(&c, row)
   let ready = Stirring.when(&c, has_come(&c, before))
-  let soonest = d.declare(Draft.Local(type = long, stands = .value, value = d.number(long, greatest(u64)), changes = true))
+  let soonest = d.declare(Draft.Local(
+    type = long,
+    stands = .value,
+    value = d.number(long, greatest(u64)),
+    changes = true,
+  ))
   let bits = begin_bits(&c, Stirring.load(&c, People.row_word(&c, at, nth)), nth, soonest)
   let all = stack(Lists.List(Checking.Found))
   Stirring.scripts_in(&c, slot_of(&c, at, bits.slot), &all)
@@ -720,8 +727,8 @@ positional fn settled(c: &Checking.Checking, at: Checking.Found) {
 
 // ---- In the script
 
-/// What has the script [own] whose code begins here: the state, or the struct that it goes on with. The names in front of
-/// its parameters stand for that, and for what names it in its population.
+/// What has the script [own] whose code begins here: the state, or the struct that it goes on with. The names in front
+/// of its parameters stand for that, and for what names it in its population.
 export positional fn whose(c: &Checking.Checking, own: Modules.Script) -> Checking.Found {
   let d = &c.draft
   let state = Checking.Found(is = .place, type = c.m.state, value = c.state, writes = true)
@@ -745,11 +752,17 @@ export positional fn whose(c: &Checking.Checking, own: Modules.Script) -> Checki
     // It is the only population that has one, so that the number of the struct is its slot.
     let type = Typing.said(&c, c.first(own.named), .parameter)
     let parts = c.parts(c.m.state)
-    let nth = first(for k in 0..u32(min(length(parts), 1 << 20)) where names_by(&c, parts[k].type, type)) else { return found }
+    let nth = first(for k in 0..u32(min(length(parts), 1 << 20)) where names_by(&c, parts[k].type, type)) else {
+      return found
+    }
     people = Stirring.member_of(&c, state, nth)
   }
   let type = Typing.names_of(&c, people.type)
-  declare(&c, own.named, Draft.Local(node = own.named, type = type, stands = .value, value = People.name_at(&c, people, slot)))
+  declare(
+    &c,
+    own.named,
+    Draft.Local(node = own.named, type = type, stands = .value, value = People.name_at(&c, people, slot)),
+  )
   return found
 }
 
@@ -777,9 +790,12 @@ export positional fn numbered(c: &Checking.Checking, type: u32) -> u32 {
 /// Tells that [node] names a script of the state where the state goes by a parameter. The whole call is [around].
 export positional fn in_function(c: &Checking.Checking, node: u32, around: u32) {
   let name = c.tree.text_of(node)
-  let own = first(for one in c.draft.locals.used() where one.type == c.m.state and one.stands == .place and not one.is_gone {
+  let own = first(for one in c.draft.locals.used() where one.type == c.m.state
+      and one.stands == .place
+      and not one.is_gone {
     c.text(one.name)
-  }) else ""
+  })
+      else ""
   if own == "" {
     c.tell(
       .N009,

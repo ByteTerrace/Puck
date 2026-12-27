@@ -34,10 +34,7 @@ export const slots: u32 = 64
 /// Whether a value of [type] holds a script.
 export positional fn waits(c: &Checking.Checking, type: u32) -> bool { return nested_waits(&c, type) else true }
 
-positional fn nested_waits(
-  c: &Checking.Checking,
-  type: u32,
-) -> bool depth Checking.most_nested bound greatest(u32) {
+positional fn nested_waits(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound greatest(u32) {
   let is = c.row(type).is
   if Waiting.is_script(&c, type) { return true }
   if is.form == .array or is.form == .population { return nested_waits(&c, is.of) else true }
@@ -85,10 +82,7 @@ export positional fn word(c: &Checking.Checking, at: Checking.Found, nth: u32) -
   let is_member = maker.op == .member and c.row(d.type_of(whole)).is.of == holder
   let step = Core.Step(op = .holder, type = d.place_type(holder, true), number = own, other = holder)
   let there = if is_member then whole else d.pure(step, stack([at.value]))
-  let place = d.pure(
-    Core.Step(op = .member, type = d.place_type(all[rows].type, true), number = rows),
-    stack([there]),
-  )
+  let place = d.pure(Core.Step(op = .member, type = d.place_type(all[rows].type, true), number = rows), stack([there]))
   let long = c.plain(.u64)
   let first = d.number(long, 2 * i256(before))
   return d.pure(Core.Step(op = .element, type = d.place_type(long, true)), stack([place, d.add(first, nth, long)]))
@@ -303,7 +297,8 @@ export positional fn stirred(c: &Checking.Checking, value: u32, type: u32) {
   if one.slot == nowhere { started(&c, value) } else { stir(&c, one.at, one.slot, one.there) }
 }
 
-/// Looks after a call that was given [value] for a parameter of the type [type]: it may have started what it could write.
+/// Looks after a call that was given [value] for a parameter of the type [type]: it may have started what it could
+/// write.
 export positional fn handed(c: &Checking.Checking, type: u32, value: u32) {
   let is = c.row(type).is
   let is_lent = is.form == .reference and is.marks & .one == .none

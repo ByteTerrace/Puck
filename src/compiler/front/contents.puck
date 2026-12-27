@@ -34,7 +34,8 @@ export enum Sort {
   address        /// What the address leads to that the atom [Spot.nth] is.
   unknown        /// Anything.
   member         /// The member [Spot.nth] of the struct at [Spot.of], or what a variant of an enum holds.
-  element        /// The element of the array at [Spot.of] with the number that the atom [Spot.index] is, and [Spot.plus].
+  /// The element of the array at [Spot.of] with the number that the atom [Spot.index] is, and [Spot.plus].
+  element
   atom           /// The single value [Spot.nth] of what lies at [Spot.of] and has no members.
 }
 
@@ -69,7 +70,7 @@ export struct Contents {
   spots: Lists.List(Spot)
   next: Lists.List(u32)     // The spot before it with the same hash.
   heads: &[u32]
-  of_value: Lists.List(u32) /// The spot that each value is, as a place, or [Core.nowhere] where none was found.
+  of_value: Lists.List(u32)  /// The spot that each value is, as a place, or [Core.nowhere] where none was found.
   log: Lists.List(Was)
   lent: Lists.List(bool)    /// Of each spot whether somebody else was given its address.
   held: Lists.List(Held)
@@ -306,9 +307,11 @@ positional fn is_own(c: &Contents, at: u32) -> bool {
 export positional fn known(c: &Contents, at: u32) -> u32 {
   if c.is_raw and not c.is_own(at) { return nowhere }
   let all = c.held.used()
-  return first(for k in 0..length(all) where all[length(all) - 1 - k].spot == at and not all[length(all) - 1 - k].is_over {
+  return first(for k in 0..length(all) where all[length(all) - 1 - k].spot == at
+      and not all[length(all) - 1 - k].is_over {
     all[length(all) - 1 - k].atom
-  }) else nowhere
+  })
+      else nowhere
 }
 
 /// Notes that the atom [atom] lies at the spot [at].

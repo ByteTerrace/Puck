@@ -1,5 +1,5 @@
-/// Gives each name that a module declares its row, before anything is read of what stands behind it. From here on a name
-/// means one thing in the whole module ([Checking.meaning]).
+/// Gives each name that a module declares its row, before anything is read of what stands behind it. From here on a
+/// name means one thing in the whole module ([Checking.meaning]).
 module Entering
 import Checking
 import Core
@@ -33,7 +33,9 @@ positional fn enter(c: &Checking.Checking, node: u32) {
     Struct {
       if Families.is_one(&c, node) { Families.enter(&c, node) } else { declared(&c, node, .record) }
     }
-    Enum { declared(&c, node, if c.word(node, if c.tree.is_exported(node) then 1 else 0) == "flags" then .flags else .choice) }
+    Enum {
+      declared(&c, node, if c.word(node, if c.tree.is_exported(node) then 1 else 0) == "flags" then .flags else .choice)
+    }
     State { state(&c, node) }
     Constant { constant(&c, node) }
     Function, InterfaceFunction { function(&c, node) }
@@ -67,7 +69,9 @@ positional fn enter(c: &Checking.Checking, node: u32) {
     Input { input(&c, node) }
     Pass {
       let name = named(&c, node)
-      if is_new(&c, name, node) { put(&c, name, .pass, c.kept.put(&c.m.passes, Modules.Pass(name = name, node = node)), node) }
+      if is_new(&c, name, node) {
+        put(&c, name, .pass, c.kept.put(&c.m.passes, Modules.Pass(name = name, node = node)), node)
+      }
     }
     else { }
   }
@@ -104,13 +108,7 @@ positional fn imported(c: &Checking.Checking, node: u32) {
   let name = c.name(node, 1)
   let at = c.module_named(name)
   if any(for one in c.m.sees.used() { one.name == name and one.is_imported }) {
-    c.tell(
-      .N002,
-      node,
-      "Redundant `import {a}`\nhelp: Remove the duplicate `import`.\nplaceholder: ",
-      c.text(name),
-      "",
-    )
+    c.tell(.N002, node, "Redundant `import {a}`\nhelp: Remove the duplicate `import`.\nplaceholder: ", c.text(name), "")
     return
   }
   if at == nowhere { Naming.missing_import(&c, node) }
@@ -147,12 +145,10 @@ positional fn state(c: &Checking.Checking, node: u32) {
     return
   }
   c.m.is_state_exported = c.tree.is_exported(node)
-  c.kept.push(&c.m.declared, Modules.Declared(
-    name = c.run("State"),
-    node = node,
-    sort = .state,
-    is_exported = c.tree.is_exported(node),
-  ))
+  c.kept.push(
+    &c.m.declared,
+    Modules.Declared(name = c.run("State"), node = node, sort = .state, is_exported = c.tree.is_exported(node)),
+  )
   var part = c.first(node)
   var nth: u32 = 0
   while part != nowhere bound nowhere {
@@ -238,7 +234,9 @@ positional fn floats(c: &Checking.Checking, node: u32) -> bool {
   let all = c.child(node, .Parameters)
   if all == nowhere { return false }
   let own = c.tree.node(all)
-  return any(for k in own.first..max(own.first, own.end) { Texts.starts_with(text = c.tree.tokens.text(k), front = "float32") })
+  return any(for k in own.first..max(own.first, own.end) {
+    Texts.starts_with(text = c.tree.tokens.text(k), front = "float32")
+  })
 }
 
 positional fn same_parameters(c: &Checking.Checking, first: u32, node: u32) {
@@ -283,19 +281,20 @@ positional fn block(c: &Checking.Checking, node: u32, role: Modules.Role, word: 
     return
   }
   let marks: Modules.Marks = if role == .entry then .exported | .positional else .none
-  c.kept.push(&c.m.functions, Modules.Function(
-    name = c.run(word),
-    node = node,
-    home = c.m.name,
-    role = role,
-    marks = marks,
-  ))
+  c.kept.push(
+    &c.m.functions,
+    Modules.Function(name = c.run(word), node = node, home = c.m.name, role = role, marks = marks),
+  )
 }
 
 positional fn input(c: &Checking.Checking, node: u32) {
   let name = named(&c, node)
   if not is_new(&c, name, node) { return }
-  c.mean(Modules.Meaning(name = name, means = .input, at = c.kept.put(&c.m.inputs, Modules.Input(name = name, node = node))))
+  c.mean(Modules.Meaning(
+    name = name,
+    means = .input,
+    at = c.kept.put(&c.m.inputs, Modules.Input(name = name, node = node)),
+  ))
 }
 
 // A script has a function that goes on with it, and a field of the state, or of the struct that each has one.
@@ -304,13 +303,10 @@ positional fn script(c: &Checking.Checking, node: u32) {
   let given = c.child(node, .Parameters)
   let first = if given == nowhere then nowhere else c.first(given)
   let led = led_by(&c, given, first)
-  let function = c.kept.put(&c.m.functions, Modules.Function(
-    name = name,
-    node = node,
-    home = c.m.name,
-    role = .script,
-    marks = marks_of(&c, node),
-  ))
+  let function = c.kept.put(
+    &c.m.functions,
+    Modules.Function(name = name, node = node, home = c.m.name, role = .script, marks = marks_of(&c, node)),
+  )
   let row = Modules.Script(
     name = name,
     node = node,

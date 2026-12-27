@@ -132,8 +132,15 @@ positional fn low_of(l: &Lowered, own: Core.Step, is_all: bool) -> Kinds.Kind {
   let is = l.plain(own.type)
   if not is.kind.is_integer() or is.lanes != 1 { return .none }
   if own.op == .wrap { return is.kind }
-  let passes = own.op == .add or own.op == .subtract or own.op == .multiply or own.op == .negate or own.op == .shift_left
-      or own.op == .bits_and or own.op == .bits_or or own.op == .bits_xor or own.op == .select
+  let passes = own.op == .add
+      or own.op == .subtract
+      or own.op == .multiply
+      or own.op == .negate
+      or own.op == .shift_left
+      or own.op == .bits_and
+      or own.op == .bits_or
+      or own.op == .bits_xor
+      or own.op == .select
   if not passes { return .none }
   if not is_all { return l.low[own.value] else .none }
   return l.class(own.value).kind
@@ -203,7 +210,8 @@ export positional fn class(l: &Lowered, v: u32) -> Pir.Type {
   if own.kind == .none or own.kind == .ptr or own.kind.is_float() { return own }
   if value.is == .constant {
     let at = l.range(v)
-    return if value.unit == 0 and at.within(Bounds.full(own.kind)) then own else Pir.vector(kind = kind_for(at, own.kind), lanes = own.lanes)
+    return if value.unit == 0 and at.within(Bounds.full(own.kind)) then own
+        else Pir.vector(kind = kind_for(at, own.kind), lanes = own.lanes)
   }
   if value.unit == 0 and not value.is_loose { return own }
   let low = l.low[v] else .none
@@ -223,7 +231,9 @@ export positional fn is_laned(l: &Lowered, v: u32) -> bool {
 // ---- Steps
 
 /// A value of [type] that nothing gives yet.
-export positional fn fresh(l: &Lowered, type: Pir.Type) -> u32 { return l.c.fresh(type, nowhere, "t.", l.c.values.count) }
+export positional fn fresh(l: &Lowered, type: Pir.Type) -> u32 {
+  return l.c.fresh(type, nowhere, "t.", l.c.values.count)
+}
 
 /// The same for the piece [nth] of what the source calls by the run [name], or for all of it for [nowhere].
 export positional fn named(l: &Lowered, type: Pir.Type, name: u32, nth: u32) -> u32 {
@@ -250,7 +260,8 @@ export positional fn put(l: &Lowered, row: Pir.Step, operands: [u32]) -> u32 {
   return l.c.append(row, operands, l.c.no_values(), l.region)
 }
 
-/// The constant whose lanes all have the bits [bits]. All constants stand at the beginning, so every step can read them.
+/// The constant whose lanes all have the bits [bits]. All constants stand at the beginning, so every step can read
+/// them.
 export positional fn constant(l: &Lowered, type: Pir.Type, bits: u128) -> u32 {
   let all = l.constants.used()
   for n in 0..min(length(all), 48) {
@@ -268,7 +279,9 @@ export positional fn number(l: &Lowered, type: Pir.Type, number: Edges.End) -> u
   return l.constant(type, Bounds.bits(type.kind, wrap(i256(number.bits()))))
 }
 
-export positional fn truth(l: &Lowered, is_so: bool) -> u32 { return l.constant(Pir.single(kind = .bool), if is_so then 1 else 0) }
+export positional fn truth(l: &Lowered, is_so: bool) -> u32 {
+  return l.constant(Pir.single(kind = .bool), if is_so then 1 else 0)
+}
 
 /// Zero, no address, or what does not hold.
 export positional fn zero(l: &Lowered, type: Pir.Type) -> u32 { return l.constant(type, 0) }
@@ -310,7 +323,9 @@ positional fn signed(bits: u128, kind: Kinds.Kind) -> Edges.End {
   return if is_below then Edges.of(i256(bits)).minus(Edges.power(clamp(size, 0, 255))) else Edges.of(i256(bits))
 }
 
-export positional fn of_one(l: &Lowered, op: Pir.Op, a: u32, type: Pir.Type) -> u32 { return l.give(Pir.Step(op = op), stack([a]), type) }
+export positional fn of_one(l: &Lowered, op: Pir.Op, a: u32, type: Pir.Type) -> u32 {
+  return l.give(Pir.Step(op = op), stack([a]), type)
+}
 
 /// The second of three if [cond] holds, else the third.
 export positional fn chosen(l: &Lowered, cond: u32, yes: u32, no: u32) -> u32 {
@@ -436,7 +451,9 @@ export positional fn one(l: &Lowered, v: u32) -> u32 {
 }
 
 /// The pieces of [v] if it stands whole, or as several.
-export positional fn run_of(l: &Lowered, v: u32) -> [u32] { return (l.runs[v] else Spans.Span()).of(l.pieces.used()) else [] }
+export positional fn run_of(l: &Lowered, v: u32) -> [u32] {
+  return (l.runs[v] else Spans.Span()).of(l.pieces.used()) else []
+}
 
 /// Has [x] be the value [v].
 export positional fn set(l: &Lowered, v: u32, x: u32) {
@@ -452,12 +469,17 @@ export positional fn set_place(l: &Lowered, v: u32, place: Place) {
 
 // Keeps what stands for the value [v], since something else will.
 positional fn binds(l: &Lowered, v: u32) {
-  let had = Bound(v = v, now = l.now[v] else nowhere, run = l.runs[v] else Spans.Span(), place = l.places[v] else Place())
+  let had = Bound(
+    v = v,
+    now = l.now[v] else nowhere,
+    run = l.runs[v] else Spans.Span(),
+    place = l.places[v] else Place(),
+  )
   l.c.room.push(&l.undone, had)
 }
 
-/// Has each value be what it was when [Lowered.undone] had [to] rows: where a region ends, what it gave the values of the
-/// core is of no use to the code behind it.
+/// Has each value be what it was when [Lowered.undone] had [to] rows: where a region ends, what it gave the values of
+/// the core is of no use to the code behind it.
 export positional fn ends(l: &Lowered, to: u32) {
   while l.undone.count > to bound greatest(u32) {
     let one = l.undone.pop() else { return }
@@ -533,7 +555,9 @@ positional fn takes(l: &Lowered, v: u32, spot: Spot, pieces: [u32]) {
 export positional fn read_spot(l: &Lowered, spot: Spot, pieces: [u32]) -> u32 {
   let piece = pieces[spot.piece] else { return l.zero(spot.type) }
   if not spot.in_words { return piece }
-  if spot.type.lanes <= 1 { return l.from_bits(l.bits_at(pieces, spot.piece, spot.bits, spot.type.kind), spot.type.kind) }
+  if spot.type.lanes <= 1 {
+    return l.from_bits(l.bits_at(pieces, spot.piece, spot.bits, spot.type.kind), spot.type.kind)
+  }
   let lanes = stack(Lists.List(u32))
   let size = 8 * u32(spot.type.kind.bytes())
   for k in 0..spot.type.lanes {
@@ -554,7 +578,10 @@ positional fn bits_at(l: &Lowered, pieces: [u32], nth: u32, bits: u32, kind: Kin
     return l.both(.bits_or, .proved, l.into(word, wide), high)
   }
   let moved = if bits == 0 then word else l.both(.shift_right, .proved, word, l.constant(type, bits))
-  let own: Kinds.Kind = if kind.bytes() == 1 then .u8 else if kind.bytes() == 2 then .u16 else if kind.bytes() == 4 then .u32 else .u64
+  let own: Kinds.Kind = if kind.bytes() == 1 then .u8
+      else if kind.bytes() == 2 then .u16
+      else if kind.bytes() == 4 then .u32
+      else .u64
   return if own == type.kind then moved else l.of_one(.wrap, moved, Pir.single(kind = own))
 }
 
@@ -573,8 +600,11 @@ export positional fn from_bits(l: &Lowered, x: u32, kind: Kinds.Kind) -> u32 {
 /// The bits of [x] as a number without a sign of as many.
 export positional fn to_bits(l: &Lowered, x: u32) -> u32 {
   let kind = l.c.type(x).kind
-  let word: Kinds.Kind = if kind.bytes() == 1 then .u8 else if kind.bytes() == 2 then .u16 else if kind.bytes() == 4 then .u32
-      else if kind.bytes() == 16 then .u128 else .u64
+  let word: Kinds.Kind = if kind.bytes() == 1 then .u8
+      else if kind.bytes() == 2 then .u16
+      else if kind.bytes() == 4 then .u32
+      else if kind.bytes() == 16 then .u128
+      else .u64
   if kind == word { return x }
   let to = Pir.single(kind = word)
   if kind == .bool { return l.of_truth(x, to) }
@@ -586,7 +616,8 @@ export positional fn to_bits(l: &Lowered, x: u32) -> u32 {
 // ---- Pieces
 
 /// Puts behind [to] the pieces of a value of the type [type], which lies so many bytes behind [at].
-export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(Piece)) depth Types.most_deep + 1 bound 1 << 20 {
+export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(Piece)) depth Types.most_deep
+    + 1 bound 1 << 20 {
   let row = l.row(type)
   let is = row.is
   let word = Pir.single(kind = .u64)
@@ -611,9 +642,14 @@ export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(
     choice {
       if row.traits & .holds != .none {
         if row.bytes <= 8 {
-          let kind: Kinds.Kind = if row.bytes == 1 then .u8 else if row.bytes == 2 then .u16 else if row.bytes == 4 then .u32 else .u64
+          let kind: Kinds.Kind = if row.bytes == 1 then .u8
+              else if row.bytes == 2 then .u16
+              else if row.bytes == 4 then .u32
+              else .u64
           l.c.room.push(&to, Piece(type = Pir.single(kind = kind), at = at))
-        } else { for k in 0..row.bytes / 8 { l.c.room.push(&to, Piece(type = word, at = sat(at + 8 * k))) } }
+        } else {
+          for k in 0..row.bytes / 8 { l.c.room.push(&to, Piece(type = word, at = sat(at + 8 * k))) }
+        }
         return
       }
     }
@@ -621,7 +657,9 @@ export positional fn pieces_of(l: &Lowered, type: u32, at: u32, to: &Lists.List(
   }
   let own = l.plain(type)
   if own.kind == .none { return }
-  if own.kind.bytes() == 32 { for k in 0..4u32 { l.c.room.push(&to, Piece(type = word, at = sat(at + 8 * k))) } } else {
+  if own.kind.bytes() == 32 {
+    for k in 0..4u32 { l.c.room.push(&to, Piece(type = word, at = sat(at + 8 * k))) }
+  } else {
     l.c.room.push(&to, Piece(type = own, at = at))
   }
 }
@@ -746,13 +784,8 @@ positional fn zeros(l: &Lowered, type: u32, to: &Lists.List(u32)) {
 }
 
 // Puts behind [to] the pieces of a value of [type] whose atoms are those of [atoms] from [at] on.
-positional fn gathers(
-  l: &Lowered,
-  type: u32,
-  atoms: [u32],
-  at: &Cursor,
-  to: &Lists.List(u32),
-) depth Types.most_deep + 1 bound 1 << 20 {
+positional fn gathers(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to: &Lists.List(u32)) depth Types.most_deep
+    + 1 bound 1 << 20 {
   let types = &l.types[0] else { return }
   let row = types.row(type)
   let is = row.is
@@ -774,7 +807,9 @@ positional fn gathers(
   let count: u32 = if is.form == .view and is.marks & .sized == .none then 2 else 1
   for nth in 0..count {
     let v = atoms[sat(at.at + nth)] else { return }
-    if l.type_at(v) != 0 { l.c.room.push(&to, l.one(v)) } else {
+    if l.type_at(v) != 0 {
+      l.c.room.push(&to, l.one(v))
+    } else {
       let own = if is.form == .view then Pir.single(kind = .u64) else l.plain(type)
       if own.kind.bytes() == 32 { l.c.room.push_all(&to, l.all_of(v)) } else { l.c.room.push(&to, l.as_type(v, own)) }
     }
@@ -783,13 +818,8 @@ positional fn gathers(
 }
 
 // The same for a value of the enum [type], whose atoms are which variant it is and all that any of them holds.
-positional fn gathers_one(
-  l: &Lowered,
-  type: u32,
-  atoms: [u32],
-  at: &Cursor,
-  to: &Lists.List(u32),
-) depth Types.most_deep + 1 bound 1 << 20 {
+positional fn gathers_one(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to: &Lists.List(u32)) depth Types.most_deep
+    + 1 bound 1 << 20 {
   let types = &l.types[0] else { return }
   let count = u32(min(length(types.atoms(type)), 1 << 20))
   let tag = atoms[at.at] else { return }
@@ -818,12 +848,17 @@ positional fn gathers_one(
     if parts[k].type != 0 { l.gathers(parts[k].type, atoms, &next, &inner) }
     let words = stack(Lists.List(u32))
     l.packs(type, k, inner.used(), &words)
-    if found == 0 { l.c.room.push_all(&to, words.used()) } else {
+    if found == 0 {
+      l.c.room.push_all(&to, words.used())
+    } else {
       // Whichever it is says which words count.
       let is_it = l.both(.equal, .proved, l.as_type(tag, Pir.single(kind = .u8)), l.number(Pir.single(kind = .u8), own))
       let begins = sat(to.count - words.count)
       for w in 0..words.count {
-        let _ = to.set(index = i64(begins) + w, item = l.chosen(is_it, words.get(w) else nowhere, to.get(i64(begins) + w) else nowhere))
+        let _ = to.set(
+          index = i64(begins) + w,
+          item = l.chosen(is_it, words.get(w) else nowhere, to.get(i64(begins) + w) else nowhere),
+        )
       }
     }
     wrap(found += 1)
@@ -905,7 +940,9 @@ export positional fn place_of(l: &Lowered, v: u32) -> Place {
 }
 
 /// The place [bytes] behind [from].
-export positional fn behind(from: Place, bytes: u32) -> Place { return Place(base = from.base, at = sat(from.at + bytes)) }
+export positional fn behind(from: Place, bytes: u32) -> Place {
+  return Place(base = from.base, at = sat(from.at + bytes))
+}
 
 /// Reads a number of [type] at [from].
 export positional fn read(l: &Lowered, type: Pir.Type, from: Place, traits: Pir.Traits) -> u32 {
@@ -941,7 +978,9 @@ export positional fn loads(l: &Lowered, v: u32, type: u32, from: Place, traits: 
     let spot = l.spot(type, one.nth)
     if spot.type.kind.bytes() == 32 {
       let words = stack(Lists.List(u32))
-      for k in 0..4 { l.c.room.push(&words, l.read(Pir.single(kind = .u64), behind(from, sat(spot.at + 8 * u32(k))), traits | .loose)) }
+      for k in 0..4 {
+        l.c.room.push(&words, l.read(Pir.single(kind = .u64), behind(from, sat(spot.at + 8 * u32(k))), traits | .loose))
+      }
       l.set_run(at, words.used())
     } else {
       let x = l.read(spot.type, behind(from, spot.at), traits | .loose)

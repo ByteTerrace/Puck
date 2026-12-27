@@ -1,6 +1,6 @@
 /// What a module declares: its names, types, constants and functions, and the code of these ([Core]). The checker fills
-/// the rows while it goes over the tree. Whoever imports the module reads them where they are, and so does whoever makes
-/// a program of it.
+/// the rows while it goes over the tree. Whoever imports the module reads them where they are, and so does whoever
+/// makes a program of it.
 ///
 /// All rows of a module lie in its own memory and name each other by their numbers. Types and names have the numbers of
 /// the one table of the process ([Types]).
@@ -19,7 +19,8 @@ const nowhere: u32 = greatest(u32)
 export enum Means {
   nothing
   type          /// The type [Meaning.at] of [Module.declared].
-  given         /// The type with the number [Meaning.at], which a declaration leaves open or a version has in its place.
+  /// The type with the number [Meaning.at], which a declaration leaves open or a version has in its place.
+  given
   lanes         /// So many lanes.
   constant      /// One of [Module.constants].
   function      /// One of [Module.functions].
@@ -205,7 +206,8 @@ export struct Input {
   is_number: bool = false   /// Whether it is a constant of the code of each instance,
   is_begun: bool = false    /// which the source itself gives a value.
   constant: u32 = nowhere   /// What it is without a world, in [Module.constants].
-  shows: u32 = 0            /// For an array of another world the type of what reading it gives, a view that may be none.
+  /// For an array of another world the type of what reading it gives, a view that may be none.
+  shows: u32 = 0
 }
 
 /// A source of random numbers.
@@ -273,7 +275,8 @@ export struct Module {
   sees: Lists.List(Seen)
   kept: Lists.List(Kept)
   core: Core.Rows
-  /// The numbers of constants. The address of a text or of numbers that a constant shows is where they begin in [bytes].
+  /// The numbers of constants. The address of a text or of numbers that a constant shows is where they begin in
+  /// [bytes].
   numbers: Lists.List(Edges.End)
   bytes: Lists.List(u8)
   exacts: Exacts.Room       /// The digits of constants without a type.
@@ -288,8 +291,8 @@ export struct Shown {
   is_raw: bool = false
 }
 
-/// What a proof asks of a module: what its functions say to those who call them, and its constants. The numbers of those
-/// of another module lie among the [others].
+/// What a proof asks of a module: what its functions say to those who call them, and its constants. The numbers of
+/// those of another module lie among the [others].
 export struct Heads {
   functions: [Function]
   params: [Param]

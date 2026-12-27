@@ -1,5 +1,5 @@
-/// What memory asks of a type and of a place: whether something can begin there by itself, whether it can be erased, and
-/// what gives room. Also what is told of loops, arms and variants that lack a part.
+/// What memory asks of a type and of a place: whether something can begin there by itself, whether it can be erased,
+/// and what gives room. Also what is told of loops, arms and variants that lack a part.
 module Rooms
 import Amounts
 import Checking
@@ -87,8 +87,8 @@ export positional fn is_source(c: &Checking.Checking, found: Checking.Found, nod
   return false
 }
 
-/// The type that [node] is where `stack(..)` makes room for one: a name, or a type with what it takes in brackets. It is
-/// 0 for a value, and that of a mistake if there is one, which is told.
+/// The type that [node] is where `stack(..)` makes room for one: a name, or a type with what it takes in brackets. It
+/// is 0 for a value, and that of a mistake if there is one, which is told.
 export positional fn type_to_make(c: &Checking.Checking, node: u32) -> u32 {
   let kind = c.kind(node)
   if Typing.is_type(kind) { return Typing.said(&c, node, .local) }
@@ -137,7 +137,8 @@ export positional fn no_type_there(c: &Checking.Checking, node: u32, one: u32) -
   c.tell(
     .T001,
     if one == nowhere then node else one,
-    if name == "size" then "`size` needs a type or what lies in memory" else "`{a}` needs a type here, as in `{a}(u32)`",
+    if name == "size" then "`size` needs a type or what lies in memory"
+        else "`{a}` needs a type here, as in `{a}(u32)`",
     name,
     "",
   )
@@ -149,13 +150,7 @@ export positional fn no_type_there(c: &Checking.Checking, node: u32, one: u32) -
 /// Tells that the `while` [node] says no bound.
 export positional fn unlimited(c: &Checking.Checking, node: u32) {
   let test = c.tree.span(c.first(node))
-  c.tell(
-    .R009,
-    c.first(node),
-    "A `while` needs a bound\nhelp: Name the most turns that the loop can take.",
-    "",
-    "",
-  )
+  c.tell(.R009, c.first(node), "A `while` needs a bound\nhelp: Name the most turns that the loop can take.", "", "")
   c.book.more(test.end, test.end, "\nplaceholder:  bound 64")
 }
 
@@ -257,12 +252,7 @@ export positional fn revealed(c: &Checking.Checking, node: u32, one: u32, found:
   var open = of
   open.marks = open.marks & ~(.secret | .follows)
   let shown = c.typed(open)
-  let type = if is.form != .view then shown else c.typed(Types.Type(
-    form = .view,
-    marks = is.marks & .sized,
-    of = shown,
-    count = is.count,
-    by = is.by,
-  ))
+  let type = if is.form != .view then shown
+      else c.typed(Types.Type(form = .view, marks = is.marks & .sized, of = shown, count = is.count, by = is.by))
   return Operators.value(&c, d.work(Core.Step(op = .reveal, type = type, node = node), stack([found.value])), type)
 }

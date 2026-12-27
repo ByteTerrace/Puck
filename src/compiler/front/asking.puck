@@ -1,6 +1,6 @@
 /// Questions to other worlds. A function that takes an `asker`, or an exported script, can be the type of an input of
-/// another module. That is a record then: whether a question waits, the last one, and the answer in the tick in which it
-/// comes.
+/// another module. That is a record then: whether a question waits, the last one, and the answer in the tick in which
+/// it comes.
 ///
 ///     export fn cast(own: &State, who: asker in 0..40, size: u32) -> u32 { ... }     // module Tide
 ///     input net: Tide.cast                                                           // in another one
@@ -129,7 +129,9 @@ export positional fn whole(c: &Checking.Checking, f: Modules.Function, all: u32,
         "",
         "",
       )
-    } else if not crosses(&c, param.type) { no_crossing(&c, param.node) }
+    } else if not crosses(&c, param.type) {
+      no_crossing(&c, param.node)
+    }
   }
   let _ = all
   let is = c.row(f.gives).is

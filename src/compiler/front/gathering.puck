@@ -1,5 +1,5 @@
-/// What the turns of a loop come to where one stands for a value, as in `sum(for b in boats where b.moored { b.cargo })`.
-/// The answer so far is a variable that no source names, and each turn that `where` picks has it stand for another
+/// What the turns of a loop come to where one stands for a value, as in `sum(for b in boats where b.moored { b.cargo
+/// })`. The answer so far is a variable that no source names, and each turn that `where` picks has it stand for another
 /// value. [Bodies] walks the loop.
 module Gathering
 import Builtins
@@ -30,13 +30,7 @@ export positional fn has_parts(
   let name = c.word(node, 0)
   let has_block = body != nowhere
   if has_block and way == .count {
-    c.tell(
-      .T018,
-      body,
-      "`count` takes no block\nhelp: Use `where` to choose what to count.\nplaceholder: ",
-      "",
-      "",
-    )
+    c.tell(.T018, body, "`count` takes no block\nhelp: Use `where` to choose what to count.\nplaceholder: ", "", "")
     return false
   }
   if has_block and way == .positions {
@@ -98,7 +92,9 @@ export positional fn no_position(c: &Checking.Checking, loop: u32, people: bool,
 /// Tells that no loop runs where the query [node] stands: in a constant or in a shader.
 export positional fn no_query(c: &Checking.Checking, node: u32) {
   let name = c.word(node, 0)
-  if c.shades { c.tell(.E003, node, "A shader cannot use {a}", c.kept.joined(["`", name, "`"]), "") } else {
+  if c.shades {
+    c.tell(.E003, node, "A shader cannot use {a}", c.kept.joined(["`", name, "`"]), "")
+  } else {
     c.tell(
       .E002,
       node,
@@ -222,17 +218,13 @@ export positional fn gathered(
   let d = &c.draft
   let at = if body == nowhere then node else body
   if found.is == .nothing {
-    c.tell(
-      .T022,
-      at,
-      "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0",
-      "",
-      "",
-    )
+    c.tell(.T022, at, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
     return c.broken()
   }
   if way == .any or way == .all {
-    let is_truth = found.is == .value and Operators.kind_of(&c, found.type) == .bool and Operators.lanes_of(&c, found.type) == 1
+    let is_truth = found.is == .value
+        and Operators.kind_of(&c, found.type) == .bool
+        and Operators.lanes_of(&c, found.type) == 1
     if is_truth { return found }
     Operators.mismatch(&c, found, c.plain(.bool), at)
     return c.broken()

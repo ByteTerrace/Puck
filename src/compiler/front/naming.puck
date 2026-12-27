@@ -229,13 +229,7 @@ export positional fn unknown_name(c: &Checking.Checking, node: u32, text: [u8]) 
   }
   let parent = c.tree.parent(node)
   if text == "own" and c.plays and c.kind(parent) == .Assign {
-    c.tell(
-      .N001,
-      node,
-      "Cannot find `own` in this scope\nhelp: Write `state = State()`.\nplaceholder: state",
-      "",
-      "",
-    )
+    c.tell(.N001, node, "Cannot find `own` in this scope\nhelp: Write `state = State()`.\nplaceholder: state", "", "")
     return
   }
   if text == "old" {
@@ -356,8 +350,8 @@ export positional fn no_module(c: &Checking.Checking, node: u32, text: [u8]) {
   )
 }
 
-/// The run of the names that the declaration [node] says it had before, or with [is_bare] of those of them whose payload
-/// is dropped.
+/// The run of the names that the declaration [node] says it had before, or with [is_bare] of those of them whose
+/// payload is dropped.
 export positional fn earlier(c: &Checking.Checking, node: u32, is_bare: bool) -> u32 {
   let lineage = c.child(node, .Lineage)
   if lineage == nowhere { return 0 }
@@ -522,13 +516,7 @@ export positional fn unreachable(c: &Checking.Checking, node: u32, text: [u8], w
     return
   }
   if own != "" {
-    c.tell(
-      .N009,
-      node,
-      "Function cannot access state field `{a}` directly\nhelp: Write `{b}.{a}`.",
-      text,
-      own,
-    )
+    c.tell(.N009, node, "Function cannot access state field `{a}` directly\nhelp: Write `{b}.{a}`.", text, own)
     before(&c, node, "\nsuggestion: {b}.")
     return
   }
@@ -600,7 +588,8 @@ export positional fn cannot_assign(c: &Checking.Checking, node: u32, own: Draft.
   if kind == .Let {
     let from = c.part(own.node, sat(c.count(own.node) - 1))
     let text = c.tree.text_of(from)
-    let is_there = c.kind(from) == .Element or (c.m.is_raw and c.kind(from) == .Invoke and c.row(own.type).is.form == .record)
+    let is_there = c.kind(from) == .Element
+        or (c.m.is_raw and c.kind(from) == .Invoke and c.row(own.type).is.form == .record)
     if c.kind(c.tree.parent(own.node)) == .If {
       c.tell(
         .N011,
@@ -752,13 +741,7 @@ export positional fn cannot_write(c: &Checking.Checking, node: u32, found: Check
       "",
     )
   } else if found.is != .place {
-    c.tell(
-      .N011,
-      line,
-      "Assignment target must be a state field, `var`, or memory location\nplaceholder: ",
-      "",
-      "",
-    )
+    c.tell(.N011, line, "Assignment target must be a state field, `var`, or memory location\nplaceholder: ", "", "")
     return
   } else if c.kind(root) == .Name and c.row(local_type(&c, root)).is.form == .record {
     c.tell(
@@ -891,7 +874,8 @@ export positional fn no_enum(c: &Checking.Checking, node: u32, type: u32) {
   c.tell(
     .T001,
     node,
-    if counts then "This place needs `{a}`, and `.{b}` is a variant of `{c}`\nhelp: Convert it.\nsuggestion: {a}({c}.{b})"
+    if counts
+        then "This place needs `{a}`, and `.{b}` is a variant of `{c}`\nhelp: Convert it.\nsuggestion: {a}({c}.{b})"
         else "This place needs `{a}`, and `.{b}` is a variant of an enum\nplaceholder: 0",
     Typing.told(&c, type),
     name,
@@ -1010,13 +994,7 @@ export positional fn shadowed(c: &Checking.Checking, callee: u32, type: u32, nam
 
 /// Tells that no function [name] goes on what [found] is, before the dot of [callee]. [has] says whether the module of
 /// its type has one of that name, which then does not take such a value first.
-export positional fn no_method(
-  c: &Checking.Checking,
-  callee: u32,
-  found: Checking.Found,
-  name: [u8],
-  has: bool,
-) {
+export positional fn no_method(c: &Checking.Checking, callee: u32, found: Checking.Found, name: [u8], has: bool) {
   let call = c.tree.parent(callee)
   let token = last_token(&c, callee)
   let is = c.row(found.type).is

@@ -106,15 +106,13 @@ export positional fn declared_by(c: &Checking.Checking, node: u32) -> Modules.De
   let own = m.declared.get(there.at) else { return none_there }
   let args = c.part(node, 1)
   // `List(memory = room)` makes a value, and its members say what it leaves open.
-  if (own.opens == 0 and own.lanes == 0) or c.count(args) == 0 or c.tree.own_token(c.first(args)) != none { return none_there }
+  if (own.opens == 0 and own.lanes == 0) or c.count(args) == 0 or c.tree.own_token(c.first(args)) != none {
+    return none_there
+  }
   return own
 }
 
-positional fn below(
-  c: &Checking.Checking,
-  node: u32,
-  at: Place,
-) -> u32 depth Checking.most_nested bound greatest(u32) {
+positional fn below(c: &Checking.Checking, node: u32, at: Place) -> u32 depth Checking.most_nested bound greatest(u32) {
   return nested_said(&c, node, at) else c.unknown
 }
 
@@ -368,7 +366,11 @@ positional fn no_secret(c: &Checking.Checking, node: u32, say: [u8]) -> u32 {
 }
 
 // The type that [node] says is a secret: `secret u8`, or `secret_as(B, u32)`, which is one if a `B` is.
-positional fn secret(c: &Checking.Checking, node: u32, at: Place) -> u32 depth Checking.most_nested bound greatest(u32) {
+positional fn secret(
+  c: &Checking.Checking,
+  node: u32,
+  at: Place,
+) -> u32 depth Checking.most_nested bound greatest(u32) {
   let follows = c.count(node) == 2
   let of = nested_said(&c, c.part(node, if follows then 1 else 0), .said) else c.unknown
   if not c.is_known(of) { return c.unknown }
@@ -517,7 +519,9 @@ positional fn named(c: &Checking.Checking, node: u32, at: Place) -> u32 depth Ch
     return asked(&c, node, what)
   }
   if words == 1 and given == 0 {
-    if first == Asking.word and what.means == .nothing and (at == .parameter or c.kind(c.tree.parent(node)) == .RangedType) {
+    if first == Asking.word
+        and what.means == .nothing
+        and (at == .parameter or c.kind(c.tree.parent(node)) == .RangedType) {
       return c.plain(.u32)
     }
     if what.means == .kind { return of_kind(&c, node, what.at) }
@@ -614,9 +618,12 @@ positional fn declared(
 
 // The struct of the family of [own] with as many lanes as [part] says, which [node] names.
 positional fn in_family(c: &Checking.Checking, node: u32, part: u32, own: Modules.Declared) -> u32 {
-  let what = if c.kind(part) == .Name or c.kind(part) == .NamedType then c.meaning(c.name(part, 0)) else Modules.Meaning()
+  let what = if c.kind(part) == .Name or c.kind(part) == .NamedType then c.meaning(c.name(part, 0))
+      else Modules.Meaning()
   let known = if what.means == .lanes then Constant() else (constant(&c, part, .none) else Constant())
-  let lanes = if what.means == .lanes then i256(what.at) else if known.is_there then c.m.exacts.end(known.number).near() else -1
+  let lanes = if what.means == .lanes then i256(what.at)
+      else if known.is_there then c.m.exacts.end(known.number).near()
+      else -1
   for k in 0..c.others_count() {
     let m = &c.home_of(k)[0] else { continue }
     if not any(for one in m.declared.used() { one.type == own.type and one.name == own.name }) { continue }
@@ -624,13 +631,7 @@ positional fn in_family(c: &Checking.Checking, node: u32, part: u32, own: Module
       if one.name == own.name and one.node == own.node and i256(one.lanes) == lanes { return one.type }
     }
   }
-  c.tell(
-    .T040,
-    node,
-    "Lane counts must form a nonempty range within `1..=4`\nhelp: Write its ends as numbers.",
-    "",
-    "",
-  )
+  c.tell(.T040, node, "Lane counts must form a nonempty range within `1..=4`\nhelp: Write its ends as numbers.", "", "")
   return c.unknown
 }
 
@@ -650,7 +651,8 @@ export positional fn given_in(c: &Checking.Checking, node: u32, args: u32, own: 
     let open = opens[k] else 0
     // What stands there was read as a value: a name of a type is one for all that.
     let type = if Amounts.is_one(&c, open) then 0 else type_in(&c, part)
-    all[k] = if type != 0 then fitting(&c, part, open, type) else (argument(&c, part, open, c.text(own.name)) else c.unknown)
+    all[k] = if type != 0 then fitting(&c, part, open, type)
+        else (argument(&c, part, open, c.text(own.name)) else c.unknown)
     if not c.is_known(all[k]) { return c.unknown }
   }
   return Opens.closed(&c, own.type, all, node)
@@ -677,7 +679,8 @@ positional fn argument(
   let _ = name
   if Amounts.is_one(&c, open) {
     // A type stands there where a number is due.
-    let what = if c.kind(node) == .Name or c.kind(node) == .NamedType then c.meaning(c.name(node, 0)).means else .nothing
+    let what = if c.kind(node) == .Name or c.kind(node) == .NamedType then c.meaning(c.name(node, 0)).means
+        else .nothing
     let is_given = what == .given and not Amounts.is_one(&c, c.meaning(c.name(node, 0)).at)
     if what == .kind or what == .type or is_given or (is_type(c.kind(node)) and c.kind(node) != .NamedType) {
       c.tell(.T040, node, "`{a}` is a number, and `{}` is a type", c.text(c.row(open).is.name), "")
@@ -736,7 +739,9 @@ positional fn arity(c: &Checking.Checking, node: u32, own: Modules.Declared, ope
   c.book.d = what
   let name = c.text(own.name)
   let many = c.kept.decimal(length(opens))
-  if given == 0 { c.tell(.T040, node, "`{a}` needs {b} {d}", name, many) } else if given == 1 {
+  if given == 0 {
+    c.tell(.T040, node, "`{a}` needs {b} {d}", name, many)
+  } else if given == 1 {
     c.tell(.T040, node, "`{a}` takes {b} {d}, but {c} is given", name, many)
   } else {
     c.tell(.T040, node, "`{a}` takes {b} {d}, but {c} are given", name, many)
@@ -769,7 +774,9 @@ export positional fn vector_named(c: &Checking.Checking, text: [u8]) -> u32? {
   if lanes.count == 0 { return none }
   let of = c.meaning(c.run(text[0..lanes.of] else ""))
   var is = Types.Type()
-  if of.means == .kind { is = c.row(c.plain(Kinds.nth(of.at) else .none)).is } else if of.means == .given {
+  if of.means == .kind {
+    is = c.row(c.plain(Kinds.nth(of.at) else .none)).is
+  } else if of.means == .given {
     is = c.row(of.at).is
   }
   let can = is.form == .plain and is.lanes == 1 and is.kind != .ptr and is.kind != .none and is.low == 0
@@ -932,7 +939,11 @@ positional fn nearest_in(c: &Checking.Checking, at: u32, text: [u8]) -> [u8] {
 
 // ---- Ranges
 
-positional fn ranged(c: &Checking.Checking, node: u32, at: Place) -> u32 depth Checking.most_nested bound greatest(u32) {
+positional fn ranged(
+  c: &Checking.Checking,
+  node: u32,
+  at: Place,
+) -> u32 depth Checking.most_nested bound greatest(u32) {
   let of = nested_said(&c, c.part(node, 0), if at == .result then .said else at) else c.unknown
   if not c.is_known(of) { return c.unknown }
   var own = c.row(of).is
@@ -1253,9 +1264,9 @@ positional fn amount_by(
   return if Amounts.is_one(&c, made) then made else 0
 }
 
-/// What the function that is declared at [node] gives, as a number made of those that it takes ([Amounts]), each of which
-/// is left open at its place: `(count + 63) / 64` of `fn words_for(count: u32) -> u32 { return (count + 63) / 64 }`. It
-/// is 0 for any function that does more than to return such a formula of unsigned whole numbers.
+/// What the function that is declared at [node] gives, as a number made of those that it takes ([Amounts]), each of
+/// which is left open at its place: `(count + 63) / 64` of `fn words_for(count: u32) -> u32 { return (count + 63) / 64
+/// }`. It is 0 for any function that does more than to return such a formula of unsigned whole numbers.
 export positional fn formula_of(c: &Checking.Checking, node: u32, params: [Modules.Param]) -> u32 {
   if c.kind(node) != .Function or c.child(node, .Where) != nowhere or length(params) == 0 { return 0 }
   let block = c.child(node, .Block)
@@ -1293,8 +1304,8 @@ export struct Constant {
   is_broken: bool = false   /// Whether something in it was told.
 }
 
-/// The number that [node] is if nothing but numbers, names of constants and operators stand in it, or `none`. Nothing is
-/// told of any other.
+/// The number that [node] is if nothing but numbers, names of constants and operators stand in it, or `none`. Nothing
+/// is told of any other.
 export positional fn quiet_constant(c: &Checking.Checking, node: u32) -> Constant? {
   if node == nowhere { return none }
   for at in node..c.tree.node(node).next {
@@ -1457,8 +1468,11 @@ positional fn called(
     let to = if what.means == .kind then c.plain(Kinds.nth(what.at) else .none) else what.at
     if not of.is_there or c.row(to).is.form != .plain { return if of.is_broken then of else none }
     let limits = c.limits(to)
-    let is_there = c.row(to).is.kind.is_integer() and r.is_whole(of.number) and Bounds.only(r.end(of.number)).within(limits)
-    return if is_there or c.row(to).is.kind.is_fixed() then Constant(number = of.number, type = to, is_there = true) else none
+    let is_there = c.row(to).is.kind.is_integer()
+        and r.is_whole(of.number)
+        and Bounds.only(r.end(of.number)).within(limits)
+    return if is_there or c.row(to).is.kind.is_fixed() then Constant(number = of.number, type = to, is_there = true)
+        else none
   }
   if what.means != .built_in { return none }
   if name == "bits" or name == "least" or name == "greatest" {
@@ -1514,7 +1528,8 @@ export positional fn type_in(c: &Checking.Checking, node: u32) -> u32 {
   if c.kind(node) == .Invoke and c.kind(c.part(node, 0)) == .Name and Kinds.is_beside(text = c.word(node, 0)) {
     let of = type_in_brackets(&c, c.first(c.part(c.part(node, 1), 0)))
     let is = c.row(of).is
-    let kind = Kinds.beside(text = c.word(node, 0), of = if is.form == .plain and is.lanes == 1 then is.kind else .none) else .none
+    let kind = Kinds.beside(text = c.word(node, 0), of = if is.form == .plain and is.lanes == 1 then is.kind else .none)
+        else .none
     return if kind == .none then 0 else c.plain(kind)
   }
   return type_in_brackets(&c, node)
@@ -1524,7 +1539,9 @@ export positional fn type_in(c: &Checking.Checking, node: u32) -> u32 {
 positional fn view_in_brackets(c: &Checking.Checking, node: u32) -> u32 {
   let writes = c.kind(node) == .Unary and c.own(node) == "&"
   let one = if writes then c.first(node) else node
-  if c.kind(one) == .ViewType { return if writes then view(&c, one, said(&c, c.first(one), .element), true) else said(&c, one, .said) }
+  if c.kind(one) == .ViewType {
+    return if writes then view(&c, one, said(&c, c.first(one), .element), true) else said(&c, one, .said)
+  }
   if c.kind(one) != .List or c.count(one) != 1 { return 0 }
   let of = type_by_name(&c, c.first(one))
   return if of == 0 then 0 else view(&c, one, of, writes)
@@ -1567,7 +1584,11 @@ export positional fn told(c: &Checking.Checking, type: u32) -> [u8] {
   return to.used()
 }
 
-positional fn write(c: &Checking.Checking, to: &Lists.List(u8), type: u32) depth Checking.most_nested bound greatest(u32) {
+positional fn write(
+  c: &Checking.Checking,
+  to: &Lists.List(u8),
+  type: u32,
+) depth Checking.most_nested bound greatest(u32) {
   let is = c.row(type).is
   let put = &to
   match is.form {
@@ -1589,7 +1610,9 @@ positional fn write(c: &Checking.Checking, to: &Lists.List(u8), type: u32) depth
       let by = Amounts.by(&c, type)
       if is.form == .array or is.form == .population or is.marks & .sized != .none {
         c.kept.push_all(&put, if is.form == .population then "; ..=" else "; ")
-        if length(by) == 1 { c.kept.push_all(&put, Amounts.text(&c, by[0])) } else {
+        if length(by) == 1 {
+          c.kept.push_all(&put, Amounts.text(&c, by[0]))
+        } else {
           c.kept.push_number(&put, is.count)
         }
       }

@@ -18,8 +18,8 @@
 /// takes its operands, and a construct what its ways give, as the numbers that they are, whichever steps each counts.
 ///
 /// **A struct is one value**, and so are a view, what may be none and what is one of several things. The single values
-/// that it is made of ([Types.atoms]) are values too, but only those that somebody asks for ([Maker.atom]). So reading a
-/// struct of forty members for two of them is one step and two atoms.
+/// that it is made of ([Types.atoms]) are values too, but only those that somebody asks for ([Maker.atom]). So reading
+/// a struct of forty members for two of them is one step and two atoms.
 ///
 /// **A place is a typed address.** A member and an element are found from the place that they lie in, and no byte is
 /// counted here. So who may write what is read from the way to a place, and code that leaves a type open is as any
@@ -93,7 +93,8 @@ export enum Op {
   some               /// or any.
   direction          /// The vector of length 1 that points the same way.
   // ---- Comparisons and choices
-  equal              /// Whether two values are the same: numbers, truth values, enums, structs, views by what they show.
+  /// Whether two values are the same: numbers, truth values, enums, structs, views by what they show.
+  equal
   unequal
   less
   at_most
@@ -118,8 +119,8 @@ export enum Op {
   text               /// The place of the bytes [Step.number] among the texts.
   table              /// The place of the constant [Step.number], whose elements can be shown.
   cell               /// The place of a cell.
-  /// The place of the state of the module, where `tick` and `begin` run. In `migrate` it is that of the state before for
-  /// a [Step.number] of 1.
+  /// The place of the state of the module, where `tick` and `begin` run. In `migrate` it is that of the state before
+  /// for a [Step.number] of 1.
   state
   input              /// The place of the input [Step.number], or that number itself if the world gives one.
   holder             /// The place of the struct [Step.other] whose member [Step.number] lies at a place.
@@ -172,8 +173,8 @@ export enum Op {
   fault              /// Ends the program with a message.
   /// Ends the tick of a script. When it goes on it does so behind this step, with nothing but what the state kept.
   wait
-  /// Goes on behind the [wait] with the [Step.number] that the operand is, or behind this step for the number 1. For any
-  /// other the function has nothing to do.
+  /// Goes on behind the [wait] with the [Step.number] that the operand is, or behind this step for the number 1. For
+  /// any other the function has nothing to do.
   goes_on
   // ---- Shaders
   shade              /// A step that only a shader has, by its number among those of [Pir.Op].
@@ -213,8 +214,8 @@ export positional fn holds(op: Op, kind: Kinds.Kind) -> Holds {
     load, read, read_acquire, exchange, look_up, input, reveal, draw { .always }
     call, call_block, call_at, call_host, play, machine, shade, sample { .always }
     // Values of several, whose parts were asked one by one, and places.
-    make, variant, member, element, whole, holding, stack, stack_many, text, table, cell, state, holder, room, pack, offset,
-        address, place_at {
+    make, variant, member, element, whole, holding, stack, stack_many, text, table, cell, state, holder, room, pack,
+        offset, address, place_at {
       .always
     }
     // Of a construct the ways out of it say it.
@@ -260,7 +261,8 @@ export enum Check {
   /// What the function [Step.other] asks in its clause [Step.number] holds for the operands. [Step.type] is no type but
   /// the run with those that the call gives for what the function leaves open.
   claim
-  keeps              /// What the `where` of the struct [Step.type] says in its clause [Step.number] holds for the value.
+  /// What the `where` of the struct [Step.type] says in its clause [Step.number] holds for the value.
+  keeps
   widens             /// The low bits of the first are what the wider type would have.
   scales             /// All of a formula fits 256 bits.
   whole_steps        /// Both fall on whole steps of the type.
@@ -351,8 +353,8 @@ export struct Region {
   beside: u32 = 0         /// The next region of the same step, or 0.
 }
 
-/// The numbers for which an arm of a [Op.choose] runs: from [low] to [high]. The last arm takes all that no other has if
-/// it [is_rest].
+/// The numbers for which an arm of a [Op.choose] runs: from [low] to [high]. The last arm takes all that no other has
+/// if it [is_rest].
 export struct Way {
   region: u32 = 0
   low: Edges.End = Edges.End()
@@ -364,8 +366,8 @@ export struct Way {
 /// What a call hands over for a parameter that is a function.
 export enum Hands { nothing block function param }
 
-/// What a call hands over for one: the region of a block, the number of a function or that of a parameter that is handed
-/// on. The [types] are those that a function by its name leaves open.
+/// What a call hands over for one: the region of a block, the number of a function or that of a parameter that is
+/// handed on. The [types] are those that a function by its name leaves open.
 export struct Handed { is: Hands = .nothing number: u32 = 0 types: u32 = 0 }
 
 /// A variable that has another value where a way leaves a construct than where that began.

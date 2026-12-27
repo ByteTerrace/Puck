@@ -5,9 +5,9 @@
 ///       while true { wait 1 second  n = wrap(n + least) }     // `at` is `seconds_1_of_1`, which holds `least` and `n`
 ///     }
 ///
-/// Whoever goes on behind a `wait` finds there what a statement behind it can still read, also in another turn of a loop
-/// around it. The variant for the `wait` holds that. Its name comes from the words of the `wait` alone, so another time
-/// is no other place, and neither is another line. All of this follows from the text and the types that it names,
+/// Whoever goes on behind a `wait` finds there what a statement behind it can still read, also in another turn of a
+/// loop around it. The variant for the `wait` holds that. Its name comes from the words of the `wait` alone, so another
+/// time is no other place, and neither is another line. All of this follows from the text and the types that it names,
 /// before any body is read.
 module Waiting
 import Bounds
@@ -41,8 +41,8 @@ export const suffix: [u8] = "'script"
 /// What the member with the answer is called.
 export const answer_name: [u8] = "answer"
 
-/// The name of a variable that holds the tick at which a `wait` inside an `until` is over. Such a script goes on in each
-/// tick, to ask whether the `until` is.
+/// The name of a variable that holds the tick at which a `wait` inside an `until` is over. Such a script goes on in
+/// each tick, to ask whether the `until` is.
 export const wakes: [u8] = "'wake"
 
 // How the name of the tick begins at which an `until` ends that says a time. Behind it stands how many are around it.
@@ -221,9 +221,12 @@ positional fn deadline(c: &Checking.Checking, script: u32, node: u32) {
 /// The name of the variable that holds when the `until` [node] of the script [own] ends, which says a time.
 export positional fn deadline_at(c: &Checking.Checking, own: Modules.Script, node: u32) -> u32 {
   let wake = c.run(wakes)
-  return first(for one in own.scope.each(c.scopes.used()) where one.node == node and one.sort == .tick and one.name != wake {
+  return first(for one in own.scope.each(c.scopes.used()) where one.node == node
+      and one.sort == .tick
+      and one.name != wake {
     one.name
-  }) else 0
+  })
+      else 0
 }
 
 // In how many bodies of `until`s the node [node] stands.
@@ -388,7 +391,9 @@ export positional fn field(c: &Checking.Checking, nth: u32) -> Types.Part {
   let places = stack(Lists.List(Types.Part))
   c.work.push(&places, Types.Part(name = c.run("none"), number = c.limit(Edges.of(idle))))
   let fields = stack(Lists.List(Types.Part))
-  for param in f.params.each(c.m.params.used()) { c.work.push(&fields, Types.Part(name = param.name, type = param.type)) }
+  for param in f.params.each(c.m.params.used()) {
+    c.work.push(&fields, Types.Part(name = param.name, type = param.type))
+  }
   c.work.push(&places, holding(&c, c.run("start"), c.limit(Edges.of(begins)), fields.used()))
   for k in 0..own.waits.count {
     let stand = c.rests.get(i64(own.waits.at) + k) else Checking.Stand()
@@ -410,7 +415,10 @@ export positional fn field(c: &Checking.Checking, nth: u32) -> Types.Part {
     Types.Part(name = c.run("due"), type = c.plain(.u64)),
     Types.Part(name = c.run("at"), type = choice),
     // None is an answer too, if the script says so.
-    Types.Part(name = c.run(answer_name), type = if f.gives == 0 then 0 else c.typed(Types.Type(form = .maybe, of = f.gives)))
+    Types.Part(
+      name = c.run(answer_name),
+      type = if f.gives == 0 then 0 else c.typed(Types.Type(form = .maybe, of = f.gives)),
+    )
   ])
   let type = c.typed(Types.Type(
     form = .record,

@@ -52,7 +52,9 @@ export positional fn type(c: &Checking.Checking, at: u32) {
 
 positional fn record(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
   let node = own.node
-  if own.lanes == 0 { own.opens = Opening.begin(&c, node) } else {
+  if own.lanes == 0 {
+    own.opens = Opening.begin(&c, node)
+  } else {
     Opening.give(&c, c.run(Families.word_of(&c, c.child(node, .Where))), .lanes, own.lanes)
   }
   let parts = stack(Lists.List(Types.Part))
@@ -254,7 +256,12 @@ positional fn state(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
   if c.kind(node) != .State {
     if not Scripting.members(&c, 0, node, &parts) { return 0 }
     let types = &c.types[0] else { return 0 }
-    return c.typed(Types.Type(form = .record, name = own.name, home = c.m.name, parts = types.enter_parts(parts.used())))
+    return c.typed(Types.Type(
+      form = .record,
+      name = own.name,
+      home = c.m.name,
+      parts = types.enter_parts(parts.used()),
+    ))
   }
   if not members(&c, node, .Field, &parts) { return 0 }
   var part = c.first(node)
@@ -318,7 +325,8 @@ positional fn field(c: &Checking.Checking, node: u32, own: Types.Part) {
   }
   if own.start != 0 or begun(&c, node) != nowhere { return }
   let is_array = row.is.form == .array
-  let can = if is_array then row.traits & .can_start != .none and not is_unsaid(&c, row.is.of) else row.traits & .begins != .none
+  let can = if is_array then row.traits & .can_start != .none and not is_unsaid(&c, row.is.of)
+      else row.traits & .begins != .none
   if can or row.is.form == .population or (row.traits & .in_place != .none and not is_unsaid(&c, own.type)) { return }
   if is_array {
     let of = c.first(c.first(node))
@@ -347,10 +355,7 @@ positional fn field(c: &Checking.Checking, node: u32, own: Types.Part) {
 // which somebody has to say with which variant it begins.
 positional fn is_unsaid(c: &Checking.Checking, type: u32) -> bool { return nested_unsaid(&c, type) else true }
 
-positional fn nested_unsaid(
-  c: &Checking.Checking,
-  type: u32,
-) -> bool depth Checking.most_nested bound greatest(u32) {
+positional fn nested_unsaid(c: &Checking.Checking, type: u32) -> bool depth Checking.most_nested bound greatest(u32) {
   let row = c.row(type)
   let is = row.is
   if is.form == .array { return nested_unsaid(&c, is.of) else true }
@@ -396,7 +401,9 @@ positional fn choice(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
     if is_gone or c.kind(part) == .EnumValue {
       if is_gone and not is_set { retired_variant(&c, part) }
       let one = variant(&c, part, if counts then kind else 0, all.count)
-      if one.number == 0 { is_right = false } else if is_twice(&c, node, part, one, all.used(), gone.used(), counts) {
+      if one.number == 0 {
+        is_right = false
+      } else if is_twice(&c, node, part, one, all.used(), gone.used(), counts) {
         is_right = false
       }
       if is_gone { put(&c, &gone, one) } else { put(&c, &all, one) }
@@ -410,7 +417,13 @@ positional fn choice(c: &Checking.Checking, own: &Modules.Declared) -> u32 {
     return 0
   }
   if not counts and all.count > 256 {
-    c.tell(.T010, node, "An enum without numbers has at most 256 variants\nhelp: Give it an integer type and each variant a number.", "", "")
+    c.tell(
+      .T010,
+      node,
+      "An enum without numbers has at most 256 variants\nhelp: Give it an integer type and each variant a number.",
+      "",
+      "",
+    )
     return 0
   }
   let types = &c.types[0] else { return 0 }
@@ -538,7 +551,8 @@ positional fn is_twice(
   counts: bool,
 ) -> bool {
   let same_name = any(for it in used where it.name == one.name)
-  let same_number = any(for it in used where it.number == one.number) or any(for it in gone where it.number == one.number)
+  let same_number = any(for it in used where it.number == one.number)
+      or any(for it in gone where it.number == one.number)
   if not same_name and not same_number { return false }
   let token = sat(c.tree.node(part).first + (if c.kind(part) == .Retired then 1 else 0))
   if same_name or c.kind(part) == .Retired or not counts {

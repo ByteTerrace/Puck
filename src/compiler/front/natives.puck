@@ -52,7 +52,12 @@ export positional fn made(
     }
     stamp, cycles {
       let type = c.plain(.u64)
-      let step = Core.Step(op = .machine, type = type, number = u32(u8(own.op)), other = if own.does == .cycles then 2 else 0)
+      let step = Core.Step(
+        op = .machine,
+        type = type,
+        number = u32(u8(own.op)),
+        other = if own.does == .cycles then 2 else 0,
+      )
       return Operators.value(&c, c.draft.work(step, []), type)
     }
     else { return c.broken() }
@@ -89,19 +94,23 @@ positional fn extreme(
   let op: Core.Op = if own.op == .least then .least else .greatest
   var all = found_at(&c, taken, 0)
   for k in 1..length(taken) {
-    all = Operators.arithmetic(&c, op, all, taken[k].found, node, node_at(taken, 0, node), node_at(taken, k, node), want)
+    all = Operators.arithmetic(
+      &c,
+      op,
+      all,
+      taken[k].found,
+      node,
+      node_at(taken, 0, node),
+      node_at(taken, k, node),
+      want,
+    )
     if all.is == .broken { return all }
   }
   return all
 }
 
 // `clamp(x, a, b)`, or `clamp(x)` between the ends of the place.
-positional fn clamped(
-  c: &Checking.Checking,
-  taken: [Checking.Taken],
-  node: u32,
-  want: u32,
-) -> Checking.Found {
+positional fn clamped(c: &Checking.Checking, taken: [Checking.Taken], node: u32, want: u32) -> Checking.Found {
   let d = &c.draft
   let x = found_at(&c, taken, 0)
   let at = node_at(taken, 0, node)
@@ -134,18 +143,18 @@ positional fn clamped(
 }
 
 // Asks that the end [low] of a `clamp` is at most the end [high].
-positional fn ordered(c: &Checking.Checking, low: Checking.Found, high: Checking.Found, all: Checking.Found, node: u32) {
+positional fn ordered(
+  c: &Checking.Checking,
+  low: Checking.Found,
+  high: Checking.Found,
+  all: Checking.Found,
+  node: u32,
+) {
   let r = &c.m.exacts
   if let one = Operators.known(&c, low) {
     if let other = Operators.known(&c, high) {
       if r.compare(one, other) <= 0 { return }
-      c.tell(
-        .R006,
-        node,
-        "The lower bound of `clamp` exceeds the upper bound\nhelp: Put the bounds in order.",
-        "",
-        "",
-      )
+      c.tell(.R006, node, "The lower bound of `clamp` exceeds the upper bound\nhelp: Put the bounds in order.", "", "")
       return
     }
   }
@@ -153,7 +162,8 @@ positional fn ordered(c: &Checking.Checking, low: Checking.Found, high: Checking
   let ends = stack([low, high])
   let values = stack([u32; 2])
   for k in 0..2 {
-    values[k] = if ends[k].is == .exact then Operators.number_beside(&c, ends[k].exact, Operators.spread(&c, all.type, 1), false, node)
+    values[k] = if ends[k].is == .exact
+        then Operators.number_beside(&c, ends[k].exact, Operators.spread(&c, all.type, 1), false, node)
         else ends[k].value
     if values[k] == nowhere { return }
   }
@@ -161,13 +171,7 @@ positional fn ordered(c: &Checking.Checking, low: Checking.Found, high: Checking
 }
 
 // `clamp(x)`: the nearest number that the type [want] of the place has.
-positional fn within_place(
-  c: &Checking.Checking,
-  x: Checking.Found,
-  want: u32,
-  node: u32,
-  at: u32,
-) -> Checking.Found {
+positional fn within_place(c: &Checking.Checking, x: Checking.Found, want: u32, node: u32, at: u32) -> Checking.Found {
   let d = &c.draft
   let limits = c.limits(want)
   let base = Operators.bare(&c, want)
@@ -259,7 +263,13 @@ positional fn needs_width(c: &Checking.Checking, node: u32, x: u32) -> Checking.
 
 positional fn no_whole(c: &Checking.Checking, found: Checking.Found, x: u32) -> Checking.Found {
   if Operators.lanes_of(&c, found.type) > 1 {
-    c.tell(.T001, x, "This function takes one number, not a vector\nhelp: Call it for each lane.\nplaceholder: 0", "", "")
+    c.tell(
+      .T001,
+      x,
+      "This function takes one number, not a vector\nhelp: Call it for each lane.\nplaceholder: 0",
+      "",
+      "",
+    )
     return c.broken()
   }
   if Operators.is_number(&c, found, x) {
@@ -367,13 +377,21 @@ positional fn turned(
     // A bare number has the type of the count.
     let at = Operators.constant_in(&c, a.exact, Operators.bare(&c, b.type), x)
     if at == nowhere { return c.broken() }
-    let all = stack([Checking.Taken(node = x, found = Operators.value(&c, at, Operators.bare(&c, b.type))), Checking.Taken(node = y, found = b)])
+    let all = stack([
+      Checking.Taken(node = x, found = Operators.value(&c, at, Operators.bare(&c, b.type))),
+      Checking.Taken(node = y, found = b)
+    ])
     return turned_by(&c, own, all, node)
   }
   return turned_by(&c, own, taken, node)
 }
 
-positional fn turned_by(c: &Checking.Checking, own: Builtins.BuiltIn, taken: [Checking.Taken], node: u32) -> Checking.Found {
+positional fn turned_by(
+  c: &Checking.Checking,
+  own: Builtins.BuiltIn,
+  taken: [Checking.Taken],
+  node: u32,
+) -> Checking.Found {
   let a = found_at(&c, taken, 0)
   let b = found_at(&c, taken, 1)
   let x = node_at(taken, 0, node)
@@ -381,7 +399,8 @@ positional fn turned_by(c: &Checking.Checking, own: Builtins.BuiltIn, taken: [Ch
   let kind = Operators.kind_of(&c, a.type)
   let is_single = Operators.lanes_of(&c, a.type) == 1
   let is_word = a.is == .value and is_single and (kind == .u32 or kind == .u64)
-  let is_same = b.is == .exact or (b.is == .value and Operators.kind_of(&c, b.type) == kind and Operators.lanes_of(&c, b.type) == 1)
+  let is_same = b.is == .exact
+      or (b.is == .value and Operators.kind_of(&c, b.type) == kind and Operators.lanes_of(&c, b.type) == 1)
   if not is_word or not is_same {
     if a.is == .exact { return needs_width(&c, node, x) }
     let one = Typing.told(&c, a.type)
@@ -389,7 +408,8 @@ positional fn turned_by(c: &Checking.Checking, own: Builtins.BuiltIn, taken: [Ch
     c.tell(
       .T001,
       node,
-      if is_same then "`{a}` takes two `u32` or two `u64`, not `{b}`" else "`{a}` takes two `u32` or two `u64`, not `{b}` and `{c}`",
+      if is_same then "`{a}` takes two `u32` or two `u64`, not `{b}`"
+          else "`{a}` takes two `u32` or two `u64`, not `{b}` and `{c}`",
       c.word(node, 0),
       one,
     )
@@ -430,13 +450,7 @@ positional fn spread(
   let is_right = (kind == .u32 or kind == .u64) and Operators.lanes_of(&c, base) == 1
   if (a.is == .exact and b.is == .exact) or not is_right {
     if a.is == .exact and b.is == .exact { return needs_width(&c, node, node_at(taken, 0, node)) }
-    c.tell(
-      .T001,
-      node,
-      "`{a}` takes two `u32` or two `u64`, not `{b}`",
-      c.word(node, 0),
-      Typing.told(&c, base),
-    )
+    c.tell(.T001, node, "`{a}` takes two `u32` or two `u64`, not `{b}`", c.word(node, 0), Typing.told(&c, base))
     return c.broken()
   }
   let type = Operators.bare(&c, base)
@@ -462,7 +476,10 @@ positional fn product(c: &Checking.Checking, taken: [Checking.Taken], node: u32)
   let one = Operators.number_in(&c, a, type, node_at(taken, 0, node))
   let other = Operators.number_in(&c, b, type, node_at(taken, 1, node))
   if one == nowhere or other == nowhere { return c.broken() }
-  let wide = c.plain(if kind == .u64 then .u128 else if kind == .i64 then .i128 else if kind == .u128 then .u256 else .i256)
+  let wide = c.plain(if kind == .u64 then .u128
+      else if kind == .i64 then .i128
+      else if kind == .u128 then .u256
+      else .i256)
   return Operators.value(&c, c.draft.pure(Core.Step(op = .multiply, type = wide), stack([one, other])), wide)
 }
 
@@ -485,7 +502,10 @@ positional fn of_two(
 positional fn whole_root(c: &Checking.Checking, found: Checking.Found, x: u32) -> Checking.Found {
   if found.is == .broken { return found }
   let kind = Operators.kind_of(&c, found.type)
-  let is_right = found.is == .value and kind.sort() == .unsigned and kind.bytes() <= 16 and Operators.lanes_of(&c, found.type) == 1
+  let is_right = found.is == .value
+      and kind.sort() == .unsigned
+      and kind.bytes() <= 16
+      and Operators.lanes_of(&c, found.type) == 1
   if not is_right {
     c.tell(
       .T001,
@@ -522,7 +542,11 @@ positional fn square_root(
       )
       return c.broken()
     }
-    own = Operators.value(&c, Operators.number_beside(&c, own.exact, Operators.bare(&c, want), false, x), Operators.bare(&c, want))
+    own = Operators.value(
+      &c,
+      Operators.number_beside(&c, own.exact, Operators.bare(&c, want), false, x),
+      Operators.bare(&c, want),
+    )
   }
   let kind = Operators.kind_of(&c, own.type)
   let type = Operators.bare(&c, own.type)
@@ -641,7 +665,8 @@ positional fn ranked(c: &Checking.Checking, found: Checking.Found, node: u32, x:
     c.tell(
       .T011,
       x,
-      if is_long then "`rank` gives a `u64`, which cannot hold the order of `{a}`\nhelp: Compare the values, or take `rank` of a number of up to 64 bits.\nplaceholder: 0"
+      if is_long
+          then "`rank` gives a `u64`, which cannot hold the order of `{a}`\nhelp: Compare the values, or take `rank` of a number of up to 64 bits.\nplaceholder: 0"
           else "The values of `{a}` have no order of their own\nhelp: Take `rank` of a number, of a `bool` or of an enum without values, such as a member.\nplaceholder: 0",
       Typing.told(&c, found.type),
       "",
@@ -651,7 +676,11 @@ positional fn ranked(c: &Checking.Checking, found: Checking.Found, node: u32, x:
   let one = held(&c, found, found.type, x)
   if row.traits & .open != .none { c.ranks(found.type) }
   let long = c.plain(.u64)
-  return Operators.value(&c, c.draft.pure(Core.Step(op = .rank, type = long, number = found.type), stack([one.value])), long)
+  return Operators.value(
+    &c,
+    c.draft.pure(Core.Step(op = .rank, type = long, number = found.type), stack([one.value])),
+    long,
+  )
 }
 
 positional fn looked_up(c: &Checking.Checking, taken: [Checking.Taken], node: u32) -> Checking.Found {

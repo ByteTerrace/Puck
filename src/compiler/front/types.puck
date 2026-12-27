@@ -277,7 +277,8 @@ export positional fn limits(t: &Table, type: u32) -> Bounds.Range {
   return Bounds.Range(low = number_of(kind, t.run(is.low)), high = number_of(kind, t.run(is.high)))
 }
 
-/// The number of [kind] in the bytes [bytes], as a run has it. A shorter one than 32 bytes has its sign in its last bit.
+/// The number of [kind] in the bytes [bytes], as a run has it. A shorter one than 32 bytes has its sign in its last
+/// bit.
 export positional fn number_of(kind: Kinds.Kind, bytes: [u8]) -> Edges.End {
   let number: u256 = Views.read_number(bytes, 0, 32, 0u256)
   let has = 8 * u32(min(length(bytes), 32))

@@ -2,8 +2,8 @@
 ///
 ///     export struct Set { words: [u64; (N + 63) / 64] bits N } where N in 1..=4096
 ///
-/// The bits count from the lowest of the first element on, and those of the last one that are left are not used. It is a
-/// number as those that types take ([Amounts]), so it can hang on one that is left open. The type of the member stays
+/// The bits count from the lowest of the first element on, and those of the last one that are left are not used. It is
+/// a number as those that types take ([Amounts]), so it can hang on one that is left open. The type of the member stays
 /// that of any array. Its code knows nothing of this. The layout of a state does, and so an edit of a world that leaves
 /// fewer sees what goes.
 ///
@@ -96,14 +96,16 @@ positional fn is_exact(c: &Checking.Checking, node: u32, type: u32, bits: u32, w
     let count = at(&c, many, n) else 0
     let wanted: u64 = (u64(used) + sat(width - 1)) / max(width, 1)
     if wanted == count { continue }
-    let whose = if open == 0 then "" else c.kept.joined([" for `", c.text(c.row(open).is.name), " = ", c.kept.decimal(n), "`"])
+    let whose = if open == 0 then ""
+        else c.kept.joined([" for `", c.text(c.row(open).is.name), " = ", c.kept.decimal(n), "`"])
     let has: u64 = sat(u64(count) * width)
     c.book.c = c.kept.decimal(has)
     c.book.d = c.kept.decimal(wanted)
     c.tell(
       .T051,
       node,
-      if u64(used) > sat(u64(count) * width) then "`{}` says {a} bits{b}, and the array has {c}\nhelp: Give it more elements: {d}."
+      if u64(used) > sat(u64(count) * width)
+          then "`{}` says {a} bits{b}, and the array has {c}\nhelp: Give it more elements: {d}."
           else "`{}` says {a} bits{b}, and the array has {c}, so whole elements are not used\nhelp: Give it fewer elements: {d}.",
       c.kept.decimal(used),
       whose,
@@ -150,11 +152,7 @@ positional fn alone(
 }
 
 // What the number [type] is where the one that is left open is [n].
-positional fn at(
-  c: &Checking.Checking,
-  type: u32,
-  n: u32,
-) -> u32? depth Checking.most_nested bound greatest(u32) {
+positional fn at(c: &Checking.Checking, type: u32, n: u32) -> u32? depth Checking.most_nested bound greatest(u32) {
   if let count = Amounts.known(&c, type) { return count }
   let is = c.row(type).is
   if is.form == .open { return n }

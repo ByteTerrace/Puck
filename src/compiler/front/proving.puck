@@ -38,7 +38,11 @@ positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
     if one.is_hole {
       let say = "a number that may lie outside of its type goes on, and nobody asked: step "
       c.stop(own.node, c.kept.joined([say, c.kept.decimal(one.step)]))
-    } else if own.op == .leave { promised(&c, &k, own, one) } else { asked(&c, &k, own, one) }
+    } else if own.op == .leave {
+      promised(&c, &k, own, one)
+    } else {
+      asked(&c, &k, own, one)
+    }
   }
 }
 
@@ -289,12 +293,15 @@ positional fn unnamed(c: &Checking.Checking, node: u32, got: Bounds.Range, lanes
   let op = if c.kind(inner) == .Binary then c.own(inner) else ""
   let is_sum = op == "+" or op == "-"
   let name = binding_of(&c, node)
-  if op == "" { b.c = "make its parts `fixed64`, as in `fixed64(w) * 3`" } else {
+  if op == "" {
+    b.c = "make its parts `fixed64`, as in `fixed64(w) * 3`"
+  } else {
     let left = c.tree.text_of(c.part(inner, 0))
     let right = c.tree.text_of(c.part(inner, 1))
     b.c = c.kept.joined([
-      if takes == "" then "write `fixed64(" else "write `(fixed64(", left, ") ", op, if is_sum then " fixed64(" else " ",
-      right, if is_sum then ")" else "", if takes == "" then "`" else c.kept.joined([")", takes, "`"])
+      if takes == "" then "write `fixed64(" else "write `(fixed64(", left, ") ", op,
+      if is_sum then " fixed64(" else " ", right, if is_sum then ")" else "",
+      if takes == "" then "`" else c.kept.joined([")", takes, "`"])
     ])
   }
   b.d = if name == nowhere then "`sat(...)` around it stops"
@@ -343,7 +350,9 @@ positional fn divisor(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.
         else if Operators.lanes_of(&c, own.type) > 1 then "\nhelp: Check each lane for zero before dividing."
         else "\nhelp: Check for zero before dividing or handle it with `else`.",
   )
-  if kind.is_fixed() { Naming.instead(&c, c.tree.parent(node), "\nplaceholder: 0") } else {
+  if kind.is_fixed() {
+    Naming.instead(&c, c.tree.parent(node), "\nplaceholder: 0")
+  } else {
     Naming.instead(&c, node, "\nplaceholder: 1")
   }
 }
@@ -448,7 +457,13 @@ positional fn within(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.S
 
 positional fn is_no_count(range: Bounds.Range) -> bool { return not range.within(Bounds.full(.u64)) }
 
-positional fn ends_within(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.Step, one: Knowledge.Failure, v: u32) {
+positional fn ends_within(
+  c: &Checking.Checking,
+  k: &Knowledge.Knowledge,
+  own: Core.Step,
+  one: Knowledge.Failure,
+  v: u32,
+) {
   let node = own.node
   let is_last = c.tree.tokens.text(sat(c.tree.node(node).first - 1)) == "..="
   let past: i256 = if is_last then 1 else 0
@@ -601,7 +616,11 @@ positional fn long_enough(c: &Checking.Checking, own: Core.Step, one: Knowledge.
     0,
     "\nnote: The access needs {number} bytes. The view has {b} of them.\nhelp: Check the length or use a larger view.",
   )
-  Naming.instead(&c, if c.kind(call) == .Invoke then call else node, if word == "store" then "\nplaceholder: " else "\nplaceholder: 0")
+  Naming.instead(
+    &c,
+    if c.kind(call) == .Invoke then call else node,
+    if word == "store" then "\nplaceholder: " else "\nplaceholder: 0",
+  )
 }
 
 // A view cannot have as many elements as somebody asks for.
@@ -791,7 +810,9 @@ positional fn past_end(
     0,
     "\nnote: The inferred range is {c}. The declared range `{b}` may be empty.\nhelp: Ensure the range is nonempty, or make the result optional and return `none` for an empty range.",
   )
-  if is_optional { Naming.instead(&c, node, "\nplaceholder: none") } else {
+  if is_optional {
+    Naming.instead(&c, node, "\nplaceholder: none")
+  } else {
     b.a = kind.name()
     Naming.instead(&c, c.tree.parent(claim.node), "\nplaceholder: {a}")
   }

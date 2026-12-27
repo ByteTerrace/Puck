@@ -78,7 +78,9 @@ export positional fn matched(c: &Checking.Checking, args: u32, given: &[u32]) ->
     while next < length(given) and c.text((c.m.inputs.get(next) else Modules.Input()).name) != name bound nowhere {
       next += 1
     }
-    if next >= length(given) or (c.m.inputs.get(next) else Modules.Input()).is_number { is_right = false } else {
+    if next >= length(given) or (c.m.inputs.get(next) else Modules.Input()).is_number {
+      is_right = false
+    } else {
       given[next] = c.first(one)
       next += 1
     }

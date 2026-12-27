@@ -16,13 +16,7 @@ const nowhere: u32 = Checking.nowhere
 export positional fn type_of(c: &Checking.Checking, around: u32, own: Builtins.BuiltIn, node: u32) -> u32 {
   let type = Typing.type_in(&c, node)
   if type == 0 {
-    c.tell(
-      .T018,
-      node,
-      "`{a}` needs the type first, as in `{a}(u32, ...)`",
-      c.word(around, 0),
-      "",
-    )
+    c.tell(.T018, node, "`{a}` needs the type first, as in `{a}(u32, ...)`", c.word(around, 0), "")
     return c.unknown
   }
   if not c.is_known(type) { return c.unknown }
@@ -87,7 +81,9 @@ struct There { address: u32 = nowhere count: u32 = nowhere of: u32 = 0 writes: b
 positional fn there(c: &Checking.Checking, found: Checking.Found) -> There {
   let d = &c.draft
   let is = c.row(found.type).is
-  if found.is == .value and is.form == .plain and is.kind == .ptr { return There(address = found.value, is_there = true) }
+  if found.is == .value and is.form == .plain and is.kind == .ptr {
+    return There(address = found.value, is_there = true)
+  }
   if found.is == .place and is.form == .array {
     let step = Core.Step(op = .element, type = d.place_type(is.of, found.writes))
     let first = d.pure(step, stack([found.value, d.number(c.plain(.u64), 0)]))
@@ -104,7 +100,8 @@ positional fn there(c: &Checking.Checking, found: Checking.Found) -> There {
   )
 }
 
-/// What the call [node] of [own] gives, of numbers of the type [type]. The first of [taken] says that, unless it only keeps stores.
+/// What the call [node] of [own] gives, of numbers of the type [type]. The first of [taken] says that, unless it only
+/// keeps stores.
 export positional fn made(
   c: &Checking.Checking,
   node: u32,
@@ -120,7 +117,8 @@ export positional fn made(
     c.tell(
       .T001,
       x,
-      if c.m.is_raw then "`{a}` needs an address or a view here\nplaceholder: null" else "`{a}` needs a view of numbers here\nplaceholder: \"\"",
+      if c.m.is_raw then "`{a}` needs an address or a view here\nplaceholder: null"
+          else "`{a}` needs a view of numbers here\nplaceholder: \"\"",
       c.word(node, 0),
       "",
     )
@@ -131,7 +129,13 @@ export positional fn made(
     return Checking.Found(is = .nothing)
   }
   if place.of != 0 and own.does != .load and own.does != .store {
-    c.tell(.T001, x, "`{a}` needs an address\nhelp: Take the address of the word with `address(...)`.\nplaceholder: null", c.word(node, 0), "")
+    c.tell(
+      .T001,
+      x,
+      "`{a}` needs an address\nhelp: Take the address of the word with `address(...)`.\nplaceholder: null",
+      c.word(node, 0),
+      "",
+    )
     return c.broken()
   }
   if place.of != 0 {
@@ -188,12 +192,7 @@ export positional fn made(
 }
 
 /// `view_from_pointer([T], p, n)`: a view of the type [type] of so many elements at an address, as [taken] says them.
-export positional fn view(
-  c: &Checking.Checking,
-  node: u32,
-  type: u32,
-  taken: [Checking.Taken],
-) -> Checking.Found {
+export positional fn view(c: &Checking.Checking, node: u32, type: u32, taken: [Checking.Taken]) -> Checking.Found {
   let d = &c.draft
   let at = taken[1] else Checking.Taken(node = node)
   let found = at.found

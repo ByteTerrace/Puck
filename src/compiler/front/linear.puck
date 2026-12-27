@@ -3,8 +3,8 @@
 ///
 ///     add(multiply(%a, 3), subtract(%b, 2))        // 3 of %a, 1 of %b, and -2
 ///
-/// Whatever does not add up is a number of its own in the sum. A lane of a vector is one too, and the sum of a vector is
-/// that of its lanes.
+/// Whatever does not add up is a number of its own in the sum. A lane of a vector is one too, and the sum of a vector
+/// is that of its lanes.
 module Linear
 import Core
 import Edges
@@ -94,13 +94,7 @@ positional fn scaled(s: &Sum, times: i256, by: Edges.End) -> i256 {
   return made
 }
 
-positional fn gather(
-  s: &Sum,
-  b: &Core.Body,
-  value: u32,
-  lane: u32,
-  times: i256,
-) depth most_deep bound 4096 {
+positional fn gather(s: &Sum, b: &Core.Body, value: u32, lane: u32, times: i256) depth most_deep bound 4096 {
   if times == 0 or s.is_far { return }
   let own = b.value(value)
   if own.is == .constant {
@@ -129,7 +123,9 @@ positional fn gather(
       } else if is_first {
         let next = scaled(&s, times, constant(&b, first, lane) else Edges.End())
         next_in(&s, &b, second, lane, next)
-      } else { s.put(value, lane, times) }
+      } else {
+        s.put(value, lane, times)
+      }
     }
     scale {
       let above = b.numbers[step.number] else Edges.of(1)
@@ -140,26 +136,34 @@ positional fn gather(
     shift_left {
       let count = constant(&b, second, 0) else Edges.of(-1)
       let by = count.near()
-      if by < 0 or by > 200 or lane != 0 { s.put(value, lane, times) } else {
+      if by < 0 or by > 200 or lane != 0 {
+        s.put(value, lane, times)
+      } else {
         let next = scaled(&s, times, Edges.power(sat(u32(by))))
         next_in(&s, &b, first, lane, next)
       }
     }
     lane {
-      if lane != 0 { s.put(value, lane, times) } else {
+      if lane != 0 {
+        s.put(value, lane, times)
+      } else {
         let nth = sat(step.number + 1)
         next_in(&s, &b, first, nth, times)
       }
     }
     vector {
-      if lane == 0 { s.put(value, lane, times) } else {
+      if lane == 0 {
+        s.put(value, lane, times)
+      } else {
         let one = b.read(step, lane - 1)
         next_in(&s, &b, one, 0, times)
       }
     }
     total {
       let lanes = min(step.count, 1) * lanes_of(&b, first)
-      if lanes == 0 or lane != 0 { s.put(value, lane, times) } else {
+      if lanes == 0 or lane != 0 {
+        s.put(value, lane, times)
+      } else {
         for k in 1..=lanes { next_in(&s, &b, first, k, times) }
       }
     }
