@@ -258,7 +258,8 @@ positional fn can_meet(c: &Contents, a: u32, b: u32) -> bool {
     let other = if x.is == .room then y else x
     return other.is == .address and (c.lent.get(own) else true) and c.can_hold(x.type, y.type)
   }
-  // What the world gives and the state of another module are written by neither.
+  // The world can give two inputs the state of the same instance. Nothing else here leads to what one shows.
+  if x.is == .input and y.is == .input { return c.can_hold(x.type, y.type) }
   if x.is == .input or y.is == .input { return x.is == .address or y.is == .address }
   return c.can_hold(x.type, y.type)
 }
