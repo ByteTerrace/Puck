@@ -1225,5 +1225,5 @@ world wilds {
   export dam = Wilds.dam
   export spoil = Wilds.spoil
   export digest = Wilds.digest
-  budget { cpu 8 MiB, gpu 8 MiB }
+  budget { cpu 16 MiB, gpu 8 MiB }
 }
