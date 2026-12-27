@@ -1,0 +1,10 @@
+interface SecretApi {
+  fn handle(k: secret u64) -> secret u64
+}
+
+module BadImpl implements SecretApi  // says T025
+
+export fn handle(k: u64) -> u64 {
+  if k == 0 { return 1 }
+  return 2
+}

@@ -2,7 +2,7 @@
 
 A person at a terminal and a coding agent say the same lines to worlds that run, and get the same
 answers. A channel ([§6](#6-channels)) only carries them. What a line means is settled in one place,
-[Consoling](../src/puckc/consoling.puck), and what it does in another, the
+Consoling, and what it does in another, the
 [node](../src/node/scheduler.puck).
 
 Use standard input with `puckc run` or pass the same text as `lines` to the MCP tool `exec`.
@@ -37,7 +37,7 @@ that is the one without a key.
 A declaration, an assignment or an expression with a question within is refused. A line changes a world only
 by what that exports, as another world would.
 
-A question is tried before anything of the script runs. [Askings](../src/puckc/askings.puck) writes a world with a
+A question is tried before anything of the script runs. Askings writes a world with a
 [port](lang.md#ports) for it, and has the checker compare that with the sources of the worlds. So an
 argument that is missing, misspelt or [out of its range](lang.md#ranges) gets the message that a source would get, at
 its place in the line. The interpreter then works out what the question is. So an argument can be any expression over
@@ -164,7 +164,7 @@ anybody else in today.
 | Standard input of [`puckc run`](../src/puckc/README.md#lines-for-worlds-that-run) | A line is a script. Answers go to standard output, and the log to standard error once there was one. |
 | [`puckc mcp`](../src/puckc/README.md#coding-agents) | The tool `exec` takes a script, for coding agents. |
 
-A channel calls `begin` of [Consoling](../src/puckc/consoling.puck) with a script and then `ask` until the answer is no
+A channel calls `begin` of Consoling with a script and then `ask` until the answer is no
 longer pending. It gives JSON or the text for people, both from there, and has no words of its own.
 
 A session of `puckc mcp` starts worlds in a store of its own, which goes with the session, without the devices of the machine, and

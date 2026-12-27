@@ -201,7 +201,9 @@ workload long(n: u32 in long_words - (short_words - 1)..=long_words) { is_empty(
 workload short(n: u32 in 1..=short_words) { is_empty(of = stack([u64; n])) }
 
 /// Counts the members.
-export fn count(of: [u64]) -> u64 { return sum(for numbers in of { u64(popcount(numbers)) }) }
+export fn count(of: [u64]) -> u64 where result <= word_bits * length(of) {
+  return sum(for numbers in of { u64(popcount(numbers)) })
+}
 
 workload usual(seed: u64, which: u32 in 0..length(sizes)) {
   let a = stack([u64; sizes[which]])
@@ -673,7 +675,7 @@ workload short(seed: u64, n: u32 in 1..=short_words) {
 }
 
 /// Counts members common to both sets.
-export fn intersection_count(a: [u64], b: [u64]) -> u64 {
+export fn intersection_count(a: [u64], b: [u64]) -> u64 where result <= word_bits * length(a) {
   return sum(for i in 0..min(length(a), length(b)) { u64(popcount(a[i] & b[i])) })
 }
 

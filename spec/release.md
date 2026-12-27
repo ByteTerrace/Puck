@@ -205,7 +205,7 @@ worlds need, so it retains every plan it has served.
 
 At launch `puckc run` reads every object of its build and replaces damaged ones.
 If a file that a save's plan needs is missing or damaged, it names that file and
-[makes the plan again](../src/puckc/running.puck) from the sources. It refuses
+makes the plan again from the sources. It refuses
 only if they give another plan.
 
 ### The disk

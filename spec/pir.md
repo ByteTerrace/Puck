@@ -1,6 +1,6 @@
 # PIR
 
-[PIR](../src/compiler/pir.puck) is the structured SSA form shared by x86-64, [WebAssembly](../src/compiler/wasm.puck), SPIR-V and [WGSL](../src/compiler/wgsl.puck).
+[PIR](../src/compiler/pir.puck) is the structured SSA form shared by x86-64, WebAssembly, SPIR-V and WGSL.
 [Steps](../src/compiler/steps.puck) defines the spelling, operands and result
 of each instruction in [Pir](../src/compiler/pir.puck). [PirText](../src/compiler/pir_text.puck)
 and the [verifier](../src/compiler/verifier.puck) share that table.
@@ -92,7 +92,7 @@ to the effect limits in §4.
   proved within `0..=15` (`PIR13`). Processors give different bytes outside of that.
 - `lanes.squeeze %v, %bits` puts the lanes of `%v` whose bits the `u32` has side by side from the lowest on, and zeros behind. Bits past the
   lanes say nothing. `bytes.pack %word, %bits` does so with the bytes of a `u64` by the low eight bits.
-  [`Packs`](../src/compiler/packs.puck) makes four of these of the former on ISA 1.
+  `Packs` makes four of these of the former on ISA 1.
 - `lanes.gt` reads unsigned lanes as two's complement and gives all ones where the first is greater.
   `lanes.pairs` takes vectors of 32 or 64 bytes of `i16`, `i32` or `u32`, multiplies by lane with
   the sign of the type and adds neighbouring products, modulo twice the width: `u32` lanes for 16 bits and `u64` for 32.
@@ -204,8 +204,8 @@ It asks for the bytes behind a pointer too (`ptr 1 by %n`): the passes read ahea
 - a number of none.
 
 For all else the checker puts `offset %p + 0 holds 1 by %n` in front of the call, from the type that the source gives the
-argument ([Vouched](../src/compiler/checker/vouched.puck)). Where that has a type left open, `holds of {open0, u32}`
-stands there until [Closed](../src/compiler/closed.puck) knows its size, and only then is the call asked for it.
+argument (Vouched). Where that has a type left open, `holds of {open0, u32}`
+stands there until Closed knows its size, and only then is the call asked for it.
 
 Where nobody asks, nothing is said:
 
@@ -254,20 +254,20 @@ both are a `mov`, whose loads and stores keep this order by themselves (Intel SD
 
 `load loose` and `store loose` read and write the members of a struct that is read or written whole, or the words of a `u256` or `i256`. No other thread
 has to do with those bytes meanwhile, so loose steps beside each other have no order, and [`StructCopies`](../src/compiler/struct_copies.puck) joins them,
-and [`Contents`](../src/compiler/contents.puck) leaves out those that find or leave what is known to be there.
-[`FourWords`](../src/compiler/four_words.puck) reads the four words of a `u256` as one vector where a loop compares them.
+and `Contents` leaves out those that find or leave what is known to be there.
+`FourWords` reads the four words of a `u256` as one vector where a loop compares them.
 Signal between threads by a word of its own, never by a member of a struct that is assigned whole or by a number of 256 bits.
 `gap 3` behind the address says that no member has the next three bytes. A copy may take them along where the read and the
 write both say so, and a write may put zeros there.
-Exception: [`Packed.widen`](../src/compiler/packed.puck) coalesces four adjacent `u32`/`u64` loads/stores used solely as `u32x4`/`u64x4` lanes into one unordered vector access.
+Exception: `Packed.widen` coalesces four adjacent `u32`/`u64` loads/stores used solely as `u32x4`/`u64x4` lanes into one unordered vector access.
 
 ### 3.5 Integers of 128 bits, and longer ones
 
-Values max at 128 bits; `u256`/`i256` lower to four `u64` words low-first ([WideIntegers](../src/compiler/checker/wides.puck)).
+Values max at 128 bits; `u256`/`i256` lower to four `u64` words low-first (WideIntegers).
 `clmul`, `crc32`, `bits.deposit`, and `bits.extract` work in every non-`gpu` effect. `mul.wide`, `add.carry`, `sub.borrow`, and `mul.carry` work in every effect, `gpu` included.
-The checker makes a sum, a difference or a product of one word with an `else` of the last three, and a sum or a difference of two words of two steps ([Carries](../src/compiler/checker/carries.puck)).
-On ISA 2, `bits.deposit`/`bits.extract` emit `pdep`/`pext`; on ISA 1 (Zen 2 microcode), [`Deposits.lower`](../src/compiler/deposits.puck) emits plain ops for constant masks or a branchless loop for dynamic masks.
-On ISA 2, [`Packed.tabulate`](../src/compiler/packed.puck) emits internal `%x = bits.table T, t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors. Preserve carry `bool` across flag-clobbering ops.
+The checker makes a sum, a difference or a product of one word with an `else` of the last three, and a sum or a difference of two words of two steps (Carries).
+On ISA 2, `bits.deposit`/`bits.extract` emit `pdep`/`pext`; on ISA 1 (Zen 2 microcode), `Deposits.lower` emits plain ops for constant masks or a branchless loop for dynamic masks.
+On ISA 2, `Packed.tabulate` emits internal `%x = bits.table T, t, %a, %b, %c` (`vpternlog`) over `u32x4`/`u64x4`/32B vectors. Preserve carry `bool` across flag-clobbering ops.
 
 ### 3.6 Steps not every processor has
 
@@ -304,7 +304,7 @@ guard them with CPUID leaf 8000_0008h, `ebx` bit 4. Counter 3 + n is what `rdpmc
 as that has: the system has to let the thread read it. Each read stands between two `lfence`, so that nothing
 before it is under way and nothing behind it has begun. A `stamp` has its place among loads and stores as an
 atomic step has (§3.4). The built-ins `time_stamp()` and `core_cycles()` give the counters 0 and 2, with a word of the
-frame as their place. The others have no built-in: [Probes](../src/compiler/probes.puck) writes them for
+frame as their place. The others have no built-in: Probes writes them for
 [`puckc measure`](../src/puckc/README.md#measuring).
 
 ### 3.7 What a call hands over
@@ -316,7 +316,7 @@ fn @each(%count: u32) -> () effect pure takes call @each'takes'do(u32) -> () { �
 ```
 
 `takes` declares open `call` or `type` (§3.8) params filled in order by `with`. Supplied functions take open params, `carried`, then `shared`, returning open results then updated `carried`.
-After linking, [Supplied](../src/compiler/supplied.puck) specializes each call site (leaving an empty export stub), so back ends see only plain calls (`PIR04`, `PIR09`).
+After linking, Supplied specializes each call site (leaving an empty export stub), so back ends see only plain calls (`PIR04`, `PIR09`).
 
 A parameter and a result say whether they are [secrets](secrets.md), and an address says how secrets lie behind it,
 by a shape whose leaves are `secret` or not. A buffer of the frame says the same of its bytes:
@@ -352,7 +352,7 @@ call @swap(%v, %n) with type {u32, u8} carried() shared()
 
 `open0`/`open1` values support `const` (zero), `load`, `store`, `select`, `hash`, `rank`, all `Compare` ops (`eq ne lt le gt ge`), calls, results, and region carries (`PIR04`).
 Shapes encode layout (`[S, n]`, `{S, S}`, `align n`); offsets use `past n of S`, `past part n of S`, and `index %p, %i, of S`.
-Before [Supplied](../src/compiler/supplied.puck), [Closed](../src/compiler/closed.puck) specializes per shape (e.g. `@swap'u32.u8`).
+Before Supplied, Closed specializes per shape (e.g. `@swap'u32.u8`).
 
 A number that is left open is one of these too, and a shape of its own kind:
 
@@ -371,20 +371,20 @@ of a `stack`, whose own number is the most then. `amount of` is the number as a 
 ### 3.9 Steps on several cores
 
 `%s = split @f, %c, %n, g` runs `0..%n` across cores via `@f: (ptr, u32, u32, u32) -> (u32)` (`context, from, to, place 0..15`) in ranges of `g ≥ 1` steps, and shorter ones at the end.
-See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault rules, and [Shares](../src/compiler/shares.puck) for loop eligibility.
+See [ABI §8](abi.md#8-a-loop-on-several-cores) for execution, exit, and fault rules, and Shares for loop eligibility.
 
 ### 3.10 Byte loops
 
-[Keeps](../src/compiler/keeps.puck) first has a loop hold in a value what each turn loads and stores at one address, and
+Keeps first has a loop hold in a value what each turn loads and stores at one address, and
 stores it once behind the loop. The program ends at a `fault` in the loop without that store.
 In `node` code it does so for buffers of the frame alone, and in a loop that is `quiet`: one of a function that is not
 `node` code, taken into its caller.
-[Limits](../src/compiler/limits.puck) asks for the `bound` of a `while` in front of the loop, where the count of its turns is known there.
-[Drains](../src/compiler/drains.puck) splits a loop that takes one of something in each turn where nothing is left.
-[Closings](../src/compiler/closings.puck) counts the turns of a loop whose two indexes close in on each other.
-[Reeled](../src/compiler/reeled.puck) has a loop that does one thing to several neighbours do it to one of them a turn.
+Limits asks for the `bound` of a `while` in front of the loop, where the count of its turns is known there.
+Drains splits a loop that takes one of something in each turn where nothing is left.
+Closings counts the turns of a loop whose two indexes close in on each other.
+Reeled has a loop that does one thing to several neighbours do it to one of them a turn.
 
-[Abreast](../src/compiler/abreast.puck) vectorizes independent CPU loops into the 32-byte vectors of §2.
+Abreast vectorizes independent CPU loops into the 32-byte vectors of §2.
 All four support `const load store add.wrap sub.wrap min max and or xor`
 and the `lanes.` operations above. The following limits apply to the
 additional operations Abreast emits directly. Shifts take a constant
@@ -404,7 +404,7 @@ type of that width and back without an instruction. They support `min max add.sa
 32 bits `shr`. `i64x4` is not packed: Abreast has `lanes.gt` choose there.
 
 Ordinary `u64x4` code also admits saturating sums and differences.
-The [x86 selector](../src/compiler/packed.puck) implements them lane by lane.
+The x86 selector implements them lane by lane.
 
 On ISA 2 Abreast takes 64 bytes and masks. These vectors support the operations of the table without a gap: `mul.wrap`
 for lanes of 2, 4 and 8 bytes, `add.sat sub.sat` for 1 and 2, shifts from 2 on, and `min max` for all.
@@ -422,7 +422,7 @@ Lanes with a sign, `i64x8` too, support the last three and comparisons, and `wra
 | `store.lanes %x, %p + n, %m` | Only they are written. |
 
 No simulation can tell the two targets apart: a loop leaves the same bits as its turns one after the other, also in
-places that a source does not look at. [LaneTrials](../src/compiler/lane_trials.puck) holds it to that.
+places that a source does not look at. LaneTrials holds it to that.
 
 ### 3.11 Functions that call themselves
 
@@ -431,7 +431,7 @@ places that a source does not look at. [LaneTrials](../src/compiler/lane_trials.
 - `depth N`: statically proved max open depth between counted calls.
 - `calls M`: max total cycle calls per external entry (drives [longest time](budget.md#2-the-plans-budget-section)).
 
-Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits ([Linker](../src/compiler/linker.puck)); interpreter enforces them.
+Every remaining cycle member must declare matching `depth` (`PIR09`); `gpu` forbids cycles (`PIR11`). Back end sizes stack from declared limits (Linker); interpreter enforces them.
 
 ### 3.12 One of many ways
 
@@ -534,19 +534,19 @@ Bindings and nonnegative locations are unique per direction (`PIR10`; inputs/out
 - `clamp` emits `max` then `min` rather than `Clamp` to avoid poison.
 - Float `ne` emits `OpFUnordNotEqual`.
 - Function calls are always inlined.
-- A step comes to the same numbers as in a tick, or there is no shader. [ShaderSteps](../src/compiler/shader_steps.puck)
+- A step comes to the same numbers as in a tick, or there is no shader. ShaderSteps
   says of each step whether shaders have instructions for it, whether a function of
   [ShaderMath](../src/compiler/shader_math.puck) does it, as for fixed-point products, 128 bits and results that stop at the
   ends of 64, or whether nobody does. The checker refuses the last at its line (`E003`), for SPIR-V and WGSL alike.
-  [ShaderLinks](../src/compiler/shader_links.puck) puts those functions beside each stage, and
-  [ShaderTrials](../src/compiler/shader_trials.puck) runs the words of every step and holds them against the evaluator.
+  ShaderLinks puts those functions beside each stage, and
+  ShaderTrials runs the words of every step and holds them against the evaluator.
 - A choice of many ways stays a search. `OpSwitch` and `switch` of WGSL would say the same shorter, but no processor here
   has a jump for them: the driver of the Steam Deck and the Steam Machine makes comparisons of them again, one for each
   number in a row, and a search has fewer.
-- [Compute output](../src/compiler/shaders.puck) at `@element(n)` starts at
+- Compute output at `@element(n)` starts at
   word `work + global_id.x × words(T)` in set 0 binding 1. Guard the kernel
   with `global_id.x < n`. A later `computed T, %i` reads at word `%i` of
-  that buffer. [Shader code](../src/compiler/shader_code.puck) uses the
+  that buffer. Shader code uses the
   source pass's offset and the requested index.
 - `shown` reads a `NonWritable` `u32[]` `StorageBuffer` at set 0 binding 0.
 

@@ -495,7 +495,7 @@ positional fn with_escapes(r: &Reader, from: u64, first: u64) -> Text {
     Views.copy(to = &to[min(used, length(to))..], from = own) else {
       return Text(text = "", end = stop(&r, .room, part))
     }
-    used = sat(used + length(own))
+    used = used + length(own)
     if all[at] == '"' {
       r.used = sat(start + used)
       return Text(text = to[0..used] else "", end = at + 1)
@@ -1472,7 +1472,7 @@ positional fn write_path(text: [u8], at: u64, around: bool, w: &Texts.Writer) {
       if (text[blanks_end(text, end + 1)] else 0) == ':' { top.name = here }
       here = end
     } else if c == '{' or c == '[' {
-      deep = sat(deep + 1)
+      deep = deep + 1
       if let own = &open[deep - 1] { own = Around(is_object = c == '{') }
     } else if c == '}' or c == ']' {
       deep = sat(deep - 1)

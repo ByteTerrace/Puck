@@ -161,7 +161,7 @@ export fn decode(text: [u8], form: bool, to: &[u8]) -> [u8]? {
     used += 1
     at += 1
   }
-  return to[0..used] else none
+  return to[0..used]
 }
 
 /// Returns the value of [name] in [pairs], such as `a=1&b=2`, as it stands there. The answer is `none` if it is not

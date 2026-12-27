@@ -259,8 +259,8 @@ fn reach(cells: [Cell], from: u64, key: i64x3) -> u64? {
     let c = cells[high]
     if not before(a = c.key, b = key) { break }
     low = high + 1
-    sat(high += stride)
-    sat(stride *= 2)
+    high += stride
+    stride *= 2
   }
   high = min(high, length(cells))
   while low < high bound cells_log2 else { return none } {

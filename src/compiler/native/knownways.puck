@@ -1,0 +1,424 @@
+/// Has a jump go on behind a question whose answer is known where it stands. A branch gives a truth value, and what
+/// stands behind it asks that: where a side gives a number, its jump goes to where the answer leads.
+///
+///     mov c, 0; jmp 1; .. 1: cmp c, 0; je 2; ..      mov c, 0; jmp 2; .. 1: cmp c, 0; je 2; ..
+///
+/// The question stays for those who do not know the answer. The number that was made for it alone is then read by
+/// nobody ([drop_dead]), and a side that nothing comes to goes.
+///
+/// What is known at a jump is what the instructions in front of it say, up to where the code can come from elsewhere: a
+/// number that was moved to the value, and which way a jump went that asked the same value. A question is a comparison
+/// with a number and its jump, right behind a label. Moves may stand between these: who goes past the question makes
+/// them too.
+///
+/// No jump leads into a loop but to its first instruction: what a loop keeps in registers is read there ([Stays]).
+///
+/// Functions that have to do with secrets stay as they are. The cost is a look at up to [most_seen] instructions for
+/// each jump to a question and three walks over all.
+module KnownWays
+import Lir
+import Lists
+import LiveRanges
+import Notes
+import Supplies
+
+// How many instructions in front of a jump are looked at, and how many questions one jump goes past. Behind that many
+// it goes to the question, which is right too.
+const most_seen: u32 = 48
+const most_passed: u32 = 8
+
+struct Work {
+  before: &[u32]               // By instruction the one in front of it in the bytes and 1, or 0 for the first,
+  behind: &[u32]               // and the one behind it.
+  place: &[u32]                // By label its instruction and 1.
+  loop: &[u32]                 // By instruction the innermost loop that it is in, and 1.
+  within: &[u32]               // By instruction the label that is put in front of it and 1, or 0,
+  jumps: &[u32]                // and the label to which a jump is put there, and 1.
+  copies: Lists.List(Copy)     // In the order of [Copy.at].
+  labels: u32                  // How many labels there were at first: the others stand in [added].
+  added: Lists.List(u32)       // The instruction in front of which each label stands that was added.
+  changed: bool
+}
+
+// The moves [moves] are made in front of the instruction [at] too, or of the jump that is put there.
+struct Copy { at: u32 = 0 moves: u32 = 0 }
+
+// How many moves one jump takes along.
+const most_moves: u32 = 8
+
+// The jump that a question ends with: to [label] if [value] and [number] compare as [cond] says in [size] bytes, and
+// else on with the instruction [next]. Between its label and that, from the instruction [first] to [jump], values move.
+struct Question {
+  first: u32 = 0 jump: u32 = 0 value: u32 = 0 number: u64 = 0 size: u8 = 0 cond: Notes.Condition = .equal label: u32 = 0
+  next: u32 = 0 given: u64 = 0
+}
+
+positional fn ins(c: &Lir.Code, n: u32) -> Lir.Ins { return c.ins.get(n) else Lir.Ins() }
+
+// Whether nothing runs on behind [op].
+positional fn ends(op: Lir.Op) -> bool { return op == .jump or op == .table or op == .leave or op == .fault }
+
+// The first instruction from [n] on that does something, or does more than move with [moves], or [Lir.none_such].
+positional fn acts(w: &Work, c: &Lir.Code, n0: u32, moves: bool) -> u32 {
+  var n = n0
+  while true bound greatest(u32) {
+    let op = ins(&c, n).op
+    if op != .nothing and op != .label and (op != .moves or not moves) { return n }
+    let next = w.behind[n] else 0
+    if next == 0 { return Lir.none_such }
+    n = next - 1
+  }
+  return Lir.none_such
+}
+
+// The instruction at which the label [at] stands.
+positional fn placed(w: &Work, c: &Lir.Code, at: u32) -> u32 {
+  if at >= w.labels { return w.added.get(at - w.labels) else Lir.none_such }
+  return wrap((w.place[at] else 0) - 1)
+}
+
+positional fn question(w: &Work, c: &Lir.Code, at: u32) -> Question? {
+  let from = placed(&w, &c, at)
+  if from == Lir.none_such { return none }
+  let n = acts(&w, &c, from, true)
+  let ask = ins(&c, n)
+  if n == Lir.none_such or ask.op != .compare or ask.takes != 0 { return none }
+  let uses = c.used(ask)
+  let a = uses[0] else { return none }
+  let b = uses[1] else { return none }
+  if a.what != .value or b.what != .number { return none }
+  let past_it = w.behind[n] else 0
+  if past_it == 0 { return none }
+  let m = acts(&w, &c, past_it - 1, true)
+  let jump = ins(&c, m)
+  let next = w.behind[m] else 0
+  if m == Lir.none_such or jump.op != .jcc or next == 0 { return none }
+  // Another jump can read the same flags.
+  if ins(&c, acts(&w, &c, next - 1, false)).op == .jcc
+      or ins(&c, acts(&w, &c, placed(&w, &c, jump.label), false)).op == .jcc {
+    return none
+  }
+  return Question(
+    first = from,
+    jump = m,
+    value = a.value,
+    number = b.number,
+    size = ask.size,
+    cond = jump.cond,
+    label = jump.label,
+    next = next - 1,
+  )
+}
+
+// Whether [a] and [b] compare as [cond] says in [size] bytes, if that is one of the conditions that a number tells.
+positional fn holds(cond: Notes.Condition, size: u8, a0: u64, b0: u64) -> bool? {
+  let left: u32 = 64 - 8 * u32(clamp(size, 1, 8))
+  let a = a0 << left
+  let b = b0 << left
+  let x: i64 = wrap(a)
+  let y: i64 = wrap(b)
+  match cond {
+    equal { return a == b }
+    unequal { return a != b }
+    below { return a < b }
+    above_or_equal { return a >= b }
+    below_or_equal { return a <= b }
+    above { return a > b }
+    less { return x < y }
+    greater_or_equal { return x >= y }
+    less_or_equal { return x <= y }
+    greater { return x > y }
+    overflow, no_overflow, sign, no_sign, parity, no_parity { return none }
+  }
+}
+
+// What [q] is answered where it is known that its value and [number] compare as [had] says.
+positional fn follows(q: Question, had: Notes.Condition, size: u8, number: u64) -> bool? {
+  if size != q.size { return none }
+  if had == .equal { return holds(q.cond, size, number, q.number) }
+  if number != q.number { return none }
+  if had == q.cond { return true }
+  if had == Notes.other(q.cond) { return false }
+  return none
+}
+
+// What the comparison in front of the jump at [n] says of [q], if that jump was taken, or was not.
+positional fn told(w: &Work, c: &Lir.Code, n: u32, q: Question, is_taken: bool) -> bool? {
+  let jump = ins(&c, n)
+  var at = w.before[n] else 0
+  while at != 0 and ins(&c, at - 1).op == .nothing bound greatest(u32) { at = w.before[at - 1] else 0 }
+  if at == 0 { return none }
+  let ask = ins(&c, at - 1)
+  if ask.op != .compare or ask.takes != 0 { return none }
+  let uses = c.used(ask)
+  let a = uses[0] else { return none }
+  let b = uses[1] else { return none }
+  if a.what != .value or a.value != q.value or b.what != .number { return none }
+  return follows(q, if is_taken then jump.cond else Notes.other(jump.cond), ask.size, b.number)
+}
+
+// What the instruction [i] says of the value that a question asks.
+enum Says: u8 { nothing = 0 other = 1 number = 2 unknown = 3 }
+
+// What [i] says of the value of [q], which is another one in front of it then, or [Question.given].
+positional fn says(c: &Lir.Code, q: &Question, i: Lir.Ins) -> Says {
+  let k = first_position(for d in c.defined(i) where d.what == .value and d.value == q.value) else { return .nothing }
+  if i.op != .moves { return .unknown }
+  let from = c.used(i)[k] else { return .unknown }
+  if from.what == .number {
+    q.given = from.number
+    return .number
+  }
+  if from.what != .value { return .unknown }
+  q.value = from.value
+  return .other
+}
+
+// The answer to the question [asked] behind [label] where the instruction [from] is done, or its jump is taken, and the
+// moves that stand in [Work.copies] from [first] on.
+positional fn answer(w: &Work, c: &Lir.Code, from: u32, is_taken: bool, asked: Question, first: u32) -> bool? {
+  let q = stack(Question)
+  q = asked
+  // Backwards through what moves in front of the question, and through what this jump takes along already.
+  var at = w.before[acts(&w, &c, q.first, true)] else 0
+  while at > q.first bound greatest(u32) {
+    let is = says(&c, &q, ins(&c, at - 1))
+    if is == .number { return holds(q.cond, q.size, q.given, q.number) }
+    if is == .unknown { return none }
+    at = w.before[at - 1] else 0
+  }
+  for back in first..w.copies.count {
+    let one = w.copies.get(w.copies.count - 1 - (back - first)) else { return none }
+    let is = says(&c, &q, ins(&c, one.moves))
+    if is == .number { return holds(q.cond, q.size, q.given, q.number) }
+    if is == .unknown { return none }
+  }
+  var n = from
+  for step in 0..most_seen {
+    let i = ins(&c, n)
+    if i.op == .label or (ends(i.op) and step != 0) { return none }
+    if i.op == .jcc { if let is = told(&w, &c, n, q, is_taken and step == 0) { return is } }
+    let is = says(&c, &q, i)
+    if is == .number { return holds(q.cond, q.size, q.given, q.number) }
+    if is == .unknown { return none }
+    let next = w.before[n] else 0
+    if next == 0 { return none }
+    n = next - 1
+  }
+  return none
+}
+
+// Whether a jump at [from] can go to the instruction [to]: it stands in all loops that hold [to], but for one that
+// begins there.
+positional fn reaches(w: &Work, c: &Lir.Code, from: u32, to: u32) -> bool {
+  var holder = w.loop[to] else 0
+  while holder != 0 bound greatest(u32) {
+    let one = c.loops.get(holder - 1) else { return false }
+    if one.head != to { break }
+    holder = wrap(one.parent + 1)
+  }
+  if holder == 0 { return true }
+  var mine = w.loop[from] else 0
+  while mine != 0 bound greatest(u32) {
+    if mine == holder { return true }
+    mine = wrap((c.loops.get(mine - 1) else Lir.Loop()).parent + 1)
+  }
+  return false
+}
+
+// The label in front of the instruction [n], which may be a new one.
+positional fn label_at(w: &Work, c: &Lir.Code, n: u32) -> u32 {
+  let i = ins(&c, n)
+  if i.op == .label { return i.label }
+  let had = w.within[n] else { return Lir.none_such }
+  if had != 0 { return had - 1 }
+  let made = c.label()
+  w.within[n] = wrap(made + 1) else { return made }
+  return made
+}
+
+// Has the jump at [at] make the moves in front of the question [q] too, where there are any. One that hangs on a
+// condition cannot. Returns whether it goes past.
+positional fn takes(w: &Work, c: &Lir.Code, q: Question, at: u32?, first: u32, room: &Supplies.Supply) -> bool {
+  var count: u32 = 0
+  for k in first..w.copies.count { count = sat(count + ins(&c, (w.copies.get(k) else Copy()).moves).defines) }
+  var n = q.first
+  let mine = w.copies.count
+  while n != q.jump bound greatest(u32) {
+    let i = ins(&c, n)
+    if i.op == .moves {
+      count = sat(count + i.defines)
+      let to = at else { return false }
+      if count > most_moves {
+        w.copies.truncate(mine)
+        return false
+      }
+      room.push(&w.copies, Copy(at = to, moves = n))
+    }
+    let next = w.behind[n] else 0
+    if next == 0 { return false }
+    n = next - 1
+  }
+  return true
+}
+
+// Where a jump to [to] can go at once that stands at [from], or a way that runs on behind that, to the instruction
+// [at]. [is_taken] says whether the jump there was taken.
+positional fn past(
+  w: &Work,
+  c: &Lir.Code,
+  from: u32,
+  is_taken: bool,
+  to0: u32,
+  at: u32,
+  room: &Supplies.Supply,
+) -> u32 {
+  var to = to0
+  let first = w.copies.count
+  for _ in 0..most_passed {
+    let q = question(&w, &c, to) else { break }
+    let is = answer(&w, &c, from, is_taken, q, first) else { break }
+    let next = if is then placed(&w, &c, q.label) else q.next
+    if next == Lir.none_such or not reaches(&w, &c, from, next) { break }
+    if not takes(&w, &c, q, if is_taken then none else at, first, &room) { break }
+    if is {
+      to = q.label
+      continue
+    }
+    let had = c.labels
+    to = label_at(&w, &c, next)
+    if to >= had { room.push(&w.added, next) }
+  }
+  return to
+}
+
+/// Does that in [c].
+export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
+  let count = c.ins.count
+  let w = stack(Work)
+  w.labels = c.labels
+  w.before = room.zeros(count)
+  w.behind = room.zeros(count)
+  w.place = room.zeros(c.labels)
+  w.loop = room.zeros(count)
+  w.within = room.zeros(count)
+  w.jumps = room.zeros(count)
+  if room.short { return }
+  let last = stack([u32; 2])
+  for n in 0..count {
+    let i = ins(&c, n)
+    let side = if i.cold then 1 else 0
+    w.before[n] = last[side] else { return }
+    if last[side] != 0 { w.behind[last[side] - 1] = n + 1 else { return } }
+    last[side] = n + 1
+    if i.op == .label { w.place[i.label] = n + 1 else { return } }
+  }
+  // An outer loop has a lower number than one within it.
+  for k in 0..c.loops.count {
+    let one = c.loops.get(k) else { break }
+    for n in one.head..=min(one.end, sat(count - 1)) { w.loop[n] = k + 1 else { break } }
+  }
+  for n in 0..count {
+    let i = ins(&c, n)
+    if i.op == .jump or i.op == .jcc {
+      let to = past(&w, &c, n, i.op == .jcc, i.label, n, &room)
+      if to == i.label { continue }
+      if let one = &c.ins.used()[n] { one.label = to }
+      w.changed = true
+    } else if i.op == .label {
+      let before = w.before[n] else 0
+      if before == 0 or ends(ins(&c, before - 1).op) { continue }
+      let to = past(&w, &c, before - 1, false, i.label, n, &room)
+      if to == i.label { continue }
+      w.jumps[n] = wrap(to + 1) else { continue }
+      w.changed = true
+    }
+  }
+  if w.changed and not room.short { rebuilt(&w, &c, &room) }
+}
+
+// Puts in the jumps and the labels, and leaves out what nothing comes to any more.
+positional fn rebuilt(w: &Work, c: &Lir.Code, room: &Supplies.Supply) {
+  let count = c.ins.count
+  let had: &[Lir.Ins] = room.copy(c.ins.used())
+  let refs: &[u32] = room.zeros(c.labels)
+  let now: &[u32] = room.zeros(sat(u64(count) + 1))
+  if room.short { return }
+  for i in had { if i.op == .jump or i.op == .jcc { counts(&refs, i.label) } }
+  for at in c.ways.used() { counts(&refs, at) }
+  for one in w.jumps { if one != 0 { counts(&refs, one - 1) } }
+  let ended = stack([bool; 2])
+  c.ins.clear()
+  var copied: u32 = 0
+  for n in 0..count {
+    let i = had[n] else { break }
+    let side = if i.cold then 1 else 0
+    now[n] = c.ins.count else { break }
+    let to = w.jumps[n] else 0
+    while copied < w.copies.count bound greatest(u32) {
+      let one = w.copies.get(copied) else { break }
+      if one.at != n { break }
+      copied = copied + 1
+      if ended[side] { continue }
+      var moves = had[one.moves] else Lir.Ins()
+      moves.cold = i.cold
+      // With operands of its own: what nobody reads here can be read there.
+      let args: &[Lir.Arg] = room.copy(c.args.used()[moves.first..u64(moves.first) + moves.defines + moves.uses]
+          else [])
+      moves.first = c.args.count
+      room.push_all(&c.args, args)
+      room.push(&c.ins, moves)
+    }
+    if to != 0 {
+      if ended[side] {
+        drops(&refs, to - 1)
+      } else {
+        room.push(&c.ins, Lir.Ins(op = .jump, cold = i.cold, label = to - 1, statement = i.statement))
+      }
+      ended[side] = true
+      // It stands in front of a loop that begins here.
+      now[n] = c.ins.count else { break }
+    }
+    let inner = w.within[n] else 0
+    if inner != 0 and (refs[inner - 1] else 0) != 0 {
+      room.push(&c.ins, Lir.Ins(op = .label, cold = i.cold, label = inner - 1, statement = i.statement))
+      ended[side] = false
+    }
+    if i.op == .label and (refs[i.label] else 0) != 0 { ended[side] = false }
+    if ended[side] {
+      if i.op == .jump or i.op == .jcc { drops(&refs, i.label) }
+      room.push(&c.ins, Lir.Ins(cold = i.cold, statement = i.statement))
+      continue
+    }
+    room.push(&c.ins, i)
+    if ends(i.op) { ended[side] = true }
+  }
+  for k in 0..c.loops.count {
+    let one = &c.loops.used()[k] else { break }
+    one.head = now[one.head] else one.head
+    one.end = now[one.end] else one.end
+  }
+}
+
+positional fn counts(refs: &[u32], at: u32) {
+  let had = refs[at] else { return }
+  refs[at] = sat(had + 1)
+}
+
+positional fn drops(refs: &[u32], at: u32) {
+  let had = refs[at] else { return }
+  refs[at] = sat(had - 1)
+}
+
+/// Takes what [c] moves to values that nobody reads from there on out of its moves.
+export positional fn drop_dead(c: &Lir.Code, lives: &LiveRanges.Lives) {
+  for n in 0..c.ins.count {
+    let i = c.ins.used()[n] else { break }
+    if i.op != .moves { continue }
+    for k in 0..i.defines {
+      let one = &c.args.used()[u64(i.first) + k] else { break }
+      if one.what != .value or lives.is_live(one.value, wrap(LiveRanges.points * (n + 1) - 1)) { continue }
+      one = Lir.Arg()
+    }
+  }
+}

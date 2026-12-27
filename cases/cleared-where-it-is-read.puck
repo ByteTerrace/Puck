@@ -1,6 +1,6 @@
 /// A buffer of the frame holds zeros wherever nobody wrote to it, also where its first bytes are written before anybody
-/// reads it, where only one way uses it, and where a loop goes on with what its last turn left there. Each function here
-/// runs behind one that leaves other numbers in the same place of the stack.
+/// reads it, where only one way uses it, and where a loop goes on with what its last turn left there. Each function
+/// here runs behind one that leaves other numbers in the same place of the stack.
 module ClearedWhereItIsRead
 
 struct Mixed { small: u8 long: u64 half: u16 }

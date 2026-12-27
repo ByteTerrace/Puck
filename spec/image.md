@@ -1,6 +1,6 @@
 # Image
 
-[PKM](../src/compiler/images.puck) holds code for the host to map.
+PKM holds code for the host to map.
 The OS loads the launcher and host as [executables](executables.md).
 
 ## 1. What an image is
