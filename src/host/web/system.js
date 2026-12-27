@@ -3,7 +3,8 @@
 // function means. Addresses are BigInts, as all numbers of 64 bits are between WebAssembly and JavaScript.
 
 const unit = 65536;
-const never = 0xffffffffffffffffn;
+// The time of a wait that has no end. JavaScript gets an `i64` with its sign, so the greatest number comes as this.
+const never = -1n;
 // The bytes of a `Datagrams.Batch`.
 const batch_bytes = 2056;
 
