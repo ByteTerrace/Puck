@@ -323,7 +323,7 @@ bytes. Event `n` at `64 + 16 × (n mod capacity)` is `{u16 kind, u16 code, u32 d
 Write the event before releasing `written`. Acquire that count before reading and release `read` after consumption
 ([memory order](pir.md#34-words-that-threads-share)). A full ring drops ordinary events, and a driver tells what it could
 not tell of the sticks, triggers, buttons, touches and power of a gamepad with the next report. The events of one
-report can come in two ticks. The time counts from `opened` on and wraps after 71 minutes. It is when the device saw the
+report can come in two ticks. Send a gamepad contact with non-default pressure only when both events fit. The time counts from `opened` on and wraps after 71 minutes. It is when the device saw the
 thing, as well as anybody knows: by the clock of the device, or by that of the kernel. The number of a device is the same
 whenever it comes, as far as the system knows it again: by what it says of itself, else by where it is plugged in, or by
 its place in XInput or in the browser. The keyboard, the mouse and the screen are 0.
