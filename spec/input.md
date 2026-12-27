@@ -389,6 +389,8 @@ Only a replay in bytes and a run of counted ticks admit other seat types (`NOD03
 The first three can also be `[T?; n]`, with one place for each of n players. A place without a player, or whose player has
 no device, gives `none`. A connected gamepad at rest is present. Omit the command of a single record that is all zeros, and
 that of optional ones if all are `none`. What went down since the last tick that took it counts, also if it is up again.
+A place whose device has left hears the end of what that one held, and passes nothing on: what a gamepad did in the tick
+in which it left is no press of the next one there.
 
 A binding acts by [`How`](../src/std/input/bindings.puck): at once and as long as the control is down, as a tap, once it was
 down for some time, with a second press, or as a switch. Of the rows for a control those act that ask for the most others
