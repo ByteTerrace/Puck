@@ -19,6 +19,9 @@ import Selection
 import Spans
 import Supplies
 
+/// Some steps of bits on vectors that one instruction works out: what it reads, and its table ([Lir.Op.vector_table]).
+export struct Ternary { a: u32 = 0 b: u32 = 0 c: u32 = 0 table: u8 = 0 }
+
 /// The function that is chosen for.
 export struct Work {
   chip: Chips.Chip             /// The processor that the code is chosen for.
@@ -33,6 +36,8 @@ export struct Work {
   spans: &[Spans.Span]         /// By value of PIR its leaves, in [leaves].
   leaves: Lists.List(Lir.Arg)
   uses: &[u32]                 /// By value how many operands read it.
+  folded: &[u32]               /// By value 1 if a table takes its step, and 2 and the place of its own in [tables].
+  tables: Lists.List(Ternary)
   symbols: Lists.List(Selection.Symbol)
   pooled: Lists.List(Selection.Pooled)
   fault: Selection.Fault

@@ -228,6 +228,14 @@ export enum Asks {
 
 export struct Behind { what: Asks = .nothing part: u32 = nowhere wants: u32 = 0 made: Writing.Found = Writing.Found() }
 
+// Whether something in front of [node] has said its type: the other side of a `==`, or an element of the same list.
+positional fn is_behind(c: &Writing.Writer, node: u32) -> bool {
+  let around = c.s.tree.parent(node)
+  if c.s.kind(around) == .List { return c.s.first(around) != node }
+  if c.s.kind(around) != .Binary or c.s.part(around, 1) != node { return false }
+  return c.s.own(around) == "==" or c.s.own(around) == "!="
+}
+
 // What a type has by the name behind the dot.
 positional fn of_type(c: &Writing.Writer, node: u32, what: Modules.Meaning) -> Behind {
   let type = if what.means == .type then (c.s.m.declared.get(what.at) else Modules.Declared()).type else 0
@@ -247,7 +255,8 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
     if word == "old" and what.means == .nothing { return Behind(made = earlier(&c, node)) }
     if what.means == .type or what.means == .kind {
       let is = c.s.row(want).is
-      if what.means == .type and is.form == .choice and is.marks & (.set | .optional) == .none
+      // Only where the type was there before this word is read: elsewhere it can be the word that gives it.
+      if what.means == .type and is_behind(&c, node) and is.form == .choice and is.marks & (.set | .optional) == .none
           and (c.s.m.declared.get(what.at) else Modules.Declared()).type == want {
         c.s.tell(
           .T037,

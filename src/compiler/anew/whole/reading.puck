@@ -16,6 +16,7 @@ import Crews
 import Cycles
 import Declaring
 import Dividing
+import Effects
 import Predecessor
 import Entering
 import Feeding
@@ -321,6 +322,9 @@ export positional fn tests(to: &Read, others: &[Modules.Shown], by: &Pages.Syste
   Tests.all(&c, c.s.node)
   Establishing.constants(&to.proving, &c)
   Establishing.tests(&to.proving, &c)
+  let tree = &c.s.tree
+  let types = &c.s.desk.types[0] else { return false }
+  Effects.isolated(&types, &c.s.m, &tree, &c.s.book)
   return has_room(&c.s) and not c.work.short
 }
 

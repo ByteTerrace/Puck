@@ -6,6 +6,7 @@
 module EmitLong
 import Assembler
 import EmitWords
+import Features
 import Instructions
 import Lir
 import Seats
@@ -299,6 +300,10 @@ positional fn shift_pair(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 // of secrets know to leave nothing ([Lastcheck], [Leaks]): the two ends as addresses, 16 zeros, a step, a comparison
 // and the jump back.
 positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
+  if Features.has(w.features, .avx512) and bytes >= 128 {
+    zero_wide(&w, m, bytes)
+    return
+  }
   let lea = name("lea")
   w.three(name("xorps"), 16, Seats.xmm15, Seats.xmm15, Seats.xmm15)
   w.memory(lea, 8, Seats.r10, m)
@@ -322,6 +327,36 @@ positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
 }
 
 // Zeros over the bytes, 8 at a time, from the end down. How many is no secret.
+// The same 64 bytes at a time. `xorps` with VEX clears the whole register, so no upper half is left in use.
+positional fn zero_wide(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
+  let lea = name("lea")
+  w.three(name("xorps"), 16, Seats.xmm15, Seats.xmm15, Seats.xmm15)
+  w.memory(lea, 8, Seats.r10, m)
+  let whole = bytes - bytes % 64
+  var end = m
+  end.disp = sat(m.disp + sat(i32(min(whole, 1 << 30))))
+  w.memory(lea, 8, Seats.r11, end)
+  let again = w.n.new_label()
+  w.n.bind(again, 0)
+  w.into(name("movdqu64"), 64, Seats.Mem(base = Seats.r10, buffer = m.buffer), Seats.xmm15)
+  w.with(EmitWords.alu_row(0), 8, Seats.r10, 64)
+  alu(&w, 7, Seats.r10, Seats.r11)
+  w.n.jump_if_so(.unequal, again)
+  let rest = bytes % 64
+  for k in 0..3u64 {
+    if 16 * (k + 1) > rest { break }
+    var one = end
+    one.disp = sat(end.disp + wrap(i32(16 * k)))
+    w.into(name("movups"), 16, one, Seats.xmm15)
+  }
+  for k in 0..2u64 {
+    if 8 * k >= rest % 16 { break }
+    var one = end
+    one.disp = sat(end.disp + wrap(i32(rest - rest % 16 + 8 * k)))
+    w.into_number(name("mov"), 8, one, 0)
+  }
+}
+
 positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let from = uses[0] else { return }

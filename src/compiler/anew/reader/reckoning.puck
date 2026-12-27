@@ -351,7 +351,7 @@ positional fn fresh(c: &Writing.Writer) {
     if own.is_gone {
       own.value = nowhere
     } else if own.value != nowhere {
-      own.value = d.number_in(own.type, numbers[k] else Edges.End(), 0)
+      own.value = d.number_in(own.type, numbers[k], 0)
     }
     let _ = d.declare(own)
   }

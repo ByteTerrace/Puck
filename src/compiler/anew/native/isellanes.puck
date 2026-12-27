@@ -5,6 +5,7 @@
 /// What no processor has as one instruction is done lane by lane in general registers, which costs a few instructions a
 /// lane and nothing more.
 module IselLanes
+import Features
 import IselFloats
 import IselWide
 import IselWords
@@ -228,15 +229,180 @@ positional fn by_lane_one(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32) {
   build(&s, value, out.used())
 }
 
-// Whether there is one instruction for [op] on lanes of [width] bytes by [mode] on every processor.
-positional fn is_one(op: Pir.Op, width: u32, mode: Pir.Mode) -> bool {
+positional fn has(s: &Leaves.Work, asked: Features.Features) -> bool { return Features.has(s.features, asked) }
+
+// Whether there is one instruction for [op] on lanes of [width] bytes by [mode]. `vpmullq` takes its time by MXCSR on
+// Intel's lists, so a function with secrets multiplies words one by one.
+positional fn is_one(s: &Leaves.Work, op: Pir.Op, width: u32, mode: Pir.Mode) -> bool {
   return match op {
     add, subtract { mode != .saturate or width <= 2 }
-    multiply { mode != .saturate and (width == 2 or width == 4) }
-    least, greatest { width < 8 }
+    multiply {
+      mode != .saturate and (width == 2 or width == 4 or (width == 8 and has(&s, .avx512) and not s.hides))
+    }
+    least, greatest { width < 8 or has(&s, .avx512) }
     bits_and, bits_or, bits_xor { true }
     else { false }
   }
+}
+
+// ---- Tables of three
+
+// Whether [step] works on the bits of vectors alone, all of the type of what it gives.
+positional fn is_logic(s: &Leaves.Work, step: Pir.Step) -> bool {
+  let op = step.op
+  if op != .bits_and and op != .bits_or and op != .bits_xor and op != .complement { return false }
+  if step.results.count == 0 { return false }
+  let type = s.type_of(step.results.at)
+  if not Leaves.is_packed(type) { return false }
+  let reads = s.body.reads(step)
+  return all(for v in reads { is_like(s.type_of(v), type) })
+}
+
+positional fn is_like(one: Pir.Type, other: Pir.Type) -> bool {
+  return one.kind == other.kind and one.lanes == other.lanes
+}
+
+// The step that makes [value], if it works on bits and nothing else reads it.
+positional fn only_logic(s: &Leaves.Work, value: u32) -> Pir.Step? {
+  if (s.uses[value] else 0) != 1 { return none }
+  let own = s.body.values[value] else { return none }
+  let maker = s.body.steps[own.step] else { return none }
+  if maker.results.at != value or not is_logic(&s, maker) { return none }
+  return maker
+}
+
+// How many steps one table takes at most, its own with them.
+const most_in_table: u32 = 8
+
+// The values that a table reads and the steps that it takes: [leaves] at most three, and [taken] with its own first.
+struct Cut {
+  leaves: [u32; 4] leaf_count: u32 in 0..=4 = 0
+  taken: [u32; 8] taken_count: u32 in 0..=8 = 0
+}
+
+// Puts [value] behind the leaves of [cut], if it is none of them yet. Returns `false` if there is no room for it.
+positional fn leaf_in(cut: &Cut, value: u32) -> bool {
+  for k in 0..cut.leaf_count { if cut.leaves[k] == value { return true } }
+  if cut.leaf_count >= 3 { return false }
+  cut.leaves[cut.leaf_count] = value else { return false }
+  cut.leaf_count = min(cut.leaf_count + 1, 4)
+  return true
+}
+
+// Has [cut] take the step [maker] in place of its leaf [at], if it still reads three values at most then.
+positional fn took(s: &Leaves.Work, cut: &Cut, at: u32, maker: Pir.Step) -> bool {
+  let more = stack(Cut(leaves = cut.leaves, taken = cut.taken))
+  for k in 0..cut.leaf_count { if k != at { let _ = leaf_in(&more, cut.leaves[k]) } }
+  for v in s.body.reads(maker) { if not leaf_in(&more, v) { return false } }
+  cut.leaves = more.leaves
+  cut.leaf_count = more.leaf_count
+  return true
+}
+
+// The bits of a table for [value]: those of a leaf say which of the three it is, and those of a step follow from its
+// operands (Intel SDM Vol. 2, VPTERNLOGD).
+positional fn bits_in(cut: &Cut, tables: &[u8], value: u32) -> u8 {
+  for k in 0..cut.taken_count { if cut.taken[k] == value { return tables[k] else 0 } }
+  for k in 0..cut.leaf_count {
+    if cut.leaves[k] == value { return if k == 0 then 0xF0 else if k == 1 then 0xCC else 0xAA }
+  }
+  return 0
+}
+
+/// Where the processor has `vpternlog`, gathers steps of bits on vectors into tables of three, from the last step to
+/// the first, so that each table takes as many as it can of those that only it reads (the covering of logic by tables,
+/// as for an FPGA; Cong and Ding, FlowMap, 1994, here by the greedy way). One walk over the steps.
+export positional fn fold(s: &Leaves.Work) {
+  if not has(&s, .avx512) { return }
+  let body = s.body
+  let folded: &[u32] = s.room.zeros(length(body.values))
+  s.folded = folded
+  if s.room.short { return }
+  for j in 0..length(body.steps) {
+    let at = length(body.steps) - 1 - j
+    let step = body.steps[at] else { break }
+    if not is_logic(&s, step) { continue }
+    let root = step.results.at
+    if (s.folded[root] else 0) != 0 { continue }
+    let cut = stack(Cut)
+    cut.taken[0] = root
+    cut.taken_count = 1
+    for v in s.body.reads(step) { let _ = leaf_in(&cut, v) }
+    var k: u32 = 0
+    while k < cut.leaf_count and cut.taken_count < most_in_table bound 64 {
+      let value = cut.leaves[k] else { break }
+      if let maker = only_logic(&s, value) {
+        if took(&s, &cut, k, maker) {
+          cut.taken[cut.taken_count] = value else { break }
+          cut.taken_count = min(cut.taken_count + 1, most_in_table)
+          s.folded[value] = 1 else { break }
+          k = 0
+          continue
+        }
+      }
+      k = sat(k + 1)
+    }
+    // A step by itself has an instruction of its own, but a `not`, which would need a vector of ones.
+    if cut.taken_count == 1 and step.op != .complement { continue }
+    // A step was taken behind the one that reads it, so from the last on its operands are known.
+    let tables = stack([u8; 8])
+    for n in 0..cut.taken_count {
+      let i = cut.taken_count - 1 - n
+      let value = cut.taken[i] else { break }
+      let own = body.values[value] else { break }
+      let maker = body.steps[own.step] else { break }
+      let reads = s.body.reads(maker)
+      let x = bits_in(&cut, &tables, reads[0] else 0)
+      let y = bits_in(&cut, &tables, reads[1] else (reads[0] else 0))
+      tables[i] = if maker.op == .bits_and then x & y
+          else if maker.op == .bits_or then x | y
+          else if maker.op == .bits_xor then x ^ y
+          else ~x
+    }
+    // Where a table reads fewer than three values, the first stands for the ones that are not there.
+    let first = cut.leaves[0]
+    let second = if cut.leaf_count > 1 then cut.leaves[1] else first
+    let third = if cut.leaf_count > 2 then cut.leaves[2] else first
+    let place = s.room.put(&s.tables, Leaves.Ternary(a = first, b = second, c = third, table = tables[0]))
+    s.folded[root] = wrap(place + 2) else { continue }
+  }
+}
+
+// Has [value] be the table [t], leaf by leaf.
+positional fn tabled(s: &Leaves.Work, value: u32, t: Leaves.Ternary) {
+  let h = shape_of(&s, s.type_of(value))
+  let leaves = stack(Lists.List(Lir.Arg))
+  for p in 0..h.pieces {
+    let ins = Lir.Ins(op = .vector_table, size = h.bytes, member = t.table)
+    s.room.push(&leaves, made(&s, ins, h.bytes, [s.leaf(t.a, p), s.leaf(t.b, p), s.leaf(t.c, p)]))
+  }
+  s.set(value, leaves.used())
+}
+
+// The lanes of [a] from the last to the first, in a vector register of 32 bytes. A function with secrets takes only
+// instructions that stand on a list of those whose time is the same for all operands.
+positional fn reverses(s: &Leaves.Work, value: u32, a: u32) {
+  let h = shape_of(&s, s.type_of(a))
+  let x = s.leaf(a, 0)
+  if h.width == 8 {
+    s.set(value, [made(&s, Lir.Ins(op = .vector_order, size = 32, number = 0x1B), 32, [x])])
+    return
+  }
+  // One instruction takes a lane from anywhere for lanes of 4 bytes, of 2 with AVX-512 and of 1 with VBMI.
+  let single = h.width == 4 or (h.width == 2 and has(&s, .avx512)) or (h.width == 1 and has(&s, .vbmi) and not s.hides)
+  let order = stack(Lists.List(u64))
+  if single {
+    for k in 0..h.lanes { s.room.push(&order, u64(h.lanes - 1 - k)) }
+    let kind: Kinds.Kind = if h.width == 1 then .u8 else if h.width == 2 then .u16 else .u32
+    let index = constant(&s, Pir.vector(kind = kind, lanes = wrap(u8(min(h.lanes, 32)))), order.used())
+    s.set(value, [made(&s, said(.vector, .lanes_squeeze, h.width, false, 32, 0), 32, [x, index])])
+    return
+  }
+  // Else in each half by a look-up of bytes, and then the halves. Each lane is a power of two.
+  for k in 0..32u32 { s.room.push(&order, u64((k % 16) ^ (16 - min(h.width, 16)))) }
+  let index = constant(&s, Pir.vector(kind = .u8, lanes = 32), order.used())
+  let turned = made(&s, said(.vector, .lanes_lookup, 1, false, 32, 0), 32, [x, index])
+  s.set(value, [made(&s, Lir.Ins(op = .vector_order, size = 32, number = 0x4E), 32, [turned])])
 }
 
 // A shift of the vector [a] by [b].
@@ -246,9 +412,13 @@ positional fn shifts(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
   let signed = type.kind.is_signed()
   let by = s.leaf(b, 0)
   let is_fixed = not Leaves.is_packed(s.type_of(b)) and by.what == .number
-  // Down with its sign, a lane of 8 bytes is shifted by the upper target alone, and one of 1 byte by none.
+  // Down with its sign, a lane of 8 bytes is shifted with AVX-512 alone, and one of 1 byte never. That has rotations
+  // of lanes of 4 and 8 bytes too, by one number in both directions and by a count for each lane to the left.
   let rotates = op == .rotate_left or op == .rotate_right
-  let is_hard = rotates or (op == .shift_right and signed and (h.width == 8 or h.width == 1))
+  let wide = has(&s, .avx512)
+  let is_turned = rotates and wide and h.width >= 4 and (is_fixed or op == .rotate_left)
+  let is_signed_down = op == .shift_right and signed and (h.width == 1 or (h.width == 8 and not wide))
+  let is_hard = (rotates and not is_turned) or is_signed_down
   if is_fixed and not is_hard {
     let count = by.number
     if h.width == 1 {
@@ -269,7 +439,8 @@ positional fn shifts(s: &Leaves.Work, value: u32, op: Pir.Op, a: u32, b: u32) {
   }
   // A vector of counts is read beside the lanes, so it has lanes of the same width.
   let counts = s.type_of(b)
-  if not is_hard and Leaves.is_packed(counts) and counts.kind.bytes() == h.width and h.width >= 4 {
+  let has_each = h.width >= 4 or (h.width == 2 and wide)
+  if not is_hard and Leaves.is_packed(counts) and counts.kind.bytes() == h.width and has_each {
     leafwise(&s, value, said(.vector, op, h.width, signed, h.bytes, 0), a, b)
     return
   }
@@ -402,6 +573,16 @@ positional fn squeezes(s: &Leaves.Work, value: u32, a: u32, bits: u32) {
   s.set(value, [made(&s, said(.vector, .bits_and, 4, false, 32, 0), 32, [moved, is_in])])
 }
 
+// The same by one instruction of AVX-512, which takes its bits from a mask. Lanes of 1 and 2 bytes are of VBMI2. No
+// list says that these take the same time for all operands, and [bits] may be a secret.
+positional fn packs(s: &Leaves.Work, value: u32, a: u32, bits: u32) -> bool {
+  let h = shape_of(&s, s.type_of(value))
+  if h.pieces != 1 or h.bytes < 16 or s.hides or not has(&s, if h.width >= 4 then .avx512 else .vbmi2) { return false }
+  let ins = Lir.Ins(op = .vector_pack, size = h.bytes, disp = wrap(i32(h.width)))
+  s.set(value, [made(&s, ins, h.bytes, [s.leaf(a, 0), s.leaf(bits, 0)])])
+  return true
+}
+
 // The same lane by lane, for a result that takes several registers: each lane is cut out of the word that has it.
 positional fn widens_by_lane(s: &Leaves.Work, value: u32, a: u32, narrow: u32 in 1..=4, signed: bool) {
   let from = s.type_of(a)
@@ -495,7 +676,14 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
         build(&s, value, out.used())
       }
     }
-    lanes_ones { by_halves(&s, value, a, true) }
+    lanes_ones {
+      // One result for each 8 bytes, whatever the lanes.
+      if has(&s, .vpopcntdq) and not s.hides and h.bytes >= 16 {
+        leafwise_one(&s, value, said(.vector_unary, op, 8, false, h.bytes, 0), a)
+      } else {
+        by_halves(&s, value, a, true)
+      }
+    }
     lanes_bits_turned { by_halves(&s, value, a, false) }
     lanes_bits, lanes_marks {
       let width: u32 = if op == .lanes_bits then 1 else h.width
@@ -574,9 +762,19 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
         build(&s, value, out.used())
       }
     }
-    lanes_zeros { by_lane_one(&s, value, .leading_zeros, a) }
+    lanes_zeros {
+      if has(&s, .avx512) and not s.hides and Leaves.is_packed(of) and h.width >= 4 {
+        leafwise_one(&s, value, said(.vector_unary, op, h.width, false, h.bytes, 0), a)
+      } else {
+        by_lane_one(&s, value, .leading_zeros, a)
+      }
+    }
     lanes_roots { by_lane_one(&s, value, .whole_root, a) }
     lanes_reversed {
+      if s.chip == .x64 and Leaves.is_packed(of) and h.pieces == 1 and h.bytes == 32 {
+        reverses(&s, value, a)
+        return true
+      }
       let x = stack(Lists.List(Lir.Arg))
       lanes_of(&s, a, &x)
       let out = stack(Lists.List(Lir.Arg))
@@ -593,7 +791,7 @@ positional fn lanes_step(s: &Leaves.Work, step: Pir.Step, value: u32, a: u32, b:
       for one in x.used() { s.room.push(&out, s.make(Lir.Ins(op = .deposit), [one, Lir.number(0x5555555555555555)])) }
       build(&s, value, out.used())
     }
-    lanes_squeeze { squeezes(&s, value, a, b) }
+    lanes_squeeze { if not packs(&s, value, a, b) { squeezes(&s, value, a, b) } }
     bytes_pack { s.set(value, [packed_bytes(&s, s.leaf(a, 0), s.leaf(b, 0))]) }
     // The masks of 64 bytes, which only passes for the upper target make.
     lanes_first, lanes_which, lanes_pack { s.refuse(.kind) }
@@ -618,6 +816,18 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
   let c = reads[2] else 0
   let value = step.results.at
   let gives = if step.results.count == 0 then Pir.Type() else s.type_of(value)
+  // A table of three takes this step: its own place has all of it.
+  let mark = if step.results.count == 0 then 0 else (s.folded[value] else 0)
+  if mark == 1 { return true }
+  if mark >= 2 {
+    tabled(&s, value, s.tables.get(mark - 2) else Leaves.Ternary())
+    return true
+  }
+  // A table that a pass in front made (`Pir.Op.table`).
+  if op == .table and has(&s, .avx512) and Leaves.is_packed(gives) {
+    tabled(&s, value, Leaves.Ternary(a = a, b = b, c = c, table = wrap(u8(step.number & 255))))
+    return true
+  }
   if op.within(.sha_rounds, .aes_inverse_mix) {
     let args = stack(Lists.List(Lir.Arg))
     for v in reads { s.room.push(&args, s.leaf(v, 0)) }
@@ -678,7 +888,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     s.set(value, out.used())
   } else if op == .add or op == .subtract or op == .multiply or op == .least or op == .greatest or op == .bits_and
       or op == .bits_or or op == .bits_xor {
-    if is_one(op, h.width, step.mode) {
+    if is_one(&s, op, h.width, step.mode) {
       let ins = said(.vector, op, h.width, gives.kind.is_signed(), h.bytes, i64(rank(step.mode)))
       leafwise(&s, value, ins, a, b)
     } else {
@@ -686,7 +896,7 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     }
   } else if op == .clamp {
     let signed = gives.kind.is_signed()
-    if h.width < 8 {
+    if h.width < 8 or has(&s, .avx512) {
       let out = stack(Lists.List(Lir.Arg))
       for p in 0..h.pieces {
         let up = made(&s, said(.vector, .greatest, h.width, signed, h.bytes, 0), h.bytes, [s.leaf(a, p), s.leaf(b, p)])

@@ -122,6 +122,8 @@ export flags Marks: u32 {
   closed = 8192       /// It is [Function.whole] with the types [Function.given] for what that leaves open.
   led = 16384         /// It lies at the address that its first parameter is, and no module has code for it.
   unshaded = 32768    /// No shader can run it, which whoever imports it has to know.
+  /// No test can run it: it needs the host, another program or some processor, or may never end.
+  beyond = 65536
 }
 
 /// A function.

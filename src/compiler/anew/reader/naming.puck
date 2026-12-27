@@ -446,13 +446,14 @@ export positional fn is_free(c: &Writing.Writer, name: u32, token: u32) {
 }
 
 /// Whether [name], which [what] says the meaning of, stands for that wherever a variable or a parameter could. The name
-/// of a function stays that before a `(`, and only `tick` and `begin` read a field by its name.
+/// of a function stays that before a `(`, and only `tick` and `begin` keep the name of a field or an input to it: a
+/// stage of a pass reads them too, but a variable of it can have their names.
 export positional fn clashes(c: &Writing.Writer, name: u32, what: Modules.Means) -> bool {
   if any(for one in c.s.m.scripts.used() { one.name == name and one.of != 0 }) { return true }
   return match what {
     // A pass is named where it is drawn, and no variable stands there.
     nothing, function, built_in, kind, lanes, pass { false }
-    field, input { c.plays }
+    field, input { c.plays and not c.shades }
     else { true }
   }
 }

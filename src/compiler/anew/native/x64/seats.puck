@@ -5,6 +5,7 @@
 module Seats
 import Allot
 import Assembler
+import Features
 import Instructions
 import Lir
 import Lists
@@ -38,6 +39,7 @@ export struct Work {
   regs: [Lir.Reg]
   frame: Frame
   hides: bool
+  features: Features.Features
 }
 
 /// A place in memory.

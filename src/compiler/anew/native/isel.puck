@@ -1028,6 +1028,7 @@ positional fn lookup(w: &Work, m: &Pir.Module, step: Pir.Step) {
 /// buffer which a secret may come to though no type says so.
 export positional fn choose(w: &Work, m: &Pir.Module, kept: [u32]) {
   w.survey()
+  IselLanes.fold(&w.s)
   if w.s.room.short {
     w.s.refuse(.room)
     return

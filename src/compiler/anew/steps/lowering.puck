@@ -428,7 +428,11 @@ positional fn is_hidden_choice(w: &Weaving.Loom, own: Core.Step) -> bool {
 // Whether the check [own] at [at], which leads nowhere, was not proved. Then it is asked where it runs: the code of a
 // constant runs before its proof, and nothing that nobody told of may become a wrong number.
 positional fn is_left_open(w: &Weaving.Loom, at: u32, own: Core.Step) -> bool {
-  return own.to == nowhere and own.asks != .lives and Weaving.is_open(&w, at)
+  if own.to != nowhere or own.asks == .lives or not Weaving.is_open(&w, at) { return false }
+  // That a depth falls is the counting's matter, which asks before each call. It and whatever else stands on a formula
+  // that nothing gives a value has nothing to ask here.
+  if own.asks == .falls { return false }
+  return all(for v in w.l.body.reads(own) { w.l.widths.words(v) != none })
 }
 
 // Whether a step of [region] is a check that is asked where it runs.

@@ -450,8 +450,12 @@ export positional fn member_of_copy(c: &Writing.Writer, whole: u32, made: u32, t
   let member = Operators.value(&c, made, type)
   let is_copy = step.op == .load and is_behind_read_view(&c, d.reads(step)[0] else nowhere)
   if is_copy { return only_read(&c, member) }
+  let is_plain = c.s.row(type).is.form == .plain
+  if c.shades and is_plain and Shading.is_of_table(&c, whole) {
+    return Shading.converted(&c, member, .between, d.node)
+  }
   // What a snapshot showed as a `T?` is copied in the stored types, and a number of it becomes a shader's here.
-  return if c.shades and c.s.row(type).is.form == .plain then Shading.payload(&c, at, member, d.node) else member
+  return if c.shades and is_plain then Shading.payload(&c, at, member, d.node) else member
 }
 
 // The value [found], which was read through a view that only reads: a view in it writes nothing either.

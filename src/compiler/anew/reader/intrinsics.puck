@@ -533,7 +533,8 @@ positional fn next_value(c: &Writing.Writer, state: &Invoked) -> u32 {
       else if own.does == .ask and c.s.kind(node) == .Group then Operators.spread(&c, c.s.plain(.u32), 4)
       else state.due
   // Lanes that wait for a type have that of the others by their look, before what stands behind them runs.
-  let is_group = state.wants == 0 and length(state.taken) > 1 and c.s.kind(node) == .Group
+  // The seed of a `hash` is a number of its own, which says nothing of what is hashed.
+  let is_group = state.wants == 0 and length(state.taken) > 1 and c.s.kind(node) == .Group and own.does != .hash
   if is_group and k < length(state.found) and k < length(state.taken) {
     var type = first(for it in state.found[0..k] where it.is == .value { it.type }) else 0
     for it in state.taken[k + 1..] { type = if type == 0 then Calling.hint(&c, it.node) else type }

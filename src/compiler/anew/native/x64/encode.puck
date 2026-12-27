@@ -357,6 +357,7 @@ export positional fn encode(
   w.homes = homes.of
   w.regs = s.code.regs.used()
   w.hides = s.hides
+  w.features = s.features
   w.n.hides = s.hides
   // A vector of 32 bytes that only comes from a call and is handed on needs the long moves too.
   w.n.vexed = s.vexed or any(for one in s.code.regs.used() { one.bytes == 32 })

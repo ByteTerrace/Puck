@@ -84,6 +84,11 @@ export enum Op: u8 {
   to_vector = 59       /// d = the general u0 as the low word of a vector.
   from_vector = 60     /// The other way.
   nothing = 61
+  /// The three below stand for instructions that only x86-64 has, and are chosen only where its features say so.
+  vector_table = 62    /// d = at each bit the bit of [Ins.member] that the bits of u0, u1 and u2 there name.
+  vector_pack = 63     /// d = the lanes of u0, [Ins.disp] bytes each, whose bit of the general u1 is set, side by
+                       /// side from the lowest, and zeros.
+  vector_order = 64    /// d = the four words of u0 in the order that [Ins.number] names, two bits each.
 }
 
 /// Which registers an instruction writes by itself, and when.

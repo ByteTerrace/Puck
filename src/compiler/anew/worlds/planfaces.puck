@@ -182,10 +182,21 @@ positional fn inputs(s: &Subjects.Subject, f: &Face) -> [Interfaces.Input] {
   var at: u64 = 0
   for one in s.m.inputs.used() {
     if one.is_number { continue }
-    all[at] = Interfaces.Input(name = s.text(one.name), type = type(&s, &f, one.type)) else { break }
+    // The state of another module is named by that module, and by none of its types.
+    let of = if one.is_owner then owner(&s, &f, one.type) else type(&s, &f, one.type)
+    all[at] = Interfaces.Input(name = s.text(one.name), type = of) else { break }
     wrap(at += 1)
   }
   return all
+}
+
+// The place of the type of an owner input, whose [state] is that of the other module.
+positional fn owner(s: &Subjects.Subject, f: &Face, state: u32) -> u32 {
+  let made = stack(Interfaces.Type)
+  made.form = .owner
+  made.name = s.text(s.row(state).is.home)
+  // No row of the table of types has this number, so nothing else is taken for it.
+  return put(&s, &f, made, nowhere)
 }
 
 // The numbers, each with what it is where the world says nothing, if the source says so.
@@ -496,8 +507,13 @@ positional fn nested_type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 depth 
     made.form = .owner
     made.name = s.text(row.is.name)
   } else if row.is.form == .maybe {
-    made.form = .optional
-    made.of = type(&s, &f, row.is.of)
+    let held = s.row(row.is.of)
+    if held.traits & .kept == .none or held.is.form == .maybe {
+      made.form = .optional
+      made.of = type(&s, &f, row.is.of)
+    } else {
+      optional(&s, &f, &made, row.is.of)
+    }
   } else if row.is.form == .view or row.is.form == .reference or row.is.form == .array {
     made.of = type(&s, &f, row.is.of)
     // A population is no struct, and what leads to one is marked like what only reads something where it lies.
@@ -536,6 +552,21 @@ positional fn nested_type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 depth 
     s.stop(s.node, "a type that no interface has")
   }
   return put(&s, &f, made, of)
+}
+
+// The `T?` that a state, an input or an export holds: the enum of `none` and `some` (`spec/layout.md`), by which a
+// world knows that the value may be missing.
+positional fn optional(s: &Subjects.Subject, f: &Face, made: &Interfaces.Type, of: u32) {
+  let held: u32 = wrap(type(&s, &f, of) + 1)
+  let all: &[Interfaces.Variant] = s.kept.zeros(2)
+  if let first = &all[0] { first = Interfaces.Variant(name = "none", number = 0) }
+  if let second = &all[1] { second = Interfaces.Variant(name = "some", number = 1, type = held) }
+  made.form = .named
+  made.home = ""
+  made.name = "?"
+  made.kind = u8(Kinds.Kind.u8)
+  made.marks = Interfaces.is_optional
+  made.variants = all
 }
 
 // The numbers left open by which the type [of] goes. The end of a range that is known stands there as that number.

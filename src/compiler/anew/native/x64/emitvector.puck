@@ -136,22 +136,25 @@ positional fn lanes(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
           else if i.signed then by_width(width, "psubsb", "psubsw", "", "")
           else by_width(width, "psubusb", "psubusw", "", "")
     }
-    multiply { by_width(width, "", "pmullw", "pmulld", "") }
+    multiply { by_width(width, "", "pmullw", "pmulld", "pmullq") }
     least {
-      if i.signed then by_width(width, "pminsb", "pminsw", "pminsd", "")
-          else by_width(width, "pminub", "pminuw", "pminud", "")
+      if i.signed then by_width(width, "pminsb", "pminsw", "pminsd", "pminsq")
+          else by_width(width, "pminub", "pminuw", "pminud", "pminuq")
     }
     greatest {
-      if i.signed then by_width(width, "pmaxsb", "pmaxsw", "pmaxsd", "")
-          else by_width(width, "pmaxub", "pmaxuw", "pmaxud", "")
+      if i.signed then by_width(width, "pmaxsb", "pmaxsw", "pmaxsd", "pmaxsq")
+          else by_width(width, "pmaxub", "pmaxuw", "pmaxud", "pmaxuq")
     }
     bits_and { Seats.named("pand") }
     bits_or { Seats.named("por") }
     bits_xor { Seats.named("pxor") }
-    shift_left { by_width(width, "", "", "psllvd", "psllvq") }
+    shift_left { by_width(width, "", "psllvw", "psllvd", "psllvq") }
     shift_right {
-      if i.signed then by_width(width, "", "", "psravd", "") else by_width(width, "", "", "psrlvd", "psrlvq")
+      if i.signed then by_width(width, "", "psravw", "psravd", "psravq")
+          else by_width(width, "", "psrlvw", "psrlvd", "psrlvq")
     }
+    rotate_left { by_width(width, "", "", "prolvd", "prolvq") }
+    lanes_squeeze { by_width(width, "permb", "permw", "permd", "permd") }
     lanes_equal { by_width(width, "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpeqq") }
     lanes_above { by_width(width, "pcmpgtb", "pcmpgtw", "pcmpgtd", "pcmpgtq") }
     lanes_lookup { Seats.named("pshufb") }
@@ -175,7 +178,11 @@ positional fn lanes_of_one(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let op = Pir.Op(i.member) else { return }
   let from = held(&w, a, Seats.xmm15)
   let to = target(&w, d)
-  if op == .lanes_sum {
+  if op == .lanes_ones {
+    w.pair(Seats.named("popcntq"), i.size, to, from)
+  } else if op == .lanes_zeros {
+    w.pair(by_width(i.disp, "", "", "plzcntd", "plzcntq"), i.size, to, from)
+  } else if op == .lanes_sum {
     // The sum of the differences from zero is the sum.
     w.three(Seats.named("pxor"), i.size, Seats.xmm14, Seats.xmm14, Seats.xmm14)
     w.three(Seats.named("psadbw"), i.size, to, from, Seats.xmm14)
@@ -199,8 +206,10 @@ positional fn lanes_shifted(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let a = c.used(i)[0] else { return }
   let op = Pir.Op(i.member) else { return }
-  let row = if op == .shift_left then by_width(i.disp, "", "psllw", "pslld", "psllq")
-      else if i.signed then by_width(i.disp, "", "psraw", "psrad", "")
+  let row = if op == .rotate_left then by_width(i.disp, "", "", "prold", "prolq")
+      else if op == .rotate_right then by_width(i.disp, "", "", "prord", "prorq")
+      else if op == .shift_left then by_width(i.disp, "", "psllw", "pslld", "psllq")
+      else if i.signed then by_width(i.disp, "", "psraw", "psrad", "psraq")
       else by_width(i.disp, "", "psrlw", "psrld", "psrlq")
   let from = held(&w, a, Seats.xmm15)
   let to = target(&w, d)
@@ -239,6 +248,65 @@ positional fn chosen(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
       numbered = true,
     ))
   }
+  w.put(d, to)
+}
+
+// A table of three, which `vpternlog` works out over its first operand. It is put where the result goes, unless one of
+// the others lies there; the third can be read where it lies in the frame.
+positional fn tabled(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let first = uses[0] else { return }
+  let second = uses[1] else { return }
+  let third = uses[2] else { return }
+  let own = own_vector(&w, d)
+  let y = held(&w, second, Seats.xmm15)
+  let last = own_vector(&w, third)
+  let is_free = own != Instructions.no_register and own != y and own != last
+  let to = if is_free then own else Seats.xmm14
+  w.move(Notes.register(to), w.spot(first))
+  let at = w.spot(third)
+  if Notes.is_vector(at) {
+    three_with(&w, "pternlogd", i.size, to, y, at.register, i64(i.member))
+  } else {
+    let row = Seats.named("pternlogd")
+    w.n.add(Assembler.Note(
+      number = i64(i.member),
+      disp = at.disp,
+      row = row.row,
+      member = row.member,
+      size = i.size,
+      a = to,
+      b = y,
+      c = Assembler.memory,
+      count = 3,
+      base = at.register,
+      numbered = true,
+    ))
+  }
+  w.put(d, to)
+}
+
+// The lanes that a mask names, side by side from the lowest, and zeros. The mask is k1, which holds nothing from one
+// instruction of [Lir] to the next.
+positional fn packed(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let uses = c.used(i)
+  let from = held(&w, uses[0] else Lir.Arg(), Seats.xmm15)
+  let bits = w.held(uses[1] else Lir.Arg(), Seats.r11)
+  let mask: u8 = Assembler.first_mask + 1
+  w.pair(Seats.named("kmovq"), 8, mask, bits)
+  let to = target(&w, d)
+  let row = by_width(i.disp, "pcompressb", "pcompressw", "pcompressd", "pcompressq")
+  w.n.add(Assembler.Note(
+    row = row.row,
+    member = row.member,
+    size = i.size,
+    a = to,
+    b = from,
+    count = 2,
+    veil = Instructions.zeroing | 1,
+  ))
   w.put(d, to)
 }
 
@@ -429,6 +497,15 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       w.put(d, to)
     }
     sha { scramble(&w, &c, i) }
+    vector_table { tabled(&w, &c, i) }
+    vector_pack { packed(&w, &c, i) }
+    vector_order {
+      let d = c.defined(i)[0] else { return true }
+      let from = held(&w, c.used(i)[0] else Lir.Arg(), Seats.xmm15)
+      let to = target(&w, d)
+      w.pair_with(Seats.named("permq"), i.size, to, from, i.number)
+      w.put(d, to)
+    }
     else { return false }
   }
   return true
