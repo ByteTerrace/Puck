@@ -75,15 +75,53 @@ export fn tick_of(of: &History(T, N), back: u32) -> u32? where T in any, N in 1.
   return of.ticks[at]
 }
 
-/// Returns the newest entry of the tick [tick] or of one before it. Returns `none` if there never was one, and if it
-/// went. It looks from the newest entry back, and counts on ticks that never go back: if they do, it gives the entry
-/// added last of all those that are not past [tick]. Call [drop_from] first where time runs backwards.
-export fn at_tick(of: &History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
-  for back in 0..of.count {
-    let at = of.place(back) else { return none }
-    if of.ticks[at] <= tick { return of.entries[at] }
+/// Returns how many places before the newest the last entry of the tick [tick] is. If that tick has none, it is that of
+/// the nearest tick before it, which [tick_of] tells apart. Returns `none` if there never was one, and if it went.
+///
+/// With an entry for each tick this is one look, and else a binary search. It counts on ticks that never go back. If
+/// they do, it finds some entry that is not past [tick], and it may miss one. Call [drop_from] first where time runs
+/// backwards.
+export fn back_of(of: &History(T, N), tick: u32) -> u32? where T in any, N in 1..=most {
+  let newest = of.tick_of(0) else { return none }
+  if newest <= tick { return 0 }
+  let guess = newest - tick
+  // Several entries can have the same tick, and the last of them counts.
+  if let there = of.tick_of(guess) {
+    if there == tick {
+      let behind = of.tick_of(guess - 1) else { return none }
+      if behind > tick { return guess }
+    }
   }
-  return none
+  // All before `from` are past the tick, and none from `to` on is.
+  var from: u32 in 0..=most = 0
+  var to: u32 in 0..=most = of.count
+  while from < to bound 13 {
+    let middle = (from + to) / 2
+    let there = of.tick_of(middle) else { return none }
+    if there <= tick { to = middle } else { from = middle + 1 }
+  }
+  if from >= of.count { return none }
+  return from
+}
+
+/// Returns the last entry of the tick [tick], or if that has none, of the nearest tick before it. It is the entry at
+/// [back_of]. Returns `none` if there never was one, and if it went.
+export fn at_tick(of: &History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
+  let back = of.back_of(tick) else { return none }
+  return of.last(back)
+}
+
+// Any gaps between ticks, and several entries in one: the same as looking from the newest entry back.
+property(n: u32 in 0..=150, steps: [u8 in 0..=3; 150], tick: u32 in 0..=460) {
+  let h = stack(History(u32, 100))
+  var at: u32 = 0
+  for i in 0..n {
+    sat(at += steps[i])
+    h.add(tick = at, entry = i)
+  }
+  let looked = first(for back in 0..h.count where (h.tick_of(back) else greatest(u32)) <= tick { back }) else h.count
+  let found = h.back_of(tick) else h.count
+  found == looked
 }
 
 /// Takes the newest entry back and returns `false` if there is none. Unless another one had to go for it, the history
