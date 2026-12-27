@@ -1,0 +1,30 @@
+/// What an enum holds lies in its words, also a struct with a member that may be none: whether that is there, and what it
+/// is, each at its own place.
+module OptionalMembersInEnums
+
+struct Part { size: u16? }
+struct Whole { first: u32 part: Part last: i8? }
+enum Item { nothing number(u32) held(Part) whole(Whole) }
+
+fn packed(part: Part) -> Item { return .held(part) }
+
+fn size_of(item: Item) -> u32 {
+  return match item {
+    nothing { 900 }
+    number(n) { n }
+    held(part) { part.size else 700 }
+    whole(it) { wrap(it.first + (it.part.size else 0)) }
+  }
+}
+
+fn last_of(item: Item) -> i8? { return match item { whole(it) { it.last } else { none } } }
+
+property(size: u16, is_there: bool, last: i8) {
+  let part = Part(size = if is_there then size else none)
+  size_of(item = packed(part = part)) == (if is_there then size else 700)
+  let whole = Whole(first = 5, part = part, last = if is_there then none else last)
+  size_of(item = .whole(whole)) == 5 + (if is_there then size else 0)
+  (last_of(item = .whole(whole)) else 0) == (if is_there then 0 else last)
+}
+
+example { size_of(item = packed(part = Part(size = 1))) == 1 and size_of(item = .number(3)) == 3 }

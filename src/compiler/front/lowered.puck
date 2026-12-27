@@ -747,7 +747,7 @@ export positional fn spot(l: &Lowered, type: u32, nth: u32) -> Spot {
         found.type = Pir.single(kind = .bool)
         return found
       }
-      found.piece = sat(found.piece + 1)
+      if not found.in_words { found.piece = sat(found.piece + 1) }
       moves(&found, row.room)
       left -= 1
       of = is.of
