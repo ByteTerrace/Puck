@@ -61,10 +61,10 @@ const least_step: fixed64 = 0.0000152587890625
 const usual: [Bindings.Bind] = [
   Bindings.Bind(control = Controls.left_stick, command = walk, dead = 0.12),
   Bindings.Bind(control = Controls.right_stick, command = look, dead = 0.12, curve = 0.5),
-  Bindings.Bind(control = 268, command = walk, toward = .up),
-  Bindings.Bind(control = 269, command = walk, toward = .down),
-  Bindings.Bind(control = 270, command = walk, toward = .left),
-  Bindings.Bind(control = 271, command = walk, toward = .right),
+  Bindings.Bind(control = 272, command = walk, toward = .up),
+  Bindings.Bind(control = 273, command = walk, toward = .down),
+  Bindings.Bind(control = 274, command = walk, toward = .left),
+  Bindings.Bind(control = 275, command = walk, toward = .right),
   Bindings.Bind(control = 17, command = walk, toward = .up),
   Bindings.Bind(control = 31, command = walk, toward = .down),
   Bindings.Bind(control = 30, command = walk, toward = .left),
@@ -75,15 +75,15 @@ const usual: [Bindings.Bind] = [
   Bindings.Bind(control = 106, command = walk, toward = .right),
   Bindings.Bind(control = 256, command = strike),
   Bindings.Bind(control = 57, command = strike),
-  Bindings.Bind(control = Controls.left_trigger, command = slow),
+  Bindings.Bind(control = 264, command = slow),
   Bindings.Bind(control = 42, command = slow),
   Bindings.Bind(control = 257, command = run, how = .double),
   Bindings.Bind(control = 33, command = run, how = .double),
   Bindings.Bind(control = 259, command = cover, how = .toggle),
   Bindings.Bind(control = 16, command = cover, how = .toggle),
-  Bindings.Bind(control = 264, command = home, how = .hold),
+  Bindings.Bind(control = 266, command = home, how = .hold),
   Bindings.Bind(control = 35, command = home, how = .hold),
-  Bindings.Bind(control = 265, command = swap),
+  Bindings.Bind(control = 267, command = swap),
   Bindings.Bind(control = 50, command = swap)
 ]
 
@@ -423,6 +423,21 @@ fn set_table(own: &State) {
     }
     own.commands[i] = bind
   }
+}
+
+example {
+  let r = stack(Bindings.Reader)
+  let own = stack(State)
+  own.set_table()
+  for b in stack([Controls.button(.up), Controls.button(.start), Controls.button(.back), Controls.button(.left_trigger)]) {
+    r.hear(binds = own.commands, change = Controls.Change(control = u16(min(b, 511)), value = 1, time = 1))
+  }
+  let given = stack(Bindings.Given)
+  r.take(binds = own.commands, from = 0, span = 410000, given = &given)
+  given.way == (0, -1)
+  Bindings.is_on(given = given, command = swap)
+  Bindings.is_on(given = given, command = slow)
+  Bindings.is_on(given = given, command = home)
 }
 
 // ---- Hands on the world
