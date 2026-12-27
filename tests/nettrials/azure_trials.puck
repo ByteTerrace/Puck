@@ -13,8 +13,6 @@ import EntraStand
 import Http
 import HttpRequests
 import Jobs
-import JsonTrees
-import Jwts
 import KeyVaults
 import Lists
 import ManagedIdentities
@@ -257,9 +255,8 @@ positional fn hosts(r: &TrialRuns.Run) {
   by_host(&r, ["MSI_ENDPOINT", "/shell/token"], .client, "", "Cloud Shell")
   let own = &TrialRuns.side(&r)[0]
   if r.folder != "" {
-    let code = stack([u32; 1])
-    let line = own.room.joined(["mkdir \"", r.folder, "\\AzureConnectedMachineAgent\\Tokens\"\0"])
-    let _ = Surroundings.run(line, &stack([u8; 256]), 10000, code)
+    // Each file makes the folder that it lies in.
+    let _ = Surroundings.keep_file(own.room.joined([r.folder, "\\AzureConnectedMachineAgent\\probe\0"]), "")
     let probe = own.room.joined([r.folder, "\\AzureConnectedMachineAgent\\Tokens\\probe\0"])
     if Surroundings.keep_file(probe, "") {
       let arc = stack(["IMDS_ENDPOINT", "/", "IDENTITY_ENDPOINT", "/arc/token"])
@@ -1033,13 +1030,6 @@ positional fn visitors(r: &TrialRuns.Run) {
     StorageTrials.all(&r, &j, &box, .blobs, "Blob Storage from a page")
     StorageTrials.large(&r, &j, &box, .blobs, 32 << 20)
   }
-  TrialRuns.begin(&r, "with the sign-in of a visitor")
-  // It says who they are, for a service that takes the word of the authority for that.
-  let claims = stack(JsonTrees.Tree)
-  let is_known = Credentials.get(&j, &who, &stack(Credentials.Want(scope = AzureBlobs.scope)), &grant)
-      and Jwts.claims(&j, Secrets.reveal(grant.proof), &claims)
-      and claims.text_of("kind") == "id"
-  TrialRuns.works(&r, &j, "the token that says who they are comes with the grant", is_known)
   TrialRuns.end_job(&j)
 }
 

@@ -3,7 +3,7 @@
 ///
 ///     GET /<name>  with  Authorization: Bearer <a token for this application>
 ///
-/// It takes the token to Entra ID, which gives one for the storage service in its place only if the token is good, is
+/// It takes is, the token to Entra ID, which gives one for the storage service in its place only if the token is good
 /// for this application and is of a user. So nothing here has to believe what a token says. Whoever is let in then is a
 /// matter between the user and the container.
 ///

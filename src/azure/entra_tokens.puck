@@ -194,7 +194,6 @@ positional fn read_token(
   if life == 0 { return j.fail(.failed, [s.name, ": the token endpoint did not say how long the token holds"]) }
   let now = j.now()
   to.value = Secrets.lying(d.text_of("access_token"))
-  to.proof = Secrets.lying(proof)
   to.expires = sat(now + life)
   let early = d.amount_of("refresh_in") else 0
   if early > 0 and early < life { to.refresh_at = sat(now + early) }

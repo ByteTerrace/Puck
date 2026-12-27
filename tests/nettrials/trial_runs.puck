@@ -20,7 +20,6 @@ export struct Run {
   good: u32 = 0
   bad: u32 = 0
   left: u32 = 0                  /// How many groups were left out, for want of something on this machine.
-  has_key: bool = false          /// Whether there is a key with a certificate, which `openssl` made.
   ahead: i64 = 0                 /// How far the clocks of all are ahead.
   is_small: bool = false         /// Whether large things are smaller, as in a page.
   spoken: Lists.List([u8])       /// What must stand in no message.

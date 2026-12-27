@@ -10,7 +10,6 @@ import Secrets
 /// What a program is let in with.
 export struct Grant {
   value: Secrets.Secret      /// The token, or a key.
-  proof: Secrets.Secret      /// The token that says who signed in (OpenID Connect), if one came along.
   expires: u64 = 0           /// The second since 1970 at which it is over, or 0 if it never is.
   refresh_at: u64 = 0        /// When to get a new one ahead of that.
 }

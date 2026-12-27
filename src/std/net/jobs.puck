@@ -119,16 +119,12 @@ positional fn start_base(b: &Base) -> bool {
 
 /// Wipes what [b] keeps and gives its memory back.
 export positional fn close_base(b: &Base) {
-  for one in b.shelf.rows.used() { wipe(grant = one.grant) }
+  for one in b.shelf.rows.used() { Secrets.wipe(one.grant.value) }
   b.heap.close()
   b.arena.close()
   let system = stack(Pages.System)
   if not Surroundings.give_memory(&system) { return }
   system.release(at = address(b), bytes = Pages.whole(bytes = size(Base)) else 0)
-}
-
-fn wipe(grant: Admissions.Grant) {
-  for one in stack([grant.value, grant.proof]) { Secrets.wipe(one) }
 }
 
 /// Has the setting [name] be [value], whatever the variable of that name says.
@@ -185,13 +181,12 @@ positional fn moved_out(b: &Base, s: Secrets.Secret) {
 export positional fn shelve(b: &Base, grant: Admissions.Grant) -> Admissions.Grant {
   var own = grant
   own.value = moved_in(&b, grant.value)
-  own.proof = moved_in(&b, grant.proof)
   return own
 }
 
 /// Wipes what [shelve] returned. The lock is held.
 export positional fn unshelve(b: &Base, grant: Admissions.Grant) {
-  for one in stack([grant.value, grant.proof]) { moved_out(&b, one) }
+  moved_out(&b, grant.value)
 }
 
 // ---- A job

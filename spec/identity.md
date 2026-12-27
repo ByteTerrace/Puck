@@ -23,9 +23,10 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
   replaced by the new one. Grants on behalf of a caller have the token of that caller in the `key`.
 - A kept grant that is over gives its place to the next one. So the table has as many as are good at a time.
 - From `refresh_at` on one thread gets a new grant, and the others go on with the old one. Where a service names no such
-  time it is 5 minutes ahead of the end, or half of a life of 10 minutes or less. If that
-  fails, the old one holds, and the next try is 30 seconds later. A kept grant with 30 seconds or less left is not used again. A new one, and a token that the program
-  was given, are used as long as they hold.
+  time it is 5 minutes ahead of the end, or half of a life of 10 minutes or less. The renewal may take 30 seconds. If it
+  fails, the old one holds, and the next try is 30 seconds later.
+- A kept grant with 30 seconds or less left is not used again. A new one, and a token that the program was given, are
+  used as long as they hold.
 - A refusal that `hears` understands gets a new grant, twice at most. These do not count as tries, so a request is sent
   at most `tries` + 2 times.
 - A chain asks its members in their order. `unavailable` passes to the next one. Every other failure ends the chain. The
@@ -38,7 +39,7 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 | Rule | Value |
 |---|---|
 | TLS | that of the system, with its checks, always. No option turns it off. |
-| Without TLS | only to loopback and to the fixed address of a metadata service ([`Trusted`](../src/std/net/trusted.puck)) |
+| Without TLS | only to loopback and to the addresses of the link, 169.254.0.0/16, where a platform has its endpoints ([`Trusted`](../src/std/net/trusted.puck)) |
 | Tried again | no connection, a broken answer, silence, and 408, 429, 500, 502, 503, 504 |
 | Tries, pause | 4, and 0.8 s doubled each time, a fifth more or less; or `Retry-After` up to 60 s |
 | Bounds | 64 KiB for a head, 4 MiB for a body unless the caller says otherwise, 100 s of silence |
@@ -47,8 +48,7 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 `Jobs.limit` sets one end for all that a job does from then on: connecting, TLS, every byte that goes or comes, the
 tries with their pauses, and the wait for a sign-in. At that end the job fails as `late`, also if bytes still come. A
 pause that would go beyond it is not begun, and the last answer stands. The system is not cut short where it waits
-within one call: when it looks up the name of a host, when it checks a certificate and when a user types a line. The job
-is late once that returns.
+within one call: when it looks up the name of a host and when it checks a certificate. The job is late once that returns.
 
 A proxy of `HTTPS_PROXY`, with an address in `http` and without a name and password, gets `CONNECT` for each host that
 `NO_PROXY` does not name, and nothing else. The names in lower case win. In a page the browser chooses the way, and a
@@ -70,22 +70,22 @@ place at the end.
 
 | Where | What | How |
 |---|---|---|
-| memory of the base | grants | wiped when they are replaced, and by `forget_all` and `close_base` |
+| memory of the base | grants | wiped when they are replaced, and by `forget_for`, `forget_all` and `close_base` |
 | memory of a job | requests and answers | wiped by `begin` and `close` |
 | a file, if the program calls `keep_in` | grants of credentials with `lasts` | Windows: DPAPI for the user. Linux: AES-256-GCM with a key in the keyring of the desktop, else refused, or with the consent of the program a file of mode 0600 |
 | `sessionStorage` of a page, if it calls `keep_in` | the same | open to every script of that origin, and gone with the window |
 
 ## 5. What it never does
 
-- It has no TLS and no operation with a private key of its own. Both are the system's.
+- It has no TLS of its own, and it holds no private key.
 - It writes no log. A reason has no token, key or signature in it, and text of a service goes through a filter first.
 - It takes a token on trust in no place: what it reads from one is when it ends, and whether its nonce is that of this
   sign-in. A server that has to know its caller must check the signature itself, or let the authority do that, as on
   behalf of a caller.
-- In a page it takes no secret of an application, no certificate and no key of an account or a user.
+- It takes no secret and no certificate of an application. In a page it takes no key of an account either.
 
 ## 6. The system behind it
 
-[`Surroundings`](../src/std/net/surroundings.puck) is a table of 37 functions that the program hands over at its start.
+[`Surroundings`](../src/std/net/surroundings.puck) is a table of 33 functions that the program hands over at its start.
 [`Native`](../src/net/native/native.puck) fills it on Windows and Linux, and
 [`PageSide`](../src/net/web/page_side.puck) in a page. A function that is missing answers as one that cannot.

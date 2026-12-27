@@ -2,7 +2,7 @@
 /// secret in it and none to configure.
 ///
 ///     upload https://<account>.blob.core.windows.net <container> <file> [<name>]
-raw module Upload takes Arenas, AzureBlobs, AzureSignatures, Bytes, Ciphers, Cpu, Credentials, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Processes, Secrets, Sockets, Storage, Surroundings, Tls
+raw module Upload takes Arenas, AzureBlobs, AzureSignatures, Bytes, Cpu, Credentials, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Seals, Secrets, Sockets, Storage, Surroundings, Tls
 import AzureBlobs
 import AzureChains
 import Credentials
