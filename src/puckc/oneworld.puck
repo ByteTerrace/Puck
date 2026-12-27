@@ -14,6 +14,7 @@ import Pens
 import PlanDigests
 import ReplayFiles
 import Running
+import Saves
 import Shell
 import SourceDigests
 import Texts
@@ -620,29 +621,6 @@ positional fn store_in(m: &Shell.Shell, out: [u8]) -> [u8] {
   return (all.get(0) else Shell.Path()).text
 }
 
-// A replay in bytes that a store has: its world, its digest and how many ticks it has.
-struct Recorded { family: [u8] = "" digest: [u8] = "" ticks: [u8] = "" }
-
-// The replays that the log of [store] says were recorded.
-positional fn recordings(m: &Shell.Shell, store: [u8]) -> [Recorded] {
-  let all = stack(Lists.List(Recorded))
-  let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/log.txt"])) else ""))
-  while length(lines.rest) > 0 bound greatest(u32) {
-    let line = lines.read_part('\n')
-    // `world <name> <id>: recorded <n> ticks as <digest>`
-    if Texts.nth_part(line, ' ', 0) != "world" or Texts.nth_part(line, ' ', 3) != "recorded" { continue }
-    m.room.push(
-      &all,
-      Recorded(
-        family = Texts.nth_part(line, ' ', 1),
-        digest = Texts.nth_part(line, ' ', 7)[0..64] else "",
-        ticks = Texts.nth_part(line, ' ', 4),
-      ),
-    )
-  }
-  return all.used()
-}
-
 // What the file `edit` of a store said while the sources were changed, and once they were as before: a line for each world.
 struct Edits { changed: [u8] = "" undone: [u8] = "" }
 
@@ -652,7 +630,7 @@ const unreached = "4294967295"
 
 // What [store] says of each tick as it plays [recorded], which lie in the store [from]: the chain and the state. A world
 // that [both] gives another plan goes over to that on the way, and back.
-positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Recorded], both: Edits) -> [u8] {
+positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Saves.Recorded], both: Edits) -> [u8] {
   let words = stack(Lists.List([u8]))
   m.room.push_all(&words, ["run", store, "--ticks", unreached])
   // Around the switches the node also runs ticks once more, as it does after a fault.
@@ -693,7 +671,7 @@ positional fn plays(m: &Shell.Shell, wrong: &Wrongs.Wrong, folder: [u8], out: [u
   if not m.clear(m.room.joined([out, "/own/run"])) { return false }
   let whole = run(&m, folder, first, forms[0], ticks, ["--fresh", "--record"])
   let store = store_in(&m, first)
-  let recorded = recordings(&m, store)
+  let recorded = Saves.recordings(&m, store)
   let expected = if whole == "" or length(recorded) == 0 then "" else replay(&m, store, store, recorded, Edits())
   if expected == "" { return wrong.add(&m, [name, " was not recorded and played again\n"]) }
   var is_good = true
@@ -742,7 +720,7 @@ positional fn tell_parting(
   tape: [u8],
   out: [u8],
   form: Form,
-  recorded: [Recorded],
+  recorded: [Saves.Recorded],
   line: [u8],
 ) {
   let family = Texts.nth_part(line, ' ', 1)
@@ -769,7 +747,7 @@ positional fn tell_parting(
           and run_to(&m, folder, other, form, m.room.decimal(count), ["--fresh"])
       else run_replay(&m, folder, one, short, []) and run_replay(&m, folder, other, short, ["--end", form.word])
   if are_there {
-    let _ = Why.tell_saves(&m, folder, family, one, other, forms[0].said, form.said)
+    let _ = Why.tell_saves(&m, folder, family, one, other, forms[0].said, form.said, false)
   }
 }
 
@@ -807,7 +785,7 @@ example {
 
 // Lines are sorted as text to ignore worker order. Tick 10 comes before
 // tick 2 there. Compare fractions of the same recording across rates.
-positional fn first_apart(a: [u8], b: [u8], recorded: [Recorded]) -> [u8] {
+positional fn first_apart(a: [u8], b: [u8], recorded: [Saves.Recorded]) -> [u8] {
   let one = stack(Texts.Cursor(rest = a))
   let other = stack(Texts.Cursor(rest = b))
   var first: [u8] = ""
@@ -831,7 +809,7 @@ positional fn first_apart(a: [u8], b: [u8], recorded: [Recorded]) -> [u8] {
 }
 
 example {
-  let logs = stack([Recorded(family = "a", ticks = "60"), Recorded(family = "b", ticks = "240")])
+  let logs = stack([Saves.Recorded(family = "a", ticks = "60"), Saves.Recorded(family = "b", ticks = "240")])
   let lines = "world a 1: tick 10 chain a\nworld a 1: tick 2 chain b\nworld b 2: tick 7 chain c\n"
   first_apart(lines, "", logs) == "world b 2: tick 7"
   first_apart(lines, "x\ny\nworld b 2: tick 7 chain c\n", logs) == "world a 1: tick 2"
@@ -872,7 +850,7 @@ positional fn replayed(m: &Shell.Shell, wrong: &Wrongs.Wrong, file: [u8], out: [
   let first = m.room.joined([out, "/own"])
   if not run_replay(&m, folder, first, file, ["--record"]) { return wrong.add(&m, [name, " was not played\n"]) }
   let store = store_in(&m, first)
-  let recorded = recordings(&m, store)
+  let recorded = Saves.recordings(&m, store)
   let expected = if length(recorded) == 0 then "" else replay(&m, store, store, recorded, Edits())
   if expected == "" { return wrong.add(&m, [name, " was not recorded and played again\n"]) }
   var is_good = true
