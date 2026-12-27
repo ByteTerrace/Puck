@@ -1,0 +1,15 @@
+// More than 65,536 draws, each with an index of its own. The last two loops go over the same numbers and never meet: one
+// has the even ones and the other the odd ones.
+module Rain
+random land timeless
+random sea timeless
+random sky timeless
+state { s: u32 = 0 }
+tick {
+  for i in 0..256 { for k in 0..257 { s = s ^ random_at(land, u64(256 * k + i)) } }
+  for i in 0..100 {
+    for j in 0..100 { for k in 0..100 { s = s ^ random_at(sea, u64(10000 * i + 100 * j + k)) } }
+  }
+  for i in 0..300 { for k in 0..300 { s = s ^ random_at(sky, u64(1000 * i + 2 * k)) } }
+  for i in 0..300 { for k in 0..300 { s = s ^ random_at(sky, u64(1002 * i + 2 * k + 1)) } }
+}
