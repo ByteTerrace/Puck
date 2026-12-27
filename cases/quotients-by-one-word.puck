@@ -1,0 +1,21 @@
+/// Quotients and remainders of numbers of 256 bits by one word, by more, and of numbers below zero.
+module QuotientsByOneWord
+positional fn fifth(n: u256) -> u256 { return n / 5 }
+positional fn rest(n: u256) -> u32 { return n % 5 }
+positional fn by(n: u256, d: u64 in 1..) -> u256 { return n / d }
+positional fn left(n: u256, d: u64 in 1..) -> u64 { return n % d }
+positional fn below(n: i256) -> i256 { return n / 1000 }
+positional fn long(n: u256, d: u256 in 1..) -> u256 { return n / d }
+positional fn is_whole(n: u256, d: u64 in 1..) -> bool {
+  return by(n, d) * d + left(n, d) == n and left(n, d) < d
+}
+
+example {
+  fifth(greatest(u256)) == 23158417847463239084714197001737581570653996933128112807891516801582625927987
+  rest(greatest(u256)) == 0 and rest(greatest(u256) - 2) == 3
+  by(1 << 255, greatest(u64)) == 3138550867693340382088035895064302439792088397984756137984
+  by(9, 10) == 0 and left(9, 10) == 9
+  below(-123456) == -123 and below(least(i256)) < 0
+  long(1 << 255, 1 << 130) == 1 << 125
+}
+property(n: u256, d: u64 in 1..) { is_whole(n, d) }

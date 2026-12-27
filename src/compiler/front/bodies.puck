@@ -2750,6 +2750,7 @@ positional fn name_it(
     if changes and Operators.kind_of(&c, own.type) != .none { local.type = Operators.bare(&c, own.type) }
   }
   local.value = own.value
+  if type != 0 and own.is == .value { d.says_type(own.value) }
   let at = declare(&c, local, token)
   d.call_value(own.value, (d.locals.get(at) else Draft.Local()).name)
 }

@@ -396,6 +396,7 @@ export struct Value {
   next: u32 = nowhere     /// and the next one of the same value.
   /// Whether its number may lie outside of its type, as that of a sum. What is stored or handed over never does.
   is_loose: bool = false
+  is_said: bool = false   /// Whether the source gives it a name with this type, so that somebody chose its width.
 }
 
 /// A region: steps that run one after another.

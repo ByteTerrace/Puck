@@ -1,0 +1,12 @@
+/// Whoever writes a type at a name says the width of what stands there. A formula that takes the name goes into a wider
+/// place by itself, also if bits were lost before.
+module NamesThatSayAWidth
+positional fn aligned(x: u64, by: u32 in 0..64) -> u128 {
+  let long: u64 = x << by
+  return ((long >> 7) << 6) + 5
+}
+
+example {
+  aligned(255, 60) == 0x7800000000000005
+  aligned(1, 0) == 5
+}

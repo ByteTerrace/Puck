@@ -3226,7 +3226,7 @@ positional fn cut_in(k: &Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.Kind) 
   let own = k.body.value(v)
   let has = kind_of(&k, own.type)
   // One of another width became as wide by a conversion, or was asked where it did.
-  if own.is != .result or not has.is_integer() or has.bytes() != kind.bytes() { return nowhere }
+  if own.is != .result or own.is_said or not has.is_integer() or has.bytes() != kind.bytes() { return nowhere }
   let step = k.body.step(own.of)
   let full = Bounds.full(has)
   let a = k.body.read(step, 0)
@@ -3861,6 +3861,8 @@ positional fn guesses(k: &Knowledge, at: u32, end: u32, own: Core.Step, from: u3
       }
     }
   }
+  // A number that takes the place of the counter, as the best place so far, stays below the end of that.
+  if is_counting(own) { stays_below(&k, k.body.read(own, sat(own.operands.count - 1)), at, end, own, from, first) }
   for step in sat(at + 1)..max(sat(at + 1), end) {
     let it = k.body.step(step)
     let asks = it.op == .check
@@ -3900,9 +3902,42 @@ positional fn guesses(k: &Knowledge, at: u32, end: u32, own: Core.Step, from: u3
             Relations.Term(atom = one, times = 1),
             Relations.Term(atom = other, times = -1)
           ]))
+        if one >= from_moving and other < from_moving { stays_below(&k, other, at, end, own, from, first) }
       }
     }
   }
+}
+
+// Guesses that each of the numbers from the row [first] on whose place another one takes stays beside the value [limit],
+// which no turn changes. One that counts on is compared with it where that matters.
+positional fn stays_below(k: &Knowledge, limit: u32, at: u32, end: u32, own: Core.Step, from: u32, first: u32) {
+  if limit == nowhere or k.body.value(limit).is == .constant { return }
+  for x in first..k.moving.count {
+    if k.guesses.count >= sat(from + 24) { return }
+    if not is_counted(&k, x) or not is_replaced(&k, x, at, end, own) { continue }
+    guess_at(&k, from, stack([
+        Relations.Term(atom = x | from_moving, times = 1),
+        Relations.Term(atom = limit, times = -1)
+      ]))
+  }
+}
+
+// Whether a turn of the loop [own] at [at] gives the number [nth] of those that go on another one in its place, and none
+// that is worked out from it.
+positional fn is_replaced(k: &Knowledge, nth: u32, at: u32, end: u32, own: Core.Step) -> bool {
+  let one = k.moving.get(nth) else { return false }
+  if one.which == nowhere or one.nth != nowhere or own.op != .loop { return false }
+  let carried = carried_by(&k, own)
+  let now = sat(begun_with(&k, own.region, carried) + one.which)
+  for step in sat(at + 1)..max(sat(at + 1), end) {
+    let it = k.body.step(step)
+    if it.op != .again or it.to != at { continue }
+    let next = k.body.read(it, sat(sat(it.operands.count - carried) + one.which))
+    if next == now or next == nowhere { continue }
+    let is_worked = goes_on(&k, next, now, false) else true
+    if not is_worked { return true }
+  }
+  return false
 }
 
 // The number among [Knowledge.moving], from [first] on, of what the atom [atom] of a turn is, marked as one, or the atom
