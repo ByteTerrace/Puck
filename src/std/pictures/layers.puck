@@ -1,0 +1,74 @@
+/// Layers of depth behind and before one another, seen by an eye that looks straight at them: what is far goes by more
+/// slowly, and is smaller. A place in a layer is in its own units, x to the right and y up, and the layer at depth 0 is
+/// the one where the play is. Behind it the depth is above 0, before it below 0.
+///
+/// A picture asks [seen] where a place of a layer stands on the screen, and [behind] what of a layer lies behind a
+/// pixel. A rule asks [crossing] where a ray from a light goes through a layer, so that a shadow in the game and the
+/// shadow in the picture are the same one.
+module Layers
+
+/// What looks at the layers.
+export struct View {
+  eye: float32x2 = (0, 0)      /// the place at depth 0 in the middle of the picture
+  far: float32 = 24            /// how far the eye is from depth 0
+  half: float32 = 9            /// half of the height of the picture, at depth 0
+}
+
+/// How large something at [depth] looks, where at depth 0 it is 1.
+export fn scale(view: View, depth: float32) -> float32 { return view.far / max(view.far + depth, 0.01) }
+
+/// Where a place of the layer at [depth] is on a screen of this shape, from -1 to 1 both ways, with -1 at the top.
+export fn seen(view: View, at: float32x2, depth: float32, screen: float32x2) -> float32x2 {
+  return (at - view.eye) * scale(view = view, depth = depth) / view.half * (screen.y / screen.x, -1)
+}
+
+/// The place of the layer at [depth] that lies behind a place [on] the screen, as [seen] says it.
+export fn behind(view: View, on: float32x2, depth: float32, screen: float32x2) -> float32x2 {
+  return view.eye + on * (screen.x / screen.y, -1) * view.half / scale(view = view, depth = depth)
+}
+
+/// How much of the way from a receiver to a light lies before the layer of a caster, by their three depths. The rules
+/// and the card both reckon a shadow with this one number.
+export fn share(
+  light: fixed64 in -4096..=4096,
+  caster: fixed64 in -4096..=4096,
+  receiver: fixed64 in -4096..=4096,
+) -> fixed64 in 0..=1 {
+  if light <= receiver { return 0 }
+  return clamp((caster - receiver) / (light - receiver))
+}
+
+/// Where the way from a light to a place of the receiving layer goes through the caster's layer, by its [share]: 0 is
+/// the place itself, and 1 the light. Whatever stands there throws its shadow onto the place.
+export fn crossing(
+  at: fixed64x2 in -4096..=4096,
+  light: fixed64x2 in -4096..=4096,
+  share: fixed64 in 0..=1,
+) -> fixed64x2 {
+  return at + (light - at) * share
+}
+
+/// Where a place of the caster's layer throws its shadow onto the receiving layer.
+export fn thrown(
+  from: fixed64x2 in -4096..=4096,
+  light: fixed64x2 in -4096..=4096,
+  share: fixed64 in 0..=0.75,
+) -> fixed64x2 {
+  return light + (from - light) / (1 - share)
+}
+
+example {
+  share(light = 40, caster = 12, receiver = 0) == fixed64(0.3)
+  share(light = 40, caster = 10, receiver = 20) == 0
+  crossing(at = (0, 0), light = (8, 4), share = 0.25) == (2, 1)
+  thrown(from = (2, 1), light = (8, 4), share = 0.25) == (0, 0)
+  // The light goes to the right, and the shadow to the left.
+  thrown(from = (2, 1), light = (11, 4), share = 0.25) == (-1, 0)
+}
+
+// Both ways say the same of each place, but for the rounding.
+property(x: fixed64 in -100..=100, y: fixed64 in -100..=100, l: fixed64 in -100..=100, share: fixed64 in 0..=0.75) {
+  let on = crossing(at = (x, y), light = (l, 14), share = share)
+  let back = thrown(from = clamp(on), light = (l, 14), share = share)
+  all(abs(back - (x, y)) < 0.0002)
+}
