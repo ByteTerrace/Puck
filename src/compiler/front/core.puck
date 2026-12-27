@@ -297,11 +297,17 @@ export enum Check {
   lives              /// What the place leads to is still there.
   apart              /// Two draws have not the same index.
   falls              /// The depth of a call is less than that of the caller.
-  turns              /// The loop [Step.number] has turned no more often than it says.
+  /// The loop [Step.number] has turned no more often than it says. Where nobody proves this and the next one they are
+  /// asked while the program runs, and one that does not hold ends it, or goes to its `else`.
+  turns
+  calls              /// The function [Step.number], which counts its calls, can be called once more.
   trips              /// The first, how often a loop without a `bound` turns, is no more than such a loop may.
   /// The first, so many ticks, is at most 4294967295, and the second is above zero: how long a `wait` lasts.
   lasts
 }
+
+/// Whether a check that [asks] this is asked while the program runs where nobody proved it, and ends the program.
+export positional fn may_end(asks: Check) -> bool { return asks == .turns or asks == .calls }
 
 /// One step.
 export struct Step {
@@ -317,7 +323,10 @@ export struct Step {
   region: u32 = 0         /// The first region that belongs to it, or 0.
   to: u32 = nowhere       /// The construct that it leaves, begins again or, for a check that fails, goes to, or none.
   number: u32 = 0         /// The number that its [op] speaks of,
-  other: u32 = 0          /// and another one. Of a [Op.call] these are the types for what the function leaves open.
+  /// and another one. Of a [Op.call] these are the types for what the function leaves open. Of a [Op.loop] it is the
+  /// most turns that the proof found, or 0 where it found no end, and of a [Check.turns] what is said past the last
+  /// one.
+  other: u32 = 0
   /// Of a [Op.call] the first of its [Body.handed]. Of a [Op.check] that goes to an [Op.attempt] where in the operands
   /// the values begin that the second region of that begins with, as many as that takes.
   extra: u32 = 0
@@ -448,6 +457,18 @@ export positional fn show(of: &Rows, code: Code, to: &Body) -> bool {
 
 /// The step [at].
 export positional fn step(b: &Body, at: u32) -> Step { return b.steps[at] else Step() }
+
+/// The step behind the step [at] and all that its regions have.
+export positional fn behind(b: &Body, at: u32) -> u32 {
+  var end = sat(at + 1)
+  var region = b.step(at).region
+  while region != 0 bound greatest(u32) {
+    let one = b.regions[region] else { break }
+    end = max(end, one.end)
+    region = one.beside
+  }
+  return end
+}
 
 /// The value [at].
 export positional fn value(b: &Body, at: u32) -> Value { return b.values[at] else Value() }

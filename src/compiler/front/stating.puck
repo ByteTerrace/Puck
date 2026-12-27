@@ -7,6 +7,7 @@
 module Stating
 import Amounts
 import Bodies
+import Bounds
 import Builtins
 import Checking
 import Core
@@ -25,6 +26,9 @@ import Typing
 import Views
 
 const nowhere: u32 = Checking.nowhere
+
+// The most calls that a function can have open: each takes 16 bytes of a stack of a mebibyte.
+const most_open: u32 = 65536
 
 // The most different numbers of one claim.
 const most_named: u32 = 4
@@ -329,20 +333,11 @@ export positional fn depth(c: &Checking.Checking, f: &Modules.Function, node: u3
   let part = c.first(node)
   let d = &c.draft
   let at = Bodies.index(&c, part)
+  // One with a mistake counts as a depth, so nobody asks for another.
+  f.depth = 1
   if at == nowhere { return }
   if let number = d.constant(at) {
-    let near = number.near()
-    if near < 1 or near > 65536 {
-      c.tell(
-        .E017,
-        part,
-        "Expected a depth in `1..=65536`, found {a}\nnote: The first call counts towards the depth.\nhelp: Limit the arguments or give a fixed depth.\nplaceholder: 64",
-        c.quoted(part, "another number"),
-        "",
-      )
-      return
-    }
-    f.depth = clamp(near, 1, 65536)
+    deep(&c, &f, part, Bounds.only(number))
     return
   }
   let body = stack(Core.Body)
@@ -351,6 +346,7 @@ export positional fn depth(c: &Checking.Checking, f: &Modules.Function, node: u3
   sum.clear()
   sum.add(&body, at, 0, 1)
   let from = c.m.terms.count
+  var range = Bounds.exactly(sum.plus)
   for one in sum.used() {
     let own = term_of(&c, one, f.params.count) else {
       c.tell(
@@ -363,9 +359,31 @@ export positional fn depth(c: &Checking.Checking, f: &Modules.Function, node: u3
       return
     }
     c.kept.push(&c.m.terms, own)
+    let type = d.type_of(one.value)
+    let limits = if own.of == Modules.amount then Amounts.ends(&c, own.atom) else c.limits(type)
+    range = Bounds.result(.add, range, Bounds.result(.multiply, limits, Bounds.exactly(own.times)))
+  }
+  if sum.is_far {
+    c.tell(.E017, part, "The numbers of a depth must fit `i256` together.", "", "")
+    return
   }
   f.falls = Spans.since(at = from, end = c.m.terms.count)
   f.falls_by = sum.plus
+  deep(&c, &f, part, range)
+}
+
+// Has the function [f] be as deep as the clause at [part] says, which gives numbers in [range].
+positional fn deep(c: &Checking.Checking, f: &Modules.Function, part: u32, range: Bounds.Range) {
+  if not range.within(Bounds.between(1, most_open)) {
+    c.tell(
+      .E017,
+      part,
+      "Expected a depth in `1..=65536`, found {a}\nnote: The first call counts towards the depth.\nhelp: Limit the arguments or give a fixed depth.\nplaceholder: 64",
+      Typing.shown_range(&c, .i256, range),
+      "",
+    )
+  }
+  f.depth = clamp(range.high.near(), 1, most_open)
 }
 
 /// How many calls the clause [node] allows in all.
@@ -375,16 +393,17 @@ export positional fn total(c: &Checking.Checking, f: &Modules.Function, node: u3
   let number = if made.is_there and c.m.exacts.is_whole(made.number) then c.m.exacts.end(made.number).near() else 0
   if number < 1 or number > greatest(u32) {
     c.tell(
-      .R009,
+      .R008,
       part,
-      "A bound is a constant from 1 through 4294967295\nhelp: Name the most turns that the loop can take.\nplaceholder: 64",
-      "",
+      "Expected a constant count in `1..=4294967295`, found {a}\nhelp: Use a positive whole number within the limit.\nplaceholder: 1",
+      c.quoted(part, "a value outside that requirement"),
       "",
     )
     return
   }
+  // No more calls are open than there are.
   f.most_calls = clamp(number, 1, greatest(u32))
-  if f.depth == 0 and f.falls.count == 0 { f.depth = clamp(number, 1, 65536) }
+  if f.depth == 0 { f.depth = clamp(number, 1, most_open) }
 }
 
 // ---- Structs

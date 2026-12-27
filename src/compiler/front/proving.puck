@@ -26,6 +26,9 @@ export positional fn all(c: &Checking.Checking, at: u32) {
   c.draft.show(&body)
   c.proof.walk(body, f, c.m.heads(c.others), c.types, c.m.is_raw)
   tell(&c, &c.proof)
+  // How often each loop turns counts for how many calls it can make ([Cycles]).
+  let steps = c.draft.steps.used()
+  for k in 0..length(steps) { if steps[k].op == .loop { steps[k].other = c.proof.most_turns(sat(u32(k))) } }
 }
 
 /// Asks the same of what a constant is made with, the default of a member or an input, or a number in a type, and tells
@@ -52,16 +55,34 @@ positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
   widths(&c, &k)
   for one in k.fails.used() {
     let own = k.body.step(one.step)
-    if one.is_hole or follows(&c, &k, own, one) { continue }
+    if one.is_hole or Core.may_end(own.asks) or follows(&c, &k, own, one) { continue }
+    if own.asks == .falls {
+      // It stands in front of its call.
+      c.kept.push(&c.loose, Checking.Loose(function = c.function, step = call_behind(&k, one.step, own)))
+      continue
+    }
     if own.op == .leave { promised(&c, &k, own, one) } else { asked(&c, &k, own, one) }
   }
   // A number goes on though a check of it failed, and that was told.
-  if any(for one in k.fails.used() { not one.is_hole }) { return }
+  let is_told = any(for one in k.fails.used() where not one.is_hole {
+    not Core.may_end(k.body.step(one.step).asks) and k.body.step(one.step).asks != .falls
+  })
+  if is_told { return }
   for one in k.fails.used() {
+    if not one.is_hole { continue }
     let say = "a number that may lie outside of its type goes on, and nobody asked: step "
     c.stop(k.body.step(one.step).node, c.kept.joined([say, c.kept.decimal(one.step)]))
     return
   }
+}
+
+// The call whose depth the check [own] at [at] asks about.
+positional fn call_behind(k: &Knowledge.Knowledge, at: u32, own: Core.Step) -> u32 {
+  let steps = k.body.steps
+  return first(for nth in at..max(at, u32(min(length(steps), greatest(u32) - 1))) where (steps[nth]
+      else Core.Step()).op == .call
+      and (steps[nth] else Core.Step()).number == own.other)
+      else nowhere
 }
 
 // Whether the number that the check [own] asks about lies outside only because a part of it does, which is told there:
@@ -129,10 +150,9 @@ positional fn asked(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.St
     holds { missing(&c, own) }
     claim { relation(&c, own) }
     keeps { kept(&c, own) }
-    turns { }
     trips { trips(&c, own) }
     lasts { lasts(&c, &k, own, one, b) }
-    whole_steps, apart, falls, lives, none { }
+    turns, calls, whole_steps, apart, falls, lives, none { }
   }
 }
 

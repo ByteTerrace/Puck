@@ -6,6 +6,7 @@ module Reading
 import Arenas
 import Bodies
 import Checking
+import Cycles
 import Declaring
 import Dispatching
 import Entering
@@ -86,6 +87,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Scripting.look(&c)
   c.node = node
   for k in 0..c.m.functions.count { read_body(&c, k) }
+  Cycles.all(&c)
   c.m.is_broken = any(for one in c.book.mistakes.used() { not Said.is_remark(one.code) })
   if not c.m.is_broken { nothing_silent(&c) }
   return has_room(&c)

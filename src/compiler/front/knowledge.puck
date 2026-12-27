@@ -2966,11 +2966,62 @@ positional fn is_true(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> bool {
     }
     widens { return cut_at(&k, a, own.type) == nowhere }
     turns { return in_turns(&k, own) }
+    calls {
+      // From outside of its cycle there is always one more.
+      let f = k.heads.functions[own.number] else { return false }
+      return f.cycle == 0 or (f.cycle != nowhere and f.cycle != k.f.cycle)
+    }
+    falls { return is_less_deep(&k, own) }
     trips { return is_most(&k, a, greatest(u32)) }
     lasts { return is_most(&k, a, greatest(u32)) and is_least(&k, b, 1) }
     // No numbers say these.
-    whole_steps, apart, falls, lives, none { return true }
+    whole_steps, apart, lives, none { return true }
   }
+}
+
+// Whether the depth of the call that the check [own] stands in front of is less than that of the function here. Both are
+// sums of parameters.
+positional fn is_less_deep(k: &Knowledge, own: Core.Step) -> bool {
+  let f = k.heads.functions[own.other] else { return false }
+  if k.f.falls.count == 0 { return false }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  s.more(f.falls_by)
+  s.more(1)
+  var nth: u32 = 0
+  for term in f.falls.each(k.heads.terms) {
+    let v = k.body.read(own, nth)
+    wrap(nth += 1)
+    if v == nowhere { return false }
+    if term.of == Modules.amount {
+      put_amount(&k, &s, term.atom, own.type, term.times)
+    } else {
+      k.r.add(&s, v, term.lane, term.times)
+    }
+  }
+  let less = opposite(k.f.falls_by)
+  s.more(less)
+  for term in k.f.falls.each(k.heads.terms) {
+    if term.of == Modules.amount {
+      put_amount(&k, &s, term.atom, 0, opposite(term.times))
+      continue
+    }
+    let whole = param_value(&k, term.of)
+    let atom = given_atom(&k, whole, atom_in(&k, whole, param_type(&k, k.f, term.of), term))
+    if atom == nowhere { return false }
+    k.r.add(&s, atom, term.lane, opposite(term.times))
+  }
+  return not s.is_far and k.r.proves(&s)
+}
+
+/// The most turns that the loop [at] takes, by its header or by what is known of its ends, or 0 where that has no end.
+export positional fn most_turns(k: &Knowledge, at: u32) -> u32 {
+  let own = k.body.step(at)
+  if own.flags & .limited != .none { return own.number }
+  if own.flags & .counts == .none { return 0 }
+  let from = k.made[k.body.read(own, 0)] else Bounds.any
+  let until = k.made[k.body.read(own, sat(own.operands.count - 1))] else Bounds.any
+  return clamp(until.high.minus(from.low).near(), 1, greatest(u32))
 }
 
 /// The step that cut the number [v], or one that it is made of, to its type and would give another number in the wider

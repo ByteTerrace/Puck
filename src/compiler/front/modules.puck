@@ -117,9 +117,7 @@ export flags Marks: u32 {
   reads_state = 1024   /// It takes the state of its module.
   hides = 2048         /// It takes, gives or holds a secret.
   loops = 4096         /// It has a loop without a limit.
-  repeats = 8192       /// It lies on a cycle of calls.
-  counted = 16384      /// The depth of that is counted while it runs.
-  closed = 32768       /// It is [Function.whole] with the types [Function.given] for what that leaves open.
+  closed = 8192       /// It is [Function.whole] with the types [Function.given] for what that leaves open.
 }
 
 /// A function.
@@ -149,10 +147,16 @@ export struct Function {
   effect: Pir.Effect = .pure
   compares: u64 = 0         /// A bit for each open type whose values it compares or hashes,
   ranks: u64 = 0            /// and for each whose order it asks for.
-  depth: u32 = 0            /// The most calls of its cycle that can be open, or 0,
-  most_calls: u64 = 0       /// and how many there can be in all, or 0.
+  depth: u32 = 0            /// How many calls can be open at once by its header, the greatest number for a sum, or 0,
+  most_calls: u32 = 0       /// and how many there can be in all, or 0.
   falls: Spans.Span = Spans.Span()  /// The depth as a sum of its parameters, in [Module.terms], if it is one,
   falls_by: i256 = 0        /// and the number beside them.
+  /// The number of the cycle of calls that it lies on, from 1 on among those of its module ([Cycles]), 0 for none, or
+  /// the greatest number until somebody knows.
+  cycle: u32 = greatest(u32)
+  most_open: u32 = 0        /// How many calls of that can be open at once,
+  too_deep: u32 = 0         /// and what is said where a call of it is one more than that, as a run,
+  too_many: u32 = 0         /// or one more than there can be in all.
   formula: u32 = 0          /// What it gives as a number that a type can take ([Amounts]), if it only works that out.
   convention: Pir.Convention = .puck
   library: u32 = 0          /// Of a foreign one the library, the name there and its version.
@@ -161,6 +165,19 @@ export struct Function {
   code: Core.Code = Core.Code()
   keeps: Spans.Span = Spans.Span()  /// What it does with the memory that it is handed, in [Module.kept].
 }
+
+/// Whether the depth that [f] states is a number, by which its calls are counted while they run.
+export positional fn counts(f: Function) -> bool { return f.depth != 0 and f.falls.count == 0 }
+
+/// Functions that call each other round and round.
+export struct Cycle {
+  depth: u32 = 0            /// How many calls of those that count them can be open at once, or 0 where none does,
+  total: u32 = 0            /// and how many there can be in all of those that say so, or 0.
+  most: u64 = 0             /// To how many calls one from outside leads at most.
+}
+
+/// Whether anything of [cycle] is counted while the code runs.
+export positional fn is_counted(cycle: Cycle) -> bool { return cycle.depth != 0 or cycle.total != 0 }
 
 /// A parameter.
 export struct Param {
@@ -263,6 +280,7 @@ export struct Module {
   declared: Lists.List(Declared)
   constants: Lists.List(Constant)
   functions: Lists.List(Function)
+  cycles: Lists.List(Cycle)
   params: Lists.List(Param)
   claims: Lists.List(Claim)
   terms: Lists.List(Term)
@@ -296,6 +314,7 @@ export struct Shown {
 /// those of another module lie among the [others].
 export struct Heads {
   functions: [Function]
+  cycles: [Cycle]
   params: [Param]
   claims: [Claim]
   terms: [Term]
@@ -308,6 +327,7 @@ export struct Heads {
 export positional fn heads(m: &Module, others: &[Shown]) -> Heads {
   return Heads(
     functions = m.functions.used(),
+    cycles = m.cycles.used(),
     params = m.params.used(),
     claims = m.claims.used(),
     terms = m.terms.used(),

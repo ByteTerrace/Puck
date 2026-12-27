@@ -21,6 +21,7 @@ import Comparing
 import Constants
 import Converting
 import Core
+import Cycles
 import Dispatching
 import Draft
 import Edges
@@ -3160,8 +3161,22 @@ positional fn asks_left(c: &Checking.Checking, at: u32, own: Limit, over: Past, 
     leave_unless(&c, over.past, c.draft.work(step, []), node)
   } else if own.is_there and not own.is_free {
     let step = c.draft.check(.turns, [], 0, node, nowhere)
-    if let one = &c.draft.steps.used()[step] { one.number = at }
+    let says = turned_out(&c, node)
+    if let one = &c.draft.steps.used()[step] {
+      one.number = at
+      one.other = says
+    }
   }
+}
+
+// What is said where the loop [node] turns more often than its `bound` allows, as a run: which loop of the function that
+// is, among those that count and those that ask.
+positional fn turned_out(c: &Checking.Checking, node: u32) -> u32 {
+  let f = c.m.functions.get(c.function) else { return 0 }
+  let before: u32 = count(for at in f.node..max(f.node, node) where c.kind(at) == .While
+      or (c.kind(at) == .For and parts_of(&c, at).until != nowhere))
+  let nth = sat(before + 1)
+  return c.run(c.kept.joined([c.text(c.m.name), ".", c.text(f.name), " loop ", c.kept.decimal(nth), "\0"]))
 }
 
 // Writes the `else` behind the loop, which is over.
@@ -4348,6 +4363,7 @@ export positional fn call(
     if let last = &taken[length(taken) - 1] { last.value = c.test.report }
   }
   if not Calling.matched(&c, node, at, args, leads, taken) {
+    Cycles.direct(&c, at)
     all_of(&c, args)
     return c.broken()
   }

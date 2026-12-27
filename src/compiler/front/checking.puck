@@ -124,6 +124,9 @@ export struct Keep { scoped: u32 = 0 name: u32 = 0 }
 /// That the code of the function [by] starts or stops the script [script], where the call [node] does.
 export struct Set { by: u32 = nowhere script: u32 = nowhere node: u32 = nowhere starts: bool = false }
 
+/// That the call by the step [step] of the function [function] does not show that it is less deep than that.
+export struct Loose { function: u32 = nowhere step: u32 = nowhere }
+
 /// That the address [value] leads into a member of a population whose scripts are due no later than [row] says, the
 /// address of a tick ([Stirring]).
 export struct Home { value: u32 = nowhere row: u32 = nowhere }
@@ -193,6 +196,7 @@ export struct Checking {
   unsure: Lists.List(u32)
   told: u32
   homes: Lists.List(Home)
+  loose: Lists.List(Loose)
   has_rows: bool            /// Whether a population of the module has members with scripts.
   row_of_choice: u32        /// The variable with the row that a way of the choice that is written leads into, or none.
   can_restart: bool         /// Whether something can begin the script anew while it runs.

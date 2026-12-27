@@ -47,6 +47,7 @@ export positional fn declare(c: &Checking.Checking, at: u32) {
       c.kept.push(&c.m.params, Modules.Param(name = part.name, type = part.type))
     }
     let name = Calling.chooser_name(&c, own.name, nth)
+    let first = deepest(&c, called(&c, own, nth))
     let row = c.kept.put(
       &c.m.functions,
       Modules.Function(
@@ -60,11 +61,47 @@ export positional fn declare(c: &Checking.Checking, at: u32) {
         gives = is.of,
         chooses = at,
         nth = nth,
+        depth = if first.falls.count == 0 then 0 else first.depth,
+        falls = shifted(&c, first, if own.holds == .table then 1 else 0),
+        falls_by = first.falls_by,
       ),
     )
     c.mean(Modules.Meaning(name = name, means = .function, at = row, is_exported = own.is_exported))
     wrap(nth += 1)
   }
+}
+
+// The one of the functions [calls] of this module that states the greatest depth, where all that state one by formulas
+// say the same but for a number. A call of an element makes that smaller. Calls that are counted are counted there.
+positional fn deepest(c: &Checking.Checking, calls: [u32]) -> Modules.Function {
+  var first = Modules.Function()
+  for at in calls {
+    let one = c.m.functions.get(at) else { continue }
+    if one.falls.count == 0 or one.marks & .imported != .none { continue }
+    if first.falls.count == 0 {
+      first = one
+      continue
+    }
+    let a = one.falls.each(c.m.terms.used())
+    let b = first.falls.each(c.m.terms.used())
+    let is_same = length(a) == length(b) and all(for k in 0..min(length(a), length(b)) {
+          a[k].of == b[k].of and a[k].atom == b[k].atom and a[k].lane == b[k].lane and a[k].times == b[k].times
+        })
+    if not is_same { return Modules.Function() }
+    if one.falls_by > first.falls_by { first = one }
+  }
+  return first
+}
+
+// The formula of the depth of [f] for one that takes [more] parameters in front.
+positional fn shifted(c: &Checking.Checking, f: Modules.Function, more: u32) -> Spans.Span {
+  let from = c.m.terms.count
+  for k in 0..f.falls.count {
+    var term = c.m.terms.get(i64(f.falls.at) + k) else { break }
+    if term.of < c.m.params.count { term.of = sat(term.of + more) }
+    c.kept.push(&c.m.terms, term)
+  }
+  return Spans.since(at = from, end = c.m.terms.count)
 }
 
 // What the elements of a table of the type [type] have in the end, where they are rows of others, and how many.
@@ -178,9 +215,8 @@ export positional fn no_value(c: &Checking.Checking, node: u32) {
 
 // ---- What they do
 
-// The functions that the one with the row [f] chooses among, one for each element.
-positional fn called(c: &Checking.Checking, f: Modules.Function) -> [u32] {
-  let own = c.m.constants.get(f.chooses) else { return [] }
+// The functions among which one chooses that stands for the place [which] of the elements of [own], one for each element.
+positional fn called(c: &Checking.Checking, own: Modules.Constant, which: u32) -> [u32] {
   let numbers = own.numbers.of(c.m.numbers.used()) else []
   var place: u64 = 0
   var width: u64 = 0
@@ -189,7 +225,7 @@ positional fn called(c: &Checking.Checking, f: Modules.Function) -> [u32] {
   for one in c.draft.atoms_of(cells.type) {
     let is = c.row(one).is
     if is.form == .entry {
-      if nth == f.nth { place = width }
+      if nth == which { place = width }
       wrap(nth += 1)
     }
     width += max(is.lanes, 1) else { break }
@@ -205,8 +241,8 @@ positional fn called(c: &Checking.Checking, f: Modules.Function) -> [u32] {
 /// Writes the code of the function [at], which chooses.
 export positional fn write(c: &Checking.Checking, at: u32) {
   let f = c.m.functions.get(at) else { return }
-  let calls = called(&c, f)
   let own = c.m.constants.get(f.chooses) else { return }
+  let calls = called(&c, own, f.nth)
   let d = &c.draft
   let taken = stack(Lists.List(u32))
   for k in 0..f.params.count {
@@ -255,6 +291,7 @@ export positional fn write(c: &Checking.Checking, at: u32) {
 // due.
 positional fn call(c: &Checking.Checking, to: u32, args: [u32], f: Modules.Function) -> u32 {
   let own = c.m.functions.get(to) else { return nowhere }
+  Calling.counted(&c, own, to, f.node)
   let step = Core.Step(op = .call, type = own.gives, node = f.node, number = to)
   if own.gives != 0 {
     let made = c.draft.work(step, args)

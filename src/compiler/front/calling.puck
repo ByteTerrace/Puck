@@ -1106,12 +1106,21 @@ export positional fn claims(
       step.other = of
     }
   }
-  if f.falls.count == 0 { return }
-  // The depth of the call, which is less than that of its caller if both are on one cycle.
-  let operands = stack(Lists.List(u32))
-  for term in f.falls.each(c.m.terms.used()) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
-  let at = d.check(.falls, operands.used(), 0, node, nowhere)
-  if let step = &d.steps.used()[at] { step.other = of }
+  if f.falls.count != 0 and f.marks & .imported == .none {
+    // The depth of the call, which is less than that of its caller if both are on one cycle.
+    let operands = stack(Lists.List(u32))
+    for term in f.falls.each(c.m.terms.used()) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
+    let at = d.check(.falls, operands.used(), given, node, nowhere)
+    if let step = &d.steps.used()[at] { step.other = of }
+  }
+  counted(&c, f, of, node)
+}
+
+/// Asks whether [f], the function [of], can be called once more, if its calls are counted.
+export positional fn counted(c: &Checking.Checking, f: Modules.Function, of: u32, node: u32) {
+  if not Modules.counts(f) and f.most_calls == 0 { return }
+  let at = c.draft.check(.calls, [], 0, node, c.fails)
+  if let step = &c.draft.steps.used()[at] { step.number = of }
 }
 
 // The number that the [term] of what [f] asks names among those that a call gives as [taken].
@@ -1173,6 +1182,7 @@ positional fn brought(c: &Checking.Checking, m: &Modules.Module, own: Modules.Fu
   row.first = nowhere
   row.next = nowhere
   row.whole = whole
+  row.cycle = 0
   row.code = Core.Code()
   let params = own.params.of(m.params.used()) else []
   row.params = c.kept.put_all(&c.m.params, params)

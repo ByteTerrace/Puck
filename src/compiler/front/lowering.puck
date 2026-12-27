@@ -91,6 +91,7 @@ export struct Closed {
 /// What a step names that [Versions] has a name for.
 export enum Names {
   function       /// The function [Link.number] of the module, for the types [Link.other] and what [Link.handed] says.
+  again          /// The function itself, as it goes on with the counts of its cycle.
   relied         /// A function of the library that the language calls: [Link.number] of [Relied].
   text           /// The bytes of the run [Link.number].
   table          /// The constant [Link.number], and of that the column [Link.other].
@@ -159,6 +160,11 @@ export struct Lowering {
   threads: Spans.Span       // and what stands now for those that blocks change.
   self: u32                 // Where the state of the module lies, where the function is a tick,
   env: u32                  // and what the node says of that.
+  /// What is counted of the cycle of calls that the function goes on with. Whoever begins sets it. Then it takes behind
+  /// all else how many of its calls can still be open, and where the number of all that are left lies.
+  counts: Modules.Cycle
+  deeper: u32
+  remains: u32
 }
 
 /// A loop whose turn is written.
@@ -172,6 +178,28 @@ export struct Head {
 /// Writes the code of the function that [w.l] began with into the rows that that has. With a [region] it is the block
 /// of that region, which the call around it hands over.
 export positional fn writes(w: &Lowering, region: u32) {
+  renews(&w)
+  surveys(&w)
+  asks(&w)
+  brings(&w)
+  let own = region(&w, region)
+  if region == 0 { takes_params(&w) } else { takes_block(&w, region) }
+  begin_join(&w, false)
+  runs(&w, own.first, own.end) else { w.l.lack(0) }
+  let closed = close(&w)
+  let all = stack(Lists.List(u32))
+  if closed.goals.count > 0 {
+    w.l.c.room.push_all(&all, values_for(&w, closed, 0))
+  } else {
+    nothing_given(&w, region, &all)
+  }
+  w.l.c.room.push_all(&all, w.threads.of(w.values.used()) else [])
+  let _ = w.l.put(Pir.Step(op = .leave), all.used())
+  w.l.c.remove(w.l.first)
+}
+
+// Forgets what is known of the function before.
+positional fn renews(w: &Lowering) {
   let count = length(w.l.body.steps)
   w.ways = w.l.c.room.zeros(count)
   w.fails = w.l.c.room.zeros(count)
@@ -195,23 +223,121 @@ export positional fn writes(w: &Lowering, region: u32) {
   w.blocks = Lists.List(memory = [])
   w.held = Spans.Span()
   w.threads = Spans.Span()
-  surveys(&w)
-  asks(&w)
-  brings(&w)
-  let own = region(&w, region)
-  if region == 0 { takes_params(&w) } else { takes_block(&w, region) }
-  begin_join(&w, false)
-  runs(&w, own.first, own.end) else { w.l.lack(0) }
-  let closed = close(&w)
-  let all = stack(Lists.List(u32))
-  if closed.goals.count > 0 {
-    w.l.c.room.push_all(&all, values_for(&w, closed, 0))
+}
+
+/// Writes the function that stands for the one that [w.l] began with where nobody knows that its calls are counted, and
+/// that calls the one that goes on with the counts. It begins them, or [asks] first whether there is a call left of
+/// those that it is given.
+export positional fn stands_for(w: &Lowering, asks: bool) {
+  renews(&w)
+  let counts = w.counts
+  if not asks { w.counts = Modules.Cycle() }
+  takes_params(&w)
+  w.counts = counts
+  let word = Pir.single(kind = .u32)
+  let operands = stack(Lists.List(u32))
+  let has = w.l.c.params(w.l.region)
+  let hidden: u32 = if asks then sat(u32(min(counts.depth, 1)) + min(counts.total, 1)) else 0
+  w.l.c.room.push_all(&operands, has[0..sat(length(has) - hidden)])
+  let one: u32 = if Modules.counts(w.l.f) then 1 else 0
+  if asks {
+    ends_unless(&w, has_call(&w, true, false), w.l.f.too_deep)
+    ends_unless(&w, has_call(&w, false, true), w.l.f.too_many)
+    if counts.depth != 0 { w.l.c.room.push(&operands, less(&w, w.deeper, one)) }
+    if counts.total != 0 { w.l.c.room.push(&operands, w.remains) }
   } else {
-    nothing_given(&w, region, &all)
+    if counts.depth != 0 { w.l.c.room.push(&operands, w.l.constant(word, sat(counts.depth - one))) }
+    if counts.total != 0 {
+      let left = w.l.give(Pir.Step(op = .stack, number = 4), [], Pir.single(kind = .ptr))
+      let first: u32 = if w.l.f.most_calls != 0 then 1 else 0
+      let _ = w.l.put(Pir.Step(op = .store), stack([w.l.constant(word, sat(counts.total - first)), left]))
+      w.l.c.room.push(&operands, left)
+    }
   }
-  w.l.c.room.push_all(&all, w.threads.of(w.values.used()) else [])
-  let _ = w.l.put(Pir.Step(op = .leave), all.used())
+  let results = stack(Lists.List(Pir.Type))
+  gives_types(&w, 0, &results)
+  w.l.c.room.push_all(&results, w.threads_)
+  let made = gives_all(&w.l, Pir.Step(op = .call), operands.used(), results.used())
+  let row = w.l.c.maker(made[0] else nowhere)
+  w.l.c.room.push(&w.links, Link(row = if row == nowhere then sat(w.l.c.steps.count - 1) else row, is = .again))
+  let _ = w.l.put(Pir.Step(op = .leave), made)
   w.l.c.remove(w.l.first)
+}
+
+// ---- Calls that are counted
+
+// Whether the function here goes on with the counts of the cycle that [f] lies on too.
+positional fn goes_on_with(w: &Lowering, f: Modules.Function) -> bool {
+  return f.cycle != 0 and f.cycle == w.l.f.cycle and Modules.is_counted(w.counts)
+}
+
+// So many [by] less than [left].
+positional fn less(w: &Lowering, left: u32, by: u32) -> u32 {
+  if by == 0 { return left }
+  let word = Pir.single(kind = .u32)
+  return w.l.both(.subtract, .wrap, left, w.l.constant(word, by))
+}
+
+// Whether the function here can be called once more: by how [deep] that is, and by how many calls there can be [in_all],
+// of which this takes one. Returns [nowhere] where nothing says so.
+positional fn has_call(w: &Lowering, deep: bool, in_all: bool) -> u32 { return has_call_of(&w, w.l.f, deep, in_all) }
+
+// The same of [f], which lies on the same cycle.
+positional fn has_call_of(w: &Lowering, f: Modules.Function, deep: bool, in_all: bool) -> u32 {
+  let word = Pir.single(kind = .u32)
+  var asked = nowhere
+  if deep and w.counts.depth != 0 and Modules.counts(f) {
+    asked = w.l.both(.unequal, .proved, w.deeper, w.l.zero(word))
+  }
+  if not in_all or w.counts.total == 0 or f.most_calls == 0 { return asked }
+  let left = w.l.give(Pir.Step(op = .load), stack([w.remains]), word)
+  let some = w.l.both(.unequal, .proved, left, w.l.zero(word))
+  asked = if asked == nowhere then some else w.l.both(.bits_and, .proved, asked, some)
+  let now = w.l.give(Pir.Step(op = .select), stack([asked, less(&w, left, 1), left]), word)
+  let _ = w.l.put(Pir.Step(op = .store), stack([now, w.remains]))
+  return asked
+}
+
+// Ends the program unless [asked] holds, with what the run [says].
+positional fn ends_unless(w: &Lowering, asked: u32, says: u32) {
+  if asked == nowhere { return }
+  let around = w.l.region
+  let kept = w.l.undone.count
+  let row = w.l.put(Pir.Step(op = .branch, answers = .mostly), stack([asked]))
+  enters(&w, row, false, kept)
+  let _ = w.l.put(Pir.Step(op = .yield), [])
+  enters(&w, row, true, kept)
+  let at = linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Link(is = .text, number = says))
+  let _ = w.l.put(Pir.Step(op = .fault), stack([at]))
+  let _ = w.l.put(Pir.Step(op = .yield), [])
+  w.l.region = around
+  w.l.ends(kept)
+}
+
+// Ends the program where the check [own] at [at] does not hold: a loop turns too often, or a function is called too often.
+positional fn ends_by(w: &Lowering, at: u32, own: Core.Step) {
+  w.l.at = at
+  if own.asks == .turns {
+    ends_unless(&w, has_turn(&w, own.number), own.other)
+    return
+  }
+  let f = w.l.heads.functions[own.number] else { return }
+  if not goes_on_with(&w, f) { return }
+  ends_unless(&w, has_call_of(&w, f, true, false), f.too_deep)
+  ends_unless(&w, has_call_of(&w, f, false, true), f.too_many)
+}
+
+// Whether the loop [at] may turn once more.
+positional fn has_turn(w: &Lowering, at: u32) -> u32 {
+  let head = first(for one in w.heads.used() where one.step == at) else Head()
+  let half = Pir.single(kind = .u32)
+  let most = w.l.body.step(at).number
+  return w.l.both(
+    .less,
+    .proved,
+    if head.index == nowhere then w.l.zero(half) else head.index,
+    w.l.constant(half, most),
+  )
 }
 
 // ---- What a function takes and gives
@@ -243,6 +369,14 @@ positional fn takes_params(w: &Lowering) {
     if v != nowhere { takes(&w.l, v, type, own.used()) }
   }
   takes_handed(&w, &params)
+  if w.counts.depth != 0 {
+    w.deeper = w.l.c.fresh(Pir.single(kind = .u32), nowhere, "depth", 0)
+    w.l.c.room.push(&params, w.deeper)
+  }
+  if w.counts.total != 0 {
+    w.remains = w.l.c.fresh(Pir.single(kind = .ptr), nowhere, "calls", 0)
+    w.l.c.room.push(&params, w.remains)
+  }
   w.l.c.set_params(w.l.region, params.used())
 }
 
@@ -500,17 +634,7 @@ positional fn is_nested(w: &Lowering, at: u32) -> bool { return w.nests[at] else
 
 positional fn goes_soon(w: &Lowering, at: u32) -> bool { return w.is_small[at] else false }
 
-positional fn behind(w: &Lowering, at: u32) -> u32 {
-  let own = w.l.body.step(at)
-  var end = sat(at + 1)
-  var region = own.region
-  while region != 0 bound greatest(u32) {
-    let one = w.l.body.regions[region] else { break }
-    end = max(end, one.end)
-    region = one.beside
-  }
-  return end
-}
+positional fn behind(w: &Lowering, at: u32) -> u32 { return Core.behind(&w.l.body, at) }
 
 positional fn is_reached(w: &Lowering, at: u32) -> bool {
   return w.l.proof.reached[at] else true
@@ -518,6 +642,10 @@ positional fn is_reached(w: &Lowering, at: u32) -> bool {
 
 positional fn is_open(w: &Lowering, at: u32) -> bool {
   return (w.l.proof.outcomes[at] else .open) == .open
+}
+
+positional fn is_proved(w: &Lowering, at: u32) -> bool {
+  return (w.l.proof.outcomes[at] else .open) == .proved
 }
 
 // Counts the ways that go on behind each construct, and notes which leave what is around them.
@@ -1168,6 +1296,7 @@ positional fn runs(w: &Lowering, from: u32, end: u32) depth most_deep bound grea
           splits(&w, at, own, end)
           return
         }
+        if own.to == nowhere and Core.may_end(own.asks) and not is_proved(&w, at) { ends_by(&w, at, own) }
       }
       fault {
         faults(&w, at, own)
@@ -1504,7 +1633,10 @@ positional fn turns(
   let around = w.l.region
   let kept = w.l.undone.count
   let threads = w.threads
-  let has_index = any(for step in w.l.body.steps { step.op == .turns_left and step.number == at })
+  let steps = w.l.body.steps
+  let has_index = any(for k in 0..length(steps) where steps[k].number == at {
+    steps[k].op == .turns_left or (steps[k].op == .check and steps[k].asks == .turns and not is_proved(&w, sat(u32(k))))
+  })
   let row = w.l.put(Pir.Step(op = .loop, traits = if has_index then .indexed else .none), begins)
   enters(&w, row, false, kept)
   let inner = w.l.region
@@ -1776,6 +1908,12 @@ positional fn tested(w: &Lowering, at: u32, own: Core.Step) -> u32 {
       let is_down = l.both(.equal, .proved, y, l.number(l.c.type(y), Edges.of(-1)))
       return l.of_one(.complement, l.both(.bits_and, .proved, is_least, is_down), Pir.single(kind = .bool))
     }
+    calls {
+      let f = l.heads.functions[own.number] else { return l.truth(true) }
+      let asked = if goes_on_with(&w, f) then has_call_of(&w, f, true, true) else nowhere
+      return if asked == nowhere then l.truth(true) else asked
+    }
+    turns { return has_turn(&w, own.number) }
     else {
       l.lack(at)
       return l.truth(true)
@@ -1933,15 +2071,7 @@ positional fn plain(w: &Lowering, at: u32, own: Core.Step) {
       if is_own { l.set_place(own.value, Lowered.Place(base = w.self)) } else { l.lack(at) }
     }
     clock { l.set(own.value, l.read(Pir.single(kind = .u64), Lowered.Place(base = w.env), .none)) }
-    turns_left {
-      let head = first(for one in w.heads.used() where one.step == own.number) else Head()
-      let half = Pir.single(kind = .u32)
-      let most = w.l.body.step(own.number).number
-      l.sets(
-        own.value,
-        l.both(.less, .proved, if head.index == nowhere then l.zero(half) else head.index, l.constant(half, most)),
-      )
-    }
+    turns_left { l.sets(own.value, has_turn(&w, own.number)) }
     amount {
       let known = l.range(own.value)
       if not known.is_one() { l.lack(at) }
@@ -2279,6 +2409,10 @@ positional fn calls(w: &Lowering, at: u32, own: Core.Step) {
   var link = Link(number = own.number, other = own.other)
   let threads = stack(Lists.List(Pir.Type))
   if blocks > 0 { link.handed = hands_over(&w, own, f, &operands, &threads) }
+  if goes_on_with(&w, f) {
+    if w.counts.depth != 0 { l.c.room.push(&operands, less(&w, w.deeper, if Modules.counts(f) then 1 else 0)) }
+    if w.counts.total != 0 { l.c.room.push(&operands, w.remains) }
+  }
   l.c.room.push_all(&results, threads.used())
   let made = gives_all(&l, Pir.Step(op = .call), operands.used(), results.used())
   link.row = w.l.c.maker(made[0] else nowhere)
@@ -2348,6 +2482,15 @@ positional fn hands_over(
       function {
         made.function = one.number
         made.given = one.types
+        // Nobody who calls it knows of the counts, so they go along.
+        if goes_on_with(&w, l.heads.functions[one.number] else Modules.Function()) {
+          let half = Pir.single(kind = .u32)
+          if w.counts.depth != 0 { l.c.room.push(&operands, w.deeper) l.c.room.push(&w.types, half) }
+          if w.counts.total != 0 {
+            l.c.room.push(&operands, w.remains)
+            l.c.room.push(&w.types, Pir.single(kind = .ptr))
+          }
+        }
       }
       param {
         let had = handing(&w, one.number)
