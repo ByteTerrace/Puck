@@ -56,7 +56,7 @@ export positional fn work(op: Pir.Op, a: u32, b: u32) -> u32? {
 /// or past the greatest `u32`, or a quotient by zero. A [loose] one is the formula of a function, whose numbers are
 /// known better where it is asked for: [closed] works it out again there.
 export positional fn worked(c: &Checking.Checking, op: Pir.Op, a: u32, b: u32, loose: bool) -> u32 {
-  if a == 0 or b == 0 { return 0 }
+  if not is_one(&c, a) or not is_one(&c, b) { return 0 }
   if let one = known(&c, a) {
     if let other = known(&c, b) {
       let count = work(op, one, other) else { return 0 }
@@ -90,7 +90,6 @@ export positional fn closed(c: &Checking.Checking, is: Types.Type, by: [u32]) ->
   var made = is
   let first = by[0] else 0
   let second = by[1] else 0
-  if is.form == .measure { return c.row(worked(&c, op_of(is), first, second, false)).is }
   if is.form != .plain {
     made.count = clamp(ends(&c, first).high.near(), 0, greatest(u32))
     made.by = if known(&c, first) == none then c.list_of([first]) else 0

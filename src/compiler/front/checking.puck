@@ -467,12 +467,13 @@ export positional fn size(c: &Checking, type: u32) -> u32 {
   return c.draft.pure(Core.Step(op = .bytes_of, type = long, number = type), [])
 }
 
-/// The number [type] that a type takes, as a value of [as_type].
+/// The number [type] that a type takes, as a value of [as_type], or [nowhere] if it is none.
 export positional fn amount(c: &Checking, type: u32, as_type: u32) -> u32 depth 64 bound greatest(u32) {
   let d = &c.draft
   let is = c.row(type).is
   if is.form == .measure and is.by == 0 { return d.number(as_type, is.count) }
   if is.form == .open { return d.pure(Core.Step(op = .amount, type = type), []) }
+  if is.form != .measure { return nowhere }
   let parts = c.types_in(is.by)
   let a = c.amount(parts[0] else 0, as_type) else nowhere
   let b = c.amount(parts[1] else 0, as_type) else nowhere

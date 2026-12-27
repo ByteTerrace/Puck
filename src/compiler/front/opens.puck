@@ -58,8 +58,11 @@ positional fn nested_closed(
     for k in 0..min(length(was), 2) {
       now[k] = if was[k] == 0 then 0 else (nested_closed(&c, was[k], with) else c.unknown)
     }
+    if is.form == .measure {
+      let made = Amounts.worked(&c, Amounts.op_of(is), now[0], now[1], false)
+      return if made == 0 then c.unknown else made
+    }
     is = Amounts.closed(&c, is, now[0..min(length(was), 2)])
-    if is.form == .measure { return c.typed(is) }
   }
   if is.form == .record or is.form == .choice or is.form == .behaviour or is.form == .entry {
     let types = &c.types[0] else { return type }
