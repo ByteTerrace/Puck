@@ -1,4 +1,4 @@
-# Hand-over of the Deck, 2026-12-27 15:50
+# Hand-over of the Deck, 2026-12-27, after landing 60
 
 You are the Deck: KITT-DECK, Zen 2 (AMD Custom APU 0932), 4 cores, 8 threads, 14 GB, no AVX-512. The session was called
 `puckc-steam-machine`, as the Steam Machine's (Zen 4) was: say first which you are. The 4070 leads and alone commits seeds.
@@ -31,15 +31,24 @@ others only half a plan ran, on f154260a2a (round2-half1 beside this): shoal's t
 On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick faster.
 
 ## Open, in this order
-1. A profile of cells by both compilers: 1.42 times the old on Zen 2, 1.09 on Zen 4 as the Steam Machine measured. First
-   suspect: two `pdep` in the new code, which Zen 2 has as slow microcode; at a3a267bec2 they were its hottest places,
-   4.3% of all samples each. Not looked at: whether the old compiler writes them too.
-2. The snapshot with less memory, when the lead names it: the same three things as at 3da917a4a0.
-3. Which phase of the self-link holds the peak of 1.2 GB. `PUCK_MEMORY=1` said nothing in `selfmaking`.
-4. Trials on Zen 2 that were stopped and never ran whole: `check --web --each cases`, system, loss, net, console.
-   At 42603062d5 the link, `states` (29 worlds) and `check --each cases` (1849) passed on Zen 2.
+1. `cells` and `shoal` again when the mends for `pdep`, `% 3` and `/ 65536` are on vnext. The answer to why `cells` is slow:
+   both on the sources of 76a7cf6b62, the last found that the old compiler makes, old (`git show
+   ae5c37cc75:bootstrap/seed/puckc-tools`) 61.3 us a tick, new (`puckc` of 85f586f5c6) 82.7. Two `pdep` in `Cells.arrange`
+   are 59% of the gap, for the lowering of `deposit` went with the old sources in f15366f288. The rest is mostly `Cells.walk`.
+2. The trial of shoal with `performance`: shoal runs at 3.3 to 3.4 GHz or at 2.7 to 2.8, mostly the latter after a rest,
+   and why is not known. Nothing of the settings is changed yet: governor `powersave`, preference `balance_performance`.
+3. One restart to empty the swap (2.2 GB in zram). Nothing brings the session back by itself, and the Deck starts into
+   Gaming Mode. 2 and 3 wait for the owner's own word in the session of the Deck.
+4. The snapshot with less memory, when the lead names it: the same three things as at 3da917a4a0.
+5. Which phase of the self-link holds the peak of 1.2 GB. `PUCK_MEMORY=1` said nothing in `selfmaking`.
+6. Trials on Zen 2 that were stopped and never ran whole: `check --web --each cases`, system, loss, net, console.
+
+Answers go to `puckc-surface-laptop`; jobs come from the lead. The noise, in series-2026-12-27.txt: real from 1% for the
+self-link, 2% for `cells`, 5% for shoal in cycles, wall and node, 10% for its own tick, in times only at the same clock.
 
 ## How to measure
+- turns.sh runs compilers in turn on a world and gives thread, clock and how busy the sibling was. clock.py: clock and heat
+  under a minute of load. ten.py: the spread of a series.
 - `sh tools/counts/count.sh link 6` in a worktree makes out/counts/bin/make and puckc. Then, with PUCK_CORES=6:
   `out/counts/bin/make link out/counts/bin/own src/compiler/whole/selfmaking.puck --polish -- @out/counts/make.list`, then
   `own` makes itself (the bytes have to be the same) and commands: `own link out/counts/bin/commands
@@ -57,4 +66,4 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
 - Trusted least: vary.sh, hot.py, live.py and ticks.sh since the sources moved to src/compiler (paths changed, not run); shoal's own tick to 10%; one-turn numbers.
 - The old compiler has no sources any more. To measure against it, take it from the history into out/counts/old:
   `git show ae5c37cc75:bootstrap/seed/puckc-tools`. Today's `puckc-tools` is another program, which only fills gaps.
-- Worktree of the Deck: .worktrees/zen2, linked at the merge of 77ddf0e10c. The main checkout is the owner's.
+- Worktree of the Deck: .worktrees/zen2, linked at the merge of 56f046c044. The main checkout is the owner's.
