@@ -16,8 +16,8 @@ const relay_port: u32 = 18746
 const peer_port: u32 = 18747
 const localhost: u32 = 0x7F000001
 
-// How often a datagram goes, and how long (ns) more than half of them may take. The relay waited for 2 ms on Linux and up
-// to 15 on Windows, so half of what came had to wait longer than this.
+// How often a datagram goes, and how long (ns) more than half of them may take. A wait of 2 ms that a datagram does not
+// end lasts 2 ms on Linux and up to 15 on Windows, so half of what comes would lie for longer than this.
 const rounds: u32 = 101
 const soon: u64 = 500000
 
