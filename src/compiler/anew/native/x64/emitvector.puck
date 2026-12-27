@@ -319,6 +319,13 @@ positional fn broadcast(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
   let a = c.used(i)[0] else { return }
   let width: i32 = if i.number >= 8 then 8 else if i.number >= 4 then 4 else if i.number >= 2 then 2 else 1
+  // Zero in each lane takes no number from anywhere.
+  if a.what == .number and a.number == 0 {
+    let cleared = target(&w, d)
+    w.three(Seats.named("xorps"), 16, cleared, cleared, cleared)
+    w.put(d, cleared)
+    return
+  }
   var from = own_vector(&w, a)
   if from == Instructions.no_register {
     let general = w.held(a, Seats.r11)

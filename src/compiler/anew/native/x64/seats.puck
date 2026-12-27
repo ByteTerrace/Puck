@@ -40,6 +40,7 @@ export struct Work {
   frame: Frame
   hides: bool
   features: Features.Features
+  direct: [bool]             /// By value whether it is a carry that the flag holds until the next instruction takes it.
 }
 
 /// A place in memory.

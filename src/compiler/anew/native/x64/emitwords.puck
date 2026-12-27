@@ -33,6 +33,32 @@ export positional fn move_if(w: &Seats.Work, cond: Notes.Condition, size: u8, to
   w.pair(condition("cmovo", cond), size, to, from)
 }
 
+// The product of [a] and the number [by] in [to]. A power of two is a shift, three, five and nine times it are one
+// `lea`, which takes one cycle for the three of `imul` (AMD Software Optimization Guide for Zen 2, table of latencies),
+// and any other number stands in the instruction.
+positional fn times(w: &Seats.Work, size: u8, to: u8, a: Lir.Arg, by: u64) {
+  let shifts = if by == 0 then 0u64 else u64(tzcnt(by))
+  let odd = by >> (shifts & 63)
+  if by != 0 and (odd == 1 or odd == 3 or odd == 5 or odd == 9) and shifts < u64(size) * 8 {
+    if odd == 1 {
+      w.get(to, a)
+    } else {
+      let from = w.held(a, Seats.r10)
+      let m = Seats.Mem(base = from, index = from, scale = wrap(u8(odd - 1)))
+      w.memory(Seats.named("lea"), size, to, m)
+    }
+    if shifts != 0 { w.with(shift_row(0), size, to, wrap(shifts)) }
+    return
+  }
+  let from = w.held(a, Seats.r10)
+  w.pair_with(Seats.named("imul"), size, to, from, wrap(by))
+}
+
+// Whether the carry that an instruction takes or gives is held by the flag alone.
+positional fn is_in_flag(w: &Seats.Work, a: Lir.Arg) -> bool {
+  return a.what == .value and (w.direct[a.value] else false)
+}
+
 // The sum, difference, product and the bits of two words.
 positional fn two_operands(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let d = c.defined(i)[0] else { return }
@@ -53,6 +79,11 @@ positional fn two_operands(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     } else {
       to = Seats.r10
     }
+  }
+  if multiplies and second.what == .number and Seats.is_small(second.number, i.size) {
+    times(&w, i.size, to, first, second.number)
+    w.put(d, to)
+    return
   }
   w.get(to, first)
   if multiplies {
@@ -307,6 +338,8 @@ positional fn overflows(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
         w.bare(Seats.named("stc"))
         member = if i.member == 0 then 2 else 3
       }
+    } else if is_in_flag(&w, carry) {
+      member = if i.member == 0 then 2 else 3
     } else {
       // The flag gets the lowest bit of the truth value, which takes no register.
       let there = w.spot(carry)
@@ -322,6 +355,11 @@ positional fn overflows(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     } else {
       w.read(alu_row(member), i.size, Seats.r10, b, Seats.r11)
     }
+  }
+  // A carry that only the next step takes stays in the flag, which the moves in between leave as it is.
+  if is_in_flag(&w, over) {
+    w.put(d, Seats.r10)
+    return
   }
   answer(&w, Seats.r11, if i.signed then .overflow else .below)
   w.put(d, Seats.r10)

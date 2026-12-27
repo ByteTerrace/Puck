@@ -38,6 +38,9 @@ fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) { return 1 }
   let all = m.arguments() else { return 2 }
+  // As many threads as somebody says, as for `puckc`. The bytes that come out are the same for any number.
+  let number = m.variable("PUCK_CORES")
+  if number != "" and not m.hold(number) { return 6 }
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { return 3 }
   var is_asked = true

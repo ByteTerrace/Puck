@@ -8,6 +8,7 @@
 /// Elsewhere the program that is right lies beside it as `T011.stack.fixed.puck`. `puckc explain --check` holds the
 /// folder to all that.
 raw module Explaining
+import Expectations
 import Cases
 import Checkouts
 import Columns
@@ -130,7 +131,7 @@ struct Looked {
   whole: [u8]          // Its text,
   text: [u8]           // It without what it says of itself,
   line: u32            // and its line there of which its code is told, from 1 on, or 0.
-  by: Cases.By
+  by: Expectations.By
   s: Sessions.Session
 }
 
@@ -150,9 +151,9 @@ positional fn look(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [
   }
   to.whole = text
   to.text = Cases.plain(&m, text)
-  to.by = Cases.by_of(&m, text)
+  to.by = Expectations.by_of(&m, text)
   // The lines of a program begin alike with and without what it says of itself behind them.
-  to.line = Cases.told_at(&m, text, one.code) else 0
+  to.line = Expectations.told_at(&m, text, one.code) else 0
   Workspace.put(&m, &l, path, to.text)
   let s = &to.s
   let paths = stack([Shell.Path; 1])
@@ -249,7 +250,7 @@ positional fn tell(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [
   p.write("\nRefused:\n")
   say_program(&p, it.text)
   p.write("\n`puckc ")
-  p.write(Cases.word_of(it.by))
+  p.write(Expectations.word_of(it.by))
   p.write("` reports:\n")
   Shell.say(p.text.used())
   let _ = Messages.say(&m, &it.s)
@@ -313,7 +314,7 @@ positional fn lacks(m: &Shell.Shell, one: Entry, folder: [u8]) -> [u8] {
   let text = m.read(path_of(&m, folder, one, "")) else {
     return m.room.joined(["no program shows `", one.key, "`, which stands for: ", one.says])
   }
-  if Cases.told_at(&m, text, one.code) == none {
+  if Expectations.told_at(&m, text, one.code) == none {
     return m.room.joined(["it does not say of itself that it is refused with ", one.code])
   }
   let has_right = Shell.is_file(path_of(&m, folder, one, ".fixed"))

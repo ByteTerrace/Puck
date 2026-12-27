@@ -210,6 +210,9 @@ export positional fn whole(s: &Work, a: Lir.Arg, kind: Kinds.Kind) -> Lir.Arg {
 
 /// `op` of the two words [a] and [b] in [size] bytes: 0 add, 1 or, 4 and, 5 subtract, 6 xor.
 export positional fn alu(s: &Work, member: u8, size: u8, a: Lir.Arg, b: Lir.Arg) -> Lir.Arg {
+  // Adding, taking away and the bits of `or` and `xor` with 0 give the word itself. In 4 bytes they also clear what
+  // stands above, so there they are written.
+  if size == 8 and b.what == .number and b.number == 0 and member != 4 { return a }
   return s.make(Lir.Ins(op = .alu, size = size, member = member), [a, b])
 }
 

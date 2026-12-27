@@ -214,6 +214,8 @@ positional fn quotient(
   }
   if kind.is_integer() and not kind.is_signed() and b.what == .number {
     let d = b.number & high_end(kind)
+    // The rest of a division by a power of two is the bits below it.
+    if d != 0 and d & wrap(d - 1) == 0 and op == .remainder and d <= most_32 { return s.alu(4, 8, a, Lir.number(d - 1)) }
     if d != 0 {
       let q = by_unsigned(&s, a, d, kind.bytes())
       if op == .divide { return q }

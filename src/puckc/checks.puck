@@ -1,5 +1,6 @@
 /// `puckc check`: checks sources and tries their `example` and `property` blocks.
 raw module Checks
+import Expectations
 import Builds
 import Cases
 import Checkout
@@ -227,7 +228,7 @@ positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
     for k in 0..s.sources.count {
       let from = s.sources.get(k) else { break }
       // A case says what is wrong with it, and keeps that.
-      if not from.named or Cases.speaks(from.text) { continue }
+      if not from.named or Expectations.speaks(from.text) { continue }
       let now = m.room.copy(Messages.applied(&m, &s, k, false))
       if now == from.text { continue }
       let path = m.whole(from.path)
@@ -297,9 +298,9 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
     if not SessionSources.give(&m, &l, &plain, paths) { return 2 }
   }
   Linking.tell(&m, &s, "reading")
-  let text = (first(for one in s.sources.used() where one.named and Cases.speaks(one.text) { one.text }) else "")
-  var by = Cases.By.check
-  for one in s.sources.used() { if one.named and by == .check { by = Cases.by_of(&m, one.text) } }
+  let text = (first(for one in s.sources.used() where one.named and Expectations.speaks(one.text) { one.text }) else "")
+  var by = Expectations.By.check
+  for one in s.sources.used() { if one.named and by == .check { by = Expectations.by_of(&m, one.text) } }
   if by == .compose { s.makes = true }
   if length(paths) == 1 and not Cases.recall(&m, &l, &s, (paths[0]).text, "out/before") {
     return Checkouts.refuse(first = "cannot compose the program before this one", second = "", third = "")

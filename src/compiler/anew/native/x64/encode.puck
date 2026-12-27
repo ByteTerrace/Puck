@@ -243,6 +243,35 @@ positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
   Seats.move_all(&w, back)
 }
 
+// ---- Carries
+
+// Marks each carry that only the instruction behind the one that gives it reads, as its carry. It never leaves the
+// flag then: no `setc` writes it out and no `bt` reads it back.
+positional fn chain(s: &Leaves.Work, direct: &[bool]) {
+  let reads: &[u32] = s.room.zeros(length(direct))
+  if s.room.short { return }
+  for k in 0..s.code.ins.count {
+    let i = s.code.ins.used()[k] else { break }
+    for one in s.code.used(i) {
+      if one.what != .value { continue }
+      let n = reads[one.value] else { continue }
+      reads[one.value] = sat(n + 1) else { continue }
+    }
+  }
+  for k in 1..s.code.ins.count {
+    let next = s.code.ins.used()[k] else { break }
+    let i = s.code.ins.used()[sat(k - 1)] else { break }
+    if i.op != .overflows or next.op != .overflows or i.cold != next.cold { continue }
+    // A product has no carry, and the flag of numbers with a sign is another.
+    if i.member == 7 or next.member == 7 or i.signed { continue }
+    let over = s.code.defined(i)[1] else { continue }
+    let carry = s.code.used(next)[2] else { continue }
+    if over.what != .value or carry.what != .value or over.value != carry.value { continue }
+    if (reads[over.value] else 0) != 1 { continue }
+    direct[over.value] = true else { continue }
+  }
+}
+
 // ---- The bytes
 
 positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwinding.Step), out: &Emitted.Code) {
@@ -364,6 +393,13 @@ export positional fn encode(
   w.n.vexed = s.vexed or any(for one in s.code.regs.used() { one.bytes >= 32 })
   w.n.broad = any(for one in s.code.regs.used() { one.bytes == 64 })
   w.n.labels = s.code.labels
+  let direct: &[bool] = s.room.zeros(s.code.regs.count)
+  if s.room.short {
+    out.fault = .room
+    return
+  }
+  chain(&s, direct)
+  w.direct = direct
   let steps = stack(Lists.List(Unwinding.Step))
   enter(&w, &steps)
   var statement: u32 = 0
