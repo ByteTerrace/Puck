@@ -1817,7 +1817,9 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
     if one.left == nowhere { continue }
     var own = one.found.value
     if one.found.is == .exact {
-      own = Operators.number_beside(&c, one.found.exact, type, want == 0, one.node)
+      // It is the number that it is, whatever the type of the others has. Whoever takes the choice asks whether that fits,
+      // since here all ways are over and none of them runs what is written now.
+      own = Operators.number_beside(&c, one.found.exact, type, false, one.node)
       if own == nowhere { is_right = false }
       let _ = d.operands.set(index = one.left, item = own)
     }
