@@ -159,19 +159,19 @@ export fn cut(pane: &Pane, other: &Pane, from: i32x2 in -reach..=reach, to: i32x
     let here = sides[i]
     let there = if i + 1 < pane.count then sides[i + 1] else sides[0]
     let a = corner(pane, i)
-    var meets = here == 0
-    var at: i32x2 in -half..=half = a
     if here >= 0 { has_room = push(&one, a) and has_room }
     if here <= 0 { has_room = push(&two, a) and has_room }
     if (here > 0 and there < 0) or (here < 0 and there > 0) {
       // The same place for both halves, and also for whoever goes around the other way.
-      at = between(a, next(pane, i), abs(here), max(abs(here) + abs(there), 1))
+      let b = next(pane, i)
+      let start = cross(a, b, from)
+      let finish = cross(a, b, to)
+      if min(start, finish) > 0 or max(start, finish) < 0 { return Cut() }
+      let at = between(a, b, abs(here), max(abs(here) + abs(there), 1))
       has_room = push(&one, at) and has_room
       has_room = push(&two, at) and has_room
-      meets = true
-    }
-    if meets {
-      let along = (i64(at.x) - from.x) * way_x + (i64(at.y) - from.y) * way_y
+    } else if here == 0 {
+      let along = (i64(a.x) - from.x) * way_x + (i64(a.y) - from.y) * way_y
       if along < 0 or along > far { return Cut() }
     }
   }
@@ -268,4 +268,17 @@ example {
 example {
   // Nearest-even rounding belongs to the point, not the distance from a particular end.
   between((0, 0), (1, 3), 1, 2) == between((1, 3), (0, 0), 1, 2)
+}
+
+example {
+  let a = stack(Pane)
+  let b = stack(Pane)
+  a.count = 3
+  a.corners[0] = (0, 0)
+  a.corners[1] = (12000, 11999)
+  a.corners[2] = (-12000, 12000)
+  a.settle()
+  // The first crossing is at y = 2999.75. The line starts inside, just short of it.
+  cut(pane = &a, other = &b, from = (3000, 3000), to = (3000, 20000)).how == .missed
+  cut(pane = &a, other = &b, from = (3000, 20000), to = (3000, 2999)).how == .parted
 }
