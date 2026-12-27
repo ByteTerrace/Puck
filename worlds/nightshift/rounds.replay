@@ -18,6 +18,6 @@ seed 7
 346  release 1 east
 400  stick 1 left -0.7 0.7
 520  stick 1 left 0 0
-600  holds nightshift 1930719191614556821ed9fc1ed6a4e8
-900  holds nightshift bef20fc0e0904ae0db4d93432b2ca06d
+600  holds nightshift 220d2edfa61f0a3de6f6d7cc01911aa8
+900  holds nightshift 64ba9a756e74813daa14cef76892c298
 900  end

@@ -8,13 +8,14 @@ worth 5,000. Losing either ball ends the eclipse. The survivor plays on.
 Each sun kicks the moons in the glass on its side. Start an eclipse with
 every moon at rest for a perfect eclipse worth 4,000 instead of 2,000.
 
-Hold **A** to draw back the plunger and release to launch. **LB** and **RB**
-move the flippers. Catch a slow return by holding a flipper up. Lower it
+Hold **A** or the space bar to draw back the plunger and release to launch.
+**LB** and **RB**, the triggers, the arrows or the keys A and D move the
+flippers. The score card names the button of what you hold. Catch a slow return by holding a flipper up. Lower it
 to let the ball roll towards the tip, then press again. An early contact
 sends the ball across the table. A late one aims up the middle.
 
 A ball lost in its first 90 ticks comes back for nothing.
-The orange bar counts down an eclipse. Connecting a pad takes over the
+The orange bar counts down an eclipse. The first press takes over the
 demonstration. Disconnecting releases the controls and leaves you in charge.
 
 ## The next second
@@ -23,11 +24,20 @@ The toy on the right is no replay and no guess. A game is one value
 (`Eclipse.Game`): no clock, no script and no draw from outside. The toy is a
 copy of it, played on by the same solver as if no hand moved any more, 60
 ticks ahead of the table. The beads on its string are where the balls will
-be, red soon, then yellow, then green, one for every fourth tick.
+be, one for every fourth tick. A string has the colour of its ball. Large and
+full is soon, small and pale is late.
 
-When a hand moves, that future is gone. The string is cut, its beads fall off
-in violet, and the toy begins again from the table, eight ticks in each tick,
-until it is a second ahead. The key in its side whirls meanwhile.
+When a hand moves, that future is gone. The old way stays for ten ticks in one
+piece and goes pale, then its beads fall, and the toy begins again from the
+table, eight ticks in each tick, until it is a second ahead. The key in its
+side whirls meanwhile. That tick had no promise, so `CAME TRUE` leaves it out.
+
+If the toy was wrong, it cracks through the body it was wrong about, its key
+stops, and it says `NOT TRUE` until a new scene. If somebody edits the rules
+while the game runs, all old promises are void and nobody lied: at a broken
+promise the umpire plays a small fixed scene (`Eclipse.rules`) and compares
+what it comes to. It counts such an edit in `Umpire.edits`. An edit of
+something that does not happen in that scene is taken for a lie.
 
 What the toy showed for a tick has to be true to the last bit when it comes.
 A promise keeps one word each for places, speeds, flippers, score and books
@@ -110,7 +120,7 @@ Only [Lantern](lantern.puck) reads the settings.
 
 For ways and normals, item zero shows all recorded legs. A positive item
 isolates the body in slot `item - 1` **before** this tick's drains.
-At most the first 256 legs are kept. `Eclipse.told.legs` gives the full
+At most 256 legs are kept, in a crowd from another start in each tick. `Eclipse.told.legs` gives the full
 count and `Umpire.recent` records how many were omitted. A meteor tail
 shows its heading, while the ways show where it actually went.
 
@@ -134,8 +144,10 @@ costs at most twice what `allow` says. If it runs short too, play stops at
 its last event and the rest of the tick is lost. Check `left`, `stalled`,
 `jams`, `cut` and `unsure` in `Eclipse.told`.
 
-[Umpire](umpire.puck) latches the first fault and counts all reports in
-`Umpire.faults`. If somebody has a speed and nobody moves for 30 ticks, it says
+[Umpire](umpire.puck) keeps the first fault of a scene and counts all reports
+in `Umpire.faults`. A new scene opens a new book, and the old first fault stays
+in `before`. `unseen` counts the ways for which there was no room. Beyond 256 a
+tick begins elsewhere among them each time. If somebody has a speed and nobody moves for 30 ticks, it says
 `frozen`: a flooded table once stood still for good while its clock ran on.
 It checks the arrival ledger, unplayed time, pair buffer,
 all final disc pairs and final rubber clearance. Recorded paths are checked

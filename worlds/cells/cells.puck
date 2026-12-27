@@ -3,8 +3,8 @@
 ///
 /// Play it: the left stick leads the motes to a point. While the lowest button is held only the coral ones follow, with
 /// the right one the mint ones, with the upper one the blue ones. The left button goes through the views. Keep each
-/// colour at a fifth of all motes or more: the line at the lower edge grows with each tick that you do, for a minute,
-/// and the bright point on it is your best.
+/// colour at a fifth of all motes or more: the line over the bar of the shares grows with each tick that you do, for a
+/// minute, and the bright point on it is your best.
 ///
 /// What it stresses: a sort by Morton code and a walk over neighbours of up to 16,384 motes, and beside them up to 64
 /// stable sorts of 16,384 keys, each checked to the last key in the tick that made it. The dials are `cells.crowd(n =
@@ -621,13 +621,6 @@ pass water: graphics(screen, clear = (0, 0, 0, 1)) {
       let load = float32(sat(latest(starts[k + 1]) - latest(starts[k])))
       ink += (0.6, 0.15, 0.055) * (load / (load + 5))
     }
-    // The line that grows while the three are even, up to a minute.
-    if p.y > 0.985 {
-      let along = p.x * 0.5 + 0.5
-      let most = min(1, float32(latest(best)) / 3600)
-      if along < float32(latest(even)) / 3600 { ink = (0.5, 0.55, 0.62) }
-      if abs(along - most) < 0.002 and latest(best) > 0 { ink = (1, 0.9, 0.6) }
-    }
     return (ink, 1)
   }
   draw 6
@@ -701,11 +694,11 @@ pass lights: graphics(screen, blend = over) {
     // The eye sits ahead, and its lid closes across the way.
     let (x, y) = (uv.x - 0.2, uv.y / open)
     // In a crowd the colour says more than the eye.
-    let near = 0.3 + 0.7 * min(1, 1024.0 / float32(latest(living)))
+    let near = min(1, 1024.0 / float32(latest(living)))
     let white = near * clamp((0.32 * max(1, open) - sqrt(x * x + y * y)) * 16, 0, 1)
     let (u, v) = (uv.x - 0.32, uv.y / open)
-    let pupil = clamp((0.15 - sqrt(u * u + v * v)) * 18, 0, 1)
-    let skin = ink * (0.35 + 0.65 * inner)
+    let pupil = near * clamp((0.15 - sqrt(u * u + v * v)) * 18, 0, 1)
+    let skin = ink * (1 - 0.65 * near * (1 - inner))
     let eye = skin * (1 - white) + (1, 0.95, 0.84) * bright * white
     let all = eye * (1 - pupil) + (0.05, 0.03, 0.08) * bright * pupil
     let glow = 0.3 * max(0, 1 - r) * (1 - body)
@@ -726,6 +719,31 @@ pass leads: graphics(screen, blend = add) {
   fragment(uv: float32x2, ink: float32x3) -> color0 {
     let off = abs(sqrt(uv.x * uv.x + uv.y * uv.y) - 0.8)
     return (ink * max(0, 1 - off * 12), 1)
+  }
+  draw 6
+}
+
+// How the three share the crowd, dim where one has less than its fifth. The line above grows with each tick in which none
+// is dim, up to a minute, and the bright point on it is the best.
+pass shares: graphics(screen, blend = over) {
+  vertex(i: vertex_index) -> (position, uv: float32x2) {
+    let q = quad(i)
+    return ((q * (0.4, 0.028) + (0, 0.94), 0, 1), q * 0.5 + 0.5)
+  }
+  fragment(uv: float32x2) -> color0 {
+    if uv.y < 0.3 {
+      let most = min(1, float32(latest(best)) / 3600)
+      if abs(uv.x - most) < 0.004 and latest(best) > 0 { return (1, 0.75, 0.25, 1) }
+      let is_run = uv.x < float32(latest(even)) / 3600
+      return if is_run then (1, 0.95, 0.84, 1) else (0, 0.01, 0.015, 0.6)
+    }
+    if uv.y < 0.42 { return (0, 0, 0, 0) }
+    let h = latest(recent.entries[wrap(latest(recent.next) + 255) & 255])
+    let n = max(1, float32(h.coral) + float32(h.mint) + float32(h.blue))
+    let (a, b) = (float32(h.coral) / n, (float32(h.coral) + float32(h.mint)) / n)
+    let whose: u32 = if uv.x < a then 0 else if uv.x < b then 1 else 2
+    let share = if whose == 0 then a else if whose == 1 then b - a else 1 - b
+    return (colour(whose) * (if share < 0.2 then 0.3 else 1), 1)
   }
   draw 6
 }

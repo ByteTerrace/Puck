@@ -139,8 +139,9 @@ export struct Report {
   stalled: bool = false
   /// Whether the broad phase could not tell all pairs.
   is_blind: bool = false
-  /// How many legs there were, whether or not there was room for all.
+  /// How many legs there were, whether or not there was room for all, and how many of the first were passed over.
   legs: u32 = 0
+  passed: u32 = 0
 }
 
 // What the functions below share during a tick.
@@ -157,6 +158,7 @@ struct Run {
   low: &[fixed64x2]
   high: &[fixed64x2]
   written: u32 = 0
+  passed: u32 = 0
   report: Report
 } where length(all) == most
     and length(when) == most
@@ -187,8 +189,9 @@ fn arrive(run: &Run, i: u32 in 0..most, now: unit64 in 0..=1, what: What, normal
     c.since = now
     return
   }
-  if run.written < length(run.legs) {
-    run.legs[run.written] = Leg(
+  let slot = max(i64(run.written) - run.passed, 0)
+  if run.written >= run.passed and slot < length(run.legs) {
+    run.legs[slot] = Leg(
       from = c.body.p,
       to = to,
       who = i,
@@ -443,7 +446,21 @@ fn settle(run: &Run, i: u32 in 0..most, normal: unit64x2 in -1..=1, carried: boo
   c.rested = c.since
 }
 
-fn strike(run: &Run, i: u32 in 0..most, event: Event, by_rail: u32, bat: bool) {
+// How fast somebody who sank in goes out: so much that the depth is made good when the tick ends. A sweep that begins
+// too deep allows a few raw steps more each time. In a crowd the others push somebody into the rubber again and again
+// within a tick, and without this each push would take these steps anew.
+fn relief(gap: fixed64, now: unit64 in 0..=1) -> fixed64 in 0..=1 {
+  if gap >= -0.0002 { return 0 }
+  return clamp(-gap / max(fixed64(1 - now), 0.001) + 0.002)
+}
+
+example {
+  relief(gap = 0, now = 0) == 0 and relief(gap = -0.0001, now = 0.5) == 0
+  relief(gap = -0.0005, now = 0.75) >= 0.003 and relief(gap = -0.0005, now = 1) > 0.4
+}
+
+fn strike(run: &Run, i: u32 in 0..most, event: Event, by_rail: u32, arm: u32 in 0..=2) {
+  let bat = arm < 2
   let bumper = min(by_rail, Field.bumpers)
   let c = &run.all[i]
   // A flipper moves also who is stuck.
@@ -469,7 +486,11 @@ fn strike(run: &Run, i: u32 in 0..most, event: Event, by_rail: u32, bat: bool) {
   }
   // The place where a turning flipper touches gets faster, so a disc that lies on it would meet it again at once and for
   // ever. Each time it is pushed a little harder.
-  if bat { v += event.normal * (min(c.met, 200) * 0.002) }
+  if bat {
+    let side = if arm == 0 then run.left else run.right
+    let gap = beside(p = c.body.p, rail = side.rubber_at(event.at)) - radius(of = c.body.kind)
+    v += event.normal * (min(c.met, 200) * 0.002 + relief(gap = gap, now = event.at))
+  }
   // Who is pressed against a rail by others sinks in by a raw step here and there, and comes out again like this.
   if settles and by_rail < Field.arms {
     let gap = beside(p = c.body.p, rail = Field.rails[by_rail]) - radius(of = c.body.kind)
@@ -628,8 +649,8 @@ fn happen(run: &Run, i: u32 in 0..most, now: unit64 in 0..=1) {
     gate { c.body.serving = false }
     scoop { c.exit = .sunk }
     drain { c.exit = .drained }
-    rail(k) { if touches { run.strike(i = i, event = event, by_rail = k, bat = false) } }
-    bat(_) { if touches { run.strike(i = i, event = event, by_rail = Field.arms, bat = true) } }
+    rail(k) { if touches { run.strike(i = i, event = event, by_rail = k, arm = 2) } }
+    bat(k) { if touches { run.strike(i = i, event = event, by_rail = Field.arms, arm = k) } }
     ball(k) {
       if k < run.count and k != i {
         other = k
@@ -685,7 +706,7 @@ fn look_around(run: &Run) {
 }
 
 /// Plays one tick for the first [count] of [all] with at most [budget] events, and writes the ways of all into [legs]
-/// as far as there is room.
+/// as far as there is room, without the first [passed] of them.
 export fn play(
   all: &[Course; most],
   count: u32 in 0..=most,
@@ -693,6 +714,7 @@ export fn play(
   right: Field.Bat,
   budget: u32 in 0..=65536,
   legs: &[Leg],
+  passed: u32,
 ) -> Report {
   let run = stack(Run(
     all = all,
@@ -704,6 +726,7 @@ export fn play(
     mate = stack([u32 in 0..=most; most]),
     low = stack([fixed64x2; most]),
     high = stack([fixed64x2; most]),
+    passed = passed,
   ))
   let n = count
   for i in 0..n {
@@ -740,6 +763,7 @@ export fn play(
   let end: unit64 in 0..=1 = if run.report.left == 0 then 1 else now
   for i in 0..n { if all[i].exit == .none { run.arrive(i = i, now = end, what = .nothing, normal = (0, 0)) } }
   run.report.legs = run.written
+  run.report.passed = passed
   return run.report
 }
 
@@ -769,7 +793,7 @@ struct Lone { course: Course events: u32 }
 fn alone(body: Body, left: Field.Bat, right: Field.Bat) -> Lone {
   let all = stack([Course; most])
   all[0] = Course(body = body)
-  let told = play(all = &all, count = 1, left = left, right = right, budget = 32, legs = stack([Leg; 40]))
+  let told = play(all = &all, count = 1, left = left, right = right, budget = 32, legs = stack([Leg; 40]), passed = 0)
   return Lone(course = all[0], events = told.events)
 }
 
@@ -864,7 +888,15 @@ property(seed: u32, count: u32 in 0..=60, speed: fixed64 in 0..=fastest) {
       n += 1
     }
   }
-  let told = play(all = &all, count = n, left = bat(false, true), right = bat(true, true), budget = 4096, legs = legs)
+  let told = play(
+    all = &all,
+    count = n,
+    left = bat(false, true),
+    right = bat(true, true),
+    budget = 4096,
+    legs = legs,
+    passed = 0,
+  )
   told.left == 0 and not told.is_blind
   for i in 0..n {
     let b = all[i].body
@@ -899,6 +931,7 @@ property(side: u32 in 0..2, count: u32 in 1..=24) {
       right = bat(true, false),
       budget = 8192,
       legs = stack([Leg; 1]),
+      passed = 0,
     )
     told.left == 0
     if t > 1200 { worst = max(worst, told.events) }
@@ -921,6 +954,7 @@ property(side: u32 in 0..2, count: u32 in 1..=24, wait: u32 in 1..=40, push: fix
       right = bat(true, false),
       budget = 4096,
       legs = stack([Leg; 1]),
+      passed = 0,
     )
     told.left == 0
   }
@@ -943,7 +977,15 @@ example {
   all[1].body = Body(p = (15, Field.opening), v = (0, 2), serving = true)
   all[2].body = Body(p = (0, -5), v = (0, 2))
   let legs = stack([Leg; 12])
-  let report = play(all = &all, count = 3, left = bat(false, false), right = bat(true, false), budget = 10, legs = legs)
+  let report = play(
+    all = &all,
+    count = 3,
+    left = bat(false, false),
+    right = bat(true, false),
+    budget = 10,
+    legs = legs,
+    passed = 0,
+  )
   legs[0].what == .gate and legs[1].what == .scoop and legs[2].what == .drain
   report.left == 0 and all[1].body.v.y < 0 and all[1].since == 1
 }
@@ -1000,6 +1042,7 @@ example {
     right = bat(true, false),
     budget = 32,
     legs = stack([Leg; 4]),
+    passed = 0,
   )
   told.left == 0 and told.events == 1
   all[1].body.p.x - all[0].body.p.x >= 0.5
@@ -1017,6 +1060,7 @@ example {
     right = bat(true, false),
     budget = 32,
     legs = stack([Leg; 8]),
+    passed = 0,
   )
   told.left == 0 and all[0].body.serving and not all[1].body.serving
   all[1].body.p.y < -19 and all[0].body.p.y > Field.opening
