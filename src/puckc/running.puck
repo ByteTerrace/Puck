@@ -703,6 +703,37 @@ positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World]
   return length(log) - min(length(rest.rest), length(log))
 }
 
+// The digest of the plan that the worlds of [family] played with last: the one that the last edit gave them if the [log]
+// of the run says that one took it, or else the last one that they took. Its file is one of [objects]. Returns nothing if there is none.
+positional fn plan_played(m: &Shell.Shell, p: &Play, log: [u8], objects: [Shell.Path], family: [u8]) -> [u8] {
+  var given: [u8] = ""
+  let named = stack(Texts.Cursor(rest = m.read(m.room.joined([p.root, "/edit"])) else ""))
+  while length(named.rest) > 0 bound greatest(u32) {
+    let line = named.read_part('\n')
+    if Texts.nth_part(line, ' ', 0) == family { given = Texts.nth_part(line, ' ', 1) }
+  }
+  // The log has the first digits.
+  var last: [u8] = ""
+  let said = stack(Texts.Cursor(rest = log))
+  while length(said.rest) > 0 bound greatest(u32) {
+    let taken = taken_in(said.read_part('\n'), family)
+    if taken == "" { continue }
+    last = taken
+    // Many worlds can be of one family, and one that wakes late says an older plan behind this one.
+    if Texts.starts_with(text = given, front = taken) { return named_in(objects, given) }
+  }
+  let digits = if last == "" then given else last
+  if digits == "" { return "" }
+  return named_in(objects, digits)
+}
+
+// The name of the file among [objects] that begins with [digits], or nothing.
+positional fn named_in(objects: [Shell.Path], digits: [u8]) -> [u8] {
+  return first(for it in objects where Texts.starts_with(text = Paths.name_of(it.text), front = digits) {
+    Paths.name_of(it.text)
+  }) else ""
+}
+
 // Says in [saved] of each world of [names] that plays in the page which plan that is, whatever its save has: the last one
 // that the node said it took, or before it said any, the one that the store names. A plan that is made without that has no
 // migration for the state that is there, and the node would refuse it, and each one after it too. Returns `false` once it
@@ -713,22 +744,8 @@ positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved: &Lists
   let objects = stack(Lists.List(Shell.Path))
   if not m.list(p.objects, false, &objects) { return false }
   for name in names {
-    // The log has the first digits.
-    var digits: [u8] = ""
-    let named = stack(Texts.Cursor(rest = m.read(m.room.joined([p.root, "/edit"])) else ""))
-    while length(named.rest) > 0 bound greatest(u32) {
-      let line = named.read_part('\n')
-      if Texts.nth_part(line, ' ', 0) == name.text { digits = Texts.nth_part(line, ' ', 1) }
-    }
-    let said = stack(Texts.Cursor(rest = log))
-    while length(said.rest) > 0 bound greatest(u32) {
-      let taken = taken_in(said.read_part('\n'), name.text)
-      if taken != "" { digits = taken }
-    }
-    if digits == "" { continue }
-    let plan = first(for it in objects.used() where Texts.starts_with(text = Paths.name_of(it.text), front = digits) {
-      Paths.name_of(it.text)
-    }) else { continue }
+    let plan = plan_played(&m, &p, log, objects.used(), name.text)
+    if plan == "" { continue }
     let _ = saved.remove_where((one) { one.world == name.text })
     m.room.push(&saved, Saved(world = name.text, plan = plan, before = ""))
   }
@@ -1191,6 +1208,9 @@ positional fn make_store(
   if o.seed != "" { let _ = read_seed(o.seed, &seed) }
   var has_seed = drawn_seed(o.seed, () { Os.random(to = &seed[0..4]) })
   let saved = stack(Lists.List(Saved))
+  let log = heard(&m, p.root)
+  let objects = stack(Lists.List(Shell.Path))
+  let _ = m.list(p.objects, false, &objects)
   for name in names {
     let entry = stack(Installs.World)
     let is_there = entry_of(name.text, &entry) else {
@@ -1224,7 +1244,15 @@ positional fn make_store(
     }
     seed = entry.identity.nonce
     has_seed = true
-    let last = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
+    let last = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else {
+      // This entry has no save, but worlds of its family that questions began can have some of their own. They wake with
+      // the plan that they were saved with, and come to that of now from the one that was played last.
+      let plan = plan_played(&m, &p, log, objects.used(), name.text)
+      if plan != "" and Building.lacking(&m, plan, p.objects) == "" {
+        m.room.push(&saved, Saved(world = name.text, plan = plan, before = ""))
+      }
+      continue
+    }
     p.goes_on = true
     m.room.push(
       &saved,

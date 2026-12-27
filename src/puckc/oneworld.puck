@@ -64,6 +64,7 @@ export positional fn holds(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8]) ->
     m.arena.reset(mark)
   }
   is_good = replays(&m, &wrong, home, out) and is_good
+  is_good = wakes(&m, &wrong, home, out) and is_good
   return undone(&m, &wrong, home, out) and is_good
 }
 
@@ -929,7 +930,7 @@ positional fn replayed(m: &Shell.Shell, wrong: &Wrongs.Wrong, file: [u8], out: [
 
   // The same words with a statement more that does nothing are other rules.
   let copy = m.room.joined([out, "/worlds/", Paths.name_of(folder)])
-  let text = copied(&m, folder, copy, tape)
+  let text = copied(&m, folder, copy)
   let at = Texts.find(text = text.bytes, part = "\ntick {\n") else {
     return wrong.add(&m, [name, " has no world with `tick {` to change\n"])
   }
@@ -980,21 +981,8 @@ positional fn run_replay(m: &Shell.Shell, folder: [u8], out: [u8], file: [u8], m
 // The file of a world that is changed, and what it has.
 struct Text { path: [u8] = "" bytes: [u8] = "" }
 
-// Whether [text] has a world that the replay [tape] does not name. Such a world begins with a question, and the release
-// does not go back to a plan of it that no world was saved with.
-positional fn has_others(m: &Shell.Shell, text: [u8], tape: [u8]) -> bool {
-  let lines = stack(Texts.Cursor(rest = text))
-  while length(lines.rest) > 0 bound greatest(u32) {
-    let line = lines.read_part('\n')
-    if not Texts.starts_with(text = line, front = "world ") { continue }
-    let named = m.room.joined(["world ", Texts.nth_part(line, ' ', 1), "\n"])
-    if Texts.find(text = tape, part = named) == none { return true }
-  }
-  return false
-}
-
 // Copies the sources of [folder] to [to], and returns one that has a tick.
-positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8], tape: [u8]) -> Text {
+positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8]) -> Text {
   var found = Text()
   let files = stack(Lists.List(Shell.Path))
   if not m.list(folder, false, &files) { return Text() }
@@ -1006,7 +994,7 @@ positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8], tape: [u8]) -> Tex
     let path = m.room.joined([to, "/", Paths.name_of(one.text)])
     Shell.make_folders(path)
     if not m.write(path, bytes, false) { return Text() }
-    if Texts.find(text = bytes, part = "\ntick {\n") == none or has_others(&m, bytes, tape) { continue }
+    if Texts.find(text = bytes, part = "\ntick {\n") == none { continue }
     found = Text(path = path, bytes = bytes)
   }
   return found
@@ -1103,6 +1091,39 @@ positional fn is_back(whole: [u8], part: [u8], both: Edits, first: [u8]) -> bool
 }
 
 // ---- An edit that is undone
+
+// The world of a family that only questions begin, and a field more in its state.
+const asleep = "harbor"
+const asleep_file = "/cellar.puck"
+const asleep_was = "export state {\n"
+const asleep_now = "export state {\n  shelves: u32 = 5\n"
+
+// Worlds that a question wakes after an edit between two runs take that over with the state that they slept with. No
+// entry names their saves, so the run has to know by itself from which plan they come.
+positional fn wakes(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]) -> bool {
+  let folder = m.room.joined([out, "/worlds/asleep"])
+  let own = m.room.joined([out, "/asleep"])
+  let _ = copied(&m, m.room.joined([home, "/worlds/", asleep]), folder)
+  if not m.clear(m.room.joined([own, "/run"])) { return false }
+  let path = m.room.joined([folder, asleep_file])
+  let text = m.read(path) else ""
+  let at = Texts.find(text = text, part = asleep_was) else {
+    return wrong.add(&m, [asleep, asleep_file, " has no state to add a field to\n"])
+  }
+  let begun = run_to(&m, folder, own, forms[0], ticks, ["--fresh"])
+  let changed = m.room.joined([text[0..at], asleep_now, text[at + length(asleep_was)..]])
+  if not m.write(path, changed, false) { return wrong.add(&m, ["cannot write `", path, "`\n"]) }
+  let goes_on = begun and run_to(&m, folder, own, forms[0], ticks, [])
+  let log = m.read(m.room.joined([store_in(&m, own), "/log.txt"])) else ""
+  if not goes_on or Texts.find(text = log, part = ": resumes after tick ") == none {
+    return wrong.add(&m, [asleep, " does not go on after an edit between two runs\n"])
+  }
+  if Texts.find(text = log, part = " refused prepare ") != none {
+    return wrong.add(&m, [asleep, " has worlds that do not take an edit over when a question wakes them\n"])
+  }
+  tell(&m, ["the worlds of ", asleep, " that a question wakes take over an edit between two runs\n"])
+  return true
+}
 
 positional fn undone(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]) -> bool {
   let text = m.read(m.room.joined([home, "/worlds/", edited, source])) else ""
