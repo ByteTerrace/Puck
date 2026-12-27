@@ -14,7 +14,7 @@ const h = Greenhouse.height
 const area = Greenhouse.area
 
 /// The rule which failed first.
-export enum Kind { clear cells heat flight shelter grid wall history }
+export enum Kind { clear cells heat flight plane trapped shelter grid wall history }
 /// Values for wall contacts are in raw steps.
 export struct Fault {
   tick_number: u32 = 0
@@ -32,6 +32,7 @@ export struct Entry {
   pack: u32 = 0
   supplied: u64 = 0
   accounted: u64 = 0
+  active: u32 = 0
   safe: u32 = 0
   busiest: u32 = 0
   doors: u32 = 0
@@ -136,7 +137,7 @@ tick {
   }
   // Check the entire field between successive propagation steps.
   for y in 0..h {
-    if y % 3 != shift.age % 3 { continue }
+    if shift.phase == .working and not house.changed and shift.age != 0 and y % 3 != shift.age % 3 { continue }
     for x in 0..w {
       let want = expected(distance = distance[..], past = light.past[..], j = y * w + x)
       let got = light.glow[y][x]
@@ -153,13 +154,17 @@ tick {
   if total != input_cells {
     state.report(kind = .cells, a = shift.rounds, b = shift.age, got = total, need = input_cells)
   }
-  if moths.failed { state.report(kind = .grid, a = moths.turns, b = moths.turns % Moths.count, got = 0, need = 1) }
+  if moths.failed {
+    state.report(kind = .grid, a = moths.observer, b = moths.rank, got = moths.measured, need = moths.permitted)
+  }
   var safe: u32 = 0
-  for i in 0..Moths.count {
+  for i in 0..moths.active {
     let m = moths.swarm[i]
     let p = m.position
     let t = Greenhouse.tile(at = (p.x, p.y))
-    if m.index != i or p.z != 0 or house.walls[t.y][t.x] {
+    if p.z != 0 { state.report(kind = .plane, a = i, b = t.y * w + t.x, got = raw(p.z), need = 0) }
+    if house.walls[t.y][t.x] { state.report(kind = .trapped, a = i, b = t.y * w + t.x, got = 1, need = 0) }
+    if m.index != i {
       state.report(kind = .flight, a = i, b = t.y * w + t.x, got = m.index, need = i)
     }
     if light.glow[t.y][t.x] >= 6 { sat(safe += 1) }
@@ -188,6 +193,7 @@ tick {
     pack = keeper.bag,
     supplied = input_cells,
     accounted = total,
+    active = moths.active,
     safe = safe,
     busiest = moths.worst,
     doors = (if house.open[0] then 1 else 0) + (if house.open[1] then 2 else 0),

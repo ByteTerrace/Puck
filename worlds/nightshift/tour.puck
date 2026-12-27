@@ -1,0 +1,46 @@
+/// Drives both dials from the same schedule. The keeper still plays by the usual rules.
+module Tour
+
+export state {
+  stage: u32 in 0..=5 = 0
+  seed: u32 = 7
+  generation: u32 = 0
+}
+
+fn enter(own: &State, number: u32 in 0..=5) {
+  own.stage = number
+  wrap(own.generation += 1)
+}
+
+script rounds() {
+  state.enter(1)
+  wait 120
+  state.enter(2)
+  wait 120
+  state.enter(3)
+  wait 90
+  state.enter(4)
+  wait 45
+  state.enter(5)
+  wait 12
+  state.enter(0)
+}
+
+/// Runs the pilot through a blackout, extra lights, a full grid and a single crowded cell. Zero stops the tour.
+export fn tour(own: &State, who: asker in 0..8, seed: u32) -> bool {
+  own.seed = seed
+  own.rounds.stop()
+  if seed == 0 { own.enter(0) } else { own.rounds() }
+  return true
+}
+
+example {
+  let own = stack(State)
+  own.tour(who = 0, seed = 7)
+  tick(own = &own)
+  own.stage == 1
+  for i in 0..120 { tick(own = &own) }
+  own.stage == 2
+  own.tour(who = 0, seed = 0)
+  own.stage == 0 and not own.rounds.running
+}

@@ -1,5 +1,6 @@
 /// The glass roof and everything seen through it. Only this last instance contains the settings of the picture.
 module Glass
+input tour: Tour
 input watch: Watch
 input house: Greenhouse
 input shift: Shift
@@ -12,7 +13,7 @@ input light: Light
 
 const w = Greenhouse.width
 const h = Greenhouse.height
-const detail = 12
+const detail = 8
 const cols = w * detail
 const rows = h * detail
 const pixels = rows * cols
@@ -22,9 +23,32 @@ export enum View { play heat wick blocker coverage cost grid speeds changed proo
 state {
   mode: View = .play
   item: u32 in 0..banks = 0
-  lights: u32 in 1..=banks = 13
-  samples: u32 in 1..=16 = 1
+  generation: u32 = 0
+  lights: u32 in 13..=banks = 13
+  samples: u32 in 1..=512 = 1
   copies: u32 in 1..=16 = 1
+}
+
+tick {
+  if generation == tour.generation { return }
+  generation = tour.generation
+  lights = if tour.stage >= 2 then banks else 13
+  samples = if tour.stage >= 3 then 512 else if tour.stage == 2 then 16 else 1
+  copies = if tour.stage >= 4 then 16 else 1
+}
+
+/// Changes only the work of drawing. The first thirteen wicks belong to the game.
+export fn load(
+  own: &State,
+  who: asker in 0..8,
+  lights: u32 in 13..=banks,
+  samples: u32 in 1..=512,
+  copies: u32 in 1..=16,
+) -> bool {
+  own.lights = lights
+  own.samples = samples
+  own.copies = copies
+  return true
 }
 
 /// Selects an overlay and, for single-light views, an emitter.
@@ -38,8 +62,34 @@ export fn view(own: &State, who: asker in 0..8, mode: View, item: u32 in 0..bank
 example {
   let glass = stack(State)
   let shift = stack(Shift.State)
+  let watch = stack(Watch.State)
+  let keeper = stack(Keeper.State)
+  let moths = stack(Moths.State)
+  let tour = stack(Tour.State)
+  let house = stack(Greenhouse.State)
+  let lamps = stack(Lamps.State)
+  let stores = stack(Stores.State)
+  let beetles = stack(Beetle.State)
+  let light = stack(Light.State)
   let seed = shift.seed
   glass.view(who = 0, mode = .proof, item = 5)
+  watch.sample(who = 0, number = 1) == none
+  tick(
+    own = &glass,
+    tour = &tour,
+    watch = &watch,
+    house = &house,
+    shift = &shift,
+    keeper = &keeper,
+    moths = &moths,
+    lamps = &lamps,
+    stores = &stores,
+    beetles = &beetles,
+    light = &light,
+  )
+  watch.history.count == 0 and watch.fault.kind == .clear
+  keeper.heat == 900 and keeper.pos == (2.5, 5.5) and moths.turns == 0 and light.waves == 0
+  not house.changed and stores.stock[0] == 5 and lamps.fuel[0] == 0
   glass.mode == .proof and glass.item == 5
   shift.age == 0 and shift.seed == seed
 }
@@ -83,6 +133,19 @@ pass panes: compute(Greenhouse.area) {
   }
 }
 
+pass wings: compute(Moths.count) {
+  kernel(n: element_index) -> float32x4 {
+    if u32(n) >= shown(moths.active) { return (0, 0, 0, 0) }
+    let p = shown(moths.swarm[n].position)
+    if shown(mode) == .speeds {
+      let v = shown(moths.velocity[n])
+      return (p.x, p.y, v.x, v.y)
+    }
+    let beat = sin_turns(float32(shown(shift.age)) / 6 + float32(n) * 0.41)
+    return (p.x, p.y, 0.14 + beat * 0.05, float32(n) * 0.31 + beat * 0.06)
+  }
+}
+
 // The first six wicks are sockets. Fireflies fill the unoccupied aisles behind the keeper and the six patrols.
 pass wicks: compute(banks) {
   kernel(n: element_index) -> float32x4 {
@@ -93,8 +156,8 @@ pass wicks: compute(banks) {
     }
     if n == 6 { return (shown(keeper.pos), 1.2, 1) }
     if n < 13 { return (shown(beetles.bugs[n - 7].pos), 0.24, 2) }
-    let p = shown(moths.swarm[n % Moths.count].position)
-    return (p.x, p.y, 0.09, 3)
+    let p = wings[min(u32(n) % max(shown(moths.active), 1), Moths.count - 1)]
+    return (p.x, p.y, 0.032, 3)
   }
 }
 
@@ -137,7 +200,8 @@ pass rays: compute(pixels) {
         }
       }
       if mask != shown(watch.sight[j]) { return (1, 0, 1, 1) }
-      return (0, 0.22, 0.13, 1)
+      // Carry a tick tag through both blur buffers. Shift ages fit exactly in a float.
+      return (0, 0.22, 0.13, float32(shown(shift.age)) + 1)
     }
     if panes[tile(p)] >= 16 { return (0, 0, 0, 0) }
     var c = float32x3(0)
@@ -151,7 +215,7 @@ pass rays: compute(pixels) {
       let rr = sum(d * d)
       if rr >= 64 { continue }
       var visible: float32 = 0
-      for k in 0..16 {
+      for k in 0..512 {
         if u32(k) >= shown(samples) { break }
         let a = float32(k) * 0.618034
         let offset: float32x2 = if k == 0 then (0, 0) else (cos_turns(a), sin_turns(a)) * 0.19
@@ -171,6 +235,7 @@ pass rays: compute(pixels) {
 pass mistX: compute(pixels) {
   kernel(n: element_index) -> float32x3 {
     let v = rays[n]
+    if shown(mode) == .proof { return (v.w, 0, 0) }
     if v.w == 0 { return (0, 0, 0) }
     var c = float32x3(0)
     for i in -2..=2 {
@@ -182,18 +247,11 @@ pass mistX: compute(pixels) {
 }
 pass mistY: compute(pixels) {
   kernel(n: element_index) -> float32x3 {
+    if shown(mode) == .proof { return mistX[n] }
     if rays[n].w == 0 { return (0, 0, 0) }
     var c = float32x3(0)
     for i in -2..=2 { c += mistX[clamp(n + i * cols, 0, pixels - 1)] * float32(3 - abs(i)) }
     return c / 9
-  }
-}
-
-pass wings: compute(Moths.count) {
-  kernel(n: element_index) -> float32x4 {
-    let p = shown(moths.swarm[n].position)
-    let beat = sin_turns(float32(shown(shift.age)) / 6 + float32(n) * 0.41)
-    return (p.x, p.y, 0.14 + beat * 0.05, float32(n) * 0.31 + beat * 0.06)
   }
 }
 
@@ -216,7 +274,14 @@ pass paving: graphics(screen, depth) {
   fragment(p: float32x2) -> color0 {
     let k = pixel(p)
     let field = panes[tile(p)]
-    let lamp = mistY[k]
+    // Reconstruct from cell centres so a small fixed pool still looks smooth on a tall window.
+    let between = fract(p * detail - (0.5, 0.5))
+    let first = pixel(p - (0.5, 0.5) / detail)
+    let right = min(first + 1, pixels - 1)
+    let upper = mistY[first] * (1 - between.x) + mistY[right] * between.x
+    let lower = mistY[min(first + cols, pixels - 1)] * (1 - between.x)
+        + mistY[min(right + cols, pixels - 1)] * between.x
+    let lamp = if shown(mode) == .proof then float32x3(0) else upper * (1 - between.y) + lower * between.y
     let local = fract(p)
     let seam = max(abs(local.x - 0.5), abs(local.y - 0.5))
     let stone = grain(p - local)
@@ -233,6 +298,7 @@ pass paving: graphics(screen, depth) {
     let mode_now = shown(mode)
     let a = rays[k]
     if mode_now == .proof or mode_now == .blocker { c = c * 0.2 + (a.x, a.y, a.z) * 0.73 }
+    if mode_now == .proof and mistY[k].x != float32(shown(shift.age)) + 1 { c = (1, 0, 1) }
     if mode_now == .wick { c = (a.x, a.y, a.z) * 2 + (0.01, 0.023, 0.041) }
     if mode_now == .heat { c = c * 0.2 + honey * (float32(field) / 12) * 0.78 }
     if mode_now == .cost or mode_now == .coverage {
@@ -357,7 +423,7 @@ pass walkers: graphics(screen, depth) {
     }
     let l = length2(q)
     if l > 0.98 { discard }
-    let rim = if shown(keeper.shield) then ice else moon
+    let rim = if shown(house.refused) then ruby else if shown(keeper.shield) then ice else moon
     let eyes = spot((abs(q.x) - 0.18, q.y + 0.04), 0.085)
     let coat = spot(q, 0.73) - spot(q + (0, 0.08), 0.47)
     let feet = spot((abs(q.x) - 0.29, q.y - 0.63), 0.15)
@@ -368,16 +434,17 @@ pass walkers: graphics(screen, depth) {
 
 pass flight: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2) {
+    if u32(n) >= shown(moths.active) { return ((2, 2, 0, 1), square[i]) }
     let l = wings[n]
     if shown(mode) == .speeds {
-      let v = shown(moths.velocity[n])
+      let v = (l.z, l.w)
       let p = (l.x, l.y) + (v.x, v.y) * ((square[i].x + 1) * 0.44) + (-v.y, v.x) * square[i].y * 0.05
-      return (place(p, screen_size, 0.59), square[i])
+      return (place(p, screen_size, 0.49), square[i])
     }
-    let p = square[i] * (l.z, 0.107)
+    let p = square[i] * (l.z, 0.107) * max(0.4, 8 / sqrt(float32(shown(moths.active))))
     let t = (cos_turns(l.w), sin_turns(l.w))
     let shift_by = (t.x * p.x - t.y * p.y, t.y * p.x + t.x * p.y)
-    (place((l.x, l.y) + shift_by, screen_size, 0.59), square[i])
+    (place((l.x, l.y) + shift_by, screen_size, 0.49), square[i])
   }
   fragment(q: float32x2) -> color0 {
     if shown(mode) == .speeds { return (ice, 1) }
@@ -387,27 +454,29 @@ pass flight: graphics(screen, depth) {
   draw 6, instances = Moths.count
 }
 
-pass aureoles: graphics(screen, blend = add) {
+pass aureoles: graphics(screen, depth, blend = add) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, ink: float32x3) {
-    if shown(mode) != .play { return ((2, 2, 0, 1), square[i], float32x3(0)) }
+    if shown(mode) != .play or u32(n) >= shown(lights) { return ((2, 2, 0, 1), square[i], float32x3(0)) }
     let l = wicks[n]
     let c = if n < 6 then honey else if n == 6 then moon else if n < 13 then ruby else ice
-    (place((l.x, l.y) + square[i] * 1.7, screen_size, 0), square[i], c * l.z)
+    (place((l.x, l.y) + square[i] * 1.7, screen_size, 0.46), square[i], c * l.z)
   }
   fragment(q: float32x2, ink: float32x3) -> color0 { (ink * exp(-sum(q * q) * 4) * 0.26, 0) }
   draw 6, instances = banks
 }
 
-pass pollen: graphics(screen, blend = add) {
+pass pollen: graphics(screen, depth, blend = add) {
   vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2) {
-    if shown(mode) != .play or u32(n / Moths.count) >= shown(copies) { return ((2, 2, 0, 1), square[i]) }
+    if shown(mode) != .play or u32(n % Moths.count) >= shown(moths.active) or u32(n / Moths.count) >= shown(copies) {
+      return ((2, 2, 0, 1), square[i])
+    }
     let m = wings[n % Moths.count]
     let a = m.w + float32(n) * 0.577
     let r = 0.14 + float32(n / Moths.count) * 0.046
     let at = (m.x, m.y) + (sin_turns(a), cos_turns(a)) * r
-    (place(at + square[i] * 0.31, screen_size, 0), square[i])
+    (place(at + square[i] * (0.31 * max(0.27, 8 / sqrt(float32(shown(moths.active))))), screen_size, 0.46), square[i])
   }
-  fragment(q: float32x2) -> color0 { (honey * exp(-sum(q * q) * 4) * 0.29, 0) }
+  fragment(q: float32x2) -> color0 { (honey * exp(-sum(q * q) * 4) * 0.29 / float32(shown(copies)), 0) }
   draw 6, instances = Moths.count * 16
 }
 
@@ -430,7 +499,8 @@ pass gauges: graphics(screen) {
     let period: float32 = if shown(shift.scene) == .blackout then 90 else Shift.interval
     var ratio = if n == 0 then float32(shown(keeper.heat)) / 900
         else if n == 1 then float32(shown(keeper.bag)) / 4
-        else if n == 2 then min(1, float32(shown(moths.safe)) * 256 / (Moths.count * float32(shown(shift.target))))
+        else if n == 2
+        then min(1, float32(shown(moths.safe)) * 256 / (float32(shown(moths.active)) * float32(shown(shift.target))))
         else 1 - fract(float32(shown(shift.age)) / period)
     var c = inks[n]
     if shown(shift.phase) != .working {

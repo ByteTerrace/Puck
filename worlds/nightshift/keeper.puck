@@ -1,4 +1,6 @@
-/// The keeper carries cells, powers the lamps and leads moths to shelter.
+/// Light six lamps, guide the moths into warmth and return through the southwest door. Press north to exchange the two
+/// passages through your row. With no pad the keeper plays both routes. Ask nightshift.last and nightshift.fault after
+/// a shift or run nightshift.tour(seed = 7) to crowd the glass.
 module Keeper
 import Gamepads
 import Rates
@@ -130,12 +132,16 @@ tick {
   let swing = if manual then Gamepads.is_down(gamepad = stick, some = .north)
       else shift.rounds % 2 == 0 and (shift.age == 2 or shift.age == 560)
   if swing and not swinging {
-    let _ = house.swing(south = if manual then pos.y > 10 else shift.age > 2, keeper = pos, swarm = moths.swarm[..])
+    let _ = house.swing(
+      south = if manual then pos.y > 10 else shift.age > 2,
+      keeper = pos,
+      swarm = moths.swarm[0..moths.active],
+    )
   }
   swinging = swing
   let here = Greenhouse.tile(at = pos)
   heat = temperature(heat = heat, glow = light.glow[here.y][here.x], guarding = shield)
-  ready = lamps.ready() and moths.safe * 256 >= shift.target * Moths.count
+  ready = lamps.ready() and moths.safe * 256 >= shift.target * moths.active
   if heat == 0 {
     shift.finish(success = false)
   } else if here.x == exit_x and here.y == exit_y and ready {
@@ -177,7 +183,8 @@ example {
 world nightshift {
   rate 30
   seat gamepad
-  Shift()
+  Tour()
+  Shift(tour = Tour)
   Greenhouse(shift = Shift)
   Stores(shift = Shift)
   Lamps(shift = Shift)
@@ -204,6 +211,7 @@ world nightshift {
     moths = Moths,
   )
   Glass(
+    tour = Tour,
     watch = Watch,
     house = Greenhouse,
     shift = Shift,
@@ -215,9 +223,12 @@ world nightshift {
     light = Light,
   )
   export view = Glass.view
+  export tour = Tour.tour
+  export load = Glass.load
+  export flock = Shift.flock
   export reset = Shift.reset
   export fault = Watch.fault
   export last = Watch.last
   export sample = Watch.sample
-  budget { cpu 4 MiB, gpu 1 MiB }
+  budget { cpu 6 MiB, gpu 3 MiB }
 }

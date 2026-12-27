@@ -165,7 +165,7 @@ tick {
   changed = false
   refused = false
   for i in 0..2 {
-    let next = if shift.age == 0 then false else open[i] != queued[i]
+    let next = if shift.age == 0 then false else open[i] != (queued[i] and shift.phase == .working)
     queued[i] = false
     if next == open[i] { continue }
     open[i] = next
