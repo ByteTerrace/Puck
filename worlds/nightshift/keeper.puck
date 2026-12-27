@@ -1,4 +1,6 @@
-/// The keeper carries cells, powers the lamps and leads moths to shelter.
+/// Light six lamps, guide the moths into warmth and return through the southwest door. Press north to exchange the two
+/// passages through your row. With no pad the keeper plays both routes. Ask nightshift.last and nightshift.fault after
+/// a shift or run nightshift.tour(seed = 7) to crowd the glass.
 module Keeper
 import Gamepads
 import Rates
@@ -21,7 +23,9 @@ const route: [fixed64x2; stops] = [
   (18.5, 13.5), (18.5, 15.5), (14.5, 15.5), (18.5, 15.5), (6.5, 15.5), (2.5, 15.5)
 ]
 
-state {
+export state {
+  used: u32 = 0
+  from_pos: fixed64x2 = (2.5, 5.5)
   pos: fixed64x2 in 0..=Greenhouse.width = (2.5, 5.5)
   pace: Rates.Rate2
   bag: u8 in 0..=4 = 0
@@ -32,6 +36,7 @@ state {
   ready: bool = false
   burns: bool = false
   broken: u32 = 0
+  swinging: bool = false
   manual: bool = false
 }
 
@@ -91,6 +96,8 @@ tick {
     manual = true
     stick = gamepad
   } else if not manual {
+    if house.open[0] and (stop == 3 or stop == 4) { stop = if returning then 2 else 5 }
+    if house.open[1] and (stop == 16 or stop == 17) { stop = if returning then 15 else 18 }
     let north_out = any(for i in 0..3 { lamps.fuel[i] < 2 })
     stick = state.pilot(rounds = shift.rounds, lit = lamps.ready(), north_out = north_out)
   }
@@ -99,8 +106,10 @@ tick {
   if burn and not burns and heat < warmth and bag > 0 {
     heat = clamp(heat + 450)
     bag -= 1
+    sat(used += 1)
   }
   burns = burn
+  from_pos = pos
   let from = pos
   if not stun.running {
     pace = pace.step2(per_second = stick.push * 3, hz = 30)
@@ -120,9 +129,19 @@ tick {
     bag += taken
   }
   if bag > 0 { bag -= lamps.feed(at = pos, carried = bag) }
+  let swing = if manual then Gamepads.is_down(gamepad = stick, some = .north)
+      else shift.rounds % 2 == 0 and (shift.age == 2 or shift.age == 560)
+  if swing and not swinging {
+    let _ = house.swing(
+      south = if manual then pos.y > 10 else shift.age > 2,
+      keeper = pos,
+      swarm = moths.swarm[0..moths.active],
+    )
+  }
+  swinging = swing
   let here = Greenhouse.tile(at = pos)
   heat = temperature(heat = heat, glow = light.glow[here.y][here.x], guarding = shield)
-  ready = lamps.ready() and moths.safe >= shift.target
+  ready = lamps.ready() and moths.safe * 256 >= shift.target * moths.active
   if heat == 0 {
     shift.finish(success = false)
   } else if here.x == exit_x and here.y == exit_y and ready {
@@ -161,97 +180,12 @@ example {
   steps == 61
 }
 
-// Two triangles.
-const square: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
-
-fn screen_point(at: float32x2, size: float32x2) -> float32x2 {
-  return (at - (18.5, 11.5)) * min(size.x / 19, size.y / 12) / size
-}
-
-// Show one more step of the light between ticks. Repeating the centre at an edge leaves the maximum unchanged.
-pass spreading: compute(Greenhouse.area) {
-  kernel(n: element_index) -> u32 {
-    let x = n % Greenhouse.width
-    let y = n / Greenhouse.width
-    var b = shown(light.glow[y][x])
-    b = max(b, shown(light.glow[y][max(x - 1, 0)]))
-    b = max(b, shown(light.glow[y][min(x + 1, Greenhouse.width - 1)]))
-    b = max(b, shown(light.glow[max(y - 1, 0)][x]))
-    b = max(b, shown(light.glow[min(y + 1, Greenhouse.height - 1)][x]))
-    return if shown(house.walls[y][x]) then 0 else max(b, 1) - 1
-  }
-}
-
-pass floor: graphics(screen, clear = (0.01, 0.02, 0.03, 1)) {
-  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
-    let x = n % Greenhouse.width
-    let y = n / Greenhouse.width
-    let at = (float32(x) + 0.5, float32(y) + 0.5)
-    let glow = float32(max(shown(light.glow[y][x]), spreading[n])) / Light.power
-    var color: float32x3 = (0.04, 0.06, 0.09) + glow * (0.42, 0.28, 0.06)
-    if shown(house.walls[y][x]) { color = (0.08, 0.29, 0.22) }
-    if x == exit_x and y == exit_y { color = if shown(ready) then (0.1, 1, 0.3) else (0.5, 0.08, 0.08) }
-    return ((screen_point(at = at + square[i] * 0.49, size = screen_size), 0, 1), color)
-  }
-  fragment(ink: float32x3) -> color0 { (ink, 1) }
-  draw 6, instances = Greenhouse.area
-}
-
-pass flock: graphics(screen) {
-  vertex(i: vertex_index, n: instance_index) -> position {
-    let p = shown(moths.swarm[n].position)
-    return (screen_point(at = (p.x, p.y) + corner(i) * 0.24, size = screen_size), 0, 1)
-  }
-  fragment -> color0 { (1, 0.95, 0.8, 1) }
-  draw 3, instances = Moths.count
-}
-
-// The colours of the bars for heat, cells, moths in shelter and time.
-const inks: [float32x3] = [(1, 0.22, 0.08), (0.8, 0.2, 1), (0.3, 1, 0.4), (1, 0.8, 0.2)]
-
-// The four bars below the floor show heat, cells, moths in shelter and time until the next surge.
-pass pieces: graphics(screen) {
-  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
-    var at = shown(pos)
-    var half: float32x2 = (0.3, 0.3)
-    var color: float32x3 = if shown(shield) then (0.3, 1, 1) else (0.1, 0.4, 1)
-    if n < 6 {
-      at = (float32(n % 3) * 12 + 6.5, float32(n / 3) * 10 + 5.5)
-      let charge = float32(shown(lamps.fuel[n])) / 2
-      color = (0.35 + charge * 0.65, 0.16 + charge * 0.7, 0.02)
-      half = (0.45, 0.45)
-    } else if n < 12 {
-      at = shown(beetles.bugs[n - 6].pos)
-      half = (0.25, 0.25)
-      color = (1, 0.06, 0.04)
-    } else if n < 15 {
-      at = shown(Stores.depots[n - 12])
-      half = float32x2(0.1 + float32(shown(stores.stock[n - 12])) * 0.06)
-      color = (0.55, 0.08, 0.85)
-    } else if n >= 16 {
-      color = inks[n - 16]
-      var fraction = if n == 16 then float32(shown(heat)) / warmth
-          else if n == 17 then float32(shown(bag)) / 4
-          else if n == 18 then min(1, float32(shown(moths.safe)) / float32(shown(shift.target)))
-          else 1 - float32(shown(shift.age) % Shift.interval) / Shift.interval
-      if shown(shift.phase) != .working {
-        fraction = 1
-        color = if shown(shift.phase) == .won then (0, 1, 0.25) else (1, 0.05, 0.05)
-      }
-      half = (4 * fraction, 0.25)
-      at = (1 + float32(n - 16) * 9 + half.x, 22)
-    }
-    return ((screen_point(at = at + square[i] * half, size = screen_size), 0, 1), color)
-  }
-  fragment(ink: float32x3) -> color0 { (ink, 1) }
-  draw 6, instances = 20
-}
-
 world nightshift {
   rate 30
   seat gamepad
-  Greenhouse()
-  Shift()
+  Tour()
+  Shift(tour = Tour)
+  Greenhouse(shift = Shift)
   Stores(shift = Shift)
   Lamps(shift = Shift)
   Light(house = Greenhouse, lamps = Lamps, shift = Shift)
@@ -267,5 +201,34 @@ world nightshift {
     moths = Moths,
     gamepads = gamepad,
   )
-  budget { cpu 4 MiB, gpu 1 MiB }
+  Watch(
+    house = Greenhouse,
+    shift = Shift,
+    stores = Stores,
+    lamps = Lamps,
+    light = Light,
+    keeper = Keeper,
+    moths = Moths,
+  )
+  NightGlass(
+    tour = Tour,
+    watch = Watch,
+    house = Greenhouse,
+    shift = Shift,
+    keeper = Keeper,
+    moths = Moths,
+    lamps = Lamps,
+    stores = Stores,
+    beetles = Beetle,
+    light = Light,
+  )
+  export view = NightGlass.view
+  export tour = Tour.tour
+  export load = NightGlass.load
+  export flock = Shift.flock
+  export reset = Shift.reset
+  export fault = Watch.fault
+  export last = Watch.last
+  export sample = Watch.sample
+  budget { cpu 6 MiB, gpu 3 MiB }
 }

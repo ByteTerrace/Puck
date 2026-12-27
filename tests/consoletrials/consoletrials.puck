@@ -64,6 +64,8 @@ fn command(start: ptr) -> u32 {
   if any(for one in all where one.text == "--window") {
     try_pictures(&m, &b)
     try_results(&m, &b)
+    try_shader(&m, &b, "short", "ShortSteps", 36)
+    try_shader(&m, &b, "long", "LongSteps", 33)
   }
   Shell.say(m.room.joined([m.room.decimal(b.wrong), " wrong\n"]))
   return if b.wrong == 0 then 0 else 1
@@ -701,5 +703,31 @@ positional fn try_results(m: &Shell.Shell, b: &Bench) {
   expect(&m, &b, "results: a world for them", is_written, path)
   expect(&m, &b, "results: what small compute passes gave on the card", has(results, few) and has(results, one), said)
   expect(&m, &b, "results: a large one says why it is not told", has(results, big), said)
+  let _ = close(&t)
+}
+
+// The card comes to the same as the tick in each step of `tests/shadertrials/<folder>`, whose module is [module].
+positional fn try_shader(m: &Shell.Shell, b: &Bench, folder: [u8], module: [u8], steps: u32 in 0..=256) {
+  let t = stack(Talk)
+  let _ = client(&m, &b, &t)
+  let path = m.room.joined(["\"path\":\"tests/shadertrials/", folder, "\",\"window\":true,\"paused\":true"])
+  let run = call(&m, &t, "start", path)
+  let _ = lines(&m, &t, "resume")
+  let all = ask(&m, &t, "tools/call", "{\"name\":\"capture\",\"arguments\":{\"tick\":120}}")
+  let results = member(all, "/result/structuredContent/lines/0/value/results")
+  // How many of 96 pairs differ, and the first of them.
+  let right = stack(Lists.List(u8))
+  for k in 0..steps { m.room.push_all(&right, if k == 0 then "0,96" else ",0,96") }
+  let told = m.room.joined([
+    "{\"pass\":\"",
+    module,
+    ".told\",\"elements\":",
+    m.room.decimal(steps),
+    ",\"words\":2,\"values\":[",
+    right.used(),
+    "]"
+  ])
+  let name = m.room.joined(["steps: a shader and a tick come to the same in the ", folder, " ones"])
+  expect(&m, &b, name, has(results, told), if results == "" then m.room.joined([run, all]) else results)
   let _ = close(&t)
 }
