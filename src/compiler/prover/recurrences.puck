@@ -530,7 +530,7 @@ export positional fn stands(k: &Proof.Knowledge, found: Proof.Found, values: u32
     if not one.stays { continue }
     let s = stack(Relations.Sum)
     Relations.clear(&s)
-    for term in one.terms.each(k.parts.used()) {
+    for term in (one.terms.view(k.parts.used()) else []) {
       let atom = now_at(&k, term.atom)
       if atom == nowhere { s.is_far = true } else { Proof.add_atom(&k, &s, atom, term.times) }
     }
@@ -655,7 +655,7 @@ positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
     let s = stack(Relations.Sum)
     Relations.clear(&s)
     var is_whole = true
-    for term in one.terms.each(k.parts.used()) {
+    for term in (one.terms.view(k.parts.used()) else []) {
       let atom = next_at(&k, own, term.atom, turning.carried)
       if atom == nowhere { is_whole = false } else { Proof.add_atom(&k, &s, atom, term.times) }
     }

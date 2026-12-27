@@ -35,14 +35,14 @@ export positional fn of_function(
 ) -> bool {
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
-  let values = f.values.each(m.values.used())
+  let values = f.values.view(m.values.used()) else []
   s.convention = .puck
   s.takes = []
   s.gives = []
   s.variadic = false
-  if any(for one in f.takes.each(m.openings.used()) { one.is_type }) { return true }
+  if any(for one in (f.takes.view(m.openings.used()) else []) { one.is_type }) { return true }
   for k in 0..f.params.count { if not put_words(&room, &takes, (values[k] else Pir.Value()).type) { return false } }
-  for one in f.gives.each(m.outcomes.used()) { if not put_words(&room, &gives, one.type) { return false } }
+  for one in (f.gives.view(m.outcomes.used()) else []) { if not put_words(&room, &gives, one.type) { return false } }
   s.takes = takes.used()
   s.gives = gives.used()
   return true
@@ -57,8 +57,8 @@ export positional fn of_external(
 ) -> bool {
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
-  for one in e.takes.each(m.types.used()) { if not put_words(&room, &takes, one) { return false } }
-  for one in e.gives.each(m.types.used()) { if not put_words(&room, &gives, one) { return false } }
+  for one in (e.takes.view(m.types.used()) else []) { if not put_words(&room, &takes, one) { return false } }
+  for one in (e.gives.view(m.types.used()) else []) { if not put_words(&room, &gives, one) { return false } }
   s.convention = e.convention
   s.variadic = e.variadic
   s.takes = takes.used()
@@ -68,9 +68,9 @@ export positional fn of_external(
 
 /// Whether a function takes or gives a vector, which no foreign caller passes but by a pointer.
 export positional fn has_vectors(m: &Pir.Module, f: Pir.Function) -> bool {
-  let values = f.values.each(m.values.used())
+  let values = f.values.view(m.values.used()) else []
   return any(for k in 0..f.params.count { (values[k] else Pir.Value()).type.lanes > 1 })
-      or any(for one in f.gives.each(m.outcomes.used()) { one.type.lanes > 1 })
+      or any(for one in (f.gives.view(m.outcomes.used()) else []) { one.type.lanes > 1 })
 }
 
 // Reads the kinds up to [end] from [text], which begins with one. Returns what is left behind that.

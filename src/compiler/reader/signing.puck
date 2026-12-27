@@ -537,10 +537,10 @@ positional fn clauses(c: &Writing.Writer, f: &Modules.Function, gives: u32, ends
 // Each start of a script proves what its clause says, and no walk of a body has its parameters. So a clause that the
 // types of the parameters rule out is told here: the least that a claim of whole numbers can come to is above 0.
 positional fn starts_nowhere(c: &Writing.Writer, f: &Modules.Function) {
-  for claim in f.claims.each(c.s.m.claims.used()) {
+  for claim in (f.claims.view(c.s.m.claims.used()) else []) {
     var least_sum = Edges.of(claim.plus)
     var is_whole = true
-    for term in claim.terms.each(c.s.m.terms.used()) {
+    for term in (claim.terms.view(c.s.m.terms.used()) else []) {
       if term.of >= f.params.count {
         is_whole = false
         continue

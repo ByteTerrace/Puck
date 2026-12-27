@@ -144,7 +144,7 @@ export positional fn walk(
     return
   }
   // What the function asks of a call holds for every one.
-  for claim in f.claims.each(k.heads.claims) {
+  for claim in (f.claims.view(k.heads.claims) else []) {
     if claim.of_result { continue }
     let s = stack(Relations.Sum)
     if Sayings.given_sum(&k, claim, nowhere, &s) { k.r.learn(&s) }
@@ -231,7 +231,7 @@ positional fn shows(k: &Proof.Knowledge, to: &Proven.Facts) {
 // Whether what the function asks of a call contradicts itself: one of its facts is the opposite of what the others say.
 positional fn is_void(k: &Proof.Knowledge) -> bool {
   if k.r.is_idle { return true }
-  for claim in k.f.claims.each(k.heads.claims) {
+  for claim in (k.f.claims.view(k.heads.claims) else []) {
     if claim.of_result { continue }
     let s = stack(Relations.Sum)
     if not Sayings.given_sum(&k, claim, nowhere, &s) { continue }

@@ -616,7 +616,7 @@ positional fn fork(
   let row = stack(Pir.Step(op = .switch, mark = root.mark))
   row.operands = f.room.put_all(&to.operands, [by])
   let list = to.numbers.count
-  for way in Spans.each(span = of.list, items = f.list.used()) { f.room.push(&to.numbers, way) }
+  for way in (Spans.view(span = of.list, items = f.list.used()) else []) { f.room.push(&to.numbers, way) }
   row.extra = Spans.between(at = list, end = to.numbers.count)
   row.results = values(&f, &to, root.results, here, r)
   f.room.push(&to.steps, row)

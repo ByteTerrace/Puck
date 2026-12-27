@@ -77,7 +77,7 @@ positional fn place(s: &Sums, c: &Circuits.Circuit, word: Spans.Span) -> u32 {
   return at
 }
 
-positional fn parts_of(s: &Sums, of: Spans.Span) -> [u32] { return of.each(s.parts.used()) }
+positional fn parts_of(s: &Sums, of: Spans.Span) -> [u32] { return of.view(s.parts.used()) else [] }
 
 // Adds a product to [to], whose products are in the order of their parts.
 positional fn add(s: &Sums, to: &Sum, of: Spans.Span, times: u256) {
@@ -138,7 +138,7 @@ positional fn find(s: &Sums, c: &Circuits.Circuit, of: &Sum, count: u32) -> Span
   for k in 0..s.words.count {
     let one = s.words.get(k) else { break }
     if one.bits.count != count or one.terms.count != length(own) { continue }
-    let terms = one.terms.each(s.terms.used())
+    let terms = one.terms.view(s.terms.used()) else []
     if length(terms) != length(own) { continue }
     var is_same = true
     var is_opposite = true

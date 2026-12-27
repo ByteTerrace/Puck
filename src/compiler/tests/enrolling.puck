@@ -67,7 +67,7 @@ export positional fn list(
     if one.of_result { continue }
     let from = i.names.count
     var plus = one.plus
-    for term in one.terms.each(m.terms.used()) {
+    for term in (one.terms.view(m.terms.used()) else []) {
       if term.of == Modules.amount {
         plus = sat(plus + amount(&t, term.atom, term.times))
         continue

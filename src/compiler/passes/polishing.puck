@@ -254,7 +254,7 @@ fn work(given: ptr) -> u32 {
     h.work.reset(to = 0)
     h.half.reset(to = 0)
     Crews.hold(crew, &d.gate)
-    for one in Spans.each(span = d.calls[row] else Spans.Span(), items = d.callers) {
+    for one in (Spans.view(span = d.calls[row] else Spans.Span(), items = d.callers) else []) {
       let left: u32 = sat((d.waits[one] else 1) - 1)
       Pools.note(&d.waits, one, left)
       if left != 0 { continue }
@@ -426,7 +426,7 @@ positional fn finds(m: &Pir.Module, notes: &Supplies.Supply, callees: &[Scouting
     Pools.note(&works, k, (has_secret[f.name] else true) or holds_secrets(steps, has_secret))
   }
   for f in m.functions.used() {
-    for step in Spans.each(span = f.steps, items = m.steps.used()) {
+    for step in (Spans.view(span = f.steps, items = m.steps.used()) else []) {
       if step.op != .call { continue }
       let row = (callees[step.symbol] else Scouting.Callee()).row
       let is_one = if row == 0 then (has_secret[step.symbol] else true) else (works[row - 1] else true)
@@ -436,7 +436,7 @@ positional fn finds(m: &Pir.Module, notes: &Supplies.Supply, callees: &[Scouting
     }
   }
   for one in m.functions.used() {
-    for step in Spans.each(span = one.steps, items = m.steps.used()) {
+    for step in (Spans.view(span = one.steps, items = m.steps.used()) else []) {
       if step.op == .call or step.op == .split {
         if let of = &callees[step.symbol] {
           of.calls = sat(of.calls + (if step.op == .split then 2 else 1))

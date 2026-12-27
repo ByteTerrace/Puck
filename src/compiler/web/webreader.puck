@@ -291,13 +291,13 @@ positional fn put_local(w: &Work, at: u32, value: u32) { w.now[at] = value else 
 // What the locals [written] have now, in [Work.saved].
 positional fn save(w: &Work, c: &Edited.Code, written: Spans.Span) -> Spans.Span {
   let at = w.saved.count
-  for k in written.each(w.list.used()) { c.room.push(&w.saved, w.local(k)) }
+  for k in (written.view(w.list.used()) else []) { c.room.push(&w.saved, w.local(k)) }
   return Spans.between(at = at, end = w.saved.count)
 }
 
 // Gives the locals [written] new values, which a step gives, and puts them behind [to].
 positional fn renew(w: &Work, c: &Edited.Code, written: Spans.Span, to: &Lists.List(u32)) {
-  for k in written.each(w.list.used()) {
+  for k in (written.view(w.list.used()) else []) {
     let made = c.fresh(c.type(w.local(k)), nowhere, "", 0)
     w.put_local(k, made)
     c.room.push(&to, made)
@@ -387,7 +387,7 @@ positional fn join(w: &Work, c: &Edited.Code, step: u32, region: u32, written: S
 }
 
 positional fn current(w: &Work, c: &Edited.Code, written: Spans.Span, to: &Lists.List(u32)) {
-  for k in written.each(w.list.used()) { c.room.push(&to, w.local(k)) }
+  for k in (written.view(w.list.used()) else []) { c.room.push(&to, w.local(k)) }
 }
 
 // Ends the guards of [frame].
@@ -398,7 +398,7 @@ positional fn close_guards(w: &Work, c: &Edited.Code, frame: Frame) {
     let values = stack(Lists.List(u32))
     w.current(&c, frame.written, &values)
     yield(&c, w.here, values.used(), true, w.tag_of(&c))
-    yield(&c, one.other, one.saved.each(w.saved.used()), true, one.exit.tag)
+    yield(&c, one.other, one.saved.view(w.saved.used()) else [], true, one.exit.tag)
     w.join(&c, one.step, one.region, frame.written, Exit(falls = own.falls, to = own.to | one.exit.to))
   }
 }
@@ -460,7 +460,7 @@ positional fn open(w: &Work, c: &Edited.Code, sort: Sort) {
       w.here = c.region(frame.step)
       set_regions(&c, frame.step, w.here, 0)
     } else {
-      frame.step = c.append(Pir.Step(op = .loop, traits = .ends), frame.saved.each(w.saved.used()), [], w.here)
+      frame.step = c.append(Pir.Step(op = .loop, traits = .ends), frame.saved.view(w.saved.used()) else [], [], w.here)
       w.here = c.region(frame.step)
       set_regions(&c, frame.step, w.here, 0)
       let params = stack(Lists.List(u32))
@@ -521,7 +521,7 @@ positional fn close(w: &Work, c: &Edited.Code) {
   }
   let values = stack(Lists.List(u32))
   w.current(&c, frame.written, &values)
-  let saved = frame.saved.each(w.saved.used())
+  let saved = frame.saved.view(w.saved.used()) else []
   let tag = w.tag_of(&c)
   if frame.sort == .loop {
     let to = w.close_loop(&c, frame, own, values.used(), tag, depth)
@@ -674,7 +674,7 @@ positional fn close_way(w: &Work, c: &Edited.Code, frame: Frame) {
     return
   }
   // Each branch gives what its regions do, the innermost first.
-  let asks = own.asks.each(w.saved.used())
+  let asks = own.asks.view(w.saved.used()) else []
   for back in 1..length(asks) {
     let step = asks[length(asks) - back]
     let gives = stack(Lists.List(u32))

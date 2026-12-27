@@ -86,7 +86,7 @@ positional fn hands_into(o: &Output.Output, to: &Lists.List(u8), says: Says) {
     number(&o, &to, u64(one.count))
     number(&o, &to, one.veiled)
     number(&o, &to, u64(one.taken.count))
-    for type in one.taken.each(says.taken) { kind_into(&o, &to, type) }
+    for type in (one.taken.view(says.taken) else []) { kind_into(&o, &to, type) }
   }
   number(&o, &to, length(says.threads))
   for type in says.threads { kind_into(&o, &to, type) }

@@ -70,8 +70,10 @@ export positional fn asks(c: &Writing.Writer, f: Modules.Function) {
     let own = d.value(v)
     let form = c.s.row(own.type).is.form
     if own.is != .param or (form != .record and form != .view) { continue }
-    for claim in f.claims.each(c.s.m.claims.used()) {
-      for term in claim.terms.each(c.s.m.terms.used()) { if term.of == own.of { let _ = d.atom(v, term.atom) } }
+    for claim in (f.claims.view(c.s.m.claims.used()) else []) {
+      for term in (claim.terms.view(c.s.m.terms.used()) else []) {
+        if term.of == own.of { let _ = d.atom(v, term.atom) }
+      }
     }
   }
 }
@@ -470,7 +472,7 @@ export positional fn of_struct(c: &Writing.Writer, node: u32, type: u32) -> u32 
     let one = c.s.m.claims.get(k) else { break }
     let numbers = stack(Lists.List(i256))
     c.s.work.push(&numbers, one.plus)
-    for term in one.terms.each(c.s.m.terms.used()) {
+    for term in (one.terms.view(c.s.m.terms.used()) else []) {
       c.s.work.push_all(&numbers, [i256(term.of), i256(term.atom), i256(term.lane), term.times])
     }
     let bytes: &[u8] = c.s.work.zeros(32 * u64(numbers.count))
@@ -488,7 +490,7 @@ export positional fn of_struct(c: &Writing.Writer, node: u32, type: u32) -> u32 
 positional fn names_a_part(c: &Writing.Writer, from: u32, parts: [Types.Part]) -> bool {
   for k in from..max(from, c.s.m.claims.count) {
     let one = c.s.m.claims.get(k) else { break }
-    if not any(for term in one.terms.each(c.s.m.terms.used()) {
+    if not any(for term in (one.terms.view(c.s.m.terms.used()) else []) {
       term.lane != 0 or c.s.row((parts[term.of] else Types.Part()).type).is.form != .plain
     }) {
       continue

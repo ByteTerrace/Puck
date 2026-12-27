@@ -1147,7 +1147,7 @@ positional fn without(r: &Relations, s: &Sum, own: Term, by: Use, to: &Sum) -> i
   let plus = fact.plus * of_fact else { return none }
   let left = to.plus - plus else { return none }
   to.plus = left
-  for one in fact.terms.each(r.terms.used()) {
+  for one in (fact.terms.view(r.terms.used()) else []) {
     let times = one.times * of_fact else { return none }
     let atom = r.root(one.atom)
     to.put(atom, opposite(times))
@@ -1411,7 +1411,7 @@ positional fn short_without(
     }
   }
   to.count = s.count
-  for one in fact.terms.each(r.short_facts.used()) {
+  for one in (fact.terms.view(r.short_facts.used()) else []) {
     if not one.is_short { return .unfit }
     let made = if times_fact == 1 then one.times else Shorts.factor_of(i256(one.times) * times_fact) else {
       return .unfit

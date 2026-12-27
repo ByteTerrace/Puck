@@ -797,7 +797,7 @@ positional fn enter_failed(d: &Draft, at: u32) {
   while way != nowhere bound nowhere {
     let left = d.lefts.get(way) else break_off()
     way = left.next
-    for it in left.moved.each(d.moved.used()) {
+    for it in (left.moved.view(d.moved.used()) else []) {
       if not any(for had in names.used() { had == it.local }) { d.room.push(&names, it.local) }
     }
   }
@@ -848,7 +848,7 @@ positional fn enter_failed(d: &Draft, at: u32) {
 
 // What the variable [local] stood for where [left] did, or [otherwise] if nothing had changed it.
 positional fn stood(d: &Draft, left: Left, local: u32, otherwise: u32) -> u32 {
-  return first(for it in left.moved.each(d.moved.used()) where it.local == local { it.value }) else otherwise
+  return first(for it in (left.moved.view(d.moved.used()) else []) where it.local == local { it.value }) else otherwise
 }
 
 /// Ends the region that is written, from which every way has left. Each variable stands again for what it did where the
@@ -1088,7 +1088,7 @@ export positional fn begins_with(d: &Draft, local: u32, type: u32, value: u32) {
   var is_first = true
   for one in d.open_ones.used() {
     if one.step == nowhere or d.step(one.step).op != .loop { continue }
-    let nth = first_position(for it in one.carried.each(d.carried.used()) where it == local) else { continue }
+    let nth = first_position(for it in (one.carried.view(d.carried.used()) else []) where it == local) else { continue }
     let skips: u32 = if one.next == nowhere then 0 else 1
     let step = d.step(one.step)
     let params = (d.regions.get(step.region) else Core.Region()).params

@@ -106,7 +106,7 @@ export positional fn list(
   for k in 0..f.claims.count {
     let claim = l.heads.claims[i64(f.claims.at) + k] else { break }
     if claim.of_result or claim.is_end { continue }
-    let terms = claim.terms.each(l.heads.terms)
+    let terms = claim.terms.view(l.heads.terms) else []
     let a = terms[0] else { continue }
     if a.atom != 0 or a.lane != 0 { continue }
     let x = at[a.of] else { continue }

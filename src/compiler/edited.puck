@@ -580,7 +580,7 @@ positional fn allows(c: &Code, at: u32, known: Spans.Span) -> bool {
   let most = c.claimed(at, 1)
   let nonzero = c.step(at).traits & .nonzero == .nonzero
   let kind = c.type(c.read_at(at, 0)).kind
-  for bits in known.each(c.numbers.used()) {
+  for bits in (known.view(c.numbers.used()) else []) {
     let number = Evaluator.number(kind, bits)
     if number < least or number > most or (number == 0 and nonzero) { return false }
   }
@@ -1104,7 +1104,7 @@ positional fn copy_out(c: &Code, functions: &[Pir.Function], part: Part, list: &
   }
   for k in 0..length(functions) {
     let f = &functions[k] else { break }
-    set_part(&f, part, c.rows.put_all(&list, part_of(f, part).each(given)))
+    set_part(&f, part, c.rows.put_all(&list, part_of(f, part).view(given) else []))
   }
 }
 

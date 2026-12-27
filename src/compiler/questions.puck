@@ -218,7 +218,7 @@ positional fn put_open(
     room.push_all(&t, " part ")
     room.push_number(&t, one.nth)
   }
-  for of in one.of.each(u.operands.used()) {
+  for of in (one.of.view(u.operands.used()) else []) {
     room.push_all(&t, " ")
     if of.kind != .none { room.push_all(&t, Kinds.name(of = of.kind)) }
     put_word(&s, &room, &c, of.word)

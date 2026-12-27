@@ -1982,7 +1982,7 @@ positional fn compares_as(op: Pir.Op) -> Operations.Broad {
 // Whether each lane of [value] is zero, by its constants.
 positional fn is_zeros(s: &Work, value: u32) -> bool {
   let step = s.maker(value)
-  let lanes = step.extra.each(s.b.numbers)
+  let lanes = step.extra.view(s.b.numbers) else []
   return step.op == .constant and all(for one in lanes { one == 0 })
 }
 
@@ -2804,7 +2804,7 @@ positional fn size_from(s: &Work, step: Pir.Step) -> u32 {
     let less = s.maker(s.unsigned_of(s.read_at(step, 1 - k)))
     if less.op != .subtract or less.mode != .wrap or s.unsigned_of(s.read_at(less, 1)) != own { continue }
     let zero = s.maker(s.read_at(less, 0))
-    if zero.op == .constant and all(for one in zero.extra.each(s.b.numbers) { one == 0 }) { return own }
+    if zero.op == .constant and all(for one in (zero.extra.view(s.b.numbers) else []) { one == 0 }) { return own }
   }
   return nowhere
 }
@@ -4382,7 +4382,7 @@ positional fn written_most(s: &Work, of: Operations.Operand, left: u32 in 0..=8)
   var from: u32? = none
   for k in 0..s.operations.count {
     let row = s.operations.get(k) else { break }
-    if any(for one in Spans.Span(at = row.first, count = row.defines).each(s.operands.used()) {
+    if any(for one in (Spans.Span(at = row.first, count = row.defines).view(s.operands.used()) else []) {
       one.value == of.value
     }) {
       if from != none { return greatest(u64) }

@@ -541,7 +541,7 @@ positional fn told_by_table(c: &Edited.Code, w: &Work, value: u32) -> Bounds.Ran
 positional fn table_of(c: &Edited.Code, w: &Work, value: u32) -> [u128] {
   let step = c.step(c.maker(value))
   if step.op != .lookup or step.member == 0 { return [] }
-  return (w.tables[step.member - 1] else Spans.Span()).each(c.numbers.used())
+  return (w.tables[step.member - 1] else Spans.Span()).view(c.numbers.used()) else []
 }
 
 // ---- Two in a row

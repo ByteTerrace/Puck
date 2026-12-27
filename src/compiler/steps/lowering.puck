@@ -756,7 +756,7 @@ positional fn loops(
   let region = w.l.body.regions[own.region] else { return }
   let begins = stack(Lists.List(u32))
   w.l.c.room.push_all(&begins, first)
-  w.l.c.room.push_all(&begins, w.threads.each(w.values.used()))
+  w.l.c.room.push_all(&begins, w.threads.view(w.values.used()) else [])
   let test = Surveying.test_of(&w, own)
   if test == nowhere {
     turns(&w, at, own, region, begins.used(), test)

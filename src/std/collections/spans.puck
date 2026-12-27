@@ -7,8 +7,9 @@
 ///     if not parts.push_all(more) { return none }
 ///     let order = Order(name = name, parts = Spans.between(at = before, end = parts.count))
 ///
-///     let own = order.parts.of(parts.used()) else { return none }
+///     let own = order.parts.view(parts.used()) else { return none }
 ///     for part in own { ... }
+///     for part in (order.parts.view(parts.used()) else []) { ... }   // one that does not fit is empty here
 ///     let third = order.parts.get(parts.used(), 2) else { return none }
 ///
 /// A span can go into saved state. It keeps its meaning across appends and moves of the storage. Discard old views
@@ -18,7 +19,7 @@
 /// For a parallel list indexed by the same positions, walk the absolute indices or test one directly.
 ///
 ///     for place in order.parts.at..order.parts.end() { ... }
-///     if order.parts.has(place) { ... }
+///     if order.parts.contains(place) { ... }
 ///
 /// [Graphs] groups edges by source this way. Use [Lists.List] for groups that grow independently.
 module Spans
@@ -75,16 +76,6 @@ workload(at: u32 in 0..=last_start, n: u32 in 0..=group, used: u32 in least_used
   writable_view(span = Span(at = at, count = n), items = stack([u32; capacity])[0..used])
 }
 
-/// Returns a read-only view for iteration. If any part is out of bounds the loop sees no elements, even when the first
-/// few would fit. Use [view] unless the span is known to fit or an invalid span means an empty group.
-export fn each(span: Span, items: [T]) -> [T] where T in any {
-  return items[span.at..past(span.at, span.count)] else items[0..0]
-}
-
-workload(at: u32 in 0..=last_start, n: u32 in 0..=group, used: u32 in least_used..=capacity) {
-  each(span = Span(at = at, count = n), items = stack([u32; capacity])[0..used])
-}
-
 /// Returns the element at relative [index], or `none` for a negative index or one outside [span] or [items]. Only that
 /// element must fit. Unlike `items[span.at + index]`, this cannot read into the next group.
 export positional fn get(span: Span, items: [T], index: i64) -> T? where T in any {
@@ -130,7 +121,6 @@ property(used: u32 in 0..=33, at: u32 in 0..=34, count: u32 in 0..=34) {
   let items = &all[1..1 + used]
   let span = Span(at = at, count = count)
   let fits = at <= used and count <= used - at
-  let walk = span.each(items)
   for i: i64 in -1..=34 {
     let place = at + i
     if i >= 0 and i < count and place < used {
@@ -142,16 +132,12 @@ property(used: u32 in 0..=33, at: u32 in 0..=34, count: u32 in 0..=34) {
   if not fits {
     if let _ = span.view(items) { return false }
     if let _ = span.writable_view(&items) { return false }
-    length(walk) == 0
   } else {
     let read = span.view(items) else { return false }
     let write = span.writable_view(&items) else { return false }
-    length(read) == count and length(write) == count and length(walk) == count
+    length(read) == count and length(write) == count
     for i in 0..length(write) { write[i] = 100 + i else { return false } }
-    for i in 0..count {
-      let want = 100 + i
-      read[i] == want and walk[i] == want
-    }
+    for i in 0..count { read[i] == 100 + i }
   }
   for i in 0..35u32 {
     let place = i64(i) - 1
@@ -166,7 +152,6 @@ property(items: [u8], at: u32, count: u32, index: i64) {
   let span = Span(at = at, count = count)
   if u64(at) + count > length(items) {
     if let _ = span.view(items) { return false }
-    length(span.each(items)) == 0
   }
   if index < 0 or index >= count { return span.get(items, index) == none }
   let want = items[at + index] else { return span.get(items, index) == none }
@@ -203,7 +188,7 @@ example {
   size(Span) == 8 and Span() == Span(at = 0, count = 0)
   let text = "one two"
   let word = between(at = 4, end = 7)
-  word.view(text) == "two" and word.each(text) == "two"
+  word.view(text) == "two"
   word.get(text, 2) == 'o' and word.get(text, 3) == none
   word.drop_first(1) == Span(at = 5, count = 2) and word.drop_first(4) == Span(at = 8)
   between(at = 7, end = 4) == Span(at = 7)
@@ -214,7 +199,7 @@ example {
   long.get(text, 0) == 't' and long.get(text, 3) == none
   long.get(text, least(i64)) == none and long.get(text, greatest(i64)) == none
   long.get(text, 1i64 << 32) == none and long.get(text, -(1i64 << 32)) == none
-  long.view(text) == none and long.each(text) == ""
+  long.view(text) == none
   not long.contains(0) and long.contains(greatest(u32)) and long.end() == greatest(u32)
   long.part(from = 0, count = 3) == word
   let last = Span(at = greatest(u32) - 1, count = 3)
@@ -223,5 +208,5 @@ example {
   last.part(from = 1, count = 1) == none and last.part(from = 2, count = 0) == none
   let bytes = stack([1u8, 2, 3])
   if let _ = last.writable_view(&bytes) { return false }
-  last.get(bytes, 2) == none and length(last.each(bytes)) == 0 and last.view(bytes) == none
+  last.get(bytes, 2) == none and last.view(bytes) == none
 }

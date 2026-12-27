@@ -50,7 +50,7 @@ positional fn bytes_of(m: &Pir.Module, f: Pir.Function, room: &Supplies.Supply) 
   let operands = f.operands.view(m.operands.used()) else []
   // Whether a step begins a region, so that what stands in front of it is not read there once.
   let begins: &[bool] = room.zeros(length(steps))
-  for region in f.regions.each(m.regions.used()) { begins[region.first] = true else { continue } }
+  for region in (f.regions.view(m.regions.used()) else []) { begins[region.first] = true else { continue } }
   // Whether a value is read somewhere else than by the step behind the one that defines it.
   let far: &[bool] = room.zeros(length(values))
   for k in 0..length(steps) {
@@ -91,7 +91,7 @@ export positional fn measure(m: &Pir.Module, to: &Depths.Work, from: &Memory.Sou
   for k in 0..length(frames) {
     let f = m.functions.get(k) else { break }
     var unknown: u64 = 0
-    for step in f.steps.each(m.steps.used()) {
+    for step in (f.steps.view(m.steps.used()) else []) {
       if step.op == .call_pointer { unknown = Linked.foreign_stack }
       if step.op != .call { continue }
       let row = rows[step.symbol] else 0

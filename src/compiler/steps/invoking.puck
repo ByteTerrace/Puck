@@ -260,7 +260,7 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
       Weaving.gives(&l, v, (takes_[nth] else Types.Part(type = l.body.value(v).type)).type, &operands)
       wrap(nth += 1)
     }
-    let held = one.taken.each(w.taken)
+    let held = one.taken.view(w.taken) else []
     let _ = held
     for k in 0..one.taken.count {
       l.c.room.push(&operands, w.values.get(i64(w.held.at) + one.taken.at + k) else nowhere)
@@ -444,7 +444,7 @@ positional fn hands_over(
         }
         if Surveying.asks_env(&w, one.number) { l.c.room.push(&taken, w.env) }
         let passes = Surveying.passes_on(&w, one.number)
-        if passes { l.c.room.push_all(&taken, w.held.each(w.values.used())) }
+        if passes { l.c.room.push_all(&taken, w.held.view(w.values.used()) else []) }
         for v in taken.used() {
           l.c.room.push(&operands, v)
           l.c.room.push(&w.types, l.c.type(v))
@@ -463,7 +463,7 @@ positional fn hands_over(
         veiled = veiled | Weaving.bits_between(sat(begins.count + k), sat(sat(begins.count + k) + 1))
       }
     }
-    l.c.room.push_all(&begins, w.threads.each(w.values.used()))
+    l.c.room.push_all(&begins, w.threads.view(w.values.used()) else [])
   }
   w.changed_veiled = veiled
   for v in begins.used() {

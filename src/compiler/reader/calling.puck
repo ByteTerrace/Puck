@@ -1214,7 +1214,7 @@ export positional fn claims(
     let claim = c.s.m.claims.get(i64(f.claims.at) + k) else { break }
     if claim.of_result { continue }
     let operands = stack(Lists.List(u32))
-    for term in claim.terms.each(c.s.m.terms.used()) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
+    for term in (claim.terms.view(c.s.m.terms.used()) else []) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
     let at = d.check(.claim, operands.used(), given, node, c.fails)
     if let step = &d.steps.used()[at] {
       step.number = k
@@ -1224,7 +1224,7 @@ export positional fn claims(
   if f.falls.count != 0 and f.marks & .imported == .none {
     // The depth of the call, which is less than that of its caller if both are on one cycle.
     let operands = stack(Lists.List(u32))
-    for term in f.falls.each(c.s.m.terms.used()) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
+    for term in (f.falls.view(c.s.m.terms.used()) else []) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
     let at = d.check(.falls, operands.used(), given, node, nowhere)
     if let step = &d.steps.used()[at] { step.other = of }
   }
@@ -1302,7 +1302,7 @@ positional fn brought(c: &Writing.Writer, m: &Modules.Module, own: Modules.Funct
   let params = own.params.view(m.params.used()) else []
   row.params = c.s.kept.put_all(&c.s.m.params, params)
   row.claims = Spans.Span(at = c.s.m.claims.count, count = own.claims.count)
-  for claim in own.claims.each(m.claims.used()) {
+  for claim in (own.claims.view(m.claims.used()) else []) {
     var copy = claim
     copy.terms = c.s.kept.put_all(&c.s.m.terms, claim.terms.view(m.terms.used()) else [])
     copy.node = nowhere

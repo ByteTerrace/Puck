@@ -190,7 +190,7 @@ export positional fn put_declared(
   to: &Lists.List(Modules.Kept),
   room: &Supplies.Supply,
 ) {
-  for end in f.ends.each(m.ends.used()) {
+  for end in (f.ends.view(m.ends.used()) else []) {
     // The path is the members from the parameter on, each one more than its number.
     var path: u128 = 0
     for step in types.types(end.path) { path = Abodes.pushed(path, step) }

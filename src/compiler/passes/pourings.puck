@@ -400,7 +400,7 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
     if not is_within(&p, q.place[n] else 0, one.home) and not fits(&p, one) { row.mode = .wrap }
   }
   if one.extra.count != 0 {
-    row.extra = p.room.put_all(&to.numbers, Spans.each(span = one.extra, items = p.numbers.used()))
+    row.extra = p.room.put_all(&to.numbers, Spans.view(span = one.extra, items = p.numbers.used()) else [])
   }
   row.operands.at = to.operands.count
   if is.is_pair {
@@ -465,7 +465,7 @@ positional fn writes(
     let n = p.listed(region.params)[k] else { break }
     if not is_whole and not (q.is_live[n] else false) { continue }
     let had = (body.values[k] else Pir.Value()).name
-    value(&p, &q, &to, n, nowhere, mine, if is_whole then Spans.each(span = had, items = body.names) else "")
+    value(&p, &q, &to, n, nowhere, mine, if is_whole then (Spans.view(span = had, items = body.names) else []) else "")
   }
   if let row = &to.regions.used()[mine] {
     row.params = Spans.between(at = first, end = to.values.count)

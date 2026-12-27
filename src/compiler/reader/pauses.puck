@@ -134,7 +134,7 @@ export positional fn waits(c: &Writing.Writer, state: &Rest, lasts: u32) -> bool
   let over = Scripting.in_ticks(&c, ticks)
   let stand = Waiting.stand_at(&c, own, nth)
   let values = stack(Lists.List(u32))
-  for keep in stand.kept.each(c.stays.used()) {
+  for keep in (stand.kept.view(c.stays.used()) else []) {
     let value = kept_value(&c, keep, node, over)
     if value == nowhere { return false }
     for k in 0..length(d.atoms_of(d.type_of(value))) { d.room.push(&values, d.atom(value, sat(u32(k)))) }
@@ -148,7 +148,7 @@ export positional fn waits(c: &Writing.Writer, state: &Rest, lasts: u32) -> bool
   let held = Launches.kept_there(&c, there, nth)
   let kept = stack(Lists.List(u32))
   var part: u32 = 0
-  for keep in stand.kept.each(c.stays.used()) {
+  for keep in (stand.kept.view(c.stays.used()) else []) {
     let one = c.scopes.get(keep.scoped) else { break }
     let local = d.find(if one.sort == .end then Waiting.end_of(&c, one.node) else one.name)
     if local != nowhere {
@@ -462,7 +462,9 @@ export positional fn begins_each(
   // The end that the source says is the last number where the loop reaches it.
   state.is_reached = parts.is_inclusive
   let said_end = if state.is_reached then d.subtract(state.until, d.number(type, 1), type) else state.until
-  let is_kept = any(for one in own_script.scope.each(c.scopes.used()) { one.node == node and one.sort == .end })
+  let is_kept = any(for one in (own_script.scope.view(c.scopes.used()) else []) {
+    one.node == node and one.sort == .end
+  })
   state.end = if not is_kept then nowhere
       else d.declare(Draft.Local(
         name = Waiting.end_of(&c, node),

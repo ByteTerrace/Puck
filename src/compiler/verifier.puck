@@ -1107,7 +1107,7 @@ positional fn is_below_by(
 // Whether the function says of a parameter between which numbers it lies, that it is at most another one, or how much can
 // be read behind it, so that whoever calls it has to show that.
 positional fn asks(c: &Check, of: Pir.Function) -> bool {
-  return any(for one in of.params.each(c.module.params.used()) {
+  return any(for one in (of.params.view(c.module.params.used()) else []) {
     one.top.of != Pir.nowhere or one.holds != 0 or one.behind != 0 or one.ends.is_said
   })
 }
@@ -1117,7 +1117,7 @@ positional fn handed(c: &Check, nth: u32) -> u32 { return c.read(c.firsts.get(nt
 
 // Holds the call to what the function [g] rests on of its parameters.
 positional fn check_tops(c: &Check, g: Pir.Function) {
-  let params = g.params.each(c.module.params.used())
+  let params = g.params.view(c.module.params.used()) else []
   for k in 0..g.params.count {
     let one = params[k] else { break }
     if one.ends.is_said and c.told.used == 0 {

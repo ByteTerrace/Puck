@@ -35,7 +35,7 @@ export positional fn add(c: &Clauses, of: [u32]) {
 }
 
 positional fn clause(c: &Clauses, nth: u32) -> [u32] {
-  return (c.all.get(nth) else Spans.Span()).each(c.bits.used())
+  return (c.all.get(nth) else Spans.Span()).view(c.bits.used()) else []
 }
 
 /// What came of a question.
@@ -73,7 +73,7 @@ export positional fn holds(c: &Clauses, proof: [u32]) -> bool {
       if is_shown { return false }
       if hint >= first and hint - first >= added.count { return false }
       let later = added.get(i64(hint) - first) else Spans.Span()
-      let known = if hint < first then clause(&c, hint) else later.each(proof)
+      let known = if hint < first then clause(&c, hint) else (later.view(proof) else [])
       var left: u32 = 0
       var open: u32 = 0
       for bit in known {

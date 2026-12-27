@@ -73,7 +73,7 @@ positional fn bit(is: bool) -> u32 { return if is then 1 else 0 }
 
 positional fn put_types(room: &Supplies.Supply, to: &Lists.List(u8), m: &Pir.Module, span: Spans.Span) {
   put(&room, &to, stack([span.count]))
-  for type in span.each(m.types.used()) { put(&room, &to, stack([word_of(type)])) }
+  for type in (span.view(m.types.used()) else []) { put(&room, &to, stack([word_of(type)])) }
 }
 
 // The number of what stands at [place], counted from 1, among those of the sort [as].
@@ -105,7 +105,7 @@ positional fn nested_shape(
   let each = nested_shape(&r, &room, &to, &m, one.each) else broken(&room)
   let many = nested_shape(&r, &room, &to, &m, one.many) else broken(&room)
   let parts = stack(Lists.List(u32))
-  for part in one.parts.each(m.parts.used()) {
+  for part in (one.parts.view(m.parts.used()) else []) {
     room.push(&parts, nested_shape(&r, &room, &to, &m, part) else broken(&room))
   }
   let says = one.align | (u32(u8(one.op)) << 16) | (bit(one.secret) << 31)
@@ -130,7 +130,7 @@ positional fn broken(room: &Supplies.Supply) -> u32 {
 export positional fn put_table(room: &Supplies.Supply, to: &Lists.List(u8), m: &Pir.Module, one: Pir.Table) {
   let bytes = Spans.Span(at = one.at, count = sat(one.count * one.type.kind.bytes()))
   put(&room, &to, stack([word_of(one.type), one.count]))
-  put_text(&room, &to, bytes.each(m.data.used()))
+  put_text(&room, &to, bytes.view(m.data.used()) else [])
 }
 
 /// Puts all of the function [one] that [m] takes from outside behind [to] but its name there.
@@ -141,11 +141,11 @@ export positional fn put_external(room: &Supplies.Supply, to: &Lists.List(u8), m
   put_types(&room, &to, &m, one.gives)
   // What it says of secrets, from which the code of its callers follows.
   put(&room, &to, stack([one.params.count, one.outcomes.count]))
-  for param in one.params.each(m.params.used()) {
+  for param in (one.params.view(m.params.used()) else []) {
     put(&room, &to, stack([bit(param.secret) | (bit(param.reads) << 1), param.holds, param.times]))
     put_hidden(&room, &to, &m, param.hides)
   }
-  for outcome in one.outcomes.each(m.outcomes.used()) {
+  for outcome in (one.outcomes.view(m.outcomes.used()) else []) {
     put(&room, &to, stack([bit(outcome.secret)]))
     put_hidden(&room, &to, &m, outcome.hides)
   }
@@ -176,7 +176,7 @@ export positional fn put_function(
   f: Pir.Function,
   body: &Pir.Body,
 ) {
-  for one in f.takes.each(m.openings.used()) {
+  for one in (f.takes.view(m.openings.used()) else []) {
     room.push(&r.opened, one.name)
     r.symbols[one.name] = number(r.opened.count, .opening) else { break }
   }
@@ -238,7 +238,7 @@ export positional fn put_function(
       ]),
     )
   }
-  for one in f.gives.each(m.outcomes.used()) {
+  for one in (f.gives.view(m.outcomes.used()) else []) {
     let name = named(&r, &room, one.binding.name)
     if one.secret or one.hides != 0 {
       let hides = shape(&r, &room, &to, &m, one.hides)
@@ -246,7 +246,7 @@ export positional fn put_function(
     }
     put(&room, &to, stack([word_of(one.type), name, one.binding.number, bit(one.binding.numbered)]))
   }
-  for one in f.takes.each(m.openings.used()) {
+  for one in (f.takes.view(m.openings.used()) else []) {
     put(
       &room,
       &to,

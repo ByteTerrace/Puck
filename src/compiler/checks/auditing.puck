@@ -52,7 +52,7 @@ positional fn says(
     let index = stack(Indexes.Index)
     for one in made { add(&own, &index, one, &room) }
     let before = own.count
-    for one in f.keeps.each(m.kept.used()) { add(&own, &index, one, &room) }
+    for one in (f.keeps.view(m.kept.used()) else []) { add(&own, &index, one, &room) }
     // All that it said before is among them, so it says more if there are more.
     if own.count == f.keeps.count or before == 0 { return false }
     keep.push_all(&m.kept, own.used())

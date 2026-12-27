@@ -267,7 +267,7 @@ positional fn spread(m: &Shell.Shell, v: &Book, first: [u32], marks: &[bool]) {
   bring(&m, first, marks, &open)
   while open.count > 0 bound greatest(u32) {
     let at = open.pop() else { break }
-    bring(&m, (v.leads[at] else Leads()).code.each(v.ways.used()), marks, &open)
+    bring(&m, (v.leads[at] else Leads()).code.view(v.ways.used()) else [], marks, &open)
   }
 }
 
@@ -290,8 +290,8 @@ positional fn reach(m: &Shell.Shell, v: &Book, at: u32) -> &[bool] {
   let own = v.leads[at] else { return marks }
   marks[at] = true else { return marks }
   spread(&m, &v, v.relied.used(), marks)
-  spread(&m, &v, own.code.each(v.ways.used()), marks)
-  spread(&m, &v, own.tests.each(v.ways.used()), marks)
+  spread(&m, &v, own.code.view(v.ways.used()) else [], marks)
+  spread(&m, &v, own.tests.view(v.ways.used()) else [], marks)
   if is_plan(&v, at) { spread(&m, &v, v.plans.used(), marks) }
   return marks
 }
@@ -350,7 +350,7 @@ positional fn stamp(m: &Shell.Shell, v: &Book, at: u32, marks: [bool]) -> [u8] {
   put_all(&m, &v, &p, marks, false)
   // A link leads to a declaration, and through its type to one of another module.
   let linked: &[bool] = m.room.zeros(length(v.sources))
-  spread(&m, &v, own.links.each(v.ways.used()), linked)
+  spread(&m, &v, own.links.view(v.ways.used()) else [], linked)
   for k in 0..length(linked) { linked[k] = linked[k] and not (marks[k] else true) }
   put_all(&m, &v, &p, linked, true)
   if is_plan(&v, at) {
@@ -431,7 +431,7 @@ positional fn taken_in(m: &Shell.Shell, v: &Book) -> &[bool] {
     let one = v.sources[at] else { break }
     if not one.is_asked { continue }
     spread(&m, &v, stack([at]), taken)
-    spread(&m, &v, (v.leads[at] else Leads()).tests.each(v.ways.used()), taken)
+    spread(&m, &v, (v.leads[at] else Leads()).tests.view(v.ways.used()) else [], taken)
   }
   return taken
 }
@@ -628,7 +628,7 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
         wrap(v.left += 1)
         for k in 0..length(marks) { if marks[k] { v.reached[k] = true else { break } } }
         // What its comments link to has to be there, whole.
-        spread(&m, &v, (v.leads[at] else Leads()).links.each(v.ways.used()), v.reached)
+        spread(&m, &v, (v.leads[at] else Leads()).links.view(v.ways.used()) else [], v.reached)
       }
     }
     v.how[at] = how else { break }
@@ -640,7 +640,7 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
     if not is_taken or length((v.lies[at] else Learned()).all) == 0 { continue }
     v.along[at] = true else { break }
     v.reached[at] = true else { break }
-    spread(&m, &v, (v.leads[at] else Leads()).code.each(v.ways.used()), v.reached)
+    spread(&m, &v, (v.leads[at] else Leads()).code.view(v.ways.used()) else [], v.reached)
   }
 }
 

@@ -21,7 +21,7 @@ export positional fn claimed(k: &Proof.Knowledge, own: Core.Step, v: u32) {
   let is_sure = Proof.row(&k, k.body.value(v).type).is.form != .maybe
   let flag = if is_sure then nowhere else Proof.atom_of(&k, v, 0)
   let from = k.facts.count
-  for claim in f.claims.each(k.heads.claims) {
+  for claim in (f.claims.view(k.heads.claims) else []) {
     if not claim.of_result { continue }
     let s = stack(Relations.Sum)
     if not claim_of(&k, f, claim, own, v, &s) { continue }
@@ -50,7 +50,7 @@ positional fn claim_of(
 ) -> bool {
   Relations.clear(&s)
   s.more(claim.plus)
-  for term in claim.terms.each(k.heads.terms) {
+  for term in (claim.terms.view(k.heads.terms) else []) {
     if term.of == Modules.amount {
       Bounding.put_amount(&k, &s, term.atom, if own.op == .call then own.other else 0, term.times)
       continue
@@ -73,7 +73,7 @@ positional fn operand_of(k: &Proof.Knowledge, f: Modules.Function, nth: u32) -> 
 export positional fn given_sum(k: &Proof.Knowledge, claim: Modules.Claim, v: u32, s: &Relations.Sum) -> bool {
   Relations.clear(&s)
   s.more(claim.plus)
-  for term in claim.terms.each(k.heads.terms) {
+  for term in (claim.terms.view(k.heads.terms) else []) {
     if term.of == Modules.amount {
       Bounding.put_amount(&k, &s, term.atom, k.given, term.times)
       continue
@@ -111,7 +111,7 @@ export positional fn has_room(k: &Proof.Knowledge, claim: Modules.Claim) -> bool
   Relations.clear(&s)
   s.more(claim.plus)
   s.more(low)
-  for term in claim.terms.each(k.heads.terms) {
+  for term in (claim.terms.view(k.heads.terms) else []) {
     if term.of == Modules.result { continue }
     if term.of == Modules.amount {
       Bounding.put_amount(&k, &s, term.atom, k.given, term.times)
@@ -149,7 +149,7 @@ export positional fn asked_sum(k: &Proof.Knowledge, claim: Modules.Claim, own: C
   Relations.clear(&s)
   s.more(claim.plus)
   var nth: u32 = 0
-  for term in claim.terms.each(k.heads.terms) {
+  for term in (claim.terms.view(k.heads.terms) else []) {
     let v = k.body.read(own, nth)
     wrap(nth += 1)
     if v == nowhere {

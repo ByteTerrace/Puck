@@ -285,7 +285,7 @@ positional fn lanes_in(bits: u32, kind: Kinds.Kind) -> u8 in 1..=most_lanes {
 // Gives the bits of [one] the number that its step gives, or 0 for an input for which it gives none.
 positional fn work_out(a: &Audit, c: &Circuits.Circuit, u: &Unknowns.Unknowns, one: Unknowns.Unknown) {
   let o = stack(Operands)
-  let of = one.of.each(u.operands.used())
+  let of = one.of.view(u.operands.used()) else []
   for k in 0..min(length(of), 3) {
     slice(&a, &c, of[k].word, &o.words[k])
     o.types[k] = Pir.vector(kind = of[k].kind, lanes = lanes_in(of[k].word.count, of[k].kind))

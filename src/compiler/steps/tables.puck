@@ -324,7 +324,7 @@ positional fn placed(o: &Output.Output, home: u32, number: Edges.End, to: &Lists
   while to.count % 16 != 0 bound 16 { o.now.push(&to, 0) }
   let from = to.count
   let kind = types.row(types.atoms(own.type)[0] else 0).is.kind
-  for one in own.numbers.each(m.numbers.used()) {
+  for one in (own.numbers.view(m.numbers.used()) else []) {
     let bits = one.bits()
     for k in 0..max(kind.bytes(), 1) { o.now.push(&to, wrap(u8(bits >> (8 * k)))) }
   }

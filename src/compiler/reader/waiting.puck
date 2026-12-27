@@ -123,7 +123,7 @@ positional fn need(c: &Writing.Writer, node: u32) {
 
 /// Whether the member that the script [own] is hangs on what the node [node] in its text names.
 export positional fn hangs_on(c: &Writing.Writer, own: Modules.Script, node: u32) -> bool {
-  return any(for one in own.needs.each(c.needs.used()) { one.at <= node and node < sat(one.at + one.count) })
+  return any(for one in (own.needs.view(c.needs.used()) else []) { one.at <= node and node < sat(one.at + one.count) })
 }
 
 // Whether a script can go on in [node], since nothing but blocks, loops and choices stands around it in [script].
@@ -224,7 +224,7 @@ positional fn deadline(c: &Writing.Writer, script: u32, node: u32) {
 /// The name of the variable that holds when the `until` [node] of the script [own] ends, which says a time.
 export positional fn deadline_at(c: &Writing.Writer, own: Modules.Script, node: u32) -> u32 {
   let wake = c.s.run(wakes)
-  return first(for one in own.scope.each(c.scopes.used()) where one.node == node
+  return first(for one in (own.scope.view(c.scopes.used()) else []) where one.node == node
       and one.sort == .tick
       and one.name != wake {
     one.name
@@ -369,7 +369,7 @@ positional fn member(c: &Writing.Writer, one: Writing.Scoped, from: u32) -> u32 
 positional fn is_held(c: &Writing.Writer, waits: u32, count: u32, at: u32) -> bool {
   for k in 0..count {
     let kept = (c.rests.get(i64(waits) + k) else Writing.Stand()).kept
-    if any(for one in kept.each(c.stays.used()) { one.scoped == at }) { return true }
+    if any(for one in (kept.view(c.stays.used()) else []) { one.scoped == at }) { return true }
   }
   return false
 }
@@ -394,14 +394,14 @@ export positional fn field(c: &Writing.Writer, nth: u32) -> Types.Part {
   let places = stack(Lists.List(Types.Part))
   c.work.push(&places, Types.Part(name = c.s.run("none"), number = c.s.limit(Edges.of(idle))))
   let fields = stack(Lists.List(Types.Part))
-  for param in f.params.each(c.s.m.params.used()) {
+  for param in (f.params.view(c.s.m.params.used()) else []) {
     c.work.push(&fields, Types.Part(name = param.name, type = param.type))
   }
   c.work.push(&places, holding(&c, c.s.run("start"), c.s.limit(Edges.of(begins)), fields.used()))
   for k in 0..own.waits.count {
     let stand = c.rests.get(i64(own.waits.at) + k) else Writing.Stand()
     fields.clear()
-    for one in stand.kept.each(c.stays.used()) {
+    for one in (stand.kept.view(c.stays.used()) else []) {
       let type = (c.scopes.get(one.scoped) else Writing.Scoped()).type
       if type != 0 { c.work.push(&fields, Types.Part(name = one.name, type = type)) }
     }
@@ -531,7 +531,7 @@ positional fn rough(c: &Writing.Writer, own: Modules.Script, loop_: u32, node: u
   let name = c.s.name(node, 0)
   var type: u32 = 0
   var is_found = false
-  for one in own.scope.each(c.scopes.used()) {
+  for one in (own.scope.view(c.scopes.used()) else []) {
     let is_there = one.node < loop_ and loop_ < one.end and one.sort != .end
     if not is_there or one.name != name { continue }
     // Those before the loop were looked at before it.
@@ -592,7 +592,7 @@ positional fn said(c: &Writing.Writer, node: u32) -> [u8] {
 
 /// The number of the place where the script [own] stands while it waits at [node], or 0 if nothing can go on there.
 export positional fn number(c: &Writing.Writer, own: Modules.Script, node: u32) -> u32 {
-  let nth = first_position(for one in own.waits.each(c.rests.used()) where one.node == node) else { return 0 }
+  let nth = first_position(for one in (own.waits.view(c.rests.used()) else []) where one.node == node) else { return 0 }
   return sat(first_wait + u32(nth))
 }
 

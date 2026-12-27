@@ -503,7 +503,7 @@ positional fn in_front(w: &Walker, base: u32, at: i64, bytes: u32) -> u32 {
     if nth == 0 { return r }
     let loop = w.loops.get(nth - 1) else { return r }
     if loop.region != r or loop.is_any { return r }
-    for way in Spans.each(span = loop.writes, items = w.loop_writes.used()) {
+    for way in (Spans.view(span = loop.writes, items = w.loop_writes.used()) else []) {
       if reaches(&w, way, base, at, bytes) { return r }
     }
     nth -= 1
@@ -1286,7 +1286,7 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
   if ways.is_any {
     w.held.clear()
   }
-  for way in Spans.each(span = ways.writes, items = w.loop_writes.used()) { drops(&w, way) }
+  for way in (Spans.view(span = ways.writes, items = w.loop_writes.used()) else []) { drops(&w, way) }
   // The cells that a turn changes are carried.
   let cells = stack(Lists.List(u32))
   let changes = g.scout.changes.used()

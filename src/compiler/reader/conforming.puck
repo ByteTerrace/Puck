@@ -111,7 +111,7 @@ export positional fn all(s: &Subjects.Subject, node: u32) {
       s.tell_at(.T025, header(&s, node, 1), say, s.kept.joined([s.text(own_name(&s)), ".", s.text(f.name)]), own_way)
       return
     }
-    if any(for claim in f.claims.each(s.m.claims.used()) { not claim.of_result }) {
+    if any(for claim in (f.claims.view(s.m.claims.used()) else []) { not claim.of_result }) {
       let say = "`{a}` requires conditions on its arguments that interface `{b}` does not declare"
       s.tell_at(.T025, header(&s, node, 1), say, s.text(f.name), s.text(s.m.implements))
       return

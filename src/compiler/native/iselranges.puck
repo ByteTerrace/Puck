@@ -113,7 +113,7 @@ positional fn made_by(s: &Leaves.Work, step: Pir.Step) -> Range {
   match step.op {
     constant {
       var made = Range(low = 0x7FFFFFFFFFFFFFFF, high = -0x8000000000000000)
-      for bits in step.extra.each(s.body.numbers) {
+      for bits in (step.extra.view(s.body.numbers) else []) {
         let n = signed(kind, bits)
         if not fits(n, n, kind) { return all }
         made = joined(made, held(all, n, n))

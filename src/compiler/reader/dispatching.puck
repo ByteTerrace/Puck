@@ -81,8 +81,8 @@ positional fn deepest(c: &Writing.Writer, calls: [u32]) -> Modules.Function {
       first = one
       continue
     }
-    let a = one.falls.each(c.s.m.terms.used())
-    let b = first.falls.each(c.s.m.terms.used())
+    let a = one.falls.view(c.s.m.terms.used()) else []
+    let b = first.falls.view(c.s.m.terms.used()) else []
     let is_same = length(a) == length(b) and all(for k in 0..min(length(a), length(b)) {
           a[k].of == b[k].of and a[k].atom == b[k].atom and a[k].lane == b[k].lane and a[k].times == b[k].times
         })
@@ -160,7 +160,7 @@ export positional fn entry(c: &Writing.Writer, at: u32, type: u32, node: u32) ->
   if (gives == 0) != (is.of == 0) or (gives != 0 and not Calling.goes_as(&c, gives, is.of)) {
     return bad(&c, node, "its result type differs")
   }
-  if any(for claim in own.claims.each(c.s.m.claims.used()) { not claim.of_result }) {
+  if any(for claim in (own.claims.view(c.s.m.claims.used()) else []) { not claim.of_result }) {
     return bad(&c, node, "its `where` adds a condition")
   }
   return if found.types == 0 then found.number else instance(&c, found.number, found.types)

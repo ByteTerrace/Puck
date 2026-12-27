@@ -266,7 +266,7 @@ positional fn numbers_of(room: &Supplies.Supply, v: &Versions.Versions, symbol: 
       let type = (body.values[step.results.at] else Pir.Value()).type
       if not type.kind.is_integer() and not type.kind.is_fixed() { continue }
       let bits = u32(8 * type.kind.bytes())
-      for n in step.extra.each(body.numbers) {
+      for n in (step.extra.view(body.numbers) else []) {
         var number: u256 = n
         // The sign goes on in the higher bits.
         let is_low = not type.kind.is_integer() or type.kind.is_signed()

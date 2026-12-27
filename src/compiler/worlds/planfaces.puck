@@ -435,7 +435,7 @@ positional fn ticking(s: &Subjects.Subject, f: &Face, to: &Interfaces.Function) 
 }
 
 positional fn function(s: &Subjects.Subject, f: &Face, of: Modules.Function, to: &Interfaces.Function) {
-  let params = of.params.each(s.m.params.used())
+  let params = of.params.view(s.m.params.used()) else []
   let takes: &[u32] = s.kept.zeros(length(params))
   let names: &[[u8]] = s.kept.zeros(if of.marks & .positional != .none then 0 else length(params))
   for k in 0..min(length(takes), length(params)) { takes[k] = crossing(&s, &f, params[k].type) }
@@ -463,7 +463,7 @@ positional fn claimed(s: &Subjects.Subject, all: Spans.Span) -> [Interfaces.Fact
   let made: &[Interfaces.Fact] = s.kept.zeros(length(claims))
   for k in 0..min(length(made), length(claims)) {
     let one = claims[k]
-    made[k] = fact(&s, one.said, one.plus, one.terms.each(s.m.terms.used()))
+    made[k] = fact(&s, one.said, one.plus, one.terms.view(s.m.terms.used()) else [])
   }
   return made
 }
@@ -547,7 +547,7 @@ positional fn scripts(s: &Subjects.Subject, f: &Face) -> [Interfaces.Function] {
   for one in s.m.scripts.used() {
     if not is_asked(&s, one) { continue }
     let of = s.m.functions.get(one.function) else { continue }
-    let params = of.params.each(s.m.params.used())
+    let params = of.params.view(s.m.params.used()) else []
     let takes: &[u32] = s.kept.zeros(length(params))
     let names: &[[u8]] = s.kept.zeros(length(params))
     for k in 0..min(length(takes), length(params)) { takes[k] = crossing(&s, &f, params[k].type) }

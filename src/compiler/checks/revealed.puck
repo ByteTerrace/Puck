@@ -337,7 +337,7 @@ positional fn can_hide(types: &Types.Table, type: u32) -> bool {
 positional fn can_keep(types: &Types.Table, m: &Modules.Module, step: Core.Step) -> bool {
   let f = m.functions.get(step.number) else { return true }
   let given = types.types(step.other)
-  return any(for param in f.params.each(m.params.used()) { is_kept_by(&types, param.type, given) })
+  return any(for param in (f.params.view(m.params.used()) else []) { is_kept_by(&types, param.type, given) })
 }
 
 // Whether a view can be put behind a parameter of [type], where a call gives [given] for what is left open.
@@ -358,7 +358,7 @@ positional fn may_reveal(types: &Types.Table, m: &Modules.Module, b: &Core.Body,
   if step.op != .call { return false }
   let f = m.functions.get(step.number) else { return true }
   if f.role == .foreign { return false }
-  return any(for param in f.params.each(m.params.used()) { can_hide(&types, param.type) })
+  return any(for param in (f.params.view(m.params.used()) else []) { can_hide(&types, param.type) })
 }
 
 // Notes what the step [at] shows.
@@ -383,7 +383,7 @@ positional fn note(
   let is_unknown = f.code.regions.count == 0 and not Summaries.is_read(rows)
   var k: u32 = 0
   var nth: u32 = 0
-  for param in f.params.each(m.params.used()) {
+  for param in (f.params.view(m.params.used()) else []) {
     let own = nth
     nth = sat(nth + 1)
     if types.row(param.type).is.form == .behaviour { continue }
@@ -662,7 +662,7 @@ positional fn is_written_by(r: &Revealed, types: &Types.Table, m: &Modules.Modul
   let f = m.functions.get(step.number) else { return false }
   let given = types.types(step.other)
   var k: u32 = 0
-  for param in f.params.each(m.params.used()) {
+  for param in (f.params.view(m.params.used()) else []) {
     if types.row(param.type).is.form == .behaviour { continue }
     let v = b.read(step, k)
     k = sat(k + 1)

@@ -710,7 +710,7 @@ positional fn bit(is: bool) -> u32 { return if is then 1 else 0 }
 // goes away unless it is kept, are counted already.
 positional fn count_copies(m: &Pir.Module, all: &[Own], own: Own, f: Pir.Function, calls: [u32]) {
   let more = if own.kept then own.calls else sat(own.calls - 1)
-  for step in f.steps.each(m.steps.used()) { if step.op == .call { count_copy(&all, step.symbol, more) } }
+  for step in (f.steps.view(m.steps.used()) else []) { if step.op == .call { count_copy(&all, step.symbol, more) } }
   for call in calls { if call % 2 == 0 { count_copy(&all, call / 2, more) } }
 }
 
@@ -771,7 +771,9 @@ positional fn make(
   if not keys.caches { return }
   let numbers = stack(Lists.List(u32))
   c.rows.push_all(&numbers, stack([own.size, bit(own.leaf), bit(own.hands_on), bit(done.everywhere)]))
-  for one in own.eager.each(w.eager.used()) { c.rows.push(&numbers, wrap(4 * keys.place(one / 4)) | (one % 4)) }
+  for one in (own.eager.view(w.eager.used()) else []) {
+    c.rows.push(&numbers, wrap(4 * keys.place(one / 4)) | (one % 4))
+  }
   keys.give(&cache, &m, row, numbers.used(), done.changed)
 }
 
@@ -1149,8 +1151,8 @@ const is_laden: u32 = 2
 // copy in their place often pays. A function with neither has no row there.
 positional fn note_eager(c: &Edited.Code, m: &Pir.Module, w: &Work, own: &Own, f: Pir.Function) {
   let from = w.eager.count
-  let steps = f.steps.each(m.steps.used())
-  let regions = f.regions.each(m.regions.used())
+  let steps = f.steps.view(m.steps.used()) else []
+  let regions = f.regions.view(m.regions.used()) else []
   // The last step of the loop that stands around all others which go on.
   var end: u32 = 0
   for k in 0..length(steps) {
@@ -1196,7 +1198,7 @@ fn @main(%n: u32) -> () effect node {
 /// in a loop, and twice that where the call hands over a lot.
 export positional fn eagerness(w: &Work, caller: u32, callee: u32) -> u32 in 1..=4 {
   let own = w.all[caller] else { return 1 }
-  for one in own.eager.each(w.eager.used()) {
+  for one in (own.eager.view(w.eager.used()) else []) {
     if one / 4 != callee { continue }
     let turned: u32 in 1..=2 = if one & is_turned != 0 then 2 else 1
     return if one & is_laden != 0 then 2 * turned else turned
@@ -1460,8 +1462,8 @@ example {
   let quiet = stack([bool; 2])
   for k in 0..2 {
     let f = m.functions.get(u32(k)) else Pir.Function()
-    quiet[k] = any(for s in f.steps.each(m.steps.used()) { s.op == .loop and s.traits & .quiet == .quiet })
-    any(for s in f.steps.each(m.steps.used()) { s.op == .loop })
+    quiet[k] = any(for s in (f.steps.view(m.steps.used()) else []) { s.op == .loop and s.traits & .quiet == .quiet })
+    any(for s in (f.steps.view(m.steps.used()) else []) { s.op == .loop })
   }
   quiet[0] and not quiet[1]
   keys.wrong == 0
