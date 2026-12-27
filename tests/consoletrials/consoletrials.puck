@@ -1,10 +1,12 @@
 /// Tries the console of a node as a whole (`spec/console.md`): this program is the client of `puckc mcp` and types the
 /// lines of `puckc run`. Run it at the root of the checkout, since the worlds are those of `worlds`:
 ///
-///     console-trials <folder> <puckc> [--window]
+///     console-trials <folder> <puckc> [<part>...] [--window]
 ///
 /// What the runs leave goes to <folder>, but for one, which `puckc mcp` has to find where `puckc run` puts it:
-/// `out/run/boats+tide`. With `--window` it opens windows for the pictures. It takes about a minute.
+/// `out/run/boats+tide`. With `--window` it opens windows for the pictures. It takes about a minute. The parts are
+/// `messages`, `worlds`, `steps`, `rows`, `looks`, `sessions`, `channels`, `replay` and `loss`. Without a part it tries
+/// all of them. With folders of their own, some can run beside others, but not `channels` beside `loss`.
 raw module ConsoleTrials takes Arenas, Boots, Bytes, Children, Cpu, Faults, Gates, Memory, Os, Pages, Shell
 import Children
 import Json
@@ -23,22 +25,23 @@ fn command(start: ptr) -> u32 {
   if not m.open(start = start) { return 2 }
   let all = m.arguments() else { return 2 }
   if length(all) < 2 {
-    Shell.warn("console-trials <folder> <puckc> [--window]\n")
+    Shell.warn("console-trials <folder> <puckc> [<part>...] [--window]\n")
     return 2
   }
   let b = stack(Bench)
   b.folder = m.whole(all[0].text)
   b.puckc = m.whole(all[1].text)
   Shell.make_folders(m.room.joined([b.folder, "/"]))
-  try_messages(&m, &b)
-  try_worlds(&m, &b)
-  try_steps(&m, &b)
-  try_rows(&m, &b)
-  try_sessions(&m, &b)
-  try_channels(&m, &b)
-  try_replay(&m, &b)
-  try_loss(&m, &b)
-  if (all[2] else Shell.Path()).text == "--window" {
+  if is_wanted(all, "messages") { try_messages(&m, &b) }
+  if is_wanted(all, "worlds") { try_worlds(&m, &b) }
+  if is_wanted(all, "steps") { try_steps(&m, &b) }
+  if is_wanted(all, "rows") { try_rows(&m, &b) }
+  if is_wanted(all, "looks") { try_looks(&m, &b) }
+  if is_wanted(all, "sessions") { try_sessions(&m, &b) }
+  if is_wanted(all, "channels") { try_channels(&m, &b) }
+  if is_wanted(all, "replay") { try_replay(&m, &b) }
+  if is_wanted(all, "loss") { try_loss(&m, &b) }
+  if any(for one in all where one.text == "--window") {
     try_pictures(&m, &b)
     try_results(&m, &b)
   }
@@ -47,6 +50,16 @@ fn command(start: ptr) -> u32 {
 }
 
 // Notes whether [is_so] holds of [name].
+// Whether the part [name] is to be tried: it is named behind the folder and the compiler, or no part is.
+positional fn is_wanted(all: [Shell.Path], name: [u8]) -> bool {
+  var is_all = true
+  for i in 2..length(all) {
+    if all[i].text == name { return true }
+    if all[i].text != "--window" { is_all = false }
+  }
+  return is_all
+}
+
 positional fn expect(m: &Shell.Shell, b: &Bench, name: [u8], is_so: bool, said: [u8]) {
   if is_so {
     Shell.say(m.room.joined(["ok     ", name, "\n"]))
@@ -310,6 +323,33 @@ positional fn try_halves(m: &Shell.Shell, b: &Bench, name: [u8], of: [u8], ticks
   let _ = counted(&m, &b, name, ticks[1], split, "--fresh\0")
   let halves = behind(counted(&m, &b, name, ticks[1], split, ""), end)
   expect(&m, &b, says, whole != "" and whole == halves, m.room.joined([whole, " ", halves]))
+}
+
+// What the sheep are coloured by changes nothing for them.
+positional fn try_looks(m: &Shell.Shell, b: &Bench) {
+  let views = stack(["plain", "asked", "travelled"])
+  let ends = stack([[u8]; 3])
+  for k in 0..3 {
+    let t = stack(Talk)
+    let _ = client(&m, &b, &t)
+    let _ = call(&m, &t, "start", "\"path\":\"worlds/meadow\",\"seed\":\"7\",\"paused\":true")
+    let looked = lines(&m, &t, m.room.joined(["resume west.look(view = .", views[k], ") pause"]))
+    // To the same tick in each run, by day, whenever the look came.
+    let past = Texts.parse_u64(text = member(looked, "/lines/2/tick")) else 0
+    let _ = lines(&m, &t, m.room.joined(["step(", m.room.decimal(sat(600 - past)), ")"]))
+    ends[k] = lines(&m, &t, "west.book east.book warden.now west.Meadow.flock[0] west.Meadow.flock[1] west.Lens")
+    let _ = close(&t)
+  }
+  for k in 1..3 {
+    let is_seen = member(ends[k], "/lines/5/value/view") == m.room.joined(["\"", views[k], "\""])
+    var is_same = is_done(ends[0]) and is_seen
+    for i in 0..5 {
+      let at = m.room.joined(["/lines/", m.room.decimal(i), "/value"])
+      if member(ends[0], at) != member(ends[k], at) { is_same = false }
+    }
+    let name = m.room.joined(["a look changes nothing: ", views[k]])
+    expect(&m, &b, name, is_same, m.room.joined([ends[0], "\n       ", ends[k]]))
+  }
 }
 
 // Two sessions, each with a world of its own.
