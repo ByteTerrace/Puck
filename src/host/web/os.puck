@@ -133,8 +133,8 @@ export fn file_size(file: u64) -> u64? { return file_size_of(file = clamp(file))
 /// When a file was taken last: nobody keeps that here.
 export fn marked(path: ptr) -> u64? { return none }
 
-/// Tells whether there is a file or a folder at [path]. Nobody keeps here when it was written, so only its size tells one
-/// version from another. Nobody else writes the files of a page.
+/// Tells whether there is a file or a folder at [path]. Nobody keeps here when it was written, so only its size tells
+/// one version from another. Nobody else writes the files of a page.
 export fn version(path: ptr) -> u128? {
   if is_directory(path = path) { return 1 << 64 }
   let file = open_read(path = path)
