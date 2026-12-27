@@ -1,6 +1,6 @@
 /// Signs the visitor of a page in and puts what they typed into a container, as them. [index.html](index.html) runs it,
 /// with the names of the account in its first lines.
-raw module PageUpload takes Arenas, AzureBlobs, AzureSignatures, Bytes, Console, Cpu, Credentials, Disk, Entra, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, Memory, Os, PageSide, Pages, Pkce, Secrets, Services, Startup, Storage, Streams, Surroundings
+raw module PageUpload takes Arenas, AzureBlobs, BlobLinks, Bytes, Console, Cpu, Credentials, Disk, Entra, EntraApps, EntraDevice, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Os, PageSide, Pages, Pkce, Secrets, Services, Startup, Storage, Streams, Surroundings
 import AzureBlobs
 import Credentials
 import Entra
@@ -17,14 +17,12 @@ entry(start: ptr) -> u32 {
   let one = stack([u8; 65536])
   let name = base.room.copy(Os.argument(start = start, index = 0, to = &one) else "")
   let text = base.room.copy(Os.argument(start = start, index = 1, to = &one) else "")
-  let app = stack(Entra.App)
   let who = stack(Credentials.Credential)
   let box = stack(Storage.Box)
   let thing = stack(Storage.Thing)
-  Entra.public_app(&app, base.room.copy(j.variable("TENANT")), base.room.copy(j.variable("CLIENT")))
-  let options = stack(Entra.Options(redirect = base.room.copy(j.variable("BACK"))))
-  let is_done = Entra.browser(&j, &who, &app, &options)
-      and AzureBlobs.open(&j, &box, j.variable("BLOBS"), j.variable("CONTAINER"), &who)
+  let options = stack(Entra.Options(redirect = j.variable("BACK")))
+  let is_done = Entra.browser(&j, &who, j.variable("TENANT"), j.variable("CLIENT"), &options)
+      and AzureBlobs.open(&j, &box, j.variable("BLOBS"), j.variable("CONTAINER"), &who, &stack(AzureBlobs.Options))
       and Storage.put(&j, &box, name, text, &stack(Storage.How(kind = "text/plain; charset=utf-8")), &thing)
   Surroundings.say(if is_done then j.room.joined([name, " is there\n"]) else j.room.joined([j.reason(), "\n"]))
   return if is_done then 0 else 1

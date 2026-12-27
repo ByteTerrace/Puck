@@ -26,4 +26,6 @@ trap tidy EXIT
 az role assignment create --role 'Key Vault Secrets Officer' --assignee-object-id "$me" --assignee-principal-type User --scope "$id" -o none
 echo 'A new role takes some minutes until the vault knows it.'
 sleep 180
+PUCK_LIVE_VAULT_TOKEN=$(az account get-access-token --resource https://vault.azure.net --query accessToken -o tsv | tr -d '\r\n')
+export PUCK_LIVE_VAULT_TOKEN
 PUCK_LIVE_VAULT="https://$vault.vault.azure.net" "$NETTRIALS" live "$work"

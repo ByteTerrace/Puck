@@ -1,0 +1,213 @@
+/// Whom Entra ID is asked for a token: the authority and the tenant, and what of both a service may say in a challenge.
+/// For the ways to sign in of [Entra] and for the clients of services. An author needs the three names of authorities.
+///
+/// What the program itself names is taken as it is. What a service names is the word of a stranger: a tenant counts if
+/// the program allows it, and an authority never becomes another one, so no secret can be asked for elsewhere.
+module EntraTenants
+import Credentials
+import HttpRequests
+import Jobs
+import JsonTrees
+import Jwts
+import Texts
+import Trusted
+import Urls
+
+/// The authority of the public cloud.
+export const public_authority: [u8] = "https://login.microsoftonline.com"
+
+/// That of Azure Government.
+export const government_authority: [u8] = "https://login.microsoftonline.us"
+
+/// That of Azure in China.
+export const china_authority: [u8] = "https://login.chinacloudapi.cn"
+
+// The hosts at which each of the three signs in ("Azure cloud instances", and the discovery document of each).
+const public_hosts: [[u8]] = [
+  "login.microsoftonline.com",
+  "login.windows.net",
+  "login.microsoft.com",
+  "sts.windows.net",
+]
+const government_hosts: [[u8]] = ["login.microsoftonline.us", "login.usgovcloudapi.net"]
+const china_hosts: [[u8]] = ["login.chinacloudapi.cn", "login.partner.microsoftonline.cn"]
+
+// The authority of the cloud that signs in at [host], or an empty text for one of somebody's own.
+positional fn cloud_of(host: [u8]) -> [u8] {
+  if any(for one in public_hosts { Texts.is_same_word(a = one, b = host) }) { return public_authority }
+  if any(for one in government_hosts { Texts.is_same_word(a = one, b = host) }) { return government_authority }
+  if any(for one in china_hosts { Texts.is_same_word(a = one, b = host) }) { return china_authority }
+  return ""
+}
+
+/// Returns the authority [said], or else that of the variable `AZURE_AUTHORITY_HOST`, or [public_authority], without a
+/// `/` at its end: any host with `https`, as there are tenants for customers (`<name>.ciamlogin.com`), domains of one's
+/// own and clouds of a state or a company. Without TLS it can only be this machine, for a stand-in. Returns an empty
+/// text once the job says what is wrong with it.
+export positional fn authority_of(j: &Jobs.Job, said: [u8]) -> [u8] {
+  let given = if said != "" then said else j.variable("AZURE_AUTHORITY_HOST")
+  if given == "" { return public_authority }
+  let whole = if Texts.find(text = given, part = "://") == none then j.room.joined(["https://", given]) else given
+  let bare = if Texts.ends_with(text = whole, end = "/") then whole[0..sat(length(whole) - 1)] else whole
+  let at = stack(Urls.Url)
+  if Urls.read(text = bare, to = &at)
+      and at.path == ""
+      and not any(for c in bare { c == '?' or c == '#' })
+      and (Urls.has_scheme(url = &at, scheme = "https")
+          or (Urls.has_scheme(url = &at, scheme = "http") and Trusted.is_here(at.host))) {
+    return bare
+  }
+  let _ = j.fail(.wrong, ["the authority has to be `https://<host>`, with nothing behind it"])
+  return ""
+}
+
+/// Returns whether [text] can be the name or the number of a tenant: letters, digits, `.` and `-`, and no path.
+export positional fn is_tenant(text: [u8]) -> bool {
+  return length(text) <= 253
+      and any(for c in text { c != '.' and c != '-' })
+      and not Texts.starts_with(text = text, front = "-")
+      and all(for c in text { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '.' or c == '-' })
+}
+
+example {
+  is_tenant("organizations")
+      and is_tenant("example.onmicrosoft.com")
+      and is_tenant("22222222-2222-4222-8222-222222222222")
+  not is_tenant("") and not is_tenant("..") and not is_tenant("-option") and not is_tenant("a/b")
+}
+
+/// Returns whether [tenant] is one tenant, and not one of the names that stand for many.
+export positional fn is_one(tenant: [u8]) -> bool {
+  return tenant != "" and not any(for many in stack(["common", "organizations", "consumers"]) {
+        Texts.is_same_word(a = tenant, b = many)
+      })
+}
+
+/// Returns the tenant to ask for [want], or `none` once the job says why not: that of the credential, or the one that a
+/// service named. That has to be one of [allowed], in which `*` stands for all, if [own] says one tenant. A credential
+/// that says none (`TenantIdResolver` of Azure.Identity) takes the one of the service.
+export positional fn tenant_for(
+  j: &Jobs.Job,
+  name: [u8],
+  own: [u8],
+  allowed: [[u8]],
+  want: &Credentials.Want,
+) -> [u8]? {
+  let other = want.tenant
+  if other == "" or Texts.is_same_word(a = other, b = own) { return own }
+  if not is_tenant(other) or not is_one(other) {
+    let _ = j.fail(.wrong, [name, ": the service names a tenant that cannot be one"])
+    return none
+  }
+  if not is_one(own) or any(for one in allowed { one == "*" or Texts.is_same_word(a = one, b = other) }) {
+    return other
+  }
+  let _ = j.fail(
+    .refused,
+    [name, ": the service wants a token of the tenant `", other, "`. If that is right, put it into `allowed_tenants`"],
+  )
+  return none
+}
+
+// ---- What a service says
+
+/// Returns the tenant in the address that the challenge of [response] names for its tokens, or an empty text. It is a
+/// name and no more: [tenant_for] says whether it may be asked.
+export positional fn challenged_tenant(response: &HttpRequests.Response) -> [u8] {
+  return tenant_at(issuer_of(&response), "")
+}
+
+positional fn issuer_of(response: &HttpRequests.Response) -> [u8] {
+  let issuer = Credentials.challenge(&response, "Bearer", "authorization_uri")
+  return if issuer != "" then issuer else Credentials.challenge(&response, "Bearer", "authorization")
+}
+
+// The tenant in the address [issuer], or an empty text if that is an address of another cloud than [authority]. An
+// authority of somebody's own stands for any cloud, since only the program knows which one is behind it.
+positional fn tenant_at(issuer: [u8], authority: [u8]) -> [u8] {
+  let at = stack(Urls.Url)
+  let own = stack(Urls.Url)
+  if not Urls.read(text = issuer, to = &at) or not Trusted.may_go(&at) { return "" }
+  if authority != "" {
+    let _ = Urls.read(text = authority, to = &own)
+    let named = cloud_of(at.host)
+    let asked = cloud_of(own.host)
+    if not Urls.same_origin(a = &at, b = &own) and (named == "" or (asked != "" and asked != named)) { return "" }
+  }
+  let tenant = Texts.nth_part(at.path, '/', 1)
+  return if is_tenant(tenant) then tenant else ""
+}
+
+example {
+  tenant_at("https://login.windows.net/example/oauth2/authorize", public_authority) == "example"
+  tenant_at("https://login.microsoftonline.com/example", china_authority) == ""
+      and tenant_at("https://a.example/t", "") == "t"
+  tenant_at("https://login.microsoftonline.com/example", "https://signin.example.com") == "example"
+  tenant_at("https://signin.example.com/example", "https://signin.example.com") == "example"
+  tenant_at("https://other.example.com/example", "https://signin.example.com") == ""
+  tenant_at("https://login.microsoftonline.com.example/example", public_authority) == ""
+  tenant_at("https://login.microsoftonline.com/../authorize", public_authority) == "" and tenant_at("", "") == ""
+}
+
+/// Changes [wanted] by the challenge of [answer], and returns whether another request is worth it. With the claims of
+/// `insufficient_claims` (continuous access evaluation) the grant has to be a new one that satisfies them. That happens
+/// once. Else the challenge can name another tenant than [own]. The authority stays [authority], where that is known.
+export positional fn hear(
+  j: &Jobs.Job,
+  authority: [u8],
+  own: [u8],
+  wanted: &Credentials.Want,
+  answer: &HttpRequests.Response,
+) -> bool {
+  if answer.status != 401 { return false }
+  let issuer = issuer_of(&answer)
+  let tenant = tenant_at(issuer, authority)
+  if issuer != "" and tenant == "" { return false }
+  let claims = Credentials.challenge(&answer, "Bearer", "claims")
+  if claims != "" {
+    if Credentials.challenge(&answer, "Bearer", "error") != "insufficient_claims" or wanted.claims != "" {
+      return false
+    }
+    // Entra writes plain Base64, and others that of addresses.
+    let text = Jwts.bytes_of(&j, claims, .plain) else (Jwts.bytes_of(&j, claims, .url) else "")
+    if not is_claims(&j, text) { return false }
+    wanted.claims = text
+    wanted.is_new = true
+    return true
+  }
+  if wanted.tenant != "" or not is_one(tenant) or Texts.is_same_word(a = tenant, b = own) { return false }
+  wanted.tenant = tenant
+  return true
+}
+
+// ---- Claims
+
+const cp1: [u8] = "\"xms_cc\":{\"values\":[\"cp1\"]}"
+
+/// Returns whether [text] is a request for claims: an object, in which `access_token` is one too if it is there.
+export positional fn is_claims(j: &Jobs.Job, text: [u8]) -> bool {
+  let d = stack(JsonTrees.Tree)
+  if not d.read_from(text, &j.room) or d.kind(0) != .object { return false }
+  let token = d.member(0, "access_token")
+  return token == JsonTrees.nowhere or d.kind(token) == .object
+}
+
+/// Returns the claims to ask for: [claims], of which [is_claims] holds or which are empty, and with [has_cae] that this
+/// client understands a challenge with claims (`cp1` of "Claims challenges, claims requests, and client capabilities").
+export positional fn claims_with(j: &Jobs.Job, claims: [u8], has_cae: bool) -> [u8] {
+  if not has_cae { return claims }
+  if claims == "" { return j.room.joined(["{\"access_token\":{", cp1, "}}"]) }
+  let d = stack(JsonTrees.Tree)
+  if not d.read_from(claims, &j.room) { return "" }
+  let token = d.member(0, "access_token")
+  // Whoever says something about the client themselves has the last word.
+  if d.member(token, "xms_cc") != JsonTrees.nowhere { return claims }
+  let is_new = token == JsonTrees.nowhere
+  let into = if is_new then 0 else token
+  let cut = u64(d.node(into).at) + 1
+  if cut > length(claims) { return "" }
+  return j.room.joined([
+    claims[0..cut], if is_new then "\"access_token\":{" else "", cp1, if is_new then "}" else "",
+    if d.count_of(into) == 0 then "" else ",", claims[cut..]
+  ])
+}
