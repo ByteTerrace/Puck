@@ -132,7 +132,8 @@ export struct Function {
   marks: Marks = .none
   state: State = .unknown   /// How far its code is.
   params: Spans.Span = Spans.Span()  /// In [Module.params].
-  gives: u32 = 0            /// The type of its result, or 0.
+  gives: u32 = 0            /// The type of its result, or 0,
+  said: u32 = 0             /// and that of which its claims speak where types were put in for what it leaves open.
   opens: u32 = 0            /// The types that it leaves open, as a run.
   given: u32 = 0            /// Of a version for listed types these, as a run.
   whole: u32 = nowhere      /// Of a version the function that it is one of,

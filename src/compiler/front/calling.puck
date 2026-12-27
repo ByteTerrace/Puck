@@ -1099,7 +1099,7 @@ export positional fn claims(
     let claim = c.m.claims.get(i64(f.claims.at) + k) else { break }
     if claim.of_result { continue }
     let operands = stack(Lists.List(u32))
-    for term in claim.terms.each(c.m.terms.used()) { d.room.push(&operands, atom_of(&c, taken, term)) }
+    for term in claim.terms.each(c.m.terms.used()) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
     let at = d.check(.claim, operands.used(), given, node, c.fails)
     if let step = &d.steps.used()[at] {
       step.number = k
@@ -1109,13 +1109,17 @@ export positional fn claims(
   if f.falls.count == 0 { return }
   // The depth of the call, which is less than that of its caller if both are on one cycle.
   let operands = stack(Lists.List(u32))
-  for term in f.falls.each(c.m.terms.used()) { d.room.push(&operands, atom_of(&c, taken, term)) }
+  for term in f.falls.each(c.m.terms.used()) { d.room.push(&operands, atom_of(&c, f, taken, term)) }
   let at = d.check(.falls, operands.used(), 0, node, nowhere)
   if let step = &d.steps.used()[at] { step.other = of }
 }
 
-positional fn atom_of(c: &Checking.Checking, taken: [Checking.Taken], term: Modules.Term) -> u32 {
-  return c.draft.atom((taken[term.of] else Checking.Taken()).value, term.atom)
+// The number that the [term] of what [f] asks names among those that a call gives as [taken].
+positional fn atom_of(c: &Checking.Checking, f: Modules.Function, taken: [Checking.Taken], term: Modules.Term) -> u32 {
+  let v = (taken[term.of] else Checking.Taken()).value
+  let types = &c.types[0] else { return nowhere }
+  // A struct in the place of a type that the function leaves open has more atoms than that.
+  return c.draft.atom(v, types.atom_in(c.param_of(f, term.of).type, c.draft.type_of(v), term.atom))
 }
 
 /// The function [name] of the module [home] that can be called behind a value of a type of that module, or

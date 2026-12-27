@@ -82,6 +82,7 @@ positional fn nested_closed(
       }
       if was[k].bits != 0 { parts[k].bits = nested_closed(&c, was[k].bits, with) else c.unknown }
     }
+    if is.facts != 0 { is.facts = moved_facts(&c, is.facts, was, parts) }
     is.parts = types.enter_parts(parts)
   }
   if is.given != 0 {
@@ -91,6 +92,29 @@ positional fn nested_closed(
     is.given = c.list_of(given)
   }
   return c.typed(is)
+}
+
+// The [facts] of a struct with the members [was], which are the members [now]: a fact names an atom of a member by its
+// number there, and a member can have more of them now.
+positional fn moved_facts(c: &Checking.Checking, facts: u32, was: [Types.Part], now: [Types.Part]) -> u32 {
+  let types = &c.types[0] else { return facts }
+  let all: &[Types.Part] = c.kept.zeros(length(types.parts(facts)))
+  for k in 0..length(all) {
+    let one = types.parts(facts)[k] else { break }
+    let bytes = c.kept.copy(types.run(one.start))
+    // The constant, and then the member, the atom in that, the lane and how often it counts, for each.
+    for nth in 0..(max(length(bytes) / 32, 1) - 1) / 4 {
+      let which = Views.read_number(bytes, u32(min(32 + 128 * nth, greatest(u32))), 8, 0u64)
+      let at: u32 = min(64 + 128 * nth, greatest(u32))
+      let a = (was[which] else Types.Part()).type
+      let b = (now[which] else Types.Part()).type
+      let atom: u32 = wrap(u32(Views.read_number(bytes, at, 8, 0u64)))
+      if a != b { Views.write_number(&bytes, at, 8, u64(types.atom_in(a, b, atom))) }
+    }
+    all[k] = one
+    all[k].start = c.run(bytes)
+  }
+  return types.enter_parts(all)
 }
 
 /// What the arguments of one call say of the types that its function leaves open. What says it exactly, as the elements

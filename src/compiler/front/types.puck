@@ -835,6 +835,41 @@ export positional fn firsts(t: &Table, type: u32) -> [u32] {
   return t.types(t.firsts_of.get(type) else 0)
 }
 
+/// Where among the atoms of a value of [type] the atom [nth] of [open] stands, which is the same type before others
+/// were put in for what that leaves open: each of these is one atom there, and as many here as its type has.
+export positional fn atom_in(t: &Table, open: u32, type: u32, nth: u32) -> u32 {
+  var a = open
+  var b = type
+  var left = nth
+  var found: u32 = 0
+  for _ in 0..=2 * most_deep {
+    let x = t.row(a).is
+    let y = t.row(b).is
+    if a == b or x.form != y.form or (left == 0 and x.form != .record) { break }
+    if x.form == .maybe {
+      found = sat(found + 1)
+      left = sat(left - 1)
+      a = x.of
+      b = y.of
+      continue
+    }
+    if x.form != .record and x.form != .choice { break }
+    var which: u64 = 0
+    var first: u32 = 0
+    let firsts = t.firsts(a)
+    for k in 0..length(firsts) {
+      if firsts[k] > left { break }
+      which = k
+      first = firsts[k]
+    }
+    found = sat(found + (t.firsts(b)[which] else 0))
+    left = sat(left - first)
+    a = (t.parts(x.parts)[which] else Part()).type
+    b = (t.parts(y.parts)[which] else Part()).type
+  }
+  return sat(found + left)
+}
+
 const word_of_one: [u8] = [1, 0, 0, 0, 0, 0, 0, 0]
 const lane_of_one: [u8] = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
