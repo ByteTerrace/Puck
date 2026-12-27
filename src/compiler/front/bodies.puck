@@ -5986,7 +5986,13 @@ positional fn queried(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, a
   }
   // What the turns come to so far lies in a variable that no source names.
   let start = Gathering.begins_as(&c, own.way)
-  let result = d.declare(Draft.Local(type = d.type_of(start), stands = .value, value = start, changes = true))
+  let result = d.declare(Draft.Local(
+    type = d.type_of(start),
+    stands = .value,
+    value = start,
+    changes = true,
+    grows = own.way == .sum or own.way == .count,
+  ))
   let there = d.declare(Draft.Local(
     type = c.plain(.bool),
     stands = .value,

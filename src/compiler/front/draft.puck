@@ -58,6 +58,8 @@ export struct Local {
   number: u32 = 0
   of: u32 = nowhere         /// The variable that it is an atom of, or the loop that gives it an element each turn.
   counts: bool = false      /// Whether it is the counter of a loop.
+  /// Whether its number can be past its type, as what a query adds up before somebody asks whether that fits.
+  grows: bool = false
   can_miss: bool = false    /// Whether it is a block that a call can leave out, and nobody asked.
   is_cut: bool = false      /// Whether nobody said its type, and it stands for a number that was cut to that.
   is_exact: bool = false    /// Whether it is the number [exact], which has no type, as what a constant loop counts.
@@ -916,7 +918,10 @@ export positional fn begin_loop(d: &Draft, step: Core.Step, counts: [u32], type:
     let own = d.locals.get(local) else Local()
     let nth = if is_counted then k + 1 else k
     let value = d.carry(made, own.type, nth, own.name)
-    if let row = &d.values.used()[value] { row.unit = d.value(own.value).unit }
+    if let row = &d.values.used()[value] {
+      row.unit = d.value(own.value).unit
+      row.is_loose = own.grows
+    }
     d.set(local, value)
   }
   if let own = &d.regions.used()[d.region] { own.params = Spans.since(at = params, end = d.values.count) }
@@ -963,9 +968,16 @@ export positional fn again(d: &Draft, at: u32) {
   let one = d.opened(at)
   let given = stack(Lists.List(u32))
   if one.next != nowhere { d.room.push(&given, one.next) }
+  let params = (d.regions.get(d.step(at).region) else Core.Region()).params
   for k in 0..one.carried.count {
     let local = d.carried.get(one.carried.at + k) else { break }
-    d.room.push(&given, (d.locals.get(local) else Local()).value)
+    let value = (d.locals.get(local) else Local()).value
+    // The turns before this one took it for a number of its type, if nobody said else ([Local.grows]).
+    let param = d.value(sat(params.at + given.count))
+    if value != nowhere and not param.is_loose and d.leaves(value, param.type) {
+      let _ = d.check(.fits, stack([value]), param.type, d.node, nowhere)
+    }
+    d.room.push(&given, value)
   }
   let step = d.put(Core.Step(op = .again, to = at), given.used())
   let before = d.agains_of.get(at) else nowhere

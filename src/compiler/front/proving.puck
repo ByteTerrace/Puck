@@ -104,6 +104,8 @@ positional fn follows(c: &Checking.Checking, k: &Knowledge.Knowledge, own: Core.
 positional fn text(c: &Checking.Checking, kind: Kinds.Kind, number: Edges.End) -> [u8] {
   if number.is_far() { return "" }
   if not kind.is_fixed() { return c.kept.joined([number.decimal(stack([u8; Edges.most_digits]))]) }
+  // One past the type has no bits of it.
+  if not Bounds.only(number).within(Bounds.full(kind)) { return Typing.shown_number(&c, kind, number) }
   let digits = stack([u8; Literals.longest_text])
   return c.kept.joined([Literals.text(bits = Bounds.bits(kind, number.at), kind = kind, to = digits)])
 }

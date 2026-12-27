@@ -289,6 +289,11 @@ export positional fn walk(
   k.uncut = k.room.zeros(length(body.steps))
   k.r.begin(k.room, &k.body)
   k.c.begin(types, k.room, length(body.values), is_raw)
+  // Behind the construct that made it, where a script can go on, a number still is one of its type.
+  for v in 0..u32(min(length(body.values), greatest(u32) - 1)) {
+    let value = k.body.value(v)
+    if is_number(&k, value.type) and value.unit == 0 and not value.is_loose { k.r.renew(v, k.limits(value.type)) }
+  }
   for v in 0..u32(min(length(body.values), greatest(u32) - 1)) {
     let value = k.body.value(v)
     if value.is == .constant or value.is == .param or value.is == .unset { begins(&k, v) }
@@ -3655,8 +3660,8 @@ positional fn gathers_of(k: &Knowledge, from: u32, which: u32, v: u32, first: u3
   let own = k.body.value(v)
   if is_number(&k, own.type) {
     if is_gathered(&k, from, which, nowhere) { return }
-    // A formula counts steps of its own.
-    let limits = if own.unit != 0 then Bounds.any else k.limits(own.type)
+    // A formula counts steps of its own, and what a query adds up can be past its type.
+    let limits = if own.unit != 0 or own.is_loose then Bounds.any else k.limits(own.type)
     moves(&k, Moving(which = which, first = first, type = limits))
     return
   }
@@ -3810,8 +3815,10 @@ fn any_turns() -> Bounds.Range { return Bounds.Range(low = Edges.End(), high = E
 // Begins a turn in the region [region] of the step [own] at [at]. Of what goes on nothing is known but what [found] says.
 positional fn begin_turn(k: &Knowledge, at: u32, own: Core.Step, region: u32, found: Found, is_trial: bool) {
   let params = (k.body.regions[region] else Core.Region()).params
+  // The source says how often it turns at most, or whoever made it does.
   let is_limited = own.op == .loop and own.flags & .limited != .none
-  let turn = k.r.new_atom(if is_limited then Bounds.between(0, own.number) else any_turns())
+  let most = if is_limited then own.number else if own.op == .loop then own.other else 0
+  let turn = k.r.new_atom(if is_limited or most != 0 then Bounds.between(0, most) else any_turns())
   let carried = carried_by(&k, own)
   k.room.push(
     &k.turning,
@@ -3828,6 +3835,13 @@ positional fn begin_turn(k: &Knowledge, at: u32, own: Core.Step, region: u32, fo
   for nth in 0..params.count { begins(&k, sat(params.at + nth)) }
   if is_counting(own) { counts_from(&k, own, params.at, turn) }
   stands(&k, found, begun_with(&k, region, carried), turn, is_trial)
+  if not is_sure(&k) { return }
+  // One that can be past its type has the room in the code that this says.
+  for nth in 0..params.count {
+    let v = sat(params.at + nth)
+    if not k.body.value(v).is_loose { continue }
+    if let to = &k.made[v] { to = range_there(&k, v) }
+  }
 }
 
 // Knows where the counter [v] of the loop [own] is in the turn [turn]: as many turns behind where it began, which is the

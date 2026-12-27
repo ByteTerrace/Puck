@@ -1,0 +1,28 @@
+/// What a loop adds up counts exactly, however far it is past the type on the way, and only the whole of it has to fit.
+/// How often a loop turns at most says how far that goes.
+module SumsOverLoops
+struct Boat { cargo: u32 in 0..=1000 = 7 }
+state { fleet: [Boat; ..=8] total: u32 = 0 heavy: u32 = 0 most: u32 = 0 }
+positional fn of_bytes(v: [u8; 16]) -> u16 { return u16(sum(for b in v { u16(b) })) }
+positional fn of_small(v: [u8 in 0..=15; 16]) -> u8 { return sum(for b in v) }
+positional fn turning(v: [i8 in -31..=31; 4]) -> i8 { return sum(for b in v { b }) }
+positional fn shares(v: [fixed64 in -8..=8; 4]) -> fixed64 { return sum(for b in v where b > 0) }
+positional fn wide(v: [u64 in 0..=greatest(u32); 3]) -> u64 { return sum(for b in v { b * 9 }) }
+positional fn far(v: [i64 in -9..=9; 4]) -> i64? { return max(for b in v { b * 3 - 1 }) }
+tick {
+  if fleet.count < 8 { let _ = fleet.add(Boat()) }
+  total = sum(for b in fleet { b.cargo })
+  heavy = count(for b in fleet where b.cargo > 6)
+  most = max(for b in fleet { b.cargo + 1 }) else 0
+}
+
+example {
+  of_bytes([255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255]) == 4080
+  of_small([15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15]) == 240
+  turning([31, 31, 31, 31]) == 124
+  turning([-31, -31, -31, -31]) == -124
+  shares([8, 8, -8, 8]) == 24
+  wide([4294967295, 4294967295, 4294967295]) == 115964116965
+  far([-9, -9, -9, -9]) == -28
+  far([-9, 9, -9, 0]) == 26
+}

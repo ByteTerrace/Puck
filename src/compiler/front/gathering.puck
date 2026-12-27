@@ -251,7 +251,9 @@ export positional fn gathered(
   }
   let type = Operators.bare(&c, own.type)
   let one = if kind.is_fixed() then Operators.rounded(&c, own.value, type, at) else own.value
+  // All partial sums are exact, so only the last one has to fit ([comes_to]).
   if way == .sum { return Operators.value(&c, d.add(now, one, type), type) }
+  Operators.fits(&c, one, type, at)
   // The first turn has nothing to compare with.
   let asks: Core.Op = if way == .less then .less else .greater
   let nearer = d.pure(Core.Step(op = asks, type = c.plain(.bool)), stack([one, now]))
@@ -284,6 +286,7 @@ positional fn first(c: &Checking.Checking, found: Checking.Found, due: u32, node
     return c.broken()
   }
   let own = Operators.loaded(&c, found)
+  if own.is == .value and due == 0 { Operators.fits(&c, own.value, Operators.bare(&c, own.type), node) }
   if own.is == .exact {
     let type = if Operators.kind_of(&c, due) != .none then due else c.plain(.i32)
     let at = Operators.constant_in(&c, own.exact, type, node)
@@ -317,8 +320,7 @@ export positional fn comes_to(
       for k in 0..length(d.atoms_of(type)) { d.room.push(&all, d.atom(result, sat(u32(k)))) }
       return Operators.value(&c, d.make(maybe, all.used()), maybe)
     }
-    sum {
-      // All partial sums are exact, so only the last one has to fit.
+    sum, count {
       Operators.fits(&c, result, type, node)
       return Operators.value(&c, result, type)
     }
