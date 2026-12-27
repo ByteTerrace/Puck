@@ -39,6 +39,7 @@ export state {
   branches: u32 in 1..=4096 = 1
   horizon: u32 in 1..=600 = 30
   forecast: Orbit.Prediction
+  plan: Orbit.Plan
   wrong: Orbit.Report
   digest: u64 = 0
   era: u32 = 0
@@ -61,6 +62,7 @@ fn reset(own: &State, course: Course) {
   own.tape = 0
   own.rest = 0
   own.forecast = Orbit.Prediction()
+  own.plan = Orbit.Plan()
   sat(own.totals.flights += 1)
   if course != .manual { own.pilot() }
 }
@@ -71,9 +73,29 @@ export fn launch(own: &State, _who: asker in 0..8, course: Course) -> bool {
   return true
 }
 
+fn survey(own: &State) {
+  if let answer = Orbit.plan(start = own.run.ship) {
+    own.plan = answer
+  } else {
+    own.wrong.compare(what = .overflow, at = own.clock, number = own.run.age, expected = 1, got = 0)
+  }
+}
+
 // Runs after motion. The command set on tick 420 first accelerates the craft on tick 421.
 script pilot() {
   if course == .fall { return }
+  if course == .rescue {
+    wait 299
+    state.survey()
+    if plan.safe == 0 { return }
+    wait until run.age >= plan.side
+    jets = 1
+    wait until run.age >= plan.lift
+    jets = 5
+    wait until run.age >= sat(plan.side + 108)
+    jets = 4
+    return
+  }
   if course == .reversal {
     wait 242
     jets = 5
@@ -85,15 +107,9 @@ script pilot() {
   }
   wait 419
   jets = 1
-  if course == .late {
-    wait 48
-    jets = 5
-    wait 60
-  } else {
-    wait 31
-    jets = 5
-    wait 77
-  }
+  wait 48
+  jets = 5
+  wait 60
   jets = 4
 }
 
@@ -110,7 +126,7 @@ script fingerprint() {
     timeout { hash(3u32, c) }
   }
   let e = hash(course, hash(rest, hash(jets, hash(pilot.ticks_left, hash(pilot.running, d)))))
-  let f = hash(totals, hash(forecast, hash(branches, hash(horizon, e))))
+  let f = hash(plan, hash(totals, hash(forecast, hash(branches, hash(horizon, e)))))
   digest = MulCrc.hash(data = tape[..], seed = hash(wrong, hash(era, hash(run.issued, f))))
   beat = Orbit.Beat(era = era, age = run.age, ship = run.ship, issued = run.issued)
 }
@@ -197,6 +213,12 @@ fn finish(own: &State) {
     sat(own.totals.missed += 1)
   }
   if own.run.boarded != none { sat(own.totals.pickups += 1) }
+  if own.course == .rescue and own.plan.safe != 0 {
+    own.wrong.compare(what = .plan, at = own.clock, number = 0, expected = own.plan.touchdown, got = own.run.age)
+    if own.plan.ship != s {
+      own.wrong.compare(what = .plan, at = own.clock, number = 1, expected = hash(own.plan.ship, 0), got = hash(s, 0))
+    }
+  }
   if s.x.v < 0 { sat(own.totals.reversed += 1) }
   own.rest = 90
   own.pilot.stop()
@@ -211,6 +233,7 @@ fn rewind(own: &State) {
   own.rest = 0
   own.jets = 0
   own.course = .manual
+  own.plan = Orbit.Plan()
   own.run = Run()
   wrap(own.era += 1)
   for i in 0..end { own.advance(command = own.tape[i]) }
@@ -371,6 +394,39 @@ example {
   own.totals.missed == 1
 }
 
+example {
+  let own = stack(State)
+  for _ in 0..300 { tick(own = &own) }
+  own.plan.safe > 1 and own.plan.tried == 512
+  own.plan.touchdown = 0
+  for _ in 300..900 {
+    tick(own = &own)
+    if own.rest != 0 { break }
+  }
+  own.wrong.what == .plan and own.wrong.got == own.run.age
+}
+
+// A riskier catch beats the pilot's fuel reserve. One more tick of
+// coasting before lift is too late to brake.
+example {
+  for lift in 454..456 {
+    let own = stack(State)
+    own.launch(_who = 0, course = .manual)
+    for i in 0..800 {
+      let side: u8 = if i >= 420 and i < 528 then 1 else 0
+      own.advance(command = side | (if i >= lift then 4 else 0))
+      own.finish()
+      if own.rest != 0 { break }
+    }
+    own.wrong.count == 0
+    if lift == 454 {
+      own.totals.rescued == 1 and own.totals.best_return == 218
+    } else {
+      own.totals.missed == 1 and Orbit.approach(ship = own.run.ship, age = own.run.age) == .fast
+    }
+  }
+}
+
 world moon {
   rate 60
   seat gamepad
@@ -386,5 +442,6 @@ world moon {
   export digest = Flight.digest
   export totals = Flight.totals
   export forecast = Flight.forecast
+  export plan = Flight.plan
   budget { cpu 512 KiB, gpu 1 MiB }
 }

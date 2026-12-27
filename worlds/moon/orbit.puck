@@ -131,6 +131,48 @@ export struct Prediction {
   work: u32 = 0
 }
 
+/// Commands below are indexed from zero. The first burn acts on tick side + 1.
+export struct Plan {
+  side: u32 = 0
+  lift: u32 = 0
+  touchdown: u32 = 0
+  ship: Ship
+  cost: fixed64 = 0
+  tried: u32 = 0
+  safe: u32 = 0
+}
+
+// Once per rescue, after five seconds of coasting. Vary the left and lift
+// independently. The pilot wants a gentle catch near centre, leaving the
+// quicker approaches with more fuel for the player to discover.
+export fn plan(start: Ship) -> Plan? {
+  var best = Plan()
+  var safe: u32 = 0
+  for i in 0..512 {
+    let side = 414 + i % 32
+    let lift = 446 + i / 32
+    let ship = stack(Ship)
+    ship = start
+    for age in 300..900 {
+      let jets: u8 = (if age >= side and age < side + 108 then 1 else 0) | (if age >= lift then 4 else 0)
+      if not move(ship = &ship, command = jets) { return none }
+      if ship.y.p > 0 { continue }
+      let status = approach(ship = ship, age = age + 1)
+      if status == .high { continue }
+      if status != .safe { break }
+      safe += 1
+      let cost = abs(ship.x.p - dock(age = age + 1)) + abs(ship.y.v)
+      if safe == 1 or cost < best.cost {
+        best = Plan(side = side, lift = lift, touchdown = age + 1, ship = ship, cost = cost)
+      }
+      break
+    }
+  }
+  best.tried = 512
+  best.safe = safe
+  return best
+}
+
 // Sum a constant acceleration over n ticks, plus a rectangular pulse starting at f for b ticks.
 // The first pulse tick contributes 2(n-f)-1 and the last 2(n-f-b)+1 to the position numerator.
 // Both incoming remainders belong to the starting point. No calls to Rates or the live ledgers.
@@ -238,7 +280,7 @@ example {
   edge == Axis(p = greatest(fixed64), v = 1)
 }
 
-export enum Fault { clear velocity position impulse_remainder distance_remainder fuel ground overflow tape }
+export enum Fault { clear velocity position impulse_remainder distance_remainder fuel ground overflow tape plan }
 export struct Report {
   what: Fault = .clear
   tick: u64 = 0
