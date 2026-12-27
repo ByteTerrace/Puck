@@ -975,6 +975,8 @@ world ambertide {
   rate 60
   seat told
   Ambertide(told = told)
+  Murmurs(coast = Ambertide)
+  export sound = Murmurs.sound
   export commands = Ambertide.commands
   export again = Ambertide.again
   export hold_back = Ambertide.hold_back
