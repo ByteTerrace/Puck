@@ -1151,7 +1151,11 @@ pass stones: graphics(screen, depth) {
         )
     let on = if nth == 0 then long / 2 else min((place + shift) * long / count, long - 0.05)
     let ground = r.from + way * on
-    let base = Highland.height(ground, shared[1].w)
+    var base = Highland.height(ground, shared[1].w)
+    if nth == 0 {
+      // The core is straight and the land is not, so it lies as low as the lowest place of the wall.
+      for part in 0..17u32 { base = min(base, Highland.height(r.from + whole * float32(part) / 16, shared[1].w)) }
+    }
     let high = if nth == 0 then r.tall * 0.42 else r.tall / 3 * (course + 0.5)
     let there = ground + way * c.x * half.x + side * c.y * half.y
     let p = Cameras.project(v, (there, base + high + c.z * half.z))
