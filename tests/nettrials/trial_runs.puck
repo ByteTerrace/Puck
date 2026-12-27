@@ -125,10 +125,6 @@ export positional fn new_job(r: &Run) -> &[Jobs.Job] {
   Jobs.set(&b, "AZURE_AUTHORITY_HOST", origin(&r, .entra))
   // A port at which nobody waits, for a trial that has no machine.
   Jobs.set(&b, "AZURE_POD_IDENTITY_AUTHORITY_HOST", "http://127.0.0.1:9")
-  Jobs.set(&b, "AWS_EC2_METADATA_SERVICE_ENDPOINT", "http://127.0.0.1:9")
-  Jobs.set(&b, "AWS_ENDPOINT_URL", origin(&r, .cloud))
-  Jobs.set(&b, "AWS_ENDPOINT_URL_S3", origin(&r, .buckets))
-  Jobs.set(&b, "AWS_REGION", "eu-west-1")
   Jobs.set(&b, "HOME", r.folder)
   Jobs.set(&b, "ProgramData", r.folder)
   return &Jobs.open(&b)

@@ -116,6 +116,29 @@ fn cell_range(cells: [u64], key: u64) -> u64x2 {
   return (low, low + Views.partition_point(items = cells[low..length(cells)], before = (it) { it <= key }))
 }
 
+// How many of [cells] hold [key], from the first one on. It looks twice as far each time, as a cell seldom holds many.
+fn run(cells: [u64], key: u64) -> u64 where result <= length(cells) {
+  let n = length(cells)
+  var far: u64 = 0
+  while far < n and cells[far] <= key bound bits(u64) { far = 2 * far + 1 }
+  let low = min((far + 1) / 2, n)
+  let high = min(far, n)
+  if low >= high { return high }
+  return low + Views.partition_point(items = cells[low..high], before = (it) { it <= key })
+}
+
+property(cells: [u64], key: u64) {
+  // Keys in ascending order, none of them less than [key].
+  let all = stack([u64; 64])
+  let n = min(length(cells), 64)
+  var last: u64 = key
+  for i in 0..n {
+    last = max(last, (cells[i] % 3) + last) else last
+    all[i] = last
+  }
+  run(cells = all[0..n], key = key) == count(for it in all[0..n] where it == key)
+}
+
 /// Builds the broad-phase index of [grid.balls] in the other views of [grid].
 ///
 /// Cells are at least [least] meters wide (clamped below by twice the largest radius and 2^-10 m). When [again] is
@@ -199,12 +222,17 @@ export fn pairs(grid: &Grid, budget: u32, out: &[Pair]) -> PairResult? {
     // Cursor ranges for later spheres in the cells of the 3x3 neighborhood that hold any, each sorted in sweep order.
     var c: u64 in 0..=near_cells = 0
     for dy: i64 in -1..=1 {
+      // The three cells of a row stand next to each other, so that one search finds the first of them.
+      let first = cell_key(y = y + dy, z = z - 1)
+      var low = Views.partition_point(items = cells, before = (it) { it < first })
       for dz: i64 in -1..=1 {
-        let (low, high) = cell_range(cells = cells, key = cell_key(y = y + dy, z = z + dz))
+        let rest = cells[low..n] else { return none }
+        let high = low + run(cells = rest, key = cell_key(y = y + dy, z = z + dz))
         if low == high { continue }
         let near = members[low..high] else { return none }
         at[c] = low + Views.partition_point(items = near, before = (it) { it <= i })
         end[c] = high
+        low = high
         c += 1
       }
     }

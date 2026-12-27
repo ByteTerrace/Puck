@@ -55,7 +55,8 @@ together is one script, and `at` and `wait(until = …)` name ticks and race wit
 - Operations of one **session** go one after the other. Those of two sessions never wait for each other,
   and no tick waits for any.
 - The node keeps what came of the last 64 operations, also when their channel is gone. Who asks again gets the same
-  answer. No operation is done a second time, and none goes on after the node ends.
+  answer. No operation is done a second time, and none goes on after the node ends. A node with 64 under way, or
+  one that is about to end, refuses another one and says which of the two it is.
 - An operation ends at the first step that is refused or unknown. Those behind it are told as not done, since who wrote
   them counted on it.
 - To end an operation refuses what it has not begun. A question that is with a world then is `unknown`.
@@ -109,12 +110,15 @@ through the pipe of `--owner` ([ABI §5](abi.md#5-the-hosttable-v1)), which `puc
 127.0.0.1 that the system chooses, and writes `<store>/console` with rights for the user alone:
 
 ```
-puck-console 1
+puck-console <version>
 process <number>
 port <number>
 opened <ns by the clock of the host>
 secret <64 hexadecimal digits>
 ```
+
+These lines are the same in each version, as is what the first message and a refusal look like. So a channel that meets
+another version can say so at once, and says which.
 
 The file goes when the host ends. One of a host that was killed leads to a port where nobody can prove the secret.
 

@@ -267,6 +267,28 @@ fn turn(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, down: bool,
   }
 }
 
+/// Whether a change came from a gamepad, as opposed to the desk or screen of the same player.
+export positional fn on_pad(control: u32) -> bool {
+  return (control >= Controls.first_button and control < Controls.first_button + 32)
+      or (control >= Controls.first_half and control <= Controls.right_stick)
+      or (control >= Controls.turning and control <= Controls.left_touchpad)
+}
+
+/// Forget the old pad without turning its departure into a tap or carrying a half-finished double to a new pad.
+export fn forget_pad(r: &Reader, binds: [Bind]) {
+  for i in 0..min(length(binds), binds_most) {
+    let b = binds[i]
+    if not (on_pad(b.control) or on_pad(b.with) or on_pad(b.with_too)) { continue }
+    r.end(binds = binds, i = i)
+    r.rows[i] = Row()
+  }
+  for control in Controls.first_button..=Controls.right_stick {
+    if on_pad(control) { r.down[control >> 6] = r.down[control >> 6] & ~(1u64 << (control & 63)) }
+  }
+  r.sticks = 0
+  r.triggers = 0
+}
+
 /// Takes one [change] of the stream. The table is the same until [change_table].
 export fn hear(r: &Reader, binds: [Bind], change: Controls.Change) {
   let control = u32(change.control)

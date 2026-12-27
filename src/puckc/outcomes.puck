@@ -17,6 +17,7 @@ import Lists
 import OneWorld
 import Os
 import Paths
+import ReplayFiles
 import Running
 import Shell
 import Supplies
@@ -218,6 +219,9 @@ positional fn play_replay(
   keep: bool,
   wrong: &Wrongs.Wrong,
 ) -> bool {
+  if ReplayFiles.goes_on(m.read(file) else "") {
+    return wrong.add(&m, [m.shown(file), " has no `end`, so it would be played for ever"])
+  }
   var native: [u8] = ""
   for k in 0..length(forms) + 1 {
     let form = if k == 0 then Form("", "") else forms[k - 1]

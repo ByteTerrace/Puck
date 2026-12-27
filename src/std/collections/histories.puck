@@ -11,6 +11,9 @@
 /// Keep `T` small and `N` as short as the question needs. The node hashes and copies the state after each tick, so a
 /// long history of large entries costs also in a tick that adds nothing.
 ///
+/// A module that watches others keeps the history itself, and judges a tick by its own copy of the one before. A watch
+/// that asks the watched what was finds nothing wrong with it.
+///
 /// It lies in state as a whole, without a view, so it is saved, replayed and hashed as other state is. Outside of
 /// worlds, where the storage can be a view, [Rings] has `push_latest`. What waits to be done is a queue, as in
 /// [Queues].

@@ -1,0 +1,196 @@
+/// Steps on numbers of 128 bits, formulas in fixed point, which are worked out in as many, roots, and bits that are
+/// turned. The tick does each step on 96 pairs of numbers, the ends of the types and ties among them, and the card does
+/// it again. The pass `told` says for each of [Step] how many pairs come to something else, and the first of them. Each
+/// 0 with a 96 behind it is right. `tests/consoletrials` reads it.
+module LongSteps
+import Lattices
+import Noise
+
+const pairs = 96
+
+/// What is tried, in the order of `told`.
+export enum Step: u32 {
+  mul_low = 0
+  mul_16 = 1
+  mul_high = 2
+  umul_high = 3
+  add = 4
+  sub = 5
+  mul = 6
+  neg = 7
+  shl = 8
+  shr = 9
+  shr_signed = 10
+  less = 11
+  less_same = 12
+  less_signed = 13
+  same_as = 14
+  min = 15
+  max_signed = 16
+  clamp = 17
+  to_i64 = 18
+  to_u64 = 19
+  signed_to_u64 = 20
+  isqrt_wide = 21
+  fixed_div = 22
+  fixed_third = 23
+  fixed_mix = 24
+  fade = 25
+  fixed_sqrt = 26
+  bswap = 27
+  rotl = 28
+  rotr = 29
+  bswap_u32 = 30
+  rotl_u32 = 31
+  isqrt = 32
+}
+const steps = 33
+
+struct Pair { x: i64 = 0 y: i64 = 0 }
+
+state { of: [Pair; pairs] came: [[i64; pairs]; steps] turn: u32 in 0..steps = 0 }
+
+// Numbers at which a step on 64 bits goes wrong first: the ends, zero, the halves between two whole numbers of 16 bits
+// behind the point, and each half of a number alone.
+const ends: [i64; 24] = [
+  0,
+  1,
+  -1,
+  2,
+  5,
+  -7,
+  32768,
+  -32768,
+  32767,
+  65536,
+  -65536,
+  98304,
+  -98304,
+  98305,
+  0x7FFFFFFF,
+  -0x80000000,
+  0x100000000,
+  -0x100000001,
+  0x7FFFFFFF00000000,
+  0x3FFFFFFFFFFFFFFF,
+  0x4000000000000000,
+  -0x4000000000000001,
+  greatest(i64),
+  least(i64)
+]
+fn mixed_bits(i: i32) -> i64 {
+  let low = Lattices.hash2(seed = 1, x = i, y = 3)
+  let high = Lattices.hash2(seed = 2, x = i, y = 5)
+  // Numbers of every length, not only long ones.
+  return wrap(i64((u64(high) << 32) | low)) >> (low & 63)
+}
+
+begin {
+  for i in 0..pairs {
+    of[i] = if i < 24 then Pair(x = ends[i], y = ends[(i * 5 + 3) % 24])
+        else if i < 48 then Pair(x = ends[i - 24], y = mixed_bits(i = i))
+        else if i < 72 then Pair(x = mixed_bits(i = i), y = mixed_bits(i = i + 100))
+        else Pair(x = ends[i - 72], y = ends[i - 72])
+  }
+}
+
+positional fn quotient(p: fixed64, q: fixed64 in 1..) -> fixed64 { return p / q }
+positional fn third(p: fixed64) -> fixed64 { return p / 3 }
+positional fn mixed(p: fixed64, q: fixed64) -> fixed64 { return p + (q - p) * 0.3 }
+positional fn unit(p: fixed64) -> fixed64 in 0..=1 { return from_raw(raw(p) & 0xFFFF) }
+positional fn folded(w: u128) -> i64 { return wrap(i64(wrap(u64(w)) ^ wrap(u64(w >> 64)))) }
+
+// The numbers as the types of fixed point have them. The least `i64` is none of them.
+positional fn fixed(x: i64) -> fixed64 { return from_raw(max(x, least(i64) + 1)) }
+positional fn same(x: u64) -> i64 { return wrap(i64(x)) }
+
+// Does the step [n] on a pair, and gives the bits of what comes out.
+fn made(n: u32, x: i64, y: i64) -> i64 {
+  let u: u64 = wrap(u64(x))
+  let v: u64 = wrap(u64(y))
+  let p = fixed(x)
+  let q = fixed(y)
+  let w = (u128(u) << 64) | v
+  let z = (u128(v) << 60) | u
+  let s: i128 = wrap(i128(w))
+  let t: i128 = wrap(i128(z))
+  let low: u32 = wrap(u32(x))
+
+  if n == 0 { return wrap(i64(i128(x) * y)) }
+  if n == 1 { return wrap(i64((i128(x) * y) >> 16)) }
+  if n == 2 { return wrap(i64((i128(x) * y) >> 64)) }
+  if n == 3 { return folded((u128(u) * v) >> 64) }
+  if n == 4 { return folded(wrap(w + z)) }
+  if n == 5 { return folded(wrap(w - z)) }
+  if n == 6 { return folded(wrap(w * z)) }
+  if n == 7 { return folded(wrap(0 - w)) }
+  if n == 8 { return folded(wrap(w << u32(v & 127))) }
+  if n == 9 { return folded(w >> u32(v & 127)) }
+  if n == 10 { return folded(wrap(u128(s >> u32(v & 127)))) }
+  if n == 11 { return if w < z then 1 else 0 }
+  if n == 12 { return if w <= z then 1 else 0 }
+  if n == 13 { return if s < t then 1 else 0 }
+  if n == 14 { return if w == (z | 1) then 1 else 0 }
+  if n == 15 { return folded(min(w, z)) }
+  if n == 16 { return folded(wrap(u128(max(s, t)))) }
+  if n == 17 { return folded(clamp(w, 5, u128(1) << 90)) }
+  if n == 18 { return sat(i64(s)) }
+  if n == 19 { return same(sat(u64(w))) }
+  if n == 20 { return same(sat(u64(s))) }
+  if n == 21 { return folded(isqrt(w)) }
+  if n == 22 { return raw(quotient(p, max(abs(q), 1))) }
+  if n == 23 { return raw(third(p)) }
+  if n == 24 { return raw(mixed(p, q)) }
+  if n == 25 { return raw(Noise.fade(unit(p))) }
+  if n == 26 { return raw(sqrt(abs(p))) }
+  if n == 27 { return same(bswap(u)) }
+  if n == 28 { return same(rotl(u, v & 63)) }
+  if n == 29 { return same(rotr(u, v & 63)) }
+  if n == 30 { return i64(bswap(low)) }
+  if n == 31 { return i64(rotl(low, u32(v & 31))) }
+  if n == 32 { return same(isqrt(u)) }
+  return 0
+}
+
+tick {
+  for i in 0..pairs { came[turn][i] = made(n = turn, x = of[i].x, y = of[i].y) }
+  turn = if turn + 1 < steps then turn + 1 else 0
+}
+
+pass again: compute(steps * pairs) {
+  kernel(i: element_index) -> u32 {
+    let n = clamp(i / pairs, 0, steps - 1)
+    let k = i % pairs
+    let pair = latest(of[k])
+    return if made(n = u32(n), x = pair.x, y = pair.y) == latest(came[n][k]) then 0 else 1
+  }
+}
+pass told: compute(steps) {
+  kernel(n: element_index) -> u32x2 {
+    var count: u32 = 0
+    var first: u32 = pairs
+    for k in 0..pairs {
+      if again[n * pairs + k] == 0 { continue }
+      if count == 0 { first = u32(k) }
+      count = wrap(count + 1)
+    }
+    return (count, first)
+  }
+}
+// A row for each step: green where both come to the same.
+pass seen: graphics(screen, clear = (0.03, 0.03, 0.04, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let is_right = told[n].x == 0
+    let at = float32(n) / steps * 2 - 1
+    let ink = if is_right then (0.1, 0.6, 0.2) else (0.9, 0.1, 0.1)
+    return ((float32(i & 1) * 2 - 1, at + float32(i >> 1) * 1.6 / steps, 0, 1), ink)
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 3, instances = steps
+}
+
+world longsteps {
+  rate 60
+  LongSteps()
+  budget { cpu 1 MiB, gpu 1 MiB }
+}

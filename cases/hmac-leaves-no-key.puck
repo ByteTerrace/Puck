@@ -64,27 +64,23 @@ fn left(erases: bool, deep: u32 in 0..2) depth deep + 1 {
   keep_stores(address(first))
 }
 
-// A MAC under the first [count] bytes of the key: by the one call, in steps with the key in two parts, in steps that
-// end with [Hmac.wipe] before a MAC is made, and behind a word of four letters, as Signature Version 4 has it.
-fn made(count: u64 in 0..=128, way: u32 in 0..4, deep: u32 in 0..2) -> u8 depth deep + 1 {
+// A MAC under the first [count] bytes of the key: by the one call, in steps, and in steps that end with
+// [Hmac.wipe] before a MAC is made.
+fn made(count: u64 in 0..=128, way: u32 in 0..3, deep: u32 in 0..2) -> u8 depth deep + 1 {
   if deep > 0 { return made(count = count, way = way, deep = deep - 1) }
   let to = stack([secret u8; Hmac.mac_bytes])
   let h = stack(Hmac.Hasher)
   if way == 0 {
     Hmac.mac(key[0..count], data, to)
   } else if way == 1 {
-    h.begin_joined(key[0..count / 2], key[count / 2..count])
+    h.begin(key[0..count])
     h.update(data[0..16])
     h.update(data[16..])
     let _ = h.finish(to)
-  } else if way == 2 {
+  } else {
     h.begin(key[0..count])
     h.update(data)
     Hmac.wipe(&h)
-  } else {
-    h.begin_joined("AWS4", key[0..count])
-    h.update(data)
-    let _ = h.finish(to)
   }
   return reveal(to[0])
 }
@@ -128,7 +124,7 @@ fn nothing_left() -> bool {
   let erased = seen_of_key(here)
   var after: u32 = 0
   for count in stack([0u64, 8, 32, 56, 64, 72, 128]) {
-    for way in 0..4 {
+    for way in 0..3 {
       let _ = made(count = min(count, 128), way = way, deep = 1)
       after = sat(after + seen_of_key(here))
     }

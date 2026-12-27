@@ -1,0 +1,35 @@
+/// Standard input and output of Linux ([Services.Streams]). The number of a stream is that of its descriptor and one
+/// more.
+///
+/// If nobody reads a pipe any more, the signal SIGPIPE ends a program that writes there, as `| head` wants it. One that
+/// wants to go on has to say so itself, since that changes the whole process.
+raw module Streams
+import Services
+
+foreign sysv "libc.so.6" {
+  fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
+  fn c_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+  fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
+}
+
+const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write)
+
+export fn standard(which: Services.Standard) -> u64 { return u64(which) + 1 }
+
+const at_once: u64 = 1 << 30
+
+fn fd(of: u64) -> i32 { return wrap(of - 1) & 0x7FFFFFFF }
+
+fn counted(count: i64) -> Services.Answer {
+  if count >= 0 { return Services.Answer(value = u64(count)) }
+  let code = u32(load(i32, c_errno()) & 0x7FFFFFFF)
+  return Services.Answer(code = if code == 0 then 5 else code)
+}
+
+export fn read(stream: u64, to: &[u8]) -> Services.Answer {
+  return counted(count = c_read(fd = fd(of = stream), bytes = address(to), count = min(length(to), at_once)))
+}
+
+export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
+  return counted(count = c_write(fd = fd(of = stream), bytes = address(bytes), count = min(length(bytes), at_once)))
+}

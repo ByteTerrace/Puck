@@ -1,0 +1,109 @@
+/// The land that a seed makes. The ticks and the shaders ask the same functions, in fixed point or in floats, and what
+/// leaves the land on one side comes back on the other.
+module Land
+import Lattices
+import Noise
+import Octaves
+import Perlin
+
+/// The grid of the hills. Its mask is that of the four hills that the map is wide, so the map has no edge.
+export positional fn ground(seed: u32) -> Lattices.Lattice {
+  return Lattices.Lattice(seed = seed, x = cells - 1, y = cells - 1)
+}
+
+// The noises that make the height of the land: two that bend it, hills and ranges. Each has a grid of its own, and its
+// name says where the cells of that begin in the passes that hold them.
+const bend_x = 0
+const bend_y = cells * cells
+const hills = 2 * cells * cells
+const ranges = hills + before(cells << hill_octaves)
+/// How many cells all of these grids have.
+export const all_cells = ranges + before(cells << range_octaves)
+
+/// How many hills the land is wide.
+export const cells = 4
+const hill_octaves = 5
+const range_octaves = 4
+// How many cells all octaves have before one of [across] cells in a row, each with four times as many as the last one.
+positional fn before(across: i32 in cells..=cells << hill_octaves) -> i32 in 0..=6000 {
+  return clamp((across * across - cells * cells) / 3)
+}
+
+positional fn grid_of(on: Lattices.Lattice, part: i32) -> Lattices.Lattice {
+  if part == hills { return on }
+  return Lattices.beside(of = on, k = if part == bend_x then 1 else if part == bend_y then 2 else 7)
+}
+
+/// How high the land is at a place in hills: below 0 lies the sea. [of] is Perlin noise: a tick works out the grids
+/// where it asks, and the picture has them in two compute passes.
+export positional fn height_by(
+  on: Lattices.Lattice,
+  at: Tx2,
+  of: fn(part: i32 in 0..all_cells, grid: Lattices.Lattice, at: Tx2) -> T,
+) -> T where T in fixed64, float32 {
+  let x = of(part = bend_x, grid = grid_of(on, bend_x), at = at)
+  let y = of(part = bend_y, grid = grid_of(on, bend_y), at = at)
+  let bent = (at.x + x * (T(1) / 4), at.y + y * (T(1) / 4))
+  let low = Octaves.sum(
+    on = on,
+    cell = (0, 0),
+    at = bent,
+    count = hill_octaves,
+    gain = T(1) / 2,
+    of = (grid, _, p) { of(part = hills, grid = grid, at = p) },
+  )
+  let crests = Octaves.sum(
+    on = grid_of(on, ranges),
+    cell = (0, 0),
+    at = bent,
+    count = range_octaves,
+    gain = T(1) / 2,
+    of = (grid, _, p) { Octaves.ridge(of(part = ranges, grid = grid, at = p)) },
+  )
+  return low + (crests - T(5) / 8) / 2
+}
+/// The same, exactly, wherever it is asked.
+export positional fn height(on: Lattices.Lattice, at: fixed64x2) -> fixed64 {
+  return height_by(on, at, (_, grid, p) { Perlin.value(on = grid, cell = (0, 0), at = p) })
+}
+
+/// How much of the ground is wooded, `0..1`: the drier hills have clearings, and neither shores nor peaks have trees.
+export positional fn cover(on: Lattices.Lattice, at: fixed64x2) -> fixed64 in 0..=1 {
+  let high = height(on, at)
+  if high < 0.02 or high > 0.42 { return 0 }
+  let damp = Noise.value(on = Lattices.beside(of = on, k = 9), cell = (0, 0), at = at * 2)
+  return clamp(damp * 1.5 + 0.5)
+}
+
+/// A cell of one of the grids.
+export struct Cell { on: Lattices.Lattice x: i32 y: i32 }
+
+/// The cell with number [i] of [all_cells].
+export positional fn cell_of(on: Lattices.Lattice, i: i32 in 0..all_cells) -> Cell {
+  if i < bend_y { return cell_in(grid_of(on, bend_x), 0, i) }
+  if i < hills { return cell_in(grid_of(on, bend_y), 0, i - bend_y) }
+  let is_hill = i < ranges
+  let at = if is_hill then i - hills else i - ranges
+  var octave: u32 = 0
+  for k in 1..hill_octaves { if at >= before(cells << k) { octave = k } }
+  return cell_in(grid_of(on, if is_hill then hills else ranges), octave, at - before(cells << octave))
+}
+positional fn cell_in(on: Lattices.Lattice, octave: u32 in 0..hill_octaves, nth: i32) -> Cell {
+  let n = clamp(nth, 0, all_cells)
+  let across = cells << octave
+  return Cell(on = Lattices.octave(of = on, k = octave), x = n % across, y = n / across)
+}
+
+/// The height for the picture. [ways] gives how the corners of a cell go, which only a stage can read.
+export positional fn height_seen(
+  on: Lattices.Lattice,
+  at: float32x2,
+  ways: fn(n: i32 in 0..all_cells) -> Perlin.Ways,
+) -> float32 {
+  return height_by(on, at, (part, grid, p) {
+    let (x, y) = (Lattices.whole(p.x) & grid.x, Lattices.whole(p.y) & grid.y)
+    let across = clamp(grid.x + 1, cells, cells << hill_octaves)
+    let n = clamp(part + before(across) + y * across + x, 0, all_cells - 1)
+    Perlin.value_between(ways = ways(n = n), at = (Lattices.part(p.x), Lattices.part(p.y)))
+  })
+}

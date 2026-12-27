@@ -17,6 +17,7 @@ export struct Text {
   caret: u8 in 0..=composed_most = 0       /// The byte of [composed] in front of which the caret stands.
   typed_bytes: [u8; typed_most]
   composed_bytes: [u8; composed_most]
+  missed: u32 = 0                /// Committed scalars refused by a full queue since the previous delivery.
 }
 
 /// What was written.

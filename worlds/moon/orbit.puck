@@ -1,0 +1,349 @@
+/// Borrowed seconds. Distances in millimetres, with positive y above the pad.
+module Orbit
+import Rates
+
+export const duration: u32 = 1200
+export const tank: u32 = 540
+export const beacon: fixed64x2 = (-14000, 55000)
+
+export struct Axis {
+  p: fixed64 = 0
+  v: fixed64 = 0
+  pull: Rates.Rate
+  travel: Rates.Rate
+}
+
+export struct Ship {
+  x: Axis = Axis(p = -48000, v = 6000)
+  y: Axis = Axis(p = 81000)
+  fuel: u32 in 0..=tank = tank
+}
+
+export struct Beat { era: u32 = 0 age: u32 in 0..=duration = 0 ship: Ship }
+
+// The exact incoming speed in sixtieths of a raw step includes the unspent impulse.
+// Carry the midpoint numerator through a second divider. Halving pull.step loses odd bits.
+export fn step(axis: &Axis, acceleration: fixed64, hz: u32 in 1..=960) -> bool {
+  let u = hz * i128(raw(axis.v)) + axis.pull.remainder
+  let distance = i64(2 * u + raw(acceleration)) else { return false }
+  axis.pull = Rates.step(rate = axis.pull, per_second = acceleration, hz = hz)
+  axis.travel = Rates.step(rate = axis.travel, per_second = from_raw(distance), hz = 2 * hz * hz)
+  axis.v += axis.pull.step
+  axis.p += axis.travel.step
+  return true
+}
+
+/// Flies one tick. Bits 0 and 1 fire opposing jets. Bit 2 fires the main engine. A shared valve costs one unit per
+/// burning tick.
+export fn move(ship: &Ship, command: u8) -> bool { return ship.fly(command = command, parts = 1) }
+
+/// Flies one tick of 1/60 s in so many parts. Where the parts meet the ship is at the same place to the last remainder,
+/// however many there are, since its thrust stays the same within a tick.
+export fn fly(ship: &Ship, command: u8, parts: u32 in 1..=16) -> bool {
+  let jets: u8 = if ship.fuel == 0 then 0 else command
+  if jets != 0 and ship.fuel > 0 { ship.fuel -= 1 }
+  for _ in 0..parts { if not ship.push(jets = jets, parts = parts) { return false } }
+  return true
+}
+
+fn push(ship: &Ship, jets: u8, parts: u32 in 1..=16) -> bool {
+  let side: fixed64 = match jets & 3 { 1 { -3653 } 2 { 3653 } else { 0 } }
+  let up: fixed64 = if jets & 4 != 0 then 2101 else -1620
+  return ship.x.step(acceleration = side, hz = 60 * parts) and ship.y.step(acceleration = up, hz = 60 * parts)
+}
+
+/// Flies one of the parts of a tick, of which the first pays for the fuel. The command of a tick with an empty tank is
+/// 0.
+export fn part_of(ship: &Ship, command: u8, parts: u32 in 1..=16, is_first: bool) -> bool {
+  if is_first and command != 0 and ship.fuel > 0 { ship.fuel -= 1 }
+  return ship.push(jets = command, parts = parts)
+}
+
+const most_exact: i128 = 1 << 100
+/// Where an axis is, exactly: its speed in raw steps over `hz`, and its place in raw steps over 2 `hz`^2.
+export struct Exact { speed: i128 in -most_exact..=most_exact place: i128 in -most_exact..=most_exact }
+export fn exact(of: Axis, hz: u32 in 1..=960) -> Exact {
+  return Exact(
+    speed = hz * i128(raw(of.v)) + of.pull.remainder,
+    place = 2 * i128(hz) * hz * raw(of.p) + of.travel.remainder,
+  )
+}
+
+property(tape: [u8], parts: u32 in 1..=16) {
+  // Two ships that fly the same tape, one of them in parts, never part.
+  let whole = stack(Ship)
+  let split = stack(Ship)
+  for command in tape {
+    move(ship = &whole, command = command)
+    fly(ship = &split, command = command, parts = parts)
+  }
+  let a = exact(of = whole.x, hz = 60)
+  let b = exact(of = split.x, hz = 60 * parts)
+  let c = exact(of = whole.y, hz = 60)
+  let d = exact(of = split.y, hz = 60 * parts)
+  a.speed * parts == b.speed and a.place * (parts * parts) == b.place
+  c.speed * parts == d.speed and c.place * (parts * parts) == d.place
+  whole.fuel == split.fuel
+}
+
+export fn dock(age: u32) -> fixed64 { return 3600 - fixed64(age) * 550 / 60 }
+
+export struct Prediction {
+  branch: u32 = 0
+  after: u32 = 0
+  point: fixed64x2 = (0, 0)
+  cost: fixed64 = 1000000000
+  work: u32 = 0
+}
+
+// Sum a constant acceleration over n ticks, plus a rectangular pulse starting at f for b ticks.
+// The first pulse tick contributes 2(n-f)-1 and the last 2(n-f-b)+1 to the position numerator.
+// Both incoming remainders belong to the starting point. No calls to Rates or the live ledgers.
+fn end_of_arc(
+  start: Axis,
+  finish: Axis,
+  n: u32 in 1..=600,
+  f: u32 in 0..600,
+  b: u32 in 0..=600,
+  constant_pull: i32,
+  pulse: i32,
+  number: u32,
+  tick_number: u64,
+  report: &Report,
+) {
+  let a = i128(constant_pull) * 65536
+  let extra = i128(pulse) * 65536 * b
+  let u = 60 * i128(raw(start.v)) + start.pull.remainder
+  let dv = 60 * i128(raw(finish.v)) + finish.pull.remainder - u
+  let dx = 7200 * (i128(raw(finish.p)) - raw(start.p)) + finish.travel.remainder - start.travel.remainder
+  let travel = n * (2 * u + a * n) + extra * (2 * (i128(n) - f) - b)
+  report.compare(what = .velocity, at = tick_number, number = number, expected = n * a + extra, got = dv)
+  report.compare(what = .position, at = tick_number, number = number, expected = travel, got = dx)
+}
+
+// First coast, then sample different ignition times, burn lengths and lateral corrections.
+// Score first touchdown more highly than a close flyby. Simulate the same actuator and fuel limits as play.
+export fn search(
+  start: Ship,
+  age: u32 in 0..=duration,
+  branches: u32 in 1..=4096,
+  horizon: u32 in 1..=600,
+  tick_number: u64,
+  report: &Report,
+) -> Prediction? {
+  var best = Prediction()
+  var work: u32 = 0
+  for i in 0..branches {
+    let ship = stack(Ship)
+    ship = start
+    // Stratify ignition over the horizon, then vary duration independently on later passes.
+    let group = i / horizon
+    let fire = (i * 73 + group) % horizon
+    let until_tick = fire + 1 + (i * 137 + group * 97) % horizon
+    let side: u8 = match (i + group) % 3 { 1 { 1 } 2 { 2 } else { 0 } }
+    for j in 0..horizon {
+      let jets: u8 = if i == 0 or j < fire or j >= until_tick then 0 else side | 4
+      if not move(ship = &ship, command = jets) { return none }
+      work += 1 else { return none }
+      if ship.y.p > 0 and j + 1 < horizon { continue }
+      let at = j + 1
+      let burnt = if i == 0 then 0 else min(max(min(at, until_tick) - fire, 0), start.fuel)
+      let thrust: i32 = match side { 1 { -3653 } 2 { 3653 } else { 0 } }
+      let number = 2 + 2 * i
+      end_of_arc(
+        start = start.x,
+        finish = ship.x,
+        n = at,
+        f = fire,
+        b = burnt,
+        constant_pull = 0,
+        pulse = thrust,
+        number = number,
+        tick_number = tick_number,
+        report = &report,
+      )
+      end_of_arc(
+        start = start.y,
+        finish = ship.y,
+        n = at,
+        f = fire,
+        b = burnt,
+        constant_pull = -1620,
+        pulse = 3721,
+        number = number + 1,
+        tick_number = tick_number,
+        report = &report,
+      )
+      report.compare(what = .fuel, at = tick_number, number = number, expected = start.fuel - burnt, got = ship.fuel)
+      let cost = abs(ship.x.p - dock(age = age + at))
+          + abs(ship.y.v)
+          + abs(ship.x.v + 550)
+          + (if ship.y.p > 0 then 100000 + ship.y.p else 0)
+      if cost < best.cost {
+        best = Prediction(branch = i, after = at, point = (ship.x.p, ship.y.p), cost = cost)
+      }
+      break
+    }
+  }
+  best.work = work
+  return best
+}
+
+export enum Fault { clear velocity position impulse_remainder distance_remainder fuel ground overflow }
+export struct Report {
+  what: Fault = .clear
+  tick: u64 = 0
+  number: u32 = 0
+  expected: i128 = 0
+  got: i128 = 0
+  count: u64 = 0
+}
+
+export fn compare(report: &Report, what: Fault, at: u64, number: u32, expected: i128, got: i128) {
+  if expected == got { return }
+  if report.count == 0 { report = Report(what = what, tick = at, number = number, expected = expected, got = got) }
+  sat(report.count += 1)
+}
+
+// At most 1200 impulses below 4096 mm/s² fit with room for both signs and the time factor.
+export struct Ledger {
+  total: i128 in -1000000000000..=1000000000000 = 0 moment: i128 in -1000000000000000..=1000000000000000 = 0
+}
+
+// The unique truncating remainder has the sign of its dividend and magnitude below the divisor.
+// Express the test as distance from the permitted interval so it uses neither division nor remainder.
+fn check_rest(report: &Report, what: Fault, at: u64, number: u32, incoming: i128, limit: i64 in 1.., rest: i64) {
+  let low = if incoming < 0 then 1 - limit else 0
+  let high = if incoming > 0 then limit - 1 else 0
+  report.compare(what = what, at = at, number = number, expected = clamp(rest, low, high), got = rest)
+}
+
+/// Reconstruct both integrals directly from time-weighted impulses, without advancing a second ship.
+export fn audit(
+  ledger: &Ledger,
+  report: &Report,
+  at: u64,
+  number: u32,
+  i: u32 in 0..duration,
+  before: Axis,
+  after: Axis,
+  origin: i64,
+  speed: i64,
+  acceleration: i64,
+) {
+  let a = i128(acceleration) * 65536
+  let v = i128(speed) * 65536
+  let n = i128(i) + 1
+  ledger.total = ledger.total + a else {
+    report.compare(what = .overflow, at = at, number = number, expected = 0, got = a)
+    return
+  }
+  ledger.moment = ledger.moment + a * i else {
+    report.compare(what = .overflow, at = at, number = number, expected = 0, got = a)
+    return
+  }
+  let dv = 60 * (i128(raw(after.v)) - v) + after.pull.remainder
+  let dx = 7200 * (i128(raw(after.p)) - i128(origin) * 65536) + after.travel.remainder
+  let expected = 120 * n * v + (2 * n - 1) * ledger.total - 2 * ledger.moment
+  report.compare(what = .velocity, at = at, number = number, expected = ledger.total, got = dv)
+  report.compare(what = .position, at = at, number = number, expected = expected, got = dx)
+  let impulse = before.pull.remainder + a
+  let distance = 120 * i128(raw(before.v)) + 2 * i128(before.pull.remainder) + a + before.travel.remainder
+  report.check_rest(
+    what = .impulse_remainder,
+    at = at,
+    number = number,
+    incoming = impulse,
+    limit = 60,
+    rest = after.pull.remainder,
+  )
+  report.check_rest(
+    what = .distance_remainder,
+    at = at,
+    number = number,
+    incoming = distance,
+    limit = 7200,
+    rest = after.travel.remainder,
+  )
+}
+
+example {
+  let report = stack(Report)
+  let ledger = stack(Ledger)
+  let ship = stack(Ship)
+  for i in 0..600 {
+    let before = ship.y
+    move(ship = &ship, command = 0)
+    ledger.audit(
+      report = &report,
+      at = i,
+      number = 1,
+      i = i,
+      before = before,
+      after = ship.y,
+      origin = 81000,
+      speed = 0,
+      acceleration = -1620,
+    )
+    (ship.y.p == 0) == (i == 599)
+  }
+  report.count == 0 and ship.y.v == -16200
+}
+
+property(n: u32 in 1..=24, t: u32 in 1..=60) {
+  let report = stack(Report)
+  let first = search(start = Ship(), age = 0, branches = n, horizon = t, tick_number = 1, report = &report) else {
+    return false
+  }
+  let more = search(start = Ship(), age = 0, branches = n + 1, horizon = t, tick_number = 1, report = &report) else {
+    return false
+  }
+  report.count == 0
+  more.cost <= first.cost and more.work == first.work + t and first.work == n * t
+}
+
+example {
+  let r = stack(Report)
+  let l = stack(Ledger)
+  l.audit(
+    report = &r,
+    at = 9,
+    number = 0,
+    i = 0,
+    before = Axis(),
+    after = Axis(p = 1, v = 1),
+    origin = 0,
+    speed = 0,
+    acceleration = 0,
+  )
+  r.count == 2 and r.tick == 9 and r.what == .velocity and r.expected == 0 and r.got == 3932160
+}
+
+// The same speed and place with a remainder that went too far: the sums still agree, and only the rule of it can tell.
+example {
+  let speed: Axis = Axis(p = from_raw(9), v = from_raw(1091))
+  let whole = stack([Axis; 2])
+  whole[0] = speed
+  whole[0].pull.remainder = 76
+  whole[0].travel.remainder = 736
+  whole[1] = Axis(p = from_raw(8), v = from_raw(1092))
+  whole[1].pull.remainder = 16
+  whole[1].travel.remainder = 7936
+  let faults = stack([Report; 2])
+  for k in 0..2 {
+    let ledger = stack(Ledger)
+    ledger.audit(
+      report = &faults[k],
+      at = 1,
+      number = k,
+      i = 0,
+      before = Axis(),
+      after = whole[k],
+      origin = 0,
+      speed = 0,
+      acceleration = 1,
+    )
+  }
+  faults[0].what == .impulse_remainder and faults[0].count == 1 and faults[0].expected == 59
+  faults[1].what == .distance_remainder and faults[1].count == 1 and faults[1].expected == 7199
+}

@@ -11,7 +11,8 @@ import Sha256
 import Texts
 import Views
 
-/// The version of all of this. An end that has another one says so and stops.
+/// The version of all of this. An end that has another one says so and stops. So that it can, three things are the same
+/// in each version: a [Notice], the bytes of [Kind.hello] from a channel, and [Kind.refused].
 export const version: u32 = 2
 /// How many operations the node keeps, the ones under way among them.
 export const operations_most: u32 = 64
@@ -366,16 +367,40 @@ const short_reason: u32 = 200
 
 // ---- Connections
 
+/// What became of an operation that was handed in, as [Kind.run] answers.
+export enum Taken: u8 {
+  full = 0             /// The node has no place for another one.
+  has = 1              /// The node has it.
+  ends = 2             /// The node is about to end and takes nothing more.
+  gone = 3             /// No answer came. Only its outcome on another connection tells whether the node has it.
+}
+
+/// What [answer] says of an operation that was handed in: the kind of the message and a byte. Anything else is no
+/// answer.
+export positional fn taken_of(answer: [u8]) -> Taken {
+  if length(answer) != 2 or answer[0] != u8(Kind.run) { return .gone }
+  return match answer[1] { 0 { .full } 1 { .has } 2 { .ends } else { .gone } }
+}
+
+example {
+  // A node that ends is not one that is full.
+  taken_of([u8(Kind.run), u8(Taken.full)]) == .full
+  taken_of([u8(Kind.run), u8(Taken.has)]) == .has
+  taken_of([u8(Kind.run), u8(Taken.ends)]) == .ends
+  taken_of([u8(Kind.cancel), 1]) == .gone
+  taken_of([]) == .gone
+}
+
 /// What a message is, whose bytes [ConsoleWires] puts on the way. Each side says one at a time, and the node answers
 /// with one of the same kind, or with [Kind.refused].
 export enum Kind: u8 {
   refused = 0          /// Why, as text. The connection ends.
   hello = 1            /// A nonce. The answer has [version], another nonce, and [proof] by the node.
   prove = 2            /// [proof] by the channel. The answer has the number of the process.
-  /// An id, a session and steps. The answer says with one byte whether the node has it: 1, or 0 for no place.
+  /// An id, a session and steps. The answer says with one byte what became of it, a [Taken].
   run = 3
   outcome = 4          /// An id, and for how many ms to wait for the end. The answer is that of [put_answer].
-  cancel = 5           /// An id. The answer is as that of [Kind.run].
+  cancel = 5           /// An id. The answer says with one byte whether the node knows it.
   recent = 6           /// Nothing. The answer has a [Recent] for each operation that the node knows.
 }
 
@@ -462,7 +487,10 @@ export positional fn read_recent(r: &Readers.Reader) -> Recent {
 export const notice_name: [u8] = "/console"
 
 /// What stands there. Whoever can read it is the owner: the host makes it so that no other user can.
-export struct Notice { process: u32 = 0 port: u32 in 0..=65535 = 0 opened: u64 = 0 secret: [u8; secret_bytes] = 0 }
+export struct Notice {
+  version: u32 = 0      /// What the node speaks, which can be another version than [version].
+  process: u32 = 0 port: u32 in 0..=65535 = 0 opened: u64 = 0 secret: [u8; secret_bytes] = 0
+}
 
 export positional fn write_notice(w: &Texts.Writer, it: &Notice) {
   w.write("puck-console ")
@@ -478,12 +506,14 @@ export positional fn write_notice(w: &Texts.Writer, it: &Notice) {
   w.write("\n")
 }
 
-/// Reads what [write_notice] wrote. Returns `false` for any other text.
+/// Reads what [write_notice] wrote, in this version or another one. Returns `false` for any other text.
 export positional fn read_notice(text: [u8], to: &Notice) -> bool {
   let r = stack(Texts.Cursor(rest = text))
   let first = r.read_until('\n') else { return false }
   let rest = stack(Texts.Cursor(rest = first))
-  if not rest.consume_prefix("puck-console ") or Texts.parse_u64(text = rest.rest) != version { return false }
+  if not rest.consume_prefix("puck-console ") { return false }
+  let speaks = Texts.parse_u64(text = rest.rest) else { return false }
+  to.version = speaks else { return false }
   let process = number_after(&r, "process ") else { return false }
   to.process = process else { return false }
   to.port = number_after(&r, "port ") else { return false }
@@ -510,8 +540,17 @@ property(process: u32, port: u32 in 1..=65535, opened: u64, secret: [u8; secret_
   let all = w.written() else { return false }
   let same = stack(Notice)
   read_notice(all, &same) and same.process == process and same.port == port and same.opened == opened
-  same.secret == secret
+  same.secret == secret and same.version == version
   cut >= length(all) or not read_notice(all[0..cut], &same)
+}
+
+example {
+  let one = stack(Notice)
+  let secret = "0000000000000000000000000000000000000000000000000000000000000000"
+  let older = stack(Texts.Writer(to = stack([u8; 256])))
+  for part in stack(["puck-console 1\nprocess 5\nport 6\nopened 7\nsecret ", secret, "\n"]) { older.write(part) }
+  read_notice(older.written() else "", &one) and one.version == 1 and one.process == 5 and one.port == 6
+  not read_notice("puck-console one\nprocess 5\nport 6\nopened 7\nsecret 0\n", &one)
 }
 
 // ---- What the values are

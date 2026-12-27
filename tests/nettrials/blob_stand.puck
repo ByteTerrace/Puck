@@ -59,7 +59,7 @@ export positional fn blobs(t: &Stands.Talk) {
         let _ = Stands.refuse_xml(&t, 409, "ContainerAlreadyExists", "The specified container already exists.")
         return
       }
-      ThingStand.put(&t, box, "", [], "", [], "")
+      ThingStand.put(&t, box, "", [], "", [])
       let _ = Stands.answer(&t, 201, "", "")
     } else if a.act == "list" {
       list(&t, box)
@@ -71,7 +71,7 @@ export positional fn blobs(t: &Stands.Talk) {
     return
   }
   let sum = Stands.header(&t, "x-ms-content-crc64")
-  if sum != "" and sum != ThingStand.sum_of(&t, t.body, false) {
+  if sum != "" and sum != ThingStand.sum_of(&t, t.body) {
     let _ = Stands.refuse_xml(&t, 400, "Crc64Mismatch", "The CRC64 value specified in the request did not match.")
     return
   }
@@ -81,7 +81,7 @@ export positional fn blobs(t: &Stands.Talk) {
       let _ = Stands.refuse_xml(&t, 400, "InvalidQueryParameterValue", "blockid")
       return
     }
-    let _ = ThingStand.stage(&t, box, a.name, "", id, 0, t.body)
+    ThingStand.stage(&t, box, a.name, id, t.body)
     let _ = Stands.answer(&t, 201, "", "")
     return
   }
@@ -100,7 +100,7 @@ export positional fn blobs(t: &Stands.Talk) {
     }
     if a.act == "metadata" {
       if length(own) == 0 { return }
-      ThingStand.put(&t, box, a.name, own[0].pieces, own[0].kind, metadata, "")
+      ThingStand.put(&t, box, a.name, own[0].pieces, own[0].kind, metadata)
       let _ = Stands.answer(&t, 200, "", "")
     } else if a.act == "blocklist" {
       let d = stack(Xml.Document)
@@ -111,14 +111,14 @@ export positional fn blobs(t: &Stands.Talk) {
       }
       for i in 1..max(d.nodes.count, 1) {
         let one = d.nodes.used()[i] else { break }
-        let found = &ThingStand.staged(&t, box, a.name, "", one.text, 0)
+        let found = &ThingStand.staged(&t, box, a.name, one.text)
         if one.name != "Latest" or length(found) == 0 {
           let _ = Stands.refuse_xml(&t, 400, "InvalidBlockList", "The specified block list is invalid.")
           return
         }
         j.room.push(&pieces, found[0].bytes)
       }
-      ThingStand.put(&t, box, a.name, pieces.used(), kind, metadata, "")
+      ThingStand.put(&t, box, a.name, pieces.used(), kind, metadata)
       let _ = Stands.answer(&t, 201, "", "")
     } else {
       if Stands.header(&t, "x-ms-blob-type") != "BlockBlob" {
@@ -126,7 +126,7 @@ export positional fn blobs(t: &Stands.Talk) {
         return
       }
       let body = Stands.keep(&Stands.stand_of(&t)[0], t.body)
-      ThingStand.put(&t, box, a.name, stack([body]), kind, metadata, "")
+      ThingStand.put(&t, box, a.name, stack([body]), kind, metadata)
       let _ = Stands.answer(&t, 201, "", "")
     }
     return
@@ -539,7 +539,7 @@ export positional fn vault(t: &Stands.Talk) {
       return
     }
     let value = Stands.keep(&s, d.text_of("value"))
-    ThingStand.put(&t, "vault", name, stack([value]), "", [], "")
+    ThingStand.put(&t, "vault", name, stack([value]), "", [])
   } else if length(own) == 0 {
     let _ = Stands.answer(
       &t,

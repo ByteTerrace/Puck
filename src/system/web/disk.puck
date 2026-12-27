@@ -1,0 +1,125 @@
+/// Files of a page of the web ([Services.Disk]), which has them all in its memory
+/// ([system.js](../../host/web/system.js)). They go by the rules and the numbers of Linux. A page has no links and no
+/// rights. [flush] waits until the browser has kept what was changed, and meanwhile the other threads go on. A page
+/// that keeps nothing refuses that as `not_supported`.
+raw module Disk
+import Services
+
+foreign sysv "page" {
+  // Each gives a number that is not below 0, or one of `errno` with a minus.
+  fn disk_kind(path: ptr, count: u64) -> i64
+  fn disk_open(path: ptr, count: u64, use: u32) -> i64
+  fn disk_size(file: u64) -> i64
+  fn disk_read(file: u64, at: u64, to: ptr, count: u64) -> i64
+  fn disk_write(file: u64, at: u64, from: ptr, count: u64) -> i64
+  fn disk_close(file: u64) -> i64
+  fn disk_move(from: ptr, from_count: u64, to: ptr, to_count: u64, replaces: u32) -> i64
+  fn disk_remove(path: ptr, count: u64) -> i64
+  fn disk_make(path: ptr, count: u64) -> i64
+  fn disk_unmake(path: ptr, count: u64) -> i64
+  fn disk_list(path: ptr, count: u64) -> i64
+  fn disk_next(list: u64, to: ptr, room: u64) -> i64
+  // These two wait.
+  fn disk_store(path: ptr, count: u64) -> i64
+  fn disk_store_file(file: u64) -> i64
+}
+
+const holds: Services.Disk = Services.Disk(
+  kind_of = kind_of,
+  open = open,
+  create = create,
+  size_of = size_of,
+  read = read,
+  read_at = read_at,
+  write_at = write_at,
+  append = append,
+  flush = flush,
+  close = close,
+  flush_at = flush_at,
+  move = move,
+  remove = remove,
+  make_folder = make_folder,
+  remove_folder = remove_folder,
+  open_folder = open_folder,
+  next_in = next_in,
+  close_folder = close_folder,
+  may_run = may_run,
+)
+
+positional fn told(number: i64) -> Services.Answer {
+  if number >= 0 { return Services.Answer(value = u64(number)) }
+  return Services.Answer(code = u32(-number) else 5)
+}
+
+export fn kind_of(path: [u8], follows: bool) -> Services.Answer {
+  return told(disk_kind(path = address(path), count = length(path)))
+}
+
+export fn open(path: [u8], use: Services.Use) -> Services.Answer {
+  return told(disk_open(path = address(path), count = length(path), use = u32(use)))
+}
+
+/// The files of a page are nobody else's, whatever [rights] they are to have.
+export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.Answer {
+  return open(path = path, use = .creates)
+}
+
+// For [disk_read] and [disk_write]: where the last call ended, and the end of the file.
+const onward: u64 = greatest(u64)
+
+export fn size_of(file: u64) -> Services.Answer { return told(disk_size(file = file)) }
+
+export fn read(file: u64, to: &[u8]) -> Services.Answer {
+  return told(disk_read(file = file, at = onward, to = address(to), count = length(to)))
+}
+
+export fn read_at(file: u64, at: u64, to: &[u8]) -> Services.Answer {
+  return told(disk_read(file = file, at = min(at, onward - 1), to = address(to), count = length(to)))
+}
+
+export fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer {
+  // No page has room for so much.
+  if at > 1 << 40 { return Services.Answer(code = 27) }
+  return told(disk_write(file = file, at = at, from = address(bytes), count = length(bytes)))
+}
+
+export fn append(file: u64, bytes: [u8]) -> Services.Answer {
+  return told(disk_write(file = file, at = onward, from = address(bytes), count = length(bytes)))
+}
+
+export fn flush(file: u64) -> u32 { return told(disk_store_file(file = file)).code }
+
+export fn close(file: u64) -> u32 { return told(disk_close(file = file)).code }
+
+export fn flush_at(path: [u8]) -> u32 { return told(disk_store(path = address(path), count = length(path))).code }
+
+export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.Answer {
+  let own = told(disk_move(
+    from = address(from),
+    from_count = length(from),
+    to = address(to),
+    to_count = length(to),
+    replaces = if replaces then 1 else 0,
+  ))
+  return Services.Answer(code = own.code, value = if own.code == 0 then 1 else 0)
+}
+
+export fn remove(path: [u8]) -> u32 { return told(disk_remove(path = address(path), count = length(path))).code }
+
+export fn make_folder(path: [u8]) -> u32 { return told(disk_make(path = address(path), count = length(path))).code }
+
+export fn remove_folder(path: [u8]) -> u32 { return told(disk_unmake(path = address(path), count = length(path))).code }
+
+export fn open_folder(path: [u8]) -> Services.Answer {
+  return told(disk_list(path = address(path), count = length(path)))
+}
+
+export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
+  let own = told(disk_next(list = folder, to = address(to), room = length(to)))
+  return Services.Found(code = own.code, count = own.value >> 2, kind = if own.value & 3 == 2 then .folder else .file)
+}
+
+export fn close_folder(folder: u64) -> u32 { return close(file = folder) }
+
+/// A page runs no file.
+export fn may_run(path: [u8]) -> u32 { return 95 }
