@@ -3943,7 +3943,8 @@ positional fn aged(l: &Lifetimes, k: u32, loop: u32) -> u32 {
     row.source = source
     row.lies = lies
     row.kin = kin
-    row.ender = base.ender
+    // Where only one of an earlier turn was given back, it is that which says where.
+    if base.ender != 0 { row.ender = base.ender }
   }
   return within(&l, aged_one, one.path)
 }
@@ -3952,9 +3953,23 @@ positional fn aged(l: &Lifetimes, k: u32, loop: u32) -> u32 {
 positional fn turns_again(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, step: Core.Step) {
   let head = l.body.regions[l.body.step(step.to).region] else Core.Region()
   let was = sum_of(&l, head.params.at, head.params.count)
-  for k in 0..head.params.count { hand(&l, &types, wrap(head.params.at + k), l.body.read(step, k)) }
-  let first = step.to
-  let end = l.body.behind(step.to)
+  var handed = empty
+  for k in 0..head.params.count {
+    let v = l.body.read(step, k)
+    hand(&l, &types, wrap(head.params.at + k), v)
+    if v != nowhere { handed = both(&l, handed, leads(&l, &types, v)) }
+  }
+  next_turn(&l, &types, step.to, head.params.count, handed)
+  if sum_of(&l, head.params.at, head.params.count) != was { l.changed = true }
+  let slot = sat((l.slot_of[step.to] else 0) + 1)
+  if let back = &l.slots[slot] { let _ = join(&l, &types, &facts, &back, &l.now) }
+}
+
+// Has the state be that with which the loop [first] begins its next turn, or the function that the step [first] calls the
+// next run of a block: what was made in this one is of an earlier one there. The last [carried] parameters of each of its
+// regions were handed [handed].
+positional fn next_turn(l: &Lifetimes, types: &Types.Table, first: u32, carried: u32, handed: u32) {
+  let end = l.body.behind(first)
   // Of each place that the turn made what it is in the next one, or 0.
   let count = l.g.all.count
   let to = frame(&l, count)
@@ -3969,7 +3984,7 @@ positional fn turns_again(l: &Lifetimes, types: &Types.Table, facts: &Summaries.
   own_all(&l)
   for k in 1..max(count, 1) { if noted(&l, to + k) != 0 { l.room.push(&l.desk, k) } }
   let those = gathered(&l, made)
-  if those != empty { grow_old(&l, &types, step, head, those, to, count) }
+  if those != empty { grow_old(&l, first, carried, handed, those, to, count) }
   l.desk.truncate(to)
   // An element by a number that the turn worked out is another one in the next.
   let from = l.desk.count
@@ -3996,12 +4011,9 @@ positional fn turns_again(l: &Lifetimes, types: &Types.Table, facts: &Summaries.
     }
   }
   l.desk.truncate(from)
-  widen(&l, head)
+  widen(&l, first, carried)
   share_all(&l)
-  if sum_of(&l, head.params.at, head.params.count) != was { l.changed = true }
   l.now.pick = nowhere
-  let slot = sat((l.slot_of[step.to] else 0) + 1)
-  if let back = &l.slots[slot] { let _ = join(&l, &types, &facts, &back, &l.now) }
 }
 
 // How many elements of one row, each by its number, something can lead to before that is any of the row.
@@ -4009,7 +4021,7 @@ const most_numbered: u32 = 4
 
 // Has all that leads to many elements of a row, as a loop begins again, lead to any of them: a view that moves on by a
 // number at each turn would lead to one more of them each time, and the loop would never settle.
-positional fn widen(l: &Lifetimes, head: Core.Region) {
+positional fn widen(l: &Lifetimes, first: u32, carried: u32) {
   var key: u32 = 0
   while true bound greatest(u32) {
     let k = next_held(&l, &l.now, key) else { break }
@@ -4018,15 +4030,20 @@ positional fn widen(l: &Lifetimes, head: Core.Region) {
     let made = widened(&l, had >> 1)
     if made != had >> 1 { hold(&l, &l.now, k, made, had & 1 != 0) }
   }
-  for k in 0..head.params.count {
-    var at = wrap(head.params.at + k)
-    var next = value_of(&l, at).first
-    while at != nowhere bound greatest(u32) {
-      let had = l.reach[at] else 0
-      l.reach[at] = widened(&l, had) else { return }
-      at = next
-      next = if at == nowhere then nowhere else value_of(&l, at).next
+  var region = l.body.step(first).region
+  while region != 0 bound greatest(u32) {
+    let own = l.body.regions[region] else { break }
+    for k in sat(own.params.count - carried)..own.params.count {
+      var at = wrap(own.params.at + k)
+      var next = value_of(&l, at).first
+      while at != nowhere bound greatest(u32) {
+        let had = l.reach[at] else 0
+        l.reach[at] = widened(&l, had) else { return }
+        at = next
+        next = if at == nowhere then nowhere else value_of(&l, at).next
+      }
     }
+    region = own.beside
   }
 }
 
@@ -4057,27 +4074,15 @@ positional fn widened(l: &Lifetimes, set: u32) -> u32 {
 }
 
 // Has all that names one of the places [those] name what it is in the next turn, by the [count] numbers on the desk from
-// [to] on.
-positional fn grow_old(
-  l: &Lifetimes,
-  types: &Types.Table,
-  step: Core.Step,
-  head: Core.Region,
-  those: u32,
-  to: u32,
-  count: u32,
-) {
+// [to] on. [first], [carried] and [handed] are those of [next_turn].
+positional fn grow_old(l: &Lifetimes, first: u32, carried: u32, handed: u32, those: u32, to: u32, count: u32) {
   // What was made two turns ago is forgotten where nobody has it any more, so that its end is not that of the last.
-  var had = empty
+  var had = handed
   var key: u32 = 0
   while true bound greatest(u32) {
     let k = next_held(&l, &l.now, key) else { break }
     key = sat(k + 1)
     had = both(&l, had, holds_at(&l, &l.now, k))
-  }
-  for k in 0..head.params.count {
-    let v = l.body.read(step, k)
-    if v != nowhere { had = both(&l, had, leads(&l, &types, v)) }
   }
   let at = l.desk.count
   for n in 0..size(&l, had) { l.room.push(&l.desk, abode(&l, member(&l, had, n)).base) }
@@ -4116,7 +4121,12 @@ positional fn grow_old(
     let made = renamed(&l, was >> 1, to, count)
     if made != was >> 1 { hold(&l, &l.now, k, made, was & 1 != 0) }
   }
-  for k in 0..head.params.count { age(&l, wrap(head.params.at + k), to, count) }
+  var region = l.body.step(first).region
+  while region != 0 bound greatest(u32) {
+    let own = l.body.regions[region] else { break }
+    for k in sat(own.params.count - carried)..own.params.count { age(&l, wrap(own.params.at + k), to, count) }
+    region = own.beside
+  }
 }
 
 // [set] with each place as the [count] numbers on the desk from [to] on say.
@@ -4786,14 +4796,22 @@ positional fn blocks(
   let sites = stack(Lists.List(Site))
   for one in l.sites { if one.serial == l.serial and one.serial != 0 { l.room.push(&sites, one) } }
   let end = l.body.behind(at)
+  // What holds where a block begins, and behind the last one that ran. None may run at all.
   let entry_state = stack(State)
   entry_state = l.now
+  let behind_all = stack(State)
+  behind_all = l.now
   var before = empty
   for k in 0..count {
     if Summaries.verb(Summaries.said(rows[k]).what) != u32(Summaries.Verb.after) { continue }
     before = both(&l, before, over_of(&l, &types, &facts, noted(&l, places + k)))
   }
   let changed = wrap(step.count - (if step.type != 0 then 1 else 0))
+  // A variable that a block changes has what it had where none ran, and else what the last one gave it.
+  for k in 0..changed {
+    let was = l.body.read(step, wrap(step.operands.count - changed + k))
+    hand(&l, &types, wrap(step.value + step.count - changed + k), was)
+  }
   for nth in 0..most_walks {
     l.changed = false
     var is_new = false
@@ -4819,6 +4837,8 @@ positional fn blocks(
           if of == empty or Summaries.verb(Summaries.said(rows[k]).what) != u32(Summaries.Verb.ends) { continue }
           let _ = give_back(&l, &types, &facts, of, at, at, end, false)
         }
+        let _ = join(&l, &types, &facts, &behind_all, &l.now)
+        if run_again(&l, &types, at, step, changed) { l.changed = true }
         if join(&l, &types, &facts, &entry_state, &l.now) { is_new = true }
       }
       one = block.beside
@@ -4826,7 +4846,7 @@ positional fn blocks(
     if not is_new and not l.changed { break }
     if nth == most_walks - 1 { l.gaps = l.gaps | .turns }
   }
-  l.now = entry_state
+  l.now = behind_all
   for k in 0..count {
     let what = Summaries.said(rows[k]).what
     if l.now.ran and what.rest & Summaries.own != 0 and Summaries.verb(what) == u32(Summaries.Verb.ends) {
@@ -4858,6 +4878,42 @@ positional fn blocks(
       if base.kind == .local and base.root == at { fault(&l, Fault(why = .stored, at = at)) }
     }
   }
+}
+
+// The next run of a block of the call [step] at [at]: each of its blocks begins with what the last one left in the
+// [changed] variables of the function around, and what that one made is of an earlier run. Returns whether they begin with
+// more than before.
+positional fn run_again(l: &Lifetimes, types: &Types.Table, at: u32, step: Core.Step, changed: u32) -> bool {
+  let was = sum_of_blocks(&l, step, changed)
+  var handed = empty
+  for k in 0..changed { handed = both(&l, handed, leads(&l, &types, wrap(step.value + step.count - changed + k))) }
+  var region = step.region
+  while region != 0 bound greatest(u32) {
+    let own = l.body.regions[region] else { break }
+    for k in 0..changed {
+      hand(
+        &l,
+        &types,
+        wrap(own.params.at + own.params.count - changed + k),
+        wrap(step.value + step.count - changed + k),
+      )
+    }
+    region = own.beside
+  }
+  next_turn(&l, &types, at, changed, handed)
+  return sum_of_blocks(&l, step, changed) != was
+}
+
+// A number that changes with where the last [changed] parameters of the blocks of the call [step] lead.
+positional fn sum_of_blocks(l: &Lifetimes, step: Core.Step, changed: u32) -> u64 {
+  var made: u64 = 0
+  var region = step.region
+  while region != 0 bound greatest(u32) {
+    let own = l.body.regions[region] else { break }
+    made = wrap(made * 31 + sum_of(&l, wrap(own.params.at + own.params.count - changed), changed))
+    region = own.beside
+  }
+  return made
 }
 
 // Has the parameter [param] of a block, its [nth], lead to what the function [f] says that it hands to that, or for one
