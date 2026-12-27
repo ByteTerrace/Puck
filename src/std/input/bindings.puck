@@ -224,7 +224,7 @@ fn release(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u3
         r.end(binds = binds, i = i)
       }
       tap {
-        let is_short = row.waits and is_own and wrap(time - row.since) <= time_of(bind = bind)
+        let is_short = row.waits and is_own and wrap(time - row.since) < time_of(bind = bind)
         row.waits = false
         if not is_short { continue }
         if doubles {
@@ -845,4 +845,15 @@ example {
   t.r.take(binds = now, from = t.from, span = 16000, given = &t.given)
   t.is(on = 2, began = 2, ended = 1 << 5)
   t.given.way == 0 and t.given.way_too == (1, 0)
+}
+
+example {
+  let r = stack(Reader)
+  let binds = stack([
+    Bind(control = 30, after = 400, command = 4, how = .tap),
+    Bind(control = 30, command = 5, how = .hold)
+  ])
+  r.hear(binds = binds, change = Controls.Change(control = 30, value = 1, time = 0))
+  r.hear(binds = binds, change = Controls.Change(control = 30, value = 0, time = 400000))
+  r.began == 1 << 5
 }

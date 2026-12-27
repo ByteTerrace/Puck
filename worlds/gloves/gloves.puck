@@ -1,3 +1,12 @@
+/// Night Press. Each player strikes the moving button as it meets the gold line. One try each second, up to 100 points
+/// for the exact time. The six targets are the four face buttons and both shoulders. Tab sets type, Backspace takes
+/// back the last waiting character. Ten characters a second go to paper. The last 32 stay on the poster. The little
+/// font folds case and draws a box for missing glyphs. The queue and poster keep the original scalars.
+///
+/// F1 shows the survey. gloves.look takes any combination of survey, strip, trails and queue, or none to return. The
+/// strips show presence, held buttons and presses. gloves.storm checks up to 16,384 extra samples per tick.
+/// Gloves.fault keeps the first failure. Players are numbered from zero.
+///
 /// Shows all input of the players of a machine, lets the haptics be felt, and says at the end what it has seen: for
 /// whoever has a device that nobody has tried yet.
 ///
@@ -18,6 +27,10 @@ import Glyphs
 import GamepadModels
 import Texts
 import TextInput
+import Utf8
+import Ledger
+import BlockLetters
+import Histories
 
 input players: [PlayerDevices.State?; 4]
 input words: TextInput.Text
@@ -55,7 +68,40 @@ export struct Seen {
   wheel: i64 = 0
 }
 
+export flags Views: u32 { none = 0 survey = 1 strip = 2 trails = 4 queue = 8 }
+export struct Frame { present: u32 = 0 down: u32x4 = u32x4(0) pressed: u32x4 = u32x4(0) }
+export struct Hand {
+  target: u32 in 0..32 = 0
+  points: u32 = 0
+  hits: u32 = 0
+  run: u32 = 0
+  hit: bool = false
+  attempted: bool = false
+  error: i32 = 0
+  untimed: u32 = 0
+}
+const faces: [u32] = [0, 1, 3, 4, 6, 7]
+
 export state {
+  views: Views = .none
+  strip: Histories.History(Frame, 256)
+  trails: [Histories.History(u32x4, 12); 12]
+  hands: [Hand; 4]
+  beat: u32 in 0..60 = 0
+  stock: [u32; 128]
+  first: u32 in 0..128 = 0
+  queued: u32 in 0..=128 = 0
+  received: u64 = 0
+  printed: u64 = 0
+  erased: u64 = 0
+  refused: u64 = 0
+  poster: Histories.History(u32, 32)
+  ticks: u64 = 0
+  fault: Ledger.Fault = Ledger.Fault()
+  books: [Ledger.Book; 4]
+  samples: u32 in 0..=16384 = 0
+  tried: u64 = 0
+  missed_touches: u64 = 0
   seen: [Seen; 4]
   looks: [Glyphs.Look; 128]
   haptics: [Haptics.Effects; 4]
@@ -66,16 +112,54 @@ export state {
   letters: Glyphs.Letters
   typed_count: u32 in 0..=64 = 0
   typed: [u8; 64]
+  sample_full: bool = false
   parting: [u8; 8192]
 }
 
 const leave_after: u32 = 60
 
+positional fn lane(k: u32, v: u32) -> u32x4 {
+  return (if k == 0 then v else 0, if k == 1 then v else 0, if k == 2 then v else 0, if k == 3 then v else 0)
+}
+
+begin {
+  for k in 0..4 {
+    hands[k].target = min(faces[k], 31)
+    for nth in 0..32 { looks[k * 32 + nth] = Glyphs.look(control = Controls.first_button + nth, family = .gamepad) }
+  }
+}
+
 tick {
+  wrap(ticks += 1)
+  let frame = stack(Frame)
+  let marks = stack([u32x4; 12])
+  beat = u32(ticks % 60)
+  let text_check = Ledger.writing(words = words, on = writing.on)
+  state.check(0, text_check)
+  if text_check.rule == .none { state.set_type(words = words) }
   over = false
   var ends = false
   for k in 0..4 {
+    if beat == 0 {
+      if not hands[k].hit { hands[k].run = 0 }
+      hands[k].hit = false
+      hands[k].attempted = false
+      hands[k].target = min(faces[(u32(ticks / 60 % 6) + k) % 6], 31)
+    }
     if let devices = players[k] {
+      frame.present = frame.present | (1u32 << k)
+      frame.down = frame.down | lane(k, u32(devices.gamepad.buttons))
+      frame.pressed = frame.pressed | lane(k, u32(devices.gamepad.pressed))
+      hands[k].play(devices = devices, beat = beat)
+      for i in 0..12 {
+        let t = PlayerDevices.touch(devices = devices, nth = i) else { break }
+        let x = u32(clamp(floor(t.x * 4095), 0, 4095))
+        let y = u32(clamp(floor(t.y * 4095), 0, 4095))
+        marks[i] = marks[i] | lane(k, (1u32 << 31) | (u32(t.id) << 24) | (y << 12) | x)
+      }
+      let result = books[k].read(now = devices)
+      state.check(k, result)
+      sat(missed_touches += devices.missed_touches)
       seen[k].take(devices = devices)
       // A key or a finger has no buttons of its own to show.
       let is_gamepad = devices.took != .keys and devices.took != .touch
@@ -88,6 +172,11 @@ tick {
       haptics[k] = effects_of(devices = devices, before = haptics[k])
       if k == 0 {
         letters.learn(devices.letter)
+        if PlayerDevices.is_struck(devices = devices, key = 59) { views = views ^ .survey }
+        if writing.on and queued > 0 and PlayerDevices.is_struck(devices = devices, key = 14) {
+          queued -= 1
+          wrap(erased += 1)
+        }
         if PlayerDevices.is_struck(devices = devices, key = 15) { writing.on = not writing.on }  // Tab
         if PlayerDevices.is_struck(devices = devices, key = 1) { over = true }          // Escape
         writing.x = 32767
@@ -97,18 +186,243 @@ tick {
       ends = ends
           or (Gamepads.is_down(gamepad = devices.gamepad, some = .back)
               and Gamepads.is_down(gamepad = devices.gamepad, some = .start))
+    } else {
+      books[k] = Ledger.Book()
+      seen[k].now = .none
+      seen[k].touches = false
+      haptics[k] = Haptics.Effects()
     }
   }
+  strip.add(tick = wrap(u32(ticks)), entry = frame)
+  for i in 0..12 { trails[i].add(tick = wrap(u32(ticks)), entry = marks[i]) }
+  state.print_one()
+  if samples != 0 { state.exercise() }
   // Both small buttons of a gamepad for a second end it too.
   leaving = if ends then min(leaving + 1, leave_after) else 0
   if leaving == leave_after { over = true }
-  for c in TextInput.typed(text = words) {
-    if typed_count < 64 {
-      typed[typed_count] = c
-      typed_count += 1
+  let bytes = TextInput.typed(text = words)
+  var at: u32 = 0
+  for i in 0..length(bytes) {
+    if at >= length(bytes) or sample_full { break }
+    let one = Utf8.decode(bytes = bytes, at = at)
+    if not one.valid or one.length > 64 - typed_count {
+      sample_full = true
+      break
+    }
+    for j in 0..min(one.length, 4) {
+      if at < length(bytes) and typed_count < 64 {
+        typed[typed_count] = bytes[at]
+        typed_count += 1
+        sat(at += 1)
+      }
     }
   }
   if over { tell(own = &state) }
+}
+
+example {
+  let own = stack(State)
+  let text = stack(TextInput.Text)
+  for i in 0..63 { text.type('a') }
+  let seats = stack([PlayerDevices.State?; 4])
+  own.writing.on = true
+  tick(own = &own, players = seats, words = &text)
+  text.typed_count = 0
+  text.type(0x1F41F)
+  tick(own = &own, players = seats, words = &text)
+  own.typed_count == 63 and Utf8.valid(bytes = own.typed[0..own.typed_count])
+}
+
+// Committed scalars count once, even those the node had to refuse. A tick types before erasing and feeding.
+fn set_type(own: &State, words: TextInput.Text) {
+  let bytes = TextInput.typed(text = words)
+  wrap(own.received += Utf8.count(bytes = bytes) + u64(words.missed))
+  wrap(own.refused += words.missed)
+  var at: u32 = 0
+  for i in 0..length(bytes) {
+    if at >= length(bytes) { break }
+    let one = Utf8.decode(bytes = bytes, at = at)
+    sat(at += one.length)
+    if own.queued == 128 {
+      wrap(own.refused += 1)
+    } else {
+      own.stock[(own.first + own.queued) % 128] = one.scalar
+      own.queued += 1
+    }
+  }
+}
+
+fn print_one(own: &State) {
+  if own.queued > 0 and own.ticks % 6 == 0 {
+    own.poster.add(tick = wrap(u32(own.ticks)), entry = own.stock[own.first])
+    own.first = (own.first + 1) % 128
+    sat(own.queued -= 1)
+    wrap(own.printed += 1)
+  }
+  let out: u64 = wrap(own.printed + own.erased + own.refused + own.queued)
+  if out != own.received {
+    own.check(0, Ledger.Fault(rule = .balance, is = wrap(i64(out)), due = wrap(i64(own.received))))
+  }
+}
+
+// One strike per turn. Centre is halfway through tick 36, with six ticks of leeway either side.
+fn play(hand: &Hand, devices: PlayerDevices.State, beat: u32 in 0..60) {
+  if hand.attempted or u32(devices.gamepad.pressed) & (1u32 << hand.target) == 0 { return }
+  let control = Controls.first_button + hand.target
+  for i in 0..PlayerDevices.presses_most {
+    let press = PlayerDevices.press(devices = devices, nth = i) else { break }
+    if press.control != control { continue }
+    hand.attempted = true
+    hand.error = (i32(beat) - 36) * 65536 + i32(clamp(floor(press.at * 65536), 0, 65535)) - 32768
+    let distance = abs(hand.error)
+    if distance <= 6 * 65536 {
+      hand.hit = true
+      wrap(hand.hits += 1)
+      wrap(hand.run += 1)
+      wrap(hand.points += 100 - u32(clamp(distance / 4096, 0, 96)))
+    } else {
+      hand.run = 0
+    }
+    return
+  }
+  wrap(hand.untimed += 1)
+}
+
+example {
+  let own = stack(State)
+  own.writing.on = true
+  let seats = stack([PlayerDevices.State?; 4])
+  let words = stack(TextInput.Text)
+  for i in 0..64 { words.type('a') }
+  for i in 0..2 { tick(own = &own, players = seats, words = &words) }
+  words.typed_count = 0
+  words.missed = 2
+  words.type(0x1F41F)
+  seats[0] = PlayerDevices.State(struck = (1 << 14, 0, 0, 0), presses = (14, 0, 0, 0))
+  tick(own = &own, players = seats, words = &words)
+  own.queued == 127 and own.erased == 1 and own.received == 131 and own.refused == 3
+  own.ticks = 6
+  own.print_one()
+  own.printed == 1 and own.fault == Ledger.Fault()
+  own.queued = 0
+  own.print_one()
+  own.fault.rule == .balance
+}
+
+example {
+  let a = stack(Hand)
+  let b = stack(Hand)
+  let pad = Gamepads.Gamepad(pressed = .south)
+  a.play(devices = PlayerDevices.State(gamepad = pad, presses = (0x80000100, 0, 0, 0)), beat = 36)
+  b.play(devices = PlayerDevices.State(gamepad = pad, presses = (256, 0, 0, 0)), beat = 36)
+  a.points == 100 and b.points == 92
+}
+
+/// Change the picture. F1 also switches the device survey.
+export fn look(own: &State, who: asker in 0..4, at: Views) -> bool {
+  own.views = at
+  return true
+}
+
+positional fn check(own: &State, k: u32, found: Ledger.Fault) {
+  if own.fault.rule != .none or found.rule == .none { return }
+  own.fault = found
+  own.fault.player = k
+  own.fault.tick = own.ticks
+}
+
+// Four separate model seats. Each button goes down, stays, goes up, then its seat goes away.
+fn exercise(own: &State) {
+  let models = stack([Ledger.Book; 4])
+  for i in 0..own.samples {
+    let k = i % 4
+    let phase = (i / 4) % 4
+    let index = (i / 16 + k) % 32
+    if phase == 3 { models[k] = Ledger.Book() }
+    let held = if phase < 2 then Gamepads.Buttons(1u32 << index) else Gamepads.Buttons.none
+    let x: fixed64 = if k % 2 == 0 then 0.5 else -0.5
+    let pad = Gamepads.Gamepad(
+      push = Gamepads.pushed(left_stick = (x, 0), buttons = held),
+      left_stick = (x, 0),
+      buttons = held,
+      pressed = if phase == 0 then held else .none,
+    )
+    let stamp = if phase == 0 then PlayerDevices.pressed(control = 256 + index, at = wrap(u16(i * 73))) else 0
+    let touch: u64 = if phase == 0 then 0x8002 else if phase == 1 then 2 else if phase == 2 then 0x4002 else 0
+    let d = PlayerDevices.State(
+      gamepad = pad,
+      motion = PlayerDevices.Motion(pose = (0, 0, 0, 1)),
+      touches = (touch, 0, 0, 0),
+      presses = (stamp, 0, 0, 0),
+    )
+    let result = models[k].read(now = d)
+    wrap(own.tried += 1)
+    if result.rule != .none {
+      own.check(k, result)
+      return
+    }
+  }
+}
+
+/// Check this many extra model records every tick. The real seats keep their own books.
+export fn storm(own: &State, who: asker in 0..4, records: u32 in 0..=16384) -> bool {
+  own.samples = records
+  return true
+}
+
+example {
+  let own = stack(State)
+  own.samples = 512
+  own.exercise()
+  own.tried == 512 and own.fault == Ledger.Fault()
+}
+
+example {
+  let a = stack(State)
+  let b = stack(State)
+  let seats = stack([PlayerDevices.State?; 4])
+  let text = stack(TextInput.Text)
+  text.type(0x1F41F)
+  a.writing.on = true
+  b.writing.on = true
+  b.views = .survey | .queue | .strip | .trails
+  seats[2] = PlayerDevices.State(touches = (0x8002, 0, 0, 0))
+  for i in 0..6 {
+    tick(own = &a, players = seats, words = &text)
+    tick(own = &b, players = seats, words = &text)
+    seats[2] = PlayerDevices.State(touches = (2, 0, 0, 0))
+  }
+  b.views = .none
+  a.books[2].buttons == b.books[2].buttons and a.trails[0].entries[5] == b.trails[0].entries[5]
+  a.strip.entries[5].present == b.strip.entries[5].present and a.hands[2] == b.hands[2]
+  a.printed == b.printed and a.queued == b.queued and a.poster.entries[0] == b.poster.entries[0]
+  a.fault == b.fault and a.fault == Ledger.Fault() and a.printed == 1 and a.poster.entries[0] == 0x1F41F
+  seats[2] = none
+  tick(own = &a, players = seats, words = &text)
+  seats[2] = PlayerDevices.State(touches = (2, 0, 0, 0))
+  tick(own = &a, players = seats, words = &text)
+  a.writing.on = false
+  tick(own = &a, players = seats, words = &text)
+  a.fault.rule == .orphan and a.fault.tick == 8 and a.fault.player == 2
+}
+
+example {
+  let a = stack(State)
+  let seats = stack([PlayerDevices.State?; 4])
+  let text = stack(TextInput.Text)
+  let pad = Gamepads.Gamepad(buttons = .back | .start, pressed = .back | .start)
+  seats[3] = PlayerDevices.State(gamepad = pad, presses = (266, 267, 0, 0))
+  for i in 0..60 {
+    tick(own = &a, players = seats, words = &text)
+    if a.over != (i == 59) { return false }
+    seats[3] = PlayerDevices.State(gamepad = Gamepads.Gamepad(buttons = .back | .start))
+  }
+  a.parting[0] != 0 and a.fault == Ledger.Fault()
+  let b = stack(State)
+  seats[0] = PlayerDevices.State(struck = (2, 0, 0, 0), presses = (1, 0, 0, 0))
+  seats[3] = none
+  tick(own = &b, players = seats, words = &text)
+  b.over and b.parting[0] != 0 and b.fault == Ledger.Fault()
 }
 
 fn take(s: &Seen, devices: PlayerDevices.State) {
@@ -244,9 +558,21 @@ fn tell(own: &State) {
       w.write("\n")
     }
   }
+  w.write("type in ")
+  w.write_number(own.received)
+  w.write(", queued ")
+  w.write_number(own.queued)
+  w.write(", printed ")
+  w.write_number(own.printed)
+  w.write(", erased ")
+  w.write_number(own.erased)
+  w.write(", refused ")
+  w.write_number(own.refused)
+  w.write("\n")
   if own.typed_count != 0 {
     w.write("written: ")
     w.write(own.typed[0..own.typed_count])
+    if own.sample_full { w.write("...") }
     w.write("\n")
   }
 }
@@ -315,11 +641,169 @@ fn reach(size: float32x2) -> float32x2 {
 }
 const corners: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
 
-pass buttons: graphics(screen, clear = (0.02, 0.025, 0.035, 1)) {
+// Four belts, the gate and a strip of paper coming out below.
+const paper: float32x3 = (0.98, 0.83, 0.54)
+const black: float32x3 = (0.009, 0.015, 0.036)
+const brass: float32x3 = (1, 0.44, 0.075)
+const hidden: float32x4 = (2, 2, 0, 1)
+fn tint(k: u32) -> float32x3 {
+  return match k { 0 { (1, 0.23, 0.12) } 1 { (0.085, 0.83, 0.72) } 2 { (1, 0.56, 0.055) } else { (0.51, 0.35, 1) } }
+}
+
+pass belts: graphics(screen, clear = (0.009, 0.015, 0.036, 1)) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, k: u32) {
+    if u32(latest(views)) & 1 != 0 { return (hidden, (0, 0), 0) }
+    let p = corners[i]
+    if n == 4 and u32(latest(views)) & 8 != 0 { return (hidden, (0, 0), 0) }
+    if n == 4 { return (((0, 0.75) + p * (0.82, 0.099), 0, 1), p, 4) }
+    return (((0, -0.435 + float32(n) * 0.29) + p * (0.86, 0.127), 0, 1), p, u32(n))
+  }
+  fragment(p: float32x2, k: u32) -> color0 {
+    let q = abs(p)
+    if k == 4 {
+      if q.x > 0.986 and abs(fract(p.y * 5) - 0.5) < 0.3 { discard }
+      return (paper * (1 - q.y * q.y * 0.12), 1)
+    }
+    let ink = tint(k = k)
+    let gear = fract((p.x + 1) * 28 - float32(latest(beat)) / 3)
+    var body = (0.018, 0.032, 0.057) + ink * (0.04 + 0.07 * (1 - q.y))
+    if q.y > 0.84 { body = if gear < 0.67 then (0.070, 0.088, 0.12) else black }
+    if p.x < -0.79 { body = ink }
+    if p.x > 0.68 { body = black + ink * 0.055 }
+    if abs(p.x - 0.1) < 0.11 {
+      body = if q.y > 0.8 then brass else body + (0.18, 0.08, 0.008)
+      if abs(p.x - 0.1) < 0.004 { body = paper }
+    }
+    if abs(p.x + 0.76) < 0.003 or abs(p.x - 0.65) < 0.003 { body = ink }
+    return (body, 1)
+  }
+  draw 6, instances = 5
+}
+
+pass sorts: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, k: u32) {
+    if u32(latest(views)) & 1 != 0 { return (hidden, (0, 0), 0) }
+    let p = corners[i]
+    let x = 0.086 + (float32(latest(beat)) - 36) * 0.018
+    let y = -0.435 + float32(n) * 0.29
+    return (((x, y) + p * (0.068, 0.12), 0, 1), p, u32(n))
+  }
+  fragment(p: float32x2, k: u32) -> color0 {
+    let row = k % 4
+    let slot = row * 32 + min(latest(hands[row].target), 31)
+    let sign = latest(looks[min(slot, 127)])
+    let shape = Glyphs.ink(shape = u32(sign.shape), points = sign.points, at = p, point = 0.035)
+    let colour = if latest(hands[row].hit) then (0.12, 1, 0.4)
+        else if latest(hands[row].attempted) then (0.48, 0.06, 0.04)
+        else tint(k = row)
+    return (colour * (shape.x - shape.y) + black * shape.y, shape.x)
+  }
+  draw 6, instances = 4
+}
+
+const titles: [[u8; 32]] = [
+  "          NIGHT PRESS           ",
+  " STRIKE THE BUTTON ON THE LINE  ",
+  "TAB TO TYPE    F1 DEVICE SURVEY ",
+  "  BACKSPACE ERASES QUEUED TYPE  ",
+  "     PRESS A BUTTON TO JOIN     ",
+  "          INPUT FAULT           ",
+]
+const powers: [u32] = [10000, 1000, 100, 10, 1]
+pass tray: graphics(screen) {
+  vertex(i: vertex_index) -> position {
+    if u32(latest(views)) & 8 == 0 { return hidden }
+    return ((corners[i] * (0.37, 0.16) + (0, 0.80), 0, 1))
+  }
+  fragment -> color0 { (black, 1) }
+  draw 6
+}
+
+pass lettering: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3, mask: u32) {
+    let p = corners[i]
+    let views_now = u32(latest(views))
+    var ink = paper
+    var code: u32 = 32
+    var scale: float32 = 0.004
+    var x: float32 = 0
+    var y: float32 = 0
+    if n >= 152 {
+      if views_now & 8 == 0 { return (hidden, p, black, 0u32) }
+      let col = u32(n - 152)
+      scale = 0.0036
+      x = (float32(col % 32) - 15.5) * 6 * scale
+      y = 0.6875 + float32(col / 32) * 0.075
+      ink = brass
+      code = if col < latest(queued) then latest(stock[(latest(first) + col) % 128]) else 45
+    } else if views_now & 1 != 0 {
+      return (hidden, p, black, 0u32)
+    } else if n < 128 {
+      let row = n / 32
+      if (row < 2 and views_now & 2 != 0) or (row >= 2 and views_now & 8 != 0) {
+        return (hidden, p, black, 0u32)
+      }
+      let col = n % 32
+      if row == 0 {
+        scale = 0.009
+        y = -0.855
+        ink = brass
+      } else if row == 1 {
+        y = -0.68
+      } else if row == 2 {
+        y = 0.94
+        ink = (0.28, 0.75, 0.71)
+      } else {
+        y = 0.75
+        ink = black
+        scale = 0.0075
+      }
+      x = (float32(col) - 15.5) * scale * 6
+      let label = if row == 2 and latest(writing.on) then 3 else if row == 3 then 4 else row
+      code = shown(titles[min(label, 5)][col])
+      if row == 3 and latest(poster.count) > 0 {
+        let count = latest(poster.count)
+        code = if u32(col) < count then latest(poster.entries[(latest(poster.next) + 32 - count + u32(col)) % 32])
+            else 32
+      }
+      if row == 1 and u32(latest(fault.rule)) != 0 {
+        code = shown(titles[5][col])
+        ink = (1, 0.1, 0.05)
+      }
+    } else {
+      let k = (n - 128) / 6
+      let digit = (n - 128) % 6
+      y = -0.435 + float32(k) * 0.29
+      if digit == 0 {
+        x = -0.77
+        scale = 0.008
+        ink = black
+        code = 49 + u32(k)
+      } else {
+        ink = tint(k = u32(k))
+        x = 0.718 + (float32(digit) - 3) * 0.046
+        scale = 0.006
+        code = 48 + (latest(hands[k].points) / powers[digit - 1]) % 10
+      }
+    }
+    let xy = (x, y) + p * (2.5, 5.333) * scale
+    return ((xy, 0, 1), p, ink, BlockLetters.dots(code))
+  }
+  fragment(p: float32x2, ink: float32x3, mask: u32) -> color0 {
+    if not BlockLetters.is_lit(mask, p) { discard }
+    return (ink, 1)
+  }
+  draw 6, instances = 280
+}
+
+pass buttons: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, which: u32) {
-    if shown(seen[n / 32].shows) == .none { return ((2, 2, 0, 1), (0, 0), n) }
+    if u32(latest(views)) & 1 == 0 or (n >= 32 and shown(seen[n / 32].shows) == .none) {
+      return ((2, 2, 0, 1), (0, 0), n)
+    }
+    let scale: float32 = if u32(latest(views)) & 10 == 0 then 1 else 0.64
     return (
-      (place(k = n / 32, nth = n % 32, size = screen_size) + corners[i] * reach(size = screen_size), 0, 1),
+      (scale * (place(k = n / 32, nth = n % 32, size = screen_size) + corners[i] * reach(size = screen_size)), 0, 1),
       corners[i],
       n
     )
@@ -349,7 +833,7 @@ pass sticks: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, sort: u32) {
     let k = n / 8
     let part = n % 8
-    if shown(seen[k].shows) == .none { return ((2, 2, 0, 1), (0, 0), 0) }
+    if u32(latest(views)) & 1 == 0 or (k != 0 and shown(seen[k].shows) == .none) { return ((2, 2, 0, 1), (0, 0), 0) }
     let unit = reach(size = screen_size)
     let row = place(k = k, nth = 0, size = screen_size) + (0, unit.y * 4.4)
     let right: float32 = if part % 2 == 1 then 1 else 0
@@ -364,7 +848,8 @@ pass sticks: graphics(screen, blend = over) {
         else if part < 4 then dot + corners[i] * unit * 0.35
         else if part < 6 then bar + (corners[i].x * 0.9, 1 - (corners[i].y * 0.5 + 0.5) * 2 * max(far, 0.04)) * unit
         else finger + corners[i] * unit * (if part == 6 and shown(seen[k].touches) then 0.4 else 0)
-    return ((to, 0, 1), corners[i], part / 2)
+    let scale: float32 = if u32(latest(views)) & 10 == 0 then 1 else 0.64
+    return ((scale * to, 0, 1), corners[i], part / 2)
   }
   fragment(at: float32x2, sort: u32) -> color0 {
     let far = sqrt(at.x * at.x + at.y * at.y)
@@ -379,11 +864,54 @@ pass sticks: graphics(screen, blend = over) {
   draw 6, instances = 32
 }
 
+// Every strip has 256 columns. Dark means absent, grey present, colour held and white a press.
+// The trails put a point at each normalized contact, fading over the last twelve ticks.
+pass traces: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x4) {
+    let flags_now = u32(latest(views))
+    if n < 1024 {
+      if flags_now & 2 == 0 { return (hidden, (0, 0, 0, 0)) }
+      let k = u32(n) / 256
+      let col = u32(n) % 256
+      let at = (latest(strip.next) + col) % 256
+      let held = latest(strip.entries[at].down)
+      let hits = latest(strip.entries[at].pressed)
+      let there = latest(strip.entries[at].present)
+      let colour = if (there >> k) & 1 == 0 then (0.021, 0.032, 0.056)
+          else if hits[k] != 0 then paper
+          else if held[k] != 0 then tint(k = k)
+          else (0.11, 0.14, 0.18)
+      let x = (float32(col) - 127.5) * 0.00625
+      let y = -0.93 + float32(k) * 0.074
+      return (((x, y) + corners[i] * (0.003125, 0.031), 0, 1), (colour, 1))
+    }
+    if flags_now & 4 == 0 { return (hidden, (0, 0, 0, 0)) }
+    let dot = u32(n - 1024)
+    let age = 11 - dot / 48
+    let track = dot / 4 % 12
+    let k = dot % 4
+    let at = (latest(trails[track].next) + 11 - age) % 12
+    let row = latest(trails[track].entries[at])
+    let point = row[k]
+    if point == 0 { return (hidden, (0, 0, 0, 0)) }
+    let p: float32x2 = (float32(point & 4095), float32((point >> 12) & 4095))
+    let bright = 1 - float32(age) / 12
+    let side = corners[i] * (6 + bright * 15) / screen_size
+    let colour = if age == 0 then paper else tint(k = k)
+    return ((p * (2 / 4095.0) - (1, 1) + side, 0, 1), (colour * bright, bright))
+  }
+  fragment(ink: float32x4) -> color0 { ink }
+  draw 6, instances = 1600
+}
+
 world gloves {
   rate 60
   seat players
   seat words
   Gloves(players = players, words = words)
+  export look = Gloves.look
+  export fault = Gloves.fault
+  export storm = Gloves.storm
   export motion = Gloves.motion
   export haptics = Gloves.haptics
   export writing = Gloves.writing

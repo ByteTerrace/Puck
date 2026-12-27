@@ -22,6 +22,7 @@
 /// (17.2 ms on average). The processor gives in first: 4,096 panes cost the card 0.2 ms. The light alone fills a frame
 /// of 1280 by 720 with 640 to 896 bands. At rest a tick takes 0.6 us and a frame 66 us.
 module shape
+import BlockLetters
 import Gamepads
 import Panes
 import PlayerDevices
@@ -839,15 +840,6 @@ fn mountains(x: float32) -> float32x2 {
   return (0.02 - abs(x + 0.04) * 0.29 + peaks, 0.21 - abs(x - 0.18) * 0.41 + abs(fract(x * 4) - 0.5) * 0.16)
 }
 
-const glyph_width = 5
-const glyph_height = 6
-// The rows of each glyph from the top, one bit for each dot, the leftmost first. Digits come before capitals.
-const glyphs: [u32] = [
-  0x1d19d72e, 0x08c2108e, 0x1d10889f, 0x3c17062e, 0x04654be2, 0x3f0f043e, 0x0f0f462e, 0x3e111108, 0x1d17462e,
-  0x1d18bc3e, 0x1d18fe31, 0x3d1f463e, 0x1f08420f, 0x3d18c63e, 0x3f0f421f, 0x3f0f4210, 0x1f085e2f, 0x231fc631,
-  0x1c42108e, 0x0e210a4c, 0x232a6292, 0x2108421f, 0x23bac631, 0x239ace31, 0x1d18c62e, 0x3d18fa10, 0x1d18d64d,
-  0x3d18fa51, 0x1f07043e, 0x3e421084, 0x2318c62e, 0x2318c544, 0x2318d6aa, 0x22a21151, 0x23151084, 0x3e11111f
-]
 const labels: [[u8; 20]] = [
   "     SEA GLASS      ",
   "CUT 02 EQUAL PIECES ",
@@ -888,8 +880,7 @@ pass signs: graphics(screen, clear = (0.004, 0.011, 0.032, 1)) {
       let last = if label == 1 then 5 else if label == 2 then 13 else if label == 7 then 14 else 9
       code = '0' + (value / powers[clamp(3 + col - last, 0, 3)]) % 10
     }
-    let digit = if code >= 'A' then code - 'A' + 10 else if code >= '0' then code - '0' else 0
-    let mask = if code == ' ' then 0u32 else glyphs[min(digit, length(glyphs) - 1)]
+    let mask = BlockLetters.dots(code)
     let local: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
     let centre: float32 = if row == 0 then -0.6 else if row == 2 then 0.6 else 0
     let y: float32 = if row == 3 then 0.94 else -0.94
@@ -901,11 +892,7 @@ pass signs: graphics(screen, clear = (0.004, 0.011, 0.032, 1)) {
     ((p, 0, 1), local, mask, ink)
   }
   fragment(local: float32x2, mask: u32, ink: float32x3) -> color0 {
-    let uv = (local + (1, 1)) * (2.5, 3.0)
-    let x: u32 = sat(floor(uv.x))
-    let y: u32 = sat(floor(uv.y))
-    let bit = min(x, glyph_width - 1) + glyph_width * min(y, glyph_height - 1)
-    if ((mask >> (glyph_width * glyph_height - 1 - bit)) & 1) == 0 { discard }
+    if not BlockLetters.is_lit(mask, local) { discard }
     (ink, 1)
   }
   draw 6, instances = 80
