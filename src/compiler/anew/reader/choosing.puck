@@ -446,8 +446,8 @@ export positional fn way_value(c: &Writing.Writer, node: u32, found: Writing.Fou
     return if at == nowhere then c.broken() else Operators.value(&c, at, view)
   }
   // A struct that stays in memory has no value to load, so the way gives where it lies.
-  let row = c.s.row(found.type)
-  let stays = row.is.form == .record and row.traits & .in_place != .none
+  let held = c.s.row(found.type)
+  let stays = held.is.form == .record and held.traits & .in_place != .none
   if not found.is_lent and not stays and c.s.row(want).is.form != .reference { return Settling.load(&c, found, node) }
   let marks: Types.Marks = if found.writes then .writes else .one
   if c.row_of_choice != nowhere {

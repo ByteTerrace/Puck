@@ -167,7 +167,10 @@ positional fn shape(p: &Maker, types: &Types.Table, type: u32, is_many: bool, is
   if p.shaped.count >= most_shapes { return Lastcheck.mixed }
   p.room.push(&p.shaped, key)
   let made: u8 = wrap(u8(p.shaped.count))
-  if not is_written { p.frozen[made / Lastcheck.row_bits] = p.frozen[made / Lastcheck.row_bits] | (1u64 << (made % Lastcheck.row_bits)) }
+  if not is_written {
+    let row = made / Lastcheck.row_bits
+    p.frozen[row] = p.frozen[row] | (1u64 << (made % Lastcheck.row_bits))
+  }
   let bytes = i64(types.row(type).bytes)
   lay(&p, &types, type, 0, made, if is_many then bytes else 0)
   // Behind a thing that stands by itself lies something else.

@@ -41,7 +41,7 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not Making.open(&h, &m.system) {
     return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  for one in sources.used() { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
+  for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   // Where no code can run here the blocks run in the interpreter alone.
   let _ = Trapping.open(&host)

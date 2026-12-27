@@ -107,7 +107,10 @@ export positional fn join(c: &Writing.Writer, j: &Joined, made: &Made) {
   for one in made.sets { c.s.kept.push(&c.sets, one) }
   for one in made.wants {
     if not any(for had in c.s.wants.used() { had.does == one.does and had.type == one.type }) {
-      c.s.kept.push(&c.s.wants, one)
+      // Its text lies in the memory of the core, which is given back behind the joins.
+      var wanted = one
+      wanted.made = c.s.kept.copy(one.made)
+      c.s.kept.push(&c.s.wants, wanted)
     }
   }
   mistakes(&c, made.mistakes, made.edits, made.words)

@@ -56,8 +56,6 @@ const nowhere: u32 = Core.nowhere
 // The addresses that each arena of a module begins with.
 const first_bytes: u64 = 1 << 24
 
-// The words for the digits of numbers without a type that one item writes.
-const exact_words: u64 = 1 << 18
 
 /// What a module is read in: what stays of it, what lasts as long as one item, and the state between.
 export struct Read {
@@ -66,7 +64,6 @@ export struct Read {
   writer: Writing.Writer
   machine: Machines.Machine  /// What runs the code of constants. It opens with the first run.
   proving: Establishing.Provers
-  hands: &[Spreading.Hand] = []  /// What each core wrote bodies with, which stays as long as the module.
   /// What the results of an earlier build hang on beside the text of a function ([Recalling]), or nothing without a
   /// store.
   stamp: [u8] = ""
@@ -120,7 +117,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.fails = nowhere
   c.nobody = nowhere
   c.missed = nowhere
-  c.s.m.exacts.pool = Wholes.Pool(words = c.s.kept.zeros(exact_words), used = 0, full = false)
+  room_for_digits(&c)
   c.s.desk.unknown = c.s.typed(Types.Type(form = .special, name = c.s.run("unknown")))
   c.s.m.name = (given.others[given.here] else Modules.Shown(name = 0)).name
   c.s.see(given.others)
@@ -139,9 +136,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Answering.place(&c)
   Formerly.all(&c)
   let cores = max(given.crew.cores, 1)
-  let hands = Spreading.hands(&c.s.kept, cores)
-  to.hands = hands
-  if not bodies(&c, &to.machine, given.crew, hands, &by) { return false }
+  if not bodies(&c, &to.machine, given.crew, &by) { return false }
   if length(given.before) > 0 and not Inheriting.all(&c.s, given.before) { return false }
   Establishing.constants(&to.proving, &c)
   // What a call does is part of what a proof knows of it, so the summaries come first.
@@ -167,12 +162,29 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Chances.mixed(&c)
   Feeding.unowned(&c)
   Travelling.all(&c, node)
+  keep_digits(&c)
   c.s.m.is_broken = given.is_wrong or any(for one in c.s.book.mistakes.used() { not Said.is_remark(one.code) })
   if not c.s.m.is_broken {
     nothing_silent(&c.s)
     Conforming.all(&c.s, node)
   }
   return has_room(&c.s) and not c.work.short
+}
+
+// Puts the digits of the numbers without a type into the scratch of the module, with room for those of one more item.
+positional fn room_for_digits(c: &Writing.Writer) {
+  let had = c.s.m.exacts.pool
+  let words: &[u64] = c.work.zeros(Spreading.exact_words)
+  for k in 0..min(had.used, min(length(words), length(had.words))) { words[k] = had.words[k] else { break } }
+  c.s.m.exacts.pool = Wholes.Pool(words = words, used = had.used, full = had.full)
+}
+
+// Keeps with the module the digits that its declarations have, and no room for more.
+positional fn keep_digits(c: &Writing.Writer) {
+  let had = c.s.m.exacts.pool
+  let words: &[u64] = c.s.kept.zeros(had.used)
+  for k in 0..min(length(words), length(had.words)) { words[k] = had.words[k] else { break } }
+  c.s.m.exacts.pool = Wholes.Pool(words = words, used = had.used, full = had.full)
 }
 
 // Notes what the function [at] gives as a number that a type can take, if it does nothing but work that out: types
@@ -253,7 +265,6 @@ positional fn bodies(
   c: &Writing.Writer,
   machine: &Machines.Machine,
   crew: Crews.Crew,
-  hands: &[Spreading.Hand],
   by: &Pages.System,
 ) -> bool {
   let todo = stack(Lists.List(Spreading.Apart))
@@ -270,7 +281,7 @@ positional fn bodies(
     let _ = c.s.kept.put_all(&worked, c.s.worked.used())
     c.s.kept.push(&todo, Spreading.Apart(at = k, worked = worked.used()))
   }
-  return Spreading.all(&c, todo.used(), crew, hands, &by)
+  return Spreading.all(&c, todo.used(), crew, &by)
 }
 
 // Reads each item behind what it names, and then what stands behind all of them.
@@ -307,14 +318,16 @@ positional fn has_room(s: &Subjects.Subject) -> bool {
   return not s.kept.short and not s.work.short and not s.desk.room.short and not s.book.supply.short
 }
 
+/// Gives back what only the reading of [to] and of its tests need. Who reads no tests does so behind [all], and what
+/// the module says stays.
+export positional fn settle(to: &Read) {
+  to.machine.close()
+  to.proving.close()
+  to.work.close()
+}
+
 /// Gives back all memory of [to].
 export positional fn close(to: &Read) {
-  // A bound of a view that a member holds proves nothing, so it is bound first.
-  let hands = to.hands
-  for k in 0..length(hands) {
-    let hand = &hands[k]
-    Spreading.close(&hand)
-  }
   to.machine.close()
   to.proving.close()
   to.work.close()
@@ -325,6 +338,7 @@ export positional fn close(to: &Read) {
 export positional fn tests(to: &Read, others: &[Modules.Shown], by: &Pages.System) -> bool {
   let c = &to.writer
   c.s.see(others)
+  room_for_digits(&c)
   Establishing.anew(&to.proving)
   // The numbers in the types of all tests are worked out before the first one is read.
   prepared(&c, &to.machine, c.s.node)

@@ -8,22 +8,26 @@
 raw module Performing
 import Arenas
 import Assembling
+import Blueprints
 import Checkouts
 import Commands
 import Lists
 import Making
 import Os
 import Paths
+import Pens
 import ReplayFiles
 import Shell
 import Stores
 import Supplies
 import Systems
+import Texts
 
 // The worlds of the sources as they are now, made into the store.
 struct Made {
   worlds: Lists.List(Stores.Made)
   names: Lists.List(Shell.Path)
+  data: Lists.List([u8])   // The names that the worlds ask data for.
   node: [u8] = ""
   host: [u8] = ""
 }
@@ -125,8 +129,19 @@ positional fn worlds(
       rules = planned.rules,
       plan = planned.plan,
     ))
+    asked_data(&m, planned.plan, &to.data)
   }
   return true
+}
+
+// Puts the names under which the plan [bytes] asks for data behind [to], each once.
+positional fn asked_data(m: &Shell.Shell, bytes: [u8], to: &Lists.List([u8])) {
+  let plan = stack(Blueprints.Plan)
+  let pen = stack(Pens.Pen)
+  pen.read(bytes, &m.room.from)
+  if not Blueprints.pass(&pen, &plan) { return }
+  let data = plan.data
+  for one in data { if not any(for had in to.used() { had == one.key }) { m.room.push(&to, m.room.copy(one.key)) } }
 }
 
 // Makes the plan of the node into the store of [p], and returns its digest, or nothing once it said why there is none.
@@ -148,6 +163,15 @@ positional fn names_of(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.List(She
   if not Assembling.worlds_of(&m, sources.used(), &names) { return false }
   for one in names.used() { if not one.is_node { m.room.push(&to, Shell.Path(text = one.name)) } }
   m.sort_paths(&to.used())
+  return true
+}
+
+// Names the plan of each save as the one that its world has, so that the plan made next takes over its states.
+positional fn takes_over(m: &Shell.Shell, root: [u8], saved: [Stores.Saved]) -> bool {
+  for one in saved {
+    let digest: &[u8] = m.room.zeros(Pens.digest_bytes)
+    if Texts.read_hex(text = one.plan, to = &digest) and not Stores.head(&m, root, one.world, digest) { return false }
+  }
   return true
 }
 
@@ -191,13 +215,14 @@ positional fn play_in(
   let taken = Stores.take_store(&m, &o, names.used(), &p, &saved)
   if taken != 0 { return taken }
   if o.joins and not Stores.join(&m, &p, names.used(), &saved) { return 1 }
+  if not takes_over(&m, p.root, saved.used()) { return 1 }
   let made = stack(Made)
   if not worlds(&m, paths.used(), &p, &made) { return 1 }
   let plan = node(&m, home, o.headless, &p)
   if plan == "" { return 1 }
   let program = host(&m, home)
   if program == "" { return 1 }
-  let released = Stores.release(&m, &o, &p, made.worlds.used(), plan, program, [], Systems.own)
+  let released = Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), Systems.own)
   if released != 0 { return released }
   if replay.count != 0 and not Stores.fits(&m, &o, &p, &replay, names.used(), made.worlds.used()) { return 2 }
   let f = stack(Stores.Flight())

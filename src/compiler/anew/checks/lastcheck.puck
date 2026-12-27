@@ -173,7 +173,7 @@ export struct Promise {
   calls: [Called] = []
   reaches: [Reach] = []   /// What the calls reach, where that is known.
   homes: [Home] = []
-  link: u128 = 0          /// The register that has where the function returns to, or none, where that lies on the stack.
+  link: u128 = 0          /// The register that has where the function returns to, or none if that lies on the stack.
   stale: Stale = .nothing /// What counts as a secret in the frame before the function writes there.
   is_unknown: bool = false  /// Whether the code does not go by the declared types, so that nothing holds.
   junk: u128 = 0          /// The registers in which a caller may have left anything.

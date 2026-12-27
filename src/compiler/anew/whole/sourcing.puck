@@ -221,7 +221,8 @@ positional fn tree_of(unit: Unit) -> &[Grammar.Tree] where length(result) == 1 {
 }
 
 // The first module of each name, and the first interface of each.
-struct Names { modules: Maps.Map(u32, u32) interfaces: Maps.Map(u32, u32) }
+// And whether the tests are read too, which go on where the reading of a module stopped.
+struct Names { modules: Maps.Map(u32, u32) interfaces: Maps.Map(u32, u32) reads_tests: bool }
 
 positional fn entered(p: &Program, to: &Maps.Map(u32, u32), name: u32, value: u32) {
   if to.get(name) != none { return }
@@ -288,6 +289,7 @@ export positional fn needs(p: &Program, name: [u8]) {
 /// memory, which leaves a message.
 export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.System) -> bool {
   let names = stack(Names)
+  names.reads_tests = tests
   for k in 0..p.units.count {
     let one = p.units.get(k) else { break }
     p.room.push(&p.shown, Modules.Shown(name = one.name, own = one.name, is_interface = one.is_interface))
@@ -533,6 +535,7 @@ positional fn read_unit(
     p.room.push(&p.order, k)
     shows(&p, k, &to)
     if not is_whole { complain(&p, unit.path, "the system gives no memory for the module") }
+    if not names.reads_tests { Reading.settle(&to) }
     return is_whole
   }
   complain(&p, unit.path, "a fault of puckc: the module asks for more to be written each time it is read")

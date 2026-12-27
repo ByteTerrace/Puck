@@ -636,7 +636,9 @@ positional fn block_way(
       way = Choosing.way_out(&c, at, given, want, one)
     } else if kind == .Match {
       Choosing.hands_place(&c, last, is_placed)
-      way = Choosing.way_out(&c, at, matched(&c, last, want, true), want, last)
+      // What the arms of that one lend goes on as lent.
+      let given = Choosing.way_value(&c, last, matched(&c, last, want, true), want)
+      way = Choosing.way_out(&c, at, given, want, last)
     } else if kind == .If and c.s.count(last) == 3 {
       way = branch_way(&c, at, last, want, is_placed)
     } else {

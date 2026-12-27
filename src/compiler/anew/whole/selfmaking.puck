@@ -1,12 +1,13 @@
 /// The compiler as a program that can make itself, and the root that pulls in every part, so that whoever links it has
 /// checked them all.
 ///
-///     selfmaking link|x64|wide|web|shaders <out> <sources>.. [-- @<list>]
+///     selfmaking link|x64|wide|web|shaders <out> [--polish] <sources>.. [-- @<list>]
 ///
 /// `link` makes the program that begins at the `entry` of the sources, as for the compiler itself, and writes beside it
 /// `<out>.map`, a line for each function with where it lies in the code. The other words make a program that runs the
-/// examples of the sources. What stands behind `--` is only read where something needs it.
-raw module Selfmaking takes Derivation, Polishing, Comments, Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, Making, CodeKeys, Printing, Inspecting, Elffile, Pefile, Waves, Sourcing, Dividing, Establishing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, PresentBuffers, Examining, Hosting, Trapping, Arm64Reader
+/// examples of the sources. What stands behind `--` is only read where something needs it. With `--polish` the steps go
+/// through the passes ([Polishing]).
+raw module Selfmaking takes MachineNames, Checkouts, Holdings, Derivation, Polishing, Comments, Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Holdings, Takers, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, Making, CodeKeys, Printing, Inspecting, Elffile, Pefile, Waves, Sourcing, Dividing, Establishing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, PresentBuffers, Examining, Hosting, Trapping, Arm64Reader
 import Arm64Listing
 import Arm64Reader
 import Assembling
@@ -40,8 +41,13 @@ fn command(start: ptr) -> u32 {
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { return 3 }
   var is_asked = true
+  var polishes = false
   for k in 2..length(all) {
     let one = all[k].text
+    if one == polish_switch {
+      polishes = true
+      continue
+    }
     if one == "--" {
       is_asked = false
       continue
@@ -61,17 +67,20 @@ fn command(start: ptr) -> u32 {
   let word = (all[0] else Shell.Path()).text
   let out = (all[1] else Shell.Path()).text
   let crew = Commands.deep_crew(&m)
-  let order = if word == "link" then Making.Order(target = .x64, crew = crew)
+  var order = if word == "link" then Making.Order(target = .x64, crew = crew)
       else if word == "wide" then Making.Order(target = .x64_wide, examples = true, crew = crew)
       else if word == "web" then Making.Order(target = .web, examples = true, crew = crew)
       else if word == "shaders" then Making.Order(target = .x64, examples = true, shaders = true, crew = crew)
       else Making.Order(target = .x64, examples = true, crew = crew)
+  order.polishes = polishes
   let is_made = Making.make(&h, order)
   Shell.say(h.program.messages.used())
   if not is_made { return 4 }
   if word == "link" { map(&m, &h, out) }
   return if m.write(out, h.image, true) then 0 else 5
 }
+
+const polish_switch: [u8] = "--polish"
 
 // Writes where each function of the program lies, by which a fault or a sample is given its name.
 positional fn map(m: &Shell.Shell, h: &Making.Making, out: [u8]) {

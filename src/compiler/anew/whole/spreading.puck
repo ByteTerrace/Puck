@@ -2,7 +2,8 @@
 /// with a copy of the rows that a body appends to, and nobody writes the module meanwhile. What each body made is
 /// joined in the order of the source ([Made]).
 ///
-/// A core copies the declarations once, and then each body costs what it writes.
+/// A core copies the declarations once, and then each body costs what it writes. What a core worked with is given back
+/// behind the join, which copies all that stays.
 raw module Spreading
 import Arenas
 import Bodywork
@@ -26,8 +27,8 @@ const nowhere: u32 = Core.nowhere
 // The addresses that each arena of a core begins with.
 const first_bytes: u64 = 1 << 24
 
-// The words for the digits of numbers without a type that one item writes.
-const exact_words: u64 = 1 << 18
+/// The words for the digits of numbers without a type that one item writes.
+export const exact_words: u64 = 1 << 18
 
 /// A body that is read apart: the function, and the numbers in its types, which were worked out before.
 export struct Apart { at: u32 = 0 worked: [Subjects.Worked] = [] }
@@ -137,7 +138,7 @@ export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand
   m.core = no_code
   // The digits of the numbers without a type that the declarations have, with room for those of one body.
   let used = m.exacts.pool.used
-  let words: &[u64] = c.s.kept.zeros(exact_words)
+  let words: &[u64] = c.work.zeros(exact_words)
   for k in 0..min(length(words), length(main.s.m.exacts.pool.words)) {
     if k < used { words[k] = main.s.m.exacts.pool.words[k] else { break } }
   }
@@ -252,17 +253,17 @@ positional fn back(c: &Writing.Writer, base: Made.Base) {
 }
 
 /// Reads the bodies [todo] of the module of [c] on the cores of [crew], which take their memory from [by], and joins
-/// what they made in the order of [todo]. The [hands] keep what was made, one for each core, and whoever has them
-/// closes them with the module. Returns `false` if there is no memory.
-export positional fn all(c: &Writing.Writer, todo: [Apart], crew: Crews.Crew, hands: &[Hand], by: &Pages.System) -> bool {
+/// what they made in the order of [todo]. Returns `false` if there is no memory.
+export positional fn all(c: &Writing.Writer, todo: [Apart], crew: Crews.Crew, by: &Pages.System) -> bool {
   if length(todo) > most {
     c.s.stop(c.s.node, "a module has more functions than can be read on several cores")
     return true
   }
   let count: u32 = clamp(length(todo), 0, most)
   if count == 0 { return true }
-  let room: &[Made.Made] = c.s.kept.zeros(count)
-  if length(room) < count { return false }
+  let room: &[Made.Made] = c.work.zeros(count)
+  let hands = hands(&c.work, min(max(crew.cores, 1), count))
+  if length(room) < count or length(hands) == 0 { return false }
   // The threads are waited for here, but what each works with names it, so it lies where those do.
   let words: &[u64] = c.s.kept.zeros(size(Shared) / 8 + 1)
   if length(words) == 0 { return false }
@@ -274,22 +275,29 @@ export positional fn all(c: &Writing.Writer, todo: [Apart], crew: Crews.Crew, ha
   s.made = address(room)
   s.count = count
   let cores = stack(Lists.List(u64))
-  let many = min(max(crew.cores, 1), min(count, u32(min(length(hands), 256))))
-  for k in 0..many {
-    let hand = &hands[k] else { break }
+  for k in 0..length(hands) {
+    let hand = &hands[k]
     hand.shared = address(s)
     c.work.push(&cores, u64(address(hand)))
   }
   Crews.try_run(crew, address(read_some), cores.used())
   let j = stack(Made.Joined)
   Made.begin(&j, &c)
+  var is_whole = true
   for k in 0..count {
     let made = &room[k] else { break }
     // A core without memory left its bodies undone, which is no mistake of theirs.
-    if not made.is_done { return false }
+    if not made.is_done {
+      is_whole = false
+      break
+    }
     Made.join(&c, &j, &made)
   }
-  return true
+  for k in 0..length(hands) {
+    let hand = &hands[k]
+    close(&hand)
+  }
+  return is_whole
 }
 
 /// Gives back the memory of [hand].

@@ -28,6 +28,7 @@ enum Why: u8 {
   open = 9
   through = 10
   behind = 11    /// A secret is written into memory that was shown to all.
+  room = 12      /// A source of memory is asked for room for secrets.
 }
 
 // The mistake that is told of the function: the first one so far.
@@ -469,7 +470,12 @@ positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, o
       }
     }
     element, offset { if hidden(&w, step, 1) { find(&w, at, .address) } }
-    place_at, read_acquire, stack_many, look_up, room, call_at { if any_hidden(&w, step) { find(&w, at, .address) } }
+    place_at, read_acquire, stack_many, look_up, call_at { if any_hidden(&w, step) { find(&w, at, .address) } }
+    room {
+      if any_hidden(&w, step) { find(&w, at, .address) }
+      // What a source hands out may still be held by another name, as public bytes. A raw module answers for that.
+      if not m.is_raw and SecretShapes.behind(&types, step.type, w.given) != 0 { find(&w, at, .room) }
+    }
     load, read { if hidden(&w, step, 0) { find(&w, at, .address) } }
     store, write, write_release, exchange {
       if hidden(&w, step, 0) { find(&w, at, .address) }
@@ -619,6 +625,16 @@ positional fn say(w: &Walk, tree: &Grammar.Tree, book: &Said.Book) {
         at.start,
         at.end,
         "This function decides by `==`, `rank` or `hash` of a type that it leaves open, and the call gives it a secret for that type\nnote: It was checked once for all types, and would ask the secret.\nhelp: Call it with a public type, or write the function for `secret` numbers.",
+        "",
+        "",
+      )
+    }
+    room {
+      book.tell(
+        .SEC05,
+        at.start,
+        at.end,
+        "A source of memory gives no room for secrets\nhelp: Keep secrets in a buffer of `stack(...)` or in memory that the caller hands in: what a source gives may still be read by another name.",
         "",
         "",
       )

@@ -482,7 +482,13 @@ export positional fn wants_member(c: &Writing.Writer, state: &Members, nth: u64)
     let is = c.s.row(part.type).is
     return Settling.wants_whole(&c, node, if is.form == .array then cell_of(&c, part.type) else part.type)
   }
-  if length(state.opens) != 0 and Opens.is_open(&c.s.desk, part.type) { return 0 }
+  if length(state.opens) != 0 and Opens.is_open(&c.s.desk, part.type) {
+    // Where only the number of lanes is open, brackets say it, and the member the type of each lane.
+    let is = c.s.row(part.type).is
+    let inner = if node == nowhere then nowhere else Typing.ungrouped(&c.s, node)
+    if is.form != .plain or inner == nowhere or c.s.kind(inner) != .Group { return 0 }
+    return Operators.spread(&c, part.type, Calling.lanes_in(&c, inner))
+  }
   return Settling.wants_whole(&c, node, part.type)
 }
 

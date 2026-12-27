@@ -101,7 +101,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
   if not Assembling.gather(&m, paths.used(), &sources) { return misused }
   let files = stack(Lists.List(Shell.Path))
   for one in sources.used() {
-    Examining.add(&m, &h, one.path, one.text, one.is_asked)
+    Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked)
     if one.is_asked { m.room.push(&files, Shell.Path(text = one.path)) }
   }
   var out = asked.out

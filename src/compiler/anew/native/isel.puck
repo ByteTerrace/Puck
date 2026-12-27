@@ -715,7 +715,37 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
   s.code.bind(&s.room, done)
 }
 
-// A step of many ways asks for one number after the other.
+// Numbers that lead to one way: those from the start of a run up to that of the next.
+struct Run { start: u32 = 0 goes: u32 = 0 }
+
+// Runs that are still to be told apart, and the label of the code that does.
+struct Stretch { low: u32 = 0 high: u32 = 0 at: u32 = 0 }
+
+// Goes to the way of the number [k] of [size] bytes by halving [runs], so it asks as often as their count has bits.
+positional fn search(w: &Work, k: Lir.Arg, size: u8, runs: [Run]) {
+  let s = &w.s
+  let waiting = stack(Lists.List(Stretch))
+  s.room.push(&waiting, Stretch(high = wrap(u32(length(runs))), at = Lir.none_such))
+  while waiting.count != 0 bound greatest(u32) {
+    let last: u32 = sat(waiting.count - 1)
+    let one = waiting.used()[last] else { break }
+    waiting.truncate(last)
+    if one.at != Lir.none_such { s.code.bind(&s.room, one.at) }
+    var low = one.low
+    var high = one.high
+    while sat(high - low) > 1 bound 32 {
+      let middle = low + (high - low) / 2
+      let under = s.code.label()
+      s.code.compare(&s.room, size, k, Lir.number((runs[middle] else Run()).start))
+      s.code.jump_if(&s.room, .below, under)
+      s.room.push(&waiting, Stretch(low = low, high = middle, at = under))
+      low = middle
+    }
+    s.code.jump(&s.room, (runs[low] else Run()).goes)
+  }
+}
+
+// A step of many ways goes to its way by the number.
 positional fn ways(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deepest bound most_calls {
   let s = &w.s
   let k = s.body.reads(step)[0] else 0
@@ -726,25 +756,35 @@ positional fn ways(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deep
   inner.targets = Spans.since(at = first, end = s.leaves.count)
   let list = step.extra.of(s.body.numbers) else []
   let done = s.code.label()
+  // A label for each way. The last one takes what no number names, if it is the way for that.
+  let labels = stack(Lists.List(u32))
+  var fallback = done
   var region = step.region
+  while region != 0 bound greatest(u32) {
+    let own = s.body.regions[region] else { break }
+    let label = s.code.label()
+    s.room.push(&labels, label)
+    if own.beside == 0 and region == step.other { fallback = label }
+    region = Pir.next_region(step, region, own)
+  }
+  let runs = stack(Lists.List(Run))
+  var last = Lir.none_such
+  for j in 0..length(list) {
+    let way = list[j] else { break }
+    let goes = labels.used()[way] else fallback
+    if goes == last { continue }
+    s.room.push(&runs, Run(start = wrap(u32(j)), goes = goes))
+    last = goes
+  }
+  if last != fallback { s.room.push(&runs, Run(start = wrap(u32(length(list))), goes = fallback)) }
+  w.search(s.leaf(k, 0), Leaves.size_of(kind), runs.used())
+  region = step.region
   var nth: u32 = 0
   while region != 0 bound greatest(u32) {
     let own = s.body.regions[region] else { break }
-    let next = s.code.label()
-    if own.beside != 0 or region != step.other {
-      // All numbers that lead here, one comparison for each.
-      let here = s.code.label()
-      for j in 0..length(list) {
-        if list[j] != nth { continue }
-        s.code.compare(&s.room, Leaves.size_of(kind), s.leaf(k, 0), Lir.number(j))
-        s.code.jump_if(&s.room, .equal, here)
-      }
-      s.code.jump(&s.room, next)
-      s.code.bind(&s.room, here)
-    }
+    s.code.bind(&s.room, labels.used()[nth] else done)
     w.region(&m, region, inner)
     s.code.jump(&s.room, done)
-    s.code.bind(&s.room, next)
     region = Pir.next_region(step, region, own)
     nth = wrap(nth + 1)
   }
