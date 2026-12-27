@@ -1,0 +1,23 @@
+/// Vectors whose lanes come from one or two others, moved about: in another order, some twice, or four in a row of two
+/// vectors behind each other. One instruction does most of these. One order here has none, and one is what it was.
+module LanesMovedAbout
+fn halves(v: u32x4) -> u32x4 { return (v.z, v.w, v.z, v.w) }
+fn turned(v: i32x4) -> i32x4 { return (v.w, v.x, v.y, v.z) }
+fn beside_1(a: u32x4, b: u32x4) -> u32x4 { return (a.y, a.z, a.w, b.x) }
+fn beside_3(a: u32x4, b: u32x4) -> u32x4 { return (a.w, b.x, b.y, b.z) }
+fn mixed(a: u32x4, b: u32x4) -> u32x4 { return (a.w, b.x, a.y, b.z) }
+fn whole(v: u32x4) -> u32x4 { return (v.x, v.y, v.z, v.w) }
+fn long(v: u64x4) -> u64x4 { return (v.w, v.x, v.x, v.y) }
+fn signs(a: i64x4) -> i64x4 { return (a.y, a.x, a.w, a.z) }
+property(x: u32, y: u32, z: u32, w: u32, m: u32, n: u32) {
+  let a: u32x4 = (x, y, z, w)
+  let b: u32x4 = (m, n, wrap(x + 1), wrap(y * 3))
+  halves(v = a) == (z, w, z, w)
+  beside_1(a = a, b = b) == (y, z, w, m)
+  beside_3(a = a, b = b) == (w, m, n, wrap(x + 1))
+  mixed(a = a, b = b) == (w, m, y, wrap(x + 1))
+  whole(v = a) == a
+}
+property(x: i32, y: i32, z: i32, w: i32) { turned(v = (x, y, z, w)) == (w, x, y, z) }
+property(x: u64, y: u64, z: u64, w: u64) { long(v = (x, y, z, w)) == (w, x, x, y) }
+property(x: i64, y: i64, z: i64, w: i64) { signs(a = (x, y, z, w)) == (y, x, w, z) }

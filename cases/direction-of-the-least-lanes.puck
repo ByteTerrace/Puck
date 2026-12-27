@@ -1,0 +1,9 @@
+/// Four lanes of the least `unit64`: the sum of their squares is 2^128, which two words do not have.
+module DirectionOfTheLeastLanes
+
+fn lane(v: unit64x4, at: u32 in 0..=3) -> unit64 { return unit_vector(v)[at] }
+
+example {
+  lane(v = (-2, -2, -2, -2), at = 0) == -0.5
+  lane(v = (-2, -2, -2, -2), at = 3) == -0.5
+}

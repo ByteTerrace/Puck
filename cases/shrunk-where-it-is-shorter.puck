@@ -1,0 +1,11 @@
+/// A function that gives back the block that it was handed or a shorter one in its place. What it gives is there on
+/// either way, and was refused as released by the call that made it (E019).
+module ShrunkWhereItIsShorter
+import Growable
+import Heaps
+
+fn shorter(kept: &Heaps.Heap) -> u32 {
+  let block = room([u32; 9], &kept.source) else { return 1000 }
+  let few = Growable.shrink_room(block = block, count = 2, from = &kept.source)
+  return few[0] else 7
+}

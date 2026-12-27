@@ -1,0 +1,9 @@
+/// A function that calls itself is handed counts that no source names. Its own `calls` and `depth` stay apart from them.
+module HiddenNames
+
+fn walk(depth: u32, calls: u32) -> u32 depth 8 bound 64 {
+  if depth == 0 { return calls }
+  return walk(depth = depth - 1, calls = sat(calls + 1))
+}
+
+example { walk(depth = 4, calls = 1) == 5 }

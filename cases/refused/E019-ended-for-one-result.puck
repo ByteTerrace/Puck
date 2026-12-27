@@ -1,0 +1,36 @@
+/// The other side of `cases/ended-for-one-result.puck`: who reads for the other result, or asks for none.
+module ReadForTheOther
+import Arenas
+
+struct Desk { arena: Arenas.Arena text: [u8] other: [u8] }
+
+fn fill(d: &Desk) { d.text = room([u8; 4], &d.arena.source) else { return } }
+
+fn may(d: &Desk, n: u32) -> bool {
+  if n == 3 {
+    d.arena.reset(0)
+    return false
+  }
+  return true
+}
+
+fn tries(d: &Desk, n: u32) -> bool {
+  if not may(d = &d, n = n) { return false }
+  d.other = "a"
+  return true
+}
+
+fn for_the_other(d: &Desk, n: u32) -> u8 {
+  if not tries(d = &d, n = n) { return d.text[0] else 0 }  // says E019
+  return 0
+}
+
+fn unasked(d: &Desk, n: u32) -> u8 {
+  let _ = tries(d = &d, n = n)
+  return d.text[0] else 0  // says E019
+}
+
+fn in_turns(d: &Desk, n: u32) -> u8 {
+  for k in 0..n { if not tries(d = &d, n = k) { continue } }
+  return d.text[0] else 0  // says E019
+}

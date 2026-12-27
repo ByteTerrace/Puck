@@ -1,0 +1,15 @@
+/// How many bits of an array a seat uses is of its layout, so the digest says it (`spec/layout.md` §4).
+module LayoutsCountUsedBits
+
+struct Pad { keys: [u8; 1] bits 1 b: [u32; 2] bits 40 }
+struct More { keys: [u8; 1] bits 2 b: [u32; 2] bits 40 }
+
+const pad: [u8; 32] = layout(Pad)
+const more: [u8; 32] = layout(More)
+
+fn front(a: [u8]) -> u64 {
+  return u64(a[0] else 0) + u64(a[1] else 0) * 256 + u64(a[2] else 0) * 65536 + u64(a[3] else 0) * 16777216
+}
+
+example { front(a = pad) == 198588580 }
+example { front(a = more) != 198588580 }

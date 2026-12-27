@@ -1,0 +1,10 @@
+// What calls something of shaders is one for them, whichever of its calls that is.
+module Refused
+fn plain(x: u32) -> u32 { return x }
+fn whole(x: float32) -> i32 { return sat(floor(x)) }
+fn first(x: float32) -> i32 { return wrap(i32(plain(x = 3)) + whole(x = x)) }
+fn second(x: float32) -> i32 { return wrap(whole(x = x) + i32(plain(x = 3))) }
+fn third(x: float32) -> i32 { return first(x = x) }
+example { first(x = 0.5float32) == 3 }  // says E003
+example { second(x = 0.5float32) == 3 }  // says E003
+example { third(x = 0.5float32) == 3 }  // says E003

@@ -1,0 +1,5 @@
+// Without a product the lanes of a `unit64` and of a `fixed64` do not add.
+module LanesOfTwoUnits
+
+// says T001
+positional fn sum(a: fixed64, u: unit64, w: unit64) -> fixed64 { return ((a, a) + (u, w)).x }
