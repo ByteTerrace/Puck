@@ -2532,7 +2532,7 @@ positional fn collect_questions(node: &State, t: u64, homes: u32) {
     next = at + 1
     let x = &node.worlds[at]
     if x.absent or count == worlds_most { continue }
-    node.turns[count] = Turn(drawn = lot(x.id, t, 0), world = at)
+    node.turns[count] = Turn(drawn = lot(x.id, t, 0, 0), world = at)
     count += 1
   }
   Sorts.sort(items = node.turns[0..count], room = stack([Turn; worlds_most]), less = is_before)
@@ -2709,27 +2709,71 @@ positional fn put_joins(line: &Texts.Writer, node: &State, picks: [Pick]) {
   }
 }
 
-// Shuffles the picks of each function (Fisher and Yates), so that when little is left, no asker always comes first.
-positional fn shuffle(w: &World, picks: &[Pick], t: u64) {
+// Shuffles the picks of each function (Fisher and Yates), so that when little is left, no asker always comes first. What
+// is asked of one function moves nobody at another one, so that looking changes nothing.
+positional fn shuffle(id: [u8; 32], picks: &[Pick], t: u64) {
   var first: u64 = 0       // Where the picks of this function begin.
   for i in 1..length(picks) {
     if picks[i].answer != picks[i - 1].answer { first = i }
-    let place = i - min(lot(w.id, t, i) % (i - min(first, i) + 1), i)
+    let nth = i - min(first, i)
+    if nth == 0 { continue }
+    let place = i - min(lot(id, t, u32(min(nth, greatest(u32))), picks[i].answer) % (nth + 1), i)
     let held = picks[i]
     picks[i] = picks[place]
     picks[place] = held
   }
 }
 
-// Draws a number for tick t from the id of a world. Every tick draws anew.
-positional fn lot(id: [u8; 32], t: u64, n: u64) -> u64 {
+// Draws a number for tick t from the id of a world, for the place nth of what is asked of a function. Every tick draws anew.
+positional fn lot(id: [u8; 32], t: u64, nth: u32, function: u32) -> u64 {
   let text = stack([u8; 48])
   let drawn = stack([u8; Xxh128.digest_bytes])
   Views.copy(to = text, from = id)
   store(u64, text[32..], t)
-  store(u64, text[40..], n)
+  store(u32, text[40..], nth)
+  store(u32, text[44..], function)
   Xxh128.hash(data = text, out = drawn)
   return load(u64, drawn)
+}
+
+// Fills picks with questions of [counts] askers of each function, and shuffles them.
+fn deal(counts: [u32], picks: &[Pick], t: u64) -> u64 {
+  var all: u64 = 0
+  for function in 0..length(counts) bound 16 {
+    for asker in 0..counts[function] bound 16 {
+      let to = &picks[all] else { return 0 }
+      to.answer = u32(function)
+      to.asker = asker
+      sat(all += 1)
+    }
+  }
+  if let own = picks[0..all] { shuffle(stack([u8; 32]), &own, t) }
+  return all
+}
+
+// However many ask one function, the askers of the next one come in the same order.
+property(others: u32 in 0..=16, t: u64) {
+  let one = stack([Pick; 32])
+  let two = stack([Pick; 32])
+  deal(counts = [1, 6], picks = &one, t = t) == 7
+  deal(counts = [others, 6], picks = &two, t = t) == others + 6
+  for i in 0..6 {
+    let own = two[others + i] else { return false }
+    own.asker == one[1 + i].asker
+  }
+}
+
+// Two functions with as many askers do not have them in the same order in every tick, and no asker always comes first.
+example {
+  let picks = stack([Pick; 8])
+  var is_other: u32 = 0
+  var is_first: u32 = 0
+  for t in 1u64..=64 {
+    deal(counts = [2, 2], picks = &picks, t = t) == 4
+    if picks[0].asker != picks[2].asker { is_other += 1 }
+    if picks[0].asker == 0 { is_first += 1 }
+  }
+  is_other > 16 and is_other < 48 and is_first > 16 and is_first < 48
 }
 
 // Appends the questions of picks in the order in which they are to be decided.
@@ -2868,7 +2912,7 @@ positional fn seal(host: Host, node: &State, w: &World) {
     put_samples(&line, &node, &p, state)
     let picks = if node.asked.contains(w.index) then k.waiting(node.instants) else k.picks[0..0]
     put_joins(&line, &node, picks)
-    w.shuffle(picks, t)
+    shuffle(w.id, picks, t)
     put_questions(&line, &node, &p, picks)
     put_answers(&line, &node, &w)
   }
