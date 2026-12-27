@@ -41,6 +41,7 @@ import Shell
 import StorePaths
 import Supplies
 import Systems
+import Terminal
 import Texts
 import Usage
 import Views
@@ -682,6 +683,16 @@ positional fn add_number(m: &Shell.Shell, p: &Play, word: [u8], number: u64) {
 
 // How many bytes the log of the store has.
 positional fn heard(m: &Shell.Shell, root: [u8]) -> [u8] { return m.read(m.room.joined([root, "/log.txt"])) else "" }
+
+// Where in the log a run begins whose host starts when that has [length] bytes: a host puts a long one aside and begins
+// it anew (`spec/release.md`).
+positional fn begins_at(length: u64) -> u64 { return if length > Terminal.log_aside then 0 else length }
+
+example {
+  begins_at(0) == 0
+  begins_at(131072) == 131072
+  begins_at(131073) == 0
+}
 
 // Reads from the log which plans the worlds have taken, and keeps their names in the folder `w`.
 positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Builds.World]) -> u64 {
@@ -1401,7 +1412,8 @@ positional fn play_in(
   if o.owner != 0 and not Os.follow_owner(bond = o.owner) {
     return Workspace.refuse(first = "cannot start a thread", second = "", third = "")
   }
-  let begun = length(heard(&m, p.root))
+  let there = length(heard(&m, p.root))
+  let begun = if o.joins then there else begins_at(there)
   var from = if o.joins then min(p.from, begun) else begun
   // What stays from one edit to the next lies in an arena of its own, so that all else an edit took is given back.
   let kept = stack(Supplies.Supply)
@@ -1508,7 +1520,9 @@ positional fn play_in(
   if p.said != 0 { Os.close(file = p.said) }
   if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
   let log = heard(&m, p.root)[begun..] else ""
-  let is_held = hold(&m, &p, log, o.quiet, &told)
+  // How many states the replay has to come to. A run that was told to end before it is not held to that.
+  let most = if o.ticks == 0 and asked_at == 0 and p.code == 0 then states_in(o.bytes) else 0
+  let is_held = hold(&m, &p, log, o.quiet, most, &told)
   // Nobody watches a run of so many ticks, so its code says that a world did not come to them.
   let stopped = if o.ticks == 0 then "" else stopped_in(log)
   if stopped != "" and not o.quiet { Shell.warn(m.room.joined(["puckc: ", stopped, "\n"])) }
@@ -1674,12 +1688,31 @@ positional fn fits(
   return true
 }
 
+// How many states the replay [text] says, which is 0 for one in bytes and for none.
+positional fn states_in(text: [u8]) -> u32 {
+  let r = stack(ReplayFiles.Reader)
+  let head = stack(ReplayFiles.Head)
+  if not ReplayFiles.is_text(text) { return 0 }
+  r.open(text)
+  if not r.read_head(&head) { return 0 }
+  let step = stack(ReplayFiles.Step)
+  var said: u32 = 0
+  while r.read_step(&step) bound greatest(u32) { if step.act == .holds { sat(said += 1) } }
+  return said
+}
+
+example {
+  states_in("world a\nseed 1\n5 holds a\n9 holds a 0123456789abcdef0123456789abcdef\n9 end\n") == 2
+  states_in("") == 0
+}
+
 // Says from the log of a run which states are not what its replay says, and what was recorded, and puts a line for each
-// behind [told]. Returns whether all states are as it says.
-positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, told: &Lists.List(u8)) -> bool {
+// behind [told]. Returns whether all states are as it says, and whether the log has the [most] that it says.
+positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, most: u32, told: &Lists.List(u8)) -> bool {
   let rest = stack(Texts.Cursor(rest = log))
   var differ: u32 = 0
   var same: u32 = 0
+  var come: u32 = 0
   while length(rest.rest) > 0 bound greatest(u32) {
     let line = rest.read_part('\n')
     if not Texts.starts_with(text = line, front = "world ") { continue }
@@ -1698,6 +1731,7 @@ positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, told: &Lis
     let tick = Texts.nth_part(said, ' ', 2)
     let now = Texts.nth_part(said, ' ', 8)[0..32] else { continue }
     m.room.push_all(&told, m.room.joined(["held ", name, " ", tick, " ", now, "\n"]))
+    sat(come += 1)
     if Texts.ends_with(text = said, end = "as that says") {
       wrap(same += 1)
       continue
@@ -1715,7 +1749,16 @@ positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, told: &Lis
     }
     wrap(differ += 1)
   }
-  return differ == 0
+  if come < most {
+    Shell.warn(m.room.joined([
+      "puckc: the replay asks for ",
+      m.room.decimal(most),
+      " states, and the log of the run has ",
+      m.room.decimal(come),
+      "\n"
+    ]))
+  }
+  return differ == 0 and come >= most
 }
 
 // The digest of the last checkpoint of the world [name] that the log tells of, or nothing. The entries of the index name
