@@ -579,6 +579,18 @@ That takes as long for each instruction, and nothing for a block without secrets
 A note changes no number, so what is refused only then is a fault of `puckc`. It is for changes of the checker, and
 before a merge.
 
+## Random hands
+
+`puckc hand <world>` writes what a random player does as a replay. Each `--seed` is one, and `--mood` says how wild it
+is: `calm`, `eager` or `frantic` ([Hands](../std/trials/hands.puck)). With `--watch <Module.field>` it plays the world
+with `--seeds` of them, from their reports through the drivers and the seat, and names each after which that field is
+not what it is without anybody. `--world a+b` names the worlds of a folder that has several, which `--watch` finds by
+itself. So give a world one field with its first fault. The replays of these stay in `out/hand`, and the command leaves
+with 1:
+
+    puckc hand worlds/stroll --watch Stroll.fault --mood eager --seeds 40
+    puckc run worlds/stroll --fresh --replay out/hand/stroll/eager-23.replay
+
 ## What a save does again
 
 `run` and `serve` keep the [session](../compiler/sessions.puck) of the last save. The next one takes
