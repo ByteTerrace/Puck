@@ -73,6 +73,27 @@ export struct Subject {
   beside: [Beside]               /// The files beside the source, which its constants can name,
   filed: Lists.List([u8])        /// the constants that were written for those of this reading ([Filed]),
   named: Lists.List(u32)         /// and the types that have a name then, those of [derived_types] first.
+  notes: &[Noted]                /// One for each node, for whoever asks what the names stand for, or none.
+}
+
+/// What the tree alone does not say of a node in a body: the type of what it gives, or of what a dot in front of it
+/// stands for, and of a call the function by its module and its name, and whether it can change its first parameter. The
+/// numbers are the same in every module.
+export struct Noted { type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false }
+
+/// Notes that the node [node] gives a value of [type], for whoever asks. What is read again says it
+/// again, and what knows no type leaves the one that was known.
+export positional fn note(s: &Subject, node: u32, type: u32) {
+  if type != 0 and type != s.desk.unknown { if let one = &s.notes[node] { one.type = type } }
+}
+
+/// Notes that the call [node] is one of [f].
+export positional fn note_call(s: &Subject, node: u32, f: Modules.Function) {
+  let one = &s.notes[node] else { return }
+  let first = s.row(s.param_of(f, 0).type).is
+  one.home = f.home
+  one.name = f.name
+  one.changes = if first.form == .reference then first.marks & .one == .none else first.marks & .writes != .none
 }
 
 /// A file that lies beside a source, by the name that a `file(..)` in that gives. One that is named and not there has

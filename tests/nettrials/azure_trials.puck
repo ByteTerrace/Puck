@@ -449,9 +449,11 @@ positional fn kept_user(r: &TrialRuns.Run) {
   let counts = stack([u64; 4])
   for run in 0..4 {
     let j = &TrialRuns.new_job(&r)[0] else { return }
+    // Each start of the program knows only what the file kept.
+    let user = stack(Credentials.Credential)
     let is_in = Credentials.keep_in(&j, path, is_open)
-        and Entra.device_code(&j, &who, EntraStand.tenant, EntraStand.public_client, &options)
-        and gets_in(&r, &j, &who)
+        and Entra.device_code(&j, &user, EntraStand.tenant, EntraStand.public_client, &options)
+        and gets_in(&r, &j, &user)
     counts[run] = TrialRuns.count(&r, by_code)
     if run == 0 {
       let sealed = j.file(path, 1 << 20) else ""
@@ -462,7 +464,7 @@ positional fn kept_user(r: &TrialRuns.Run) {
       TrialRuns.step(&r, &j, 90000)
     } else if run == 2 {
       TrialRuns.works(&r, &j, "and goes on with the refresh token a day later", is_in and counts[2] == counts[0])
-      TrialRuns.works(&r, &j, "then the user signs out", Entra.sign_out(&j, &who))
+      TrialRuns.works(&r, &j, "then the user signs out", Entra.sign_out(&j, &user))
     } else {
       TrialRuns.works(&r, &j, "and the start after that asks again", is_in and counts[3] > counts[0])
     }
@@ -542,6 +544,9 @@ positional fn on_behalf(r: &TrialRuns.Run) {
   var is_linked = true
   for text in tokens_of {
     j.begin()
+    // What it held lay in the memory of the turn before, and a turn that fails gives it nothing new.
+    let nobody = stack(Credentials.Credential)
+    first = nobody
     let box = stack(Storage.Box)
     is_linked = is_linked
         and Entra.on_behalf_of(&j, &first, &app, Secrets.lying(text), &options)
