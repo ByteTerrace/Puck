@@ -1,0 +1,383 @@
+/// The cars of the train: where their axles and their couplers are, for the ticks, and what they are built of, for the
+/// picture. A place in a car counts from the middle of its frame: x ahead, y to the right, z up, in metres.
+module Cars
+
+/// The number of a kind is its place in the tables below, its note, and its colour on an arch.
+export enum Kind: u32 {
+  head = 0       /// Where the driver sits. It is always part of the train.
+  kettle = 1     /// A small reactor, which drives the others uphill.
+  fernery = 2    /// A garden under glass. Flowers come up in its tracks.
+  slosh = 3      /// Water. It goes on when the car stops, and with it twice as many flowers come up.
+  ear = 4        /// Listens for cars that are lost, however far they are.
+  pipes = 5      /// Plays every note of the train once more, higher.
+  lamp = 6       /// A lighthouse for the night.
+  flea = 7       /// Jumps, and has its neighbours jump higher.
+  bunks = 8      /// Beds for those who wait in the desert.
+}
+export const kinds: u32 = 9
+
+/// How far the outer axles are from the middle, and the ends of the couplers.
+export positional fn axle(kind: Kind) -> fixed64 in 3..=4 { return if kind == .head then 4 else 3.2 }
+export positional fn tip(kind: Kind) -> fixed64 in 5..=7 { return if kind == .head then 6.3 else 5.3 }
+/// How many wheels it has: two on each axle, the right one first.
+export positional fn wheels(kind: Kind) -> u32 in 4..=6 { return if kind == .head then 6 else 4 }
+/// How far wheel [k] is ahead of the middle.
+export positional fn wheel_ahead(kind: Kind, k: u32) -> fixed64 in -4..=4 {
+  if kind != .head { return if k < 2 then 3.2 else -3.2 }
+  return if k < 2 then 4 else if k < 4 then 0 else -4
+}
+export const track: fixed64 = 2.3            /// How far a wheel is from the middle line,
+export const tyre: fixed64 = 1.5             /// and its radius.
+export const gap: fixed64 = 0.7              /// Between two couplers.
+
+// ---- What the picture knows
+
+/// What something is painted with. From `glows` on it gives light of its own.
+export const cream: u32 = 0
+export const steel: u32 = 1
+export const dark: u32 = 2
+export const own: u32 = 3            /// The colour of the kind,
+export const brass: u32 = 4
+export const leaf: u32 = 5
+export const petal: u32 = 6
+export const pane: u32 = 7           /// a window by day,
+export const water: u32 = 8
+export const glass: u32 = 9          /// and what one looks through.
+export const glows: u32 = 10         /// The colour of the kind, bright when its note is played.
+export const warm: u32 = 11          /// A lamp, or a window with somebody at home.
+
+/// The colour of each kind.
+export positional fn colour(kind: u32) -> float32x3 {
+  return match kind {
+    0 { (0.81, 0.45, 0.055) }
+    1 { (0.7, 0.105, 0.045) }
+    2 { (0.17, 0.48, 0.21) }
+    3 { (0.08, 0.47, 0.54) }
+    4 { (0.8, 0.2, 0.27) }
+    5 { (0.25, 0.12, 0.42) }
+    6 { (0.82, 0.69, 0.42) }
+    7 { (0.46, 0.6, 0.08) }
+    else { (0.075, 0.19, 0.42) }
+  }
+}
+
+/// How a part moves.
+export const still: u32 = 0
+export const turns: u32 = 1          /// It goes round on the spot,
+export const listens: u32 = 2        /// it turns to a place,
+export const breathes: u32 = 3       /// or it swells with the note of its car.
+
+/// A box with its corners cut off: its middle, half of its size, how much of the length and the width is left on top,
+/// its paint, and how it moves.
+export positional struct Box {
+  at: float32x3
+  half: float32x3
+  top: float32x2 = (1, 1)
+  paint: u32 = 0
+  moves: u32 = 0
+}
+/// A round thing along x (0), y (1) or z (2): its middle, half of its length, the radius at both ends, its paint, its
+/// shape and how it moves. The shapes are a barrel (0), a dome (1), a ball (2) and a dish (3).
+export positional struct Round {
+  at: float32x3
+  half: float32
+  radius: float32x2
+  along: u32 = 2
+  paint: u32 = 0
+  shape: u32 = 0
+  moves: u32 = 0
+}
+
+/// The frame that every car has.
+export const frame_boxes: u32 = 6
+export const frame: [Box; frame_boxes] = [
+  Box((0, 0, 0), (4.5, 0.62, 0.36), (1, 0.8), dark),
+  Box((3.2, 0, 0), (0.5, 1.3, 0.3), (0.8, 1), steel),
+  Box((-3.2, 0, 0), (0.5, 1.3, 0.3), (0.8, 1), steel),
+  Box((0, 0, 0.52), (4.5, 1.55, 0.14), (0.98, 0.94), cream),
+  Box((4.55, 0, 0.02), (0.3, 0.8, 0.34), (0.7, 0.8), own),
+  Box((-4.55, 0, 0.02), (0.3, 0.8, 0.34), (0.7, 0.8), own)
+]
+
+/// So many boxes and round things can a car have beyond its frame.
+export const boxes_each: u32 = 14
+export const rounds_each: u32 = 14
+// What is not there.
+const no_box: Box = Box((0, 0, 0), (0, 0, 0))
+const no_round: Round = Round((0, 0, 0), 0, (0, 0))
+
+export const boxes: [Box; kinds * boxes_each] = [
+  // Head: a wedge with one long window.
+  Box((-0.6, 0, 1.25), (4.7, 1.75, 0.6), (0.97, 0.9), own),
+  Box((4.6, 0, 0.95), (1.2, 1.5, 0.5), (0.55, 0.8), cream),
+  Box((2.5, 0, 2.35), (2.1, 1.55, 0.55), (0.62, 0.8), dark),
+  Box((2.0, 0, 3.0), (1.5, 1.35, 0.14), (0.9, 0.85), cream),
+  Box((2.72, 0, 2.3), (2.05, 1.6, 0.3), (0.8, 0.9), pane),
+  Box((-2.5, 0, 2.3), (2.3, 1.45, 0.5), (0.85, 0.7), cream),
+  Box((-3.6, 1.2, 2.9), (0.9, 0.12, 0.55), (0.5, 1), own),
+  Box((-3.6, -1.2, 2.9), (0.9, 0.12, 0.55), (0.5, 1), own),
+  Box((5.25, 1.0, 1.35), (0.5, 0.32, 0.2), (0.8, 0.8), warm),
+  Box((5.25, -1.0, 1.35), (0.5, 0.32, 0.2), (0.8, 0.8), warm),
+  Box((-0.6, 1.76, 1.25), (3.6, 0.06, 0.1), (1, 1), glows),
+  Box((-0.6, -1.76, 1.25), (3.6, 0.06, 0.1), (1, 1), glows),
+  Box((-5.2, 0, 1.2), (0.3, 1.2, 0.45), (0.8, 0.8), steel),
+  Box((1.0, 0, 3.3), (0.3, 0.9, 0.12), (0.8, 0.9), warm),
+  // Kettle.
+  Box((2.9, 0, 1.3), (1.1, 1.45, 0.65), (0.8, 0.85), own),
+  Box((-2.9, 0, 1.3), (1.1, 1.45, 0.65), (0.8, 0.85), own),
+  Box((0, 1.75, 2.1), (1.5, 0.12, 0.95), (0.5, 1), cream),
+  Box((0, -1.75, 2.1), (1.5, 0.12, 0.95), (0.5, 1), cream),
+  Box((0.9, 1.95, 2.1), (0.12, 0.18, 0.7), (1, 1), dark),
+  Box((-0.9, 1.95, 2.1), (0.12, 0.18, 0.7), (1, 1), dark),
+  Box((0.9, -1.95, 2.1), (0.12, 0.18, 0.7), (1, 1), dark),
+  Box((-0.9, -1.95, 2.1), (0.12, 0.18, 0.7), (1, 1), dark),
+  Box((3.7, 0, 2.05), (0.2, 0.9, 0.14), (1, 1), warm),
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  // Fernery: a trough, and earth in it.
+  Box((0, 0, 1.0), (4.2, 1.8, 0.42), (1.02, 1.06), own),
+  Box((0, 0, 1.44), (3.9, 1.6, 0.08), (0.95, 0.9), dark),
+  Box((4.0, 0, 1.75), (0.16, 1.7, 0.5), (1, 0.7), cream),
+  Box((-4.0, 0, 1.75), (0.16, 1.7, 0.5), (1, 0.7), cream),
+  Box((0, 0, 3.12), (3.7, 0.1, 0.08), (1, 1), cream),
+  Box((2.2, 0.8, 1.9), (0.5, 0.5, 0.4), (0.3, 0.3), leaf, breathes),
+  Box((-2.0, -0.7, 1.9), (0.6, 0.5, 0.45), (0.3, 0.3), leaf, breathes),
+  Box((0, 1.86, 1.0), (3.0, 0.06, 0.1), (1, 1), glows),
+  Box((0, -1.86, 1.0), (3.0, 0.06, 0.1), (1, 1), glows),
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  // Slosh: what the tank lies in.
+  Box((2.6, 0, 1.0), (0.3, 1.7, 0.5), (1, 0.75), own),
+  Box((-2.6, 0, 1.0), (0.3, 1.7, 0.5), (1, 0.75), own),
+  Box((0, 0, 0.85), (2.4, 1.2, 0.2), (1, 0.8), steel),
+  Box((0, 0, 3.72), (1.2, 0.5, 0.1), (0.9, 0.8), cream),
+  Box((3.95, 0, 1.4), (0.35, 0.9, 0.7), (0.8, 0.8), cream),
+  Box((-3.95, 0, 1.4), (0.35, 0.9, 0.7), (0.8, 0.8), cream),
+  Box((3.95, 0.95, 1.4), (0.12, 0.08, 0.5), (1, 1), glows),
+  Box((-3.95, -0.95, 1.4), (0.12, 0.08, 0.5), (1, 1), glows),
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  // Ear.
+  Box((0, 0, 1.2), (2.6, 1.6, 0.55), (0.7, 0.75), own),
+  Box((-3.3, 0, 1.2), (0.9, 1.3, 0.5), (0.85, 0.85), cream),
+  Box((3.3, 0, 1.2), (0.9, 1.3, 0.5), (0.85, 0.85), cream),
+  Box((3.6, 0, 1.85), (0.3, 0.8, 0.16), (1, 1), glows),
+  Box((-3.6, 0, 1.85), (0.3, 0.8, 0.16), (1, 1), glows),
+  Box((0, 1.62, 1.2), (1.4, 0.06, 0.2), (1, 1), pane),
+  Box((0, -1.62, 1.2), (1.4, 0.06, 0.2), (1, 1), pane),
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  // Pipes: a chest with bellows.
+  Box((0, 0, 1.15), (4.1, 1.6, 0.5), (0.98, 0.85), own),
+  Box((0, 1.3, 1.95), (3.7, 0.12, 0.32), (1, 1), cream),
+  Box((0, -1.3, 1.95), (3.7, 0.12, 0.32), (1, 1), cream),
+  Box((-3.6, 0, 2.2), (0.5, 0.95, 0.6), (0.8, 0.8), dark, breathes),
+  Box((0, 1.62, 1.15), (3.3, 0.06, 0.12), (1, 1), glows),
+  Box((0, -1.62, 1.15), (3.3, 0.06, 0.12), (1, 1), glows),
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  // Lamp: the house of the keeper, and the light.
+  Box((-2.4, 0, 1.5), (1.7, 1.5, 0.85), (0.9, 0.9), cream),
+  Box((-2.4, 0, 2.55), (1.8, 1.6, 0.22), (0.6, 0.3), dark),
+  Box((-2.4, 1.44, 1.55), (0.5, 0.06, 0.32), (1, 1), warm),
+  Box((-2.4, -1.44, 1.55), (0.5, 0.06, 0.32), (1, 1), warm),
+  Box((1.4, 0, 1.0), (2.2, 1.5, 0.35), (0.8, 0.8), steel),
+  Box((1.4, 0, 6.55), (0.36, 0.7, 0.4), (1, 1), warm, turns),
+  Box((3.9, 0, 1.0), (0.3, 1.0, 0.3), (0.8, 0.8), glows),
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  // Flea: it crouches between two jets.
+  Box((0, 0, 1.45), (3.0, 1.0, 0.75), (0.6, 0.7), own),
+  Box((0, 0, 2.3), (1.6, 0.6, 0.25), (0.6, 0.5), cream),
+  Box((3.5, 0, 1.1), (0.7, 1.2, 0.4), (0.6, 0.8), cream),
+  Box((-3.5, 0, 1.1), (0.7, 1.2, 0.4), (0.6, 0.8), cream),
+  Box((-2.4, 0, 2.7), (0.8, 0.1, 0.7), (0.4, 1), own),
+  Box((1.9, 0.55, 2.1), (0.25, 0.25, 0.2), (0.8, 0.8), warm),
+  Box((1.9, -0.55, 2.1), (0.25, 0.25, 0.2), (0.8, 0.8), warm),
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  no_box,
+  // Bunks: two storeys, stacked by somebody in a hurry.
+  Box((0.2, 0, 1.6), (4.0, 1.75, 0.95), (0.99, 0.97), own),
+  Box((-0.7, 0.1, 3.2), (2.8, 1.6, 0.7), (0.98, 0.95), cream),
+  Box((-0.7, 0.1, 4.05), (3.0, 1.8, 0.2), (0.9, 0.5), dark),
+  Box((2.9, 0, 2.62), (1.2, 1.7, 0.08), (1, 1), steel),
+  Box((2.4, 1.76, 1.75), (0.42, 0.06, 0.32), (1, 1), warm),
+  Box((0.4, 1.76, 1.75), (0.42, 0.06, 0.32), (1, 1), warm),
+  Box((-1.6, 1.76, 1.75), (0.42, 0.06, 0.32), (1, 1), warm),
+  Box((2.4, -1.76, 1.75), (0.42, 0.06, 0.32), (1, 1), warm),
+  Box((0.4, -1.76, 1.75), (0.42, 0.06, 0.32), (1, 1), warm),
+  Box((-1.6, -1.76, 1.75), (0.42, 0.06, 0.32), (1, 1), warm),
+  Box((-0.7, 1.68, 3.25), (1.9, 0.06, 0.24), (1, 1), warm),
+  Box((-0.7, -1.48, 3.25), (1.9, 0.06, 0.24), (1, 1), warm),
+  Box((4.0, 0, 1.3), (0.24, 0.45, 0.6), (1, 1), cream),
+  no_box
+]
+
+export const rounds: [Round; kinds * rounds_each] = [
+  // Head.
+  Round((-1.6, 0.75, 3.05), 0.9, (0.24, 0.2), 0, steel),
+  Round((-1.6, -0.75, 3.05), 0.9, (0.24, 0.2), 0, steel),
+  Round((-4.4, 0.6, 3.2), 0.7, (0.03, 0.02), 2, dark),
+  Round((-4.4, 0.6, 3.95), 0.1, (0.1, 0.1), 2, warm, 2),
+  Round((-5.35, 0.55, 1.9), 0.35, (0.26, 0.34), 0, dark),
+  Round((-5.35, -0.55, 1.9), 0.35, (0.26, 0.34), 0, dark),
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  // Kettle: a heart in a cage, and four chimneys.
+  Round((0, 0, 2.25), 1.4, (1.4, 1.4), 2, glows, 2, breathes),
+  Round((0, 0, 1.0), 0.3, (1.7, 1.45), 2, steel),
+  Round((0, 0, 3.7), 0.2, (1.0, 0.6), 2, steel),
+  Round((0, 0, 2.25), 0.16, (1.62, 1.62), 2, dark),
+  Round((3.0, 0.75, 2.6), 0.75, (0.3, 0.22), 2, cream),
+  Round((3.0, -0.75, 2.6), 0.75, (0.3, 0.22), 2, cream),
+  Round((-3.0, 0.75, 2.6), 0.75, (0.3, 0.22), 2, cream),
+  Round((-3.0, -0.75, 2.6), 0.75, (0.3, 0.22), 2, cream),
+  Round((3.0, 0.75, 3.4), 0.1, (0.3, 0.3), 2, brass),
+  Round((3.0, -0.75, 3.4), 0.1, (0.3, 0.3), 2, brass),
+  Round((-3.0, 0.75, 3.4), 0.1, (0.3, 0.3), 2, brass),
+  Round((-3.0, -0.75, 3.4), 0.1, (0.3, 0.3), 2, brass),
+  no_round,
+  no_round,
+  // Fernery: what grows, and the glass over it.
+  Round((0, 0, 1.45), 3.85, (1.65, 1.65), 0, glass, 1),
+  Round((0.6, -0.3, 1.9), 0.5, (0.07, 0.05), 2, brass),
+  Round((0.6, -0.3, 2.5), 0.45, (0.62, 0.62), 2, leaf, 2, breathes),
+  Round((-1.0, 0.5, 1.8), 0.4, (0.06, 0.05), 2, brass),
+  Round((-1.0, 0.5, 2.3), 0.4, (0.5, 0.5), 2, leaf, 2, breathes),
+  Round((2.0, -0.6, 1.8), 0.22, (0.26, 0.26), 2, petal, 2, breathes),
+  Round((-2.7, 0.7, 1.85), 0.24, (0.28, 0.28), 2, petal, 2, breathes),
+  Round((3.1, 0.2, 1.75), 0.2, (0.22, 0.22), 2, warm, 2, breathes),
+  Round((-0.2, -1.0, 1.75), 0.2, (0.22, 0.22), 2, petal, 2, breathes),
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  // Slosh: the tank is glass, and the water in it is cut off where it ends.
+  Round((0, 0, 2.2), 3.4, (1.5, 1.5), 0, glass),
+  Round((0, 0, 2.2), 3.32, (1.42, 1.42), 0, water),
+  Round((3.4, 0, 2.2), 0.16, (1.58, 1.4), 0, cream),
+  Round((-3.4, 0, 2.2), 0.16, (1.4, 1.58), 0, cream),
+  Round((1.2, 0, 2.2), 0.1, (1.56, 1.56), 0, own),
+  Round((-1.2, 0, 2.2), 0.1, (1.56, 1.56), 0, own),
+  Round((0, 0, 3.95), 0.16, (0.4, 0.34), 2, brass),
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  // Ear.
+  Round((0, 0, 2.3), 0.7, (0.5, 0.3), 2, steel),
+  Round((0.2, 0, 3.5), 0.55, (0.3, 2.0), 0, cream, 3, listens),
+  Round((0.95, 0, 3.5), 0.75, (0.06, 0.04), 0, dark, 0, listens),
+  Round((1.75, 0, 3.5), 0.16, (0.17, 0.17), 0, glows, 2, listens),
+  Round((-3.3, 0, 2.3), 0.6, (0.04, 0.03), 2, dark),
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  // Pipes, from the lowest one to the highest.
+  Round((-2.6, 0.5, 3.5), 2.0, (0.4, 0.4), 2, brass),
+  Round((-1.7, -0.5, 3.3), 1.8, (0.36, 0.36), 2, brass),
+  Round((-0.8, 0.5, 3.1), 1.6, (0.33, 0.33), 2, brass),
+  Round((0.0, -0.5, 2.9), 1.4, (0.3, 0.3), 2, brass),
+  Round((0.8, 0.5, 2.75), 1.25, (0.27, 0.27), 2, brass),
+  Round((1.5, -0.5, 2.6), 1.1, (0.25, 0.25), 2, brass),
+  Round((2.2, 0.5, 2.45), 0.95, (0.22, 0.22), 2, brass),
+  Round((2.8, -0.5, 2.3), 0.8, (0.2, 0.2), 2, brass),
+  Round((-2.6, 0.5, 5.55), 0.12, (0.46, 0.46), 2, glows),
+  Round((-0.8, 0.5, 4.75), 0.1, (0.39, 0.39), 2, glows),
+  Round((0.8, 0.5, 4.05), 0.1, (0.33, 0.33), 2, glows),
+  Round((2.2, 0.5, 3.45), 0.1, (0.28, 0.28), 2, glows),
+  no_round,
+  no_round,
+  // Lamp: striped, as such towers are.
+  Round((1.4, 0, 2.0), 0.7, (1.0, 0.88), 2, cream),
+  Round((1.4, 0, 3.4), 0.7, (0.88, 0.76), 2, petal),
+  Round((1.4, 0, 4.8), 0.7, (0.76, 0.64), 2, cream),
+  Round((1.4, 0, 5.85), 0.12, (1.05, 1.05), 2, dark),
+  Round((1.4, 0, 6.55), 0.58, (0.78, 0.78), 2, glass),
+  Round((1.4, 0, 7.4), 0.35, (0.95, 0.12), 2, dark),
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  // Flea: jets that look down, and springs.
+  Round((1.2, 1.55, 1.5), 0.75, (0.62, 0.42), 2, steel),
+  Round((1.2, -1.55, 1.5), 0.75, (0.62, 0.42), 2, steel),
+  Round((-1.2, 1.55, 1.5), 0.75, (0.62, 0.42), 2, steel),
+  Round((-1.2, -1.55, 1.5), 0.75, (0.62, 0.42), 2, steel),
+  Round((1.2, 1.55, 0.74), 0.06, (0.5, 0.5), 2, glows),
+  Round((1.2, -1.55, 0.74), 0.06, (0.5, 0.5), 2, glows),
+  Round((-1.2, 1.55, 0.74), 0.06, (0.5, 0.5), 2, glows),
+  Round((-1.2, -1.55, 0.74), 0.06, (0.5, 0.5), 2, glows),
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  // Bunks: a chimney, a barrel for the rain that never comes, and a lantern.
+  Round((-2.6, 0.7, 4.7), 0.6, (0.2, 0.2), 2, steel),
+  Round((-2.6, 0.7, 5.35), 0.1, (0.3, 0.26), 2, dark),
+  Round((3.4, 1.0, 3.1), 0.4, (0.42, 0.42), 2, brass),
+  Round((3.7, -1.1, 3.0), 0.35, (0.03, 0.03), 2, dark),
+  Round((3.7, -1.1, 3.45), 0.16, (0.18, 0.18), 2, warm, 2),
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round,
+  no_round
+]

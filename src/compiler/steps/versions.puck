@@ -47,6 +47,7 @@ export struct Versions {
   /// The threads, if somebody lends some. Lowering recurses for each construct that stands in another, up to
   /// `Weaving.most_deep`, which takes more than the stack of `Commands.crew`: lend `Commands.deep_crew`.
   crew: Crews.Crew
+  tells: bool               /// Whether each step says in its mark the node of the source, times 4. Set it before [make].
   by: u64                   // Where memory comes from without them.
   workers: Lists.List(u64)  // The address of each.
   all: Lists.List(Workers.Version)
@@ -290,6 +291,7 @@ positional fn hires(v: &Versions, count: u32) -> u32 {
     let made = &view_from_pointer(&[Workers.Worker], at, 1)[0]
     let by = &system(&v)[0]
     if not Workers.open(&made, v.o.types, v.o.others, v.o.root, &by) { break }
+    made.w.l.c.tells = v.tells
     v.o.room.push(&v.workers, u64(at))
   }
   return min(count, v.workers.count)
@@ -473,11 +475,11 @@ positional fn asks(v: &Versions) {
     for k in 0..want.handed.count {
       var row = t.handed.get(i64(want.handed.at) + i64(k)) else { break }
       row.symbol = Merging.name(&v.o, &t.o.m, row.symbol)
-      row.taken = v.o.room.put_all(&v.lists, row.taken.each(t.types.used()))
+      row.taken = v.o.room.put_all(&v.lists, row.taken.view(t.types.used()) else [])
       v.o.room.push(&v.handings, row)
     }
-    one.handed = Spans.since(at = from, end = v.handings.count)
-    one.threads = v.o.room.put_all(&v.lists, want.threads.each(t.types.used()))
+    one.handed = Spans.between(at = from, end = v.handings.count)
+    one.threads = v.o.room.put_all(&v.lists, want.threads.view(t.types.used()) else [])
     adds(&v, one)
   }
 }

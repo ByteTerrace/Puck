@@ -44,7 +44,7 @@ positional fn read_shape(room: &Supplies.Supply, b: &Readers.Reader) -> WebReade
 positional fn put_types(room: &Supplies.Supply, m: &Pir.Module, letters: [u8]) -> Spans.Span {
   let at = m.types.count
   for letter in letters { room.push(&m.types, WebReader.type_of(letter)) }
-  return Spans.since(at = at, end = m.types.count)
+  return Spans.between(at = at, end = m.types.count)
 }
 
 // The imports: first what the page has for every module, and then the functions that [of] takes from others.

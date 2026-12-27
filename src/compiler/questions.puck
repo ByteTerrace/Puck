@@ -218,7 +218,7 @@ positional fn put_open(
     room.push_all(&t, " part ")
     room.push_number(&t, one.nth)
   }
-  for of in one.of.each(u.operands.used()) {
+  for of in (one.of.view(u.operands.used()) else []) {
     room.push_all(&t, " ")
     if of.kind != .none { room.push_all(&t, Kinds.name(of = of.kind)) }
     put_word(&s, &room, &c, of.word)
@@ -412,9 +412,9 @@ positional fn put_lemmas(
   var next: u64 = u64(count) + more + 1
   var at: u64 = 0
   while at < length(proof) bound nowhere {
-    let own = (Spans.Span(at = wrap(u32(at + 1)), count = proof[at])).of(proof) else { break }
+    let own = (Spans.Span(at = wrap(u32(at + 1)), count = proof[at])).view(proof) else { break }
     at = at + 1 + length(own)
-    let from = Spans.Span(at = wrap(u32(at + 1)), count = proof[at] else 0).of(proof) else { break }
+    let from = Spans.Span(at = wrap(u32(at + 1)), count = proof[at] else 0).view(proof) else { break }
     at = at + 1 + length(from)
     room.push_number(&to, next)
     room.push(&to, ' ')

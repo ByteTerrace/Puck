@@ -1,0 +1,1219 @@
+/// Plays the ticks of a world again, in the interpreter, as the node played them: from its start or from a save, and
+/// with the inputs of a replay in bytes if there is one. [explain] then tells where a byte of its state got what it
+/// holds.
+///
+///     let h = stack(Retracing.History)
+///     if not h.open(&w, &work, &plan, layouts, &identity, until, &by) { ... h.trouble ... }
+///     if h.play_to(until) != .on { ... }
+///     h.explain(tick, at, ..)
+///     h.close()
+///
+/// Of each byte only the last writer is kept. A few whole states lie between, with these, so that a tick can be played
+/// again one step at a time. What a value was made of is read off the steps that lead to it, back to what they load.
+raw module Retracing
+import Arenas
+import Blueprints
+import Grammar
+import Holdings
+import Identities
+import Integers
+import Interpreter
+import Layouts
+import Lists
+import Located
+import Memory
+import Migrations
+import Origins
+import Pages
+import Pir
+import Readers
+import Sourcing
+import Supplies
+import Texts
+import TickEnvs
+import Views
+import Worldmaking
+import Worlds
+
+const nowhere: u32 = Pir.nowhere
+/// The address of the first byte of the arena.
+export const base: u64 = 4096
+// The bytes that the states between may take, and the steps of one call.
+const between: u64 = 32 << 20
+const most_steps: u64 = 1000000000
+// Where an ask and an answer keep what (`spec/input.md` §5).
+const record_at: u32 = 32
+const answered_at: u32 = 8
+const waits_at: u32 = 16
+const decided_at: u32 = 32
+const place_at: u32 = 40
+const row_head: u32 = 44
+
+/// What came of a tick.
+export enum Went: u8 {
+  on = 0
+  failed = 1           /// It stopped with the fault [History.fault].
+  broken = 2           /// The interpreter cannot play it, and [History.trouble] says why.
+}
+
+// An instance that has code: its block in the plan, that code, and where its environment lies.
+export struct Seated { block: u32 code: u32 env: u32 begin: u32 tick: u32 is_new: bool }
+
+// The code of an instance: that of the steps [nth] of the [Worldmaking.Maker]. It is large and stays where it is.
+export struct Code { nth: u32 steps: Worldmaking.Steps run: Interpreter.Run }
+
+// ---- One tick step by step
+
+// What was brought from outside in the tick that is traced.
+export struct Brought { at: u32 bytes: u32 said: [u8] }
+
+// A store of the traced tick: when, in the count of its steps, and where in which code.
+export struct Write { count: u64 at: u64 bytes: u32 code: u32 function: u32 step: u32 }
+
+/// A place in the source, and what the line says there. The [line] is 0 where nobody knows.
+export struct Site { path: [u8] = "" line: u32 = 0 text: [u8] = "" function: [u8] = "" }
+
+/// What a value was made of: a place of the arena, what it held then, and the tick that wrote it last, or the step of
+/// the same tick.
+export struct Used { at: u32 value: [u8] name: [u8] tick: u64 count: u64 }
+
+export struct Trace {
+  is_on: bool
+  count: u64
+  target: u64                  // The step that is looked at, or 0.
+  writes: Lists.List(Write)
+  brought: Lists.List(Brought)
+  /// Where the step at [target] stands, or the one that failed, with those that called it behind.
+  sites: Lists.List(Site)
+  used: Lists.List(Used)
+  returned: Lists.List([u8])   // The functions whose results went into it.
+}
+
+// The times of bytes that the traced tick writes count its steps from here on.
+const in_tick: u64 = 1 << 60
+
+// A whole state, and when each of its bytes was written.
+export struct Point { tick: u64 bytes: [u8] times: [u64] }
+
+// The input of a tick, without its head.
+export struct Record { tick: u64 is_failed: bool lists: [u8] }
+
+/// Data that a world may be given: the digest by which a tick names it, and its bytes.
+export struct Given {
+  digest: [u8]
+  bytes: [u8]
+  at: u32                        // Where in the memory of a history the bytes lie.
+}
+
+/// Data that a tick gives a world: its number in the plan, and the digest.
+export struct Named { nth: u64 digest: [u8] }
+
+/// Adds to [to] all data that [ticks] name, the first of which has the number [first], each digest once for its number.
+/// It ends at a tick that no node would take. [plan] is the one that plays them.
+export positional fn list_data(
+  ticks: [u8],
+  first: u64,
+  plan: &Blueprints.Plan,
+  room: &Supplies.Supply,
+  to: &Lists.List(Named),
+) {
+  let before = length(plan.ports) + length(plan.asks)
+  let r = stack(Readers.Reader)
+  r.rest = ticks
+  var t = first
+  while length(r.rest) > 0 bound nowhere {
+    let one = stack(Identities.Tick)
+    if Identities.next_tick(r = &r, t = t, to = &one) != .none { return }
+    wrap(t += 1)
+    let routes = stack(Readers.Reader)
+    routes.rest = one.lists
+    for _ in 0..routes.half() {
+      let index = routes.half()
+      let digest = routes.take(32)
+      let nth = index - before else { continue }
+      if nth >= length(plan.data) or Views.is_zero(of = digest) { continue }
+      if any(for it in to.used() { it.nth == nth and it.digest == digest }) { continue }
+      room.push(&to, Named(nth = nth, digest = digest))
+    }
+  }
+}
+
+/// A world that is played again. It is large and stays where it is while it is open.
+export struct History {
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  scratch_arena: Arenas.Arena
+  scratch: Supplies.Supply           /// For texts that are said.
+  map: Located.Map
+  memory: &[u8]                  /// The arena first, then the environments and room for a question.
+  times: &[u64]
+  arena_bytes: u32
+  question_at: u32
+  now: u64
+  start: u64                     /// The tick of the save that this began with, or 0.
+  fault: [u8]
+  trouble: [u8]
+  has_tape: bool
+  /// The data that the ticks can name by their digests ([list_data]). Set it before [open].
+  given: &[Given]
+  views_at: u32                  // Where a view of each data of the plan lies, which the environments lead to.
+  maker: ptr                     // The [Worldmaking.Maker] with the sources.
+  trace: Trace
+
+  plan: Blueprints.Plan
+  layouts: [Holdings.Layout]
+  codes: &[Code]
+  count: u32
+  seated: Lists.List(Seated)
+  records: Lists.List(Record)
+  points: Lists.List(Point)
+  every: u64
+  world: [u8; 32]
+}
+
+positional fn refuse(h: &History, parts: [[u8]]) -> bool {
+  h.trouble = h.scratch.joined(parts)
+  return false
+}
+
+// ---- What is played
+
+// What the type [name] says of itself.
+positional fn layout_text(all: [Holdings.Layout], name: [u8]) -> [u8] {
+  for one in all { if one.name == name { return one.text } }
+  return ""
+}
+
+positional fn layout_of(h: &History, name: [u8], to: &Layouts.Layout) -> bool {
+  let text = layout_text(h.layouts, name)
+  let types: &[Layouts.Type] = h.room.zeros(length(text) / 4 + 1)
+  return to.open(types = types, text = text) == .none
+}
+
+positional fn bytes_of(h: &History, name: [u8]) -> u32 {
+  let v = stack(Layouts.Layout)
+  return if h.layout_of(name, &v) then v.bytes else 0
+}
+
+/// Opens [h] to play the world up to the tick [until] that [w] composed with [Worldmaking.Order.keeps_steps] and that
+/// [work] reads. [plan] is its plan, with the texts of the [layouts] that it names, and [identity] says which one it
+/// is. Returns `false` if that cannot be, and [History.trouble] says why.
+export positional fn open(
+  h: &History,
+  w: &Worldmaking.Maker,
+  work: &Worlds.Work,
+  plan: &Blueprints.Plan,
+  layouts: [Holdings.Layout],
+  identity: &Identities.Identity,
+  until: u64,
+  by: &Pages.System,
+) -> bool {
+  h.maker = address(w)
+  if not h.arena.open(by = &by, first = 1 << 26) or not h.scratch_arena.open(by = &by, first = 1 << 24) {
+    h.trouble = "the system gives no memory"
+    return false
+  }
+  h.room.open(&h.arena.source)
+  h.scratch.open(&h.scratch_arena.source)
+  h.plan = plan
+  h.layouts = layouts
+  h.arena_bytes = plan.arena
+  identity.world_id(&h.world)
+  h.map.family = plan.family
+  if not list_areas(&h, &w, &work) { return false }
+  if not wire(&h, &w) { return false }
+  // Every byte takes nine of those between.
+  let most = max(between / (max(u64(h.arena_bytes), 1) * 9), 1)
+  h.every = wrap(1 + sat(until - 1) / most)
+  if h.room.short { return h.refuse(["the system gives no memory to play this world"]) }
+  return true
+}
+
+/// Gives back what [open] took.
+export positional fn close(h: &History) {
+  h.scratch_arena.close()
+  h.arena.close()
+}
+
+positional fn list_areas(h: &History, w: &Worldmaking.Maker, work: &Worlds.Work) -> bool {
+  let blocks = h.plan.blocks
+  for b in blocks {
+    let area = stack(Located.Area)
+    area.key = b.key
+    area.at = b.offset
+    area.bytes = b.bytes
+    area.part = first(for one in work.world.instances.used() where one.key == b.key { one.module }) else nowhere
+    if not h.layout_of(b.layout, &area.layout) { return h.refuse(["the layout of `", b.key, "` is not there"]) }
+    if let unit = w.program.units.get(area.part) {
+      let tree = &Sourcing.tree_of(unit)[0]
+      area.scripts = Located.scripts(&h.room, &tree, unit.node)
+      let passes = stack(Lists.List([u8]))
+      for k in unit.node..max(tree.node(unit.node).next, unit.node) {
+        if tree.kind(k) == .Pass { h.room.push(&passes, h.room.copy(tree.declared(k))) }
+      }
+      area.passes = passes.used()
+    }
+    h.room.push(&h.map.areas, area)
+  }
+  return true
+}
+
+// The number of the function [name] in the code of [c], or [nowhere].
+positional fn function_of(c: &Code, name: [u8]) -> u32 {
+  let m = &c.run.module
+  let symbol = Pir.find(of = &m, name = name) else { return nowhere }
+  for k in 0..m.functions.count { if (m.functions.get(k) else Pir.Function()).name == symbol { return k } }
+  return nowhere
+}
+
+// The function that the image of [c] has as the number [nth], or [nowhere].
+positional fn root_of(c: &Code, nth: u32) -> u32 {
+  let name = c.steps.roots[nth] else { return nowhere }
+  return function_of(&c, name)
+}
+
+// Whether other worlds ask for a function of the block [at].
+positional fn answers_of(h: &History, at: u32) -> bool {
+  let answers = h.plan.answers
+  return any(for a in answers { a.block == at })
+}
+
+positional fn round_up(at: u32, to: u32) -> u32 {
+  return Integers.align_up(x = at, to = max(to, 1)) else greatest(u32)
+}
+
+// How many bytes the environment of the block [b] takes.
+positional fn env_bytes(b: Blueprints.Block) -> u64 { return TickEnvs.input_at(nth = clamp(length(b.inputs))) }
+
+// Makes the first state and the memory, and links the code of each instance.
+positional fn wire(h: &History, w: &Worldmaking.Maker) -> bool {
+  let blocks = h.plan.blocks
+  let answers = h.plan.answers
+  let envs = round_up(h.arena_bytes, 8)
+  var end = u64(envs)
+  for b in blocks { end = wrap(end + env_bytes(b)) }
+  h.question_at = sat(u32(end))
+  var most: u32 = 0
+  for a in answers { most = max(most, h.bytes_of(a.question)) }
+  // Behind the room for a question lie a view for each data, and then the bytes of all that is given.
+  h.views_at = round_up(sat(h.question_at + most), 8)
+  end = u64(h.views_at) + view_bytes * length(h.plan.data)
+  for k in 0..length(h.given) {
+    let one = &h.given[k] else { break }
+    one.at = sat(u32(end))
+    end = u64(round_up(one.at, 16)) + length(one.bytes)
+    one.at = round_up(one.at, 16)
+    if end >= greatest(u32) { return h.refuse(["the data of the world is too large to be played here"]) }
+  }
+  h.memory = h.room.zeros(end)
+  for k in 0..length(h.given) {
+    let one = &h.given[k] else { break }
+    let to = one.at
+    let bytes = one.bytes
+    h.put(to, bytes)
+  }
+  h.times = h.room.zeros(h.arena_bytes)
+  if not h.genesis(0) { return false }
+  // Such a code is too large to be handed on, so it only gets its room here.
+  let shelf: &[u64] = h.room.zeros(wrap(length(blocks) * (size(Code) / 8 + 1)))
+  h.codes = view_from_pointer(&[Code], address(shelf), length(shelf) / (size(Code) / 8 + 1))
+  var env = envs
+  for k in 0..length(blocks) {
+    let b = blocks[k]
+    // The first is that of the world itself, which no code belongs to.
+    if k == 0 { continue }
+    let steps = first(for one in w.played.used() where one.key == b.key { one.steps }) else {
+      return h.refuse(["the module of `", b.key, "` cannot be played"])
+    }
+    let code = h.code_of(&w, steps)
+    if code == nowhere { return h.refuse(["the module of `", b.key, "` cannot be played"]) }
+    let c = &h.codes[code] else { return false }
+    let one = stack(Seated)
+    one.block = k
+    one.code = code
+    one.env = env
+    one.begin = if c.steps.begin == Blueprints.none then nowhere else root_of(&c, c.steps.begin)
+    one.tick = if b.tick == Blueprints.none then nowhere else root_of(&c, c.steps.tick)
+    // One that only begins, such as a module that draws a map, runs too.
+    if one.begin == nowhere and one.tick == nowhere and not h.answers_of(k) { continue }
+    let place = &h.memory[env..u64(env) + env_bytes(b)] else { return false }
+    let oldest = if length(b.was) > 0 then b.was[0] else b.key
+    let head = &TickEnvs.TickEnv(address(place))
+    Origins.draws(out = &head.draws, world = h.world, instance = oldest)
+    head.inputs = wrap(u32(length(b.inputs)))
+    for i in 0..length(b.inputs) {
+      let from = TickEnvs.input_at(nth = wrap(i))
+      let to = &place[from..from + 8] else { return false }
+      // A module sees data by a view, as the node shows it ([show_data]).
+      let data = first_position(for d in h.plan.data where d.offset == b.inputs[i]) else nowhere
+      store(u64, to, base + (if data == nowhere then b.inputs[i] else view_of(&h, data)))
+    }
+    env = wrap(env + u32(env_bytes(b)))
+    h.room.push(&h.seated, one)
+  }
+  return true
+}
+
+// Puts the defaults of every block into the arena, with the numbers that populations have which begin at [tick].
+positional fn genesis(h: &History, tick: u64) -> bool {
+  let blocks = h.plan.blocks
+  for k in 0..h.map.areas.count {
+    let area = &h.map.areas.used()[k] else { break }
+    let b = blocks[k] else { break }
+    let place = &h.memory[area.at..u64(area.at) + area.bytes] else { return false }
+    if not area.layout.defaults(place) { return h.refuse(["the defaults of `", b.key, "` do not fit its layout"]) }
+    Origins.number_pools(
+      types = area.layout.types,
+      text = area.layout.text,
+      block = place,
+      instance = if length(b.was) > 0 then b.was[0] else b.key,
+      tick = tick,
+    )
+  }
+  return true
+}
+
+// The code of the steps [nth] of [w], which is made ready once.
+positional fn code_of(h: &History, w: &Worldmaking.Maker, nth: u32) -> u32 {
+  for k in 0..h.count {
+    let one = &h.codes[k] else { break }
+    if one.nth == nth { return k }
+  }
+  let c = &h.codes[h.count] else { return nowhere }
+  c.nth = nth
+  c.steps = w.steps.get(nth) else { return nowhere }
+  let r = &c.run
+  r.module = Worldmaking.module_of(c.steps)[0]
+  // What another image has does not run here.
+  if any(for one in r.module.externals.used() { one.convention == .puck }) { return nowhere }
+  r.memory = h.memory
+  r.base = base
+  r.weight = 1
+  r.times = h.times
+  if not r.open(&h.room.from) { return nowhere }
+  wrap(h.count += 1)
+  return wrap(h.count - 1)
+}
+
+// ---- Replays and saves
+
+/// Has the ticks of [tape], a replay in bytes, bring their inputs. Returns `false` if it is none, or not of this world,
+/// or ends before [until].
+export positional fn take_tape(h: &History, tape: [u8], until: u64) -> bool {
+  if not Identities.is_replay_of(bytes = tape, id = h.world) {
+    return h.refuse(["This is no replay of `", h.plan.family, "`."])
+  }
+  let r = stack(Readers.Reader)
+  r.rest = tape[size(Identities.ReplayHead)..] else ""
+  while length(r.rest) > 0 bound nowhere {
+    if not h.take_record(&r, u64(h.records.count) + 1) { return false }
+  }
+  h.has_tape = true
+  if h.records.count < until {
+    let last = h.scratch.decimal(h.records.count)
+    return h.refuse(["The replay ends at tick ", last, ". Choose an earlier tick."])
+  }
+  return true
+}
+
+/// Has one tick bring the input [bytes], which a node stored.
+export positional fn take_input(h: &History, bytes: [u8]) -> bool {
+  let r = stack(Readers.Reader)
+  r.rest = bytes
+  if not h.take_record(&r, Views.read_number(bytes, 0, 8, 0u64)) { return false }
+  if length(r.rest) > 0 { return h.refuse(["The stored input has more than one tick."]) }
+  return true
+}
+
+// Takes tick [t], and refuses what the node refuses.
+positional fn take_record(h: &History, r: &Readers.Reader, t: u64) -> bool {
+  let one = stack(Identities.Tick)
+  let found = Identities.next_tick(r = &r, t = t, to = &one)
+  let nth = h.scratch.decimal(t)
+  match found {
+    none { }
+    cut { return h.refuse(["The replay is cut off at tick ", nth, "."]) }
+    number { return h.refuse(["Tick ", nth, " of the replay is out of sequence."]) }
+    flags { return h.refuse(["Tick ", nth, " of the replay has flags that say nothing."]) }
+    switches { return h.refuse(["The replay takes another plan at tick ", nth, "."]) }
+    late { return h.refuse(["A replay ends with a tick that failed, and tick ", nth, " is not its last."]) }
+  }
+  h.room.push(&h.records, Record(tick = t, is_failed = one.failed, lists = one.lists))
+  return true
+}
+
+/// How many ticks the replay has, and whether the last of them failed.
+export positional fn taped(h: &History) -> u64 { return h.records.count }
+export positional fn ends_failed(h: &History) -> bool {
+  return (h.records.get(h.records.count - 1) else Record(tick = 0, is_failed = false, lists = "")).is_failed
+}
+
+/// Begins with the state [arena] after [tick]. With a [program] that is of the plan before, which it brings here.
+export positional fn restore(h: &History, arena: [u8], tick: u64, program: [u8]) -> bool {
+  h.now = tick
+  h.start = tick
+  let own = &h.memory[0..h.arena_bytes] else { return false }
+  if program == "" {
+    if length(arena) != length(own) { return h.refuse(["The save has another size than the state of this plan."]) }
+    Views.copy(to = own, from = arena)
+    return h.is_state()
+  }
+  Views.clear(of = own)
+  if not h.genesis(wrap(tick + 1)) { return false }
+  let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  let is_new: &[bool] = h.room.zeros(length(h.plan.blocks))
+  let areas = h.map.areas.used()
+  let fits = Migrations.run(program = program, before = arena, after = own, told = &told, rest = (act, block, from) {
+    if act == .begin and block < length(is_new) { is_new[block] = true }
+    if act == .nullh {
+      if let area = areas[block] {
+        if let place = &own[area.at..u64(area.at) + area.bytes] {
+          Layouts.forget(types = area.layout.types, text = area.layout.text, block = place)
+        }
+      }
+    }
+    // The code of a `migrate` that an author wrote runs only in a node.
+    act != .call
+  })
+  if not fits { return h.refuse(["The save does not come to this plan here."]) }
+  for k in 0..h.seated.count { if let one = &h.seated.used()[k] { one.is_new = is_new[one.block] else false } }
+  return h.is_state()
+}
+
+positional fn is_state(h: &History) -> bool {
+  for k in 0..h.map.areas.count {
+    let area = &h.map.areas.used()[k] else { break }
+    let place = h.memory[area.at..u64(area.at) + area.bytes] else { return false }
+    if not area.layout.holds(place) {
+      return h.refuse(["The saved state of `", area.key, "` does not fit its layout."])
+    }
+  }
+  return true
+}
+
+// ---- Ticks
+
+positional fn stamp(h: &History, at: u32, bytes: u32) {
+  if let some = &h.times[at..u64(at) + bytes] { Views.fill(to = some, value = h.now) }
+}
+
+// Notes that [bytes] bytes at [at] came from outside, as [text] says.
+positional fn receive(h: &History, at: u32, bytes: u32, text: [[u8]], is_peer: bool) {
+  h.stamp(at, bytes)
+  if not h.trace.is_on { return }
+  h.room.push(&h.trace.brought, Brought(at = at, bytes = bytes, said = h.room.joined(text)))
+}
+
+positional fn put(h: &History, at: u32, bytes: [u8]) {
+  if let place = &h.memory[at..u64(at) + length(bytes)] { Views.copy(to = place, from = bytes) }
+}
+positional fn is_at(h: &History, at: u32, bytes: [u8]) -> bool {
+  let place = h.memory[at..u64(at) + length(bytes)] else { return false }
+  return place == bytes
+}
+positional fn set_byte(h: &History, at: u32, to: u8) { h.memory[at] = to else { return } }
+positional fn put_long(h: &History, at: u32, number: u64) {
+  if let place = &h.memory[at..] { store(u64, place, number) else { return } }
+}
+positional fn clear(h: &History, at: u32, bytes: u32) {
+  if let place = &h.memory[at..u64(at) + bytes] { Views.clear(of = place) }
+}
+positional fn long_at(h: &History, at: u32) -> u64 { return Views.read_number(h.memory, at, 8, 0u64) }
+positional fn byte_at(h: &History, at: u32) -> u8 { return h.memory[at] else 0 }
+positional fn is_empty(h: &History, at: u32, bytes: u32) -> bool {
+  return Views.is_zero(of = h.memory[at..u64(at) + bytes] else "")
+}
+
+const view_bytes: u32 = 16
+positional fn view_of(h: &History, nth: u64) -> u32 { return wrap(h.views_at + view_bytes * wrap(u32(nth))) }
+
+// Has the modules see the data whose digests the state has.
+positional fn show_data(h: &History) -> bool {
+  let all = h.plan.data
+  for nth in 0..length(all) {
+    let one = all[nth]
+    let digest = h.memory[one.offset..u64(one.offset) + 32] else { return false }
+    let view = view_of(&h, nth)
+    h.clear(view, view_bytes)
+    if Views.is_zero(of = digest) { continue }
+    var found = false
+    for k in 0..length(h.given) {
+      let it = &h.given[k] else { break }
+      if it.digest != digest { continue }
+      let bytes = length(it.bytes)
+      h.put_long(view, base + it.at)
+      h.put_long(wrap(view + 8), bytes)
+      found = true
+      break
+    }
+    if not found {
+      return h.refuse([
+        "Tick ",
+        h.scratch.decimal(h.now),
+        " has the data `",
+        one.key,
+        "` with the digest ",
+        h.scratch.hex(digest),
+        ", which is not in the store beside the replay."
+      ])
+    }
+  }
+  return true
+}
+
+positional fn place_of(ask: Blueprints.Ask, nth: u32) -> u32 { return wrap(ask.offset + record_at + ask.stride * nth) }
+positional fn row_of(answer: Blueprints.Answer, nth: u32) -> u32 { return wrap(answer.offset + answer.stride * nth) }
+
+// What another world shows lies in a port behind the name of that world, the tick there, and a mark.
+export struct Shown { tag: u32 value: u32 }
+positional fn port_of(h: &History, port: Blueprints.Port) -> Shown {
+  let v = stack(Layouts.Layout)
+  let align = if h.layout_of(port.layout, &v) then max(v.align, 1) else 1
+  let tag = wrap(port.offset + round_up(40, align))
+  return Shown(tag = tag, value = wrap(tag + align))
+}
+
+// The lists of the input of the tick that comes, or nothing.
+positional fn input_of(h: &History, tick: u64) -> [u8] {
+  for one in h.records.used() { if one.tick == tick { return one.lists } }
+  return ""
+}
+
+// As `src/node/inputs.puck` does it: takes away the commands and the answers of the tick before, and puts in what
+// this one brings. What a port shows stays until it is bound to another world.
+positional fn input(h: &History, lists: [u8]) {
+  let seats = h.plan.seats
+  let ports = h.plan.ports
+  let asks = h.plan.asks
+  let answers = h.plan.answers
+  let r = &h.scratch
+  for seat in seats {
+    let bytes = h.bytes_of(seat.layout)
+    h.clear(seat.offset, bytes)
+    h.receive(seat.offset, bytes, ["no command for ", seat.key], false)
+  }
+  for ask in asks {
+    let bytes = h.bytes_of(ask.answer)
+    for k in 0..ask.places {
+      let at = wrap(place_of(ask, k) + ask.answer_at)
+      h.clear(at, bytes)
+      h.receive(at, bytes, ["no answer on ", ask.key, "[", r.decimal(k), "]"], false)
+    }
+  }
+  if lists == "" { return }
+  let c = stack(Readers.Reader)
+  c.rest = lists
+  for _ in 0..c.half() {
+    let to = c.half()
+    let world = c.take(32)
+    if to >= length(ports) {
+      let past = to - length(ports)
+      if let ask = asks[past] {
+        h.put(ask.offset, world)
+        h.receive(ask.offset, 32, ["route to ", ask.source], false)
+        continue
+      }
+      let one = h.plan.data[past - length(asks)] else { return }
+      h.put(one.offset, world)
+      h.receive(one.offset, 32, ["data ", one.key], false)
+      continue
+    }
+    let port = ports[to]
+    if h.is_at(port.offset, world) { continue }
+    let bytes = wrap(h.port_of(port).value + port.bytes - port.offset)
+    h.clear(port.offset, bytes)
+    h.receive(port.offset, bytes, ["changed route to ", port.source], false)
+    h.put(port.offset, world)
+  }
+  for _ in 0..c.half() {
+    let seat = seats[c.half()] else { return }
+    let place = c.word()
+    let at = wrap(seat.players + 8 * place)
+    h.put_long(at, c.long())
+    h.receive(at, 8, ["who has place ", r.decimal(place), " of ", seat.key], false)
+  }
+  for _ in 0..c.half() {
+    let seat = seats[c.half()] else { return }
+    let bytes = c.string()
+    h.put(seat.offset, bytes)
+    h.receive(seat.offset, wrap(u32(length(bytes))), ["command for ", seat.key], false)
+  }
+  for _ in 0..c.half() {
+    let port = ports[c.half()] else { return }
+    let tick = c.long()
+    let bytes = c.long_text()
+    let shown = h.port_of(port)
+    let sender = wrap(port.offset + 32)
+    h.put_long(sender, tick)
+    h.set_byte(shown.tag, 1)
+    h.put(shown.value, bytes)
+    let count = wrap(shown.value + wrap(u32(length(bytes))) - sender)
+    h.receive(sender, count, ["sample from ", port.source, " at sender tick ", r.decimal(tick)], true)
+  }
+  for _ in 0..c.half() {
+    let answer = answers[c.half()] else { return }
+    let asker = c.word()
+    let world = c.take(32)
+    let place = c.word()
+    let row = row_of(answer, asker)
+    if not h.is_empty(row, 32) { continue }
+    h.put(row, world)
+    let four = stack([u8; 4])
+    store(u32, four, place)
+    h.put(wrap(row + place_at), four)
+    h.receive(row, row_head, ["new asker ", r.decimal(asker), " from ", r.hex(world)], false)
+  }
+  Identities.skip_lists(r = &c, from = Identities.questions_at, to = Identities.questions_at + 1)
+  for _ in 0..c.half() {
+    let ask = asks[c.half()] else { return }
+    let place = c.word()
+    let number = c.long()
+    let bytes = c.long_text()
+    let at = place_of(ask, place)
+    let waiting = wrap(at + waits_at)
+    if h.byte_at(waiting) == 0 or h.long_at(at) != number { continue }
+    h.set_byte(waiting, 0)
+    h.put_long(wrap(at + answered_at), number)
+    h.put(wrap(at + ask.answer_at), bytes)
+    let said = r.joined([
+      "answer from ",
+      ask.source,
+      " to ",
+      ask.key,
+      "[",
+      r.decimal(place),
+      "] asked at tick ",
+      r.decimal(number)
+    ])
+    h.receive(wrap(at + answered_at), waits_at + 1 - answered_at, [said], true)
+    h.receive(wrap(at + ask.answer_at), wrap(u32(length(bytes))), [said], true)
+  }
+}
+
+const stops: [[u8]; 14] = [
+  "it stands still",
+  "it has ended",
+  "it calls an address where no function is",
+  "it calls a function that is watched",
+  "a loop on several cores waits",
+  "it has a fault",
+  "one call takes more than 1000000000 steps",
+  "what a step takes for granted does not hold",
+  "a step reaches memory that is not there",
+  "a loop has more turns than its bound",
+  "more calls of a cycle are open than its functions state",
+  "a cycle makes more calls than its functions state",
+  "a step or a function is not known here",
+  "there is no memory left",
+]
+
+// Calls the function [function] of the instance [of], with [arguments].
+positional fn call(h: &History, of: Seated, function: u32, arguments: [u64]) -> Went {
+  let c = &h.codes[of.code] else { return .broken }
+  let from = &h.room.from
+  let r = &c.run
+  r.time = h.now
+  r.left = most_steps
+  let lanes = r.arguments(wrap(u32(length(arguments))), &from) else { return .broken }
+  for k in 0..length(arguments) { lanes[k] = arguments[k] else { return .broken } }
+  var stop = r.enter(function, &from)
+  if stop == .none { stop = if h.trace.is_on then follow(&h, &c, of, &from) else r.go(&from) }
+  if stop == .done { return .on }
+  if stop == .fault {
+    if h.trace.is_on { put_sites(&h, &c) }
+    let text = stack(Lists.List(u8))
+    for k in 0..4096 {
+      let place = r.bytes(wrap(r.asked + k), 1) else { break }
+      let one = place[0] else 0
+      if one == 0 { break }
+      h.scratch.push(&text, one)
+    }
+    h.fault = text.used()
+    r.unwind(0)
+    return .failed
+  }
+  r.unwind(0)
+  let block = h.plan.blocks[of.block] else { return .broken }
+  let key = block.key
+  let _ = h.refuse([
+    "The interpreter cannot play tick ",
+    h.scratch.decimal(h.now),
+    " of `",
+    key,
+    "`: ",
+    stops[u8(stop)],
+    "."
+  ])
+  return .broken
+}
+
+positional fn self_of(h: &History, of: Seated) -> u64 {
+  let b = h.plan.blocks[of.block] else { return 0 }
+  return base + b.offset
+}
+
+positional fn seated_at(h: &History, block: u32) -> Seated? {
+  for one in h.seated.used() { if one.block == block { return one } }
+  return none
+}
+
+// The function that [answer] says, in the code of the instance [of].
+positional fn answer_function(h: &History, of: Seated, answer: Blueprints.Answer) -> u32 {
+  let c = &h.codes[of.code] else { return nowhere }
+  let nth = first_position(for one in h.plan.answers where one.key == answer.key) else { return nowhere }
+  let ordinal = h.plan.entries[nth] else { return nowhere }
+  return root_of(&c, ordinal)
+}
+
+// The row of [answer] for which its script runs, or [nowhere].
+positional fn running(h: &History, answer: Blueprints.Answer) -> u32 {
+  if not answer.later { return nowhere }
+  for k in 0..answer.askers { if h.byte_at(wrap(row_of(answer, k) + row_head)) != 0 { return k } }
+  return nowhere
+}
+
+// Decides the questions of this tick, behind what begins and before what ticks. One that is asked again has its answer.
+positional fn decide(h: &History, lists: [u8]) -> Went {
+  let answers = h.plan.answers
+  let seats = h.plan.seats
+  let c = stack(Readers.Reader)
+  c.rest = lists
+  Identities.skip_lists(r = &c, from = 0, to = Identities.questions_at)
+  for _ in 0..c.half() {
+    let which = c.half()
+    let answer = answers[which] else { return .broken }
+    let asker = c.word()
+    let number = c.long()
+    let brings = c.long()
+    let question = c.long_text()
+    let row = row_of(answer, asker)
+    let decided = wrap(row + decided_at)
+    let last = h.long_at(decided)
+    let gives: u32 = wrap(row + answer.answer_at)
+    let again = last == number and answer.answer_at < answer.stride and h.byte_at(gives) == 0
+    if (last >= number and not again) or h.is_empty(row, 32) or h.running(answer) != nowhere { continue }
+    h.put_long(decided, number)
+    if answer.later { h.set_byte(wrap(row + row_head), 1) }
+    let of = h.seated_at(answer.block) else { return .broken }
+    let function = h.answer_function(of, answer)
+    if function == nowhere {
+      let _ = h.refuse(["The function of the answer `", answer.key, "` is not there."])
+      return .broken
+    }
+    h.put(h.question_at, question)
+    let went = h.call(of, function, stack([h.self_of(of), base + h.question_at, base + gives, u64(asker)]))
+    if went != .on { return went }
+    if brings == 0 { continue }
+    for seat in seats {
+      if seat.from != which or h.byte_at(wrap(gives + seat.taken)) == 0 { continue }
+      h.put_long(wrap(seat.players + 8 * asker), brings)
+      break
+    }
+  }
+  return .on
+}
+
+// Behind the ticks a script that has returned gives its answer to who asked.
+positional fn answer_later(h: &History) -> Went {
+  let answers = h.plan.answers
+  for answer in answers {
+    let nth = h.running(answer)
+    if nth == nowhere { continue }
+    let row = row_of(answer, nth)
+    let gives: u32 = wrap(row + answer.answer_at)
+    let of = h.seated_at(answer.block) else { return .broken }
+    let function = h.answer_function(of, answer)
+    if function == nowhere { return .broken }
+    let went = h.call(of, function, stack([h.self_of(of), 0, base + gives, u64(nth)]))
+    if went != .on { return went }
+    let c = &h.codes[of.code] else { return .broken }
+    let runs = c.run.handed()[0] else 0
+    h.set_byte(wrap(row + row_head), if runs != 0 then 1 else 0)
+    let decided = wrap(row + decided_at)
+    if runs == 0 and h.byte_at(gives) == 0 { h.put_long(decided, wrap(h.long_at(decided) - 1)) }
+  }
+  return .on
+}
+
+// Plays the next tick, with the causes of its values if [s] is on.
+positional fn advance(h: &History) -> Went {
+  h.now = wrap(h.now + 1)
+  h.scratch_arena.reset(0)
+  // What was wrong with a tick before lies there.
+  h.fault = ""
+  h.trouble = ""
+  let lists = h.input_of(h.now)
+  if lists != "" or length(h.plan.seats) > 0 or length(h.plan.asks) > 0 { h.input(lists) }
+  if not h.show_data() { return .broken }
+  for one in h.seated.used() { h.put_long(sat(one.env + TickEnvs.tick_at()), h.now) }
+  for one in h.seated.used() {
+    if one.begin == nowhere or not (h.now == 1 or (one.is_new and h.now == h.start + 1)) { continue }
+    let went = h.call(one, one.begin, stack([h.self_of(one), base + one.env]))
+    if went != .on { return went }
+  }
+  if lists != "" {
+    let went = h.decide(lists)
+    if went != .on { return went }
+  }
+  for one in h.seated.used() {
+    if one.tick == nowhere { continue }
+    let went = h.call(one, one.tick, stack([h.self_of(one), base + one.env]))
+    if went != .on { return went }
+  }
+  if h.records.count > 0 {
+    let went = h.answer_later()
+    if went != .on { return went }
+  }
+  // A question gets its number behind the tick that asked it. No other world answers here.
+  let asks = h.plan.asks
+  for ask in asks {
+    for k in 0..ask.places {
+      let at = place_of(ask, k)
+      if h.byte_at(wrap(at + waits_at)) != 0 and h.long_at(at) == h.long_at(wrap(at + answered_at)) {
+        h.put_long(at, h.now)
+      }
+    }
+  }
+  return .on
+}
+
+// Keeps the state as it is.
+positional fn keep_point(h: &History) {
+  let last = h.points.get(h.points.count - 1) else Point(tick = 0, bytes = "", times = [])
+  if h.points.count > 0 and last.tick >= h.now { return }
+  let own = h.memory[0..h.arena_bytes] else { return }
+  let bytes = h.room.copy(own)
+  let times = h.room.copy(h.times)
+  h.room.push(&h.points, Point(tick = h.now, bytes = bytes, times = times))
+}
+
+positional fn go_back(h: &History, to: Point) {
+  Views.copy(to = h.memory, from = to.bytes) else { return }
+  Views.copy_items(to = h.times, from = to.times) else { return }
+  h.now = to.tick
+}
+
+/// Goes back to the last state that was kept before [tick].
+export positional fn back_before(h: &History, tick: u64) -> bool {
+  var k = h.points.count
+  while k > 0 bound nowhere {
+    k -= 1
+    let one = h.points.get(k) else { break }
+    if one.tick < tick {
+      h.go_back(one)
+      return true
+    }
+  }
+  return h.refuse(["No state is kept from before tick ", h.scratch.decimal(tick), "."])
+}
+
+/// Plays on up to [tick].
+export positional fn play_to(h: &History, tick: u64) -> Went {
+  while h.now < tick unbounded {
+    if (h.now - h.start) % max(h.every, 1) == 0 { h.keep_point() }
+    if h.room.short {
+      let _ = h.refuse(["the system gives no memory to play this world"])
+      return .broken
+    }
+    let went = h.advance()
+    if went != .on { return went }
+  }
+  return .on
+}
+
+/// The tick at which the member of [of] went away for good, or 0 if it was gone already.
+export positional fn removal(h: &History, of: &Located.Location) -> u64 {
+  let area = &h.map.areas.used()[of.area] else { return 0 }
+  let m = &of.member
+  var k = h.points.count
+  while k > 0 bound nowhere {
+    k -= 1
+    let one = h.points.get(k) else { break }
+    if Located.is_gone(&area, &m, one.bytes) { continue }
+    h.go_back(one)
+    while not Located.is_gone(&area, &m, h.memory) unbounded { if h.advance() != .on { return 0 } }
+    return h.now
+  }
+  return 0
+}
+
+/// The text of the fault that ends the tick that comes next, or nothing. Goes back to the tick before it.
+export positional fn cause_of_next(h: &History) -> [u8] {
+  h.keep_point()
+  let was = h.points.get(h.points.count - 1) else { return "" }
+  let went = h.advance()
+  let text = h.room.joined([h.fault, " "])
+  h.go_back(was)
+  return if went == .failed then text else ""
+}
+
+// ---- What a byte holds, and where it got it
+
+// So many values lead to one at most that are looked at, and so many places are told of.
+const most_seen: u32 = 400
+const most_used: u32 = 12
+
+// The place in the source that the step [at] of the function [function] of [c] comes from.
+positional fn site_of(h: &History, c: &Code, function: u32, at: u32) -> Site {
+  let m = &c.run.module
+  let f = m.functions.get(function) else { return Site() }
+  let w = &view_from_pointer(&[Worldmaking.Maker], h.maker, 1)[0]
+  let made = stack(Site)
+  made.function = h.room.copy(Pir.text(of = &m, symbol = f.name))
+  let unit = w.program.units.get(c.steps.homes[function] else nowhere) else { return made }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) { return made }
+  // A step that a pass of the lowering made by itself has no place, but the one in front of it has.
+  var k = at
+  var node: u32 = 0
+  while node == 0 bound nowhere {
+    node = (body.steps[k] else Pir.Step()).mark >> 2
+    k = k - 1 else { break }
+  }
+  if node == 0 { return made }
+  let tree = &Sourcing.tree_of(unit)[0]
+  let source = tree.tokens.source
+  let start = tree.start(node)
+  made.path = unit.path
+  made.line = Texts.line_of(source, start)
+  let from = Texts.line_start(source, start)
+  let rest = source[from..]
+  made.text = Texts.trimmed(rest[0..Texts.end_of_part(rest, '\n')])
+  return made
+}
+
+// Puts where the run of [c] stands into the trace, and behind it where each open call was made.
+positional fn put_sites(h: &History, c: &Code) {
+  let r = &c.run
+  h.trace.sites.clear()
+  h.room.push(&h.trace.sites, site_of(&h, &c, r.now.function, r.now.at))
+  var k = r.frames.count
+  while k > 1 bound nowhere {
+    k -= 1
+    let frame = r.frames.get(k) else { break }
+    // It goes on behind the call.
+    h.room.push(&h.trace.sites, site_of(&h, &c, frame.function, sat(frame.at - 1)))
+  }
+}
+
+// The first lane of the value [value] of the call that runs now.
+positional fn lane(r: &Interpreter.Run, value: u32) -> u64 {
+  let at = r.places[value] else { return 0 }
+  return wrap(u64(r.lanes.get(wrap(r.now.low + at)) else 0))
+}
+
+// The address that the operand [nth] of the step [at] says, with what the step adds.
+positional fn address_of(r: &Interpreter.Run, step: Pir.Step, nth: u32) -> u64 {
+  let value = (step.operands.view(r.body.operands) else [])[nth] else { return 0 }
+  return wrap(lane(&r, value) + wrap(u64(step.number)))
+}
+
+positional fn bytes_of_step(r: &Interpreter.Run, at: u32) -> u32 {
+  let row = &r.rows[at] else { return 0 }
+  return sat(u32(row.lanes) * row.each)
+}
+
+positional fn stores(op: Pir.Op) -> bool {
+  return op == .store
+      or op == .store_lanes
+      or op == .store_release
+      or op == .erase
+      or (u8(op) >= u8(Pir.Op.exchange) and u8(op) <= u8(Pir.Op.exchange_xor))
+      or op == .exchange_if
+}
+
+// Runs the call that [Interpreter.enter] began in [c] one step after the other, and notes what it stores.
+positional fn follow(h: &History, c: &Code, of: Seated, from: &Memory.Source) -> Interpreter.Stop {
+  let r = &c.run
+  let t = &h.trace
+  var stop = Interpreter.Stop.tired
+  while stop == .tired unbounded {
+    let at = r.now.at
+    let step = r.body.steps[at] else { return .unknown }
+    wrap(t.count += 1)
+    r.time = in_tick | t.count
+    if t.count == t.target { look(&h, &c, step, at) }
+    if stores(step.op) {
+      h.room.push(
+        &t.writes,
+        Write(
+          count = t.count,
+          at = address_of(
+            &r,
+            step,
+            if step.op == .store or step.op == .store_lanes or step.op == .store_release then 1 else 0,
+          ),
+          bytes = bytes_of_step(&r, at),
+          code = of.code,
+          function = r.now.function,
+          step = at,
+        ),
+      )
+    }
+    r.left = 1
+    stop = r.go(&from)
+  }
+  return stop
+}
+
+// Notes for the step [at] that stores, which runs next, where it stands and what its value was made of.
+positional fn look(h: &History, c: &Code, step: Pir.Step, at: u32) {
+  put_sites(&h, &c)
+  let r = &c.run
+  let open = stack(Lists.List(u32))
+  let seen = stack(Lists.List(u32))
+  let own = (step.operands.view(r.body.operands) else [])
+  if step.op == .erase { return }
+  h.room.push(
+    &open,
+    own[if u8(step.op) >= u8(Pir.Op.exchange) and step.op != .store_release then 1 else 0] else nowhere,
+  )
+  while open.count > 0 and seen.count < most_seen bound nowhere {
+    let value = open.pop() else { break }
+    if value == nowhere or any(for had in seen.used() { had == value }) { continue }
+    h.room.push(&seen, value)
+    goes_back(&h, &c, value, &open)
+  }
+}
+
+// Puts what the value [value] was made of behind [open], or into the trace where that is a place of the arena.
+positional fn goes_back(h: &History, c: &Code, value: u32, open: &Lists.List(u32)) {
+  let r = &c.run
+  let is = r.body.values[value] else { return }
+  if is.step == nowhere {
+    // What a loop carries comes from in front of it and from the ends of its turns.
+    let region = r.body.regions[is.region] else { return }
+    let owner = r.body.steps[region.owner] else { return }
+    if owner.op != .loop { return }
+    for one in (owner.operands.view(r.body.operands) else []) { h.room.push(&open, one) }
+    return
+  }
+  let step = r.body.steps[is.step] else { return }
+  let operands = (step.operands.view(r.body.operands) else [])
+  if step.op == .load or step.op == .load_lanes or step.op == .load_acquire {
+    let at = address_of(&r, step, 0)
+    let bytes = bytes_of_step(&r, is.step)
+    let own = at - base else { return }
+    if own < h.arena_bytes {
+      put_used(&h, u32(own))
+      return
+    }
+    // What lies in a buffer was stored there by a step in front of this one.
+    for one in h.trace.writes.used() {
+      if one.at > at or at >= one.at + bytes_or_one(one.bytes) or bytes == 0 { continue }
+      if one.function != r.now.function { continue }
+      let store = r.body.steps[one.step] else { continue }
+      h.room.push(&open, (store.operands.view(r.body.operands) else [])[0] else nowhere)
+    }
+    return
+  }
+  if step.op == .call {
+    let name = Pir.text(of = &r.module, symbol = step.symbol)
+    if not any(for had in h.trace.returned.used() { had == name }) { h.room.push(&h.trace.returned, h.room.copy(name)) }
+  }
+  if step.op == .branch {
+    // Only the side that ran says anything.
+    let holds = lane(&r, operands[0] else 0) & 1 != 0
+    let region = r.body.regions[if holds then step.region else step.other] else { return }
+    let last = r.body.steps[sat(region.end - 1)] else { return }
+    for one in (last.operands.view(r.body.operands) else []) { h.room.push(&open, one) }
+  }
+  for one in operands { h.room.push(&open, one) }
+}
+
+positional fn bytes_or_one(bytes: u32) -> u64 { return max(bytes, 1) }
+
+positional fn put_used(h: &History, at: u32) {
+  if h.trace.used.count == most_used { return }
+  let named = stack(Located.Named)
+  Located.name_at(&h.room, &h.map, at, true, &named)
+  if any(for had in h.trace.used.used() { had.name == named.text }) { return }
+  let time = h.times[at] else 0
+  h.room.push(
+    &h.trace.used,
+    Used(
+      at = at,
+      value = value_of(&h, named.text),
+      name = h.room.copy(named.text),
+      tick = if time >= in_tick then h.now else time,
+      count = if time >= in_tick then time & ~in_tick else 0,
+    ),
+  )
+}
+
+/// What the place called [name] holds now, or nothing where it has no name that can be asked for.
+export positional fn value_of(h: &History, name: [u8]) -> [u8] {
+  let found = stack(Located.Found)
+  if not Located.find(&h.room, &h.map, name, &found) { return "" }
+  let place = stack(Located.Location)
+  Located.resolve(&h.map, &found.place, h.memory, &place)
+  return h.room.copy(Located.value(&h.room, &h.map, &place, h.memory))
+}
+
+/// What came of [explain]: the places of the store and of the calls that led to it, what its value was made of, and
+/// whose results are in that. [brought] says it where the bytes came from outside.
+export struct Told {
+  sites: [Site] = []
+  used: [Used] = []
+  returned: [[u8]] = []
+  brought: [u8] = ""
+}
+
+/// Tells what wrote the byte [at] of the arena last in the tick [tick], which was played: the step [count] of it, or if
+/// that is 0 the last one of the tick. Returns `false` if that cannot be played, and [History.trouble] says why. The
+/// state is that of the tick then.
+export positional fn explain(h: &History, tick: u64, at: u32, count: u64, to: &Told) -> bool {
+  let t = &h.trace
+  var target = count
+  if target == 0 {
+    if not trace(&h, tick, 0) { return false }
+    let time = h.times[at] else 0
+    if time < in_tick {
+      to.brought = first(for one in t.brought.used() where at >= one.at and at - one.at < one.bytes { one.said })
+          else ""
+      return true
+    }
+    target = time & ~in_tick
+  }
+  if not trace(&h, tick, target) { return false }
+  to.sites = h.room.copy(t.sites.used())
+  to.used = h.room.copy(t.used.used())
+  to.returned = h.room.copy(t.returned.used())
+  return true
+}
+
+// Plays [tick] again one step after the other, and looks at the step [target] of it.
+positional fn trace(h: &History, tick: u64, target: u64) -> bool {
+  if not h.back_before(tick) { return false }
+  let t = &h.trace
+  t.is_on = false
+  while h.now + 1 < tick unbounded { if h.advance() != .on { return false } }
+  t.is_on = true
+  t.count = 0
+  t.target = target
+  t.writes.clear()
+  t.brought.clear()
+  t.sites.clear()
+  t.used.clear()
+  t.returned.clear()
+  let went = h.advance()
+  t.is_on = false
+  return went == .on
+}
+
+/// Plays [tick] to see whether it fails here. [sites] then has where.
+export positional fn fails_at(h: &History, tick: u64) -> Went {
+  let went = h.play_to(wrap(tick - 1))
+  if went != .on { return went }
+  h.keep_point()
+  h.trace.is_on = true
+  h.trace.count = 0
+  h.trace.target = 0
+  h.trace.sites.clear()
+  let last = h.advance()
+  h.trace.is_on = false
+  return last
+}
+
+/// Where [fails_at] stopped, with those that called it behind.
+export positional fn sites(h: &History) -> [Site] { return h.trace.sites.used() }

@@ -1,0 +1,30 @@
+/// The tune of the train. A light runs along it, and each car plays as it comes by: so another order is another tune,
+/// and who drives faster plays faster.
+module Tune
+import Cars
+import Convoy
+
+export struct Tune {
+  beat: u32 = 0                                  /// Ticks until the next note.
+  note: u32 in 0..64 = 0                         /// The place in the train that plays, or beyond its end for a rest.
+  notes: u32 = 0                                 /// So many notes were due since the beginning.
+  sung: Cars.Kind? = none                        /// What plays in this tick.
+}
+
+/// One tick of the tune: when a note is due, the next car plays and lights up.
+export positional fn play(tune: &Tune, train: &Convoy.Train) {
+  tune.sung = none
+  if tune.beat > 0 { tune.beat -= 1 return }
+  tune.beat = clamp(13 - i64(floor(abs(Convoy.pace(&train)) / 4)), 7, 13)
+  wrap(tune.notes += 1)
+  // The bar is as long as the train, filled up to a whole number of fours, so that there is always a beat.
+  let bar = max((train.count + 3) / 4 * 4, 4)
+  let next = (tune.note + 1) % bar
+  tune.note = min(next, 63)
+  if next >= train.count { return }
+  // From the end that leads to the other one.
+  let i = if train.is_ahead then next else train.count - 1 - next
+  let c = train.order[min(i, Convoy.longest - 1)]
+  train.cars[c].lit = 1
+  tune.sung = train.cars[c].kind
+}

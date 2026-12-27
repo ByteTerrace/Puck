@@ -9,9 +9,8 @@ src/compiler. See [language rules](../../spec/lang.md),
 [programs checked as cases](../../cases/README.md), [product keys](../../spec/plan.md#1-products-and-their-keys)
 and the [seed](../../bootstrap/seed/README.md), with which a checkout begins.
 
-In the seed this program is `puckc-tools`, and `puckc` is that of the [new compiler](../compiler/whole/commanding.puck),
-which does `check`, `link`, `build`, `compose`, `run`, `states` and `explain` itself. It [hands on](../compiler/whole/forwarding.puck)
-all other commands, and each of these with an option that it does not have yet.
+This program is the [compiler](../compiler/README.md) itself. What it does not do yet it
+[hands on](../compiler/whole/forwarding.puck) to `puckc-tools`, which lies beside it in the seed.
 
 ## Choosing a command
 
@@ -60,7 +59,7 @@ The compiler itself runs at ISA 1. Before starting a command it checks that base
 and names the first missing feature on stderr.
 
 On a machine missing ISA 2 or x86 SHA instructions, `check`, `check --each`,
-`states`, `hashes` and `seed` report it in one line. With `--json` the
+`states` and `seed` report it in one line. With `--json` the
 line goes to stderr to keep the JSON intact. A test that can
 reach a SHA instruction runs in the interpreter alone without SHA-NI.
 Counts are blocks for checks, worlds for states and compared products for
@@ -133,7 +132,7 @@ Local mode.
 Give all of them one build cache, outside the worktrees: `PUCK_CACHE_AT=<dir>`, or `--cache-at <dir>` for one command. A build then takes what another tree made of the same sources, and after an
 edit checks and makes only what differs. Commands have to run from the root of their worktree, since the paths of the
 sources as they are named from there are part of what is compared. Any number of commands can use the folder at once.
-`seed` and `hashes` take nothing from there.
+`seed` takes nothing from there.
 
 A command works on one thread for each core of the machine, or on as many as `--cores` says, up to all threads of the
 processor: with twice as many as there are cores each core has two. It checks
@@ -489,23 +488,20 @@ all sources, worlds and cases that is so for seven blocks: four of
 the price model.
 Without anything kept it takes many times as long as `check`.
 
-Plain `check` tries the blocks with the code that the limits of the inliner give: that the sources do what they say, on
-every processor. A linked program and an image also have the copies that the price
-model puts in the place of calls. `check --invited` tries the blocks with these, and what
-passed so is cached apart. It is for changes of the compiler, and before a merge.
+Plain `check` tries the blocks with their code as it is written. `--passes` runs them once more as the passes leave them,
+with the copies in the place of calls that a linked program and an image have, in the interpreter and as machine code. It
+is for changes of the compiler, and before a merge.
 
 `check --scribble` finds code that counts on memory [below the stack](../../spec/abi.md#below-the-stack-pointer). It does
-all that `check` does, and for the first inputs of each block it runs the instructions one at a time and overwrites that
-memory behind each. It is for changes of the compiler, and takes a few µs for each instruction. What passed so is cached
-apart too.
+all that `check` does, and then runs the first instructions of each block one at a time and overwrites that memory behind
+each. It is for changes of the compiler, and takes a few µs for each instruction.
+
+What `--passes`, `--scribble` and `--platform web` find is not kept, so they try every block each time. The check in front
+of them still takes from the cache what it knows.
 
 A `property` whose parameters have secrets is run in that way by every `check`, [twice for each of its first four
 inputs](../../spec/lang.md#documentation): the second time with other secrets, and the two runs have to be the same.
 That takes as long for each instruction, and nothing for a block without secrets.
-
-`check --trace` checks the sources once more as [`why`](#asking-why) plays them, where each value has a note of its name.
-A note changes no number, so what is refused only then is a fault of `puckc`. It is for changes of the checker, and
-before a merge.
 
 ## Random hands
 
@@ -679,7 +675,7 @@ several modules are made at the same time, each on a thread of its own, so their
 the edit. Each has only its own functions from the last build, and none that another image makes just then. The
 machine code of the functions that an image or a program has to make is made on several
 threads too. What comes out never hangs on how many there are, and neither does what is
-cached: `puckc hashes` links the compiler once on several cores and once on one, and `--cache-verify` with `--cores 1`
+cached: `puckc seed` makes the compiler once on several cores and once on one, and `--cache-verify` with `--cores 1`
 finds out again what more of them cached. `--cache-verify`, or `PUCK_CACHE=verify`, checks every module, proves and
 prices every line, tries every block and makes every program, image, function and shader again that was cached, and
 stops at the first that differs: then a key leaves something out. A result that differs goes from its file.

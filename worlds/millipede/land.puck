@@ -1,0 +1,320 @@
+/// What stands on the moon beside the train: arches that wait for three cars, drifters who wait for a bed, and where
+/// all of them and the lost cars are at the beginning.
+module Land
+import Cars
+import Convoy
+import Dunes
+import Flat
+import Lattices
+
+export const arches_most: u32 = 8
+export const drifters_most: u32 = 24
+export const beds: u32 = 6             /// In each of the [Cars.Kind.bunks].
+
+/// Two pillars and a beam that wait for three cars.
+export struct Arch {
+  at: fixed64x2 = (0, 0)
+  high: fixed64 = 0
+  way: fixed64x2 = (1, 0)                        /// The way through.
+  wants: [u32 in 0..=8; 3]                       /// The kinds of the cars, one behind the other.
+  got: u32 in 0..=3 = 0                          /// How many of them came,
+  last: u32? = none                              /// which car was the last one,
+  is_through: bool = false                       /// and whether it went the way that [way] says.
+  is_open: bool = false
+}
+
+/// Somebody who waits for a bed.
+export struct Drifter {
+  at: fixed64x2 = (0, 0)
+  high: fixed64 = 0
+  is_aboard: bool = false
+  car: u32 in 0..Convoy.most = 0                 /// Where it sleeps, once it is aboard.
+  bed: u32 in 0..beds = 0
+  since: u32 = 0                                 /// The tick in which it jumped.
+}
+
+export enum Scented: u32 { nothing = 0 car = 1 arch = 2 }
+
+export struct Land {
+  arches: [Arch; arches_most]
+  open: u32 in 0..=arches_most = 0
+  drifters: [Drifter; drifters_most]
+  asleep: u32 = 0
+  /// What was scented, how far it is and which way, and the kind of a car.
+  scented: Scented = .nothing
+  scent: fixed64x2 = (0, 0)
+  scent_kind: Cars.Kind = .kettle
+  // Once all arches are open.
+  since_all: u32 = 0                             /// So many ticks ago the last one opened.
+  dark: fixed64 in 0..=1 = 0                     /// How much of the day gives way to the aurora,
+  aurora: fixed64 in 0..=1 = 0                   /// and how bright that is.
+}
+
+positional fn are_neighbours(train: &Convoy.Train, a: u32, b: u32) -> bool {
+  for i in 1..train.count {
+    let (x, y) = (train.order[i - 1], train.order[min(i, Convoy.longest - 1)])
+    if (x == a and y == b) or (x == b and y == a) { return true }
+  }
+  return false
+}
+
+/// The arches listen: which car goes through between the last tick and this one. It says which arch opened by that.
+export positional fn listen(land: &Land, train: &Convoy.Train, c: u32 in 0..Convoy.most, was: fixed64x2) -> u32? {
+  let kind = u32(train.cars[c].kind)
+  let at = train.cars[c].at
+  for i in 0..arches_most {
+    let arch = &land.arches[i]
+    let off = at - arch.at
+    if abs(off.x) > 14 or abs(off.y) > 14 or arch.is_open { continue }
+    if abs(Flat.dot(off, Flat.right(arch.way))) > 7 { continue }
+    let (now, before) = (Flat.dot(off, arch.way), Flat.dot(was - arch.at, arch.way))
+    if (now > 0) == (before > 0) { continue }
+    // They have to come one right behind the other, and all the same way.
+    var is_next = false
+    if let last = arch.last { is_next = arch.is_through == (now > 0) and are_neighbours(&train, last, c) }
+    let got = if is_next then arch.got else 0
+    arch.last = c
+    arch.is_through = now > 0
+    if got < 3 and arch.wants[min(got, 2)] == kind {
+      arch.got = min(got + 1, 3)
+    } else {
+      arch.got = if arch.wants[0] == kind then 1 else 0
+    }
+    if arch.got == 3 {
+      arch.is_open = true
+      land.open = min(land.open + 1, arches_most)
+      return i
+    }
+  }
+  return none
+}
+
+/// Whoever waits near a train with a free bed jumps aboard. One of them looks in each tick.
+export positional fn board(land: &Land, train: &Convoy.Train, ticks: u32) -> bool {
+  let n = ticks % drifters_most
+  if land.drifters[n].is_aboard { return false }
+  let at = land.drifters[n].at
+  for i in 0..train.count {
+    let c = train.order[i]
+    if train.cars[c].kind != .bunks or Flat.long(train.cars[c].at - at) > 22 { continue }
+    for bed in 0..beds {
+      if any(for d in land.drifters where d.is_aboard and d.car == c and d.bed == bed) { continue }
+      land.drifters[n].is_aboard = true
+      land.drifters[n].car = c
+      land.drifters[n].bed = bed
+      land.drifters[n].since = ticks
+      sat(land.asleep += 1)
+      return true
+    }
+  }
+  return false
+}
+
+const first_night: u32 = 90 * 60      // ticks
+/// The aurora comes when all arches are open. The first time it does not wait for the night. Then it is there each
+/// night.
+export positional fn light_up(land: &Land) {
+  let is_all = land.open == arches_most
+  if is_all { sat(land.since_all += 1) }
+  land.aurora = clamp(land.aurora + (if is_all then 0.004 else -0.004))
+  land.dark = clamp(land.dark + (if is_all and land.since_all < first_night then 0.004 else -0.002))
+}
+
+/// What lies far away on this side of the moon lies nearer on the other one.
+export positional fn come_round(land: &Land, train: &Convoy.Train, ticks: u32) {
+  let here = train.cars[0].at
+  let c = ticks % Convoy.most
+  if not train.cars[c].is_coupled {
+    let off = train.cars[c].at - here
+    let by = (Flat.shorter(off.x) - off.x, Flat.shorter(off.y) - off.y)
+    if by != (0, 0) {
+      train.cars[c].at = train.cars[c].at + by
+      for k in 0..6 { train.cars[c].wheels[k].at = train.cars[c].wheels[k].at + by }
+    }
+  }
+  let a = ticks % arches_most
+  let off = land.arches[a].at - here
+  land.arches[a].at = here + (Flat.shorter(off.x), Flat.shorter(off.y))
+  let d = ticks % drifters_most
+  let gone = land.drifters[d].at - here
+  land.drifters[d].at = here + (Flat.shorter(gone.x), Flat.shorter(gone.y))
+}
+
+// Whoever waits beside a train with bunks sleeps there a moment later, and only one in each bed.
+example {
+  let train = stack(Convoy.Train)
+  let land = stack(Land)
+  Convoy.begin_at(&train, (300, 300), (0, -1))
+  Convoy.put(&train, 1, (300, 287), (0, -1), .bunks)
+  for d in 0..drifters_most { land.drifters[d].at = (308, 287) }
+  Convoy.couple(&train, 1, true)
+  for t in 1..=96u32 {
+    let _ = board(&land, &train, t)
+  }
+  land.asleep == beds and land.drifters[1].car == 1 and not land.drifters[beds + 1].is_aboard
+}
+
+// An arch opens for its three cars one behind the other, and not if they come one by one or from both sides.
+example {
+  let train = stack(Convoy.Train)
+  let land = stack(Land)
+  Convoy.begin_at(&train, (300, 300), (0, -1))
+  land.arches[0] = Arch(at = (300, 200), way = (0, -1))
+  land.arches[0].wants[0] = 5
+  land.arches[0].wants[1] = 2
+  land.arches[0].wants[2] = 1
+  train.cars[1].kind = .pipes
+  train.cars[2].kind = .fernery
+  train.cars[3].kind = .kettle
+  train.count = 4
+  for i in 0..3u32 { train.order[i] = i + 1 }
+  train.order[3] = 0
+  let before: fixed64x2 = (300, 201)
+  let behind: fixed64x2 = (300, 199)
+  for c in 1..4u32 { train.cars[c].at = behind }
+  let _ = listen(&land, &train, 1, before)
+  let _ = listen(&land, &train, 2, before)
+  // The last one comes from the other side.
+  train.cars[3].at = before
+  let _ = listen(&land, &train, 3, behind)
+  let mixed = land.open
+  train.cars[3].at = behind
+  for c in 1..4u32 { let _ = listen(&land, &train, c, before) }
+  mixed == 0 and land.open == 1 and land.arches[0].is_open
+}
+
+/// Which lost car is nearest. Without an ear in the train nobody hears farther than a few hundred metres.
+export positional fn sniff(land: &Land, train: &Convoy.Train) {
+  let here = train.cars[0].at
+  let hears = Convoy.how_many(&train, .ear) > 0
+  var least: fixed64 = if hears then 6000 else 420
+  land.scented = .nothing
+  for c in 1..Convoy.most {
+    if train.cars[c].is_known or train.cars[c].is_coupled { continue }
+    let off = train.cars[c].at - here
+    if abs(off.x) >= least or abs(off.y) >= least { continue }
+    let far = Flat.long(off)
+    if far < least {
+      least = far
+      land.scent = off
+      land.scented = .car
+      land.scent_kind = train.cars[c].kind
+    }
+  }
+  if land.scented != .nothing { return }
+  for i in 0..arches_most {
+    let a = &land.arches[i]
+    let far = Flat.long(a.at - here)
+    if not a.is_open and far < least {
+      least = far
+      land.scent = a.at - here
+      land.scented = .arch
+    }
+  }
+}
+
+// ---- The beginning
+
+positional fn drawn(seed: u32, nth: u32) -> fixed64x2 {
+  let word = Lattices.hash2(seed = seed ^ 0x51ed270b, x = wrap(i32(nth)), y = 77)
+  let both: fixed64x2 = Lattices.fractions2(word)
+  return both * Dunes.size
+}
+
+// How uneven it is around a place.
+positional fn unrest(seed: u32, at: fixed64x2) -> fixed64 {
+  let middle = Dunes.hills(seed, at)
+  var most_of: fixed64 = 0
+  for i in 0..8u32 {
+    let way: fixed64x2 = Lattices.way2(i)
+    most_of = max(most_of, abs(Dunes.hills(seed, at + way * 14) - middle))
+  }
+  return most_of
+}
+
+/// Sets out all cars, arches and drifters.
+export positional fn make(land: &Land, train: &Convoy.Train, seed: u32) {
+  train.seed = seed
+  // The first minute goes north, where that is easiest: a kettle, a fernery and a car with pipes stand at the way, and
+  // the arch behind them wants just these as they come.
+  var at: fixed64x2 = (0, 0)
+  var least: fixed64 = 100000
+  for i in 0..48u32 {
+    let from = drawn(seed, 1000 + i)
+    var climbs: fixed64 = 0
+    var was = Dunes.hills(seed, from)
+    for k in 1..=16u32 {
+      let now = Dunes.hills(seed, from - (0, fixed64(k) * 16))
+      climbs += abs(now - was)
+      was = now
+    }
+    if climbs < least { least = climbs at = from }
+  }
+  Convoy.begin_at(&train, at, (0, -1))
+  Convoy.put(&train, 1, at + (4, -52), Flat.unit((0.12, -1)), .kettle)
+  Convoy.put(&train, 2, at + (-5, -102), Flat.unit((-0.1, -1)), .fernery)
+  Convoy.put(&train, 3, at + (5, -154), Flat.unit((0.1, 1)), .pipes)
+  land.arches[0].at = at + (0, -225)
+  land.arches[0].way = (0, -1)
+  land.arches[0].wants[0] = u32(Cars.Kind.pipes)
+  land.arches[0].wants[1] = u32(Cars.Kind.fernery)
+  land.arches[0].wants[2] = u32(Cars.Kind.kettle)
+
+  var nth: u32 = 0
+  for c in 4..Convoy.most {
+    var there = drawn(seed, nth)
+    var calm: fixed64 = 1000
+    var free: u32 = 0
+    // Of six free places the most level one. Of 64 so many are free, since all cars together keep others from less than
+    // a thirtieth of the moon.
+    for _ in 0..64 {
+      if free == 6 { break }
+      wrap(nth += 1)
+      let other = drawn(seed, nth)
+      let is_free = all(for k in 0..c { Flat.long(train.cars[min(k, Convoy.most - 1)].at - other) > 60 })
+          and Flat.long(other - land.arches[0].at) > 60
+      let much = unrest(seed, other)
+      if is_free { free += 1 }
+      if is_free and much < calm { calm = much there = other }
+    }
+    let word = Lattices.hash2(seed = seed, x = i32(c), y = 100)
+    let kind = Cars.Kind(1 + (c + 4) % 8)
+    Convoy.put(&train, c, there, Flat.unit((Flat.chance(word), Flat.chance(word << 16) + 0.01)), kind)
+  }
+  for a in 0..arches_most {
+    if a > 0 {
+      var calm: fixed64 = 1000
+      var free: u32 = 0
+      for _ in 0..64 {
+        if free == 8 { break }
+        wrap(nth += 1)
+        let other = drawn(seed, nth)
+        let is_free = all(for k in 0..a { Flat.long(land.arches[min(k, arches_most - 1)].at - other) > 400 })
+            and all(for car in 0..Convoy.most { Flat.long(train.cars[car].at - other) > 45 })
+        let much = unrest(seed, other)
+        if is_free { free += 1 }
+        if is_free and much < calm { calm = much land.arches[a].at = other }
+      }
+      let word = Lattices.hash2(seed = seed, x = i32(a), y = 200)
+      land.arches[a].way = Flat.unit((Flat.chance(word), Flat.chance(word << 16) + 0.01))
+      // Three different kinds. The step is prime to the eight that there are.
+      let first = word & 7
+      let by = 1 + ((word >> 3) & 1) * 2
+      for k in 0..3 { land.arches[a].wants[k] = 1 + ((first + k * by) & 7) }
+    }
+    let foot = Flat.right(land.arches[a].way) * 8
+    land.arches[a].high = min(
+      Dunes.ground(seed, land.arches[a].at + foot),
+      Dunes.ground(seed, land.arches[a].at - foot),
+    )
+  }
+  for d in 0..drifters_most {
+    // In twos and threes beside lost cars.
+    let c = 4 + (d / 3 * 5) % (Convoy.most - 4)
+    let word = Lattices.hash2(seed = seed, x = i32(d), y = 300)
+    let spot_at = train.cars[min(c, Convoy.most - 1)].at
+        + Flat.unit((Flat.chance(word), Flat.chance(word << 16) + 0.01)) * (8 + fixed64(d % 3) * 1.4)
+    land.drifters[d].at = spot_at
+    land.drifters[d].high = Dunes.floor_at(seed, spot_at)
+  }
+}

@@ -74,7 +74,7 @@ export positional fn counted(o: &Origins, v: &Versions.Versions, room: &Supplies
   for f in own.functions.used() {
     let of = &o.counted[f.name] else { continue }
     of.is_there = true
-    for one in f.steps.each(own.steps.used()) {
+    for one in (f.steps.view(own.steps.used()) else []) {
       if one.op == .erase { sat(of.erases += 1) }
       if one.op == .reveal { sat(of.reveals += 1) }
     }
@@ -210,13 +210,13 @@ struct Undeclared { takes: Promising.Plain gives: Promising.Plain }
 positional fn undeclared(m: &Pir.Module, rows: [u32], symbol: u32) -> Undeclared? {
   let f = function_of(&m, rows, symbol) else { return none }
   if f.values.count < f.params.count { return none }
-  if any(for one in f.params.each(m.params.used()) { one.secret or one.hides != 0 }) { return none }
+  if any(for one in (f.params.view(m.params.used()) else []) { one.secret or one.hides != 0 }) { return none }
   var made = Undeclared(takes = Promising.Plain(), gives = Promising.Plain())
   for k in 0..f.params.count {
     let value = m.values.get(sat(i64(f.values.at) + k)) else { return none }
     made.takes = with_words(made.takes, value.type)
   }
-  for one in f.gives.each(m.outcomes.used()) {
+  for one in (f.gives.view(m.outcomes.used()) else []) {
     if one.secret or one.hides != 0 { return none }
     made.gives = with_words(made.gives, one.type)
   }
@@ -321,7 +321,7 @@ positional fn count_words(maker: &Promising.Maker, m: &Pir.Module, rows: [u32], 
     takes = sat(takes + words_in(value.type))
   }
   var gives: u32 = 0
-  for one in f.gives.each(m.outcomes.used()) { gives = sat(gives + words_in(one.type)) }
+  for one in (f.gives.view(m.outcomes.used()) else []) { gives = sat(gives + words_in(one.type)) }
   maker.all_takes = takes
   maker.all_gives = gives
 }
@@ -481,8 +481,8 @@ export positional fn web(
   for row in 0..m.functions.count {
     let f = m.functions.get(row) else { break }
     let name = Pir.text(of = &m, symbol = f.name)
-    let marked = any(for one in f.params.each(m.params.used()) { one.secret or one.hides != 0 })
-        or any(for one in f.gives.each(m.outcomes.used()) { one.secret })
+    let marked = any(for one in (f.params.view(m.params.used()) else []) { one.secret or one.hides != 0 })
+        or any(for one in (f.gives.view(m.outcomes.used()) else []) { one.secret })
     let from = origin(&o, &v, f.name) else {
       if marked { return refuse(&p, name, "SEC10 puckc bug. Report undeclared secret with a minimal program") }
       continue

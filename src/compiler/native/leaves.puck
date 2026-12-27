@@ -82,8 +82,8 @@ export positional fn is_packed(type: Pir.Type) -> bool {
   return bytes == 32 or bytes == 64 or (type.kind == .u32 and type.lanes == 4)
 }
 
-/// Whether [type] is a truth value for each lane of a vector of 64 bytes. It is one general register with a bit for each
-/// lane, which an instruction takes through a mask register.
+/// Whether [type] is a truth value for each lane of a vector of 64 bytes. It is one general register with a bit for
+/// each lane, which an instruction takes through a mask register.
 export positional fn is_mask(type: Pir.Type) -> bool { return type.kind == .bool and type.lanes >= 8 }
 
 /// Whether [kind] takes two words.
@@ -140,7 +140,7 @@ export positional fn define(s: &Work, value: u32) -> [Lir.Arg] {
     let made = s.new_leaf(type)
     s.room.push(&s.leaves, made)
   }
-  if let span = &s.spans[value] { span = Spans.since(at = at, end = s.leaves.count) }
+  if let span = &s.spans[value] { span = Spans.between(at = at, end = s.leaves.count) }
   return s.leaves_of(value)
 }
 
@@ -148,13 +148,13 @@ export positional fn define(s: &Work, value: u32) -> [Lir.Arg] {
 export positional fn set(s: &Work, value: u32, args: [Lir.Arg]) {
   let at = s.leaves.count
   s.room.push_all(&s.leaves, args)
-  if let span = &s.spans[value] { span = Spans.since(at = at, end = s.leaves.count) }
+  if let span = &s.spans[value] { span = Spans.between(at = at, end = s.leaves.count) }
 }
 
 /// The leaves of [value].
 export positional fn leaves_of(s: &Work, value: u32) -> [Lir.Arg] {
   let span = s.spans[value] else { return [] }
-  return span.of(s.leaves.used()) else []
+  return span.view(s.leaves.used()) else []
 }
 
 /// Leaf [k] of [value]. A single number stands for every lane.
@@ -248,14 +248,7 @@ export positional fn shifted(s: &Work, member: u8, size: u8, a: Lir.Arg, by: Lir
 }
 
 /// [yes] if [a] and [b], compared in [size] bytes, meet [cond], or else [no].
-export positional fn select(
-  s: &Work,
-  cond: Lir.Ins,
-  a: Lir.Arg,
-  b: Lir.Arg,
-  yes: Lir.Arg,
-  no: Lir.Arg,
-) -> Lir.Arg {
+export positional fn select(s: &Work, cond: Lir.Ins, a: Lir.Arg, b: Lir.Arg, yes: Lir.Arg, no: Lir.Arg) -> Lir.Arg {
   var ins = cond
   ins.op = .select
   return s.make(ins, [a, b, yes, no])
@@ -269,7 +262,7 @@ export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], defs: [Lir.A
     let place = l.take(.puck, .u64)
     s.room.push(&s.code.places, place)
   }
-  let taken = Spans.since(at = at, end = s.code.places.count)
+  let taken = Spans.between(at = at, end = s.code.places.count)
   let from = s.code.places.count
   let gives = Chips.row(s.chip).results
   for k in 0..length(defs) {
@@ -279,7 +272,7 @@ export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], defs: [Lir.A
   s.outgoing = max(s.outgoing, l.stacked)
   let call = Lir.Call(
     arguments = taken,
-    results = Spans.since(at = from, end = s.code.places.count),
+    results = Spans.between(at = from, end = s.code.places.count),
     target = s.named(.function, name, 1),
   )
   s.call(call, defs, args)
@@ -347,7 +340,7 @@ export positional fn expect(s: &Work, value: u32, to: &Lists.List(Lir.Arg)) {
     s.room.push(&s.leaves, made)
     s.room.push(&to, made)
   }
-  if let span = &s.spans[value] { span = Spans.since(at = at, end = s.leaves.count) }
+  if let span = &s.spans[value] { span = Spans.between(at = at, end = s.leaves.count) }
 }
 
 /// Puts the words of a packed [value] that [expect] made room for into its vector register.

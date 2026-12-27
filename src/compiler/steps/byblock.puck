@@ -58,7 +58,7 @@ positional fn changes(m: &Pir.Module, roots: [u32], from: &Supplies.Supply, by: 
   let shaded = stack(Lists.List(u32))
   for f in m.functions.used() {
     if f.stage != .none or f.effect == .gpu { from.push(&shaded, f.name) }
-    for one in f.steps.each(m.steps.used()) {
+    for one in (f.steps.view(m.steps.used()) else []) {
       if one.op == .address { stays[one.symbol] = true else { continue } }
       if one.op == .call or one.op == .split { called[one.symbol] = true else { continue } }
     }
@@ -71,7 +71,7 @@ positional fn changes(m: &Pir.Module, roots: [u32], from: &Supplies.Supply, by: 
     let row = rows[symbol] else { continue }
     if row == 0 { continue }
     let f = m.functions.get(row - 1) else { continue }
-    for one in f.steps.each(m.steps.used()) {
+    for one in (f.steps.view(m.steps.used()) else []) {
       if one.op != .call or (stays[one.symbol] else true) { continue }
       stays[one.symbol] = true else { continue }
       from.push(&shaded, one.symbol)

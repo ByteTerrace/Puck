@@ -187,11 +187,77 @@ export positional fn is_line_text(text: [u8]) -> bool {
   return all(for c in text { (c >= ' ' or c == '\t') and c != delete })
 }
 
+/// How much of a line has come.
+export enum Coming {
+  part                 /// More has to come, and nothing of what is there is wrong.
+  whole
+  malformed
+}
+
+/// What [next_line] found.
+export struct NextLine {
+  is: Coming = .part
+  text: [u8] = ""      /// A whole line, without its `\r\n`.
+}
+
+/// Reads the next line of what comes in pieces, and moves [r] behind its `\r\n` if all of it is there.
+export positional fn next_line(r: &Texts.Cursor) -> NextLine {
+  let own = stack(Texts.Cursor(rest = r.rest))
+  let text = own.read_until('\r') else { return NextLine(is = if is_line_text(r.rest) then .part else .malformed) }
+  if not is_line_text(text) { return NextLine(is = .malformed) }
+  if own.rest == "" { return NextLine() }
+  if not own.consume_prefix("\n") { return NextLine(is = .malformed) }
+  r.rest = own.rest
+  return NextLine(is = .whole, text = text)
+}
+
+example {
+  let r = stack(Texts.Cursor(rest = "a\tb\r\n\r\nc\r"))
+  next_line(&r) == NextLine(is = .whole, text = "a\tb") and next_line(&r) == NextLine(is = .whole)
+  next_line(&r) == NextLine() and r.rest == "c\r"
+  for text in stack(["", "a", "a\r"]) { next_line(&stack(Texts.Cursor(rest = text))) == NextLine() }
+  for text in stack(["a\n", "a\rb\r\n", "\ra", "a\0", "a\0\r\n", "a\nb\r\n"]) {
+    next_line(&stack(Texts.Cursor(rest = text))) == NextLine(is = .malformed)
+  }
+}
+
 // Reads a line up to its `\r\n`.
 positional fn read_line(r: &Texts.Cursor) -> [u8]? {
-  let line = r.read_until('\r') else { return none }
-  if not r.consume_prefix("\n") or not is_line_text(line) { return none }
-  return line
+  let line = next_line(&r)
+  if line.is != .whole { return none }
+  return line.text
+}
+
+// The field that stands in [line].
+positional fn field_in(line: [u8]) -> Field? {
+  let r = stack(Texts.Cursor(rest = line))
+  let name = r.read_until(':') else { return none }
+  if not is_token(name) { return none }
+  return Field(name = name, value = Texts.trimmed(r.rest))
+}
+
+/// Returns whether [line] of [next_line] is a field, as each line behind the last chunk of a body has to be up to an
+/// empty one (RFC 9112, section 7.1.2).
+export positional fn is_field(line: [u8]) -> bool { return field_in(line) != none }
+
+// A chunk has less than 16^15 bytes.
+const most_digits = 15
+
+/// Returns the size that [line] says, which stands in front of a chunk (RFC 9112, section 7.1), or `none` if it says
+/// none. Blanks can stand behind the number, before what a `;` begins, and nowhere else. What stands behind the `;`
+/// counts for nobody here.
+export positional fn chunk_size(line: [u8]) -> u64? {
+  let part = Texts.nth_part(line, ';', 0)
+  let number = Texts.trimmed(part)
+  if not Texts.starts_with(text = part, front = number) or length(number) > most_digits { return none }
+  let size = Texts.parse_hexadecimal(text = number) else { return none }
+  return u64(size) else none
+}
+
+example {
+  chunk_size("0") == 0 and chunk_size("1aF") == 0x1AF and chunk_size("5;a=b") == 5 and chunk_size("5 \t;a") == 5
+  chunk_size("FFFFFFFFFFFFFFF") == 0xFFFFFFFFFFFFFFF and chunk_size("0000000000000005") == none
+  for wrong in stack(["", ";a", " 5", "\t5", "5 5", "0x5", "+5", "-5", "g"]) { chunk_size(wrong) == none }
 }
 
 /// Reads the next of the field lines in [r] to [to]. Returns `false` if it is malformed. To go through all of them:
@@ -199,11 +265,8 @@ positional fn read_line(r: &Texts.Cursor) -> [u8]? {
 ///     let r = stack(Texts.Cursor(rest = head.fields))
 ///     while r.rest != "" bound Views.most { if not HttpMessages.read_field(&r, &one) { return false } }
 export positional fn read_field(r: &Texts.Cursor, to: &Field) -> bool {
-  let line = stack(Texts.Cursor)
-  line.rest = read_line(&r) else { return false }
-  let name = line.read_until(':') else { return false }
-  if not is_token(name) { return false }
-  to = Field(name = name, value = Texts.trimmed(line.rest))
+  let line = read_line(&r) else { return false }
+  to = field_in(line) else { return false }
   return true
 }
 
@@ -216,6 +279,47 @@ export positional fn field(fields: [u8], name: [u8]) -> [u8]? {
     if Texts.is_same_word(a = one.name, b = name) { return one.value }
   }
   return none
+}
+
+/// Returns whether a field [name] of [fields] lists [item]. Several can stand in one with commas between, and a field
+/// can come several times, which means the same (RFC 9110, section 5.3). Capitals do not matter.
+export positional fn lists(fields: [u8], name: [u8], item: [u8]) -> bool {
+  let r = stack(Texts.Cursor(rest = fields))
+  let one = stack(Field)
+  while r.rest != "" bound greatest(u32) {
+    if not read_field(&r, &one) { return false }
+    if not Texts.is_same_word(a = one.name, b = name) { continue }
+    let all = stack(Texts.Cursor(rest = one.value))
+    while all.rest != "" bound greatest(u32) {
+      if Texts.is_same_word(a = Texts.trimmed(all.read_part(',')), b = item) { return true }
+    }
+  }
+  return false
+}
+
+/// Returns whether the other end closes the connection behind the message with these [fields] (RFC 9110, section
+/// 7.6.1).
+export positional fn closes_connection(fields: [u8]) -> bool { return lists(fields, "connection", "close") }
+
+example {
+  for some in stack([
+    "Connection: close\r\n",
+    "connection:CLOSE\r\n",
+    "Connection: x, close\r\n",
+    "Connection: close ,x\r\n",
+    "Connection: x\r\nA: b\r\nConnection: ,\tclose\r\n",
+  ]) {
+    closes_connection(some)
+  }
+  for some in stack([
+    "",
+    "Connection:\r\n",
+    "Connection: x-close, closed\r\n",
+    "A: close\r\n",
+    "Connection: a close\r\n",
+  ]) {
+    not closes_connection(some)
+  }
 }
 
 /// Returns the number that a `Content-Length` says, or `none` if [value] is anything but decimal digits without zeros

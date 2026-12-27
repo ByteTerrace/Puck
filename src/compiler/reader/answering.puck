@@ -1,5 +1,6 @@
-/// The side of a question to another world that has the function ([Enquiring] has the other one). For each function that
-/// takes an `asker`, and for each exported script, a function that no source writes stands between it and the node.
+/// The side of a question to another world that has the function ([Enquiring] has the other one). For each function
+/// that takes an `asker`, and for each exported script, a function that no source writes stands between it and the
+/// node.
 ///
 ///     export fn cast(own: &State, who: asker in 0..40, size: u32) -> u32 { ... }     // writes `cast'asked`
 ///     export script carry(who: asker in 0..40, far: u32) -> bool { ... }             // and `carry'asked`
@@ -72,7 +73,7 @@ positional fn row(c: &Writing.Writer, to: u32, gives: u32) {
     role = .made,
     marks = .exported | .positional,
     state = .begun,
-    params = Spans.since(at = from, end = c.s.m.params.count),
+    params = Spans.between(at = from, end = c.s.m.params.count),
     gives = gives,
     said = gives,
     chooses = to,
@@ -215,10 +216,7 @@ positional fn run(c: &Writing.Writer, a: Asked, nth: u32) {
   let _ = d.enter(way)
   let last = Stirring.member_of(&c, field, Waiting.answer)
   let value = Settling.load(&c, last, a.node).value
-  let _ = d.put(
-    Core.Step(op = .store, type = last.type),
-    stack([there(&c, a.answer, last.type, true).value, value]),
-  )
+  let _ = d.put(Core.Step(op = .store, type = last.type), stack([there(&c, a.answer, last.type, true).value, value]))
   d.leave(way, stack([Scripting.is_running(&c, field)]))
   d.end()
   let given = d.close(way, stack([bool_type]))

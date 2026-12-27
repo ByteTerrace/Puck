@@ -65,7 +65,7 @@ positional fn draw_input(
     } else {
       r.push(&to.numbers, if told then Dealing.draw_told(&i, &r, &d, one) else Dealing.draw(&i, &r, &d, one))
     }
-    r.push(&to.runs, Spans.since(at = at, end = to.numbers.count))
+    r.push(&to.runs, Spans.between(at = at, end = to.numbers.count))
   }
 }
 
@@ -208,7 +208,7 @@ positional fn corner(i: &Domains.Inputs, r: &Supplies.Supply, place: u64, to: &D
     } else {
       r.push(&to.numbers, Dealing.at_level(&i, one, level, 0))
     }
-    r.push(&to.runs, Spans.since(at = from, end = to.numbers.count))
+    r.push(&to.runs, Spans.between(at = from, end = to.numbers.count))
     at = sat(at + places(one))
   }
   return settles(&i, &r, place, &to)
@@ -300,7 +300,7 @@ positional fn named(i: &Domains.Inputs, r: &Supplies.Supply, place: u64, to: &Do
         if is_it and which < one.names.count then Dealing.name(&i, one, which) else Dealing.at_level(&i, one, level, 0),
       )
     }
-    r.push(&to.runs, Spans.since(at = from, end = to.numbers.count))
+    r.push(&to.runs, Spans.between(at = from, end = to.numbers.count))
   }
   return settles(&i, &r, place, &to)
 }

@@ -3,6 +3,7 @@
 module Natives
 import Bounds
 import Builtins
+import Calling
 import Core
 import Edges
 import Exacts
@@ -404,6 +405,17 @@ positional fn whole(
   }
   let from = Operators.kind_of(&c, found.type)
   if found.is == .value and from.is_float() and Shading.needs(&c, node) {
+    // It can lie past every whole number, so somebody has to say what becomes of it then.
+    if not Calling.is_held(&c, node) {
+      c.s.tell(
+        .R007,
+        node,
+        "`{a}` of a floating-point number can leave the range of whole numbers\nhelp: `sat` ends it at the limits of the type.\nsuggestion: sat({})",
+        c.s.word(node, 0),
+        "",
+      )
+      return c.broken()
+    }
     // A shader gives a whole number of 32 bits.
     let is_long = Operators.kind_of(&c, want) == .u32
     let type = Operators.spread(&c, c.s.plain(if is_long then .u32 else .i32), Operators.lanes_of(&c, found.type))

@@ -44,7 +44,7 @@ export struct Asked {
 }
 
 /// A world or a node of the asked sources.
-export struct Named { name: [u8] = "" is_node: bool = false }
+export struct Named { name: [u8] = "" is_node: bool = false exports: [[u8]] = [] }
 
 /// A file beside a source that a constant of it names, and the digest of its bytes, or nothing where there is none.
 export struct Beside { path: [u8] = "" digest: [u8] = "" }
@@ -279,7 +279,11 @@ export positional fn worlds_of(m: &Shell.Shell, sources: [Source], to: &Lists.Li
     let one = w.homes.get(k) else { break }
     let tree = stack(one.tree)
     let name = m.room.copy(tree.own_name(one.at, 1))
-    m.room.push(&to, Named(name = name, is_node = tree.kind(one.at) == .Node))
+    let exports = stack(Lists.List([u8]))
+    for part in one.at..max(tree.node(one.at).next, one.at) {
+      if tree.kind(part) == .Export { m.room.push(&exports, m.room.copy(tree.own_name(part, 1))) }
+    }
+    m.room.push(&to, Named(name = name, is_node = tree.kind(one.at) == .Node, exports = exports.used()))
   }
   Worldmaking.close(&w)
   return true
@@ -315,9 +319,9 @@ positional fn lead(m: &Shell.Shell, path: [u8], digest: [u8]) -> bool {
   return false
 }
 
-// Fills [order] with the plan that runs as [name] by what [asked] says of the folder, and the layouts that it names. A
-// plan of which something is missing is left out, which is said, and then the world begins anew.
-positional fn resume(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [u8], order: &Worldmaking.Order) {
+/// Fills [order] with the plan that runs as [name] by what [asked] says of the folder, and the layouts that it names. A
+/// plan of which something is missing is left out, which is said, and then the world begins anew.
+export positional fn resume(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [u8], order: &Worldmaking.Order) {
   let head = m.read(m.room.joined([asked.out, "/w/", name])) else { return }
   let digest = head[0..64] else { return }
   let layouts = stack(Lists.List(Holdings.Layout))

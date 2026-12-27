@@ -353,19 +353,19 @@ export positional fn numbers(s: Step) -> Numbers {
     table, look_up { Numbers(number = .constant) }
     check {
       if s.asks == .calls then Numbers(number = .function)
-      else if s.asks == .claim or s.asks == .falls then Numbers(other = .function)
-      else Numbers()
+          else if s.asks == .claim or s.asks == .falls then Numbers(other = .function)
+          else Numbers()
     }
     nothing, add, subtract, multiply, divide, remainder, scale, quotient, negate, absolute, least, greatest, clamp,
-        shift_left, shift_right, bits_and, bits_or, bits_xor, complement, wrap, saturate, round, round_wrap,
-        to_nearest, to_floor, root, whole_root, raw, to_float, rotate_left, rotate_right, swap_bytes, count_ones,
-        leading_zeros, trailing_zeros, deposit, gather, multiply_carryless, checksum, carry, vector, lane, lane_at,
-        insert, total, every, some, direction, equal, unequal, less, at_most, greater, at_least, select, hash, rank,
-        bytes_of, amount, positions, make, variant, member, element, whole, holding, stack, stack_many, text, cell,
-        state, input, holder, clock, load, store, copy, begin, fill, move_elements, is_same, pack, room, erase,
-        reveal, offset, place_at, read, write, exchange, read_acquire, write_release, keep_stores, machine,
-        call_block, given_block, turns_left, call_at, call_host, draw, assume, trust, branch, choose, attempt, loop,
-        leave, again, answer, fault, wait, goes_on, shade, sample, discard, note { Numbers() }
+        shift_left, shift_right, bits_and, bits_or, bits_xor, complement, wrap, saturate, round, round_wrap, to_nearest,
+        to_floor, root, whole_root, raw, to_float, rotate_left, rotate_right, swap_bytes, count_ones, leading_zeros,
+        trailing_zeros, deposit, gather, multiply_carryless, checksum, carry, vector, lane, lane_at, insert, total,
+        every, some, direction, equal, unequal, less, at_most, greater, at_least, select, hash, rank, bytes_of, amount,
+        positions, make, variant, member, element, whole, holding, stack, stack_many, text, cell, state, input, holder,
+        clock, load, store, copy, begin, fill, move_elements, is_same, pack, room, erase, reveal, offset, place_at,
+        read, write, exchange, read_acquire, write_release, keep_stores, machine, call_block, given_block, turns_left,
+        call_at, call_host, draw, assume, trust, branch, choose, attempt, loop, leave, again, answer, fault, wait,
+        goes_on, shade, sample, discard, note { Numbers() }
   }
 }
 
@@ -399,8 +399,8 @@ export flags Traits: u8 {
   counts = 1
   /// It is not in the source, so nothing is told of it.
   made = 2
-  /// A [Op.make] of members that the source puts together, or a [Op.store] of one of them in its place. What the
-  /// type says of them is asked behind that, and not known.
+  /// A [Op.make] of members that the source puts together, or a [Op.store] of one of them in its place. What the type
+  /// says of them is asked behind that, and not known.
   fresh = 4
   /// A [Op.loop] with a `bound`, whose number stands at [Step.number].
   limited = 8
@@ -509,13 +509,13 @@ export struct Code {
 
 /// The code that lies at [code].
 export positional fn show(of: &Rows, code: Code, to: &Body) -> bool {
-  to.steps = code.steps.of(of.steps.used()) else { return false }
-  to.values = code.values.of(of.values.used()) else { return false }
-  to.regions = code.regions.of(of.regions.used()) else { return false }
-  to.operands = code.operands.of(of.operands.used()) else { return false }
-  to.numbers = code.numbers.of(of.numbers.used()) else { return false }
-  to.ways = code.ways.of(of.ways.used()) else { return false }
-  to.handed = code.handed.of(of.handed.used()) else { return false }
+  to.steps = code.steps.view(of.steps.used()) else { return false }
+  to.values = code.values.view(of.values.used()) else { return false }
+  to.regions = code.regions.view(of.regions.used()) else { return false }
+  to.operands = code.operands.view(of.operands.used()) else { return false }
+  to.numbers = code.numbers.view(of.numbers.used()) else { return false }
+  to.ways = code.ways.view(of.ways.used()) else { return false }
+  to.handed = code.handed.view(of.handed.used()) else { return false }
   return true
 }
 
@@ -538,7 +538,7 @@ export positional fn behind(b: &Body, at: u32) -> u32 {
 export positional fn value(b: &Body, at: u32) -> Value { return b.values[at] else Value() }
 
 /// The values that [step] reads.
-export positional fn reads(b: &Body, step: Step) -> [u32] { return step.operands.of(b.operands) else [] }
+export positional fn reads(b: &Body, step: Step) -> [u32] { return step.operands.view(b.operands) else [] }
 
 /// The step that gives the value [at], or an empty one.
 export positional fn maker(b: &Body, at: u32) -> Step {

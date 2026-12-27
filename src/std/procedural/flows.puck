@@ -58,15 +58,41 @@ export fn curl3(
   return Vectors.cross3(a = (one.y, one.z, one.w), b = (two.y, two.z, two.w))
 }
 
-property(seed: u32, at: fixed64x3 in -1000..=1000) {
-  let x: fixed64 = stream3(seed = seed, at = at + (step, 0, 0)).x - stream3(seed = seed, at = at - (step, 0, 0)).x
-  let y: fixed64 = stream3(seed = seed, at = at + (0, step, 0)).y - stream3(seed = seed, at = at - (0, step, 0)).y
-  let z: fixed64 = stream3(seed = seed, at = at + (0, 0, step)).z - stream3(seed = seed, at = at - (0, 0, step)).z
-  abs(x + y + z) < step * 2
-}
-
 workload(seed: u32, cell: i32x3, at: fixed64x3 in -1000..=1000) {
   curl3(on = Lattices.Lattice(seed = seed), cell = cell, at = at, of = Simplex.value_and_gradient3)
+}
+
+// How much more flows out of a small cube around [at] than into it, by the speeds at [away] from its middle.
+fn pours(seed: u32, at: fixed64x3, away: fixed64 in 0..=1) -> fixed64 {
+  let x: fixed64 = stream3(seed = seed, at = at + (away, 0, 0)).x - stream3(seed = seed, at = at - (away, 0, 0)).x
+  let y: fixed64 = stream3(seed = seed, at = at + (0, away, 0)).y - stream3(seed = seed, at = at - (0, away, 0)).y
+  let z: fixed64 = stream3(seed = seed, at = at + (0, 0, away)).z - stream3(seed = seed, at = at - (0, 0, away)).z
+  return abs(x + y + z)
+}
+
+// A corner gives `w^3 * d`, where w falls to 0 at the end of its reach, so there the slopes of the noise have a kink in
+// their own slopes. Two speeds at a distance from a kink differ from what the slope says by half the jump times the
+// square of it, and a smaller one makes only the rest, which has the cube, vanish beside that. A search over all places
+// with the best of the directions at each corner found 527 for all three axes, at 1/64 as at 1/256.
+const kink = 540
+
+// A slope is rounded to a step of a `fixed64`, so off by half of one, and that is multiplied by a slope of the other
+// noise. None is longer than 6.7, by the same search, so in all six speeds that makes 52 steps at most.
+const rounded: fixed64 = from_raw(60)
+
+// The distance at which a kink hides least of a stream that is wrong: it falls with the square, and the rounding stays.
+const near: fixed64 = 1.0 / 512
+
+property(seed: u32, at: fixed64x3 in -1000..=1000) {
+  pours(seed = seed, at = at, away = near) < near * near * kink + rounded
+}
+
+// Here the reach of one corner ends, 0.0003 from the place.
+example {
+  let at: fixed64x3 = (-1.52097, 999.99779, -1.52231)
+  let much = pours(seed = 129812421, at = at, away = step)
+  much >= step * 2 and much < step * step * kink + rounded
+  pours(seed = 129812421, at = at, away = near) < near * near * kink + rounded
 }
 
 /// Returns `at` moved by up to [by] along each axis, as two noises of [of] beside [on] say, such as `Perlin.value`. Ask

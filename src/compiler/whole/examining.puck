@@ -18,6 +18,7 @@
 raw module Examining
 import Arenas
 import Binaries
+import Bytes
 import Crews
 import Hosting
 import Interpreter
@@ -56,6 +57,14 @@ const lost: [u8] = "puckc bug finding what a test came to. Report a minimal prog
 // A cell of the interpreter has so many bytes.
 const cell_bytes: u32 = 64
 
+/// What the blocks are tried with beside the usual. [passes] has both the interpreter and the processor run what the
+/// passes make of them, as in a linked program. [web] has the processor run what was made of their WebAssembly, and
+/// [scribbles] has it overwrite the memory below the stack behind each of their first instructions.
+export struct Tries { passes: bool = false web: bool = false scribbles: bool = false }
+
+// So many instructions of a block run one at a time. The system takes some µs to stop behind each.
+const most_stepped: u64 = 20000
+
 /// How many blocks there were and how many of them did not hold.
 export struct Told {
   examples: u32 = 0
@@ -64,6 +73,7 @@ export struct Told {
   failed: u32 = 0
   arrows: Upholding.Found = Upholding.Found()  /// What came of the lines with `=>` of these.
   units: &[Tally] = []     /// The same for each unit of the program, in memory of that.
+  cut: u32 = 0             /// How many had more instructions than run one at a time ([Tries.scribbles]).
   is_whole: bool = false   /// Whether each block ran wherever it can run here, so that one that is not told of held.
 }
 
@@ -120,6 +130,18 @@ export positional fn check_coded(
   host: Hosting.Host,
   by: &Pages.System,
 ) -> bool {
+  return check_tried(&h, crew, &told, host, &by, Tries())
+}
+
+/// Does what [check_coded] does, with the blocks tried as [tries] says.
+export positional fn check_tried(
+  h: &Making.Making,
+  crew: Crews.Crew,
+  told: &Told,
+  host: Hosting.Host,
+  by: &Pages.System,
+  tries: Tries,
+) -> bool {
   let order = Making.Order(windows = host.windows, examples = true, keeps_on = true, crew = crew)
   // Sources with worlds alone have no module that somebody asks for, and no block.
   if not any(for unit in h.program.units.used() where unit.is_asked) {
@@ -156,8 +178,18 @@ export positional fn check_coded(
       room.push(&blocks, Upholding.key(one.version.home, one.test.node))
     }
     told.arrows = Upholding.uphold(&room, &h.program, &h.versions, &h.steps, blocks.used(), crew, &by)
-    if Hosting.is_there(host) and not room.short {
-      run_coded(&h, &room, order, host, all.used(), failed, &told, crew, &by)
+    var goes_on = not room.short
+    if goes_on and tries.passes {
+      let again = stack(Told)
+      goes_on = Making.polish(&h, functions_of(&room, all.count, true), crew)
+      if goes_on { run_all(&h, &room, all.used(), failed, left, &again, crew, &by) }
+      told.failed = sat(told.failed + again.failed)
+    }
+    if goes_on and tries.web { goes_on = Making.through_web(&h, functions_of(&room, all.count, false)) }
+    if not goes_on {
+      // It said why.
+    } else if Hosting.is_there(host) {
+      run_coded(&h, &room, order, host, all.used(), failed, &told, crew, &by, tries)
     } else {
       for k in 0..length(left) {
         if not left[k] { continue }
@@ -221,6 +253,18 @@ positional fn reaches(room: &Supplies.Supply, m: &Pir.Module, rows: [u32], marke
     for step in body.steps { if step.symbol != 0 { room.push(&open, step.symbol) } }
   }
   return false
+}
+
+// The functions of a program of [count] blocks that are called from outside, with those that make an input smaller if
+// [narrows].
+positional fn functions_of(room: &Supplies.Supply, count: u32, narrows: bool) -> [[u8]] {
+  let names = stack(Lists.List([u8]))
+  room.push(&names, Making.runner)
+  for k in 0..count {
+    room.push(&names, asking(&room, k))
+    if narrows { room.push(&names, room.joined([asking(&room, k), "'one"])) }
+  }
+  return names.used()
 }
 
 // The name of the function of the block [k] ([Trying]).
@@ -388,6 +432,7 @@ struct Ran {
   way: Hosting.Way = .returned
   kept: Trying.Kept = Trying.Kept()
   is_run: bool = false
+  is_cut: bool = false
   text: u64 = 0        // The address of the words of a fault, in the memory of the core that ran it,
   count: u32 = 0       // and how many bytes they have.
 }
@@ -403,6 +448,8 @@ struct Runs {
   next: u32
   by: ptr
   is_short: u32
+  is_web: bool         // Whether the cells lie among the constants.
+  steps: u64
 }
 
 // What one core runs code with: a copy of the program of its own, so its cells are its own.
@@ -429,14 +476,27 @@ fn run_some(given: ptr) -> u32 {
   ended.text = words_of(&room)
   ended.seat = one.seat
   Hosting.enter_seat(host, one.seat)
+  // What the constants of a module of WebAssembly are before a block writes its cells among them.
+  var fresh: [u8] = ""
+  if all.is_web { fresh = room.copy(Hosting.constants(spot)) }
   while true bound most_blocks {
     let k = atomic_add(u32, address(all.next), 1)
     let to = &results[k] else { break }
     if not to.is_run { continue }
     Hosting.clear(spot)
+    if all.is_web { Bytes.copy(to = address(Hosting.constants(spot)), from = address(fresh), count = length(fresh)) }
+    ended.steps = all.steps
     for n in 0..length(report) { report[n] = 0 }
     ended.stack = sat((stacks[k] else 0) + u64(report_bytes))
     Hosting.run(host, spot, offsets[k] else 0, report, &ended)
+    to.is_cut = ended.is_cut
+    if all.is_web {
+      // What the block kept of its input lies where the page would have it, so only whether it held is known.
+      to.kept.what = if ended.way == .returned and ended.line != 0 then 1 else 0
+      to.kept.input = Trying.no_input
+      to.way = ended.way
+      continue
+    }
     let memory = Hosting.cells(spot)
     let at = cells[k] else 0
     let bytes = memory[at..sat(at + u64(cell_bytes))] else {
@@ -468,6 +528,7 @@ positional fn run_coded(
   told: &Told,
   crew: Crews.Crew,
   by: &Pages.System,
+  tries: Tries,
 ) {
   let image = stack(Binaries.Image)
   if not Making.program(&h, order, &image) { return }
@@ -489,7 +550,7 @@ positional fn run_coded(
     let names = stack(Lists.List([u8]))
     Trying.cell_names(&room, k, &names)
     let name = names.get(0) else { return }
-    let number = cells[(Pir.find(of = &m, name = name) else 0)] else 0
+    let number = if tries.web then 1 else (cells[(Pir.find(of = &m, name = name) else 0)] else 0)
     if number == 0 {
       Sourcing.complain(&h.program, "puckc", lost)
       return
@@ -522,6 +583,8 @@ positional fn run_coded(
   shared.results = address(results)
   shared.count = count
   shared.by = address(by)
+  shared.is_web = tries.web
+  shared.steps = if tries.scribbles then most_stepped else 0
   let runners = view_from_pointer(&[Runner], address(held), many)
   let cores = stack(Lists.List(u64))
   var laid: u32 = 0
@@ -543,18 +606,20 @@ positional fn run_coded(
   if shared.is_short != 0 or (laid == many and shared.next < count) {
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
   } else if laid == many {
+    let where_: [u8] = if tries.web then " as WebAssembly" else " in native code"
     for k in 0..count {
       let got = results[k] else { break }
       let one = all[k] else { break }
+      if got.is_cut { told.cut = sat(told.cut + 1) }
       if not got.is_run or (got.way == .returned and got.kept.what == 0) { continue }
       told.failed = sat(told.failed + 1)
       let said = view_from_pointer([u8], ptr(got.text), min(got.count, report_bytes))
       let how: [u8] = match got.way {
-        returned { "" }
-        fault { room.joined([" failed in native code: ", said]) }
-        endless { room.joined([" timed out in native code: ", said]) }
+        returned { if tries.web then " did not hold as WebAssembly" else "" }
+        fault { room.joined([" failed", where_, ": ", said]) }
+        endless { room.joined([" timed out", where_, ": ", said]) }
       }
-      tell(&h, &room, one, k, got.kept, how, " in native code")
+      tell(&h, &room, one, k, got.kept, how, where_)
     }
   }
   for k in 0..laid {

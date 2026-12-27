@@ -1,13 +1,13 @@
-/// The one frame that all passes over the steps of a function work on: its values as a pool in which equal ones are one,
-/// and its effects as short lists of what has to stay in order.
+/// The one frame that all passes over the steps of a function work on: its values as a pool in which equal ones are
+/// one, and its effects as short lists of what has to stay in order.
 ///
 /// **Why this form.** A pass for each gain walks the code anew, finds uses, dominance and loops anew, and has to run
 /// again behind each other one, since each makes work for the others. Here a value that nothing but its operands decide
 /// has no place at all ([Node]): it floats, as in a sea of nodes, and is found by what it is. So equal values are one,
 /// what nobody needs is never written, and what a loop does not change leaves it, and none of the three is a pass.
 /// Whole equality saturation would keep every form of a value and choose at the end. Its acyclic form with one form for
-/// each value, the best that the rules know when it is made, gives nearly all of that for the time of one walk.
-/// A rule is a few lines in `Folds`, on nodes, and never looks at where a step stands.
+/// each value, the best that the rules know when it is made, gives nearly all of that for the time of one walk. A rule
+/// is a few lines in `Folds`, on nodes, and never looks at where a step stands.
 ///
 /// **What stays in order** is an [Item]: a load, a store, a call, a check that can fail, a branch and a loop. They lie
 /// in [Region]s that stand in each other as in PIR (`spec/pir.md` §1), so dominance is the way up from a region, and
@@ -50,7 +50,8 @@ export struct Node {
   mode: Pir.Mode = .proved
   traits: Pir.Traits = .none
   root: Root = .other          /// Of an address.
-  uses: u32 = 0                /// How often the code that was read has it as an operand. A guess that only gains hang on.
+  /// How often the code that was read has it as an operand. A guess that only gains hang on.
+  uses: u32 = 0
   is_pinned: bool = false      /// Whether it holds only in [early] and within.
   type: Pir.Type = Pir.Type()
   kids: Spans.Span = Spans.Span()   /// Its operands, in [Pool.kids].
@@ -119,8 +120,8 @@ export struct Undone { node: u32 = 0 seen: Range = Range() truth: u8 = 0 stands:
 /// [now], by their distance from [from].
 export struct Moves { from: u32 = 0 to: u32 = 0 now: [u32] = [] }
 
-/// The rules of the operators, which `puckc proofs` proves for every input (`src/std/maths/operatorrules.puck`), and
-/// of each operation those that begin with it.
+/// The rules of the operators, which `puckc proofs` proves for every input (`src/std/maths/operatorrules.puck`), and of
+/// each operation those that begin with it.
 export struct Table {
   terms: Lists.List(Rules.Term)
   rows: Lists.List(u32)              /// Where each rule begins in [terms], all of one operation beside each other,
@@ -176,7 +177,7 @@ export positional fn type(p: &Pool, n: u32) -> Pir.Type { return p.node(n).type 
 export positional fn region(p: &Pool, r: u32) -> Region { return p.regions.get(r) else Region() }
 
 /// The nodes of a list.
-export positional fn listed(p: &Pool, span: Spans.Span) -> [u32] { return span.of(p.kids.used()) else [] }
+export positional fn listed(p: &Pool, span: Spans.Span) -> [u32] { return span.view(p.kids.used()) else [] }
 
 /// The operand [nth] of [n], or [nowhere].
 export positional fn kid(p: &Pool, n: u32, nth: u32) -> u32 { return p.listed(p.node(n).kids)[nth] else nowhere }
@@ -269,7 +270,7 @@ export positional fn ask(p: &Pool, like: &Node, kids: [u32], numbers: [u128]) ->
         and one.shape == like.shape
         and one.holds == like.holds
         and p.listed(one.kids) == kids
-        and (one.extra.of(p.numbers.used()) else []) == numbers
+        and (one.extra.view(p.numbers.used()) else []) == numbers
         and (not one.is_pinned or p.region(one.early).is_open) {
       if not p.region(one.home).is_open { one.home = p.outward(one.early) }
       return n
@@ -319,7 +320,7 @@ positional fn widen(p: &Pool) {
   for n in 0..p.nodes.count {
     let one = &p.nodes.used()[n] else { break }
     if one.op == .nothing and one.kids.count == 0 { continue }
-    let h = hash_of(&p, &one, p.listed(one.kids), one.extra.of(p.numbers.used()) else [])
+    let h = hash_of(&p, &one, p.listed(one.kids), one.extra.view(p.numbers.used()) else [])
     let at = h % length(heads)
     one.next = wrap(heads[at] - 1)
     heads[at] = n + 1
@@ -379,7 +380,7 @@ export positional fn is_constant(p: &Pool, n: u32) -> bool { return p.node(n).op
 /// The lanes of the constant [n], or nothing for what is none.
 export positional fn lanes(p: &Pool, n: u32) -> [u128] {
   let one = p.node(n)
-  return if one.op == .constant then (one.extra.of(p.numbers.used()) else []) else []
+  return if one.op == .constant then (one.extra.view(p.numbers.used()) else []) else []
 }
 
 /// The number that [n] is, if it is a constant of one lane whose range is known.
@@ -392,7 +393,9 @@ export positional fn value(p: &Pool, n: u32) -> i128? {
 /// Whether [n] is the truth value [holds], as a constant.
 export positional fn is_truth(p: &Pool, n: u32, holds: bool) -> bool {
   let one = p.node(n)
-  return one.op == .constant and one.type.kind == .bool and one.type.lanes <= 1
+  return one.op == .constant
+      and one.type.kind == .bool
+      and one.type.lanes <= 1
       and one.range.low == (if holds then 1 else 0)
 }
 

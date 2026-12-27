@@ -1,0 +1,63 @@
+/// Where the picture is seen from: four ways to look at the train.
+module Camera
+import Angles
+import Convoy
+import Dunes
+import Flat
+
+export const views_most = 4
+// How far each of them looks down, in turns, and how far away it stands.
+const views: [fixed64x2; views_most] = [(0.045, 25), (0.012, 13), (0.1, 60), (0.22, 95)]
+
+export struct Camera {
+  focus: fixed64x2 = (0, 0)
+  focus_high: fixed64 = 0
+  focus_step: fixed64x2 = (0, 0)                 /// How far that went in this tick.
+  /// 1 in every other tick, which tells a picture how far between two ticks it is.
+  odd: fixed64 in 0..=1 = 0
+  home: fixed64x2 = (0, 0)                       /// The land begins anew here. It is less than once around away.
+  turn: fixed64 = 0                              /// Which way it looks, in turns that never wrap.
+  tilt: fixed64 in 0.01..=0.24 = 0.045
+  far: fixed64 in 4..=200 = 24
+  look: fixed64 in -0.5..=0.5 = 0
+  view: u32 in 0..views_most = 0
+  shake: fixed64 in 0..=1 = 0
+}
+
+/// Follows the end that leads. [stick] looks around.
+export positional fn film(camera: &Camera, train: &Convoy.Train, stick: fixed64x2 in -1..=1) {
+  let c = Convoy.end_car(&train, train.is_ahead)
+  let car = &train.cars[c]
+  let out: fixed64x2 = car.way * (if car.is_turned == train.is_ahead then -1 else 1)
+  // For a wide view the middle of the train is in the middle of the picture.
+  let reach: fixed64 = if camera.view < 2 then 0 else min(fixed64(train.count) * 5.5, 60)
+  let to = car.at + out * (if camera.view == 1 then -4 else 3 + min(fixed64(train.count - 1) * 1.2, 9)) - out * reach
+  let far = to - camera.focus
+  // A long way, as to the other end of the train, takes a moment.
+  let was = camera.focus
+  camera.focus = camera.focus + far * (if Flat.long(far) > 14 then 0.07 else 0.16)
+  camera.focus_step = camera.focus - was
+  camera.odd = 1 - camera.odd
+  if camera.focus.x - camera.home.x > Dunes.size { camera.home.x = camera.home.x + Dunes.size }
+  if camera.focus.x - camera.home.x < 0 { camera.home.x = camera.home.x - Dunes.size }
+  if camera.focus.y - camera.home.y > Dunes.size { camera.home.y = camera.home.y + Dunes.size }
+  if camera.focus.y - camera.home.y < 0 { camera.home.y = camera.home.y - Dunes.size }
+  camera.focus_high = camera.focus_high + (car.high + 1 - camera.focus_high) * 0.1
+  // Right of the picture is right of the way.
+  let ways = Flat.right(out)
+  let wants = Angles.from_vector(v = ways) else 0unit64
+  let now: fixed64 = camera.turn - camera.look
+  let off: fixed64 in -100000000..=100000000 = clamp(fixed64(wants)
+      + (if camera.view == 1 then 0.17 else if camera.view == 0 then min(fixed64(train.count) * 0.012, 0.06) else 0)
+      - now)
+  let near: fixed64 = off - floor(off + 0.5)
+  let next = now + clamp(near * 0.035, -0.012, 0.012)
+  camera.look = clamp(if stick.x == 0 then camera.look * 0.97 else camera.look + stick.x * 0.009)
+  camera.turn = next + camera.look
+  let style = views[camera.view]
+  // A long train wants to be seen from higher up, or the camera would stand in it.
+  let more: fixed64 = if camera.view == 0 then min(fixed64(train.count - 1) * 1.6, 12) else 0
+  camera.far = clamp(camera.far + (style.y + more - camera.far) * 0.05)
+  camera.tilt = clamp(camera.tilt + (clamp(style.x + more * 0.0025 + stick.y * 0.09, 0.01, 0.24) - camera.tilt) * 0.06)
+  camera.shake = clamp(camera.shake * 0.9)
+}

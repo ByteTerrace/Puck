@@ -177,7 +177,7 @@ positional fn made(c: &Writing.Writer, own: &Owner, node: u32, sort: Modules.Tri
   }
   if sort == .property or sort == .identity { Crowding.change(&c, from) }
   c.s.kept.push(&c.s.m.params, Modules.Param(name = c.s.run("example.report"), type = c.s.plain(.ptr)))
-  row.params = Spans.since(at = from, end = c.s.m.params.count)
+  row.params = Spans.between(at = from, end = c.s.m.params.count)
   row.gives = c.s.plain(.u32)
   if let kept = &c.s.m.functions.used()[at] { kept = row }
   if is_right { body(&c, own, at, row, sort, of, line) }

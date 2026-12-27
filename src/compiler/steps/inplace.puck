@@ -48,7 +48,7 @@ export positional fn find(
     let f = m.functions.get(k) else { break }
     // Other threads may look at what code of a node writes, in the order in which it is written.
     if f.effect != .sim or f.stage != .none { continue }
-    if not any(for s in f.steps.each(m.steps.used()) { s.op == .call }) { continue }
+    if not any(for s in (f.steps.view(m.steps.used()) else []) { s.op == .call }) { continue }
     if not Pir.show(of = &m, function = f, to = &body) { return }
     c.renew(&made)
     c.read(&body)
@@ -119,7 +119,7 @@ export positional fn finish(
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     if f.stage != .none or f.effect == .gpu { continue }
-    if not any(for s in f.steps.each(m.steps.used()) { s.op == .store }) { continue }
+    if not any(for s in (f.steps.view(m.steps.used()) else []) { s.op == .store }) { continue }
     if not Pir.show(of = &m, function = f, to = &body) { return }
     c.renew(&made)
     c.read(&body)

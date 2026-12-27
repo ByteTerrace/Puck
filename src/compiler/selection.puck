@@ -549,7 +549,7 @@ positional fn define(s: &Work, value: u32) {
     let made = s.new(part(type.kind))
     s.room.push(&s.lanes, made)
   }
-  s.set_span(value, Spans.since(at = at, end = s.lanes.count))
+  s.set_span(value, Spans.between(at = at, end = s.lanes.count))
 }
 
 // Puts the operands of [value] behind [to].
@@ -582,13 +582,13 @@ positional fn list_steps(s: &Work) {
       s.room.push(&s.own, k)
       k = max(Pir.after(of = &s.b, at = k), sat(k + 1))
     }
-    if let span = &s.owned[r] { span = Spans.since(at = at, end = s.own.count) }
+    if let span = &s.owned[r] { span = Spans.between(at = at, end = s.own.count) }
   }
 }
 
 positional fn steps_in(s: &Work, region: u32) -> [u32] {
   let span = s.owned[region] else { return [] }
-  return span.of(s.own.used()) else []
+  return span.view(s.own.used()) else []
 }
 
 // The step that ends [region].
@@ -777,7 +777,7 @@ positional fn work_out(s: &Work, step: Pir.Step) {
     known[k].type = s.type_of(operand)
     known[k].lanes = bits[k..k + 1]
   }
-  let proved = step.extra.of(s.b.numbers) else []
+  let proved = step.extra.view(s.b.numbers) else []
   let to = stack([u128; Evaluator.most_lanes])
   let count = Evaluator.evaluate(
     step = step,
@@ -837,13 +837,13 @@ positional fn splits(s: &Work, region: u32, goes_on: u32, way: u32, asks: u32) -
   let all = stack(Tally)
   s.outcomes(region, way, asks, &all)
   let given = s.step_of(s.steps_in(region)[at] else 0).results
-  let says = given.has(goes_on)
+  let says = given.contains(goes_on)
   return if all.count <= 8 and (all.decided or says) then at else nowhere
 }
 
 // What [arm] of the `if` [step] hands on for [goes_on], or [nowhere].
 positional fn answer(s: &Work, step: Pir.Step, arm: u32, goes_on: u32) -> u32 {
-  if not step.results.has(goes_on) { return nowhere }
+  if not step.results.contains(goes_on) { return nowhere }
   return s.read_at(s.end_of(arm), wrap(goes_on - step.results.at))
 }
 
@@ -1163,7 +1163,7 @@ positional fn routine(s: &Work, name: [u8], args: [Operations.Operand], gives: [
   let l = stack(Conventions.Locator)
   let at = s.places.count
   for _ in 0..length(args) { s.room.push(&s.places, l.take(.puck, .u64)) }
-  let taken = Spans.since(at = at, end = s.places.count)
+  let taken = Spans.between(at = at, end = s.places.count)
   let target = s.named(.function, name, 1)
   s.call(
     to.used(),
@@ -1982,7 +1982,7 @@ positional fn compares_as(op: Pir.Op) -> Operations.Broad {
 // Whether each lane of [value] is zero, by its constants.
 positional fn is_zeros(s: &Work, value: u32) -> bool {
   let step = s.maker(value)
-  let lanes = step.extra.each(s.b.numbers)
+  let lanes = step.extra.view(s.b.numbers) else []
   return step.op == .constant and all(for one in lanes { one == 0 })
 }
 
@@ -2282,7 +2282,7 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
       return true
     }
     if op == .divide or op == .remainder {
-      let lanes = Spans.of(span = s.divide(step), items = s.lanes.used()) else []
+      let lanes = Spans.view(span = s.divide(step), items = s.lanes.used()) else []
       s.set(value, [s.pack(kind, .build, 0, lanes)])
       return true
     }
@@ -2525,7 +2525,7 @@ positional fn upper_halves(s: &Work, step: Pir.Step) {
   for k in 0..6 { made[k] = s.new_like(word) }
   // A factor that all lanes have needs no moving.
   let by = s.maker(b)
-  let numbers = by.extra.of(s.b.numbers) else []
+  let numbers = by.extra.view(s.b.numbers) else []
   let is_one = by.op == .constant and length(numbers) != 0 and all(for one in numbers { one == numbers[0] })
   s.add(product, [made[0]], [x, y])
   s.add(down, [made[1]], [x])
@@ -2804,7 +2804,7 @@ positional fn size_from(s: &Work, step: Pir.Step) -> u32 {
     let less = s.maker(s.unsigned_of(s.read_at(step, 1 - k)))
     if less.op != .subtract or less.mode != .wrap or s.unsigned_of(s.read_at(less, 1)) != own { continue }
     let zero = s.maker(s.read_at(less, 0))
-    if zero.op == .constant and all(for one in zero.extra.each(s.b.numbers) { one == 0 }) { return own }
+    if zero.op == .constant and all(for one in (zero.extra.view(s.b.numbers) else []) { one == 0 }) { return own }
   }
   return nowhere
 }
@@ -3327,7 +3327,7 @@ positional fn arrived(s: &Work, first: u32, count: u32) {
     let value = wrap(first + k)
     let type = s.type_of(value)
     if not is_packed(type) or s.note(value).loose { continue }
-    let lanes = Spans.of(span = s.note(value).lanes, items = s.lanes.used()) else []
+    let lanes = Spans.view(span = s.note(value).lanes, items = s.lanes.used()) else []
     s.set(value, [s.pack(type.kind, .build, 0, lanes)])
   }
 }
@@ -3350,14 +3350,14 @@ positional fn parameters(s: &Work) {
 positional fn places_for(s: &Work, l: &Conventions.Locator, kinds: [Kinds.Kind]) -> Spans.Span {
   let at = s.places.count
   for kind in kinds { s.room.push(&s.places, l.take(.puck, kind)) }
-  return Spans.since(at = at, end = s.places.count)
+  return Spans.between(at = at, end = s.places.count)
 }
 
 positional fn places_from(s: &Work, l: &Conventions.Locator, kinds: [Kinds.Kind]) -> Spans.Span {
   l.begin_results()
   let at = s.places.count
   for kind in kinds { s.room.push(&s.places, l.give(kind)) }
-  return Spans.since(at = at, end = s.places.count)
+  return Spans.between(at = at, end = s.places.count)
 }
 
 // Gives each buffer that is erased before every return its number, before any operation is chosen: one whose type
@@ -3580,7 +3580,7 @@ positional fn select_constant(s: &Work, step: Pir.Step) {
       )
     }
   }
-  s.set_span(value, Spans.since(at = at, end = s.lanes.count))
+  s.set_span(value, Spans.between(at = at, end = s.lanes.count))
 }
 
 // One operand of a step of which only the low bits are read.
@@ -4382,7 +4382,7 @@ positional fn written_most(s: &Work, of: Operations.Operand, left: u32 in 0..=8)
   var from: u32? = none
   for k in 0..s.operations.count {
     let row = s.operations.get(k) else { break }
-    if any(for one in Spans.Span(at = row.first, count = row.defines).each(s.operands.used()) {
+    if any(for one in (Spans.Span(at = row.first, count = row.defines).view(s.operands.used()) else []) {
       one.value == of.value
     }) {
       if from != none { return greatest(u64) }
@@ -4423,7 +4423,7 @@ positional fn switch_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
   if s.room.short { return }
   let end = s.label()
   for k in 0..length(labels) { labels[k] = s.label() }
-  let numbers = step.extra.of(s.b.numbers) else []
+  let numbers = step.extra.view(s.b.numbers) else []
   for k in 0..min(length(ways), length(numbers)) { ways[k] = wrap(u32(numbers[k])) }
   let last = labels[i64(length(labels)) - 1] else end
   // Only instructions spare the comparison ([written_most]), whatever is claimed. It takes the whole register: the jump
@@ -4627,7 +4627,7 @@ positional fn loop_step(s: &Work, m: &Pir.Module, step: Pir.Step) {
       continue
     }
     s.mark(way.label, false)
-    s.moves(round.results.used(), way.given.of(s.lanes.used()) else [])
+    s.moves(round.results.used(), way.given.view(s.lanes.used()) else [])
     s.jump(round.end)
   }
   s.mark(round.end, false)
@@ -4777,7 +4777,7 @@ export positional fn choose_shown(s: &Work, m: &Pir.Module) {
       continue
     }
     let results = stack(Lists.List(Operations.Operand))
-    s.room.push_all(&results, one.results.of(s.lanes.used()) else [])
+    s.room.push_all(&results, one.results.view(s.lanes.used()) else [])
     s.arm(&m, one.region, results.used())
     s.jump(one.end)
   }

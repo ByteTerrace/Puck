@@ -174,7 +174,7 @@ positional fn range_of(f: &Finder, v0: u32) -> Pools.Range {
     let from = f.read(at, 0)
     if not is_whole(f.type_of(from)) { break }
     if one.op == .prove {
-      let ends = one.extra.of(f.b.numbers) else []
+      let ends = one.extra.view(f.b.numbers) else []
       let kind = f.type_of(v).kind
       let low: i128 = Evaluator.number(kind, ends[0] else 0) else { break }
       let high: i128 = Evaluator.number(kind, ends[1] else 0) else { break }
@@ -207,7 +207,12 @@ positional fn asked_in(f: &Finder, v0: u32) -> u32 {
 
 // The numbers of [all] for which the question [v] about the number [subject] holds, or nothing if it asks something
 // else.
-positional fn holds(f: &Finder, v: u32, subject: u32, all: Stretch) -> Spans.Span? depth most_parts bound greatest(u32) {
+positional fn holds(
+  f: &Finder,
+  v: u32,
+  subject: u32,
+  all: Stretch,
+) -> Spans.Span? depth most_parts bound greatest(u32) {
   let type = f.type_of(v)
   if type.lanes != 1 or type.kind != .bool { return none }
   let at = f.maker(v)
@@ -249,7 +254,7 @@ positional fn put(f: &Finder, low: i128 in -edge..=edge, high: i128 in -edge..=e
   let at = f.pieces.count
   let one = Stretch(low = max(low, all.low), high = min(high, all.high))
   if one.low <= one.high { f.room.push(&f.pieces, one) }
-  return Spans.since(at = at, end = f.pieces.count)
+  return Spans.between(at = at, end = f.pieces.count)
 }
 
 // The numbers of [all] that are not in [set].
@@ -262,7 +267,7 @@ positional fn without(f: &Finder, all: Stretch, set: Spans.Span) -> Spans.Span {
     from = clamp(one.high + 1)
   }
   if from <= all.high { f.room.push(&f.pieces, Stretch(low = from, high = all.high)) }
-  return Spans.since(at = at, end = f.pieces.count)
+  return Spans.between(at = at, end = f.pieces.count)
 }
 
 // The numbers that are in both sets.
@@ -278,7 +283,7 @@ positional fn both(f: &Finder, a: Spans.Span, b: Spans.Span) -> Spans.Span {
     if low <= high { f.room.push(&f.pieces, Stretch(low = low, high = high)) }
     if x.high < y.high { i += 1 } else { j += 1 }
   }
-  return Spans.since(at = at, end = f.pieces.count)
+  return Spans.between(at = at, end = f.pieces.count)
 }
 
 // ---- What is left out
@@ -294,8 +299,13 @@ positional fn drops(f: &Finder, v: u32) depth most_parts bound greatest(u32) {
   Pools.note(&f.times, v, times - 1)
   let at = f.maker(v)
   let one = f.step_at(at)
-  let is_number = one.op == .constant or one.op == .prove or one.op == .convert or one.op.is_comparison()
-      or one.op == .complement or one.op == .bits_and or one.op == .bits_or
+  let is_number = one.op == .constant
+      or one.op == .prove
+      or one.op == .convert
+      or one.op.is_comparison()
+      or one.op == .complement
+      or one.op == .bits_and
+      or one.op == .bits_or
   if times > 1 or not is_number or at == nowhere { return }
   Pools.note(&f.is_out, at, true)
   for k in 0..one.operands.count { drops(&f, f.read(at, k)) else { return } }
@@ -363,7 +373,7 @@ positional fn handed(f: &Finder, at: u32, r: u32, given: Spans.Span) -> Spans.Sp
     if v >= results.at and v - results.at < results.count { v = f.ends(r)[v - results.at] else nowhere }
     f.room.push(&f.outs, v)
   }
-  return Spans.since(at = first, end = f.outs.count)
+  return Spans.between(at = first, end = f.outs.count)
 }
 
 // Looks whether a fork begins with the branch [root].
@@ -386,7 +396,7 @@ positional fn begins(f: &Finder, root: u32) {
   leaves_out(&f, f.read(root, 0))
   for k in 0..first.results.count { f.room.push(&f.outs, wrap(first.results.at + k)) }
   f.room.push(&f.pieces, all)
-  let given = Spans.since(at = outs, end = f.outs.count)
+  let given = Spans.between(at = outs, end = f.outs.count)
   f.room.push(&f.tasks, Task(step = root, set = Spans.Span(at = 0, count = 1), gives = given))
   var asked: u32 = 0
   while f.tasks.count > 0 bound greatest(u32) {
@@ -473,17 +483,21 @@ positional fn listed(f: &Finder, first: u32, all: Stretch) -> Fork? {
   if f.room.short { return none }
   return Fork(
     low = low,
-    list = Spans.since(at = at, end = f.list.count),
-    arms = Spans.since(at = first, end = f.arms.count),
+    list = Spans.between(at = at, end = f.list.count),
+    arms = Spans.between(at = first, end = f.arms.count),
   )
 }
 
 // ---- The copy
 
 // Copies the region [r], which belongs to the step [owner] in the region [parent] of the copy, and returns its number.
-positional fn region(f: &Finder, to: &Pourings.Rows, r: u32, owner: u32, parent: u32) -> u32
-  depth 250
-  bound greatest(u32) {
+positional fn region(
+  f: &Finder,
+  to: &Pourings.Rows,
+  r: u32,
+  owner: u32,
+  parent: u32,
+) -> u32 depth 250 bound greatest(u32) {
   let had = f.b.regions[r] else Pir.Region()
   let mine = to.regions.count
   f.room.push(&to.regions, Pir.Region(first = to.steps.count, owner = owner, parent = parent, often = had.often))
@@ -506,14 +520,18 @@ positional fn values(f: &Finder, to: &Pourings.Rows, span: Spans.Span, step: u32
     row.region = r
     Pools.note(&f.now, v, f.room.put(&to.values, row))
   }
-  return Spans.since(at = at, end = to.values.count)
+  return Spans.between(at = at, end = to.values.count)
 }
 
 // Copies the steps of the region [r] into the region [mine] of the copy, the last one only if it [has_end]. Returns
 // whether all went well.
-positional fn inside(f: &Finder, to: &Pourings.Rows, r: u32, mine: u32, has_end: bool) -> bool
-  depth 250
-  bound greatest(u32) {
+positional fn inside(
+  f: &Finder,
+  to: &Pourings.Rows,
+  r: u32,
+  mine: u32,
+  has_end: bool,
+) -> bool depth 250 bound greatest(u32) {
   let region_ = f.b.regions[r] else { return false }
   var at = region_.first
   while at < region_.end bound greatest(u32) {
@@ -527,7 +545,7 @@ positional fn inside(f: &Finder, to: &Pourings.Rows, r: u32, mine: u32, has_end:
       let row = stack(had)
       let first = to.operands.count
       for v in Pir.reads(of = &f.b, step = had) { f.room.push(&to.operands, f.now[v] else nowhere) }
-      row.operands = Spans.since(at = first, end = to.operands.count)
+      row.operands = Spans.between(at = first, end = to.operands.count)
       row.results = values(&f, &to, had.results, here, mine)
       f.room.push(&to.steps, row)
       var one = had.region
@@ -563,7 +581,7 @@ positional fn step(f: &Finder, to: &Pourings.Rows, row: &Pir.Step, type: Pir.Typ
   // No other name has these two dots.
   f.room.push_all(&to.names, "k..")
   f.room.push_number(&to.names, at)
-  let name = Spans.since(at = first, end = to.names.count)
+  let name = Spans.between(at = first, end = to.names.count)
   f.room.push(&to.values, Pir.Value(type = type, name = name, step = to.steps.count, region = r))
   row.operands = f.room.put_all(&to.operands, reads)
   row.results = Spans.Span(at = at, count = 1)
@@ -573,9 +591,13 @@ positional fn step(f: &Finder, to: &Pourings.Rows, row: &Pir.Step, type: Pir.Typ
 
 // Writes the branches that begin with [root] as the step [of] of many ways. The number that it goes by is unsigned and
 // has 32 or 64 bits, and begins with the least one of the list.
-positional fn fork(f: &Finder, to: &Pourings.Rows, root: Pir.Step, of: Fork, r: u32) -> bool
-  depth 250
-  bound greatest(u32) {
+positional fn fork(
+  f: &Finder,
+  to: &Pourings.Rows,
+  root: Pir.Step,
+  of: Fork,
+  r: u32,
+) -> bool depth 250 bound greatest(u32) {
   let had = f.type_of(of.index).kind
   let kind: Kinds.Kind = if had.bytes() == 8 then .u64 else .u32
   let type = Pir.single(kind = kind)
@@ -594,8 +616,8 @@ positional fn fork(f: &Finder, to: &Pourings.Rows, root: Pir.Step, of: Fork, r: 
   let row = stack(Pir.Step(op = .switch, mark = root.mark))
   row.operands = f.room.put_all(&to.operands, [by])
   let list = to.numbers.count
-  for way in Spans.each(span = of.list, items = f.list.used()) { f.room.push(&to.numbers, way) }
-  row.extra = Spans.since(at = list, end = to.numbers.count)
+  for way in (Spans.view(span = of.list, items = f.list.used()) else []) { f.room.push(&to.numbers, way) }
+  row.extra = Spans.between(at = list, end = to.numbers.count)
   row.results = values(&f, &to, root.results, here, r)
   f.room.push(&to.steps, row)
   var last: u32 = 0
@@ -611,7 +633,7 @@ positional fn fork(f: &Finder, to: &Pourings.Rows, root: Pir.Step, of: Fork, r: 
       let v = f.outs.get(i64(arm.gives.at) + nth) else nowhere
       f.room.push(&to.operands, f.now[v] else nowhere)
     }
-    let reads = Spans.since(at = first, end = to.operands.count)
+    let reads = Spans.between(at = first, end = to.operands.count)
     f.room.push(&to.steps, Pir.Step(op = .yield, operands = reads))
     if let ended = &to.regions.used()[mine] { ended.end = to.steps.count }
   }

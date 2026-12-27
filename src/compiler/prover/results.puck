@@ -491,7 +491,7 @@ positional fn below_both(k: &Proof.Knowledge, v: u32, a: u32) {
     let rest = stack(Relations.Sum)
     Relations.clear(&rest)
     rest.more(fact.plus)
-    for term in fact.terms.each(k.r.terms.used()) { rest.put(k.r.root(term.atom), term.times) }
+    for term in (fact.terms.view(k.r.terms.used()) else []) { rest.put(k.r.root(term.atom), term.times) }
     rest.put(atom, -1)
     if rest.count == 0 or any(for term in rest.used() { term.atom == own }) { continue }
     let turned = stack(Relations.Sum)

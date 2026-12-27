@@ -230,7 +230,7 @@ positional fn ruled(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32 {
   }
   opens(&p, 0, like.op, like.mode, first, kids[1] else nowhere, kids[2] else nowhere)
   let op = (p.around.get(0) else Rewrites.Node()).op
-  let rows = Spans.each(span = table.of.get(u8(op)) else Spans.Span(), items = table.rows.used())
+  let rows = Spans.view(span = table.of.get(u8(op)) else Spans.Span(), items = table.rows.used()) else []
   let found = stack(Rewrites.Found)
   let terms = table.terms.used()
   for row in rows {

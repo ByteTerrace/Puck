@@ -218,7 +218,7 @@ positional fn answer(c: &HttpConnections.Connection, m: &Program.Program) -> boo
     let _ = w.say(400, "expected a request", "", "")
     return false
   }
-  let stays = not h.header_is("Connection", "close")
+  let stays = not h.ends_connection()
   let a = stack(Asked)
   a.route = route(h.target, &a)
   let count = h.length else 0

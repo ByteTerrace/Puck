@@ -1,0 +1,6 @@
+module Floors
+// A clamp comes too late: the floor of a large number is no whole number of any type.
+export positional fn part(x: float32) -> u32 {
+  return u32(clamp(floor(x * 0.5), 0, 8)) // says R007 "sat"
+}
+export positional fn held(x: float32) -> u32 { return clamp(sat(floor(x * 0.5)), 0, 8) }

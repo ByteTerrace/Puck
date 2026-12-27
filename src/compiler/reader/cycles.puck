@@ -297,8 +297,8 @@ positional fn is_here(c: &Writing.Writer, of: u32) -> bool {
 // What the call [own] hands over for the parameters of its function that are functions.
 positional fn handed_by(c: &Writing.Writer, body: Core.Body, own: Core.Step) -> [Core.Handed] {
   let f = at(&c, own.number)
-  let count = count(for param in f.params.each(c.s.m.params.used()) where c.s.row(param.type).is.form == .behaviour)
-  return Spans.Span(at = own.extra, count = count).each(body.handed)
+  let count = count(for param in (f.params.view(c.s.m.params.used()) else []) where c.s.row(param.type).is.form == .behaviour)
+  return Spans.Span(at = own.extra, count = count).view(body.handed) else []
 }
 
 // Gives each function that lies on a cycle of [calls] the number of it, from 1 on, and each other one 0. If it is
@@ -774,7 +774,7 @@ positional fn lacks(c: &Writing.Writer, f: Modules.Function, decreases: bool) {
   if f.whole != nowhere {
     for part in f.node..max(f.node, c.s.tree.node(f.node).next) {
       if c.s.kind(part) != .Invoke or c.s.word(part, 0) != c.s.text(f.name) { continue }
-      for param in f.params.each(c.s.m.params.used()) {
+      for param in (f.params.view(c.s.m.params.used()) else []) {
         if param.type != f.gives { continue }
         let call = c.s.tree.span(part)
         c.s.book.a = c.s.text(param.name)

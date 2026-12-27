@@ -198,7 +198,7 @@ positional fn together(f: &Operations.Function, a: Operations.Operation, b: Oper
 }
 
 positional fn places_of(f: &Operations.Function, span: Spans.Span) -> [Operations.Place] {
-  return span.each(f.places)
+  return span.view(f.places) else []
 }
 
 positional fn call_of(f: &Operations.Function, o: Operations.Operation) -> Operations.Call {
