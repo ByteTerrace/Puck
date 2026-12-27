@@ -15,6 +15,7 @@
 /// The dial is [storm]: so many panes, and so many strokes in each tick. [look] lays views over the picture, and
 /// changes nothing else. [hold] stops the glass, and [arrange] puts it into a situation that is hard to cut.
 module shape
+import Gamepads
 import Glass
 import PlayerDevices
 import SplitMix64
@@ -120,12 +121,19 @@ tick {
   wrap(ticks += 1)
   var push: fixed64x2 in -1..=1 = (0, 0)
   var is_down = false
+  var cursor_here = false
   var is_played = false
   for t in 0..tracks_most { tracks[t].is_seen = false }
   for k in 0..4 {
     let devices = players[k] else { continue }
     push = clamp(push + pushed(devices = devices), -1, 1)
-    is_down = is_down or PlayerDevices.is_down(devices = devices, key = 57) or holds_line(devices = devices)
+    let track = &tracks[cursor_track]
+    if track.is_on and track.id == k { cursor_here = true }
+    if not is_down and (not track.is_on or track.id == k) {
+      let space = PlayerDevices.is_down(devices = devices, key = 57)
+      is_down = space or (holds_line(devices = devices) and (track.is_on or devices.gamepad.pressed & .south != .none))
+      if is_down { track.id = u8(k) }
+    }
     let touches = state.follow(player = k, devices = devices)
     is_played = is_played or touches
   }
@@ -133,7 +141,7 @@ tick {
   // one extra step toward zero before rounding brings each component to rest (played/run).
   vel = vel * drag + push * accel - clamp(vel, (-unit, -unit), (unit, unit))
   pos = clamp(pos + vel, (-1, -1), (1, 1))
-  state.steer(is_down)
+  if is_down or cursor_here { state.steer(is_down) }
   is_played = is_played or is_down or push != 0
   quiet = if is_played then 0 else sat(quiet + 1)
   state.let_go()
@@ -256,7 +264,7 @@ fn steer(own: &State, is_down: bool) {
   let track = &own.tracks[cursor_track]
   let at = place(x = clamp(own.pos.x, -1, 1), y = clamp(own.pos.y, -1, 1))
   if is_down {
-    if not track.is_on { track = Track(is_on = true, armed = own.phase == .cutting, from = at) }
+    if not track.is_on { track = Track(is_on = true, armed = own.phase == .cutting, id = track.id, from = at) }
     track.to = at
     track.is_seen = true
   } else if track.is_on {
@@ -502,6 +510,19 @@ example {
   let both = PlayerDevices.State(touches = (finger(65535, true, false, false), finger(65535, false, true, false), 0, 0))
   own.follow(player = 0, devices = both)
   own.count == 2 and own.fault == Fault()
+}
+
+// The pad leaves before the stroke ends.
+example {
+  let own = stack(State)
+  let seats = stack([PlayerDevices.State?; 4])
+  seats[3] = PlayerDevices.State(gamepad = Gamepads.Gamepad(buttons = .south, pressed = .south))
+  own.pos = (0, -1)
+  tick(own = &own, players = seats)
+  seats[3] = none
+  own.pos = (0, 1)
+  tick(own = &own, players = seats)
+  own.count == 1 and own.lost == 1
 }
 
 // ---- Hands on the world
