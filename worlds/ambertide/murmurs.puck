@@ -1,0 +1,155 @@
+/// What one hears on the coast. Each wave is a place in the steps of the sea, so waves run backwards while the tide
+/// does. Whoever falls is a small bell, whoever drowns is a bubble, and under the great moth there is a hum of wings.
+module Murmurs
+import Courts
+import Tides
+input coast: Ambertide
+
+const samples: u32 = 400
+// Samples in a second.
+const rate = samples * 60
+// How far a voice goes on in a sample for each hertz, where 2^32 is a whole turn.
+const hertz: u32 = 178956
+const voices_most = 10
+// The steps of the sea in one wave.
+const wave = 84
+
+export struct Voice {
+  waits: u32 = 0      /// samples until it begins
+  phase: u32 = 0
+  pace: u32 = 0
+  bends: i32 = 0      /// what the pace gains in a sample
+  level: i32 = 0      /// 256 times as loud as it is heard
+  pan: i32 in -6..=6 = 0
+}
+
+export state {
+  sound: [i16x2; samples] = i16x2(0)
+  bits: u32 = 17
+  deep: i32 = 0
+  heard: i64 = 0                  /// the place in the sea that is heard, in steps times [samples]
+  voices: [Voice; voices_most]
+  next: u32 = 0
+  fallen: u32x2 = (0, 0)
+  drowned: u32x2 = (0, 0)
+  sent_at: u32 = 0
+  picks: u32 = 0
+  over: u32 = 0
+}
+
+// Five notes that go with one another in any order.
+const notes: [u32; 5] = [523, 587, 698, 784, 932]
+
+fn begin(own: &State, voice: Voice) {
+  own.voices[own.next % voices_most] = voice
+  wrap(own.next += 1)
+}
+
+// How loud a wave is at a place within it, from 0 to 1024: it comes fast and goes slowly.
+positional fn swell(place: i64) -> i64 in 0..=1024 {
+  let long: i64 = wave * samples
+  let t = ((place % long) + long) % long
+  let up = long / 5
+  return clamp(if t < up then t * 1024 / up else (long - t) * 1024 / (long - up))
+}
+
+// A soft bow in place of a sine, from -1024 to 1024.
+positional fn bow(phase: u32) -> i64 in -1024..=1024 {
+  let x = i64(phase >> 16) - 32768
+  return clamp(x * (32768 - abs(x)) * 4 / 1048576)
+}
+
+// How far the shadow of the moth is over the ford, from 0 to 256.
+positional fn hum_at(step: u32) -> i64 in 0..=256 {
+  let t = i64(step % (2 * Tides.whole_tide))
+  return clamp(min(t - 2200, 4000 - t))
+}
+
+tick {
+  // What has just happened.
+  let fell: u32x2 = (coast.armies.fallen[0], coast.armies.fallen[1])
+  let sank: u32x2 = (coast.armies.drowned[0], coast.armies.drowned[1])
+  let is_new = coast.ticks < 2
+  if not is_new and fell != fallen {
+    let which = wrap(fell.x + fell.y * 3) % 5
+    let pan = if fell.x != fallen.x then -3 else 3
+    begin(own = &state, voice = Voice(pace = notes[which] * 2 * hertz, level = 420000, pan = pan))
+  }
+  if not is_new and sank != drowned {
+    let pan = if sank.x != drowned.x then -3 else 3
+    let low = 150 + wrap(sank.x * 7 + sank.y * 13) % 90
+    begin(own = &state, voice = Voice(pace = low * hertz, bends = 7000, level = 800000, pan = pan))
+  }
+  // An order goes up a fourth, and whoever was gathered answers.
+  if coast.sent_at != sent_at and coast.sent_at != 0 {
+    begin(own = &state, voice = Voice(pace = 392 * hertz, level = 1100000))
+    begin(own = &state, voice = Voice(waits = 2400, pace = 523 * hertz, level = 1300000))
+  }
+  if coast.picks != picks and coast.picks != 0 {
+    for i in 0..min(coast.picks, 3) {
+      begin(own = &state, voice = Voice(waits = i * 1300, pace = notes[i] * 2 * hertz, level = 500000, pan = -2))
+    }
+  }
+  if coast.over != 0 and over == 0 {
+    for i in 0..4 {
+      begin(own = &state, voice = Voice(waits = i * 3600, pace = notes[4 - i] * (hertz / 2), level = 2400000))
+    }
+  }
+  fallen = fell
+  drowned = sank
+  sent_at = coast.sent_at
+  picks = coast.picks
+  over = coast.over
+
+  // The sea goes a step in two ticks, or two back in one. Whoever hurries it is not heard doing so.
+  let target = i64(coast.sea.steps) * samples
+  let pace: i64 = if coast.is_back then -2 else if abs(target - heard) > 6 * samples then 0 else 1
+  if abs(target - heard) > 6 * samples { heard = target }
+  let moving: i64 = match Tides.turn(coast.sea.steps) {
+    falls { 5 }
+    low { 2 }
+    rises { 7 }
+    high { 3 }
+  }
+  let hum = hum_at(coast.sea.steps)
+  let flap = abs(i64(coast.ticks % 44) - 22) + 4
+  for i in 0..samples {
+    bits = wrap(1664525 * bits + 1013904223)
+    let air = i32(bits >> 18) - 8192
+    // Water that goes back is thinner.
+    deep = sat(deep + sat(air - deep) / (if coast.is_back then 5 else 16))
+    heard = sat(heard + (if pace > 0 then i64(i & 1) else pace))
+    var left = i64(deep) * swell(heard) * moving / 2048
+    var right = i64(deep) * swell(sat(heard + 13000)) * moving / 2048
+    if hum > 0 {
+      let on = wrap(coast.ticks * samples + i)
+      let wings = bow(wrap(on * (55 * hertz))) + bow(wrap(on * (83 * hertz))) / 2
+      wrap(left += wings * hum * flap / 9000)
+      wrap(right += wings * hum * (30 - flap) / 9000)
+    }
+    for v in 0..voices_most {
+      if voices[v].waits > 0 {
+        sat(voices[v].waits -= 1)
+        continue
+      }
+      if voices[v].level < 4096 { continue }
+      let tone = bow(voices[v].phase) * voices[v].level / 262144
+      wrap(left += tone * (8 - voices[v].pan) / 8)
+      wrap(right += tone * (8 + voices[v].pan) / 8)
+      wrap(voices[v].phase += voices[v].pace)
+      voices[v].pace = wrap(voices[v].pace + u32(wrap(voices[v].bends)))
+      wrap(voices[v].level -= voices[v].level >> 11)
+    }
+    let l: i32 in -14000..=14000 = clamp(left)
+    let r: i32 in -14000..=14000 = clamp(right)
+    sound[i] = (i16(l), i16(r))
+  }
+}
+
+example {
+  swell(0) == 0 and swell(wave * samples / 5) == 1024
+  // The same wave, one way and the other.
+  swell(-1) == swell(wave * samples - 1)
+  bow(0) == 0 and bow(0x40000000) == -1024 and bow(0xc0000000) == 1024
+  hum_at(0) == 0 and hum_at(3000) == 256
+}

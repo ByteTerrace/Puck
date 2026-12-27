@@ -1,0 +1,22 @@
+# Sends all against the other keep while the tide still falls, so that they cross on the first dry ford, and then whoever
+# has come since. The flood is held back for these. It wins; the same orders ten seconds later do not.
+world ambertide
+seed 7
+
+1    gamepad 1
+60   stick 1 left 1 0
+290  stick 1 left 0 0
+900  press 1 north
+904  release 1 north
+910  press 1 west
+914  release 1 west
+1600 press 1 north
+1604 release 1 north
+1610 press 1 west
+1614 release 1 west
+1900 holds ambertide 5b50de191ff6e3c9f22a8f1ff00afdbd
+2000 trigger 1 left 1
+2150 trigger 1 left 0
+2150 holds ambertide e50e8195ba2cd76cf35a4a765e3d5f1c
+3600 holds ambertide 942d0c67ccc151ee1ccdfcfe08298e13
+3600 end
