@@ -54,6 +54,7 @@ export enum Fault: u8 {
   sheets = 5          /// Strips were dealt that were not stamped, not melted, and are not on offer.
   odds = 6            /// The kinds come more or less often than their weights say, beyond what chance does.
   paper = 8           /// The balance disagrees with the completed rows and spent sheets.
+  strip = 9           /// A cut disappeared or no longer ends at its declared reach.
   best = 7            /// Another first move scores higher or comes earlier in a tie.
 }
 /// The first thing that went wrong, when, and how often anything did.
@@ -361,6 +362,9 @@ tick {
     }
   }
   let printed = row
+  for k in 0..Press.kinds {
+    state.check_cut(k = k, mask = Press.windows(kind = k, at = 0), length = Press.reach[k])
+  }
   // Do this before input can replace the evidence.
   if not is_table_right(table = table, weights = weights) {
     state.note(what = .weights, number = melted, expected = total, got = sum(for w in weights { u64(w) }))
@@ -715,6 +719,20 @@ example {
   own.witness = Press.Best()
   tick(own = &own)
   own.goal == best and own.witness == best and own.wrong == Wrong()
+}
+
+// Both paths read the cuts. They can agree perfectly on a vanished strip.
+fn check_cut(own: &State, k: u32, mask: u64, length: u32 in 1..=64) {
+  let tip = mask >> (length - 1)
+  if tip != 1 { own.note(what = .strip, number = k, expected = 1, got = tip) }
+}
+
+example {
+  let own = stack(State)
+  own.check_cut(k = 7, mask = 0, length = 9)
+  own.wrong.what == .strip and own.wrong.number == 7
+  own.check_cut(k = 1, mask = 7, length = 2)
+  own.wrong.what == .strip and own.wrong.number == 7 and own.wrong.times == 2
 }
 
 world marks {
