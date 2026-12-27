@@ -1,0 +1,194 @@
+/// A cloth that shows where a state that should be the same twice is not: at which tick, in which part, and at which
+/// bit.
+///
+///     state { loom: Looms.Loom(64, 256) }
+///     loom.weave(tick = clock, threads = threads)        // on the way there
+///     loom.unweave(tick = clock, threads = threads)      // on the way back, or when it is all done again
+///     if let snag = loom.snag { ... snag.tick, snag.place, snag.bit ... }
+///
+/// A tick is a row of the cloth, and each of its threads is a word of the state as it is, not a hash of it. What comes
+/// a second time is laid over the first with an exclusive or. The same vanishes, so of a sound world nothing is left,
+/// and what is left is the difference itself. A digest says that something differs, and this says what.
+///
+/// What it cannot see: a fault that came both times, as it vanishes like all that is the same. It says that two ways
+/// agree and never that they are right, which is for a rule of the world to say. Nor does it see what no thread holds,
+/// what happened more than `H` ticks ago, and two things that changed places on one thread, if the caller laid them
+/// there with a plain exclusive or. Turn each of them by a number of bits of its own.
+///
+/// It is for whatever comes to the same tick twice: time that runs backwards, a prediction that is corrected, a flight
+/// that is flown again from its tape, and two worlds that have to agree. The cloth has room for the last `H` ticks.
+/// Keep it in an instance of its own, apart from the state that it watches, or a look at a world changes what the world
+/// holds.
+module Looms
+
+/// The first thread that did not vanish.
+export struct Snag {
+  tick: u32 = 0
+  /// The number of the thread, as the caller laid them.
+  place: u32 = 0
+  /// The lowest bit that differs, counted from 0.
+  bit: u32 in 0..64 = 0
+  /// What was woven, and what came the second time.
+  was: u64 = 0
+  now: u64 = 0
+}
+
+/// `H` rows of `W` threads. Use the operations here to change it.
+export struct Loom {
+  /// What is left of each tick, at the row `tick % H`. All zeros are a row that vanished, or that never was.
+  cloth: [[u64; W]; H] = 0
+  /// The tick of each row.
+  ticks: [u32; H] = 0
+  /// Whether a row waits for its second time.
+  woven: [bool; H] = false
+  /// How many rows came twice.
+  looks: u32 = 0
+  /// How many of them left something behind.
+  snags: u32 = 0
+  /// The first thread that was left. It stays until [clear].
+  snag: Snag? = none
+} where W in 1..=1024, H in 1..=4096
+
+/// Weaves the row of [tick], in the place of the one that is `H` ticks older.
+export fn weave(
+  to: &Loom(W, H),
+  tick: u32,
+  threads: [u64],
+) where W in 1..=1024, H in 1..=4096 where length(threads) == W {
+  let at = tick % H
+  for k in 0..W { to.cloth[at][k] = threads[k] }
+  to.ticks[at] = tick
+  to.woven[at] = true
+}
+
+// A world weaves 64 words a tick.
+workload(tick: u32) {
+  let l = stack(Loom(64, 16))
+  l.weave(tick = tick, threads = stack([u64; 64]))
+}
+
+/// Lays [threads] over the row of [tick]. Returns whether all of it vanished, or `none` if that row is not there: it
+/// was never woven, had to go for a newer one, or had its second time already.
+export fn unweave(
+  to: &Loom(W, H),
+  tick: u32,
+  threads: [u64],
+) -> bool? where W in 1..=1024, H in 1..=4096 where length(threads) == W {
+  let at = tick % H
+  if not to.woven[at] or to.ticks[at] != tick { return none }
+  to.woven[at] = false
+  sat(to.looks += 1)
+  var first: u32? = none
+  for k in 0..W {
+    let was = to.cloth[at][k]
+    let left = was ^ threads[k]
+    to.cloth[at][k] = left
+    if left == 0 or first != none { continue }
+    first = u32(k)
+    if to.snag == none {
+      to.snag = Snag(tick = tick, place = u32(k), bit = min(tzcnt(left), 63), was = was, now = threads[k])
+    }
+  }
+  if first == none { return true }
+  sat(to.snags += 1)
+  return false
+}
+
+workload(tick: u32) {
+  let l = stack(Loom(64, 16))
+  l.woven[tick % 16] = true
+  l.ticks[tick % 16] = tick
+  l.unweave(tick = tick, threads = stack([u64; 64]))
+}
+
+/// Takes the row of [tick] out without a look at it, as where time goes back several ticks at once.
+export fn cut(to: &Loom(W, H), tick: u32) where W in 1..=1024, H in 1..=4096 {
+  let at = tick % H
+  if not to.woven[at] or to.ticks[at] != tick { return }
+  to.woven[at] = false
+  for k in 0..W { to.cloth[at][k] = 0 }
+}
+
+/// Empties the cloth and forgets the snag.
+export fn clear(to: &Loom(W, H)) where W in 1..=1024, H in 1..=4096 {
+  for i in 0..H {
+    to.woven[i] = false
+    for k in 0..W { to.cloth[i][k] = 0 }
+  }
+  to.looks = 0
+  to.snags = 0
+  to.snag = none
+}
+
+property(seed: u64, back: u32 in 0..12, thread: u32 in 0..6, bit: u32 in 0..64) {
+  // Eight ticks there and back vanish. With one bit turned on the way back the snag is that bit, and nothing else stays.
+  let l = stack(Loom(6, 8))
+  let words = stack([u64; 6])
+  for t in 0u32..12 {
+    for k in 0..6 { words[k] = hash(seed, t * 6 + k) }
+    l.weave(tick = t, threads = words)
+  }
+  for n in 0u32..12 {
+    let t = 11 - n
+    for k in 0..6 { words[k] = hash(seed, t * 6 + k) }
+    if n == back { words[thread] = words[thread] ^ (1u64 << bit) }
+    if let is_clean = l.unweave(tick = t, threads = words) { n < 8 and is_clean == (n != back) } else { n >= 8 }
+  }
+  l.looks == 8
+  var left: u32 = 0
+  for row in 0..8 { for k in 0..6 { wrap(left += u32(popcount(l.cloth[row][k]))) } }
+  if back >= 8 {
+    left == 0 and l.snag == none
+  } else {
+    let snag = l.snag else { return false }
+    left == 1 and l.snags == 1
+    snag.tick == 11 - back and snag.place == thread and snag.bit == bit and snag.was ^ snag.now == 1u64 << bit
+  }
+}
+
+example {
+  // What it cannot see. The same wrong bit on both ways vanishes.
+  let l = stack(Loom(2, 4))
+  let words = stack([u64; 2])
+  words[0] = 7 ^ 1
+  l.weave(tick = 1, threads = words)
+  l.unweave(tick = 1, threads = words) == true
+  l.snag == none
+
+  // Two ticks that changed places on one way are seen, as each row knows its tick, and on both ways they are not.
+  words[0] = 5
+  l.weave(tick = 2, threads = words)
+  words[0] = 9
+  l.weave(tick = 3, threads = words)
+  l.unweave(tick = 2, threads = words) == false
+  l.weave(tick = 2, threads = words)
+  l.unweave(tick = 2, threads = words) == true
+
+  // Two things on one thread that changed places are the same thread, unless each is turned in a way of its own.
+  let (a, b) = (0x12u64, 0x45u64)
+  a ^ b == b ^ a
+  a ^ (b << 1) != b ^ (a << 1)
+}
+
+example {
+  let l = stack(Loom(2, 4))
+  let words = stack([u64; 2])
+  words[0] = 7
+  l.unweave(tick = 0, threads = words) == none
+  l.weave(tick = 1, threads = words)
+  l.cut(tick = 1)
+  l.unweave(tick = 1, threads = words) == none
+  l.cloth[1][0] == 0
+
+  // The first snag stays, whatever comes after it.
+  l.weave(tick = 2, threads = words)
+  l.weave(tick = 3, threads = words)
+  words[1] = 8
+  l.unweave(tick = 3, threads = words) == false
+  words[0] = 0
+  l.unweave(tick = 2, threads = words) == false
+  l.snags == 2
+  l.snag == Snag(tick = 3, place = 1, bit = 3, was = 0, now = 8)
+  l.clear()
+  l.snag == none and l.cloth[3][1] == 0
+}
