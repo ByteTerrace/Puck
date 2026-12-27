@@ -9,7 +9,9 @@
 /// What it stresses: a sort by Morton code and a walk over neighbours of up to 16,384 motes, and beside them up to 64
 /// stable sorts of 16,384 keys, each checked to the last key in the tick that made it. The dials are `cells.crowd(n =
 /// 16384)` and `cells.drill(ranges = 64, length = 16384)`. Without ranges the crowd is alone. The walk gives in first:
-/// the closer the motes clump, the fewer pairs the grid can spare it.
+/// the closer the motes clump, the fewer pairs the grid can spare it. On a Steam machine with nothing beside it, a tick
+/// took 0.04 ms at rest, 5.2 ms with 8,192 motes, 10.5 ms with 12,288 and 20.2 ms with 16,384, which is too long for 60
+/// a second. On one core 8,192 are too many (19.7 ms). The 64 full sorts took 1.5 ms, and 6.2 ms on one core.
 ///
 /// Look into it: `cells.look(view = .heat)`, `cells.follow(id = 7)`, `cells.counts()`, `cells.before(tick = 500)`.
 /// Hands on it: `cells.gather()`, `cells.freeze(on = true)` and `cells.go(ticks = 1)`, `cells.again(seed = 7)`.
@@ -596,9 +598,9 @@ positional fn point(p: u32x2) -> float32x2 {
   return (float32(p.x), float32(p.y)) * (1.0 / 2147483648.0) - 1
 }
 positional fn colour(k: u32) -> float32x3 {
-  if k == 0 { return (1, 0.125, 0.066) }
-  if k == 1 { return (0.045, 0.96, 0.61) }
-  return (0.24, 0.37, 1)
+  if k == 0 { return (0.93, 0.17, 0.09) }
+  if k == 1 { return (0.24, 0.74, 0.5) }
+  return (0.2, 0.36, 0.86)
 }
 positional fn quad(i: i32) -> float32x2 {
   return (if i == 0 or i == 3 or i == 5 then -1 else 1, if i == 0 or i == 1 or i == 3 then -1 else 1)
@@ -610,7 +612,7 @@ pass water: graphics(screen, clear = (0, 0, 0, 1)) {
   }
   fragment(p: float32x2) -> color0 {
     let light = 1.4 - 0.5 * (p.x * p.x + p.y * p.y)
-    var ink: float32x3 = (0.004, 0.009, 0.029) * light
+    var ink: float32x3 = (0.012, 0.075, 0.085) * light
     if shown(view) == .heat {
       let uv = (p + 1) * 8
       let x: u32 = sat(floor(uv.x))
@@ -643,9 +645,11 @@ pass threads: graphics(screen, blend = add) {
   fragment(ink: float32x3) -> color0 { return (ink, 1) }
   draw 6, instances = 16383
 }
-pass lights: graphics(screen, blend = add) {
-  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, uv: float32x2) {
-    if u32(n) >= latest(living) { return ((2, 2, 0, 1), (0, 0, 0), (0, 0)) }
+// Each mote is a small animal with one eye that looks where it goes. It blinks, and it stares for a second after it took
+// another colour.
+pass lights: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3, uv: float32x2, open: float32) {
+    if u32(n) >= latest(living) { return ((2, 2, 0, 1), (0, 0, 0), (0, 0), 0) }
     let id = latest(order[n])
     let p = point(latest(place[id]))
     let v = latest(speed[id])
@@ -684,14 +688,28 @@ pass lights: graphics(screen, blend = add) {
     let along = q.x + (q.x - 0.4) * tail * len
     let offset = axis * along + (-axis.y, axis.x) * q.y
     let radius = 0.063 * size * min(1, sqrt(512.0 / float32(latest(living))))
-    return ((p + offset * radius * screen_size.y / screen_size, 0, 1), ink, q)
+    let since: u32 = wrap(latest(age) - latest(turned[id]))
+    let blink: u32 = wrap(latest(age) + id * 97)
+    let open: float32 = if latest(turned[id]) != 0 and since < 60 then 1.25 else if blink % 240 < 9 then 0.2 else 1
+    return ((p + offset * radius * screen_size.y / screen_size, 0, 1), ink, q, open)
   }
-  fragment(ink: float32x3, uv: float32x2) -> color0 {
-    let r = uv.x * uv.x + uv.y * uv.y
-    let halo = max(0, 1 - r)
-    let core = max(0, 1 - 16 * r)
-    let spark = max(0, 1 - 60 * r) * min(1, max(ink.x, max(ink.y, ink.z)) * 1.2)
-    return (ink * (core * 1.6 + 0.22 * halo * halo * halo * halo) + (0.85, 0.92, 1) * spark, 1)
+  fragment(ink: float32x3, uv: float32x2, open: float32) -> color0 {
+    let r = sqrt(uv.x * uv.x + uv.y * uv.y)
+    let body = clamp((0.74 - r) * 14, 0, 1)
+    let inner = clamp((0.6 - r) * 14, 0, 1)
+    let bright = max(ink.x, max(ink.y, ink.z))
+    // The eye sits ahead, and its lid closes across the way.
+    let (x, y) = (uv.x - 0.2, uv.y / open)
+    // In a crowd the colour says more than the eye.
+    let near = 0.3 + 0.7 * min(1, 1024.0 / float32(latest(living)))
+    let white = near * clamp((0.32 * max(1, open) - sqrt(x * x + y * y)) * 16, 0, 1)
+    let (u, v) = (uv.x - 0.32, uv.y / open)
+    let pupil = clamp((0.15 - sqrt(u * u + v * v)) * 18, 0, 1)
+    let skin = ink * (0.35 + 0.65 * inner)
+    let eye = skin * (1 - white) + (1, 0.95, 0.84) * bright * white
+    let all = eye * (1 - pupil) + (0.05, 0.03, 0.08) * bright * pupil
+    let glow = 0.3 * max(0, 1 - r) * (1 - body)
+    return (all * body + ink * glow, body)
   }
   draw 6, instances = 16384
 }
