@@ -105,6 +105,7 @@ export state {
   goal: u32 in 1..=bricks = bricks
   limit: u32 in 1..=longest = longest
   credit: u32 in 0..=reserve = reserve
+  practice: bool = false     /// A console turn beyond the reserve cannot bank a result.
   waiting: u32 in 0..=grace = 0
   streak: u32 = 0
   wins: u32 = 0
@@ -482,6 +483,7 @@ fn launch(own: &State, seed: u32x2) {
   own.goal = if game then 32 + min(own.streak, 6) * 2 else bricks
   own.limit = if game then 1200 else longest
   own.credit = reserve
+  own.practice = false
   own.waiting = 0
   own.met = 0
   own.gone = 0
@@ -545,6 +547,7 @@ tick {
   // changing direction refunds the player's spent ticks.
   if owed > 0 {
     waiting = 0
+    if credit == 0 { practice = true } else { credit -= 1 }
     state.behind()
     sat(owed -= 1)
     return
@@ -564,6 +567,7 @@ tick {
   if waiting != 0 {
     waiting -= 1
     if waiting != 0 { return }
+    if practice { is_home = true return }
     if left <= bricks - goal {
       sat(wins += 1)
       sat(streak += 1)
@@ -597,7 +601,8 @@ export fn serve(own: &State, _who: asker in 0..8, balls: u32 in 1..=most) -> u32
   return own.clock
 }
 
-/// Goes back by so many ticks and then on again. Returns the tick from which on it will play anew.
+/// Goes back by so many ticks and then on again. Returns the tick from which on it will play anew. Beyond the shared
+/// reserve this becomes a practice round with no score.
 export fn turn(own: &State, _who: asker in 0..8, ticks: u32 in 1..=longest) -> u32 {
   // A new serve has priority over a turn, in either order.
   if own.is_home { return 0 }
@@ -739,6 +744,30 @@ example {
     wrap(with_echo += bricks - twice.left)
   }
   with_echo >= plain + 8
+}
+
+// Only an echo makes the goal on the final tick. Take that win back twice,
+// down to the serve. A scored round banks one win, even with two echoes.
+example {
+  for extra in 0..2 {
+    let own = stack(State)
+    own.asked = 1
+    own.launch(seed = (1, 2))
+    own.goal = 1
+    own.limit = 1
+    own.credit = 2
+    own.echo[0] = 1
+    for _ in 0..2 + extra {
+      tick(own = &own)
+      own.left == bricks - 1 and own.met[0] == 0 and own.waiting == grace
+      own.turn(_who = 0, ticks = 1) == 0
+      tick(own = &own)
+      own.clock == 0 and own.left == bricks and own.wins == 0
+    }
+    for _ in 0..grace + 1 { tick(own = &own) }
+    own.practice == (extra == 1) and own.wins == 1 - extra and own.streak == own.wins
+    own.losses == 0 and own.is_home and own.wrong == Wrong()
+  }
 }
 
 // A serve must begin at rest with respect to every spring. No contact energy was charged at launch.
