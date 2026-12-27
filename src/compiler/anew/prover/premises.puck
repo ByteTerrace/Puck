@@ -13,6 +13,7 @@ import Edges
 import Intervals
 import Meetings
 import Proof
+import Recurrences
 import Relations
 import Results
 
@@ -20,6 +21,10 @@ const nowhere: u32 = Core.nowhere
 
 // How deep conditions stand in each other, two calls for each `and` of a long row of them.
 const most_joined: u32 = 512
+
+// So many sums are asked for each fact more whether a comparison cannot be as a way has it. Each side of each branch asks
+// that, and hardly any is refused by more than one fact.
+const asked_for_refusal: u32 = 12
 
 // Learns that the truth value [v] is [is_so].
 export positional fn holds(k: &Proof.Knowledge, v: u32, is_so: bool) { known_as(&k, v, is_so) else { return } }
@@ -156,6 +161,7 @@ positional fn relates(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
     }
     else { }
   }
+  Recurrences.first_turn(&k)
   quotients(&k, a, b)
   k.r.free_stops()
   asks_again(&k)
@@ -386,7 +392,7 @@ export positional fn refuted(k: &Proof.Knowledge, v: u32, is_so: bool) -> bool {
   k.r.add(&s, a, 0, if is_less then 1 else -1)
   k.r.add(&s, b, 0, if is_less then -1 else 1)
   if op == .less or op == .greater { s.more(1) }
-  return s.count > 1 and k.r.proves_in(&s, 40)
+  return s.count > 1 and k.r.proves_in(&s, asked_for_refusal)
 }
 
 // Learns of [asked] what the arm [region] says of it, whose [rows] are among those of all arms.

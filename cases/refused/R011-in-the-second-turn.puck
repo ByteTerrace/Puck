@@ -1,0 +1,14 @@
+module Ft
+
+fn first(v: [u32], start: u32 in 0..4, n: u32) -> u32 where length(v) == 4 {
+  var x: u64 = start
+  var sum: u32 = 0
+  for i in 0..n {
+    // says R011
+    if i <= 1 { wrap(sum += v[x]) }
+    x = wrap(x * 0x9E3779B97F4A7C15 + 1)
+  }
+  return sum
+}
+
+example { first(v = [5, 6, 7, 8], start = 2, n = 9) == 7 }

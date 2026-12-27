@@ -24,6 +24,7 @@ import Meetings
 import Proof
 import Relations
 import Results
+import Shorts
 import Whereabouts
 
 const nowhere: u32 = Core.nowhere
@@ -555,8 +556,42 @@ positional fn settles(k: &Proof.Knowledge, one: Proof.Moving, turn: u32) {
   let first = if one.first == nowhere then one.type else Proof.range_there(&k, one.first)
   k.r.narrow(one.atom, first.join(one.next))
   if one.first == nowhere { return }
-  far(&k, one.atom, one.first, one.most, turn)
-  far(&k, one.first, one.atom, one.least.turned(), turn)
+  if not is_wild(&k, one.atom, one.first, one.most) { far(&k, one.atom, one.first, one.most, turn) }
+  let back = one.least.turned()
+  if not is_wild(&k, one.first, one.atom, back) { far(&k, one.first, one.atom, back, turn) }
+}
+
+/// Knows of each number that goes on what it is in the first turn, where a condition says that this is the first one:
+///
+///     for i in 0..n { if i == 0 { } }     // here all is as it was in front of the loop
+export positional fn first_turn(k: &Proof.Knowledge) {
+  for nth in 0..k.turning.count {
+    let turning = k.turning.get(nth) else { return }
+    if k.r.is_idle or turning.is_trial or k.r.range(turning.turn) != Bounds.exactly(0) { continue }
+    for at in turning.moving.at..sat(turning.moving.at + turning.moving.count) {
+      let one = k.moving.get(at) else { break }
+      if one.atom == nowhere or one.first == nowhere or one.next.is_empty() { continue }
+      is_no_more(&k, one.atom, one.first)
+      is_no_more(&k, one.first, one.atom)
+    }
+  }
+}
+
+// Learns that the atom [a] is at most [b].
+positional fn is_no_more(k: &Proof.Knowledge, a: u32, b: u32) {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  Proof.add_atom(&k, &s, a, 1)
+  Proof.add_atom(&k, &s, b, -1)
+  k.r.learn(&s)
+}
+
+// Whether that a turn brings the number [a] at most [each] past the number [b] says no more than where the two lie, but
+// in the first turn, which [first_turn] knows. A sum with a factor of that size has no short form ([Shorts]) and would
+// have each proof about the number go the long way. A smaller one stays: a flag that is set has seen a turn.
+positional fn is_wild(k: &Proof.Knowledge, a: u32, b: u32, each: Edges.End) -> bool {
+  if each.near() <= Shorts.widest { return false }
+  return Proof.range_there(&k, a).high.minus(Proof.range_there(&k, b).low).is_within(each)
 }
 
 // Learns that [a] is at most [each] more than [b] for each turn before [turn].

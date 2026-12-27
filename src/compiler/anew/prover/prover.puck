@@ -670,6 +670,10 @@ positional fn tries(
     k.guesses.truncate(guessed)
   }
   let _ = end
+  // Of what no trial kept nobody reads where the last one put it.
+  for nth in found.moving.at..sat(found.moving.at + found.moving.count) {
+    if let one = &k.moving.used()[nth] { one.next = Bounds.nothing }
+  }
   return false
 }
 

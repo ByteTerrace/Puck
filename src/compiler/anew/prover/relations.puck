@@ -61,6 +61,8 @@ const met_count: u64 = 64
 // no goal ends the search, and so many whether two places are apart, which every write asks of all that is known. One
 // that finds nothing by then says that nothing is known.
 const asked_for_least: u32 = 24
+// How many facts one after the other are looked through for the least number.
+const most_for_least: u32 = 3
 const asked_apart: u32 = 24
 
 // How many parts of sums are read from the code for one question. What lies behind counts as numbers of their own.
@@ -984,15 +986,22 @@ export positional fn most_of(r: &Relations, s: &Sum) -> Edges.End {
   if s.is_far { return Edges.most }
   let short = stack(Shorts.Short)
   if shortened(&s, &short) == .short {
-    if let found = short_most(&r, &short) { return if found.is_open then Edges.most else Edges.of(found.at) }
+    if let found = short_most(&r, &short) {
+      if found.is_open { return Edges.most }
+      // By so many bits that they have no short form the ranges say it.
+      return if found.is_cut then r.highest(&s) else Edges.of(found.at)
+    }
   }
-  // What one fact says is found before the many that several say.
+  // What one fact says is found before the many that several say. A third one is only asked for where two said more than
+  // one did.
   var best = r.highest(&s)
-  for steps in 1..=3 {
+  for steps in 1..=most_for_least {
     r.left = asked_for_least * steps
     r.is_shallow = false
+    let before = best
     best = best.lesser(r.asks(&s, steps, Edges.least))
     if r.left > 0 and not r.is_shallow { break }
+    if steps > 1 and best == before { break }
   }
   return best
 }
@@ -1315,20 +1324,22 @@ positional fn lengthened(s: &Shorts.Short, to: &Sum) {
 positional fn short_top(r: &Relations, s: &Shorts.Short) -> Shorts.Top? {
   var all: i128 = s.plus
   var is_open = false
+  var is_cut = false
   for k in 0..s.count {
     let times = s.times[k]
     let ends = r.ends.get(r.root(s.atoms[k])) else Shorts.Ends(low_is = .far, high_is = .far)
     match if times > 0 then ends.high_is else ends.low_is {
       far { is_open = true }
       unfit { return none }
-      held {
+      held, cut {
+        is_cut = is_cut or (if times > 0 then ends.high_is else ends.low_is) == .cut
         let made = (if times > 0 then ends.high else ends.low) * times
         let sum = all + made else { return none }
         all = sum
       }
     }
   }
-  return Shorts.Top(at = all, is_open = is_open)
+  return Shorts.Top(at = all, is_open = is_open, is_cut = is_cut)
 }
 
 // [hash_of] of a short sum.
@@ -1480,7 +1491,7 @@ positional fn short_after(
   let found = short_goes(&r, &next, steps, due, has_goal) else { return none }
   if found.is_open { return found }
   let all = found.at * g + plus else { return none }
-  return Shorts.Top(at = Shorts.floor(all, of_s))
+  return Shorts.Top(at = Shorts.floor(all, of_s), is_cut = found.is_cut)
 }
 
 // Whether a fact, or what makes it, can say more of the term [atom], which counts above zero if it [is_up].
@@ -1542,7 +1553,7 @@ positional fn short_splits(
     let found = short_after(&r, &next, 1, sat(steps - 1), goal, has_goal) else { return none }
     // The greater one counts, and one that misses the goal says that nothing is known.
     if found.is_open or (has_goal and found.at > goal) { return open }
-    all = if k == from or found.at > all.at then found else all
+    all = if k == from then found else all.greater(found)
   }
   return all
 }
@@ -1588,13 +1599,17 @@ positional fn short_stops(
   if last == .unfit { return none }
   if last == .far { return open }
   let other = short_after(&r, &next, 1, sat(steps - 1), goal, has_goal) else { return none }
-  return if other.is_open or other.at > one.at then other else one
+  return if other.is_open then other else one.greater(other)
 }
+
+// That a sum was found to be at most what was asked, by [top], or `none` if that hangs on an end that was cut: then the
+// long form has to say it.
+positional fn surely(top: Shorts.Top) -> bool? { return if top.is_cut then none else true }
 
 // Whether [s] is at most 0, asked as [proves_in] asks it.
 positional fn short_proves(r: &Relations, s: &Shorts.Short, asked: u32) -> bool? {
   let top = short_top(&r, &s) else { return none }
-  if top.is_at_most(0) { return true }
+  if top.is_at_most(0) { return surely(top) }
   for steps in 1..=most_steps {
     if steps == 5 or steps == 6 { continue }
     r.left = asked
@@ -1603,7 +1618,7 @@ positional fn short_proves(r: &Relations, s: &Shorts.Short, asked: u32) -> bool?
     own = s
     r.is_shallow = false
     let found = short_after(&r, &own, 1, steps, 0, true) else { return none }
-    if found.is_at_most(0) { return true }
+    if found.is_at_most(0) { return surely(found) }
     // Nor does one that used up its sums: with more facts one after the other there are only more of them.
     if r.left == 0 or steps >= 4 or not r.is_shallow { return false }
   }
@@ -1613,15 +1628,17 @@ positional fn short_proves(r: &Relations, s: &Shorts.Short, asked: u32) -> bool?
 // The least number that [s] is found to be at most, as [most_of] asks it.
 positional fn short_most(r: &Relations, s: &Shorts.Short) -> Shorts.Top? {
   var best = short_top(&r, &s) else { return none }
-  for steps in 1..=3 {
+  for steps in 1..=most_for_least {
     r.left = asked_for_least * steps
     wrap(r.proof += 1)
     let own = stack(Shorts.Short)
     own = s
     r.is_shallow = false
+    let before = best
     let found = short_after(&r, &own, 1, steps, 0, false) else { return none }
     best = best.lower(found)
     if r.left > 0 and not r.is_shallow { break }
+    if steps > 1 and best == before { break }
   }
   return best
 }

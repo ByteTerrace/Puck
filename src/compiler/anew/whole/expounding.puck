@@ -14,6 +14,7 @@ import Commands
 import Examining
 import Excerpts
 import Expectations
+import Forwarding
 import Hosting
 import Lists
 import Making
@@ -75,8 +76,7 @@ positional fn shown(m: &Shell.Shell, one: Codebook.Entry, folder: [u8]) -> u32 {
   Shell.say(p.text.used())
   p.text.count = 0
   if Expectations.by_of(&m, whole) != .check {
-    Shell.say("\nThe new compiler does not show yet what another command than `check` says.\n")
-    return 1
+    return Forwarding.by_old(&m, "explain", "of another command than `check`")
   }
   Shell.say("\n`puckc check` reports:\n")
   var now = text

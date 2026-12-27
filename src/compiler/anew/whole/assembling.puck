@@ -114,6 +114,13 @@ export positional fn build(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if word == "--out" {
       asked.out = (words[at] else Shell.Path()).text
       at += 1
+    } else if word == "--platform" {
+      let system = Systems.named((words[at] else Shell.Path()).text) else {
+        return refuse("`--platform` takes `windows`, `linux` or `web`", "", 2)
+      }
+      asked.is_windows = system == .windows
+      asked.is_web = system == .web
+      at += 1
     } else if (word[0..2] else "") == "--" {
       return refuse("unknown option `", m.room.joined([word, "` of build"]), 2)
     } else {

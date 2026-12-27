@@ -17,9 +17,6 @@ const longest_word: u64 = 4095
 positional struct Lacking { command: [u8] option: [u8] }
 
 const lacking: [Lacking] = [
-  ("check", "--each"),
-  ("check", "--fix"),
-  ("check", "--json"),
   ("check", "--why"),
   ("check", "--say"),
   ("check", "--invited"),
@@ -34,8 +31,7 @@ const lacking: [Lacking] = [
   ("run", "--json"),
   ("states", "--keep"),
   ("states", "--one"),
-  ("explain", "--check"),
-  ("build", "--platform")
+  ("explain", "--check")
 ]
 
 // The commands that this program does itself. Of them only `run` keeps what it made for the next time, so only it has
