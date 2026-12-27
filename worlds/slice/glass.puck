@@ -131,9 +131,9 @@ positional fn between(
   part: i64 in 0..=0x1000000000,
   whole: i64 in 1..=0x2000000000,
 ) -> i32x2 in -half..=half {
-  let x = Integers.nearest_divide(a = (i64(b.x) - a.x) * part, b = whole)
-  let y = Integers.nearest_divide(a = (i64(b.y) - a.y) * part, b = whole)
-  return (clamp(a.x + x, -half, half), clamp(a.y + y, -half, half))
+  let x = Integers.nearest_divide(a = i64(a.x) * whole + (i64(b.x) - a.x) * part, b = whole)
+  let y = Integers.nearest_divide(a = i64(a.y) * whole + (i64(b.y) - a.y) * part, b = whole)
+  return (clamp(x, -half, half), clamp(y, -half, half))
 }
 
 /// Cuts [pane] along the line from [from] to [to], which have to lie on both sides of it. If it parts, [pane] keeps one
@@ -263,4 +263,9 @@ example {
   pane.count = 3
   pane.corners[2] = (0, -half)
   not is_convex(of = pane)
+}
+
+example {
+  // Nearest-even rounding belongs to the point, not the distance from a particular end.
+  between((0, 0), (1, 3), 1, 2) == between((1, 3), (0, 0), 1, 2)
 }
