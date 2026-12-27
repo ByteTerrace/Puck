@@ -16,6 +16,7 @@ import Kinds
 import Limbs
 import Operators
 import Pir
+import TellEffects
 import TellMath
 
 // The most words that such a number has: those of a product of two numbers of 256 bits.
@@ -165,7 +166,7 @@ export positional fn sum(
   }
   c.draft.code.room.push_all(&c.draft.ends, ends.low[..])
   c.draft.code.room.push_all(&c.draft.ends, ends.high[..])
-  c.outside("arithmetic past 128 bits in the function body")
+  c.outside(TellEffects.past_128)
   return given(&c, value, kind)
 }
 
@@ -196,7 +197,7 @@ export positional fn compared(
   let range = Bounds.full(.bool)
   let value = c.draft.put(Pir.Step(op = op), [x.value, y.value], Pir.single(kind = .bool), range, c.labels.t)
   read(&c, value, own, other)
-  c.outside("arithmetic past 128 bits in the function body")
+  c.outside(TellEffects.past_128)
   return given(&c, value, .bool)
 }
 

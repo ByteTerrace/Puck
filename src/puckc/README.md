@@ -541,6 +541,9 @@ line below takes the commands of `puckc` over the sources in the page, such as `
 `ask Lists`, `run worlds/slice --ticks 600` or `why worlds/slice shape.pos --tick 5 --seed 7`. `show <path>` prints a
 file that one of them wrote.
 
+`puckc link` puts the modules of [`src/system`](../system/README.md) that a program imports to it by itself, those of the
+system behind `--platform`. A path on the command line that has a module of that name goes before them.
+
 `puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a
 program for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays
 every world as that, and so do `run --end web` and, for browsers with wide arithmetic, `run --end wide`. What passed
@@ -768,6 +771,11 @@ outlives its edits. It starts itself with copies of `slice` and `harbor` under `
 to be refused, and its mend. Then it ends the run as Ctrl+C does and has the worlds go on from their save.
 A run that dies or hangs is told with its exit code and what it said last. With
 `PUCK_GUARD=1` a read of what an earlier edit gave back ends it at once.
+
+Whether all worlds can be composed together is asked first: a module name that two worlds have ends it in seconds. What
+was wrong stands once more at the end, with whether `--keep` wrote [the states](../../spec/states.txt). `puckc states
+pinball` plays that world and its replays alone, and with `--keep` changes no line of another. It leaves out what is asked
+of all worlds together, so it is no substitute for the whole before a push.
 
 ## Asking why
 

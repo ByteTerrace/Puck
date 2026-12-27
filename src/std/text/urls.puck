@@ -3,9 +3,9 @@
 ///     let at = stack(Urls.Url)
 ///     if not Urls.read(text = "https://example.com:8443/a?b=c", to = &at) { return false }
 ///
-/// [write_encoded] is what signatures want too, those of AWS among them: every byte but the letters, the digits and
-/// `-`, `.`, `_`, `~` becomes `%` and two capital digits. A form (`application/x-www-form-urlencoded`) may have that as
-/// well, with `%20` for a blank.
+/// [write_encoded] is what signatures want too: every byte but the letters, the digits and `-`, `.`, `_`, `~` becomes
+/// `%` and two capital digits. A form (`application/x-www-form-urlencoded`) may have that as well, with `%20` for a
+/// blank.
 module Urls
 import Texts
 
@@ -90,7 +90,7 @@ example {
   read(text = "https://Example.com/a/b?c=d&e#f", to = &at)
   at.scheme == "https" and at.host == "Example.com" and at.port == 443
   at.path == "/a/b" and at.query == "c=d&e" and at.fragment == "f"
-  read(text = "http://[fd00:ec2::254]:8080", to = &at) and at.host == "fd00:ec2::254" and at.port == 8080 and at.is_v6
+  read(text = "http://[2001:db8::254]:8080", to = &at) and at.host == "2001:db8::254" and at.port == 8080 and at.is_v6
   read(text = "http://h?x", to = &at) and at.path == "" and at.query == "x"
   let other = stack(Url)
   read(text = "HTTP://H:80/y", to = &other) and same_origin(a = &at, b = &other)

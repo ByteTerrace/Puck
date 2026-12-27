@@ -110,6 +110,17 @@ struct Kept {
   full: bool       // The next tick did not fit, so the replay ends before it.
 }
 
+// The ticks of a world since its state was hashed last. To hash a large state after each tick can take longer than the tick,
+// and nearly nobody asks for the digest. So the node keeps the sealed inputs instead, and hashes once somebody asks
+// ([freshen]), after [late_most] ticks or as the room is full. After a fault it brings back the state that was hashed last
+// and runs these ticks once more ([run_late]).
+struct Late {
+  memory: Piece    // In the worlds pool. None for a small state, or without room there: that is hashed after each tick.
+  used: u64        // Bytes of the inputs, each behind a u64 with its length. As many as the longest input stay free behind.
+  count: u32       // How many ticks they are of.
+  chain: [u8; 32]  // The chain at the state that was hashed.
+}
+
 struct World {
   index: u32 in 0..worlds_most     // Its place in the table.
   state: WorldState
@@ -128,7 +139,8 @@ struct World {
   boot_saves: [[u8; 32]; 2]  // The newer and the older checkpoint of the boot record, or zeros.
   epoch: u32
   current: u32 in 0..3     // Index of the generation whose arena is the world's state.
-  tick: u64 chain: [u8; 32] hash: [u8; 16]
+  tick: u64 chain: [u8; 32]
+  hash: [u8; 16]   // The state hash, of the tick that is [Late.count] ticks before this one.
   origin: u64      // The time of the game (ns) for tick 0 at the rate that frames show; single word for atomic reads.
   replay: [u8; 32] played: u64
   generations: [Generation; 3]
@@ -164,6 +176,7 @@ struct World {
   fails: bool      // The replay says that this tick failed.
   fault: u32 in 0..=fault_text  // Length of the text in failure if this tick failed, or 0.
   kept: Kept
+  late: Late
   save_room: u64   // Bytes of the saves pool committed for this world's copy, or 0 while its arena does not fit.
   copying: Snapshots.Snapshot  // The copy of its last completed state for the save under way, or for the last one.
   saved: u64       // Tick of the last completed periodic save in this run, or 0.
@@ -355,6 +368,12 @@ const objects_most: u32 = 4096
 const spans_most: u32 = 6 * worlds_most
 // Bytes for the text with which `host.attempt` describes a fault (`spec/abi.md` §5).
 const fault_text = 256
+// The least arena whose hash can come late, the most ticks that it does, and the most bytes of inputs for that.
+// No arena is so large, so each tick is hashed at once: the `begin` of a module that an edit added is not run again, and a
+// fault behind it brought back a state without it. 16384 is meant, once every such change ends the late ticks.
+const late_least: u32 = greatest(u32)
+const late_most: u32 = 64
+const late_room: u64 = 65536
 // The slots of the present region of each world (`spec/layout.md` §10): 2, 3 or 4. The budget that the composer checks
 // counts the usual number, so one that is larger here takes memory that no plan says it needs.
 const present_slots: u64 = PresentBuffers.default_slots
@@ -1093,6 +1112,74 @@ fn hash_state(w: &World, g: &Generation, t: u64, out: &[u8; 16]) {
     copying = &w.copying,
     out = out,
   )
+  w.late.used = 0
+  w.late.count = 0
+  w.late.chain = w.chain
+}
+
+// Hashes the state of w after its last tick, if that was not done yet.
+positional fn freshen(w: &World) {
+  if w.late.count != 0 { w.hash_state(g = &w.generations[w.current], t = w.tick, out = w.hash) }
+}
+
+// Notes the input of the tick that has just ended, so that its state need not be hashed now. Returns false if it must be.
+positional fn keep_late(l: &Late, input: [u8], longest: u64) -> bool {
+  let end = wrap(l.used + 8 + length(input))
+  if l.count + 1 >= late_most or sat(end + longest) > l.memory.bytes { return false }
+  let rest = &l.memory.bytes_in()[l.used..] else { return false }
+  let to = &rest[0..8 + length(input)] else { return false }
+  store(u64, &to[0..8], length(input))
+  Views.copy(to = &to[8..], from = input)
+  l.used = end
+  sat(l.count += 1)
+  return true
+}
+
+// Runs the ticks of w since its state was hashed last once more. Its arena has that state, and w is not on a tick now.
+// Returns false if they do not come to the chain that w has: then what was kept is not whole.
+positional fn run_late(host: Host, w: &World) -> bool {
+  let g = &w.generations[w.current]
+  let k = &view_from_pointer(&[Kit], kit(&g), 1)[0]
+  let p = &k.plan
+  let state = arena(&g)
+  let all = w.late.memory.bytes_in()
+  let room = w.around[g.around].input_of()
+  // The input of the tick that failed goes back once the others have used its place.
+  let free = &all[w.late.used..] else { return false }
+  let last = min(length(room), length(free))
+  Views.copy(to = &free[0..last], from = room[0..last])
+  let chain = stack([u8; 32])
+  Views.copy(to = chain, from = w.chain)
+  let text = stack([u8; fault_text])
+  let step = stack(Step)
+  var at: u64 = 0
+  var is_good = true
+  w.chain = w.late.chain
+  for n in 0..w.late.count {
+    let head = all[at..at + 8] else { break }
+    let bytes = load(u64, head)
+    let input = &room[0..bytes] else { break }
+    let from = all[at + 8..at + 8 + bytes] else { break }
+    Views.copy(to = input, from = from)
+    let t = wrap(w.tick - w.late.count + n + 1)
+    Inputs.apply(input = input, p = &p, arena = state)
+    show_data(&w, &g, &p, state)
+    step.kit = kit(&g)
+    step.input = input
+    step.state = state
+    step.tick = t
+    if host.attempt(plan = g.mapped, target = address(run_step), context = address(step), text = address(text)) != 0 {
+      is_good = false
+      break
+    }
+    p.number(t = t, state = state)
+    w.chain_next(&g, t, input)
+    at = wrap(at + 8 + bytes)
+  }
+  Views.copy(to = &room[0..last], from = free[0..last])
+  is_good = is_good and w.chain == chain
+  w.chain = chain
+  return is_good
 }
 
 positional fn is_there(state: WorldState) -> bool {
@@ -3076,8 +3163,8 @@ positional fn compute(host: Host, w: &World) -> u32 in 0..=fault_text {
     w.slowest = max(w.slowest, took)
   }
   p.number(t = t, state = state)
-  w.hash_state(g = &g, t = t, out = w.hash)
   w.chain_next(&g, t, input)
+  if not w.late.keep_late(input, length(w.around[g.around].input_of())) { w.hash_state(g = &g, t = t, out = w.hash) }
   if slot != null {
     // Frames can blend the two halves only if the plan that they show has the same fields.
     let shown = &w.generations[if w.candidate_state() == .moved then w.candidate.left else w.current]
@@ -3132,7 +3219,10 @@ positional fn end_tick(host: Host, node: &State, w: &World) {
   if i == node.front { stage_of(host, &node, &w) }
   request_of(host, &node, &w)
   // A world that replays alone says what each tick came to (`spec/input.md` §3).
-  if length(tape(&w)) != 0 { say(host, &w, "tick # chain % state %", w.tick, 0, w.chain, w.hash, "") }
+  if length(tape(&w)) != 0 {
+    w.freshen()
+    say(host, &w, "tick # chain % state %", w.tick, 0, w.chain, w.hash, "")
+  }
   if w.candidate_state() == .moved {
     leave_plan(host, &node, &w)
   } else if w.switches_left() != 0 and (w.tick == w.offer.at or w.waits()) {
@@ -3587,14 +3677,29 @@ positional fn restore_states(host: Host, node: &State, w: &World) {
     let x = &node.worlds[at]
     if not x.has_state() { continue }
     let g = &x.generations[x.current]
-    if let changed = States.restore(arena = arena(&g), last = last_state(&g), digests = page_digests(&g)) {
+    let ticks = x.late.count
+    let is_late = ticks != 0
+    let before = stack([u8; 16])
+    if is_late { Fingerprints.of_state(world = x.id, t = x.tick, rules = g.rules, arena = arena(&g), out = before) }
+    var back: u32? = States.restore(arena = arena(&g), last = last_state(&g), digests = page_digests(&g))
+    if is_late and back != none {
+      if run_late(host, &x) {
+        x.freshen()
+        back = if x.hash == before then 0 else 1
+      } else {
+        back = none
+      }
+    }
+    if let changed = back {
       // Another world whose tick failed at this instant changed its own state, and end_tick comes to it.
       if changed == 0 or x.fault != 0 or x.index == w.index { continue }
       say(
         host,
         &x,
-        "NOD31 its state was restored: the code of world $ wrote to it. A proof of the compiler does not hold; report this log and the sources of $",
-        0,
+        if is_late
+            then "NOD31 its state was restored: it was not what its last # ticks come to. Either the memory of this machine failed, or the code of world $ wrote to it and a proof of the compiler does not hold; report this log and the sources of $"
+            else "NOD31 its state was restored: the code of world $ wrote to it. A proof of the compiler does not hold; report this log and the sources of $",
+        ticks,
         0,
         w.family(),
         w.family(),
@@ -4357,6 +4462,8 @@ positional fn clear_out(host: Host, node: &State, w: &World) {
   if not copied(host, &node) { return }
   keep_replay(host, &w)
   vacate(host, &node, .worlds, &w.kept.memory)
+  vacate(host, &node, .worlds, &w.late.memory)
+  w.late.count = 0      // The state goes below, so nobody can hash it any more.
   Bytes.fill(to = address(w.kept), value = 0, count = size(Kept))
   for k in 0..3 { release(host, &node, &w.generations[k]) }
   for k in 0..2 { vacate(host, &node, .worlds, &w.around[k].memory) }
@@ -4943,6 +5050,9 @@ positional fn started(host: Host, node: &State, w: &World, resumes: bool, checkp
   }
   w.settle(&g, true)
   if not played and boot.record() { start_keeping(host, &node, &w, resumes) }
+  if g.arena >= late_least and w.late.memory.bytes == 0 {
+    let _ = take(host, &node, .worlds, &w.late.memory, sat(late_room + length(w.around[g.around].input_of())))
+  }
   w.queue_boot(count(for n in 0..u32(length(switches)) where switches[n].at > t))
   w.behind = resumes and not played and w.switches_left() == 0 and w.offer.plan != held.plan
   w.candidate.brought = false
@@ -5610,6 +5720,7 @@ positional fn take_answers(host: Host, node: &State, last: bool) {
 
 // Populates a checkpoint header for w at its current tick, leaving body.snapshot unset.
 positional fn compose(w: &World, body: &Identities.Checkpoint) {
+  w.freshen()
   body.init_checkpoint(&w.identity)
   body.epoch = w.epoch
   body.tick = w.tick
@@ -5652,6 +5763,7 @@ positional fn save_play(host: Host, node: &State, now: u64) -> u64 {
     next = at + 1
     let w = &node.worlds[at]
     if not w.savable() { continue }
+    w.freshen()
     let state = w.generations[w.current].last_state()
     w.copying.begin(from = address(state), bytes = w.generations[w.current].arena, to = to)
     node.queue_save(at, to)

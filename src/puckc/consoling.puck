@@ -72,30 +72,45 @@ export positional fn new_id(to: &[u8; Consoles.id_bytes]) -> bool { return Os.ra
 
 // ---- What runs
 
-/// Which worlds the node has. Returns `false` if it does not say.
-export positional fn standings(m: &Shell.Shell, p: &Place, to: &Lists.List(Consoles.Standing)) -> bool {
+const untold: [u8] = "the node does not tell its worlds"
+
+/// Why the node did not take an operation, or nothing if it has it.
+positional fn refusal_of(it: Consoles.Taken) -> [u8] {
+  return match it {
+    has { "" }
+    full { "the node has 64 operations under way and takes no other" }
+    ends { "the node is about to end and takes nothing more" }
+    gone { "the connection to the node broke as this went there" }
+  }
+}
+
+/// Which worlds the node has. Returns nothing, or why it does not say.
+export positional fn standings(m: &Shell.Shell, p: &Place, to: &Lists.List(Consoles.Standing)) -> [u8] {
   let id = stack([u8; Consoles.id_bytes])
-  if not new_id(id) { return false }
+  if not new_id(id) { return "the system gives no random bytes" }
   let w = stack(Texts.Writer(to = stack([u8; 512])))
   Consoles.put_step(&w, Consoles.Step(act = .worlds))
-  if p.node.run(id, stack([u8; Consoles.id_bytes]), w.shortened()) != .has { return false }
+  let why = refusal_of(p.node.run(id, stack([u8; Consoles.id_bytes]), w.shortened()))
+  if why != "" { return why }
   let came = stack(Consoles.Answer)
   for _ in 0..100 {
-    if not p.node.outcome(id, 100, &came) { return false }
+    if not p.node.outcome(id, 100, &came) { return refusal_of(.gone) }
     if came.stage == .ended or came.stage == .free { break }
   }
+  if came.stage != .ended { return "the node ended, or is too busy, before it told its worlds" }
   let r = stack(Readers.Reader)
   r.open(m.room.copy(came.outcomes))
   let one = Consoles.read_outcome(&r)
-  if r.cut or one.status != .completed { return false }
+  if r.cut { return untold }
+  if one.status != .completed { return if one.why != "" then one.why else untold }
   let all = stack(Readers.Reader)
   all.open(one.value)
   while length(all.rest) != 0 bound 4096 {
     let next = Consoles.read_standing(&all)
-    if all.cut { return false }
+    if all.cut { return untold }
     m.room.push(&to, next)
   }
-  return true
+  return ""
 }
 
 /// An operation that a node still knows, whether it is over, and how many seconds ago it came.
@@ -121,21 +136,24 @@ export positional fn operations(m: &Shell.Shell, p: &Place) -> [Before] {
   return told.used()
 }
 
-positional fn worlds_of(m: &Shell.Shell, p: &Place, to: &Lists.List(World)) -> bool {
+positional fn worlds_of(m: &Shell.Shell, p: &Place, to: &Lists.List(World)) -> [u8] {
   let all = stack(Lists.List(Consoles.Standing))
-  if not standings(&m, &p, &all) { return false }
+  let why = standings(&m, &p, &all)
+  if why != "" { return why }
   for one in all.used() {
     let layouts = stack(Lists.List(Sessions.Layout))
     let folder = objects_of(&m.room, p.root)
     let digest = m.room.hex(one.plan)
-    if Building.read_plan(&m, digest, folder, &layouts) != "" { return false }
+    if Building.read_plan(&m, digest, folder, &layouts) != "" {
+      return "the plans of the worlds are not in the store of the node"
+    }
     let pen = stack(Pens.Pen)
     pen.read(m.read(m.room.joined([folder, "/", digest])) else "", &m.room.from)
     let plan = stack(Blueprints.Plan)
-    if not Blueprints.pass(&pen, &plan) { return false }
+    if not Blueprints.pass(&pen, &plan) { return "the plans of the worlds are not in the store of the node" }
     m.room.push(&to, World(standing = one, plan = plan, layouts = layouts.used()))
   }
-  return true
+  return ""
 }
 
 positional fn layout_text(of: [Sessions.Layout], name: [u8]) -> [u8] {
@@ -219,9 +237,8 @@ export positional fn begin(
   let why = reach(&m, &p)
   if why != "" { return refused(own, why) }
   let worlds = stack(Lists.List(World))
-  if not worlds_of(&m, &p, &worlds) {
-    return refused(own, "the node does not tell its worlds, or their plans are not in its store")
-  }
+  let untaken = worlds_of(&m, &p, &worlds)
+  if untaken != "" { return refused(own, untaken) }
   let steps = stack(Lists.List(Consoles.Step))
   let asks = stack(Lists.List(Askings.Ask))
   for k in 0..s.lines.count {
@@ -249,10 +266,11 @@ export positional fn begin(
   for one in steps.used() { Consoles.put_step(&w, one) }
   let bytes = w.written() else { return refused(own, "the script is too long; send it in parts") }
   if m.lacks() { return refused(own, "the system gives no memory") }
-  return match p.node.run(id, session, bytes) {
+  let taken = p.node.run(id, session, bytes)
+  return match taken {
     has { Answer(operation = own, status = .pending) }
-    full { refused(own, "the node has 64 operations under way and takes no other") }
-    gone { Answer(operation = own, status = .unknown, why = "the connection to the node broke as this went there") }
+    full, ends { refused(own, refusal_of(taken)) }
+    gone { Answer(operation = own, status = .unknown, why = refusal_of(taken)) }
   }
 }
 

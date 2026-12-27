@@ -269,8 +269,8 @@ fn heavy(x: float32) -> float32 {
 const rules: [fn(x: float32) -> float32; 2] = [light, heavy]
 pass lamps: graphics(screen, clear = (0, 0, 0, 1)) {
   vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
-  fragment -> color0 {  // says E003
-    (rules[1](x = 1.0), 0, 0, 1)
+  fragment -> color0 {
+    (rules[1](x = 1.0), 0, 0, 1)  // says E003
   }
   draw 3
 }

@@ -87,10 +87,7 @@ positional fn prove(t: &Stands.Talk, whose: [u8]) -> bool? {
   }
   let d = stack(JsonTrees.Tree)
   if Stands.is_ticket(&t, assertion, &d) {
-    let is_known = d.text_of("sub") == machine
-        or d.text_of("sub") == "pod"
-        or d.text_of("sub") == "pipeline"
-        or Texts.starts_with(text = d.text_of("sub"), front = "arn:")
+    let is_known = d.text_of("sub") == machine or d.text_of("sub") == "pod" or d.text_of("sub") == "pipeline"
     if d.text_of("aud") == exchange and is_known {
       Stands.tally(&t, "federated")
       return true

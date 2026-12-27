@@ -1,7 +1,156 @@
-/// Why a system did not open, write, make, move or remove a file, in a few words. Windows and Linux say it with a
-/// number, and somebody who reads a message should not have to look that up. Nothing here asks a system.
+/// Why a system did not open, write, make, move or remove something. Windows and Linux say it with a number of their
+/// own, and a page of the web with those of Linux. [kind_of] says what a program may do about it, and [why] and
+/// [said_of] put it into words, since somebody who reads a message should not have to look the number up. Nothing here
+/// asks a system.
 module SystemErrors
 import Texts
+
+/// What refused a call, as far as a program can do something about it.
+export enum Kind: u32 {
+  nothing = 0
+  absent = 1               /// Nothing is there, or no folder on the way.
+  there_already = 2
+  no_permission = 3        /// The user may not, or nobody, as on a disk that can only be read.
+  held = 4                 /// Another program has it open, or runs it. It can be free a moment later.
+  is_folder = 5
+  is_no_folder = 6         /// Also where a part of the way is a file.
+  is_link = 7              /// A write goes to no link. Also where links lead around in a circle.
+  not_empty = 8
+  too_long = 9             /// The path or a part of it is longer than the system takes.
+  bad_name = 10            /// It can be no name there: see [Paths.is_fit], or it holds a NUL or no text.
+  no_room = 11             /// The disk or the user's part of it is full.
+  no_memory = 12
+  too_large = 13           /// Larger than the caller wanted, or than the disk takes.
+  elsewhere = 14           /// The two paths lie on different disks.
+  not_supported = 15       /// The system or the disk cannot do that, or cannot promise it.
+  broken_off = 16          /// A signal broke the call off before it did anything.
+  closed = 17              /// Nobody reads any more what is written, or there is no such stream.
+  other = 18               /// See [Failure.code].
+}
+
+/// What is left behind by what failed.
+export enum Left: u32 {
+  as_it_was = 0            /// Nothing has changed, but for folders that were made on the way.
+  done = 1                 /// All was done, and only that it lies on the disk was refused.
+  unknown = 2              /// It may have been done. Look, or go by what the file says of itself.
+}
+
+/// What a system refused.
+export struct Failure {
+  kind: Kind = .nothing
+  code: u32 = 0            /// The number that the system gave, or 0 where nobody asked it.
+  is_windows: bool = false  /// Whose number that is.
+  left: Left = .as_it_was
+  path: [u8] = ""          /// What was refused. It can be a folder on the way to the path that was asked for.
+}
+
+/// Returns what the number [code] means, one of `GetLastError` with [is_windows] and else one of `errno`.
+export positional fn kind_of(code: u32, is_windows: bool) -> Kind {
+  if code == 0 { return .nothing }
+  return if is_windows then kind_on_windows(code) else kind_on_linux(code)
+}
+
+positional fn kind_on_linux(code: u32) -> Kind {
+  return match code {
+    1, 13, 30 { .no_permission }
+    2 { .absent }
+    4 { .broken_off }
+    9, 32 { .closed }
+    11, 16, 26 { .held }
+    12 { .no_memory }
+    17 { .there_already }
+    18 { .elsewhere }
+    20 { .is_no_folder }
+    21 { .is_folder }
+    27 { .too_large }
+    28, 122 { .no_room }
+    36 { .too_long }
+    38, 95 { .not_supported }
+    39 { .not_empty }
+    40 { .is_link }
+    84 { .bad_name }
+    else { .other }
+  }
+}
+
+positional fn kind_on_windows(code: u32) -> Kind {
+  return match code {
+    // 53 and 67: there is no such server or share. 203: there is no such variable.
+    2, 3, 15, 53, 67, 203 { .absent }
+    5, 19 { .no_permission }
+    6, 109, 232, 233 { .closed }
+    8, 14, 1455 { .no_memory }
+    17 { .elsewhere }
+    // 303: it goes as soon as the last program closes it. 1224: somebody has it in his memory.
+    32, 33, 170, 303, 1224 { .held }
+    39, 112, 1295 { .no_room }
+    1, 50, 120 { .not_supported }
+    80, 183 { .there_already }
+    111, 206 { .too_long }
+    123, 161, 1113 { .bad_name }
+    145 { .not_empty }
+    223 { .too_large }
+    267 { .is_no_folder }
+    336 { .is_folder }
+    995 { .broken_off }
+    1921 { .is_link }
+    else { .other }
+  }
+}
+
+example {
+  kind_of(0, true) == .nothing and kind_of(0, false) == .nothing and kind_of(9999, true) == .other
+  for one in pairs { kind_of(one.linux, false) == one.kind and kind_of(one.windows, true) == one.kind }
+}
+
+struct Pair { linux: u32 windows: u32 kind: Kind }
+
+const pairs: [Pair] = [
+  Pair(linux = 2, windows = 2, kind = .absent),
+  Pair(linux = 13, windows = 5, kind = .no_permission),
+  Pair(linux = 26, windows = 32, kind = .held),
+  Pair(linux = 28, windows = 112, kind = .no_room),
+  Pair(linux = 36, windows = 206, kind = .too_long),
+  Pair(linux = 32, windows = 109, kind = .closed),
+  Pair(linux = 18, windows = 17, kind = .elsewhere)
+]
+
+// What is said of a refusal that no system gave a number for.
+const words: [[u8]; Kind] = [
+  nothing = "nothing was refused",
+  absent = no_file,
+  there_already = is_there,
+  no_permission = no_permission,
+  held = is_held,
+  is_folder = is_folder,
+  is_no_folder = no_folder,
+  is_link = "it is a link",
+  not_empty = is_full,
+  too_long = too_long,
+  bad_name = no_name,
+  no_room = no_room,
+  no_memory = no_memory,
+  too_large = "it is too large",
+  elsewhere = elsewhere,
+  not_supported = no_support,
+  broken_off = "a signal broke it off",
+  closed = is_closed,
+  other = "the system does not say why"
+]
+
+/// Returns why [failure] came to be, in a few words. The path and what is left are for the caller to say. Of a number
+/// that is not known here it writes the number itself to [to].
+export positional fn said_of(failure: &Failure, to: &[u8; longest]) -> [u8] {
+  return if failure.code == 0 then words[failure.kind] else why(failure.code, failure.is_windows, &to)
+}
+
+example {
+  let one = stack(Failure(kind = .is_link))
+  let to = stack([u8; longest])
+  said_of(&one, to) == "it is a link"
+  one = Failure(kind = .no_room, code = 122)
+  said_of(&one, to) == why(1295, true, stack([u8; longest]))
+}
 
 /// The longest text that [why] writes itself.
 export const longest: u32 = 32
@@ -32,18 +181,23 @@ const is_folder = "it is a folder"
 const is_full = "that folder is not empty"
 const no_quota = "the user's quota on that disk is used up"
 const is_held = "another program has it open"
+const no_folder = "a part of its path is a file"
+const no_name = "that is no name for a file"
+const no_support = "that disk or system cannot do that"
+const is_closed = "nobody reads it any more"
 
 positional fn of_linux(code: u32) -> [u8] {
   return match code {
     1, 13 { no_permission }
     2 { no_file }
     5 { "that disk fails" }
+    9, 32 { is_closed }
     11 { is_held }
     12 { no_memory }
     16 { "it is busy" }
     17 { is_there }
     18 { elsewhere }
-    20 { "a part of its path is a file" }
+    20 { no_folder }
     21 { is_folder }
     23, 24 { too_many }
     26 { "it is a program that runs" }
@@ -51,8 +205,10 @@ positional fn of_linux(code: u32) -> [u8] {
     28 { no_room }
     30 { read_only }
     36 { too_long }
+    38, 95 { no_support }
     39 { is_full }
     40 { "its links lead around in a circle" }
+    84 { no_name }
     122 { no_quota }
     else { "" }
   }
@@ -60,23 +216,28 @@ positional fn of_linux(code: u32) -> [u8] {
 
 positional fn of_windows(code: u32) -> [u8] {
   return match code {
+    1, 50, 120 { no_support }
     2 { no_file }
     3 { "there is no such folder" }
     4 { too_many }
     // Windows says the same of a program that runs, a file that somebody has open and one that only may be read.
     5 { "no permission, or a program runs it or has it open" }
-    8, 14 { no_memory }
+    6, 109, 232, 233 { is_closed }
+    8, 14, 1455 { no_memory }
     17 { elsewhere }
     19 { read_only }
     21 { "that disk is not ready" }
-    32, 33, 1224 { is_held }
+    32, 33, 170, 303, 1224 { is_held }
     39, 112 { no_room }
     80, 183 { is_there }
-    123 { "that is no name for a file" }
+    53, 67 { "there is no such server or share" }
+    123, 161, 1113 { no_name }
     145 { is_full }
-    206 { too_long }
+    111, 206 { too_long }
+    267 { no_folder }
     336 { is_folder }
     1295 { no_quota }
+    1921 { "its links lead around in a circle" }
     else { "" }
   }
 }

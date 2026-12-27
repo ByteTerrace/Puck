@@ -1,38 +1,876 @@
+/// Break 32 panes in 20 seconds. Each win raises the bar by two, up to 44. A loss costs the streak. Steer with the left
+/// stick. Hold a shoulder or west to wind back at double speed, even just after a miss. You have three seconds to spend
+/// each round. Let go and change the catch. North cycles the instruments. Serving any count other than 24 or staging a
+/// special scene gives the full minute and all 128 panes.
+///
+/// What it is hard on: contacts, and whether a tick can be undone. Up to 2,048 balls push each other, the bricks and
+/// the paddle. Each round is played to its end and then back to its first tick, which has to give the first state again
+/// to the last bit. `Court.wrong` says what did not hold, and `court.serve(balls = 2048)` turns up how many balls there
+/// are. On the laptop with the least card about 1,000 fit into a tick. With 2,048 one takes 8 ms, and 38 on the way
+/// home, which goes four ticks in one. `BroadPhase.pairs` takes most of it.
+///
+/// What is only looked at has an instance of its own, `CourtLens`, and never a field here. So [digest] has all of this
+/// state, no view can change a round, and two machines with other views still agree on the court.
 module Court
+import Bounces
 import Boxes
+import BroadPhase
+import Gamepads
+import Headings
+import Philox
+import Random
 
-const bricks: u32 = 6
+input player: Gamepads.Gamepad
+random luck
 
-// A point-sized ball bounces around a court and removes bricks it hits.
-state {
-  ball: fixed64x2 = (-3, -2)
-  speed: fixed64x2 = (0.11, 0.07)
-  brick: [Boxes.Box(2); bricks]
-  left: u32 = 0
+/// The most balls.
+export const most: u32 = 2048
+/// Columns and rows of bricks.
+export const columns: u32 = 16
+export const rows: u32 = 8
+export const bricks: u32 = columns * rows
+/// The longest round in ticks. The paddle is written down for each of them.
+export const longest: u32 = 3600
+// Every so many ticks the state is written down as a number, to compare on the way back.
+const stride: u32 = 60
+const stops: u32 = longest / stride + 1
+const most_pairs: u32 = 4 * most
+// The fastest that the paddle goes in a tick, and how far from the middle.
+const paddle_speed: fixed64 = 0.2
+/// How far the paddle goes from the middle. A ball fits between it and the wall, or the two would crush the ball.
+export const paddle_far: fixed64 = 12.5
+// How fast a ball begins, in a slice of a tick.
+const speed: fixed64 = 0.12 / Bounces.slices
+/// How far the energy may be from what it was, as a part of it.
+export const energy_slack: fixed64 = 0.15
+// A round that is over goes back this many ticks in one.
+const haste: u32 = 4
+// The paddle that plays by itself is slower.
+const easy_speed: fixed64 = 0.12
+// So long after the last touch the paddle plays by itself again.
+const patience: u32 = 600
+export const reserve: u32 = 180
+const grace: u32 = 90
+
+/// What can turn out wrong.
+export enum Fault: u8 {
+  none = 0
+  back = 1            /// The way back did not come to the state that the way there had.
+  momentum = 2        /// The balls together have another momentum than the pushes from outside gave them.
+  pairs = 3           /// The broad phase missed a pair that one against all finds, or made one up.
+  crowded = 4         /// There were more pairs than there is room for.
+  bricks = 5          /// The bricks that stand and those that went are not all.
+  energy = 6          /// The balls have more or less energy than they began with and the paddle gave.
+  overflow = 7        /// A position would have saturated, losing the step on return.
 }
 
-begin {
-  for i in 0..bricks { brick[i] = Boxes.around(center = (i * 1.2 - 3, 2), half = (0.5, 0.25)) }
-  left = bricks
+/// A named situation to begin with.
+export enum Scene: u8 {
+  serve = 0           /// All balls fly up in their own directions.
+  seam = 1            /// One ball flies into the seam between four bricks, and the others beside it at both sides.
+  rack = 2            /// One fast ball strikes a bank of resting balls from below.
+  rain = 3            /// All balls fly down side by side, as fast as each other.
 }
+
+/// The first thing that went wrong, when, and how often anything did.
+export struct Wrong { what: Fault = .none round: u32 = 0 clock: u32 = 0 number: u32 = 0 times: u32 = 0 }
+
+export state {
+  at: [fixed64x2; most] = fixed64x2(0)
+  way: [fixed64x2; most] = fixed64x2(0)
+  balls: u32 in 1..=most = 1
+  asked: u32 in 1..=most = 24                /// how many balls the next round begins with
+  scene: Scene = .serve
+  round: u32 = 0
+  clock: u32 in 0..=longest = 0              /// ticks since the round began
+  is_back: bool = false                      /// whether time goes back
+  is_home: bool = false                      /// whether it goes back to the beginning, since the round is over
+  owed: u32 = 0                              /// ticks that somebody asked to go back
+  is_held: bool = false                      /// whether the paddle stays where it is
+  idle: u32 = patience                       /// ticks since somebody touched the controls
+  paddle: fixed64 in -paddle_far..=paddle_far = 0
+  paddles: [fixed64 in -paddle_far..=paddle_far; longest + 1] = 0
+  met: [u32 in 0..=longest; bricks] = 0      /// the tick in which something first touched each brick, or 0
+  gone: [u32 in 0..=longest; bricks] = 0     /// the tick with which it went, or 0
+  left: u32 in 0..=bricks = bricks
+  // Terms of this round, fixed at launch. A requested scene is for the next round.
+  goal: u32 in 1..=bricks = bricks
+  limit: u32 in 1..=longest = longest
+  credit: u32 in 0..=reserve = reserve
+  waiting: u32 in 0..=grace = 0
+  streak: u32 = 0
+  wins: u32 = 0
+  losses: u32 = 0
+  marks: [u64; stops] = 0
+  // These observations concern the last slice entering the tick, not the first slice leaving it.
+  drift: [fixed64; longest + 1] = 0
+  contacts: [u32; longest + 1] = 0
+  first_energy: fixed64 = 0                  /// of all balls, times [Bounces.scale]
+  work: fixed64 = 0                          /// what the paddle gave
+  off: fixed64 = 0                          /// how far the energy is off now, as a part of it
+  worst_drift: fixed64 = 0                  /// the furthest that it was off in this round
+  worst_ever: fixed64 = 0                   /// and in any
+  pairs: u32 = 0
+  most_met: u32 = 0                          /// the most pairs in one tick
+  most_deep: fixed64 = 0                     /// the deepest that two balls were in each other
+  undone: u32 = 0                            /// how many states of the way back were compared
+  cleared: u32 = 0                           /// rounds that ended without a brick
+  wrong: Wrong
+}
+
+fn note(own: &State, what: Fault, number: u32) {
+  if own.wrong.what == .none {
+    own.wrong = Wrong(what = what, round = own.round, clock = own.clock, number = number, times = own.wrong.times)
+  }
+  sat(own.wrong.times += 1)
+}
+
+/// The brick with a number, which counts through the rows.
+export fn brick(n: u32 in 0..bricks) -> Boxes.Box(2) {
+  return Boxes.around(center = (i32(n % columns) * 1.9 - 14.25, fixed64(n / columns) * 0.9 - 7.6), half = (0.87, 0.37))
+}
+
+/// Whether nothing pushes a ball at [at] any more.
+export fn is_lost(at: fixed64x2) -> bool { return at.y > Bounces.lost or any(abs(at) > fixed64x2(Bounces.reach)) }
+
+// What the pushes of one slice come to: all from outside of the balls, the energy in all contacts, and how many balls
+// push each other.
+struct Pushed { outer: fixed64x2 = (0, 0) stored: fixed64 = 0 touches: u32 = 0 }
+
+// Fills [push] with all pushes at the places of now, with the bricks and the paddle of the tick [clock], and marks the
+// bricks that are touched.
+fn push_all(
+  own: &State,
+  clock: u32 in 0..=longest,
+  paddle: fixed64 in -paddle_far..=paddle_far,
+  push: &[fixed64x2; most],
+  touched: &[bool; bricks],
+) -> Pushed {
+  let n = own.balls
+  let spheres = stack([BroadPhase.BoundingSphere; n])
+  var all = Pushed()
+  for i in 0..n {
+    push[i] = (0, 0)
+    let at = own.at[i]
+    if is_lost(at = at) {
+      spheres[i] = BroadPhase.BoundingSphere(center = (0, 1000 + i, 0), radius = 0, active = false)
+      continue
+    }
+    let here: fixed64x2 in -Bounces.reach..=Bounces.reach = clamp(at)
+    spheres[i] = BroadPhase.BoundingSphere(center = (here, 0), radius = Bounces.radius, active = true)
+    var by = Bounces.by_walls(at = here)
+    let kick = Bounces.by_paddle(paddle = paddle, at = here)
+    all.stored += Bounces.wall_energy(at = here, by = by) + Bounces.stored(by = kick)
+    by += kick
+    // The bricks that a ball can touch are those of its cell and of the cells around it.
+    if here.y < 0 {
+      let column: i64 = floor((here.x + 15.2) / 1.9)
+      let row: i64 = floor((here.y + 8.05) / 0.9)
+      for r in 0..3 {
+        for c in 0..3 {
+          let x: u32 in 0..columns = column + c - 1 else { continue }
+          let y: u32 in 0..rows = row + r - 1 else { continue }
+          let k = y * columns + x
+          if own.gone[k] != 0 and clock > own.gone[k] { continue }
+          let off = Bounces.by_brick(of = brick(n = k), at = here)
+          if off != 0 {
+            by += off
+            all.stored += Bounces.stored(by = off)
+            touched[k] = true
+          }
+        }
+      }
+    }
+    push[i] = by
+    all.outer += by
+  }
+  let inner = own.pair_up(spheres = spheres, push = &push)
+  return Pushed(outer = all.outer, stored = all.stored + inner.stored, touches = inner.touches)
+}
+
+fn pair_up(
+  own: &State,
+  spheres: [BroadPhase.BoundingSphere],
+  push: &[fixed64x2; most],
+) -> Pushed where length(spheres) <= most {
+  let n = length(spheres)
+  let grid = stack(BroadPhase.Grid(
+    balls = spheres,
+    sweep = stack([u64; n]),
+    cells = stack([u64; n]),
+    members = stack([u32; n]),
+  ))
+  // Avoid clearing room for the largest stress case eight times per tick
+  // on an ordinary serve. Allow every pair up to the stress cap.
+  let room = min(most_pairs, n * (n + 1) / 2)
+  let pairs = stack([BroadPhase.Pair; room])
+  let all = stack(Pushed)
+  if not grid.build(least = 0.5, again = false, room = stack([u64; n]), room_ids = stack([u32; n])) {
+    own.note(what = .crowded, number = 0)
+    return all
+  }
+  let found = grid.pairs(budget = 64, out = pairs) else {
+    own.note(what = .pairs, number = 0)
+    return all
+  }
+  // Never apply the prefix of a list of contacts. One omitted push here also
+  // changes which contacts the next slice, and its inverse, will find.
+  if found.output_full or found.candidate_limit_reached {
+    own.note(what = .crowded, number = u32(found.count) else 0)
+    for a in 0..n {
+      if not spheres[a].active { continue }
+      for b in a + 1..n {
+        if spheres[b].active { let _ = own.hit(a = a, b = b, push = &push, all = &all) }
+      }
+    }
+    return all
+  }
+  // Compare identities, including duplicates, not just how many pushes were nonzero.
+  let one = u32(own.clock % n) else 0
+  let seen = stack(BitSets.Set(most))
+  for p in pairs[0..min(found.count, room)] {
+    let a = min(p.first, p.second)
+    let b = max(p.first, p.second)
+    if b >= n or a >= n or a == b or not spheres[a].active or not spheres[b].active {
+      own.note(what = .pairs, number = a)
+      continue
+    }
+    if not own.hit(a = a, b = b, push = &push, all = &all) { continue }
+    if a == one or b == one {
+      let other = if a == one then b else a
+      if not seen.add(other) { own.note(what = .pairs, number = other) }
+    }
+  }
+  if one < n and spheres[one].active {
+    for i in 0..n {
+      if i == one or not spheres[i].active { continue }
+      let from: fixed64x2 = own.at[one] - own.at[i]
+      let real = Bounces.apart(from = clamp(from), size = 2 * Bounces.radius) != 0
+      if real != seen.contains(i) { own.note(what = .pairs, number = i) }
+    }
+  }
+  return all
+}
+
+fn hit(own: &State, a: u32 in 0..most, b: u32 in 0..most, push: &[fixed64x2; most], all: &Pushed) -> bool {
+  let from: fixed64x2 = own.at[a] - own.at[b]
+  let by = Bounces.apart(from = clamp(from), size = 2 * Bounces.radius)
+  if by == 0 { return false }
+  push[a] += by
+  push[b] -= by
+  all.stored += Bounces.stored(by = by)
+  wrap(all.touches += 1)
+  own.most_deep = max(own.most_deep, Bounces.depth(by = by))
+  return true
+}
+
+/// A number for all that a tick changes and undoes.
+export fn digest(own: &State) -> u64 {
+  let physical = hash(own.paddle, hash(own.work, hash(own.left, hash(own.balls, own.clock))))
+  var all: u64 = hash(own.off, hash(own.pairs, physical))
+  for i in 0..own.balls { wrap(all += hash((own.at[i].x, own.at[i].y, own.way[i].x, own.way[i].y), i)) }
+  // No capacity has a part in it: an edit that raises one leaves a round as it is.
+  for k in 0..bricks { wrap(all += hash((own.met[k], own.gone[k]), k + (1 << 24))) }
+  return all
+}
+
+// What the paddle has stored in a ball at [at].
+positional fn lift(
+  paddle: fixed64 in -paddle_far..=paddle_far,
+  at: fixed64x2 in -Bounces.reach..=Bounces.reach,
+) -> fixed64 {
+  return Bounces.stored(by = Bounces.by_paddle(paddle = paddle, at = at))
+}
+
+// Where the paddle is after [slice] slices of a tick.
+fn paddle_at(
+  own: &State,
+  clock: u32 in 1..=longest,
+  slice: u32 in 0..=Bounces.slices,
+) -> fixed64 in -paddle_far..=paddle_far {
+  let was = own.paddles[clock - 1]
+  return clamp(was + (own.paddles[clock] - was) * fixed64(slice) / Bounces.slices, -paddle_far, paddle_far)
+}
+
+// What the balls that touch the paddle get from it as it moves on in a slice: half of it where they are and half where
+// they go next.
+fn given(own: &State, clock: u32 in 1..=longest, slice: u32 in 0..Bounces.slices) -> fixed64 {
+  if own.paddles[clock - 1] == own.paddles[clock] { return 0 }
+  let was = own.paddle_at(clock = clock, slice = slice)
+  let now = own.paddle_at(clock = clock, slice = slice + 1)
+  var all: fixed64 = 0
+  for i in 0..own.balls {
+    let at = own.at[i]
+    if at.y < 7 or is_lost(at = at) { continue }
+    let here: fixed64x2 in -Bounces.reach..=Bounces.reach = clamp(at)
+    let next: fixed64x2 in -Bounces.reach..=Bounces.reach = clamp(at + own.way[i])
+    all += (lift(now, here) - lift(was, here) + lift(now, next) - lift(was, next)) / 2
+  }
+  return all
+}
+
+// One tick on.
+fn ahead(own: &State) {
+  if own.clock >= longest { return }
+  own.is_back = false
+  let push = stack([fixed64x2; most])
+  let touched = stack([bool; bricks])
+  own.clock += 1
+  let clock = own.clock
+  own.paddles[clock] = own.paddle
+  for s in 0..Bounces.slices {
+    own.work += own.given(clock = clock, slice = s)
+    for i in 0..own.balls {
+      // A damaged save can put a drained ball one step from the end of
+      // fixed64. Report it on this slice and keep the low bits for the inverse.
+      let at = own.at[i]
+      let delta = own.way[i]
+      let next: fixed64x2 = (from_raw(wrap(raw(at.x) + raw(delta.x))), from_raw(wrap(raw(at.y) + raw(delta.y))))
+      if next != at + delta { own.note(what = .overflow, number = i) }
+      own.at[i] = next
+    }
+    let paddle = own.paddle_at(clock = clock, slice = s + 1)
+    let p = own.push_all(clock = clock, paddle = paddle, push = &push, touched = &touched)
+    var before: fixed64x2 = (0, 0)
+    var after: fixed64x2 = (0, 0)
+    var energy: fixed64 = p.stored
+    for i in 0..own.balls {
+      let way = own.way[i]
+      before += way
+      own.way[i] = way + push[i]
+      after += own.way[i]
+      // The speeds on both sides of the push: with a push that rises evenly, this and what is stored stay the same.
+      energy += sum(way * own.way[i]) * Bounces.scale / 2
+    }
+    if after != before + p.outer { own.note(what = .momentum, number = p.touches) }
+    own.pairs = p.touches
+    own.most_met = max(own.most_met, p.touches)
+    if s + 1 == Bounces.slices { own.weigh(energy = energy) }
+  }
+  // A brick goes once nothing touches it any more, so that no push that it still owes is lost.
+  var left: u32 in 0..=bricks = 0
+  var removed: u32 in 0..=bricks = 0
+  for k in 0..bricks {
+    if touched[k] and own.met[k] == 0 { own.met[k] = clock }
+    if own.met[k] != 0 and own.gone[k] == 0 and not touched[k] {
+      own.gone[k] = clock
+      removed += 1
+    }
+    if own.gone[k] == 0 { left += 1 }
+  }
+  // Check the previous tally before the scan overwrites it. An edit can
+  // corrupt either side even on a tick where no brick leaves.
+  if left + removed != own.left { own.note(what = .bricks, number = own.left) }
+  own.left = left
+  own.drift[clock] = own.off
+  own.contacts[clock] = own.pairs
+  if clock % stride == 0 { own.marks[clock / stride] = own.digest() }
+}
+
+// Compares [energy] with what the round began with.
+fn weigh(own: &State, energy: fixed64) {
+  let all = own.first_energy + own.work
+  let off = fixed64((energy - all) / max(all, 1))
+  own.off = off
+  own.worst_drift = max(own.worst_drift, abs(off))
+  own.worst_ever = max(own.worst_ever, own.worst_drift)
+  if abs(off) > energy_slack { own.note(what = .energy, number = own.pairs) }
+}
+
+// One tick back. The way there is undone from its end to its beginning.
+fn behind(own: &State) {
+  let clock = own.clock
+  if clock == 0 { return }
+  let push = stack([fixed64x2; most])
+  let touched = stack([bool; bricks])
+  if not own.is_back and clock % stride == 0 { own.compare() }
+  own.is_back = true
+  for k in 0..bricks {
+    if own.gone[k] == clock {
+      own.gone[k] = 0
+      own.left = min(own.left + 1, bricks)
+    }
+    if own.met[k] == clock { own.met[k] = 0 }
+  }
+  for s in 0..Bounces.slices {
+    let slice = Bounces.slices - 1 - s
+    let paddle = own.paddle_at(clock = clock, slice = slice + 1)
+    let _ = own.push_all(clock = clock, paddle = paddle, push = &push, touched = &touched)
+    for i in 0..own.balls {
+      own.way[i] -= push[i]
+      let at = own.at[i]
+      let delta = own.way[i]
+      own.at[i] = (from_raw(wrap(raw(at.x) - raw(delta.x))), from_raw(wrap(raw(at.y) - raw(delta.y))))
+    }
+    own.work -= own.given(clock = clock, slice = slice)
+  }
+  own.paddles[clock] = 0
+  own.drift[clock] = 0
+  own.contacts[clock] = 0
+  if clock % stride == 0 { own.marks[clock / stride] = 0 }
+  own.clock = clock - 1
+  own.off = own.drift[own.clock]
+  own.pairs = own.contacts[own.clock]
+  own.paddle = own.paddles[own.clock]
+  own.compare()
+}
+
+// Holds the state against what the way there wrote down for this tick.
+fn compare(own: &State) {
+  // On the way back the bricks are counted one by one, and here all at once.
+  let standing = count(for g in own.gone where g == 0)
+  if standing != own.left { own.note(what = .bricks, number = own.left) }
+  if own.clock % stride != 0 { return }
+  sat(own.undone += 1)
+  if own.marks[own.clock / stride] != own.digest() { own.note(what = .back, number = own.clock / stride) }
+}
+
+struct Start { at: fixed64x2 way: fixed64x2 }
+
+// Where ball [i] of [n] begins in a scene, by two words of chance.
+fn start(scene: Scene, i: u32 in 0..most, n: u32 in 1..=most, draw: u32x2) -> Start {
+  // Rows of balls that do not touch, from the middle of the lower half on.
+  let per_row: u32 in 1..=88 = clamp(n / 20 + 6, 1, 88)
+  let column = i % per_row
+  let row = i / per_row
+  let place: fixed64x2 = ((column - fixed64(per_row - 1) / 2) * 0.355, fixed64(row) * 0.33 - 0.5)
+  match scene {
+    serve {
+      // Between an eighth and three eighths of a turn: upwards.
+      let turn = Random.fraction(draw.x) * 0.36 + 0.07
+      let to = Headings.from_angle(turns = unit64(turn))
+      return Start(at = place, way = (to.x * speed, -to.y * speed))
+    }
+    seam {
+      // Start each row at the seam, then alternate left and right. At capacity the
+      // outermost centre is 15.62, and the bottom row clears even a centred paddle.
+      let slot = i % per_row
+      let side = i32(slot % 2) * 2 - 1
+      let off = fixed64(slot / 2 + slot % 2) * side
+      return Start(at = (off * 0.355, place.y), way = (0, -speed))
+    }
+    rack {
+      if i == 0 { return Start(at = (0.05, 7.35), way = (0, -speed * 4)) }
+      return Start(at = place - (0, 0.1), way = (0, 0))
+    }
+    rain { return Start(at = place, way = (0, speed)) }
+  }
+}
+
+// Begins a round. Nothing goes back behind it.
+fn launch(own: &State, seed: u32x2) {
+  sat(own.round += 1)
+  own.clock = 0
+  own.is_home = false
+  own.is_back = false
+  own.owed = 0
+  own.balls = own.asked
+  let game = own.scene == .serve and own.balls == 24
+  own.goal = if game then 32 + min(own.streak, 6) * 2 else bricks
+  own.limit = if game then 1200 else longest
+  own.credit = reserve
+  own.waiting = 0
+  own.met = 0
+  own.gone = 0
+  own.left = bricks
+  own.paddles[0] = own.paddle
+  own.work = 0
+  own.off = 0
+  own.pairs = 0
+  own.worst_drift = 0
+  own.most_met = 0
+  own.most_deep = 0
+  var energy: fixed64 = 0
+  for i in 0..own.balls {
+    let words = Philox.block(counter = (i, 0, 0, 0), key = seed)
+    let s = start(scene = own.scene, i = i, n = own.balls, draw = (words.x, words.y))
+    own.at[i] = s.at
+    own.way[i] = s.way
+    energy += sum(s.way * s.way) * Bounces.scale / 2
+  }
+  own.first_energy = energy
+  own.marks[0] = own.digest()
+}
+
+// Where the paddle wants to be if nobody plays: under the lowest ball that comes down, a little beside it, so that no two
+// rounds are alike.
+fn wanted(own: &State) -> fixed64 {
+  var lowest: fixed64 = -Bounces.tall
+  var to = own.paddle
+  for i in 0..own.balls {
+    let at = own.at[i]
+    if at.y <= lowest or at.y > 8.5 or own.way[i].y <= 0 { continue }
+    lowest = at.y
+    to = at.x + (fixed64((own.clock / 97 + i) % 5) - 2) * 0.3
+  }
+  return to
+}
+
+// Moves the paddle towards [to], by at most [most_move].
+fn steer(own: &State, to: fixed64, most_move: fixed64 in 0..=1) {
+  own.paddle = clamp(clamp(to, own.paddle - most_move, own.paddle + most_move), -paddle_far, paddle_far)
+}
+
+/// Reaching the target on the final tick counts.
+export fn is_over(own: &State) -> bool {
+  if own.left <= bricks - own.goal or own.clock >= own.limit { return true }
+  return all(for i in 0..own.balls { is_lost(at = own.at[i]) })
+}
+
+begin { launch(own = &state, seed = (next_random(luck), next_random(luck))) }
 
 tick {
-  var way = speed
-  for i in 0..bricks {
-    let met = brick[i].clip_segment(from = ball, by = way) else { continue }
-    // Approximate bounce from starting position: reverse x if outside the brick's horizontal span, else y.
-    if ball.x < brick[i].minimum.x or ball.x > brick[i].maximum.x { speed.x = -speed.x } else { speed.y = -speed.y }
-    way *= fixed64(met.entry)
-    brick[i] = brick[i].expanded(fixed64x2(-1))      // shrink to empty box to remove brick
-    wrap(left -= 1)
+  let holds = Gamepads.is_down(gamepad = player, some = .left_shoulder | .right_shoulder | .west)
+  if player.push.x != 0 { idle = 0 } else { idle = min(idle, patience - 1) + 1 }
+  if is_home {
+    for _ in 0..(if holds then 3 * haste else haste) { state.behind() }
+    if clock == 0 { launch(own = &state, seed = (next_random(luck), next_random(luck))) }
+    return
   }
-  ball += way
-  if abs(ball.x) > 4 { speed.x = -speed.x }
-  if abs(ball.y) > 3 { speed.y = -speed.y }
+  // A console turn is exact even when a button is down. Neither time nor
+  // changing direction refunds the player's spent ticks.
+  if owed > 0 {
+    waiting = 0
+    state.behind()
+    sat(owed -= 1)
+    return
+  }
+  if holds and credit > 0 {
+    // Stay on the first frame until release. Alternating ticks zero and
+    // one here used to drain the reserve without travelling anywhere.
+    if clock == 0 { return }
+    waiting = 0
+    for _ in 0..2 {
+      if credit == 0 or clock == 0 { break }
+      state.behind()
+      sat(credit -= 1)
+    }
+    return
+  }
+  if waiting != 0 {
+    waiting -= 1
+    if waiting != 0 { return }
+    if left <= bricks - goal {
+      sat(wins += 1)
+      sat(streak += 1)
+      if left == 0 { sat(cleared += 1) }
+    } else {
+      sat(losses += 1)
+      streak = 0
+    }
+    is_home = true
+    return
+  }
+  let best = state.wanted()
+  let to = if is_held then paddle else if idle < patience then paddle + player.push.x * paddle_speed else best
+  let most_move = if idle < patience then paddle_speed else easy_speed
+  state.steer(to = to, most_move = most_move)
+  state.ahead()
+  if is_over(own = &state) { waiting = grace }
+}
+
+/// [digest] for who asks from outside.
+export fn sum_up(own: &State, _who: asker in 0..8) -> u64 { return own.digest() }
+
+/// Lets the round go home and begins the next one with so many balls.
+export fn serve(own: &State, _who: asker in 0..8, balls: u32 in 1..=most) -> u32 {
+  own.scene = .serve
+  own.waiting = 0
+  own.asked = balls
+  own.owed = 0
+  own.is_home = true
+  return own.clock
+}
+
+/// Goes back by so many ticks and then on again. Returns the tick from which on it will play anew.
+export fn turn(own: &State, _who: asker in 0..8, ticks: u32 in 1..=longest) -> u32 {
+  // A new serve has priority over a turn, in either order.
+  if own.is_home { return 0 }
+  own.owed = min(own.clock, ticks)
+  return own.clock - own.owed
+}
+
+/// Holds the paddle where it is, or lets it go.
+export fn hold(own: &State, _who: asker in 0..8, still: bool) -> fixed64 {
+  own.is_held = still
+  return own.paddle
+}
+
+/// Lets the round go home and begins the next one in a scene, by its number in [Scene], with so many balls.
+export fn stage(own: &State, _who: asker in 0..8, scene: u32 in 0..4, balls: u32 in 1..=most) -> bool {
+  own.scene = match scene { 0 { .serve } 1 { .seam } 2 { .rack } 3 { .rain } }
+  own.waiting = 0
+  own.asked = balls
+  own.owed = 0
+  own.is_home = true
+  return true
+}
+
+example {
+  // Three hundred ticks there and back, with a crowd in the middle and a paddle that moves.
+  let own = stack(State)
+  own.asked = 300
+  launch(own = &own, seed = (1, 2))
+  let first = own.digest()
+  for i in 0..300 {
+    let to = own.wanted()
+    own.steer(to = to, most_move = easy_speed)
+    own.ahead()
+  }
+  own.digest() != first
+  own.most_met > 10
+  own.wrong == Wrong()
+  for i in 0..300 { own.behind() }
+  own.digest() == first
+  own.undone == 6
+  own.wrong == Wrong()
+}
+
+example {
+  let plain = stack(State)
+  let looking = stack(State)
+  plain.asked = 1
+  plain.launch(seed = (1, 2))
+  looking.asked = 1
+  looking.launch(seed = (1, 2))
+  plain.at[0] = (5, 5)
+  looking.at[0] = (5, 5)
+  plain.way[0] = (0, 0.03)
+  looking.way[0] = (0, 0.03)
+  tick(own = &plain)
+  tick(own = &looking, player = Gamepads.Gamepad(buttons = .north))
+  plain.paddle == looking.paddle and plain.idle == looking.idle
+}
+
+// A serve must begin at rest with respect to every spring. No contact energy was charged at launch.
+example {
+  let own = stack(State)
+  own.asked = most
+  let push = stack([fixed64x2; most])
+  let scenes: [Scene] = [.seam, .rack, .serve, .rain]
+  for scene in scenes {
+    own.scene = scene
+    own.launch(seed = (1, 2))
+    let forces = own.push_all(clock = 0, paddle = 0, push = &push, touched = stack([bool; bricks]))
+    all(for p in own.at { not is_lost(at = p) })
+    forces.stored == 0 and forces.touches == 0
+  }
+}
+
+// An interrupted return must check the stop it reaches even if we go forward next.
+example {
+  let own = stack(State)
+  own.asked = 1
+  own.launch(seed = (4, 5))
+  for i in 0..stride { own.ahead() }
+  let at_stop = own.digest()
+  own.paddle = 1
+  own.digest() != at_stop
+  own.ahead()
+  own.work += 1
+  own.behind()
+  own.clock == stride and own.wrong.what == .back
+}
+
+// Turning at the drain and returning over the same contact restores the instruments too.
+example {
+  let own = stack(State)
+  own.balls = 2
+  own.at[0] = (0, Bounces.lost)
+  own.at[1] = (0.23, Bounces.lost - 0.05)
+  own.way[0] = (0, speed)
+  own.way[1] = (0, -speed)
+  own.marks[0] = own.digest()
+  let save = own.digest()
+  for _ in 0..8 {
+    own.ahead()
+    is_lost(at = own.at[0])
+    own.behind()
+    own.digest() == save and own.off == 0 and own.pairs == 0
+  }
+}
+
+// Every centre is within one diameter of every other one. The first has more than 64 neighbours.
+example {
+  let own = stack(State)
+  own.balls = 66
+  for i in 0..66 { own.at[i] = (from_raw(i64(i) * 256), 1) }
+  let push = stack([fixed64x2; most])
+  let p = own.push_all(clock = 0, paddle = 0, push = &push, touched = stack([bool; bricks]))
+  p.touches == 66 * 65 / 2
+  own.wrong.what == .crowded and own.wrong.times == 1
+}
+
+example {
+  let own = stack(State)
+  own.round = 4294967295
+  own.idle = 4294967295
+  own.launch(seed = (1, 2))
+  own.round == 4294967295
+  turn(own = &own, _who = 0, ticks = 1) == 0 and own.owed == 0
+  for _ in 0..3 { tick(own = &own) }
+  own.idle == patience
+  turn(own = &own, _who = 0, ticks = 2) == 1
+  tick(own = &own)
+  stage(own = &own, _who = 0, scene = 3, balls = 7)
+  own.owed == 0
+  turn(own = &own, _who = 0, ticks = 1) == 0
+  serve(own = &own, _who = 0, balls = 1) == 2
+  tick(own = &own)
+  own.scene == .serve and own.balls == 1 and own.clock == 0 and own.owed == 0
+  own.wrong == Wrong()
+}
+
+// Wind out of the last possible tick twice. A single tick left buys exactly one tick.
+example {
+  let own = stack(State)
+  own.streak = 3
+  own.asked = 1
+  own.launch(seed = (1, 2))
+  own.credit = 3
+  own.clock = longest - 2
+  let start = own.digest()
+  let pad = Gamepads.Gamepad(buttons = .west)
+  tick(own = &own)
+  tick(own = &own)
+  own.waiting == grace and not own.is_home
+  tick(own = &own, player = pad)
+  own.waiting == 0 and own.credit == 1 and own.digest() == start
+  tick(own = &own)
+  tick(own = &own)
+  tick(own = &own, player = pad)
+  own.clock == longest - 1 and own.credit == 0
+  tick(own = &own, player = pad)
+  for _ in 0..grace { tick(own = &own, player = pad) }
+  own.is_home and own.losses == 1 and own.streak == 0 and own.wrong == Wrong()
+}
+
+example {
+  let own = stack(State)
+  own.launch(seed = (1, 2))
+  for _ in 0..(1200 + grace) {
+    tick(own = &own)
+    if own.is_home { break }
+  }
+  own.wins == 1 and own.streak == 1 and own.wrong == Wrong()
+}
+
+// The drain used to cut off a compressed side spring, taking its energy with it.
+example {
+  let own = stack(State)
+  own.balls = 1
+  own.at[0] = (-15.8, 13.78)
+  own.way[0] = (-0.32, 0.2) / fixed64(Bounces.slices)
+  own.first_energy = sum(own.way[0] * own.way[0]) * Bounces.scale / 2
+  own.marks[0] = own.digest()
+  for _ in 0..4 { own.ahead() }
+  is_lost(at = own.at[0]) and own.wrong == Wrong()
+  for _ in 0..4 { own.behind() }
+  own.wrong == Wrong()
+}
+
+// One fast ball in the lane between the right wall and the corners of the panes.
+example {
+  let own = stack(State)
+  own.balls = 1
+  own.at[0] = (15.5, -3.5)
+  own.way[0] = (-0.41376, -0.2008) / fixed64(Bounces.slices)
+  own.first_energy = sum(own.way[0] * own.way[0]) * Bounces.scale / 2
+  own.marks[0] = own.digest()
+  for _ in 0..30 { own.ahead() }
+  own.left < bricks and own.wrong == Wrong()
+  for _ in 0..30 { own.behind() }
+  own.wrong == Wrong()
+}
+
+example {
+  let own = stack(State)
+  own.balls = 1
+  own.at[0] = (from_raw(9223372036854775807i64), 20)
+  own.way[0] = (speed, 0)
+  own.first_energy = speed * speed * Bounces.scale / 2
+  own.marks[0] = own.digest()
+  own.ahead()
+  own.wrong.what == .overflow and own.wrong.clock == 1 and own.wrong.times == 1
+  own.behind()
+  own.digest() == own.marks[0] and own.wrong.times == 1
+}
+
+// Miss the final catch, wind to the serve, hold there and try again by hand.
+example {
+  let own = stack(State)
+  own.balls = 1
+  own.idle = 0
+  own.at[0] = (3.5, 5)
+  own.way[0] = (0, speed)
+  own.first_energy = speed * speed * Bounces.scale / 2
+  own.marks[0] = own.digest()
+  for _ in 0..90 {
+    tick(own = &own)
+    if own.waiting != 0 { break }
+  }
+  own.waiting == grace and is_lost(at = own.at[0])
+  let spent = own.clock
+  for _ in 0..60 { tick(own = &own, player = Gamepads.Gamepad(buttons = .west)) }
+  own.clock == 0 and own.credit + spent == reserve and own.digest() == own.marks[0]
+  for _ in 0..17 { tick(own = &own, player = Gamepads.Gamepad(push = (1, 0))) }
+  for _ in 0..20 { tick(own = &own) }
+  own.way[0].y < 0 and own.waiting == 0 and own.losses == 0 and own.wrong == Wrong()
+}
+
+example {
+  let own = stack(State)
+  own.left = bricks - 1
+  own.ahead()
+  own.wrong.what == .bricks and own.wrong.number == bricks - 1 and own.left == bricks
+  own.ahead()
+  own.wrong.times == 1
+}
+
+// Energy that comes from nowhere is called so.
+example {
+  let own = stack(State)
+  own.asked = 1
+  own.launch(seed = (4, 5))
+  own.ahead()
+  own.wrong == Wrong()
+  for i in 0..own.balls { own.way[i] *= 2 }
+  own.ahead()
+  own.wrong.what == .energy
+}
+
+// Two balls touch, and the broad phase is told that one of them is elsewhere: one against all finds the pair that it misses.
+example {
+  let own = stack(State)
+  own.balls = 2
+  own.at[0] = (0, 3)
+  own.at[1] = (0.2, 3)
+  let spheres = stack([BroadPhase.BoundingSphere; 2])
+  spheres[0] = BroadPhase.BoundingSphere(center = (0, 3, 0), radius = Bounces.radius, active = true)
+  spheres[1] = BroadPhase.BoundingSphere(center = (0.2, 3, 0), radius = Bounces.radius, active = true)
+  let push = stack([fixed64x2; most])
+  own.pair_up(spheres = spheres, push = &push).touches == 1
+  own.wrong == Wrong()
+  spheres[1].center = (9, 3, 0)
+  own.pair_up(spheres = spheres, push = &push).touches == 0
+  own.wrong.what == .pairs and own.wrong.number == 1
 }
 
 world court {
   rate 60
-  Court()
-  budget { cpu 64 KiB, gpu 1 MiB }
+  seat gamepad
+  Court(player = gamepad)
+  CourtWindow(court = Court)
+  CourtLens(court = Court, player = gamepad)
+  CourtGlass(court = Court)
+  export sound = CourtGlass.sound
+  export serve = Court.serve
+  export turn = Court.turn
+  export stage = Court.stage
+  export hold = Court.hold
+  export sum_up = Court.sum_up
+  export show = CourtLens.show
+  export deepest = CourtLens.deepest
+  // An edit needs room for the program before it and the one after it at once.
+  budget { cpu 4 MiB, gpu 2 MiB }
 }

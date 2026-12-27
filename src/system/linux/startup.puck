@@ -1,0 +1,141 @@
+/// What Linux gives a program at its start, its clocks, chance and memory ([Services.Startup]). The arguments and the
+/// variables lie one behind the other from the address on that the entry gets.
+raw module Startup
+import Pages
+import Paths
+import Services
+import Views
+
+foreign sysv "libc.so.6" {
+  fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
+  fn c_strlen(text: ptr) -> u64 as "strlen" version "GLIBC_2.2.5"
+  fn c_getcwd(to: ptr, size: u64) -> ptr as "getcwd" version "GLIBC_2.2.5"
+  fn c_readlink(path: ptr, to: ptr, size: u64) -> i64 as "readlink" version "GLIBC_2.2.5"
+  fn c_getrandom(to: ptr, count: u64, flags: u32) -> i64 as "getrandom" version "GLIBC_2.25"
+  fn c_nanosleep(time: ptr, rest: ptr) -> i32 as "nanosleep" version "GLIBC_2.2.5"
+  fn c_clock_gettime(clock: i32, time: ptr) as "clock_gettime" version "GLIBC_2.17"
+  fn c_dlopen(name: ptr, flags: i32) -> ptr as "dlopen" version "GLIBC_2.34"
+  fn c_dlsym(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
+}
+
+const holds: Services.Startup = Services.Startup(
+  rules = rules,
+  argument = argument,
+  variable = variable,
+  working_folder = working_folder,
+  own_path = own_path,
+  open_memory = open_memory,
+  random = random,
+  pause = pause,
+  now = now,
+  seconds = seconds,
+)
+
+export fn rules() -> Paths.Rules { return .linux }
+
+const is_missing: u32 = 2
+const broken_off: u32 = 4
+const too_long: u32 = 36
+
+fn said() -> u32 {
+  let code = u32(load(i32, c_errno()) & 0x7FFFFFFF)
+  return if code == 0 then 5 else code
+}
+
+// All that lies from [p] on before the first NUL.
+positional fn text_at(p: ptr) -> [u8] { return view_from_pointer([u8], p, c_strlen(text = p)) else "" }
+
+// Puts [text] into [to] if there is room, and gives how many bytes it has.
+fn told(text: [u8], to: &[u8]) -> Services.Answer {
+  Views.copy(to = to, from = text) else { return Services.Answer(value = length(text)) }
+  return Services.Answer(value = length(text))
+}
+
+export fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
+  if from >= min(load(u64, start), greatest(u32)) { return Services.Word() }
+  let word = text_at(load(ptr, start + 8 + 8 * from))
+  return Services.Word(count = told(text = word, to = &to).value, next = from + 1)
+}
+
+export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
+  if name == "" or any(for c in name { c == '=' }) { return Services.Answer(code = is_missing) }
+  // They begin behind the null that ends the arguments, and end with one.
+  var at = start + 8 * (load(u64, start) & 0xFFFFFFFF) + 16
+  while true unbounded {
+    let one = load(ptr, at)
+    if one == null { break }
+    let line = text_at(one)
+    let value = line[length(name) + 1..] else ""
+    if (line[0..length(name)] else "") == name and (line[length(name)] else ' ') == '=' {
+      return told(text = value, to = &to)
+    }
+    at += 8
+  }
+  return Services.Answer(code = is_missing)
+}
+
+// The longest path that Linux gives here, with its NUL (`PATH_MAX`).
+const longest: u32 = 4096
+
+export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
+  let path = stack([u8; longest])
+  if c_getcwd(to = address(path), size = longest) == null {
+    let code = said()
+    return Services.Answer(code = if code == 34 then too_long else code)      // ERANGE
+  }
+  let text = text_at(address(path))
+  // "(unreachable)" stands before a folder that this process has no way to.
+  return if (text[0] else ' ') == '/' then told(text = text, to = &to) else Services.Answer(code = is_missing)
+}
+
+/// If somebody has taken the file of the program away or put another one there, Linux has ` (deleted)` behind the path.
+export fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
+  let path = stack([u8; longest])
+  let count = c_readlink(path = "/proc/self/exe\0", to = address(path), size = longest)
+  if count < 0 { return Services.Answer(code = said()) }
+  let text = path[0..count] else { return Services.Answer(code = too_long) }
+  return if length(text) == longest then Services.Answer(code = too_long) else told(text = text, to = &to)
+}
+
+export fn open_memory(start: ptr, to: &Pages.System) {
+  let library = c_dlopen(name = "libc.so.6\0", flags = 2)      // RTLD_NOW
+  if library == null { return }
+  to.linux(
+    map = c_dlsym(library = library, name = "mmap\0"),
+    protect = c_dlsym(library = library, name = "mprotect\0"),
+    advise = c_dlsym(library = library, name = "madvise\0"),
+    unmap = c_dlsym(library = library, name = "munmap\0"),
+  )
+}
+
+export fn random(to: &[u8]) -> u32 {
+  var at: u64 = 0
+  while at < length(to) bound greatest(u32) {
+    // Of more than 256 bytes it can give fewer.
+    let rest = &to[at..]
+    let got = c_getrandom(to = address(rest), count = length(rest), flags = 0)
+    if got < 0 and said() != broken_off { return said() }
+    sat(at += u64(max(got, 0)))
+  }
+  return 0
+}
+
+export fn pause(milliseconds: u32) {
+  let time = stack([i64(milliseconds / 1000), i64(milliseconds % 1000) * 1000000])
+  // It writes what is left there if a signal broke it off.
+  while c_nanosleep(time = address(time), rest = address(time)) != 0 bound 1000 {
+    if said() != broken_off { return }
+  }
+}
+
+export fn now() -> u64 {
+  let time = stack([0u64, 0])
+  c_clock_gettime(clock = 1, time = address(time))      // CLOCK_MONOTONIC
+  return wrap(time[0] * 1000000000 + time[1])
+}
+
+export fn seconds() -> u64 {
+  let time = stack([0u64, 0])
+  c_clock_gettime(clock = 0, time = address(time))      // CLOCK_REALTIME
+  return time[0]
+}

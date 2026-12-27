@@ -534,6 +534,12 @@ Bindings and nonnegative locations are unique per direction (`PIR10`; inputs/out
 - `clamp` emits `max` then `min` rather than `Clamp` to avoid poison.
 - Float `ne` emits `OpFUnordNotEqual`.
 - Function calls are always inlined.
+- A step comes to the same numbers as in a tick, or there is no shader. [ShaderSteps](../src/compiler/shader_steps.puck)
+  says of each step whether shaders have instructions for it, whether a function of
+  [ShaderMath](../src/compiler/shader_math.puck) does it, as for fixed-point products, 128 bits and results that stop at the
+  ends of 64, or whether nobody does. The checker refuses the last at its line (`E003`), for SPIR-V and WGSL alike.
+  [ShaderLinks](../src/compiler/shader_links.puck) puts those functions beside each stage, and
+  [ShaderTrials](../src/compiler/shader_trials.puck) runs the words of every step and holds them against the evaluator.
 - A choice of many ways stays a search. `OpSwitch` and `switch` of WGSL would say the same shorter, but no processor here
   has a jump for them: the driver of the Steam Deck and the Steam Machine makes comparisons of them again, one for each
   number in a row, and a search has fewer.

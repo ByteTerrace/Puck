@@ -3,26 +3,39 @@
 /// such picture these hold:
 ///
 /// - Each sheep is known to at least one pasture (`lost`).
-/// - At most one of those who know it has not asked a neighbour to take it (`doubled`). A sheep that was taken is known
-///   to both until the word comes back, and the one that waits for the word holds it still.
+/// - It has one owner (`doubled`). A sheep that was taken is known to both until the word comes back, and the one that
+///   waits for the word holds it still. So all who know it form a way: from one who has it from nobody here, over those
+///   whom the one before asked, to one at most who asks nobody.
 /// - There are as many more places in the books than sheep as were taken and not heard of (`miscounted`): the sum of
 ///   `come` less that of `gone`. The same must be so of the sums of the weights, which finds two that changed places.
 /// - No pasture disagrees with itself (`astray`).
 ///
-/// It changes nothing, and nobody asks it anything that a pasture could hear of.
+/// It once said `fine` while sheep waited for ever at a gate that an edit had taken from them: none was lost and none
+/// was there twice. So [Meadow] itself compares those who wait with the questions that are open.
+///
+/// The module changes nothing, and nobody asks it anything that a pasture could hear of. In its world there is also the
+/// `Shepherd`, who gives orders.
 module Warden
 import BitWords
 import Histories
 import Meadow
 
 /// What is wrong.
-export enum Verdict { fine lost doubled miscounted misweighed astray }
+export enum Verdict {
+  fine
+  lost
+  doubled
+  miscounted
+  misweighed
+  astray
+  blind      /// a pasture has not begun or has stopped, so nobody can say anything
+}
 
 /// What one look at the four pastures found.
 export struct Look {
   verdict: Verdict = .fine
-  mark: u32 = 0           /// the first sheep that it is about, if it is about one
-  tick: u64 = 0           /// the tick of the warden
+  mark: u32 = 0           /// the first sheep that it is about, if it is [Verdict.lost] or [Verdict.doubled]
+  number: u64 = 0         /// which look this is
   copies: u32 = 0         /// sheep in two books at once, on their way
   grazing: u32 = 0
   asleep: u32 = 0
@@ -38,10 +51,10 @@ input west_here: [u64; Meadow.words]?
 input east_here: [u64; Meadow.words]?
 input moor_here: [u64; Meadow.words]?
 input fell_here: [u64; Meadow.words]?
-input west_held: [u64; Meadow.words]?
-input east_held: [u64; Meadow.words]?
-input moor_held: [u64; Meadow.words]?
-input fell_held: [u64; Meadow.words]?
+input west_held: [[u64; Meadow.words]; 2]?
+input east_held: [[u64; Meadow.words]; 2]?
+input moor_held: [[u64; Meadow.words]; 2]?
+input fell_held: [[u64; Meadow.words]; 2]?
 
 export state {
   now: Look                       // the last look,
@@ -58,7 +71,7 @@ export state {
 export struct Shown {
   books: [Meadow.Ledger; pastures]
   here: [[u64; Meadow.words]; pastures] = 0
-  held: [[u64; Meadow.words]; pastures] = 0
+  held: [[[u64; Meadow.words]; 2]; pastures] = 0
 }
 
 /// Says what is wrong with what the pastures show, or that nothing is.
@@ -85,12 +98,17 @@ export fn judged(of: Shown) -> Look {
   for w in 0..Meadow.words {
     var any: u64 = 0          // whom somebody knows,
     var sure: u64 = 0         // whom somebody knows and has not asked about,
-    var twice: u64 = 0        // and of these whom two do.
+    var first: u64 = 0        // whom somebody knows whom no neighbour asked,
+    var twice: u64 = 0        // and whom two do in one of these ways.
     for p in 0..pastures {
       let here = of.here[p][w]
-      let own = here & ~of.held[p][w]
-      twice = twice | (sure & own)
+      let own = here & ~(of.held[p][0][w] | of.held[p][1][w])
+      let (left, right) = ((p + pastures - 1) % pastures, (p + 1) % pastures)
+      let brought = (of.here[left][w] & of.held[left][1][w]) | (of.here[right][w] & of.held[right][0][w])
+      let begun = here & ~brought
+      twice = twice | (sure & own) | (first & begun)
       sure = sure | own
+      first = first | begun
       any = any | here
       wrap(places += popcount(here))
     }
@@ -120,7 +138,7 @@ fn gather(
   p: u32 in 0..pastures,
   book: Meadow.Ledger,
   here: [u64; Meadow.words],
-  held: [u64; Meadow.words],
+  held: [[u64; Meadow.words]; 2],
 ) {
   of.books[p] = book
   of.here[p] = here
@@ -163,10 +181,14 @@ tick {
     }
   }
   // One that has not begun, or that has stopped, shows nothing. Then nobody can say anything of all.
-  if seen < pastures { sat(blind += 1) return }
+  if seen < pastures {
+    sat(blind += 1)
+    now = Look(verdict = .blind, number = looks)
+    return
+  }
   var look = judged(of = shown)
   wrap(looks += 1)
-  look.tick = looks
+  look.number = looks
   if look.verdict != .fine {
     if wrongs == 0 { first_wrong = look }
     sat(wrongs += 1)
@@ -189,7 +211,7 @@ fn put(of: &Shown, p: u32 in 0..pastures, mark: u32 in 0..Meadow.marks) {
 
 // The pasture [to] has taken a sheep of [from], which waits for the word.
 fn hand(of: &Shown, from: u32 in 0..pastures, to: u32 in 0..pastures, mark: u32 in 0..Meadow.marks) {
-  BitWords.add(to = &of.held[from], number = mark)
+  BitWords.add(to = &of.held[from][if to == (from + 1) % pastures then 1 else 0], number = mark)
   put(of = &of, p = to, mark = mark)
   wrap(of.books[to].come += 1)
   wrap(of.books[to].come_sum += Meadow.weight(mark = mark))
@@ -205,8 +227,18 @@ example {
   hand(of = &shown, from = 2, to = 3, mark = 5)
   judged(of = shown) == Look(copies = 2)
   // The first forgot that it asked.
-  BitWords.remove(from = &shown.held[1], number = 5)
+  BitWords.remove(from = &shown.held[1][1], number = 5)
   judged(of = shown) == Look(verdict = .doubled, mark = 5, copies = 2)
+}
+
+// A pasture that nobody asked has a copy of a sheep on its way.
+example {
+  let shown = stack(Shown)
+  settled(of = &shown)
+  hand(of = &shown, from = 1, to = 2, mark = 5)
+  shown.held[2] = shown.held[1]
+  put(of = &shown, p = 0, mark = 5)
+  judged(of = shown).verdict == .doubled
 }
 
 example {
@@ -217,7 +249,7 @@ example {
   // Somebody has a sheep, asks about it as is right, and nobody wrote down that it came.
   BitWords.add(to = &shown.here[3], number = 8191)
   BitWords.add(to = &shown.here[0], number = 9)
-  BitWords.add(to = &shown.held[0], number = 9)
+  BitWords.add(to = &shown.held[0][1], number = 9)
   judged(of = shown) == Look(verdict = .miscounted, copies = 1)
   // The number is right, and it was another sheep.
   shown.books[0].come = 1
