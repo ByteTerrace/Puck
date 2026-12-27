@@ -117,6 +117,8 @@ export struct Wish {
   door: u8 = 0   /// 1 enters the model, 2 steps off its edge, 3 goes home.
   changed: u16 = 0  /// Lamps toggled during this step, including the change of night.
   seal: u32 = 0
+  tiny: bool = false
+  covered: bool = false
   placed: u16 in 0..=lamps = 0  /// A put replaces this step. One plus the lamp number, or zero for a walk.
 }
 
@@ -290,6 +292,8 @@ tick {
   state.audit()
   let now = wrap(u32(burning[0]))
   wish.seal = seal(me, now)
+  wish.tiny = small
+  wish.covered = is_covered
   past.add(tick = wrap(u32(ticks)), entry = Step(wish = wish, walker = me))
   state.walk_line()
   state.walk_again()
@@ -728,7 +732,7 @@ export fn put(own: &State, who: asker in 0..askers, lamp: u32 in 0..lamps) -> bo
 }
 
 positional fn place(own: &State, lamp: u32 in 0..lamps) {
-  var wish = Wish(placed = u16(lamp + 1))
+  var wish = Wish(tiny = own.small, covered = own.is_covered, placed = u16(lamp + 1))
   if let latest_step = own.past.last(back = 0) {
     wish.strike = latest_step.wish.strike
     wish.changed = latest_step.wish.changed
@@ -876,6 +880,21 @@ example {
   own.past.entries[0].walker.pos.x = -3.5
   own.models()
   own.fault.rule == .model and own.cracks == 2
+}
+
+// The visitor has grown by now. The model must still show the little strides and the closed lantern.
+example {
+  let own = stack(State)
+  for n in 0..lamps { own.turns[n] = begins_at(n) }
+  own.small = true
+  own.place(8)
+  tick(own = &own, told = Bindings.Given(on = 128, began = 128, way = (1, 0)))
+  tick(own = &own, told = Bindings.Given(on = 256, began = 256, ended = 128))
+  tick(own = &own, told = Bindings.Given(ended = 256))
+  for i in 0..58 { tick(own = &own, told = Bindings.Given()) }
+  let then_ = own.past.last(back = 60) else { return false }
+  own.fault == Fault() and not own.is_covered and not own.small
+  then_.wish.tiny and then_.wish.covered and then_.walker.pace.position.x > 0
 }
 
 // ---- Paint
@@ -1180,11 +1199,18 @@ pass travellers: graphics(screen, blend = over) {
       let pos = where_ + q * (0.032, 0.07) + (if j % 2 == 0 then -0.045 else 0.045, 0)
       return (((pos * z - shown(me.eye.position) * 0.06) / room, 0, 1), q, 3, 0)
     }
-    let stride = sin_turns(float32(wrap(u32(latest(ticks))) % 27) / 27)
-        * min(1, length_of(of = shown(me.pace.position)) * 35)
-    let kind = if not live and k == latest(depth) then 1u32 else if live and latest(is_covered) then 2u32 else 0u32
+    let pace: float32x2 = if live then shown(me.pace.position)
+        else (
+          float32(latest(past.entries[step].walker.pace.position.x)),
+          float32(latest(past.entries[step].walker.pace.position.y))
+        )
+    let when = if live then wrap(u32(latest(ticks))) else latest(past.ticks[step])
+    let stride = sin_turns(float32(when % 27) / 27) * min(1, length_of(of = pace) * 35)
+    let tiny = if live then latest(small) else latest(past.entries[step].wish.tiny)
+    let covered = if live then latest(is_covered) else latest(past.entries[step].wish.covered)
+    let kind = if not live and k == latest(depth) then 1u32 else if covered then 2u32 else 0u32
     let p = ends[i] * (0.74, 1.55) + (0.211, 0.12)
-    let pos = where_ + p * (if latest(small) then 0.42 else 1)
+    let pos = where_ + p * (if tiny then 0.42 else 1)
     return (((pos * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, kind, stride)
   }
   fragment(p: float32x2, kind: u32, gait: float32) -> color0 {

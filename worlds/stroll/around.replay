@@ -49,5 +49,5 @@ seed 7
 540+5000 release 1 south
 560  press 1 south
 565  leave 1
-600  holds stroll 0a9e8937c95528cc131ce9b9c7fa165a
+600  holds stroll ec0c539236fdf774992dad9e51f4cbac
 600  end

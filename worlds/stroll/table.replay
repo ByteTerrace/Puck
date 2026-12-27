@@ -2,7 +2,7 @@
 world stroll
 seed 7
 207 key space
-207 holds stroll 235725a145deb1c215db8dea6d552911
+207 holds stroll 2424738ec4731679cf77b5a533a80770
 250 key w down
 266 holds stroll 36ba27e0f78630351f1c387f2e312f73
 267 holds stroll 520bdf8d0c0bcdcdc993353d95cc5b95
@@ -18,12 +18,12 @@ seed 7
 # Step off the right edge. Back under the table, strike the thirteenth lamp.
 741 key d down
 900 key d up
-935 holds stroll 17e45904eda81eb76a0de499b4284e09
+935 holds stroll 9d316dc30da0b9c7196dbb6bc910d291
 945 key w down
 1009 key w up
 1040 key space
-1040 holds stroll 0d6fb3eb95b860c7831c7198c30e951f
+1040 holds stroll fd56c786398cbba4e093ebabdad066f4
 1060 key h down
 1090 key h up
-1100 holds stroll 47a1a4eb9660d6cce7217f914f9fb8f7
+1100 holds stroll 7b1a138c226ad1cfa434f63f4d18b40e
 1100 end
