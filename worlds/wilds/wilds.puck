@@ -1357,9 +1357,11 @@ pass afloat: graphics(screen) {
     }
     // A hull, and a sail that is a little smaller.
     let is_sail = n == most_leaves + most_chests + 1
-    // Interpolation from 127 to 0 would take the long way across the map.
+    // Between two ticks, but not on the long way across the map from 127 to 0.
     let place = latest(boat.at)
-    let at: float32x2 = (float32(place.x), float32(place.y))
+    let next: float32x2 = (float32(place.x), float32(place.y))
+    let smooth = shown(boat.at)
+    let at = if far(next - smooth) > 1 then next else smooth
     let to = latest(boat.heading)
     let long: float32x2 = (float32(to.x) + 0.0001, float32(to.y))
     let ahead = long / far(long)
