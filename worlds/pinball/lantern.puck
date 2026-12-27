@@ -1,9 +1,9 @@
 /// Draws the table and lays over it what helps to see why it does what it does. Nothing here is read by the game.
-module Glass
+module Lantern
 import Field
 import Table
 input game: Eclipse
-input watch: Watch
+input umpire: Umpire
 
 /// What lies over the picture.
 export enum View: u32 {
@@ -345,10 +345,10 @@ pass overlay: graphics(screen, blend = over) {
         b = a + body.v * 10
         ink = (0.4, 1, 0.8)
       }
-    } else if (which == .events or which == .energy) and u32(n) < shown(watch.recent.count) and n < 256 {
-      let place = (shown(watch.recent.next) + 255 - u32(n)) % 256
-      let one = latest(watch.recent.entries[place])
-      let tall = if which == .events then float32(one.events) / float32(max(latest(watch.most_events), 1))
+    } else if (which == .events or which == .energy) and u32(n) < shown(umpire.recent.count) and n < 256 {
+      let place = (shown(umpire.recent.next) + 255 - u32(n)) % 256
+      let one = latest(umpire.recent.entries[place])
+      let tall = if which == .events then float32(one.events) / float32(max(latest(umpire.most_events), 1))
           else min(1, float32(one.energy) / 200)
       a = (16 - float32(n) * 0.11, 24)
       b = a - (0, 0.05 + 12 * tall)
@@ -463,13 +463,13 @@ world pinball {
   rate 60
   seat gamepad
   Eclipse(gamepads = gamepad)
-  Watch(game = Eclipse)
-  Glass(game = Eclipse, watch = Watch)
+  Umpire(game = Eclipse)
+  Lantern(game = Eclipse, umpire = Umpire)
   export shower = Eclipse.shower
   export allow = Eclipse.allow
   export stage = Eclipse.stage
-  export look = Glass.look
-  export shine = Glass.shine
-  export faults = Watch.faults
+  export look = Lantern.look
+  export shine = Lantern.shine
+  export faults = Umpire.faults
   budget { cpu 8 MiB, gpu 2 MiB }
 }

@@ -147,7 +147,7 @@ export fn shower(own: &State, who: asker in 0..8, count: u32 in 0..=960, speed: 
   return true
 }
 
-/// Lets a tick have at most [events] events. With too few of them the rest of a tick is not played, and the watch says
+/// Lets a tick have at most [events] events. With too few of them the rest of a tick is not played, and the umpire says
 /// so.
 export fn allow(own: &State, who: asker in 0..8, events: u32 in 1..=65536) -> bool {
   own.budget = events

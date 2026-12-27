@@ -24,10 +24,10 @@ concerns look again. So nothing passes through anything at any speed, and
 [BroadPhase](../../src/std/physics/broadphase.puck) are asked harder here
 than elsewhere.
 
-[Watch](watch.puck) looks over each tick by other means: every way against
+[Umpire](umpire.puck) looks over each tick by other means: every way against
 every rail by the distance of segments, bodies against each other one by
 one, the ledger of who came and went, and moons that should lie still. The
-first thing that is wrong stays in `Watch.fault`, and `pinball.faults`
+first thing that is wrong stays in `Umpire.fault`, and `pinball.faults`
 counts them. It keeps the last 256 ticks in short.
 
 ## Dials and situations

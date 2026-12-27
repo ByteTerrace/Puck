@@ -2,7 +2,7 @@
 ///
 /// It changes nothing that the game reads. The first thing that is wrong stays in [State.fault], and [State.faults]
 /// counts them all.
-module Watch
+module Umpire
 import Cushions
 import Field
 import Histories
