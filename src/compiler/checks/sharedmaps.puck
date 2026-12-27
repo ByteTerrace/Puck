@@ -48,8 +48,16 @@ export positional fn get(n: &Nodes, root: u32, key: u32) -> u32 {
   return step(&n, step(&n, second, key >> (top - 2 * wide)), key)
 }
 
-/// The map [root] with [value] for [key], which is below [most].
-export positional fn put(n: &Nodes, root: u32, key: u32, value: u32) -> u32 {
+/// In place of the number of a node: there are none that only one map has.
+export const none_owned: u32 = greatest(u32)
+
+/// How many nodes there are. Those that [put] makes from here on are behind that.
+export positional fn count(n: &Nodes) -> u32 { return n.all.count / fan }
+
+/// The map [root] with [value] for [key], which is below [most]. What of it lies behind the node [owned] no other map
+/// has, says who calls, so that is written where it lies: many numbers put one after the other cost the nodes that they
+/// lie in, and not four each.
+export positional fn put(n: &Nodes, root: u32, key: u32, value: u32, owned: u32) -> u32 {
   if get(&n, root, key) == value { return root }
   let way = stack([u32; 4])
   var node = root
@@ -60,6 +68,12 @@ export positional fn put(n: &Nodes, root: u32, key: u32, value: u32) -> u32 {
   var made = value
   for back in 0..levels {
     let k = levels - 1 - back
+    if way[k] > owned and made != empty {
+      let at = (u64(way[k]) - 1) * fan + ((key >> (back * wide)) & (fan - 1))
+      if let place = n.all.memory[at..at + 1] { place[0] = made }
+      made = way[k]
+      continue
+    }
     let own = stack([u32; 16])
     for nth in 0..fan { own[nth] = step(&n, way[k], nth) }
     own[(key >> (back * wide)) & (fan - 1)] = made
@@ -111,10 +125,24 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 65536]))
   open(&n, &arena.source)
-  let a = put(&n, empty, 5, 50)
-  let b = put(&n, a, 4000, 40)
+  let a = put(&n, empty, 5, 50, none_owned)
+  let b = put(&n, a, 4000, 40, none_owned)
   get(&n, a, 5) == 50 and get(&n, a, 4000) == 0 and get(&n, b, 5) == 50 and get(&n, b, 4000) == 40
   differs(&n, a, b, 0) == 4000 and differs(&n, a, b, 4001) == none and differs(&n, b, b, 0) == none
   differs(&n, b, empty, 0) == 5 and differs(&n, b, empty, 6) == 4000
-  put(&n, b, 5, 50) == b and put(&n, a, 5, 0) == empty
+  put(&n, b, 5, 50, none_owned) == b and put(&n, a, 5, 0, none_owned) == empty
+}
+
+// Behind the mark a map is written in place, and one that shares what lies before the mark keeps it.
+example {
+  let n = stack(Nodes)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  open(&n, &arena.source)
+  let a = put(&n, empty, 5, 50, none_owned)
+  let mark = count(&n)
+  let b = put(&n, a, 6, 60, mark)
+  let c = put(&n, b, 7, 70, mark)
+  b == c and get(&n, c, 5) == 50 and get(&n, c, 6) == 60 and get(&n, c, 7) == 70 and get(&n, a, 6) == 0
+  put(&n, put(&n, put(&n, c, 5, 0, mark), 6, 0, mark), 7, 0, mark) == empty and get(&n, a, 5) == 50
 }

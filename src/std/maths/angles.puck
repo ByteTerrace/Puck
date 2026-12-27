@@ -71,10 +71,10 @@ const arc: [i64; steps + 1] = [for j in 0..=steps {
     var sum: i128 = 0
     for i in 0..sine_terms {
       let n = 2 * i + 2
-      wrap(sum += term)
+      sum += term
       term = wrap(-times(a = times(a = term, b = x), b = x)) / (n * (n + 1))
     }
-    wrap(i64(min(wrap(sum + (1 << (pi_bits - arc_bits - 1))) >> (pi_bits - arc_bits), greatest(i64))))
+    i64(min(wrap(sum + (1 << (pi_bits - arc_bits - 1))) >> (pi_bits - arc_bits), greatest(i64)))
   }]
 
 // A full turn in radians, 2*pi.
@@ -109,10 +109,10 @@ const slope: [i64; steps + 1] = [for j in 0..=steps {
     var sum: i128 = base
     for i in 0..pi_bits / 4 {
       let term = power / (2 * i + 1)
-      sum = wrap(if i % 2 == 0 then sum + term else sum - term)
+      sum = if i % 2 == 0 then sum + term else sum - term
       power = times(a = times(a = power, b = t), b = t)
     }
-    wrap(wrap(over(a = sum, b = 2 * pi) + (1 << (pi_bits - slope_bits - 1))) >> (pi_bits - slope_bits))
+    wrap(over(a = sum, b = 2 * pi) + (1 << (pi_bits - slope_bits - 1))) >> (pi_bits - slope_bits)
   }]
 // Approximate arctan(t) by t - t^3/3 + t^5/5 - t^7/7 and multiply by 1/(2*pi) for turns.
 // Again the first two have as many bits as fit, and the last those that lead to the one before.

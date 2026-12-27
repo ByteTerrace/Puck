@@ -155,7 +155,7 @@ fn home(key: u64, places: u64 in 2..) -> u64 {
 fn enter(table: &[u32], cells: [u64]) -> u64 {
   let n = length(cells)
   if n == 0 or n > most_balls { return 0 }
-  var places: u64 in 2.. = 2
+  var places: u64 = 2
   while places < 2 * n bound bits(u64) { places = 2 * places }
   let used = &table[0..places] else { return 0 }
   for i in 0..places { used[i] = 0 }

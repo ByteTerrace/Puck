@@ -1,0 +1,12 @@
+raw module Cas1
+
+fn put(at: &[u64; 1], k: secret u64) -> u64 {
+  let _ = atomic_compare_exchange(u64, at = address(at), expected = 0, value = k)  // says SEC04
+  return at[0]
+}
+
+entry(arg: ptr) -> u32 {
+  let buf = stack([u64; 1])
+  let k: secret u64 = 42
+  return wrap(u32(put(at = &buf, k = k)))
+}

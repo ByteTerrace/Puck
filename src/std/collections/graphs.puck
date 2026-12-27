@@ -143,7 +143,7 @@ export fn way(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]?
   var at = goal
   for _ in 0..n {
     at = before[at] - 1 else { break }
-    first = sat(first - 1)
+    first = first - 1
     places[first] = at else { break }
     if at == start { break }
   }
@@ -355,7 +355,7 @@ property(drawn: [u8x2], count: u32 in 0..=tried) {
       let steps = far[a * tried + goal] else { return false }
       length(way) == (if steps == 0 then 0 else steps + 1)
       if steps == 0 { continue }
-      (way[0] else tried) == a and (way[steps] else tried) == goal
+      way[0] == a and (way[steps] else tried) == goal
       all(for k in 1..length(way) { (direct[way[k - 1] * tried + way[k]] else false) })
     }
   }

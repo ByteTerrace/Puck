@@ -1,0 +1,20 @@
+module OpenHanded
+
+fn apply_open(x: T, do: fn(a: T) -> u64) -> u64 where T in any {
+  return do(a = x)
+}
+
+fn bad_val(a: u64) -> u64 {
+  let table = stack([u8; 256])
+  for i in 0..256 { table[i] = wrap(u8(i ^ 0x5A)) }
+  if a == 0 { return 1 }
+  return u64(table[a & 255]) + (1000 / (a | 1))
+}
+
+export fn leak_open_handed(k: secret u64) -> u64 {
+  return apply_open(x = k, do = bad_val)  // says T046
+}
+
+example {
+  leak_open_handed(k = 5) == 295
+}

@@ -1,0 +1,9 @@
+module OptBypass3
+
+export struct OptBox { x: T? } where T in any
+
+export fn leak_opt(o: OptBox(secret u64), table: [u8; 256]) -> u64 {
+  let y = o.x else { return 0 }
+  if y == 0 { return 1 }  // says SEC01
+  return u64(table[y & 255]) + (1000 / (y | 1))
+}
