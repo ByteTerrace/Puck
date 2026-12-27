@@ -85,10 +85,13 @@ export positional fn set_haptics(d: &GamepadReports.Device, haptics: Haptics.Eff
   d.stale = true
 }
 
+// Nanoseconds.
+const second: u64 = 1000000000
+
 /// How long a device that tells its state all the time can say nothing before it counts as gone, in nanoseconds: a
 /// gamepad whose battery ends says no goodbye. One behind a receiver says so much sooner.
 export positional fn patience(d: &GamepadReports.Device) -> u64 {
-  return match d.family { dualsense, deck { 2000000000 } switch_pro { 3000000000 } else { 1000000000 } }
+  return match d.family { dualsense, deck { 2 * second } switch_pro { 3 * second } else { second } }
 }
 
 /// Whether the device has gone quiet since it told its last state.
