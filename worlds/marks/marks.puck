@@ -52,6 +52,7 @@ export enum Fault: u8 {
   weights = 4         /// The columns of the table do not add up to the weights.
   sheets = 5          /// Strips were dealt that were not stamped, not melted, and are not on offer.
   odds = 6            /// The kinds come more or less often than their weights say, beyond what chance does.
+  best = 7            /// Another first move scores higher or comes earlier in a tie.
 }
 /// The first thing that went wrong, when, and how often anything did.
 export struct Wrong { what: Fault = .none tick: u32 = 0 number: u32 = 0 expected: u64 = 0 got: u64 = 0 times: u32 = 0 }
@@ -92,6 +93,7 @@ export state {
   // The one who plays when nobody does.
   idle: u32 = patience
   goal: Press.Best
+  witness: Press.Best
   is_set: bool = false                       /// whether [goal] is for the strips and the row of now
   was: Gamepads.Buttons = .none
   held: u32 = 0                              /// how long left or right is held
@@ -222,6 +224,7 @@ fn open(own: &State) {
   own.flash = 0
   own.last = Press.Best()
   own.goal = Press.Best()
+  own.witness = Press.Best()
   own.held = 0
   own.phase = .printing
   own.since = 0
@@ -333,7 +336,11 @@ tick {
         let kinds = stack([u32 in 0..Press.kinds; slots])
         for i in 0..slots { kinds[i] = offers[i].kind }
         goal = Press.best(offers = kinds, row = marks[row], wanted = wanted[row], deep = true)
+        witness = Press.witness(offers = kinds, lit = lit[row], wanted = wanted[row])
         is_set = true
+      }
+      if goal != witness {
+        state.note(what = .best, number = row, expected = move_id(move = witness), got = move_id(move = goal))
       }
       slot = goal.slot
       let worth = state.row_worth()
@@ -546,6 +553,20 @@ example {
   own.marks[3] = 1u64 << 63
   tick(own = &own)
   own.wrong.what == .windows and own.wrong.got == 1u64 << 63
+}
+
+fn move_id(move: Press.Best) -> u64 {
+  return (u64(wrap(u32(move.worth))) << 16) | (u64(move.slot) << 8) | move.at
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own)
+  own.is_set and own.wrong == Wrong()
+  own.goal.slot = (own.goal.slot + 1) % slots
+  tick(own = &own)
+  own.wrong.what == .best and own.wrong.expected != own.wrong.got
 }
 
 world marks {
