@@ -71,7 +71,7 @@ export struct Program {
   units: Lists.List(Unit)
   shown: Lists.List(Modules.Shown)  /// The modules as they see each other, by the same numbers.
   order: Lists.List(u32)   /// The units in the order in which they were read: each behind what it imports.
-  lies: Lists.List(Summaries.Lies)
+  lies: Summaries.Shapes
   befores: Lists.List(Before)
   beside: Lists.List(Neighbour)  /// The files that lie beside sources, which constants can name.
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
@@ -299,9 +299,9 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
   }
   // What is known of where views lie, which the checks of every module read.
   let lies = stack(Lists.List(u8))
-  for one in p.lies.used() {
-    for number in stack([one.type, one.view, one.source]) {
-      for byte in 0..4u32 { p.room.push(&lies, wrap(u8((number >> (8 * byte)) & 0xFF))) }
+  for one in p.lies.rows.used() {
+    for number in stack([(u128(one.type) << 8) | u8(one.how), one.view, one.source]) {
+      for byte in 0..16u32 { p.room.push(&lies, wrap(u8((number >> (8 * byte)) & 0xFF))) }
     }
   }
   // The checks go the way of the reading, which worked out the summaries.
@@ -497,7 +497,7 @@ positional fn read_unit(
       derived = derived,
       derived_types = types,
       beside = beside.used(),
-      lies = view_from_pointer(&[Lists.List(Summaries.Lies)], address(p.lies), 1),
+      lies = view_from_pointer(&[Summaries.Shapes], address(p.lies), 1),
       cache = p.cache,
       imported = imported.used(),
       before = before,
@@ -617,7 +617,7 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
     m = address(m),
     others = p.shown.used(),
     tree = address(tree_of(unit)[0]),
-    facts = p.lies.used(),
+    facts = address(p.lies),
     todo = todo.used(),
   ))
   let found: &[Vetting.Found] = p.room.zeros(todo.count)

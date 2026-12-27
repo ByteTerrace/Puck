@@ -126,6 +126,8 @@ export positional fn keep_proof(c: &Writing.Writer, cache: &BuildCaches.Cache, o
   for k in 0..steps.count {
     let step = c.s.m.core.steps.used()[u64(steps.at) + k] else { break }
     if step.op == .loop { put(&c, &made, step.other) }
+    // What cards may do differently is noted in the step and nowhere else, so such a function is proved each time.
+    if (step.op == .divide or step.op == .remainder) and step.sort != 0 { return }
   }
   let noted = c.loose.used()[u64(from)..] else []
   for one in noted { put(&c, &made, u64(one.step) | (1u64 << 32)) }

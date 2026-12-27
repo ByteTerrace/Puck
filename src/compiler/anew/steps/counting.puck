@@ -582,7 +582,10 @@ positional fn divided(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u3
   let y = divisor(&l, b, broad(&l, b, type))
   // A card asks a remainder to say that what is divided is not below zero.
   let is_asked = (by.low.near() <= -1 and by.high.near() >= -1) or (own.op == .remainder and l.is_carded())
-  let near = if is_asked then proved(&l, x, l.range(a)) else x
+  // What has no sign in the source is not below zero, also where it was narrowed without a step and stands in a type
+  // with a sign, whose range does not say so.
+  let held = if l.plain(own.type).kind.is_signed() then l.range(a) else l.range(a).meet(Bounds.from(Edges.End()))
+  let near = if is_asked then proved(&l, x, held) else x
   return l.into(l.both(own.op.machine(), .proved, near, y), result)
 }
 

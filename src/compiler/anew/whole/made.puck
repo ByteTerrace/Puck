@@ -13,6 +13,7 @@ import Maps
 import Modules
 import Said
 import Spans
+import Subjects
 import Writing
 
 const nowhere: u32 = Core.nowhere
@@ -57,6 +58,7 @@ export struct Made {
   constants: [Modules.Constant] = []
   numbers: [Edges.End] = []
   sets: [Writing.Set] = []    /// The scripts that it starts and stops.
+  wants: [Subjects.Derived] = []  /// The functions for types that it asks to have written (`JsonCode`).
   mistakes: [Said.Mistake] = []
   edits: [Said.Edit] = []
   words: [u8] = []
@@ -103,6 +105,11 @@ export positional fn join(c: &Writing.Writer, j: &Joined, made: &Made) {
   own.code = code(&c, &j, &made, functions, numbers)
   if let row = &c.s.m.functions.used()[made.at] { row = own }
   for one in made.sets { c.s.kept.push(&c.sets, one) }
+  for one in made.wants {
+    if not any(for had in c.s.wants.used() { had.does == one.does and had.type == one.type }) {
+      c.s.kept.push(&c.s.wants, one)
+    }
+  }
   mistakes(&c, made.mistakes, made.edits, made.words)
 }
 

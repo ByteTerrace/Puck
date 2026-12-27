@@ -9,6 +9,7 @@ import Hands
 import Lists
 import Running
 import Shell
+import Stores
 import Texts
 
 struct Asked {
@@ -153,7 +154,7 @@ positional fn held(m: &Shell.Shell, o: Asked, out: [u8], seed: [u8], how: [[u8]]
     m.room.push(&words, Shell.Path(text = one))
   }
   for one in how { m.room.push(&words, Shell.Path(text = one)) }
-  let silent = stack(Running.Watcher(
+  let silent = stack(Stores.Watcher(
     given = null,
     begun = null,
     stopped = null,

@@ -37,6 +37,7 @@ import SessionSources
 import Sessions
 import Shell
 import SessionCache
+import Stores
 import Supplies
 import Systems
 import Texts
@@ -315,7 +316,7 @@ positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   ))
   var code: u32 = 0
   for round in 0..most_rounds {
-    let watcher = stack(Running.Watcher(
+    let watcher = stack(Stores.Watcher(
       given = address(p),
       begun = address(play_begun),
       stopped = address(play_stopped),

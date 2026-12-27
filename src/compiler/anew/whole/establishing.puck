@@ -15,6 +15,7 @@ import Pages
 import Proof
 import Prover
 import Recalling
+import Secrecies
 import Said
 import Shortfalls
 import Writing
@@ -113,6 +114,19 @@ positional fn bare(c: &Writing.Writer) -> &[Modules.Shown] {
   return made
 }
 
+// Has the walk of the body [body] of the function [at] learn nothing from a choice by a secret. Only a function with a
+// choice is asked for its secrets.
+positional fn veils(c: &Writing.Writer, body: &Core.Body, at: u32) {
+  if at == nowhere or not any(for step in body.steps { step.op == .branch and step.flags & .choice != .none }) {
+    return
+  }
+  let types = &c.s.desk.types[0] else { return }
+  let secrets = stack(Secrecies.Secrecies)
+  if not secrets.work(&types, &c.s.m, at, &body, [], &c.work.from) or not secrets.veil(&body, &c.work.from) {
+    c.work.mark_short()
+  }
+}
+
 // Walks the code [code] of the function [f], which has the number [at], tells what is not proved, and notes in each
 // loop how often it turns. What the walk found lies in the memory of [p] until the next one, so all that reads it is
 // here.
@@ -121,6 +135,7 @@ positional fn walk(p: &Provers, c: &Writing.Writer, code: Core.Code, f: Modules.
   if code.steps.count == 0 or not c.s.m.core.show(code, &body) { return }
   let facts = stack(Proven.Facts)
   if length(p.shows) == 0 { p.shows = bare(&c) }
+  veils(&c, &body, at)
   Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, c.s.m.is_raw, &facts)
   Shortfalls.failed(&c.s, &body, f, at, &facts, is_quiet, &c.loose)
   if at == nowhere { return }

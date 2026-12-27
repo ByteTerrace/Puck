@@ -88,6 +88,7 @@ fn read_some(given: ptr) -> u32 {
     let none_yet = stack(Maps.Map(u64, u32))
     c.brought = none_yet
     c.sets.count = 0
+    c.s.wants.count = 0
     let before = c.s.m.functions.get(one.at) else { continue }
     Bodywork.written(&c, one.at)
     if let to = &made[nth] { to = taken(&c, &main, base, one.at) }
@@ -113,6 +114,7 @@ export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand
   c.s.worked = Lists.List(memory = [])
   c.s.given = Lists.List(memory = [])
   c.s.unsure = Lists.List(memory = [])
+  c.s.wants = Lists.List(memory = [])
   let m = &c.s.m
   m.functions = Lists.List(memory = [])
   let _ = c.s.kept.put_all(&m.functions, main.s.m.functions.used())
@@ -193,6 +195,8 @@ positional fn taken(c: &Writing.Writer, main: &Writing.Writer, base: Made.Base, 
   let _ = c.s.kept.put_all(&handed, code.handed)
   let sets = stack(Lists.List(Writing.Set))
   let _ = c.s.kept.put_all(&sets, c.sets.used())
+  let wants = stack(Lists.List(Subjects.Derived))
+  let _ = c.s.kept.put_all(&wants, c.s.wants.used())
   let mistakes = stack(Lists.List(Said.Mistake))
   let _ = c.s.kept.put_all(&mistakes, c.s.book.mistakes.used())
   let edits = stack(Lists.List(Said.Edit))
@@ -221,6 +225,7 @@ positional fn taken(c: &Writing.Writer, main: &Writing.Writer, base: Made.Base, 
     constants = constants.used(),
     numbers = numbers.used(),
     sets = sets.used(),
+    wants = wants.used(),
     mistakes = mistakes.used(),
     edits = edits.used(),
     words = words.used(),

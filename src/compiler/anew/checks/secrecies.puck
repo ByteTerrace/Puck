@@ -41,6 +41,27 @@ export struct Secrecies {
   changed: bool = false
 }
 
+/// Marks each choice of [b] that goes by a secret, as [s] worked it out, in a copy of its steps, so that a walk of the
+/// prover learns nothing from what it asks: both sides run, and nothing in them may rest on it. Every walk of a function
+/// needs this in front of it. The copy comes from [from], and `false` says that this had not enough.
+export positional fn veil(s: &Secrecies, b: &Core.Body, from: &Memory.Source) -> bool {
+  if not any(for step in b.steps { step.op == .branch and step.flags & .choice != .none }) { return true }
+  let supply = stack(Supplies.Supply)
+  supply.open(&from)
+  let made: &[Core.Step] = supply.zeros(length(b.steps))
+  if supply.short { return false }
+  for k in 0..length(made) {
+    var step = b.steps[k] else { break }
+    if step.op == .branch and step.flags & .choice != .none {
+      let asked = b.read(step, 0)
+      step.sort = if asked != nowhere and mask(&s, &b, asked) != 0 then 1 else 0
+    }
+    made[k] = step
+  }
+  b.steps = made
+  return true
+}
+
 /// The mask of the value [at]. An atom has the bit that its value has for it.
 export positional fn mask(s: &Secrecies, b: &Core.Body, at: u32) -> u64 {
   var v = at

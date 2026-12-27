@@ -91,7 +91,7 @@ export struct Given {
   /// The descriptor of the state that a running world has of this module, which its `migrate` reads, or nothing.
   before: [u8] = []
   /// What is known of where views lie, for all modules of the program ([Auditing.summaries]), one list or none.
-  lies: &[Lists.List(Summaries.Lies)] = []
+  lies: &[Summaries.Shapes] = []
   cache: &[BuildCaches.Cache] = []  /// The store of results between builds, one or none.
   imported: [u8] = ""               /// The stamps of the modules that it imports, one behind the other.
 }

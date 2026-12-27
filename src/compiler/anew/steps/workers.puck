@@ -450,19 +450,20 @@ positional fn lowers_as(
   t.w.is_bare = one.is_bare or Claiming.is_bare(f, t.w.addressed[one.function] else false)
   if one.given != 0 { Filling.fill(&t.o.now, &t.w.desk, one.given, &body, &f) }
   let is_whole_one = one.counts == .goes_on or not Modules.is_counted(cycle)
-  // The walk empties the memory in which the facts of the function before lie.
-  let facts = stack(Proven.Facts)
-  Prover.walk(&t.proof, body, f, heads, t.o.types, m.is_raw, &facts)
-  t.w.l.facts = facts
   t.w.secrets = Secrecies.Secrecies()
   if one.function != nowhere {
     let types = &t.o.types[0] else { return }
     let given = t.w.desk.types_in(one.given)
-    if not t.w.secrets.work(&types, &m, one.function, &body, given, &t.o.work.source) {
+    if not t.w.secrets.work(&types, &m, one.function, &body, given, &t.o.work.source)
+        or not t.w.secrets.veil(&body, &t.o.work.source) {
       t.o.room.mark_short()
       return
     }
   }
+  // The walk empties the memory in which the facts of the function before lie.
+  let facts = stack(Proven.Facts)
+  Prover.walk(&t.proof, body, f, heads, t.o.types, m.is_raw, &facts)
+  t.w.l.facts = facts
   // What it was handed has names of the program, which get those of the worker.
   let handings: &[Weaving.Handing] = t.o.now.zeros(u64(one.handed.count))
   let taken = stack(Lists.List(Pir.Type))

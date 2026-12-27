@@ -33,7 +33,6 @@ import PlanDigests
 import Processors
 import ReplayFiles
 import Resources
-import Root
 import SessionCache
 import SessionSources
 import Sessions
@@ -56,21 +55,10 @@ const ended_hard: u32 = 6
 const one_asking: u64 = 1000000000
 // More ticks than any run comes to, which so ends when somebody asks for that.
 const no_end: u64 = 1 << 62
-const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
 /// Where the sources in a page have its host, its node and the objects of that ([WebPages]), since they have not what
 /// these are made of.
 export const shipped: [u8] = "/web"
-// What a store has of the worlds that play there, and of the release that it runs.
-const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]
-const world_files: [[u8]] = [
-  "/install-a",
-  "/install-b",
-  "/round",
-  "/state.txt",
-  "/process",
-  "/sources",
-  "/console",
-]
 
 struct Options {
   out: [u8] = ""
@@ -80,7 +68,7 @@ struct Options {
   ticks: u64 = 0
   frames: u64 = 0
   low: bool = false
-  through: Through = .nothing
+  through: Stores.Through = .nothing
   // Whether the world in the window sends and gets datagrams.
   network: bool = false
   beside: bool = false
@@ -111,20 +99,7 @@ struct Options {
 // Data that the worlds are given: how they call it, and the file or the words that it is.
 export struct Given { name: [u8] text: [u8] is_file: bool }
 
-/// Who looks at a run from outside, such as `puckc profile`, by the addresses of functions that all get [given]. Such a
-/// run takes no edits, since the code would be another one then.
-export struct Watcher {
-  given: ptr
-  begun: ptr           /// A `fn(given: ptr, process: u32)` for when the host runs, with the number of its process,
-  stopped: ptr         /// a `fn(given: ptr)` for when it is about to be ended, or has ended by itself,
-  ended: ptr           /// and a `fn(given: ptr, run: ptr)` for when it has, with the address of the [Run].
-  seconds: u64         /// After how many seconds the run is ended, or 0 for one that ends by itself.
-  /// Whether neither this command nor the host says anything of the run. `state.txt` has what the worlds held at its
-  /// end.
-  quiet: bool
-}
-
-/// What a run was made of, for [Watcher.ended].
+/// What a run was made of, for [Stores.Watcher.ended].
 export struct Run {
   library: ptr         /// The address of the [Workspace.Library],
   session: ptr         /// and of the [Sessions.Session] with the worlds.
@@ -133,35 +108,13 @@ export struct Run {
   objects: [u8]        /// The folder with the files of the plans.
   host: [u8]           /// The path of the host.
   headless: bool
-  through: Through
+  through: Stores.Through
 }
 
 foreign puck {
   fn watch_begun(given: ptr, process: u32)
   fn watch_stopped(given: ptr)
   fn watch_ended(given: ptr, run: ptr)
-}
-
-/// A plan of a world as a store takes it: its name, its digest, that of its rules, and the bytes of the plan.
-export struct Made { name: [u8] = "" digest: [u8] = "" rules: [u8] = "" plan: [u8] = "" }
-
-/// How the images of the worlds go through WebAssembly, if they do.
-export enum Through: u8 { nothing = 0 web = 1 wide = 2 }
-
-/// What a run has under way between two looks at it.
-export struct Flight {
-  by: Watcher = Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
-  begun: u64 = 0           /// How much of the log there was when the host began,
-  from: u64 = 0            /// and how much of it has been heard.
-  follows: bool = false        /// Whether edits of the sources go to the worlds.
-  is_told: bool = false
-  is_hard: bool = false
-  asked: u32 = 0
-  asked_at: u64 = 0        /// When the end was asked for,
-  started_at: u64 = 0      /// and when the host ran, for [Watcher.seconds].
-  wait: u64 = 0            /// How long the next look waits.
-  played: [Shell.Path] = []
-  ends_told: bool = false
 }
 
 // What plays: its store, and the program that runs it on a thread of its own.
@@ -178,7 +131,7 @@ struct Play {
   seed: [u8]     // Its digits.
   goes_on: bool  // Whether one of the worlds goes on from its save.
   from: u64      // How much of the log lies behind it, where the worlds played before.
-  through: Through  // Whether the images of the worlds go through WebAssembly.
+  through: Stores.Through  // Whether the images of the worlds go through WebAssembly.
   said: u64      // The file that the host says things to, or 0 for where this program does.
   bond: Os.Bond  // By which the host hears that this program ends, or wants it to.
 }
@@ -357,86 +310,6 @@ positional fn replaced(m: &Shell.Shell, text: [u8], from: [u8], to: [u8]) -> [u8
 
 // ---- The store
 
-// Takes away the worlds of the store and their saves. The objects stay. Returns `false` once it said why it did not. It
-// takes nothing away before it has seen all of it, so that a folder that cannot be read leaves the worlds whole.
-positional fn clear(m: &Shell.Shell, root: [u8]) -> bool {
-  let files = stack(Lists.List(Shell.Path))
-  for folder in world_folders { if not m.list_to_remove(m.room.joined([root, folder]), &files) { return false } }
-  for name in world_files {
-    m.room.push(&files, Shell.Path(text = m.room.joined([root, name])))
-  }
-  if not m.remove_files(files.used()) { return false }
-  Shell.remove_folder(m.room.joined([root, "/saves"]))
-  return true
-}
-
-// The text of [text] with a NUL behind it, which stays.
-positional fn ended(m: &Shell.Shell, text: [u8]) -> ptr { return address(m.room.joined([text, "\0"])) }
-
-// What the store said last of a file that it could not open or write.
-positional fn failure() -> [u8] { return Bytes.borrow_c_string(p = FileErrors.last()) }
-
-// How long the name of a store gets, and how much of a world's name and of the digest a shortened one has.
-const most_name: u64 = 32
-const most_front: u64 = 14
-const most_digest: u64 = 12
-
-/// The folder under [out] where the worlds with the names [worlds] play, which are in order. It is called by all of
-/// them, or where that is long by the first one, how many come behind it and a digest of all: the system takes no path
-/// of any length, and this one stays short however many they are.
-export positional fn store_of(room: &Supplies.Supply, out: [u8], worlds: [Shell.Path]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  for k in 0..length(worlds) {
-    if k > 0 { room.push(&all, '+') }
-    room.push_all(&all, worlds[k].text)
-  }
-  if all.count <= most_name { return room.joined([out, "/run/", all.used()]) }
-  let first = (worlds[0] else Shell.Path()).text
-  let front = first[0..min(length(first), most_front)]
-  let digest = room.hex(CacheDigests.digest(&room, all.used()))
-  let more = room.decimal(sat(length(worlds) - 1))
-  return room.joined([out, "/run/", front, "+", more, "-", digest[0..min(length(digest), most_digest)]])
-}
-
-example {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 65536]))
-  let room = stack(Supplies.Supply)
-  room.open(&arena.source)
-  let one = stack([Shell.Path; 1])
-  one[0] = Shell.Path(text = "slice")
-  store_of(&room, "out", one) == "out/run/slice"
-  let two = stack([Shell.Path; 2])
-  two[0] = Shell.Path(text = "boats")
-  two[1] = Shell.Path(text = "tide")
-  store_of(&room, "out", two) == "out/run/boats+tide"
-  let many = stack([Shell.Path; 200])
-  for k in 0..200 { many[k] = Shell.Path(text = "lighthouse_of_the_north") }
-  let name = store_of(&room, "out", many)
-  length(name) <= 8 + most_name
-  (name[0..27] else "") == "out/run/lighthouse_of_+199-"
-  // One more or less is another store.
-  store_of(&room, "out", many[1..]) != name
-}
-
-// Finds the entry of the world of [family] that runs by itself. Returns `false` if there is none, and `none` if nobody can
-// tell, since an entry cannot be read or both copies of one are damaged. A new world in that place would write over what
-// is left of the one that is there.
-positional fn entry_of(family: [u8], to: &Installs.World) -> bool? {
-  let all = stack(Installs.List)
-  if Installs.list(maker = zeros, to = &all) != .whole { return none }
-  var is_there = false
-  let worlds = all.worlds
-  for k in 0..length(worlds) {
-    let one = &worlds[k]
-    if Identities.family(of = &one.identity) != family { continue }
-    to = one
-    is_there = true
-  }
-  all.drop()
-  return is_there
-}
-
 // A world that goes on, the digest of the plan that it was saved with, and that of its save before, or nothing.
 struct Saved { world: [u8] plan: [u8] before: [u8] }
 
@@ -515,47 +388,17 @@ positional fn remake(
   s.close()
 }
 
-// Makes the entry of a new world of [family], whose draws follow from [seed].
-positional fn begin(family: [u8], seed: [u8; 16]) -> bool {
-  let one = stack(Installs.World)
-  Sha256.hash(data = view_from_pointer([u8], Root.point(), 97), out = one.identity.federation)
-  let room = &one.identity.family[0..length(family)] else { return false }
-  Views.copy(to = &room, from = family)
-  one.identity.nonce = seed
-  let lock = Installs.take_lock()
-  if lock == 0 { return false }
-  let made = Installs.make_world(r = &one)
-  Os.close(file = lock)
-  return made == .changed or made == .kept
-}
-
-/// Reads the 1 to 32 digits in base 16 of [text] as 16 bytes, with zeros behind them. Returns `false` for another text.
-export positional fn read_seed(text: [u8], to: &[u8; 16]) -> bool {
-  if length(text) == 0 or length(text) > 32 { return false }
-  let all = stack([u8; 32])
-  for k in 0..32 { all[k] = text[k] else '0' }
-  return Texts.read_hex(text = all, to = to)
-}
-
-// Whether there is a seed for a new world: the one that was [given], or one that [draw] says it made.
-positional fn drawn_seed(given: [u8], draw: fn() -> bool) -> bool { return given != "" or draw() }
-
-example {
-  drawn_seed("7", () { false }) and drawn_seed("", () { true })
-  not drawn_seed("", () { false })
-}
-
 // Writes the release that the store runs: the node and the worlds, with the host [active].
 positional fn install(
   m: &Shell.Shell,
   p: &Play,
   node: [u8],
-  worlds: [Made],
+  worlds: [Stores.Made],
   active: [u8],
   system: Systems.System,
 ) -> bool {
   let all = stack(Lists.List(u8))
-  let none_yet = m.room.hex(zeros)
+  let none_yet = m.room.hex(Stores.zeros)
   m.room.push_all(&all, "puck-release 1\nchannel test\nsequence 1\nparent ")
   m.room.push_all(&all, none_yet)
   m.room.push_all(&all, "\nhost linux ")
@@ -675,7 +518,7 @@ positional fn families(m: &Shell.Shell, s: &Sessions.Session) -> [Shell.Path] {
 }
 
 // Names the plans that the worlds are to take, in one step.
-positional fn publish(m: &Shell.Shell, root: [u8], worlds: [Made]) -> bool {
+positional fn publish(m: &Shell.Shell, root: [u8], worlds: [Stores.Made]) -> bool {
   let all = stack(Lists.List(u8))
   for one in worlds {
     m.room.push_all(&all, one.name)
@@ -713,7 +556,7 @@ positional fn add_number(m: &Shell.Shell, p: &Play, word: [u8], number: u64) {
 positional fn heard(m: &Shell.Shell, root: [u8]) -> [u8] { return m.read(m.room.joined([root, "/log.txt"])) else "" }
 
 // Reads from the log which plans the worlds have taken, and keeps their names in the folder `w`.
-positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Made]) -> u64 {
+positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Stores.Made]) -> u64 {
   let log = heard(&m, root)
   let rest = stack(Texts.Cursor(rest = log[from..] else ""))
   while true bound greatest(u32) {
@@ -852,7 +695,7 @@ positional fn edit(
   p: &Play,
   paths: [Shell.Path],
   first: [Shell.Path],
-  known: &Lists.List(Made),
+  known: &Lists.List(Stores.Made),
   library: &Workspace.Library,
   kept: &Supplies.Supply,
   s: &Sessions.Session,
@@ -933,7 +776,7 @@ positional fn edit(
 
 /// Takes the store of the worlds [names] under `--out` for this run, and fills [saved] with those that go on from their
 /// saves. The others begin. Returns 0, or the exit code once it said what is wrong.
-export positional fn enter(
+export positional fn take_store(
   m: &Shell.Shell,
   o: &Options,
   names: [Shell.Path],
@@ -942,7 +785,7 @@ export positional fn enter(
 ) -> u32 {
   let out = m.whole(o.out)
   p.out = out
-  p.root = store_of(&m.room, out, names)
+  p.root = Stores.store_of(&m.room, out, names)
   p.objects = m.room.joined([p.root, "/objects"])
   p.through = o.through
   if length(p.root) + Installs.deepest > Os.longest_path {
@@ -955,15 +798,15 @@ export positional fn enter(
   // [ContentStore.enter] does the same for the name of the store.
   Shell.make_lasting_folders(m.room.joined([out, "/run/"]))
   Shell.make_folders(m.room.joined([p.root, "/objects/"]))
-  let running = ended(&m, m.room.joined([p.root, "/running"]))
+  let running = Stores.ended(&m, m.room.joined([p.root, "/running"]))
   m.running = Os.lock_file(path = running)
   if m.running == 0 {
     if Os.in_use() { return Checkouts.refuse(first = "the worlds already run from `", second = p.root, third = "`") }
     let _ = FileErrors.note(what = "lock", path = running)
-    return Checkouts.refuse(first = "cannot ", second = failure(), third = "")
+    return Checkouts.refuse(first = "cannot ", second = Stores.failure(), third = "")
   }
-  if o.fresh and not clear(&m, p.root) { return 1 }
-  StorePaths.set_root(at = ended(&m, p.root))
+  if o.fresh and not Stores.clear(&m, p.root) { return 1 }
+  StorePaths.set_root(at = Stores.ended(&m, p.root))
   if ContentStore.enter(create = true) != .good {
     return Checkouts.refuse(
       first = "the disk of `",
@@ -974,14 +817,15 @@ export positional fn enter(
   let _ = Installs.finish_round(keeps = false)
   // The worlds, which are new or go on from their saves.
   let seed = stack([u8; 16])
-  if o.seed != "" { let _ = read_seed(o.seed, &seed) }
-  var has_seed = drawn_seed(o.seed, () { Os.random(to = &seed[0..4]) })
+  if o.seed != "" { let _ = Stores.read_seed(o.seed, &seed) }
+  // The seed of a new world is chance, unless somebody says it.
+  var has_seed = o.seed != "" or Os.random(to = &seed[0..4])
   for name in names {
     let entry = stack(Installs.World)
-    let is_there = entry_of(name.text, &entry) else {
+    let is_there = Stores.entry_of(name.text, &entry) else {
       return Checkouts.refuse(
         first = m.room.joined(["the entries of the worlds in `", p.root, "` cannot be read or are damaged"]),
-        second = if failure() == "" then "" else m.room.joined([": ", failure()]),
+        second = if Stores.failure() == "" then "" else m.room.joined([": ", Stores.failure()]),
         third = ". Nothing was changed; `--fresh` takes these worlds away and begins new ones",
       )
     }
@@ -993,11 +837,11 @@ export positional fn enter(
           third = "`; `--seed` says one",
         )
       }
-      if begin(name.text, seed) { continue }
+      if Stores.begin(name.text, seed) { continue }
       return Checkouts.refuse(
         first = m.room.joined(["cannot write the entry of the world `", name.text, "`"]),
-        second = if failure() == "" then "" else ": ",
-        third = failure(),
+        second = if Stores.failure() == "" then "" else ": ",
+        third = Stores.failure(),
       )
     }
     if o.seed != "" and entry.identity.nonce != seed {
@@ -1026,7 +870,7 @@ export positional fn release(
   m: &Shell.Shell,
   o: &Options,
   p: &Play,
-  worlds: [Made],
+  worlds: [Stores.Made],
   plan: [u8],
   program: [u8],
   data: [[u8]],
@@ -1059,7 +903,7 @@ export positional fn release(
 
 /// Makes ready what the host of the store of [p] is started with, as [o] asks. The caller starts [play] on a thread.
 /// Returns 0, or the exit code once it said what is wrong.
-export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) -> u32 {
+export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Stores.Flight) -> u32 {
   let by = f.by
   let text = p.seed
   var digits = length(text)
@@ -1125,21 +969,21 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   if by.quiet {
     let path = m.room.joined([p.root, "/said.txt"])
     Shell.remove(path)
-    p.said = Os.open_append(path = ended(&m, path))
+    p.said = Os.open_append(path = Stores.ended(&m, path))
   }
   return 0
 }
 
-/// Looks at the run of [p], behind the moment that the caller waited ([Flight.wait]). Returns whether an edit of the
-/// sources at [paths] is to be made for its worlds.
+/// Looks at the run of [p], behind the moment that the caller waited ([Stores.Flight.wait]). Returns whether an edit of
+/// the sources at [paths] is to be made for its worlds.
 export positional fn tend(
   m: &Shell.Shell,
   p: &Play,
-  f: &Flight,
+  f: &Stores.Flight,
   process: u32,
   w: &Watch,
   paths: [Shell.Path],
-  known: [Made],
+  known: [Stores.Made],
 ) -> bool {
   let began = Shell.now()
   let times = Os.times_asked()
@@ -1166,14 +1010,14 @@ export positional fn tend(
   return is_new
 }
 
-/// Says what came of the run of [p], whose host has ended, and returns the exit code. It sets [Flight.ends_told] where
-/// a [Watcher] is to be told of the end.
+/// Says what came of the run of [p], whose host has ended, and returns the exit code. It sets [Stores.Flight.ends_told]
+/// where a [Stores.Watcher] is to be told of the end.
 export positional fn land(
   m: &Shell.Shell,
   o: &Options,
   p: &Play,
-  f: &Flight,
-  known: [Made],
+  f: &Stores.Flight,
+  known: [Stores.Made],
   told: &Lists.List(u8),
   keeps: bool,
 ) -> u32 {
@@ -1212,8 +1056,8 @@ export positional fn land(
 // ---- The commands
 
 // Puts the name and the digest of [one] behind [to], in memory that stays.
-positional fn keep_made(kept: &Supplies.Supply, to: &Lists.List(Made), one: Builds.World) {
-  kept.push(&to, Made(name = kept.copy(one.name), digest = kept.copy(one.digest)))
+positional fn keep_made(kept: &Supplies.Supply, to: &Lists.List(Stores.Made), one: Builds.World) {
+  kept.push(&to, Stores.Made(name = kept.copy(one.name), digest = kept.copy(one.digest)))
 }
 
 positional fn fits_built(
@@ -1224,18 +1068,21 @@ positional fn fits_built(
   names: [Shell.Path],
   worlds: [Builds.World],
 ) -> bool {
-  let all = stack(Lists.List(Made))
+  let all = stack(Lists.List(Stores.Made))
   made_of(&m, worlds, &all)
   return fits(&m, &o, &p, &head, names, all.used())
 }
 
 // How the images of a build go through WebAssembly.
-export positional fn images_of(through: Through) -> Images.Through {
+export positional fn images_of(through: Stores.Through) -> Images.Through {
   return if through == .web then .web else if through == .wide then .wide else .nothing
 }
 
+// What the thread of the host runs. Only a function of this module has an address here.
+fn host_thread(given: ptr) -> u32 { return play(given = given) }
+
 positional fn publish_built(m: &Shell.Shell, root: [u8], worlds: [Builds.World]) -> bool {
-  let all = stack(Lists.List(Made))
+  let all = stack(Lists.List(Stores.Made))
   made_of(&m, worlds, &all)
   return publish(&m, root, all.used())
 }
@@ -1291,7 +1138,7 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], to: &Options, p
       to.out = next
     } else if word == "--seed" and next != "" {
       // Before `--fresh` takes the saves away.
-      if not read_seed(next, &stack([u8; 16])) {
+      if not Stores.read_seed(next, &stack([u8; 16])) {
         let _ = Checkouts.refuse(first = "a seed has 1 to 32 hexadecimal digits, not `", second = next, third = "`")
         return false
       }
@@ -1346,13 +1193,13 @@ export positional fn play_with(m: &Shell.Shell, words: [Shell.Path], told: &List
   return play_watched(&m, words, &told, null)
 }
 
-/// The same with the [Watcher] at [watcher], or null for none. Unless [words] say how the run goes, its ticks come as
-/// fast as they compute.
+/// The same with the [Stores.Watcher] at [watcher], or null for none. Unless [words] say how the run goes, its ticks
+/// come as fast as they compute.
 export positional fn play_watched(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8), watcher: ptr) -> u32 {
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
   let kept = stack(Arenas.Arena)
-  let by = view_from_pointer([Watcher], watcher, if watcher == null then 0 else 1)
+  let by = view_from_pointer([Stores.Watcher], watcher, if watcher == null then 0 else 1)
   let code = play_in(&m, words, &told, any(for one in by { one.quiet }), false, &s, &b, &kept, by)
   // `puckc states` plays world after world, and some of them again.
   kept.close()
@@ -1480,7 +1327,7 @@ positional fn make_store(
     return Checkouts.refuse(first = "these paths declare no world", second = "", third = "")
   }
   let saved = stack(Lists.List(Saved))
-  let entered = enter(&m, &o, names, &p, &saved)
+  let entered = take_store(&m, &o, names, &p, &saved)
   if entered != 0 { return entered }
   let out = p.out
   if not make_again(&m, &l, &p, paths, saved.used()) { return 1 }
@@ -1505,15 +1352,15 @@ positional fn make_store(
   let plan = node(&m, &l, home, out, p.objects, o.headless, system)
   let program = host(&m, &l, home, out, system)
   if plan == "" or program == "" { return 1 }
-  let listed = stack(Lists.List(Made))
+  let listed = stack(Lists.List(Stores.Made))
   made_of(&m, worlds.used(), &listed)
   return release(&m, &o, &p, listed.used(), plan, program, Sessions.data_of(&s), system)
 }
 
 // The worlds as the store takes them.
-positional fn made_of(m: &Shell.Shell, worlds: [Builds.World], to: &Lists.List(Made)) {
+positional fn made_of(m: &Shell.Shell, worlds: [Builds.World], to: &Lists.List(Stores.Made)) {
   for one in worlds {
-    m.room.push(&to, Made(name = one.name, digest = one.digest, rules = one.rules, plan = one.plan))
+    m.room.push(&to, Stores.Made(name = one.name, digest = one.digest, rules = one.rules, plan = one.plan))
   }
 }
 
@@ -1528,14 +1375,15 @@ positional fn play_in(
   s: &Sessions.Session,
   b: &Builds.Build,
   kept_arena: &Arenas.Arena,
-  watcher: [Watcher],
+  watcher: [Stores.Watcher],
 ) -> u32 {
   let o = stack(Options(out = "out", quiet = quiet))
   let paths = stack(Lists.List(Shell.Path))
   if not read_options(&m, words, &o, &paths) { return 2 }
   let replay = stack(ReplayFiles.Head)
   if o.replay != "" and not read_replay(&m, &o, &replay) { return 2 }
-  let by = watcher[0] else Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
+  let by = watcher[0]
+      else Stores.Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
   if by.given != null and o.ticks == 0 and o.frames == 0 and not o.headless {
     // A replay without a window comes as fast as it computes too, and ends by itself.
     if o.replay == "" { o.ticks = no_end }
@@ -1555,7 +1403,7 @@ positional fn play_in(
   if not Askings.note_sources(&m, m.room.joined([p.root, Consoling.sources_name]), paths.used()) {
     return Checkouts.cannot(&m, "write", m.room.joined([p.root, Consoling.sources_name]))
   }
-  let f = stack(Flight(by = by))
+  let f = stack(Stores.Flight(by = by))
   let launched = launch(&m, &o, &p, &f)
   if launched != 0 { return launched }
   // What stays from one edit to the next lies in an arena of its own, so that all else an edit took is given back.
@@ -1567,14 +1415,14 @@ positional fn play_in(
   kept.open(&kept_arena.source)
   let library = stack(Workspace.Library)
   Workspace.keep_library(&l, &library, &kept)
-  let known_made = stack(Lists.List(Made))
+  let known_made = stack(Lists.List(Stores.Made))
   // Copies, as [edit] makes them: the session and the build that these lie in are closed after the first edit.
   for one in worlds.used() { keep_made(&kept, &known_made, one) }
   follow(&m, &watch, &s)
   // Read now, since an edit closes the session that the plans lie in.
   let drawn = stack(Lists.List(CardTimes.Known))
   if o.frames != 0 { for one in worlds.used() { CardTimes.know(&m, &s, one.part, one.plan, &drawn) } }
-  if not Os.thread(start = address(play), given = address(p), stack = 1 << 20) {
+  if not Os.thread(start = address(host_thread), given = address(p), stack = 1 << 20) {
     return Checkouts.refuse(first = "cannot start a thread", second = "", third = "")
   }
   let channel = stack(LineChannel.Channel)
@@ -1590,7 +1438,7 @@ positional fn play_in(
     let _ = Os.wait_u32(at = address(p.done), expected = 0, timeout = if is_soon then 1 else f.wait)
     let mark = m.arena.mark()
     let process = atomic_add(u32, address(p.process), 0)
-    // [Watcher] is told here and in [tell_ended], since a call of foreign code in a callee would keep all it was given.
+    // [Stores.Watcher] is told here and in [tell_ended], since a call of foreign code in a callee would keep all it was given.
     if process != 0 and f.started_at == 0 and by.begun != null {
       watch_begun(at = by.begun, given = by.given, process = process)
     }
@@ -1691,8 +1539,8 @@ positional fn read_replay(m: &Shell.Shell, o: &Options, head: &ReplayFiles.Head)
   if not is_right(&m, o.replay, o.bytes, &head) { return false }
   let given = stack([u8; 16])
   let own = stack([u8; 16])
-  let _ = read_seed(head.seed, &own)
-  if o.seed != "" and read_seed(o.seed, &given) and given != own {
+  let _ = Stores.read_seed(head.seed, &own)
+  if o.seed != "" and Stores.read_seed(o.seed, &given) and given != own {
     return Checkouts.refuse(
       first = "the replay has the seed ",
       second = head.seed,
@@ -1732,7 +1580,7 @@ positional fn fits(
   p: &Play,
   head: &ReplayFiles.Head,
   names: [Shell.Path],
-  worlds: [Made],
+  worlds: [Stores.Made],
 ) -> bool {
   if p.goes_on {
     return Checkouts.refuse(
@@ -1901,7 +1749,7 @@ positional fn checkpoint(
 }
 
 // Whether a port of one of [worlds] starts the worlds of [family], so that none runs by itself. The plan of each says it.
-positional fn is_started(m: &Shell.Shell, p: &Play, worlds: [Made], family: [u8]) -> bool {
+positional fn is_started(m: &Shell.Shell, p: &Play, worlds: [Stores.Made], family: [u8]) -> bool {
   let front = m.room.joined([family, "."])
   for one in worlds {
     let plan = stack(Blueprints.Plan)
@@ -1941,7 +1789,7 @@ positional fn say_parting(text: [u8]) {
 positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept: [Given]) {
   for name in names {
     let entry = stack(Installs.World)
-    if not (entry_of(name.text, &entry) else false) { continue }
+    if not (Stores.entry_of(name.text, &entry) else false) { continue }
     let c = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
     let bytes = m.read(m.room.joined([p.root, "/saves/", m.room.hex(c.snapshot)])) else ""
     let layouts = stack(Lists.List(Holdings.Layout))
@@ -1968,7 +1816,7 @@ positional fn say_all(
   m: &Shell.Shell,
   p: &Play,
   names: [Shell.Path],
-  worlds: [Made],
+  worlds: [Stores.Made],
   log: [u8],
   told: &Lists.List(u8),
   shows: bool,
@@ -1977,7 +1825,7 @@ positional fn say_all(
   var is_good = true
   for name in names {
     let entry = stack(Installs.World)
-    let is_there = entry_of(name.text, &entry) else {
+    let is_there = Stores.entry_of(name.text, &entry) else {
       Shell.warn(m.room.joined(["puckc: the entry of `", name.text, "` in `", p.root, "` cannot be read\n"]))
       is_good = false
       continue
@@ -2027,7 +1875,7 @@ positional fn say_all(
     m.room.push_all(&told, ", state ")
     m.room.push_all(&told, m.room.hex(c.state))
     m.room.push_all(&told, ", holds ")
-    m.room.push_all(&told, m.room.hex(Holdings.fingerprint(&m, id, c.tick, zeros, arena)))
+    m.room.push_all(&told, m.room.hex(Holdings.fingerprint(&m, id, c.tick, Stores.zeros, arena)))
     if shows { Shell.say(told.used()[from..] else "") }
     m.room.push(&told, '\n')
     let rules = stack([u8; 32])

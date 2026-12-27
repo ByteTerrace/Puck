@@ -149,20 +149,25 @@ positional fn enter(w: &ArmPlaces.Work) {
     w.m.i(stp_before, "dani", [fp, lr, sp, wrap(0u32 - size / 8) & 0x7F])
     w.m.stands(from, 2, 0, false)
   } else {
-    var last: u32 = 0
+    let low = size % page
+    var last = w.m.here()
     if size >= page {
+      // The stack pointer itself moves only once all pages were touched: whoever reads the code, as the last check for
+      // secrets, follows a number that is taken from it and no loop.
       let again = w.m.n.new_label()
-      w.m.set_number(x16, size / page)
+      w.m.i(sub_i, "fdnih", [1, x16, sp, size / page, 1])
+      w.m.i(add_i, "fdn", [1, x17, sp])
       w.m.n.bind(again)
-      w.m.i(sub_i, "fdnih", [1, sp, sp, 1, 1])
-      w.m.write(zr, sp, 0, 8)
-      w.m.by_name("subs Rd,Pn,Ui,Lh", "fdni", [1, x16, x16, 1])
-      last = w.m.here()
+      w.m.i(sub_i, "fdnih", [1, x17, x17, 1, 1])
+      w.m.write(zr, x17, 0, 8)
+      w.m.compare(true, x17, x16)
       w.m.jump_if(Arm64Moves.ne, again)
-    }
-    if size % page != 0 {
       last = w.m.here()
-      w.m.add_number(sp, sp, 0 - i64(size % page))
+      w.m.add_number(sp, sp, 0 - i64(size - low))
+    }
+    if low != 0 {
+      last = w.m.here()
+      w.m.add_number(sp, sp, 0 - i64(low))
     }
     w.m.stands(last, 1, 0, false)
     let from = w.m.here()

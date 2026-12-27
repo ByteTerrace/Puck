@@ -167,6 +167,9 @@ positional fn function(
         if order.again == 0 { break }
       }
     }
+  } else if let own = &callees[f.name] {
+    // What it holds is said in its own steps, and would be said nowhere in a caller.
+    own.stays = true
   }
   counts(&m, at, callees, writes)
 }

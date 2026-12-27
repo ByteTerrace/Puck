@@ -19,6 +19,32 @@ import Writing
 
 const nowhere: u32 = Core.nowhere
 
+// Whether the step [at] stands in a side of a choice by a secret.
+positional fn in_side(body: &Core.Body, at: u32) -> bool {
+  for k in 0..min(at, u32(min(length(body.steps), 1 << 30))) {
+    let own = body.step(k)
+    if own.op == .branch and own.sort != 0 and at < body.behind(k) { return true }
+  }
+  return false
+}
+
+// Whether the step [at] stands in such a side or asks about what one gave, by the way back through what made that.
+positional fn sided(body: &Core.Body, at: u32) -> bool {
+  if in_side(&body, at) { return true }
+  let own = body.step(at)
+  return any(for n in 0..own.operands.count { from_side(&body, body.read(own, n), 8) })
+}
+
+positional fn from_side(body: &Core.Body, v: u32, deep: u32 in 0..=8) -> bool depth 9 bound 1 << 20 {
+  if v == nowhere or deep == 0 { return false }
+  let one = body.value(v)
+  if one.is == .atom { return from_side(&body, one.of, deep - 1) }
+  if one.is != .result { return false }
+  let step = body.step(one.of)
+  if (step.op == .branch and step.sort != 0) or in_side(&body, one.of) { return true }
+  return any(for n in 0..step.operands.count { from_side(&body, body.read(step, n), deep - 1) })
+}
+
 /// Tells what was not proved of the function [f], which has the number [function] in its module, or
 /// [Core.nowhere] for what a constant is made with: [facts] are what the walk over [body] found. With [is_quiet] no
 /// `else` is called needless: the function
@@ -58,7 +84,15 @@ export positional fn failed(
       s.kept.push(&loose, Writing.Loose(function = function, step = call_behind(&body, one.step, own)))
       continue
     }
-    if own.op == .leave {
+    if (own.asks == .fits or own.asks == .within or own.asks == .nonzero) and sided(&body, one.step) {
+      s.tell(
+        .SEC06,
+        own.node,
+        "A choice by a secret runs both sides, and this side cannot always run\nnote: It writes to memory, calls what does, or can fail where the other side would have been taken.\nhelp: Do that before the choice, with a value for the case that it is not meant, and choose between the results.",
+        "",
+        "",
+      )
+    } else if own.op == .leave {
       Misfits.promised(&s, f, own, one)
     } else {
       asked(&s, &body, f, own, one)

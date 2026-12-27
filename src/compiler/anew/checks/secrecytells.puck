@@ -2,10 +2,8 @@
 /// order of the source: the one to mend. A step that returns is told only if no other is at fault. One walk over the
 /// steps, and one over the two sides of each choice by a secret.
 module SecrecyTells
-import Bounds
 import Comparables
 import Core
-import Edges
 import Grammar
 import Modules
 import Revealed
@@ -152,79 +150,24 @@ positional fn varies(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) ->
   }
 }
 
-// Between which numbers the value [v] lies whatever the choice at the step [from] asks: by the types, and in its sides
-// by what made it. What stands in front of the choice was proved without it. In a side nothing is cut to its own type,
-// since that a number fits there is only so where it was asked, and that may be behind the choice.
-positional fn computed(
-  w: &Walk,
-  types: &Types.Table,
-  from: u32,
-  v: u32,
-  deep: u32 in 0..=16,
-) -> Bounds.Range depth 17 bound greatest(u32) {
-  if v == nowhere { return Bounds.any }
-  let one = w.body.value(v)
-  if one.is == .constant { return Bounds.only(w.body.numbers[one.of] else Edges.End()) }
-  let all = types.limits(one.type)
-  if one.is != .result or one.of <= from or deep == 0 { return all }
-  let step = w.body.step(one.of)
-  match step.op {
-    add, subtract, multiply, divide, remainder, bits_and, bits_or, bits_xor, shift_right, least, greatest {
-      let a = computed(&w, &types, from, w.body.read(step, 0), deep - 1)
-      let b = computed(&w, &types, from, w.body.read(step, 1), deep - 1)
-      return Bounds.result(step.op.machine(), a, b)
-    }
-    select {
-      let a = computed(&w, &types, from, w.body.read(step, 1), deep - 1)
-      return a.join(computed(&w, &types, from, w.body.read(step, 2), deep - 1))
-    }
-    wrap, saturate {
-      let a = computed(&w, &types, from, w.body.read(step, 0), deep - 1)
-      return if a.within(all) then a else all
-    }
-    else { return all }
-  }
-}
-
-// Whether the number [v] fits the type [type] also where the other side of the choice at [from] is meant. One that was
-// proved by what the choice asked does not: the proof says nothing of the run that takes both sides.
-positional fn fits_unasked(w: &Walk, types: &Types.Table, from: u32, v: u32, type: u32) -> bool {
-  let is = types.row(type).is
-  if is.form != .plain or not is.kind.is_integer() { return true }
-  return computed(&w, &types, from, v, 16).within(types.limits(type))
-}
-
-// Whether each number that the side of the choice [step], at [at], hands on by [left] fits what the choice gives. A sum
-// is asked there, behind the choice, so no check stands in the side.
-positional fn hands_on(w: &Walk, types: &Types.Table, at: u32, step: Core.Step, left: Core.Step) -> bool {
-  for n in 0..min(left.operands.count, step.count) {
-    let type = type_of(&w, sat(step.value + n))
-    if not fits_unasked(&w, &types, at, w.body.read(left, n), type) { return false }
-  }
-  return true
-}
-
 // Whether the step [at] of a side of a choice can run where the other side is meant.
-positional fn is_still(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) -> bool {
+positional fn is_still(w: &Walk, step: Core.Step) -> bool {
   return match step.op {
     load, read, read_acquire, look_up, is_same, call, call_block, call_at, call_host, draw, play, room, loop, fault {
       false
     }
-    check {
-      step.to == nowhere and not Core.may_end(step) and (step.asks != .fits or fits_unasked(&w, &types, at, w.body.read(step, 0), step.type))
-    }
+    check { step.to == nowhere and not Core.may_end(step) }
     else { not Core.may_write(step.op) }
   }
 }
 
 // Looks through both sides of the choice [step], which goes by a secret.
-positional fn sides(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) {
+positional fn sides(w: &Walk, at: u32, step: Core.Step) {
   let end = w.body.behind(at)
   for k in sat(at + 1)..max(sat(at + 1), end) {
     let one = w.body.step(k)
     let leaves = one.op == .leave and (one.to == nowhere or one.to < at)
-    let is_wide = one.op == .leave and one.to == at and not hands_on(&w, &types, at, step, one)
-    if leaves or is_wide or not is_still(&w, &types, at, one) {
+    if leaves or not is_still(&w, one) {
       find(&w, at, .side)
       return
     }
@@ -498,7 +441,7 @@ positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, o
   match step.op {
     branch {
       if hidden(&w, step, 0) {
-        if step.flags & .choice != .none { sides(&w, &types, at, step) } else { find(&w, at, .asks) }
+        if step.flags & .choice != .none { sides(&w, at, step) } else { find(&w, at, .asks) }
       }
     }
     choose, fault, wait, goes_on { if any_hidden(&w, step) { find(&w, at, .asks) } }

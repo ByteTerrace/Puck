@@ -41,7 +41,7 @@ export struct Asked {
   m: ptr
   others: &[Modules.Shown]
   tree: ptr
-  facts: [Summaries.Lies] = []
+  facts: ptr
   todo: [u32] = []
 }
 
@@ -81,8 +81,8 @@ fn check_some(given: ptr) -> u32 {
   }
   let keep = stack(Supplies.Supply)
   keep.open(&hand.kept.source)
-  let facts = stack(Lists.List(Summaries.Lies))
-  keep.push_all(&facts, asked.facts)
+  let facts = stack(Summaries.Shapes)
+  facts.copy(&view_from_pointer(&[Summaries.Shapes], asked.facts, 1)[0], &keep)
   let book = stack(Said.Book)
   book.source = tree.tokens.source
   book.supply.open(&hand.kept.source)

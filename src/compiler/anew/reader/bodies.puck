@@ -1595,7 +1595,8 @@ positional fn binary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found 
 // What a part that a sum or a comparison reads is wanted as: a vector in brackets is not made before what stands
 // beside it is looked at.
 positional fn unmade(c: &Writing.Writer, node: u32, want: u32) -> u32 {
-  return if Operating.is_vector_node(&c, node) then 0 else want
+  // Brackets where a struct is wanted are its members.
+  return if Operating.is_vector_node(&c, node) and c.s.row(want).is.form != .record then 0 else want
 }
 
 // A vector in brackets beside [other] keeps the types of its lanes, unless a whole vector of as many whole numbers

@@ -340,6 +340,16 @@ export positional fn fill(
     return
   }
   if found.is == .place and found.type == to.type {
+    if is.form == .population or c.s.row(to.type).traits & .peopled != .none {
+      c.s.tell(
+        .T048,
+        node,
+        "A value that contains a population is not copied whole\nhelp: Work with its members where they are stored.",
+        "",
+        "",
+      )
+      return
+    }
     let _ = d.put(Core.Step(op = .copy, type = to.type), stack([to.value, found.value]))
     return
   }

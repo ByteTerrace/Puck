@@ -896,7 +896,9 @@ positional fn no_type(s: &Subjects.Subject, node: u32, words: u32) {
     return
   }
   let run = s.name(node, 0)
-  let at = s.module_named(run)
+  // A declaration of this module that has the name is meant, whatever a module of the program is called.
+  let means = s.meaning(run).means
+  let at = if means == .nothing or means == .module then s.module_named(run) else nowhere
   let member = s.word(node, 2)
   if at == nowhere {
     // An import that brought nothing was told where it stands.

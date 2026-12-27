@@ -446,7 +446,8 @@ positional fn branch(k: &Proof.Knowledge, at: u32, own: Core.Step) -> u32 depth 
   var region = own.region
   var nth: u32 = 0
   while region != 0 bound greatest(u32) {
-    if own.op == .branch and asked != nowhere {
+    // Both sides of a choice by a secret run, so its condition teaches nothing there ([Establishing] marks it).
+    if own.op == .branch and own.sort == 0 and asked != nowhere {
       if Premises.refuted(&k, asked, nth == 0) { k.r.is_idle = true } else { Premises.holds(&k, asked, nth == 0) }
     }
     run(&k, region)

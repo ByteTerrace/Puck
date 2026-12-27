@@ -63,10 +63,178 @@ export positional fn head(m: &Shell.Shell, out: [u8], world: [u8], digest: [u8])
   let _ = Checkouts.cannot(&m, "write", path)
   return false
 }
+import Arenas
 import Blueprints
+import Bytes
+import CacheDigests
 import Checkouts
+import FileErrors
 import Holdings
+import Identities
 import Images
+import Installs
 import Lists
+import Os
 import Pens
+import Root
+import Sha256
 import Shell
+import Supplies
+import Texts
+import Views
+
+// What a store has of the worlds that play there, and of the release that it runs.
+const world_folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b", "/saves", "/worlds", "/w"]
+
+const world_files: [[u8]] = [
+  "/install-a",
+  "/install-b",
+  "/round",
+  "/state.txt",
+  "/process",
+  "/sources",
+  "/console",
+]
+
+// Takes away the worlds of the store and their saves. The objects stay. Returns `false` once it said why it did not. It
+// takes nothing away before it has seen all of it, so that a folder that cannot be read leaves the worlds whole.
+export positional fn clear(m: &Shell.Shell, root: [u8]) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  for folder in world_folders { if not m.list_to_remove(m.room.joined([root, folder]), &files) { return false } }
+  for name in world_files {
+    m.room.push(&files, Shell.Path(text = m.room.joined([root, name])))
+  }
+  if not m.remove_files(files.used()) { return false }
+  Shell.remove_folder(m.room.joined([root, "/saves"]))
+  return true
+}
+
+// The text of [text] with a NUL behind it, which stays.
+export positional fn ended(m: &Shell.Shell, text: [u8]) -> ptr { return address(m.room.joined([text, "\0"])) }
+
+// What the store said last of a file that it could not open or write.
+export positional fn failure() -> [u8] { return Bytes.borrow_c_string(p = FileErrors.last()) }
+
+// How long the name of a store gets, and how much of a world's name and of the digest a shortened one has.
+const most_name: u64 = 32
+
+const most_front: u64 = 14
+
+const most_digest: u64 = 12
+
+/// The folder under [out] where the worlds with the names [worlds] play, which are in order. It is called by all of
+/// them, or where that is long by the first one, how many come behind it and a digest of all: the system takes no path
+/// of any length, and this one stays short however many they are.
+export positional fn store_of(room: &Supplies.Supply, out: [u8], worlds: [Shell.Path]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  for k in 0..length(worlds) {
+    if k > 0 { room.push(&all, '+') }
+    room.push_all(&all, worlds[k].text)
+  }
+  if all.count <= most_name { return room.joined([out, "/run/", all.used()]) }
+  let first = (worlds[0] else Shell.Path()).text
+  let front = first[0..min(length(first), most_front)]
+  let digest = room.hex(CacheDigests.digest(&room, all.used()))
+  let more = room.decimal(sat(length(worlds) - 1))
+  return room.joined([out, "/run/", front, "+", more, "-", digest[0..min(length(digest), most_digest)]])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let one = stack([Shell.Path; 1])
+  one[0] = Shell.Path(text = "slice")
+  store_of(&room, "out", one) == "out/run/slice"
+  let two = stack([Shell.Path; 2])
+  two[0] = Shell.Path(text = "boats")
+  two[1] = Shell.Path(text = "tide")
+  store_of(&room, "out", two) == "out/run/boats+tide"
+  let many = stack([Shell.Path; 200])
+  for k in 0..200 { many[k] = Shell.Path(text = "lighthouse_of_the_north") }
+  let name = store_of(&room, "out", many)
+  length(name) <= 8 + most_name
+  (name[0..27] else "") == "out/run/lighthouse_of_+199-"
+  // One more or less is another store.
+  store_of(&room, "out", many[1..]) != name
+}
+
+// Makes the entry of a new world of [family], whose draws follow from [seed].
+export positional fn begin(family: [u8], seed: [u8; 16]) -> bool {
+  let one = stack(Installs.World)
+  Sha256.hash(data = view_from_pointer([u8], Root.point(), 97), out = one.identity.federation)
+  let room = &one.identity.family[0..length(family)] else { return false }
+  Views.copy(to = &room, from = family)
+  one.identity.nonce = seed
+  let lock = Installs.take_lock()
+  if lock == 0 { return false }
+  let made = Installs.make_world(r = &one)
+  Os.close(file = lock)
+  return made == .changed or made == .kept
+}
+
+/// Reads the 1 to 32 digits in base 16 of [text] as 16 bytes, with zeros behind them. Returns `false` for another text.
+export positional fn read_seed(text: [u8], to: &[u8; 16]) -> bool {
+  if length(text) == 0 or length(text) > 32 { return false }
+  let all = stack([u8; 32])
+  for k in 0..32 { all[k] = text[k] else '0' }
+  return Texts.read_hex(text = all, to = to)
+}
+
+/// Who looks at a run from outside, such as `puckc profile`, by the addresses of functions that all get [given]. Such a
+/// run takes no edits, since the code would be another one then.
+export struct Watcher {
+  given: ptr
+  begun: ptr           /// A `fn(given: ptr, process: u32)` for when the host runs, with the number of its process,
+  stopped: ptr         /// a `fn(given: ptr)` for when it is about to be ended, or has ended by itself,
+  ended: ptr           /// and a `fn(given: ptr, run: ptr)` for when it has, with the address of the [Running.Run].
+  seconds: u64         /// After how many seconds the run is ended, or 0 for one that ends by itself.
+  /// Whether neither this command nor the host says anything of the run. `state.txt` has what the worlds held at its
+  /// end.
+  quiet: bool
+}
+
+/// A plan of a world as a store takes it: its name, its digest, that of its rules, and the bytes of the plan.
+export struct Made { name: [u8] = "" digest: [u8] = "" rules: [u8] = "" plan: [u8] = "" }
+
+/// How the images of the worlds go through WebAssembly, if they do.
+export enum Through: u8 { nothing = 0 web = 1 wide = 2 }
+
+/// What a run has under way between two looks at it.
+export struct Flight {
+  by: Watcher = Watcher(given = null, begun = null, stopped = null, ended = null, seconds = 0, quiet = false)
+  begun: u64 = 0           /// How much of the log there was when the host began,
+  from: u64 = 0            /// and how much of it has been heard.
+  follows: bool = false        /// Whether edits of the sources go to the worlds.
+  is_told: bool = false
+  is_hard: bool = false
+  asked: u32 = 0
+  asked_at: u64 = 0        /// When the end was asked for,
+  started_at: u64 = 0      /// and when the host ran, for [Watcher.seconds].
+  wait: u64 = 0            /// How long the next look waits.
+  played: [Shell.Path] = []
+  ends_told: bool = false
+}
+
+export const zeros: [u8; 32] = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+]
+
+// Finds the entry of the world of [family] that runs by itself. Returns `false` if there is none, and `none` if nobody can
+// tell, since an entry cannot be read or both copies of one are damaged. A new world in that place would write over what
+// is left of the one that is there.
+export positional fn entry_of(family: [u8], to: &Installs.World) -> bool? {
+  let all = stack(Installs.List)
+  if Installs.list(maker = zeros, to = &all) != .whole { return none }
+  var is_there = false
+  let worlds = all.worlds
+  for k in 0..length(worlds) {
+    let one = &worlds[k]
+    if Identities.family(of = &one.identity) != family { continue }
+    to = one
+    is_there = true
+  }
+  all.drop()
+  return is_there
+}
