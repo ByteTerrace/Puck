@@ -71,7 +71,7 @@ positional fn reader(c: &Lir.Code, n: u32, got: u32) -> u32 {
 // The greatest number that is the same one in every size with a sign or without.
 const most_alike: u64 = 0x7F
 
-// Whether the comparison at [at] can be one of the [bytes] bytes that a load gives, which are fewer than it has: what
+// Whether the comparison at [at] can be one of the `bytes` bytes that a load gives, which are fewer than it has: what
 // asks for its flags only wants to know whether that is the number [other].
 positional fn is_alike(c: &Lir.Code, at: u32, other: Lir.Arg) -> bool {
   if other.what != .number or other.number > most_alike { return false }

@@ -148,7 +148,7 @@ property(from: u64) {
       ring = act.ring
     }
     let gets = if ring == 1 then aside else (held[one.from] else 0)
-    if let place = &held[one.to] { place = gets }
+    held[one.to] = gets else { return false }
     ring = sat(ring - 1)
   }
   all(for k in 0..8u32 { held[k + 1] == 1 + ((from >> (3 * k)) & 7) })

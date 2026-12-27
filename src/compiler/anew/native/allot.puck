@@ -116,7 +116,7 @@ positional fn merged(lives: &LiveRanges.Lives, x: u32, y: u32) -> Chain {
   return Chain(head = head, tail = tail)
 }
 
-// Has [b] be a part of [a] if both can lie in one place: then their stretches are one chain.
+// Has `second` be a part of `first` if both can lie in one place: then their stretches are one chain.
 positional fn join(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, first: u32, second: u32) {
   let a = s.root(first)
   let b = s.root(second)

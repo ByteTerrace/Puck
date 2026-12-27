@@ -121,7 +121,7 @@ export const rows: [Row] = [
     reach = 1 << 27,
     arguments = [0, 1, 2, 3, 4, 5, 6, 7],
     gives = [0, 1, 2, 3, 4, 5, 6, 7],
-    // x19 to x29 and the stack pointer. No vector register does, as [changed] says: only code of others keeps the low
+    // x19 to x29 and the stack pointer. No vector register does, as `changed` says: only code of others keeps the low
     // halves of v8 to v15, and the thunks see to that.
     survive = 0xBFF80000,
     stack_register = arm64_stack,
