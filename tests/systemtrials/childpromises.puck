@@ -1,0 +1,468 @@
+/// What `Children` promises, and what other programs see of a lock, tried on the system that this runs on. The other
+/// program is this one again: [play] does what its first argument says.
+raw module ChildPromises
+import Children
+import Console
+import Environment
+import FileSystem
+import Lists
+import Paths
+import Program
+import Promises
+import SystemErrors
+import Texts
+import Threads
+import Time
+
+// ---- The other program
+
+const letters: [u8; 1000] = [for i in 0..1000 { u8('a' + i % 26) }]
+
+/// Does what the first of [words] says, and returns the exit code, or `none` if that is no part for it.
+export positional fn play(p: &Program.Program, words: &Lists.List(Environment.Argument)) -> u32? {
+  let why = stack(SystemErrors.Failure)
+  let first = word(&words, 0)
+  let path = word(&words, 1)
+  if first == "--repeats" {
+    let to = stack([u8; 1000])
+    while true unbounded {
+      let count = Console.read(to, &why) else { return 9 }
+      if count == 0 { return 4 }
+      Console.write(to[0..count] else "")
+    }
+  }
+  if first == "--ends" { return u32(Texts.parse_u64(text = path) else 0) else 0 }
+  if first == "--much" {
+    for _ in 0..300 {
+      Console.write(letters)
+      Console.write_error(letters)
+    }
+    return 0
+  }
+  if first == "--chatters" {
+    let much = stack([u8; 1 << 19])
+    while Console.write(much) unbounded { }
+    return 0
+  }
+  if first == "--faults" {
+    store(u32, null, 1)
+    return 0
+  }
+  if first == "--stays" { return stay() }
+  if first == "--here" {
+    Console.write(p.environment.working_folder(&p.room, &why) else "?")
+    return 0
+  }
+  // Starts one that goes on by itself and holds the output of this one, tells of it in a file, and ends or stays.
+  if first == "--leaves" or first == "--keeps" {
+    let own = own_path(&p)
+    let made = Children.detach(Children.Order(path = own, output = .own), ["--stays"], &why) else { return 8 }
+    let text = told(&p, made.process, if made.is_apart then "apart" else "below")
+    if not FileSystem.write(path, text, .visible, FileSystem.How(), &why) { return 7 }
+    return if first == "--leaves" then 0 else stay()
+  }
+  // Has one below it that has one below that.
+  if first == "--family" {
+    let c = stack(Children.Child)
+    let order = Children.Order(path = own_path(&p))
+    if not Children.start(&c, order, ["--keeps", path], &why) { return 8 }
+    return stay()
+  }
+  if first == "--locks" {
+    let f = stack(FileSystem.File)
+    Console.write(if FileSystem.lock(&f, path, 0, &why) then "has it" else "has it not")
+    return stay()
+  }
+  if first == "--errors" {
+    let f = stack(FileSystem.File)
+    let is_open = FileSystem.open(&f, path, .appends, &why) and Console.say_errors_to(f.number, &why)
+    Console.write_error("a fault")
+    return if is_open then 0 else 7
+  }
+  return none
+}
+
+fn stay() -> u32 {
+  Time.pause(600000)
+  return 0
+}
+
+positional fn word(all: &Lists.List(Environment.Argument), at: u32) -> [u8] {
+  return (all.used()[at] else Environment.Argument()).text
+}
+
+positional fn own_path(p: &Program.Program) -> [u8] {
+  return p.environment.own_path(&p.room, stack(SystemErrors.Failure)) else ""
+}
+
+positional fn told(p: &Program.Program, process: Children.Process, how: [u8]) -> [u8] {
+  return p.room.joined([p.room.decimal(process.number), " ", p.room.decimal(process.started), " ", how])
+}
+
+// ---- What the trials need
+
+/// Runs the program at [path] with [words] in the folder [folder], and puts all that it says behind [said]. Returns its
+/// code, or 1000 if it did not start.
+export positional fn run(r: &Promises.Run, path: [u8], words: [[u8]], folder: [u8], said: &Lists.List(u8)) -> u32 {
+  let order = Children.Order(path = path, folder = folder, output = .pipe, errors = .pipe)
+  let end = Children.run(order, words, Children.Within(), &r.program.room, &said, &r.why) else { return 1000 }
+  return end.code
+}
+
+positional fn own(r: &Promises.Run) -> [u8] { return own_path(&r.program) }
+
+positional fn is_started(r: &Promises.Run, c: &Children.Child, words: [[u8]]) -> bool {
+  let order = Children.Order(path = own(&r), input = .pipe, output = .pipe)
+  return Children.start(&c, order, words, &r.why)
+}
+
+// What another program tells of a third one in a file.
+struct Told { process: Children.Process = Children.Process() is_apart: bool = false }
+
+positional fn heard_of(r: &Promises.Run, name: [u8]) -> Told {
+  for _ in 0..500 {
+    let text = FileSystem.read(Promises.at(&r, name), 100, &r.program.room, &r.why) else ""
+    if text != "" {
+      let number = u32(Texts.parse_u64(text = Texts.nth_part(text, ' ', 0)) else 0) else 0
+      let started = Texts.parse_u64(text = Texts.nth_part(text, ' ', 1)) else 0
+      return Told(
+        process = Children.Process(number = number, started = started),
+        is_apart = Texts.nth_part(text, ' ', 2) == "apart",
+      )
+    }
+    Time.pause(10)
+  }
+  return Told()
+}
+
+positional fn runs(process: Children.Process) -> bool {
+  let now = Children.at(process.number) else { return false }
+  return now == process
+}
+
+// Whether [process] ends within two seconds.
+positional fn is_gone(process: Children.Process) -> bool {
+  for _ in 0..200 {
+    if not runs(process) { return true }
+    Time.pause(10)
+  }
+  return false
+}
+
+/// Runs all of them.
+export positional fn try_all(r: &Promises.Run) {
+  try_run(&r)
+  try_refusals(&r)
+  try_talk(&r)
+  try_ends(&r)
+  try_trees(&r)
+  try_locks(&r)
+  try_threads(&r)
+  if not Environment.is_windows() { try_zombies(&r) }
+}
+
+const words_told: [u8] = "||a \"b\\|é|\\\\|a\\\\\"\\|\t|%PATH%&^|'\n|"
+
+positional fn try_run(r: &Promises.Run) {
+  let room = &r.program.room
+  let said = stack(Lists.List(u8))
+  let odd = stack(["--words", "", "a \"b\\", "é", "\\\\", "a\\\\\"\\", "\t", "%PATH%&^", "'\n"])
+  let is_good = run(&r, own(&r), odd, "", &said) == 0
+  Promises.hold(&r, "each argument arrives as it was", is_good and said.used() == words_told)
+  Promises.hold(&r, "a code of a program", run(&r, own(&r), ["--ends", "137"], "", &said) == 137)
+  let end: Children.End? = Children.run(
+    Children.Order(path = own(&r)),
+    ["--ends", "137"],
+    Children.Within(),
+    &room,
+    &said,
+    &r.why,
+  )
+  Promises.hold(&r, "which is none of a signal", end == Children.End(code = 137))
+  said.count = 0
+  let is_all = run(&r, own(&r), ["--much"], "", &said) == 0
+  Promises.hold(&r, "a program that says more than a pipe holds, both ways", is_all and said.count == 600000)
+  said.count = 0
+  let order = Children.Order(path = own(&r), output = .pipe)
+  let quiet: Children.End? = Children.run(
+    order,
+    ["--repeats"],
+    Children.Within(milliseconds = 60000),
+    &room,
+    &said,
+    &r.why,
+  )
+  Promises.hold(&r, "one that is given nothing to read finds the end", quiet == Children.End(code = 4))
+  let from = Time.now()
+  let stays = Children.Order(path = own(&r), output = .pipe)
+  let is_none = Children.run(stays, ["--stays"], Children.Within(milliseconds = 300), &room, &said, &r.why) == none
+  let took = sat(Time.now() - from)
+  Promises.hold(&r, "one that takes too long is ended", is_none and Promises.was(&r, .late) and took < 5 * Time.second)
+  let before = Time.now()
+  let has_end = Children.run(stays, ["--chatters"], Children.Within(milliseconds = 300), &room, &said, &r.why) != none
+  let spent = sat(Time.now() - before)
+  Promises.hold(&r, "also while it talks", not has_end and Promises.was(&r, .late) and spent < 5 * Time.second)
+  let much = Children.Order(path = own(&r), output = .pipe)
+  let is_less = Children.run(much, ["--much"], Children.Within(bytes = 1000), &room, &said, &r.why) == none
+  Promises.hold(&r, "one that says too much is too", is_less and Promises.was(&r, .too_large))
+  // One end for both streams in a file.
+  let f = stack(FileSystem.File)
+  let _ = FileSystem.open(&f, Promises.at(&r, "both"), .appends, &r.why)
+  let into = Children.Order(path = own(&r), output = .file(f.number), errors = .file(f.number))
+  let is_run = Children.run(into, ["--much"], Children.Within(), &room, &said, &r.why) == Children.End()
+  let is_open = FileSystem.append(&f, "x", &r.why) and FileSystem.close(&f, &r.why)
+  let both = FileSystem.read(Promises.at(&r, "both"), 1 << 20, &room, &r.why) else ""
+  Promises.hold(
+    &r,
+    "output and errors in one file, which stays open here",
+    is_run and is_open and length(both) == 600001,
+  )
+}
+
+positional fn try_refusals(r: &Promises.Run) {
+  let said = stack(Lists.List(u8))
+  let end = if Environment.is_windows() then ".exe" else ""
+  let none_there = Promises.at(&r, "nowhere.exe")
+  let is_absent = run(&r, none_there, [], "", &said) == 1000 and r.why.path == none_there
+  Promises.hold(&r, "a program that is not there", is_absent and Promises.was(&r, .absent))
+  let nowhere = Promises.at(&r, "nowhere")
+  let is_lost = run(&r, own(&r), ["--ends", "0"], nowhere, &said) == 1000 and r.why.path == nowhere
+  Promises.hold(&r, "a folder that is not there", is_lost and Promises.was(&r, .absent))
+  let _ = Promises.write(&r, "plain.exe", "no program", .visible)
+  let is_run = run(&r, Promises.at(&r, "plain.exe"), [], "", &said) != 1000
+  let kind: SystemErrors.Kind = if Environment.is_windows() then .not_supported else .no_permission
+  Promises.hold(&r, "a file that is no program", not is_run and Promises.was(&r, kind))
+  let how = FileSystem.How(rights = .program)
+  let odd = Promises.at(&r, r.program.room.joined(["odd program", end]))
+  let _ = FileSystem.write(odd, "no program", .visible, how, &r.why)
+  Promises.hold(
+    &r,
+    "nor is one by its rights",
+    run(&r, odd, [], "", &said) == 1000 and Promises.was(&r, .not_supported),
+  )
+  Promises.hold(&r, "a folder", run(&r, r.folder, [], "", &said) == 1000 and Promises.was(&r, .no_permission))
+  let is_cut = run(&r, own(&r), ["a\0b"], "", &said) == 1000
+  Promises.hold(&r, "an argument with a NUL", is_cut and Promises.was(&r, .bad_name))
+  // Windows takes 32,767 units for all, and Linux 128 KiB for each.
+  let is_long = run(&r, own(&r), [r.program.room.zeros(200000)], "", &said) == 1000
+  Promises.hold(&r, "one that no system takes", is_long)
+  r.why = SystemErrors.Failure()
+  let long: &[u8] = r.program.room.zeros(200000)
+  for i in 0..length(long) { long[i] = 'a' }
+  Promises.hold(&r, "or that is too long", run(&r, own(&r), [long], "", &said) == 1000 and Promises.was(&r, .too_long))
+  if Environment.is_windows() {
+    let _ = Promises.write(&r, "one.bat", "exit 0\r\n", .visible)
+    let is_batch = run(&r, Promises.at(&r, "one.bat"), [], "", &said) != 1000
+    Promises.hold(&r, "a file for `cmd.exe`", not is_batch and Promises.was(&r, .not_supported))
+  }
+  // From where this program stands, also if the other one is to stand elsewhere.
+  let _ = FileSystem.create_folder(Promises.at(&r, "there"), &r.why)
+  let near = Promises.at(&r, r.program.room.joined(["own", end]))
+  let copy = FileSystem.read(own(&r), 1 << 28, &r.program.room, &r.why) else ""
+  let is_copied = FileSystem.write(near, copy, .visible, how, &r.why)
+  let there = Promises.at(&r, "there")
+  said.count = 0
+  let is_near = is_copied and run(&r, near, ["--here"], there, &said) == 0
+  let whole = r.program.environment.whole_path(there, &r.program.room, &r.why) else "?"
+  Promises.hold(&r, "a path is meant from here, and the folder is for the program", is_near and said.used() == whole)
+  // Nobody finds a program in the folder that this one stands in by its name alone.
+  let mark = if Environment.is_windows() then ";" else ":"
+  let near_by = if Paths.is_whole(r.folder) then "." else r.folder
+  let folders = r.program.room.joined([mark, near_by, mark, mark, "."])
+  let is_found = FileSystem.find_program("own", folders, &r.program.room, &r.why) != none
+  Promises.hold(&r, "a search passes by the folder that this is", not is_found and Promises.was(&r, .absent))
+}
+
+positional fn try_talk(r: &Promises.Run) {
+  let c = stack(Children.Child)
+  let to = stack([u8; 16])
+  Promises.hold(&r, "one to talk with starts", is_started(&r, &c, ["--repeats"]))
+  let is_same = runs(c.process) and c.process != Children.own() and Children.ended(&c, 0) == none
+  Promises.hold(&r, "it is a process with a number and a beginning", is_same)
+  // Windows takes three numbers behind it for the same.
+  let is_alone = not Environment.is_windows() or Children.at(sat(c.process.number + 1)) == none
+  Promises.hold(&r, "no other number is it", is_alone and Children.at(0) == none)
+  for text in stack(["one", "another"]) {
+    let is_said = Children.send(&c, text, &r.why)
+    var count: u64 = 0
+    while count < length(text) bound 16 {
+      let some = Children.read(&c, &to[min(count, 16)..], &r.why) else 0
+      if some == 0 { break }
+      sat(count += some)
+    }
+    let answer: [u8] = to[0..count] else ""
+    Promises.hold(&r, "it answers", is_said and answer == text)
+  }
+  Children.close_input(&c)
+  Promises.hold(&r, "it hears the end", Children.ended(&c, 60000) == Children.End(code = 4))
+  Promises.hold(&r, "and says no more", Children.read(&c, to, &r.why) == 0 and Children.ended(&c, 0) != none)
+  Children.close(&c)
+  Promises.hold(&r, "its number is nobody's", is_gone(c.process))
+  let _ = is_started(&r, &c, ["--ends", "0"])
+  let _ = Children.ended(&c, 60000)
+  // On Linux this would end the program that writes.
+  let is_sent = Children.send(&c, letters, &r.why)
+  Promises.hold(&r, "one that is gone hears nothing, and this goes on", not is_sent and Promises.was(&r, .closed))
+  Children.close(&c)
+}
+
+positional fn try_ends(r: &Promises.Run) {
+  let c = stack(Children.Child)
+  let is_windows = Environment.is_windows()
+  let _ = is_started(&r, &c, ["--stays"])
+  Promises.hold(&r, "one that stays has no end", Children.ended(&c, 50) == none)
+  let end = Children.end(&c)
+  let killed = if is_windows then Children.End(code = 1) else Children.End(code = 137, signal = 9)
+  Promises.hold(&r, "until somebody ends it", end == killed and Children.ended(&c, 0) == killed and is_gone(c.process))
+  Children.close(&c)
+  let _ = is_started(&r, &c, ["--faults"])
+  let fault = Children.ended(&c, 60000) else Children.End()
+  let told_as = if is_windows then Children.End(code = 0xC0000005) else Children.End(code = 139, signal = 11)
+  Promises.hold(&r, "one with a fault says so", fault == told_as)
+  Children.close(&c)
+  let _ = is_started(&r, &c, ["--stays"])
+  let other = Children.Process(number = c.process.number, started = c.process.started ^ 1)
+  Promises.hold(&r, "a process of another time is left alone", Children.end_process(other) and runs(c.process))
+  Promises.hold(&r, "and the same one is ended", Children.end_process(c.process) and is_gone(c.process))
+  Promises.hold(&r, "which its starter sees", Children.ended(&c, 5000) == killed)
+  Children.close(&c)
+  let errors = Promises.at(&r, "errors")
+  let said = stack(Lists.List(u8))
+  let is_run = run(&r, own(&r), ["--errors", errors], "", &said) == 0
+  Promises.hold(&r, "what goes to standard error goes to a log", is_run and Promises.has(&r, "errors", "a fault"))
+  Promises.hold(&r, "and nowhere else", said.count == 0)
+}
+
+// Who ends with whom.
+positional fn try_trees(r: &Promises.Run) {
+  let c = stack(Children.Child)
+  let _ = is_started(&r, &c, ["--keeps", Promises.at(&r, "below")])
+  let below = heard_of(&r, "below")
+  Promises.hold(&r, "a program starts one that goes on by itself", runs(below.process) and not below.is_apart)
+  // Another one beside it is no part of it.
+  let beside = stack(Children.Child)
+  let _ = is_started(&r, &beside, ["--stays"])
+  let _ = Children.end(&c)
+  Promises.hold(&r, "all below a program end with it", not runs(below.process) and not runs(c.process))
+  Promises.hold(&r, "and none beside it", runs(beside.process))
+  Children.close(&c)
+  Children.close(&beside)
+
+  let said = stack(Lists.List(u8))
+  let from = Time.now()
+  let code = run(&r, own(&r), ["--leaves", Promises.at(&r, "left")], "", &said)
+  let left = heard_of(&r, "left")
+  let took = sat(Time.now() - from)
+  Promises.hold(&r, "what a program leaves goes on", code == 0 and runs(left.process) and left.is_apart)
+  Promises.hold(&r, "and nobody waits for it", took < 20 * Time.second)
+  Promises.hold(
+    &r,
+    "until somebody ends it by its number",
+    Children.end_process(left.process) and is_gone(left.process),
+  )
+
+  // The end of the one in the middle, by force.
+  let order = Children.Order(path = own(&r))
+  let family = Children.detach(order, ["--family", Promises.at(&r, "deep")], &r.why) else Children.Detached()
+  let deep = heard_of(&r, "deep")
+  Promises.hold(&r, "one goes on beside this program", runs(family.process) and runs(deep.process))
+  Promises.hold(&r, "and all below it end with it", Children.end_process(family.process) and is_gone(deep.process))
+}
+
+positional fn try_locks(r: &Promises.Run) {
+  let path = Promises.at(&r, "lock")
+  let one = stack(FileSystem.File)
+  let other = stack(FileSystem.File)
+  let is_mine = FileSystem.lock(&one, path, 0, &r.why)
+  let from = Time.now()
+  let is_twice = FileSystem.lock(&other, path, 100, &r.why)
+  let took = sat(Time.now() - from)
+  Promises.hold(&r, "a lock is for one", is_mine and not is_twice and Promises.was(&r, .held))
+  Promises.hold(&r, "and the next one waits as long as he wants", took >= 90000000)
+  let _ = FileSystem.close(&one, &r.why)
+  let to = stack([u8; 16])
+  let c = stack(Children.Child)
+  let _ = is_started(&r, &c, ["--locks", path])
+  let count = Children.read(&c, to, &r.why) else 0
+  let answer: [u8] = to[0..count] else ""
+  Promises.hold(&r, "it is free once it is given back", answer == "has it")
+  let is_there = FileSystem.lock(&one, path, 0, &r.why)
+  Promises.hold(&r, "another program keeps it", not is_there and Promises.was(&r, .held))
+  let _ = Children.end_process(c.process)
+  Promises.hold(
+    &r,
+    "until it ends, however",
+    FileSystem.lock(&one, path, 2000, &r.why) and FileSystem.close(&one, &r.why),
+  )
+  Children.close(&c)
+}
+
+// ---- Two threads that start programs at once
+
+const rounds: u32 = 40
+
+struct Shared { path: [u8] failed: u32 going: u32 }
+
+// How many programs of the other thread stay at a time.
+const at_a_time: u32 = 24
+
+// Starts one program behind the other, each of which stays until so many others have come.
+fn start_often(given: ptr) -> u32 {
+  let s = &view_from_pointer(&[Shared], given, 1)[0]
+  let why = stack(SystemErrors.Failure)
+  let all = stack([Children.Child; at_a_time])
+  let has = stack([bool; at_a_time])
+  var at: u32 in 0..at_a_time = 0
+  while load_acquire(u32, address(s.going)) != 0 unbounded {
+    if has[at] { Children.close(&all[at]) }
+    let order = Children.Order(path = s.path, input = .pipe, output = .pipe)
+    has[at] = Children.start(&all[at], order, ["--stays"], &why)
+    if not has[at] { let _ = atomic_add(u32, address(s.failed), 1) }
+    at = if at + 1 == at_a_time then 0 else at + 1
+  }
+  for k in 0..at_a_time { if has[k] { Children.close(&all[k]) } }
+  store_release(u32, address(s.going), 2)
+  store_release(u32, address(s.failed), s.failed | 0x80000000)
+  return 0
+}
+
+positional fn try_threads(r: &Promises.Run) {
+  let s = stack(Shared(path = own(&r), failed = 0, going = 1))
+  if Threads.start(work = address(start_often), given = address(s), stack = 1 << 20) != 0 { s.failed = 0x80000001 }
+  var late: u32 = 0
+  var kept: u32 = 0
+  let c = stack(Children.Child)
+  let f = stack(FileSystem.File)
+  let path = Promises.at(&r, "lock")
+  for _ in 0..rounds {
+    // If a program of the other thread had an end of these pipes too, this one would not hear that its input is closed,
+    // or nobody that its output is, until that one is gone.
+    if is_started(&r, &c, ["--repeats"]) {
+      Children.close_input(&c)
+      let is_right = Children.ended(&c, 2000) == Children.End(code = 4)
+      let from = Time.now()
+      let _ = Children.read(&c, stack([u8; 8]), &r.why)
+      if not is_right or sat(Time.now() - from) > 80000000 { late += 1 }
+      Children.close(&c)
+    } else {
+      late += 1
+    }
+    for _ in 0..200 {
+      if not FileSystem.lock(&f, path, 0, &r.why) { sat(kept += 1) }
+      let _ = FileSystem.close(&f, &r.why)
+    }
+  }
+  store_release(u32, address(s.going), 0)
+  while load_acquire(u32, address(s.failed)) & 0x80000000 == 0 unbounded { Time.pause(5) }
+  Promises.hold(&r, "two threads start programs", s.failed == 0x80000000)
+  Promises.hold(&r, "and none gets a pipe of the other", late == 0)
+  Promises.hold(&r, "or keeps a lock that was given back", kept == 0)
+}
+
+// Linux keeps the number of a process until somebody asks for its end. Only the one that asks here has this one above it.
+positional fn try_zombies(r: &Promises.Run) {
+  let said = stack(Lists.List(u8))
+  let number = r.program.room.decimal(Children.own().number)
+  let _ = run(&r, "/bin/ps", ["-o", "pid=", "--ppid", number], "", &said)
+  Promises.hold(&r, "nothing is left of any of them", count(for c in said.used() where c == '\n') == 1)
+}

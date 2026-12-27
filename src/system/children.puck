@@ -1,0 +1,385 @@
+/// Programs that this one starts.
+///
+///     let said = stack(Lists.List(u8))
+///     let order = Children.Order(path = clang, output = .pipe, errors = .pipe)
+///     let end = Children.run(order, ["-S", source], Children.Within(), &room, &said, &why) else { return tell(&why) }
+///     if end.code != 0 { return complain(said.used()) }
+///
+/// [run] starts a program and waits for its end. With [start] it goes on beside this one, can be talked with, and has
+/// to be closed ([close]). [detach] is for one that outlives this program.
+///
+/// ## What a program gets
+///
+/// - Its path as `FileSystem` takes one, from the folder on that this program stands in. Nothing is searched for, and
+///   never in that folder: `FileSystem.find_program` goes by `PATH`.
+/// - Each argument as it is, whatever is in it. On Windows a program gets one line and takes it apart itself. That line
+///   is written for the rules of the C library, which nearly all go by ([Parsing C command-line
+///   arguments](https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments)). `cmd.exe` has
+///   others: what comes behind its `/c` is a line of its language, where `&` and `%` do something. So a `.bat` or
+///   `.cmd`, which Windows would hand to that, is refused with `not_supported`: "To run a batch file, you must start
+///   the command interpreter"
+///   ([CreateProcessW](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessw)).
+/// - The variables of this program, and of its files and pipes only what [Order] names. Another thread can start
+///   another one meanwhile. A program without a stream of this one ([Stream.own]) has no console or terminal, so it can
+///   ask nobody for a password, and no Ctrl+C reaches it.
+///
+/// ## What goes wrong
+///
+/// - A path where nothing is says `absent`, a file that this user may not run `no_permission`, one that is no program
+///   for this system `not_supported`, and `why.path` is the folder if that is what is missing.
+/// - A program that a signal ended on Linux has that in [End.signal], and a [End.code] of 128 and the signal, as a
+///   shell says it. On Windows there are no signals: one with a fault has the code of that, as 0xC0000005.
+/// - A pipe takes some 64 KiB and then its writer waits ("If the pipe is full, then a write(2) will block",
+///   [pipe](https://man7.org/linux/man-pages/man7/pipe.7.html)). [run] reads while it waits. Whoever sends much to a
+///   program that answers much needs a thread for each of [send] and [read], or both stand still.
+///
+/// ## Who ends
+///
+/// All that a program of [run] or [start] has started belongs to it. It ends with [end], and with this program,
+/// whatever ends that. Behind a program of [run] that has ended, what it left goes on, as from a shell. On Linux this
+/// takes a process between the two, which holds the memory that this one had at the start. Nothing holds what another
+/// user runs, as behind `sudo`, or what somebody started who then ended that process by hand.
+///
+/// A page of the web starts nothing: all is refused with `not_supported`. In examples a function of the trial plays the
+/// program ([Processes](memory/processes.puck)).
+raw module Children
+import Disk
+import Lists
+import Processes
+import Services
+import Startup
+import Streams
+import Supplies
+import SystemErrors
+import Texts
+
+/// Where a stream of a program leads.
+export enum Stream {
+  nothing               /// What it reads is empty, and what it writes is gone.
+  own                   /// To the same place as that of this program. So it stays at its console.
+  file(u64)             /// To the file with this number (`FileSystem.File.number`), which stays open here.
+  pipe                  /// To this program. Output and errors that both want it come in one, as they are written.
+}
+
+/// A program that is to run, and where.
+export struct Order {
+  path: [u8] = ""
+  /// The folder that it stands in, or nothing for that of this program.
+  folder: [u8] = ""
+  input: Stream = .nothing
+  output: Stream = .nothing
+  errors: Stream = .nothing
+}
+
+/// How a program ended.
+export struct End { code: u32 = 0 signal: u32 = 0 }
+
+/// A process. The number alone can be that of a later one, which began at another time. That is in a unit of the
+/// system, and both can be written down and mean the same after a new start of the machine, but nothing on another one.
+export struct Process { number: u32 = 0 started: u64 = 0 }
+
+/// How much a program of [run] may take.
+export struct Within {
+  milliseconds: u32 = greatest(u32)   /// The greatest number stands for no limit.
+  bytes: u32 = 1 << 30                /// How much it may say.
+}
+
+/// A program that goes on beside this one. Leave it where it is.
+export struct Child {
+  process: Process
+  running: Services.Running
+  path: [u8]
+  is_over: bool
+  over: End
+}
+
+/// A program that outlives this one, if it [is_apart]. Else something ends it with this one: a job of Windows that lets
+/// nobody out, as some shells have it, or the end of a program that has this one from [start].
+export struct Detached { process: Process = Process() is_apart: bool = false }
+
+// ---- Refusals
+
+fn is_windows() -> bool { return Startup.rules() == .windows }
+
+positional fn kind_from(code: u32) -> SystemErrors.Kind { return SystemErrors.kind_of(code, is_windows()) }
+
+positional fn refused(why: &SystemErrors.Failure, code: u32, path: [u8]) -> bool {
+  why = SystemErrors.Failure(kind = kind_from(code), code = code, is_windows = is_windows(), path = path)
+  return false
+}
+
+positional fn refuse(why: &SystemErrors.Failure, kind: SystemErrors.Kind, path: [u8]) -> bool {
+  why = SystemErrors.Failure(kind = kind, path = path)
+  return false
+}
+
+// The number of [stream] for the system, where [which] is the one of this program.
+positional fn number_of(stream: Stream, which: Services.Standard) -> u64 {
+  return match stream {
+    nothing { 0 }
+    own { Streams.standard(which = which) }
+    file(number) { number }
+    pipe { Services.piped }
+  }
+}
+
+// Whether Windows would hand [path] to `cmd.exe`. It also takes a name with dots and blanks behind it for one.
+positional fn is_batch(path: [u8]) -> bool {
+  var end = length(path)
+  while end > 0 and ((path[end - 1] else 'x') == '.' or (path[end - 1] else 'x') == ' ') bound greatest(u32) {
+    end -= 1
+  }
+  let last = path[sat(end - 4)..end] else ""
+  let own = stack([u8; 4])
+  for i in 0..min(length(last), 4) { own[i] = Texts.lowercase(c = last[i]) }
+  return own == ".bat" or own == ".cmd"
+}
+
+example {
+  is_batch("a/b.CMD")
+      and is_batch(".bat")
+      and is_batch("a.bat. .")
+      and not is_batch("a.bat.exe")
+      and not is_batch("bat")
+  not is_batch("") and not is_batch("...")
+}
+
+// How long a program waits that somebody still writes: half a second. Another thread that starts something has a copy of
+// all files that are open for a moment ("ETXTBSY", [execve](https://man7.org/linux/man-pages/man2/execve.2.html)), and
+// some programs look into each new file.
+const waits: u32 = 50
+const pause: u32 = 10
+
+positional fn launch_of(order: Order, arguments: [[u8]], is_loose: bool) -> Services.Launch {
+  return Services.Launch(
+    path = order.path,
+    words = arguments,
+    folder = order.folder,
+    input = number_of(order.input, .input),
+    output = number_of(order.output, .output),
+    errors = number_of(order.errors, .error),
+    shares_console = order.input == .own or order.output == .own or order.errors == .own,
+    is_loose = is_loose,
+  )
+}
+
+// Has [does] start what [order] says, and says why it did not.
+fn launched(order: Order, why: &SystemErrors.Failure, does: fn() -> u32) -> bool {
+  if is_windows() and is_batch(order.path) { return refuse(&why, .not_supported, order.path) }
+  var code: u32 = 0
+  for nth in 0..=waits {
+    code = does()
+    if code == 0 { return true }
+    if kind_from(code) != .held or nth == waits { break }
+    Startup.pause(milliseconds = pause)
+  }
+  // No system says which of the two paths it means.
+  if order.folder != "" {
+    let there = Disk.kind_of(path = order.folder, follows = true)
+    if there.code != 0 { return refused(&why, there.code, order.folder) }
+    if there.value != u32(Services.Kind.folder) { return refuse(&why, .is_no_folder, order.folder) }
+  }
+  return refused(&why, code, order.path)
+}
+
+// ---- One that goes on beside this program
+
+/// Starts [order] with [arguments] as [c]. Behind `true` a [close] has to follow, also if the program has ended.
+export positional fn start(c: &Child, order: Order, arguments: [[u8]], why: &SystemErrors.Failure) -> bool {
+  return begun(&c, order, arguments, false, &why)
+}
+
+positional fn begun(c: &Child, order: Order, arguments: [[u8]], is_loose: bool, why: &SystemErrors.Failure) -> bool {
+  let new = stack(Child)
+  c = new
+  c.path = order.path
+  let what = stack(launch_of(order, arguments, is_loose))
+  if not launched(order = order, why = &why, does = () { Processes.start(what = &what, to = &c.running) }) {
+    return false
+  }
+  c.process = Process(number = c.running.process, started = c.running.began)
+  return true
+}
+
+/// Returns how [c] ended, or `none` if it still runs behind so many [milliseconds]. What it started may go on.
+export positional fn ended(c: &Child, milliseconds: u32) -> End? {
+  if not c.is_over {
+    let own = Processes.wait(running = &c.running, milliseconds = milliseconds)
+    if not own.is_over { return none }
+    c.is_over = true
+    c.over = End(code = own.code, signal = own.signal)
+  }
+  return c.over
+}
+
+/// Ends [c] and all that it started, and returns how it ended. The code is 1 on Windows if this ended it, and 137 on
+/// Linux. What it said before can still be read.
+export positional fn end(c: &Child) -> End {
+  // One that ended by itself just now keeps its own code.
+  let _ = ended(&c, 0)
+  let _ = Processes.end_all(running = &c.running)
+  // Nothing outlives that but what no user can end. Such a thing has no end to tell.
+  return ended(&c, 1000) else End(code = greatest(u32))
+}
+
+/// Does [end], and gives back all that [c] took with the pipes. No thread may read or send any more.
+export positional fn close(c: &Child) {
+  let _ = Processes.end_all(running = &c.running)
+  give_back(&c)
+}
+
+positional fn give_back(c: &Child) {
+  Processes.let_go(running = &c.running)
+  close_input(&c)
+  Processes.close(pipe = c.running.output)
+  c.running.output = 0
+}
+
+/// Sends all of [bytes] to [c], whose input is a pipe. It waits as long as the program does not read. `closed` says
+/// that it reads no more.
+export positional fn send(c: &Child, bytes: [u8], why: &SystemErrors.Failure) -> bool {
+  if c.running.input == 0 { return bytes == "" or refuse(&why, .closed, c.path) }
+  var rest = bytes
+  while rest != "" unbounded {
+    let one = Processes.write(pipe = c.running.input, bytes = rest)
+    if one.code != 0 and kind_from(one.code) == .broken_off { continue }
+    if one.code != 0 or one.value == 0 {
+      let _ = refused(&why, one.code, c.path)
+      why.left = .unknown
+      return false
+    }
+    rest = rest[one.value..] else ""
+  }
+  return true
+}
+
+/// Tells [c] that nothing more comes.
+export positional fn close_input(c: &Child) {
+  Processes.close(pipe = c.running.input)
+  c.running.input = 0
+}
+
+/// Reads what [c] says into [to], and waits for the first of it. Returns how many bytes came, and 0 at the end. That
+/// comes once all have closed the pipe that have it, also what the program started.
+export positional fn read(c: &Child, to: &[u8], why: &SystemErrors.Failure) -> u64? {
+  if c.running.output == 0 { return 0 }
+  while true unbounded {
+    let one = Processes.read(pipe = c.running.output, to = &to)
+    if one.code == 0 { return one.value }
+    if kind_from(one.code) == .broken_off { continue }
+    let _ = refused(&why, one.code, c.path)
+    break
+  }
+  return none
+}
+
+// ---- One that is waited for
+
+/// Starts [order] with [arguments], puts what it writes to its pipe behind [said], and returns how it ended. If it
+/// takes or says more than [within] it is ended with all that it started, and this returns `none` with `late` or
+/// `too_large`. Then [said] has what came until then.
+///
+/// It waits for the program and not for what that left behind, which goes on and can still hold the pipe.
+export positional fn run(
+  order: Order,
+  arguments: [[u8]],
+  within: Within,
+  room: &Supplies.Supply,
+  said: &Lists.List(u8),
+  why: &SystemErrors.Failure,
+) -> End? {
+  let c = stack(Child)
+  if not begun(&c, order, arguments, true, &why) { return none }
+  close_input(&c)
+  let until = sat(Startup.now() + u64(within.milliseconds) * 1000000)
+  let is_heard = hears(&c, until, within, &room, &said, &why)
+  let own: End? = if is_heard then ended(&c, left_until(until, within)) else none
+  if own == none {
+    if is_heard { let _ = refuse(&why, .late, order.path) }
+    why.left = .unknown
+    let _ = Processes.end_all(running = &c.running)
+  }
+  give_back(&c)
+  return own
+}
+
+// The milliseconds that are left until then.
+positional fn left_until(until: u64, within: Within) -> u32 {
+  if within.milliseconds == greatest(u32) { return within.milliseconds }
+  return u32(min(sat(until - Startup.now()) / 1000000, greatest(u32) - 1))
+}
+
+// Reads until the pipe or the program ends. Returns `false` if the program has to be ended.
+positional fn hears(
+  c: &Child,
+  until: u64,
+  within: Within,
+  room: &Supplies.Supply,
+  said: &Lists.List(u8),
+  why: &SystemErrors.Failure,
+) -> bool {
+  let bytes = stack([u8; 65536])
+  let from = said.count
+  while c.running.output != 0 unbounded {
+    let is_there = Processes.ready(running = &c.running, milliseconds = left_until(until, within))
+    if is_there.code != 0 { return refused(&why, is_there.code, c.path) }
+    if is_there.value == 0 { return refuse(&why, .late, c.path) }
+    if is_there.value == 2 { return true }
+    let count = read(&c, bytes, &why) else { return false }
+    if count == 0 { return true }
+    let some: [u8] = bytes[0..count] else ""
+    if sat(said.count - from) + length(some) > within.bytes { return refuse(&why, .too_large, c.path) }
+    room.push_all(&said, some)
+    if room.short { return refuse(&why, .no_memory, c.path) }
+    // One that never stops to say something is late too.
+    if within.milliseconds != greatest(u32) and Startup.now() >= until { return refuse(&why, .late, c.path) }
+  }
+  return true
+}
+
+// ---- One that outlives this program
+
+/// Starts [order] with [arguments] so that it goes on when this program ends. It can have no pipe, and has no console
+/// or terminal.
+export positional fn detach(order: Order, arguments: [[u8]], why: &SystemErrors.Failure) -> Detached? {
+  let what = stack(launch_of(order, arguments, false))
+  for one in stack([order.input, order.output, order.errors]) {
+    if one == .pipe {
+      let _ = refuse(&why, .not_supported, order.path)
+      return none
+    }
+  }
+  let running = stack(Services.Running)
+  let is_apart = stack([false])
+  if not launched(order = order, why = &why, does = () {
+    let made = Processes.detach(what = &what, to = &running)
+    is_apart[0] = made.value == 1
+    made.code
+  }) {
+    return none
+  }
+  return Detached(process = Process(number = running.process, started = running.began), is_apart = is_apart[0])
+}
+
+// ---- Processes by their numbers
+
+/// Returns this program itself.
+export fn own() -> Process {
+  let number = Processes.own()
+  return Process(number = number, started = Processes.began(process = number).value)
+}
+
+/// Returns the process that has this [number] now, or `none` if none runs with it. A process that somebody wrote down
+/// still runs if this gives the same one.
+export positional fn at(number: u32) -> Process? {
+  let own = Processes.began(process = number)
+  if own.code != 0 { return none }
+  return Process(number = number, started = own.value)
+}
+
+/// Ends [process], and nothing that it started. Returns whether it is gone, also if it was before. A later one that has
+/// its number stays.
+export positional fn end_process(process: Process) -> bool {
+  let code = Processes.end_one(process = process.number, began = process.started)
+  return code == 0 or kind_from(code) == .absent
+}

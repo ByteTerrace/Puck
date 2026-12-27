@@ -4,7 +4,7 @@
 /// and the results that we do not take. Returns 1 if something differs, and 2 if it could not compare.
 ///
 /// The sources are what is installed here: NuGet's cache, clang and the SDK of Vulkan. The tool fetches nothing.
-raw module Foreign takes Arenas, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Headers, Memory, Metadata, Models, Os, Ours, Pages, Pairs, Phrases, Program, Services, Startup, Streams, Threads
+raw module Foreign takes Arenas, Bytes, Children, Console, Disk, Environment, Headers, Memory, Metadata, Models, Ours, Pages, Pairs, Phrases, Processes, Program, Services, Startup, Streams, Threads
 import Console
 import Environment
 import FileSystem
@@ -12,7 +12,6 @@ import Headers
 import Lists
 import Metadata
 import Models
-import Os
 import Ours
 import Pairs
 import Paths
@@ -29,8 +28,6 @@ entry(start: ptr) -> u32 { return Program.run(work = address(command), start = s
 enum Weight { differs sign open same ignored }
 
 const weights: [Weight] = [.differs, .sign, .open, .same, .ignored]
-
-const is_windows: bool = Os.system == "win"
 
 struct Finding { weight: Weight = .open at: [u8] = "" said: [u8] = "" }
 
@@ -69,7 +66,7 @@ positional fn compared(m: &Program.Program, why: &SystemErrors.Failure) -> u32 {
   }
   let w = stack(Work)
   if not Pairs.read(&m, text, &w.pairs) { return 2 }
-  var linux: [u8] = if is_windows then "" else "/"
+  var linux: [u8] = if Environment.is_windows() then "" else "/"
   var is_all = false
   let given = stack(Lists.List(Environment.Argument))
   if not m.environment.arguments(&m.room, &given, &why) { return 2 }
@@ -199,7 +196,7 @@ positional fn newest(m: &Program.Program, package: [u8], file: [u8]) -> [u8] {
 
 positional fn read_metadata(m: &Program.Program, wanted: &Models.Wanted, s: &Models.Model) -> bool {
   let said = Phrases.variable(&m, "NUGET_PACKAGES")
-  let own = Phrases.variable(&m, if is_windows then "USERPROFILE" else "HOME")
+  let own = Phrases.variable(&m, if Environment.is_windows() then "USERPROFILE" else "HOME")
   let cache = if said != "" then said else m.room.joined([own, "/.nuget/packages"])
   let d = stack(Metadata.Metadata)
   for part in packages {
@@ -227,7 +224,7 @@ positional fn clang_path(m: &Program.Program) -> [u8] {
   let folders = Phrases.variable(&m, "PATH")
   if let path = FileSystem.find_program("clang", folders, &m.room, stack(SystemErrors.Failure)) { return path }
   let usual = m.room.joined([Phrases.variable(&m, "ProgramFiles"), "/LLVM/bin/clang.exe"])
-  return if is_windows and Phrases.is_file(usual) then usual else ""
+  return if Environment.is_windows() and Phrases.is_file(usual) then usual else ""
 }
 
 // The folder of Vulkan's headers, or an empty text where they are the system's or absent.
@@ -235,7 +232,7 @@ positional fn vulkan_path(m: &Program.Program) -> [u8] {
   let all = stack(Lists.List(Phrases.Phrase))
   let sdk = Phrases.variable(&m, "VULKAN_SDK")
   if sdk != "" { m.room.push(&all, Phrases.Phrase(text = sdk)) }
-  if sdk == "" and is_windows and not Phrases.folders_in(&m, "C:/VulkanSDK", &all) { return "" }
+  if sdk == "" and Environment.is_windows() and not Phrases.folders_in(&m, "C:/VulkanSDK", &all) { return "" }
   var found: [u8] = ""
   for one in all.used() {
     for inside in insides {
@@ -258,7 +255,7 @@ positional fn read_headers(
   c.path = clang_path(&m)
   c.folder = m.room.joined([home, "/out/bindings"])
   let is_for_windows = headers.system == "windows"
-  if c.path == "" or (if is_for_windows then not is_windows else linux == "") { return true }
+  if c.path == "" or (if is_for_windows then not Environment.is_windows() else linux == "") { return true }
   if is_for_windows {
     option(&m, &c, "--target=x86_64-pc-windows-msvc")
   } else {
@@ -291,7 +288,7 @@ positional fn read_headers(
 }
 
 positional fn option(m: &Program.Program, c: &Headers.Clang, text: [u8]) {
-  m.room.push(&c.options, Phrases.Phrase(text = text))
+  m.room.push(&c.options, text)
 }
 
 // ---- The comparison

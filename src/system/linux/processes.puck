@@ -1,0 +1,703 @@
+/// Other programs of Linux ([Services.Processes]).
+///
+/// Between this process and a program that [start] begins there is a keeper: a copy of this process that does nothing
+/// but wait. All that the program starts and leaves falls to it ("A subreaper fulfills the role of init(1) for its
+/// descendant processes",
+/// [PR_SET_CHILD_SUBREAPER](https://man7.org/linux/man-pages/man2/PR_SET_CHILD_SUBREAPER.2const.html)), so it finds
+/// each of them whatever session or group that went to, and no zombie stays. It holds the end of a pipe that ends with
+/// this process. Then it ends them all. `PR_SET_PDEATHSIG` alone would go by the thread that started the program, and
+/// reach nothing below that. The keeper keeps the memory that this process had then as long as the program runs.
+///
+/// Other threads may hold locks when a process is copied, and nobody in the copy gives them back: "the child can safely
+/// call only async-signal-safe functions until such time as it calls execve"
+/// ([fork](https://man7.org/linux/man-pages/man2/fork.2.html)). So all memory is made before, and what follows only
+/// calls the system.
+raw module Processes
+import Services
+import Startup
+import Texts
+import Views
+
+foreign sysv "libc.so.6" {
+  fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
+  fn c_malloc(bytes: u64) -> ptr as "malloc" version "GLIBC_2.2.5"
+  fn c_free(at: ptr) as "free" version "GLIBC_2.2.5"
+  fn c_pipe2(ends: ptr, flags: i32) -> i32 as "pipe2" version "GLIBC_2.9"
+  fn c_fork() -> i32 as "fork" version "GLIBC_2.2.5"
+  fn c_execv(path: ptr, words: ptr) -> i32 as "execv" version "GLIBC_2.2.5"
+  fn c_exit_now(code: i32) as "_exit" version "GLIBC_2.2.5"
+  fn c_waitpid(process: i32, status: ptr, options: i32) -> i32 as "waitpid" version "GLIBC_2.2.5"
+  fn c_kill(process: i32, signal: i32) -> i32 as "kill" version "GLIBC_2.2.5"
+  fn c_dup2(from: i32, to: i32) -> i32 as "dup2" version "GLIBC_2.2.5"
+  fn c_fcntl(fd: i32, command: i32, ...) -> i32 as "fcntl" version "GLIBC_2.2.5"
+  fn c_getcwd(to: ptr, size: u64) -> ptr as "getcwd" version "GLIBC_2.2.5"
+  fn c_chdir(path: ptr) -> i32 as "chdir" version "GLIBC_2.2.5"
+  fn c_open(path: ptr, flags: i32, ...) -> i32 as "open" version "GLIBC_2.2.5"
+  fn c_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+  fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
+  fn c_close(fd: i32) -> i32 as "close" version "GLIBC_2.2.5"
+  fn c_poll(all: ptr, count: u64, milliseconds: i32) -> i32 as "poll" version "GLIBC_2.2.5"
+  fn c_setsid() -> i32 as "setsid" version "GLIBC_2.2.5"
+  fn c_getpid() -> i32 as "getpid" version "GLIBC_2.2.5"
+  fn c_getppid() -> i32 as "getppid" version "GLIBC_2.2.5"
+  fn c_prctl(option: i32, ...) -> i32 as "prctl" version "GLIBC_2.2.5"
+  fn c_sigaction(signal: i32, new: ptr, was: ptr) -> i32 as "sigaction" version "GLIBC_2.2.5"
+  fn c_sigmask(how: i32, new: ptr, was: ptr) -> i32 as "pthread_sigmask" version "GLIBC_2.32"
+  fn c_sigpending(to: ptr) -> i32 as "sigpending" version "GLIBC_2.2.5"
+  fn c_sigtimedwait(set: ptr, told: ptr, time: ptr) -> i32 as "sigtimedwait" version "GLIBC_2.2.5"
+  fn c_signalfd(fd: i32, set: ptr, flags: i32) -> i32 as "signalfd" version "GLIBC_2.7"
+  fn c_getdents(fd: i32, to: ptr, count: u64) -> i64 as "getdents64" version "GLIBC_2.30"
+  fn c_syscall(number: i64, ...) -> i64 as "syscall" version "GLIBC_2.2.5"
+}
+
+const holds: Services.Processes = Services.Processes(
+  start = start,
+  wait = wait,
+  end_all = end_all,
+  let_go = let_go,
+  detach = detach,
+  own = own,
+  began = began,
+  end_one = end_one,
+  ready = ready,
+  read = read,
+  write = write,
+  close = close,
+)
+
+const is_missing: u32 = 2
+const no_process: u32 = 3
+const broken_off: u32 = 4
+const no_memory: u32 = 12
+const not_there: u32 = 32      // EPIPE
+const too_long: u32 = 36
+const no_name: u32 = 84
+const is_late: u32 = 110
+
+// These have the same numbers on every processor.
+const pidfd_send_signal: i64 = 424
+const pidfd_open: i64 = 434
+const close_range: i64 = 436
+
+const nothing: i32 = -1      // No descriptor.
+const kill: i32 = 9
+const no_reader: i32 = 13      // SIGPIPE
+const of_child: i32 = 17       // SIGCHLD
+const ends_with_exec: i32 = 0x80000      // O_CLOEXEC, and the same for a pipe and a signalfd.
+
+fn said() -> u32 {
+  let code = u32(load(i32, c_errno()) & 0x7FFFFFFF)
+  return if code == 0 then 5 else code
+}
+
+positional fn told(done: i32) -> u32 { return if done == 0 then 0 else said() }
+
+fn fd(of: u64) -> i32 { return wrap(of - 1) & 0x7FFFFFFF }
+
+fn number_of(descriptor: i32) -> u64 { return u64(max(descriptor, 0)) + 1 }
+
+fn drop(descriptor: i32) { if descriptor >= 0 { let _ = c_close(fd = descriptor) } }
+
+// Makes a pipe whose ends no program gets by itself and which lie behind the first three descriptors, since those are
+// what a program is given.
+fn pipe_to(ends: &[i32; 2]) -> u32 {
+  ends[0] = -1
+  ends[1] = -1
+  let made = stack([nothing, nothing])
+  if c_pipe2(ends = address(made), flags = ends_with_exec) != 0 { return said() }
+  var code: u32 = 0
+  for i in 0..2 {
+    ends[i] = if made[i] > 2 then made[i] else c_fcntl(made[i], 1030, 3)      // F_DUPFD_CLOEXEC
+    if ends[i] < 0 { code = said() }
+    if made[i] <= 2 { drop(descriptor = made[i]) }
+  }
+  if code != 0 { drop_both(ends = &ends) }
+  return code
+}
+
+fn drop_both(ends: &[i32; 2]) {
+  drop(descriptor = ends[0])
+  drop(descriptor = ends[1])
+}
+
+// ---- What a program is started with
+
+// All of it lies behind the address [at], which [c_free] takes.
+struct Words { code: u32 = 0 at: ptr = null path: ptr = null words: ptr = null folder: ptr = null }
+
+const longest: u32 = 4096      // PATH_MAX
+
+fn laid_out(what: &Services.Launch) -> Words {
+  let is_whole = all(for c in what.path { c != '\0' })
+      and all(for c in what.folder { c != '\0' })
+      and all(for word in what.words { all(for c in word { c != '\0' }) })
+  if not is_whole or what.path == "" { return Words(code = no_name) }
+  let count = length(what.words)
+  var bytes: u64 = longest + 3      // Before the path, and three signs behind parts.
+  sat(bytes += length(what.path))
+  sat(bytes += length(what.folder))
+  for word in what.words {
+    sat(bytes += length(word))
+    sat(bytes += 1)
+  }
+  // Linux takes no more anywhere near that.
+  if bytes > 1 << 30 or count > 1 << 24 { return Words(code = 7) }      // E2BIG
+  let at = c_malloc(bytes = 8 * (count + 2) + bytes)
+  if at == null { return Words(code = no_memory) }
+  let words = view_from_pointer(&[ptr], at, count + 2)
+  let all = view_from_pointer(&[u8], at + 8 * (count + 2), bytes)
+  var from: u64 = 0
+  // The path is meant from where this process stands, and not from [Services.Launch.folder].
+  if what.folder != "" and (what.path[0] else '/') != '/' {
+    if c_getcwd(to = address(all), size = longest) == null {
+      let code = said()
+      c_free(at = at)
+      return Words(code = if code == 34 then too_long else code)
+    }
+    from = first_position(for c in all where c == '\0') else 0
+    all[from] = '/' else { return Words(code = too_long, at = at) }
+    sat(from += 1)
+  }
+  let folder = put(all = &all, from = from, text = what.path)
+  var end = put(all = &all, from = folder, text = what.folder)
+  // What a program is called is what it was started as.
+  words[0] = address(all)
+  for i in 0..count {
+    words[i + 1] = address(all) + end
+    end = put(all = &all, from = end, text = what.words[i] else "")
+  }
+  words[count + 1] = null
+  return Words(
+    at = at,
+    path = address(all),
+    words = address(words),
+    folder = if what.folder == "" then null else address(all) + folder,
+  )
+}
+
+// Puts [text] and a NUL at [from], and gives the place behind that.
+fn put(all: &[u8], from: u64, text: [u8]) -> u64 {
+  for i in 0..length(text) { all[from + i] = text[i] else { break } }
+  let end = sat(from + length(text))
+  all[end] = '\0' else { return end }
+  return end + 1
+}
+
+// ---- Copies of this process
+
+struct Mask { bits: [u64; 16] }      // `sigset_t`
+
+// Copies this process with all signals blocked, so that no handler of it runs in the copy. The mask that it had goes to
+// [was].
+fn copied(was: &Mask) -> i32 {
+  let all = stack(Mask)
+  for i in 0..16 { all.bits[i] = greatest(u64) }
+  let _ = c_sigmask(how = 2, new = address(all), was = address(was))      // SIG_SETMASK
+  let process = c_fork()
+  if process != 0 { restore(mask = &was) }
+  return process
+}
+
+// Gives the thread its mask back, and keeps what the system said last.
+fn restore(mask: &Mask) {
+  let code = load(i32, c_errno())
+  let _ = c_sigmask(how = 2, new = address(mask), was = null)
+  store(i32, c_errno(), code)
+}
+
+// What the copy does that becomes the program: it writes to [telling] why it does not, and ends. The [streams] are
+// descriptors or -1 for nothing.
+fn become(it: Words, streams: &[i32; 3], was: &Mask, telling: i32) {
+  let own = stack([nothing, nothing, nothing])
+  var is_good = true
+  for i in 0..3 {
+    let from = streams[i]
+    // Behind the first three, so that none of them is written over before it has its place.
+    own[i] = c_fcntl(if from < 0 then c_open("/dev/null", 2) else from, 1030, 3)
+    if own[i] < 0 { is_good = false }
+  }
+  for i in 0..3 { if is_good and c_dup2(from = own[i], to = i) < 0 { is_good = false } }
+  if is_good and (it.folder == null or c_chdir(path = it.folder) == 0) {
+    // A signal for which this process has a handler does here what it does by itself, and so does the one of a pipe.
+    // What is ignored stays so.
+    let as_usual = stack(152)      // `struct sigaction`
+    let action = stack(152)
+    for signal in 1..65 {
+      let is_own = c_sigaction(signal = signal, new = null, was = action) == 0 and load(u64, action) > 1
+      if is_own or signal == no_reader { let _ = c_sigaction(signal = signal, new = as_usual, was = null) }
+    }
+    // All other files close with what follows, whoever opened them (CLOSE_RANGE_CLOEXEC).
+    let _ = c_syscall(close_range, 3, u64(greatest(u32)), 4)
+    let _ = c_sigmask(how = 2, new = address(was), was = null)
+    let _ = c_execv(path = it.path, words = it.words)
+  }
+  let _ = c_write(fd = telling, bytes = c_errno(), count = 4)
+  c_exit_now(code = 127)
+}
+
+// Reads four bytes that come at once, or nothing. Gives how many.
+fn heard(from: i32, to: &[i32; 1]) -> i64 {
+  while true unbounded {
+    let count = c_read(fd = from, bytes = address(to), count = 4)
+    if count >= 0 or said() != broken_off { return count }
+  }
+  return 0
+}
+
+// The descriptor of a stream of [Services.Launch], for which [end] is that of the pipe.
+fn given(stream: u64, end: i32) -> i32 {
+  return if stream == 0 then nothing else if stream == Services.piped then end else fd(of = stream)
+}
+
+// What a keeper is called, by which [is_kept] knows it: one that ends all, and one that lets go what the program left.
+const keeps: [u8] = "puck-keeps\0"
+const waits: [u8] = "puck-waits\0"
+
+export fn start(what: &Services.Launch, to: &Services.Running) -> u32 {
+  to = Services.Running()
+  let it = laid_out(what = &what)
+  if it.code != 0 {
+    if it.at != null { c_free(at = it.at) }
+    return it.code
+  }
+  let input = stack([nothing, nothing])
+  let output = stack([nothing, nothing])
+  let control = stack([nothing, nothing])
+  let status = stack([nothing, nothing])
+  let telling = stack([nothing, nothing])
+  var code = pipe_to(ends = control)
+  if code == 0 { code = pipe_to(ends = status) }
+  if code == 0 { code = pipe_to(ends = telling) }
+  if code == 0 and what.input == Services.piped { code = pipe_to(ends = input) }
+  if code == 0 and (what.output == Services.piped or what.errors == Services.piped) { code = pipe_to(ends = output) }
+  if code == 0 {
+    let own = stack([
+      given(stream = what.input, end = input[0]),
+      given(stream = what.output, end = output[1]),
+      given(stream = what.errors, end = output[1])
+    ])
+    code = begun(what = &what, it = it, streams = own, control = control, status = status, telling = telling, to = &to)
+  }
+  c_free(at = it.at)
+  drop(descriptor = input[0])
+  drop(descriptor = output[1])
+  drop(descriptor = control[0])
+  drop(descriptor = status[1])
+  drop_both(ends = telling)
+  if code != 0 {
+    drop(descriptor = control[1])
+    drop(descriptor = status[0])
+    drop(descriptor = input[1])
+    drop(descriptor = output[0])
+    if to.keeper != 0 { reap(process = to.keeper) }
+    to = Services.Running()
+  } else {
+    if input[1] >= 0 { to.input = number_of(descriptor = input[1]) }
+    if output[0] >= 0 { to.output = number_of(descriptor = output[0]) }
+  }
+  return code
+}
+
+fn begun(
+  what: &Services.Launch,
+  it: Words,
+  streams: &[i32; 3],
+  control: &[i32; 2],
+  status: &[i32; 2],
+  telling: &[i32; 2],
+  to: &Services.Running,
+) -> u32 {
+  let was = stack(Mask)
+  let keeper = copied(was = &was)
+  if keeper == 0 {
+    keep(
+      it = it,
+      streams = &streams,
+      is_apart = not what.shares_console,
+      is_loose = what.is_loose,
+      was = &was,
+      control = control[0],
+      status = status[1],
+      telling = telling[1],
+    )
+  }
+  if keeper < 0 { return said() }
+  to.keeper = wrap(u32(keeper))
+  drop(descriptor = status[1])
+  status[1] = -1
+  drop(descriptor = telling[1])
+  telling[1] = -1
+  let word = stack([0i32])
+  if heard(from = status[0], to = word) != 4 { return 11 }
+  if word[0] <= 0 { return max(wrap(u32(-word[0])), 1) }
+  to.process = wrap(u32(word[0]))
+  // The end of this one comes when the program is there.
+  if heard(from = telling[0], to = word) == 4 { return max(u32(word[0] & 0x7FFFFFFF), 1) }
+  to.began = began(process = to.process).value
+  to.handle = number_of(descriptor = status[0])
+  to.group = number_of(descriptor = control[1])
+  return 0
+}
+
+fn reap(process: u32) {
+  while c_waitpid(process = wrap(i32(process)), status = null, options = 0) < 0 unbounded {
+    if said() != broken_off { return }
+  }
+}
+
+// ---- The keeper
+
+struct Polled { fd: i32 wants: u16 = 1 got: u16 = 0 }      // POLLIN
+
+// What the keeper does until it ends: it starts the program, tells [status] its number and then how it ended, and does
+// what comes on [control]: `l` lets all go on, and anything else and the end of the pipe ends them.
+fn keep(
+  it: Words,
+  streams: &[i32; 3],
+  is_apart: bool,
+  is_loose: bool,
+  was: &Mask,
+  control: i32,
+  status: i32,
+  telling: i32,
+) {
+  let own = c_getpid()
+  // PR_SET_CHILD_SUBREAPER and PR_SET_NAME
+  let _ = c_prctl(36, 1, 0, 0, 0)
+  let _ = c_prctl(15, address(if is_loose then waits else keeps), 0, 0, 0)
+  // If this process ignored it, nobody could wait for a child.
+  let as_usual = stack(152)
+  let _ = c_sigaction(signal = of_child, new = as_usual, was = null)
+  let set = stack(Mask)
+  set.bits[0] = 1 << (of_child - 1)
+  let bell = c_signalfd(fd = -1, set = address(set), flags = ends_with_exec)
+  let program = if bell < 0 then -1 else c_fork()
+  if program == 0 {
+    // A session of its own has no terminal, where it could ask somebody something.
+    if is_apart { let _ = c_setsid() }
+    // PR_SET_PDEATHSIG: the keeper has one thread.
+    let _ = c_prctl(1, kill, 0, 0, 0)
+    if c_getppid() != own { c_exit_now(code = 127) }
+    become(it = it, streams = streams, was = &was, telling = telling)
+  }
+  let word = stack([if program < 0 then wrap(-i32(said() & 0x7FFFFFFF)) else program])
+  close_all_but(kept = stack([control, status, bell]))
+  let _ = c_write(fd = status, bytes = address(word), count = 4)
+  if program < 0 { c_exit_now(code = 1) }
+  let all = stack([Polled(fd = control), Polled(fd = bell)])
+  while true unbounded {
+    let _ = reap_all(program = program, status = status)
+    all[0].got = 0
+    all[1].got = 0
+    if c_poll(all = address(all), count = 2, milliseconds = -1) < 0 { continue }
+    if all[1].got != 0 { let _ = c_read(fd = bell, bytes = stack(128), count = 128) }
+    if all[0].got == 0 { continue }
+    let wish = stack([0u8])
+    if c_read(fd = control, bytes = address(wish), count = 1) == 1 and wish[0] == 'l' { c_exit_now(code = 0) }
+    c_exit_now(code = if are_gone(own = own, program = program, status = status) then 0 else 1)
+  }
+}
+
+// Closes all descriptors but these three.
+fn close_all_but(kept: &[i32; 3]) {
+  for i in 1..3 {
+    for k in 0..i { if kept[k] > kept[i] { let one = kept[k] kept[k] = kept[i] kept[i] = one } }
+  }
+  var from: i64 = 0
+  for one in kept {
+    if i64(one) > from { let _ = c_syscall(close_range, from, i64(one) - 1, 0) }
+    from = i64(one) + 1
+  }
+  let _ = c_syscall(close_range, from, u64(greatest(u32)), 0)
+}
+
+// Takes away all children that have ended, and tells [status] of the program. Returns whether others are left.
+fn reap_all(program: i32, status: i32) -> bool {
+  while true unbounded {
+    let how = stack([0i32])
+    let one = c_waitpid(process = -1, status = address(how), options = 1)      // WNOHANG
+    if one == program { let _ = c_write(fd = status, bytes = address(how), count = 4) }
+    if one <= 0 { return one == 0 }
+  }
+  return false
+}
+
+const last_wait: u32 = 5000
+const between: u32 = 2
+
+// Ends all children of the keeper [own] until there are none: what one of them had started falls to it then. Returns
+// `false` if some do not end, as those of another user.
+fn are_gone(own: i32, program: i32, status: i32) -> bool {
+  let bytes = stack([u8; 16384])
+  for _ in 0..last_wait / between {
+    let all = c_open("/proc", 0x90000)      // O_DIRECTORY
+    while true unbounded {
+      let count = c_getdents(fd = all, to = address(bytes), count = length(bytes))
+      if count <= 0 { break }
+      end_those(rows = bytes[0..count] else "", parent = wrap(u32(own)))
+    }
+    drop(descriptor = all)
+    if not reap_all(program = program, status = status) { return true }
+    let _ = c_poll(all = null, count = 0, milliseconds = i32(between))
+  }
+  return false
+}
+
+// Ends each process that the [rows] of `getdents64` name and whose parent is [parent].
+fn end_those(rows: [u8], parent: u32) {
+  var at: u64 = 0
+  while at < length(rows) bound 16384 {
+    let row = rows[at..]
+    let size = row[16..18] else { return }
+    let name = row[19..] else ""
+    let end = first_position(for c in name where c < '0' or c > '9') else 0
+    let process = u32(Texts.parse_u64(text = name[0..end]) else 0) else 0
+    if process != 0 and process <= 0x7FFFFFFF and (name[end] else 'x') == '\0' {
+      let one = stat(process = process)
+      if one.is_there and one.parent == parent { let _ = c_kill(process = i32(process), signal = kill) }
+    }
+    sat(at += max(load(u16, size), 1))
+  }
+}
+
+// ---- The program that runs
+
+// Waits until one of [all] has something, or for so long. Returns whether one has.
+fn waited(all: &[Polled], milliseconds: u32) -> bool {
+  let until = sat(Startup.now() + u64(milliseconds) * 1000000)
+  while true unbounded {
+    let left = sat(until - Startup.now()) / 1000000 + 1
+    let time: i32 = if milliseconds == greatest(u32) then -1
+        else if milliseconds == 0 then 0
+        else i32(min(left, 0x7FFFFFFF))
+    let count = c_poll(all = address(all), count = length(all), milliseconds = time)
+    if count > 0 { return true }
+    if count < 0 and said() != broken_off { return false }
+    if milliseconds != greatest(u32) and Startup.now() >= until { return false }
+  }
+  return false
+}
+
+export fn wait(running: &Services.Running, milliseconds: u32) -> Services.Ended {
+  let own = fd(of = running.handle)
+  if not waited(all = stack([Polled(fd = own)]), milliseconds = milliseconds) { return Services.Ended() }
+  let how = stack([0i32])
+  // Without a word the keeper itself was ended, and then Linux ends the program.
+  if heard(from = own, to = how) != 4 {
+    return Services.Ended(is_over = true, code = 128 + u32(kill), signal = u32(kill))
+  }
+  return ended_by(status = u32(how[0] & 0xFFFF))
+}
+
+// What the status of a process that ended says: its code, or 128 and the signal, as a shell says it.
+fn ended_by(status: u32) -> Services.Ended {
+  let signal = status & 0x7F
+  return Services.Ended(
+    is_over = true,
+    code = if signal != 0 then 128 + signal else (status >> 8) & 255,
+    signal = signal,
+  )
+}
+
+example {
+  ended_by(status = 0) == Services.Ended(is_over = true) and ended_by(status = 0x300).code == 3
+  ended_by(status = 9) == Services.Ended(is_over = true, code = 137, signal = 9)
+  // A program can end with 137 by itself.
+  ended_by(status = 137 << 8) == Services.Ended(is_over = true, code = 137)
+}
+
+export fn end_all(running: &Services.Running) -> u32 { return done(running = &running, wish = 'e') }
+
+export fn let_go(running: &Services.Running) {
+  let _ = done(running = &running, wish = 'l')
+  close(pipe = running.handle)
+  running.handle = 0
+}
+
+// Tells the keeper what is wanted, and waits for its end. A second time there is none.
+fn done(running: &Services.Running, wish: u8) -> u32 {
+  let own = running.keeper
+  if own == 0 { return 0 }
+  running.keeper = 0
+  let _ = write(pipe = running.group, bytes = stack([wish]))
+  close(pipe = running.group)
+  running.group = 0
+  let how = stack([0i32])
+  var got = c_waitpid(process = wrap(i32(own)), status = address(how), options = 0)
+  while got < 0 and said() == broken_off unbounded {
+    got = c_waitpid(process = wrap(i32(own)), status = address(how), options = 0)
+  }
+  return if how[0] == 0 then 0 else is_late
+}
+
+/// It is started twice removed, so that nobody has to wait for it. If a keeper stands above this process that ends all
+/// below it, the program falls to that one.
+export fn detach(what: &Services.Launch, to: &Services.Running) -> Services.Answer {
+  to = Services.Running()
+  let it = laid_out(what = &what)
+  if it.code != 0 {
+    if it.at != null { c_free(at = it.at) }
+    return Services.Answer(code = it.code)
+  }
+  let telling = stack([nothing, nothing])
+  var code = pipe_to(ends = telling)
+  let own = stack([nothing, nothing, nothing])
+  let streams = stack([what.input, what.output, what.errors])
+  for i in 0..3 { own[i] = given(stream = streams[i], end = nothing) }
+  let is_apart = not is_kept()
+  if code == 0 {
+    let was = stack(Mask)
+    let first = copied(was = &was)
+    if first == 0 {
+      let _ = c_setsid()
+      let second = c_fork()
+      if second != 0 { c_exit_now(code = if second < 0 then 1 else 0) }
+      let _ = c_write(fd = telling[1], bytes = address(stack([c_getpid()])), count = 4)
+      become(it = it, streams = own, was = &was, telling = telling[1])
+    }
+    if first < 0 { code = said() }
+    drop(descriptor = telling[1])
+    telling[1] = -1
+    if first > 0 { reap(process = wrap(u32(first))) }
+    let word = stack([0i32])
+    if code == 0 and heard(from = telling[0], to = word) != 4 { code = 11 }
+    to.process = u32(max(word[0], 0))
+    if code == 0 and heard(from = telling[0], to = word) == 4 { code = max(u32(word[0] & 0x7FFFFFFF), 1) }
+  }
+  drop_both(ends = telling)
+  c_free(at = it.at)
+  if code != 0 {
+    to = Services.Running()
+    return Services.Answer(code = code)
+  }
+  to.began = began(process = to.process).value
+  return Services.Answer(value = if is_apart then 1 else 0)
+}
+
+// Whether a keeper that ends all stands above this process.
+fn is_kept() -> bool {
+  var process = wrap(u32(c_getppid()))
+  while process > 1 bound 1000 {
+    let one = stat(process = process)
+    if not one.is_there { return false }
+    if one.is_keeper { return true }
+    process = one.parent
+  }
+  return false
+}
+
+// ---- By their numbers
+
+// What `/proc` says of a process.
+struct Stat { is_there: bool = false is_keeper: bool = false parent: u32 = 0 started: u64 = 0 }
+
+fn stat(process: u32) -> Stat {
+  let path = stack(Texts.Writer(to = stack([u8; 40])))
+  path.write("/proc/")
+  path.write_number(process)
+  path.write("/stat")
+  let bytes = stack([u8; 1024])
+  return stat_of(text = text_at(path = address(path.to), to = bytes))
+}
+
+// The first bytes of the small file at [path], which ends with a NUL.
+fn text_at(path: ptr, to: &[u8]) -> [u8] {
+  let file = c_open(path, ends_with_exec)
+  if file < 0 { return "" }
+  let count = c_read(fd = file, bytes = address(to), count = length(to))
+  drop(descriptor = file)
+  return to[0..count] else ""
+}
+
+// The name of the program stands in parentheses, and can hold any of them itself.
+fn stat_of(text: [u8]) -> Stat {
+  var from: u64 = 0
+  for i in 0..length(text) { if text[i] == ')' { from = i + 2 } }
+  let fields = text[from..] else ""
+  if from == 0 or fields == "" { return Stat() }
+  let state = fields[0] else 'X'
+  let name = text[(first_position(for c in text where c == '(') else 0) + 1..sat(from - 2)] else ""
+  return Stat(
+    is_there = state != 'Z' and state != 'X',
+    is_keeper = name == keeps[0..10],
+    parent = u32(min(Texts.parse_u64(text = Texts.nth_part(fields, ' ', 1)) else 0, greatest(u32))),
+    started = Texts.parse_u64(text = Texts.nth_part(fields, ' ', 19)) else 0,
+  )
+}
+
+example {
+  let one = stat_of(text = "71 (a ) b) S 7 71 71 0 -1 4194304 1 0 0 0 0 0 0 0 20 0 1 0 4242 1 1")
+  one == Stat(is_there = true, parent = 7, started = 4242)
+  stat_of(text = "71 (puck-keeps) S 7 71") == Stat(is_there = true, is_keeper = true, parent = 7)
+  not stat_of(text = "71 (a) Z 7 71").is_there and not stat_of(text = "").is_there
+}
+
+export fn own() -> u32 { return wrap(u32(c_getpid())) }
+
+/// Linux counts from its start on, so the number of that start goes into it: a record can outlive that.
+export fn began(process: u32) -> Services.Answer { return when(process = process) }
+
+fn when(process: u32) -> Services.Answer {
+  if process == 0 or process > 0x7FFFFFFF { return Services.Answer(code = no_process) }
+  let one = stat(process = process)
+  if not one.is_there { return Services.Answer(code = no_process) }
+  var all: u64 = 0
+  for c in text_at(path = "/proc/sys/kernel/random/boot_id\0", to = stack([u8; 64])) { all = hash(all, c) }
+  return Services.Answer(value = hash(all, one.started))
+}
+
+/// While this holds the process, no other one can get its number.
+export fn end_one(process: u32, began: u64) -> u32 {
+  if process == 0 or process > 0x7FFFFFFF { return no_process }
+  let held = wrap(i32(c_syscall(pidfd_open, i64(process), 0)))
+  if held < 0 { return said() }
+  let now = when(process = process)
+  var code = if now.code != 0 then now.code else if now.value != began then no_process else 0
+  if code == 0 {
+    code = if c_syscall(pidfd_send_signal, i64(held), i64(kill), null, 0) == 0 then 0 else said()
+    if code == 0 and not waited(all = stack([Polled(fd = held)]), milliseconds = last_wait) { code = is_late }
+  }
+  drop(descriptor = held)
+  return code
+}
+
+// ---- Pipes
+
+export fn ready(running: &Services.Running, milliseconds: u32) -> Services.Answer {
+  let all = stack([Polled(fd = fd(of = running.output)), Polled(fd = fd(of = running.handle))])
+  let _ = waited(all = all, milliseconds = milliseconds)
+  if all[0].got != 0 { return Services.Answer(value = 1) }
+  if all[1].got == 0 { return Services.Answer() }
+  // All that the program wrote was there before it ended.
+  let _ = waited(all = &all[0..1], milliseconds = 0)
+  return Services.Answer(value = if all[0].got != 0 then 1 else 2)
+}
+
+const at_once: u64 = 1 << 30
+
+fn counted(count: i64) -> Services.Answer {
+  return if count < 0 then Services.Answer(code = said()) else Services.Answer(value = u64(count))
+}
+
+export fn read(pipe: u64, to: &[u8]) -> Services.Answer {
+  return counted(count = c_read(fd = fd(of = pipe), bytes = address(to), count = min(length(to), at_once)))
+}
+
+/// Linux sends the thread SIGPIPE for a pipe that nobody reads, which ends the process. Only this call blocks and takes
+/// that signal, so what the process does about its own output stays as it is.
+export fn write(pipe: u64, bytes: [u8]) -> Services.Answer {
+  let set = stack(Mask)
+  set.bits[0] = 1 << (no_reader - 1)
+  let was = stack(Mask)
+  let before = stack(Mask)
+  let _ = c_sigpending(to = address(before))
+  let _ = c_sigmask(how = 0, new = address(set), was = address(was))      // SIG_BLOCK
+  let own = counted(count = c_write(fd = fd(of = pipe), bytes = address(bytes), count = min(length(bytes), at_once)))
+  if own.code == not_there and before.bits[0] & set.bits[0] == 0 {
+    let _ = c_sigtimedwait(set = address(set), told = null, time = address(stack([0u64, 0])))
+  }
+  restore(mask = &was)
+  return own
+}
+
+export fn close(pipe: u64) { if pipe != 0 { drop(descriptor = fd(of = pipe)) } }

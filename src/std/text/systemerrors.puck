@@ -25,7 +25,8 @@ export enum Kind: u32 {
   not_supported = 15       /// The system or the disk cannot do that, or cannot promise it.
   broken_off = 16          /// A signal broke the call off before it did anything.
   closed = 17              /// Nobody reads any more what is written, or there is no such stream.
-  other = 18               /// See [Failure.code].
+  late = 18                /// The time that the caller gave was over before it was done.
+  other = 19               /// See [Failure.code].
 }
 
 /// What is left behind by what failed.
@@ -53,7 +54,8 @@ export positional fn kind_of(code: u32, is_windows: bool) -> Kind {
 positional fn kind_on_linux(code: u32) -> Kind {
   return match code {
     1, 13, 30 { .no_permission }
-    2 { .absent }
+    // 3: there is no such process.
+    2, 3 { .absent }
     4 { .broken_off }
     9, 32 { .closed }
     11, 16, 26 { .held }
@@ -64,11 +66,14 @@ positional fn kind_on_linux(code: u32) -> Kind {
     21 { .is_folder }
     27 { .too_large }
     28, 122 { .no_room }
-    36 { .too_long }
-    38, 95 { .not_supported }
+    // 7: of the arguments for a program.
+    7, 36 { .too_long }
+    // 8: it is no program for this system. 37: a server keeps no locks.
+    8, 37, 38, 95 { .not_supported }
     39 { .not_empty }
     40 { .is_link }
     84 { .bad_name }
+    110 { .late }
     else { .other }
   }
 }
@@ -77,19 +82,22 @@ positional fn kind_on_windows(code: u32) -> Kind {
   return match code {
     // 53 and 67: there is no such server or share. 203: there is no such variable.
     2, 3, 15, 53, 67, 203 { .absent }
-    5, 19 { .no_permission }
+    // 225: it was taken for a virus. 740 and 1260: only an administrator can run it, or nobody.
+    5, 19, 225, 740, 1260 { .no_permission }
     6, 109, 232, 233 { .closed }
     8, 14, 1455 { .no_memory }
     17 { .elsewhere }
     // 303: it goes as soon as the last program closes it. 1224: somebody has it in his memory.
     32, 33, 170, 303, 1224 { .held }
     39, 112, 1295 { .no_room }
-    1, 50, 120 { .not_supported }
+    // 193 and 216: it is no program for this system.
+    1, 50, 120, 193, 216 { .not_supported }
     80, 183 { .there_already }
     111, 206 { .too_long }
     123, 161, 1113 { .bad_name }
     145 { .not_empty }
     223 { .too_large }
+    258, 1460 { .late }
     267 { .is_no_folder }
     336 { .is_folder }
     995 { .broken_off }
@@ -112,7 +120,9 @@ const pairs: [Pair] = [
   Pair(linux = 28, windows = 112, kind = .no_room),
   Pair(linux = 36, windows = 206, kind = .too_long),
   Pair(linux = 32, windows = 109, kind = .closed),
-  Pair(linux = 18, windows = 17, kind = .elsewhere)
+  Pair(linux = 18, windows = 17, kind = .elsewhere),
+  Pair(linux = 8, windows = 193, kind = .not_supported),
+  Pair(linux = 110, windows = 258, kind = .late)
 ]
 
 // What is said of a refusal that no system gave a number for.
@@ -135,6 +145,7 @@ const words: [[u8]; Kind] = [
   not_supported = no_support,
   broken_off = "a signal broke it off",
   closed = is_closed,
+  late = is_late,
   other = "the system does not say why"
 ]
 
@@ -185,12 +196,17 @@ const no_folder = "a part of its path is a file"
 const no_name = "that is no name for a file"
 const no_support = "that disk or system cannot do that"
 const is_closed = "nobody reads it any more"
+const is_late = "it took too long"
+const no_program = "it is no program for this system"
 
 positional fn of_linux(code: u32) -> [u8] {
   return match code {
     1, 13 { no_permission }
     2 { no_file }
+    3 { "there is no such process" }
     5 { "that disk fails" }
+    7 { "its arguments are too long" }
+    8 { no_program }
     9, 32 { is_closed }
     11 { is_held }
     12 { no_memory }
@@ -205,10 +221,12 @@ positional fn of_linux(code: u32) -> [u8] {
     28 { no_room }
     30 { read_only }
     36 { too_long }
+    37 { "that disk keeps no locks" }
     38, 95 { no_support }
     39 { is_full }
     40 { "its links lead around in a circle" }
     84 { no_name }
+    110 { is_late }
     122 { no_quota }
     else { "" }
   }
@@ -233,6 +251,11 @@ positional fn of_windows(code: u32) -> [u8] {
     53, 67 { "there is no such server or share" }
     123, 161, 1113 { no_name }
     145 { is_full }
+    193, 216 { no_program }
+    225 { "it was taken for a virus" }
+    258, 1460 { is_late }
+    740 { "only an administrator can run it" }
+    1260 { "the administrator lets nobody run it" }
     111, 206 { too_long }
     267 { no_folder }
     336 { is_folder }
