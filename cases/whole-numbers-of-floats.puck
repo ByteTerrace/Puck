@@ -1,12 +1,13 @@
-/// `floor` and `round` give a floating-point number, and `sat` makes a whole one of that.
+/// `floor` and `round` give a floating-point number, and `sat` makes a whole one of that. Only a shader does so.
 module WholeNumbersOfFloats
-fn below(x: float32) -> i32 { return sat(floor(x)) }
-fn near(x: float32) -> u32 { return sat(round(x * 5)) }
-
-example {
-  below(x = 2.75) == 2
-  below(x = -2.75) == -3
-  near(x = 0.5) == 2
-  near(x = 0.7) == 4
-  near(x = -1) == 0
+state { at: fixed64x2 = fixed64x2(0) }
+positional fn below(x: float32) -> i32 { return sat(floor(x)) }
+positional fn near(x: float32) -> u32 { return sat(round(x * 5)) }
+pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 {
+    let far = shown(at)
+    (float32(below(far.x)), float32(near(far.y)), 0, 1)
+  }
+  draw 3
 }
