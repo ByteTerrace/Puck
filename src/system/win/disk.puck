@@ -1,0 +1,593 @@
+/// Files and folders of Windows ([Services.Disk]).
+///
+/// Each path goes to Windows as the exact one, `\\?\C:\a\b`, which has no limit of 260 letters, whatever the manifest
+/// of the program and the registry say, and which Windows changes nothing of: `a.` and `NUL` are names like others
+/// there. So what [next_in] gives can be opened and removed. A name with half a pair of UTF-16 comes and goes as
+/// [Utf16.to_name] writes it.
+raw module Disk
+import Bytes
+import Paths
+import Services
+import Utf16
+
+foreign win64 "kernel32.dll" {
+  fn CreateFileW(path: ptr, access: u32, share: u32, security: ptr, disposition: u32, flags: u32, template: ptr) -> ptr
+  fn CloseHandle(handle: ptr) -> i32
+  fn ReadFile(file: ptr, bytes: ptr, count: u32, read: ptr, overlapped: ptr) -> i32
+  fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
+  fn FlushFileBuffers(handle: ptr) -> i32
+  fn GetFileSizeEx(handle: ptr, size: ptr) -> i32
+  fn GetFileInformationByHandleEx(file: ptr, kind: i32, information: ptr, size: u32) -> i32
+  fn SetFileInformationByHandle(file: ptr, kind: i32, information: ptr, size: u32) -> i32
+  fn GetFileAttributesW(path: ptr) -> u32
+  fn DeleteFileW(path: ptr) -> i32
+  fn CreateDirectoryW(path: ptr, security: ptr) -> i32
+  fn RemoveDirectoryW(path: ptr) -> i32
+  fn FindFirstFileExW(pattern: ptr, level: i32, found: ptr, search: i32, filter: ptr, flags: u32) -> ptr
+  fn FindNextFileW(search: ptr, found: ptr) -> i32
+  fn FindClose(search: ptr) -> i32
+  fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
+  fn GetLastError() -> u32
+  fn GetProcessHeap() -> ptr
+  fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
+  fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
+  fn LocalFree(at: ptr) -> ptr
+}
+foreign win64 "advapi32.dll" {
+  fn ConvertStringSecurityDescriptorToSecurityDescriptorW(text: ptr, revision: u32, to: ptr, bytes: ptr) -> i32
+  fn GetFileSecurityW(path: ptr, asked: u32, to: ptr, room: u32, needed: ptr) -> i32
+}
+
+const holds: Services.Disk = Services.Disk(
+  kind_of = kind_of,
+  open = open,
+  create = create,
+  size_of = size_of,
+  read = read,
+  read_at = read_at,
+  write_at = write_at,
+  append = append,
+  flush = flush,
+  close = close,
+  flush_at = flush_at,
+  move = move,
+  remove = remove,
+  make_folder = make_folder,
+  remove_folder = remove_folder,
+  open_folder = open_folder,
+  next_in = next_in,
+  close_folder = close_folder,
+  may_run = may_run,
+)
+
+// ---- Paths
+
+// The most units of a path, with the NUL behind it.
+const longest: u32 = 32768
+
+const is_missing: u32 = 2
+const no_folder: u32 = 3
+const refuses: u32 = 5
+const is_held: u32 = 32
+const at_end: u32 = 38
+const no_name: u32 = 123
+const no_more: u32 = 18
+const too_long: u32 = 206
+const no_directory: u32 = 267
+const is_directory: u32 = 336
+
+// What Windows said last, of a call that failed.
+fn said() -> u32 {
+  let code = GetLastError()
+  return if code == 0 then 31 else code      // ERROR_GEN_FAILURE, so that a refusal is never a 0.
+}
+
+positional fn told(done: i32) -> u32 { return if done == 0 then said() else 0 }
+
+// Writes the exact path of [path] to [to], with a NUL behind it. Gives how many units it has, or why it is none. [text]
+// is for the path on its way.
+fn exact(path: [u8], text: &[u8], to: &[u16]) -> Services.Answer {
+  if path == "" or any(for c in path { c == '\0' }) { return Services.Answer(code = no_name) }
+  let half = length(text) / 2
+  let room = &text[0..half]
+  let own = &text[half..]
+  var here: [u8] = "C:/"
+  let first = path[0] else ' '
+  let next = path[1] else ' '
+  if not Paths.is_whole(path) or (first == '/' and next != '/' and next != '\\') {
+    let count = GetCurrentDirectoryW(size = wrap(u32(length(to))), path = address(to))
+    if count == 0 { return Services.Answer(code = said()) }
+    let units = to[0..count] else { return Services.Answer(code = too_long) }
+    here = Utf16.to_name(units = units, to = &own) else { return Services.Answer(code = too_long) }
+  }
+  return behind(path = path, here = here, room = &room, to = &to)
+}
+
+// The same behind the folder [here].
+fn behind(path: [u8], here: [u8], room: &[u8], to: &[u16]) -> Services.Answer {
+  let whole = Paths.whole(path = path, here = here, to = &room) else {
+    return Services.Answer(code = if length(path) + length(here) + 2 > length(room) then too_long else no_name)
+  }
+  let is_share = (whole[0..2] else "") == "//"
+  let front: [u8] = if is_share then "\\\\?\\UNC\\" else "\\\\?\\"
+  let rest = whole[if is_share then 2 else 0..] else ""
+  let begun = Utf16.from_utf8(text = front, to = &to) else { return Services.Answer(code = too_long) }
+  let at = length(begun)
+  let there = &to[at..] else { return Services.Answer(code = too_long) }
+  let units = Utf16.from_name(text = rest, to = &there) else {
+    return Services.Answer(code = if length(rest) >= length(there) then too_long else no_name)
+  }
+  let count = at + length(units)
+  to[count] = '\0' else { return Services.Answer(code = too_long) }
+  for i in 0..count { if to[i] == '/' { to[i] = '\\' } }
+  return Services.Answer(value = count)
+}
+
+fn is_exact(path: [u8], here: [u8], made: [u8]) -> bool {
+  let to = stack([u16; 64])
+  let own = behind(path = path, here = here, room = stack([u8; 64]), to = to)
+  return Utf16.to_name(units = to[0..own.value] else [], to = stack([u8; 128])) == made and own.code == 0
+}
+
+example {
+  is_exact(path = "a/b.", here = "C:/x", made = "\\\\?\\C:\\x\\a\\b.")
+  is_exact(path = "NUL", here = "C:/", made = "\\\\?\\C:\\NUL")
+      and is_exact(path = "/", here = "D:/a", made = "\\\\?\\D:\\")
+  is_exact(path = "..", here = "//s/t/a", made = "\\\\?\\UNC\\s\\t\\")
+  let room = stack([u8; 64])
+  behind(path = "C:a", here = "C:/x", room = room, to = stack([u16; 64])).code == no_name
+  behind(path = [0xFF], here = "C:/x", room = room, to = stack([u16; 64])).code == no_name
+  behind(path = "abcdefg", here = "C:/x", room = room, to = stack([u16; 16])).code == too_long
+  behind(path = "abcdefg", here = "C:/x", room = room, to = stack([u16; 17])).value == 16
+  behind(path = "abcdefg", here = "C:/x", room = room[0..10], to = stack([u16; 64])).code == too_long
+}
+
+const short: u32 = 1024
+
+// Calls [does] with the exact path of [path] and its units, or gives why there is none.
+fn at_path(path: [u8], does: fn(name: ptr, count: u64) -> Services.Answer) -> Services.Answer {
+  let room = stack([u16; short])
+  var own = exact(path = path, text = stack([u8; 6 * short]), to = room)
+  if own.code == 0 { return does(name = address(room), count = own.value) }
+  if own.code != too_long { return own }
+  // No unit takes more than three bytes.
+  let bytes: u64 = 6 * longest
+  let all = HeapAlloc(heap = GetProcessHeap(), flags = 0, bytes = bytes + 2 * longest)
+  if all == null { return Services.Answer(code = 8) }
+  let units = view_from_pointer(&[u16], all + bytes, longest)
+  own = exact(path = path, text = view_from_pointer(&[u8], all, bytes), to = units)
+  if own.code == 0 { own = does(name = address(units), count = own.value) }
+  let _ = HeapFree(heap = GetProcessHeap(), flags = 0, at = all)
+  return own
+}
+
+// Windows says of a folder, where it wants a file, that the user may not, as of any file that he may not have. And it says
+// of a part that no disk takes for its length that it is no name.
+fn meant(code: u32, name: ptr, count: u64) -> u32 {
+  if code == refuses {
+    let attributes = GetFileAttributesW(path = name)
+    return if attributes != 0xFFFFFFFF and attributes & 0x10 != 0 then is_directory else refuses
+  }
+  if code != no_name { return code }
+  var long: u64 = 0
+  for i in 0..count bound longest {
+    long = if load(u16, name + 2 * i) == '\\' then 0 else long + 1
+    if long > 255 { return too_long }
+  }
+  return code
+}
+
+// ---- Files
+
+const reading: u32 = 0x80000000      // GENERIC_READ
+const writing: u32 = 0x40000000      // GENERIC_WRITE
+const removing: u32 = 0x10000        // DELETE
+const everybody: u32 = 7             // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE
+const makes_new: u32 = 1             // CREATE_NEW
+const makes_empty: u32 = 2           // CREATE_ALWAYS
+const is_there: u32 = 3              // OPEN_EXISTING
+const makes: u32 = 4                 // OPEN_ALWAYS
+const as_usual: u32 = 0x80           // FILE_ATTRIBUTE_NORMAL
+const itself: u32 = 0x02200000       // FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+const folder_too: u32 = 0x02000000   // FILE_FLAG_BACKUP_SEMANTICS
+const through: u32 = 0x80000000      // FILE_FLAG_WRITE_THROUGH
+
+fn opened(name: ptr, access: u32, share: u32, disposition: u32, flags: u32, security: ptr) -> Services.Answer {
+  let file = u64(CreateFileW(
+    path = name,
+    access = access,
+    share = share,
+    security = security,
+    disposition = disposition,
+    flags = flags,
+    template = null,
+  ))
+  return if file == greatest(u64) then Services.Answer(code = said()) else Services.Answer(value = file)
+}
+
+export fn open(path: [u8], use: Services.Use) -> Services.Answer {
+  // To write only behind the end is a right of its own: FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE.
+  let access: u32 = match use { reads { reading } appends { 0x100084 } else { reading | writing } }
+  let disposition = match use {
+    reads, goes_on { is_there }
+    creates { makes_new }
+    empties { makes_empty }
+    appends { makes }
+  }
+  return at_path(path = path, does = (name, count) {
+    let own = opened(
+      name = name,
+      access = access,
+      share = everybody,
+      disposition = disposition,
+      flags = as_usual,
+      security = null,
+    )
+    if own.code == 0 then own else Services.Answer(code = meant(code = own.code, name = name, count = count))
+  })
+}
+
+// The list of rights that has Windows itself and the owner of the file, and takes nothing from the folder.
+const for_owner: [u8] = "D:P(A;;FA;;;SY)(A;;FA;;;OW)"
+const rights_bytes: u32 = 65536      // No list of rights is longer.
+
+export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.Answer {
+  // SECURITY_ATTRIBUTES
+  let security = stack(24)
+  store(u32, security, 24)
+  if like == "" and rights != .private { return created(path = path, security = null) }
+  if like == "" {
+    let text = stack([u16; 64])
+    let _ = Utf16.from_utf8(text = for_owner, to = text)
+    if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+      text = address(text),
+      revision = 1,
+      to = security + 8,
+      bytes = null,
+    ) == 0 {
+      return Services.Answer(code = said())
+    }
+    let own = created(path = path, security = security)
+    let _ = LocalFree(at = load(ptr, security + 8))
+    return own
+  }
+  let heap = GetProcessHeap()
+  let list = HeapAlloc(heap = heap, flags = 0, bytes = rights_bytes)
+  if list == null { return Services.Answer(code = 8) }
+  store(ptr, security + 8, list)
+  var own = at_path(path = like, does = (name, count) {
+    // DACL_SECURITY_INFORMATION
+    Services.Answer(
+      code = told(GetFileSecurityW(path = name, asked = 4, to = list, room = rights_bytes, needed = stack(8))),
+    )
+  })
+  // Where a disk has no rights, as FAT, there are none to take over.
+  let kind = own.code
+  if kind == 0 { own = created(path = path, security = security) }
+  if kind == 1 or kind == 50 { own = created(path = path, security = null) }
+  let _ = HeapFree(heap = heap, flags = 0, at = list)
+  return own
+}
+
+fn created(path: [u8], security: ptr) -> Services.Answer {
+  return at_path(path = path, does = (name, count) {
+    let own = opened(
+      name = name,
+      access = writing,
+      share = 0,
+      disposition = makes_new,
+      flags = as_usual,
+      security = security,
+    )
+    if own.code == 0 then own else Services.Answer(code = meant(code = own.code, name = name, count = count))
+  })
+}
+
+export fn size_of(file: u64) -> Services.Answer {
+  let size = stack([0u64])
+  let code = told(GetFileSizeEx(handle = ptr(file), size = address(size)))
+  return Services.Answer(code = code, value = size[0])
+}
+
+const at_once: u32 = 1 << 30
+
+export fn read(file: u64, to: &[u8]) -> Services.Answer { return moved(file = file, to = &to, place = null) }
+
+export fn read_at(file: u64, at: u64, to: &[u8]) -> Services.Answer {
+  let place = stack(32)      // OVERLAPPED
+  store(u64, place + 16, at)
+  return moved(file = file, to = &to, place = place)
+}
+
+fn moved(file: u64, to: &[u8], place: ptr) -> Services.Answer {
+  let got = stack([0u32])
+  let count = u32(min(length(to), at_once))
+  if ReadFile(file = ptr(file), bytes = address(to), count = count, read = address(got), overlapped = place) != 0 {
+    return Services.Answer(value = got[0])
+  }
+  // A pipe whose other end is gone, and a place behind the end of a file, are an end and no refusal.
+  let code = said()
+  return if code == at_end or code == 109 then Services.Answer() else Services.Answer(code = code)
+}
+
+export fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer {
+  let place = stack(32)
+  store(u64, place + 16, at)
+  return written(file = file, bytes = bytes, place = place)
+}
+
+export fn append(file: u64, bytes: [u8]) -> Services.Answer { return written(file = file, bytes = bytes, place = null) }
+
+fn written(file: u64, bytes: [u8], place: ptr) -> Services.Answer {
+  let done = stack([0u32])
+  let count = u32(min(length(bytes), at_once))
+  let code = told(WriteFile(
+    file = ptr(file),
+    bytes = address(bytes),
+    count = count,
+    written = address(done),
+    overlapped = place,
+  ))
+  return Services.Answer(code = code, value = done[0])
+}
+
+export fn flush(file: u64) -> u32 { return told(FlushFileBuffers(handle = ptr(file))) }
+
+export fn close(file: u64) -> u32 { return told(CloseHandle(handle = ptr(file))) }
+
+/// Windows writes a file and what it keeps of it, and the names of a folder in the same way ("Windows file systems
+/// supported: NTFS, ReFS, FAT, exFAT",
+/// [NtFlushBuffersFileEx](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntflushbuffersfileex)).
+export fn flush_at(path: [u8]) -> u32 {
+  let done = at_path(path = path, does = (name, count) {
+    let own = opened(
+      name = name,
+      access = writing,
+      share = everybody,
+      disposition = is_there,
+      flags = folder_too,
+      security = null,
+    )
+    if own.code == 0 {
+      let code = flush(file = own.value)
+      let _ = close(file = own.value)
+      Services.Answer(code = code)
+    } else {
+      own
+    }
+  })
+  return done.code
+}
+
+// ---- Names
+
+// FILE_ATTRIBUTE_TAG_INFO.
+struct Tagged { attributes: u32 tag: u32 }
+
+// What [attributes] and the tag of a reparse point are. Only a tag that stands for another name is a link, and not that of
+// a file which lies in a cloud or is packed (`IsReparseTagNameSurrogate`).
+fn kind_from(attributes: u32, tag: u32) -> Services.Kind {
+  if attributes & 0x400 != 0 and tag & 0x20000000 != 0 { return .link }
+  return if attributes & 0x10 != 0 then .folder else if attributes & 0x40 != 0 then .other else .file
+}
+
+fn kind_at(name: ptr, follows: bool) -> Services.Answer {
+  let own = opened(
+    name = name,
+    access = 0x80,      // FILE_READ_ATTRIBUTES, which nobody who has the file open can refuse.
+    share = everybody,
+    disposition = is_there,
+    flags = if follows then folder_too else itself,
+    security = null,
+  )
+  if own.code != 0 { return own }
+  let told_of = stack(Tagged)
+  let code = told(GetFileInformationByHandleEx(
+    file = ptr(own.value),
+    kind = 9,
+    information = address(told_of),
+    size = 8,
+  ))
+  let _ = close(file = own.value)
+  if code != 0 { return Services.Answer(code = code) }
+  return Services.Answer(value = u32(kind_from(attributes = told_of.attributes, tag = told_of.tag)))
+}
+
+export fn kind_of(path: [u8], follows: bool) -> Services.Answer {
+  return at_path(path = path, does = (name, count) {
+    let own = kind_at(name = name, follows = follows)
+    if own.code == 0 then own else Services.Answer(code = meant(code = own.code, name = name, count = count))
+  })
+}
+
+export fn may_run(path: [u8]) -> u32 {
+  let own = kind_of(path = path, follows = true)
+  if own.code != 0 { return own.code }
+  return if own.value == u32(Services.Kind.file) then 0 else is_directory
+}
+
+// FILE_RENAME_INFO, before the units of the name.
+struct Renaming { flags: u32 folder: ptr bytes: u32 }
+const name_at: u32 = 20
+
+/// A disk that knows the rules of POSIX for this gives the name on also while somebody has the file there open
+/// ([FILE_RENAME_POSIX_SEMANTICS](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)).
+/// On any other one that is refused as held.
+export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.Answer {
+  return at_path(path = to, does = (there, count) {
+    at_path(
+      path = from,
+      does = (name, _) { move_name(name = name, to = there, count = count, replaces = replaces, lasts = lasts) },
+    )
+  })
+}
+
+fn move_name(name: ptr, to: ptr, count: u64, replaces: bool, lasts: bool) -> Services.Answer {
+  let own = opened(
+    name = name,
+    access = if lasts then writing | removing else removing,
+    share = everybody,
+    disposition = is_there,
+    flags = if lasts then itself | through else itself,
+    security = null,
+  )
+  if own.code != 0 { return own }
+  let file = ptr(own.value)
+  let heap = GetProcessHeap()
+  let bytes = 2 * min(count, longest)
+  let all = HeapAlloc(heap = heap, flags = 8, bytes = bytes + name_at + 2)      // HEAP_ZERO_MEMORY
+  if all == null {
+    let _ = close(file = own.value)
+    return Services.Answer(code = 8)
+  }
+  let info = &Renaming(all)
+  info.bytes = u32(bytes)
+  Bytes.copy(to = all + name_at, from = to, count = bytes)
+  let size = u32(bytes + name_at)
+  // FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS for FileRenameInfoEx.
+  info.flags = if replaces then 3 else 0
+  var code = told(SetFileInformationByHandle(file = file, kind = 22, information = all, size = size))
+  if code == 1 or code == 50 or code == 87 or code == 124 {
+    // This disk or this Windows has only the older way, which says of a file that somebody has open that the user may
+    // not have it. Who asks to remove that file hears which of the two it is.
+    info.flags = if replaces then 1 else 0
+    code = told(SetFileInformationByHandle(file = file, kind = 3, information = all, size = size))
+    if code == refuses { code = max(asked_to_remove(name = to), refuses) }
+  }
+  let _ = HeapFree(heap = heap, flags = 0, at = all)
+  let is_done = code == 0
+  if is_done and lasts { code = flush(file = own.value) }
+  let shut = close(file = own.value)
+  if is_done and code == 0 { code = shut }
+  if not is_done { code = meant(code = code, name = to, count = count) }
+  return Services.Answer(code = code, value = if is_done then 1 else 0)
+}
+
+fn asked_to_remove(name: ptr) -> u32 {
+  let own = opened(
+    name = name,
+    access = removing,
+    share = everybody,
+    disposition = is_there,
+    flags = itself,
+    security = null,
+  )
+  if own.code == 0 { let _ = close(file = own.value) }
+  return own.code
+}
+
+export fn remove(path: [u8]) -> u32 {
+  let done = at_path(path = path, does = (name, count) {
+    // Windows makes a link to a folder and a junction as folders, and takes them away as such.
+    let own = kind_at(name = name, follows = false)
+    let attributes = GetFileAttributesW(path = name)
+    let is_link = own.code == 0 and own.value == u32(Services.Kind.link) and attributes & 0x10 != 0
+    let code = told(if is_link then RemoveDirectoryW(path = name) else DeleteFileW(path = name))
+    Services.Answer(code = if code == 0 then 0 else meant(code = code, name = name, count = count))
+  })
+  return done.code
+}
+
+export fn make_folder(path: [u8]) -> u32 {
+  let done = at_path(path = path, does = (name, count) {
+    let code = told(CreateDirectoryW(path = name, security = null))
+    // Windows says of the root of a disk that the user may not make it, and of any other folder that it is there.
+    let own = if code == refuses then kind_at(name = name, follows = false) else Services.Answer(code = code)
+    Services.Answer(
+      code = if code == refuses and own.code == 0 then 183
+          else if code == no_name then meant(code = code, name = name, count = count)
+          else code,
+    )
+  })
+  return done.code
+}
+
+export fn remove_folder(path: [u8]) -> u32 {
+  let done = at_path(path = path, does = (name, count) {
+    Services.Answer(code = told(RemoveDirectoryW(path = name)))
+  })
+  return done.code
+}
+
+// ---- What a folder holds
+
+// WIN32_FIND_DATAW. The tag of a reparse point stands in the first of the two reserved numbers.
+struct FoundFile {
+  attributes: u32 times: [u32; 6] sizes: [u32; 2] tag: u32 more: u32 name: [u16; 260] short: [u16; 14]
+}
+
+// A folder that is open. Windows gives the first name with the handle.
+struct Search { handle: ptr waits: u32 found: FoundFile }
+
+export fn open_folder(path: [u8]) -> Services.Answer {
+  return at_path(path = path, does = (name, count) {
+    let heap = GetProcessHeap()
+    let at = HeapAlloc(heap = heap, flags = 8, bytes = size(Search) + 2 * min(count, longest) + 6)
+    if at == null { Services.Answer(code = 8) } else { searched(name = name, count = count, at = at, heap = heap) }
+  })
+}
+
+fn searched(name: ptr, count: u64, at: ptr, heap: ptr) -> Services.Answer {
+  let pattern = at + size(Search)
+  let units = min(count, longest)
+  Bytes.copy(to = pattern, from = name, count = 2 * units)
+  var end = units
+  if load(u16, name + 2 * sat(units - 1)) != '\\' {
+    store(u16, pattern + 2 * end, '\\')
+    end += 1
+  }
+  store(u16, pattern + 2 * end, '*')
+  store(u16, pattern + 2 * end + 2, '\0')
+  let own = &Search(at)
+  own.waits = 1
+  // FindExInfoBasic, FindExSearchNameMatch and FIND_FIRST_EX_LARGE_FETCH.
+  own.handle = FindFirstFileExW(
+    pattern = pattern,
+    level = 1,
+    found = address(own.found),
+    search = 0,
+    filter = null,
+    flags = 2,
+  )
+  if u64(own.handle) != greatest(u64) { return Services.Answer(value = u64(at)) }
+  let code = said()
+  // The root of an empty disk has not even the names `.` and `..`.
+  if code == is_missing {
+    own.waits = 0
+    own.handle = null
+    return Services.Answer(value = u64(at))
+  }
+  let _ = HeapFree(heap = heap, flags = 0, at = at)
+  let there = GetFileAttributesW(path = name)
+  let is_file = code == no_folder and there != 0xFFFFFFFF and there & 0x10 == 0
+  return Services.Answer(code = if is_file then no_directory else meant(code = code, name = name, count = count))
+}
+
+export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
+  let own = &Search(ptr(folder))
+  while own.handle != null bound 8 {
+    if own.waits == 0 and FindNextFileW(search = own.handle, found = address(own.found)) == 0 {
+      let code = said()
+      return Services.Found(code = if code == no_more then 0 else code)
+    }
+    own.waits = 0
+    let units: [u16] = own.found.name[..]
+    let count = first_position(for c in units where c == '\0') else length(units)
+    let name = Utf16.to_name(units = units[0..count], to = &to) else {
+      return Services.Found(code = too_long)
+    }
+    if name == "." or name == ".." { continue }
+    return Services.Found(
+      count = length(name),
+      kind = kind_from(attributes = own.found.attributes, tag = own.found.tag),
+    )
+  }
+  return Services.Found()
+}
+
+export fn close_folder(folder: u64) -> u32 {
+  let own = &Search(ptr(folder))
+  let code = if own.handle == null then 0 else told(FindClose(search = own.handle))
+  let _ = HeapFree(heap = GetProcessHeap(), flags = 0, at = ptr(folder))
+  return code
+}

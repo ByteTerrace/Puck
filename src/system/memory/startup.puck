@@ -1,0 +1,91 @@
+/// What a program finds in memory in place of a system ([Services.Startup]), for examples. The address that a program
+/// starts with is that of a [Given]. There is no memory of a system, so that who opens it finds out what then happens,
+/// and no time goes by.
+raw module Startup
+import Pages
+import Paths
+import Services
+import Views
+
+const holds: Services.Startup = Services.Startup(
+  rules = rules,
+  argument = argument,
+  variable = variable,
+  working_folder = working_folder,
+  own_path = own_path,
+  open_memory = open_memory,
+  random = random,
+  pause = pause,
+  now = now,
+  seconds = seconds,
+)
+
+export fn rules() -> Paths.Rules { return .linux }
+
+/// What a program is started with.
+export struct Given {
+  /// The name of the program, its arguments and its variables, as `NAME=value`.
+  words: [[u8]] = []
+  variables: [[u8]] = []
+  folder: [u8] = ""
+  path: [u8] = ""
+  /// The number of Linux that all is refused with, or 0.
+  code: u32 = 0
+}
+
+fn given(start: ptr) -> Given {
+  if start == null { return Given(code = 38) }
+  return view_from_pointer([Given], start, 1)[0]
+}
+
+positional fn told(text: [u8], to: &[u8]) -> Services.Answer {
+  Views.copy(to = to, from = text) else { return Services.Answer(value = length(text)) }
+  return Services.Answer(value = length(text))
+}
+
+export fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
+  let own = given(start = start)
+  if own.code != 0 { return Services.Word(code = own.code) }
+  let word = own.words[from] else { return Services.Word() }
+  return Services.Word(count = told(word, &to).value, next = from + 1)
+}
+
+export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
+  let own = given(start = start)
+  if own.code != 0 { return Services.Answer(code = own.code) }
+  for one in own.variables {
+    if (one[0..length(name)] else "") == name and (one[length(name)] else ' ') == '=' {
+      return told(one[length(name) + 1..] else "", &to)
+    }
+  }
+  return Services.Answer(code = 2)
+}
+
+export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
+  let own = given(start = start)
+  return if own.code != 0 then Services.Answer(code = own.code) else told(own.folder, &to)
+}
+
+export fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
+  let own = given(start = start)
+  return if own.code != 0 then Services.Answer(code = own.code) else told(own.path, &to)
+}
+
+export fn open_memory(start: ptr, to: &Pages.System) { }
+
+/// Mixes what [to] holds, so that a run can be repeated. Who asks twice has to put something else there.
+export fn random(to: &[u8]) -> u32 {
+  var x: u64 = 0
+  for byte in to { x = hash(x, byte) }
+  for i in 0..length(to) {
+    x = hash(x, i)
+    to[i] = u8(x >> 56)
+  }
+  return 0
+}
+
+export fn pause(milliseconds: u32) { }
+
+export fn now() -> u64 { return 0 }
+
+export fn seconds() -> u64 { return 0 }

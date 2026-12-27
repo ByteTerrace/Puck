@@ -1,0 +1,259 @@
+/// What Windows gives a program at its start, its clocks, chance and memory ([Services.Startup]). A text that is no
+/// UTF-16, as half a pair, comes as [Utf16.to_name] writes it.
+raw module Startup
+import Pages
+import Paths
+import Services
+import Utf16
+
+foreign win64 "kernel32.dll" {
+  fn GetCommandLineW() -> ptr
+  fn GetEnvironmentVariableW(name: ptr, value: ptr, size: u32) -> u32
+  fn GetCurrentDirectoryW(size: u32, path: ptr) -> u32
+  fn GetModuleFileNameW(module: ptr, path: ptr, size: u32) -> u32
+  fn LoadLibraryExW(name: ptr, file: ptr, flags: u32) -> ptr
+  fn GetProcAddress(library: ptr, name: ptr) -> ptr
+  fn GetProcessHeap() -> ptr
+  fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
+  fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
+  fn SetLastError(code: u32)
+  fn GetLastError() -> u32
+  fn QueryPerformanceCounter(count: ptr)
+  fn QueryPerformanceFrequency(frequency: ptr)
+  fn GetSystemTimeAsFileTime(time: ptr)
+  fn Sleep(milliseconds: u32)
+}
+foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32 }
+
+const holds: Services.Startup = Services.Startup(
+  rules = rules,
+  argument = argument,
+  variable = variable,
+  working_folder = working_folder,
+  own_path = own_path,
+  open_memory = open_memory,
+  random = random,
+  pause = pause,
+  now = now,
+  seconds = seconds,
+)
+
+export fn rules() -> Paths.Rules { return .windows }
+
+// The most units of a command line, of a variable and of a path, each with the NUL behind it.
+const longest: u32 = 32768
+const no_memory: u32 = 8
+
+// Calls [does] with room for [longest] units.
+fn with_room(does: fn(at: ptr) -> Services.Answer) -> Services.Answer {
+  let at = HeapAlloc(heap = GetProcessHeap(), flags = 0, bytes = 2 * longest)
+  if at == null { return Services.Answer(code = no_memory) }
+  let own = does(at = at)
+  let _ = HeapFree(heap = GetProcessHeap(), flags = 0, at = at)
+  return own
+}
+
+fn room(at: ptr) -> &[u16] where length(result) == longest { return view_from_pointer(&[u16], at, longest) }
+
+// Puts [units] into [to] as far as there is room, and gives how many bytes they are.
+fn told(units: [u16], to: &[u8]) -> Services.Answer {
+  if let text = Utf16.to_name(units = units, to = &to) { return Services.Answer(value = length(text)) }
+  var bytes: u64 = 0
+  let one = stack([u8; 4])
+  var at: u64 = 0
+  while at < length(units) bound longest {
+    // Two units that are a pair have four bytes, and any other one has up to three.
+    let unit = units[at]
+    let next = units[at + 1] else 0
+    let is_pair = unit >= Utf16.firsts and unit < Utf16.seconds and next >= Utf16.seconds and next < Utf16.seconds_end
+    let some = Utf16.to_name(units = units[at..at + (if is_pair then 2 else 1)] else [], to = one) else ""
+    sat(bytes += length(some))
+    at += if is_pair then 2 else 1
+  }
+  return Services.Answer(value = bytes)
+}
+
+// What Windows said to a call that gave [count] units in [units], where 0 can be a refusal and an empty text.
+fn given(count: u32, units: [u16], to: &[u8]) -> Services.Answer {
+  let code = GetLastError()
+  if count == 0 and code != 0 { return Services.Answer(code = code) }
+  return told(units = units[0..count] else [], to = &to)
+}
+
+/// Splits the line as the C library of Microsoft does: a `\` is one, unless a `"` follows behind it and others. Of the
+/// name of the program each letter counts.
+/// ([Arguments](https://learn.microsoft.com/en-us/cpp/c-language/parsing-c-command-line-arguments).)
+export fn argument(start: ptr, from: u64, to: &[u8]) -> Services.Word {
+  let line = GetCommandLineW()
+  let all = view_from_pointer([u16], line, longest)
+  let count = first_position(for c in all where c == '\0') else longest
+  let next = stack([0u64])
+  let own = with_room(does = (at) {
+    if let word = split(line = all[0..min(count, longest)], from = from, to = &room(at = at), next = next) {
+      told(units = word, to = &to)
+    } else {
+      Services.Answer()
+    }
+  })
+  return Services.Word(code = own.code, count = own.value, next = if own.code == 0 then next[0] else 0)
+}
+
+// Writes the word of [line] that begins at [from] to [to], and to [next] where the one behind it begins, which is behind
+// the line for the last. Returns `none` if there is none.
+fn split(line: [u16], from: u64, to: &[u16; longest], next: &[u64; 1]) -> [u16]? {
+  var at = from
+  while is_blank(line[at] else 'x') bound longest { sat(at += 1) }
+  // The name of the program is there also if it is empty.
+  if at >= length(line) and from != 0 { return none }
+  var n: u32 = 0
+  var quoted = false
+  while true bound longest {
+    var slashes: u64 = 0
+    while from != 0 and (line[at] else 'x') == '\\' bound longest {
+      slashes += 1
+      sat(at += 1)
+    }
+    let c = line[at] else 0
+    for _ in 0..(if c == '"' then slashes / 2 else slashes) bound longest {
+      to[n] = '\\' else { return none }
+      sat(n += 1)
+    }
+    if at >= length(line) or (is_blank(c) and not quoted) { break }
+    sat(at += 1)
+    if c == '"' and slashes % 2 == 0 {
+      if from == 0 or not quoted or (line[at] else 'x') != '"' {
+        quoted = not quoted
+        continue
+      }
+      sat(at += 1)
+    }
+    to[n] = c else { return none }
+    sat(n += 1)
+  }
+  next[0] = max(at, 1)
+  return to[0..n]
+}
+
+positional fn is_blank(c: u16) -> bool { return c == ' ' or c == '\t' }
+
+// The words of [line] with a `|` behind each.
+fn words_of(line: [u8], to: &[u8; 64]) -> [u8] {
+  let units = stack([u16; 64])
+  let all = Utf16.from_utf8(text = line, to = units) else { return "" }
+  let room = stack([u16; longest])
+  let next = stack([0u64])
+  var n: u64 = 0
+  for _ in 0..16 {
+    let word = split(line = all, from = next[0], to = room, next = next) else { break }
+    let text = Utf16.to_utf8(units = word, to = &to[n..]) else { return "" }
+    sat(n += length(text))
+    to[n] = '|' else { return "" }
+    sat(n += 1)
+  }
+  return to[0..n]
+}
+
+example {
+  let to = stack([u8; 64])
+  words_of(line = "\"C:\\a b\\c.exe\"  d \"e f\" \"\"  ", to = to) == "C:\\a b\\c.exe|d|e f||"
+  words_of(line = "p a\\\\b c\\\"d \"e\\\\\" f\\", to = to) == "p|a\\\\b|c\"d|e\\|f\\|"
+  words_of(line = "p \"a\"\"b\" c", to = to) == "p|a\"b|c|"
+  words_of(line = "", to = to) == "|" and words_of(line = "p", to = to) == "p|"
+}
+
+export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
+  let wanted = stack([u16; 512])
+  let units = Utf16.from_name(text = name, to = &wanted[0..511]) else { return Services.Answer(code = 203) }
+  // A name has neither of these, and one that is cut at a NUL is another one.
+  if name == "" or any(for c in name { c == '\0' or c == '=' }) { return Services.Answer(code = 203) }
+  wanted[length(units)] = '\0' else { return Services.Answer(code = 203) }
+  return with_room(does = (at) {
+    SetLastError(code = 0)
+    let count = GetEnvironmentVariableW(name = address(wanted), value = at, size = longest)
+    given(count = count, units = room(at = at), to = &to)
+  })
+}
+
+export fn working_folder(start: ptr, to: &[u8]) -> Services.Answer {
+  return with_room(does = (at) {
+    SetLastError(code = 0)
+    let count = GetCurrentDirectoryW(size = longest, path = at)
+    plain(count = count, path = &room(at = at), to = &to)
+  })
+}
+
+export fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
+  return with_room(does = (at) {
+    SetLastError(code = 0)
+    let count = GetModuleFileNameW(module = null, path = at, size = longest)
+    plain(count = count, path = &room(at = at), to = &to)
+  })
+}
+
+// Gives a path of Windows with `/` between its parts, and without the `\\?\` that who started the program may have put
+// before it.
+fn plain(count: u32, path: &[u16; longest], to: &[u8]) -> Services.Answer {
+  let code = GetLastError()
+  if count == 0 { return Services.Answer(code = max(code, 31)) }
+  if count >= longest { return Services.Answer(code = 206) }
+  for i in 0..count { if path[i] == '\\' { path[i] = '/' } }
+  var from: u32 = 0
+  if starts(units = path, front = "//?/") {
+    from = 4
+    if starts(units = path[4..], front = "UNC/") {
+      from = 6
+      path[6] = '/'
+      path[7] = '/'
+    }
+  }
+  return told(units = path[from..count] else [], to = &to)
+}
+
+fn starts(units: [u16], front: [u8]) -> bool {
+  return length(units) >= length(front) and all(for i in 0..length(front) { units[i] == front[i] })
+}
+
+export fn open_memory(start: ptr, to: &Pages.System) {
+  to.windows(
+    virtual_alloc = found(library = "kernel32.dll", name = "VirtualAlloc"),
+    virtual_free = found(library = "kernel32.dll", name = "VirtualFree"),
+  )
+}
+
+// Finds a function of a library of Windows itself, and never one in the folder of the program
+// (LOAD_LIBRARY_SEARCH_SYSTEM32).
+fn found(library: ptr, name: ptr) -> ptr {
+  let file = stack([u16; 32])
+  for i in 0..31 {
+    file[i] = load(u8, library + i)
+    if file[i] == '\0' { break }
+  }
+  let opened = LoadLibraryExW(name = address(file), file = null, flags = 0x800)
+  return if opened == null then null else GetProcAddress(library = opened, name = name)
+}
+
+export fn random(to: &[u8]) -> u32 {
+  let gen = found(library = "bcrypt.dll", name = "BCryptGenRandom")
+  if gen == null { return 127 }
+  let count = u32(length(to)) else { return 87 }
+  // BCRYPT_USE_SYSTEM_PREFERRED_RNG
+  return if gen_random(at = gen, algorithm = null, bytes = address(to), count = count, flags = 2) == 0 then 0 else 31
+}
+
+export fn pause(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
+
+export fn now() -> u64 {
+  let count = stack([0u64])
+  let frequency = stack([0u64])
+  QueryPerformanceCounter(count = address(count))
+  QueryPerformanceFrequency(frequency = address(frequency))
+  let f = max(frequency[0], 1)
+  return wrap((count[0] / f) * 1000000000 + ((count[0] % f) * 1000000000) / f)
+}
+
+export fn seconds() -> u64 {
+  let time = stack([0u64])
+  GetSystemTimeAsFileTime(time = address(time))
+  // From 1601 on, in tenths of a microsecond.
+  return sat(time[0] - 116444736000000000) / 10000000
+}

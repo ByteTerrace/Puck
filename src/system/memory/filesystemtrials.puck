@@ -1,0 +1,391 @@
+/// Examples of `FileSystem` over a disk of memory ([Disk.World]), where each call can be refused. What the systems
+/// themselves do is for `tests/systemtrials`.
+raw module FileSystemTrials
+import Arenas
+import Disk
+import FileSystem
+import Lists
+import Services
+import Startup
+import Supplies
+import SystemErrors
+
+// A disk with room for the paths and the texts of an example. Begin it with [begin].
+struct Bench {
+  world: Disk.World
+  arena: Arenas.Arena
+  room: Supplies.Supply
+  root: [u8]
+  why: SystemErrors.Failure
+}
+
+const room_bytes: u32 = 1 << 14
+
+positional fn begin(b: &Bench, memory: &[u8]) {
+  b.arena.over(memory)
+  b.room.open(&b.arena.source)
+  b.root = Disk.begin(&b.world)
+}
+
+positional fn at(b: &Bench, path: [u8]) -> [u8] { return b.room.joined([b.root, "/", path]) }
+
+positional fn write(b: &Bench, path: [u8], bytes: [u8], lasts: FileSystem.Lasts) -> bool {
+  return FileSystem.write(at(&b, path), bytes, lasts, FileSystem.How(), &b.why)
+}
+
+positional fn has(b: &Bench, path: [u8], bytes: [u8]) -> bool {
+  let why = stack(SystemErrors.Failure)
+  return FileSystem.read(at(&b, path), 100, &b.room, &why) == bytes
+}
+
+positional fn is_absent(b: &Bench, path: [u8]) -> bool {
+  let why = stack(SystemErrors.Failure)
+  return FileSystem.kind_of(at(&b, path), &why) == .absent
+}
+
+// Whether the last refusal was of [kind], for [path] below the root.
+positional fn was(b: &Bench, kind: SystemErrors.Kind, path: [u8]) -> bool {
+  return b.why.kind == kind and b.why.path == at(&b, path) and Disk.open_count(&b.world) == 0
+}
+
+const old_text: [u8] = "the old one"
+const new_text: [u8] = "and the new one"
+
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  write(&b, "a/b/c.txt", old_text, .visible) and has(&b, "a/b/c.txt", old_text)
+  write(&b, "a/b/c.txt", new_text, .visible) and has(&b, "a/b/c.txt", new_text)
+  write(&b, "a/empty", "", .visible) and has(&b, "a/empty", "") and not has(&b, "a/none", "")
+  // Nothing of it lies on the disk.
+  Disk.cut_power(&b.world)
+  is_absent(&b, "a")
+  Disk.open_count(&b.world) == 0
+}
+
+// What is refused, and by whom.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  write(&b, "d/f", old_text, .stored)
+  not write(&b, "d", "", .visible) and was(&b, .is_folder, "d") and b.why.code == 0
+  not write(&b, "d/f/g/h", "", .visible) and was(&b, .is_no_folder, "d/f") and has(&b, "d/f", old_text)
+  not write(&b, "d/..", "", .visible) and was(&b, .bad_name, "d/..")
+  Disk.link(&b.world, at(&b, "l"), at(&b, "d/f")) and Disk.link(&b.world, at(&b, "m"), at(&b, "d"))
+  has(&b, "l", old_text) and has(&b, "m/f", old_text)
+  not write(&b, "l", "", .visible) and was(&b, .is_link, "l")
+  // A link on the way is a folder like others.
+  write(&b, "m/g/h", new_text, .stored) and has(&b, "d/g/h", new_text)
+  let f = stack(FileSystem.File)
+  not FileSystem.open(&f, at(&b, "l"), .goes_on, &b.why) and was(&b, .is_link, "l")
+  Disk.shut(&b.world, at(&b, "d"), true)
+  not write(&b, "d/f", "", .visible) and was(&b, .no_permission, "d/f")
+  not FileSystem.create_folders(at(&b, "d/x/y"), .visible, &b.why) and b.why.kind == .no_permission
+  not FileSystem.write("", "", .visible, FileSystem.How(), &b.why) and b.why.kind == .bad_name
+  not FileSystem.write("a.txt", "", .visible, FileSystem.How(), &b.why) and b.why.kind == .absent
+  FileSystem.read(at(&b, "a\0b"), 1, &b.room, &b.why) == none and b.why.kind == .bad_name
+}
+
+// The rights are there from the first moment on, and a new version keeps them.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  let path = at(&b, "key")
+  FileSystem.write(path, "k", .stored, FileSystem.How(over = .nothing, rights = .private), &b.why)
+  Disk.rights_of(&b.world, path) == .private
+  write(&b, "key", "l", .stored) and Disk.rights_of(&b.world, path) == .private
+  FileSystem.write(path, "m", .stored, FileSystem.How(rights = .program), &b.why)
+  Disk.rights_of(&b.world, path) == .program
+  not FileSystem.write(path, "n", .stored, FileSystem.How(over = .nothing), &b.why)
+  was(&b, .there_already, "key") and has(&b, "key", "m")
+}
+
+// Has each of the first calls refused once, with every number that there is a kind of. A write that says yes is there,
+// also after a loss of power, and one that says no leaves the old file or, if it says so, the new one. What is left of
+// it otherwise is a draft that the system did not take away, and folders.
+fn hold(code: u32, lasts: FileSystem.Lasts, is_there: bool, path: [u8]) -> bool {
+  for nth in 1..=40u32 {
+    let b = stack(Bench)
+    begin(&b, stack([u8; room_bytes]))
+    if is_there and not write(&b, path, old_text, .stored) { return false }
+    let before = b.world.calls
+    Disk.refuse(&b.world, nth, code, 1)
+    let is_written = write(&b, path, new_text, lasts)
+    let made = b.world.calls - before else { return false }
+    b.world.refuses_for = 0
+    if Disk.open_count(&b.world) != 0 { return false }
+    if not is_written and (b.why.kind == .nothing or b.why.path == "") { return false }
+    let is_new = has(&b, path, new_text)
+    let is_old = if is_there then has(&b, path, old_text) else is_absent(&b, path)
+    if is_new == is_old or is_new != (is_written or b.why.left == .done) { return false }
+    Disk.cut_power(&b.world)
+    if lasts == .stored {
+      let is_kept = has(&b, path, new_text)
+      if is_written and not is_kept { return false }
+      if not is_kept and not (if is_there then has(&b, path, old_text) else is_absent(&b, path)) { return false }
+    }
+    // The call that was to be refused did not come any more.
+    if made < nth { return is_written and nth > 7 }
+  }
+  return false
+}
+
+example {
+  for code in stack([28u32, 13, 5, 95, 26]) {
+    hold(code = code, lasts = .stored, is_there = true, path = "a/b/c")
+    hold(code = code, lasts = .stored, is_there = false, path = "a/b/c")
+    hold(code = code, lasts = .visible, is_there = true, path = "c")
+  }
+}
+
+// A signal breaks a call off, and a file is held for a while: neither is a failure of the write.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  let path = at(&b, "f")
+  let f = stack(FileSystem.File)
+  FileSystem.open(&f, path, .creates, &b.why)
+  Disk.refuse(&b.world, 2, 4, 3)
+  FileSystem.write_at(&f, 0, new_text, &b.why) and FileSystem.size_of(&f, &b.why) == length(new_text)
+  let to = stack([u8; 20])
+  Disk.refuse(&b.world, 1, 4, 1)
+  FileSystem.read_at(&f, 4, to, &b.why) == 11 and to[0..11] == new_text[4..]
+  FileSystem.read_at(&f, 100, to, &b.why) == 0
+  FileSystem.write_at(&f, 17, "x", &b.why)
+      and FileSystem.read_at(&f, 14, to, &b.why) == 4
+      and to[1] == 0
+      and to[3] == 'x'
+  Disk.refuse(&b.world, 3, 28, 9)
+  not FileSystem.write_at(&f, 0, "0123456789abcdef", &b.why) and b.why.kind == .no_room and b.why.left == .unknown
+  Disk.refuse(&b.world, 1, 5, 1)
+  not FileSystem.close(&f, &b.why) and b.why.left == .unknown and FileSystem.close(&f, &b.why)
+  has(&b, "f", "0123456789abcdee\0x") or not has(&b, "f", "")
+  // The calls of a write over a file: what is there, that and the draft, four pieces, the end, and then the move.
+  write(&b, "g", old_text, .visible)
+  let before = b.world.calls
+  write(&b, "g", new_text, .visible)
+  let calls = b.world.calls - before else { return false }
+  Disk.refuse(&b.world, max(calls, 1), 26, 50)
+  write(&b, "g", old_text, .visible) and has(&b, "g", old_text)
+  Disk.refuse(&b.world, max(calls, 1), 26, 51)
+  not write(&b, "g", new_text, .visible) and was(&b, .held, "g") and b.why.left == .as_it_was
+}
+
+// What was written to an open file is there after a loss of power once it was stored, with its name.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  let f = stack(FileSystem.File)
+  FileSystem.open(&f, at(&b, "log"), .appends, &b.why)
+  FileSystem.append(&f, "one two three four", &b.why) and FileSystem.store_file(&f, &b.why)
+  FileSystem.append(&f, " five", &b.why) and FileSystem.close(&f, &b.why) and has(&b, "log", "one two three four five")
+  Disk.cut_power(&b.world)
+  has(&b, "log", "one two three four")
+  not FileSystem.open(&f, at(&b, "none"), .goes_on, &b.why) and was(&b, .absent, "none")
+  not FileSystem.open(&f, at(&b, "log"), .creates, &b.why) and was(&b, .there_already, "log")
+  FileSystem.open(&f, at(&b, "log"), .empties, &b.why) and FileSystem.size_of(&f, &b.why) == 0
+  FileSystem.close(&f, &b.why)
+}
+
+// Reading goes to the end, takes no more than was asked for, and says what it lacks.
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  write(&b, "f", new_text, .visible)
+  let path = at(&b, "f")
+  FileSystem.read(path, 15, &b.room, &b.why) == new_text
+  FileSystem.read(path, 14, &b.room, &b.why) == none and b.why.kind == .too_large
+  FileSystem.read(at(&b, "g"), 14, &b.room, &b.why) == none and b.why.kind == .absent
+  for nth in 1..=4u32 {
+    Disk.refuse(&b.world, nth, 5, 1)
+    FileSystem.read(path, 15, &b.room, &b.why) == none and was(&b, .other, "f")
+  }
+  let small = stack(Arenas.Arena)
+  small.over(stack([u8; 8]))
+  let room = stack(Supplies.Supply)
+  room.open(&small.source)
+  FileSystem.read(path, 15, &room, &b.why) == none and b.why.kind == .no_memory and Disk.open_count(&b.world) == 0
+}
+
+// ---- Folders
+
+// The paths behind the root, with a letter for what each is and a blank behind it.
+positional fn told(b: &Bench, all: [FileSystem.Entry]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  for one in all {
+    b.room.push_all(&to, one.path[length(b.root) + 1..] else "")
+    b.room.push_all(&to, match one.kind { file { " f " } folder { " d " } link { " l " } else { " ? " } })
+  }
+  return to.used()
+}
+
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  write(&b, "s/b/2", "", .visible) and write(&b, "s/b/1", "", .visible) and write(&b, "s/a", "", .visible)
+  write(&b, "t/own", "", .visible) and Disk.link(&b.world, at(&b, "s/c"), at(&b, "t"))
+  FileSystem.create_folder(at(&b, "s/b-"), &b.why) and Disk.link(&b.world, at(&b, "s/b/up"), at(&b, "s"))
+  let all = stack(Lists.List(FileSystem.Entry))
+  FileSystem.list_all(at(&b, "s"), &b.room, &all, &b.why)
+  told(&b, all.used()) == "s/a f s/b d s/b- d s/b/1 f s/b/2 f s/b/up l s/c l "
+  all.count = 0
+  FileSystem.list(at(&b, "s/"), &b.room, &all, &b.why) and told(&b, all.used()) == "s/a f s/b d s/b- d s/c l "
+  all.count = 0
+  not FileSystem.list(at(&b, "x"), &b.room, &all, &b.why) and was(&b, .absent, "x") and all.count == 0
+  not FileSystem.list(at(&b, "s/a"), &b.room, &all, &b.why) and was(&b, .is_no_folder, "s/a")
+  // It names the folder that it cannot read, and says that something is missing.
+  Disk.shut(&b.world, at(&b, "s/b"), true)
+  not FileSystem.list_all(at(&b, "s"), &b.room, &all, &b.why) and was(&b, .no_permission, "s/b")
+  Disk.shut(&b.world, at(&b, "s/b"), false)
+  for nth in 1..=16u32 {
+    Disk.refuse(&b.world, nth, 5, 1)
+    not FileSystem.list_all(at(&b, "s"), &b.room, &all, &b.why)
+        and b.why.kind == .other
+        and Disk.open_count(&b.world) == 0
+  }
+}
+
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  let path = at(&b, "a//b/./c/")
+  FileSystem.create_folders(path, .stored, &b.why) and FileSystem.create_folders(path, .stored, &b.why)
+  Disk.cut_power(&b.world)
+  FileSystem.kind_of(at(&b, "a/b/c"), &b.why) == .folder
+  not FileSystem.create_folder(at(&b, "a/b"), &b.why) and was(&b, .there_already, "a/b")
+  not FileSystem.create_folder(at(&b, "x/y"), &b.why) and was(&b, .absent, "x/y")
+  not FileSystem.remove_folder(at(&b, "a/b"), &b.why) and was(&b, .not_empty, "a/b")
+  FileSystem.remove_folder(at(&b, "a/b/c"), &b.why) and is_absent(&b, "a/b/c")
+  Disk.link(&b.world, at(&b, "l"), at(&b, "a"))
+  not FileSystem.remove_folder(at(&b, "l"), &b.why) and was(&b, .is_link, "l")
+  FileSystem.remove(at(&b, "l"), &b.why) and is_absent(&b, "l")
+  not FileSystem.remove(at(&b, "a"), &b.why) and was(&b, .is_folder, "a")
+  write(&b, "f", "", .visible)
+  not FileSystem.create_folders(at(&b, "f/g"), .visible, &b.why) and was(&b, .is_no_folder, "f")
+}
+
+// ---- Moves
+
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  write(&b, "a", old_text, .stored) and write(&b, "b", new_text, .stored) and write(&b, "d/e", "", .stored)
+  not FileSystem.move(at(&b, "a"), at(&b, "b"), .stored, .nothing, &b.why) and was(&b, .there_already, "b")
+  not FileSystem.move(at(&b, "a"), at(&b, "d"), .stored, .anything, &b.why) and was(&b, .is_folder, "d")
+  not FileSystem.move(at(&b, "x"), at(&b, "y"), .stored, .anything, &b.why) and was(&b, .absent, "x")
+  not FileSystem.move(at(&b, "a"), at(&b, "x/y"), .visible, .anything, &b.why) and was(&b, .absent, "x/y")
+  FileSystem.move(at(&b, "a"), at(&b, "d/f"), .stored, .nothing, &b.why)
+  Disk.cut_power(&b.world)
+  is_absent(&b, "a") and has(&b, "d/f", old_text)
+  FileSystem.move(at(&b, "b"), at(&b, "d/f"), .visible, .anything, &b.why) and has(&b, "d/f", new_text)
+  FileSystem.move(at(&b, "d"), at(&b, "g"), .stored, .nothing, &b.why) and has(&b, "g/f", new_text)
+  let other = stack(Bench)
+  begin(&other, stack([u8; room_bytes]))
+  not FileSystem.move(at(&b, "g/f"), at(&other, "f"), .visible, .anything, &b.why) and b.why.kind == .elsewhere
+}
+
+example {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  let how = FileSystem.How(rights = .program)
+  write(&b, "one/cc", "", .visible) and FileSystem.write(at(&b, "two/cc"), "", .visible, how, &b.why)
+  let folders = b.room.joined([".:bin:", at(&b, "one"), ":", at(&b, "none"), "::", at(&b, "two")])
+  FileSystem.find_program("cc", folders, &b.room, &b.why) == at(&b, "two/cc")
+  FileSystem.find_program("ld", folders, &b.room, &b.why) == none and b.why.kind == .absent
+}
+
+// ---- Against a model
+
+// Paths that lie beside each other and in each other.
+const paths: [[u8]] = ["a", "b", "a/x", "a/y", "b/x"]
+const above: [u32] = [9, 9, 0, 0, 1]
+
+// What the model says of each path: nothing, a folder, or a file with one of the texts.
+struct Model { kind: [Services.Kind; 5] text: [u8; 5] }
+
+const texts: [[u8]] = ["", "one", "a longer text of 27 letters"]
+
+// Whether something can be made at [i]: the folder above is there, or everything on the way can be.
+fn is_open(m: &Model, i: u32) -> bool {
+  let up = above[i] else 9
+  return (m.kind[up] else .folder) == .folder
+}
+
+fn is_empty(m: &Model, i: u32) -> bool { return all(for k in 0..5 { above[k] != i or m.kind[k] == .absent }) }
+
+// Does one step with the disk and the model, and returns whether both say the same.
+positional fn step(b: &Bench, m: &Model, drawn: u32) -> bool {
+  let i = drawn % 5
+  let k = drawn / 5 % 5
+  let which = drawn / 25 % 3
+  let path = at(&b, paths[i])
+  let own = m.kind[i]
+  let there = is_open(m = &m, i = i)
+  var is_right = true
+  match drawn / 75 % 6 {
+    0, 1 {
+      // Folders on the way are made.
+      let up = above[i]
+      let can = own != .folder and (there or (m.kind[up] else .folder) == .absent)
+      let over: FileSystem.Over = if drawn / 450 % 2 == 0 then .anything else .nothing
+      let may = can and (own == .absent or over == .anything)
+      is_right = FileSystem.write(path, texts[which], .visible, FileSystem.How(over = over), &b.why) == may
+      if may {
+        if not there { m.kind[up] = .folder else { return false } }
+        m.kind[i] = .file
+        m.text[i] = u8(which)
+      }
+    }
+    2 {
+      is_right = FileSystem.create_folder(path, &b.why) == (own == .absent and there)
+      if own == .absent and there { m.kind[i] = .folder }
+    }
+    3 {
+      is_right = FileSystem.remove(path, &b.why) == (own == .file)
+      if own == .file { m.kind[i] = .absent }
+    }
+    4 {
+      let may = own == .folder and is_empty(m = &m, i = i)
+      is_right = FileSystem.remove_folder(path, &b.why) == may
+      if may { m.kind[i] = .absent }
+    }
+    else {
+      // Only files, as the model has no folder with what is in it.
+      if own != .file or i == k { return true }
+      let may = m.kind[k] != .folder and is_open(m = &m, i = k)
+      is_right = FileSystem.move(path, at(&b, paths[k]), .visible, .anything, &b.why) == may
+      if may {
+        m.kind[k] = .file
+        m.text[k] = m.text[i]
+        m.kind[i] = .absent
+      }
+    }
+  }
+  return is_right
+}
+
+// Whether the disk has what the model says, and nothing else.
+positional fn is_same(b: &Bench, m: &Model) -> bool {
+  for i in 0..5 {
+    let path = at(&b, paths[i])
+    if FileSystem.kind_of(path, &b.why) != m.kind[i] { return false }
+    if m.kind[i] == .file and FileSystem.read(path, 100, &b.room, &b.why) != (texts[m.text[i]] else "") { return false }
+  }
+  let all = stack(Lists.List(FileSystem.Entry))
+  let there = count(for kind in m.kind where kind != .absent)
+  return FileSystem.list_all(b.root, &b.room, &all, &b.why) and all.count == there and Disk.open_count(&b.world) == 0
+}
+
+property(steps: [u16]) {
+  let b = stack(Bench)
+  begin(&b, stack([u8; room_bytes]))
+  let m = stack(Model)
+  for one in steps {
+    step(&b, &m, one)
+    is_same(&b, &m)
+    not b.room.short
+    b.why = SystemErrors.Failure()
+    b.arena.reset(0)
+    b.room.open(&b.arena.source)
+  }
+}

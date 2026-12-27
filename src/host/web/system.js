@@ -18,6 +18,12 @@ export class Files {
     this.open = [null];
     this.changed = new Set();
     this.listeners = [];
+    // The paths that nobody has stored since they changed, and who stores: a function that gets such paths with their
+    // bytes, or null for one that is gone, and the path that somebody waits for. It resolves to 0 once the browser has
+    // kept them as one step, and else to a number of Linux. A page that keeps nothing has none.
+    this.unstored = new Set();
+    this.keeper = null;
+    this.storing = Promise.resolve();
     this.hurries = false;
   }
 
@@ -57,6 +63,7 @@ export class Files {
   // Notes that [path] has changed, for all of [listeners]: each gets a list of paths with their bytes, or null for one
   // that is gone.
   note(path) {
+    this.unstored.add(path);
     if (!this.listeners.length) return;
     if (!this.changed.size) {
       queueMicrotask(() => { if (this.hurries) this.tell(); else setTimeout(() => this.tell()); });
@@ -68,6 +75,22 @@ export class Files {
     const all = [...this.changed].map(path => [path, this.get(path)?.slice() ?? null]);
     this.changed.clear();
     if (all.length) for (const one of this.listeners) one(all);
+  }
+
+  // Waits until what was changed before is kept, and resolves to 0 or to why it is not. One goes behind the other, so that
+  // nobody hears of a step which another one still waits for.
+  store(path) {
+    const work = async () => {
+      if (!this.keeper) return errors.not_supported;
+      this.tell();
+      const some = [...this.unstored];
+      this.unstored.clear();
+      let code = errors.failed;
+      try { code = await this.keeper(some.map(one => [one, this.get(one)?.slice() ?? null]), path); } catch {}
+      if (code !== 0) for (const one of some) this.unstored.add(one);
+      return code;
+    };
+    return this.storing = this.storing.then(work);
   }
 
   // Takes what another one told, which it does not tell on.
@@ -114,6 +137,161 @@ export class Files {
     this.note(to);
     return 1;
   }
+}
+
+// The numbers of Linux for why something is refused, which `src/system/web` takes.
+const errors = {
+  absent: 2, failed: 5, no_file: 9, there: 17, no_folder: 20, folder: 21, invalid: 22, full: 28, not_empty: 39, bad_name: 84,
+  not_supported: 95,
+};
+const kinds = { file: 1, folder: 2 };
+const uses = { reads: 0, creates: 1, goes_on: 2, empties: 3, appends: 4 };
+
+// What `src/system/web/disk.puck` calls. Each gives a number that is not below 0, or one of [errors] with a minus. A
+// path comes as an address and a count of bytes.
+function disk(program) {
+  const f = program.files, strict = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  class Refused { constructor(code) { this.code = code; } }
+  const refuse = name => { throw new Refused(errors[name]); };
+  const says = work => (...given) => {
+    try { return BigInt(work(...given) ?? 0); } catch (error) {
+      if (error instanceof Refused) return BigInt(-error.code);
+      throw error;
+    }
+  };
+  const path_at = (at, count) => {
+    let text;
+    try { text = strict.decode(program.view(at, count).slice()); } catch { refuse('bad_name'); }
+    if (!text || text.includes('\0')) refuse('bad_name');
+    return f.whole(text);
+  };
+  const above = path => path.slice(0, path.lastIndexOf('/')) || '/';
+  const kind = path => (f.folders.has(path) ? kinds.folder : f.all.has(path) ? kinds.file : 0);
+  // A new name needs a folder to stand in.
+  const needs_folder = path => {
+    const own = kind(above(path));
+    if (own === kinds.file) refuse('no_folder');
+    if (!own) refuse('absent');
+  };
+  const there = path => {
+    const own = kind(path);
+    if (own) return own;
+    needs_folder(path);
+    return refuse('absent');
+  };
+  const file_at = number => f.open[Number(number)] ?? refuse('no_file');
+  const inside = path => one => one.startsWith(path === '/' ? '/' : path + '/') && one !== path;
+  return {
+    disk_kind: says((at, count) => there(path_at(at, count))),
+    disk_open: says((at, count, use) => {
+      const path = path_at(at, count), own = kind(path);
+      if (own === kinds.folder) refuse('folder');
+      if (own && use === uses.creates) refuse('there');
+      if (!own && (use === uses.reads || use === uses.goes_on)) there(path);
+      if (!own) needs_folder(path);
+      const file = f.open_at(path, 3);
+      if (use === uses.empties) {
+        f.open[file].file.count = 0;
+        f.note(path);
+      }
+      return file;
+    }),
+    disk_size: says(file => file_at(file).file.count),
+    // The greatest number stands for where the last call ended, and to write for the end of the file.
+    disk_read: says((file, at, to, count) => {
+      const own = file_at(file), from = at === never ? own.at : Number(at);
+      const some = Math.max(0, Math.min(Number(count), own.file.count - from));
+      program.view(to, some).set(own.file.bytes.subarray(from, from + some));
+      if (at === never) own.at = from + some;
+      return some;
+    }),
+    disk_write: says((file, at, from, count) => {
+      const own = file_at(file), { file: to } = own, begin = at === never ? to.count : Number(at), end = begin + Number(count);
+      if (end > to.bytes.length) {
+        let more;
+        try { more = new Uint8Array(Math.max(end, 2 * to.bytes.length)); } catch { refuse('full'); }
+        more.set(to.bytes.subarray(0, to.count));
+        to.bytes = more;
+      }
+      if (begin > to.count) to.bytes.fill(0, to.count, begin);
+      to.bytes.set(program.view(from, count), begin);
+      to.count = Math.max(to.count, end);
+      f.note(own.path);
+      return count;
+    }),
+    disk_close: says(file => { file_at(file); f.close(Number(file)); }),
+    disk_move: says((from_at, from_count, to_at, to_count, replaces) => {
+      const from = path_at(from_at, from_count), to = path_at(to_at, to_count), own = there(from), other = kind(to);
+      needs_folder(to);
+      if (other && !replaces) refuse('there');
+      if (other === kinds.folder) refuse('folder');
+      if (from === to) return;
+      if (own === kinds.file) { f.move(from, to); return; }
+      if (other) refuse('no_folder');
+      if (from === '/' || inside(from)(to)) refuse('invalid');
+      for (const one of [...f.all.keys()].filter(inside(from))) f.move(one, to + one.slice(from.length));
+      for (const one of [from, ...[...f.folders].filter(inside(from))]) {
+        f.folders.delete(one);
+        f.folders.add(to + one.slice(from.length));
+      }
+    }),
+    disk_remove: says((at, count) => {
+      const path = path_at(at, count);
+      if (there(path) === kinds.folder) refuse('folder');
+      f.all.delete(path);
+      f.note(path);
+    }),
+    disk_make: says((at, count) => {
+      const path = path_at(at, count);
+      if (kind(path)) refuse('there');
+      needs_folder(path);
+      f.folders.add(path);
+    }),
+    disk_unmake: says((at, count) => {
+      const path = path_at(at, count);
+      if (there(path) === kinds.file) refuse('no_folder');
+      if (path === '/') refuse('invalid');
+      if ([...f.all.keys(), ...f.folders].some(inside(path))) refuse('not_empty');
+      f.folders.delete(path);
+    }),
+    // The names of a folder as they are now. Each is a file or a folder, by the lowest two bits, and has so many bytes.
+    disk_list: says((at, count) => {
+      const path = path_at(at, count);
+      if (there(path) === kinds.file) refuse('no_folder');
+      const names = [...f.names(path, true).map(one => [one, kinds.folder]), ...f.names(path, false).map(one => [one, kinds.file])];
+      f.open.push({ names });
+      return f.open.length - 1;
+    }),
+    disk_next: says((list, to, room) => {
+      const [name, own] = file_at(list).names.shift() ?? [];
+      if (!name) return 0;
+      const bytes = program.put(to, room, name);
+      return bytes < 0 ? refuse('bad_name') : Number(bytes) * 4 + own;
+    }),
+    disk_store: new WebAssembly.Suspending(async (at, count) => {
+      let path;
+      try { path = path_at(at, count); there(path); } catch (error) {
+        if (error instanceof Refused) return BigInt(-error.code);
+        throw error;
+      }
+      return BigInt(-await f.store(path));
+    }),
+    // The path of an open file, for [disk_store].
+    disk_store_file: new WebAssembly.Suspending(async file => {
+      const own = f.open[Number(file)];
+      return BigInt(-(own ? await f.store(own.path) : errors.no_file));
+    }),
+    // The bytes of a word of the command or of a variable, of which [to] has as many as there is room for. Behind the
+    // last word it is one of [errors].
+    word_at: says((nth, to, room) => {
+      if (nth >= BigInt(program.args.length)) refuse('absent');
+      return program.fill(to, room, program.args[Number(nth)]);
+    }),
+    variable_at: says((at, count, to, room) => {
+      const value = program.more.variables?.[program.decode(at, count)];
+      return value === undefined ? refuse('absent') : program.fill(to, room, value);
+    }),
+  };
 }
 
 // A bundle is one file for many: for each a line with its path and its bytes, and then these.
@@ -239,6 +417,20 @@ export class Program {
     if (bytes.length > Number(room)) return -1n;
     this.view(to, bytes.length).set(bytes);
     return BigInt(bytes.length);
+  }
+
+  // Where free memory begins, for the one module that gives it out.
+  heap_for(module) {
+    this.gives ??= module;
+    if (this.gives !== module) throw new Error('the program takes memory from `Os` and from `src/system`');
+    return BigInt(this.end);
+  }
+
+  // Writes [text] to [to] if there is room, and returns how many bytes it has.
+  fill(to, room, text) {
+    const bytes = this.bytes.encode(text);
+    if (bytes.length <= Number(room)) this.view(to, bytes.length).set(bytes);
+    return bytes.length;
   }
 
   grow(end) {
@@ -493,6 +685,7 @@ export class Program {
   system() {
     const f = this.files, waits = work => new WebAssembly.Suspending(work);
     return {
+      ...disk(this),
       say: (kind, at, count) => this.say(kind, this.decode(at, count)),
       now: () => BigInt(Math.round(performance.now() * 1e6)),
       seconds: () => BigInt(Math.floor(Date.now() / 1000)),
@@ -503,7 +696,9 @@ export class Program {
           this.view(Number(to) + at, some.length).set(some);
         }
       },
-      heap: () => BigInt(this.end),
+      // Each of them takes all that is free, so a program has one.
+      heap: () => this.heap_for('Os'),
+      heap_of_system: () => this.heap_for('Startup'),
       grow_to: end => this.grow(Number(end)),
       argument_of: (nth, to, room) => (nth < this.args.length ? this.put(to, room, this.args[nth]) : -1n),
       variable_of: (name, to, room) => {

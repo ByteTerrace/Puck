@@ -1,0 +1,613 @@
+/// Files and folders for every program that has a system: tools, converters, servers and hosts. No tick can call any of
+/// this (`E002`).
+///
+///     let why = stack(SystemErrors.Failure)
+///     let text = FileSystem.read("levels/one.json", 1 << 20, &room, &why) else { return tell(&why) }
+///     FileSystem.write("out/one.bin", bytes, .stored, FileSystem.How(), &why) else ...
+///
+/// Whatever can fail gives `false` or `none` and says in `why` what was refused, by whom, and what is left. It writes
+/// `why` only then, so a chain with `and` keeps the first reason.
+///
+/// ## What a write promises
+///
+/// [write] and [move] never change a file in its place. The bytes go into a draft beside it, `.<16 hex digits>.new`,
+/// which then takes its name in one step. A program that ends in between can leave the draft behind. The caller says
+/// what has to be so when it returns `true`:
+///
+/// - [Lasts.visible]: who opens the path finds the whole new file, and before that the whole old one. After a loss of
+///   power the name can be there with other bytes or none. That is right for what can be made again.
+/// - [Lasts.stored]: the system has also said of each step that it is on the disk: the bytes, the name, and the names
+///   of the folders that were made on the way. If it cannot say so, it fails with `not_supported` or what the system
+///   said.
+///
+/// What that means depends on the disk. This is what the documentation of each says:
+///
+/// | Disk | Who reads meanwhile | `stored` |
+/// |---|---|---|
+/// | Linux, its own disks | one file or the other, whole ("If newpath already exists, it will be atomically replaced, so that there is no point at which another process attempting to access newpath will find it missing", [rename](https://man7.org/linux/man-pages/man2/rename.2.html)) | the draft and each folder are flushed ("Calling fsync() does not necessarily ensure that the entry in the directory containing the file has also reached disk. For that an explicit fsync() on a file descriptor for the directory is also needed.", [fsync](https://man7.org/linux/man-pages/man2/fsync.2.html)) |
+/// | NTFS and ReFS | the same for who opens it then, and who has the old file open keeps that ("Any subsequent opens of the target name will open the renamed file, not the replaced file", [rename](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/ns-ntifs-_file_rename_information)) | the draft is flushed, moved by a handle that writes through, and flushed again with each folder ("File data and metadata in the file cache will be written, and the underlying storage is synchronized to flush its cache. Windows file systems supported: NTFS, ReFS, FAT, exFAT", [flush](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntflushbuffersfileex)) |
+/// | FAT and exFAT | nothing says that it is one step, and a file that somebody has open stays: `held` | flushed in the same way. Nothing says what a loss of power in the midst of the move leaves |
+/// | A share or a disk over a network | what its server does ("On NFS filesystems, you can not assume that if the operation failed, the file was not renamed", [rename](https://man7.org/linux/man-pages/man2/rename.2.html)) | what its server says to the flush |
+/// | A page of the web | one file or the other: only this page has its files | it waits until the browser has kept all changes as one, asked for `strict` ("only after verifying that all outstanding changes have been successfully written to a persistent storage medium", as [a hint](https://w3c.github.io/IndexedDB/#transaction-durability)). A page that keeps nothing says `not_supported` |
+/// | A machine without a system | `not_supported`: firmware moves no file over another one ([UEFI 13.5](https://uefi.org/specs/UEFI/2.10/13_Protocols_Media_Access.html)) | the same |
+///
+/// Microsoft says of no disk that a move over a file is one step across a loss of power. And a drive can say that it
+/// has written what it has not. Who has to know keeps a digest in the file.
+module FileSystem
+import Disk
+import Lists
+import Paths
+import Services
+import Startup
+import Supplies
+import SystemErrors
+import Texts
+import Views
+
+/// What has to be so when a write returns.
+export enum Lasts: u32 {
+  visible = 0          /// Everybody finds the new file. A loss of power can take it away again.
+  stored = 1           /// It lies on the disk.
+}
+
+/// What a write may take the place of.
+export enum Over: u32 {
+  anything = 0         /// A file that is there goes. A folder and a link are never replaced.
+  /// The system refuses it in the same step if anything has the name, whoever was quicker: for keys, and for what is
+  /// numbered.
+  nothing = 1
+}
+
+/// How a file is written.
+export struct How {
+  over: Over = .anything
+  /// Who may do what with it, from the first moment on. An ordinary file in the place of another one gets the rights
+  /// that this had. It belongs to the user who writes it.
+  rights: Services.Rights = .ordinary
+}
+
+/// Something in a folder: its path, which begins with that of the folder as the caller gave it, and what it is.
+export struct Entry { path: [u8] = "" kind: Services.Kind = .absent }
+
+/// A file that is open. Close it once, also after a failure.
+export struct File {
+  number: u64 = 0
+  path: [u8] = ""
+  is_new: bool = false  // Whether its name may not lie on the disk yet.
+}
+
+// ---- Refusals
+
+fn is_windows() -> bool { return Startup.rules() == .windows }
+
+positional fn kind_from(code: u32) -> SystemErrors.Kind { return SystemErrors.kind_of(code, is_windows()) }
+
+// Notes that the system refused [path] with [code]. Returns `false`.
+positional fn refused(why: &SystemErrors.Failure, code: u32, path: [u8]) -> bool {
+  why = SystemErrors.Failure(kind = kind_from(code), code = code, is_windows = is_windows(), path = path)
+  return false
+}
+
+// The same for what this module refuses itself.
+positional fn refuse(why: &SystemErrors.Failure, kind: SystemErrors.Kind, path: [u8]) -> bool {
+  why = SystemErrors.Failure(kind = kind, path = path)
+  return false
+}
+
+positional fn is_broken_off(code: u32) -> bool { return code != 0 and kind_from(code) == .broken_off }
+
+// Whether the system says that nothing is there. Windows says it also where a part of the way is a file.
+positional fn is_gone(code: u32) -> bool {
+  let kind = kind_from(code)
+  return kind == .absent or kind == .is_no_folder
+}
+
+positional fn folder_of(path: [u8]) -> [u8] {
+  let folder = Paths.folder_by(path, Startup.rules())
+  return if folder == "" then "." else folder
+}
+
+// ---- What is there
+
+/// Returns what lies at [path], and of a link that it is one. It is `absent` only if the system says that nothing is
+/// there, and `none` if it does not tell. Do not ask before you open or write: another program can change it between.
+export positional fn kind_of(path: [u8], why: &SystemErrors.Failure) -> Services.Kind? {
+  let own = Disk.kind_of(path = path, follows = false)
+  if own.code == 0 { return Services.Kind(u32(own.value) else 0) else .other }
+  if is_gone(own.code) { return .absent }
+  let _ = refused(&why, own.code, path)
+  return none
+}
+
+/// Puts all that lies right in [folder] behind [to], in the order of the bytes of the names, with its memory from
+/// [room]. If it returns `false`, [to] has what came before that. A folder that is not there is refused as `absent`.
+export positional fn list(
+  folder: [u8],
+  room: &Supplies.Supply,
+  to: &Lists.List(Entry),
+  why: &SystemErrors.Failure,
+) -> bool {
+  let from = to.count
+  let is_whole = listed(folder, &room, &to, &why)
+  sort(&room, &to, from)
+  return is_whole and has_room(&room, &why, folder)
+}
+
+positional fn has_room(room: &Supplies.Supply, why: &SystemErrors.Failure, path: [u8]) -> bool {
+  return not room.short or refuse(&why, .no_memory, path)
+}
+
+positional fn sort(room: &Supplies.Supply, to: &Lists.List(Entry), from: u32) {
+  let all = &to.used()[from..] else { return }
+  room.sort(items = all, less = (a, b) { Views.is_less(a = a.path, b = b.path) })
+}
+
+positional fn listed(folder: [u8], room: &Supplies.Supply, to: &Lists.List(Entry), why: &SystemErrors.Failure) -> bool {
+  let own = Disk.open_folder(path = folder)
+  if own.code != 0 { return refused(&why, own.code, folder) }
+  let ends = Paths.name_by(folder, Startup.rules()) == ""      // A root, or a path with a `/` at its end.
+  let name = stack([u8; 1024])
+  var is_whole = true
+  while not room.short unbounded {
+    let next = Disk.next_in(folder = own.value, to = name)
+    if next.code != 0 { is_whole = refused(&why, next.code, folder) }
+    if next.code != 0 or next.count == 0 { break }
+    let own_name: [u8] = name[0..next.count] else ""
+    let path = room.joined([folder, if ends then "" else "/", own_name])
+    room.push(&to, Entry(path = path, kind = next.kind))
+  }
+  let code = Disk.close_folder(folder = own.value)
+  return is_whole and (code == 0 or refused(&why, code, folder))
+}
+
+/// Puts all that lies below [folder] behind [to], in the order of the bytes of the paths. Links are among it, and it
+/// goes into none: what they lead to belongs to somebody else, or to a circle. It stops at the first folder that it
+/// cannot read, returns `false` and names that in [why].
+export positional fn list_all(
+  folder: [u8],
+  room: &Supplies.Supply,
+  to: &Lists.List(Entry),
+  why: &SystemErrors.Failure,
+) -> bool {
+  let from = to.count
+  var is_whole = listed(folder, &room, &to, &why)
+  var next = from
+  while is_whole and next < to.count bound greatest(u32) {
+    let one = to.used()[next] else { break }
+    next += 1
+    if one.kind == .folder { is_whole = listed(one.path, &room, &to, &why) }
+  }
+  sort(&room, &to, from)
+  return is_whole and has_room(&room, &why, folder)
+}
+
+/// Returns the path of the program [name] in the first of [folders] where this user can run one, as the variable `PATH`
+/// names them. A folder that is not named from the root on does not count: it would be another one in each folder that
+/// somebody stands in.
+export positional fn find_program(
+  name: [u8],
+  folders: [u8],
+  room: &Supplies.Supply,
+  why: &SystemErrors.Failure,
+) -> [u8]? {
+  let rest = stack(Texts.Cursor(rest = folders))
+  while rest.rest != "" bound greatest(u32) {
+    var folder = rest.read_part(if is_windows() then ';' else ':')
+    // Some installers of Windows put a folder with a space in it in quotes.
+    if is_windows() { folder = unquoted(folder) }
+    if not Paths.is_whole(folder) { continue }
+    let path = room.joined([folder, "/", name, if is_windows() then ".exe" else ""])
+    if room.short {
+      let _ = refuse(&why, .no_memory, name)
+      return none
+    }
+    if Disk.may_run(path = path) == 0 { return path }
+  }
+  let _ = refuse(&why, .absent, name)
+  return none
+}
+
+positional fn unquoted(folder: [u8]) -> [u8] {
+  let n = length(folder)
+  return if n >= 2 and folder[0] == '"' and folder[n - 1] == '"' then folder[1..n - 1] else folder
+}
+
+example {
+  unquoted("\"C:\\Program Files\\Git\\cmd\"") == "C:\\Program Files\\Git\\cmd"
+  unquoted("C:/bin") == "C:/bin" and unquoted("\"\"") == "" and unquoted("\"") == "\""
+}
+
+// ---- Whole files
+
+/// Returns what the file at [path] holds, with its memory from [room]. It reads to the end and not to the size that the
+/// file had, so it takes a pipe too, and what a system makes up while it is read. More than [most] bytes are refused as
+/// `too_large`.
+export positional fn read(path: [u8], most: u64, room: &Supplies.Supply, why: &SystemErrors.Failure) -> [u8]? {
+  let own = Disk.open(path = path, use = .reads)
+  if own.code != 0 {
+    let _ = refused(&why, own.code, path)
+    return none
+  }
+  let all = stack(Lists.List(u8))
+  let is_whole = read_to_end(own.value, path, most, &room, &all, &why)
+  let code = Disk.close(file = own.value)
+  if not is_whole { return none }
+  if code != 0 {
+    let _ = refused(&why, code, path)
+    return none
+  }
+  return all.used()
+}
+
+positional fn read_to_end(
+  file: u64,
+  path: [u8],
+  most: u64,
+  room: &Supplies.Supply,
+  all: &Lists.List(u8),
+  why: &SystemErrors.Failure,
+) -> bool {
+  let size = Disk.size_of(file = file)
+  if size.code != 0 { return refused(&why, size.code, path) }
+  if size.value > most { return refuse(&why, .too_large, path) }
+  // One byte more than there is, so that the end is found without more memory.
+  room.reserve(&all, size.value + 1 else greatest(u64))
+  while true unbounded {
+    if all.count == length(all.memory) { room.reserve(&all, 2 * u64(all.count) + 4096) }
+    if room.short { return refuse(&why, .no_memory, path) }
+    let rest = &all.memory[all.count..]
+    let got = Disk.read(file = file, to = rest)
+    if is_broken_off(got.code) { continue }
+    if got.code != 0 { return refused(&why, got.code, path) }
+    if got.value == 0 { return true }
+    let count = u32(all.count + got.value) else { return refuse(&why, .too_large, path) }
+    if count > length(all.memory) { return refuse(&why, .other, path) }
+    all = Lists.List(memory = all.memory, count = count)
+    if count > most { return refuse(&why, .too_large, path) }
+  }
+  return false
+}
+
+/// Has the file at [path] hold [bytes], whole or not at all, and makes the folders on the way. See the head of this
+/// module for what [lasts] promises. A link is refused with `is_link`, a folder with `is_folder`, and a device with
+/// `not_supported`. A name that Windows would take for something else is no name ([Paths.is_fit]). It waits for half a
+/// second for a file that another program holds.
+///
+/// If it returns `false`, [SystemErrors.Failure.left] says whether the old file is there, or the new one of which the
+/// system does not say that it lies on the disk.
+export positional fn write(path: [u8], bytes: [u8], lasts: Lasts, how: How, why: &SystemErrors.Failure) -> bool {
+  if length(path) <= short {
+    return write_by(path, bytes, lasts, how, &why, stack([u8; short + draft_bytes]))
+  }
+  return write_long(path, bytes, lasts, how, &why)
+}
+
+// The bytes of a path whose draft goes on a small stack.
+const short: u32 = 1024
+// No system takes a path of more bytes: Windows has 32,767 units of up to three each.
+const longest: u32 = 1 << 17
+// The most bytes of the name of a draft and a `/` before it.
+const draft_bytes: u32 = 32
+
+positional fn write_long(path: [u8], bytes: [u8], lasts: Lasts, how: How, why: &SystemErrors.Failure) -> bool {
+  if length(path) > longest { return refuse(&why, .too_long, path) }
+  return write_by(path, bytes, lasts, how, &why, stack([u8; longest + draft_bytes]))
+}
+
+positional fn write_by(
+  path: [u8],
+  bytes: [u8],
+  lasts: Lasts,
+  how: How,
+  why: &SystemErrors.Failure,
+  room: &[u8],
+) -> bool {
+  if not may_name(path, &why) { return false }
+  let there = Disk.kind_of(path = path, follows = false)
+  if there.code != 0 and not is_gone(there.code) { return refused(&why, there.code, path) }
+  if there.code == 0 {
+    if there.value == u32(Services.Kind.link) { return refuse(&why, .is_link, path) }
+    if there.value == u32(Services.Kind.folder) { return refuse(&why, .is_folder, path) }
+    if there.value != u32(Services.Kind.file) { return refuse(&why, .not_supported, path) }
+    if how.over == .nothing { return refuse(&why, .there_already, path) }
+  }
+  let like = if there.code == 0 and how.rights == .ordinary then path else ""
+  let folder = folder_of(path)
+  // How much of the folder was there before.
+  let old_part = stack([length(folder)])
+  var draft: [u8] = ""
+  var made = Services.Answer()
+  for nth in 0..tries {
+    draft = draft_beside(path, nth, &room) else { return refuse(&why, .other, path) }
+    made = Disk.create(path = draft, rights = how.rights, like = like)
+    if made.code == 0 { break }
+    if kind_from(made.code) == .there_already { continue }
+    if nth != 0 or not is_gone(made.code) { break }
+    if not make_all(folder, old_part, &why) { return false }
+  }
+  if made.code != 0 { return refused(&why, made.code, folder) }
+  if not fill(made.value, bytes, lasts, path, &why) {
+    let _ = Disk.remove(path = draft)
+    return false
+  }
+  if not placed(draft, path, lasts, how.over, &why) {
+    if why.left != .done { let _ = Disk.remove(path = draft) }
+    return false
+  }
+  if lasts == .visible or flush_folders(folder, old_part[0], &why) { return true }
+  why.left = .done
+  return false
+}
+
+// How often a draft gets another name. Two numbers of 64 bits hardly ever meet, and the first try can also fail for want
+// of a folder.
+const tries: u32 = 8
+
+// Whether [path] ends with a name that something new can have.
+positional fn may_name(path: [u8], why: &SystemErrors.Failure) -> bool {
+  let rules = Startup.rules()
+  return Paths.is_fit(Paths.name_by(path, rules), rules) or refuse(&why, .bad_name, path)
+}
+
+// The path of a draft that lies beside [path], in [room].
+positional fn draft_beside(path: [u8], nth: u32, room: &[u8]) -> [u8]? {
+  let chance = stack([u8; 8])
+  store(u64, chance, nth)
+  if Startup.random(to = chance) != 0 { return none }
+  let w = stack(Texts.Writer(to = &room))
+  w.write(path[0..sat(length(path) - length(Paths.name_by(path, Startup.rules())))])
+  w.write(".")
+  w.write_hex(chance)
+  w.write(".new")
+  return w.written()
+}
+
+// Writes [bytes] to the new file [file], and closes it whatever comes.
+positional fn fill(file: u64, bytes: [u8], lasts: Lasts, path: [u8], why: &SystemErrors.Failure) -> bool {
+  var is_right = put_at(file, 0, bytes, path, &why)
+  if is_right and lasts == .stored {
+    let code = Disk.flush(file = file)
+    if code != 0 { is_right = refused(&why, code, path) }
+  }
+  let code = Disk.close(file = file)
+  return is_right and (code == 0 or refused(&why, code, path))
+}
+
+positional fn put_at(file: u64, at: u64, bytes: [u8], path: [u8], why: &SystemErrors.Failure) -> bool {
+  if at > greatest(u64) - length(bytes) { return refuse(&why, .too_large, path) }
+  var done: u64 = 0
+  while done < length(bytes) unbounded {
+    let one = Disk.write_at(file = file, at = wrap(at + done), bytes = bytes[done..])
+    if is_broken_off(one.code) { continue }
+    if one.code != 0 { return refused(&why, one.code, path) }
+    if one.value == 0 or one.value > length(bytes) - done { return refuse(&why, .other, path) }
+    done = done + one.value else { return refuse(&why, .other, path) }
+  }
+  return true
+}
+
+// How long a move waits for who holds the file: half a second.
+const waits: u32 = 50
+const pause: u32 = 10
+
+// Gives what lies at [from] the name [to], and waits for who holds one of them.
+positional fn placed(from: [u8], to: [u8], lasts: Lasts, over: Over, why: &SystemErrors.Failure) -> bool {
+  var done = Services.Answer()
+  for nth in 0..=waits {
+    done = Disk.move(from = from, to = to, replaces = over == .anything, lasts = lasts == .stored)
+    if done.code == 0 { return true }
+    if done.value != 0 or kind_from(done.code) != .held or nth == waits { break }
+    Startup.pause(milliseconds = pause)
+  }
+  let _ = refused(&why, done.code, to)
+  // A disk that fails, or one whose server does not answer, may have done it.
+  why.left = if done.value != 0 then .done else if why.kind == .other then .unknown else .as_it_was
+  return false
+}
+
+/// Gives the file or folder at [from] the name [to], on the same disk, with the promises of [write] for its name and
+/// with [Lasts.stored] also for the bytes of a file. The folder of [to] has to be there. Of two paths on different
+/// disks it says `elsewhere`, and copies nothing. A link moves as such, but nothing takes the place of one.
+export positional fn move(from: [u8], to: [u8], lasts: Lasts, over: Over, why: &SystemErrors.Failure) -> bool {
+  if not may_name(to, &why) { return false }
+  let there = Disk.kind_of(path = to, follows = false)
+  if there.code == 0 and there.value == u32(Services.Kind.link) { return refuse(&why, .is_link, to) }
+  if there.code == 0 and there.value == u32(Services.Kind.folder) {
+    return refuse(&why, if over == .nothing then .there_already else .is_folder, to)
+  }
+  if lasts == .stored {
+    let own = Disk.kind_of(path = from, follows = false)
+    if own.code != 0 { return refused(&why, own.code, from) }
+    let code = if own.value == u32(Services.Kind.link) then 0 else Disk.flush_at(path = from)
+    if code != 0 { return refused(&why, code, from) }
+  }
+  if not placed(from, to, lasts, over, &why) { return false }
+  if lasts == .visible { return true }
+  let one = folder_of(to)
+  let other = folder_of(from)
+  if flush_folder(one, &why) and (one == other or flush_folder(other, &why)) { return true }
+  why.left = .done
+  return false
+}
+
+/// Takes the file at [path] away. Of a link it takes the link and not what that leads to. A folder is refused with
+/// `is_folder`.
+export positional fn remove(path: [u8], why: &SystemErrors.Failure) -> bool {
+  let code = Disk.remove(path = path)
+  return code == 0 or refused(&why, code, path)
+}
+
+// ---- Folders
+
+/// Makes the folder at [path]. If anything is there it returns `false` with `there_already`, so only one of two
+/// programs makes it. The folder above has to be there.
+export positional fn create_folder(path: [u8], why: &SystemErrors.Failure) -> bool {
+  if not may_name(path, &why) { return false }
+  let code = Disk.make_folder(path = path)
+  return code == 0 or refused(&why, code, path)
+}
+
+/// Has the folder at [path] be there with all folders above it. Those that are there are right, also a link to one.
+export positional fn create_folders(path: [u8], lasts: Lasts, why: &SystemErrors.Failure) -> bool {
+  let old_part = stack([length(path)])
+  if not make_all(path, old_part, &why) { return false }
+  if lasts == .visible or old_part[0] >= length(path) { return true }
+  if flush_folders(folder_of(path), old_part[0], &why) { return true }
+  why.left = .done
+  return false
+}
+
+/// Takes the folder at [path] away, which has to be empty. A link to one is refused with `is_link`: [remove] takes
+/// that.
+export positional fn remove_folder(path: [u8], why: &SystemErrors.Failure) -> bool {
+  let own = Disk.kind_of(path = path, follows = false)
+  if own.code == 0 and own.value == u32(Services.Kind.link) { return refuse(&why, .is_link, path) }
+  let code = Disk.remove_folder(path = path)
+  return code == 0 or refused(&why, code, path)
+}
+
+// Makes [folder] and all above it, and writes to [old_part] how many bytes the path of the last one has that was there.
+positional fn make_all(folder: [u8], old_part: &[u64; 1], why: &SystemErrors.Failure) -> bool {
+  let rules = Startup.rules()
+  var one = folder
+  while true bound longest else { return refuse(&why, .too_long, folder) } {
+    let own = Disk.kind_of(path = one, follows = true)
+    if own.code == 0 {
+      if own.value != u32(Services.Kind.folder) { return refuse(&why, .is_no_folder, one) }
+      break
+    }
+    if not is_gone(own.code) { return refused(&why, own.code, one) }
+    let above = Paths.folder_by(one, rules)
+    // Nobody can make a disk, or the folder that a program stands in.
+    if above == "" and (Paths.is_whole(one) or one == ".") { return refused(&why, own.code, one) }
+    one = above
+    if one == "" { break }
+  }
+  old_part[0] = length(one)
+  var at = length(one)
+  while at < length(folder) bound longest {
+    let end = next_end(folder, at, rules)
+    let next = folder[0..end] else folder
+    at = max(end, at + 1)
+    let name = Paths.name_by(next, rules)
+    if name == "" or name == "." or name == ".." { continue }
+    if not Paths.is_fit(name, rules) { return refuse(&why, .bad_name, next) }
+    let code = Disk.make_folder(path = next)
+    // Another program can have made it meanwhile.
+    if code != 0 and kind_from(code) != .there_already { return refused(&why, code, next) }
+  }
+  return true
+}
+
+// Where the part of [path] ends that begins behind the `/` at [at] or right there.
+positional fn next_end(path: [u8], at: u64, rules: Paths.Rules) -> u64 {
+  for k in sat(at + 1)..length(path) { if path[k] == '/' or (path[k] == '\\' and rules == .windows) { return k } }
+  return length(path)
+}
+
+// Has the names in [folder], and in each above it down from the one whose path has [from] bytes, lie on the disk.
+positional fn flush_folders(folder: [u8], from: u64, why: &SystemErrors.Failure) -> bool {
+  let rules = Startup.rules()
+  var one = folder
+  while true bound longest {
+    if not flush_folder(one, &why) { return false }
+    if length(one) <= from or one == "." { return true }
+    one = Paths.folder_by(one, rules)
+    if one == "" { one = "." }
+  }
+  return true
+}
+
+positional fn flush_folder(folder: [u8], why: &SystemErrors.Failure) -> bool {
+  let code = Disk.flush_at(path = folder)
+  return code == 0 or refused(&why, code, folder)
+}
+
+// ---- Files in pieces
+
+/// Opens the file at [path] as [f] for [use]. To write through a link is refused with `is_link`.
+export positional fn open(f: &File, path: [u8], use: Services.Use, why: &SystemErrors.Failure) -> bool {
+  f = File()
+  if use != .reads {
+    if use != .goes_on and not may_name(path, &why) { return false }
+    let there = Disk.kind_of(path = path, follows = false)
+    if there.code == 0 and there.value == u32(Services.Kind.link) { return refuse(&why, .is_link, path) }
+  }
+  let own = Disk.open(path = path, use = use)
+  if own.code != 0 { return refused(&why, own.code, path) }
+  f = File(number = own.value, path = path, is_new = use != .reads and use != .goes_on)
+  return true
+}
+
+/// Returns how many bytes [f] has now.
+export positional fn size_of(f: &File, why: &SystemErrors.Failure) -> u64? {
+  let own = Disk.size_of(file = f.number)
+  if own.code == 0 { return own.value }
+  let _ = refused(&why, own.code, f.path)
+  return none
+}
+
+/// Reads the bytes from [at] on into [to]. Returns how many came, which are fewer than [to] has only at the end of the
+/// file.
+export positional fn read_at(f: &File, at: u64, to: &[u8], why: &SystemErrors.Failure) -> u64? {
+  var done: u64 = 0
+  while done < length(to) unbounded {
+    let place = at + done else { break }
+    let one = Disk.read_at(file = f.number, at = place, to = &to[done..])
+    if is_broken_off(one.code) { continue }
+    if one.code != 0 {
+      let _ = refused(&why, one.code, f.path)
+      return none
+    }
+    if one.value == 0 { break }
+    sat(done += one.value)
+  }
+  return min(done, length(to))
+}
+
+/// Writes all of [bytes] from [at] on. Between the end of the file and there it is zero. If it returns `false`, some of
+/// them can be there.
+export positional fn write_at(f: &File, at: u64, bytes: [u8], why: &SystemErrors.Failure) -> bool {
+  if put_at(f.number, at, bytes, f.path, &why) { return true }
+  why.left = .unknown
+  return false
+}
+
+/// Writes [bytes] behind the end of a file that was opened for `appends`. Two programs can do so with one file. Each
+/// time that the system takes all of them at once, which it does of short ones, they stay together.
+export positional fn append(f: &File, bytes: [u8], why: &SystemErrors.Failure) -> bool {
+  var rest = bytes
+  while rest != "" unbounded {
+    let one = Disk.append(file = f.number, bytes = rest)
+    if is_broken_off(one.code) { continue }
+    let is_right = if one.code != 0 then refused(&why, one.code, f.path)
+        else one.value != 0 or refuse(&why, .other, f.path)
+    if not is_right {
+      why.left = .unknown
+      return false
+    }
+    rest = rest[one.value..] else ""
+  }
+  return true
+}
+
+/// Has all that was written to [f] lie on the disk, and the name of a new file with it ([Lasts.stored]).
+export positional fn store_file(f: &File, why: &SystemErrors.Failure) -> bool {
+  let code = Disk.flush(file = f.number)
+  let is_stored = if code != 0 then refused(&why, code, f.path)
+      else not f.is_new or flush_folder(folder_of(f.path), &why)
+  if is_stored { f.is_new = false } else { why.left = .done }
+  return is_stored
+}
+
+/// Closes [f]. A system can say only here that something written before did not arrive.
+export positional fn close(f: &File, why: &SystemErrors.Failure) -> bool {
+  let own = f
+  f = File()
+  if own.number == 0 { return true }
+  let code = Disk.close(file = own.number)
+  if code == 0 { return true }
+  let _ = refused(&why, code, own.path)
+  why.left = .unknown
+  return false
+}
