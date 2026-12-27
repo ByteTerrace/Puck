@@ -834,18 +834,25 @@ example {
   s.place[0] = (0, 0)
   s.kind[0] = 0
   s.kind[1] = 0
-  for distance in 0..4 {
-    let x = if distance == 0 then 4095 else if distance == 1 then 4096 else if distance == 2 then 1023 else 1024
-    s.place[1] = (u32(x) << 16, 0)
+  for x in stack([4095u32, 4096, 1023, 1024]) {
+    s.place[1] = (x << 16, 0)
     let r = stack(Drill.Report)
     let _ = s.arrange(r = &r)
     let a = contact(mote(&s, 0), mote(&s, 1), Force())
-    a.count == (if distance == 1 then 0 else 1)
+    a.count == (if x == 4096 then 0 else 1)
     let push: i64 = wrap(a.x + a.close_x)
-    push == (if distance == 1 then 0 else if distance == 2 then -1023 * 4096 else x * 170)
+    push == (if x == 4096 then 0 else if x == 1023 then -1023 * 4096 else x * 170)
     let _ = s.evolve(r = &r, target = (0, 0), active = false, whom = 3)
     r.first == .clean
   }
+}
+
+// A hunter exactly 1500 units away exerts force but cannot turn its prey.
+example {
+  let prey = Mote(p = (0, 0), code = 0, kind = 0)
+  let hunter = Mote(p = (1500 << 16, 0), code = 1, kind = 1)
+  let a = contact(prey, hunter, Force())
+  a.count == 1 and a.x == -360000 and not a.convert
 }
 
 // At age three the fourth mote can turn. The founders never turn.
