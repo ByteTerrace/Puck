@@ -15,6 +15,7 @@ import Hosting
 import Lists
 import Making
 import Shell
+import Sourcing
 import Trapping
 import Worldmaking
 
@@ -49,20 +50,41 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let told = stack(Examining.Told)
   let is_right = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
   // A case is right when the check says what it says of itself, so its messages are not said.
-  if any(for one in sources.used() { one.is_asked and Expectations.speaks(one.text) }) {
-    let code = judged(&m, &h, sources.used())
-    Making.close(&h)
-    return code
+  let is_case = any(for one in sources.used() { one.is_asked and Expectations.speaks(one.text) })
+  if not is_case { Shell.say(h.program.messages.used()) }
+  // The declarations of worlds and nodes are held against the modules where those are right, and in a case always, which
+  // may say what is wrong with both.
+  let w = stack(Worldmaking.Maker)
+  var holds = true
+  if is_right or is_case {
+    if not Worldmaking.open(&w, &m.system) {
+      Making.close(&h)
+      return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+    }
+    Assembling.add_all(&m, &w, sources.used())
+    if w.homes.count != 0 { holds = Worldmaking.declarations(&w, Commands.deep_crew(&m)) }
   }
-  Shell.say(h.program.messages.used())
+  var code: u32 = 0
+  if is_case {
+    code = judged(&m, &h, &w, sources.used())
+  } else {
+    if is_right and w.homes.count != 0 { Shell.say(w.program.messages.used()) }
+    if not is_right or not holds { code = wrong }
+  }
+  Worldmaking.close(&w)
   Making.close(&h)
-  if not is_right or not holds_worlds(&m, sources.used()) { return wrong }
-  praise(told, coded)
-  return 0
+  if not is_case and code == 0 { praise(told, coded) }
+  return code
 }
 
-// Holds what was told of the sources against what the cases among them say, and says each difference.
-positional fn judged(m: &Shell.Shell, h: &Making.Making, sources: [Assembling.Source]) -> u32 {
+// Holds what was told of the sources, and of the worlds among them in [w], against what the cases say, and says each
+// difference.
+positional fn judged(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  w: &Worldmaking.Maker,
+  sources: [Assembling.Source],
+) -> u32 {
   for one in sources {
     if not one.is_asked or Expectations.by_of(&m, one.text) == .check { continue }
     let _ = Checkouts.refuse(first = "the new compiler does not judge a case by another command than check yet: ",
@@ -74,19 +96,13 @@ positional fn judged(m: &Shell.Shell, h: &Making.Making, sources: [Assembling.So
     m.room.push(&spoken, Expectations.Spoken(path = m.shown(one.path), text = one.text, named = one.is_asked))
   }
   let heard = stack(Lists.List(Expectations.Heard))
-  for one in h.program.told.used() {
-    let trust: [u8] = if one.edits == 0 then "no edit" else if one.trust == .fix then "fix"
-        else if one.trust == .suggestion then "suggestion" else "placeholder"
-    m.room.push(&heard, Expectations.Heard(
-      path = one.path,
-      line = one.line,
-      code = one.code,
-      trust = trust,
-      problem = one.problem,
-      note = one.note,
-      help = one.help,
-      shown = one.shown,
-    ))
+  let told = h.program.told.used()
+  for one in told { hear(&m, &heard, one) }
+  // The modules are read once more for the declarations, which tells again what was told of them.
+  for one in w.program.told.used() {
+    if not any(for had in told { had.path == one.path and had.line == one.line and had.shown == one.shown }) {
+      hear(&m, &heard, one)
+    }
   }
   let said = stack(Lists.List(u8))
   Expectations.compare(&m, spoken.used(), heard.used(), &said)
@@ -98,21 +114,19 @@ positional fn judged(m: &Shell.Shell, h: &Making.Making, sources: [Assembling.So
   return 0
 }
 
-// Whether each world and node that an asked source declares agrees with its modules. Says where one does not.
-positional fn holds_worlds(m: &Shell.Shell, sources: [Assembling.Source]) -> bool {
-  let w = stack(Worldmaking.Maker)
-  if not Worldmaking.open(&w, &m.system) {
-    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
-    return false
-  }
-  Assembling.add_all(&m, &w, sources)
-  var is_right = true
-  if w.homes.count != 0 {
-    is_right = Worldmaking.declarations(&w, Commands.deep_crew(&m))
-    Shell.say(w.program.messages.used())
-  }
-  Worldmaking.close(&w)
-  return is_right
+positional fn hear(m: &Shell.Shell, heard: &Lists.List(Expectations.Heard), one: Sourcing.Told) {
+  let trust: [u8] = if one.edits == 0 then "no edit" else if one.trust == .fix then "fix"
+      else if one.trust == .suggestion then "suggestion" else "placeholder"
+  m.room.push(&heard, Expectations.Heard(
+    path = one.path,
+    line = one.line,
+    code = one.code,
+    trust = trust,
+    problem = one.problem,
+    note = one.note,
+    help = one.help,
+    shown = one.shown,
+  ))
 }
 
 // Says how much ran, and where. [coded] is whether this processor ran the blocks as machine code too.

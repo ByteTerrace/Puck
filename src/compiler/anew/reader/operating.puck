@@ -423,6 +423,11 @@ export positional fn wants_right(c: &Writing.Writer, state: &Sum, first: Writing
   let y = c.s.part(state.node, 1)
   state.first = first
   let is_told = is_formula_type(&c, state.want)
+  // `sat(floor(x))` gives the whole number that it stands beside.
+  if (first.is == .value or first.is == .place) and Operators.kind_of(&c, first.type).is_integer()
+      and Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, y)) {
+    return Operators.bare(&c, first.type)
+  }
   let due_y = if is_told and is_own_factor(&c, op, y, state.want) then 0
       else if is_told then state.want
       else if state.due_x != 0 then state.due_x

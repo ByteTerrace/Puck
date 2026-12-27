@@ -1253,7 +1253,9 @@ export positional fn no_code(s: &Subjects.Subject, node: u32) {
 // Tells it for the first `match` or query in [node], which a type cannot wait for. Returns whether there is one.
 positional fn waits_for_code(s: &Subjects.Subject, node: u32) -> bool {
   for at in node..max(node, s.tree.node(node).next) {
-    let is_query = s.kind(at) == .Invoke and any(for k in 0..s.count(at) { s.kind(s.part(at, k)) == .For })
+    // A query is a call with a loop among its arguments.
+    let is_query = s.kind(at) == .Invoke
+        and any(for k in at..max(at, s.tree.node(at).next) { s.kind(k) == .For })
     if s.kind(at) != .Match and not is_query { continue }
     no_code(&s, at)
     return true

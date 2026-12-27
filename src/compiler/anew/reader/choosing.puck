@@ -40,7 +40,8 @@ export positional fn hinted(c: &Writing.Writer, nodes: [u32], want: u32) -> u32 
   }
   if not waits { return 0 }
   for one in nodes {
-    let type = Calling.hint(&c, one)
+    // What waits for a type says none to the others.
+    let type = if Calling.waits(&c, one) then 0 else Calling.hint(&c, one)
     // A view that says its length, or that can be written, says nothing of the others: whether all say as much is
     // asked where they meet.
     let is = c.s.row(type).is

@@ -360,8 +360,7 @@ positional fn answers(w: &Weaving.Loom, own: Core.Step) depth Weaving.most_deep 
   let count = sat(own.operands.count - changed)
   let to = stack(Lists.List(u32))
   if count > 0 {
-    let v = w.l.body.read(own, 0)
-    Weaving.gives(&w.l, v, w.l.body.value(v).type, &to)
+    Weaving.gives(&w.l, w.l.body.read(own, 0), w.answers_as, &to)
   }
   for nth in 0..changed {
     Weaving.hands(&w, w.l.body.read(own, sat(count + nth)), sat(sat(call.value + sat(call.count - changed)) + nth), &to)

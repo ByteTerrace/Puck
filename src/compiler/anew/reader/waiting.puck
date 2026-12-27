@@ -439,6 +439,27 @@ export positional fn is_script(c: &Writing.Writer, type: u32) -> bool {
   return is.form == .record and end > 0 and called[end..] == suffix
 }
 
+/// The type of the script of the module that the name [node] stands for, or 0 if it stands for something else.
+export positional fn script_named(c: &Writing.Writer, node: u32) -> u32 {
+  if c.s.kind(node) != .Name or c.s.m.state == 0 { return 0 }
+  let name = c.s.name(node, 0)
+  if c.draft.find(name) != nowhere { return 0 }
+  let part = first(for one in c.s.parts(c.s.m.state) where one.name == name) else { return 0 }
+  return if is_script(&c, part.type) then part.type else 0
+}
+
+/// Tells that [node] writes where a script of the type [type] stands, which only the script itself does.
+export positional fn not_written(c: &Writing.Writer, node: u32, type: u32) {
+  let called = c.s.text(c.s.row(type).is.name)
+  c.s.tell(
+    .N011,
+    node,
+    "Cannot assign to script `{a}`\nhelp: Start it with `{a}(...)`, or stop it with `{a}.stop()`.",
+    called[0..sat(length(called) - length(suffix))],
+    "",
+  )
+}
+
 // The variant [name] that holds the members [parts], if there is one.
 positional fn holding(c: &Writing.Writer, name: u32, number: u32, parts: [Types.Part]) -> Types.Part {
   let types = &c.s.desk.types[0] else { return Types.Part() }

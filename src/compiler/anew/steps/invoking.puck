@@ -130,6 +130,7 @@ export positional fn takes_block(w: &Weaving.Loom, region: u32) {
   let own = Weaving.region(&w, region)
   let call = call_of(&w, region)
   let changed = Weaving.changed_by(call)
+  w.answers_as = w.l.row(block_type(&w, region)).is.of
   let params = stack(Lists.List(u32))
   for nth in 0..sat(own.params.count - changed) {
     let v = sat(own.params.at + nth)
@@ -212,11 +213,9 @@ export positional fn gives_types(w: &Weaving.Loom, region: u32, to: &Lists.List(
   let changed = Weaving.changed_by(call)
   // Each block ends with one step that says what it gives.
   let is_said = last.op == .answer
-  if is_said and last.operands.count > changed { Claiming.leaves(&w.l, w.l.body.value(w.l.body.read(last, 0)).type, &to) }
-  if not is_said {
-    let is = w.l.row(block_type(&w, region)).is
-    Claiming.leaves(&w.l, is.of, &to)
-  }
+  // The answer has the type that the parameter says, also where the value is one of a wider type that was proved to
+  // fit: whoever calls the block counts on that.
+  if not is_said or last.operands.count > changed { Claiming.leaves(&w.l, w.l.row(block_type(&w, region)).is.of, &to) }
   for nth in 0..changed { Weaving.held_as(&w, sat(sat(call.value + sat(call.count - changed)) + nth), &to) }
 }
 

@@ -58,9 +58,9 @@ export struct Pour {
   is_lost: bool
 }
 
-/// Writes the function in [p], whose parameters have the names that they had in [body], into [to]. Returns `false` if
+/// Writes the function in [p], with a step of many ways for a chain of questions if [ways] says so, and whose parameters have the names that they had in [body], into [to]. Returns `false` if
 /// that cannot be: then nothing that stands in [to] may be used.
-export positional fn pour(p: &Pools.Pool, body: &Pir.Body, to: &Rows) -> bool {
+export positional fn pour(p: &Pools.Pool, body: &Pir.Body, ways: bool, to: &Rows) -> bool {
   let room = &p.room
   p.forgets(0)
   let nodes = u64(p.nodes.count)
@@ -102,7 +102,7 @@ export positional fn pour(p: &Pools.Pool, body: &Pir.Body, to: &Rows) -> bool {
     heads = q.heads,
     next = q.next,
   ))
-  Forks.find(&q.forks, &p, &sight)
+  if ways { Forks.find(&q.forks, &p, &sight) } else { q.forks.fork_of = room.zeros(p.items.count) }
   to.steps.clear()
   to.values.clear()
   to.regions.clear()

@@ -22,7 +22,7 @@ export const points: u32 = 4
 export struct Segment { from: u32 = 0 to: u32 = 0 next: u32 = 0 }
 
 /// The registers that are written at the points from [from] up to [to].
-export struct Lost { from: u32 = 0 to: u32 = 0 registers: u64 = 0 }
+export struct Lost { from: u32 = 0 to: u32 = 0 registers: u64 = 0 seldom: bool = false }  /// [seldom]: a cold call.
 
 /// What is known of a function.
 export struct Lives {
@@ -300,7 +300,7 @@ export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply
       let at = wrap(points * n)
       let from = if i.clobber == .after then wrap(at + 2) else at
       let until = if i.clobber == .after then wrap(at + 3) else wrap(at + points)
-      room.push(&to.lost, Lost(from = from, to = until, registers = written))
+      room.push(&to.lost, Lost(from = from, to = until, registers = written, seldom = i.cold and i.op == .call))
     }
   }
   let g = stack(Graph)

@@ -26,6 +26,9 @@ export struct Order {
   most: u32 = 12               /// Up to how many steps they go in everywhere.
   leaf: u32 = 80               /// The same in loops, for one without loops and calls.
   copies: u32 = 160            /// How many steps all copies of a larger one may add.
+  /// Whether questions that ask one number for constants become a `switch` ([Forks]). Off until `ByBlock` carries the
+  /// list of one along.
+  ways: bool = false
   again: u32 = 0               /// How often the walks run once more over each function, to see what they missed.
 }
 
@@ -225,7 +228,7 @@ positional fn goes(
   Rewriting.walk(&w, view_from_pointer(&[Pir.Module], address(m), 1), f, body)
   if w.fails or w.p.room.short { return .failed }
   let to = stack(Pourings.Rows)
-  if not Pourings.pour(&w.p, &body, &to) { return .failed }
+  if not Pourings.pour(&w.p, &body, order.ways, &to) { return .failed }
   let code = stack(Pir.begin(of = &m))
   rows.push_all(&m.steps, to.steps.used())
   rows.push_all(&m.values, to.values.used())

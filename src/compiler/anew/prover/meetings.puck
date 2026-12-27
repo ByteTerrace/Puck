@@ -146,8 +146,11 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
   hands_on(&k, one, step, is_failure)
   if not is_failure { pairs(&k, one, step) }
   way.held.at = k.held.count
-  for it in k.c.held.used() {
-    if it.is_over { continue }
+  var row: u32 = 0
+  while row != nowhere bound greatest(u32) {
+    let at = k.c.next_held(row) else { break }
+    row = sat(at + 1)
+    let it = k.c.held.get(at) else { break }
     k.room.push(&k.held, it)
     if Proof.was_there(&k, it.atom, one) or not Proof.is_number(&k, k.c.show(it.spot).type) { continue }
     handed(&k, one, it.atom)
@@ -540,16 +543,15 @@ positional fn meets(k: &Proof.Knowledge, at: u32, one: Proof.Open, is_failure: b
   let first = first(for it in ways_since(&k, from) where is_way(it, at, is_failure)) else { return }
   if count == 1 { goes_on_with(&k, first) }
   // What lies in memory is what lies there in each.
-  let before = k.c.held.count
-  for nth in 0..before {
+  var next: u32 = 0
+  while next != nowhere bound greatest(u32) {
+    let nth = k.c.next_held(next) else { break }
+    next = sat(nth + 1)
     let it = k.c.held.get(nth) else { break }
-    if it.is_over { continue }
     let is_kept = all(for way in ways_since(&k, from) {
       not is_way(way, at, is_failure) or lies(&k, way, it.spot) == it.atom
     })
-    if is_kept { continue }
-    if let row = &k.c.held.used()[nth] { row.is_over = true }
-    k.c.room.push(&k.c.over, nth)
+    if not is_kept { k.c.ends(nth) }
   }
   for nth in 0..first.held.count {
     let it = k.held.get(i64(first.held.at) + nth) else { break }

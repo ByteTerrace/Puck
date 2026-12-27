@@ -43,14 +43,12 @@ import Vetting
 const nowhere: u32 = Core.nowhere
 
 // The words of what only the whole of a program can find.
-const doubled: [u8] = "Duplicate {b} name `{a}`\nhelp: Choose a distinct name.\nname: {a}\nplaceholder: {a}2"
+/// What is told of the second of a name.
+export const doubled: [u8] = "Duplicate {b} name `{a}`\nhelp: Choose a distinct name.\nname: {a}\nplaceholder: {a}2"
 const itself: [u8] = "Module `{a}` cannot import itself\nhelp: Remove the self-import; local declarations are already in scope."
-const names_itself: [u8] = "Module `{a}` names itself in front of what it declares\n"
-    "help: Leave out `{a}.`; local declarations are already in scope."
-const import_cycle: [u8] = "Import of `{a}` by `{b}` closes a cycle\n"
-    "help: Remove one dependency or move shared declarations into a third module."
-const named_cycle: [u8] = "Use of `{a}` in `{b}` closes a cycle\n"
-    "help: Remove one dependency or move shared declarations into a third module."
+const names_itself: [u8] = "Module `{a}` names itself in front of what it declares\nhelp: Leave out `{a}.`; local declarations are already in scope."
+const import_cycle: [u8] = "Import of `{a}` by `{b}` closes a cycle\nhelp: Remove one dependency or move shared declarations into a third module."
+const named_cycle: [u8] = "Use of `{a}` in `{b}` closes a cycle\nhelp: Remove one dependency or move shared declarations into a third module."
 
 // How often a module is read for what has to be written behind it.
 const most_readings: u32 = 64
@@ -554,7 +552,12 @@ positional fn read_unit(
     // Imports and uses together form no cycle, and a module is one with itself.
     let kind = tree.kind(id)
     let is_link = kind == .Import or kind == .Name or kind == .NamedType
-    if at == k and unit.is_asked and is_link { cycle(&p, k, id, at) }
+    if at == k and unit.is_asked and is_link {
+      // What names itself is not read further, since its calls would only be told of again.
+      cycle(&p, k, id, at)
+      unit.state = 2
+      return true
+    }
     if at != nowhere and at != k {
       if unit.is_asked and (p.units.get(at) else Unit()).state == 1 {
         cycle(&p, k, id, at)
@@ -869,7 +872,10 @@ export positional fn settle(p: &Program) {
     if (later[a] else false) == y then is_before(all, a, b) else y
   })
   let sorted = stack(Lists.List(Told))
-  for k in 0..p.settled { p.room.push(&sorted, p.told.get(k) else break) }
+  for k in 0..p.settled {
+    let one = p.told.get(k) else { break }
+    p.room.push(&sorted, one)
+  }
   for k in kept.used() {
     let one = all[k] else { break }
     p.room.push(&sorted, filled(&p, one, []))

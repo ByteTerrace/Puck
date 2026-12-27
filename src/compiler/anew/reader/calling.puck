@@ -1952,9 +1952,9 @@ export positional fn decimal_in(c: &Writing.Writer, node: u32) -> u32 {
   return nowhere
 }
 
-// Whether the call [node] is a `sat` of a whole number that is made of one with a point, as `sat(floor(x))`: it gives
-// the whole number that what stands beside it is.
-positional fn takes_width_beside(c: &Writing.Writer, node: u32) -> bool {
+/// Whether the call [node] is a `sat` of a whole number that is made of one with a point, as `sat(floor(x))`: it gives
+/// the whole number that what stands beside it is.
+export positional fn takes_width_beside(c: &Writing.Writer, node: u32) -> bool {
   if not is_built_in(&c, node, .sat) { return false }
   let args = c.s.part(node, 1)
   return c.s.count(args) == 1 and is_built_in(&c, Typing.ungrouped(&c.s, c.s.first(c.s.first(args))), .whole)

@@ -134,6 +134,7 @@ export struct Loom {
   l: Lowered.Lowered
   desk: Desks.Desk           /// Room for types that something is put into.
   given: u32                /// The types for what the function leaves open, as a run.
+  answers_as: u32           // What the block that is written answers with, as the parameter that takes it says.
   ways: &[u32]              // Of each step with regions how many ways go on behind it,
   fails: &[u32]             // and how many checks go to its second region.
   goes_out: &[bool]         // Whether a way in it leaves something around it.

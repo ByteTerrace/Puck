@@ -54,6 +54,14 @@ positional fn changes(m: &Pir.Module, roots: [u32], from: &Supplies.Supply, by: 
   let shaded = stack(Lists.List(u32))
   for f in m.functions.used() {
     if f.stage != .none or f.effect == .gpu { from.push(&shaded, f.name) }
+    // [Blocks] and [InPlace] write a function anew by a writer that loses the numbers of a `switch`. So a function
+    // that has one is left alone, and so is all that it calls, or its calls would change.
+    if any(for one in f.steps.each(m.steps.used()) { one.op == .switch }) {
+      stays[f.name] = true else { continue }
+      for one in f.steps.each(m.steps.used()) {
+        if one.op == .call or one.op == .split { stays[one.symbol] = true else { continue } }
+      }
+    }
     for one in f.steps.each(m.steps.used()) {
       if one.op == .address { stays[one.symbol] = true else { continue } }
       if one.op == .call or one.op == .split { called[one.symbol] = true else { continue } }

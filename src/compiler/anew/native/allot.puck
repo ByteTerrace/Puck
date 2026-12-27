@@ -20,11 +20,16 @@ import Supplies
 /// Where a value lives: in register [register], or at [slot] bytes into the slots of the frame.
 export struct Home { in_register: bool = false register: u8 = 0 slot: u32 = 0 }
 
+/// A register that a value keeps across a call that is rarely made: it waits in its slot while that runs.
+export struct Save { register: u8 = 0 bytes: u8 = 8 slot: u32 = 0 next: u32 = 0 }
+
 /// The places of all values.
 export struct Homes {
   of: &[Home]
   slots: u32           /// The bytes that the slots take.
   used: u64            /// The registers that are used.
+  saved: &[u32]        /// By instruction, the first of [saves] around it and 1, or 0.
+  saves: Lists.List(Save)
 }
 
 const no_wish: u8 = 255
@@ -286,7 +291,11 @@ export positional fn choose(
   scan.coalesce(&c, &lives)
   scan.wishes(&c)
   let lost = lives.lost.used()
+  // Around a call that stands behind the body, x86-64 saves what lives across it, so it takes no register from
+  // anybody. It has 5 registers that a call keeps.
+  let splits = chip == .x64
   for one in lost {
+    if splits and one.seldom { continue }
     var bits = one.registers
     while bits != 0 bound registers {
       let register: u8 = wrap(u8(tzcnt(bits) & 63))
@@ -318,7 +327,59 @@ export positional fn choose(
       scan.give(&c, &lives, &to, row, v)
     }
   }
+  if splits { scan.save(&c, &lives, &room, &to, row) }
   scan.lay(&c, &lives, &room, &to)
+}
+
+// Notes around each cold call the registers that hold a value which lives across it and that the call changes.
+positional fn save(
+  s: &Scan,
+  c: &Lir.Code,
+  lives: &LiveRanges.Lives,
+  room: &Supplies.Supply,
+  to: &Homes,
+  row: Chips.Row,
+) {
+  let calls = stack(Lists.List(u32))
+  for n in 0..c.ins.count {
+    let i = c.ins.used()[n] else { break }
+    if i.op == .call and i.cold { room.push(&calls, n) }
+  }
+  if calls.count == 0 { return }
+  to.saved = room.zeros(c.ins.count)
+  if room.short { return }
+  let segments = lives.segments.used()
+  for v in 0..c.regs.count {
+    if (s.of[v] else 1) != 0 { continue }
+    let home = to.of[v] else { continue }
+    if not home.in_register or (row.changed >> (home.register & 63)) & 1 == 0 { continue }
+    let bytes = max((c.regs.used()[v] else Lir.Reg()).bytes, 8)
+    var slot = Lir.none_such
+    var at = lives.first[v] else { continue }
+    while at != 0 bound greatest(u32) {
+      let one = segments[at - 1] else { break }
+      at = one.next
+      // The first cold call whose window does not lie in front of the stretch.
+      var low: u32 = 0
+      var high = calls.count
+      while low < high bound 32 {
+        let middle = low + (high - low) / 2
+        let n = calls.used()[middle] else { break }
+        if u64(n) * LiveRanges.points + 2 < u64(one.from) { low = sat(middle + 1) } else { high = middle }
+      }
+      for k in low..calls.count {
+        let n = calls.used()[k] else { break }
+        if u64(n) * LiveRanges.points + 3 > u64(one.to) { break }
+        if slot == Lir.none_such {
+          slot = to.slots
+          to.slots = sat(to.slots + u32(bytes))
+        }
+        let next = to.saved[n] else { continue }
+        let made = room.put(&to.saves, Save(register = home.register, bytes = bytes, slot = slot, next = next))
+        to.saved[n] = wrap(made + 1) else { continue }
+      }
+    }
+  }
 }
 
 positional fn size_class(bytes: u8) -> u32 in 0..4 {

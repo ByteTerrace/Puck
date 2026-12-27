@@ -12,12 +12,13 @@
 /// lie there. A module that works with addresses knows only of room that its functions made and gave to nobody: any
 /// other thread can write the rest.
 ///
-/// What lies at a spot is asked at every load: each row leads to the one before it of the same spot. A write looks at
-/// all rows that hold, of which a function has some hundred.
+/// What lies at a spot is asked at every load: [last] leads to the row that holds. A write looks at all rows that hold,
+/// of which a function has some hundred, and at none that ended: a word of [live] says of 64 rows which do.
 ///
 /// **What is learned here, and why it is so:**
 /// - [hold]: what was read or written at a spot lies there until something that can meet it is written.
 module Contents
+import BitWords
 import Core
 import Lists
 import Relations
@@ -56,7 +57,7 @@ export struct Spot {
 }
 
 /// That the atom [atom] lies at the spot [spot].
-export struct Held { spot: u32 = 0 atom: u32 = 0 is_over: bool = false before: u32 = greatest(u32) }
+export struct Held { spot: u32 = 0 atom: u32 = 0 before: u32 = greatest(u32) }
 
 /// That the value [value] was found to be the spot [spot] before.
 export struct Was { value: u32 = 0 spot: u32 = nowhere }
@@ -82,7 +83,9 @@ export struct Contents {
   log: Lists.List(Was)
   lent: Lists.List(bool)    /// Of each spot whether somebody else was given its address.
   held: Lists.List(Held)
-  last: Lists.List(u32)     // Of each spot the last row of [held], or [Core.nowhere].
+  live: Lists.List(u64)     // A bit for each row of [held], whether it holds.
+  // Of each spot a row of [held] by which the one is found that holds, over [Held.before], or [Core.nowhere].
+  last: Lists.List(u32)
   over: Lists.List(u32)     // The rows of [held] that ended, one after the other.
   /// The number of the state that memory is in: each write, or what may be one, makes another one. Two moments with one
   /// number had no write between them.
@@ -131,6 +134,7 @@ export positional fn mark(c: &Contents) -> Mark {
 positional fn digest(c: &Contents) -> u64 {
   var all: u64 = 1
   for one in c.held.used() { all = hash(one, hash(all)) }
+  for row in 0..c.held.count { if c.is_live(row) { all = hash(row, hash(all)) } }
   for one in c.over.used() { all = hash(one, hash(all)) }
   for one in c.of_value.used() { all = hash(one, hash(all)) }
   return all
@@ -150,15 +154,21 @@ export positional fn go_back(c: &Contents, to: Mark) {
     let one = c.log.pop() else { break }
     let _ = c.of_value.set(index = one.value, item = one.spot)
   }
-  while c.over.count > to.over bound greatest(u32) {
-    let at = c.over.pop() else { break }
-    if let one = &c.held.used()[at] { one.is_over = false }
-  }
-  for k in 0..sat(c.held.count - to.held) {
-    let one = c.held.get(sat(i64(sat(c.held.count - k)) - 1)) else { break }
-    let _ = c.last.set(index = one.spot, item = one.before)
+  var row = c.held.count
+  while row > to.held bound greatest(u32) {
+    row -= 1
+    let one = c.held.get(row) else { break }
+    c.lives(row, false)
+    if c.last.get(one.spot) == row { let _ = c.last.set(index = one.spot, item = one.before) }
   }
   c.held.truncate(to.held)
+  while c.over.count > to.over bound greatest(u32) {
+    let ended = c.over.pop() else { break }
+    let one = c.held.get(ended) else { continue }      // It came since [to].
+    c.lives(ended, true)
+    let last = c.last.get(one.spot) else nowhere
+    if last == nowhere or last < ended { let _ = c.last.set(index = one.spot, item = ended) }
+  }
   c.writes = to.writes
   if c.is_checked and c.digest() != to.digest { c.differs = true }
 }
@@ -338,7 +348,7 @@ export positional fn known(c: &Contents, at: u32) -> u32 {
   var row = c.last.get(at) else nowhere
   while row != nowhere bound greatest(u32) {
     let one = c.held.get(row) else { break }
-    if not one.is_over { return one.atom }
+    if c.is_live(row) { return one.atom }
     row = one.before
   }
   return nowhere
@@ -349,20 +359,43 @@ export positional fn hold(c: &Contents, at: u32, atom: u32) {
   if atom == nowhere or (c.is_raw and not c.is_own(at)) { return }
   let row = c.room.put(&c.held, Held(spot = at, atom = atom, before = c.last.get(at) else nowhere))
   let _ = c.last.set(index = at, item = row)
+  if row / BitWords.word_bits >= c.live.count { c.room.push(&c.live, 0) }
+  c.lives(row, true)
+}
+
+// Whether the row [row] of [Contents.held] holds.
+positional fn is_live(c: &Contents, row: u32) -> bool { return BitWords.contains(of = c.live.used(), number = row) }
+
+// Notes whether the row [row] holds.
+positional fn lives(c: &Contents, row: u32, on: bool) {
+  let word = row / BitWords.word_bits
+  let all = c.live.get(word) else 0
+  let bit = BitWords.bit(row)
+  let _ = c.live.set(index = word, item = if on then all | bit else all & ~bit)
+}
+
+/// The first row of [Contents.held] from [from] on that holds.
+export positional fn next_held(c: &Contents, from: u32) -> u32? {
+  return BitWords.first_from(of = c.live.used(), from = from) else none
 }
 
 /// Forgets what lies wherever something at the spot [at] can.
 export positional fn written(c: &Contents, r: &Relations.Relations, at: u32) {
   c.changes()
-  for k in 0..c.held.count {
+  var next: u32 = 0
+  while next != nowhere bound greatest(u32) {
+    let k = c.next_held(next) else { break }
+    next = sat(k + 1)
     let one = c.held.get(k) else { break }
-    if one.is_over or not c.meets(&r, one.spot, at) { continue }
-    c.ends(k)
+    if c.meets(&r, one.spot, at) { c.ends(k) }
   }
 }
 
-positional fn ends(c: &Contents, row: u32) {
-  if let one = &c.held.used()[row] { one.is_over = true }
+/// Has the row [row] of [Contents.held] hold no more.
+export positional fn ends(c: &Contents, row: u32) {
+  let one = c.held.get(row) else { return }
+  c.lives(row, false)
+  if c.last.get(one.spot) == row { let _ = c.last.set(index = one.spot, item = one.before) }
   c.room.push(&c.over, row)
 }
 
@@ -370,11 +403,14 @@ positional fn ends(c: &Contents, row: u32) {
 /// all but room of the function that nobody was lent.
 export positional fn all_written(c: &Contents) {
   c.changes()
-  for k in 0..c.held.count {
+  var next: u32 = 0
+  while next != nowhere bound greatest(u32) {
+    let k = c.next_held(next) else { break }
+    next = sat(k + 1)
     let one = c.held.get(k) else { break }
     let root = c.root(one.spot)
     let is_own = c.show(root).is == .room and not (c.lent.get(root) else true)
-    if one.is_over or is_own or c.show(root).is == .constant or c.show(root).is == .amount { continue }
+    if is_own or c.show(root).is == .constant or c.show(root).is == .amount { continue }
     c.ends(k)
   }
 }
@@ -382,9 +418,12 @@ export positional fn all_written(c: &Contents) {
 /// Forgets all of it.
 export positional fn forgotten(c: &Contents) {
   c.changes()
-  for k in 0..c.held.count {
+  var next: u32 = 0
+  while next != nowhere bound greatest(u32) {
+    let k = c.next_held(next) else { break }
+    next = sat(k + 1)
     let one = c.held.get(k) else { break }
-    if not one.is_over and c.show(one.spot).is != .amount { c.ends(k) }
+    if c.show(one.spot).is != .amount { c.ends(k) }
   }
 }
 

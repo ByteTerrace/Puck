@@ -318,10 +318,26 @@ positional fn is_shown(one: Modules.Function) -> bool {
       and one.role != .test
 }
 
-// The functions by their ordinals: the `tick` first, where the module has one or scripts that go on behind it.
-positional fn functions(s: &Subjects.Subject, f: &Face) {
+// The ordinal of the first function behind the `tick`, which a module has where it says one or scripts go on behind it.
+positional fn behind_tick(s: &Subjects.Subject) -> u32 in 0..=1 {
   let has_tick = s.m.scripts.count > 0 or any(for one in s.m.functions.used() { one.role == .tick })
-  let ticks: u32 = if has_tick then 1 else 0
+  return if has_tick then 1 else 0
+}
+
+/// The ordinal under which others call the function [name] of the module, or `none` if it shows none of that name.
+export positional fn ordinal_of(s: &Subjects.Subject, name: [u8]) -> u32? {
+  var at: u32 = behind_tick(&s)
+  for one in s.m.functions.used() {
+    if not is_shown(one) { continue }
+    if s.text(one.name) == name { return at }
+    wrap(at += 1)
+  }
+  return none
+}
+
+// The functions by their ordinals: the `tick` first.
+positional fn functions(s: &Subjects.Subject, f: &Face) {
+  let ticks = behind_tick(&s)
   let count = count(for one in s.m.functions.used() where is_shown(one))
   let all: &[Interfaces.Function] = s.kept.zeros(sat(count + ticks))
   if ticks > 0 { if let first = &all[0] { ticking(&s, &f, &first) } }

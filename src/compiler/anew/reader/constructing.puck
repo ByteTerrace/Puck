@@ -18,6 +18,7 @@ import Settling
 import Stirring
 import Types
 import Typing
+import Waiting
 import Writing
 
 const nowhere: u32 = Writing.nowhere
@@ -499,6 +500,11 @@ export positional fn wants_member(c: &Writing.Writer, state: &Members, nth: u64)
 export positional fn member_given(c: &Writing.Writer, state: &Members, nth: u64, given: Writing.Found) {
   let part = c.s.parts(state.type)[nth] else { return }
   let one = &state.taken[nth] else { return }
+  if Waiting.is_script(&c, part.type) {
+    if given.is != .broken { Waiting.not_written(&c, one.node, part.type) }
+    state.is_right = false
+    return
+  }
   if c.s.row(part.type).is.form == .population {
     if given.is != .broken {
       c.s.tell(.T048, one.node, "A population starts without members\nhelp: Use `add` to create a member.", "", "")

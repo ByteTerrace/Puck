@@ -324,6 +324,19 @@ positional fn goes_on(w: &Seats.Work, c: &Lir.Code, at: u32) -> bool {
   return false
 }
 
+// Puts in their slots, or back from there, the registers that wait around the call [at].
+positional fn wait(w: &Seats.Work, homes: &Allot.Homes, at: u32, back: bool) {
+  var next = homes.saved[at] else { return }
+  while next != 0 bound greatest(u32) {
+    let one = homes.saves.used()[next - 1] else { break }
+    next = one.next
+    let down = i64(w.frame.slots) + one.slot + one.bytes
+    let slot = Notes.slot(Seats.rbp, sat(i32(-down)), u8(min(one.bytes, 64) / 8))
+    let register = Notes.register(one.register)
+    if back { Seats.move(&w, register, slot) } else { Seats.move(&w, slot, register) }
+  }
+}
+
 // ---- The bytes
 
 positional fn finish(w: &Seats.Work, s: &Leaves.Work, steps: &Lists.List(Unwinding.Step), out: &Emitted.Code) {
@@ -472,7 +485,9 @@ export positional fn encode(
     } else if i.op == .params {
       parameters(&w, &s, i)
     } else if i.op == .call {
+      wait(&w, &homes, k, false)
       invoke(&w, &s, i)
+      wait(&w, &homes, k, true)
     } else if i.op == .leave {
       leave(&w, &s, i, outside)
     } else if not EmitWords.emit(&w, &s.code, i)

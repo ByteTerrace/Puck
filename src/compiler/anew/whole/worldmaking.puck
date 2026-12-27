@@ -355,10 +355,17 @@ positional fn again(w: &Maker, own: u32) {
   let token = tree.own_token_of(id = one.at, kind = .Name, nth = 1) else { return }
   let what: [u8] = if tree.kind(one.at) == .Node then "node" else "world"
   let name = tree.tokens.text(token)
-  at_place(&w, said.path, tree.tokens.source, tree.tokens.token(token).start, "error N002", w.room.joined(
-    ["Duplicate ", what, " name `", name, "`\nhelp: Choose a distinct name."],
-  ))
-  w.program.wrong = sat(w.program.wrong + 1)
+  let at = tree.tokens.token(token)
+  let book = stack(Said.Book)
+  book.source = tree.tokens.source
+  let fits = book.supply.run(from = &w.room.from, work = () {
+    Said.tell(&book, .N002, at.start, at.end, Sourcing.doubled, name, what)
+  })
+  if not fits { w.room.mark_short() return }
+  for said_of in book.mistakes.used() {
+    Sourcing.say(&w.program, said.path, tree.tokens.source, said_of, book.edits.used(), book.words.used())
+  }
+  Sourcing.settle(&w.program)
 }
 
 positional fn declaration(w: &Maker, known: &[Worlds.Known], own: u32) {
@@ -526,33 +533,16 @@ positional fn migrated_mark(w: &Maker, key: [u8], said: [u8]) -> [u8] {
   return digest(&w, mark.used())
 }
 
-// Tells what is wrong with the declaration of the home number [own], each at its line.
+// Tells what is wrong with the declaration of the home number [own], among the messages of the program.
 positional fn tell(w: &Maker, work: &Worlds.Work, own: u32) {
-  let words: [u8] = work.book.words.used()
   let said = w.declaring.get(own) else { return }
   let home = w.homes.get(own) else { return }
   let tree = stack(home.tree)
-  let source = tree.tokens.source
-  for one in work.book.mistakes.used() {
-    let from: [u8] = words[one.problem.start..] else ""
-    let problem: [u8] = from[0..one.problem.length] else from
-    let weight: [u8] = if Said.is_remark(one.code) then "info " else "error "
-    at_place(&w, said.path, source, one.start, w.room.joined([weight, Said.name_of(one.code)]), problem)
-    if not Said.is_remark(one.code) { w.program.wrong = sat(w.program.wrong + 1) }
-  }
-}
-
-// Puts a message about the byte [start] of [source], which is that of the file at [path], behind the others.
-positional fn at_place(w: &Maker, path: [u8], source: [u8], start: u32, code: [u8], problem: [u8]) {
-  var line: u32 = 1
-  var column: u32 = 1
-  for k in 0..min(start, length(source)) {
-    if source[k] == '\n' { line = sat(line + 1) column = 1 } else { column = sat(column + 1) }
-  }
-  let text = w.room.joined(
-    [path, ":", w.room.decimal(line), ":", w.room.decimal(column), ": ", code, ": ", problem, "\n"],
-  )
-  w.room.push_all(&w.program.messages, text)
+  // The messages keep them longer than [work] lasts.
+  let edits = w.room.copy(work.book.edits.used())
+  let words = w.room.copy(work.book.words.used())
+  for one in work.book.mistakes.used() { Sourcing.say(&w.program, said.path, tree.tokens.source, one, edits, words) }
+  Sourcing.settle(&w.program)
 }
 
 // The sheets of the modules that the instances of [work] are of, then those of instances with numbers of their own,
@@ -1226,6 +1216,36 @@ positional fn web(
   return true
 }
 
+// The functions of other modules that the code of [m] calls, each with the interface by which its module is known and
+// its ordinal there, for the image of the module [module]. Returns `none` once it told what is not to be had.
+positional fn others(w: &Maker, m: &Pir.Module, module: [u8]) -> [Modimage.Other]? {
+  let types = &Sourcing.table(&w.program)[0] else { return none }
+  let all = stack(Lists.List(Modimage.Other))
+  for e in m.externals.used() {
+    if e.convention != .puck { continue }
+    let library = Pir.text(of = &m, symbol = e.library)
+    let symbol = Pir.text(of = &m, symbol = e.symbol)
+    var ordinal: u32? = none
+    var binding: [u8] = ""
+    for k in 0..w.program.units.count {
+      let unit = w.program.units.get(k) else { break }
+      if types.run(unit.name) != library { continue }
+      let read = &Sourcing.read_of(&w.program, k)[0] else { continue }
+      let shown = stack(Lists.List(u8))
+      if not Planfaces.write(&read.writer.s, &shown) { break }
+      binding = digest(&w, shown.used())
+      ordinal = Planfaces.ordinal_of(&read.writer.s, symbol)
+      break
+    }
+    let number = ordinal else {
+      let _ = refuse(&w, module, w.room.joined(["it calls `", library, ".", symbol, "`, which no module shows"]))
+      return none
+    }
+    w.room.push(&all, Modimage.Other(library = library, symbol = symbol, binding = binding, ordinal = number))
+  }
+  return all.used()
+}
+
 // What the linker links an image for. ARM has one code for all processors, x86-64 a second one for the upper
 // instructions if the order is for those.
 positional fn goal(order: Order) -> Linked.Goal {
@@ -1271,7 +1291,7 @@ positional fn written(
   let face = stack(Modimage.Face)
   face.binding = sheet.binding
   face.is_raw = sheet.raw
-  face.others = []
+  face.others = others(&w, &m, sheet.name) else { return false }
   let made = stack(Modimage.Made)
   if not Modimage.make(&l, &m, roots, &face, &w.cache, &told, &by, &made) {
     return refuse(&w, sheet.name, Texts.shortened(w = &told))

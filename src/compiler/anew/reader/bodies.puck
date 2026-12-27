@@ -47,6 +47,7 @@ import Testplay
 import Turnings
 import Types
 import Typing
+import Waiting
 import Writing
 import Written
 
@@ -262,6 +263,13 @@ positional fn assigns(c: &Writing.Writer, node: u32, one: u32) {
     step_by(&c, one, .nothing, one, node)
     return
   }
+  // Where a script or a part of one is written, that is what is told, whatever else is wrong with it.
+  let type = Waiting.script_named(&c, if c.s.kind(one) == .Select then c.s.first(one) else one)
+  if type != 0 {
+    Waiting.not_written(&c, one, type)
+    let _ = expression(&c, c.s.part(node, 1), 0)
+    return
+  }
   if c.s.kind(one) == .Invoke {
     let argument = c.s.part(c.s.part(one, 1), 0)
     let inner = c.s.first(argument)
@@ -328,6 +336,11 @@ positional fn lane_there(c: &Writing.Writer, node: u32) -> Lane? {
 
 // Writes what [from] gives to the place [to].
 positional fn write(c: &Writing.Writer, to: Writing.Found, from: u32, node: u32) {
+  if Waiting.is_script(&c, to.type) {
+    Waiting.not_written(&c, node, to.type)
+    let _ = expression(&c, from, 0)
+    return
+  }
   let since = c.draft.steps.count
   if c.s.row(to.type).traits & .in_place == .none {
     Assignments.stores(&c, to, placed(&c, from, to.type), since, node)
