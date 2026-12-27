@@ -12,6 +12,7 @@ import Checkouts
 import CommandLine
 import Commands
 import Eaching
+import Emulating
 import Examining
 import Excerpts
 import Expectations
@@ -79,6 +80,9 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       asked.tries.passes = true
     } else if word == CommandLine.opt_scribble.word {
       asked.tries.scribbles = true
+    } else if word == CommandLine.opt_arm64.word {
+      asked.tries.arm64 = next
+      at = sat(at + 1)
     } else if word == CommandLine.opt_platform.word {
       asked.tries.web = next == "web"
       at = sat(at + 1)
@@ -243,7 +247,10 @@ positional fn tried_again(
     Making.close(&h)
     if not holds { return false }
   }
-  return true
+  if all.arm64 == "" { return true }
+  let why = Emulating.wrong(&m, sources, all.arm64, all.passes)
+  tell(why, asked.json)
+  return why == ""
 }
 
 positional fn is_told(p: &Sourcing.Program, one: Sourcing.Told) -> bool {
@@ -368,6 +375,7 @@ positional fn praise(v: &Verdicts.Book, ran: Verdicts.Counts, coded: bool, tries
   Shell.say(if coded then ". All ran in the interpreter and as native code" else ". All ran only in the interpreter")
   if tries.passes { Shell.say(", and so did what the passes make of them") }
   if tries.web and coded { Shell.say(if tries.passes then ", also as WebAssembly" else ", and as WebAssembly") }
+  if tries.arm64 != "" { Shell.say(", and as ARM64 code by the program that `--arm64` names") }
   Shell.say(".")
   if tries.scribbles {
     Shell.say(" The memory below the stack was overwritten behind each instruction")

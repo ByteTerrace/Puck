@@ -47,7 +47,7 @@ export struct Link { at: u32 next: u32 past: i32 sort: Selection.Sort called: bo
 /// The bytes of a constant with its name, which is made of them.
 export struct Constant { name: [u8] bytes: [u8] }
 
-/// What there is to say of the byte [at], as [Linked.Told] has it.
+/// What there is to say of the byte [at], as the link has it.
 export struct Told { at: u32 mark: Notes.Mark number: u64 }
 
 /// The code of a function. Where its steps come from in the source is not there.

@@ -16,29 +16,6 @@ export const profile_world_seconds: u32 = 10
 export const judge_least_runs: u32 = 2
 export const judge_most_runs: u32 = 64
 export const cache_modes: [[u8]] = ["report", "verify", "fault"]
-export const edit_kinds: [[u8]] = [
-  "comment",
-  "blank",
-  "local",
-  "private",
-  "exported",
-  "moved",
-  "literal",
-  "sum",
-  "call",
-  "called-body",
-  "called-value",
-  "value",
-  "body",
-  "signature",
-  "added",
-  "removed",
-  "fact",
-  "range",
-  "identity",
-  "shown-value",
-]
-
 /// Keep child statuses in diagnostics. They do not describe the command line of puckc.
 export positional fn result_of(code: u32) -> u32 {
   return if code == success then success else if code == invalid then invalid else failed
@@ -333,6 +310,11 @@ export const opt_scribble: Option = Option(
   word = "--scribble",
   says = "Overwrite memory below the stack after each instruction on the first test inputs.",
 )
+export const opt_arm64: Option = Option(
+  word = "--arm64",
+  value = "<program>",
+  says = "Run the tests as an ARM64 program of Linux too, with this program in front, such as an emulator. Its arguments can stand behind it in the same word.",
+)
 export const opt_update_cases: Option = Option(
   word = "--update-cases",
   says = "Rewrite expected diagnostics in each source file.",
@@ -393,22 +375,7 @@ export const opt_one: Option = Option(
   word = "--one",
   says = "Check agreement across systems, processors, undone edits and compilers only.",
 )
-export const opt_calls: Option = Option(
-  word = "--calls",
-  says = "Include calls and the conditions that apply at each call.",
-)
-export const opt_verbose: Option = Option(word = "--verbose", says = "Show the result for every function.")
-export const opt_count: Option = Option(
-  word = "--count",
-  value = "<count>",
-  number = true,
-  low = 1,
-  high = 1000000,
-  says = "Stop after this many edits. Defaults to one per kind.",
-)
-export const opt_kind: Option = Option(word = "--kind", value = "<kind>", says = "Use only this kind of edit.")
 export const opt_and: Option = Option(word = "--and", multiple = true, says = "Start another complete program.")
-export const opt_called: Option = Option(word = "--called", says = "Show code as compiled at a call site.")
 export const opt_only: Option = Option(
   word = "--only",
   value = "<name>",
@@ -512,8 +479,6 @@ export const verb_page: [u8] = "page"
 export const verb_link: [u8] = "link"
 export const verb_cache: [u8] = "cache"
 export const verb_states: [u8] = "states"
-export const verb_proofs: [u8] = "proofs"
-export const verb_edits: [u8] = "edits"
 export const verb_ask: [u8] = "ask"
 export const verb_rename: [u8] = "rename"
 export const verb_change: [u8] = "change"
@@ -629,20 +594,6 @@ export const verbs: [Verb] = [
     operands = "[<world>...]",
     summary = "Compare world states, replays and live edits across targets.",
     details = "Defaults to all worlds, 36000 ticks each. Keeping results writes spec/states.txt and replay expectations.",
-    compiler = true,
-  ),
-  Verb(
-    name = verb_proofs,
-    operands = "[<rule> or <path>...]",
-    summary = "Prove simplification rules or check that optimization preserves results.",
-    details = "Use a rule number or expression, paths for identities, or --passes for optimized code. A counterexample exits with 1. Open proofs are counted separately.",
-    compiler = true,
-  ),
-  Verb(
-    name = verb_edits,
-    operands = "[<path>...]",
-    summary = "Compare incremental edits with fresh builds.",
-    details = "Defaults to worlds/nightshift.",
     compiler = true,
   ),
   Verb(
@@ -792,6 +743,7 @@ export const bindings: [Binding] = [
   (verb_check, opt_unjudged),
   (verb_check, opt_passes),
   (verb_check, opt_scribble),
+  (verb_check, opt_arm64),
   (verb_check, opt_update_cases),
   (verb_check, opt_worker),
   (verb_explain, opt_check),
@@ -820,17 +772,9 @@ export const bindings: [Binding] = [
   (verb_cache, opt_remove),
   (verb_states, opt_keep),
   (verb_states, opt_one),
-  (verb_proofs, opt_calls),
-  (verb_proofs, opt_passes),
-  (verb_proofs, opt_isa),
-  (verb_proofs, opt_verbose),
-  (verb_edits, opt_count),
-  (verb_edits, opt_random_seed),
-  (verb_edits, opt_kind),
   (verb_ask, opt_root),
   (verb_ask, opt_and),
   (verb_ask, opt_code),
-  (verb_ask, opt_called),
   (verb_ask, opt_isa),
   (verb_rename, opt_root),
   (verb_rename, opt_and),
@@ -867,15 +811,12 @@ export positional struct Requirement { command: [u8] setting: Option other: Opti
 
 export const requirements: [Requirement] = [
   (verb_ask, opt_isa, opt_code),
-  (verb_ask, opt_called, opt_code),
   (verb_check, opt_worker, opt_each),
   (verb_hand, opt_seeds, opt_watch),
   (verb_why, opt_data, opt_replay),
   (verb_why, opt_text, opt_replay),
   (verb_why, opt_compare_seed, opt_tick),
   (verb_cache, opt_remove, opt_older),
-  (verb_proofs, opt_isa, opt_passes),
-  (verb_proofs, opt_verbose, opt_passes),
   (verb_measure, opt_share, opt_judge),
   (verb_measure, opt_compare_runs, opt_judge),
   (verb_measure, opt_fit, opt_of),
@@ -986,16 +927,6 @@ export positional fn choice(values: [u8], word: [u8]) -> Problem {
   return Problem(reason = "invalid value", word = word, suggestion = if near != "" then near else values)
 }
 
-/// Check [word] against [edit_kinds].
-export positional fn edit_kind_problem(word: [u8]) -> Problem {
-  var near: [u8] = ""
-  for one in edit_kinds {
-    if one == word { return Problem() }
-    if Spellings.closer(word, one, near) { near = one }
-  }
-  return Problem(reason = "invalid value", word = word, suggestion = near)
-}
-
 positional fn first_operand(v: Verb, words: [[u8]]) -> [u8] {
   var at: u64 = 0
   while at < length(words) bound most_words {
@@ -1023,8 +954,6 @@ positional fn value_of(o: Option, word: [u8]) -> Problem {
     if not is_seed(word) {
       return Problem(reason = "a seed has 1 to 32 hexadecimal digits for", word = o.word)
     }
-  } else if o.word == opt_kind.word {
-    return edit_kind_problem(word)
   } else if o.value == "<a.b.c.d>" {
     if not is_version(word) {
       return Problem(reason = "expected four numbers 0..=65535 with dots for", word = o.word, suggestion = o.value)
@@ -1184,7 +1113,6 @@ positional fn combinations(v: Verb, words: [[u8]], n: u64) -> Problem {
   if name == verb_explain and n > 0 and has(words, opt_check) {
     return Problem(reason = "omit the code with", word = opt_check.word)
   }
-  if name == verb_proofs and has(words, opt_passes) and has(words, opt_calls) { return conflict(opt_calls, opt_passes) }
   if name == verb_measure {
     if has(words, opt_compare_runs) {
       let start = first_position(for one in words where one == opt_judge.word) else {
@@ -1314,8 +1242,6 @@ example {
   accepts("link", ["a", "--platform", "linux", "--out-file", "b"])
   accepts("cache", ["--remove", "--older", "7"])
   accepts("states", ["stroll"])
-  accepts("proofs", ["--passes", "--verbose"])
-  accepts("edits", ["a", "--count", "8"])
   accepts("ask", ["A", "--root", "a"])
   accepts("rename", ["A.x", "y"])
   accepts("change", ["A.x", "()"])
@@ -1352,7 +1278,6 @@ positional fn tries(v: Verb, o: Option) -> bool {
   let parts = stack(Texts.Cursor(rest = o.value))
   let value = if o.number then "2"
       else if o.value == "<hex>" then "abc"
-      else if o.word == opt_kind.word then edit_kinds[0]
       else if o.value == "<a.b.c.d>" then "1.0.0.0"
       else if o.value == "<name=file>" or o.value == "<name=words>" then "a=b"
       else if (o.value[0] else 0) == '<' then "a"
@@ -1399,7 +1324,6 @@ example {
   not accepts("hand", ["a", "--out", "b"])
   not accepts("why", ["a", "--compare-seed", "abc", "--compare-path", "b"])
   not accepts("check", ["a", "--cores", "0"])
-  not accepts("proofs", ["--passes", "--spurious"])
   not accepts("page", ["a", "--serve-existing"])
   not accepts("worktree", ["remove", "a"])
   not accepts("cache", ["--remove"])
@@ -1407,8 +1331,6 @@ example {
   not accepts("measure", ["a", "--inside", "b"])
   hand_ticks.usual == Hands.Plan(world = "").ticks
   opt_pads.usual == Hands.Plan(world = "").pads
-  accepts("edits", ["--kind", "comment"])
-  not accepts("edits", ["--kind", "comnet"])
   accepts("link", ["a", "--platform", "windows", "--product", "P", "--company", "C", "--version", "1.2.3.4"])
   not accepts("link", ["a", "--platform", "windows", "--product", "P", "--company", "C", "--version", "1.2.3"])
   not accepts("link", ["a", "--platform", "windows", "--product", "P", "--company", "C", "--version", "1.2.3.70000"])
@@ -1418,10 +1340,6 @@ example {
   not accepts("check", ["a", "--update-cases", "--fix"])
   not accepts("check", ["--worker", "pipe"])
   accepts("check", ["--each", "--worker", "pipe"])
-  accepts("measure", ["--decisions", "a.json"])
-  not accepts("measure", ["--decisions", "a.json", "--lines"])
-  not accepts("measure", ["--decisions", "a.json", "Foo"])
-  not accepts("measure", ["A.x", "--compare-function", "A.y", "--lines"])
   not accepts("help", ["nonsense"])
   accepts("help", ["run"])
   accepts("help", ["compiler"])

@@ -77,7 +77,7 @@ export positional fn cannot(m: &Shell.Shell, what: [u8], path: [u8]) -> u32 {
 export positional fn add_services(m: &Shell.Shell, system: Systems.System, paths: &Lists.List(Shell.Path)) {
   let root = home(&m)
   let files = stack(Lists.List(Shell.Path))
-  // Who gathers the sources says which path names nothing.
+  // `Assembling.gather` says which path names nothing.
   let missing = list(&m, paths.used(), &files) else { return }
   if root == "" or missing != "" { return }
   let there = stack(Lists.List(Shell.Path))
@@ -174,8 +174,8 @@ export positional fn put_program(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 
 /// Puts the words of [all] behind the first one into [rest], without the options that every command takes: `--cores`
 /// with a number and `--cache-at` with a folder, which win over `PUCK_CORES` and `PUCK_CACHE_AT`, `--in` with the
 /// folder to work in, `--within` with the one that alone may be written, and `--cache-report`, `--cache-verify` and
-/// `--cache-fault`, which add to `PUCK_CACHE` ([Shell.use_cache]). Nobody but the runs of cases says
-/// `--cache-read-only`. Returns `false` once it said what is wrong with one.
+/// `--cache-fault`, which add to `PUCK_CACHE` ([Shell.use_cache]). Nobody but `check --each` says `--cache-read-only`. Returns
+/// `false` once it said what is wrong with one.
 export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(Shell.Path)) -> bool {
   let number = m.variable("PUCK_CORES")
   if number != "" and not m.hold(number) { return is_no_number("PUCK_CORES", number) }
@@ -267,3 +267,18 @@ positional fn is_no_number(name: [u8], number: [u8]) -> bool {
   }
   return false
 }
+
+/// Whether [text] has the module [name].
+export positional fn has_module(text: [u8], name: [u8]) -> bool {
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
+    let _ = line.consume_prefix("raw ")
+    if not line.consume_prefix("module ") { continue }
+    let end = first_position(for c in line.rest where not Texts.is_name_byte(c = c)) else length(line.rest)
+    if (line.rest[0..end] else "") == name { return true }
+  }
+  return false
+}
+
+example { has_module("raw module Bits takes Os\n", "Bits") and not has_module("module Bits2\n", "Bits") }

@@ -1,5 +1,5 @@
 /// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
-/// [done]; what it does lies in a module of its own. What this program has not goes to the one beside it ([Forwarding]).
+/// [done]; what it does lies in a module of its own.
 raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, Overwriting, Saves, Descriptions, Askings, Consoling, LineChannel, CardTimes, Retracing, Letters, InputLines, Nodes, Pictures, Consoles, Holdings, Origins, TickEnvs, Migrations, Located, HttpConnections, FramePrograms, McpServing, McpCommands, Symbols, NameBook, Refactors, Renaming, Changing, Moving, Asking, KeptFiles, Formats
 import Asking
 import Assembling
@@ -7,10 +7,10 @@ import Attacking
 import CacheFiles
 import Changing
 import Checkouts
+import CodeShowing
 import CommandLine
 import Expounding
 import Formats
-import Forwarding
 import Fitting
 import Judging
 import Lists
@@ -21,6 +21,7 @@ import Os
 import Performing
 import Renaming
 import Reviewing
+import Planting
 import Profiling
 import Replaying
 import Seeding
@@ -54,19 +55,16 @@ fn command(start: ptr) -> u32 {
   }
   let all = m.arguments() else { return 2 }
   let word = (all[0] else Shell.Path(text = CommandLine.verb_help)).text
-  // The commands that only the other program has.
-  if Usage.is_command(word) and not Forwarding.is_own(word) { return Forwarding.given(&m, all) }
-  // Both programs take the same words, by one table, so a wrong one is refused here as there.
   if not Usage.accepts(&m, word, all[1..] else []) { return CommandLine.invalid }
-  let lacks = Forwarding.wanting(all)
-  if lacks != "" { return Forwarding.by_old(&m, word, lacks) }
   let rest = stack(Lists.List(Shell.Path))
   if not Checkouts.put_rest(&m, all, &rest) { return CommandLine.invalid }
   let takes_nothing = not any(for one in keeping { one == word })
   if m.reports_cache and takes_nothing {
     Shell.warn(m.room.joined(["cache: `", word, "` takes nothing from it and keeps nothing there\n"]))
   }
-  return done(&m, word, rest.used())
+  let code = done(&m, word, rest.used())
+  if code != 0 and m.lacks() { Shell.say_limit() }
+  return code
 }
 
 // Does the command [word] with the words behind it. Returns the exit code.
@@ -88,15 +86,22 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
     if any(for one in rest { one.text == CommandLine.opt_fit.word }) { return Fitting.fit(&m, rest) }
     return Measuring.measure(&m, rest)
   }
-  if word == "ask" { return Asking.ask(&m, rest) }
+  if word == "ask" {
+    if any(for one in rest { one.text == CommandLine.opt_code.word }) { return CodeShowing.show(&m, rest) }
+    return Asking.ask(&m, rest)
+  }
   if word == "rename" { return Renaming.rename(&m, rest) }
   if word == "change" { return Changing.change(&m, rest) }
   if word == "move" { return Moving.move(&m, rest) }
   if word == "format" { return Formats.format(&m, rest) }
+  if word == "plant" { return Planting.plant(&m, rest) }
   if word == "mcp" { return McpServing.serve(&m, rest) }
   if word == "cache" { return CacheFiles.cache(&m, rest) }
   if word == "worktree" { return Worktrees.worktree(&m, rest) }
   if word == "seed" { return Seeding.seed(&m, rest) }
+  if word != CommandLine.verb_help {
+    return Checkouts.refuse(first = "puckc bug: nothing does the command `", second = word, third = "`")
+  }
   let of = (rest[0] else Shell.Path()).text
   if of != "" and of != "compiler" { return if Usage.say(of) then CommandLine.success else CommandLine.invalid }
   Usage.all(of != "")

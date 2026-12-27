@@ -9,6 +9,7 @@ east tick 36000 holds cc1f48eeaf6ea5b333836386c2d447ab
 fell tick 12000 holds 911738b8703425869c7b254c671262dc
 gloves tick 36000 holds 5b74d2c839819abc64bb22bd24749eac
 marks tick 36000 holds e9df07a3c7fa66440962878a82ab74ab
+millipede tick 36000 holds 0dd3e8ea88251620651a186d18a548f9
 moon tick 9000 holds 1d75b39d54550a50d03ea475193f35d8
 moonbreaker tick 36000 holds 886d6ac3a24434142c5f88e22ebf5013
 moor tick 18000 holds a085924e0829367f8a5a3ba1d7cc95b0

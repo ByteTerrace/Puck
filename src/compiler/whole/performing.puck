@@ -44,9 +44,11 @@ struct Made {
 // What the thread of the host runs. Only a function of this module has an address here.
 fn host_thread(given: ptr) -> u32 { return Stores.play(given = given) }
 
-/// What a run says with `--json` beside the answers of its console: that it plays in the [store], that the worlds got
-/// an edit of the sources, or not, and with which exit [code] it ends.
-struct Event { event: [u8] store: [u8] = "" applied: bool? = none code: u32? = none }
+/// What a run says with `--json` beside the answers of its console: that it plays in the [store], and whether one of its
+/// worlds goes on from its save there, that the worlds got
+/// an edit of the sources, or not, what the run [told] of each world at its end, a line for each, and with which exit
+/// [code] it ends.
+struct Event { event: [u8] store: [u8] = "" goes_on: bool? = none applied: bool? = none told: [u8] = "" code: u32? = none }
 
 positional fn tell(m: &Shell.Shell, o: &Stores.Options, one: Event) {
   if not o.json { return }
@@ -161,7 +163,7 @@ export positional fn host(m: &Shell.Shell, home: [u8], system: Systems.System, s
     pen.write(&m.room.from)
     let _ = pen.long_text(h.program.messages.used())
     let _ = pen.long_text(program)
-    if pen.is_whole() { Standing.keep(&s, key, pen.text.used()) }
+    if pen.is_whole() { Standing.keep(&s, key, pen.text.used(), 0) }
   }
   Making.close(&h)
   return program
@@ -204,7 +206,7 @@ positional fn declared(
     let _ = pen.word(sat(u32(length(one.exports))))
     for each in one.exports { let _ = pen.long_text(each) }
   }
-  if pen.is_whole() { Standing.keep(&s, key, pen.text.used()) }
+  if pen.is_whole() { Standing.keep(&s, key, pen.text.used(), 0) }
   return true
 }
 
@@ -278,6 +280,7 @@ positional fn planned(
   let pen = stack(Pens.Pen)
   pen.write(&m.room.from)
   let _ = pen.long_text(before)
+  let given = pen.text.count
   let _ = pen.digest(to.digest)
   let _ = pen.digest(to.rules)
   let _ = pen.long_text(to.table)
@@ -287,7 +290,7 @@ positional fn planned(
     let _ = pen.long_text(file.path)
     let _ = pen.long_text(file.digest)
   }
-  if pen.is_whole() { Standing.keep(&s, key, pen.text.used()) }
+  if pen.is_whole() { Standing.keep(&s, key, pen.text.used(), given) }
   return true
 }
 
@@ -520,6 +523,10 @@ positional fn play_in(
   let program = host(&m, home, Systems.own, &s)
   if program == "" { return 1 }
   Standing.put(&m, &s)
+  if s.is_wrong { return CommandLine.failed }
+  if s.injects {
+    return Checkouts.refuse(first = "nothing was cached of these worlds, so no byte of it was changed", second = "", third = "")
+  }
   m.lap("the host")
   let released = Stores.release(&m, &o, &p, made.worlds.used(), plan, program, made.data.used(), Systems.own)
   if released != 0 { return released }
@@ -559,7 +566,7 @@ positional fn play_in(
   if reads and not LineChannel.begin(&channel, &m, p.root, p.bond.kept, o.console, o.json) {
     return Checkouts.refuse(first = "cannot start a thread", second = "", third = "")
   }
-  if reads { tell(&m, &o, Event(event = "store", store = JsonRooms.as_text(p.root, &m.room))) }
+  if reads { tell(&m, &o, Event(event = "store", store = JsonRooms.as_text(p.root, &m.room), goes_on = p.goes_on)) }
   while atomic_add(u32, address(p.done), 0) == 0 unbounded {
     // A run of a few milliseconds is over before a longer pause ends, and nobody would have looked at it.
     let is_soon = f.by.begun != null and f.started_at == 0
@@ -617,6 +624,8 @@ positional fn play_in(
     ))
     watch_ended(at = by.ended, given = by.given, run = address(run))
   }
-  if reads { tell(&m, &o, Event(event = "end", code = code)) }
-  return code
+  // An edit can have found it too.
+  let told_code = if s.is_wrong then max(code, CommandLine.failed) else code
+  if reads { tell(&m, &o, Event(event = "end", told = JsonRooms.as_text(told.used(), &m.room), code = told_code)) }
+  return told_code
 }

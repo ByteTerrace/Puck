@@ -1,0 +1,135 @@
+/// Proves the lines of the `rules` that a checked module declares, each for every choice of types that it allows
+/// ([RuleDomains]). The compiler uses these without a question wherever their left side stands, so one that is wrong is
+/// wrong code in every program.
+///
+/// Only the module `OperatorRules` can have some, and nobody else pays for this.
+raw module Ruling
+import Arenas
+import Crews
+import Edges
+import Lists
+import Modules
+import Pages
+import RuleDomains
+import RuleProofs
+import Rules
+import Sourcing
+import Supplies
+import Texts
+
+const no_memory: [u8] = "out of memory proving the rules"
+const does_not_hold: [u8] = "This rule does not hold for each type that it allows\nnote: {a}\nhelp: Ask behind `when` for the types that it holds for."
+// The numbers of a proof, which go back behind each rule.
+const desk_bytes: u64 = 1 << 27
+
+// A rule, and what came of it. Each is worked on by one thread, and what that finds lies in [own].
+struct Task {
+  lemmas: ptr
+  by: ptr
+  terms: Lists.List(Rules.Term)
+  is_short: bool
+  own: Arenas.Arena
+  keeps: Supplies.Supply
+  domain: RuleDomains.Domain
+}
+
+/// Proves the rules of all asked modules of [p], and tells which of them do not hold. Returns how many do.
+export positional fn prove(room: &Supplies.Supply, p: &Sourcing.Program, crew: Crews.Crew, by: &Pages.System) -> u32 {
+  var proved: u32 = 0
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { break }
+    if not unit.is_asked or not Sourcing.is_sound(&p, k) { continue }
+    let of = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
+    let tree = &Sourcing.tree_of(unit)[0]
+    for one in of.constants.used() {
+      if one.there != greatest(u32) or tree.kind(one.node) != .Rules { continue }
+      let numbers = one.numbers.view(of.numbers.used()) else { continue }
+      let types = &Sourcing.table(&p)[0] else { continue }
+      let run: u32 = clamp((numbers[0] else Edges.End()).at)
+      sat(proved += settled(&room, &p, k, one.node, types.run(run), crew, &by))
+    }
+  }
+  return proved
+}
+
+// Proves the rules of [text], a line for each, which the node [block] of the unit [k] declares.
+positional fn settled(
+  room: &Supplies.Supply,
+  p: &Sourcing.Program,
+  k: u32,
+  block: u32,
+  text: [u8],
+  crew: Crews.Crew,
+  by: &Pages.System,
+) -> u32 {
+  let desk = stack(Arenas.Arena)
+  let kept = stack(Arenas.Arena)
+  if not desk.open(by = &by, first = desk_bytes) or not kept.open(by = &by, first = 1 << 20) {
+    Sourcing.complain(&p, "puckc", no_memory)
+    return 0
+  }
+  // Lent to all threads, which read it only.
+  let lemmas = stack(RuleProofs.Lemmas)
+  RuleProofs.begin(&lemmas, &desk)
+  desk.close()
+  let lines = stack(Texts.Cursor(rest = text))
+  let count = count(for byte in text where byte == '\n')
+  let each = size(Task) / 8 + 1
+  let words: &[u64] = room.zeros(count * each)
+  if length(words) / each < count {
+    Sourcing.complain(&p, "puckc", no_memory)
+    return 0
+  }
+  let tasks = stack(Lists.List(u64))
+  for nth in 0..count { if let place = &words[nth * each..] { room.push(&tasks, u64(address(place))) } }
+  let all = stack(Lists.List(u64))
+  for nth in 0..tasks.count {
+    let one = &task_at(tasks.get(nth) else 0)[0]
+    one.lemmas = address(lemmas)
+    one.by = address(by)
+    one.is_short = Rules.read(text = lines.read_part('\n'), to = &one.terms, from = &kept.source) != none
+    if not one.is_short { room.push(&all, u64(address(one))) }
+  }
+  Crews.try_run(crew, address(work_on), all.used())
+  let tree = &Sourcing.tree_of(p.units.get(k) else Sourcing.Unit())[0]
+  var node = tree.child(block, .Block)
+  let end = if node == greatest(u32) then 0 else tree.node(node).next
+  node = wrap(node + 1)
+  var proved: u32 = 0
+  for nth in 0..tasks.count {
+    let one = &task_at(tasks.get(nth) else 0)[0]
+    let own = node
+    if node < end { node = tree.node(node).next }
+    if one.is_short {
+      Sourcing.complain(&p, "puckc", no_memory)
+      break
+    }
+    if RuleDomains.verdict(&one.domain) == .whole {
+      sat(proved += 1)
+      continue
+    }
+    let told = stack(Lists.List(u8))
+    RuleDomains.say(&one.domain, &room, &told)
+    Sourcing.failed(&p, k, own, 1, .X012, does_not_hold, told.used())
+  }
+  for at in tasks.used() { task_at(at)[0].own.close() }
+  kept.close()
+  return proved
+}
+
+positional fn task_at(at: u64) -> &[Task] where length(result) == 1 { return view_from_pointer(&[Task], ptr(at), 1) }
+
+fn work_on(given: ptr) -> u32 {
+  let one = &view_from_pointer(&[Task], given, 1)[0]
+  let by = &view_from_pointer(&[Pages.System], one.by, 1)[0]
+  let lemmas = &view_from_pointer(&[RuleProofs.Lemmas], one.lemmas, 1)[0]
+  one.is_short = true
+  let desk = stack(Arenas.Arena)
+  if not desk.open(by = &by, first = desk_bytes) { return 1 }
+  if one.own.open(by = &by, first = 1 << 16) {
+    one.keeps.open(&one.own.source)
+    one.is_short = not RuleDomains.ask(one.terms.used(), &lemmas, &desk, &one.keeps, &one.domain)
+  }
+  desk.close()
+  return 0
+}

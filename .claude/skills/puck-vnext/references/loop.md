@@ -1,9 +1,9 @@
 # Reading a machine code listing
 
-From the root of the checkout, `puckc ask Bits.spread2 --code` shows the Zen 2 version.
-`--isa upper` selects Zen 4. Name a specialization explicitly, as in
-`puckc ask "Integers.align_up'u64" --code`. For a world function, add the world path.
-Use `--called` to see how large arguments cross a call boundary.
+From the root of the checkout, `puckc ask Bits.spread2 --code` shows the Zen 2 version,
+as a program has it: behind the passes, with what was put into it.
+`--isa upper` selects Zen 4. A function for values of several types has a listing for each version
+that a test or a `workload` of its module calls. For a world function, add the world path.
 
 A jump that names a table goes [one of many ways](../../../../spec/lang.md#many-ways-from-one-number). The table stands
 at the end, with the place in the code for each number.
