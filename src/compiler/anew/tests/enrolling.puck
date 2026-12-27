@@ -49,12 +49,16 @@ export positional fn list(
     let param = m.params.get(wrap(own.params.at + k)) else { break }
     if k < length(firsts) { firsts[k] = i.atoms.count }
     let is = t.row(param.type).is
-    let of = t.row(is.of).is
     if is.form == .behaviour { return "a function cannot be drawn" }
-    if is.form == .reference and of.form == .population { return "a population cannot be drawn yet" }
     let before = i.items.count
     let at = take_room(&i, t.row(param.type).bytes)
+    // A population is drawn as a list with an element for each place.
+    if param.fills != 0 and is.form == .view {
+      let places = min(t.row(param.fills).is.count, Domains.most_places, Domains.most_bytes / max(stride(&t, is.of), 1))
+      i.most = max(places, 1)
+    }
     spots(&i, &r, &t, &i.items, param.type, at, Domains.nowhere, 0)
+    i.most = 0
     if not hand_over(&i, &r, &l, &t, param.type, at, before) { return "a parameter cannot be handed over" }
     for nth in before..i.items.count { if let one = &i.items.used()[nth] { one.owner = k } }
   }
@@ -201,7 +205,8 @@ positional fn spots(
   if is.form == .view {
     // Only a parameter or a member of one that is handed over by value: what lies in memory has no view.
     let each = stride(&t, is.of)
-    let bytes = sat(Domains.longest * each)
+    let most = if i.most == 0 then Domains.longest else i.most
+    let bytes = sat(most * each)
     let data = take_room(&i, bytes)
     r.push(&i.patches, Domains.Patch(at = at, data = data, bytes = bytes))
     let before = i.atoms.count
@@ -218,7 +223,7 @@ positional fn spots(
       at = data,
       tag = tag,
       named = named,
-      span = Domains.longest,
+      span = most,
       element = element,
       length_at = sat(at + 8),
       stride = each,

@@ -1,12 +1,15 @@
 /// The steps of a whole program as a file that Windows or Linux starts, for x86-64 or ARM64, by the linker of
 /// `anew/link`: the linker, the last check, and the writer of the file. The file comes out of [made] alone, and only
-/// behind the check. It takes the place of [Imaging] when that linker takes over, and nobody imports it before.
+/// behind the check.
 ///
 ///     press.open(which, windows, crew, &by)
 ///     let file = press.made(&steps, &program, &origins, &versions, window, &cache, &by, &told)
 ///     press.close()
 ///
 /// A program for the upper target of x86-64 begins with the guard that its steps have then ([Guarding]).
+///
+/// The steps go to the target as the versions made them: no pass from PIR to PIR stands between. What [cache] has of
+/// the code of a function is not made again, and is checked like code that is new. A closed one has nothing.
 raw module Printing
 import Binaries
 import BuildCaches
@@ -23,7 +26,6 @@ import Pefile
 import Pir
 import Placing
 import Resources
-import Sealing
 import Sourcing
 import Spans
 import Supplies
@@ -67,7 +69,7 @@ export positional fn made(
   p: &Press,
   steps: &Pir.Module,
   s: &Sourcing.Program,
-  o: &Sealing.Origins,
+  o: &Inspecting.Origins,
   v: &Versions.Versions,
   begins: [u8],
   window: bool,

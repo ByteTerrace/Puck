@@ -72,7 +72,7 @@ export positional fn on_its_own(c: &Writing.Writer, node: u32) {
 
 /// Writes whether the condition [holds] of an `identity` held, which is the number [nth] among its lines with one.
 export positional fn condition(c: &Writing.Writer, nth: u32, holds: u32) {
-  if nth < most_conditions and c.test.line == nowhere { write(&c, holds, conditions_at + nth) }
+  if nth < most_conditions and c.test.line == nowhere { write(&c, open(&c, holds), conditions_at + nth) }
 }
 
 /// Writes that the line is at what stands behind its `via` from here on, or no more.
@@ -108,8 +108,18 @@ positional fn sides(c: &Writing.Writer, asked: u32) {
   // A sum can be more than its type has.
   let is_long = is.kind.is_integer() and (d.is_loose(a) or d.is_loose(b))
   write(&c, d.number(c.s.plain(.u32), Kinds.number(if is_long then .i256 else is.kind)), type_at)
-  write(&c, if is_long then low_bits(&c, a) else a, left_at)
-  write(&c, if is_long then low_bits(&c, b) else b, right_at)
+  write(&c, open(&c, if is_long then low_bits(&c, a) else a), left_at)
+  write(&c, open(&c, if is_long then low_bits(&c, b) else b), right_at)
+}
+
+// The number [value] as the report has it, which all may read: a secret one is given out as `reveal` gives it, and any
+// other stays what it is.
+positional fn open(c: &Writing.Writer, value: u32) -> u32 {
+  let d = &c.draft
+  var is = c.s.row(d.type_of(value)).is
+  is.marks = is.marks & ~(.secret | .follows)
+  let type = c.s.typed(is)
+  return d.work(Core.Step(op = .reveal, type = type, node = d.node), stack([value]))
 }
 
 // The number [value] as one of 256 bits.
@@ -131,6 +141,6 @@ export positional fn names(c: &Writing.Writer, at: u32) {
   let is = c.s.row(own.type).is
   let is_number = (is.form == .plain and is.lanes == 1) or is.form == .choice
   if not is_number or is.kind == .bool or is.kind == .ptr or c.draft.is_dead { return }
-  write(&c, own.value, names_at + name_bytes * c.test.names)
+  write(&c, open(&c, own.value), names_at + name_bytes * c.test.names)
   c.test.names = min(c.test.names + 1, 7)
 }

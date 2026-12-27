@@ -13,7 +13,7 @@
 /// module. The proofs of a module hold for each number of the type of an input, so nothing is read or proved again.
 /// The values are worked out by reading the program once more, with a module that has each of them as a constant.
 ///
-/// No image goes out before the last check for secrets ([Sealing]). What is not made yet is refused with words: passes,
+/// No image goes out before the last check for secrets ([Inspecting]). What is not made yet is refused with words: passes,
 /// questions to other worlds, and code for a target whose code nobody places.
 ///
 /// It costs the reading of the program, a second time if an instance gives a number, and then one making of code for
@@ -41,7 +41,6 @@ import Placing
 import Planfaces
 import Processors
 import Said
-import Sealing
 import Sha256
 import Sourcing
 import Spans
@@ -690,8 +689,8 @@ positional fn imaged(
   let m = stack(Pir.Module)
   m = v.o.m
   if not counted(&w, &m, roots.used(), sheet) { return refuse(&w, sheet.name, no_memory) }
-  let origins = stack(Sealing.Origins)
-  Sealing.origins(&origins, &v, &w.room)
+  let origins = stack(Inspecting.Origins)
+  Inspecting.origins(&origins, &v, &w.room)
   let row = Targets.row(order.target)
   if not row.registers { return web(&w, &origins, &v, &m, names, symbols, sheet, &told) }
   return linked(&w, &origins, &v, &m, roots.used(), order, sheet, &told)
@@ -721,7 +720,7 @@ positional fn keep_image(w: &Maker, bytes: [u8], sheet: &Composing.Sheet) {
 
 positional fn web(
   w: &Maker,
-  origins: &Sealing.Origins,
+  origins: &Inspecting.Origins,
   v: &Versions.Versions,
   m: &Pir.Module,
   names: [[u8]],
@@ -730,7 +729,7 @@ positional fn web(
   told: &Texts.Writer,
 ) -> bool {
   let by = &system(&w)[0]
-  if not Sealing.web(&w.program, &origins, &v, &m, &by) { return false }
+  if not Inspecting.web(&w.program, &origins, &v, &m, &by) { return false }
   let exports = stack(Lists.List(WebTarget.Export))
   for n in 0..min(length(names), length(symbols)) {
     w.room.push(&exports, WebTarget.Export(name = names[n], symbol = symbols[n]))
@@ -767,7 +766,7 @@ positional fn goal(order: Order) -> Linked.Goal {
 
 positional fn linked(
   w: &Maker,
-  origins: &Sealing.Origins,
+  origins: &Inspecting.Origins,
   v: &Versions.Versions,
   m: &Pir.Module,
   roots: [u32],
@@ -788,7 +787,7 @@ positional fn linked(
 positional fn written(
   w: &Maker,
   l: &Placing.Linker,
-  origins: &Sealing.Origins,
+  origins: &Inspecting.Origins,
   v: &Versions.Versions,
   m: &Pir.Module,
   roots: [u32],

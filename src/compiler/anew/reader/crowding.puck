@@ -26,7 +26,7 @@ const most_drawn: u32 = 4096
 /// Has the parameters from [from] on, those of a test, be of types of which values can be drawn, and notes for which
 /// population or name type each such one is drawn ([Modules.Param.fills]).
 export positional fn change(c: &Writing.Writer, from: u32) {
-  let end = c.s.m.params.count
+  let end: u32 = c.s.m.params.count
   for k in from..max(from, end) {
     let param = c.s.m.params.get(k) else { break }
     let is = c.s.row(param.type).is
@@ -54,10 +54,13 @@ export positional fn change(c: &Writing.Writer, from: u32) {
 
 // Whether a population that is taken from the parameter [from] on has its members named by [names].
 positional fn is_beside(c: &Writing.Writer, from: u32, names: u32) -> bool {
-  return any(for k in from..max(from, c.s.m.params.count) {
+  let end: u32 = c.s.m.params.count
+  for k in from..max(from, end) {
     let fills = (c.s.m.params.get(k) else Modules.Param()).fills
-    fills != 0 and c.s.row(fills).is.form == .population and Typing.names_of(&c.s, fills) == names
-  })
+    if fills == 0 or c.s.row(fills).is.form != .population { continue }
+    if Typing.names_of(&c.s, fills) == names { return true }
+  }
+  return false
 }
 
 /// Writes the code with which the block of the test [f] begins: it makes the populations and the names, and has the
@@ -98,7 +101,7 @@ positional fn crowd(c: &Writing.Writer, param: Modules.Param) {
   let to = Settling.place(&c, one.there, of, true)
   Building.fill(&c, to, if each == of then found else payload(&c, found, of), node)
   let _ = People.come(&c, one, node)
-  ends(&c, adding)
+  closes(&c, adding)
   // A slot is freed behind all of that, so that the next element does not take it.
   if each != of {
     let freeing = turns(&c, many, node)
@@ -113,7 +116,7 @@ positional fn crowd(c: &Writing.Writer, param: Modules.Param) {
     d.leave(way, [])
     d.end()
     let _ = d.close(way, [])
-    ends(&c, freeing)
+    closes(&c, freeing)
   }
   let _ = d.declare(Draft.Local(
     name = param.name,
@@ -136,7 +139,7 @@ positional fn turns(c: &Writing.Writer, many: u32, node: u32) -> u32 {
   return at
 }
 
-positional fn ends(c: &Writing.Writer, at: u32) {
+positional fn closes(c: &Writing.Writer, at: u32) {
   let d = &c.draft
   d.again(at)
   d.end()

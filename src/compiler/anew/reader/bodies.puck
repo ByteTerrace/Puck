@@ -1428,7 +1428,7 @@ positional fn listed_turns(
   c: &Writing.Writer,
   state: &Written.Listed,
   node: u32,
-) -> u32 depth most_deep bound greatest(u32) {
+) -> u32 {
   let parts = parts_of(&c, node)
   let d = &c.draft
   if parts.until == nowhere {
@@ -1608,11 +1608,7 @@ export positional fn compared(c: &Writing.Writer, op: Core.Op, x: u32, y: u32, n
 
 // A side of a comparison that still waits has nobody to ask for a type. A number there takes that of a bare constant,
 // as `if c then 6 else 0` beside `4` does.
-positional fn unasked(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  node: u32,
-) -> Writing.Found depth most_deep bound greatest(u32) {
+positional fn unasked(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writing.Found {
   let is_number = found.is == .waiting and found.node != nowhere and Settling.is_number_node(&c, found.node)
   return if is_number then settled(&c, found, 0, node) else found
 }

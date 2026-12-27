@@ -8,27 +8,25 @@
 ///     h.close()
 ///
 /// A program for x86-64 begins at the function `entry`, and a module of WebAssembly exports it with all that the module
-/// of `entry` exports. With [Order.examples] the program is one that runs the examples of all modules that were asked
-/// and returns 0 if they all hold, and else the number of a line of one that does not. Nobody places ARM64 code yet, so
-/// that target hands out the code of each function for its caller to place.
+/// of `entry` exports. With [Order.examples] the program is one that runs the examples, properties and identities of
+/// all modules that were asked and returns 0 if they all hold, and else 1.
 ///
-/// Bytes come out only behind the last check for secrets: [Sealing] stands between each target and [Making.image].
+/// Bytes come out only behind the last check for secrets: [Inspecting] stands between each target and [Making.image].
 raw module Making
 import Arenas
+import Binaries
 import BuildCaches
 import CardTarget
 import Crews
-import Emitted
+import Deepening
 import Guarding
-import Imaging
-import Isel
+import Inspecting
 import Lists
 import Modules
 import Pages
 import Pir
 import PirText
-import Sealing
-import Selection
+import Printing
 import Sha256
 import ShaderStages
 import Sourcing
@@ -47,7 +45,7 @@ const first_bytes: u64 = 1 << 24
 
 export struct Order {
   target: Targets.Which = .x64
-  windows: bool = true           /// Which system starts a program for x86-64.
+  windows: bool = true           /// Which system starts a program.
   window: bool = false           /// Whether that has windows of its own and no console.
   examples: bool = false         /// Whether the program runs the examples in place of `entry`.
   is_library: bool = false       /// Whether the roots are all that the asked module exports ([library]).
@@ -57,13 +55,10 @@ export struct Order {
   crew: Crews.Crew = Crews.Crew()
 }
 
-/// The code of one function for ARM64.
-export struct Function { name: u32 = 0 bytes: [u8] = [] references: [Emitted.Reference] = [] }
-
 export struct Making {
   program: Sourcing.Program
   versions: Versions.Versions
-  press: Imaging.Press
+  press: Printing.Press
   kept: Arenas.Arena
   room: Supplies.Supply
   by: ptr
@@ -73,7 +68,6 @@ export struct Making {
   /// The program or the module of WebAssembly, once it is made and checked.
   image: [u8] = []
   texts: Lists.List(u8)            // All sources that were added, one behind the other.
-  functions: Lists.List(Function)  /// For ARM64 the functions, each with its name in [steps].
   begun: bool
   pressed: bool
 }
@@ -148,25 +142,24 @@ export positional fn make(h: &Making, order: Order) -> bool {
   let asked = stack(Asked)
   if not prepare(&h, order, &asked, &told) { return false }
   let row = Targets.row(order.target)
-  if order.examples or row.upper {
+  if order.examples or row.upper or deepens(order) {
     if not put_behind(&h, order, asked, &told) {
       // What [Trying] could not draw it has told already.
       if h.program.wrong > 0 { return false }
       return said(&h, "a fault of puckc: the steps behind the program cannot be read: ", &told)
     }
   }
-  let origins = stack(Sealing.Origins)
-  Sealing.renumbered(&origins, &h.versions, &h.steps, &h.room)
+  let origins = stack(Inspecting.Origins)
+  Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if row.way == .module { return web(&h, &origins, asked.root, begins(order), &told) }
-  if row.way == .objects { return objects(&h, &origins, order.target) }
   if row.way == .none { return refuse(&h, "the target has no code") }
   if not order.examples and h.versions.row_of(h.versions.symbol("entry")) == none {
     return refuse(&h, "no module has a function `entry`, where a program begins")
   }
-  if not h.press.open(order.windows, row.upper, &by) { return refuse(&h, no_memory) }
+  if not h.press.open(order.target, order.windows, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
-  let calls = begins(order)
-  let file = h.press.x64(&h.steps, &h.program, &origins, &h.versions, calls, order.window, &h.cache, &by, &told) else {
+  let calls = if deepens(order) then Deepening.first else begins(order)
+  let file = h.press.made(&h.steps, &h.program, &origins, &h.versions, calls, order.window, &h.cache, &by, &told) else {
     return said(&h, "", &told)
   }
   h.image = file
@@ -200,7 +193,6 @@ export positional fn library(h: &Making, crew: Crews.Crew) -> bool {
 // What was asked of the versions that more is done with.
 struct Asked {
   root: u32 = 0
-  examples: u32 = 0
   older: u32 = 0   // The two functions that the guard of ISA 2 asks, by their symbols.
   newer: u32 = 0
 }
@@ -216,6 +208,11 @@ const runner: [u8] = "'examples"
 
 // The function that a program of [order] calls.
 positional fn begins(order: Order) -> [u8] { return if order.examples then runner else "entry" }
+
+// Whether something runs first that lets the stack grow ([Deepening]): in a program that Linux starts.
+positional fn deepens(order: Order) -> bool {
+  return not order.windows and Targets.row(order.target).way != .module
+}
 
 const no_memory: [u8] = "the system gives no memory"
 
@@ -273,10 +270,8 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
       if not unit.is_asked { continue }
       let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
       for test in m.tests.used() {
-        if test.sort == .workload { continue }
-        let _ = h.versions.asked(k, test.function, 0)
-        // Properties and identities have a function of [Trying] around them, which calls theirs.
-        if test.sort == .example { asked.examples = sat(asked.examples + 1) }
+        // Each has a function of [Trying] around it, which calls its own.
+        if test.sort != .workload { let _ = h.versions.asked(k, test.function, 0) }
       }
     }
     return
@@ -337,47 +332,28 @@ positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Wr
   if order.examples {
     let tried = stack(Lists.List([u8]))
     if not Trying.put(&room, &h.program, &h.versions, &text, &tried) { return false }
-    if not put_runner(&h, asked.examples, tried.used(), &text) {
-      told.write("an example has no code")
-      return false
-    }
+    put_runner(&h, tried.used(), &text)
+  }
+  var first = begins(order)
+  if deepens(order) {
+    Deepening.put(&room, &text, Binaries.machine(Targets.row(order.target).chip).libc, first)
+    first = Deepening.first
   }
   if Targets.row(order.target).upper {
     let older = Pir.text(of = &h.versions.o.m, symbol = asked.older)
     let newer = Pir.text(of = &h.versions.o.m, symbol = asked.newer)
-    Guarding.put(&room, &text, order.windows, older, newer, begins(order))
+    Guarding.put(&room, &text, order.windows, older, newer, first)
   }
   return PirText.read(source = text.used(), to = &h.steps, told = &told, from = &room.from)
 }
 
-// Puts a function behind the steps that calls each of the [count] examples, and each of the functions [tried] that try
-// properties and identities, and returns what is not 0 of what they return.
-positional fn put_runner(h: &Making, count: u32, tried: [[u8]], text: &Lists.List(u8)) -> bool {
+// Puts a function behind the steps that calls each of the functions [tried], which run the blocks of the program, and
+// returns 0 if all of them held and else 1.
+positional fn put_runner(h: &Making, tried: [[u8]], text: &Lists.List(u8)) {
   let room = &h.room
   room.push_all(&text, room.joined(["\nfn @", runner, "(%start: ptr) -> (u32) effect node {\n  %report = stack 128\n"]))
   room.push_all(&text, "  %all.0 = const u32 0\n  %bytes = const u64 64\n")
   var nth: u32 = 0
-  for one in h.versions.all.used() {
-    if not is_example(&h, one.home, one.function) { continue }
-    let row = h.versions.row_of(one.symbol) else { continue }
-    let f = h.versions.o.m.functions.get(row) else { continue }
-    nth = sat(nth + 1)
-    put_clearing(&h, nth, &text)
-    room.push_all(&text, "  %got.")
-    room.push_number(&text, nth)
-    room.push_all(&text, " = call @")
-    room.push_all(&text, Pir.text(of = &h.versions.o.m, symbol = one.symbol))
-    room.push(&text, '(')
-    for k in 0..f.params.count { room.push_all(&text, if k == 0 then "%report" else ", %report") }
-    room.push_all(&text, ") -> (u32)\n  %all.")
-    room.push_number(&text, nth)
-    room.push_all(&text, " = or %all.")
-    room.push_number(&text, sat(nth - 1))
-    room.push_all(&text, ", %got.")
-    room.push_number(&text, nth)
-    room.push(&text, '\n')
-  }
-  let examples = nth
   for name in tried {
     nth = sat(nth + 1)
     put_clearing(&h, nth, &text)
@@ -389,7 +365,6 @@ positional fn put_runner(h: &Making, count: u32, tried: [[u8]], text: &Lists.Lis
   room.push_all(&text, "  return %all.")
   room.push_number(&text, nth)
   room.push_all(&text, "\n}\n")
-  return examples >= count
 }
 
 // Puts zeros into all cells before the example [nth], which finds them as a program of its own would.
@@ -404,22 +379,17 @@ positional fn put_clearing(h: &Making, nth: u32, text: &Lists.List(u8)) {
   }
 }
 
-positional fn is_example(h: &Making, home: u32, function: u32) -> bool {
-  let m = &(h.program.shown.get(home) else Modules.Shown(name = 0)).module[0] else { return false }
-  return any(for test in m.tests.used() { test.sort == .example and test.function == function })
-}
-
 // The page calls what it finds under the name `entry`: the function [start] of the steps.
 positional fn web(
   h: &Making,
-  origins: &Sealing.Origins,
+  origins: &Inspecting.Origins,
   root: u32,
   start: [u8],
   told: &Texts.Writer,
 ) -> bool {
   let by = &system(&h)[0]
   let m = &h.steps
-  if not Sealing.web(&h.program, &origins, &h.versions, &m, &by) { return false }
+  if not Inspecting.web(&h.program, &origins, &h.versions, &m, &by) { return false }
   let exports = stack(Lists.List(WebTarget.Export))
   let shown = &(h.program.shown.get(root) else Modules.Shown(name = 0)).module[0] else { return refuse(&h, no_memory) }
   for f in m.functions.used() {
@@ -442,47 +412,6 @@ positional fn web(
   }
   h.image = made.bytes
   return true
-}
-
-// The code of each function by itself, for who links it.
-positional fn objects(h: &Making, origins: &Sealing.Origins, target: Targets.Which) -> bool {
-  let row = Targets.row(target)
-  let m = &h.steps
-  let names = Selection.index(&h.room, &m)
-  let working = stack(Arenas.Arena)
-  let by = &system(&h)[0]
-  if not working.open(by = &by, first = first_bytes) { return refuse(&h, no_memory) }
-  var is_right = true
-  for f in m.functions.used() {
-    working.reset(0)
-    let w = stack(Isel.Work)
-    w.s.room.open(&working.source)
-    Targets.prepare(target, &w, names, .sysv, true)
-    if not Pir.show(of = &m, function = f, to = &w.s.body) {
-      is_right = refuse(&h, no_memory)
-      break
-    }
-    w.s.hides = Sealing.is_secret(&h.program, &origins, &h.versions, f.name)
-    let out = stack(Emitted.Code)
-    Targets.compile(&w, &m, [], f.inbound != .puck, &h.kept.source, &out)
-    if w.s.fault != .none or out.fault != .none {
-      is_right = refuse(&h, h.room.joined(["a fault of puckc: a function has no code for ", row.told]))
-      break
-    }
-    if not Sealing.object(&h.program, &origins, &h.versions, &m, row.chip, f.name, &out, &h.room) {
-      is_right = false
-      break
-    }
-    h.room.push(&h.functions, Function(
-      name = f.name,
-      bytes = h.room.copy(out.bytes),
-      references = h.room.copy(out.references.used()),
-    ))
-  }
-  working.close()
-  // None of them goes out where one does not hold.
-  if not is_right { h.functions.count = 0 }
-  return is_right
 }
 
 /// Gives back all memory, and with that all that was made.
