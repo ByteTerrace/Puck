@@ -187,6 +187,21 @@ positional fn publish(m: &Shell.Shell, w: &Work) {
   w.is_changed = false
 }
 
+// Match the project table itself. A comment mentioning the profile must not add a partial profile to Codex.
+positional fn names_profile(settings: [u8]) -> bool {
+  let rest = stack(Texts.Cursor(rest = settings))
+  while rest.rest != "" bound greatest(u32) {
+    let line = stack(Texts.Cursor(rest = rest.read_part('\n')))
+    if Texts.trimmed(line.read_part('#')) == "[permissions.puck]" { return true }
+  }
+  return false
+}
+
+example {
+  names_profile("  [permissions.puck] # for this checkout\r\n")
+  not names_profile("# [permissions.puck]\n[permissions.other]\n")
+}
+
 // Runs the turn and puts into [end] how it ended.
 positional fn run_turn(m: &Shell.Shell, w: &Work, end: &Records.End) {
   let own = w.run
@@ -198,10 +213,11 @@ positional fn run_turn(m: &Shell.Shell, w: &Work, end: &Records.End) {
   }
   let drawn = stack([u8; 16])
   let _ = Os.random(to = drawn)
-  let home = Repositories.home_of(&m, own.worktree)
+  let home = if own.cli == .codex then Repositories.home_of(&m, own.worktree) else Repositories.Home()
   // Without the profile there, Codex would refuse what adds to it.
-  let settings = m.read(m.room.joined([home.top, "/.codex/config.toml"])) else ""
-  let is_named = home.git != home.common and Texts.find(text = settings, part = "[permissions.puck]") != none
+  let settings = if home.git == home.common then ""
+      else (m.read(m.room.joined([home.top, "/.codex/config.toml"])) else "")
+  let is_named = names_profile(settings)
   let order = Talks.Order(
     git = if is_named then home.git else "",
     common = if is_named then home.common else "",

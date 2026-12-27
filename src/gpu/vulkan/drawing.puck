@@ -657,9 +657,8 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
 }
 
 /// Puts a `FramePrograms.Told` for each kernel of the program [which] behind [at] in the buffer [to], which lies at
-/// [bytes], and has what it gave for the frame [frame] be copied behind that, if it is small enough to be
-/// [told](FramePrograms.is_told) and [has_run]. Returns how many bytes that are. [execute] has recorded that frame
-/// before.
+/// [bytes], and has what it gave for the frame [frame] be copied behind that, if it is small enough
+/// ([FramePrograms.is_told]) and [has_run]. Returns how many bytes that are. [execute] has recorded that frame before.
 export fn tell_results(
   d: &Device.Block,
   w: &Block,
