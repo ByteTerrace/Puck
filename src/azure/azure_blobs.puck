@@ -74,9 +74,9 @@ positional fn is_container(name: [u8]) -> bool {
           and all(for c in name { (c >= 'a' and c <= 'z') or Texts.is_digit(c = c) or c == '-' }))
 }
 
-// Whether the service takes [name] for that name. It drops the dots at the end of each part between slashes, takes a `\`
-// for a `/`, and follows `..` out of the container, also with percent signs. A byte that is no letter it refuses, and here
-// it could end a line of what a link signs. What else it does not take it says itself.
+// Whether the service takes [name] for that name. It drops the dots at the end of each part between slashes, takes a
+// `\` for a `/`, and follows `..` out of the container, also with percent signs. A byte that is no letter it refuses,
+// and here it could end a line of what a link signs. What else it does not take it says itself.
 positional fn is_blob(name: [u8]) -> bool {
   return name != ""
       and not any(for c in name { c < ' ' or c == 127 })
@@ -359,6 +359,12 @@ positional fn send(j: &Jobs.Job, s: &Service, q: &Sent) -> bool {
     }
   }
   let _ = HttpRequests.fail_with_status(&j, &q.response, q.what, code, all.used())
+  if code == "" and HttpRequests.header(&q.response, "x-ms-request-id") == "" {
+    // Front Door answers 404 with a page of its own until all of it knows a route. A blob is not gone by that.
+    if j.why == .absent { j.why = .unreachable }
+    j.add(": no answer of the account, but of what stands before it")
+    return false
+  }
   j.add(if BlobLinks.is_over(&j, &s.who) then ": the link is over, so ask whoever made it for another one"
       else advice(code))
   return false
@@ -714,9 +720,9 @@ positional fn signed_address(j: &Jobs.Job, s: &Service, t: &BlobLinks.Terms) -> 
 
 // Gets the key of a user delegation for this account, a kept one if that holds until [until].
 //
-// A key begins in the past, by as much as the .NET SDK advises for clocks that do not agree. It ends seven days after the
-// clock of the service at most, and a second more has it refused, against its page not counted from the start. So it is
-// asked for an hour less, unless a link needs that hour.
+// A key begins in the past, by as much as the .NET SDK advises for clocks that do not agree. It ends seven days after
+// the clock of the service at most, and a second more has it refused, against its page not counted from the start. So
+// it is asked for an hour less, unless a link needs that hour.
 positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &BlobLinks.DelegationKey) -> bool {
   // The settings of a credential tell it from every other one of this base. A chain has no key that does.
   let name = Credentials.name_of(
@@ -767,7 +773,8 @@ positional fn delegation(j: &Jobs.Job, s: &Service, now: u64, until: u64, d: &Bl
   return true
 }
 
-// Has the clock of all jobs go by that of the service, which wrote [response], if they are [least] seconds apart or more.
+// Has the clock of all jobs go by that of the service, which wrote [response], if they are [least] seconds apart or
+// more.
 positional fn learn_clock(j: &Jobs.Job, response: &HttpRequests.Response, least: u32) {
   let theirs = Dates.read_http(text = HttpRequests.header(&response, "Date")) else { return }
   let off = i64(min(theirs, 1 << 40)) - i64(min(j.now(), 1 << 40))

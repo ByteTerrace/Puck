@@ -1009,6 +1009,13 @@ positional fn other_names(r: &TrialRuns.Run) {
   TrialRuns.fails(&r, &j, "and nothing else", is_put, .refused, "NoAuthenticationInformation")
   let mine = Storage.link(&j, &box, "public.txt", &hour)
   TrialRuns.fails(&r, &j, "a link by nobody", Secrets.is_there(mine), .wrong, "signed by a principal")
+  // A gateway answers in the place of the account until it knows the way, and nothing is gone by that.
+  let _ = AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &who, &said)
+  let _ = TrialRuns.tell(&r, .blobs, "fail?status=404&times=2")
+  let is_seen = Storage.look(&j, &box, "public.txt", &how, &thing)
+  TrialRuns.fails(&r, &j, "a gateway that knows no way to the account", is_seen, .unreachable, "stands before it")
+  let is_removed = Storage.remove(&j, &box, "public.txt", &how)
+  TrialRuns.fails(&r, &j, "by which nothing is deleted", is_removed, .unreachable, "stands before it")
   let empty = AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &stack(Credentials.Credential), &none_said)
       and Storage.look(&j, &box, "public.txt", &how, &thing)
   TrialRuns.fails(&r, &j, "a credential that nobody set up", empty, .wrong, "no credential")

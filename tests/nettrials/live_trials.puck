@@ -2,6 +2,7 @@
 /// nothing that they print names an account:
 ///
 ///     PUCK_LIVE_BLOBS       `https://<account>.blob.core.windows.net`
+///     PUCK_LIVE_ACCOUNT     the name of the account, if that is the address of a Front Door
 ///     PUCK_LIVE_CONTAINER   a container of it that is there
 ///     PUCK_LIVE_PREFIX      the folder in it that the run may write to, and empties at its end, such as `trials/`
 ///     PUCK_LIVE_FORBIDDEN   a name in the container that the principal may not write, if its role has a condition
@@ -65,7 +66,7 @@ positional fn hide(r: &TrialRuns.Run, j: &Jobs.Job) {
       room.push(&r.names, room.copy(Texts.nth_part(url.host, '.', 0)))
     }
   }
-  room.push(&r.names, room.copy(j.variable("PUCK_LIVE_CONTAINER")))
+  for name in stack(["PUCK_LIVE_CONTAINER", "PUCK_LIVE_ACCOUNT"]) { room.push(&r.names, room.copy(j.variable(name))) }
 }
 
 positional fn azure(r: &TrialRuns.Run, j: &Jobs.Job) {
@@ -81,7 +82,7 @@ positional fn azure(r: &TrialRuns.Run, j: &Jobs.Job) {
   TrialRuns.works(&r, &j, j.room.joined(["a token by: ", Credentials.chosen_name(&who), ", in ", took, " ms"]), is_in)
   if not is_in { return }
   let box = stack(Storage.Box)
-  let nothing = stack(AzureBlobs.Options)
+  let nothing = stack(AzureBlobs.Options(account = j.variable("PUCK_LIVE_ACCOUNT")))
   if not AzureBlobs.open(&j, &box, j.variable("PUCK_LIVE_BLOBS"), j.variable("PUCK_LIVE_CONTAINER"), &who, &nothing) {
     TrialRuns.works(&r, &j, "open the container", false)
     return
@@ -155,6 +156,15 @@ positional fn things(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   let mine = stack(Storage.How(if_match = tag))
   TrialRuns.works(&r, &j, "put over the one that was read", Storage.put(&j, &box, odd, "again", &mine, &thing))
   TrialRuns.fails(&r, &j, "put over one that changed", Storage.put(&j, &box, odd, "x", &mine, &thing), .unmet, "")
+  let tag_now = j.room.copy(thing.etag)
+  let changed = stack(Storage.How(if_none_match = tag_now))
+  let is_new = Storage.get(&j, &box, odd, 0, &to, &changed, &thing) != none
+  TrialRuns.fails(&r, &j, "get only if it changed", is_new, .unchanged, "")
+  let pinned = stack(Storage.How(if_match = tag_now))
+  let piece = Storage.get(&j, &box, odd, 1, &to[0..2] else [], &pinned, &thing) else 0
+  TrialRuns.works(&r, &j, "a range of the one that is meant", piece == 2 and StorageTrials.is_text(to, 2, "ga"))
+  let is_stale = Storage.get(&j, &box, odd, 1, &to[0..2] else [], &mine, &thing) != none
+  TrialRuns.fails(&r, &j, "and not of another one", is_stale, .unmet, "")
   let other = stack(Storage.How(metadata = j.room.copy(stack([Storage.Pair(name = "maker", value = "another")]))))
   let is_noted = Storage.note(&j, &box, odd, &other, &thing) and Storage.look(&j, &box, odd, &nothing, &thing)
   let again = (thing.metadata[0] else Storage.Pair()).value

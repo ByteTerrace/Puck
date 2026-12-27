@@ -290,8 +290,8 @@ struct Work {
   first: ptr                    // The job that waits, whose reason is that of the first that failed.
 }
 
-// The bytes of a part, of which none has fewer but the last. A thing of no more goes up in one request. It lies in memory
-// whole, so a wish for more ends at 1 GiB.
+// The bytes of a part, of which none has fewer but the last. A thing of no more goes up in one request. It lies in
+// memory whole, so a wish for more ends at 1 GiB.
 positional fn wanted_part(how: &How) -> u64 in mib..=largest_part {
   return if how.part_bytes == 0 then 8 * mib else clamp(how.part_bytes, mib, largest_part)
 }

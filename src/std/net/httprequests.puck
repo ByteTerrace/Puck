@@ -194,8 +194,8 @@ example {
 const longest_pause: u64 = 60000
 
 // The milliseconds behind the try number [turn]: from four fifths to six fifths of a pause that doubles each time, by
-// [chance], and no less than the service has [asked] for. It never gets shorter by a service that asks for 0, else all who wait come back
-// at once.
+// [chance], and no less than the service has [asked] for. It never gets shorter by a service that asks for 0, else all
+// who wait come back at once.
 positional fn pause_of(delay: u32, turn: u32, chance: u8, asked: u64) -> u64 {
   let usual = (u64(delay) << min(turn, 16)) * (800 + u64(chance) * 400 / 255) / 1000
   return max(asked, min(usual, longest_pause))
@@ -232,9 +232,6 @@ export positional fn send(j: &Jobs.Job, request: &Request, response: &Response) 
   return false
 }
 
-// The headers in which services give the number of a request, which their support asks for.
-const numbers: [[u8]] = ["x-ms-request-id", "x-amz-request-id", "x-amzn-requestid"]
-
 /// Notes why [response] is a no, with the [code] and the first line of the [message] that the service gives, the pause
 /// that it wants and the number of the request, and returns `false`. [what] says what was asked for.
 export positional fn fail_with_status(
@@ -270,7 +267,9 @@ export positional fn fail_with_status(
   if let pause = retry_after(&response, j.now()) {
     if pause > longest_pause { j.add(j.room.joined([" (again in ", j.room.decimal(pause / 1000), " s)"])) }
   }
-  if let number = first(for name in numbers where header(&response, name) != "" { header(&response, name) }) {
+  // The support of the service asks for it.
+  let number = header(&response, "x-ms-request-id")
+  if number != "" {
     j.add(" (request ")
     j.add_foreign(number)
     j.add(")")

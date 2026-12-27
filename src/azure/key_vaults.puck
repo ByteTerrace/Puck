@@ -58,9 +58,9 @@ positional fn is_name(name: [u8]) -> bool {
       and all(for c in name { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '-' })
 }
 
-// The domain that [vault] lies in, which is what its tokens are for: `vault.azure.net` of `<vault>.vault.azure.net`, and
-// `vault.` with another end in the other clouds. Empty for what is no address of a vault. A stand-in on this machine
-// plays one of the public cloud.
+// The domain that [vault] lies in, which is what its tokens are for: `vault.azure.net` of `<vault>.vault.azure.net`,
+// and `vault.` with another end in the other clouds. Empty for what is no address of a vault. A stand-in on this
+// machine plays one of the public cloud.
 positional fn domain_of(vault: [u8]) -> [u8] {
   let at = stack(Urls.Url)
   if not Urls.read(text = vault, to = &at) or at.path != "" or any(for c in vault { c == '?' or c == '#' }) {
@@ -102,8 +102,8 @@ example {
 
 // Reads the tenant that tokens come from out of the 401 of a vault in [domain] ("Authentication, requests, and
 // responses"). A vault that wants a token for another place than its own domain gets none, as in
-// `ChallengeBasedAuthenticationPolicy` of the .NET SDK: that would be good at a real one. The host that it names for the
-// sign-in is not used, since a credential has its own.
+// `ChallengeBasedAuthenticationPolicy` of the .NET SDK: that would be good at a real one. The host that it names for
+// the sign-in is not used, since a credential has its own.
 positional fn tenant_in(j: &Jobs.Job, response: &HttpRequests.Response, domain: [u8]) -> [u8] {
   var resource = Credentials.challenge(&response, "Bearer", "resource")
   if resource == "" { resource = Credentials.challenge(&response, "Bearer", "scope") }
