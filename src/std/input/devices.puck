@@ -994,6 +994,7 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
   var devices = PlayerDevices.State(
     gamepad = state.gamepad_of(player = player, now = now, all = false),
     took = slot.took,
+    pad_left = slot.left,
     missed_touches = slot.missed_touches,
   )
   if slot.is_here and (slot.power != .unknown) {
@@ -1318,7 +1319,7 @@ example {
   t.state.rest(player = 0, now = 16000)
   t.says(.gamepad, 9, 1, 0, 20)
   not t.takes()
-  t.state.devices_of(player = 0, now = 32000, moves = false) == PlayerDevices.State()
+  t.state.devices_of(player = 0, now = 32000, moves = false) == PlayerDevices.State(pad_left = true)
   // The commands hear of it too.
   let reader = stack(Bindings.Reader)
   let binds = stack([Bindings.Bind(control = 262, command = 4)])
@@ -1732,4 +1733,25 @@ example {
   t.says(.button, 12, 8, 0, 5)
   not t.takes()
   t.state.focus.world_of(0) == 1
+}
+
+// The keyboard keeps the first seat present. A cancelled cursor stroke must be distinguishable from a real lift.
+example {
+  let t = stack(Trial)
+  t.begins()
+  t.says(.key, 30, 0, 1, 0)
+  t.says(.gamepad, 5, 7, 1, 0)
+  t.says(.button, 0, 7, 1, 1)
+  not t.takes()
+  t.state.rest(player = 0, now = 16000)
+  let ordinary = stack(Connected)
+  ordinary = t.state
+  ordinary.entries[0].set_button(0, false, 17000)
+  t.says(.gamepad, 5, 7, 0, 17)
+  t.says(.gamepad, 5, 8, 1, 18)
+  not t.takes() and t.state.has(player = 0)
+  let after = t.state.devices_of(player = 0, now = 32000, moves = false)
+  after.pad_left and after != ordinary.devices_of(player = 0, now = 32000, moves = false)
+  t.state.rest(player = 0, now = 32000)
+  not t.state.devices_of(player = 0, now = 48000, moves = false).pad_left
 }

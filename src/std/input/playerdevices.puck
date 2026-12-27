@@ -28,6 +28,7 @@ export struct State {
   took: GamepadModels.Family = .none  /// What the player took up since the last tick, if it is something else.
   power: GamepadModels.Power = .unknown
   charge: u8 in 0..=100 = 0        /// What the battery of the gamepad has, in percent, if its [State.power] is known.
+  pad_left: bool = false           /// The gamepad left, even if another one is here already.
   missed_touches: u32 = 0          /// New contacts that found all [touches_most] places taken since the last tick.
 }
 

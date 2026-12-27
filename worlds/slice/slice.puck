@@ -108,6 +108,7 @@ export state {
   settles: u32 in 0..=120 = 0                      /// For how many ticks the panes still move.
   manual: bool = false                             /// Somebody has taken over from the demonstration.
   demo: bool = false                               /// The sheet belongs to the demonstration.
+  by_key: bool = false                             /// Space started the cursor stroke.
   tracking: bool = false                           /// There may be unfinished strokes from the last tick.
   quiet: u32 = 0                                   /// For how many ticks nobody has played.
   storm_panes: u32 in 0..=panes_most = 0
@@ -139,11 +140,22 @@ tick {
     let devices = players[k] else { continue }
     push = clamp(push + pushed(devices = devices), -1, 1)
     let track = &tracks[cursor_track]
-    if track.is_on and track.id == k { cursor_here = true }
-    if not is_down and (not track.is_on or track.id == k) {
-      let space = PlayerDevices.is_down(devices = devices, key = 57)
-      is_down = space or (holds_line(devices = devices) and (track.is_on or devices.gamepad.pressed & .south != .none))
-      if is_down { track.id = u8(k) }
+    let space = PlayerDevices.is_down(devices = devices, key = 57)
+    if track.is_on and track.id == k {
+      if not by_key and devices.pad_left {
+        track = Track()
+        wrap(lost += 1)
+      } else {
+        cursor_here = true
+        is_down = if by_key then space else holds_line(devices = devices)
+      }
+    }
+    if not is_down and not track.is_on {
+      is_down = space or (holds_line(devices = devices) and devices.gamepad.pressed & .south != .none)
+      if is_down {
+        track.id = u8(k)
+        by_key = space
+      }
     }
     let again = devices.gamepad.pressed & .north != .none
         or devices.clicked & 2 != 0
@@ -657,6 +669,19 @@ example {
 example {
   place(x = -0.421875, y = -0.75) == (-Glass.half, -Glass.half)
   place(x = 0.421875, y = 0.75) == (Glass.half, Glass.half)
+}
+
+// The keyboard keeps the seat present while a different pad takes over.
+example {
+  let own = stack(State)
+  let seats = stack([PlayerDevices.State?; 4])
+  seats[0] = PlayerDevices.State(gamepad = Gamepads.Gamepad(buttons = .south, pressed = .south))
+  own.pos = (0, -1)
+  tick(own = &own, players = seats)
+  seats[0] = PlayerDevices.State(pad_left = true)
+  own.pos = (0, 1)
+  tick(own = &own, players = seats)
+  own.count == 1 and own.lost == 1
 }
 
 // ---- Hands on the world
