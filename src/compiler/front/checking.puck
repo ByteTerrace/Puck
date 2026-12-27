@@ -71,7 +71,14 @@ export struct Found {
   /// Whether it is a formula of a `unit64` and a number that has no fixed-point type, which can be a `fixed64` as well.
   is_free: bool = false
   is_owned: bool = false    /// Whether it is the state of another module, which only the functions of that change.
-  written: u32 = 0          /// Of what waits for a type: [Draft.Draft.writes] where it stands in the source.
+  /// Of what waits for a type [Draft.Draft.writes] where it stands in the source, and of a place one more than that.
+  written: u32 = 0
+  /// The type that a number without one has where nothing beside it says any, as the length of a table and the greatest
+  /// number of a type. An `i32` for 0.
+  by: u32 = 0
+  /// Whether a quotient of whole numbers is a part of it, which left a fraction out: a place that has fractions would
+  /// have taken that.
+  is_quotient: bool = false
 }
 
 /// An argument of a call, or what stands for a member of a struct: where it is, what it gives, and that as its place

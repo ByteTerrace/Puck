@@ -1,0 +1,21 @@
+/// An array in a struct can begin as a constant that has a name, and a choice between constants shows the one that it
+/// is.
+module NamedTables
+struct Part { x: u32 y: u8 }
+const first: [u32; 4] = [5, 6, 7, 8]
+const second: [u32; 2] = [1, 2]
+const parts: [Part; 2] = [Part(x = 1, y = 2), Part(x = 3, y = 4)]
+struct Hold { all: [u32; 4] = first of: [Part; 2] = parts n: u32 = 3 }
+positional fn chosen(is_first: bool) -> [u32] { return if is_first then first else second }
+positional fn length_of(is_first: bool, other: [u32]) -> u64 { return length(if is_first then second else other) }
+
+example {
+  let one = stack(Hold)
+  one.all[1] == 6
+  one.of[1].x == 3
+  one.of[0].y == 2
+  (chosen(true)[3] else 0) == 8
+  length(chosen(false)) == 2
+  length_of(true, first) == 2
+  length_of(false, first) == 4
+}

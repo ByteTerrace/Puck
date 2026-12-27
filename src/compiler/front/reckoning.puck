@@ -104,11 +104,34 @@ export positional fn start(c: &Checking.Checking, node: u32, type: u32) -> u32 {
   let all = stack(Lists.List(Edges.End))
   let row = c.row(type)
   if row.is.form != .array { return if value(&c, node, type, &all) then Constants.run_of(&c, all.used()) else 0 }
-  // An array begins with what a list says of each element, or with one value for all.
+  // An array begins with what a list says of each element, as a table that has a name, or with one value for all.
   let inner = Typing.ungrouped(&c, node)
+  let is_named = c.kind(inner) == .Name or c.kind(inner) == .Select
+  if is_named and of_table(&c, Bodies.expression(&c, inner, 0), type, &all) {
+    return Constants.run_of(&c, all.used())
+  }
   let is_right = if c.kind(inner) == .List then listed(&c, inner, type, &all)
       else value(&c, node, cell_of(&c, type), &all)
   return if is_right then Constants.run_of(&c, all.used()) else 0
+}
+
+// Puts the numbers of the table that [found] is behind [to], if an array of the type [type] can begin with it.
+positional fn of_table(c: &Checking.Checking, found: Checking.Found, type: u32, to: &Lists.List(Edges.End)) -> bool {
+  let step = if found.is == .place then c.draft.maker(found.value) else Core.Step()
+  if found.is != .constant and step.op != .table { return false }
+  let own = c.m.constants.get(if found.is == .constant then found.at else step.number) else { return false }
+  let home = if own.home == 0 or own.home == c.m.name then c.here else c.module_named(own.home)
+  let m = &c.home_of(home)[0] else { return false }
+  let numbers = own.numbers.of(m.numbers.used()) else { return false }
+  let is = c.row(type).is
+  let one = c.row(own.type).is
+  let two = c.row(is.of).is
+  // Public numbers go where secret ones are due, and each where its range allows it.
+  let is_plain = one.form == .plain and two.form == .plain and one.kind == two.kind and one.lanes == two.lanes
+  if own.count != is.count or (not is_plain and c.row(own.type).same != c.row(is.of).same) { return false }
+  if is_plain and not all(for number in numbers { Bounds.only(number).within(c.limits(is.of)) }) { return false }
+  c.work.push_all(&to, numbers)
+  return true
 }
 
 // The type of what an array of arrays has in the end.
@@ -202,16 +225,7 @@ positional fn element(
   }
   // Another table can stand there.
   let found = Bodies.expression(&c, node, of)
-  if found.is == .place and c.row(found.type).same == c.row(of).same {
-    let step = c.draft.maker(found.value)
-    if step.op == .table {
-      let own = c.m.constants.get(step.number) else Modules.Constant()
-      let home = if own.home == 0 or own.home == c.m.name then c.here else c.module_named(own.home)
-      let m = &c.home_of(home)[0] else { return false }
-      c.work.push_all(&to, own.numbers.of(m.numbers.used()) else [])
-      return true
-    }
-  }
+  if of_table(&c, found, of, &to) { return true }
   if found.is != .broken {
     c.tell(.T016, node, "A table needs square brackets around its elements", "", "")
     Naming.before(&c, node, "\nfix: [")

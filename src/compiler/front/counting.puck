@@ -115,7 +115,7 @@ positional fn meant(kind: Kinds.Kind) -> Kinds.Kind {
 export positional fn in_steps(l: &Lowered.Lowered, v: u32, unit: Edges.End, type: Pir.Type) -> u32 {
   let has = l.unit(v)
   if has == unit { return l.as_type(v, type) }
-  let by = unit.quotient(has)
+  let by = l.ratio(unit, has)
   let own = l.body.value(v)
   if own.is == .constant { return l.number(type, (l.body.numbers[own.of] else Edges.End()).times(by)) }
   // The steps of a fixed-point number are a whole number, and only as such they can be counted so many times.
@@ -221,7 +221,7 @@ positional fn in_common(l: &Lowered.Lowered, all: [u32], unit: Edges.End) -> u32
 export positional fn words_of(l: &Lowered.Lowered, v: u32, lane: u32, unit: Edges.End, words: u32) -> [u32] {
   let made = l.long_lane(v, lane, words)
   let has = l.unit(v)
-  return if has == unit then made else times_long(&l, made, unit.quotient(has))
+  return if has == unit then made else times_long(&l, made, l.ratio(unit, has))
 }
 
 positional fn times_long(l: &Lowered.Lowered, x: [u32], by: Edges.End) -> [u32] {
@@ -274,7 +274,7 @@ positional fn lane_by_words(
       gives(&l, &made, LongNumbers.sum(&l, x, y, own.op == .subtract))
     }
     multiply {
-      let by = unit.quotient(l.unit(a).times(l.unit(b)))
+      let by = l.ratio(unit, l.unit(a).times(l.unit(b)))
       let whole = LongNumbers.product(&l, l.long_lane(a, lane, words), l.long_lane(b, lane, words))
       gives(&l, &made, times_long(&l, whole, by))
     }
@@ -367,7 +367,7 @@ positional fn lane_by_words(
     scale {
       let up = l.body.numbers[own.number] else Edges.of(1)
       let down = l.body.numbers[own.other] else Edges.of(1)
-      let factor = unit.times(up).quotient(l.unit(a).times(down))
+      let factor = l.ratio(unit.times(up), l.unit(a).times(down))
       let x = l.long_lane(a, lane, words)
       gives(
         &l,
@@ -497,7 +497,7 @@ positional fn sum(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
     let fits = l.range(a).within(Bounds.full(word.kind)) and l.range(b).within(Bounds.full(word.kind))
     if type.lanes == 1 and type.kind.bytes() == 16 and x.lanes == 1 and y.lanes == 1 and fits {
       let made = l.give(Pir.Step(op = .multiply_wide), stack([l.as_type(a, word), l.as_type(b, word)]), type)
-      return times(&l, made, unit.quotient(l.unit(a).times(l.unit(b))))
+      return times(&l, made, l.ratio(unit, l.unit(a).times(l.unit(b))))
     }
     let p = l.as_type(a, broad(&l, a, type))
     let q = l.as_type(b, broad(&l, b, type))
@@ -507,7 +507,7 @@ positional fn sum(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
       if l.c.type(p).lanes < type.lanes then q else p,
       if l.c.type(p).lanes < type.lanes then p else q,
     )
-    return times(&l, made, unit.quotient(l.unit(a).times(l.unit(b))))
+    return times(&l, made, l.ratio(unit, l.unit(a).times(l.unit(b))))
   }
   let is_bits = own.op == .bits_and or own.op == .bits_or or own.op == .bits_xor
   let p = widened(&l, in_steps(&l, a, unit, broad(&l, a, type)), type)
@@ -961,7 +961,7 @@ positional fn scaled(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   let down = l.body.numbers[own.other] else Edges.of(1)
   // v / unit = a / has * up / down
   let over = l.unit(a).times(down)
-  let factor = l.unit(own.value).times(up).quotient(over)
+  let factor = l.ratio(l.unit(own.value).times(up), over)
   let x = l.as_type(a, type)
   if factor.near() < 0 { return l.both(.subtract, .wrap, l.zero(type), times(&l, x, factor.turned())) }
   return times(&l, x, factor)
@@ -1105,7 +1105,7 @@ positional fn total(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
   var all = l.zero(type)
   for k in 0..max(l.class(a).lanes, 1) {
     let one = l.into(l.lane_in(a, k), type)
-    all = if k == 0 then one else l.both(.add, .wrap, all, one)
+    all = if k == 0 then one else l.both(.add, if type.kind.is_float() then .proved else .wrap, all, one)
   }
   return all
 }

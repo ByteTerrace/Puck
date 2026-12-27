@@ -21,7 +21,7 @@ const nowhere: u32 = Checking.nowhere
 // Whether code can run for what is worked out now. After a mistake nothing does.
 positional fn is_ready(c: &Checking.Checking) -> bool {
   let m = &c.machine[0] else { return false }
-  return m.is_open and c.is_constant and not c.draft.is_dead and c.book.mistakes.count == c.told
+  return m.is_open and c.is_constant and c.book.mistakes.count == c.told
 }
 
 /// Whether something has no code since a mistake in it was told. Nobody says that of what hangs on it too.
@@ -33,7 +33,7 @@ export positional fn follows(c: &Checking.Checking) -> bool {
 /// The value that the call [step] of a function gives for the values [taken], or [nowhere] where one of these is not
 /// known, or the function comes to no end.
 export positional fn call(c: &Checking.Checking, step: Core.Step, taken: [u32]) -> u32 {
-  if not is_ready(&c) or not has_numbers(&c, step.type) { return nowhere }
+  if not is_ready(&c) or c.draft.is_dead or not has_numbers(&c, step.type) { return nowhere }
   let numbers = stack(Lists.List(Edges.End))
   for one in taken {
     // A view that may be none says so by its length, and no constant is one.

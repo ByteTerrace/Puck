@@ -609,9 +609,9 @@ export struct Heard { type: u32 = 0 lanes: u32 = 0 has_point: bool = false }
 /// What [found] says of the version.
 export positional fn heard(c: &Checking.Checking, found: Checking.Found) -> Heard {
   if found.is == .value or found.is == .place { return Heard(type = found.type) }
-  if found.is == .exact { return Heard(lanes = 1, has_point = not c.m.exacts.is_whole(found.exact)) }
+  if found.is == .exact { return Heard(type = found.by, lanes = 1, has_point = not c.m.exacts.is_whole(found.exact)) }
   if found.is != .waiting { return Heard() }
-  if c.kind(found.node) == .Group { return Heard(lanes = c.count(found.node)) }
+  if c.kind(found.node) == .Group { return Heard(lanes = lanes_in(&c, found.node)) }
   if bare_of(&c, found.node) != .hangs { return Heard() }
   return Heard(lanes = 1, has_point = decimal_in(&c, found.node) != nowhere)
 }
@@ -1354,7 +1354,7 @@ positional fn nested_hint(c: &Checking.Checking, node: u32) -> u32 depth Checkin
       var part = one
       while part != nowhere bound nowhere {
         let type = nested_hint(&c, part) else 0
-        if type != 0 { return Operators.spread(&c, Operators.bare(&c, type), c.count(node)) }
+        if type != 0 { return Operators.spread(&c, Operators.bare(&c, type), nested_lanes(&c, node) else 1) }
         part = c.after(node, part)
       }
       return 0
@@ -1408,6 +1408,21 @@ positional fn nested_hint(c: &Checking.Checking, node: u32) -> u32 depth Checkin
     Invoke { return of_call(&c, node, one) else 0 }
     else { return 0 }
   }
+}
+
+/// How many lanes the vector has that the group [node] writes. A vector in it gives all of its own.
+export positional fn lanes_in(c: &Checking.Checking, node: u32) -> u32 { return nested_lanes(&c, node) else 1 }
+
+positional fn nested_lanes(c: &Checking.Checking, node: u32) -> u32 depth Checking.most_nested bound greatest(u32) {
+  let one = Typing.ungrouped(&c, node)
+  if c.kind(one) != .Group { return max(Operators.lanes_of(&c, nested_hint(&c, one) else 0), 1) }
+  var count: u32 = 0
+  var part = c.first(one)
+  while part != nowhere bound nowhere {
+    count = sat(count + (nested_lanes(&c, part) else 1))
+    part = c.after(one, part)
+  }
+  return max(count, 1)
 }
 
 positional fn either(c: &Checking.Checking, a: u32, b: u32) -> u32 depth Checking.most_nested bound greatest(u32) {
@@ -1693,6 +1708,27 @@ export positional fn bare_of(c: &Checking.Checking, node: u32) -> Bare {
   return nested_bare(&c, node) else .no
 }
 
+// Whether the end of a type stands in [node], as `greatest(u64)`, which has that type by itself.
+positional fn names_end(c: &Checking.Checking, node: u32) -> bool {
+  return any(for at in node..max(node, c.tree.node(node).next) where is_end(&c, at))
+}
+
+// Whether [node] is a call of `greatest` or `least`.
+positional fn is_end(c: &Checking.Checking, node: u32) -> bool {
+  let callee = c.first(node)
+  if c.kind(node) != .Invoke or c.kind(callee) != .Name { return false }
+  let what = c.meaning(c.name(callee, 0))
+  return what.means == .built_in and Builtins.row(what.at).does == .end
+}
+
+// Whether [node] is the name of a constant with elements.
+positional fn is_table_name(c: &Checking.Checking, node: u32) -> bool {
+  let one = Typing.ungrouped(&c, node)
+  if c.kind(one) != .Name or c.draft.find(c.name(one, 0)) != nowhere { return false }
+  let what = c.meaning(c.name(one, 0))
+  return what.means == .constant and (c.m.constants.get(what.at) else Modules.Constant()).holds == .table
+}
+
 positional fn both(a: Bare, b: Bare) -> Bare {
   return if a == .no or b == .no then .no else if a == .hangs or b == .hangs then .hangs else .number
 }
@@ -1728,6 +1764,9 @@ positional fn nested_bare(c: &Checking.Checking, node: u32) -> Bare depth Checki
     Conditional {
       let a = nested_bare(&c, c.part(node, 1)) else .no
       let b = nested_bare(&c, c.part(node, 2)) else .no
+      // Beside one that a variable count shifts, the end of a type says it for both.
+      let is_shifted = a == .hangs or b == .hangs
+      if is_shifted and (names_end(&c, c.part(node, 1)) or names_end(&c, c.part(node, 2))) { return .no }
       return if both(a, b) == .no then .no else .hangs
     }
     Instead {
@@ -1750,8 +1789,11 @@ positional fn nested_bare(c: &Checking.Checking, node: u32) -> Bare depth Checki
       if c.kind(one) != .Name or c.draft.find(c.name(one, 0)) != nowhere { return .no }
       let what = c.meaning(c.name(one, 0))
       let does = if what.means == .built_in then Builtins.row(what.at).does else .nothing
-      if does != .extreme and does != .clamp and does != .absolute { return .no }
       let args = c.part(node, 1)
+      // The ends of a type and the length of a table are known numbers, whose type nothing asks for beside another one.
+      if does == .end or does == .bits { return .number }
+      if does == .length { return if is_table_name(&c, c.first(c.first(args))) then .number else .no }
+      if does != .extreme and does != .clamp and does != .absolute { return .no }
       var all = Bare.number
       for k in 0..c.count(args) { all = both(all, nested_bare(&c, c.first(c.part(args, k))) else .no) }
       return all

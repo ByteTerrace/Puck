@@ -23,8 +23,28 @@ export positional fn made(
   taken: [Checking.Taken],
   want: u32,
 ) -> Checking.Found {
-  let first = (taken[0] else Checking.Taken(found = Checking.Found(is = .nothing))).found
   let x = (taken[0] else Checking.Taken(node = node)).node
+  // Between numbers the exact one counts, and all others work in the width of a type.
+  let is_exact = own.does == .extreme or own.does == .clamp or own.does == .absolute or own.does == .root
+  if is_exact { return made_of(&c, node, own, taken, want, x) }
+  let all = stack(Lists.List(Checking.Taken))
+  for one in taken {
+    var it = one
+    it.found = Operators.typed(&c, one.found, one.node)
+    c.work.push(&all, it)
+  }
+  return made_of(&c, node, own, all.used(), want, x)
+}
+
+positional fn made_of(
+  c: &Checking.Checking,
+  node: u32,
+  own: Builtins.BuiltIn,
+  taken: [Checking.Taken],
+  want: u32,
+  x: u32,
+) -> Checking.Found {
+  let first = (taken[0] else Checking.Taken(found = Checking.Found(is = .nothing))).found
   match own.does {
     extreme { return extreme(&c, own, taken, node, want) }
     clamp { return clamped(&c, taken, node, want) }
@@ -109,6 +129,17 @@ positional fn extreme(
   return all
 }
 
+positional fn no_ends(c: &Checking.Checking, node: u32, at: u32) -> Checking.Found {
+  c.tell(
+    .R018,
+    node,
+    "Single-argument `clamp` has no destination bounds here\nhelp: Give both bounds explicitly or put the clamp directly in a place with a declared range.\nplaceholder: {a}",
+    c.tree.text_of(at),
+    "",
+  )
+  return c.broken()
+}
+
 // `clamp(x, a, b)`, or `clamp(x)` between the ends of the place.
 positional fn clamped(c: &Checking.Checking, taken: [Checking.Taken], node: u32, want: u32) -> Checking.Found {
   let d = &c.draft
@@ -117,16 +148,7 @@ positional fn clamped(c: &Checking.Checking, taken: [Checking.Taken], node: u32,
   if not Operators.is_number(&c, x, at) { return c.broken() }
   if length(taken) == 1 {
     let kind = Operators.kind_of(&c, want)
-    if kind == .none or kind == .bool or kind == .ptr or kind.is_float() {
-      c.tell(
-        .R018,
-        node,
-        "Single-argument `clamp` has no destination bounds here\nhelp: Give both bounds explicitly or put the clamp directly in a place with a declared range.\nplaceholder: {a}",
-        c.tree.text_of(at),
-        "",
-      )
-      return c.broken()
-    }
+    if kind == .none or kind == .bool or kind == .ptr or kind.is_float() { return no_ends(&c, node, at) }
     return within_place(&c, x, want, node, at)
   }
   let low = found_at(&c, taken, 1)
@@ -193,11 +215,19 @@ positional fn within_place(c: &Checking.Checking, x: Checking.Found, want: u32, 
   }
   let from = Operators.kind_of(&c, x.type)
   let lanes = Operators.lanes_of(&c, x.type)
-  if x.is == .exact or lanes != Operators.lanes_of(&c, want) or not (from == kind or from.is_integer()) {
+  let is_free = x.is_free and kind == .fixed64
+  if x.is == .exact or lanes != Operators.lanes_of(&c, want) or not (from == kind or from.is_integer() or is_free) {
     Operators.mismatch(&c, x, want, at)
     return c.broken()
   }
-  let _ = node
+  // A whole number does not say which of the two it is held to: before it becomes one with a point, or behind that.
+  if from.is_integer() and kind.is_fixed() { return no_ends(&c, node, at) }
+  if kind.is_fixed() {
+    // The ends count the steps of the place and a formula its own, so all three go into one formula.
+    let above = Operators.arithmetic(&c, .greatest, x, Operators.value(&c, low, long), node, at, node, want)
+    if above.is == .broken { return above }
+    return Operators.arithmetic(&c, .least, above, Operators.value(&c, high, long), node, at, node, want)
+  }
   return Operators.value(&c, d.pure(Core.Step(op = .clamp, type = want), stack([x.value, low, high])), want)
 }
 
@@ -508,6 +538,14 @@ positional fn of_two(
 
 positional fn whole_root(c: &Checking.Checking, found: Checking.Found, x: u32) -> Checking.Found {
   if found.is == .broken { return found }
+  if found.is == .exact and c.m.exacts.is_whole(found.exact) {
+    // The root of a number without a type is one too.
+    let end = c.m.exacts.end(found.exact)
+    if Bounds.only(end).within(Bounds.full(.u128)) {
+      let root = isqrt(u128(clamp(end.near(), 0, greatest(u128))))
+      return Operators.known_by(c.m.exacts.of(Edges.of(i256(root))), if found.by != 0 then found.by else c.plain(.u64))
+    }
+  }
   let kind = Operators.kind_of(&c, found.type)
   let is_right = found.is == .value
       and kind.sort() == .unsigned
@@ -557,7 +595,7 @@ positional fn square_root(
   }
   let kind = Operators.kind_of(&c, own.type)
   let type = Operators.bare(&c, own.type)
-  if own.is != .value or not (kind == .fixed64 or kind == .unit64 or (kind.is_float() and c.shades)) {
+  if own.is != .value or not (kind == .fixed64 or kind == .unit64 or kind.is_float()) {
     c.tell(
       .T001,
       x,

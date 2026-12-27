@@ -233,7 +233,9 @@ export positional fn gathered(
   // A bare number is an `i32`, as everywhere.
   var own = found
   if own.is == .exact {
-    let type = if Operators.kind_of(&c, due).is_integer() then Operators.bare(&c, due) else c.plain(.i32)
+    let type = if Operators.kind_of(&c, due).is_integer() then Operators.bare(&c, due)
+        else if own.by != 0 then own.by
+        else c.plain(.i32)
     let value = Operators.constant_in(&c, own.exact, type, at)
     if value == nowhere { return c.broken() }
     own = Operators.value(&c, value, type)
@@ -288,7 +290,7 @@ positional fn first(c: &Checking.Checking, found: Checking.Found, due: u32, node
   let own = Operators.loaded(&c, found)
   if own.is == .value and due == 0 { Operators.fits(&c, own.value, Operators.bare(&c, own.type), node) }
   if own.is == .exact {
-    let type = if Operators.kind_of(&c, due) != .none then due else c.plain(.i32)
+    let type = if Operators.kind_of(&c, due) != .none then due else if own.by != 0 then own.by else c.plain(.i32)
     let at = Operators.constant_in(&c, own.exact, type, node)
     return if at == nowhere then c.broken() else Operators.value(&c, at, type)
   }

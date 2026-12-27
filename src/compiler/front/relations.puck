@@ -25,6 +25,7 @@ import Lists
 import Pir
 import Spans
 import Supplies
+import Types
 import Views
 
 const nowhere: u32 = Core.nowhere
@@ -93,6 +94,7 @@ export struct Mark {
 export struct Relations {
   room: Supplies.Supply
   body: Core.Body
+  types: &[Types.Table]
   /// Of each atom between which numbers it lies. Those of the values of the function come first, by their numbers.
   ranges: Lists.List(Bounds.Range)
   same: Lists.List(u32)     /// Of each atom the one that is the same number, or itself.
@@ -117,12 +119,13 @@ export struct Relations {
 // ---- Beginning, and going back
 
 /// Begins with the code of a function.
-export positional fn begin(r: &Relations, room: Supplies.Supply, body: &Core.Body) {
+export positional fn begin(r: &Relations, room: Supplies.Supply, body: &Core.Body, types: &[Types.Table]) {
   let empty = stack(Relations)
   empty.is_checked = r.is_checked
   r = empty
   r.room = room
   r.body = body
+  r.types = types
   r.met = r.room.zeros(met_count)
   r.met_terms = r.room.zeros(met_count * most)
   for _ in 0..length(body.values) { let _ = r.new_atom(Bounds.any) }
@@ -473,6 +476,43 @@ positional fn scaled(s: &Sum, times: i256, by: Edges.End) -> i256 {
   return made
 }
 
+/// How many steps of the value [v] are the number 1.
+export positional fn unit_of(r: &Relations, v: u32) -> Edges.End {
+  let own = r.body.value(v)
+  if own.unit != 0 { return r.body.numbers[own.unit] else Edges.of(1) }
+  let types = &r.types[0] else { return Edges.of(1) }
+  let is = types.row(own.type).is
+  return if is.form == .plain and is.kind.is_fixed() then Edges.power(is.kind.fraction()) else Edges.of(1)
+}
+
+/// Adds how far the value [a] is past [b] to [s], in steps so fine that both count whole ones.
+export positional fn add_apart(r: &Relations, s: &Sum, a: u32, b: u32) {
+  let p = unit_of(&r, a)
+  let q = unit_of(&r, b)
+  if p == q {
+    add(&r, &s, a, 0, 1)
+    add(&r, &s, b, 0, -1)
+    return
+  }
+  let by = Edges.common_divisor(p, q)
+  add(&r, &s, a, 0, scaled(&s, 1, q.quotient(by)))
+  add(&r, &s, b, 0, scaled(&s, -1, p.quotient(by)))
+}
+
+// How often a step of the value [part] counts in a sum in which one of [whole], which it is a part of, counts so many
+// [times], or 0 where it is no whole number of steps of that.
+positional fn weighed(r: &Relations, s: &Sum, whole: u32, part: u32, times: i256) -> i256 {
+  if part == nowhere { return 0 }
+  if r.body.value(whole).unit == r.body.value(part).unit { return times }
+  return by_ratio(&s, times, unit_of(&r, whole), unit_of(&r, part))
+}
+
+positional fn by_ratio(s: &Sum, times: i256, whole: Edges.End, part: Edges.End) -> i256 {
+  if whole == part { return times }
+  let by = whole.quotient(part)
+  return if by.times(part) != whole then 0 else scaled(&s, times, by)
+}
+
 positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256) depth most_deep bound 4096 {
   if times == 0 or s.is_far { return }
   let own = r.body.value(value)
@@ -488,29 +528,37 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
   let step = r.body.step(own.of)
   let first = r.body.read(step, 0)
   let second = r.body.read(step, 1)
-  // Sums are of steps, so what counts others than its parts is one number.
-  let is_apart = r.body.value(first).unit != own.unit or (second != nowhere and r.body.value(second).unit != own.unit)
-  if is_apart and step.op != .vector and step.op != .lane and step.op != .insert {
-    atomic(&r, &s, value, lane, times)
-    return
-  }
+  // Sums are of steps, and a part can count others than the whole ([Core.Value.unit]).
   match step.op {
-    add {
-      gather(&r, &s, first, lane, times)
-      gather(&r, &s, second, lane, times)
-    }
-    subtract {
-      gather(&r, &s, first, lane, times)
-      gather(&r, &s, second, lane, opposite(times))
-    }
-    negate { gather(&r, &s, first, lane, opposite(times)) }
-    multiply {
-      if let by = known(&r, second, lane) {
-        gather(&r, &s, first, lane, scaled(&s, times, by))
-      } else if let by = known(&r, first, lane) {
-        gather(&r, &s, second, lane, scaled(&s, times, by))
-      } else {
+    add, subtract {
+      let one = weighed(&r, &s, value, first, times)
+      let other = weighed(&r, &s, value, second, times)
+      if one == 0 or other == 0 {
         atomic(&r, &s, value, lane, times)
+      } else {
+        gather(&r, &s, first, lane, one)
+        gather(&r, &s, second, lane, if step.op == .add then other else opposite(other))
+      }
+    }
+    negate {
+      let one = weighed(&r, &s, value, first, times)
+      if one == 0 { atomic(&r, &s, value, lane, times) } else { gather(&r, &s, first, lane, opposite(one)) }
+    }
+    multiply {
+      let is_first = known(&r, second, lane) == none
+      let by = known(&r, if is_first then first else second, lane) else {
+        atomic(&r, &s, value, lane, times)
+        return
+      }
+      let part = if is_first then second else first
+      // The steps of a product are the product of those of its factors.
+      let is_plain = own.unit == 0 and r.body.value(first).unit == 0 and r.body.value(second).unit == 0
+      let one = if is_plain then times
+          else by_ratio(&s, times, unit_of(&r, value), unit_of(&r, first).times(unit_of(&r, second)))
+      if one == 0 {
+        atomic(&r, &s, value, lane, times)
+      } else {
+        gather(&r, &s, part, lane, scaled(&s, one, by))
       }
     }
     shift_left {
@@ -523,28 +571,37 @@ positional fn gather(r: &Relations, s: &Sum, value: u32, lane: u32, times: i256)
       }
     }
     lane {
-      if lane != 0 { atomic(&r, &s, value, lane, times) } else { gather(&r, &s, first, sat(step.number + 1), times) }
+      let one = weighed(&r, &s, value, first, times)
+      if lane != 0 or one == 0 {
+        atomic(&r, &s, value, lane, times)
+      } else {
+        gather(&r, &s, first, sat(step.number + 1), one)
+      }
     }
     vector {
-      if lane == 0 { atomic(&r, &s, value, lane, times) } else { gather(&r, &s, r.body.read(step, lane - 1), 0, times) }
+      let part = if lane == 0 then nowhere else r.body.read(step, lane - 1)
+      let one = weighed(&r, &s, value, part, times)
+      if one == 0 { atomic(&r, &s, value, lane, times) } else { gather(&r, &s, part, 0, one) }
     }
     insert {
-      if lane == 0 {
+      let is_new = lane != 0 and step.number == lane - 1
+      let part = if is_new then second else first
+      let one = if lane == 0 then 0 else weighed(&r, &s, value, part, times)
+      if one == 0 {
         atomic(&r, &s, value, lane, times)
-      } else if step.number == lane - 1 {
-        gather(&r, &s, second, 0, times)
       } else {
-        gather(&r, &s, first, lane, times)
+        gather(&r, &s, part, if is_new then 0 else lane, one)
       }
     }
     total {
       let from = r.body.value(first)
       let maker = if from.is == .result then r.body.step(from.of) else Core.Step()
       let lanes = if maker.op == .vector then min(maker.operands.count, 4) else step.number
-      if lanes == 0 or lane != 0 {
+      let one = weighed(&r, &s, value, first, times)
+      if lanes == 0 or lane != 0 or one == 0 {
         atomic(&r, &s, value, lane, times)
       } else {
-        for k in 1..=min(lanes, 4) { gather(&r, &s, first, k, times) }
+        for k in 1..=min(lanes, 4) { gather(&r, &s, first, k, one) }
       }
     }
     else { atomic(&r, &s, value, lane, times) }

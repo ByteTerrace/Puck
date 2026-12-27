@@ -1,0 +1,9 @@
+/// A quotient of whole numbers left its fraction out, which a fixed-point place would have taken.
+module Returned
+fn f(n: i32) -> fixed64 { return n / 3 }  // says T001
+
+module Kept
+fn f(n: i32) -> fixed64 {
+  let y: fixed64 = n / 3  // says T001
+  return y
+}

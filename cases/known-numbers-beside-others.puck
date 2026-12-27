@@ -1,0 +1,28 @@
+/// The length of a table and the ends of a type are known numbers. Beside another number they have its type, and by
+/// themselves their own.
+module KnownNumbers
+const primes: [u32; 3] = [2, 3, 5]
+const root = isqrt(9 * 9 / 3)
+positional fn picked(a: u32, b: u32) -> u32 { return primes[wrap(a + b) % length(primes)] }
+positional fn before(n: u8) -> u8 { return n % (length(primes) - 1) }
+positional fn low(p: u64x3) -> u64x3 { return p & greatest(u16) }
+positional fn far(n: u32 in 0..64) -> u32 { return wrap(greatest(u64) >> n) }
+positional fn all(n: u32 in 0..=63) -> u64 { return if n == 63 then greatest(u64) else (1 << (n + 1)) - 1 }
+positional fn alone() -> u64 {
+  let n = length(primes)
+  return ~n
+}
+positional fn near(a: u32) -> u32 { return clamp(a, 0, length(primes)) }
+
+example {
+  picked(greatest(u32), 2) == 3
+  before(5) == 1
+  low((65536, 65537, 9)) == (0, 1, 9)
+  far(63) == 1
+  far(4) == greatest(u32)
+  all(3) == 15
+  all(63) == greatest(u64)
+  alone() == greatest(u64) - 3
+  near(9) == 3
+  root == 5
+}

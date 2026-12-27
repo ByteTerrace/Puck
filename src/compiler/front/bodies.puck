@@ -159,6 +159,10 @@ export positional fn read(c: &Checking.Checking, found: Checking.Found, node: u3
     return c.broken()
   }
   if found.is != .place { return found }
+  if found.written != 0 and found.written != sat(c.draft.writes + 1) and c.draft.maker(found.value).op != .table {
+    // Whoever works out several parts one after the other reads each in its turn.
+    c.stop(node, "a place is read behind a step that can have written it, and stands in front of that in the source")
+  }
   if c.row(found.type).is.marks & .asks != .none {
     c.tell(
       .T011,
@@ -678,8 +682,7 @@ positional fn place_in(c: &Checking.Checking, found: Checking.Found, type: u32, 
 
 /// What lies at the place [at] of a value of [type].
 export positional fn place(c: &Checking.Checking, at: u32, type: u32, writes: bool) -> Checking.Found {
-  let _ = &c
-  return Checking.Found(is = .place, type = type, value = at, writes = writes)
+  return Checking.Found(is = .place, type = type, value = at, writes = writes, written = sat(c.draft.writes + 1))
 }
 
 // ---- Written values
@@ -701,8 +704,8 @@ positional fn text(c: &Checking.Checking, node: u32) -> Checking.Found {
 positional fn tuple(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
   let is = c.row(type).is
   if is.form == .record { return record(&c, node, node, type) }
-  let count = c.count(node)
   if is.form != .plain or is.lanes < 2 {
+    let count = Calling.lanes_in(&c, node)
     Operators.mismatch(
       &c,
       Checking.Found(
@@ -714,7 +717,15 @@ positional fn tuple(c: &Checking.Checking, node: u32, type: u32) -> Checking.Fou
     )
     return c.broken()
   }
-  if count != is.lanes {
+  let one = Operators.lane_of(&c, type)
+  let lanes = stack(Lists.List(Checking.Found))
+  let nodes = stack(Lists.List(u32))
+  var part = c.first(node)
+  while part != nowhere bound nowhere {
+    put_lanes(&c, &lanes, &nodes, whole(&c, part, one), one, part)
+    part = c.after(node, part)
+  }
+  if lanes.count != is.lanes and not any(for it in lanes.used() { it.is == .broken }) {
     c.book.number = is.lanes
     c.tell(
       .T004,
@@ -725,23 +736,20 @@ positional fn tuple(c: &Checking.Checking, node: u32, type: u32) -> Checking.Fou
     )
     return c.broken()
   }
-  let one = Operators.lane_of(&c, type)
   let all = stack(Lists.List(u32))
-  var part = c.first(node)
   var is_right = true
   var is_formula = false
-  while part != nowhere bound nowhere {
+  for k in 0..lanes.count {
     // A formula goes on as it is, and is rounded where the whole goes.
-    let found = whole(&c, part, one)
+    let found = lanes.get(k) else c.broken()
     let goes_on = found.is == .value
         and found.is_formula
         and Operators.kind_of(&c, found.type).is_fixed()
         and Operators.bare(&c, found.type) == Operators.bare(&c, one)
-    let own = if goes_on then found.value else stored(&c, found, one, part)
+    let own = if goes_on then found.value else stored(&c, found, one, nodes.get(k) else node)
     is_right = is_right and own != nowhere
     is_formula = is_formula or goes_on
     c.draft.room.push(&all, own)
-    part = c.after(node, part)
   }
   if not is_right { return c.broken() }
   if is_formula { return Operators.vector_of(&c, all.used(), Operators.bare(&c, type)) }
@@ -750,22 +758,59 @@ positional fn tuple(c: &Checking.Checking, node: u32, type: u32) -> Checking.Fou
 
 // The type of the vector that the values in the brackets [node] give without a type around them, once one of them has
 // one, or 0. These are worked out and stand in [found].
-positional fn lanes_typed(c: &Checking.Checking, node: u32, due: u32, found: &Lists.List(Checking.Found)) -> u32 {
+positional fn lanes_typed(
+  c: &Checking.Checking,
+  node: u32,
+  due: u32,
+  found: &Lists.List(Checking.Found),
+  nodes: &Lists.List(u32),
+) -> u32 depth most_deep bound greatest(u32) {
   var lane: u32 = 0
   var part = c.first(node)
   while part != nowhere bound nowhere {
     var own = value(&c, part, if lane == 0 then due else lane)
-    if own.is == .waiting {
+    if own.is == .waiting and c.kind(own.node) != .Group {
       let look = if lane == 0 then Calling.hint(&c, node) else lane
       if look != 0 { own = settled(&c, own, Operators.spread(&c, look, 1), part) }
     }
-    c.draft.room.push(&found, own)
-    if own.is == .value and Operators.lanes_of(&c, own.type) == 1 and lane == 0 { lane = Operators.bare(&c, own.type) }
+    if own.is == .value and Operators.lanes_of(&c, own.type) >= 1 and lane == 0 {
+      lane = Operators.spread(&c, Operators.bare(&c, own.type), 1)
+    }
+    put_lanes(&c, &found, &nodes, own, if lane == 0 then due else lane, part)
     part = c.after(node, part)
   }
-  let count = c.count(node)
-  if lane == 0 or count < 2 or count > 4 { return 0 }
-  return Operators.spread(&c, lane, count)
+  if lane == 0 or found.count < 2 or found.count > 4 { return 0 }
+  return Operators.spread(&c, lane, found.count)
+}
+
+// Puts what the part [node] of a vector gives behind [to], and where it stands behind [nodes]. A vector in it gives each
+// of its lanes, of which one that is written there has the type [lane] where they say none.
+positional fn put_lanes(
+  c: &Checking.Checking,
+  to: &Lists.List(Checking.Found),
+  nodes: &Lists.List(u32),
+  found: Checking.Found,
+  lane: u32,
+  node: u32,
+) {
+  // A lane is read in its turn, before a later one can write it.
+  var own = read(&c, found, node)
+  if own.is == .waiting and c.kind(own.node) == .Group {
+    own = own_tuple(&c, own.node)
+    if own.is == .waiting and lane != 0 {
+      own = settled(&c, own, Operators.spread(&c, lane, Calling.lanes_in(&c, own.node)), node)
+    }
+  }
+  let count = if own.is == .value then Operators.lanes_of(&c, own.type) else 1
+  if count < 2 {
+    c.draft.room.push(&to, own)
+    c.draft.room.push(&nodes, node)
+    return
+  }
+  for k in 0..min(count, 4) {
+    c.draft.room.push(&to, lane(&c, own, k))
+    c.draft.room.push(&nodes, node)
+  }
 }
 
 /// The vector in the brackets [node], whose lanes say its type.
@@ -774,20 +819,21 @@ export positional fn own_tuple(c: &Checking.Checking, node: u32) -> Checking.Fou
 // The same where the products in the lanes are of the fixed-point type [due], or of their own for 0.
 positional fn tuple_beside(c: &Checking.Checking, node: u32, due: u32) -> Checking.Found {
   let found = stack(Lists.List(Checking.Found))
-  let type = lanes_typed(&c, node, if due == 0 then 0 else Operators.spread(&c, due, 1), &found)
+  let nodes = stack(Lists.List(u32))
+  let type = lanes_typed(&c, node, if due == 0 then 0 else Operators.spread(&c, due, 1), &found, &nodes)
   if any(for one in found.used() { one.is == .broken }) { return c.broken() }
   if type == 0 { return waiting(&c, node) }
   let lane = Operators.spread(&c, type, 1)
   let all = stack(Lists.List(u32))
-  var part = c.first(node)
   let is_fixed = Operators.kind_of(&c, lane).is_fixed()
-  for one in found.used() {
+  for k in 0..found.count {
+    let one = found.get(k) else c.broken()
+    let part = nodes.get(k) else node
     // A formula goes on as it is, and is rounded where the whole goes.
     let goes_on = is_fixed and (one.is == .exact or (one.is == .value and Operators.bare(&c, one.type) == lane))
     let own = if goes_on then Operators.in_fixed(&c, one, lane, part) else stored(&c, one, lane, part)
     if own == nowhere { return c.broken() }
     c.draft.room.push(&all, own)
-    part = c.after(node, part)
   }
   return Operators.vector_of(&c, all.used(), type)
 }
@@ -1472,7 +1518,8 @@ positional fn unary(c: &Checking.Checking, node: u32, want: u32) -> Checking.Fou
   }
   let found = asked(&c, beside(&c, value(&c, x, want), Checking.Found(is = .nothing), want, formula_in(&c, want), x), x)
   if found.is == .broken { return found }
-  return if sign == "~" then Operators.complement(&c, found, node, x) else Operators.negated(&c, found, node, x)
+  if sign == "~" { return Operators.complement(&c, Operators.typed(&c, found, x), node, x) }
+  return Operators.negated(&c, found, node, x)
 }
 
 positional fn truth(c: &Checking.Checking, at: u32) -> Checking.Found { return Operators.value(&c, at, c.plain(.bool)) }
@@ -1650,7 +1697,7 @@ positional fn combined(
     }
     // A bare number that a variable count shifts has the type of the place.
     let kind = Operators.kind_of(&c, want)
-    let to = if kind.is_integer() then Operators.spread(&c, want, 1) else c.plain(.i32)
+    let to = if a.by != 0 then a.by else if kind.is_integer() then Operators.spread(&c, want, 1) else c.plain(.i32)
     let number = Operators.constant_in(&c, a.exact, to, x)
     if number == nowhere { return c.broken() }
     return Operators.arithmetic(&c, op, Operators.value(&c, number, to), b, node, x, y, want)
@@ -1679,11 +1726,20 @@ positional fn beside(
   }
   if other.is == .value or other.is == .place {
     let is = c.row(other.type).is
-    // A vector that is written beside a number, or beside one of the same lanes, has the type that its lanes say.
+    // A vector that is written beside one of whole numbers has the type of that, and so has one beside fixed-point
+    // numbers where no product joins the two. Any other has the type that its lanes say.
+    let is_beside = c.kind(found.node) == .Group
+        and c.count(found.node) > 1
+        and is.form == .plain
+        and is.lanes > 1
+        and is.lanes == Calling.lanes_in(&c, found.node)
+    if is_beside and (is.kind.is_integer() or due != 0) {
+      return settled(&c, found, Operators.bare(&c, other.type), node)
+    }
     if c.kind(found.node) == .Group and c.count(found.node) > 1 {
       let own = tuple_beside(&c, found.node, due)
       if own.is != .waiting { return own }
-      let lanes = c.count(found.node)
+      let lanes = Calling.lanes_in(&c, found.node)
       let type = if is.form == .plain and is.lanes == 1 then Operators.spread(&c, other.type, lanes) else other.type
       return settled(&c, found, Operators.bare(&c, type), node)
     }
@@ -1923,6 +1979,12 @@ positional fn hands_place(c: &Checking.Checking, node: u32, is_placed: bool) {
 positional fn way_value(c: &Checking.Checking, node: u32, want: u32) -> Checking.Found {
   let found = expression(&c, node, want)
   if found.is != .place { return found }
+  if c.draft.maker(found.value).op == .table and c.row(found.type).is.form == .array {
+    // Of tables of several lengths a view shows either.
+    let view = c.typed(Types.Type(form = .view, of = c.row(found.type).is.of))
+    let at = view_in(&c, found, view, node)
+    return if at == nowhere then c.broken() else Operators.value(&c, at, view)
+  }
   if not found.is_lent and c.row(want).is.form != .reference { return read(&c, found, node) }
   let marks: Types.Marks = if found.writes then .writes else .one
   if c.row_of_choice != nowhere {
@@ -2467,6 +2529,8 @@ positional fn bound_to(
   let _ = has_value
   let _ = d.close(at, stack([c.desk.unknown]))
   surely(&c, at, part)
+  // Nothing of the `else` lies between the place and whoever reads it.
+  if found.is == .place { found.written = sat(d.writes + 1) }
   return found
 }
 
@@ -2583,7 +2647,7 @@ positional fn name_it(
 /// rounded, and a sum stays as great as it is.
 export positional fn named_value(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
   if found.is == .exact {
-    if not c.m.exacts.is_whole(found.exact) {
+    if found.by == 0 and not c.m.exacts.is_whole(found.exact) {
       c.tell(
         .T039,
         node,
@@ -2593,7 +2657,7 @@ export positional fn named_value(c: &Checking.Checking, found: Checking.Found, n
       )
       return c.broken()
     }
-    let type = c.plain(.i32)
+    let type = if found.by != 0 then found.by else c.plain(.i32)
     let at = Operators.constant_in(&c, found.exact, type, node)
     return if at == nowhere then c.broken() else Operators.value(&c, at, type)
   }
@@ -3063,7 +3127,8 @@ positional fn cut(
   }
   if found.is == .exact {
     // Without a place the width of a bare number is nobody's.
-    if not kind.is_integer() {
+    let place = if kind.is_integer() then type else found.by
+    if place == 0 {
       c.tell(
         .T039,
         node,
@@ -3074,13 +3139,14 @@ positional fn cut(
       return c.broken()
     }
     if not c.m.exacts.is_whole(found.exact) {
-      let _ = Operators.constant_in(&c, found.exact, type, inner)
+      let _ = Operators.constant_in(&c, found.exact, place, inner)
       return c.broken()
     }
-    let to = Operators.bare(&c, type)
+    let to = Operators.bare(&c, place)
+    let width = Operators.kind_of(&c, to)
     let end = c.m.exacts.end(found.exact)
-    let made = if op == .wrap then Bounds.cyclic(kind, c.m.exacts.low_bits(found.exact))
-        else Bounds.saturate(Bounds.only(end), Bounds.full(kind)).low
+    let made = if op == .wrap then Bounds.cyclic(width, c.m.exacts.low_bits(found.exact))
+        else Bounds.saturate(Bounds.only(end), Bounds.full(width)).low
     var one = Operators.value(&c, d.number_in(to, made, 0), to)
     one.is_cut = true
     return one
@@ -4631,6 +4697,11 @@ positional fn call_made(
       }
       Calling.reads_list(&c, &t, type, own)
     }
+    for one_of in 0..length(taken) {
+      let own = taken[one_of].found
+      if own.is != .exact or own.by == 0 or t.is_whole() { continue }
+      t.reads(&c.desk, c.param_of(f, one_of).type, own.by, 2)
+    }
     if is_right { read_blocks(&c, f, taken, &t) }
     if want != 0 { t.reads(&c.desk, f.gives, want, 1) }
     if is_right and not Calling.decided(&c, node, at, &t, taken) { is_right = false }
@@ -4888,9 +4959,11 @@ export positional fn name_param(c: &Checking.Checking, at: u32, type: u32, token
 /// The value of the type [type] that the block [node] ends with, or [nowhere].
 export positional fn block_value(c: &Checking.Checking, node: u32, type: u32) -> u32 {
   let d = &c.draft
+  let told = c.book.mistakes.count
   let at = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
   let _ = d.enter(at)
   let ways = stack([value_of_block(&c, at, node, type, true)])
+  let returns = d.is_dead
   if ways[0].found.is == .broken and ways[0].left != nowhere and c.count(node) == 0 {
     c.tell(
       .A007,
@@ -4902,7 +4975,10 @@ export positional fn block_value(c: &Checking.Checking, node: u32, type: u32) ->
   }
   d.end()
   let found = met(&c, at, ways, type, node)
-  if found.is == .broken { return nowhere }
+  if found.is == .broken {
+    // Every way ends with a `return`, which gives the value ([Checking.Checking.gives]).
+    return if returns and c.book.mistakes.count == told then d.unknown_value(type) else nowhere
+  }
   return stored(&c, found, type, last_value(&c, node))
 }
 
@@ -5466,8 +5542,7 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
     end, bits {
       let made = Typing.constant(&c, node, .none) else Typing.Constant()
       if made.is_there {
-        if own.does == .bits { return Operators.exact(made.number) }
-        return Operators.value(&c, Operators.constant(&c, made.number, made.type), made.type)
+        return Operators.known_by(made.number, if own.does == .bits then 0 else made.type)
       }
       if own.does == .bits or own.does == .end { return Rooms.no_type_there(&c, node, one) }
     }
@@ -5482,8 +5557,9 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
         let of = settled(&c, asked(&c, value(&c, to.of, 0), to.of), c.plain(.i32), to.of)
         if of.is == .broken { return of }
         if Operators.kind_of(&c, of.type).is_integer() or (of.is == .exact and c.m.exacts.is_whole(of.exact)) {
-          // The conversion says the width, so nobody can have meant another one.
-          var made = cut(&c, of, becomes, to.type, node, one)
+          // The conversion says the width, so nobody can have meant another one, and each lane is converted by itself.
+          let lanes = if of.is == .value then max(Operators.lanes_of(&c, of.type), 1) else 1
+          var made = cut(&c, of, becomes, Operators.spread(&c, to.type, lanes), node, one)
           made.is_cut = false
           return made
         }
@@ -5601,9 +5677,12 @@ positional fn length_of(c: &Checking.Checking, node: u32, args: u32) -> Checking
   if found.is == .broken { return found }
   let long = c.plain(.u64)
   if found.is == .constant and Constants.is_table(&c, found) {
-    return Operators.value(&c, c.draft.number(long, Constants.count_of(&c, found)), long)
+    return Operators.known_by(c.m.exacts.whole(Constants.count_of(&c, found)), long)
   }
   let own = if found.is == .constant then Constants.value_of(&c, found, one) else found
+  if own.is == .place and c.draft.maker(own.value).op == .table {
+    return Operators.known_by(c.m.exacts.whole(c.row(own.type).is.count), long)
+  }
   let all = shown(&c, own, one)
   if all.is_there { return Operators.value(&c, all.count, long) }
   c.tell(.T001, one, "`length` needs a view, array, table or text\nplaceholder: 0", "", "")

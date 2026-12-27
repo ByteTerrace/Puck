@@ -233,7 +233,20 @@ positional fn numbers(
   if (is_float and is_fixed) or (is_fixed and first.is_fixed() and second.is_fixed() and first != second) {
     return unlike(&c, a, b, node, x, y)
   }
-  let base = if a.is == .exact then q
+  let has_point = (a.is == .exact and not r.is_whole(a.exact)) or (b.is == .exact and not r.is_whole(b.exact))
+  if has_point and c.in_fact and not is_fixed and not is_float {
+    c.tell(
+      .T001,
+      if a.is == .exact then x else y,
+      "Whole numbers are compared here, and `{}` is none\nplaceholder: 0",
+      "",
+      "",
+    )
+    return c.broken()
+  }
+  let base = if has_point and not is_fixed and not is_float
+      then Operators.with_kind(&c, if a.is == .exact then q else p, .fixed64)
+      else if a.is == .exact then q
       else if b.is == .exact then p
       else if is_fixed and not first.is_fixed() then q
       else p
@@ -282,7 +295,9 @@ positional fn side_of(
   if kind.is_float() { return Operators.constant(&c, found.exact, single) }
   let r = &c.m.exacts
   if kind.is_fixed() {
-    let is_stored = other.is == .value and d.value(other.value).unit == 0
+    let is_stored = other.is == .value
+        and d.value(other.value).unit == 0
+        and Operators.kind_of(&c, other.type).is_fixed()
     if is_stored { return Operators.constant(&c, found.exact, single) }
     return Operators.number_beside(&c, found.exact, single, false, node)
   }

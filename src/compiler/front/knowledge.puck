@@ -288,7 +288,7 @@ export positional fn walk(
   k.made = k.room.zeros(length(body.values))
   k.reached = k.room.zeros(length(body.steps))
   k.uncut = k.room.zeros(length(body.steps))
-  k.r.begin(k.room, &k.body)
+  k.r.begin(k.room, &k.body, types)
   k.c.begin(types, k.room, length(body.values), is_raw)
   // Behind the construct that made it, where a script can go on, a number still is one of its type.
   for v in 0..u32(min(length(body.values), greatest(u32) - 1)) {
@@ -749,7 +749,9 @@ positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
   let y = if b == nowhere then Bounds.any else if is_formula then range_in_steps(&k, b, unit) else range_of(&k, b)
   match own.op {
     add, subtract, multiply, divide, remainder, least, greatest, shift_left, shift_right, bits_and, bits_or, bits_xor {
-      return Bounds.result(own.op.machine(), x, y)
+      let all = Bounds.result(own.op.machine(), x, y)
+      // No square is below zero, and none of its lanes.
+      return if own.op == .multiply and a == b then all.meet(Bounds.from(Edges.End())) else all
     }
     negate { return Bounds.result(.subtract, Bounds.exactly(0), x) }
     absolute {
@@ -992,15 +994,12 @@ positional fn compared(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
   let q = unit_of(&k, b)
   let s = stack(Relations.Sum)
   Relations.clear(&s)
-  if p == q {
-    k.r.add(&s, a, 0, 1)
-    k.r.add(&s, b, 0, -1)
-  }
+  k.r.add_apart(&s, a, b)
   let x = range_of(&k, a)
   let y = range_of(&k, b)
   // Which ends say it: those of the difference, or those of each beside the other. Of two numbers past the last end
   // nobody knows which is the greater one.
-  let is_apart = p != q or s.is_far
+  let is_apart = s.is_far
   let high = if is_apart then 0 else k.r.highest(&s).near()
   let low = if is_apart then 0 else k.r.lowest(&s).near()
   let is_less = if is_apart then x.high.is_ratio_below(p, y.low, q) else high < 0
@@ -1615,6 +1614,15 @@ positional fn known_as(k: &Knowledge, v: u32, is_so: bool) depth 64 bound greate
   }
 }
 
+// Learns that [a] is at most [b], or [gap] steps less, where these are so fine that both count whole ones.
+positional fn learns_apart(k: &Knowledge, a: u32, b: u32, gap: i256) {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add_apart(&s, a, b)
+  s.more(gap)
+  k.r.learn(&s)
+}
+
 // Learns what the comparison [op] of two numbers says.
 positional fn relates(k: &Knowledge, op: Core.Op, a: u32, b: u32) {
   if not is_number(&k, k.body.value(a).type) and k.row(k.body.value(a).type).is.form != .open { return }
@@ -1623,6 +1631,8 @@ positional fn relates(k: &Knowledge, op: Core.Op, a: u32, b: u32) {
   let is_past = x.low.is_far() or x.high.is_far() or y.low.is_far() or y.high.is_far()
   if is_past or unit_of(&k, a) != unit_of(&k, b) {
     scaled(&k, op, a, b)
+    if op == .less or op == .at_most or op == .equal { learns_apart(&k, a, b, if op == .less then 1 else 0) }
+    if op == .greater or op == .at_least or op == .equal { learns_apart(&k, b, a, if op == .greater then 1 else 0) }
     return
   }
   // What a comparison says of a sum its own range keeps too.
@@ -3170,8 +3180,11 @@ positional fn shift_ends(k: &Knowledge, own: Core.Step) -> Bounds.Range {
 positional fn at_most(k: &Knowledge, a: u32, b: u32) -> bool {
   let p = unit_of(&k, a)
   let q = unit_of(&k, b)
-  if p == q { return k.r.is_less(a, 0, b) }
-  return range_of(&k, a).high.is_ratio_within(p, range_of(&k, b).low, q)
+  if range_of(&k, a).high.is_ratio_within(p, range_of(&k, b).low, q) { return true }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add_apart(&s, a, b)
+  return k.r.proves(&s)
 }
 
 positional fn is_least(k: &Knowledge, v: u32, low: i256) -> bool {
@@ -3311,7 +3324,7 @@ positional fn learns(k: &Knowledge, own: Core.Step, a: u32, b: u32) {
       k.r.learn_less(a, 0, b)
       is_from(&k, a, 0)
     }
-    ordered, limits, long_enough { if unit_of(&k, a) == unit_of(&k, b) { k.r.learn_less(a, 0, b) } }
+    ordered, limits, long_enough { learns_apart(&k, a, b, 0) }
     same_count {
       k.r.learn_less(a, 0, b)
       k.r.learn_less(b, 0, a)

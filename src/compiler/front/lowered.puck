@@ -103,6 +103,14 @@ export positional fn begin(
   l.first = l.c.append(Pir.Step(op = .nothing), [], [], l.region)
 }
 
+/// How many steps of which [unit] are the number 1 go into one of which [has] are. A formula that was made rightly
+/// counts whole ones. For any other the step has no code: rounded here it would be another number, and mostly 0.
+export positional fn ratio(l: &Lowered, unit: Edges.End, has: Edges.End) -> Edges.End {
+  let by = unit.quotient(has)
+  if by.times(has) != unit { l.lack(l.at) }
+  return by
+}
+
 /// Notes that nothing here has code for the step [at].
 export positional fn lack(l: &Lowered, at: u32) { l.lacks = min(l.lacks, at) }
 
