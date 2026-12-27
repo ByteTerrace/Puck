@@ -1,7 +1,8 @@
 /// The two rings of the node with a thread on each side: the events of the devices ([Devices]) and the samples of a
 /// world ([Stages]). The one that writes gives numbers that go up, so the one that reads finds an old one behind a new
-/// count, or one that was written over while it was read. The module is `raw` because the rings lie in memory that
-/// threads share.
+/// count, or one that was written over while it was read. A count that comes too early shows at once among the events,
+/// and among the samples in some runs only, as these are written faster than another thread hears of them. The module
+/// is `raw` because the rings lie in memory that threads share.
 raw module RingTrials
 import Crews
 import Devices
