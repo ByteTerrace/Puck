@@ -68,7 +68,14 @@ export struct Code { nth: u32 steps: Worldmaking.Steps run: Interpreter.Run }
 export struct Brought { at: u32 bytes: u32 said: [u8] }
 
 // A store of the traced tick: when, in the count of its steps, and where in which code.
-export struct Write { count: u64 at: u64 bytes: u32 code: u32 function: u32 step: u32 }
+export struct Write { count: u64 at: u64 bytes: u32 function: u32 step: u32 }
+
+// Where a call ended, or if it [begins] was made: when, of which function, and how many calls were open.
+export struct Left { count: u64 name: u32 depth: u32 begins: bool }
+
+/// A step that ended a call, whose result [nth] is looked for, or one that made a call, whose argument [nth] is, for
+/// [explain].
+export struct Returned { name: [u8] count: u64 nth: u32 }
 
 /// A place in the source, and what the line says there. The [line] is 0 where nobody knows.
 export struct Site { path: [u8] = "" line: u32 = 0 text: [u8] = "" function: [u8] = "" }
@@ -86,7 +93,9 @@ export struct Trace {
   /// Where the step at [target] stands, or the one that failed, with those that called it behind.
   sites: Lists.List(Site)
   used: Lists.List(Used)
-  returned: Lists.List([u8])   // The functions whose results went into it.
+  left: Lists.List(Left)
+  nth: u32                     // Which result is looked at where [target] ends a call.
+  returned: Lists.List(Returned)   // The calls whose results went into it.
 }
 
 // The times of bytes that the traced tick writes count its steps from here on.
@@ -955,7 +964,7 @@ export positional fn cause_of_next(h: &History) -> [u8] {
 
 // So many values lead to one at most that are looked at, and so many places are told of.
 const most_seen: u32 = 400
-const most_used: u32 = 12
+export const most_used: u32 = 12
 
 // The place in the source that the step [at] of the function [function] of [c] comes from.
 positional fn site_of(h: &History, c: &Code, function: u32, at: u32) -> Site {
@@ -991,8 +1000,9 @@ positional fn put_sites(h: &History, c: &Code) {
   let r = &c.run
   h.trace.sites.clear()
   h.room.push(&h.trace.sites, site_of(&h, &c, r.now.function, r.now.at))
-  var k = r.frames.count
-  while k > 1 bound nowhere {
+  // The last one is the call that runs.
+  var k = sat(r.frames.count - 1)
+  while k > 0 bound nowhere {
     k -= 1
     let frame = r.frames.get(k) else { break }
     // It goes on behind the call.
@@ -1042,10 +1052,16 @@ positional fn follow(h: &History, c: &Code, of: Seated, from: &Memory.Source) ->
         count = t.count,
         at = address_of(&r, step, if step.op == .store or step.op == .store_lanes or step.op == .store_release then 1 else 0),
         bytes = bytes_of_step(&r, at),
-        code = of.code,
         function = r.now.function,
         step = at,
       ))
+    }
+    if step.op == .leave {
+      let name = (r.module.functions.get(r.now.function) else Pir.Function()).name
+      h.room.push(&t.left, Left(count = t.count, name = name, depth = r.frames.count, begins = false))
+    }
+    if step.op == .call {
+      h.room.push(&t.left, Left(count = t.count, name = step.symbol, depth = r.frames.count, begins = true))
     }
     r.left = 1
     stop = r.go(&from)
@@ -1061,7 +1077,9 @@ positional fn look(h: &History, c: &Code, step: Pir.Step, at: u32) {
   let seen = stack(Lists.List(u32))
   let own = step.operands.each(r.body.operands)
   if step.op == .erase { return }
-  h.room.push(&open, own[if u8(step.op) >= u8(Pir.Op.exchange) and step.op != .store_release then 1 else 0] else nowhere)
+  let is_exchange = u8(step.op) >= u8(Pir.Op.exchange) and u8(step.op) <= u8(Pir.Op.exchange_if)
+      and step.op != .store_release
+  h.room.push(&open, own[if step.op == .leave or step.op == .call then h.trace.nth else if is_exchange then 1 else 0] else nowhere)
   while open.count > 0 and seen.count < most_seen bound nowhere {
     let value = open.pop() else { break }
     if value == nowhere or any(for had in seen.used() { had == value }) { continue }
@@ -1077,7 +1095,15 @@ positional fn goes_back(h: &History, c: &Code, value: u32, open: &Lists.List(u32
   if is.step == nowhere {
     // What a loop carries comes from in front of it and from the ends of its turns.
     let region = r.body.regions[is.region] else { return }
-    let owner = r.body.steps[region.owner] else { return }
+    let owner = r.body.steps[region.owner] else {
+      // An argument is what the caller handed over.
+      var made: u64 = 0
+      for one in h.trace.left.used() { if one.begins and one.depth + 1 == r.frames.count { made = one.count } }
+      if made != 0 and h.trace.returned.count < most_used {
+        h.room.push(&h.trace.returned, Returned(name = "", count = made, nth = sat(value - region.params.at)))
+      }
+      return
+    }
     if owner.op != .loop { return }
     for one in owner.operands.each(r.body.operands) { h.room.push(&open, one) }
     return
@@ -1102,8 +1128,16 @@ positional fn goes_back(h: &History, c: &Code, value: u32, open: &Lists.List(u32
     return
   }
   if step.op == .call {
-    let name = Pir.text(of = &r.module, symbol = step.symbol)
-    if not any(for had in h.trace.returned.used() { had == name }) { h.room.push(&h.trace.returned, h.room.copy(name)) }
+    // It ended last among those of its name that this call made.
+    let depth = sat(r.frames.count + 1)
+    var last: u64 = 0
+    for one in h.trace.left.used() { if not one.begins and one.name == step.symbol and one.depth == depth { last = one.count } }
+    if last != 0 and h.trace.returned.count < most_used {
+      let name = Pir.text(of = &r.module, symbol = step.symbol)
+      let nth = sat(value - step.results.at)
+      h.room.push(&h.trace.returned, Returned(name = h.room.copy(name), count = last, nth = nth))
+      return
+    }
   }
   if step.op == .branch {
     // Only the side that ran says anything.
@@ -1146,15 +1180,16 @@ export positional fn value_of(h: &History, name: [u8]) -> [u8] {
 export struct Told {
   sites: [Site] = []
   used: [Used] = []
-  returned: [[u8]] = []
+  returned: [Returned] = []
   brought: [u8] = ""
 }
 
 /// Tells what wrote the byte [at] of the arena last in the tick [tick], which was played: the step [count] of it, or if
-/// that is 0 the last one of the tick. Returns `false` if that cannot be played, and [History.trouble] says why. The
+/// that is 0 the last one of the tick. Where the step ends a call it tells what its result [nth] was made of. Returns `false` if that cannot be played, and [History.trouble] says why. The
 /// state is that of the tick then.
-export positional fn explain(h: &History, tick: u64, at: u32, count: u64, to: &Told) -> bool {
+export positional fn explain(h: &History, tick: u64, at: u32, count: u64, nth: u32, to: &Told) -> bool {
   let t = &h.trace
+  t.nth = nth
   var target = count
   if target == 0 {
     if not trace(&h, tick, 0) { return false }
@@ -1182,6 +1217,7 @@ positional fn trace(h: &History, tick: u64, target: u64) -> bool {
   t.count = 0
   t.target = target
   t.writes.clear()
+  t.left.clear()
   t.brought.clear()
   t.sites.clear()
   t.used.clear()
