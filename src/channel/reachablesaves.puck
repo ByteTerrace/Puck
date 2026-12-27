@@ -6,16 +6,20 @@
 raw module ReachableSaves
 import Arenas
 import CodeTables
+import Console
+import FileSystem
 import FramePrograms
 import Lists
+import Papers
 import Pens
 import PlanDigests
 import Plans
 import Processors
+import Program
 import Publishing
 import Sha256
-import Shell
 import Supplies
+import SystemErrors
 
 /// The most plans that [check] follows from one of a release.
 export const most_plans: u32 = 65536
@@ -89,7 +93,7 @@ example {
 /// Says what is missing. It asks and changes nothing, so it comes before the first upload.
 export positional fn check(
   p: &Publishing.Publisher,
-  m: &Shell.Shell,
+  m: &Program.Program,
   folder: [u8],
   products: [Publishing.Product],
 ) -> bool {
@@ -115,7 +119,7 @@ export positional fn check(
 // Whether each save with a plan that the channel has can go on with the plan of [world] on the processor of [table].
 positional fn reaches(
   p: &Publishing.Publisher,
-  m: &Shell.Shell,
+  m: &Program.Program,
   folder: [u8],
   world: Publishing.Product,
   plan: u256,
@@ -139,7 +143,7 @@ positional fn reaches(
     lost {
       let has_plan = read(&p, &m, folder, digits_of(&m, last.plan)) != none
       let name = digits_of(&m, if has_plan then last.table else last.plan)
-      Shell.warn(
+      Console.write_error(
         m.room.joined([
           "puck-channel: REL36 cannot tell which saves reach the new plan of `", world.name, "` on `", who,
           "`: the channel lacks the ", if has_plan then "code table" else "plan", " `", name, "` before it, and `",
@@ -148,7 +152,7 @@ positional fn reaches(
       )
     }
     endless {
-      Shell.warn(
+      Console.write_error(
         m.room.joined([
           "puck-channel: REL36 the channel has none of the ",
           m.room.decimal(most_plans),
@@ -162,9 +166,9 @@ positional fn reaches(
   return false
 }
 
-positional fn tell_gap(m: &Shell.Shell, folder: [u8], world: [u8], who: [u8], from: Stand, lacks: [Stand]) {
+positional fn tell_gap(m: &Program.Program, folder: [u8], world: [u8], who: [u8], from: Stand, lacks: [Stand]) {
   let last = digits_of(&m, from.plan)
-  Shell.warn(
+  Console.write_error(
     m.room.joined([
       "puck-channel: REL36 a save of a plan that the channel has cannot reach the new one of `", world, "` on `", who,
       "`, because the channel lacks what lies between them, or its code. Release these plans first, from the top, or write `",
@@ -172,15 +176,15 @@ positional fn tell_gap(m: &Shell.Shell, folder: [u8], world: [u8], who: [u8], fr
     ]),
   )
   for i in 0..length(lacks) {
-    Shell.warn(digits_of(&m, lacks[length(lacks) - 1 - i].plan))
-    Shell.warn("\n")
+    Console.write_error(digits_of(&m, lacks[length(lacks) - 1 - i].plan))
+    Console.write_error("\n")
   }
 }
 
 // Whether the channel has the plan of [at] with all that a node of [who] opens to bring a save over it: its layouts, its
 // code table and the images. Without them the plan is no way, as after an upload that was cut off. A plan without a table
 // was never made for [who], so no save there waits for its code. It is `none` once it said that no answer came.
-positional fn is_held(p: &Publishing.Publisher, m: &Shell.Shell, folder: [u8], who: [u8], at: Stand) -> bool? {
+positional fn is_held(p: &Publishing.Publisher, m: &Program.Program, folder: [u8], who: [u8], at: Stand) -> bool? {
   let name = digits_of(&m, at.plan)
   let is_there = has(&p, &m, name) else { return none }
   if not is_there { return false }
@@ -194,17 +198,17 @@ positional fn is_held(p: &Publishing.Publisher, m: &Shell.Shell, folder: [u8], w
   let table = read(&p, &m, folder, code) else { return unread(code) }
   let plan = stack(Plans.Plan)
   if not open(&m, at.plan, bytes, table, who, &plan) { return false }
-  let needed = stack(Lists.List(Shell.Path))
+  let needed = stack(Lists.List(Papers.Line))
   for one in plan.codes {
-    m.room.push(&needed, Shell.Path(text = m.room.hex(one.image)))
-    if one.upper != "" { m.room.push(&needed, Shell.Path(text = m.room.hex(one.upper))) }
+    m.room.push(&needed, Papers.Line(text = m.room.hex(one.image)))
+    if one.upper != "" { m.room.push(&needed, Papers.Line(text = m.room.hex(one.upper))) }
   }
   for i in 0..greatest(u32) {
     let one = &plan.shape(i)[0] else { break }
-    m.room.push(&needed, Shell.Path(text = m.room.hex(one.name)))
+    m.room.push(&needed, Papers.Line(text = m.room.hex(one.name)))
   }
   let names = &needed.used()
-  m.sort_paths(&names)
+  Papers.sort(&m.room, &names)
   var last: [u8] = ""
   for one in names {
     if one.text == last { continue }
@@ -217,13 +221,13 @@ positional fn is_held(p: &Publishing.Publisher, m: &Shell.Shell, folder: [u8], w
 
 positional fn unread(name: [u8]) -> bool? {
   for text in stack(["puck-channel: REL36 the channel has the object `", name, "` and does not give it whole\n"]) {
-    Shell.warn(text)
+    Console.write_error(text)
   }
   return none
 }
 
 // Whether the server has the object [name].
-positional fn has(p: &Publishing.Publisher, m: &Shell.Shell, name: [u8]) -> bool? {
+positional fn has(p: &Publishing.Publisher, m: &Program.Program, name: [u8]) -> bool? {
   let path = m.room.joined(["/o/", name])
   let there = stack(Publishing.Answer)
   if not p.ask(m = &m, method = "HEAD", target = path, headers = "", body = "", to = &there) { return none }
@@ -234,8 +238,10 @@ positional fn has(p: &Publishing.Publisher, m: &Shell.Shell, name: [u8]) -> bool
 }
 
 // The bytes of the plan [name] from [folder], or from the server where the file there is missing or damaged.
-positional fn read(p: &Publishing.Publisher, m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8]? {
-  let bytes = m.read(m.room.joined([folder, "/o/", name])) else ""
+positional fn read(p: &Publishing.Publisher, m: &Program.Program, folder: [u8], name: [u8]) -> [u8]? {
+  // A file that cannot be read is as good as none: then the server is asked.
+  let path_here = m.room.joined([folder, "/o/", name])
+  let bytes = FileSystem.read(path_here, Papers.most_object, &m.room, stack(SystemErrors.Failure)) else ""
   if is_named(&m, bytes, name) { return bytes }
   let held = stack(Publishing.Answer)
   let path = m.room.joined(["/o/", name])
@@ -244,13 +250,13 @@ positional fn read(p: &Publishing.Publisher, m: &Shell.Shell, folder: [u8], name
   return held.body
 }
 
-positional fn is_named(m: &Shell.Shell, bytes: [u8], name: [u8]) -> bool {
+positional fn is_named(m: &Program.Program, bytes: [u8], name: [u8]) -> bool {
   let hash = stack([u8; 32])
   Sha256.hash(data = bytes, out = hash)
   return m.room.hex(hash) == name
 }
 
-positional fn open(m: &Shell.Shell, name: u256, bytes: [u8], table: [u8], who: [u8], to: &Plans.Plan) -> bool {
+positional fn open(m: &Program.Program, name: u256, bytes: [u8], table: [u8], who: [u8], to: &Plans.Plan) -> bool {
   let digest: &[u8] = m.room.zeros(32)
   store(u256, digest, name) else { return false }
   let memory: &[u64] = m.room.zeros(Plans.room(length = sat(length(bytes) + length(table))) / 8 + 1)
@@ -266,7 +272,7 @@ positional fn open(m: &Shell.Shell, name: u256, bytes: [u8], table: [u8], who: [
 }
 
 // What stands before [at], which is not the first one.
-positional fn earlier(p: &Publishing.Publisher, m: &Shell.Shell, folder: [u8], at: Stand) -> Stand? {
+positional fn earlier(p: &Publishing.Publisher, m: &Program.Program, folder: [u8], at: Stand) -> Stand? {
   let bytes = read(&p, &m, folder, digits_of(&m, at.plan)) else { return none }
   if at.table == 0 { return before(&m, bytes, "") }
   let table = read(&p, &m, folder, digits_of(&m, at.table)) else { return none }
@@ -274,7 +280,7 @@ positional fn earlier(p: &Publishing.Publisher, m: &Shell.Shell, folder: [u8], a
 }
 
 // What stands before the plan [bytes] with its code table [table], or with none.
-positional fn before(m: &Shell.Shell, bytes: [u8], table: [u8]) -> Stand? {
+positional fn before(m: &Program.Program, bytes: [u8], table: [u8]) -> Stand? {
   let plan = load(u256, PlanDigests.before(plan = bytes)) else { return none }
   if table == "" { return Stand(plan, 0) }
   let pen = stack(Pens.Pen)
@@ -290,7 +296,7 @@ positional fn number_of(bytes: [u8]) -> u256 {
   return load(u256, hash)
 }
 
-positional fn digits_of(m: &Shell.Shell, name: u256) -> [u8] {
+positional fn digits_of(m: &Program.Program, name: u256) -> [u8] {
   let bytes = stack([u8; 32])
   store(u256, bytes, name)
   return m.room.hex(bytes)

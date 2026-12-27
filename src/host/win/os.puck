@@ -329,9 +329,6 @@ export fn open_append(path: ptr) -> u64 {
 /// on failure.
 export fn open_over(path: ptr) -> u64 { return opened(path = path, access = 0xC0000000, share = 7, disposition = 4) }
 
-/// Does [open_over] for a file that is there. It creates none.
-export fn open_present(path: ptr) -> u64 { return opened(path = path, access = 0xC0000000, share = 7, disposition = 3) }
-
 /// Opens or creates a file with an exclusive lock released automatically on close or exit. On `0`, [in_use] reports
 /// whether another process holds the file.
 export fn lock_file(path: ptr) -> u64 { return opened(path = path, access = 0xC0000000, share = 0, disposition = 4) }

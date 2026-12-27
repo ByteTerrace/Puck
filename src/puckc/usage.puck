@@ -13,7 +13,7 @@ const lines: [Line] = [
     false,
     "                                          [--end low|web|wide] [--data name=file] [--text name=words] [--network] [--find <machine>] [--beside]"
   ),
-  ("run", false, "                                          [--record] [--replay <file>] [--keep name=file]"),
+  ("run", false, "                                          [--record] [--twice] [--replay <file>] [--keep name=file]"),
   ("run", false, "                                          [--console] [--paused] [--json] [--no-gamepads]"),
   (
     "run",
@@ -97,6 +97,21 @@ const lines: [Line] = [
     "run",
     false,
     "                                          --record keeps what each world was given, as a replay in bytes."
+  ),
+  (
+    "run",
+    false,
+    "                                          --twice goes back every few ticks and runs them once more, as the node does"
+  ),
+  (
+    "run",
+    false,
+    "                                          after a fault, and stops a world that comes to another state"
+  ),
+  (
+    "run",
+    false,
+    "                                          (NOD39). Such worlds need two to three times as long to play."
   ),
   (
     "replay",

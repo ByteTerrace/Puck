@@ -1,0 +1,23 @@
+# Rain, a canal and a dam, and then all of it is taken back with the left trigger, a way over the same land another time,
+# and at the end the trigger is held until there is no past left. The digests on the way have to be those of the way there.
+world wilds
+seed 11
+
+1    gamepad 1
+20   stick 1 left -0.6 0.7
+60   press 1 south
+64   release 1 south
+100  press 1 east
+130  release 1 east
+150  press 1 north
+170  release 1 north
+200  trigger 1 left 1
+290  trigger 1 left 0
+291  holds wilds c84ce26eee1ef9f5598d195ad3efa9ce
+300  stick 1 left 0.8 0.2
+340  press 1 east
+380  release 1 east
+600  trigger 1 left 1
+900  trigger 1 left 0
+1200 holds wilds b13d859ad3c72695ec59c97a291f692b
+1200 end

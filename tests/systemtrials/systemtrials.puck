@@ -133,6 +133,7 @@ positional fn try_links(r: &Promises.Run) {
   Promises.hold(&r, "(and one in a circle)", link(&r, "links/own/up", "links"))
   let away = Promises.at(&r, "links/away")
   Promises.hold(&r, "a link is one", FileSystem.kind_of(away, &r.why) == .link)
+  Promises.hold(&r, "and leads to a folder", FileSystem.kind_behind(away, &r.why) == .folder)
   let all = stack(Lists.List(FileSystem.Entry))
   let is_whole = FileSystem.list_all(Promises.at(&r, "links"), &room, &all, &r.why)
   let links = count(for one in all.used() where one.kind == .link)
@@ -152,6 +153,9 @@ positional fn try_links(r: &Promises.Run) {
   if is_windows { return }
   let _ = Promises.write(&r, "real", "real", .visible)
   Promises.hold(&r, "(a link to a file, and one to nothing)", link(&r, "l", "real") and link(&r, "nowhere", "none"))
+  let is_led = FileSystem.kind_behind(Promises.at(&r, "l"), &r.why) == .file
+      and FileSystem.kind_behind(Promises.at(&r, "nowhere"), &r.why) == .absent
+  Promises.hold(&r, "one leads to a file, and one to nothing", is_led)
   let is_file = Promises.write(&r, "l", "x", .visible)
   Promises.hold(
     &r,

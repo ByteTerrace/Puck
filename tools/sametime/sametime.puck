@@ -15,8 +15,8 @@
 /// showed for its function when the row was written, with `--upper` for ISA 2: look again after a change of the
 /// compiler, which may make other instructions of the same source.
 ///
-///     bootstrap/seed/puckc link tools/sametime src/std src/puckc/shell.puck src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --out out/sametime
-///     bootstrap/seed/puckc link tools/sametime src/std src/puckc/shell.puck src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --upper --out out/sametime-upper
+///     bootstrap/seed/puckc link tools/sametime src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --out out/sametime
+///     bootstrap/seed/puckc link tools/sametime src/host/faults.puck src/host/gates.puck src/host/linux --platform linux --upper --out out/sametime-upper
 ///     out/sametime > sametime.txt
 ///
 /// The first is code for ISA 1, which every machine runs, and the second code for ISA 2, which only starts where the
@@ -68,24 +68,29 @@
 /// that off, all of them say `same`, but for `hmac-32` as code for ISA 1, where up to 0.2 of a cycle was left in 7 of 9
 /// runs, and nobody knows of what. So a function of the library that differs by so little does not say that an
 /// instruction is marked wrongly.
-raw module SameTime takes Aes, Arenas, Boots, Bytes, Cpu, Faults, Gates, Memory, Os, Pages, SameTime, Secrets, Shell
+raw module SameTime takes Aes, Arenas, Boots, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Program, SameTime, Secrets, Services, Startup, Streams, Threads
 import Aes
 import Base64
 import Bits
 import Bytes
+import Console
 import Cpu
+import Environment
+import FileSystem
 import Hmac
 import Lists
 import Os
+import Program
 import Secrets
 import Sha1
 import Sha256
 import Sha384
-import Shell
 import Sorts
+import Supplies
+import SystemErrors
 import Texts
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
 
 // ---- What a test is
 
@@ -1646,7 +1651,7 @@ positional fn tell(m: &Bench, test: Test, found: Best, part: [u8]) {
     }
   }
   w.write("\n")
-  Shell.say(w.shortened())
+  Console.write(w.shortened())
 }
 
 // What a run came to.
@@ -1685,7 +1690,7 @@ positional fn run_test(m: &Bench, test: Test, all: &Outcome, named: &Texts.Write
     column(&w, test.name, name_width)
     column(&w, shown(&m, test), shown_width)
     w.write("this processor has no SHA instructions\n")
-    Shell.say(w.shortened())
+    Console.write(w.shortened())
     sat(all.skipped += 1)
     return
   }
@@ -1769,12 +1774,8 @@ positional fn name_processor(w: &Texts.Writer) {
 }
 
 // The revision of the microcode, as Linux says it to everybody in `/proc/cpuinfo`, or nothing where no such file is.
-positional fn microcode(to: &[u8; 4096]) -> [u8] {
-  let file = Os.open_read(path = "/proc/cpuinfo")
-  if file == 0 { return "" }
-  let count = Os.read(file = file, to = to) else 0
-  Os.close(file = file)
-  let text = to[0..min(count, length(to))]
+positional fn microcode(more: &Supplies.Supply) -> [u8] {
+  let text = FileSystem.read("/proc/cpuinfo", 1 << 24, &more, stack(SystemErrors.Failure)) else { return "" }
   let at = Texts.find(text = text, part = "microcode") else { return "" }
   let line = text[at..at + Texts.end_of_part(text[at..], '\n')]
   let colon = first_position(for it in line where it == ':') else { return "" }
@@ -1832,16 +1833,23 @@ fn is_upper() -> bool { return load(u8, address(widest)) == 0x62 }
 // ---- The command
 
 positional fn usage() -> u32 {
-  Shell.warn("sametime: `sametime [--samples n] [--tsc] [--each] [--list] [part of a name ...]`, with n from 30000 to ")
-  Shell.warn("16777216\n")
+  Console.write_error("sametime: `sametime [--samples n] [--tsc] [--each] [--list] [part of a name ...]`, with n from 30000 to ")
+  Console.write_error("16777216\n")
   return 2
 }
 
 fn command(start: ptr) -> u32 {
-  let shell = stack(Shell.Shell)
-  if not Shell.open(m = &shell, start = start) { return 2 }
-  let given = Shell.arguments(&shell) else { return 2 }
-  let words = stack(Lists.List(memory = stack([Shell.Path; 64])))
+  let p = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not p.open(start, &why) { return p.end(2) }
+  let given = stack(Lists.List(Environment.Argument))
+  if not p.environment.arguments(&p.room, &given, &why) { return p.end(2) }
+  return p.end(measured(&p, given.used()))
+}
+
+// Does what the arguments [given] say, and returns the exit code.
+positional fn measured(p: &Program.Program, given: [Environment.Argument]) -> u32 {
+  let words = stack(Lists.List(memory = stack([Environment.Argument; 64])))
   var wanted = usual
   var lists = false
   var takes_time = false
@@ -1869,7 +1877,7 @@ fn command(start: ptr) -> u32 {
   tests(t = &t)
   let memory = Os.reserve(bytes = room + 3 * 4096 + 8 * batch * 8)
   if memory == null {
-    Shell.warn("sametime: the system gives no memory\n")
+    Console.write_error("sametime: the system gives no memory\n")
     return 2
   }
   let m = stack(Bench)
@@ -1897,7 +1905,7 @@ fn command(start: ptr) -> u32 {
       column(&w, sort, 11)
       w.write(shown(&m, test))
       w.write("\n")
-      Shell.say(w.shortened())
+      Console.write(w.shortened())
     }
     return 0
   }
@@ -1905,7 +1913,7 @@ fn command(start: ptr) -> u32 {
   head.write("sametime: whether an operation takes the same time for a fixed operand as for drawn ones (dudect)\n")
   head.write("processor: ")
   name_processor(&head)
-  let revision = microcode(stack([u8; 4096]))
+  let revision = microcode(&p.room)
   head.write(",\n  microcode ")
   head.write(if revision == "" then "not read (no /proc/cpuinfo here)" else revision)
   head.write("\ncode: ISA ")
@@ -1948,7 +1956,7 @@ fn command(start: ptr) -> u32 {
   column(&head, "measured", shown_width)
   head.write("where |t| is largest: the class, the set: measurements in it, how far its mean is from that of the other ")
   head.write(if m.counts_cycles then "class, in cycles\n" else "class, in ticks\n")
-  Shell.say(head.shortened())
+  Console.write(head.shortened())
   let all = stack(Outcome)
   let named = stack(Texts.Writer(to = stack([u8; 4096])))
   for i in 0..t.count {
@@ -2004,6 +2012,6 @@ fn command(start: ptr) -> u32 {
   end.write("\nThis is evidence about one processor, the one named above, with this microcode, in this one run. A ")
   end.write("`same` says that so\nmany measurements showed no difference between a fixed operand and drawn ones. It ")
   end.write("is no guarantee that there is\nnone, neither here nor on another processor.\n")
-  Shell.say(end.shortened())
+  Console.write(end.shortened())
   return if all.blind != 0 or all.seeing != 0 then 1 else 0
 }

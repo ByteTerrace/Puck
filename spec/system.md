@@ -35,9 +35,7 @@ entry(start: ptr) -> u32 {
     return p.end(2)
   }
   if turned(&p, words.used()[0].text else "", words.used()[1].text else "", &why) { return p.end(0) }
-  for part in stack([why.path, ": ", SystemErrors.said_of(&why, stack([u8; SystemErrors.longest])), "\n"]) {
-    Console.write_error(part)
-  }
+  for part in stack([why.path, ": ", p.reason(&why), "\n"]) { Console.write_error(part) }
   return p.end(1)
 }
 
@@ -67,13 +65,22 @@ names in `takes` each raw module that it reaches, and the names are the same for
 A function gives `false` or `none`, and writes to the [Failure](../src/std/text/systemerrors.puck) that it was handed:
 
 - `kind` says what a program may do about it: `absent`, `held`, `no_room` and others.
-- `code` is the number of the system, for a log. `SystemErrors.said_of` puts it into words.
+- `code` is the number of the system, for a log. `p.reason(&why)` puts it into words, and `SystemErrors.said_of` does so
+  without memory.
 - `path` is what was refused. It can be a folder on the way.
 - `left` says what is there now: all `as_it_was`, all `done` but for the disk, which does not say that it has it, or
   `unknown`.
 
 `Console.write` may be left without a look. The first text that does not arrive makes 1 of the exit code 0 of `p.end`, and
 so does memory that was short. The bytes of a product go by `Console.send`, whose answer has to be taken.
+
+## Paths that somebody names
+
+`p.environment.whole_path(path, &p.room, &why)` gives a path from the root on, for another program that stands elsewhere
+and for what people read. `FileSystem` takes a path as it is.
+
+`FileSystem.kind_of` says of a link that it is one, and `FileSystem.kind_behind` what it leads to. Take `kind_behind` for a
+folder that a person named, and `kind_of` before you take something away.
 
 ## Writing a file
 

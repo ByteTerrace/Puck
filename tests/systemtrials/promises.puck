@@ -459,4 +459,10 @@ positional fn try_system(r: &Run) {
   let e = &r.program.environment
   let is_absent = e.variable("PUCK_NONE_SUCH", &r.program.room, &r.why) == none
   hold(&r, "a variable that is not there", is_absent and was(&r, .absent))
+  let here = e.working_folder(&r.program.room, &r.why) else ""
+  let whole = e.whole_path("a/../b", &r.program.room, &r.why) else ""
+  let is_whole = here != "" and whole == (Paths.whole(path = "b", here = here, to = stack([u8; 4096])) else "")
+  hold(&r, "a path from the root on", is_whole and Paths.is_whole(whole))
+  let is_same = kind_of(&r, "f") == .file and FileSystem.kind_behind(at(&r, "f"), &r.why) == .file
+  hold(&r, "what is no link leads to itself", is_same)
 }
