@@ -7,10 +7,10 @@
 ///     // Each row counts its own places,
 ///     pass rows: compute(128) {
 ///       kernel(y: element_index) -> u32x4 {
-///         var row = Verdicts.unseen
+///         var row = Findings.unseen
 ///         for x in 0..128 {
 ///           let kinds: u32 = if again(x, y) == latest(water[y][x]) then 0 else 1
-///           row = Verdicts.seen(row, u32(y * 128 + x), kinds)
+///           row = Findings.seen(row, u32(y * 128 + x), kinds)
 ///         }
 ///         return row
 ///       }
@@ -18,8 +18,8 @@
 ///     // and one element puts them together. A pass of 128 and one of 1 are small enough for `capture` to tell.
 ///     pass verdict: compute(1) {
 ///       kernel(i: element_index) -> u32x4 {
-///         var all = Verdicts.unseen
-///         for y in 0..128 { all = Verdicts.joined(all, rows[y]) }
+///         var all = Findings.unseen
+///         for y in 0..128 { all = Findings.joined(all, rows[y]) }
 ///         return all
 ///       }
 ///     }
@@ -32,7 +32,7 @@
 ///
 /// These are plain functions, so a tick and an example can use them too. Let an example plant a fault, and expect its
 /// place: a check that cannot fail finds nothing as well.
-module Verdicts
+module Findings
 
 /// The first wrong place where there is none.
 export const nowhere: u32 = greatest(u32)
