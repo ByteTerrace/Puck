@@ -127,7 +127,9 @@ positional fn write(k: &Keys, m: &Pir.Module, f: Pir.Function) -> Code {
   let calls = stack(Lists.List(u32))
   if f.push != 0 { k.room.push(&said, f.push) }
   for one in body.params { if one.binding.name != 0 { k.room.push(&said, one.binding.name) } }
-  for one in f.gives.each(m.outcomes.used()) { if one.binding.name != 0 { k.room.push(&said, one.binding.name) } }
+  for one in (f.gives.view(m.outcomes.used()) else []) {
+    if one.binding.name != 0 { k.room.push(&said, one.binding.name) }
+  }
   var hashes = false
   for one in body.steps {
     if one.op == .hash_values { hashes = true }

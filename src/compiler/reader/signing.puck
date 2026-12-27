@@ -118,7 +118,9 @@ export positional fn name_version(c: &Writing.Writer, f: Modules.Function) {
       let name = c.s.run(Families.word_of(&c.s, part))
       let group = Opening.group_of(&c.s, part)
       let is_open = group == "any" or group == "zeroed" or group == "data"
-      if is_range and f.lanes != 0 and Families.is_lanes(&c.s, f.node, part) { Opening.give(&c.s, name, .lanes, f.lanes) }
+      if is_range and f.lanes != 0 and Families.is_lanes(&c.s, f.node, part) {
+        Opening.give(&c.s, name, .lanes, f.lanes)
+      }
       if not is_range and not is_open and length(types) > 0 { Opening.give(&c.s, name, .given, types[0]) }
     }
     part = c.s.after(f.node, part)
@@ -139,13 +141,7 @@ positional fn differ(c: &Writing.Writer, node: u32, from: u32, end: u32) {
       }
       let part = c.s.child(node, .Where)
       if part == nowhere { return }
-      c.s.tell(
-        .T040,
-        part,
-        "Two choices have identical parameter and result types\nhelp: Keep one choice.",
-        "",
-        "",
-      )
+      c.s.tell(.T040, part, "Two choices have identical parameter and result types\nhelp: Keep one choice.", "", "")
       c.s.book.more(c.s.tree.span(c.s.first(part)).start, c.s.tree.span(part).end, "\nplaceholder: u32")
       return
     }
@@ -172,7 +168,7 @@ positional fn read(c: &Writing.Writer, f: &Modules.Function) {
   let takes = c.s.child(node, .Parameters)
   let gives = result_of(&c, node)
   if takes != nowhere { params(&c, &f, takes) }
-  f.params = Spans.since(at = from, end = c.s.m.params.count)
+  f.params = Spans.between(at = from, end = c.s.m.params.count)
   // An end that a parameter names is one that the function promises.
   let ends = if gives == nowhere then nowhere else named_end(&c, f, gives)
   if gives != nowhere {
@@ -245,7 +241,8 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
     })
     let what = c.s.meaning(name).means
     if is_twice or Naming.clashes(&c, name, what) {
-      Naming.taken(&c.s,
+      Naming.taken(
+        &c.s,
         c.s.tree.node(one).first,
         c.s.text(name),
         if is_twice then "a parameter" else Naming.means_word(what),
@@ -348,12 +345,10 @@ positional fn exported(c: &Writing.Writer, f: Modules.Function) {
 positional fn optional(c: &Writing.Writer, f: Modules.Function, node: u32, is_block: bool, has_block: bool) {
   let chooses = f.whole != nowhere
   if f.role == .plain and is_block and not has_block and not chooses { return }
-  let say: [u8] = if f.role != .plain
-      then "Only a module's `fn` declaration can take an optional block"
+  let say: [u8] = if f.role != .plain then "Only a module's `fn` declaration can take an optional block"
       else if not is_block
       then "Only a block argument can be omitted\nhelp: Remove the default and pass `{a}` at each call."
-      else if chooses
-      then "A function with a list of types cannot take an optional block\nhelp: Use `where T in any`."
+      else if chooses then "A function with a list of types cannot take an optional block\nhelp: Use `where T in any`."
       else "`{a}` is a second optional block, but a function allows only one"
   c.s.tell(.T033, node, say, c.s.word(node, 0), "")
   c.s.book.more(c.s.tree.span(c.s.first(node)).end, c.s.tree.span(node).end, "\nplaceholder: ")
@@ -421,7 +416,8 @@ positional fn extra(c: &Writing.Writer, f: Modules.Function) {
 positional fn unused(c: &Writing.Writer, f: Modules.Function) {
   if f.state == .broken { return }
   for open in c.s.types_in(f.opens) {
-    let is_said = c.s.holds(f.gives, open) or any(for k in 0..f.params.count { says(&c, c.s.param_of(f, k).type, open) })
+    let is_said = c.s.holds(f.gives, open)
+        or any(for k in 0..f.params.count { says(&c, c.s.param_of(f, k).type, open) })
     if is_said { continue }
     let name = c.s.text(c.s.row(open).is.name)
     var part = c.s.first(f.node)
@@ -534,17 +530,17 @@ positional fn clauses(c: &Writing.Writer, f: &Modules.Function, gives: u32, ends
     }
     part = c.s.after(f.node, part)
   }
-  f.claims = Spans.since(at = from, end = c.s.m.claims.count)
+  f.claims = Spans.between(at = from, end = c.s.m.claims.count)
   if f.role == .script { starts_nowhere(&c, &f) }
 }
 
 // Each start of a script proves what its clause says, and no walk of a body has its parameters. So a clause that the
 // types of the parameters rule out is told here: the least that a claim of whole numbers can come to is above 0.
 positional fn starts_nowhere(c: &Writing.Writer, f: &Modules.Function) {
-  for claim in f.claims.each(c.s.m.claims.used()) {
+  for claim in (f.claims.view(c.s.m.claims.used()) else []) {
     var least_sum = Edges.of(claim.plus)
     var is_whole = true
-    for term in claim.terms.each(c.s.m.terms.used()) {
+    for term in (claim.terms.view(c.s.m.terms.used()) else []) {
       if term.of >= f.params.count {
         is_whole = false
         continue
@@ -598,8 +594,7 @@ positional fn let_go(c: &Writing.Writer, f: &Modules.Function, node: u32) {
     c.s.tell(
       .E019,
       node,
-      if not is_right
-          then "`ends {a}` needs a source or view\nhelp: Name a parameter of type `&Arena` or `&[u8]`."
+      if not is_right then "`ends {a}` needs a source or view\nhelp: Name a parameter of type `&Arena` or `&[u8]`."
           else "`since {a}` needs an integer parameter\nhelp: Name the parameter that holds the saved mark.",
       c.s.word(node, if not is_right then 1 else sat(at + 1)),
       "",
@@ -692,7 +687,8 @@ positional fn foreign(c: &Writing.Writer, at: u32, f: Modules.Function) {
       word,
       "",
     )
-    Naming.at_token(&c.s,
+    Naming.at_token(
+      &c.s,
       sat(c.s.tree.node(all).first + 1),
       if by == .c then "\nplaceholder: win64" else "\nplaceholder: c",
     )
@@ -732,7 +728,7 @@ positional fn foreign(c: &Writing.Writer, at: u32, f: Modules.Function) {
     c.s.kept.push(&c.s.m.params, Modules.Param(name = c.s.name(one, 0), type = type, node = one))
     one = c.s.after(list, one)
   }
-  own.params = Spans.since(at = from, end = c.s.m.params.count)
+  own.params = Spans.between(at = from, end = c.s.m.params.count)
   let gives = result_of(&c, node)
   if gives != nowhere {
     own.gives = Typing.said(&c.s, gives, .result)
@@ -786,12 +782,6 @@ positional fn crosses(c: &Writing.Writer, type: u32, node: u32, whole: u32, come
     return false
   }
   if not comes or is.low == 0 { return true }
-  c.s.tell(
-    .T012,
-    whole,
-    "Foreign code may exceed this range\nhelp: Remove the range and check the result.",
-    "",
-    "",
-  )
+  c.s.tell(.T012, whole, "Foreign code may exceed this range\nhelp: Remove the range and check the result.", "", "")
   return false
 }

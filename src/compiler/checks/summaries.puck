@@ -152,11 +152,11 @@ export positional fn said(of: Modules.Kept) -> Said {
 /// module, among [others].
 export positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32) -> [Modules.Kept] {
   let f = m.functions.get(at) else { return [] }
-  if f.marks & .imported == .none { return f.keeps.of(m.kept.used()) else [] }
+  if f.marks & .imported == .none { return f.keeps.view(m.kept.used()) else [] }
   let nth = home(others, f) else { return [] }
   let there = &others[nth].module[0] else { return [] }
   let its = there.functions.get(f.there) else { return [] }
-  return its.keeps.of(there.kept.used()) else []
+  return its.keeps.view(there.kept.used()) else []
 }
 
 /// Which of [others] the module is that declares the imported function [f].
@@ -190,7 +190,7 @@ export positional fn put_declared(
   to: &Lists.List(Modules.Kept),
   room: &Supplies.Supply,
 ) {
-  for end in f.ends.each(m.ends.used()) {
+  for end in (f.ends.view(m.ends.used()) else []) {
     // The path is the members from the parameter on, each one more than its number.
     var path: u128 = 0
     for step in types.types(end.path) { path = Abodes.pushed(path, step) }

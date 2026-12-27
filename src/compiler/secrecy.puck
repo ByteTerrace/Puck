@@ -52,15 +52,15 @@ positional fn callee(m: &Pir.Module, rows: [u32], symbol: u32) -> Callee {
     // The code of this one is in another image. What it takes and gives stands in the interface of its module.
     let one = m.externals.get(i64(row) - m.functions.count - 1) else { return Callee() }
     return Callee(
-      params = one.params.each(m.params.used()),
-      outcomes = one.outcomes.each(m.outcomes.used()),
+      params = (one.params.view(m.params.used()) else []),
+      outcomes = (one.outcomes.view(m.outcomes.used()) else []),
       is_known = true,
     )
   }
   let own = m.functions.get(i64(row) - 1) else { return Callee() }
   return Callee(
-    params = own.params.each(m.params.used()),
-    outcomes = own.gives.each(m.outcomes.used()),
+    params = (own.params.view(m.params.used()) else []),
+    outcomes = (own.gives.view(m.outcomes.used()) else []),
     is_known = true,
   )
 }

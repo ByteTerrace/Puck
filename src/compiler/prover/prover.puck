@@ -144,7 +144,7 @@ export positional fn walk(
     return
   }
   // What the function asks of a call holds for every one.
-  for claim in f.claims.each(k.heads.claims) {
+  for claim in (f.claims.view(k.heads.claims) else []) {
     if claim.of_result { continue }
     let s = stack(Relations.Sum)
     if Sayings.given_sum(&k, claim, nowhere, &s) { k.r.learn(&s) }
@@ -231,7 +231,7 @@ positional fn shows(k: &Proof.Knowledge, to: &Proven.Facts) {
 // Whether what the function asks of a call contradicts itself: one of its facts is the opposite of what the others say.
 positional fn is_void(k: &Proof.Knowledge) -> bool {
   if k.r.is_idle { return true }
-  for claim in k.f.claims.each(k.heads.claims) {
+  for claim in (k.f.claims.view(k.heads.claims) else []) {
     if claim.of_result { continue }
     let s = stack(Relations.Sum)
     if not Sayings.given_sum(&k, claim, nowhere, &s) { continue }
@@ -524,7 +524,7 @@ positional fn choose(k: &Proof.Knowledge, at: u32, own: Core.Step) -> u32 depth 
   Meetings.begin_open(&k, at)
   let known = k.r.mark()
   let held = k.c.mark()
-  let rows = Spans.Span(at = own.number, count = own.other).of(k.body.ways) else []
+  let rows = Spans.Span(at = own.number, count = own.other).view(k.body.ways) else []
   var region = own.region
   while region != 0 bound greatest(u32) {
     Premises.chosen(&k, asked, rows, region)
@@ -607,8 +607,8 @@ positional fn walks(
     Recurrences.guesses(&k, at, end, own, guessed, first)
     found = Proof.Found(
       step = at,
-      moving = Spans.since(at = first, end = k.moving.count),
-      guesses = Spans.since(at = guessed, end = k.guesses.count),
+      moving = Spans.between(at = first, end = k.moving.count),
+      guesses = Spans.between(at = guessed, end = k.guesses.count),
     )
     found.is_settled = tries(&k, at, end, own, found, known, held)
     k.room.push(&k.found, found)

@@ -174,7 +174,7 @@ export positional fn brings(w: &Weaving.Loom) {
     // All that belong to one construct, side by side.
     let from = w.values.count
     for other in found.used() { if other.of == one.of { w.l.c.room.push(&w.values, other.v) } }
-    w.brought[one.of] = Spans.since(at = from, end = w.values.count) else { return }
+    w.brought[one.of] = Spans.between(at = from, end = w.values.count) else { return }
   }
 }
 
@@ -410,7 +410,9 @@ export positional fn test_of(w: &Weaving.Loom, own: Core.Step) -> u32 {
   let other = w.l.body.regions[first.beside] else { return nowhere }
   let on = w.l.body.step(first.first)
   let off = w.l.body.step(other.first)
-  if on.op != .leave or on.to != at or off.op != .leave or off.to != Weaving.region(&w, own.region).owner { return nowhere }
+  if on.op != .leave or on.to != at or off.op != .leave or off.to != Weaving.region(&w, own.region).owner {
+    return nowhere
+  }
   return if Weaving.is_reached(&w, first.first) and Weaving.is_reached(&w, other.first) then at else nowhere
 }
 

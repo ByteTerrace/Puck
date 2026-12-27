@@ -302,6 +302,16 @@ positional fn act(p: &Router, player: u32 in 0..people) {
   if some & bit(.trade) != 0 { p.trade(player) }
 }
 
+/// Does what [player] asked of the parts by the own controls until [now], as [told_of] does, and forgets the rest: for
+/// a program that answers no command. To tell them takes most of the time of [told_of].
+export positional fn come(p: &Router, player: u32 in 0..people, now: u32) {
+  let own = &p.own[player]
+  own.reader.come(binds = p.binds, now = now)
+  p.act(player)
+  own.reader.begin_anew()
+  own.pressed = 0
+}
+
 /// Returns what [player] wants by the own controls for a turn from [from] on that took [span] microseconds. The program
 /// reads the commands from it that it [answers].
 export fn told_of(
@@ -530,6 +540,24 @@ example {
   p.takes(player = 2, control = 268, down = true, time = 200000)
   let given = p.told_of(player = 2, from = 200000, span = 500000)
   given.on == bit(.arrange) and given.began == bit(.arrange) and p.holder(0).id == chat_id
+}
+
+// Who answers nothing has the parts act all the same, and nothing that came before is told later.
+example {
+  let p = stack(Router)
+  begin(p = &p)
+  p.answers(bit(.arrange) | bit(.mute))
+  p.takes(player = 0, control = 261, down = true, time = 0)
+      and p.takes(player = 0, control = 261, down = false, time = 9)
+  p.press(id = mouse, down = true, window = screen, point = (610, 210))
+  p.press(id = mouse, down = false, window = screen, point = (610, 210))
+  p.come(0, 20)
+  p.told_of(player = 0, from = 20, span = 10) == Bindings.Given()
+  // The hold acts once its time is over, though no control has changed since.
+  p.takes(player = 2, control = 268, down = true, time = 100)
+  p.come(2, 600000)
+  p.told_of(player = 2, from = 600000, span = 10).on == bit(.arrange)
+  p.told_of(player = 2, from = 600010, span = 10).began == 0
 }
 
 // Whatever shows the picture of another program gets nothing unless the player opened it. A part that goes gives the

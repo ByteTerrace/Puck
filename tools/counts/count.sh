@@ -61,7 +61,7 @@ seeds() {
   done
   # Windows writes over no program that runs, but lets it have another name.
   [ ! -f bootstrap/seed/puckc.exe ] || mv bootstrap/seed/puckc.exe $o/old-puckc-$(date +%s).exe
-  cp $o/bin/seed-win bootstrap/seed/puckc.exe; cp $o/bin/seed-linux bootstrap/seed/puckc; chmod +x bootstrap/seed/puckc
+  cp $o/bin/seed-win bootstrap/seed/puckc.exe; cp $o/bin/seed-linux bootstrap/seed/puckc; chmod +x bootstrap/seed/puckc; chmod -x bootstrap/seed/puckc.exe
   sha256sum bootstrap/seed/puckc bootstrap/seed/puckc.exe
 }
 linked() { [ -f $o/bin/make$exe ] || { seeded make $selfmaking; echo "linked: make"; }; }

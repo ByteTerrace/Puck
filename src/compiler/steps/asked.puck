@@ -287,7 +287,7 @@ positional fn claimed(w: &Weaving.Loom, at: u32, own: Core.Step) -> u32 {
   let all = stack(Lists.List(Counting.Counted))
   var plus = claim.plus
   var nth: u32 = 0
-  for term in claim.terms.each(l.heads.terms) {
+  for term in (claim.terms.view(l.heads.terms) else []) {
     let v = l.body.read(own, nth)
     wrap(nth += 1)
     if v != nowhere {

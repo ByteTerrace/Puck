@@ -1,5 +1,5 @@
-/// Cards: a stage of a module of PIR (`spec/pir.md` §6) becomes SPIR-V. Every call is laid in place, since drivers
-/// have lost devices over calls, so that one function is left.
+/// Cards: a stage of a module of PIR (`spec/pir.md` §6) becomes SPIR-V. Every call is laid in place, since drivers have
+/// lost devices over calls, so that one function is left.
 ///
 /// The steps are taken in the order of the text, and a region or a call is what is open meanwhile: nothing here calls
 /// itself, however deep a shader goes.
@@ -706,9 +706,7 @@ const built_ins: [BuiltIn] = [
 // Holds that a value of [type] can cross from one stage to another or from a push block.
 positional fn crosses(w: &Work, type: Pir.Type) {
   if type.kind != .i32 and type.kind != .u32 and type.kind != .float32 {
-    w.graph.refuse(
-      "needs 32-bit inputs, outputs and push block members. Use `u32`.",
-    )
+    w.graph.refuse("needs 32-bit inputs, outputs and push block members. Use `u32`.")
   }
 }
 
@@ -727,7 +725,7 @@ positional fn take_inputs(w: &Work, m: &Pir.Module, f: Pir.Function) {
   w.outside.local = f.local
   for p in m.pushes.used() {
     if f.push == 0 or p.name != f.push { continue }
-    let members = p.members.of(m.members.used()) else { w.lose() return }
+    let members = p.members.view(m.members.used()) else { w.lose() return }
     for i in 0..length(members) {
       w.crosses(members[i].type)
       g.supply.push(&w.outside.members, members[i])
@@ -805,7 +803,7 @@ positional fn tell(told: &Texts.Writer, w: &Work, name: [u8], code: [u8], why: [
   if let step = w.body.steps[w.at] {
     if step.results.count > 0 {
       if let value = w.body.values[step.results.at] {
-        if let own = value.name.of(w.body.names) {
+        if let own = value.name.view(w.body.names) {
           CardRules.say(&told, ", at result `%")
           CardRules.say(&told, own)
           CardRules.say(&told, "`,")
@@ -904,13 +902,7 @@ positional fn made_graph(
   }
   for p in of.pushes.used() {
     if f.push != 0 and p.name == f.push and p.size > most_push {
-      tell(
-        &told,
-        &w,
-        entry,
-        "FRM03",
-        "reads more than 128 bytes of push data. Reduce the push block to 128 bytes.",
-      )
+      tell(&told, &w, entry, "FRM03", "reads more than 128 bytes of push data. Reduce the push block to 128 bytes.")
       return none
     }
   }

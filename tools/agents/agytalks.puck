@@ -171,6 +171,7 @@ positional fn refusal_of(v: Json.Value, spare: &Supplies.Supply) -> [u8] {
 
 const made: [u8] = "{\"jsonrpc\":\"2.0\",\"result\":{\"sessionId\":\"s\",\"configOptions\":[{\"id\":\"mode\",\"currentValue\":\"default\",\"options\":[{\"value\":\"default\"},{\"value\":\"accept-edits\"},{\"value\":\"auto\"},{\"value\":\"plan\"}]}]},\"id\":2}"
 const works: [u8] = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"tool_call\",\"kind\":\"execute\",\"title\":\"ls\"}}}"
+const says: [u8] = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"done\"}}}}"
 const asks: [u8] = "{\"jsonrpc\":\"2.0\",\"method\":\"session/request_permission\",\"params\":{\"sessionId\":\"s\",\"options\":[{\"optionId\":\"a\",\"kind\":\"allow_once\"},{\"optionId\":\"n\",\"kind\":\"reject_once\"}]},\"id\":9}"
 
 example {
@@ -202,6 +203,7 @@ example {
   talk.waits and not talk.is_over()
   hear(&talk, Json.look(works), &talk.more)
   talk.taken.used() == stack([0u32, 1]) and not talk.is_over()
+  hear(&talk, Json.look(says), &talk.more)
   hear(&talk, Json.look("{\"jsonrpc\":\"2.0\",\"result\":{\"stopReason\":\"end_turn\"},\"id\":7}"), &talk.more)
   talk.is_over() and talk.reading.is_good and not talk.more.short
 }

@@ -412,14 +412,14 @@ export positional fn heads(m: &Module, others: &[Shown]) -> Heads {
 
 /// The numbers of the constant [own], one for each lane of each single value of its elements.
 export positional fn numbers_of(h: &Heads, own: Constant) -> [Edges.End] {
-  if own.there == greatest(u32) { return own.numbers.of(h.numbers) else [] }
+  if own.there == greatest(u32) { return own.numbers.view(h.numbers) else [] }
   let others = h.others
   for k in 0..length(others) {
     let one = &others[k]
     if one.own != own.home and one.name != own.home { continue }
     let m = &one.module[0] else { return [] }
     let there = m.constants.get(own.there) else own
-    return there.numbers.of(m.numbers.used()) else []
+    return there.numbers.view(m.numbers.used()) else []
   }
   return []
 }

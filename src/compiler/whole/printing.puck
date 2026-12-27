@@ -47,6 +47,7 @@ export struct Press {
   windows: bool
   who: Resources.Identity  /// What a file for Windows says of itself. Set it before [made]; all empty says nothing.
   is_wide: bool
+  roots: [[u8]] = []       /// Functions that have code beside those that the first one reaches. Set it before [link_up].
 }
 
 /// Opens [p] for programs of the target [which]. Returns `false` if the system gives no memory.
@@ -103,9 +104,10 @@ export positional fn link_up(
   l.first = Merged.symbol_in(&l.room, &m, begins)
   l.prepare(&m)
   if p.is_wide { guarded(&p, &m) }
-  let first = stack([u32; 1])
-  first[0] = start
-  if not Placing.link(&l, &m, first, p.is_wide, &p.linked, &cache, &told, &by) { return false }
+  let first = stack(Lists.List(u32))
+  l.room.push(&first, start)
+  for name in p.roots { l.room.push(&first, Merged.symbol_in(&l.room, &m, name)) }
+  if not Placing.link(&l, &m, first.used(), p.is_wide, &p.linked, &cache, &told, &by) { return false }
   // Nothing of the program goes out before its bytes hold what was declared.
   if not Inspecting.linked(&s, &o, &v, &m, &p.linked, &l.scratch) { return false }
   return Binaries.fill(&l.room, &m, &p.linked, p.windows, false, &image, &told)
@@ -157,7 +159,7 @@ positional fn guarded(p: &Press, m: &Pir.Module) {
     if was or symbol == behind { continue }
     plain[symbol] = true else { break }
     let f = m.functions.get(wrap((rows[symbol] else 0) - 1)) else { continue }
-    for step in f.steps.each(m.steps.used()) { if step.op == .call { room.push(&open, step.symbol) } }
+    for step in (f.steps.view(m.steps.used()) else []) { if step.op == .call { room.push(&open, step.symbol) } }
   }
   l.plain = plain
 }

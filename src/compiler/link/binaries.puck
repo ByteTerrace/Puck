@@ -127,7 +127,7 @@ export struct Image {
 
 /// Returns the text that [span] names, or an empty one if it leaves the pool.
 export fn text(of: &Image, span: Spans.Span) -> [u8] {
-  return span.of(of.texts) else ""
+  return span.view(of.texts) else ""
 }
 
 // ---- What is not known before it is written
@@ -261,9 +261,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
       told.write(library)
       told.write("` `")
       told.write(symbol)
-      told.write(
-        "` needs printable ASCII names without spaces and an optional version like `GLIBC_2.34`",
-      )
+      told.write("` needs printable ASCII names without spaces and an optional version like `GLIBC_2.34`")
       return false
     }
     // A program names few libraries.

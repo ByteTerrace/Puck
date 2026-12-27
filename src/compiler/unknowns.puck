@@ -57,10 +57,10 @@ export positional fn word(
   for one in of { c.room.push_all(&u.keys, [one.word.count, u8(one.kind)]) }
   let says = sat(u.keys.count - at)
   for one in of { for k in 0..one.word.count { c.room.push(&u.keys, Circuits.at(&c, one.word, k)) } }
-  let key = Spans.since(at = at, end = u.keys.count)
+  let key = Spans.between(at = at, end = u.keys.count)
   let all = u.keys.used()
   for had in u.all.used() {
-    if had.says == says and had.key.count == key.count and had.key.each(all) == key.each(all) {
+    if had.says == says and had.key.count == key.count and (had.key.view(all) else []) == (key.view(all) else []) {
       u.keys.truncate(at)
       return had.gives
     }

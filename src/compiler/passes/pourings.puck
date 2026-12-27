@@ -6,10 +6,9 @@
 ///
 /// **Where a value stands**: in the innermost region that holds all of its uses, right in front of the first. If a loop
 /// is between that and the operands it goes in front of the loop (Click, Global Code Motion and Global Value Numbering,
-/// 1995). So it is worked out where it is needed and no more often, and holds a register for as short as that goes.
-/// A buffer of the frame is such a value too, so its room is cleared on the way that uses it alone.
-/// Who made a value stands in front of who reads it in the list of nodes, so one way from the last to the first knows
-/// all uses of each.
+/// 1995). So it is worked out where it is needed and no more often, and holds a register for as short as that goes. A
+/// buffer of the frame is such a value too, so its room is cleared on the way that uses it alone. Who made a value
+/// stands in front of who reads it in the list of nodes, so one way from the last to the first knows all uses of each.
 ///
 /// The cost is a visit for each value and each use, and a way up through the regions between them.
 module Pourings
@@ -359,7 +358,7 @@ positional fn fresh(p: &Pools.Pool, to: &Rows, type: Pir.Type, step: u32, r: u32
     p.room.push_all(&to.names, "v..")
     p.room.push_number(&to.names, at)
   }
-  let span = Spans.since(at = first, end = to.names.count)
+  let span = Spans.between(at = first, end = to.names.count)
   p.room.push(&to.values, Pir.Value(type = type, name = span, step = step, region = r))
   return at
 }
@@ -401,7 +400,7 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
     if not is_within(&p, q.place[n] else 0, one.home) and not fits(&p, one) { row.mode = .wrap }
   }
   if one.extra.count != 0 {
-    row.extra = p.room.put_all(&to.numbers, Spans.each(span = one.extra, items = p.numbers.used()))
+    row.extra = p.room.put_all(&to.numbers, Spans.view(span = one.extra, items = p.numbers.used()) else [])
   }
   row.operands.at = to.operands.count
   if is.is_pair {
@@ -410,7 +409,7 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
   } else {
     for kid in p.listed(one.kids) { operand(&p, &q, &to, kid) }
   }
-  row.operands = Spans.since(at = row.operands.at, end = to.operands.count)
+  row.operands = Spans.between(at = row.operands.at, end = to.operands.count)
   row.results.at = to.values.count
   value(&p, &q, &to, n, here, r, "")
   if one.op.has_carry() {
@@ -421,7 +420,7 @@ positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
       let _ = fresh(&p, &to, Pir.single(kind = .bool), here, r, "")
     }
   }
-  row.results = Spans.since(at = row.results.at, end = to.values.count)
+  row.results = Spans.between(at = row.results.at, end = to.values.count)
   p.room.push(&to.steps, row)
 }
 
@@ -466,10 +465,10 @@ positional fn writes(
     let n = p.listed(region.params)[k] else { break }
     if not is_whole and not (q.is_live[n] else false) { continue }
     let had = (body.values[k] else Pir.Value()).name
-    value(&p, &q, &to, n, nowhere, mine, if is_whole then Spans.each(span = had, items = body.names) else "")
+    value(&p, &q, &to, n, nowhere, mine, if is_whole then (Spans.view(span = had, items = body.names) else []) else "")
   }
   if let row = &to.regions.used()[mine] {
-    row.params = Spans.since(at = first, end = to.values.count)
+    row.params = Spans.between(at = first, end = to.values.count)
     row.first = to.steps.count
   }
   if is_whole {
@@ -499,7 +498,7 @@ positional fn writes(
     operand(&p, &q, &to, region.until)
     row.traits = .optional
   }
-  row.operands = Spans.since(at = row.operands.at, end = to.operands.count)
+  row.operands = Spans.between(at = row.operands.at, end = to.operands.count)
   p.room.push(&to.steps, row)
   if let ended = &to.regions.used()[mine] { ended.end = to.steps.count }
 }
@@ -517,7 +516,8 @@ positional fn item(
   let first = to.regions.count
   writes(&p, &q, &body, &to, one.side, here, r) else { q.is_lost = true }
   var second: u32 = 0
-  if one.other != nowhere and ((to.steps.get(here) else Pir.Step()).results.count != 0 or p.region(one.other).first != nowhere) {
+  if one.other != nowhere
+      and ((to.steps.get(here) else Pir.Step()).results.count != 0 or p.region(one.other).first != nowhere) {
     second = to.regions.count
     writes(&p, &q, &body, &to, one.other, here, r) else { q.is_lost = true }
   }
@@ -540,14 +540,14 @@ positional fn plain(p: &Pools.Pool, q: &Pour, to: &Rows, one: Pools.Item, r: u32
     if is_loop and not is_given(&p, &q, one, k) { continue }
     operand(&p, &q, &to, p.listed(one.reads)[k] else 0)
   }
-  row.operands = Spans.since(at = row.operands.at, end = to.operands.count)
+  row.operands = Spans.between(at = row.operands.at, end = to.operands.count)
   row.results.at = to.values.count
   let is_plain = one.side == nowhere
   for k in 0..one.gives.count {
     if not is_plain and not is_given(&p, &q, one, k) { continue }
     value(&p, &q, &to, p.listed(one.gives)[k] else 0, here, r, "")
   }
-  row.results = Spans.since(at = row.results.at, end = to.values.count)
+  row.results = Spans.between(at = row.results.at, end = to.values.count)
   let region = p.region(one.side)
   if is_loop and row.traits & .indexed != .none {
     let counter = p.listed(region.params)[0] else 0

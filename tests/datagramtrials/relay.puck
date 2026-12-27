@@ -1,0 +1,122 @@
+/// Has the relay for a page ([DatagramServing]) carry datagrams both ways, over a WebSocket of its own on 127.0.0.1 and
+/// UDP at the ports 18746 and 18747, and holds that each of them wakes it: a relay that waits on one end alone lets
+/// what comes at the other lie for as long as it waits.
+raw module RelayTrial takes Arenas, Bytes, Console, Cpu, DatagramServing, Disk, Environment, Faults, Gates, HttpConnections, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
+import Console
+import DatagramServing
+import HttpConnections
+import Lists
+import Os
+import Program
+import Supplies
+import SystemErrors
+import Udp
+
+const relay_port: u32 = 18746
+const peer_port: u32 = 18747
+const localhost: u32 = 0x7F000001
+
+// How often a datagram goes, and how long (ns) more than half of them may take. A wait of 2 ms that a datagram does not
+// end lasts 2 ms on Linux and up to 15 on Windows, so half of what comes would lie for longer than this.
+const rounds: u32 = 101
+const soon: u64 = 500000
+
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 20) }
+
+fn command(start: ptr) -> u32 {
+  let p = stack(Program.Program)
+  if not p.open(start, stack(SystemErrors.Failure)) { return p.end(1) }
+  let here = stack(Udp.socket_address(address = Udp.loopback_address, port = peer_port))
+  let peer = Os.open_datagrams(at = address(here))
+  let door = HttpConnections.listen(localhost, 0) else HttpConnections.Listener(socket = 0, port = 0)
+  if peer == 0 or door.socket == 0 or not Os.thread(start = address(serve), given = ptr(door.socket), stack = 1 << 20) {
+    Console.write("The ports on 127.0.0.1 are not free.\n")
+    return p.end(1)
+  }
+  let quick = carried(&p.room, door.port, peer) else {
+    Console.write("A datagram did not come through the relay, or another one did.\n")
+    return p.end(1)
+  }
+  Console.write(p.room.joined([
+    p.room.decimal(quick),
+    " of ",
+    p.room.decimal(rounds),
+    " datagrams came through at once.\n"
+  ]))
+  return p.end(if quick > rounds / 2 then 0 else 1)
+}
+
+fn serve(door: ptr) -> u32 {
+  HttpConnections.serve_connections(u64(door), address(converse), 1 << 21)
+  return 0
+}
+
+fn converse(given: ptr) -> u32 {
+  let p = stack(Program.Program)
+  let c = stack(HttpConnections.Connection)
+  let h = stack(HttpConnections.Head)
+  c.use_socket(u64(given))
+  let room = &stack([u8; 65536])
+  let arena = stack(Arenas.Arena)
+  arena.over(&room)
+  let more = stack(Supplies.Supply)
+  more.open(&arena.source)
+  if c.read_head(&more, &h) == .none { let _ = DatagramServing.serve(&c, &h) }
+  c.close()
+  return 0
+}
+
+// Reads the next [to] of what comes over the WebSocket.
+positional fn take(c: &HttpConnections.Connection, to: &[u8]) -> bool {
+  var at: u64 = 0
+  while at < length(to) bound greatest(u32) {
+    let part = c.read_body_part(length(to) - at) else { return false }
+    for i in 0..length(part) { if at + i < length(to) { to[at + i] = part[i] } }
+    sat(at += length(part))
+  }
+  return true
+}
+
+// Sends a datagram to the relay from UDP, and one back from the page. Returns how many of the first came at once, or
+// `none` if one is missing or wrong.
+positional fn carried(room: &Supplies.Supply, port: u32 in 0..=65535, peer: u64) -> u32? {
+  let c = stack(HttpConnections.Connection)
+  if not c.connect(localhost, port) { return none }
+  let host = room.joined(["127.0.0.1:", room.decimal(port)])
+  let is_sent = c.send(room.joined([
+    "GET /datagrams?port=",
+    room.decimal(relay_port),
+    "&near HTTP/1.1\r\nHost: ",
+    host,
+    "\r\nOrigin: http://",
+    host,
+    "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n",
+    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+  ]))
+  let h = stack(HttpConnections.Head)
+  if not is_sent or c.read_head(&room, &h) != .none or h.status != 101 { return none }
+  let there = stack(Udp.socket_address(address = Udp.loopback_address, port = relay_port))
+  let from = stack(16)
+  let back = stack([u8; 16])
+  var quick: u32 = 0
+  for i in 0..rounds {
+    // By then the relay waits.
+    Os.sleep_ms(milliseconds = 3)
+    let began = Os.now_ns()
+    Os.send_datagram(s = peer, to = address(there), bytes = stack([u8(i)]))
+    // The front of a frame with 7 bytes, the address and the port of the peer, and what it sent.
+    let frame = stack([u8; 9])
+    if not take(&c, &frame) or frame[0] != 0x82 or frame[1] != 7 or frame[8] != i { return none }
+    if sat(Os.now_ns() - began) < soon { sat(quick += 1) }
+    // The same back, with a mask that changes nothing.
+    let reply = stack([u8; 13])
+    reply[0] = 0x82
+    reply[1] = 0x87
+    for k in 0..7 { reply[6 + k] = frame[2 + k] }
+    if not c.send(reply) { return none }
+    let is_there = Os.poll(s = peer, sends = false, milliseconds = 1000) else false
+    if not is_there or Os.receive_datagram(s = peer, from = from, to = back) != 1 or back[0] != i { return none }
+  }
+  c.close()
+  return quick
+}

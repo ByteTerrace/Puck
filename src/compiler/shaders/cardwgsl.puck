@@ -501,7 +501,7 @@ positional fn arrive(w: &Writer, g: &CardCode.Graph, from: u32, to: u32) {
   let first = w.names
   for is_second in stack([false, true]) {
     var name = first
-    for p in block.phis.each(g.phis.used()) {
+    for p in (block.phis.view(g.phis.used()) else []) {
       if p.from.x != from and p.from.y != from { continue }
       let value = if p.from.x == from then p.values.x else p.values.y
       for k in 0..lanes_of(g.type_of(p.out)) {
@@ -538,7 +538,7 @@ positional fn go_on(w: &Writer, g: &CardCode.Graph, from: u32, to: u32) {
 
 positional fn block(w: &Writer, g: &CardCode.Graph, o: &CardWords.Outside, number: u32) {
   let b = g.blocks.get(number) else { g.refuse(astray) return }
-  for n in b.nodes.each(g.nodes.used()) { node(&w, &g, &o, n) }
+  for n in (b.nodes.view(g.nodes.used()) else []) { node(&w, &g, &o, n) }
   if b.exit == .leave {
     say(&w, if o.stage == .compute then "return;\n" else "return out;\n")
     return
@@ -601,16 +601,16 @@ positional fn find_far(w: &Writer, g: &CardCode.Graph) {
   for k in 0..g.blocks.count {
     let b = g.blocks.get(k) else { break }
     w.supply.push(&w.is_met, 0)
-    for p in b.phis.each(g.phis.used()) { let _ = w.crosses.set(index = p.out, item = 1) }
-    for n in b.nodes.each(g.nodes.used()) { let _ = w.homes.set(index = n.out, item = k) }
+    for p in (b.phis.view(g.phis.used()) else []) { let _ = w.crosses.set(index = p.out, item = 1) }
+    for n in (b.nodes.view(g.nodes.used()) else []) { let _ = w.homes.set(index = n.out, item = k) }
   }
   for k in 0..g.blocks.count {
     let b = g.blocks.get(k) else { break }
-    for n in b.nodes.each(g.nodes.used()) {
+    for n in (b.nodes.view(g.nodes.used()) else []) {
       for i in 0..n.count { read_at(&w, &g, CardCode.nth(n.arguments, i), k) }
     }
     if b.exit == .branch { read_at(&w, &g, b.condition, k) }
-    for p in b.phis.each(g.phis.used()) {
+    for p in (b.phis.view(g.phis.used()) else []) {
       read_at(&w, &g, p.values.x, p.from.x)
       read_at(&w, &g, p.values.y, p.from.y)
     }

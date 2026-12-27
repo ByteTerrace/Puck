@@ -52,13 +52,7 @@ positional fn forget(k: &Known) {
 }
 
 /// The ways to the places of which the source at [path] in memory of [type] may be a copy, and first that itself.
-export positional fn copies(
-  k: &Known,
-  types: &Types.Table,
-  facts: &Summaries.Shapes,
-  type: u32,
-  path: u128,
-) -> [u128] {
+export positional fn copies(k: &Known, types: &Types.Table, facts: &Summaries.Shapes, type: u32, path: u128) -> [u128] {
   if let had = known(&k, &facts, type, path, .copies) { return had }
   let all = stack(Lists.List(u128))
   k.room.push(&all, path)
@@ -73,13 +67,7 @@ export positional fn copies(
 }
 
 /// The ways to the sources from which the memory that lies behind the view at [path] in memory of [type] may be.
-export positional fn givers(
-  k: &Known,
-  types: &Types.Table,
-  facts: &Summaries.Shapes,
-  type: u32,
-  path: u128,
-) -> [u128] {
+export positional fn givers(k: &Known, types: &Types.Table, facts: &Summaries.Shapes, type: u32, path: u128) -> [u128] {
   if let had = known(&k, &facts, type, path, .givers) { return had }
   let taken = stack(Lists.List(u128))
   for one in views(&k, &types, &facts, type, path) { along_facts(&k, &types, &facts, type, one, .taken, &taken) }
@@ -91,13 +79,7 @@ export positional fn givers(
 }
 
 /// The ways to the views that the one at [path] in memory of [type] may have been read from, and first that itself.
-export positional fn views(
-  k: &Known,
-  types: &Types.Table,
-  facts: &Summaries.Shapes,
-  type: u32,
-  path: u128,
-) -> [u128] {
+export positional fn views(k: &Known, types: &Types.Table, facts: &Summaries.Shapes, type: u32, path: u128) -> [u128] {
   if let had = known(&k, &facts, type, path, .views) { return had }
   let all = stack(Lists.List(u128))
   k.room.push(&all, path)
@@ -158,7 +140,7 @@ positional fn known(k: &Known, facts: &Summaries.Shapes, type: u32, path: u128, 
     hash = (seed) { of_row(type, path, which, seed) },
     same = (n) { is_row(rows[n] else Row(), type, path, which) },
   ) else { return none }
-  return (rows[at] else Row()).ways.of(k.ways.used()) else []
+  return (rows[at] else Row()).ways.view(k.ways.used()) else []
 }
 
 positional fn is_row(one: Row, type: u32, path: u128, which: Which) -> bool {

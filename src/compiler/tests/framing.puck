@@ -86,7 +86,7 @@ export positional fn read_back(i: &Domains.Inputs, r: &Supplies.Supply, frame: [
     } else {
       r.push(&to.numbers, read_number(frame, one.at, one.kind))
     }
-    r.push(&to.runs, Spans.since(at = at, end = to.numbers.count))
+    r.push(&to.runs, Spans.between(at = at, end = to.numbers.count))
   }
   for k in 0..i.items.count {
     if Domains.is_there(&i, &to, k) { continue }

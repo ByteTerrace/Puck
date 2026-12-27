@@ -2,10 +2,10 @@
 /// frame, the calls, and for each instruction a few of A64. One walk over the instructions and a second over those that
 /// are cold, so it takes time in proportion to their number.
 ///
-/// The frame (`spec/arm64.md` §2): its record, the frame pointer of the caller and the return address, is its lowest
-/// 16 bytes and `x29` points there. Above it lie the registers of the caller that the function uses, the slots of
-/// values and the buffers. The stack pointer is a multiple of 16 always and nothing lies below it: a call that hands
-/// over more than the registers take moves it down for as long as the call lasts.
+/// The frame (`spec/arm64.md` §2): its record, the frame pointer of the caller and the return address, is its lowest 16
+/// bytes and `x29` points there. Above it lie the registers of the caller that the function uses, the slots of values
+/// and the buffers. The stack pointer is a multiple of 16 always and nothing lies below it: a call that hands over more
+/// than the registers take moves it down for as long as the call lasts.
 ///
 /// No jump and no address here goes by the data of an instruction but those of a division, which takes no secret
 /// (`spec/secrets.md` §2): what chooses is a `csel`, and what repeats turns as often for every number.
@@ -234,7 +234,7 @@ positional fn resume(w: &ArmPlaces.Work) {
 // ---- Calls
 
 positional fn places_of(s: &Leaves.Work, span: Spans.Span) -> [Operations.Place] {
-  return span.of(s.code.places.used()) else []
+  return span.view(s.code.places.used()) else []
 }
 
 // Gives the definitions [defs] what a convention has at [places]: registers, or words on the stack from [base] and
@@ -1235,12 +1235,14 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       w.close_vector(d, r)
     }
     vector, vector_unary, vector_immediate, vector_choose, broadcast, lane_get, lanes_build, top_bits, bytes_pack,
-    lane_scatter, to_vector, from_vector {
+        lane_scatter, to_vector, from_vector {
       ArmLanes.instruction(&w, &s, i)
     }
     sha { ArmHashes.instruction(&w, &s, i) }
     // Only x86-64 has these.
-    vector_table, vector_pack, vector_order, vector_beside, mask_compare, mask_choose, mask_load, mask_store { w.refused = true }
+    vector_table, vector_pack, vector_order, vector_beside, mask_compare, mask_choose, mask_load, mask_store {
+      w.refused = true
+    }
   }
 }
 

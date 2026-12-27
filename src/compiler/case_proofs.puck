@@ -176,11 +176,11 @@ positional fn joined(c: &Solver.Clauses, w: &Work, all: [u32], clauses: u32) -> 
     let from = Spans.Span(at = wrap(at + 1), count = all[at] else 0)
     at = wrap(at + 1 + from.count)
     hints.clear()
-    for one in from.each(all) {
+    for one in (from.view(all) else []) {
       if one < clauses { c.room.push(&hints, one) }
       if one >= begins { c.room.push(&hints, wrap(w.first + before + (one - begins))) }
     }
-    last = add(&c, &w, said.each(all), hints.used())
+    last = add(&c, &w, said.view(all) else [], hints.used())
     if last == nowhere { return nowhere }
   }
   return last
@@ -203,8 +203,8 @@ positional fn add(c: &Solver.Clauses, w: &Work, bits: [u32], hints: [u32]) -> u3
   for hint in hints {
     if is_shown { break }
     let later = w.added.get(i64(hint) - w.first) else Spans.Span()
-    let known = if hint < w.first then (c.all.get(hint) else Spans.Span()).each(c.bits.used())
-        else later.each(w.proof.used())
+    let known = if hint < w.first then ((c.all.get(hint) else Spans.Span()).view(c.bits.used()) else [])
+        else (later.view(w.proof.used()) else [])
     var left: u32 = 0
     var open: u32 = 0
     var is_met = false
@@ -265,7 +265,9 @@ property(seed: u64, count: u32 in 20..=60, quick: u64 in 0..=40, most: u64 in 0.
   ])
   let has_any = any(for choice in 0u32..256 {
     all(for one in c.all.used() {
-      any(for bit in one.each(c.bits.used()) { ((choice >> (((bit >> 1) - 1) & 31)) & 1 == 1) == (bit & 1 == 0) })
+      any(for bit in (one.view(c.bits.used()) else []) {
+        ((choice >> (((bit >> 1) - 1) & 31)) & 1 == 1) == (bit & 1 == 0)
+      })
     })
   })
   let desk = stack(Arenas.Arena)

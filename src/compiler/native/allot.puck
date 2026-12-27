@@ -4,9 +4,9 @@
 /// round a loop stays in one place and a way of a choice writes its result where it is read (aggressive coalescing,
 /// Chaitin 1981). The stretches of each register that are taken are bits, one for each point, so whether a value fits
 /// is a few words to look at. The values take registers in the order of what it costs to keep them in the frame for
-/// each point that they hold one (the priorities of Chow and Hennessy, TOPLAS 1990). On a processor whose encoder has no
-/// registers of its own a value of the frame is worked on in one that is free there. Where none is, a value that costs
-/// less in the frame than what waits because of it loses its register ([relieve]).
+/// each point that they hold one (the priorities of Chow and Hennessy, TOPLAS 1990). On a processor whose encoder has
+/// no registers of its own a value of the frame is worked on in one that is free there. Where none is, a value that
+/// costs less in the frame than what waits because of it loses its register ([relieve]).
 ///
 /// Which registers there are, and in what order they are tried, the row of the processor says ([Chips]).
 module Allot
@@ -180,8 +180,8 @@ positional fn wishes(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives) {
     let n = agreed[length(agreed) - 1 - at] else { break }
     let i = c.ins.used()[n] else { continue }
     let call = c.calls.get(i.call) else { continue }
-    let arguments = call.arguments.of(c.places.used()) else []
-    let results = call.results.of(c.places.used()) else []
+    let arguments = call.arguments.view(c.places.used()) else []
+    let results = call.results.view(c.places.used()) else []
     let defs = c.defined(i)
     let uses = c.used(i)
     let given = if i.op == .call then results else arguments
@@ -382,7 +382,12 @@ positional fn needed(s: &Scan, c: &Lir.Code, to: &Homes, i: Lir.Ins) -> i32 {
   var made: i32 = 0
   for d in defs { if s.waits(&c, &to, d) { made = sat(made + 1) } }
   // The first operand of a sum goes where the result does, and the second one is read in its slot.
-  let is_sum = i.op == .alu or i.op == .multiply or i.op == .shift or i.op == .extend or i.op == .negate or i.op == .invert
+  let is_sum = i.op == .alu
+      or i.op == .multiply
+      or i.op == .shift
+      or i.op == .extend
+      or i.op == .negate
+      or i.op == .invert
   if is_sum and i.takes == 0 { return made }
   if i.op == .compare and i.takes == 0 { return if s.waits(&c, &to, uses[0] else Lir.Arg()) then 1 else 0 }
   for k in 0..length(uses) {

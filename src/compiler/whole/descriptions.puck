@@ -1,0 +1,289 @@
+/// What the console tells of the worlds that run (`spec/console.md` §1, `describe`): what each exports, with types and
+/// the first sentence of its comment, and which parts its state has. It is all taken from the sources, so whatever a
+/// world exports is told here without a word more. The module is raw because a tree is known by its address.
+raw module Descriptions
+import Arenas
+import Assembling
+import Checkouts
+import Commands
+import Consoles
+import Documents
+import Grammar
+import JsonRooms
+import Lists
+import Shell
+import Sourcing
+import Supplies
+import Texts
+import Worldmaking
+import Worlds
+
+struct World { world: [u8] rate: u32 exports: [Export] state: [Part] }
+
+// What a world exports: a function that a line can ask for, as `form` shows it, or a value that it can read.
+// The types in that are those of [module], so a line writes `Meadow.Sheep(...)` for `Sheep`.
+struct Export { name: [u8] asks: bool module: [u8] form: [u8] says: [u8] = "" }
+
+// An instance of a module in a world, and the fields of its state.
+struct Part { name: [u8] module: [u8] says: [u8] = "" fields: [Field] }
+struct Field { form: [u8] says: [u8] = "" }
+
+// ---- Of which sources the worlds are
+
+/// Writes to [path] that the worlds of a store are those of [paths].
+export positional fn note_sources(m: &Shell.Shell, path: [u8], paths: [Shell.Path]) -> bool {
+  let to = stack(Lists.List(u8))
+  m.room.push_all(&to, m.room.joined(["home ", Checkouts.home(&m), "\n"]))
+  for one in paths { m.room.push_all(&to, m.room.joined(["path ", m.whole(one.text), "\n"])) }
+  return m.write(path, to.used(), false)
+}
+
+/// Reads what [note_sources] wrote. Returns `false` if there is nothing, or if the worlds are of another checkout: that
+/// one has another library, and its own `puckc`.
+export positional fn sources(m: &Shell.Shell, path: [u8], to: &Lists.List(Shell.Path)) -> bool {
+  let r = stack(Texts.Cursor(rest = m.read(path) else ""))
+  if not r.consume_prefix("home ") { return false }
+  if r.read_part('\n') != Checkouts.home(&m) { return false }
+  while r.rest != "" bound 4096 {
+    if not r.consume_prefix("path ") { return false }
+    m.room.push(&to, Shell.Path(text = r.read_part('\n')))
+  }
+  return to.count != 0
+}
+
+/// Reads the program of [paths] into [w], which is open and empty, with the text [more] as one more source. Returns
+/// `false` if a file is missing or something is wrong with it, which the messages of [w] say.
+export positional fn read(m: &Shell.Shell, w: &Worldmaking.Maker, paths: [Shell.Path]) -> bool {
+  let files = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths, &files) { return false }
+  Assembling.add_all(&m, &w, files.used())
+  return Worldmaking.read_all(&w, Commands.deep_crew(&m))
+}
+
+// ---- What they are
+
+/// Writes what [standings] are, or only the world [family] of them, as JSON behind [to]. [path] says of which sources
+/// they are ([sources]). Returns nothing, or why it cannot.
+export positional fn put(
+  m: &Shell.Shell,
+  path: [u8],
+  standings: [Consoles.Standing],
+  family: [u8],
+  to: &Lists.List(u8),
+) -> [u8] {
+  let paths = stack(Lists.List(Shell.Path))
+  if not sources(&m, path, &paths) { return "nothing says of which sources these worlds are" }
+  let w = stack(Worldmaking.Maker)
+  if not Worldmaking.open(&w, &m.system) { return "the system gives no memory" }
+  if not read(&m, &w, paths.used()) {
+    Worldmaking.close(&w)
+    return "the sources of the worlds cannot be read now"
+  }
+  let all = stack(Lists.List(World))
+  let names = stack(Lists.List([u8]))
+  for one in standings {
+    if (family != "" and one.family != family) or any(for had in names.used() { had == one.family }) { continue }
+    m.room.push(&names, one.family)
+    let work = stack(Worlds.Work)
+    if Worldmaking.world_of(&w, one.family, &work) { put_world(&m.room, &w, &work, one, &all) }
+  }
+  let text = JsonRooms.text_of(value = all.used(), indent = 0, more = &m.room) else ""
+  m.room.push_all(&to, text)
+  Worldmaking.close(&w)
+  return if text == "" then "the system gives no memory" else ""
+}
+
+positional fn put_world(
+  r: &Supplies.Supply,
+  w: &Worldmaking.Maker,
+  work: &Worlds.Work,
+  of: Consoles.Standing,
+  to: &Lists.List(World),
+) {
+  let exports = stack(Lists.List(Export))
+  for e in work.world.exports.used() {
+    let known = work.known[e.of.module] else { continue }
+    let unit = w.program.units.get(e.of.module) else { continue }
+    let asks = e.of.is == .function or e.of.is == .script
+    let one = stack(Export(name = r.copy(e.name), asks = asks, module = r.copy(known.name), form = ""))
+    if asks {
+      put_function(&r, unit, name_of(&work, e), &one)
+    } else {
+      put_value(&r, unit, &work.tree, e.at, &one)
+    }
+    r.push(&exports, one)
+  }
+  let parts = stack(Lists.List(Part))
+  for i in work.world.instances.used() {
+    let known = work.known[i.module] else { continue }
+    let unit = w.program.units.get(i.module) else { continue }
+    let one = stack(Part(name = r.copy(i.key), module = r.copy(known.name), fields = []))
+    put_state(&r, unit, &one)
+    r.push(&parts, one)
+  }
+  r.push(&to, World(world = r.copy(of.family), rate = of.rate, exports = exports.used(), state = parts.used()))
+}
+
+/// The name in its module of the function or the script that the world of [work] exports as [export], or nothing.
+export positional fn name_of(work: &Worlds.Work, export: Worlds.Export) -> [u8] {
+  let known = work.known[export.of.module] else { return "" }
+  if export.of.is == .function {
+    let one = known.face.functions[export.of.number] else { return "" }
+    return one.name
+  }
+  if export.of.is != .script { return "" }
+  let one = known.face.scripts[export.of.number] else { return "" }
+  return one.name
+}
+
+/// The names of the passes of the world [family], such as `Meadow.sheep`, in the order in which it draws. [path] says
+/// of which sources it is. There are none if they cannot be read.
+export positional fn passes(m: &Shell.Shell, path: [u8], family: [u8]) -> [Shell.Path] {
+  let paths = stack(Lists.List(Shell.Path))
+  if not sources(&m, path, &paths) { return [] }
+  let w = stack(Worldmaking.Maker)
+  if not Worldmaking.open(&w, &m.system) { return [] }
+  let all = stack(Lists.List(Shell.Path))
+  let work = stack(Worlds.Work)
+  if read(&m, &w, paths.used()) and Worldmaking.world_of(&w, family, &work) {
+    for i in work.world.instances.used() {
+      let unit = w.program.units.get(i.module) else { continue }
+      let tree = &Sourcing.tree_of(unit)[0]
+      for node in unit.node..max(tree.node(unit.node).next, unit.node) {
+        if tree.kind(node) != .Pass { continue }
+        m.room.push(&all, Shell.Path(text = m.room.joined([i.key, ".", tree.declared(node)])))
+      }
+    }
+  }
+  Worldmaking.close(&w)
+  return all.used()
+}
+
+positional fn first_sentence(r: &Supplies.Supply, tree: &Grammar.Tree, item: u32) -> [u8] {
+  return JsonRooms.as_text(Documents.first(Documents.said(&r, &tree, item)), &r)
+}
+
+// The header of a function as whoever asks for it sees it: without the state and without the number of the asker, which
+// the node gives.
+positional fn put_function(r: &Supplies.Supply, unit: Sourcing.Unit, name: [u8], to: &Export) {
+  let tree = &Sourcing.tree_of(unit)[0]
+  for node in unit.node..max(tree.node(unit.node).next, unit.node) {
+    let kind = tree.kind(node)
+    if (kind != .Function and kind != .Script) or tree.declared(node) != name { continue }
+    let all = stack(Lists.List(u8))
+    r.push_all(&all, to.name)
+    r.push(&all, '(')
+    let given = tree.child(node, .Parameters)
+    var one = sat(given + 1)
+    let last = if given == Grammar.nowhere then 0 else tree.node(given).next
+    var is_first = true
+    while one < last bound 4096 {
+      let text = one_line(&r, tree.text_of(one))
+      one = max(tree.node(one).next, sat(one + 1))
+      if Texts.has_word(text, "asker") or Texts.find(text = text, part = ": &") != none { continue }
+      if not is_first { r.push_all(&all, ", ") }
+      is_first = false
+      r.push_all(&all, text)
+    }
+    r.push(&all, ')')
+    // What stands between the parameters and the block, but for a `where`.
+    let block = tree.child(node, .Block)
+    if given != Grammar.nowhere and block != Grammar.nowhere {
+      let rest = Texts.trimmed(tree.tokens.source[tree.span(given).end..tree.span(block).start] else "")
+      if rest != "" { r.push_all(&all, r.joined([" ", one_line(&r, rest)])) }
+    }
+    to.form = JsonRooms.as_text(all.used(), &r)
+    to.says = first_sentence(&r, &tree, node)
+    return
+  }
+}
+
+// A field of a state that a world exports.
+positional fn put_value(
+  r: &Supplies.Supply,
+  unit: Sourcing.Unit,
+  world: &Grammar.Tree,
+  item: u32,
+  to: &Export,
+) {
+  // `export level = Tide.water` names the field last, before a `from`.
+  let text = world.text_of(item)
+  let sign = first_position(for c in text where c == '=') else { return }
+  let behind = Texts.trimmed(text[sign + 1..])
+  let word = Texts.nth_part(behind, ' ', 0)
+  let field = Texts.nth_part(Texts.nth_part(word, '\n', 0), '.', 1)
+  let tree = &Sourcing.tree_of(unit)[0]
+  let state = tree.child(unit.node, .State)
+  if state == Grammar.nowhere { return }
+  var one = sat(state + 1)
+  while one < tree.node(state).next bound 4096 {
+    if tree.kind(one) == .Field and field_name(tree.text_of(one)) == field {
+      to.form = r.joined([to.name, type_of(&r, tree.text_of(one))])
+      to.says = first_sentence(&r, &tree, one)
+      return
+    }
+    one = max(tree.node(one).next, sat(one + 1))
+  }
+}
+
+positional fn put_state(r: &Supplies.Supply, unit: Sourcing.Unit, to: &Part) {
+  let tree = &Sourcing.tree_of(unit)[0]
+  to.says = first_sentence(&r, &tree, unit.node)
+  let state = tree.child(unit.node, .State)
+  if state == Grammar.nowhere { return }
+  let all = stack(Lists.List(Field))
+  var one = sat(state + 1)
+  while one < tree.node(state).next bound 4096 {
+    if tree.kind(one) == .Field {
+      let form = r.joined([field_name(tree.text_of(one)), type_of(&r, tree.text_of(one))])
+      r.push(&all, Field(form = JsonRooms.as_text(form, &r), says = first_sentence(&r, &tree, one)))
+    }
+    one = max(tree.node(one).next, sat(one + 1))
+  }
+  to.fields = all.used()
+}
+
+// The name of the field that [text] declares.
+positional fn field_name(text: [u8]) -> [u8] {
+  let end = first_position(for c in text where c == ':') else { return "" }
+  return Texts.trimmed(text[0..end])
+}
+
+// `: [fixed64; count]` of a field that is declared by [text], without how it begins and what stood there before.
+positional fn type_of(r: &Supplies.Supply, text: [u8]) -> [u8] {
+  let from = first_position(for c in text where c == ':') else { return "" }
+  let rest = text[from..]
+  let end = Texts.find(text = rest, part = " = ") else length(rest)
+  let own = rest[0..end] else rest
+  let cut = Texts.find(text = own, part = " bits ") else length(own)
+  let last = Texts.find(text = own, part = " from ") else length(own)
+  return one_line(&r, own[0..min(cut, last)] else own)
+}
+
+// [text] with one blank in the place of each run of them, and without remarks.
+positional fn one_line(r: &Supplies.Supply, text: [u8]) -> [u8] {
+  let all = stack(Lists.List(u8))
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound 4096 {
+    let line = lines.read_part('\n')
+    let end = Texts.find(text = line, part = "//") else length(line)
+    let own = Texts.trimmed(line[0..end] else line)
+    if own == "" { continue }
+    if all.count != 0 and (all.last() else ' ') != '(' { r.push(&all, ' ') }
+    r.push_all(&all, own)
+  }
+  return all.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let r = stack(Supplies.Supply)
+  r.open(&arena.source)
+  type_of(&r, "height: [fixed64; count] = 0") == ": [fixed64; count]"
+  type_of(&r, "level: fixed64 = 0 from height") == ": fixed64"
+  type_of(&r, "at: Place") == ": Place"
+  type_of(&r, "seen: [u64; 2] bits 100") == ": [u64; 2]"
+  field_name("at: Place") == "at" and field_name("at") == ""
+  one_line(&r, "a: u32,  // the first\n  b: u8") == "a: u32, b: u8"
+}

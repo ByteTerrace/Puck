@@ -67,6 +67,8 @@ export struct Spot {
   at: ptr
   data: u64 = 0        /// Where its cells begin, counted from [at],
   bytes: u64 in 0..=2147479551 = 0  /// and how many bytes they take.
+  constants: u64 = 0   /// Where its constants begin, and how many bytes they take.
+  length: u64 in 0..=2147479551 = 0
 }
 
 /// Whether [host] can run code.
@@ -105,7 +107,13 @@ export positional fn lay(host: Host, image: &Binaries.Image, room: &Supplies.Sup
     return none
   }
   enter(at = host.enter, seat = 0)
-  return Spot(at = at, data = data, bytes = min(u64(image.data), 2147479551))
+  return Spot(
+    at = at,
+    data = data,
+    bytes = min(u64(image.data), 2147479551),
+    constants = code,
+    length = min(length(image.constants), 2147479551),
+  )
 }
 
 /// Has the thread that calls this make the calls of the seat [seat] from here on ([Ended.seat]).
@@ -114,6 +122,11 @@ export positional fn enter_seat(host: Host, seat: u32) { enter(at = host.enter, 
 /// The cells of the program, as they are now.
 export positional fn cells(spot: Spot) -> &[u8] {
   return view_from_pointer(&[u8], spot.at + spot.data, spot.bytes)
+}
+
+/// The constants of the program, among which those of a module of WebAssembly has its cells.
+export positional fn constants(spot: Spot) -> &[u8] {
+  return view_from_pointer(&[u8], spot.at + spot.constants, spot.length)
 }
 
 /// Puts zeros into all cells.

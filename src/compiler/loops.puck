@@ -343,8 +343,8 @@ positional fn is_twin(c: &Edited.Code, x: u32, y: u32, pairs: &Lists.List(Pair))
 const deepest: u32 = 16
 
 positional fn has_same(c: &Edited.Code, a: Pir.Step, b: Pir.Step) -> bool {
-  let one = a.extra.of(c.numbers.used()) else []
-  let other = b.extra.of(c.numbers.used()) else []
+  let one = a.extra.view(c.numbers.used()) else []
+  let other = b.extra.view(c.numbers.used()) else []
   return length(one) == length(other) and not any(for k in 0..length(one) { one[k] != other[k] })
 }
 
@@ -471,7 +471,7 @@ positional fn pair(c: &Edited.Code, at: u32) {
 positional fn behind(c: &Edited.Code, first: u32, rest: [u32]) -> Spans.Span {
   let at = c.room.put(&c.operands, first)
   c.room.push_all(&c.operands, rest)
-  return Spans.since(at = at, end = c.operands.count)
+  return Spans.between(at = at, end = c.operands.count)
 }
 
 // The constant [number] at the end of the region [to], named after [like].

@@ -29,6 +29,7 @@ import Guarding
 import Inspecting
 import Linked
 import Lists
+import Merged
 import Merging
 import Modules
 import Pages
@@ -48,6 +49,7 @@ import Texts
 import Trying
 import Verifier
 import Versions
+import WebModules
 import WebTarget
 
 const nowhere: u32 = Pir.nowhere
@@ -93,6 +95,8 @@ export struct Making {
   recalled: [u8] = ""              // [reveals] of a program that the cache gave back.
   begun: bool
   pressed: bool
+  again: Edited.Code               // What [through_web] works in, which holds steps until [close].
+  is_again: bool
 }
 
 /// Returns `false` if the system gives no memory. [by] has to stay until [close].
@@ -382,6 +386,61 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   return said(&h, "", &told)
 }
 
+/// Has the steps of [steps] go through the passes as those of a shipped program do, where the functions [names] are
+/// called from outside. In front of [program], and once for each [Making].
+export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool {
+  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  let roots = stack(Lists.List(u32))
+  for name in names { if let one = Pir.find(of = &h.steps, name = name) { h.room.push(&roots, one) } }
+  let did = stack(Polishing.Polish)
+  // Whoever tells of a failed block asks the versions for its code, so they keep theirs.
+  let how = Polishing.Order(roots = roots.used(), crew = crew)
+  if not Polishing.run(&h.steps, &h.versions.o.room, &system(&h)[0], how, &did) { return refuse(&h, no_memory) }
+  return verified(&h, &told)
+}
+
+/// Writes the steps of [steps] as WebAssembly and has them be what a reader makes of that, so that [program] runs what
+/// a browser would be given. Only what [names] reach stays. The cells of the program lie behind its constants then, as
+/// in a page.
+export positional fn through_web(h: &Making, names: [[u8]]) -> bool {
+  let by = &system(&h)[0]
+  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  h.is_again = h.again.arena.open(by = &by, first = first_bytes)
+  if not h.is_again { return refuse(&h, no_memory) }
+  h.again.room.open(&h.again.arena.source)
+  h.again.rows.open(&h.kept.source)
+  let origins = stack(Inspecting.Origins)
+  Inspecting.counted(&origins, &h.versions, &h.room)
+  Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
+  let kept = stack(Lists.List([u8]))
+  let roots = stack(Lists.List(u32))
+  for name in names {
+    let one = Pir.find(of = &h.steps, name = name) else { continue }
+    h.room.push(&kept, name)
+    h.room.push(&roots, one)
+  }
+  if not Merged.keep_shared(&h.again, &h.steps, roots.used(), false) { return refuse(&h, no_memory) }
+  if not Inspecting.web(&h.program, &origins, &h.versions, &h.steps, &by) { return false }
+  let made = stack(WebTarget.Made)
+  let exports = WebTarget.numbered(&h.room, roots.used())
+  if not WebTarget.write(&h.room, &by, &h.steps, exports, WebTarget.Order(), &told, &made) {
+    return said(&h, "", &told)
+  }
+  let read = stack(Pir.Module)
+  let written = stack(Edited.Written)
+  if not WebModules.read(&h.room, &h.again, &written, made.bytes, kept.used(), &h.steps, &read, &told) {
+    return said(&h, "", &told)
+  }
+  h.steps = read
+  h.again.hold(&h.steps)
+  roots.clear()
+  for name in kept.used() { h.room.push(&roots, Merged.symbol_in(&h.room, &h.steps, name)) }
+  Merged.keep(&h.again, &h.steps, roots.used(), false)
+  // Each stands in front of what the others call, so nothing reaches it from the first one.
+  h.press.roots = kept.used()
+  return not h.room.short or refuse(&h, no_memory)
+}
+
 /// Where the function [name] of the steps lies in the program of [program], or `none` where it has no code there.
 export positional fn entry_at(h: &Making, name: [u8]) -> Entry? {
   if not h.pressed { return none }
@@ -432,7 +491,7 @@ positional fn room_for_telling(h: &Making) -> &[u8] {
 const shader_math: [u8] = "ShaderMath"
 
 // The function that runs the examples. No source can say a name that begins so, so it is no function of theirs.
-const runner: [u8] = "'examples"
+export const runner: [u8] = "'examples"
 // And the one that clears the cells between them.
 const clearer: [u8] = "'examples.clear"
 
@@ -699,7 +758,7 @@ export positional fn halves_of(h: &Making, n: u32, names: &Lists.List(u8)) -> u3
   Auditing.halves(&own, &all, &h.room)
   for k in all.used() {
     let f = own.functions.get(k) else { continue }
-    let why = Summaries.gaps(f.keeps.of(own.kept.used()) else [])
+    let why = Summaries.gaps(f.keeps.view(own.kept.used()) else [])
     let number = h.room.decimal(u64(u8(why)))
     h.room.push_all(&names, h.room.joined([types.run(own.name), ".", types.run(f.name), " ", number, "\n"]))
   }
@@ -709,6 +768,7 @@ export positional fn halves_of(h: &Making, n: u32, names: &Lists.List(u8)) -> u3
 /// Gives back all memory, and with that all that was made.
 export positional fn close(h: &Making) {
   if h.pressed { h.press.close() }
+  if h.is_again { h.again.arena.close() }
   if h.begun { h.versions.close() }
   Sourcing.close(&h.program)
   h.kept.close()

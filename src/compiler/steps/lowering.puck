@@ -61,7 +61,7 @@ export positional fn writes(w: &Weaving.Loom, region: u32) {
   } else {
     Invoking.nothing_given(&w, region, &all)
   }
-  w.l.c.room.push_all(&all, w.threads.of(w.values.used()) else [])
+  w.l.c.room.push_all(&all, w.threads.view(w.values.used()) else [])
   // A fragment may move only behind where it was rasterized.
   if is_stage and w.stage.frag_coord != Pir.nowhere and all.count == 2 {
     let depth = Staging.behind(&w.l, all.get(1) else Pir.nowhere, w.stage.frag_coord)
@@ -143,7 +143,9 @@ positional fn go(w: &Weaving.Loom, to: u32, values: [u32]) depth Weaving.most_de
   if to != Weaving.away and to != nowhere {
     let at = to / Weaving.sorts
     let is_here = (w.opened[at] else 0) == w.joins.count
-    if to % Weaving.sorts == Weaving.behind_it and Weaving.is_nested(&w, at) and (is_here or Weaving.goes_soon(&w, at)) {
+    if to % Weaving.sorts == Weaving.behind_it
+        and Weaving.is_nested(&w, at)
+        and (is_here or Weaving.goes_soon(&w, at)) {
       Weaving.binds(&w, at, values)
       runs(&w, Weaving.behind(&w, at), Weaving.end_around(&w, at))
       return
@@ -179,6 +181,7 @@ positional fn runs(w: &Weaving.Loom, from: u32, end: u32) depth Weaving.most_dee
   while at < end bound greatest(u32) {
     let own = w.l.body.step(at)
     if not Weaving.is_reached(&w, at) { break }
+    if w.l.c.tells { w.l.c.origin = wrap(own.node << 2) }
     match own.op {
       branch, choose, attempt, loop {
         if construct(&w, at, own) { return }
@@ -234,7 +237,12 @@ const begins_with: u32 = 1
 
 // Goes on behind the `wait` that the operand of the step [own] at [at] says, or behind that step, up to [end], where the
 // script begins. For any other number there is nothing to do.
-positional fn comes_in(w: &Weaving.Loom, at: u32, own: Core.Step, end: u32) depth Weaving.most_deep bound greatest(u32) {
+positional fn comes_in(
+  w: &Weaving.Loom,
+  at: u32,
+  own: Core.Step,
+  end: u32,
+) depth Weaving.most_deep bound greatest(u32) {
   let waits = stack(Lists.List(u32))
   let steps = w.l.body.steps
   for k in 0..u32(min(length(steps), greatest(u32) - 1)) {
@@ -287,7 +295,11 @@ positional fn resumed(w: &Weaving.Loom, at: u32) depth Weaving.most_deep bound g
 
 // Goes on where the ways of [closed] lead, from the goal [from] on, whichever it is: outside of what they left, in code
 // that is in none of the constructs around.
-positional fn goes_outward(w: &Weaving.Loom, closed: Weaving.Closed, from: u32) depth Weaving.most_deep bound greatest(u32) {
+positional fn goes_outward(
+  w: &Weaving.Loom,
+  closed: Weaving.Closed,
+  from: u32,
+) depth Weaving.most_deep bound greatest(u32) {
   if closed.goals.count == 0 {
     Weaving.dead(&w)
     return
@@ -324,7 +336,9 @@ positional fn outward(w: &Weaving.Loom, to: u32, values: [u32]) depth Weaving.mo
   Weaving.begin_join(&w, false)
   if to % Weaving.sorts == Weaving.again_in {
     // What stands behind the loop is written into the one way out of it, or behind it.
-    if not construct_from(&w, at, w.l.body.step(at), begins.used()) { runs(&w, Weaving.behind(&w, at), Weaving.end_around(&w, at)) }
+    if not construct_from(&w, at, w.l.body.step(at), begins.used()) {
+      runs(&w, Weaving.behind(&w, at), Weaving.end_around(&w, at))
+    }
   } else {
     Weaving.binds(&w, at, begins.used())
     runs(&w, Weaving.behind(&w, at), Weaving.end_around(&w, at))
@@ -467,12 +481,17 @@ positional fn both_sides(w: &Weaving.Loom, at: u32, own: Core.Step) depth Weavin
 }
 
 // Writes the steps of one side of such a choice where they stand, and puts what it gives behind [to].
-positional fn side(w: &Weaving.Loom, region: Core.Region, to: &Lists.List(u32)) depth Weaving.most_deep bound greatest(u32) {
+positional fn side(
+  w: &Weaving.Loom,
+  region: Core.Region,
+  to: &Lists.List(u32),
+) depth Weaving.most_deep bound greatest(u32) {
   let kept = w.l.undone.count
   let written = w.l.c.steps.count
   var at = region.first
   while at + 1 < region.end bound greatest(u32) {
     let own = w.l.body.step(at)
+    if w.l.c.tells { w.l.c.origin = wrap(own.node << 2) }
     if Weaving.is_reached(&w, at) {
       match own.op {
         branch, choose, attempt, loop { if construct(&w, at, own) { w.l.lack(at) } }
@@ -513,7 +532,12 @@ positional fn notes_nest(w: &Weaving.Loom, at: u32, nests: bool) {
   w.opened[at] = w.joins.count else { return }
 }
 
-positional fn opens(w: &Weaving.Loom, at: u32, own: Core.Step, begins: [u32]) depth Weaving.most_deep bound greatest(u32) {
+positional fn opens(
+  w: &Weaving.Loom,
+  at: u32,
+  own: Core.Step,
+  begins: [u32],
+) depth Weaving.most_deep bound greatest(u32) {
   match own.op {
     branch { branches(&w, at, own) }
     attempt { attempts(&w, at, own) }
@@ -541,7 +565,11 @@ positional fn branches(w: &Weaving.Loom, at: u32, own: Core.Step) depth Weaving.
     return
   }
   if not goes_first or known == Bounds.exactly(0) {
-    if first.beside == 0 { go(&w, Weaving.sorts * min(at, 1 << 29) + Weaving.behind_it, []) } else { runs(&w, other.first, other.end) }
+    if first.beside == 0 {
+      go(&w, Weaving.sorts * min(at, 1 << 29) + Weaving.behind_it, [])
+    } else {
+      runs(&w, other.first, other.end)
+    }
     return
   }
   let around = w.l.region
@@ -552,7 +580,11 @@ positional fn branches(w: &Weaving.Loom, at: u32, own: Core.Step) depth Weaving.
   runs(&w, first.first, first.end)
   Weaving.enters(&w, row, true, kept)
   w.threads = threads
-  if first.beside == 0 { go(&w, Weaving.sorts * min(at, 1 << 29) + Weaving.behind_it, []) } else { runs(&w, other.first, other.end) }
+  if first.beside == 0 {
+    go(&w, Weaving.sorts * min(at, 1 << 29) + Weaving.behind_it, [])
+  } else {
+    runs(&w, other.first, other.end)
+  }
   w.l.region = around
   w.l.ends(kept)
   w.threads = threads
@@ -610,14 +642,20 @@ positional fn fails_to(w: &Weaving.Loom, at: u32, values: [u32]) depth Weaving.m
     second(&w, at, values)
     return
   }
-  Weaving.exits(&w, Weaving.Exit(to = Weaving.sorts * min(at, 1 << 29) + Weaving.failed_in, values = w.l.c.room.put_all(&w.values, values)))
+  Weaving.exits(
+    &w,
+    Weaving.Exit(
+      to = Weaving.sorts * min(at, 1 << 29) + Weaving.failed_in,
+      values = w.l.c.room.put_all(&w.values, values),
+    ),
+  )
 }
 
 // ---- A choice by a number
 
 positional fn chooses(w: &Weaving.Loom, at: u32, own: Core.Step) depth Weaving.most_deep bound greatest(u32) {
   let asked = w.l.body.read(own, 0)
-  let rows = Spans.Span(at = own.number, count = own.other).of(w.l.body.ways) else []
+  let rows = Spans.Span(at = own.number, count = own.other).view(w.l.body.ways) else []
   arms(&w, at, own, asked, rows, 0, own.region)
 }
 
@@ -711,11 +749,16 @@ positional fn between(w: &Weaving.Loom, x: u32, range: Bounds.Range, low: Edges.
 }
 
 // Writes the loop [own] at [at], which begins with [first].
-positional fn loops(w: &Weaving.Loom, at: u32, own: Core.Step, first: [u32]) depth Weaving.most_deep bound greatest(u32) {
+positional fn loops(
+  w: &Weaving.Loom,
+  at: u32,
+  own: Core.Step,
+  first: [u32],
+) depth Weaving.most_deep bound greatest(u32) {
   let region = w.l.body.regions[own.region] else { return }
   let begins = stack(Lists.List(u32))
   w.l.c.room.push_all(&begins, first)
-  w.l.c.room.push_all(&begins, w.threads.each(w.values.used()))
+  w.l.c.room.push_all(&begins, w.threads.view(w.values.used()) else [])
   let test = Surveying.test_of(&w, own)
   if test == nowhere {
     turns(&w, at, own, region, begins.used(), test)

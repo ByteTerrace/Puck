@@ -317,7 +317,7 @@ const tools_said: [Declared] = [
     "puckc",
     "Do any command",
     false,
-    "Does any other command of `puckc`, one word in each element of `words`: `move`, `change`, `format`, `check --links`, `explain`, `link`, `why`, `find`, `worktree`. `help` lists them all, and `help <command>` tells what one takes. Worlds are run by `start`."
+    "Does any other command of `puckc`, one word in each element of `words`: `move`, `change`, `format`, `check --links`, `explain`, `link`, `why`, `worktree`. `help` lists them all, and `help <command>` tells what one takes. Worlds are run by `start`."
   )
 ]
 
@@ -390,10 +390,8 @@ const parameters: [Parameter] = [
   ),
   (.check, "links", .truth, false, CommandLine.opt_links.says, "", 0),
   (.check, "fix", .truth, false, CommandLine.opt_fix.says, "", 0),
-  (.check, "trace", .truth, false, CommandLine.opt_trace.says, "", 0),
   (.check, "each", .truth, false, CommandLine.opt_each.says, "", 0),
   (.check, "passes", .truth, false, CommandLine.opt_passes.says, "", 0),
-  (.check, "invited", .truth, false, CommandLine.opt_invited.says, "", 0),
   (.check, "scribble", .truth, false, CommandLine.opt_scribble.says, "", 0),
   (
     .check,
@@ -827,8 +825,8 @@ example {
     &r,
     .check,
     "check",
-    "{\"folder\":\"a\",\"trace\":true,\"platform\":\"web\",\"paths\":[\"b\"]}",
-  ) == "check|--json|--trace|--platform|web|b|"
+    "{\"folder\":\"a\",\"passes\":true,\"platform\":\"web\",\"paths\":[\"b\"]}",
+  ) == "check|--json|--passes|--platform|web|b|"
   words_said(&r, .ask, "ask", "{\"folder\":\"a\",\"name\":\"Lists\"}") == "ask|Lists|"
   words_said(&r, .check, "check", "{\"folder\":\"a\",\"fix\":true,\"paths\":[\"b\"]}") == "check|--json|--fix|b|"
   words_said(&r, .puckc, "puckc", "{\"folder\":\"a\",\"words\":[\"check\",\"--links\"]}") == "check|--links|"
@@ -854,10 +852,10 @@ example {
     wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"format\",\"--bogus\",\"a\"]}"), .puckc),
     "unknown option",
   )
-  has(wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"links\"]}"), .puckc), "Try `check --links`")
+  has(wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"links\"]}"), .puckc), "unknown command")
   has(
     wrong_with(&r, call(&r, "puckc", "{\"folder\":\"a\",\"words\":[\"run\",\"--end\",\"wide\"]}"), .puckc),
-    "--platform web --isa upper",
+    "unknown option",
   )
   has(wrong_with(&r, call(&r, "start", "{\"paths\":[\"--and\"]}"), .start), "named argument")
   words_said(&r, .puckc, "puckc", "{\"folder\":\"a\",\"words\":[\"run\",\"-h\"]}") == "help|run|"

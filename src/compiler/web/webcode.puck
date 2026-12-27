@@ -356,7 +356,7 @@ positional fn open_switch(w: &WebDesk.Work, step: Pir.Step, k: u32) {
     w.op(.select)
   }
   w.op_to(.br_table, count)
-  for one in step.extra.each(w.body.numbers) { w.number(clamp(one)) }
+  for one in (step.extra.view(w.body.numbers) else []) { w.number(clamp(one)) }
   w.number(sat(arms - 1))
   w.op(.end)
   w.room.push(&w.opens, WebDesk.Open(step = k, unyielded = arms))
@@ -403,7 +403,7 @@ positional fn share(w: &WebDesk.Work, step: Pir.Step) {
   let at = w.slots.count
   if step.op == .constant {
     let of = WebDesk.type_of(type.kind)
-    let numbers = step.extra.each(w.body.numbers)
+    let numbers = step.extra.view(w.body.numbers) else []
     if WebDesk.is_packed(type) {
       let halves = stack([u128; 2])
       let bits: u32 = 8 * type.kind.bytes()

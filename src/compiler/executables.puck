@@ -73,7 +73,7 @@ export struct Image {
 
 /// Returns the text that [span] names, or an empty one if it leaves the pool.
 export fn text(of: &Image, span: Spans.Span) -> [u8] {
-  return span.of(of.texts) else ""
+  return span.view(of.texts) else ""
 }
 
 // ---- What is not known before it is written

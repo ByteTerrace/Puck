@@ -6,6 +6,7 @@ import Arenas
 import Json
 import Readings
 import Supplies
+import Texts
 
 /// Reads the line [v] into [to], with memory from [more] for what stays and from [spare] for the rest.
 export positional fn fold(to: &Readings.Reading, v: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
@@ -78,8 +79,15 @@ positional fn fold_answer(to: &Readings.Reading, v: Json.Value, more: &Supplies.
     cache_reads = Readings.count(usage.member("cachedReadTokens")),
     output = Readings.count(usage.member("outputTokens")),
   ))
-  if reason != "end_turn" { to.fail(spare.joined(["the turn ended with ", reason]), &more, &spare) }
-  to.finish(reason == "end_turn")
+  // Antigravity says `end_turn` also where it broke off and gives no reason. Behind a prompt that steers the turn goes on,
+  // and its next end counts.
+  let is_empty = Texts.trimmed(to.message.used()) == ""
+  if reason != "end_turn" {
+    to.fail(spare.joined(["the turn ended with ", reason]), &more, &spare)
+  } else if is_empty {
+    to.fail("the turn ended without an answer", &more, &spare)
+  }
+  to.finish(reason == "end_turn" and not is_empty)
 }
 
 // Reads [lines] anew into [t], and tells what they say.
@@ -125,4 +133,13 @@ example {
     [made, "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32603,\"message\":\"Quota limit reached\"},\"id\":4}"],
   )
   not b.is_good and b.refusal == "Quota limit reached"
+  // No answer, or one of blanks, is none.
+  let c = read(&t, [made, runs, ends])
+  c.is_finished and not c.is_good and c.error == "the turn ended without an answer" and c.tokens.output == 14
+  let blank = "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s-1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\" \\n\"}}}}"
+  let d = read(&t, [made, blank, ends])
+  d.is_finished and not d.is_good and d.error == "the turn ended without an answer"
+  // One that comes behind the end of the prompt that was steered counts, and takes the reason away.
+  let e = read(&t, [made, runs, ends, says, ends])
+  e.is_good and e.error == ""
 }

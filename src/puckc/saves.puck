@@ -1,0 +1,153 @@
+/// Reads what a store has of a world, also while its host runs: the entry of the index, the checkpoint and the state
+/// (`spec/release.md` §4). Nothing here writes or takes a lock.
+raw module Saves
+import Holdings
+import Identities
+import Images
+import Installs
+import Lists
+import Shell
+import Terminal
+import Texts
+import Views
+
+const folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b"]
+const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+
+/// Whether there is a store in [root].
+export positional fn is_store(m: &Shell.Shell, root: [u8]) -> bool {
+  return Shell.is_file(m.room.joined([root, "/install-a"])) or Shell.is_file(m.room.joined([root, "/install-b"]))
+}
+
+positional fn is_whole(m: &Shell.Shell, bytes: [u8]) -> bool {
+  if length(bytes) < 48 { return false }
+  let end = length(bytes) - 32
+  return Images.digest(&m.room, bytes[0..end]) == bytes[end..]
+}
+
+// Whether [one] is of the world of [family] whose id begins with the text [id], or without one of the world that runs by
+// itself.
+positional fn is_meant(m: &Shell.Shell, one: &Installs.World, family: [u8], id: [u8]) -> bool {
+  if Identities.family(of = &one.identity) != family { return false }
+  if id == "" { return one.identity.maker == zeros }
+  let own = stack([u8; 32])
+  one.identity.world_id(own)
+  return (m.room.hex(own)[0..length(id)] else "") == id
+}
+
+/// Puts the entry of the world of [family] into [to] whose id begins with the text [id], or without one that of the
+/// world that runs by itself. Returns `false` if the store in [root] has none, and once it said that its folders cannot
+/// be read.
+export positional fn find(m: &Shell.Shell, root: [u8], family: [u8], id: [u8], to: &Installs.World) -> bool {
+  let files = stack(Lists.List(Shell.Path))
+  for folder in folders { if not m.list_all(m.room.joined([root, folder]), "", &files) { return false } }
+  var is_there = false
+  let each = size(Installs.World)
+  for file in files.used() {
+    let bytes = m.read(file.text) else { continue }
+    if length(bytes) != each or not is_whole(&m, bytes) { continue }
+    let one = &Installs.World(address(bytes))
+    if not is_meant(&m, &one, family, id) or (is_there and one.number <= to.number) { continue }
+    to = one
+    is_there = true
+  }
+  // The entries of the last save count from the time when their file is there.
+  let round = m.read(m.room.joined([root, "/round"])) else { return is_there }
+  if not is_whole(&m, round) or (round[0..13] else "") != "puck.round.v2" { return is_there }
+  let all = round[16..sat(length(round) - 32)] else { return is_there }
+  for k in 0..length(all) / each {
+    let bytes = all[k * each..k * each + each] else { break }
+    let one = &Installs.World(address(bytes))
+    if not is_meant(&m, &one, family, id) or (is_there and one.number <= to.number) { continue }
+    to = one
+    is_there = not Views.is_zero(of = one.newer)
+  }
+  return is_there
+}
+
+/// The bytes of the save [digest] of the store, or `none` if it is missing or damaged.
+export positional fn bytes_of(m: &Shell.Shell, root: [u8], digest: [u8]) -> [u8]? {
+  let path = m.room.joined([root, "/saves/", m.room.hex(digest)])
+  let bytes = m.read(path) else { return none }
+  if Images.digest(&m.room, bytes) != digest { return none }
+  return bytes
+}
+
+positional fn take(m: &Shell.Shell, root: [u8], digest: [u8], to: &Identities.Checkpoint) -> bool {
+  if Views.is_zero(of = digest) { return false }
+  let bytes = bytes_of(&m, root, digest) else { return false }
+  if length(bytes) != size(Identities.Checkpoint) or bytes[0..18] != "puck.checkpoint.v5" { return false }
+  to = &Identities.Checkpoint(address(bytes))
+  return true
+}
+
+/// Puts the last checkpoint of the world [of] into [to]: the newer one, or if it or its state is damaged the older one.
+/// Returns `false` if there is none.
+export positional fn last(m: &Shell.Shell, root: [u8], of: &Installs.World, to: &Identities.Checkpoint) -> bool {
+  let older = m.room.copy(of.older)
+  let newer = m.room.copy(of.newer)
+  if take(&m, root, newer, &to) {
+    if Views.is_zero(of = older) or bytes_of(&m, root, m.room.copy(to.snapshot)) != none { return true }
+  }
+  return take(&m, root, older, &to)
+}
+
+/// The state that the checkpoint [of] names, or `none` if it is damaged or not of that world and tick.
+export positional fn arena_of(m: &Shell.Shell, root: [u8], of: &Identities.Checkpoint) -> [u8]? {
+  let bytes = bytes_of(&m, root, m.room.copy(of.snapshot)) else { return none }
+  let head = stack([u8; Identities.snapshot_head_bytes])
+  Identities.write_snapshot_head(to = head, of = &of)
+  if (bytes[0..length(head)] else "") != head { return none }
+  return Holdings.arena_of(bytes)
+}
+
+const starts: [u8] = "the host starts"
+
+/// What the [log] of a store says of the last run. The host puts a long log aside before it writes that it starts, so
+/// what `log-before.txt` has is always of older runs.
+export positional fn last_run(log: [u8]) -> [u8] {
+  var from: u64 = 0
+  var at: u64 = 0
+  let lines = stack(Texts.Cursor(rest = log))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    if Texts.starts_with(text = lines.rest, front = starts) { from = at }
+    let _ = lines.read_part('\n')
+    at = sat(length(log) - length(lines.rest))
+  }
+  return log[from..] else ""
+}
+
+example {
+  last_run("\nthe host starts, 1\nworld a 1: stopped\n\nthe host starts, 2\nworld a 2: ends\n") == "the host starts, 2\nworld a 2: ends\n"
+  last_run("the host starts, 1\nsaid: the host starts\n") == "the host starts, 1\nsaid: the host starts\n"
+  last_run("world a 1: ends\n") == "world a 1: ends\n"
+  last_run("") == ""
+}
+
+/// Whether the [log] of a store is so long that the host left lines out.
+export positional fn is_full(log: [u8]) -> bool { return length(log) >= Terminal.log_most }
+
+/// A replay in bytes that a store has: its world, with the first eight digits of its id, its digest and how many ticks
+/// it has.
+export struct Recorded { family: [u8] = "" id: [u8] = "" digest: [u8] = "" ticks: [u8] = "" }
+
+/// The replays that the log of [store] says were recorded since its host started last, the oldest first.
+export positional fn recordings(m: &Shell.Shell, store: [u8]) -> [Recorded] {
+  let all = stack(Lists.List(Recorded))
+  let lines = stack(Texts.Cursor(rest = last_run(m.read(m.room.joined([store, "/log.txt"])) else "")))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = lines.read_part('\n')
+    // `world <name> <id>: recorded <n> ticks as <digest>`
+    if Texts.nth_part(line, ' ', 0) != "world" or Texts.nth_part(line, ' ', 3) != "recorded" { continue }
+    m.room.push(
+      &all,
+      Recorded(
+        family = Texts.nth_part(line, ' ', 1),
+        id = Texts.nth_part(line, ' ', 2)[0..8] else "",
+        digest = Texts.nth_part(line, ' ', 7)[0..64] else "",
+        ticks = Texts.nth_part(line, ' ', 4),
+      ),
+    )
+  }
+  return all.used()
+}
