@@ -1,0 +1,7 @@
+// A view whose type says how many elements it shows and one that shows any number have no type together.
+module Wrong
+fn length_of(v: [u8], w: [u8; 8], first: bool) -> u64 {
+  // says T001
+  let x = if first then w else v
+  return length(x)
+}

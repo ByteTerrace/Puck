@@ -15,6 +15,7 @@ import Modules
 import Naming
 import Opening
 import Playing
+import Preparing
 import Signing
 import Spans
 import Starting
@@ -135,6 +136,7 @@ positional fn made(c: &Checking.Checking, own: &Owner, node: u32, sort: Modules.
   let nth = c.kept.put(&c.m.tests, Modules.Test(function = at, of = of, sort = sort, node = node))
   Opening.end(&c)
   names(&c, f)
+  Preparing.all(&c, node)
   let from = c.m.params.count
   let list = c.child(node, .Parameters)
   var one = if list == nowhere then nowhere else c.first(list)

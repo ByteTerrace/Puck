@@ -101,8 +101,8 @@ export positional fn expression(
       c.is_low = low
       return found
     }
-    Select { return selected(&c, node) }
-    Element { return element(&c, node) }
+    Select { return selected(&c, node, want) }
+    Element { return element(&c, node, want) }
     Part { return slice(&c, node) }
     Handed {
       c.tell(.T022, node, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
@@ -376,6 +376,9 @@ export positional fn stored(
   }
   if found.is == .constant { return stored(&c, Constants.value_of(&c, found, node), type, node) }
   if is.form == .view { return view_in(&c, found, type, node) }
+  if is.form == .plain and is.kind == .ptr and c.kind(Typing.ungrouped(&c, node)) == .Text and c.m.is_raw {
+    return text_at(&c, Typing.ungrouped(&c, node), type)
+  }
   if found.is == .place and is.form == .reference { return place_in(&c, found, type, node) }
   if is.form == .entry and found.is == .function {
     let at = Dispatching.entry(&c, found.at, type, node)
@@ -405,6 +408,13 @@ export positional fn stored(
   if own.is == .value and (own.type == type or goes_to(&c, own.type, type)) { return own.value }
   Operators.mismatch(&c, own, type, node)
   return nowhere
+}
+
+// The address of the text [node] with a zero behind its last byte, for the [type] of an address.
+positional fn text_at(c: &Checking.Checking, node: u32, type: u32) -> u32 {
+  let bytes = c.tree.tokens.value(c.tree.node(node).first)
+  let whole = Constants.text(&c, c.kept.joined([bytes, "\0"]))
+  return c.draft.pure(Core.Step(op = .address, type = type), stack([c.draft.atom(whole.value, 0)]))
 }
 
 // The value [of], which may be none, as one of [type], whose range is wider.
@@ -968,7 +978,7 @@ positional fn no_value(c: &Checking.Checking, node: u32, what: Modules.Meaning) 
 // ---- Behind a dot
 
 // What `x.name` gives: a member, a lane, a variant of an enum, or what another module has by that name.
-positional fn selected(c: &Checking.Checking, node: u32) -> Checking.Found {
+positional fn selected(c: &Checking.Checking, node: u32, want: u32) -> Checking.Found {
   let base = c.first(node)
   if c.kind(base) == .Name and c.draft.find(c.name(base, 0)) == nowhere and not is_state(&c, base) {
     let word = c.word(base, 0)
@@ -990,10 +1000,18 @@ positional fn selected(c: &Checking.Checking, node: u32) -> Checking.Found {
   if (last == "running" or last == "ticks_left") and may_name_nobody(&c, base) {
     return asked_of_nobody(&c, node, base)
   }
-  let found = lanes_made(&c, expression(&c, base, 0))
+  let found = lanes_made(&c, expression(&c, base, due_in_lanes(&c, base, want)))
   if found.is == .broken { return found }
   if found.is == .constant and Constants.is_table(&c, found) { return no_member(&c, node, found) }
   return member(&c, led(&c, if found.is == .constant then Constants.value_of(&c, found, base) else found), node)
+}
+
+// What is due of the vector [node] where one lane of it goes to a place of the type [want]: a `fixed64` says so to the
+// products of each lane too, as `a * (v * 3).x` is `a * (v.x * 3)`.
+positional fn due_in_lanes(c: &Checking.Checking, node: u32, want: u32) -> u32 {
+  let one = formula_in(&c, want)
+  let lanes = if one == 0 then 0 else Operators.lanes_of(&c, Calling.hint(&c, node))
+  return if lanes < 2 then 0 else Operators.spread(&c, one, lanes)
 }
 
 // `flock[id].graze.running` or `.ticks_left`: what the script [base] says of that, or nothing where the member is gone.
@@ -1263,10 +1281,10 @@ export positional fn index(c: &Checking.Checking, node: u32) -> u32 {
 }
 
 // `v[i]`: an element, a row, a lane, or the member of a population.
-positional fn element(c: &Checking.Checking, node: u32) -> Checking.Found {
+positional fn element(c: &Checking.Checking, node: u32, want: u32) -> Checking.Found {
   let base = c.first(node)
   let at = c.part(node, 1)
-  let found = lanes_made(&c, expression(&c, base, 0))
+  let found = lanes_made(&c, expression(&c, base, due_in_lanes(&c, base, want)))
   if found.is == .broken {
     let _ = expression(&c, at, 0)
     return found
@@ -1891,10 +1909,12 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
     }
     if is_fixed { unit = Operators.common(unit, d.unit(own)) }
   }
+  let shown_count = same_count(&c, ways, type)
   let given = d.close(at, stack([type]))
   if not is_right { return c.broken() }
   for one in ways { if one.left != nowhere { Operators.widens(&c, one.found, type, one.node) } }
-  let made = d.operands.get(given.at) else nowhere
+  var made = d.operands.get(given.at) else nowhere
+  if shown_count != nowhere and made != nowhere { made = d.make(type, stack([d.atom(made, 0), shown_count])) }
   if is_fixed and count > 1 {
     let stored_unit = Edges.power(Operators.kind_of(&c, type).fraction())
     if unit != stored_unit { is_formula = true }
@@ -1904,6 +1924,25 @@ positional fn met(c: &Checking.Checking, at: u32, ways: [Way], want: u32, node: 
   found.is_formula = is_formula
   found.is_cut = is_cut
   return found
+}
+
+// How many elements the view of [type] shows that the [ways] gave, where all of them show as many and that is known, or
+// [nowhere].
+positional fn same_count(c: &Checking.Checking, ways: [Way], type: u32) -> u32 {
+  let is = c.row(type).is
+  if is.form != .view or is.marks & .sized != .none { return nowhere }
+  let d = &c.draft
+  var count = nowhere
+  for one in ways {
+    if one.left == nowhere { continue }
+    let own = d.operands.get(one.left) else nowhere
+    if own == nowhere or c.row(d.type_of(own)).is.marks & .sized != .none { return nowhere }
+    let now = d.atom(own, 1)
+    let known = d.constant(now) else { return nowhere }
+    if count != nowhere and d.constant(count) != known { return nowhere }
+    count = now
+  }
+  return count
 }
 
 // The type in which [a], or nothing for 0, and [b] meet, or 0 if they do not, which is told.
@@ -1926,8 +1965,9 @@ positional fn meeting(c: &Checking.Checking, a: u32, b: u32, node: u32, want: u3
   if goes_to(&c, a, b) { return b }
   let p = c.row(a).is
   let q = c.row(b).is
-  // What one way only reads the whole only reads.
-  let are_places = p.form == q.form and (p.form == .view or p.form == .reference)
+  // What one way only reads the whole only reads. A view whose type says how many it shows is none that does not.
+  let is_as_long = p.marks & .sized == q.marks & .sized and (p.marks & .sized == .none or p.count == q.count)
+  let are_places = p.form == q.form and ((p.form == .view and is_as_long) or p.form == .reference)
   if are_places and p.of == q.of { return if p.marks & .writes == .none then a else b }
   Operators.apart(&c, a, b, node)
   return 0
@@ -3630,6 +3670,7 @@ positional fn give_back(c: &Checking.Checking, node: u32) {
     return
   }
   let made = placed(&c, part, f.gives)
+  names_promised(&c, f, made, [])
   Keeping.ends(&c, node)
   if made == nowhere {
     d.is_dead = true
@@ -4492,13 +4533,56 @@ positional fn call_made(
   Keeping.hands(&c, taken, node)
   let made = hand_over(&c, node, step, own, taken, t.given)
   Keeping.returned(&c, taken)
+  names_promised(&c, own, made, taken)
+  let counted = said_count(&c, own, made, type)
   if c.has_rows { for k in 0..length(taken) { Stirring.handed(&c, c.param_of(own, k).type, taken[k].value) } }
   if type == 0 { return Checking.Found(is = .nothing) }
   if made == nowhere { return c.broken() }
-  var result = Operators.value(&c, made, type)
+  var result = Operators.value(&c, if counted == nowhere then made else counted, type)
   result.can_drop = own.marks & .extra != .none
   result.is_asked = own.claims.count > 0
   return result
+}
+
+// Asks for the single numbers of which the `where` of [f] speaks where it promises something of its result [made], so
+// that whoever proves that finds them. Its parameters are what a call has [taken], or those of the function itself.
+positional fn names_promised(c: &Checking.Checking, f: Modules.Function, made: u32, taken: [Checking.Taken]) {
+  if made == nowhere { return }
+  let d = &c.draft
+  let is_maybe = c.row(d.type_of(made)).is.form == .maybe
+  let count = length(d.atoms_of(d.type_of(made)))
+  for claim in f.claims.each(c.m.claims.used()) {
+    if not claim.of_result { continue }
+    if is_maybe { let _ = d.atom(made, 0) }
+    for term in claim.terms.each(c.m.terms.used()) {
+      let nth: u32 = if is_maybe then sat(term.atom + 1) else term.atom
+      if term.of == Modules.result and nth < count { let _ = d.atom(made, nth) }
+      if term.of >= f.params.count { continue }
+      let own = if length(taken) == 0 then d.given(term.of) else (taken[term.of] else Checking.Taken()).value
+      if own != nowhere and term.atom < length(d.atoms_of(d.type_of(own))) { let _ = d.atom(own, term.atom) }
+    }
+  }
+}
+
+// The view [made] that a call of [f] gives with how many elements it shows, where a `where` says that, as in
+// `where length(result) == 64`, or [nowhere].
+positional fn said_count(c: &Checking.Checking, f: Modules.Function, made: u32, type: u32) -> u32 {
+  let is = c.row(type).is
+  if made == nowhere or is.form != .view or is.marks & .sized != .none { return nowhere }
+  var low: i256? = none
+  var high: i256? = none
+  for claim in f.claims.each(c.m.claims.used()) {
+    if not claim.of_result or claim.terms.count != 1 { continue }
+    let term = c.m.terms.get(claim.terms.at) else { break }
+    if term.of != Modules.result or term.atom != 1 { continue }
+    // times * length + plus <= 0
+    if term.times == 1 { high = 0 - claim.plus else { continue } }
+    if term.times == -1 { low = claim.plus }
+  }
+  let count = low else { return nowhere }
+  if high != count or count < 0 or count > greatest(u32) { return nowhere }
+  let d = &c.draft
+  return d.make(type, stack([d.atom(made, 0), d.number(c.plain(.u64), count)]))
 }
 
 // What the call [step] of [own] gives where a constant is made and all that it takes is known, or `none`.

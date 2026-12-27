@@ -1428,10 +1428,15 @@ positional fn type_of_name(c: &Checking.Checking, run: u32) -> u32 {
     return if own.stands == .block or own.is_exact then 0 else own.type
   }
   let what = c.meaning(run)
-  if what.means == .constant { return (c.m.constants.get(what.at) else Modules.Constant()).type }
+  if what.means == .constant { return type_of_constant(c.m.constants.get(what.at) else Modules.Constant()) }
   if what.means == .field and c.plays { return (c.parts(c.m.state)[what.at] else Types.Part()).type }
   if what.means == .input and c.plays { return (c.m.inputs.get(what.at) else Modules.Input()).type }
   return 0
+}
+
+// The type of the constant [own]: of a table that of all its elements.
+positional fn type_of_constant(own: Modules.Constant) -> u32 {
+  return if own.holds == .table then own.shown else own.type
 }
 
 positional fn of_select(
@@ -1450,7 +1455,7 @@ positional fn of_select(
     if what.means == .nothing or what.means == .module {
       let there = Typing.meant(&c, node, 3)
       let m = &c.home_of(there.home)[0] else { return 0 }
-      return if there.means == .constant then (m.constants.get(there.at) else Modules.Constant()).type else 0
+      return if there.means == .constant then type_of_constant(m.constants.get(there.at) else Modules.Constant()) else 0
     }
   }
   let type = inner(&c, nested_hint(&c, base) else 0)

@@ -53,6 +53,7 @@ export struct Given {
   here: u32
   proves: bool = true       /// Whether what its code asks is proved. Who only calls it needs no more than its heads.
   is_checked: bool = false  /// Whether the proofs look whether they go back to where they were ([Knowledge]).
+  is_wrong: bool = false    /// Whether a mistake in its text was told, so that something may be missing here.
 }
 
 /// Reads the module that [given] says into [to], all but its tests. Returns `false` if the system gives no memory.
@@ -96,7 +97,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   c.node = node
   for k in 0..c.m.functions.count { read_body(&c, k) }
   Cycles.all(&c)
-  c.m.is_broken = any(for one in c.book.mistakes.used() { not Said.is_remark(one.code) })
+  c.m.is_broken = given.is_wrong or any(for one in c.book.mistakes.used() { not Said.is_remark(one.code) })
   if not c.m.is_broken { nothing_silent(&c) }
   return has_room(&c)
 }

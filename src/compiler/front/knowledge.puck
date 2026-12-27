@@ -2538,8 +2538,17 @@ positional fn learned_gap(k: &Knowledge, a: u32, b: u32, gap: Edges.End) {
 // Puts the atom [atom] behind [to], and those that a fact has beside it, if they were there before [one].
 positional fn near_by(k: &Knowledge, to: &Lists.List(u32), atom: u32, one: Open, goes_on: bool) {
   if to.count >= 6 { return }
-  if was_there(&k, atom, one) and not any(for had in to.used() { had == atom }) { k.room.push(&to, atom) }
+  let is_new = not was_there(&k, atom, one)
+  if not is_new and not any(for had in to.used() { had == atom }) { k.room.push(&to, atom) }
   if not goes_on { return }
+  let from = to.count
+  puts_beside(&k, &to, atom, one)
+  // One that was made within the construct, as what a `wrap` gave, is known by others: what these have beside them counts.
+  if is_new { for nth in from..max(from, to.count) { puts_beside(&k, &to, to.get(nth) else nowhere, one) } }
+}
+
+// Puts the atoms behind [to] that a fact has beside [atom], if they were there before [one].
+positional fn puts_beside(k: &Knowledge, to: &Lists.List(u32), atom: u32, one: Open) {
   var at = k.r.uses_of.get(atom) else nowhere
   for _ in 0..8 {
     let use = k.r.uses.get(at) else { return }
