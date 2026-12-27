@@ -174,92 +174,6 @@ example {
   steps == 61
 }
 
-// Two triangles.
-const square: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
-
-fn screen_point(at: float32x2, size: float32x2) -> float32x2 {
-  return (at - (18.5, 11.5)) * min(size.x / 19, size.y / 12) / size
-}
-
-// Show one more step of the light between ticks. Repeating the centre at an edge leaves the maximum unchanged.
-pass spreading: compute(Greenhouse.area) {
-  kernel(n: element_index) -> u32 {
-    let x = n % Greenhouse.width
-    let y = n / Greenhouse.width
-    var b = shown(light.glow[y][x])
-    b = max(b, shown(light.glow[y][max(x - 1, 0)]))
-    b = max(b, shown(light.glow[y][min(x + 1, Greenhouse.width - 1)]))
-    b = max(b, shown(light.glow[max(y - 1, 0)][x]))
-    b = max(b, shown(light.glow[min(y + 1, Greenhouse.height - 1)][x]))
-    return if shown(house.walls[y][x]) then 0 else max(b, 1) - 1
-  }
-}
-
-pass floor: graphics(screen, clear = (0.01, 0.02, 0.03, 1)) {
-  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
-    let x = n % Greenhouse.width
-    let y = n / Greenhouse.width
-    let at = (float32(x) + 0.5, float32(y) + 0.5)
-    let glow = float32(max(shown(light.glow[y][x]), spreading[n])) / Light.power
-    var color: float32x3 = (0.04, 0.06, 0.09) + glow * (0.42, 0.28, 0.06)
-    if shown(house.walls[y][x]) { color = (0.08, 0.29, 0.22) }
-    if x == exit_x and y == exit_y { color = if shown(ready) then (0.1, 1, 0.3) else (0.5, 0.08, 0.08) }
-    return ((screen_point(at = at + square[i] * 0.49, size = screen_size), 0, 1), color)
-  }
-  fragment(ink: float32x3) -> color0 { (ink, 1) }
-  draw 6, instances = Greenhouse.area
-}
-
-pass flock: graphics(screen) {
-  vertex(i: vertex_index, n: instance_index) -> position {
-    let p = shown(moths.swarm[n].position)
-    return (screen_point(at = (p.x, p.y) + corner(i) * 0.24, size = screen_size), 0, 1)
-  }
-  fragment -> color0 { (1, 0.95, 0.8, 1) }
-  draw 3, instances = Moths.count
-}
-
-// The colours of the bars for heat, cells, moths in shelter and time.
-const inks: [float32x3] = [(1, 0.22, 0.08), (0.8, 0.2, 1), (0.3, 1, 0.4), (1, 0.8, 0.2)]
-
-// The four bars below the floor show heat, cells, moths in shelter and time until the next surge.
-pass pieces: graphics(screen) {
-  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
-    var at = shown(pos)
-    var half: float32x2 = (0.3, 0.3)
-    var color: float32x3 = if shown(shield) then (0.3, 1, 1) else (0.1, 0.4, 1)
-    if n < 6 {
-      at = (float32(n % 3) * 12 + 6.5, float32(n / 3) * 10 + 5.5)
-      let charge = float32(shown(lamps.fuel[n])) / 2
-      color = (0.35 + charge * 0.65, 0.16 + charge * 0.7, 0.02)
-      half = (0.45, 0.45)
-    } else if n < 12 {
-      at = shown(beetles.bugs[n - 6].pos)
-      half = (0.25, 0.25)
-      color = (1, 0.06, 0.04)
-    } else if n < 15 {
-      at = shown(Stores.depots[n - 12])
-      half = float32x2(0.1 + float32(shown(stores.stock[n - 12])) * 0.06)
-      color = (0.55, 0.08, 0.85)
-    } else if n >= 16 {
-      color = inks[n - 16]
-      var fraction = if n == 16 then float32(shown(heat)) / warmth
-          else if n == 17 then float32(shown(bag)) / 4
-          else if n == 18 then min(1, float32(shown(moths.safe)) * 256 / (Moths.count * float32(shown(shift.target))))
-          else 1 - float32(shown(shift.age) % Shift.interval) / Shift.interval
-      if shown(shift.phase) != .working {
-        fraction = 1
-        color = if shown(shift.phase) == .won then (0, 1, 0.25) else (1, 0.05, 0.05)
-      }
-      half = (4 * fraction, 0.25)
-      at = (1 + float32(n - 16) * 9 + half.x, 22)
-    }
-    return ((screen_point(at = at + square[i] * half, size = screen_size), 0, 1), color)
-  }
-  fragment(ink: float32x3) -> color0 { (ink, 1) }
-  draw 6, instances = 20
-}
-
 world nightshift {
   rate 30
   seat gamepad
@@ -288,6 +202,16 @@ world nightshift {
     light = Light,
     keeper = Keeper,
     moths = Moths,
+  )
+  Glass(
+    house = Greenhouse,
+    shift = Shift,
+    keeper = Keeper,
+    moths = Moths,
+    lamps = Lamps,
+    stores = Stores,
+    beetles = Beetle,
+    light = Light,
   )
   export reset = Shift.reset
   export fault = Watch.fault
