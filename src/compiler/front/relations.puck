@@ -513,7 +513,7 @@ positional fn divide(s: &Sum) {
   let by = factor(&s)
   if by <= 1 { return }
   let end = floor(Edges.of(opposite(s.plus)), by)
-  for k in 0..s.count { s.terms[k].times = s.terms[k].times / by }
+  for k in 0..s.count { s.terms[k].times = over(s.terms[k].times, by) }
   // terms <= floor(-plus / by)
   s.plus = end.turned().near()
 }
@@ -529,7 +529,19 @@ positional fn factor(s: &Sum) -> i256 in 1.. {
   return max(by, 1)
 }
 
+// The greatest number by which both [a] and [b] can be divided, neither of which is below zero.
 positional fn common(a: i256, b: i256) -> i256 {
+  if a == 1 or b == 1 { return 1 }
+  if a <= greatest(i64) and b <= greatest(i64) and a >= 0 and b >= 0 {
+    var x: u64 = wrap(u64(a))
+    var y: u64 = wrap(u64(b))
+    while y != 0 bound 128 {
+      let rest = x % y
+      x = y
+      y = rest
+    }
+    return x
+  }
   var x = a
   var y = b
   while y > 0 bound 512 {
@@ -538,6 +550,17 @@ positional fn common(a: i256, b: i256) -> i256 {
     y = rest
   }
   return x
+}
+
+// [a] over [by], which is above zero. Nearly all of these numbers are small, and a quotient of long ones takes long.
+positional fn over(a: i256, by: i256) -> i256 {
+  if by == 1 { return a }
+  if a <= greatest(i64) and a > least(i64) and by <= greatest(i64) and by > 1 {
+    let x: i64 = wrap(i64(a))
+    let y: i64 = wrap(i64(by))
+    return if y > 1 then x / y else a
+  }
+  return if by > 1 then a / by else a
 }
 
 /// Notes that the value [a] and [gap] are at most [b].
@@ -592,7 +615,7 @@ positional fn asks(r: &Relations, s: &Sum, steps: u32, goal: Edges.End) -> Edges
   let g = factor(&own)
   let plus = own.plus
   own.plus = 0
-  if g > 1 { for k in 0..own.count { own.terms[k].times = own.terms[k].times / g } }
+  if g > 1 { for k in 0..own.count { own.terms[k].times = over(own.terms[k].times, g) } }
   let found = goes(&r, &own, steps, floor(goal.plus(Edges.of(plus).turned()), g)) else { return r.highest(&s) }
   return found.times(Edges.of(g)).plus(Edges.of(plus))
 }
@@ -666,7 +689,7 @@ positional fn after(
   let g = factor(&next)
   let plus = Edges.of(next.plus)
   next.plus = 0
-  if g > 1 { for k in 0..next.count { next.terms[k].times = next.terms[k].times / g } }
+  if g > 1 { for k in 0..next.count { next.terms[k].times = over(next.terms[k].times, g) } }
   // of_s * s <= g * next + plus, and s is whole.
   let due = goal.times(Edges.of(of_s)).plus(Edges.of(of_s).more(-1)).plus(plus.turned())
   let found = goes(&r, &next, steps, if goal.is_far() then Edges.least else floor(due, g))
@@ -683,8 +706,8 @@ positional fn without(r: &Relations, s: &Sum, own: Term, by: Use, to: &Sum) -> i
   let both = if a == 1 or b == 1 then 1 else max(common(a, b), 1)
   clear(&to)
   // b * s - a * fact, where a of the one is as much as b of the other.
-  let of_s = b / both
-  let of_fact = a / both
+  let of_s = over(b, both)
+  let of_fact = over(a, both)
   if of_s < 1 { return none }
   to.put_all(&s, of_s)
   let plus = fact.plus * of_fact else { return none }
