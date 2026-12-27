@@ -1,0 +1,370 @@
+/// A view of Flight. All tracks, particles and instruments belong here.
+module Look
+import Orbit
+input flight: Flight
+input pad_input: Gamepads.Gamepad
+
+const samples: u32 = 120
+// Up to 48 fading plume grains can coincide with the 40 at touchdown.
+const grains: u32 = 88
+struct Grain { p: fixed64x2 v: fixed64x2 life: u32 in 0..=48 }
+
+state {
+  mode: u32 in 0..=3 = 0
+  dust: [Grain; ..=grains]
+  trail: [fixed64x2; samples]
+  ghost: [fixed64x2; samples]
+  used: u32 in 0..=samples = 0
+  previous: u32 in 0..=samples = 0
+  age: u32 = 0
+  carry: [fixed64x2; 64]
+  cursor: u32 in 0..64 = 0
+  pad: fixed64 = 0
+  aboard: bool = false
+  success: bool = false
+  drops: u32 = 0
+}
+
+/// 0 flight, 1 vertical impulses and travel carries, 2 branch intercept, 3 previous tape and burns.
+export fn lens(own: &State, _who: asker in 0..8, mode: u32 in 0..=3) -> bool {
+  own.mode = mode
+  return true
+}
+
+random grit
+tick {
+  if pad_input.is_pressed(.right_shoulder) or pad_input.is_pressed(.left_shoulder) { mode = (mode + 1) % 4 }
+  let ship = flight.run.ship
+  let time = flight.run.age
+  if time < age {
+    ghost = trail
+    previous = used
+    used = min(time / 10, used)
+    carry = (0, 0)
+    cursor = 0
+    for (id, _) in &dust { dust.remove(id) }
+  }
+  age = time
+  pad = Orbit.dock(age = time)
+  aboard = flight.run.boarded != none
+  success = match flight.run.result { landed(_) { true } else { false } }
+  if flight.rest == 0 {
+    let slot = min(time / 10, samples - 1)
+    trail[slot] = (ship.x.p, ship.y.p)
+    used = slot + 1
+    carry[cursor] = (fixed64(ship.y.pull.remainder) / 60, fixed64(ship.y.travel.remainder) / 7200)
+    cursor = (cursor + 1) % 64
+  }
+  for (id, item) in &dust {
+    if item.life <= 1 {
+      dust.remove(id)
+    } else {
+      item.life -= 1
+      item.v.y -= 12
+      item.p += item.v
+    }
+  }
+  let blast = flight.rest == 90 and ship.y.p <= 0
+  let near = ship.y.p < 12000 and flight.rest == 0 and flight.run.command & 4 != 0
+  let count = if blast then 40 else if near then 1 else 0
+  for i in 0..count {
+    let word = next_random(grit)
+    let side = fixed64(word & 1023) - 512
+    let speed = fixed64((word >> 10) & 255)
+    let v: fixed64x2 = (side, speed + 50)
+    if dust.add(Grain(p = (ship.x.p, 0), v = v, life = 17 + (word >> 18) % 32)) == none { sat(drops += 1) }
+  }
+}
+
+example {
+  let craft = stack(Flight.State)
+  let view = stack(State)
+  for i in 0..4 {
+    view.lens(_who = 0, mode = i)
+    tick(own = &view, flight = &craft)
+    view.age == 0 and view.mode == i and view.used == 1
+  }
+}
+
+const quad: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
+const scale = 0.000016
+const ground = 0.64
+
+fn radius(p: float32x2) -> float32 { return sqrt(sum(p * p)) }
+fn box(p: float32x2, half: float32x2) -> float32 {
+  let d = abs(p) - half
+  return max(d.x, d.y)
+}
+// Keep long excursions in sight. The pad, pickup and nominal approach stay on the linear part of each axis.
+fn world(p: float32x2) -> float32x2 {
+  let v = p * (scale, -scale)
+  let edge = clamp(v, (-0.88, -1.32), (0.88, 0.25))
+  let beyond = v - edge
+  return edge + beyond / (float32x2(1) + abs(beyond) * (4.5, 6.0)) + (0, ground)
+}
+
+fn sunlight(t: float32) -> float32x2 { return (0.69 + 0.18 * t, -0.27 + t * 0.81) }
+fn fit(size: float32x2) -> float32x2 { return min(size.y, size.x * 0.83) / size }
+fn ridge(x: float32) -> float32 {
+  return abs(fract(x) - 0.5) + 0.37 * abs(fract(x * 3.1) - 0.5) + 0.13 * abs(fract(x * 9.7) - 0.5)
+}
+
+pass dusk: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> (position, p: float32x2) {
+    ((quad[i], 0, 1), quad[i] / fit(size = screen_size))
+  }
+  fragment(p: float32x2) -> color0 {
+    let t = min(float32(shown(age)) / 800, 1.3)
+    let sun = p - sunlight(t = t)
+    let r = radius(p = sun)
+    let h = p.y - 0.37 - 0.032 * p.x * p.x
+    let haze = max(0.0, 1 + h * 0.85)
+    var c: float32x3 = (0.004, 0.008, 0.032) + (0.133, 0.071, 0.23) * haze * haze
+    c += (0.87, 0.218, 0.046) * (haze * haze * haze * haze + 0.20 / (0.08 + r * r * 5)) * (1 - t * 0.37)
+    if r < 0.255 {
+      c = (1, 0.82, 0.41) - (0, 0.55, 0.37) * (sun.y + 0.26) * 1.9
+      if sun.y > 0.03 and fract(sun.y * 31) < sun.y * 1.4 { c *= 0.69 }
+    }
+    if h > -0.25 * ridge(x = p.x * 1.4) {
+      c = (0.27, 0.102, 0.16) + (0.3, 0.13, 0.06) * haze * max(0.0, 1 - abs(sun.x))
+    }
+    if h > -0.22 * ridge(x = p.x * 2.3 + 0.6) + 0.055 {
+      c = (0.09, 0.055, 0.135) + (0.1, 0.045, 0.04) * ridge(x = p.x * 11)
+    }
+    if h > 0 {
+      c = (0.048, 0.042, 0.102) + (0.29, 0.124, 0.11) / (1 + h * 12)
+      if h < 0.006 { c = (1, 0.56, 0.27) }
+      if h > 0.24 + 0.075 * ridge(x = p.x * 1.35) { c *= 0.45 }
+      if h > 0.47 - 0.12 * ridge(x = p.x * 1.9) { c *= 0.42 }
+    }
+    (c, 1)
+  }
+  draw 6
+}
+
+// Bodies share one batch. In the sky the quads are tiny, down on the surface they hold crater rims.
+pass landscape: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, kind: u32, ink: float32x3) {
+    let q = quad[i]
+    let k = float32(n)
+    let a = fract(k * 0.618034 + 0.24)
+    let b = fract(k * k * 0.0371 + 0.13)
+    var p: float32x2 = (a * 4 - 2, b * 1.14 - 1)
+    var half = float32x2(0.0014 + b * 0.002)
+    var color: float32x3 = (0.5, 0.74, 1) * (0.3 + 0.65 * a)
+    var kind = 0u32
+    if n < 18 {
+      kind = 1
+      let row = float32(n / 6)
+      let across = float32(n % 6) - 2.5
+      p = (across * 0.6 + 0.22 * (a - 0.5), 0.53 + row * 0.18 + (b - 0.5) * 0.09)
+      half = (0.055 + 0.083 * b + row * 0.052) * (1.0, 0.24)
+    } else if n < 24 {
+      half = float32x2(0.012)
+      kind = 2
+    } else if n >= 224 {
+      half = float32x2(0)
+      if let m = shown(dust[n - 224]) {
+        p = world(p = m.p)
+        half = (0.002 + float32(m.life) * 0.00013) * (1.4, 0.7)
+        color = (0.88, 0.43, 0.25)
+      }
+    } else if n >= 104 {
+      half = float32x2(0)
+      if n - 104 < i32(shown(used)) {
+        p = world(p = shown(trail[n - 104]))
+        half = float32x2(0.0036)
+        color = (0.39, 0.88, 1)
+      }
+    }
+    if n >= 18 and n < 104 {
+      let d = p - sunlight(t = min(float32(shown(age)) / 800, 1.3))
+      if sum(d * d) < 0.069 or (p.y < -0.74 and abs(p.x) < 1.15) { half = float32x2(0) }
+    }
+    return (((p + q * half) * fit(size = screen_size), 0, 1), q, kind, color)
+  }
+  fragment(q: float32x2, kind: u32, ink: float32x3) -> color0 {
+    let d = sum(q * q)
+    if d > 1 { discard }
+    if kind == 2 and abs(q.x * q.y) > 0.04 { discard }
+    var c = ink
+    if kind == 1 {
+      let bowl = sum((q + (0.22, 0.28)) * (q + (0.22, 0.28)))
+      c = if bowl < 0.76 then (0.034, 0.026, 0.076) else (0.087, 0.057, 0.119)
+      if d > 0.83 { c = (0.19, 0.105, 0.156) }
+      if d > 0.88 and q.y < -0.18 { c = (0.79, 0.38, 0.23) }
+      if d > 0.73 and q.x < -0.37 and q.y > 0 { c = (0.045, 0.034, 0.08) }
+    }
+    (c, 1)
+  }
+  draw 6, instances = 224 + grains
+}
+
+// The foot of the ship, the deck and the rescue marker all use the same projection.
+pass rendezvous: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, object: u32) {
+    let q = quad[i]
+    let ship = shown(flight.run.ship)
+    var p = world(p = (ship.x.p, ship.y.p))
+    var half: float32x2 = (0.123, 0.123)
+    if n == 2 {
+      p = world(p = (shown(pad), 0))
+      half = (0.135, 0.071)
+    } else if n == 1 {
+      p = world(p = (-14000, 55000))
+      half = float32x2(if shown(aboard) then 0 else 0.085)
+    } else if n == 0 {
+      p.y = ground + 0.052
+      half = (0.14, 0.016)
+    }
+    (((p + q * half) * fit(size = screen_size), 0, 1), q, u32(n))
+  }
+  fragment(q: float32x2, object: u32) -> color0 {
+    let jets = shown(flight.run.command)
+    let running = shown(flight.rest) == 0
+    let lit = running and jets & 4 != 0
+    let x = abs(q.x)
+    var c: float32x3 = (0.024, 0.033, 0.066)
+    let gold: float32x3 = (1, 0.55, 0.07)
+    let ice: float32x3 = (0.68, 0.9, 1)
+    let aqua: float32x3 = (0.06, 1, 0.68)
+    if object == 2 {
+      if abs(q.y - 0.13) < 0.15 and x < 0.8 {
+        if q.y < 0.08 or abs(fract((q.x + 0.07 * q.y) * 7) - 0.5) < 0.21 { c = aqua }
+      } else if abs(x - 0.77) < 0.024 and q.y > -0.65 and q.y < 0.01 {
+        if q.y < -0.46 { c = aqua }
+      } else if abs(q.y - 0.52) < 0.26 and abs(x - 0.44 - 0.23 * q.y) < 0.06 {
+        c = (0.03, 0.044, 0.09)
+      } else if q.y > 0.53 and q.y < 0.83 and x < 0.72 {
+        if abs(x - 0.37) < 0.2 { c = (0.11, 0.16, 0.22) }
+      } else {
+        discard
+      }
+    } else if object == 1 {
+      let r = radius(p = q)
+      if abs(r - 0.82) < 0.027 and min(x, abs(q.y)) > 0.09 {
+        c = gold
+      } else if abs(x + abs(q.y) - 0.99) < 0.05 and min(x, abs(q.y)) < 0.14 {
+        c = ice
+      } else if radius(p = q + (0, 0.17)) < 0.22 {
+        c = if q.y < -0.23 then ice else gold
+      } else if x < 0.19 and q.y > 0 and q.y < 0.25 {
+        c = gold
+      } else if abs(x - 0.13) < 0.055 and q.y > 0.2 and q.y < 0.43 {
+        c = ice
+      } else {
+        discard
+      }
+    } else if object == 0 {
+      if sum(q * q) > 1 { discard }
+    } else {
+      let pulse = fract(float32(shown(age)) * 0.371)
+      let head = q + (0, 0.58)
+      let hull = max(box(p = head, half = (0.32, 0.28)), x + abs(head.y) - 0.46)
+      if hull < 0 {
+        if hull < -0.03 { c = if q.x < -0.16 then (0.29, 0.37, 0.57) else ice }
+        if abs(head.y + 0.03) < 0.13 and x < 0.225 {
+          c = if head.y < -0.08 then (0.15, 0.56, 0.77) else (0.013, 0.065, 0.15)
+          if shown(aboard) and q.x > 0.05 { c = gold }
+        }
+      } else if x < 0.024 and q.y < -0.84 and q.y > -0.99 {
+        c = gold
+      } else if abs(q.y + 0.285) < 0.105 and x < 0.46 {
+        if abs(q.y + 0.28) < 0.071 and x < 0.426 { c = gold }
+      } else if abs(x - 0.53 + 0.78 * abs(q.y)) < 0.039 and q.y < 0 and q.y > -0.26 {
+        c = ice
+      } else if abs(x - 0.53) < 0.116 and abs(q.y + 0.02) < 0.035 {
+        c = gold
+      } else if q.y < -0.08 and q.y > -0.23 and x < 0.17 {
+        c = (0.14, 0.18, 0.3)
+      } else if lit and q.y > -0.08 and x < 0.15 * (1 - q.y / (0.62 + 0.33 * pulse)) {
+        c = if x + q.y * 0.32 < 0.1 then (1, 0.98, 0.65) else (1, 0.24, 0.018)
+      } else if running
+          and ((jets & 1 != 0 and q.x > 0.45) or (jets & 2 != 0 and q.x < -0.45))
+          and abs(q.y + 0.29) < (0.92 - x) * 0.15 {
+        c = gold
+      } else {
+        discard
+      }
+    }
+    (c, 1)
+  }
+  draw 6, instances = 4
+}
+
+// The thin hand beside the tank marks safe closing speed. A second hand tracks lateral speed.
+pass instruments: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let q = quad[i]
+    let k = float32(n)
+    let mode = shown(mode)
+    let ship = shown(flight.run.ship)
+    var p: float32x2 = (0, 0)
+    var half = float32x2(0)
+    var c: float32x3 = (0.91, 0.97, 1)
+    if n < 27 {
+      p = (-1.12 + k * 0.024, -0.88)
+      half = (0.009, 0.024)
+      c = if u32(n) * 20 >= ship.fuel then (0.084, 0.104, 0.19)
+          else if n < 6 then (1, 0.36, 0.058)
+          else (0.15, 0.95, 0.83)
+    } else if n < 29 {
+      let speed = if n == 27 then abs(ship.y.v) / 2200 else abs(ship.x.v + 550) / 2000
+      half = (0.035 * min(speed, 8.0), 0.008)
+      p = (-1.13 + half.x, -0.816 + (k - 27) * 0.037)
+      c = if speed <= 1 then (0.04, 1, 0.64) else (1, 0.21, 0.09)
+    } else if n == 29 {
+      p = (-1.095, -0.797)
+      half = (0.003, 0.04)
+    } else if n < 54 {
+      let t = (k - 29) * 0.25
+      p = world(p = (ship.x.p + ship.x.v * t, ship.y.p + ship.y.v * t - 810 * t * t))
+      if p.y < ground and shown(flight.rest) == 0 { half = float32x2(0.0039) }
+    } else if n == 54 {
+      p = (1.04, -0.88)
+      half = (0.07, 0.016)
+      c = if shown(aboard) then (1, 0.59, 0.08) else (0.2, 0.16, 0.22)
+      if shown(flight.rest) > 0 { c = if shown(success) then (0, 1, 0.61) else (1, 0.096, 0.034) }
+      if shown(flight.wrong.what) != .clear { half = (0.14, 0.08) c = (1, 0, 0.3) }
+    } else if n == 415 or n == 416 {
+      // The vertical needle moves into the green band as full braking becomes necessary.
+      let margin = ship.y.p - min(ship.y.v, 0.0) * min(ship.y.v, 0.0) / 4202
+      p = (-1.13, -0.42)
+      half = (0.009, 0.17)
+      c = (0.18, 0.25, 0.38)
+      if n == 416 {
+        p.y -= clamp(margin / 50000, -0.17, 0.17)
+        half = (0.032, 0.009)
+        c = if margin < -1100 then (1, 0.12, 0.07) else if margin < 1500 then (0.11, 1, 0.66) else (1, 0.73, 0.15)
+      }
+    } else if mode == 1 and n < 183 {
+      let at = (n - 55) % 64
+      let pair = shown(carry[(at + i32(shown(cursor))) % 64])
+      let y = if n < 119 then pair.x else pair.y
+      half = (0.004, 0.002 + abs(y) * 0.075)
+      p = (-0.41 + float32(at) * 0.019, -0.814 - y * 0.075)
+      c = if n < 119 then (0.13, 0.81, 1) else (1, 0.5, 0.06)
+      if n >= 119 { p.x += 0.009 }
+    } else if mode == 2 and n < 87 {
+      let angle = (k - 55) / 32
+      p = world(p = shown(flight.forecast.point)) + 0.05 * (cos_turns(angle), sin_turns(angle))
+      half = float32x2(0.004)
+      c = (0.95, 1, 0.17)
+    } else if mode == 3 or (shown(flight.course) == .manual and mode == 0) {
+      if n < 175 and u32(n - 55) < shown(previous) {
+        p = world(p = shown(ghost[n - 55]))
+        half = float32x2(0.006)
+        c = (0.96, 0.41, 0.92)
+      } else if mode == 3 and n >= 175 and n < 415 {
+        let j = n - 175
+        let jets = shown(flight.tape[j * 5])
+        p = (-1 + float32(j) / 120, 0.888)
+        half = (0.003, if jets & 4 != 0 then 0.045 else 0.012)
+        c = if jets & 3 != 0 then (0, 0.8, 1) else if jets == 0 then (0.14, 0.14, 0.18) else (1, 0.47, 0.08)
+      }
+    }
+    (((p + q * half) * fit(size = screen_size), 0, 1), c)
+  }
+  fragment(ink: float32x3) -> color0 { (ink, 1) }
+  draw 6, instances = 417
+}

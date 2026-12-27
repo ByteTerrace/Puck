@@ -1,0 +1,16 @@
+# Fly to pickup, take the stick, rewind during the burn and land beside the first track.
+world moon
+seed 7
+
+1 gamepad 1
+310 holds moon 2fc1407523ad85ad61ee5063bd2a3d60
+421 stick 1 left -1 0
+452 press 1 south
+529 stick 1 left 0 0
+650 holds moon 59e9ef627fd9b30241ee98039b1c333e
+651 press 1 west
+652 release 1 west
+786 holds moon 785b57f3731d53b39df99060aeb8f035
+906 holds moon fd26c06fe5b39b544871ff1244d0aaad
+907 release 1 south
+950 end
