@@ -60,8 +60,13 @@ positional fn operand(r: Instructions.Row, i: Instructions.Step, k: u32) -> u16 
 
 positional fn one(at: u8) -> u128 { return Lastcheck.bit(at) }
 
-/// Reads the instruction at [at] of [code] into [to].
-export positional fn read(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
+/// What the instruction at [at] of [code] is, with a length of 0 for bytes that are none.
+export positional fn read(code: [u8], at: u32) -> Lastcheck.Seen {
+  let made = stack(Lastcheck.Seen)
+  return if fill(code, at, &made) then made else Lastcheck.Seen()
+}
+
+positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   let i = Instructions.read(code, at) else { return false }
   let r = Instructions.rows[i.row] else { return false }
   let name = r.name

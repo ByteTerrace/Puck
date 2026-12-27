@@ -323,17 +323,19 @@ export struct Chosen {
   second: Way = Way()
 }
 
-/// Begins the choice [node], where a [want] is due, behind its condition, which says [test].
-export positional fn begins_choice(c: &Writing.Writer, node: u32, want: u32, test: u32) -> Chosen {
+/// Begins the choice [node], where a [want] is due, behind its condition, which says [test]. [state] is a new one.
+export positional fn begins_choice(c: &Writing.Writer, state: &Chosen, node: u32, want: u32, test: u32) {
   let d = &c.draft
-  var state = Chosen(node = node, test = test, fails = c.fails, is_placed = c.in_place == node)
+  state.node = node
+  state.test = test
+  state.fails = c.fails
+  state.is_placed = c.in_place == node
   state.due = hinted(&c, stack([c.s.part(node, 1), c.s.part(node, 2)]), want)
   state.rows = begin_rows(&c)
   state.at = d.begin_way(
     Core.Step(op = .branch, flags = .choice, node = node),
     stack([if test == nowhere then d.number(c.s.plain(.bool), 1) else test]),
   )
-  return state
 }
 
 /// Begins the way [k], 0 or 1, before its part is read, and returns what that is wanted as.
@@ -374,12 +376,14 @@ export struct Instead {
   second: Way = Way()
 }
 
-/// Begins [node], where a [want] is due, before `a` is read.
-export positional fn begins_instead(c: &Writing.Writer, node: u32, want: u32) -> Instead {
+/// Begins [node], where a [want] is due, before `a` is read. [state] is a new one.
+export positional fn begins_instead(c: &Writing.Writer, state: &Instead, node: u32, want: u32) {
   let d = &c.draft
   let x = c.s.first(node)
   let y = c.s.part(node, 1)
-  var state = Instead(node = node, fails = c.fails, is_placed = c.in_place == node)
+  state.node = node
+  state.fails = c.fails
+  state.is_placed = c.in_place == node
   state.due = hinted(&c, stack([x, y]), want)
   let is_opened = want == 0 and c.s.row(state.due).is.form == .maybe
   if is_opened and not Settling.is_none(&c, Typing.ungrouped(&c.s, y)) { state.due = c.s.row(state.due).is.of }
@@ -388,7 +392,6 @@ export positional fn begins_instead(c: &Writing.Writer, node: u32, want: u32) ->
   let _ = d.enter(state.at)
   c.fails = state.at
   hands_place(&c, x, state.is_placed)
-  return state
 }
 
 /// Takes what `a` gave, and says what `b` is wanted as. A block behind `else` is a statement's, and not read here.

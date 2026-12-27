@@ -40,13 +40,13 @@ positional fn divide(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.one(row, i.size, at.register)
   } else {
     w.n.add(Assembler.Note(
+      disp = at.disp,
       row = row.row,
       member = row.member,
       size = i.size,
       a = Assembler.memory,
       count = 1,
       base = at.register,
-      disp = at.disp,
     ))
   }
   w.put(first, Seats.rax)

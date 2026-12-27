@@ -60,7 +60,7 @@ export struct Fault {
 
 // What holds at a point of the code. Without [is_reached] no way comes there. [written] are the places into which the
 // function put a view on every way there, so that nothing of before is left in them.
-struct State { dead: u64 = 0 gone: u64 = 0 written: u64 = 0 ended: u32 = 0 is_reached: bool = false }
+export struct State { dead: u64 = 0 gone: u64 = 0 written: u64 = 0 ended: u32 = 0 is_reached: bool = false }
 
 /// What is known of one function.
 export struct Lifetimes {
@@ -1029,7 +1029,7 @@ export positional fn walk(
   if supply.short { return false }
   let f = m.functions.get(of) else { return true }
   for v in 0..values {
-    let one = body.values[v]
+    let one = body.values[v] else { continue }
     if one.is != .param { continue }
     let param = m.params.get(sat(i64(f.params.at) + one.of)) else Modules.Param()
     if not Summaries.leads(&types, param.type) { continue }

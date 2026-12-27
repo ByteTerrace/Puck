@@ -388,7 +388,7 @@ positional fn comparison(w: &Work, step: Pir.Step) {
       s.room.push(&made, IselFloats.compare(&s, step.op, s.leaf(a, k), s.leaf(b, k)))
     } else {
       let cond = condition_of(step.op, Leaves.has_sign(kind))
-      let ins = Lir.Ins(op = .set, cond = cond, size = Leaves.size_of(kind))
+      let ins = Lir.Ins(op = .set, size = Leaves.size_of(kind), cond = cond)
       s.room.push(&made, s.make(ins, [s.leaf(a, k), s.leaf(b, k)]))
     }
   }
@@ -409,7 +409,7 @@ positional fn choice(w: &Work, step: Pir.Step) {
   let each: u32 = if Leaves.is_pair(type.kind) then 2 else 1
   for k in 0..count {
     let test = w.test(c, if lanes > 1 then k / each else 0)
-    let ins = Lir.Ins(op = .select, cond = test.cond, size = test.size)
+    let ins = Lir.Ins(op = .select, size = test.size, cond = test.cond)
     let out = s.new_leaf(type)
     s.put(ins, [out], [test.a, test.b, s.leaf(a, k), s.leaf(b, k)])
     s.room.push(&made, out)
@@ -547,9 +547,9 @@ positional fn carry(w: &Work, step: Pir.Step) {
   let carried = if step.op == .multiply_carry then Lir.number(0) else s.leaf(reads[2] else 0, 0)
   let ins = Lir.Ins(
     op = .overflows,
+    size = Leaves.size_of(kind),
     member = member,
     signed = kind.is_signed(),
-    size = Leaves.size_of(kind),
   )
   let low = word[0] else { return }
   let top = over[0] else { return }
@@ -607,8 +607,8 @@ positional fn atomic(w: &Work, step: Pir.Step) {
   let loops = member >= 2 and member <= 4 and not unread
   let ins = Lir.Ins(
     op = .atomic,
-    member = member,
     size = Leaves.size_of(kind),
+    member = member,
     number = if unread then 1 else 0,
   )
   let second = if member == 5 then s.leaf(reads[2] else 0, 0) else Lir.Arg()
@@ -754,7 +754,7 @@ positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bou
     s.room.push_all(&from, s.leaves_of(reads[k] else 0))
   }
   let most: u32 = wrap(u32(step.number))
-  var at = End(turns = most, counts = most != 0 and step.traits & .ends != .ends)
+  var at = End(counts = most != 0 and step.traits & .ends != .ends, turns = most)
   if indexed {
     let made = s.define(body.params.at)
     at.counter = made[0] else Lir.Arg()

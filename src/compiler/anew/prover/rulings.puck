@@ -9,7 +9,7 @@ import Bounding
 import Bounds
 import Core
 import Edges
-import Facts
+import Proven
 import Intervals
 import Kinds
 import Meetings
@@ -46,7 +46,7 @@ export positional fn promised(k: &Proof.Knowledge, at: u32, own: Core.Step) {
     }) else nowhere
     k.room.push(
       &k.fails,
-      Facts.Shortfall(
+      Proven.Shortfall(
         step = at,
         first = if of == nowhere then Bounds.any else Proof.range_of(&k, of),
         claim = which,
@@ -90,7 +90,7 @@ export positional fn asked(k: &Proof.Knowledge, at: u32, own: Core.Step) {
       let _ = Bounding.past(&k, a, own.type, false, &s)
       low_holds = not s.is_far and k.r.proves(&s)
     }
-    var row = Facts.Shortfall(step = at, first = first, second = second, holds_low = low_holds)
+    var row = Proven.Shortfall(step = at, first = first, second = second, holds_low = low_holds)
     if own.asks == .widens { row.cut = cut_at(&k, a, own.type) }
     if own.asks == .lasts {
       // Seconds times ticks a second: the ticks a second are the second factor of what made the number.

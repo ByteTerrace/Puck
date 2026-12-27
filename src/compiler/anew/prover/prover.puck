@@ -1,5 +1,5 @@
 /// Walks the core of one function in the order in which it runs, and knows at each step what can be said of its numbers
-/// there ([Relations]) and of what lies in memory ([Contents]). What it finds is in [Facts].
+/// there ([Relations]) and of what lies in memory ([Contents]). What it finds is in [Proven].
 ///
 ///     let proof = stack(Proof.Knowledge)
 ///     if Prover.open(&proof, &system) { Prover.walk(&proof, body, f, heads, types, false, &facts) }
@@ -21,7 +21,7 @@ import Bounding
 import Bounds
 import Contents
 import Core
-import Facts
+import Proven
 import Lists
 import Meetings
 import Modules
@@ -64,7 +64,7 @@ export positional fn walk(
   heads: Modules.Heads,
   types: &[Types.Table],
   is_raw: bool,
-  to: &Facts.Facts,
+  to: &Proven.Facts,
 ) {
   k.arena.reset(0)
   k.room.open(&k.arena.source)
@@ -160,11 +160,11 @@ positional fn holds_all_asked(k: &Proof.Knowledge) {
     if k.body.step(at).op != .check or not (k.reached[at] else false) { continue }
     if (k.outcomes[at] else .failed) != .unreached { continue }
     k.outcomes[at] = .failed else { continue }
-    k.room.push(&k.fails, Facts.Shortfall(step = at, is_hole = true))
+    k.room.push(&k.fails, Proven.Shortfall(step = at, is_hole = true))
   }
 }
 
-positional fn shows(k: &Proof.Knowledge, to: &Facts.Facts) {
+positional fn shows(k: &Proof.Knowledge, to: &Proven.Facts) {
   to.ranges = k.made
   to.numbers = k.numbers
   to.uses = k.uses.used()
@@ -306,7 +306,7 @@ positional fn is_one_unit(k: &Proof.Knowledge, a: u32, b: u32) -> bool {
 
 // Says that the step [own] at [at] mixes units, and learns nothing from it.
 positional fn mixed(k: &Proof.Knowledge, at: u32, own: Core.Step) {
-  if Proof.is_sure(&k) { k.room.push(&k.fails, Facts.Shortfall(step = at, is_hole = true, is_mixed = true)) }
+  if Proof.is_sure(&k) { k.room.push(&k.fails, Proven.Shortfall(step = at, is_hole = true, is_mixed = true)) }
   if own.op == .check {
     Proof.comes(&k, at, .failed)
     return
@@ -330,7 +330,7 @@ positional fn notes_use(k: &Proof.Knowledge, at: u32, own: Core.Step) {
     if v == nowhere or not (k.numbers[v] else false) or k.body.value(v).is == .constant { continue }
     let range = Proof.range_of(&k, v)
     if range != (k.made[v] else Bounds.any) {
-      k.room.push(&k.uses, Facts.Use(step = at, value = v, range = range))
+      k.room.push(&k.uses, Proven.Use(step = at, value = v, range = range))
     }
   }
 }
@@ -352,7 +352,7 @@ positional fn holds_types(k: &Proof.Knowledge, at: u32, own: Core.Step) {
     let due = due_limits(&k, own, nth, value.type)
     if not value.is_loose and Proof.limits(&k, value.type).within(due) { continue }
     if Bounding.fits(&k, v, due) or Bounding.by_lanes(&k, v, due) { continue }
-    k.room.push(&k.fails, Facts.Shortfall(step = at, first = Proof.range_of(&k, v), is_hole = true))
+    k.room.push(&k.fails, Proven.Shortfall(step = at, first = Proof.range_of(&k, v), is_hole = true))
   }
 }
 

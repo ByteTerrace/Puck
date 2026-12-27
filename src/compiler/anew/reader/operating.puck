@@ -203,7 +203,7 @@ export struct Sign {
 export positional fn begins_unary(c: &Writing.Writer, node: u32, want: u32) -> Sign {
   let sign = c.s.own(node)
   let x = c.s.first(node)
-  var state = Sign(node = node, want = want, sense = c.sense)
+  let state = stack(Sign(node = node, want = want, sense = c.sense))
   if sign == "-" and c.s.kind(x) == .Number {
     state.is_done = true
     state.made = turned_number(&c, node, x)
@@ -500,7 +500,7 @@ export positional fn is_compared(c: &Writing.Writer, node: u32) -> bool {
 /// Begins with [one], which the first condition says. The second is read right behind this.
 export positional fn begins_joined(c: &Writing.Writer, node: u32, one: u32) -> Joined {
   let d = &c.draft
-  var state = Joined(node = node, fails = c.fails, is_and = c.s.own(node) == "and")
+  let state = stack(Joined(node = node, fails = c.fails, is_and = c.s.own(node) == "and"))
   c.fails = nowhere
   if one == nowhere { return state }
   let bool_type = c.s.plain(.bool)

@@ -1,0 +1,279 @@
+/// What is handed over to a call, and the calls of what is only known by its type: a block that the function got, and a
+/// function that a constant holds.
+///
+///     each(n = 3, body = (i) { total += i })    // a block, which [begins], `block_begins` and `block_ends` write
+///     body(i = 2)                               // a call of a block
+///     actions[at](m = &m)                       // a call of an element
+///
+/// `Bodies` reads the values and walks the blocks, between the halves here. It costs one step for each argument.
+module Handing
+import Applications
+import Calling
+import Core
+import Dispatching
+import Draft
+import Lists
+import Modules
+import Naming
+import Opens
+import Operators
+import Referring
+import Turnings
+import Types
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+// ---- The blocks of a call
+
+/// What stands between the blocks of a call.
+export struct Blocks {
+  at: u32 = nowhere      /// The step of the call.
+  extra: u32 = 0         /// Where its fillers begin.
+  params: [u32] = []     /// The parameters that are functions.
+  changed: [u32] = []    /// The variables that any of the blocks changes, which go through all of them.
+  fails: u32 = nowhere
+  is_right: bool = true
+}
+
+/// One of the blocks of a call. A [body] of nowhere has nothing to walk.
+export struct Block {
+  body: u32 = nowhere
+  gives: u32 = 0         /// The type of what it gives, or 0.
+  names: u32 = 0         /// How many names there were in front of it.
+  region: u32 = 0
+}
+
+/// Begins the step of a call that hands over a function.
+export positional fn begins(c: &Writing.Writer, call: &Applications.Call, ready: &Applications.Ready, to: &Blocks) {
+  let d = &c.draft
+  let changed = stack(Lists.List(u32))
+  for k in ready.blocks {
+    let part = (call.taken[k] else Writing.Taken()).node
+    if part == nowhere or c.s.kind(part) != .Handed { continue }
+    for local in Turnings.assigned(&c, part) {
+      if not any(for had in changed.used() { had == local }) { c.work.push(&changed, local) }
+    }
+  }
+  var step = ready.step
+  step.extra = d.handed.count
+  for _ in ready.blocks { d.room.push(&d.handed, Core.Handed()) }
+  let operands = stack(Lists.List(u32))
+  d.room.push_all(&operands, ready.operands)
+  // What the blocks change begins with what it is here.
+  for local in changed.used() { d.room.push(&operands, (d.locals.get(local) else Draft.Local()).value) }
+  to.at = d.begin_way(step, operands.used())
+  to.extra = step.extra
+  to.params = ready.blocks
+  to.changed = changed.used()
+  to.fails = c.fails
+  to.is_right = true
+  c.fails = nowhere
+}
+
+/// Begins what the call hands over as its function number [k]. A function by its name is done with this, and a block
+/// has its names then, and is walked.
+export positional fn block_begins(
+  c: &Writing.Writer,
+  call: &Applications.Call,
+  ready: &Applications.Ready,
+  b: &Blocks,
+  k: u32,
+) -> Block {
+  let d = &c.draft
+  let nth = b.params[k] else return Block()
+  let one = call.taken[nth] else return Block()
+  let node = one.node
+  if node == nowhere { return Block() }
+  let type = Opens.closed(&c.s.desk, c.s.param_of(ready.own, nth).type, c.s.types_in(call.given), call.node)
+  let is = c.s.row(type).is
+  if c.s.kind(node) != .Handed {
+    filled(&c, b, k, by_name(&c, one.found, type, node), node)
+    return Block()
+  }
+  let types = stack(Lists.List(u32))
+  for part in c.s.listed(is.parts) { c.work.push(&types, part.type) }
+  let body = c.s.child(node, .Block)
+  let names = d.locals.count
+  let first = d.begin_block(b.at, types.used(), b.changed)
+  let region = d.region
+  d.room.push(&c.around, Writing.Around(step = b.at, is_block = true))
+  // The names stand between the brackets, one for each value.
+  var named: u32 = 0
+  for token in sat(c.s.tree.node(node).first + 1)..c.s.tree.node(body).first {
+    let text = c.s.tree.tokens.text(token)
+    if text == "(" or text == ")" or text == "," { continue }
+    let of = types.get(named) else 0
+    if of != 0 and text != "_" { name_param(&c, sat(first + named), of, token, node) }
+    wrap(named += 1)
+  }
+  if named != types.count {
+    c.s.tell(
+      .T018,
+      node,
+      "This block has to name as many values as it is given, which is {a}\nhelp: Write `_` for one that it does not need.",
+      c.s.kept.decimal(types.count),
+      "",
+    )
+  }
+  return Block(body = body, gives = is.of, names = names, region = region)
+}
+
+/// Ends the block [one], whose value is [made] if it gives one.
+export positional fn block_ends(c: &Writing.Writer, b: &Blocks, k: u32, one: Block, made: u32) {
+  let d = &c.draft
+  let values = stack(Lists.List(u32))
+  if one.gives != 0 { d.room.push(&values, if made == nowhere then d.unknown_value(one.gives) else made) }
+  let _ = c.around.pop()
+  d.answer(b.at, values.used(), b.changed)
+  d.end_names(one.names)
+  filled(&c, b, k, Core.Handed(is = .block, number = one.region), one.body)
+}
+
+/// Ends the call, which gives a value of [type], and returns that, or [nowhere].
+export positional fn ends(c: &Writing.Writer, b: &Blocks, type: u32) -> u32 {
+  c.fails = b.fails
+  let made = c.draft.close_call(b.at, type, b.changed)
+  return if b.is_right then made else nowhere
+}
+
+positional fn filled(c: &Writing.Writer, b: &Blocks, k: u32, filler: Core.Handed, node: u32) {
+  if filler.is == .nothing and node != nowhere { b.is_right = false }
+  let _ = c.draft.handed.set(index = b.extra + k, item = filler)
+}
+
+// What [found], which [node] gave, hands over for a parameter of the type [type]: a function by its name, or a block
+// that this function was handed itself.
+positional fn by_name(c: &Writing.Writer, found: Writing.Found, type: u32, node: u32) -> Core.Handed {
+  if found.is == .handed {
+    let own = c.draft.locals.get(found.at) else Draft.Local()
+    if own.can_miss {
+      Naming.left_out(&c, node, own)
+      return Core.Handed()
+    }
+    if not Calling.stands_for(&c, own.type, type) {
+      Calling.no_stand(&c, node)
+      return Core.Handed()
+    }
+    return Core.Handed(is = .param, number = own.number)
+  }
+  if found.is == .function { return Calling.by_its_name(&c, found.at, type, node) }
+  if found.is != .broken { Calling.no_entry(&c, node) }
+  return Core.Handed()
+}
+
+// Declares the value [at], which a block takes, by the name at [token].
+positional fn name_param(c: &Writing.Writer, at: u32, type: u32, token: u32, node: u32) {
+  var local = Draft.Local(node = node, type = type, stands = .value, value = at)
+  let is = c.s.row(type).is
+  if is.form == .reference {
+    local.stands = .place
+    local.type = is.of
+    local.writes = is.marks & .one == .none
+  }
+  let _ = Referring.declare(&c, local, token)
+  c.draft.call_value(at, c.s.run(c.s.tree.tokens.text(token)))
+}
+
+// ---- A block of a call that has a mistake
+
+/// What stands between the halves of such a block, which is walked for the names in it alone.
+export struct Broken {
+  body: u32 = nowhere
+  last: u32 = nowhere    /// The line with its value, or nowhere.
+  at: u32 = nowhere
+  names: u32 = 0
+}
+
+/// Begins it at [node], or gives a [Broken.body] of nowhere where that is no block.
+export positional fn broken_begins(c: &Writing.Writer, node: u32) -> Broken {
+  if node == nowhere or c.s.kind(node) != .Handed { return Broken() }
+  let d = &c.draft
+  let names = d.locals.count
+  let body = c.s.child(node, .Block)
+  for token in sat(c.s.tree.node(node).first + 1)..c.s.tree.node(body).first {
+    let text = c.s.tree.tokens.text(token)
+    if text == "(" or text == ")" or text == "," or text == "_" { continue }
+    let _ = Referring.declare(&c, Draft.Local(node = node, type = c.s.desk.unknown, stands = .nothing), token)
+  }
+  let at = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = d.enter(at)
+  d.room.push(&c.around, Writing.Around(step = at, is_block = true))
+  let last = if c.s.count(body) == 0 then nowhere else c.s.part(body, sat(c.s.count(body) - 1))
+  let is_value = last != nowhere and c.s.kind(last) == .Value
+  return Broken(body = body, last = if is_value then last else nowhere, at = at, names = names)
+}
+
+/// Ends it.
+export positional fn broken_ends(c: &Writing.Writer, one: Broken) {
+  let d = &c.draft
+  let _ = c.around.pop()
+  d.leave(one.at, [])
+  d.end()
+  let _ = d.close(one.at, [])
+  d.end_names(one.names)
+}
+
+// ---- Calls of what only a type says
+
+/// A call whose parameters a type names.
+export struct Typed {
+  step: Core.Step = Core.Step()
+  parts: [Types.Part] = []
+  taken: &[Writing.Taken] = []
+  values: &[u32] = []
+  lead: u32 = nowhere    /// What stands in front of the arguments: the number of the element.
+  is_right: bool = false
+}
+
+/// The call [node] of the block that the parameter [local] is.
+export positional fn block_call(c: &Writing.Writer, node: u32, local: u32) -> Typed {
+  let own = c.draft.locals.get(local) else Draft.Local()
+  if own.can_miss {
+    Naming.left_out(&c, c.s.first(node), own)
+    return Typed()
+  }
+  let is = c.s.row(own.type).is
+  let step = Core.Step(op = .call_block, type = is.of, node = node, number = own.number)
+  return matched(&c, node, step, c.s.listed(is.parts), nowhere)
+}
+
+/// The call [node] of the function that [found], a value of an entry, says: the function that chooses takes the number
+/// of that first.
+export positional fn entry_call(c: &Writing.Writer, node: u32, found: Writing.Found) -> Typed {
+  let is = c.s.row(found.type).is
+  let at = Dispatching.chooser(&c, found.value)
+  if at == nowhere { return Typed() }
+  let step = Core.Step(op = .call, type = is.of, node = node, number = at)
+  let parts = c.s.listed(is.parts)
+  // A constant that is no table has one function, which is known.
+  let f = c.s.m.functions.get(at) else Modules.Function()
+  return matched(&c, node, step, parts, if f.params.count > length(parts) then found.value else nowhere)
+}
+
+positional fn matched(c: &Writing.Writer, node: u32, step: Core.Step, parts: [Types.Part], lead: u32) -> Typed {
+  let taken = Calling.room(&c, length(parts))
+  if not Calling.matched_parts(&c, node, parts, c.s.part(node, 1), taken) { return Typed() }
+  let values: &[u32] = c.work.zeros(length(parts))
+  return Typed(step = step, parts = parts, taken = taken, values = values, lead = lead, is_right = true)
+}
+
+/// The type that the argument for the parameter [k] is stored as.
+export positional fn part_type(t: &Typed, k: u64) -> u32 { return (t.parts[k] else Types.Part()).type }
+
+/// Takes [value], the argument for the parameter [k].
+export positional fn given(t: &Typed, k: u64, value: u32) {
+  if value == nowhere { t.is_right = false }
+  if let one = &t.values[k] { one = value }
+}
+
+/// Puts the call, and returns what it gives.
+export positional fn calls(c: &Writing.Writer, t: &Typed) -> Writing.Found {
+  if not t.is_right { return c.broken() }
+  let values = stack(Lists.List(u32))
+  if t.lead != nowhere { c.draft.room.push(&values, t.lead) }
+  c.draft.room.push_all(&values, t.values)
+  if t.step.type != 0 { return Operators.value(&c, c.draft.work(t.step, values.used()), t.step.type) }
+  let _ = c.draft.put(t.step, values.used())
+  return Writing.Found(is = .nothing)
+}

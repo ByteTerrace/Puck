@@ -6,7 +6,7 @@ module Misfits
 import Bounds
 import Core
 import Desks
-import Facts
+import Proven
 import Kinds
 import Modules
 import Naming
@@ -19,7 +19,7 @@ import Widths
 const nowhere: u32 = Core.nowhere
 
 // A number may not fit the type of its place.
-export positional fn fit(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Facts.Shortfall, v: u32) {
+export positional fn fit(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
   let node = own.node
   let to = s.row(own.type).is
   let kind = to.kind
@@ -301,7 +301,7 @@ export positional fn wide(s: &Subjects.Subject, node: u32) {
 }
 
 // The divisor [v], which stands at the node of [own], may be zero.
-export positional fn divisor(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Facts.Shortfall, v: u32) {
+export positional fn divisor(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
   let node = own.node
   let kind = Phrasing.kind_at(&s, &body, v)
   let is_zero = one.first == Bounds.exactly(0)
@@ -338,7 +338,7 @@ export positional fn overflow(s: &Subjects.Subject, node: u32, kind: Kinds.Kind)
   )
 }
 
-export positional fn shift(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Facts.Shortfall, v: u32) {
+export positional fn shift(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
   let node = own.node
   let around = s.tree.parent(node)
   let bits = Phrasing.kind_of(&s, own.type).width()
@@ -373,7 +373,7 @@ export positional fn limits(
   s: &Subjects.Subject,
   body: &Core.Body,
   own: Core.Step,
-  one: Facts.Shortfall,
+  one: Proven.Shortfall,
   low: u32,
   high: u32,
 ) {
@@ -411,7 +411,7 @@ export positional fn limits(
 }
 
 // A number may be below zero: a count, the start of a part, or what a root is taken of.
-export positional fn positive(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Facts.Shortfall, v: u32) {
+export positional fn positive(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
   let node = own.node
   let kind = Phrasing.kind_at(&s, &body, v)
   if not kind.is_fixed() {
@@ -444,7 +444,7 @@ export positional fn promised(
   s: &Subjects.Subject,
   f: Modules.Function,
   own: Core.Step,
-  one: Facts.Shortfall,
+  one: Proven.Shortfall,
 ) {
   let claim = s.m.claims.get(one.claim) else { return }
   let node = own.node
@@ -466,7 +466,7 @@ positional fn past_end(
   s: &Subjects.Subject,
   f: Modules.Function,
   own: Core.Step,
-  one: Facts.Shortfall,
+  one: Proven.Shortfall,
   claim: Modules.Claim,
 ) {
   let is = s.row(f.gives).is

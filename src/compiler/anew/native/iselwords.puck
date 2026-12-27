@@ -21,9 +21,9 @@ positional fn smaller(signed: bool) -> Notes.Condition { return if signed then .
 
 // [a] held between [low] and [high], compared by their sign if [signed].
 positional fn hold(s: &Leaves.Work, a: Lir.Arg, low: u64, high: u64, signed: bool) -> Lir.Arg {
-  let over = Lir.Ins(cond = greater(signed), size = 8)
+  let over = Lir.Ins(size = 8, cond = greater(signed))
   let top = s.select(over, a, Lir.number(high), Lir.number(high), a)
-  let under = Lir.Ins(cond = smaller(signed), size = 8)
+  let under = Lir.Ins(size = 8, cond = smaller(signed))
   return s.select(under, top, Lir.number(low), Lir.number(low), top)
 }
 
@@ -31,7 +31,7 @@ positional fn hold(s: &Leaves.Work, a: Lir.Arg, low: u64, high: u64, signed: boo
 positional fn fixed_ends(s: &Leaves.Work, a: Lir.Arg, kind: Kinds.Kind) -> Lir.Arg {
   if kind == .fixed32 { return hold(&s, a, lowest_32, most_32, true) }
   if kind != .fixed64 { return a }
-  return s.select(Lir.Ins(cond = .less, size = 8), a, Lir.number(floor_fixed), Lir.number(floor_fixed), a)
+  return s.select(Lir.Ins(size = 8, cond = .less), a, Lir.number(floor_fixed), Lir.number(floor_fixed), a)
 }
 
 // What the low bytes of [a] make of a whole number of [kind] that is narrower than the registers.
@@ -174,7 +174,7 @@ export positional fn binary(
     }
     divide, remainder { quotient(&s, op, kind, a, b) }
     least, greatest {
-      let ins = Lir.Ins(cond = if op == .least then smaller(signed) else greater(signed), size = size)
+      let ins = Lir.Ins(size = size, cond = if op == .least then smaller(signed) else greater(signed))
       s.select(ins, a, b, a, b)
     }
     bits_and { s.alu(4, size, a, b) }
@@ -188,8 +188,8 @@ export positional fn binary(
     rotate_left, rotate_right {
       let ins = Lir.Ins(
         op = .rotate,
-        member = if op == .rotate_left then 0 else 1,
         size = size,
+        member = if op == .rotate_left then 0 else 1,
       )
       s.make(ins, [a, b])
     }
@@ -224,10 +224,10 @@ export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, a: Lir
   }
   if op == .count_ones or op == .leading_zeros or op == .trailing_zeros {
     let member: u8 = if op == .count_ones then 0 else if op == .leading_zeros then 1 else 2
-    return s.make(Lir.Ins(op = .count, member = member, size = size), [a])
+    return s.make(Lir.Ins(op = .count, size = size, member = member), [a])
   }
   if op == .swap_bytes {
-    let turned = s.make(Lir.Ins(op = .count, member = 3, size = size), [a])
+    let turned = s.make(Lir.Ins(op = .count, size = size, member = 3), [a])
     return if kind.bytes() == 2 then s.shifted(1, 4, turned, Lir.number(16)) else turned
   }
   if op == .whole_root {

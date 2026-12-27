@@ -141,12 +141,12 @@ export positional fn bare(w: &Work, row: Instructions.Named) {
 /// On a register and a number.
 export positional fn with(w: &Work, row: Instructions.Named, size: u8, a: u8, number: i64) {
   w.n.add(Assembler.Note(
+    number = number,
     row = row.row,
     member = row.member,
     size = size,
     a = a,
     count = 1,
-    number = number,
     numbered = true,
   ))
 }
@@ -154,13 +154,13 @@ export positional fn with(w: &Work, row: Instructions.Named, size: u8, a: u8, nu
 /// On two registers and a number.
 export positional fn pair_with(w: &Work, row: Instructions.Named, size: u8, a: u8, b: u8, number: i64) {
   w.n.add(Assembler.Note(
+    number = number,
     row = row.row,
     member = row.member,
     size = size,
     a = a,
     b = b,
     count = 2,
-    number = number,
     numbered = true,
   ))
 }
@@ -192,12 +192,12 @@ export positional fn into(w: &Work, row: Instructions.Named, size: u8, m: Mem, b
 /// The same from a number.
 export positional fn into_number(w: &Work, row: Instructions.Named, size: u8, m: Mem, number: i64) {
   let note = Assembler.Note(
+    number = number,
     row = row.row,
     member = row.member,
     size = size,
     a = Assembler.memory,
     count = 1,
-    number = number,
     numbered = true,
   )
   w.at_memory(note, m)
@@ -307,7 +307,8 @@ export positional fn move_all(w: &Work, moves: &[Move]) {
         continue
       }
     }
-    let last = moves[count - 1 else 0] else { break }
+    let at = count - 1 else { break }
+    let last = moves[at] else { break }
     moves[chosen] = last else { break }
     count = count - 1 else 0
   }

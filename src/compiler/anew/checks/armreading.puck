@@ -1,5 +1,5 @@
-/// Says of each instruction of ARM64 what the last check asks ([Lastcheck.Seen]), from its bytes alone, by the table of
-/// [Arm64Instructions]. The general registers are the bits 0 to 30, the stack pointer 31, the vector registers 32 to 63.
+/// Says of each instruction of ARM64 what the last check asks ([Lastcheck.Seen]), from its bytes alone, by the table
+/// of [Arm64Instructions]. The general registers are the bits 0 to 30, the stack pointer 31, the vector ones 32 to 63.
 ///
 /// It asks nobody who made the code. Of the registers that a row reads it says too many rather than too few.
 module ArmReading
@@ -115,8 +115,13 @@ positional fn memory(row: u16, word: u32, token: [u8], to: &Lastcheck.Seen) {
   to.offset = if is_post then 0 else by
 }
 
-/// Reads the instruction at [at] of [code] into [to].
-export positional fn read(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
+/// What the instruction at [at] of [code] is, with a length of 0 for bytes that are none.
+export positional fn read(code: [u8], at: u32) -> Lastcheck.Seen {
+  let made = stack(Lastcheck.Seen)
+  return if fill(code, at, &made) then made else Lastcheck.Seen()
+}
+
+positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   if at % 4 != 0 { return false }
   let bytes = code[at..sat(at + 4)] else { return false }
   if length(bytes) < 4 { return false }

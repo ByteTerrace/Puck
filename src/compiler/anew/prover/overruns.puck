@@ -6,7 +6,7 @@ module Overruns
 import Bounds
 import Core
 import Edges
-import Facts
+import Proven
 import Kinds
 import Modules
 import Naming
@@ -17,7 +17,7 @@ import Typing
 const nowhere: u32 = Core.nowhere
 
 // An index may lie outside of what it goes into.
-export positional fn within(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Facts.Shortfall, v: u32) {
+export positional fn within(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
   let kind = Phrasing.kind_at(&s, &body, v)
   if own.sort != 0 or s.row(own.type).is.lanes > 1 {
     table(&s, own.node, kind, one.first, u32(clamp(one.second.high.near(), 0, greatest(u32))))
@@ -36,7 +36,7 @@ export positional fn ends_within(
   s: &Subjects.Subject,
   body: &Core.Body,
   own: Core.Step,
-  one: Facts.Shortfall,
+  one: Proven.Shortfall,
   v: u32,
 ) {
   let node = own.node
@@ -121,7 +121,7 @@ positional fn empty_part(s: &Subjects.Subject, node: u32) {
 }
 
 // The start of a part may lie behind its end.
-export positional fn ordered(s: &Subjects.Subject, own: Core.Step, one: Facts.Shortfall) {
+export positional fn ordered(s: &Subjects.Subject, own: Core.Step, one: Proven.Shortfall) {
   let part = s.tree.parent(own.node)
   let is_open = s.part(part, 2) == nowhere
   s.tell(
@@ -141,7 +141,7 @@ export positional fn ordered(s: &Subjects.Subject, own: Core.Step, one: Facts.Sh
 }
 
 // A view has another number of elements than its place takes.
-export positional fn same_count(s: &Subjects.Subject, own: Core.Step, one: Facts.Shortfall) {
+export positional fn same_count(s: &Subjects.Subject, own: Core.Step, one: Proven.Shortfall) {
   let b = &s.book
   let node = own.node
   if not one.second.is_one() {
@@ -172,7 +172,7 @@ export positional fn same_count(s: &Subjects.Subject, own: Core.Step, one: Facts
 }
 
 // A view may have fewer elements than a load or a store takes.
-export positional fn long_enough(s: &Subjects.Subject, own: Core.Step, one: Facts.Shortfall) {
+export positional fn long_enough(s: &Subjects.Subject, own: Core.Step, one: Proven.Shortfall) {
   let node = own.node
   let call = s.tree.parent(s.tree.parent(s.tree.parent(node)))
   let word = if s.kind(call) == .Invoke then s.word(call, 0) else s.word(node, 0)
@@ -199,7 +199,7 @@ export positional fn long_enough(s: &Subjects.Subject, own: Core.Step, one: Fact
 }
 
 // A view cannot have as many elements as somebody asks for.
-export positional fn counts(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Facts.Shortfall, v: u32) {
+export positional fn counts(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
   if is_no_count(one.first) {
     count(&s, own.node, Phrasing.kind_at(&s, &body, v), one.first)
     return
@@ -350,7 +350,7 @@ export positional fn trips(s: &Subjects.Subject, own: Core.Step) {
 }
 
 // A `wait` may last no tick at all, or more than its count has.
-export positional fn lasts(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Facts.Shortfall, v: u32) {
+export positional fn lasts(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
   let node = own.node
   let kind = Phrasing.kind_at(&s, &body, v)
   if one.second.low.near() < 1 {

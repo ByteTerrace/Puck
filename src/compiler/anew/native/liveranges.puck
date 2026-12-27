@@ -46,7 +46,7 @@ export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply
   for n in 0..c.loops.count {
     let one = c.loops.used()[n] else { break }
     let above = if one.parent == Lir.none_such then 0 else (deep[one.parent] else 0)
-    deep[n] = sat(above + 1) else {}
+    deep[n] = sat(above + 1) else { break }
     // Loops are numbered from the outside in, so the inner one writes last.
     for i in one.head..=min(one.end, sat(c.ins.count - 1)) { inner[i] = wrap(n + 1) else { break } }
   }
@@ -84,17 +84,17 @@ export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply
   }
   // A value that lives into a loop lives through it.
   for k in 0..length(to.ranges) {
-    let r = to.ranges[k]
+    let r = &to.ranges[k] else { break }
     if r.end <= r.start { continue }
     var end = r.end
     var around = inner[(end - 1) / 4] else 0
-    while around != 0 bound c.loops.count {
+    while around != 0 bound greatest(u32) {
       let one = c.loops.used()[around - 1] else { break }
       if wrap(4 * one.head) <= r.start { break }
       end = max(end, sat(sat(4 * one.end) + 4))
       around = if one.parent == Lir.none_such then 0 else wrap(one.parent + 1)
     }
-    to.ranges[k].end = end
+    r.end = end
   }
   to.build(&room)
 }
@@ -129,13 +129,13 @@ export positional fn lost_in(l: &Lives, start: u32, end: u32) -> u64 {
   var high = length(all)
   while low < high bound 64 {
     let middle = low + (high - low) / 2
-    if (all[middle] else Lost()).to <= start { low = middle + 1 } else { high = middle }
+    if all[middle].to <= start { low = middle + 1 } else { high = middle }
   }
   let from = low
   high = length(all)
   while low < high bound 64 {
     let middle = low + (high - low) / 2
-    if (all[middle] else Lost()).from < end { low = middle + 1 } else { high = middle }
+    if all[middle].from < end { low = middle + 1 } else { high = middle }
   }
   if low <= from { return 0 }
   let span = low - from

@@ -89,7 +89,7 @@ export positional fn list(
             said.param.holds = sat(size * is.count)
           } else {
             said.param.holds = size
-            said.param.times = sat(u64(first) + u64(here) + 1)
+            said.param.times = u32(u64(first) + u64(here) + 1) else 0
           }
         }
       }

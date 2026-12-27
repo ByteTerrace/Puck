@@ -48,7 +48,7 @@ positional fn of_word(s: &Leaves.Work, a: Lir.Arg, by: i64) -> Lir.Arg {
 // the rounding comes out the same, converted and doubled.
 positional fn of_unsigned(s: &Leaves.Work, a: Lir.Arg) -> Lir.Arg {
   let half = s.alu(1, 8, s.shifted(1, 8, a, Lir.number(1)), s.alu(4, 8, a, Lir.number(1)))
-  let is_high = Lir.Ins(cond = .above, size = 8)
+  let is_high = Lir.Ins(size = 8, cond = .above)
   let near = s.select(is_high, a, Lir.number(most), half, a)
   let made = of_word(&s, near, 1)
   let doubled = binary(&s, .add, made, made)
@@ -56,7 +56,7 @@ positional fn of_unsigned(s: &Leaves.Work, a: Lir.Arg) -> Lir.Arg {
   // Chosen by their bits, since no processor here chooses between floats by a test of words.
   let bits = s.make(Lir.Ins(op = .float_bits, size = 4), [made])
   let other = s.make(Lir.Ins(op = .float_bits, size = 4), [doubled])
-  let chosen = s.select(Lir.Ins(cond = .unequal, size = 4), flag, Lir.number(0), other, bits)
+  let chosen = s.select(Lir.Ins(size = 4, cond = .unequal), flag, Lir.number(0), other, bits)
   return floated(&s, Lir.Ins(op = .float_bits, size = 4), [chosen])
 }
 
@@ -88,7 +88,7 @@ export positional fn converted(
   if from == .snorm16 {
     let held = s.extend(x, 2, true, 8)
     let low = wrap(0u64 - 32767)
-    let near = s.select(Lir.Ins(cond = .less, size = 8), held, Lir.number(low), Lir.number(low), held)
+    let near = s.select(Lir.Ins(size = 8, cond = .less), held, Lir.number(low), Lir.number(low), held)
     return of_word(&s, near, 32767)
   }
   if from == .fixed32 { return of_word(&s, s.whole(x, .i32), 1 << 16) }

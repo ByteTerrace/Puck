@@ -434,7 +434,7 @@ positional fn lowers_as(
   t.w.scripts = m.scripts.used()
   t.w.module = t.o.text(t.o.name_of(one.home))
   t.w.veiled = one.veiled
-  let noted = if one.function == nowhere then Noted() else k.noted[one.home] else Noted()
+  let noted = (if one.function == nowhere then Noted() else k.noted[one.home]) else Noted()
   t.w.addressed = k.addressed[u64(noted.at)..][0..noted.count] else []
   t.w.is_bare = one.is_bare or Claiming.is_bare(f, t.w.addressed[one.function] else false)
   if one.given != 0 { Filling.fill(&t.o.now, &t.w.desk, one.given, &body, &f) }

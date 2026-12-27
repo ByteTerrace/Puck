@@ -292,10 +292,6 @@ positional fn known(v: &Versions) -> Workers.Known {
   )
 }
 
-foreign puck {
-  fn work(given: ptr) -> u32
-}
-
 // Takes one version of the round after the other until none is left.
 fn work(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Workers.Worker], given, 1)[0]

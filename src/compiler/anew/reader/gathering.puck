@@ -1,17 +1,25 @@
 /// What the turns of a loop come to where one stands for a value, as in `sum(for b in boats where b.moored { b.cargo
 /// })`. The answer so far is a variable that no source names, and each turn that `where` picks has it stand for another
-/// value. [Bodies] walks the loop.
+/// value. [Bodies] walks the loop, between the halves here:
+///
+///     begins, [the range], opens, [`where`], picks, [the block] and turn, or counts, then ends
+///
+/// It costs one step for each query and each element of its loop's head.
 module Gathering
 import Builtins
-import Writing
+import Calling
+import Constants
 import Core
 import Draft
 import Edges
-import Kinds
+import Indexing
 import Lists
 import Operators
-import Types
+import Referring
+import Settling
+import Turnings
 import Typing
+import Writing
 
 const nowhere: u32 = Core.nowhere
 
@@ -328,4 +336,239 @@ export positional fn comes_to(
     }
     else { return Operators.value(&c, result, type) }
   }
+}
+
+// ---- The loop of a query
+
+/// What stands between the halves of a query that runs a loop.
+export struct Query {
+  node: u32 = nowhere
+  way: Builtins.Way = .none
+  one: u32 = nowhere          /// The `for`.
+  want: u32 = 0
+  parts: Turnings.Each = Turnings.Each()
+  over: Turnings.Range = Turnings.Range()
+  turns: Turnings.For = Turnings.For()
+  result: u32 = nowhere       /// The variable with what the turns come to so far, which no source names,
+  there: u32 = nowhere        /// and the one that says whether there was one.
+  picked: u32 = nowhere       /// The choice around a turn, if there is a `where`.
+  names: u32 = 0
+  fails: u32 = nowhere
+  type: u32 = 0               /// The type of what it comes to.
+  is_right: bool = false
+}
+
+/// Begins the query [node] that goes by [way] over the loop [one].
+export positional fn begins(c: &Writing.Writer, node: u32, way: Builtins.Way, one: u32, want: u32) -> Query {
+  if c.is_constant or c.shades { no_query(&c, node) }
+  var parts = Turnings.parts_of(&c, one)
+  if c.s.count(parts.body) == 0 { parts.body = nowhere }
+  if not has_parts(&c, node, way, parts.where_, parts.body, one) { return Query() }
+  let fails = c.fails
+  c.fails = nowhere
+  return Query(
+    node = node,
+    way = way,
+    one = one,
+    want = want,
+    parts = parts,
+    names = c.draft.locals.count,
+    fails = fails,
+    is_right = true,
+  )
+}
+
+/// Begins the turns over [over]. Returns whether there are any to read.
+export positional fn opens(c: &Writing.Writer, q: &Query, over: Turnings.Range) -> bool {
+  let way = q.way
+  if way == .position and over.is_right and (over.over == .people or over.over == .numbers) {
+    no_position(&c, q.one, over.over == .people, c.s.tree.text_of(q.parts.from))
+    c.fails = q.fails
+    return false
+  }
+  let d = &c.draft
+  q.over = over
+  let start = begins_as(&c, way)
+  q.result = d.declare(Draft.Local(
+    type = d.type_of(start),
+    stands = .value,
+    value = start,
+    changes = true,
+    grows = way == .sum or way == .count,
+  ))
+  q.there = d.declare(Draft.Local(
+    type = c.s.plain(.bool),
+    stands = .value,
+    value = d.number(c.s.plain(.bool), 0),
+    changes = true,
+  ))
+  let carried = stack(Lists.List(u32))
+  d.room.push(&carried, q.result)
+  if way == .less or way == .more or way == .first or way == .position { d.room.push(&carried, q.there) }
+  // What its turns change besides goes along too, as how many words were drawn.
+  for local in Turnings.assigned(&c, q.one) {
+    if not any(for had in carried.used() { had == local }) { d.room.push(&carried, local) }
+  }
+  Turnings.each_opens(&c, over, q.parts, q.one, Turnings.Limit(), Turnings.Past(), carried.used(), &q.turns)
+  return true
+}
+
+/// Behind the condition [asked] of the `where`: the turn is only for what that picks.
+export positional fn picks(c: &Writing.Writer, q: &Query, asked: u32) {
+  let d = &c.draft
+  let holds = if asked == nowhere then d.number(c.s.plain(.bool), 1) else asked
+  q.picked = d.begin_way(Core.Step(op = .branch, flags = .made, node = q.one), stack([holds]))
+  let _ = d.enter(q.picked)
+}
+
+/// Whether the query asks nothing of a turn but where the loop is.
+export positional fn only_counts(q: &Query) -> bool {
+  return q.way == .count or q.way == .position or q.way == .positions
+}
+
+/// The turn of a query that only counts.
+export positional fn counts(c: &Writing.Writer, q: &Query) {
+  let d = &c.draft
+  let way = q.way
+  let now = d.standing(q.result)
+  let made = counted(&c, q.node, way, now, q.turns.i, q.over.from, q.over.until, q.want)
+  if made == nowhere {
+    q.is_right = false
+    return
+  }
+  q.type = d.type_of(made)
+  d.begins_with(q.result, q.type, d.number(q.type, 0))
+  d.assign(q.result, made)
+  if way == .position {
+    d.assign(q.there, d.number(c.s.plain(.bool), 1))
+    d.leave(q.turns.at, [])
+  }
+}
+
+/// What a turn gives where no block says it: the item itself, or that the `where` picked one.
+export positional fn own_item(c: &Writing.Writer, q: &Query) -> Writing.Found {
+  let d = &c.draft
+  if q.way == .any and q.parts.where_ != nowhere {
+    return Operators.value(&c, d.number(c.s.plain(.bool), 1), c.s.plain(.bool))
+  }
+  if not q.over.is_right { return c.broken() }
+  let token = if q.parts.second == nowhere then q.parts.names else q.parts.second
+  let name = d.find(c.s.run(c.s.tree.tokens.text(token)))
+  if name != nowhere { return Referring.of_local(&c, name, q.node) }
+  let i = q.turns.i
+  if q.over.over == .numbers { return Operators.value(&c, i, q.over.type) }
+  if q.over.over == .table { return Constants.element(&c, q.over.found, q.parts.from, i) }
+  let all = Indexing.shown(&c, q.over.found, q.parts.from)
+  let there = d.pure(Core.Step(op = .element, type = d.place_type(all.of, false)), stack([all.address, i]))
+  return Operators.value(&c, d.work(Core.Step(op = .load, type = all.of), stack([there])), all.of)
+}
+
+/// Takes [found], which a turn gave where one of the type [due] was wanted, into the answer.
+export positional fn turn(c: &Writing.Writer, q: &Query, found: Writing.Found, due_type: u32) {
+  let d = &c.draft
+  let way = q.way
+  if found.is == .broken {
+    q.is_right = false
+    return
+  }
+  let made = gathered(&c, q.node, way, found, d.standing(q.result), d.standing(q.there), due_type, q.parts.body)
+  if made.is != .value {
+    q.is_right = false
+    return
+  }
+  q.type = made.type
+  if way != .any and way != .all {
+    d.begins_with(q.result, made.type, if way == .sum then d.number(made.type, 0) else d.unknown_value(made.type))
+  }
+  d.assign(q.result, made.value)
+  if way == .first or way == .less or way == .more { d.assign(q.there, d.number(c.s.plain(.bool), 1)) }
+  if way == .first { d.leave(q.turns.at, []) }
+  if way != .any and way != .all { return }
+  // `any` and `all` end with the first turn that says the answer.
+  let now = d.standing(q.result)
+  let goes_on = if way == .all then now
+      else d.pure(Core.Step(op = .complement, type = c.s.plain(.bool)), stack([now]))
+  Settling.leave_unless(&c, q.turns.at, goes_on, d.node)
+}
+
+/// Ends the turns, and returns what the query comes to.
+export positional fn ends(c: &Writing.Writer, q: &Query) -> Writing.Found {
+  let d = &c.draft
+  if q.picked != nowhere {
+    d.leave(q.picked, [])
+    d.end()
+    let _ = d.enter(q.picked)
+    d.leave(q.picked, [])
+    d.end()
+    let _ = d.close(q.picked, [])
+  }
+  Turnings.each_ends(&c, &q.turns)
+  d.end_names(q.names)
+  c.fails = q.fails
+  if not q.over.is_right or not q.is_right { return c.broken() }
+  return comes_to(&c, q.node, q.way, q.type, d.standing(q.result), d.standing(q.there))
+}
+
+// ---- A query of the lanes of a vector
+
+/// What stands between the halves of `sum`, `any` or `all` of a vector, or of one number.
+export struct Lanes {
+  node: u32 = nowhere
+  way: Builtins.Way = .none
+  one: u32 = nowhere
+  inner: u32 = nowhere       /// [one] without the brackets around it,
+  around: u32 = 0            /// and what was compared lane by lane in front of it.
+  is_written: bool = false   /// Whether it is a vector that is written here.
+  is_done: bool = false      /// Whether the query takes no vector, which is told.
+}
+
+/// Begins the query [node] of [one], which is no loop.
+export positional fn lanes_begins(c: &Writing.Writer, node: u32, way: Builtins.Way, one: u32) -> Lanes {
+  if way != .sum and way != .any and way != .all {
+    no_loop(&c, node, one)
+    return Lanes(one = one, is_done = true)
+  }
+  if way != .sum and c.s.kind(one) == .Binary and c.s.own(one) == (if way == .all then "==" else "!=") {
+    c.s.tell(
+      .T043,
+      node,
+      if way == .all then "`==` already compares every lane\nhelp: Leave out `all`.\nfix: ({a})"
+          else "`!=` holds if any lane differs\nhelp: Leave out `any`.\nfix: ({a})",
+      c.s.tree.text_of(one),
+      "",
+    )
+  }
+  // The place takes the sum, and the lanes of a vector that is written here have a type of their own.
+  let inner = Typing.ungrouped(&c.s, one)
+  let around = c.in_lanes
+  c.in_lanes = if way != .sum then inner else 0
+  let is_written = c.s.kind(inner) == .Group and c.s.count(inner) > 1
+  return Lanes(node = node, way = way, one = one, inner = inner, around = around, is_written = is_written)
+}
+
+/// Ends it with [found], the vector or the number.
+export positional fn lanes_ends(c: &Writing.Writer, state: &Lanes, found: Writing.Found) -> Writing.Found {
+  let d = &c.draft
+  let way = state.way
+  c.in_lanes = state.around
+  if found.is == .broken { return found }
+  if way == .sum {
+    if found.is == .exact { return found }
+    if not Operators.is_number(&c, found, state.one) { return c.broken() }
+    if Operators.lanes_of(&c, found.type) == 1 { return found }
+    let single = Operators.spread(&c, found.type, 1)
+    let step = Core.Step(op = .total, type = single, number = Operators.lanes_of(&c, found.type))
+    let made = d.pure_in(step, stack([found.value]), d.value(found.value).unit)
+    var total = Operators.value(&c, made, single)
+    total.is_formula = Operators.kind_of(&c, single).is_fixed()
+    return total
+  }
+  if found.is == .value and Operators.kind_of(&c, found.type) == .bool {
+    if Operators.lanes_of(&c, found.type) == 1 { return found }
+    let op: Core.Op = if way == .all then .every else .some
+    let made = d.pure(Core.Step(op = op, type = c.s.plain(.bool)), stack([found.value]))
+    return Operators.value(&c, made, c.s.plain(.bool))
+  }
+  Operators.mismatch(&c, found, c.s.plain(.bool), state.one)
+  return c.broken()
 }

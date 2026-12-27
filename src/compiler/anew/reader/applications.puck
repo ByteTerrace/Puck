@@ -8,8 +8,10 @@ import Calling
 import Constants
 import Core
 import Cycles
+import Draft
 import Keeping
 import Lists
+import Matches
 import Modules
 import Opens
 import Operators
@@ -93,7 +95,12 @@ export positional fn wants(c: &Writing.Writer, call: &Call, nth: u32) -> Argumen
   let one = call.taken[nth] else { return Argument() }
   let f = named(&c, &call)
   let type = c.s.param_of(f, nth).type
-  if c.s.row(type).is.form == .behaviour or nth < call.leads { return Argument() }
+  if nth < call.leads { return Argument() }
+  // A function by its name, or a block that was handed over, is read like a value. A block is walked behind.
+  if c.s.row(type).is.form == .behaviour {
+    if one.node == nowhere or c.s.kind(one.node) == .Handed { return Argument() }
+    return Argument(is_read = true, node = one.node)
+  }
   let said = is_said(&c, f, nth)
   // The ends of a `clamp(x)` are known with the type of its parameter.
   if not said and Calling.is_clamp(&c, one.node) { return Argument() }
@@ -107,7 +114,10 @@ export positional fn takes(c: &Writing.Writer, call: &Call, nth: u32, found: Wri
   let one = &call.taken[nth] else { return 0 }
   let f = named(&c, &call)
   let type = c.s.param_of(f, nth).type
-  if c.s.row(type).is.form == .behaviour { return 0 }
+  if c.s.row(type).is.form == .behaviour {
+    one.found = found
+    return 0
+  }
   let said = is_said(&c, f, nth)
   var own = if nth < call.leads then one.found else found
   if nth >= call.leads and not said and Calling.is_clamp(&c, one.node) {
@@ -128,6 +138,7 @@ export positional fn takes(c: &Writing.Writer, call: &Call, nth: u32, found: Wri
 export positional fn loads(c: &Writing.Writer, call: &Call, nth: u32, found: Writing.Found) -> bool {
   let type = c.s.param_of(named(&c, &call), nth).type
   let is = c.s.row(type).is
+  if is.form == .behaviour { return false }
   let shows = is.form == .reference or (is.form == .view and c.s.row(found.type).is.form == .array)
   return found.is == .place and not shows
 }
@@ -183,6 +194,7 @@ export positional fn chooses(c: &Writing.Writer, call: &Call) -> Writing.Found? 
     if own.is != .exact or own.by == 0 or t.is_whole() { continue }
     t.reads(&c.s.desk, c.s.param_of(f, k).type, own.by, 2)
   }
+  if call.is_right { read_blocks(&c, f, taken, &t) }
   if call.want != 0 { t.reads(&c.s.desk, f.gives, call.want, 1) }
   if call.is_right and not Calling.decided(&c, call.node, at, &t, taken) { call.is_right = false }
   if not call.is_right { return c.broken() }
@@ -198,8 +210,53 @@ export positional fn due(c: &Writing.Writer, call: &Call, nth: u32) -> u32 {
   return if one.value != nowhere or c.s.row(type).is.form == .behaviour then 0 else type
 }
 
-/// Puts the call, and returns what it gives.
-export positional fn ends(c: &Writing.Writer, call: &Call) -> Writing.Found {
+// What the blocks of a call give says of the types that the function leaves open, where nothing else does.
+positional fn read_blocks(c: &Writing.Writer, f: Modules.Function, taken: [Writing.Taken], t: &Opens.Taking) {
+  if t.is_whole() { return }
+  for k in 0..length(taken) {
+    let node = taken[k].node
+    let type = c.s.param_of(f, k).type
+    let is = c.s.row(type).is
+    if is.form != .behaviour or node == nowhere { continue }
+    if c.s.kind(node) != .Handed {
+      let found = taken[k].found
+      if found.is == .handed {
+        let own = c.draft.locals.get(found.at) else Draft.Local()
+        let has = c.s.row(own.type).is
+        let takes = c.s.listed(is.parts)
+        let gives = c.s.listed(has.parts)
+        for m in 0..min(length(takes), length(gives)) { t.reads(&c.s.desk, takes[m].type, gives[m].type, 3) }
+        if is.of != 0 { t.reads(&c.s.desk, is.of, has.of, 3) }
+      } else if found.is == .function {
+        let own = c.s.m.functions.get(found.at) else Modules.Function()
+        let takes = c.s.listed(is.parts)
+        for m in 0..min(length(takes), own.params.count) {
+          t.reads(&c.s.desk, takes[m].type, c.s.param_of(own, m).type, 3)
+        }
+        if is.of != 0 { t.reads(&c.s.desk, is.of, own.gives, 3) }
+      }
+      continue
+    }
+    if is.of == 0 or not Opens.is_open(&c.s.desk, is.of) { continue }
+    // Only its value says it: the type of that is asked for without any code.
+    let body = c.s.child(node, .Block)
+    let there = Calling.hint_in(&c, node, c.s.listed(is.parts), t.given, Matches.last_value(&c, body))
+    if there != 0 { t.reads(&c.s.desk, is.of, there, 2) }
+  }
+}
+
+/// A call that is ready for its step: what stands between [readies], the step, and [ends].
+export struct Ready {
+  step: Core.Step = Core.Step()
+  operands: [u32] = []        /// The values of the arguments that are no blocks.
+  blocks: [u32] = []          /// The parameters that are functions.
+  own: Modules.Function = Modules.Function()
+  type: u32 = 0               /// The type of what the call gives, or 0.
+}
+
+/// Asks what has to hold in front of the call, and says what its step is. Returns what the call gives where it needs
+/// no step or cannot be made, else `none`.
+export positional fn readies(c: &Writing.Writer, call: &Call, to: &Ready) -> Writing.Found? {
   if not call.is_right { return c.broken() }
   let node = call.node
   let taken = call.taken
@@ -209,19 +266,36 @@ export positional fn ends(c: &Writing.Writer, call: &Call) -> Writing.Found {
   let type = Opens.closed(&c.s.desk, own.gives, c.s.types_in(call.given), node)
   let known = worked_out(&c, own, taken)
   if known != 0 { return Operators.value(&c, c.amount(known, type), type) }
-  let d = &c.draft
   let operands = stack(Lists.List(u32))
+  let blocks = stack(Lists.List(u32))
   for k in 0..length(taken) {
     if c.s.row(c.s.param_of(own, k).type).is.form == .behaviour {
-      c.s.stop(node, "a call that hands over a block cannot be read yet")
-      return c.broken()
+      c.work.push(&blocks, sat(u32(k)))
+    } else {
+      c.work.push(&operands, taken[k].value)
     }
-    d.room.push(&operands, taken[k].value)
   }
   Keeping.hands(&c, taken, node)
-  let step = Core.Step(op = .call, type = type, node = node, number = call.at, other = call.given)
-  var made = nowhere
-  if type != 0 { made = d.work(step, operands.used()) } else { let _ = d.put(step, operands.used()) }
+  to.step = Core.Step(op = .call, type = type, node = node, number = call.at, other = call.given)
+  to.operands = operands.used()
+  to.blocks = blocks.used()
+  to.own = own
+  to.type = type
+  return none
+}
+
+/// Puts the step of a call that hands over no block, and returns what it gives, or [nowhere].
+export positional fn calls(c: &Writing.Writer, ready: &Ready) -> u32 {
+  if ready.type != 0 { return c.draft.work(ready.step, ready.operands) }
+  let _ = c.draft.put(ready.step, ready.operands)
+  return nowhere
+}
+
+/// Behind the call, which gave [made]: what it gives.
+export positional fn ends(c: &Writing.Writer, call: &Call, ready: &Ready, made: u32) -> Writing.Found {
+  let taken = call.taken
+  let own = ready.own
+  let type = ready.type
   Keeping.returned(&c, taken)
   names_promised(&c, own, made, taken)
   let counted = said_count(&c, own, made, type)

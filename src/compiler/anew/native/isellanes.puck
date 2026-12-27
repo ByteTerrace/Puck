@@ -69,9 +69,9 @@ positional fn lanes_of(s: &Leaves.Work, value: u32, to: &Lists.List(Lir.Arg)) {
   for k in 0..h.lanes {
     let ins = Lir.Ins(
       op = .lane_get,
-      number = i64(k % h.per),
-      disp = wrap(i32(h.width)),
       signed = type.kind.is_signed(),
+      disp = wrap(i32(h.width)),
+      number = i64(k % h.per),
     )
     s.room.push(&to, s.make(ins, [s.leaf(value, k / h.per)]))
   }
@@ -243,7 +243,7 @@ positional fn joins_lanes(s: &Leaves.Work, value: u32, a: u32, member: u8) {
   var found = Lir.number(0)
   for p in 0..h.pieces {
     for w in 0..u32(h.bytes) / 8 {
-      let ins = Lir.Ins(op = .lane_get, number = i64(w), disp = 8)
+      let ins = Lir.Ins(op = .lane_get, disp = 8, number = i64(w))
       let word = s.make(ins, [s.leaf(a, p)])
       found = if p == 0 and w == 0 then word else s.alu(member, 8, found, word)
     }
@@ -509,9 +509,9 @@ export positional fn step(s: &Leaves.Work, step: Pir.Step) -> bool {
     let nth = u32(clamp(step.number, 0, 63))
     let ins = Lir.Ins(
       op = .lane_get,
-      number = i64(nth % whole.per),
-      disp = wrap(i32(whole.width)),
       signed = gives.kind.is_signed(),
+      disp = wrap(i32(whole.width)),
+      number = i64(nth % whole.per),
     )
     s.set(value, [s.make(ins, [s.leaf(a, nth / whole.per)])])
   } else if op == .insert {

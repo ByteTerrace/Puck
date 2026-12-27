@@ -16,7 +16,7 @@ import Bounds
 import Core
 import Edges
 import Edited
-import Facts
+import Proven
 import Kinds
 import Lists
 import Modules
@@ -56,7 +56,7 @@ export struct Bound { v: u32 = 0 now: u32 = nowhere run: Spans.Span = Spans.Span
 export struct Lowered {
   c: Edited.Code
   written: Edited.Written
-  facts: Facts.Facts        /// What the proof found of the function. Its views are those of the last walk.
+  facts: Proven.Facts        /// What the proof found of the function. Its views are those of the last walk.
   body: Core.Body
   f: Modules.Function
   heads: Modules.Heads

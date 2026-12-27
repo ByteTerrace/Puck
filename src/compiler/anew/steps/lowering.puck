@@ -1,4 +1,4 @@
-/// Makes the steps of a processor ([Pir]) of the core of a function, by what the proof found out about it ([Facts]):
+/// Makes the steps of a processor ([Pir]) of the core of a function, by what the proof found out about it ([Proven]):
 /// what was proved is not asked again, and what is never reached has no code.
 ///
 /// Here are the steps one after the other with all that has ways, which call each other: choices, checks with an
@@ -20,7 +20,7 @@ import Bounds
 import Core
 import Counting
 import Edges
-import Facts
+import Proven
 import Invoking
 import Lists
 import Lowered
@@ -677,7 +677,7 @@ positional fn bounds(w: &Weaving.Loom, at: u32, own: Core.Step, row: u32, turns_
     // One in a script that waits in each turn never gets to the next one here. One without an end has no number.
     most = if turns_once then 1 else i64(own.other)
   }
-  if let found = Facts.turns(&w.l.facts, at) {
+  if let found = Proven.turns(&w.l.facts, at) {
     let proved: i64 = clamp(found, 1, 1 << 32)
     most = if most == 0 then proved else min(most, proved)
   }

@@ -3,8 +3,12 @@
 /// row and names no register (`out/design.md`, "Seam of a back end"). The processor's own encoder is chosen by
 /// `Targets`.
 module Chips
+import Aapcs64
 import Conventions
+import Kinds
 import Lir
+import Operations
+import Pir
 
 /// Which processor.
 export enum Chip: u8 { x64 = 0 arm64 = 1 }
@@ -79,12 +83,52 @@ export const rows: [Row] = [
 /// The row of [chip].
 export positional fn row(chip: Chip) -> Row { return rows[u8(chip)] }
 
-/// The places that the words of a call take on [chip], to begin with.
-export positional fn locator(chip: Chip) -> Conventions.Locator {
-  return match chip {
-    x64 { Conventions.Locator() }
-    arm64 { Conventions.Locator(arm64 = true) }
+/// Gives the words of a call their places, one after the other: the arguments, then behind [begin_results] the
+/// results, whose slots on the stack lie behind those of the arguments. x86-64 asks [Conventions], ARM64 [Aapcs64].
+export struct Locator {
+  chip: Chip = .x64
+  x64: Conventions.Locator   /// Where x86-64 counts,
+  arm64: Aapcs64.Places      /// and where ARM64 does.
+  stacked: u32 = 0           /// How many slots of 8 bytes on the stack.
+}
+
+/// A locator for [chip], which has given nothing yet.
+export positional fn locator(chip: Chip) -> Locator {
+  return Locator(
+    chip = chip,
+    x64 = Conventions.Locator(general = 0, vectors = 0, stacked = 0),
+    arm64 = Aapcs64.Places(),
+  )
+}
+
+/// The place of the next argument, which is of [kind].
+export positional fn take(l: &Locator, convention: Pir.Convention, kind: Kinds.Kind) -> Operations.Place {
+  if l.chip == .arm64 {
+    let place = Aapcs64.place(&l.arm64, kind)
+    l.stacked = l.arm64.stacked
+    return place
   }
+  let place = l.x64.take(convention, kind)
+  l.stacked = l.x64.stacked
+  return place
+}
+
+/// Has [give] begin with the first result.
+export positional fn begin_results(l: &Locator) {
+  Aapcs64.begin_results(&l.arm64)
+  l.x64.begin_results()
+}
+
+/// The place of the next result, which is of [kind].
+export positional fn give(l: &Locator, kind: Kinds.Kind) -> Operations.Place {
+  if l.chip == .arm64 {
+    let place = Aapcs64.place(&l.arm64, kind)
+    l.stacked = l.arm64.stacked
+    return place
+  }
+  let place = l.x64.give(kind)
+  l.stacked = l.x64.stacked
+  return place
 }
 
 // On x86-64 some instructions have their registers fixed (Intel SDM Vol. 2): DIV and MUL rax and rdx, shifts by cl
@@ -104,6 +148,7 @@ positional fn x64_by_itself(i: Lir.Ins) -> u64 {
 positional fn arm64_by_itself(i: Lir.Ins) -> u64 {
   if i.op == .fixed_multiply or i.op == .fixed_divide or i.op == .root or i.op == .shift_pair { return 0x1FFF }
   if i.op == .carryless or i.op == .deposit or i.op == .gather { return 0x1FFF }
+  if i.op == .vector_unary and i.member == u8(Pir.Op.lanes_roots) { return 0x1FFF }
   if i.op == .bytes_pack or i.op == .lane_scatter or i.op == .sha { return 0x1FFF }
   return 0
 }

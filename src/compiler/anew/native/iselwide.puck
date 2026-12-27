@@ -42,7 +42,7 @@ positional fn stopped(s: &Leaves.Work, member: u8, signed: bool, x: Pair, y: Pai
     end_low = s.alu(6, 8, side, Lir.number(greatest(u64)))
     end_high = s.alu(6, 8, side, Lir.number(most))
   }
-  let ins = Lir.Ins(cond = .unequal, size = 4)
+  let ins = Lir.Ins(size = 4, cond = .unequal)
   return Pair(
     low = s.select(ins, over, Lir.number(0), end_low, low.low),
     high = s.select(ins, over, Lir.number(0), end_high, high.low),
@@ -137,7 +137,7 @@ export positional fn binary(s: &Leaves.Work, op: Pir.Op, mode: Pir.Mode, kind: K
   }
   if op == .least or op == .greatest {
     let less = is_less(&s, signed, x, y)
-    let ins = Lir.Ins(cond = if op == .least then .unequal else .equal, size = 4)
+    let ins = Lir.Ins(size = 4, cond = if op == .least then .unequal else .equal)
     return Pair(
       low = s.select(ins, less, Lir.number(0), x.low, y.low),
       high = s.select(ins, less, Lir.number(0), x.high, y.high),

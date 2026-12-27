@@ -6,7 +6,7 @@
 /// the steps and one over the rows.
 module Shortfalls
 import Core
-import Facts
+import Proven
 import Lists
 import Misfits
 import Modules
@@ -27,7 +27,7 @@ export positional fn failed(
   body: &Core.Body,
   f: Modules.Function,
   function: u32,
-  facts: &Facts.Facts,
+  facts: &Proven.Facts,
   is_quiet: bool,
   loose: &Lists.List(Writing.Loose),
 ) {
@@ -77,7 +77,7 @@ export positional fn failed(
 }
 
 // Tells which numbers are worked out in more bits than there are ([Widths]).
-positional fn widths(s: &Subjects.Subject, body: &Core.Body, f: Modules.Function, facts: &Facts.Facts) {
+positional fn widths(s: &Subjects.Subject, body: &Core.Body, f: Modules.Function, facts: &Proven.Facts) {
   // A shader works out its numbers in other widths.
   if not facts.is_whole or f.marks & .shades != .none { return }
   let w = stack(Widths.Widths)
@@ -100,7 +100,7 @@ positional fn widths(s: &Subjects.Subject, body: &Core.Body, f: Modules.Function
 }
 
 // Whether some check of the number [v] was told that it does not fit.
-positional fn is_told(body: &Core.Body, facts: &Facts.Facts, v: u32) -> bool {
+positional fn is_told(body: &Core.Body, facts: &Proven.Facts, v: u32) -> bool {
   return any(for one in facts.fails where not one.is_hole {
     body.step(one.step).asks == .fits and body.read(body.step(one.step), 0) == v
   })
@@ -109,7 +109,7 @@ positional fn is_told(body: &Core.Body, facts: &Facts.Facts, v: u32) -> bool {
 // Tells each `else` of the source to which no check leads: what stands in front of it is always there. One that leaves,
 // behind a statement, stays as long as something in front of it was asked, also if that is proved: so what the source
 // promises can change without it.
-positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Facts.Facts, is_quiet: bool) {
+positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, is_quiet: bool) {
   let steps = body.steps
   let runs: &[bool] = s.work.zeros(length(steps))
   let fails: &[bool] = s.work.zeros(length(steps))
@@ -164,9 +164,9 @@ positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Facts.Fac
 positional fn follows(
   s: &Subjects.Subject,
   body: &Core.Body,
-  facts: &Facts.Facts,
+  facts: &Proven.Facts,
   own: Core.Step,
-  one: Facts.Shortfall,
+  one: Proven.Shortfall,
 ) -> bool {
   if own.asks != .fits { return false }
   let whole = s.tree.span(own.node)
@@ -193,7 +193,7 @@ positional fn asked(
   body: &Core.Body,
   f: Modules.Function,
   own: Core.Step,
-  one: Facts.Shortfall,
+  one: Proven.Shortfall,
 ) {
   let a = body.read(own, 0)
   let b = body.read(own, 1)

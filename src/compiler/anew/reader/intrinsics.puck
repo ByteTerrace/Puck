@@ -242,7 +242,7 @@ export positional fn begins(c: &Writing.Writer, node: u32, at: u32, args: u32, w
   let ends = if c.sense.ends != 0 or not is_placed then c.sense.ends
       else Operators.bare(&c, Settling.inner_of(&c, want))
   let own = Builtins.row(at)
-  var state = Invoked(node = node, at = at, args = args, want = want, ends = ends, is_placed = is_placed)
+  let state = stack(Invoked(node = node, at = at, args = args, want = want, ends = ends, is_placed = is_placed))
   if own.is_raw { Rooms.needs_raw(&c.s, node, c.s.kept.joined(["`", c.s.word(node, 0), "`"])) }
   match own.does {
     stack { begins_room(&c, &state) }
@@ -475,7 +475,8 @@ positional fn next_value(c: &Writing.Writer, state: &Invoked) -> u32 {
       else if own.does == .ask and c.s.kind(node) == .Group then Operators.spread(&c, c.s.plain(.u32), 4)
       else state.due
   // Lanes that wait for a type have that of the others by their look, before what stands behind them runs.
-  if state.wants == 0 and length(state.taken) > 1 and c.s.kind(node) == .Group {
+  let is_group = state.wants == 0 and length(state.taken) > 1 and c.s.kind(node) == .Group
+  if is_group and k < length(state.found) and k < length(state.taken) {
     var type = first(for it in state.found[0..k] where it.is == .value { it.type }) else 0
     for it in state.taken[k + 1..] { type = if type == 0 then Calling.hint(&c, it.node) else type }
     state.wants = if type == 0 then 0 else Operators.bare(&c, type)
@@ -885,7 +886,11 @@ positional fn begins_addressed(c: &Writing.Writer, state: &Invoked) {
     return
   }
   state.taken = Calling.room(&c, count)
-  for k in 0..length(state.taken) { state.taken[k].node = argument(&c, &state, k) }
+  let taken = state.taken
+  for k in 0..length(taken) {
+    let one = argument(&c, &state, k)
+    taken[k].node = one
+  }
   let has_type = own.does != .keep
   state.due = if not has_type then c.s.plain(.ptr)
       else Addressing.type_of(&c, node, own, (state.taken[0] else Writing.Taken()).node)
@@ -1097,7 +1102,7 @@ export positional fn begins_of_lanes(
   one: u32,
   want: u32,
 ) -> OfLanes {
-  var state = OfLanes(node = node, one = one, way = own.way, want = want, around = c.in_lanes)
+  let state = stack(OfLanes(node = node, one = one, way = own.way, want = want, around = c.in_lanes))
   if own.way != .sum and own.way != .any and own.way != .all {
     Gathering.no_loop(&c, node, one)
     state.is_done = true
@@ -1216,7 +1221,7 @@ export positional fn host_entry(c: &Writing.Writer, node: u32, callee: u32) -> u
 
 /// The parts that the entry [at] takes behind the value that it is asked on.
 export positional fn host_parts(c: &Writing.Writer, at: u32) -> [Types.Part] {
-  let own = HostTables.entries[at]
+  let own = HostTables.entries[at] else { return [] }
   let count = length(own.takes)
   let parts: &[Types.Part] = c.work.zeros(count)
   for k in 0..length(parts) {
@@ -1230,7 +1235,7 @@ export positional fn host_parts(c: &Writing.Writer, at: u32) -> [Types.Part] {
 
 /// Calls the entry [at] with [values], the first of which is that of what it is asked on.
 export positional fn asks_host(c: &Writing.Writer, node: u32, at: u32, values: [u32]) -> Writing.Found {
-  let own = HostTables.entries[at]
+  let own = HostTables.entries[at] else { return c.broken() }
   Writing.reaches_node(&c)
   let gives = sign_type(&c, own.gives[0] else 0)
   let step = Core.Step(op = .call_host, type = gives, node = node, number = at)
@@ -1262,7 +1267,7 @@ export positional fn begins_on_people(
   args: u32,
 ) -> Peopled {
   let does = People.change(name)
-  var state = Peopled(node = node, does = does)
+  let state = stack(Peopled(node = node, does = does))
   let own = Builtins.BuiltIn(takes = if does == .clear then 0 else 1)
   if does == .none {
     Naming.no_method(&c, callee, at, name, false)

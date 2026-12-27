@@ -58,7 +58,11 @@ export struct Lanes {
 /// which the products are of the fixed-point type [due].
 export positional fn begins_lanes(c: &Writing.Writer, node: u32, type: u32, due: u32) -> Lanes {
   let one = if due == 0 then 0 else Operators.spread(&c, due, 1)
-  return Lanes(node = node, type = type, due = one)
+  let state = stack(Lanes)
+  state.node = node
+  state.type = type
+  state.due = one
+  return state
 }
 
 /// What the lane [part] is wanted as. A vector in the brackets gives each of its lanes.
@@ -189,7 +193,12 @@ export struct Listed {
 export positional fn begins_list(c: &Writing.Writer, node: u32, type: u32, keeps: bool) -> Listed {
   let is = c.s.row(type).is
   let count = c.s.count(node)
-  var state = Listed(node = node, of = is.of, writes = is.marks & .writes != .none, keeps = keeps, is_done = true)
+  let state = stack(Listed)
+  state.node = node
+  state.of = is.of
+  state.writes = is.marks & .writes != .none
+  state.keeps = keeps
+  state.is_done = true
   if is.form != .view and is.form != .array {
     c.s.tell(.T011, node, "Expected `{a}`, but found a list", Typing.told(&c.s, type), "")
     state.made = c.broken()

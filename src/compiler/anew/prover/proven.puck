@@ -8,7 +8,7 @@
 /// unit of its value. What nobody found out is `none`, and never a number.
 ///
 /// Each question is one look-up, but for [range_at], which searches the steps that have rows.
-module Facts
+module Proven
 import Bounds
 
 /// What became of a check. A step that asks nothing is [unreached] too.

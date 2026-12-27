@@ -264,14 +264,14 @@ export positional fn keeps_apart(
   c: &Writing.Writer,
   to: u32,
   found: Writing.Found,
-) {
+) depth most_deep bound greatest(u32) {
   if found.is != .made { return }
   let d = &c.draft
   let making = c.makings.get(found.at) else { return }
   let parts = c.s.parts(making.type)
   for k in 0..length(making.taken) {
     let one = &making.taken[k]
-    if one.found.is == .made { keeps_apart(&c, to, one.found) else { return } }
+    if one.found.is == .made { keeps_apart(&c, to, one.found) }
     let shows = one.found.is == .value and c.s.row(one.found.type).is.form == .view
     if one.found.is != .place and not shows { continue }
     if is_apart(&c, to, if shows then d.atom(one.found.value, 0) else one.found.value) { continue }
@@ -392,7 +392,10 @@ export struct Members {
 /// Begins the struct [type] with the arguments [args] in [node]. With [is_said] the place says all of the type.
 export positional fn begins_members(c: &Writing.Writer, node: u32, args: u32, type: u32, is_said: bool) -> Members {
   let parts = c.s.parts(type)
-  var state = Members(node = node, type = type, taken = Calling.room(&c, length(parts)))
+  let state = stack(Members)
+  state.node = node
+  state.type = type
+  state.taken = Calling.room(&c, length(parts))
   state.is_built = c.s.row(type).traits & .in_place != .none
   if not Calling.members_given(&c, node, args, type, state.taken) {
     state.is_done = true
@@ -559,7 +562,7 @@ export struct Holding {
 /// Begins the variant that the name behind the dot in [node] names, of the enum [type], with the arguments [args] or
 /// none.
 export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, type: u32) -> Holding {
-  var state = Holding(type = type)
+  let state = stack(Holding(type = type))
   let d = &c.draft
   let is = c.s.row(type).is
   let name = c.s.tree.tokens.text(Settling.last_token(&c, node))
@@ -671,7 +674,7 @@ export struct Turning {
 
 /// Begins the conversion [node] with the arguments [args] to [type].
 export positional fn begins_convert(c: &Writing.Writer, node: u32, args: u32, type: u32) -> Turning {
-  var state = Turning(node = node, type = type, sense = c.sense)
+  let state = stack(Turning(node = node, type = type, sense = c.sense))
   if c.s.count(args) != 1 or Calling.is_named_argument(&c, c.s.first(args)) {
     Calling.one_argument(&c, node, args, Typing.told(&c.s, type))
     return state

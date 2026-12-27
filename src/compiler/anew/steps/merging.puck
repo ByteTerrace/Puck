@@ -28,7 +28,8 @@ positional fn shape(
   like.each = shape(&to, &from, row.each)
   like.many = shape(&to, &from, row.many)
   let parts = stack(Lists.List(u32))
-  for part in row.parts.of(from.m.parts.used()) else [] { to.now.push(&parts, shape(&to, &from, part)) }
+  let held = row.parts.of(from.m.parts.used()) else []
+  for part in held { to.now.push(&parts, shape(&to, &from, part)) }
   let made = Pir.shape(of = &to.m, like = like, parts = parts.used(), from = &to.room.from) else {
     to.room.mark_short()
     return 0

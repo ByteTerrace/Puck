@@ -9,7 +9,6 @@
 /// right in its low 4 bytes, and what lies above those is not said.
 module Leaves
 import Chips
-import Conventions
 import Kinds
 import Lir
 import Lists
@@ -180,7 +179,7 @@ export positional fn moves(s: &Work, to: [Lir.Arg], from: [Lir.Arg]) {
 
 /// [a] with its low [bytes] extended to [size] bytes.
 export positional fn extend(s: &Work, a: Lir.Arg, bytes: u32, signed: bool, size: u8) -> Lir.Arg {
-  return s.make(Lir.Ins(op = .extend, size = size, number = i64(min(bytes, 8)), signed = signed), [a])
+  return s.make(Lir.Ins(op = .extend, size = size, signed = signed, number = i64(min(bytes, 8))), [a])
 }
 
 /// [a], which is of [kind], in all 8 bytes of a register.
@@ -191,12 +190,12 @@ export positional fn whole(s: &Work, a: Lir.Arg, kind: Kinds.Kind) -> Lir.Arg {
 
 /// [op] of the two words [a] and [b] in [size] bytes: 0 add, 1 or, 4 and, 5 subtract, 6 xor.
 export positional fn alu(s: &Work, member: u8, size: u8, a: Lir.Arg, b: Lir.Arg) -> Lir.Arg {
-  return s.make(Lir.Ins(op = .alu, member = member, size = size), [a, b])
+  return s.make(Lir.Ins(op = .alu, size = size, member = member), [a, b])
 }
 
 /// [a] shifted by [by]: [member] 0 left, 1 down with zeros, 2 down with the sign.
 export positional fn shifted(s: &Work, member: u8, size: u8, a: Lir.Arg, by: Lir.Arg) -> Lir.Arg {
-  return s.make(Lir.Ins(op = .shift, member = member, size = size), [a, by])
+  return s.make(Lir.Ins(op = .shift, size = size, member = member), [a, by])
 }
 
 /// [yes] if [a] and [b], compared in [size] bytes, meet [cond], or else [no].
@@ -240,7 +239,7 @@ export positional fn routine(s: &Work, name: [u8], args: [Lir.Arg], defs: [Lir.A
 /// Adds the call [call].
 export positional fn call(s: &Work, call: Lir.Call, defs: [Lir.Arg], uses: [Lir.Arg]) {
   let number = s.room.put(&s.code.calls, call)
-  s.put(Lir.Ins(op = .call, call = number, clobber = .after), defs, uses)
+  s.put(Lir.Ins(op = .call, clobber = .after, call = number), defs, uses)
 }
 
 /// The kind of the word in which a value of [kind] is handed over.
@@ -269,9 +268,9 @@ export positional fn hand(s: &Work, value: u32, to: &Lists.List(Lir.Arg)) {
       let whole_of = s.leaf(value, k / per)
       let ins = Lir.Ins(
         op = .lane_get,
-        number = i64(k % per),
-        disp = i32(type.kind.bytes()),
         signed = type.kind.is_signed(),
+        disp = i32(type.kind.bytes()),
+        number = i64(k % per),
       )
       let made = s.make(ins, [whole_of])
       s.room.push(&to, made)

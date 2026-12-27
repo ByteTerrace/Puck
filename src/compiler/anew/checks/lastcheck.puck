@@ -3,15 +3,15 @@
 /// take a secret, no secret goes where public is due, and a buffer of the frame holds none when the function returns.
 ///
 /// It reads no step and no mark of a pass. A processor's reader says of each instruction what [Seen] holds
-/// ([X64Reading], [ArmReading]), so all processors are held alike, and [Promising] says with [Promise] what the declared
-/// types come to in registers.
+/// ([X64Reading], [ArmReading]), so all processors are held alike, and [Promising] says with [Promise] what the
+/// declared types come to in registers.
 ///
 ///     let found = stack(Lastcheck.Finding)
 ///     if not Lastcheck.check(&promise, length(code), read, &found, &arena.source) { ... found.at, found.why ... }
 ///
-/// Registers are 128 bits of a set, whatever the processor calls them, its flags, vector registers and masks among them.
-/// A word of the frame is 8 bytes, counted from the stack pointer as it was on entry. One walk over the blocks of the
-/// code, a block again while more may be secret before it than it was walked with.
+/// Registers are 128 bits of a set, whatever the processor calls them, its flags, vector registers and masks among
+/// them. A word of the frame is 8 bytes, counted from the stack pointer as it was on entry. One walk over the blocks
+/// of the code, a block again while more may be secret before it than it was walked with.
 module Lastcheck
 import Memory
 import Supplies
@@ -97,6 +97,7 @@ export struct Promise {
   secret: u128 = 0        /// The registers that come in with a secret.
   shapes: [u8; 128]       /// Of each register that comes in as an address of secret memory its shape, or 0.
   stack_register: u8 = 0
+  slot_base: u32 = 0      /// The words between the stack pointer of the entry and the first operand above it.
   stretches: [Stretch] = []
   gives: u128 = 0         /// The registers that may hold a secret at a return,
   results: u128 = 0       /// among those that carry what the function gives.
@@ -254,7 +255,7 @@ positional fn spoil(promise: &Promise, s: &State) -> bool {
   var is_one = false
   for k in 0..length(promise.buffers) {
     if k >= 64 { break }
-    let one = promise.buffers[k]
+    let one = promise.buffers[k] else { break }
     s.words[k] = s.words[k] | one
     is_one = is_one or one != 0
   }
@@ -343,9 +344,9 @@ positional fn wipe(s: &State, from: i64, to: i64) {
 positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, next: u32) {
   var one = Called()
   var is_known = false
-  for k in 0..length(promise.calls) {
-    if promise.calls[k].next == next {
-      one = promise.calls[k]
+  for called in promise.calls {
+    if called.next == next {
+      one = called
       is_known = true
     }
   }
@@ -405,7 +406,7 @@ positional fn step(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
     if s.secret & promise.results & ~promise.gives != 0 { found = Finding(at = at, why = .returned) }
     for k in 0..length(promise.buffers) {
       if k >= 64 { break }
-      if s.words[k] & promise.buffers[k] != 0 { found = Finding(at = at, why = .kept) }
+      if s.words[k] & (promise.buffers[k] else 0) != 0 { found = Finding(at = at, why = .kept) }
     }
     return
   }
@@ -461,7 +462,7 @@ positional fn step(promise: &Promise, s: &State, i: &Seen, found: &Finding, at: 
 
 // A loop that writes zeros from one address of the frame up to another, one behind the other, ends at a jump back whose
 // target is [first]. Behind it all between the two is zeros, though no single store says so.
-positional fn erased(s: &State, first: u32, last: u32, read: fn(at: u32, to: &Seen) -> bool) {
+positional fn erased(s: &State, first: u32, last: u32, read: fn(at: u32) -> Seen) {
   let i = stack(Seen)
   var at = first
   var to: u32 = 128
@@ -469,8 +470,8 @@ positional fn erased(s: &State, first: u32, last: u32, read: fn(at: u32, to: &Se
   var step_by: i64 = 0
   var width: i64 = 0
   while at < last bound greatest(u32) {
-    i = Seen()
-    if not read(at = at, to = &i) or i.length == 0 { return }
+    i = read(at = at)
+    if i.length == 0 { return }
     if i.stores {
       let is_zero = i.has_base and not i.has_index
           and all(for k in 0..128 { i.reads & bit(k) == 0 or (s.shape[k] == number and s.at[k] == 0) })
@@ -492,12 +493,12 @@ positional fn erased(s: &State, first: u32, last: u32, read: fn(at: u32, to: &Se
 }
 
 /// Holds the code of one function, of [length] bytes, to what [promise] says of it. [read] says what the instruction at
-/// a byte is. Returns whether it holds, and else says in [found] where and why not. All comes from [from]: without
-/// enough of it the code does not hold.
+/// a byte is, with a length of 0 for bytes that are none. Returns whether it holds, and else says in [found] where and
+/// why not. All comes from [from]: without enough of it the code does not hold.
 export positional fn check(
   promise: &Promise,
   length: u32,
-  read: fn(at: u32, to: &Seen) -> bool,
+  read: fn(at: u32) -> Seen,
   found: &Finding,
   from: &Memory.Source,
 ) -> bool {
@@ -517,8 +518,8 @@ export positional fn check(
   var at: u32 = 0
   let i = stack(Seen)
   while at < length bound greatest(u32) {
-    i = Seen()
-    if not read(at = at, to = &i) or i.length == 0 {
+    i = read(at = at)
+    if i.length == 0 {
       found = Finding(at = at, why = .unknown)
       return false
     }
@@ -550,7 +551,7 @@ export positional fn check(
   s.at[stack_register] = 0 else { return false }
   // Operands that lie above the return address.
   for k in 0..64 {
-    if promise.slots & (1u64 << k) != 0 { set_word(&s.words, sat(half_words + 1 + k), true) }
+    if promise.slots & (1u64 << k) != 0 { set_word(&s.words, sat(sat(half_words + promise.slot_base) + k), true) }
   }
   let first = &states[0] else { return false }
   first = s
@@ -564,8 +565,8 @@ export positional fn check(
     s = states[block] else { break }
     at = starts[block] else { break }
     while at < length bound greatest(u32) {
-      i = Seen()
-      if not read(at = at, to = &i) or i.length == 0 { break }
+      i = read(at = at)
+      if i.length == 0 { break }
       step(&promise, &s, &i, &found, at)
       if found.why != .nothing { return false }
       let next = sat(at + i.length)

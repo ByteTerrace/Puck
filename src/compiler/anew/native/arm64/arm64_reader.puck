@@ -259,7 +259,7 @@ positional fn access_of(row: u16) -> Access {
   let name = Arm64Instructions.name_of(row)
   let operands = Arm64Instructions.operands_of(row)
   var a = Access()
-  a.loads = begins(name, "ld") and not is_update(name) or name == "casal" or name == "swpal"
+  a.loads = (begins(name, "ld") and not is_update(name)) or name == "casal" or name == "swpal"
   let last = name[sat(length(name) - 1)] else ' '
   let narrow = name != "ldp"
       and name != "stp"
@@ -1222,7 +1222,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
         let was = peek(at, bytes)
         if was == cut(s.get(m), bytes == 8) { poke(at, bytes, s.get(d)) }
         s.put(m, was, true)
-      } else if name == n_ldaddal or name == n_swpal or name >= n_ldclral and name <= n_ldsetal {
+      } else if name == n_ldaddal or name == n_swpal or (name >= n_ldclral and name <= n_ldsetal) {
         let was = peek(at, bytes)
         let given = s.get(m)
         let made = if name == n_swpal then given

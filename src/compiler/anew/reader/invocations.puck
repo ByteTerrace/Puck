@@ -6,12 +6,15 @@ module Invocations
 import Amounts
 import Calling
 import Core
+import Draft
 import Kinds
 import Modules
 import Naming
+import Playing
 import Referring
 import Settling
 import Typing
+import Waiting
 import Writing
 
 const nowhere: u32 = Core.nowhere
@@ -24,6 +27,14 @@ export enum Means {
   built_in     /// The name [Route.at] of the language.
   variant      /// A variant of the enum [Route.at].
   method       /// Something on the value that stands in front of the dot, which is read first ([on_value]).
+  block        /// The block that is the parameter [Route.at], a local.
+  entry        /// The function that the local [Route.at] says, a value of an entry.
+  element      /// What an element says, which is read first.
+  value        /// Some other value, which is read for its mistakes and cannot be called.
+  member       /// The function that the member behind the dot says.
+  dotted       /// A variant of an enum that only the place names, as `.food(2)`.
+  state        /// The start value of a state of the type [Route.at], as `State(..)` in a test.
+  played       /// The `tick` or the `begin` [Route.at], which a test plays.
   unwritten    /// A call that the reader cannot read yet, which [Route.why] says.
 }
 
@@ -40,20 +51,35 @@ export positional fn route(c: &Writing.Writer, node: u32, want: u32) -> Route {
       let type = Typing.type_in(&c.s, callee)
       if type != 0 { return Route(means = .conversion, at = type) }
     }
-    Element, Dotted { return Route(means = .unwritten, why = "a call of this cannot be read yet") }
+    Element { return Route(means = .element) }
+    Dotted { return Route(means = .dotted) }
     else { }
   }
+  return Route(means = .value)
+}
+
+/// Tells that [callee] is no function.
+export positional fn not_callable(c: &Writing.Writer, callee: u32) {
   c.s.tell(.N008, callee, "`{a}` is a value and cannot be called", c.s.tree.text_of(callee), "")
-  return Route()
 }
 
 positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> Route {
   let run = c.s.name(callee, 0)
   let local = c.draft.find(run)
-  if local != nowhere { return Route(means = .unwritten, why = "a call of a block or of an entry cannot be read yet") }
+  if local != nowhere {
+    let own = c.draft.locals.get(local) else Draft.Local()
+    if own.stands == .block { return Route(means = .block, at = local) }
+    if own.stands == .value and c.s.row(own.type).is.form == .entry { return Route(means = .entry, at = local) }
+  }
   let args = c.s.part(node, 1)
   let is_query = c.s.kind(c.s.first(c.s.part(args, 0))) == .For
-  let what = if is_query then c.s.spoken(run) else c.s.called(run)
+  let what = if is_query then c.s.spoken(run) else if local == nowhere then c.s.called(run) else c.s.meaning(run)
+  if what.means == .nothing {
+    let at = Playing.named(&c, c.s.word(callee, 0))
+    if at != nowhere { return Route(means = .played, at = at) }
+    // The start value of a state goes to a state alone.
+    if want != 0 and want == Playing.state_named(&c, callee) { return Route(means = .state, at = want) }
+  }
   match what.means {
     function { return Route(means = .function, at = what.at) }
     kind { return Route(means = .conversion, at = c.s.plain(Kinds.nth(what.at) else .none)) }
@@ -70,6 +96,10 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
     else { }
   }
   if let vector = Typing.vector_named(&c.s, c.s.word(callee, 0)) { return Route(means = .conversion, at = vector) }
+  if local != nowhere {
+    not_callable(&c, callee)
+    return Route()
+  }
   if what.means != .nothing {
     let _ = Referring.no_value(&c, callee, what)
     return Route()
@@ -120,6 +150,23 @@ export positional fn on_value(c: &Writing.Writer, callee: u32, found: Writing.Fo
   let is = c.s.row(found.type).is
   if is.form == .population or is.form == .special or is.marks & .asks != .none {
     return Route(means = .unwritten, why = "a call on a population, on `host` or on a question cannot be read yet")
+  }
+  if Waiting.is_script(&c, found.type) and name == "stop" {
+    return Route(means = .unwritten, why = "the stop of a script cannot be read yet")
+  }
+  if is.form == .record {
+    let run = c.s.run(name)
+    let parts = c.s.parts(found.type)
+    let own = first(for one in parts where one.name == run { one.type }) else 0
+    if own != 0 and Waiting.is_script(&c, own) {
+      return Route(means = .unwritten, why = "the start of a script cannot be read yet")
+    }
+    // A member of a constant that is a function.
+    if c.s.row(own).is.form == .entry { return Route(means = .member) }
+    if own != 0 and Calling.function_of(&c, is.home, name) != nowhere {
+      Naming.shadowed(&c.s, callee, found.type, name)
+      return Route()
+    }
   }
   let is_declared = is.form == .record or is.form == .choice or is.form == .owner
   let at = if is_declared then Calling.function_of(&c, is.home, name) else nowhere

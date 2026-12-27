@@ -304,7 +304,7 @@ positional fn compared(w: &ArmPlaces.Work, size: u8, a: Lir.Arg, b: Lir.Arg) {
 
 // Has [d] hold the low [bytes] of [n] with their sign, or with zeros, in 8 bytes if [size] says so.
 positional fn extended(w: &ArmPlaces.Work, d: u32, n: u32, bytes: u32, signed: bool, size: u8) {
-  if bytes == 0 or bytes >= 8 or bytes >= u32(size) and size == 8 {
+  if bytes == 0 or bytes >= 8 or (bytes >= u32(size) and size == 8) {
     w.m.move(d, n)
     return
   }
@@ -333,7 +333,9 @@ positional fn shift_by(w: &ArmPlaces.Work, member: u8, size: u8, d: u32, n: u32,
 }
 
 // The address that a load or a store names: a register and a number of bytes above it. The register may be `x16`.
-positional fn reach(w: &ArmPlaces.Work, base: Lir.Arg, index: Lir.Arg, scale: u8, disp: i32) -> (u32, i64) {
+struct Reach { base: u32 disp: i64 }
+
+positional fn reach(w: &ArmPlaces.Work, base: Lir.Arg, index: Lir.Arg, scale: u8, disp: i32) -> Reach {
   var from: u32 = x16
   var past: i64 = disp
   if base.what == .buffer {
@@ -351,7 +353,7 @@ positional fn reach(w: &ArmPlaces.Work, base: Lir.Arg, index: Lir.Arg, scale: u8
     w.m.i(add_r, "fdnms", [1, x16, from, which, shift])
     from = x16
   }
-  return (from, past)
+  return Reach(base = from, disp = past)
 }
 
 positional fn ldar_row(bytes: u32, stores: bool) -> u16 {
@@ -368,7 +370,9 @@ positional fn ldar_row(bytes: u32, stores: bool) -> u16 {
 }
 
 positional fn reads_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  var (from, past) = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+  let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+  var from = named.base
+  var past = named.disp
   let count = i.defines
   let bytes: u32 = i.bytes
   if count == 0 { return }
@@ -405,7 +409,9 @@ positional fn reads_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 }
 
 positional fn writes_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  var (from, past) = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+  let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+  var from = named.base
+  var past = named.disp
   let count: u32 = if i.uses > 2 then i.uses - 2 else 0
   if count == 0 { return }
   if i.order != 0 {
@@ -433,10 +439,10 @@ positional fn writes_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 }
 
 positional fn reaches_address(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let (from, past) = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+  let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
   let d = def(&s, i, 0)
   let r = w.open(d, x14)
-  w.m.add_number(r, from, past)
+  w.m.add_number(r, named.base, named.disp)
   w.close(d, r)
 }
 
@@ -592,6 +598,7 @@ positional fn wide_product(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 // The product without carries, in 64 turns that each cost the same: a `csel` adds the first operand or zero, and no
 // jump depends on a bit of either (`spec/arm64.md` §7).
 positional fn carryless(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let one = Arm64Instructions.run_for(1, true) else 0
   fixed_in(&w, &s, i, [0, 1])
   w.m.set_number(2, 0)
   w.m.set_number(3, 0)
@@ -599,7 +606,7 @@ positional fn carryless(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.m.set_number(5, 64)
   let again = w.m.n.new_label()
   w.m.n.bind(again)
-  w.m.by_name("tst Rn,Ki", "fni", [1, 1, Arm64Instructions.run_for(1, true) else 0])
+  w.m.by_name("tst Rn,Ki", "fni", [1, 1, one])
   w.m.choose(true, 6, 0, zr, Arm64Moves.ne)
   w.m.rrr(eor_r, true, 2, 2, 6)
   w.m.choose(true, 6, 4, zr, Arm64Moves.ne)
@@ -651,12 +658,13 @@ positional fn deposit(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, gathers: 
 
 // All of the product, to the nearest step with a tie to the even one, and held at the ends of 8 bytes.
 positional fn fixed_multiply(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let one = Arm64Instructions.run_for(1, true) else 0
   let bits: u32 = wrap(u32(clamp(i.number, 1, 63)))
   fixed_in(&w, &s, i, [0, 1])
   w.m.rrr(smulh, true, 3, 0, 1)
   w.m.i(madd, "fdnma", [1, 2, 0, 1, zr])
   w.m.shift_right(4, 2, bits, false)
-  w.m.by_name("and Pd,Rn,Ki", "fdni", [1, 4, 4, Arm64Instructions.run_for(1, true) else 0])
+  w.m.by_name("and Pd,Rn,Ki", "fdni", [1, 4, 4, one])
   w.m.set_number(5, (1u64 << ((bits - 1) & 63)) - 1)
   w.m.rrr(add_r, true, 5, 5, 4)
   w.m.rrr(adds_r, true, 2, 2, 5)
@@ -675,6 +683,7 @@ positional fn fixed_multiply(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 // The sizes are divided, the quotient goes to the nearest step with a tie to the even one, and the sign comes back, so
 // that both sides of zero round alike. What does not fit stops at an end of 8 bytes.
 positional fn fixed_divide(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
+  let one = Arm64Instructions.run_for(1, true) else 0
   let bits: u32 = wrap(u32(clamp(i.number, 1, 63)))
   fixed_in(&w, &s, i, [9, 10])
   w.m.jump_if_zero(10, true, true, division_label(&w))
@@ -695,7 +704,7 @@ positional fn fixed_divide(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.m.compare_number(true, 0, 0)
   w.m.jump_if(Arm64Moves.mi, over)
   // One more where twice the rest, and the lowest bit of the quotient for a tie, pass the divisor.
-  w.m.by_name("and Pd,Rn,Ki", "fdni", [1, 2, 0, Arm64Instructions.run_for(1, true) else 0])
+  w.m.by_name("and Pd,Rn,Ki", "fdni", [1, 2, 0, one])
   w.m.by_name("add Rd,Rn,Rm,Yh", "fdnmhs", [1, 1, 2, 1, 0, 1])
   w.m.compare(true, 12, 1)
   w.m.i(csinc, "fdnmc", [1, 0, 0, 0, Arm64Moves.hs])
@@ -845,8 +854,8 @@ positional fn stop(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let index = arg(&s, i, 1)
   let fixed = base.what == .symbol and index.what == .none
   if not fixed {
-    let (from, past) = reach(&w, base, index, i.scale, i.disp)
-    w.m.add_number(x16, from, past)
+    let named = reach(&w, base, index, i.scale, i.disp)
+    w.m.add_number(x16, named.base, named.disp)
   }
   w.m.by_name("udf #i", "i", [1])
   if fixed {
