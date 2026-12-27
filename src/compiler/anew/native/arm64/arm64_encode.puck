@@ -19,6 +19,7 @@ import Arm64Instructions
 import Arm64Moves
 import Chips
 import Emitted
+import Integers
 import Leaves
 import Lir
 import Lists
@@ -93,7 +94,7 @@ const ldp_after: u16 = row("ldp Xd,Xa,[n]+I*8")
 // ---- The frame
 
 positional fn rounded(bytes: u64) -> u64 in 0..=1099511627776 {
-  return min((min(bytes, 1 << 40) + 15) / 16 * 16, 1 << 40)
+  return min(Integers.align_up(x = bytes, to = 16) else 1 << 40, 1 << 40)
 }
 
 // The words on the stack that the places [places] take.
@@ -817,18 +818,30 @@ positional fn shift_pair(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   fixed_out(&w, &s, i, [3, 4])
 }
 
-// Zeros over as many bytes as the second operand says, a multiple of 8, from the address of the first on.
+// Zeros over as many bytes as the second operand says, a multiple of 8, from the address of the first on. A few are
+// written one store each. More are a loop of one store, one step and one comparison, which is the shape in which the
+// check for secrets knows that all of them are zeros behind it (`Lastcheck`).
 positional fn zero_bytes(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.move(ArmPlaces.general(x16), w.spot(arg(&s, i, 0)))
-  w.move(ArmPlaces.general(x17), w.spot(arg(&s, i, 1)))
+  let count = arg(&s, i, 1)
+  if count.what == .number and count.number <= 128 {
+    for k in 0..16u32 {
+      if u64(k) * 8 >= count.number { break }
+      w.m.write(zr, x16, 8 * i64(k), 8)
+    }
+    return
+  }
+  w.move(ArmPlaces.general(x17), w.spot(count))
   w.m.rrr(add_r, true, x17, x16, x17)
   let again = w.m.n.new_label()
   let done = w.m.n.new_label()
-  w.m.n.bind(again)
   w.m.compare(true, x16, x17)
-  w.m.jump_if(Arm64Moves.hs, done)
-  w.m.by_name("str Xd,[n]+I*1", "dni", [zr, x16, 8])
-  w.m.jump(again)
+  w.m.jump_if(Arm64Moves.eq, done)
+  w.m.n.bind(again)
+  w.m.write(zr, x16, 0, 8)
+  w.m.add_number(x16, x16, 8)
+  w.m.compare(true, x16, x17)
+  w.m.jump_if(Arm64Moves.ne, again)
   w.m.n.bind(done)
 }
 
@@ -1264,6 +1277,18 @@ positional fn emit_all(w: &ArmPlaces.Work, s: &Leaves.Work, homes: &Allot.Homes)
   return cold
 }
 
+// What the last check for secrets is told of a function that has some: that it does, and where its buffers lie, in
+// bytes down from the stack pointer of the entry, which lies the frame above `x29`.
+positional fn tell(w: &ArmPlaces.Work, s: &Leaves.Work, out: &Emitted.Code) {
+  w.m.n.room.push(&out.told, Emitted.Told(at = 0, mark = .secrets, number = 0))
+  for b in 0..length(w.frame.buffers) {
+    let down: u32 = u32(max(i64(w.frame.size) - i64(w.frame.buffers[b] else 0), 0))
+    let number = (u64(down) << 32) | (s.code.buffers.get(b) else 0)
+    w.m.n.room.push(&out.told, Emitted.Told(at = 0, mark = .buffer, number = number))
+  }
+  if w.m.n.room.short { out.fault = .room }
+}
+
 /// Writes the code of the function that [s] shows, with its values where [homes] has them, into [out], in room from
 /// [from]. Code of others calls a function through a thunk (`Arm64Thunks`), so [outside] changes nothing here.
 export positional fn encode(
@@ -1280,6 +1305,7 @@ export positional fn encode(
   let fits = w.m.n.room.run(from = &from, work = () {
     let cold = emit_all(&w, &s, &homes)
     keep(&w, u64(w.frame.size), cold, &from, &out)
+    if s.hides and out.fault == .none { tell(&w, &s, &out) }
     ran = true
   })
   if not fits or not ran { out.fault = .room }

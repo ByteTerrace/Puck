@@ -175,6 +175,8 @@ positional fn range_by(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> B
       let factor = k.body.numbers[own.number] else { return Bounds.any }
       let divisor = k.body.numbers[own.other] else { return Bounds.any }
       if not Edges.End().is_below(divisor) { return Bounds.any }
+      // A factor over itself changes nothing, and no product is made: that of a long number would be given up on.
+      if factor == divisor { return x }
       let whole = Bounds.result(.multiply, x, Bounds.only(factor))
       if whole.is_empty() { return whole }
       return Bounds.Range(

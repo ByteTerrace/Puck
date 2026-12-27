@@ -728,6 +728,12 @@ positional fn write_to(l: &Lifetimes, at: u32, step: Core.Step, what: u64) {
     if one.kind == .place { l.wrote = l.wrote | Abodes.bit(one.root) }
     // What is taken back again is not what a caller would find there.
     if not is_held { note_write(&l, one, 1, if into == Abodes.bit(k) then 1u64 else 0) }
+    // What a call gave lies somewhere, and a write there is a write to that.
+    if one.kind == .room {
+      for n in 0..l.count {
+        if one.lies & Abodes.bit(n) != 0 { note_write(&l, abode(&l, n), 1, 0) }
+      }
+    }
   }
 }
 
@@ -1687,9 +1693,7 @@ positional fn plain(
       // A place that is written is not read.
       if k == 0 and (step.op == .store or step.op == .copy or step.op == .fill) { continue }
       let v = l.body.read(step, k)
-      // A view that is copied from a place to a place is told where it is read.
-      if v == nowhere or (k == 1 and step.op == .store and l.body.maker(v).op == .load) { continue }
-      use_of(&l, at, v, .used)
+      if v != nowhere { use_of(&l, at, v, .used) }
     }
   }
   let first = l.body.read(step, 0)

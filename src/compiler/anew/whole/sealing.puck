@@ -19,7 +19,6 @@ import Notes
 import Pages
 import Pir
 import Promising
-import Routines
 import Sourcing
 import Supplies
 import Texts
@@ -46,6 +45,20 @@ export positional fn origins(o: &Origins, v: &Versions.Versions, room: &Supplies
     let one = all[k] else { break }
     if one.function == nowhere { continue }
     o.by_symbol[one.symbol] = sat(k + 1) else { continue }
+  }
+}
+
+/// The same for steps [m] that have the names of the versions under numbers of their own, as those do that were written
+/// as text and read again. All that is asked of [o] then goes by the numbers of [m]. Without this a function would be
+/// taken for another one, and one with secrets would pass as public.
+export positional fn renumbered(o: &Origins, v: &Versions.Versions, m: &Pir.Module, room: &Supplies.Supply) {
+  o.by_symbol = room.zeros(m.symbols.count)
+  let all = v.all.used()
+  for k in 0..v.all.count {
+    let one = all[k] else { break }
+    if one.function == nowhere { continue }
+    let symbol = Pir.find(of = &m, name = Pir.text(of = &v.o.m, symbol = one.symbol)) else { continue }
+    o.by_symbol[symbol] = sat(k + 1) else { continue }
   }
 }
 
@@ -144,15 +157,8 @@ positional fn call(
   symbol: u32,
   next: u32,
 ) {
-  let text = Pir.text(of = &m, symbol = symbol)
-  if text == Routines.reveal {
-    maker.reveals(next)
-    return
-  }
-  if text == Routines.erase {
-    maker.erases(next)
-    return
-  }
+  // A routine of the compiler says itself what it takes ([Promising.routine]).
+  if maker.routine(Pir.text(of = &m, symbol = symbol), next) { return }
   // What nothing is declared of stays untold, and a call of it is refused.
   let to = origin(&o, &v, symbol) else { return }
   let types = &Sourcing.table(&p)[0] else { return }
@@ -195,8 +201,9 @@ export positional fn x64(
     for x in piece.fixups {
       if x.called and x.sort == .function { call(&p, &o, &v, &m, &maker, x.symbol, x.next) }
     }
+    // The encoder counts from the frame pointer, which stands 8 under the stack pointer of the entry.
     for x in piece.told {
-      if x.mark == .buffer { maker.buffers(-i64(x.number >> 32), i64(x.number & 0xFFFFFFFF)) }
+      if x.mark == .buffer { maker.buffers(-i64(x.number >> 32) - 8, i64(x.number & 0xFFFFFFFF)) }
     }
     maker.ends()
     let count = Linker.code_bytes(piece)

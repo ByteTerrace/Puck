@@ -17,7 +17,13 @@ import Supplies
 import Types
 
 // One word that a function takes or gives: where it goes by its class, and what is said of it.
-struct Word { is_vector: bool = false secret: bool = false shape: u8 = 0 is_filled: bool = false }
+struct Word {
+  is_vector: bool = false
+  secret: bool = false
+  shape: u8 = 0
+  is_filled: bool = false
+  is_flat: bool = false    // Whether what lies behind it holds no address, and is one thing.
+}
 
 // The most shapes of one check, and the elements of an array of which each is said for itself.
 const most_shapes: u32 = 250
@@ -42,7 +48,8 @@ export positional fn begin(p: &Maker, is_arm: bool, room: &Supplies.Supply) {
   p.called = Lists.List(memory = [])
   p.is_arm = is_arm
   p.buffered = p.room.zeros(64)
-  p.promise = Lastcheck.Promise()
+  let fresh = stack(Lastcheck.Promise)
+  p.promise = fresh
   p.promise.stack_register = if is_arm then 31 else 4
   p.promise.slot_base = if is_arm then 0 else 1
 }
@@ -85,6 +92,17 @@ positional fn lay(
   }
 }
 
+// Whether a value of [type] holds no address, so that who writes it reaches nothing else.
+positional fn is_flat(types: &Types.Table, type: u32) -> bool depth 64 bound greatest(u32) {
+  let row = types.row(type)
+  if row.is.form == .plain { return true }
+  if row.is.form == .array { return is_flat(&types, row.is.of) }
+  if row.is.form != .record { return false }
+  let parts = types.parts(row.is.parts)
+  for k in 0..length(parts) { if not is_flat(&types, parts[k].type) { return false } }
+  return true
+}
+
 // The shape of what lies behind an address: a value of [type], or many of them one behind the other. 0 where nothing
 // of it is secret.
 positional fn shape(p: &Maker, types: &Types.Table, type: u32, is_many: bool) -> u8 {
@@ -109,12 +127,17 @@ positional fn words(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(W
     let row = types.row(atom)
     let secret = SecretShapes.declared(&types, atom, []) != 0
     if row.is.form == .reference or row.is.form == .owner {
-      // The address of a view repeats its element, that of a reference leads to one.
+      // A reference that stands by itself leads to all that its type says. An address inside another value, as that of
+      // a view, may have many of its element behind it, so it repeats.
       let around = types.row(type)
-      let is_view = around.is.form == .view or around.is.form == .maybe
-      let behind = SecretShapes.element_of(&types, row.is.of)
+      let is_many = atom != type or around.is.form == .view or around.is.form == .maybe
+      let behind = if is_many then SecretShapes.element_of(&types, row.is.of) else row.is.of
       let is_written = row.is.marks & .writes != .none
-      p.room.push(&to, Word(shape = shape(&p, &types, behind, is_view), is_filled = is_written))
+      p.room.push(&to, Word(
+        shape = shape(&p, &types, behind, is_many),
+        is_filled = is_written,
+        is_flat = not is_many and is_flat(&types, behind),
+      ))
       continue
     }
     let kind = row.is.kind
@@ -134,6 +157,10 @@ struct Laid {
   secret_slots: u64 = 0
   public_slots: u64 = 0
   shapes: [u8; 128]
+  flat: [u8; 128]
+  slot_shapes: [u8; 64]
+  slot_leads: u64 = 0
+  spoils: bool = false
 }
 
 positional fn general(is_arm: bool, nth: u32, is_result: bool) -> u32 {
@@ -165,10 +192,16 @@ positional fn lies(p: &Maker, all: [Word], is_result: bool, to: &Laid) {
         to.leads = to.leads | own
         to.shapes[at] = word.shape
         if word.is_filled { to.fills = to.fills | own }
+        if word.is_filled and word.is_flat { to.flat[at] = word.shape }
       }
     } else {
       let own = 1u64 << min(slot, 63)
       if word.secret { to.secret_slots = to.secret_slots | own } else { to.public_slots = to.public_slots | own }
+      if word.shape != 0 {
+        to.slot_leads = to.slot_leads | own
+        if slot < 64 { to.slot_shapes[slot] = word.shape }
+        if word.is_filled { to.spoils = true }
+      }
       slot = sat(slot + 1)
     }
   }
@@ -211,6 +244,7 @@ export positional fn takes(p: &Maker, types: &Types.Table, m: &Modules.Module, o
   p.promise.secret = into.secret
   p.promise.shapes = into.shapes
   p.promise.slots = into.secret_slots
+  p.promise.slot_shapes = into.slot_shapes
   let out = stack(Laid)
   lies(&p, given.used(), true, &out)
   p.promise.results = out.hands
@@ -243,16 +277,18 @@ export positional fn calls(p: &Maker, types: &Types.Table, m: &Modules.Module, c
   lies(&p, given.used(), true, &out)
   // Code outside takes no secret and gives none, whatever a declaration says of it.
   let is_outside = f.role == .foreign
-  var one = Lastcheck.Called(
-    next = next,
-    hands = into.hands,
-    takes = if is_outside then 0 else into.secret,
-    leads = if is_outside then 0 else into.leads,
-    fills = into.fills,
-    slots = if is_outside then into.secret_slots | into.public_slots else into.public_slots,
-    gives = if is_outside then 0 else out.secret,
-    kills = ~preserved(p.is_arm),
-  )
+  let one = stack(Lastcheck.Called)
+  one.next = next
+  one.hands = into.hands
+  one.takes = if is_outside then 0 else into.secret
+  one.leads = if is_outside then 0 else into.leads
+  one.fills = into.fills
+  one.slots = if is_outside then into.secret_slots | into.public_slots else into.public_slots
+  one.gives = if is_outside then 0 else out.secret
+  one.kills = ~preserved(p.is_arm)
+  one.slot_leads = if is_outside then 0 else into.slot_leads
+  one.spoils = into.spoils
+  one.flat = into.flat
   for k in 0..128 {
     if out.shapes[k] == 0 { continue }
     one.has_result = true
@@ -267,26 +303,62 @@ export positional fn calls(p: &Maker, types: &Types.Table, m: &Modules.Module, c
 export positional fn erases(p: &Maker, next: u32) {
   let first: u32 = general(p.is_arm, 0, false)
   let second: u32 = general(p.is_arm, 1, false)
-  p.room.push(&p.called, Lastcheck.Called(
-    next = next,
-    hands = Lastcheck.bit(first) | Lastcheck.bit(second),
-    kills = ~preserved(p.is_arm),
-    is_erase = true,
-    to = wrap(u8(first)),
-    count = wrap(u8(second)),
-  ))
+  let one = stack(Lastcheck.Called)
+  one.next = next
+  one.hands = Lastcheck.bit(first) | Lastcheck.bit(second)
+  one.kills = ~preserved(p.is_arm)
+  one.is_erase = true
+  one.to = wrap(u8(first))
+  one.count = wrap(u8(second))
+  p.room.push(&p.called, one)
 }
 
 /// Says that the call behind which the code is at [next] is the routine that gives back a secret as a public value.
 export positional fn reveals(p: &Maker, next: u32) {
   let first: u32 = general(p.is_arm, 0, false)
-  p.room.push(&p.called, Lastcheck.Called(
-    next = next,
-    hands = Lastcheck.bit(first),
-    takes = Lastcheck.bit(first),
-    leads = Lastcheck.bit(first),
-    kills = ~preserved(p.is_arm),
-  ))
+  let one = stack(Lastcheck.Called)
+  one.next = next
+  one.hands = Lastcheck.bit(first)
+  one.takes = Lastcheck.bit(first)
+  one.leads = Lastcheck.bit(first)
+  one.kills = ~preserved(p.is_arm)
+  p.room.push(&p.called, one)
+}
+
+/// Says that the instruction behind which the code is at [next] calls the routine of the compiler named [name], if it
+/// is one that a function with secrets may call. Returns `false` for any other name, of which nothing is told, so the
+/// call is refused. `erase` and `reveal` do what they are for. The routines for wide numbers and for a direction divide
+/// and branch by what they are handed, so no operand of theirs may be a secret, and what they give is none.
+export positional fn routine(p: &Maker, name: [u8], next: u32) -> bool {
+  if name == "wide erase" {
+    p.erases(next)
+    return true
+  }
+  if name == "wide reveal" {
+    p.reveals(next)
+    return true
+  }
+  let is_direction = name == "wide direction2" or name == "wide direction3" or name == "wide direction4"
+  let count: u32 = if name == "wide divide" or name == "wide mul_sat_u128" or name == "wide mul_sat_i128" then 4
+      else if name == "wide float32_u128" or name == "wide float32_i128" then 2
+      else if name == "wide direction2" then 2
+      else if name == "wide direction3" then 3
+      else if name == "wide direction4" then 4
+      else 0
+  if count == 0 { return false }
+  // A direction takes its lanes where the routine has them (`Chips.Row.lanes_of_routines`): rdi, rsi, r8 and r9.
+  let lanes = stack([7u32, 6, 8, 9])
+  var hands: u128 = 0
+  for k in 0..count {
+    let at = if is_direction and not p.is_arm then lanes[k] else general(p.is_arm, k, false)
+    hands = hands | Lastcheck.bit(at)
+  }
+  let one = stack(Lastcheck.Called)
+  one.next = next
+  one.hands = hands
+  one.kills = ~preserved(p.is_arm)
+  p.room.push(&p.called, one)
+  return true
 }
 
 /// Says that the [bytes] bytes of the frame from [at] on, counted from the stack pointer of the entry, are a buffer.

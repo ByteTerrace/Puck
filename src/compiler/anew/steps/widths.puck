@@ -24,6 +24,7 @@ import Core
 import Edges
 import Kinds
 import Lists
+import Products
 import Supplies
 import Types
 
@@ -417,25 +418,12 @@ positional fn product(a: Long, b: Long) -> Long {
   if a.is_far or b.is_far or (a.high != 0 and b.high != 0) { return far }
   let x = if a.high != 0 then a else b
   let y = if a.high != 0 then b else a
-  let made = Long(low = wrap(x.low * y.low), high = upper(x.low, y.low), is_below = is_below)
+  let made = Long(low = wrap(x.low * y.low), high = Products.high(x.low, y.low), is_below = is_below)
   if x.high == 0 { return made }
-  if upper(x.high, y.low) != 0 { return far }
+  if Products.high(x.high, y.low) != 0 { return far }
   let more = wrap(x.high * y.low)
   let high = wrap(made.high + more)
   return if high < more then far else Long(low = made.low, high = high, is_below = is_below)
-}
-
-// The upper half of the product of two numbers of 256 bits, from those of their halves.
-positional fn upper(x: u256, y: u256) -> u256 {
-  let a: u128 = wrap(u128(x >> 128))
-  let b: u128 = wrap(u128(x))
-  let c: u128 = wrap(u128(y >> 128))
-  let d: u128 = wrap(u128(y))
-  let ad = mul_wide(a, d)
-  let bc = mul_wide(b, c)
-  let half: u256 = greatest(u128)
-  let middle = (mul_wide(b, d) >> 128) + (ad & half) + (bc & half)
-  return wrap(mul_wide(a, c) + (ad >> 128) + (bc >> 128) + (middle >> 128))
 }
 
 example {

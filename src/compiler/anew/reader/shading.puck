@@ -247,6 +247,10 @@ export positional fn converted(
     }
     return value
   }
+  if is.form == .choice and is.marks & .set != .none and is.kind.bytes() < 4 {
+    // Flags of a type that no shader has are their number, which stays.
+    return Operators.value(&c, value.value, c.s.plain(.u32))
+  }
   if is.form != .plain or not changes(&c, value.type, moment) { return value }
   let lanes = max(is.lanes, 1)
   if is.kind.is_fixed() {

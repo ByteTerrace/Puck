@@ -5,6 +5,7 @@
 /// The words hang on the check and on what the source has at its place. Nothing is proved here. It costs one walk over
 /// the steps and one over the rows.
 module Shortfalls
+import Collisions
 import Core
 import Proven
 import Lists
@@ -35,6 +36,8 @@ export positional fn failed(
     s.stop(f.node, "the walk that proves this function stopped before its end")
     return
   }
+  // Two draws at one index, which no check of a number can say.
+  Collisions.tells(&s, &body, &facts)
   // A test of a function for several types takes one of them, so what is needless there can be there for another.
   var is_several = is_quiet
   if f.role == .test {
@@ -229,6 +232,7 @@ positional fn asked(
     keeps { Overruns.kept(&s, f, own) }
     trips { Overruns.trips(&s, own) }
     lasts { Overruns.lasts(&s, &body, own, one, b) }
-    turns, calls, whole_steps, apart, falls, lives, none { }
+    whole_steps { Misfits.inexact(&s, own.node, Phrasing.kind_of(&s, own.type), one.is_never) }
+    turns, calls, apart, falls, lives, none { }
   }
 }

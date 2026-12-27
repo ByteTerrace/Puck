@@ -1168,6 +1168,8 @@ positional fn argument(c: &Writing.Writer, state: &Applications.Call, nth: u32) 
     }
   }
   let type = Applications.takes(&c, &state, nth, found)
+  // Lanes that nobody says a type to say it themselves, before the version is chosen by them.
+  if type == 0 { if let one = &state.taken[nth] { one.found = rested(&c, one.found, 0) } }
   let there = Applications.waits_for(&c, &state, nth)
   if there != 0 {
     let one = &state.taken[nth] else { return }
@@ -1250,6 +1252,7 @@ positional fn numeric(c: &Writing.Writer, node: u32) -> Writing.Found depth most
   }
   let point = Calling.decimal_in(&c, node)
   if point == nowhere { return expression(&c, node, c.s.plain(.i32)) }
+  if c.shades { return expression(&c, node, c.s.plain(.float32)) }
   c.s.tell(
     .T039,
     point,

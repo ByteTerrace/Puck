@@ -529,8 +529,15 @@ export positional fn again(c: &Writing.Writer, state: &Invoked, given: Writing.F
   }
   if length(state.taken) == 0 { return 0 }
   let read = state.found[0..min(state.count, length(state.found))]
-  let other = first(for it in read where it.is == .value { it })
+  var other = first(for it in read where it.is == .value { it })
       else Writing.Found(is = .nothing)
+  if other.is == .nothing {
+    // None that is read says a type, so the look of one that stands behind this does.
+    let from = min(state.count + 1, length(state.taken))
+    let look = first(for it in state.taken[from..] where Calling.hint(&c, it.node) != 0 { Calling.hint(&c, it.node) })
+        else 0
+    if look != 0 { other = Writing.Found(is = .value, type = look) }
+  }
   return Operating.beside_due(&c, given, other, state.want, Operating.formula_in(&c, other.type))
 }
 
@@ -648,7 +655,9 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
     return
   }
   let bytes_said = if c.s.m.is_raw then (Typing.quiet_constant(&c.s, one) else Typing.Constant()) else Typing.Constant()
-  if kind == .Number or bytes_said.is_there {
+  // `stack(size(T))` is so many bytes too.
+  let is_size = c.s.m.is_raw and kind == .Invoke and c.s.word(one, 0) == "size" and is_of_type(&c, one)
+  if kind == .Number or bytes_said.is_there or is_size {
     let bytes = Typing.counted(&c.s, one, 1 << 20)
     let type = c.s.typed(Types.Type(form = .array, of = c.s.plain(.u8), count = max(c.s.row(bytes).is.count, 1)))
     let at = d.work(Core.Step(op = .stack, type = d.place_type(type, true)), [])
@@ -687,6 +696,14 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
   let _ = d.put(Core.Step(op = .begin, flags = .made, type = type), stack([at]))
   Keeping.begun(&c, at)
   is_all(&state, made)
+}
+
+// Whether the call [node] of `size` asks about a type, and not about a value that has a name here.
+positional fn is_of_type(c: &Writing.Writer, node: u32) -> bool {
+  let args = c.s.part(node, 1)
+  if c.s.count(args) != 1 { return false }
+  let of = c.s.first(c.s.first(args))
+  return c.s.kind(of) != .Name or c.draft.find(c.s.name(of, 0)) == nowhere
 }
 
 // `stack([T; n])`: a view of as many, of which the greatest number has to be known.

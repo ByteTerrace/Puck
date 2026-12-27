@@ -12,7 +12,6 @@ import Lists
 import Modules
 import Pir
 import Promising
-import Routines
 import Sealing
 import Sourcing
 import Supplies
@@ -45,15 +44,8 @@ positional fn call(
   symbol: u32,
   next: u32,
 ) {
-  let text = Pir.text(of = &m, symbol = symbol)
-  if text == Routines.reveal {
-    maker.reveals(next)
-    return
-  }
-  if text == Routines.erase {
-    maker.erases(next)
-    return
-  }
+  // A routine of the compiler says itself what it takes ([Promising.routine]).
+  if maker.routine(Pir.text(of = &m, symbol = symbol), next) { return }
   // What nothing is declared of stays untold, and a call of it is refused.
   let to = origin(&o, &v, symbol) else { return }
   let types = &Sourcing.table(&p)[0] else { return }
@@ -128,8 +120,11 @@ export positional fn linked(
       let next = if is_arm then sat(x.at + 4) else x.next
       if x.called and x.sort == .function { call(&p, &o, &v, &m, &maker, x.symbol, next) }
     }
+    // The encoder of ARM64 counts from the stack pointer of the entry, that of x86-64 from the frame pointer, which
+    // stands 8 under it.
+    let above: i64 = if is_arm then 0 else 8
     for x in piece.told {
-      if x.mark == .buffer { maker.buffers(-i64(x.number >> 32), i64(x.number & 0xFFFFFFFF)) }
+      if x.mark == .buffer { maker.buffers(-i64(x.number >> 32) - above, i64(x.number & 0xFFFFFFFF)) }
     }
     maker.ends()
     let count = Linked.code_bytes(piece)

@@ -472,7 +472,13 @@ positional fn branches(w: &Weaving.Loom, at: u32, own: Core.Step) depth Weaving.
   let goes_first = Weaving.is_reached(&w, first.first)
   let goes_second = first.beside == 0 or Weaving.is_reached(&w, other.first)
   let cond = w.l.body.read(own, 0)
-  let known = w.l.range(cond)
+  var known = w.l.range(cond)
+  // Each version knows which blocks it is handed. A call of one that is not there has nobody to name, so the way of
+  // the other case is not written at all.
+  let maker = w.l.body.maker(cond)
+  if maker.op == .given_block {
+    known = Bounds.exactly(if Invoking.handing(&w, maker.number).symbol != 0 then 1 else 0)
+  }
   if not goes_second or known == Bounds.exactly(1) {
     runs(&w, first.first, first.end)
     return
@@ -732,7 +738,10 @@ positional fn bounds(w: &Weaving.Loom, at: u32, own: Core.Step, row: u32, turns_
     most = clamp(until.high.minus(from.low).near(), 1, 1 << 32)
   } else {
     // One in a script that waits in each turn never gets to the next one here. One without an end has no number.
+    // A way of a turn that does not wait (`continue`) begins the next one here. Its `for` was asked to take no more
+    // turns than 32 bits count (`.trips`), and only code of the node may have a loop without a number.
     most = if turns_once then 1 else i64(own.other)
+    if most == 0 and w.l.f.role == .script { most = 1 << 32 }
   }
   if let found = Proven.turns(&w.l.facts, at) {
     let proved: i64 = clamp(found, 1, 1 << 32)

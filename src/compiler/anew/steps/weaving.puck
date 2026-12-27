@@ -19,6 +19,7 @@ module Weaving
 import Claiming
 import Core
 import Desks
+import Fields
 import Lists
 import Lowered
 import Modules
@@ -807,7 +808,6 @@ export positional fn linked(w: &Loom, row: Pir.Step, type: Pir.Type, link: Link)
 
 // The bits from [from] up to before [end], and the last one for all past it.
 export positional fn bits_between(from: u32, end: u32) -> u64 {
-  var all: u64 = 0
-  for k in from..max(from, min(end, sat(from + 64))) { all = all | (1u64 << min(k, 63)) }
-  return all
+  if end <= from { return 0 }
+  return Fields.mask_between(min(from, 63), min(end, 64))
 }

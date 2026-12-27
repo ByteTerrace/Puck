@@ -216,11 +216,16 @@ export positional fn meeting(c: &Writing.Writer, a: u32, b: u32, node: u32) -> u
 /// The type of a choice of which each way is a number without one.
 export positional fn type_of_numbers(c: &Writing.Writer, ways: [Way], want: u32, node: u32) -> u32 {
   let kind = Operators.kind_of(&c, want)
-  if kind != .none and kind != .bool and kind != .ptr and Operators.lanes_of(&c, want) == 1 {
-    return Operators.bare(&c, want)
+  // Beside lanes, as in `u32x4(if a then 1 else 2)`, a single number is one of a lane.
+  if kind != .none and kind != .bool and kind != .ptr {
+    let lanes = Operators.lanes_of(&c, want)
+    if lanes == 1 { return Operators.bare(&c, want) }
+    if lanes > 1 { return Operators.spread(&c, want, 1) }
   }
   for one in ways {
     if one.left == nowhere or c.s.m.exacts.is_whole(one.found.exact) { continue }
+    // A decimal that nothing gives a type is a `float32` in a shader.
+    if c.shades { return c.s.plain(.float32) }
     c.s.tell(
       .T039,
       one.node,

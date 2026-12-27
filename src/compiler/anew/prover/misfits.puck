@@ -338,6 +338,26 @@ export positional fn overflow(s: &Subjects.Subject, node: u32, kind: Kinds.Kind)
   )
 }
 
+// Two sides of an `==` or `!=` that may never be the same number. With [is_between] one of them is a stored number and
+// the other can lie between two of its steps.
+export positional fn inexact(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, is_between: bool) {
+  s.tell(
+    .R017,
+    node,
+    if is_between then "An exact `{a}` value cannot equal a value between its steps"
+        else "Cannot prove that both sides of this comparison are exact `{a}` values",
+    kind.name(),
+    "",
+  )
+  s.book.more(0, 0, "\nhelp: Round the formula to the same precision before comparing, or compare against an interval.")
+  // In a query the comparison is what the whole of it says.
+  let around = s.tree.parent(node)
+  let call = s.tree.parent(around)
+  let callee = if s.kind(around) == .Argument and s.kind(call) == .Invoke then s.tree.text_of(s.first(call)) else ""
+  let at = s.tree.span(if callee == "any" or callee == "all" then call else node)
+  s.book.more(at.start, at.end, if s.own(node) == "!=" then "\nplaceholder: true" else "\nplaceholder: false")
+}
+
 export positional fn shift(s: &Subjects.Subject, body: &Core.Body, own: Core.Step, one: Proven.Shortfall, v: u32) {
   let node = own.node
   let around = s.tree.parent(node)

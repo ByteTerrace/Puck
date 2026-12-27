@@ -816,7 +816,7 @@ positional fn whole(
           zero(&c, y)
           return c.broken()
         }
-        let _ = d.check(.nonzero, stack([second]), type, y, c.fails)
+        let _ = d.check(.nonzero, stack([second]), type, y, nowhere)
         return value(&c, d.unknown_value(type), type)
       }
       if let number = Bounds.number(op.machine(), x, z) { return value(&c, d.number_in(type, number, 0), type) }
@@ -827,7 +827,9 @@ positional fn whole(
     }
   }
   if op == .divide or op == .remainder {
-    let _ = d.check(.nonzero, stack([second]), type, y, c.fails)
+    // An `else` answers for one divisor that has a value: lanes are proved, and so is what is zero as it is written.
+    let is_answered = lanes_of(&c, type) == 1 and (d.constant(second) else Edges.of(1)) != Edges.End()
+    let _ = d.check(.nonzero, stack([second]), type, y, if is_answered then c.fails else nowhere)
     if kind_of(&c, type).is_signed() and op == .divide {
       let _ = d.check(.divides, stack([first, second]), type, node, c.fails)
     }
@@ -1002,7 +1004,7 @@ positional fn fixed(
           zero(&c, y)
           return c.broken()
         }
-        let _ = d.check(.nonzero, stack([d.number(bare(&c, type), 0)]), type, y, c.fails)
+        let _ = d.check(.nonzero, stack([d.number(bare(&c, type), 0)]), type, y, nowhere)
         return value(&c, d.unknown_value(type), type)
       }
       // A constant divisor is a factor, exactly.
@@ -1016,7 +1018,9 @@ positional fn fixed(
     }
     // A variable divisor is rounded first.
     let divisor = if kind_of(&c, b.type).is_fixed() then rounded(&c, other, bare(&c, b.type), y) else other
-    let _ = d.check(.nonzero, stack([divisor]), bare(&c, b.type), y, c.fails)
+    // A formula as a divisor is proved, as lanes are.
+    let is_answered = not b.is_formula and lanes_of(&c, b.type) == 1
+    let _ = d.check(.nonzero, stack([divisor]), bare(&c, b.type), y, if is_answered then c.fails else nowhere)
     let step = Core.Step(op = .quotient, type = type, node = node)
     let made = d.pure(step, stack([one, divisor]))
     return value(&c, made, type)

@@ -18,6 +18,7 @@ module Frametables
 import Chips
 import Linked
 import Lists
+import Pushes
 import Supplies
 import Unwinding
 
@@ -268,23 +269,17 @@ positional fn record(
   if words > 255 or index >= 1024 { return false }
   let info = sat(origin.data + data.count)
   if words <= 31 {
-    put_word(&r, &data, (size / 4) | (scopes << 22) | ((words & 31) << 27))
+    Pushes.number(&r, &data, (size / 4) | (scopes << 22) | ((words & 31) << 27))
   } else {
     // Both counts zero say that a second word has them.
-    put_word(&r, &data, size / 4)
-    put_word(&r, &data, scopes | ((words & 0xFF) << 16))
+    Pushes.number(&r, &data, size / 4)
+    Pushes.number(&r, &data, scopes | ((words & 0xFF) << 16))
   }
-  if has_epilogue { put_word(&r, &data, (sat(epilogue_at - begin) / 4) | ((index & 1023) << 22)) }
+  if has_epilogue { Pushes.number(&r, &data, (sat(epilogue_at - begin) / 4) | ((index & 1023) << 22)) }
   r.push_all(&data, codes.used())
   let from = sat(origin.code + sat(offset + begin))
   r.push(&rows, Unwinding.Row(begin = from, end = sat(from + size), info = info))
   return not r.short
-}
-
-positional fn put_word(r: &Supplies.Supply, to: &Lists.List(u8), word: u32) {
-  let bytes = stack([u8; 4])
-  store(u32, bytes, word)
-  r.push_all(&to, bytes)
 }
 
 // ---- DWARF

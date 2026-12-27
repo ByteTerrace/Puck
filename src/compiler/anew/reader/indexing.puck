@@ -168,8 +168,28 @@ export positional fn slice(c: &Writing.Writer, node: u32, found: Writing.Found, 
     let _ = d.check(.positive, stack([start]), found.type, one, c.fails)
     let _ = d.check(.ordered, stack([start, stop]), found.type, one, c.fails)
   }
-  let type = d.place_type(all.of, all.writes)
+  // What a name in `tick` or `begin` keeps of a field only reads it, unless a `&` says that it writes.
+  let writes = all.writes and not is_kept_of_state(&c, node)
+  let type = d.place_type(all.of, writes)
   let first = d.pure(Core.Step(op = .element, type = type), stack([all.address, start]))
-  let view = c.s.typed(Types.Type(form = .view, marks = if all.writes then .writes else .none, of = all.of))
+  let view = c.s.typed(Types.Type(form = .view, marks = if writes then .writes else .none, of = all.of))
   return Operators.value(&c, d.make(view, stack([first, d.subtract(stop, start, long)])), view)
+}
+
+// Whether the slice [node] is what a `let` or `var` without a type gives its name, and shows a field or an input that
+// `tick` or `begin` names, or lies in one.
+positional fn is_kept_of_state(c: &Writing.Writer, node: u32) -> bool {
+  if not c.plays { return false }
+  let parent = c.s.tree.parent(node)
+  if c.s.kind(parent) != .Let and c.s.kind(parent) != .Var { return false }
+  if Typing.is_type(c.s.kind(c.s.first(parent))) { return false }
+  var at = node
+  while c.s.kind(at) != .Name bound nowhere {
+    let kind = c.s.kind(at)
+    if kind != .Part and kind != .Element and kind != .Select and kind != .Group { return false }
+    at = c.s.first(at)
+  }
+  if c.draft.find(c.s.name(at, 0)) != nowhere { return false }
+  let what = c.s.meaning(c.s.name(at, 0))
+  return what.means == .field or what.means == .input
 }

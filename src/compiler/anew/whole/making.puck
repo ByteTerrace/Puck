@@ -138,7 +138,7 @@ export positional fn make(h: &Making, order: Order) -> bool {
     }
   }
   let origins = stack(Sealing.Origins)
-  Sealing.origins(&origins, &h.versions, &h.room)
+  Sealing.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if order.target == .web { return web(&h, &origins, asked.root, begins(order), &told) }
   if order.target == .arm64 { return arm(&h, &origins) }
   if not row.registers { return refuse(&h, "the target has no code") }
@@ -378,7 +378,8 @@ positional fn web(
     let name = Pir.text(of = &m, symbol = f.name)
     var is_shown = name == start
     for one in h.versions.all.used() {
-      if one.symbol != f.name or one.home != root { continue }
+      // The steps may number their names anew, so the names themselves are held against each other.
+      if one.home != root or Pir.text(of = &h.versions.o.m, symbol = one.symbol) != name { continue }
       let of = shown.functions.get(one.function) else { continue }
       if exported(of) { is_shown = true }
     }

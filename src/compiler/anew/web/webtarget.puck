@@ -19,6 +19,7 @@ import Lists
 import ModuleHeads
 import Pages
 import Pir
+import Pushes
 import Readers
 import Selection
 import Spans
@@ -316,7 +317,7 @@ positional fn put_crc(room: &Supplies.Supply, to: &Lists.List(u8)) {
   for behind in 0..8u32 {
     for byte in 0..256u32 {
       let one = Evaluator.worded(.checksum, u128(byte) << (56 - 8 * behind), 0)
-      WebBytes.fixed(&room, &to, wrap(u32(one)))
+      Pushes.number(&room, &to, wrap(u32(one)))
     }
   }
 }
@@ -590,13 +591,13 @@ positional fn assemble(w: &Whole, p: &Plan, m: &Pir.Module, made: &Made) {
   WebBytes.text(&room, &head, ModuleHeads.name)
   let numbers = stack([u8; 20])
   room.push_all(&head, numbers)
-  WebBytes.fixed(&room, &head, count(for f in m.functions.used() where f.depth != 0))
+  Pushes.number(&room, &head, count(for f in m.functions.used() where f.depth != 0))
   for k in 0..m.functions.count {
     let f = m.functions.get(k) else { break }
     if f.depth == 0 { continue }
-    WebBytes.fixed(&room, &head, sat(c.first_function + k))
-    WebBytes.fixed(&room, &head, f.depth | (if f.counted then ModuleHeads.counted else 0))
-    WebBytes.fixed(&room, &head, f.calls)
+    Pushes.number(&room, &head, sat(c.first_function + k))
+    Pushes.number(&room, &head, f.depth | (if f.counted then ModuleHeads.counted else 0))
+    Pushes.number(&room, &head, f.calls)
   }
   WebBytes.section(&room, &out, .named, head.used())
   WebBytes.section(&room, &out, .types, w.signatures(&p))

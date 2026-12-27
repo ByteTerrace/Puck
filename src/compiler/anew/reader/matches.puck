@@ -25,6 +25,7 @@ export struct Asked {
   at: u32 = nowhere
   due: u32 = 0              /// The type that the arms are wanted as, or 0.
   found: Writing.Found = Writing.Found()
+  lies: Writing.Found = Writing.Found() /// Where a shader found what is asked, or nothing.
   named: &[u32] = []        /// The node that names each variant, or 0.
   rest: u32 = nowhere       /// The arm with the `else`.
   fails: u32 = nowhere
@@ -35,10 +36,18 @@ export struct Asked {
   is_right: bool = false
 }
 
-/// The value that ends the block [node], as a node, or that itself. Its look says what the arms are wanted as.
+/// The value that ends the block [node], as a node, or that itself. Its look says what the arms are wanted as. A
+/// `match` can stand there as it is, and of an `if` with an `else` the first way speaks.
 export positional fn last_value(c: &Writing.Writer, node: u32) -> u32 {
-  let last = c.s.part(node, sat(c.s.count(node) - 1))
-  return if c.s.kind(node) == .Block and c.s.kind(last) == .Value then c.s.first(last) else node
+  var at = node
+  while c.s.kind(at) == .Block and c.s.count(at) > 0 bound Writing.most_nested {
+    let last = c.s.part(at, sat(c.s.count(at) - 1))
+    if c.s.kind(last) == .Value { return c.s.first(last) }
+    if c.s.kind(last) == .Match { return last }
+    if c.s.kind(last) != .If or c.s.count(last) != 3 { break }
+    at = c.s.part(last, 1)
+  }
+  return node
 }
 
 /// Begins the `match` [node], of which [found] is what is asked, as a value of the type [want] if it [is_value].
@@ -75,6 +84,7 @@ export positional fn begins(
   to.at = d.begin_way(Core.Step(op = .choose, node = node), stack([key]))
   to.named = c.work.zeros(length(c.s.parts(asked.type)))
   to.found = asked
+  to.lies = if c.shades and found.is == .place then found else Writing.Found()
   to.rest = nowhere
   to.is_value = is_value
   to.is_enum = is_enum
@@ -247,11 +257,13 @@ positional fn named_arm(c: &Writing.Writer, m: &Asked, arm: u32, region: u32, to
   }
   if c.s.tree.tokens.text(token) == "_" { return }
   var local = Draft.Local(node = arm, type = part.type, stands = .value)
-  if found.is == .place {
-    let step = Core.Step(op = .holding, type = d.place_type(part.type, found.writes), number = last)
+  // In a shader what a snapshot shows is converted where it is read, so its names stay places.
+  let lies = if m.lies.is == .place then m.lies else found
+  if lies.is == .place {
+    let step = Core.Step(op = .holding, type = d.place_type(part.type, lies.writes), number = last)
     local.stands = .place
-    local.writes = found.writes
-    local.value = d.work(step, stack([found.value]))
+    local.writes = lies.writes
+    local.value = d.work(step, stack([lies.value]))
   } else {
     local.value = held(&c, found.value, found.type, last)
   }

@@ -334,8 +334,9 @@ export fn settle(image: &Image, code: &[u8], at: Places, slots: &Slots, told: &T
     let leaves = limit == 0 or f.offset > limit or (f.target == .import and f.offset == limit)
     if f.next > most or leaves { return outside("fixup", f.at, &told) }
     let past = if f.target == .import then 0 else f.offset
-    let by: i64 = wrap(i64(wrap(start + past - (at.code + f.next))))
-    if not Targets.aim(f.kind, field, by, at.code + f.next) { return outside("fixup", f.at, &told) }
+    let behind: u64 = sat(at.code + f.next)
+    let by: i64 = wrap(i64(wrap(start + past - behind)))
+    if not Targets.aim(f.kind, field, by, behind) { return outside("fixup", f.at, &told) }
   }
   return image.entry < most or outside("entry", image.entry, &told)
 }

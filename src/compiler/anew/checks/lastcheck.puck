@@ -82,6 +82,11 @@ export struct Called {
   leads: u128 = 0         /// those that may lead to secret memory,
   fills: u128 = 0         /// and of these those behind which it writes.
   slots: u64 = 0          /// The words of operands above the stack pointer that must be public, a bit each.
+  slot_leads: u64 = 0     /// Those of them that may lead to secret memory.
+  /// Of each register in [fills] the shape of what lies behind it, where that is all the callee can reach through it,
+  /// or 0 where it may reach more.
+  flat: [u8; 128] = 0
+  spoils: bool = false    /// Whether it writes behind an address that lies above the stack pointer.
   gives: u128 = 0         /// The registers that come back with a secret,
   kills: u128 = 0         /// and all that do not stay as they were.
   has_result: bool = false  /// Whether an address of secret memory comes back,
@@ -95,7 +100,7 @@ export struct Called {
 /// What the declaration of a function comes to.
 export struct Promise {
   secret: u128 = 0        /// The registers that come in with a secret.
-  shapes: [u8; 128]       /// Of each register that comes in as an address of secret memory its shape, or 0.
+  shapes: [u8; 128] = 0   /// Of each register that comes in as an address of secret memory its shape, or 0.
   stack_register: u8 = 0
   slot_base: u32 = 0      /// The words between the stack pointer of the entry and the first operand above it.
   stretches: [Stretch] = []
@@ -103,6 +108,8 @@ export struct Promise {
   results: u128 = 0       /// among those that carry what the function gives.
   slots: u64 = 0          /// The words of operands above the return address that come in with a secret, a bit each.
   calls: [Called] = []
+  /// Of each word of operands above the return address that comes in as an address of secret memory its shape, or 0.
+  slot_shapes: [u8; 64] = 0
   /// The words of the frame that are buffers, a bit each from the lowest word that is followed. They hold nothing
   /// secret at a return.
   buffers: [u64] = []
@@ -262,6 +269,23 @@ positional fn spoil(promise: &Promise, s: &State) -> bool {
   return is_one
 }
 
+// A callee may write secrets behind the address [from] of the frame. Where the secret bytes of [shape] are all that it
+// reaches from there, their words may hold one. Else, and where the address is not known, all buffers may.
+positional fn filled(promise: &Promise, s: &State, shape: u8, from: i64, is_loose: bool) {
+  var is_known = shape != 0 and not is_loose
+  for one in promise.stretches {
+    if one.shape != shape { continue }
+    let first = word_of(sat(from + one.from))
+    let last = word_of(sat(sat(from + one.to) - 1))
+    if one.every != 0 or first >= most_words or last >= most_words {
+      is_known = false
+      continue
+    }
+    for k in first..=last { set_word(&s.words, k, true) }
+  }
+  if not is_known and not spoil(&promise, &s) { set_word(&s.words, word_of(from), true) }
+}
+
 // What an instruction loads: whether it is secret, and the address that was put away there.
 struct Loaded { secret: bool = false shape: u8 = 0 at: i64 = 0 }
 
@@ -342,7 +366,7 @@ positional fn wipe(s: &State, from: i64, to: i64) {
 }
 
 positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, next: u32) {
-  var one = Called()
+  let one = stack(Called)
   var is_known = false
   for called in promise.calls {
     if called.next == next {
@@ -361,14 +385,24 @@ positional fn take_call(promise: &Promise, s: &State, found: &Finding, at: u32, 
     // Secret memory goes only where the callee knows it for that.
     if shape != 0 and shape < number and one.leads & bit(k) == 0 { found = Finding(at = at, why = .handed) }
     if one.fills & bit(k) != 0 and shape == framed {
-      if not spoil(&promise, &s) { set_word(&s.words, word_of(s.at[k]), true) }
+      filled(&promise, &s, one.flat[k], s.at[k], s.varies & bit(k) != 0)
     }
   }
+  if one.spoils { let _ = spoil(&promise, &s) }
   let stack_register = promise.stack_register
   if (s.shape[stack_register] else 0) == framed {
     let top = word_of(s.at[stack_register] else 0)
     for k in 0..64 {
-      if one.slots & (1u64 << k) != 0 and word_bit(&s.words, sat(top + k)) { found = Finding(at = at, why = .handed) }
+      if one.slots & (1u64 << k) == 0 { continue }
+      let word = sat(top + k)
+      if word_bit(&s.words, word) { found = Finding(at = at, why = .handed) }
+      // An address of secret memory that lies there goes only where the callee knows it for that.
+      let slot = word % 64
+      let shape = s.kept_shape[slot]
+      if word < most_words and s.kept[slot] == sat(word + 1) and shape != 0 and shape < number
+          and one.slot_leads & (1u64 << k) == 0 {
+        found = Finding(at = at, why = .handed)
+      }
     }
   }
   if one.is_erase {
@@ -489,7 +523,9 @@ positional fn erased(s: &State, first: u32, last: u32, read: fn(at: u32) -> Seen
   }
   if to >= 128 or end >= 128 or step_by <= 0 or step_by > width { return }
   if s.shape[to] != framed or s.shape[end] != framed or s.varies & bit(end) != 0 { return }
-  wipe(&s, s.at[to], s.at[end])
+  // [s] is behind one turn from the top of the loop, where the address is kept as it began. So it holds that address
+  // and one step.
+  wipe(&s, sat(s.at[to] - step_by), s.at[end])
 }
 
 /// Holds the code of one function, of [length] bytes, to what [promise] says of it. [read] says what the instruction at
@@ -555,6 +591,16 @@ export positional fn check(
   // Operands that lie above the return address.
   for k in 0..64 {
     if promise.slots & (1u64 << k) != 0 { set_word(&s.words, sat(sat(half_words + promise.slot_base) + k), true) }
+  }
+  // And the addresses of secret memory among them.
+  for k in 0..64 {
+    let shape = promise.slot_shapes[k]
+    let word = sat(sat(half_words + promise.slot_base) + k)
+    if shape == 0 or word >= most_words { continue }
+    let slot = word % 64
+    s.kept[slot] = sat(word + 1)
+    s.kept_shape[slot] = shape
+    s.kept_at[slot] = 0
   }
   let first = &states[0] else { return false }
   first = s

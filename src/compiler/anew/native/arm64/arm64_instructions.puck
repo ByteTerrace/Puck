@@ -1,6 +1,8 @@
 /// The A64 instructions that the compiler uses (Arm ARM, chapters C4, C6 and C7): one table that `Arm64Assembler`
 /// writes them by, [read] reads them by and `Arm64Listing` prints them by. No other module has the bits of one.
 module Arm64Instructions
+import Bits
+import Fields
 import Texts
 
 // A line of the table is a name as the manual writes it, the operands, and the 32 bits from the highest one down.
@@ -641,8 +643,7 @@ export positional fn signed_field(row: u16, word: u32, letter: u8) -> i64 in -21
   let bits = bits_in(row, letter)
   let raw: i64 = field(row, word, letter)
   if bits == 0 or bits >= 32 { return raw }
-  let half: i64 = 1i64 << (bits - 1)
-  return if raw >= half then clamp(raw - 2 * half, -2147483648, 0) else raw
+  return clamp(Fields.signed(wrap(u64(raw)), bits), -2147483648, 4294967295)
 }
 
 /// [word] with the low bits of [value] in the field [letter].
@@ -753,9 +754,6 @@ export positional fn read(word: u32, plain: bool) -> u16? {
   return none
 }
 
-// [count] ones from the lowest bit on.
-positional fn ones(count: u32) -> u64 { return if count >= 64 then greatest(u64) else (1u64 << count) - 1 }
-
 /// The number that the 13 bits [coded] stand for, in an instruction of 64 bits if [wide] and else of 32: a run of ones
 /// in a part of 2, 4, 8, 16, 32 or 64 bits, turned to the right, and that part again and again (Arm ARM C3.5.3).
 /// Returns `none` for bits that stand for nothing.
@@ -771,8 +769,9 @@ export positional fn run_of(coded: u32, wide: bool) -> u64? {
   let run = coded & most
   if run == most { return none }
   let by = turned & most
-  let one = ones(run + 1)
-  let part = if by == 0 then one else ((one >> by) | (one << (size - by))) & ones(size)
+  let one: u64 = Bits.low_mask(count = min(run + 1, 64))
+  let width: u64 = Bits.low_mask(count = min(size, 64))
+  let part = if by == 0 then one else ((one >> by) | (one << (size - by))) & width
   var all: u64 = 0
   for k in 0..64 / size { all = all | (part << ((k * size) & 63)) }
   return if wide then all else all & 0xFFFFFFFF
@@ -785,19 +784,23 @@ export positional fn run_for(number: u64, wide: bool) -> u32? {
   var size: u32 in 2..=64 = 64
   for level in 1..6 {
     let tried: u32 = 1u32 << level
-    let part = whole & ones(tried)
+    let low: u64 = Bits.low_mask(count = min(tried, 64))
+    let part = whole & low
     var same = true
-    for k in 0..64 / tried { if (whole >> ((k * tried) & 63)) & ones(tried) != part { same = false } }
+    for k in 0..64 / tried {
+      if (whole >> ((k * tried) & 63)) & low != part { same = false }
+    }
     if same {
       size = tried
       break
     }
   }
-  let part = whole & ones(size)
+  let width: u64 = Bits.low_mask(count = min(size, 64))
+  let part = whole & width
   let count = popcount(part)
-  let one = ones(count)
+  let one: u64 = Bits.low_mask(count = min(count, 64))
   for by in 0..size {
-    let there = if by == 0 then one else ((one >> by) | (one << (size - by))) & ones(size)
+    let there = if by == 0 then one else ((one >> by) | (one << (size - by))) & width
     if there != part { continue }
     let fixed: u32 = if size == 64 then 0x1000 else (~(2 * size - 1)) & 63
     return fixed | (by << 6) | sat(count - 1)

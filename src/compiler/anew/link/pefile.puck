@@ -9,6 +9,7 @@
 raw module Pefile
 import Binaries
 import Chips
+import Executables
 import Frametables
 import Memory
 import Resources
@@ -194,8 +195,6 @@ positional fn put_headers(f: &File, entry: u32, subsystem: Subsystem) {
   store(u32, base + 0x3C, u32(headers_at))
   Headers(base + headers_at) = Headers(
     machine = Binaries.machine(f.chip).pe,
-    traits = if f.by_firmware then traits_of_uefi else traits_of_windows,
-    relocations = f.relocations,
     section_count = f.count,
     code_size = code.held,
     data_size = clamp(i64(f.tape.used) - code.offset - code.held),
@@ -204,9 +203,11 @@ positional fn put_headers(f: &File, entry: u32, subsystem: Subsystem) {
     image_size = clamp(f.at),
     headers_size = code.offset,
     subsystem = subsystem,
+    traits = if f.by_firmware then traits_of_uefi else traits_of_windows,
     imports = f.imports,
     resources = f.resources,
     exceptions = f.exceptions,
+    relocations = f.relocations,
     slots = f.slots,
   )
   for i in 0..f.count { Section(base + sections_at + size(Section) * i) = f.sections[i] }
@@ -264,7 +265,8 @@ positional fn put_imports(f: &File, image: &Binaries.Image, slots: &Binaries.Slo
 positional fn put_identity(f: &File, who: &Resources.Identity) {
   if who.file != "" {
     let at = f.next(".rsrc\0\0\0", .data | .read)
-    let t = stack(Binaries.Tape)
+    // [Resources] writes to a tape of the old writers of files.
+    let t = stack(Executables.Tape)
     t.to = &f.tape.to[f.tape.used..] else []
     Resources.write(t = &t, who = &who, at = at)
     f.tape.skip(t.used)
@@ -334,7 +336,8 @@ positional fn name_processor(f: &File, file: &[u8]) {
   if name == "amd64" or f.resources == Directory() { return }
   let before = length(manifest) - 6
   for at in 0..length(file) {
-    if (file[at..at + length(manifest)] else "") != manifest { continue }
+    let there: [u8] = file[at..at + length(manifest)] else ""
+    if there != manifest { continue }
     let room = &file[at + before..at + before + length(name)] else { return }
     Views.copy(to = room, from = name)
   }

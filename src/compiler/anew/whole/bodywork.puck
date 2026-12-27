@@ -3,6 +3,7 @@ module Bodywork
 import Bodies
 import Core
 import Dispatching
+import JsonCode
 import Keeping
 import Said
 import Starting
@@ -28,6 +29,11 @@ export positional fn written(c: &Writing.Writer, at: u32) {
   let is_bare = f.role == .tick and c.s.kind(f.node) == .Script
   let block = if is_bare then nowhere else c.s.child(f.node, .Block)
   if block == nowhere and not is_bare {
+    if let own = &c.s.m.functions.used()[at] { own.state = .known }
+    return
+  }
+  // What the compiler writes for each type, as `Json.read`, has an empty body that stands for none.
+  if block != nowhere and c.s.count(block) == 0 and JsonCode.is_one(&c, f) {
     if let own = &c.s.m.functions.used()[at] { own.state = .known }
     return
   }

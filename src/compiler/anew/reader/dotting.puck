@@ -246,7 +246,9 @@ export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind
     let what = c.s.meaning(c.s.name(base, 0))
     if word == "old" and what.means == .nothing { return Behind(made = earlier(&c, node)) }
     if what.means == .type or what.means == .kind { return of_type(&c, node, what) }
-    if what.means == .nothing or what.means == .module { return Behind(made = of_module(&c, node)) }
+    // A stage's `screen_size` is a value that nobody declares.
+    let is_screen = c.shades and word == "screen_size"
+    if (what.means == .nothing and not is_screen) or what.means == .module { return Behind(made = of_module(&c, node)) }
   }
   // `Lists.Sort.food` names the variant of an enum of another module.
   if c.s.kind(base) == .Select and c.s.kind(c.s.first(base)) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere {

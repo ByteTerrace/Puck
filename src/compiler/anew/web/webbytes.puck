@@ -63,14 +63,6 @@ export const fault_function: u8 = 0
 
 // ---- Writing
 
-/// Puts all bytes of [n] behind [to], the lowest first.
-export positional fn fixed(room: &Supplies.Supply, to: &Lists.List(u8), n: T) where T in u32, u64 {
-  let own = stack([u8; 8])
-  let some = &own[0..size(T)]
-  store(T, some, n)
-  room.push_all(&to, some)
-}
-
 /// Puts [text] behind [to], with its length before it.
 export positional fn text(room: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) {
   room.push_leb(&to, length(text))

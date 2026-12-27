@@ -20,6 +20,7 @@ import Lists
 import Pages
 import Pir
 import Placing
+import Pushes
 import Sha256
 import Supplies
 import Targets
@@ -95,16 +96,6 @@ export positional fn make(
   return made.wide != ""
 }
 
-positional fn put(room: &Supplies.Supply, to: &Lists.List(u8), number: u64) {
-  let four = stack([u8; 4])
-  store(u32, four, wrap(number))
-  room.push_all(&to, four)
-}
-
-positional fn align(room: &Supplies.Supply, to: &Lists.List(u8), by: u32) {
-  while to.count % max(by, 1) != 0 and not room.short bound 4096 { room.push(&to, 0) }
-}
-
 positional fn pages(bytes: u32) -> u32 { return Integers.align_up(x = bytes, to = page) else greatest(u32) }
 
 /// Writes the digest of [text] to a text of its own in [room].
@@ -156,7 +147,7 @@ positional fn encode(
   room.push_all(&text, linked.text.used())
   let constants = stack(Lists.List(u8))
   room.push_all(&constants, linked.tables.used())
-  align(&room, &constants, 4)
+  Pushes.fill_to(&room, &constants, 4, 0)
   let constants_at = pages(text.count)
   let rows = stack(Lists.List(Unwinding.Row))
   let chains = stack(Lists.List(u32))
@@ -168,12 +159,12 @@ positional fn encode(
       return fail(&told, "a function is too large for the tables by which Windows unwinds it")
     }
   }
-  align(&room, &constants, 4)
+  Pushes.fill_to(&room, &constants, 4, 0)
   let rows_at: u32 = if rows.count == 0 then 0 else sat(constants_at + constants.count)
   for row in rows.used() {
-    put(&room, &constants, row.begin)
-    if Frametables.row_words(target.chip) == 3 { put(&room, &constants, row.end) }
-    put(&room, &constants, row.info)
+    Pushes.number(&room, &constants, row.begin)
+    if Frametables.row_words(target.chip) == 3 { Pushes.number(&room, &constants, row.end) }
+    Pushes.number(&room, &constants, row.info)
   }
   let slots_at = sat(constants_at + pages(constants.count))
   // The slots: functions of other modules, those of the system, the one that runs a loop on several cores, and cells.
@@ -194,7 +185,7 @@ positional fn encode(
     let _ = Crossing.of_external(&room, &m, e, &s)
     room.push_all(&table, others[at].binding)
     room.push_all(&table, signature(&room, &s))
-    for n in stack([of_function, others[at].ordinal, 0, 0]) { put(&room, &table, n) }
+    for n in stack([of_function, others[at].ordinal, 0, 0]) { Pushes.number(&room, &table, n) }
     room.push(&imports, Import(kind = of_function, binding = others[at].binding, ordinal = others[at].ordinal))
     count = sat(count + 1)
     slot_of[e.name] = count else { continue }
@@ -209,7 +200,7 @@ positional fn encode(
     let windows = thunk_at(&room, &m, &linked, "out win64 ", rest)
     room.push_all(&table, nothing)
     room.push_all(&table, signature(&room, &s))
-    for n in stack([of_platform, linux, windows, 0]) { put(&room, &table, n) }
+    for n in stack([of_platform, linux, windows, 0]) { Pushes.number(&room, &table, n) }
     room.push(&imports, Import(kind = of_platform, binding = nothing, ordinal = linux))
     count = sat(count + 1)
     slot_of[symbol] = count else { continue }
@@ -220,7 +211,7 @@ positional fn encode(
     Crossing.read(&room, "fn(ptr,u32,u32,u32,ptr)->u32", &s)
     room.push_all(&table, nothing)
     room.push_all(&table, signature(&room, &s))
-    for n in stack([of_split, 0, 0, 0]) { put(&room, &table, n) }
+    for n in stack([of_split, 0, 0, 0]) { Pushes.number(&room, &table, n) }
     room.push(&imports, Import(kind = of_split, binding = nothing, ordinal = 0))
     count = sat(count + 1)
     split_slot = count
@@ -229,7 +220,7 @@ positional fn encode(
     let name = m.cells.get(k) else { break }
     room.push_all(&table, nothing)
     room.push_all(&table, nothing)
-    for n in stack([of_cell, 0, 0, 0]) { put(&room, &table, n) }
+    for n in stack([of_cell, 0, 0, 0]) { Pushes.number(&room, &table, n) }
     room.push(&imports, Import(kind = of_cell, binding = nothing, ordinal = 0))
     count = sat(count + 1)
     slot_of[name] = count else { continue }
@@ -258,12 +249,12 @@ positional fn encode(
   room.push_all(&out, magic)
   let isa: u32 = if target.upper then 2 else 1
   let flags: u32 = (if face.is_raw then flag_raw else 0) | Binaries.machine(target.chip).image
-  for n in stack([header_bytes, flags, isa, page]) { put(&room, &out, n) }
+  for n in stack([header_bytes, flags, isa, page]) { Pushes.number(&room, &out, n) }
   room.push_all(&out, face.binding)
   for n in stack([
     text.count, constants_at, constants.count, slots_at, count, wrap(u32(length(roots))), rows_at, rows.count, 0, 0
   ]) {
-    put(&room, &out, n)
+    Pushes.number(&room, &out, n)
   }
   room.push_all(&out, table.used())
   for k in 0..length(roots) {
@@ -277,12 +268,12 @@ positional fn encode(
     }
     let f = m.functions.used()[row] else { return fail(&told, "an export is no function") }
     let _ = Crossing.of_function(&room, &m, f, &s)
-    for n in stack([wrap(u32(k)), 1, one.offset, wrap(u32(length(one.piece.bytes)))]) { put(&room, &out, n) }
+    for n in stack([wrap(u32(k)), 1, one.offset, wrap(u32(length(one.piece.bytes)))]) { Pushes.number(&room, &out, n) }
     room.push_all(&out, signature(&room, &s))
   }
-  align(&room, &out, 16)
+  Pushes.fill_to(&room, &out, 16, 0)
   room.push_all(&out, text.used())
-  align(&room, &out, 16)
+  Pushes.fill_to(&room, &out, 16, 0)
   room.push_all(&out, constants.used())
   if room.short { return fail(&told, "the system gives no memory") }
   return out.used()

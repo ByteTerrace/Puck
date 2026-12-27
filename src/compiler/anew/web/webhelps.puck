@@ -18,6 +18,7 @@
 module WebHelps
 import Indexes
 import Lists
+import Pushes
 import Supplies
 import Texts
 import WebBytes
@@ -633,7 +634,7 @@ positional fn put(
     number {
       WebRules.put(&room, &to, own.op)
       if own.op == .f32_const {
-        WebBytes.fixed(&room, &to, wrap(u32(own.number)))
+        Pushes.number(&room, &to, wrap(u32(own.number)))
       } else {
         room.push_signed_leb(&to, if own.op == .i32_const then i64(wrap(i32(own.number))) else wrap(i64(own.number)))
       }

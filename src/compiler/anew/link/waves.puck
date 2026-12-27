@@ -44,7 +44,8 @@ struct Shared {
   m: ptr
   names: ptr
   name_count: u32
-  goal: Linked.Goal
+  platform: u8             // The members of the goal that making a function asks, as numbers, so that zeros make one.
+  executable: bool
   by: ptr
   jobs: ptr
   count: u32
@@ -74,6 +75,7 @@ fn work(given: ptr) -> u32 {
   let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
   let jobs = view_from_pointer(&[Job], s.jobs, min(s.count, most))
   if not open(&hand, &by) { return 0 }
+  let goal = Linked.Goal(platform = Pir.Convention(s.platform) else .puck, executable = s.executable)
   while true bound most {
     let nth = atomic_add(u32, address(s.next), 1)
     let job = &jobs[nth] else { break }
@@ -84,7 +86,7 @@ fn work(given: ptr) -> u32 {
     let made = stack(Linked.Fresh)
     // What fails here is made once more by the caller, which tells why.
     let told = stack(Texts.Writer(to = stack([u8; 16])))
-    if not Coding.function(&hand.bench, &m, names, f, name, s.goal, which, &made, &told) { continue }
+    if not Coding.function(&hand.bench, &m, names, f, name, goal, which, &made, &told) { continue }
     let room = stack(Supplies.Supply)
     room.open(&hand.kept.source)
     job.text = room.copy(Kept.written(&room, &made))
@@ -106,12 +108,15 @@ export positional fn make(
   by: &Pages.System,
 ) {
   let count = u32(min(length(jobs), most))
-  let shared: &[Shared] = room.zeros(1)
-  let s = &shared[0] else { return }
+  // A struct with a `ptr` is no data, so its room is taken as words.
+  let words: &[u64] = room.zeros(16)
+  if room.short { return }
+  let s = &view_from_pointer(&[Shared], address(words), 1)[0]
   s.m = address(m)
   s.names = address(names)
   s.name_count = u32(min(length(names), most))
-  s.goal = goal
+  s.platform = u8(goal.platform)
+  s.executable = goal.executable
   s.by = address(by)
   s.jobs = address(jobs)
   s.count = count

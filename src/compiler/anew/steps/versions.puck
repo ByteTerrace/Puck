@@ -34,6 +34,7 @@ import Pir
 import Sorts
 import Spans
 import Tables
+import TextOrder
 import Types
 import Weaving
 import Workers
@@ -334,14 +335,6 @@ positional fn round(v: &Versions, from: u32, end: u32) {
   merges(&v, from, end)
 }
 
-// Whether the name [a] stands in front of [b].
-positional fn is_before(a: [u8], b: [u8]) -> bool {
-  for k in 0..min(length(a), length(b)) {
-    if a[k] != b[k] { return a[k] < b[k] }
-  }
-  return length(a) < length(b)
-}
-
 // Puts what the workers made of the versions from [from] up to before [end] into the program.
 positional fn merges(v: &Versions, from: u32, end: u32) {
   v.o.renew()
@@ -424,8 +417,8 @@ positional fn tables(v: &Versions) {
     }
     t.merged_cells = t.o.m.cells.count
   }
-  v.o.now.sort(items = &new.used(), less = (a, b) { is_before(a.name, b.name) })
-  v.o.now.sort(items = &cells.used(), less = (a, b) { is_before(a.name, b.name) })
+  v.o.now.sort(items = &new.used(), less = (a, b) { TextOrder.is_before(a.name, b.name) })
+  v.o.now.sort(items = &cells.used(), less = (a, b) { TextOrder.is_before(a.name, b.name) })
   for entry in new.used() {
     let t = &worker(entry.worker)[0]
     let one = t.o.m.tables.get(entry.nth) else { continue }
@@ -449,7 +442,7 @@ positional fn asks(v: &Versions) {
     }
     t.merged_wants = t.wants.count
   }
-  v.o.now.sort(items = &all.used(), less = (a, b) { is_before(a.name, b.name) })
+  v.o.now.sort(items = &all.used(), less = (a, b) { TextOrder.is_before(a.name, b.name) })
   for entry in all.used() {
     let t = &worker(entry.worker)[0]
     let want = t.wants.get(entry.nth) else { continue }

@@ -10,6 +10,7 @@ import Bounds
 import Core
 import Edges
 import Proven
+import Integers
 import Intervals
 import Kinds
 import Meetings
@@ -92,6 +93,7 @@ export positional fn asked(k: &Proof.Knowledge, at: u32, own: Core.Step) {
     }
     var row = Proven.Shortfall(step = at, first = first, second = second, holds_low = low_holds)
     if own.asks == .widens { row.cut = cut_at(&k, a, own.type) }
+    if own.asks == .whole_steps { row.is_never = missed(&k, own, a, b) == .between }
     if own.asks == .lasts {
       // Seconds times ticks a second: the ticks a second are the second factor of what made the number.
       let rate = k.body.read(k.body.maker(a), 1)
@@ -184,10 +186,101 @@ positional fn is_true(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> bo
     falls { return is_less_deep(&k, own) }
     trips { return Bounding.is_most(&k, a, greatest(u32)) }
     lasts { return Bounding.is_most(&k, a, greatest(u32)) and Bounding.is_least(&k, b, 1) }
+    whole_steps { return missed(&k, own, a, b) == .nothing }
     // No numbers say these.
-    whole_steps, apart, lives, none { return true }
+    apart, lives, none { return true }
   }
 }
+
+// Why two formulas cannot be asked whether they are the same: nobody proved that they can be, or one of them is a
+// stored number and the other can lie between two steps of such.
+enum Missed { nothing open between }
+
+// What the check [own] of the sides [a] and [b] of an `==` finds, which count in units of their own: a stored number
+// meets a formula only where that falls on whole steps, and a constant only where some value of the formula is it.
+// Only an exact comparison of numbers that are what they are is left out, so what is not known here is refused.
+//
+//     x == y * 0.5 + y * 0.5      // whole steps, whatever `y` is
+//     x == y * 0.5                // between two steps for an odd `y`
+//     x * 3 == 0.1                // no value of the formula
+positional fn missed(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> Missed {
+  if a == nowhere or b == nowhere { return .open }
+  let kind = Proof.kind_of(&k, own.type)
+  let due = Edges.power(if kind.is_fixed() then clamp(kind.fraction(), 0, 255) else 0)
+  let p = k.r.unit_of(a)
+  let q = k.r.unit_of(b)
+  let unit = p.quotient(Edges.common_divisor(p, q)).times(q)
+  let lanes: u32 = min(u32(Proof.row(&k, k.body.value(a).type).is.lanes), 4)
+  var found: Missed = .nothing
+  for nth in 0..max(lanes, 1) {
+    let lane: u32 = if lanes < 2 then 0 else nth + 1
+    let x = stack(Relations.Sum)
+    Relations.clear(&x)
+    k.r.add(&x, a, lane, 1)
+    let y = stack(Relations.Sum)
+    Relations.clear(&y)
+    k.r.add(&y, b, lane, 1)
+    let is_first = is_stored(&k, a, due) and not is_whole_steps(&y, q, due)
+    if is_first or (is_stored(&k, b, due) and not is_whole_steps(&x, p, due)) { return .between }
+    if x.is_far or y.is_far { continue }
+    if x.count == 0 and y.count != 0 and never_is(&y, q, x.plus, p, unit) { found = .open }
+    if y.count == 0 and x.count != 0 and never_is(&x, p, y.plus, q, unit) { found = .open }
+  }
+  return found
+}
+
+// Whether [v] is a number as it is stored, in steps of which [due] are 1, and not what a formula works out.
+positional fn is_stored(k: &Proof.Knowledge, v: u32, due: Edges.End) -> bool {
+  let own = k.body.value(v)
+  if own.is == .constant or k.r.unit_of(v) != due { return false }
+  let op = k.body.maker(v).op
+  return op != .add
+      and op != .subtract
+      and op != .negate
+      and op != .multiply
+      and op != .absolute
+      and op != .least
+      and op != .greatest
+      and op != .clamp
+      and op != .select
+}
+
+// Whether the sum [s], which counts steps of which [unit] are 1, is a whole number of steps of which [due] are 1,
+// whatever its atoms are.
+positional fn is_whole_steps(s: &Relations.Sum, unit: Edges.End, due: Edges.End) -> bool {
+  if s.is_far { return false }
+  let ratio = unit.quotient(due)
+  if ratio.times(due) != unit { return false }
+  let by = ratio.held() else { return false }
+  if by < 2 { return by == 1 }
+  return s.plus % by == 0 and all(for term in s.used() { term.times % by == 0 })
+}
+
+// Whether no value of the formula [s], in steps of which [unit] are 1, is the number [number] of steps of which [of]
+// are 1: what all its terms have in common does not divide what is between them. [shared] counts in steps of both.
+positional fn never_is(
+  s: &Relations.Sum,
+  unit: Edges.End,
+  number: i256,
+  of: Edges.End,
+  shared: Edges.End,
+) -> bool {
+  let up = shared.quotient(unit).held() else { return false }
+  let other = shared.quotient(of).held() else { return false }
+  let plus = s.plus * up else { return false }
+  let due = number * other else { return false }
+  let apart = due - plus else { return false }
+  var common: u256 = 0
+  for term in s.used() {
+    let step = term.times * up else { return false }
+    common = Integers.gcd(a = common, b = size_of(step))
+  }
+  if common < 2 { return false }
+  return size_of(apart) % common != 0
+}
+
+// How far [n] is from 0.
+positional fn size_of(n: i256) -> u256 { return if n < 0 then wrap(u256(wrap(0 - n))) else wrap(u256(n)) }
 
 // Whether the depth of the call that the check [own] stands in front of is less than that of the function here. Both
 // are sums of parameters.

@@ -9,6 +9,7 @@
 /// address that only loads and stores read stays in their operands.
 module Isel
 import Hidden
+import Integers
 import IselCalls
 import IselFloats
 import IselLanes
@@ -638,7 +639,7 @@ positional fn frame_bytes(w: &Work, step: Pir.Step) {
   var n = s.leaf(v, 0)
   if n.what == .number {
     if n.number == 0 { return }
-    n = Lir.number(min(sat(n.number + 7), u64(bytes) + 7) & ~7u64)
+    n = Lir.number(Integers.align_up(x = min(n.number, u64(bytes)), to = 8) else u64(bytes))
   } else {
     n = s.alu(4, 8, s.alu(0, 8, s.whole(n, s.type_of(v).kind), Lir.number(7)), Lir.number(~7u64))
   }
@@ -652,7 +653,8 @@ positional fn buffers(w: &Work, m: &Pir.Module, kept: [u32]) {
   for at: u32 in 0..length(s.body.steps) {
     let step = s.body.steps[at] else { return }
     if step.op != .stack { continue }
-    let bytes: u32 = wrap(u32((clamp(step.number, 0, 1 << 30) + 15) / 16 * 16))
+    let wanted: u32 = clamp(step.number, 0, 1 << 30)
+    let bytes: u32 = Integers.align_up(x = wanted, to = 16) else 1 << 30
     if step.number > 1 << 30 { s.refuse(.frame) }
     let number = s.room.put(&s.code.buffers, bytes)
     w.buffer[step.results.at] = number else { continue }

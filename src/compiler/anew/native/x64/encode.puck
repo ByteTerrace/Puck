@@ -13,6 +13,7 @@ import Emitted
 import EmitVector
 import EmitWords
 import Instructions
+import Integers
 import Leaves
 import Lir
 import Lists
@@ -24,8 +25,6 @@ import Unwinding
 // How far apart a large frame is touched: less than a page, so that no touch skips the page that guards the stack, and
 // not a whole one, so that the touches do not all fall into one set of the first cache.
 const stride: u32 = 4032
-
-positional fn aligned(bytes: u64) -> u64 { return sat(bytes + 15) & ~15u64 }
 
 // ---- The frame
 
@@ -41,7 +40,7 @@ positional fn lay(s: &Leaves.Work, homes: &Allot.Homes, frame: &Seats.Frame) -> 
   for place in s.code.places.used() { if not place.in_register { needs = true } }
   frame.saved = wrap(written & Chips.row(s.chip).kept)
   let pushed: u64 = 8 * u64(popcount(frame.saved))
-  let top = aligned(pushed)
+  let top = Integers.align_up(x = pushed, to = 16) else pushed
   let down: &[u32] = s.room.zeros(s.code.buffers.count)
   var at = top
   for k in 0..length(down) {
@@ -59,7 +58,7 @@ positional fn lay(s: &Leaves.Work, homes: &Allot.Homes, frame: &Seats.Frame) -> 
   frame.pointer = sat(u32(8 * u64(s.outgoing)))
   frame.framed = needs or pushed != 0 or lowest != top or outgoing != 0
   if not frame.framed { return true }
-  let all = aligned(sat(lowest + outgoing))
+  let all = Integers.align_up(x = sat(lowest + outgoing), to = 16) else greatest(u64)
   if all > 1 << 30 { return false }
   frame.room = sat(u32(sat(all - pushed)))
   return true

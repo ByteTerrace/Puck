@@ -399,7 +399,33 @@ export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -
   }
   if c.shades { return Shading.read(&c, found, node) }
   if let known = Constants.known_at(&c, found.value, found.type) { return Operators.value(&c, known, found.type) }
-  return Operators.loaded(&c, found)
+  let made = Operators.loaded(&c, found)
+  return if is_behind_read_view(&c, found.value) then only_read(&c, made) else made
+}
+
+// Whether the place [at] is an element of a view that only reads, or lies in one.
+positional fn is_behind_read_view(c: &Writing.Writer, at: u32) -> bool {
+  let d = &c.draft
+  var step = d.maker(at)
+  while step.op == .member or step.op == .holding or step.op == .whole bound nowhere {
+    step = d.maker(d.reads(step)[0] else nowhere)
+  }
+  if step.op != .element { return false }
+  // The elements of a view are counted from a place of one of them, those of an array from that of all of it.
+  let from = c.s.row(d.type_of(d.reads(step)[0] else nowhere)).is
+  return from.of == c.s.row(step.type).is.of and from.marks & .writes == .none
+}
+
+// The value [found], which was read through a view that only reads: a view in it writes nothing either.
+positional fn only_read(c: &Writing.Writer, found: Writing.Found) -> Writing.Found {
+  var is = c.s.row(found.type).is
+  if found.is != .value or is.form != .view or is.marks & .writes == .none { return found }
+  is.marks = is.marks & ~.writes
+  let type = c.s.typed(is)
+  let d = &c.draft
+  let atoms = stack(Lists.List(u32))
+  for k in 0..length(d.atoms_of(found.type)) { d.room.push(&atoms, d.atom(found.value, sat(u32(k)))) }
+  return Operators.value(&c, d.make(type, atoms.used()), type)
 }
 
 /// What the value [found] is if an `else` stands behind it that takes what fails: what may be `none` is opened there.

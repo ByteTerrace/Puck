@@ -6,6 +6,7 @@
 /// 32 bytes. Here are memory, calls, regions and the steps that go over several lanes. What a `stack` gives lies in
 /// memory, on a stack of its own that every module shares (`WebBytes.global_stack`).
 module WebCode
+import Integers
 import Kinds
 import Lists
 import Pir
@@ -147,7 +148,7 @@ positional fn stack_room(w: &WebDesk.Work, step: Pir.Step) {
     w.op(.i64_add)
   }
   w.set(own)
-  w.written = wrap(w.written + (bytes + 15) / 16 * 16)
+  w.written = wrap(w.written + (Integers.align_up(x = bytes, to = 16) else 0))
   let some = if step.operands.count == 0 then WebDesk.Slot(type = .i64, known = true, number = bytes)
       else w.lane_of(w.operand(step, 0), 0).low
   // The frame has the bytes in steps of 16, so zeros over all of a small buffer do no harm where fewer are asked.
@@ -1181,7 +1182,10 @@ export positional fn write(w: &WebDesk.Work, f: Pir.Function, body: &Pir.Body, t
   }
   var asks = false
   for step in w.body.steps {
-    if step.op == .stack { w.frame = wrap(w.frame + (clamp(step.number, 0, 1 << 40) + 15) / 16 * 16) }
+    if step.op == .stack {
+      let wanted: u64 = clamp(step.number, 0, 1 << 40)
+      w.frame = wrap(w.frame + (Integers.align_up(x = wanted, to = 16) else wanted))
+    }
     if step.op.within(.exchange, .exchange_if) and step.op != .stamp { w.has_atomics = true }
     asks = asks or (step.op == .call and is_foreign(&w, step.symbol))
   }
