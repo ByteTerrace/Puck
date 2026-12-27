@@ -139,8 +139,9 @@ export fn mark(path: ptr) { }
 /// Nothing: a page has no standard input.
 export fn input() -> u64 { return 0 }
 
-/// Reads into [to]. Returns how many bytes came.
+/// Reads into [to]. Returns how many bytes came, which is 0 at the end, and always for the [input] that a page lacks.
 export fn read(file: u64, to: &[u8]) -> u64? {
+  if file == 0 { return 0 }
   return file_read(file = clamp(file), to = address(to), count = length(to)) else none
 }
 
