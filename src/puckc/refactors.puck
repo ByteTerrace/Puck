@@ -495,7 +495,12 @@ export positional fn recheck(w: &Work, m: &Shell.Shell) -> bool {
     let marks: &[bool] = t.room.zeros(t.sources.count)
     var has = false
     for at in files {
-      if Alterations.is_edited(&w.edits, at) { has = true } else if not w.names.is_marked(at) { continue }
+      if Alterations.is_edited(&w.edits, at) {
+        has = true
+      } else if not w.names.is_marked(at) or not was_right(&w, at) {
+        // What was wrong before says nothing of these edits.
+        continue
+      }
       marks[at] = true else { break }
     }
     if not has { continue }

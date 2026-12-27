@@ -128,8 +128,8 @@ positional fn put_name(room: &Supplies.Supply, to: &Lists.List(Shell.Path), name
   room.push(&to, Shell.Path(text = room.copy(name)))
 }
 
-// The names that may be modules and that the page [node] of [tree] needs: what it imports, takes and names, and what a
-// world plays.
+// The names that may be modules and that the page [node] of [tree] needs: what it imports and names, and what a world
+// plays. What a program `takes` is only what it may use.
 positional fn asks_of(s: &Store, m: &Shell.Shell, tree: &Grammar.Tree, node: u32) -> [Shell.Path] {
   let all = stack(Lists.List(Shell.Path))
   let whole = tree.node(node)
@@ -148,7 +148,7 @@ positional fn asks_of(s: &Store, m: &Shell.Shell, tree: &Grammar.Tree, node: u32
     let kind = tree.kind(at)
     let one = tree.node(at)
     if kind == .Import { put_name(&s.room, &all, tree.own_name(at, 1)) }
-    if kind == .Takes or kind == .Input {
+    if kind == .Input {
       for k in one.first..max(one.first, one.end) {
         if is_capital(tree.tokens.text(k)) { put_name(&s.room, &all, tree.tokens.text(k)) }
       }
