@@ -78,6 +78,7 @@ export positional fn walk(
   k.opened = Lists.List(memory = [])
   k.ways = Lists.List(memory = [])
   k.takens = Lists.List(memory = [])
+  k.taken_count = 0
   k.trusted = Lists.List(memory = [])
   k.looked = k.room.zeros(Whereabouts.most_kept_columns)
   k.products = Lists.List(memory = [])

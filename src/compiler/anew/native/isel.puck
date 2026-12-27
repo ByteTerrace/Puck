@@ -673,6 +673,159 @@ positional fn buffers(w: &Work, m: &Pir.Module, kept: [u32]) {
   }
 }
 
+// ---- Conditions that stay jumps
+
+// Has each condition that one jump alone reads wait for it: an `and` or an `or`, which is a branch that gives a truth
+// value, and a `not`. The jump then goes straight where the answer of each part leads, and no register holds a truth
+// value only to be compared with zero. Such a branch or `not` stands right in front of its reader, so its steps are
+// written there in the order that they had.
+positional fn plan_conditions(w: &Work) {
+  let s = &w.s
+  // By value the step that makes it, and 1.
+  let makers: &[u32] = s.room.zeros(length(s.body.values))
+  if s.room.short { return }
+  for at in 0..length(s.body.steps) {
+    let step = s.body.steps[at] else { break }
+    for k in 0..step.results.count {
+      makers[wrap(step.results.at + k)] = wrap(u32(at + 1)) else { continue }
+    }
+  }
+  for at in 0..length(s.body.steps) {
+    let step = s.body.steps[at] else { break }
+    if step.op != .branch { continue }
+    let c = s.body.reads(step)[0] else { continue }
+    w.plan(makers, c, wrap(u32(at)))
+  }
+}
+
+// Plans the value [value], which the step at [reader] asks.
+positional fn plan(w: &Work, makers: [u32], value: u32, reader: u32) depth deepest bound most_calls {
+  let s = &w.s
+  let type = s.type_of(value)
+  if (s.uses[value] else 0) != 1 or type.lanes != 1 or type.kind != .bool { return }
+  let made = makers[value] else { return }
+  if made == 0 { return }
+  let place = made - 1
+  let step = s.body.steps[place] else { return }
+  match step.op {
+    equal, unequal, less, at_most, greater, at_least { w.tests[value] = 1 else { return } }
+    complement {
+      if not w.stands_before(place, reader) { return }
+      w.by[value] = made else { return }
+      w.plan(makers, s.body.reads(step)[0] else 0, place)
+    }
+    branch {
+      if not w.stands_before(place, reader) or step.results.count != 1 or step.other == 0 { return }
+      let first = w.yield_of(step.region) else { return }
+      let second = w.yield_of(step.other) else { return }
+      w.by[value] = made else { return }
+      w.plan_yield(makers, first)
+      w.plan_yield(makers, second)
+    }
+    bits_and, bits_or {
+      w.by[value] = made else { return }
+      for k in 0..2u32 { w.plan(makers, s.body.reads(step)[k] else 0, reader) }
+    }
+    else { }
+  }
+}
+
+// Whether nothing that can be told apart happens between the step at [place] and that at [reader], behind it.
+positional fn stands_before(w: &Work, place: u32, reader: u32) -> bool {
+  var k = w.s.body.after(place)
+  while k < reader bound greatest(u32) {
+    let step = w.s.body.steps[k] else { return false }
+    match step.op {
+      constant, prove, complement, equal, unequal, less, at_most, greater, at_least { }
+      else { return false }
+    }
+    k = w.s.body.after(k)
+  }
+  return k == reader
+}
+
+// Plans what the `yield` at [last] hands on.
+positional fn plan_yield(w: &Work, makers: [u32], last: u32) depth deepest bound most_calls {
+  let step = w.s.body.steps[last] else { return }
+  w.plan(makers, w.s.body.reads(step)[0] else 0, last)
+}
+
+// The place of the `yield` that ends the region [number], or `none` where it ends otherwise.
+positional fn yield_of(w: &Work, number: u32) -> u32? {
+  let own = w.s.body.regions[number] else { return none }
+  var k = own.first
+  while k < own.end bound greatest(u32) {
+    let next = w.s.body.after(k)
+    if next >= own.end { break }
+    k = next
+  }
+  let last = w.s.body.steps[k] else { return none }
+  return if last.op == .yield and length(w.s.body.reads(last)) == 1 then k else none
+}
+
+// Goes on at the label [to] if the truth value [value] is [holds], and else right behind.
+positional fn jump_when(w: &Work, m: &Pir.Module, value: u32, holds: bool, to: u32, at: End) depth deepest
+    bound most_calls {
+  let s = &w.s
+  let made = w.by[value] else 0
+  if made != 0 {
+    let step = s.body.steps[made - 1] else { return }
+    if step.op == .complement {
+      w.jump_when(&m, s.body.reads(step)[0] else 0, not holds, to, at)
+      return
+    }
+    if step.op == .bits_and or step.op == .bits_or {
+      let first = s.body.reads(step)[0] else 0
+      let second = s.body.reads(step)[1] else 0
+      // Where one part that is [holds] decides it, each part jumps by itself; else the first can only pass.
+      if (step.op == .bits_or) == holds {
+        w.jump_when(&m, first, holds, to, at)
+        w.jump_when(&m, second, holds, to, at)
+        return
+      }
+      let past = s.code.label()
+      w.jump_when(&m, first, not holds, past, at)
+      w.jump_when(&m, second, holds, to, at)
+      s.code.bind(&s.room, past)
+      return
+    }
+    if step.op == .branch {
+      let other = s.code.label()
+      let done = s.code.label()
+      w.jump_when(&m, s.body.reads(step)[0] else 0, false, other, at)
+      w.way(&m, step.region, holds, to, at)
+      s.code.jump(&s.room, done)
+      s.code.bind(&s.room, other)
+      w.way(&m, step.other, holds, to, at)
+      s.code.bind(&s.room, done)
+      return
+    }
+  } else {
+    let own = s.leaf(value, 0)
+    if own.what == .number {
+      if (own.number != 0) == holds { s.code.jump(&s.room, to) }
+      return
+    }
+  }
+  let test = w.test(value, 0)
+  s.code.compare(&s.room, test.size, test.a, test.b)
+  s.code.jump_if(&s.room, if holds then test.cond else Notes.other(test.cond), to)
+}
+
+// The steps of the region [number] of a condition, and the jump by what it yields.
+positional fn way(w: &Work, m: &Pir.Module, number: u32, holds: bool, to: u32, at: End) depth deepest
+    bound most_calls {
+  let own = w.s.body.regions[number] else { return }
+  let last = w.yield_of(number) else { return }
+  var k = own.first
+  while k < last bound greatest(u32) {
+    w.instruction(&m, k, at)
+    k = w.s.body.after(k)
+  }
+  let step = w.s.body.steps[last] else { return }
+  w.jump_when(&m, w.s.body.reads(step)[0] else 0, holds, to, at)
+}
+
 // ---- Control flow
 
 positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deepest bound most_calls {
@@ -685,18 +838,15 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
   }
   var inner = at
   inner.targets = Spans.since(at = first, end = s.leaves.count)
-  let test = w.test(c, 0)
   let done = s.code.label()
-  s.code.compare(&s.room, test.size, test.a, test.b)
-  let no = Notes.other(test.cond)
   if step.other == 0 {
-    s.code.jump_if(&s.room, no, done)
+    w.jump_when(&m, c, false, done, at)
     w.region(&m, step.region, inner)
     s.code.bind(&s.room, done)
     return
   }
   let other = s.code.label()
-  s.code.jump_if(&s.room, no, other)
+  w.jump_when(&m, c, false, other, at)
   w.region(&m, step.region, inner)
   // Inside what stands behind, what is bound next lies behind this too, so the two ways stay together.
   // A way that is rarely taken stands behind the body, where its calls cost the other one no register.
@@ -931,7 +1081,10 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
         w.comparison(step)
       }
     }
-    add, subtract, multiply, divide, remainder, least, greatest, bits_and, bits_or, bits_xor, shift_left, shift_right,
+    bits_and, bits_or {
+      if (w.by[value] else 0) == 0 { w.operator(step) }
+    }
+    add, subtract, multiply, divide, remainder, least, greatest, bits_xor, shift_left, shift_right,
     rotate_left, rotate_right {
       w.operator(step)
     }
@@ -941,7 +1094,10 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
       let y = s.leaf(b, 0)
       s.set(value, [IselWords.binary(&s, op, .proved, kind, kind, kind, x, y)])
     }
-    negate, absolute, complement, count_ones, leading_zeros, trailing_zeros, swap_bytes, root, whole_root {
+    complement {
+      if (w.by[value] else 0) == 0 { w.operator_of_one(step) }
+    }
+    negate, absolute, count_ones, leading_zeros, trailing_zeros, swap_bytes, root, whole_root {
       w.operator_of_one(step)
     }
     convert, round, floor, narrow, wrap, raw { w.conversion(step) }
@@ -994,7 +1150,10 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
     call_pointer { IselCalls.call_pointer(&s, step) }
     split { IselCalls.split(&s, &m, step) }
     leave { IselCalls.leave(&s, step) }
-    branch { w.branch(&m, step, at) }
+    branch {
+      // One that gives a condition is written where that is asked ([plan_conditions]).
+      if step.results.count != 1 or (w.by[value] else 0) == 0 { w.branch(&m, step, at) }
+    }
     switch { w.ways(&m, step, at) }
     loop { w.repeat(&m, step) }
     yield { w.hand_on(step, at) }
@@ -1134,6 +1293,7 @@ export positional fn choose(w: &Work, m: &Pir.Module, kept: [u32]) {
         else greatest(u64)
     if let v = reads[asked] { w.tests[v] = 1 else { continue } }
   }
+  w.plan_conditions()
   w.buffers(&m, kept)
   IselCalls.parameters(&s)
   w.region(&m, 0, End())

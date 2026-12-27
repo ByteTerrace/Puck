@@ -93,6 +93,7 @@ export struct Trusted { spot: u32 = nowhere type: u32 = 0 }
 ///
 ///     if i < length(v) and v[i] < 4 { }     // in the block both hold, and `v[i]` is the number that was compared
 export struct Taken {
+  nth: u32 = 0              // Its number among all that this walk made, also those that are gone.
   value: u32 = nowhere
   step: u32 = nowhere       // The construct.
   range: Bounds.Range = Bounds.Range()
@@ -174,6 +175,7 @@ export struct Knowledge {
   opened: Lists.List(Open)
   ways: Lists.List(Way)
   takens: Lists.List(Taken)
+  taken_count: u32          // How many of these there were by now.
   trusted: Lists.List(Trusted)
   // What was looked for in tables, since each walk of a loop asks the same again. One that another drives out is looked
   // for again.
@@ -374,6 +376,14 @@ export positional fn turn_of(k: &Knowledge, step: u32) -> u32 {
   let all = k.turning.used()
   return first(for n in 0..length(all) where all[length(all) - 1 - n].step == step { all[length(all) - 1 - n].turn })
       else nowhere
+}
+
+// Keeps [one] for the value that it tells of.
+export positional fn keeps_way(k: &Knowledge, one: Taken) {
+  var own = one
+  own.nth = k.taken_count
+  wrap(k.taken_count += 1)
+  k.room.push(&k.takens, own)
 }
 
 // Any number of turns.

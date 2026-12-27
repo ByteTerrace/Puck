@@ -403,7 +403,7 @@ positional fn field(c: &Writing.Writer, node: u32, own: Types.Part) {
   let keeps_one = row.is.form == .population and c.s.row(row.is.of).traits & .entries != .none
   if (can or row.is.form == .population or holds) and not keeps_one { return }
   // A function has no value to begin with, and nothing that has one can be given one.
-  if row.traits & .entries != .none {
+  if row.traits & .entries != .none or keeps_one {
     c.s.tell(
       .T045,
       node,

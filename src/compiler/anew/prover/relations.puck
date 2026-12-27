@@ -143,6 +143,7 @@ export struct Mark {
   terms: u32 = 0
   uses: u32 = 0
   unlike: u32 = 0
+  taken: u32 = 0
   is_idle: bool = false
   atoms: u32 = 0            // Which atoms there were,
   digest: u64 = 0           // and what all rows said, if [Relations.is_checked].
@@ -163,6 +164,7 @@ export struct Relations {
   short_facts: Lists.List(Shorts.Term)  // The same as short ones. [keeps] writes both.
   uses: Lists.List(Use)
   unlike: Lists.List(Fact)  // Sums that are not 0. What is at most 0 beside that is at most -1.
+  taken: Lists.List(u32)    // Which ways are known to have been taken (`Proof.Taken.nth`).
   log: Lists.List(Undo)
   stops: Lists.List(Stop)
   is_idle: bool             /// Whether nothing gets here, by what is known.
@@ -216,6 +218,7 @@ export positional fn mark(r: &Relations) -> Mark {
     terms = r.terms.count,
     uses = r.uses.count,
     unlike = r.unlike.count,
+    taken = r.taken.count,
     is_idle = r.is_idle,
     atoms = r.ranges.count,
     digest = if r.is_checked then r.digest(r.ranges.count) else 0,
@@ -242,6 +245,7 @@ positional fn digest(r: &Relations, atoms: u32) -> u64 {
   for one in r.facts.used() { all = stirred(stirred(stirred(all, one.terms.at), one.terms.count), one.plus) }
   for one in r.unlike.used() { all = stirred(stirred(stirred(all, one.terms.at), one.terms.count), one.plus) }
   for one in r.terms.used() { all = stirred(stirred(all, one.atom), one.times) }
+  for one in r.taken.used() { all = stirred(all, one) }
   for one in r.uses.used() { all = stirred(stirred(stirred(all, one.fact), one.next), one.term) }
   return stirred(all, r.changed.count)
 }
@@ -282,6 +286,7 @@ export positional fn go_back(r: &Relations, to: Mark) {
   r.short_facts.truncate(to.terms)
   r.uses.truncate(to.uses)
   r.unlike.truncate(to.unlike)
+  r.taken.truncate(to.taken)
   r.is_idle = to.is_idle
   if r.is_checked and r.digest(to.atoms) != to.digest { r.differs = true }
 }
@@ -845,6 +850,13 @@ export positional fn learn(r: &Relations, s: &Sum) {
 export positional fn learn_unlike(r: &Relations, s: &Sum) {
   if r.is_idle or s.is_far or s.count < 2 { return }
   r.room.push(&r.unlike, fact_of(&r, &s))
+}
+
+/// Notes that the way with the number [nth] was taken, so that its facts hold here. Returns `false` if that was noted.
+export positional fn takes_way(r: &Relations, nth: u32) -> bool {
+  if any(for had in r.taken.used() { had == nth }) { return false }
+  r.room.push(&r.taken, nth)
+  return true
 }
 
 // Whether [s], or what it is turned around, is known not to be 0.
