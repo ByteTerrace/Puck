@@ -3,6 +3,9 @@
 /// other. Stay in a shadow, and walk with it. Reach the dial at the far end, and the way begins again with a light that
 /// is quicker.
 ///
+/// A shadow holds. Over the hollow the shadow of a column is a raft, and it goes against the light: so wait until the
+/// light comes, and it builds the way over.
+///
 /// Move with the stick, A and D or the arrows. The lowest button or Space jumps, higher if it is held. Down or S ducks,
 /// and with a jump goes through a slat. Whoever does nothing for a while sees somebody else play.
 ///
@@ -41,7 +44,7 @@ input told: Bindings.Given
 
 /// How high above the lane the light goes, and how far to each side of itself it can see.
 export const height: fixed64 = 14
-export const sight: fixed64 = 11
+export const sight: fixed64 = 14
 /// How much it has to see of somebody, in ticks, to catch them.
 export const patience: u32 = 45
 /// How long the picture holds after somebody was caught.
@@ -85,6 +88,9 @@ fn again(own: &Game) {
   own.goes = min(5 + fixed64(min(own.rounds, 6)) / 2, 8)
 }
 
+// How fast a shadow goes while the light goes with a speed of 1: the other way.
+const drift: fixed64 = 1 - 1 / (1 - Canyon.share)
+
 fn is_lit(own: &Game, up: fixed64 in 0..=2) -> bool {
   let at = own.hero.at + (0, up)
   if abs(at.x - own.light) >= sight { return false }
@@ -92,7 +98,7 @@ fn is_lit(own: &Game, up: fixed64 in 0..=2) -> bool {
 }
 
 /// Plays one tick. Nothing but the game and the wish decides it.
-export fn advance(own: &Game, wish: Hero.Wish, blocks: [Hero.Block]) {
+export fn advance(own: &Game, wish: Hero.Wish) {
   sat(own.ticks += 1)
   if own.rest > 0 {
     own.rest -= 1
@@ -101,9 +107,23 @@ export fn advance(own: &Game, wish: Hero.Wish, blocks: [Hero.Block]) {
   }
   // It goes to and fro along the canyon, and lingers over somebody whom it sees.
   let step = if own.bare > 0 then own.goes / 180 else own.goes / 60
+  let was = own.light
   own.light = clamp(own.light + step)
-  if own.light > 96 { own.goes = -abs(own.goes) } else if own.light < 2 { own.goes = abs(own.goes) }
-  own.hero.moved(wish = wish, blocks = blocks)
+  if own.light > 114 { own.goes = -abs(own.goes) } else if own.light < 2 { own.goes = abs(own.goes) }
+  let blocks = stack([Hero.Block; Canyon.near_most])
+  let n = Canyon.near(at = own.hero.at, light = (own.light, height), sight = sight, to = &blocks)
+  // Who stands on a shadow goes with it.
+  for b in blocks[0..n] {
+    if b.is_raft
+        and own.hero.stands == Hero.grace
+        and own.hero.at.y == b.hi.y
+        and own.hero.at.x > b.lo.x - 0.5
+        and own.hero.at.x < b.hi.x + 0.5 {
+      own.hero.at.x = clamp(own.hero.at.x + (own.light - was) * drift)
+      break
+    }
+  }
+  own.hero.moved(wish = wish, blocks = blocks[0..n])
   let top = own.hero.reach()
   own.bare = (if own.is_lit(up = 0.2) then 1 else 0)
       + (if own.is_lit(up = clamp(top / 2)) then 1 else 0)
@@ -123,23 +143,32 @@ export fn advance(own: &Game, wish: Hero.Wish, blocks: [Hero.Block]) {
 
 // ---- Somebody who plays by themself
 
-/// Goes [way] for [ticks] ticks, and jumps after [wait] of them.
-export struct Plan { way: i32 in -1..=1 = 0 wait: u32 in 0..=96 = 96 ticks: u32 in 0..=96 = 0 }
+/// Goes one way until [stop], and jumps after [wait] ticks.
+export struct Plan {
+  way: i32 in -1..=1 = 0
+  wait: u32 in 0..=96 = 96
+  stop: u32 in 0..=96 = 96
+  ticks: u32 in 0..=96 = 0      /// for how long it was followed
+}
 
-const ahead: u32 = 72
+const ahead: u32 = 90
 const each: u32 = 6
 
 fn wish_of(plan: Plan, at: u32) -> Hero.Wish {
-  return Hero.Wish(way = plan.way, jump = at >= plan.wait and at < plan.wait + 24, jumped = at == plan.wait)
+  return Hero.Wish(
+    way = if at < plan.stop then plan.way else 0,
+    jump = at >= plan.wait and at < plan.wait + 24,
+    jumped = at == plan.wait,
+  )
 }
 
 // How good it is to follow [plan] from here.
-fn worth(own: Game, plan: Plan, blocks: [Hero.Block]) -> i32 {
+fn worth(own: Game, plan: Plan) -> i32 {
   let there = stack(Game)
   there = own
   var fear: i32 in 0..=10000 = 0
   for t in 0..ahead {
-    there.advance(wish = wish_of(plan = plan, at = t), blocks = blocks)
+    there.advance(wish = wish_of(plan = plan, at = t))
     if there.rest > 0 { return -1000000 + i32(t) * 100 }
     if there.rounds != own.rounds { return 1000000 - i32(t) }
     fear = min(fear + i32(there.seen), 10000)
@@ -147,13 +176,17 @@ fn worth(own: Game, plan: Plan, blocks: [Hero.Block]) -> i32 {
   return sat(floor(there.hero.at.x * 100) - fear * 2 - i32(there.seen) * 40)
 }
 
-fn best(own: Game, blocks: [Hero.Block]) -> Plan {
+fn best(own: Game) -> Plan {
   var found = Plan()
-  var most = worth(own = own, plan = found, blocks = blocks)
+  var most = worth(own = own, plan = found)
   for way in 0..3 {
-    for k in 0..5 {
-      let plan = Plan(way = i32(way) - 1, wait = if k == 4 then 96 else k * 9)
-      let is = worth(own = own, plan = plan, blocks = blocks)
+    for k in 0..14 {
+      let plan = Plan(
+        way = i32(way) - 1,
+        wait = if k % 7 == 6 then 96 else k % 7 * 8,
+        stop = if k < 7 then 96 else 30 + k % 7 * 8,
+      )
+      let is = worth(own = own, plan = plan)
       if is > most {
         most = is
         found = plan
@@ -163,15 +196,13 @@ fn best(own: Game, blocks: [Hero.Block]) -> Plan {
   return found
 }
 
-fn play(own: &State, wish: Hero.Wish, blocks: [Hero.Block]) { own.now.advance(wish = wish, blocks = blocks) }
+fn play(own: &State, wish: Hero.Wish) { own.now.advance(wish = wish) }
 
 tick {
   let is_new = told.on != 0 or told.began != 0 or abs(told.way.x) > 0
   if told.took != .none { hand = told.took }
   sat(quiet += 1)
   if is_new { quiet = 0 }
-  let blocks = stack([Hero.Block; Canyon.near_most])
-  let n = Canyon.near(at = now.hero.at, to = &blocks)
   var wish = Hero.Wish()
   if quiet < 600 {
     wish = Hero.Wish(
@@ -182,17 +213,17 @@ tick {
     )
   } else {
     // Whoever is in the air has made up their mind.
-    if plan.ticks % each == 0 and now.hero.stands > 0 { plan = best(own = now, blocks = blocks[0..n]) }
+    if plan.ticks % each == 0 and now.hero.stands > 0 { plan = best(own = now) }
     wish = wish_of(plan = plan, at = plan.ticks)
     plan.ticks = min(plan.ticks + 1, 96)
   }
-  state.play(wish = wish, blocks = blocks[0..n])
+  state.play(wish = wish)
   // The picture goes a little ahead of where one looks.
   let to: fixed64x2 = (now.hero.at.x + (if now.hero.is_left then -3 else 3), 5 + max(now.hero.at.y - 3, 0) / 2)
   view = clamp(view + (to - view) / 20)
 
   if fault.rule == .none {
-    for b in blocks[0..n] {
+    for b in Canyon.blocks {
       if b.is_slat { continue }
       let p = now.hero.at
       if p.x + 0.3 > b.lo.x and p.x - 0.3 < b.hi.x and p.y + 0.9 > b.lo.y and p.y + 0.05 < b.hi.y {

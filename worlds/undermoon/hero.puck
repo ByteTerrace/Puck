@@ -7,6 +7,7 @@ export struct Block {
   lo: fixed64x2 in -128..=128 = (0, 0)
   hi: fixed64x2 in -128..=128 = (0, 0)
   is_slat: bool = false      /// holds only who comes from above
+  is_raft: bool = false      /// moves, and takes along who stands on it
 }
 
 /// What the player means in a tick.
@@ -23,10 +24,12 @@ export struct Body {
   v: fixed64x2 in -64..=64 = (0, 0)         /// metres in a second
   is_left: bool = false                     /// looks to the left
   is_down: bool = false                     /// ducks
-  stands: u32 in 0..=6 = 0                  /// ticks for which it still counts as standing
-  wants: u32 in 0..=6 = 0                   /// ticks for which a press still counts
+  stands: u32 in 0..=grace = 0                  /// ticks for which it still counts as standing
+  wants: u32 in 0..=grace = 0                   /// ticks for which a press still counts
 }
 
+/// For how many ticks a press that is early or late still counts.
+export const grace: u32 = 6
 export const tall: fixed64 = 1.95
 export const half: fixed64 = 0.35
 const pace: fixed64 = 7.5
@@ -41,7 +44,7 @@ fn meets(at: fixed64x2 in -256..=256, block: Block) -> bool {
 
 /// Plays one tick.
 export fn moved(own: &Body, wish: Wish, blocks: [Block]) {
-  if wish.jumped { own.wants = 6 }
+  if wish.jumped { own.wants = grace }
   let stood = own.stands > 0
   own.is_down = wish.down and stood
   let want: fixed64 = if own.is_down then 0 else wish.way * pace
@@ -73,7 +76,7 @@ export fn moved(own: &Body, wish: Wish, blocks: [Block]) {
       to.y = clamp(b.lo.y - tall)
     } else {
       to.y = clamp(b.hi.y)
-      own.stands = 6
+      own.stands = grace
     }
     own.v.y = 0
   }
@@ -86,7 +89,7 @@ example {
   ground[0] = Block(lo = (-50, -5), hi = (50, 0))
   own.at = (2, 0)
   for t in 0..10 { own.moved(wish = Wish(), blocks = ground) }
-  own.at == (2, 0) and own.stands == 6
+  own.at == (2, 0) and own.stands == grace
   // Early by some ticks, and it still jumps.
   var high: fixed64 = 0
   own.at.y = 0.4

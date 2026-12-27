@@ -1,5 +1,7 @@
-/// The canyon as a body meets it, and as a light does. A lane goes along it at depth 0, in metres. Behind the lane
-/// stand the columns, and far behind these the light. What the picture shows of both is laid out of these same numbers.
+/// The canyon as a body meets it, and as a light does. A shadow holds: over a [Hollow] the shadow of a column is a raft
+/// that one can stand on, and in the light there is nothing. A lane goes along it at depth 0, in metres. Behind the
+/// lane stand the columns, and far behind these the light. What the picture shows of both is laid out of these same
+/// numbers.
 module Canyon
 import Layers
 import Hero
@@ -18,7 +20,7 @@ export const share: fixed64 in 0..=0.75 = Layers.share(light = light_depth, cast
 
 export const start: fixed64x2 = (2, 0)
 /// Where the dial stands that ends a way through.
-export const dial: fixed64 = 94
+export const dial: fixed64 = 112
 
 export const blocks: [Hero.Block] = [
   Hero.Block(lo = (-14, -14), hi = (-8, 20)),
@@ -31,12 +33,21 @@ export const blocks: [Hero.Block] = [
   Hero.Block(lo = (54, 2.25), hi = (58, 2.5), is_slat = true),
   Hero.Block(lo = (60, 4.5), hi = (64, 4.75), is_slat = true),
   Hero.Block(lo = (66, -14), hi = (72, 2.75)),
-  Hero.Block(lo = (75.5, -14), hi = (100, 0)),
-  Hero.Block(lo = (83, 0), hi = (85, 1.25)),
-  Hero.Block(lo = (100, -14), hi = (106, 20))
+  Hero.Block(lo = (88, -14), hi = (118, 0)),
+  Hero.Block(lo = (97, 0), hi = (99, 1.25)),
+  Hero.Block(lo = (118, -14), hi = (124, 20))
 ]
 
-export const columns: u32 = 11
+/// A gap too wide to jump over, at whose height a shadow holds.
+export struct Hollow {
+  left: fixed64 in -128..=128
+  right: fixed64 in -128..=128
+  top: fixed64 in -128..=128
+}
+
+export const hollow: Hollow = Hollow(left = 72, right = 88, top = 0)
+
+export const columns: u32 = 13
 
 /// The column [k], for the rules and for the card.
 export fn column(k: u32 in 0..columns) -> Column {
@@ -50,20 +61,44 @@ export fn column(k: u32 in 0..columns) -> Column {
     6 { Column(left = 54, right = 56.5, top = 9) }
     7 { Column(left = 63, right = 66, top = 17) }
     8 { Column(left = 73, right = 75.5, top = 12) }
-    9 { Column(left = 82, right = 86, top = 15) }
-    10 { Column(left = 93, right = 96, top = 17) }
+    9 { Column(left = 78, right = 82, top = 15) }
+    10 { Column(left = 94, right = 97, top = 17) }
+    11 { Column(left = 104, right = 107.5, top = 13) }
+    12 { Column(left = 114, right = 118, top = 16) }
   }
 }
 
 /// How many blocks can be near.
-export const near_most: u32 = 8
+export const near_most: u32 = 12
 
-/// Lists the blocks that a body at [at] can come to within a second.
-export fn near(at: fixed64x2 in -256..=256, to: &[Hero.Block; near_most]) -> u32 in 0..=near_most {
+/// Lists the blocks that a body at [at] can come to within a second, and the shadows that hold while the light is at
+/// [light] and reaches [sight] to each side.
+export fn near(
+  at: fixed64x2 in -256..=256,
+  light: fixed64x2 in -128..=128,
+  sight: fixed64 in 0..=64,
+  to: &[Hero.Block; near_most],
+) -> u32 in 0..=near_most {
   var n: u32 in 0..=near_most = 0
   for b in blocks {
     if b.hi.x < at.x - 9 or b.lo.x > at.x + 9 or n == near_most { continue }
     to[n] = b
+    n += 1
+  }
+  if at.x < hollow.left - 9 or at.x > hollow.right + 9 { return n }
+  for k in 0..columns {
+    let c = column(k = k)
+    let left = Layers.thrown(from = (c.left, 0), light = light, share = share).x
+    let right = Layers.thrown(from = (c.right, 0), light = light, share = share).x
+    let from = max(max(left, light.x - sight), hollow.left)
+    let until = min(min(right, light.x + sight), hollow.right)
+    if from >= until or n == near_most { continue }
+    to[n] = Hero.Block(
+      lo = clamp((from, hollow.top - 0.6)),
+      hi = clamp((until, hollow.top)),
+      is_slat = true,
+      is_raft = true,
+    )
     n += 1
   }
   return n

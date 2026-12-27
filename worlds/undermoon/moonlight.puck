@@ -176,6 +176,98 @@ pass lane: graphics(screen) {
   draw 6, instances = length(Canyon.blocks)
 }
 
+// The shadows that hold: a slab of violet dark, torn where the light eats at it.
+pass rafts: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, left: float32, right: float32) {
+    let c = Canyon.column(k = min(n, Canyon.columns - 1))
+    let light = float32(shown(game.now.light))
+    let grows = 1 / (1 - float32(Canyon.share))
+    let sight = float32(Undermoon.sight)
+    let left = max(max(light + (float32(c.left) - light) * grows, light - sight), float32(Canyon.hollow.left))
+    let right = min(min(light + (float32(c.right) - light) * grows, light + sight), float32(Canyon.hollow.right))
+    if left >= right { return ((2, 2, 0, 1), (0, 0), 0, 0) }
+    let top = float32(Canyon.hollow.top)
+    let at: float32x2 = ((left + right) / 2 + corners[i].x * ((right - left) / 2 + 0.4), top - 0.7 + corners[i].y * 1.1)
+    (
+      (
+        Layers.seen(
+          view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y)))),
+          at = at,
+          depth = 0,
+          screen = screen_size,
+        ),
+        0,
+        1
+      ),
+      at,
+      left,
+      right
+    )
+  }
+  fragment(at: float32x2, left: float32, right: float32) -> color0 {
+    let time = float32(shown(game.now.ticks)) / 60
+    let deep = float32(Canyon.hollow.top) - at.y
+    let torn = rough(at = (at.x * 0.8 - time * 0.3, at.y * 4)) * 0.5
+        + rough(at = (at.x * 2.7 + time * 0.5, at.y * 9)) * 0.25
+    let side = min(at.x - left, right - at.x)
+    if deep < 0 or side < torn * clamp(deep * 3, 0, 1) * 0.8 or deep > 0.75 + torn * 1.3 { discard }
+    let dark: float32x3 = (0.022, 0.014, 0.06)
+    let edge: float32x3 = (0.36, 0.3, 0.55)
+    return (if deep < 0.09 + torn * 0.06 then edge else if deep < 0.4 + torn * 0.5 then dark else dark * 2.2, 1)
+  }
+  draw 6, instances = Canyon.columns
+}
+
+const plants: u32 = 72
+
+// What lives here gives light, and shuts in the red. So the only place that is alive is the one in which one can hide.
+pass living: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, kind: float32, alive: float32) {
+    let k = float32(n)
+    let x = -7 + k * 1.72 + rough(at = (k * 0.73 + 0.31, 0.5)) * 1.6
+    let size = 0.55 + rough(at = (k * 1.91 + 0.17, 0.3)) * 0.5
+    // On the highest stone below, but on none that ends there.
+    var y: float32 = -60
+    for j in 0..length(Canyon.blocks) {
+      let b = Canyon.blocks[j]
+      if not b.is_slat and x > float32(b.lo.x) + 0.3 and x < float32(b.hi.x) - 0.3 { y = max(y, float32(b.hi.y)) }
+    }
+    let p = corners[i] * 1.6
+    let red = reaches(p = (x, y + 0.5), depth = 0, light = float32(shown(game.now.light)), soft = 1.2)
+    let view = Layers.View(eye = (float32(shown(game.view.x)), float32(shown(game.view.y))))
+    (
+      (Layers.seen(view = view, at = (x, y + size * 0.75) + p * size, depth = 0, screen = screen_size), 0, 1),
+      p,
+      fract(k * 0.37),
+      1 - red
+    )
+  }
+  fragment(p: float32x2, kind: float32, alive: float32) -> color0 {
+    let q: float32x2 = (p.x, p.y + 0.75)
+    let ink: float32x3 = if kind < 0.6 then (0.16, 0.95, 0.72) else (1, 0.82, 0.36)
+    let grey: float32x3 = (0.12, 0.09, 0.15)
+    // Open it is a wide cap on a stem, and shut it is a bud.
+    let open = smooth(from = 0.25, to = 0.75, x = alive)
+    let wide = 0.16 + 0.34 * open
+    let high = 0.75 - 0.18 * open
+    let stem = max(abs(q.x + (q.y - 0.4) * (q.y - 0.4) * 0.3 * (kind - 0.5)) - 0.045, max(-q.y, q.y - high))
+    let c: float32x2 = (q.x / wide, (q.y - high) / (0.3 - 0.06 * open))
+    let cap = if c.y < 0 then 1 else sqrt(c.x * c.x + c.y * c.y) - 1
+    let is_form = stem < 0 or cap < 0
+    if is_form {
+      let lit = if cap < 0 and c.y < 0.45 + 0.2 * rough(at = q * 9) then ink * 1.35 else ink * 0.45
+      return (mixed(a = grey, b = lit, share = open), 1)
+    }
+    // A light has a core and two flat rings.
+    let from: float32x2 = (q.x, q.y - high)
+    let r = sqrt(from.x * from.x + from.y * from.y) + rough(at = p * 4) * 0.1
+    let ring = if r < 0.62 then float32(0.2) else if r < 1 then 0.09 else 0
+    if ring * open <= 0 { discard }
+    (ink * ring * open, 0)
+  }
+  draw 6, instances = plants
+}
+
 fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
   let d = b - a
   let q = p - a - d * clamp(((p.x - a.x) * d.x + (p.y - a.y) * d.y) / (d.x * d.x + d.y * d.y + 0.0001), 0, 1)
