@@ -10,6 +10,12 @@
 /// another one walks trials of its own, and has a row of its own for each.
 ///
 /// A loop has a few numbers that go on and at most 24 guesses, and is walked at most 13 times.
+///
+/// **What is learned here, and why it is so:**
+/// - [stands], [settles]: a guess is taken for true only after one trial kept every guess at every turn that goes on.
+/// - [far]: a number that moves at most so far in a turn has moved at most so many times that after so many turns.
+/// - [counts_from]: a counter is where it began and one more for each turn, and no further than its end.
+/// - [begin_turn]: a loop with a `bound` turns no more often, and one made with a number of turns neither.
 module Recurrences
 import Bounds
 import Core

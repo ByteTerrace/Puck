@@ -1,0 +1,811 @@
+/// What memory each value can lead to, and whether it is still there when the value is used (`spec/lang.md`, "Proofs
+/// and lifetimes"): `E011` for a local buffer that escapes, `E019` for memory that was given back, and `E014` for a
+/// reference into an enum or an optional that may have been written.
+///
+/// A value leads to a set of origins, 64 bits: the parameters ([Summaries]), and behind them the places of the
+/// function that make memory, the 31st of those for all from there on. One walk over the regions of a function, a loop
+/// again until its turns add nothing. What the function says to its callers is its summary.
+///
+///     let lives = stack(Lifetimes.Lifetimes)
+///     if not lives.walk(&types, &m, others, of, &body, &arena.source) { return }
+module Lifetimes
+import Core
+import Memory
+import Modules
+import Summaries
+import Supplies
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+// The bits of the places that make memory.
+const first_site: u32 = 32
+const last_site: u32 = 62
+const made_here: u64 = 0x7FFF_FFFF_0000_0000
+
+/// What is wrong.
+export enum Why: u8 {
+  none = 0
+  returned = 1         /// A local buffer may be seen after its function returns,
+  stored = 2           /// or from memory that lasts longer,
+  kept = 3             /// or a function that is called may keep it.
+  used = 4             /// A view whose memory was given back is used,
+  given = 5            /// or returned,
+  inside = 6           /// or the function that is called reads it.
+  again = 7            /// A buffer of an earlier turn of the loop.
+  expired = 8          /// A reference whose optional or enum may have been written.
+}
+
+/// One fault: at the step [at], by what the step [by] did, in the call of [callee] about its parameters [param] and
+/// [into].
+export struct Fault {
+  why: Why = .none
+  at: u32 = 0
+  by: u32 = 0
+  callee: u32 = 0
+  param: u32 = 0
+  into: u32 = 0
+  has_into: bool = false
+  is_shown: bool = false
+  value: u32 = 0      /// The value that is used.
+}
+
+// What holds at a point of the code. Without [is_reached] no way comes there.
+struct State { dead: u64 = 0 gone: u64 = 0 ended: u64 = 0 is_reached: bool = false }
+
+/// What is known of one function.
+export struct Lifetimes {
+  body: Core.Body
+  reach: &[u64] = []      /// Of each value what it can lead to,
+  through: &[u64] = []    /// into which references,
+  stale: &[bool] = []     /// and whether that is a buffer of an earlier turn.
+  after: &[State] = []    /// Of each step what arrives behind it,
+  back: &[State] = []     /// at the next turn of it,
+  failed: &[State] = []   /// or in its second region.
+  site_of: &[u32] = []    /// Of each step its bit, or 0.
+  holds: &[u64] = []      /// Of each origin what is stored in its memory.
+  source: &[u64] = []     /// Of each place that makes memory from what it has it,
+  lies: &[u64] = []       /// and where that lies.
+  born: &[u32] = []       /// The step that it is,
+  ender: &[u32] = []      /// and the one that gave its memory back.
+  refers: &[u32] = []     /// Of each reference the type of the optional or enum around it.
+  late: &[u64] = []       /// What is read behind the end of the memory of each parameter.
+  faults: &[Fault] = []
+  faulted: u32 = 0
+  sites: u32 = first_site
+  stacks: u64 = 0
+  rooms: u64 = 0
+  references: u32 = 0
+  now: State = State()
+  changed: bool = false
+  result: u64 = 0         /// What the result can lead to,
+  ends: u64 = 0           /// whose memory is given back,
+  since: u32 = 0          /// and from which mark on.
+}
+
+positional fn joined(a: State, b: State) -> State {
+  if not a.is_reached { return b }
+  if not b.is_reached { return a }
+  return State(dead = a.dead | b.dead, gone = a.gone | b.gone, ended = a.ended | b.ended, is_reached = true)
+}
+
+positional fn bit(at: u32) -> u64 { return 1u64 << min(at, 63) }
+
+positional fn value_of(l: &Lifetimes, v: u32) -> Core.Value { return l.body.values[v] else Core.Value() }
+
+// The value that [v] is an atom of, or [v].
+positional fn whole_of(l: &Lifetimes, v: u32) -> u32 {
+  var at = v
+  while true bound greatest(u32) {
+    let one = value_of(&l, at)
+    if one.is != .atom { break }
+    at = one.of
+  }
+  return at
+}
+
+/// What the value [v] can lead to.
+export positional fn leads(l: &Lifetimes, v: u32) -> u64 { return l.reach[whole_of(&l, v)] else 0 }
+
+positional fn refs(l: &Lifetimes, v: u32) -> u64 { return l.through[whole_of(&l, v)] else 0 }
+
+// What is stored in the memory that [of] leads to. Of what was handed over that is what it shows.
+positional fn contents(l: &Lifetimes, of: u64) -> u64 {
+  if of == 0 { return 0 }
+  var made = Summaries.inside(of) | (of & Summaries.outer)
+  for k in 0..64 { if of & bit(k) != 0 { made = made | (l.holds[k] else 0) } }
+  return made
+}
+
+positional fn deep(l: &Lifetimes, of: u64) -> u64 { return of | contents(&l, of) }
+
+// The places of the function whose memory ends with it: its buffers, and what a source gave that lies in one.
+positional fn locals(l: &Lifetimes) -> u64 {
+  var made = l.stacks
+  for _ in 0..2 {
+    for k in first_site..max(first_site, l.sites) {
+      if l.rooms & bit(k) != 0 and (l.lies[k] else 0) & made != 0 { made = made | bit(k) }
+    }
+  }
+  return made
+}
+
+// What of [of] a caller can know of: its own, and what lasts.
+positional fn outside(l: &Lifetimes, of: u64) -> u64 {
+  var made = of & (Summaries.params | Summaries.outer)
+  for k in first_site..max(first_site, l.sites) {
+    if of & l.rooms & bit(k) != 0 { made = made | ((l.lies[k] else 0) & (Summaries.params | Summaries.outer)) }
+  }
+  return made
+}
+
+positional fn fault(l: &Lifetimes, of: Fault) {
+  for k in 0..l.faulted {
+    let had = l.faults[k] else { continue }
+    if had.at == of.at and had.why == of.why { return }
+  }
+  l.faults[l.faulted] = of else { return }
+  wrap(l.faulted += 1)
+}
+
+// Has the value [at] lead where [what] says too, into the references [by].
+positional fn flow(l: &Lifetimes, at: u32, what: u64, by: u64) {
+  let had = l.reach[at] else { return }
+  if had | what != had {
+    l.reach[at] = had | what else { return }
+    l.changed = true
+  }
+  let was = l.through[at] else { return }
+  if was | by != was {
+    l.through[at] = was | by else { return }
+    l.changed = true
+  }
+}
+
+// The bit of the place that makes memory at the step [at].
+positional fn site(l: &Lifetimes, at: u32) -> u32 {
+  let had = l.site_of[at] else 0
+  if had != 0 { return had }
+  let made = min(l.sites, last_site)
+  if l.sites <= last_site { wrap(l.sites += 1) }
+  l.site_of[at] = made else { return made }
+  l.born[made] = at else { return made }
+  return made
+}
+
+positional fn ender_of(l: &Lifetimes, of: u64) -> u32 {
+  var by: u32 = 0
+  for k in first_site..max(first_site, l.sites) { if of & bit(k) != 0 { by = l.ender[k] else 0 } }
+  return by
+}
+
+// Holds the use of the value [v] at the step [at] to what was given back.
+positional fn use_of(l: &Lifetimes, at: u32, v: u32, how: Why) {
+  let what = leads(&l, v)
+  let dead = what & l.now.dead
+  if dead != 0 { fault(&l, Fault(why = how, at = at, by = ender_of(&l, dead), value = v)) }
+  if refs(&l, v) & l.now.gone != 0 { fault(&l, Fault(why = .expired, at = at, value = v)) }
+  let is_stale = l.stale[v] else false
+  if is_stale { fault(&l, Fault(why = .again, at = at, value = v)) }
+  if l.now.ended == 0 or what == 0 { return }
+  let own = outside(&l, what)
+  for k in 0..16 {
+    if l.now.ended & bit(k) == 0 { continue }
+    let had = l.late[k] else { continue }
+    // A view that is given back is not read after that through itself.
+    let read = had | (own & ~bit(k))
+    if read != had {
+      l.late[k] = read else { continue }
+      l.changed = true
+    }
+  }
+}
+
+// Puts a view that leads to [what] into the memory at [to]. A write to a member of a struct takes the views that are
+// over out of it.
+positional fn put_in(l: &Lifetimes, to: u64, what: u64, is_member: bool) {
+  for k in 0..64 {
+    if to & bit(k) == 0 { continue }
+    let had = l.holds[k] else { continue }
+    let made = (if is_member then had & ~l.now.dead else had) | what
+    if had != made {
+      l.holds[k] = made else { continue }
+      l.changed = true
+    }
+  }
+}
+
+// Whether a view that leads to [what] may not lie in the memory [to].
+positional fn escapes(l: &Lifetimes, what: u64, to: u64) -> bool {
+  return what & locals(&l) != 0 and outside(&l, to) != 0 and to & locals(&l) == 0
+}
+
+// The step [step] at [at] puts what leads to [what] at the place that it reads first.
+positional fn write_to(l: &Lifetimes, at: u32, step: Core.Step, what: u64) {
+  let to = l.body.read(step, 0)
+  let into = leads(&l, to)
+  if what != 0 and escapes(&l, what, into) { fault(&l, Fault(why = .stored, at = at)) }
+  put_in(&l, into, what, l.body.maker(to).op == .member)
+}
+
+// Whether a value of the type [of] holds one of the type [one] somewhere, or is one.
+positional fn contains(types: &Types.Table, of: u32, one: u32) -> bool depth 64 bound greatest(u32) {
+  if of == one { return true }
+  let row = types.row(of)
+  if row.is.form == .array or row.is.form == .population or row.is.form == .maybe {
+    return contains(&types, row.is.of, one)
+  }
+  if row.is.form != .record and row.is.form != .choice { return false }
+  for part in types.parts(row.is.parts) { if part.type != 0 and contains(&types, part.type, one) { return true } }
+  return false
+}
+
+// Has each reference expire whose optional or enum a write of a value of the type [type] may change.
+positional fn overwritten(l: &Lifetimes, types: &Types.Table, type: u32) {
+  for k in 0..l.references {
+    if contains(&types, type, l.refers[k] else 0) { l.now.gone = l.now.gone | bit(k) }
+  }
+}
+
+// Ends the memory that was taken from what [of] leads to, by the step [by], from behind the step [since] on. Returns
+// what ended.
+positional fn give_back(l: &Lifetimes, of: u64, by: u32, since: u32) -> u64 {
+  var made: u64 = 0
+  for k in first_site..max(first_site, l.sites) {
+    if l.rooms & bit(k) == 0 or (l.born[k] else 0) < since { continue }
+    if (l.source[k] else 0) & of == 0 and bit(k) & of == 0 { continue }
+    made = made | bit(k)
+    l.ender[k] = by else { continue }
+  }
+  l.now.dead = l.now.dead | made
+  return made
+}
+
+// The argument of the call [step] for the parameter [nth] of [f], or [nowhere].
+positional fn argument(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  f: Modules.Function,
+  step: Core.Step,
+  nth: u32,
+) -> u32 {
+  var k: u32 = 0
+  for n in 0..f.params.count {
+    let param = m.params.get(sat(f.params.at + n)) else Modules.Param()
+    if types.row(param.type).is.form == .behaviour { continue }
+    if n == nth { return l.body.read(step, k) }
+    wrap(k += 1)
+  }
+  return nowhere
+}
+
+// Puts what the callee keeps of an argument that leads to [what] where the bits [into] of its parameters say.
+positional fn keeps(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  at: u32,
+  step: Core.Step,
+  f: Modules.Function,
+  nth: u32,
+  what: u64,
+  into: u64,
+  is_shown: bool,
+) {
+  if what == 0 or into == 0 { return }
+  let is_local = what & locals(&l) != 0
+  var told = Fault(why = .kept, at = at, callee = step.number, param = nth, is_shown = is_shown)
+  if into & Summaries.outer != 0 {
+    if is_local { fault(&l, told) }
+    put_in(&l, Summaries.outer, what, false)
+  }
+  for n in 0..16 {
+    let is_itself = into & bit(n) != 0
+    let is_inside = into & bit(n + 16) != 0
+    if not is_itself and not is_inside { continue }
+    let v = argument(&l, &types, &m, f, step, n)
+    if v == nowhere { continue }
+    var to = if is_itself then leads(&l, v) else 0
+    if is_inside { to = to | contents(&l, leads(&l, v)) }
+    if escapes(&l, what, to) {
+      told.into = n
+      told.has_into = true
+      fault(&l, told)
+    }
+    put_in(&l, to, what, false)
+  }
+}
+
+// The step that gave the mark that the value [v] is, if a call of this function did, or 0.
+positional fn marked(l: &Lifetimes, v: u32) -> u32 {
+  let one = value_of(&l, v)
+  return if one.is == .result and l.body.step(one.of).op == .call then one.of else 0
+}
+
+// Gives back what the callee of the call [step] does.
+positional fn ended_by(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  at: u32,
+  step: Core.Step,
+  f: Modules.Function,
+  whole: Summaries.Whole,
+) {
+  for n in 0..16 {
+    if whole.ends & bit(n) == 0 { continue }
+    let v = argument(&l, &types, &m, f, step, n)
+    if v == nowhere { continue }
+    let of = leads(&l, v)
+    var mark: u32 = 0
+    var is_local_mark = false
+    if whole.since != 0 {
+      let from = argument(&l, &types, &m, f, step, wrap(whole.since - 1))
+      if from != nowhere {
+        mark = marked(&l, from)
+        is_local_mark = mark != 0
+        if value_of(&l, from).is == .param { l.since = sat(value_of(&l, from).of + 1) }
+      }
+    }
+    let ended = give_back(&l, of, at, mark)
+    if not is_local_mark {
+      let own = outside(&l, of) & Summaries.shallow
+      l.now.ended = l.now.ended | own
+      l.ends = l.ends | own
+    }
+    let late = Summaries.each(&m, others, step.number, n).late
+    for j in 0..16 {
+      if late & (bit(j) | bit(j + 16)) == 0 { continue }
+      let read = argument(&l, &types, &m, f, step, j)
+      if read == nowhere { continue }
+      let shown = if late & bit(j + 16) != 0 then contents(&l, leads(&l, read)) else leads(&l, read)
+      if shown & ended != 0 { fault(&l, Fault(why = .inside, at = at, by = at, callee = step.number, param = j)) }
+    }
+  }
+}
+
+// The call of a function by its name.
+positional fn calls(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  at: u32,
+  step: Core.Step,
+) {
+  let f = m.functions.get(step.number) else { return }
+  let whole = Summaries.whole(&m, others, step.number)
+  var gives: u64 = 0
+  var k: u32 = 0
+  for n in 0..f.params.count {
+    let param = m.params.get(sat(f.params.at + n)) else Modules.Param()
+    if types.row(param.type).is.form == .behaviour { continue }
+    let v = l.body.read(step, k)
+    wrap(k += 1)
+    if v == nowhere { continue }
+    let what = leads(&l, v)
+    let said = Summaries.each(&m, others, step.number, n)
+    keeps(&l, &types, &m, at, step, f, n, what, said.into, false)
+    keeps(&l, &types, &m, at, step, f, n, contents(&l, what), said.shown, true)
+    if whole.result & Summaries.param_bit(n) != 0 { gives = gives | what }
+    if whole.result & Summaries.inside(Summaries.param_bit(n)) != 0 { gives = gives | contents(&l, what) }
+    let row = types.row(param.type)
+    if (row.is.form == .view and row.is.marks & .writes != .none)
+        or (row.is.form == .reference and row.is.marks & .one == .none) {
+      overwritten(&l, &types, row.is.of)
+    }
+  }
+  ended_by(&l, &types, &m, others, at, step, f, whole)
+  if step.type == 0 or step.count == 0 or not Summaries.leads(&types, step.type) { return }
+  var made: u64 = gives
+  if gives != 0 {
+    // What a callee takes from what it was handed is over when that is.
+    let own = site(&l, at)
+    l.rooms = l.rooms | bit(own)
+    l.source[own] = gives else { return }
+    l.lies[own] = contents(&l, gives) | (gives & (Summaries.params | made_here)) else { return }
+    l.now.dead = l.now.dead & ~bit(own)
+    made = made | bit(own)
+  }
+  flow(&l, step.value, made, 0)
+}
+
+// The number that the value [v] is, where the code writes it out.
+positional fn number(l: &Lifetimes, v: u32) -> i256? {
+  let one = value_of(&l, v)
+  if one.is != .constant { return none }
+  let is = l.body.numbers[one.of] else { return none }
+  return is.near()
+}
+
+// Whether the count [count] is at least that of the elements of the view [old], by numbers that the code writes out.
+positional fn is_no_smaller(l: &Lifetimes, count: u32, old: u32) -> bool {
+  let step = l.body.maker(old)
+  if step.op != .make { return false }
+  let a = number(&l, count) else { return false }
+  let b = number(&l, l.body.read(step, 1)) else { return false }
+  return a >= b
+}
+
+// Room that a source gives.
+positional fn take_room(l: &Lifetimes, at: u32, step: Core.Step) {
+  let from = leads(&l, l.body.read(step, 0))
+  let own = site(&l, at)
+  l.rooms = l.rooms | bit(own)
+  let there = contents(&l, from)
+  l.source[own] = from else { return }
+  l.lies[own] = if there == 0 then Summaries.outer else there else { return }
+  l.now.dead = l.now.dead & ~bit(own)
+  if step.operands.count > 2 {
+    let old = l.body.read(step, 2)
+    let had = leads(&l, old)
+    put_in(&l, bit(own), contents(&l, had), false)
+    // One that is proved no smaller leaves what was there.
+    if not is_no_smaller(&l, l.body.read(step, 1), old) {
+      let ended = had & l.rooms & ~bit(own)
+      l.now.dead = l.now.dead | ended
+      for k in first_site..max(first_site, l.sites) {
+        if ended & bit(k) != 0 { l.ender[k] = at else { continue } }
+      }
+    }
+  }
+  if step.count > 0 { flow(&l, step.value, bit(own), 0) }
+}
+
+// The function returns [v].
+positional fn returned(l: &Lifetimes, at: u32, v: u32) {
+  let what = deep(&l, leads(&l, v))
+  if what & locals(&l) != 0 { fault(&l, Fault(why = .returned, at = at)) }
+  let own = outside(&l, what) & Summaries.params
+  if l.result | own != l.result {
+    l.result = l.result | own
+    l.changed = true
+  }
+}
+
+// What goes from the operands of [step] to the values of the construct that it goes to, one for one.
+positional fn hands_on(l: &Lifetimes, step: Core.Step, first: u32, count: u32) {
+  for k in 0..count {
+    let v = l.body.read(step, k)
+    if v != nowhere { flow(&l, wrap(first + k), leads(&l, v), refs(&l, v)) }
+  }
+}
+
+// The next turn of a loop.
+positional fn turns_again(l: &Lifetimes, step: Core.Step) {
+  let turn = l.body.step(step.to)
+  let head = l.body.regions[turn.region] else Core.Region()
+  let behind = l.body.behind(step.to)
+  for k in 0..head.params.count {
+    let v = l.body.read(step, k)
+    if v == nowhere { continue }
+    let param = wrap(head.params.at + k)
+    flow(&l, param, leads(&l, v), refs(&l, v))
+    // A buffer that the loop makes is another one in the next turn.
+    for n in first_site..max(first_site, l.sites) {
+      let born = l.born[n] else 0
+      if leads(&l, v) & l.stacks & bit(n) != 0 and born > step.to and born < behind {
+        l.stale[param] = true else { continue }
+      }
+    }
+  }
+  if let row = &l.back[step.to] { row = joined(row, l.now) }
+}
+
+// The step [at], which has no regions.
+positional fn plain(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  at: u32,
+  step: Core.Step,
+) {
+  if step.op != .again and step.op != .answer and step.op != .leave {
+    for k in 0..step.operands.count {
+      let v = l.body.read(step, k)
+      if v != nowhere { use_of(&l, at, v, .used) }
+    }
+  }
+  let first = l.body.read(step, 0)
+  let made = value_of(&l, step.value)
+  let gives_view = step.count > 0 and Summaries.leads(&types, made.type)
+  match step.op {
+    stack, stack_many {
+      let own = site(&l, at)
+      l.stacks = l.stacks | bit(own)
+      flow(&l, step.value, bit(own), 0)
+    }
+    cell, state, input { flow(&l, step.value, Summaries.outer, 0) }
+    member, element, whole, holder { flow(&l, step.value, leads(&l, first), refs(&l, first)) }
+    holding {
+      let had = l.site_of[at] else 0
+      let own: u32 = if had != 0 then wrap(had - 1) else min(l.references, 63)
+      if had == 0 {
+        l.site_of[at] = sat(own + 1) else { return }
+        l.refers[own] = types.row(value_of(&l, first).type).is.of else { return }
+        l.references = min(sat(l.references + 1), 64)
+      }
+      l.now.gone = l.now.gone & ~bit(own)
+      flow(&l, step.value, leads(&l, first), refs(&l, first) | bit(own))
+    }
+    load, read, read_acquire {
+      if gives_view { flow(&l, step.value, contents(&l, leads(&l, first)), 0) }
+    }
+    store, write, write_release, exchange {
+      write_to(&l, at, step, leads(&l, l.body.read(step, 1)))
+      if step.op == .store and step.flags & .made == .none { overwritten(&l, &types, step.type) }
+    }
+    copy, move_elements {
+      write_to(&l, at, step, contents(&l, leads(&l, l.body.read(step, 1))))
+      overwritten(&l, &types, step.type)
+    }
+    fill {
+      write_to(&l, at, step, leads(&l, l.body.read(step, 1)))
+      overwritten(&l, &types, step.type)
+    }
+    pack { write_to(&l, at, step, contents(&l, leads(&l, l.body.read(step, 1)))) }
+    address, place_at, offset {
+      let from = if first == nowhere then 0 else leads(&l, first)
+      flow(&l, step.value, if from == 0 then Summaries.outer else from, 0)
+    }
+    room { take_room(&l, at, step) }
+    call { calls(&l, &types, &m, others, at, step) }
+    call_block, call_at, call_host {
+      // Nobody knows what these keep.
+      var all: u64 = 0
+      for k in 0..step.operands.count {
+        let what = leads(&l, l.body.read(step, k))
+        if what & locals(&l) != 0 and step.op != .call_block { fault(&l, Fault(why = .stored, at = at)) }
+        put_in(&l, Summaries.outer, what & ~locals(&l), false)
+        all = all | what
+      }
+      if gives_view { flow(&l, step.value, all, 0) }
+      if step.op == .call_block {
+        for k in 0..l.references { l.now.gone = l.now.gone | bit(k) }
+      }
+    }
+    leave {
+      if step.to == nowhere {
+        if first != nowhere and step.operands.count > 0 {
+          use_of(&l, at, first, .given)
+          returned(&l, at, first)
+        }
+      } else {
+        let to = l.body.step(step.to)
+        hands_on(&l, step, to.value, to.count)
+        if let row = &l.after[step.to] { row = joined(row, l.now) }
+      }
+      l.now.is_reached = false
+    }
+    again {
+      turns_again(&l, step)
+      l.now.is_reached = false
+    }
+    answer {
+      let to = l.body.step(step.to)
+      hands_on(&l, step, to.value, to.count)
+    }
+    check {
+      if step.to != nowhere and l.body.step(step.to).op == .attempt {
+        let to = l.body.step(step.to)
+        let one = l.body.regions[to.region] else Core.Region()
+        let other = l.body.regions[one.beside] else Core.Region()
+        for k in 0..other.params.count {
+          let v = l.body.operands[sat(step.extra + k)] else { continue }
+          flow(&l, wrap(other.params.at + k), leads(&l, v), refs(&l, v))
+        }
+        if let row = &l.failed[step.to] { row = joined(row, l.now) }
+      }
+    }
+    table, text { }
+    else {
+      if gives_view {
+        var all: u64 = 0
+        var by: u64 = 0
+        for k in 0..step.operands.count {
+          let v = l.body.read(step, k)
+          if v == nowhere { continue }
+          all = all | leads(&l, v)
+          by = by | refs(&l, v)
+        }
+        flow(&l, step.value, all, by)
+      }
+    }
+  }
+}
+
+// The steps of the region [at].
+positional fn walk_region(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  at: u32,
+) depth 4096 bound greatest(u32) {
+  let own = l.body.regions[at] else { return }
+  var k = own.first
+  while k < own.end bound greatest(u32) {
+    let step = l.body.step(k)
+    if step.region == 0 {
+      plain(&l, &types, &m, others, k, step)
+      k = sat(k + 1)
+      continue
+    }
+    construct(&l, &types, &m, others, k, step)
+    k = max(l.body.behind(k), sat(k + 1))
+  }
+}
+
+// Whether a turn ends as it began.
+positional fn is_settled(a: State, b: State) -> bool {
+  return a.dead == b.dead and a.gone == b.gone and a.ended == b.ended
+}
+
+// The blocks of the call [at], which run as often as the function that is called says.
+positional fn blocks(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  at: u32,
+  step: Core.Step,
+) depth 4096 bound greatest(u32) {
+  calls(&l, &types, &m, others, at, step)
+  var entry = l.now
+  let changed = wrap(step.count - (if step.type != 0 then 1 else 0))
+  var all: u64 = 0
+  for k in 0..step.operands.count { all = all | leads(&l, l.body.read(step, k)) }
+  while true bound greatest(u32) {
+    l.changed = false
+    var next = entry
+    var one = step.region
+    while one != 0 bound greatest(u32) {
+      let block = l.body.regions[one] else { break }
+      for k in 0..block.params.count {
+        let param = wrap(block.params.at + k)
+        let from = wrap(block.params.count - changed)
+        if k >= from {
+          let v = l.body.read(step, wrap(step.operands.count - changed + (k - from)))
+          if v != nowhere { flow(&l, param, leads(&l, v), refs(&l, v)) }
+        } else if Summaries.leads(&types, value_of(&l, param).type) {
+          flow(&l, param, deep(&l, all), 0)
+        }
+      }
+      l.now = entry
+      walk_region(&l, &types, &m, others, one)
+      next = joined(next, l.now)
+      one = block.beside
+    }
+    let is_done = is_settled(next, entry)
+    entry = next
+    if is_done and not l.changed { break }
+  }
+  l.now = entry
+}
+
+// The step [at] with its regions.
+positional fn construct(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  at: u32,
+  step: Core.Step,
+) depth 4096 bound greatest(u32) {
+  if step.op == .call {
+    blocks(&l, &types, &m, others, at, step)
+    return
+  }
+  for k in 0..step.operands.count {
+    let v = l.body.read(step, k)
+    if v != nowhere { use_of(&l, at, v, .used) }
+  }
+  let before = l.now
+  let first = l.body.regions[step.region] else Core.Region()
+  if step.op == .loop {
+    for k in 0..first.params.count {
+      let v = l.body.read(step, k)
+      if v != nowhere { flow(&l, wrap(first.params.at + k), leads(&l, v), refs(&l, v)) }
+    }
+    var entry = before
+    while true bound greatest(u32) {
+      l.changed = false
+      l.now = entry
+      walk_region(&l, &types, &m, others, step.region)
+      let next = joined(entry, l.back[at] else State())
+      let is_done = is_settled(next, entry)
+      entry = next
+      if is_done and not l.changed { break }
+    }
+  } else if step.op == .attempt {
+    walk_region(&l, &types, &m, others, step.region)
+    l.now = l.failed[at] else State()
+    if first.beside != 0 and l.now.is_reached { walk_region(&l, &types, &m, others, first.beside) }
+  } else {
+    var one = step.region
+    while one != 0 bound greatest(u32) {
+      l.now = before
+      walk_region(&l, &types, &m, others, one)
+      one = (l.body.regions[one] else Core.Region()).beside
+    }
+  }
+  l.now = l.after[at] else State()
+}
+
+/// Walks the function [of] of [m], whose code is [body]. Behind it the faults and what the function says of its
+/// parameters are in [l]. All comes from [from], and `false` says that this had not enough.
+export positional fn walk(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  of: u32,
+  body: &Core.Body,
+  from: &Memory.Source,
+) -> bool {
+  let supply = stack(Supplies.Supply)
+  supply.open(&from)
+  let values = length(body.values)
+  let steps = length(body.steps)
+  l.body = body
+  l.reach = supply.zeros(values)
+  l.through = supply.zeros(values)
+  l.stale = supply.zeros(values)
+  l.after = supply.zeros(steps)
+  l.back = supply.zeros(steps)
+  l.failed = supply.zeros(steps)
+  l.site_of = supply.zeros(steps)
+  l.holds = supply.zeros(64)
+  l.source = supply.zeros(64)
+  l.lies = supply.zeros(64)
+  l.born = supply.zeros(64)
+  l.ender = supply.zeros(64)
+  l.refers = supply.zeros(64)
+  l.late = supply.zeros(16)
+  l.faults = supply.zeros(16)
+  l.faulted = 0
+  l.sites = first_site
+  l.stacks = 0
+  l.rooms = 0
+  l.references = 0
+  l.result = 0
+  l.ends = 0
+  l.since = 0
+  if supply.short { return false }
+  let f = m.functions.get(of) else { return true }
+  for v in 0..values {
+    let one = body.values[v]
+    if one.is != .param { continue }
+    let param = m.params.get(sat(f.params.at + one.of)) else Modules.Param()
+    if not Summaries.leads(&types, param.type) { continue }
+    l.reach[v] = Summaries.param_bit(one.of) else { return false }
+  }
+  l.now = State(is_reached = true)
+  walk_region(&l, &types, &m, others, 0)
+  return true
+}
+
+/// What the function says of its parameter [nth], by what [walk] found.
+export positional fn each(l: &Lifetimes, nth: u32) -> Summaries.Each {
+  let itself = Summaries.param_bit(nth)
+  let shown = Summaries.inside(itself)
+  var into: u64 = 0
+  var kept: u64 = 0
+  for k in 0..64 {
+    var holds = l.holds[k] else 0
+    if holds == 0 { continue }
+    holds = outside(&l, holds)
+    // Where the origin [k] lies, as a caller sees it.
+    var there = bit(k)
+    if k >= first_site and k <= last_site {
+      there = if l.rooms & bit(k) != 0 then outside(&l, l.lies[k] else 0) else 0
+    }
+    // What is put back where it came from stays as it was.
+    if holds & itself != 0 { into = into | (there & ~itself) }
+    if holds & shown != 0 { kept = kept | (there & ~(itself | shown)) }
+  }
+  return Summaries.Each(into = into, shown = kept, late = l.late[min(nth, 15)] else 0)
+}

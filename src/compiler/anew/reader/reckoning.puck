@@ -16,6 +16,7 @@ import Modules
 import Naming
 import Operators
 import Referring
+import Settling
 import Spans
 import Types
 import Typing
@@ -107,8 +108,14 @@ export positional fn value(
   // It can run by itself, so nothing in it was worked out for what stands in front.
   c.draft.rests()
   c.gives = type
-  let at = if c.s.kind(node) == .Block then Bodies.block_value(&c, node, type) else Bodies.placed(&c, node, type)
+  let at = if c.s.kind(node) == .Block then Bodies.block_value(&c, node, type) else placed(&c, node, type)
   return at != nowhere and numbers(&c, at, from, node, &to, run)
+}
+
+// The value of the type [type] that [node] gives, stored as a place of that type has it.
+positional fn placed(c: &Writing.Writer, node: u32, type: u32) -> u32 {
+  let found = Bodies.expression(&c, node, Settling.wants_whole(&c, node, type))
+  return Settling.stored(&c, found, type, node)
 }
 
 // Puts the numbers behind [to] that the value [at] is, which [node] gives by the steps from [from] on.
@@ -375,7 +382,7 @@ positional fn unsaid(
   }
   if found.is == .constant { return same(&c, &own, found.at) }
   if found.is == .waiting { found = if c.s.kind(found.node) == .Group then Bodies.own_tuple(&c, found.node) else found }
-  found = Bodies.settled(&c, found, 0, node)
+  found = Settling.settled(&c, found, 0, node)
   if found.is == .exact {
     own.holds = .exact
     own.exact = found.exact
@@ -455,7 +462,7 @@ positional fn said(
     }
     if found.is == .broken { return false }
     own.type = to
-    let made = Bodies.stored(&c, found, to, node)
+    let made = Settling.stored(&c, found, to, node)
     return made != nowhere and keeps(&c, &own, made, node, run)
   }
   if c.s.row(to).traits & .constant == .none {
@@ -470,7 +477,7 @@ positional fn said(
   }
   own.type = to
   c.gives = to
-  let made = if c.s.kind(inner) == .Block then Bodies.block_value(&c, inner, to) else Bodies.placed(&c, node, to)
+  let made = if c.s.kind(inner) == .Block then Bodies.block_value(&c, inner, to) else placed(&c, node, to)
   return made != nowhere and keeps(&c, &own, made, node, run)
 }
 

@@ -1,0 +1,96 @@
+/// A value or a call alone on its line: who takes what it gives.
+///
+/// Each costs one step.
+module Lines
+import Core
+import Modules
+import Operators
+import Testing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// Whether the value [found] of a line of a test, which is a call, says by itself what the line is for: the report of a
+/// `property`, what a `workload` times, and a member that found room. [is_call] says whether the line is a call.
+export positional fn stands_alone(c: &Writing.Writer, found: Writing.Found, node: u32, is_call: bool) -> bool {
+  let d = &c.draft
+  let bool_type = c.s.plain(.bool)
+  if not is_call or found.is != .value { return false }
+  let step = d.maker(found.value)
+  if step.op == .call and (c.s.m.functions.get(step.number) else Modules.Function()).role == .test {
+    // It wrote what is wrong already.
+    let zero = d.number(d.type_of(found.value), 0)
+    let is_right = d.pure(Core.Step(op = .equal, type = bool_type), stack([found.value, zero]))
+    let way = d.begin_way(Core.Step(op = .branch, flags = .made, node = node), stack([is_right]))
+    let _ = d.enter(way)
+    d.leave(way, [])
+    d.end()
+    let _ = d.enter(way)
+    d.give_back(stack([found.value]))
+    d.end()
+    let _ = d.close(way, [])
+    return true
+  }
+  let is_truth = Operators.kind_of(&c, found.type) == .bool
+  if c.test.sort == .workload and not is_truth { return true }
+  if c.s.row(found.type).is.form == .maybe and found.can_drop {
+    Testing.holds(&c, node, d.atom(found.value, 0))
+    return true
+  }
+  return false
+}
+
+/// Tells that the line [node] leaves a value that is no call unused.
+export positional fn unused(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .T022,
+    node,
+    if c.s.after(c.s.tree.parent(node), node) == nowhere
+        then "This value is unused\nhelp: Return the value.\nsuggestion: return {}"
+        else "This value is unused\nhelp: Remove it or give it a name.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
+/// Tells that nobody takes what the call of the line [node] gives, unless its function says that it may be left.
+export positional fn dropped(c: &Writing.Writer, found: Writing.Found, node: u32) {
+  if found.is == .broken or found.is == .nothing { return }
+  if found.can_drop { return }
+  if c.is_test and found.is == .value and Operators.kind_of(&c, found.type) == .bool {
+    Testing.holds(&c, node, found.value)
+    return
+  }
+  if found.is == .value and c.s.row(found.type).is.form == .maybe and found.is_asked {
+    c.s.tell(.T022, node, "This call leaves its result unused\nhelp: Ask whether it is `none`.", "", "")
+    return
+  }
+  c.s.tell(
+    .T022,
+    node,
+    "This call leaves its result unused\nhelp: Save the result or discard it explicitly.\nsuggestion: let _ = {}",
+    "",
+    "",
+  )
+}
+
+/// Begins `step(at = i) else { .. }`, whose `else` goes on behind a call that could not be made. Returns the construct.
+export positional fn tries(c: &Writing.Writer, node: u32, call: u32) -> u32 {
+  let at = c.draft.begin_way(Core.Step(op = .attempt, node = node, other = call), [])
+  let _ = c.draft.enter(at)
+  return at
+}
+
+/// Between the call and its `else`.
+export positional fn turns(c: &Writing.Writer, at: u32) {
+  c.draft.leave(at, [])
+  c.draft.end()
+  let _ = c.draft.enter(at)
+}
+
+/// Behind the `else`.
+export positional fn ends(c: &Writing.Writer, at: u32) {
+  c.draft.leave(at, [])
+  c.draft.end()
+  let _ = c.draft.close(at, [])
+}

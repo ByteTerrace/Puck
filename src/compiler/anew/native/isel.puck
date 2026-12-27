@@ -1,0 +1,976 @@
+/// Chooses the instructions for a function: its steps in their order, one region within the other. Control flow and
+/// memory are chosen here, and the rest by the module of its kind of number.
+///
+/// Regions become labels and jumps. What an `if` or a loop hands on has registers of its own, which all get their values
+/// at once on each way (Sreedhar et al., Translating Out of Static Single Assignment Form, 1999). The result of a loop
+/// is what it carries, so leaving it copies nothing.
+///
+/// A comparison that only a branch or a choice reads is made where that is, and leaves its answer in the flags. An
+/// address that only loads and stores read stays in their operands.
+module Isel
+import Hidden
+import IselCalls
+import IselFloats
+import IselLanes
+import IselWide
+import IselWords
+import Kinds
+import Leaves
+import Lir
+import Lists
+import Notes
+import Operations
+import Pir
+import Selection
+import Spans
+
+/// The bytes that an address is made of.
+export struct Address {
+  base: Lir.Arg = Lir.Arg()
+  index: Lir.Arg = Lir.Arg()
+  scale: u8 = 1
+  disp: i32 = 0
+}
+
+/// What stays from one step to the next.
+export struct Work {
+  s: Leaves.Work
+  by: &[u32]           // By value the step that makes it, and 1, where that step waits for who reads it.
+  reads: &[u32]        // By value how many read it as an address.
+  form: &[u32]         // By value its address in [forms], and 1.
+  forms: Lists.List(Address)
+  buffer: &[u32]       // By value of a `stack` the number of its buffer.
+  tests: &[u32]        // By value whether a branch or a choice reads it.
+}
+
+/// Where the end of a region leads.
+struct End {
+  targets: Spans.Span = Spans.Span()  // What gets the values that it hands on, in the leaves.
+  head: u32 = 0                       // For a loop: where it begins again,
+  counter: Lir.Arg = Lir.Arg()        // what counts its turns, if anything does,
+  counts: bool = false                // whether it stops at so many,
+  bound: u32 = 0                      // and how many.
+}
+
+// How deep regions may stand in each other.
+const deepest: u32 = 1024
+const most_calls: u32 = greatest(u32)
+
+// A test of two numbers, ready for a branch or a choice.
+struct Test { a: Lir.Arg b: Lir.Arg size: u8 cond: Notes.Condition }
+
+positional fn condition_of(op: Pir.Op, signed: bool) -> Notes.Condition {
+  return match op {
+    equal { .equal }
+    unequal { .unequal }
+    less { if signed then .less else .below }
+    at_most { if signed then .less_or_equal else .below_or_equal }
+    greater { if signed then .greater else .above }
+    else { if signed then .greater_or_equal else .above_or_equal }
+  }
+}
+
+// ---- What the steps say of each other
+
+// Finds out how often each value is read, and how, before anything is chosen.
+positional fn survey(w: &Work) {
+  let s = &w.s
+  let body = s.body
+  let uses: &[u32] = s.room.zeros(length(body.values))
+  s.uses = uses
+  w.reads = s.room.zeros(length(body.values))
+  w.by = s.room.zeros(length(body.values))
+  w.form = s.room.zeros(length(body.values))
+  w.buffer = s.room.zeros(length(body.values))
+  if s.room.short { return }
+  for at in 0..length(body.steps) {
+    let step = body.steps[at] else { break }
+    let reads = Pir.reads(&s.body, step)
+    for v in reads { if let n = &s.uses[v] { n = sat(n + 1) } }
+    let address: u32 = if step.op == .load or step.op == .offset or step.op == .index then 0
+        else if step.op == .store then 1
+        else Lir.none_such
+    if address == Lir.none_such { continue }
+    let v = reads[address] else { continue }
+    // What makes another address of one reads it as an address too, if that one stays in operands itself.
+    if let n = &w.reads[v] { n = sat(n + 1) }
+  }
+  // An address that makes another one waits only if that one does. Later values are settled first.
+  for j in 0..length(body.steps) {
+    let at = length(body.steps) - 1 - j
+    let step = body.steps[at] else { break }
+    if step.op != .offset and step.op != .index { continue }
+    if w.waits(step.results.at) { continue }
+    let v = Pir.reads(&s.body, step)[0] else { continue }
+    if let n = &w.reads[v] { n = sat(n - 1) }
+  }
+}
+
+// Whether all that read the address [value] take it in their operands.
+positional fn waits(w: &Work, value: u32) -> bool {
+  let uses = w.s.uses[value] else { return false }
+  return uses != 0 and (w.reads[value] else 0) == uses
+}
+
+// ---- Addresses
+
+positional fn address(w: &Work, value: u32) -> Address {
+  let at = w.form[value] else 0
+  if at != 0 { return w.forms.get(at - 1) else Address() }
+  return Address(base = w.s.leaf(value, 0))
+}
+
+positional fn fits_disp(n: i64) -> bool { return n >= -(1 << 30) and n <= 1 << 30 }
+
+// Makes the address of the step [step], an `offset` or an `index`.
+positional fn reach(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let reads = Pir.reads(&s.body, step)
+  let value = step.results.at
+  var made = w.address(reads[0] else 0)
+  var past: i64 = step.number
+  if step.op == .index {
+    past = 0
+    let which = reads[1] else 0
+    let kind = s.type_of(which).kind
+    let i = s.leaf(which, 0)
+    let each = step.number
+    if i.what == .number and each >= 0 and each <= 1 << 20 and fits_disp(wrap(i.number)) {
+      let n: i64 = wrap(i.number)
+      past = sat(n * each)
+    } else {
+      var index = s.whole(i, kind)
+      var scale: u8 = 1
+      if each == 2 or each == 4 or each == 8 {
+        scale = wrap(u8(each))
+      } else if each != 1 {
+        index = s.make(Lir.Ins(op = .multiply), [index, Lir.number(wrap(each))])
+      }
+      if made.index.what != .none {
+        made = Address(base = s.make(
+          Lir.Ins(op = .address, scale = made.scale, disp = made.disp),
+          [made.base, made.index],
+        ))
+      }
+      made.index = index
+      made.scale = scale
+    }
+  }
+  let disp = sat(i64(made.disp) + past)
+  if fits_disp(disp) {
+    made.disp = wrap(i32(disp))
+  } else {
+    let base = s.make(Lir.Ins(op = .address, scale = made.scale, disp = made.disp), [made.base, made.index])
+    made = Address(base = s.alu(0, 8, base, Lir.number(wrap(past))))
+  }
+  if w.waits(value) {
+    let at = s.room.put(&w.forms, made)
+    if let n = &w.form[value] { n = wrap(at + 1) }
+    return
+  }
+  let base = made.base
+  // An address inside of a buffer or a table is a number that needs no register.
+  if made.index.what == .none and (base.what == .buffer or base.what == .symbol) {
+    var same = base
+    same.past = wrap(i32(sat(i64(base.past) + made.disp)))
+    s.set(value, [same])
+    return
+  }
+  if made.index.what == .none and made.disp == 0 {
+    s.set(value, [base])
+    return
+  }
+  let out = s.define(value)
+  s.put(Lir.Ins(op = .address, scale = made.scale, disp = made.disp), out, [made.base, made.index])
+}
+
+// Reads [bytes] at [a] and [more] into [to].
+positional fn read(w: &Work, a: Address, more: i64, bytes: u32, signed: bool, to: [Lir.Arg]) {
+  let disp = sat(i32(sat(i64(a.disp) + more)))
+  let ins = Lir.Ins(op = .load, bytes = u8(min(bytes, 32)), signed = signed, scale = a.scale, disp = disp)
+  w.s.put(ins, to, [a.base, a.index])
+}
+
+// Writes the [bytes] low bytes of [value] to [a] and [more].
+positional fn write(w: &Work, a: Address, more: i64, bytes: u32, value: Lir.Arg) {
+  let disp = sat(i32(sat(i64(a.disp) + more)))
+  let ins = Lir.Ins(op = .store, bytes = u8(min(bytes, 32)), scale = a.scale, disp = disp)
+  w.s.put(ins, [], [a.base, a.index, value])
+}
+
+// Reads a value of [type] at [a] and [more], a leaf after the other.
+positional fn fetch(w: &Work, a: Address, more: i64, type: Pir.Type, to: [Lir.Arg]) {
+  let bytes = type.kind.bytes()
+  if Leaves.is_packed(type) {
+    w.read(a, more, bytes * u32(type.lanes), false, to)
+    return
+  }
+  let each: u32 = if bytes > 8 then 8 else bytes
+  let signed = bytes < 8 and Leaves.has_sign(type.kind)
+  for k in 0..length(to) { w.read(a, sat(more + i64(k) * each), each, signed, to[k..=k] else { break }) }
+}
+
+positional fn keep(w: &Work, a: Address, more: i64, value: u32) {
+  let type = w.s.type_of(value)
+  let bytes = type.kind.bytes()
+  let all = w.s.leaves_of(value)
+  if Leaves.is_packed(type) {
+    w.write(a, more, bytes * u32(type.lanes), all[0] else Lir.Arg())
+    return
+  }
+  let each: u32 = if bytes > 8 then 8 else bytes
+  for k in 0..length(all) {
+    let one = all[k] else { break }
+    w.write(a, sat(more + i64(k) * each), each, one)
+  }
+}
+
+// ---- Tests
+
+// Whether the comparison that makes [value] can wait for who reads it.
+positional fn can_wait(w: &Work, value: u32, step: Pir.Step) -> bool {
+  let s = &w.s
+  if (s.uses[value] else 0) != 1 or s.type_of(value).lanes != 1 { return false }
+  let of = s.type_of(Pir.reads(&s.body, step)[0] else 0)
+  return of.lanes == 1 and of.kind != .float32 and of.kind.bytes() <= 8
+}
+
+// What a branch or a choice on [value] asks, lane [k] of it.
+positional fn test(w: &Work, value: u32, k: u32) -> Test {
+  let s = &w.s
+  let at = w.by[value] else 0
+  if at == 0 { return Test(a = s.leaf(value, k), b = Lir.number(0), size = 4, cond = .unequal) }
+  let step = s.body.steps[at - 1] else { return Test(a = s.leaf(value, k), b = Lir.number(0), size = 4, cond = .unequal) }
+  let reads = Pir.reads(&s.body, step)
+  let kind = s.type_of(reads[0] else 0).kind
+  return Test(
+    a = s.leaf(reads[0] else 0, 0),
+    b = s.leaf(reads[1] else 0, 0),
+    size = Leaves.size_of(kind),
+    cond = condition_of(step.op, Leaves.has_sign(kind)),
+  )
+}
+
+// ---- Values
+
+// The bits of lane [k] of the constant of [step], with its sign in all 16 bytes if it has one.
+positional fn constant_bits(w: &Work, step: Pir.Step, k: u32, kind: Kinds.Kind) -> u128 {
+  let all = step.extra.of(w.s.body.numbers) else []
+  var bits: u128 = all[k] else (all[0] else 0)
+  let wide = 8 * min(max(kind.bytes(), 1), 16)
+  if wide < 128 {
+    let mask = greatest(u128) >> ((128 - wide) & 127)
+    bits = bits & mask
+    if Leaves.has_sign(kind) and (bits >> ((wide - 1) & 127)) & 1 != 0 { bits = bits | ~mask }
+  }
+  return bits
+}
+
+positional fn constant(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let value = step.results.at
+  let type = s.type_of(value)
+  if Leaves.is_packed(type) {
+    let lanes: &[u64] = s.room.zeros(type.lanes)
+    for k in 0..length(lanes) { lanes[k] = wrap(w.constant_bits(step, wrap(u32(k)), type.kind)) }
+    s.set(value, [IselLanes.constant(&s, type, lanes)])
+    return
+  }
+  let made = stack(Lists.List(Lir.Arg))
+  for k in 0..u32(max(type.lanes, 1)) {
+    let bits = w.constant_bits(step, k, type.kind)
+    let low = Lir.number(wrap(u64(bits)))
+    if type.kind == .float32 {
+      // A float lies in a vector register, which no number goes into by itself.
+      let to = s.code.reg(&s.room, true, 8)
+      s.moves([to], [Lir.number(wrap(u64(bits)) & 0xFFFFFFFF)])
+      s.room.push(&made, to)
+      continue
+    }
+    s.room.push(&made, low)
+    if Leaves.is_pair(type.kind) { s.room.push(&made, Lir.number(wrap(u64(bits >> 64)))) }
+  }
+  s.set(value, made.used())
+}
+
+positional fn pair(w: &Work, value: u32, lane: u32) -> IselWide.Pair {
+  return IselWide.Pair(low = w.s.leaf(value, 2 * lane), high = w.s.leaf(value, sat(2 * lane + 1)))
+}
+
+// An operator of two operands, lane by lane.
+positional fn operator(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let value = step.results.at
+  let type = s.type_of(value)
+  let reads = Pir.reads(&s.body, step)
+  let a = reads[0] else 0
+  let b = reads[1] else 0
+  let first = s.type_of(a).kind
+  let second = s.type_of(b).kind
+  let made = stack(Lists.List(Lir.Arg))
+  for k in 0..u32(max(type.lanes, 1)) {
+    if Leaves.is_pair(type.kind) {
+      let x = w.pair(a, k)
+      let y = w.pair(b, k)
+      let found = IselWide.binary(&s, step.op, step.mode, type.kind, x, y)
+      s.room.push(&made, found.low)
+      s.room.push(&made, found.high)
+    } else if type.kind == .float32 {
+      s.room.push(&made, IselFloats.binary(&s, step.op, s.leaf(a, k), s.leaf(b, k)))
+    } else {
+      let x = s.leaf(a, k)
+      let y = s.leaf(b, k)
+      s.room.push(&made, IselWords.binary(&s, step.op, step.mode, type.kind, first, second, x, y))
+    }
+  }
+  s.set(value, made.used())
+}
+
+// A step of one operand that keeps its type, lane by lane.
+positional fn operator_of_one(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let value = step.results.at
+  let a = Pir.reads(&s.body, step)[0] else 0
+  let from = s.type_of(a).kind
+  let type = s.type_of(value)
+  let made = stack(Lists.List(Lir.Arg))
+  if step.op == .root and from == .u128 {
+    let found = IselWide.root(&s, w.pair(a, 0))
+    s.set(value, [found])
+    return
+  }
+  for k in 0..u32(max(type.lanes, 1)) {
+    if Leaves.is_pair(from) {
+      let found = IselWide.unary(&s, step.op, from, w.pair(a, k))
+      s.room.push(&made, found.low)
+      s.room.push(&made, found.high)
+    } else if from == .float32 {
+      s.room.push(&made, IselFloats.unary(&s, step.op, s.leaf(a, k)))
+    } else {
+      s.room.push(&made, IselWords.unary(&s, step.op, from, s.leaf(a, k)))
+    }
+  }
+  s.set(value, made.used())
+}
+
+positional fn comparison(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let value = step.results.at
+  let reads = Pir.reads(&s.body, step)
+  let a = reads[0] else 0
+  let b = reads[1] else 0
+  let kind = s.type_of(a).kind
+  let made = stack(Lists.List(Lir.Arg))
+  for k in 0..u32(max(s.type_of(value).lanes, 1)) {
+    if Leaves.is_pair(kind) {
+      s.room.push(&made, IselWide.compare(&s, step.op, kind.is_signed(), w.pair(a, k), w.pair(b, k)))
+    } else if kind == .float32 {
+      s.room.push(&made, IselFloats.compare(&s, step.op, s.leaf(a, k), s.leaf(b, k)))
+    } else {
+      let cond = condition_of(step.op, Leaves.has_sign(kind))
+      let ins = Lir.Ins(op = .set, cond = cond, size = Leaves.size_of(kind))
+      s.room.push(&made, s.make(ins, [s.leaf(a, k), s.leaf(b, k)]))
+    }
+  }
+  s.set(value, made.used())
+}
+
+positional fn choice(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let value = step.results.at
+  let type = s.type_of(value)
+  let reads = Pir.reads(&s.body, step)
+  let c = reads[0] else 0
+  let a = reads[1] else 0
+  let b = reads[2] else 0
+  let lanes = s.type_of(c).lanes
+  let made = stack(Lists.List(Lir.Arg))
+  let count = Leaves.count_of(type)
+  let each: u32 = if Leaves.is_pair(type.kind) then 2 else 1
+  for k in 0..count {
+    let test = w.test(c, if lanes > 1 then k / each else 0)
+    let ins = Lir.Ins(op = .select, cond = test.cond, size = test.size)
+    let out = s.new_leaf(type)
+    s.put(ins, [out], [test.a, test.b, s.leaf(a, k), s.leaf(b, k)])
+    s.room.push(&made, out)
+  }
+  s.set(value, made.used())
+}
+
+positional fn clamped(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let value = step.results.at
+  let type = s.type_of(value)
+  let reads = Pir.reads(&s.body, step)
+  let a = reads[0] else 0
+  let low = reads[1] else 0
+  let high = reads[2] else 0
+  let kind = type.kind
+  let made = stack(Lists.List(Lir.Arg))
+  for k in 0..u32(max(type.lanes, 1)) {
+    if Leaves.is_pair(kind) {
+      let first = IselWide.binary(&s, .greatest, .proved, kind, w.pair(a, k), w.pair(low, k))
+      let found = IselWide.binary(&s, .least, .proved, kind, first, w.pair(high, k))
+      s.room.push(&made, found.low)
+      s.room.push(&made, found.high)
+    } else if kind == .float32 {
+      let first = IselFloats.binary(&s, .greatest, s.leaf(a, k), s.leaf(low, k))
+      s.room.push(&made, IselFloats.binary(&s, .least, first, s.leaf(high, k)))
+    } else {
+      let x = s.leaf(a, k)
+      let first = IselWords.binary(&s, .greatest, .proved, kind, kind, kind, x, s.leaf(low, k))
+      s.room.push(&made, IselWords.binary(&s, .least, .proved, kind, kind, kind, first, s.leaf(high, k)))
+    }
+  }
+  s.set(value, made.used())
+}
+
+// One lane of a number of [from] as a number of [to], behind [made].
+positional fn turn(w: &Work, op: Pir.Op, from: Kinds.Kind, to: Kinds.Kind, a: u32, k: u32, made: &Lists.List(Lir.Arg)) {
+  let s = &w.s
+  if from == .float32 or to == .float32 {
+    let x = s.leaf(a, if Leaves.is_pair(from) then 2 * k else k)
+    let high = if Leaves.is_pair(from) then s.leaf(a, sat(2 * k + 1)) else Lir.Arg()
+    s.room.push(&made, IselFloats.converted(&s, op, from, to, x, high))
+    return
+  }
+  if Leaves.is_pair(to) {
+    if Leaves.is_pair(from) {
+      var x = w.pair(a, k)
+      if op == .narrow and from.is_signed() != to.is_signed() {
+        // Where the top bit is set: a number below 0 has none without a sign, and one above the middle none with one.
+        let ins = Lir.Ins(cond = .less)
+        let end_low = Lir.number(if from.is_signed() then 0 else greatest(u64))
+        let end_high = Lir.number(if from.is_signed() then 0 else 0x7FFFFFFFFFFFFFFF)
+        x = IselWide.Pair(
+          low = s.select(ins, x.high, Lir.number(0), end_low, x.low),
+          high = s.select(ins, x.high, Lir.number(0), end_high, x.high),
+        )
+      }
+      s.room.push(&made, x.low)
+      s.room.push(&made, x.high)
+      return
+    }
+    var x = s.leaf(a, k)
+    var kind = from
+    if op == .narrow and from.is_signed() and not to.is_signed() {
+      x = IselWords.converted(&s, .narrow, from, .u64, x)
+      kind = .u64
+    }
+    let found = IselWide.widened(&s, kind, x)
+    s.room.push(&made, found.low)
+    s.room.push(&made, found.high)
+    return
+  }
+  if Leaves.is_pair(from) {
+    let wide: Kinds.Kind = if from.is_signed() then .i64 else .u64
+    if op == .wrap {
+      s.room.push(&made, IselWords.converted(&s, .wrap, .u64, to, s.leaf(a, 2 * k)))
+      return
+    }
+    let word = IselWide.stopped_word(&s, from, w.pair(a, k))
+    s.room.push(&made, IselWords.converted(&s, op, wide, to, word))
+    return
+  }
+  s.room.push(&made, IselWords.converted(&s, op, from, to, s.leaf(a, k)))
+}
+
+positional fn conversion(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let value = step.results.at
+  let type = s.type_of(value)
+  let a = Pir.reads(&s.body, step)[0] else 0
+  let from = s.type_of(a).kind
+  let made = stack(Lists.List(Lir.Arg))
+  for k in 0..u32(max(type.lanes, 1)) { w.turn(step.op, from, type.kind, a, k, &made) }
+  s.set(value, made.used())
+}
+
+// The leaves of lane [lane] of [value], behind [to].
+positional fn lane_of(w: &Work, value: u32, lane: u32, to: &Lists.List(Lir.Arg)) {
+  let s = &w.s
+  if Leaves.is_pair(s.type_of(value).kind) {
+    s.room.push(&to, s.leaf(value, 2 * lane))
+    s.room.push(&to, s.leaf(value, sat(2 * lane + 1)))
+    return
+  }
+  s.room.push(&to, s.leaf(value, lane))
+}
+
+// A vector of lanes that lie in registers of their own, and what is taken out of one or put into it.
+positional fn shuffle(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let value = step.results.at
+  let reads = Pir.reads(&s.body, step)
+  let made = stack(Lists.List(Lir.Arg))
+  if step.op == .vector {
+    for v in reads { s.room.push_all(&made, s.leaves_of(v)) }
+  } else if step.op == .extract {
+    w.lane_of(reads[0] else 0, wrap(u32(step.number)), &made)
+  } else {
+    let a = reads[0] else 0
+    for k in 0..u32(max(s.type_of(a).lanes, 1)) {
+      if i64(k) == step.number { w.lane_of(reads[1] else 0, 0, &made) } else { w.lane_of(a, k, &made) }
+    }
+  }
+  s.set(value, made.used())
+}
+
+// Adds with a carry, and the like: a word and whether it left its type.
+positional fn carry(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let reads = Pir.reads(&s.body, step)
+  let kind = s.type_of(reads[0] else 0).kind
+  let word = s.define(step.results.at)
+  let over = s.define(wrap(step.results.at + 1))
+  let member: u8 = if step.op == .add_carry then 0 else if step.op == .subtract_borrow then 5 else 7
+  let carried = if step.op == .multiply_carry then Lir.number(0) else s.leaf(reads[2] else 0, 0)
+  let ins = Lir.Ins(
+    op = .overflows,
+    member = member,
+    signed = kind.is_signed(),
+    size = Leaves.size_of(kind),
+    clobbers = if step.op == .multiply_carry then 5 else 0,
+    clobber = if step.op == .multiply_carry then .during else .none,
+  )
+  s.put(ins, [word[0] else Lir.Arg(), over[0] else Lir.Arg()], [
+    s.leaf(reads[0] else 0, 0),
+    s.leaf(reads[1] else 0, 0),
+    carried
+  ])
+}
+
+// The word that a step reads of memory or writes there in one go: what was there is its result.
+positional fn atomic(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let reads = Pir.reads(&s.body, step)
+  let a = w.address(reads[0] else 0)
+  let disp = sat(i64(a.disp) + step.number)
+  let base = s.make(Lir.Ins(op = .address, scale = a.scale, disp = sat(i32(disp))), [a.base, a.index])
+  if step.op == .store_release {
+    let value = reads[1] else 0
+    w.keep(Address(base = base), 0, value)
+    return
+  }
+  let value = step.results.at
+  let kind = s.type_of(value).kind
+  if step.op == .load_acquire {
+    let to = s.define(value)
+    w.fetch(Address(base = base), 0, s.type_of(value), to)
+    return
+  }
+  let out = s.define(value)
+  if step.op == .stamp {
+    let counter = s.leaf(reads[1] else 0, 0)
+    let number: i64 = if counter.what == .number then wrap(counter.number) else 0
+    s.put(Lir.Ins(op = .stamp, number = number, clobbers = 7, clobber = .during), out, [base])
+    return
+  }
+  let member: u8 = match step.op {
+    exchange { 0 }
+    exchange_add { 1 }
+    exchange_and { 2 }
+    exchange_or { 3 }
+    exchange_xor { 4 }
+    else { 5 }
+  }
+  // Of the three on bits, one that nobody reads needs no loop.
+  let unread = (s.uses[value] else 0) == 0
+  let loops = member >= 2 and member <= 4 and not unread
+  let ins = Lir.Ins(
+    op = .atomic,
+    member = member,
+    size = Leaves.size_of(kind),
+    number = if unread then 1 else 0,
+    clobbers = if loops or member == 5 then 1 else 0,
+    clobber = if loops or member == 5 then .during else .none,
+  )
+  let second = if member == 5 then s.leaf(reads[2] else 0, 0) else Lir.Arg()
+  s.put(ins, out, [base, s.leaf(reads[1] else 0, 0), second])
+}
+
+positional fn frame_bytes(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let value = step.results.at
+  let number = w.buffer[value] else 0
+  let from = Lir.Arg(what = .buffer, value = number)
+  let bytes = s.code.buffers.get(number) else 0
+  s.set(value, [from])
+  if step.operands.count == 0 {
+    s.put(Lir.Ins(op = .zero_bytes), [], [from, Lir.number(bytes)])
+    return
+  }
+  let v = Pir.reads(&s.body, step)[0] else 0
+  var n = s.leaf(v, 0)
+  if n.what == .number {
+    if n.number == 0 { return }
+    n = Lir.number(min(sat(n.number + 7), u64(bytes) + 7) & ~7u64)
+  } else {
+    n = s.alu(4, 8, s.alu(0, 8, s.whole(n, s.type_of(v).kind), Lir.number(7)), Lir.number(~7u64))
+  }
+  s.put(Lir.Ins(op = .zero_bytes), [], [from, n])
+}
+
+// Gives each buffer its number before any step is chosen: the return erases those that held a secret, also one that a
+// later step of a loop makes.
+positional fn buffers(w: &Work, m: &Pir.Module, kept: [u32]) {
+  let s = &w.s
+  for at: u32 in 0..length(s.body.steps) {
+    let step = s.body.steps[at] else { break }
+    if step.op != .stack { continue }
+    let bytes: u32 = wrap(u32((clamp(step.number, 0, 1 << 30) + 15) / 16 * 16))
+    if step.number > 1 << 30 { s.refuse(.frame) }
+    let number = s.room.put(&s.code.buffers, bytes)
+    if let n = &w.buffer[step.results.at] { n = number }
+    let found = stack(Lists.List(Hidden.Range))
+    if step.shape != 0 { Hidden.ranges(&m, &s.room, step.shape, 0, &found) }
+    if found.count == 0 and not any(for one in kept { one == at }) { continue }
+    for one in found.used() {
+      let from = u32(min(one.from, 0xFFFFFF))
+      let hidden = Operations.Hidden(buffer = number, from = from, to = u32(min(one.to, 0xFFFFFF)))
+      s.room.push(&s.hidden, hidden)
+    }
+    s.room.push(&s.erased, number)
+  }
+}
+
+// ---- Control flow
+
+positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deepest bound most_calls {
+  let s = &w.s
+  let c = Pir.reads(&s.body, step)[0] else 0
+  // What a branch hands on gets registers that both ways write.
+  let first = s.leaves.count
+  for k in 0..step.results.count {
+    let _ = s.define(wrap(step.results.at + k))
+  }
+  var inner = at
+  inner.targets = Spans.since(at = first, end = s.leaves.count)
+  let test = w.test(c, 0)
+  let done = s.code.label()
+  s.code.compare(&s.room, test.size, test.a, test.b)
+  let no = Notes.other(test.cond)
+  if step.other == 0 {
+    s.code.jump_if(&s.room, no, done)
+    w.region(m, step.region, inner)
+    s.code.bind(&s.room, done)
+    return
+  }
+  let other = s.code.label()
+  s.code.jump_if(&s.room, no, other)
+  w.region(m, step.region, inner)
+  if step.answers == .apart {
+    s.code.bind(&s.room, done)
+    let was = s.code.cold
+    s.code.cold = true
+    s.code.bind(&s.room, other)
+    w.region(m, step.other, inner)
+    s.code.jump(&s.room, done)
+    s.code.cold = was
+    return
+  }
+  s.code.jump(&s.room, done)
+  s.code.bind(&s.room, other)
+  w.region(m, step.other, inner)
+  s.code.bind(&s.room, done)
+}
+
+// A step of many ways asks for one number after the other.
+positional fn ways(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deepest bound most_calls {
+  let s = &w.s
+  let k = Pir.reads(&s.body, step)[0] else 0
+  let kind = s.type_of(k).kind
+  let first = s.leaves.count
+  for j in 0..step.results.count { let _ = s.define(wrap(step.results.at + j)) }
+  var inner = at
+  inner.targets = Spans.since(at = first, end = s.leaves.count)
+  let list = step.extra.of(s.body.numbers) else []
+  let done = s.code.label()
+  var region = step.region
+  var nth: u32 = 0
+  while region != 0 bound length(s.body.regions) {
+    let own = s.body.regions[region] else { break }
+    let next = s.code.label()
+    if own.beside != 0 or region != step.other {
+      // All numbers that lead here, one comparison for each.
+      let here = s.code.label()
+      for j in 0..length(list) {
+        if (list[j] else 0) != nth { continue }
+        s.code.compare(&s.room, Leaves.size_of(kind), s.leaf(k, 0), Lir.number(j))
+        s.code.jump_if(&s.room, .equal, here)
+      }
+      s.code.jump(&s.room, next)
+      s.code.bind(&s.room, here)
+    }
+    w.region(m, region, inner)
+    s.code.jump(&s.room, done)
+    s.code.bind(&s.room, next)
+    region = Pir.next_region(step, region, own)
+    nth = wrap(nth + 1)
+  }
+  s.code.bind(&s.room, done)
+}
+
+positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bound most_calls {
+  let s = &w.s
+  let body = s.body.regions[step.region] else { return }
+  let indexed = step.traits & .indexed == .indexed
+  let skip: u32 = if indexed then 1 else 0
+  let to = stack(Lists.List(Lir.Arg))
+  let from = stack(Lists.List(Lir.Arg))
+  let targets = stack(Lists.List(Lir.Arg))
+  let reads = Pir.reads(&s.body, step)
+  for k in 0..step.results.count {
+    let param = wrap(body.params.at + skip + k)
+    let made = s.define(param)
+    s.room.push_all(&to, made)
+    s.room.push_all(&targets, made)
+    s.room.push_all(&from, s.leaves_of(reads[k] else 0))
+  }
+  let bound: u32 = wrap(u32(step.number))
+  var at = End(bound = bound, counts = bound != 0 and step.traits & .ends != .ends)
+  if indexed {
+    let made = s.define(body.params.at)
+    at.counter = made[0] else Lir.Arg()
+  } else if at.counts {
+    at.counter = s.code.word(&s.room)
+  }
+  if at.counter.what != .none {
+    s.room.push(&to, at.counter)
+    s.room.push(&from, Lir.number(0))
+  }
+  s.moves(to.used(), from.used())
+  let first = s.leaves.count
+  s.room.push_all(&s.leaves, targets.used())
+  at.targets = Spans.since(at = first, end = s.leaves.count)
+  // What leaving the loop gives is what it carries.
+  for k in 0..step.results.count {
+    let param = wrap(body.params.at + skip + k)
+    s.set(wrap(step.results.at + k), s.leaves_of(param))
+  }
+  at.head = s.code.label()
+  let number = s.code.open_loop(&s.room)
+  let _ = s.code.add(&s.room, Lir.Ins(op = .label, label = at.head, number = i64(step.number)), [], [])
+  w.region(m, step.region, at)
+  s.code.close_loop(number)
+}
+
+// Ends a turn of a loop.
+positional fn turn_over(w: &Work, step: Pir.Step, at: End) {
+  let s = &w.s
+  let reads = Pir.reads(&s.body, step)
+  let asks = step.traits & .optional == .optional
+  let carried = if asks then sat(length(reads) - 1) else length(reads)
+  let from = stack(Lists.List(Lir.Arg))
+  for k in 0..carried { s.room.push_all(&from, s.leaves_of(reads[k] else 0)) }
+  var cond: Notes.Condition = .unequal
+  if asks {
+    let test = w.test(reads[carried] else 0, 0)
+    s.code.compare(&s.room, test.size, test.a, test.b)
+    cond = test.cond
+  }
+  let to = stack(Lists.List(Lir.Arg))
+  s.room.push_all(&to, at.targets.of(s.leaves.used()) else [])
+  // The values move and the counter counts without the flags, which still hold the answer behind both.
+  s.moves(to.used(), from.used())
+  if at.counter.what != .none {
+    s.put(Lir.Ins(op = .step, number = 1), [at.counter], [at.counter])
+  }
+  if at.counts {
+    let exit = s.code.label()
+    if asks { s.code.jump_if(&s.room, Notes.other(cond), exit) }
+    s.code.compare(&s.room, 4, at.counter, Lir.number(at.bound))
+    s.code.jump_if(&s.room, .unequal, at.head)
+    s.code.bind(&s.room, exit)
+  } else if asks {
+    s.code.jump_if(&s.room, cond, at.head)
+  } else {
+    s.code.jump(&s.room, at.head)
+  }
+}
+
+positional fn hand_on(w: &Work, step: Pir.Step, at: End) {
+  let s = &w.s
+  let from = stack(Lists.List(Lir.Arg))
+  for v in Pir.reads(&s.body, step) { s.room.push_all(&from, s.leaves_of(v)) }
+  let to = stack(Lists.List(Lir.Arg))
+  s.room.push_all(&to, at.targets.of(s.leaves.used()) else [])
+  s.moves(to.used(), from.used())
+}
+
+positional fn region(w: &Work, m: &Pir.Module, number: u32, at: End) depth deepest bound most_calls {
+  let own = w.s.body.regions[number] else { return }
+  var k = own.first
+  while k < own.end bound length(w.s.body.steps) {
+    w.instruction(m, k, at)
+    k = Pir.after(&w.s.body, k)
+  }
+}
+
+// ---- Steps
+
+positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth deepest bound most_calls {
+  let s = &w.s
+  let step = s.body.steps[place] else { return }
+  let op = step.op
+  let value = step.results.at
+  if step.mark != 0 { s.code.statement = step.mark }
+  if IselLanes.step(&s, step) { return }
+  let reads = Pir.reads(&s.body, step)
+  let a = reads[0] else 0
+  let b = reads[1] else 0
+  if op == .constant {
+    w.constant(step)
+  } else if Pir.is_comparison(op) {
+    if w.can_wait(value, step) and w.read_by_a_test(value) {
+      if let n = &w.by[value] { n = wrap(place + 1) }
+    } else {
+      w.comparison(step)
+    }
+  } else if Pir.is_binary(op) and op != .multiply_wide and op != .multiply_carryless and not Pir.has_carry(op) {
+    w.operator(step)
+  } else if op == .deposit or op == .gather or op == .checksum {
+    let kind = s.type_of(value).kind
+    let x = s.leaf(a, 0)
+    let y = s.leaf(b, 0)
+    s.set(value, [IselWords.binary(&s, op, .proved, kind, kind, kind, x, y)])
+  } else if op == .negate or op == .absolute or op == .complement or op == .count_ones or op == .leading_zeros
+      or op == .trailing_zeros or op == .swap_bytes or op == .root or op == .whole_root {
+    w.operator_of_one(step)
+  } else if op == .convert or op == .round or op == .floor or op == .narrow or op == .wrap or op == .raw {
+    w.conversion(step)
+  } else if op == .select {
+    w.choice(step)
+  } else if op == .clamp {
+    w.clamped(step)
+  } else if op == .prove {
+    s.set(value, s.leaves_of(a))
+  } else if op == .vector or op == .extract or op == .insert {
+    w.shuffle(step)
+  } else if Pir.has_carry(op) {
+    w.carry(step)
+  } else if op == .multiply_wide or op == .multiply_carryless {
+    let made = s.define(value)
+    let kind = s.type_of(a).kind
+    let ins = Lir.Ins(
+      op = if op == .multiply_wide then .wide else .carryless,
+      signed = kind.is_signed(),
+      clobbers = if op == .multiply_wide then 5 else 0,
+      clobber = if op == .multiply_wide then .during else .none,
+    )
+    s.put(ins, made, [s.leaf(a, 0), s.leaf(b, 0)])
+  } else if op == .offset or op == .index {
+    w.reach(step)
+  } else if op == .load {
+    let type = s.type_of(value)
+    let to = s.define(value)
+    w.fetch(w.address(a), step.number, type, to)
+  } else if op == .store {
+    w.keep(w.address(b), step.number, a)
+  } else if op == .lookup {
+    w.lookup(m, step)
+  } else if op == .address {
+    IselCalls.address(&s, m, step)
+  } else if op == .stack {
+    w.frame_bytes(step)
+  } else if op == .disjoint {
+    let kinds = s.alu(0, 8, s.leaf(a, 0), s.leaf(b, 0))
+    let first = s.make(Lir.Ins(op = .set, cond = .below_or_equal), [kinds, s.leaf(reads[2] else 0, 0)])
+    let ends = s.alu(0, 8, s.leaf(reads[2] else 0, 0), s.leaf(reads[3] else 0, 0))
+    let second = s.make(Lir.Ins(op = .set, cond = .below_or_equal), [ends, s.leaf(a, 0)])
+    s.set(value, [s.alu(1, 4, first, second)])
+  } else if op.within(.exchange, .exchange_if) {
+    w.atomic(step)
+  } else if op == .keep_stores or op == .nothing {
+    return
+  } else if op == .erase {
+    IselCalls.erase(&s, s.leaf(a, 0), s.leaf(b, 0))
+  } else if op == .reveal {
+    IselCalls.reveal(&s, value, a)
+  } else if op == .pause {
+    s.put(Lir.Ins(op = .pause), [], [])
+  } else if op == .fault {
+    let x = w.address(a)
+    s.put(Lir.Ins(op = .fault, scale = x.scale, disp = x.disp), [], [x.base, x.index])
+  } else if op == .enabled_state {
+    let made = s.define(value)
+    s.put(Lir.Ins(op = .xcr0, clobbers = 7, clobber = .during), made, [])
+  } else if op == .call {
+    IselCalls.call_step(&s, m, step)
+  } else if op == .call_pointer {
+    IselCalls.call_pointer(&s, step)
+  } else if op == .split {
+    IselCalls.split(&s, m, step)
+  } else if op == .leave {
+    IselCalls.leave(&s, step)
+  } else if op == .branch {
+    w.branch(m, step, at)
+  } else if op == .switch {
+    w.ways(m, step, at)
+  } else if op == .loop {
+    w.repeat(m, step)
+  } else if op == .yield {
+    w.hand_on(step, at)
+  } else if op == .next {
+    w.turn_over(step, at)
+  } else if op == .hash_values or op == .rank or op == .amount {
+    // These are of types that are left open, which no function that is made has.
+    s.refuse(.kind)
+  } else {
+    s.refuse(.shader)
+  }
+}
+
+// Whether what reads [value] is a branch, the end of a loop or a choice, which can make the comparison themselves.
+positional fn read_by_a_test(w: &Work, value: u32) -> bool { return (w.tests[value] else 0) != 0 }
+
+positional fn lookup(w: &Work, m: &Pir.Module, step: Pir.Step) {
+  let s = &w.s
+  let value = step.results.at
+  let type = s.type_of(value)
+  let entry = s.names[step.symbol] else Selection.Entry()
+  let table = m.tables.get(entry.row) else Pir.Table()
+  let each = table.type.kind.bytes() * u32(table.type.lanes)
+  let bytes = sat(u32(u64(table.count) * each))
+  let from = Leaves.address_of(s.named(.table, Pir.text(of = &m, symbol = step.symbol), bytes), 0)
+  let i = Pir.reads(&s.body, step)[0] else 0
+  var index = s.whole(s.leaf(i, 0), s.type_of(i).kind)
+  var scale: u8 = 1
+  if each == 2 or each == 4 or each == 8 {
+    scale = u8(each)
+  } else if each != 1 {
+    index = s.make(Lir.Ins(op = .multiply), [index, Lir.number(each)])
+  }
+  let to = s.define(value)
+  w.fetch(Address(base = from, index = index, scale = scale), 0, type, to)
+}
+
+/// Chooses the instructions of the function that [w] shows in [Leaves.Work.body]. [kept] are the steps that make a
+/// buffer which a secret may come to though no type says so.
+export positional fn choose(w: &Work, m: &Pir.Module, kept: [u32]) {
+  w.survey()
+  if w.s.room.short {
+    w.s.refuse(.room)
+    return
+  }
+  let s = &w.s
+  let spans: &[Spans.Span] = s.room.zeros(length(s.body.values))
+  s.spans = spans
+  w.tests = s.room.zeros(length(s.body.values))
+  if s.room.short {
+    s.refuse(.room)
+    return
+  }
+  for at in 0..length(s.body.steps) {
+    let step = s.body.steps[at] else { break }
+    let reads = Pir.reads(&s.body, step)
+    let asked: u64 = if step.op == .branch or step.op == .select then 0
+        else if step.op == .next and step.traits & .optional == .optional then sat(length(reads) - 1)
+        else greatest(u64)
+    if let v = reads[asked] { if let n = &w.tests[v] { n = 1 } }
+  }
+  w.buffers(m, kept)
+  IselCalls.parameters(&s)
+  w.region(m, 0, End())
+  if s.room.short { s.refuse(.room) }
+}

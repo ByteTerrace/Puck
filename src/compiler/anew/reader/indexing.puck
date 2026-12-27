@@ -48,16 +48,25 @@ export positional fn first_of(c: &Writing.Writer, all: Shown) -> u32 {
   return d.pure(step, stack([all.address, d.number(c.s.plain(.u64), 0)]))
 }
 
-/// The number that [node] gives as an index or an end, or [nowhere] if it is none, which is told.
-export positional fn index(
-  c: &Writing.Writer,
-  node: u32,
-  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
-) -> u32 {
-  let long = c.s.plain(.u64)
+export positional fn no_elements(c: &Writing.Writer, node: u32, type: [u8]) {
+  c.s.tell(.T020, node, "A value of type `{a}` has no elements", type, "")
+}
+
+// ---- An index
+
+/// Begins an index, before it is read, and returns what stood around.
+export positional fn begins_index(c: &Writing.Writer) -> Writing.Sense {
   let sense = c.sense
+  let long = c.s.plain(.u64)
   c.sense = Writing.Sense(meets = true, is_free = true, ends = long)
-  let found = Settling.asked(&c, Settling.settled(&c, Settling.value(&c, node, 0, read), long, node, read), node)
+  return sense
+}
+
+/// The number that the index [node] gave as [given], or [nowhere]. [sense] is what [begins_index] gave.
+export positional fn index(c: &Writing.Writer, sense: Writing.Sense, given: Writing.Found, node: u32) -> u32 {
+  let long = c.s.plain(.u64)
+  let own = Settling.value(&c, given, node)
+  let found = Settling.asked(&c, Settling.settled(&c, own, long, node), node)
   c.sense = sense
   if found.is == .broken { return nowhere }
   if found.is == .exact {
@@ -75,24 +84,26 @@ export positional fn index(
   return nowhere
 }
 
-/// `v[i]`: an element, a row, a lane, or the member of a population.
-export positional fn element(
-  c: &Writing.Writer,
-  node: u32,
-  want: u32,
-  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
-) -> Writing.Found {
+/// The enum or the number type whose values the index of an element of [found] is one of, or 0 for a number.
+export positional fn counted_by(c: &Writing.Writer, found: Writing.Found) -> u32 {
+  if found.is == .broken { return 0 }
+  if found.is == .constant { return Constants.by_of(&c, found) }
+  let is = c.s.row(found.type).is
+  if is.form == .population { return Typing.names_of(&c.s, found.type) }
+  return (if is.form == .array then c.s.types_in(is.given)[0] else 0) else 0
+}
+
+/// The element of [given], which the first part of [node] gave, at [which]: what [index] made of the second part, or
+/// that part as a value of [counted_by].
+export positional fn element(c: &Writing.Writer, node: u32, given: Writing.Found, which: u32) -> Writing.Found {
   let base = c.s.first(node)
   let at = c.s.part(node, 1)
-  let found = Written.lanes_made(&c, read(c = &c, node = base, want = Dotting.due_in_lanes(&c, base, want)), read)
-  if found.is == .broken {
-    let _ = read(c = &c, node = at, want = 0)
-    return found
-  }
-  if found.is == .constant { return Constants.element(&c, found, node, looked_up(&c, found, at, read)) }
+  let found = given
+  if found.is == .broken { return found }
+  if found.is == .constant { return Constants.element(&c, found, node, which) }
   let is = c.s.row(found.type).is
-  if is.form == .population { return Dotting.member_named(&c, found, node, read) }
-  if is.form == .plain and is.lanes > 1 { return lane_named(&c, Settling.load(&c, found, base), node, read) }
+  if is.form == .population { return Dotting.member_named(&c, found, node, which) }
+  if is.form == .plain and is.lanes > 1 { return lane_named(&c, Settling.load(&c, found, base), node, which) }
   let all = shown(&c, found, base)
   if not all.is_there {
     if found.is == .exact or found.is == .waiting {
@@ -105,7 +116,6 @@ export positional fn element(
   let d = &c.draft
   // The row of a table can have an element for each variant of an enum. Every one of these has one.
   let by = (if is.form == .array then c.s.types_in(is.given)[0] else 0) else 0
-  let which = if by == 0 then index(&c, at, read) else Settling.placed(&c, at, by, read)
   if which == nowhere { return c.broken() }
   let nth = if by == 0 then which else d.pure(Core.Step(op = .raw, type = c.s.plain(.u64)), stack([which]))
   if by == 0 { let _ = d.check(.within, stack([nth, all.count]), found.type, at, c.fails) }
@@ -113,31 +123,10 @@ export positional fn element(
   return Settling.place(&c, there, all.of, all.writes)
 }
 
-/// The number of the element of the table [found] that [node] says: a number, or a variant if an enum has the length.
-export positional fn looked_up(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  node: u32,
-  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
-) -> u32 {
-  let by = Constants.by_of(&c, found)
-  if by == 0 { return index(&c, node, read) }
-  return Settling.placed(&c, node, by, read)
-}
-
-export positional fn no_elements(c: &Writing.Writer, node: u32, type: [u8]) {
-  c.s.tell(.T020, node, "A value of type `{a}` has no elements", type, "")
-}
-
-export positional fn lane_named(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  node: u32,
-  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
-) -> Writing.Found {
+/// The lane [nth] of the vector [found], as the index in [node] names it.
+export positional fn lane_named(c: &Writing.Writer, found: Writing.Found, node: u32, nth: u32) -> Writing.Found {
   if found.is != .value { return c.broken() }
   let at = c.s.part(node, 1)
-  let nth = index(&c, at, read)
   if nth == nowhere { return c.broken() }
   let d = &c.draft
   let lanes = Operators.lanes_of(&c, found.type)
@@ -150,14 +139,10 @@ export positional fn lane_named(
   return Settling.part_of(&c, found, made, single)
 }
 
-/// `v[a..b]`: a part of a view.
-export positional fn slice(
-  c: &Writing.Writer,
-  node: u32,
-  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
-) -> Writing.Found {
+/// The slice [node] of [found], which its first part gave. [from] and [to] are what [index] made of its ends, or
+/// [nowhere] for one that is not written.
+export positional fn slice(c: &Writing.Writer, node: u32, found: Writing.Found, from: u32, to: u32) -> Writing.Found {
   let base = c.s.first(node)
-  let found = read(c = &c, node = base, want = 0)
   if found.is == .broken { return found }
   let own = if found.is == .constant then Constants.value_of(&c, found, base) else found
   let all = shown(&c, own, base)
@@ -170,8 +155,8 @@ export positional fn slice(
   let one = c.s.part(node, 1)
   let two = c.s.part(node, 2)
   let is_whole = one == nowhere
-  let start = if is_whole then d.number(long, 0) else index(&c, one, read)
-  let last = if two == nowhere then all.count else index(&c, two, read)
+  let start = if is_whole then d.number(long, 0) else from
+  let last = if two == nowhere then all.count else to
   if start == nowhere or last == nowhere { return c.broken() }
   let sign = c.s.tree.tokens.text(sat(c.s.tree.node(two).first - 1))
   let is_inclusive = two != nowhere and sign == "..="

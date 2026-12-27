@@ -12,6 +12,10 @@
 ///
 /// A function is walked alone, and all that is found lies in the memory of its [Proof.Knowledge]: any number of
 /// functions can be walked at once, each with its own.
+///
+/// **What is learned here, and why it is so:**
+/// - [walk]: what a function asks of a call holds, since every caller proves it or takes its `else`.
+/// - [step] on `assume` and `trust`: whoever wrote the step, or had the state before, answers for it.
 module Prover
 import Bounding
 import Bounds

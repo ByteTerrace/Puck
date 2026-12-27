@@ -1,0 +1,230 @@
+/// `let` and `var`: what a name stands for, once its value was read, and the halves around an `else` behind that.
+///
+/// It costs one step, and one for each atom of a value that is split.
+module Bindings
+import Core
+import Dispatching
+import Draft
+import Operators
+import Referring
+import Rooms
+import Settling
+import Types
+import Typing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// What stands between the halves of a binding with an `else`.
+export struct Try { at: u32 = nowhere fails: u32 = nowhere }
+
+/// Declares `var people: [T; many] in ..` of the node [node], whose type [people] is.
+export positional fn population(c: &Writing.Writer, node: u32, people: u32) {
+  let d = &c.draft
+  let is_right = c.s.is_known(people) and Rooms.can_be_local(&c, people, node)
+  let at = d.work(Core.Step(op = .stack, type = d.place_type(if is_right then people else c.s.desk.unknown, true)), [])
+  if is_right { let _ = d.put(Core.Step(op = .begin, flags = .made, type = people), stack([at])) }
+  let own = Draft.Local(
+    node = node,
+    type = if is_right then people else c.s.desk.unknown,
+    stands = if is_right then .place else .nothing,
+    value = at,
+    writes = true,
+  )
+  let _ = Referring.declare(&c, own, sat(c.s.tree.node(node).first + 1))
+}
+
+/// Declares a name without a value, of the type [type] if one is said.
+export positional fn unset(c: &Writing.Writer, node: u32, type: u32) {
+  let token = sat(c.s.tree.node(node).first + 1)
+  if type == 0 {
+    c.s.tell(
+      .A008,
+      node,
+      "Binding `{a}` needs a type or an initial value\nhelp: Give it a value when you declare it.",
+      c.s.tree.tokens.text(token),
+      "",
+    )
+  }
+  let own = Draft.Local(node = node, type = if type == 0 then c.s.desk.unknown else type, stands = .value, changes = true)
+  let _ = Referring.declare(&c, own, token)
+}
+
+/// Begins the construct in which a value with an `else` is read.
+export positional fn tries(c: &Writing.Writer, node: u32) -> Try {
+  let fails = c.fails
+  let at = c.draft.begin_way(Core.Step(op = .attempt, node = node), [])
+  let _ = c.draft.enter(at)
+  c.fails = at
+  return Try(at = at, fails = fails)
+}
+
+/// Behind the value [found]: the `else` begins.
+export positional fn turns(c: &Writing.Writer, t: Try, found: Writing.Found) {
+  let d = &c.draft
+  c.fails = t.fails
+  d.leave(t.at, stack([if found.is == .value or found.is == .place then found.value else nowhere]))
+  d.end()
+  let _ = d.enter(t.at)
+}
+
+/// Behind the `else` [other] of the value at [part], which is [found]. Returns what the name is given.
+export positional fn ends(c: &Writing.Writer, t: Try, part: u32, other: u32, found: Writing.Found) -> Writing.Found {
+  let d = &c.draft
+  if not d.is_dead {
+    // It is told where something in the construct leads here.
+    if let own = &d.steps.used()[t.at] { own.number = other }
+    d.is_dead = true
+  }
+  d.end()
+  let _ = d.close(t.at, stack([c.s.desk.unknown]))
+  Settling.surely(&c, t.at, part)
+  var own = found
+  // Nothing of the `else` lies between the place and whoever reads it.
+  if own.is == .place { own.written = sat(d.writes + 1) }
+  return own
+}
+
+/// The value [at], which was stored as the type [type] has it, or what is broken.
+export positional fn as_stored(c: &Writing.Writer, at: u32, type: u32) -> Writing.Found {
+  return if at == nowhere then Writing.Found(is = .broken, type = type) else Operators.value(&c, at, type)
+}
+
+// Asks that the whole number [found] lies in its own type, if it may not.
+positional fn in_own(c: &Writing.Writer, found: Writing.Found, node: u32) {
+  if found.is != .value or not c.draft.is_loose(found.value) or not Operators.kind_of(&c, found.type).is_integer() {
+    return
+  }
+  Operators.fits(&c, found.value, Operators.bare(&c, found.type), node)
+}
+
+/// Gives the name at [token] to [own], which is no constant and waits for nothing, of the type [type] if one is said.
+/// [part] is where the value stands, and [is_sum] whether that is made by nothing but `+`, `-` and `*`.
+export positional fn names(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  type: u32,
+  node: u32,
+  part: u32,
+  token: u32,
+  changes: bool,
+  is_sum: bool,
+) {
+  let d = &c.draft
+  var local = Draft.Local(node = node, type = type, stands = .value, changes = changes)
+  var own = found
+  if own.is == .broken {
+    local.type = if type == 0 then c.s.desk.unknown else type
+    local.value = nowhere
+    local.stands = if type == 0 then .nothing else .value
+    if type != 0 { local.value = d.unknown_value(type) }
+    let _ = Referring.declare(&c, local, token)
+    return
+  }
+  if own.is == .nothing {
+    Operators.mismatch(&c, own, 0, part)
+    local.stands = .nothing
+    let _ = Referring.declare(&c, local, token)
+    return
+  }
+  // Something in memory goes by where it lies, if the source asks for that or if no value of it can be made.
+  let is_borrowed = c.s.kind(part) == .Unary and c.s.own(part) == "&"
+  let is_made = own.is == .place and own.is_made
+  let stays = own.is == .place
+      and c.s.row(own.type).is.form != .array
+      and c.s.row(own.type).traits & .in_place != .none
+  if own.is == .place and (is_borrowed or is_made or stays) {
+    if changes {
+      c.s.tell(
+        .T026,
+        node,
+        "A binding of type `{a}` must keep the same place",
+        c.s.kept.joined(["&", Typing.told(&c.s, own.type)]),
+        "",
+      )
+    }
+    local.stands = .place
+    local.type = own.type
+    local.value = own.value
+    // Without a `&` it is only read, as the value that it stands for would be.
+    local.writes = own.writes and (is_borrowed or is_made)
+    local.changes = false
+    let _ = Referring.declare(&c, local, token)
+    return
+  }
+  own = Settling.load(&c, own, part)
+  if changes and own.is == .value and c.s.row(own.type).traits & .entries != .none {
+    Dispatching.no_value(&c, part)
+    own = c.broken()
+  }
+  if own.is != .broken and type == 0 { own = Settling.named_value(&c, own, part) }
+  if own.is == .broken {
+    local.stands = .nothing
+    local.type = c.s.desk.unknown
+    let _ = Referring.declare(&c, local, token)
+    return
+  }
+  if type == 0 {
+    local.type = own.type
+    local.is_cut = own.is_cut
+    // A name that stays stands for the number itself, however great, if that is a sum of one type. A variable is a
+    // place, which has to hold it, and any other of its type.
+    if changes or own.is_mixed or not is_sum { in_own(&c, own, part) }
+    if changes and Operators.kind_of(&c, own.type) != .none { local.type = Operators.bare(&c, own.type) }
+  }
+  local.value = own.value
+  if type != 0 and own.is == .value { d.says_type(own.value) }
+  let at = Referring.declare(&c, local, token)
+  d.call_value(own.value, (d.locals.get(at) else Draft.Local()).name)
+}
+
+/// `let (a, b) = e`: a name for each lane of the vector [found], or for each member of a struct. [part] is where it
+/// stands, and [bindings] where the names do.
+export positional fn splits(
+  c: &Writing.Writer,
+  found: Writing.Found,
+  bindings: u32,
+  part: u32,
+  changes: bool,
+) {
+  let d = &c.draft
+  var own = found
+  let is = c.s.row(own.type).is
+  let count = c.s.count(bindings)
+  let lanes = Operators.lanes_of(&c, own.type)
+  let parts = c.s.parts(own.type)
+  let has = if is.form == .record then u32(min(length(parts), 1 << 20)) else lanes
+  var is_right = own.is == .value and has > 1 and has == count
+  if own.is != .broken and not is_right {
+    c.s.tell(
+      .T004,
+      bindings,
+      "`{a}` cannot be split into several values\nhelp: Use one name, or give one value per name.\nplaceholder: {b}",
+      if own.is == .value then Typing.told(&c.s, own.type) else "a number",
+      c.s.word(bindings, 1),
+    )
+  }
+  if is_right and is.form == .plain {
+    own = Settling.named_value(&c, own, part)
+    is_right = own.is == .value
+  }
+  for k in 0..count {
+    let one = c.s.part(bindings, k)
+    let token = c.s.tree.node(one).first
+    if c.s.tree.tokens.text(token) == "_" { continue }
+    var local = Draft.Local(node = one, type = c.s.desk.unknown, stands = .nothing, changes = changes)
+    if is_right {
+      local.stands = .value
+      if is.form == .record {
+        local.type = (parts[k] else Types.Part()).type
+        local.value = d.part(own.value, k, local.type)
+      } else {
+        let lane = Settling.lane(&c, own, k)
+        if changes { in_own(&c, lane, part) }
+        local.type = lane.type
+        local.value = lane.value
+      }
+    }
+    let _ = Referring.declare(&c, local, token)
+  }
+}

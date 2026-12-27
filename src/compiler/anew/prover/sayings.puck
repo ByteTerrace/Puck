@@ -1,5 +1,8 @@
 /// What the clauses of a function say in the numbers of the code here: of a call, of the function itself and of what it
 /// gives back. A clause has at most four names, so each question is a handful of look-ups.
+///
+/// **What is learned here, and why it is so:**
+/// - [claimed]: a callee proves what it says of its result at every `return`; of none it says nothing.
 module Sayings
 import Bounding
 import Bounds

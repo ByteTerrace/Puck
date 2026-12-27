@@ -1,5 +1,10 @@
 /// What follows where a truth value is so, or is not: comparisons of numbers, what joins them, and which way of a
 /// construct alone can have given it. Each condition is a handful of facts, each one a proof at most.
+///
+/// **What is learned here, and why it is so:**
+/// - [holds]: in the region behind a condition it is so, or the walk would not be there.
+/// - [chosen]: an arm runs for its numbers alone, and the last one for those that no other has.
+/// - [from_ways]: a truth value that one way alone can have given says that it was taken.
 module Premises
 import Bounds
 import Core

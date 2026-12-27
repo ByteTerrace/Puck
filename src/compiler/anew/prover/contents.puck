@@ -14,6 +14,9 @@
 ///
 /// What lies at a spot is asked at every load: each row leads to the one before it of the same spot. A write looks at
 /// all rows that hold, of which a function has some hundred.
+///
+/// **What is learned here, and why it is so:**
+/// - [hold]: what was read or written at a spot lies there until something that can meet it is written.
 module Contents
 import Core
 import Lists

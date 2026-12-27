@@ -196,7 +196,7 @@ positional fn call_block(w: &Walk, types: &Types.Table, m: &Modules.Module, at: 
 }
 
 // Holds the members of a struct that the source puts together to their types.
-positional fn made(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) {
+positional fn members_made(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) {
   let row = types.row(step.type)
   if step.op == .make and (step.flags & .fresh == .none or row.is.form != .record) { return }
   let allowed = SecretShapes.declared(&types, step.type, w.given)
@@ -249,9 +249,9 @@ positional fn look(w: &Walk, types: &Types.Table, m: &Modules.Module, at: u32, o
       // The end of a slice is how many elements it shows, and that all may know.
       let is = types.row(step.type).is
       if is.form == .view and hidden(&w, step, 1) { find(&w, at, .address) }
-      made(&w, &types, at, step)
+      members_made(&w, &types, at, step)
     }
-    variant { made(&w, &types, at, step) }
+    variant { members_made(&w, &types, at, step) }
     pack {
       if any_hidden(&w, step) or shows(&w, step, 1) != 0 { find(&w, at, .timing) }
     }

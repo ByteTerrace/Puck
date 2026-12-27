@@ -15,7 +15,6 @@ import Core
 import Interpreter
 import Lists
 import Lowered
-import Lowering
 import Modules
 import Pages
 import Supplies

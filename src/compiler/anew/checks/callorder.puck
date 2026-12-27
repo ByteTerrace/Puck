@@ -109,7 +109,7 @@ export positional fn sort(of: &Order, m: &Modules.Module, from: &Memory.Source) 
       let nth = next[at] else 0
       if nth < length(all) {
         next[at] = sat(nth + 1) else { return false }
-        let to = all[nth] else { continue }
+        let to = all[nth]
         if (met[to] else 0) == 0 {
           path[deep] = at else { return false }
           wrap(deep += 1)

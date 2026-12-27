@@ -40,6 +40,7 @@ export struct Work {
   vexed: bool                  /// Whether vectors of 32 bytes are used.
   differs: bool                /// Whether the other target gets other code.
   erased: Lists.List(u32)      /// The buffers that zeros go over before the function returns.
+  hidden: Lists.List(Operations.Hidden)  /// The secret bytes of the buffers, as their types declare them.
 }
 
 /// Says why there is no code.
@@ -135,7 +136,18 @@ export positional fn address_of(symbol: u32, past: i32) -> Lir.Arg {
 export positional fn make(s: &Work, ins: Lir.Ins, uses: [Lir.Arg]) -> Lir.Arg {
   let made = s.code.word(&s.room)
   let _ = s.code.add(&s.room, ins, [made], uses)
+  // Where the first operand ends here, its register saves a copy.
+  if let first = uses[0] { s.alike(made, first) }
   return made
+}
+
+/// Says that a copy is saved if [a] and [b] share a register.
+export positional fn alike(s: &Work, a: Lir.Arg, b: Lir.Arg) {
+  if a.what != .value or b.what != .value { return }
+  let x: u32 = a.value
+  let y: u32 = b.value
+  if let one = &s.code.regs.used()[x] { if one.like == 0 { one.like = wrap(y + 1) } }
+  if let one = &s.code.regs.used()[y] { if one.like == 0 { one.like = wrap(x + 1) } }
 }
 
 /// The same for a vector register of [bytes].
@@ -153,6 +165,7 @@ export positional fn put(s: &Work, ins: Lir.Ins, defs: [Lir.Arg], uses: [Lir.Arg
 /// Gives each of [to] the value at the same place of [from], all at once.
 export positional fn moves(s: &Work, to: [Lir.Arg], from: [Lir.Arg]) {
   if length(to) == 0 { return }
+  for k in 0..length(to) { s.alike(to[k] else Lir.Arg(), from[k] else Lir.Arg()) }
   s.put(Lir.Ins(op = .moves), to, from)
 }
 

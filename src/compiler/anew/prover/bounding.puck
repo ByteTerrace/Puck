@@ -1,5 +1,10 @@
 /// Whether a number is proved to lie between two ends, also where an end is a number that a declaration leaves open,
 /// and what is learned where it does. Each question is one proof or two ([Relations.Relations.proves]).
+///
+/// **What is learned here, and why it is so:**
+/// - [between_ends]: a number of a type whose ends are left open lies between them, as every number of a type does.
+/// - [learned_gap]: it takes only a difference that a proof found or that every way showed.
+/// - [amount_atom]: a number that a type takes is made as the type says, so it is beside its parts as that says.
 module Bounding
 import Bounds
 import Contents

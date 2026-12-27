@@ -21,89 +21,12 @@ import Written
 
 const nowhere: u32 = Writing.nowhere
 
-/// What `x.name` gives: a member, a lane, a variant of an enum, or what another module has by that name.
-export positional fn selected(
-  c: &Writing.Writer,
-  node: u32,
-  want: u32,
-  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
-) -> Writing.Found {
-  let base = c.s.first(node)
-  if c.s.kind(base) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere and not Referring.is_state(&c, base) {
-    let word = c.s.word(base, 0)
-    let what = c.s.meaning(c.s.name(base, 0))
-    if word == "old" and what.means == .nothing { return earlier(&c, node) }
-    if what.means == .type or what.means == .kind { return of_type(&c, node, what, read) }
-    if what.means == .nothing or what.means == .module { return of_module(&c, node) }
-  }
-  // `Lists.Sort.food` names the variant of an enum of another module.
-  if c.s.kind(base) == .Select and c.s.kind(c.s.first(base)) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere {
-    let there = Typing.meant(&c.s, base, 3)
-    if there.means == .type {
-      let m = &c.s.home_of(there.home)[0] else { return c.broken() }
-      let type = (m.declared.get(there.at) else Modules.Declared()).type
-      return Building.variant(&c, node, nowhere, type, read)
-    }
-  }
-  let last = c.s.tree.tokens.text(Settling.last_token(&c, node))
-  if (last == "running" or last == "ticks_left") and may_name_nobody(&c, base) {
-    return asked_of_nobody(&c, node, base, read)
-  }
-  let found = Written.lanes_made(&c, read(c = &c, node = base, want = due_in_lanes(&c, base, want)), read)
-  if found.is == .broken { return found }
-  if found.is == .constant and Constants.is_table(&c, found) { return no_member(&c, node, found) }
-  return member(
-    &c, Settling.led(&c, if found.is == .constant then Constants.value_of(&c, found, base) else found), node
-  )
-}
-
 /// What is due of the vector [node] where one lane of it goes to a place of the type [want]: a `fixed64` says so to the
 /// products of each lane too, as `a * (v * 3).x` is `a * (v.x * 3)`.
 export positional fn due_in_lanes(c: &Writing.Writer, node: u32, want: u32) -> u32 {
   let one = Operating.formula_in(&c, want)
   let lanes = if one == 0 then 0 else Operators.lanes_of(&c, Calling.hint(&c, node))
   return if lanes < 2 then 0 else Operators.spread(&c, one, lanes)
-}
-
-/// `flock[id].graze.running` or `.ticks_left`: what the script [base] says of that, or nothing where the member is
-/// gone.
-export positional fn asked_of_nobody(
-  c: &Writing.Writer,
-  node: u32,
-  base: u32,
-  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
-) -> Writing.Found {
-  let d = &c.draft
-  let at = begin_nobody(&c, node)
-  let from = read(c = &c, node = base, want = 0)
-  c.nobody = nowhere
-  let is_script = from.is != .broken and Waiting.is_script(&c, from.type)
-  if from.is != .broken and not is_script and c.missed != nowhere { People.may_be_gone(&c, c.missed) }
-  let found = if from.is == .broken then from else member(&c, Settling.led(&c, from), node)
-  let type = if found.is == .value then found.type else c.s.plain(.u32)
-  d.leave(at, stack([if found.is == .value then found.value else nowhere]))
-  d.end()
-  let _ = d.enter(at)
-  d.leave(at, stack([d.number(type, 0)]))
-  d.end()
-  let given = d.close(at, stack([type]))
-  if found.is != .value or not is_script { return c.broken() }
-  return Operators.value(&c, d.operands.get(given.at) else nowhere, type)
-}
-
-/// The variant that `Sort.food` names, or what a type has by another name.
-export positional fn of_type(
-  c: &Writing.Writer,
-  node: u32,
-  what: Modules.Meaning,
-  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
-) -> Writing.Found {
-  let type = if what.means == .type then (c.s.m.declared.get(what.at) else Modules.Declared()).type else 0
-  let is = c.s.row(type).is
-  if is.form == .choice { return Building.variant(&c, node, nowhere, type, read) }
-  if type == c.s.desk.unknown { return c.broken() }
-  c.s.tell(.N008, c.s.first(node), "Expected a value, but `{a}` is a type\nplaceholder: 0", c.s.word(node, 0), "")
-  return c.broken()
 }
 
 /// What another module has by the name behind the dot.
@@ -243,19 +166,6 @@ export positional fn no_member(c: &Writing.Writer, node: u32, found: Writing.Fou
   return c.broken()
 }
 
-/// The member of the population [found] that has the name in the brackets of [node].
-export positional fn member_named(
-  c: &Writing.Writer,
-  found: Writing.Found,
-  node: u32,
-  read: fn(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found,
-) -> Writing.Found {
-  let at = c.s.part(node, 1)
-  let id = Settling.placed(&c, at, Typing.names_of(&c.s, found.type), read)
-  if id == nowhere { return c.broken() }
-  return People.member(&c, found, id, node)
-}
-
 /// Whether [node] leads through a member of a population, and nothing says what happens if that is gone.
 export positional fn may_name_nobody(c: &Writing.Writer, node: u32) -> bool {
   if c.fails != nowhere or c.nobody != nowhere { return false }
@@ -299,4 +209,96 @@ export positional fn earlier(c: &Writing.Writer, node: u32) -> Writing.Found {
   let d = &c.draft
   let there = d.pure(Core.Step(op = .state, type = d.place_type(c.older, false), number = 1), [])
   return member(&c, Settling.place(&c, there, c.older, false), node)
+}
+
+// ---- `x.name`
+
+/// What of `x.name` is read: nothing, since the name says what it is, or `x`.
+export enum Asks {
+  nothing     /// It is [Behind.made].
+  member      /// `x` is read as [Behind.wants], and [behind] says what the name makes of it.
+  nobody      /// `x` names a member of a population that may be gone: [begins_nobody_asked].
+}
+
+export struct Behind { what: Asks = .nothing part: u32 = nowhere wants: u32 = 0 made: Writing.Found = Writing.Found() }
+
+// What a type has by the name behind the dot.
+positional fn of_type(c: &Writing.Writer, node: u32, what: Modules.Meaning) -> Behind {
+  let type = if what.means == .type then (c.s.m.declared.get(what.at) else Modules.Declared()).type else 0
+  let is = c.s.row(type).is
+  if is.form == .choice { return Behind(made = Building.begins_variant(&c, node, nowhere, type).made) }
+  if type == c.s.desk.unknown { return Behind(made = c.broken()) }
+  c.s.tell(.N008, c.s.first(node), "Expected a value, but `{a}` is a type\nplaceholder: 0", c.s.word(node, 0), "")
+  return Behind(made = c.broken())
+}
+
+/// What of the parts of [node], where a [want] is due, has to be read.
+export positional fn selects(c: &Writing.Writer, node: u32, want: u32) -> Behind {
+  let base = c.s.first(node)
+  if c.s.kind(base) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere and not Referring.is_state(&c, base) {
+    let word = c.s.word(base, 0)
+    let what = c.s.meaning(c.s.name(base, 0))
+    if word == "old" and what.means == .nothing { return Behind(made = earlier(&c, node)) }
+    if what.means == .type or what.means == .kind { return of_type(&c, node, what) }
+    if what.means == .nothing or what.means == .module { return Behind(made = of_module(&c, node)) }
+  }
+  // `Lists.Sort.food` names the variant of an enum of another module.
+  if c.s.kind(base) == .Select and c.s.kind(c.s.first(base)) == .Name and c.draft.find(c.s.name(base, 0)) == nowhere {
+    let there = Typing.meant(&c.s, base, 3)
+    if there.means == .type {
+      let m = &c.s.home_of(there.home)[0] else { return Behind(made = c.broken()) }
+      let type = (m.declared.get(there.at) else Modules.Declared()).type
+      return Behind(made = Building.begins_variant(&c, node, nowhere, type).made)
+    }
+  }
+  let last = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  if (last == "running" or last == "ticks_left") and may_name_nobody(&c, base) {
+    return Behind(what = .nobody, part = base)
+  }
+  return Behind(what = .member, part = base, wants = due_in_lanes(&c, base, want))
+}
+
+/// What the name in [node] makes of [found], which `x` gave.
+export positional fn behind(c: &Writing.Writer, node: u32, found: Writing.Found) -> Writing.Found {
+  let base = c.s.first(node)
+  if found.is == .broken { return found }
+  if found.is == .constant and Constants.is_table(&c, found) { return no_member(&c, node, found) }
+  return member(
+    &c, Settling.led(&c, if found.is == .constant then Constants.value_of(&c, found, base) else found), node
+  )
+}
+
+/// What stands around the part of `flock[id].graze.running`.
+export struct Gone { node: u32 = nowhere at: u32 = nowhere }
+
+/// Begins what is only asked of a member that is there, before `x` is read with no type that is due.
+export positional fn begins_nobody_asked(c: &Writing.Writer, node: u32) -> Gone {
+  return Gone(node = node, at = begin_nobody(&c, node))
+}
+
+/// `.running` or `.ticks_left` of [from], the script that `x` gave, or nothing where the member is gone.
+export positional fn asked_of_nobody(c: &Writing.Writer, state: &Gone, from: Writing.Found) -> Writing.Found {
+  let d = &c.draft
+  let at = state.at
+  let node = state.node
+  c.nobody = nowhere
+  let is_script = from.is != .broken and Waiting.is_script(&c, from.type)
+  if from.is != .broken and not is_script and c.missed != nowhere { People.may_be_gone(&c, c.missed) }
+  let found = if from.is == .broken then from else member(&c, Settling.led(&c, from), node)
+  let type = if found.is == .value then found.type else c.s.plain(.u32)
+  d.leave(at, stack([if found.is == .value then found.value else nowhere]))
+  d.end()
+  let _ = d.enter(at)
+  d.leave(at, stack([d.number(type, 0)]))
+  d.end()
+  let given = d.close(at, stack([type]))
+  if found.is != .value or not is_script { return c.broken() }
+  return Operators.value(&c, d.operands.get(given.at) else nowhere, type)
+}
+
+/// The member of the population [found] that `.name` in [node] names, by the id that the index gave as [id], which is
+/// read as a value of the type of its names.
+export positional fn member_named(c: &Writing.Writer, found: Writing.Found, node: u32, id: u32) -> Writing.Found {
+  if id == nowhere { return c.broken() }
+  return People.member(&c, found, id, node)
 }

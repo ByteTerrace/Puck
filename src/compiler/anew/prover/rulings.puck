@@ -1,5 +1,9 @@
 /// What becomes of each check: whether it holds here, what is noted for one that may fail, and what is known from there
 /// on. One proof for each check, and some hundred checks in a long function.
+///
+/// **What is learned here, and why it is so:**
+/// - [learns]: behind a check it holds: else the program ended, left, or is refused for that check.
+/// - [fails]: the `else` of a check that asks one thing is reached only where that thing is not so.
 module Rulings
 import Bounding
 import Bounds

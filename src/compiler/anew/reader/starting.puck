@@ -6,7 +6,6 @@ import Chances
 import Keeping
 import Modules
 import Opening
-import Preparing
 import Reckoning
 import Signing
 import Stating
@@ -15,10 +14,9 @@ const nowhere: u32 = Core.nowhere
 
 /// Begins with the code of the function [f], the one with the number [at].
 export positional fn begin(c: &Writing.Writer, at: u32, f: Modules.Function) {
-  Opening.end(&c)
-  Opening.again(&c, f.opens)
+  Opening.end(&c.s)
+  Opening.again(&c.s, f.opens)
   Signing.name_version(&c, f)
-  if f.role != .chosen { Preparing.all(&c, f.node) }
   Reckoning.begin(&c)
   c.is_constant = false
   c.function = at
@@ -78,5 +76,5 @@ export positional fn keep(c: &Writing.Writer, at: u32) {
     own.code = code
     own.state = .known
   }
-  Opening.end(&c)
+  Opening.end(&c.s)
 }

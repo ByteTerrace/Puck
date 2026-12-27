@@ -450,7 +450,7 @@ export positional fn compares(types: &Types.Table, m: &Modules.Module, of: u32, 
       let to = m.functions.get(step.number) else { continue }
       let given = types.types(step.other)
       for n in 0..length(given) {
-        if (to.compares | to.ranks) & SecretShapes.bit(n) != 0 { made = made | open_bit(&types, given[n] else 0) }
+        if (to.compares | to.ranks) & SecretShapes.bit(n) != 0 { made = made | open_bit(&types, given[n]) }
       }
     }
   }

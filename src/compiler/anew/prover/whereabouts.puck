@@ -1,5 +1,12 @@
 /// Which places the values of a function are, what is known of what lies there, and what a step can write. A load is
 /// the question that comes most often, and takes one look-up ([Contents]).
+///
+/// **What is learned here, and why it is so:**
+/// - [told_all], [told_by], [facts_at]: a `where` holds of every struct, since each write and each making asks it.
+/// - [loaded], [stores]: two reads of one place with no write between them give one number.
+/// - [begun]: a struct that begins holds the start values of its members.
+/// - [looked_up]: an element of a constant table is one of the numbers that stand in it.
+/// - [reaches]: nothing is learned here, but what a callee can write is forgotten, and all of it where it is unknown.
 module Whereabouts
 import Bounding
 import Bounds

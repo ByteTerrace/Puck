@@ -1,0 +1,184 @@
+/// The checks of a module, which read the code that the reader wrote: what each function may do, what it keeps of the
+/// memory that it is handed, and whether it tells of a secret.
+///
+/// The summaries come first, once for a module, callees before callers and a cycle of calls as one. Behind that each
+/// function stands alone, and any number of them can be checked at once.
+///
+///     if not Auditing.summaries(&types, &m, others, &tree, &s.kept, &book, &arena.source) { return }
+///     for k in 0..m.functions.count { if not Auditing.function(&types, &m, others, k, &tree, &book, &arena.source) { } }
+module Auditing
+import Callorder
+import Core
+import Effects
+import Grammar
+import LifetimeTells
+import Lifetimes
+import Memory
+import Modules
+import Said
+import Secrecies
+import SecrecyTells
+import Spans
+import Summaries
+import Supplies
+import Types
+
+const nowhere: u32 = Core.nowhere
+
+// Whether a value of [type] is an address that is no view's.
+positional fn is_bare(types: &Types.Table, type: u32) -> bool {
+  let row = types.row(type)
+  return row.is.form == .plain and row.is.kind == .ptr
+}
+
+// What the declaration of [f] says of the memory that it gives back.
+positional fn declared(m: &Modules.Module, f: Modules.Function) -> Summaries.Whole {
+  var made = Summaries.Whole()
+  for end in f.ends.each(m.ends.used()) {
+    made.ends = made.ends | Summaries.param_bit(end.param)
+    if end.since != nowhere { made.since = sat(end.since + 1) }
+  }
+  return made
+}
+
+// Puts rows for the summary of the function [at] into the module, which says nothing yet, and of one whose code
+// nobody reads that it keeps all.
+positional fn open_rows(m: &Modules.Module, at: u32, keep: &Supplies.Supply) {
+  let f = m.functions.get(at) else { return }
+  if f.marks & .imported != .none { return }
+  let is_read = Callorder.has_code(&m, at)
+  if not is_read and f.ends.count == 0 { return }
+  var whole = declared(&m, f)
+  if not is_read { whole.result = Summaries.params }
+  let first = m.kept.count
+  keep.push(&m.kept, Summaries.row_of(whole))
+  for _ in 0..min(f.params.count, 16) {
+    let each = if is_read then Summaries.Each()
+        else Summaries.Each(into = Summaries.outer, shown = Summaries.outer)
+    keep.push(&m.kept, Summaries.row_for(each))
+  }
+  if let row = &m.functions.used()[at] { row.keeps = Spans.since(at = first, end = m.kept.count) }
+}
+
+// Writes what [l] found of the function [at] into its rows. Returns whether that is more than they said.
+positional fn publish(types: &Types.Table, m: &Modules.Module, at: u32, l: &Lifetimes.Lifetimes) -> bool {
+  let f = m.functions.get(at) else { return false }
+  var whole = declared(&m, f)
+  whole.result = whole.result | l.result
+  whole.ends = whole.ends | l.ends
+  if whole.since == 0 { whole.since = l.since }
+  // One that takes a bare address may have put it anywhere.
+  var is_raw = false
+  for k in 0..f.params.count {
+    let param = m.params.get(sat(f.params.at + k)) else Modules.Param()
+    if is_bare(&types, param.type) { is_raw = true }
+  }
+  var is_new = false
+  for k in 0..f.keeps.count {
+    var made = Summaries.row_of(whole)
+    if k > 0 {
+      var each = l.each(wrap(k - 1))
+      if is_raw {
+        each.into = each.into | Summaries.outer
+        each.shown = each.shown | Summaries.outer
+      }
+      made = Summaries.row_for(each)
+    }
+    let place = u64(f.keeps.at) + k
+    let had = m.kept.used()[place] else { continue }
+    if had.words.x != made.words.x or had.words.y != made.words.y or had.words.z != made.words.z {
+      m.kept.used()[place] = made else { continue }
+      is_new = true
+    }
+  }
+  return is_new
+}
+
+// Whether a function of [group] calls one of it.
+positional fn is_round(order: &Callorder.Order, group: [u32]) -> bool {
+  if length(group) != 1 { return true }
+  for at in group { for to in order.callees(at) { if to == at { return true } } }
+  return false
+}
+
+// Walks the function [at] for what it keeps. Returns whether its rows say more than before.
+positional fn keeps(
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  at: u32,
+  from: &Memory.Source,
+) -> bool {
+  if not Callorder.has_code(&m, at) { return false }
+  let f = m.functions.get(at) else { return false }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return false }
+  let l = stack(Lifetimes.Lifetimes(body = body))
+  if not l.walk(&types, &m, others, at, &body, &from) { return false }
+  return publish(&types, &m, at, &l)
+}
+
+/// Works out the summaries of all functions of [m] and tells what their effects refuse. What lasts comes from [keep],
+/// and all else from [from]. `false` says that there was not enough memory.
+export positional fn summaries(
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  tree: &Grammar.Tree,
+  keep: &Supplies.Supply,
+  book: &Said.Book,
+  from: &Memory.Source,
+) -> bool {
+  let order = stack(Callorder.Order)
+  if not order.sort(&m, &from) { return false }
+  let effects = stack(Effects.Effects)
+  if not effects.work(&types, &m, &order, &tree, &from) { return false }
+  for k in 0..m.functions.count { open_rows(&m, k, &keep) }
+  for g in 0..order.count {
+    let group = order.group(g)
+    var is_new = true
+    while is_new bound greatest(u32) {
+      is_new = false
+      for at in group {
+        if not Callorder.has_code(&m, at) { continue }
+        let f = m.functions.get(at) else { continue }
+        let body = stack(Core.Body)
+        if not Core.show(&m.core, f.code, &body) { continue }
+        let compared = Secrecies.compares(&types, &m, at, &body)
+        if compared != (f.compares | f.ranks) {
+          if let row = &m.functions.used()[at] { row.compares = row.compares | compared }
+          is_new = true
+        }
+        if keeps(&types, &m, others, at, &from) { is_new = true }
+      }
+      // A function that calls none of its group is done in one walk.
+      if not is_round(&order, group) { break }
+    }
+  }
+  effects.check(&types, &m, &tree, &book)
+  return not keep.short
+}
+
+/// Holds the function [at] of [m] to the rules for lifetimes and for secrets, once all summaries are there. All comes
+/// from [from], which the caller can take back behind it. `false` says that this had not enough.
+export positional fn function(
+  types: &Types.Table,
+  m: &Modules.Module,
+  others: &[Modules.Shown],
+  at: u32,
+  tree: &Grammar.Tree,
+  book: &Said.Book,
+  from: &Memory.Source,
+) -> bool {
+  if not Callorder.has_code(&m, at) { return true }
+  let f = m.functions.get(at) else { return true }
+  let body = stack(Core.Body)
+  if not Core.show(&m.core, f.code, &body) { return true }
+  let s = stack(Secrecies.Secrecies)
+  if not s.work(&types, &m, at, &body, [], &from) { return false }
+  SecrecyTells.check(&s, &types, &m, at, &body, &tree, &book)
+  let l = stack(Lifetimes.Lifetimes(body = body))
+  if not l.walk(&types, &m, others, at, &body, &from) { return false }
+  LifetimeTells.tell(&l, &types, &m, at, &tree, &book)
+  return true
+}

@@ -100,9 +100,9 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Scripting.place(&c)
   let items = Ordering.all(&c)
   // Only here is a number run that takes code.
-  ordered(&c, &to.proving, items, (w, at, from, node, into) {
+  ordered(&c, &to.proving, items, (w, value, since, of, into) {
     to.machine.begin(w.s.desk.types, w.s.others, w.s.here, &by)
-    Running.value(&to.machine, w, at, from, node, into)
+    Running.value(&to.machine, &w, value, since, of, &into)
   })
   // Loops and calls are counted by what was proved of them.
   Proving.bodies(&to.proving, &c)
@@ -164,9 +164,9 @@ export positional fn tests(to: &Read, others: &[Modules.Shown], by: &Pages.Syste
   let c = &to.writer
   c.s.see(others)
   // The numbers in the types of all tests are worked out before the first one is read.
-  Preparing.all(&c, c.s.node, (w, at, from, node, into) {
+  Preparing.all(&c, c.s.node, (w, value, since, of, into) {
     to.machine.begin(w.s.desk.types, w.s.others, w.s.here, &by)
-    Running.value(&to.machine, w, at, from, node, into)
+    Running.value(&to.machine, &w, value, since, of, &into)
   })
   Tests.all(&c, c.s.node)
   Proving.constants(&to.proving, &c)

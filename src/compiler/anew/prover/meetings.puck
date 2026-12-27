@@ -3,6 +3,12 @@
 ///
 /// Each way notes what it learned since its construct began, so a construct costs what was learned in it, once for each
 /// way, and never what the function knows in all.
+///
+/// **What is learned here, and why it is so:**
+/// - [meets], [joined], [merged]: what every way that leads here knows holds here, and only that.
+/// - [goes_on_with]: where one way alone leads on, it was taken.
+/// - [partners], [paired]: a difference that no way exceeds is exceeded by nothing behind them.
+/// - [took]: where one way alone can have given what a value is now known to be, that way was taken.
 module Meetings
 import Bounding
 import Bounds

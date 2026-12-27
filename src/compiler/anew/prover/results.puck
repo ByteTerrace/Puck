@@ -3,6 +3,12 @@
 ///
 /// The operands and the result of a sum, a comparison and a choice count in one unit, so no number here is weighed by
 /// its unit but for a product, a quotient, a root, a rounding and a scaling.
+///
+/// **What is learned here, and why it is so:**
+/// - [gives]: a number is one of its type, since core asks before one that may lie outside goes on.
+/// - [knows]: each line is what the arithmetic of the step says of its result beside its operands, for every number.
+/// - [scales]: a scaling is exact, so so many times the one are so many times the other.
+/// - [looked_up], [revealed]: the number is one of the table, or the very one that was secret.
 module Results
 import Bounding
 import Bounds

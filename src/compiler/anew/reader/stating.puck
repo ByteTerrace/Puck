@@ -18,6 +18,7 @@ import Linear
 import Lists
 import Modules
 import Naming
+import Operating
 import Operators
 import Reckoning
 import Spans
@@ -116,7 +117,7 @@ positional fn read(
   if c.s.kind(one) == .Invoke and c.s.word(one, 0) == "all" {
     let args = c.s.part(one, 1)
     let pair = Typing.ungrouped(&c.s, c.s.first(c.s.first(args)))
-    if c.s.count(args) != 1 or c.s.kind(pair) != .Binary or not Bodies.signed(c.s.own(pair)).is_comparison() {
+    if c.s.count(args) != 1 or c.s.kind(pair) != .Binary or not Operating.signed(c.s.own(pair)).is_comparison() {
       c.s.tell(
         .T007,
         one,
@@ -129,7 +130,7 @@ positional fn read(
     compared(&c, pair, one, whose, count, true)
     return
   }
-  let is_one = c.s.kind(one) == .Binary and Bodies.signed(c.s.own(one)).is_comparison() and c.s.own(one) != "!="
+  let is_one = c.s.kind(one) == .Binary and Operating.signed(c.s.own(one)).is_comparison() and c.s.own(one) != "!="
   if is_one {
     compared(&c, one, one, whose, count, false)
   } else if c.s.kind(one) == .Number {

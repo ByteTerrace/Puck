@@ -7,6 +7,9 @@
 /// somewhere.
 ///
 /// Each question here is one look-up. The values of one function are some thousand at most.
+///
+/// **What is learned here, and why it is so:**
+/// - [same]: a step that is proved to change nothing gives the very number that it took.
 module Proof
 import Arenas
 import Bounds

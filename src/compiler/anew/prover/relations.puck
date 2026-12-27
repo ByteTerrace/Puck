@@ -16,6 +16,11 @@
 ///     fact: gone - i <= 0            // the counter begins there
 ///
 /// How far a proof looks is limited by steps and not by time, so every machine finds the same ones.
+///
+/// **What is learned here, and why it is so:**
+/// - [begin], [renew]: of a new atom only the range that the caller gives is known.
+/// - [learn]: whoever calls says a sum that holds here, and [go_back] forgets it where that way ends.
+/// - [follow]: from `a + b <= 0` and the least that `b` can be follows the most that `a` can be.
 module Relations
 import Bounds
 import Core

@@ -44,7 +44,7 @@ export struct Effects {
 }
 
 /// The effect of the function [at] of [m].
-export positional fn of(m: &Modules.Module, at: u32) -> Pir.Effect {
+export positional fn effect_at(m: &Modules.Module, at: u32) -> Pir.Effect {
   return (m.functions.get(at) else Modules.Function(effect = .node)).effect
 }
 
@@ -94,9 +94,9 @@ positional fn lacking(types: &Types.Table, b: &Core.Body, step: Core.Step) -> La
     direction { return .unit_vector }
     saturate {
       let v = b.read(step, 0)
-      let of = if v == nowhere then Core.Step() else b.maker(v)
+      let maker = if v == nowhere then Core.Step() else b.maker(v)
       let kind = types.row((b.values[v] else Core.Value()).type).is.kind
-      return if of.op == .multiply and Kinds.bytes(of = kind) == 16 then .long_product else .nothing
+      return if maker.op == .multiply and Kinds.bytes(of = kind) == 16 then .long_product else .nothing
     }
     rotate_left, rotate_right, swap_bytes, whole_root, count_ones, leading_zeros, trailing_zeros {
       let kind = types.row(step.type).is.kind
@@ -107,7 +107,7 @@ positional fn lacking(types: &Types.Table, b: &Core.Body, step: Core.Step) -> La
 }
 
 // Works out what the function [at] does, apart from what the functions of its own group do.
-positional fn one(
+positional fn walk_one(
   e: &Effects,
   types: &Types.Table,
   m: &Modules.Module,
@@ -194,8 +194,8 @@ export positional fn work(
     var lack: Lack = .nothing
     for k in group {
       if not Callorder.has_code(&m, k) { continue }
-      if not one(&e, &types, &m, k, &tree, &from) { return false }
-      effect = both(effect, of(&m, k))
+      if not walk_one(&e, &types, &m, k, &tree, &from) { return false }
+      effect = both(effect, effect_at(&m, k))
       is_shaded = is_shaded or (e.shades[k] else false)
       is_endless = is_endless or (e.endless[k] else false)
       if lack == .nothing { lack = e.lacks[k] else .nothing }

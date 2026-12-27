@@ -16,7 +16,6 @@ import Modules
 import Naming
 import Opening
 import Playing
-import Preparing
 import Signing
 import Spans
 import Starting
@@ -135,9 +134,8 @@ positional fn made(c: &Writing.Writer, own: &Owner, node: u32, sort: Modules.Tri
   ))
   let at = c.s.kept.put(&c.s.m.functions, row)
   let nth = c.s.kept.put(&c.s.m.tests, Modules.Test(function = at, of = of, sort = sort, node = node))
-  Opening.end(&c)
+  Opening.end(&c.s)
   names(&c, f)
-  Preparing.all(&c, node)
   let from = c.s.m.params.count
   let list = c.s.child(node, .Parameters)
   var one = if list == nowhere then nowhere else c.s.first(list)
@@ -171,9 +169,9 @@ positional fn names(c: &Writing.Writer, f: Modules.Function) {
     if Amounts.is_one(&c.s.desk, open) {
       let ends = Amounts.ends(&c.s.desk, open)
       let number = clamp(max(ends.low.near(), min(ends.high.near(), 100)), 0, greatest(u32))
-      Opening.give(&c, name, .given, Amounts.number(&c.s.desk, number))
+      Opening.give(&c.s, name, .given, Amounts.number(&c.s.desk, number))
     } else {
-      Opening.give(&c, name, .given, c.s.plain(.u32))
+      Opening.give(&c.s, name, .given, c.s.plain(.u32))
     }
   }
 }
@@ -181,11 +179,11 @@ positional fn names(c: &Writing.Writer, f: Modules.Function) {
 positional fn body(c: &Writing.Writer, own: Owner, at: u32, row: Modules.Function, sort: Modules.Trial, of: u32) {
   let f = c.s.m.functions.get(of) else Modules.Function()
   Starting.begin(&c, at, row)
-  Opening.end(&c)
+  Opening.end(&c.s)
   names(&c, f)
   let last = Modules.Test()
   let asked = (c.s.m.tests.get(own.property) else last).function
-  if sort == .example and asked != nowhere { Opening.give(&c, c.s.run("property"), .function, asked) }
+  if sort == .example and asked != nowhere { Opening.give(&c.s, c.s.run("property"), .function, asked) }
   let block = c.s.child(row.node, .Block)
   c.is_test = true
   let report = (c.draft.locals.last() else Draft.Local()).value

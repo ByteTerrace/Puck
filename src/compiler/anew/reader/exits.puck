@@ -1,0 +1,139 @@
+/// `return`, `break` and `continue`, and the line that no way leads to.
+///
+/// A `return` with a value is read in two halves: [begins] says what the value is wanted as, and [gives] takes it.
+/// Each costs one step, and the look for a block around it one for each construct that is open.
+module Exits
+import Core
+import Keeping
+import Modules
+import Testing
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+/// How the value behind a `return` is read.
+export enum Reads {
+  nothing      /// Nothing is left to do.
+  placed       /// As a value stored as a place of the type [Due.want] has it, which [gives] takes.
+  condition    /// As a truth value, which [tested] takes.
+  dropped      /// For its mistakes alone, behind which [drops] ends the way.
+}
+
+export struct Due { reads: Reads = .nothing part: u32 = nowhere want: u32 = 0 }
+
+/// Tells that no way leads to the statement [node].
+export positional fn unreached(c: &Writing.Writer, node: u32) {
+  // Where something was wrong nobody knows which ways there are.
+  c.s.tell(
+    .A006,
+    node,
+    "No path reaches this statement\nhelp: Remove it or move it before the exit.\nplaceholder: ",
+    "",
+    "",
+  )
+}
+
+/// `break`, or `continue` if [goes_on].
+export positional fn leave_loop(c: &Writing.Writer, node: u32, goes_on: bool) {
+  let d = &c.draft
+  let one = c.around.last() else {
+    c.s.tell(
+      .A005,
+      node,
+      "`{}` is outside a loop\nhelp: Move it into the loop it should affect or remove it.\nplaceholder: ",
+      "",
+      "",
+    )
+    d.is_dead = true
+    return
+  }
+  if one.is_block {
+    c.s.tell(
+      .T044,
+      node,
+      "`{}` cannot leave a block passed to a function\nhelp: Use a condition to skip the remaining work.\nplaceholder: ",
+      "",
+      "",
+    )
+    d.is_dead = true
+    return
+  }
+  if not goes_on {
+    d.leave(one.step, [])
+  } else if d.step(one.turn).op == .loop {
+    d.again(one.turn)
+  } else {
+    // What counts the turns stands behind the body.
+    d.leave(one.turn, [])
+  }
+}
+
+/// Begins the `return` [node]. All that needs no value is done here. One of a script is not ended here: see [gives].
+export positional fn begins(c: &Writing.Writer, node: u32) -> Due {
+  let d = &c.draft
+  let part = c.s.first(node)
+  let is_empty = part == nowhere or c.s.kind(part) == .Missing
+  if c.around.count > 0 and any(for one in c.around.used() { one.is_block }) {
+    c.s.tell(
+      .T044,
+      node,
+      "`return` cannot leave a block passed to a function\nhelp: Use a condition to skip the remaining work.\nplaceholder: ",
+      "",
+      "",
+    )
+    d.is_dead = true
+    return Due()
+  }
+  if c.is_constant {
+    if not is_empty { return Due(reads = .placed, part = part, want = c.gives) }
+    c.s.tell(.T022, node, "A constant has to return a value\nhelp: Give its value.", "", "")
+    d.is_dead = true
+    return Due()
+  }
+  let f = c.s.m.functions.get(c.function) else {
+    c.s.stop(node, "a `return` that leaves no function")
+    return Due()
+  }
+  if c.is_test {
+    if is_empty { Testing.returned(&c, node, nowhere) }
+    return if is_empty then Due() else Due(reads = .condition, part = part)
+  }
+  if c.played != nowhere and is_empty {
+    // Behind a `tick` the scripts go on, however it ended.
+    Keeping.ends(&c, node)
+    d.leave(c.played, [])
+    return Due()
+  }
+  if is_empty {
+    Keeping.ends(&c, node)
+    if f.gives != 0 {
+      c.s.tell(.T022, node, "`{a}` has to return a value\nhelp: Give the value of its result.", c.s.text(f.name), "")
+    }
+    d.give_back([])
+    return Due()
+  }
+  if f.gives == 0 {
+    c.s.tell(
+      .T022,
+      node,
+      "`{a}` does not return a value\nhelp: Remove the return expression, or declare a return type on the function.\nplaceholder: ",
+      c.s.text(f.name),
+      "",
+    )
+    return Due(reads = .dropped, part = part)
+  }
+  return Due(reads = .placed, part = part, want = f.gives)
+}
+
+/// Ends the way behind a value that nobody takes.
+export positional fn drops(c: &Writing.Writer) { c.draft.give_back([]) }
+
+/// The condition [asked] that a `return` of a test gives.
+export positional fn tested(c: &Writing.Writer, node: u32, asked: u32) { Testing.returned(&c, node, asked) }
+
+/// Ends the way with [made], the value of the `return` [node].
+export positional fn gives(c: &Writing.Writer, node: u32, made: u32) {
+  let d = &c.draft
+  if not c.is_constant { Keeping.ends(&c, node) }
+  if made == nowhere { d.is_dead = true } else { d.give_back(stack([made])) }
+}
