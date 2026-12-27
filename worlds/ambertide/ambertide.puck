@@ -19,6 +19,7 @@ const across = Shores.across
 const last = across - 1
 
 const most = 2 * Courts.most
+const crowd_most = most + 2 * Courts.lost_most
 /// A soldier for the picture.
 export struct Body {
   at: fixed64x2
@@ -30,6 +31,7 @@ const is_two = 2
 const is_picked = 4
 const is_striking = 8
 const is_hurt = 16
+const is_husk = 32
 const hop_from = 8
 
 /// What the picture reads. The past of the sea and the maps of the armies are large, and it does not need them.
@@ -39,7 +41,7 @@ export struct Scene {
   ground: [[i32; across]; across]
   water: [[i32; across]; across]
   tracks: [[[u64; 2]; across]; 2]
-  bodies: [Body; most]
+  bodies: [Body; crowd_most]       /// the soldiers, and after them the husks
   living: [u32; 2]
   keeps: [Courts.Keep; 2]
 }
@@ -57,6 +59,8 @@ export state {
   torn: u32 = 0                           /// steps back that did not go the way they had come
   asks_back: bool = false                 /// whether somebody at the console holds the tide back
   armies: Courts.Armies
+  drowned_at: [[u32; Courts.lost_most]; 2]   /// the step of the sea in which each of `armies.lost` drowned
+  told_drowned: [u32; 2]                  /// how many of them have theirs
   captains: [Minds.Captain; 2]
   calls: [u32; 2]                         /// ticks for which the captain of a court still holds the tide back
   idle: u32 = patience                    /// ticks since somebody last touched the pad
@@ -112,6 +116,8 @@ fn make(own: &State, seed: u32) {
   for c in 0..2 {
     own.captains[c] = Minds.Captain()
     own.calls[c] = 0
+    own.told_drowned[c] = 0
+    for i in 0..Courts.lost_most { own.drowned_at[c][i] = 0 }
   }
   own.over = 0
   own.sent_at = 0
@@ -145,6 +151,16 @@ positional fn portray(own: &State) {
       // The one hop back of somebody who has cold feet.
       marks = marks | (u32(own.armies.hop[c][i]) << hop_from)
       own.scene.bodies[k] = Body(at = own.armies.at[c][i], way = own.armies.way[c][i], marks = marks)
+    }
+    // Soldiers do not go back with the tide. Who drowned in water that has not come yet stands there as a husk, until
+    // it does come.
+    for i in 0..Courts.lost_most {
+      let is_early = own.drowned_at[c][i] > own.sea.steps
+      own.scene.bodies[most + c * Courts.lost_most + i] = Body(
+        at = own.armies.lost[c][i],
+        way = if c == 0 then (0.1, -0.1) else (-0.1, 0.1),
+        marks = if is_early then is_there | is_husk | (if c == 1 then is_two else 0) else 0,
+      )
     }
   }
 }
@@ -232,6 +248,13 @@ tick {
   // The soldiers have a time of their own.
   armies.step(tick = ticks, ground = scene.ground, water = scene.water)
   for c in 0..2 {
+    // More than are remembered cannot drown in one tick unless the oldest of them are forgotten anyway.
+    for _ in 0..Courts.lost_most {
+      if told_drowned[c] == armies.drowned[c] { break }
+      wrap(told_drowned[c] += 1)
+      drowned_at[c][wrap(u32(told_drowned[c] - 1)) % Courts.lost_most] = sea.steps
+    }
+    told_drowned[c] = armies.drowned[c]
     for i in 0..armies.living[c] {
       let at = armies.at[c][i]
       sea.tread(
@@ -663,12 +686,14 @@ pass crowd: graphics(screen, depth) {
     i: vertex_index,
     n: instance_index,
   ) -> (position, p: float32x2, at: float32x2, slope: float32x2, heights: float32x2, kind: u32, stride: float32,) {
-    let is_shade = n < most
-    let k = if is_shade then n else n - most
-    let one = latest(scene.bodies[clamp(k, 0, most - 1)])
-    if one.marks & is_there == 0 { return ((2, 2, 0, 1), (0, 0), (0, 0), (0, 0), (0, 0), 0, 0) }
+    let is_shade = n < crowd_most
+    let k = if is_shade then n else n - crowd_most
+    let one = latest(scene.bodies[clamp(k, 0, crowd_most - 1)])
+    if one.marks & is_there == 0 or (is_shade and one.marks & is_husk != 0) {
+      return ((2, 2, 0, 1), (0, 0), (0, 0), (0, 0), (0, 0), 0, 0)
+    }
     let now: float32x2 = (float32(one.at.x), float32(one.at.y))
-    let soft = shown(scene.bodies[clamp(k, 0, most - 1)].at)
+    let soft = shown(scene.bodies[clamp(k, 0, crowd_most - 1)].at)
     let at = if far(now - soft) > 0.7 then now else soft
     let (x, y) = (clamp(Lattices.whole(at.x), 0, last - 1), clamp(Lattices.whole(at.y), 0, last - 1))
     let (fx, fy) = (at.x - float32(x), at.y - float32(y))
@@ -741,18 +766,25 @@ pass crowd: graphics(screen, depth) {
     let lunge: float32 = if kind & is_striking != 0 then 1 else 0
     let drawn = if kind & is_two != 0 then beetle(p, stride, lunge, tear) else strider(p, stride, lunge, tear)
     let ink = Cels.line(0.05, pixel) * 1.15
+    let is_night = dusk_at(at, latest(scene.steps)) > 0
+    // A husk has no ink and no shadow, only the torn rim of cream of all that belongs to another time.
+    if kind & is_husk != 0 {
+      let off = drawn.off + tear * 0.05
+      if off > 0.07 { discard }
+      if off > -0.01 { return (if is_night then living_light * 0.5 else (0.97, 0.92, 0.82), 1) }
+      return (if is_night then (0.1, 0.12, 0.26) else (0.62, 0.52, 0.62), 1)
+    }
     // Who obeys has a rim of cream outside of the ink.
     let rim = if kind & is_picked != 0 then pixel * 1.8 else 0
     if drawn.off > ink + rim { discard }
     if drawn.off > ink { return (Paints.cream, 1) }
     // At night whoever lives has a line of light instead of one of ink, and the lit side keeps the colour of its army.
-    let is_night = dusk_at(at, latest(scene.steps)) > 0
     if drawn.off > 0 { return (if is_night then living_light * 0.55 else Paints.ink, 1) }
     let paint = if kind & is_hurt != 0 and tear > 0.15 then Paints.ink else drawn.paint
     if is_night { return (Cels.mix(Cels.shaded(night, paint), paint * 0.8 + living_light * 0.08, drawn.light), 1) }
     return (Cels.lit(day, paint, drawn.light), 1)
   }
-  draw 6, instances = 2 * most
+  draw 6, instances = 2 * crowd_most
 }
 
 // The hearts of both keeps: amber as high as a house, with a dragonfly in it that has been there for ever. It goes dark

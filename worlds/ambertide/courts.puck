@@ -21,6 +21,9 @@ export struct Order {
   distance: [u16; cells]
 }
 
+/// How many of the last who drowned are remembered in each court.
+export const lost_most = 64
+
 export struct Armies {
   keeps: [Keep; 2]
   living: [u32 in 0..=most; 2]
@@ -35,6 +38,7 @@ export struct Armies {
   born: [u32; 2]
   fallen: [u32; 2]
   drowned: [u32; 2]
+  lost: [[fixed64x2; lost_most]; 2]   /// where they drowned, the nth of them at n % [lost_most]
   limit: u32 in 0..=most = 0
   orders: [[Order; flags]; 2]
   flag: [[u32 in 0..=flags; most]; 2]
@@ -481,7 +485,12 @@ fn settle(own: &Armies, c: u32 in 0..2, incoming: &Volley, water: [[i32; across]
     wrap(taken += incoming.hits[i])
     let left = i64(own.life[c][i]) - hurt - (if deep then 1 else 0)
     if left <= 0 {
-      if hurt < own.life[c][i] { wrap(own.drowned[c] += 1) } else { wrap(own.fallen[c] += 1) }
+      if hurt < own.life[c][i] {
+        own.lost[c][own.drowned[c] % lost_most] = p
+        wrap(own.drowned[c] += 1)
+      } else {
+        wrap(own.fallen[c] += 1)
+      }
     } else if n < most {
       own.at[c][n] = shore(p + clamp(own.way[c][i], -1, 1))
       own.way[c][n] = own.way[c][i]
