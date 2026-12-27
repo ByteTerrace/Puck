@@ -76,7 +76,8 @@ export fn tick_of(of: &History(T, N), back: u32) -> u32? where T in any, N in 1.
 }
 
 /// Returns the newest entry of the tick [tick] or of one before it. Returns `none` if there never was one, and if it
-/// went. It looks from the newest entry back.
+/// went. It looks from the newest entry back, and counts on ticks that never go back: if they do, it gives the entry
+/// added last of all those that are not past [tick]. Call [drop_from] first where time runs backwards.
 export fn at_tick(of: &History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
   for back in 0..of.count {
     let at = of.place(back) else { return none }
@@ -143,6 +144,22 @@ property(before: u32 in 0..=50, more: u32 in 0..=50) {
   for i in 0..more { b.add(tick = before + i, entry = Order(weight = 9)) }
   b.drop_from(before) == more
   a.count == b.count and a.next == b.next and a.gone == b.gone
+  a.ticks == b.ticks and a.entries == b.entries
+}
+
+// Time went back to [again] and another way from there. Nothing tells that from a history that only went that way.
+property(before: u32 in 0..=30, lost: u32 in 0..=30, again: u32 in 0..=90, after: u32 in 0..=9) {
+  let a = stack(History(Order, 100))
+  let b = stack(History(Order, 100))
+  // An entry every third tick.
+  for i in 0..before + lost { a.add(tick = 3 * i, entry = Order(unit = i)) }
+  a.drop_from(again) == max(before + lost, (again + 2) / 3) - (again + 2) / 3
+  for i in 0..before + lost { if 3 * i < again { b.add(tick = 3 * i, entry = Order(unit = i)) } }
+  for i in 0..after {
+    a.add(tick = again + i, entry = Order(weight = 4))
+    b.add(tick = again + i, entry = Order(weight = 4))
+  }
+  a.count == b.count and a.next == b.next and a.gone == 0
   a.ticks == b.ticks and a.entries == b.entries
 }
 
