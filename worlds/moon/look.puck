@@ -3,6 +3,8 @@ module Look
 import Orbit
 input flight: Flight
 input pad_input: Gamepads.Gamepad
+// What the world beside this one found, which flies the same tape at another rate.
+input echo: u32?
 
 const samples: u32 = 120
 // Up to 48 fading plume grains can coincide with the 40 at touchdown.
@@ -23,6 +25,7 @@ state {
   aboard: bool = false
   success: bool = false
   drops: u32 = 0
+  is_apart: bool = false
 }
 
 /// 0 flight, 1 vertical impulses and travel carries, 2 branch intercept, 3 previous tape and burns.
@@ -33,6 +36,7 @@ export fn lens(own: &State, _who: asker in 0..8, mode: u32 in 0..=3) -> bool {
 
 random grit
 tick {
+  if let faults = echo { is_apart = faults != 0 }
   if pad_input.is_pressed(.right_shoulder) or pad_input.is_pressed(.left_shoulder) { mode = (mode + 1) % 4 }
   let ship = flight.run.ship
   let time = flight.run.age
@@ -325,7 +329,7 @@ pass instruments: graphics(screen) {
       half = (0.07, 0.016)
       c = if shown(aboard) then (1, 0.59, 0.08) else (0.2, 0.16, 0.22)
       if shown(flight.rest) > 0 { c = if shown(success) then (0, 1, 0.61) else (1, 0.096, 0.034) }
-      if shown(flight.wrong.what) != .clear { half = (0.14, 0.08) c = (1, 0, 0.3) }
+      if shown(flight.wrong.what) != .clear or shown(is_apart) { half = (0.14, 0.08) c = (1, 0, 0.3) }
     } else if n == 415 or n == 416 {
       // The vertical needle moves into the green band as full braking becomes necessary.
       let margin = ship.y.p - min(ship.y.v, 0.0) * min(ship.y.v, 0.0) / 4202

@@ -1,0 +1,101 @@
+/// The same flight once more in a world of its own that ticks four times as often. From the tape of the buttons alone
+/// it has to come to the same place at each tick of the lander, to the last remainder.
+///
+/// It keeps no more than what it has flown. Whatever takes the flight elsewhere, such as two seconds taken back, a save
+/// or an edit, has it fly the tape from the launch on, faster than the flight goes.
+module Echo
+import Orbit
+
+/// What came of it: how often both were held against each other, and the first thing that was not the same.
+export struct Report { checks: u32 = 0 again: u32 = 0 behind: u32 = 0 wrong: Orbit.Report }
+
+input beat: Orbit.Beat?
+input tape: [u8; Orbit.duration]?
+
+/// How many ticks it has for one of the lander.
+export const parts: u32 = 4
+// The most commands that it flies in a tick to come after the lander.
+const hurry: u32 = 64
+
+export state {
+  ship: Orbit.Ship
+  era: u32 = 0
+  flown: u32 in 0..=Orbit.duration = 0       /// commands
+  part: u32 in 0..parts = 0                  /// parts of the next command that are done
+  jets: u8 = 0                               /// what these parts burn
+  ticks: u64 = 0
+  report: Report
+  faults: u32 = 0                            /// how often anything was not the same
+}
+
+fn compare(own: &State, number: u32, theirs: Orbit.Axis, ours: Orbit.Axis) {
+  let a = Orbit.exact(of = theirs, hz = 60)
+  let b = Orbit.exact(of = ours, hz = 60 * parts)
+  own.report.wrong.compare(what = .velocity, at = own.ticks, number = number, expected = a.speed * parts, got = b.speed)
+  own.report.wrong.compare(
+    what = .position,
+    at = own.ticks,
+    number = number,
+    expected = a.place * (parts * parts),
+    got = b.place,
+  )
+}
+
+fn follow(own: &State, their: Orbit.Beat, commands: [u8; Orbit.duration]) {
+  if their.era != own.era or their.age < own.flown {
+    own.era = their.era
+    own.ship = Orbit.Ship()
+    own.flown = 0
+    own.part = 0
+    wrap(own.report.again += 1)
+  }
+  let late = max(their.age, own.flown) - own.flown
+  own.report.behind = max(own.report.behind, late)
+  if late == 0 { return }
+  // Who is behind flies all parts at once until one command is left, and that one part by part.
+  let hurries = late > 1
+  for _ in 0..(if hurries then hurry * parts else 1) {
+    if own.flown >= Orbit.duration or (hurries and own.part == 0 and own.flown + 1 >= their.age) { break }
+    // The first part pays for all four, and an empty tank gives none of them anything.
+    if own.part == 0 { own.jets = if own.ship.fuel == 0 then 0 else commands[own.flown] }
+    if not Orbit.part_of(ship = &own.ship, command = own.jets, parts = parts, is_first = own.part == 0) {
+      own.report.wrong.compare(what = .overflow, at = own.ticks, number = own.flown, expected = 1, got = 0)
+    }
+    if own.part + 1 < parts {
+      own.part += 1
+    } else {
+      own.part = 0
+      own.flown = min(own.flown + 1, Orbit.duration)
+    }
+  }
+  if own.part != 0 { return }
+  if own.flown != their.age { return }
+  wrap(own.report.checks += 1)
+  own.compare(number = 0, theirs = their.ship.x, ours = own.ship.x)
+  own.compare(number = 1, theirs = their.ship.y, ours = own.ship.y)
+  own.report.wrong.compare(
+    what = .fuel,
+    at = own.ticks,
+    number = own.flown,
+    expected = their.ship.fuel,
+    got = own.ship.fuel,
+  )
+}
+
+tick {
+  sat(ticks += 1)
+  let their = beat else { return }
+  let commands = tape else { return }
+  state.follow(their = their, commands = commands)
+  faults = sat(u32(report.wrong.count))
+}
+
+world echo {
+  rate 240
+  port beat from moon.beat
+  port tape from moon.tape
+  Echo(beat = beat, tape = tape)
+  export report = Echo.report
+  export faults = Echo.faults
+  budget { cpu 128 KiB, gpu 0 }
+}

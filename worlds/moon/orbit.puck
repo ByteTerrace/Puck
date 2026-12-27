@@ -19,24 +19,71 @@ export struct Ship {
   fuel: u32 in 0..=tank = tank
 }
 
+export struct Beat { era: u32 = 0 age: u32 in 0..=duration = 0 ship: Ship }
+
 // The exact incoming speed in sixtieths of a raw step includes the unspent impulse.
 // Carry the midpoint numerator through a second divider. Halving pull.step loses odd bits.
-fn step(axis: &Axis, acceleration: fixed64) -> bool {
-  let u = 60 * i128(raw(axis.v)) + axis.pull.remainder
+export fn step(axis: &Axis, acceleration: fixed64, hz: u32 in 1..=960) -> bool {
+  let u = hz * i128(raw(axis.v)) + axis.pull.remainder
   let distance = i64(2 * u + raw(acceleration)) else { return false }
-  axis.pull = Rates.step(rate = axis.pull, per_second = acceleration, hz = 60)
-  axis.travel = Rates.step(rate = axis.travel, per_second = from_raw(distance), hz = 7200)
+  axis.pull = Rates.step(rate = axis.pull, per_second = acceleration, hz = hz)
+  axis.travel = Rates.step(rate = axis.travel, per_second = from_raw(distance), hz = 2 * hz * hz)
   axis.v += axis.pull.step
   axis.p += axis.travel.step
   return true
 }
 
-/// Bits 0 and 1 fire opposing jets. Bit 2 fires the main engine. A shared valve costs one unit per burning tick.
-export fn move(ship: &Ship, command: u8) -> bool {
+/// Flies one tick. Bits 0 and 1 fire opposing jets. Bit 2 fires the main engine. A shared valve costs one unit per
+/// burning tick.
+export fn move(ship: &Ship, command: u8) -> bool { return ship.fly(command = command, parts = 1) }
+
+/// Flies one tick of 1/60 s in so many parts. Where the parts meet the ship is at the same place to the last remainder,
+/// however many there are, since its thrust stays the same within a tick.
+export fn fly(ship: &Ship, command: u8, parts: u32 in 1..=16) -> bool {
   let jets: u8 = if ship.fuel == 0 then 0 else command
   if jets != 0 and ship.fuel > 0 { ship.fuel -= 1 }
+  for _ in 0..parts { if not ship.push(jets = jets, parts = parts) { return false } }
+  return true
+}
+
+fn push(ship: &Ship, jets: u8, parts: u32 in 1..=16) -> bool {
   let side: fixed64 = match jets & 3 { 1 { -3653 } 2 { 3653 } else { 0 } }
-  return ship.x.step(acceleration = side) and ship.y.step(acceleration = if jets & 4 != 0 then 2101 else -1620)
+  let up: fixed64 = if jets & 4 != 0 then 2101 else -1620
+  return ship.x.step(acceleration = side, hz = 60 * parts) and ship.y.step(acceleration = up, hz = 60 * parts)
+}
+
+/// Flies one of the parts of a tick, of which the first pays for the fuel. The command of a tick with an empty tank is
+/// 0.
+export fn part_of(ship: &Ship, command: u8, parts: u32 in 1..=16, is_first: bool) -> bool {
+  if is_first and command != 0 and ship.fuel > 0 { ship.fuel -= 1 }
+  return ship.push(jets = command, parts = parts)
+}
+
+const most_exact: i128 = 1 << 100
+/// Where an axis is, exactly: its speed in raw steps over `hz`, and its place in raw steps over 2 `hz`^2.
+export struct Exact { speed: i128 in -most_exact..=most_exact place: i128 in -most_exact..=most_exact }
+export fn exact(of: Axis, hz: u32 in 1..=960) -> Exact {
+  return Exact(
+    speed = hz * i128(raw(of.v)) + of.pull.remainder,
+    place = 2 * i128(hz) * hz * raw(of.p) + of.travel.remainder,
+  )
+}
+
+property(tape: [u8], parts: u32 in 1..=16) {
+  // Two ships that fly the same tape, one of them in parts, never part.
+  let whole = stack(Ship)
+  let split = stack(Ship)
+  for command in tape {
+    move(ship = &whole, command = command)
+    fly(ship = &split, command = command, parts = parts)
+  }
+  let a = exact(of = whole.x, hz = 60)
+  let b = exact(of = split.x, hz = 60 * parts)
+  let c = exact(of = whole.y, hz = 60)
+  let d = exact(of = split.y, hz = 60 * parts)
+  a.speed * parts == b.speed and a.place * (parts * parts) == b.place
+  c.speed * parts == d.speed and c.place * (parts * parts) == d.place
+  whole.fuel == split.fuel
 }
 
 export fn dock(age: u32) -> fixed64 { return 3600 - fixed64(age) * 550 / 60 }
