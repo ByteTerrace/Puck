@@ -160,6 +160,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
     )
     return refuse(&h, line)
   }
+  if not all_proved(&h) { return false }
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
     return said(&h, "puckc bug checking generated code. Report with the smallest failing program. ", &told)
   }
@@ -170,6 +171,23 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   }
   h.steps = h.versions.o.m
   return true
+}
+
+// Whether each check in the code of the modules that are only named is proved. Their bodies are read without a proof, and
+// one that can fail there would end the program where it runs, of which whoever builds it has to know. In a module that
+// is asked for the proof of the function holds for each version of it. Where the walk of one version does not find that
+// again, the check is asked where it runs.
+positional fn all_proved(h: &Making) -> bool {
+  var are_proved = true
+  for one in h.versions.all.used() {
+    if one.unproved == nowhere or (h.program.units.get(one.home) else Sourcing.Unit()).is_asked { continue }
+    let name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)
+    let at = Sourcing.place_of(&h.program, one.home, one.unproved, 0)
+    are_proved = refuse(&h, h.room.joined(
+      [at, ": a check in `", name, "` may fail. Its file is only named here: ask for it to see what fails"],
+    ))
+  }
+  return are_proved
 }
 
 /// Makes the steps of the program that [order] asks for and no code for any processor, for who runs them in the

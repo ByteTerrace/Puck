@@ -17,6 +17,7 @@ import Misfits
 import Modules
 import Overruns
 import Phrasing
+import Said
 import Subjects
 import Typing
 import Widths
@@ -285,9 +286,12 @@ positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fa
         "",
         "",
       )
+      // The old checker still wants the test where this one needs none.
+      Said.soften(&s.book)
       continue
     }
     s.tell(.T032, own.node, "This value is always present\nhelp: Remove the `else` branch.", "", "")
+    Said.soften(&s.book)
     let is_value = own.flags & .choice != .none
     let end = s.tree.span(own.node).end
     s.book.more(s.tree.span(own.other).end, end, if is_value then "\nsuggestion: " else "\nplaceholder: ")

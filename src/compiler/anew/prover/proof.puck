@@ -32,6 +32,9 @@ export const nowhere: u32 = Core.nowhere
 // stand deeper than 100 in each other.
 export const most_deep: u32 = 2400
 
+/// Which step is the last one that leaves a construct, and which check the last one that leads to its second region.
+export struct Leaves { by: u32 = 0 failing: u32 = 0 }
+
 /// A construct that is walked.
 export struct Open {
   step: u32 = nowhere
@@ -168,6 +171,7 @@ export struct Knowledge {
   counted_turns: &[bool]    /// where somebody knows them.
   made: &[Bounds.Range]     /// Of each value where it is made.
   reached: &[bool]          /// Of each step whether something gets there.
+  leaves: &[Leaves]         // Of each step that is a construct.
   uses: Lists.List(Proven.Use)  // In the order of their steps.
   uncut: &[bool]            /// Of each step that cuts a number to its type whether that was one of it already.
   fails: Lists.List(Proven.Shortfall)

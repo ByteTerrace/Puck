@@ -582,5 +582,5 @@ export positional fn check(
   }
   beyond_interface(&types, &m, others, &tree, &book)
   // The remark is for a module that is right otherwise: where something is wrong, that may be why nothing starts it.
-  if not any(for one in book.mistakes.used() { not Said.is_remark(one.code) }) { idle(&m, &tree, &book) }
+  if not any(for one in book.mistakes.used() { not Said.remarks(one) }) { idle(&m, &tree, &book) }
 }

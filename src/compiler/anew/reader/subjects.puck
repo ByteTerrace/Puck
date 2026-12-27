@@ -305,7 +305,7 @@ export positional fn tell_at(s: &Subject, code: Said.Code, token: u32, say: [u8]
 /// A value that is needed at [node] is broken. Where no mistake was told for that, here or in a module that this one
 /// uses, the code would be written without it: that is a fault of the compiler, which stops.
 export positional fn missed(s: &Subject, node: u32) {
-  if s.m.stops != 0 or any(for one in s.book.mistakes.used() { not Said.is_remark(one.code) }) { return }
+  if s.m.stops != 0 or any(for one in s.book.mistakes.used() { not Said.remarks(one) }) { return }
   for k in 0..others_count(&s) {
     let m = &s.home_of(k)[0] else { continue }
     if m.is_broken { return }

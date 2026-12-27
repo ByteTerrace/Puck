@@ -1061,7 +1061,7 @@ positional fn check(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Page
   let book = &c.s.book
   for one in book.mistakes.used() {
     say(&p, unit.path, tree.tokens.source, one, book.edits.used(), book.words.used())
-    if not is_remark(one.code) { m.is_broken = true }
+    if not is_remark(one) { m.is_broken = true }
   }
   if m.stops != 0 {
     let at = tree.span(m.stops_at)
@@ -1097,14 +1097,14 @@ positional fn words_of(words: [u8], run: Said.Run) -> [u8] {
 // Keeps the message [one] of the file [path] until all are read, when [settle] shows them.
 export positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, edits: [Said.Edit], words: [u8]) {
   p.room.push(&p.told, Told(path = path, source = source, said = one, all = edits, words = words))
-  if is_remark(one.code) { return }
+  if is_remark(one) { return }
   p.wrong = sat(p.wrong + 1)
   p.room.push(&p.faulty, path)
 }
 
 // Whether [code] is only remarked on: what [Said.is_remark] names, and where `///` may stand, which the check of the
 // comments tells.
-positional fn is_remark(code: Said.Code) -> bool { return Said.is_remark(code) or code == .D001 }
+positional fn is_remark(one: Said.Mistake) -> bool { return Said.remarks(one) or one.code == .D001 }
 
 // Puts the messages that are not yet there behind the others, as `puckc` shows them: each once, by path and place, those of a module that
 // imports one with a mistake behind all others, since they may go with that, the remarks behind the mistakes, and
@@ -1142,11 +1142,11 @@ export positional fn settle(p: &Program) {
   for remarks in 0..2 {
     for k in kept.used() {
       let one = all[k] else { break }
-      if (done[k] else true) or is_remark(one.said.code) != (remarks == 1) { continue }
+      if (done[k] else true) or is_remark(one.said) != (remarks == 1) { continue }
       let also = stack(Lists.List(Excerpts.Also))
       for other in kept.used() {
         let it = all[other] else { break }
-        if other == k or (done[other] else true) or is_remark(it.said.code) != (remarks == 1) { continue }
+        if other == k or (done[other] else true) or is_remark(it.said) != (remarks == 1) { continue }
         if not is_same(one, it) { continue }
         p.room.push(&also, Excerpts.Also(
           path = it.path,
@@ -1173,7 +1173,7 @@ positional fn filled(p: &Program, one: Told, also: [Excerpts.Also]) -> Told {
     said = one.said,
     edits = one.all,
     words = one.words,
-    remark = is_remark(one.said.code),
+    remark = is_remark(one.said),
   ))
   Excerpts.show(&p.page, &shown, also)
   let mends = Excerpts.mends(&p.room, one.said, one.all)

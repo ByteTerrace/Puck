@@ -972,7 +972,8 @@ export positional fn proves_in(r: &Relations, s: &Sum, asked: u32) -> bool {
     r.is_shallow = false
     if r.asks(&s, steps, zero).is_within(zero) { return true }
     // One that was asked whole gets no further with more.
-    if r.left > 0 and (steps >= 4 or not r.is_shallow) { return false }
+    // Nor does one that used up its sums: with more facts one after the other there are only more of them.
+    if r.left == 0 or steps >= 4 or not r.is_shallow { return false }
   }
   return false
 }
@@ -1603,7 +1604,8 @@ positional fn short_proves(r: &Relations, s: &Shorts.Short, asked: u32) -> bool?
     r.is_shallow = false
     let found = short_after(&r, &own, 1, steps, 0, true) else { return none }
     if found.is_at_most(0) { return true }
-    if r.left > 0 and (steps >= 4 or not r.is_shallow) { return false }
+    // Nor does one that used up its sums: with more facts one after the other there are only more of them.
+    if r.left == 0 or steps >= 4 or not r.is_shallow { return false }
   }
   return false
 }

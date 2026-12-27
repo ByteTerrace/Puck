@@ -33,6 +33,24 @@ const most_sums: u32 = 16
 // So many sums are asked whether another way knows what the first one did.
 const asked_again: u32 = 40
 
+/// Finds which steps are the last that lead out of each construct.
+export positional fn finds_leaves(k: &Proof.Knowledge) {
+  let steps = k.body.steps
+  k.leaves = k.room.zeros(length(steps))
+  for at in 0..u32(min(length(steps), nowhere)) {
+    let own = steps[at]
+    if own.op != .leave and own.op != .check { continue }
+    if let to = &k.leaves[own.to] { if own.op == .leave { to.by = at } else { to.failing = at } }
+  }
+}
+
+// Whether no other way than the one that the step [step] is can lead where that does, if it is the first. What such a way
+// hands on is that very number behind the construct, so how it is to others need not be worked out.
+positional fn is_only(k: &Proof.Knowledge, to: u32, step: u32, is_failure: bool, first: Proof.Way) -> bool {
+  let last = k.leaves[to] else { return false }
+  return first.of == nowhere and step == (if is_failure then last.failing else last.by)
+}
+
 export positional fn begin_open(k: &Proof.Knowledge, at: u32) {
   k.room.push(
     &k.opened,
@@ -144,7 +162,8 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
   }
   let own = k.ranges.count
   way.gaps.at = k.gaps.count
-  hands_on(&k, one, step, is_failure)
+  let is_only_ = is_only(&k, to, step, is_failure, first)
+  hands_on(&k, one, step, is_failure, is_only_)
   if not is_failure { pairs(&k, one, step) }
   way.held.at = k.held.count
   var row: u32 = 0
@@ -154,7 +173,7 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
     let it = k.c.held.get(at) else { break }
     k.room.push(&k.held, it)
     if Proof.was_there(&k, it.atom, one) or not Proof.is_number(&k, k.c.show(it.spot).type) { continue }
-    handed(&k, one, it.atom)
+    handed(&k, one, it.atom, is_only_)
   }
   way.held.count = sat(k.held.count - way.held.at)
   way.given = Spans.since(at = own, end = k.ranges.count)
@@ -280,7 +299,7 @@ positional fn keeps_sums(k: &Proof.Knowledge, one: Proof.Open, step: u32, sums: 
 
 // Notes of each number that the step [step] hands on to the construct [one], or to its second region for a check that
 // fails, where it lies: behind that nobody knows any more what this way did.
-positional fn hands_on(k: &Proof.Knowledge, one: Proof.Open, step: u32, is_failure: bool) {
+positional fn hands_on(k: &Proof.Knowledge, one: Proof.Open, step: u32, is_failure: bool, is_alone: bool) {
   let to = k.body.step(one.step)
   let own = k.body.step(step)
   let second = (k.body.regions[to.region] else Core.Region()).beside
@@ -290,14 +309,14 @@ positional fn hands_on(k: &Proof.Knowledge, one: Proof.Open, step: u32, is_failu
     let whole = if is_failure then (k.body.operands[u64(own.extra) + nth] else nowhere) else k.body.read(own, nth)
     if whole == nowhere { continue }
     if Proof.is_number(&k, k.body.value(v).type) {
-      handed(&k, one, whole)
+      handed(&k, one, whole, is_alone)
       continue
     }
     var atom = k.body.value(v).first
     while atom != nowhere bound greatest(u32) {
       let it = k.body.value(atom)
       let there = Proof.atom_of(&k, whole, it.nth)
-      if there != nowhere and Proof.is_number(&k, it.type) { handed(&k, one, there) }
+      if there != nowhere and Proof.is_number(&k, it.type) { handed(&k, one, there, is_alone) }
       atom = it.next
     }
   }
@@ -357,10 +376,12 @@ positional fn paired(k: &Proof.Knowledge, at: u32, one: Proof.Open) {
   }
 }
 
-// Notes where the number [v] lies here, and how it is to others that were there before the construct [one].
-positional fn handed(k: &Proof.Knowledge, one: Proof.Open, v: u32) {
+// Notes where the number [v] lies here, and how it is to others that were there before the construct [one], unless this
+// way [is_alone].
+positional fn handed(k: &Proof.Knowledge, one: Proof.Open, v: u32, is_alone: bool) {
   if v < length(k.body.values) and k.body.value(v).is == .constant { return }
   k.room.push(&k.ranges, Proof.Narrowed(atom = v, range = range_here(&k, v)))
+  if is_alone { return }
   let s = stack(Relations.Sum)
   Relations.clear(&s)
   Proof.add_atom(&k, &s, v, 1)
@@ -663,18 +684,9 @@ positional fn merged(
   for way in ways_since(&k, from) {
     if is_way(way, at, is_failure) { others_of(&k, &near, way, lies(&k, way, it.spot)) }
   }
-  for other in near.used() {
-    var high = Edges.least
-    var low = Edges.least
-    for way in ways_since(&k, from) {
-      if not is_way(way, at, is_failure) { continue }
-      let gap = gap_in(&k, way, lies(&k, way, it.spot), other)
-      high = high.greater(gap.high)
-      low = low.greater(gap.low)
-    }
-    Bounding.learned_gap(&k, made, other, high)
-    Bounding.learned_gap(&k, other, made, low)
-  }
+  let given = stack(Lists.List(u32))
+  for way in ways_since(&k, from) { if is_way(way, at, is_failure) { k.room.push(&given, lies(&k, way, it.spot)) } }
+  for other in near.used() { stays_beside(&k, at, from, is_failure, made, given.used(), other) }
 }
 
 // Puts behind [to] the numbers beside which the way [way] knows the number [own].
@@ -685,11 +697,62 @@ positional fn others_of(k: &Proof.Knowledge, to: &Lists.List(u32), way: Proof.Wa
   }
 }
 
-// How the number [own] is to the atom [other] in the way [way], or by what is known of the two apart from it.
-positional fn gap_in(k: &Proof.Knowledge, way: Proof.Way, own: u32, other: u32) -> Proof.Gap {
+// How the number [own] is to the atom [other], if the way [way] noted that.
+positional fn noted_gap(k: &Proof.Knowledge, way: Proof.Way, own: u32, other: u32) -> Proof.Gap? {
   for one in way.gaps.each(k.gaps.used()) { if one.own == own and one.other == other { return one } }
-  let high = difference(&k, way, own, other)
-  return Proof.Gap(own = own, other = other, high = high, low = difference(&k, way, other, own))
+  return none
+}
+
+// Learns how [v] is to the atom [other], where each way that leads on from the construct [at] made it of one of [given],
+// in the order of the ways.
+positional fn stays_beside(
+  k: &Proof.Knowledge,
+  at: u32,
+  from: u32,
+  is_failure: bool,
+  v: u32,
+  given: [u32],
+  other: u32,
+) {
+  // v - other <= high, other - v <= low
+  Bounding.learned_gap(&k, v, other, most_beside(&k, at, from, is_failure, v, given, other, true))
+  Bounding.learned_gap(&k, other, v, most_beside(&k, at, from, is_failure, v, given, other, false))
+}
+
+// How much [v] is at most more than [other], or for [is_up] of `false` that more than [v], or [Edges.most] once a way
+// says no less than the ranges do: that is no news ([Bounding.learned_gap]), so no other way is asked.
+positional fn most_beside(
+  k: &Proof.Knowledge,
+  at: u32,
+  from: u32,
+  is_failure: bool,
+  v: u32,
+  given: [u32],
+  other: u32,
+  is_up: bool,
+) -> Edges.End {
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  Proof.add_atom(&k, &s, v, if is_up then 1 else -1)
+  Proof.add_atom(&k, &s, other, if is_up then -1 else 1)
+  let known = k.r.highest(&s)
+  var most = Edges.least
+  // First what the ways noted, and then what has to be worked out.
+  for is_noted: u32 in 0..2 {
+    var nth: u32 = 0
+    for way in ways_since(&k, from) {
+      if not is_way(way, at, is_failure) { continue }
+      let own = given[nth] else { return Edges.most }
+      wrap(nth += 1)
+      if let had = noted_gap(&k, way, own, other) {
+        if is_noted == 0 { most = most.greater(if is_up then had.high else had.low) }
+      } else if is_noted != 0 {
+        most = difference(&k, way, if is_up then own else other, if is_up then other else own, most)
+      }
+      if known.is_within(most) { return Edges.most }
+    }
+  }
+  return most
 }
 
 // What the construct at [at] gives as its value [v], the [nth].
@@ -757,25 +820,15 @@ positional fn summed(k: &Proof.Knowledge, way: Proof.Way, v: u32) -> Bounds.Rang
 positional fn partners(k: &Proof.Knowledge, at: u32, from: u32, v: u32, nth: u32, of: u32) {
   if not Proof.is_number(&k, k.body.value(v).type) { return }
   let near = stack(Lists.List(u32))
+  let given = stack(Lists.List(u32))
   for way in ways_since(&k, from) {
     if not is_way(way, at, false) { continue }
-    let given = given_in(&k, way, nth, of)
-    if given == nowhere or Proof.unit_of(&k, given) != Proof.unit_of(&k, v) { return }
-    others_of(&k, &near, way, given)
+    let one = given_in(&k, way, nth, of)
+    if one == nowhere or Proof.unit_of(&k, one) != Proof.unit_of(&k, v) { return }
+    others_of(&k, &near, way, one)
+    k.room.push(&given, one)
   }
-  for other in near.used() {
-    var high = Edges.least
-    var low = Edges.least
-    for way in ways_since(&k, from) {
-      if not is_way(way, at, false) { continue }
-      let gap = gap_in(&k, way, given_in(&k, way, nth, of), other)
-      high = high.greater(gap.high)
-      low = low.greater(gap.low)
-    }
-    // v - other <= high, other - v <= low
-    Bounding.learned_gap(&k, v, other, high)
-    Bounding.learned_gap(&k, other, v, low)
-  }
+  for other in near.used() { stays_beside(&k, at, from, false, v, given.used(), other) }
 }
 
 // What the way [way] gives as the value [nth] of the construct that it leaves, or the atom [of] of that.
@@ -817,8 +870,8 @@ positional fn near_by_one(k: &Proof.Knowledge, to: &Lists.List(u32), atom: u32, 
   k.room.push(&to, atom)
 }
 
-// How much [a] is more than [b] at most, in the way [way].
-positional fn difference(k: &Proof.Knowledge, way: Proof.Way, a: u32, b: u32) -> Edges.End {
+// The greater of [floor] and how much [a] is more than [b] at most, in the way [way].
+positional fn difference(k: &Proof.Knowledge, way: Proof.Way, a: u32, b: u32, floor: Edges.End) -> Edges.End {
   if a == nowhere or b == nowhere { return Edges.most }
   let s = stack(Relations.Sum)
   Relations.clear(&s)
@@ -830,8 +883,8 @@ positional fn difference(k: &Proof.Knowledge, way: Proof.Way, a: u32, b: u32) ->
     let range = range_in(&k, way, term.atom)
     high = high.plus((if term.times > 0 then range.high else range.low).times(Edges.of(term.times)))
   }
-  let best = k.r.most_of(&s)
-  return if best.is_below(high) then best else high
+  if high.is_within(floor) { return floor }
+  return floor.greater(high.lesser(k.r.most_of(&s)))
 }
 
 // Knows in the second region [region] of the attempt [at] what each check knew that leads to it.

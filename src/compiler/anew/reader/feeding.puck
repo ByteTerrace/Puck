@@ -102,7 +102,7 @@ positional fn typed(
 /// Tells each input whose owner no module is, where nothing else was told: a source that was not handed in is the
 /// likeliest reason, and then every other fault of the module says more.
 export positional fn unowned(c: &Writing.Writer) {
-  if any(for one in c.s.book.mistakes.used() { not Said.is_remark(one.code) }) { return }
+  if any(for one in c.s.book.mistakes.used() { not Said.remarks(one) }) { return }
   for input in c.s.m.inputs.used() {
     if not input.is_owner { continue }
     let type = c.s.first(input.node)

@@ -76,7 +76,8 @@ export struct Lowered {
   undone: Lists.List(Bound)  // What [ends] takes back.
   whole: &[bool]            /// Of each whether somebody needs all of it.
   widths: Widths.Widths     /// In how many bits each number is worked out.
-  lacks: u32                /// The first step for which nothing here has code, or [nowhere].
+  lacks: u32                /// The first step for which nothing here has code, or [nowhere],
+  unproved: u32             /// and the first check that is asked where it runs since nobody proved it.
   at: u32                   /// The step of the core that is written.
 }
 
@@ -97,6 +98,7 @@ export positional fn begin(
   l.pieces = Lists.List(memory = [])
   l.undone = Lists.List(memory = [])
   l.lacks = nowhere
+  l.unproved = nowhere
   l.at = 0
   l.now = l.c.room.zeros(length(body.values))
   Views.fill(to = l.now, value = nowhere)

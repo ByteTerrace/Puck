@@ -70,9 +70,11 @@ export positional fn wants_lane(c: &Writing.Writer, state: &Lanes, part: u32) ->
   let lane = if state.type != 0 then Operators.lane_of(&c, state.type)
       else if state.lane == 0 then state.due
       else state.lane
-  if c.s.kind(part) == .Group and c.s.count(part) > 1 {
-    return if lane == 0 then 0 else Operators.spread(&c, lane, Calling.lanes_in(&c, part))
-  }
+  // Vectors that are written there, also as the ways of a choice, are wanted with all of their lanes.
+  let kind = c.s.kind(Typing.ungrouped(&c.s, part))
+  let is_written = kind == .Group or kind == .Conditional or kind == .Match
+  let many = if is_written then Calling.lanes_in(&c, part) else 1
+  if many > 1 { return if lane == 0 then 0 else Operators.spread(&c, lane, many) }
   if state.type != 0 { return Settling.wants_whole(&c, part, lane) }
   return lane
 }
@@ -83,7 +85,8 @@ export positional fn again_lane(c: &Writing.Writer, state: &Lanes, own: Writing.
   var look = if state.lane == 0 then Calling.hint(&c, state.node) else state.lane
   // Decimals in a shader are `float32` where nothing says more, also those that a lane chooses between.
   if look == 0 and c.shades and Calling.decimal_in(&c, own.node) != nowhere { look = c.s.plain(.float32) }
-  return if look == 0 then 0 else Operators.spread(&c, look, 1)
+  // A choice between vectors that are written there has their lanes.
+  return if look == 0 then 0 else Operators.spread(&c, look, max(Calling.lanes_in(&c, own.node), 1))
 }
 
 /// Takes what the lane [part] gave.

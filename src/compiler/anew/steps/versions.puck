@@ -377,6 +377,7 @@ positional fn merges(v: &Versions, from: u32, end: u32) {
       one.lacks = unit.lacks
       one.op = unit.op
       one.node = unit.node
+      one.unproved = unit.unproved
     }
     v.misses = v.misses or unit.lacks != nowhere
     for k in 0..unit.externals.count {

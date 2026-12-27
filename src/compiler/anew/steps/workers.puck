@@ -50,6 +50,7 @@ export struct Version {
   lacks: u32 = nowhere      /// The first step of its core that has no code, or [nowhere],
   op: u32 = 0               /// and what that does,
   node: u32 = 0             /// and the node of the source that it comes from.
+  unproved: u32 = nowhere   /// The node of a check in it that ends the program if it fails, since nobody proved it.
 }
 
 /// What a worker made of one version: these functions and externals of its module.
@@ -60,6 +61,7 @@ export struct Unit {
   lacks: u32 = nowhere
   op: u32 = 0
   node: u32 = 0
+  unproved: u32 = nowhere
 }
 
 /// What was noted of the functions of one module, in [Known.addressed] and [Known.seconds].
@@ -606,6 +608,12 @@ positional fn writes(
   if t.w.l.lacks != nowhere {
     let step = t.w.l.body.step(t.w.l.lacks)
     lacking(&t, t.w.l.lacks, u32(rank(step.op)), step.node)
+  }
+  // The code of a constant runs before its proof, which tells of what it asks.
+  if t.w.l.unproved != nowhere and one.function != nowhere {
+    if let unit = &t.units.used()[t.current] {
+      if unit.unproved == nowhere { unit.unproved = t.w.l.body.step(t.w.l.unproved).node }
+    }
   }
   for link in t.w.links.used() { resolves(&t, &k, one, own, link) }
   puts(&t, one, name, region, region == 0 and one.counts == .goes_on, f, t.w.counts)

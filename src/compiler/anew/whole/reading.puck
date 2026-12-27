@@ -152,7 +152,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   let stopped = stack(Made.Stopped)
   if not bodies(&c, &to.machine, given.crew, &by, &stopped) { return false }
   // A body in a module with a told mistake can find nothing where that one is, so its stop says nothing new.
-  let is_told = given.is_wrong or any(for one in c.s.book.mistakes.used() { not Said.is_remark(one.code) })
+  let is_told = given.is_wrong or any(for one in c.s.book.mistakes.used() { not Said.remarks(one) })
   if c.s.m.stops == 0 and stopped.count != 0 and not is_told {
     c.s.m.stops = stopped.what
     c.s.m.stops_at = stopped.node
@@ -187,7 +187,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Feeding.unowned(&c)
   Travelling.all(&c, node)
   keep_digits(&c)
-  c.s.m.is_broken = given.is_wrong or any(for one in c.s.book.mistakes.used() { not Said.is_remark(one.code) })
+  c.s.m.is_broken = given.is_wrong or any(for one in c.s.book.mistakes.used() { not Said.remarks(one) })
   if not c.s.m.is_broken {
     nothing_silent(&c.s)
     Conforming.all(&c.s, node)

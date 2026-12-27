@@ -113,6 +113,7 @@ export positional fn walk(
   k.numbers = k.room.zeros(length(body.values))
   k.reached = k.room.zeros(length(body.steps))
   k.uncut = k.room.zeros(length(body.steps))
+  Meetings.finds_leaves(&k)
   k.turns = k.room.zeros(length(body.steps))
   k.counted_turns = k.room.zeros(length(body.steps))
   // What no walk comes by can be any number. Zeros would say that it is 0.
@@ -650,6 +651,8 @@ positional fn tries(
     for nth in found.moving.at..sat(found.moving.at + found.moving.count) {
       if let one = &k.moving.used()[nth] {
         one.next = Bounds.nothing
+        one.most = Edges.least
+        one.least = Edges.most
         one.is_met = false
         one.is_open = one.is_open or one.has_moved or trial >= Recurrences.patient
         one.has_moved = false

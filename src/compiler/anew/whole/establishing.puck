@@ -182,7 +182,7 @@ export positional fn function(p: &Provers, c: &Writing.Writer, at: u32, is_test:
   // What is needless for one of the types that are left open can be there for another, and a mistake says nothing.
   walk(&p, &c, f.code, f, at, f.opens != 0 or f.whole != nowhere or f.is_wrong)
   let new = c.s.book.mistakes.used()[told..] else []
-  if any(for one in new { not Said.is_remark(one.code) }) {
+  if any(for one in new { not Said.remarks(one) }) {
     if let own = &c.s.m.functions.used()[at] { own.is_wrong = true }
   }
 }

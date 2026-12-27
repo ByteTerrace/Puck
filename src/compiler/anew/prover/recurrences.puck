@@ -59,6 +59,10 @@ export const patient: u32 = 4
 const most_moving: u32 = 24
 const most_guesses: u32 = 24
 
+// So many sums are asked for each fact more whether a guess holds again. Nobody wrote the guess, and nearly all that
+// hold are found by the ranges or by one fact.
+const asked_of_a_turn: u32 = 120
+
 // Forgets what any step from [from] to before [end] can write. A place that a later one of them gives away is one that
 // an earlier one can write in the next turn.
 export positional fn touched(k: &Proof.Knowledge, from: u32, end: u32) {
@@ -608,21 +612,6 @@ positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
       one.has_moved = true
       has_moved = true
     }
-    var most = Edges.most
-    var least = Edges.least
-    if is_known {
-      let up = stack(Relations.Sum)
-      Relations.clear(&up)
-      Proof.add_atom(&k, &up, next, 1)
-      Proof.add_atom(&k, &up, one.atom, -1)
-      let down = stack(Relations.Sum)
-      Relations.clear(&down)
-      down.put_all(&up, -1)
-      most = k.r.most_of(&up)
-      least = k.r.most_of(&down).turned()
-    }
-    one.most = if one.is_met then one.most.greater(most) else most
-    one.least = if one.is_met then one.least.lesser(least) else least
     one.is_met = true
   }
   for at in turning.guesses.at..sat(turning.guesses.at + turning.guesses.count) {
@@ -637,13 +626,13 @@ positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
     }
     let gap = s.plus
     s.more(Relations.opposite(one.gap))
-    if is_whole and k.r.proves(&s) { continue }
+    if is_whole and k.r.proves_in(&s, asked_of_a_turn) { continue }
     has_moved = true
     s.plus = gap
-    let far_ = if is_whole then k.r.most_of(&s) else Edges.most
+    // One that moves once may stop there. One that moves each time goes on, wherever it is by now.
+    let far_ = if is_whole and not one.was_moved then k.r.most_of(&s) else Edges.most
     let now = Relations.counted(far_) else greatest(i256)
-    // One that moves once may stop there. One that moves each time goes on.
-    if one.was_moved or far_.is_far() or now > 1 << 64 {
+    if far_.is_far() or now > 1 << 64 {
       one.stays = false
     } else {
       one.gap = max(now, one.gap)
@@ -651,6 +640,31 @@ positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
     }
   }
   if let row = &k.turning.used()[nth] { row.has_moved = has_moved }
+  // Of a trial in which a guess moved nobody reads how far a turn brings a number, and to find that is the dearest part.
+  if has_moved { return }
+  for at in turning.moving.at..sat(turning.moving.at + turning.moving.count) {
+    let one = &k.moving.used()[at] else { break }
+    brings(&k, &one, goes_to(&k, own, one, turning.carried))
+  }
+}
+
+// Notes how far the turn that is walked brings the number [one], which is [next] behind it, at least and at most.
+positional fn brings(k: &Proof.Knowledge, one: &Proof.Moving, next: u32) {
+  if next == nowhere or one.atom == nowhere {
+    one.most = Edges.most
+    one.least = Edges.least
+    return
+  }
+  let up = stack(Relations.Sum)
+  Relations.clear(&up)
+  Proof.add_atom(&k, &up, next, 1)
+  Proof.add_atom(&k, &up, one.atom, -1)
+  let down = stack(Relations.Sum)
+  Relations.clear(&down)
+  down.put_all(&up, -1)
+  // Behind a turn of which nobody knows that, no other one says it.
+  if one.most != Edges.most { one.most = one.most.greater(k.r.most_of(&up)) }
+  if one.least != Edges.least { one.least = one.least.lesser(k.r.most_of(&down).turned()) }
 }
 
 // The range [now] of the number [v], with all numbers of as many bits where [v] was put together of the bits of others:
