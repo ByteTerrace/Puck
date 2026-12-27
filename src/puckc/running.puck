@@ -1457,6 +1457,10 @@ positional fn play_in(
   if by.stopped != null { watch_stopped(at = by.stopped, given = by.given) }
   let log = heard(&m, p.root)[begun..] else ""
   let is_held = hold(&m, &p, log, o.quiet, &told)
+  // Nobody watches a run of so many ticks, so its code says that a world did not come to them.
+  let stopped = if o.ticks == 0 then "" else stopped_in(log)
+  if stopped != "" and not o.quiet { Shell.warn(m.room.joined(["puckc: ", stopped, "\n"])) }
+  let is_whole = is_held and stopped == ""
   // A replay in bytes plays its own world and no other.
   let played = if replay.count == 0 and o.replay != "" then only(names, family_of(o.bytes)) else names
   other.close()
@@ -1490,11 +1494,41 @@ positional fn play_in(
     // The next round plays the same worlds.
     leave(&m)
     if p.code != 0 { return p.code }
-    return if is_held then 0 else 1
+    return if is_whole then 0 else 1
   }
   if p.code != 0 { return p.code }
   if o.headless and not o.quiet and not say_all(&m, &p, played, known.used(), log, &told) { return 1 }
-  return if is_held then 0 else 1
+  return if is_whole then 0 else 1
+}
+
+// The line of [log] with the first world that stopped by a fault and took no other plan after that, or nothing.
+positional fn stopped_in(log: [u8]) -> [u8] {
+  let rest = stack(Texts.Cursor(rest = log))
+  while length(rest.rest) > 0 bound greatest(u32) {
+    let line = rest.read_part('\n')
+    if not Texts.starts_with(text = line, front = "world ") { continue }
+    let colon = Texts.find(text = line, part = ": stopped after tick ") else { continue }
+    var is_mended = false
+    let later = stack(Texts.Cursor(rest = rest.rest))
+    while length(later.rest) > 0 bound greatest(u32) {
+      let next = later.read_part('\n')
+      if Texts.starts_with(text = next, front = line[0..colon + 2])
+          and Texts.find(text = next, part = " accepted ") != none {
+        is_mended = true
+        break
+      }
+    }
+    if not is_mended { return line }
+  }
+  return ""
+}
+
+example {
+  let log = "world a 01234567: plan 1 accepted 0\nworld a 01234567: stopped after tick 5: tick 6 of plan 1 failed: x\n"
+  stopped_in(log) == "world a 01234567: stopped after tick 5: tick 6 of plan 1 failed: x"
+  let mended = "world a 01234567: stopped after tick 5: y\nworld b 01234567: plan 3 accepted 5\nworld a 01234567: plan 2 accepted 5\n"
+  stopped_in(mended) == ""
+  stopped_in("world a 01234567: checkpoint 1 after tick 5\n") == ""
 }
 
 // The world of a replay in bytes.

@@ -32,6 +32,7 @@ const parts: [[u8]] = [
   "channels",
   "replay",
   "loss",
+  "ends",
 ]
 
 fn command(start: ptr) -> u32 {
@@ -61,6 +62,7 @@ fn command(start: ptr) -> u32 {
   if is_wanted(all, "channels") { try_channels(&m, &b) }
   if is_wanted(all, "replay") { try_replay(&m, &b) }
   if is_wanted(all, "loss") { try_loss(&m, &b) }
+  if is_wanted(all, "ends") { try_ends(&m, &b) }
   if any(for one in all where one.text == "--window") {
     try_pictures(&m, &b)
     try_early_picture(&m, &b)
@@ -600,6 +602,40 @@ positional fn replay(m: &Shell.Shell, b: &Bench, store: [u8], name: [u8], to: &[
   let said: [u8] = to[0..used] else ""
   let told = m.read(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"])) else ""
   return m.room.joined([said, told])
+}
+
+// A script that lets a world tick so many times looks at the code alone: 0 only if the world came to them.
+positional fn try_ends(m: &Shell.Shell, b: &Bench) {
+  let file = m.room.joined([b.folder, "/ends/ends.puck"])
+  for k in 0..3 {
+    let does = if k == 2 then "wrap(n += much)" else "wrap(n += 1)\n  while n >= 20 bound 3 { m = n }"
+    let is_written = m.write(
+      file,
+      m.room.joined([
+        "module Ends\nstate {\n  n: u32 = 0\n  m: u32 = 0\n}\ntick {\n  ", does,
+        "\n}\nworld ends {\n  rate 60\n  Ends()\n  budget { cpu 64 KiB, gpu 1 MiB }\n}\n"
+      ]),
+      false,
+    )
+    let ticks = if k == 1 then "60" else "19"
+    let t = stack(Talk)
+    let _ = begin(
+      &m,
+      &b,
+      &t,
+      m.room.joined(["run\0", file, "\0--fresh\0--ticks\0", ticks, "\0--out\0", b.folder, "/ends\0"]),
+    )
+    while not t.is_over unbounded { let _ = line_of(&m, &t) }
+    let said = m.room.copy(t.rest.used())
+    let code = close(&t)
+    let told = m.room.joined([said, errors(&m, &b)])
+    let is_right = if k == 0 then code == 0 and not has(told, "stopped after")
+        else code == 1 and has(told, if k == 1 then "stopped after tick 19" else "`much`")
+    let name = if k == 0 then "ends: a world that comes to its ticks ends with 0"
+        else if k == 1 then "ends: one that a fault stops before them ends with 1, and says so"
+        else "ends: one with an error in its source ends with 1, and waits for nobody"
+    expect(&m, &b, name, is_written and is_right, m.room.joined([m.room.decimal(code), " ", told]))
+  }
 }
 
 // The client of a run is gone in the midst of an operation. The node keeps what came of it for the next one, and the

@@ -36,6 +36,11 @@ const lines: [Line] = [
     false,
     "                                          16 lines of each array, and all of it in state.txt beside the save."
   ),
+  (
+    "run",
+    false,
+    "                                          A world that a fault stops before that makes the exit code 1."
+  ),
   ("run", false, "                                          Resume from <dir>/run/<world>[+<world>...], or"),
   ("run", false, "                                          <world>+<how many more>-<digest> if they are many."),
   (
