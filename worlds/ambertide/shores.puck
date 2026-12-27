@@ -1,0 +1,112 @@
+/// The coast on which both courts stand: a white pan of salt, a channel through its middle with one ford, creeks that
+/// let the sea in everywhere at once, and a headland for each court. Half a turn of the map gives the same map, so
+/// neither has the better side.
+///
+/// Heights are whole numbers, and [cell] of them are as high as a cell is wide.
+module Shores
+import Lattices
+import Perlin
+
+export const across = 128
+const last = across - 1
+export const cell = 4096
+/// The sea at its lowest and at its highest.
+export const low_water = 1200
+export const high_water = 5600
+/// The sea comes up in all that lies lower than this: the channel, and the creeks that go out from it.
+export const creeks = 2300
+const pan = 3300
+const top = 12400
+
+/// A place by its way from the middle: to the right as one sees it, and away.
+export positional fn aside(x: fixed64, y: fixed64) -> fixed64x2 in -96..=96 {
+  let half: fixed64 = across / 2 - 0.5
+  return (clamp((x - half - y + half) * 0.70710678), clamp((x - half + y - half) * 0.70710678))
+}
+/// Where the keeps stand.
+export const keeps: [fixed64x2; 2] = [(32.4, 94.6), (94.6, 32.4)]
+/// The middle of the ford.
+export const ford: fixed64x2 = (63.5, 63.5)
+
+// 1 where [x] is 0 or less, 0 from 1 on, and round at both ends.
+positional fn round_down(x: fixed64) -> fixed64 in 0..=1 {
+  let t: fixed64 in 0..=1 = clamp(1 - x, 0, 1)
+  return clamp(t * t * (3 - 2 * t))
+}
+
+// The same for a place and the one that half a turn brings there, or the opposite for both.
+positional fn even(on: Lattices.Lattice, p: fixed64x2 in -96..=96) -> fixed64 in -2..=2 {
+  return clamp(Perlin.value(on = on, cell = (0, 0), at = p) + Perlin.value(on = on, cell = (0, 0), at = -p))
+}
+positional fn odd(on: Lattices.Lattice, p: fixed64x2 in -96..=96) -> fixed64 in -2..=2 {
+  return clamp(Perlin.value(on = on, cell = (0, 0), at = p) - Perlin.value(on = on, cell = (0, 0), at = -p))
+}
+
+const stacks = 6
+
+/// The height of a cell.
+export positional fn height(seed: u32, x: i32 in 0..across, y: i32 in 0..across) -> i32 in 0..=32000 {
+  let on = Lattices.Lattice(seed = seed)
+  let p = aside(fixed64(x), fixed64(y))
+  let (a, b) = (p.x, p.y)
+  let side: fixed64 in 0..=96 = clamp(abs(a))
+  let away: fixed64 in 0..=96 = clamp(abs(b))
+  let broad = even(Lattices.beside(of = on, k = 1), p / 11)
+  let small = even(Lattices.beside(of = on, k = 2), p / 4)
+  // The pan rises a little to the land, and falls to the open sea before and behind it.
+  var h: fixed64 = pan + broad * 420 + small * 90 + max(0, side - 12) * 22
+  let open: fixed64 = max(max(away - 37 - broad * 5, side - 66 - broad * 4), side + away - 80)
+  h = h - clamp(open, 0, 14) * 260
+  // The creeks are where a noise goes through 0, so they branch and never end. None crosses the way to the ford.
+  let thread = abs(odd(Lattices.beside(of = on, k = 3), p / 13))
+  let creek = clamp(round_down((thread - 0.03) / 0.11) * (1 - round_down((away - 3) / 4)), 0, 1)
+  h = min(h, h + (1500 - h) * creek)
+  // The channel winds through the middle. Where the ford is it is shallow and straight.
+  let bar = round_down((away - 4) / 7)
+  let bend = odd(Lattices.beside(of = on, k = 4), (clamp(b / 19), 0)) * 6 * (1 - bar)
+  let off = abs(a - bend)
+  let bed = 150 + bar * 1130
+  h = min(h, h + (bed - h) * round_down((off - 3) / 5))
+  // The headlands, steep all around but for the ramp towards the ford.
+  let to: fixed64x2 = ((side - 45) / 17, b / 23)
+  let round = sqrt(to.x * to.x + to.y * to.y) + broad * 0.07 + small * 0.04
+  let ramp = if side < 45 then round_down((away - 3) / 2) else 0
+  let steep: fixed64 = 0.07 + ramp * 0.8
+  let up = round_down((round - 1 + steep * 0.5) / steep)
+  h = max(h, h + (top + broad * 500 - h) * up)
+  // Stacks of basalt on the pan, to go around and to hide behind, but none on the way to the ford. Each has its twin.
+  for k in 0..stacks {
+    let word = Lattices.hash2(seed = seed, x = k, y = 77)
+    let part: fixed64x2 = Lattices.fractions2(word)
+    let at: fixed64x2 = (13 + part.x * 13, part.y * 56 - 28)
+    if abs(at.y) < 8 { continue }
+    let sign: fixed64 = if a < 0 then -1 else 1
+    let gone: fixed64x2 = (a * sign - at.x, b * sign - at.y)
+    let far = sqrt(gone.x * gone.x + gone.y * gone.y) + small * 0.4
+    let wide = 1.2 + part.x * part.y * 2.6
+    if far < wide and up == 0 { h = max(h, 8200 + part.y * 4200) }
+  }
+  return floor(clamp(h, 0, 32000))
+}
+
+// Half a turn changes nothing, whatever the seed.
+property(seed: u32, x: i32 in 0..across, y: i32 in 0..across) {
+  abs(height(seed, x, y) - height(seed, last - x, last - y)) <= 1
+}
+
+// At any seed the ford is dry at low water and nothing to walk through at high water, and beside it the channel never
+// falls dry. Both keeps stand high above the sea, and one walks from there to the ford without a step that is too steep.
+property(seed: u32) {
+  height(seed, 63, 64) < low_water + 200
+  height(seed, 63, 64) < high_water - 3000
+  height(seed, 63 + 12, 64 + 12) < low_water - 500
+      or height(seed, 63 + 9, 64 + 15) < low_water - 500
+      or height(seed, 63 + 15, 64 + 9) < low_water - 500
+  var is_easy = true
+  for i in 0..30 {
+    let (x, y) = (33 + i32(i), 94 - i32(i))
+    if abs(height(seed, x, y) - height(seed, x + 1, y - 1)) > 2900 { is_easy = false }
+  }
+  is_easy
+  height(seed, 32, 95) > high_water + 3000
+}

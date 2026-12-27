@@ -1,0 +1,600 @@
+/// How the hero moves: she runs, jumps, ducks, slides down walls and jumps off them. It knows nothing of a picture and
+/// nothing of a place but its [Block]s. [moved] is one tick, and no more than a [Body], a [Wish] and the blocks decide
+/// it.
+///
+/// A press of a thumb is seldom on the tick that it meant. One that comes too early waits for the ground. One that
+/// comes too late takes the time back: she goes to her last tick on the ledge, jumps there, and lives the ticks since
+/// then once more, all in one. So a press early, late and on time is one and the same jump, and lands on the same place
+/// to the last bit. [Body.eased] hides from the eye that she was elsewhere.
+///
+/// Lengths are in meters, x to the right and y up, speeds in meters a second, and a tick is a 60th of one.
+module Hero
+
+/// How far she reaches to each side, and how tall she is as she stands and as she ducks.
+export const half: fixed64 = 0.35
+export const tall: fixed64 = 1.96
+export const low: fixed64 = 1
+/// By how many ticks a press can be too early or too late.
+export const grace: u32 = 6
+/// The highest that the feet come above the ground of a jump, where there is no wall.
+export const highest: fixed64 = 3.01
+
+const rate: fixed64 = 60
+const pace: fixed64 = 7.5
+const crawl: fixed64 = 2.5
+// By how much a tick changes the speed of the run, as it begins and as it ends, and both in the air.
+const starts: fixed64 = 1.875
+const stops: fixed64 = 2.5
+const steers: fixed64 = 0.9375
+const up: fixed64 = 17
+// What a tick takes from the way up: as long as the jump is held, once it is let go, and on the way down.
+const rise: fixed64 = 0.765625
+const cut: fixed64 = 2.5
+const fall: fixed64 = 1.171875
+const sink: fixed64 = 22
+const slide: fixed64 = 3
+// Off a wall: up, away from it, and for how many ticks she cannot turn back.
+const wall_up: fixed64 = 15.5
+const wall_off: fixed64 = 9.5
+const wall_ticks: u32 = 9
+/// She walks over a step that is no higher than this, and gets up on a ledge that her feet miss by no more.
+export const step: fixed64 = 0.35
+// A head that hits a corner by less than this slips past it.
+const graze: fixed64 = 0.25
+
+/// A box along the axes. A slat holds only who comes from above.
+export struct Block { lo: fixed64x2 = (0, 0) hi: fixed64x2 = (0, 0) is_slat: bool = false }
+
+/// What the player wants in a tick: [jump] is held, and [jumped] began in it.
+export struct Wish { way: fixed64 in -1..=1 = 0 jump: bool = false jumped: bool = false down: bool = false }
+
+export enum Pose: u8 { still = 0 run = 1 duck = 2 rise = 3 fall = 4 slide = 5 }
+
+/// All that the next tick asks of the last one. [at] is the middle between the feet.
+export struct Motion {
+  at: fixed64x2 = (0, 0)
+  v: fixed64x2 = (0, 0)
+  faces: i32 in -1..=1 = 1
+  stands: bool = false
+  wall: i32 in -1..=1 = 0                /// On which side she leans against a wall in the air.
+  is_low: bool = false
+  is_held: bool = false                  /// The jump has been held since it began.
+  thrown: u32 in 0..=wall_ticks = 0      /// For how many ticks a wall still throws her.
+}
+
+/// A hero, with what she needs to forgive a press.
+export struct Body {
+  now: Motion
+  /// How far from [Motion.at] she is drawn. It fades, and no rule reads it.
+  eased: fixed64x2 = (0, 0)
+  /// For how many ticks she has stood quite still, or crouched.
+  still: u32 = 0
+  /// For how many ticks a press that came too early still counts.
+  early: u32 in 0..=grace = 0
+  /// As she was before the tick in which she left the ground or a wall without a jump, how many ticks ago that is, and
+  /// what she wanted in each of them.
+  left: Motion
+  since: u32 in 0..=grace = 0
+  ways: [fixed64 in -1..=1; grace] = 0
+  downs: [bool; grace] = false
+}
+
+/// Puts her down at [at], where she stands and has forgotten what was.
+export fn placed(own: &Body, at: fixed64x2) {
+  own.now = Motion(at = at, stands = true)
+  own.eased = (0, 0)
+  own.still = 0
+  own.early = 0
+  own.since = 0
+}
+
+/// How tall she is now.
+export fn height(of: Motion) -> fixed64 { return if of.is_low then low else tall }
+
+/// Whether a body as tall as [height] has room at [at].
+export fn fits(at: fixed64x2, height: fixed64, blocks: [Block]) -> bool {
+  for b in blocks {
+    if b.is_slat { continue }
+    if b.lo.x < at.x + half and b.hi.x > at.x - half and b.lo.y < at.y + height and b.hi.y > at.y { return false }
+  }
+  return true
+}
+
+fn towards(v: fixed64, to: fixed64, by: fixed64) -> fixed64 {
+  return if v < to then min(v + by, to) else max(v - by, to)
+}
+
+/// How she looks as she moves.
+export fn pose(of: Motion) -> Pose {
+  if of.stands { return if of.is_low then .duck else if of.v.x == 0 then .still else .run }
+  if of.wall != 0 and of.v.y <= 0 { return .slide }
+  return if of.v.y > 0 then .rise else .fall
+}
+
+// One tick, in which she jumps if she [presses] and can. Returns by how much she went without moving: up a step, or past
+// a corner.
+fn go(own: &Motion, way: fixed64 in -1..=1, down: bool, holds: bool, presses: bool, blocks: [Block]) -> fixed64x2 {
+  var leap: fixed64x2 = (0, 0)
+  var is_dropping = false
+  if presses and own.stands and down {
+    // Off a slat she falls through it. Its top is above her feet then, so it does not hold her any more.
+    is_dropping = any(for b in blocks {
+      b.is_slat and b.hi.y == own.at.y and b.lo.x < own.at.x + half and b.hi.x > own.at.x - half
+    }) and not any(for b in blocks {
+          not b.is_slat and b.hi.y == own.at.y and b.lo.x < own.at.x + half and b.hi.x > own.at.x - half
+        })
+  }
+  if down and own.stands and not presses {
+    own.is_low = true
+  } else if own.is_low and fits(at = own.at, height = tall, blocks = blocks) {
+    own.is_low = false
+  }
+  if is_dropping {
+    own.at.y -= from_raw(1)
+    own.stands = false
+  } else if presses and own.stands {
+    own.v.y = up
+    own.stands = false
+    own.is_held = true
+  } else if presses and own.wall != 0 {
+    own.v = (-own.wall * wall_off, wall_up)
+    own.faces = -own.wall
+    own.thrown = wall_ticks
+    own.is_held = true
+  }
+  let is_leaning = own.wall != 0 and not presses
+  if not holds { own.is_held = false }
+  if own.v.y > 0 {
+    own.v.y = max(own.v.y - (if own.is_held then rise else cut), 0)
+  } else {
+    own.v.y = max(own.v.y - fall, if is_leaning then -slide else -sink)
+  }
+
+  // Along the lane.
+  if own.thrown != 0 {
+    own.thrown -= 1
+  } else {
+    let to = way * (if own.is_low and own.stands then crawl else pace)
+    if own.stands and own.v.x * to < 0 { own.v.x = 0 }
+    let by = if not own.stands then steers else if to == 0 then stops else starts
+    own.v.x = towards(v = own.v.x, to = to, by = by)
+    if way > 0 { own.faces = 1 } else if way < 0 { own.faces = -1 }
+  }
+  let tallness = height(of = own)
+  let dx = own.v.x / rate
+  var x = own.at.x + dx
+  var top: fixed64 = 0
+  var side: i32 in -1..=1 = 0
+  for b in blocks {
+    if b.is_slat or b.hi.y <= own.at.y or b.lo.y >= own.at.y + tallness { continue }
+    if dx > 0 and b.lo.x >= own.at.x + half and b.lo.x < x + half {
+      x = b.lo.x - half
+      top = b.hi.y
+      side = 1
+    } else if dx < 0 and b.hi.x <= own.at.x - half and b.hi.x > x - half {
+      x = b.hi.x + half
+      top = b.hi.y
+      side = -1
+    }
+  }
+  own.wall = 0
+  if side != 0 {
+    let over: fixed64x2 = (own.at.x + dx, top)
+    if own.v.y <= 0
+        and top - own.at.y <= step
+        and fits(at = (own.at.x, top), height = tallness, blocks = blocks)
+        and fits(at = over, height = tallness, blocks = blocks) {
+      leap.y += top - own.at.y
+      own.at.y = top
+      own.v.y = 0
+      x = over.x
+    } else {
+      own.v.x = 0
+      if not own.stands and top >= own.at.y + low { own.wall = side }
+    }
+  }
+  own.at.x = x
+
+  // Up or down.
+  var y = own.at.y + own.v.y / rate
+  var lands = false
+  var bumps = false
+  var past: fixed64 = 0
+  for b in blocks {
+    if b.lo.x >= own.at.x + half or b.hi.x <= own.at.x - half { continue }
+    if own.v.y <= 0 {
+      if b.hi.y <= own.at.y and b.hi.y >= y {
+        y = b.hi.y
+        lands = true
+      }
+    } else if not b.is_slat and b.lo.y >= own.at.y + tallness and b.lo.y < y + tallness {
+      y = b.lo.y - tallness
+      bumps = true
+      let right = b.hi.x + half - own.at.x
+      let left = b.lo.x - half - own.at.x
+      past = if right < -left then right else left
+    }
+  }
+  if bumps {
+    let aside: fixed64x2 = (own.at.x + past, own.at.y)
+    let next: fixed64x2 = (aside.x, own.at.y + own.v.y / rate)
+    if abs(past) < graze and fits(at = next, height = tallness, blocks = blocks) {
+      leap.x += past
+      own.at.x = aside.x
+      y = next.y
+    } else {
+      own.v.y = 0
+      own.is_held = false
+    }
+  }
+  own.at.y = y
+  own.stands = lands
+  if lands {
+    own.v.y = 0
+    own.wall = 0
+    own.thrown = 0
+  }
+  return leap
+}
+
+fn can_jump(of: Motion) -> bool { return of.stands or of.wall != 0 }
+
+/// One tick of [own].
+export fn moved(own: &Body, wish: Wish, blocks: [Block]) {
+  let before = own.now
+  var presses = false
+  if can_jump(of = own.now) {
+    presses = wish.jumped or own.early != 0
+    own.since = 0
+    if presses { own.early = 0 }
+  } else if wish.jumped {
+    if own.since != 0 {
+      // The time since the ledge once more, with the jump that was meant.
+      let was = own.now.at
+      own.now = own.left
+      for k in 0..own.since {
+        let _ = go(
+          own = &own.now,
+          way = own.ways[k],
+          down = own.downs[k],
+          holds = true,
+          presses = k == 0,
+          blocks = blocks,
+        )
+      }
+      own.eased += was - own.now.at
+      own.since = 0
+    } else {
+      own.early = grace
+    }
+  }
+  let leap = go(own = &own.now, way = wish.way, down = wish.down, holds = wish.jump, presses = presses, blocks = blocks)
+  if not wish.jumped { own.early = sat(own.early - 1) }
+
+  if can_jump(of = own.now) or presses {
+    own.since = 0
+  } else if can_jump(of = before) {
+    own.left = before
+    own.ways[0] = wish.way
+    own.downs[0] = wish.down
+    own.since = 1
+  } else if own.since != 0 {
+    if own.since < grace {
+      own.ways[own.since] = wish.way
+      own.downs[own.since] = wish.down
+      own.since += 1
+    } else {
+      own.since = 0
+    }
+  }
+
+  own.eased = (own.eased - leap) * 0.84375
+  if all(abs(own.eased) < fixed64x2(0.01)) { own.eased = (0, 0) }
+  let is_still = wish.way == 0 and own.now.stands and own.now.v == (0, 0) and own.now.at == before.at
+  own.still = if is_still and own.now.is_low == before.is_low then sat(own.still + 1) else 0
+}
+
+// ---- Tried
+
+// Runs and jumps in the tick [when], and holds on.
+fn runs(own: &Body, tick: u32, when: u32, blocks: [Block]) {
+  moved(own = &own, wish = Wish(way = 1, jump = tick >= when, jumped = tick == when), blocks = blocks)
+}
+
+// A press that comes a little late is the one in time, and each tick from there on is the same to the last bit.
+example {
+  // A ledge that ends at 0, a pit, and a ledge that a held jump from the very end reaches.
+  let pit = stack([Block(lo = (-50, -2), hi = (0, 0)), Block(lo = (4, -9), hi = (40, 1.2))])
+  // How many ticks she stands before she runs off.
+  let own = stack(Body)
+  placed(own = &own, at = (-3, 0))
+  var last: u32 = 0
+  for t in 0u32..200 {
+    runs(own = &own, tick = t, when = 999, blocks = pit)
+    if own.now.stands { last = t + 1 }
+  }
+  last > 10 and last < 60
+  for late in 0u32..=grace {
+    let one = stack(Body)
+    let other = stack(Body)
+    placed(own = &one, at = (-3, 0))
+    placed(own = &other, at = (-3, 0))
+    for t in 0u32..120 {
+      runs(own = &one, tick = t, when = last, blocks = pit)
+      runs(own = &other, tick = t, when = last + late, blocks = pit)
+      if t >= last + late { one.now == other.now }
+    }
+    one.now.stands and one.now.at.y == 1.2 and other.eased == (0, 0)
+  }
+  // One later than that falls.
+  let far = stack(Body)
+  placed(own = &far, at = (-3, 0))
+  for t in 0u32..120 { runs(own = &far, tick = t, when = last + grace + 1, blocks = pit) }
+  far.now.at.y < 0
+}
+
+// A press that comes early waits for the ground.
+example {
+  let floor = stack([Block(lo = (-500, -2), hi = (500, 0))])
+  for early in 0u32..=grace {
+    let one = stack(Body)
+    let other = stack(Body)
+    one.now.at = (0, 2)
+    other.now.at = (0, 2)
+    let probe = stack(Body)
+    probe.now.at = (0, 2)
+    var lands: u32 = 0
+    while not probe.now.stands bound 100 {
+      moved(own = &probe, wish = Wish(), blocks = floor)
+      sat(lands += 1)
+    }
+    for t in 0u32..90 {
+      runs(own = &one, tick = t, when = lands, blocks = floor)
+      runs(own = &other, tick = t, when = lands - min(early, lands), blocks = floor)
+      if t >= lands { one.now == other.now }
+      if t == lands { one.now.v.y > 0 }
+    }
+  }
+}
+
+// Whatever she wants, she is never inside of anything, and in the open she never comes higher than a held jump.
+property(seed: u64) {
+  let blocks = stack([Block; 14])
+  for k in 0u32..14 {
+    let r = hash((seed, k))
+    let x = fixed64(u32(r % 97)) / 4 - 12
+    let y = fixed64(u32((r >> 8) % 41)) / 4 - 3
+    let wide = fixed64(u32((r >> 16) % 23)) / 4 + 0.05
+    let deep = fixed64(u32((r >> 24) % 17)) / 4 + 0.05
+    blocks[k] = Block(lo = (x, y), hi = (x + wide, y + deep), is_slat = (r >> 32) % 4 == 0)
+  }
+  let own = stack(Body)
+  own.now.at = (0, 12)
+  var was_seen: fixed64x2 = (0, 12)
+  var is_new = true
+  var wish = Wish()
+  for t in 0u32..400 {
+    let r = hash((seed, t + 1000))
+    if r % 5 == 0 { wish.way = clamp(fixed64(u32((r >> 8) % 3)) - 1) }
+    if r % 23 == 1 { wish.down = not wish.down }
+    let was = wish.jump
+    if r % 7 == 2 { wish.jump = not wish.jump }
+    wish.jumped = wish.jump and not was
+    moved(own = &own, wish = wish, blocks = blocks)
+    let m = own.now
+    if not fits(at = m.at, height = height(of = m), blocks = blocks) { return false }
+    // Whoever stands has something below, and whoever leans has something beside.
+    let feet = any(for b in blocks { b.hi.y == m.at.y and b.lo.x < m.at.x + half and b.hi.x > m.at.x - half })
+    if m.stands and not feet { return false }
+    let edge = m.at.x + m.wall * half
+    let beside = any(for b in blocks { not b.is_slat and (if m.wall > 0 then b.lo.x else b.hi.x) == edge })
+    if m.wall != 0 and (m.stands or not beside) { return false }
+    // The eye never sees her jump from one place to another.
+    let seen = m.at + own.eased
+    if any(abs(seen - was_seen) > (0.4, 0.55)) and t != 0 and not is_new { return false }
+    was_seen = seen
+    is_new = false
+    if m.at.y < -8 {
+      own.now.at = (0, 12)
+      is_new = true
+    }
+  }
+  true
+}
+
+property(seed: u64) {
+  let floor = stack([Block(lo = (-500, -2), hi = (500, 0))])
+  let own = stack(Body)
+  placed(own = &own, at = (0, 0))
+  var wish = Wish()
+  var top: fixed64 = 0
+  for t in 0u32..300 {
+    let r = hash((seed, t))
+    if r % 5 == 0 { wish.way = clamp(fixed64(u32((r >> 8) % 3)) - 1) }
+    if r % 23 == 1 { wish.down = not wish.down }
+    let was = wish.jump
+    if r % (2 + seed % 30) == 0 { wish.jump = not wish.jump }
+    wish.jumped = wish.jump and not was
+    moved(own = &own, wish = wish, blocks = floor)
+    top = max(top, own.now.at.y)
+  }
+  top <= highest and own.now.at.y >= 0
+}
+
+fn act(own: &Body, ticks: u32, way: fixed64 in -1..=1, blocks: [Block]) {
+  for _ in 0..ticks { moved(own = &own, wish = Wish(way = way), blocks = blocks) }
+}
+fn jump(own: &Body, ticks: u32, way: fixed64 in -1..=1, blocks: [Block]) {
+  for t in 0..ticks { moved(own = &own, wish = Wish(way = way, jump = true, jumped = t == 0), blocks = blocks) }
+}
+fn duck(own: &Body, ticks: u32, way: fixed64 in -1..=1, blocks: [Block]) {
+  for _ in 0..ticks { moved(own = &own, wish = Wish(way = way, down = true), blocks = blocks) }
+}
+
+// The run is there in four ticks, gone in three, and turns on the spot. Then she stands quite still.
+example {
+  let floor = stack([Block(lo = (-500, -2), hi = (500, 0))])
+  let own = stack(Body)
+  placed(own = &own, at = (0, 0))
+  act(own = &own, ticks = 3, way = 1, blocks = floor)
+  own.now.v.x < pace and pose(of = own.now) == .run
+  act(own = &own, ticks = 1, way = 1, blocks = floor)
+  own.now.v.x == pace and own.now.faces == 1
+  act(own = &own, ticks = 1, way = -1, blocks = floor)
+  own.now.v.x == -starts and own.now.faces == -1
+  act(own = &own, ticks = 3, way = -1, blocks = floor)
+  own.now.v.x == -pace
+  act(own = &own, ticks = 2, way = 0, blocks = floor)
+  own.now.v.x == -2.5 and own.still == 0
+  act(own = &own, ticks = 10, way = 0, blocks = floor)
+  own.now.v.x == 0 and own.still == 10 and pose(of = own.now) == .still
+  act(own = &own, ticks = 1, way = 1, blocks = floor)
+  own.still == 0
+}
+
+// Held, a jump goes up three meters. A tap is a hop.
+example {
+  let floor = stack([Block(lo = (-500, -2), hi = (500, 0))])
+  for held in 0..2 {
+    let own = stack(Body)
+    placed(own = &own, at = (0, 0))
+    var top: fixed64 = 0
+    for t in 0u32..60 {
+      let on = t == 0 or held == 1
+      moved(own = &own, wish = Wish(jump = on, jumped = t == 0), blocks = floor)
+      top = max(top, own.now.at.y)
+      if own.now.v.y > 0 { pose(of = own.now) == .rise }
+      if own.now.v.y < 0 { pose(of = own.now) == .fall }
+    }
+    if held == 1 { top > 2.95 and top <= highest } else { top > 0.8 and top < 1.1 }
+    own.now.stands and own.now.at == (0, 0)
+  }
+}
+
+// She slides down a wall and climbs a chimney from wall to wall.
+example {
+  let shaft = stack([
+    Block(lo = (-3, -1), hi = (3, 0)),
+    Block(lo = (-3, 0), hi = (-1.5, 30)),
+    Block(lo = (1.5, 0), hi = (3, 30))
+  ])
+  let own = stack(Body)
+  own.now.at = (0, 10)
+  act(own = &own, ticks = 40, way = 1, blocks = shaft)
+  own.now.wall == 1 and own.now.v.y == -slide and pose(of = own.now) == .slide and own.now.at.x == 1.5 - half
+  // Off the wall she cannot turn back at once.
+  jump(own = &own, ticks = 5, way = 1, blocks = shaft)
+  own.now.v.x == -wall_off and own.now.v.y > 0 and own.now.faces == -1 and own.now.thrown == wall_ticks - 5
+  let from = own.now.at.y
+  for k in 0..4 {
+    let way = if k % 2 == 0 then -1 else 1
+    while own.now.wall == 0 bound 30 { moved(own = &own, wish = Wish(way = way, jump = true), blocks = shaft) }
+    own.now.wall == way
+    jump(own = &own, ticks = 1, way = way, blocks = shaft)
+  }
+  own.now.at.y > from + 7
+  // Whoever lets go of the wall falls faster.
+  own.now.v = (0, 0)
+  act(own = &own, ticks = 12, way = 0, blocks = shaft)
+  own.now.v.y < -10 and own.now.wall == 0
+}
+
+// Through a slat from below, onto it, and with down and a press through it again. A stone holds.
+example {
+  let floors = stack([Block(lo = (-5, -1), hi = (5, 0)), Block(lo = (-5, 1.8), hi = (5, 2), is_slat = true)])
+  let own = stack(Body)
+  placed(own = &own, at = (0, 0))
+  jump(own = &own, ticks = 50, way = 0, blocks = floors)
+  own.now.stands and own.now.at.y == 2
+  duck(own = &own, ticks = 5, way = 0, blocks = floors)
+  own.now.is_low and own.now.at.y == 2
+  moved(own = &own, wish = Wish(jump = true, jumped = true, down = true), blocks = floors)
+  not own.now.stands and own.now.at.y < 2 and own.now.v.y < 0
+  duck(own = &own, ticks = 40, way = 0, blocks = floors)
+  own.now.stands and own.now.at.y == 0
+  moved(own = &own, wish = Wish(jump = true, jumped = true, down = true), blocks = floors)
+  own.now.v.y > 0
+}
+
+// Under a low stone she crawls, and stays low until there is room.
+example {
+  let low_way = stack([Block(lo = (-9, -1), hi = (9, 0)), Block(lo = (1, 1.2), hi = (3, 4))])
+  let own = stack(Body)
+  placed(own = &own, at = (0, 0))
+  act(own = &own, ticks = 30, way = 1, blocks = low_way)
+  own.now.at.x == 1 - half and own.now.v.x == 0 and own.now.wall == 0
+  duck(own = &own, ticks = 20, way = 1, blocks = low_way)
+  own.now.v.x == crawl and own.now.at.x > 1 and pose(of = own.now) == .duck
+  act(own = &own, ticks = 10, way = 1, blocks = low_way)
+  own.now.is_low and own.now.v.x == crawl
+  act(own = &own, ticks = 70, way = 1, blocks = low_way)
+  not own.now.is_low and own.now.at.x > 3 + half
+}
+
+// A low step is walked over and a higher one is not. A ledge that the feet miss by a little is caught.
+example {
+  for by in 0..2 {
+    let high: fixed64 = step + by * 0.05
+    let steps = stack([Block(lo = (-9, -1), hi = (9, 0)), Block(lo = (1, 0), hi = (9, high))])
+    let own = stack(Body)
+    placed(own = &own, at = (0, 0))
+    var most: fixed64 = 0
+    for _ in 0..20 {
+      act(own = &own, ticks = 1, way = 1, blocks = steps)
+      most = max(most, abs(own.eased.y))
+    }
+    if by == 0 { own.now.at.y == high and own.now.v.x == pace and most > 0.2 } else { own.now.at == (1 - half, 0) }
+  }
+  let ledge = stack([Block(lo = (1, -5), hi = (9, 0))])
+  let own = stack(Body)
+  own.now.at = (0.6, 0.02)
+  own.now.v = (pace, -4)
+  act(own = &own, ticks = 2, way = 1, blocks = ledge)
+  own.now.stands and own.now.at.y == 0
+}
+
+// A head that only grazes a corner slips past it, on both sides.
+example {
+  for side in 0..2 {
+    for deep in 0..2 {
+      let by: fixed64 = if deep == 0 then 0.2 else 0.3
+      let x = if side == 0 then half - by else -9 - half + by
+      let roof = stack([Block(lo = (-9, -1), hi = (9, 0)), Block(lo = (x, 2.5), hi = (x + 9, 3))])
+      let own = stack(Body)
+      placed(own = &own, at = (0, 0))
+      var top: fixed64 = 0
+      for t in 0u32..40 {
+        moved(own = &own, wish = Wish(jump = true, jumped = t == 0), blocks = roof)
+        top = max(top, own.now.at.y)
+      }
+      if deep == 0 { top > 2.9 and abs(own.now.at.x) == by } else { top == 2.5 - tall and own.now.at.x == 0 }
+    }
+  }
+}
+
+// A press too early by more than the grace is no jump. One a little late off a wall is one from the wall.
+example {
+  let floor = stack([Block(lo = (-500, -2), hi = (500, 0))])
+  for early in grace..grace + 2 {
+    let own = stack(Body)
+    own.now.at = (0, 2)
+    var t: u32 = 0
+    // She lands in 14 ticks, so a press in the next one is on time.
+    while t < 20 bound 20 {
+      moved(own = &own, wish = Wish(jumped = t + early == 14), blocks = floor)
+      sat(t += 1)
+    }
+    if early == grace { own.now.v.y != 0 or own.now.at.y > 0 } else { own.now.stands }
+  }
+  let wall = stack([Block(lo = (1, -90), hi = (2, 90))])
+  let one = stack(Body)
+  let other = stack(Body)
+  act(own = &one, ticks = 30, way = 1, blocks = wall)
+  act(own = &other, ticks = 30, way = 1, blocks = wall)
+  one.now.wall == 1
+  jump(own = &one, ticks = 12, way = -1, blocks = wall)
+  act(own = &other, ticks = 4, way = -1, blocks = wall)
+  other.now.wall == 0
+  jump(own = &other, ticks = 8, way = -1, blocks = wall)
+  one.now == other.now and one.now.v.x == -pace
+}

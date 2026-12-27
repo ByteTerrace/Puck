@@ -15,6 +15,7 @@ foreign sysv "libc.so.6" {
   fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
   fn c_pread(fd: i32, bytes: ptr, count: u64, at: i64) -> i64 as "pread64" version "GLIBC_2.2.5"
   fn c_pwrite(fd: i32, bytes: ptr, count: u64, at: i64) -> i64 as "pwrite64" version "GLIBC_2.2.5"
+  fn c_flock(fd: i32, operation: i32) -> i32 as "flock" version "GLIBC_2.2.5"
   fn c_fsync(fd: i32) -> i32 as "fsync" version "GLIBC_2.2.5"
   fn c_fchmod(fd: i32, mode: u32) -> i32 as "fchmod" version "GLIBC_2.2.5"
   fn c_statx(folder: i32, path: ptr, flags: i32, mask: u32, to: ptr) -> i32 as "statx" version "GLIBC_2.28"
@@ -57,6 +58,8 @@ const holds: Services.Disk = Services.Disk(
   next_in = next_in,
   close_folder = close_folder,
   may_run = may_run,
+  lock = lock,
+  unlock = unlock,
 )
 
 // The bytes of a path with its NUL that one call takes (`PATH_MAX`).
@@ -325,3 +328,23 @@ export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
 }
 
 export fn close_folder(folder: u64) -> u32 { return told(c_closedir(folder = ptr(folder))) }
+
+/// The lock is one for who asks for it: others can read the file and write to it. It also holds for other machines
+/// where a server has the file and knows locks ([flock](https://man7.org/linux/man-pages/man2/flock.2.html)).
+export fn lock(path: [u8]) -> Services.Answer {
+  // O_RDWR | O_CREAT: over a network only a file that is open for writing can be locked.
+  let own = at_path(path = path, does = (name) { numbered(descriptor = c_open(name, 0x42 | ends_with_us, 0x1B6)) })
+  if own.code != 0 { return own }
+  let code = told(c_flock(fd = fd(of = own.value), operation = 6))      // LOCK_EX | LOCK_NB
+  if code == 0 { return own }
+  let _ = close(file = own.value)
+  return Services.Answer(code = code)
+}
+
+/// A process that another thread is about to start has a copy of the file for a moment, and would keep the lock with
+/// it. So it is given back by itself and not only by the end of [file].
+export fn unlock(file: u64) -> u32 {
+  let code = told(c_flock(fd = fd(of = file), operation = 8))      // LOCK_UN
+  let end = close(file = file)
+  return if code == 0 then end else code
+}

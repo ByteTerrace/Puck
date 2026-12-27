@@ -1,0 +1,122 @@
+/// One way to paint for every game, so that all of them look like the work of one hand. It stands on the colours of
+/// [Paints], and each rule is a formula of one or two lines:
+///
+/// 1. A form has two values, lit and shaded, and one edge between them ([held]).
+/// 2. Shade is a colour: the paint seen through violet, and not the paint made darker ([shaded]).
+/// 3. One tear for every edge, of light, shadow, foam, cloud and border alike ([torn]).
+/// 4. Ink only where a form ends, by its weight in the world and never thinner than the eye can hold ([line]).
+/// 5. What is far goes to the colour of the air, in a few flat steps ([air]).
+/// 6. One loud colour in each game says what matters: [amber] is time that was caught, [danger] is what is after you,
+///    [kingfisher] is the living one that you are. What does not mean that is not painted so.
+/// 7. The border between two times is a torn edge of cream ([rim]).
+/// 8. A cast shadow is paint and no veil. Draw it as the shaded ground, so that two of them are no darker than one.
+/// 9. One sun for each picture, and it stands in the [Hour].
+/// 10. A light has a core and two flat rings, and no soft halo ([glow]).
+///
+/// Everything is linear RGB, for the screen to encode. A length is in the units of the world, and so is `pixel`, how
+/// much of the world one pixel shows.
+module Cels
+import Lattices
+import Paints
+import Perlin
+
+/// The light of one picture.
+export struct Hour {
+  sun: float32x3 = (-0.6, 0.3, 0.75)     /// where the sun is, z up, of any length
+  key: float32x3 = (1, 0.95, 0.86)       /// what a lit face gives back of its paint
+  through: float32x3 = (0.46, 0.38, 0.62)   /// and what a shaded one does,
+  sky: float32x3 = (0.03, 0.02, 0.06)    /// with a little of the sky, so that no shade is black
+  near_air: float32x3 = (0.95, 0.72, 0.62)   /// the air towards the sun, and away from it
+  far_air: float32x3 = (0.55, 0.42, 0.62)
+}
+
+/// A high sun on something pale.
+export const noon: Hour = Hour()
+/// The last minutes of a day: long shadows, and all that is lit is gold.
+export const dusk: Hour = Hour(
+  sun = (-0.98, 0.17, 0.087),
+  key = (1, 0.62, 0.3),
+  through = (0.36, 0.36, 0.36),
+  sky = (0.067, 0.039, 0.106),
+  near_air = (0.8, 0.42, 0.3),
+  far_air = (0.26, 0.2, 0.38),
+)
+/// Night under a moon.
+export const moonlight: Hour = Hour(
+  sun = (0.4, 0.3, 0.86),
+  key = (0.95, 0.83, 0.72),
+  through = (0.36, 0.36, 0.36),
+  sky = (0.064, 0.048, 0.128),
+  near_air = (0.16, 0.13, 0.3),
+  far_air = (0.075, 0.06, 0.19),
+)
+
+export const amber: float32x3 = (1, 0.46, 0.03)
+export const danger: float32x3 = (0.86, 0.03, 0.025)
+export const kingfisher: float32x3 = (0, 0.52, 0.56)
+
+/// From one colour to another, and no further.
+export positional fn mix(a: float32x3, b: float32x3, t: float32) -> float32x3 { return a + (b - a) * clamp(t, 0, 1) }
+
+/// The tear of every edge, about -1 to 1. It is drawn out along x, as a dry brush goes, and [at] counts strokes: one
+/// unit is as thick as a stroke. Add it to whatever decides where an edge is.
+export positional fn torn(at: float32x2) -> float32 {
+  let on = Lattices.Lattice(seed = 3)
+  let broad = Perlin.value(on = on, cell = (0, 0), at = at * (0.22, 0.9))
+  let hairs = Perlin.value(on = on, cell = (57, 91), at = at * (0.7, 3.1))
+  return broad * 1.2 + hairs * 0.55
+}
+
+/// 0 below an [edge] and 1 above it, with no more between them than the pixel needs.
+export positional fn held(value: float32, edge: float32, pixel: float32) -> float32 {
+  let t = clamp((value - edge) / (pixel * 1.5) + 0.5, 0, 1)
+  return t * t * (3 - 2 * t)
+}
+
+export positional fn shaded(hour: Hour, paint: float32x3) -> float32x3 { return paint * hour.through + hour.sky }
+/// A paint in the light of an [hour]: [light] is 0 in the shade and 1 in the sun, and comes from [held].
+export positional fn lit(hour: Hour, paint: float32x3, light: float32) -> float32x3 {
+  return mix(shaded(hour, paint), paint * hour.key, light)
+}
+
+/// A colour behind [far] of the air, from 0 to 1, in [steps] flat steps. [sunward] is 1 where one looks at the sun and
+/// 0 where it is behind. Add [torn] to `far` for a step with a torn edge.
+export fn air(hour: Hour, colour: float32x3, far: float32, sunward: float32, steps: float32) -> float32x3 {
+  let level = clamp(far, 0, 1) * steps
+  return mix(colour, mix(hour.far_air, hour.near_air, sunward), (level - fract(level)) / max(steps, 1))
+}
+
+/// How wide a line of ink is that should be [weight] wide in the world: at least a bit less than a pixel and at most
+/// three, so that it neither flickers far off nor grows fat close by.
+export positional fn line(weight: float32, pixel: float32) -> float32 {
+  return clamp(weight, pixel * 0.8, pixel * 3)
+}
+
+/// How much of the cream rim is at a place [off] from the border of two times, for a rim that is [wide].
+export fn rim(off: float32, tear: float32, wide: float32, pixel: float32) -> float32 {
+  return 1 - held(abs(off + tear * wide * 0.9), wide * (0.75 + 0.4 * tear), pixel)
+}
+
+/// How bright a light is [off] from its middle, if it reaches as far as 1: a core, a ring of a half and one of a fifth.
+export positional fn glow(off: float32, tear: float32) -> float32 {
+  let r = off + tear * 0.07
+  return if r < 0.24 then 1 else if r < 0.55 then 0.5 else if r < 1 then 0.2 else 0
+}
+
+example {
+  held(0.2, 0.5, 0.01) == 0 and held(0.8, 0.5, 0.01) == 1
+  lit(noon, Paints.cream, 0) == shaded(noon, Paints.cream)
+  line(0.001, 0.05) == float32(0.05) * 0.8 and line(9, 0.05) == float32(0.05) * 3
+  glow(0, 0) == 1 and glow(0.4, 0) == 0.5 and glow(1.2, 0) == 0
+}
+
+// At each hour the shade of the lightest paint is darker than its light, and bluer: warm in the sun and cool out of it.
+example {
+  for i in 0..3 {
+    let hour = if i == 0 then noon else if i == 1 then dusk else moonlight
+    let light = lit(hour, Paints.cream, 1)
+    let shade = lit(hour, Paints.cream, 0)
+    shade.x + shade.y * 3 < (light.x + light.y * 3) * 0.7
+    shade.z / shade.x > light.z / light.x
+  }
+}

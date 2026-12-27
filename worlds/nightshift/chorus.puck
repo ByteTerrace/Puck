@@ -104,6 +104,30 @@ fn choose(
   return none
 }
 
+// These are short floor-plane vectors. Ask for the unit64 direction of the original displacement, then round
+// to fixed64. This skips the flock's rescaling, rounded length and reciprocal estimate.
+export fn direction_of(v: fixed64x3) -> fixed64x3 { return unit_vector(v) * 1 }
+
+// The pair phase selects x, y or z. Projected on this floor z vanishes. The fallback tangent for +z is +y.
+// Compute the low word of the phase in a wider type and give opposite signs to the two witnesses.
+fn part(a: u32 in 0..most, b: u32 in 0..most) -> fixed64x3 {
+  let phase = u64(min(a, b)) * 0x9E3779B9 + u64(max(a, b)) * 0x85EBCA6B
+  let sign: fixed64 = if a < b then 1 else -1
+  return if (phase & 0xFFFFFFFF) % 3 == 0 then (sign, 0, 0) else (0, sign, 0)
+}
+
+property(a: u32 in 0..most, b: u32 in 0..most, v: fixed64x2 in -12..=12) {
+  a == b or part(a = a, b = b) == Flocks.coincident_separation(own = a, other = b, normal = (0, 0, 1))
+  direction_of(v = (v, 0)) == Flocks.normalize_or_zero(v = (v, 0))
+}
+
+example {
+  part(a = 0, b = 1) == (0, 1, 0) and part(a = 1, b = 0) == (0, -1, 0)
+  part(a = 0, b = 2) == (1, 0, 0) and part(a = 3, b = 1) == (0, -1, 0)
+  direction_of(v = (0, 0, 0)) == 0
+  raw(direction_of(v = (from_raw(1), from_raw(-1), 0))) == (46341, -46341, 0)
+}
+
 // All neighbours have unit weight. Round each mean before its direction, and each force before adding.
 // Everything lies in the floor plane, so a direction needs no projection.
 export fn pull(
@@ -133,16 +157,15 @@ export fn pull(
     center += by
     let d: fixed64 = sqrt(sum(by * by))
     if d >= weights.radius or weights.radius == 0 { continue }
-    let direction = if by == 0 then Flocks.coincident_separation(own = who, other = j, normal = (0, 0, 1))
-        else -Flocks.normalize_or_zero(v = by)
+    let direction = if by == 0 then part(a = who, b = j) else -direction_of(v = by)
     let amount: fixed64 = (weights.radius - d) / weights.radius
     let push: fixed64x3 = direction * amount
     spacing += push
   }
   let away: fixed64x3 = spacing / n
   let separate: fixed64x3 = away * weights.separation
-  let align: fixed64x3 = Flocks.normalize_or_zero(v = heading / n) * weights.alignment
-  let gather: fixed64x3 = Flocks.normalize_or_zero(v = center / n) * weights.cohesion
+  let align: fixed64x3 = direction_of(v = heading / n) * weights.alignment
+  let gather: fixed64x3 = direction_of(v = center / n) * weights.cohesion
   return separate + align + gather
 }
 

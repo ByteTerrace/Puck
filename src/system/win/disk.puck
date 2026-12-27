@@ -68,6 +68,8 @@ const holds: Services.Disk = Services.Disk(
   next_in = next_in,
   close_folder = close_folder,
   may_run = may_run,
+  lock = lock,
+  unlock = unlock,
 )
 
 // ---- Paths
@@ -94,9 +96,9 @@ fn said() -> u32 {
 
 positional fn told(done: i32) -> u32 { return if done == 0 then said() else 0 }
 
-// Writes the exact path of [path] to [to], with a NUL behind it. Gives how many units it has, or why it is none. [text]
-// is for the path on its way.
-fn exact(path: [u8], text: &[u8], to: &[u16]) -> Services.Answer {
+/// Writes the exact path of [path] to [to], with a NUL behind it. Gives how many units it has, or why it is none.
+/// [text] is for the path on its way. `Processes` needs it too.
+export fn exact(path: [u8], text: &[u8], to: &[u16]) -> Services.Answer {
   if path == "" or any(for c in path { c == '\0' }) { return Services.Answer(code = no_name) }
   let half = length(text) / 2
   let room = &text[0..half]
@@ -636,3 +638,22 @@ export fn close_folder(folder: u64) -> u32 {
   let _ = HeapFree(heap = GetProcessHeap(), flags = 0, at = ptr(folder))
   return code
 }
+
+/// Nobody else can open the file meanwhile, not even to read it (share mode 0: "Prevents subsequent open operations on
+/// a file or device if they request delete, read, or write access",
+/// [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)).
+export fn lock(path: [u8]) -> Services.Answer {
+  return at_path(path = path, does = (name, count) {
+    let own = opened(
+      name = name,
+      access = reading | writing,
+      share = 0,
+      disposition = makes,
+      flags = as_usual,
+      security = null,
+    )
+    if own.code == 0 then own else Services.Answer(code = meant(code = own.code, name = name, count = count))
+  })
+}
+
+export fn unlock(file: u64) -> u32 { return close(file = file) }

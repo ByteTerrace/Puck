@@ -27,8 +27,8 @@ A page of the web is one of the systems ([os.puck](web/os.puck)), with files tha
 for those of a disk ([Web](../../spec/web.md)). Its host takes a [map](web/host/map.puck) of its own for the one
 here, since code there is placed in a table and not in memory.
 
-[Children](children/win/children.puck), with a twin [for Linux](children/linux/children.puck), starts programs with pipes
-and programs that outlive their starter. No host needs it, so it lies apart: whoever does links the folder of the system.
+[Children](../system/children.puck) of that layer starts other programs. Only the launcher and the compiler still do so by
+the OS modules here.
 
 ## The console
 

@@ -775,7 +775,8 @@ export fn look_at(own: &State, who: asker in 0..askers, at: Views) -> bool {
   return true
 }
 
-/// Moves one follower by the least step there is. [State.fault] has to name that one in the next tick.
+/// Moves one follower by the least step there is. [State.fault] has to name that one in the next tick, and the ring
+/// around it says the same number, counted from 0.
 export fn nudge(own: &State, who: asker in 0..askers, nth: u32 in 0..line_most) -> bool {
   if nth >= own.count { return false }
   let x = own.train[nth].pos.x
@@ -1440,7 +1441,7 @@ pass evidence: graphics(screen) {
       let pos = if part == 0 then at + p * (0.27, 0.45)
           else at + (0.39 - float32(part) * 0.26, -0.86) + p * (0.11, 0.24)
       let bits = if part == 0 then 0
-          else DotLetters.digit(value = min(latest(fault.at), 127) + 1, place = part - 1, least = 1)
+          else DotLetters.digit(value = min(latest(fault.at), 127), place = part - 1, least = 1)
       return (((pos - shown(me.eye.position) * 0.06) / room, 0, 1), p, 5 + part, bits)
     }
     if not bad { return (crop, p, 0, 0) }

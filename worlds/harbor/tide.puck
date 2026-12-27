@@ -1,4 +1,6 @@
-/// Water that rises and falls, and the fish in it. Only the tide changes how many there are.
+/// Water that rises and falls, and the fish in it. There are [all_fish] in the whole harbor and never one more or less:
+/// who catches some brings them back in the end. The tide writes down what each place has from it, and [Scales] weighs
+/// that against what the others say they have.
 module Tide
 
 /// The water as other worlds see it.
@@ -7,22 +9,97 @@ export struct Water {
   flow: fixed64        /// change of the level in a tick
 }
 
-const rods = 160      // people who can fish here
+/// What one place got on its trip.
+export struct Net {
+  trip: u32 = 0
+  given: u32 = 0       /// fish that were caught
+  back: u32 = 0        /// fish that went overboard again when a ship sank
+}
+
+/// The sums over all places since the beginning.
+export struct Book {
+  given: u32 = 0
+  back: u32 = 0
+  sunk: u32 = 0            /// the part of these that sank with a ship
+  short: u32 = 0           /// how many hauls got less than they could hold, since the sea was empty
+  strange: u32 = 0         /// what [cast] gave, which belongs to nobody who would bring it back
+  longest_wait: u32 = 0    /// the most ticks that a ship waited for a net
+  waits: u32 = 0           /// how many nets a ship waited longer for than a second
+}
+
+const rods = 160      // strangers who can fish here
+/// How many places can have a net: the crew of the boats, and the ships with those that they find.
+export const nets_most: u32 = rods_most + 3 * 256
+/// How many rods the crew has, which have the first places.
+export const rods_most: u32 = 40
+/// How many nets there are for ships. More ships than that wait for each other.
+export const lines: u32 = 8
+export const all_fish: u32 = 2000
 
 export state {
   water: Water = Water(level = 1, flow = 0)
-  fish: u32 = 2000
-  landed: [u32; rods] = 0        // fish that each of them has taken
+  fish: u32 = all_fish
+  landed: [u32; rods] = 0        // fish that each of the strangers has taken
+  nets: [Net; nets_most]
+  book: Book
 }
 
 const pull: fixed64 = 0.001
 
-/// Takes fish for one rod and returns how many: as many as it can hold and the sea still has.
+/// Takes fish for one rod and returns how many: as many as it can hold and the sea still has. It is for somebody at the
+/// console, and the scales will miss these fish.
 export fn cast(own: &State, rod: asker in 0..rods, size: u32 in 1..=20) -> u32 in 0..=20 {
   let caught = min(size, own.fish)
   own.fish -= caught
   sat(own.landed[rod] += caught)
+  sat(own.book.strange += caught)
   return caught
+}
+
+/// The same for one of the crew, who has a rod and need not wait for a net.
+export fn angle(
+  own: &State,
+  rod: asker in 0..rods_most,
+  place: u32 in 0..rods_most,
+  size: u32 in 1..=20,
+) -> u32 in 0..=20 {
+  return own.haul(line = 0, place = place, trip = 0, size = size, waited = 0)
+}
+
+/// Lets the ship at [place] on its [trip] have as many fish as it can hold and the sea still has. It [waited] for the
+/// net before.
+export fn haul(
+  own: &State,
+  line: asker in 0..lines,
+  place: u32 in 0..nets_most,
+  trip: u32,
+  size: u32 in 1..=20,
+  waited: u32,
+) -> u32 in 0..=20 {
+  let caught = min(size, own.fish)
+  own.fish -= caught
+  if own.nets[place].trip != trip { own.nets[place] = Net(trip = trip) }
+  wrap(own.nets[place].given += caught)
+  if caught < size { sat(own.book.short += 1) }
+  wrap(own.book.given += caught)
+  own.book.longest_wait = max(own.book.longest_wait, waited)
+  if waited > 30 { sat(own.book.waits += 1) }
+  return caught
+}
+
+/// A ship sinks, and [count] fish swim away.
+export fn sink(own: &State, line: asker in 0..8, place: u32 in 0..nets_most, trip: u32, count: u32) -> bool {
+  if own.nets[place].trip != trip { own.nets[place] = Net(trip = trip) }
+  wrap(own.nets[place].back += count)
+  wrap(own.book.sunk += count)
+  return own.release(line = 0, count = count)
+}
+
+/// Puts [count] fish back that were weighed.
+export fn release(own: &State, line: asker in 0..8, count: u32) -> bool {
+  wrap(own.fish += count)
+  wrap(own.book.back += count)
+  return true
 }
 
 tick {
@@ -35,6 +112,12 @@ example {
   own.cast(rod = 1, size = 20) == 20
   own.fish == 1980
   own.landed[1] == 20
+  own.haul(line = 0, place = 7, trip = 3, size = 5, waited = 0) == 5
+  own.haul(line = 7, place = 7, trip = 3, size = 5, waited = 31) == 5
+  own.sink(line = 0, place = 7, trip = 3, count = 4)
+  own.nets[7] == Net(trip = 3, given = 10, back = 4)
+  own.fish == 1974
+  own.book.waits == 1
 }
 
 world tide {
@@ -44,5 +127,12 @@ world tide {
   Gulls(heights = heights)
   export water = Tide.water
   export cast = Tide.cast
+  export angle = Tide.angle
+  export haul = Tide.haul
+  export sink = Tide.sink
+  export release = Tide.release
+  export nets = Tide.nets
+  export book = Tide.book
+  export fish = Tide.fish
   budget { cpu 1 MiB, gpu 1 MiB }
 }

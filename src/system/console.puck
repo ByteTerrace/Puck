@@ -52,6 +52,13 @@ export positional fn read(to: &[u8], why: &SystemErrors.Failure) -> u64? {
   return read_from(Streams.standard(which = .input), &to, name_of(.input), &why)
 }
 
+/// Has all that this program says to standard error from now on go to the file or pipe with the number [stream], also
+/// what tells of a fault. That one has to stay open. For a program that works on unseen and keeps a log.
+export positional fn say_errors_to(stream: u64, why: &SystemErrors.Failure) -> bool {
+  let code = Streams.replace(which = .error, stream = stream)
+  return code == 0 or refused(&why, code, name_of(.error))
+}
+
 /// Whether a text of [write], [write_error] or [write_number] did not arrive, and in [why] the first of them.
 export positional fn has_lost(why: &SystemErrors.Failure) -> bool {
   let own = &Lost(address(lost))

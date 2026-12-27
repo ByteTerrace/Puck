@@ -1,0 +1,298 @@
+/// The picture of a pasture, seen from behind its shepherd.
+///
+/// It is a book that opens into the room: land, walls and barn are meshes of flat planes, and all that lives is cut
+/// from paper and stands upright. No pass can draw anywhere but on the screen, so no light is ever looked up. A shadow
+/// is the same paper once more, laid on the land away from the sun, and painted opaque, so two shadows over each other
+/// are no darker than one.
+///
+/// All shadows point one way and are as long as their thing is tall, times one number of the hour. The one sheep that
+/// belongs to two pastures at once is the exception ([Meadow]): its shadow points at the sun. Nothing else says so.
+module Basin
+import Cameras
+import Paints
+
+/// The corners of the two planes that a thing of paper is, from -1 to 1 across and from 0 to 1 up.
+export positional fn corner(i: u32) -> float32x2 {
+  return match i { 0 { (-1, 0) } 1 { (1, 0) } 2 { (1, 1) } 3 { (-1, 0) } 4 { (1, 1) } else { (-1, 1) } }
+}
+export const none_at: float32x4 = (2, 2, 0, 1)
+
+// The land is a net of squares, of which each is two planes. The points between them stand a little off their place, so
+// that nobody sees the net.
+export const across: u32 = 112
+export const down: u32 = 72
+export const step: float32 = 0.5
+export const west_end: float32 = -20
+export const north_end: float32 = -9
+export const points: u32 = (across + 1) * (down + 1)
+
+export const grass_light: float32x3 = (0.093, 0.323, 0.133)
+export const grass_dry: float32x3 = (0.21, 0.33, 0.085)
+export const grass_shade: float32x3 = (0.012, 0.055, 0.045)
+export const rock_light: float32x3 = (0.92, 0.63, 0.31)
+export const rock_shade: float32x3 = (0.062, 0.024, 0.085)
+export const sand: float32x3 = (0.55, 0.36, 0.17)
+export const cast: float32x3 = (0.046, 0.02, 0.066)
+export const wool: float32x3 = (1, 0.776, 0.462)
+export const wool_shade: float32x3 = (0.64, 0.4, 0.21)
+export const stone: float32x3 = (0.42, 0.21, 0.075)
+export const vermilion: float32x3 = (0.753, 0.047, 0.016)
+export const vermilion_shade: float32x3 = (0.31, 0.012, 0.022)
+
+export positional fn mix(a: float32x3, b: float32x3, t: float32) -> float32x3 { return a + (b - a) * t }
+export positional fn dot2(a: float32x2, b: float32x2) -> float32 { return a.x * b.x + a.y * b.y }
+export positional fn dot3(a: float32x3, b: float32x3) -> float32 { return a.x * b.x + a.y * b.y + a.z * b.z }
+export positional fn long2(a: float32x2) -> float32 { return sqrt(dot2(a, a)) }
+export positional fn unit3(a: float32x3) -> float32x3 { return a / max(sqrt(dot3(a, a)), 0.00001) }
+
+// A number from 0 to 1 that follows from a place.
+export positional fn lot(p: float32x2) -> float32 {
+  let a = fract(p * (0.1731, 0.3173))
+  return fract((a.x + 3.31) * (a.y + 2.94) * (a.x + a.y + 0.37) * 7.13)
+}
+
+// How a line of paint tears: a noise drawn out along the stroke, around 0.
+export positional fn tear(p: float32x2) -> float32 {
+  let q = p * (3, 11)
+  let cell = q - fract(q)
+  return lot(cell) * 0.6 + lot(cell * 2 + (7, 3)) * 0.4 - 0.5
+}
+
+// ---- The light
+
+export struct Sun { way: float32x3 evening: float32 night: float32 long: float32 }
+
+export positional fn sun_of(b: float32x4, c: float32x4, d: float32x4) -> Sun {
+  return Sun(way = (c.x, c.y, c.z), evening = c.w, night = b.z, long = d.x)
+}
+
+export positional fn view_of(a: float32x4, b: float32x4, screen: float32x2) -> Cameras.View {
+  return Cameras.view(spot = (a.x, a.y, a.z), turn = b.x, tilt = b.y, far = a.w, field = 0.44, screen = screen)
+}
+
+// The colour of the air far away, on this side of the sky.
+export positional fn air(s: Sun, toward: float32) -> float32x3 {
+  let day: float32x3 = (0.3, 0.56, 0.8)
+  let dusk = mix((0.3, 0.15, 0.3), (0.95, 0.36, 0.1), clamp(toward * 0.6 + 0.5, 0, 1))
+  return mix(mix(day, dusk, s.evening), (0.02, 0.035, 0.1), s.night)
+}
+
+// Paint as it looks in this light, so far away: the air comes in steps.
+export positional fn seen(paint: float32x3, s: Sun, deep: float32, toward: float32) -> float32x3 {
+  let key = mix(mix((1.05, 1, 0.92), (1.12, 0.86, 0.7), s.evening), (0.16, 0.24, 0.5), s.night)
+  let steps = clamp(sat_floor((deep - 9) / 5) * 0.13, 0, 0.62)
+  return mix(paint * key, air(s, toward), steps)
+}
+
+export positional fn sat_floor(x: float32) -> float32 { return x - fract(x) }
+
+// ---- The sky
+
+// ---- The land
+
+export positional fn unit2(a: float32x2) -> float32x2 { return a / max(long2(a), 0.00001) }
+
+// ---- Cut paper
+
+// The distance to the edge of a box with its corners cut off: below 0 within it.
+export positional fn cut_box(p: float32x2, half: float32x2, off: float32) -> float32 {
+  let q = abs(p) - half
+  return max(max(q.x, q.y), (q.x + q.y + off) * 0.7071)
+}
+
+// The distance to the edge of a quarter-sided shape: its middle line from [a] to [b], and half of its width at both ends.
+export positional fn beam(p: float32x2, a: float32x2, b: float32x2, wide: float32x2) -> float32 {
+  let along = b - a
+  let long = max(long2(along), 0.0001)
+  let way = along / long
+  let q = p - a
+  let on = dot2(q, way)
+  let off = abs(q.x * way.y - q.y * way.x)
+  return max(off - (wide.x + (wide.y - wide.x) * clamp(on / long, 0, 1)), max(-on, on - long))
+}
+
+// A sheep in its own lengths: 1 is as high as it is, and [p] is 0 between its feet. [side] is 1 seen from the side and 0
+// from the front or behind. Returns paint and whether there is any: 1 wool, 2 its shaded part, 3 ink.
+export positional fn sheep_at(p: float32x2, side: float32, step_by: float32, is_away: bool) -> u32 {
+  let wide = 0.36 + 0.24 * side
+  let q = p - (0, 0.61)
+  let body = cut_box(q, (wide, 0.31), 0.2)
+  let swing = sin_turns(step_by) * 0.1 * side
+  let leg = min(
+    min(
+      beam(p, (-wide * 0.62, 0.4), (-wide * 0.62 + swing, 0), (0.05, 0.04)),
+      beam(p, (wide * 0.62, 0.4), (wide * 0.62 - swing, 0), (0.05, 0.04)),
+    ),
+    min(
+      beam(p, (-wide * 0.4, 0.4), (-wide * 0.4 - swing, 0.03), (0.045, 0.035)),
+      beam(p, (wide * 0.4, 0.4), (wide * 0.4 + swing, 0.03), (0.045, 0.035)),
+    ),
+  )
+  let nose: float32x2 = if side > 0.5 then (wide + 0.02, 0.76) else (0, 0.72)
+  let head = if side > 0.5 then beam(p, nose + (-0.09, 0.1), nose + (0.2, -0.12), (0.12, 0.07))
+      else beam(p, nose + (0, 0.13), nose + (0, -0.16), (0.13, 0.07))
+  let ear = if side > 0.5 then beam(p, nose + (-0.02, 0.12), nose + (-0.2, 0.06), (0.05, 0.02))
+      else beam((abs(p.x), p.y), (0.08, 0.84), (0.25, 0.76), (0.045, 0.02))
+  let is_head = min(head, ear) < 0
+  if is_head and not (is_away and side <= 0.5) { return 3 }
+  if body < 0 {
+    if body > -0.035 { return 3 }
+    return if q.y + abs(q.x + 0.08) * 0.35 < -0.05 then 2 else 1
+  }
+  return if leg < 0 or (is_head and ear < 0) then 3 else 0
+}
+
+// A shepherd, in the same way. [side] goes from 0, seen from behind, to 1, and [flies] says how much the cloak does.
+// 1 cloak, 2 its shaded part, 3 ink, 4 brass, 5 skin and shirt.
+export positional fn shepherd_at(
+  p: float32x2,
+  side: float32,
+  step_by: float32,
+  flies: float32,
+  raised: float32,
+) -> u32 {
+  // Whoever has thrown the crook does not hold it.
+  let is_thrown = raised > 4
+  let up = if is_thrown then raised - 8 else raised
+  let swing = sin_turns(step_by)
+  let lifted = clamp(up * 8, 0, 1)
+  let reach = (0.05 + 0.17 * side) * swing * (1 - lifted) * flies
+  let bob = abs(sin_turns(step_by)) * 0.025 * flies
+  let q = p - (0, bob)
+  let near_foot: float32x2 = (0.06 + reach + 0.22 * lifted * side, max(-swing, 0) * 0.13 * flies + 0.13 * lifted)
+  let far_foot: float32x2 = (-0.06 - reach + 0.1 * lifted, max(swing, 0) * 0.13 * flies + 0.05 * lifted)
+  let legs = min(beam(q, (0.05, 0.46), near_foot, (0.075, 0.045)), beam(q, (-0.05, 0.46), far_foot, (0.075, 0.045)))
+  let boots = min(
+    beam(p, near_foot + (0.0, 0.02), near_foot + (0.05 + 0.05 * side, 0.02), (0.035, 0.03)),
+    beam(p, far_foot + (0.0, 0.02), far_foot + (0.05 + 0.05 * side, 0.02), (0.035, 0.03)),
+  )
+  // The hat, broad and flat, with a band.
+  let brim = beam(q, (-0.2, 0.86), (0.2, 0.87), (0.026, 0.026))
+  let crown = beam(q, (0, 0.87), (0, 1), (0.115, 0.075))
+  if crown < 0 and q.y < 0.905 { return 4 }
+  let hat = min(brim, crown)
+  if hat < 0 { return if hat > -0.012 then 3 else if q.x > 0.03 then 2 else 1 }
+  // The crook, in the right hand.
+  let staff = beam(q, (0.24, 0.05), (0.21, 1.02), (0.014, 0.014))
+  let bow = abs(long2(q - (0.28, 1.03)) - 0.065) - 0.015
+  if not is_thrown and (staff < 0 or (bow < 0 and not (q.x < 0.3 and q.y < 1.02))) { return 4 }
+  // The cloak: three planes from the shoulders, which stream behind who runs.
+  let back = flies * side * 0.42
+  let sway = sin_turns(step_by * 0.5) * 0.03 * flies
+  let hem = 0.4 + 0.14 * flies * side
+  let high = clamp((0.8 - q.y) / (0.8 - hem), 0, 1)
+  let middle = -back * high * high + sway * high
+  let half = 0.1 + 0.16 * high
+  let cloak = max(abs(q.x - middle) - half, max(q.y - 0.8, hem + abs(q.x - middle) * 0.2 - q.y))
+  if cloak < 0 {
+    if cloak > -0.014 { return 3 }
+    return if q.x - middle > half * 0.42 or (q.x - middle < -half * 0.5 and high > 0.55) then 2 else 1
+  }
+  let face = cut_box(q - (0.02 * side, 0.81), (0.075, 0.06), 0.03)
+  if face < 0 { return if side > 0.4 and q.x > 0.03 then 5 else 3 }
+  if beam(q, (0.08, 0.68), (0.23, 0.6), (0.04, 0.03)) < 0 { return 5 }
+  if min(legs, boots) < 0 { return 3 }
+  return 0
+}
+
+// How a body that looks to [face] stands towards the camera: across the picture, and away.
+export positional fn turned(face: float32x2, right: float32x2) -> float32x2 {
+  let way = unit2(face)
+  return (dot2(way, right), way.x * right.y - way.y * right.x)
+}
+
+export const sheep_tall: float32 = 0.24
+export const shepherd_tall: float32 = 0.46
+
+// How high a sheep jumps over a wall on its way: they do so by themselves, and the state knows nothing of it.
+export positional fn hop_at(at: float32x2) -> float32 {
+  var high: float32 = 0
+  for k in 0..3u32 {
+    let e = Highland.edges(k)
+    let low: float32x2 = (e.x, e.y)
+    let top: float32x2 = (e.z, e.w)
+    let q = abs(at - (low + top) / 2) - (top - low) / 2
+    high = max(high, 0.34 * (1 - smoothstep(0, 0.42, max(q.x, q.y))))
+  }
+  return high
+}
+
+// ---- Shadows
+
+export const folds: u32 = 5
+
+// ---- Stones
+
+// The walls round the grass, with room for the gates, and those within it.
+export const rims: u32 = 6
+export const runs: u32 = rims + 3
+export const courses: u32 = 3
+export const along_most: u32 = 72                // stones in a course
+
+export struct Run { from: float32x2 to: float32x2 tall: float32 }
+
+export positional fn run_at(k: u32) -> Run {
+  if k < 2 { return Run(from = (0, float32(k) * 9), to = (16, float32(k) * 9), tall = 0.2) }
+  if k < rims {
+    let x: float32 = if k < 4 then 0 else 16
+    return if k % 2 == 0 then Run(from = (x, 0), to = (x, 3.4), tall = 0.2)
+        else Run(from = (x, 5.6), to = (x, 9), tall = 0.2)
+  }
+  let w = min(k - rims, 2)
+  let e = Highland.edges(w)
+  let low: float32x2 = (e.x, e.y)
+  let high: float32x2 = (e.z, e.w)
+  let half = (high - low) / 2
+  return if half.x > half.y
+      then Run(from = (low.x, low.y + half.y), to = (high.x, low.y + half.y), tall = Highland.wall_tall)
+      else Run(from = (low.x + half.x, low.y), to = (low.x + half.x, high.y), tall = Highland.wall_tall)
+}
+
+// The corners of a box, two planes for each side: the lanes are -1 or 1.
+export positional fn box_corner(i: u32) -> float32x3 {
+  let face = i / 6
+  let c = corner(i % 6)
+  let u = c.x
+  let w = c.y * 2 - 1
+  let on: float32 = if face % 2 == 0 then -1 else 1
+  return if face < 2 then (on, u, w) else if face < 4 then (u, on, w) else (u, w, on)
+}
+
+export positional fn box_side(i: u32) -> float32x3 {
+  let face = i / 6
+  let on: float32 = if face % 2 == 0 then -1 else 1
+  return if face < 2 then (on, 0, 0) else if face < 4 then (0, on, 0) else (0, 0, on)
+}
+
+// ---- The barn
+
+export const barn_red: float32x3 = (0.52, 0.045, 0.02)
+
+// Boxes of the barn: its middle, half of its size, and what it is painted with. The roof is the last two, which lean.
+export struct Block { middle: float32x3 half: float32x3 paint: float32x3 }
+
+export positional fn block_at(k: u32) -> Block {
+  return match k {
+    0 { Block(middle = (8, 1.05, 0.35), half = (1.25, 0.62, 0.42), paint = barn_red) }
+    1 { Block(middle = (8, 1.68, 0.26), half = (0.36, 0.02, 0.3), paint = (0.02, 0.008, 0.02)) }
+    2 { Block(middle = (7.6, 1.7, 0.27), half = (0.035, 0.02, 0.33), paint = wool) }
+    3 { Block(middle = (8.4, 1.7, 0.27), half = (0.035, 0.02, 0.33), paint = wool) }
+    4 { Block(middle = (8, 1.7, 0.6), half = (0.44, 0.02, 0.035), paint = wool) }
+    5 { Block(middle = (6.75, 1.66, 0.35), half = (0.035, 0.035, 0.42), paint = wool) }
+    6 { Block(middle = (9.25, 1.66, 0.35), half = (0.035, 0.035, 0.42), paint = wool) }
+    7 { Block(middle = (8, 1.4, 1.0), half = (1.38, 0.44, 0.025), paint = (0.12, 0.045, 0.15)) }
+    else { Block(middle = (8, 0.7, 1.0), half = (1.38, 0.44, 0.025), paint = (0.12, 0.045, 0.15)) }
+  }
+}
+
+// ---- Those who live there
+
+// White for a plain sheep, then by how far one has come.
+export const far_inks: [float32x3; 12] = [
+  (0.95, 0.94, 0.9), (1, 0.93, 0.35), (1, 0.8, 0.1), (1, 0.64, 0.05), (1, 0.46, 0.05), (1, 0.27, 0.1),
+  (0.96, 0.1, 0.25), (0.92, 0.08, 0.5), (0.8, 0.1, 0.72), (0.6, 0.15, 0.85), (0.4, 0.2, 0.95), (0.15, 0.25, 1)
+]
+// Those that were born in the four pastures.
+export const born_inks: [float32x3; 4] = [(1, 0.2, 0.15), (0.2, 0.65, 1), (1, 0.85, 0.1), (0.85, 0.3, 1)]
+
+export const tufts: u32 = 1400

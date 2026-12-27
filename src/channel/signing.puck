@@ -2,7 +2,9 @@
 /// The module is raw because Windows takes addresses.
 raw module Signing
 import Arenas
+import Children
 import Console
+import Environment
 import FileSystem
 import Lists
 import Os
@@ -145,7 +147,7 @@ positional fn expanded(m: &Program.Program, text: [u8]) -> [u8] {
 positional fn draft(m: &Program.Program, name: [u8], end: [u8]) -> [u8] {
   let own = variable(&m, "TEMP")
   let bytes = stack([u8; 16])
-  let made = drawn_name(&m.room, bytes, end, () { Os.random(to = bytes) })
+  let made = drawn_name(&m.room, bytes, end, () { Environment.random(bytes, stack(SystemErrors.Failure)) })
   if made == "" {
     let _ = failed(name, "the system gives no random numbers for the name of a file", "")
     return ""
@@ -173,9 +175,6 @@ example {
   made == "puck-sign-a5000000000000000000000000000000.exe"
 }
 
-// The path with the NUL that the system wants.
-positional fn ended(m: &Program.Program, path: [u8]) -> ptr { return address(m.room.joined([path, "\0"])) }
-
 // Takes a file away that this made for a moment, and says so if it stays.
 positional fn drop(m: &Program.Program, path: [u8]) {
   let why = stack(SystemErrors.Failure)
@@ -192,11 +191,8 @@ positional fn put(path: [u8], program: [u8], why: &SystemErrors.Failure) -> bool
 export positional fn sign(m: &Program.Program, name: [u8], program: [u8], by: &Settings) -> [u8]? {
   let path = draft(&m, name, ".exe")
   if path == "" { return none }
-  let said = draft(&m, name, ".log")
-  if said == "" { return none }
-  let made = signed(&m, name, program, &by, path, said) else ""
+  let made = signed(&m, name, program, &by, path) else ""
   drop(&m, path)
-  drop(&m, said)
   if made == "" { return none }
   return made
 }
@@ -205,40 +201,37 @@ positional fn read_back(m: &Program.Program, path: [u8], why: &SystemErrors.Fail
   return FileSystem.read(path, greatest(u32), &m.room, &why)
 }
 
-positional fn signed(m: &Program.Program, name: [u8], program: [u8], by: &Settings, path: [u8], said: [u8]) -> [u8]? {
+positional fn signed(m: &Program.Program, name: [u8], program: [u8], by: &Settings, path: [u8]) -> [u8]? {
   let why = stack(SystemErrors.Failure)
   if not put(path, program, &why) { return failed(name, "cannot write the program to sign: ", m.reason(&why)) }
-  let words = stack(Lists.List(u8))
-  put_word(&m, &words, "sign")
-  put_word(&m, &words, "/v")
-  put_word(&m, &words, "/fd")
-  put_word(&m, &words, "SHA256")
+  let words = stack(Lists.List([u8]))
+  m.room.push(&words, "sign")
+  m.room.push(&words, "/v")
+  m.room.push(&words, "/fd")
+  m.room.push(&words, "SHA256")
   if by.timestamp != "" {
-    put_word(&m, &words, "/tr")
-    put_word(&m, &words, by.timestamp)
-    put_word(&m, &words, "/td")
-    put_word(&m, &words, "SHA256")
+    m.room.push(&words, "/tr")
+    m.room.push(&words, by.timestamp)
+    m.room.push(&words, "/td")
+    m.room.push(&words, "SHA256")
   }
   if by.library != "" {
-    put_word(&m, &words, "/dlib")
-    put_word(&m, &words, by.library)
-    put_word(&m, &words, "/dmdf")
-    put_word(&m, &words, by.metadata)
+    m.room.push(&words, "/dlib")
+    m.room.push(&words, by.library)
+    m.room.push(&words, "/dmdf")
+    m.room.push(&words, by.metadata)
   } else {
-    put_word(&m, &words, if by.thumbprint != "" then "/sha1" else "/f")
-    put_word(&m, &words, if by.thumbprint != "" then by.thumbprint else by.certificate)
+    m.room.push(&words, if by.thumbprint != "" then "/sha1" else "/f")
+    m.room.push(&words, if by.thumbprint != "" then by.thumbprint else by.certificate)
   }
-  put_word(&m, &words, path)
-  if not FileSystem.write(said, "", .visible, FileSystem.How(over = .nothing), &why) {
-    return failed(name, "cannot write what SignTool says: ", m.reason(&why))
+  m.room.push(&words, path)
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = by.tool, output = .pipe, errors = .pipe)
+  let end = Children.run(order, words.used(), Children.Within(), &m.room, &said, &why) else {
+    return failed(name, "cannot run SignTool: ", m.reason(&why))
   }
-  // SignTool writes there itself, so it needs a handle that it can inherit.
-  let log = Os.open_append(path = ended(&m, said))
-  if log == 0 { return failed(name, "cannot open the file for what SignTool says", "") }
-  let code = Os.run_program_into(path = ended(&m, by.tool), arguments = words.used(), to = log) else greatest(u32)
-  Os.close(file = log)
   // Also 2 is a failure: SignTool warns with it that there is no time stamp.
-  if code != 0 { return failed(name, "REL28 SignTool failed and said:\n", read_back(&m, said, &why) else "") }
+  if end.code != 0 { return failed(name, "REL28 SignTool failed and said:\n", said.used()) }
   let now = read_back(&m, path, &why) else { return failed(name, "cannot read the signed program: ", m.reason(&why)) }
   let told = stack(Texts.Writer)
   let bare = Pe.stamp(file = now, version = "", text = "", from = &m.room.from, told = &told) else {
@@ -252,11 +245,6 @@ positional fn signed(m: &Program.Program, name: [u8], program: [u8], by: &Settin
     return failed(name, "REL27 Windows does not trust the signature: 0x", m.room.hex(code_bytes))
   }
   return now
-}
-
-positional fn put_word(m: &Program.Program, to: &Lists.List(u8), word: [u8]) {
-  m.room.push_all(&to, word)
-  m.room.push(&to, 0)
 }
 
 positional fn failed(name: [u8], why: [u8], more: [u8]) -> [u8]? {
@@ -299,7 +287,7 @@ struct TrustData {
 // whole chain.
 positional fn trust(m: &Program.Program, path: [u8]) -> u32 {
   let nothing: u32 = 0x800B0001      // TRUST_E_PROVIDER_UNKNOWN
-  if Os.system != "win" { return nothing }
+  if not Environment.is_windows() { return nothing }
   let verify = Os.symbol(library = "wintrust.dll", name = "WinVerifyTrust")
   if verify == null { return nothing }
   let units: &[u16] = m.room.zeros(length(path) + 1)
