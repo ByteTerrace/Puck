@@ -691,6 +691,35 @@ property(seed: u32, turns: u32 in 1..=90) {
   again.wrong == Wrong()
 }
 
+// Why one would wind back without a mistake. Three seconds taken back early, and spent on another ball, break more panes
+// than the same seconds played once: the balls of then bring theirs too.
+example {
+  let once = stack(State)
+  let twice = stack(State)
+  var plain: u32 = 0
+  var with_echo: u32 = 0
+  for seed in 0u32..8 {
+    once.asked = 24
+    once.launch(seed = (seed, 77))
+    twice.asked = 24
+    twice.launch(seed = (seed, 77))
+    while once.clock < 300 bound 300 {
+      once.steer(to = once.wanted(), most_move = paddle_speed)
+      once.ahead()
+      twice.steer(to = twice.wanted(), most_move = paddle_speed)
+      twice.ahead()
+    }
+    for _ in 0..reserve { twice.behind() }
+    while twice.clock < 300 bound 300 {
+      twice.steer(to = twice.wanted() + (if seed % 2 == 0 then 2 else -2), most_move = paddle_speed)
+      twice.ahead()
+    }
+    wrap(plain += bricks - once.left)
+    wrap(with_echo += bricks - twice.left)
+  }
+  with_echo >= plain + 8
+}
+
 // A serve must begin at rest with respect to every spring. No contact energy was charged at launch.
 example {
   let own = stack(State)

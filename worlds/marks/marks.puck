@@ -489,7 +489,8 @@ fn offer(own: &State, index: u64 in 0..1 << 46, words: u32x2) -> Offer {
   return Offer(kind = kind, index = index, words = words)
 }
 
-/// Has so many draws more in each tick, and counts them from now on.
+/// Has so many draws more in each tick, and counts them from now on. A tick of 60 has room for about a million on the
+/// laptop with the least card: 15 ns for each, so the most that can be asked for takes 16 ms, and some ticks are late.
 export fn roll(own: &State, _who: asker in 0..8, draws: u32 in 0..=most_draws) -> u64 {
   let previous = own.drawn
   own.draws = draws
