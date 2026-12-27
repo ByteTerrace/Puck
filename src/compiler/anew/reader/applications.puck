@@ -37,6 +37,7 @@ export struct Call {
   is_right: bool = false
   taken: &[Writing.Taken] = []
   order: [u64] = []               /// The parameters in the order in which the source writes their arguments.
+  extra: [u32] = []               /// The values of the arguments that stand for `...`.
 }
 
 /// How one argument is read.
@@ -315,6 +316,7 @@ export positional fn readies(c: &Writing.Writer, call: &Call, to: &Ready) -> Wri
       c.work.push(&operands, taken[k].value)
     }
   }
+  for one in call.extra { c.work.push(&operands, one) }
   Keeping.hands(&c, taken, node)
   to.step = Core.Step(op = .call, type = type, node = node, number = call.at, other = call.given)
   to.operands = operands.used()

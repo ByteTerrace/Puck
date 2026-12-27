@@ -108,6 +108,18 @@ export positional fn lent(c: &Writing.Writer, found: Writing.Found) -> Writing.F
   return own
 }
 
+// Tells what is wrong with the way [one] of the choice [at], which gives nothing: that the choice gives nothing at
+// all, or, beside a way that gives a value, that an `else` has nothing to stand behind or that the call has no result.
+positional fn gives_nothing(c: &Writing.Writer, at: u32, ways: [Way], want: u32, one: Way) {
+  if not any(for it in ways { it.left != nowhere and (it.found.is == .value or it.found.is == .exact) }) {
+    Operators.mismatch(&c, one.found, want, one.node)
+  } else if c.draft.step(at).op == .attempt {
+    c.s.tell(.T032, one.node, "This value is always present\nhelp: Remove the `else` branch.\nplaceholder: 0", "", "")
+  } else {
+    Operators.no_result(&c, one.node)
+  }
+}
+
 /// Ends the construct [at], whose [ways] each left it with a value, and returns what that is: of one type, in which all
 /// of them meet.
 export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, node: u32) -> Writing.Found {
@@ -126,7 +138,7 @@ export positional fn met(c: &Writing.Writer, at: u32, ways: [Way], want: u32, no
     if one.left == nowhere { continue }
     wrap(count += 1)
     if one.found.is == .nothing {
-      if is_right { Operators.mismatch(&c, one.found, want, one.node) }
+      if is_right { gives_nothing(&c, at, ways, want, one) }
       is_right = false
     }
     if not is_right or one.found.is != .value { continue }

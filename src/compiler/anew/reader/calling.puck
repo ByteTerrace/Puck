@@ -82,7 +82,9 @@ export positional fn matched(
   for k in leads..max(leads, f.params.count) { if k != gone { c.work.push(&due, k) } }
   let names: &[u32] = c.work.zeros(due.count)
   for k in 0..length(names) { names[k] = c.s.param_of(f, due.used()[k] else 0).name }
-  if has != due.count {
+  // Behind those of a foreign function that ends in `...` any number of arguments can follow.
+  let is_open = f.marks & .variadic != .none
+  if has != due.count and not (is_open and has > due.count) {
     if f.role == .foreign and f.marks & .positional != .none {
       given_count(&c, args, due.count)
     } else {
@@ -90,7 +92,16 @@ export positional fn matched(
     }
     return false
   }
-  if f.marks & .positional != .none {
+  if is_open {
+    for k in length(names)..max(length(names), has) {
+      let one = c.s.part(args, sat(u32(k)))
+      if is_named_argument(&c, one) {
+        named(&c, one, "")
+        return false
+      }
+    }
+  }
+  if f.marks & .positional != .none or is_open {
     for k in 0..length(names) {
       let one = c.s.part(args, sat(u32(k)))
       if is_named_argument(&c, one) {
@@ -113,6 +124,25 @@ export positional fn matched(
   }
   let _ = node
   return true
+}
+
+/// Whether a value of the type [type], which [node] gives, can stand for `...`, which is told if not.
+export positional fn can_follow(c: &Writing.Writer, type: u32, node: u32) -> bool {
+  let row = c.s.row(type)
+  let is = row.is
+  let is_plain = is.form == .plain and is.lanes == 1 and is.kind.bytes() <= 8
+      and (is.kind.is_integer() or is.kind.is_fixed() or is.kind == .bool or is.kind == .ptr)
+  if is_plain or is.form == .reference or is.form == .special or (is.form == .choice and row.traits & .holds == .none) {
+    return true
+  }
+  c.s.tell(
+    .T012,
+    node,
+    "Only a whole or fixed-point number of up to 64 bits, a `bool` or an address can stand for `...`\nplaceholder: 0",
+    "",
+    "",
+  )
+  return false
 }
 
 // Whether an argument for a parameter of [type] has to stand where the declaration has that one.

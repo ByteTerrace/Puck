@@ -654,7 +654,7 @@ export positional fn condition_of(
   if found.is == .value and Operators.kind_of(&c, found.type) == .bool and Operators.lanes_of(&c, found.type) == 1 {
     return found.value
   }
-  if found.is == .value and c.s.row(found.type).is.form == .maybe {
+  if found.is == .nothing or (found.is == .value and c.s.row(found.type).is.form == .maybe) {
     Operators.mismatch(&c, found, bool_type, node)
     return nowhere
   }

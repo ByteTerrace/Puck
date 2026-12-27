@@ -300,8 +300,13 @@ export positional fn no_reference(c: &Writing.Writer, node: u32) -> Writing.Foun
 export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Found, want: u32) -> Writing.Found {
   let x = c.s.first(node)
   if c.s.kind(Typing.ungrouped(&c.s, x)) == .List { return Written.no_room_in(&c, x) }
-  let found = Settling.settled(&c, given, wants_borrowed(&c, want), x)
+  var found = Settling.settled(&c, given, wants_borrowed(&c, want), x)
   if found.is == .broken { return found }
+  // A view is itself what shows where something lies: it is read here, once, unless a reference to the member is due.
+  if found.is == .place and c.s.row(found.type).is.form == .view and c.s.row(want).is.form != .reference {
+    found = Settling.load(&c, found, x)
+    if found.is == .broken { return found }
+  }
   if is_value_field(&c, x) { return no_reference(&c, node) }
   // A number is no struct, so where one of those is due nothing is referred to.
   let is_number = c.s.row(found.type).is.form == .plain or c.s.row(found.type).is.form == .choice

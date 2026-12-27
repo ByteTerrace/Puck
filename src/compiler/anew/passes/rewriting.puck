@@ -34,6 +34,10 @@ const most_writes: u64 = 32
 // How many steps a loop has that is written out, over all of its turns, and how many turns.
 const most_unwound: u64 = 64
 const most_turns: i128 = 16
+// How many bytes of buffers go into a function with all that it takes in. They stay in its frame while it runs, so two
+// callees with large ones, which had the same bytes one after the other, would have them beside each other. A frame of
+// more than a page is touched page by page too.
+const most_buffers: u64 = 4096
 // How many values a function may have when more calls go in.
 const most_nodes: u32 = 60000
 
@@ -119,7 +123,8 @@ export struct Walker {
   loops: Lists.List(Ways)
   loop_writes: Lists.List(Scouting.Write)
   is_node: bool
-  size: u32                    /// How many steps were read, those of functions that went in too.
+  size: u32                    /// How many steps were read, those of functions that went in too,
+  taken: u64                   /// and how many bytes of buffers came with these.
   took: bool                   /// Whether a call went in, so that another walk may find more.
   fails: bool                  /// Whether it met what it does not know. Then the function stays as it was.
 }
@@ -146,6 +151,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.ids = 0
   w.still = 0
   w.size = sat(u32(length(body.steps)))
+  w.taken = 0
   w.took = false
   w.fails = false
   w.is_node = f.effect == .node
@@ -1402,10 +1408,10 @@ positional fn ways_of(w: &Walker, g: &Frame, r: u32, region: Pir.Region) -> Ways
 positional fn goes_in(w: &Walker, step: Pir.Step) -> bool {
   let one = w.callees[step.symbol] else { return false }
   if not w.order.calls or one.row == 0 or one.stays or not one.is_done { return false }
-  if one.size <= w.order.most and not one.has_buffers { return w.p.nodes.count <= most_nodes }
+  if one.size <= w.order.most and one.buffers == 0 { return w.p.nodes.count <= most_nodes }
   if sat(w.size + one.size) > w.order.whole { return false }
   // Its buffers would live as long as those of the caller, once for each copy.
-  if one.has_buffers { return one.calls <= 1 and w.loops.count == 0 }
+  if one.buffers != 0 { return one.calls <= 1 and w.loops.count == 0 and sat(w.taken + one.buffers) <= most_buffers }
   if one.calls <= 1 { return true }
   let is_leaf = not one.has_loops and not one.has_calls
   if is_leaf and one.size <= w.order.leaf and w.loops.count > 0 { return true }
@@ -1430,6 +1436,7 @@ positional fn inline_(w: &Walker, g: &Frame, step: Pir.Step) {
   }
   enters(&w, &h, body, f.effect == .node)
   w.size = sat(w.size + one.size)
+  w.taken = sat(w.taken + one.buffers)
   let own = body.regions[0] else Pir.Region()
   for k in 0..own.params.count {
     let v = wrap(own.params.at + k)

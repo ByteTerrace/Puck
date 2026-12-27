@@ -438,7 +438,8 @@ positional fn lacks_width(c: &Writing.Writer, one: u32, becomes: Core.Op) -> boo
 
 // Tells that the `wrap` or `sat` [node], whose operand is [one], has no width, where a [want] is due.
 positional fn no_width(c: &Writing.Writer, node: u32, one: u32, want: u32) -> Writing.Found {
-  let own = c.s.m.functions.get(c.function) else { return c.broken() }
+  // A constant stands in no function, so only its place says a type.
+  let own = c.s.m.functions.get(c.function) else Modules.Function()
   let due = if own.gives != 0 then own.gives else want
   let is_integer = due != 0 and Operators.kind_of(&c, due).is_integer()
   let type = if is_integer then Typing.told(&c.s, due) else "u64"

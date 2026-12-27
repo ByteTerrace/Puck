@@ -1005,7 +1005,7 @@ positional fn imaged(
   }
   if order.polishes {
     let did = stack(Polishing.Polish)
-    if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(), &did) {
+    if not Polishing.run(&m, &w.room, &system(&w)[0], Polishing.Order(roots = roots.used()), &did) {
       return refuse(&w, sheet.name, no_memory)
     }
     if not Verifier.verify(of = &m, told = &told, from = &w.room.from) {
@@ -1066,6 +1066,10 @@ positional fn emitted(
   if row.registers
       and not ByBlock.run(&m, roots.used(), &w.room, &system(&w)[0], &why) {
     return refuse(&w, sheet.name, Texts.shortened(w = &why))
+  }
+  // One step of the branches that ask one number, behind all that changes steps.
+  if row.registers and order.polishes and not Polishing.ways(&m, &w.room, &system(&w)[0]) {
+    return refuse(&w, sheet.name, no_memory)
   }
   if not counted(&w, &m, roots.used(), &sheet) { return refuse(&w, sheet.name, no_memory) }
   if not row.registers { return web(&w, &origins, &v, &m, names, symbols, &sheet, &told) }

@@ -175,6 +175,8 @@ positional fn given_to(
     c.is_discarded = is_dropped and c.s.kind(part) == .Invoke
     let found = whole(&c, part, type)
     c.is_discarded = false
+    // There is nothing to drop where a call gives nothing.
+    if is_dropped and found.is == .nothing { Operators.mismatch(&c, found, 0, part) }
     if is_dropped or type == 0 { return found }
     return as_stored(&c, found, type, part)
   }
@@ -1094,6 +1096,7 @@ positional fn call(
   }
   // The arguments are worked out as they are written, whichever parameter each is for.
   for nth in state.order { argument(&c, &state, sat(u32(nth))) }
+  if (c.s.m.functions.get(at) else Modules.Function()).marks & .variadic != .none { followers(&c, &state, args) }
   if let ended = Applications.chooses(&c, &state) {
     if ended.is == .broken { broken_blocks(&c, &state) }
     return ended
@@ -1242,6 +1245,28 @@ positional fn of_lanes(c: &Writing.Writer, node: u32, way: Builtins.Way, one: u3
   let found = if state.is_written then settled(&c, own_tuple(&c, state.inner), 0, one)
       else settled(&c, value(&c, one, if way == .sum then want else 0), want, one)
   return Gathering.lanes_ends(&c, &state, found)
+}
+
+// Reads the arguments of the call behind those for its parameters, which stand for `...`. A number that has no type
+// is an `i32`.
+positional fn followers(c: &Writing.Writer, state: &Applications.Call, args: u32) {
+  let named = u32(min(length(state.taken), 1 << 16))
+  let all = stack(Lists.List(u32))
+  for k in named..max(named, c.s.count(args)) {
+    let node = c.s.first(c.s.part(args, k))
+    let found = settled(&c, expression(&c, node, 0), 0, node)
+    if found.is == .broken {
+      state.is_right = false
+      continue
+    }
+    let value = stored(&c, found, found.type, node)
+    if value == nowhere or not Calling.can_follow(&c, found.type, node) {
+      state.is_right = false
+      continue
+    }
+    c.work.push(&all, value)
+  }
+  state.extra = all.used()
 }
 
 // Reads the argument for the parameter [nth] of the call.

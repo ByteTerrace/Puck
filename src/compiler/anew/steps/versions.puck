@@ -97,7 +97,7 @@ export positional fn begin(
 
 /// Gives back all memory.
 export positional fn close(v: &Versions) {
-  for at in v.workers.used() { Workers.close(&worker(at)[0]) }
+  releases(&v)
   v.o.close()
 }
 
@@ -249,6 +249,14 @@ export positional fn make(v: &Versions) {
   makes(&v)
   orders(&v)
   Abilities.settle(&v.o)
+  releases(&v)
+}
+
+// Lets go of the workers, whose code is in the program by now: each keeps what it made of it, and its memory for the
+// steps. Who asks for more after this gets fresh ones.
+positional fn releases(v: &Versions) {
+  for at in v.workers.used() { Workers.close(&worker(at)[0]) }
+  v.workers.truncate(0)
 }
 
 /// Makes the code of all that was asked for since, and of all that this calls.

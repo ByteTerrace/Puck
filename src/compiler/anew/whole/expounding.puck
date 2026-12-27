@@ -6,7 +6,7 @@
 /// Where no program that is right lies beside the refused one, it is what the edits of the messages make of that.
 ///
 /// Not yet: `--check`, and the programs of which `compose` or `measure` say the message.
-raw module Explaining
+raw module Expounding
 import Assembling
 import Checkouts
 import Codebook
@@ -21,6 +21,12 @@ import Shell
 import Sourcing
 import Texts
 import Worldmaking
+
+// The line by which a program says that its edits mend it.
+const mends: [u8] = "// edits mend it"
+
+// Whether the check found a program right.
+struct Verdict { is_right: bool = false }
 
 // A program is mended and checked again so often, since an edit can bring the next message to light.
 const most_mends: u32 = 4
@@ -74,23 +80,28 @@ positional fn shown(m: &Shell.Shell, one: Codebook.Entry, folder: [u8]) -> u32 {
   }
   Shell.say("\n`puckc check` reports:\n")
   var now = text
-  var is_right = false
+  let verdict = stack(Verdict)
   for turn in 0..most_mends {
-    let next = checked(&m, path, now, turn == 0, &is_right) else { return 2 }
-    if is_right or next == now { break }
+    let next = checked(&m, path, now, turn == 0, &verdict) else { return 2 }
+    if verdict.is_right or next == now { break }
     now = next
   }
-  let beside = m.read(m.whole(m.room.joined([folder, one.key, ".fixed.puck"])))
-  if beside == none and not is_right { return 0 }
-  p.write(if beside == none then "\nAccepted, as puckc mends it:\n" else "\nAccepted:\n")
-  Codebook.say_program(&p, beside else now)
+  var fixed = now
+  var is_beside = false
+  if let found = m.read(m.whole(m.room.joined([folder, one.key, ".fixed.puck"]))) {
+    fixed = found
+    is_beside = true
+  }
+  if not is_beside and not verdict.is_right { return 0 }
+  p.write(if is_beside then "\nAccepted:\n" else "\nAccepted, as puckc mends it:\n")
+  Codebook.say_program(&p, fixed)
   Shell.say(p.text.used())
   return 0
 }
 
 // Checks [text] as the file at [path], says its messages if [says], and returns it with the edits of its messages made,
 // or `none` once it told why it cannot.
-positional fn checked(m: &Shell.Shell, path: [u8], text: [u8], says: bool, is_right: &bool) -> [u8]? {
+positional fn checked(m: &Shell.Shell, path: [u8], text: [u8], says: bool, verdict: &Verdict) -> [u8]? {
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) {
     let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
@@ -99,7 +110,7 @@ positional fn checked(m: &Shell.Shell, path: [u8], text: [u8], says: bool, is_ri
   Examining.add(&m, &h, m.shown(path), text, true)
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   let told = stack(Examining.Told)
-  is_right = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
+  var is_right = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
   if says { Shell.say(h.program.messages.used()) }
   // What a world or a node says wrong is found with its modules.
   let w = stack(Worldmaking.Maker)
@@ -113,6 +124,7 @@ positional fn checked(m: &Shell.Shell, path: [u8], text: [u8], says: bool, is_ri
     }
     Worldmaking.close(&w)
   }
+  verdict.is_right = is_right
   let mended = mend(&m, text, h.program.told.used())
   Making.close(&h)
   return mended
@@ -141,9 +153,13 @@ positional fn plain(m: &Shell.Shell, text: [u8]) -> [u8] {
   let lines = stack(Texts.Cursor(rest = text))
   while length(lines.rest) > 0 bound greatest(u32) {
     var line = lines.read_part('\n')
+    if line == mends { continue }
     if let at = Expectations.says_at(line) {
-      line = Texts.trimmed_end(line[0..at] else line)
-      if Texts.trimmed(line) == "" { continue }
+      line = line[0..at] else line
+      while length(line) > 0 and line[sat(length(line) - 1)] == ' ' bound greatest(u32) {
+        line = line[0..sat(length(line) - 1)]
+      }
+      if line == "" { continue }
     }
     m.room.push_all(&made, line)
     m.room.push(&made, '\n')

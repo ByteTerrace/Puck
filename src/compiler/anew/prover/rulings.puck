@@ -345,6 +345,8 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
     // One that changed nothing gives what it was given, and that can be cut.
     wrap { if not (k.uncut[own.of] else false) { return own.of } }
     saturate {
+      // `sat(u16(n))` of a wider `n` says itself at which ends it stops.
+      if Proof.kind_of(&k, k.body.value(a).type) != has { return nowhere }
       // It stops at an end that the wider type has too, as the 0 of two types without a sign.
       let more = Bounds.full(wide)
       let is_low = full.low.is_within(from.low) or full.low == more.low
@@ -359,8 +361,12 @@ positional fn cut_in(k: &Proof.Knowledge, v: u32, wide: Kinds.Kind, kind: Kinds.
       let other = k.made[b] else Bounds.any
       if other.low.near() >= 0 and (cut_in(&k, b, wide, kind) else own.of) == nowhere { return nowhere }
     }
+    // A sum that can lie outside of its type is the exact number of its parts, and has no width of its own.
+    add, subtract, multiply, negate {
+      if not (k.made[v] else Bounds.any).within(full) { return nowhere }
+    }
     // Of these the parts were asked to be numbers of their type, or are none of it.
-    shift_right, shift_left, divide, remainder, add, subtract, multiply, negate, absolute, least, greatest, clamp { }
+    shift_right, shift_left, divide, remainder, absolute, least, greatest, clamp { }
     bits_or, bits_xor, select { }
     // One by 1 stands in each way of a choice (`Draft.held_open`), and is the number that it takes.
     scale { }

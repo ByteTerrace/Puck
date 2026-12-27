@@ -64,6 +64,7 @@ export struct Linker {
   bench: Coding.Bench
   crew: Crews.Crew               /// The threads, if somebody lends some.
   hands: &[Waves.Hand]
+  ahead: &[[u8]] = []            // By row of the module what [make_ahead] made of it, or nothing.
   low: Lists.List(Linked.Piece)
   wide: Lists.List(Linked.Piece)
   low_at: Lists.List(u32)        // By symbol, from 1.
@@ -276,6 +277,31 @@ positional fn piece(
   return l.keep(&m, asked.name, row, &made)
 }
 
+// Lets the cores make the code of every function of [m] in one go, for the target that all have, so that no core
+// waits for the end of a wave of calls. With a store open the waves ask it first, and few are left to make.
+positional fn make_ahead(l: &Linker, m: &Pir.Module, cache: &BuildCaches.Cache, by: &Pages.System) {
+  if l.crew.call == 0 or l.crew.cores <= 1 or cache.is_open { return }
+  let jobs = stack(Lists.List(Waves.Job))
+  for row in 0..m.functions.count {
+    let f = m.functions.get(row) else { break }
+    if f.sound == .gone { continue }
+    l.room.push(&jobs, Waves.Job(row = row, which = u8(l.target_of(f.name, false))))
+  }
+  let ahead: &[[u8]] = l.room.zeros(m.functions.count)
+  if l.room.short or jobs.count <= 1 { return }
+  l.see(&m)
+  let before = l.clock
+  let began = Clocks.now(before)
+  Waves.make(l.crew, l.hands, &m, &l.keys.seen, l.names, l.goal, jobs.used(), &l.room, &by)
+  wrap(l.spent += Clocks.now(before) - began)
+  // The texts lie where the next wave writes its own.
+  for k in 0..jobs.count {
+    let job = jobs.get(k) else { break }
+    ahead[job.row] = l.room.copy(job.text) else { continue }
+  }
+  l.ahead = ahead
+}
+
 // Lets the cores make all of [wave] that the store does not have.
 positional fn together(l: &Linker, m: &Pir.Module, wave: &[Asked], cache: &BuildCaches.Cache, by: &Pages.System) {
   if l.crew.call == 0 or l.crew.cores <= 1 { return }
@@ -286,7 +312,16 @@ positional fn together(l: &Linker, m: &Pir.Module, wave: &[Asked], cache: &Build
     if one.row == 0 or (one.there != "" and not cache.verifies) { continue }
     let f = m.functions.get(one.row - 1) else { continue }
     if f.sound == .gone { continue }
-    l.room.push(&jobs, Waves.Job(row = one.row - 1, which = u8(l.target_of(one.name, one.wide))))
+    let which = l.target_of(one.name, one.wide)
+    if which == l.target_of(one.name, false) {
+      if let had = l.ahead.get(one.row - 1) {
+        if had != "" {
+          if let to = &wave[k] { to.text = had }
+          continue
+        }
+      }
+    }
+    l.room.push(&jobs, Waves.Job(row = one.row - 1, which = u8(which)))
     l.room.push(&of, wrap(u32(k)))
   }
   if jobs.count <= 1 { return }
@@ -789,6 +824,7 @@ export positional fn link(
   by: &Pages.System,
 ) -> bool {
   to.which = if wide then l.goal.wide else l.goal.which
+  l.make_ahead(&m, &cache, &by)
   let r = stack(Reached)
   for root in roots { l.want(&r, root) }
   // A slot that only the other target calls has its thunks here too.
