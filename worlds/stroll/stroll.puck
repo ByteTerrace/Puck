@@ -94,6 +94,7 @@ export struct Wish {
   is_slow: bool = false
   runs: bool = false
   goes_home: bool = false
+  placed: u16 in 0..=lamps = 0  /// A put replaces this step. One plus the lamp number, or zero for a walk.
 }
 
 /// Somebody who walks. All of it follows from the wishes.
@@ -212,6 +213,10 @@ tick {
 
 // The camera swings after the walker, and looks ahead where the player wants to.
 fn walked(from: Walker, wish: Wish) -> Walker {
+  if wish.placed != 0 {
+    let at = place_of(wish.placed - 1)
+    return Walker(pos = at, eye = Springs.Spring(position = at, target = at))
+  }
   let home_way = clamp(from.pos * -2, -1, 1)
   let speed: fixed64 = if wish.is_slow then 0.012 else if wish.runs then 0.055 else 0.03
   let goal = (if wish.goes_home then home_way else wish.way) * speed
@@ -369,7 +374,8 @@ property(wishes: [Wish], at: u32 in 0..8) {
   own.again_runs = 4
   own.again_ticks = 12
   for i in 0u32..24 {
-    let wish = if length(wishes) == 0 then Wish() else wishes[i % length(wishes)]
+    var wish = if length(wishes) == 0 then Wish() else wishes[i % length(wishes)]
+    wish.placed = 0
     own.ticks = wrap(own.ticks + 1)
     own.me = walked(from = own.me, wish = wish)
     own.past.add(tick = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
@@ -475,11 +481,27 @@ export fn nudge(own: &State, who: asker in 0..askers, nth: u32 in 0..line_most) 
 
 /// Puts the walker on the lamp [lamp].
 export fn put(own: &State, who: asker in 0..askers, lamp: u32 in 0..lamps) -> bool {
-  own.me = Walker(pos = place_of(lamp))
-  own.me.eye = Springs.Spring(position = own.me.pos, target = own.me.pos)
-  let _ = own.past.drop_latest()
-  own.past.add(tick = wrap(u32(own.ticks)), entry = Step(walker = own.me))
+  own.place(lamp)
   return true
+}
+
+positional fn place(own: &State, lamp: u32 in 0..lamps) {
+  let wish = Wish(placed = u16(lamp + 1))
+  own.me = walked(from = own.me, wish = wish)
+  own.near = lamp
+  let _ = own.past.drop_latest()
+  own.past.add(tick = wrap(u32(own.ticks)), entry = Step(wish = wish, walker = own.me))
+}
+
+example {
+  let own = stack(State)
+  own.count = 1
+  own.gap = 1
+  own.again_runs = 3
+  tick(own = &own, told = Bindings.Given())
+  own.place(0)
+  tick(own = &own, told = Bindings.Given())
+  own.fault == Fault() and own.followers[0].pos == (-4, -4)
 }
 
 // ---- The picture
