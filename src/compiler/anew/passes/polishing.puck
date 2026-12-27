@@ -592,7 +592,7 @@ positional fn counts(h: &Hand, f: Pir.Function, body: &Pir.Body, callees: [Scout
   let room = stack(Supplies.Supply)
   room.open(&h.work.source)
   let s = stack(Scouting.Scout)
-  Scouting.scout(&s, &room, &body, callees, f.effect == .node, false)
+  Scouting.scout(&s, &room, &body, callees, false)
   of.reads = s.reads
   of.goes_beyond = s.goes_beyond
   of.keeps = s.keeps
@@ -603,14 +603,10 @@ positional fn counts(h: &Hand, f: Pir.Function, body: &Pir.Body, callees: [Scout
     for one in s.writes.used() {
       // Its own buffers are gone when it returns.
       if one.base != nowhere and (s.buffer_of[one.base] else 0) != 0 { continue }
-      // A step that others see the order of ends what a caller knows of the memory that they reach, a load too. A store
-      // has its place all the same: the caller may have handed over a buffer that nobody else reaches.
-      if one.is_ordered { of.goes_beyond = true }
       if one.base >= f.params.count {
         of.goes_beyond = true
         continue
       }
-      if (body.steps[one.step] else Pir.Step()).op == .load { continue }
       let row = if round == 0 then Scouting.Touch(param = one.base, at = one.at, bytes = one.bytes)
           else Scouting.Touch(param = one.base)
       if not any(for it in touches.used() { it == row }) { room.push(&touches, row) }

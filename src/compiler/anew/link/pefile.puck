@@ -269,6 +269,7 @@ positional fn put_identity(f: &File, who: &Resources.Identity) {
     let t = stack(Executables.Tape)
     t.to = &f.tape.to[f.tape.used..] else []
     Resources.write(t = &t, who = &who, at = at)
+    f.name_processor(t.to[0..t.used] else [])
     f.tape.skip(t.used)
     f.resources = f.since(at)
   }
@@ -330,15 +331,16 @@ positional fn put_sections(f: &File, image: &Binaries.Image, slots: &Binaries.Sl
 // What [Resources] writes into its manifest for the processor.
 const manifest: [u8] = "processorArchitecture=\"amd64\""
 
-// The manifest names the processor `amd64`. Each other name is as long, so it is written over where that stands.
-positional fn name_processor(f: &File, file: &[u8]) {
+// The manifest names the processor `amd64`. Each other name is as long, so it is written over where that stands. Only
+// the [resources] are looked at: the same text in the data of the program is the program's own.
+positional fn name_processor(f: &File, resources: &[u8]) {
   let name = Binaries.machine(f.chip).architecture
-  if name == "amd64" or f.resources == Directory() { return }
+  if name == "amd64" { return }
   let before = length(manifest) - 6
-  for at in 0..length(file) {
-    let there: [u8] = file[at..at + length(manifest)] else ""
+  for at in 0..length(resources) {
+    let there: [u8] = resources[at..at + length(manifest)] else ""
     if there != manifest { continue }
-    let room = &file[at + before..at + before + length(name)] else { return }
+    let room = &resources[at + before..at + before + length(name)] else { return }
     Views.copy(to = room, from = name)
   }
 }
@@ -378,7 +380,6 @@ export fn write(
   let file = f.tape.to
   let code = &file[first..first + length(image.code)] else { return none }
   if not image.settle(code = code, at = f.places, slots = &slots, told = &told) { return none }
-  f.name_processor(file)
   return file
 }
 
@@ -450,7 +451,6 @@ positional fn remake(file: [u8], who: &Resources.Identity, from: &Memory.Source)
     f.put_identity(&who)
   }
   f.put_headers(was.entry, was.subsystem)
-  f.name_processor(f.tape.to)
   return f.tape.to
 }
 

@@ -178,7 +178,7 @@ positional fn enters(w: &Walker, g: &Frame, body: Pir.Body, is_node: bool) {
   for v in body.operands { Pools.note(&uses, v, sat((uses[v] else 0) + 1)) }
   g.uses = uses
   g.is_node = is_node
-  Scouting.scout(&g.scout, &room, &g.body, w.callees, is_node, true)
+  Scouting.scout(&g.scout, &room, &g.body, w.callees, true)
   g.first_cell = w.cells.count
   g.first_buffer = w.buffers.count
   for one in g.scout.cells.used() {
@@ -448,7 +448,7 @@ positional fn is_own(w: &Walker, base: u32) -> bool {
 
 // Whether the write [way] can reach these bytes. One of which nothing is known leads to all that others know.
 positional fn reaches(w: &Walker, way: Scouting.Write, base: u32, at: i64, bytes: u32) -> bool {
-  if way.base == nowhere or (way.is_ordered and not is_own(&w, way.base)) {
+  if way.base == nowhere {
     let one = w.p.node(base)
     if one.root == .table { return false }
     return one.root != .buffer or not (w.buffers.get(one.slot) else Kept()).is_private
@@ -507,13 +507,6 @@ positional fn load(w: &Walker, g: &Frame, step: Pir.Step, type: Pir.Type, addres
   let by: i64 = wrap(place.at + step.number)
   let base = p.node(place.base)
   if base.op == .address and base.root == .table { if let made = tabled(&w, base.symbol, by, type) { return made } }
-  if g.is_node and step.traits & .loose == .none and not is_own(&w, place.base) {
-    // Other threads write there, and what this one read may be the word that another says it is done.
-    let value = loads(&w, step, type, place.base, by, p.here)
-    forgets(&w)
-    wrap(w.still += 1)
-    return value
-  }
   for k in 0..w.held.count {
     let one = &w.held.used()[k] else { break }
     if one.base == place.base and one.at == by and one.type == type { return p.stand(one.value) }
@@ -554,12 +547,6 @@ positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: 
   let by: i64 = wrap(place.at + step.number)
   let type = p.type(plain)
   let bytes = Scouting.bytes_of(type)
-  let is_ordered = g.is_node and step.traits & .loose == .none and not is_own(&w, place.base)
-  if is_ordered {
-    // What was written before it stays so, and none of what others wrote is known behind it.
-    forgets(&w)
-    wrap(w.still += 1)
-  }
   for k in 0..w.held.count {
     let one = w.held.get(k) else { break }
     if one.base != place.base or one.at != by { continue }
@@ -581,7 +568,7 @@ positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: 
     if kept.is_private and not kept.is_read { if let one = &p.items.used()[made] { one.is_gone = true } }
   }
   p.acts()
-  if not is_ordered { hold(&w, place.base, by, type, plain, made) }
+  hold(&w, place.base, by, type, plain, made)
 }
 
 positional fn buffer(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32], v: u32) -> u32 {
@@ -1265,17 +1252,57 @@ positional fn ways_of(w: &Walker, g: &Frame, r: u32, region: Pir.Region) -> Ways
     if base != nowhere {
       let place = Folds.place(&p, base)
       let by: i64 = wrap(place.at + way_at)
-      way = Scouting.Write(
-        step = one.step,
-        base = place.base,
-        at = by,
-        bytes = one.bytes,
-        is_ordered = one.is_ordered,
-      )
+      way = Scouting.Write(step = one.step, base = place.base, at = by, bytes = one.bytes)
     }
     p.room.push(&w.loop_writes, way)
   }
+  // What a loop waits for is written by another thread.
+  let is_quiet = w.loop_writes.count == at
+  if g.is_node and is_quiet and waits(&w, &g, r, region) { p.room.push(&w.loop_writes, Scouting.Write(step = region.first)) }
   return Ways(writes = Spans.since(at = at, end = w.loop_writes.count))
+}
+
+// How many values are looked at for what ends a loop. One with more is taken for one that waits, which only costs time.
+const most_asked: u32 = 32
+
+// Whether nothing that a turn of the loop [r] changes decides whether another one comes. Then it goes on until what it
+// loads is another number, or for ever, so each turn has to load anew though no step says an order.
+positional fn waits(w: &Walker, g: &Frame, r: u32, region: Pir.Region) -> bool {
+  let ends = g.body.steps[wrap(region.end - 1)] else { return true }
+  if ends.traits & .optional == .none { return false }
+  let open = stack(Lists.List(u32))
+  let nexts = Pir.reads(of = &g.body, step = ends)
+  w.p.room.push(&open, nexts[sat(length(nexts) - 1)] else nowhere)
+  for at in 0..most_asked {
+    let v = open.get(at) else { return true }
+    let value = g.body.values[v] else { return true }
+    // What was made in front of the loop.
+    if value.region < r { continue }
+    let own = g.body.regions[value.region] else { return true }
+    if v >= own.params.at and v - own.params.at < own.params.count {
+      if value.region == r and is_changed(&g, region, wrap(v - own.params.at), v, nexts) { return false }
+      continue
+    }
+    let maker = g.body.steps[value.step] else { return true }
+    for n in Pir.reads(of = &g.body, step = maker) { w.p.room.push(&open, n) }
+    if maker.op != .branch { continue }
+    for side in 0..2 {
+      let inner = g.body.regions[if side == 0 then maker.region else maker.other] else { continue }
+      let last = g.body.steps[wrap(inner.end - 1)] else { continue }
+      if last.op != .yield { continue }
+      w.p.room.push(&open, Pir.reads(of = &g.body, step = last)[v - maker.results.at] else nowhere)
+    }
+  }
+  return true
+}
+
+// Whether the parameter [nth] of the loop [region], which is the value [v], is another one in the next turn.
+positional fn is_changed(g: &Frame, region: Pir.Region, nth: u32, v: u32, nexts: [u32]) -> bool {
+  // The count of the turns has no operand in [nexts], which ends with the condition.
+  let is_counted = region.params.count >= length(nexts)
+  if is_counted and nth == 0 { return true }
+  let skip: u32 = if is_counted then 1 else 0
+  return core(&g, nexts[sat(nth - skip)] else nowhere) != v
 }
 
 // ---- Calls

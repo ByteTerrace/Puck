@@ -278,7 +278,8 @@ export positional fn put_made(
     if one.node == nowhere { continue }
     let there = Stirring.member_of(&c, to, sat(u32(k)))
     if c.s.row(parts[k].type).traits & .in_place == .none {
-      let _ = d.put(Core.Step(op = .store, type = parts[k].type), stack([there.value, one.value]))
+      // The struct is half made here, so what its type says of the member is not yet asked or believed.
+      let _ = d.put(Core.Step(op = .store, type = parts[k].type, flags = .fresh), stack([there.value, one.value]))
     } else {
       fill(&c, there, one.found, one.node) else { return }
     }

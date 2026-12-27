@@ -280,11 +280,14 @@ positional fn met(k: &Proof.Knowledge, v: u32, spot: u32) {
 }
 
 // Notes that [v] is written to the place [a], as a value of [type]. One that counts steps of its own is no number that a
-// later load can give.
-export positional fn stores(k: &Proof.Knowledge, a: u32, v: u32, type: u32) {
+// later load can give. With [is_begun] the struct around is being put together: what that says of its members is asked
+// once all of them are there, and nothing of it holds before.
+//
+//     s = S(low = 2, high = 1)     // behind the first write `high` is still what it was
+export positional fn stores(k: &Proof.Knowledge, a: u32, v: u32, type: u32, is_begun: bool) {
   let spot = spot_of(&k, a)
   // What the struct around says holds up to here, and is asked again behind the write.
-  facts_at(&k, spot)
+  if not is_begun { facts_at(&k, spot) }
   written(&k, spot, runs_on(&k, spot, type))
   let of = k.body.value(v).type
   if Proof.is_number(&k, of) or Proof.row(&k, of).is.form == .reference {
@@ -361,7 +364,7 @@ positional fn start_of(k: &Proof.Knowledge, part: Types.Part) -> Edges.End? {
   if not Proof.is_number(&k, part.type) or row.is.lanes > 1 or part.by != 0 or row.is.kind.is_fixed() { return none }
   if part.start == 0 { return Edges.End() }
   let bytes = types.run(part.start)[0..32] else { return none }
-  return Types.number_of(.i256, bytes)
+  return Types.number_of(row.is.kind, bytes)
 }
 
 // What stands in place of an atom of the array at a spot, and is known as long as each element of it is as it began.
@@ -453,7 +456,8 @@ export positional fn fact_sum(
     } else if own.spot != nowhere {
       let part = parts[which] else { return false }
       let there = content(&k, k.c.leaf(k.c.member(own.spot, which, part.type), part.type, atom), own.as_seen)
-      if there < length(k.body.values) { k.r.add(&s, there, lane, times) } else { s.put(k.r.root(there), times) }
+      // What it says of one lane it says of no other.
+      k.r.add(&s, there, lane, times)
     } else {
       let number = sat(own.first + sat((firsts[which] else 0) + atom))
       let there = Proof.atom_of(&k, own.value, number)

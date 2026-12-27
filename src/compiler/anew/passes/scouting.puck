@@ -35,9 +35,10 @@ export struct Cell { buffer: u32 = 0 at: i64 = 0 type: Pir.Type = Pir.Type() }
 /// A step that writes to memory, by the value that its address was made of, or [nowhere] for one that may write
 /// anywhere. For 0 [bytes] the place behind that is not known.
 ///
-/// A step that [is_ordered] stands in code for nodes and is not loose, so another thread may see when it is done
-/// (`spec/pir.md` §3.4). Behind it others may have written anywhere, unless it stays in a private buffer.
-export struct Write { step: u32 = 0 base: u32 = nowhere at: i64 = 0 bytes: u32 = 0 is_ordered: bool = false }
+/// Plain loads and stores have no order for other threads, in code for nodes too (`spec/pir.md` §3.4): what a thread
+/// wrote or read is so for itself until a step that says an order. An atomic step, a `load.acquire`, a `store.release`,
+/// a `pause` and a call of what is not known are such, and each of them is a write that may go anywhere.
+export struct Write { step: u32 = 0 base: u32 = nowhere at: i64 = 0 bytes: u32 = 0 }
 
 /// A step that writes the cell [cell].
 export struct Change { step: u32 = 0 cell: u32 = 0 }
@@ -106,7 +107,7 @@ export struct Scout {
 /// The bytes that a value of [type] takes in memory.
 export positional fn bytes_of(type: Pir.Type) -> u32 in 0..=8160 { return type.kind.bytes() * max(u32(type.lanes), 1) }
 
-/// Looks through [b], which calls some of the functions [known], by their symbols. Of code for nodes [is_node] says so.
+/// Looks through [b], which calls some of the functions [known], by their symbols.
 /// Without [splits] no buffer is taken apart: who asks only what a function does to the memory of others needs no
 /// [Scout.cells], and none of the lists that they are found by.
 export positional fn scout(
@@ -114,7 +115,6 @@ export positional fn scout(
   room: &Supplies.Supply,
   b: &Pir.Body,
   known: [Callee],
-  is_node: bool,
   splits: bool,
 ) {
   s.splits = splits
@@ -131,7 +131,7 @@ export positional fn scout(
   s.origins = origins
   s.buffer_of = room.zeros(length(b.values))
   s.cell_of = if splits then room.zeros(length(b.steps)) else []
-  for k in 0..length(b.steps) { looks(&s, &room, &b, wrap(u32(k)), known, is_node) }
+  for k in 0..length(b.steps) { looks(&s, &room, &b, wrap(u32(k)), known) }
   if splits { parts(&s, &room) }
 }
 
@@ -158,13 +158,12 @@ positional fn escapes(s: &Scout, b: &Pir.Body, v: u32) {
   }
 }
 
-positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, known: [Callee], is_node: bool) {
+positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, known: [Callee]) {
   let step = b.steps[at] else { return }
   let reads = Pir.reads(of = &b, step = step)
   let result = step.results.at
   let op = step.op
   if op == .constant { return }
-  let is_ordered = is_node and step.traits & .loose == .none
   if op == .stack {
     let made = room.put(&s.buffers, Buffer(value = result, step = at, bytes = step.number, is_whole = step.shape != 0))
     Pools.note(&s.buffer_of, result, wrap(made + 1))
@@ -191,7 +190,6 @@ positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, kn
     touches(&s, &room, address, step, value.type, at)
     let from = s.origins[address] else { return }
     if (s.buffer_of[from.base] else 0) == 0 and not is_table(&b, from.base, known) { s.reads = true }
-    if is_ordered { room.push(&s.writes, Write(step = at, base = from.base, is_ordered = true)) }
     return
   }
   if op == .store {
@@ -203,7 +201,7 @@ positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, kn
     let from = s.origins[address] else { return }
     let bytes = if from.is_fixed and step.extra.count == 0 then bytes_of(type) else 0
     let place: i64 = wrap(from.at + step.number)
-    room.push(&s.writes, Write(step = at, base = from.base, at = place, bytes = bytes, is_ordered = is_ordered))
+    room.push(&s.writes, Write(step = at, base = from.base, at = place, bytes = bytes))
     return
   }
   if op == .call {

@@ -363,7 +363,8 @@ export flags Traits: u8 {
   counts = 1
   /// It is not in the source, so nothing is told of it.
   made = 2
-  /// A [Op.make] of members that the source puts together. What the type says of them is asked, and not known.
+  /// A [Op.make] of members that the source puts together, or a [Op.store] of one of them in its place. What the
+  /// type says of them is asked behind that, and not known.
   fresh = 4
   /// A [Op.loop] with a `bound`, whose number stands at [Step.number].
   limited = 8

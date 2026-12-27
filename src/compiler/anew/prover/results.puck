@@ -76,7 +76,7 @@ export positional fn made_by(k: &Proof.Knowledge, own: Core.Step) {
   let v = own.value
   match own.op {
     store {
-      Whereabouts.stores(&k, a, b, own.type)
+      Whereabouts.stores(&k, a, b, own.type, own.flags & .fresh != .none)
       return
     }
     copy, fill, move_elements, erase, begin {
