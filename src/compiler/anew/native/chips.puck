@@ -40,6 +40,17 @@ export struct Row {
   call_bytes: u32 = 0          /// The bytes from a reference of a call to the next instruction, or 0 where it says.
 }
 
+/// The stack pointers, by the numbers that the processors give them.
+export const x64_stack: u8 = 4
+export const arm64_stack: u8 = 31
+
+/// Where the vector registers begin among the numbers of all registers.
+export const x64_vectors: u8 = 16
+export const arm64_vectors: u8 = 32
+
+/// The register of ARM64 that `bl` leaves the address of the next instruction in (Arm ARM C6.2.36).
+export const arm64_link: u8 = 30
+
 /// The rows by the number of their [Chip].
 export const rows: [Row] = [
   Row(
@@ -47,7 +58,7 @@ export const rows: [Row] = [
     // rsp and rbp hold the frame; r10 and r11 are the encoder's, as are xmm14 and xmm15.
     generals = [1, 6, 7, 8, 9, 2, 0, 3, 12, 13, 14, 15],
     vectors = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29],
-    vector_base = 16,
+    vector_base = x64_vectors,
     kept = (1u64 << 3) | (1u64 << 12) | (1u64 << 13) | (1u64 << 14) | (1u64 << 15),
     changed = 0xFFFF0FC7,
     results = [0, 2, 8, 9],
@@ -56,7 +67,7 @@ export const rows: [Row] = [
     gives = [0, 2, 1, 6, 7, 8, 9],
     // rbx, rsp, rbp and r12 to r15.
     survive = 0xF038,
-    stack_register = 4,
+    stack_register = x64_stack,
     slot_base = 1,
     frame_under = 8,
   ),
@@ -95,7 +106,7 @@ export const rows: [Row] = [
       59,
       60
     ],
-    vector_base = 32,
+    vector_base = arm64_vectors,
     vector_bytes = 16,
     kept = 0x1FF80000,
     changed = 0xFFFFFFFF0007FFFF,
@@ -108,8 +119,8 @@ export const rows: [Row] = [
     // x19 to x29 and the stack pointer. No vector register does, as [changed] says: only code of others keeps the low
     // halves of v8 to v15, and the thunks see to that.
     survive = 0xBFF80000,
-    stack_register = 31,
-    link = 1u128 << 30,
+    stack_register = arm64_stack,
+    link = 1u128 << arm64_link,
     call_bytes = 4,
   )
 ]

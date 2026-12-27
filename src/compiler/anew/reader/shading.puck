@@ -404,7 +404,8 @@ export positional fn converted(
     return Operators.value(&c, value.value, type)
   }
   // A snapshot keeps numbers of at most 32 bits, and `latest` those of 64.
-  if is.kind.bytes() <= Kinds.Kind.i64.bytes() {
+  let widest: Kinds.Kind = .i64
+  if is.kind.bytes() <= widest.bytes() {
     c.s.tell(
       .E007,
       node,

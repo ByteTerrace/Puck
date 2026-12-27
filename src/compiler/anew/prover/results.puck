@@ -89,7 +89,9 @@ export positional fn made_by(k: &Proof.Knowledge, own: Core.Step) {
     address { k.c.lend(Whereabouts.spot_of(&k, a)) }
     // The report of a test is nothing that the program knows of.
     write { if own.flags & .made == .none { Whereabouts.effects(&k, own) } }
-    write_release, exchange, keep_stores, call_at, call_host, play, machine, shade, room { Whereabouts.effects(&k, own) }
+    write_release, exchange, keep_stores, call_at, call_host, play, machine, shade, room {
+      Whereabouts.effects(&k, own)
+    }
     else { }
   }
   if own.count == 0 { return }
@@ -147,8 +149,8 @@ positional fn nearer(k: &Proof.Knowledge, v: u32) {
 positional fn range_by(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.Range {
   // What is no sum any more needs to know its operands by themselves.
   match own.op {
-    multiply, scale, divide, remainder, shift_right, bits_and, bits_or, bits_xor, absolute, wrap, saturate,
-        whole_root, deposit, gather {
+    multiply, scale, divide, remainder, shift_right, bits_and, bits_or, bits_xor, absolute, wrap, saturate, whole_root,
+        deposit, gather {
       nearer(&k, a)
       nearer(&k, b)
     }

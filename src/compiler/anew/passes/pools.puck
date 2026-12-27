@@ -24,6 +24,8 @@ import Evaluator
 import Kinds
 import Lists
 import Pir
+import Rewrites
+import Rules
 import Spans
 import Supplies
 
@@ -48,6 +50,7 @@ export struct Node {
   mode: Pir.Mode = .proved
   traits: Pir.Traits = .none
   root: Root = .other          /// Of an address.
+  uses: u32 = 0                /// How often the code that was read has it as an operand. A guess that only gains hang on.
   is_pinned: bool = false      /// Whether it holds only in [early] and within.
   type: Pir.Type = Pir.Type()
   kids: Spans.Span = Spans.Span()   /// Its operands, in [Pool.kids].
@@ -111,8 +114,20 @@ export struct Item {
 /// What a condition changed, to take back.
 export struct Undone { node: u32 = 0 seen: Range = Range() truth: u8 = 0 stands: u32 = nowhere }
 
+/// The rules of the operators, which `puckc proofs` proves for every input (`src/std/maths/operatorrules.puck`), and
+/// of each operation those that begin with it.
+export struct Table {
+  terms: Lists.List(Rules.Term)
+  rows: Lists.List(u32)              /// Where each rule begins in [terms], all of one operation beside each other,
+  of: Lists.List(Spans.Span)         /// and by the number of the operation which of these are its own.
+}
+
 export struct Pool {
   room: Supplies.Supply
+  table: &[Table]                    /// The rules, alone in a view.
+  around: Lists.List(Rewrites.Node)  /// What a rule sees around the value that is made,
+  shown: Lists.List(u32)             /// the node that each of these is, or [nowhere],
+  opened: Lists.List(bool)           /// and whether it says of what it is made.
   module: &[Pir.Module]             /// The module whose tables are read, alone in a view.
   nodes: Lists.List(Node)
   kids: Lists.List(u32)
@@ -135,6 +150,9 @@ export positional fn begin(p: &Pool, m: &[Pir.Module], steps: u64) {
   p.regions = Lists.List(memory = [])
   p.items = Lists.List(memory = [])
   p.undone = Lists.List(memory = [])
+  p.around = Lists.List(memory = [])
+  p.shown = Lists.List(memory = [])
+  p.opened = Lists.List(memory = [])
   p.held = 0
   p.here = 0
   p.mark = 0

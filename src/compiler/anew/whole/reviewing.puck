@@ -1,0 +1,87 @@
+/// `puckc check` on the new compiler: says what is wrong with the sources of some paths, runs their `example`,
+/// `property` and `identity` blocks, and holds the worlds and nodes that they declare against their modules.
+///
+///     puckc check <file or folder>..
+///
+/// Not yet, and refused rather than passed over: the options `--fix`, `--why`, `--each`, `--say`, `--json`,
+/// `--reference`, `--web`, `--passes`, `--invited` and `--scribble`, and files that say what `check` is to say of them.
+raw module Reviewing
+import Assembling
+import Checkouts
+import Commands
+import Examining
+import Hosting
+import Lists
+import Making
+import Shell
+import Trapping
+import Worldmaking
+
+// The exit codes of the command: something is wrong with the sources, and it was called otherwise than it takes.
+const wrong: u32 = 1
+const misused: u32 = 2
+
+/// Does `puckc check` with the words behind its name. Returns the exit code.
+export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  for one in words {
+    if (one.text[0..2] else "") == "--" {
+      let _ = Checkouts.refuse(first = "the new compiler has no option `", second = one.text, third = "` of check")
+      return misused
+    }
+    m.room.push(&paths, one)
+  }
+  if paths.count == 0 {
+    let _ = Checkouts.refuse(first = "check takes a file or a folder", second = "", third = "")
+    return misused
+  }
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths.used(), &sources) { return misused }
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) {
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  for one in sources.used() { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
+  let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+  // Where no code can run here the blocks run in the interpreter alone.
+  let _ = Trapping.open(&host)
+  let told = stack(Examining.Told)
+  let is_right = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
+  Shell.say(h.program.messages.used())
+  Making.close(&h)
+  if not is_right or not holds_worlds(&m, sources.used()) { return wrong }
+  praise(told)
+  return 0
+}
+
+// Whether each world and node that an asked source declares agrees with its modules. Says where one does not.
+positional fn holds_worlds(m: &Shell.Shell, sources: [Assembling.Source]) -> bool {
+  let w = stack(Worldmaking.Maker)
+  if not Worldmaking.open(&w, &m.system) {
+    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+    return false
+  }
+  Assembling.add_all(&m, &w, sources)
+  var is_right = true
+  if w.homes.count != 0 {
+    is_right = Worldmaking.declarations(&w, Commands.deep_crew(&m))
+    Shell.say(w.program.messages.used())
+  }
+  Worldmaking.close(&w)
+  return is_right
+}
+
+positional fn praise(told: Examining.Told) {
+  Shell.say("All checks passed.")
+  if told.examples == 0 and told.properties == 0 and told.identities == 0 {
+    Shell.say(" No tests to run.\n")
+    return
+  }
+  Shell.say(" Ran ")
+  Shell.say_number(told.examples)
+  Shell.say(" `example`, ")
+  Shell.say_number(told.properties)
+  Shell.say(" `property` and ")
+  Shell.say_number(told.identities)
+  Shell.say(" `identity` blocks.\n")
+}

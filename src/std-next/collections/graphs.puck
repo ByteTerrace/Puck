@@ -75,13 +75,13 @@ export fn join(to: &Graph, edges: [Edge], count: u32, from: &Memory.Source) -> b
 export fn turn(to: &Graph, of: &Graph, from: &Memory.Source) -> bool {
   let count: u32 = length(of.ways) else { return false }
   var all: u64 = 0
-  for k in 0..count { all = all + length(of.leads(k)) }
+  for k in 0..count { all = sat(all + length(of.leads(k))) }
   let edges = room([Edge; all], &from) else { return false }
   var next: u64 = 0
   for k in 0..count {
     for end in of.leads(k) {
       edges[next] = Edge(from = end, to = k) else { return false }
-      next = next + 1
+      next = sat(next + 1)
     }
   }
   return to.join(edges = edges, count = count, from = &from)
@@ -143,7 +143,7 @@ export fn way(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]?
   var at = goal
   for _ in 0..n {
     at = before[at] - 1 else { break }
-    first = first - 1
+    first = sat(first - 1)
     places[first] = at else { break }
     if at == start { break }
   }
@@ -184,7 +184,7 @@ export fn order(of: &Graph, from: &Memory.Source) -> [u32]? {
         done += 1
         continue
       }
-      looked[at] = next + 1
+      looked[at] = sat(next + 1)
       let was = looked[end] else { continue }
       if was != 0 { continue }
       looked[end] = 1

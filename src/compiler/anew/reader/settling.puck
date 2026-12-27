@@ -683,7 +683,7 @@ export positional fn settled(c: &Writing.Writer, found: Writing.Found, type: u32
     return c.broken()
   }
   if not c.s.is_known(type) { return c.broken() }
-  if is_none(&c, found.node) { return nothing_of(&c, type, node) }
+  if is_none(&c, found.node) or Calling.says_none(&c, found.node, type) { return nothing_of(&c, type, node) }
   untyped(&c, found, node)
   return c.broken()
 }
@@ -715,7 +715,14 @@ export positional fn stored(
   if is.form == .plain and is.kind == .ptr and c.s.kind(Typing.ungrouped(&c.s, node)) == .Text and c.s.m.is_raw {
     return text_at(&c, Typing.ungrouped(&c.s, node), type)
   }
-  if found.is == .place and is.form == .reference { return place_in(&c, found, type, node) }
+  if found.is == .place and is.form == .reference and Operators.kind_of(&c, found.type) != .ptr {
+    return place_in(&c, found, type, node)
+  }
+  // In a `raw` module a reference and the address of what it leads to are one another.
+  let is_address = is.form == .plain and is.kind == .ptr and c.s.m.is_raw
+  if is_address and found.is == .place and found.is_lent and Operators.kind_of(&c, found.type) == .none {
+    return c.draft.pure(Core.Step(op = .address, type = type), stack([found.value]))
+  }
   if is.form == .entry and found.is == .function {
     let at = Dispatching.entry(&c, found.at, type, node)
     return if at == nowhere then nowhere else c.draft.number(type, at)
@@ -727,6 +734,14 @@ export positional fn stored(
     return nowhere
   }
   if is.form != .maybe { own = asked(&c, own, node) }
+  if own.is == .value {
+    let from = c.s.row(own.type).is
+    // The table of the host lies at an address too.
+    if is_address and (from.form == .reference or from.form == .special) { return c.draft.atom(own.value, 0) }
+    if is.form == .reference and from.form == .plain and from.kind == .ptr and c.s.m.is_raw {
+      return retyped(&c, own.value, type)
+    }
+  }
   if is.form == .maybe {
     let from = c.s.row(own.type).is
     if own.is == .value and own.type == type { return own.value }

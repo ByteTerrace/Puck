@@ -7,11 +7,13 @@
 raw module Polishing
 import Arenas
 import Lists
+import OperatorRules
 import Pages
 import Pir
 import Pools
 import Pourings
 import Rewriting
+import Rules
 import Spans
 import Supplies
 
@@ -49,15 +51,38 @@ export positional fn run(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages.Syst
   let has_secret: &[bool] = notes.zeros(m.symbols.count)
   for k in 0..length(writes) { writes[k] = true }
   finds(&m, callees, has_secret)
+  let tables: &[Pools.Table] = notes.zeros(1)
+  if not rules(&notes, tables) { return false }
   let list = stack(Lists.List(u32))
   orders(&m, &notes, callees, &list)
   for at in list.used() {
     let mark = arena.mark()
-    function(&m, &rows, &arena, order, at, callees, writes, has_secret, &told)
+    function(&m, &rows, &arena, order, at, tables, callees, writes, has_secret, &told)
     arena.reset(to = mark)
   }
   arena.close()
   return not notes.short and not rows.short
+}
+
+// Reads the rules of the operators, and finds those of each operation: the ones whose left side begins with it, or with
+// the same question asked the other way round.
+positional fn rules(room: &Supplies.Supply, to: &[Pools.Table]) -> bool {
+  let table = &to[0] else { return false }
+  if Rules.read(text = OperatorRules.table, to = &table.terms, from = &room.from) != none { return false }
+  room.push(&table.of, Spans.Span())
+  for number in 1u32..256 {
+    let first = table.rows.count
+    var at: u32 = 0
+    while at < table.terms.count bound greatest(u32) {
+      let whole = table.terms.get(at) else { break }
+      let left = table.terms.get(i64(at) + 1) else { break }
+      let op: Pir.Op = if left.is == .type then .convert else left.op
+      if u8(op) == number or u8(op.mirrored()) == number { room.push(&table.rows, at) }
+      wrap(at += max(whole.size, 1))
+    }
+    room.push(&table.of, Spans.since(at = first, end = table.rows.count))
+  }
+  return not room.short
 }
 
 // Whether a function says of a secret, or of secrets behind an address.
@@ -145,6 +170,7 @@ positional fn function(
   arena: &Arenas.Arena,
   order: Order,
   at: u32,
+  tables: &[Pools.Table],
   callees: &[Rewriting.Callee],
   writes: &[bool],
   has_secret: [bool],
@@ -157,7 +183,7 @@ positional fn function(
     // What a buffer of a function that went in opened is found by the second round.
     for round in 0..2 + min(order.again, 6) {
       let had = m.functions.get(at) else { return }
-      let did = goes(&m, &rows, &arena, order, at, callees, writes)
+      let did = goes(&m, &rows, &arena, order, at, tables, callees, writes)
       arena.reset(to = first)
       if did == .failed { told.left = sat(told.left + 1) }
       if did == .failed or (did == .done and round == 0 and order.again == 0) { break }
@@ -183,12 +209,14 @@ positional fn goes(
   arena: &Arenas.Arena,
   order: Order,
   at: u32,
+  tables: &[Pools.Table],
   callees: &[Rewriting.Callee],
   writes: &[bool],
 ) -> Did {
   let f = m.functions.get(at) else { return .failed }
   let w = stack(Rewriting.Walker)
   w.p.room.open(&arena.source)
+  w.p.table = tables
   w.callees = callees
   w.writes = writes
   w.order = Rewriting.Order(calls = order.calls, most = order.most, leaf = order.leaf, copies = order.copies)

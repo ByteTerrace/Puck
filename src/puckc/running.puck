@@ -420,7 +420,7 @@ positional fn edit(
       } else if not publish_built(&m, p.root, worlds.used()) {
         let _ = Checkouts.refuse(
           first = "the edit was not taken: another program holds `",
-          second = m.room.joined([p.root, "/edit"]),
+          second = m.room.joined([p.root, Stores.plans_named]),
           third = "`, or it cannot be written",
         )
       } else {

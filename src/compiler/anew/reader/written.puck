@@ -163,6 +163,20 @@ export positional fn own_tuple(c: &Writing.Writer, state: &Lanes) -> Writing.Fou
   let type = if each == 0 or found.count < 2 or found.count > 4 then 0
       else Operators.spread(&c, each, found.count)
   if any(for one in found.used() { one.is == .broken }) { return c.broken() }
+  // What is no number says no type for a lane, and never will.
+  for k in 0..found.count {
+    let one = found.get(k) else c.broken()
+    if (one.is == .value or one.is == .place) and Operators.kind_of(&c, one.type) == .none {
+      c.s.tell(
+        .T001,
+        state.nodes.get(k) else node,
+        "A tuple holds numbers, but one part has type `{a}`\nhelp: Give each part a `let` of its own.",
+        Typing.told(&c.s, one.type),
+        "",
+      )
+      return c.broken()
+    }
+  }
   if type == 0 { return Settling.waiting(&c, node) }
   let lane = Operators.spread(&c, type, 1)
   let all = stack(Lists.List(u32))

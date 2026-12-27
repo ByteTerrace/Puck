@@ -1,0 +1,227 @@
+/// Has a call write its large result straight to where the caller stores it, and has structs that go from one place to
+/// another be copied as a whole.
+///
+///     s.me = walked(from = s.me, n = n)
+///
+/// [Blocks] gives such a result a block in the frame of the caller, from which it is copied into `s.me`. The callee can
+/// write into `s.me` itself where it cannot read it while it runs: a `pure` callee reads no memory, and what it takes
+/// by address are blocks of the frame, which are copies. It cannot end the program either, so nothing is left half
+/// written.
+///
+/// That the result is only stored is seen before [Blocks], where each word of it is a value that is read once ([find]).
+/// Behind it the words are read from the block, and the calls that [find] listed are mended ([finish]).
+///
+/// One walk over each function before and one behind.
+module InPlace
+import Blocks
+import Edited
+import Inliner
+import Lists
+import Pir
+import StructCopies
+import Supplies
+import Unused
+
+const nowhere: u32 = Pir.nowhere
+
+// The bytes of the largest piece that every processor with registers moves at once.
+const piece: u32 = 32
+
+/// A call whose result goes to one place: the function it stands in, the one it calls, and where it comes from.
+export struct Straight { caller: u32 callee: u32 mark: u32 }
+
+// One word of a result, on its way from the block to its place: the steps that read and write it.
+struct Word { load: u32 = 0 store: u32 = 0 }
+
+/// Lists in [to] the calls of [m] whose result is only stored, all of it, to members that lie behind each other. [rows]
+/// has for each symbol one more than the row of its function, or 0.
+export positional fn find(
+  c: &Edited.Code,
+  made: &Edited.Written,
+  m: &Pir.Module,
+  rows: [u32],
+  room: &Supplies.Supply,
+  to: &Lists.List(Straight),
+) {
+  let body = stack(Pir.Body)
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    // Other threads may look at what code of a node writes, in the order in which it is written.
+    if f.effect != .sim or f.stage != .none { continue }
+    if not any(for s in f.steps.each(m.steps.used()) { s.op == .call }) { continue }
+    if not Pir.show(of = &m, function = f, to = &body) { return }
+    c.renew(&made)
+    c.read(&body)
+    let uses: &[u32] = c.room.zeros(c.values.count)
+    let order = c.order(0)
+    for at in order { for v in c.reads(at) { uses[v] = sat(uses[v] + 1) else { return } } }
+    let calls = stack(Lists.List(Straight))
+    let refused = stack(Lists.List(Straight))
+    for at in order {
+      let step = c.step(at)
+      if step.op != .call { continue }
+      let one = Straight(caller = f.name, callee = step.symbol, mark = step.mark)
+      let row = rows[step.symbol] else { continue }
+      if row == 0 { continue }
+      let callee = m.functions.get(row - 1) else { continue }
+      let reads_nothing = callee.effect == .pure or callee.effect == .floats
+      let is_straight = reads_nothing and is_stored(&c, at, uses)
+      c.room.push(if is_straight then &calls else &refused, one)
+    }
+    // Calls that nothing tells apart behind [Blocks] count only if all of them are.
+    for one in calls.used() {
+      if any(for other in refused.used() { other.callee == one.callee and other.mark == one.mark }) { continue }
+      room.push(&to, one)
+    }
+  }
+}
+
+// Whether each value that the call at [at] gives is read once, by the stores behind the call, in their order, to one
+// address and with no byte between two of them.
+positional fn is_stored(c: &Edited.Code, at: u32, uses: [u32]) -> bool {
+  let results = c.gives(at)
+  var next = c.place(at).after
+  var address = nowhere
+  var first: i64 = 0
+  var end: u32 = 0
+  for result in results {
+    if next == nowhere { return false }
+    let step = c.step(next)
+    if step.op != .store or step.traits & .loose == .none or c.read_at(next, 0) != result { return false }
+    if (uses[result] else 0) != 1 { return false }
+    let type = c.type(result)
+    let bytes = max(type.kind.bytes() * type.lanes, 1)
+    let align = max(type.kind.bytes(), 1)
+    // A block lays the words as the members of a struct lie, so a gap would be padding.
+    if end % align != 0 { return false }
+    if end == 0 {
+      address = c.read_at(next, 1)
+      first = step.number
+    } else if c.read_at(next, 1) != address or step.number != wrap(first + i64(end)) {
+      return false
+    }
+    wrap(end += bytes)
+    next = c.place(next).after
+  }
+  return end != 0
+}
+
+/// Mends the calls of [straight] in [m], which [Blocks] has been over with [w], and has each function that holds no
+/// secret copy its structs as a whole.
+export positional fn finish(
+  c: &Edited.Code,
+  made: &Edited.Written,
+  m: &Pir.Module,
+  w: &Blocks.Work,
+  straight: [Straight],
+) {
+  let body = stack(Pir.Body)
+  for k in 0..m.functions.count {
+    let f = m.functions.get(k) else { break }
+    if f.stage != .none or f.effect == .gpu { continue }
+    if not any(for s in f.steps.each(m.steps.used()) { s.op == .store }) { continue }
+    if not Pir.show(of = &m, function = f, to = &body) { return }
+    c.renew(&made)
+    c.read(&body)
+    var changes = false
+    if any(for one in straight { one.caller == f.name }) {
+      for at in c.order(0) {
+        let step = c.step(at)
+        if step.op != .call { continue }
+        if not any(
+          for one in straight { one.caller == f.name and one.callee == step.symbol and one.mark == step.mark }
+        ) { continue }
+        let gives = (w.all[step.symbol] else Blocks.Own()).gives
+        if gives != 0 and writes_there(&c, at, gives) { changes = true }
+      }
+    }
+    if changes { Unused.remove(&c) }
+    // Where a secret is copied in large registers it has to be erased from them, which the encoder does not know of.
+    let had = c.steps.count
+    if not holds_secret(&c, &w, f.name) { let _ = StructCopies.run(&c, f.effect == .node, piece) }
+    if changes or c.steps.count != had {
+      Inliner.write(&c, &made, &m, k)
+      c.tidy(&m, false)
+    }
+  }
+}
+
+positional fn holds_secret(c: &Edited.Code, w: &Blocks.Work, name: u32) -> bool {
+  if (w.all[name] else Blocks.Own()).secret { return true }
+  return any(
+    for at in c.order(0) {
+      let step = c.step(at)
+      (step.op == .stack and step.shape != 0) or (step.op == .call and (w.all[step.symbol] else Blocks.Own()).secret)
+    }
+  )
+}
+
+// An address as the pointer that it begins at and the bytes behind that.
+struct Root { pointer: u32 = 0 bytes: i64 = 0 }
+
+positional fn root(c: &Edited.Code, value: u32) -> Root {
+  var here = value
+  var bytes: i64 = 0
+  for _ in 0..64 {
+    let maker = c.maker(here)
+    if maker == nowhere { break }
+    let step = c.step(maker)
+    if step.op != .offset or step.operands.count != 1 { break }
+    wrap(bytes += step.number)
+    here = c.read_at(maker, 0)
+  }
+  return Root(pointer = here, bytes = bytes)
+}
+
+// Has the call at [at] give its [size] bytes to the address that they are stored to behind it, and takes the reads and
+// writes out. Returns `false`, and leaves all as it was, where the steps behind the call are not those.
+positional fn writes_there(c: &Edited.Code, at: u32, size: u32) -> bool {
+  let out = root(&c, c.read_at(at, 0))
+  let words = stack(Lists.List(Word))
+  // The reads whose write has not come yet.
+  let open = stack(Lists.List(u32))
+  var next = c.place(at).after
+  var address = nowhere
+  var first: i64 = 0
+  var done: u32 = 0
+  while done < size bound nowhere {
+    if next == nowhere { return false }
+    let step = c.step(next)
+    if step.op == .load {
+      if root(&c, c.read_at(next, 0)).pointer != out.pointer { return false }
+      c.room.push(&open, next)
+    } else if step.op == .store {
+      let value = c.read_at(next, 0)
+      let load = c.maker(value)
+      if load == nowhere or not any(for one in open.used() { one == load }) { return false }
+      // Where this word lies in the result, and so where the result begins.
+      let within = wrap(root(&c, c.read_at(load, 0)).bytes + c.step(load).number - out.bytes)
+      if within < 0 or within >= i64(size) { return false }
+      if address == nowhere {
+        address = c.read_at(next, 1)
+        first = wrap(step.number - within)
+      } else if c.read_at(next, 1) != address or step.number != wrap(first + within) {
+        return false
+      }
+      let type = c.type(value)
+      wrap(done += max(type.kind.bytes() * type.lanes, 1))
+      c.room.push(&words, Word(load = load, store = next))
+    } else {
+      return false
+    }
+    next = c.place(next).after
+  }
+  let there = c.fresh(Pir.single(kind = .ptr), nowhere, "result", at)
+  let row = Pir.Step(op = .offset, number = first, holds = size, mark = c.step(at).mark)
+  let _ = c.add(row, stack([address]), stack([there]), at)
+  let reads = stack(Lists.List(u32))
+  c.room.push_all(&reads, c.reads(at))
+  if let first_read = &reads.used()[0..1] { first_read[0] = there }
+  c.set_reads(at, reads.used())
+  for one in words.used() {
+    c.remove(one.store)
+    c.remove(one.load)
+  }
+  c.changed = true
+  return true
+}

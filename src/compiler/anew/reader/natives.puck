@@ -60,10 +60,10 @@ positional fn made_of(
     ones { return bits_of_any(&c, own, first, node, x, want) }
     raw { return raw(&c, own, first, x) }
     whole { return whole(&c, own, first, node, x, want) }
-    turn { return turned(&c, own, taken, node) }
+    turn { return turned_by(&c, own, of_one_word(&c, taken, want, .u32), node) }
     swap { return swapped(&c, first, x) }
-    spread { return spread(&c, own, taken, node) }
-    product { return product(&c, taken, node) }
+    spread { return spread(&c, own, of_one_word(&c, taken, want, .u32), node) }
+    product { return product(&c, of_one_word(&c, taken, want, .u64), node) }
     carryless { return of_two(&c, .multiply_carryless, taken, .u64, .u64, .u128) }
     checksum { return of_two(&c, .checksum, taken, .u32, .u64, .u32) }
     root { return whole_root(&c, first, x) }
@@ -430,27 +430,31 @@ positional fn whole(
   return Operators.value(&c, made, type)
 }
 
-positional fn turned(
+// The values [taken] of an operation on words, where the first may be a number without a type, as a constant that a
+// function gave is one. It is then a word of the type of the second, or else of what is due ([want]), or else of
+// [otherwise].
+positional fn of_one_word(
   c: &Writing.Writer,
-  own: Builtins.BuiltIn,
   taken: [Writing.Taken],
-  node: u32,
-) -> Writing.Found {
+  want: u32,
+  otherwise: Kinds.Kind,
+) -> [Writing.Taken] {
   let a = found_at(&c, taken, 0)
+  if a.is != .exact { return taken }
   let b = found_at(&c, taken, 1)
-  let x = node_at(taken, 0, node)
-  let y = node_at(taken, 1, node)
-  if a.is == .exact and b.is == .value and Operators.lanes_of(&c, b.type) == 1 {
-    // A bare number has the type of the count.
-    let at = Operators.constant_in(&c, a.exact, Operators.bare(&c, b.type), x)
-    if at == nowhere { return c.broken() }
-    let all = stack([
-      Writing.Taken(node = x, found = Operators.value(&c, at, Operators.bare(&c, b.type))),
-      Writing.Taken(node = y, found = b)
-    ])
-    return turned_by(&c, own, all, node)
+  let is_typed = b.is == .value and Operators.lanes_of(&c, b.type) == 1
+  let is_due = want != 0 and Operators.kind_of(&c, want) != .none and Operators.lanes_of(&c, want) == 1
+  let type = if is_typed then Operators.bare(&c, b.type)
+      else if is_due then Operators.bare(&c, want)
+      else c.s.plain(otherwise)
+  let all = stack(Lists.List(Writing.Taken))
+  for one in taken { c.work.push(&all, one) }
+  if let first = &all.used()[0] {
+    let x = first.node
+    let at = Operators.constant_in(&c, a.exact, type, x)
+    first.found = if at == nowhere then c.broken() else Operators.value(&c, at, type)
   }
-  return turned_by(&c, own, taken, node)
+  return all.used()
 }
 
 positional fn turned_by(
@@ -469,7 +473,7 @@ positional fn turned_by(
   let is_same = b.is == .exact
       or (b.is == .value and Operators.kind_of(&c, b.type) == kind and Operators.lanes_of(&c, b.type) == 1)
   if not is_word or not is_same {
-    if a.is == .exact { return needs_width(&c, node, x) }
+    if a.is == .broken or b.is == .broken { return c.broken() }
     let one = Typing.told(&c.s, a.type)
     c.s.book.c = if b.is == .exact then "" else Typing.told(&c.s, b.type)
     c.s.tell(
@@ -515,8 +519,7 @@ positional fn spread(
   let base = if a.is == .value then a.type else b.type
   let kind = Operators.kind_of(&c, base)
   let is_right = (kind == .u32 or kind == .u64) and Operators.lanes_of(&c, base) == 1
-  if (a.is == .exact and b.is == .exact) or not is_right {
-    if a.is == .exact and b.is == .exact { return needs_width(&c, node, node_at(taken, 0, node)) }
+  if not is_right {
     c.s.tell(.T001, node, "`{a}` takes two `u32` or two `u64`, not `{b}`", c.s.word(node, 0), Typing.told(&c.s, base))
     return c.broken()
   }
@@ -535,7 +538,7 @@ positional fn product(c: &Writing.Writer, taken: [Writing.Taken], node: u32) -> 
   let kind = Operators.kind_of(&c, base)
   let is_same = a.is != .value or b.is != .value or Operators.kind_of(&c, a.type) == Operators.kind_of(&c, b.type)
   let is_right = (kind == .u64 or kind == .i64 or kind == .u128 or kind == .i128) and Operators.lanes_of(&c, base) == 1
-  if not is_right or not is_same or (a.is == .exact and b.is == .exact) {
+  if not is_right or not is_same {
     c.s.tell(.T001, node, "`mul_wide` needs two 64-bit or two 128-bit integers of one type\nplaceholder: 0", "", "")
     return c.broken()
   }

@@ -698,7 +698,8 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
   let other = s.code.label()
   s.code.jump_if(&s.room, no, other)
   w.region(&m, step.region, inner)
-  if step.answers == .apart {
+  // Inside what stands behind, what is bound next lies behind this too, so the two ways stay together.
+  if step.answers == .apart and not s.code.cold {
     s.code.bind(&s.room, done)
     let was = s.code.cold
     s.code.cold = true

@@ -98,8 +98,8 @@ const world_files: [[u8]] = [
   "/install-a",
   "/install-b",
   "/round",
-  "/state.txt",
-  "/process",
+  state_name,
+  process_name,
   "/sources",
   "/console",
 ]
@@ -296,7 +296,7 @@ export positional fn publish(m: &Shell.Shell, root: [u8], worlds: [Made]) -> boo
     m.room.push_all(&all, m.room.hex(one.digest))
     m.room.push(&all, '\n')
   }
-  return m.write(m.room.joined([root, "/edit"]), all.used(), false)
+  return m.write(m.room.joined([root, plans_named]), all.used(), false)
 }
 
 // Lets other runs take the store that `make_store` took.
@@ -304,6 +304,21 @@ export positional fn leave(m: &Shell.Shell) {
   if m.running != 0 { Os.close(file = m.running) }
   m.running = 0
 }
+
+/// In a store, the file in which the plans that the worlds are to take are named (`spec/abi.md` §5).
+export const plans_named: [u8] = "/edit"
+
+/// In a store, what the node says.
+const log_name: [u8] = "/log.txt"
+
+/// In a store, the folder of the saves and of what they are made of.
+const saves_below: [u8] = "/saves/"
+
+/// In a store, the number of the process of the host.
+const process_name: [u8] = "/process"
+
+/// In a store, what the worlds hold at the end of a run.
+const state_name: [u8] = "/state.txt"
 
 /// The name of the host in a store, without what the names of programs end in.
 export const host_name: [u8] = "/puck"
@@ -332,7 +347,7 @@ export positional fn checkpoint(
   digest: [u8],
 ) -> &[Identities.Checkpoint] where length(result) <= 1 {
   if Views.is_zero(of = digest) { return view_from_pointer(&[Identities.Checkpoint], null, 0) }
-  let bytes = m.read(m.room.joined([root, "/saves/", m.room.hex(digest)])) else {
+  let bytes = m.read(m.room.joined([root, saves_below, m.room.hex(digest)])) else {
     return view_from_pointer(&[Identities.Checkpoint], null, 0)
   }
   if length(bytes) != size(Identities.Checkpoint) or digest_of(&m, bytes) != digest {
@@ -420,7 +435,7 @@ positional fn add_number(m: &Shell.Shell, p: &Play, word: [u8], number: u64) {
 }
 
 // How many bytes the log of the store has.
-export positional fn heard(m: &Shell.Shell, root: [u8]) -> [u8] { return m.read(m.room.joined([root, "/log.txt"])) else "" }
+export positional fn heard(m: &Shell.Shell, root: [u8]) -> [u8] { return m.read(m.room.joined([root, log_name])) else "" }
 
 // Reads from the log which plans the worlds have taken, and keeps their names in the folder `w`.
 positional fn hear(m: &Shell.Shell, root: [u8], from: u64, known: [Made]) -> u64 {
@@ -454,7 +469,7 @@ export positional fn join(m: &Shell.Shell, p: &Play, names: [Shell.Path], saved:
   for name in names {
     // The log has the first digits.
     var digits: [u8] = ""
-    let named = stack(Texts.Cursor(rest = m.read(m.room.joined([p.root, "/edit"])) else ""))
+    let named = stack(Texts.Cursor(rest = m.read(m.room.joined([p.root, plans_named])) else ""))
     while length(named.rest) > 0 bound greatest(u32) {
       let line = named.read_part('\n')
       if Texts.nth_part(line, ' ', 0) == name.text { digits = Texts.nth_part(line, ' ', 1) }
@@ -642,7 +657,7 @@ export positional fn release(
   if not is_there and not m.write(file, program, true) {
     return Checkouts.cannot(&m, "write", file)
   }
-  if not publish(&m, p.root, worlds) { return Checkouts.cannot(&m, "write", m.room.joined([p.root, "/edit"])) }
+  if not publish(&m, p.root, worlds) { return Checkouts.cannot(&m, "write", m.room.joined([p.root, plans_named])) }
   for host in o.hosts.used() {
     let address = MachineNames.address_of(&m, host.text)
     if address == "" { return Checkouts.refuse(first = "no machine is called `", second = host.text, third = "`") }
@@ -696,8 +711,8 @@ export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) 
   if o.replay != "" {
     // The host reads it from the store, where it also stays for `puckc replay`.
     let name = m.room.hex(digest_of(&m, o.bytes))
-    let file = m.room.joined([p.root, "/saves/", name])
-    Shell.make_folders(m.room.joined([p.root, "/saves/"]))
+    let file = m.room.joined([p.root, saves_below, name])
+    Shell.make_folders(m.room.joined([p.root, saves_below]))
     if not m.write(file, o.bytes, false) { return Checkouts.cannot(&m, "write", file) }
     add(&m, &p, "--replay")
     add(&m, &p, name)
@@ -754,7 +769,7 @@ export positional fn tend(
   if sat(began - f.asked_at) <= one_asking { f.asked = times }
   // Another program that wants the worlds to end asks the host, so its number lies where one can find it.
   if process != 0 and not f.is_told {
-    f.is_told = m.write(m.room.joined([p.root, "/process"]), m.room.decimal(process), false)
+    f.is_told = m.write(m.room.joined([p.root, process_name]), m.room.decimal(process), false)
   }
   if process != 0 and f.started_at == 0 {
     f.started_at = began
@@ -1042,7 +1057,7 @@ positional fn hold(m: &Shell.Shell, p: &Play, log: [u8], quiet: bool, told: &Lis
     if Texts.starts_with(text = said, front = "recorded ") {
       let count = Texts.nth_part(said, ' ', 1)
       let digest = Texts.nth_part(said, ' ', 4)[0..64] else { continue }
-      let file = m.room.joined([p.root, "/saves/", digest])
+      let file = m.room.joined([p.root, saves_below, digest])
       m.room.push_all(&told, m.room.joined(["recorded ", name, " ", file, "\n"]))
       if not quiet { Shell.say(m.room.joined(["recorded ", count, " ticks of ", name, " in ", file, "\n"])) }
       continue
@@ -1193,7 +1208,7 @@ positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept:
     let entry = stack(Installs.World)
     if not (entry_of(name.text, &entry) else false) { continue }
     let c = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
-    let bytes = m.read(m.room.joined([p.root, "/saves/", m.room.hex(c.snapshot)])) else ""
+    let bytes = m.read(m.room.joined([p.root, saves_below, m.room.hex(c.snapshot)])) else ""
     let layouts = stack(Lists.List(Holdings.Layout))
     let plan = stack(Blueprints.Plan)
     if load(&m, m.room.hex(c.plan), p.objects, &plan, &layouts) != "" and digest_of(&m, bytes) == c.snapshot {
@@ -1257,7 +1272,7 @@ positional fn say_all(
     let layouts = stack(Lists.List(Holdings.Layout))
     let laid = stack(Blueprints.Plan)
     let plan = m.room.hex(c.plan)
-    let bytes = m.read(m.room.joined([p.root, "/saves/", m.room.hex(c.snapshot)])) else ""
+    let bytes = m.read(m.room.joined([p.root, saves_below, m.room.hex(c.snapshot)])) else ""
     let text = load(&m, plan, p.objects, &laid, &layouts)
     if text == "" or digest_of(&m, bytes) != c.snapshot {
       Shell.warn("puckc: the save of `")
@@ -1288,7 +1303,7 @@ positional fn say_all(
     }
     if not is_true { is_good = false }
   }
-  let _ = m.write(m.room.joined([p.root, "/state.txt"]), whole.used(), false)
+  let _ = m.write(m.room.joined([p.root, state_name]), whole.used(), false)
   return is_good
 }
 

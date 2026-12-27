@@ -11,7 +11,7 @@ import Texts
 
 const nowhere: u8 = Instructions.no_register
 // Where the vector registers begin among the bits of a set, of which there are 32 with EVEX, and the masks behind them.
-const first_vector: u32 = Chips.rows[rank(Chips.Chip.x64)].vector_base
+const first_vector: u32 = Chips.x64_vectors
 const first_mask: u32 = first_vector + 32
 // The general registers, of which the table numbers some with a bit more than they have.
 const last_general: u8 = first_vector - 1
@@ -87,7 +87,7 @@ const same_lanes: [u128] = [
 const table_doubles: u128 = Instructions.letters("pternlogd")
 const table_quads: u128 = Instructions.letters("pternlogq")
 const unequal: u8 = member_of("jne")
-const rsp: u8 = Chips.rows[rank(Chips.Chip.x64)].stack_register
+const rsp: u8 = Chips.x64_stack
 const rcx: u8 = 1
 
 // Which member of its family in the table the instruction [name] is.

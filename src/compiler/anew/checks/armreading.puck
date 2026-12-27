@@ -1,9 +1,12 @@
 /// Says of each instruction of ARM64 what the last check asks ([Lastcheck.Seen]), from its bytes alone, by the table
-/// of [Arm64Instructions]. The general registers are the bits 0 to 30, the stack pointer 31, the vector ones 32 to 63.
+/// of [Arm64Instructions]. The general registers come first among the bits of a set, then the stack pointer, then the
+/// vector registers.
 ///
 /// It asks nobody who made the code. Of the registers that a row reads it says too many rather than too few.
 module ArmReading
 import Arm64Instructions
+import Arm64Moves
+import Chips
 import Lastcheck
 import Texts
 
@@ -25,8 +28,27 @@ const steady: [[u8]] = [
   "sshll", "sshll2", "ushll", "ushll2", "aese", "aesd", "aesmc", "aesimc", "fmov"
 ]
 
-// The register that has the address to which a function returns.
-const link: u32 = 30
+// An instruction is a word of 4 bytes, and the field of a register in it has five bits.
+const word_bytes: u32 = 4
+const last_register: u32 = 31
+// In the place of the stack pointer the number 31 is that, and else it is a register that is always zero.
+const zero: u32 = Arm64Moves.zr
+const first_vector: u32 = Chips.arm64_vectors
+// The extension of an index that takes all 8 of its bytes, which the manual calls LSL or UXTX (Arm ARM C3.2.5).
+const whole_index: u32 = 3
+// `movz` puts 16 bits in one of the four quarters of a register.
+const quarter_bits: u32 = 16
+// `lsl #12` of a number that is added.
+const high_shift: u32 = 12
+// `tbl` looks up in four registers at most, one behind the other.
+const most_table: u32 = 4
+// More operands than any line of the table has.
+const most_operands: u32 = 8
+
+// The register that the field [letter] of [word] names.
+positional fn numbered(row: u16, word: u32, letter: u8) -> u32 in 0..=last_register {
+  return Arm64Instructions.field(row, word, letter) & last_register
+}
 
 positional fn is_steady(name: [u8]) -> bool { return any(for one in steady { one == name }) }
 
@@ -48,10 +70,9 @@ positional fn register(row: u16, word: u32, token: [u8]) -> u128 {
   let is_vector = kind == 'B' or kind == 'H' or kind == 'S' or kind == 'D' or kind == 'Q' or kind == 'F'
       or kind == 'Z' or kind == 'V' or kind == 'G' or kind == 'g' or kind == 'T'
   if not is_general and not is_vector { return 0 }
-  let at = Arm64Instructions.field(row, word, letter) & 31
-  if is_vector { return Lastcheck.bit(sat(32 + at)) }
-  // In the place of the stack pointer 31 is that, and else it is zero.
-  if at == 31 and kind != 'P' { return 0 }
+  let at = numbered(row, word, letter)
+  if is_vector { return Lastcheck.bit(first_vector + at) }
+  if at == zero and kind != 'P' { return 0 }
   return Lastcheck.bit(at)
 }
 
@@ -93,7 +114,7 @@ positional fn scale(token: [u8]) -> i64 {
 
 // Takes the operand in brackets [token] of the word [word] into [to].
 positional fn memory(row: u16, word: u32, token: [u8], to: &Lastcheck.Seen) {
-  let base = Arm64Instructions.field(row, word, token[1] else 'n') & 31
+  let base = numbered(row, word, token[1] else 'n')
   to.has_base = true
   to.base = wrap(u8(base))
   to.address = to.address | Lastcheck.bit(base)
@@ -101,11 +122,11 @@ positional fn memory(row: u16, word: u32, token: [u8], to: &Lastcheck.Seen) {
   let is_post = third == ']'
   let fourth = token[3] else ' '
   if (length(token) > 4 and token[4..5] == "m") or (third == '+' and fourth == 'm') {
-    let index = Arm64Instructions.field(row, word, 'm') & 31
+    let index = numbered(row, word, 'm')
     to.has_index = true
     to.index = wrap(u8(index))
     // All 8 bytes of it and once.
-    to.counts_once = Arm64Instructions.field(row, word, 'o') == 3
+    to.counts_once = Arm64Instructions.field(row, word, 'o') == whole_index
         and (Arm64Instructions.field(row, word, 's') == 0 or scale(token) == 0)
     to.address = to.address | Lastcheck.bit(index)
     return
@@ -137,19 +158,19 @@ export positional fn read(code: [u8], at: u32) -> Lastcheck.Seen {
 }
 
 positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
-  if at % 4 != 0 { return false }
-  let bytes = code[at..sat(at + 4)] else { return false }
-  if length(bytes) < 4 { return false }
+  if at % word_bytes != 0 { return false }
+  let bytes = code[at..sat(at + word_bytes)] else { return false }
+  if length(bytes) < word_bytes { return false }
   let word = load(u32, bytes)
   let row = Arm64Instructions.read(word, true) else { return false }
   let name = Arm64Instructions.name_of(row)
   let operands = Arm64Instructions.operands_of(row)
   let line = Arm64Instructions.rows[row] else { return false }
-  to.length = 4
+  to.length = word_bytes
   to.flows = .on
   if name == "ret" {
     // By another register than the one of the return address it is a jump where a register says.
-    to.flows = if Arm64Instructions.field(row, word, 'n') & 31 == link or operands == "-" then .back else .away
+    to.flows = if numbered(row, word, 'n') == Chips.arm64_link then .back else .away
     return true
   }
   if name == "udf" or name == "brk" {
@@ -166,14 +187,14 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   }
   let is_on_register = name == "cbz" or name == "cbnz" or name == "tbz" or name == "tbnz"
   if name == "b" or name == "b." or is_on_register {
-    let target = sat(i64(at) + sat(Arm64Instructions.signed_field(row, word, 'i') * 4))
+    let target = sat(i64(at) + sat(Arm64Instructions.signed_field(row, word, 'i') * word_bytes))
     if target < 0 or target > greatest(u32) { return false }
     to.target = wrap(u32(target))
     to.flows = if name == "b" then .jump else .branch
     to.is_same_time = true
     if name == "b." {
       to.reads = Lastcheck.flag_bit
-      to.is_unequal = Arm64Instructions.field(row, word, 'c') == 1
+      to.is_unequal = Arm64Instructions.field(row, word, 'c') == Arm64Moves.ne
     } else if is_on_register {
       to.reads = register(row, word, Texts.nth_part(operands, ',', 0))
       to.is_unequal = name == "cbnz"
@@ -190,7 +211,7 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   var nth: u32 = 0
   var has_memory = false
   var data: u32 = 0
-  while nth < 8 bound 8 {
+  while nth < most_operands bound most_operands {
     let token = Texts.nth_part(operands, ',', nth)
     if length(token) == 0 { break }
     let first = token[0]
@@ -201,9 +222,9 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
       var own = register(row, word, token)
       // A table of several registers, one behind the other.
       if first == 'T' {
-        let table = Arm64Instructions.field(row, word, letter_of(token))
-        for k: u32 in 1..4 {
-          if i64(k) < scale(token) { own = own | Lastcheck.bit(sat(32 + (sat(table + k) & 31))) }
+        let table = numbered(row, word, letter_of(token))
+        for k: u32 in 1..most_table {
+          if i64(k) < scale(token) { own = own | Lastcheck.bit(first_vector + ((table + k) & last_register)) }
         }
       }
       let is_status = Texts.starts_with(text = name, front = "stlx") and nth == 0
@@ -246,8 +267,8 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   if line.sets_flags { to.writes = to.writes | Lastcheck.flag_bit }
   // A register of the system can be the one that has the flags.
   if line.reads_flags or name == "mrs" { to.reads = to.reads | Lastcheck.flag_bit }
-  let n = Arm64Instructions.field(row, word, 'n') & 31
-  let m = Arm64Instructions.field(row, word, 'm') & 31
+  let n = numbered(row, word, 'n')
+  let m = numbered(row, word, 'm')
   let shift = Arm64Instructions.field(row, word, 's')
   // What gives the same whatever it read.
   if (name == "eor" or name == "sub") and n == m and shift == 0 and Texts.nth_part(operands, ',', 2) != "Ui" {
@@ -261,25 +282,25 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   if name == "movz" {
     let half = Arm64Instructions.field(row, word, 'h') & 3
     to.is_number = true
-    let moved: i64 = wrap(u64(Arm64Instructions.field(row, word, 'i') & 0xFFFF) << (half * 16))
+    let moved: i64 = wrap(u64(Arm64Instructions.field(row, word, 'i') & u32(greatest(u16))) << (half * quarter_bits))
     to.value = moved
   }
   if (name == "add" or name == "sub") and Texts.nth_part(operands, ',', 2) == "Ui" and wide {
     let by = i64(Arm64Instructions.field(row, word, 'i')) << (if Arm64Instructions.field(row, word, 'h') == 1
-        then 12u32 else 0)
+        then high_shift else 0)
     to.is_moving = true
     to.has_base = true
     to.base = wrap(u8(n))
     to.offset = if name == "add" then by else wrap(0 - by)
   }
-  if name == "orr" and n == 31 and shift == 0 and Texts.nth_part(operands, ',', 2) == "Rm" and wide {
-    to.is_moving = m != 31
-    to.is_number = m == 31
-    to.has_base = m != 31
+  if name == "orr" and n == zero and shift == 0 and Texts.nth_part(operands, ',', 2) == "Rm" and wide {
+    to.is_moving = m != zero
+    to.is_number = m == zero
+    to.has_base = m != zero
     to.base = wrap(u8(m))
   }
   let is_plain = shift == 0 and wide and Texts.nth_part(operands, ',', 2) == "Rm"
-  if name == "add" and is_plain and n != 31 and m != 31 {
+  if name == "add" and is_plain and n != zero and m != zero {
     to.is_moving = true
     to.has_base = true
     to.base = wrap(u8(n))
@@ -288,6 +309,6 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.counts_once = true
   }
   to.chooses = Texts.starts_with(text = name, front = "cs") or name == "fcsel"
-  to.compares = name == "subs" and is_plain and (Arm64Instructions.field(row, word, 'd') & 31) == 31
+  to.compares = name == "subs" and is_plain and numbered(row, word, 'd') == zero
   return true
 }

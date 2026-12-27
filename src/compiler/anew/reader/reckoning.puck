@@ -190,6 +190,13 @@ export positional fn start(
 ) -> u32 {
   let all = stack(Lists.List(Edges.End))
   let row = c.s.row(type)
+  // `0` for a struct begins it as its type says, as it does each struct of an array, and there is no run for that.
+  if row.is.form == .record {
+    let own = Typing.ungrouped(&c.s, node)
+    let startable: Types.Traits = .has_zero | .can_start
+    let is_zero = c.s.kind(own) == .Number and c.s.word(own, 0) == "0"
+    if is_zero and row.traits & startable == startable { return 0 }
+  }
   if row.is.form != .array { return if value(&c, node, type, &all) then Constants.run_of(&c, all.used()) else 0 }
   // An array begins with what a list says of each element, as a table that has a name, or with one value for all.
   let inner = Typing.ungrouped(&c.s, node)

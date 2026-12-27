@@ -5,6 +5,10 @@
 /// condition says of a number here ([Pools.Node.seen]) may decide a value, since that is then read here alone, but it
 /// is never written into a node, which others read too.
 ///
+/// **The rules of the operators are data**: `OperatorRules` in the library, each line proved for every input by `puckc
+/// proofs`, and tried here on every value that is made. By hand stands what no such line can say: what a claim, an
+/// address or a type of fewer bits makes of a value, and what is known by a condition.
+///
 /// - Of comparisons only `less` and `equal` are kept, and `not` of these. `Pourings` writes the opposite as one step.
 /// - A sum with a constant has that behind it, and a chain of these is one.
 /// - What is worked out in 128 bits, or divided in 64, is done in fewer where the numbers fit.
@@ -13,6 +17,8 @@ import Evaluator
 import Kinds
 import Pir
 import Pools
+import Rewrites
+import Spans
 
 const nowhere: u32 = Pir.nowhere
 const bool_type: Pir.Type = Pir.Type(kind = .bool, lanes = 1)
@@ -45,6 +51,8 @@ export positional fn make(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32
   }
   let first = own[0]
   let second = own[1]
+  let by_rule = ruled(&p, &row, own[0..count])
+  if by_rule != nowhere { return p.stand(by_rule) }
   let simple = if op.is_comparison() then compared(&p, op, a, b)
       else if op.is_binary() then summed(&p, &row, first, second)
       else if op == .select then chosen(&p, like.type, a, b, c)
@@ -142,6 +150,154 @@ export positional fn claim(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzer
   let made = if top == nowhere then p.ask(&like, [into], [lows, highs]) else p.ask(&like, [into, p.stand(top)], [lows, highs])
   if said.is_known { p.tells(value, said) }
   return made
+}
+
+// ---- The rules of the operators
+
+// The most operands of an operation that a rule can name.
+const most_parts: u32 = 3
+
+// What the first rule that holds makes of a step like [like] of [kids], or [nowhere].
+positional fn ruled(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32 {
+  let table = &p.table[0] else { return nowhere }
+  let first = kids[0] else { return nowhere }
+  if like.type.lanes != 1 or length(kids) > most_parts or p.type(first).lanes != 1 { return nowhere }
+  // What is known behind two questions joined by `and` is known no more behind the one that a rule makes of them.
+  if like.type.kind == .bool and like.op.within(.bits_and, .bits_xor) { return nowhere }
+  if (table.of.get(u8(like.op)) else Spans.Span()).count == 0 { return nowhere }
+  p.around.clear()
+  p.shown.clear()
+  p.opened.clear()
+  let _ = shows(&p, nowhere)
+  let _ = p.opened.set(index = 0, item = true)
+  if let root = &p.around.used()[0] {
+    root.kind = like.type.kind
+    root.once = true
+  }
+  opens(&p, 0, like.op, like.mode, first, kids[1] else nowhere, kids[2] else nowhere)
+  let op = (p.around.get(0) else Rewrites.Node()).op
+  let rows = Spans.each(span = table.of.get(u8(op)) else Spans.Span(), items = table.rows.used())
+  let found = stack(Rewrites.Found)
+  let terms = table.terms.used()
+  for row in rows {
+    let fits = Rewrites.find(terms = terms, rule = row, nodes = &p.around, root = 0, found = &found, see = (k, opens) {
+      if opens { sees(&p, k) }
+    })
+    if not fits { continue }
+    let count = p.around.count
+    let made = Rewrites.replace(terms = terms, rule = row, nodes = &p.around, root = 0, found = found, room = &p.room)
+    if made != nowhere { return rebuilt(&p, made, count) }
+  }
+  return nowhere
+}
+
+// Puts what is known of the node [n] behind the others that a rule sees, and returns its place there.
+positional fn shows(p: &Pools.Pool, n: u32) -> u32 {
+  let place = p.around.count
+  let one = p.node(n)
+  var row = Rewrites.Node(kind = one.type.kind, once = one.uses <= 1, same = place)
+  if n != nowhere {
+    if let known = p.value(n) {
+      row.op = .constant
+      row.low = known
+      row.high = known
+      row.nonzero = known != 0
+    } else if one.range.is_known and one.type.kind.bytes() <= 8 {
+      row.low = one.range.low
+      row.high = one.range.high
+      row.nonzero = one.range.low > 0 or one.range.high < 0
+    }
+    if let had = first_position(for other in p.shown.used() where other == n) { row.same = wrap(u32(had)) }
+  }
+  p.room.push(&p.shown, n)
+  // A vector and a constant of many bits say nothing of what they are made of.
+  p.room.push(&p.opened, one.op == .constant or one.type.lanes != 1)
+  return p.room.put(&p.around, row)
+}
+
+// Has the node at [k] of those say what it is made of.
+positional fn sees(p: &Pools.Pool, k: u32) {
+  let done = p.opened.get(k) else { return }
+  if done { return }
+  let _ = p.opened.set(index = k, item = true)
+  let n = p.shown.get(k) else { return }
+  let one = p.node(n)
+  let kids = stack([u32; most_parts])
+  if one.kids.count == 0 or one.kids.count > most_parts or one.op == .prove or one.op.has_carry() { return }
+  for nth in 0..most_parts { kids[nth] = if nth < one.kids.count then p.bare(p.kid(n, nth)) else nowhere }
+  opens(&p, k, one.op, one.mode, kids[0], kids[1], kids[2])
+}
+
+// Has the node at [k] be the operation [op0] of three nodes. A rule reads one question where the pool has a comparison
+// and `not`, and a comparison with a constant as one that leaves out no end.
+positional fn opens(p: &Pools.Pool, k: u32, op0: Pir.Op, mode: Pir.Mode, a0: u32, b0: u32, c0: u32) {
+  var op = op0
+  var a = a0
+  var b = b0
+  if op == .complement {
+    let had = p.node(a).op
+    let of = p.type(p.kid(a, 0))
+    if (had == .less or had == .equal) and of.lanes == 1 and not of.kind.is_float() {
+      op = had.opposite()
+      b = p.bare(p.kid(a, 1))
+      a = p.bare(p.kid(a, 0))
+    }
+  }
+  var one = nowhere
+  var two = nowhere
+  if op == .less or op == .greater {
+    let early = p.value(a) != none
+    let type = p.type(a)
+    if let of = p.value(if early then a else b) {
+      let limit: i128 = sat(of + (if early == (op == .less) then 1 else -1))
+      let all = Pools.full(type)
+      if all.is_known and limit >= all.low and limit <= all.high {
+        op = if op == .less then .at_most else .at_least
+        let place = shows(&p, p.number(type, limit))
+        if early { one = place } else { two = place }
+      }
+    }
+  }
+  if one == nowhere { one = shows(&p, a) }
+  if two == nowhere and b != nowhere { two = shows(&p, b) }
+  let three = if c0 != nowhere then shows(&p, c0) else 0
+  let row = &p.around.used()[k] else { return }
+  row.op = op
+  row.mode = mode
+  row.a = one
+  row.b = if two == nowhere then 0 else two
+  row.c = three
+}
+
+// Makes the nodes of what a rule put behind the first [count] of those that it saw, and returns the one at [made].
+positional fn rebuilt(p: &Pools.Pool, made: u32, count: u32) -> u32 {
+  if made < count { return p.shown.get(made) else nowhere }
+  // The rules that are asked on the way write over the lists.
+  let rows: &[Rewrites.Node] = p.room.copy(p.around.used())
+  let nodes: &[u32] = p.room.zeros(length(rows))
+  for k in 0..length(nodes) { nodes[k] = p.shown.get(k) else nowhere }
+  for k in u64(count)..length(rows) {
+    let row = rows[k]
+    let type = Pir.single(kind = row.kind)
+    if row.op == .constant {
+      Pools.note(&nodes, k, p.number(type, row.low))
+      continue
+    }
+    let like = stack(Pools.Node)
+    like = Pools.Node()
+    like.op = row.op
+    like.mode = row.mode
+    like.type = type
+    let kids = stack([u32; most_parts])
+    kids[0] = nodes[row.a] else nowhere
+    kids[1] = nodes[row.b] else nowhere
+    kids[2] = nodes[row.c] else nowhere
+    let has = if row.op == .select or row.op == .clamp then 3
+        else if row.op.is_binary() or row.op.is_comparison() then 2
+        else 1
+    Pools.note(&nodes, k, again(&p, &like, kids[0..has]))
+  }
+  return nodes[made] else nowhere
 }
 
 // ---- What stands for itself

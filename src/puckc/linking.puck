@@ -8,8 +8,6 @@ import CacheDigests
 import Checkout
 import Checkouts
 import Commands
-import Files
-import Grammar
 import Lists
 import MemoryMap
 import Messages
@@ -90,13 +88,13 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   if paths.count == 0 { return refuse_words() }
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
-  add_services(&m, &library, system, &paths)
+  Checkouts.add_services(&m, system, &paths)
   let files = stack(Lists.List(Shell.Path))
   let named = SessionSources.gather(&m, &library, paths.used(), &files) else { return 2 }
   if upper { Workspace.add(&m, &library, &files, Programs.asker) }
   // The cache goes by the name of the program too, so that comes first.
   if out == "" {
-    out = name_of_entry(&m, &library, files.used(), Systems.suffix_of(system))
+    out = Checkouts.name_of_entry(&m, files.used(), Systems.suffix_of(system))
   }
   let folder = Paths.folder_of(out)
   let b = stack(Builds.Build)
@@ -120,7 +118,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
     m.lap("reading the sources and the program that was made of them")
     b.close()
     if pages != "" { r.say_index() }
-    return put(&m, out, cached)
+    return Checkouts.put_program(&m, out, cached)
   }
   // With pages the program is checked in the session that these are made of, so that it is read and checked once.
   let plain = stack(Sessions.Session)
@@ -168,114 +166,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   b.close()
   s.close()
   if pages != "" { r.close() }
-  return put(&m, out, file)
-}
-
-// Puts the modules of `src/system` that the files of [paths] import behind these, and what those import there: each for
-// [system], so that nobody has to name them. Whoever gives a module of that name, such as a disk made of memory, has
-// his own.
-positional fn add_services(
-  m: &Shell.Shell,
-  l: &Workspace.Library,
-  system: Systems.System,
-  paths: &Lists.List(Shell.Path),
-) {
-  let root = Checkouts.home(&m)
-  let files = stack(Lists.List(Shell.Path))
-  // [SessionSources.gather] says which path names nothing.
-  let missing = Checkouts.list(&m, paths.used(), &files) else { return }
-  if root == "" or missing != "" { return }
-  let there = stack(Lists.List(Shell.Path))
-  Systems.services(&m, root, system, &there)
-  let names = stack(Lists.List(Shell.Path))
-  for one in there.used() {
-    let text = text_at(&m, &l, one)
-    let name = word_behind(text, "raw module ")
-    m.room.push(&names, Shell.Path(text = if name == "" then word_behind(text, "module ") else name))
-  }
-  var next: u32 = 0
-  while next < files.count bound greatest(u32) {
-    let lines = stack(Texts.Cursor(rest = text_at(&m, &l, files.get(next) else Shell.Path())))
-    next += 1
-    while lines.rest != "" bound greatest(u32) {
-      let name = word_behind(lines.read_part('\n'), "import ")
-      if name == "" { continue }
-      let at = first_position(for it in names.used() where it.text == name) else { continue }
-      let one = there.get(at) else { continue }
-      if any(for it in files.used() { declares(text_at(&m, &l, it), name) }) { continue }
-      m.room.push(&files, one)
-      m.room.push(&paths, one)
-    }
-  }
-}
-
-positional fn text_at(m: &Shell.Shell, l: &Workspace.Library, file: Shell.Path) -> [u8] {
-  return Workspace.text_at(&m, &l, file.text) else ""
-}
-
-// The name behind [front] in the first line of [text] that begins with that, or nothing.
-positional fn word_behind(text: [u8], front: [u8]) -> [u8] {
-  let lines = stack(Texts.Cursor(rest = text))
-  while lines.rest != "" bound greatest(u32) {
-    let line = lines.read_part('\n')
-    if not Texts.starts_with(text = line, front = front) { continue }
-    let name = line[length(front)..] else ""
-    let end = first_position(for c in name where not Texts.is_name_byte(c = c)) else length(name)
-    return name[0..end] else ""
-  }
-  return ""
-}
-
-// Whether [text] has a module called [name].
-positional fn declares(text: [u8], name: [u8]) -> bool {
-  let lines = stack(Texts.Cursor(rest = text))
-  while lines.rest != "" bound greatest(u32) {
-    let line = lines.read_part('\n')
-    if word_behind(line, "raw module ") == name or word_behind(line, "module ") == name { return true }
-  }
-  return false
-}
-
-example {
-  let text = "/// Of `import B`.\nraw module A takes B\nimport Bc // x\n  import D\n"
-  word_behind(text, "import ") == "Bc" and word_behind(text, "raw module ") == "A" and word_behind(text, "node ") == ""
-  declares(text, "A") and not declares(text, "B")
-}
-
-// The name of a program that nobody gave one: that of the module among [files] that has an `entry`. It is nothing if
-// there is none or another one, which [entry_of] says.
-positional fn name_of_entry(m: &Shell.Shell, l: &Workspace.Library, files: [Shell.Path], suffix: [u8]) -> [u8] {
-  var name: [u8] = ""
-  for path in files {
-    let text = Workspace.text_at(&m, &l, path.text) else ""
-    if Texts.find(text = text, part = "entry") == none { continue }
-    let place = Files.read(source = text, asked = .tree, by = &m.system)
-    if place == null { return "" }
-    let file = &view_from_pointer(&[Files.File], place, 1)[0]
-    let tree = &file.tree
-    let end = tree.node(0).next
-    var at: u32 = 1
-    var has_other = false
-    while at < end bound greatest(u32) {
-      if tree.kind(at) == .Module and tree.child(at, .Entry) != Grammar.nowhere {
-        has_other = name != ""
-        name = m.room.joined([tree.own_name(at, 1), suffix])
-      }
-      if has_other { break }
-      at = tree.node(at).next
-    }
-    file.arena.close()
-    if has_other { return "" }
-  }
-  return name
-}
-
-// Writes the program [file] to [out], and says so. Returns the exit code.
-positional fn put(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 {
-  if not m.write(out, file, true) { return Checkouts.cannot(&m, "write", out) }
-  Shell.say(out)
-  Shell.say("\n")
-  return 0
+  return Checkouts.put_program(&m, out, file)
 }
 
 // The digest of all that a link reads: the [files], of which the first [count] are those of its paths, and what its

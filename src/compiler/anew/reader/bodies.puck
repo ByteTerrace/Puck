@@ -1376,7 +1376,10 @@ positional fn expressed(c: &Writing.Writer, node: u32, want: u32) -> Writing.Fou
   match c.s.kind(node) {
     Number { return Written.number(&c, node) }
     Text { return Written.text(&c, node) }
-    Name { return Settling.no_address(&c, node, Designating.name(&c, node)) }
+    Name {
+      if Calling.says_none(&c, node, want) { return Settling.waiting(&c, node) }
+      return Settling.no_address(&c, node, Designating.name(&c, node))
+    }
     Group {
       if c.s.count(node) == 1 { return expression(&c, c.s.first(node), want) }
       if not Expressing.makes(&c, node, want) { return Settling.waiting(&c, node) }

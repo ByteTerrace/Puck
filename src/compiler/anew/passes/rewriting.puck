@@ -73,7 +73,8 @@ export struct Ways { region: u32 = 0 writes: Spans.Span = Spans.Span() is_any: b
 /// A function while it is walked through.
 export struct Frame {
   body: Pir.Body
-  now: &[u32]                  /// Of each value the node that it is.
+  now: &[u32]                  /// Of each value the node that it is,
+  uses: &[u32]                 /// and how many operands are that value.
   scout: Scouting.Scout
   first_cell: u32              /// Where its cells begin among all.
   first_buffer: u32
@@ -162,6 +163,9 @@ positional fn enters(w: &Walker, g: &Frame, body: Pir.Body, is_node: bool) {
   let now: &[u32] = room.zeros(length(body.values))
   for v in 0..length(now) { now[v] = nowhere }
   g.now = now
+  let uses: &[u32] = room.zeros(length(body.values))
+  for v in body.operands { Pools.note(&uses, v, sat((uses[v] else 0) + 1)) }
+  g.uses = uses
   g.is_node = is_node
   Scouting.scout(&g.scout, &room, &g.body, w.writes, is_node)
   g.first_cell = w.cells.count
@@ -284,7 +288,12 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
       item(&w, &g, step, reads, false)
       p.bars()
     }
-    else { set(&g, result, floating(&w, &g, step, type, reads)) }
+    else {
+      let made = floating(&w, &g, step, type, reads)
+      let times = g.uses[result] else 0
+      if let one = &p.nodes.used()[made] { one.uses = sat(one.uses + times) }
+      set(&g, result, made)
+    }
   }
 }
 

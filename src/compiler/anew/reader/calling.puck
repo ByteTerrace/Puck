@@ -1987,6 +1987,15 @@ export positional fn is_clamp(c: &Writing.Writer, node: u32) -> bool {
   return what.means == .built_in and Builtins.row(what.at).does == .clamp
 }
 
+/// Whether [node] is the word `none` where a value of [type] is due that can be missing. Only a local of that name
+/// hides the word there, and a constant of the module does not.
+export positional fn says_none(c: &Writing.Writer, node: u32, type: u32) -> bool {
+  if type == 0 or c.s.kind(node) != .Name or c.s.word(node, 0) != "none" { return false }
+  let row = c.s.row(type)
+  let can_miss = row.is.form == .maybe or (row.is.form == .choice and row.is.marks & .optional != .none)
+  return can_miss and c.draft.find(c.s.name(node, 0)) == nowhere
+}
+
 /// Whether the name [node] is the word `none`, and nothing here is called so.
 export positional fn is_nothing_word(c: &Writing.Writer, node: u32) -> bool {
   let run = c.s.name(node, 0)

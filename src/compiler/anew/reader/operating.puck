@@ -680,7 +680,8 @@ positional fn side(c: &Writing.Writer, found: Writing.Found, node: u32) -> Writi
 export positional fn asks_none(c: &Writing.Writer, node: u32) -> u32 {
   let x = c.s.first(node)
   let y = c.s.part(node, 1)
-  return if Settling.is_none(&c, y) then x else if Settling.is_none(&c, x) then y else nowhere
+  if Settling.is_none(&c, y) or Calling.says_none(&c, y, Calling.hint(&c, x)) { return x }
+  return if Settling.is_none(&c, x) or Calling.says_none(&c, x, Calling.hint(&c, y)) then y else nowhere
 }
 
 /// Whether [node], which is asked whether it is `none`, names a member of a population: `flock[id] == none` asks
