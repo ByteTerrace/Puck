@@ -138,6 +138,8 @@ Which of two neighbours to take:
   [Smaller](trials/smaller.puck) leaves some of them out until an input that fails is small.
   [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.
   [Findings](trials/findings.puck) is what a compute pass found that checked a tick, for `capture` to tell.
+  A picture for debugging has to say its verdict beside its data: two people took two equal boards of 64 squares in
+  `worlds/wilds` for different ones.
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
   already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
