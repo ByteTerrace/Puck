@@ -613,10 +613,13 @@ positional fn run_to(m: &Shell.Shell, folder: [u8], out: [u8], form: Form, count
   return run(&m, folder, out, form, count, more) != ""
 }
 
-// The one store that lies under [out].
+// The store under [out] whose worlds have played. The folder of one that was cleared stays, and has no log any more.
 positional fn store_in(m: &Shell.Shell, out: [u8]) -> [u8] {
   let all = stack(Lists.List(Shell.Path))
   if not m.list(m.room.joined([out, "/run"]), true, &all) { return "" }
+  for one in all.used() { if Shell.is_file(m.room.joined([one.text, "/log.txt"])) { return one.text } }
+  return ""
+}
   return (all.get(0) else Shell.Path()).text
 }
 
@@ -950,7 +953,7 @@ positional fn replayed(m: &Shell.Shell, wrong: &Wrongs.Wrong, file: [u8], out: [
 
   // The same words with a statement more that does nothing are other rules.
   let copy = m.room.joined([out, "/worlds/", Paths.name_of(folder)])
-  let text = copied(&m, folder, copy)
+  let text = copied(&m, folder, copy, tape)
   let at = Texts.find(text = text.bytes, part = "\ntick {\n") else {
     return wrong.add(&m, [name, " has no world with `tick {` to change\n"])
   }
@@ -1001,8 +1004,21 @@ positional fn run_replay(m: &Shell.Shell, folder: [u8], out: [u8], file: [u8], m
 // The file of a world that is changed, and what it has.
 struct Text { path: [u8] = "" bytes: [u8] = "" }
 
+// Whether [text] has a world that the replay [tape] does not name. Such a world begins with a question, and the release
+// does not go back to a plan of it that no world was saved with.
+positional fn has_others(m: &Shell.Shell, text: [u8], tape: [u8]) -> bool {
+  let lines = stack(Texts.Cursor(rest = text))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if not Texts.starts_with(text = line, front = "world ") { continue }
+    let named = m.room.joined(["world ", Texts.nth_part(line, ' ', 1), "\n"])
+    if Texts.find(text = tape, part = named) == none { return true }
+  }
+  return false
+}
+
 // Copies the sources of [folder] to [to], and returns one that has a tick.
-positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8]) -> Text {
+positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8], tape: [u8]) -> Text {
   var found = Text()
   let files = stack(Lists.List(Shell.Path))
   if not m.list(folder, false, &files) { return Text() }
@@ -1014,7 +1030,7 @@ positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8]) -> Text {
     let path = m.room.joined([to, "/", Paths.name_of(one.text)])
     Shell.make_folders(path)
     if not m.write(path, bytes, false) { return Text() }
-    if Texts.find(text = bytes, part = "\ntick {\n") == none { continue }
+    if Texts.find(text = bytes, part = "\ntick {\n") == none or has_others(&m, bytes, tape) { continue }
     found = Text(path = path, bytes = bytes)
   }
   return found

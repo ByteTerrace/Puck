@@ -396,6 +396,22 @@ example {
   store_of(&room, "out", many[1..]) != name
 }
 
+/// How many worlds play in the store with the path [root], as [store_of] names it.
+export positional fn worlds_in(root: [u8]) -> u64 {
+  let name = Paths.name_of(root)
+  let more = Texts.find(text = name, part = "+") else { return 1 }
+  if let end = Texts.find(text = name, part = "-") {
+    return sat(1 + (Texts.parse_u64(text = name[more + 1..end] else "") else 0))
+  }
+  return sat(1 + u64(count(for c in name where c == '+')))
+}
+
+example {
+  worlds_in("out/run/slice") == 1
+  worlds_in("a+b/run/boats+tide") == 2
+  worlds_in("out/run/lighthouse_of_+199-0123456789ab") == 200
+}
+
 // Finds the entry of the world of [family] that runs by itself. Returns `false` if there is none, and `none` if nobody can
 // tell, since an entry cannot be read or both copies of one are damaged. A new world in that place would write over what
 // is left of the one that is there.
