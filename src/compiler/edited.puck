@@ -32,6 +32,24 @@ const nowhere: u32 = Pir.nowhere
 /// The marks below this one say something else to who gave them than where a step comes from.
 export const below_mark: u32 = 4
 
+// The bits of a mark that say the node, above [below_mark]. Those of the unit lie above them.
+const node_bits: u32 = 20
+
+/// Has the steps that come next say that they are of the node [node], if [c] is asked to tell. One past what a mark
+/// can say is of none.
+export positional fn from_node(c: &Code, node: u32) {
+  if not c.tells { return }
+  let fits = node < 1 << node_bits and c.unit < 1 << (30 - node_bits)
+  c.origin = if fits then wrap((c.unit << (node_bits + 2)) | (node << 2)) else 0
+}
+
+/// The unit and the node that the mark of a step says, whose node is 0 where it says none.
+export positional fn place_of(mark: u32) -> u32x2 {
+  return (mark >> (node_bits + 2), (mark >> 2) & ((1 << node_bits) - 1))
+}
+
+example { place_of((5 << 22) | (77 << 2)) == (5, 77) and place_of(3) == (0, 0) }
+
 /// So much of its room a pass keeps from one function to the next.
 export const between: u64 = 1 << 22
 
@@ -84,7 +102,10 @@ export struct Code {
   stands: Lists.List(u32)        /// What [replace] put in the place of each value, or [Pir.nowhere].
   /// What a new step has above [below_mark] in its [Pir.Step.mark], if its row says nothing.
   origin: u32
-  tells: bool                    /// Whether whoever writes steps has [origin] say the node of the source, times 4.
+  /// Whether whoever writes steps has [origin] say where in the source they come from ([from_node]), and the number of
+  /// the unit there.
+  tells: bool
+  unit: u32
   turn: u32
   copies: u32                    /// How many names were given by number.
   changed: bool

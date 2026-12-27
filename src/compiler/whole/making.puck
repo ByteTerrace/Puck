@@ -72,6 +72,7 @@ export struct Order {
   /// The threads, none for one after the other. The lowering goes as deep as the constructs of a function, so they have
   /// the stacks of `Commands.deep_crew`, and without threads the caller's own has to be as deep.
   crew: Crews.Crew = Crews.Crew()
+  tells: bool = false            /// Whether the steps say where they come from ([Edited.place_of]).
 }
 
 export struct Making {
@@ -161,6 +162,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if not h.versions.begin(types, p.shown.used(), root, &by) { return refuse(&h, no_memory) }
   h.begun = true
   h.versions.crew = order.crew
+  h.versions.tells = order.tells
   asks(&h, order, &asked)
   if Targets.is_above(order.target) and (asked.older == 0 or asked.newer == 0) {
     return refuse(&h, "ISA 2 requires CPU checks from `src/std/cpu.puck`. Include that file")

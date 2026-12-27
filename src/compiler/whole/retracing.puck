@@ -13,6 +13,7 @@
 raw module Retracing
 import Arenas
 import Blueprints
+import Edited
 import Grammar
 import Holdings
 import Identities
@@ -973,17 +974,18 @@ positional fn site_of(h: &History, c: &Code, function: u32, at: u32) -> Site {
   let w = &view_from_pointer(&[Worldmaking.Maker], h.maker, 1)[0]
   let made = stack(Site)
   made.function = h.room.copy(Pir.text(of = &m, symbol = f.name))
-  let unit = w.program.units.get(c.steps.homes[function] else nowhere) else { return made }
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = f, to = &body) { return made }
   // A step that a pass of the lowering made by itself has no place, but the one in front of it has.
   var k = at
-  var node: u32 = 0
-  while node == 0 bound nowhere {
-    node = (body.steps[k] else Pir.Step()).mark >> 2
+  var place = u32x2(0)
+  while place.y == 0 bound nowhere {
+    place = Edited.place_of((body.steps[k] else Pir.Step()).mark)
     k = k - 1 else { break }
   }
+  let node = place.y
   if node == 0 { return made }
+  let unit = w.program.units.get(place.x) else { return made }
   let tree = &Sourcing.tree_of(unit)[0]
   let source = tree.tokens.source
   let start = tree.start(node)

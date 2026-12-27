@@ -27,6 +27,7 @@ import Arenas
 import Blueprints
 import ByBlock
 import BuildCaches
+import CodeMaps
 import CardTarget
 import Composing
 import Crews
@@ -92,6 +93,7 @@ export struct Order {
   before_table: [u8] = []    /// The digest of the code table of that plan for this processor, or nothing,
   before_before: [u8] = []   /// and of the one that it names as the table before it.
   polishes: bool = false     /// Whether the steps go through the passes ([Polishing]).
+  maps: bool = false         /// Whether [Maker.maps] gets where the code of each image comes from.
   keeps_steps: bool = false  /// Whether the steps of each module are kept as text in [Maker.steps].
 }
 
@@ -99,9 +101,9 @@ export struct Order {
 export struct Taking { name: [u8] said: [u8] takes: bool }
 
 /// The steps of the code of a module in front of the passes, the names of its functions for others in the order of its
-/// image, with the places of `tick` and `begin` among them, or `Blueprints.none`, and by function of the steps the unit
-/// that its source is of. The mark of a step is the node there, times 4.
-export struct Steps { name: [u8] output: u64 roots: [[u8]] tick: u32 begin: u32 homes: [u32] }
+/// image, with the places of `tick` and `begin` among them, or `Blueprints.none`. The mark of a step says where in the
+/// units of [Maker.program] it comes from ([Edited.place_of]).
+export struct Steps { name: [u8] output: u64 roots: [[u8]] tick: u32 begin: u32 }
 
 /// The module of [of].
 export positional fn module_of(of: Steps) -> &[Pir.Module] where length(result) == 1 {
@@ -145,6 +147,8 @@ export struct Maker {
   said: Lists.List(Built)        /// Each module of the plan, once [compose] returned `true`.
   steps: Lists.List(Steps)       /// If [Order.keeps_steps] asks for them,
   played: Lists.List(Played)     /// and whose code they are.
+  maps: Lists.List(CodeMaps.Map)   /// If [Order.maps] asks for them.
+  maps_code: bool
   blocks: u64                    // How many blocks the running plan has.
 }
 
@@ -1012,7 +1016,8 @@ positional fn code(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   let types = Sourcing.table(&w.program)
   if not versions.begin(types, w.program.shown.used(), k, &by) { return refuse(&w, sheet.name, no_memory) }
   versions.crew = order.crew
-  versions.tells = order.keeps_steps
+  versions.tells = order.keeps_steps or order.maps
+  w.maps_code = order.maps
   let is_right = imaged(&w, &versions, k, order, &sheet)
   versions.close()
   return is_right
@@ -1076,13 +1081,6 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     let own = &view_from_pointer(&[Output.Output], address(shelf), 1)[0]
     if not Output.open(&own, v.o.types, v.o.others, k, &system(&w)[0]) { return refuse(&w, sheet.name, no_memory) }
     Merging.module(&own, &m)
-    let home_of: &[u32] = w.room.zeros(own.m.functions.count)
-    for one in v.all.used() {
-      let symbol = Pir.find(of = &own.m, name = Pir.text(of = &m, symbol = one.symbol)) else { continue }
-      for n in 0..own.m.functions.count {
-        if (own.m.functions.get(n) else Pir.Function()).name == symbol { home_of[n] = one.home else { break } }
-      }
-    }
     let shown: &[[u8]] = w.room.zeros(roots.count)
     for n in 0..length(shown) { shown[n] = w.room.copy(Pir.text(of = &m, symbol = roots.get(n) else 0)) }
     w.room.push(&w.steps, Steps(
@@ -1091,7 +1089,6 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
       roots = shown,
       tick = sheet.tick,
       begin = sheet.begin,
-      homes = home_of,
     ))
     sheet.kept = w.steps.count
   }
@@ -1453,9 +1450,11 @@ positional fn written(
   sheet.functions = counted_of(&w, &m, &made.low_code, roots)
   sheet.more = if two then counted_of(&w, &m, &made.wide_code, roots) else []
   keep_image(&w, made.low, &sheet)
+  if w.maps_code { w.room.push(&w.maps, CodeMaps.of(&w.room, sheet.image, &m, &made.low_code)) }
   if two {
     let own = w.room.copy(made.wide)
     sheet.upper = digest(&w, own)
+    if w.maps_code { w.room.push(&w.maps, CodeMaps.of(&w.room, sheet.upper, &m, &made.wide_code)) }
     w.room.push(&w.images, Image(digest = sheet.upper, bytes = own))
   }
   return true

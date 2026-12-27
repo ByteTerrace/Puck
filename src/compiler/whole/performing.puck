@@ -78,7 +78,7 @@ foreign puck {
 }
 
 /// What a [Stores.Watcher] gets of a run that has ended.
-export struct Run { sources: [Shell.Path] home: [u8] root: [u8] objects: [u8] host: [u8] through: Stores.Through }
+export struct Run { sources: [Shell.Path] headless: bool home: [u8] root: [u8] objects: [u8] host: [u8] through: Stores.Through }
 
 positional fn play_reading(
   m: &Shell.Shell,
@@ -99,8 +99,8 @@ positional fn play_reading(
   return code
 }
 
-// The sources of the node of the checkout at [home], without its window where the run has none.
-positional fn node_sources(
+/// The sources of the node of the checkout at [home], without its window where the run has none.
+export positional fn node_sources(
   m: &Shell.Shell,
   home: [u8],
   headless: bool,
@@ -608,6 +608,7 @@ positional fn play_in(
   if f.ends_told {
     let run = stack(Run(
       sources = paths.used(),
+      headless = o.headless,
       home = home,
       root = p.root,
       objects = p.objects,
