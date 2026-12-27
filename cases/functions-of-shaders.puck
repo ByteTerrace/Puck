@@ -1,0 +1,12 @@
+/// A function that uses what only shaders have is one of theirs, and so is each that calls it. Nobody says so.
+module FunctionsOfShaders
+state { at: fixed64x2 = fixed64x2(0) }
+positional fn far(p: float32x2) -> float32 { return length_of(p) - 1 }
+positional fn length_of(p: float32x2) -> float32 { return sqrt(p.x * p.x + p.y * p.y) }
+positional fn wave(turns: float32) -> float32 { return 0.5 + 0.5 * cos_turns(turns) }
+positional fn colour(turns: float32) -> float32x3 { return 0.5 + 0.5 * cos_turns((turns, turns + 0.67, turns + 0.33)) }
+pass sky: graphics(screen, clear = (0, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (corner(i), 0, 1) }
+  fragment -> color0 { (colour(far(shown(at))), wave(0.25)) }
+  draw 3
+}

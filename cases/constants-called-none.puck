@@ -1,0 +1,13 @@
+/// A module can have a constant with the name `none`. It is a number wherever one is due.
+module ConstantsCalledNone
+export const none: u32 = greatest(u32)
+struct Row { tick: u32 = none count: u32 = 0 }
+fn is_set(row: Row) -> bool { return row.tick != none }
+fn first_above(all: [u32], least: u32) -> u32 { return first(for one in all where one > least { one }) else none }
+
+example {
+  not is_set(row = Row(count = 3))
+  is_set(row = Row(tick = 3))
+  first_above(all = stack([1u32, 2, 7]), least = 2) == 7
+  first_above(all = stack([1u32, 2]), least = 2) == none
+}

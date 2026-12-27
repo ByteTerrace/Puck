@@ -340,7 +340,7 @@ positional fn is_unsteady(c: &Checking.Checking, name: u32) -> bool {
 
 // Whether [node] is the word `none`.
 positional fn is_none(c: &Checking.Checking, node: u32) -> bool {
-  return c.kind(node) == .Name and c.word(node, 0) == "none" and c.draft.find(c.name(node, 0)) == nowhere
+  return c.kind(node) == .Name and Calling.is_nothing_word(&c, node)
 }
 
 // Whether what waits at [node] is a number, of which only the type is not known.
@@ -557,7 +557,7 @@ positional fn view_in(c: &Checking.Checking, found: Checking.Found, type: u32, n
     if writes and not found.writes { return unwritable(&c, to.of, node) }
     return sized(&c, whole_view(&c, found.value, found.type, writes), type, node)
   }
-  let own = read(&c, found, node)
+  let own = asked(&c, read(&c, found, node), node)
   if own.is == .broken { return nowhere }
   let from = c.row(own.type).is
   if own.is != .value or from.form != .view or not is_shown(&c, from.of, to.of) {
@@ -838,6 +838,18 @@ positional fn tuple_beside(c: &Checking.Checking, node: u32, due: u32) -> Checki
   return Operators.vector_of(&c, all.used(), type)
 }
 
+// Tells that nobody can write to the list [node].
+positional fn no_room_in(c: &Checking.Checking, node: u32) -> Checking.Found {
+  c.tell(
+    .T011,
+    node,
+    "A writable view needs room to store changes, and a list provides none\nhelp: Pass a writable buffer.\nplaceholder: []",
+    "",
+    "",
+  )
+  return c.broken()
+}
+
 // The list [node] where a [type] is due: a view of its elements, which lie in the frame, or in the module if all are
 // known. With [keeps] it is written into room of its own that stays writable.
 positional fn list(c: &Checking.Checking, node: u32, type: u32, keeps: bool) -> Checking.Found {
@@ -857,16 +869,7 @@ positional fn list(c: &Checking.Checking, node: u32, type: u32, keeps: bool) -> 
     )
     return c.broken()
   }
-  if count > 0 and is.marks & .writes != .none and not keeps {
-    c.tell(
-      .T011,
-      node,
-      "A writable view needs room to store changes, and a list provides none\nhelp: Pass a writable buffer.\nplaceholder: []",
-      "",
-      "",
-    )
-    return c.broken()
-  }
+  if count > 0 and is.marks & .writes != .none and not keeps { return no_room_in(&c, node) }
   let d = &c.draft
   let long = c.plain(.u64)
   let of = c.typed(Types.Type(form = .array, of = is.of, count = max(count, 1)))
@@ -941,7 +944,7 @@ positional fn name(c: &Checking.Checking, node: u32) -> Checking.Found {
     let type = c.plain(.bool)
     return Operators.value(&c, c.draft.number(type, if text == "true" then 1 else 0), type)
   }
-  if text == "none" and c.draft.find(c.name(node, 0)) == nowhere { return waiting(&c, node) }
+  if Calling.is_nothing_word(&c, node) { return waiting(&c, node) }
   if text == "null" {
     let type = c.plain(.ptr)
     return Operators.value(&c, c.draft.number(type, 0), type)
@@ -1504,7 +1507,7 @@ positional fn slice(c: &Checking.Checking, node: u32) -> Checking.Found {
 positional fn unary(c: &Checking.Checking, node: u32, want: u32) -> Checking.Found {
   let sign = c.own(node)
   let x = c.first(node)
-  if sign == "&" { return borrowed(&c, x, node) }
+  if sign == "&" { return borrowed(&c, x, node, want) }
   if sign == "not" {
     let one = condition(&c, x)
     return if one == nowhere then c.broken() else truth(&c, opposite(&c, one))
@@ -1516,6 +1519,8 @@ positional fn unary(c: &Checking.Checking, node: u32, want: u32) -> Checking.Fou
     let at = Operators.constant_in(&c, made.number.negated(), made.type, node)
     return if at == nowhere then c.broken() else Operators.value(&c, at, made.type)
   }
+  // The other flags than some that say no type wait for that as those do.
+  if want == 0 and sign == "~" and Calling.waits(&c, x) { return waiting(&c, node) }
   let found = asked(&c, beside(&c, value(&c, x, want), Checking.Found(is = .nothing), want, formula_in(&c, want), x), x)
   if found.is == .broken { return found }
   if sign == "~" { return Operators.complement(&c, Operators.typed(&c, found, x), node, x) }
@@ -1534,8 +1539,11 @@ positional fn opposite(c: &Checking.Checking, at: u32) -> u32 {
 }
 
 // `&x`: where something lies, so that whoever gets it writes there.
-positional fn borrowed(c: &Checking.Checking, node: u32, around: u32) -> Checking.Found {
-  let found = expression(&c, node, 0)
+positional fn borrowed(c: &Checking.Checking, node: u32, around: u32, want: u32) -> Checking.Found {
+  if c.kind(Typing.ungrouped(&c, node)) == .List { return no_room_in(&c, node) }
+  // The place says what a call gives that leaves that open.
+  let due = if c.row(want).is.form == .view then want else 0
+  let found = settled(&c, expression(&c, node, due), due, node)
   if found.is == .broken { return found }
   if found.is == .place {
     if not found.writes {
@@ -1627,7 +1635,7 @@ positional fn binary_in(c: &Checking.Checking, node: u32, op: Core.Op, x: u32, y
       else if beside_x != 0 then beside_x
       else due_beside(&c, op, first.type, 0)
   if op == .shift_left { c.is_low = false }
-  let second = value(&c, y, beside_y)
+  let second = value(&c, y, set_beside(&c, first, y, beside_y))
   c.is_low = low
   // Two without a type say none for what is made of them.
   if want == 0 and first.is == .waiting and second.is == .waiting { return waiting(&c, node) }
@@ -1659,6 +1667,12 @@ positional fn is_own_factor(c: &Checking.Checking, op: Core.Op, node: u32, want:
 positional fn chooses_written(c: &Checking.Checking, node: u32) -> bool {
   let one = Typing.ungrouped(&c, node)
   return c.kind(one) == .Conditional and is_vector_node(&c, c.part(one, 1)) and is_vector_node(&c, c.part(one, 2))
+}
+
+// The type that is due for the side [node] beside [first]: that of a set of flags for one whose flags say no type.
+positional fn set_beside(c: &Checking.Checking, first: Checking.Found, node: u32, due: u32) -> u32 {
+  let is_set = first.is == .value and c.row(first.type).is.marks & .set != .none
+  return if is_set and Calling.waits(&c, node) then Operators.bare(&c, first.type) else due
 }
 
 // Whether [node] is a vector that is written there.
@@ -4715,6 +4729,7 @@ positional fn call_made(
     return c.broken()
   }
   let own = c.m.functions.get(of) else { return c.broken() }
+  if c.is_test and own.marks & .shades != .none { Shading.cannot_run(&c, node) }
   for k in 0..length(taken) {
     let type = Opens.closed(&c.desk, c.param_of(own, k).type, t.given, node)
     if taken[k].value != nowhere or c.row(type).is.form == .behaviour { continue }
@@ -5141,11 +5156,39 @@ positional fn made(c: &Checking.Checking, node: u32, at: u32, home: u32, want: u
     if c.row(want).is.form == .record and Opens.is_one(&c.desk, want, own.type) {
       return record_of(&c, node, args, want, true)
     }
-  } else if own.lanes != 0 and c.row(want).is.home == is.home {
-    // One of a family with as many lanes as the place says.
-    if any(for it in m.declared.used() { it.node == own.node and it.type == want }) { type = want }
+  } else if own.lanes != 0 {
+    // One of a family with as many lanes as the place says, or as what its members are given.
+    let is_said = c.row(want).is.home == is.home
+        and any(for it in m.declared.used() { it.node == own.node and it.type == want })
+    let is_one = first(for it in m.declared.used() where it.node == own.node and takes_lanes(&c, it.type, args) {
+      it.type
+    }) else own.type
+    type = if is_said then want else is_one
   }
   return record(&c, node, args, type)
+}
+
+// Whether the members of the struct [type] have as many lanes as what the arguments [args] give them by their look.
+positional fn takes_lanes(c: &Checking.Checking, type: u32, args: u32) -> bool {
+  let parts = c.parts(type)
+  var one = c.first(args)
+  var nth: u64 = 0
+  while one != nowhere bound nowhere {
+    let said = Calling.name_of(&c, one)
+    let run = if said == "" then 0 else c.run(said)
+    let at = if run == 0 then nth else (first_position(for it in parts where it.name == run) else 0)
+    let part = parts[at] else Types.Part()
+    let looks = Calling.hint(&c, c.first(one))
+    let has = Operators.lanes_of(&c, looks)
+    let due = Operators.lanes_of(&c, part.type)
+    if has > 1 and due > 1 and has != due { return false }
+    // A struct of a family with another number of lanes is another type.
+    let is_struct = looks != 0 and c.row(looks).is.form == .record and c.row(part.type).is.form == .record
+    if is_struct and c.row(looks).same != c.row(part.type).same { return false }
+    wrap(nth += 1)
+    one = c.after(args, one)
+  }
+  return true
 }
 
 // What lies at the address that [node] gives, as a [type].
@@ -5572,7 +5615,10 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
       let of = value(&c, one, if is_number then want else 0)
       c.cuts = cuts
       c.is_low = low
-      let found = settled(&c, of, if is_number then want else c.plain(.i32), one)
+      // The lanes of a vector that is written there say its type.
+      let is_vector = of.is == .waiting and c.kind(of.node) == .Group and c.count(of.node) > 1
+      let own_lanes = if is_vector then tuple_beside(&c, of.node, formula_in(&c, want)) else of
+      let found = settled(&c, own_lanes, if is_number or is_vector then want else c.plain(.i32), one)
       let is_whole = found.is == .value and Operators.kind_of(&c, found.type).is_integer()
       if becomes == .saturate and is_whole and not saturates(&c, one) {
         c.tell(
@@ -5586,8 +5632,10 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
         )
         return c.broken()
       }
-      // A `sat` stops at the ends of the type of its operands wherever it stands. The place says the type of a bare number.
-      let is_placed = is_number and (becomes == .wrap or found.is == .exact)
+      // A `sat` stops at the ends of the type of its operands wherever it stands. The place says the type of a bare
+      // number. A vector keeps that of its lanes.
+      let is_placed = is_number
+          and (found.is == .exact or (becomes == .wrap and Operators.lanes_of(&c, found.type) <= 1))
       return cut(&c, found, becomes, if is_placed then want else 0, node, one)
     }
     address { return Addressing.address(&c, node, one, address_of(&c, one)) }
@@ -5628,7 +5676,13 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
           else Operators.value(&c, c.draft.make(view, stack([first_of(&c, all), all.count])), view)
       continue
     }
-    taken[k].found = asked(&c, value(&c, one_of, due), one_of)
+    // What works on words alone says so to each of its operands, as a place would.
+    let word: Kinds.Kind = if own.does == .carry and k < 2 then .u64
+        else if own.does == .carryless then .u64
+        else if own.does == .checksum then (if k == 0 then .u32 else .u64)
+        else .none
+    let given = if word == .none then value(&c, one_of, due) else read(&c, whole(&c, one_of, c.plain(word)), one_of)
+    taken[k].found = asked(&c, given, one_of)
     if taken[k].found.is == .waiting and own.does == .ask {
       taken[k].found = settled(&c, taken[k].found, Operators.spread(&c, c.plain(.u32), 4), one_of)
     }
@@ -7182,7 +7236,10 @@ positional fn shaded(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, ar
   let found: &[Checking.Found] = c.work.zeros(count)
   var is_right = true
   for k in 0..length(found) {
-    found[k] = value(&c, c.first(c.part(args, sat(u32(k)))), 0)
+    let one = c.first(c.part(args, sat(u32(k))))
+    let came = value(&c, one, 0)
+    // A vector that is written there has the type of its lanes, and a decimal without one is a `float32`.
+    found[k] = if came.is == .waiting then settled(&c, own_tuple(&c, came.node), 0, one) else came
     if found[k].is == .broken { is_right = false }
   }
   return if is_right then Shading.made(&c, node, own, found) else c.broken()

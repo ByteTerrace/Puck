@@ -1,7 +1,29 @@
-/// What only shaders have: values as a snapshot shows them, arithmetic of floating-point numbers, and corners.
+/// What only shaders have: values as a snapshot shows them, arithmetic of floating-point numbers, and corners. A
+/// function that uses it is one of shaders alone, and so is each that calls such a one. Nobody has to say so.
 module Shading
 import Builtins
 import Checking
+import Core
+import Modules
+import Operators
+import Pir
+
+const nowhere: u32 = Checking.nowhere
+
+/// Notes that what [node] asks for is there in a shader alone, and tells it where no shader can run this. Returns
+/// whether one can.
+export positional fn needs(c: &Checking.Checking, node: u32) -> bool {
+  if c.shades { return true }
+  let f = &c.m.functions.used()[c.function] else { return tells(&c, node) }
+  if c.is_test or c.is_constant or f.role != .plain { return tells(&c, node) }
+  f.marks = f.marks | .shades
+  return true
+}
+
+positional fn tells(c: &Checking.Checking, node: u32) -> bool {
+  c.tell(.E006, node, "`{a}` needs a shader stage\nhelp: Use it inside a pass.\nplaceholder: 0", c.word(node, 0), "")
+  return false
+}
 
 /// What the call [node] of [own] gives for the values [found].
 export positional fn made(
@@ -10,11 +32,71 @@ export positional fn made(
   own: Builtins.BuiltIn,
   found: [Checking.Found],
 ) -> Checking.Found {
-  let _ = length(found)
-  let name = c.word(node, 0)
-  let _ = own
-  if not c.shades {
-    c.tell(.E006, node, "`{a}` needs a shader stage\nhelp: Use it inside a pass.\nplaceholder: 0", name, "")
+  // A corner and what a snapshot shows belong to a stage, and no function has them.
+  if own.does != .shade {
+    if not c.shades { let _ = tells(&c, node) }
+    return c.broken()
   }
-  return c.broken()
+  if not needs(&c, node) { return c.broken() }
+  let first = found[0] else { return c.broken() }
+  // Each works lane by lane, but for the angle of a vector, which is one number.
+  var base = first.type
+  var lanes: u32 = 1
+  for one in found {
+    if one.is != .value { continue }
+    if Operators.kind_of(&c, base) == .none { base = one.type }
+    lanes = max(lanes, Operators.lanes_of(&c, one.type))
+  }
+  if first.is == .exact and Operators.kind_of(&c, base) == .none { base = c.plain(.float32) }
+  if not Operators.kind_of(&c, base).is_float() {
+    c.tell(
+      .T001,
+      c.first(c.part(c.part(node, 1), 0)),
+      "`{a}` needs a floating-point number\nplaceholder: 0.0float32",
+      c.word(node, 0),
+      "",
+    )
+    return c.broken()
+  }
+  let type = Operators.spread(&c, base, if own.op == .shade_angle then 1 else lanes)
+  let d = &c.draft
+  let one = Operators.number_in(&c, first, Operators.spread(&c, base, max(Operators.lanes_of(&c, first.type), 1)), node)
+  if one == nowhere { return c.broken() }
+  let step = Core.Step(op = .shade, type = type, number = u32(u8(own.op)))
+  return Operators.value(&c, d.work(step, stack([one])), type)
+}
+
+/// Has each function that calls one of shaders be one of them too, and tells where anything else calls one.
+export positional fn all(c: &Checking.Checking) {
+  let functions = c.m.functions.used()
+  var goes_on = true
+  while goes_on bound nowhere {
+    goes_on = false
+    for k in 0..length(functions) {
+      let f = &functions[k]
+      if f.marks & .shades != .none or f.role != .plain or called_at(&c, f) == nowhere { continue }
+      f.marks = f.marks | .shades
+      goes_on = true
+    }
+  }
+  for f in functions {
+    if f.marks & .shades != .none or f.role == .plain or f.role == .pass { continue }
+    let at = called_at(&c, f)
+    if at != nowhere { cannot_run(&c, at) }
+  }
+}
+
+/// Tells that the call [node] is one of a function that only shaders run.
+export positional fn cannot_run(c: &Checking.Checking, node: u32) {
+  c.tell(.E003, node, "Cannot run `{}` here\nhelp: Move the calculation into a shader.\nplaceholder: 0", "", "")
+}
+
+// The node of the first step of [f] that calls a function of shaders, or [nowhere].
+positional fn called_at(c: &Checking.Checking, f: Modules.Function) -> u32 {
+  let body = stack(Core.Body)
+  if not Core.show(&c.m.core, f.code, &body) { return nowhere }
+  let functions = c.m.functions.used()
+  return first(for step in body.steps where step.op == .call {
+    if (functions[step.number] else Modules.Function()).marks & .shades != .none then step.node else nowhere
+  }) else nowhere
 }

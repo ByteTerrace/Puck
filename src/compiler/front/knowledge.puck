@@ -127,6 +127,8 @@ export struct Moving {
   least: Edges.End = Edges.End()        // what one adds at least
   most: Edges.End = Edges.End()         // and at most,
   is_met: bool = false      // and whether one went on at all.
+  has_moved: bool = false   // Whether the guess did not hold in the last trial,
+  is_open: bool = false     // and whether one that does not hold again goes to the end of the type.
 }
 
 /// That one number is at most [gap] more than another at the beginning of each turn.
@@ -3379,8 +3381,9 @@ positional fn is_from(k: &Knowledge, v: u32, low: i256) {
 
 const from_moving: u32 = 1 << 31
 
-// How many trials there are at most.
-const most_trials: u32 = 8
+// How many trials there are at most, and from which one on a guess that does not hold is given up at once.
+const most_trials: u32 = 12
+const patient: u32 = 4
 
 // Whether what is found now is so, and does not hang on the guess of a trial.
 positional fn is_sure(k: &Knowledge) -> bool { return all(for one in k.turning.used() { not one.is_trial }) }
@@ -3525,13 +3528,15 @@ positional fn tries(
   let moving = k.moving.count
   let guessed = k.guesses.count
   let others = k.found.count
-  for _ in 0..most_trials {
+  for trial in 0..most_trials {
     let lengths = lengths_of(&k)
     let digest = if k.is_checked then digest(&k, found) else 0
     for nth in found.moving.at..sat(found.moving.at + found.moving.count) {
       if let one = &k.moving.used()[nth] {
         one.next = Bounds.nothing
         one.is_met = false
+        one.is_open = one.is_open or one.has_moved or trial >= patient
+        one.has_moved = false
       }
     }
     let has_moved = walked(&k, at, own, found, known, held, true)
@@ -3984,10 +3989,16 @@ positional fn hands_over(k: &Knowledge, own: Core.Step) {
     let now = if is_known then range_there(&k, next).meet(one.type) else one.type
     one.next = one.next.join(now)
     if not now.within(one.guess) {
-      // What lies outside of the guess opens it on that side.
-      if now.low.is_below(one.guess.low) { one.guess.low = one.type.low }
-      if one.guess.high.is_below(now.high) { one.guess.high = one.type.high }
-      one.guess.nonzero = false
+      if one.is_open or goes_on(&k, next, one.atom, false) {
+        // What lies outside of the guess opens it on that side.
+        if now.low.is_below(one.guess.low) { one.guess.low = one.type.low }
+        if one.guess.high.is_below(now.high) { one.guess.high = one.type.high }
+        one.guess.nonzero = false
+      } else {
+        // What takes the place of another one is no further off in any turn, if it does not hang on that.
+        one.guess = one.guess.join(now)
+      }
+      one.has_moved = true
       has_moved = true
     }
     var most = Edges.most
@@ -4032,6 +4043,27 @@ positional fn hands_over(k: &Knowledge, own: Core.Step) {
     }
   }
   if let row = &k.turning.used()[nth] { row.has_moved = has_moved }
+}
+
+// Whether the number [v] is worked out from the number [now], as the next one of a count is, and does not just take its
+// place, as the best so far does. [is_worked] says whether something was worked out already with what [v] is.
+positional fn goes_on(k: &Knowledge, v: u32, now: u32, is_worked: bool) -> bool depth 8 bound 64 {
+  if v >= length(k.body.values) { return false }
+  if v == now or k.r.root(v) == k.r.root(now) { return is_worked }
+  let own = k.body.maker(v)
+  if Core.is_way(own.op) {
+    let at = k.body.value(v).of
+    for nth in at..behind(&k, at, own) {
+      let way = k.body.step(nth)
+      if way.op != .leave or way.to != at { continue }
+      let does = goes_on(&k, k.body.read(way, sat(v - own.value)), now, is_worked) else true
+      if does { return true }
+    }
+    return false
+  }
+  if own.op == .load or own.op == .look_up or Core.may_write(own.op) { return false }
+  let takes_one = own.op == .least or own.op == .greatest or own.op == .select or own.op == .clamp
+  return any(for one in k.body.reads(own) { goes_on(&k, one, now, is_worked or not takes_one) else true })
 }
 
 // What the number [one] is in the next turn, which the step [own] begins with [carried] values behind all else that it

@@ -447,7 +447,8 @@ positional fn unnamed(c: &Checking.Checking, node: u32, got: Bounds.Range, lanes
 
 // Tells which numbers are worked out in more bits than there are ([Widths]).
 positional fn widths(c: &Checking.Checking, k: &Knowledge.Knowledge) {
-  if not k.is_whole { return }
+  // A shader works out its numbers in other widths.
+  if not k.is_whole or k.f.marks & .shades != .none { return }
   let w = stack(Widths.Widths)
   w.begin(k.room, c.desk.types, k.body, k.made)
   let steps = k.body.steps

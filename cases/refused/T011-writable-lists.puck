@@ -1,0 +1,14 @@
+/// Nobody can write to a list, so a place that is written to takes a buffer. Where there is nothing to show `[]` says
+/// so.
+module WritableLists
+fn fill(to: &[u8]) -> u64 {
+  for i in 0..length(to) { to[i] = 1 }
+  return length(to)
+}
+fn front(of: &[u8]) -> &[u8] {
+  return &of[0..5] else &[]  // says T011 "room to store changes" "a writable buffer"
+}
+fn handed() -> u64 {
+  return fill(to = &[1, 2])  // says T011 "room to store changes" "a writable buffer"
+}
+fn right(of: &[u8]) -> &[u8] { return &of[0..5] else [] }

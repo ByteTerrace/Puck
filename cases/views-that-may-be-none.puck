@@ -1,0 +1,27 @@
+/// A view that may be none goes into a member, or its `else` leaves.
+module ViewsThatMayBeNone
+struct Reader { text: [u8] = "" at: u64 = 0 }
+struct Line { rest: [u8] = "" count: u32 = 0 }
+fn line(from: &Reader) -> [u8]? {
+  if from.at > 3 { return none }
+  from.at += 1
+  return "ab"
+}
+fn number(from: &Reader) -> u32? {
+  if from.at > 3 { return none }
+  return 7
+}
+fn read(from: &Reader) -> u64 {
+  let one = stack(Line)
+  one.rest = line(from = &from) else { return 9 }
+  one.count = number(from = &from) else { return 8 }
+  return length(one.rest) + one.count
+}
+
+example {
+  let from = stack(Reader)
+  read(from = &from) == 9
+  from.at = 3
+  read(from = &from) == 8
+  read(from = &from) == 9
+}

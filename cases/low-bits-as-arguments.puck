@@ -1,0 +1,18 @@
+/// The low bits of a number are those of the type that the call asks for.
+module LowBitsAsArguments
+fn low_and_five(a: u64, b: u64) -> u64 {
+  let all = mul_wide(a, b)
+  let sum = add_carry(a = wrap(all), b = 5, carry = false)
+  return sum.sum
+}
+fn high(a: u64, b: u64) -> u64 {
+  let all = mul_wide(a, b)
+  let sum = add_carry(a = wrap(all >> 64), b = 0, carry = true)
+  return sum.sum
+}
+
+example {
+  low_and_five(a = 3, b = 4) == 17
+  low_and_five(a = 1 << 63, b = 2) == 5
+  high(a = 1 << 63, b = 2) == 2
+}

@@ -1,0 +1,15 @@
+/// The name of a vector type repeats one number of its lanes. It converts no vector, and no number of another type.
+module VectorsOfVectors
+fn wide(a: u8x2) -> u32x2 {
+  return u32x2(a)  // says T001 "repeats a single number" "`u8x2`"
+}
+fn near(a: fixed64x2) -> float32x2 {
+  return float32x2(a)  // says T001 "repeats a single number" "`fixed64x2`"
+}
+fn wider(a: u8) -> u32x2 {
+  return u32x2(a)  // says T001 "`u32`" "`u8`"
+}
+fn floating(a: i32) -> float32x2 {
+  return float32x2(a)  // says T001 "`float32`" "`i32`"
+}
+fn right(a: u8x2, b: i32) -> fixed64x2 { return fixed64x2(b) + fixed64(u32x2(u32(a.x)).y) }

@@ -10,6 +10,7 @@ import Exacts
 import Kinds
 import Lists
 import Operators
+import Shading
 import Types
 import Typing
 
@@ -377,6 +378,13 @@ positional fn whole(
     return c.broken()
   }
   let from = Operators.kind_of(&c, found.type)
+  if found.is == .value and from.is_float() and Shading.needs(&c, node) {
+    // A shader gives a whole number of 32 bits.
+    let is_long = Operators.kind_of(&c, want) == .u32
+    let type = Operators.spread(&c, c.plain(if is_long then .u32 else .i32), Operators.lanes_of(&c, found.type))
+    let step = Core.Step(op = if own.op == .round then .to_nearest else .to_floor, type = type)
+    return Operators.value(&c, c.draft.pure(step, stack([found.value])), type)
+  }
   if found.is != .value or not from.is_fixed() {
     if found.is == .value and from.is_integer() {
       c.tell(.T001, node, "`{a}` needs a fixed-point number, and `{}` is a whole one already", c.word(node, 0), "")

@@ -30,8 +30,8 @@ export positional fn is_named_argument(c: &Checking.Checking, node: u32) -> bool
   return node != nowhere and c.kind(node) == .Argument and c.tree.own_token(node) != none
 }
 
-// The name that the argument [node] says, or nothing.
-positional fn name_of(c: &Checking.Checking, node: u32) -> [u8] {
+/// The name that the argument [node] says, or nothing.
+export positional fn name_of(c: &Checking.Checking, node: u32) -> [u8] {
   return if is_named_argument(&c, node) then c.word(node, 0) else ""
 }
 
@@ -1473,6 +1473,13 @@ positional fn of_select(
       return if there.means == .constant then type_of_constant(m.constants.get(there.at) else Modules.Constant()) else 0
     }
   }
+  if c.kind(base) == .Select {
+    // `Mood.Met.there` is a variant of an enum of another module.
+    let there = Typing.meant(&c, base, 3)
+    let m = &c.home_of(there.home)[0] else { return 0 }
+    let named = if there.means == .type then (m.declared.get(there.at) else Modules.Declared()).type else 0
+    if c.row(named).is.form == .choice { return named }
+  }
   let type = inner(&c, nested_hint(&c, base) else 0)
   let is = c.row(type).is
   if is.form == .plain and is.lanes > 1 { return Operators.spread(&c, type, 1) }
@@ -1815,7 +1822,8 @@ export positional fn waits(c: &Checking.Checking, node: u32) -> bool {
   let one = Typing.ungrouped(&c, node)
   if bare_of(&c, one) == .hangs { return true }
   match c.kind(one) {
-    Name { return c.word(one, 0) == "none" }
+    Name { return is_nothing_word(&c, one) }
+    Unary { return c.own(one) == "~" and (waits_below(&c, c.first(one)) else false) }
     Dotted, List { return true }
     Group { return c.count(one) > 1 and hint(&c, one) == 0 }
     Invoke { return c.kind(c.first(one)) == .Dotted or hangs_by_look(&c, one) }
@@ -1824,11 +1832,18 @@ export positional fn waits(c: &Checking.Checking, node: u32) -> bool {
   }
 }
 
+/// Whether the name [node] is the word `none`, and nothing here is called so.
+export positional fn is_nothing_word(c: &Checking.Checking, node: u32) -> bool {
+  let run = c.name(node, 0)
+  return c.word(node, 0) == "none" and c.draft.find(run) == nowhere and c.meaning(run).means == .nothing
+}
+
 // Whether each value in [node] that says a type waits for one: `.read | .run`, or `if c then .left else .right`.
 positional fn waits_below(c: &Checking.Checking, node: u32) -> bool depth Checking.most_nested bound greatest(u32) {
   let one = Typing.ungrouped(&c, node)
   match c.kind(one) {
     Dotted { return true }
+    Unary { return c.own(one) == "~" and (waits_below(&c, c.first(one)) else false) }
     Binary {
       let sign = c.own(one)
       if sign != "|" and sign != "&" and sign != "^" { return false }

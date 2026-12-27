@@ -62,7 +62,7 @@ export positional fn made(
     let made = single(&c, found, each, x)
     return if made == nowhere then c.broken() else Operators.value(&c, made, each)
   }
-  if has != lanes and has != 1 {
+  if has != 1 and lanes != 1 {
     c.tell(
       .T001,
       x,
@@ -70,6 +70,14 @@ export positional fn made(
       Typing.told(&c, found.type),
       "",
     )
+    return c.broken()
+  }
+  // What it repeats is a number of the lanes, or a whole one or a formula for those of a fixed-point type.
+  let goes = from.kind == to.kind
+      or (from.kind.is_integer() and to.kind.is_fixed())
+      or (d.is_loose(found.value) and not to.kind.is_float())
+  if lanes > 1 and not goes {
+    Operators.mismatch(&c, found, Operators.spread(&c, type, 1), x)
     return c.broken()
   }
   if from.kind == .ptr or to.kind == .ptr {

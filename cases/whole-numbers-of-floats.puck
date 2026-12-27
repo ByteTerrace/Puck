@@ -1,0 +1,12 @@
+/// `floor` and `round` give a floating-point number, and `sat` makes a whole one of that.
+module WholeNumbersOfFloats
+fn below(x: float32) -> i32 { return sat(floor(x)) }
+fn near(x: float32) -> u32 { return sat(round(x * 5)) }
+
+example {
+  below(x = 2.75) == 2
+  below(x = -2.75) == -3
+  near(x = 0.5) == 2
+  near(x = 0.7) == 4
+  near(x = -1) == 0
+}

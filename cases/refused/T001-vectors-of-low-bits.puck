@@ -1,0 +1,12 @@
+/// `wrap` around a vector keeps the type of its lanes. Each lane that goes by itself takes that of its place.
+module VectorsOfLowBits
+fn whole(a: u32x2) -> u8x2 {
+  return wrap(a)  // says T001 "`u8x2`" "`u32x2`"
+}
+fn sum(a: u32x2) -> u8x2 {
+  return wrap(a + 1)  // says T001 "`u8x2`" "`u32x2`"
+}
+fn written(a: u32x2) -> u8x2 {
+  return wrap((a.x, a.y))  // says T001 "`u8x2`" "`u32x2`"
+}
+fn right(a: u32x2) -> u8x2 { return (wrap(a.x), wrap(a.y)) }
