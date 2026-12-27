@@ -59,7 +59,31 @@ export struct Summary {
 }
 
 /// Two discs that lie in each other deeper than others do, and since when.
-export struct Pair { a: u32 = 0 b: u32 = 0 gap: fixed64 = 0 since: u32 = 0 }
+export struct Pair {
+  a: u32 = 0
+  b: u32 = 0
+  gap: fixed64 = 0
+  since: u32 = 0
+  first: u32 = 0
+  second: u32 = 0
+}
+
+// A slot can be reused in the very tick it was vacated.
+fn continued(previous: Pair, found: Pair) -> Pair {
+  var current = found
+  if previous.gap < 0 and previous.first == found.first and previous.second == found.second {
+    current.since = previous.since
+  }
+  return current
+}
+
+example {
+  let prior = Pair(a = 2, b = 1, gap = -0.001, since = 7, first = 19, second = 12)
+  let moved = Pair(a = 1, b = 0, gap = -0.001, since = 8, first = 19, second = 12)
+  let reused = Pair(a = 2, b = 1, gap = -0.001, since = 8, first = 21, second = 19)
+  continued(previous = prior, found = moved).since == 7
+  continued(previous = prior, found = reused).since == 8
+}
 
 /// How many ticks the history goes back.
 export const kept: u32 = 256
@@ -253,11 +277,12 @@ tick {
       let b = game.bodies[k]
       if any(abs(a.p - b.p) > (1.5, 1.5)) { continue }
       let gap = Vectors.distance(a = a.p, b = b.p) - Table.radius(of = a.kind) - Table.radius(of = b.kind)
-      if gap < deep.gap { deep = Pair(a = i, b = k, gap = gap, since = game.ticks) }
+      if gap < deep.gap {
+        deep = Pair(a = i, b = k, gap = gap, since = game.ticks, first = a.number, second = b.number)
+      }
     }
   }
-  if deep.a == worst.a and deep.b == worst.b { deep.since = worst.since }
-  worst = deep
+  worst = continued(previous = worst, found = deep)
   if worst.gap < deepest_between {
     state.report(
       tick = game.ticks,

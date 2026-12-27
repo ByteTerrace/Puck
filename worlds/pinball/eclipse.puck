@@ -129,6 +129,7 @@ begin {
 fn enter(own: &State, body: Table.Body) {
   if own.count == Table.most { return }
   own.bodies[own.count] = body
+  own.bodies[own.count].number = sat(own.ledger.came + 1)
   own.count += 1
   sat(own.ledger.came += 1)
 }

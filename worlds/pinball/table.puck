@@ -43,6 +43,8 @@ export fn weight(of: Kind) -> i64 in 1..=9 { return match of { silver { 9 } gold
 
 /// Where a body is and where it goes.
 export struct Body {
+  /// Arrival number stays with this body as drains compact the table.
+  number: u32 = 0
   /// Centre in table units.
   p: fixed64x2 in -far..=far = (15, 22)
   /// Table units per tick.
