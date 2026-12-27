@@ -22,6 +22,7 @@
 /// The module is raw because a credential has the addresses of its functions.
 raw module Entra
 import Admissions
+import Base64
 import Credentials
 import EntraApps
 import EntraBrowser
@@ -85,6 +86,17 @@ export positional fn on_behalf_of(
 ) -> bool {
   if not Secrets.is_there(caller) { return j.fail(.wrong, ["on behalf of: there is no token of a caller"]) }
   return is_proved(&j, &app) and make(&j, &to, .on_behalf_of, "on behalf of", &app, &options, caller)
+}
+
+/// Returns the value of `WWW-Authenticate` with which a service turns its caller away (401) after [on_behalf_of] or a
+/// request with it failed. If the next service wants more of the user, such as a second factor, it has the claims for
+/// that ("Claims challenges, claims requests, and client capabilities"): the caller signs in again with them.
+export positional fn challenge_for_caller(j: &Jobs.Job) -> [u8] {
+  let claims = j.wanted_claims()
+  if claims == "" { return "Bearer" }
+  let to: &[u8] = j.room.zeros(Base64.encoded_length(length(claims), .plain))
+  let text = Base64.encode(bytes = claims, to = &to, form = .plain) else ""
+  return j.room.joined(["Bearer error=\"insufficient_claims\", claims=\"", text, "\""])
 }
 
 positional fn is_proved(j: &Jobs.Job, app: &EntraApps.App) -> bool {
@@ -314,5 +326,6 @@ positional fn for_user(j: &Jobs.Job, s: &EntraTokens.Setup, want: &Credentials.W
     if let is_in = EntraBrowser.arrive(&j, &s, &want, &to) { return is_in }
   }
   if let is_in = EntraTokens.go_on(&j, &s, &want, &to) { return is_in }
+  if want.is_quiet { return j.fail(.signed_out, [s.name, ": the user has to sign in again"]) }
   return if s.way == .browser then EntraBrowser.sign_in(&j, &s, &want, &to) else EntraDevice.sign_in(&j, &s, &want, &to)
 }

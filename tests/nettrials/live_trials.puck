@@ -8,8 +8,10 @@
 ///     PUCK_LIVE_VAULT       `https://<vault>.vault.azure.net`
 ///     PUCK_LIVE_BLOB_TOKEN  a token for `https://storage.azure.com`, and PUCK_LIVE_VAULT_TOKEN one for
 ///                           `https://vault.azure.net`, where this runs without an identity, as at a desk
-///     PUCK_LIVE_CALLER      a token of a caller, with PUCK_LIVE_TENANT, PUCK_LIVE_CLIENT, PUCK_LIVE_IDENTITY (the client
-///                           id of the identity of the machine) and PUCK_LIVE_SCOPE, to go on its behalf
+///     PUCK_LIVE_CLIENT      an application of PUCK_LIVE_TENANT that trusts the user-assigned identity PUCK_LIVE_IDENTITY of
+///                           the machine that runs this, by its client id, and PUCK_LIVE_SCOPE for what it wants a token
+///     PUCK_LIVE_CALLER      a token of a caller for that application, to go on for them with the same scope
+///     PUCK_LIVE_PUBLIC      a public client of PUCK_LIVE_TENANT, for a device code that nobody types
 ///     PUCK_LIVE_MACHINE     `system`, or the client id of an identity of the machine that runs this
 ///     PUCK_LIVE_MIB         how large the large thing is, or 256
 ///
@@ -22,6 +24,7 @@ import AzureSignatures
 import Credentials
 import Entra
 import EntraApps
+import EntraDevice
 import Http
 import HttpRequests
 import Jobs
@@ -46,7 +49,8 @@ export positional fn all(r: &TrialRuns.Run) {
   azure(&r, &j)
   if is_set(&r, &j, "PUCK_LIVE_VAULT") { vault(&r, &j) }
   machine(&r, &j)
-  caller(&r, &j)
+  application(&r, &j)
+  code(&r, &j)
   j.close()
   base.close_base()
 }
@@ -271,32 +275,103 @@ positional fn machine(r: &TrialRuns.Run, j: &Jobs.Job) {
   TrialRuns.works(&r, &j, "a token for storage, of that identity", is_own)
 }
 
-// A server that calls a service on behalf of its caller, proved by the identity of the machine.
-positional fn caller(r: &TrialRuns.Run, j: &Jobs.Job) {
-  if not is_set(&r, &j, "PUCK_LIVE_CALLER") { return }
-  TrialRuns.begin(&r, "on behalf of a caller")
+// An application that trusts the identity of the machine: as itself, by a file as a pod has it, and for its caller.
+positional fn application(r: &TrialRuns.Run, j: &Jobs.Job) {
+  if not is_set(&r, &j, "PUCK_LIVE_CLIENT") { return }
+  TrialRuns.begin(&r, "an application by its federated credential")
   let app = stack(EntraApps.App)
   let who = stack(Credentials.Credential)
   let grant = stack(Admissions.Grant)
   let options = stack(Entra.Options)
   let want = stack(Credentials.Want(scope = j.variable("PUCK_LIVE_SCOPE")))
-  let is_in = EntraApps.with_managed_identity(
-    &j,
-    &app,
-    j.variable("PUCK_LIVE_TENANT"),
-    j.variable("PUCK_LIVE_CLIENT"),
-    j.variable("PUCK_LIVE_IDENTITY"),
-    "",
-  )
-      and Entra.on_behalf_of(&j, &who, &app, Secrets.lying(j.variable("PUCK_LIVE_CALLER")), &options)
+  let tenant = j.variable("PUCK_LIVE_TENANT")
+  let client = j.variable("PUCK_LIVE_CLIENT")
+  let identity = j.variable("PUCK_LIVE_IDENTITY")
+  let claims = stack(JsonTrees.Tree)
+  let is_app = EntraApps.with_managed_identity(&j, &app, tenant, client, identity, "")
+      and Entra.client_credentials(&j, &who, &app, &options)
       and Credentials.get(&j, &who, &want, &grant)
-  let was = stack(JsonTrees.Tree)
-  let now = stack(JsonTrees.Tree)
-  let is_same = is_in
-      and Jwts.claims(&j, j.variable("PUCK_LIVE_CALLER"), &was)
-      and Jwts.claims(&j, Secrets.reveal(grant.value), &now)
-      and was.text_of("oid") != ""
-      and was.text_of("oid") == now.text_of("oid")
-      and was.text_of("aud") != now.text_of("aud")
-  TrialRuns.works(&r, &j, "a token for the next service, of the same user", is_same)
+      and Jwts.claims(&j, Secrets.reveal(grant.value), &claims)
+  TrialRuns.works(&r, &j, "a token of its own", is_app and claims.text_of("oid") != "")
+  // Another name of the same cloud, as an authority of one's own is one.
+  let other = stack(Entra.Options(authority = "https://login.microsoft.com"))
+  let is_there = Entra.client_credentials(&j, &who, &app, &other) and Credentials.get(&j, &who, &want, &grant)
+  TrialRuns.works(&r, &j, "by another host of the authority", is_there)
+  TrialRuns.works(&r, &j, "by a file that has the token", by_file(&r, &j, &want))
+  if j.variable("PUCK_LIVE_CALLER") != "" {
+    let is_in = Entra.on_behalf_of(&j, &who, &app, Secrets.lying(j.variable("PUCK_LIVE_CALLER")), &options)
+        and Credentials.get(&j, &who, &want, &grant)
+    let was = stack(JsonTrees.Tree)
+    let now = stack(JsonTrees.Tree)
+    let is_same = is_in
+        and Jwts.claims(&j, j.variable("PUCK_LIVE_CALLER"), &was)
+        and Jwts.claims(&j, Secrets.reveal(grant.value), &now)
+        and was.text_of("oid") != ""
+        and was.text_of("oid") == now.text_of("oid")
+        and was.text_of("aud") != now.text_of("aud")
+    TrialRuns.works(&r, &j, "for its caller: a token for the next service, of the same user", is_same)
+    let is_away = Credentials.get(
+      &j,
+      &who,
+      &stack(Credentials.Want(scope = "https://vault.azure.net/.default")),
+      &grant,
+    )
+    TrialRuns.fails(&r, &j, "for a service that the user gave it no consent for", is_away, .signed_out, "AADSTS65001")
+  }
+  let is_caller = Entra.on_behalf_of(&j, &who, &app, Secrets.lying("made up"), &options)
+      and Credentials.get(&j, &who, &want, &grant)
+  TrialRuns.fails(&r, &j, "for somebody without a token", is_caller, .wrong, "AADSTS")
+  // The identity is there, and the application does not trust it for this scope.
+  let machine = stack(Credentials.Credential)
+  let is_trusted = ManagedIdentities.user_assigned(&j, &machine, .client, identity)
+      and EntraApps.with_federated_credential(&j, &app, tenant, client, &machine, AzureBlobs.scope)
+      and Entra.client_credentials(&j, &who, &app, &options)
+      and Credentials.get(&j, &who, &want, &grant)
+  TrialRuns.fails(&r, &j, "with a token that is for something else", is_trusted, .refused, "AADSTS")
+}
+
+// Does what the platform does for a pod: writes the token of the identity into a file and names it.
+positional fn by_file(r: &TrialRuns.Run, j: &Jobs.Job, want: &Credentials.Want) -> bool {
+  let machine = stack(Credentials.Credential)
+  let who = stack(Credentials.Credential)
+  let app = stack(EntraApps.App)
+  let grant = stack(Admissions.Grant)
+  let exchange = stack(Credentials.Want(scope = EntraApps.exchange_scope("")))
+  if not ManagedIdentities.user_assigned(&j, &machine, .client, j.variable("PUCK_LIVE_IDENTITY"))
+      or not Credentials.get(&j, &machine, &exchange, &grant) {
+    return false
+  }
+  let path = TrialRuns.write(&r, "pod.token", Secrets.reveal(grant.value))
+  TrialRuns.set(&j, "AZURE_TENANT_ID", j.variable("PUCK_LIVE_TENANT"))
+  TrialRuns.set(&j, "AZURE_CLIENT_ID", j.variable("PUCK_LIVE_CLIENT"))
+  TrialRuns.set(&j, "AZURE_FEDERATED_TOKEN_FILE", path)
+  let is_in = AzureChains.usual(&j, &who, &stack(AzureChains.Options))
+      and Credentials.get(&j, &who, &want, &grant)
+      and Credentials.chosen_name(&who) == "workload identity"
+  let _ = Surroundings.remove_file(j.room.joined([path, "\0"]))
+  TrialRuns.set(&j, "AZURE_FEDERATED_TOKEN_FILE", "")
+  return is_in
+}
+
+fn hold_code(prompt: ptr) -> u32 { return if EntraDevice.prompt_at(prompt).code != "" then 1 else 0 }
+
+positional fn code(r: &TrialRuns.Run, j: &Jobs.Job) {
+  if not is_set(&r, &j, "PUCK_LIVE_PUBLIC") { return }
+  TrialRuns.begin(&r, "a device code that nobody types")
+  let who = stack(Credentials.Credential)
+  let grant = stack(Admissions.Grant)
+  let options = stack(Entra.Options(patience = 14, shows_code = u64(address(hold_code))))
+  let want = stack(Credentials.Want(scope = AzureBlobs.scope))
+  let is_in = Entra.device_code(&j, &who, j.variable("PUCK_LIVE_TENANT"), j.variable("PUCK_LIVE_PUBLIC"), &options)
+      and Credentials.get(&j, &who, &want, &grant)
+  TrialRuns.fails(&r, &j, "is polled for until its time is over", is_in, .late, "nobody typed")
+  let none_there = Entra.device_code(
+    &j,
+    &who,
+    j.variable("PUCK_LIVE_TENANT"),
+    "00000000-0000-4000-8000-000000000000",
+    &options,
+  )
+      and Credentials.get(&j, &who, &want, &grant)
+  TrialRuns.fails(&r, &j, "a client that does not exist", none_there, .refused, "AADSTS700016")
 }

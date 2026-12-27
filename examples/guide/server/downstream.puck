@@ -95,14 +95,19 @@ positional fn serve(j: &Jobs.Job, app: &EntraApps.App, link: u64, until: u64) {
       status = if j.why == .refused then "403 Forbidden"
           else if j.why == .absent then "404 Not Found"
           else if j.why == .signed_out then "401 Unauthorized"
+          else if j.why == .wrong then "400 Bad Request"
           else "502 Bad Gateway"
       // The reason is for whoever runs this, and not for the caller.
       Surroundings.say(j.room.joined([j.reason(), "\n"]))
     }
   }
+  // What the next service wants of the user goes back to them.
+  let is_out = Texts.starts_with(text = status, front = "401")
   let answer = j.room.joined([
     "HTTP/1.1 ",
     status,
+    if is_out then "\r\nWWW-Authenticate: " else "",
+    if is_out then Entra.challenge_for_caller(&j) else "",
     "\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Type: application/octet-stream\r\nContent-Length: ",
     j.room.decimal(length(body)),
     "\r\n\r\n",

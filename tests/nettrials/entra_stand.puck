@@ -202,9 +202,12 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
     grant(&t, scope, client, "", life)
   } else if kind == "urn:ietf:params:oauth:grant-type:jwt-bearer" {
     let d = stack(JsonTrees.Tree)
+    if not Stands.is_ticket(&t, Stands.field(&t, "assertion"), &d) {
+      let _ = Stands.refuse_grant(&t, 400, "invalid_request", "AADSTS50027: JWT token is invalid or malformed.")
+      return
+    }
     let is_good = has_proof
         and Stands.field(&t, "requested_token_use") == "on_behalf_of"
-        and Stands.is_ticket(&t, Stands.field(&t, "assertion"), &d)
         and d.text_of("aud") == api
         and d.text_of("kind") == "user"
     if not is_good {
@@ -247,7 +250,9 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
     grant(&t, scope, user, own[0].nonce, life)
   } else if kind == "refresh_token" {
     let own = &pending(&t, "refresh", Stands.field(&t, "refresh_token"))
-    if length(own) == 0 or own[0].client != client {
+    let says = &Stands.count_of(&s, "user")
+    let is_gone = length(says) > 0 and says[0].text == "gone"
+    if length(own) == 0 or own[0].client != client or is_gone {
       let _ = Stands.refuse_grant(&t, 400, "invalid_grant", "AADSTS700082: The refresh token has expired.")
       return
     }

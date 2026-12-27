@@ -10,6 +10,7 @@ import Entra
 import EntraApps
 import EntraDevice
 import EntraStand
+import EntraTenants
 import Http
 import HttpRequests
 import Jobs
@@ -391,6 +392,24 @@ positional fn users(r: &TrialRuns.Run) {
   TrialRuns.teach(&r, "user", "no")
   TrialRuns.fails(&r, &j, "or says no", Credentials.get(&j, &who, &vault, &grant), .refused, "authorization_declined")
   TrialRuns.teach(&r, "user", "")
+  // Past the half of its life a token is renewed. If that needs the user, it can wait until the token is over.
+  let polled = TrialRuns.count(&r, by_code)
+  TrialRuns.step(&r, &j, 44000)
+  TrialRuns.teach(&r, "user", "gone")
+  TrialRuns.works(
+    &r,
+    &j,
+    "whose refresh token is over is not asked while the old token holds",
+    gets_in(&r, &j, &other) and TrialRuns.count(&r, by_code) == polled,
+  )
+  TrialRuns.step(&r, &j, 44000)
+  TrialRuns.works(
+    &r,
+    &j,
+    "and is asked when it does not",
+    gets_in(&r, &j, &other) and TrialRuns.count(&r, by_code) > polled,
+  )
+  TrialRuns.teach(&r, "user", "")
   let hidden = stack(Entra.Options(shows_code = u64(address(show_nothing))))
   let is_shown = Entra.device_code(&j, &who, EntraStand.tenant, EntraStand.public_client, &hidden)
       and gets_in(&r, &j, &who)
@@ -463,6 +482,10 @@ positional fn caller(r: &TrialRuns.Run, name: [u8]) -> [u8] {
   ))
 }
 
+positional fn own_token(r: &TrialRuns.Run) -> [u8] {
+  return TrialRuns.side(&r)[0].room.copy(TrialRuns.tell(&r, .page, "issue?audience=another&kind=user&subject=first"))
+}
+
 positional fn on_behalf(r: &TrialRuns.Run) {
   TrialRuns.begin(&r, "on behalf of a caller")
   let j = &TrialRuns.new_job(&r)[0] else { return }
@@ -497,10 +520,20 @@ positional fn on_behalf(r: &TrialRuns.Run) {
   let claims = j.room.copy(j.wanted_claims())
   TrialRuns.fails(&r, &j, "a downstream service that wants a second factor", is_enough, .signed_out, "AADSTS50076")
   TrialRuns.hold(&r, "the claims for the caller come along", Texts.find(text = claims, part = "acrs") != none, claims)
+  // The caller hears them as it would hear a service of Azure.
+  let headers = stack([Http.Header(name = "WWW-Authenticate", value = Entra.challenge_for_caller(&j))])
+  let answer = stack(HttpRequests.Response(status = 401, headers = headers))
+  let wanted = stack(Credentials.Want)
+  let is_heard = EntraTenants.hear(&j, EntraTenants.public_authority, EntraStand.tenant, &wanted, &answer)
+  TrialRuns.hold(&r, "and its challenge asks for them", is_heard and wanted.claims == claims and wanted.is_new, "")
   TrialRuns.teach(&r, "second factor", "")
   let is_late = Entra.on_behalf_of(&j, &first, &app, Secrets.lying("bm90IGEgdG9rZW4"), &options)
       and gets_in(&r, &j, &first)
-  TrialRuns.fails(&r, &j, "a caller with something else for a token", is_late, .signed_out, "AADSTS500131")
+  TrialRuns.fails(&r, &j, "a caller with something else for a token", is_late, .wrong, "AADSTS50027")
+  // The token of the first caller is for this service, and this one is for storage.
+  let away = own_token(&r)
+  let is_away = Entra.on_behalf_of(&j, &first, &app, Secrets.lying(away), &options) and gets_in(&r, &j, &first)
+  TrialRuns.fails(&r, &j, "a caller with a token for another service", is_away, .signed_out, "AADSTS500131")
   // A server that runs for long has room for as many callers as there are at a time.
   let rows = j.base_of()[0].shelf.rows.count
   var is_good = true

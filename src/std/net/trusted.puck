@@ -36,8 +36,8 @@ example {
   let at = stack(Urls.Url)
   Urls.read(text = "https://example.com/", to = &at) and may_go(&at)
   Urls.read(text = "http://127.0.0.1:81/", to = &at) and may_go(&at)
-  // App Service on Linux has its endpoint at such an address, and says at which.
-  Urls.read(text = "http://169.254.129.4:8081/msi/token", to = &at) and may_go(&at)
+  // Such an address is what App Service on Linux says that its endpoint has.
+  Urls.read(text = "http://169.254.130.4:8081/msi/token", to = &at) and may_go(&at)
   not is_near("169.254.1.1.example.com") and not is_near("169.254.1") and not is_near("169.254.1.256")
   not is_near("169.254.1.") and not is_here("169.254.169.254")
   Urls.read(text = "http://[::1]/", to = &at) and may_go(&at)

@@ -23,8 +23,8 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
   replaced by the new one. Grants on behalf of a caller have the token of that caller in the `key`.
 - A kept grant that is over gives its place to the next one. So the table has as many as are good at a time.
 - From `refresh_at` on one thread gets a new grant, and the others go on with the old one. Where a service names no such
-  time it is 5 minutes ahead of the end, or half of a life of 10 minutes or less. The renewal may take 30 seconds. If it
-  fails, the old one holds, and the next try is 30 seconds later.
+  time it is 5 minutes ahead of the end, or half of a life of 10 minutes or less. The renewal may take 30 seconds,
+  and it asks no user (`Want.is_quiet`). If it fails, the old one holds, and the next try is 30 seconds later.
 - A kept grant with 30 seconds or less left is not used again. A new one, and a token that the program was given, are
   used as long as they hold.
 - A refusal that `hears` understands gets a new grant, twice at most. These do not count as tries, so a request is sent
