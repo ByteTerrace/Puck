@@ -350,6 +350,14 @@ positional fn process_at(r: &Run, name: [u8], before: [FileSystem.Entry]) -> u32
   return 0
 }
 
+// The same, and gives back what the look took.
+positional fn looked(r: &Run, name: [u8], before: [FileSystem.Entry]) -> u32 {
+  let mark = r.program.arena.mark()
+  let process = process_at(&r, name, before)
+  r.program.arena.reset(mark)
+  return process
+}
+
 positional fn try_ended(r: &Run) {
   let m = &r.program
   write(&r, "ended/a_quick.puck", quick)
@@ -374,9 +382,7 @@ positional fn try_ended(r: &Run) {
   let slow_one = m.environment.whole_path(path(&r, "ended/b_slow.puck"), &m.room, &r.why) else ""
   var process: u32 = 0
   while process == 0 and Children.ended(&c, 20) == none unbounded {
-    let mark = m.arena.mark()
-    process = process_at(&r, slow_one, before.used())
-    m.arena.reset(mark)
+    process = looked(&r, slow_one, before.used())
   }
   hold(&r, "a process begins the slow file", process != 0, Verdicts.read(&m, said))
   if let one = Children.at(process) { let _ = Children.end_process(one) }
