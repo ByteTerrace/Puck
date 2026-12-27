@@ -110,8 +110,11 @@ tick {
     }
   } else if flight.course == .manual and ship.fuel == 0 {
     message = 10
-  } else if flight.course == .manual and time >= 448 and time <= 454 and flight.run.command & 4 == 0 {
-    message = 11
+  } else if flight.course == .manual and ship.y.v < -2200 and flight.run.command & 4 == 0 {
+    // Distance left after a full burn down to the speed limit.
+    // Warn on the actual trajectory, including after a rewind or a short burn.
+    let spare = ship.y.p - (ship.y.v * ship.y.v - 2200 * 2200) / 4202
+    if spare <= 6500 { message = 11 }
   }
   if flight.rest == 0 {
     let slot = min(time / 10, samples - 1)
@@ -459,7 +462,7 @@ pass instruments: graphics(screen) {
       let pair = shown(carry[(at + latest(cursor)) % 64])
       let y = if n < 119 then pair.x else pair.y
       half = (0.004, 0.002 + abs(y) * 0.075)
-      p = (-0.41 + float32(at) * 0.019, -0.814 - y * 0.075)
+      p = (-0.41 + float32(at) * 0.019, -0.647 - y * 0.075)
       c = if n < 119 then (0.13, 0.81, 1) else (1, 0.5, 0.06)
       if n >= 119 { p.x += 0.009 }
     } else if mode == 2 and n < 87 {
