@@ -22,7 +22,7 @@
 /// (17.2 ms on average). The processor gives in first: 4,096 panes cost the card 0.2 ms. The light alone fills a frame
 /// of 1280 by 720 with 640 to 896 bands. At rest a tick takes 0.6 us and a frame 66 us.
 module shape
-import BlockLetters
+import DotLetters
 import Gamepads
 import Panes
 import PlayerDevices
@@ -880,7 +880,7 @@ pass signs: graphics(screen, clear = (0.004, 0.011, 0.032, 1)) {
       let last = if label == 1 then 5 else if label == 2 then 13 else if label == 7 then 14 else 9
       code = '0' + (value / powers[clamp(3 + col - last, 0, 3)]) % 10
     }
-    let mask = BlockLetters.dots(code)
+    let mask = DotLetters.dots(code = code)
     let local: float32x2 = (ends[i].x * 2 - 1, ends[i].y)
     let centre: float32 = if row == 0 then -0.6 else if row == 2 then 0.6 else 0
     let y: float32 = if row == 3 then 0.94 else -0.94
@@ -892,7 +892,7 @@ pass signs: graphics(screen, clear = (0.004, 0.011, 0.032, 1)) {
     ((p, 0, 1), local, mask, ink)
   }
   fragment(local: float32x2, mask: u32, ink: float32x3) -> color0 {
-    if not BlockLetters.is_lit(mask, local) { discard }
+    if not DotLetters.is_lit(dots = mask, at = (local + (1, 1)) * 0.5) { discard }
     (ink, 1)
   }
   draw 6, instances = 80
