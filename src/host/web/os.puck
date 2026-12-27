@@ -121,6 +121,9 @@ export fn open_new(path: ptr) -> u64 { return opened(path, 1) }
 /// The files of a page are nobody else's.
 export fn open_private(path: ptr) -> u64 { return open_new(path = path) }
 
+/// The same, whatever lies at [like].
+export fn open_like(path: ptr, like: ptr) -> u64 { return open_new(path = path) }
+
 /// Opens or creates a file and writes behind what it has.
 export fn open_append(path: ptr) -> u64 { return opened(path, 2) }
 

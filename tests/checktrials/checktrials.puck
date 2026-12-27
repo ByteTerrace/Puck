@@ -10,6 +10,8 @@
 /// - Whether each thread of a check has the files that constants name.
 /// - What `check --each` says once somebody else ends one of its processes: that `puckc` stopped on the file which that
 ///   one had begun, and nothing of the files before and behind it, which another process has to check then.
+/// - Whether a file that only its owner may open stays so when `format` and `rename` write it again. The system is
+///   asked with `icacls` or `stat`.
 /// - Whether `profile` names the function and the line where a program spends nearly all of its time.
 ///
 /// To link it for Windows, and for Linux with `--platform linux`:
@@ -85,6 +87,7 @@ fn command(start: ptr) -> u32 {
   try_edits(&r)
   try_files(&r)
   try_ended(&r)
+  try_rights(&r)
   try_profile(&r)
   Console.write_number(r.good)
   Console.write(" held, ")
@@ -208,6 +211,50 @@ positional fn try_files(r: &Run) {
   passes(&r, "a constant has the text of a file beside its source, with other modules", true)
   write(&r, "program/in/said.txt", "four")
   passes(&r, "another text in that file is noticed", false)
+}
+
+// ---- Who may open a file
+
+// Who may open the file at [path], as a program of the system says it, or nothing if that says nothing.
+positional fn rights_of(r: &Run, path: [u8]) -> [u8] {
+  let m = &r.program
+  let folders = m.environment.variable("PATH", &m.room, &r.why) else ""
+  let name: [u8] = if Environment.is_windows() then "icacls" else "stat"
+  let program = FileSystem.find_program(name, folders, &m.room, &r.why) else { return "" }
+  let whole = m.environment.whole_path(path, &m.room, &r.why) else { return "" }
+  let words = if Environment.is_windows() then stack([whole, "/q"]) else stack([whole, "--format=%a"])
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = program, output = .pipe, errors = .pipe)
+  let end = Children.run(order, words, Children.Within(), &m.room, &said, &r.why) else { return "" }
+  if end.code != 0 { return "" }
+  return said.used()
+}
+
+positional fn try_rights(r: &Run) {
+  let m = &r.program
+  let file = path(&r, "rights/closed.puck")
+  let text: [u8] = "module Closed\nfn  two() -> u32 { return 2 }\nexample { two() == 2 }\n"
+  // The two have the same path one after the other, since `icacls` says it too.
+  write(&r, "rights/closed.puck", text)
+  let open = rights_of(&r, file)
+  let _ = FileSystem.remove(file, &r.why)
+  let is_there = FileSystem.write(file, text, .visible, FileSystem.How(rights = .private), &r.why)
+  let closed = rights_of(&r, file)
+  hold(&r, "a file can be for its owner alone", is_there and closed != "" and closed != open, closed)
+  stays_closed(&r, "`format`", ["format", file], file, closed)
+  stays_closed(&r, "`rename`", ["rename", "Closed.two", "pair", file], file, closed)
+}
+
+// Holds that `puckc` with [words] writes [file] again, and leaves its rights as they were.
+positional fn stays_closed(r: &Run, what: [u8], words: [[u8]], file: [u8], closed: [u8]) {
+  let m = &r.program
+  let before = Verdicts.read(&m, file)
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = r.puckc, output = .pipe, errors = .pipe)
+  let end = Children.run(order, words, Children.Within(), &m.room, &said, &r.why) else Children.End(code = 1)
+  let is_written = end.code == 0 and Verdicts.read(&m, file) != before
+  hold(&r, m.room.joined([what, " writes such a file"]), is_written, said.used())
+  hold(&r, "  and it is still for its owner alone", rights_of(&r, file) == closed, rights_of(&r, file))
 }
 
 // ---- Where the time goes

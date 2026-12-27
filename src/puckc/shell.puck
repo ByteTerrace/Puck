@@ -370,7 +370,9 @@ export positional fn lacks(m: &Shell) -> bool { return m.system.lacks != 0 }
 const patience: u64 = 500000000
 
 /// Puts [bytes] in the place of what is at [path], in one step, with the folders on its way. [runs] makes it a program.
-/// It waits a moment for who reads what is there. If it returns `false`, [why] says the reason.
+/// Who could open the file before can open the new one, and nobody else. When this returns, the new one lies on the
+/// disk, so that a power cut leaves the one or the other. It waits a moment for who reads what is there. If it returns
+/// `false`, [why] says the reason.
 export positional fn write(m: &Shell, path: [u8], bytes: [u8], runs: bool) -> bool {
   return m.placed(path, bytes, runs, true, patience, "")
 }
@@ -395,7 +397,7 @@ export positional fn replace(m: &Shell, path: [u8], bytes: [u8]) -> bool {
 
 // `DurableFiles` of the host has a way of its own to do this. Its drafts lie under `tmp/` of one store, whose lock
 // says who may write and clears what a crash left, and are flushed with all folders above them. Here a draft lies
-// beside its file in any folder, and its bytes are never flushed. What is left to share are the three calls of [Os].
+// beside its file in any folder, and is flushed only if it [lasts]. What is left to share are the calls of [Os].
 positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool, waits: u64, aside: [u8]) -> bool {
   if m.lacks() { return false }
   // What is cached can lie elsewhere, and is not of the program.
@@ -406,24 +408,24 @@ positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool
   let above = folders_of(path)
   let draft = m.room.joined([path, m.room.joined([".", m.room.decimal(Os.now_ns()), ".new"])])
   let at = ended(draft, stack([u8; 1024]))
-  let file = Os.open_new(path = at)
+  let to = ended(path, stack([u8; 1024]))
+  let file = Os.open_like(path = at, like = to)
   if file == 0 {
     m.refused = said_of(draft, above)
     return false
   }
-  let is_whole = Os.write(file = file, bytes = bytes)
+  let is_whole = Os.write(file = file, bytes = bytes) and (not lasts or Os.sync(file = file))
   if not is_whole { m.heed() }
   Os.close(file = file)
   if runs { let _ = Os.make_executable(path = at) }
-  let to = ended(path, stack([u8; 1024]))
   if is_whole {
-    if m.moved(at, to, lasts, waits) { return true }
+    if m.moved(at, to, lasts, waits) { return not lasts or m.keeps_name(path) }
     if aside != "" and Os.in_use() {
       make_folders(aside)
       let there = ended(aside, stack([u8; 1024]))
       // Between the two moves nothing lies at [path], so all that takes time is done before.
       if m.moved(to, there, false, waits) {
-        if m.moved(at, to, lasts, waits) { return true }
+        if m.moved(at, to, lasts, waits) { return not lasts or m.keeps_name(path) }
         let refused = m.refused
         let _ = m.moved(there, to, false, waits)
         m.refused = refused
@@ -431,6 +433,16 @@ positional fn placed(m: &Shell, path: [u8], bytes: [u8], runs: bool, lasts: bool
     }
   }
   let _ = Os.remove(path = at)
+  return false
+}
+
+// Has the name of the new file at [path] lie on the disk. Some file systems cannot do that for a folder, and there
+// nothing more can be done.
+positional fn keeps_name(m: &Shell, path: [u8]) -> bool {
+  let above = Paths.folder_of(path)
+  let folder = if above == "" then "." else above
+  if Os.sync_dir(path = ended(folder, stack([u8; 1024]))) or Os.no_directory_sync() { return true }
+  m.heed()
   return false
 }
 
