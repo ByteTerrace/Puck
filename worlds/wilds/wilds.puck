@@ -308,6 +308,27 @@ begin { make(own = &state, seed = random_at(draws, 0)) }
 
 // ---- One step of the land
 
+// Keep the surface at or below highest, so even the lowest bed can hold the water.
+// Each higher neighbour can add at most 1/8 of the head difference in water and
+// 1/128 of that in soil. Together the four cannot raise the surface past the limit.
+positional fn room(own: &State, x: i32 in 0..across, y: i32 in 0..across) -> i32 in 0..=deepest {
+  return max(0, highest - own.ground[y][x] - own.water[y][x])
+}
+
+example {
+  let own = stack(State)
+  own.ground[last][last] = -highest
+  own.water[last][last] = deepest - 1
+  own.rain(who = 0, x = 0, y = 0)
+  obey(&own)
+  own.water[last][last] == deepest
+  wrap(Rivers.whole_water(own.water) + own.sky) == deepest - 1
+  own.dam(who = 1, x = last, y = last)
+  obey(&own)
+  own.ground[last][last] == -highest
+  wrap(Rivers.whole_ground(own.ground) + own.sack) == -highest
+}
+
 // What the air does before a step: it takes water up from one row, the clouds take that over the sea and let it fall over
 // the hills. In that row the land also rises or sinks a little towards where it was, or the rain would level it in time.
 positional fn weather(own: &State) {
@@ -316,7 +337,7 @@ positional fn weather(own: &State) {
     let up = min(own.water[y][x], 60)
     own.water[y][x] = clamp(own.water[y][x] - up)
     wrap(own.sky += up)
-    let rises = (own.made[y][x] - own.ground[y][x]) >> 7
+    let rises = min(room(&own, x, y), (own.made[y][x] - own.ground[y][x]) >> 7)
     own.ground[y][x] = clamp(own.ground[y][x] + rises)
     wrap(own.sack -= rises)
   }
@@ -333,7 +354,7 @@ positional fn weather(own: &State) {
       for dx in -5..=5 {
         if dx * dx + dy * dy > 27 { continue }
         let (x, ry) = ((cx + dx) & last, (cy + dy) & last)
-        let falls = clamp(own.ground[ry][x] >> 12, 0, min(own.clouds[i].load, 12))
+        let falls = clamp(own.ground[ry][x] >> 12, 0, min(room(&own, x, ry), min(own.clouds[i].load, 12)))
         own.water[ry][x] = clamp(own.water[ry][x] + falls)
         own.clouds[i].load = clamp(own.clouds[i].load - falls)
       }
@@ -351,8 +372,9 @@ positional fn obey(own: &State) {
         for dx in -4..=4 {
           if dx * dx + dy * dy > 17 { continue }
           let (x, y) = ((cx + dx) & last, (cy + dy) & last)
-          own.water[y][x] = clamp(own.water[y][x] + 700)
-          wrap(own.sky -= 700)
+          let falls = min(room(&own, x, y), 700)
+          own.water[y][x] = clamp(own.water[y][x] + falls)
+          wrap(own.sky -= falls)
         }
       }
     }
@@ -363,7 +385,7 @@ positional fn obey(own: &State) {
           let (x, y) = ((cx + dx) & last, (cy + dy) & last)
           let much = if dx == 0 and dy == 0 then 7000 else if dx == 0 or dy == 0 then 3000 else 0
           let is = own.ground[y][x]
-          let goes = if is_dam then clamp(50000 - is, 0, much) else -clamp(is - dug, 0, much)
+          let goes = if is_dam then min(room(&own, x, y), clamp(50000 - is, 0, much)) else -clamp(is - dug, 0, much)
           own.ground[y][x] = clamp(is + goes)
           wrap(own.sack -= goes)
         }
