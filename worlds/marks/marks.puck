@@ -101,6 +101,7 @@ export state {
   idle: u32 = patience
   goal: Press.Best
   witness: Press.Best
+  searched: [u64; slots] = 0
   is_set: bool = false                       /// whether [goal] is for the strips and the row of now
   was: Gamepads.Buttons = .none
   held: u32 = 0                              /// how long left or right is held
@@ -371,6 +372,13 @@ tick {
   }
   if phase == .printing and not opens {
     if idle >= patience {
+      // A rule-only edit can preserve the entire layout, including both
+      // cached answers. A kind number alone does not identify a changed cut.
+      for i in 0..slots {
+        let shape = Press.windows(kind = offers[i].kind, at = 0)
+        if searched[i] != shape { is_set = false }
+        searched[i] = shape
+      }
       if not is_set {
         let kinds = stack([u32 in 0..Press.kinds; slots])
         for i in 0..slots { kinds[i] = offers[i].kind }
@@ -695,6 +703,18 @@ example {
     own.offers[0].kind == melt
   }
   own.wrong == Wrong()
+}
+
+example {
+  let own = stack(State)
+  tick(own = &own)
+  tick(own = &own)
+  let best = own.goal
+  own.searched[0] = 0
+  own.goal = Press.Best()
+  own.witness = Press.Best()
+  tick(own = &own)
+  own.goal == best and own.witness == best and own.wrong == Wrong()
 }
 
 world marks {
