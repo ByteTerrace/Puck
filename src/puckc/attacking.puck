@@ -64,11 +64,11 @@ positional fn read(given: [Shell.Path], o: &Asked) -> bool {
   }
   if o.path == "" { return refuse("name the world, as in", "puckc hand worlds/stroll") }
   if o.seeds != 1 and o.watch == "" { return refuse("`--seeds` plays them, and needs what to look at:", "--watch") }
+  o.plan.world = o.world
   if o.world == "" {
     let parts = stack(Texts.Cursor(rest = o.path))
-    while length(parts.rest) > 0 bound 4096 { o.world = parts.read_part('/') }
+    while length(parts.rest) > 0 bound 4096 { o.plan.world = parts.read_part('/') }
   }
-  o.plan.world = o.world
   return true
 }
 
@@ -85,12 +85,26 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     }
     return if m.write(o.out, text, false) then 0 else Workspace.cannot(&m, "write", o.out)
   }
-  let folder = if o.out != "" then o.out else m.room.joined(["out/hand/", o.world])
+  let folder = if o.out != "" then o.out else m.room.joined(["out/hand/", o.plan.world])
   let still = m.room.joined([folder, "/still"])
   // Nobody is there in this one. What the field is then is what it has to stay.
-  let quiet = held(&m, o, still, "7", ["--ticks", "2"]) else {
-    let _ = refuse("this has not played, or its state has no", o.watch)
+  let names = stack(Lists.List(u8))
+  let quiet = held(&m, o, still, "7", ["--ticks", "2"], &names) else {
+    Shell.warn(m.room.joined(["puckc: `", o.path, "` does not play without anybody\n"]))
     return 2
+  }
+  if quiet == "" {
+    let _ = refuse(m.room.joined(["the state.txt under ", still, " has no field"]), o.watch)
+    return 2
+  }
+  if o.world == "" {
+    let all = stack(Lists.List(u8))
+    let lines = stack(Texts.Cursor(rest = names.used()))
+    while length(lines.rest) > 0 bound 4096 {
+      if all.count > 0 { m.room.push(&all, '+') }
+      m.room.push_all(&all, Texts.nth_part(lines.read_part('\n'), ' ', 0))
+    }
+    o.plan.world = m.room.copy(all.used())
   }
   var found: u32 = 0
   let first_seed = o.plan.seed
@@ -101,7 +115,7 @@ export positional fn hand(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
     let name = m.room.joined([folder, "/", Hands.name_of(o.plan.mood), "-", m.room.decimal(o.plan.seed), ".replay"])
     if not m.write(name, text, false) { return Workspace.cannot(&m, "write", name) }
     let seed = m.room.copy(Hands.seed_of(o.plan.seed, digits))
-    let ends = held(&m, o, m.room.joined([folder, "/run"]), seed, ["--replay", name])
+    let ends = held(&m, o, m.room.joined([folder, "/run"]), seed, ["--replay", name], stack(Lists.List(u8)))
         else "  It did not come to its end.\n"
     if ends == quiet {
       Shell.remove(name)
@@ -131,15 +145,14 @@ positional fn written(m: &Shell.Shell, room: &[u8], plan: Hands.Plan) -> [u8]? {
   return m.room.copy(text)
 }
 
-// Plays the world from its first tick, and returns the lines of its last state that begin with the field, or `none` if
-// it did not end or has none.
-positional fn held(m: &Shell.Shell, o: Asked, out: [u8], seed: [u8], how: [[u8]]) -> [u8]? {
+// Plays the world from its first tick, and returns the lines of its last state that begin with the field, which are none
+// if it has no such, or `none` if it did not end. Each line that is added to [told] begins with a world that played.
+positional fn held(m: &Shell.Shell, o: Asked, out: [u8], seed: [u8], how: [[u8]], told: &Lists.List(u8)) -> [u8]? {
   let words = stack(Lists.List(Shell.Path))
   for one in stack([o.path, "--fresh", "--headless", "--seed", seed, "--out", out]) {
     m.room.push(&words, Shell.Path(text = one))
   }
   for one in how { m.room.push(&words, Shell.Path(text = one)) }
-  let told = stack(Lists.List(u8))
   let silent = stack(Running.Watcher(
     given = null,
     begun = null,
@@ -163,6 +176,5 @@ positional fn held(m: &Shell.Shell, o: Asked, out: [u8], seed: [u8], how: [[u8]]
     if behind != ' ' and behind != '.' and behind != '[' { continue }
     m.room.push_all(&own, m.room.joined(["  ", line, "\n"]))
   }
-  if own.count == 0 { return none }
   return own.used()
 }

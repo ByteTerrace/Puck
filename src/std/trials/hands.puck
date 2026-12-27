@@ -37,6 +37,7 @@ export const ticks_most: u32 = 1200
 
 /// What to write.
 export struct Plan {
+  /// The world that plays, or all that do with a `+` between them.
   world: [u8]
   seed: u64 = 0
   mood: Mood = .eager
@@ -122,6 +123,13 @@ example {
   seed_of(greatest(u64), digits) == "ffffffffffffffff"
 }
 
+example {
+  let text = stack([u8; room])
+  let to = stack(Texts.Writer(to = text))
+  write(&to, Plan(world = "moon+twin", seed = 1, ticks = 2))
+  Texts.find(text = to.written() else "", part = "\nworld moon\nworld twin\nseed 1\n") != none
+}
+
 /// Writes the replay of [plan].
 export positional fn write(to: &Texts.Writer, plan: Plan) {
   let mood = u32(plan.mood)
@@ -130,9 +138,14 @@ export positional fn write(to: &Texts.Writer, plan: Plan) {
   to.write(moods[mood])
   to.write(" hand with the seed ")
   to.write_number(plan.seed)
-  to.write(".\nworld ")
-  to.write(plan.world)
-  to.write("\nseed ")
+  to.write(".\n")
+  let worlds = stack(Texts.Cursor(rest = plan.world))
+  while length(worlds.rest) > 0 bound ReplayFiles.worlds_most {
+    to.write("world ")
+    to.write(worlds.read_part('+'))
+    to.write("\n")
+  }
+  to.write("seed ")
   to.write(seed_of(plan.seed, stack([u8; 16])))
   to.write("\n\n1 size 1280 720\n")
   var here: u32 = 0
