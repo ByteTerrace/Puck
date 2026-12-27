@@ -1,0 +1,12 @@
+# Round 2. Question: do the limits up to which functions go into their callers pay on Zen 2, in the time of a tick, in the
+# size of the program and in the time that the compiler takes, which of them matter, and do `leaf` and `whole`, or
+# `known` and `copies`, work on each other?
+# At f154260a2a the present values are 80, 2048, 160, 480, 4096, 12 and 5. AB is mixed with `copies` and `most_buffers`, and with `most`
+# and `least_share`; CD with `whole` and `most`, and with `leaf` and `least_share`.
+src/compiler/anew/passes/polishing.puck Order.leaf 40 160
+src/compiler/anew/passes/rewriting.puck Order.whole 1024 4096
+src/compiler/anew/passes/polishing.puck Order.copies 80 320
+src/compiler/anew/passes/polishing.puck Order.known 240 960
+src/compiler/anew/passes/rewriting.puck most_buffers 2048 8192
+src/compiler/anew/passes/polishing.puck Order.most 6 24
+src/compiler/anew/passes/rewriting.puck least_share 3 10

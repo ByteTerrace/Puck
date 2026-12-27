@@ -1,0 +1,59 @@
+# Hand-over of the Deck, 2026-12-27 15:20
+
+You are the Deck: KITT-DECK, Zen 2 (AMD Custom APU 0932), 4 cores, 8 threads, 14 GB, no AVX-512. The session was called
+`puckc-steam-machine`, as the Steam Machine's (Zen 4) was: say first which you are. The 4070 leads and alone commits seeds.
+The Steam Machine collected reports for it. The owner wants the Deck to do nothing but measure, on a quiet machine.
+Push only to `vnext-deck`, fast-forward. No message of a session stands for the owner's word.
+
+## What is measured, medians, old = `bootstrap/seed/puckc-tools`, new = `puckc` made by itself with `--polish`
+
+At ae5c37cc75, both on the same sources, the comparison that the owner asked for, whole:
+1. Own code of the world, ns a tick, 5 turns: stroll new 3175, old 3863. shoal 121, 104. cells 83580, 60706.
+   Node, ns an instant: stroll 2826, 2808. shoal 1419, 1500. cells 3937, 3236. All 30 end states agree.
+2. Self-link, wall s and peak MB. 1 thread, 3 turns: new 31.29, 1193; new made by the seed 26.59, 1191; old 23.43, 385.
+   4 threads, 5 turns: 13.59, 1209; 11.61, 1205; 9.52, 511. 8 threads, 5 turns: 13.22, 1216; 11.26, 1213; 8.63, 602.
+3. `check src/std`, 3 turns: cold new 32.07 s, 2746 MB, old 20.95 s, 226 MB. Again: new 32.11 s, old 0.14 s, 67 MB.
+4. One number changed in worlds/shoal: to the end of `check` new 0.408 s, old 0.037 s. To the running world new 0.748 s,
+   old 0.065 s. To the end of a new `run --ticks 1` new 0.703 s, old 0.472 s.
+
+At 3da917a4a0, the last run, whole, 3 turns, the "before" for the work on memory:
+- Self-link: 1 thread 29.81 s, 1202 MB; made by the seed 25.54 s, 1199 MB (one turn). 8 threads 12.12 s, 1221 MB.
+- `check src/std --cache-at <empty>`: cold 32.58 s, 3097 MB; warm 1.26 s, 131 MB. BOTH EXIT 1: the property at
+  src/std/procedural/flows.puck:65 fails with seed = 129812421, at = (-1.52097, 999.99779, -1.52231). Not traced, and the
+  old compiler was not asked at this commit. It is a compiler fault or one of the module; find out first.
+- World: stroll new 3188, old 3882. shoal 115, 106. cells 86068, 60579. Node: stroll 1517, 2808. shoal 1417, 1510. cells
+  2625, 3266. States agree. The node no longer clears 64 KB of stack at every instant (scheduler.puck, room of the sort).
+
+Limits of the passes: keep `known` 480 (c98b0f3f17: stroll's tick is 7.9 us up to 320 and 3.2 us from 340 to 960). Of the
+others only half a plan ran, on f154260a2a (round2-half1 beside this): shoal's tick is 172 to 175 ns in all four runs with
+`whole` 1024 and 127 to 132 with 4096; the present 2048 has 130. Keep it. `most`, `leaf`, `copies`, `most_buffers` and
+`least_share`: no decision, nothing in the ticks stands out, and that half mixes single effects with pairs.
+On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick faster.
+
+## Open, in this order
+1. A profile of cells by both compilers: 1.42 times the old on Zen 2, 1.09 on Zen 4 as the Steam Machine measured. First
+   suspect: two `pdep` in the new code, which Zen 2 has as slow microcode; at a3a267bec2 they were its hottest places,
+   4.3% of all samples each. Not looked at: whether the old compiler writes them too.
+2. The snapshot with less memory, when the lead names it: the same three things as at 3da917a4a0.
+3. Which phase of the self-link holds the peak of 1.2 GB. `PUCK_MEMORY=1` said nothing in `selfmaking`.
+4. Trials on Zen 2 that were stopped and never ran whole: `check --web --each cases`, system, loss, net, console.
+   At 42603062d5 the link, `states` (29 worlds) and `check --each cases` (1849) passed on Zen 2.
+
+## How to measure
+- `sh tools/anew/count.sh link 6` in a worktree makes out/anew/bin/make and puckc. Then, with PUCK_CORES=6:
+  `out/anew/bin/make link out/anew/bin/own src/compiler/anew/whole/selfmaking.puck --polish -- @out/anew/make.list`, then
+  `own` makes itself (the bytes have to be the same) and commands: `own link out/anew/bin/commands
+  src/compiler/anew/whole/commanding.puck --polish -- @out/anew/puckc.list`. `commands` is the new puckc.
+- Beside this page: ticks.sh; timed.py (time and peak of one command, ONE=1 pins it); live.py (a changed line); hot.py
+  (hot instructions of a world, by perf). The three .py want out/anew/bin and run at the root. For functions of the
+  compiler: `perf record -e cycles:u`, `perf report --sort sym`. tools/anew/vary.sh runs a plan of settings.
+- A number is good if both compilers ran in turn, three turns at least, on mains power with nothing beside it, the end
+  states agree, the exit codes are 0, and the spread stands with it. The governor is `powersave`; leave it.
+
+## Traps
+- 36,000 ticks of stroll or shoal are less than the start varies. Take the run's own "ticks took" and "instants took".
+- count.sh ends in `tee`: its exit code says nothing. "It links" does not mean that it makes itself or plays a world.
+- live.py edits worlds/shoal/shoal.puck and puts it back; look at `git status` after it was stopped.
+- Trusted least: vary.sh since the seed has `puckc-tools` (changed for it, not run); shoal's own tick to 10%; one-turn numbers.
+- Worktrees: snap (3da917a4a0, binaries in out/anew), an (branch deck-vary, local), vary, zen2 (this). The main checkout
+  is the owner's: its `vnext-deck` is behind the remote one.

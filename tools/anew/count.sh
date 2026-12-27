@@ -193,14 +193,15 @@ self() {
   ls -l $o/try/today$exe $o/try/new$exe $o/try/new-passes$exe | awk '{ print $5, $NF }'
 }
 
-# Ten minutes and one minute of a world as `puckc states` plays it, so that the start falls out of the difference.
-long=36000; short=3600
+# A long and a short run of a world, so that the start falls out of the difference. A start of the new compiler takes some
+# seconds and varies by more than 100 ms, which is all that 36,000 ticks of stroll or shoal take, so these two run longer.
+short=3600
 plays() { measured "$2, $3 ticks, $4" "$1" run worlds/$2 --fresh --ticks $3 --seed 7 --out $o/worlds-$5 | tee $o/played.txt; ms=$(sed 's/.*, \([0-9]*\) ms.*/\1/' $o/played.txt); }
 ticks() {
   linked; selfmade; commands
   PUCK_CORES=$jobs "$own" link $o/bin/commands$exe $commanding --polish -- @$o/puckc.list > $o/commands.txt 2>&1 || { echo "the new puckc is not made:"; head -20 $o/commands.txt; exit 1; }
   unset PUCK_CORES
-  for world in stroll shoal cells; do for by in today new; do
+  for world in stroll shoal cells; do long=723600; [ $world = cells ] && long=36000; for by in today new; do
     program=$seed; [ $by = today ] || program=$PWD/$o/bin/commands$exe
     plays "$program" $world 60 "$by, the first makes the plans" $by
     for turn in 1 2 3; do
