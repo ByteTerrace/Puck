@@ -167,6 +167,7 @@ export struct Heard {
   note: [u8] = ""
   help: [u8] = ""
   shown: [u8] = ""
+  is_remark: bool = false   /// Whether nothing is wrong there.
 }
 
 /// A source that was checked, and whether it was asked for.

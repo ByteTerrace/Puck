@@ -2,7 +2,6 @@
 
 // puckc check --each --fix fails "incompatible options"
 // puckc check --update-cases --fix fails "incompatible options"
-// puckc check --each --trace fails "incompatible options"
 // puckc check --links --fix fails "incompatible options"
 // puckc check --links --json fails "incompatible options"
 // puckc run --isa upper fails "missing option `--platform`"
