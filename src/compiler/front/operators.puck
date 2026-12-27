@@ -111,7 +111,7 @@ export positional fn float32_of(c: &Checking.Checking, number: Exacts.Number) ->
   if number.is_zero() { return 0 }
   let is_below = number.top.size < 0
   let size = if is_below then number.negated() else number
-  // 2 to the power of [e] is the step in which it has 24 bits, or the least one there is.
+  // 2 to the power of `e` is the step in which it has 24 bits, or the least one there is.
   let above = Wholes.bits(pool = &r.pool, a = size.top)
   let below = Wholes.bits(pool = &r.pool, a = size.bottom)
   var e = max(i32(clamp(above, 0, 1 << 20)) - i32(clamp(below, 0, 1 << 20)) - 24, -149)

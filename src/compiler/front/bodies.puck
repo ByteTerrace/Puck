@@ -2436,7 +2436,7 @@ positional fn bind_several(c: &Checking.Checking, node: u32, names: u32, changes
 
 // ---- Assignments
 
-// The variable that [node] writes to, or a member or a lane of one: which atoms of it that is, and of which type.
+// The variable that an assignment writes to, or a member or a lane of one: which atoms of it that is, and of which type.
 struct Target {
   local: u32 = nowhere
   first: u32 = 0
@@ -3031,7 +3031,7 @@ positional fn waited(c: &Checking.Checking, node: u32, all: &Lists.List(u32)) {
   }
 }
 
-// How often a loop may turn, as its [node] says it.
+// How often a loop may turn, as its head says it.
 struct Limit { count: u32 = 0 is_free: bool = false other: u32 = nowhere is_there: bool = false }
 
 // The `bound` of a loop, which stands at [node], and its `else` at [other].
@@ -3797,7 +3797,7 @@ positional fn whole_match(c: &Checking.Checking, node: u32, type: u32, named: [u
   )
 }
 
-// The arm [node] over the numbers of [found]: single ones, constants and ranges.
+// An arm over numbers: single ones, constants and ranges.
 positional fn numbered_arm(
   c: &Checking.Checking,
   arm: u32,
@@ -4925,7 +4925,7 @@ positional fn numbered(c: &Checking.Checking, node: u32, type: u32, args: u32) -
   return Operators.value(&c, d.pure(Core.Step(op = .raw, type = type), stack([made])), type)
 }
 
-// [found] or what [args] gives as one of the type [type], as `u32(x)` says it.
+// What [args] gives as one of the type [type], as `u32(x)` says it.
 positional fn convert(c: &Checking.Checking, node: u32, args: u32, type: u32) -> Checking.Found {
   if c.count(args) != 1 or Calling.is_named_argument(&c, c.first(args)) {
     Calling.one_argument(&c, node, args, Typing.told(&c, type))

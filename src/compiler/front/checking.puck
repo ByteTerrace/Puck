@@ -350,7 +350,7 @@ export positional fn is_known(c: &Checking, type: u32) -> bool {
 
 // ---- Names
 
-/// Has [name] stand for [means] in the whole module. The first one that says so has it.
+/// Has a name stand for what [meaning] says in the whole module. The first one that says so has it.
 export positional fn mean(c: &Checking, meaning: Modules.Meaning) {
   let at = c.kept.put(&c.m.meanings, meaning)
   if c.names.get(meaning.name) == none { keep(&c, &c.names, meaning.name, at) }

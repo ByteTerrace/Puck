@@ -5,7 +5,7 @@
 ///     let _ = Growable.push(to = &numbers, item = 5, from = &room)      // T is what the elements of `numbers` are
 ///
 /// Which types that are stands in a list of theirs, a run as [Types.Type.given]. For each, what a view, a reference or
-/// a struct holds decides ([Taking.reads]), then the values, which have to agree, then what the place asks for.
+/// a struct holds decides ([reads]), then the values, which have to agree, then what the place asks for.
 module Opens
 import Amounts
 import Checking

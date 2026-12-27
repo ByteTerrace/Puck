@@ -23,7 +23,7 @@ const nowhere: u32 = Checking.nowhere
 /// The most elements that a table has.
 export const most: u32 = 1 << 24
 
-/// The constant [at] of the module [home], as [Checking.Checking.home_of] numbers that, where code names it.
+/// The constant [at] of the module [home], as [Checking.home_of] numbers that, where code names it.
 export positional fn found(c: &Checking.Checking, home: u32, at: u32) -> Checking.Found {
   let m = &c.home_of(home)[0] else { return c.broken() }
   let own = m.constants.get(at) else { return c.broken() }

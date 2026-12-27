@@ -334,7 +334,7 @@ positional fn shows_elements(c: &Checking.Checking, found: Checking.Found) -> bo
   return form == .view or (form == .array and found.is == .place)
 }
 
-// The first place and the number of what [found] shows.
+// The first place and the number of what a view shows.
 struct Shown { address: u32 = nowhere count: u32 = nowhere of: u32 = 0 }
 
 positional fn shown(c: &Checking.Checking, found: Checking.Found) -> Shown {

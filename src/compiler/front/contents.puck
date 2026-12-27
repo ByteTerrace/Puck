@@ -9,8 +9,8 @@
 /// their types allow it, and nobody writes a constant.
 ///
 /// What nobody has read yet can have an atom too, so that what a struct says of its members is known of the ones that
-/// lie there ([content]). A module that works with addresses knows only of room that its functions made and gave to
-/// nobody: any other thread can write the rest.
+/// lie there. A module that works with addresses knows only of room that its functions made and gave to nobody: any
+/// other thread can write the rest.
 module Contents
 import Core
 import Lists

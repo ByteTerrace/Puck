@@ -37,7 +37,7 @@ export positional fn most_of(c: &Checking.Checking, of: u32) -> u32 {
   return greatest(u32) / max(row.bytes, 1)
 }
 
-/// Whether [node] writes a type where an expression could stand too.
+/// Whether a node of the kind [kind] writes a type where an expression could stand too.
 export positional fn is_type(kind: Grammar.SyntaxKind) -> bool {
   return kind == .NamedType
       or kind == .RangedType

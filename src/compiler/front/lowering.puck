@@ -749,7 +749,7 @@ positional fn begin_join(w: &Lowering, is_loop: bool) {
 
 positional fn join(w: &Lowering) -> Join { return w.joins.get(i64(w.joins.count) - 1) else Join() }
 
-// Ends the region that is written with a way that goes to [to] with [values].
+// Ends the region that is written with the way [one].
 positional fn exits(w: &Lowering, one: Exit) {
   var own = one
   let now = join(&w)
@@ -790,7 +790,7 @@ positional fn typed(w: &Lowering, values: Spans.Span) -> Spans.Span {
   return Spans.since(at = at, end = w.types.count)
 }
 
-// Gives each goal of the join that is open a place for each of its values. The first [fixed] places are those of a loop,
+// Gives each goal of the join that is open a place for each of its values. The first places can be those of a loop,
 // for what it carries.
 positional fn close(w: &Lowering) -> Closed {
   let own = w.joins.pop() else Join()

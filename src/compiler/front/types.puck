@@ -44,10 +44,10 @@ export enum Form: u8 {
   record = 13          /// A struct of `parts`. `given` are the types for those that its declaration leaves open.
   choice = 14          /// An enum or a set of flags in numbers of a `kind`, with the variants `parts`.
   /// A function in a constant, which takes `parts` and gives `of`: a number, of an entry while the constant is made and
-  /// then of the element that is called. What code reads has as its `name` the function that chooses ([Dispatches]).
+  /// then of the element that is called. What code reads has as its `name` the function that chooses.
   entry = 15
-  /// A number that a type takes ([Capacities]), which is `count`. Or it is the greatest that the one can be which the
-  /// operation `lanes` makes of the two in `by`. It lies between `low` and `high`.
+  /// A number that a type takes, which is `count`. Or it is the greatest that the one can be which the operation
+  /// `lanes` makes of the two in `by`. It lies between `low` and `high`.
   measure = 16
   /// Which variant of the enum `of` a value is, which holds something in some of them.
   tag = 17
@@ -71,7 +71,7 @@ export flags Marks: u32 {
   names = 4096         /// What names one of the `count` members of a population.
   fails = 8192         /// A struct whose start values are not as its facts say.
   fails_zero = 16384   /// A struct of which zeros are not as its facts say.
-  data = 32768         /// An open type for which the compiler writes the code of each function ([Derived]).
+  data = 32768         /// An open type for which the compiler writes the code of each function.
   ranked = 65536       /// An open type whose values have an order of their own.
   /// A whole number or a truth value that is a secret: `secret u8` (`spec/secrets.md`).
   secret = 131072

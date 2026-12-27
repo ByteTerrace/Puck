@@ -577,5 +577,5 @@ export positional fn stand_at(c: &Checking.Checking, own: Modules.Script, nth: u
   return c.rests.get(i64(own.waits.at) + i64(nth) - i64(first_wait)) else Checking.Stand()
 }
 
-/// The type of one number of [kind] that [type] is, as a loop counts in.
+/// The type of one number that [type] is, as a loop counts in.
 export positional fn bare(c: &Checking.Checking, type: u32) -> u32 { return Operators.bare(&c, type) }

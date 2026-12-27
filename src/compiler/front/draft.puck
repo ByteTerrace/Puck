@@ -830,8 +830,8 @@ positional fn ways_of(d: &Draft, head: u32) -> u32 {
 
 // ---- Loops
 
-/// Begins a loop that carries the variables [changed], and enters its region. One that counts begins with the number
-/// [from], which goes up to before [until], and has the type [type]. Returns its step.
+/// Begins a loop that carries the variables [changed], and enters its region. One that counts takes the number that it
+/// begins with and the one that it stays below from [counts], and has the type [type]. Returns its step.
 export positional fn begin_loop(d: &Draft, step: Core.Step, counts: [u32], type: u32, changed: [u32]) -> u32 {
   let begins = stack(Lists.List(u32))
   let is_counted = length(counts) == 2

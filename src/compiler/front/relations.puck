@@ -743,7 +743,7 @@ positional fn hash_of(s: &Sum) -> u64 {
   return all
 }
 
-// The row for the sum [s] whose hash is [hash_], which a proof asks with so many [steps] left.
+// The row for the sum whose hash is [hash_], which a proof asks with so many [steps] left.
 positional fn row_of(hash_: u64, steps: u32) -> u64 { return ((hash_ >> 32) ^ steps) % met_count }
 
 // How great [s] is at most, if the proof that runs asked it before with so many [steps] left.

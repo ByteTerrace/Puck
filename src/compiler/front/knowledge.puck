@@ -1,6 +1,6 @@
 /// Walks the core of a function in the order in which it runs, and knows at each step what can be said of its numbers
 /// there ([Relations]) and of what lies in memory ([Contents]). What it finds is what everybody else asks: between
-/// which numbers each value lies where it is made ([Known.made]), and what became of each check ([Outcome]).
+/// which numbers each value lies where it is made ([Knowledge.made]), and what became of each check ([Outcome]).
 ///
 /// **Ways.** What a condition says holds in the region behind it. Where several ways lead out of a construct, that is
 /// known behind it which holds at the end of each: a number lies where any of them has it, and beside another number as
@@ -1053,8 +1053,7 @@ positional fn spot_of(k: &Knowledge, v: u32) -> u32 { return found_or(&k, v) els
 // Finds the spots of the value [v] and of its atoms where they are made. What is known there holds wherever they are
 // used, and what is known elsewhere may not.
 //
-//     let p = &v[i]
-//     if i == 3 { p.x = 1 }      // here it is `v[3]`, and behind this it is not
+// After `let p = &v[i]` the place is `v[3]` within `if i == 3 { p.x = 1 }`, and behind that it is not.
 positional fn places(k: &Knowledge, v: u32) {
   if type_at(&k, v) != 0 { k.c.places(v, spot_of(&k, v)) }
   var atom = k.body.value(v).first

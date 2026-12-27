@@ -241,7 +241,7 @@ export enum Trial { none example property identity workload }
 /// A test of a function: what it is, and the function that it is behind.
 export struct Test { function: u32 = nowhere of: u32 = nowhere sort: Trial = .none node: u32 = nowhere }
 
-/// What a function does with memory that it is handed ([Lifetimes]).
+/// What a function does with memory that it is handed.
 export struct Kept { words: u64x4 = u64x4(0) }
 
 /// Another module that this one names.

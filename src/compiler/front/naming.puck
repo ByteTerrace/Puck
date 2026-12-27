@@ -409,7 +409,7 @@ export positional fn missing_import(c: &Checking.Checking, node: u32) {
   }
 }
 
-/// Tells that [name], which [own] is, is a block that a call can leave out.
+/// Tells that the name that [own] has is a block that a call can leave out.
 export positional fn left_out(c: &Checking.Checking, node: u32, own: Draft.Local) {
   c.tell(
     .N001,

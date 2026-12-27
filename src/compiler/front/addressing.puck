@@ -75,7 +75,7 @@ export positional fn type_of(c: &Checking.Checking, around: u32, own: Builtins.B
   return c.unknown
 }
 
-// The address that [found] is, or the first byte of the view that it is, with how many elements that has.
+// The address that an operand is, or the first byte of the view that it is, with how many elements that has.
 struct There { address: u32 = nowhere count: u32 = nowhere of: u32 = 0 writes: bool = true is_there: bool = false }
 
 positional fn there(c: &Checking.Checking, found: Checking.Found) -> There {

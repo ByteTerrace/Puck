@@ -105,7 +105,7 @@ export enum Op {
   rank               /// A word that has the order of the type.
   bytes_of           /// How many bytes the type [Step.number] takes, which hangs on what is left open.
   amount             /// The number of a type that is one, which hangs on what is left open.
-  positions          /// Which steps of a loop held, as bits: it is only in [Lifted].
+  positions          /// Which steps of a loop held, as bits.
   // ---- Values of several
   make               /// A value of a struct, a view or what may be none, of all its atoms.
   variant            /// The variant [Step.number] of an enum, which holds its operands.
