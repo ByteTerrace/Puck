@@ -79,6 +79,7 @@ positional fn touch(of: Summaries.Said, is_second: bool) -> Touch? {
       or verb == u32(Summaries.Verb.reads)
       or verb == u32(Summaries.Verb.late)
       or verb == u32(Summaries.Verb.after)
+      or verb == u32(Summaries.Verb.anew)
       or verb == u32(Summaries.Verb.moves)
       or verb == u32(Summaries.Verb.gives)
       or verb == u32(Summaries.Verb.takes)

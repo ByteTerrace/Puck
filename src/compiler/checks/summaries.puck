@@ -24,6 +24,9 @@ export enum Verb: u32 {
   reads = 4     /// What lay there at the call is read,
   late = 5      /// also behind something that was given back,
   after = 6     /// or behind a block that was run.
+  /// What lies there behind each block that was run is read, looked up since the last one: so what lay there at the
+  /// call is read only where no block put something else there.
+  anew = 14
   moves = 7     /// The block that the first shows is no longer there, if the source at the second frees it.
   gives = 8     /// A block is handed the second, as its parameter and the members from that which the first says.
   splits = 11   /// What is put depends on what the function gives, so that there are sentences for either ([only]).
