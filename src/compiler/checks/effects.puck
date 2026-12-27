@@ -88,7 +88,7 @@ positional fn makes_address(types: &Types.Table, b: &Core.Body, step: Core.Step)
 positional fn takes_address(types: &Types.Table, m: &Modules.Module, at: u32) -> bool {
   let f = m.functions.get(at) else { return false }
   if is_bare(&types, f.gives) { return true }
-  return any(for param in f.params.each(m.params.used()) { is_bare(&types, param.type) })
+  return any(for param in (f.params.view(m.params.used()) else []) { is_bare(&types, param.type) })
 }
 
 positional fn is_bare(types: &Types.Table, type: u32) -> bool {
@@ -336,7 +336,9 @@ export positional fn work(
 // Whether a parameter or the result of [f] is a floating-point number.
 positional fn takes_floats(types: &Types.Table, m: &Modules.Module, f: Modules.Function) -> bool {
   if types.row(f.gives).traits & .floating != .none { return true }
-  return any(for param in f.params.each(m.params.used()) { types.row(param.type).traits & .floating != .none })
+  return any(for param in (f.params.view(m.params.used()) else []) {
+    types.row(param.type).traits & .floating != .none
+  })
 }
 
 // Whether every machine has to come to the same state by what [f] does.

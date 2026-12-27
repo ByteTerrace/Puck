@@ -472,7 +472,7 @@ positional fn ordered(l: &Linker, m: &Pir.Module, r: &Reached) -> [Linked.Piece]
 
 positional fn name_in(text: [u8], symbols: [Spans.Span], symbol: u32) -> [u8] {
   let span = symbols[symbol] else { return "" }
-  return span.each(text)
+  return span.view(text) else []
 }
 
 // What is worked out about the functions that have their order.
@@ -774,7 +774,7 @@ positional fn lay_tables(l: &Linker, m: &Pir.Module, p: &Plan, to: &Linked.Progr
     Supplies.fill_to(&l.room, &to.tables, 16, 0)
     enter(&l.room, &to.tables_at, table.name, wrap(to.tables.count + 1))
     let bytes = Spans.Span(at = table.at, count = sat(table.count * table.type.kind.bytes()))
-    l.room.push_all(&to.tables, bytes.each(m.data.used()))
+    l.room.push_all(&to.tables, bytes.view(m.data.used()) else [])
   }
   // Vector constants follow, one copy of each, aligned to their size so that no load lies across two lines.
   let pooled = stack(Lists.List(Linked.Constant))

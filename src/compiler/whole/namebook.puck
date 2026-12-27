@@ -390,7 +390,7 @@ positional fn list_pages(e: &Edition) {
         Symbols.Page(name = page.name, source = k, node = page.node, kind = kind, implements = page.implements),
       )
     }
-    if let one = &t.sources.used()[k] { one.pages = Spans.since(at = from, end = t.pages.count) }
+    if let one = &t.sources.used()[k] { one.pages = Spans.between(at = from, end = t.pages.count) }
   }
 }
 
@@ -423,7 +423,7 @@ positional fn connect(e: &Edition) {
           for home in homes_of(&g, name) { if home.source != at { t.room.push(&g.ways, home.source) } }
         }
       }
-      g.leads[at] = Spans.since(at = from, end = g.ways.count) else { continue }
+      g.leads[at] = Spans.between(at = from, end = g.ways.count) else { continue }
     }
     for nth in 0..Sourcing.relied_count {
       for home in homes_of(&g, Sourcing.relied(nth)) { t.room.push(&g.relied, home.source) }
@@ -498,7 +498,7 @@ positional fn spread(e: &Edition, g: &Group, first: [u32], marks: &[bool]) {
     let is_had = marks[at] else true
     if is_had { continue }
     marks[at] = true else { continue }
-    e.table.room.push_all(&open, (g.leads[at] else Spans.Span()).each(g.ways.used()))
+    e.table.room.push_all(&open, ((g.leads[at] else Spans.Span()).view(g.ways.used()) else []))
   }
 }
 
@@ -1059,7 +1059,7 @@ positional fn link_homes(b: &Book, m: &Shell.Shell, program: u32, at: u32) -> bo
         for home in homes_of(&g, first) {
           marks[home.source] = true else { break }
           if names < 3 { continue }
-          for other in (g.leads[home.source] else Spans.Span()).each(g.ways.used()) {
+          for other in ((g.leads[home.source] else Spans.Span()).view(g.ways.used()) else []) {
             marks[other] = true else { break }
           }
         }
@@ -1109,7 +1109,7 @@ export positional fn carry(b: &Book, m: &Shell.Shell, to: &Edition, texts: [Symb
       for at in files {
         let is_near = near[at] else true
         if is_near { continue }
-        if any(for other in (g.leads[at] else Spans.Span()).each(g.ways.used()) { near[other] else false }) {
+        if any(for other in ((g.leads[at] else Spans.Span()).view(g.ways.used()) else []) { near[other] else false }) {
           near[at] = true else { continue }
           grows = true
         }

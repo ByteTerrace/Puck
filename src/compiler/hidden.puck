@@ -41,7 +41,7 @@ positional fn extent(m: &Pir.Module, number: u32) -> Extent depth 64 bound 1 << 
     return Extent(bytes = sat(max(up(each.bytes, each.align), 1) * shape.count), align = each.align)
   }
   var made = Extent(align = max(shape.align, 1))
-  for part in shape.parts.each(m.parts.used()) {
+  for part in (shape.parts.view(m.parts.used()) else []) {
     let one = extent(&m, part)
     made.bytes = sat(up(made.bytes, one.align) + one.bytes)
     made.align = max(made.align, one.align)
@@ -93,7 +93,7 @@ export positional fn ranges(
     return
   }
   var here = at
-  for part in shape.parts.each(m.parts.used()) {
+  for part in (shape.parts.view(m.parts.used()) else []) {
     let one = extent(&m, part)
     here = sat(at + up(here - at, one.align))
     ranges(&m, &room, part, here, &to)
@@ -109,7 +109,7 @@ export positional fn much(m: &Pir.Module, number: u32) -> Much depth 64 bound 1 
   if shape.each != 0 { return much(&m, shape.each) }
   var some = false
   var every = true
-  for part in shape.parts.each(m.parts.used()) {
+  for part in (shape.parts.view(m.parts.used()) else []) {
     let one = much(&m, part)
     some = some or one != .nothing
     every = every and one == .all
@@ -119,8 +119,8 @@ export positional fn much(m: &Pir.Module, number: u32) -> Much depth 64 bound 1 
 
 /// Whether [f] says in what it takes and gives that it has to do with a secret.
 export positional fn is_signed(m: &Pir.Module, f: Pir.Function) -> bool {
-  return any(for one in f.params.each(m.params.used()) { one.secret or one.hides != 0 })
-      or any(for one in f.gives.each(m.outcomes.used()) { one.secret or one.hides != 0 })
+  return any(for one in (f.params.view(m.params.used()) else []) { one.secret or one.hides != 0 })
+      or any(for one in (f.gives.view(m.outcomes.used()) else []) { one.secret or one.hides != 0 })
 }
 
 /// The same of [e], a function of another module whose code is not here: its interface says it.

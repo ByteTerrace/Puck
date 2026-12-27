@@ -138,7 +138,7 @@ export positional fn fill(m: &Pir.Module, by: &Pages.System, room: &Supplies.Sup
 // The function for which [one] waits, or nothing.
 positional fn root_of(m: &Pir.Module, one: Pir.Table) -> [u8] {
   if one.type != Pir.single(kind = .u8) { return "" }
-  let bytes = Spans.Span(at = one.at, count = one.count).each(m.data.used())
+  let bytes = Spans.Span(at = one.at, count = one.count).view(m.data.used()) else []
   if not Texts.starts_with(text = bytes, front = mark) { return "" }
   return bytes[length(mark)..] else ""
 }
@@ -233,7 +233,7 @@ positional fn filled_with(room: &Supplies.Supply, was: [u8], now: [u8]) -> [u8] 
   let m = stack(Pir.Module)
   if not read_sample(&m, &room, proof, was, now) or not fill_in(&m, &room, &room, stack(Lists.List(u8))) { return "" }
   let one = m.tables.get(0) else { return "" }
-  return Spans.Span(at = one.at, count = one.count).each(m.data.used())
+  return Spans.Span(at = one.at, count = one.count).view(m.data.used()) else []
 }
 
 // Reads the program [sample] into [m], where [table] is its table and [now] stands for each [was].

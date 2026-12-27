@@ -41,11 +41,14 @@ export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
     let row = rows[k] else 0
     let is_there = row != 0 and m.readies() and m.runs(row - 1) and gives(&m, &c, one.type, &c.s.answered)
     if not is_there { c.s.answered.truncate(first) }
-    c.s.kept.push(&c.s.answers, Subjects.Answer(
-      is_there = is_there,
-      follows = m.is_open and m.follows(),
-      numbers = Spans.since(at = first, end = c.s.answered.count),
-    ))
+    c.s.kept.push(
+      &c.s.answers,
+      Subjects.Answer(
+        is_there = is_there,
+        follows = m.is_open and m.follows(),
+        numbers = Spans.between(at = first, end = c.s.answered.count),
+      ),
+    )
   }
   c.s.wanted.count = 0
   return true

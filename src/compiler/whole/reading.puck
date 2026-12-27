@@ -225,7 +225,7 @@ positional fn keep_digits(c: &Writing.Writer) {
 positional fn formula(c: &Writing.Writer, at: u32) {
   let f = c.s.m.functions.get(at) else { return }
   if f.role != .plain or f.whole != nowhere or f.first != nowhere or f.node == nowhere { return }
-  let params = f.params.of(c.s.m.params.used()) else []
+  let params = f.params.view(c.s.m.params.used()) else []
   let made = Typing.formula_of(&c.s, f.node, params)
   if let own = &c.s.m.functions.used()[at] { own.formula = made }
 }

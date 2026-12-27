@@ -13,7 +13,7 @@ import Commands
 import Examining
 import Excerpts
 import Expectations
-import FileEdits
+import Overwriting
 import Files
 import Hosting
 import JsonRooms
@@ -707,7 +707,7 @@ export positional fn update(m: &Shell.Shell, paths: [Shell.Path], json: bool, tr
     let _ = Checkouts.refuse(first = "file or directory not found: `", second = missing, third = "`")
     return CommandLine.failed
   }
-  let pending = stack(Lists.List(FileEdits.Rewrite))
+  let pending = stack(Lists.List(Overwriting.Rewrite))
   for one in files.used() {
     let known = Shell.version(one.text)
     let text = m.read(one.text) else { return Checkouts.cannot(&m, "read", one.text) }
@@ -721,9 +721,9 @@ export positional fn update(m: &Shell.Shell, paths: [Shell.Path], json: bool, tr
     }
     let made = spoken(&m, text, found.heard.used(), if found.went then by else .check)
     if made == text { continue }
-    m.room.push(&pending, FileEdits.Rewrite(path = one.text, was = text, now = made, known = known))
+    m.room.push(&pending, Overwriting.Rewrite(path = one.text, was = text, now = made, known = known))
   }
-  if not FileEdits.write_all(&m, &pending.used()) { return CommandLine.failed }
+  if not Overwriting.write_all(&m, &pending.used()) { return CommandLine.failed }
   if not json {
     for one in pending.used() { Shell.say(m.room.joined(["wrote what the check says into ", m.shown(one.path), "\n"])) }
   }

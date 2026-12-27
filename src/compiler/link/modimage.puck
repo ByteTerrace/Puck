@@ -299,7 +299,7 @@ export positional fn counts(m: &Pir.Module, linked: &Linked.Program, to: &Suppli
   for k in 0..linked.functions.count {
     let one = &linked.functions.used()[k] else { break }
     let calls = stack(Lists.List(Call))
-    for there in one.outside.each(linked.outside.used()) {
+    for there in (one.outside.view(linked.outside.used()) else []) {
       let row = rows[there.symbol] else 0
       if row == 0 { continue }
       let e = m.externals.get(row - 1) else { continue }

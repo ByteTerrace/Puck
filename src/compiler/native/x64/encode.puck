@@ -1,9 +1,9 @@
 /// Makes the bytes of an x86-64 function from its instructions of [Lir]: the frame by `spec/abi.md` §1, the parameters,
 /// calls and returns, and every other instruction by the module of its sort. `Assembler` turns the notes into bytes.
 ///
-/// A function has one frame or none. It begins `push rbp; mov rbp, rsp`, pushes what it has to keep and takes its
-/// room, and rsp stays where it is from there on. It ends in one place, since PIR returns at the end of its body alone.
-/// What stands of the frame at each place of the code is read off the notes that make and undo it.
+/// A function has one frame or none. It begins `push rbp; mov rbp, rsp`, pushes what it has to keep and takes its room,
+/// and rsp stays where it is from there on. It ends in one place, since PIR returns at the end of its body alone. What
+/// stands of the frame at each place of the code is read off the notes that make and undo it.
 module Encode
 import Allot
 import Assembler
@@ -212,7 +212,14 @@ positional fn hand_on(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
 }
 
 // Puts the words that lie where the convention has them, on the stack from [past] bytes above [base] on, into [defs].
-positional fn receive(w: &Seats.Work, s: &Leaves.Work, defs: [Lir.Arg], places: [Operations.Place], base: u8, past: i32) {
+positional fn receive(
+  w: &Seats.Work,
+  s: &Leaves.Work,
+  defs: [Lir.Arg],
+  places: [Operations.Place],
+  base: u8,
+  past: i32,
+) {
   let moves: &[Seats.Move] = s.room.zeros(length(defs))
   for k in 0..length(moves) {
     let d = defs[k] else { break }
@@ -225,13 +232,13 @@ positional fn receive(w: &Seats.Work, s: &Leaves.Work, defs: [Lir.Arg], places: 
 
 positional fn parameters(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
   let call = s.code.calls.get(i.call) else { return }
-  receive(&w, &s, s.code.defined(i), call.arguments.of(s.code.places.used()) else [], Seats.rbp, 16)
+  receive(&w, &s, s.code.defined(i), call.arguments.view(s.code.places.used()) else [], Seats.rbp, 16)
 }
 
 positional fn leave(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins, outside: bool) {
   let call = s.code.calls.get(i.call) else { return }
   let uses = s.code.used(i)
-  let places = call.results.of(s.code.places.used()) else []
+  let places = call.results.view(s.code.places.used()) else []
   let moves: &[Seats.Move] = s.room.zeros(length(uses))
   for k in 0..length(moves) {
     let u = uses[k] else { break }
@@ -250,7 +257,7 @@ positional fn leave(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins, outside: bool) 
 positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
   let call = s.code.calls.get(i.call) else { return }
   let uses = s.code.used(i)
-  let arguments = call.arguments.of(s.code.places.used()) else []
+  let arguments = call.arguments.view(s.code.places.used()) else []
   // The address to call is the last operand, and goes to r11 with the others.
   let has_pointer = length(uses) > length(arguments)
   let moves: &[Seats.Move] = s.room.zeros(length(uses))
@@ -279,7 +286,7 @@ positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
   let changed = Chips.row(s.chip).changed
   w.stays.called(changed)
   let defs = s.code.defined(i)
-  receive(&w, &s, defs, call.results.of(s.code.places.used()) else [], Seats.rsp, 0)
+  receive(&w, &s, defs, call.results.view(s.code.places.used()) else [], Seats.rsp, 0)
   // What a loop keeps in a register that the call changed is read again. That is a call that is rarely made.
   for r: u8 in 0..32 {
     if ((w.stays.kept & changed) >> r) & 1 == 0 { continue }
@@ -403,7 +410,14 @@ positional fn wait(w: &Seats.Work, homes: &Allot.Homes, at: u32, back: bool) {
 // Has the loop that begins at the instruction [n], if one does, keep values of the frame that it reads in registers
 // that nothing else has from its first instruction to its last, the ones first that it reads most. Each is read from
 // its slot once, in front of the loop.
-positional fn settle_in(w: &Seats.Work, s: &Leaves.Work, homes: &Allot.Homes, lives: &LiveRanges.Lives, n: u32, i: Lir.Ins) {
+positional fn settle_in(
+  w: &Seats.Work,
+  s: &Leaves.Work,
+  homes: &Allot.Homes,
+  lives: &LiveRanges.Lives,
+  n: u32,
+  i: Lir.Ins,
+) {
   if homes.slots == 0 or i.cold or not w.stays.is_entered(i.label) { return }
   let loop = first(for one in s.code.loops.used() where one.head == n) else { return }
   if length(w.costs) == 0 { w.costs = s.room.zeros(s.code.regs.count) }
@@ -591,13 +605,16 @@ positional fn finish(
       store(u32, place, past) else { continue }
       continue
     }
-    w.n.supply.push(&out.references, Emitted.Reference(
-      at = sat(p.at + p.field),
-      next = sat(p.at + p.size),
-      symbol = o.symbol,
-      past = o.past,
-      called = o.called,
-    ))
+    w.n.supply.push(
+      &out.references,
+      Emitted.Reference(
+        at = sat(p.at + p.field),
+        next = sat(p.at + p.size),
+        symbol = o.symbol,
+        past = o.past,
+        called = o.called,
+      ),
+    )
   }
   // What the last check for secrets is told of the frame. Where the buffers lie is told of every function: also one
   // that has no secret of its own is checked, if it calls some that has.
@@ -637,12 +654,10 @@ positional fn finish(
     let p = placed[k] else { break }
     if one.frame != 0 {
       let stands = Assembler.stands(one)
-      w.n.supply.push(&out.changes, Unwinding.Change(
-        at = sat(p.at + p.size),
-        from = p.at,
-        stands = stands,
-        ends = stands < Assembler.stood(one),
-      ))
+      w.n.supply.push(
+        &out.changes,
+        Unwinding.Change(at = sat(p.at + p.size), from = p.at, stands = stands, ends = stands < Assembler.stood(one)),
+      )
     }
     // What stands behind the return runs with the whole frame.
     if whole != 0 and one.what == .instruction and one.row == ret {

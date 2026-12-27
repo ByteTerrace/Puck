@@ -169,10 +169,9 @@ positional fn reach(w: &Work, step: Pir.Step) {
     } else {
       let strided = stride(&s, s.whole(i, kind), wrap(u64(each)))
       if made.index.what != .none {
-        made = Address(base = s.make(
-          Lir.Ins(op = .address, scale = made.scale, disp = made.disp),
-          [made.base, made.index],
-        ))
+        made = Address(
+          base = s.make(Lir.Ins(op = .address, scale = made.scale, disp = made.disp), [made.base, made.index]),
+        )
       }
       made.index = strided.index
       made.scale = strided.scale
@@ -292,7 +291,7 @@ positional fn test(w: &Work, value: u32, k: u32) -> Test {
 
 // The bits of lane [k] of the constant of [step], with its sign in all 16 bytes if it has one.
 positional fn constant_bits(w: &Work, step: Pir.Step, k: u32, kind: Kinds.Kind) -> u128 {
-  let all = step.extra.of(w.s.body.numbers) else []
+  let all = step.extra.view(w.s.body.numbers) else []
   var bits: u128 = all[k] else (all[0] else 0)
   let wide = 8 * min(max(kind.bytes(), 1), 16)
   if wide < 128 {
@@ -574,19 +573,10 @@ positional fn carry(w: &Work, step: Pir.Step) {
   let over = s.define(wrap(step.results.at + 1))
   let member: u8 = if step.op == .add_carry then 0 else if step.op == .subtract_borrow then 5 else 7
   let carried = if step.op == .multiply_carry then Lir.number(0) else s.leaf(reads[2] else 0, 0)
-  let ins = Lir.Ins(
-    op = .overflows,
-    size = Leaves.size_of(kind),
-    member = member,
-    signed = kind.is_signed(),
-  )
+  let ins = Lir.Ins(op = .overflows, size = Leaves.size_of(kind), member = member, signed = kind.is_signed())
   let low = word[0] else { return }
   let top = over[0] else { return }
-  s.put(ins, [low, top], [
-    s.leaf(reads[0] else 0, 0),
-    s.leaf(reads[1] else 0, 0),
-    carried
-  ])
+  s.put(ins, [low, top], [s.leaf(reads[0] else 0, 0), s.leaf(reads[1] else 0, 0), carried])
 }
 
 // Says of the last instruction what other threads see of its access.
@@ -635,12 +625,7 @@ positional fn atomic(w: &Work, step: Pir.Step) {
   // Of the three on bits, one that nobody reads needs no loop.
   let unread = (s.uses[value] else 0) == 0
   let loops = member >= 2 and member <= 4 and not unread
-  let ins = Lir.Ins(
-    op = .atomic,
-    size = Leaves.size_of(kind),
-    member = member,
-    number = if unread then 1 else 0,
-  )
+  let ins = Lir.Ins(op = .atomic, size = Leaves.size_of(kind), member = member, number = if unread then 1 else 0)
   let second = if member == 5 then s.leaf(reads[2] else 0, 0) else Lir.Arg()
   s.put(ins, out, [base, s.leaf(reads[1] else 0, 0), second])
 }
@@ -792,8 +777,14 @@ positional fn yield_of(w: &Work, number: u32) -> u32? {
 }
 
 // Goes on at the label [to] if the truth value [value] is [holds], and else right behind.
-positional fn jump_when(w: &Work, m: &Pir.Module, value: u32, holds: bool, to: u32, at: End) depth deepest
-    bound most_calls {
+positional fn jump_when(
+  w: &Work,
+  m: &Pir.Module,
+  value: u32,
+  holds: bool,
+  to: u32,
+  at: End,
+) depth deepest bound most_calls {
   let s = &w.s
   let made = w.by[value] else 0
   if made != 0 {
@@ -841,8 +832,7 @@ positional fn jump_when(w: &Work, m: &Pir.Module, value: u32, holds: bool, to: u
 }
 
 // The steps of the region [number] of a condition, and the jump by what it yields.
-positional fn way(w: &Work, m: &Pir.Module, number: u32, holds: bool, to: u32, at: End) depth deepest
-    bound most_calls {
+positional fn way(w: &Work, m: &Pir.Module, number: u32, holds: bool, to: u32, at: End) depth deepest bound most_calls {
   let own = w.s.body.regions[number] else { return }
   let last = w.yield_of(number) else { return }
   var k = own.first
@@ -865,7 +855,7 @@ positional fn branch(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth de
     let _ = s.define(wrap(step.results.at + k))
   }
   var inner = at
-  inner.targets = Spans.since(at = first, end = s.leaves.count)
+  inner.targets = Spans.between(at = first, end = s.leaves.count)
   let done = s.code.label()
   if step.other == 0 {
     w.jump_when(&m, c, false, done, at)
@@ -935,8 +925,8 @@ positional fn ways(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth deep
   let first = s.leaves.count
   for j in 0..step.results.count { let _ = s.define(wrap(step.results.at + j)) }
   var inner = at
-  inner.targets = Spans.since(at = first, end = s.leaves.count)
-  let list = step.extra.of(s.body.numbers) else []
+  inner.targets = Spans.between(at = first, end = s.leaves.count)
+  let list = step.extra.view(s.body.numbers) else []
   let done = s.code.label()
   // A label for each way. The last one takes what no number names, if it is the way for that.
   let labels = stack(Lists.List(u32))
@@ -1020,7 +1010,7 @@ positional fn repeat(w: &Work, m: &Pir.Module, step: Pir.Step) depth deepest bou
   at.gives = step.results
   let first = s.leaves.count
   s.room.push_all(&s.leaves, targets.used())
-  at.targets = Spans.since(at = first, end = s.leaves.count)
+  at.targets = Spans.between(at = first, end = s.leaves.count)
   // What leaving the loop gives is what it carries.
   for k in 0..step.results.count {
     let param = wrap(body.params.at + skip + k)
@@ -1046,7 +1036,7 @@ positional fn turn_over(w: &Work, m: &Pir.Module, step: Pir.Step, at: End) depth
   let from = stack(Lists.List(Lir.Arg))
   for k in 0..carried { s.room.push_all(&from, s.leaves_of(reads[k] else 0)) }
   let to = stack(Lists.List(Lir.Arg))
-  s.room.push_all(&to, at.targets.of(s.leaves.used()) else [])
+  s.room.push_all(&to, at.targets.view(s.leaves.used()) else [])
   var cond: Notes.Condition = .unequal
   var leaves = false
   let out = s.code.label()
@@ -1147,7 +1137,7 @@ positional fn hand_on(w: &Work, step: Pir.Step, at: End) {
   let from = stack(Lists.List(Lir.Arg))
   for v in s.body.reads(step) { s.room.push_all(&from, s.leaves_of(v)) }
   let to = stack(Lists.List(Lir.Arg))
-  s.room.push_all(&to, at.targets.of(s.leaves.used()) else [])
+  s.room.push_all(&to, at.targets.view(s.leaves.used()) else [])
   s.moves(to.used(), from.used())
 }
 
@@ -1188,8 +1178,8 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
     bits_and, bits_or {
       if (w.by[value] else 0) == 0 { w.operator(step) }
     }
-    add, subtract, multiply, divide, remainder, least, greatest, bits_xor, shift_left, shift_right,
-    rotate_left, rotate_right {
+    add, subtract, multiply, divide, remainder, least, greatest, bits_xor, shift_left, shift_right, rotate_left,
+        rotate_right {
       w.operator(step)
     }
     deposit, gather, checksum {
@@ -1266,16 +1256,16 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
     hash_values, rank, amount { s.refuse(.kind) }
     // What only a shader has (`spec/pir.md`).
     shade_root, shade_sine, shade_cosine, shade_angle, shade_power, shade_exponential, shade_fraction, shade_smoothstep,
-    shade_floor, shade_nearest, push, discard, shown, computed {
+        shade_floor, shade_nearest, push, discard, shown, computed {
       s.refuse(.shader)
     }
     // [IselLanes] has taken these, which only vectors have.
     table, lanes_equal, lanes_blend, lanes_sum, lanes_ones, lanes_bits, lanes_least, lanes_total, lanes_first,
-    lanes_which, lanes_pack, lanes_above, lanes_pairs, lanes_marks, lanes_lookup, lanes_squeeze, bytes_pack, lanes_and,
-    lanes_or, lanes_xor, lanes_upper, lanes_zeros, lanes_roots, lanes_reversed, lanes_bits_turned, lanes_widened,
-    lanes_widened_signed, lanes_narrowed, lanes_spread, sha_rounds, sha_first, sha_second, sha1_choose, sha1_parity,
-    sha1_majority, sha1_parity_late, sha1_next_e, sha1_msg1, sha1_msg2, aes_round, aes_last_round, aes_inverse_round,
-    aes_inverse_last_round, aes_key_words, aes_inverse_mix {
+        lanes_which, lanes_pack, lanes_above, lanes_pairs, lanes_marks, lanes_lookup, lanes_squeeze, bytes_pack,
+        lanes_and, lanes_or, lanes_xor, lanes_upper, lanes_zeros, lanes_roots, lanes_reversed, lanes_bits_turned,
+        lanes_widened, lanes_widened_signed, lanes_narrowed, lanes_spread, sha_rounds, sha_first, sha_second,
+        sha1_choose, sha1_parity, sha1_majority, sha1_parity_late, sha1_next_e, sha1_msg1, sha1_msg2, aes_round,
+        aes_last_round, aes_inverse_round, aes_inverse_last_round, aes_key_words, aes_inverse_mix {
       s.refuse(.kind)
     }
   }

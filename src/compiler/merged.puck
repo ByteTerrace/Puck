@@ -186,14 +186,14 @@ export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32, re
     made.takes = g.types(&m, one.takes)
     made.gives = g.types(&m, one.gives)
     made.params.at = g.to.params.count
-    for each in one.params.each(m.params.used()) {
+    for each in (one.params.view(m.params.used()) else []) {
       var param = each
       param.behind = n.shapes[each.behind] else 0
       param.hides = n.shapes[each.hides] else 0
       g.room.push(&g.to.params, param)
     }
     made.outcomes.at = g.to.outcomes.count
-    for each in one.outcomes.each(m.outcomes.used()) {
+    for each in (one.outcomes.view(m.outcomes.used()) else []) {
       var outcome = each
       outcome.hides = n.shapes[each.hides] else 0
       g.room.push(&g.to.outcomes, outcome)
@@ -210,7 +210,7 @@ export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32, re
     var made = one
     made.name = name
     let bytes = Spans.Span(at = one.at, count = sat(one.count * one.type.kind.bytes()))
-    made.at = g.room.put_all(&g.to.data, bytes.each(m.data.used())).at
+    made.at = g.room.put_all(&g.to.data, bytes.view(m.data.used()) else []).at
     g.room.push(&g.to.tables, made)
   }
   if first and g.stages { g.pushes(&m) }
@@ -234,7 +234,7 @@ positional fn pushes(g: &Merge, m: &Pir.Module) {
     var made = one
     made.name = g.symbol(Pir.text(of = &m, symbol = one.name))
     made.members.at = g.to.members.count
-    for each in one.members.each(m.members.used()) {
+    for each in (one.members.view(m.members.used()) else []) {
       var member = each
       member.name = g.symbol(Pir.text(of = &m, symbol = each.name))
       g.room.push(&g.to.members, member)
@@ -244,7 +244,7 @@ positional fn pushes(g: &Merge, m: &Pir.Module) {
 }
 
 positional fn types(g: &Merge, m: &Pir.Module, span: Spans.Span) -> Spans.Span {
-  return g.room.put_all(&g.to.types, span.each(m.types.used()))
+  return g.room.put_all(&g.to.types, span.view(m.types.used()) else [])
 }
 
 // The parts of a shape stand before it.
@@ -253,7 +253,7 @@ positional fn shape(g: &Merge, m: &Pir.Module, n: &Names, like: Pir.Shape) -> u3
   made.each = n.shapes[like.each] else 0
   made.many = n.shapes[like.many] else 0
   Emptied.empty(&g.parts, true)
-  for part in like.parts.each(m.parts.used()) {
+  for part in (like.parts.view(m.parts.used()) else []) {
     g.room.push(&g.parts, n.shapes[part] else 0)
   }
   let number = Pir.shape(of = &g.to, like = made, parts = g.parts.used(), from = &g.room.from) else {
@@ -296,14 +296,14 @@ positional fn function(g: &Merge, m: &Pir.Module, n: &Names, f: Pir.Function, fi
     g.room.push(&g.to.params, param)
   }
   made.params.count = f.params.count
-  for one in f.gives.each(m.outcomes.used()) {
+  for one in (f.gives.view(m.outcomes.used()) else []) {
     var outcome = one
     outcome.binding = g.binding(&m, one.binding)
     outcome.hides = n.shapes[one.hides] else 0
     g.room.push(&g.to.outcomes, outcome)
   }
   made.gives.count = f.gives.count
-  for one in f.takes.each(m.openings.used()) {
+  for one in (f.takes.view(m.openings.used()) else []) {
     let name = g.own(&m, one.name, first)
     let opening = Pir.Opening(
       name = name,
@@ -364,7 +364,7 @@ export positional fn put_named(c: &Edited.Code, m: &Pir.Module, body: &Pir.Body,
     c.room.push(&to, step.symbol)
   }
   if step.op == .call {
-    for one in step.extra.each(body.fillers) {
+    for one in (step.extra.view(body.fillers) else []) {
       if one.symbol != 0 { c.room.push(&to, one.symbol) }
     }
   }
