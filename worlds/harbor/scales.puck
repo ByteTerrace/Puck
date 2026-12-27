@@ -1,0 +1,132 @@
+/// Weighs all fish of the harbor, ten times a second. All worlds that are due get what they are given before any of
+/// them ticks, so this is what all books said at one instant, however many ships are under way.
+///
+/// - Each of the crew has what the sea gave them. Who still waits has all of it or lacks just what they asked for.
+/// - Each ship brought home what it and the bottles in it got, less what sank.
+/// - The sea has as many fish as it began with, less what it gave, and what came back.
+/// - All together are [Tide.all_fish]. `missing` says how many are not there.
+///
+/// [Findings] tells how many places were looked at, which is the first where two books differ, and in what.
+module Scales
+import Boats
+import Findings
+import Tide
+import Voyage
+
+input their_nets: [Tide.Net; Tide.nets_most]?
+input sea_book: Tide.Book?
+input in_sea: u32?
+input crew_told: [Boats.Rod; Boats.crew]?
+input their_ships: [Boats.Ship; Boats.ships_most]?
+input quay_book: Boats.Book?
+
+/// What can be wrong at a place, a bit for each.
+export flags Wrong: u32 {
+  none = 0
+  crew = 1         /// somebody has another number of fish than the sea gave them
+  ship = 2         /// a ship brought home another number than it got
+  sea = 4          /// the sea does not agree with itself
+  cellar = 8       /// a cellar had another number of fish in it than were put there
+  quay = 16        /// another number came into the sea than was thrown back
+}
+
+const seas_place: u32 = Tide.nets_most
+const cellars_place: u32 = Tide.nets_most + 1
+const quay_place: u32 = Tide.nets_most + 2
+/// How many places are looked at each time.
+export const places: u32 = Boats.crew + Boats.ships_most + 3
+
+/// What the scales say.
+export struct Reading {
+  missing: i32 = 0         /// fish that nobody has, or that are there twice if it is below 0
+  since: u32 = 0           /// the tick of the scales since when that is so
+  looked: u32 = 0          /// places whose books were compared, which are [places]
+  wrong: u32 = 0           /// those of them that do not agree
+  first: u32 = Findings.nowhere    /// the first of these, a place as in [Tide.haul]
+  kinds: Wrong = .none      /// what is wrong there
+  out: u32 = 0             /// fish on ships that are under way
+}
+
+export state {
+  now: Reading
+  looks: u32 = 0
+  blind: u32 = 0           // ticks in which a world had nothing to show
+  worst: i32 = 0           // the most that were missing at a time
+  tipped: u32 = 0          // how many looks found something missing
+  first_wrong: Reading     // the first look that found that
+  most_out: u32 = 0        // the most ships that were under way at a time
+  is_wrong: u32 = 0        // how many looks found a place where two books differ
+}
+
+// How many fish the ship [nth] and the bottles in it have from the sea.
+fn caught_by(nets: [Tide.Net; Tide.nets_most], ship: Boats.Ship, nth: u32 in 0..Boats.ships_most) -> u32 {
+  var all: u32 = 0
+  for deep in 0..Voyage.deepest {
+    let net = nets[min(Boats.place_of(ship = nth) + deep, Tide.nets_most - 1)]
+    if net.trip == ship.trip { wrap(all += wrap(net.given - net.back)) }
+  }
+  return all
+}
+
+tick {
+  let nets = their_nets else { sat(blind += 1) return }
+  let sea = sea_book else { sat(blind += 1) return }
+  let fish = in_sea else { sat(blind += 1) return }
+  let told = crew_told else { sat(blind += 1) return }
+  let ships = their_ships else { sat(blind += 1) return }
+  let quay = quay_book else { sat(blind += 1) return }
+  var verdict = Findings.unseen
+  // Fish that a question or an answer carries.
+  var carried: u32 = 0
+  for k in 0..Boats.crew {
+    let way: u32 = wrap(nets[k].given - told[k].got)
+    wrap(carried += way)
+    let kinds: Wrong = if way == 0 or way == told[k].asked or (way < told[k].asked and sea.short != 0) then .none
+        else .crew
+    verdict = Findings.seen(verdict, k, u32(kinds))
+  }
+  var out: u32 = 0
+  for nth in 0..Boats.ships_most {
+    let has = caught_by(nets = nets, ship = ships[nth], nth = nth)
+    if ships[nth].is_out { wrap(out += has) }
+    let kinds: Wrong = if ships[nth].is_out or has == ships[nth].brought then .none else .ship
+    verdict = Findings.seen(verdict, Boats.place_of(ship = nth), u32(kinds))
+  }
+  most_out = max(most_out, count(for one in ships where one.is_out))
+  let should: u32 = wrap(Tide.all_fish - sea.given - sea.strange + sea.back)
+  verdict = Findings.seen(verdict, seas_place, u32(if fish == should then Wrong.none else Wrong.sea))
+  verdict = Findings.seen(verdict, cellars_place, u32(if quay.false_cellars == 0 then Wrong.none else Wrong.cellar))
+  // What was thrown back and has not reached the sea.
+  let flying: u32 = wrap(quay.freed + sea.sunk - sea.back)
+  let is_quay_right = flying == 0 or flying == quay.freeing
+  verdict = Findings.seen(verdict, quay_place, u32(if is_quay_right then Wrong.none else Wrong.quay))
+  let all: u32 = wrap(fish + carried + out + quay.hold + quay.stored + flying)
+  let missing = i32(clamp(i64(Tide.all_fish) - i64(all), -9999, 9999))
+  sat(looks += 1)
+  if missing != now.missing { now.since = looks }
+  now.missing = missing
+  now.looked = verdict.x
+  now.wrong = verdict.y
+  now.first = verdict.z
+  now.kinds = Wrong(verdict.w)
+  now.out = out
+  if missing != 0 { sat(tipped += 1) }
+  if verdict.y != 0 {
+    if is_wrong == 0 { first_wrong = now }
+    sat(is_wrong += 1)
+  }
+  if abs(missing) > abs(worst) { worst = missing }
+}
+
+world scales {
+  rate 10
+  port nets from tide.nets
+  port sea from tide.book
+  port fish from tide.fish
+  port told from boats.told
+  port ships from boats.ships
+  port quay from boats.book
+  Scales(their_nets = nets, sea_book = sea, in_sea = fish, crew_told = told, their_ships = ships, quay_book = quay)
+  export now = Scales.now
+  budget { cpu 256 KiB, gpu 1 MiB }
+}
