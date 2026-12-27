@@ -339,7 +339,7 @@ its place in XInput or in the browser. The keyboard, the mouse and the screen ar
 | 7 window | `1` size; `2` close; `3` it may not come back, so save now; `4` it has lost the keyboard, so let everything go | `width × 2^16 + height`; `0`; `1`; `0` |
 | 8 gamepad | its family ([`GamepadModels`](../src/std/input/gamepadmodels.puck)) | `1` it is there, `0` it has left |
 | 9 contact | number `0..5`, sort `6..9` (1 mouse, 2 finger, 3 pen, 4 right touchpad, 5 left one), phase `10..11` (begins, moves, ends, is taken away) | x low 16 and y high 16, in client pixels, or in 1/65,535 of a touchpad from its upper left corner on |
-| 10 force | that of the contact which comes next | up to 65,535 |
+| 10 force | that of the contact which comes next | up to 65,535, default 65,535 including the first contact |
 | 11 motion | `0..4` | ten numbers of 16 bits in pairs: the turn since the last one around x, y and z in 1/2^18 of a turn, the pull along each in 1/4,096 g, and the pose as a quaternion in 1/32,767. X goes to the right, y up, z to the player. |
 | 12 power | 0 unknown, 1 battery, 2 charging, 3 charged, 4 plugged in and not charging | percent |
 | 13 composing | `0` begins anew; else as text | the byte of the caret; a scalar of what an input method has not decided |

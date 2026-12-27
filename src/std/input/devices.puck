@@ -146,7 +146,7 @@ export struct Contact {
 }
 
 /// Contacts, and how hard the next one of the stream presses.
-export struct Contacts { all: [Contact; contacts_most] force: u16 }
+export struct Contacts { all: [Contact; contacts_most] force: u16? }
 
 /// The input of one player. The first one has the keyboard, the mouse and the screen too ([Keys]).
 export struct Slot {
@@ -575,8 +575,8 @@ positional fn touched(c: &Contacts, event: &Event) -> u32 in 0..contacts_most? {
       else event.value & 0xFFFF)
   let y = i32(if sort == .finger or sort == .pen or sort == .mouse then i32(Controls.upper(event.value))
       else (event.value >> 16) & 0xFFFF)
-  let force = c.force
-  c.force = 65535
+  let force = c.force else 65535
+  c.force = none
   if phase == .begin and own == none {
     let free = first(for i in 0..contacts_most where c.all[i].sort == .none) else { return none }
     c.all[free] = Contact(
@@ -624,7 +624,7 @@ positional fn admits(state: &Connected, player: u32 in 0..4, event: &Event) -> b
   }
   if count < contacts_most { return true }
   sat(slot.missed_touches += 1)
-  if event.device == 0 { state.keys.contacts.force = 65535 } else { slot.contacts.force = 65535 }
+  if event.device == 0 { state.keys.contacts.force = none } else { slot.contacts.force = none }
   return false
 }
 
@@ -657,7 +657,10 @@ positional fn touch(state: &Connected, event: &Event) {
     let to: fixed64x2 = (Controls.lower(event.value), Controls.upper(event.value))
     let is_mine = state.focus.press(id = id, down = phase == 0, window = state.size_of(), point = to)
     state.renew()
-    if is_mine { return }
+    if is_mine {
+      keys.contacts.force = none
+      return
+    }
   }
   if not state.admits(0, &event) { return }
   let at = keys.contacts.touched(&event) else { return }
@@ -1594,4 +1597,12 @@ example {
   not t.takes()
   let pad = t.state.gamepad_of(player = 0, now = 32000, all = false)
   pad.buttons == .east and pad.pressed == .east
+}
+
+example {
+  let t = stack(Trial)
+  t.begins()
+  t.says(.contact, contact_code(sort = .finger, id = 0, phase = .begin), 0, 0, 0)
+  not t.takes()
+  t.state.keys.contacts.all[0].force == 65535
 }
