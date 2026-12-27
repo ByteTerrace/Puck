@@ -16,9 +16,10 @@
 /// dark the sheep glow, in a wave through the flock, and go home to the barn. The stones at the right pass are red
 /// while the way in is shut.
 ///
-/// The first sheep of the rustler stands there already when somebody comes into `east`, and holds the flock around it.
-/// For as long as none was found, whoever lays the hands down sees what the shepherd wants: the shadow of the shepherd
-/// throws the shadow of the crook at it, and a stone of the middle wall shines when that lands.
+/// The first sheep of the rustler stands there already when somebody comes into `east`, and holds those near it. Its
+/// place is open, so that a sharp eye finds it first. For as long as none was found, whoever lays the hands down sees
+/// what the shepherd wants: the shadow of the shepherd throws the shadow of the crook at it, and from there a light
+/// runs to a stone of the middle wall. So it does when one is found.
 ///
 /// While somebody plays in `east`, the rustler brings a sheep that is there twice every now and then, and so does
 /// `rustler.forge(count = 1)`. It leads others astray until the crook of a shepherd hits it, or `east.order(what =
@@ -357,7 +358,7 @@ fn greet(own: &State) {
       let it = one else { continue }
       let sheep = &own.flock[it.id] else { continue }
       if it.mark != mark { continue }
-      sheep.at = (6.4, 3.7)
+      sheep.at = (6.3, 6)
       sheep.pace = (-0.02, 0)
       sheep.came = 0
     }
@@ -911,7 +912,7 @@ example {
   dogs.wait_for(who = 0, seconds = 3)
   tick(own = &own, leftward = gates, rightward = gates, wanted = none, dogs = &dogs)
   let wish = own.wish
-  wish.is_there and wish.age == 1.5 and abs(wish.at.x - 6.4) < 0.1 and wish.at.y == 3.7
+  wish.is_there and wish.age == 1.5 and abs(wish.at.x - 6.3) < 0.1 and wish.at.y == 6
   dogs.put(who = 0, at = (4, 5), hit = wish.at)
   dogs.wait_for(who = 0, seconds = 3)
   for _ in 0..3 {
@@ -1247,9 +1248,13 @@ pass stones: graphics(screen, depth) {
     let from_middle = place - Basin.sat_floor(count / 2)
     let rank = abs(from_middle) * 2 - (if from_middle > 0 then 1 else 0)
     var is_shining = false
+    // The light of the last one that was found is on its way for half a second, and its stone turns when that is there.
+    let light = Basin.light_at(float32(latest(burst.left)) / 60)
+    let found = float32(min(latest(book.struck), 100)) - (if light > 0 and light < 2 then 1 else 0)
     if is_ours and rank == 0 and latest(wish.is_there) {
-      is_shining = Basin.wish_at(float32(latest(wish.age))).z > 0
+      is_shining = Basin.wish_at(float32(latest(wish.age))).w == 2
     }
+    if is_ours and light == 2 and rank == found - 1 { is_shining = true }
     let half: float32x3 = if nth == 0 then (long / 2, 0.055, r.tall * 0.42)
         else (
           long / count * (0.4 + more * 0.07),
@@ -1274,7 +1279,7 @@ pass stones: graphics(screen, depth) {
         else Basin.mix(Basin.stone * 0.42, Basin.rock_shade, 0.35 + luck * 0.3)
     if nth == 0 { paint = Paints.ink }
     // A stone of the middle wall turns to brass for each double that was found, from the middle on to both sides.
-    if is_ours and rank < float32(min(latest(book.struck), 100)) { paint = Paints.brass }
+    if is_ours and rank < found { paint = Paints.brass }
     // And one shines for a moment when the wish of the shepherd comes true in the shadows.
     if is_shining { paint = Paints.brass }
     if is_wanted and k >= 4 and k < 6 and is_cap { paint = Basin.vermilion }
@@ -1496,6 +1501,42 @@ pass wishes: graphics(screen, depth) {
     (if s.night > 0.5 then Basin.glow else Basin.seen(Basin.cast, s, deep.x, 0), 1)
   }
   draw 6, instances = 12
+}
+
+// The light that runs from a sheep that was found, or that the shepherd wishes to find, to its stone in the wall: chips
+// of brass paper in a high bow, the first one the largest.
+pass lights: graphics(screen, depth) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2) {
+    var from: float32x2 = (float32(latest(burst.at.x)), float32(latest(burst.at.y)))
+    var part = Basin.light_at(float32(latest(burst.left)) / 60)
+    var rank = float32(min(latest(book.struck), 100)) - 1
+    if part == 0 and latest(wish.is_there) {
+      from = (float32(latest(wish.at.x)), float32(latest(wish.at.y)))
+      part = Basin.wish_at(float32(latest(wish.age))).w
+      rank = 0
+    }
+    let on = part - float32(u32(n)) * 0.045
+    if part <= 0 or part >= 2 or on < 0 { return (Basin.none_at, (0, 0)) }
+    let v = Basin.view_of(shared[0], shared[1], screen_size)
+    let r = Basin.run_at(Basin.rims)
+    // The stones turn from the middle on to both sides, and one is this long.
+    let beside = Basin.sat_floor((rank + 1) / 2) * (if fract(rank / 2) > 0.1 then 1 else -1) * 0.23
+    let to = (r.from + r.to) / 2 + Basin.unit2(r.to - r.from) * beside
+    let there = from + (to - from) * on
+    let end = Basin.corner(u32(i))
+    let high = Highland.height(there, shared[1].w) + 0.16 + 2.2 * on * (1 - on)
+    // As large far away as it is near, since that is where the eye has to follow it.
+    let wide = 0.024 * Cameras.project(v, (there, high)).w * (1 - float32(u32(n)) / 11)
+    let p = Cameras.project(v, (there + v.right * end.x * wide, high + (end.y - 0.5) * 2 * wide))
+    (p, (end.x, end.y * 2 - 1))
+  }
+  fragment(p: float32x2) -> color0 {
+    // A square of paper on its corner, with an edge of ink.
+    let off = abs(p.x) + abs(p.y)
+    if off > 1 { discard }
+    (if off > 0.72 then Paints.ink else Paints.brass, 1)
+  }
+  draw 6, instances = 9
 }
 
 // What is left of a double: the scraps of its paper. They fly up, turn and come down.
