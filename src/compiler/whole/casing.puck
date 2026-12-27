@@ -19,6 +19,7 @@ import Hosting
 import JsonRooms
 import Lists
 import Making
+import Measuring
 import Os
 import Paths
 import Said
@@ -182,6 +183,15 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
   Worldmaking.close(&w)
   let edits = stack(Lists.List(Edit))
   put_edits(&m, first.path, h.program.told.used(), &edits)
+  if to.went and order.by == .measure {
+    let again = stack(Making.Making)
+    if not Making.open(&again, &m.system) { return no_memory() }
+    for one in sources { Examining.add(&m, &again, one.path, one.text, one.is_asked) }
+    Measuring.refuses(&m, &again)
+    put_all(&m, &again.program, &to)
+    put_edits(&m, first.path, again.program.told.used(), &edits)
+    Making.close(&again)
+  }
   if to.went and order.by == .compose { compose(&m, sources, order, &to, &edits) }
   to.mended = with(&m, first.text, edits.used(), .placeholder)
   Making.close(&h)

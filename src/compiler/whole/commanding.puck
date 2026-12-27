@@ -8,8 +8,11 @@ import Checkouts
 import CommandLine
 import Expounding
 import Forwarding
+import Fitting
+import Judging
 import Lists
 import McpServing
+import Measuring
 import Os
 import Performing
 import Reviewing
@@ -71,6 +74,11 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "page" { return WebPages.page(&m, rest) }
   if word == "why" { return Why.why(&m, rest) }
   if word == "profile" { return Profiling.profile(&m, rest) }
+  if word == "measure" {
+    if any(for one in rest { one.text == CommandLine.opt_judge.word }) { return Judging.judge(&m, rest) }
+    if any(for one in rest { one.text == CommandLine.opt_fit.word }) { return Fitting.fit(&m, rest) }
+    return Measuring.measure(&m, rest)
+  }
   if word == "mcp" { return McpServing.serve(&m, rest) }
   if word == "cache" { return CacheFiles.cache(&m, rest) }
   if word == "worktree" { return Worktrees.worktree(&m, rest) }

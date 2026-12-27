@@ -26,6 +26,7 @@ const has: [Has] = [
   ("seed", "--make"),
   ("mcp", "--tool-timeout"),
   ("replay", "--out-file"),
+  ("measure", "--compare-function --isa --tsc --fit-l1 --layouts --random-seed --budget --json --table --judge --compare-runs --share --fit --of --by --name"),
   ("profile", "--seconds --code --function --json --out --fresh --headless --ticks --seed --frames --platform --isa --data --text --network --find --split-screen --record --verify-replay --replay --export --console --paused --no-gamepads"),
   ("why", "--tick --seed --deeper --compare-seed --compare-path --compare-run --replay --world --out --data --text"),
   ("page", "--out --serve --serve-existing --port --network"),
