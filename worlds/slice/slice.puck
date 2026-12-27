@@ -405,7 +405,8 @@ fn settle(own: &State) {
   for i in 0..own.count {
     let piece = &own.pieces[i]
     let goal: fixed64x2 = (piece.pane.middle.x * own.spread, piece.pane.middle.y * own.spread)
-    piece.at = if is_last then goal else piece.at + (goal - piece.at) * 0.12
+    let next = if is_last then goal else piece.at + (goal - piece.at) * 0.12
+    piece.at = (fixed64(clamp(round(next.x), -units, units)), fixed64(clamp(round(next.y), -units, units)))
   }
 }
 
@@ -542,6 +543,21 @@ example {
   own.lines_drawn == 34
 }
 
+// A stroke at the visible edge of a moving pane reaches it. One unit inside does not.
+example {
+  let own = stack(State)
+  own.shares = 4
+  own.cut_all(from = (0, -units), to = (0, units))
+  own.go_on()
+  own.settle()
+  let x = i32(clamp(floor(own.pieces[1].at.x), 0, units))
+  x > 1 and own.pieces[1].at.x == fixed64(x)
+  own.cut_all(from = (x + 1, 0), to = (units, 0))
+  own.count == 2
+  own.cut_all(from = (x, 0), to = (units, 0))
+  own.count == 3
+}
+
 // ---- Hands on the world
 
 const askers: u32 = 4
@@ -664,10 +680,8 @@ pass panes: graphics(screen, clear = (0.03, 0.035, 0.06, 1)) {
         else if k == 1 then (0, if turn == 0 then 0 else 30000, last)
         else (0, first, if turn + 3 == corners then 0 else 30000)
     let corner_at = if k == 0 then a else if k == 1 then b else c
-    // A pane that is new in this tick had another one's place in the tick before.
-    let is_new = latest(pieces[n].born) == latest(ticks)
-    let here: float32x2 = (float32(latest(pieces[n].at.x)), float32(latest(pieces[n].at.y)))
-    let moved = if is_new then here else shown(pieces[n].at)
+    // The next stroke tests this snapshot. Interpolation would show a different edge to the player.
+    let moved: float32x2 = (float32(latest(pieces[n].at.x)), float32(latest(pieces[n].at.y)))
     let share = float32(latest(pieces[n].pane.twice)) * float32(latest(shares)) / float32(1207959552)
     let is_fair = share > 0.85 and share < 1.15
     let glass = hue(turns = float32((latest(pieces[n].stroke) % 32) * 7 % 32) / 32 + float32(n % 5) * 0.03) * 0.75
@@ -710,7 +724,7 @@ pass lines: graphics(screen, blend = over) {
 // The cursor of whoever plays with a stick.
 pass draw: graphics(screen) {
   vertex(i: vertex_index) -> position {
-    (corner(i) * 0.05 + shown(pos), 0, 1)
+    (corner(i) * 0.05 + (float32(latest(pos.x)), float32(latest(pos.y))), 0, 1)
   }
   fragment -> color0 { (1, 0.6, 0.1, 1) }
   draw 3
