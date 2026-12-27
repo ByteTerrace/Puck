@@ -1,0 +1,158 @@
+# Four plain pads, all 32 buttons each. Twelve live touches and a full 64 bytes per tick.
+world gloves
+seed 7
+1 size 1280 720
+1 key tab
+1 gamepad 1
+1 gamepad 2
+1 gamepad 3
+1 gamepad 4
+2 touch 0 down 80 160
+2 touch 1 down 180 160
+2 touch 2 down 280 160
+2 touch 3 down 380 160
+2 touch 4 down 480 160
+2 touch 5 down 580 160
+2 touch 6 down 680 160
+2 touch 7 down 780 160
+2 touch 8 down 880 160
+2 touch 9 down 980 160
+2 touch 10 down 1080 160
+2 touch 11 down 1180 160
+2+1000 press 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+2+1000 press 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+2+1000 press 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+2+1000 press 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+2+2000 text 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+2+14000 release 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+2+14000 release 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+2+14000 release 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+2+14000 release 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+3 touch 0 move 80 240
+3 touch 1 move 180 240
+3 touch 2 move 280 240
+3 touch 3 move 380 240
+3 touch 4 move 480 240
+3 touch 5 move 580 240
+3 touch 6 move 680 240
+3 touch 7 move 780 240
+3 touch 8 move 880 240
+3 touch 9 move 980 240
+3 touch 10 move 1080 240
+3 touch 11 move 1180 240
+3 touch 12 down 100 100
+3+1000 press 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+3+1000 press 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+3+1000 press 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+3+1000 press 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+3+2000 text 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+3+14000 release 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+3+14000 release 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+3+14000 release 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+3+14000 release 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4 touch 0 move 80 320
+4 touch 1 move 180 320
+4 touch 2 move 280 320
+4 touch 3 move 380 320
+4 touch 4 move 480 320
+4 touch 5 move 580 320
+4 touch 6 move 680 320
+4 touch 7 move 780 320
+4 touch 8 move 880 320
+4 touch 9 move 980 320
+4 touch 10 move 1080 320
+4 touch 11 move 1180 320
+4+1000 press 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+1000 press 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+1000 press 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+1000 press 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+2000 text 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+# Three cycles fill even the 128 binding changes.
+4+4000 release 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+4000 release 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+4000 release 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+4000 release 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+5000 press 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+5000 press 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+5000 press 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+5000 press 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+7000 release 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+7000 release 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+7000 release 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+7000 release 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+8000 press 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+8000 press 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+8000 press 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+8000 press 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+14000 release 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+14000 release 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+14000 release 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+14000 release 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+4+15000 holds gloves a45eed32d02fc5a7559a49ad2673e78d
+5 touch 0 move 80 400
+5 touch 1 move 180 400
+5 touch 2 move 280 400
+5 touch 3 move 380 400
+5 touch 4 move 480 400
+5 touch 5 move 580 400
+5 touch 6 move 680 400
+5 touch 7 move 780 400
+5 touch 8 move 880 400
+5 touch 9 move 980 400
+5 touch 10 move 1080 400
+5 touch 11 move 1180 400
+5+1000 press 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+5+1000 press 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+5+1000 press 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+5+1000 press 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+5+2000 text 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+5+14000 release 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+5+14000 release 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+5+14000 release 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+5+14000 release 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+6 touch 0 move 80 480
+6 touch 1 move 180 480
+6 touch 2 move 280 480
+6 touch 3 move 380 480
+6 touch 4 move 480 480
+6 touch 5 move 580 480
+6 touch 6 move 680 480
+6 touch 7 move 780 480
+6 touch 8 move 880 480
+6 touch 9 move 980 480
+6 touch 10 move 1080 480
+6 touch 11 move 1180 480
+6+1000 press 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+6+1000 press 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+6+1000 press 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+6+1000 press 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+6+2000 text 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+6+14000 release 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+6+14000 release 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+6+14000 release 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+6+14000 release 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+7 touch 0 up 80 560
+7 touch 1 up 180 560
+7 touch 2 up 280 560
+7 touch 3 up 380 560
+7 touch 4 up 480 560
+7 touch 5 up 580 560
+7 touch 6 up 680 560
+7 touch 7 up 780 560
+7 touch 8 up 880 560
+7 touch 9 up 980 560
+7 touch 10 up 1080 560
+7 touch 11 up 1180 560
+7+1000 press 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+7+1000 press 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+7+1000 press 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+7+1000 press 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+7+2000 text 0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF
+7+14000 release 1 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+7+14000 release 2 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+7+14000 release 3 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+7+14000 release 4 south east capture north west mute left_shoulder right_shoulder left_trigger right_trigger back start guide left_stick.press right_stick.press quick up down left right left_paddle right_paddle left_paddle_low right_paddle_low left_function right_function touchpad.press touchpad_left.press left_stick.touch right_stick.touch left_grip.touch right_grip.touch
+8 key backspace
+9 holds gloves 540f02ff89b21249fefe0d9d7812a5a5
+256 holds gloves 2940a90f1dd7e53e2ff401bb37514f68
+256 end

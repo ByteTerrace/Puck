@@ -1,0 +1,43 @@
+# A four-byte scalar over the report boundary, a correction, and four beats on the same platen.
+world gloves
+seed 7
+1 size 1280 720
+1 gamepad 1
+1 gamepad 2
+1 gamepad 3
+1 gamepad 4
+1 key tab
+2 text 123456789012345678901234567890123456789012345678901234567890123
+3 text 🐟é
+4 key backspace
+5 holds gloves 48bd266626a91e39cf92701e21be61c1
+6 text 海
+7 compose café
+8 key tab
+10 text nobody is writing
+15 press 2 south
+15+1000 leave 2
+15+2000 gamepad 2
+16 holds gloves 31136d05b3edca6f9f117f8c56500d8c
+20 touch 1 down 100 200
+21 touch 1 up 100 200
+21+1 touch 1 down 110 210
+22 leave 1
+22+1 gamepad 1
+22+2 touch 1 move 500 400
+23 blur
+36 press 1 south
+36+4000 press 2 east
+36+8333 press 3 north
+36+15000 press 4 west
+37 release 1 south
+37 release 2 east
+37 release 3 north
+37 release 4 west
+38 holds gloves dfaa27b5dd9d6ac085eb9f16392f72d1
+96 press 1 south north west left_shoulder right_shoulder back left right
+96+8333 press 1 east
+97 release 1 south north west left_shoulder right_shoulder back left right east
+100 holds gloves f429be3f6cdc6965e143f98d99682138
+420 holds gloves 7d150544a686dfed20576fa5c30498dd
+420 end
