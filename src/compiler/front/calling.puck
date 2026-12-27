@@ -289,7 +289,10 @@ export positional fn members_given(
 
 /// Whether the member [part] has a value where nobody gives it one.
 export positional fn begins(c: &Checking.Checking, part: Types.Part) -> bool {
-  return part.start != 0 or part.by != 0 or c.row(part.type).traits & .begins != .none
+  let traits = c.row(part.type).traits
+  // What is built where it lies begins there as its type says.
+  let begins_there = traits & .in_place != .none and traits & .can_start != .none
+  return part.start != 0 or part.by != 0 or traits & .begins != .none or begins_there
 }
 
 // ---- Whether the order counts
@@ -1548,6 +1551,11 @@ export positional fn makes(c: &Checking.Checking, node: u32) -> u32 {
   // `Seat(p)` is what lies at an address.
   let is_there = c.count(args) == 1 and not is_named_argument(&c, c.first(args)) and is.marks & .positional == .none
   return if is.form == .record and not is_there then own.type else 0
+}
+
+/// Whether [node] is a population, by its look.
+export positional fn is_population(c: &Checking.Checking, node: u32) -> bool {
+  return c.row(inner(&c, hint(&c, node))).is.form == .population
 }
 
 /// What an expression says of its type where all in it are numbers: nothing of that sort, that it is known without one,

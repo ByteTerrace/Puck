@@ -21,6 +21,7 @@ export positional fn begin(c: &Checking.Checking, at: u32, f: Modules.Function) 
   c.is_constant = false
   c.function = at
   c.untils.clear()
+  c.makings.clear()
   c.homes.clear()
   c.plays = f.role == .tick or f.role == .begin or f.role == .script or f.role == .migrate
   c.draws = f.role == .tick or f.role == .begin or f.role == .script

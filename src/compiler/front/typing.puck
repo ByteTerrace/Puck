@@ -430,10 +430,11 @@ positional fn lends(c: &Checking.Checking, type: u32, node: u32) -> bool {
   return false
 }
 
-/// The type of a parameter that is written as [type]: a struct with an array is handed over by its place, to be read.
+/// The type of a parameter that is written as [type]: a struct with an array, or a population, is handed over by its
+/// place, to be read.
 export positional fn in_place(c: &Checking.Checking, type: u32) -> u32 {
   let row = c.row(type)
-  if row.is.form == .record and row.traits & .in_place != .none {
+  if (row.is.form == .record or row.is.form == .population) and row.traits & .in_place != .none {
     return c.typed(Types.Type(form = .reference, marks = .one, of = type))
   }
   return type

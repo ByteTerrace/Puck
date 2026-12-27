@@ -44,6 +44,7 @@ export enum Is {
   function      /// The function [Found.at], by its name.
   handed        /// The parameter [Found.at], which is a function.
   constant      /// The constant [Found.at], of which nothing was read yet.
+  made          /// A struct that lies nowhere yet and holds an array: its members are at [Checking.makings], [Found.at].
 }
 
 /// What an expression gives, and its type.
@@ -68,6 +69,9 @@ export struct Found {
 /// An argument of a call, or what stands for a member of a struct: where it is, what it gives, and that as its place has
 /// it. One that the source leaves out is [nowhere].
 export struct Taken { node: u32 = nowhere value: u32 = nowhere found: Found = Found() }
+
+/// A struct whose members are worked out, and which only a place can take: a value for each, or what fills an array.
+export struct Making { type: u32 = 0 taken: &[Taken] = [] }
 
 /// What the place of an expression asks of it.
 export struct Want {
@@ -160,6 +164,7 @@ export struct Checking {
   script: u32               /// The script that goes on, in [Modules.Module.scripts], or [nowhere].
   script_at: u32            /// The place of what the state has for that.
   untils: Lists.List(Until)
+  makings: Lists.List(Making)
   scopes: Lists.List(Scoped)
   rests: Lists.List(Stand)
   stays: Lists.List(Keep)

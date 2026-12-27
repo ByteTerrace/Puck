@@ -454,7 +454,7 @@ export positional fn arithmetic(
     )
     return c.broken()
   }
-  return whole(&c, op, a, b, node, y)
+  return whole(&c, op, a, b, node, y, yields)
 }
 
 // A number that two numbers without a type make.
@@ -535,6 +535,7 @@ positional fn whole(
   b: Checking.Found,
   node: u32,
   y: u32,
+  yields: u32,
 ) -> Checking.Found {
   if op == .shift_left or op == .shift_right { return shifted(&c, op, a, b, node, y) }
   let is_vector = lanes_of(&c, a.type) > 1 or lanes_of(&c, b.type) > 1
@@ -548,6 +549,10 @@ positional fn whole(
     type = if lanes_of(&c, one) != lanes_of(&c, other) then 0
         else if is_vector and kind_of(&c, one) != kind_of(&c, other) then 0
         else wider(&c, one, other)
+    // Two of which neither has all numbers of the other meet in the type of the place.
+    if type == 0 and lanes_of(&c, one) == 1 and lanes_of(&c, other) == 1 and kind_of(&c, yields).is_integer() {
+      type = bare(&c, spread(&c, yields, 1))
+    }
   }
   if type == 0 {
     apart(&c, a.type, b.type, node)

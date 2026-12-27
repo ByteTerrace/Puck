@@ -107,12 +107,22 @@ positional fn waiting(c: &Checking.Checking, node: u32) -> Checking.Found {
 /// The value that [node] gives: what lies in memory is read.
 export positional fn value(c: &Checking.Checking, node: u32, want: u32) -> Checking.Found {
   let found = expression(&c, node, want)
-  if found.is != .place { return found }
+  if found.is != .place and found.is != .made { return found }
   return read(&c, found, node)
 }
 
 // What lies at the place [found]. What holds an array stays there.
 positional fn read(c: &Checking.Checking, found: Checking.Found, node: u32) -> Checking.Found {
+  if found.is == .made {
+    c.tell(
+      .T011,
+      node,
+      "This struct needs a place to be built in\nhelp: Assign it directly to its destination.",
+      "",
+      "",
+    )
+    return c.broken()
+  }
   if found.is != .place { return found }
   if c.row(found.type).is.marks & .asks != .none {
     c.tell(
@@ -166,8 +176,13 @@ export positional fn placed(c: &Checking.Checking, node: u32, type: u32) -> u32 
 
 /// What a condition says: a truth value.
 export positional fn condition(c: &Checking.Checking, node: u32) -> u32 {
+  return condition_of(&c, value(&c, node, c.plain(.bool)), node)
+}
+
+// The same of [given], which [node] gives.
+positional fn condition_of(c: &Checking.Checking, given: Checking.Found, node: u32) -> u32 {
   let bool_type = c.plain(.bool)
-  let found = settled(&c, value(&c, node, bool_type), bool_type, node)
+  let found = read(&c, settled(&c, given, bool_type, node), node)
   if is_wrong(&c, found) { return nowhere }
   if found.is == .value and Operators.kind_of(&c, found.type) == .bool and Operators.lanes_of(&c, found.type) == 1 {
     return found.value
@@ -223,7 +238,7 @@ export positional fn settled(
 
 // Whether [node] is the word `none`.
 positional fn is_none(c: &Checking.Checking, node: u32) -> bool {
-  return c.kind(node) == .Name and c.word(node, 0) == "none"
+  return c.kind(node) == .Name and c.word(node, 0) == "none" and c.draft.find(c.name(node, 0)) == nowhere
 }
 
 // Whether what waits at [node] is a number, of which only the type is not known.
@@ -713,7 +728,7 @@ positional fn name(c: &Checking.Checking, node: u32) -> Checking.Found {
     let type = c.plain(.bool)
     return Operators.value(&c, c.draft.number(type, if text == "true" then 1 else 0), type)
   }
-  if text == "none" { return waiting(&c, node) }
+  if text == "none" and c.draft.find(c.name(node, 0)) == nowhere { return waiting(&c, node) }
   if text == "null" {
     let type = c.plain(.ptr)
     return Operators.value(&c, c.draft.number(type, 0), type)
@@ -1095,10 +1110,10 @@ positional fn shown(c: &Checking.Checking, found: Checking.Found, node: u32) -> 
       is_there = true,
     )
   }
+  if c.row(found.type).is.form != .view or (found.is != .place and found.is != .value) { return Shown() }
   let own = read(&c, found, node)
   if own.is != .value { return Shown() }
   let is = c.row(own.type).is
-  if is.form != .view { return Shown() }
   return Shown(
     address = d.atom(own.value, 0),
     count = count_in(&c, own.value),
@@ -1106,6 +1121,13 @@ positional fn shown(c: &Checking.Checking, found: Checking.Found, node: u32) -> 
     writes = is.marks & .writes != .none,
     is_there = true,
   )
+}
+
+// The place of the first element that [all] shows, also of an array.
+positional fn first_of(c: &Checking.Checking, all: Shown) -> u32 {
+  let d = &c.draft
+  let step = Core.Step(op = .element, type = d.place_type(all.of, all.writes))
+  return d.pure(step, stack([all.address, d.number(c.plain(.u64), 0)]))
 }
 
 /// The number that [node] gives as an index or an end, or [nowhere] if it is none, which is told.
@@ -1315,9 +1337,19 @@ positional fn binary(c: &Checking.Checking, node: u32, want: u32) -> Checking.Fo
   let x = c.first(node)
   let y = c.part(node, 1)
   if op.is_comparison() { return compared(&c, op, x, y, node) }
+  // Where one may be missing the sum is one that is there.
+  let due = if c.row(want).is.form == .maybe then c.row(want).is.of else want
+  if due != want { return binary_in(&c, node, op, x, y, due) }
+  return binary_in(&c, node, op, x, y, want)
+}
+
+// The sum [op] of [x] and [y] in [node], where a [want] is due.
+positional fn binary_in(c: &Checking.Checking, node: u32, op: Core.Op, x: u32, y: u32, want: u32) -> Checking.Found {
   // A place of `fixed64` says so to a product of a `unit64` and a bare number, and so does one that stands beside it.
   let beside_x = if is_formula_type(&c, want) then want else formula_in(&c, Calling.hint(&c, y))
-  var first = value(&c, x, beside_x)
+  // Whole numbers in a sum of sums meet in the type of the place too.
+  let is_sum = Operators.kind_of(&c, want).is_integer() and c.kind(Typing.ungrouped(&c, x)) == .Binary
+  var first = value(&c, x, if is_sum and op != .shift_left and op != .shift_right then want else beside_x)
   if first.is == .waiting and is_number_node(&c, first.node) {
     // It comes before what stands behind the sign, so the type of that is asked for by its look.
     let type = Calling.hint(&c, y)
@@ -1531,6 +1563,15 @@ positional fn side(c: &Checking.Checking, node: u32) -> Checking.Found {
 
 // Whether [node], which may be `none`, is that.
 positional fn is_missing(c: &Checking.Checking, op: Core.Op, node: u32, around: u32) -> Checking.Found {
+  // `flock[id] == none` asks whether the member lives.
+  let one = Typing.ungrouped(&c, node)
+  if c.kind(one) == .Element and (op == .equal or op == .unequal) and Calling.is_population(&c, c.first(one)) {
+    let people = expression(&c, c.first(one), 0)
+    let id = if people.is == .place then placed(&c, c.part(one, 1), Typing.names_of(&c, people.type)) else nowhere
+    if id == nowhere { return c.broken() }
+    let is_there = People.lives(&c, people, id, node)
+    return truth(&c, if op == .unequal then is_there else opposite(&c, is_there))
+  }
   let found = value(&c, node, 0)
   if found.is == .broken { return found }
   let names = found.is == .value and c.row(found.type).is.marks & .names != .none
@@ -2138,7 +2179,8 @@ positional fn name_it(
   // Something in memory goes by where it lies, if the source asks for that or if no value of it can be made.
   let is_borrowed = c.kind(part) == .Unary and c.own(part) == "&"
   let is_made = own.is == .place and own.is_made
-  if own.is == .place and (is_borrowed or is_made or c.row(own.type).is.form == .population) {
+  let stays = own.is == .place and c.row(own.type).is.form != .array and c.row(own.type).traits & .in_place != .none
+  if own.is == .place and (is_borrowed or is_made or stays) {
     if changes {
       c.tell(
         .T026,
@@ -2151,7 +2193,8 @@ positional fn name_it(
     local.stands = .place
     local.type = own.type
     local.value = own.value
-    local.writes = own.writes
+    // Without a `&` it is only read, as the value that it stands for would be.
+    local.writes = own.writes and (is_borrowed or is_made)
     local.changes = false
     let _ = declare(&c, local, token)
     return
@@ -2436,20 +2479,10 @@ positional fn write(c: &Checking.Checking, to: Checking.Found, from: u32, node: 
     Stirring.stirred(&c, to.value, to.type)
     return
   }
-  let inner = Typing.ungrouped(&c, from)
-  // `camps[i] = Camp(gold = 9)` has it begin anew there.
-  if c.kind(inner) == .Invoke and is.form == .record and Calling.makes(&c, inner) == to.type {
-    if made_in(&c, inner, to) { Stirring.stirred(&c, to.value, to.type) }
-    return
-  }
-  let found = expression(&c, from, if is.form == .array then is.of else to.type)
-  if found.is == .broken { return }
-  if is.form == .array { array_from(&c, to, found, from) } else if found.is == .place and found.type == to.type {
-    let _ = d.put(Core.Step(op = .copy, type = to.type), stack([to.value, found.value]))
-    Stirring.stirred(&c, to.value, to.type)
-  } else {
-    Operators.mismatch(&c, found, to.type, from)
-  }
+  // `camps[i] = Camp(gold = 9)` has it begin anew there. The values are worked out before the first is written.
+  let found = expression(&c, from, if is.form == .array then cell_of(&c, to.type) else to.type)
+  fill(&c, to, found, from)
+  if found.is != .broken { Stirring.stirred(&c, to.value, to.type) }
 }
 
 // Fills the array at [to] with what [found] is: as many elements, or one number for all.
@@ -2810,7 +2843,7 @@ struct Limit { count: u32 = 0 is_free: bool = false other: u32 = nowhere is_ther
 
 // The `bound` of a loop, which stands at [node], and its `else` at [other].
 positional fn limit(c: &Checking.Checking, node: u32, other: u32) -> Limit {
-  if node == nowhere { return Limit() }
+  if node == nowhere or c.kind(node) == .Missing { return Limit() }
   if c.kind(node) == .Name and c.word(node, 0) == "unbounded" { return Limit(is_free = true, is_there = true) }
   let made = Typing.constant(&c, node, .u32) else Typing.Constant()
   if made.is_broken { return Limit(count = 1, is_there = true) }
@@ -3599,7 +3632,9 @@ positional fn numbered_arm(
 positional fn alone(c: &Checking.Checking, node: u32) {
   let part = c.first(node)
   if c.is_test {
-    let asked = condition(&c, part)
+    let found = expression(&c, part, c.plain(.bool))
+    if found.is == .nothing { return }
+    let asked = condition_of(&c, found, part)
     if asked != nowhere { Testing.holds(&c, node, asked) }
     return
   }
@@ -4304,15 +4339,10 @@ positional fn at_address(c: &Checking.Checking, node: u32, type: u32, one: u32) 
 positional fn record(c: &Checking.Checking, node: u32, args: u32, type: u32) -> Checking.Found {
   let d = &c.draft
   if c.row(type).traits & .in_place != .none {
-    c.tell(
-      .T011,
-      node,
-      "This struct needs a place to be built in\nhelp: Assign it directly to its destination.",
-      "",
-      "",
-    )
-    all_of(&c, args)
-    return c.broken()
+    let making = Checking.Making(type = type, taken = Calling.room(&c, length(c.parts(type))))
+    if not members_of(&c, node, args, type, making.taken) { return c.broken() }
+    c.work.push(&c.makings, making)
+    return Checking.Found(is = .made, type = type, at = sat(c.makings.count - 1), node = node)
   }
   let parts = c.parts(type)
   let taken = Calling.room(&c, length(parts))
@@ -4360,18 +4390,8 @@ positional fn record(c: &Checking.Checking, node: u32, args: u32, type: u32) -> 
   return Operators.value(&c, at, made_type)
 }
 
-// Has the struct at the place [to] begin with what the call [node] says of its members, as `Camp(gold = 9)` does.
-positional fn made_in(c: &Checking.Checking, node: u32, to: Checking.Found) -> bool {
-  let taken = Calling.room(&c, length(c.parts(to.type)))
-  // The values are worked out before the first is written.
-  if not members_of(&c, node, to.type, taken) { return false }
-  put_members(&c, to, taken)
-  return true
-}
-
-// Works out the members of the struct [type] that the call [node] names: a value for each, or what fills an array.
-positional fn members_of(c: &Checking.Checking, node: u32, type: u32, taken: &[Checking.Taken]) -> bool {
-  let args = c.part(node, 1)
+// Works out the members of the struct [type] that [args] gives: a value for each, or what fills an array.
+positional fn members_of(c: &Checking.Checking, node: u32, args: u32, type: u32, taken: &[Checking.Taken]) -> bool {
   let parts = c.parts(type)
   if not Calling.members_given(&c, node, args, type, taken) {
     all_of(&c, args)
@@ -4382,7 +4402,8 @@ positional fn members_of(c: &Checking.Checking, node: u32, type: u32, taken: &[C
     let part = parts[nth] else { break }
     let one = &taken[nth] else { break }
     if c.row(part.type).traits & .in_place != .none {
-      one.found = expression(&c, one.node, 0)
+      let is = c.row(part.type).is
+      one.found = expression(&c, one.node, if is.form == .array then cell_of(&c, part.type) else part.type)
       if one.found.is == .broken { is_right = false }
       continue
     }
@@ -4392,23 +4413,72 @@ positional fn members_of(c: &Checking.Checking, node: u32, type: u32, taken: &[C
   return is_right
 }
 
-positional fn put_members(c: &Checking.Checking, to: Checking.Found, taken: [Checking.Taken]) {
+// The type of what an array of arrays has in the end.
+positional fn cell_of(c: &Checking.Checking, type: u32) -> u32 {
+  var of = type
+  while c.row(of).is.form == .array bound Checking.most_nested { of = c.row(of).is.of }
+  return of
+}
+
+// Has the struct at the place [to] begin as [found] says, whose members are worked out.
+positional fn put_made(
+  c: &Checking.Checking,
+  to: Checking.Found,
+  found: Checking.Found,
+) depth most_deep bound greatest(u32) {
+  let making = c.makings.get(found.at) else { return }
   let d = &c.draft
   let parts = c.parts(to.type)
   let _ = d.put(Core.Step(op = .begin, type = to.type), stack([to.value]))
   for k in 0..length(parts) {
-    let one = taken[k] else { break }
+    let one = making.taken[k] else { break }
     if one.node == nowhere { continue }
-    let there = d.pure(
-      Core.Step(op = .member, type = d.place_type(parts[k].type, true), number = sat(u32(k))),
-      stack([to.value]),
-    )
-    if c.row(parts[k].type).traits & .in_place != .none {
-      array_from(&c, place(&c, there, parts[k].type, true), one.found, one.node)
+    let there = Stirring.member_of(&c, to, sat(u32(k)))
+    if c.row(parts[k].type).traits & .in_place == .none {
+      let _ = d.put(Core.Step(op = .store, type = parts[k].type), stack([there.value, one.value]))
     } else {
-      let _ = d.put(Core.Step(op = .store, type = parts[k].type), stack([there, one.value]))
+      fill(&c, there, one.found, one.node) else { return }
     }
   }
+  Stirring.stirred(&c, to.value, to.type)
+}
+
+// Puts [found], which [node] gives, into what lies at [to] and is never copied as a value: an array or a struct with one.
+positional fn fill(
+  c: &Checking.Checking,
+  to: Checking.Found,
+  found: Checking.Found,
+  node: u32,
+) depth most_deep bound greatest(u32) {
+  let d = &c.draft
+  let is = c.row(to.type).is
+  if found.is == .broken { return }
+  if is.form == .array and found.is != .made {
+    array_from(&c, to, found, node)
+    return
+  }
+  if is.form == .array {
+    // The same in each place.
+    let long = c.plain(.u64)
+    let ends = stack([d.number(long, 0), c.elements(to.type)])
+    let at = d.begin_loop(Core.Step(op = .loop, flags = .counts | .made, type = long, node = node), ends, long, [])
+    leave_unless(&c, at, Stirring.ask(&c, .less, d.counter(at), ends[1]), node)
+    let step = Core.Step(op = .element, type = d.place_type(is.of, true))
+    fill(&c, place(&c, d.pure(step, stack([to.value, d.counter(at)])), is.of, true), found, node) else { return }
+    d.again(at)
+    d.end()
+    let _ = d.close(at, [])
+    return
+  }
+  if found.is == .made and found.type == to.type {
+    put_made(&c, to, found) else { return }
+    return
+  }
+  if found.is == .place and found.type == to.type {
+    let _ = d.put(Core.Step(op = .copy, type = to.type), stack([to.value, found.value]))
+    return
+  }
+  Operators.mismatch(&c, found, to.type, node)
 }
 
 // The variant that [node] names behind its last dot, of the enum [type], with what [args] gives it if that is a node.
@@ -4565,9 +4635,19 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
     all_of(&c, args)
     return c.broken()
   }
-  let passes = own.passes and is_formula_type(&c, want)
+  let passes = (own.passes or own.does == .square) and is_formula_type(&c, want)
   for k in 0..length(taken) {
     let one_of = taken[k].node
+    if own.does == .look_up and k == 0 {
+      // The table lies where it is.
+      let table = expression(&c, one_of, 0)
+      let all = shown(&c, table, one_of)
+      let view = c.typed(Types.Type(form = .view, of = all.of))
+      taken[k].found = if table.is == .broken then table
+          else if not all.is_there then read(&c, table, one_of)
+          else Operators.value(&c, c.draft.make(view, stack([first_of(&c, all), all.count])), view)
+      continue
+    }
     taken[k].found = asked(&c, value(&c, one_of, if passes then want else 0), one_of)
   }
   // One that waits for a type has that of another one.
@@ -4616,6 +4696,12 @@ positional fn length_of(c: &Checking.Checking, node: u32, args: u32) -> Checking
   return c.broken()
 }
 
+// The type that [node] is where a value could stand too, also with what it takes in brackets, or 0.
+positional fn type_said(c: &Checking.Checking, node: u32) -> u32 {
+  let type = Typing.type_in(&c, node)
+  return if type != 0 or c.kind(node) != .Invoke then type else Rooms.type_to_make(&c, node)
+}
+
 // How many bytes a type or a value takes, or all that a view shows.
 positional fn size_of(c: &Checking.Checking, node: u32, args: u32) -> Checking.Found {
   if not Calling.has_count(&c, node, args, 1) { return c.broken() }
@@ -4623,7 +4709,7 @@ positional fn size_of(c: &Checking.Checking, node: u32, args: u32) -> Checking.F
   let long = c.plain(.u64)
   let one = c.first(c.first(args))
   let is_name = c.kind(one) == .Name and d.find(c.name(one, 0)) != nowhere
-  let type = if is_name then 0 else Typing.type_in(&c, one)
+  let type = if is_name then 0 else type_said(&c, one)
   if type != 0 { return Operators.value(&c, d.pure(Core.Step(op = .bytes_of, type = type, other = long), []), long) }
   let found = expression(&c, one, 0)
   if found.is == .broken { return found }
@@ -4681,8 +4767,9 @@ positional fn room_here(c: &Checking.Checking, node: u32, args: u32, want: u32) 
     made.is_made = true
     if is_call {
       if c.row(type).traits & .in_place != .none {
-        if not made_in(&c, one, made) { return c.broken() }
-        return made
+        let found = expression(&c, one, type)
+        fill(&c, made, found, one)
+        return if found.is == .broken then found else made
       }
       let own = placed(&c, one, type)
       if own == nowhere { return c.broken() }
@@ -4841,6 +4928,7 @@ positional fn addressed(
     let is_place = not has_type or k == 1
     let is_value = not is_place and own.does != .claim
     one.found = if is_place then expression(&c, one.node, 0) else value(&c, one.node, if is_value then type else 0)
+    if one.found.is == .place and c.row(one.found.type).is.form != .array { one.found = read(&c, one.found, one.node) }
     if one.found.is == .broken { is_right = false }
     if is_value and is_right {
       one.value = stored(&c, one.found, type, one.node)
@@ -5912,15 +6000,14 @@ positional fn on_people(
     return People.come(&c, come, node)
   }
   // What holds an array is made where it lies, and its members are worked out before there is a place.
-  let inner = Typing.ungrouped(&c, one)
-  if Calling.makes(&c, inner) != of {
+  let found = expression(&c, one, of)
+  if found.is == .broken { return found }
+  if found.type != of or (found.is != .made and found.is != .place) {
     c.tell(.T001, one, "`add` needs `{a}` here\nhelp: Give a member of this population's type.", Typing.told(&c, of), "")
     return c.broken()
   }
-  let taken = Calling.room(&c, length(c.parts(of)))
-  if not members_of(&c, inner, of, taken) { return c.broken() }
   let come = People.coming(&c, at, node)
-  put_members(&c, place(&c, come.there, of, true), taken)
+  fill(&c, place(&c, come.there, of, true), found, one)
   Stirring.came(&c, at, come.slot, place(&c, come.there, of, true))
   return People.come(&c, come, node)
 }
