@@ -82,6 +82,8 @@ export positional fn walk(
   k.products = Lists.List(memory = [])
   k.rests = Lists.List(memory = [])
   k.shares = Lists.List(memory = [])
+  k.open_choices = Lists.List(memory = [])
+  k.is_asking = false
   k.facts = Lists.List(memory = [])
   k.terms = Lists.List(memory = [])
   k.ranges = Lists.List(memory = [])

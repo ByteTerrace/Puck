@@ -333,7 +333,9 @@ export positional fn into(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
   // A floating-point number takes the number itself, not the steps that a fixed-point one counts.
   if to.kind.is_float() { return l.of_one(.convert, x, to) }
   // An address is a word only for who asks what it is.
-  if from.kind == .ptr or to.kind == .ptr { return l.of_one(.convert, x, to) }
+  if from.kind == .ptr { return l.of_one(.convert, x, to) }
+  // PIR makes an address of a word, so a number of another width becomes one first.
+  if to.kind == .ptr { return l.of_one(.convert, resized_whole(&l, x, Pir.single(kind = .u64)), to) }
   let steps = if from.kind.is_fixed() then l.steps_of(x) else x
   return if to.kind.is_fixed() then l.stored(steps, to) else l.resized_whole(steps, to)
 }

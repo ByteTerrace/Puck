@@ -66,7 +66,9 @@ export positional fn begins(
   let is = c.s.row(asked.type).is
   let is_borrowed = asked.is == .place and c.s.kind(test) == .Unary and c.s.own(test) == "&"
   let is_enum = (asked.is == .value or asked.is == .place) and is.form == .choice and is.marks & .set == .none
-  if not is_borrowed { asked = Settling.load(&c, asked, test) }
+  // A `match` is what opens the snapshot of an enum with payloads, which nothing else reads as a whole ([Shading]).
+  let opens = c.shades and is_enum and asked.is == .place and c.s.row(asked.type).traits & .holds != .none
+  if not is_borrowed { asked = if opens then Operators.loaded(&c, asked) else Settling.load(&c, asked, test) }
   let is_number = asked.is == .value and Operators.is_whole(&c, asked.type)
   if asked.is != .broken and not is_enum and not is_number { not_asked(&c, asked, test) }
   let is_right = asked.is != .broken and (is_enum or is_number)
@@ -137,6 +139,11 @@ export positional fn ends(c: &Writing.Writer, m: &Asked, all: [Core.Way], ways: 
     own.other = rows.count
   }
   if m.is_right and m.is_enum { whole_match(&c, m.node, m.found.type, m.named, m.rest) }
+  if m.is_right and not m.is_enum {
+    // Which numbers can come, the proof says, and it asks about no other `match` ([Shortfalls]).
+    if let own = &d.steps.used()[m.at] { own.sort = 1 }
+    overlapping(&c, all)
+  }
   if not m.is_value {
     let _ = d.close(m.at, [])
     return Writing.Found(is = .nothing)
@@ -279,6 +286,25 @@ export positional fn held(c: &Writing.Writer, at: u32, type: u32, nth: u32) -> u
   let all = stack(Lists.List(u32))
   for k in 0..length(d.atoms_of(part.type)) { d.room.push(&all, d.atom(at, sat(first + u32(k)))) }
   return d.make(part.type, all.used())
+}
+
+// Tells `A014` for each arm of [all] with a number that one before it takes too. There are few arms.
+positional fn overlapping(c: &Writing.Writer, all: [Core.Way]) {
+  for k in 1..length(all) {
+    let own = all[k]
+    if own.is_rest { continue }
+    for one in all[0..k] {
+      if one.is_rest or not one.low.is_within(own.high) or not own.low.is_within(one.high) { continue }
+      c.s.tell(
+        .A014,
+        own.node,
+        "`{}` has numbers that `{a}` takes too\nhelp: Give each number one arm.",
+        c.s.tree.text_of(one.node),
+        "",
+      )
+      break
+    }
+  }
 }
 
 // Tells what the arms of the `match` [node] lack, or that its `else` [rest] takes nothing.

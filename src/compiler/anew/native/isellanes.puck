@@ -14,6 +14,7 @@ import Leaves
 import Lir
 import Lists
 import Pir
+import Selection
 
 // How a vector of a type lies: [pieces] leaves of [per] lanes each, which are [width] bytes wide, in [bytes] in all.
 struct Shape { pieces: u32 = 1 per: u32 = 1 width: u32 = 1 bytes: u8 = 32 lanes: u32 = 1 }
@@ -50,14 +51,40 @@ positional fn all_lanes(s: &Leaves.Work, value: Lir.Arg, width: u32, bytes: u8) 
   return made(&s, ins, bytes, [value])
 }
 
+// The vector of [bytes] with the [lanes] of [width] bytes, loaded from the constants. Its name says its bytes, so
+// equal ones are one, and no table of a source can have it.
+positional fn pooled(s: &Leaves.Work, lanes: [u64], width: u32, bytes: u8) -> Lir.Arg {
+  let name = stack(Lists.List(u8))
+  s.room.push_all(&name, "vector ")
+  s.room.push_number(&name, width)
+  s.room.push(&name, '(')
+  let data: &[u8] = s.room.zeros(bytes)
+  for k in 0..length(lanes) {
+    let lane = lanes[k]
+    if k > 0 { s.room.push_all(&name, ", ") }
+    s.room.push_number(&name, lane)
+    for d in 0..min(width, 8) {
+      let place = sat(k * width + d)
+      if place < length(data) { data[place] = u8((lane >> ((8 * d) & 63)) & 0xFF) }
+    }
+  }
+  s.room.push(&name, ')')
+  let before = s.symbols.count
+  let symbol = s.named(.table, name.used(), u32(bytes))
+  if symbol == before { s.room.push(&s.pooled, Selection.Pooled(symbol = symbol, bytes = data)) }
+  s.vexed = s.vexed or bytes >= 32
+  let load = Lir.Ins(op = .load, bytes = bytes)
+  return s.make_vector(load, bytes, [Leaves.address_of(symbol, 0), Lir.Arg()])
+}
+
 /// The leaf that is a vector of the type [type], whose lanes are [lanes].
 export positional fn constant(s: &Leaves.Work, type: Pir.Type, lanes: [u64]) -> Lir.Arg {
   let width: u32 = type.kind.bytes()
   let bytes = wrap(u8(min(max(length(lanes), 1) * width, 64)))
   let first = lanes[0] else 0
   if all(for one in lanes { one == first }) { return all_lanes(&s, Lir.number(first), width, bytes) }
-  // 64 bytes are put together from one number alone, which is all that a pass makes of them.
-  if bytes > 32 { s.refuse(.kind) }
+  // A whole register's worth lies beside the code and takes one load.
+  if bytes >= 16 { return pooled(&s, lanes, width, bytes) }
   let args = stack(Lists.List(Lir.Arg))
   for one in lanes { s.room.push(&args, Lir.number(one)) }
   return made(&s, Lir.Ins(op = .lanes_build, size = bytes, disp = wrap(i32(width))), bytes, args.used())
@@ -96,6 +123,17 @@ positional fn build(s: &Leaves.Work, value: u32, lanes: [Lir.Arg]) {
   for p in 0..h.pieces {
     let from = min(u64(p) * h.per, length(lanes))
     let part = lanes[from..min(from + h.per, length(lanes))] else { break }
+    // Lanes that are all numbers, and not all one, lie beside the code.
+    let first = (part[0] else Lir.Arg()).number
+    if h.bytes >= 16 and all(for one in part { one.what == .number }) and any(for one in part { one.number != first }) {
+      let numbers: &[u64] = s.room.zeros(length(part))
+      for k in 0..length(numbers) {
+        let one = part[k] else { break }
+        numbers[k] = one.number
+      }
+      s.room.push(&leaves, pooled(&s, numbers, h.width, h.bytes))
+      continue
+    }
     let ins = Lir.Ins(op = .lanes_build, size = h.bytes, disp = wrap(i32(h.width)))
     s.room.push(&leaves, made(&s, ins, h.bytes, part))
   }

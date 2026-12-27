@@ -126,6 +126,7 @@ export struct Ins {
   number: i64 = 0
   clobbers: u64 = 0        /// A bit for each register that it writes beside what `Chips` knows of its op.
   order: u8 = 0            /// What other threads see of its access: 0 nothing, 1 acquire, 2 release.
+  takes: u8 = 0            /// Which operand of an arithmetic instruction lies in memory ([Operands]), or 0.
   call: u32 = 0
   statement: u32 = 0       /// Where in the source it comes from, or 0.
 }

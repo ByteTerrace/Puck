@@ -25,8 +25,8 @@ import Divisors
 import Edges
 import Kinds
 import Lists
-import Proven
 import Products
+import Proven
 import Supplies
 import Types
 
@@ -98,7 +98,8 @@ positional fn is_said_already(w: &Widths, at: u64) -> bool {
   let step = w.body.steps[at] else { return false }
   if step.op != .check or step.asks != .fits or step.to != nowhere { return false }
   if w.facts.outcome(u32(clamp(at, 0, greatest(u32)))) != .proved { return false }
-  let read = w.reads[w.body.reads(step)[0] else nowhere] else { return false }
+  let asked = w.body.reads(step)[0] else { return false }
+  let read = w.reads[asked] else { return false }
   return read.is_whole or read.low != .none
 }
 

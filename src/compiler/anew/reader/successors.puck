@@ -62,6 +62,8 @@ positional fn nested(s: &Subjects.Subject, from: u32, to: u32, deep: u32) -> boo
   if a.form != b.form { return false }
   if a.form == .array { return a.count == b.count and (nested(&s, a.of, b.of, deep + 1) else false) }
   if a.form == .maybe { return nested(&s, a.of, b.of, deep + 1) else false }
+  // A population lies in memory by the number of its members and what each has.
+  if a.form == .population { return a.count == b.count and (nested(&s, a.of, b.of, deep + 1) else false) }
   if a.form == .record {
     if a.marks & .names != .none or b.marks & .names != .none { return false }
     if not is_before(&s, a) and not is_before(&s, b) { return false }

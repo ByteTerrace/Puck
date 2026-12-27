@@ -68,6 +68,7 @@ export struct Way {
   news: Spans.Span = Spans.Span()    // In [Proof.Knowledge.ranges].
   inner: Spans.Span = Spans.Span()   // In [Proof.Knowledge.facts].
   still: u64 = 0                     // Which things that a state says hold here.
+  unlike: Spans.Span = Spans.Span()  // In [Proof.Knowledge.facts]: sums that are not 0.
 }
 
 /// A state that some step trusts ([Core.Op.trust]): where it lies, and its type.
@@ -164,6 +165,10 @@ export struct Knowledge {
   products: Lists.List(u32)  // The values that products of two unknown numbers gave.
   rests: Lists.List(u32)    // The values that remainders gave,
   shares: Lists.List(u32)   // and those that quotients did.
+  // Choices that are known to be so or not, though it was open which way gave that. A value never changes, so one that
+  // another way through the code asked for is asked again in vain at most.
+  open_choices: Lists.List(u32)
+  is_asking: bool           // Whether these are asked again just now.
   facts: Lists.List(Kept)
   terms: Lists.List(Relations.Term)
   ranges: Lists.List(Narrowed)

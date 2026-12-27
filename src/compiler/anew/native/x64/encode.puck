@@ -307,7 +307,9 @@ positional fn goes_on(w: &Seats.Work, c: &Lir.Code, at: u32) -> bool {
   for k in at..c.ins.count {
     let i = c.ins.used()[k] else { return false }
     if k == at or i.cold != jump.cold { continue }
-    if i.op == .label {
+    if i.op == .nothing {
+      continue
+    } else if i.op == .label {
       if i.label == jump.label { return true }
     } else if i.op == .moves {
       let defs = c.defined(i)

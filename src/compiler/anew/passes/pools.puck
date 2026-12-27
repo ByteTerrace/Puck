@@ -401,30 +401,6 @@ export positional fn bare(p: &Pool, n: u32) -> u32 {
   return at
 }
 
-/// What a node is written as: with [is_pair] as [op] of [a] and [b], and else as it is.
-export struct Form { op: Pir.Op = .nothing a: u32 = nowhere b: u32 = nowhere is_pair: bool = false }
-
-/// The step as which [n] is written: a comparison that does not hold is the opposite one, and a constant stands behind.
-export positional fn form(p: &Pool, n: u32) -> Form {
-  let one = p.node(n)
-  var from = n
-  var op = one.op
-  if op == .complement {
-    let kid = p.stand(p.kid(n, 0))
-    let had = p.node(kid)
-    if had.op != .less and had.op != .equal { return Form(op = op) }
-    if one.type.lanes != 1 or p.type(p.kid(kid, 0)).kind.is_float() { return Form(op = op) }
-    from = kid
-    op = had.op.opposite()
-  } else if op != .less or one.type.lanes != 1 {
-    return Form(op = op)
-  }
-  let a = p.stand(p.kid(from, 0))
-  let b = p.stand(p.kid(from, 1))
-  if p.is_constant(a) and not p.is_constant(b) { return Form(op = op.mirrored(), a = b, b = a, is_pair = true) }
-  return Form(op = op, a = a, b = b, is_pair = true)
-}
-
 // ---- Ranges
 
 /// The numbers that one lane of [type] can be, for whole and fixed-point numbers of up to 64 bits, `i128` and truth

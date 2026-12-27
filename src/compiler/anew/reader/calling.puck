@@ -936,6 +936,15 @@ positional fn unsettled(c: &Writing.Writer, node: u32, at: u32, first: u32, left
     }
   }
   let is_ambiguous = left.wrong == nowhere
+  // Where an argument differs from a signature in nothing but what is secret, that is what is wrong.
+  if not is_ambiguous {
+    let one = taken[left.wrong] else Writing.Taken()
+    for version in versions_of(&c, at) {
+      let it = c.s.m.functions.get(version) else { break }
+      let due = c.s.param_of(it, left.wrong).type
+      if one.node != nowhere and Operators.tells_secrecy(&c, one.found.type, due, one.node) { return }
+    }
+  }
   let is_unit = not is_ambiguous
       and c.s.row(left.type).is.kind == .unit64
       and c.s.row(c.s.param_of(own, left.wrong).type).is.kind == .fixed64
@@ -1802,6 +1811,8 @@ positional fn of_built_in(
     ones, draw, draw_at, checksum { return c.s.plain(.u32) }
     address { return c.s.plain(.ptr) }
     load, share, swap_if, end { return Typing.type_in(&c.s, one) }
+    // What was shown has the type of the place that it is read of.
+    snapshot { return nested_hint(&c, one) else 0 }
     query {
       if own.way == .any or own.way == .all { return c.s.plain(.bool) }
       return if own.way == .count then c.s.plain(.u32) else 0

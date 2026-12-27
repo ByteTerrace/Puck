@@ -215,8 +215,6 @@ positional fn steps(w: &Walker, g: &Frame, r: u32) -> Spans.Span depth 250 bound
     }
     if step.op == .branch {
       branch(&w, &g, step)
-    } else if step.op == .switch {
-      switched(&w, &g, step)
     } else if step.op == .loop {
       loop_(&w, &g, step, at)
     } else if step.op == .call and goes_in(&w, step) {
@@ -277,7 +275,7 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
       like.range = Pools.full(bool_type)
       set(&g, wrap(result + 1), p.ask(&like, [made], []))
     }
-    nothing, rank, amount, yield, next, leave, branch, switch, loop { w.fails = true }
+    nothing, switch, rank, amount, yield, next, leave, branch, loop { w.fails = true }
     load_lanes, processor, enabled_state { item(&w, &g, step, reads, true) }
     store_lanes, keep_stores, erase, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, stamp,
     load_acquire, store_release, exchange_if, pause {
@@ -644,16 +642,6 @@ positional fn undoes(w: &Walker, to: u32, kept: &Lists.List(Was)) {
 
 // ---- Branches
 
-// One way of a step: the region [r], or no steps for 0, and with [ways] what is left of a switch behind the ways that
-// were asked for.
-struct Side { r: u32 = 0 ways: u32 = 0 }
-
-// Walks through the way [side] of [step], and returns what it hands on.
-positional fn goes(w: &Walker, g: &Frame, step: Pir.Step, side: Side) -> Spans.Span depth 250 bound greatest(u32) {
-  if side.ways != 0 { return (ways(&w, &g, step, side) else lost(&w)) }
-  return if side.r != 0 then through(&w, &g, side.r) else Spans.Span()
-}
-
 // Whether the region [r] ends the program.
 positional fn stops(g: &Frame, r: u32) -> bool {
   if r == 0 { return false }
@@ -681,75 +669,31 @@ positional fn branch(w: &Walker, g: &Frame, step: Pir.Step) {
     w.fails = true
     return
   }
-  gives(&w, &g, step, asked(&w, &g, step, asks, Side(r = step.region), Side(r = step.other)) else lost(&w))
+  gives(&w, &g, step, asked(&w, &g, step, asks))
 }
 
-// A switch is read as the questions that it was made of, so that each way knows its numbers and the rules know no step
-// of many ways. `Forks` makes one of them again.
-positional fn switched(w: &Walker, g: &Frame, step: Pir.Step) {
-  gives(&w, &g, step, ways(&w, &g, step, Side(r = step.region, ways = 1)) else lost(&w))
+// Walks through the side [r] of a branch, which has no steps for 0.
+positional fn side_of(w: &Walker, g: &Frame, r: u32) -> Spans.Span {
+  return if r != 0 then through(&w, &g, r) else Spans.Span()
 }
 
-// The ways of the switch [step] from [side] on, of which [Side.ways] says the one, counted from 1.
-positional fn ways(w: &Walker, g: &Frame, step: Pir.Step, side: Side) -> Spans.Span depth 250 bound greatest(u32) {
+// Walks through the branch [step], which asks [asks], and returns the nodes that it gives.
+positional fn asked(w: &Walker, g: &Frame, step: Pir.Step, asks: u32) -> Spans.Span {
   let p = &w.p
-  if side.r == step.other or side.r == 0 { return through(&w, &g, side.r) }
-  let region = g.body.regions[side.r] else { return lost(&w) }
-  let n = p.stand(node_of(&g, Pir.reads(of = &g.body, step = step)[0] else 0))
-  if n == nowhere { return lost(&w) }
-  let list = step.extra.of(g.body.numbers) else []
-  let type = p.type(n)
-  let way = side.ways - 1
-  // Each stretch of numbers that leads there is one question or two.
-  var asks = p.truth(false)
-  var k: u64 = 0
-  while k < length(list) bound Pir.most_ways + 1 {
-    let first = k
-    while k < length(list) and list[k] == way bound Pir.most_ways + 1 { k += 1 }
-    if k == first {
-      k += 1
-      continue
-    }
-    let low = p.number(type, first)
-    let one = if k - first == 1 then Folds.two(&p, .equal, .proved, bool_type, n, low)
-        else Folds.two(&p, .bits_and, .proved, bool_type, Folds.two(&p, .at_least, .proved, bool_type, n, low),
-      Folds.two(&p, .less, .proved, bool_type, n, p.number(type, k)))
-    asks = Folds.two(&p, .bits_or, .proved, bool_type, asks, one)
-  }
-  let rest = Side(r = if region.beside != 0 then region.beside else step.other, ways = sat(side.ways + 1))
-  // What was known of how often a way is taken was known of the switch.
-  var as_branch = step
-  as_branch.answers = .learnt
-  as_branch.op = .branch
-  return asked(&w, &g, as_branch, asks, Side(r = side.r), rest) else lost(&w)
-}
-
-// The branch [step] that asks [asks0]: goes the way [yes] where that holds and else the way [no], and returns the nodes
-// that it gives.
-positional fn asked(
-  w: &Walker,
-  g: &Frame,
-  step: Pir.Step,
-  asks0: u32,
-  yes_side: Side,
-  no_side: Side,
-) -> Spans.Span depth 250 bound greatest(u32) {
-  let p = &w.p
-  let asks = p.stand(asks0)
-  if p.is_truth(asks, true) { return goes(&w, &g, step, yes_side) else lost(&w) }
-  if p.is_truth(asks, false) { return goes(&w, &g, step, no_side) else lost(&w) }
+  if p.is_truth(asks, true) { return side_of(&w, &g, step.region) }
+  if p.is_truth(asks, false) { return side_of(&w, &g, step.other) }
   // A check that ends the program: behind it the other side goes on as if there were no branch.
   for side in 0..2 {
     let holds = side == 0
-    let one = if holds then yes_side else no_side
-    let rest = if holds then no_side else yes_side
-    if one.ways != 0 or not stops(&g, one.r) { continue }
+    let one = if holds then step.region else step.other
+    let rest = if holds then step.other else step.region
+    if not stops(&g, one) { continue }
     let made = p.opens(false)
     let mark = p.noted()
     let first = w.was.count
     let held = w.p.room.copy(w.held.used())
     p.learns(asks, holds)
-    let _ = through(&w, &g, one.r)
+    let _ = through(&w, &g, one)
     let none_ = stack(Lists.List(Was))
     undoes(&w, first, &none_)
     p.forgets(mark)
@@ -762,7 +706,7 @@ positional fn asked(
     row.side = made
     let _ = p.put(&row, [if holds then asks else Folds.opposite(&p, asks)], p.here)
     p.learns(asks, not holds)
-    return goes(&w, &g, step, rest) else lost(&w)
+    return side_of(&w, &g, rest)
   }
   let start = p.nodes.count
   let mark = p.noted()
@@ -772,7 +716,7 @@ positional fn asked(
 
   let one = p.opens(false)
   p.learns(asks, true)
-  let yes = goes(&w, &g, step, yes_side) else lost(&w)
+  let yes = side_of(&w, &g, step.region)
   let yes_cells = stack(Lists.List(Was))
   undoes(&w, first, &yes_cells)
   p.forgets(mark)
@@ -784,7 +728,7 @@ positional fn asked(
 
   let two = p.opens(false)
   p.learns(asks, false)
-  let no = goes(&w, &g, step, no_side) else lost(&w)
+  let no = side_of(&w, &g, step.other)
   p.forgets(mark)
   p.closes(two)
   common(&w, yes_held)

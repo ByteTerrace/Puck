@@ -2,6 +2,7 @@
 module Intrinsics
 import Addressing
 import Amounts
+import Bounds
 import Enquiring
 import Constructing
 import Builtins
@@ -471,7 +472,11 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     // A number without a type is one of what it is converted to.
     if of.is == .exact and of.by == 0 { of.by = type }
     var made = Constructing.cut(&c, of, becomes, type, node, one)
-    made.is_cut = of.is == .value and Operators.kind_of(&c, of.type) == Operators.kind_of(&c, type)
+    // What a conversion can lose is cut, and so is what a `wrap` cut before it got here.
+    let from = Operators.kind_of(&c, of.type)
+    let to = Operators.kind_of(&c, type)
+    made.is_cut = of.is == .value
+        and (from == to or (from.is_integer() and not Bounds.full(from).within(Bounds.full(to))))
     let is_other = lanes == 1 and is_number
     return if becomes == .wrap and is_other then Constructing.cut(&c, made, .wrap, want, node, one) else made
   }
@@ -1055,7 +1060,9 @@ positional fn next_addressed(c: &Writing.Writer, state: &Invoked) -> u32 {
   let k = state.count
   let node = (state.taken[k] else Writing.Taken()).node
   let is_place = own.does == .keep or k == 1
-  if not is_place and own.does != .claim { state.wants = Settling.wants_whole(&c, node, state.due) }
+  // What says how long a claim is counts in `u64`, so that a choice between bare numbers there has a type.
+  let due = if own.does == .claim then c.s.plain(.u64) else state.due
+  if not is_place { state.wants = Settling.wants_whole(&c, node, due) }
   return node
 }
 

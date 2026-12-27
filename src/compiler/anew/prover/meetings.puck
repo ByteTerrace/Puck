@@ -159,6 +159,13 @@ export positional fn notes(k: &Proof.Knowledge, to: u32, step: u32, is_failure: 
   way.given = Spans.since(at = own, end = k.ranges.count)
   way.gaps.count = sat(k.gaps.count - way.gaps.at)
   way.still = holds_still(&k)
+  way.unlike.at = k.facts.count
+  for at in one.known.unlike..max(one.known.unlike, k.r.unlike.count) {
+    let fact = k.r.unlike.get(at) else { break }
+    let terms = k.room.put_all(&k.terms, fact.terms.of(k.r.terms.used()) else [])
+    k.room.push(&k.facts, Proof.Kept(terms = terms, plus = fact.plus))
+  }
+  way.unlike.count = sat(k.facts.count - way.unlike.at)
   k.room.push(&k.ways, way)
 }
 
@@ -493,12 +500,17 @@ positional fn took_one(k: &Proof.Knowledge, v: u32) -> u32 {
 
 // Learns the sum [at] of those that are kept.
 positional fn learns_kept(k: &Proof.Knowledge, at: u32) {
-  let it = k.facts.get(at) else { return }
   let s = stack(Relations.Sum)
+  if puts_kept(&k, at, &s) { k.r.learn(&s) }
+}
+
+// Puts into [s] the sum [at] of those that are kept, by what its atoms are known as here.
+positional fn puts_kept(k: &Proof.Knowledge, at: u32, s: &Relations.Sum) -> bool {
+  let it = k.facts.get(at) else { return false }
   Relations.clear(&s)
   s.more(it.plus)
   for term in it.terms.each(k.terms.used()) { s.put(k.r.root(term.atom), term.times) }
-  k.r.learn(&s)
+  return true
 }
 
 // The ways from the one with the number [from] on.
@@ -585,6 +597,10 @@ positional fn goes_on_with(k: &Proof.Knowledge, way: Proof.Way) {
     k.r.bring(it.atom, it.same, it.range, it.lanes)
   }
   for nth in 0..way.inner.count { learns_kept(&k, sat(way.inner.at + nth)) }
+  for nth in 0..way.unlike.count {
+    let s = stack(Relations.Sum)
+    if puts_kept(&k, sat(way.unlike.at + nth), &s) { k.r.learn_unlike(&s) }
+  }
 }
 
 // Between which numbers the way [way] has the atom [atom].

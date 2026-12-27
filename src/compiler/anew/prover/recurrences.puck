@@ -602,7 +602,7 @@ positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
         one.guess.nonzero = false
       } else {
         // What takes the place of another one is no further off in any turn, if it does not hang on that.
-        one.guess = one.guess.join(now)
+        one.guess = one.guess.join(with_bits(&k, next, now))
       }
       one.has_moved = true
       has_moved = true
@@ -652,6 +652,14 @@ positional fn hands_over(k: &Proof.Knowledge, own: Core.Step) {
   if let row = &k.turning.used()[nth] { row.has_moved = has_moved }
 }
 
+// The range [now] of the number [v], with all numbers of as many bits where [v] was put together of the bits of others:
+// a later turn can set those that this one did not.
+positional fn with_bits(k: &Proof.Knowledge, v: u32, now: Bounds.Range) -> Bounds.Range {
+  let op = if v < length(k.body.values) then k.body.maker(v).op else .nothing
+  if (op != .bits_or and op != .bits_xor) or now.is_empty() or now.low.near() < 0 { return now }
+  return now.join(Bounds.result(.bits_or, now, now))
+}
+
 // Whether the number [v] is worked out from the number [now], as the next one of a count is, and does not just take its
 // place, as the best so far does. [is_worked] says whether something was worked out already with what [v] is.
 positional fn goes_on(k: &Proof.Knowledge, v: u32, now: u32, is_worked: bool) -> bool depth 8 bound 64 {
@@ -669,7 +677,11 @@ positional fn goes_on(k: &Proof.Knowledge, v: u32, now: u32, is_worked: bool) ->
     return false
   }
   if own.op == .load or own.op == .look_up or Core.may_write(own.op) { return false }
-  let takes_one = own.op == .least or own.op == .greatest or own.op == .select or own.op == .clamp
+  // So does what sets or drops bits: it needs no more of them than its parts have.
+  let takes_one = match own.op {
+    least, greatest, select, clamp, bits_and, bits_or, bits_xor { true }
+    else { false }
+  }
   return any(for one in k.body.reads(own) { goes_on(&k, one, now, is_worked or not takes_one) else true })
 }
 

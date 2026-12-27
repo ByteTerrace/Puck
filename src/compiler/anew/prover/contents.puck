@@ -12,8 +12,8 @@
 /// lie there. A module that works with addresses knows only of room that its functions made and gave to nobody: any
 /// other thread can write the rest.
 ///
-/// What lies at a spot is asked at every load: [last] leads to the row that holds. A write looks at all rows that hold,
-/// of which a function has some hundred, and at none that ended: a word of [live] says of 64 rows which do.
+/// What lies at a spot is asked at every load: `last` leads to the row that holds. A write looks at all rows that hold,
+/// of which a function has some hundred, and at none that ended: a word of `live` says of 64 rows which do.
 ///
 /// **What is learned here, and why it is so:**
 /// - [hold]: what was read or written at a spot lies there until something that can meet it is written.

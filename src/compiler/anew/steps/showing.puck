@@ -33,6 +33,11 @@ const asked: u8 = 4
 const constants: u8 = 5
 
 positional fn shot_of(w: &Weaving.Loom, value: u32) -> Shots.Shot? {
+  if let had = noted(&w, value) { return had }
+  return replayed(&w, value)
+}
+
+positional fn noted(w: &Weaving.Loom, value: u32) -> Shots.Shot? {
   let all = w.stage.shots.used()
   for k in 0..length(all) {
     let one = all[length(all) - 1 - k]
@@ -91,7 +96,7 @@ positional fn located(w: &Weaving.Loom, v: u32, when: u8) -> Shots.Shot? depth 6
   if own.op == .state { return Shots.Shot(what = whole_of, when = when) }
   if own.op == .input { return Shots.Shot(what = whole_of, when = when, input = own.number) }
   if own.op == .sample {
-    var one = shot_of(&w, v) else { return none }
+    var one = noted(&w, v) else { return none }
     one.when = when
     return one
   }
@@ -99,6 +104,29 @@ positional fn located(w: &Weaving.Loom, v: u32, when: u8) -> Shots.Shot? depth 6
   let base = w.l.body.read(own, 0)
   let from = located(&w, base, when) else { return none }
   return further(&w, own, from, base)
+}
+
+// Where the place [v] lies for a block, which is a function by itself: the steps that lead there stand around it, and
+// what [notes] kept of them went to the function that they stand in. So the way is gone once more.
+positional fn replayed(w: &Weaving.Loom, v: u32) -> Shots.Shot? {
+  let ways = stack(Lists.List(u32))
+  var at = v
+  while is_way(w.l.body.maker(at).op) bound greatest(u32) {
+    w.l.c.room.push(&ways, at)
+    at = w.l.body.read(w.l.body.maker(at), 0)
+  }
+  let root = w.l.body.maker(at)
+  if root.op != .table and root.op != .sample { return none }
+  var found = if root.op == .table then Shots.Shot(what = constants, of_kernel = root.number)
+      else if root.sort == u8(rank(Modules.Reads.computed)) then
+          Shots.Shot(what = results, when = root.sort, of_kernel = root.number)
+      else located(&w, w.l.body.read(root, 0), root.sort) else { return none }
+  for k in 0..ways.count {
+    let way = ways.get(ways.count - 1 - k) else { return none }
+    let step = w.l.body.maker(way)
+    found = further(&w, step, found, w.l.body.read(step, 0)) else { return none }
+  }
+  return found
 }
 
 // What `sample` gives: the screen and a corner are values, and all else is a place to go on from.
@@ -381,7 +409,6 @@ export positional fn step(w: &Weaving.Loom, own: Core.Step) -> bool {
     let root = begins(&w, a).op
     return root == .state or root == .input
   }
-  if w.stage.shots.count == 0 { return false }
   if own.op == .load {
     let from = shot_of(&w, a) else { return false }
     load(&w, own, from)

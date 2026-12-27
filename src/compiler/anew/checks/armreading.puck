@@ -1,5 +1,5 @@
-/// Says of each instruction of ARM64 what the last check asks ([Lastcheck.Seen]), from its bytes alone, by the table
-/// of [Arm64Instructions]. The general registers come first among the bits of a set, then the stack pointer, then the
+/// Says of each instruction of ARM64 what the last check asks ([Lastcheck.Seen]), from its bytes alone, by the table of
+/// [Arm64Instructions]. The general registers come first among the bits of a set, then the stack pointer, then the
 /// vector registers.
 ///
 /// It asks nobody who made the code. Of the registers that a row reads it says too many rather than too few.
@@ -13,19 +13,217 @@ import Texts
 // How the names of the instructions that read and write in one step begin.
 const atomics: [[u8]] = ["cas", "swp", "ldadd", "ldclr", "ldeor", "ldset"]
 
+// How the names of loads and stores begin.
+const load_front: [u8] = "ld"
+const store_front: [u8] = "st"
+// The two that move a pair of registers.
+const pairs: [[u8]] = ["ldp", "stp"]
+
 // The names that take the same time whatever they work on, as the manual says of a processor that has the bit DIT set
 // (Arm ARM, "Data Independent Timing"). Loads and stores, whose names are not here, are among them too, and what is not
 // here counts as one whose time depends on its operands.
 const steady: [[u8]] = [
-  "add", "adds", "sub", "subs", "adc", "adcs", "sbc", "sbcs", "and", "ands", "orr", "orn", "eor", "eon", "bic",
-  "bics", "movn", "movz", "movk", "adr", "adrp", "sbfm", "bfm", "ubfm", "extr", "lslv", "lsrv", "asrv", "rorv",
-  "rbit", "rev16", "rev", "rev32", "rev64", "clz", "cls", "madd", "msub", "smaddl", "umaddl", "smulh", "umulh",
-  "csel", "csinc", "csinv", "csneg", "ccmn", "ccmp", "b", "b.", "cbz", "cbnz", "tbz", "tbnz", "bl", "ret", "nop",
-  "movi", "cmgt", "cmhi", "cmge", "cmhs", "cmeq", "cmle", "cmlt", "cmtst", "sshl", "ushl", "smax", "umax", "smin",
-  "umin", "mla", "mul", "addp", "not", "bsl", "bit", "bif", "saddlp", "uaddlp", "cnt", "abs", "neg", "xtn", "xtn2",
-  "smaxv", "umaxv", "sminv", "uminv", "addv", "smull", "smull2", "umull", "umull2", "pmull", "pmull2", "dup", "smov",
-  "umov", "ins", "uzp1", "uzp2", "trn1", "trn2", "zip1", "zip2", "ext", "tbl", "sshr", "ushr", "shl", "shrn", "shrn2",
-  "sshll", "sshll2", "ushll", "ushll2", "aese", "aesd", "aesmc", "aesimc", "fmov"
+  "add",
+  "adds",
+  "sub",
+  "subs",
+  "adc",
+  "adcs",
+  "sbc",
+  "sbcs",
+  "and",
+  "ands",
+  "orr",
+  "orn",
+  "eor",
+  "eon",
+  "bic",
+  "bics",
+  "movn",
+  "movz",
+  "movk",
+  "adr",
+  "adrp",
+  "sbfm",
+  "bfm",
+  "ubfm",
+  "extr",
+  "lslv",
+  "lsrv",
+  "asrv",
+  "rorv",
+  "rbit",
+  "rev16",
+  "rev",
+  "rev32",
+  "rev64",
+  "clz",
+  "cls",
+  "madd",
+  "msub",
+  "smaddl",
+  "umaddl",
+  "smulh",
+  "umulh",
+  "csel",
+  "csinc",
+  "csinv",
+  "csneg",
+  "ccmn",
+  "ccmp",
+  "b",
+  "b.",
+  "cbz",
+  "cbnz",
+  "tbz",
+  "tbnz",
+  "bl",
+  "ret",
+  "nop",
+  "movi",
+  "cmgt",
+  "cmhi",
+  "cmge",
+  "cmhs",
+  "cmeq",
+  "cmle",
+  "cmlt",
+  "cmtst",
+  "sshl",
+  "ushl",
+  "smax",
+  "umax",
+  "smin",
+  "umin",
+  "mla",
+  "mul",
+  "addp",
+  "not",
+  "bsl",
+  "bit",
+  "bif",
+  "saddlp",
+  "uaddlp",
+  "cnt",
+  "abs",
+  "neg",
+  "xtn",
+  "xtn2",
+  "smaxv",
+  "umaxv",
+  "sminv",
+  "uminv",
+  "addv",
+  "smull",
+  "smull2",
+  "umull",
+  "umull2",
+  "pmull",
+  "pmull2",
+  "dup",
+  "smov",
+  "umov",
+  "ins",
+  "uzp1",
+  "uzp2",
+  "trn1",
+  "trn2",
+  "zip1",
+  "zip2",
+  "ext",
+  "tbl",
+  "sshr",
+  "ushr",
+  "shl",
+  "shrn",
+  "shrn2",
+  "sshll",
+  "sshll2",
+  "ushll",
+  "ushll2",
+  "aese",
+  "aesd",
+  "aesmc",
+  "aesimc",
+  "fmov",
+]
+
+// The rest of the names that work on registers. Each of them writes all of its first operand anew, or stands in
+// [keeping] too. A name that is in neither list is none that is known here, so a new row of the table is refused until
+// somebody has said what it keeps.
+const unsteady: [[u8]] = [
+  "crc32cb",
+  "crc32ch",
+  "crc32cw",
+  "crc32cx",
+  "sdiv",
+  "udiv",
+  "sqadd",
+  "sqsub",
+  "uqadd",
+  "uqsub",
+  "sqxtn",
+  "sqxtn2",
+  "sqxtun",
+  "sqxtun2",
+  "uqxtn",
+  "uqxtn2",
+  "fabs",
+  "fadd",
+  "fcmeq",
+  "fcmge",
+  "fcmgt",
+  "fcmp",
+  "fcmpe",
+  "fcsel",
+  "fcvt",
+  "fcvtas",
+  "fcvtms",
+  "fcvtmu",
+  "fcvtns",
+  "fcvtnu",
+  "fcvtps",
+  "fcvtzs",
+  "fcvtzu",
+  "fdiv",
+  "fmax",
+  "fmaxnm",
+  "fmin",
+  "fminnm",
+  "fmul",
+  "fneg",
+  "frinta",
+  "frintm",
+  "frintn",
+  "frintp",
+  "frintz",
+  "fsqrt",
+  "fsub",
+  "scvtf",
+  "ucvtf",
+  "mrs",
+  "msr",
+  "dmb",
+  "isb",
+  "yield",
+]
+
+// Those that keep a part of what their first operand held.
+const keeping: [[u8]] = [
+  "movk",
+  "bfm",
+  "bsl",
+  "bit",
+  "bif",
+  "mla",
+  "ins",
+  "xtn2",
+  "sqxtn2",
+  "uqxtn2",
+  "sqxtun2",
+  "shrn2",
+  "aese",
+  "aesd",
 ]
 
 // An instruction is a word of 4 bytes, and the field of a register in it has five bits.
@@ -52,12 +250,9 @@ positional fn numbered(row: u16, word: u32, letter: u8) -> u32 in 0..=last_regis
 
 positional fn is_steady(name: [u8]) -> bool { return any(for one in steady { one == name }) }
 
-// Whether the instruction [name] keeps a part of what its first operand held.
-positional fn keeps_first(name: [u8]) -> bool {
-  return name == "movk" or name == "bfm" or name == "bsl" or name == "bit" or name == "bif" or name == "mla"
-      or name == "ins" or name == "xtn2" or name == "sqxtn2" or name == "uqxtn2" or name == "sqxtun2"
-      or name == "shrn2" or name == "aese" or name == "aesd"
-}
+positional fn is_unsteady(name: [u8]) -> bool { return any(for one in unsteady { one == name }) }
+
+positional fn keeps_first(name: [u8]) -> bool { return any(for one in keeping { one == name }) }
 
 positional fn letter_of(token: [u8]) -> u8 { return token[1] else ' ' }
 
@@ -67,8 +262,17 @@ positional fn register(row: u16, word: u32, token: [u8]) -> u128 {
   let kind = token[0] else ' '
   let letter = letter_of(token)
   let is_general = kind == 'R' or kind == 'P' or kind == 'X' or kind == 'W' or kind == 'E'
-  let is_vector = kind == 'B' or kind == 'H' or kind == 'S' or kind == 'D' or kind == 'Q' or kind == 'F'
-      or kind == 'Z' or kind == 'V' or kind == 'G' or kind == 'g' or kind == 'T'
+  let is_vector = kind == 'B'
+      or kind == 'H'
+      or kind == 'S'
+      or kind == 'D'
+      or kind == 'Q'
+      or kind == 'F'
+      or kind == 'Z'
+      or kind == 'V'
+      or kind == 'G'
+      or kind == 'g'
+      or kind == 'T'
   if not is_general and not is_vector { return 0 }
   let at = numbered(row, word, letter)
   if is_vector { return Lastcheck.bit(first_vector + at) }
@@ -78,12 +282,28 @@ positional fn register(row: u16, word: u32, token: [u8]) -> u128 {
 
 // How many bytes a load or a store moves by the operand [token].
 positional fn width(name: [u8], token: [u8], wide: bool) -> u32 {
-  if name == "ldrb" or name == "strb" or name == "ldurb" or name == "sturb" or name == "ldrsb" or name == "ldursb"
-      or name == "ldaxrb" or name == "stlxrb" or name == "ldarb" or name == "stlrb" {
+  if name == "ldrb"
+      or name == "strb"
+      or name == "ldurb"
+      or name == "sturb"
+      or name == "ldrsb"
+      or name == "ldursb"
+      or name == "ldaxrb"
+      or name == "stlxrb"
+      or name == "ldarb"
+      or name == "stlrb" {
     return 1
   }
-  if name == "ldrh" or name == "strh" or name == "ldurh" or name == "sturh" or name == "ldrsh" or name == "ldursh"
-      or name == "ldaxrh" or name == "stlxrh" or name == "ldarh" or name == "stlrh" {
+  if name == "ldrh"
+      or name == "strh"
+      or name == "ldurh"
+      or name == "sturh"
+      or name == "ldrsh"
+      or name == "ldursh"
+      or name == "ldaxrh"
+      or name == "stlxrh"
+      or name == "ldarh"
+      or name == "stlrh" {
     return 2
   }
   if name == "ldrsw" or name == "ldursw" { return 4 }
@@ -204,9 +424,12 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   let is_atomic = any(for front in atomics {
     Texts.starts_with(text = name, front = front)
   })
-  let is_load = Texts.starts_with(text = name, front = "ld")
-  let is_store = Texts.starts_with(text = name, front = "st")
-  to.is_same_time = is_steady(name) or ((is_load or is_store) and not is_atomic)
+  let is_load = Texts.starts_with(text = name, front = load_front)
+  let is_store = Texts.starts_with(text = name, front = store_front)
+  let is_timed = is_steady(name)
+  if not (is_atomic or is_load or is_store or is_timed or is_unsteady(name)) { return false }
+  to.is_same_time = is_timed or ((is_load or is_store) and not is_atomic)
+  let is_pair = any(for one in pairs { one == name })
   let wide = Arm64Instructions.field(row, word, 'f') == 1
   var nth: u32 = 0
   var has_memory = false
@@ -235,6 +458,8 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
       }
       if own != 0 {
         data += if data < 4 then 1u32 else 0
+        // One register twice is no pair that anybody could take apart.
+        if is_pair and nth == 1 and own & (to.reads | to.writes) == 0 { to.second = own }
         if is_load or is_store or is_atomic {
           // A store reads all but the register that says whether it went through, which it writes.
           if is_load and not is_atomic { to.writes = to.writes | own }
@@ -246,7 +471,8 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
           if (is_store and not is_status) or is_atomic { to.reads = to.reads | own }
           if is_atomic and nth == 1 { to.writes = to.writes | own }
           if Texts.starts_with(text = name, front = "cas") and nth == 0 { to.writes = to.writes | own }
-        } else if nth == 0 and not Texts.starts_with(text = name, front = "fcmp")
+        } else if nth == 0
+            and not Texts.starts_with(text = name, front = "fcmp")
             and not Texts.starts_with(text = name, front = "ccm") {
           to.writes = to.writes | own
           if keeps_first(name) { to.reads = to.reads | own }
@@ -264,7 +490,7 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   // One register, whose bytes stay in their order: the names of those that widen a number with its sign have an `s`
   // more.
   let widens = any(for k in 2..length(name) { name[k] == 's' })
-  to.is_copy = (is_load or is_store) and not is_atomic and data == 1 and not widens
+  to.is_copy = (is_load or is_store) and not is_atomic and (data == 1 or to.second != 0) and not widens
   if line.sets_flags { to.writes = to.writes | Lastcheck.flag_bit }
   // A register of the system can be the one that has the flags.
   if line.reads_flags or name == "mrs" { to.reads = to.reads | Lastcheck.flag_bit }
@@ -287,8 +513,8 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.value = moved
   }
   if (name == "add" or name == "sub") and Texts.nth_part(operands, ',', 2) == "Ui" and wide {
-    let by = i64(Arm64Instructions.field(row, word, 'i')) << (if Arm64Instructions.field(row, word, 'h') == 1
-        then high_shift else 0)
+    let by = i64(Arm64Instructions.field(row, word, 'i'))
+        << (if Arm64Instructions.field(row, word, 'h') == 1 then high_shift else 0)
     to.is_moving = true
     to.has_base = true
     to.base = wrap(u8(n))

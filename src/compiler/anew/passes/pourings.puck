@@ -10,14 +10,9 @@
 /// Who made a value stands in front of who reads it in the list of nodes, so one way from the last to the first knows
 /// all uses of each.
 ///
-/// Branches that together ask which of several constants a number is become one `switch` (`Forks`).
-///
 /// The cost is a visit for each value and each use, and a way up through the regions between them.
 module Pourings
-import Evaluator
 import Folds
-import Forks
-import Kinds
 import Lists
 import Pir
 import Pools
@@ -44,8 +39,6 @@ export struct Pour {
   nth: &[u32]                  /// Of each that an item or a region gives, which one of them it is.
   work: Lists.List(u32)
   needs: &[Need]
-  times: &[u32]                /// How often each node is read by what is written.
-  forks: Forks.Finder
   place: &[u32]                /// The region of each node.
   order: &[u32]                /// Where each item stands among all, and where each region ends.
   ends: &[u32]
@@ -58,9 +51,12 @@ export struct Pour {
   is_lost: bool
 }
 
-/// Writes the function in [p], with a step of many ways for a chain of questions if [ways] says so, and whose parameters have the names that they had in [body], into [to]. Returns `false` if
+// What a node is written as.
+struct Form { op: Pir.Op = .nothing a: u32 = nowhere b: u32 = nowhere is_pair: bool = false }
+
+/// Writes the function in [p], whose parameters have the names that they had in [body], into [to]. Returns `false` if
 /// that cannot be: then nothing that stands in [to] may be used.
-export positional fn pour(p: &Pools.Pool, body: &Pir.Body, ways: bool, to: &Rows) -> bool {
+export positional fn pour(p: &Pools.Pool, body: &Pir.Body, to: &Rows) -> bool {
   let room = &p.room
   p.forgets(0)
   let nodes = u64(p.nodes.count)
@@ -69,7 +65,6 @@ export positional fn pour(p: &Pools.Pool, body: &Pir.Body, ways: bool, to: &Rows
   q.is_live = room.zeros(nodes)
   q.nth = room.zeros(nodes)
   q.needs = room.zeros(nodes)
-  q.times = room.zeros(nodes)
   q.place = room.zeros(nodes)
   q.next = room.zeros(nodes)
   q.second = room.zeros(nodes)
@@ -93,16 +88,6 @@ export positional fn pour(p: &Pools.Pool, body: &Pir.Body, ways: bool, to: &Rows
     follows(&p, &q, n)
   }
   puts(&p, &q)
-  let sight = stack(Forks.Sight(
-    is_live = q.is_live,
-    times = q.times,
-    nth = q.nth,
-    order = q.order,
-    ends = q.ends,
-    heads = q.heads,
-    next = q.next,
-  ))
-  if ways { Forks.find(&q.forks, &p, &sight) } else { q.forks.fork_of = room.zeros(p.items.count) }
   to.steps.clear()
   to.values.clear()
   to.regions.clear()
@@ -177,11 +162,32 @@ positional fn needs_item(p: &Pools.Pool, q: &Pour, i0: u32) {
   }
 }
 
+// The step as which [n] is written: a comparison that does not hold is the opposite one, and a constant stands behind.
+positional fn form(p: &Pools.Pool, n: u32) -> Form {
+  let one = p.node(n)
+  var from = n
+  var op = one.op
+  if op == .complement {
+    let kid = p.stand(p.kid(n, 0))
+    let had = p.node(kid)
+    if had.op != .less and had.op != .equal { return Form(op = op) }
+    if one.type.lanes != 1 or p.type(p.kid(kid, 0)).kind.is_float() { return Form(op = op) }
+    from = kid
+    op = had.op.opposite()
+  } else if op != .less or one.type.lanes != 1 {
+    return Form(op = op)
+  }
+  let a = p.stand(p.kid(from, 0))
+  let b = p.stand(p.kid(from, 1))
+  if p.is_constant(a) and not p.is_constant(b) { return Form(op = op.mirrored(), a = b, b = a, is_pair = true) }
+  return Form(op = op, a = a, b = b, is_pair = true)
+}
+
 // What the node [n], which is needed, needs.
 positional fn follows(p: &Pools.Pool, q: &Pour, n: u32) {
   let one = p.node(n)
   if one.op != .nothing or one.kids.count != 0 {
-    let is = p.form(n)
+    let is = form(&p, n)
     if is.is_pair {
       needs(&p, &q, is.a)
       needs(&p, &q, is.b)
@@ -245,7 +251,6 @@ positional fn is_within(p: &Pools.Pool, r: u32, holder: u32) -> bool {
 // The value [n0] is read in the region [r] at the place [at].
 positional fn reads(p: &Pools.Pool, q: &Pour, n0: u32, r: u32, at: u32) {
   let n = p.stand(n0)
-  Pools.note(&q.times, n, sat((q.times[n] else 0) + 1))
   let one = &q.needs[n] else { return }
   if one.region == nowhere or one.first == 0 {
     one = Need(region = r, first = at, inner = r)
@@ -305,7 +310,7 @@ positional fn puts(p: &Pools.Pool, q: &Pour) {
       r = p.region(r).parent
     }
     if let where_ = &q.needs[n] { where_.first = at }
-    let is = p.form(n)
+    let is = form(&p, n)
     if is.is_pair {
       reads(&p, &q, is.a, best, at)
       reads(&p, &q, is.b, best, at)
@@ -367,7 +372,7 @@ positional fn operand(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32) {
 // Writes the node [n] as a step.
 positional fn node(p: &Pools.Pool, q: &Pour, to: &Rows, n: u32, r: u32) {
   let one = p.node(n)
-  let is = p.form(n)
+  let is = form(&p, n)
   let here = to.steps.count
   let row = stack(Pir.Step)
   row = Pir.Step(
@@ -426,8 +431,7 @@ positional fn fits(p: &Pools.Pool, one: Pools.Node) -> bool {
 positional fn in_front(p: &Pools.Pool, q: &Pour, to: &Rows, at: u32, r: u32) {
   var n = q.heads[at] else 0
   while n != 0 bound greatest(u32) {
-    // The questions of a fork are written nowhere.
-    if (q.is_live[n - 1] else false) { node(&p, &q, &to, n - 1, r) }
+    node(&p, &q, &to, n - 1, r)
     n = q.next[n - 1] else 0
   }
 }
@@ -460,7 +464,16 @@ positional fn writes(
   if is_whole {
     for n in 0..p.nodes.count { if (q.is_live[n] else false) and p.is_constant(n) { node(&p, &q, &to, n, mine) } }
   }
-  inside(&p, &q, &body, &to, r, mine) else { q.is_lost = true }
+  var at = region.first
+  while at != nowhere bound greatest(u32) {
+    let one = p.items.get(at) else { return }
+    if one.is_live {
+      in_front(&p, &q, &to, q.order[at] else 0, mine)
+      item(&p, &q, &body, &to, one, mine) else { q.is_lost = true }
+    }
+    at = one.next
+  }
+  in_front(&p, &q, &to, q.ends[r] else 0, mine)
   // Its last step.
   let row = stack(Pir.Step)
   row = Pir.Step(op = if is_whole then .leave else if region.is_loop then .next else .yield)
@@ -477,109 +490,6 @@ positional fn writes(
   row.operands = Spans.since(at = row.operands.at, end = to.operands.count)
   p.room.push(&to.steps, row)
   if let ended = &to.regions.used()[mine] { ended.end = to.steps.count }
-}
-
-// Writes the items of the region [r], and the nodes in front of them and of its end, into the region [mine] of what is
-// written.
-positional fn inside(
-  p: &Pools.Pool,
-  q: &Pour,
-  body: &Pir.Body,
-  to: &Rows,
-  r: u32,
-  mine: u32,
-) depth 250 bound greatest(u32) {
-  var at = p.region(r).first
-  while at != nowhere bound greatest(u32) {
-    let one = p.items.get(at) else { return }
-    if one.is_live {
-      in_front(&p, &q, &to, q.order[at] else 0, mine)
-      let nth = q.forks.fork_of[at] else 0
-      if nth != 0 {
-        fork(&p, &q, &body, &to, one, q.forks.forks.get(nth - 1) else Forks.Fork(), mine) else { q.is_lost = true }
-      } else {
-        item(&p, &q, &body, &to, one, mine) else { q.is_lost = true }
-      }
-    }
-    at = one.next
-  }
-  in_front(&p, &q, &to, q.ends[r] else 0, mine)
-}
-
-// Writes the constant or the step [row] of [reads] in the region [r], whose one value has [type], and returns that.
-positional fn put(
-  p: &Pools.Pool,
-  to: &Rows,
-  row0: &Pir.Step,
-  type: Pir.Type,
-  reads: [u32],
-  numbers: [u128],
-  r: u32,
-) -> u32 {
-  let row = stack(row0)
-  row.operands = p.room.put_all(&to.operands, reads)
-  row.extra = p.room.put_all(&to.numbers, numbers)
-  let made = fresh(&p, &to, type, to.steps.count, r, "")
-  row.results = Spans.Span(at = made, count = 1)
-  p.room.push(&to.steps, row)
-  return made
-}
-
-// Writes the branches that begin with [one] as the step [of] of many ways. The number that it goes by is unsigned and
-// has 32 or 64 bits, and begins with the least one of the list.
-positional fn fork(
-  p: &Pools.Pool,
-  q: &Pour,
-  body: &Pir.Body,
-  to: &Rows,
-  one: Pools.Item,
-  of: Forks.Fork,
-  r: u32,
-) depth 250 bound greatest(u32) {
-  let had = p.type(of.subject)
-  let kind: Kinds.Kind = if had.kind.bytes() == 8 then .u64 else .u32
-  let type = Pir.single(kind = kind)
-  var by = q.number[of.subject] else nowhere
-  // Of a number below nothing its bits, which stand behind all that the list has once the least one is taken away.
-  if had.kind != kind {
-    let op: Pir.Op = if had.kind.is_signed() then .wrap else .convert
-    by = put(&p, &to, &stack(Pir.Step(op = op, mark = one.step.mark)), type, [by], [], r)
-  }
-  if of.low != 0 {
-    let bits = Evaluator.bits(kind, of.low)
-    let less = put(&p, &to, &stack(Pir.Step(op = .constant, mark = one.step.mark)), type, [], [bits], r)
-    by = put(&p, &to, &stack(Pir.Step(op = .subtract, mode = .wrap, mark = one.step.mark)), type, [by, less], [], r)
-  }
-  let here = to.steps.count
-  let row = stack(Pir.Step(op = .switch, mark = one.step.mark))
-  row.operands = p.room.put_all(&to.operands, [by])
-  row.extra.at = to.numbers.count
-  for way in Spans.each(span = of.list, items = q.forks.list.used()) { p.room.push(&to.numbers, way) }
-  row.extra = Spans.since(at = row.extra.at, end = to.numbers.count)
-  row.results.at = to.values.count
-  for k in 0..one.gives.count {
-    if is_given(&p, &q, one, k) { value(&p, &q, &to, p.listed(one.gives)[k] else 0, here, r, "") }
-  }
-  row.results = Spans.since(at = row.results.at, end = to.values.count)
-  p.room.push(&to.steps, row)
-  var last: u32 = 0
-  for k in 0..of.arms.count {
-    let arm = q.forks.arms.get(i64(of.arms.at) + k) else { break }
-    let mine = to.regions.count
-    p.room.push(&to.regions, Pir.Region(first = to.steps.count, owner = here, parent = r))
-    if last != 0 {
-      if let before = &to.regions.used()[last] { before.beside = mine }
-    } else if let made = &to.steps.used()[here] {
-      made.region = mine
-    }
-    last = mine
-    if arm.region != nowhere { inside(&p, &q, &body, &to, arm.region, mine) else { q.is_lost = true } }
-    let first = to.operands.count
-    for nth in 0..arm.gives.count { operand(&p, &q, &to, q.forks.outs.get(i64(arm.gives.at) + nth) else 0) }
-    p.room.push(&to.steps, Pir.Step(op = .yield, operands = Spans.since(at = first, end = to.operands.count)))
-    if let ended = &to.regions.used()[mine] { ended.end = to.steps.count }
-  }
-  if let made = &to.steps.used()[here] { made.other = last }
 }
 
 positional fn item(

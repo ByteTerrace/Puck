@@ -178,7 +178,7 @@ export positional fn made(
     let _ = d.check(.long_enough, stack([due, bytes]), type, x, c.fails)
   } else {
     Writing.reaches_node(&c)
-    in_cell(&c, place.address, i64(c.s.row(type).bytes), type, x)
+    if in_cell(&c, place.address, i64(c.s.row(type).bytes), type, x) { return c.broken() }
   }
   let value = (taken[2] else Writing.Taken()).value
   match own.does {
@@ -220,15 +220,22 @@ const most_moves: u32 = 16
 
 /// Tells `E020` at [node] if a cell begins at the address [at], or so many bytes before it, and [bytes] of [type] go
 /// past its end. Only an address of which this function shows that is known: one that it was given, or read, can be any.
-export positional fn in_cell(c: &Writing.Writer, at: u32, bytes: i64, type: u32, node: u32) {
+export positional fn in_cell(c: &Writing.Writer, at: u32, bytes: i64, type: u32, node: u32) -> bool {
   let d = &c.draft
   var end = bytes
   var value = at
   for _ in 0..most_moves {
     let step = d.maker(value)
     if step.op == .address {
-      let place = d.reads(step)[0] else { return }
-      if d.maker(place).op != .cell or end <= cell_bytes { return }
+      var place = d.reads(step)[0] else { return false }
+      // The address of a cell is that of the first of its numbers.
+      let first = d.maker(place)
+      if first.op == .element {
+        let nth = d.constant(d.reads(first)[1] else nowhere) else { return false }
+        if nth.near() != 0 { return false }
+        place = d.reads(first)[0] else { return false }
+      }
+      if d.maker(place).op != .cell or end <= cell_bytes { return false }
       c.s.book.number = u32(clamp(end, 0, greatest(u32)))
       c.s.tell(
         .E020,
@@ -237,13 +244,14 @@ export positional fn in_cell(c: &Writing.Writer, at: u32, bytes: i64, type: u32,
         Typing.told(&c.s, type),
         "",
       )
-      return
+      return true
     }
-    if step.op != .offset { return }
-    let by = d.constant(d.reads(step)[1] else nowhere) else { return }
+    if step.op != .offset { return false }
+    let by = d.constant(d.reads(step)[1] else nowhere) else { return false }
     end = sat(end + i64(clamp(by.near(), -(1 << 62), 1 << 62)))
-    value = d.reads(step)[0] else { return }
+    value = d.reads(step)[0] else { return false }
   }
+  return false
 }
 
 /// `view_from_pointer([T], p, n)`: a view of the type [type] of so many elements at an address, as [taken] says them.
@@ -254,8 +262,13 @@ export positional fn view(c: &Writing.Writer, node: u32, type: u32, taken: [Writ
   let size = taken[2] else Writing.Taken(node = node)
   let many = size.value
   let is = c.s.row(type).is
-  if found.is != .value or Operators.kind_of(&c, found.type) != .ptr or many == nowhere {
+  if found.is != .value or Operators.kind_of(&c, found.type) != .ptr {
     Operators.mismatch(&c, found, c.s.plain(.ptr), at.node)
+    return c.broken()
+  }
+  // How many there are has said for itself what is wrong with it.
+  if many == nowhere {
+    if not d.is_dead { c.s.missed(size.node) }
     return c.broken()
   }
   let writes = is.marks & .writes != .none
@@ -264,7 +277,8 @@ export positional fn view(c: &Writing.Writer, node: u32, type: u32, taken: [Writ
   let own = c.s.typed(Types.Type(form = .view, marks = is.marks & .writes, of = is.of))
   // As many as the number can be, by what stands there or by its type.
   let most = d.constant(many) else c.s.limits(d.type_of(many)).high
-  in_cell(&c, found.value, sat(i64(clamp(most.near(), 0, greatest(u32))) * i64(c.s.row(is.of).bytes)), is.of, node)
+  let reach = sat(i64(clamp(most.near(), 0, greatest(u32))) * i64(c.s.row(is.of).bytes))
+  if in_cell(&c, found.value, reach, is.of, node) { return c.broken() }
   let _ = d.check(.counts, stack([many]), own, size.node, c.fails)
   return Operators.value(&c, d.make(own, stack([first, many])), own)
 }

@@ -1,0 +1,80 @@
+/// Has an instruction of x86-64 take a word from memory itself where a load stands right in front of it and nothing
+/// else reads what that gives. It takes no register then, and two instructions are one. Only the instruction right
+/// behind the load is asked, so nothing can have written the bytes in between.
+///
+/// What it does to an instruction: its uses become the operand that stays in a register or is a number, the base and
+/// the index, and [Lir.Ins.takes] says which of the two operands lies in memory.
+///
+/// Costs two walks over the instructions.
+module Operands
+import Lir
+import Lists
+import Supplies
+
+/// [Lir.Ins.takes]: the second operand lies in memory,
+export const second_in_memory: u8 = 1
+/// or the first, which a comparison alone can have: it writes neither.
+export const first_in_memory: u8 = 2
+
+// The members of the family of add whose two operands can change places: add, or, and, xor.
+positional fn commutes(i: Lir.Ins) -> bool {
+  return i.op == .multiply or (i.op == .alu and (i.member == 0 or i.member == 1 or i.member == 4 or i.member == 6))
+}
+
+// Which operand of [i] is the value [v], so that it can be read from memory: a place of [Lir.Ins.takes], or 0.
+positional fn takes(c: &Lir.Code, i: Lir.Ins, v: u32) -> u8 {
+  if i.op != .alu and i.op != .multiply and i.op != .compare { return 0 }
+  let uses = c.used(i)
+  let a = uses[0] else { return 0 }
+  let b = uses[1] else { return 0 }
+  if b.what == .value and b.value == v { return second_in_memory }
+  if a.what != .value or a.value != v { return 0 }
+  if i.op == .compare { return first_in_memory }
+  // The other one then goes into the result, which a number does as well.
+  return if commutes(i) then second_in_memory else 0
+}
+
+/// Takes the loads of [c] into the instructions behind them.
+export positional fn take(c: &Lir.Code, room: &Supplies.Supply) {
+  let reads: &[u32] = room.zeros(c.regs.count)
+  if room.short { return }
+  for n in 0..c.ins.count {
+    let i = c.ins.used()[n] else { break }
+    for one in c.used(i) {
+      if one.what != .value { continue }
+      let had = reads[one.value] else { continue }
+      reads[one.value] = sat(had + 1) else { continue }
+    }
+  }
+  for n in 1..c.ins.count {
+    let load = c.ins.used()[sat(n - 1)] else { break }
+    var next = c.ins.used()[n] else { break }
+    if load.op != .load or load.order != 0 or load.cold != next.cold or load.bytes != next.size { continue }
+    if load.bytes != 4 and load.bytes != 8 { continue }
+    let got = c.defined(load)[0] else { continue }
+    if got.what != .value or (reads[got.value] else 0) != 1 { continue }
+    if (c.regs.used()[got.value] else Lir.Reg()).vector { continue }
+    let which = takes(&c, next, got.value)
+    if which == 0 { continue }
+    let uses = c.used(next)
+    let a = uses[0] else { continue }
+    let b = uses[1] else { continue }
+    let other = if a.what == .value and a.value == got.value then b else a
+    let address = c.used(load)
+    let base = address[0] else { continue }
+    let index = address[1] else { continue }
+    let result = if next.defines == 1 then (c.defined(next)[0] else Lir.Arg()) else Lir.Arg()
+    next.first = c.args.count
+    next.uses = 3
+    next.takes = which
+    next.scale = load.scale
+    next.disp = load.disp
+    if next.defines == 1 { let _ = room.put(&c.args, result) }
+    let _ = room.put(&c.args, other)
+    let _ = room.put(&c.args, base)
+    let _ = room.put(&c.args, index)
+    if room.short { return }
+    c.ins.used()[n] = next else { continue }
+    c.ins.used()[sat(n - 1)] = Lir.Ins(cold = load.cold, statement = load.statement) else { continue }
+  }
+}

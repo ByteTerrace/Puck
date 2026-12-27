@@ -231,7 +231,8 @@ export positional fn of_snapshot(c: &Writing.Writer, node: u32, part: u32, found
   if not c.shades or c.s.kind(node) != .Var or c.s.kind(part) != .Invoke { return }
   let word = c.s.word(part, 0)
   if not Drawing.is_snapshot_word(word) { return }
-  if found.is == .value and c.s.row(found.type).is.form == .plain { return }
+  // Also one that still lies where it was shown: the variable takes a copy of it.
+  if c.s.row(found.type).is.form == .plain { return }
   c.s.tell_at(
     .E007,
     c.s.tree.node(node).first,

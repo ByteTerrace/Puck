@@ -4,6 +4,7 @@ module EmitWords
 import Instructions
 import Lir
 import Notes
+import Operands
 import Seats
 
 const no_register: u8 = Instructions.no_register
@@ -70,6 +71,50 @@ positional fn times(w: &Seats.Work, size: u8, to: u8, a: Lir.Arg, by: u64) {
 // Whether the carry that an instruction takes or gives is held by the flag alone.
 positional fn is_in_flag(w: &Seats.Work, a: Lir.Arg) -> bool {
   return a.what == .value and (w.direct[a.value] else false)
+}
+
+// The memory that [i] takes an operand from, whose uses are the other operand, the base and the index. It leaves r11
+// free where [needs] says that the address would be in the way.
+positional fn taken(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> Seats.Mem {
+  let uses = c.used(i)
+  return w.place(uses[1] else Lir.Arg(), uses[2] else Lir.Arg(), i.scale, i.disp)
+}
+
+positional fn names(m: Seats.Mem, register: u8) -> bool { return m.base == register or m.index == register }
+
+// The sum, difference, product and the bits of a word and one in memory.
+positional fn with_memory(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let d = c.defined(i)[0] else { return }
+  let first = c.used(i)[0] else { return }
+  var m = taken(&w, &c, i)
+  var to = w.target(d, Seats.r10)
+  // The first operand must not be written over the address before that is read.
+  if names(m, to) {
+    m = w.gathered(m)
+    to = Seats.r11
+  }
+  w.get(to, first)
+  w.memory(if i.op == .multiply then the_imul else alu_row(i.member), i.size, to, m)
+  w.put(d, to)
+}
+
+// The flags of two operands, one of which lies in memory.
+positional fn memory_flags(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
+  let other = c.used(i)[0] else { return }
+  var m = taken(&w, &c, i)
+  let is_first = i.takes == Operands.first_in_memory
+  let at = w.spot(other)
+  if is_first and at.at == .number and Seats.is_small(at.number, i.size) {
+    w.into_number(alu_row(7), i.size, m, wrap(at.number))
+    return
+  }
+  if names(m, Seats.r10) or names(m, Seats.r11) { m = w.gathered(m) }
+  let register = w.held(other, Seats.r11)
+  if is_first {
+    w.into(alu_row(7), i.size, m, register)
+  } else {
+    w.memory(alu_row(7), i.size, register, m)
+  }
 }
 
 // The sum, difference, product and the bits of two words.
@@ -384,11 +429,12 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
   let defs = c.defined(i)
   let uses = c.used(i)
   match i.op {
+    nothing { }
     label { w.n.bind(i.label, wrap(i.number)) }
     jump { w.n.jump(i.label) }
     jcc { w.n.jump_if_so(i.cond, i.label) }
-    compare { flags(&w, &c, i) }
-    alu, multiply { two_operands(&w, &c, i) }
+    compare { if i.takes != 0 { memory_flags(&w, &c, i) } else { flags(&w, &c, i) } }
+    alu, multiply { if i.takes != 0 { with_memory(&w, &c, i) } else { two_operands(&w, &c, i) } }
     negate, invert {
       let d = defs[0] else { return true }
       let to = w.target(d, Seats.r10)

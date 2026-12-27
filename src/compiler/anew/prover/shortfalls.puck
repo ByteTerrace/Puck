@@ -5,16 +5,20 @@
 /// The words hang on the check and on what the source has at its place. Nothing is proved here. It costs one walk over
 /// the steps and one over the rows.
 module Shortfalls
+import Bounds
 import Collisions
 import Core
+import Edges
 import Proven
 import Secrecies
+import Spans
 import Lists
 import Misfits
 import Modules
 import Overruns
 import Phrasing
 import Subjects
+import Typing
 import Widths
 import Writing
 
@@ -50,6 +54,7 @@ export positional fn failed(
   }
   // Of a formula that would take too many bits nobody knows how far it reaches, so that is told first.
   widths(&s, &body, f, &facts)
+  matches(&s, &body, &facts, is_several)
   let types = &s.desk.types[0] else { return }
   for one in facts.fails {
     let own = body.step(one.step)
@@ -115,6 +120,70 @@ export positional fn failed(
   needless(&s, &body, &facts, is_several)
 }
 
+// Tells what the arms of each `match` over a whole number lack of what can come there (`A010`), and each arm with a
+// number that cannot come (`A015`). With [is_quiet] the second is not asked, since another type can have it.
+positional fn matches(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, is_quiet: bool) {
+  let steps = body.steps
+  for at in 0..length(steps) {
+    let own = steps[at]
+    let step: u32 = sat(u32(at))
+    if own.op != .choose or own.sort == 0 or not facts.is_reached(step) { continue }
+    let v = body.read(own, 0)
+    if v == nowhere { continue }
+    let can = facts.range_at(step, v) else facts.range(v) else { continue }
+    let rows = Spans.Span(at = own.number, count = own.other).of(body.ways) else []
+    let kind = Phrasing.kind_at(&s, &body, v)
+    if not is_quiet {
+      for one in rows {
+        if one.is_rest or (one.low.is_within(can.high) and can.low.is_within(one.high)) { continue }
+        s.tell(
+          .A015,
+          one.node,
+          "This arm never runs for `{a}`, as the value of the `match` is {b}\nhelp: Remove it, or correct the number or the value.",
+          s.tree.text_of(one.node),
+          Typing.shown_range(&s, kind, can),
+        )
+      }
+    }
+    if any(for one in rows { one.is_rest }) { continue }
+    let missing = lacking(rows, can) else { continue }
+    s.tell(
+      .A010,
+      own.node,
+      "This `match` has no arm for {a}\nhelp: Add an arm for each number that can come, or an `else` for the rest.",
+      Typing.shown_range(&s, kind, missing),
+      "",
+    )
+    let end = sat(s.tree.span(own.node).end - 1)
+    s.book.more(end, end, "\nplaceholder:  else { } ")
+  }
+}
+
+// The first numbers of [can] that no arm of [rows] takes, or `none` where each has one. Each turn steps over an arm.
+positional fn lacking(rows: [Core.Way], can: Bounds.Range) -> Bounds.Range? {
+  var next = can.low
+  for _ in 0..=length(rows) {
+    if not next.is_within(can.high) { return none }
+    var is_taken = false
+    for one in rows {
+      if one.low.is_within(next) and next.is_within(one.high) {
+        next = one.high.more(1)
+        is_taken = true
+      }
+    }
+    // A number that is known not to be 0 needs no arm for that.
+    if not is_taken and can.nonzero and next == Edges.of(0) {
+      next = next.more(1)
+      is_taken = true
+    }
+    if not is_taken { break }
+  }
+  if not next.is_within(can.high) { return none }
+  var high = can.high
+  for one in rows { if next.is_within(one.low) and one.low.is_within(high) { high = one.low.more(-1) } }
+  return Bounds.Range(low = next, high = high)
+}
+
 // Whether a message is due of [one], in the code of the function [function].
 positional fn is_told_of(body: &Core.Body, function: u32, one: Proven.Shortfall) -> bool {
   let own = body.step(one.step)
@@ -145,6 +214,10 @@ positional fn widths(s: &Subjects.Subject, body: &Core.Body, f: Modules.Function
       Misfits.wide(&s, own.node)
       continue
     }
+    // No type has both the least number and the greatest that an open one can have: each that is asked for has less.
+    let range = w.range(one.value)
+    let is_open = s.row(body.value(one.value).type).is.form == .open
+    if is_open and one.why == .too_long and not range.low.is_far() and not range.high.is_far() { continue }
     // It is told where it is made, and a number that does not fit its place says so there.
     let is_made = one.value == own.value
     if is_told(&body, &facts, one.value) or (not is_made and w.words(one.value) == none) { continue }

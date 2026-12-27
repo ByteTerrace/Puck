@@ -17,6 +17,7 @@ import Edges
 import Rooms
 import Settling
 import Stirring
+import Successors
 import Types
 import Typing
 import Waiting
@@ -358,7 +359,8 @@ export positional fn fill(
     put_made(&c, to, found) else { return }
     return
   }
-  if found.is == .place and found.type == to.type {
+  // Inside `migrate` a place of the state before is taken as it lies, where its type is the one of now.
+  if found.is == .place and (found.type == to.type or (c.older != 0 and Successors.are_same(&c.s, found.type, to.type))) {
     if c.s.row(to.type).traits & .peopled != .none and not is_copied_whole(&c, to.type) {
       c.s.tell(
         .T048,
@@ -668,7 +670,7 @@ export positional fn at_address(c: &Writing.Writer, node: u32, type: u32, given:
     )
     return c.broken()
   }
-  Addressing.in_cell(&c, found.value, i64(c.s.row(type).bytes), type, one)
+  if Addressing.in_cell(&c, found.value, i64(c.s.row(type).bytes), type, one) { return c.broken() }
   let step = Core.Step(op = .place_at, type = d.place_type(type, true))
   return Settling.place(&c, d.pure(step, stack([found.value])), type, true)
 }

@@ -145,20 +145,6 @@ export positional fn layout(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
     let f = stack(Face)
     f.it.module = s.text(s.m.name)
     let root = type(&s, &f, s.m.state)
-    // What each field begins with stands in the image, and not in its type.
-    if let made = &f.types.used()[root] {
-      let fields = made.members
-      let bare: &[Interfaces.Member] = s.kept.zeros(length(fields))
-      for k in 0..min(length(bare), length(fields)) {
-        bare[k] = Interfaces.Member(
-          name = fields[k].name,
-          type = fields[k].type,
-          was = fields[k].was,
-          called = fields[k].called,
-        )
-      }
-      made.members = bare
-    }
     if not start_values(&s, &f) { return false }
     f.it.types = f.types.used()
     let pen = stack(Pens.Pen)
@@ -512,9 +498,14 @@ positional fn signature(s: &Subjects.Subject, of: Modules.Function, params: [Mod
 }
 
 // Writes what each number of [type] is handed over as behind [before], and returns what stands before the next one.
-positional fn words(s: &Subjects.Subject, line: &Lists.List(u8), type: u32, before: [u8]) -> [u8] {
+positional fn words(
+  s: &Subjects.Subject,
+  line: &Lists.List(u8),
+  type: u32,
+  before: [u8],
+) -> [u8] depth Desks.most_nested bound greatest(u32) {
   let row = s.row(type)
-  if row.is.form == .behaviour { return before }
+  if row.is.form == .behaviour or row.is.form == .none { return before }
   // Fractions that may be missing are written as one number, and nobody outside calls such a function.
   let inner = s.row(row.is.of).is
   let is_loose = row.is.form == .maybe and inner.form == .plain and inner.kind == .float32
@@ -522,6 +513,19 @@ positional fn words(s: &Subjects.Subject, line: &Lists.List(u8), type: u32, befo
     s.kept.push_all(&line, before)
     s.kept.push_all(&line, "i32")
     return ","
+  }
+  // Behind what may be missing stands whether it is there (`spec/abi.md` §1). A view says that by its length.
+  if row.is.form == .maybe {
+    let next = words(&s, &line, row.is.of, before)
+    if inner.form == .view { return next }
+    s.kept.push_all(&line, next)
+    s.kept.push_all(&line, "bool")
+    return ","
+  }
+  if row.is.form == .record {
+    var next = before
+    for one in s.listed(row.is.parts) { next = words(&s, &line, one.type, next) }
+    return next
   }
   let table = &s.desk.types[0] else { return before }
   let all = table.atoms(type)
@@ -663,6 +667,8 @@ positional fn nested_type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 depth 
     made.home = if s.text(row.is.home) == "" then f.it.module else s.text(row.is.home)
     made.name = s.text(row.is.name)
     made.members = members(&s, &f, row.is.parts)
+    // What each field of the state begins with stands in the image of its layout, and not in its type.
+    if of == s.m.state { made.members = bared(&s, made.members) }
     made.gone = names(&s, row.is.retired)
     made.facts = said_of(&s, row.is.facts)
     made.form = if row.is.marks & .asks != .none then .asking
@@ -734,6 +740,19 @@ positional fn nested_type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 depth 
     s.stop(s.node, "a type that no interface has")
   }
   return put(&s, &f, made, of)
+}
+
+positional fn bared(s: &Subjects.Subject, fields: [Interfaces.Member]) -> [Interfaces.Member] {
+  let bare: &[Interfaces.Member] = s.kept.zeros(length(fields))
+  for k in 0..min(length(bare), length(fields)) {
+    bare[k] = Interfaces.Member(
+      name = fields[k].name,
+      type = fields[k].type,
+      was = fields[k].was,
+      called = fields[k].called,
+    )
+  }
+  return bare
 }
 
 // The `T?` that a state, an input or an export holds: the enum of `none` and `some` (`spec/layout.md`), by which a

@@ -40,8 +40,8 @@ export positional fn hinted(c: &Writing.Writer, nodes: [u32], want: u32) -> u32 
   }
   if not waits { return 0 }
   for one in nodes {
-    // What waits for a type says none to the others.
-    let type = if Calling.waits(&c, one) then 0 else Calling.hint(&c, one)
+    // A `sat` of a rounded number has no width of its own, so it says none to the others.
+    let type = if Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, one)) then 0 else Calling.hint(&c, one)
     // A view that says its length, or that can be written, says nothing of the others: whether all say as much is
     // asked where they meet.
     let is = c.s.row(type).is
@@ -408,7 +408,14 @@ export positional fn type_of_numbers(c: &Writing.Writer, ways: [Way], want: u32,
     return 0
   }
   let _ = node
-  return c.s.plain(.i32)
+  // A number that has a type by itself, as the greatest one of a type, says it: the widest, so that none is cut.
+  var said: u32 = 0
+  for one in ways {
+    if one.left == nowhere or one.found.by == 0 { continue }
+    let by = Operators.kind_of(&c, one.found.by)
+    if said == 0 or by.width() > Operators.kind_of(&c, said).width() { said = one.found.by }
+  }
+  return if said != 0 then Operators.bare(&c, said) else c.s.plain(.i32)
 }
 
 export positional fn open_type(c: &Writing.Writer, found: Writing.Found) -> u32 {

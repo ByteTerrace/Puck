@@ -430,6 +430,13 @@ positional fn whole(
   return Operators.value(&c, made, type)
 }
 
+// The type of the number [number] that nothing says one for: [kind], or `u64` where a `u32` does not hold it. A call
+// is read once before the other side of its operator says the type, so that this must not refuse.
+positional fn wide_enough(c: &Writing.Writer, number: Exacts.Number, kind: Kinds.Kind) -> Kinds.Kind {
+  if kind != .u32 or Bounds.only(c.s.m.exacts.end(number)).within(Bounds.full(.u32)) { return kind }
+  return .u64
+}
+
 // The values [taken] of an operation on words, where the first may be a number without a type, as a constant that a
 // function gave is one. It is then a word of the type of the second, or else of what is due ([want]), or else of
 // [otherwise].
@@ -444,9 +451,12 @@ positional fn of_one_word(
   let b = found_at(&c, taken, 1)
   let is_typed = b.is == .value and Operators.lanes_of(&c, b.type) == 1
   let is_due = want != 0 and Operators.kind_of(&c, want) != .none and Operators.lanes_of(&c, want) == 1
-  let type = if is_typed then Operators.bare(&c, b.type)
+  // A constant that has a type is of that one, whatever stands around.
+  let said = if a.type != 0 then a.type else a.by
+  let type = if said != 0 then Operators.bare(&c, said)
+      else if is_typed then Operators.bare(&c, b.type)
       else if is_due then Operators.bare(&c, want)
-      else c.s.plain(otherwise)
+      else c.s.plain(wide_enough(&c, a.exact, otherwise))
   let all = stack(Lists.List(Writing.Taken))
   for one in taken { c.work.push(&all, one) }
   if let first = &all.used()[0] {

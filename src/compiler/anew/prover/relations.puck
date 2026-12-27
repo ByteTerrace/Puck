@@ -89,6 +89,10 @@ export struct ShortMet { proof: u64 = 0 hash: u64 = 0 steps: u32 = 0 count: u32 
 /// The atom [atom] of a short sum, so many [times].
 export struct ShortTerm { atom: u32 = 0 times: i64 = 0 }
 
+// How many sums that are not 0 a new fact is held against, the last ones that were learned. One that is not looked at
+// says less.
+const most_unlike: u32 = 16
+
 // How many ranges that got narrower are told to the facts around them.
 const most_told: u32 = 40
 
@@ -126,6 +130,7 @@ export struct Mark {
   facts: u32 = 0
   terms: u32 = 0
   uses: u32 = 0
+  unlike: u32 = 0
   is_idle: bool = false
   atoms: u32 = 0            // Which atoms there were,
   digest: u64 = 0           // and what all rows said, if [Relations.is_checked].
@@ -143,6 +148,7 @@ export struct Relations {
   facts: Lists.List(Fact)
   terms: Lists.List(Term)
   uses: Lists.List(Use)
+  unlike: Lists.List(Fact)  // Sums that are not 0. What is at most 0 beside that is at most -1.
   log: Lists.List(Undo)
   stops: Lists.List(Stop)
   is_idle: bool             /// Whether nothing gets here, by what is known.
@@ -191,6 +197,7 @@ export positional fn mark(r: &Relations) -> Mark {
     facts = r.facts.count,
     terms = r.terms.count,
     uses = r.uses.count,
+    unlike = r.unlike.count,
     is_idle = r.is_idle,
     atoms = r.ranges.count,
     digest = if r.is_checked then r.digest(r.ranges.count) else 0,
@@ -213,6 +220,7 @@ positional fn digest(r: &Relations, atoms: u32) -> u64 {
     all = stirred(all, r.lanes.get(k) else nowhere)
   }
   for one in r.facts.used() { all = stirred(stirred(stirred(all, one.terms.at), one.terms.count), one.plus) }
+  for one in r.unlike.used() { all = stirred(stirred(stirred(all, one.terms.at), one.terms.count), one.plus) }
   for one in r.terms.used() { all = stirred(stirred(all, one.atom), one.times) }
   for one in r.uses.used() { all = stirred(stirred(stirred(all, one.fact), one.next), one.times) }
   return stirred(all, r.changed.count)
@@ -246,6 +254,7 @@ export positional fn go_back(r: &Relations, to: Mark) {
   r.facts.truncate(to.facts)
   r.terms.truncate(to.terms)
   r.uses.truncate(to.uses)
+  r.unlike.truncate(to.unlike)
   r.is_idle = to.is_idle
   if r.is_checked and r.digest(to.atoms) != to.digest { r.differs = true }
 }
@@ -761,6 +770,7 @@ export positional fn learn(r: &Relations, s: &Sum) {
   let own = stack(Sum)
   own = s
   divide(&own)
+  if is_unlike(&r, &own) { own.more(1) }
   let fact = Fact(terms = r.room.put_all(&r.terms, own.used()), plus = own.plus)
   if own.count == 1 {
     r.follow(fact, nowhere)
@@ -779,6 +789,31 @@ export positional fn learn(r: &Relations, s: &Sum) {
   }
   r.follow(fact, nowhere)
   r.settle()
+}
+
+/// Notes that [s] is not 0.
+export positional fn learn_unlike(r: &Relations, s: &Sum) {
+  if r.is_idle or s.is_far or s.count < 2 { return }
+  let terms = r.room.put_all(&r.terms, s.used())
+  r.room.push(&r.unlike, Fact(terms = terms, plus = s.plus))
+}
+
+// Whether [s], or what it is turned around, is known not to be 0.
+positional fn is_unlike(r: &Relations, s: &Sum) -> bool {
+  let last = r.unlike.count
+  for nth in 0..min(last, most_unlike) {
+    let one = r.unlike.get(i64(last) - 1 - nth) else { break }
+    if one.terms.count != s.count { continue }
+    let terms = one.terms.of(r.terms.used()) else { break }
+    for by: i256 in 0..2 {
+      let side: i256 = 1 - 2 * by
+      let is_it = all(for it in s.used() {
+        any(for had in terms { r.root(had.atom) == r.root(it.atom) and had.times == wrap(it.times * side) })
+      })
+      if is_it and one.plus == wrap(s.plus * side) { return true }
+    }
+  }
+  return false
 }
 
 // Divides [s] by what all of its factors have in common. Whole numbers leave no rest, so the number gets nearer.
@@ -1088,7 +1123,7 @@ positional fn splits(
   if step.op == .saturate or step.op == .round { return stops(&r, &s, own, step, steps, goal) }
   let is_both = match step.op {
     least { own.times < 0 }
-    greatest { own.times > 0 }
+    greatest, absolute { own.times > 0 }
     select { true }
     else { false }
   }
@@ -1100,8 +1135,8 @@ positional fn splits(
     next = s
     next.put(own.atom, opposite(own.times))
     // Each of them counts steps of its own, as a whole number beside a `fixed64`.
-    let part = r.body.read(step, k)
-    let times = weighed(&r, own.atom, part, own.times)
+    let part = part_of(&r, step, k)
+    let times = turned_by(step, k, weighed(&r, own.atom, part, own.times))
     if times == 0 or next.is_far { return Edges.most }
     add(&r, &next, part, 0, times)
     if next.is_far { return Edges.most }
@@ -1109,6 +1144,17 @@ positional fn splits(
     if not all.is_within(goal) and goal != Edges.least { return Edges.most }
   }
   return all
+}
+
+// The number [nth] of those of which [step] gives one. A number without its sign is the greater of itself and what it is
+// turned around ([turned_by]).
+positional fn part_of(r: &Relations, step: Core.Step, nth: u32) -> u32 {
+  return r.body.read(step, if step.op == .absolute then 0 else nth)
+}
+
+// How often the number [nth] of these counts where the whole counts so many [times].
+positional fn turned_by(step: Core.Step, nth: u32, times: i256) -> i256 {
+  return if step.op == .absolute and nth == 1 then opposite(times) else times
 }
 
 // ---- The same in short numbers
@@ -1310,7 +1356,7 @@ positional fn is_split(r: &Relations, atom: u32, is_up: bool) -> bool {
   return match r.body.step(value.of).op {
     saturate, round { true }
     least { not is_up and value.type != 0 }
-    greatest { is_up and value.type != 0 }
+    greatest, absolute { is_up and value.type != 0 }
     select { value.type != 0 }
     else { false }
   }
@@ -1338,8 +1384,8 @@ positional fn short_splits(
     lengthened(&s, &sum)
     sum.put(own.atom, opposite(own.times))
     // Each of them counts steps of its own, as a whole number beside a `fixed64`.
-    let part = r.body.read(step, k)
-    let times = weighed(&r, own.atom, part, own.times)
+    let part = part_of(&r, step, k)
+    let times = turned_by(step, k, weighed(&r, own.atom, part, own.times))
     if times == 0 or sum.is_far { return open }
     add(&r, &sum, part, 0, times)
     let left = shortened(&sum, &next)

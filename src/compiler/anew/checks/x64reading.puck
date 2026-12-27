@@ -133,8 +133,11 @@ positional fn operand(r: Instructions.Row, i: Instructions.Step, k: u32) -> Oper
 
 positional fn one(at: u8) -> u128 { return Lastcheck.bit(at) }
 
-// Whether the operand [o] is 1 or 2 bytes, or the low part of a vector.
-positional fn is_short(o: Operand) -> bool { return o.width == '1' or o.width == '2' }
+// Whether the operand [o] is 1 or 2 bytes of a register, and whether it is one. Behind a write of one byte the second
+// one is what it was, so only who reads the lowest byte alone reads nothing else ([Lastcheck.Seen.is_low]).
+positional fn is_short(o: Operand) -> bool { return is_byte(o) or o.width == '2' }
+
+positional fn is_byte(o: Operand) -> bool { return o.width == '1' }
 
 // Whether the operand [o] of [i], which begins at [at] of [code], is one of the bytes 8 to 15 of a register. Without a
 // REX prefix the numbers 4 to 7 name those of rax to rbx, and here they would pass for rsp to rdi.
@@ -221,6 +224,7 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.has_base = true
     to.base = rsp
     to.bytes = 8
+    to.is_copy = true
     to.has_bump = true
     to.bumped = rsp
     if name == push {
@@ -274,7 +278,8 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   }
   let same = not i.memory and second.field != 0 and (if i.vex or i.evex then i.first == i.rm else i.reg == i.rm)
   let clears = same and name == family and (i.member == with_xor or i.member == with_subtract)
-  let wipes = same and i.veil == 0
+  let wipes = same
+      and i.veil == 0
       and (name == xor_singles or name == xor_vector or name == xor_doubles or name == xor_quads)
   to.reads = set_of(u.reads, u.vector_reads, u.mask_reads) | (if u.asks then Lastcheck.flag_bit else 0)
   to.writes = set_of(u.writes, u.vector_writes, u.mask_writes) | (if u.tells then Lastcheck.flag_bit else 0)
@@ -300,8 +305,8 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   // leaves the rest.
   let is_merged = is_scalar(first) and not i.memory and not i.vex and not i.evex
   to.is_part = (is_short(first) and general(first, i) != nowhere and not i.memory) or is_merged
-  to.is_low = ((name == widened or name == widened_signed or name == move) and is_short(second))
-      or ((name == tests or (name == family and i.member == with_compare)) and is_short(first))
+  to.is_low = ((name == widened or name == widened_signed or name == move) and is_byte(second))
+      or ((name == tests or (name == family and i.member == with_compare)) and is_byte(first))
   to.keeps_flags = u.tells and r.left_in_flags(i.member, i.immediate) == .some
   // A shift takes another time for a count of zero, whatever is shifted.
   if any(for k in 0..most_operands { listed(r, k).field == 'c' }) { to.counts = one(rcx) }
@@ -324,7 +329,10 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
       to.has_base = true
       to.base = source
     }
-  } else if name == family and target != nowhere and not i.memory and has_number
+  } else if name == family
+      and target != nowhere
+      and not i.memory
+      and has_number
       and (i.member == with_add or i.member == with_subtract) {
     // A sum of an address and a number is an address of the same thing. The flags are told besides.
     to.is_moving = true

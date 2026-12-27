@@ -149,6 +149,58 @@ positional fn relates(k: &Proof.Knowledge, op: Core.Op, a: u32, b: u32) {
     }
     else { }
   }
+  quotients(&k, a, b)
+  asks_again(&k)
+}
+
+// Knows how small a quotient is whose divisor the comparison of [a] and [b] speaks of: that can be greater now than it
+// was where the quotient was made.
+//
+//     let r = abs(a % b)
+//     if r > b - r { q + 1 }      // `b` is 2 at least, so `q` is half of `a` at most
+positional fn quotients(k: &Proof.Knowledge, a: u32, b: u32) {
+  if k.shares.count == 0 or k.r.is_idle { return }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add_apart(&s, a, b)
+  if s.is_far { return }
+  for q in k.shares.used() {
+    let by = k.body.read(k.body.maker(q), 1)
+    let range = Proof.range_of(&k, by)
+    if range.is_one() or range.low.near() < 1 or not any(for it in s.used() { it.atom == k.r.root(by) }) { continue }
+    let turned = stack(Relations.Sum)
+    Relations.clear(&turned)
+    k.r.add(&turned, by, 0, -1)
+    if let most = Relations.counted(k.r.most_of(&turned)) { Results.divided_by(&k, q, Relations.opposite(most)) }
+  }
+}
+
+// How many choices are asked again, the last ones.
+const most_open: u32 = 8
+
+// Asks again which way gave each choice that is known, since a comparison just said more:
+//
+//     if a >= 0 and b <= 0 { return 1 }
+//     if a > 0 { }                // `b` is above 0 here
+positional fn asks_again(k: &Proof.Knowledge) depth most_joined bound greatest(u32) {
+  if k.is_asking or k.r.is_idle { return }
+  k.is_asking = true
+  let count = k.open_choices.count
+  for nth in 0..min(count, most_open) {
+    let v = k.open_choices.get(i64(count) - 1 - nth) else { break }
+    let range = k.r.range(v)
+    if range.is_one() { known_as(&k, v, range.low.near() == 1) else { break } }
+  }
+  k.is_asking = false
+}
+
+// Whether the condition [v] is known here not to be [is_so], by what lies between its two sides.
+positional fn is_not(k: &Proof.Knowledge, v: u32, is_so: bool) -> bool {
+  let other = Bounds.exactly(if is_so then 0 else 1)
+  if k.r.range(v) == other { return true }
+  let step = k.body.maker(v)
+  if not step.op.is_comparison() or Proof.kind_of(&k, step.number) == .bool { return false }
+  return Results.compared(&k, step, k.body.read(step, 0), k.body.read(step, 1)) == other
 }
 
 // How many lanes the greater of [a] and [b] has: a single number can stand beside a vector.
@@ -226,6 +278,8 @@ positional fn apart(k: &Proof.Knowledge, a: u32, b: u32) {
     // `x + 3 != 5`
     let out = Relations.opposite(s.plus)
     k.r.narrow(s.terms[0].atom, k.r.range(s.terms[0].atom).without(Edges.of(out)))
+  } else {
+    k.r.learn_unlike(&s)
   }
 }
 
@@ -280,8 +334,11 @@ positional fn from_ways(
     let gives = k.body.read(last, value.nth)
     let range = k.r.range(gives)
     let is_other = range == Bounds.exactly(if is_so then 0 else 1)
-    if not is_other {
-      if way != nowhere { return }
+    if not is_other and not is_not(&k, k.body.read(own, 0), nth == 0) {
+      if way != nowhere {
+        opens(&k, value)
+        return
+      }
       way = nth
       given = gives
     }
@@ -294,6 +351,13 @@ positional fn from_ways(
   }
   known_as(&k, k.body.read(own, 0), way == 0) else { }
   known_as(&k, given, is_so) else { }
+}
+
+// Notes that it is open which way gave the choice [value].
+positional fn opens(k: &Proof.Knowledge, value: Core.Value) {
+  let v = sat(k.body.step(value.of).value + value.nth)
+  if any(for had in k.open_choices.used() { had == v }) { return }
+  k.room.push(&k.open_choices, v)
 }
 
 // Whether the truth value [v] cannot be [is_so] by how two numbers are to each other here. Their ranges say it where it

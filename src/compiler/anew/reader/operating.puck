@@ -423,8 +423,9 @@ export positional fn wants_right(c: &Writing.Writer, state: &Sum, first: Writing
   let y = c.s.part(state.node, 1)
   state.first = first
   let is_told = is_formula_type(&c, state.want)
-  // `sat(floor(x))` gives the whole number that it stands beside.
-  if (first.is == .value or first.is == .place) and Operators.kind_of(&c, first.type).is_integer()
+  // `sat(floor(x))` gives the whole number that it stands beside, but not the one of what was cut to its width.
+  let says_width = (first.is == .value or first.is == .place) and not first.is_cut and not c.sense.cuts
+  if says_width and Operators.kind_of(&c, first.type).is_integer()
       and Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, y)) {
     return Operators.bare(&c, first.type)
   }
@@ -546,6 +547,10 @@ export positional fn beside_due(
       return Calling.hint(&c, found.node)
     }
     return want
+  }
+  // What was cut says no width to a `sat` of a rounded number, which has that of the number.
+  if (other.is_cut or c.sense.cuts) and Calling.takes_width_beside(&c, Typing.ungrouped(&c.s, found.node)) {
+    return c.s.plain(.i64)
   }
   let is = c.s.row(other.type).is
   if is_group {

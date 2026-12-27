@@ -444,7 +444,7 @@ positional fn takes(w: &Maker, k: u32, name: [u8]) -> bool {
 
 // ---- What runs
 
-const two_before: [u8] = "a `migrate` reads one layout, and the running world has two for this module"
+const two_before: [u8] = "Running worlds have conflicting layouts for `{a}`\nnote: A `migrate` block can read only one predecessor layout at a time.\nhelp: Upgrade all affected worlds to the same layout before running this migration."
 
 // Finds for each instance of the home number [own] whose module has a `migrate` the state that the running plan has of
 // it, unless that was taken over before. It goes by the text of the declaration, since the modules are read after.
@@ -482,7 +482,7 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
       let state = order.layouts[text] else { continue }
       if k < length(found) {
         let had = found[k]
-        if length(had) > 0 and had != state { return refuse(&w, module, two_before) }
+        if length(had) > 0 and had != state { return two_layouts(&w, sat(u32(k)), module) }
         found[k] = state
       }
     }
@@ -496,6 +496,28 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
     Sourcing.runs(&w.program, module, state)
   }
   return true
+}
+
+// Tells, at the `migrate` of the unit [k], that the running worlds have two layouts of its module [name] (`F005`).
+positional fn two_layouts(w: &Maker, k: u32, name: [u8]) -> bool {
+  let unit = w.program.units.get(k) else { return false }
+  let file = &Sourcing.file_of(&w.program, k)[0] else { return false }
+  let tree = &file.tree
+  let block = tree.child(unit.node, .Migrate)
+  if block == nowhere { return false }
+  let from = tree.tokens.token(tree.node(block).first).start
+  let end = tree.tokens.token(max(tree.node(block).end, 1) - 1).end
+  let book = stack(Said.Book)
+  book.source = tree.tokens.source
+  let fits = book.supply.run(from = &w.room.from, work = () {
+    Said.tell(&book, .F005, from, end, two_before, name, "")
+  })
+  if not fits { w.room.mark_short() return false }
+  for one in book.mistakes.used() {
+    Sourcing.say(&w.program, unit.path, tree.tokens.source, one, book.edits.used(), book.words.used())
+  }
+  Sourcing.settle(&w.program)
+  return false
 }
 
 positional fn note_taking(w: &Maker, module: [u8], said: [u8], takes: bool) {
@@ -1031,6 +1053,13 @@ positional fn emitted(
     if not Inspecting.web(&w.program, &origins, &v, &m, &system(&w)[0]) { return false }
     if not read_back(&w, &m, &again, &roots, order.through, sheet.name, &told) { return false }
     Inspecting.renumbered(&origins, &v, &m, &w.room)
+  }
+  // An image has a slot for what it takes from others of Puck alone, so a module that calls a library of the system has
+  // none, and [Composing] refuses whoever gives it an instance (`W008`).
+  if row.registers and any(for one in m.externals.used() where one.convention != .puck) {
+    sheet.image = w.room.zeros(Pens.digest_bytes)
+    sheet.upper = sheet.image
+    return true
   }
   // Behind the shaders, which keep their calls as they are.
   let why = stack(Texts.Writer(to = stack([u8; 4096])))

@@ -6,6 +6,7 @@
 /// type open. A function that the walks cannot take stays as it was too, and [Polish.left] counts those.
 raw module Polishing
 import Arenas
+import Forks
 import Lists
 import OperatorRules
 import Pages
@@ -26,9 +27,6 @@ export struct Order {
   most: u32 = 12               /// Up to how many steps they go in everywhere.
   leaf: u32 = 80               /// The same in loops, for one without loops and calls.
   copies: u32 = 160            /// How many steps all copies of a larger one may add.
-  /// Whether questions that ask one number for constants become a `switch` ([Forks]). Off until `ByBlock` carries the
-  /// list of one along.
-  ways: bool = false
   again: u32 = 0               /// How often the walks run once more over each function, to see what they missed.
 }
 
@@ -228,7 +226,13 @@ positional fn goes(
   Rewriting.walk(&w, view_from_pointer(&[Pir.Module], address(m), 1), f, body)
   if w.fails or w.p.room.short { return .failed }
   let to = stack(Pourings.Rows)
-  if not Pourings.pour(&w.p, &body, order.ways, &to) { return .failed }
+  if not Pourings.pour(&w.p, &body, &to) { return .failed }
+  takes(&m, &rows, at, &to)
+  return if w.took then .more else .done
+}
+
+// Has the function in the row [at] have the code [to], behind all that is there.
+positional fn takes(m: &Pir.Module, rows: &Supplies.Supply, at: u32, to: &Pourings.Rows) {
   let code = stack(Pir.begin(of = &m))
   rows.push_all(&m.steps, to.steps.used())
   rows.push_all(&m.values, to.values.used())
@@ -238,7 +242,33 @@ positional fn goes(
   rows.push_all(&m.names, to.names.used())
   Pir.finish(of = &m, function = &code)
   if let row = &m.functions.used()[at] { Pir.take_code(function = &row, rows = code) }
-  return if w.took then .more else .done
+}
+
+/// Makes one step of the branches that together ask one number for constants ([Forks]), in all functions of [m] that
+/// [run] would take. It comes behind all that changes steps, in front of the target. Returns `false` if there is no
+/// memory.
+export positional fn ways(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages.System) -> bool {
+  let arena = stack(Arenas.Arena)
+  if not arena.open(by = &by, first = first_bytes) { return false }
+  let notes = stack(Supplies.Supply)
+  notes.open(&rows.from)
+  let callees: &[Rewriting.Callee] = notes.zeros(m.symbols.count)
+  let has_secret: &[bool] = notes.zeros(m.symbols.count)
+  finds(&m, callees, has_secret)
+  let f = stack(Forks.Finder)
+  let to = stack(Pourings.Rows)
+  let body = stack(Pir.Body)
+  var fits = true
+  for at in 0..m.functions.count {
+    let one = m.functions.get(at) else { break }
+    if not is_taken(&m, one, has_secret) or not Pir.show(of = &m, function = one, to = &body) { continue }
+    f.room.open(&arena.source)
+    if Forks.run(&f, body, &to) { takes(&m, &rows, at, &to) }
+    fits = fits and not f.room.short
+    arena.reset(to = 0)
+  }
+  arena.close()
+  return fits and not notes.short and not rows.short
 }
 
 // Says of the function in the row [at], which is done, what its callers ask.

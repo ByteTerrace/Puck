@@ -297,7 +297,7 @@ positional fn is_plain_product(k: &Proof.Knowledge, v: u32, a: u32, b: u32) -> b
 }
 
 // Whether a comparison holds, if that is known here.
-positional fn compared(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.Range {
+export positional fn compared(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.Range {
   let both = Bounds.between(0, 1)
   if not Proof.is_number(&k, k.body.value(a).type) or Proof.row(&k, k.body.value(a).type).is.lanes > 1 { return both }
   let p = Proof.unit_of(&k, a)
@@ -392,6 +392,7 @@ positional fn knows(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32, b: u32)
       k.r.add(&s, a, 0, -1)
       k.r.add(&s, v, 0, -1)
       k.r.learn(&s)
+      below_both(&k, v, a)
     }
     divide, shift_right {
       if own.op == .divide {
@@ -461,6 +462,47 @@ positional fn knows(k: &Proof.Knowledge, own: Core.Step, v: u32, a: u32, b: u32)
     }
     else { }
   }
+}
+
+// How many facts of a number are asked whether they hold of it turned around as well, and how many sums that may take.
+const most_turned: u32 = 8
+const asked_turned: u32 = 12
+
+// Learns of [v], which is [a] without its sign, what holds of [a] and of [a] turned around: `abs(a % b)` is below `b`.
+positional fn below_both(k: &Proof.Knowledge, v: u32, a: u32) {
+  let atom = k.r.root(a)
+  let own = k.r.root(v)
+  var at = k.r.uses_of.get(atom) else nowhere
+  for _ in 0..most_turned {
+    let use = k.r.uses.get(at) else { return }
+    at = use.next
+    let fact = k.r.facts.get(use.fact) else { return }
+    if use.times != 1 { continue }
+    // The fact is `a + rest <= 0`.
+    let rest = stack(Relations.Sum)
+    Relations.clear(&rest)
+    rest.more(fact.plus)
+    for term in fact.terms.each(k.r.terms.used()) { rest.put(k.r.root(term.atom), term.times) }
+    rest.put(atom, -1)
+    if rest.count == 0 or any(for term in rest.used() { term.atom == own }) { continue }
+    let turned = stack(Relations.Sum)
+    turned = rest
+    turned.put(atom, -1)
+    if not k.r.proves_in(&turned, asked_turned) { continue }
+    rest.put(own, 1)
+    k.r.learn(&rest)
+  }
+}
+
+// Knows of the quotient [q] what follows where the number by which it was divided is known to be [low] at least.
+export positional fn divided_by(k: &Proof.Knowledge, q: u32, low: i256) {
+  let share = k.body.maker(q)
+  let a = k.body.read(share, 0)
+  let b = k.body.read(share, 1)
+  k.r.narrow(b, Bounds.from(Edges.of(low)))
+  let one = Edges.of(1)
+  if Proof.unit_of(&k, a) != one or Proof.unit_of(&k, b) != one or Proof.unit_of(&k, q) != one { return }
+  k.r.narrow(q, Bounds.result(.divide, Proof.range_of(&k, a), Proof.range_of(&k, b)))
 }
 
 // What [v], which is [a] scaled, is beside it: so many times the one are so many times the other. A whole factor alone

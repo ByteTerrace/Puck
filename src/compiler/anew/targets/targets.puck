@@ -23,6 +23,7 @@ import Isel
 import Leaves
 import LiveRanges
 import Memory
+import Operands
 import Pages
 import Pir
 import Processors
@@ -114,6 +115,7 @@ export positional fn compile(
   w.choose(&m, kept)
   let s = &w.s
   if s.fault != .none { return }
+  if s.chip == .x64 { Operands.take(&s.code, &s.room) }
   let lives = stack(LiveRanges.Lives)
   LiveRanges.find(&s.code, s.chip, &s.room, &lives)
   let homes = stack(Allot.Homes)

@@ -418,7 +418,7 @@ export struct Region {
 }
 
 /// The numbers for which an arm of a [Op.choose] runs: from [low] to [high]. The last arm takes all that no other has
-/// if it [is_rest].
+/// if it [is_rest]. A [Step.sort] of 1 says that the step asks a whole number, and not which variant an enum is.
 export struct Way {
   region: u32 = 0
   low: Edges.End = Edges.End()
