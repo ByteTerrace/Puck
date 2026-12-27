@@ -1,0 +1,13 @@
+/// Daylight gouache in linear RGB. Mix these before the screen transfer.
+module Paints
+
+/// Blue plum at the edge of a shape keeps a dark line warm beside sky and legible across red.
+export const ink: float32x3 = (0.026, 0.017, 0.045)
+/// Mix this into the ground so a cast shadow still carries the blue of the sky.
+export const violet: float32x3 = (0.105, 0.061, 0.165)
+/// Ivory leaves room for a white glint or a light that has just come on.
+export const cream: float32x3 = (0.87, 0.739, 0.51)
+/// Deep blue green holds a heavy edge without competing with a warm moving piece.
+export const teal: float32x3 = (0.019, 0.133, 0.151)
+/// Yellow metal marks the edges a hand or an eye should find.
+export const brass: float32x3 = (0.73, 0.375, 0.054)
