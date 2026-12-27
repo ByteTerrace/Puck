@@ -7,13 +7,13 @@
 /// own worlds, by their own seed, which is what a stranger can do who once got a save or a replay of them. The last one
 /// names rules whose plan lies in the store too, but no release goes back to that plan, so nothing of it may run.
 raw module Watched
+import Apart
 import CacheDigests
 import Checkouts
 import Identities
 import Lists
 import Os
 import Paths
-import Performing
 import Readers
 import Shell
 import Stores
@@ -228,7 +228,7 @@ positional fn give(m: &Shell.Shell, home: [u8], out: [u8], more: [[u8]; 5], told
     m.room.push(&all, Shell.Path(text = word))
   }
   for word in more { m.room.push(&all, Shell.Path(text = word)) }
-  return Performing.play_with(&m, all.used(), &told)
+  return Apart.play(&m, all.used(), &told)
 }
 
 positional fn play(m: &Shell.Shell, world: [u8], out: [u8], records: bool, told: &Lists.List(u8)) -> u32 {
@@ -237,7 +237,7 @@ positional fn play(m: &Shell.Shell, world: [u8], out: [u8], records: bool, told:
     m.room.push(&all, Shell.Path(text = word))
   }
   if records { m.room.push(&all, Shell.Path(text = "--record")) }
-  return Performing.play_with(&m, all.used(), &told)
+  return Apart.play(&m, all.used(), &told)
 }
 
 // What the command of `puckc` with these words says, each of which has a zero behind it.

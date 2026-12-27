@@ -3,15 +3,14 @@
 /// once an edit is undone, and another plan only after an edit that changes what it does. `puckc states` asks this.
 /// Everything runs on this machine: the code of a page goes through WebAssembly and back ([Worldmaking.Through]).
 raw module OneWorld
+import Apart
 import Arenas
-import Assembling
 import Blueprints
 import CodeTables
 import Lists
 import Os
 import Paths
 import Pens
-import Performing
 import PlanDigests
 import ReplayFiles
 import Saves
@@ -97,10 +96,11 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
       if not m.list_all(world.text, ".puck", &found) { return false }
       if found.count == 0 { continue }
       let mark = m.arena.mark()
-      let words = stack([Shell.Path; 5])
-      let texts: [[u8]] = [world.text, "--platform", system.word, "--out", folder]
-      for k in 0..5 { words[k] = Shell.Path(text = texts[k]) }
-      ended = max(ended, Assembling.compose(&m, words))
+      let words: [[u8]] = ["compose", world.text, "--platform", system.word, "--out", folder]
+      let said = m.room.joined([out, "/composed.txt"])
+      let code = Apart.run_program(&m, m.own_path(), words, said)
+      if code != 0 { Shell.say(m.read(said) else "") }
+      ended = max(ended, code)
       m.arena.reset(mark)
       if Os.times_asked() != 0 { return false }
     }
@@ -162,7 +162,7 @@ positional fn same_refusals(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], o
       let said = m.room.joined([out, "/refused.txt"])
       let path = m.room.joined([home, "/explain/", code, ".puck"])
       let folder = m.room.joined([out, "/refused"])
-      let ended = run_program(&m, m.own_path(), ["compose", path, "--platform", system.word, "--out", folder], said)
+      let ended = Apart.run_program(&m, m.own_path(), ["compose", path, "--platform", system.word, "--out", folder], said)
       let is_told = Texts.find(text = m.read(said) else "", part = m.room.joined([": error ", code, ": "])) != none
       if ended == 1 and is_told { continue }
       is_good = wrong.add(&m, ["explain/", code, ".puck is not refused for ", system.word, " as `", code, "`\n"])
@@ -174,26 +174,6 @@ positional fn same_refusals(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], o
   return is_good
 }
 const refusals: [[u8]] = ["BUD01", "BUD02", "BUD07"]
-
-// Runs a program with [words], which says what it has to say to the file [said]. Returns its exit code.
-positional fn run_program(m: &Shell.Shell, program: [u8], words: [[u8]], said: [u8]) -> u32 {
-  let arguments = stack(Lists.List(u8))
-  for word in words { m.room.push_all(&arguments, m.room.joined([word, "\0"])) }
-  Shell.make_folders(said)
-  Shell.remove(said)
-  let log = Os.open_append(path = address(m.room.joined([said, "\0"])))
-  if log == 0 { return 1 }
-  let process = stack([u32; 1])
-  let code = Os.run_program_told(
-    path = address(m.room.joined([program, "\0"])),
-    arguments = arguments.used(),
-    to = log,
-    started = address(process),
-  )
-      else 1
-  Os.close(file = log)
-  return code
-}
 
 // The rules of the plan that the file `w/<name>` of [folder] leads to, or nothing if this compiler cannot read it.
 positional fn rules_in(m: &Shell.Shell, folder: [u8], name: [u8]) -> [u8] {
@@ -554,7 +534,7 @@ positional fn made_with(m: &Shell.Shell, out: [u8], name: [u8], files: [Text], e
     if not m.write(path, bytes, false) { return Made() }
   }
   let words: [[u8]] = ["compose", folder, "--out", plans]
-  let ended = run_program(&m, m.own_path(), words, m.room.joined([out, "/said.txt"]))
+  let ended = Apart.run_program(&m, m.own_path(), words, m.room.joined([out, "/said.txt"]))
   if ended != 0 or not is_changed { return Made() }
   return Made(plan = m.read(m.room.joined([plans, "/w/", name])) else "", rules = rules_in(&m, plans, name))
 }
@@ -588,7 +568,7 @@ positional fn run(m: &Shell.Shell, folder: [u8], out: [u8], form: Form, count: [
     for one in form_words(&m, form.word) { m.room.push(&words, Shell.Path(text = one)) }
   }
   let told = stack(Lists.List(u8))
-  if Performing.play_with(&m, words.used(), &told) != 0 { return "" }
+  if Apart.play(&m, words.used(), &told) != 0 { return "" }
   // What was recorded, and where, says nothing of how it ended.
   let ends = stack(Lists.List(u8))
   let lines = stack(Texts.Cursor(rest = told.used()))
@@ -659,7 +639,7 @@ positional fn replay_each(m: &Shell.Shell, store: [u8], from: [u8], recorded: [S
     }
   }
   let said = m.room.joined([store, "/played.txt"])
-  let code = run_program(&m, m.room.joined([store, Stores.host_name, Shell.suffix]), words.used(), said)
+  let code = Apart.run_program(&m, m.room.joined([store, Stores.host_name, Shell.suffix]), words.used(), said)
   if code != 0 { return "" }
   // The worlds of one instant say theirs in any order.
   let all = stack(Lists.List(Shell.Path))
@@ -964,7 +944,7 @@ positional fn run_replay(m: &Shell.Shell, folder: [u8], out: [u8], file: [u8], m
     m.room.push(&words, Shell.Path(text = one))
   }
   for one in more { m.room.push(&words, Shell.Path(text = one)) }
-  return Performing.play_with(&m, words.used(), stack(Lists.List(u8))) == 0
+  return Apart.play(&m, words.used(), stack(Lists.List(u8))) == 0
 }
 
 // The file of a world that is changed, and what it has.

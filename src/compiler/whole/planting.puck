@@ -602,7 +602,7 @@ positional fn is_beside(all: [Case], k: u32, one: Case) -> bool {
   return other.how == .unnoticed and other.mistake.item == one.mistake.item and other.mistake.place == one.mistake.place
 }
 
-// Says what came of the module [part]. Returns how many places nobody notices a mistake in.
+// Says what came of the module [from]. Returns how many places nobody notices a mistake in.
 positional fn say(
   p: &Excerpts.Page,
   tree: &Grammar.Tree,

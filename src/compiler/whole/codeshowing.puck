@@ -2,7 +2,7 @@
 /// it that calls it: behind the passes, with what was put into it.
 ///
 /// Of a function that takes values of any type there is code for each version that a `property`, an `example` or a
-/// `workload` of its module calls. `Integers.align_up'u64` names one of them.
+/// `workload` of its module calls. `Integers.align_up'f83` names one of them.
 raw module CodeShowing
 import Assembling
 import Binaries

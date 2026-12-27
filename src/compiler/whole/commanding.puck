@@ -68,7 +68,9 @@ fn command(start: ptr) -> u32 {
   if m.reports_cache and takes_nothing {
     Shell.warn(m.room.joined(["cache: `", word, "` takes nothing from it and keeps nothing there\n"]))
   }
-  return done(&m, word, rest.used())
+  let code = done(&m, word, rest.used())
+  if code != 0 and m.lacks() { Shell.say_limit() }
+  return code
 }
 
 // Does the command [word] with the words behind it. Returns the exit code.

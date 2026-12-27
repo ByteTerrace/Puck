@@ -77,7 +77,7 @@ export positional fn cannot(m: &Shell.Shell, what: [u8], path: [u8]) -> u32 {
 export positional fn add_services(m: &Shell.Shell, system: Systems.System, paths: &Lists.List(Shell.Path)) {
   let root = home(&m)
   let files = stack(Lists.List(Shell.Path))
-  // [SessionSources.gather] says which path names nothing.
+  // `Assembling.gather` says which path names nothing.
   let missing = list(&m, paths.used(), &files) else { return }
   if root == "" or missing != "" { return }
   let there = stack(Lists.List(Shell.Path))
@@ -174,7 +174,7 @@ export positional fn put_program(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 
 /// Puts the words of [all] behind the first one into [rest], without the options that every command takes: `--cores`
 /// with a number and `--cache-at` with a folder, which win over `PUCK_CORES` and `PUCK_CACHE_AT`, `--in` with the
 /// folder to work in, `--within` with the one that alone may be written, and `--cache-report`, `--cache-verify` and
-/// `--cache-fault`, which add to `PUCK_CACHE` ([Shell.use_cache]). Nobody but [Cases] says `--cache-read-only`. Returns
+/// `--cache-fault`, which add to `PUCK_CACHE` ([Shell.use_cache]). Nobody but `check --each` says `--cache-read-only`. Returns
 /// `false` once it said what is wrong with one.
 export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.List(Shell.Path)) -> bool {
   let number = m.variable("PUCK_CORES")

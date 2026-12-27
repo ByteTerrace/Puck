@@ -10,6 +10,7 @@
 /// written. That all worlds can be composed together is asked first, since the rest would be played for nothing. `puckc
 /// states pinball` plays that world and its replays alone.
 raw module Witnessing
+import Apart
 import CommandLine
 import Arenas
 import Checkouts
@@ -20,7 +21,6 @@ import OneWorld
 import Os
 import Overwriting
 import Paths
-import Performing
 import ReplayFiles
 import Shell
 import Stores
@@ -35,7 +35,7 @@ const how: [[u8]] = ["--fresh", "--ticks", "36000", "--seed", "7", "--out"]
 const head: [u8] = "# What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.\n"
 
 // What a page would run of a world: the target of the test, and how it is said. Most browsers take the first
-// form, and those with wide arithmetic the second, which has code of its own ([Wasm.Order]).
+// form, and those with wide arithmetic the second, which has code of its own.
 positional struct Form { word: [u8] said: [u8] }
 const forms: [Form] = [("web", " as WebAssembly"), ("wide", " as WebAssembly with wide arithmetic")]
 // The code for every x86-64, while the node runs its ticks a second time, as after a fault. The worlds play in this form too,
@@ -272,7 +272,7 @@ positional fn play_replay(
     }
     if k != 0 { for word in OneWorld.form_words(&m, form.word) { m.room.push(&all, Shell.Path(text = word)) } }
     let told = stack(Lists.List(u8))
-    let code = Performing.play_with(&m, all.used(), &told)
+    let code = Apart.play(&m, all.used(), &told)
     let held = Stores.lines_of(&m, told.used(), "held ")
     if k == 0 { native = held }
     // 1 is also what a run gives whose replay says something else, which `--keep` is for.
@@ -314,7 +314,7 @@ positional fn play(
   for folder in folders {
     let mark = m.arena.mark()
     let told = stack(Lists.List(u8))
-    let code = Performing.play_with(&m, played(&m, folder.text, out, form), &told)
+    let code = Apart.play(&m, played(&m, folder.text, out, form), &told)
     if Os.times_asked() != 0 { return false }
     if code != 0 {
       let _ = wrong.add(&m, [Paths.name_of(folder.text), " did not play to its end", form.said])

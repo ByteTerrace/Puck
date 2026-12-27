@@ -75,7 +75,7 @@ positional fn is_among(all: [u8], word: [u8]) -> bool {
 
 example {
   is_among("--out --fresh", "--fresh") and not is_among("--out --fresh", "--out --fresh") and not is_among("", "--fix")
-  is_own("check") and not is_own("measure")
+  is_own("check") and not is_own("Check")
 }
 
 /// Says in one line that the command goes by the old checker for [why], and has the other program do it. Returns its

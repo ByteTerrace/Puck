@@ -46,7 +46,7 @@ const first_bytes: u64 = 1 << 26
 const report_at: u64 = 4096
 const report_bytes: u32 = 4096
 
-// So many steps a block may take in the interpreter, as with the old compiler ([Tried]). The interpreter is there for what
+// So many steps a block may take in the interpreter. The interpreter is there for what
 // machine code does not see, such as a claim of the checker that does not hold, and most blocks end far inside this. One
 // that goes on longer is left to its machine code, which is some hundred times as fast.
 const most_steps: u64 = 10000000

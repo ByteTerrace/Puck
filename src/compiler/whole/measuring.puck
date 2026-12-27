@@ -1404,11 +1404,6 @@ example {
   not is_uneven(300, 0, 0)
   let none_left = unknown(0, "no sample was left")
   without(none_left.middle, 5000) == nothing and without(5000, none_left.middle) == nothing
-  not is_far(none_left, 5000, 6000) and not is_far(Loop(count = 9, middle = 90000), nothing, 6000)
-  is_far(Loop(count = 9, middle = 90000), 5000, 6000)
-  // At some places it is as near as the model says.
-  is_far(Loop(count = 9, middle = 18000, reach = 4000), 5000, 6000)
-      and not is_far(Loop(count = 9, middle = 18000, reach = 6000), 5000, 6000)
 }
 
 // What the samples of the loop [k] say. [middles] gets the middle one of each place ([Taken.middles]).
@@ -1713,7 +1708,6 @@ positional fn label(p: &Excerpts.Page, text: [u8], width: u64) {
   Columns.put(&p.room, &p.text, text, width)
 }
 
-// Whether what is left of [loop] without [empty] is more than a quarter from [model], and would be in another run too.
 // How far another run of [loop] may lie from this one, in millionths of what is left of it without [empty],
 // or of a cycle where that is less.
 positional fn reach_of(loop: Loop, empty: i64) -> i64 {
