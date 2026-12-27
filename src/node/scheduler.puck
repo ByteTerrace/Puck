@@ -2532,6 +2532,8 @@ positional fn has_still_of(node: &State, g: &Generation) -> bool {
 // Lets go a picture that nobody waits for any more.
 positional fn drop_still(host: Host, node: &State, d: &Consoles.Desk) {
   if node.still_slot == 0 { return }
+  // The world in front may have changed since it was asked for.
+  Frames.leave_still(a = window_area(), next = node.worlds[node.front].shown >> 2)
   for i in 0..Consoles.operations_most {
     let o = &d.operations[i]
     if o.stage == u32(Consoles.Stage.running) and o.is_begun and step_at(i).act == .capture { return }
