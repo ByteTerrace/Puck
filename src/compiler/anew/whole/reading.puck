@@ -333,11 +333,38 @@ export positional fn settle(to: &Read) {
   let mark = to.kept.in_use()
   let _: &[u8] = to.writer.s.kept.zeros(1)
   to.kept.reset_keeping(to = mark, spare = 0)
+  packs(&to)
 }
 
-/// Gives back the bodies of [to], for who has made the steps of all that it asks for: nothing shows them again.
-export positional fn bare(to: &Read) {
-  to.writer.s.m.core = Core.Rows(
+// The rows of the bodies grew in turns in one arena, which leaves as much behind as they have. They are copied into an
+// arena of their own, each in one block, and the old one goes. Without memory for that they stay where they are.
+positional fn packs(to: &Read) {
+  let by = &view_from_pointer(&[Pages.System], to.code.by, 1)[0]
+  let fresh = stack(Arenas.Arena)
+  if not fresh.open(by = &by, first = first_bytes) { return }
+  let room = stack(Supplies.Supply)
+  room.open(&fresh.source)
+  let had = &to.writer.s.m.core
+  var made = no_code()
+  let _ = room.put_all(&made.steps, had.steps.used())
+  let _ = room.put_all(&made.values, had.values.used())
+  let _ = room.put_all(&made.regions, had.regions.used())
+  let _ = room.put_all(&made.operands, had.operands.used())
+  let _ = room.put_all(&made.numbers, had.numbers.used())
+  let _ = room.put_all(&made.ways, had.ways.used())
+  let _ = room.put_all(&made.handed, had.handed.used())
+  if room.short {
+    fresh.close()
+    return
+  }
+  to.writer.s.m.core = made
+  to.code.close()
+  fresh.move(&to.code)
+  to.writer.s.code.open(&to.code.source)
+}
+
+positional fn no_code() -> Core.Rows {
+  return Core.Rows(
     steps = Lists.List(memory = []),
     values = Lists.List(memory = []),
     regions = Lists.List(memory = []),
@@ -346,6 +373,11 @@ export positional fn bare(to: &Read) {
     ways = Lists.List(memory = []),
     handed = Lists.List(memory = []),
   )
+}
+
+/// Gives back the bodies of [to], for who has made the steps of all that it asks for: nothing shows them again.
+export positional fn bare(to: &Read) {
+  to.writer.s.m.core = no_code()
   to.code.close()
 }
 
