@@ -621,7 +621,7 @@ pass traces: graphics(screen, blend = over) {
   }
   fragment(uv: float32x2) -> color0 {
     let column: u32 = sat(floor(uv.x * 256))
-    let h = latest(recent.entries[(latest(recent.next) + column) % 256])
+    let h = latest(recent.entries[wrap(latest(recent.next) + column) & 255])
     let n = max(1, float32(h.coral) + float32(h.mint) + float32(h.blue))
     let pairs = float32(h.pairs) / n
     let peak = float32(h.busiest)
@@ -760,5 +760,5 @@ world cells {
   export gather = Cells.gather
   export digest = Cells.digest
   export spoil = Cells.spoil
-  budget { cpu 6 MiB, gpu 8 MiB }
+  budget { cpu 12 MiB, gpu 8 MiB }
 }
