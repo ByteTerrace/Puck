@@ -1,0 +1,19 @@
+// What stands beside the name of its variant makes one object with it: no member is called as that name is, and each
+// member has a name.
+module TagTwice
+import Json
+
+struct P { k: u8 }
+enum E as "k" { a(P) }
+
+// says T011
+positional fn twice(w: &Json.Writer) -> bool { return w.write(E.a(P(k = 1))) }
+
+module TagBesidePlaces
+import Json
+
+positional struct P { x: u8 y: u8 }
+enum E as "k" { a(P) }
+
+// says T011
+positional fn places(w: &Json.Writer) -> bool { return w.write(E.a(P(1, 2))) }

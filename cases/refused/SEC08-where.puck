@@ -1,0 +1,16 @@
+// Zeros are no value of a struct whose `where` rules them out, so it is not erased: what is read again would be
+// believed to be what the `where` says.
+module Erased
+
+struct D { n: u32 = 1 } where n > 0
+
+fn f(d: &D) -> u32 {
+  // says SEC08
+  erase(&d)
+  return 1u32 / d.n
+}
+
+fn many(d: &[D]) {
+  // says SEC08
+  erase(&d)
+}
