@@ -3,6 +3,7 @@
 /// once an edit is undone, and another plan only after an edit that changes what it does. `puckc states` asks this.
 /// Everything runs on this machine: the code of a page goes through WebAssembly and back ([Images.Through]).
 raw module OneWorld
+import Arenas
 import Blueprints
 import Building
 import CodeTables
@@ -792,6 +793,16 @@ positional fn cut_off(m: &Shell.Shell, tape: [u8], last: u64) -> [u8] {
   }
   m.room.push_all(&made, m.room.joined([m.room.decimal(last), " end\n"]))
   return made.used()
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let m = stack(Shell.Shell)
+  m.room.open(&arena.source)
+  let tape = "# Two hands.\nseed 9\n3 one press\n60+8000  one lift\n61 holds court 12\n70 two press\n90 end\n"
+  cut_off(&m, tape, 61) == "# Two hands.\nseed 9\n3 one press\n60+8000  one lift\n61 end\n"
+  cut_off(&m, tape, 2) == "# Two hands.\nseed 9\n2 end\n"
 }
 
 // Lines are sorted as text to ignore worker order. Tick 10 comes before

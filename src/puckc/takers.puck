@@ -12,16 +12,16 @@ import Readers
 import Sessions
 import Shell
 
-/// How often the state is there.
+// How often the state is there.
 const states: u64 = 2
-/// How often what a pass reads is there beside those.
+// How often what a pass reads is there beside those.
 const readers: u64 = 2 * PresentBuffers.default_slots
 // So many are named at most, and none that takes less than this part of the whole.
 const most_named: u32 = 6
 const least_part: u64 = 32
 const deepest: u32 = 8
 
-/// A field: how many bytes it has, how many of them a pass reads, and what that takes in all.
+// A field: how many bytes it has, how many of them a pass reads, and what that takes in all.
 struct Taker { name: [u8] bytes: u64 read: u64 all: u64 }
 
 struct Search {
