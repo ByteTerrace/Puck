@@ -514,8 +514,8 @@ positional fn gained(
   value: u32,
   p: u32,
   up: bool,
-  left: u32 in 0..=40,
-) -> i128 depth 41 bound 65536 {
+  left: u32 in 0..=deepest,
+) -> i128 depth deepest + 1 bound 65536 {
   // Another turn never gets what this way gives.
   if f.stops(&c, at) { return nowhere }
   var v = f.on_way(value)
@@ -562,8 +562,8 @@ positional fn keeps(
   value: u32,
   p: u32,
   start: u32,
-  left: u32 in 0..=40,
-) -> bool depth 41 bound 65536 {
+  left: u32 in 0..=deepest,
+) -> bool depth deepest + 1 bound 65536 {
   if f.stops(&c, at) { return true }
   if f.left == 0 { return false }
   wrap(f.left -= 1)
@@ -641,8 +641,8 @@ positional fn asked(
   at: u32,
   goes: u32,
   value: u32,
-  left: u32 in 0..=40,
-) -> Asked depth 41 bound 65536 {
+  left: u32 in 0..=deepest,
+) -> Asked depth deepest + 1 bound 65536 {
   if f.left == 0 or left == 0 { return Asked() }
   wrap(f.left -= 1)
   if let number = f.number_on_way(&c, goes) { return Asked(ends = number == 0) }

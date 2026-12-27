@@ -21,6 +21,8 @@ import SystemErrors
 import Texts
 import Threads
 
+const first_arena = 1 << 26      // bytes of [Program.arena] at its start
+
 /// What a program works with. Make it with `stack`, and leave it where it is.
 export struct Program {
   system: Pages.System
@@ -46,7 +48,7 @@ export positional fn open(p: &Program, start: ptr, why: &SystemErrors.Failure) -
   if hashes.code == 0 { p.system.secret = Texts.parse_u64(text = word[0..hashes.value] else "") else p.system.secret }
   let guard = Startup.variable(start = start, name = "PUCK_GUARD", to = word)
   let is_guarded = guard.code != 0 or guard.value != 1 or word[0] != '1' or Arenas.guard(by = &p.system)
-  if is_guarded and p.arena.open(by = &p.system, first = 1 << 26) {
+  if is_guarded and p.arena.open(by = &p.system, first = first_arena) {
     p.room.open(&p.arena.source)
     return true
   }

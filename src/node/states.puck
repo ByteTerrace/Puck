@@ -6,12 +6,15 @@ import Snapshots
 import Views
 import Xxh128
 
+// The digests of the largest arena: a u32 says its bytes.
+const digests_most = (1 << 32) / Fingerprints.page_bytes * Xxh128.digest_bytes
+
 /// Returns the bytes that the copies of an arena of [arena] bytes need: its last hashed state, and the digest of each
 /// of its pages.
 export fn room(arena: u32) -> u64 { return arena + digests_room(arena = arena) }
 
 /// Returns the bytes for the digests of the pages of an arena of [arena] bytes.
-export fn digests_room(arena: u32) -> u64 in 0..=16777216 {
+export fn digests_room(arena: u32) -> u64 in 0..=digests_most {
   return Fingerprints.page_count(bytes = arena) * Xxh128.digest_bytes
 }
 
@@ -30,7 +33,7 @@ export fn hash(
 ) {
   let h = stack(Xxh128.Hasher)
   let part = stack([u8; Xxh128.digest_bytes])
-  let count = Fingerprints.page_count(bytes = u32(min(length(arena), 4294967295)))
+  let count = Fingerprints.page_count(bytes = u32(min(length(arena), greatest(u32))))
   Fingerprints.begin(h = &h, world = world, t = t, rules = rules, count = count)
   for i in 0..count {
     let now = Fingerprints.page_of(all = arena, i = i)
@@ -51,7 +54,7 @@ export fn hash(
 export fn restore(arena: &[u8], last: [u8], digests: [u8]) -> u32? {
   let part = stack([u8; Xxh128.digest_bytes])
   var changed: u32 = 0
-  for i in 0..Fingerprints.page_count(bytes = u32(min(length(arena), 4294967295))) {
+  for i in 0..Fingerprints.page_count(bytes = u32(min(length(arena), greatest(u32)))) {
     let now = arena[i * Fingerprints.page_bytes..][0..length(Fingerprints.page_of(all = arena, i = i))] else {
       return none
     }

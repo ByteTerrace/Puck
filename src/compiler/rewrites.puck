@@ -33,7 +33,7 @@ export struct Node {
 /// Where a rule was found.
 export struct Found {
   /// The node that each letter stands for, or [Pir.nowhere], and that each term of the left side stands for.
-  letters: [u32; 26]
+  letters: [u32; Rules.letters]
   at: [u32; Rules.most]
   /// Whether no operation below the outermost has a result that something else uses.
   once: bool

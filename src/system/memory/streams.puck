@@ -6,6 +6,11 @@ import Views
 
 const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
 
+// By the names of `errno.h`.
+const no_file_open: u32 = 9
+const no_room: u32 = 28
+const not_supported: u32 = 95
+
 /// What goes through a stream.
 export struct Pipe {
   bytes: &[u8] = []
@@ -31,7 +36,7 @@ fn met(pipe: &Pipe) -> u32 {
 
 export fn read(stream: u64, to: &[u8]) -> Services.Answer {
   let all = &pipe_of(stream = stream)
-  if length(all) == 0 { return Services.Answer(code = 9) }
+  if length(all) == 0 { return Services.Answer(code = no_file_open) }
   let own = &all[0]
   let code = met(pipe = &own)
   if code != 0 { return Services.Answer(code = code) }
@@ -45,16 +50,16 @@ export fn read(stream: u64, to: &[u8]) -> Services.Answer {
 
 export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
   let all = &pipe_of(stream = stream)
-  if length(all) == 0 { return Services.Answer(code = 9) }
+  if length(all) == 0 { return Services.Answer(code = no_file_open) }
   let own = &all[0]
   let code = met(pipe = &own)
   if code != 0 { return Services.Answer(code = code) }
   let some = min(length(bytes), own.at_once)
-  let to = &own.bytes[own.count..] else { return Services.Answer(code = 28) }
-  Views.copy(to = to, from = bytes[0..some]) else { return Services.Answer(code = 28) }
+  let to = &own.bytes[own.count..] else { return Services.Answer(code = no_room) }
+  Views.copy(to = to, from = bytes[0..some]) else { return Services.Answer(code = no_room) }
   own.count = sat(own.count + u32(min(some, own.at_once)))
   return Services.Answer(value = some)
 }
 
 /// No stream is there by itself, so none can be replaced.
-export fn replace(which: Services.Standard, stream: u64) -> u32 { return 95 }
+export fn replace(which: Services.Standard, stream: u64) -> u32 { return not_supported }

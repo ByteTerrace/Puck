@@ -70,7 +70,7 @@ fn add_text(h: &Sha256.Hasher(u8), text: [u8]) {
 export fn number_pools(types: [Layouts.Type], text: [u8], block: &[u8], instance: [u8], tick: u64) {
   let w = stack(Layouts.Walk)
   w.begin(types = types, text = text, block = block)
-  while w.advance() bound 4294967295 {
+  while w.advance() bound greatest(u32) {
     let one = types[w.type] else { return }
     if one.kind != .pool {
       let _ = w.pass_array()

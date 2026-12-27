@@ -15,7 +15,7 @@ import Memory
 const fp: u32 = Arm64Moves.fp
 const lr: u32 = Arm64Moves.lr
 const zr: u32 = Arm64Moves.zr
-const sp: u32 = 31
+const sp: u32 = Arm64Moves.sp
 const eq: u32 = Arm64Moves.eq
 const ne: u32 = Arm64Moves.ne
 const hs: u32 = Arm64Moves.hs
@@ -68,6 +68,17 @@ const ones: u64 = 0xFFFFFFFFFFFFFFFF
 // The bytes that the direction of a vector keeps for itself, and those of the root of each lane.
 const lanes_frame: u32 = 64
 const way_frame: u32 = 80
+
+// Where in the frame of the direction the lanes lie, and behind them the two words of the sum of their squares.
+const lanes_at = 16
+const sum_at = 48
+
+// Where in the frame of a lane: the lane, the two words of the moved sum, the two that the first word of the quotient
+// leaves, and that word.
+const lane_at = 16
+const moved_at = 24
+const left_at = 40
+const quotient_at = 56
 
 positional fn r3(w: &Arm64Moves.Work, named: u16, d: u32, n: u32, m: u32) { w.rrr(named, true, d, n, m) }
 positional fn mul(w: &Arm64Moves.Work, d: u32, n: u32, m: u32) { w.i(madd, "fdnma", [1, d, n, m, zr]) }
@@ -229,9 +240,9 @@ positional fn float(w: &Arm64Moves.Work) {
   r3(&w, orr_r, 3, 3, 4)
   w.i(ucvtf, "fzdn", [1, 0, 0, 3])
   // 2 to the count of bits that went, as a `float32`: its exponent stands 23 bits up, with 127 for 0.
-  w.set_number(4, 127 + 64)
+  w.set_number(4, Arm64Instructions.float_exponent_bias + 64)
   r3(&w, sub_r, 4, 4, 2)
-  w.shift_left(4, 4, 23)
+  w.shift_left(4, 4, Arm64Instructions.float_fraction_bits)
   w.i(fmov_sw, "dn", [1, 4])
   w.i(fmul, "dnm", [0, 0, 1])
   w.n.bind(out)
@@ -294,8 +305,10 @@ positional fn next_word(w: &Arm64Moves.Work) {
   return_now(&w)
 }
 
-// -1/2 as a `unit64`.
+// -1/2, 1 and -1 as a `unit64`.
 const minus_half: u64 = 0xE000000000000000
+const unit_one: u64 = 0x4000000000000000
+const unit_minus_one: u64 = 0xC000000000000000
 
 // What the lane in `x0` is of a vector of length 1, by the sum of the squares of all lanes in `x2:x1`: the root of a
 // quotient of 124 bits, to the nearest step of 2 to the -62. The quotient comes in two words by [next_word], the root
@@ -324,7 +337,7 @@ positional fn way(w: &Arm64Moves.Work, next: u32) {
   let pointed = w.here()
   w.i(add_i, "fdn", [1, fp, sp])
   w.stands(pointed, 3, 1, false)
-    w.write(0, sp, 16, 8)
+  w.write(0, sp, lane_at, 8)
   w.compare_number(true, 0, 0)
   w.i(csneg, "fdnmc", [1, 3, 0, 0, pl])
   mul(&w, 4, 3, 3)
@@ -334,8 +347,8 @@ positional fn way(w: &Arm64Moves.Work, next: u32) {
   r3(&w, orr_r, 6, 6, 7)
   w.jump_if_zero(6, true, false, general)
   // The only lane that counts is 1 or -1.
-  w.set_number(1, 0x4000000000000000)
-  w.set_number(2, 0xC000000000000000)
+  w.set_number(1, unit_one)
+  w.set_number(2, unit_minus_one)
   w.compare_number(true, 0, 0)
   w.choose(true, 0, 2, 1, mi)
   w.jump(out)
@@ -348,31 +361,31 @@ positional fn way(w: &Arm64Moves.Work, next: u32) {
   w.choose(true, 6, 8, 6, ne)
   shift_pair(&w, 4, 5, 6)
   shift_pair(&w, 1, 2, 6)
-  w.write(1, sp, 24, 8)
-  w.write(2, sp, 32, 8)
+  w.write(1, sp, moved_at, 8)
+  w.write(2, sp, moved_at + 8, 8)
   w.move(3, 2)
   w.move(2, 1)
   w.move(0, 4)
   w.move(1, 5)
   call_at(&w, next)
-  w.write(0, sp, 56, 8)
-  w.write(1, sp, 40, 8)
-  w.write(2, sp, 48, 8)
+  w.write(0, sp, quotient_at, 8)
+  w.write(1, sp, left_at, 8)
+  w.write(2, sp, left_at + 8, 8)
   w.move(0, 1)
   w.move(1, 2)
-  w.read(2, sp, 24, 8, false)
-  w.read(3, sp, 32, 8, false)
+  w.read(2, sp, moved_at, 8, false)
+  w.read(3, sp, moved_at + 8, 8, false)
   call_at(&w, next)
   // The quotient of 124 bits in x10:x9, of which x8 is the 60 bits of the second word.
   w.shift_right(8, 0, 4, false)
-  w.read(7, sp, 56, 8, false)
+  w.read(7, sp, quotient_at, 8, false)
   w.i(orr_r, "fdnmhs", [1, 9, 8, 7, 0, 60])
   w.shift_right(10, 7, 4, false)
   // What the quotient leaves, in x5:x4.
-  w.read(4, sp, 40, 8, false)
-  w.read(5, sp, 48, 8, false)
-  w.read(1, sp, 24, 8, false)
-  w.read(2, sp, 32, 8, false)
+  w.read(4, sp, left_at, 8, false)
+  w.read(5, sp, left_at + 8, 8, false)
+  w.read(1, sp, moved_at, 8, false)
+  w.read(2, sp, moved_at + 8, 8, false)
   w.i(extr, "dnms", [5, 5, 4, 4])
   w.shift_left(4, 4, 60)
   mul(&w, 11, 8, 1)
@@ -391,7 +404,7 @@ positional fn way(w: &Arm64Moves.Work, next: u32) {
   w.choose(true, 14, 14, zr, eq)
   w.i(csinc, "fdnmc", [1, 14, 14, zr, ls])
   r3(&w, add_r, 0, 13, 14)
-  w.read(1, sp, 16, 8, false)
+  w.read(1, sp, lane_at, 8, false)
   w.compare_number(true, 1, 0)
   w.i(csneg, "fdnmc", [1, 0, 0, 0, pl])
   w.n.bind(out)
@@ -415,26 +428,26 @@ positional fn direct(w: &Arm64Moves.Work, count: u32 in 2..=4) {
   let pointed = w.here()
   w.i(add_i, "fdn", [1, fp, sp])
   w.stands(pointed, 3, 0, false)
-  for k in 0..count { w.write(k, sp, 16 + 8 * i64(k), 8) }
+  for k in 0..count { w.write(k, sp, lanes_at + 8 * i64(k), 8) }
   w.set_number(9, 0)
   w.set_number(10, 0)
   for k in 0..count {
-    w.read(3, sp, 16 + 8 * i64(k), 8, false)
+    w.read(3, sp, lanes_at + 8 * i64(k), 8, false)
     mul(&w, 4, 3, 3)
     r3(&w, smulh, 5, 3, 3)
     r3(&w, adds_r, 9, 9, 4)
     r3(&w, adc, 10, 10, 5)
   }
-  w.write(9, sp, 48, 8)
-  w.write(10, sp, 56, 8)
+  w.write(9, sp, sum_at, 8)
+  w.write(10, sp, sum_at + 8, 8)
   for k in 0..count {
-    w.read(0, sp, 16 + 8 * i64(k), 8, false)
-    w.read(1, sp, 48, 8, false)
-    w.read(2, sp, 56, 8, false)
+    w.read(0, sp, lanes_at + 8 * i64(k), 8, false)
+    w.read(1, sp, sum_at, 8, false)
+    w.read(2, sp, sum_at + 8, 8, false)
     call_at(&w, each)
-    w.write(0, sp, 16 + 8 * i64(k), 8)
+    w.write(0, sp, lanes_at + 8 * i64(k), 8)
   }
-  for k in 0..count { w.read(k, sp, 16 + 8 * i64(k), 8, false) }
+  for k in 0..count { w.read(k, sp, lanes_at + 8 * i64(k), 8, false) }
   let popped = w.here()
   w.i(ldp_after, "dani", [fp, lr, sp, lanes_frame / 8])
   w.stands(popped, 0, 0, true)

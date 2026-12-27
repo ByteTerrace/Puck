@@ -12,6 +12,8 @@ import Views
 
 /// The bytes that each piece is a multiple of: a page of WebAssembly.
 export const step: u64 = 65536
+// The most bytes that one piece can be asked for.
+const most_bytes: u64 = 1 << 40
 
 /// A piece, which was given out or is free. All behind its first [used] bytes was never given out.
 export struct Piece { at: u64 = 0 bytes: u64 = 0 used: u64 = 0 is_free: bool = false }
@@ -24,7 +26,7 @@ export struct Taken { at: u64 = 0 used: u64 = 0 }
 
 /// Gives out [bytes] bytes, rounded up. Where no free piece is large enough the stretch goes on, for which [grow] is
 /// asked with its new end. Returns `none` if that says no, or if there is no row for one more piece.
-export fn take(s: &Space, bytes: u64 in 0..=1 << 40, grow: fn(end: u64) -> bool) -> Taken? {
+export fn take(s: &Space, bytes: u64 in 0..=most_bytes, grow: fn(end: u64) -> bool) -> Taken? {
   let some = (max(bytes, 1) + (step - 1)) / step * step
   var best: u32 = s.count
   for k in 0..s.count {

@@ -464,7 +464,13 @@ positional fn put_loop(to: &Lists.List(Operations.Operation), r: &Revisions.Revi
     } else if k == l.step {
       if idle { continue }
       // `lea`, for `add` writes the carry.
-      let near = Operations.Operand(value = Operations.memory, number = (255 << 48) | (1 << 40) | (1 << 32) | 1)
+      let near = Operations.Operand(
+        value = Operations.memory,
+        number = (Operations.no_index << Operations.index_at)
+            | (1u64 << Operations.base_at)
+            | (1u64 << Operations.scale_at)
+            | 1,
+      )
       o = made_of(&r, o, .address, l.counted, [near, Operations.Operand(value = l.count)])
       o.kind = .none
       o.traits = .keeps_carry

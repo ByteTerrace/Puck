@@ -5,6 +5,20 @@ import PlanDigests
 import Processors
 import Readers
 
+// The most codes, blocks, targets and pools of a plan.
+const most_codes = 4096
+const most_blocks = 65536
+const most_targets = 256
+const most_pools = 64
+
+// The kinds of plan, the alignment of the arena and of its blocks, the [Plan.entry] of a plan without one, and what a
+// code table starts with: "PUCKCOD" and its version.
+const world_kind = 1
+const node_kind = 2
+const block_align = 64
+const no_entry = 0xFFFFFFFF
+const table_magic = 0x01444F434B435550
+
 /// Result of parsing a plan file for the current platform.
 export enum Read: u32 { good = 0 unknown = 1 elsewhere = 2 damaged = 3 }
 
@@ -17,7 +31,7 @@ export struct Plan {
   entry: u32           /// entry block code index (`0xFFFFFFFF` if no block matches the entry index)
   entry_at: u32        /// entry block byte offset within the arena
   run: u32             /// export ordinal of the node's [run] function
-  codes: u32 in 0..=4096
+  codes: u32 in 0..=most_codes
   code: [u8]           /// raw code section consumed by [next_code]
   code_pool: u64       /// total code pool capacity across all mapped plans, in bytes
   block_count: u32
@@ -89,8 +103,10 @@ export fn read(
   let shown_bytes = r.word()
   let budget_bytes = r.word()
   if r.cut { return .damaged }
-  if made_for != (if kind == 2 then platform else 0) or (kind != 1 and kind != 2) { return .elsewhere }
-  plan.node = kind == 2
+  if made_for != (if kind == node_kind then platform else 0) or (kind != world_kind and kind != node_kind) {
+    return .elsewhere
+  }
+  plan.node = kind == node_kind
   let main = r.take(rule_bytes)
   r.skip(history_bytes)
   r.skip(shown_bytes)
@@ -103,21 +119,21 @@ export fn read(
   let entry = r.word()
   plan.run = r.word()
   r.skip(32)
-  if plan.arena == 0 or plan.arena % 64 != 0 { return .damaged }
+  if plan.arena == 0 or plan.arena % block_align != 0 { return .damaged }
   plan.block_count = r.word()
   let block = stack(Block)
   var end: u64 = 0
   for i in 0..plan.block_count {
     next_block(r = &r, block = &block)
-    if r.cut or block.at % 64 != 0 or block.at < end { return .damaged }
+    if r.cut or block.at % block_align != 0 or block.at < end { return .damaged }
     end = block.at + block.count
     if end > plan.arena { return .damaged }
     if i == entry { plan.entry_at = block.at }
   }
-  if r.cut or plan.block_count > 65536 { return .damaged }
+  if r.cut or plan.block_count > most_blocks { return .damaged }
   let found = codes(name = name, processor = processor, plan = &plan)
   if found != .good { return found }
-  plan.entry = plan.code_of(entry) else 0xFFFFFFFF
+  plan.entry = plan.code_of(entry) else no_entry
   if plan.node and plan.entry >= plan.codes { return .damaged }
   return if pools(budget = budget, plan = &plan) then .good else .damaged
 }
@@ -126,7 +142,7 @@ export fn read(
 fn codes(name: [u8; 32], processor: Processors.Processor, plan: &Plan) -> Read {
   let r = stack(Readers.Reader)
   r.rest = plan.table
-  if r.long() != 0x01444F434B435550 { return .unknown }
+  if r.long() != table_magic { return .unknown }
   if r.word() != u32(processor) or r.word() != 0 { return .elsewhere }
   if r.take(32) != name[..] { return .elsewhere }
   // The table before it, and the two of the stack.
@@ -145,14 +161,14 @@ fn pools(budget: [u8], plan: &Plan) -> bool {
   r.rest = budget
   r.skip(48)
   let targets = r.word()
-  if targets > 256 { return false }
+  if targets > most_targets { return false }
   for i in 0..targets {
     r.skip_string()
     r.skip(16)
   }
   r.skip(8)
   plan.pool_count = r.word()
-  if plan.pool_count > 64 { return false }
+  if plan.pool_count > most_pools { return false }
   plan.pools = r.rest
   plan.code_pool = 0
   let pool = stack(Pool)

@@ -30,6 +30,8 @@ export struct Block {
 export enum Health: u32 { well = 0 lost = 1 }
 
 const most_extensions: u32 = 500
+/// The bytes that the window of the OS keeps ([Os]).
+export const os_room = 65536
 
 /// Returns [result] unchanged and records [Health.lost] if [result] is device-lost.
 export fn observed(d: &Block, result: Vk.Result) -> Vk.Result {
@@ -42,7 +44,7 @@ struct Extensions { count: u32 of: [Vk.ExtensionProperties; most_extensions] }
 
 /// Opens Vulkan 1.3 on platform window [os] and populates [d]. Returns `none` as the reason on success, or what the
 /// first stage that failed lacks. With [free], frames do not wait for the display if the surface lets them.
-export fn open(host: Host, d: &Block, os: &[u8; 65536], free: bool) -> Refusals.Why {
+export fn open(host: Host, d: &Block, os: &[u8; os_room], free: bool) -> Refusals.Why {
   d.instance.getInstanceProcAddr = Os.vulkan(host = host)
   if d.instance.getInstanceProcAddr == null { return .no_vulkan }
   let found = stack(Extensions)
@@ -78,7 +80,7 @@ export fn new_surface(host: Host, d: &Block) -> bool {
   d.surface = 0
   d.surface = Os.surface(
     host = host,
-    window = view_from_pointer(&[u8], d.os, 65536),
+    window = view_from_pointer(&[u8], d.os, os_room),
     instance = d.instance.handle,
     gipa = d.instance.getInstanceProcAddr,
   ) else {

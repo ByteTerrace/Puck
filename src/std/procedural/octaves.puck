@@ -248,8 +248,11 @@ workload(seed: u32, cell: i32x2, at: fixed64x2 in -1000..=1000) {
   worn(on = on, cell = cell, at = at, count = 5, gain = 0.5, of = Perlin.value_and_gradient)
 }
 
+// The most terraces that a whole number can be cut into.
+const most_terraces = 1024
+
 /// Cuts a height into terraces, [count] of them for each whole number, with a smooth bank from one to the next.
-export fn terraced(height: T, count: u32 in 1..=1024) -> T where T in fixed64, float32 {
+export fn terraced(height: T, count: u32 in 1..=most_terraces) -> T where T in fixed64, float32 {
   let level: T = height * T(count)
   let rest = Lattices.part(level)
   return (level - rest + Noise.fade(rest)) / T(count)

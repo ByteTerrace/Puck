@@ -27,6 +27,30 @@ foreign win64 {
   fn last_error() -> i32
 }
 
+// The numbers of Winsock (winsock2.h, ws2def.h, mswsock.h).
+const winsock_version: u16 = 0x0202            // 2.2
+const wsadata_room = 512                       // WSADATA takes 408 bytes.
+const af_inet: i32 = 2
+const sock_dgram: i32 = 2
+const ipproto_udp: i32 = 17
+const fionbio: u32 = 0x8004667E
+const sol_socket: i32 = 0xFFFF
+const so_exclusiveaddruse: i32 = -5
+const sio_udp_connreset: u32 = 0x9800000C
+const wsaeacces = 10013
+const wsaewouldblock = 10035
+const wsaemsgsize = 10040
+const wsaeaddrinuse = 10048
+const wsaeafnosupport = 10047
+const wsaeaddrnotavail = 10049
+const wsaenetdown = 10050
+const wsaenetunreach = 10051
+const wsaenobufs = 10055
+const wsaehostunreach = 10065
+const wsasysnotready = 10091
+const wsanotinitialised = 10093
+const address_bytes = size(Udp.SocketAddress)
+
 positional fn sockets(host: Host, symbol: ptr) -> ptr { return host.sym(library = "ws2_32.dll", symbol = symbol) }
 
 // Cache the calls used after the bind. Winsock counts successful starts, so each needs a matching cleanup.
@@ -34,11 +58,11 @@ struct Socket { socket: u64 sendto: ptr recvfrom: ptr last_error: ptr close: ptr
 
 positional fn failure_of(code: i32) -> Udp.Failure {
   return match code {
-    10048 { .taken }                                       // WSAEADDRINUSE
-    10013 { .refused }                                     // WSAEACCES
-    10047, 10049, 10050, 10091, 10093 { .unavailable }     // WSAEAFNOSUPPORT, WSAEADDRNOTAVAIL, WSAENETDOWN, WSASYSNOTREADY, WSANOTINITIALISED
-    10051, 10065 { .unreachable }                          // WSAENETUNREACH, WSAEHOSTUNREACH
-    10035, 10055 { .full }                                 // WSAEWOULDBLOCK, WSAENOBUFS
+    wsaeaddrinuse { .taken }
+    wsaeacces { .refused }
+    wsaeafnosupport, wsaeaddrnotavail, wsaenetdown, wsasysnotready, wsanotinitialised { .unavailable }
+    wsaenetunreach, wsaehostunreach { .unreachable }
+    wsaewouldblock, wsaenobufs { .full }
     else { .other }
   }
 }
@@ -71,9 +95,10 @@ export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) 
       or s.cleanup == null {
     return u32(Udp.Failure.unavailable)
   }
-  // WSADATA takes 408 bytes.
-  if begin_sockets(at = startup, version = 0x0202, data = stack(512)) != 0 { return u32(Udp.Failure.unavailable) }
-  let handle = open_socket(at = make, family = 2, kind = 2, protocol = 17)
+  if begin_sockets(at = startup, version = winsock_version, data = stack(wsadata_room)) != 0 {
+    return u32(Udp.Failure.unavailable)
+  }
+  let handle = open_socket(at = make, family = af_inet, kind = sock_dgram, protocol = ipproto_udp)
   if handle == greatest(u64) {
     if end_sockets(at = s.cleanup) != 0 { report(host, "datagrams: WSACleanup failed") }
     return u32(Udp.Failure.unavailable)
@@ -82,24 +107,31 @@ export fn open(host: Host, socket: &[u8; 64], port: u16 in 1.., loopback: bool) 
   let no = stack([0u32])
   let written = stack([0u32])
   let place = stack(Udp.local(port, loopback))
-  let is_set = set_mode(at = mode, s = handle, command = 0x8004667E, value = address(yes)) == 0      // FIONBIO
-      and set_option(at = option, s = handle, level = 0xFFFF, name = -5, value = address(yes), length = 4) == 0     // SOL_SOCKET, SO_EXCLUSIVEADDRUSE
+  let is_set = set_mode(at = mode, s = handle, command = fionbio, value = address(yes)) == 0
+      and set_option(
+        at = option,
+        s = handle,
+        level = sol_socket,
+        name = so_exclusiveaddruse,
+        value = address(yes),
+        length = size(u32),
+      ) == 0
       and control(
         at = io,
         s = handle,
-        code = 0x9800000C,        // SIO_UDP_CONNRESET
+        code = sio_udp_connreset,
         given = address(no),
-        given_length = 4,
+        given_length = size(u32),
         out = null,
         out_length = 0,
         written = address(written),
         overlapped = null,
         routine = null,
       ) == 0
-  if not is_set or bind_socket(at = bind, s = handle, place = address(place), length = 16) != 0 {
+  if not is_set or bind_socket(at = bind, s = handle, place = address(place), length = address_bytes) != 0 {
     let code = last_error(at = s.last_error)
     // A bind can give WSAEACCES for either an exclusive socket or a system reservation.
-    let failure = if is_set and code == 10013 then Udp.Failure.taken else failure_of(code)
+    let failure = if is_set and code == wsaeacces then Udp.Failure.taken else failure_of(code)
     if close_socket(at = s.close, s = handle) != 0 { report(host, "datagrams: closesocket failed") }
     if end_sockets(at = s.cleanup) != 0 { report(host, "datagrams: WSACleanup failed") }
     return u32(failure)
@@ -124,7 +156,7 @@ export fn send(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
       count = one.length,
       flags = 0,
       place = address(place),
-      length = 16,
+      length = address_bytes,
     )
     if sent < 0 then failure_of(last_error(at = s.last_error)) else .none
   }))
@@ -139,7 +171,7 @@ export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
   return u32(Udp.receive_batch(() {
     let from = stack(Udp.SocketAddress)
     let room = stack([u8; Datagrams.bytes_most])
-    let length = stack([16u32])
+    let length = stack([u32(address_bytes)])
     let got = receive_datagram(
       at = s.recvfrom,
       s = s.socket,
@@ -154,8 +186,8 @@ export fn receive(host: Host, socket: &[u8; 64], batch: ptr) -> u32 {
     } else {
       let code = last_error(at = s.last_error)
       match code {
-        10035 { .empty }       // WSAEWOULDBLOCK
-        10040 { .skip }        // WSAEMSGSIZE
+        wsaewouldblock { .empty }
+        wsaemsgsize { .skip }
         else { .failed(failure_of(code)) }
       }
     }

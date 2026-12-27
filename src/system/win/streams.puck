@@ -18,8 +18,21 @@ foreign win64 "kernel32.dll" {
 
 const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
 
+// The numbers of Windows (processenv.h, winerror.h).
+const std_input_handle: u32 = 0xFFFFFFF6       // -10, -11 and -12
+const std_output_handle: u32 = 0xFFFFFFF5
+const std_error_handle: u32 = 0xFFFFFFF4
+const gen_failure: u32 = 31
+const handle_eof: u32 = 38
+const is_broken: u32 = 109
+const insufficient_buffer: u32 = 122
+
+const ctrl_z = 0x1A                            // what somebody types to end
+const bytes_most = 1 << 30                     // that one call takes
+const utf8_per_unit = 3                        // the most bytes of UTF-8 that one unit of UTF-16 comes to
+
 fn name_of(which: Services.Standard) -> u32 {
-  return match which { input { 0xFFFFFFF6 } output { 0xFFFFFFF5 } error { 0xFFFFFFF4 } }
+  return match which { input { std_input_handle } output { std_output_handle } error { std_error_handle } }
 }
 
 export fn standard(which: Services.Standard) -> u64 {
@@ -29,40 +42,44 @@ export fn standard(which: Services.Standard) -> u64 {
 
 fn said() -> u32 {
   let code = GetLastError()
-  return if code == 0 then 31 else code
+  return if code == 0 then gen_failure else code
 }
 
 export fn read(stream: u64, to: &[u8]) -> Services.Answer {
-  if length(to) >= 3 and GetConsoleMode(console = ptr(stream), mode = stack(4)) != 0 {
+  if length(to) >= utf8_per_unit and GetConsoleMode(console = ptr(stream), mode = stack(size(u32))) != 0 {
     return typed(console = ptr(stream), to = &to)
   }
   let got = stack([0u32])
-  let count = u32(min(length(to), 1 << 30))
+  let count = u32(min(length(to), bytes_most))
   if ReadFile(file = ptr(stream), bytes = address(to), count = count, read = address(got), overlapped = null) != 0 {
     return Services.Answer(value = got[0])
   }
   let code = said()
   // The other end of the pipe is gone, and nothing more comes.
-  return if code == 109 or code == 38 then Services.Answer() else Services.Answer(code = code)
+  return if code == is_broken or code == handle_eof then Services.Answer() else Services.Answer(code = code)
 }
 
 // What somebody types, as UTF-8. Ctrl+Z at the beginning of a line is the end.
 fn typed(console: ptr, to: &[u8]) -> Services.Answer {
   let units = stack([u16; at_once])
   let got = stack([0u32])
-  let count = min(length(to) / 3, at_once)
+  let count = min(length(to) / utf8_per_unit, at_once)
   if ReadConsoleW(console = console, units = address(units), count = count, read = address(got), control = null) == 0 {
     return Services.Answer(code = said())
   }
-  if units[0] == 0x1A { return Services.Answer() }
-  let text = Utf16.to_name(units = units[0..got[0]] else [], to = &to) else { return Services.Answer(code = 122) }
+  if units[0] == ctrl_z { return Services.Answer() }
+  let text = Utf16.to_name(units = units[0..got[0]] else [], to = &to) else {
+    return Services.Answer(code = insufficient_buffer)
+  }
   return Services.Answer(value = length(text))
 }
 
 export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
-  if GetConsoleMode(console = ptr(stream), mode = stack(4)) != 0 { return shown(console = ptr(stream), text = bytes) }
+  if GetConsoleMode(console = ptr(stream), mode = stack(size(u32))) != 0 {
+    return shown(console = ptr(stream), text = bytes)
+  }
   let done = stack([0u32])
-  let count = u32(min(length(bytes), 1 << 30))
+  let count = u32(min(length(bytes), bytes_most))
   if WriteFile(
     file = ptr(stream),
     bytes = address(bytes),

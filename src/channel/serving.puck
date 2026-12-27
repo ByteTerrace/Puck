@@ -13,6 +13,7 @@ import FileAccess
 import FileErrors
 import FileSystem
 import HttpConnections
+import HttpMessages
 import Lists
 import Os
 import P384
@@ -29,6 +30,21 @@ import Texts
 export const most_text: u64 = 1 << 20
 /// The most seconds that a request can wait for news.
 export const most_wait: u64 = 25
+// Stack bytes of the thread that answers a connection.
+const connection_stack = 1 << 21
+// How long (ns) a thread waits for the lock of the records before it looks again.
+const lock_wait: u64 = 10000000
+// Room for a path in the store.
+const path_room = 1024
+// [HttpConnections] reads no head with more bytes.
+const head_most = 8192
+const per_second: u64 = 1000000000      // Nanoseconds.
+// The most digits of an end of a range: every number of so many fits a u64.
+const digits_most = 18
+// The greatest place in a file that the systems take, as they read it with a sign.
+const seek_most: u64 = 0x7FFFFFFFFFFFFFFF
+// How many bytes of a file are read and sent at once.
+const read_bytes = 65536
 
 struct Server {
   held: u32            // The lock of the records.
@@ -41,7 +57,7 @@ cell server
 
 /// Opens the door of the store, which is entered already, at [ipv4] and [port] with [root]. Returns the port that it
 /// got, or `none` if it cannot listen there. [serve] then answers. [root] stays as long as the server.
-export fn open(start: ptr, root: [u8; P384.key_bytes], ipv4: u32, port: u32 in 0..=65535) -> u32? {
+export fn open(start: ptr, root: [u8; P384.key_bytes], ipv4: u32, port: u32 in 0..=greatest(u16)) -> u32? {
   let own = &Server(address(server))
   own.start = start
   own.root = address(root)
@@ -51,12 +67,14 @@ export fn open(start: ptr, root: [u8; P384.key_bytes], ipv4: u32, port: u32 in 0
 }
 
 /// Answers all who come to the door that [open] made. It does not return.
-export fn serve() { HttpConnections.serve_connections((&Server(address(server))).door, address(converse), 1 << 21) }
+export fn serve() {
+  HttpConnections.serve_connections((&Server(address(server))).door, address(converse), connection_stack)
+}
 
 fn lock() {
   let at = address(server)
   while atomic_exchange(u32, at, 1) != 0 unbounded {
-    let _ = Os.wait_u32(at = at, expected = 1, timeout = 10000000)
+    let _ = Os.wait_u32(at = at, expected = 1, timeout = lock_wait)
   }
 }
 
@@ -203,19 +221,29 @@ positional fn answer(c: &HttpConnections.Connection, m: &Program.Program) -> boo
     // Where this message ends is unknown, so nothing after it can be read.
     w.put(closing)
     let _ = match fault {
-      too_long { w.say(431, "CHN07 the head has more than 8192 bytes", "", "") }
+      too_long {
+        w.say(
+          u32(HttpMessages.Status.request_header_fields_too_large),
+          "CHN07 the head has more than 8192 bytes",
+          "",
+          "",
+        )
+      }
       body_length {
-        let status: u32 = if h.header("Transfer-Encoding") != none then 501 else 411
+        let status: u32 = if h.header("Transfer-Encoding") != none then u32(HttpMessages.Status.not_implemented)
+            else u32(HttpMessages.Status.length_required)
         w.say(status, "CHN04 a body needs a decimal `Content-Length` and no `Transfer-Encoding`", "", "")
       }
-      field_line { w.say(400, "CHN03 a header line is malformed", "", "") }
-      none, closed, incomplete, first_line { w.say(400, "CHN02 the first line is malformed", "", "") }
+      field_line { w.say(u32(HttpMessages.Status.bad_request), "CHN03 a header line is malformed", "", "") }
+      none, closed, incomplete, first_line {
+        w.say(u32(HttpMessages.Status.bad_request), "CHN02 the first line is malformed", "", "")
+      }
     }
     return false
   }
   if h.method == "" {
     w.put(closing)
-    let _ = w.say(400, "expected a request", "", "")
+    let _ = w.say(u32(HttpMessages.Status.bad_request), "expected a request", "", "")
     return false
   }
   let stays = not h.ends_connection()
@@ -224,11 +252,14 @@ positional fn answer(c: &HttpConnections.Connection, m: &Program.Program) -> boo
   let count = h.length else 0
   if a.route == .nothing or not is_among(methods(&a), h.method) {
     if not c.skip_body(count) { return false }
-    if a.route == .nothing { return w.say(404, "CHN05 unknown path `", h.target, "`") and stays }
+    if a.route == .nothing {
+      return w.say(u32(HttpMessages.Status.not_found), "CHN05 unknown path `", h.target, "`") and stays
+    }
     w.put("Allow: ")
     w.put(methods(&a))
     w.put("\r\n")
-    return w.say(405, "CHN06 the method `", h.method, "` is not for this path") and stays
+    return w.say(u32(HttpMessages.Status.method_not_allowed), "CHN06 the method `", h.method, "` is not for this path")
+        and stays
   }
   let goes_on = if h.method == "GET" or h.method == "HEAD" then c.skip_body(count) and w.give(&a, &h)
       else if a.route == .object then w.take_object(a.name, count)
@@ -266,7 +297,7 @@ positional fn record(m: &Program.Program, path: [u8], found: &[Found; 1]) -> [u8
 }
 
 positional fn read_record(path: [u8], to: &Texts.Cursor) -> Found {
-  let at = StorePaths.path_of(after = path, name = "", out = stack([u8; 1024]))
+  let at = StorePaths.path_of(after = path, name = "", out = stack([u8; path_room]))
   return match FileAccess.read_file(path = at, most = most_text, to = &to) {
     good { .there }
     absent { .absent }
@@ -277,7 +308,7 @@ positional fn read_record(path: [u8], to: &Texts.Cursor) -> Found {
 
 // Notes for [fail] why what lies at [path] in the store is of no use.
 positional fn not_whole(path: [u8], why: [u8]) -> Found {
-  let at = StorePaths.path_of(after = path, name = "", out = stack([u8; 1024]))
+  let at = StorePaths.path_of(after = path, name = "", out = stack([u8; path_room]))
   let _ = FileErrors.note_why(what = "read", path = at, why = ": ", more = why)
   return .unread
 }
@@ -288,15 +319,15 @@ positional fn give_record(w: &Work, folder: [u8], name: [u8], lacks: [u8]) -> bo
   let text = record(&m, m.room.joined([folder, name]), found)
   match found[0] {
     there { }
-    absent { return w.say(404, lacks, name, "`") }
+    absent { return w.say(u32(HttpMessages.Status.not_found), lacks, name, "`") }
     unread { return w.fail() }
   }
   w.put(plain)
-  return w.reply(200, text)
+  return w.reply(u32(HttpMessages.Status.ok), text)
 }
 
 positional fn write_record(m: &Program.Program, folder: [u8], name: [u8], bytes: [u8]) -> bool {
-  let path = StorePaths.path_of(after = m.room.joined([folder, "/", name]), name = "", out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = m.room.joined([folder, "/", name]), name = "", out = stack([u8; path_room]))
   return StorePaths.make_folder(folder, "") and DurableFiles.write_file(path = path, bytes = bytes, runs = false)
 }
 
@@ -328,7 +359,7 @@ positional fn head_of(m: &Program.Program, channel: [u8], to: &Kept) -> Found {
 // The seconds of `Prefer: wait=N`, at most [most_wait].
 positional fn wait_of(h: &HttpConnections.Head) -> u64 in 0..=most_wait {
   let r = stack(Texts.Cursor(rest = h.header("Prefer") else ""))
-  while length(r.rest) > 0 bound 8192 {
+  while length(r.rest) > 0 bound head_most {
     if r.consume_prefix("wait=") {
       var n: u64 in 0..=most_wait = 0
       for c in r.rest {
@@ -359,7 +390,7 @@ positional fn put_waited(w: &Work, seconds: u64) {
 
 positional fn give_head(w: &Work, channel: [u8], h: &HttpConnections.Head) -> bool {
   let seconds = wait_of(&h)
-  let until = sat(Os.now_ns() + seconds * 1000000000)
+  let until = sat(Os.now_ns() + seconds * per_second)
   let known = h.header("If-None-Match") else ""
   let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   while true unbounded {
@@ -367,18 +398,18 @@ positional fn give_head(w: &Work, channel: [u8], h: &HttpConnections.Head) -> bo
     let k = stack(Kept)
     match head_of(&m, channel, &k) {
       there { }
-      absent { return w.say(404, "no head for the channel `", channel, "`") }
+      absent { return w.say(u32(HttpMessages.Status.not_found), "no head for the channel `", channel, "`") }
       unread { return w.fail() }
     }
     if known != quoted(&m, k.name) {
       w.put_tag(k.name)
       w.put(plain)
-      return w.reply(200, k.text)
+      return w.reply(u32(HttpMessages.Status.ok), k.text)
     }
     if not wait_news(seen, until) {
       w.put_tag(k.name)
       w.put_waited(seconds)
-      return w.send_head(304, none)
+      return w.send_head(u32(HttpMessages.Status.not_modified), none)
     }
   }
   return false
@@ -388,7 +419,7 @@ positional fn give_head(w: &Work, channel: [u8], h: &HttpConnections.Head) -> bo
 
 // Opens the object [name] in [folder] to [file].
 positional fn open_object(folder: ContentStore.Folder, name: [u8; 32], file: &[u64; 1]) -> Found {
-  let path = ContentStore.path_of(folder = folder, name = name, out = stack([u8; 1024]))
+  let path = ContentStore.path_of(folder = folder, name = name, out = stack([u8; path_room]))
   file[0] = FileAccess.open_read(path = path)
   if file[0] != 0 { return .there }
   if Os.absent() { return .absent }
@@ -404,7 +435,7 @@ positional fn size_of(name: [u8; 32], bytes: &[u64; 1]) -> Found {
     if found == .absent { continue }
     if found == .unread { return found }
     let count = Os.file_size(file = file[0]) else {
-      let path = ContentStore.path_of(folder = folder, name = name, out = stack([u8; 1024]))
+      let path = ContentStore.path_of(folder = folder, name = name, out = stack([u8; path_room]))
       let _ = FileErrors.note(what = "size", path = path)
       Os.close(file = file[0])
       return .unread
@@ -423,7 +454,7 @@ positional fn range_of(text: [u8]) -> Range? {
   let r = stack(Texts.Cursor(rest = text))
   if not r.consume_prefix("bytes=") { return none }
   let first = r.read_until('-') else { return none }
-  if length(first) == 0 or length(first) > 18 or length(r.rest) > 18 { return none }
+  if length(first) == 0 or length(first) > digits_most or length(r.rest) > digits_most { return none }
   if any(for c in first { not Texts.is_digit(c = c) }) or any(for c in r.rest { not Texts.is_digit(c = c) }) {
     return none
   }
@@ -445,9 +476,9 @@ positional fn give_object(w: &Work, name: [u8; 32], h: &HttpConnections.Head) ->
   match open_object(.objects, name, file) {
     there { }
     absent {
-      if h.method == "HEAD" { return w.reply(404, "") }
+      if h.method == "HEAD" { return w.reply(u32(HttpMessages.Status.not_found), "") }
       return w.say(
-        404,
+        u32(HttpMessages.Status.not_found),
         "no head names the object `",
         view_from_pointer(&[Program.Program], w.m, 1)[0].room.hex(name),
         "`",
@@ -464,9 +495,9 @@ positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &HttpConnections
   let bytes = Os.file_size(file = file) else { return false }
   if h.method == "HEAD" {
     w.put(octets)
-    return w.send_head(200, bytes)
+    return w.send_head(u32(HttpMessages.Status.ok), bytes)
   }
-  var status: u32 = 200
+  var status: u32 = u32(HttpMessages.Status.ok)
   var left = bytes
   if let range = range_of(h.header("Range") else "") {
     w.put("Content-Range: bytes ")
@@ -474,7 +505,7 @@ positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &HttpConnections
       w.put("*/")
       w.put_number(bytes)
       w.put("\r\n")
-      return w.reply(416, "")
+      return w.reply(u32(HttpMessages.Status.range_not_satisfiable), "")
     }
     let last = min(range.last, bytes - 1)
     w.put_number(range.first)
@@ -483,8 +514,8 @@ positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &HttpConnections
     w.put("/")
     w.put_number(bytes)
     w.put("\r\n")
-    if not Os.seek(file = file, at = min(range.first, 0x7FFFFFFFFFFFFFFF)) { return false }
-    status = 206
+    if not Os.seek(file = file, at = min(range.first, seek_most)) { return false }
+    status = u32(HttpMessages.Status.partial_content)
     left = sat(sat(last - range.first) + 1)
   }
   w.put(octets)
@@ -492,7 +523,7 @@ positional fn send_file(w: &Work, name: [u8; 32], file: u64, h: &HttpConnections
   w.put(lasting)
   if not w.send_head(status, left) { return false }
   let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
-  let buffer = stack([u8; 65536])
+  let buffer = stack([u8; read_bytes])
   while left > 0 unbounded {
     let to = &buffer[0..min(left, length(buffer))]
     let got = Os.read(file = file, to = &to) else { return false }
@@ -506,7 +537,7 @@ positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
   let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
   if count > Papers.most_object {
     w.put(closing)
-    let _ = w.say(413, "the object has more than 4294967295 bytes", "", "")
+    let _ = w.say(u32(HttpMessages.Status.content_too_large), "the object has more than 4294967295 bytes", "", "")
     return false
   }
   let to = stack(ContentStore.Writer)
@@ -527,8 +558,10 @@ positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
   // One that is given out is repaired in its place. Of one that waits already the answer says nothing.
   let folder: ContentStore.Folder = if ContentStore.has(folder = .objects, name = name) then .objects else .waiting
   return match to.finish(folder = folder, name = name) {
-    good { w.reply(if folder == .objects then 200 else 201, "") }
-    wrong { w.say(422, "the object has another hash than its path", "", "") }
+    good { w.reply(if folder == .objects then u32(HttpMessages.Status.ok) else u32(HttpMessages.Status.created), "") }
+    wrong {
+      w.say(u32(HttpMessages.Status.unprocessable_content), "the object has another hash than its path", "", "")
+    }
     absent, refused, cut { w.fail() }
   }
 }
@@ -537,7 +570,7 @@ positional fn take_object(w: &Work, name: [u8; 32], count: u64) -> bool {
 positional fn fail(w: &Work) -> bool {
   tell_failure()
   w.put(closing)
-  let _ = w.say(500, "the store failed", "", "")
+  let _ = w.say(u32(HttpMessages.Status.internal_server_error), "the store failed", "", "")
   return false
 }
 
@@ -545,7 +578,7 @@ positional fn fail(w: &Work) -> bool {
 positional fn fail_bare(w: &Work) -> bool {
   tell_failure()
   w.put(closing)
-  let _ = w.reply(500, "")
+  let _ = w.reply(u32(HttpMessages.Status.internal_server_error), "")
   return false
 }
 
@@ -560,7 +593,7 @@ fn tell_failure() {
 positional fn take_text(w: &Work, a: &Asked, h: &HttpConnections.Head, count: u64) -> bool {
   if count > most_text {
     w.put(closing)
-    let _ = w.say(413, "the text has more than 1048576 bytes", "", "")
+    let _ = w.say(u32(HttpMessages.Status.content_too_large), "the text has more than 1048576 bytes", "", "")
     return false
   }
   let c = &view_from_pointer(&[HttpConnections.Connection], w.c, 1)[0]
@@ -581,7 +614,7 @@ positional fn missing(m: &Program.Program, listed: [u8]) -> [u8]? {
   let r = stack(Texts.Cursor(rest = listed))
   let line = stack(Release.Listed)
   let name = stack([u8; 32])
-  while Release.next_listed(r = &r, to = &line) bound 1048576 {
+  while Release.next_listed(r = &r, to = &line) bound most_text {
     if not Texts.read_hex(text = line.digits, to = name) { continue }
     match size_of(name, stack([u64; 1])) {
       there { }
@@ -608,7 +641,7 @@ positional fn wrong_size(listed: [u8]) -> [u8] {
   let line = stack(Release.Listed)
   let name = stack([u8; 32])
   let bytes = stack([u64; 1])
-  while Release.next_listed(r = &r, to = &line) bound 1048576 {
+  while Release.next_listed(r = &r, to = &line) bound most_text {
     if not Texts.read_hex(text = line.digits, to = name) { return line.digits }
     // [missing] has just seen all of them.
     if size_of(name, bytes) != .there { return line.digits }
@@ -650,14 +683,14 @@ positional fn turned_down(
   let certificate = certificate_of(&m, signer) else { return w.fail() }
   if certificate == "" {
     w.put(plain)
-    return w.reply(409, m.room.joined([m.room.hex(signer), "\n"]))
+    return w.reply(u32(HttpMessages.Status.conflict), m.room.joined([m.room.hex(signer), "\n"]))
   }
   let refused = check(certificate = certificate, channel = channel, signed = signed, signature = signature)
-  if refused != .none { return w.say(422, Papers.told(refused), "", "") }
+  if refused != .none { return w.say(u32(HttpMessages.Status.unprocessable_content), Papers.told(refused), "", "") }
   let lacks = missing(&m, listed) else { return w.fail() }
   if lacks == "" { return none }
   w.put(plain)
-  return w.reply(409, lacks)
+  return w.reply(u32(HttpMessages.Status.conflict), lacks)
 }
 
 // Has what [listed] names and the certificate of [signer] be given out from here on. The record that names them comes
@@ -667,7 +700,7 @@ positional fn give_out(listed: [u8], signer: [u8; 32]) -> bool {
   let r = stack(Texts.Cursor(rest = listed))
   let line = stack(Release.Listed)
   let name = stack([u8; 32])
-  while Release.next_listed(r = &r, to = &line) bound 1048576 {
+  while Release.next_listed(r = &r, to = &line) bound most_text {
     if Texts.read_hex(text = line.digits, to = name) and not ContentStore.publish(name = name) { return false }
   }
   return ContentStore.publish(name = signer) and ContentStore.settle_published()
@@ -692,29 +725,52 @@ positional fn take_head(w: &Work, channel: [u8], h: &HttpConnections.Head, body:
   let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   let next = stack(Release.Manifest)
   let parsed = Release.manifest(text = body, m = &next)
-  if parsed != .none { return w.say(422, Papers.told(parsed), "", "") }
-  if next.channel != channel { return w.say(422, "the manifest is for the channel `", next.channel, "`") }
+  if parsed != .none { return w.say(u32(HttpMessages.Status.unprocessable_content), Papers.told(parsed), "", "") }
+  if next.channel != channel {
+    return w.say(u32(HttpMessages.Status.unprocessable_content), "the manifest is for the channel `", next.channel, "`")
+  }
   let last = stack(Kept)
   let found = head_of(&m, channel, &last)
   if found == .unread { return w.fail() }
   let has_last = found == .there
   let is_first = (h.header("If-None-Match") else "") == "*"
   if not is_first and h.header("If-Match") == none {
-    return w.say(428, "use `If-None-Match: *` for the first manifest and `If-Match: \"<parent>\"` for others", "", "")
+    return w.say(
+      u32(HttpMessages.Status.precondition_required),
+      "use `If-None-Match: *` for the first manifest and `If-Match: \"<parent>\"` for others",
+      "",
+      "",
+    )
   }
   let holds = if is_first then not has_last else has_last and (h.header("If-Match") else "") == quoted(&m, last.name)
   if not holds {
     if has_last { w.put_tag(last.name) }
-    return w.reply(412, "")
+    return w.reply(u32(HttpMessages.Status.precondition_failed), "")
   }
-  if not has_last and next.sequence != 1 { return w.say(422, "the first manifest has to have the sequence 1", "", "") }
-  if has_last and next.sequence <= last.manifest.sequence { return w.say(422, Papers.told(.older), "", "") }
+  if not has_last and next.sequence != 1 {
+    return w.say(
+      u32(HttpMessages.Status.unprocessable_content),
+      "the first manifest has to have the sequence 1",
+      "",
+      "",
+    )
+  }
+  if has_last and next.sequence <= last.manifest.sequence {
+    return w.say(u32(HttpMessages.Status.unprocessable_content), Papers.told(.older), "", "")
+  }
   if has_last and (next.sequence != sat(last.manifest.sequence + 1) or next.parent != last.name) {
-    return w.say(422, Papers.told(.unfollowed), "", "")
+    return w.say(u32(HttpMessages.Status.unprocessable_content), Papers.told(.unfollowed), "", "")
   }
   if let answered = w.turned_down(channel, next.listed, next.signer, next.signed, next.signature) { return answered }
   let wrong = wrong_size(next.listed)
-  if wrong != "" { return w.say(422, "the manifest has another size for the object `", wrong, "`") }
+  if wrong != "" {
+    return w.say(
+      u32(HttpMessages.Status.unprocessable_content),
+      "the manifest has another size for the object `",
+      wrong,
+      "`",
+    )
+  }
   let name = stack([u8; 32])
   Sha256.hash(data = body, out = name)
   if not give_out(next.listed, next.signer) { return w.fail() }
@@ -722,28 +778,32 @@ positional fn take_head(w: &Work, channel: [u8], h: &HttpConnections.Head, body:
   if not write_record(&m, "/heads", channel, m.room.joined([m.room.hex(name), "\n"])) { return w.fail() }
   tell_news()
   w.put_tag(name)
-  return w.reply(if has_last then 200 else 201, "")
+  return w.reply(if has_last then u32(HttpMessages.Status.ok) else u32(HttpMessages.Status.created), "")
 }
 
 positional fn take_build(w: &Work, key: [u8; 32], h: &HttpConnections.Head, body: [u8]) -> bool {
   let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
-  if (h.header("If-None-Match") else "") != "*" { return w.say(428, "a build needs `If-None-Match: *`", "", "") }
+  if (h.header("If-None-Match") else "") != "*" {
+    return w.say(u32(HttpMessages.Status.precondition_required), "a build needs `If-None-Match: *`", "", "")
+  }
   let b = stack(Release.Association)
   let parsed = Release.association(text = body, is_body = false, b = &b)
-  if parsed != .none { return w.say(422, Papers.told(parsed), "", "") }
-  if b.key != key { return w.say(422, "the build has the key `", m.room.hex(b.key), "`") }
+  if parsed != .none { return w.say(u32(HttpMessages.Status.unprocessable_content), Papers.told(parsed), "", "") }
+  if b.key != key {
+    return w.say(u32(HttpMessages.Status.unprocessable_content), "the build has the key `", m.room.hex(b.key), "`")
+  }
   let name = m.room.hex(key)
   let there = stack([Found; 1])
   let _ = record(&m, m.room.joined(["/builds/", name]), there)
   match there[0] {
-    there { return w.reply(412, "") }
+    there { return w.reply(u32(HttpMessages.Status.precondition_failed), "") }
     absent { }
     unread { return w.fail() }
   }
   if let answered = w.turned_down(b.channel, b.listed, b.signer, b.signed, b.signature) { return answered }
   if not give_out(b.listed, b.signer) { return w.fail() }
   if not write_record(&m, "/builds", name, body) { return w.fail() }
-  return w.reply(201, "")
+  return w.reply(u32(HttpMessages.Status.created), "")
 }
 
 // ---- Reports
@@ -772,7 +832,7 @@ positional fn last_report(m: &Program.Program, channel: [u8]) -> u64? {
 positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
   let read = stack(Papers.Report)
   let wrong = Papers.report(body, false, &read)
-  if wrong != "" { return w.say(422, wrong, "", "") }
+  if wrong != "" { return w.say(u32(HttpMessages.Status.unprocessable_content), wrong, "", "") }
   let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   let last = last_report(&m, channel) else { return w.fail() }
   let number = stack(Lists.List(u8))
@@ -787,12 +847,12 @@ positional fn take_report(w: &Work, channel: [u8], body: [u8]) -> bool {
   w.put("/")
   w.put(number.used())
   w.put("\r\n")
-  return w.reply(201, "")
+  return w.reply(u32(HttpMessages.Status.created), "")
 }
 
 positional fn give_reports(w: &Work, a: &Asked, h: &HttpConnections.Head) -> bool {
   let seconds = wait_of(&h)
-  let until = sat(Os.now_ns() + seconds * 1000000000)
+  let until = sat(Os.now_ns() + seconds * per_second)
   let m = &view_from_pointer(&[Program.Program], w.m, 1)[0]
   while true unbounded {
     let seen = atomic_add(u32, news(), 0)
@@ -821,11 +881,11 @@ positional fn give_reports(w: &Work, a: &Asked, h: &HttpConnections.Head) -> boo
         m.room.push_all(&to, one)
       }
       w.put(plain)
-      return w.reply(200, to.used())
+      return w.reply(u32(HttpMessages.Status.ok), to.used())
     }
     if not wait_news(seen, until) {
       w.put_waited(seconds)
-      return w.send_head(204, none)
+      return w.send_head(u32(HttpMessages.Status.no_content), none)
     }
   }
   return false

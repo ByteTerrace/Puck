@@ -48,7 +48,7 @@ export fn enter(create: bool) -> StoreLocks.Joined {
 }
 
 /// Formats the path of the file for [name] in [folder] into [out], as [StorePaths.path_of] does.
-export fn path_of(folder: Folder, name: [u8; 32], out: &[u8; 1024]) -> ptr {
+export fn path_of(folder: Folder, name: [u8; 32], out: &[u8; Os.path_room]) -> ptr {
   let after: [u8] = match folder {
     objects { "/objects/" }
     saves { "/saves/" }
@@ -69,7 +69,7 @@ export fn hashes(bytes: [u8], name: [u8; 32]) -> bool {
 /// Returns `true` if a file for [name] exists in [folder] and can be opened for reading. Does not verify its content
 /// digest; use [open_object] for that.
 export fn has(folder: Folder, name: [u8; 32]) -> bool {
-  let file = FileAccess.open_read(path = folder.path_of(name = name, out = stack([u8; 1024])))
+  let file = FileAccess.open_read(path = folder.path_of(name = name, out = stack([u8; Os.path_room])))
   if file == 0 { return false }
   Os.close(file = file)
   return true
@@ -78,8 +78,8 @@ export fn has(folder: Folder, name: [u8; 32]) -> bool {
 /// Reads object [name] from [folder] into [to] and verifies its SHA-256 content digest. On [FileAccess.Result.good],
 /// release [to.rest] with [FileAccess.drop]. A truncated file is [FileAccess.Result.wrong].
 export fn open_object(folder: Folder, name: [u8; 32], to: &Texts.Cursor) -> FileAccess.Result {
-  let path = folder.path_of(name = name, out = stack([u8; 1024]))
-  let result = FileAccess.read_file(path = path, most = 0xFFFFFFFF, to = &to)
+  let path = folder.path_of(name = name, out = stack([u8; Os.path_room]))
+  let result = FileAccess.read_file(path = path, most = FileAccess.largest_file, to = &to)
   if result == .cut { return .wrong }
   if result == .good and not hashes(bytes = to.rest, name = name) {
     FileAccess.drop(file = to.rest)
@@ -151,7 +151,7 @@ export fn sync_opened() -> bool {
   unlock_list(list = &list)
   s.failures = failures
   if from >= to { return true }
-  let path = stack([u8; 1024])
+  let path = stack([u8; Os.path_room])
   for i in from..to {
     let _ = path_of(folder = .objects, name = list.names[i], out = path)
     let file = FileAccess.open_read(path = address(path))
@@ -217,7 +217,7 @@ export fn abandon(w: &Writer) { w.draft.abandon() }
 // Moves the closed file of [w] to its name in [folder]. A crash before it is on the disk leaves a damaged file at most,
 // which counts as none and is replaced.
 fn install(w: &Writer, folder: Folder, name: [u8; 32], flush: DurableFiles.Flush) -> bool {
-  let path = folder.path_of(name = name, out = stack([u8; 1024]))
+  let path = folder.path_of(name = name, out = stack([u8; Os.path_room]))
   // Verify existing content instead of trusting the filename: new bytes can match the digest of a damaged file.
   // Keep a valid duplicate and replace a damaged file.
   let there = stack(Texts.Cursor)
@@ -256,15 +256,15 @@ export fn put(name: [u8; 32], bytes: [u8]) -> FileAccess.Result {
 /// Returns `false` after recording any error.
 export fn publish(name: [u8; 32]) -> bool {
   if has(folder = .objects, name = name) { return true }
-  let from = path_of(folder = .waiting, name = name, out = stack([u8; 1024]))
-  let to = path_of(folder = .objects, name = name, out = stack([u8; 1024]))
+  let from = path_of(folder = .waiting, name = name, out = stack([u8; Os.path_room]))
+  let to = path_of(folder = .objects, name = name, out = stack([u8; Os.path_room]))
   return FileAccess.rename(from = from, to = to)
 }
 
 /// Puts on the disk what [publish] moved. Returns `false` after recording any error.
 export fn settle_published() -> bool {
-  let objects = StorePaths.path_of(after = "/objects", name = "", out = stack([u8; 1024]))
-  let waiting = StorePaths.path_of(after = "/waiting", name = "", out = stack([u8; 1024]))
+  let objects = StorePaths.path_of(after = "/objects", name = "", out = stack([u8; Os.path_room]))
+  let waiting = StorePaths.path_of(after = "/waiting", name = "", out = stack([u8; Os.path_room]))
   return DurableFiles.sync_dir(path = objects, flush = .now) and DurableFiles.sync_dir(path = waiting, flush = .now)
 }
 
@@ -287,5 +287,5 @@ export fn put_save(head: [u8], bytes: [u8], name: &[u8; 32], flush: DurableFiles
 
 /// Deletes [name] from saves/; returns `true` if the file is gone (including when it was already absent).
 export fn remove_save(name: [u8; 32]) -> bool {
-  return Os.remove(path = path_of(folder = .saves, name = name, out = stack([u8; 1024]))) or Os.absent()
+  return Os.remove(path = path_of(folder = .saves, name = name, out = stack([u8; Os.path_room]))) or Os.absent()
 }

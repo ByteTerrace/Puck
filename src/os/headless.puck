@@ -30,7 +30,7 @@ export fn wait_events(host: Host, window: &[u8; 65536]) { }
 export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
 
 /// Returns `(0, 0)` because there is no drawable area.
-export fn size(window: [u8; 65536]) -> u32x2 { return (0, 0) }
+export fn client_size(window: [u8; 65536]) -> u32x2 { return (0, 0) }
 
 /// Leaves the unused window buffer untouched.
 export fn close(host: Host, window: &[u8; 65536]) { }

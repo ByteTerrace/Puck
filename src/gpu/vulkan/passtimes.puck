@@ -13,6 +13,10 @@ const most_passes: u32 = FramePrograms.most_passes
 export const whole: u32 = 0
 const entries: u32 = most_passes + 1
 const most_samples: u32 = 300
+// The bits of the fraction of a float32, and the exponent field with which its digits count whole 65,536ths: the bias of
+// the exponent and those bits, less the 16 of the 65,536ths.
+const fraction_bits = 23
+const unit_power = 127 + fraction_bits - 16
 
 /// The two timestamps of an entry: when all commands before it are done, and when it is done itself.
 export enum Edge: u32 { start = 0 end = 1 }
@@ -50,9 +54,9 @@ export fn open(t: &Block, host: Host, d: &Device.Block) {
 
 // A positive float32, given by its bits, in whole 65,536ths. No conversion from a float to an integer exists.
 positional fn in_65536ths(bits: u32) -> u64 {
-  let digits: u64 = (bits & 0x7FFFFF) | 0x800000
-  let power = (bits >> 23) & 255
-  return if power < 134 then digits >> min(134 - power, 63) else digits << min(power - 134, 32)
+  let digits: u64 = (bits & ((1 << fraction_bits) - 1)) | (1 << fraction_bits)
+  let power = (bits >> fraction_bits) & 255
+  return if power < unit_power then digits >> min(unit_power - power, 63) else digits << min(power - unit_power, 32)
 }
 
 example {

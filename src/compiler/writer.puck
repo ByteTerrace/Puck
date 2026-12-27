@@ -95,7 +95,10 @@ export struct Work {
 }
 
 const none_such: u8 = 255
+const rsp: u8 = 4
 const rbp: u8 = 5
+// The greatest number that a note says of a buffer, so that one more fits its byte.
+const last_buffer = 254
 const lea: u16 = row_of("lea")
 const test: u16 = row_of("test")
 const movss: u16 = row_of("movss")
@@ -128,13 +131,13 @@ export positional fn home(w: &Work, value: i32, during: bool) -> Notes.Spot {
 
 /// Where the slot `number` of [Registers.Home] is, with so many words.
 export positional fn at_slot(w: &Work, number: u32, words: u8) -> Notes.Spot {
-  if number >= Machine.calls { return Notes.slot(4, sat(i32(8 * i64(number - Machine.calls))), words) }
+  if number >= Machine.calls { return Notes.slot(rsp, sat(i32(8 * i64(number - Machine.calls))), words) }
   if number >= Machine.callers {
     let past = 8 * i64(number - Machine.callers)
-    if w.based and not w.bare { return Notes.slot(5, sat(i32(16 + past)), words) }
-    return Notes.slot(4, sat(i32(8 + past + (if w.bare then 0 else 8 * i64(w.pushed)))), words)
+    if w.based and not w.bare { return Notes.slot(rbp, sat(i32(16 + past)), words) }
+    return Notes.slot(rsp, sat(i32(8 + past + (if w.bare then 0 else 8 * i64(w.pushed)))), words)
   }
-  return Notes.slot(5, sat(i32(-8 * (i64(w.saved) + 1 + number))), words)
+  return Notes.slot(rbp, sat(i32(-8 * (i64(w.saved) + 1 + number))), words)
 }
 
 /// The address of a buffer or a symbol and so many bytes more. A buffer that lies too far below rbp for an instruction
@@ -151,12 +154,12 @@ export positional fn address(w: &Work, o: Operations.Operand, more: i32) -> Note
   }
   let down = w.buffers[Operations.named(o)] else 0
   let disp = past - clamp(down, 0, 1 << 40)
-  let buffer: u8 = if w.f.hides then u8(min(Operations.named(o), 254) + 1) else 0
+  let buffer: u8 = if w.f.hides then u8(min(Operations.named(o), last_buffer) + 1) else 0
   if disp < i64(least(i32)) {
     let far = sat(i32(disp + w.frame + 8 * i64(w.saved)))
-    return Notes.Spot(disp = far, at = .address, register = 4, buffer = buffer)
+    return Notes.Spot(disp = far, at = .address, register = rsp, buffer = buffer)
   }
-  return Notes.Spot(disp = sat(i32(disp)), at = .address, register = 5, buffer = buffer)
+  return Notes.Spot(disp = sat(i32(disp)), at = .address, register = rbp, buffer = buffer)
 }
 
 /// Where an operand is that is not in memory.
@@ -356,7 +359,7 @@ positional fn read(w: &Work, use: u8, more: Machine.Ask) {
 // Notes that the texts take a register for themselves.
 positional fn name(w: &Work, r: u8) {
   let own = &w.steps[w.number] else { return }
-  if not w.asking or r == 4 or r == 5 { return }
+  if not w.asking or r == rsp or r == rbp { return }
   own.reading = own.reading | (1u64 << (r & 63))
   own.writing = own.writing | (1u64 << (r & 63))
 }
@@ -371,7 +374,7 @@ export positional fn lacks(w: &Work) { w.short = w.number + 1 else 0 }
 
 // The register `k` of its own, a vector if `vector`.
 positional fn temp(w: &Work, k: u8, vector: bool) -> u8 {
-  if w.asking { return if vector then 16 else 0 }
+  if w.asking { return if vector then Assembler.first_vector else 0 }
   let given = w.choice.given[w.number] else { return 0 }
   let own = w.step()
   // What lies past its own is a register of the operation after it.

@@ -14,6 +14,8 @@ export const lanes = 128
 /// The most steps that are kept, however little they push. They are forgotten in blocks.
 export const most_steps: u32 = 2048
 const block = 64
+// The bits of a word of a lane.
+const word_bits = 64
 const blocks = most_steps / block
 
 export struct Lane {
@@ -46,9 +48,9 @@ export positional fn push(lane: &Lane(N), value: u32, count: u32 in 1..=32) wher
   let at = (lane.used >> 6) % N
   let bits: u64 = value & mask
   lane.words[at] = (lane.words[at] & ~wrap(mask << place)) | wrap(bits << place)
-  if place + count > 64 {
+  if place + count > word_bits {
     let after = (at + 1) % N
-    let shift = (64 - place) & 63
+    let shift = (word_bits - place) & 63
     lane.words[after] = (lane.words[after] & ~(mask >> shift)) | (bits >> shift)
   }
   wrap(lane.used += count)
@@ -61,7 +63,7 @@ export positional fn pop(lane: &Lane(N), count: u32 in 1..=32) -> u32 where N in
   let place = lane.used & 63
   let at = (lane.used >> 6) % N
   var bits = lane.words[at] >> place
-  if place + count > 64 { bits = bits | wrap(lane.words[(at + 1) % N] << ((64 - place) & 63)) }
+  if place + count > word_bits { bits = bits | wrap(lane.words[(at + 1) % N] << ((word_bits - place) & 63)) }
   return u32(bits & mask & greatest(u32))
 }
 
@@ -79,10 +81,12 @@ fn fullest(own: Past(N)) -> u32 where N in 1..=most_words {
   return most
 }
 
+const count_bits = 23
+
 // The low 23 bits count the bits pushed. Weight the high nine by lane so trading one bit between lanes
 // changes the result. Larger transfers can cancel. At most 128 * 32768 bits fit.
 positional fn cost(bits: u32, lane: u32) -> u32 {
-  return wrap(bits + ((bits * lane) << 23))
+  return wrap(bits + ((bits * lane) << count_bits))
 }
 
 /// Ends a step. The oldest are forgotten until all that is kept fits.
@@ -100,7 +104,7 @@ export fn close(own: &Past(N)) where N in 1..=most_words {
     mark(&own, next)
   }
   own.bits = own.fullest()
-  while own.bits > N * 64 bound blocks + 1 {
+  while own.bits > N * word_bits bound blocks + 1 {
     own.forget()
     own.bits = own.fullest()
   }

@@ -23,6 +23,20 @@ export const version: u32 = 1
 /// Bytes of an entry, which is an address.
 export const entry_bytes: u32 = size(u64)
 
+/// Why the host does not map an image or a plan of images: what `host.map` answers. Values below 100 are the numeric
+/// PKM codes.
+export enum Refusal: u32 {
+  none = 0 short = 1 magic = 2 header = 3 layout = 4 ordinal = 5 function = 6 kind = 7 cell = 8 unwind = 9 padding = 10
+  trailing = 11 extent = 12 thunk = 13 split = 14
+  unverified = 20      /// image missing or failed SHA-256 verification
+  slot = 21            /// binding slot does not match its import entry
+  interface = 22
+  signature = 23
+  raw = 24             /// world plan references a raw image
+  pages = 100          /// OS failed to reserve, protect, or register pages, or store refused a read
+  full = 101           /// code pool has insufficient capacity (BUD04)
+}
+
 /// An entry of the table. In [takes] and [gives] each letter is a value: `p` is an address, `4` a `u32` and `8` a
 /// `u64`. [names] are those of the parameters.
 export positional struct Entry { call: Call name: [u8] takes: [u8] gives: [u8] names: [u8] }

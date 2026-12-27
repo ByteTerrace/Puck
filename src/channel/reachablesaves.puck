@@ -9,6 +9,7 @@ import CodeTables
 import Console
 import FileSystem
 import FramePrograms
+import HttpMessages
 import Lists
 import Papers
 import Pens
@@ -101,8 +102,8 @@ export positional fn check(
   let head = stack(Publishing.Answer)
   if not p.ask(m = &m, method = "GET", target = head_path, headers = "", body = "", to = &head) { return false }
   // Nobody has a save of a channel without a release.
-  if head.status == 404 { return true }
-  if head.status != 200 { return Publishing.failed(&m, "GET", head_path, &head) }
+  if head.status == u32(HttpMessages.Status.not_found) { return true }
+  if head.status != u32(HttpMessages.Status.ok) { return Publishing.failed(&m, "GET", head_path, &head) }
   for one in products {
     // A node keeps no state in a save, so it follows no `before`.
     if one.kind != "world" { continue }
@@ -231,8 +232,8 @@ positional fn has(p: &Publishing.Publisher, m: &Program.Program, name: [u8]) -> 
   let path = m.room.joined(["/o/", name])
   let there = stack(Publishing.Answer)
   if not p.ask(m = &m, method = "HEAD", target = path, headers = "", body = "", to = &there) { return none }
-  if there.status == 200 { return true }
-  if there.status == 404 { return false }
+  if there.status == u32(HttpMessages.Status.ok) { return true }
+  if there.status == u32(HttpMessages.Status.not_found) { return false }
   let _ = Publishing.failed(&m, "HEAD", path, &there)
   return none
 }
@@ -246,7 +247,7 @@ positional fn read(p: &Publishing.Publisher, m: &Program.Program, folder: [u8], 
   let held = stack(Publishing.Answer)
   let path = m.room.joined(["/o/", name])
   if not p.ask(m = &m, method = "GET", target = path, headers = "", body = "", to = &held) { return none }
-  if held.status != 200 or not is_named(&m, held.body, name) { return none }
+  if held.status != u32(HttpMessages.Status.ok) or not is_named(&m, held.body, name) { return none }
   return held.body
 }
 

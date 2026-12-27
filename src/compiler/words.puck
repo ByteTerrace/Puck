@@ -324,12 +324,22 @@ positional fn line_end(source: [u8], from: u32) -> u32 {
   return wrap(u32(from + Texts.end_of_part(source[from..] else "", '\n')))
 }
 
+// The controls that turn the direction of text, by their names in Unicode (UAX #9), some of which are first and last
+// of a run.
+const arabic_letter_mark = 0x061C
+const left_to_right_mark = 0x200E
+const right_to_left_mark = 0x200F
+const left_to_right_embedding = 0x202A
+const right_to_left_override = 0x202E
+const left_to_right_isolate = 0x2066
+const pop_directional_isolate = 0x2069
+
 positional fn is_bidi(scalar: u32) -> bool {
-  return scalar == 0x061C
-      or scalar == 0x200E
-      or scalar == 0x200F
-      or (scalar >= 0x202A and scalar <= 0x202E)
-      or (scalar >= 0x2066 and scalar <= 0x2069)
+  return scalar == arabic_letter_mark
+      or scalar == left_to_right_mark
+      or scalar == right_to_left_mark
+      or (scalar >= left_to_right_embedding and scalar <= right_to_left_override)
+      or (scalar >= left_to_right_isolate and scalar <= pop_directional_isolate)
 }
 
 // Check each run and the ordinary characters on either side.
@@ -351,18 +361,31 @@ property(page: u32 in 0..Utf8.scalar_end / page_size) {
   controls == (if page == 0x061C / page_size then 1 else if page == 0x200E / page_size then 11 else 0)
 }
 
+// The spaces past ASCII and the byte order mark, by their names in Unicode.
+const next_line = 0x85
+const no_break_space = 0xA0
+const ogham_space_mark = 0x1680
+const en_quad = 0x2000
+const hair_space = 0x200A
+const line_separator = 0x2028
+const paragraph_separator = 0x2029
+const narrow_no_break_space = 0x202F
+const medium_mathematical_space = 0x205F
+const ideographic_space = 0x3000
+const byte_order_mark = 0xFEFF
+
 // Whether a scalar past ASCII is a space, or a byte order mark.
 positional fn is_space(scalar: u32) -> bool {
-  return scalar == 0x85
-      or scalar == 0xA0
-      or scalar == 0x1680
-      or (scalar >= 0x2000 and scalar <= 0x200A)
-      or scalar == 0x2028
-      or scalar == 0x2029
-      or scalar == 0x202F
-      or scalar == 0x205F
-      or scalar == 0x3000
-      or scalar == 0xFEFF
+  return scalar == next_line
+      or scalar == no_break_space
+      or scalar == ogham_space_mark
+      or (scalar >= en_quad and scalar <= hair_space)
+      or scalar == line_separator
+      or scalar == paragraph_separator
+      or scalar == narrow_no_break_space
+      or scalar == medium_mathematical_space
+      or scalar == ideographic_space
+      or scalar == byte_order_mark
 }
 
 // ---- numbers
@@ -825,12 +848,30 @@ positional fn turns_in(text: [u8; Utf8.before + Utf8.size_of_block]) -> u32 {
   ))
 }
 
+// The bytes of those controls in UTF-8. That of `arabic_letter_mark` has two, and the others begin with `mark_lead`,
+// then 0x80 for those up to U+203F and 0x81 for the isolates.
+const arabic_lead: u8 = 0xD8
+const arabic_last: u8 = 0x9C
+const mark_lead: u8 = 0xE2
+const marks_second: u8 = 0x80
+const isolates_second: u8 = 0x81
+const left_to_right_last: u8 = 0x8E
+const right_to_left_last: u8 = 0x8F
+const embedding_last: u8 = 0xAA             // of the first of the embeddings and overrides
+const isolate_last: u8 = 0xA6               // of the first of the isolates
+
 // Whether [byte] ends a mark behind the bytes [one] and [two] places before it.
 fn ends_mark(byte: u8, one: u8, two: u8) -> bool {
-  let general = one == 0x80 and (byte == 0x8E or byte == 0x8F or wrap(byte - 0xAA) <= 4)
-  let isolates = one == 0x81 and wrap(byte - 0xA6) <= 3
-  return (one == 0xD8 and byte == 0x9C) or (two == 0xE2 and (general or isolates))
+  let general = one == marks_second
+      and (byte == left_to_right_last
+          or byte == right_to_left_last
+          or wrap(byte - embedding_last) <= right_to_left_override - left_to_right_embedding)
+  let isolates = one == isolates_second and wrap(byte - isolate_last) <= pop_directional_isolate - left_to_right_isolate
+  return (one == arabic_lead and byte == arabic_last) or (two == mark_lead and (general or isolates))
 }
+
+// The least scalar whose number has four hexadecimal digits.
+const least_of_four_digits = 0x1000
 
 // Reads scalars from [from] until [end] is reached or passed, tells each ill-formed byte (L007) and each mark that
 // turns the direction of text (L005), and returns where it stopped.
@@ -855,7 +896,7 @@ positional fn tell_scalars(source: [u8], book: &Said.Book, from: u32, end: u32) 
         at,
         next,
         "Unescaped bidirectional control character `U+{a}{hex}`\nhelp: Write `\\u{{hex}}` inside a string literal instead.",
-        if one.scalar < 0x1000 then "0" else "",
+        if one.scalar < least_of_four_digits then "0" else "",
         "",
       )
     }
@@ -864,6 +905,10 @@ positional fn tell_scalars(source: [u8], book: &Said.Book, from: u32, end: u32) 
   return at
 }
 
+// The least lead of a scalar of three bytes in UTF-8, and of one of four.
+const lead_of_three: u8 = 0xE0
+const lead_of_four: u8 = 0xF0
+
 // Where the scalar begins that goes on at [at], or [at] if none does. What lies before [told] has been read.
 positional fn begun_before(source: [u8], at: u32, told: u32) -> u32 {
   for k in 1..=Utf8.before {
@@ -871,7 +916,7 @@ positional fn begun_before(source: [u8], at: u32, told: u32) -> u32 {
     let lead = byte_at(source, there)
     if there < told or lead < ascii_end { return at }
     if Utf8.is_tail(lead) { continue }
-    return if (lead >= 0xF0 and k < 4) or (lead >= 0xE0 and k < 3) or k < 2 then there else at
+    return if (lead >= lead_of_four and k < 4) or (lead >= lead_of_three and k < 3) or k < 2 then there else at
   }
   return at
 }

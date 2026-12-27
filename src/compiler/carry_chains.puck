@@ -22,9 +22,9 @@ enum Goes: u8 { stays = 0 early = 1 late = 2 }
 struct Window {
   first: u32                   // The operation that begins the chain,
   count: u32 in 0..=most_long  // and how many there are up to its last step.
-  goes: [Goes; 96]
-  steps: [bool; 96]            // Which ones are its steps,
-  follows: [bool; 96]          // and which ones need what a step gives.
+  goes: [Goes; most_long]
+  steps: [bool; most_long]            // Which ones are its steps,
+  follows: [bool; most_long]          // and which ones need what a step gives.
 }
 
 /// Does the operations of [r], behind [Joins] and in front of [Flags].
@@ -158,7 +158,7 @@ positional fn part(w: &Window, r: &Revisions.Revision) -> u32 in 0..most_long? {
 
 positional fn move(w: &Window, r: &Revisions.Revision) {
   if not any(for k in 0..w.count { w.goes[k] != .stays }) { return }
-  let had = stack([Operations.Operation; 96])
+  let had = stack([Operations.Operation; most_long])
   for k in 0..w.count { had[k] = r.at(sat(w.first + k)) }
   var at = w.first
   for goes in stack([Goes.early, .stays, .late]) {

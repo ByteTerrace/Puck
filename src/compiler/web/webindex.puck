@@ -76,7 +76,7 @@ positional fn is_same(rule: WebRules.Rule, line: [u8]) -> bool {
   let r = stack(Texts.Cursor(rest = Texts.trimmed(line)))
   if r.read_part(' ') != rule.name { return false }
   var code = byte_of(r.read_part(' '))
-  if code >= 0xFC { code = (code << 8) | byte_of(r.read_part(' ')) }
+  if code >= WebRules.first_prefix { code = (code << 8) | byte_of(r.read_part(' ')) }
   return code == u16(rule.op) and r.read_part(' ') == plain(rule.takes) and r.rest == plain(rule.gives)
 }
 

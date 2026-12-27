@@ -39,8 +39,24 @@ const ubfm: u16 = row("ubfm Xd,Xn,#r,#s")
 const mrs: u16 = row("mrs Xd,%i")
 const msr: u16 = row("msr %i,Xd")
 
-// `FPCR` as `mrs` and `msr` name it: op0 3, op1 3, CRn 4, CRm 4, op2 0 (Arm ARM C5.2.8).
-const fpcr: u32 = 0x5A20
+const fpcr: u32 = Arm64Instructions.fpcr_bits
+
+// The first of the registers that only AAPCS64 preserves, `v8` and `x19` (6.1.1, 6.1.2).
+const first_kept_vector: u32 = 8
+const first_kept: u32 = 19
+
+// `d0` among the registers of [Unwinding.Step], and `dn` follows it by n.
+const d0_register: u32 = 72
+
+// Where the frame of a thunk from outside keeps `FPCR` and the vector registers, above its record.
+const inbound_fpcr_at = 16
+const inbound_vectors_at = 32
+
+// Where the frame of the start of an application has the two words, `FPCR`, the vector and the general registers.
+const start_words_at = 16
+const start_fpcr_at = 32
+const start_vectors_at = 48
+const start_general_at = 112
 
 // The most arguments on the stack that a thunk hands on.
 const most: u32 = 24
@@ -149,14 +165,17 @@ export fn make_inbound(s: &Conventions.Signature, called: u32, from: &Memory.Sou
   let fits = w.m.n.room.run(from = &from, work = () {
     enter(&w, frame)
     w.m.i(mrs, "di", [9, fpcr])
-    w.m.write(9, sp, 16, 8)
+    w.m.write(9, sp, inbound_fpcr_at, 8)
     w.m.i(msr, "di", [zr, fpcr])
     for k in 0..4u32 {
-      // `dn` is 72 and n among the registers of [Unwinding.Step].
-      w.m.declare(.keeps, 80 + 2 * k, 0, 32 + 16 * k)
-      w.m.declare(.keeps, 81 + 2 * k, 0, 40 + 16 * k)
+      w.m.declare(.keeps, d0_register + first_kept_vector + 2 * k, 0, inbound_vectors_at + 16 * k)
+      w.m.declare(.keeps, d0_register + first_kept_vector + 1 + 2 * k, 0, inbound_vectors_at + 8 + 16 * k)
       let start = w.m.here()
-      w.m.i(stp_d, "dani", [8 + 2 * k, 9 + 2 * k, sp, 4 + 2 * k])
+      w.m.i(
+        stp_d,
+        "dani",
+        [first_kept_vector + 2 * k, first_kept_vector + 1 + 2 * k, sp, inbound_vectors_at / 8 + 2 * k],
+      )
       w.m.stands(start, wrap(u8(5 + 2 * k)), 0, false)
     }
     w.m.add_number(sp, sp, 0 - i64(area))
@@ -184,10 +203,14 @@ export fn make_inbound(s: &Conventions.Signature, called: u32, from: &Memory.Sou
     for j in 0..4u32 {
       let k: u32 = sat(3 - j)
       let start = w.m.here()
-      w.m.i(ldp_d, "dani", [8 + 2 * k, 9 + 2 * k, sp, 4 + 2 * k])
+      w.m.i(
+        ldp_d,
+        "dani",
+        [first_kept_vector + 2 * k, first_kept_vector + 1 + 2 * k, sp, inbound_vectors_at / 8 + 2 * k],
+      )
       w.m.stands(start, wrap(u8(3 + 2 * k)), 0, false)
     }
-    w.m.read(9, sp, 16, 8, false)
+    w.m.read(9, sp, inbound_fpcr_at, 8, false)
     w.m.i(msr, "di", [9, fpcr])
     leave(&w, frame)
     ArmEncode.finish(&w, u64(frame) + u64(area), &from, &out)
@@ -207,17 +230,25 @@ export fn make_start_returning(entry: u32, from: &Memory.Source, out: &Emitted.C
   let fits = w.m.n.room.run(from = &from, work = () {
     // Only the record is told of: nothing of Puck unwinds into the firmware, so nobody asks for what it keeps.
     enter(&w, frame)
-    w.m.i(stp_x, "dani", [0, 1, sp, 2])
+    w.m.i(stp_x, "dani", [0, 1, sp, start_words_at / 8])
     w.m.i(mrs, "di", [9, fpcr])
-    w.m.write(9, sp, 32, 8)
+    w.m.write(9, sp, start_fpcr_at, 8)
     w.m.i(msr, "di", [zr, fpcr])
-    for k in 0..4u32 { w.m.i(stp_d, "dani", [8 + 2 * k, 9 + 2 * k, sp, 6 + 2 * k]) }
-    for k in 0..5u32 { w.m.i(stp_x, "dani", [19 + 2 * k, 20 + 2 * k, sp, 14 + 2 * k]) }
-    w.m.i(add_i, "fdni", [1, 0, sp, 16])
+    for k in 0..4u32 {
+      w.m.i(stp_d, "dani", [first_kept_vector + 2 * k, first_kept_vector + 1 + 2 * k, sp, start_vectors_at / 8 + 2 * k])
+    }
+    for k in 0..5u32 {
+      w.m.i(stp_x, "dani", [first_kept + 2 * k, first_kept + 1 + 2 * k, sp, start_general_at / 8 + 2 * k])
+    }
+    w.m.i(add_i, "fdni", [1, 0, sp, start_words_at])
     w.m.n.link(Arm64Instructions.begin(bl), .call, entry, 0)
-    for k in 0..4u32 { w.m.i(ldp_d, "dani", [8 + 2 * k, 9 + 2 * k, sp, 6 + 2 * k]) }
-    for k in 0..5u32 { w.m.i(ldp_x, "dani", [19 + 2 * k, 20 + 2 * k, sp, 14 + 2 * k]) }
-    w.m.read(9, sp, 32, 8, false)
+    for k in 0..4u32 {
+      w.m.i(ldp_d, "dani", [first_kept_vector + 2 * k, first_kept_vector + 1 + 2 * k, sp, start_vectors_at / 8 + 2 * k])
+    }
+    for k in 0..5u32 {
+      w.m.i(ldp_x, "dani", [first_kept + 2 * k, first_kept + 1 + 2 * k, sp, start_general_at / 8 + 2 * k])
+    }
+    w.m.read(9, sp, start_fpcr_at, 8, false)
     w.m.i(msr, "di", [9, fpcr])
     leave(&w, frame)
     ArmEncode.finish(&w, frame, &from, &out)

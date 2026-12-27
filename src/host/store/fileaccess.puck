@@ -16,6 +16,9 @@ export enum Result {
   cut              /// a non-contention read error occurred or EOF arrived before the file size
 }
 
+/// The most bytes of a file that [read_file] reads.
+export const largest_file: u64 = 0xFFFFFFFF
+
 // Records the OS error and gives the result for it.
 fn refused(what: [u8], path: ptr) -> Result {
   let _ = FileErrors.note(what = what, path = path)
@@ -86,7 +89,7 @@ export fn rename(from: ptr, to: ptr) -> bool {
 }
 
 /// Reads the whole file at [path] into OS-reserved pages referenced by [to]. Returns [Result.wrong] if it is larger
-/// than [most] bytes (capped at `2^32 - 1`). On [Result.good], release [to.rest] with [drop].
+/// than [most] bytes (capped at [largest_file]). On [Result.good], release [to.rest] with [drop].
 export fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let file = open_read(path = path)
   if file == 0 { return if Os.absent() then .absent else refused(what = "open", path = path) }
@@ -97,10 +100,10 @@ export fn read_file(path: ptr, most: u64, to: &Texts.Cursor) -> Result {
 
 fn read_open(file: u64, path: ptr, most: u64, to: &Texts.Cursor) -> Result {
   let size = Os.file_size(file = file) else { return refused(what = "size", path = path) }
-  if size > min(most, 0xFFFFFFFF) { return .wrong }
+  if size > min(most, largest_file) { return .wrong }
   let pages = Os.reserve(bytes = max(size, 1))
   if pages == null { return refused(what = "reserve for", path = path) }
-  let bytes = view_from_pointer(&[u8], pages, min(size, 0xFFFFFFFF))
+  let bytes = view_from_pointer(&[u8], pages, min(size, largest_file))
   let until = waits_until()
   var rest = &bytes
   var result = Result.good

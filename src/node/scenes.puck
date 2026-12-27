@@ -9,6 +9,12 @@ export const none: u32 = greatest(u32)
 export const frames_in_flight: u64 = 3
 // Grace (ns) after the time when a tick is due, for waits that end late and for the tick itself.
 const publish_slack: u64 = 3000000
+// The nanoseconds of a second.
+const per_second = 1000000000
+/// The most ticks in a second that the time of a frame or of a world is worked out with.
+export const rate_most = 1000
+/// The steps in which [world_time] counts a tick.
+export const tick_steps = 65536
 
 /// A program has one of two places. The one that is not drawn is the spare one.
 export struct Scene {
@@ -130,8 +136,8 @@ export fn hold(s: &Scene) -> bool {
 /// that of a world whose first tick was due at [origin]. It never hangs on when a tick was ready.
 export fn world_time(now: u64, origin: u64, rate: u32) -> u64 {
   let since = sat(now - wrap(origin + publish_slack))
-  let ticks = u64(min(rate, 1000))
-  return wrap((wrap(since / 1000000000 * ticks) << 16) + since % 1000000000 * ticks * 65536 / 1000000000)
+  let ticks = u64(min(rate, rate_most))
+  return wrap((wrap(since / per_second * ticks) << 16) + since % per_second * ticks * tick_steps / per_second)
 }
 
 example {

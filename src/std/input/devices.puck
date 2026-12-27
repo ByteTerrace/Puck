@@ -97,9 +97,13 @@ export fn put(ring: &Ring, kind: Kind, code: u16, device: u32, value: i32, time:
   return true
 }
 
+// Where the sort of a contact and its phase begin in its code, behind its number.
+const sort_at = 6
+const phase_at = 10
+
 /// The code of a contact. The number [id] is free again once it was let go.
-export fn contact_code(sort: PlayerDevices.Sort, id: u32 in 0..64, phase: Phase) -> u16 {
-  return u16(id | (u32(sort) << 6) | (u32(phase) << 10))
+export fn contact_code(sort: PlayerDevices.Sort, id: u32 in 0..PlayerDevices.contact_ids, phase: Phase) -> u16 {
+  return u16(id | (u32(sort) << sort_at) | (u32(phase) << phase_at))
 }
 
 /// Puts a character into [ring], as [Kind.text] or [Kind.composing].
@@ -146,7 +150,7 @@ const most_turn = 100000
 /// A finger, the tip of a pen or the mouse. [sort] is none where nobody touches.
 export struct Contact {
   sort: PlayerDevices.Sort = .none
-  id: u8 in 0..64 = 0
+  id: u8 in 0..PlayerDevices.contact_ids = 0
   began: bool = false
   cancelled: bool = false
   ended: bool = false
@@ -159,6 +163,13 @@ export struct Contact {
   from_y: i32 = 0
   since: u32 = 0
 }
+
+// The bit of [Slot.waits] for the left trigger. That of the right one follows.
+const trigger_waits: u32 = 4
+// The bit of [Gamepads.Buttons] that the left trigger is. The right one follows.
+const left_trigger_bit = 8
+// The last code of a motion.
+const last_motion = 4
 
 /// Contacts, and how hard the next one of the stream presses.
 export struct Contacts { all: [Contact; contacts_most] force: u16? }
@@ -177,7 +188,7 @@ export struct Slot {
   charge: u8
   sticks: [i32; 2]             /// Each as [Controls.pair].
   lies: [i32; 2]               // The same as the gamepad says it, also while it does not count yet ([waits]).
-  waits: u32                   // Bits 0 and 1 for the sticks, 2 and 3 for the triggers.
+  waits: u32                   // Bits 0 and 1 for the sticks, 2 and 3 for the triggers ([trigger_waits]).
   turn: u32                    // Which turn of the focus this is, by [Focus.turn_of].
   triggers: [i32; 2]
   buttons: Gamepads.Buttons
@@ -236,7 +247,7 @@ export struct Keys {
 
 /// All players of this machine.
 export struct Connected {
-  entries: [Slot; 4]
+  entries: [Slot; Focus.people]
   keys: Keys
   width: u32                   /// Of the window, in pixels.
   height: u32
@@ -287,7 +298,7 @@ export fn pass_by(ring: &Ring) -> bool {
 
 // Begins anew for each player whose focus went over to another part.
 positional fn renew(state: &Connected) {
-  for k in 0u32..4 {
+  for k in 0u32..Focus.people {
     let slot = &state.entries[k]
     if slot.turn == state.focus.turn_of(k) { continue }
     slot.turn = state.focus.turn_of(k)
@@ -301,7 +312,7 @@ positional fn renew(state: &Connected) {
     slot.took = slot.holds
     for nth in 0u32..2 {
       if not is_near(slot.lies[nth]) { slot.waits = slot.waits | (1 << nth) }
-      if slot.triggers[nth] >= Controls.goes_up { slot.waits = slot.waits | (4 << nth) }
+      if slot.triggers[nth] >= Controls.goes_up { slot.waits = slot.waits | (trigger_waits << nth) }
     }
     slot.sticks = 0
     slot.triggers = 0
@@ -324,7 +335,7 @@ positional fn renew(state: &Connected) {
     keys.composed_count = 0
     for i in 0..contacts_most { keys.contacts.all[i] = Contact() }
     // The next one knows nothing of the layout yet.
-    for i in 0u32..128 {
+    for i in 0u32..Glyphs.places {
       if keys.letters.of[i] != 0 { keys.told[i >> 6] = keys.told[i >> 6] | (1u64 << (i & 63)) }
     }
   }
@@ -338,7 +349,7 @@ positional fn is_near(value: i32) -> bool {
 /// Does what all players asked of the parts by their own controls until [now], such as trading places. Call it after
 /// each [take].
 export positional fn heed_people(state: &Connected, now: u32) {
-  for k in 0u32..4 { state.focus.come(k, now) }
+  for k in 0u32..Focus.people { state.focus.come(k, now) }
   state.renew()
 }
 
@@ -362,7 +373,7 @@ positional fn under_pointer(state: &Connected) -> Focus.Under {
 // Hands an event of a gamepad to the player who has it. One that comes gets the place that it had, or else the first
 // free one. More than four are not heard.
 positional fn turn(state: &Connected, event: &Event) {
-  let own: u32 in 0..4? = first(for i in 0..4 where state.entries[i].is_here
+  let own: u32 in 0..Focus.people? = first(for i in 0..Focus.people where state.entries[i].is_here
       and state.entries[i].device == event.device)
   if let i = own {
     state.goes(i, &event)
@@ -373,13 +384,13 @@ positional fn turn(state: &Connected, event: &Event) {
       or event.kind == .axis
       or (event.kind == .button and event.value != 0)
   if not comes { return }
-  var free: u32 in 0..=4 = 4
-  for i in 0..4 {
-    let slot = &state.entries[3 - i]
-    if not slot.is_here { free = 3 - i }
+  var free: u32 in 0..=Focus.people = Focus.people
+  for i in 0..Focus.people {
+    let slot = &state.entries[Focus.people - 1 - i]
+    if not slot.is_here { free = Focus.people - 1 - i }
   }
-  for i in 0..4 { if not state.entries[i].is_here and state.entries[i].device == event.device { free = i } }
-  if free >= 4 { return }
+  for i in 0..Focus.people { if not state.entries[i].is_here and state.entries[i].device == event.device { free = i } }
+  if free >= Focus.people { return }
   let slot = &state.entries[free]
   slot.device = event.device
   slot.is_here = true
@@ -387,7 +398,7 @@ positional fn turn(state: &Connected, event: &Event) {
 }
 
 // Hands an event to [player], unless the control is one that no part has.
-positional fn goes(state: &Connected, player: u32 in 0..4, event: &Event) {
+positional fn goes(state: &Connected, player: u32 in 0..Focus.people, event: &Event) {
   let focus = &state.focus
   let slot = &state.entries[player]
   let time = event.time
@@ -531,12 +542,12 @@ positional fn changed(s: &Slot, event: &Event) {
       let axis = Axis(event.code) else { return }
       if axis == .left_trigger or axis == .right_trigger {
         let nth: u32 = if axis == .left_trigger then 0 else 1
-        if s.waits & (4 << nth) != 0 {
+        if s.waits & (trigger_waits << nth) != 0 {
           if to >= Controls.goes_up { return }
-          s.waits = s.waits & ~(4u32 << nth)
+          s.waits = s.waits & ~(trigger_waits << nth)
         }
         s.triggers[nth] = max(to, 0)
-        let button = 8 + nth
+        let button = left_trigger_bit + nth
         let was = s.buttons & Gamepads.Buttons(1u32 << button) != .none
         s.set_button(button, Controls.is_pushed(value = to, was = was), time)
         s.note(Controls.left_trigger + nth, max(to, 0), time)
@@ -579,7 +590,7 @@ positional fn changed(s: &Slot, event: &Event) {
 
 // Takes one motion, of which each code has two numbers.
 positional fn moves(s: &Slot, code: u32, value: i32, time: u32) {
-  if code > 4 { return }
+  if code > last_motion { return }
   let x = i32(Controls.lower(value))
   let y = i32(Controls.upper(value))
   s.motion[code] = value
@@ -641,9 +652,9 @@ positional fn leave(s: &Slot) {
 
 // Takes a contact, and returns which one of [c] it is, or none if there is no room, or if nobody knows of what moves.
 positional fn touched(c: &Contacts, event: &Event) -> u32 in 0..contacts_most? {
-  let id = event.code & 63
-  let sort = PlayerDevices.Sort(u8((event.code >> 6) & 15)) else { return none }
-  let phase = Phase(event.code >> 10) else { return none }
+  let id = event.code & (PlayerDevices.contact_ids - 1)
+  let sort = PlayerDevices.Sort(u8((event.code >> sort_at) & ((1 << (phase_at - sort_at)) - 1))) else { return none }
+  let phase = Phase(event.code >> phase_at) else { return none }
   if sort == .none { return none }
   let own: u32 in 0..contacts_most? = first(for i in 0..contacts_most where c.all[i].sort == sort
       and c.all[i].id == id
@@ -698,8 +709,8 @@ positional fn settle(c: &Contacts) {
 }
 
 // Screen and pad share one list in a seat. Keep a place through the tick that tells of the lift.
-positional fn admits(state: &Connected, player: u32 in 0..4, event: &Event) -> bool {
-  if event.code >> 10 != u16(Phase.begin) { return true }
+positional fn admits(state: &Connected, player: u32 in 0..Focus.people, event: &Event) -> bool {
+  if event.code >> phase_at != u16(Phase.begin) { return true }
   let slot = &state.entries[player]
   var count: u32 = 0
   for i in 0..contacts_most {
@@ -735,8 +746,8 @@ positional fn touch(state: &Connected, event: &Event) {
     keys.contacts.force = u16(clamp(event.value, 0, PlayerDevices.whole))
     return
   }
-  let phase = event.code >> 10
-  let id = event.code & 63
+  let phase = event.code >> phase_at
+  let id = event.code & (PlayerDevices.contact_ids - 1)
   if phase != u16(Phase.move) {
     let to: fixed64x2 = (Controls.lower(event.value), Controls.upper(event.value))
     let is_mine = state.focus.press(id = id, down = phase == 0, window = state.size_of(), point = to)
@@ -777,7 +788,7 @@ positional fn touch(state: &Connected, event: &Event) {
   // A short touch in one place is a tap.
   let x = i64(one.x) - one.from_x
   let y = i64(one.y) - one.from_y
-  if event.code >> 10 == u16(Phase.end)
+  if event.code >> phase_at == u16(Phase.end)
       and wrap(event.time - one.since) < tap_time
       and x * x + y * y < tap_reach * tap_reach {
     keys.taps = true
@@ -786,6 +797,10 @@ positional fn touch(state: &Connected, event: &Event) {
     keys.tapped_at = event.time
   }
 }
+
+// The stick of a finger reaches so many pixels at least, and else this part of the shorter side of the window.
+const least_reach = 40
+const reach_share = 8
 
 // A tap is no longer (in microseconds) and no wider (in pixels) than this, and as a button it stays down for so long.
 const tap_time: u32 = 250000
@@ -798,7 +813,7 @@ positional fn type_or_point(state: &Connected, event: &Event) {
   let slot = &state.entries[0]
   let on = event.value == 1
   if event.kind == .key {
-    let place: u32 in 0..256 = event.code else { return }
+    let place: u32 in 0..Controls.keys_end = event.code else { return }
     if event.value > 1 or state.focus.takes(player = 0, control = place, down = on, time = event.time) { return }
     let nth = place >> 6
     let bit = 1u64 << (place & 63)
@@ -808,7 +823,7 @@ positional fn type_or_point(state: &Connected, event: &Event) {
     slot.note(place, if on then 1 else 0, event.time)
     if on { slot.uses(.keys) }
   } else if event.kind == .pointer_button {
-    if event.code == 0 or event.code > 16 { return }
+    if event.code == 0 or event.code > Focus.clicks { return }
     let nth = (event.code - 1) & 15
     if state.focus.takes(player = 0, control = Controls.first_click + nth, down = on, time = event.time) { return }
     if nth == 0 and keys.is_over {
@@ -890,19 +905,19 @@ positional fn drag(state: &Connected, phase: Phase, time: u32) {
 positional fn let_go(state: &Connected, time: u32) {
   let keys = &state.keys
   let slot = &state.entries[0]
-  for place in 0u32..256 {
+  for place in 0u32..Controls.keys_end {
     let _ = state.focus.takes(player = 0, control = place, down = false, time = time)
   }
-  for nth in 0u32..16 {
+  for nth in 0u32..Focus.clicks {
     let _ = state.focus.takes(player = 0, control = Controls.first_click + nth, down = false, time = time)
   }
   for id in 0u32..=Focus.mouse {
     let _ = state.focus.press(id = id, down = false, window = state.size_of(), point = (0, 0))
   }
-  for place in 0u32..256 {
+  for place in 0u32..Controls.keys_end {
     if (keys.down[place >> 6] >> (place & 63)) & 1 != 0 { slot.note(place, 0, time) }
   }
-  for nth in 0u32..16 { if (keys.buttons >> nth) & 1 != 0 { slot.note(Controls.first_click + nth, 0, time) } }
+  for nth in 0u32..Focus.clicks { if (keys.buttons >> nth) & 1 != 0 { slot.note(Controls.first_click + nth, 0, time) } }
   for i in 0..contacts_most {
     let one = &keys.contacts.all[i]
     if one.is_told { slot.note(if one.sort == .pen then Controls.pen else Controls.first_finger + one.finger, 0, time) }
@@ -917,8 +932,8 @@ positional fn let_go(state: &Connected, time: u32) {
 
 // The scalar of a character in UTF-8 that an event has, of [count] bytes.
 fn scalar_of(value: i32, count: u32) -> u32 in 0..Utf8.scalar_end? {
-  if count == 0 or count > 4 { return none }
-  let bytes = stack([u8; 4])
+  if count == 0 or count > Utf8.longest { return none }
+  let bytes = stack([u8; Utf8.longest])
   store(u32, bytes, wrap(u32(value)))
   let one = Utf8.decode(bytes = bytes[0..count], at = 0)
   if not one.valid or one.length != count or one.scalar >= Utf8.scalar_end { return none }
@@ -973,7 +988,7 @@ export fn type_from(k: &Keys) -> u32 in 0..Utf8.scalar_end? {
 // ---- What a player gives
 
 /// Whether the player [player] has a device.
-export fn has(state: &Connected, player: u32 in 0..4) -> bool {
+export fn has(state: &Connected, player: u32 in 0..Focus.people) -> bool {
   return state.entries[player].is_here or (player == 0 and state.keys.here)
 }
 
@@ -1000,7 +1015,7 @@ fn by_finger(state: &Connected, now: u32, no_mouse: bool) -> Played {
   var as = Played()
   var count: u32 = 0
   let shorter = min(state.width, state.height)
-  let reach: i64 = max(40, shorter / 8)
+  let reach: i64 = max(least_reach, shorter / reach_share)
   var oldest: u32? = none
   for i in 0..contacts_most {
     let one = &keys.contacts.all[i]
@@ -1031,7 +1046,7 @@ positional fn part(value: i64) -> fixed64 in -1..=1 {
 
 /// The gamepad of [player]. For the first one a finger on the screen stands for one too, and with [all] also the keys
 /// and the mouse, for a world that has no seat for them.
-export fn gamepad_of(state: &Connected, player: u32 in 0..4, now: u32, all: bool) -> Gamepads.Gamepad {
+export fn gamepad_of(state: &Connected, player: u32 in 0..Focus.people, now: u32, all: bool) -> Gamepads.Gamepad {
   let slot = &state.entries[player]
   var x = i64(Controls.lower(slot.sticks[0]))
   var y = i64(Controls.upper(slot.sticks[0]))
@@ -1070,7 +1085,7 @@ export fn gamepad_of(state: &Connected, player: u32 in 0..4, now: u32, all: bool
 }
 
 /// All devices of [player], at [now]. [moves] says whether the world asks how the gamepad is held.
-export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bool) -> PlayerDevices.State {
+export fn devices_of(state: &Connected, player: u32 in 0..Focus.people, now: u32, moves: bool) -> PlayerDevices.State {
   let slot = &state.entries[player]
   var devices = PlayerDevices.State(
     gamepad = state.gamepad_of(player = player, now = now, all = false),
@@ -1176,7 +1191,7 @@ positional fn motion_of(s: &Slot) -> PlayerDevices.Motion {
 fn next_letter(k: &Keys) -> u32 {
   for word in 0u32..2 {
     if k.told[word] == 0 { continue }
-    let place = (word * 64 + tzcnt(k.told[word])) & 127
+    let place = (word * 64 + tzcnt(k.told[word])) & (Glyphs.places - 1)
     let scalar = k.letters.of[place]
     return Glyphs.told(place = place, scalar = min(scalar, Utf8.scalar_end - 1))
   }
@@ -1189,7 +1204,7 @@ positional fn catch_up(
   state: &Connected,
   reader: &Bindings.Reader,
   binds: [Bindings.Bind],
-  player: u32 in 0..4,
+  player: u32 in 0..Focus.people,
   now: u32,
 ) {
   let slot = &state.entries[player]
@@ -1203,11 +1218,11 @@ positional fn catch_up(
   }
   if player != 0 { return }
   let keys = &state.keys
-  for place in 1u32..256 {
+  for place in 1u32..Controls.keys_end {
     let is_on = (keys.down[place >> 6] >> (place & 63)) & 1 != 0
     tells(&reader, binds, place, if is_on then 1 else 0, now)
   }
-  for nth in 0u32..16 {
+  for nth in 0u32..Focus.clicks {
     tells(&reader, binds, Controls.first_click + nth, if (keys.buttons >> nth) & 1 != 0 then 1 else 0, now)
   }
   var fingers: u32 = 0
@@ -1237,7 +1252,7 @@ export fn given_of(
   state: &Connected,
   reader: &Bindings.Reader,
   binds: [Bindings.Bind],
-  player: u32 in 0..4,
+  player: u32 in 0..Focus.people,
   now: u32,
 ) -> Bindings.Given {
   let slot = &state.entries[player]
@@ -1287,7 +1302,7 @@ export fn words_of(state: &Connected, words: &TextInput.Text) {
   }
   var count = min(k.composed_count, TextInput.composed_most)
   // What does not fit ends in front of a character.
-  for turn in 0..3 {
+  for turn in 0..Utf8.longest - 1 {
     if count > 0 and count < k.composed_count and count < composed_most and k.composed[count] & 0xC0 == 0x80 {
       count -= 1
     }
@@ -1295,7 +1310,7 @@ export fn words_of(state: &Connected, words: &TextInput.Text) {
   for i in 0..count { words.composed_bytes[i] = k.composed[i] }
   words.composed_count = u8(count)
   var caret = min(k.caret, count)
-  for i in 0..3 {
+  for i in 0..Utf8.longest - 1 {
     if caret == 0 or caret >= count or caret >= composed_most or not Utf8.is_tail(k.composed[caret]) { break }
     caret -= 1
   }
@@ -1311,7 +1326,7 @@ export fn forget_words(state: &Connected) {
 }
 
 /// Ends a turn of [player] at [now]: whoever asks next gets what happens from here on.
-export fn rest(state: &Connected, player: u32 in 0..4, now: u32) {
+export fn rest(state: &Connected, player: u32 in 0..Focus.people, now: u32) {
   let slot = &state.entries[player]
   slot.pressed = .none
   slot.took = .none

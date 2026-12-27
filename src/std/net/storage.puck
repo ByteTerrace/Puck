@@ -268,6 +268,14 @@ const most_lanes: u32 = 16
 const most_parts: u32 = 50000
 const mib: u64 = 1 << 20
 const largest_part: u64 = 1 << 30
+// The parts that go at a time, and the bytes of each, where nobody says.
+const usual_lanes = 4
+const usual_part = 8 * mib
+// The stack of a thread of a lane, what is read of a file at a time to take its digest, and the most bytes of the notes
+// about the parts of a download.
+const lane_stack = 1 << 20
+const read_at_once = 1 << 20
+const most_notes = 1 << 20
 
 // An upload or a download that several threads work on. Each takes the next number until there is none.
 struct Work {
@@ -296,7 +304,7 @@ struct Work {
 // The bytes of a part, of which none has fewer but the last. A thing of no more goes up in one request. It lies in
 // memory whole, so a wish for more ends at 1 GiB.
 positional fn wanted_part(how: &How) -> u64 in mib..=largest_part {
-  return if how.part_bytes == 0 then 8 * mib else clamp(how.part_bytes, mib, largest_part)
+  return if how.part_bytes == 0 then usual_part else clamp(how.part_bytes, mib, largest_part)
 }
 
 example { wanted_part(&stack(How(part_bytes = 3 << 30))) == largest_part and wanted_part(&stack(How)) == 8 * mib }
@@ -399,12 +407,12 @@ positional fn go(w: &Work, j: &Jobs.Job, lanes: u32) -> bool {
   w.until = j.until
   w.next = 0
   w.failed = 0
-  let wanted = min(if lanes == 0 then 4 else min(lanes, most_lanes), max(w.count, 1))
+  let wanted = min(if lanes == 0 then usual_lanes else min(lanes, most_lanes), max(w.count, 1))
   w.base = j.base
   w.running = 1
   for _ in 1..wanted {
     atomic_add(u32, address(w.running), 1)
-    if not Surroundings.thread(address(lane), address(w), 1 << 20) {
+    if not Surroundings.thread(address(lane), address(w), lane_stack) {
       atomic_add(u32, address(w.running), greatest(u32))
       break
     }
@@ -520,7 +528,7 @@ export positional fn upload_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8]
 // the bytes, or with those of an earlier try. The system writes both to the disk in any order, so none of these is told
 // from a good one by the times or the sizes. What is not as noted is fetched again.
 positional fn take_over(j: &Jobs.Job, w: &Work, noted: [u8]) -> bool {
-  let buffer: &[u8] = j.room.zeros(1 << 20)
+  let buffer: &[u8] = j.room.zeros(read_at_once)
   let sum = stack([u8; Xxh128.digest_bytes])
   for number in 0..w.count {
     let from = u64(number) * Xxh128.digest_bytes
@@ -578,7 +586,7 @@ export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u
   let sums: &[u8] = j.room.zeros(count * Xxh128.digest_bytes)
   if j.room.short or length(is_done) != count { return j.short() }
   for i in 0..length(is_done) { is_done[i] = '0' }
-  let before = j.file(j.room.joined([path, ".parts"]), 1 << 20) else ""
+  let before = j.file(j.room.joined([path, ".parts"]), most_notes) else ""
   var noted: [u8] = ""
   var file: u64 = 0
   if Texts.starts_with(text = before, front = head) and length(before) == length(head) + length(sums) {

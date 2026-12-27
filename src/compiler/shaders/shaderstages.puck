@@ -15,6 +15,9 @@ import Supplies
 import Targets
 import Texts
 
+// What the memory of the writer of shaders starts with, in bytes.
+const first_bytes: u64 = 1 << 22
+
 /// Writes the shader of each stage of [m], which the verifier has passed, and puts its table into [m]. [room] is the
 /// one that [m] grows in. Returns `false` if there is no shader for one, and [told] says why, with the code of the
 /// mistake first, or nothing for want of room.
@@ -27,7 +30,7 @@ export positional fn put(
 ) -> bool {
   // What the writer of one stage takes to work is used again for the next.
   let work = stack(Arenas.Arena)
-  if not work.open(by = &by, first = 1 << 22) {
+  if not work.open(by = &by, first = first_bytes) {
     room.mark_short()
     return false
   }

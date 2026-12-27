@@ -25,6 +25,8 @@ const most_joined: u32 = 512
 // So many sums are asked for each fact more whether a comparison cannot be as a way has it. Each side of each branch asks
 // that, and hardly any is refused by more than one fact.
 const asked_for_refusal: u32 = 12
+// How many sums are asked to learn which of two is the less.
+const asked_for_order: u32 = 60
 
 // Learns that the truth value [v] is [is_so].
 export positional fn holds(k: &Proof.Knowledge, v: u32, is_so: bool) { known_as(&k, v, is_so) else { return } }
@@ -282,10 +284,10 @@ positional fn apart(k: &Proof.Knowledge, a: u32, b: u32) {
   let other = stack(Relations.Sum)
   Relations.clear(&other)
   other.put_all(&s, -1)
-  if k.r.proves_in(&s, 60) {
+  if k.r.proves_in(&s, asked_for_order) {
     s.more(1)
     k.r.learn(&s)
-  } else if k.r.proves_in(&other, 60) {
+  } else if k.r.proves_in(&other, asked_for_order) {
     other.more(1)
     k.r.learn(&other)
   } else if s.count == 1 and s.terms[0].times == 1 {

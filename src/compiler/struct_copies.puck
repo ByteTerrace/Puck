@@ -343,6 +343,9 @@ positional fn covered(all: [Write], from: u64, most: u32) -> u32 {
   return min(bytes, most)
 }
 
+// The least number of 4 bytes with a sign, as 8 bytes hold it.
+const least_short: u64 = 0xFFFFFFFF80000000
+
 // Has the constant at [from] and those behind it become one number, where that takes fewer steps than each of them.
 positional fn join(c: &Edited.Code, all: &[Write], from: u64, to: &Lists.List(Number)) {
   let start = all[from] else { return }
@@ -366,7 +369,7 @@ positional fn join(c: &Edited.Code, all: &[Write], from: u64, to: &Lists.List(Nu
       end = k + 1
     }
     // A number of 64 bits that no instruction has room for takes one of its own.
-    let is_long = size == 8 and bits > greatest(i32) and bits < 0xFFFFFFFF80000000
+    let is_long = size == 8 and bits > greatest(i32) and bits < least_short
     if not fits or some < (if is_long then 3 else 2) { continue }
     c.room.push(&to, Number(to = start.to, bytes = size, number = bits))
     for k in from..end { all[k].is_done = true }

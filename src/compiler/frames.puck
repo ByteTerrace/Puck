@@ -329,8 +329,11 @@ positional fn weight(w: &Ways, from: Block, to: u32) -> u64 {
   return if w.at(own.first).is_seldom then 1 else 16
 }
 
+// The most runs that are counted, so that a product with a part or a price fits 64 bits.
+const most_often = 1 << 40
+
 // So much of [n], in parts of [whole].
-positional fn part_of(n: u64, share: u64) -> u64 { return min(n, 1 << 40) * min(share, whole) / whole }
+positional fn part_of(n: u64, share: u64) -> u64 { return min(n, most_often) * min(share, whole) / whole }
 
 // The share of the runs of [own] that jumps, in parts of [whole]. The others go on to the next block, but for those that
 // do neither.
@@ -386,7 +389,7 @@ const beside: u64 = whole / 8
 // what else needs it takes long beside it.
 positional fn alone(own: Block) -> u64 {
   let spared = min(own.spared, whole)
-  return min(part_of(own.often, spared + (whole - spared) / 4), 1 << 40) * price(own.below)
+  return min(part_of(own.often, spared + (whole - spared) / 4), most_often) * price(own.below)
 }
 
 // What a way pays below the first of [child] and those beside it that has a need.

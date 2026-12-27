@@ -23,6 +23,11 @@ struct State {
 }
 cell state
 
+// The most bytes of a file under rules/, the characters of its line, and the most tables that [find] walks.
+const rules_file_most = 1024
+const rules_line = 65
+const most_tables = 65536
+
 // What [find] gave last. A world that missed releases asks for one plan after the other on the way back.
 struct Found { kind: [u8; 8] family: [u8; 64] table: [u8; 32] }
 
@@ -46,7 +51,7 @@ export fn take_release(text: [u8], name: ptr, follows: bool) -> bool {
   if s.last == null { s.last = Os.reserve(bytes = size(Found)) }
   let lines = stack(Texts.Cursor(rest = text))
   let plan = stack([u8; 32])
-  while true bound 1048576 {
+  while true bound ChannelDownloads.text_most {
     let _ = Release.next_plan(r = &lines, kind = "world", plan = plan) else { return true }
     if not note_rules(plan = plan) { return false }
   }
@@ -62,8 +67,8 @@ fn note_rules(plan: [u8; 32]) -> bool {
   FileAccess.drop(file = opened.rest)
   let there = stack([u8; 32])
   if leads(folder = of_rules, from = rules, to = there) and there == plan { return true }
-  let path = StorePaths.path_of(after = of_rules, name = rules, out = stack([u8; 1024]))
-  let text = stack([u8; 65])
+  let path = StorePaths.path_of(after = of_rules, name = rules, out = stack([u8; Os.path_room]))
+  let text = stack([u8; rules_line])
   let w = stack(Texts.Writer(to = text))
   w.write_hex(plan)
   w.write("\n")
@@ -71,9 +76,9 @@ fn note_rules(plan: [u8; 32]) -> bool {
 }
 
 fn leads(folder: [u8], from: [u8; 32], to: &[u8; 32]) -> bool {
-  let path = StorePaths.path_of(after = folder, name = from, out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = folder, name = from, out = stack([u8; Os.path_room]))
   let file = stack(Texts.Cursor)
-  if FileAccess.read_file(path = path, most = 1024, to = &file) != .good { return false }
+  if FileAccess.read_file(path = path, most = rules_file_most, to = &file) != .good { return false }
   let good = Texts.read_hex(text = file.rest[0..64] else "", to = to)
   FileAccess.drop(file = file.rest)
   return good
@@ -115,7 +120,7 @@ export fn find(kind: [u8], family: [u8], plan: [u8; 32], to: &[u8; 32]) -> Chann
       and Release.table_of(text = manifest.rest, plan = newest, table = w.table)
   FileAccess.drop(file = manifest.rest)
   if not is_listed { return none }
-  let found = walk(w = &w, plan = plan, most = 65536, next = () { read(w = &w) }) else { return none }
+  let found = walk(w = &w, plan = plan, most = most_tables, next = () { read(w = &w) }) else { return none }
   if found == .got {
     to = w.table
     last = Found(table = to)

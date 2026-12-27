@@ -65,7 +65,57 @@ const holds: Services.Disk = Services.Disk(
 // The bytes of a path with its NUL that one call takes (`PATH_MAX`).
 const longest: u32 = 4096
 
+// The other numbers of Linux (fcntl.h, unistd.h, stat.h, file.h, dirent.h, fs.h).
+const o_rdonly: i32 = 0
+const o_wronly: i32 = 0x1
+const o_rdwr: i32 = 0x2
+const o_creat: i32 = 0x40
+const o_excl: i32 = 0x80
+const o_trunc: i32 = 0x200
+const o_append: i32 = 0x400
+const f_dupfd_cloexec = 1030
+const stderr_fileno = 2
+const behind_standard = stderr_fileno + 1
+const x_ok = 1
+const lock_ex = 0x2
+const lock_nb = 0x4
+const lock_un = 0x8
+const rename_noreplace = 0x1
+const statx_type = 0x1
+const statx_mode = 0x2
+const statx_size = 0x200
+const s_ifmt = 0xF000
+const s_ifreg = 0x8000
+const s_ifdir = 0x4000
+const s_iflnk = 0xA000
+const s_irusr = 0x100
+const s_iwusr = 0x80
+const s_irgrp = 0x20
+const s_iwgrp = 0x10
+const s_iroth = 0x4
+const s_iwoth = 0x2
+const s_irwxu = 0x1C0
+const s_irwxg = 0x38
+const s_irwxo = 0x7
+const dt_unknown = 0
+const dt_dir = 4
+const dt_reg = 8
+const dt_lnk = 10
+const dirent_type = 18              // `struct dirent.d_type`
+const dirent_name = 19              // and `.d_name`
+
+const owner_reads_writes = s_irusr | s_iwusr
+const all_read_write = owner_reads_writes | s_irgrp | s_iwgrp | s_iroth | s_iwoth
+const all_rights = s_irwxu | s_irwxg | s_irwxo
+const asked = statx_type | statx_mode | statx_size
+const made_new = o_wronly | o_creat | o_excl
+const made_to_lock = o_rdwr | o_creat
+const int_max = greatest(i32)
+
 // By the names of `errno.h`.
+const no_entry: u32 = 2
+const io_error: u32 = 5
+const file_too_large: u32 = 27
 const not_permitted: u32 = 1
 const broken_off: u32 = 4
 const is_directory: u32 = 21
@@ -77,8 +127,8 @@ const not_supported: u32 = 95
 
 // What Linux said last, of a call that failed.
 fn said() -> u32 {
-  let code = u32(load(i32, c_errno()) & 0x7FFFFFFF)
-  return if code == 0 then 5 else code
+  let code = u32(load(i32, c_errno()) & int_max)
+  return if code == 0 then io_error else code
 }
 
 positional fn told(done: i32) -> u32 { return if done == 0 then 0 else said() }
@@ -105,12 +155,11 @@ struct Status { more: [u32; 7] mode: u16 mask: u16 inode: u64 size: u64 rest: [u
 
 // Has [to] tell of what lies at [name] behind the folder [folder].
 fn look(folder: i32, name: ptr, flags: i32, to: &Status) -> u32 {
-  // STATX_TYPE | STATX_MODE | STATX_SIZE
-  return told(c_statx(folder = folder, path = name, flags = flags, mask = 0x203, to = address(to)))
+  return told(c_statx(folder = folder, path = name, flags = flags, mask = asked, to = address(to)))
 }
 
 fn kind_from(mode: u16) -> Services.Kind {
-  return match mode & 0xF000 { 0x8000 { .file } 0x4000 { .folder } 0xA000 { .link } else { .other } }
+  return match mode & s_ifmt { s_ifreg { .file } s_ifdir { .folder } s_iflnk { .link } else { .other } }
 }
 
 export fn kind_of(path: [u8], follows: bool) -> Services.Answer {
@@ -125,19 +174,19 @@ export fn may_run(path: [u8]) -> u32 {
   let own = kind_of(path = path, follows = true)
   if own.code != 0 { return own.code }
   if own.value != u32(Services.Kind.file) { return is_directory }
-  return at_path(path = path, does = (name) { Services.Answer(code = told(c_access(path = name, mode = 1))) }).code
+  return at_path(path = path, does = (name) { Services.Answer(code = told(c_access(path = name, mode = x_ok))) }).code
 }
 
 // ---- Files
 
-fn fd(of: u64) -> i32 { return wrap(of - 1) & 0x7FFFFFFF }
+fn fd(of: u64) -> i32 { return wrap(of - 1) & int_max }
 
 // The number of a new file. One of the first three descriptors, which is free if somebody started the program without
-// that stream, would get what the program says: so it goes behind them (F_DUPFD_CLOEXEC).
+// that stream, would get what the program says: so it goes behind them.
 fn numbered(descriptor: i32) -> Services.Answer {
   if descriptor < 0 { return Services.Answer(code = said()) }
-  if descriptor > 2 { return Services.Answer(value = u64(descriptor) + 1) }
-  let other = c_fcntl(descriptor, 1030, 3)
+  if descriptor > stderr_fileno { return Services.Answer(value = u64(descriptor) + 1) }
+  let other = c_fcntl(descriptor, f_dupfd_cloexec, behind_standard)
   let code = if other < 0 then said() else 0
   let _ = c_close(fd = descriptor)
   return Services.Answer(code = code, value = u64(max(other, 0)) + 1)
@@ -146,9 +195,16 @@ fn numbered(descriptor: i32) -> Services.Answer {
 const ends_with_us: i32 = 0x80000      // O_CLOEXEC
 
 export fn open(path: [u8], use: Services.Use) -> Services.Answer {
-  // O_RDWR, O_WRONLY, O_CREAT, O_EXCL, O_TRUNC and O_APPEND.
-  let flags: i32 = match use { reads { 0 } creates { 0xC2 } goes_on { 2 } empties { 0x242 } appends { 0x441 } }
-  let own = at_path(path = path, does = (name) { numbered(descriptor = c_open(name, flags | ends_with_us, 0x1B6)) })
+  let flags: i32 = match use {
+    reads { o_rdonly }
+    creates { o_rdwr | o_creat | o_excl }
+    goes_on { o_rdwr }
+    empties { o_rdwr | o_creat | o_trunc }
+    appends { o_wronly | o_creat | o_append }
+  }
+  let own = at_path(path = path, does = (name) {
+    numbered(descriptor = c_open(name, flags | ends_with_us, all_read_write))
+  })
   if own.code != 0 or use != .reads { return own }
   // Linux opens a folder too, and refuses only to read from it.
   let status = stack(Status)
@@ -162,7 +218,11 @@ export fn open(path: [u8], use: Services.Use) -> Services.Answer {
 
 export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.Answer {
   // The umask of the user takes from the first and the third what he wants no new file to have.
-  var mode: u32 = match rights { ordinary { 0x1B6 } private { 0x180 } program { 0x1FF } }
+  var mode: u32 = match rights {
+    ordinary { all_read_write }
+    private { owner_reads_writes }
+    program { all_rights }
+  }
   var kept: u32 = 0
   if like != "" {
     let status = stack(Status)
@@ -170,10 +230,10 @@ export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.An
       Services.Answer(code = look(folder = here, name = name, flags = 0, to = &status))
     })
     if told_of.code != 0 { return told_of }
-    kept = status.mode & 0x1FF
-    mode = 0x180
+    kept = status.mode & all_rights
+    mode = owner_reads_writes
   }
-  let own = at_path(path = path, does = (name) { numbered(descriptor = c_open(name, 0xC1 | ends_with_us, mode)) })
+  let own = at_path(path = path, does = (name) { numbered(descriptor = c_open(name, made_new | ends_with_us, mode)) })
   if own.code != 0 { return own }
   var code: u32 = 0
   if like != "" { code = told(c_fchmod(fd = fd(of = own.value), mode = kept)) }
@@ -181,7 +241,7 @@ export fn create(path: [u8], rights: Services.Rights, like: [u8]) -> Services.An
     // A disk without rights, as FAT, takes the mode without a word and lets everybody in.
     let status = stack(Status)
     code = look(folder = fd(of = own.value), name = "\0", flags = no_path, to = &status)
-    if code == 0 and status.mode & 0x3F != 0 { code = not_supported }
+    if code == 0 and status.mode & (s_irwxg | s_irwxo) != 0 { code = not_supported }
   }
   if code == 0 { return own }
   let _ = close(file = own.value)
@@ -208,7 +268,7 @@ export fn read_at(file: u64, at: u64, to: &[u8]) -> Services.Answer {
 }
 
 export fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer {
-  if at > last { return Services.Answer(code = 27) }      // EFBIG
+  if at > last { return Services.Answer(code = file_too_large) }
   return counted(c_pwrite(
     fd = fd(of = file),
     bytes = address(bytes),
@@ -270,7 +330,7 @@ fn renamed(from: ptr, to: ptr) -> Services.Answer {
 // Not every disk can refuse a name that is taken (RENAME_NOREPLACE). There a second name for the file does it, which is
 // made in one step too, and only where nothing is.
 fn named(from: ptr, to: ptr) -> Services.Answer {
-  let code = told(c_renameat2(from_folder = here, from = from, to_folder = here, to = to, flags = 1))
+  let code = told(c_renameat2(from_folder = here, from = from, to_folder = here, to = to, flags = rename_noreplace))
   if code == 0 { return Services.Answer(value = 1) }
   if code != invalid and code != no_such_call { return Services.Answer(code = code) }
   let linked = told(c_link(from = from, to = to))
@@ -283,7 +343,9 @@ export fn remove(path: [u8]) -> u32 {
 }
 
 export fn make_folder(path: [u8]) -> u32 {
-  return at_path(path = path, does = (name) { Services.Answer(code = told(c_mkdir(path = name, mode = 0x1FF))) }).code
+  return at_path(path = path, does = (name) {
+    Services.Answer(code = told(c_mkdir(path = name, mode = all_rights)))
+  }).code
 }
 
 export fn remove_folder(path: [u8]) -> u32 {
@@ -304,24 +366,23 @@ export fn next_in(folder: u64, to: &[u8]) -> Services.Found {
     // Only errno, which nothing resets, tells an error from the end.
     store(i32, c_errno(), 0)
     let found = c_readdir(folder = ptr(folder))
-    if found == null { return Services.Found(code = u32(load(i32, c_errno()) & 0x7FFFFFFF)) }
-    // `struct dirent`: d_type at 18 and d_name at 19.
-    let name = Bytes.borrow_c_string(p = found + 19)
+    if found == null { return Services.Found(code = u32(load(i32, c_errno()) & int_max)) }
+    let name = Bytes.borrow_c_string(p = found + dirent_name)
     if name == "." or name == ".." { continue }
     Views.copy(to = to, from = name) else { return Services.Found(code = too_long) }
-    let kind: Services.Kind = match load(u8, found + 18) {
-      4 { .folder }
-      8 { .file }
-      10 { .link }
-      0 { .absent }
+    let kind: Services.Kind = match load(u8, found + dirent_type) {
+      dt_dir { .folder }
+      dt_reg { .file }
+      dt_lnk { .link }
+      dt_unknown { .absent }
       else { .other }
     }
     if kind != .absent { return Services.Found(count = length(name), kind = kind) }
     // "All applications must properly handle a return of DT_UNKNOWN."
     // ([readdir](https://man7.org/linux/man-pages/man3/readdir.3.html))
     let status = stack(Status)
-    let code = look(folder = c_dirfd(folder = ptr(folder)), name = found + 19, flags = itself, to = &status)
-    if code == 2 { continue }      // Somebody took it away meanwhile.
+    let code = look(folder = c_dirfd(folder = ptr(folder)), name = found + dirent_name, flags = itself, to = &status)
+    if code == no_entry { continue }      // Somebody took it away meanwhile.
     return Services.Found(code = code, count = length(name), kind = kind_from(mode = status.mode))
   }
   return Services.Found()
@@ -332,10 +393,12 @@ export fn close_folder(folder: u64) -> u32 { return told(c_closedir(folder = ptr
 /// The lock is one for who asks for it: others can read the file and write to it. It also holds for other machines
 /// where a server has the file and knows locks ([flock](https://man7.org/linux/man-pages/man2/flock.2.html)).
 export fn lock(path: [u8]) -> Services.Answer {
-  // O_RDWR | O_CREAT: over a network only a file that is open for writing can be locked.
-  let own = at_path(path = path, does = (name) { numbered(descriptor = c_open(name, 0x42 | ends_with_us, 0x1B6)) })
+  // Over a network only a file that is open for writing can be locked.
+  let own = at_path(path = path, does = (name) {
+    numbered(descriptor = c_open(name, made_to_lock | ends_with_us, all_read_write))
+  })
   if own.code != 0 { return own }
-  let code = told(c_flock(fd = fd(of = own.value), operation = 6))      // LOCK_EX | LOCK_NB
+  let code = told(c_flock(fd = fd(of = own.value), operation = lock_ex | lock_nb))
   if code == 0 { return own }
   let _ = close(file = own.value)
   return Services.Answer(code = code)
@@ -344,7 +407,7 @@ export fn lock(path: [u8]) -> Services.Answer {
 /// A process that another thread is about to start has a copy of the file for a moment, and would keep the lock with
 /// it. So it is given back by itself and not only by the end of [file].
 export fn unlock(file: u64) -> u32 {
-  let code = told(c_flock(fd = fd(of = file), operation = 8))      // LOCK_UN
+  let code = told(c_flock(fd = fd(of = file), operation = lock_un))
   let end = close(file = file)
   return if code == 0 then end else code
 }

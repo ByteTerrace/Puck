@@ -15,6 +15,9 @@ import Proof
 import Relations
 
 const nowhere: u32 = Core.nowhere
+// How many types of a number can stand in one another, and how many are looked at in all.
+const most_deep: u32 = 32
+const most_looked: u32 = 4096
 
 // Learns of the atom [v] that it lies between the ends of [type] where these are numbers that are left open.
 export positional fn between_ends(k: &Proof.Knowledge, v: u32, type: u32) {
@@ -47,7 +50,7 @@ positional fn is_within(k: &Proof.Knowledge, v: u32, times: i256, end: Edges.End
 
 // The atom that is the number [type], one that a declaration leaves open or that is made of such. With [given] it is
 // that of another function, for which nothing is known of what it is made of.
-export positional fn amount_atom(k: &Proof.Knowledge, type: u32, given: u32) -> u32 depth 32 bound 4096 {
+export positional fn amount_atom(k: &Proof.Knowledge, type: u32, given: u32) -> u32 depth most_deep bound most_looked {
   let spot = k.c.spot(Contents.Spot(
     is = .amount,
     nth = type,
@@ -122,7 +125,7 @@ positional fn put_amount_in(
   type: u32,
   given: u32,
   times: i256,
-) depth 32 bound 4096 {
+) depth most_deep bound most_looked {
   if let own = opened_by(&k, given, type) {
     put_amount_in(&k, &s, own, 0, times) else { s.is_far = true }
     return

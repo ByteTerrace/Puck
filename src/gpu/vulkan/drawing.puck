@@ -12,6 +12,19 @@ import Texts
 import Vk
 
 const frames: u64 = 2                // Frames in flight.
+// The most that [shown_bytes] gives, and what the stride of a frame is a multiple of.
+const shown_most: u64 = 8589934600
+const stride_align = 64
+// Where a SPIR-V module of this target has its second instruction, `OpCapability` with its two words, and which
+// capability `Int64` is.
+const second_at = 28
+const op_capability: u32 = 0x00020011
+const capability_int64: u32 = 11
+// Bytes for a line of the log.
+const line_room = 1024
+const why_room = 512
+// The steps in which the time of a frame counts a tick.
+const tick_steps = 65536
 
 /// Image layout and synchronization role before or after a pipeline barrier.
 export enum Access {
@@ -177,8 +190,10 @@ fn make_layout(d: &Device.Block, w: &Block) -> bool {
 }
 
 // Byte size of both halves of a presentation slot, and 64-byte-aligned stride per frame in flight.
-fn shown_bytes(fields: u32) -> u64 in 0..=8589934600 { return PresentBuffers.half_bytes(count = fields) + fields }
-fn shown_room(fields: u32) -> u64 { return Integers.align_down(x = shown_bytes(fields = fields) + 63, to = 64) }
+fn shown_bytes(fields: u32) -> u64 in 0..=shown_most { return PresentBuffers.half_bytes(count = fields) + fields }
+fn shown_room(fields: u32) -> u64 {
+  return Integers.align_down(x = shown_bytes(fields = fields) + (stride_align - 1), to = stride_align)
+}
 
 // Vulkan guarantees a storage range of at least 128 MiB.
 const most_storage = 128 * 1024 * 1024
@@ -232,7 +247,10 @@ fn shader(host: Host, d: &Device.Block, digest: ptr, out: ptr) -> bool {
   let code = host.object(digest = digest, length = address(length))
   if code == null { return false }
   // Target 1 puts OpCapability Int64 (11) immediately after OpCapability Shader.
-  if not d.int64_shaders and length[0] >= 36 and load(u32, code + 28) == 0x00020011 and load(u32, code + 32) == 11 {
+  if not d.int64_shaders
+      and length[0] >= second_at + 2 * size(u32)
+      and load(u32, code + second_at) == op_capability
+      and load(u32, code + (second_at + size(u32))) == capability_int64 {
     host.release(object = code)
     say(host, "FRM10: this pass needs 64-bit shader integers. Choose a device with shaderInt64 or run headless.")
     return false
@@ -442,7 +460,7 @@ fn refused_statistic(host: Host, d: &Device.Block, s: &Vk.PipelineExecutableStat
   let bools = s.format == i32(Vk.PipelineExecutableStatisticFormatKHR.bool32)
   let value = s.value.u64 & (if bools then greatest(u32) else if floats then greatest(i64) else greatest(u64))
   if value == 0 or not spill_statistic(name = address(s.name)) { return false }
-  let line = stack(Texts.Writer(to = stack([u8; 1024])))
+  let line = stack(Texts.Writer(to = stack([u8; line_room])))
   line.write("FRM02: pipeline ")
   line.write_number(pass)
   line.write(" on ")
@@ -497,7 +515,7 @@ export fn prepare(
 }
 
 fn say_refused(host: Host, why: Outcome, words: u32) {
-  let line = stack(Texts.Writer(to = stack([u8; 512])))
+  let line = stack(Texts.Writer(to = stack([u8; why_room])))
   line.write("FRM10: this frame program is not drawn: ")
   let reason = match why {
     ready { "" }
@@ -587,7 +605,7 @@ export fn execute(host: Host, d: &Device.Block, w: &Block, v: &View, which: u32,
   }
   // Interpolate relative to the slot actually read, even if newer ticks published concurrently.
   let from = wrap(copy.tick << 16)
-  let alpha = if v.slot == null then u32(min(sat(at - from), 65536)) else 65536
+  let alpha = if v.slot == null then u32(min(sat(at - from), tick_steps)) else tick_steps
   let world = if copy.read == .whole then wrap(from + alpha) else 0
   if copy.read == .mismatched {
     if w.mismatched == 0 {

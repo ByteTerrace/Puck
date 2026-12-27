@@ -5,6 +5,7 @@
 /// the program allows it, and an authority never becomes another one, so no secret can be asked for elsewhere.
 module EntraTenants
 import Credentials
+import HttpMessages
 import HttpRequests
 import Jobs
 import JsonTrees
@@ -31,6 +32,8 @@ const public_hosts: [[u8]] = [
 ]
 const government_hosts: [[u8]] = ["login.microsoftonline.us", "login.usgovcloudapi.net"]
 const china_hosts: [[u8]] = ["login.chinacloudapi.cn", "login.partner.microsoftonline.cn"]
+// The most characters of a name in the DNS (RFC 1035 §2.3.4).
+const name_most = 253
 
 // The authority of the cloud that signs in at [host], or an empty text for one of somebody's own.
 positional fn cloud_of(host: [u8]) -> [u8] {
@@ -63,7 +66,7 @@ export positional fn authority_of(j: &Jobs.Job, said: [u8]) -> [u8] {
 
 /// Returns whether [text] can be the name or the number of a tenant: letters, digits, `.` and `-`, and no path.
 export positional fn is_tenant(text: [u8]) -> bool {
-  return length(text) <= 253
+  return length(text) <= name_most
       and any(for c in text { c != '.' and c != '-' })
       and not Texts.starts_with(text = text, front = "-")
       and all(for c in text { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '.' or c == '-' })
@@ -159,7 +162,7 @@ export positional fn hear(
   wanted: &Credentials.Want,
   answer: &HttpRequests.Response,
 ) -> bool {
-  if answer.status != 401 { return false }
+  if answer.status != u32(HttpMessages.Status.unauthorized) { return false }
   let issuer = issuer_of(&answer)
   let tenant = tenant_at(issuer, authority)
   if issuer != "" and tenant == "" { return false }
