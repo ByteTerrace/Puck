@@ -658,6 +658,72 @@ pass glass: graphics(screen, blend = over) {
 
 // ---- The next second, as beads on a string
 
+// The thread from bead to bead, which says in which order they come.
+pass thread: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, side: float32) {
+    // The first piece of each comes from the ball itself.
+    let k = n % beads - 1
+    let ball = (n / beads) % Eclipse.strings
+    let now = shown(game.now.ticks)
+    let every = u32(Eclipse.bead_every)
+    let next: u32 = wrap((now / every + u32(k + 1) + 1) * every)
+    let first: u32 = wrap(next - every)
+    let a_slot = first % Eclipse.promised
+    let b_slot = next % Eclipse.promised
+    if wrap(next - now) > shown(game.lead)
+        or (k >= 0 and u32(ball) >= latest(game.promises[a_slot].count))
+        or u32(ball) >= latest(game.promises[b_slot].count) {
+      return ((2, 2, 0, 1), 0)
+    }
+    if k < 0 and u32(ball) >= shown(game.here.count) { return ((2, 2, 0, 1), 0) }
+    let p = if k < 0 then latest(game.here.balls[ball]) else latest(game.promises[a_slot].balls[ball])
+    let q = latest(game.promises[b_slot].balls[ball])
+    let a: float32x2 = (float32(p.x), float32(p.y))
+    let d = (float32(q.x), float32(q.y)) - a
+    let long = length2(p = d)
+    // Who left the hole, or came to the table meanwhile, did not fly there.
+    if long > 18 or long < 0.01 { return ((2, 2, 0, 1), 0) }
+    let at = a + d * (square[i].x * 0.5 + 0.5) + (-d.y, d.x) / long * (square[i].y * 0.11)
+    (position_of(p = at * toy_scale + toy_at, size = screen_size), square[i].y)
+  }
+  fragment(side: float32) -> color0 {
+    // In the dark it is chalk, like the letters.
+    let dark = darkness(left = float32(shown(game.now.time_left)))
+    (mixed(a = plum, b = white * 0.6, share = dark) * 0.7, 0.7)
+  }
+  draw 6, instances = beads * Eclipse.strings
+}
+
+// Where the balls are now, as open rings, and for a moment where a hand cut the string.
+pass marks: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, q: float32x2, share: float32) {
+    let ball = n % Eclipse.strings
+    let now = shown(game.now.ticks)
+    let since = float32(now - min(shown(game.parted), now))
+    let is_cut = n >= Eclipse.strings
+    let is_there = if is_cut then u32(ball) < shown(game.cut.count) and since < 24 and shown(game.lost) > 8
+        else u32(ball) < shown(game.here.count)
+    if not is_there { return ((2, 2, 0, 1), (0, 0), 0) }
+    let p = if is_cut then latest(game.cut.balls[ball]) else latest(game.here.balls[ball])
+    let size: float32 = if is_cut then 0.7 + since * 0.07 else 0.62
+    let at = (float32(p.x), float32(p.y)) * toy_scale + toy_at + square[i] * size
+    (position_of(p = at, size = screen_size), square[i], if is_cut then 1 - since / 24 else -1)
+  }
+  fragment(q: float32x2, share: float32) -> color0 {
+    if share < 0 {
+      let ring = abs(length2(p = q) - 0.72)
+      if ring > 0.25 { discard }
+      return (if ring > 0.13 then plum else white, 1)
+    }
+    // A snip: four short strokes that fly apart.
+    let w = abs(q)
+    let r = length2(p = q)
+    if abs(w.x - w.y) > 0.17 or r < 1 - share * 0.75 or r > 1.15 { discard }
+    (tomato * share, share)
+  }
+  draw 6, instances = Eclipse.strings * 2
+}
+
 // A bead for every fourth tick that is promised, on the toy. When a hand moves, the string is cut there: its beads fall
 // off the toy, and new ones come behind the ball.
 const beads = Eclipse.farthest / Eclipse.bead_every
@@ -668,7 +734,9 @@ pass string: graphics(screen, blend = over) {
     let ball = (n / beads) % Eclipse.strings
     let now = shown(game.now.ticks)
     var at: float32x2 = (400, 400)
-    var ink: float32x3 = violet
+    // Those that fall are violet, and pale in the dark.
+    let dark = darkness(left = float32(shown(game.now.time_left)))
+    var ink = mixed(a = violet, b = (0.62, 0.5, 0.95), share = dark)
     var size: float32 = 0.26
     if falls {
       let since = float32(now - min(shown(game.parted), now))
@@ -829,7 +897,7 @@ const labels: [[u8; label_width]] = [
   "    BEST    ",
   "  00000000  ",
   "   BALLS    ",
-  " WAKE  SUNS ",
+  " WAKE SUNS  ",
   "  THEN SINK ",
   "    0000    ",
   "   HOLD A   ",
@@ -903,5 +971,5 @@ world pinball {
   export look = Lantern.look
   export shine = Lantern.shine
   export faults = Umpire.faults
-  budget { cpu 8 MiB, gpu 9 MiB }
+  budget { cpu 8 MiB, gpu 10 MiB }
 }

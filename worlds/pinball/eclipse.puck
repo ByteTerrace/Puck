@@ -179,6 +179,9 @@ export state {
   lost: u32 in 0..=farthest = 0
   /// The beads of that future.
   dropped: [Dropped; farthest / bead_every]
+  /// Where the first balls are now, and where they were when that future was cut off.
+  here: Dropped
+  cut: Dropped
   /// Whether somebody interfered between two ticks.
   is_touched: bool = false
   /// The dial of the toy: how many ticks it looks ahead, how many of them it works out in a tick at the most, and how
@@ -726,11 +729,18 @@ tick {
     parted = now.ticks
     lost = lead
     state.drop_beads()
+    cut = here
     lead = 0
   }
   now.advance(legs = legs, buttons = held)
   lead = max(lead - 1, 0)
   state.foresee_more()
+  here.count = 0
+  for b in now.bodies[0..now.count] {
+    if not is_ball(kind = b.kind) or here.count == strings { continue }
+    here.balls[here.count] = b.p
+    here.count += 1
+  }
 }
 
 example {

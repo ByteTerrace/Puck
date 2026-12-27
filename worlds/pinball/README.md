@@ -1,7 +1,8 @@
 # Eclipse
 
-Light both red suns, then shoot the black hole between them. A gold ball
-joins play for up to 12 seconds. Bumpers pay triple and another scoop is
+Two tin suns sleep on a toy pinball table. Wake both, then shoot the hole
+between them: the light goes out, and a gold ball joins play for up to 12
+seconds. Bumpers pay triple and another scoop is
 worth 5,000. Losing either ball ends the eclipse. The survivor plays on.
 
 Each sun kicks the moons in the glass on its side. Start an eclipse with
@@ -12,9 +13,50 @@ move the flippers. Catch a slow return by holding a flipper up. Lower it
 to let the ball roll towards the tip, then press again. An early contact
 sends the ball across the table. A late one aims up the middle.
 
-The green line above the drain marks a free return in the first 90 ticks.
-The gold bar counts down an eclipse. Connecting a pad takes over the
+A ball lost in its first 90 ticks comes back for nothing.
+The orange bar counts down an eclipse. Connecting a pad takes over the
 demonstration. Disconnecting releases the controls and leaves you in charge.
+
+## The next second
+
+The toy on the right is no replay and no guess. A game is one value
+(`Eclipse.Game`): no clock, no script and no draw from outside. The toy is a
+copy of it, played on by the same solver as if no hand moved any more, 60
+ticks ahead of the table. The beads on its string are where the balls will
+be, red soon, then yellow, then green, one for every fourth tick.
+
+When a hand moves, that future is gone. The string is cut, its beads fall off
+in violet, and the toy begins again from the table, eight ticks in each tick,
+until it is a second ahead. The key in its side whirls meanwhile.
+
+What the toy showed for a tick has to be true to the last bit when it comes.
+A promise keeps one word each for places, speeds, flippers, score and books
+and one for each of 32 bodies. If one differs, `Umpire.fault` names the tick,
+the first kind that parts (`a`, in the order just given) and the body (`b`, or
+32 for none of them). The least step of one moon's speed, planted in the
+future of tick 700, came out as `promise`, tick 700, kind 1, body 5.
+`Umpire.true_ones` counts those that came true: 34,187 of 36,000 ticks with
+seed 7, while the hands of the demonstration cut the string 1,812 times.
+
+`pinball.foresee(ahead = 120, pace = 120, thought = 65536)` turns it up: how far
+the toy looks, how many ticks it plays in one, and how many events it may
+take for that. It stops for the tick once it has taken more. So in a crowd
+it takes longer to be a second ahead again after a hand has moved. This is
+how far it saw in eight looks, 31 ticks apart and 600 ticks after the shower
+began, with seed 7:
+
+| Meteors | Speed | Ahead, in ticks |
+|---:|---:|---|
+| 0 and 60 | 2, 8 | 60 each time |
+| 240 | 8 | 60 60 60 43 60 60 60 8 |
+| 480 | 8 | 14 60 60 60 60 60 14 35 |
+| 800 | 8 | 60 60 60 60 35 60 22 16 |
+| 800 | 32 | 60 20 12 52 60 60 27 19 |
+
+It may be late, and it was never wrong. At rest the toy takes 2.5 times what the
+table does: over 7,200 ticks without a window, on a Windows desktop with little
+else to do, a tick took 48 µs without it, 170 µs with it, and 320 µs with the
+line above, whose slowest tick took 8 ms. `ahead = 0` turns it off.
 
 ## Play without hands
 
@@ -48,7 +90,7 @@ resume
   Try 1 in avalanche to see a time fault.
 * `pinball.shine(lamps = 64, rays = 32)` raises the ordinary six lights
   and one ray per receiver to the maximum. Lights 0 through 3 are the three
-  bumpers and the scoop. Balls come next, then meteors. The light grid
+  bumpers and the hole. Balls come next, then meteors. The light grid
   has 44 by 72 receivers. Six groups of lights cast shadows independently
   before the paving interpolates the sum.
 
@@ -93,7 +135,9 @@ its last event and the rest of the tick is lost. Check `left`, `stalled`,
 `jams`, `cut` and `unsure` in `Eclipse.told`.
 
 [Umpire](umpire.puck) latches the first fault and counts all reports in
-`pinball.faults`. It checks the arrival ledger, unplayed time, pair buffer,
+`Umpire.faults`. If somebody has a speed and nobody moves for 30 ticks, it says
+`frozen`: a flooded table once stood still for good while its clock ran on.
+It checks the arrival ledger, unplayed time, pair buffer,
 all final disc pairs and final rubber clearance. Recorded paths are checked
 against stationary rails and against each other over shared time intervals.
 The tolerances are 32 raw steps against rubber and rails and 64 between

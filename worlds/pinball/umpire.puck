@@ -33,7 +33,13 @@ export enum Check {
   /// The table is not as the toy had promised for this tick, and no hand had moved since. [Fault.a] is what differs
   /// first (`Eclipse.Part`) and [Fault.b] which body, or 32 if it is none. Measured: how many bodies there are.
   promise
+  /// Somebody has a speed, and for [patience] ticks nobody moved: the table runs and does nothing. Measured: how many
+  /// bodies there are.
+  frozen
 }
+
+/// So long a table may stand still although somebody has a speed.
+export const patience = 30
 
 /// The first time that something was wrong: in which tick, whom it concerns and how far it was off.
 export struct Fault {
@@ -110,6 +116,9 @@ export state {
   /// How many ticks came as the toy had promised.
   true_ones: u32 = 0
   is_broken: bool = false
+  /// Where everybody was, in a word, and for how many ticks that has been so.
+  places: u32 = 0
+  stood: u32 = 0
 }
 
 // A sweep may sink in by 8 raw steps, and each of the short ways that follow rounds once more.
@@ -126,6 +135,27 @@ fn report(own: &State, tick: u32, check: Check, a: u32, b: u32, measured: fixed6
   if own.fault == none {
     own.fault = Fault(check = check, tick = tick, a = a, b = b, measured = measured, allowed = allowed)
   }
+}
+
+// A ball that lies on a held flipper has no speed, so a table at rest is none that is stuck.
+fn stands(own: &State, tick: u32, place: u32, count: u32, hurries: bool) {
+  own.stood = if place == own.places and hurries then sat(own.stood + 1) else 0
+  own.places = place
+  if own.stood == patience {
+    own.report(tick = tick, check = .frozen, a = count, b = 0, measured = clamp(count, 0, 9999), allowed = 0)
+  }
+}
+
+example {
+  let own = stack(State)
+  own.places = 5
+  for t in 0..100 { own.stands(tick = t, place = 5, count = 8, hurries = false) }
+  own.fault == none
+  for t in 100..129 { own.stands(tick = t, place = 5, count = 8, hurries = true) }
+  own.fault == none
+  own.stands(tick = 129, place = 5, count = 8, hurries = true)
+  let fault = own.fault else { return false }
+  fault.check == .frozen and fault.tick == 129 and fault.a == 8
 }
 
 /// How far a way stays from a rail, beyond both radii.
@@ -215,11 +245,18 @@ example {
 tick {
   let told = game.now.told
 
+  let sums = stack(Eclipse.Sums)
+  game.now.sum_up(to = &sums)
+  state.stands(
+    tick = game.now.ticks,
+    place = sums.of[0],
+    count = game.now.count,
+    hurries = any(for b in game.now.bodies[0..game.now.count] { any(abs(b.v) > 0.01) }),
+  )
+
   // The toy played this tick before the table did.
   let slot = game.now.ticks % Eclipse.promised
   if game.promises[slot].tick == game.now.ticks and game.promises[slot].future == game.future {
-    let sums = stack(Eclipse.Sums)
-    game.now.sum_up(to = &sums)
     if let there = Eclipse.parting(a = game.promises[slot].sums, b = sums) {
       is_broken = true
       state.report(
