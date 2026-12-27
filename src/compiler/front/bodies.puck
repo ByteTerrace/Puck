@@ -1658,11 +1658,15 @@ positional fn compared(c: &Checking.Checking, op: Core.Op, x: u32, y: u32, node:
   // `x == none` asks whether something is there.
   if is_none(&c, y) or is_none(&c, x) { return is_missing(&c, op, if is_none(&c, y) then x else y, node) }
   // What waits for a type has that of the other side, and a `fixed64` says so to products beside it.
-  let of_y = if Calling.waits(&c, x) and not Calling.waits(&c, y) then Calling.hint(&c, y)
-      else formula_in(&c, Calling.hint(&c, y))
+  let said = Calling.hint(&c, y)
+  let is_led = Calling.waits(&c, x) and not Calling.waits(&c, y)
+  let of_y = if is_led then said else formula_in(&c, said)
   let cuts = c.cuts
   c.cuts = false
-  let first = side(&c, x, of_y)
+  var first = side(&c, x, of_y)
+  // The variant of an enum has its type by then, so what it holds is read in front of the other side.
+  let there = Operators.bare(&c, if c.row(said).is.form == .maybe then c.row(said).is.of else said)
+  if is_led and first.is == .waiting and c.row(there).is.form == .choice { first = settled(&c, first, there, x) }
   let has = if first.is == .value or first.is == .place then Operators.bare(&c, first.type) else 0
   let second = side(&c, y, if Calling.waits(&c, y) and has != 0 then has else formula_in(&c, first.type))
   c.cuts = cuts
