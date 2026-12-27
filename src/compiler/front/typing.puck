@@ -72,8 +72,42 @@ positional fn nested_said(
     ReferenceType { return reference(&c, node, at) }
     BehaviourType { return behaviour(&c, node, at) }
     NamedType, Name, Select { return named(&c, node, at) }
-    else { return c.unknown }
+    Invoke {
+      // As an argument of another type `Entry(K, V)` is read as a call.
+      let own = declared_by(&c, node)
+      if own.type != 0 { return given_in(&c, node, c.part(node, 1), own) }
+    }
+    else { }
   }
+  // So are `[u8]` and `&[T]`, as a list and as a place.
+  let type = type_in(&c, node)
+  if type != 0 { return type }
+  // Where the parser found nothing it said so.
+  if c.kind(node) == .Missing or c.kind(node) == .Error { return c.unknown }
+  c.tell(
+    .T014,
+    node,
+    "`{}` is no type\nhelp: Use `[T; N]` for an array or declare a struct.\nplaceholder: fixed64",
+    "",
+    "",
+  )
+  return c.unknown
+}
+
+/// The type that the call [node] names and gives something for what that leaves open, or an empty row.
+export positional fn declared_by(c: &Checking.Checking, node: u32) -> Modules.Declared {
+  let none_there = Modules.Declared()
+  let callee = c.first(node)
+  let words: u32 = if c.kind(callee) == .Name then 1 else if c.kind(callee) == .Select then 3 else 0
+  if words == 0 or (words == 1 and c.draft.find(c.name(callee, 0)) != nowhere) { return none_there }
+  let there = meant(&c, callee, words)
+  if there.means != .type { return none_there }
+  let m = &c.home_of(there.home)[0] else { return none_there }
+  let own = m.declared.get(there.at) else { return none_there }
+  let args = c.part(node, 1)
+  // `List(memory = room)` makes a value, and its members say what it leaves open.
+  if (own.opens == 0 and own.lanes == 0) or c.count(args) == 0 or c.tree.own_token(c.first(args)) != none { return none_there }
+  return own
 }
 
 positional fn below(
@@ -448,10 +482,16 @@ export positional fn in_place(c: &Checking.Checking, type: u32) -> u32 {
 
 // ---- Names
 
+// How many types the brackets of [node] give the one that it names. As an argument of another one `Spans.Span` is read
+// as a member of something.
+positional fn given_count(c: &Checking.Checking, node: u32) -> u32 {
+  return if c.kind(node) == .Select then 0 else c.count(node)
+}
+
 positional fn named(c: &Checking.Checking, node: u32, at: Place) -> u32 depth Checking.most_nested bound greatest(u32) {
   let whole = c.tree.node(node)
   let first = c.word(node, 0)
-  let given = c.count(node)
+  let given = given_count(&c, node)
   if given == 1 and Kinds.is_beside(text = first) and c.word(node, 1) == "(" { return beside(&c, node) else c.unknown }
   // The words in front of the brackets with what it is given.
   let end = if given > 0 then sat(c.tree.node(c.first(node)).first - 1) else whole.end
@@ -550,7 +590,7 @@ positional fn declared(
   at: Place,
 ) -> u32 depth Checking.most_nested bound greatest(u32) {
   let opens = c.types_in(own.opens)
-  let given = c.count(node)
+  let given = given_count(&c, node)
   if own.lanes != 0 and given == 1 { return in_family(&c, node, c.first(node), own) }
   if length(opens) == 0 and given == 0 { return own.type }
   if length(opens) == 0 {

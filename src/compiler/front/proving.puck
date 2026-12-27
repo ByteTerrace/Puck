@@ -28,6 +28,7 @@ export positional fn all(c: &Checking.Checking, at: u32) {
 }
 
 positional fn tell(c: &Checking.Checking, k: &Knowledge.Knowledge) {
+  if not k.is_whole { c.stop(k.f.node, "the walk that proves this function stopped before its end") }
   for one in k.fails.used() {
     let own = k.body.step(one.step)
     if one.is_hole {

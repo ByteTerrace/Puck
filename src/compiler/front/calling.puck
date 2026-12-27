@@ -1493,18 +1493,7 @@ positional fn of_call(
   if f.gives == 0 { return 0 }
   if f.first == nowhere and not Opens.is_open(&c, f.gives) { return f.gives }
   // The types of the arguments say which version it is, or what stands for the open ones.
-  let types: &[u32] = c.work.zeros(f.params.count)
-  if leads == 1 and length(types) > 0 { types[0] = nested_hint(&c, c.first(callee)) else 0 }
-  var part = c.first(args)
-  var nth = leads
-  while part != nowhere bound nowhere {
-    let said = name_of(&c, part)
-    let run = if said == "" then 0 else c.run(said)
-    let own = if run == 0 then nth else (first(for k in 0..f.params.count where c.param_of(f, k).name == run) else nth)
-    types[own] = nested_hint(&c, c.first(part)) else 0 else { break }
-    wrap(nth += 1)
-    part = c.after(args, part)
-  }
+  let types = hinted(&c, f, args, if leads == 1 then c.first(callee) else nowhere)
   if f.first != nowhere {
     let heards: &[Heard] = c.work.zeros(length(types))
     for k in 0..length(heards) { heards[k] = Heard(type = types[k] else 0) }
@@ -1517,6 +1506,83 @@ positional fn of_call(
   t.begin(&c, length(c.types_in(f.opens)))
   for k in 0..length(types) { t.reads(&c, c.param_of(f, k).type, types[k], 2) }
   return if t.is_whole() then Opens.closed(&c, f.gives, t.given, node) else 0
+}
+
+// The types that the arguments [args] of a call of [f] have by their look, one for each parameter and 0 where nothing
+// says it. The value [led] in front of the dot goes first, if there is one.
+positional fn hinted(
+  c: &Checking.Checking,
+  f: Modules.Function,
+  args: u32,
+  led: u32,
+) -> &[u32] depth Checking.most_nested bound greatest(u32) {
+  let types: &[u32] = c.work.zeros(f.params.count)
+  if led != nowhere and length(types) > 0 { types[0] = nested_hint(&c, led) else 0 }
+  var part = c.first(args)
+  var nth: u32 = if led == nowhere then 0 else 1
+  while part != nowhere bound nowhere {
+    let said = name_of(&c, part)
+    let run = if said == "" then 0 else c.run(said)
+    let own = if run == 0 then nth else (first(for k in 0..f.params.count where c.param_of(f, k).name == run) else nth)
+    types[own] = nested_hint(&c, c.first(part)) else 0 else { break }
+    wrap(nth += 1)
+    part = c.after(args, part)
+  }
+  return types
+}
+
+/// Whether only the place says which types the function [at] is called with: what it gives names one that no argument
+/// [taken] says anything of, by its look. The first [leads] of them are worked out. Nothing is written for that.
+export positional fn is_said_by_place(
+  c: &Checking.Checking,
+  at: u32,
+  taken: [Checking.Taken],
+  leads: u32,
+) -> bool {
+  let f = c.m.functions.get(at) else { return false }
+  if f.gives == 0 or (f.first == nowhere and not Opens.is_open(&c, f.gives)) { return false }
+  let types: &[u32] = c.work.zeros(length(taken))
+  for k in 0..length(types) {
+    let one = taken[k] else { break }
+    types[k] = if k < leads then one.found.type else if one.node == nowhere then 0 else hint(&c, one.node)
+  }
+  if f.first != nowhere {
+    // Of no parameter the type says which version it is.
+    return not any(for k in 0..length(types) { differs(&c, f, k) })
+  }
+  let t = stack(Opens.Taking)
+  t.begin(&c, length(c.types_in(f.opens)))
+  for k in 0..length(types) { t.reads(&c, c.param_of(f, k).type, types[k], 2) }
+  let given: [u32] = t.given
+  for nth in 0..length(given) {
+    if given[nth] != 0 or not any_open(&c, f.gives, nth) { continue }
+    let is_named = any(for k in 0..length(types) { any_open(&c, c.param_of(f, k).type, nth) })
+    if not is_named { return true }
+  }
+  return false
+}
+
+// The same of the call [node], by its look alone.
+positional fn hangs_by_look(c: &Checking.Checking, node: u32) -> bool {
+  if c.kind(node) != .Invoke { return false }
+  let callee = c.first(node)
+  var at = nowhere
+  if c.kind(callee) == .Name {
+    if c.draft.find(c.name(callee, 0)) != nowhere { return false }
+    let what = c.meaning(c.name(callee, 0))
+    if what.means == .function { at = what.at }
+  } else if c.kind(callee) == .Select {
+    let there = Typing.meant(&c, callee, 3)
+    if there.means == .function { at = imported(&c, there.home, there.at) }
+  }
+  let f = c.m.functions.get(at) else { return false }
+  if f.gives == 0 { return false }
+  if f.first != nowhere { return not any(for k in 0..f.params.count { differs(&c, f, k) }) }
+  for nth in 0..length(c.types_in(f.opens)) {
+    let is_named = any(for k in 0..f.params.count { any_open(&c, c.param_of(f, k).type, nth) })
+    if any_open(&c, f.gives, nth) and not is_named { return true }
+  }
+  return false
 }
 
 positional fn of_built_in(
@@ -1667,7 +1733,7 @@ export positional fn waits(c: &Checking.Checking, node: u32) -> bool {
     Name { return c.word(one, 0) == "none" }
     Dotted, List { return true }
     Group { return c.count(one) > 1 and hint(&c, one) == 0 }
-    Invoke { return c.kind(c.first(one)) == .Dotted }
+    Invoke { return c.kind(c.first(one)) == .Dotted or hangs_by_look(&c, one) }
     Binary, Conditional { return waits_below(&c, one) else false }
     else { return false }
   }

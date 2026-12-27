@@ -138,6 +138,7 @@ export struct Checking {
   kept: Supplies.Supply     /// What lasts as long as the module.
   work: Supplies.Supply     /// What lasts as long as the item that is checked.
   tree: Grammar.Tree
+  node: u32                 /// The node of the module.
   types: &[Types.Table]
   book: Said.Book
   m: Modules.Module
@@ -162,6 +163,7 @@ export struct Checking {
   shades: bool              /// Whether a shader runs this.
   draws: bool               /// Whether random numbers can be drawn here.
   is_constant: bool         /// Whether a constant is worked out.
+  decides: bool             /// Whether nobody else says the type of the call that is read, which else waits for it.
   in_lanes: bool            /// Whether a comparison of vectors is one of each lane, as directly in `all`.
   cuts: bool                /// Whether a `wrap` stands around, for which the low bits of what is converted are enough.
   is_discarded: bool        /// Whether nobody asks for what is worked out, as in `let _ = ..`.

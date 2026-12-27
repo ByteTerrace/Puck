@@ -97,17 +97,8 @@ export positional fn type_to_make(c: &Checking.Checking, node: u32) -> u32 {
     return if type == 0 then 0 else Typing.alone(&c, node, type)
   }
   if kind != .Invoke { return 0 }
-  let callee = c.first(node)
-  let words: u32 = if c.kind(callee) == .Name then 1 else if c.kind(callee) == .Select then 3 else 0
-  if words == 0 or (words == 1 and c.draft.find(c.name(callee, 0)) != nowhere) { return 0 }
-  let there = Typing.meant(&c, callee, words)
-  if there.means != .type { return 0 }
-  let m = &c.home_of(there.home)[0] else { return c.unknown }
-  let own = m.declared.get(there.at) else { return 0 }
-  let args = c.part(node, 1)
-  // `List(memory = room)` makes a value, and its members say what it leaves open.
-  if (own.opens == 0 and own.lanes == 0) or c.count(args) == 0 or c.tree.own_token(c.first(args)) != none { return 0 }
-  return Typing.given_in(&c, node, args, own)
+  let own = Typing.declared_by(&c, node)
+  return if own.type == 0 then 0 else Typing.given_in(&c, node, c.part(node, 1), own)
 }
 
 /// Tells that [what] needs a raw module, if this is none.

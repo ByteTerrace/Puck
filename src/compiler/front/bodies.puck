@@ -274,6 +274,13 @@ positional fn is_number_node(c: &Checking.Checking, node: u32) -> bool {
 positional fn numeric(c: &Checking.Checking, node: u32, type: u32) -> Checking.Found {
   let is = c.row(type).is
   if type != 0 { return expression(&c, node, if is.form == .maybe then is.of else type) }
+  if c.kind(node) == .Invoke and Calling.bare_of(&c, node) == .no {
+    // Nothing says what a call gives, which tells that.
+    c.decides = true
+    let found = expression(&c, node, 0)
+    c.decides = false
+    return found
+  }
   let point = Calling.decimal_in(&c, node)
   if point == nowhere { return expression(&c, node, c.plain(.i32)) }
   c.tell(
@@ -2018,7 +2025,7 @@ positional fn unreached(c: &Checking.Checking, node: u32) {
 export positional fn statement(c: &Checking.Checking, node: u32) depth most_deep bound greatest(u32) {
   c.draft.node = node
   if c.is_test {
-    Testing.on_its_own(&c, node)
+    if c.kind(c.tree.parent(node)) == .Block { Testing.on_its_own(&c, node) }
     Testing.begin(&c, node)
   }
   match c.kind(node) {
@@ -3948,7 +3955,10 @@ positional fn called(c: &Checking.Checking, node: u32, callee: u32, args: u32, w
     return chosen(&c, node, Operators.value(&c, own.value, own.type), args, want)
   }
   let is_query = c.kind(c.first(c.part(args, 0))) == .For
-  let what = if is_query then c.spoken(run) else c.meaning(run)
+  let named = c.meaning(run)
+  // Nobody calls a constant, so behind the name of one a call is one of the language all the same.
+  let what = if is_query or (named.means == .constant and local == nowhere and c.spoken(run).means == .built_in) then c.spoken(run)
+      else named
   if what.means == .nothing {
     let at = Playing.named(&c, c.word(callee, 0))
     if at != nowhere { return played(&c, node, at, args) }
@@ -4195,6 +4205,9 @@ positional fn call_made(
   let f = c.m.functions.get(at) else { return c.broken() }
   let opens = c.types_in(f.opens)
   let has_versions = f.first != nowhere
+  let decides = c.decides
+  c.decides = false
+  if want == 0 and not decides and Calling.is_said_by_place(&c, at, taken, leads) { return waiting(&c, node) }
   // The arguments are worked out as they are written, whichever parameter each is for.
   var is_right = true
   for nth in Calling.written_order(&c, taken) {

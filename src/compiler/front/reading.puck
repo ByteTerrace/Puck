@@ -51,9 +51,8 @@ export struct Given {
   proves: bool = true       /// Whether what its code asks is proved. Who only calls it needs no more than its heads.
 }
 
-/// Reads the module that [given] says into [to], which has [with_tests] too if somebody runs them. Returns `false` if
-/// the system gives no memory.
-export positional fn all(to: &Read, given: Given, with_tests: bool, by: &Pages.System) -> bool {
+/// Reads the module that [given] says into [to], all but its tests. Returns `false` if the system gives no memory.
+export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if not to.kept.open(by = &by, first = first_bytes) { return false }
   if not to.work.open(by = &by, first = first_bytes) { return false }
   let c = &to.checking
@@ -81,10 +80,37 @@ export positional fn all(to: &Read, given: Given, with_tests: bool, by: &Pages.S
   for item in Ordering.all(&c) { worked_out(&c, item) }
   Feeding.all(&c)
   Scripting.look(&c)
+  c.node = node
   for k in 0..c.m.functions.count { read_body(&c, k) }
-  if with_tests { Tests.all(&c, node) }
   c.m.is_broken = any(for one in c.book.mistakes.used() { not Said.is_remark(one.code) })
+  if not c.m.is_broken { nothing_silent(&c) }
+  return has_room(&c)
+}
+
+// Whatever is broken was told, or it would only be missed by those who use it. This is what finds a mistake that the
+// checker saw and did not tell.
+positional fn nothing_silent(c: &Checking.Checking) {
+  // A module that this one uses can be broken, and that was told there.
+  for k in 0..Checking.others_count(&c) {
+    let m = &c.home_of(k)[0] else { continue }
+    if m.is_broken { return }
+  }
+  let say = "something is wrong here, and nobody said what"
+  for one in c.m.declared.used() { if one.state == .broken { c.stop(one.node, say) } }
+  for one in c.m.constants.used() { if one.state == .broken { c.stop(one.node, say) } }
+  for one in c.m.functions.used() { if one.state == .broken { c.stop(one.node, say) } }
+}
+
+positional fn has_room(c: &Checking.Checking) -> bool {
   return not c.kept.short and not c.work.short and not c.book.supply.short
+}
+
+/// Reads the tests of the module [to]. They can use modules that use this one, so all [others] have to be read by then.
+export positional fn tests(to: &Read, others: &[Modules.Shown]) -> bool {
+  let c = &to.checking
+  c.others = others
+  Tests.all(&c, c.node)
+  return has_room(&c)
 }
 
 positional fn worked_out(c: &Checking.Checking, item: Ordering.Item) {

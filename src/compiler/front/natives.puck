@@ -29,7 +29,7 @@ export positional fn made(
     extreme { return extreme(&c, own, taken, node, want) }
     clamp { return clamped(&c, taken, node, want) }
     absolute { return Operators.absolute(&c, first, node, x) }
-    ones { return bits_counted(&c, own, first, node, x) }
+    ones { return bits_of_any(&c, own, first, node, x, want) }
     raw { return raw(&c, own, first, x) }
     whole { return whole(&c, own, first, node, x, want) }
     turn { return turned(&c, own, taken, node) }
@@ -197,6 +197,28 @@ positional fn within_place(
   return Operators.value(&c, d.pure(Core.Step(op = .clamp, type = want), stack([x.value, low, high])), want)
 }
 
+// How many bits of [found] the word in front of [node] counts. A number without a type is as wide as the place says, which
+// without one only the zeros at the top hang on.
+positional fn bits_of_any(
+  c: &Checking.Checking,
+  own: Builtins.BuiltIn,
+  found: Checking.Found,
+  node: u32,
+  x: u32,
+  want: u32,
+) -> Checking.Found {
+  if found.is != .exact { return bits_counted(&c, own, found, node, x) }
+  let to = Operators.kind_of(&c, want)
+  if not to.is_integer() and own.op == .leading_zeros { return needs_width(&c, node, x) }
+  let type = c.plain(if to.is_integer() then to else .i32)
+  let at = Operators.constant_in(&c, found.exact, type, node)
+  if at == nowhere { return c.broken() }
+  var known = bits_counted(&c, own, Operators.value(&c, at, type), node, x)
+  known.type = type
+  if let number = c.draft.constant(known.value) { known.value = c.draft.number_in(type, number, 0) }
+  return known
+}
+
 positional fn bits_counted(
   c: &Checking.Checking,
   own: Builtins.BuiltIn,
@@ -205,7 +227,6 @@ positional fn bits_counted(
   x: u32,
 ) -> Checking.Found {
   if found.is == .broken { return found }
-  if found.is == .exact { return needs_width(&c, node, x) }
   let kind = Operators.kind_of(&c, found.type)
   if not kind.is_integer() or Operators.lanes_of(&c, found.type) != 1 { return no_whole(&c, found, x) }
   let one = held(&c, found, found.type, x)

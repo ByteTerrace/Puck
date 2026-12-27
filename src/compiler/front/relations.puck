@@ -189,13 +189,17 @@ export positional fn bring(r: &Relations, atom: u32, other: u32, range: Bounds.R
 /// The atom for the lane [lane] of the vector [value].
 export positional fn lane_of(r: &Relations, value: u32, lane: u32) -> u32 {
   let own = r.root(value)
-  let had = r.lanes.get(own) else nowhere
-  if had != nowhere { return sat(had + min(lane, 3)) }
-  let range = r.ranges.get(own) else Bounds.any
-  let first = r.new_atom(range)
-  for _ in 1..4 { let _ = r.new_atom(range) }
-  let _ = r.lanes.set(index = own, item = first)
-  return sat(first + min(lane, 3))
+  var first = r.lanes.get(own) else nowhere
+  if first == nowhere {
+    // These atoms stay when the walk goes back, so they begin with nothing that is known here alone.
+    first = r.new_atom(Bounds.any)
+    for _ in 1..4 { let _ = r.new_atom(Bounds.any) }
+    let _ = r.lanes.set(index = own, item = first)
+  }
+  // A lane lies where the whole does.
+  let atom = sat(first + min(lane, 3))
+  r.closer(atom, r.ranges.get(own) else Bounds.any)
+  return atom
 }
 
 /// Has [atom] lie in [to] too, and the facts around it say what follows for others.
