@@ -164,7 +164,6 @@ export state {
   views: Views = .none
   fault: Fault = Fault()
   commands: [Bindings.Bind; 32]
-  // No name here may contain `follow`: the edit trials of `puckc states` rename that word of [Springs] in this text.
   train: [Walker; line_most]
   past: Histories.History(Step, past_most)
 }

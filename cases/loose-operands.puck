@@ -1,0 +1,25 @@
+// A formula can leave the type of its operands on the way and be back in it at the end. Nothing is refused for the way, and
+// the number is the exact one. What does not come back is refused, with each operator: `refused/near-loose.puck`.
+module LooseOperands
+
+positional fn halved(a: u32, b: u32) -> u32 { return (a + b) >> 1 }
+positional fn rest(a: u32, b: u32) -> u32 { return (a + b) % 4294967295 }
+positional fn low(a: u32, b: u32) -> u32 { return (a - b) & 7 }
+positional fn least(a: u32, b: u32) -> u32 { return max(min(a - b, 3), 0) }
+positional fn within(a: u32, b: u32) -> u32 { return clamp(a - b, 0, 5) }
+positional fn distance(a: u32, b: u32) -> u32 { return abs(a - b) }
+positional fn named(a: u32, b: u32) -> u32 {
+  let far = a - b
+  return max(far, 0)
+}
+
+example {
+  let most = greatest(u32)
+  halved(most, most) == most and halved(most, 1) == 2147483648
+  rest(most, most) == 0 and rest(most, 5) == 5
+  low(1, 10) == 7 and low(10, 1) == 1
+  least(1, 10) == 0 and least(10, 1) == 3
+  within(1, 10) == 0 and within(10, 1) == 5
+  distance(1, 10) == 9 and distance(0, most) == most
+  named(1, 10) == 0 and named(10, 1) == 9
+}

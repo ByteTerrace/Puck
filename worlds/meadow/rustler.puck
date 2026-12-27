@@ -1,0 +1,54 @@
+/// A neighbour that lies. It asks the west which sheep went over to the east, and offers the east a copy of one some
+/// time later, as if a word had been said twice or a machine had come back from an old save. The east has seen that
+/// sheep with that many gates, so it has to refuse each copy as `doubled`: `fooled` stays 0.
+///
+/// `forge` shows that the alarm works: a copy that claims more gates than its sheep has is taken, since no pasture
+/// alone can know better, and the warden then has to say `doubled`.
+module Rustler
+import Meadow
+
+input memory: Meadow.crossing
+input gate: Meadow.enter
+
+export state {
+  copy: Meadow.Crossing?          // what it remembers and has not offered yet
+  tries: u32 in 0..64 = 0
+  offered: u32 = 0
+  fooled: u32 = 0                 // copies that were taken, or refused for another reason
+  forges: u32 = 0                 // how many more lies are to be believable
+}
+
+/// Has the next [count] copies claim more gates than their sheep has gone through.
+export fn forge(own: &State, who: asker in 0..2, count: u32) { own.forges = count }
+
+tick {
+  if let word = gate.answer {
+    if word != .doubled { sat(fooled += 1) }
+  }
+  if let one = memory.answer {
+    if one.word == .taken and one.gate == .right and one.asked != 0 { copy = one }
+  }
+  if gate.waits or memory.waits { return }
+  let one = copy else {
+    tries = (tries + 1) % 64
+    let _ = memory.ask(back = tries)
+    return
+  }
+  copy = none
+  let is_forged = forges > 0
+  sat(forges -= 1)
+  let hop: u32 = if is_forged then sat(one.hop + 1000) else one.hop
+  if gate.ask(sheep = Meadow.Sheep(at = (0, 4.5), pace = (0.5, 0), mark = one.mark % Meadow.marks, hop = hop)) {
+    wrap(offered += 1)
+  }
+}
+
+world rustler {
+  rate 2
+  port memory from west.crossing
+  port gate from east.enter
+  Rustler(memory = memory, gate = gate)
+  export forge = Rustler.forge
+  export fooled = Rustler.fooled
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

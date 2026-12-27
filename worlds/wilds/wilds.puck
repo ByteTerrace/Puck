@@ -1,225 +1,1177 @@
-/// A map that a seed makes, with woods, wind and chests on it, and beside it the kinds of noise that it is made of. The
-/// ticks and the shaders ask the same functions: no tree stands in water that only the picture has, and what leaves the
-/// map on one side comes back on the other.
+/// An island world that a seed makes, and rain, rivers and a boat on it. Clouds fill up over the sea and rain out over
+/// the hills, the water finds its way down and takes soil along, and the boat looks for the chests, by itself until
+/// somebody takes a gamepad or the keyboard. It digs a canal where there is no way.
+///
+/// Play it: the stick steers, the lowest button brings rain, the right one digs in front of the boat, the upper one
+/// heaps up a dam, and the left one shows the next view.
+///
+/// What it is a test bed of: that a tick and a shader work out the same on every card and driver. The card makes the
+/// last step of the water again from what was before it, bit for bit, and asks for the land and for the noise of 64
+/// places once more in floats. The pass `verdict` says what differs and by how much ([Verdict]), and a capture tells
+/// it. The ticks hold themselves to that no water and no soil is ever lost, and to a second, plain way for a row of
+/// each step: `health` has the first fault.
+///
+/// The dial is `turn(pace)`: 64 is a step of the water in each tick, and 16 at rest. A step of the 16,384 cells takes
+/// about 40 us with twelve threads of a Steam Machine, so what gives in is the tick, at about 400 steps, and at 150 on
+/// one core. The picture goes on at its own pace then. `spoil(what)` breaks one thing, to see it found, and `show`,
+/// `draw_graph` and `recent` say what goes on. None of them is a part of `digest`.
 module Wilds
 import BlueNoise
-import Cellular
 import Flows
+import Gamepads
+import Histories
+import Land
 import Lattices
 import Noise
-import Octaves
 import Pcg32
 import Perlin
-import Random
+import Probes
+import Rivers
 import Simplex
+import Cellular
 import Weights
 
-// The map is so many paces wide and high, and its hills are so many wide.
-const wide = 32
-const hill = 8
+const across = Rivers.across
+const last = across - 1
+const highest = Rivers.highest
+const deepest = Rivers.deepest
+// A hill is so many cells wide.
+const hill = across / Land.cells
 const most_trees = 640
-const most_leaves = 96
+const most_leaves = 128
 const most_chests = 24
+const most_clouds = 24
+const most_probes = 64
+// So many steps can a tick make at most, 64 times as much for [turn].
+const most_steps = 4096
 
-struct Tree { at: fixed64x2 = (0, 0) size: fixed64 in 0..=1 = 0 is_pine: bool = false }
-struct Leaf { at: fixed64x2 = (0, 0) }
+/// What the picture shows of the map instead of its colours. From `value` on it is a kind of noise, by [Probes.names].
+export enum View: u32 {
+  land = 0
+  water = 1      /// How much water lies in a cell, with fourth-root shading up to one hill.
+  flow = 2       /// Where it goes: the hue is the direction, the light how much.
+  soil = 3       /// Red where soil was taken since the beginning, blue where it was left.
+  slope = 4      /// How steep the ground is.
+  changed = 5    /// What the last step changed: red has less water, blue more.
+  card = 6       /// Red where the card disagrees. The bright row is the one the tick checked twice.
+  grid = 7       /// The cells, with the water in blue.
+  value = 8
+  perlin = 9
+  simplex = 10
+  cells = 11
+  borders = 12
+  ridges = 13
+  billows = 14
+  terraces = 15
+}
+
+/// What a tick can find wrong.
+export enum Fault: u32 {
+  none = 0
+  /// The water of the cells, the clouds and the sky does not add up to what there was. [Health.place] is 0.
+  water = 1
+  soil = 2       /// The same of the soil and what was dug.
+  row = 3        /// The plain way comes to another cell. The place is its number, a row behind the other.
+  chests = 4     /// More or fewer chests than were put there and found.
+}
+/// The first fault of a run, and how many there were. All zeros are a sound world.
+export struct Health {
+  faults: u32 = 0
+  first: Fault = .none
+  tick: u32 = 0
+  place: i32 = 0
+  expected: i64 = 0
+  found: i64 = 0
+}
+
+/// What [spoil] can break.
+export enum Spoil: u32 {
+  nothing = 0
+  water = 1      /// A cell gets water from nowhere. The tick and the card see it.
+  soil = 2       /// A cell loses soil.
+  before = 3     /// What the tick kept of the state before its last step. Only the card can see it.
+  probe = 4      /// A product is off by the least bit. Only the card can see it.
+  made = 5       /// The land that the seed made is off in a cell. Only the card can see it, when its row comes.
+}
+
+export struct Tree {
+  at: fixed64x2 = (0, 0) size: fixed64 in 0..=1 = 0 grown: fixed64 in 0..=1 = 0 is_pine: bool = false
+}
+export struct Leaf { at: fixed64x2 = (0, 0) }
+export struct Cloud { at: fixed64x2 = (0, 0) load: i32 in 0..=most_load = 0 }
+export struct Probe { at: fixed64x2 in -across..=across = (0, 0) is: fixed64 = 0 cell: u32 = 0 product: fixed64 = 0 }
 
 // What a chest holds, seldom something good.
-enum Find { nothing copper silver gold }
-struct Chest { at: fixed64x2 = (0, 0) holds: Find = .nothing }
+export enum Find { nothing copper silver gold }
+export struct Chest { at: fixed64x2 = (0, 0) holds: Find = .nothing }
 
-random land timeless
+export struct Boat {
+  at: fixed64x2 = (0, 0)
+  way: fixed64x2 = (0, 0)
+  heading: fixed64x2 = (0, 1)
+  blocked: u32 = 0     // consecutive pushes that moved it less than 0.01 cell
+  seeking: u32 = 0     // consecutive ticks under its own helm without a find
+  rests: u32 = 0       // ticks until its crew does something again
+}
 
-state {
+// What somebody asks of the land. The next step does it, so that the card can make that step again.
+export enum Order { nothing rain dig dam }
+
+/// What a tick was like. The graph draws the last 256 of them.
+export struct Moment {
+  wet: i32 = 0       /// Cells of the land with a brook, a pond or a flood on them,
+  moving: i32 = 0    /// cells whose water the last step changed,
+  aloft: i32 = 0     /// what the clouds carry, in 1/65536 of a hill,
+  speed: i32 = 0     /// and how fast the boat goes, in 1/65536 of a cell a tick.
+}
+
+random draws timeless
+
+export state {
   seed: u32 = 0
+  ticks: u32 = 0
+  steps: u32 = 0
+  pace: u32 in 0..=64 * most_steps = 16
+  credit: u32 in 0..64 = 0
+  made: [[i32 in -highest..=highest; across]; across]
+  ground: [[i32 in -highest..=highest; across]; across]
+  water: [[i32 in 0..=deepest; across]; across]
+  was_ground: [[i32 in -highest..=highest; across]; across]
+  was_water: [[i32 in 0..=deepest; across]; across]
+  sky: i64 = 0           /// Water that is in the air and in no cloud. Rain that somebody asks for can borrow from it.
+  sack: i64 = 0          /// Soil that was dug, or lent to a dam.
+  all_water: i64 = 0
+  all_soil: i64 = 0
+  clouds: [Cloud; most_clouds]
   trees: [Tree; most_trees]
   tree_count: u32 in 0..=most_trees = 0
   leaves: [Leaf; most_leaves]
   chests: [Chest; most_chests]
+  put: u32 = 0           /// Chests that were put on the land,
+  finds: [u32; 4]        /// and those that the boat found, by what they held. The first are empty draws.
+  boat: Boat = Boat()
+  idle: u32 = 600        /// Ticks since somebody last steered.
+  order: Order = .nothing
+  order_at: i32x2 = (0, 0)
+  probes: [Probe; most_probes]
   luck: [Pcg32.Stream; 1]
-  finds: [u32; 4]
+  row: i32 in 0..across = 0      /// The row that the last tick with a step made twice.
+  pending: [bool; 6]
+  health: Health = Health()
+  view: View = .land
+  graph: bool = false            /// Whether the last 256 ticks stand over the small pictures.
+  recent: Histories.History(Moment, 256)
 }
 
-// The grid of the hills. Its mask is that of the four hills that the map is wide, so the map has no edge.
-positional fn ground(seed: u32) -> Lattices.Lattice {
-  return Lattices.Lattice(seed = seed, x = wide / hill - 1, y = wide / hill - 1)
-}
+// ---- Places
 
-// The noises that make the height of the land: two that bend it, hills and ranges. Each has a grid of its own, and its
-// name says where the cells of that begin in [easts] and [norths].
-const bend_x = 0
-const bend_y = cells * cells
-const hills = 2 * cells * cells
-const ranges = hills + before(cells << hill_octaves)
-const all_cells = ranges + before(cells << range_octaves)
-
-const cells = wide / hill
-const hill_octaves = 5
-const range_octaves = 4
-// How many cells all octaves have before one of [across] cells in a row, each with four times as many as the last one.
-positional fn before(across: i32 in cells..=cells << hill_octaves) -> i32 in 0..=6000 {
-  return clamp((across * across - cells * cells) / 3)
-}
-
-positional fn grid_of(on: Lattices.Lattice, part: i32) -> Lattices.Lattice {
-  if part == hills { return on }
-  return Lattices.beside(of = on, k = if part == bend_x then 1 else if part == bend_y then 2 else 7)
-}
-
-// How high the land is at a place in hills: below 0 lies water. [of] is Perlin noise: a tick works out the grids where
-// it asks, and the picture has them in [easts] and [norths].
-positional fn height_by(
-  on: Lattices.Lattice,
-  at: Tx2,
-  of: fn(part: i32 in 0..all_cells, grid: Lattices.Lattice, at: Tx2) -> T,
-) -> T where T in fixed64, float32 {
-  let x = of(part = bend_x, grid = grid_of(on, bend_x), at = at)
-  let y = of(part = bend_y, grid = grid_of(on, bend_y), at = at)
-  let bent = (at.x + x * (T(1) / 4), at.y + y * (T(1) / 4))
-  let low = Octaves.sum(
-    on = on,
-    cell = (0, 0),
-    at = bent,
-    count = hill_octaves,
-    gain = T(1) / 2,
-    of = (grid, _, p) { of(part = hills, grid = grid, at = p) },
-  )
-  let crests = Octaves.sum(
-    on = grid_of(on, ranges),
-    cell = (0, 0),
-    at = bent,
-    count = range_octaves,
-    gain = T(1) / 2,
-    of = (grid, _, p) { Octaves.ridge(of(part = ranges, grid = grid, at = p)) },
-  )
-  return low + (crests - T(5) / 8) / 2
-}
-positional fn height(on: Lattices.Lattice, at: fixed64x2) -> fixed64 {
-  return height_by(on, at, (_, grid, p) { Perlin.value(on = grid, cell = (0, 0), at = p) })
-}
-
-// How much of the ground is wooded, `0..1`: the drier hills have clearings, and neither shores nor peaks have trees.
-positional fn cover(on: Lattices.Lattice, at: fixed64x2) -> fixed64 in 0..=1 {
-  let high = height(on, at)
-  if high < 0.02 or high > 0.42 { return 0 }
-  let damp = Noise.value(on = Lattices.beside(of = on, k = 9), cell = (0, 0), at = at * 2)
-  return clamp(damp * 1.5 + 0.5)
-}
+const most_load = 1 << 21
+const float_unit = 1.0 / 65536
+const no_cell: u32 = 0xFFFFFFFF
 
 // Back onto the map from beyond its edge.
 positional fn around(x: fixed64) -> fixed64 {
-  return if x < 0 then x + wide else if x >= wide then x - wide else x
+  return if x < 0 then x + across else if x >= across then x - across else x
+}
+positional fn around2(at: fixed64x2) -> fixed64x2 { return (around(at.x), around(at.y)) }
+positional fn cell_of(x: fixed64) -> i32 in 0..across { return Lattices.whole(x) & last }
+
+// The shorter way from one place to another over the edges.
+positional fn shorter(x: fixed64) -> fixed64 {
+  return if x > across / 2 then x - across else if x < -across / 2 then x + across else x
 }
 
-begin {
-  seed = random_at(land, 0)
-  luck[0] = Pcg32.stream(seed = random_at(land, 1), id = 1)
-  let on = ground(seed)
-  let woods = Lattices.Lattice(seed = seed, x = wide - 1, y = wide - 1)
-  BlueNoise.each(on = woods, low = (0, 0), high = (wide, wide), most = 1, see = (at, rank, word) {
-    if tree_count < most_trees and rank < cover(on, at / hill) {
+// ---- The beginning
+
+// Makes everything anew from a seed.
+fn make(own: &State, seed: u32) {
+  own.seed = seed
+  own.ticks = 0
+  own.steps = 0
+  own.credit = 0
+  own.idle = 600
+  own.row = 0
+  own.order_at = (0, 0)
+  own.sky = 0
+  own.sack = 0
+  own.health = Health()
+  for i in 0..6 { own.pending[i] = false }
+  own.recent.clear()
+  own.order = .nothing
+  own.put = 0
+  own.tree_count = 0
+  own.finds = 0
+  own.luck[0] = Pcg32.stream(seed = seed, id = 1)
+  let on = Land.ground(seed)
+  for y in 0..across {
+    for x in 0..across {
+      let high: i32 in -highest..=highest = made_height(on, x, y)
+      own.made[y][x] = high
+      own.ground[y][x] = high
+      own.water[y][x] = max(-high, 0)
+    }
+  }
+  own.was_ground = own.ground
+  own.was_water = own.water
+  own.all_water = Rivers.whole_water(own.water)
+  own.all_soil = Rivers.whole_ground(own.ground)
+  for i in 0..most_trees { own.trees[i] = Tree() }
+  let paces = across / 4
+  let woods = Lattices.Lattice(seed = seed, x = paces - 1, y = paces - 1)
+  BlueNoise.each(on = woods, low = (0, 0), high = (paces, paces), most = 1, see = (at, rank, word) {
+    if own.tree_count < most_trees and rank < Land.cover(on, at * 4 / hill) {
       let parts: fixed64x2 = Lattices.fractions2(word)
-      trees[tree_count] = Tree(at = at, size = clamp(0.4 + parts.x * 0.6), is_pine = height(on, at / hill) > 0.2)
-      tree_count += 1
+      let grown: fixed64 in 0..=1 = clamp(0.4 + parts.x * 0.6)
+      own.trees[own.tree_count] = Tree(
+        at = at * 4,
+        size = grown,
+        grown = grown,
+        is_pine = Land.height(on, at * 4 / hill) > 0.2,
+      )
+      own.tree_count += 1
     }
   })
-  for i in 0..most_leaves {
-    let (x, y) = (luck[0].next_fraction(), luck[0].next_fraction())
-    leaves[i].at = (x * wide, y * wide)
+  for i in 0..most_leaves { own.leaves[i].at = somewhere(&own) }
+  for i in 0..most_clouds { own.clouds[i] = Cloud(at = somewhere(&own)) }
+  for i in 0..most_chests { own.chests[i] = Chest() }
+  for i in 0..8 { hide(&own) }
+  // The boat starts where the sea is deepest.
+  own.boat = Boat()
+  var most: i32 = -1
+  for y in 0..across {
+    for x in 0..across {
+      if own.water[y][x] > most {
+        most = own.water[y][x]
+        own.boat.at = (fixed64(x) + 0.5, fixed64(y) + 0.5)
+      }
+    }
+  }
+  for i in 0..most_probes { probe(&own, i) }
+}
+
+example {
+  let own = stack(State)
+  own.credit = 63
+  own.idle = 0
+  own.row = last
+  own.order_at = (last, last)
+  own.view = .grid
+  own.pace = 1
+  own.again(who = 1, seed = 7) == 7
+  own.credit == 0 and own.idle == 600 and own.row == 0 and own.order_at == (0, 0)
+  own.view == .grid and own.pace == 1
+}
+
+// The height that the seed gives a cell, in 1/65536 of a hill.
+positional fn made_height(on: Lattices.Lattice, x: i32, y: i32) -> i32 in -highest..=highest {
+  return clamp(raw(Land.height(on, (fixed64(x) / hill, fixed64(y) / hill))))
+}
+
+positional fn somewhere(own: &State) -> fixed64x2 in 0..across {
+  let (x, y) = (own.luck[0].next_fraction(), own.luck[0].next_fraction())
+  return (x * across, y * across)
+}
+
+positional fn probe(own: &State, i: i32 in 0..most_probes) {
+  let at = somewhere(&own) - across / 2
+  own.probes[i] = Probe(
+    at = at,
+    is = Probes.value(probed_on(own.seed), u32(i & 7), at),
+    cell = probed_cell(own.seed, at),
+    product = at.x * at.y,
+  )
+}
+positional fn probed_cell(seed: u32, at: fixed64x2) -> u32 {
+  return Lattices.hash2(seed = seed, x = Lattices.whole(at.x), y = Lattices.whole(at.y))
+}
+positional fn probed_on(seed: u32) -> Lattices.Lattice { return Lattices.Lattice(seed = seed) }
+
+// Puts a chest somewhere, if one of the draws is not empty and there is room.
+positional fn hide(own: &State) {
+  let (one, two) = (own.luck[0].next(), own.luck[0].next())
+  let what = min(Weights.once(weights = [40, 35, 18, 7], draw = (one, two)) else 0, 3)
+  let at = somewhere(&own)
+  if what == 0 {
+    sat(own.finds[0] += 1)
+    return
+  }
+  for i in 0..most_chests {
+    if own.chests[i].holds != .nothing { continue }
+    own.chests[i] = Chest(at = at, holds = if what == 3 then .gold else if what == 2 then .silver else .copper)
+    wrap(own.put += 1)
+    return
   }
 }
+
+begin { make(own = &state, seed = random_at(draws, 0)) }
+
+// ---- One step of the land
+
+// A level dry bed for examples, in place of the island that begin made.
+positional fn flat(own: &State) {
+  for y in 0..across {
+    own.ground[y] = 0
+    own.water[y] = 0
+  }
+  own.was_ground = own.ground
+  own.was_water = own.water
+  own.made = own.ground
+  own.all_water = 0
+  own.all_soil = 0
+  own.boat = Boat()
+}
+
+// Keep the surface at or below highest, so even the lowest bed can hold the water.
+// Each higher neighbour can add at most 1/8 of the head difference in water and
+// 1/128 of that in soil. Together the four cannot raise the surface past the limit.
+positional fn room(own: &State, x: i32 in 0..across, y: i32 in 0..across) -> i32 in 0..=deepest {
+  return max(0, highest - own.ground[y][x] - own.water[y][x])
+}
+
+example {
+  let own = stack(State)
+  flat(&own)
+  own.ground[last][last] = -highest
+  own.water[last][last] = deepest - 1
+  own.rain(who = 0, x = 0, y = 0)
+  obey(&own)
+  own.water[last][last] == deepest
+  wrap(Rivers.whole_water(own.water) + own.sky) == deepest - 1
+  own.dam(who = 1, x = last, y = last)
+  obey(&own)
+  own.ground[last][last] == -highest
+  wrap(Rivers.whole_ground(own.ground) + own.sack) == -highest
+}
+
+// What the air does before a step: it takes water up from one row, the clouds take that over the sea and let it fall over
+// the hills. In that row the land also rises or sinks a little towards where it was, or the rain would level it in time.
+positional fn weather(own: &State) {
+  let y = i32(own.steps & last)
+  for x in 0..across {
+    let up = min(own.water[y][x], 60)
+    own.water[y][x] = clamp(own.water[y][x] - up)
+    wrap(own.sky += up)
+    let rises = min(room(&own, x, y), (own.made[y][x] - own.ground[y][x]) >> 7)
+    own.ground[y][x] = clamp(own.ground[y][x] + rises)
+    wrap(own.sack -= rises)
+  }
+  for i in 0..most_clouds {
+    let cx = cell_of(own.clouds[i].at.x)
+    let cy = cell_of(own.clouds[i].at.y)
+    if own.ground[cy][cx] < 0 {
+      let takes: i32 in 0..=most_load = clamp(min(own.sky >> 6, most_load - own.clouds[i].load))
+      own.clouds[i].load = clamp(own.clouds[i].load + takes)
+      wrap(own.sky -= takes)
+      continue
+    }
+    for dy in -5..=5 {
+      for dx in -5..=5 {
+        if dx * dx + dy * dy > 27 { continue }
+        let (x, ry) = ((cx + dx) & last, (cy + dy) & last)
+        let falls = clamp(own.ground[ry][x] >> 12, 0, min(room(&own, x, ry), min(own.clouds[i].load, 12)))
+        own.water[ry][x] = clamp(own.water[ry][x] + falls)
+        own.clouds[i].load = clamp(own.clouds[i].load - falls)
+      }
+    }
+  }
+}
+
+// Does what somebody asked for.
+positional fn obey(own: &State) {
+  let (cx, cy) = (own.order_at.x & last, own.order_at.y & last)
+  match own.order {
+    nothing { }
+    rain {
+      for dy in -4..=4 {
+        for dx in -4..=4 {
+          if dx * dx + dy * dy > 17 { continue }
+          let (x, y) = ((cx + dx) & last, (cy + dy) & last)
+          let falls = min(room(&own, x, y), 700)
+          own.water[y][x] = clamp(own.water[y][x] + falls)
+          wrap(own.sky -= falls)
+        }
+      }
+    }
+    dig, dam {
+      let is_dam = own.order == .dam
+      for dy in -1..=1 {
+        for dx in -1..=1 {
+          let (x, y) = ((cx + dx) & last, (cy + dy) & last)
+          let much = if dx == 0 and dy == 0 then 7000 else if dx == 0 or dy == 0 then 3000 else 0
+          let is = own.ground[y][x]
+          let goes = if is_dam then min(room(&own, x, y), clamp(50000 - is, 0, much)) else -clamp(is - dug, 0, much)
+          own.ground[y][x] = clamp(is + goes)
+          wrap(own.sack -= goes)
+        }
+      }
+    }
+  }
+  own.order = .nothing
+}
+
+// Makes one step of the land.
+positional fn advance(own: &State) {
+  obey(&own)
+  weather(&own)
+  own.was_ground = own.ground
+  own.was_water = own.water
+  for y in 0..across {
+    Rivers.step(
+      ground = &own.ground[y],
+      water = &own.water[y],
+      y = y,
+      was_ground = own.was_ground,
+      was_water = own.was_water,
+    )
+  }
+  wrap(own.steps += 1)
+}
+
+positional fn note(own: &State, first: Fault, place: i32, expected: i64, found: i64) {
+  if expected == found { return }
+  if own.health.faults == 0 {
+    own.health = Health(faults = 0, first = first, tick = own.ticks, place = place, expected = expected, found = found)
+  }
+  sat(own.health.faults += 1)
+}
+
+// Holds the last step to what has to be so.
+positional fn judge(own: &State) {
+  var loads: i64 = own.sky
+  for i in 0..most_clouds { wrap(loads += own.clouds[i].load) }
+  note(&own, .water, 0, own.all_water, wrap(Rivers.whole_water(own.water) + loads))
+  note(&own, .soil, 0, own.all_soil, wrap(Rivers.whole_ground(own.ground) + own.sack))
+  // Count checks, since a tick can advance by a whole multiple of the number of rows.
+  own.row = (own.row + 37) & last
+  if let it = Rivers.differs(
+    y = own.row,
+    ground = own.ground,
+    water = own.water,
+    was_ground = own.was_ground,
+    was_water = own.was_water,
+  ) {
+    let is_water = it.plain.water != it.made.water
+    note(
+      &own,
+      .row,
+      own.row * across + (it.x & last),
+      if is_water then it.plain.water else it.plain.ground,
+      if is_water then it.made.water else it.made.ground,
+    )
+  }
+}
+
+example {
+  let own = stack(State)
+  flat(&own)
+  own.steps = most_steps
+  judge(&own)
+  own.steps = most_steps * 2
+  own.water[74][0] = 1
+  own.all_water = 1
+  judge(&own)
+  own.health.first == .row and own.health.place == 74 * across
+}
+
+// ---- The boat
+
+positional fn ground_at(own: &State, at: fixed64x2) -> i32 { return own.ground[cell_of(at.y)][cell_of(at.x)] }
+
+// So much water carries it.
+const draught = 500
+// So deep it digs.
+const dug = -6000
+
+positional fn floats(own: &State, at: fixed64x2) -> bool { return own.water[cell_of(at.y)][cell_of(at.x)] >= draught }
+
+// Where the water of a cell goes, in cells a step.
+positional fn current(own: &State, x: i32 in 0..across, y: i32 in 0..across) -> fixed64x2 in -0.5..=0.5 {
+  let wet = own.water[y][x]
+  if wet < 16 { return (0, 0) }
+  let to_east = goes(&own, x, y, (x + 1) & last, y) - goes(&own, x, y, (x + last) & last, y)
+  let to_north = goes(&own, x, y, x, (y + 1) & last) - goes(&own, x, y, x, (y + last) & last)
+  return (clamp(fixed64(to_east) / wet / 2), clamp(fixed64(to_north) / wet / 2))
+}
+positional fn goes(
+  own: &State,
+  x: i32 in 0..across,
+  y: i32 in 0..across,
+  tx: i32 in 0..across,
+  ty: i32 in 0..across,
+) -> i32 in -deepest / 4..=deepest / 4 {
+  let wet = own.water[y][x]
+  let to = own.water[ty][tx]
+  let top = clamp(own.ground[y][x] + wet, -highest, highest + deepest)
+  let to_top = clamp(own.ground[ty][tx] + to, -highest, highest + deepest)
+  return Rivers.flow(top = top, water = wet, to_top = to_top, to_water = to)
+}
+
+// The way to the nearest chest, or none if there is no chest.
+positional fn to_chest(own: &State) -> fixed64x2? {
+  var least: fixed64 = across * across
+  var way: fixed64x2? = none
+  for i in 0..most_chests {
+    if own.chests[i].holds == .nothing { continue }
+    let to = own.chests[i].at - own.boat.at
+    let short: fixed64x2 = (shorter(to.x), shorter(to.y))
+    let far = short.x * short.x + short.y * short.y
+    if far < least {
+      least = far
+      way = short
+    }
+  }
+  return way
+}
+
+// Steers the boat of nobody: towards the nearest chest, with a canal where no water goes, and with rain where it lies dry.
+positional fn sail(own: &State) -> fixed64x2 in -1..=1 {
+  let way = to_chest(&own) else {
+    own.boat.seeking = 0
+    return (0, 0)
+  }
+  sat(own.boat.seeking += 1)
+  let far = sqrt(way.x * way.x + way.y * way.y)
+  if far < 0.01 { return (0, 0) }
+  let push: fixed64x2 in -1..=1 = (clamp(way.x / far), clamp(way.y / far))
+  if own.boat.seeking > patience { return push }
+  own.boat.rests = sat(own.boat.rests - 1)
+  if own.boat.rests == 0 and own.order == .nothing {
+    if not floats(&own, own.boat.at) {
+      ask_for(&own, .rain, own.boat.at)
+      own.boat.rests = 40
+    } else if own.boat.blocked > 20 {
+      // It slides along the shore as far as that goes, so what stops it is the next cell in one of both directions. It digs
+      // the one that lies higher.
+      let east = (own.boat.at.x + (if push.x < 0 then -1 else 1), own.boat.at.y)
+      let north = (own.boat.at.x, own.boat.at.y + (if push.y < 0 then -1 else 1))
+      let is_east = if abs(push.x) < 0.3 then false
+          else if abs(push.y) < 0.3 then true
+          else ground_at(&own, east) > ground_at(&own, north)
+      let next = if is_east then east else north
+      // Where it is dug and still dry, no water finds its way in.
+      ask_for(&own, if ground_at(&own, next) <= dug then .rain else .dig, next)
+      own.boat.rests = 6
+    }
+  }
+  return push
+}
+
+positional fn ask_for(own: &State, order: Order, at: fixed64x2) {
+  let place = around2(at)
+  own.order = order
+  own.order_at = (cell_of(place.x), cell_of(place.y))
+}
+
+// Even a boat sliding along the same bank can keep clearing blocked. After
+// twenty seconds without a find the crew carries it straight to the nearest
+// chest. It walks faster than any chest drifts, even across a corner.
+const patience = 1200
+
+positional fn move(own: &State, push: fixed64x2 in -1..=1) {
+  let drift = current(&own, cell_of(own.boat.at.x), cell_of(own.boat.at.y))
+  own.boat.way = clamp(own.boat.way * 0.95 + push * 0.006 + drift * 0.01, -0.3, 0.3)
+  if push != (0, 0) {
+    own.boat.heading = own.boat.heading * 0.9 + push * 0.1
+  }
+  let was = own.boat.at
+  let next = around2(was + own.boat.way)
+  if own.boat.seeking > patience {
+    own.boat.way = push * 0.1
+    own.boat.at = around2(was + own.boat.way)
+  } else {
+    // Each of both directions for itself, so that it slides along a shore.
+    if floats(&own, (next.x, was.y)) or not floats(&own, was) { own.boat.at.x = next.x } else { own.boat.way.x = 0 }
+    if floats(&own, (own.boat.at.x, next.y)) or not floats(&own, was) {
+      own.boat.at.y = next.y
+    } else {
+      own.boat.way.y = 0
+    }
+  }
+  let went = abs(shorter(own.boat.at.x - was.x)) + abs(shorter(own.boat.at.y - was.y))
+  own.boat.blocked = if went < 0.01 and push != (0, 0) then sat(own.boat.blocked + 1) else 0
+  if not floats(&own, own.boat.at) { own.boat.way = own.boat.way * 0.5 }
+  for i in 0..most_chests {
+    if own.chests[i].holds == .nothing { continue }
+    let to = own.chests[i].at - own.boat.at
+    if abs(shorter(to.x)) > 1.6 or abs(shorter(to.y)) > 1.6 { continue }
+    let what = match own.chests[i].holds { nothing { 0 } copper { 1 } silver { 2 } gold { 3 } }
+    own.boat.seeking = 0
+    sat(own.finds[what] += 1)
+    own.chests[i].holds = .nothing
+  }
+}
+
+// Surrounded by dry dams with the water stopped and a player order waiting.
+example {
+  let own = stack(State)
+  flat(&own)
+  own.pace = 0
+  own.water[0][0] = draught
+  for i in 0..most_chests { own.chests[i] = Chest() }
+  own.chests[0] = Chest(at = (124, 124), holds = .gold)
+  own.dam(who = 0, x = last, y = last)
+  obey(&own)
+  own.dig(who = 1, x = 4, y = 4)
+  for i in 0..patience + 80 {
+    let push = sail(&own)
+    move(&own, push)
+    if i == patience - 1 { own.boat.blocked > 1000 }
+  }
+  own.finds[3] == 1 and own.order == .dig
+}
+
+// ---- The tick
+
+// One order may wait for the next step. A held button repeats when there is room.
+// A tap counts even if released between ticks. Dam wins over dig, dig over rain.
+positional fn steer(own: &State, pad: Gamepads.Gamepad) {
+  let buttons = pad.buttons | pad.pressed
+  let action: Order = if buttons & .north != .none then .dam
+      else if buttons & .east != .none then .dig
+      else if buttons & .south != .none then .rain
+      else .nothing
+  own.idle = if pad.push != (0, 0) or action != .nothing then 0 else sat(own.idle + 1)
+  if action != .nothing and own.order == .nothing {
+    ask_for(&own, action, if action == .rain then own.boat.at else own.boat.at + own.boat.heading * 1.4)
+  }
+}
+
+example {
+  let own = stack(State)
+  flat(&own)
+  own.pace = 0
+  steer(&own, Gamepads.Gamepad(pressed = .west))
+  own.idle == 601
+  steer(&own, Gamepads.Gamepad(pressed = .south))
+  own.order == .rain
+  steer(&own, Gamepads.Gamepad(buttons = .north))
+  own.idle == 0 and own.order == .rain
+  obey(&own)
+  own.water[last][last] == 700
+  obey(&own)
+  own.water[last][last] == 700
+  own.dam(who = 1, x = 0, y = last)
+  not own.dig(who = 0, x = last, y = 0)
+  obey(&own)
+  own.ground[last][0] == 7000 and own.ground[0][0] == 3000
+}
+
+input helm: Gamepads.Gamepad
 
 tick {
-  // The wind goes around the hills of a noise of its own.
-  let wind = Lattices.beside(of = ground(seed), k = 11)
-  for i in 0..most_leaves {
-    let at = leaves[i].at
-    let way = Flows.curl(on = wind, cell = (0, 0), at = at / hill, of = Simplex.value_and_gradient)
-    leaves[i].at = (around(at.x + way.x * 0.02), around(at.y + way.y * 0.02))
+  wrap(ticks += 1)
+  let on = Land.ground(seed)
+  if Gamepads.is_pressed(gamepad = helm, some = .west) { view = View((u32(view) + 1) & 15) }
+  steer(&state, helm)
+
+  // The land.
+  let owed = credit + pace
+  credit = owed & 63
+  let count = owed >> 6
+  for _ in 0..count bound most_steps {
+    advance(&state)
   }
-  // Once in 512 ticks a chest appears where another one was.
-  if luck[0].next_below(512) == 0 {
-    let nth = luck[0].next_below(most_chests)
-    let (one, two) = (luck[0].next(), luck[0].next())
-    let what = min(Weights.once(weights = [60, 25, 12, 3], draw = (one, two)) else 0, 3)
-    let (x, y) = (luck[0].next_fraction(), luck[0].next_fraction())
-    chests[nth] = Chest(
-      at = (x * wide, y * wide),
-      holds = if what == 3 then .gold else if what == 2 then .silver else .copper,
-    )
-    finds[what] = sat(finds[what] + 1)
+  let broken = break_step(&state)
+  if broken or count != 0 { judge(&state) }
+
+  // Whatever drifts on it, or over it.
+  if pace != 0 {
+    let wind = Lattices.beside(of = on, k = 11)
+    for i in 0..most_clouds {
+      let at = clouds[i].at
+      let way = Flows.curl(on = wind, cell = (0, 0), at = at / hill, of = Simplex.value_and_gradient)
+      clouds[i].at = (around(at.x + clamp(way.x * 0.05 + 0.03, -1, 1)), around(at.y + clamp(way.y * 0.05, -1, 1)))
+    }
+    for i in 0..most_leaves {
+      let at = leaves[i].at
+      let x = cell_of(at.x)
+      let y = cell_of(at.y)
+      let stream = current(&state, x, y)
+      let way = if ground[y][x] > 0 and water[y][x] > 100 then stream * 0.25
+          else Flows.curl(on = wind, cell = (0, 0), at = at / hill, of = Simplex.value_and_gradient) * 0.04
+      leaves[i].at = (around(at.x + clamp(way.x, -1, 1)), around(at.y + clamp(way.y, -1, 1)))
+    }
+    for i in 0..most_chests {
+      let at = chests[i].at
+      let stream = current(&state, cell_of(at.x), cell_of(at.y))
+      chests[i].at = (around(at.x + stream.x * 0.05), around(at.y + stream.y * 0.05))
+    }
+    // A tree that stands in deep water shrinks, and grows again when that is gone.
+    let i = ticks % most_trees
+    let wet = water[cell_of(trees[i].at.y)][cell_of(trees[i].at.x)]
+    trees[i].size = clamp(trees[i].size + (if wet > 1500 then -0.2 else 0.05), 0, trees[i].grown)
+    if luck[0].next_below(256) == 0 { hide(&state) }
   }
+  var push: fixed64x2 in -1..=1 = (helm.push.x, -helm.push.y)
+  if idle >= 600 { push = sail(&state) } else { boat.seeking = 0 }
+  move(&state, push)
+  for i in 0..8 { probe(&state, i32((ticks & 7) * 8) + i) }
+
+  break_picture(&state)
+  var moment = Moment(speed = clamp(raw(abs(boat.way.x) + abs(boat.way.y))))
+  for i in 0..most_clouds { moment.aloft = sat(moment.aloft + clouds[i].load) }
+  if count == 0 {
+    // Without a step the land is as it was.
+    if let before = recent.last(back = 0) {
+      moment.wet = before.wet
+      moment.moving = before.moving
+    }
+  } else {
+    for y in 0..across {
+      let on_land: i32 = sum(for x in 0..across { if ground[y][x] > 0 and water[y][x] > 100 then 1 else 0 })
+      let moving: i32 = sum(for x in 0..across { if water[y][x] != was_water[y][x] then 1 else 0 })
+      moment.wet = sat(moment.wet + on_land)
+      moment.moving = sat(moment.moving + moving)
+    }
+  }
+  recent.add(tick = ticks, entry = moment)
+
+  let there: u32 = sum(for one in chests { if one.holds == .nothing then 0 else 1 })
+  note(&state, .chests, 0, put, i64(there) + finds[1] + finds[2] + finds[3])
 }
 
-// ---- The grids of the picture
+// ---- What somebody can do to it
 
-// Which way the corners of each cell of the land go. That hangs on the seed alone, and each pixel asks for 22 cells.
-pass easts: compute(all_cells) {
+/// How fast the water goes: 64 is a step in each tick, 0 stops the land and the weather, and 262,144 is the most. The
+/// answer is what was set before.
+export fn turn(own: &State, who: asker in 0..2, pace: u32 in 0..=64 * most_steps) -> u32 {
+  let was = own.pace
+  own.pace = pace
+  return was
+}
+
+/// Shows the map in another way.
+export fn show(own: &State, who: asker in 0..2, view: View) -> View {
+  own.view = view
+  return view
+}
+
+/// Draws the last 256 ticks over the small pictures: blue is [Moment.wet], white [Moment.aloft], green [Moment.moving]
+/// and red [Moment.speed], each as high as the most of it, which a capture tells as `Wilds.mosts`.
+export fn draw_graph(own: &State, who: asker in 0..2, on: bool) -> bool {
+  own.graph = on
+  return on
+}
+
+/// Begins anew with another seed. The dial and the view stay.
+export fn again(own: &State, who: asker in 0..2, seed: u32) -> u32 {
+  make(own = &own, seed = seed)
+  return seed
+}
+
+/// Has a shower come down at a cell, or a canal or a dam be made there, with the next step.
+export fn rain(own: &State, who: asker in 0..2, x: i32 in 0..across, y: i32 in 0..across) -> bool {
+  return asked(&own, .rain, x, y)
+}
+export fn dig(own: &State, who: asker in 0..2, x: i32 in 0..across, y: i32 in 0..across) -> bool {
+  return asked(&own, .dig, x, y)
+}
+export fn dam(own: &State, who: asker in 0..2, x: i32 in 0..across, y: i32 in 0..across) -> bool {
+  return asked(&own, .dam, x, y)
+}
+positional fn asked(own: &State, order: Order, x: i32, y: i32) -> bool {
+  if own.order != .nothing { return false }
+  own.order = order
+  own.order_at = (x, y)
+  return true
+}
+
+/// Breaks one thing, to see that it is found and by whom.
+export fn spoil(own: &State, who: asker in 0..2, what: Spoil) -> Spoil {
+  if what != .nothing { own.pending[u32(what)] = true }
+  return what
+}
+
+// Questions come before the tick. Spoil its result, after even the last of many
+// steps and the probe refresh, so a capture of this tick sees the fault.
+positional fn break_step(own: &State) -> bool {
+  let (x, y) = (i32(own.ticks & last), i32((own.ticks >> 3) & last))
+  let wet = own.pending[u32(Spoil.water)]
+  let soil = own.pending[u32(Spoil.soil)]
+  if wet { own.water[y][x] = if own.water[y][x] == deepest then deepest - 1 else clamp(own.water[y][x] + 1) }
+  if soil { own.ground[y][x] = if own.ground[y][x] == -highest then 1 - highest else clamp(own.ground[y][x] - 1) }
+  return wet or soil
+}
+
+positional fn break_picture(own: &State) {
+  let x = i32(own.ticks & last)
+  let y = i32(own.ticks & 15) * rows_made
+  if own.pending[u32(Spoil.before)] {
+    own.was_water[y][x] = if own.was_water[y][x] > deepest - 8 then deepest - 8 else clamp(own.was_water[y][x] + 8)
+  }
+  if own.pending[u32(Spoil.probe)] {
+    let i = own.ticks & 63
+    own.probes[i].product = from_raw(raw(own.probes[i].product) ^ 1)
+  }
+  if own.pending[u32(Spoil.made)] { own.made[y][x] = clamp(own.made[y][x] + 2000) }
+  for i in 0..6 { own.pending[i] = false }
+}
+
+example {
+  let own = stack(State)
+  flat(&own)
+  own.spoil(who = 0, what = .before) == .before
+  own.spoil(who = 1, what = .made) == .made
+  advance(&own)
+  own.ticks = 15
+  break_picture(&own)
+  own.was_water[120][15] == 8 and own.made[120][15] == 2000
+  break_picture(&own)
+  own.was_water[120][15] == 8 and own.made[120][15] == 2000
+}
+
+/// The digest of the simulation, excluding pictures, history and checks.
+export fn digest(own: &State, who: asker in 0..2) -> u64 {
+  var all = hash(own.seed)
+  all = hash(own.ticks, hash(own.steps, hash(own.pace, hash(own.credit, all))))
+  for y in 0..across {
+    for x in 0..across {
+      all = hash(own.made[y][x], all)
+      all = hash(own.ground[y][x], all)
+      all = hash(own.water[y][x], all)
+    }
+  }
+  all = hash(own.sky, hash(own.sack, all))
+  for i in 0..most_clouds { all = hash(own.clouds[i], all) }
+  all = hash(own.tree_count, all)
+  for i in 0..most_trees { all = hash(own.trees[i], all) }
+  for i in 0..most_leaves { all = hash(own.leaves[i], all) }
+  all = hash(own.put, all)
+  for i in 0..4 { all = hash(own.finds[i], all) }
+  for i in 0..most_chests { all = hash(own.chests[i], all) }
+  all = hash(own.idle, all)
+  all = hash(own.boat, all)
+  all = hash(own.luck[0], all)
+  for i in 0..6 { all = hash(own.pending[i], all) }
+  all = hash(own.order, all)
+  return if own.order == .nothing then all else hash(own.order_at, all)
+}
+
+example {
+  let own = stack(State)
+  let before = own.digest(who = 0)
+  own.clouds[0].at.y += 1
+  own.digest(who = 1) != before
+  own.clouds[0].at.y -= 1
+  own.digest(who = 0) == before
+  own.rain(who = 1, x = 0, y = 0)
+  own.digest(who = 0) != before
+}
+
+// Whatever somebody does to any land, nothing is lost, and what is broken is found: [Spoil.before], the probes and the
+// land of the seed by the card alone. No view changes the digest.
+example {
+  let own = stack(State)
+  for v in 0..across {
+    for u in 0..across {
+      let word = Lattices.hash2(seed = 7, x = u, y = v)
+      own.ground[v][u] = i32(word & 0xFFFF) - 32768
+      own.made[v][u] = own.ground[v][u]
+      own.water[v][u] = i32((word >> 16) & 0xFFF)
+    }
+  }
+  own.all_water = Rivers.whole_water(own.water)
+  own.all_soil = Rivers.whole_ground(own.ground)
+  for order in 0..3 {
+    let _ = if order == 0 then own.rain(who = 0, x = 3, y = 127)
+        else if order == 1 then own.dig(who = 0, x = 3, y = 127)
+        else own.dam(who = 0, x = 3, y = 127)
+    advance(&own)
+    judge(&own)
+  }
+  own.health == Health()
+  let was = own.digest(who = 0)
+  for look in 0..16 {
+    let _ = own.show(who = 0, view = View(u32(look)))
+    let _ = own.draw_graph(who = 0, on = true)
+    own.digest(who = 0) == was
+  }
+  let _ = own.spoil(who = 0, what = .water)
+  break_step(&own)
+  break_picture(&own)
+  judge(&own)
+  own.health.first == .water and own.health.expected + 1 == own.health.found
+  own.water[0][0] = clamp(own.water[0][0] - 1)
+  own.health = Health()
+  let _ = own.spoil(who = 0, what = .soil)
+  break_step(&own)
+  judge(&own)
+  own.health.first == .soil and own.health.expected - 1 == own.health.found
+}
+
+// ---- The card works it out again
+
+// Which way the corners of each cell of the noise go. That hangs on the seed alone, and each pixel asks for 22 cells.
+pass easts: compute(Land.all_cells) {
   kernel(i: element_index) -> float32x4 {
-    let cell = cell_of(ground(latest(seed)), i)
+    let cell = Land.cell_of(Land.ground(latest(seed)), i)
     return Perlin.ways_of(on = cell.on, x = cell.x, y = cell.y).easts
   }
 }
-pass norths: compute(all_cells) {
+pass norths: compute(Land.all_cells) {
   kernel(i: element_index) -> float32x4 {
-    let cell = cell_of(ground(latest(seed)), i)
+    let cell = Land.cell_of(Land.ground(latest(seed)), i)
     return Perlin.ways_of(on = cell.on, x = cell.x, y = cell.y).norths
   }
 }
 
-struct Cell { on: Lattices.Lattice x: i32 y: i32 }
-
-// The cell with number [i] in both of them.
-positional fn cell_of(on: Lattices.Lattice, i: i32 in 0..all_cells) -> Cell {
-  if i < bend_y { return cell_in(grid_of(on, bend_x), 0, i) }
-  if i < hills { return cell_in(grid_of(on, bend_y), 0, i - bend_y) }
-  let is_hill = i < ranges
-  let at = if is_hill then i - hills else i - ranges
-  var octave: u32 = 0
-  for k in 1..hill_octaves { if at >= before(cells << k) { octave = k } }
-  return cell_in(grid_of(on, if is_hill then hills else ranges), octave, at - before(cells << octave))
+// The last step of the water and the soil: what a cell has after it.
+pass again_made: compute(across * across) {
+  kernel(i: element_index) -> i32x2 {
+    let (x, y) = (i & last, (i >> 7) & last)
+    let own = latest(was_ground[y][x])
+    let wet = latest(was_water[y][x])
+    var soil = own
+    var left = wet
+    for side in 0..4 {
+      let nx = if side == 0 then (x + last) & last else if side == 1 then (x + 1) & last else x
+      let ny = if side == 2 then (y + last) & last else if side == 3 then (y + 1) & last else y
+      let to = latest(was_ground[ny][nx])
+      let to_wet = latest(was_water[ny][nx])
+      let gives = Rivers.flow(top = own + wet, water = wet, to_top = to + to_wet, to_water = to_wet)
+      left = wrap(left - gives)
+      soil = wrap(soil - Rivers.soil(flow = gives, ground = own, to_ground = to))
+    }
+    return (soil, left)
+  }
 }
-positional fn cell_in(on: Lattices.Lattice, octave: u32 in 0..hill_octaves, nth: i32) -> Cell {
-  let n = clamp(nth, 0, all_cells)
-  let across = cells << octave
-  return Cell(on = Lattices.octave(of = on, k = octave), x = n % across, y = n / across)
+
+// Count matches too. A row that never ran must not look like 128 matches.
+positional fn compare(cells: u32x4, x: u32, same_ground: bool, same_water: bool) -> u32x4 {
+  if same_ground and same_water { return (wrap(cells.x + 1), cells.y, cells.z, cells.w) }
+  return (
+    cells.x,
+    wrap(cells.y + 1),
+    min(cells.z, x),
+    cells.w | (if same_ground then 0 else 1) | (if same_water then 0 else 2)
+  )
 }
 
-// The height for the picture. [ways] gives an element of [easts] and of [norths], which only a stage can read.
-positional fn height_seen(
-  on: Lattices.Lattice,
-  at: float32x2,
-  ways: fn(n: i32 in 0..all_cells) -> Perlin.Ways,
-) -> float32 {
-  return height_by(on, at, (part, grid, p) {
-    let (x, y) = (Lattices.whole(p.x) & grid.x, Lattices.whole(p.y) & grid.y)
-    let across = clamp(grid.x + 1, cells, cells << hill_octaves)
-    let n = clamp(part + before(across) + y * across + x, 0, all_cells - 1)
-    Perlin.value_between(ways = ways(n = n), at = (Lattices.part(p.x), Lattices.part(p.y)))
-  })
+example {
+  let row: u32x4 = (0, 0, no_cell, 0)
+  let one = compare(row, 0, true, false)
+  one == (0, 1, 0, 2)
+  compare(compare(one, 1, true, true), last, false, true) == (1, 2, 0, 3)
+}
+
+pass rows: compute(across) {
+  kernel(y: element_index) -> u32x4 {
+    var row: u32x4 = (0, 0, no_cell, 0)
+    for x in 0..across {
+      let it = again_made[(y & last) * across + x]
+      row = compare(row, u32(x), it.x == latest(ground[y & last][x]), it.y == latest(water[y & last][x]))
+    }
+    return row
+  }
+}
+
+// Land error in 1/65536 of a hill. Eight rows per tick cover the map over 16 consecutive ticks.
+const rows_made = 8
+pass land_again: compute(rows_made * across) {
+  kernel(i: element_index) -> float32 {
+    let (x, y) = (i & last, i32(latest(ticks) & 15) * rows_made + i / across)
+    let high = Land.height_seen(
+      Land.ground(latest(seed)),
+      (float32(x) / hill, float32(y) / hill),
+      (n) { Perlin.Ways(easts = easts[n], norths = norths[n]) },
+    )
+    return abs(high * 65536 - float32(latest(made[y & last][x])))
+  }
+}
+
+// How far the noise of a probe is from what the tick had, in 1/65536, and whether the hash of its cell and the product of
+// its coordinates in fixed point are the same to the last bit.
+pass probes_again: compute(most_probes) {
+  kernel(i: element_index) -> float32x2 {
+    let it = latest(probes[i])
+    let value = Probes.value(probed_on(latest(seed)), u32(i & 7), (float32(it.at.x), float32(it.at.y)))
+    let product: fixed64 = it.at.x * it.at.y
+    let is_same = it.cell == probed_cell(latest(seed), it.at) and it.product == product
+    return (abs(value - float32(it.is)) * 65536, if is_same then 0 else 1)
+  }
+}
+
+/// What a capture tells of all that, as `Wilds.verdict` (`spec/console.md` §4).
+export enum Verdict: u32 {
+  tick = 0
+  cells = 1          /// How many comparisons the rows reported (expect 16,384),
+  cells_off = 2      /// how many of them differ from the step of the tick,
+  first_cell = 3     /// and the first of these, a row behind the other. Without any it is 4,294,967,295.
+  exact_off = 4      /// How many probes have another hash or another product.
+  first_exact = 5    /// First differing probe, or 4,294,967,295.
+  land_off = 6       /// How far the land of the picture is from that of the tick, at most, in 1/65536 of a hill,
+  land_cell = 7      /// and its map index (y * 128 + x), or 4,294,967,295 for zero error before rounding.
+  noise_off = 8      /// The same for each kind of noise, in the order of `Probes.names`: 8 numbers.
+  fields_off = 16    /// Across all mismatches, bit 0 means ground and bit 1 means water.
+}
+pass verdict: compute(17) {
+  kernel(i: element_index) -> u32 {
+    var count: u32 = 0
+    var first = no_cell
+    var worst: float32 = 0
+    if i == 0 { return latest(ticks) }
+    if i <= 3 or i == 16 {
+      var checked: u32 = 0
+      var fields: u32 = 0
+      for y in 0..across {
+        let row = rows[y]
+        checked = wrap(checked + row.x + row.y)
+        if row.y == 0 { continue }
+        if first == no_cell { first = wrap(u32(y * across) + row.z) }
+        count = wrap(count + row.y)
+        fields = fields | row.w
+      }
+      return if i == 1 then checked else if i == 2 then count else if i == 3 then first else fields
+    }
+    if i <= 5 {
+      for k in 0..most_probes {
+        if probes_again[k].y == 0 { continue }
+        if first == no_cell { first = u32(k) }
+        count = wrap(count + 1)
+      }
+      return if i == 4 then count else first
+    }
+    if i <= 7 {
+      for k in 0..rows_made * across {
+        if land_again[k] <= worst { continue }
+        worst = land_again[k]
+        first = (latest(ticks) & 15) * rows_made * across + u32(k)
+      }
+      return if i == 6 then u32(max(sat(round(worst)), 0)) else first
+    }
+    for k in 0..most_probes { if k & 7 == i - 8 { worst = max(worst, probes_again[k].x) } }
+    return u32(max(sat(round(worst)), 0))
+  }
 }
 
 // ---- The picture
 
-// The map fills the left three fifths, and eight small pictures stand beside it in two columns.
-const split = 0.2
+// The map is a square at the left, as high as the picture, and eight small pictures stand beside it in two columns.
+positional fn map_width(screen: float32x2) -> float32 { return min(2 * screen.y / screen.x, 1.6) }
 
+positional fn on_map(at: float32x2, screen: float32x2) -> float32x2 {
+  return (at.x / across * map_width(screen) - 1, at.y / across * 2 - 1)
+}
 positional fn hue(low: float32x3, high: float32x3, t: float32) -> float32x3 {
   return low + (high - low) * clamp(t, 0, 1)
 }
+// The colour that a direction has, all round the wheel.
+positional fn wheel(turns: float32) -> float32x3 {
+  let x = fract(turns) * 6
+  return (clamp(abs(x - 3) - 1, 0, 1), clamp(2 - abs(x - 2), 0, 1), clamp(2 - abs(x - 4), 0, 1))
+}
+// An amount up to 65536 as 0 to 1, so that a sixteenth of it still gives a half.
+positional fn strength(much: float32) -> float32 { return pow(clamp(much / 65536, 0, 1), 0.25) }
+positional fn far(v: float32x2) -> float32 { return sqrt(v.x * v.x + v.y * v.y) }
 
-// The colour of the map at a height, lit from the north west.
+// A cell as the shaders have it. Only a pass can read the state, so the functions below get a block that does.
+struct Place { ground: i32 water: i32 was_ground: i32 was_water: i32 made: i32 }
+
+// What lies at a place of the map, between the middles of the four cells around it.
+struct Here { moved: float32 water: float32 surface: float32 }
+positional fn here(at: float32x2, of: fn(x: i32 in 0..across, y: i32 in 0..across) -> Place) -> Here {
+  let x = Lattices.whole(at.x - 0.5) & last
+  let y = Lattices.whole(at.y - 0.5) & last
+  let (fx, fy) = (Lattices.part(at.x - 0.5), Lattices.part(at.y - 0.5))
+  var moved: float32 = 0
+  var wet: float32 = 0
+  var surface: float32 = 0
+  var weight: float32 = 0
+  for k in 0..4 {
+    let it = of(x = (x + (k & 1)) & last, y = (y + (k >> 1)) & last)
+    let share = (if k & 1 == 1 then fx else 1 - fx) * (if k >> 1 == 1 then fy else 1 - fy)
+    moved += share * float32(wrap(it.ground - it.made))
+    wet += share * float32(it.water)
+    if it.water > 400 {
+      surface += share * float32(wrap(it.ground + it.water))
+      weight += share
+    }
+  }
+  return Here(moved = moved / 65536, water = wet, surface = if weight > 0 then surface / weight / 65536 else -9)
+}
+
+// The map in its colours, lit from the north west.
 positional fn land_colour(
   on: Lattices.Lattice,
   at: float32x2,
-  ways: fn(n: i32 in 0..all_cells) -> Perlin.Ways,
+  ways: fn(n: i32 in 0..Land.all_cells) -> Perlin.Ways,
+  of: fn(x: i32 in 0..across, y: i32 in 0..across) -> Place,
 ) -> float32x3 {
-  let here = height_seen(on, at, ways)
-  if here < 0 { return hue((0.16, 0.45, 0.6), (0.03, 0.12, 0.3), -here * 4) }
-  let light = 1 + (here - height_seen(on, at + (0.012, -0.012), ways)) * 14
-  let green = hue((0.76, 0.7, 0.5), (0.25, 0.45, 0.2), here * 14)
-  let rock = hue(green, (0.45, 0.42, 0.4), (here - 0.32) * 8)
-  return hue(rock, (0.95, 0.97, 1), (here - 0.55) * 8) * clamp(light, 0.4, 1.5)
+  let it = here(at, of)
+  let beside = here(at + (0.4, -0.4), of)
+  let high = Land.height_seen(on, at / hill, ways) + it.moved
+  let light = 1 + (high - Land.height_seen(on, (at + (0.4, -0.4)) / hill, ways) - beside.moved) * 13
+  let green = hue((0.76, 0.7, 0.5), (0.25, 0.45, 0.2), high * 14)
+  let rock = hue(green, (0.45, 0.42, 0.4), (high - 0.32) * 8)
+  let snow = hue(rock, (0.95, 0.97, 1), (high - 0.55) * 8)
+  let raw_soil = hue(snow, (0.42, 0.28, 0.16), abs(it.moved) * 9)
+  let dry = raw_soil * clamp(light, 0.4, 1.5)
+  let depth = it.surface - high
+  let lake = hue((0.2, 0.52, 0.66), (0.03, 0.12, 0.3), depth * 4)
+  // Where little water goes it shines the more the more it is, and where it stands it hides the ground.
+  let brook = hue(dry, (0.25, 0.55, 0.75), (strength(it.water) - 0.14) * 4)
+  return hue(brook, lake, depth * 60)
+}
+
+// The map as a view shows it. The card's step is another one where [is_off], and [is_row] is the row that the tick made
+// twice.
+fn seen(
+  look: View,
+  on: Lattices.Lattice,
+  at: float32x2,
+  is_off: bool,
+  is_row: bool,
+  of: fn(x: i32 in 0..across, y: i32 in 0..across) -> Place,
+) -> float32x3 {
+  let (x, y) = (Lattices.whole(at.x) & last, Lattices.whole(at.y) & last)
+  let it = of(x = x, y = y)
+  let grey = float32x3(clamp(float32(it.ground) / 90000 + 0.35, 0.05, 0.8))
+  if look == .water { return hue(grey * 0.4, (0.2, 0.75, 1), strength(float32(it.water))) }
+  if look == .flow or look == .slope {
+    let west = of(x = (x + last) & last, y = y)
+    let east = of(x = (x + 1) & last, y = y)
+    let south = of(x = x, y = (y + last) & last)
+    let north = of(x = x, y = (y + 1) & last)
+    if look == .slope {
+      let up: float32x2 = (float32(wrap(east.ground - west.ground)), float32(wrap(north.ground - south.ground)))
+      return hue((0.05, 0.06, 0.1), (1, 0.8, 0.3), far(up) / 16000)
+    }
+    let way: float32x2 = (
+      float32(wrap(went(it, east) - went(it, west))),
+      float32(wrap(went(it, north) - went(it, south)))
+    )
+    return hue(grey * 0.25, wheel(angle_turns(way)), strength(far(way)) * 2.5)
+  }
+  if look == .soil {
+    let moved = float32(wrap(it.ground - it.made))
+    return hue(grey * 0.5, if moved < 0 then (1, 0.2, 0.1) else (0.2, 0.4, 1), strength(abs(moved)) * 1.5)
+  }
+  if look == .changed {
+    let more = float32(wrap(it.water - it.was_water))
+    return hue(grey * 0.3, if more < 0 then (1, 0.25, 0.1) else (0.2, 0.5, 1), strength(abs(more)) * 3)
+  }
+  if look == .card {
+    if is_off { return (1, 0.05, 0.05) }
+    let light: float32 = if is_row then 1.4 else 0.35
+    return grey * light
+  }
+  if look == .grid {
+    let edge = max(Lattices.part(at.x), Lattices.part(at.y))
+    let light: float32 = if edge > 0.88 then 0.55 else 1
+    return hue(grey, (0.15, 0.45, 0.8), strength(float32(it.water)) * 1.4) * light
+  }
+  return sample(on, (u32(look) - 8) & 7, at / 16)
+}
+// What went from one cell to another in the last step.
+positional fn went(from: Place, to: Place) -> i32 {
+  let top = clamp(from.was_ground + from.was_water, -highest, highest + deepest)
+  let to_top = clamp(to.was_ground + to.was_water, -highest, highest + deepest)
+  return Rivers.flow(
+    top = top,
+    water = clamp(from.was_water, 0, deepest),
+    to_top = to_top,
+    to_water = clamp(to.was_water, 0, deepest),
+  )
 }
 
 // What the small picture [nth] shows at a place in cells.
@@ -237,30 +1189,14 @@ positional fn sample(on: Lattices.Lattice, nth: u32, at: float32x2) -> float32x3
     return hue((0.95, 0.35, 0.08), (0.12, 0.1, 0.1), far * 12)
   }
   if nth == 5 {
-    let crest = Octaves.sum(
-      on = on,
-      cell = (0, 0),
-      at = at,
-      count = 5,
-      gain = 0.5,
-      of = (grid, base, p) { Octaves.ridge(Perlin.value(on = grid, cell = base, at = p)) },
-    )
+    let crest = Probes.value(on, 5, at)
     return hue((0.1, 0.1, 0.16), (0.9, 0.95, 1), crest * crest)
   }
   if nth == 6 {
-    let bent = Flows.bent(on = on, cell = (0, 0), at = at, by = 0.8, of = Simplex.value)
-    let cloud = Octaves.sum(
-      on = on,
-      cell = (0, 0),
-      at = bent,
-      count = 5,
-      gain = 0.5,
-      of = (grid, base, p) { Octaves.billow(Perlin.value(on = grid, cell = base, at = p)) },
-    )
+    let cloud = Probes.value(on, 6, at)
     return hue((0.2, 0.4, 0.75), (1, 1, 1), cloud * 2.2 - 0.1)
   }
-  let worn = Octaves.worn(on = on, cell = (0, 0), at = at, count = 6, gain = 0.5, of = Perlin.value_and_gradient)
-  return hue((0.3, 0.2, 0.12), (0.95, 0.85, 0.65), Octaves.terraced(height = worn * 1.2 + 0.5, count = 8))
+  return hue((0.3, 0.2, 0.12), (0.95, 0.85, 0.65), Probes.value(on, 7, at))
 }
 
 // The corner [i] of two triangles, (0, 1, 2) and (2, 1, 3), that make a square.
@@ -269,71 +1205,214 @@ positional fn right_up(i: i32) -> float32x2 {
   return (float32(nth & 1), float32(nth >> 1))
 }
 
-// A pass of its own, so that its shader does not carry the code of the small pictures: with that it took a quarter more.
+// A pass of its own, so that its shader does not carry the code of the small pictures and of the views.
 pass map: graphics(screen, clear = (0.05, 0.05, 0.06, 1)) {
   vertex(i: vertex_index) -> (position, at: float32x2) {
-    let (right, up) = right_up(i)
-    return ((right * (split + 1) - 1, up * 2 - 1, 0, 1), (right, up) * float32(wide / hill))
+    let corner = right_up(i)
+    if latest(view) != .land { return ((2, 2, 0, 1), (0, 0)) }
+    return ((on_map(corner * across, screen_size), 0, 1), corner * across)
   }
   fragment(at: float32x2) -> color0 {
-    (land_colour(ground(latest(seed)), at, (n) { Perlin.Ways(easts = easts[n], norths = norths[n]) }), 1)
+    let colour = land_colour(
+      Land.ground(latest(seed)),
+      at,
+      (n) { Perlin.Ways(easts = easts[n], norths = norths[n]) },
+      (x, y) {
+        Place(
+          ground = latest(ground[y][x]),
+          water = latest(water[y][x]),
+          was_ground = latest(was_ground[y][x]),
+          was_water = latest(was_water[y][x]),
+          made = latest(made[y][x]),
+        )
+      },
+    )
+    return (colour, 1)
+  }
+  draw 6
+}
+pass views: graphics(screen) {
+  vertex(i: vertex_index) -> (position, at: float32x2) {
+    let corner = right_up(i)
+    if latest(view) == .land { return ((2, 2, 0, 1), (0, 0)) }
+    return ((on_map(corner * across, screen_size), 0, 1), corner * across)
+  }
+  fragment(at: float32x2) -> color0 {
+    let (cx, cy) = (Lattices.whole(at.x) & last, Lattices.whole(at.y) & last)
+    let mine = again_made[cy * across + cx]
+    let colour = seen(
+      look = latest(view),
+      on = probed_on(latest(seed)),
+      at = at,
+      is_off = mine.x != latest(ground[cy][cx]) or mine.y != latest(water[cy][cx]),
+      is_row = cy == latest(row),
+      of = (x, y) {
+        Place(
+          ground = latest(ground[y][x]),
+          water = latest(water[y][x]),
+          was_ground = latest(was_ground[y][x]),
+          was_water = latest(was_water[y][x]),
+          made = latest(made[y][x]),
+        )
+      },
+    )
+    return (colour, 1)
   }
   draw 6
 }
 
+// The kinds of noise. The corner of each is green while its probes come close to the tick.
 pass pictures: graphics(screen) {
-  vertex(i: vertex_index, n: instance_index) -> (position, nth: u32, at: float32x2) {
-    let (right, up) = right_up(i)
-    let x = split + 0.01 + float32(n % 2) * (1 - split) * 0.5
-    let y = float32(n / 2) * 0.5 - 1
-    return ((x + right * ((1 - split) * 0.5 - 0.01), y + up * 0.49, 0, 1), n, (right * 8, up * 5.4))
+  vertex(i: vertex_index, n: instance_index) -> (position, nth: u32, at: float32x2, flag: float32x3) {
+    let corner = right_up(i)
+    let left = map_width(screen_size) - 1 + 0.01
+    let wide = (1 - left) / 2
+    let x = left + float32(n % 2) * wide
+    let y = 0.5 - float32(n / 2) * 0.5
+    var is_same = true
+    for k in 0..most_probes { if k & 7 == n and probes_again[k].x > 64 { is_same = false } }
+    let flag = if is_same then (0.2, 0.9, 0.3) else (1, 0.1, 0.1)
+    return (
+      (x + corner.x * (wide - 0.01), y + corner.y * 0.49, 0, 1),
+      u32(n),
+      corner * (8, 8 * 0.49 / (wide - 0.01) * screen_size.y / screen_size.x),
+      flag
+    )
   }
-  fragment(nth: u32, at: float32x2) -> color0 { (sample(Lattices.Lattice(seed = latest(seed)), nth, at), 1) }
+  fragment(nth: u32, at: float32x2, flag: float32x3) -> color0 {
+    if at.x < 0.35 and at.y < 0.35 { return (flag, 1) }
+    return (sample(probed_on(latest(seed)), nth, at), 1)
+  }
   draw 6, instances = 8
 }
 
-positional fn on_map(at: float32x2) -> float32x2 {
-  return (at.x / wide * (split + 1) - 1, at.y / wide * 2 - 1)
+// The most that each number of [Moment] was, and what it is now.
+// Example: turn(pace = 0), again(seed = 7), capture gives (0, 0) for each
+// of the first three pairs. Only the graph needs a nonzero denominator.
+pass mosts: compute(4) {
+  kernel(i: element_index) -> i32x2 {
+    var most: i32 = 0
+    for k in 0..256 { most = max(most, number_of(latest(recent.entries[k]), i)) }
+    return (most, number_of(latest(recent.entries[(latest(recent.next) + 255) % 256]), i))
+  }
+}
+positional fn number_of(of: Moment, i: i32) -> i32 {
+  return if i == 0 then of.wet else if i == 1 then of.aloft else if i == 2 then of.moving else of.speed
+}
+
+pass graphs: graphics(screen, blend = over) {
+  vertex(i: vertex_index) -> (position, at: float32x2) {
+    if not latest(graph) { return ((2, 2, 0, 1), (0, 0)) }
+    let corner = right_up(i)
+    let left = map_width(screen_size) - 1 + 0.01
+    return ((left + corner.x * (1 - left), corner.y * 0.8 - 0.98, 0, 1), corner)
+  }
+  // The newest tick is at the right, and the numbers stand in four bands.
+  fragment(at: float32x2) -> color0 {
+    let back = clamp(sat(floor((1 - at.x) * 256)), 0, 255)
+    let band = clamp(sat(floor(at.y * 4)), 0, 3)
+    let moment = latest(recent.entries[(latest(recent.next) + 255 - u32(back)) % 256])
+    let high = float32(number_of(moment, band)) / float32(max(1, mosts[band].x))
+    let ink = if band == 0 then (0.3, 0.65, 1)
+        else if band == 1 then (0.95, 0.95, 1)
+        else if band == 2 then (0.35, 0.9, 0.4)
+        else (1, 0.45, 0.3)
+    if u32(back) >= latest(recent.count) or fract(at.y * 4) > high * 0.92 { return (0.02, 0.02, 0.04, 0.8) }
+    return (ink, 1)
+  }
+  draw 6
 }
 
 pass woods: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
     let tree = latest(trees[n])
-    if u32(n) >= latest(tree_count) { return ((2, 2, 0, 1), (0, 0, 0)) }
+    if u32(n) >= latest(tree_count) or latest(view) != .land { return ((2, 2, 0, 1), (0, 0, 0)) }
     let size = float32(tree.size) * 0.045
     let ink = if tree.is_pine then (0.05, 0.22, 0.12) else (0.12, 0.35, 0.1)
-    return ((on_map((float32(tree.at.x), float32(tree.at.y))) + corner(i) * (0.6, -1.4) * size, 0, 1), ink)
+    let at = on_map((float32(tree.at.x), float32(tree.at.y)), screen_size)
+    return ((at + corner(i) * (0.5, -1.2) * size, 0, 1), ink)
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
   draw 3, instances = most_trees
 }
 
-pass wind: graphics(screen) {
-  vertex(i: vertex_index, n: instance_index) -> position {
-    let at = latest(leaves[n].at)
-    (on_map((float32(at.x), float32(at.y))) + corner(i) * 0.012, 0, 1)
-  }
-  fragment -> color0 { (1, 0.75, 0.25, 1) }
-  draw 3, instances = most_leaves
-}
-
-pass treasure: graphics(screen) {
+// The leaves, the chests, and behind them the boat, which lies on top.
+const floating = most_leaves + most_chests + 2
+pass afloat: graphics(screen) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
-    let chest = latest(chests[n])
-    let ink = match chest.holds {
-      nothing { return ((2, 2, 0, 1), (0, 0, 0)) }
-      copper { (0.6, 0.25, 0.1) }
-      silver { (0.75, 0.78, 0.8) }
-      gold { (1, 0.8, 0.1) }
+    let nowhere: float32x4 = (2, 2, 0, 1)
+    if n < most_leaves {
+      let at = latest(leaves[n].at)
+      return ((on_map((float32(at.x), float32(at.y)), screen_size) + corner(i) * 0.008, 0, 1), (1, 0.75, 0.25))
     }
-    return ((on_map((float32(chest.at.x), float32(chest.at.y))) + corner(i) * (0.03, 0.05), 0, 1), ink)
+    if n < most_leaves + most_chests {
+      let chest = latest(chests[clamp(n - most_leaves, 0, most_chests - 1)])
+      let ink = match chest.holds {
+        nothing { return (nowhere, (0, 0, 0)) }
+        copper { (0.75, 0.32, 0.12) }
+        silver { (0.8, 0.84, 0.9) }
+        gold { (1, 0.8, 0.1) }
+      }
+      return ((on_map((float32(chest.at.x), float32(chest.at.y)), screen_size) + corner(i) * (0.018, 0.035), 0, 1), ink)
+    }
+    // A hull, and a sail that is a little smaller.
+    let is_sail = n == most_leaves + most_chests + 1
+    // Between two ticks, but not on the long way across the map from 127 to 0.
+    let place = latest(boat.at)
+    let next: float32x2 = (float32(place.x), float32(place.y))
+    let smooth = shown(boat.at)
+    let at = if far(next - smooth) > 1 then next else smooth
+    let to = latest(boat.heading)
+    let long: float32x2 = (float32(to.x) + 0.0001, float32(to.y))
+    let ahead = long / far(long)
+    let aside: float32x2 = (-ahead.y, ahead.x)
+    let size = if is_sail then 1.1 else 2.2
+    let point = if i == 0 then ahead * 1.3
+        else if i == 1 then aside * 0.55 - ahead * 0.8
+        else -aside * 0.55 - ahead * 0.8
+    return ((on_map(at + point * size, screen_size), 0, 1), if is_sail then (1, 1, 0.95) else (0.35, 0.12, 0.06))
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
-  draw 3, instances = most_chests
+  draw 3, instances = floating
+}
+
+// The clouds, the whiter and wider the more they carry.
+pass sky_seen: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, much: float32) {
+    let load = float32(latest(clouds[n].load)) / most_load
+    if latest(view) != .land { return ((2, 2, 0, 1), (0, 0), 0) }
+    let at = latest(clouds[n].at)
+    let corner = right_up(i) * 2 - 1
+    let wide = 5 + 5 * sqrt(load)
+    return (
+      (on_map((float32(at.x), float32(at.y)) + corner * wide, screen_size), 0, 1),
+      corner,
+      sqrt(load) * 0.75 + 0.05
+    )
+  }
+  fragment(at: float32x2, much: float32) -> color0 {
+    let puff = Perlin.value(on = Lattices.Lattice(seed = 5), cell = (0, 0), at = at * 3 + much * 40)
+    let alpha = clamp(1.05 - far(at) + puff * 0.7, 0, 1) * much
+    return (0.94 * alpha, 0.96 * alpha, alpha, alpha)
+  }
+  draw 6, instances = most_clouds
 }
 
 world wilds {
   rate 60
-  Wilds()
-  budget { cpu 256 KiB, gpu 1 MiB }
+  seat gamepad
+  Wilds(helm = gamepad)
+  export health = Wilds.health
+  export steps = Wilds.steps
+  export finds = Wilds.finds
+  export turn = Wilds.turn
+  export show = Wilds.show
+  export draw_graph = Wilds.draw_graph
+  export again = Wilds.again
+  export rain = Wilds.rain
+  export dig = Wilds.dig
+  export dam = Wilds.dam
+  export spoil = Wilds.spoil
+  export digest = Wilds.digest
+  budget { cpu 16 MiB, gpu 8 MiB }
 }

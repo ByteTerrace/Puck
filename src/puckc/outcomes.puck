@@ -13,6 +13,7 @@ import Lists
 import OneWorld
 import Os
 import Paths
+import ReplayFiles
 import Running
 import Shell
 import Supplies
@@ -49,7 +50,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   if only_one { return if OneWorld.holds(&m, home) then 0 else 1 }
   let folders = stack(Lists.List(Shell.Path))
-  m.list(m.room.joined([home, "/worlds"]), true, &folders)
+  if not m.list(m.room.joined([home, "/worlds"]), true, &folders) { return 1 }
   m.sort_paths(&folders.used())
   // What a world ends with stays while all else that its run took is given back.
   let kept_arena = stack(Arenas.Arena)
@@ -159,7 +160,7 @@ positional fn play_replays(m: &Shell.Shell, folders: [Shell.Path], out: [u8], ke
   var count: u32 = 0
   for folder in folders {
     let files = stack(Lists.List(Shell.Path))
-    m.list_all(folder.text, ".replay", &files)
+    if not m.list_all(folder.text, ".replay", &files) { return false }
     m.sort_paths(&files.used())
     for file in files.used() {
       let mark = m.arena.mark()
@@ -177,6 +178,10 @@ positional fn play_replays(m: &Shell.Shell, folders: [Shell.Path], out: [u8], ke
 }
 
 positional fn play_replay(m: &Shell.Shell, folder: [u8], file: [u8], out: [u8], keep: bool) -> bool {
+  if ReplayFiles.goes_on(m.read(file) else "") {
+    Shell.say(m.room.joined([m.shown(file), " has no `end`, so it would be played for ever\n"]))
+    return false
+  }
   var native: [u8] = ""
   for k in 0..length(forms) + 1 {
     let form = if k == 0 then Form("", "") else forms[k - 1]
