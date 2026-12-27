@@ -829,7 +829,7 @@ fn agent(
     width = flight.width,
     excluded = a.index,
     budget = flight.budget,
-    ordinal = a.index + tick * flight.budget,
+    ordinal = wrap(a.index + tick * flight.budget),
     placed = placed,
     cells = cells,
     kept = flight.kept,

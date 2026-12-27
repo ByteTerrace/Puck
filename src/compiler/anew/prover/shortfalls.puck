@@ -50,6 +50,7 @@ export positional fn failed(
   }
   // Of a formula that would take too many bits nobody knows how far it reaches, so that is told first.
   widths(&s, &body, f, &facts)
+  let types = &s.desk.types[0] else { return }
   for one in facts.fails {
     let own = body.step(one.step)
     if function == nowhere and hangs_on_run(&body, own, one) { continue }
@@ -60,7 +61,7 @@ export positional fn failed(
       continue
     }
     // Where a secret says which place is meant, that is what is wrong, whether or not the place is one.
-    if function != nowhere and Secrecies.picks_place(s.desk.types, &s.m, function, &body, one.step, &s.work.from) {
+    if function != nowhere and Secrecies.picks_place(&types, &s.m, function, &body, one.step, &s.work.from) {
       s.tell(.SEC02, own.node, Secrecies.secret_place, "", "")
     } else if (own.asks == .fits or own.asks == .within or own.asks == .nonzero)
         and Secrecies.hangs_on_veil(&body, one.step) {

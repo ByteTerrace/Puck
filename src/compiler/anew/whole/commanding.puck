@@ -38,6 +38,7 @@ fn command(start: ptr) -> u32 {
 positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "check" { return Reviewing.check(&m, rest) }
   if word == "link" { return Shipping.link(&m, rest) }
+  if word == "build" { return Assembling.build(&m, rest) }
   if word == "compose" { return Assembling.compose(&m, rest) }
   if word == "run" { return Performing.run(&m, rest) }
   if word == "states" { return Witnessing.states(&m, rest) }

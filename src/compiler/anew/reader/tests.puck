@@ -36,6 +36,7 @@ struct Owner {
   property: u32 = nowhere   // and the last `property` behind it, by its test.
   workloads: u32 = 0
   is_named: bool = false    // Whether all `workload` blocks by now have a name.
+  first: u32 = nowhere      // The first of these.
 }
 
 /// Reads the tests of the module [node].
@@ -107,15 +108,18 @@ positional fn test(c: &Writing.Writer, own: &Owner, node: u32) {
 // Notes one more `workload`, and tells if it has no name beside others.
 positional fn timed(c: &Writing.Writer, own: &Owner, node: u32) {
   let is_named = c.s.word(node, 1) != "("
+  if own.workloads == 0 { own.first = node }
   if own.workloads > 0 and not (is_named and own.is_named) {
+    // The one that has no name is what is wrong, this one or the first.
+    let unnamed = if is_named then own.first else node
     c.s.tell_at(
       .X009,
-      c.s.tree.node(node).first,
+      c.s.tree.node(unnamed).first,
       "`{a}` has several `workload` blocks, and each needs a name of its own\nhelp: Write a name behind `workload`, as in `workload walking(...)`.",
       c.s.tree.titled(own.node),
       "",
     )
-    Naming.instead(&c.s, node, "\nplaceholder: ")
+    Naming.instead(&c.s, unnamed, "\nplaceholder: ")
   }
   own.is_named = is_named and (own.workloads == 0 or own.is_named)
   own.workloads = sat(own.workloads + 1)

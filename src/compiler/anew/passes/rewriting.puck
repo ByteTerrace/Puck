@@ -54,6 +54,9 @@ export struct Order {
   most: u32 = 0                /// A function of at most so many steps goes in everywhere.
   leaf: u32 = 0                /// The same for one without loops and calls,
   copies: u32 = 0              /// and how many steps all copies of a larger one may add.
+  /// How many steps a function may have with what goes in. Registers are chosen for all of it at once, so a loop loses
+  /// them to code beside it. One of at most [most] steps goes in all the same.
+  whole: u32 = 2048
 }
 
 /// A place in memory of which it is known what lies there.
@@ -104,6 +107,7 @@ export struct Walker {
   loops: Lists.List(Ways)
   loop_writes: Lists.List(Scouting.Write)
   is_node: bool
+  size: u32                    /// How many steps were read, those of functions that went in too.
   took: bool                   /// Whether a call went in, so that another walk may find more.
   fails: bool                  /// Whether it met what it does not know. Then the function stays as it was.
 }
@@ -126,6 +130,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.stamp = 0
   w.ids = 0
   w.still = 0
+  w.size = sat(u32(length(body.steps)))
   w.took = false
   w.fails = false
   w.is_node = f.effect == .node
@@ -210,6 +215,8 @@ positional fn steps(w: &Walker, g: &Frame, r: u32) -> Spans.Span depth 250 bound
     }
     if step.op == .branch {
       branch(&w, &g, step)
+    } else if step.op == .switch {
+      switched(&w, &g, step)
     } else if step.op == .loop {
       loop_(&w, &g, step, at)
     } else if step.op == .call and goes_in(&w, step) {
@@ -270,7 +277,7 @@ positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
       like.range = Pools.full(bool_type)
       set(&g, wrap(result + 1), p.ask(&like, [made], []))
     }
-    nothing, switch, rank, amount, yield, next, leave, branch, loop { w.fails = true }
+    nothing, rank, amount, yield, next, leave, branch, switch, loop { w.fails = true }
     load_lanes, processor, enabled_state { item(&w, &g, step, reads, true) }
     store_lanes, keep_stores, erase, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, stamp,
     load_acquire, store_release, exchange_if, pause {
@@ -637,8 +644,19 @@ positional fn undoes(w: &Walker, to: u32, kept: &Lists.List(Was)) {
 
 // ---- Branches
 
+// One way of a step: the region [r], or no steps for 0, and with [ways] what is left of a switch behind the ways that
+// were asked for.
+struct Side { r: u32 = 0 ways: u32 = 0 }
+
+// Walks through the way [side] of [step], and returns what it hands on.
+positional fn goes(w: &Walker, g: &Frame, step: Pir.Step, side: Side) -> Spans.Span depth 250 bound greatest(u32) {
+  if side.ways != 0 { return (ways(&w, &g, step, side) else lost(&w)) }
+  return if side.r != 0 then through(&w, &g, side.r) else Spans.Span()
+}
+
 // Whether the region [r] ends the program.
 positional fn stops(g: &Frame, r: u32) -> bool {
+  if r == 0 { return false }
   let region = g.body.regions[r] else { return false }
   var at = region.first
   while at < region.end bound greatest(u32) {
@@ -658,32 +676,80 @@ positional fn gives(w: &Walker, g: &Frame, step: Pir.Step, ends: Spans.Span) {
 }
 
 positional fn branch(w: &Walker, g: &Frame, step: Pir.Step) {
-  let p = &w.p
-  var asks = p.stand(node_of(&g, Pir.reads(of = &g.body, step = step)[0] else 0))
+  let asks = w.p.stand(node_of(&g, Pir.reads(of = &g.body, step = step)[0] else 0))
   if asks == nowhere {
     w.fails = true
     return
   }
-  for side in 0..2 {
-    let holds = side == 0
-    let r = if holds then step.region else step.other
-    if p.is_truth(asks, holds) {
-      if r != 0 { gives(&w, &g, step, through(&w, &g, r)) }
-      return
+  gives(&w, &g, step, asked(&w, &g, step, asks, Side(r = step.region), Side(r = step.other)) else lost(&w))
+}
+
+// A switch is read as the questions that it was made of, so that each way knows its numbers and the rules know no step
+// of many ways. `Forks` makes one of them again.
+positional fn switched(w: &Walker, g: &Frame, step: Pir.Step) {
+  gives(&w, &g, step, ways(&w, &g, step, Side(r = step.region, ways = 1)) else lost(&w))
+}
+
+// The ways of the switch [step] from [side] on, of which [Side.ways] says the one, counted from 1.
+positional fn ways(w: &Walker, g: &Frame, step: Pir.Step, side: Side) -> Spans.Span depth 250 bound greatest(u32) {
+  let p = &w.p
+  if side.r == step.other or side.r == 0 { return through(&w, &g, side.r) }
+  let region = g.body.regions[side.r] else { return lost(&w) }
+  let n = p.stand(node_of(&g, Pir.reads(of = &g.body, step = step)[0] else 0))
+  if n == nowhere { return lost(&w) }
+  let list = step.extra.of(g.body.numbers) else []
+  let type = p.type(n)
+  let way = side.ways - 1
+  // Each stretch of numbers that leads there is one question or two.
+  var asks = p.truth(false)
+  var k: u64 = 0
+  while k < length(list) bound Pir.most_ways + 1 {
+    let first = k
+    while k < length(list) and list[k] == way bound Pir.most_ways + 1 { k += 1 }
+    if k == first {
+      k += 1
+      continue
     }
+    let low = p.number(type, first)
+    let one = if k - first == 1 then Folds.two(&p, .equal, .proved, bool_type, n, low)
+        else Folds.two(&p, .bits_and, .proved, bool_type, Folds.two(&p, .at_least, .proved, bool_type, n, low),
+      Folds.two(&p, .less, .proved, bool_type, n, p.number(type, k)))
+    asks = Folds.two(&p, .bits_or, .proved, bool_type, asks, one)
   }
+  let rest = Side(r = if region.beside != 0 then region.beside else step.other, ways = sat(side.ways + 1))
+  // What was known of how often a way is taken was known of the switch.
+  var as_branch = step
+  as_branch.answers = .learnt
+  as_branch.op = .branch
+  return asked(&w, &g, as_branch, asks, Side(r = side.r), rest) else lost(&w)
+}
+
+// The branch [step] that asks [asks0]: goes the way [yes] where that holds and else the way [no], and returns the nodes
+// that it gives.
+positional fn asked(
+  w: &Walker,
+  g: &Frame,
+  step: Pir.Step,
+  asks0: u32,
+  yes_side: Side,
+  no_side: Side,
+) -> Spans.Span depth 250 bound greatest(u32) {
+  let p = &w.p
+  let asks = p.stand(asks0)
+  if p.is_truth(asks, true) { return goes(&w, &g, step, yes_side) else lost(&w) }
+  if p.is_truth(asks, false) { return goes(&w, &g, step, no_side) else lost(&w) }
   // A check that ends the program: behind it the other side goes on as if there were no branch.
   for side in 0..2 {
     let holds = side == 0
-    let r = if holds then step.region else step.other
-    let rest = if holds then step.other else step.region
-    if r == 0 or not stops(&g, r) { continue }
+    let one = if holds then yes_side else no_side
+    let rest = if holds then no_side else yes_side
+    if one.ways != 0 or not stops(&g, one.r) { continue }
     let made = p.opens(false)
     let mark = p.noted()
     let first = w.was.count
     let held = w.p.room.copy(w.held.used())
     p.learns(asks, holds)
-    let _ = through(&w, &g, r)
+    let _ = through(&w, &g, one.r)
     let none_ = stack(Lists.List(Was))
     undoes(&w, first, &none_)
     p.forgets(mark)
@@ -696,8 +762,7 @@ positional fn branch(w: &Walker, g: &Frame, step: Pir.Step) {
     row.side = made
     let _ = p.put(&row, [if holds then asks else Folds.opposite(&p, asks)], p.here)
     p.learns(asks, not holds)
-    if rest != 0 { gives(&w, &g, step, through(&w, &g, rest)) }
-    return
+    return goes(&w, &g, step, rest) else lost(&w)
   }
   let start = p.nodes.count
   let mark = p.noted()
@@ -707,7 +772,7 @@ positional fn branch(w: &Walker, g: &Frame, step: Pir.Step) {
 
   let one = p.opens(false)
   p.learns(asks, true)
-  let yes = through(&w, &g, step.region)
+  let yes = goes(&w, &g, step, yes_side) else lost(&w)
   let yes_cells = stack(Lists.List(Was))
   undoes(&w, first, &yes_cells)
   p.forgets(mark)
@@ -719,12 +784,12 @@ positional fn branch(w: &Walker, g: &Frame, step: Pir.Step) {
 
   let two = p.opens(false)
   p.learns(asks, false)
-  let no = if step.other != 0 then through(&w, &g, step.other) else Spans.Span()
+  let no = goes(&w, &g, step, no_side) else lost(&w)
   p.forgets(mark)
   p.closes(two)
   common(&w, yes_held)
   wrap(w.still += 1)
-  if w.fails { return }
+  if w.fails { return Spans.Span() }
 
   // What the two sides give, and then the cells that either has changed.
   let from = stack(Lists.List(u32))
@@ -753,12 +818,10 @@ positional fn branch(w: &Walker, g: &Frame, step: Pir.Step) {
   let made = meet(&w, step, asks, one, two, from.used(), to.used(), start)
   for k in 0..made.count {
     let n = p.listed(made)[k] else { break }
-    if k < step.results.count {
-      set(&g, wrap(step.results.at + k), n)
-    } else if let cell = cells.get(k - step.results.count) {
-      set_cell(&w, cell, n)
-    }
+    if k < step.results.count { continue }
+    if let cell = cells.get(k - step.results.count) { set_cell(&w, cell, n) }
   }
+  return Spans.Span(at = made.at, count = min(made.count, step.results.count))
 }
 
 // Leaves only what is known on both sides: what was so in front of both.
@@ -1226,10 +1289,11 @@ positional fn ways_of(w: &Walker, g: &Frame, r: u32, region: Pir.Region) -> Ways
 positional fn goes_in(w: &Walker, step: Pir.Step) -> bool {
   let one = w.callees[step.symbol] else { return false }
   if not w.order.calls or one.row == 0 or one.stays or not one.is_done { return false }
-  if w.p.nodes.count > most_nodes { return false }
+  if one.size <= w.order.most and not one.has_buffers { return w.p.nodes.count <= most_nodes }
+  if sat(w.size + one.size) > w.order.whole { return false }
   // Its buffers would live as long as those of the caller, once for each copy.
   if one.has_buffers { return one.calls <= 1 and w.loops.count == 0 }
-  if one.size <= w.order.most or one.calls <= 1 { return true }
+  if one.calls <= 1 { return true }
   let is_leaf = not one.has_loops and not one.has_calls
   if is_leaf and one.size <= w.order.leaf and w.loops.count > 0 { return true }
   let added = u64(one.size) * u64(sat(one.calls - 1))
@@ -1253,6 +1317,7 @@ positional fn inline_(w: &Walker, g: &Frame, step: Pir.Step) {
     return
   }
   enters(&w, &h, body, f.effect == .node)
+  w.size = sat(w.size + one.size)
   let own = body.regions[0] else Pir.Region()
   for k in 0..own.params.count {
     let v = wrap(own.params.at + k)

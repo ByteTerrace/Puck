@@ -518,7 +518,7 @@ export struct Escaped { scalar: u32 in 0..Utf8.scalar_end = 0 end: u64 = 0 }
 /// Reads the escape that begins with the `\` at [at].
 export positional fn escape(r: &Reader, at: u64) -> Escaped {
   let c = r.text[at + 1] else { return Escaped(end = stop(&r, .ended, length(r.text))) }
-  let behind = at + 2
+  let behind = sat(at + 2)
   if c != 'u' {
     let meant: u8 = match c {
       '"', '\\', '/' { c }

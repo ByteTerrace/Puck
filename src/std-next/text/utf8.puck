@@ -258,7 +258,7 @@ export fn fault(bytes: [u8]) -> u32? {
   // The first bytes stand behind nothing.
   while at < before bound before {
     let one = decode(bytes = bytes, at = wrap(u32(at)))
-    if not one.valid { return u32(at) }
+    if not one.valid { return wrap(u32(at)) }
     at += one.length
   }
   at = sound_until(bytes = bytes, from = wrap(u32(at)))

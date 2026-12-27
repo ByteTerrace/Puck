@@ -34,6 +34,7 @@ import Sha256
 import Spreading
 import Subjects
 import Texts
+import Views
 import Summaries
 import Supplies
 import Types
@@ -98,6 +99,10 @@ export struct Program {
 /// One message: where it begins, what it says, how far its edits are trusted, and how it is shown.
 export struct Told {
   path: [u8] = ""
+  source: [u8] = ""        /// The text of that file, the message in the book of its module, with the edits and the
+  said: Said.Mistake
+  all: [Said.Edit] = []    /// words of the book.
+  words: [u8] = ""
   line: u32 = 0
   code: [u8] = ""
   edits: u32 = 0           /// How many edits it has,
@@ -247,7 +252,7 @@ struct Names {
   closures: Lists.List(Closure)  /// Of each module that the compiler relies on, once all that it names.
 }
 
-struct Closure { from: u32 = 0 seen: &[bool] = [] }
+struct Closure { from: u32 = 0 seen: [bool] = [] }
 
 positional fn entered(p: &Program, to: &Maps.Map(u32, u32), name: u32, value: u32) {
   if to.get(name) != none { return }
@@ -313,6 +318,12 @@ export positional fn needs(p: &Program, name: [u8]) {
 /// then holds each to the checks. Bodies are read on the cores of [crew]. Returns `false` if the system gives no
 /// memory, which leaves a message.
 export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.System) -> bool {
+  let is_read = read_all(&p, tests, crew, &by)
+  settle(&p)
+  return is_read
+}
+
+positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.System) -> bool {
   let names = stack(Names)
   names.reads_tests = tests
   for k in 0..p.units.count {
@@ -324,6 +335,7 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
   }
   // What a reading told goes with it where another one follows, which tells it again.
   let told = p.messages.count
+  let kept = p.told.count
   let wrong = p.wrong
   let faulty = p.faulty.count
   // Once more for what tests ask to be written, and once more for what that asks in turn.
@@ -341,6 +353,7 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
     if not p.again { break }
     forget(&p)
     p.messages.truncate(told)
+    p.told.truncate(kept)
     p.wrong = wrong
     p.faulty.truncate(faulty)
   }
@@ -428,7 +441,7 @@ positional fn cycle(p: &Program, k: u32, node: u32, at: u32) {
 }
 
 // The units that the unit [from] names, and those that they name, as far as what is read with it goes.
-positional fn closure(p: &Program, names: &Names, from: u32) -> &[bool] {
+positional fn closure(p: &Program, names: &Names, from: u32) -> [bool] {
   if let had = first(for one in names.closures.used() where one.from == from { one.seen }) { return had }
   let t = &table(&p)[0] else { return [] }
   let seen: &[bool] = p.room.zeros(p.units.count)
@@ -485,7 +498,8 @@ positional fn read_unit(
       if at == k { continue }
       // One that the module itself is made into, as the primes are into what hashes, is not taken in: the module would
       // wait for itself.
-      if closure(&p, &names, at)[k] else false { continue }
+      let waits = closure(&p, &names, at)[k] else false
+      if waits { continue }
       if not read_unit(&p, &names, at, crew, &by, sat(deep + 1)) { return false }
       p.room.push_all(&imported, (p.units.get(at) else Unit()).stamp)
     }
@@ -782,36 +796,124 @@ positional fn words_of(words: [u8], run: Said.Run) -> [u8] {
   return from[0..run.length] else from
 }
 
-// Writes the message [one] of the file [path] as `puckc` shows every message.
+// Keeps the message [one] of the file [path] until all are read, when [settle] shows them.
 positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, edits: [Said.Edit], words: [u8]) {
-  p.page.text.truncate(0)
-  let shown = stack(Excerpts.Shown(
-    path = path,
-    source = source,
-    said = one,
-    edits = edits,
-    words = words,
-    remark = Said.is_remark(one.code),
-  ))
-  Excerpts.show(&p.page, &shown, [])
-  p.room.push_all(&p.messages, p.page.text.used())
-  let mends = Excerpts.mends(&p.room, one, edits)
-  let at = Texts.position(source, one.start)
-  p.room.push(&p.told, Told(
-    path = path,
-    line = at.line,
-    code = Said.name_of(one.code),
-    edits = wrap(u32(length(mends))),
-    trust = Excerpts.trust(mends),
-    problem = p.room.copy(words_of(words, one.problem)),
-    note = p.room.copy(words_of(words, one.note)),
-    help = p.room.copy(words_of(words, one.help)),
-    shown = p.room.copy(p.page.text.used()),
-  ))
+  p.room.push(&p.told, Told(path = path, source = source, said = one, all = edits, words = words))
   if Said.is_remark(one.code) { return }
   p.wrong = sat(p.wrong + 1)
   // What the comments of a source lack takes nothing from its code.
   if one.code != .D001 { p.room.push(&p.faulty, path) }
+}
+
+// Puts the messages behind the others, as `puckc` shows them: each once, by path and place, those of a module that
+// imports one with a mistake behind all others, since they may go with that, the remarks behind the mistakes, and
+// those that say the same of one name as one. The count is that of what was said, and [Program.told] is put into the
+// same order.
+positional fn settle(p: &Program) {
+  if p.told.count == 0 { return }
+  let all = p.told.used()
+  let kept = stack(Lists.List(u32))
+  for k in 0..length(all) {
+    let one = all[k] else { break }
+    let is_there = any(for other in kept.used() { is_again(all, one, other) })
+    if not is_there { p.room.push(&kept, wrap(u32(k))) }
+  }
+  let later: &[bool] = p.room.zeros(length(all))
+  for k in kept.used() {
+    let one = all[k] else { break }
+    later[k] = is_cut(&p, one.path) else { continue }
+  }
+  let order = &kept.used()
+  p.room.sort(items = &order, less = (a, b) {
+    let y = later[b] else false
+    if (later[a] else false) == y then is_before(all, a, b) else y
+  })
+  let sorted = stack(Lists.List(Told))
+  for k in kept.used() {
+    let one = all[k] else { break }
+    p.room.push(&sorted, filled(&p, one, []))
+  }
+  let done: &[bool] = p.room.zeros(length(all))
+  for remarks in 0..2 {
+    for k in kept.used() {
+      let one = all[k] else { break }
+      if (done[k] else true) or Said.is_remark(one.said.code) != (remarks == 1) { continue }
+      let also = stack(Lists.List(Excerpts.Also))
+      for other in kept.used() {
+        let it = all[other] else { break }
+        if other == k or (done[other] else true) or Said.is_remark(it.said.code) != (remarks == 1) { continue }
+        if not is_same(one, it) { continue }
+        p.room.push(&also, Excerpts.Also(
+          path = it.path,
+          source = it.source,
+          start = it.said.start,
+          edits = it.all,
+          words = it.words,
+        ))
+        done[other] = true else { break }
+      }
+      p.room.push_all(&p.messages, filled(&p, one, also.used()).shown)
+    }
+  }
+  p.told = sorted
+}
+
+// [one] with its parts as words and how it is shown, with the places of [also] where it holds again.
+positional fn filled(p: &Program, one: Told, also: [Excerpts.Also]) -> Told {
+  p.page.text.truncate(0)
+  let shown = stack(Excerpts.Shown(
+    path = one.path,
+    source = one.source,
+    said = one.said,
+    edits = one.all,
+    words = one.words,
+    remark = Said.is_remark(one.said.code),
+  ))
+  Excerpts.show(&p.page, &shown, also)
+  let mends = Excerpts.mends(&p.room, one.said, one.all)
+  var made = one
+  made.line = Texts.position(one.source, one.said.start).line
+  made.code = Said.name_of(one.said.code)
+  made.edits = wrap(u32(length(mends)))
+  made.trust = Excerpts.trust(mends)
+  made.problem = p.room.copy(words_of(one.words, one.said.problem))
+  made.note = p.room.copy(words_of(one.words, one.said.note))
+  made.help = p.room.copy(words_of(one.words, one.said.help))
+  made.shown = p.room.copy(p.page.text.used())
+  return made
+}
+
+// Whether the message at [other] says the same of the same place as [one].
+positional fn is_again(all: [Told], one: Told, other: u32) -> bool {
+  let it = all[other] else { return false }
+  return it.path == one.path and it.said.code == one.said.code and it.said.start == one.said.start
+}
+
+positional fn is_same(a: Told, b: Told) -> bool {
+  let name = words_of(a.words, a.said.name)
+  return name != "" and name == words_of(b.words, b.said.name) and (a.said.code == .N002) == (b.said.code == .N002)
+}
+
+positional fn is_before(all: [Told], a: u32, b: u32) -> bool {
+  let x = all[a] else { return false }
+  let y = all[b] else { return false }
+  if x.path == y.path { return x.said.start < y.said.start }
+  return Views.is_less(a = x.path, b = y.path)
+}
+
+// Whether each module of the file [path] imports one with a mistake.
+positional fn is_cut(p: &Program, path: [u8]) -> bool {
+  var is_there = false
+  for k in 0..p.units.count {
+    let unit = p.units.get(k) else { break }
+    if unit.path != path { continue }
+    is_there = true
+    let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { return false }
+    if not any(for seen in m.sees.used() { seen.at != nowhere and seen.at != k and not is_sound(&p, seen.at) }) {
+      return false
+    }
+  }
+  return is_there
 }
 
 // Works out which units are right, each behind those that it names.

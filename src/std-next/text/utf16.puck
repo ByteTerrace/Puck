@@ -111,7 +111,7 @@ export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
     high = 0
     let there = &to[n..n + one.length] else { return none }
     for i in 0..one.length { there[i] = one.byte(i) }
-    n += one.length
+    wrap(n += one.length)
   }
   if high != 0 { return none }
   return to[0..n]

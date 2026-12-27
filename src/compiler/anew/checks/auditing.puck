@@ -136,7 +136,8 @@ positional fn is_round(order: &Callorder.Order, group: [u32]) -> bool {
   return false
 }
 
-// Walks the function [at] for what it keeps. Returns whether its rows or the facts say more than before.
+// Walks the function [at] for what it keeps. Returns whether its rows or the facts say more than before, or
+// `none` if there was not enough memory.
 positional fn keeps(
   types: &Types.Table,
   m: &Modules.Module,
@@ -145,14 +146,14 @@ positional fn keeps(
   facts: &Summaries.Shapes,
   keep: &Supplies.Supply,
   from: &Memory.Source,
-) -> bool {
+) -> bool? {
   if not Callorder.has_code(&m, at) { return false }
   let f = m.functions.get(at) else { return false }
   let body = stack(Core.Body)
   if not Core.show(&m.core, f.code, &body) { return false }
   let l = stack(Lifetimes.Lifetimes)
   let had = facts.rows.count
-  if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return false }
+  if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return none }
   let reveals = Revealed.of_params(&types, &m, others, &body)
   let is_new = publish(&types, &m, at, &l, reveals, &keep)
   return is_new or facts.rows.count != had
@@ -197,7 +198,8 @@ export positional fn summaries(
           }
           is_new = true
         }
-        if keeps(&types, &m, others, at, &facts, &keep, &from) { is_new = true }
+        let is_more = keeps(&types, &m, others, at, &facts, &keep, &from) else { return false }
+        if is_more { is_new = true }
       }
       // A function that calls none of its group is done in one walk.
       if not is_round(&order, group) { break }

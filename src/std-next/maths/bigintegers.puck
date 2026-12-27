@@ -970,7 +970,7 @@ positional fn reciprocal_of_two(d1: u64 in top_bit..=greatest(u64), d0: u64) -> 
     v = wrap(v - 1)
     if p >= d1 {
       v = wrap(v - 1)
-      p = p - d1
+      p = wrap(p - d1)
     }
     p = wrap(p - d1)
   }
@@ -1452,7 +1452,7 @@ positional fn read_groups(text: [u8], to: &[u64], left: u32 in 0..=most_parts) -
   if m <= leaf or left == 0 {
     var used: u64 = 0
     while used < m bound most_groups {
-      let end = count - (m - 1 - used) * digits
+      let end = sat(count - (m - 1 - used) * digits)
       let group = read_group(text[sat(end - digits)..end]) else { return false }
       let now = &to[0..used]
       to[used] = multiply_row(&now, now, tens, group)

@@ -160,10 +160,12 @@ export positional fn note(to: &Shapes, room: &Supplies.Supply, made: Lies) {
     if had.view == made.view and had.source == made.source and had.how == made.how { return }
     nth = had.next
   }
-  while to.heads.count <= made.type bound greatest(u32) { room.push(&to.heads, 0) }
+  while to.heads.count <= made.type and not room.short bound greatest(u32) { room.push(&to.heads, 0) }
   var one = made
   one.next = head
   room.push(&to.rows, one)
+  // Whoever has the room asks it whether it was enough, and nobody goes on with half of this.
+  if room.short { return }
   to.heads.used()[made.type] = to.rows.count else { return }
 }
 

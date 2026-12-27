@@ -904,6 +904,16 @@ export positional fn no_enum(s: &Subjects.Subject, node: u32, type: u32) {
 
 // ---- Functions
 
+// Whether [node] stands in an `example`.
+positional fn is_in_example(s: &Subjects.Subject, node: u32) -> bool {
+  var at = node
+  while at != 0 bound nowhere {
+    if s.word(at, 0) == "example" { return true }
+    at = s.tree.parent(at)
+  }
+  return false
+}
+
 /// Tells that the call of [callee], which has the name [name], calls nothing.
 export positional fn unknown_function(s: &Subjects.Subject, callee: u32, name: [u8]) {
   let call = s.tree.parent(callee)
@@ -916,6 +926,17 @@ export positional fn unknown_function(s: &Subjects.Subject, callee: u32, name: [
       "",
     )
     instead(&s, call, "\nplaceholder: 0")
+    return
+  }
+  // Where a `property` stands before it, an `example` can call it by that word ([Tests]).
+  if name == "property" and is_in_example(&s, call) {
+    s.tell(
+      .X001,
+      call,
+      "No `property` stands before this `example`\nhelp: Put the `property` in front of the `example` that asks it.",
+      "",
+      "",
+    )
     return
   }
   if name == "layout" {

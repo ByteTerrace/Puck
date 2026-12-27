@@ -1183,7 +1183,9 @@ positional fn use_of(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shape
   let is_read = l.body.step(at).op != .address
   if is_read and refs(&l, v) & l.now.gone != 0 { fault(&l, Fault(why = .expired, at = at, value = v)) }
   let what = leads(&l, &types, v)
-  let gone = over_of(&l, &types, &facts, what)
+  // An address is a number, and who has one answers for what is read there.
+  let is_number = not is_read or Givers.is_address(&types, value_of(&l, v).type)
+  let gone = if is_number then 0 else over_of(&l, &types, &facts, what)
   if gone != 0 { fault(&l, Fault(why = how, at = at, by = ender_of(&l, &types, &facts, gone), value = v)) }
   var left = what & ~Abodes.outer
   while left != 0 bound 64 {
@@ -2335,7 +2337,8 @@ positional fn puts(
         }
         continue
       }
-      if escapes(&l, what[k], there) {
+      let is_number = is_address_there(&types, &m, f, one.by) or is_address_at(&types, &m, f, one.what)
+      if not is_number and escapes(&l, what[k], there) {
         fault(
           &l,
           Fault(
@@ -2373,6 +2376,35 @@ positional fn puts(
       atom = own.next
     }
   }
+}
+
+// Whether what lies at the place [of], as the callee [f] says it, is a bare address: a number, which keeps no view.
+positional fn is_address_there(
+  types: &Types.Table,
+  m: &Modules.Module,
+  f: Modules.Function,
+  of: Summaries.Entry,
+) -> bool {
+  let is_plain = of.rest & (Summaries.outside | Summaries.deep) == 0 and Summaries.inner(of) == 0
+  if not is_plain or of.rest & Summaries.shown == 0 { return false }
+  let param = m.params.get(sat(i64(f.params.at) + Summaries.param(of))) else Modules.Param()
+  let row = types.row(param.type)
+  let is_place = row.is.form == .reference or row.is.form == .view
+  let type = Abodes.type_at(&types, if is_place then row.is.of else param.type, u128(of.outer))
+  return type != 0 and Givers.is_address(&types, type)
+}
+
+// Whether the place [of] itself, as the callee [f] says it, is one for a bare address.
+positional fn is_address_at(types: &Types.Table, m: &Modules.Module, f: Modules.Function, of: Summaries.Entry) -> bool {
+  if of.rest & (Summaries.outside | Summaries.deep) != 0 { return false }
+  let param = m.params.get(sat(i64(f.params.at) + Summaries.param(of))) else Modules.Param()
+  let row = types.row(param.type)
+  if row.is.form != .reference and row.is.form != .view { return false }
+  var type = Abodes.type_at(&types, row.is.of, u128(of.outer))
+  if of.rest & Summaries.shown != 0 {
+    type = Abodes.type_at(&types, shown_type(&types, type), u128(Summaries.inner(of)))
+  }
+  return type != 0 and Givers.is_address(&types, type)
 }
 
 // Has memory of [set] of which nobody knew what lies in it be of [type].
@@ -2602,7 +2634,8 @@ positional fn unknown(
       if is_giving and Givers.can_hold(&types, result, shown, is_inside == 1, false) { gives = gives | all }
       for into in 0..f.params.count {
         let to = argument(&l, &types, &m, f, step, into)
-        if to == nowhere { continue }
+        // What it shows lies there already.
+        if to == nowhere or (into == from and is_inside == 1) { continue }
         let param = m.params.get(sat(i64(f.params.at) + into)) else Modules.Param()
         let is_taking = Givers.has_source(&types, Givers.within(&types, param.type))
         let own = value_of(&l, to).type
@@ -2768,7 +2801,8 @@ positional fn put_source(l: &Lifetimes, types: &Types.Table, at: u32, step: Core
 // The function returns [v].
 positional fn returned(l: &Lifetimes, types: &Types.Table, at: u32, v: u32) {
   let what = leads(&l, &types, v)
-  if (what | contents(&l, &types, what)) & locals(&l) != 0 { fault(&l, Fault(why = .returned, at = at)) }
+  let is_number = Givers.is_address(&types, value_of(&l, v).type)
+  if not is_number and (what | contents(&l, &types, what)) & locals(&l) != 0 { fault(&l, Fault(why = .returned, at = at)) }
   let type = value_of(&l, v).type
   if not Summaries.leads(&types, type) { return }
   let own = memory(&l, Abodes.Abode(kind = .result, type = type))
@@ -3101,8 +3135,15 @@ positional fn plain(
     call { calls(&l, &types, &m, others, at, step, &facts, &room) }
     call_block { runs(&l, &types, at, step) }
     // The host and what lies at an address are given addresses and numbers, and no views: who takes an address answers
-    // for what is read there. What they give comes from elsewhere.
-    call_at, call_host { if gives_view { flow(&l, step.value, Abodes.outer, 0) } }
+    // for what is read there. An address that they give can be one that they were given.
+    call_at, call_host {
+      var all: u64 = 0
+      for k in 0..step.operands.count {
+        let v = l.body.read(step, k)
+        if v != nowhere { all = all | leads(&l, &types, v) }
+      }
+      if gives_view { flow(&l, step.value, if Givers.is_address(&types, made.type) then all else Abodes.outer, 0) }
+    }
     leave {
       if step.to == nowhere {
         if first != nowhere and step.operands.count > 0 {

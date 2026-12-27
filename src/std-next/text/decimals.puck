@@ -52,7 +52,7 @@ export positional fn read(text: [u8], from: u64) -> Decimal {
   own.is_plain = next != '.' and next | 0x20 != 'e'
   var count = whole.end - first
   if next == '.' {
-    let behind = whole.end + 1
+    let behind = sat(whole.end + 1)
     let part = all_digits(text, behind, whole.digits)
     if part.end == behind { return Decimal() }
     own.digits = part.digits
@@ -475,7 +475,7 @@ positional fn nearest(digits: u64, power: i32, as: Format) -> u64 {
   if wrap(u64(product >> bits(u64))) | ~(greatest(u64) >> (as.bits + 3)) == greatest(u64) {
     product = product + (mul_wide(word, wrap(u64(own))) >> bits(u64))
   }
-  let high: u64 = product >> bits(u64)
+  let high: u64 = wrap(product >> 64)
   let is_upper: u32 = high >> 63
   let shift: u32 = clamp(is_upper + 61 - as.bits, 0, 63)
   var kept = high >> shift

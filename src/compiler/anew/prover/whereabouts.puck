@@ -241,13 +241,21 @@ export positional fn stores(k: &Proof.Knowledge, a: u32, v: u32, type: u32) {
   written(&k, spot, runs_on(&k, spot, type))
   let of = k.body.value(v).type
   if Proof.is_number(&k, of) or Proof.row(&k, of).is.form == .reference {
-    if not Proof.is_number(&k, of) or Proof.unit_of(&k, v) == Proof.step_of(&k, type) { k.c.hold(spot, v) }
+    holds(&k, spot, v, type)
     return
   }
   let types = &k.types[0] else { return }
-  for nth in 0..u32(min(length(types.atoms(type)), 64)) {
+  let atoms = types.atoms(type)
+  for nth in 0..u32(min(length(atoms), Types.most_atoms)) {
     let atom = Proof.atom_of(&k, v, nth)
-    if atom != nowhere { k.c.hold(k.c.leaf(spot, type, nth), atom) }
+    if atom != nowhere { holds(&k, k.c.leaf(spot, type, nth), atom, atoms[nth]) }
+  }
+}
+
+// Notes that [v] lies at the spot [spot] as [type].
+positional fn holds(k: &Proof.Knowledge, spot: u32, v: u32, type: u32) {
+  if not Proof.is_number(&k, k.body.value(v).type) or Proof.unit_of(&k, v) == Proof.step_of(&k, type) {
+    k.c.hold(spot, v)
   }
 }
 
@@ -493,6 +501,6 @@ positional fn reaches(k: &Proof.Knowledge, own: Core.Step) {
       goes_on = true
     }
   }
-  if goes_on { k.c.reached() }
+  if goes_on { k.c.all_written() }
   if u8(f.effect) >= u8(Pir.Effect.node) { k.c.all_written() }
 }

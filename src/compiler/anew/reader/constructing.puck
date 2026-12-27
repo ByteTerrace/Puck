@@ -591,9 +591,11 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
   var type = own.type
   if own.opens != 0 {
     // `Lists.List(u32)` alone is a type, and the members say what it leaves open otherwise.
-    // A place that leaves something open itself says nothing of it.
-    if c.s.row(want).is.form == .record and Opens.is_one(&c.s.desk, want, own.type)
-        and not Opens.is_open(&c.s.desk, want) {
+    // Where `stack` says only the name, the place has the declared type itself, which says nothing of what that leaves
+    // open. In a function that leaves a type open the same type says its own.
+    let around = c.s.m.functions.get(c.function) else Modules.Function()
+    if c.s.row(want).is.form == .record and (want != own.type or around.opens != 0)
+        and Opens.is_one(&c.s.desk, want, own.type) {
       return Call(what = .record, type = want, is_said = true)
     }
   } else if own.lanes != 0 {

@@ -366,7 +366,8 @@ positional fn ends(c: &Contents, row: u32) {
   c.room.push(&c.over, row)
 }
 
-/// Forgets what lies anywhere but in room of the function that nobody was lent.
+/// Forgets what somebody can write whom nobody follows to the root of what it was given, or who writes more than that:
+/// all but room of the function that nobody was lent.
 export positional fn all_written(c: &Contents) {
   c.changes()
   for k in 0..c.held.count {
@@ -375,20 +376,6 @@ export positional fn all_written(c: &Contents) {
     let is_own = c.show(root).is == .room and not (c.lent.get(root) else true)
     if one.is_over or is_own or c.show(root).is == .constant or c.show(root).is == .amount { continue }
     c.ends(k)
-  }
-}
-
-/// Forgets what somebody can write through a view that nobody follows to its root: what lies behind an address, in room
-/// that was lent, or in what the function was given itself.
-export positional fn reached(c: &Contents) {
-  c.changes()
-  for k in 0..c.held.count {
-    let one = c.held.get(k) else { break }
-    if one.is_over { continue }
-    let root = c.root(one.spot)
-    let is = c.show(root).is
-    let is_lent = is == .room and (c.lent.get(root) else true)
-    if is == .address or is == .unknown or is == .param or is == .state or is_lent { c.ends(k) }
   }
 }
 
