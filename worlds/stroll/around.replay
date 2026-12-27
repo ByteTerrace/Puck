@@ -9,7 +9,7 @@ seed 7
 210  stick 1 left 0 0
 240  press 1 up
 252  release 1 up
-300  holds stroll 209e847b87cfe9139d3c5e9f1f7da8ff
+300  holds stroll cfc89b225380beb68889195ebb733be1
 # Both sticks. The menu button changes them while they are held, and back.
 310  stick 1 left 0.8 0.6
 310  stick 1 right -0.5 0
@@ -41,9 +41,13 @@ seed 7
 525  touch 1 up 600 400
 530  touch 2 up 900 400
 # A strike that begins and ends in a tick, the second player who presses in vain, and the first one who leaves.
+535+1000 key h down
+535+9000 key h up
+538  gamepad 2
+539  press 2 south
 540+2000 press 1 south
 540+5000 release 1 south
 560  press 1 south
 565  leave 1
-600  holds stroll d7e231fc5a8731af4769d10c241f1c75
+600  holds stroll db49d4026324881e30c9cc8ab52b9a38
 600  end

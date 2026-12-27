@@ -4,9 +4,9 @@
 /// the way alone.
 ///
 /// The left stick, the cross, WASD, the arrows or a finger on the screen walk, and the right stick looks ahead. The
-/// lowest button or the space bar strikes. The left trigger or shift goes slowly, a second press of the right button or
-/// F runs, the upper button or Q covers the lantern, and holding the view button or H goes home. The menu button or M
-/// changes sticks and hands while all that goes on.
+/// lowest button, Space or a tap of H strikes. The left trigger or shift goes slowly, a second press of the right
+/// button or F runs, the upper button or Q covers the lantern, and holding the view button or H goes home. The menu
+/// button or M changes sticks and hands while all that goes on.
 ///
 /// What it stresses: what the player meant, from the controls through a table that changes while they are held, with
 /// times within a tick, for hours. And what makes replays possible: who gets the same input does the same, to the last
@@ -83,6 +83,7 @@ const usual: [Bindings.Bind] = [
   Bindings.Bind(control = 16, command = cover, how = .toggle),
   Bindings.Bind(control = 266, command = home, how = .hold),
   Bindings.Bind(control = 35, command = home, how = .hold),
+  Bindings.Bind(control = 35, after = 400, command = strike, how = .tap),
   Bindings.Bind(control = 267, command = swap),
   Bindings.Bind(control = 50, command = swap)
 ]
@@ -171,7 +172,9 @@ tick {
   for n in 0..count {
     let delay = state.delay_of(n)
     let due = state.before(delay)
-    if followers[n] != due { state.blame(rule = .follower, at = n, is = floor(followers[n].pos.x * 65536), due = floor(due.pos.x * 65536)) }
+    if followers[n] != due {
+      state.blame(rule = .follower, at = n, is = floor(followers[n].pos.x * 65536), due = floor(due.pos.x * 65536))
+    }
   }
   let is_idle = told.on == 0 and told.began == 0 and told.ended == 0 and told.way == 0 and told.way_too == 0
   quiet = if is_idle then sat(quiet + 1) else 0
@@ -300,7 +303,7 @@ positional fn strike_at(own: &State, part: u32 in 0..=256) {
   }
   let back = 256 - part
   let at = (own.turns[lamp] % round + round - back) % round
-  let due = own.light_at(lamp, wrap(own.ticks * 256 - back))
+  let due = own.light_at(lamp, wrap((own.ticks - 1) * 256 + part))
   if at != due { own.blame(rule = .light, at = lamp, is = at, due = due) }
   if is_open(at = at) {
     own.burning[lamp >> 6] = own.burning[lamp >> 6] | (1u64 << (lamp & 63))
@@ -443,7 +446,12 @@ example {
   let r = stack(Bindings.Reader)
   let own = stack(State)
   own.set_table()
-  for b in stack([Controls.button(.up), Controls.button(.start), Controls.button(.back), Controls.button(.left_trigger)]) {
+  for b in stack([
+    Controls.button(.up),
+    Controls.button(.start),
+    Controls.button(.back),
+    Controls.button(.left_trigger)
+  ]) {
     r.hear(binds = own.commands, change = Controls.Change(control = u16(min(b, 511)), value = 1, time = 1))
   }
   let given = stack(Bindings.Given)
@@ -477,6 +485,62 @@ example {
   own.fault.rule == .lit
 }
 
+// Lamp 128 closes exactly halfway through tick 65. The last open step and the first closed one touch.
+example {
+  for part in 127u32..129 {
+    let own = stack(State)
+    own.me.pos = place_of(128)
+    own.ticks = 64
+    for n in 0..lamps { own.turns[n] = (begins_at(n) + 64 * 256) % round }
+    tick(own = &own, told = Bindings.Given(began = 16, ended = 16, times = (u64(part) << 32, 0, 0, 0)))
+    own.hits == 128 - part and own.misses == part - 127 and own.fault == Fault()
+  }
+}
+
+// H goes down at 4,294,658,000 us. The 400 ms hold is due 8 ms into tick 257704, across the clock wrap.
+example {
+  let own = stack(State)
+  own.set_table()
+  let r = stack(Bindings.Reader)
+  r.hear(binds = own.commands, change = Controls.Change(control = 35, value = 1, time = 4294658000))
+  r.hear(binds = own.commands, change = Controls.Change(control = 257, value = 1, time = 4294883333))
+  r.hear(binds = own.commands, change = Controls.Change(control = 257, value = 0, time = 4294916666))
+  let g = stack(Bindings.Given)
+  r.take(binds = own.commands, from = 4294950000, span = 16666, given = &g)
+  g.began == 0
+  r.hear(binds = own.commands, change = Controls.Change(control = 257, value = 1, time = 20037))
+  r.take(binds = own.commands, from = 16037, span = 16667, given = &g)
+  g.began == 64 and Bindings.began_at(given = g, command = run) * 256 == 61
+  r.take(binds = own.commands, from = 82704, span = 16666, given = &g)
+  g.began == 256 and Bindings.began_at(given = g, command = home) * 256 == 122
+}
+
+// A switch ends the toggle. The two resting inputs exchange jobs without waiting for another report.
+example {
+  let own = stack(State)
+  own.set_table()
+  let before = stack([Bindings.Bind; 32])
+  before = own.commands
+  let r = stack(Bindings.Reader)
+  let g = stack(Bindings.Given)
+  r.hear(binds = before, change = Controls.Change(control = 368, value = Controls.pair(32767, 0), time = 1))
+  r.hear(binds = before, change = Controls.Change(control = 369, value = Controls.pair(0, -32767), time = 2))
+  r.hear(binds = before, change = Controls.Change(control = 16, value = 1, time = 3))
+  r.hear(binds = before, change = Controls.Change(control = 267, value = 1, time = 4))
+  r.take(binds = before, from = 0, span = 16000, given = &g)
+  let other = stack(State)
+  other.views = .places | .sticks | .past | .lights
+  tick(own = &own, told = g)
+  tick(own = &other, told = g)
+  own.is_left and own.is_covered and g.way == (1, 0) and g.way_too == (0, -1)
+  r.change_table(was = before, now = own.commands, time = 16000)
+  r.take(binds = own.commands, from = 16000, span = 16000, given = &g)
+  tick(own = &own, told = g)
+  tick(own = &other, told = g)
+  g.way == (0, -1) and g.way_too == (1, 0) and not own.is_covered
+  own.me == other.me and own.was_on == other.was_on and own.fault == Fault() and other.fault == Fault()
+}
+
 // ---- Hands on the world
 
 const askers: u32 = 4
@@ -488,8 +552,8 @@ export fn again(own: &State, who: asker in 0..askers, runs: u32 in 0..=again_mos
   return true
 }
 
-/// Has so many follow, each [gap] ticks behind the one before, and forgets the last [Fault].
-/// Refuses a line whose last follower would need more than 255 ticks of history.
+/// Has so many follow, each [gap] ticks behind the one before, and forgets the last [Fault]. Refuses a line whose last
+/// follower would need more than 255 ticks of history.
 export fn line(own: &State, who: asker in 0..askers, count: u32 in 0..=line_most, gap: u32 in 1..=64) -> bool {
   return own.form(count, gap)
 }

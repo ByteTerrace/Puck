@@ -8,14 +8,16 @@ seed 7
 200    stick 1 left 0 0
 100000 key w down
 100090 key w up
-257660 key h down
+257680+8000 key h down
 257690 stick 1 left 0.7 0.7
 257694 press 1 east
 257696 release 1 east
-257700 press 1 east
+257700+4000 press 1 east
+257700+4000 holds stroll 82ab490079262931e34b2406a2e3d2ca
+257704 holds stroll d3bbbb819bdf01f001cfbed3defd4223
 257730 release 1 east
 257740 key h up
 257760 stick 1 left 0 0
-257800 holds stroll c93970ba61dad954307444e550027739
-288000 holds stroll e20fb013be9b4e2c04efdd31fe419040
+257800 holds stroll 3a42966678b88b77bb780f216a4740e9
+288000 holds stroll 9a091eabd3e3a1b279f3a30e248c8155
 288000 end

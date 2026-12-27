@@ -10,7 +10,7 @@ nightshift tick 36000 holds b154d207295b24455ab06874be0629c9
 pinball tick 36000 holds f85bf5d4178804a378afe5deaf2ce3ca
 shoal tick 36000 holds c464b70990c84c50c7c6a4a6c3aadad5
 slice tick 36000 holds 1e1fa95d1314d341786258788b0a89cc
-stroll tick 36000 holds a7a90b6c08c23a25f4c0a87f266d7d30
+stroll tick 36000 holds 79101d698d26600128f01c05f6a8d05f
 tide tick 18000 holds 4969212c1a57dd9aa9ed27dfabaedcbe
 west tick 36000 holds e87245cb58767bee0baae7e9fe5bebf2
 wilds tick 36000 holds 504bcda74196dd961ac20657df29c24f
