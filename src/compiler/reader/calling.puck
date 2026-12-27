@@ -1453,9 +1453,8 @@ positional fn nested_hint(c: &Writing.Writer, node: u32) -> u32 depth Desks.most
     Number {
       let text = c.s.word(node, 0)
       let kind = Kinds.named(text = text[Typing.suffix_of(text)..] else "") else .none
-      return if length(text) > 0 and text[0] == '\'' then c.s.plain(.u8)
-          else if kind == .none then 0
-          else c.s.plain(kind)
+      // A character is a number like any other, and says no type (`spec/lang.md` §1).
+      return if kind == .none or (text[0] else 0) == '\'' then 0 else c.s.plain(kind)
     }
     Text { return c.s.typed(Types.Type(form = .view, of = c.s.plain(.u8))) }
     Name {
