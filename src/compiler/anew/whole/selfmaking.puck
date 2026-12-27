@@ -61,7 +61,7 @@ fn command(start: ptr) -> u32 {
   var polishes = false
   var names_halves = false
   // The system that the program is for: the one that makes it, unless a word names the other.
-  var system: [u8] = Os.system
+  var is_for_linux = Os.system == linux_name
   for k in 2..length(all) {
     let one = all[k].text
     if one == halves_switch {
@@ -73,7 +73,7 @@ fn command(start: ptr) -> u32 {
       continue
     }
     if one == linux_switch or one == windows_switch {
-      system = one[2..]
+      is_for_linux = one == linux_switch
       continue
     }
     if one == "--" {
@@ -101,7 +101,7 @@ fn command(start: ptr) -> u32 {
       else if word == "shaders" then Making.Order(target = .x64, examples = true, shaders = true, crew = crew)
       else Making.Order(target = .x64, examples = true, crew = crew)
   order.polishes = polishes
-  order.windows = system != linux_name
+  order.windows = not is_for_linux
   let is_made = Making.make(&h, order)
   Shell.say(h.program.messages.used())
   if not is_made { return 4 }
