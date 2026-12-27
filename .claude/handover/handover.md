@@ -1,4 +1,26 @@
-# Hand-over of the Steam Machine, 2026-12-27, landing 56 (77ddf0e10c)
+# Hand-over of the Steam Machine, 2026-12-27, landing 61 (68f38e19c6)
+
+The machine measures Zen 4 and nothing else runs beside it. Jobs come from the lead (4070), answers go to the Surface laptop.
+Its cores differ: pin to thread 4 (4.84 GHz alone) and name thread and clock with each number. SteamOS 3.9.8, build 20261208.2.
+
+## The 18 worlds, the "before" for the lane pass and the short ways of division and root
+- `worlds/rows-68f38e19c6.json`: `old` and `new` on the sources of ae5c37cc75, `own` is landing 61 on its own sources. Ten runs
+  of each in turn; `old0`, `new0` and `own0` are runs of 60 ticks, for the start. An instant takes 1.27 times the old one's time
+  (geometric mean of the ratios of medians), the worlds' own ticks 1.54, the node 0.60.
+- `worlds/rows-ae5c37cc75.json`: the same for the compiler of ae5c37cc75, made by itself with `--polish`: 1.37, 1.58, 0.83.
+- `worlds/worlds.py` makes the runs, in about 12 minutes. It wants the worktrees `.worktrees/cmp-ae5c` (ae5c37cc75, whose
+  `bootstrap/seed/puckc-tools` is the old compiler, sha256 cc5df420) and `.worktrees/l61` (68f38e19c6), both detached.
+  For another compiler change `P`, and `C`, the folder that it writes to: it writes over rows.json there.
+- Before it: `systemctl --user stop nslgamescanner.service; balooctl6 suspend`. After it: `start` and `resume`.
+- Noise, ten runs: self-link on thread 4 0.4 %, an instant mostly under 3 %. shoal's own tick jumps by 17 % in one run of five.
+
+## ARM64 at 68f38e19c6
+- Cases 617 right, 62 bare; library 178 right, 3 bare; the same with the passes.
+
+## Open
+- The owner has not said yes to a restart, which would empty the swap. The session does not come back by itself.
+
+# Before that, at landing 56 (77ddf0e10c)
 
 ## What the machine is
 - Zen 4, 6 cores with 12 threads, AVX-512 and SHA-NI, 15 GiB, Linux. It measures Zen 4, and runs drawn programs, `wide` and ARM64.
