@@ -8,6 +8,9 @@
 /// of it only then, so none asks for one that is still being written. The count has no part in this: it says how often
 /// the writer finds a slot, and how long the publication before the newest stays.
 ///
+/// Where one of them only reads, it reads with `load_acquire`, and the writer gives a number with `store_release`: so
+/// what a slot holds is read behind its number and written behind the look for pins.
+///
 /// The writer tries the slots upwards from the newest. A reader looks downwards from there, and pins only the newest
 /// and the one before it. So beside a lone reader and with 3 slots the writer skips a tick only if the reader lags,
 /// mostly by two publications, and so holds the writer's first slot, and then lets go of it, copies the newest and pins
@@ -93,7 +96,7 @@ export fn try_acquire_write_slot(region: ptr, count: u32) -> ptr {
     let slot = slot_at(region = region, i = around(i = newest + k, slots = slots), count = count)
     // The exchange and pin increment share one order: either the writer sees the pin or the reader misses the old publication.
     let _ = atomic_exchange(u64, address(Slot(slot).publication), 0)
-    if load(u32, address(Slot(slot).pins)) == 0 { return slot }
+    if load_acquire(u32, address(Slot(slot).pins)) == 0 { return slot }
   }
   return null
 }
@@ -105,9 +108,9 @@ export fn publish(region: ptr, slot: ptr, count: u32, t: u64, schema: [u8; 32], 
   to.tick = t
   to.schema = schema
   to.flags = flags
-  store(u64, address(to.publication), next)
+  store_release(u64, address(to.publication), next)
   let i = index_of(region = region, slot = slot, count = count)
-  Region(region).latest = (next << slot_bits) | (i & in_slot)
+  store_release(u64, address(Region(region).latest), (next << slot_bits) | (i & in_slot))
 }
 
 // Which slot of the region [slot] is, without a division.
@@ -124,7 +127,7 @@ fn index_of(region: ptr, slot: ptr, count: u32) -> u64 in 0..most_slots {
 export fn try_pin_slot(region: ptr, i: u64, n: u64, count: u32) -> ptr {
   let slot = slot_at(region = region, i = i, count = count)
   let _ = atomic_add(u32, address(Slot(slot).pins), 1)
-  if n != 0 and load(u64, address(Slot(slot).publication)) == n { return slot }
+  if n != 0 and load_acquire(u64, address(Slot(slot).publication)) == n { return slot }
   unpin(slot = slot)
   return null
 }
@@ -133,7 +136,7 @@ export fn try_pin_slot(region: ptr, i: u64, n: u64, count: u32) -> ptr {
 /// [unpin] after reading.
 export fn pin_latest(region: ptr, count: u32) -> ptr {
   for attempt in 0..3 {
-    let newest = Region(region).latest
+    let newest = load_acquire(u64, address(Region(region).latest))
     if newest >> slot_bits == 0 { return null }
     let slot = try_pin_slot(region = region, i = newest & in_slot, n = newest >> slot_bits, count = count)
     if slot != null { return slot }
@@ -156,7 +159,7 @@ export fn copy_for_time(region: ptr, schema: [u8; 32], count: u32, at: u64, into
   found = Copied()
   if region == null or into == null { return }
   for attempt in 0..3 {
-    let newest = Region(region).latest
+    let newest = load_acquire(u64, address(Region(region).latest))
     let n = newest >> slot_bits
     if n == 0 { return }
     copy_slot(region = region, schema = schema, count = count, i = newest & in_slot, n = n, into = into, found = &found)
@@ -165,7 +168,7 @@ export fn copy_for_time(region: ptr, schema: [u8; 32], count: u32, at: u64, into
       for k in 1..slots {
         let i = downwards(newest = newest & in_slot, k = k, slots = slots)
         let there = slot_at(region = region, i = i, count = count)
-        // This one load is deliberately plain, on ARM64 too, since it is only a hint and needs no order of its own. One
+        // This one load is deliberately plain, since it is only a hint and needs no order of its own. One
         // that sees an old number makes the reader pass over a slot that it could have had, or pin one that the re-check
         // then refuses, and neither lets it read a half that changes.
         if load(u64, address(Slot(there).publication)) != n - 1 { continue }

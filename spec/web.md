@@ -81,7 +81,7 @@ and wait with `memory.atomic.wait32`. They have to be there before the program b
 the page works. Nothing stops a helper: if a loop ends early, a range behind that step still goes on to its own end
 before the tick does, and nobody uses what it did.
 
-Plain loads and stores of two workers have no order. A word that says something to another worker is written and read by
+Plain loads and stores of two workers have no order, as the [language](lang.md#memory-and-processors) says for every processor. A word that says something to another worker is written and read by
 the [atomic steps](pir.md#34-words-that-threads-share), or by `store_release` and `load_acquire`, which are
 `atomic.store` and `atomic.load` here. Like the atomic steps they stop the page at an address that is no multiple of
 the size.

@@ -19,6 +19,7 @@ import Glyphs
 import HitTests
 import GamepadModels
 import Focus
+import SharedWords
 import SplitMix64
 import TextInput
 import Utf8
@@ -61,12 +62,14 @@ export struct Event {
 
 /// How many events can wait.
 export const events_most: u32 = 4096
-/// The events between two threads, of which one writes [written] and the other one [read] and the rest.
+/// The events between two threads, of which one writes [written] and the other one [taken] and the rest. An event
+/// belongs to the one that writes until [written] counts it, and to the one that reads until [taken] does: both say so
+/// by [SharedWords].
 export struct Ring {
   capacity: u32
   zero: u32
-  written: u64
-  read: u64
+  written: SharedWords.Word
+  taken: SharedWords.Word
   leaves: bool         /// The window may not come back: whoever reads that saves.
   opened: u64          /// The clock of the system when it was opened, in nanoseconds.
   rest: [u64; 3]
@@ -84,9 +87,10 @@ export fn time_at(ring: &Ring, now: u64) -> u32 { return wrap(u32(wrap(now - rin
 
 /// Appends one event to [ring]. Returns `false` if it is full or not open. Call only from the thread that writes.
 export fn put(ring: &Ring, kind: Kind, code: u16, device: u32, value: i32, time: u32) -> bool {
-  if wrap(ring.written - ring.read) >= ring.capacity { return false }
-  ring.events[ring.written % events_most] = Event(kind = kind, code = code, device = device, value = value, time = time)
-  wrap(ring.written += 1)
+  let written = ring.written.value
+  if wrap(written - ring.taken.read()) >= ring.capacity { return false }
+  ring.events[written % events_most] = Event(kind = kind, code = code, device = device, value = value, time = time)
+  ring.written.publish(wrap(written + 1))
   return true
 }
 
@@ -105,11 +109,11 @@ example {
   let ring = stack(Ring)
   not ring.put(kind = .axis, code = 1, device = 9, value = -37, time = 21)
   ring.open(5000000)
-  ring.written = events_most
+  ring.written.value = events_most
   // The next entry would overwrite the oldest one until the reader frees the first slot.
   not ring.put(kind = .axis, code = 1, device = 9, value = -37, time = 21)
-  ring.written == events_most and ring.events[0].kind == .none
-  ring.read = 1
+  ring.written.value == events_most and ring.events[0].kind == .none
+  ring.taken.value = 1
   ring.put(kind = .axis, code = 1, device = 9, value = -37, time = 21)
   ring.events[0] == Event(kind = .axis, code = 1, device = 9, value = -37, time = 21)
   ring.time_at(5021000) == 21
@@ -218,8 +222,8 @@ export struct Connected {
 export fn take(ring: &Ring, state: &Connected) -> bool {
   var closing = false
   state.renew()
-  while ring.read != ring.written bound events_most else { return closing } {
-    let event = &ring.events[ring.read % events_most]
+  while ring.taken.value != ring.written.read() bound events_most else { return closing } {
+    let event = &ring.events[ring.taken.value % events_most]
     match event.kind {
       window {
         if event.code == u16(Told.close) { closing = true }
@@ -237,7 +241,7 @@ export fn take(ring: &Ring, state: &Connected) -> bool {
       none { }
     }
     state.renew()
-    wrap(ring.read += 1)
+    ring.taken.publish(wrap(ring.taken.value + 1))
   }
   return closing
 }
@@ -246,11 +250,11 @@ export fn take(ring: &Ring, state: &Connected) -> bool {
 /// than those at this machine. Returns `true` if the window is to be closed.
 export fn pass_by(ring: &Ring) -> bool {
   var closing = false
-  while ring.read != ring.written bound events_most else { return closing } {
-    let event = &ring.events[ring.read % events_most]
+  while ring.taken.value != ring.written.read() bound events_most else { return closing } {
+    let event = &ring.events[ring.taken.value % events_most]
     if event.kind == .window and event.code == u16(Told.close) { closing = true }
     if event.kind == .window and event.code == u16(Told.leave) { ring.leaves = true }
-    wrap(ring.read += 1)
+    ring.taken.publish(wrap(ring.taken.value + 1))
   }
   return closing
 }
