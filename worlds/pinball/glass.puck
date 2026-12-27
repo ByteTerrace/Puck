@@ -1,0 +1,475 @@
+/// Draws the table and lays over it what helps to see why it does what it does. Nothing here is read by the game.
+module Glass
+import Field
+import Table
+input game: Eclipse
+input watch: Watch
+
+/// What lies over the picture.
+export enum View: u32 {
+  none = 0
+  ways = 1            /// The ways of the last tick, each in the colour of what ended it.
+  normals = 2         /// Where a way met something, the direction away from that.
+  speeds = 3          /// From each body, where it would be after ten ticks.
+  events = 4          /// A bar for each of the last 256 ticks: how many events it had, beside the most so far.
+  energy = 5          /// The same for the energy of all bodies.
+  lamps = 6           /// The light alone, without what it falls on.
+  one_lamp = 7        /// The light of one lamp, with its shadows.
+}
+
+/// The most lamps, and the most rays that go to each from a place on the table.
+export const most_lamps: u32 = 64
+export const most_rays: u32 = 32
+// The first lamps are the two suns, the bumper above them and the scoop. Those behind are bodies.
+const fixed_lamps = 4
+
+export state {
+  view: View = .none
+  /// The lamp that [View.one_lamp] shows.
+  item: u32 in 0..most_lamps = 0
+  /// The dial of the card: how many lamps shine and how many rays look for the shadow of each.
+  lamps: u32 in 0..=most_lamps = 6
+  rays: u32 in 1..=most_rays = 1
+  /// Whether a ball is still in the plunge lane, or none in play, so that the gate stands open.
+  serving: bool = true
+}
+
+/// Lays [view] over the picture. Some of them show one [item].
+export fn look(own: &State, who: asker in 0..8, view: View, item: u32 in 0..most_lamps) -> bool {
+  own.view = view
+  own.item = item
+  return true
+}
+
+/// Turns the dial of the card.
+export fn shine(own: &State, who: asker in 0..8, lamps: u32 in 0..=most_lamps, rays: u32 in 1..=most_rays) -> bool {
+  own.lamps = lamps
+  own.rays = rays
+  return true
+}
+
+tick {
+  serving = not game.live or any(for b in game.bodies[0..game.count] { b.serving })
+}
+
+// The light is worked out for the middles of a grid over the table and both glasses.
+const columns = 176
+const rows = 212
+const cells = columns * rows
+const cell: float32 = 0.25
+const corner_x: float32 = -20
+const corner_y: float32 = -26.5
+
+fn length2(p: float32x2) -> float32 { return sqrt(sum(p * p)) }
+
+fn cross2(a: float32x2, b: float32x2) -> float32 { return a.x * b.y - a.y * b.x }
+
+// How far the point [p] is from the segment from [a] along [d].
+fn from_segment(p: float32x2, a: float32x2, d: float32x2) -> float32 {
+  let t = clamp(sum((p - a) * d) / max(0.0001, sum(d * d)), 0, 1)
+  return length2(p = p - a - t * d)
+}
+
+// How far two segments are from each other.
+fn between(a: float32x2, d: float32x2, b: float32x2, e: float32x2) -> float32 {
+  let turn = cross2(a = d, b = e)
+  let s = cross2(a = b - a, b = e)
+  let t = cross2(a = b - a, b = d)
+  let side: float32 = if turn < 0 then -1 else 1
+  let size = abs(turn)
+  if size > 0.0001 and s * side > 0 and s * side < size and t * side > 0 and t * side < size { return 0 }
+  return min(
+    min(from_segment(p = a, a = b, d = e), from_segment(p = a + d, a = b, d = e)),
+    min(from_segment(p = b, a = a, d = d), from_segment(p = b + e, a = a, d = d)),
+  )
+}
+
+// What reaches each cell from all lamps. A ray that passes a rail closely is dimmed, so shadows have soft edges, and
+// several rays to places across a lamp make them softer.
+pass pools: compute(cells) {
+  kernel(n: element_index) -> float32x3 {
+    let p = (corner_x + (float32(n % columns) + 0.5) * cell, corner_y + (float32(n / columns) + 0.5) * cell)
+    var sum_of: float32x3 = (0, 0, 0)
+    let only = shown(view) == .one_lamp
+    for j in 0..most_lamps {
+      if u32(j) >= shown(lamps) { break }
+      if only and u32(j) != shown(item) { continue }
+      var at: float32x2 = (100, 100)
+      var ink: float32x3 = (0.15, 0.75, 0.9)
+      var size: float32 = 0.3
+      if j < Field.bumpers {
+        let rail = Field.rails[min(j, Field.bumpers - 1)]
+        at = (float32(rail.a.x), float32(rail.a.y))
+        size = float32(rail.radius)
+        let lit = shown(game.time_left) > 0 or (j < 2 and (shown(game.lamps) & (1u32 << j)) != 0)
+        if j < 2 { ink = if lit then (1.5, 0.95, 0.2) else (0.55, 0.12, 0.09) }
+        ink = ink * (1 + 2 * float32(shown(game.flash[min(j, Field.bumpers - 1)])) / Eclipse.glow)
+      } else if j == Field.bumpers {
+        at = (0, -6)
+        ink = if shown(game.time_left) > 0 or shown(game.lamps) == Eclipse.both_lit then (1.4, 0.75, 0.1)
+            else (0.4, 0.15, 0.8)
+      } else if u32(j - fixed_lamps) < shown(game.count) {
+        let b = shown(game.bodies[j - fixed_lamps])
+        at = b.p
+        let kind = shown(game.bodies[j - fixed_lamps].kind)
+        ink = if kind == .gold then (0.9, 0.5, 0.1) else if kind == .moon then (0.16, 0.2, 0.3) else (0.4, 0.5, 0.65)
+      }
+      let far = length2(p = p - at)
+      if far > 26 { continue }
+      let across = (at.y - p.y, p.x - at.x) / max(far, 0.01)
+      var open: float32 = 0
+      for r in 0..most_rays {
+        if u32(r) >= shown(rays) { break }
+        let share = (float32(r) + 0.5) / float32(shown(rays)) - 0.5
+        let to = at + across * (share * 1.6 * size) - p
+        var clear: float32 = 1
+        for k in 0..Field.arms + 2 {
+          // A bumper stands in no light of its own.
+          if k == j and j < Field.bumpers { continue }
+          let bat = k >= Field.arms
+          let rail = Field.rails[min(k, Field.arms - 1)]
+          var a: float32x2 = (float32(rail.a.x), float32(rail.a.y))
+          var b: float32x2 = (float32(rail.b.x), float32(rail.b.y))
+          var thick = float32(rail.radius)
+          if bat {
+            a = if k == Field.arms then shown(game.left.rail.a) else shown(game.right.rail.a)
+            b = if k == Field.arms then shown(game.left.rail.b) else shown(game.right.rail.b)
+            thick = 0.625
+          }
+          let gap = between(a = p, d = to, b = a, e = b - a)
+          clear = min(clear, smoothstep(thick - 0.35, thick + 0.1, gap))
+        }
+        open += clear
+      }
+      sum_of += ink * (open / float32(shown(rays)) * 5 / (5 + far * far))
+    }
+    return sum_of
+  }
+}
+
+// Two triangles.
+const square: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
+
+fn position_of(p: float32x2, size: float32x2) -> float32x4 {
+  return ((p - (2, 0)) * min(size.x / 45, size.y / 29) / size, 0, 1)
+}
+
+pass sky: graphics(screen, clear = (0.003, 0.004, 0.016, 1)) {
+  vertex(i: vertex_index) -> (position, p: float32x2) {
+    let p = square[i] * (66.0, 30.0)
+    (position_of(p = p, size = screen_size), p)
+  }
+  fragment(p: float32x2) -> color0 {
+    let d = p - (0, -6)
+    let r = length2(p = d)
+    let orbit = abs(fract(r * 0.125) - 0.5)
+    let arch = max(abs(p.x - 2) - 15.8, abs(p.y) - 26.8)
+    let shade = 0.06 + 0.94 * (1 - smoothstep(-0.1, 0.1, arch))
+    let star = fract(p * (0.3, 0.27) + (sin_turns(p.x * 0.05), cos_turns(p.y * 0.07))) - (0.5, 0.5)
+    var c: float32x3 = (0.018, 0.033, 0.09) + (0.025, 0.09, 0.15) * exp(-abs(r - 11) * 0.28)
+    c += (0.1, 0.2, 0.27) * (1 - smoothstep(0.0, 0.016, orbit))
+    c += (0.7, 0.8, 1.0) * (1 - smoothstep(0.0, 0.04, length2(p = star)))
+    c *= shade
+    // The light, between the middles of four cells.
+    let g = (p - (corner_x, corner_y)) / cell - (0.5, 0.5)
+    let gx = clamp(i32(sat(floor(g.x))), 0, columns - 2)
+    let gy = clamp(i32(sat(floor(g.y))), 0, rows - 2)
+    let part = clamp(g - (float32(gx), float32(gy)), (0, 0), (1, 1))
+    let at = gy * columns + gx
+    let above = pools[at] * (1 - part.x) + pools[at + 1] * part.x
+    let below = pools[at + columns] * (1 - part.x) + pools[at + columns + 1] * part.x
+    let lit = (above * (1 - part.y) + below * part.y) * (1 - smoothstep(20.0, 21.5, abs(p.x - 2)))
+    c = c * (float32x3(0.7) + lit * 1.6) + lit * (0.10, 0.11, 0.15)
+    if shown(view) == .lamps or shown(view) == .one_lamp { c = lit }
+    let rim = abs(arch - 0.45)
+    c += (0.9, 0.38, 0.075) * (1 - smoothstep(0.04, 0.13, rim))
+    if p.x > 13 and p.x < 17 and p.y > -16 {
+      let full = float32(shown(game.charge)) / Eclipse.pull
+      if p.y > 21 - 36 * full { c += (0.55, 0.12, 0.02) }
+      if p.y > 23 + full * 2 { c = (0.6, 0.85, 1) }
+    }
+    let time = float32(shown(game.time_left)) / Eclipse.duration
+    if shown(game.live) and shown(game.age) < 90 and abs(p.x) < 3 and abs(p.y - 23) < 0.18 { c = (0.1, 1, 0.6) }
+    if abs(p.y - 24) < 0.36 and abs(p.x) < 11 * time { c = (1, 0.55, 0.04) }
+    if abs(p.x) < 2.5 and p.y > -3 and p.y < 5 {
+      let line = abs(fract((p.y - abs(p.x) * 0.55) / 2) - 0.5)
+      let guide: float32x3 = if shown(game.lamps) == Eclipse.both_lit or shown(game.time_left) > 0 then (1, 0.55, 0.08)
+          else (0.035, 0.08, 0.13)
+      c += guide * (1 - smoothstep(0.0, 0.12, line))
+    }
+    (c, 1)
+  }
+  draw 6
+}
+
+pass rubber: graphics(screen) {
+  vertex(
+    i: vertex_index,
+    n: instance_index,
+  ) -> (position, offset: float32x2, d: float32x2, width: float32, ink: float32x3) {
+    let rail = shown(Field.rails[min(n, Field.arms - 1)])
+    var a = rail.a
+    var b = rail.b
+    var width = rail.radius
+    var ink: float32x3 = (0.14, 0.68, 0.85)
+    if n >= Field.arms {
+      a = if n == Field.arms then shown(game.left.rail.a) else shown(game.right.rail.a)
+      b = if n == Field.arms then shown(game.left.rail.b) else shown(game.right.rail.b)
+      width = 0.625
+      ink = (1, 0.21, 0.17)
+    } else if n >= Field.gate + 1 {
+      ink = (0.2, 0.42, 0.62)
+    } else if n < 7 {
+      ink = (0.94, 0.44, 0.083)
+    } else if n == Field.gate {
+      let open = shown(serving)
+      if open { ink = (0.04, 0.12, 0.17) }
+    }
+    let d = b - a
+    let offset = d * 0.5 + square[i] * (abs(d) * 0.5 + float32x2(width + 0.3))
+    (position_of(p = a + offset, size = screen_size), offset, d, width, ink)
+  }
+  fragment(offset: float32x2, d: float32x2, width: float32, ink: float32x3) -> color0 {
+    let t = clamp(sum(offset * d) / max(0.001, sum(d * d)), 0, 1)
+    let gap = offset - t * d
+    let r = length2(p = gap)
+    if r > width + 0.17 { discard }
+    let light = 0.2 + 0.65 * (1 - smoothstep(width - 0.32, width, r)) - 0.25 * gap.y
+    let trim = 1 - smoothstep(0.0, 0.15, abs(r - width + 0.1))
+    (ink * light + (0.55, 0.7, 0.78) * trim, 1)
+  }
+  draw 6, instances = Field.arms + 2
+}
+
+pass suns: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3, pulse: float32, hole: u32) {
+    let j = min(n, 2)
+    let rail = shown(Field.rails[j])
+    var at = rail.a
+    var size = rail.radius
+    var ink: float32x3 = if n == 2 then (0.15, 0.92, 1) else (1, 0.16, 0.12)
+    if (shown(game.lamps) & (1u32 << j)) != 0 or shown(game.time_left) > 0 { ink = (1, 0.67, 0.065) }
+    var pulse = float32(shown(game.flash[j])) / Eclipse.glow
+    if n == 3 {
+      at = shown(Field.scoop).a
+      size = shown(Field.scoop).radius
+      ink = if shown(game.lamps) == Eclipse.both_lit or shown(game.time_left) > 0 then (1, 0.54, 0.04)
+          else (0.52, 0.19, 0.95)
+      pulse = 0
+    }
+    let p = square[i] * 1.4
+    (position_of(p = at + p * size, size = screen_size), p, ink, pulse, n)
+  }
+  fragment(p: float32x2, ink: float32x3, pulse: float32, hole: u32) -> color0 {
+    let r = length2(p = p)
+    if r > 1.32 { discard }
+    let ring = 1 - smoothstep(0.015, 0.12, abs(r - 0.88))
+    let rays = 0.5 + 0.5 * cos_turns(12 * angle_turns(p))
+    var c = ink * (0.07 + ring + rays * smoothstep(0.93, 1.25, r) * 0.6)
+    if hole < 3 {
+      c += ink * (0.5 + pulse) * (1 - smoothstep(0.5, 0.77, r))
+      c += (1, 0.92, 0.72) * (pulse + 1 - smoothstep(0.2, 0.45, r))
+    } else if r < 0.74 {
+      c = (0.001, 0.002, 0.009)
+    }
+    (c, 1)
+  }
+  draw 6, instances = 4
+}
+
+// All bodies, and behind them the ball on the plunger and those in stock.
+pass marbles: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, ink: float32x3) {
+    let p = square[i]
+    var pos: float32x2 = (100, 100)
+    var ink: float32x3 = (0.65, 0.85, 1)
+    var size: float32 = 0.75
+    if n < Table.most {
+      if u32(n) < shown(game.count) {
+        let b = shown(game.bodies[min(n, Table.most - 1)])
+        pos = b.p
+        let kind = shown(game.bodies[min(n, Table.most - 1)].kind)
+        ink = if kind == .silver then (0.65, 0.85, 1)
+            else if kind == .gold then (1, 0.53, 0.05)
+            else if kind == .meteor then (1, 0.36, 0.16)
+            else (0.72, 0.74, 0.8)
+        size = if kind == .meteor then 0.25 else if kind == .moon then 0.5 else 0.75
+      }
+    } else if n == Table.most {
+      if not shown(game.live) { pos = (15, 22 + 2 * float32(shown(game.charge)) / Eclipse.pull) }
+    } else if u32(n - Table.most - 1) < shown(game.stock) {
+      pos = (-34 + 3 * float32(n - Table.most - 1), 10)
+    }
+    (position_of(p = pos + p * size, size = screen_size), p, ink)
+  }
+  fragment(p: float32x2, ink: float32x3) -> color0 {
+    let r = sum(p * p)
+    if r > 1 { discard }
+    let glint = p + (0.31, 0.42)
+    let light = 0.56 - p.y * 0.37 + smoothstep(0.58, 1, r) * 0.52
+    (ink * light + float32x3(1.25 * exp(-sum(glint * glint) * 12)), 1)
+  }
+  draw 6, instances = Table.most + 4
+}
+
+// Lines and bars over the picture, one for each instance.
+pass overlay: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
+    let which = shown(view)
+    var a: float32x2 = (200, 200)
+    var b: float32x2 = (200, 200)
+    var ink: float32x3 = (1, 1, 1)
+    var half: float32 = 0.11
+    if (which == .ways or which == .normals) and n < Eclipse.ways and u32(n) < latest(game.told.legs) {
+      let leg = latest(game.legs[min(n, Eclipse.ways - 1)])
+      // What ended it: a gate, a rail, a flipper, another body, the scoop, the drain, or the tick.
+      ink = match leg.what {
+        gate { (0.2, 1, 0.9) }
+        rail(_) { (0.3, 0.6, 1) }
+        bat(_) { (1, 0.25, 0.2) }
+        ball(_) { (1, 0.9, 0.2) }
+        scoop { (0.8, 0.3, 1) }
+        drain { (0.6, 0.6, 0.6) }
+        nothing { (0.25, 1, 0.35) }
+      }
+      a = (float32(leg.from.x), float32(leg.from.y))
+      b = (float32(leg.to.x), float32(leg.to.y))
+      if which == .normals {
+        a = b
+        b = a + (float32(leg.normal.x), float32(leg.normal.y)) * 1.5
+      }
+    } else if which == .speeds {
+      if u32(n) < shown(game.count) {
+        let body = shown(game.bodies[min(n, Table.most - 1)])
+        a = body.p
+        b = a + body.v * 10
+        ink = (0.4, 1, 0.8)
+      }
+    } else if (which == .events or which == .energy) and u32(n) < shown(watch.recent.count) and n < 256 {
+      let place = (shown(watch.recent.next) + 255 - u32(n)) % 256
+      let one = latest(watch.recent.entries[place])
+      let tall = if which == .events then float32(one.events) / float32(max(latest(watch.most_events), 1))
+          else min(1, float32(one.energy) / 200)
+      a = (16 - float32(n) * 0.11, 24)
+      b = a - (0, 0.05 + 12 * tall)
+      ink = if which == .events then (1, 0.8, 0.2) else (0.3, 0.9, 1)
+      half = 0.045
+    }
+    let along = b - a
+    let long = sqrt(sum(along * along))
+    let way: float32x2 = if long > 0.0001 then along / long else (1, 0)
+    let side = (-way.y, way.x)
+    let s = square[i]
+    let p = a + along * (s.x * 0.5 + 0.5) + way * (s.x * half) + side * (s.y * half)
+    (position_of(p = p, size = screen_size), ink)
+  }
+  fragment(ink: float32x3) -> color0 { (ink * 0.9, 0.9) }
+  draw 6, instances = Table.most
+}
+
+const label_width = 12
+const glyph_width = 5
+const glyph_height = 6
+// The rows of each glyph from the top, one bit for each dot, the leftmost first. Digits come before capitals.
+const glyphs: [u32] = [
+  0x1d19d72e, 0x08c2108e, 0x1d10889f, 0x3c17062e, 0x04654be2, 0x3f0f043e, 0x0f0f462e, 0x3e111108, 0x1d17462e,
+  0x1d18bc3e, 0x1d18fe31, 0x3d1f463e, 0x1f08420f, 0x3d18c63e, 0x3f0f421f, 0x3f0f4210, 0x1f085e2f, 0x231fc631,
+  0x1c42108e, 0x0e210a4c, 0x232a6292, 0x2108421f, 0x23bac631, 0x239ace31, 0x1d18c62e, 0x3d18fa10, 0x1d18d64d,
+  0x3d18fa51, 0x1f07043e, 0x3e421084, 0x2318c62e, 0x2318c544, 0x2318d6aa, 0x22a21151, 0x23151084, 0x3e11111f
+]
+// The lines of the cabinet: how far down, how large, and in which colour. The first seven stand on the left.
+positional struct Line { y: float32 scale: float32 ink: float32x3 }
+const amber: float32x3 = (1, 0.59, 0.09)
+const blue: float32x3 = (0.36, 0.76, 0.92)
+const lines: [Line] = [
+  Line(-19, 0.43, amber),
+  Line(-10, 0.25, blue),
+  Line(-6, 0.4, (1, 0.88, 0.6)),
+  Line(0, 0.25, blue),
+  Line(3, 0.29, blue),
+  Line(7, 0.25, blue),
+  Line(19, 0.25, (1, 0.21, 0.17)),
+  Line(19, 0.25, amber),
+  Line(-13, 0.31, amber),
+  Line(-6, 0.25, blue),
+  Line(1, 0.25, blue),
+  Line(5, 0.25, amber),
+  Line(23, 0.25, blue)
+]
+// Each line's own label, and then what the last ones say at times.
+const labels: [[u8; label_width]] = [
+  "  ECLIPSE   ",
+  "   SCORE    ",
+  "  00000000  ",
+  "    BEST    ",
+  "  00000000  ",
+  "   BALLS    ",
+  "  LB   RB   ",
+  "   HOLD A   ",
+  " LIGHT SUNS ",
+  "SINK CENTRE ",
+  " MULTIBALL  ",
+  "   TRIPLE   ",
+  "  JACKPOT   ",
+  " GAME OVER  ",
+  "    DEMO    ",
+  "   LAUNCH   ",
+  "  BOTH LIT  ",
+]
+const powers: [u32] = [10000000, 1000000, 100000, 10000, 1000, 100, 10, 1]
+
+pass cabinet: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, local: float32x2, mask: u32, ink: float32x3) {
+    let row = n / label_width
+    let col = n % label_width
+    let line = lines[row]
+    let paired = shown(game.time_left) > 0
+    let playing = shown(game.manual)
+    var label = row
+    if row == 8 { label = if paired then 10 else if shown(game.lamps) == Eclipse.both_lit then 16 else 8 }
+    if (row == 9 or row == 10) and paired { label = row + 2 }
+    if row == 12 { label = if shown(game.stock) == 0 then 13 else if playing then 15 else 14 }
+    // While a player's ball is out there is nothing to say below.
+    let y = if row == 12 and playing and shown(game.live) then 80 else line.y
+    let x: float32 = if row < 7 then -31 else 34
+    var code = shown(labels[min(label, length(labels) - 1)][col])
+    if (row == 2 or row == 4) and col >= 2 and col < 10 {
+      let value = if row == 2 then shown(game.score) else shown(game.best)
+      code = '0' + (value / powers[col - 2]) % 10
+    }
+    // What the next shot into the scoop is worth, in four digits.
+    if row == 11 {
+      let value: u32 = if paired then Eclipse.jackpot_points else Eclipse.eclipse_points
+      code = if col >= 4 and col < 8 then '0' + (value / powers[col]) % 10 else ' '
+    }
+    let digit = if code >= 'A' then code - 'A' + 10 else if code >= '0' then code - '0' else 0
+    let mask = if code == ' ' then 0u32 else glyphs[min(digit, length(glyphs) - 1)]
+    let local = square[i]
+    let p = (x + (float32(col) - 5.5) * line.scale * 6, y) + local * (2.5, 3.0) * line.scale
+    (position_of(p = p, size = screen_size), local, mask, line.ink)
+  }
+  fragment(local: float32x2, mask: u32, ink: float32x3) -> color0 {
+    let uv = (local + (1, 1)) * (2.5, 3.0)
+    let x: u32 = sat(floor(uv.x))
+    let y: u32 = sat(floor(uv.y))
+    let bit = min(x, glyph_width - 1) + glyph_width * min(y, glyph_height - 1)
+    if ((mask >> (glyph_width * glyph_height - 1 - bit)) & 1) == 0 { discard }
+    (ink * (0.8 + 0.2 * smoothstep(0.02, 0.2, fract(uv.y))), 1)
+  }
+  draw 6, instances = length(lines) * label_width
+}
+
+world pinball {
+  rate 60
+  seat gamepad
+  Eclipse(gamepads = gamepad)
+  Watch(game = Eclipse)
+  Glass(game = Eclipse, watch = Watch)
+  export shower = Eclipse.shower
+  export allow = Eclipse.allow
+  export stage = Eclipse.stage
+  export look = Glass.look
+  export shine = Glass.shine
+  export faults = Watch.faults
+  budget { cpu 8 MiB, gpu 2 MiB }
+}

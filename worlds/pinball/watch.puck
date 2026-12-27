@@ -1,0 +1,226 @@
+/// Looks over each tick of the table by other means than those that played it, and keeps what it saw.
+///
+/// It changes nothing that the game reads. The first thing that is wrong stays in [State.fault], and [State.faults]
+/// counts them all.
+module Watch
+import Cushions
+import Field
+import Histories
+import Segments
+import Table
+import Vectors
+input game: Eclipse
+
+/// What can be wrong.
+export enum Check {
+  /// A way led through a rail. Measured: how far the disc was from it, less its radius.
+  way
+  /// A part of the tick was not played, as it had too many events. Measured: that part.
+  time
+  /// Somebody is there who did not come, or left without a word. Measured: how many more there are than there should
+  /// be.
+  count
+  /// The broad phase had no room for all pairs. Measured: how many it told.
+  blind
+  /// Two discs lie in each other. Measured: the gap between them.
+  overlap
+  /// A moon moved that had come to rest, and nobody had touched its glass. Measured: how far.
+  creep
+}
+
+/// The first time that something was wrong: in which tick, whom it concerns and how far it was off.
+export struct Fault {
+  check: Check
+  tick: u32
+  /// The places of the bodies, or that of the body and the number of the rail.
+  a: u32
+  b: u32
+  measured: fixed64
+  allowed: fixed64
+}
+
+/// A tick in short.
+export struct Summary {
+  bodies: u32 = 0
+  events: u32 = 0
+  pairs: u32 = 0
+  jams: u32 = 0
+  /// Sweeps that ran out of steps and were begun again from where they came to.
+  unsure: u32 = 0
+  /// Half the sum of weight times speed squared.
+  energy: fixed64 = 0
+  /// The least gap between a way and a rail beyond the radius.
+  nearest: fixed64 = 0
+}
+
+/// Two discs that lie in each other deeper than others do, and since when.
+export struct Pair { a: u32 = 0 b: u32 = 0 gap: fixed64 = 0 since: u32 = 0 }
+
+/// How many ticks the history goes back.
+export const kept: u32 = 256
+
+export state {
+  fault: Fault?
+  faults: u32 = 0
+  /// The last ticks.
+  recent: Histories.History(Summary, 256)
+  /// The deepest overlap in the last tick.
+  worst: Pair
+  /// The tick with the most events so far, and how many it had.
+  hardest: u32 = 0
+  most_events: u32 = 0
+  /// Ticks since the glass was last pushed or filled, and how high its moons were in sum when it had come to rest.
+  calm: [u32; 2] = 0
+  height: [fixed64; 2] = 0
+  moons: [u32; 2] = 0
+}
+
+// A sweep may sink in by 8 raw steps, and each of the short ways that follow rounds once more.
+const deepest: fixed64 = from_raw(-32)
+// Two that meet each have a place that is rounded, and are parted again when they are found too deep.
+const deepest_between: fixed64 = from_raw(-64)
+// After so many ticks of peace the moons have come to rest.
+const settled = 600
+// All moons of a glass together sink by no more than this in a tick then.
+const creep: fixed64 = 0.005
+// Up to so many bodies each is held against all others in every tick, and with more only one of them in turn.
+const few = 40
+
+fn report(own: &State, tick: u32, check: Check, a: u32, b: u32, measured: fixed64, allowed: fixed64) {
+  sat(own.faults += 1)
+  if own.fault == none {
+    own.fault = Fault(check = check, tick = tick, a = a, b = b, measured = measured, allowed = allowed)
+  }
+}
+
+/// How far a way stays from a rail, beyond both radii.
+export fn clearance(leg: Table.Leg, rail: Cushions.Rail) -> fixed64 {
+  let by = leg.to - leg.from
+  let along = rail.b - rail.a
+  let near = Segments.closest_points(a = (leg.from, 0), a_by = (by, 0), b = (rail.a, 0), b_by = (along, 0))
+  return Vectors.magnitude(v = near.separation) - rail.radius - Table.radius(of = leg.kind)
+}
+
+example {
+  let post = Cushions.Rail((0, 0), (0, 0), 1)
+  // Through the middle of it, and past it.
+  clearance(leg = Table.Leg(from = (-5, 0), to = (5, 0)), rail = post) == -1.75
+  clearance(leg = Table.Leg(from = (-5, 2), to = (5, 2)), rail = post) == 0.25
+}
+
+// Whether a way and a rail are so far apart that there is nothing to measure.
+fn is_far(leg: Table.Leg, rail: Cushions.Rail) -> bool {
+  let room = fixed64x2(rail.radius + 1)
+  return any(min(leg.from, leg.to) > max(rail.a, rail.b) + room)
+      or any(max(leg.from, leg.to) < min(rail.a, rail.b) - room)
+}
+
+tick {
+  let told = game.told
+
+  // Each way against each rail.
+  var nearest: fixed64 = 1
+  for i in 0..min(game.told.legs, Eclipse.ways) {
+    let leg = game.legs[i]
+    for k in 0..Field.arms {
+      if k == Field.gate and leg.serving { continue }
+      let rail = Field.rails[k]
+      if is_far(leg = leg, rail = rail) { continue }
+      let gap = clearance(leg = leg, rail = rail)
+      nearest = min(nearest, gap)
+      if gap < deepest {
+        state.report(tick = game.ticks, check = .way, a = leg.who, b = k, measured = gap, allowed = deepest)
+      }
+    }
+  }
+
+  if told.left > 0 {
+    state.report(tick = game.ticks, check = .time, a = told.events, b = 0, measured = fixed64(told.left), allowed = 0)
+  }
+  if told.is_blind {
+    state.report(tick = game.ticks, check = .blind, a = told.events, b = told.pairs, measured = told.pairs, allowed = 0)
+  }
+  let books = game.ledger
+  let due = i64(books.came) - books.drained - books.sunk - books.cleared
+  if due != game.count {
+    state.report(
+      tick = game.ticks,
+      check = .count,
+      a = game.count,
+      b = 0,
+      measured = clamp(game.count - due, -9999, 9999),
+      allowed = 0,
+    )
+  }
+
+  // Everybody against everybody, or one in turn against all others.
+  var deep = Pair()
+  let turn = if game.count <= few then 0 else game.ticks % game.count
+  for i in 0..game.count {
+    if game.count > few and i != turn { continue }
+    let a = game.bodies[i]
+    for k in 0..game.count {
+      if k == i { continue }
+      let b = game.bodies[k]
+      let gap = Vectors.distance(a = a.p, b = b.p) - Table.radius(of = a.kind) - Table.radius(of = b.kind)
+      if gap < deep.gap { deep = Pair(a = i, b = k, gap = gap, since = game.ticks) }
+    }
+  }
+  if deep.a == worst.a and deep.b == worst.b { deep.since = worst.since }
+  worst = deep
+  if worst.gap < deepest_between {
+    state.report(
+      tick = game.ticks,
+      check = .overlap,
+      a = worst.a,
+      b = worst.b,
+      measured = worst.gap,
+      allowed = deepest_between,
+    )
+  }
+
+  // The moons of both glasses.
+  for side in 0..2 {
+    var sum_of: fixed64 = 0
+    var stirs = false
+    var there: u32 = 0
+    for b in game.bodies[0..game.count] {
+      if b.kind != .moon or (b.p.x > 0) != (side == 1) { continue }
+      sum_of += b.p.y
+      sat(there += 1)
+      if b.v.y < -0.2 { stirs = true }
+    }
+    if stirs or there != moons[side] { calm[side] = 0 } else { sat(calm[side] += 1) }
+    if calm[side] > settled and abs(sum_of - height[side]) > creep {
+      state.report(
+        tick = game.ticks,
+        check = .creep,
+        a = side,
+        b = 0,
+        measured = sum_of - height[side],
+        allowed = creep,
+      )
+    }
+    height[side] = sum_of
+    moons[side] = there
+  }
+
+  if told.events > most_events {
+    most_events = told.events
+    hardest = game.ticks
+  }
+  var energy: fixed64 = 0
+  for b in game.bodies[0..game.count] { energy += sum(b.v * b.v) * Table.weight(of = b.kind) / 2 }
+  recent.add(
+    tick = game.ticks,
+    entry = Summary(
+      bodies = game.count,
+      events = told.events,
+      pairs = told.pairs,
+      jams = told.jams,
+      unsure = told.unsure,
+      energy = energy,
+      nearest = nearest,
+    ),
+  )
+}
