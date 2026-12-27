@@ -350,6 +350,17 @@ positional fn record(m: &Program.Program, b: &Bench, id: [u8], name: [u8]) -> [u
   return read(&m, m.room.joined([b.folder, "/main/.claude/agents/", id, "/", name]))
 }
 
+// The number of the program that the stand-in in the worktree [name] has started, or 0 if none comes.
+positional fn child_of(m: &Program.Program, b: &Bench, name: [u8]) -> u32 {
+  for _ in 0..200 {
+    let text = read(&m, m.room.joined([b.folder, "/", name, "/child.txt"]))
+    let child = u32(Texts.parse_u64(text = text) else 0) else 0
+    if child != 0 { return child }
+    Time.pause(50)
+  }
+  return 0
+}
+
 // Waits until the run [id] has a file [name] with [part] in it.
 positional fn comes(m: &Program.Program, b: &Bench, id: [u8], name: [u8], part: [u8]) -> bool {
   for _ in 0..200 {
@@ -444,13 +455,14 @@ positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
   }
 
   // Those that take long go on beside the others.
-  prepare(&m, &b, "lost", [script(&m, [claude_begins, "stay\n"])])
+  prepare(&m, &b, "lost", [script(&m, [claude_begins, "child\nstay\n"])])
   prepare(&m, &b, "lingers", [script(&m, [claude_begins, "child\n", claude_ends, "stay\n"])])
   prepare(&m, &b, "long", [script(&m, [claude_begins, "stay\n"])])
   let _ = ask(&m, &b, "lost", ["start --cli claude --name lost --prompt pear"])
   let _ = ask(&m, &b, "lingers", ["start --cli claude --name lingers --prompt pear"])
   let _ = ask(&m, &b, "long", ["start --cli claude --name long --timeout-minutes 1 --prompt pear"])
   let _ = comes(&m, &b, "lost", "turn-1.log.txt", "took the prompt")
+  let below = child_of(&m, &b, "lost")
   let keeper = record(&m, &b, "lost", "turn-1.supervisor.json")
   let worker = record(&m, &b, "lost", "turn-1.process.json")
   let supervisor = Json.look(keeper).member("process").whole() else 0
@@ -458,6 +470,8 @@ positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
   Time.pause(500)
   let cli = Json.look(worker).member("process").whole() else 0
   expect(&m, &b, "the CLI ends with its supervisor", supervisor > 0 and Children.at(u32(cli) else 0) == none, worker)
+
+  expect(&m, &b, "and so does what the agent started", below != 0 and Children.at(below) == none, "")
 
   let steers = script(&m, [claude_begins, claude_steered, "wait 300\n", claude_ends, closes])
   let goes_on = script(&m, [claude_goes_on, claude_ends, closes])
@@ -484,12 +498,7 @@ positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
   // The end that somebody asks for, with all that the agent started.
   prepare(&m, &b, "stopped", [script(&m, [claude_begins, "child\nstay\n"]), goes_on])
   let _ = ask(&m, &b, "stopped", ["start --cli claude --name stopped --prompt pear"])
-  var child: u32 = 0
-  for _ in 0..200 {
-    child = u32(Texts.parse_u64(text = read(&m, m.room.joined([folder, "/stopped/child.txt"]))) else 0) else 0
-    if child != 0 { break }
-    Time.pause(50)
-  }
+  let child = child_of(&m, &b, "stopped")
   expect(&m, &b, "the agent has started a program", Children.at(child) != none, "")
   let stop = ask(&m, &b, "main", ["stop stopped --json"])
   expect(&m, &b, "stop", is_state(&m, stop, 0, "stopped"), stop.text)
@@ -553,7 +562,7 @@ positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
       and text_of(&m, lingers, "error") == ""
       and Texts.find(text = text_of(&m, lingers, "note"), part = "still ran") != none
   expect(&m, &b, "a CLI that lingers behind its end is ended", is_ended, lingers.text)
-  let rest = u32(Texts.parse_u64(text = read(&m, m.room.joined([folder, "/lingers/child.txt"]))) else 0) else 0
+  let rest = child_of(&m, &b, "lingers")
   expect(&m, &b, "and so is what it started", rest != 0 and Children.at(rest) == none, "")
   let lost = ask(&m, &b, "main", ["wait lost --json"])
   expect(&m, &b, "a run whose supervisor was killed is lost", is_state(&m, lost, 1, "lost"), lost.text)

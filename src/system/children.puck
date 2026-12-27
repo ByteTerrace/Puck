@@ -331,6 +331,8 @@ positional fn hears(
     if sat(said.count - from) + length(some) > within.bytes { return refuse(&why, .too_large, c.path) }
     room.push_all(&said, some)
     if room.short { return refuse(&why, .no_memory, c.path) }
+    // One that never stops to say something is late too.
+    if within.milliseconds != greatest(u32) and Startup.now() >= until { return refuse(&why, .late, c.path) }
   }
   return true
 }

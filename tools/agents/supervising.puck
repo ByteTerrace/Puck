@@ -229,8 +229,11 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
     return
   }
   let drawn = stack([u8; 16])
-  // Without chance the messages have numbers that another turn can have too, which harms nobody.
-  let _ = Environment.random(drawn, &w.why)
+  if not Environment.random(drawn, &w.why) {
+    end.reason = .not_started
+    end.detail = m.room.joined(["no number can be drawn for its messages: ", m.reason(&w.why)])
+    return
+  }
   let home = if own.cli == .codex then Stores.home_of(&m, own.worktree) else Repositories.Home()
   // Without the profile there, Codex would refuse what adds to it.
   let settings = if home.git == home.common then ""

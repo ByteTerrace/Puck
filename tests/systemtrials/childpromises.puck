@@ -39,6 +39,11 @@ export positional fn play(p: &Program.Program, words: &Lists.List(Environment.Ar
     }
     return 0
   }
+  if first == "--chatters" {
+    let much = stack([u8; 1 << 19])
+    while Console.write(much) unbounded { }
+    return 0
+  }
   if first == "--faults" {
     store(u32, null, 1)
     return 0
@@ -193,6 +198,10 @@ positional fn try_run(r: &Promises.Run) {
   let is_none = Children.run(stays, ["--stays"], Children.Within(milliseconds = 300), &room, &said, &r.why) == none
   let took = sat(Time.now() - from)
   Promises.hold(&r, "one that takes too long is ended", is_none and Promises.was(&r, .late) and took < 5 * Time.second)
+  let before = Time.now()
+  let has_end = Children.run(stays, ["--chatters"], Children.Within(milliseconds = 300), &room, &said, &r.why) != none
+  let spent = sat(Time.now() - before)
+  Promises.hold(&r, "also while it talks", not has_end and Promises.was(&r, .late) and spent < 5 * Time.second)
   let much = Children.Order(path = own(&r), output = .pipe)
   let is_less = Children.run(much, ["--much"], Children.Within(bytes = 1000), &room, &said, &r.why) == none
   Promises.hold(&r, "one that says too much is too", is_less and Promises.was(&r, .too_large))
