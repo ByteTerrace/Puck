@@ -4,16 +4,16 @@ world twin
 seed 7
 
 1 gamepad 1
-310 holds moon 2fc1407523ad85ad61ee5063bd2a3d60
+310 holds moon 9e1991ccf58aebb13611de799cfbea5d
 421 stick 1 left -1 0
 452 press 1 south
 529 stick 1 left 0 0
-650 holds moon 59e9ef627fd9b30241ee98039b1c333e
+650 holds moon 4c04fa3c4626d56788fce20ab88e8c28
 651 press 1 west
 652 release 1 west
-786 holds moon 785b57f3731d53b39df99060aeb8f035
-906 holds moon fd26c06fe5b39b544871ff1244d0aaad
+786 holds moon e9379cf90525f590cf135611ec89f1e1
+906 holds moon 86a79e54b758d8d75e378a5007354591
 907 release 1 south
-949 holds moon
-949 holds twin
+949 holds moon 3351b30c7be1c3ce74ab582fb562a021
+949 holds twin b797d04d03d8385e4ede0c3505b80555
 950 end

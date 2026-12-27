@@ -25,6 +25,6 @@ seed 7
 484  release 1 south
 500  press 1 left_shoulder
 504  release 1 left_shoulder
-600  holds marks
-4000 holds marks
+600  holds marks 620aad83f0668dae436814d6abae402d
+4000 holds marks 41e706123f40f81f764958ef828e45bb
 4000 end

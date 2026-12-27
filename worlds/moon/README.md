@@ -34,6 +34,8 @@ Lens 1 plots the last 64 vertical remainders, blue for speed and amber for trave
 Lens 2 circles the best predicted endpoint. Each branch tries a timed burn until
 ground contact or the horizon. `work` counts steps actually flown. The dial runs
 independently of the lens. Return to `moon.dial(branches = 1, horizon = 30)` for coast alone.
+The search gives in first: at horizon 600 a tick of the laptop with the least card takes 13 ms for 2,048 branches and
+26 ms for 4,096, and a tick has 16.7.
 Lens 3 shows the previous path and samples the command tape every five ticks.
 Cyan includes a side jet, amber is lift alone. Lens 0 closes the instruments.
 
