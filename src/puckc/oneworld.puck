@@ -621,8 +621,6 @@ positional fn store_in(m: &Shell.Shell, out: [u8]) -> [u8] {
   for one in all.used() { if Shell.is_file(m.room.joined([one.text, "/log.txt"])) { return one.text } }
   return ""
 }
-  return (all.get(0) else Shell.Path()).text
-}
 
 // What the file `edit` of a store said while the sources were changed, and once they were as before: a line for each world.
 struct Edits { changed: [u8] = "" undone: [u8] = "" }
