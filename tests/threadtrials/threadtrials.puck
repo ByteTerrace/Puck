@@ -1,31 +1,38 @@
 /// Trials of what threads share without a lock: they run several threads against each such module of the library.
 ///
-///     puckc link tests/threadtrials src/std src/node/stages.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/puckc/shell.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/threadtrials.exe
+///     puckc link tests/threadtrials src/node/stages.puck src/os/udp.puck src/host/web/host/imagestamps.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/threadtrials.exe
 ///     out/threadtrials.exe
 ///
 /// runs all and ends with 0 if all held. Each trial takes half a second, or as many milliseconds as a number behind the
 /// command says. On Linux take `src/host/linux` and `--platform linux`. An example runs on one thread, so nothing else
 /// tries this. x86 keeps the order of stores and that of loads: a step that lacks its order shows only on ARM64.
-raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Cpu, Crews, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, PresentBuffers, RegionTrials, RingTrials, SetTrials, SharedWords, Shell, StampTrials, WakeTrials
+raw module ThreadTrials takes Arenas, AtomicBitSets, Boots, Bytes, Console, Cpu, Crews, Disk, Environment, Faults, Gates, ImageStamps, InputRequests, Memory, Os, Pages, PresentBuffers, Program, RegionTrials, RingTrials, Services, SetTrials, SharedWords, StampTrials, Startup, Streams, Threads, WakeTrials
 import AtomicBitSets
+import Console
 import Crews
+import Environment
+import Lists
 import Os
 import PresentBuffers
+import Program
 import RegionTrials
 import RingTrials
 import SetTrials
-import Shell
 import StampTrials
+import SystemErrors
 import Texts
 import WakeTrials
 
-entry(start: ptr) -> u32 { return Shell.run(work = address(command), start = start) }
+entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
 
 fn command(start: ptr) -> u32 {
-  let m = stack(Shell.Shell)
-  if not Shell.open(m = &m, start = start) { return 1 }
-  let given = Shell.arguments(&m) else { return 2 }
-  let milliseconds = u32(min(Texts.parse_u64(text = given[0].text else "") else 500, 3600000))
+  let m = stack(Program.Program)
+  let why = stack(SystemErrors.Failure)
+  if not m.open(start, &why) { return m.end(1) }
+  let given = stack(Lists.List(Environment.Argument))
+  if not m.environment.arguments(&m.room, &given, &why) { return m.end(2) }
+  let word = (given.used()[0] else Environment.Argument()).text
+  let milliseconds = u32(min(Texts.parse_u64(text = word) else 500, 3600000))
   var is_right = true
   for slots in 2u64..=PresentBuffers.most_slots {
     for readers in 1u32..=3 {
@@ -40,25 +47,25 @@ fn command(start: ptr) -> u32 {
   if not waking() { is_right = false }
   for sound in stack([false, true]) { if not ring(sound = sound, milliseconds = milliseconds) { is_right = false } }
   for readers in 1u32..=2 { if not stamps(readers = readers, milliseconds = milliseconds) { is_right = false } }
-  Shell.say(if is_right then "All held.\n" else "Not all held.\n")
-  return if is_right then 0 else 1
+  Console.write(if is_right then "All held.\n" else "Not all held.\n")
+  return m.end(if is_right then 0 else 1)
 }
 
 positional fn tell(number: u64, what: [u8]) {
-  Shell.say_number(number)
-  Shell.say(what)
+  Console.write_number(number)
+  Console.write(what)
 }
 
 // Ends the line of a trial. Returns whether all was right.
 fn told(wrong: [u8], crew: &Crews.Crew) -> bool {
   if wrong == "" {
-    Shell.say("\n")
+    Console.write("\n")
     return true
   }
-  Shell.say("\n  WRONG after ")
+  Console.write("\n  WRONG after ")
   tell(crew.wrong_after / 1000, " us: ")
-  Shell.say(wrong)
-  Shell.say("\n")
+  Console.write(wrong)
+  Console.write("\n")
   return false
 }
 
@@ -80,7 +87,7 @@ fn region(
   tell(readers, if readers == 1 then " reader, halves of " else " readers, halves of ")
   tell(count, " bytes: ")
   if not RegionTrials.begin(t = &t, readers = readers, milliseconds = milliseconds) {
-    Shell.say("the system gives no thread\n")
+    Console.write("the system gives no thread\n")
     return false
   }
   let all = stack(RegionTrials.Counts)
@@ -108,11 +115,11 @@ fn set(walkers: u32 in 1..=2, milliseconds: u32) -> bool {
   let memory = Os.reserve(bytes = size(SetTrials.Trial))
   if memory == null { return false }
   let t = &view_from_pointer(&[SetTrials.Trial], memory, 1)[0]
-  Shell.say("atomic bit set, ")
+  Console.write("atomic bit set, ")
   tell(SetTrials.changers, " threads that change it, ")
   tell(walkers, if walkers == 1 then " that walks: " else " that walk: ")
   if not SetTrials.begin(t = &t, walkers = walkers, milliseconds = milliseconds) {
-    Shell.say("the system gives no thread\n")
+    Console.write("the system gives no thread\n")
     return false
   }
   let all = stack(SetTrials.Counts)
@@ -128,10 +135,10 @@ fn stamps(readers: u32 in 1..=2, milliseconds: u32) -> bool {
   let memory = Os.reserve(bytes = size(StampTrials.Trial))
   if memory == null { return false }
   let t = &view_from_pointer(&[StampTrials.Trial], memory, 1)[0]
-  Shell.say("stamps of images, ")
+  Console.write("stamps of images, ")
   tell(readers, if readers == 1 then " thread that looks: " else " threads that look: ")
   if not StampTrials.begin(t = &t, readers = readers, milliseconds = milliseconds) {
-    Shell.say("the system gives no thread\n")
+    Console.write("the system gives no thread\n")
     return false
   }
   let all = stack(StampTrials.Counts)
@@ -145,9 +152,9 @@ fn ring(sound: bool, milliseconds: u32) -> bool {
   let memory = Os.reserve(bytes = size(RingTrials.Trial))
   if memory == null { return false }
   let t = &view_from_pointer(&[RingTrials.Trial], memory, 1)[0]
-  Shell.say(if sound then "ring of samples: " else "ring of events: ")
+  Console.write(if sound then "ring of samples: " else "ring of events: ")
   if not RingTrials.begin(t = &t, sound = sound, milliseconds = milliseconds) {
-    Shell.say("the system gives no thread\n")
+    Console.write("the system gives no thread\n")
     return false
   }
   let all = stack(RingTrials.Counts)

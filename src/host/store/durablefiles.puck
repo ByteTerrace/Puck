@@ -2,8 +2,9 @@
 /// (`spec/channel.md` §4, `spec/release.md` §4): each is a draft under tmp/ first, which is flushed and then renamed
 /// into its place, and the directories above it are synced too.
 ///
-/// The build cache of `puckc` needs none of this and has a way of its own, without a store, a lock or a flush
-/// (`Shell.write_cached`).
+/// `FileSystem.write` does this for one file of any program, with a draft beside it. Here the drafts lie under tmp/,
+/// which whoever holds the store alone clears of what a crash left, and one [settle] can wait for the disk for many
+/// files. The build cache of `puckc` needs none of this and writes in a way of its own.
 ///
 /// This module is `raw` because it passes paths to OS calls and has lists in OS-reserved pages.
 raw module DurableFiles

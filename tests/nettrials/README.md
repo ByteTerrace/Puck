@@ -29,4 +29,4 @@ out/nettrials.exe serve out/page 18502 once
 Then open `http://127.0.0.1:18506/` in a browser that lets the page open windows, such as
 `chrome --headless=new --disable-popup-blocking --user-data-dir=<an empty folder> <the address>`. The last command ends
 with the page, with 0 if all held, 1 if something did not, and 3 after 5 minutes without an end. `puckc check` takes the
-paths of the link too.
+paths of the link too, and `src/system/*.puck` with `src/system/web` besides.
