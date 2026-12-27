@@ -7,6 +7,7 @@ import Cellular
 import Cels
 import Controls
 import Courts
+import DotLetters
 import Lattices
 import Minds
 import Paints
@@ -18,6 +19,7 @@ const across = Shores.across
 const last = across - 1
 
 const most = 2 * Courts.most
+const crowd_most = most + 2 * Courts.lost_most
 /// A soldier for the picture.
 export struct Body {
   at: fixed64x2
@@ -29,6 +31,8 @@ const is_two = 2
 const is_picked = 4
 const is_striking = 8
 const is_hurt = 16
+const is_husk = 32
+const hop_from = 8
 
 /// What the picture reads. The past of the sea and the maps of the armies are large, and it does not need them.
 export struct Scene {
@@ -37,7 +41,7 @@ export struct Scene {
   ground: [[i32; across]; across]
   water: [[i32; across]; across]
   tracks: [[[u64; 2]; across]; 2]
-  bodies: [Body; most]
+  bodies: [Body; crowd_most]       /// the soldiers, and after them the husks
   living: [u32; 2]
   keeps: [Courts.Keep; 2]
 }
@@ -55,9 +59,11 @@ export state {
   torn: u32 = 0                           /// steps back that did not go the way they had come
   asks_back: bool = false                 /// whether somebody at the console holds the tide back
   armies: Courts.Armies
+  drowned_at: [[u32; Courts.lost_most]; 2]   /// the step of the sea in which each of `armies.lost` drowned
+  told_drowned: [u32; 2]                  /// how many of them have theirs
   captains: [Minds.Captain; 2]
   calls: [u32; 2]                         /// ticks for which the captain of a court still holds the tide back
-  idle: u32 = 0                           /// ticks since somebody last touched the pad
+  idle: u32 = patience                    /// ticks since somebody last touched the pad
   over: u32 = 0                           /// ticks since a keep fell
   sent_to: fixed64x2 = (0, 0)
   sent_at: u32 = 0
@@ -65,6 +71,9 @@ export state {
   scene: Scene
   commands: [Bindings.Bind; 24]
 }
+
+// Who leaves the pad alone for so long is played for, and so is a world that nobody has touched yet.
+const patience: u32 = 2700
 
 const walk = 0
 const gather = 4
@@ -99,6 +108,7 @@ fn make(own: &State, seed: u32) {
   own.eye = Slants.seen(own.hand, 1)
   own.gathers = 0
   own.is_back = false
+  own.asks_back = false
   own.under = 0
   let spots = stack([fixed64x2; 2])
   for c in 0..2 { spots[c] = Shores.keeps[c] }
@@ -106,8 +116,9 @@ fn make(own: &State, seed: u32) {
   for c in 0..2 {
     own.captains[c] = Minds.Captain()
     own.calls[c] = 0
+    own.told_drowned[c] = 0
+    for i in 0..Courts.lost_most { own.drowned_at[c][i] = 0 }
   }
-  own.idle = 0
   own.over = 0
   own.sent_at = 0
   own.picks = 0
@@ -137,7 +148,19 @@ positional fn portray(own: &State) {
         marks = marks | is_striking
       }
       if own.armies.life[c][i] < 60 { marks = marks | is_hurt }
+      // The one hop back of somebody who has cold feet.
+      marks = marks | (u32(own.armies.hop[c][i]) << hop_from)
       own.scene.bodies[k] = Body(at = own.armies.at[c][i], way = own.armies.way[c][i], marks = marks)
+    }
+    // Soldiers do not go back with the tide. Who drowned in water that has not come yet stands there as a husk, until
+    // it does come.
+    for i in 0..Courts.lost_most {
+      let is_early = own.drowned_at[c][i] > own.sea.steps
+      own.scene.bodies[most + c * Courts.lost_most + i] = Body(
+        at = own.armies.lost[c][i],
+        way = if c == 0 then (0.1, -0.1) else (-0.1, 0.1),
+        marks = if is_early then is_there | is_husk | (if c == 1 then is_two else 0) else 0,
+      )
     }
   }
 }
@@ -200,8 +223,7 @@ tick {
     sent_to = hand
     sent_at = ticks
   }
-  // Who has not touched the pad for a while is played for.
-  if idle > 900 { command(&state, 0) }
+  if idle >= patience { command(&state, 0) }
   command(&state, 1)
 
   // The tide goes a step in two ticks, and back four times as fast.
@@ -226,6 +248,13 @@ tick {
   // The soldiers have a time of their own.
   armies.step(tick = ticks, ground = scene.ground, water = scene.water)
   for c in 0..2 {
+    // More than are remembered cannot drown in one tick unless the oldest of them are forgotten anyway.
+    for _ in 0..Courts.lost_most {
+      if told_drowned[c] == armies.drowned[c] { break }
+      wrap(told_drowned[c] += 1)
+      drowned_at[c][wrap(u32(told_drowned[c] - 1)) % Courts.lost_most] = sea.steps
+    }
+    told_drowned[c] = armies.drowned[c]
     for i in 0..armies.living[c] {
       let at = armies.at[c][i]
       sea.tread(
@@ -301,7 +330,11 @@ export fn digest(own: &State, who: asker in 0..2) -> u64 { return hash(own.hand,
 
 const unit: float32 = 1.0 / Shores.cell
 const half_seen: float32 = 19
-const hour: Cels.Hour = Cels.noon
+const day: Cels.Hour = Cels.noon
+// Night on the salt. The moon stands where the sun did, so no shadow turns when it comes.
+const night: Cels.Hour = Cels.Hour(key = (0.17, 0.2, 0.42), through = (0.07, 0.07, 0.2), sky = (0.008, 0.006, 0.03))
+// What lives gives this light, and one sees it at night: feet stir it up in the salt, and waves on the shore.
+const living_light: float32x3 = (0.16, 0.92, 0.66)
 // Strokes to a cell.
 const strokes: float32 = 2.6
 
@@ -311,6 +344,23 @@ positional fn corner(i: i32) -> float32x2 {
   let nth = if i < 3 then i else if i == 3 then 2 else if i == 4 then 1 else 3
   return (float32(nth & 1), float32(nth >> 1))
 }
+// Night does not fall here. It is the shadow of a moth that is larger than the coast, and it goes over it from the right
+// to the left once in two tides. Its wings are swept back and scalloped, and day comes through the two eyes on them.
+// The result says how far a place is within the night, in cells: less than 0 is day. Time that goes back takes it back.
+const whole_day = 2 * Tides.whole_tide
+positional fn dusk_at(at: float32x2, step: u32) -> float32 {
+  let gone = float32(step % whole_day) / whole_day
+  let u = (at.x - at.y) * 0.7071 + gone * 340 - 220
+  let v = abs((at.x + at.y) * 0.7071 - 90)
+  let scallop = abs(fract(v / 17) - 0.5) * 2
+  let wing = 56 - abs(u - v * 0.45) - scallop * scallop * 5
+  let eye_off = far((u - 24, (v - 24) * 1.15))
+  // A ring of day around a dark middle.
+  let eye = max(eye_off - 9.5, 4 - eye_off)
+  return min(wing, eye)
+}
+positional fn hour_of(within: float32) -> Cels.Hour { return if within > 0 then night else day }
+
 positional fn view_at(eye: float32x2) -> Slants.View { return Slants.View(eye = eye, half = half_seen) }
 
 // The land for the picture: its height in cells, how steep it goes up along x and along y, and by how much the sun would
@@ -323,8 +373,8 @@ pass lie: compute(across * across) {
     let west = float32(latest(scene.ground[y][max(x - 1, 0)])) * unit
     let north = float32(latest(scene.ground[min(y + 1, last)][x])) * unit
     let south = float32(latest(scene.ground[max(y - 1, 0)][x])) * unit
-    let flat = far((hour.sun.x, hour.sun.y))
-    let way: float32x2 = (hour.sun.x / flat, hour.sun.y / flat)
+    let flat = far((day.sun.x, day.sun.y))
+    let way: float32x2 = (day.sun.x / flat, day.sun.y / flat)
     var over: float32 = -4
     for k in 1..12 {
       let gone = float32(k) * 0.8
@@ -337,7 +387,7 @@ pass lie: compute(across * across) {
         let share = (if c & 1 == 1 then fx else 1 - fx) * (if c >> 1 == 1 then fy else 1 - fy)
         high += share * float32(latest(scene.ground[cy][cx])) * unit
       }
-      over = max(over, high - here - gone * hour.sun.z / flat)
+      over = max(over, high - here - gone * day.sun.z / flat)
     }
     return (here, (east - west) * 0.5, (north - south) * 0.5, over)
   }
@@ -367,8 +417,9 @@ pass wet: compute(across * across) {
 }
 
 // What the salt, the stone and the earth look like at a place, lit or not.
-struct Spot { at: float32x2 height: float32 slope: float32x2 over: float32 tear: float32 pixel: float32 }
-positional fn land_paint(s: Spot, track: float32x3) -> float32x3 {
+struct Spot { at: float32x2 height: float32 slope: float32x2 over: float32 tear: float32 pixel: float32 dusk: float32 }
+positional fn land_paint(s: Spot, track: float32) -> float32x3 {
+  let hour = hour_of(s.dusk)
   let sun = hour.sun
   let long = sqrt(sun.x * sun.x + sun.y * sun.y + sun.z * sun.z)
   let steep = far(s.slope)
@@ -376,7 +427,8 @@ positional fn land_paint(s: Spot, track: float32x3) -> float32x3 {
   let open = 1 - Cels.held(s.over + s.tear * 0.07, 0.03, s.pixel)
   let on = Slants.seen(s.at, s.height)
   // Basalt stands in columns, each with a lit side and a dark one.
-  if steep + s.tear * 0.12 > 0.85 {
+  let is_cliff = s.height > 1.2 and s.height < 2.7 and steep > 0.42
+  if is_cliff or steep + s.tear * 0.12 > 0.85 {
     let post = on.x * 1.7 + s.tear * 0.05
     let wide = fract(post)
     let nth = post - wide
@@ -388,7 +440,7 @@ positional fn land_paint(s: Spot, track: float32x3) -> float32x3 {
   }
   let light = Cels.held(turn + s.tear * 0.05, 0.5, 0.02) * open
   // On the headland the earth is warm and dry, with paler strokes.
-  if s.height > 2.2 {
+  if s.height > 1.6 {
     let earth: float32x3 = if s.tear > 0.42 then (0.8, 0.47, 0.3) else (0.7, 0.36, 0.23)
     return Cels.lit(hour, earth, light)
   }
@@ -397,14 +449,38 @@ positional fn land_paint(s: Spot, track: float32x3) -> float32x3 {
   let low = Cels.held(0.62 - s.height + s.tear * 0.05, 0, 0.02)
   let salt = Cels.mix((0.8, 0.74, 0.8), (0.66, 0.47, 0.55), low)
   let crust = Cels.mix(salt, (0.95, 0.9, 0.84), ridge * (1 - low * 0.6))
-  return Cels.lit(hour, Cels.mix(crust, (0.2, 0.12, 0.24), track.x), light)
+  if track > 0 and s.dusk > 0 { return living_light }
+  return Cels.lit(hour, Cels.mix(crust, (0.2, 0.12, 0.24), track), light)
+}
+// The edge of the night is one between two times, so it is torn and of cream, wherever it runs.
+positional fn with_edge(colour: float32x3, s: Spot) -> float32x3 {
+  return Cels.mix(colour, (0.97, 0.92, 0.82), Cels.rim(off = s.dusk, tear = 0, wide = 0.22, pixel = s.pixel))
+}
+// `Shores.keeps` once more, since a shader reads no table.
+const heart_one: float32x2 = (32.4, 94.6)
+const heart_two: float32x2 = (94.6, 32.4)
+example {
+  abs(heart_one.x - float32(Shores.keeps[0].x)) < 0.001 and abs(heart_one.y - float32(Shores.keeps[0].y)) < 0.001
+  abs(heart_two.x - float32(Shores.keeps[1].x)) < 0.001 and abs(heart_two.y - float32(Shores.keeps[1].y)) < 0.001
+}
+// Amber lights the ground around it, in flat rings.
+positional fn warmed(colour: float32x3, s: Spot) -> float32x3 {
+  if s.dusk <= 0 { return colour }
+  let near = min(far(s.at - heart_one), far(s.at - heart_two)) / 15
+  return colour + Cels.amber * (Cels.glow(near, s.tear) * 0.32)
 }
 
 positional fn sea_paint(s: Spot, depth: float32, clock: float32, rewound: float32) -> float32x3 {
+  let hour = hour_of(s.dusk)
   // The crust at the shore, and lines that run in to it, or out while the tide goes back.
   let crest = depth + s.tear * 0.045
-  let wide = 0.07 + rewound * 0.05
-  if crest < wide { return Cels.lit(hour, (0.97, 0.92, 0.82), 1) }
+  // Amber burns on the shore as long as it goes back.
+  let wide = 0.07 + rewound * 0.09
+  if crest < wide {
+    return if crest >= 0.07 then Cels.amber
+        else if s.dusk > 0 then living_light * (0.75, 0.8, 0.95)
+        else Cels.lit(hour, (0.97, 0.92, 0.82), 1)
+  }
   let run = fract(crest * 2.2 + clock)
   let line: float32 = if crest < 0.62 and run < 0.07 and s.tear > -0.35 then 1 else 0
   let deep = Cels.held(depth + s.tear * 0.05, 0.75, 0.01)
@@ -413,7 +489,11 @@ positional fn sea_paint(s: Spot, depth: float32, clock: float32, rewound: float3
   let glint: float32 = if s.tear > 0.78 then 0.12 else 0
   let open = 1 - Cels.held(s.over + s.tear * 0.07, 0.03, s.pixel)
   let shown_sea = Cels.mix(water, (0.85, 0.9, 0.8), glint)
-  return Cels.mix(Cels.lit(hour, shown_sea, 0.35 + 0.65 * open), (0.93, 0.89, 0.78), line * 0.75)
+  return Cels.mix(
+    Cels.lit(hour, shown_sea, 0.35 + 0.65 * open),
+    Cels.mix(if s.dusk > 0 then living_light * 0.5 else (0.93, 0.89, 0.78), Cels.amber, rewound * 2),
+    line * 0.75,
+  )
 }
 
 const cells_drawn = last * last
@@ -439,6 +519,7 @@ pass land: graphics(screen, depth, clear = (0.019, 0.1, 0.12, 1)) {
       over = over,
       tear = Cels.torn(on * strokes),
       pixel = half_seen * 2 / screen_size.y,
+      dusk = dusk_at(at, latest(scene.steps)) + Cels.torn(on * 0.8) * 0.9,
     )
     // Two feet in each cell where somebody went.
     let (x, y) = (Lattices.whole(at.x + 0.5) & last, Lattices.whole(at.y + 0.5) & last)
@@ -455,7 +536,7 @@ pass land: graphics(screen, depth, clear = (0.019, 0.1, 0.12, 1)) {
       let b = far(p + (0.14, 0.12))
       track = if min(a, b) + spot.tear * 0.03 < 0.13 then 1 else 0
     }
-    return (land_paint(spot, (track, 0, 0)), 1)
+    return (with_edge(warmed(land_paint(spot, track), spot), spot), 1)
   }
   draw 6, instances = cells_drawn
 }
@@ -502,9 +583,10 @@ pass water: graphics(screen, depth) {
       over = over,
       tear = Cels.torn(on * strokes),
       pixel = half_seen * 2 / screen_size.y,
+      dusk = dusk_at(at, latest(scene.steps)) + Cels.torn(on * 0.8) * 0.9,
     )
     let clock = float32(latest(scene.steps) % 1200) / 60
-    return (sea_paint(spot, depth, clock, shown(under)), 1)
+    return (with_edge(sea_paint(spot, depth, clock, shown(under)), spot), 1)
   }
   draw 6, instances = cells_drawn + 1
 }
@@ -604,12 +686,14 @@ pass crowd: graphics(screen, depth) {
     i: vertex_index,
     n: instance_index,
   ) -> (position, p: float32x2, at: float32x2, slope: float32x2, heights: float32x2, kind: u32, stride: float32,) {
-    let is_shade = n < most
-    let k = if is_shade then n else n - most
-    let one = latest(scene.bodies[clamp(k, 0, most - 1)])
-    if one.marks & is_there == 0 { return ((2, 2, 0, 1), (0, 0), (0, 0), (0, 0), (0, 0), 0, 0) }
+    let is_shade = n < crowd_most
+    let k = if is_shade then n else n - crowd_most
+    let one = latest(scene.bodies[clamp(k, 0, crowd_most - 1)])
+    if one.marks & is_there == 0 or (is_shade and one.marks & is_husk != 0) {
+      return ((2, 2, 0, 1), (0, 0), (0, 0), (0, 0), (0, 0), 0, 0)
+    }
     let now: float32x2 = (float32(one.at.x), float32(one.at.y))
-    let soft = shown(scene.bodies[clamp(k, 0, most - 1)].at)
+    let soft = shown(scene.bodies[clamp(k, 0, crowd_most - 1)].at)
     let at = if far(now - soft) > 0.7 then now else soft
     let (x, y) = (clamp(Lattices.whole(at.x), 0, last - 1), clamp(Lattices.whole(at.y), 0, last - 1))
     let (fx, fy) = (at.x - float32(x), at.y - float32(y))
@@ -624,8 +708,8 @@ pass crowd: graphics(screen, depth) {
     let stride = (at.x - at.y) * 0.55 + (at.x + at.y) * 0.31
     if is_shade {
       let long: float32 = if one.marks & is_two != 0 then 1.0 else 1.75
-      let flat = far((hour.sun.x, hour.sun.y))
-      let off: float32x2 = (-hour.sun.x / flat, -hour.sun.y / flat)
+      let flat = far((day.sun.x, day.sun.y))
+      let off: float32x2 = (-day.sun.x / flat, -day.sun.y / flat)
       let side: float32x2 = (-off.y, off.x)
       let q: float32x2 = (c.x * 1.3 - 0.15, c.y * 2 - 1)
       let on = at + off * q.x * long + side * q.y * 0.42
@@ -643,17 +727,15 @@ pass crowd: graphics(screen, depth) {
     // They wade, or swim with only the upper part to be seen.
     let sunk = clamp(surface - ground.x, 0, 0.75)
     let p: float32x2 = (c.x * 2.4 - 1.2, c.y * 2.3 - 0.25)
-    let stands = Slants.placed(view = view, at = at, height = ground.x + 0.1, across = 400, screen = screen_size)
-    let up = Slants.placed(
-      view = view,
-      at = at,
-      height = ground.x + 0.1 + p.y / 0.866,
-      across = 400,
-      screen = screen_size,
-    )
+    let hop = float32((one.marks >> hop_from) & 7)
+    let foot = ground.x + 0.1 + hop * (6 - hop) * 0.07
+    let stands = Slants.placed(view = view, at = at, height = foot, across = 400, screen = screen_size)
+    let up = Slants.placed(view = view, at = at, height = foot + p.y / 0.866, across = 400, screen = screen_size)
     let place: float32x4 = (stands.x + p.x / half_seen * screen_size.y / screen_size.x, up.y, up.z + 0.002, 1)
-    let flip: float32 = if right < -0.001 then -1
-        else if right > 0.001 then 1
+    // Who hops back still looks at the water.
+    let looks = if hop > 0 then -right else right
+    let flip: float32 = if looks < -0.001 then -1
+        else if looks > 0.001 then 1
         else if one.marks & is_two != 0 then -1
         else 1
     return (place, (p.x * flip, p.y), at, (sunk, 0), (ground.x, surface), one.marks, stride)
@@ -666,24 +748,43 @@ pass crowd: graphics(screen, depth) {
       let on = Slants.seen(at, max(heights.x, heights.y))
       let tear = Cels.torn(on * strokes)
       if far(((p.x - 0.45) / 0.7, p.y / 0.9)) + tear * 0.09 > 0.95 { discard }
-      let spot = Spot(at = at, height = max(heights.x, heights.y), slope = slope, over = 2, tear = tear, pixel = pixel)
+      let dusk = dusk_at(at, latest(scene.steps)) + Cels.torn(on * 0.8) * 0.9
+      let spot = Spot(
+        at = at,
+        height = max(heights.x, heights.y),
+        slope = slope,
+        over = 2,
+        tear = tear,
+        pixel = pixel,
+        dusk = dusk,
+      )
       if heights.y > heights.x { return (sea_paint(spot, heights.y - heights.x, 0, 0), 1) }
-      return (land_paint(spot, (0, 0, 0)), 1)
+      return (warmed(land_paint(spot, 0), spot), 1)
     }
     if p.y < slope.x * 0.866 - 0.1 { discard }
     let tear = Cels.torn(p * 7 + (float32(kind & 2) * 3, 0))
     let lunge: float32 = if kind & is_striking != 0 then 1 else 0
     let drawn = if kind & is_two != 0 then beetle(p, stride, lunge, tear) else strider(p, stride, lunge, tear)
     let ink = Cels.line(0.05, pixel) * 1.15
+    let is_night = dusk_at(at, latest(scene.steps)) > 0
+    // A husk has no ink and no shadow, only the torn rim of cream of all that belongs to another time.
+    if kind & is_husk != 0 {
+      let off = drawn.off + tear * 0.05
+      if off > 0.07 { discard }
+      if off > -0.01 { return (if is_night then living_light * 0.5 else (0.97, 0.92, 0.82), 1) }
+      return (if is_night then (0.1, 0.12, 0.26) else (0.62, 0.52, 0.62), 1)
+    }
     // Who obeys has a rim of cream outside of the ink.
     let rim = if kind & is_picked != 0 then pixel * 1.8 else 0
     if drawn.off > ink + rim { discard }
     if drawn.off > ink { return (Paints.cream, 1) }
-    if drawn.off > 0 { return (Paints.ink, 1) }
+    // At night whoever lives has a line of light instead of one of ink, and the lit side keeps the colour of its army.
+    if drawn.off > 0 { return (if is_night then living_light * 0.55 else Paints.ink, 1) }
     let paint = if kind & is_hurt != 0 and tear > 0.15 then Paints.ink else drawn.paint
-    return (Cels.lit(hour, paint, drawn.light), 1)
+    if is_night { return (Cels.mix(Cels.shaded(night, paint), paint * 0.8 + living_light * 0.08, drawn.light), 1) }
+    return (Cels.lit(day, paint, drawn.light), 1)
   }
-  draw 6, instances = 2 * most
+  draw 6, instances = 2 * crowd_most
 }
 
 // The hearts of both keeps: amber as high as a house, with a dragonfly in it that has been there for ever. It goes dark
@@ -734,23 +835,27 @@ pass hearts: graphics(screen, depth) {
     }
     if body < 0 or far(q - (0, 0.98)) < 0.24 { paint = (0.3, 0.07, 0.03) }
     let is_dead = y + tear * 0.2 > life * 7.2 - 0.3
-    return (if is_dead then Cels.shaded(hour, paint * (0.5, 0.45, 0.6)) else paint, 1)
+    return (if is_dead then Cels.shaded(day, paint * (0.5, 0.45, 0.6)) else paint, 1)
   }
   draw 6, instances = 2
 }
 
-// The ring of the hand, on whatever lies there.
+// The ring of the hand, on whatever lies there, and one that closes where it has just sent somebody.
 const around = 64
 pass rings: graphics(screen, depth) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x3) {
     let c = corner(i)
-    let is_ink = n < around
-    let wide = max(0.7, float32(shown(gathers)))
+    let is_ink = (n / around) & 1 == 0
+    let since = float32(min(u32(wrap(latest(ticks) - latest(sent_at))), 999))
+    let is_sent = n >= 2 * around
+    if is_sent and (latest(sent_at) == 0 or since > 34) { return ((2, 2, 0, 1), (0, 0, 0)) }
+    let wide = if is_sent then 3.4 - since * 0.09 else max(0.7, float32(shown(gathers)))
     let turn = (float32(n % around) + c.x) / around
     let pixel = half_seen * 2 / screen_size.y
     let edge: float32 = if is_ink then 2.6 * pixel else 1.1 * pixel
     let r = wide + (c.y * 2 - 1) * edge
-    let at = shown(hand) + (cos_turns(turn) * r, sin_turns(turn) * r)
+    let middle: float32x2 = (float32(latest(sent_to.x)), float32(latest(sent_to.y)))
+    let at = (if is_sent then middle else shown(hand)) + (cos_turns(turn) * r, sin_turns(turn) * r)
     let (x, y) = (clamp(Lattices.whole(at.x + 0.5), 0, last), clamp(Lattices.whole(at.y + 0.5), 0, last))
     let high = max(lie[y * across + x].x, wet[y * across + x]) + (if is_ink then 0.3 else 0.34)
     return (
@@ -759,7 +864,7 @@ pass rings: graphics(screen, depth) {
     )
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
-  draw 6, instances = 2 * around
+  draw 6, instances = 4 * around
 }
 
 // The tide as a strip: what was, on the left, as far as it can be brought back, and what comes, on the right.
@@ -795,16 +900,90 @@ pass clock: graphics(screen) {
   draw 6
 }
 
+// ---- What is said
+
+// How many stand on each side, beside the strip, and what the hand can do, below. Each letter is a square of its own.
+const line_most = 44
+const lines: [[u8; line_most]] = [
+  "HOLD A OR SPACE: GATHER    X OR F: SEND THEM",
+  " LT OR SHIFT: TURN THE TIDE BACK    Y: ALL  ",
+  "             THE COAST IS YOURS             ",
+  "         THE BEETLES HOLD THE COAST         ",
+  "   NOBODY AT THE PAD: BOTH CAPTAINS PLAY    ",
+]
+const digits_most = 8
+const letters_from = 4
+// Beside the 30 dots of a letter, since a blank has none.
+const is_letter: u32 = 0x80000000
+pass words: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
+    let nowhere: float32x4 = (2, 2, 0, 1)
+    let c = corner(i)
+    let is_long_idle = latest(idle) >= patience
+    let is_over = latest(over) != 0
+    let is_told = is_over or is_long_idle or latest(ticks) < 1500
+    let first = if is_over then (if latest(scene.keeps[1].life) <= 0 then 2 else 3) else if is_long_idle then 4 else 0
+    let dot = screen_size.y / 360
+    // Sizes are in dots, from the middle of the lower edge or from an end of the strip.
+    if n < letters_from {
+      // The papers behind the letters.
+      if n < 2 {
+        if not is_told or (n == 1 and first != 0) { return (nowhere, (0, 0), 0, (0, 0, 0)) }
+        let p: float32x2 = ((c.x * 2 - 1) * 139, 21 - float32(n) * 12 + (c.y - 0.5) * 12)
+        return ((p.x * dot / screen_size.x * 2, 1 - p.y * dot / screen_size.y * 2, 0, 1), c, 0, Paints.ink)
+      }
+      let side: float32 = if n == 2 then -1 else 1
+      let mid = side * 0.42 * screen_size.x / dot / 2 + side * 20
+      let p: float32x2 = (mid + (c.x * 2 - 1) * 15, 8 + c.y * 14)
+      return (
+        (p.x * dot / screen_size.x * 2, p.y * dot / screen_size.y * 2 - 1, 0, 1),
+        c,
+        0,
+        if n == 2 then lavender else cobalt
+      )
+    }
+    let k = n - letters_from
+    if k < digits_most {
+      let side = k / 4
+      let place = u32(k % 4)
+      let sign: float32 = if side == 0 then -1 else 1
+      let mid = sign * 0.42 * screen_size.x / dot / 2 + sign * 20
+      let bits = DotLetters.digit(value = latest(scene.living[clamp(side, 0, 1)]), place = place, least = 1) | is_letter
+      let p: float32x2 = (mid + 8 - float32(place) * 7.5 + c.x * 6 - 4, 11.5 + c.y * 7.2)
+      return ((p.x * dot / screen_size.x * 2, p.y * dot / screen_size.y * 2 - 1, 0, 1), c, bits, Paints.cream)
+    }
+    let t = k - digits_most
+    let row = t / line_most
+    if not is_told or (row == 1 and first != 0) { return (nowhere, (0, 0), 0, (0, 0, 0)) }
+    let code = shown(lines[clamp(first + row, 0, 4)][clamp(t % line_most, 0, line_most - 1)])
+    let p: float32x2 = ((float32(t % line_most) - line_most / 2) * 6.1 + c.x * 5, 24 - float32(row) * 12 - c.y * 6)
+    return (
+      (p.x * dot / screen_size.x * 2, 1 - p.y * dot / screen_size.y * 2, 0, 1),
+      c,
+      DotLetters.dots(code = code) | is_letter,
+      Paints.cream
+    )
+  }
+  fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
+    if bits & is_letter != 0 and not DotLetters.is_lit(dots = bits, at = at) { discard }
+    return (ink, 1)
+  }
+  draw 6, instances = letters_from + digits_most + 2 * line_most
+}
+
 world ambertide {
   rate 60
   seat told
   Ambertide(told = told)
+  Murmurs(coast = Ambertide)
+  export sound = Murmurs.sound
   export commands = Ambertide.commands
   export again = Ambertide.again
   export hold_back = Ambertide.hold_back
   export point = Ambertide.point
   export hurry = Ambertide.hurry
   export armies = Ambertide.report
+  export order = Ambertide.order
   export digest = Ambertide.digest
   export torn = Ambertide.torn
   export ends = Ambertide.ends

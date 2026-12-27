@@ -1,7 +1,18 @@
-/// A slot canyon at night, seen from the side. Far behind it goes a red light that looks for whoever is there. What
-/// stands between it and the lane throws a shadow onto the lane, and since the light goes one way, each shadow goes the
-/// other. Stay in a shadow, and walk with it. Reach the dial at the far end, and the way begins again with a light that
-/// is quicker.
+/// A slot canyon at night, seen from the side. Far behind it something walks on six long legs, with a lantern for a
+/// belly, and looks for something. What stands between that red light and the lane throws a shadow onto the lane, and
+/// since the light goes one way, each shadow goes the other. Stay in a shadow, and walk with it. Reach the far end
+/// before the pale moon has set, which takes a minute. There lies an egg: hers. She was looking for that and never for
+/// you. Another night begins, with a light that is quicker. Whoever was seen for too long, or fell, goes back to the
+/// last high place, and the moon does not wait. Once it is down, the night is lost.
+///
+/// Caught in the red, stand quite still. After a third of a second the light takes you for a stone, and goes on. But it
+/// does not forget what it has seen, the moon sinks, and whoever stirs is somebody again.
+///
+/// The next night is hers ([Small]). One goes as she does, with the lantern that swings below her, and the small one
+/// brings her the other egg from the near end. It walks only in a shadow inside of her light, so look beside it.
+///
+/// A shadow holds. Over the hollow the shadow of a column is a raft, and it goes against the light: so wait until the
+/// light comes, and it builds the way over.
 ///
 /// Move with the stick, A and D or the arrows. The lowest button or Space jumps, higher if it is held. Down or S ducks,
 /// and with a jump goes through a slat. Whoever does nothing for a while sees somebody else play.
@@ -18,6 +29,7 @@ import Canyon
 import Controls
 import GamepadModels
 import Hero
+import Small
 
 const walk = 0
 const jump = 1
@@ -32,6 +44,9 @@ const usual: [Bindings.Bind] = [
   Bindings.Bind(control = 31, command = duck),
   Bindings.Bind(control = 355, command = duck),
   Bindings.Bind(control = 257, command = duck),
+  Bindings.Bind(control = 273, command = duck),
+  Bindings.Bind(control = 274, command = walk, toward = .left),
+  Bindings.Bind(control = 275, command = walk, toward = .right),
   Bindings.Bind(control = 256, command = jump),
   Bindings.Bind(control = 57, command = jump),
   Bindings.Bind(control = 103, command = jump)
@@ -40,22 +55,34 @@ const usual: [Bindings.Bind] = [
 input told: Bindings.Given
 
 /// How high above the lane the light goes, and how far to each side of itself it can see.
-export const height: fixed64 = 14
-export const sight: fixed64 = 11
+export const height: fixed64 = Small.height
+export const sight: fixed64 = Small.sight
 /// How much it has to see of somebody, in ticks, to catch them.
-export const patience: u32 = 45
+export const patience: u32 = 120
+/// After how many ticks without a stir the light takes somebody for a stone.
+export const stony: u32 = 20
+// Where the light begins: who stands at the start is in a shadow, and it walks away.
+const dawn: fixed64 = 12
+/// How long a night is.
+export const night: u32 = 3600
+/// How long the morning is, once the egg is found.
+export const morning: u32 = 240
 /// How long the picture holds after somebody was caught.
 export const held: u32 = 40
 
 /// All that a tick changes, but for the hands: whoever has a copy can play it on.
 export struct Game {
   hero: Hero.Body
-  light: fixed64 in -64..=128 = 30
-  goes: fixed64 in -16..=16 = 5         /// metres in a second
+  light: fixed64 in -64..=128 = dawn
+  goes: fixed64 in -16..=16 = -4         /// metres in a second
   seen: u32 in 0..=patience = 0         /// how much the light has seen
   bare: u32 in 0..=3 = 0                /// how much of the hero is in the light now: feet, chest and head
   rest: u32 in 0..=held = 0             /// ticks until it goes on after somebody was caught
+  moon: u32 in 0..=night = night        /// ticks until the pale moon is down
+  place: u32 in 0..4 = 0                /// the last of [Canyon.rests] that was reached
+  found: u32 in 0..=morning = 0         /// ticks that are left of a morning
   rounds: u32 = 0
+  lost: u32 = 0                         /// nights
   caught: u32 = 0
   fell: u32 = 0
   ticks: u32 = 0
@@ -73,90 +100,178 @@ export state {
   quiet: u32 = 1000000
   plan: Plan
   fault: Fault
+  /// Whether this night is hers. Then [now] is what the picture shows of [hers].
+  is_hers: bool = false
+  hers: Small.Night
+  /// Where she is. In a night of the hero the lantern hangs straight down from her.
+  her: fixed64 = dawn
+  is_hers_next: bool = true             /// whether the morning that comes leads to a night of hers
+  homes: u32 = 0                        /// how often she got her egg from the small one
 }
 
 begin {
   for i in 0..length(usual) { commands[i] = usual[i] }
-  now.hero.placed(at = Canyon.start)
+  now.hero.now.at = Canyon.start
+  now.hero.now.stands = true
+}
+
+// A new night, or a new way through.
+fn anew(own: &Game) {
+  own.place = 0
+  own.moon = night
+  own.light = dawn
+  own.goes = -min(4 + fixed64(min(own.rounds, 8)) / 2, 8)
+  own.again()
 }
 
 fn again(own: &Game) {
-  own.hero.placed(at = Canyon.start)
+  own.hero.placed(at = Canyon.rests[own.place])
   own.seen = 0
   own.bare = 0
-  own.light = 30
-  own.goes = min(5 + fixed64(min(own.rounds, 6)) / 2, 8)
 }
 
-fn is_lit(own: &Game, up: fixed64 in 0..=2) -> bool {
+// How fast a shadow goes while the light goes with a speed of 1: the other way.
+const drift: fixed64 = 1 - 1 / (1 - Canyon.share)
+
+/// Whether the light takes the hero for a stone.
+export fn is_stone(own: Game) -> bool { return own.hero.still >= stony }
+
+fn is_lit(own: &Game, up: fixed64) -> bool {
   let at = own.hero.now.at + (0, up)
   if abs(at.x - own.light) >= sight { return false }
   return not Canyon.is_shaded(at = clamp(at), light = (own.light, height))
 }
 
 /// Plays one tick. Nothing but the game and the wish decides it.
-export fn advance(own: &Game, wish: Hero.Wish, blocks: [Hero.Block]) {
+export fn advance(own: &Game, wish: Hero.Wish) {
   sat(own.ticks += 1)
   if own.rest > 0 {
     own.rest -= 1
-    if own.rest == 0 { own.again() }
+    if own.rest == 0 { if own.moon == 0 { own.anew() } else { own.again() } }
     return
   }
+  if own.found > 0 {
+    // She comes to her egg, and nobody has to hide.
+    own.found -= 1
+    own.light = clamp(own.light + clamp(Canyon.egg - own.light, -0.2, 0.2))
+    if own.found == 0 { own.anew() }
+    return
+  }
+  sat(own.moon -= 1)
   // It goes to and fro along the canyon, and lingers over somebody whom it sees.
-  let step = if own.bare > 0 then own.goes / 180 else own.goes / 60
+  let step = if own.bare > 0 and own.hero.still < stony then own.goes / 180 else own.goes / 60
+  let was = own.light
   own.light = clamp(own.light + step)
-  if own.light > 96 { own.goes = -abs(own.goes) } else if own.light < 2 { own.goes = abs(own.goes) }
-  own.hero.moved(wish = wish, blocks = blocks)
+  if own.light > 114 { own.goes = -abs(own.goes) } else if own.light < 2 { own.goes = abs(own.goes) }
+  let blocks = stack([Hero.Block; Canyon.near_most])
+  let n = Canyon.near(at = clamp(own.hero.now.at), light = (own.light, height), sight = sight, to = &blocks)
+  // Who stands on a shadow goes with it.
+  for b in blocks[0..n] {
+    if b.is_raft
+        and own.hero.now.stands
+        and own.hero.now.at.y == b.hi.y
+        and own.hero.now.at.x > b.lo.x - 0.5
+        and own.hero.now.at.x < b.hi.x + 0.5 {
+      own.hero.now.at.x += (own.light - was) * drift
+      break
+    }
+  }
+  own.hero.moved(wish = wish, blocks = blocks[0..n])
   let top = own.hero.now.height()
   own.bare = (if own.is_lit(up = 0.2) then 1 else 0)
-      + (if own.is_lit(up = clamp(top / 2)) then 1 else 0)
-      + (if own.is_lit(up = clamp(top - 0.2)) then 1 else 0)
-  if own.bare == 0 { sat(own.seen -= 1) } else { own.seen = min(own.seen + own.bare, patience) }
-  if own.seen == patience {
+      + (if own.is_lit(up = top / 2) then 1 else 0)
+      + (if own.is_lit(up = top - 0.2) then 1 else 0)
+  if own.bare == 0 {
+    sat(own.seen -= 2)
+  } else if own.hero.still < stony {
+    own.seen = min(own.seen + own.bare, patience)
+  }
+  let next = own.place + 1
+  if next < length(Canyon.rests) {
+    let at = Canyon.rests[next]
+    if own.hero.now.at.x >= at.x and own.hero.now.stands and own.bare == 0 { own.place = next }
+  }
+  if own.moon == 0 {
+    sat(own.lost += 1)
+    own.rounds = 0
+    own.rest = held
+  } else if own.seen == patience {
     sat(own.caught += 1)
     own.rest = held
   } else if own.hero.now.at.y < -9 {
     sat(own.fell += 1)
     own.rest = held
-  } else if own.hero.now.at.x > Canyon.dial and own.hero.now.stands {
+  } else if own.hero.now.at.x > Canyon.egg - 1.5 and own.hero.now.stands {
     sat(own.rounds += 1)
-    own.again()
+    own.seen = 0
+    own.bare = 0
+    own.found = morning
   }
+}
+
+example {
+  // In the open under the light: whoever walks is caught, and whoever stands is a stone.
+  let one = stack(Game)
+  one.hero.placed(at = (30, 0))
+  one.light = 30
+  let other = stack(Game)
+  other = one
+  for t in 0..60 {
+    one.advance(wish = Hero.Wish(way = if t % 8 < 4 then 1 else -1))
+    other.advance(wish = Hero.Wish())
+  }
+  one.caught == 1
+  other.caught == 0 and other.seen > 0 and other.bare > 0
 }
 
 // ---- Somebody who plays by themself
 
-/// Goes [way] for [ticks] ticks, and jumps after [wait] of them.
-export struct Plan { way: i32 in -1..=1 = 0 wait: u32 in 0..=96 = 96 ticks: u32 in 0..=96 = 0 }
+/// Goes one way until [stop], and jumps after [wait] ticks.
+export struct Plan {
+  way: i32 in -1..=1 = 0
+  wait: u32 in 0..=96 = 96
+  stop: u32 in 0..=96 = 96
+  ticks: u32 in 0..=96 = 0      /// for how long it was followed
+}
 
-const ahead: u32 = 72
+const ahead: u32 = 90
 const each: u32 = 6
 
 fn wish_of(plan: Plan, at: u32) -> Hero.Wish {
-  return Hero.Wish(way = plan.way, jump = at >= plan.wait and at < plan.wait + 24, jumped = at == plan.wait)
+  return Hero.Wish(
+    way = if at < plan.stop then plan.way else 0,
+    jump = at >= plan.wait and at < plan.wait + 24,
+    jumped = at == plan.wait,
+  )
 }
 
 // How good it is to follow [plan] from here.
-fn worth(own: Game, plan: Plan, blocks: [Hero.Block]) -> i32 {
+fn worth(own: Game, plan: Plan) -> i32 {
   let there = stack(Game)
   there = own
   var fear: i32 in 0..=10000 = 0
   for t in 0..ahead {
-    there.advance(wish = wish_of(plan = plan, at = t), blocks = blocks)
+    there.advance(wish = wish_of(plan = plan, at = t))
     if there.rest > 0 { return -1000000 + i32(t) * 100 }
     if there.rounds != own.rounds { return 1000000 - i32(t) }
     fear = min(fear + i32(there.seen), 10000)
   }
+  // Whoever is below the lane by then is in a gap, and only has not reached its bottom yet.
+  if there.hero.now.at.y < -0.5 { return -500000 }
   return sat(floor(clamp(there.hero.now.at.x, -256, 256) * 100) - fear * 2 - i32(there.seen) * 40)
 }
 
-fn best(own: Game, blocks: [Hero.Block]) -> Plan {
+fn best(own: Game) -> Plan {
   var found = Plan()
-  var most = worth(own = own, plan = found, blocks = blocks)
+  var most = worth(own = own, plan = found)
   for way in 0..3 {
-    for k in 0..5 {
-      let plan = Plan(way = i32(way) - 1, wait = if k == 4 then 96 else k * 9)
-      let is = worth(own = own, plan = plan, blocks = blocks)
+    for k in 0..14 {
+      let plan = Plan(
+        way = i32(way) - 1,
+        wait = if k % 7 == 6 then 96 else k % 7 * 8,
+        stop = if k < 7 then 96 else 30 + k % 7 * 8,
+      )
+      let is = worth(own = own, plan = plan)
       if is > most {
         most = is
         found = plan
@@ -166,17 +281,60 @@ fn best(own: Game, blocks: [Hero.Block]) -> Plan {
   return found
 }
 
-fn play(own: &State, wish: Hero.Wish, blocks: [Hero.Block]) { own.now.advance(wish = wish, blocks = blocks) }
+fn play(own: &State, wish: Hero.Wish) { own.now.advance(wish = wish) }
+
+// ---- Her night
+
+fn begin_hers(own: &State) {
+  own.hers = Small.Night()
+  own.hers.begun()
+  own.is_hers = true
+  own.now.moon = night
+}
+
+/// Begins a night of hers, or one of the hero.
+export fn turn(own: &State, who: asker in 0..8, hers: bool) -> bool {
+  own.now.found = 0
+  own.now.rest = 0
+  if hers {
+    own.begin_hers()
+  } else {
+    own.is_hers = false
+    own.now.anew()
+  }
+  return true
+}
+
+fn play_hers(own: &State, way: fixed64 in -1..=1) {
+  own.hers.advance(way = way)
+  own.her = own.hers.her
+  sat(own.now.ticks += 1)
+  own.now.hero = own.hers.body
+  own.now.light = clamp(own.hers.light)
+  if way != 0 { own.now.goes = if way < 0 then -1 else 1 }
+  let is_red = not own.hers.is_calm() and abs(own.hers.body.now.at.x - own.hers.light) < sight
+  own.now.bare = if is_red then 3 else 0
+  own.now.seen = if is_red then (Small.courage - own.hers.brave) * (patience / Small.courage) else 0
+  if own.hers.is_home {
+    sat(own.homes += 1)
+    own.is_hers_next = false
+    own.is_hers = false
+    own.now.seen = 0
+    own.now.bare = 0
+    own.now.found = morning
+  }
+}
 
 tick {
   let is_new = told.on != 0 or told.began != 0 or abs(told.way.x) > 0
   if told.took != .none { hand = told.took }
   sat(quiet += 1)
   if is_new { quiet = 0 }
-  let blocks = stack([Hero.Block; Canyon.near_most])
-  let n = Canyon.near(at = clamp(now.hero.now.at), to = &blocks)
   var wish = Hero.Wish()
-  if quiet < 600 {
+  let was_hers = is_hers
+  if is_hers {
+    state.play_hers(way = if quiet < 600 then clamp(told.way.x) else hers.tended())
+  } else if quiet < 600 {
     wish = Hero.Wish(
       way = clamp(told.way.x),
       jump = Bindings.is_on(given = told, command = jump),
@@ -185,35 +343,45 @@ tick {
     )
   } else {
     // Whoever is in the air has made up their mind.
-    if plan.ticks % each == 0 and now.hero.now.stands { plan = best(own = now, blocks = blocks[0..n]) }
+    if plan.ticks % each == 0 and now.hero.now.stands { plan = best(own = now) }
     wish = wish_of(plan = plan, at = plan.ticks)
     plan.ticks = min(plan.ticks + 1, 96)
   }
-  state.play(wish = wish, blocks = blocks[0..n])
+  if not was_hers {
+    let is_morning = now.found != 0
+    state.play(wish = wish)
+    if is_morning and now.found == 0 {
+      if is_hers_next { state.begin_hers() }
+      is_hers_next = true
+    }
+    her = now.light
+  }
   // The picture goes a little ahead of where one looks.
   let to: fixed64x2 = (
     now.hero.now.at.x + (if now.hero.now.faces < 0 then -3 else 3),
     5 + max(now.hero.now.at.y - 3, 0) / 2
   )
-  view = clamp(view + (to - view) / 20)
+  // In her night it holds the small one and the light.
+  let aside: fixed64 = if is_hers then clamp((hers.light - hers.body.now.at.x) * 0.3, -5, 5) else 0
+  view = clamp(view + (to + (aside, 0) - view) / 20)
 
   if fault.rule == .none {
-    for b in blocks[0..n] {
+    for b in Canyon.blocks {
       if b.is_slat { continue }
       let p = now.hero.now.at
-      if p.x + Hero.half > b.lo.x
-          and p.x - Hero.half < b.hi.x
-          and p.y + now.hero.now.height() > b.lo.y
-          and p.y < b.hi.y {
+      let tall = now.hero.now.height()
+      if p.x + Hero.half > b.lo.x and p.x - Hero.half < b.hi.x and p.y + tall > b.lo.y and p.y < b.hi.y {
         fault = Fault(rule = .stone, tick = now.ticks, at = clamp(p))
       }
     }
-    let chest = now.hero.now.at + (0, 1)
+    let chest = now.hero.now.at + (0, now.hero.now.height() / 2)
     let light: fixed64x2 = (now.light, height)
     let a = Canyon.is_shaded(at = clamp(chest), light = light)
     if a != Canyon.is_under(at = clamp(chest), light = light)
         and a == Canyon.is_shaded(at = clamp(chest + (0.001, 0)), light = light)
-        and a == Canyon.is_shaded(at = clamp(chest - (0.001, 0)), light = light) {
+        and a == Canyon.is_shaded(at = clamp(chest - (0.001, 0)), light = light)
+        and a == Canyon.is_shaded(at = clamp(chest + (0, 0.001)), light = light)
+        and a == Canyon.is_shaded(at = clamp(chest - (0, 0.001)), light = light) {
       fault = Fault(rule = .shadow, tick = now.ticks, at = clamp(now.hero.now.at))
     }
   }
@@ -224,6 +392,7 @@ world undermoon {
   seat told
   Undermoon(told = told)
   export commands = Undermoon.commands
+  export turn = Undermoon.turn
   Moonlight(game = Undermoon)
   budget { cpu 8 MiB, gpu 8 MiB }
 }

@@ -8,6 +8,8 @@ export struct Captain {
   wants_back: bool = false
   tried: bool = false
   crossing: bool = false
+  feint: u32 = 0
+  recalled: bool = false
   rallied: bool = false
 }
 
@@ -53,27 +55,53 @@ export fn think(
   for i in 0..army.living[c] {
     if near(army.at[c][i], bar, 7) { wrap(on_bar += 1) }
   }
-  if not own.tried and tide == .falling and exposed(army = &army, c = c, ford = bar) >= on_bar + 5 {
+  if not own.tried
+      and (tide == .falling or (tide == .low and left > 1700))
+      and exposed(army = &army, c = c, ford = bar) >= on_bar + 5 {
     own.tried = true
     own.wants_back = true
   }
-  let danger = tide == .high or (tide == .rising and left <= 150)
-  if danger and own.crossing {
+  // A small party shows itself in the shallows before the main body.
+  // Let pursuit carry the other court out over the wet sand.
+  if own.feint == 0 and (tide == .falling or tide == .low) and left > 1450 and own.rallied and not own.crossing {
+    let scouts = Courts.pick(own = &army, court = c, at = bank, wide = 4)
+    if scouts >= 5 {
+      Courts.send(own = &army, court = c, to = bar + unit_vector(away - bar) * 4, is_fighting = true)
+      own.feint = tick
+    }
+  }
+  if own.feint != 0 and not own.recalled and (tick >= u64(own.feint) + 120 or own.wants_back) {
+    let _ = Courts.pick(own = &army, court = c, at = bar, wide = 8)
+    Courts.send(own = &army, court = c, to = bank, is_fighting = false)
+    own.recalled = true
+  }
+  // A second use for the same one chance: keep the crossing open
+  // when the flood would swallow a column of our own.
+  if not own.tried and tide == .rising and on_bar >= 10 and exposed(army = &army, c = c, ford = bar) + 5 < on_bar {
+    own.tried = true
+    own.wants_back = true
+  }
+  let danger = tide == .high or tide == .rising or (tide == .low and left <= 300)
+  if danger and own.rallied and not own.wants_back {
     // Those across keep their attack. Call back only the tail of the column.
     for i in 0..army.living[c] {
       let p: fixed64x2 in 0..=127 = clamp(army.at[c][i])
       army.picked[c][i] = sum((p - bar) * (home - bar)) >= 0
     }
-    Courts.send(own = &army, court = c, to = bank, is_fighting = false)
+    Courts.send(own = &army, court = c, to = home, is_fighting = false)
     own.crossing = false
-    own.rallied = true
+    own.rallied = false
   }
-  if not own.crossing and (not own.rallied or tick % 180 == 0) {
-    let _ = Courts.pick(own = &army, court = c, at = home, wide = 7)
+  if not danger and (not own.rallied or (tick % 180 == 0 and left > 720)) {
+    let _ = Courts.pick(own = &army, court = c, at = home, wide = 12)
     Courts.send(own = &army, court = c, to = bank, is_fighting = true)
     own.rallied = true
   }
-  if not danger and left > 150 and (tide == .low or tide == .falling) and not own.wants_back {
+  if not danger
+      and left > 150
+      and tide == .low
+      and not own.wants_back
+      and ((own.feint == 0 and left <= 1450) or (own.feint != 0 and tick >= u64(own.feint) + 270)) {
     if not own.crossing or tick % 180 == 0 {
       let n = Courts.pick(own = &army, court = c, at = bank, wide = 14)
       if n >= 12 {
@@ -126,4 +154,27 @@ example {
     a.step(tick = t, ground = board, water = board)
   }
   a.keeps[0].life == 0 and a.fault == .clean
+}
+
+example {
+  let a = stack(Courts.Armies)
+  let mind = stack(Captain)
+  let spots = stack([fixed64x2; 2])
+  spots[0] = (24, 64)
+  spots[1] = (104, 64)
+  a.begin_match(seed = 6, keeps = spots)
+  let board = stack([[i32; Courts.across]; Courts.across])
+  for t in 0..900 {
+    mind.think(
+      army = &a,
+      court = 1,
+      tick = t,
+      ford = (64, 64),
+      tide = if t < 660 then .falling else .low,
+      left = 2660 - t,
+    )
+    a.step(tick = t, ground = board, water = board)
+  }
+  mind.feint > 0 and mind.recalled and mind.crossing
+  a.fault == .clean
 }
