@@ -62,10 +62,11 @@ export positional fn scout(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, writ
   s.writes = Lists.List(memory = [])
   s.changes = Lists.List(memory = [])
   s.accesses = Lists.List(memory = [])
-  s.origins = room.zeros(length(b.values))
+  let origins: &[Origin] = room.zeros(length(b.values))
+  for v in 0..length(origins) { origins[v] = Origin(base = wrap(u32(v))) }
+  s.origins = origins
   s.buffer_of = room.zeros(length(b.values))
   s.cell_of = room.zeros(length(b.steps))
-  for v in 0..length(s.origins) { s.origins[v] = Origin(base = wrap(u32(v))) }
   for k in 0..length(b.steps) { looks(&s, &room, &b, wrap(u32(k)), writes) }
   parts(&s, &room)
 }

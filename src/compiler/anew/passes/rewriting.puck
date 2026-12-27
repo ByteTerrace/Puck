@@ -1,0 +1,1195 @@
+/// Walks through the code of a function once, in the order in which it runs, and builds it anew in `Pools`: each value
+/// by the rules of `Folds`, each step that has to stay in order as an item. What is known at a step is known by then,
+/// so these are no passes but what the one walk does where it comes to
+///
+/// - **a call**: the function is walked through in its place, if it is small, with the arguments for its parameters,
+/// - **a branch**: a side that nothing takes is left out, a check that ends the program lets the rest go on as if it
+///   had no branch, and one of two values without any work is a choice,
+/// - **a load**: it is what was last known to lie there, or it goes in front of the loops that do not write there,
+/// - **a buffer** that `Scouting` found to be taken apart: its cells are values that branches and loops hand on,
+/// - **a loop** of few turns: they are written out.
+///
+/// The code that comes of it is written by `Pourings`. A second walk over that finds what the first one opened, as a
+/// buffer that only a function had which is not called any more.
+///
+/// The cost is a visit for each step, and for each load or store a look at up to [most_held] places.
+module Rewriting
+import Folds
+import Lists
+import Pir
+import Pools
+import Scouting
+import Spans
+
+const nowhere: u32 = Pir.nowhere
+const bool_type: Pir.Type = Pir.Type(kind = .bool, lanes = 1)
+
+/// How many places in memory are remembered at once.
+export const most_held: u32 = 48
+// How many writes of a loop are told apart. One with more may write anywhere.
+const most_writes: u64 = 32
+// How many steps a loop has that is written out, over all of its turns, and how many turns.
+const most_unwound: u64 = 64
+const most_turns: i128 = 16
+// How many values a function may have when more calls go in.
+const most_nodes: u32 = 60000
+
+/// What is known of a function by its symbol.
+export struct Callee {
+  row: u32 = 0                 /// Its row in the module, and one more, or 0 for what is none.
+  table: u32 = 0               /// The same for a table.
+  size: u32 = 0                /// How many steps it has that take time, once it is done.
+  calls: u32 = 0               /// How many calls of it there are.
+  has_loops: bool = false
+  has_calls: bool = false
+  has_buffers: bool = false
+  stays: bool = false          /// Whether it never goes into another: a secret, a depth or a system hangs on it.
+  is_done: bool = false        /// Whether it has been worked on.
+}
+
+/// What a walk may do.
+export struct Order {
+  calls: bool = true           /// Whether calls go in.
+  most: u32 = 0                /// A function of at most so many steps goes in everywhere.
+  leaf: u32 = 0                /// The same for one without loops and calls,
+  copies: u32 = 0              /// and how many steps all copies of a larger one may add.
+}
+
+/// A place in memory of which it is known what lies there.
+export struct Held {
+  id: u32 = 0
+  base: u32 = nowhere
+  at: i64 = 0
+  type: Pir.Type = Pir.Type()
+  value: u32 = nowhere
+  item: u32 = nowhere          /// The store that put it there, as long as nothing can have read it.
+  still: u32 = 0               /// The stretch of steps in which that is so.
+}
+
+/// What an open loop writes.
+export struct Ways { region: u32 = 0 writes: Spans.Span = Spans.Span() is_any: bool = false }
+
+/// A function while it is walked through.
+export struct Frame {
+  body: Pir.Body
+  now: &[u32]                  /// Of each value the node that it is.
+  scout: Scouting.Scout
+  first_cell: u32              /// Where its cells begin among all.
+  first_buffer: u32
+  is_node: bool                /// Whether it is code for nodes.
+}
+
+/// What a cell was before a step.
+export struct Was { cell: u32 = 0 value: u32 = nowhere }
+
+/// A buffer that is still one.
+export struct Kept { is_private: bool = false is_read: bool = false }
+
+export struct Walker {
+  p: Pools.Pool
+  callees: &[Callee]
+  writes: &[bool]              /// Of each symbol whether a call of it can write.
+  order: Order
+  held: Lists.List(Held)
+  ids: u32
+  still: u32
+  cells: Lists.List(u32)       // What each cell is now.
+  types: Lists.List(Pir.Type)
+  was: Lists.List(Was)
+  stamps: Lists.List(u32)      // By cell the last question in which it was counted.
+  stamp: u32
+  buffers: Lists.List(Kept)
+  loops: Lists.List(Ways)
+  loop_writes: Lists.List(Scouting.Write)
+  is_node: bool
+  took: bool                   /// Whether a call went in, so that another walk may find more.
+  fails: bool                  /// Whether it met what it does not know. Then the function stays as it was.
+}
+
+// ---- The function
+
+/// Walks through [f], whose code is [body], into the pool of [w], whose memory is open. The operands of its `return` are
+/// the ends of the region 0.
+export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: Pir.Body) {
+  let p = &w.p
+  p.begin(m, length(body.steps))
+  w.held = Lists.List(memory = [])
+  w.cells = Lists.List(memory = [])
+  w.types = Lists.List(memory = [])
+  w.was = Lists.List(memory = [])
+  w.stamps = Lists.List(memory = [])
+  w.buffers = Lists.List(memory = [])
+  w.loops = Lists.List(memory = [])
+  w.loop_writes = Lists.List(memory = [])
+  w.stamp = 0
+  w.ids = 0
+  w.still = 0
+  w.took = false
+  w.fails = false
+  w.is_node = f.effect == .node
+  let frames: &[Frame] = p.room.zeros(1)
+  let g = &frames[0] else { return }
+  enters(&w, &g, body, w.is_node)
+  let own = body.regions[0] else { return }
+  let nodes: &[u32] = p.room.zeros(own.params.count)
+  for k in 0..own.params.count {
+    let v = own.params.at + k else { break }
+    let value = body.values[v] else { break }
+    let made = p.given(value.type, 0, nowhere)
+    if let one = &p.nodes.used()[made] { if value.type.kind == .ptr { one.root = .given } }
+    if let param = body.params[k] { if param.ends.is_said { p.limit(made, ends_of(value.type, param.ends)) } }
+    if let to = &nodes[k] { to = made }
+    if let to = &g.now[v] { to = made }
+  }
+  if let all = &p.regions.used()[0] { all.params = p.room.put_all(&p.kids, nodes) }
+  let ends = through(&w, &g, 0)
+  if let all = &p.regions.used()[0] { all.ends = p.room.put_all(&p.kids, w.p.listed(ends)) }
+}
+
+positional fn ends_of(type: Pir.Type, ends: Pir.Ends) -> Pools.Range {
+  let all = Pools.full(type)
+  if not type.kind.is_signed() { return Pools.Range(is_known = all.is_known, low = ends.low, high = ends.high) }
+  let low: i64 = wrap(i64(ends.low))
+  let high: i64 = wrap(i64(ends.high))
+  return Pools.Range(is_known = all.is_known, low = low, high = high)
+}
+
+// Begins with the code [body] in [g].
+positional fn enters(w: &Walker, g: &Frame, body: Pir.Body, is_node: bool) {
+  let room = &w.p.room
+  g.body = body
+  let now: &[u32] = room.zeros(length(body.values))
+  for v in 0..length(now) { now[v] = nowhere }
+  g.now = now
+  g.is_node = is_node
+  Scouting.scout(&g.scout, &room, &g.body, w.writes)
+  g.first_cell = w.cells.count
+  g.first_buffer = w.buffers.count
+  for one in g.scout.cells.used() {
+    room.push(&w.cells, nowhere)
+    room.push(&w.types, one.type)
+    room.push(&w.stamps, 0)
+  }
+  for one in g.scout.buffers.used() { room.push(&w.buffers, Kept(is_private = one.is_private, is_read = one.is_read)) }
+}
+
+positional fn node_of(g: &Frame, v: u32) -> u32 { return g.now[v] else nowhere }
+
+positional fn set(g: &Frame, v: u32, n: u32) { if let one = &g.now[v] { one = n } }
+
+// The nodes of the operands of [step].
+positional fn nodes(w: &Walker, g: &Frame, step: Pir.Step) -> &[u32] {
+  let reads = Pir.reads(of = &g.body, step = step)
+  let all: &[u32] = w.p.room.zeros(length(reads))
+  for k in 0..length(all) {
+    let v = reads[k] else { break }
+    let n = node_of(&g, v)
+    if n == nowhere { w.fails = true }
+    all[k] = w.p.stand(if n == nowhere then 0 else n)
+  }
+  return all
+}
+
+// Walks through the steps of the region [r] of [g] into the region that the walk is in, and returns the operands of
+// its last step.
+positional fn steps(w: &Walker, g: &Frame, r: u32) -> Spans.Span depth 250 bound greatest(u32) {
+  let region = g.body.regions[r] else { return Spans.Span() }
+  var at = region.first
+  while at < region.end bound greatest(u32) {
+    if w.fails or w.p.room.short { return Spans.Span() }
+    let step = g.body.steps[at] else { break }
+    w.p.mark = step.mark
+    if step.op == .yield or step.op == .next or step.op == .leave {
+      let all = nodes(&w, &g, step)
+      return w.p.room.put_all(&w.p.kids, all)
+    }
+    if step.op == .branch {
+      branch(&w, &g, step)
+    } else if step.op == .loop {
+      loop_(&w, &g, step, at)
+    } else if step.op == .call and goes_in(&w, step) {
+      inline_(&w, &g, step)
+    } else {
+      plain(&w, &g, step, at)
+    }
+    at = Pir.after(of = &g.body, at = at)
+  }
+  return Spans.Span()
+}
+
+// The same, which gives nothing and stops the walk where regions stand in each other too deep.
+positional fn through(w: &Walker, g: &Frame, r: u32) -> Spans.Span {
+  return steps(&w, &g, r) else lost(&w)
+}
+
+positional fn lost(w: &Walker) -> Spans.Span {
+  w.fails = true
+  return Spans.Span()
+}
+
+// ---- Steps without regions
+
+positional fn plain(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
+  let p = &w.p
+  let result = step.results.at
+  let type = (g.body.values[result] else Pir.Value()).type
+  let op = step.op
+  if op == .constant {
+    set(&g, result, p.constant(type, step.extra.of(g.body.numbers) else []))
+    return
+  }
+  let reads = nodes(&w, &g, step)
+  if w.fails { return }
+  match op {
+    prove {
+      let ends = step.extra.of(g.body.numbers) else []
+      let low = ends[0] else 0
+      let high = ends[1] else 0
+      let top = reads[1] else nowhere
+      set(&g, result, Folds.claim(&p, reads[0] else 0, low, high, step.traits & .nonzero != .none, top, step.number))
+    }
+    load { set(&g, result, load(&w, &g, step, type, reads[0] else 0, at)) }
+    store { store(&w, &g, step, reads[0] else 0, reads[1] else 0, at) }
+    stack { set(&g, result, buffer(&w, &g, step, reads, result)) }
+    add_carry, subtract_borrow, multiply_carry {
+      let like = stack(Pools.Node)
+      like = Pools.Node()
+      like.op = op
+      like.type = type
+      like.range = Pools.full(type)
+      let made = p.ask(&like, reads, [])
+      set(&g, result, made)
+      like = Pools.Node()
+      like.type = bool_type
+      like.number = 1
+      like.range = Pools.full(bool_type)
+      set(&g, wrap(result + 1), p.ask(&like, [made], []))
+    }
+    nothing, switch, rank, amount, yield, next, leave, branch, loop { w.fails = true }
+    load_lanes, processor, enabled_state { item(&w, &g, step, reads, true) }
+    store_lanes, keep_stores, erase, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, stamp,
+    load_acquire, store_release, exchange_if, pause {
+      item(&w, &g, step, reads, false)
+      forgets(&w)
+    }
+    reveal { item(&w, &g, step, reads, false) }
+    call, call_pointer, split {
+      item(&w, &g, step, reads, false)
+      if op != .call or (w.writes[step.symbol] else true) { forgets(&w) }
+      p.bars()
+    }
+    discard, fault {
+      item(&w, &g, step, reads, false)
+      p.bars()
+    }
+    else { set(&g, result, floating(&w, &g, step, type, reads)) }
+  }
+}
+
+// A step that only its operands decide.
+positional fn floating(w: &Walker, g: &Frame, step: Pir.Step, type: Pir.Type, reads: [u32]) -> u32 {
+  let p = &w.p
+  if step.extra.count != 0 or type.kind == .open {
+    w.fails = true
+    return 0
+  }
+  let like = stack(Pools.Node)
+  like = Pools.Node()
+  like.op = step.op
+  like.mode = step.mode
+  like.traits = step.traits
+  like.type = type
+  like.number = step.number
+  like.symbol = step.symbol
+  like.shape = step.shape
+  like.holds = step.holds
+  if step.op == .push { like.number = step.member }
+  if step.op == .address { like.root = if (w.callees[step.symbol] else Callee()).table != 0 then .table else .cell }
+  if step.op == .lookup {
+    if let nth = p.value(p.bare(reads[0] else 0)) {
+      if nth >= 0 and nth < 1 << 32 {
+        if let made = tabled(&w, step.symbol, wrap(i64(nth) * i64(type.kind.bytes())), type) { return made }
+      }
+    }
+  }
+  let _ = g
+  return Folds.make(&p, &like, reads)
+}
+
+// What lies in the table [symbol] behind [at] bytes, as a constant.
+positional fn tabled(w: &Walker, symbol: u32, at: i64, type: Pir.Type) -> u32? {
+  let p = &w.p
+  let row = (w.callees[symbol] else Callee()).table
+  let m = &p.module[0] else { return none }
+  if row == 0 or type.lanes != 1 or type.kind == .ptr or type.kind.is_float() { return none }
+  let table = m.tables.get(i64(row) - 1) else { return none }
+  let bytes = type.kind.bytes()
+  if at < 0 or bytes == 0 or bytes > 16 or at + bytes > i64(table.count) * table.type.kind.bytes() { return none }
+  var bits: u128 = 0
+  for k in 0..bytes {
+    let byte = m.data.get(i64(table.at) + at + k) else { return none }
+    bits = bits | (u128(byte) << (8 * k))
+  }
+  return p.constant(type, [bits])
+}
+
+// Puts [step] at the end of the region that the walk is in. It is gone if [gives_only] and nobody reads what it gives.
+positional fn item(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32], gives_only: bool) {
+  let p = &w.p
+  let row = stack(Pools.Item)
+  row = Pools.Item(step = step, gives_only = gives_only)
+  let count = step.results.count
+  let made = p.put(&row, reads, p.here)
+  let gives: &[u32] = p.room.zeros(count)
+  for k in 0..length(gives) {
+    let v = wrap(u32(step.results.at + k))
+    let n = p.given((g.body.values[v] else Pir.Value()).type, p.here, made)
+    gives[k] = n
+    set(&g, v, n)
+  }
+  if let one = &p.items.used()[made] { one.gives = p.room.put_all(&p.kids, gives) }
+  if not gives_only { p.acts() }
+  if step.op == .call { claims_of(&w, step, gives) }
+  wrap(w.still += 1)
+}
+
+// What the types of a called function say of its results holds of what the call gives. It says no more yet.
+positional fn claims_of(w: &Walker, step: Pir.Step, gives: [u32]) {
+  let _ = w
+  let _ = step
+  let _ = gives
+}
+
+// ---- Memory
+
+// Whether [a] and [b] can have a byte in common.
+positional fn meets(w: &Walker, a: u32, at: i64, bytes: u32, b: u32, other_at: i64, other_bytes: u32) -> bool {
+  let p = &w.p
+  if a == b {
+    let end: i64 = wrap(at + bytes)
+    let other_end: i64 = wrap(other_at + other_bytes)
+    return bytes == 0 or other_bytes == 0 or (at < other_end and other_at < end)
+  }
+  let x = p.node(a)
+  let y = p.node(b)
+  let from = if x.from != nowhere then x.from else a
+  let to = if y.from != nowhere then y.from else b
+  if from != to { return not are_apart(&w, x, y) }
+  // Two members of rows of the same structs, whichever rows they are.
+  if x.op == .index and y.op == .index and x.number == y.number and x.number > 0 and p.kid(a, 0) == p.kid(b, 0) {
+    let size = x.number
+    if bytes == 0 or other_bytes == 0 or at < 0 or other_at < 0 { return true }
+    let is_within = wrap(at + bytes) <= size and wrap(other_at + other_bytes) <= size
+    if is_within { return at < wrap(other_at + other_bytes) and other_at < wrap(at + bytes) }
+  }
+  return true
+}
+
+// Whether two addresses that were made of different ones lead to different things.
+positional fn are_apart(w: &Walker, x: Pools.Node, y: Pools.Node) -> bool {
+  if x.root == .table or y.root == .table { return true }
+  if x.root == .buffer and y.root == .buffer { return true }
+  let one = if x.root == .buffer then x else y
+  let other = if x.root == .buffer then y else x
+  if one.root != .buffer { return false }
+  if other.root == .given or other.root == .cell { return true }
+  return (w.buffers.get(one.slot) else Kept()).is_private
+}
+
+// Whether the write [way] can reach these bytes. One of which nothing is known leads to all that others know.
+positional fn reaches(w: &Walker, way: Scouting.Write, base: u32, at: i64, bytes: u32) -> bool {
+  if way.base == nowhere {
+    let one = w.p.node(base)
+    if one.root == .table { return false }
+    return one.root != .buffer or not (w.buffers.get(one.slot) else Kept()).is_private
+  }
+  return meets(&w, way.base, way.at, way.bytes, base, at, bytes)
+}
+
+// Forgets what others can have written: all but private buffers and tables.
+positional fn forgets(w: &Walker) { drops(&w, Scouting.Write()) }
+
+// Forgets what the write [way] can have changed.
+positional fn drops(w: &Walker, way: Scouting.Write) {
+  var kept: u32 = 0
+  for k in 0..w.held.count {
+    let one = w.held.get(k) else { break }
+    if reaches(&w, way, one.base, one.at, Scouting.bytes_of(one.type)) { continue }
+    if kept != k { let _ = w.held.set(index = kept, item = one) }
+    kept = sat(kept + 1)
+  }
+  w.held.truncate(kept)
+}
+
+positional fn hold(w: &Walker, base: u32, at: i64, type: Pir.Type, value: u32, item: u32) {
+  if w.held.count >= most_held { let _ = w.held.remove(index = 0) }
+  wrap(w.ids += 1)
+  w.p.room.push(&w.held, Held(id = w.ids, base = base, at = at, type = type, value = value, item = item, still = w.still))
+}
+
+// The region in front of the loops that do not write these bytes, if the load is certain to run in their first turn.
+positional fn in_front(w: &Walker, base: u32, at: i64, bytes: u32) -> u32 {
+  let p = &w.p
+  let far = p.outward(p.node(base).early)
+  var r = p.here
+  var nth = w.loops.count
+  while r != far bound 4096 {
+    if nth == 0 { return r }
+    let loop = w.loops.get(nth - 1) else { return r }
+    if loop.region != r or loop.is_any { return r }
+    for way in Spans.each(span = loop.writes, items = w.loop_writes.used()) {
+      if reaches(&w, way, base, at, bytes) { return r }
+    }
+    nth -= 1
+    r = p.region(r).parent
+  }
+  return r
+}
+
+positional fn load(w: &Walker, g: &Frame, step: Pir.Step, type: Pir.Type, address: u32, at: u32) -> u32 {
+  let p = &w.p
+  if let cell = cell_at(&w, &g, at) { return p.stand(w.cells.get(cell) else 0) }
+  if step.extra.count != 0 {
+    w.fails = true
+    return 0
+  }
+  let place = Folds.place(&p, address)
+  let by: i64 = wrap(place.at + step.number)
+  let base = p.node(place.base)
+  if base.op == .address and base.root == .table { if let made = tabled(&w, base.symbol, by, type) { return made } }
+  for k in 0..w.held.count {
+    let one = &w.held.used()[k] else { break }
+    if one.base == place.base and one.at == by and one.type == type { return p.stand(one.value) }
+    if one.item != nowhere and meets(&w, one.base, one.at, Scouting.bytes_of(one.type), place.base, by, Scouting.bytes_of(type)) {
+      one.item = nowhere
+    }
+  }
+  let r = in_front(&w, place.base, by, Scouting.bytes_of(type))
+  let row = stack(Pools.Item)
+  row = Pools.Item(step = step, gives_only = true)
+  row.step.number = by
+  let made = p.put(&row, [place.base], r)
+  let value = p.given(type, r, made)
+  if let one = &p.items.used()[made] { one.gives = p.room.put_all(&p.kids, [value]) }
+  hold(&w, place.base, by, type, value, nowhere)
+  return value
+}
+
+positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: u32, at: u32) {
+  let p = &w.p
+  let plain = p.bare(value)
+  if let cell = cell_at(&w, &g, at) {
+    set_cell(&w, cell, value)
+    return
+  }
+  if step.extra.count != 0 {
+    w.fails = true
+    return
+  }
+  let place = Folds.place(&p, address)
+  let by: i64 = wrap(place.at + step.number)
+  let type = p.type(plain)
+  let bytes = Scouting.bytes_of(type)
+  for k in 0..w.held.count {
+    let one = w.held.get(k) else { break }
+    if one.base != place.base or one.at != by { continue }
+    // What lies there already is not written again, and what nobody read was written for nothing.
+    if one.type == type and p.stand(one.value) == plain { return }
+    if one.item != nowhere and one.still == w.still and Scouting.bytes_of(one.type) == bytes {
+      if let before = &p.items.used()[one.item] { if before.region == p.here { before.is_gone = true } }
+    }
+  }
+  drops(&w, Scouting.Write(base = place.base, at = by, bytes = bytes))
+  let row = stack(Pools.Item)
+  row = Pools.Item(step = step)
+  row.step.number = by
+  let made = p.put(&row, [plain, place.base], p.here)
+  let root = p.node(place.base)
+  // A buffer that nobody reads, and that no address leads to, does nothing.
+  if root.root == .buffer and root.slot != nowhere {
+    let kept = w.buffers.get(root.slot) else Kept()
+    if kept.is_private and not kept.is_read { if let one = &p.items.used()[made] { one.is_gone = true } }
+  }
+  p.acts()
+  hold(&w, place.base, by, type, plain, made)
+}
+
+positional fn buffer(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32], v: u32) -> u32 {
+  let p = &w.p
+  let one_more = g.scout.buffer_of[v] else 0
+  let slot: u32 = sat(one_more - 1)
+  let of = g.scout.buffers.get(slot) else Scouting.Buffer()
+  let which = wrap(g.first_buffer + slot)
+  if not of.is_whole {
+    // Each of its cells begins with zero.
+    for k in 0..g.scout.cells.count {
+      let cell = g.scout.cells.get(k) else { break }
+      if cell.buffer == slot { set_cell(&w, wrap(g.first_cell + k), nil(&w, cell.type)) }
+    }
+  }
+  let row = stack(Pools.Item)
+  row = Pools.Item(step = step, gives_only = true)
+  let made = p.put(&row, reads, p.here)
+  let value = p.given(Pir.single(kind = .ptr), p.here, made)
+  if let one = &p.nodes.used()[value] {
+    one.root = .buffer
+    one.slot = which
+  }
+  if let one = &p.items.used()[made] { one.gives = p.room.put_all(&p.kids, [value]) }
+  return value
+}
+
+// Zero bytes as a value of [type].
+positional fn nil(w: &Walker, type: Pir.Type) -> u32 {
+  let lanes = stack([u128; 64])
+  return w.p.constant(type, lanes[0..clamp(u32(type.lanes), 1, 64)])
+}
+
+// ---- Cells
+
+positional fn cell_at(w: &Walker, g: &Frame, at: u32) -> u32? {
+  let cell = g.scout.cell_of[at] else { return none }
+  let _ = w
+  return if cell == 0 then none else wrap(g.first_cell + cell - 1)
+}
+
+positional fn set_cell(w: &Walker, cell: u32, value: u32) {
+  let now = &w.cells.used()[cell] else { return }
+  w.p.room.push(&w.was, Was(cell = cell, value = now))
+  now = value
+}
+
+// Whether [cell] is met for the first time in the question [w.stamp].
+positional fn is_new(w: &Walker, cell: u32) -> bool {
+  let one = &w.stamps.used()[cell] else { return false }
+  if one == w.stamp { return false }
+  one = w.stamp
+  return true
+}
+
+// Takes back what was put into cells since [to], and puts what they were at the end of that behind [kept].
+positional fn undoes(w: &Walker, to: u32, kept: &Lists.List(Was)) {
+  wrap(w.stamp += 1)
+  for k in to..w.was.count {
+    let one = w.was.get(k) else { break }
+    if is_new(&w, one.cell) { w.p.room.push(&kept, Was(cell = one.cell, value = w.cells.get(one.cell) else 0)) }
+  }
+  while w.was.count > to bound greatest(u32) {
+    let one = w.was.pop() else { return }
+    if let now = &w.cells.used()[one.cell] { now = one.value }
+  }
+}
+
+// ---- Branches
+
+// Whether the region [r] ends the program.
+positional fn stops(g: &Frame, r: u32) -> bool {
+  let region = g.body.regions[r] else { return false }
+  var at = region.first
+  while at < region.end bound greatest(u32) {
+    let step = g.body.steps[at] else { return false }
+    if step.op == .fault { return true }
+    at = Pir.after(of = &g.body, at = at)
+  }
+  return false
+}
+
+// Has the results of [step] be the nodes of [ends].
+positional fn gives(w: &Walker, g: &Frame, step: Pir.Step, ends: Spans.Span) {
+  for k in 0..step.results.count {
+    let n = w.p.listed(ends)[k] else { return }
+    set(&g, wrap(step.results.at + k), n)
+  }
+}
+
+positional fn branch(w: &Walker, g: &Frame, step: Pir.Step) {
+  let p = &w.p
+  var asks = p.stand(node_of(&g, Pir.reads(of = &g.body, step = step)[0] else 0))
+  if asks == nowhere {
+    w.fails = true
+    return
+  }
+  for side in 0..2 {
+    let holds = side == 0
+    let r = if holds then step.region else step.other
+    if p.is_truth(asks, holds) {
+      if r != 0 { gives(&w, &g, step, through(&w, &g, r)) }
+      return
+    }
+  }
+  // A check that ends the program: behind it the other side goes on as if there were no branch.
+  for side in 0..2 {
+    let holds = side == 0
+    let r = if holds then step.region else step.other
+    let rest = if holds then step.other else step.region
+    if r == 0 or not stops(&g, r) { continue }
+    let made = p.opens(false)
+    let mark = p.noted()
+    let first = w.was.count
+    let held = w.p.room.copy(w.held.used())
+    p.learns(asks, holds)
+    let _ = through(&w, &g, r)
+    let none_ = stack(Lists.List(Was))
+    undoes(&w, first, &none_)
+    p.forgets(mark)
+    p.closes(made)
+    w.held.clear()
+    p.room.push_all(&w.held, held)
+    wrap(w.still += 1)
+    let row = stack(Pools.Item)
+    row = Pools.Item(step = Pir.Step(op = .branch, answers = if holds then step.answers else .learnt, mark = step.mark))
+    row.side = made
+    let _ = p.put(&row, [if holds then asks else Folds.opposite(&p, asks)], p.here)
+    p.learns(asks, not holds)
+    if rest != 0 { gives(&w, &g, step, through(&w, &g, rest)) }
+    return
+  }
+  let start = p.nodes.count
+  let mark = p.noted()
+  let first = w.was.count
+  let held = w.p.room.copy(w.held.used())
+  wrap(w.still += 1)
+
+  let one = p.opens(false)
+  p.learns(asks, true)
+  let yes = through(&w, &g, step.region)
+  let yes_cells = stack(Lists.List(Was))
+  undoes(&w, first, &yes_cells)
+  p.forgets(mark)
+  p.closes(one)
+  let yes_held = w.p.room.copy(w.held.used())
+  w.held.clear()
+  p.room.push_all(&w.held, held)
+  wrap(w.still += 1)
+
+  let two = p.opens(false)
+  p.learns(asks, false)
+  let no = if step.other != 0 then through(&w, &g, step.other) else Spans.Span()
+  p.forgets(mark)
+  p.closes(two)
+  common(&w, yes_held)
+  wrap(w.still += 1)
+  if w.fails { return }
+
+  // What the two sides give, and then the cells that either has changed.
+  let from = stack(Lists.List(u32))
+  let to = stack(Lists.List(u32))
+  let cells = stack(Lists.List(u32))
+  for k in 0..step.results.count {
+    p.room.push(&from, p.listed(yes)[k] else 0)
+    p.room.push(&to, p.listed(no)[k] else 0)
+  }
+  wrap(w.stamp += 1)
+  for k in 0..yes_cells.count {
+    let cell = yes_cells.get(k) else { break }
+    if not is_new(&w, cell.cell) { continue }
+    p.room.push(&from, cell.value)
+    p.room.push(&to, w.cells.get(cell.cell) else 0)
+    p.room.push(&cells, cell.cell)
+  }
+  for k in first..w.was.count {
+    let cell = w.was.get(k) else { break }
+    if not is_new(&w, cell.cell) { continue }
+    // What it was in front of both sides.
+    p.room.push(&from, cell.value)
+    p.room.push(&to, w.cells.get(cell.cell) else 0)
+    p.room.push(&cells, cell.cell)
+  }
+  let made = meet(&w, step, asks, one, two, from.used(), to.used(), start)
+  for k in 0..made.count {
+    let n = p.listed(made)[k] else { break }
+    if k < step.results.count {
+      set(&g, wrap(step.results.at + k), n)
+    } else if let cell = cells.get(k - step.results.count) {
+      set_cell(&w, cell, n)
+    }
+  }
+}
+
+// Leaves only what is known on both sides: what was so in front of both.
+positional fn common(w: &Walker, others: [Held]) {
+  var kept: u32 = 0
+  var n: u64 = 0
+  for k in 0..w.held.count {
+    var one = w.held.get(k) else { break }
+    while n < length(others) and others[n].id < one.id bound 4096 { n += 1 }
+    let other = others[n] else { break }
+    if other.id != one.id { continue }
+    one.item = nowhere
+    let _ = w.held.set(index = kept, item = one)
+    kept = sat(kept + 1)
+  }
+  w.held.truncate(kept)
+}
+
+// Forgets what stands in a region that is closed.
+positional fn hides(w: &Walker) {
+  var kept: u32 = 0
+  for k in 0..w.held.count {
+    var one = w.held.get(k) else { break }
+    if not w.p.is_seen(one.base) or not w.p.is_seen(one.value) { continue }
+    one.item = nowhere
+    let _ = w.held.set(index = kept, item = one)
+    kept = sat(kept + 1)
+  }
+  w.held.truncate(kept)
+}
+
+// How many steps the values cost that were made from [start] on.
+positional fn work_since(w: &Walker, start: u32) -> u32 {
+  var all: u32 = 0
+  for n in start..w.p.nodes.count {
+    let one = w.p.node(n)
+    if one.op == .nothing or one.op == .constant or one.op == .prove or one.op == .offset { continue }
+    let is_slow = one.op.within(.divide, .remainder) or one.op == .root or one.op == .whole_root
+        or one.type.kind.bytes() > 8 or one.type.lanes > 4
+    all = sat(all + (if is_slow then 8 else 1))
+  }
+  return all
+}
+
+// Whether [n] can be read behind a branch without a step of its sides, whose first node is [start].
+positional fn is_outside(w: &Walker, n: u32, start: u32) -> bool {
+  return w.p.is_seen(n) and (n < start or w.p.is_constant(n))
+}
+
+// What a branch gives for [from] of its first side and [to] of its second one, as nodes in a list. The branch becomes
+// an item where one has to be.
+positional fn meet(
+  w: &Walker,
+  step: Pir.Step,
+  asks: u32,
+  one: u32,
+  two: u32,
+  from: [u32],
+  to: [u32],
+  start: u32,
+) -> Spans.Span {
+  let p = &w.p
+  let made: &[u32] = p.room.zeros(length(from))
+  let sides = stack(Lists.List(u32))
+  let others = stack(Lists.List(u32))
+  let places = stack(Lists.List(u64))
+  let is_empty = p.region(one).first == nowhere and p.region(two).first == nowhere
+  let is_foreseen = step.answers == .mostly or step.answers == .apart
+  var open: u64 = 0
+  for k in 0..length(made) {
+    let a = p.bare(from[k] else 0)
+    let b = p.bare(to[k] else 0)
+    if a != b { open += 1 }
+  }
+  let is_little = is_empty and not is_foreseen and open <= 2 and work_since(&w, start) <= 2
+  for k in 0..length(made) {
+    let a = p.stand(from[k] else 0)
+    let b = p.stand(to[k] else 0)
+    let x = p.bare(a)
+    let y = p.bare(b)
+    let type = p.type(x)
+    if x == y and p.is_seen(x) {
+      made[k] = if a == b and p.is_seen(a) then a else x
+      continue
+    }
+    let is_bool = type.kind == .bool and type.lanes <= 1
+    let is_said = is_bool and (p.is_constant(x) or p.is_constant(y)) and is_outside(&w, x, start) and is_outside(&w, y, start)
+    if is_said or (is_little and p.is_seen(x) and p.is_seen(y)) {
+      made[k] = Folds.choice(&p, asks, x, y)
+      continue
+    }
+    p.room.push(&sides, a)
+    p.room.push(&others, b)
+    p.room.push(&places, k)
+  }
+  if is_empty and sides.count == 0 { return p.room.put_all(&p.kids, made) }
+  // A side with nothing in it stands last.
+  let is_turned = p.region(one).first == nowhere and p.region(two).first != nowhere and sides.count == 0
+  let row = stack(Pools.Item)
+  row = Pools.Item(step = step)
+  if is_turned { row.step.answers = .learnt }
+  row.side = if is_turned then two else one
+  row.other = if is_turned then one else two
+  row.gives_only = not p.region(one).acts and not p.region(two).acts
+  let own = p.put(&row, [if is_turned then Folds.opposite(&p, asks) else asks], p.here)
+  let all: &[u32] = p.room.zeros(sides.count)
+  for k in 0..length(all) {
+    let a = sides.get(k) else { break }
+    let b = others.get(k) else { break }
+    let n = p.given(p.type(a), p.here, own)
+    let range = Pools.joins(p.node(a).range, p.node(b).range)
+    p.limit(n, range)
+    if let node = &p.nodes.used()[n] {
+      if p.is_constant(a) and p.is_constant(b) {
+        node.asks = asks
+        node.yes = a
+        node.no = b
+      }
+    }
+    all[k] = n
+    let place = places.get(k) else { break }
+    if let to_ = &made[place] { to_ = n }
+  }
+  if let item = &p.items.used()[own] { item.gives = p.room.put_all(&p.kids, all) }
+  if let region = &p.regions.used()[one] { region.ends = p.room.put_all(&p.kids, sides.used()) }
+  if let region = &p.regions.used()[two] { region.ends = p.room.put_all(&p.kids, others.used()) }
+  return p.room.put_all(&p.kids, made)
+}
+
+// ---- Loops
+
+// What a number that a loop carries does in each turn: it grows by [by], or shrinks by it, and another turn comes as
+// long as it is still on this side of [end].
+/// What a number that a loop carries does.
+export struct Count { by: i128 in 1..=1 << 62 = 1 end: u32 = nowhere is_up: bool = true }
+
+// [v] without what only gives it another type or a claim.
+positional fn core(g: &Frame, v: u32) -> u32 {
+  var at = v
+  for _ in 0..4 {
+    let value = g.body.values[at] else { return at }
+    let step = g.body.steps[value.step] else { return at }
+    if step.op != .prove and step.op != .convert { return at }
+    let from = Pir.reads(of = &g.body, step = step)[0] else { return at }
+    let had = (g.body.values[from] else Pir.Value()).type
+    if had.kind == .ptr or not had.kind.is_integer() or had.lanes != 1 { return at }
+    at = from
+  }
+  return at
+}
+
+positional fn maker(g: &Frame, v: u32) -> Pir.Step {
+  let value = g.body.values[v] else { return Pir.Step() }
+  return g.body.steps[value.step] else Pir.Step()
+}
+
+// The node of [v] if it was made in front of the region [r].
+positional fn outside(g: &Frame, v: u32, r: u32) -> u32 {
+  let value = g.body.values[v] else { return nowhere }
+  let step = g.body.steps[value.step] else Pir.Step()
+  // Constants are the same wherever they stand.
+  if value.region >= r and step.op != .constant { return nowhere }
+  return node_of(&g, v)
+}
+
+// How the parameter [param] of the loop [r], which is [next] in the next turn, counts, if it does.
+positional fn counts(w: &Walker, g: &Frame, r: u32, param: u32, next: u32, until: u32) -> Count? {
+  let sum = maker(&g, core(&g, next))
+  let reads = Pir.reads(of = &g.body, step = sum)
+  if (sum.op != .add and sum.op != .subtract) or sum.mode != .proved { return none }
+  if core(&g, reads[0] else nowhere) != param { return none }
+  let by_node = outside(&g, reads[1] else nowhere, r)
+  if by_node == nowhere { return none }
+  let by = w.p.value(by_node) else { return none }
+  if by == 0 or by > 1 << 62 or by < -(1 << 62) { return none }
+  let is_up = (by > 0) == (sum.op == .add)
+  let size = clamp(abs(by), 1, 1 << 62)
+  let ask = maker(&g, until)
+  let sides = Pir.reads(of = &g.body, step = ask)
+  let a = sides[0] else { return none }
+  let b = sides[1] else { return none }
+  let own = core(&g, next)
+  if is_up {
+    if ask.op == .less and core(&g, a) == own { return Count(by = size, end = b, is_up = true) }
+    if ask.op == .greater and core(&g, b) == own { return Count(by = size, end = a, is_up = true) }
+  } else {
+    if ask.op == .greater and core(&g, a) == own { return Count(by = size, end = b, is_up = false) }
+    if ask.op == .less and core(&g, b) == own { return Count(by = size, end = a, is_up = false) }
+  }
+  return none
+}
+
+positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
+  let p = &w.p
+  let region = g.body.regions[step.region] else {
+    w.fails = true
+    return
+  }
+  let starts = nodes(&w, &g, step)
+  let ends = g.body.steps[wrap(region.end - 1)] else Pir.Step()
+  let nexts = Pir.reads(of = &g.body, step = ends)
+  let asks = ends.traits & .optional != .none
+  let last_one = nexts[sat(length(nexts) - 1)] else nowhere
+  let until = if asks then last_one else nowhere
+  let is_indexed = step.traits & .indexed != .none
+  let skip: u32 = if is_indexed then 1 else 0
+  let count = u32(min(length(starts), greatest(u32)))
+  if ends.op != .next { w.fails = true }
+  if w.fails { return }
+
+  // One of few turns is written out.
+  let turns = turns_of(&w, &g, step, region, starts, nexts, until)
+  let size = u64(sat(region.end - region.first))
+  if turns > 0 and turns <= most_turns and (turns == 1 or u64(turns) * size <= most_unwound) and p.nodes.count < most_nodes {
+    let now: &[u32] = p.room.copy(starts)
+    for turn in 0..u32(turns) {
+      if is_indexed { set(&g, region.params.at, p.number(Pir.single(kind = .u32), turn)) }
+      for k in 0..count { set(&g, wrap(region.params.at + skip + k), now[k] else 0) }
+      let all = through(&w, &g, step.region)
+      for k in 0..length(now) { now[k] = p.listed(all)[k] else 0 }
+      if w.fails { return }
+    }
+    for k in 0..step.results.count { set(&g, wrap(step.results.at + k), now[k] else 0) }
+    return
+  }
+
+  // What it writes is not known any more, in the loop and behind it.
+  let ways = ways_of(&w, &g, step.region, region)
+  if ways.is_any { w.held.clear() }
+  for way in Spans.each(span = ways.writes, items = w.loop_writes.used()) { drops(&w, way) }
+  // The cells that a turn changes are carried.
+  let cells = stack(Lists.List(u32))
+  let changes = g.scout.changes.used()
+  wrap(w.stamp += 1)
+  for k in Scouting.first_change(changes, region.first)..length(changes) {
+    let one = changes[k]
+    if one.step >= region.end { break }
+    let cell = g.scout.cells.get(one.cell) else { break }
+    let own = g.scout.buffers.get(cell.buffer) else { break }
+    // A buffer of the loop begins anew in each turn.
+    if own.step >= region.first { continue }
+    let which = wrap(g.first_cell + one.cell)
+    if is_new(&w, which) { p.room.push(&cells, which) }
+  }
+  let mark = p.noted()
+  let first = w.was.count
+  wrap(w.still += 1)
+  let made = p.opens(true)
+  p.room.push(&w.loops, Ways(region = made, writes = ways.writes, is_any = ways.is_any))
+  let params = stack(Lists.List(u32))
+  let reads = stack(Lists.List(u32))
+  if is_indexed {
+    let n = p.given(Pir.single(kind = .u32), made, nowhere)
+    let most: i128 = if step.number > 0 then i128(step.number) - 1 else greatest(u32)
+    p.limit(n, Pools.Range(is_known = true, low = 0, high = most))
+    set(&g, region.params.at, n)
+    p.room.push(&params, n)
+  }
+  for k in 0..count {
+    let v = wrap(region.params.at + skip + k)
+    let start = starts[k]
+    let next = nexts[k] else 0
+    if core(&g, next) == v {
+      // No turn changes it.
+      set(&g, v, start)
+      continue
+    }
+    let n = p.given(p.type(start), made, nowhere)
+    set(&g, v, n)
+    p.room.push(&params, n)
+    p.room.push(&reads, start)
+    if let by = counts(&w, &g, step.region, v, next, until) { limits(&w, &g, step.region, n, start, by) }
+  }
+  for cell in cells.used() {
+    let start = w.cells.get(cell) else 0
+    let n = p.given(w.types.get(cell) else Pir.Type(), made, nowhere)
+    p.room.push(&params, n)
+    p.room.push(&reads, start)
+    set_cell(&w, cell, n)
+  }
+  let all = through(&w, &g, step.region)
+  // Behind the loop only what no turn changed is known of that from in front of it.
+  let last = stack(Lists.List(Was))
+  undoes(&w, first, &last)
+  p.forgets(mark)
+  let _ = w.loops.pop()
+  p.closes(made)
+  hides(&w)
+  wrap(w.still += 1)
+  if w.fails { return }
+
+  let next = stack(Lists.List(u32))
+  for k in 0..count {
+    let v = wrap(region.params.at + skip + k)
+    if core(&g, nexts[k] else 0) == v { continue }
+    p.room.push(&next, p.listed(all)[k] else 0)
+  }
+  wrap(w.stamp += 1)
+  for cell in cells.used() {
+    p.room.push(&next, first(for one in last.used() where one.cell == cell { one.value }) else (w.cells.get(cell) else 0))
+  }
+  let row = stack(Pools.Item)
+  row = Pools.Item(step = step)
+  row.step.traits = step.traits | (if w.is_node and not g.is_node then .quiet else .none)
+  row.side = made
+  let done = p.region(made)
+  row.gives_only = not done.acts and step.number != 0
+  let own = p.put(&row, reads.used(), p.here)
+  if step.number == 0 {
+    p.acts()
+    p.bars()
+  }
+  let gives_: &[u32] = p.room.zeros(next.count)
+  for k in 0..next.count {
+    let n = next.get(k) else { break }
+    if let one = &gives_[k] { one = p.given(p.type(n), p.here, own) }
+  }
+  if let one = &p.items.used()[own] { one.gives = p.room.put_all(&p.kids, gives_) }
+  if let one = &p.regions.used()[made] {
+    one.params = p.room.put_all(&p.kids, params.used())
+    one.ends = p.room.put_all(&p.kids, next.used())
+    let asked = p.listed(all)[count] else nowhere
+    one.until = if asks then asked else nowhere
+  }
+  var nth: u32 = 0
+  for k in 0..count {
+    let v = wrap(region.params.at + skip + k)
+    let result = wrap(step.results.at + k)
+    if core(&g, nexts[k] else 0) == v {
+      set(&g, result, starts[k])
+      continue
+    }
+    set(&g, result, leaves(&w, params.get(nth + skip) else 0, reads.get(nth) else 0, next.get(nth) else 0, gives_[nth] else 0))
+    nth = sat(nth + 1)
+  }
+  for cell in cells.used() {
+    let n = leaves(&w, params.get(nth + skip) else 0, reads.get(nth) else 0, next.get(nth) else 0, gives_[nth] else 0)
+    set_cell(&w, cell, n)
+    nth = sat(nth + 1)
+  }
+}
+
+// What a loop gives that carries [param], which began as [start] and is [next] in the next turn.
+positional fn leaves(w: &Walker, param: u32, start: u32, next: u32, given: u32) -> u32 {
+  let p = &w.p
+  let to = p.bare(next)
+  if to == param {
+    // Every turn hands on what it got.
+    if let one = &p.nodes.used()[param] { one.alias = start }
+    return start
+  }
+  // What every turn gives anew and hangs on none.
+  if p.is_seen(to) { return to }
+  p.limit(given, p.node(next).range)
+  return given
+}
+
+// What the counting [by] says of the parameter [n], which began as [start].
+positional fn limits(w: &Walker, g: &Frame, r: u32, n: u32, start: u32, by: Count) {
+  let p = &w.p
+  let type = p.type(n)
+  let all = Pools.full(type)
+  let from = p.node(start).range
+  if not all.is_known or not from.is_known { return }
+  let end = outside(&g, by.end, r)
+  let ends = if end != nowhere then p.node(end).range else Pools.full((g.body.values[by.end] else Pir.Value()).type)
+  if not ends.is_known { return }
+  if by.is_up {
+    p.limit(n, Pools.Range(is_known = true, low = from.low, high = max(from.high, sat(ends.high - 1))))
+  } else {
+    p.limit(n, Pools.Range(is_known = true, low = min(from.low, sat(ends.low + 1)), high = from.high))
+  }
+  // The end is on the other side in every turn if it is in the first one.
+  if end == nowhere or p.type(end) != type { return }
+  let first = if by.is_up then Folds.two(&p, .less, .proved, bool_type, start, end)
+      else Folds.two(&p, .less, .proved, bool_type, end, start)
+  if not p.is_truth(first, true) { return }
+  let each = if by.is_up then Folds.two(&p, .less, .proved, bool_type, n, end)
+      else Folds.two(&p, .less, .proved, bool_type, end, n)
+  p.learns(each, true)
+}
+
+// How many turns the loop takes, if that is known, else 0.
+positional fn turns_of(
+  w: &Walker,
+  g: &Frame,
+  step: Pir.Step,
+  region: Pir.Region,
+  starts: [u32],
+  nexts: [u32],
+  until: u32,
+) -> i128 {
+  let p = &w.p
+  let most: i128 = step.number
+  if most == 1 { return 1 }
+  if until == nowhere { return max(most, 0) }
+  let asks = outside(&g, until, step.region)
+  if asks != nowhere and p.is_truth(p.stand(asks), false) { return 1 }
+  let skip: u32 = if step.traits & .indexed != .none then 1 else 0
+  for k in 0..length(starts) {
+    let v = wrap(u32(region.params.at + skip + k))
+    let by = counts(&w, &g, step.region, v, nexts[k] else 0, until) else { continue }
+    let end = outside(&g, by.end, step.region)
+    if end == nowhere { return 0 }
+    let to = p.value(p.bare(p.stand(end))) else { return 0 }
+    let from = p.value(p.bare(starts[k])) else { return 0 }
+    let far: i128 = to - from else { return 0 }
+    let way = if by.is_up then far else sat(-far)
+    if way <= 0 { return 1 }
+    if way > 1 << 64 { return 0 }
+    let all = (way + by.by - 1) / by.by
+    return if most > 0 then min(all, most) else all
+  }
+  return 0
+}
+
+// What the loop [r] writes, by what its addresses were made of in front of it.
+positional fn ways_of(w: &Walker, g: &Frame, r: u32, region: Pir.Region) -> Ways {
+  let p = &w.p
+  let writes = g.scout.writes.used()
+  let first = Scouting.first_write(writes, region.first)
+  let at = w.loop_writes.count
+  for k in first..length(writes) {
+    let one = writes[k]
+    if one.step >= region.end { break }
+    if k - first >= most_writes { return Ways(is_any = true) }
+    // A store to a cell writes no memory.
+    if (g.scout.cell_of[one.step] else 0) != 0 { continue }
+    let way_at = one.at
+    var way = Scouting.Write(step = one.step)
+    let base = if one.base == nowhere then nowhere else outside(&g, one.base, r)
+    if base != nowhere {
+      let place = Folds.place(&p, base)
+      let by: i64 = wrap(place.at + way_at)
+      way = Scouting.Write(step = one.step, base = place.base, at = by, bytes = one.bytes)
+    }
+    p.room.push(&w.loop_writes, way)
+  }
+  return Ways(writes = Spans.since(at = at, end = w.loop_writes.count))
+}
+
+// ---- Calls
+
+// Whether the function that [step] calls goes in here.
+positional fn goes_in(w: &Walker, step: Pir.Step) -> bool {
+  let one = w.callees[step.symbol] else { return false }
+  if not w.order.calls or one.row == 0 or one.stays or not one.is_done { return false }
+  if w.p.nodes.count > most_nodes { return false }
+  // Its buffers would live as long as those of the caller, once for each copy.
+  if one.has_buffers { return one.calls <= 1 and w.loops.count == 0 }
+  if one.size <= w.order.most or one.calls <= 1 { return true }
+  let is_leaf = not one.has_loops and not one.has_calls
+  if is_leaf and one.size <= w.order.leaf and w.loops.count > 0 { return true }
+  let added = u64(one.size) * u64(sat(one.calls - 1))
+  return added <= (if is_leaf then w.order.copies else w.order.copies / 8)
+}
+
+positional fn inline_(w: &Walker, g: &Frame, step: Pir.Step) {
+  let p = &w.p
+  let one = w.callees[step.symbol] else { return }
+  let m = &p.module[0] else { return }
+  let f = m.functions.get(i64(one.row) - 1) else { return }
+  let given = nodes(&w, &g, step)
+  let frames: &[Frame] = p.room.zeros(1)
+  let h = &frames[0] else {
+    w.fails = true
+    return
+  }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = f, to = &body) {
+    w.fails = true
+    return
+  }
+  enters(&w, &h, body, f.effect == .node)
+  let own = body.regions[0] else Pir.Region()
+  for k in 0..own.params.count {
+    let v = wrap(own.params.at + k)
+    var n = given[k] else 0
+    let param = body.params[k] else Pir.Param()
+    if param.ends.is_said {
+      // The function rests on that, so it stands here as a claim.
+      n = Folds.claim(&p, n, param.ends.low, param.ends.high, false, nowhere, 0)
+    }
+    set(&h, v, n)
+  }
+  let ends = through(&w, &h, 0)
+  gives(&w, &g, step, ends)
+  w.took = true
+}

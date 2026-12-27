@@ -39,6 +39,7 @@ import Random
 import Runs
 import Samples
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Shifts
@@ -403,7 +404,7 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not s.open(by = &m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  if not SessionSources.give(&m, &library, &s, paths.used()) { return 2 }
   s.asked = .signatures
   if not SessionCache.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")

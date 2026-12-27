@@ -12,6 +12,7 @@ import Messages
 import Pir
 import Priced
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Symbols
@@ -246,7 +247,7 @@ export positional fn listing(
   if not s.open(by = &m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  if not SessionSources.give(&m, &library, &s, paths.used()) { return 2 }
   s.asked = .signatures
   if not SessionCache.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
@@ -338,7 +339,7 @@ export positional fn called_all(m: &Shell.Shell, words: [Shell.Path], upper: boo
   if not s.open(by = &m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  if not SessionSources.give(&m, &library, &s, paths.used()) { return 2 }
   s.asked = .signatures
   if not SessionCache.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")

@@ -8,6 +8,7 @@ import Messages
 import Mistakes
 import Planted
 import Runs
+import SessionSources
 import Sessions
 import Shell
 import Shifts
@@ -50,7 +51,8 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let s = stack(Sessions.Session)
   let t = stack(Sessions.Session)
   if not s.open(by = &m.system) or not t.open(by = &m.system) { return no_memory() }
-  if not Workspace.give(&m, &library, &s, paths.used()) or not Workspace.give(&m, &library, &t, paths.used()) {
+  if not SessionSources.give(&m, &library, &s, paths.used())
+      or not SessionSources.give(&m, &library, &t, paths.used()) {
     return 2
   }
   s.keeps = true

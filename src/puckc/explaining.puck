@@ -16,6 +16,7 @@ import Lists
 import Messages
 import Paths
 import Said
+import SessionSources
 import Sessions
 import Shell
 import Texts
@@ -156,7 +157,7 @@ positional fn look(m: &Shell.Shell, l: &Workspace.Library, one: Entry, folder: [
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = path)
   let told = stack(Tried.Told)
-  if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return false }
+  if not s.open(by = &m.system) or not SessionSources.give(&m, &l, &s, paths) { return false }
   s.makes = to.by == .compose
   if not Cases.recall(&m, &l, &s, path, out) or not Cases.try_all(&m, &s, true, &told) {
     let _ = Workspace.refuse(first = "cannot check `", second = path, third = "`")

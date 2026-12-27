@@ -34,6 +34,7 @@ import ReplayFiles
 import Resources
 import Root
 import SessionCache
+import SessionSources
 import Sessions
 import Sha256
 import Shell
@@ -173,7 +174,7 @@ positional fn checked(
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return false
   }
-  if not Workspace.give(&m, &l, &s, paths) { return false }
+  if not SessionSources.give(&m, &l, &s, paths) { return false }
   s.makes = true
   if not SessionCache.check(&m, &s, out) {
     let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
@@ -475,7 +476,7 @@ positional fn remake(
   let s = stack(Sessions.Session)
   let b = stack(Builds.Build)
   b.doubts = true
-  if s.open(by = &m.system) and b.open(&m, p.out, p.objects) and Workspace.give(&m, &l, &s, paths) {
+  if s.open(by = &m.system) and b.open(&m, p.out, p.objects) and SessionSources.give(&m, &l, &s, paths) {
     for one in saved {
       let is_lost = Building.lacking(&m, one.plan, p.objects) != ""
       let from = if is_lost then one.before else one.plan
@@ -764,7 +765,7 @@ positional fn follow(m: &Shell.Shell, w: &Watch, s: &Sessions.Session) {
   CacheDigests.hash(all.used(), w.seen)
 }
 
-// The digest of the files that [w] follows, with their names, in the order in which [Workspace.give] gives them.
+// The digest of the files that [w] follows, with their names, in the order in which [SessionSources.give] gives them.
 positional fn look(m: &Shell.Shell, w: &Watch, paths: [Shell.Path], to: &[u8; Pens.digest_bytes]) {
   let mark = m.arena.mark()
   let files = stack(Lists.List(Shell.Path))
@@ -823,7 +824,7 @@ positional fn edit(
   s.follow(&before)
   b.through = p.through
   var is_done = false
-  if Workspace.give(&m, &l, &s, paths) {
+  if SessionSources.give(&m, &l, &s, paths) {
     Workspace.keep_library(&l, &library, &kept)
     follow(&m, &watch, &s)
     let is_resumed = Building.resume(&m, &s, p.root, p.objects)
@@ -1130,7 +1131,7 @@ positional fn make_store(
   if not s.open(by = &m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not Workspace.give(&m, &l, &s, paths) { return 2 }
+  if not SessionSources.give(&m, &l, &s, paths) { return 2 }
   s.list()
   let names = families(&m, &s)
   if length(names) == 0 {

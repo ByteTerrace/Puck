@@ -12,6 +12,7 @@ import Os
 import Paths
 import Resources
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Systems
@@ -159,7 +160,7 @@ positional fn checked(m: &Shell.Shell, l: &Workspace.Library, s: &Sessions.Sessi
   if not s.open(by = &m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
   }
-  if not Workspace.give(&m, &l, &s, paths) { return 2 }
+  if not SessionSources.give(&m, &l, &s, paths) { return 2 }
   SessionCache.hold_lines(&m, &s)
   if not s.check() {
     return Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")

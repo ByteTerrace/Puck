@@ -12,6 +12,7 @@ import Messages
 import Os
 import Paths
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Supplies
@@ -272,7 +273,7 @@ positional fn build(
     }
     Workspace.replace(&l, job.file, edited)
   }
-  if not Workspace.give(&m, &l, &s, job.paths) { return false }
+  if not SessionSources.give(&m, &l, &s, job.paths) { return false }
   let read = Shell.now()
   s.makes = true
   if not SessionCache.check(&m, &s, out) {

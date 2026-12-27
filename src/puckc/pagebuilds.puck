@@ -23,6 +23,7 @@ import Names
 import Paths
 import Pens
 import Referring
+import SessionSources
 import Sessions
 import Shell
 import Supplies
@@ -204,7 +205,7 @@ export positional fn read_one(
     return []
   }
   for k in 0..s.sources.count { if let one = &s.sources.used()[k] { one.named = k < count } }
-  Workspace.give_others(&m, &l, &s, (r.programs[0] else Checkout.Listed()).files, count)
+  SessionSources.give_others(&m, &l, &s, (r.programs[0] else Checkout.Listed()).files, count)
   return made
 }
 

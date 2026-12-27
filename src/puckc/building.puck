@@ -10,6 +10,7 @@ import Messages
 import Paths
 import Pens
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Supplies
@@ -188,7 +189,7 @@ positional fn work(
   b.system = system
   s.follow(&before)
   Workspace.follow_library(&m, &library, &known)
-  if not Workspace.give(&m, &library, &s, paths.used()) { return 2 }
+  if not SessionSources.give(&m, &library, &s, paths.used()) { return 2 }
   if kept.is_open { Workspace.keep_library(&library, &known, &kept) }
   Linking.tell(&m, &s, "reading")
   if not resume(&m, &s, out, folder) { return 1 }

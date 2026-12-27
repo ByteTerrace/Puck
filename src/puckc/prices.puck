@@ -13,6 +13,7 @@ import Messages
 import Pir
 import Priced
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Symbols
@@ -85,7 +86,7 @@ export positional fn prices(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = m.room.joined([home, "/src/std"]))
-  if not Workspace.give(&m, &library, &s, paths) { return 2 }
+  if not SessionSources.give(&m, &library, &s, paths) { return 2 }
   s.asked = .signatures
   if not SessionCache.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check the standard library", second = "", third = "")

@@ -152,8 +152,9 @@ positional fn varies(w: &Walk, types: &Types.Table, at: u32, step: Core.Step) ->
   }
 }
 
-// Between which numbers the value [v] lies whatever a choice asked: by the types and by what made it.
-positional fn unasked(
+// Between which numbers the value [v] lies whatever a choice asked: by the types and by what made it. That a step
+// gives a number of its own type is only so where its own check holds, so this is not taken for that step itself.
+positional fn computed(
   w: &Walk,
   types: &Types.Table,
   v: u32,
@@ -167,26 +168,33 @@ positional fn unasked(
   let step = w.body.step(one.of)
   match step.op {
     add, subtract, multiply, divide, remainder, bits_and, bits_or, bits_xor, shift_right, least, greatest {
-      let a = unasked(&w, &types, w.body.read(step, 0), deep - 1)
-      let b = unasked(&w, &types, w.body.read(step, 1), deep - 1)
-      return Bounds.result(step.op.machine(), a, b).meet(all)
+      let x = w.body.read(step, 0)
+      let y = w.body.read(step, 1)
+      // An operand is a number of its type: whoever made it was asked about that.
+      let a = computed(&w, &types, x, deep - 1).meet(limits_of(&w, &types, x))
+      let b = computed(&w, &types, y, deep - 1).meet(limits_of(&w, &types, y))
+      return Bounds.result(step.op.machine(), a, b)
     }
     select {
-      let a = unasked(&w, &types, w.body.read(step, 1), deep - 1)
-      return a.join(unasked(&w, &types, w.body.read(step, 2), deep - 1)).meet(all)
+      let a = computed(&w, &types, w.body.read(step, 1), deep - 1)
+      return a.join(computed(&w, &types, w.body.read(step, 2), deep - 1)).meet(all)
     }
     wrap, saturate {
-      let a = unasked(&w, &types, w.body.read(step, 0), deep - 1)
+      let a = computed(&w, &types, w.body.read(step, 0), deep - 1)
       return if a.within(all) then a else all
     }
     else { return all }
   }
 }
 
+positional fn limits_of(w: &Walk, types: &Types.Table, v: u32) -> Bounds.Range {
+  return if v == nowhere then Bounds.any else types.limits(w.body.value(v).type)
+}
+
 // Whether the number that the check [step] is about fits its type also where the other side of a choice is meant. One
 // that was proved by what the choice asked does not: the proof says nothing of the run that takes both sides.
 positional fn fits_unasked(w: &Walk, types: &Types.Table, step: Core.Step) -> bool {
-  return unasked(&w, &types, w.body.read(step, 0), 16).within(types.limits(step.type))
+  return computed(&w, &types, w.body.read(step, 0), 16).within(types.limits(step.type))
 }
 
 // Whether the step [at] of a side of a choice can run where the other side is meant.

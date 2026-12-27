@@ -19,6 +19,7 @@ import Priced
 import Programs
 import Resources
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Systems
@@ -90,7 +91,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
   Workspace.open_library(&m, &library)
   add_services(&m, &library, system, &paths)
   let files = stack(Lists.List(Shell.Path))
-  let named = Workspace.gather(&m, &library, paths.used(), &files) else { return 2 }
+  let named = SessionSources.gather(&m, &library, paths.used(), &files) else { return 2 }
   if upper { Workspace.add(&m, &library, &files, Programs.asker) }
   // The cache goes by the name of the program too, so that comes first.
   if out == "" {
@@ -129,7 +130,7 @@ export positional fn link(m: &Shell.Shell, arguments: [Shell.Path]) -> u32 {
     place = u64(address(own))
   } else if not plain.open(by = &m.system) {
     return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
-  } else if not Workspace.give_files(&m, &library, &plain, files.used(), named) {
+  } else if not SessionSources.give_files(&m, &library, &plain, files.used(), named) {
     return 2
   }
   let s = &view_from_pointer(&[Sessions.Session], ptr(place), 1)[0]
@@ -180,7 +181,7 @@ positional fn add_services(
 ) {
   let root = Workspace.home(&m)
   let files = stack(Lists.List(Shell.Path))
-  // [Workspace.gather] says which path names nothing.
+  // [SessionSources.gather] says which path names nothing.
   let missing = Workspace.list(&m, paths.used(), &files) else { return }
   if root == "" or missing != "" { return }
   let there = stack(Lists.List(Shell.Path))

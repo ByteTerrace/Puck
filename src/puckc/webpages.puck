@@ -11,6 +11,7 @@ import PageServing
 import Paths
 import Running
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Supplies
@@ -248,7 +249,7 @@ positional fn lines_of(m: &Shell.Shell, home: [u8], work: [u8]) -> [u8] {
     let _ = Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     return ""
   }
-  if not Workspace.give(&m, &l, &s, paths.used()) { return "" }
+  if not SessionSources.give(&m, &l, &s, paths.used()) { return "" }
   let texts = stack(Lists.List(u8))
   for one in s.sources.used() { add(&m.room, &texts, one.path, one.text) }
   let key = CacheDigests.digest(&m.room, texts.used())

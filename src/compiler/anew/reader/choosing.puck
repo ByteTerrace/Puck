@@ -229,7 +229,7 @@ export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
 
 positional fn is_a_line(kind: Grammar.SyntaxKind) -> bool {
   return kind == .Let or kind == .Var or kind == .Assign or kind == .Return or kind == .Call or kind == .Value
-      or kind == .If or kind == .While or kind == .For or kind == .Block or kind == .Constant
+      or kind == .If or kind == .While or kind == .For or kind == .Block or kind == .Constant or kind == .Identity
 }
 
 // Whether each arm of the `match` [node] is one value, or one such `match`.

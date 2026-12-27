@@ -15,6 +15,7 @@ import Excerpts
 import Pens
 import Replays
 import Said
+import SessionSources
 import Sessions
 import Shell
 import SessionCache
@@ -70,7 +71,7 @@ export positional fn check(
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
   let files = stack(Lists.List(Shell.Path))
-  let count = Workspace.gather(&m, &l, paths, &files) else { return false }
+  let count = SessionSources.gather(&m, &l, paths, &files) else { return false }
   let all = stack(Lists.List(Shell.Path))
   if more != "" {
     let own = m.whole(place)
@@ -80,7 +81,9 @@ export positional fn check(
   m.room.push_all(&all, files.used())
   if not s.open(by = &m.system) { return false }
   if plays { s.asked = Sessions.noted }
-  if not Workspace.give_files(&m, &l, &s, all.used(), count + (if more == "" then 0 else 1) else count) { return false }
+  if not SessionSources.give_files(&m, &l, &s, all.used(), count + (if more == "" then 0 else 1) else count) {
+    return false
+  }
   s.makes = true
   return SessionCache.check(&m, &s, out_of(&m))
 }

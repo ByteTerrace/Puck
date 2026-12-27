@@ -32,6 +32,7 @@ import Programs
 import Resources
 import Running
 import Sampler
+import SessionSources
 import Sessions
 import Shell
 import SessionCache
@@ -272,7 +273,7 @@ export positional fn profile(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let library = stack(Workspace.Library)
   Workspace.open_library(&m, &library)
   let s = stack(Sessions.Session)
-  if not s.open(by = &m.system) or not Workspace.give(&m, &library, &s, o.paths.used()) { return 2 }
+  if not s.open(by = &m.system) or not SessionSources.give(&m, &library, &s, o.paths.used()) { return 2 }
   s.list()
   let is_world = any(for one in s.parts.used() { one.sort == .world })
   s.close()
@@ -430,7 +431,7 @@ positional fn make(p: &Program, m: &Shell.Shell, l: &Workspace.Library, paths: [
     return ""
   }
   p.is_open = true
-  if not Workspace.give(&m, &l, &s, paths) { return "" }
+  if not SessionSources.give(&m, &l, &s, paths) { return "" }
   if not SessionCache.check(&m, &s, out) or m.lacks() {
     let _ = Workspace.refuse(first = "the system gives no memory to check the program", second = "", third = "")
     return ""

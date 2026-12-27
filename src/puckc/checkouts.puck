@@ -1,0 +1,6 @@
+/// The checkout that a command works in, the sources that its words name, and what it says when it cannot go on.
+/// It knows no compiler.
+raw module Checkouts
+import Lists
+import Paths
+import Shell

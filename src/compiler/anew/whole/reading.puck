@@ -42,6 +42,7 @@ import Subjects
 import Summaries
 import Tests
 import Types
+import Travelling
 import Typing
 import Wholes
 import Writing
@@ -163,6 +164,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   Cycles.all(&c)
   Chances.mixed(&c)
   Feeding.unowned(&c)
+  Travelling.all(&c, node)
   c.s.m.is_broken = given.is_wrong or any(for one in c.s.book.mistakes.used() { not Said.is_remark(one.code) })
   if not c.s.m.is_broken {
     nothing_silent(&c.s)

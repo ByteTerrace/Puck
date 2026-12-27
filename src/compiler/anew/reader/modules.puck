@@ -352,6 +352,7 @@ export struct Module {
   passes: Lists.List(Pass)
   shown: Lists.List(Snapped)  /// What the passes read of the state and the inputs.
   cells: Lists.List(u32)    /// The names of its cells.
+  stays: bool               /// Whether its bodies stay with it, so that no other module can have them.
   tests: Lists.List(Test)
   sees: Lists.List(Seen)
   kept: Lists.List(Kept)

@@ -11,6 +11,7 @@ import Messages
 import PageBuilds
 import Paths
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Tried
@@ -218,7 +219,7 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, paths: [Shell.Path]) -> bool {
   for _ in 0..most_rounds {
     let s = stack(Sessions.Session)
-    if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return false }
+    if not s.open(by = &m.system) or not SessionSources.give(&m, &l, &s, paths) { return false }
     if not SessionCache.check_here(&m, &s, false) or not s.check_comments() { return false }
     s.settle()
     var is_changed = false
@@ -251,7 +252,7 @@ positional fn fix_all(m: &Shell.Shell, l: &Workspace.Library, options: Options, 
 // is a fault of `puckc`: the notes change no number. Returns whether something was.
 positional fn is_lost(m: &Shell.Shell, l: &Workspace.Library, options: Options, paths: [Shell.Path]) -> bool {
   let s = stack(Sessions.Session)
-  if not s.open(by = &m.system) or not Workspace.give(&m, &l, &s, paths) { return true }
+  if not s.open(by = &m.system) or not SessionSources.give(&m, &l, &s, paths) { return true }
   s.asked = Sessions.noted
   if not SessionCache.check_here(&m, &s, false) {
     let _ = Workspace.refuse(first = "the system gives no memory to check this", second = "", third = "")
@@ -274,7 +275,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
     let folder = Paths.folder_of(options.pages)
     let program: &[Checkout.Listed] = m.room.zeros(1)
     let files = stack(Lists.List(Shell.Path))
-    let count = Workspace.gather(&m, &l, paths, &files) else { return 2 }
+    let count = SessionSources.gather(&m, &l, paths, &files) else { return 2 }
     if not b.open(&m, folder, "") {
       return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     }
@@ -292,7 +293,7 @@ positional fn check_together(m: &Shell.Shell, l: &Workspace.Library, options: Op
     if not plain.open(by = &m.system) {
       return Workspace.refuse(first = "the system gives no memory", second = "", third = "")
     }
-    if not Workspace.give(&m, &l, &plain, paths) { return 2 }
+    if not SessionSources.give(&m, &l, &plain, paths) { return 2 }
   }
   Linking.tell(&m, &s, "reading")
   let text = (first(for one in s.sources.used() where one.named and Cases.speaks(one.text) { one.text }) else "")

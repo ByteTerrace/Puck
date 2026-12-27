@@ -6,6 +6,7 @@ import Commands
 import Lists
 import Messages
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Symbols
@@ -20,7 +21,7 @@ export struct Listed { files: [Shell.Path] = [] }
 
 positional fn add(m: &Shell.Shell, l: &Workspace.Library, paths: [Shell.Path], to: &Lists.List(Listed)) -> bool {
   let files = stack(Lists.List(Shell.Path))
-  let _ = Workspace.gather(&m, &l, paths, &files) else { return false }
+  let _ = SessionSources.gather(&m, &l, paths, &files) else { return false }
   m.room.push(&to, Listed(files = files.used()))
   return true
 }

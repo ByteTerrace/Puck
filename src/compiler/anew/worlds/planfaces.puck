@@ -50,33 +50,63 @@ export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
   return true
 }
 
-// An interface says a start value for each number of what a variant holds, also where the declaration says none. Those
-// are zeros, and how many they are only the pass that measures the types knows: it goes over those in front of the enum,
-// of which the enum is made. Costs a pass over the types for each enum that holds a value.
+// An interface says as many start values as the type that it names has numbers. That differs where the declaration says
+// none for what a variant holds, and where the numbers are those of a `T?`, which the interface has as an enum that
+// counts in words. Only the pass that measures the types knows how many there are, so it goes over those in front.
+// What begins as zeros gets as many zeros. Costs a pass over the types for each type that says start values.
 positional fn start_values(s: &Subjects.Subject, f: &Face) -> bool {
   let all = f.types.used()
   for i in 0..length(all) {
     let of = all[i]
-    if of.form != .named or not any(for v in of.variants where v.type != 0 and length(v.lanes) == 0) { continue }
+    let holds = of.form == .named and any(for v in of.variants where v.type != 0)
+    if not holds and not any(for m in of.members where m.begins != 0) { continue }
     let measured = stack(Interfaces.Interface)
     measured.types = all[0..i]
     let pen = stack(Pens.Pen)
     pen.write(&s.kept.from)
     if not Interfaces.pass(&pen, &measured) { return false }
-    let ways: &[Interfaces.Variant] = s.kept.zeros(length(of.variants))
-    for k in 0..min(length(ways), length(of.variants)) {
-      var way = of.variants[k]
-      if way.type != 0 and length(way.lanes) == 0 {
-        let held = measured.types[way.type - 1] else { return false }
-        let zeros: &[Interfaces.Lane] = s.kept.zeros(Interfaces.lanes(held.parts))
-        way.lanes = zeros
-        if of.marks == Interfaces.is_optional { way.begins = held.begins }
+    if holds {
+      let ways: &[Interfaces.Variant] = s.kept.zeros(length(of.variants))
+      for k in 0..min(length(ways), length(of.variants)) {
+        var way = of.variants[k]
+        if way.type != 0 {
+          let held = measured.types[way.type - 1] else { return false }
+          way.lanes = as_many(&s, way.lanes, Interfaces.lanes(held.parts))
+          if of.marks == Interfaces.is_optional { way.begins = held.begins }
+        }
+        ways[k] = way
       }
-      ways[k] = way
+      all[i].variants = ways
+      continue
     }
-    all[i].variants = ways
+    let members: &[Interfaces.Member] = s.kept.zeros(length(of.members))
+    for k in 0..min(length(members), length(of.members)) {
+      var one = of.members[k]
+      if one.begins != 0 {
+        // One value for all elements of an array, or one for each.
+        var at = one.type
+        var times: u32 = 1
+        for _ in 0..Views.most {
+          let part = measured.types[at] else { return false }
+          if part.form != .array { break }
+          if one.begins == 2 { sat(times *= part.count) }
+          at = part.of
+        }
+        let element = measured.types[at] else { return false }
+        one.lanes = as_many(&s, one.lanes, sat(times * Interfaces.lanes(element.parts)))
+      }
+      members[k] = one
+    }
+    all[i].members = members
   }
   return true
+}
+
+// [said], or as many zeros as are wanted if it says nothing else than zero.
+positional fn as_many(s: &Subjects.Subject, said: [Interfaces.Lane], wanted: u32) -> [Interfaces.Lane] {
+  if length(said) == wanted or any(for one in said where one.low != 0 or one.high != 0) { return said }
+  let zeros: &[Interfaces.Lane] = s.kept.zeros(wanted)
+  return zeros
 }
 
 // ---- What the plan has by its place
@@ -214,11 +244,21 @@ positional fn inputs(s: &Subjects.Subject, f: &Face) -> [Interfaces.Input] {
   for one in s.m.inputs.used() {
     if one.is_number { continue }
     // The state of another module is named by that module, and by none of its types.
-    let of = if one.is_owner then owner(&s, &f, one.type) else type(&s, &f, one.type)
+    let of = if one.is_owner then owner(&s, &f, one.type) else supplied(&s, &f, one.type)
     all[at] = Interfaces.Input(name = s.text(one.name), type = of) else { break }
     wrap(at += 1)
   }
   return all
+}
+
+// The place of the type of an input. An optional one is the enum, whatever it holds: a port gives it an array too,
+// which no state keeps, and the world reads the type behind the `?` from the variant.
+positional fn supplied(s: &Subjects.Subject, f: &Face, of: u32) -> u32 {
+  let row = s.row(of)
+  if row.is.form != .maybe { return type(&s, &f, of) }
+  let made = stack(Interfaces.Type)
+  optional(&s, &f, &made, row.is.of)
+  return put(&s, &f, made, nowhere)
 }
 
 // The place of the type of an owner input, whose [state] is that of the other module.

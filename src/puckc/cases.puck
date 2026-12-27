@@ -21,6 +21,7 @@ import Messages
 import Os
 import Runs
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Shifts
@@ -437,7 +438,7 @@ export positional fn recall(
     let paths = stack([Shell.Path; 1])
     paths[0] = one
     let own = stack(Sessions.Session)
-    if not own.open(by = &m.system) or not Workspace.give(&m, &l, &own, paths) { return false }
+    if not own.open(by = &m.system) or not SessionSources.give(&m, &l, &own, paths) { return false }
     if not accept(&m, &own, running.used(), folder) { return false }
     // Its worlds are composed, and only a session that makes code keeps what that needs of a module.
     own.makes = true
@@ -493,7 +494,7 @@ positional fn judge(m: &Shell.Shell, l: &Workspace.Library, path: [u8], report: 
   let paths = stack([Shell.Path; 1])
   paths[0] = Shell.Path(text = path)
   let s = stack(Sessions.Session)
-  let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths)
+  let is_open = s.open(by = &m.system) and SessionSources.give(&m, &l, &s, paths)
   let out = m.room.joined([report.folder, "/before"])
   let is_recalled = length(before(&m, path)) > 0
   if is_recalled { report.kind = .recalled }
@@ -687,7 +688,7 @@ export positional fn mend(
   for round in 0..most_rounds {
     Workspace.replace(&l, path, now)
     let s = stack(Sessions.Session)
-    let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, paths)
+    let is_open = s.open(by = &m.system) and SessionSources.give(&m, &l, &s, paths)
     s.makes = by == .compose
     if not is_open
         or not recall(&m, &l, &s, path, out)
@@ -880,7 +881,7 @@ export positional fn say_each(m: &Shell.Shell, l: &Workspace.Library, paths: [Sh
     own[0] = one
     let s = stack(Sessions.Session)
     let told = stack(Tried.Told)
-    let is_open = s.open(by = &m.system) and Workspace.give(&m, &l, &s, own)
+    let is_open = s.open(by = &m.system) and SessionSources.give(&m, &l, &s, own)
     let by = by_of(&m, Workspace.text_at(&m, &l, one.text) else "")
     s.makes = by == .compose
     if not is_open or not recall(&m, &l, &s, one.text, said_out) or not try_all(&m, &s, true, &told) {

@@ -29,6 +29,7 @@ import Programs
 import Reserves
 import Selection
 import SessionCache
+import SessionSources
 import Sessions
 import Shell
 import Steps
@@ -139,7 +140,7 @@ export positional fn passes(m: &Shell.Shell, paths: [Shell.Path], upper: bool, l
   let named = stack(Lists.List(Shell.Path))
   m.room.push_all(&named, paths)
   if length(paths) == 0 { m.room.push(&named, Shell.Path(text = m.room.joined([Workspace.home(&m), "/src/std"]))) }
-  if not Workspace.give(&m, &library, &s, named.used()) { return 2 }
+  if not SessionSources.give(&m, &library, &s, named.used()) { return 2 }
   if not SessionCache.check_here(&m, &s, false) {
     return Workspace.refuse(first = "the system gives no memory to check that", second = "", third = "")
   }
