@@ -241,6 +241,8 @@ positional fn taken(c: &Writing.Writer, main: &Writing.Writer, base: Made.Base, 
     mistakes = mistakes.used(),
     edits = edits.used(),
     words = words.used(),
+    stops = c.s.m.stops,
+    stops_at = c.s.m.stops_at,
   )
 }
 
@@ -261,6 +263,7 @@ positional fn back(c: &Writing.Writer, base: Made.Base) {
   c.s.m.core.numbers.count = 0
   c.s.m.core.ways.count = 0
   c.s.m.core.handed.count = 0
+  c.s.m.stops = 0
 }
 
 /// Reads the bodies [todo] of the module of [c] on the cores of [crew], which take their memory from [by], and joins

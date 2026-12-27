@@ -62,6 +62,8 @@ export struct Made {
   mistakes: [Said.Mistake] = []
   edits: [Said.Edit] = []
   words: [u8] = []
+  stops: u32 = 0              /// [Modules.Module.stops] and [Modules.Module.stops_at], where the body set them.
+  stops_at: u32 = 0
 }
 
 /// What all joins of a module share.
@@ -114,6 +116,10 @@ export positional fn join(c: &Writing.Writer, j: &Joined, made: &Made) {
     }
   }
   mistakes(&c, made.mistakes, made.edits, made.words)
+  if c.s.m.stops == 0 {
+    c.s.m.stops = made.stops
+    c.s.m.stops_at = made.stops_at
+  }
 }
 
 // The number that the function [at] of a body has in the module.
@@ -125,6 +131,16 @@ positional fn function_of(j: &Joined, at: u32, to: [u32]) -> u32 {
 positional fn constant_of(j: &Joined, at: u32, to: [u32]) -> u32 {
   if at == nowhere or at < j.base.constants { return at }
   return to[at - j.base.constants] else at
+}
+
+// The number that [number], of the row [named], has in the module.
+positional fn number_of(j: &Joined, named: Core.Named, number: u32, functions: [u32], constants: [u32]) -> u32 {
+  return match named {
+    none { number }
+    function { function_of(&j, number, functions) }
+    function_after { if number == 0 then 0 else sat(function_of(&j, sat(number - 1), functions) + 1) }
+    constant { constant_of(&j, number, constants) }
+  }
 }
 
 // Each row of another module is there once, whichever body brought it first.
@@ -224,11 +240,9 @@ positional fn code(c: &Writing.Writer, j: &Joined, made: &Made, functions: [u32]
   let steps = to.steps.used()
   for k in 0..out.steps.count {
     if let step = &steps[sat(out.steps.at + k)] {
-      if step.op == .call { step.number = function_of(&j, step.number, functions) }
-      if step.op == .table { step.number = constant_of(&j, step.number, constants) }
-      if step.op != .check { continue }
-      if step.asks == .calls { step.number = function_of(&j, step.number, functions) }
-      if step.asks == .claim or step.asks == .falls { step.other = function_of(&j, step.other, functions) }
+      let held = Core.numbers(step)
+      step.number = number_of(&j, held.number, step.number, functions, constants)
+      step.other = number_of(&j, held.other, step.other, functions, constants)
     }
   }
   let handed = to.handed.used()

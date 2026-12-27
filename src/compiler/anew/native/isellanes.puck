@@ -657,7 +657,9 @@ positional fn widens(s: &Leaves.Work, value: u32, a: u32, signed: bool) {
   }
   var source = s.leaf(a, 0)
   if not Leaves.is_packed(from) { source = s.make_vector(Lir.Ins(op = .to_vector, size = 16), 16, [source]) }
-  let ins = said(.vector_unary, .lanes_widened, narrow, signed, h.bytes, i64(h.width))
+  // x64 takes the sign from the operation, ARM64 from the mark.
+  let op: Pir.Op = if signed then .lanes_widened_signed else .lanes_widened
+  let ins = said(.vector_unary, op, narrow, signed, h.bytes, i64(h.width))
   s.set(value, [made(&s, ins, h.bytes, [source])])
 }
 

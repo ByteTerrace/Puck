@@ -346,22 +346,20 @@ positional fn open_switch(w: &WebDesk.Work, step: Pir.Step, k: u32) {
   }
   for _ in 0..=min(arms, Pir.most_ways) { w.begin(.block) }
   w.get(place)
-  if w.value_type(index).kind.bytes() == 8 and (w.proved_most(index) else greatest(u64)) > u64(greatest(u32)) {
-    // A number past 32 bits is one of the others.
+  if w.value_type(index).kind.bytes() == 8 {
+    // A number past 32 bits is one of the others, also where a promise says that none comes.
     w.op(.i32_wrap_i64)
     w.word(wrap(i32(count)))
     w.get(place)
     w.long(count)
     w.op(.i64_lt_u)
     w.op(.select)
-  } else if w.value_type(index).kind.bytes() == 8 {
-    w.op(.i32_wrap_i64)
   }
   w.op_to(.br_table, count)
   for one in step.extra.each(w.body.numbers) { w.number(clamp(one)) }
   w.number(sat(arms - 1))
   w.op(.end)
-  w.room.push(&w.opens, WebDesk.Open(step = k, region = step.region))
+  w.room.push(&w.opens, WebDesk.Open(step = k, unyielded = arms))
 }
 
 positional fn close_region(w: &WebDesk.Work, yielded: Pir.Step) {
@@ -376,17 +374,11 @@ positional fn close_region(w: &WebDesk.Work, yielded: Pir.Step) {
       w.set(w.slot_of(to, i))
     }
   }
-  if step.op == .switch and open.region != step.other {
+  if step.op == .switch and open.unyielded > 1 {
     // The way out leaves the blocks of all regions that are still to come.
-    open.region = (w.body.regions[open.region] else Pir.Region()).beside
-    var past: u32 = 0
-    var region = open.region
-    while region != 0 bound Pir.most_ways {
-      sat(past += 1)
-      region = (w.body.regions[region] else Pir.Region()).beside
-    }
+    open.unyielded = sat(open.unyielded - 1)
     let _ = w.opens.set(index = place, item = open)
-    w.op_to(.br, past)
+    w.op_to(.br, open.unyielded)
     w.op(.end)
     return
   }

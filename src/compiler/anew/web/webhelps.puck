@@ -229,8 +229,10 @@ g4 1 - s4 g5 g6 g2 g3 @add_128 s9 s8
 g7 g8 g9 g5 g6 @less_u128 wide + s7 g8 s5 g9 s6 b0 end end
 g4 g5 g6
 // What a lane is of a vector of length 1, by the sum of the squares of all lanes: the root of a quotient of 124 bits.
+// The sum of four squares of the least number alone is 2^128 and reads as 0: each of those lanes is -1/2.
 fn way lll l llllllll
 g0 eqz if 0 return end
+g1 g2 | eqz if 0xe000000000000000 return end
 g0 63 >>s t3 g0 ^ g3 - s3
 g3 g3 @mul_wide s5 s4
 g4 g1 = g5 g2 = &w if 0xc000000000000000 0x4000000000000000 g0 0 <s ? return end

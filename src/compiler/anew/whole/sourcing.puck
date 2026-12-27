@@ -262,8 +262,8 @@ export positional fn place_of(p: &Program, k: u32, node: u32, past: u32) -> [u8]
 }
 
 /// Tells that the block at the node [node] of the unit [k] does not hold at its line [line], counted from 1 where it
-/// begins: the code `X004` with the words of [text], in which `{a}` stands for [note].
-export positional fn failed(p: &Program, k: u32, node: u32, line: u32, text: [u8], note: [u8]) {
+/// begins: the code [code] with the words of [text], in which `{a}` stands for [note].
+export positional fn failed(p: &Program, k: u32, node: u32, line: u32, code: Said.Code, text: [u8], note: [u8]) {
   let unit = p.units.get(k) else { return }
   let tree = &tree_of(unit)[0] else { return }
   let source = tree.tokens.source
@@ -278,7 +278,7 @@ export positional fn failed(p: &Program, k: u32, node: u32, line: u32, text: [u8
   }
   var end = at
   while end < length(source) and source[end] != '\n' bound greatest(u32) { end = sat(end + 1) }
-  tell(&p, unit.path, source, .X004, Grammar.Span(clamp(at), clamp(end)), text, note, "", Grammar.Span(0, 0))
+  tell(&p, unit.path, source, code, Grammar.Span(clamp(at), clamp(end)), text, note, "", Grammar.Span(0, 0))
   settle(&p)
 }
 
@@ -304,8 +304,8 @@ positional fn contains(stamps: [u8], one: [u8]) -> bool {
   return false
 }
 
-// The tree in which the module of [unit] is read.
-positional fn tree_of(unit: Unit) -> &[Grammar.Tree] where length(result) == 1 {
+/// The tree in which the module of [unit] is read.
+export positional fn tree_of(unit: Unit) -> &[Grammar.Tree] where length(result) == 1 {
   if unit.parsed != 0 {
     let parsed = &view_from_pointer(&[Grammar.Parsed], ptr(unit.parsed), 1)[0]
     return view_from_pointer(&[Grammar.Tree], address(parsed.tree), 1)
@@ -431,15 +431,10 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
     return false
   }
   // What is known of where views lie, which the checks of every module read.
-  let told_lies = stack(Lists.List(u8))
-  for one in p.lies.rows.used() {
-    for number in stack([(u128(one.type) << 8) | u8(one.how), one.view, one.source]) {
-      for byte in 0..16u32 { p.room.push(&told_lies, wrap(u8((number >> (8 * byte)) & 0xFF))) }
-    }
-  }
+  let told_lies = lies_said(&p)
   // Digested once, and each module's stamp takes the digest.
   let lies: &[u8] = p.room.zeros(Sha256.digest_bytes)
-  if let out = &lies[0..Sha256.digest_bytes] { Sha256.hash(data = told_lies.used(), out = out) }
+  if let out = &lies[0..Sha256.digest_bytes] { Sha256.hash(data = told_lies, out = out) }
   // The checks go the way of the reading, which worked out the summaries.
   for n in 0..p.order.count {
     if not check(&p, p.order.get(n) else nowhere, lies, crew, &by) {
@@ -450,6 +445,31 @@ positional fn read_all(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages.Sy
   comments(&p)
   judge(&p)
   return not p.room.short
+}
+
+// What is known of where views lie, said so that it is the same for any number of threads: a type has the number of
+// whoever entered it first, so it stands by its name, and the rows stand in the order of what they say.
+positional fn lies_said(p: &Program) -> [u8] {
+  let all = stack(Lists.List([u8]))
+  let t = &table(&p)[0] else { return "" }
+  for one in p.lies.rows.used() {
+    let said = stack(Lists.List(u8))
+    p.room.push_all(&said, t.run(t.row(one.type).is.name))
+    p.room.push(&said, u8(one.how))
+    for number in stack([one.view, one.source]) {
+      for byte in 0..8u32 { p.room.push(&said, wrap(u8((number >> (8 * byte)) & 0xFF))) }
+    }
+    p.room.push(&all, said.used())
+  }
+  let rows = &all.used()
+  p.room.sort(items = &rows, less = (a, b) { Views.is_less(a = a, b = b) })
+  let joined = stack(Lists.List(u8))
+  for one in rows {
+    p.room.push_number(&joined, length(one))
+    p.room.push(&joined, ' ')
+    p.room.push_all(&joined, one)
+  }
+  return joined.used()
 }
 
 // Tells what is wrong with the comments of each file that was given to be compiled. A link can name any module of the

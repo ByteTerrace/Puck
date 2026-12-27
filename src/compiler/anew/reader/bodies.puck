@@ -1733,6 +1733,10 @@ positional fn choice(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found 
     if given.is == .waiting and state.due == 0 and c.s.kind(given.node) == .Group {
       given = own_lanes(&c, given.node, 0)
     }
+    // A choice of numbers inside one, where no type is due, has the type that its own ways give it.
+    if given.is == .waiting and state.due == 0 and c.s.kind(Typing.ungrouped(&c.s, given.node)) == .Conditional {
+      given = settled(&c, given, 0, part)
+    }
     Choosing.way(&c, &state, k, given)
   }
   return Choosing.choice(&c, &state)

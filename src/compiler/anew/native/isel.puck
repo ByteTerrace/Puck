@@ -1222,7 +1222,7 @@ positional fn masked_broad(w: &Work, step: Pir.Step) {
   let stores = step.op == .store_lanes
   let a = w.address(reads[if stores then 1 else 0] else 0)
   let mask = s.leaf(reads[if stores then 2 else 1] else 0, 0)
-  let type = s.type_of((if stores then reads[0] else 0) else step.results.at)
+  let type = s.type_of(if stores then (reads[0] else 0) else step.results.at)
   let disp = sat(i32(sat(i64(a.disp) + step.number)))
   let op: Lir.Op = if stores then .mask_store else .mask_load
   let ins = Lir.Ins(op = op, bytes = 64, scale = a.scale, disp = disp, number = i64(type.kind.bytes()))
