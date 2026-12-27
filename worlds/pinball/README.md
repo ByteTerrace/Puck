@@ -21,7 +21,7 @@ Disconnecting releases the controls without restarting the demonstration.
 next impact of anybody is worked out by a sweep, played, and all whom it
 concerns look again. So nothing passes through anything at any speed, and
 [Sweeps](../../src/std/physics/sweeps.puck) and
-[BroadPhase](../../src/std/physics/broad_phase.puck) are asked harder here
+[BroadPhase](../../src/std/physics/broadphase.puck) are asked harder here
 than elsewhere.
 
 [Watch](watch.puck) looks over each tick by other means: every way against
