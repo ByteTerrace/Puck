@@ -93,7 +93,7 @@ export struct Router {
   told: u32                 // The commands that a program answers.
   asks_alone: bool          /// Whether who has the focus of the first player wants the pointer for itself.
   is_loose: bool            // Whether that one took it back.
-  held: [u8; 65]            // For each finger, and the mouse at the end, the command that it holds down.
+  held: [u8; mouse + 1]  // For each finger, and the mouse at the end, the command that it holds down.
 }
 
 // Whether a part can have the focus.
@@ -304,7 +304,12 @@ positional fn act(p: &Router, player: u32 in 0..people) {
 
 /// Returns what [player] wants by the own controls for a turn from [from] on that took [span] microseconds. The program
 /// reads the commands from it that it [answers].
-export fn told_of(p: &Router, player: u32 in 0..people, from: u32, span: u32 in 1..=100000000) -> Bindings.Given {
+export fn told_of(
+  p: &Router,
+  player: u32 in 0..people,
+  from: u32,
+  span: u32 in 1..=Bindings.longest_tick,
+) -> Bindings.Given {
   let own = &p.own[player]
   let given = stack(Bindings.Given)
   own.reader.come(binds = p.binds, now = wrap(from + span))
