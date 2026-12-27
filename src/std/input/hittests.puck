@@ -30,12 +30,15 @@ export struct Pane {
   fit: Fit = .stretch
 }
 
+/// The most pixels of a window or a picture to a side.
+export const widest = 16384
+
 /// A picture of [width] by [height] pixels, or the part of it that is shown, from [from] on. Without [shown] it is all.
 export struct Picture {
-  width: u32 in 0..=16384 = 0
-  height: u32 in 0..=16384 = 0
-  from: u32x2 in 0..=16384 = u32x2(0)
-  shown: u32x2 in 0..=16384 = u32x2(0)
+  width: u32 in 0..=widest = 0
+  height: u32 in 0..=widest = 0
+  from: u32x2 in 0..=widest = u32x2(0)
+  shown: u32x2 in 0..=widest = u32x2(0)
 }
 
 /// A face in a world: its middle, and from there the way to its right and its upper edge. The two stand square on each
@@ -60,10 +63,10 @@ export enum On: u8 {
 /// something that is dragged out of it asks.
 export struct Hit { on: On = .nothing at: fixed64x2 = fixed64x2(0) }
 
-const most_pixels: u32 = 16384
+const most_pixels: u32 = widest
 
 // The pixels of a picture that are shown.
-fn part_of(p: Picture) -> u32x2 in 1..=16384 {
+fn part_of(p: Picture) -> u32x2 in 1..=widest {
   let x = if p.shown.x != 0 then p.shown.x else sat(p.width - p.from.x)
   let y = if p.shown.y != 0 then p.shown.y else sat(p.height - p.from.y)
   return (max(x, 1), max(y, 1))
@@ -104,9 +107,9 @@ export fn on_face(picture: Picture, face: fixed64x2, shape: fixed64, layout: Lay
   if fit != .stretch {
     // The picture sees a face that is turned by a quarter the other way round.
     let is_over = layout == .quarter or layout == .three_quarters or layout == .transposed or layout == .transversed
-    let own = clamp(shape, 0.0001, 16384)
+    let own = clamp(shape, 0.0001, widest)
     let wide = fixed64(part.x) / fixed64(part.y)
-    let ratio = clamp(if is_over then wide * own else wide / own, 0.0001, 16384)
+    let ratio = clamp(if is_over then wide * own else wide / own, 0.0001, widest)
     let is_across = if fit == .contain then ratio < 1 else ratio > 1
     if is_across { at.x = (at.x - 0.5) / ratio + 0.5 } else { at.y = (at.y - 0.5) * ratio + 0.5 }
     if fit == .contain and hit.on == .picture and not is_inside(at = at) { hit.on = .bar }
