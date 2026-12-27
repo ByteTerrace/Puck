@@ -137,6 +137,7 @@ Which of two neighbours to take:
 - For trials, [Decisions](trials/decisions.puck) is the list of numbers that a drawn input hangs on, and
   [Smaller](trials/smaller.puck) leaves some of them out until an input that fails is small.
   [Shortages](trials/shortages.puck) refuses one request for memory after the other, to see what code says that runs short.
+  [Hands](trials/hands.puck) are random players, each a replay by its seed; `puckc hand` plays a world with many of them.
   [Findings](trials/findings.puck) is what a compute pass found that checked a tick, for `capture` to tell.
   A picture for debugging has to say its verdict beside its data: two people took two equal boards of 64 squares in
   `worlds/wilds` for different ones.
@@ -203,6 +204,7 @@ Which of two neighbours to take:
   [Jwts](net/jwts.puck) for a sign-in.
 - [DotLetters](pictures/dotletters.puck) has digits, capitals and signs of 5 x 6 dots for passes that say a number or a word.
 - [Paints](pictures/paints.puck) has the daylight colours that worlds of one look share: ink, violet shadow, cream, teal and brass.
+- [Layers](pictures/layers.puck) puts layers of depth before and behind one another, and says where a light throws the shadow of one onto another.
 - [Pngs](pictures/pngs.puck) writes a picture as PNG, and [Deflates](pictures/deflates.puck) packs bytes for that and
   for whatever else reads zlib. It looks back once for each place, so it is quick and not the smallest.
 - For the texts of these services, [Base64](text/base64.puck), [Dates](text/dates.puck), [Urls](text/urls.puck) and

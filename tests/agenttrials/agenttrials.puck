@@ -16,7 +16,7 @@
 ///     end <code>     end with <code>
 ///
 /// It takes about two and a half minutes, since a run is lost only after two.
-raw module AgentTrials takes AgentTrials, Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads
+raw module AgentTrials takes AgentTrials, Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
 import Children
 import Console
 import Environment
@@ -25,11 +25,10 @@ import Json
 import Lists
 import Os
 import Paths
-import Processes
 import Program
 import SystemErrors
 import Texts
-import Threads
+import Time
 
 entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 23) }
 
@@ -73,11 +72,11 @@ positional fn done(m: &Program.Program, all: [Environment.Argument]) -> u32 {
   let name = Paths.name_of(own_path(&m))
   let first = (all[0] else Environment.Argument()).text
   if first == "--sleep" {
-    write(&m, "child.txt", m.room.decimal(Children.own_process()), FileSystem.How())
-    Os.sleep_ms(milliseconds = 600000)
+    write(&m, "child.txt", m.room.decimal(Children.own().number), FileSystem.How())
+    Time.pause(600000)
     return 0
   }
-  for one in names { if name == m.room.joined([one, Os.suffix]) { return play(&m, all) } }
+  for one in names { if name == m.room.joined([one, Environment.program_end()]) { return play(&m, all) } }
   if length(all) != 2 {
     Console.write_error("agent-trials <folder> <puck-agents>\n")
     return 2
@@ -111,11 +110,10 @@ positional fn next_line(m: &Program.Program, i: &Input) -> bool {
   return false
 }
 
-fn start_child(given: ptr) -> u32 {
-  let own = stack([u8; 1024])
-  let _ = Os.own_path(to = own) else { return 1 }
-  let _ = Os.run_program(path = address(own), arguments = "--sleep\0")
-  return 0
+// Starts one that goes on by itself and holds the output of this one, as a server that an agent leaves behind.
+positional fn start_child(m: &Program.Program) {
+  let order = Children.Order(path = own_path(&m), output = .own, errors = .own)
+  let _ = Children.detach(order, ["--sleep"], stack(SystemErrors.Failure))
 }
 
 positional fn play(m: &Program.Program, given: [Environment.Argument]) -> u32 {
@@ -155,16 +153,16 @@ positional fn play(m: &Program.Program, given: [Environment.Argument]) -> u32 {
     }
     if word == "warn" { Console.write_error(m.room.joined([own, "\n"])) }
     let number = Texts.parse_u64(text = own) else 0
-    if word == "wait" { Os.sleep_ms(milliseconds = wrap(u32(number))) }
+    if word == "wait" { Time.pause(wrap(u32(number))) }
     if word == "child" {
-      let _ = Threads.start(work = address(start_child), given = null, stack = 1 << 20)
+      start_child(&m)
       for _ in 0..200 {
         if is_file("child.txt") { break }
-        Os.sleep_ms(milliseconds = 20)
+        Time.pause(20)
       }
     }
     if word == "eof" { while next_line(&m, &i) unbounded { } }
-    if word == "stay" { while true unbounded { Os.sleep_ms(milliseconds = 1000) } }
+    if word == "stay" { while true unbounded { Time.pause(1000) } }
     if word == "end" { return wrap(u32(number)) }
   }
   return 0
@@ -277,19 +275,28 @@ struct Bench {
 
 struct Said { code: u32 = greatest(u32) text: [u8] = "" }
 
-// Runs `puck-agents` with [words] in the worktree [at], with the stand-ins in front of all other programs.
+// The words of [line], between blanks or in quotes.
+positional fn words_of(m: &Program.Program, line: [u8]) -> [[u8]] {
+  let all = stack(Lists.List([u8]))
+  let rest = stack(Texts.Cursor(rest = line))
+  while rest.rest != "" bound 1000 {
+    if rest.consume_prefix(" ") { continue }
+    let word = if rest.consume_prefix("\"") then rest.read_part('"') else rest.read_part(' ')
+    m.room.push(&all, word)
+  }
+  return all.used()
+}
+
+// Runs `puck-agents` with [words] in the worktree [at], for more than three minutes at most.
 positional fn ask(m: &Program.Program, b: &Bench, at: [u8], words: [[u8]]) -> Said {
-  let all = m.room.joined(words)
-  let line = if Os.system == "win"
-      then m.room.joined([
-        "cd /d \"", b.folder, "/", at, "\" && set \"PATH=", b.folder, "/bin;%PATH%\" && \"", b.agents, "\" ", all
-      ])
-      else m.room.joined(["cd '", b.folder, "/", at, "' && PATH='", b.folder, "/bin':\"$PATH\" '", b.agents, "' ", all])
-  let to: &[u8] = m.room.zeros(1 << 20)
-  let code = stack(8)
-  let count = Processes.run(line, &to, 200000, code)
-  if count < 0 { return Said() }
-  return Said(code = load(u32, code), text = to[0..count] else "")
+  let order = Children.Order(path = b.agents, folder = m.room.joined([b.folder, "/", at]), output = .pipe)
+  let said = stack(Lists.List(u8))
+  let within = Children.Within(milliseconds = 200000, bytes = 1 << 20)
+  let why = stack(SystemErrors.Failure)
+  let end = Children.run(order, words_of(&m, m.room.joined(words)), within, &m.room, &said, &why) else {
+    return Said(text = m.reason(&why))
+  }
+  return Said(code = end.code, text = said.used())
 }
 
 // The script that has [parts] behind each other.
@@ -343,11 +350,22 @@ positional fn record(m: &Program.Program, b: &Bench, id: [u8], name: [u8]) -> [u
   return read(&m, m.room.joined([b.folder, "/main/.claude/agents/", id, "/", name]))
 }
 
+// The number of the program that the stand-in in the worktree [name] has started, or 0 if none comes.
+positional fn child_of(m: &Program.Program, b: &Bench, name: [u8]) -> u32 {
+  for _ in 0..200 {
+    let text = read(&m, m.room.joined([b.folder, "/", name, "/child.txt"]))
+    let child = u32(Texts.parse_u64(text = text) else 0) else 0
+    if child != 0 { return child }
+    Time.pause(50)
+  }
+  return 0
+}
+
 // Waits until the run [id] has a file [name] with [part] in it.
 positional fn comes(m: &Program.Program, b: &Bench, id: [u8], name: [u8], part: [u8]) -> bool {
   for _ in 0..200 {
     if Texts.find(text = record(&m, &b, id, name), part = part) != none { return true }
-    Os.sleep_ms(milliseconds = 50)
+    Time.pause(50)
   }
   return false
 }
@@ -390,19 +408,23 @@ positional fn try_cli(m: &Program.Program, b: &Bench, cli: [u8], first: [u8], se
   expect(&m, &b, m.room.joined([cli, ": a message goes on with the session"]), is_same, again.text)
 }
 
-struct Pair { bench: ptr program: ptr text: [u8] done: u32 }
-
-// One of two callers at once. It has memory of its own.
-fn call(given: ptr) -> u32 {
-  let own = &view_from_pointer(&[Pair], given, 1)[0]
-  let b = &view_from_pointer(&[Bench], own.bench, 1)[0]
-  let m = stack(Program.Program)
-  let start = view_from_pointer(&[Program.Program], own.program, 1)[0].environment.start
-  if m.open(start, stack(SystemErrors.Failure)) {
-    let _ = ask(&m, &b, "main", ["send two --prompt \"plum ", own.text, "\""])
+// Two callers at once, for the run `two` whose turn has ended. The turn that one of them opens has to outlive both, so
+// they are no children of this.
+positional fn try_two(m: &Program.Program, b: &Bench) {
+  let callers = stack([Children.Detached; 2])
+  let texts = stack(["plum one", "plum other"])
+  let why = stack(SystemErrors.Failure)
+  let order = Children.Order(path = b.agents, folder = m.room.joined([b.folder, "/main"]))
+  for k in 0..2 {
+    callers[k] = Children.detach(order, ["send", "two", "--prompt", texts[k]], &why) else Children.Detached()
   }
-  atomic_exchange(u32, address(own.done), 1)
-  return 0
+  for one in callers {
+    for _ in 0..3000 {
+      let now = Children.at(one.process.number) else { break }
+      if now != one.process { break }
+      Time.pause(10)
+    }
+  }
 }
 
 positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
@@ -416,7 +438,7 @@ positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
   let own = read(&m, own_path(&m))
   if own == "" { return 2 }
   for one in names {
-    write(&m, m.room.joined([folder, "/bin/", one, Os.suffix]), own, FileSystem.How(rights = .program))
+    write(&m, m.room.joined([folder, "/bin/", one, Environment.program_end()]), own, FileSystem.How(rights = .program))
   }
   write(&m, m.room.joined([folder, "/main/.git/HEAD"]), "ref: refs/heads/one\n", FileSystem.How())
   write(
@@ -426,27 +448,30 @@ positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
     FileSystem.How(),
   )
 
+  // For this program and all that it starts there is no other CLI than the stand-ins.
+  if not Os.set_variable(name = "PATH", value = address(m.room.joined([folder, "/bin\0"]))) {
+    Console.write_error("the system does not take the folder of the stand-ins into `PATH`\n")
+    return 2
+  }
+
   // Those that take long go on beside the others.
-  prepare(&m, &b, "lost", [script(&m, [claude_begins, "stay\n"])])
+  prepare(&m, &b, "lost", [script(&m, [claude_begins, "child\nstay\n"])])
   prepare(&m, &b, "lingers", [script(&m, [claude_begins, "child\n", claude_ends, "stay\n"])])
   prepare(&m, &b, "long", [script(&m, [claude_begins, "stay\n"])])
   let _ = ask(&m, &b, "lost", ["start --cli claude --name lost --prompt pear"])
   let _ = ask(&m, &b, "lingers", ["start --cli claude --name lingers --prompt pear"])
   let _ = ask(&m, &b, "long", ["start --cli claude --name long --timeout-minutes 1 --prompt pear"])
   let _ = comes(&m, &b, "lost", "turn-1.log.txt", "took the prompt")
+  let below = child_of(&m, &b, "lost")
   let keeper = record(&m, &b, "lost", "turn-1.supervisor.json")
   let worker = record(&m, &b, "lost", "turn-1.process.json")
   let supervisor = Json.look(keeper).member("process").whole() else 0
-  Os.end_process(process = u32(supervisor) else 0)
-  Os.sleep_ms(milliseconds = 500)
+  if let one = Children.at(u32(supervisor) else 0) { let _ = Children.end_process(one) }
+  Time.pause(500)
   let cli = Json.look(worker).member("process").whole() else 0
-  expect(
-    &m,
-    &b,
-    "the CLI ends with its supervisor",
-    supervisor > 0 and Children.started_at(u32(cli) else 0) == none,
-    worker,
-  )
+  expect(&m, &b, "the CLI ends with its supervisor", supervisor > 0 and Children.at(u32(cli) else 0) == none, worker)
+
+  expect(&m, &b, "and so does what the agent started", below != 0 and Children.at(below) == none, "")
 
   let steers = script(&m, [claude_begins, claude_steered, "wait 300\n", claude_ends, closes])
   let goes_on = script(&m, [claude_goes_on, claude_ends, closes])
@@ -473,16 +498,11 @@ positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
   // The end that somebody asks for, with all that the agent started.
   prepare(&m, &b, "stopped", [script(&m, [claude_begins, "child\nstay\n"]), goes_on])
   let _ = ask(&m, &b, "stopped", ["start --cli claude --name stopped --prompt pear"])
-  var child: u32 = 0
-  for _ in 0..200 {
-    child = u32(Texts.parse_u64(text = read(&m, m.room.joined([folder, "/stopped/child.txt"]))) else 0) else 0
-    if child != 0 { break }
-    Os.sleep_ms(milliseconds = 50)
-  }
-  expect(&m, &b, "the agent has started a program", Children.started_at(child) != none, "")
+  let child = child_of(&m, &b, "stopped")
+  expect(&m, &b, "the agent has started a program", Children.at(child) != none, "")
   let stop = ask(&m, &b, "main", ["stop stopped --json"])
   expect(&m, &b, "stop", is_state(&m, stop, 0, "stopped"), stop.text)
-  expect(&m, &b, "stop ends what the agent started", Children.started_at(child) == none, "")
+  expect(&m, &b, "stop ends what the agent started", Children.at(child) == none, "")
   let waited = ask(&m, &b, "main", ["wait stopped --json"])
   expect(&m, &b, "wait ends with 6 for a run that was stopped", is_state(&m, waited, 6, "stopped"), waited.text)
   let twice = ask(&m, &b, "main", ["stop stopped --json"])
@@ -500,17 +520,7 @@ positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
   )
   prepare(&m, &b, "two", [script(&m, [claude_begins, claude_ends, closes]), both])
   let _ = ask(&m, &b, "two", ["start --wait --cli claude --name two --prompt pear"])
-  let pairs = stack([Pair; 2])
-  for k in 0..2 {
-    pairs[k].bench = address(b)
-    pairs[k].program = address(m)
-    pairs[k].text = if k == 0 then "one" else "other"
-    if Threads.start(work = address(call), given = address(pairs[k]), stack = 1 << 22) != 0 { pairs[k].done = 1 }
-  }
-  for k in 0..2 { while atomic_add(u32, address(pairs[k].done), 0) == 0 unbounded { Os.sleep_ms(milliseconds = 10) } }
-  let two = ask(&m, &b, "two", ["wait two --json"])
-  let is_shared = is_state(&m, two, 0, "succeeded") and number_of(two, "/turn") == 2 and number_of(two, "/waiting") == 0
-  expect(&m, &b, "two callers at once share a turn", is_shared, two.text)
+  try_two(&m, &b)
 
   // The ways in which a turn goes wrong.
   prepare(&m, &b, "dies", [script(&m, [claude_begins, "warn it broke\nend 7\n"])])
@@ -552,8 +562,8 @@ positional fn try_all(m: &Program.Program, folder: [u8], agents: [u8]) -> u32 {
       and text_of(&m, lingers, "error") == ""
       and Texts.find(text = text_of(&m, lingers, "note"), part = "still ran") != none
   expect(&m, &b, "a CLI that lingers behind its end is ended", is_ended, lingers.text)
-  let rest = u32(Texts.parse_u64(text = read(&m, m.room.joined([folder, "/lingers/child.txt"]))) else 0) else 0
-  expect(&m, &b, "and so is what it started", rest != 0 and Children.started_at(rest) == none, "")
+  let rest = child_of(&m, &b, "lingers")
+  expect(&m, &b, "and so is what it started", rest != 0 and Children.at(rest) == none, "")
   let lost = ask(&m, &b, "main", ["wait lost --json"])
   expect(&m, &b, "a run whose supervisor was killed is lost", is_state(&m, lost, 1, "lost"), lost.text)
   let running = ask(&m, &b, "main", ["list --running --json"])

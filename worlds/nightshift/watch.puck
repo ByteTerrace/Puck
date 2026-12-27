@@ -4,6 +4,7 @@
 /// be from its own copy of the tick before. Chorus checks the neighbours before flight.
 module Watch
 import Flocks
+import Chorus
 import Histories
 import Lattices
 import Random
@@ -561,15 +562,10 @@ fn aim(p: fixed64x2, glow: [[u8 in 0..=Light.power; w]; h], draw: u32) -> fixed6
 
 fn hear(own: &State, i: u32, previous: fixed64x3, goal: fixed64x3, pull: fixed64x3, got: fixed64x3) {
   let weights = Moths.instinct()
-  let want = Flocks.blend(
-    preference = pull,
-    velocity = previous,
-    goal = goal,
-    plane = (0, 0, 1),
-    goal_weight = weights.goal,
-    inertia = weights.inertia,
-  )
-      * 1.5
+  // All three vectors already lie in the floor plane. Check both headings before applying the common speed limit.
+  let toward: fixed64x3 = Chorus.direction_of(v = goal) * weights.goal
+  let keep: fixed64x3 = Chorus.direction_of(v = previous) * weights.inertia
+  let want = Flocks.clamp_length(v = pull + toward + keep) * 1.5
   if want != got {
     let x = want.x != got.x
     own.report(

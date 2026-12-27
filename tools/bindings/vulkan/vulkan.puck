@@ -1,12 +1,11 @@
 /// `puck-vulkan [vk.xml]`: writes `src/gpu/vulkan/vulkan.puck` from Khronos's registry and `engine.txt` beside this
 /// file. Without a path it takes the registry of an installed SDK that has the version of the list.
-raw module VulkanBindings takes Arenas, Bytes, Console, Cpu, Disk, Environment, Faults, Files, Gates, Markup, Memory, Os, Pages, Phrases, Program, Registry, Services, Startup, Streams, Threads, Wrappers
+raw module VulkanBindings takes Arenas, Bytes, Console, Disk, Environment, Files, Markup, Memory, Pages, Phrases, Program, Registry, Services, Startup, Streams, Threads, Wrappers
 import Console
 import Environment
 import FileSystem
 import Files
 import Lists
-import Os
 import Phrases
 import Program
 import Registry
@@ -53,7 +52,7 @@ positional fn generated(m: &Program.Program, why: &SystemErrors.Failure) -> u32 
     let sdk = Phrases.variable(&m, "VULKAN_SDK")
     if sdk != "" { m.room.push(&paths, Phrases.Phrase(text = m.room.joined([sdk, inside]))) }
     let all = stack(Lists.List(Phrases.Phrase))
-    if Os.system == "win" and not Phrases.folders_in(&m, "C:/VulkanSDK", &all) { return 1 }
+    if Environment.is_windows() and not Phrases.folders_in(&m, "C:/VulkanSDK", &all) { return 1 }
     m.room.push(&all, Phrases.Phrase(text = "/usr"))
     for one in all.used() { m.room.push(&paths, Phrases.Phrase(text = m.room.joined([one.text, inside]))) }
   }

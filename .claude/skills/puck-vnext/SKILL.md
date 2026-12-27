@@ -47,6 +47,8 @@ Run no suite unless the owner asks, even at merge or in the background.
 This includes records, the price board, planted mistakes, timings and a second platform.
 
 - To find mistakes a module's properties and examples miss, use `puckc plant` on its file.
+- For a world that takes input, `puckc hand <world> --watch <Module.field> --seeds 40` plays it with
+  [random players](../../../src/puckc/README.md#random-hands).
 - For world regressions, `puckc states` checks [final states](../../../spec/states.txt),
   [replays](../../../spec/input.md#a-test-of-a-world), both WebAssembly forms and live edits.
   Use `--keep` only for intended changes. Review the states and replays it updates
