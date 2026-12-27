@@ -1,4 +1,7 @@
-/// A game of bricks that runs backwards: hold a shoulder button, and the balls fly home and the bricks come back.
+/// Break 32 panes in 20 seconds. Each win raises the bar by two, up to 44. A loss costs the streak. Steer with the left
+/// stick. Hold a shoulder or west to wind back at double speed, even just after a miss. You have three seconds to spend
+/// each round. Let go and change the catch. North cycles the instruments. Serving any count other than 24 or staging a
+/// special scene gives the full minute and all 128 panes.
 ///
 /// What it is hard on: contacts, and whether a tick can be undone. Up to 2,048 balls push each other, the bricks and
 /// the paddle. Each round is played to its end and then back to its first tick, which has to give the first state again
@@ -42,6 +45,8 @@ const haste: u32 = 4
 const easy_speed: fixed64 = 0.12
 // So long after the last touch the paddle plays by itself again.
 const patience: u32 = 600
+export const reserve: u32 = 180
+const grace: u32 = 90
 
 /// What can turn out wrong.
 export enum Fault: u8 {
@@ -83,6 +88,14 @@ export state {
   met: [u32 in 0..=longest; bricks] = 0      /// the tick in which something first touched each brick, or 0
   gone: [u32 in 0..=longest; bricks] = 0     /// the tick with which it went, or 0
   left: u32 in 0..=bricks = bricks
+  // Terms of this round, fixed at launch. A requested scene is for the next round.
+  goal: u32 in 1..=bricks = bricks
+  limit: u32 in 1..=longest = longest
+  credit: u32 in 0..=reserve = reserve
+  waiting: u32 in 0..=grace = 0
+  streak: u32 = 0
+  wins: u32 = 0
+  losses: u32 = 0
   marks: [u64; stops] = 0
   // These observations concern the last slice entering the tick, not the first slice leaving it.
   drift: [fixed64; longest + 1] = 0
@@ -427,6 +440,11 @@ fn launch(own: &State, seed: u32x2) {
   own.is_back = false
   own.owed = 0
   own.balls = own.asked
+  let game = own.scene == .serve and own.balls == 24
+  own.goal = if game then 32 + min(own.streak, 6) * 2 else bricks
+  own.limit = if game then 1200 else longest
+  own.credit = reserve
+  own.waiting = 0
   own.met = 0
   own.gone = 0
   own.left = bricks
@@ -468,9 +486,9 @@ fn steer(own: &State, to: fixed64, most_move: fixed64 in 0..=1) {
   own.paddle = clamp(clamp(to, own.paddle - most_move, own.paddle + most_move), -paddle_far, paddle_far)
 }
 
-/// Whether the round is over: no brick stands, no ball is left, or the time is up.
+/// Reaching the target on the final tick counts.
 export fn is_over(own: &State) -> bool {
-  if own.left == 0 or own.clock == longest { return true }
+  if own.left <= bricks - own.goal or own.clock >= own.limit { return true }
   return all(for i in 0..own.balls { is_lost(at = own.at[i]) })
 }
 
@@ -479,13 +497,40 @@ begin { launch(own = &state, seed = (next_random(luck), next_random(luck))) }
 tick {
   let holds = Gamepads.is_down(gamepad = player, some = .left_shoulder | .right_shoulder | .west)
   if player.push.x != 0 { idle = 0 } else { idle = min(idle, patience - 1) + 1 }
-  if is_home or owed > 0 or holds {
-    for _ in 0..(if is_home then haste else 1) { state.behind() }
+  if is_home {
+    for _ in 0..(if holds then 3 * haste else haste) { state.behind() }
+    if clock == 0 { launch(own = &state, seed = (next_random(luck), next_random(luck))) }
+    return
+  }
+  // A console turn is exact even when a button is down. Neither time nor
+  // changing direction refunds the player's spent ticks.
+  if owed > 0 {
+    waiting = 0
+    state.behind()
     sat(owed -= 1)
-    if clock == 0 {
-      owed = 0
-      if is_home { launch(own = &state, seed = (next_random(luck), next_random(luck))) }
+    return
+  }
+  if holds and credit > 0 and clock > 0 {
+    waiting = 0
+    for _ in 0..2 {
+      if credit == 0 or clock == 0 { break }
+      state.behind()
+      sat(credit -= 1)
     }
+    return
+  }
+  if waiting != 0 {
+    waiting -= 1
+    if waiting != 0 { return }
+    if left <= bricks - goal {
+      sat(wins += 1)
+      sat(streak += 1)
+      if left == 0 { sat(cleared += 1) }
+    } else {
+      sat(losses += 1)
+      streak = 0
+    }
+    is_home = true
     return
   }
   let best = state.wanted()
@@ -493,10 +538,7 @@ tick {
   let most_move = if idle < patience then paddle_speed else easy_speed
   state.steer(to = to, most_move = most_move)
   state.ahead()
-  if is_over(own = &state) {
-    if left == 0 { wrap(cleared += 1) }
-    is_home = true
-  }
+  if is_over(own = &state) { waiting = grace }
 }
 
 /// [digest] for who asks from outside.
@@ -505,6 +547,7 @@ export fn sum_up(own: &State, _who: asker in 0..8) -> u64 { return own.digest() 
 /// Lets the round go home and begins the next one with so many balls.
 export fn serve(own: &State, _who: asker in 0..8, balls: u32 in 1..=most) -> u32 {
   own.scene = .serve
+  own.waiting = 0
   own.asked = balls
   own.owed = 0
   own.is_home = true
@@ -528,6 +571,7 @@ export fn hold(own: &State, _who: asker in 0..8, still: bool) -> fixed64 {
 /// Lets the round go home and begins the next one in a scene, by its number in [Scene], with so many balls.
 export fn stage(own: &State, _who: asker in 0..8, scene: u32 in 0..4, balls: u32 in 1..=most) -> bool {
   own.scene = match scene { 0 { .serve } 1 { .seam } 2 { .rack } 3 { .rain } }
+  own.waiting = 0
   own.asked = balls
   own.owed = 0
   own.is_home = true
@@ -647,6 +691,40 @@ example {
   tick(own = &own)
   own.scene == .serve and own.balls == 1 and own.clock == 0 and own.owed == 0
   own.wrong == Wrong()
+}
+
+// Wind out of the last possible tick twice. A single tick left buys exactly one tick.
+example {
+  let own = stack(State)
+  own.streak = 3
+  own.asked = 1
+  own.launch(seed = (1, 2))
+  own.credit = 3
+  own.clock = longest - 2
+  let start = own.digest()
+  let pad = Gamepads.Gamepad(buttons = .west)
+  tick(own = &own)
+  tick(own = &own)
+  own.waiting == grace and not own.is_home
+  tick(own = &own, player = pad)
+  own.waiting == 0 and own.credit == 1 and own.digest() == start
+  tick(own = &own)
+  tick(own = &own)
+  tick(own = &own, player = pad)
+  own.clock == longest - 1 and own.credit == 0
+  tick(own = &own, player = pad)
+  for _ in 0..grace { tick(own = &own, player = pad) }
+  own.is_home and own.losses == 1 and own.streak == 0 and own.wrong == Wrong()
+}
+
+example {
+  let own = stack(State)
+  own.launch(seed = (1, 2))
+  for _ in 0..(1200 + grace) {
+    tick(own = &own)
+    if own.is_home { break }
+  }
+  own.wins == 1 and own.streak == 1 and own.wrong == Wrong()
 }
 
 world court {
