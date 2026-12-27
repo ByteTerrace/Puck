@@ -258,6 +258,7 @@ tick {
     fault = none
     faults = 0
     unseen = 0
+    stood = 0
     is_broken = false
   }
 
@@ -273,10 +274,12 @@ tick {
   // The toy played this tick before the table did.
   let slot = game.now.ticks % Eclipse.promised
   if game.promises[slot].tick == game.now.ticks and game.promises[slot].future == game.future {
-    if let there = Eclipse.parting(a = game.promises[slot].sums, b = sums) {
+    if let there = game.now.discrepancy(promise = game.promises[slot], actual = sums) {
       if not is_broken {
         is_broken = true
-        broken_at = if there.body < game.now.count then clamp(game.now.bodies[there.body].p) else (0, 0)
+        broken_at = if there.body < Eclipse.told_apart and there.body < game.now.count
+            then clamp(game.now.bodies[there.body].p)
+            else (0, 0)
       }
       state.report(
         tick = game.now.ticks,

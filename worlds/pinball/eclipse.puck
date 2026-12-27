@@ -170,7 +170,7 @@ export struct Beads {
 /// What of a game a word of [Sums] stands for.
 export enum Part: u32 { places = 0 speeds = 1 flippers = 2 score = 3 books = 4 }
 export const parts = 5
-/// How many bodies have a word of their own. The next ones share it.
+/// Bodies beyond these count in the totals but cannot be named.
 export const told_apart = 32
 
 /// A game after a tick in a few words, to compare two of them and to say where they part.
@@ -688,19 +688,31 @@ export fn sum_up(own: Game, to: &Sums) {
   to = Sums()
   for i in 0..own.count {
     let b = own.bodies[i]
-    let place = mixed(sum = mixed(sum = b.number, word = raw(b.p.x)), word = raw(b.p.y))
-    let speed = mixed(sum = mixed(sum = b.number, word = raw(b.v.x)), word = raw(b.v.y))
+    let id = mixed(sum = b.number, word = match b.kind { silver { 0 } gold { 1 } meteor { 2 } moon { 3 } })
+    let place = mixed(sum = mixed(sum = id, word = raw(b.p.x)), word = raw(b.p.y))
+    let motion = mixed(sum = if b.serving then 1 else 0, word = b.fall.remainder)
+    let speed = mixed(sum = mixed(sum = motion, word = raw(b.v.x)), word = raw(b.v.y))
     to.of[0] = mixed(sum = to.of[0], word = place)
     to.of[1] = mixed(sum = to.of[1], word = speed)
-    to.bodies[i % told_apart] = mixed(sum = mixed(sum = to.bodies[i % told_apart], word = place), word = speed)
+    if i < told_apart { to.bodies[i] = mixed(sum = place, word = speed) }
   }
-  to.of[2] = mixed(sum = mixed(sum = 1, word = raw(own.left.spring.position)), word = raw(own.right.spring.position))
-  to.of[3] = mixed(sum = mixed(sum = mixed(sum = 1, word = own.score), word = own.lamps), word = own.stock)
-  let clocks = mixed(sum = mixed(sum = mixed(sum = 1, word = own.time_left), word = own.pause), word = own.age)
-  to.of[4] = mixed(
-    sum = mixed(sum = mixed(sum = clocks, word = own.ledger.came), word = own.ledger.sunk),
-    word = own.count,
+  to.of[2] = wrap(hash(own.left.spring, hash(own.right.spring)))
+  let score = mixed(sum = mixed(sum = own.best, word = own.score), word = own.lamps)
+  var points: u64 = mixed(sum = score, word = own.stock)
+  for t in own.totals { points = hash(t, points) }
+  for f in own.flash { points = hash(f, points) }
+  to.of[3] = wrap(points)
+  let clocks = mixed(
+    sum = mixed(sum = mixed(sum = own.elapsed, word = own.time_left), word = own.pause),
+    word = own.age,
   )
+  let serving = mixed(sum = mixed(sum = clocks, word = own.charge), word = raw(own.waiting))
+  let play = mixed(sum = mixed(sum = serving, word = own.kicks), word = own.count)
+  var book: u64 = hash(own.ledger, hash(own.live, play))
+  for t in own.thrown {
+    if let queued = t { book = hash(queued, book) } else { book = hash(false, book) }
+  }
+  to.of[4] = wrap(book)
 }
 
 /// Where two games part: what differs, and which body.
@@ -731,6 +743,28 @@ example {
   own.sum_up(to = &b)
   let there = parting(a = a, b = b) else { return false }
   there.part == .places and there.body == 5
+}
+
+// A change of coat, a change still in the spring, a charge and a lie about moon 33.
+example {
+  let own = stack(Game)
+  own.pour(most_moons)
+  let a = stack(Sums)
+  let b = stack(Sums)
+  own.sum_up(to = &a)
+  own.bodies[33].kind = .gold
+  own.sum_up(to = &b)
+  let change = parting(a = a, b = b) else { return false }
+  change.body == told_apart and change.part == .places
+  own.bodies[33].kind = .moon
+  own.bodies[33].v.x = least_step
+  own.sum_up(to = &b)
+  let speed = parting(a = a, b = b) else { return false }
+  speed.body == told_apart and speed.part == .speeds
+  own.left.spring.drift = least_step
+  own.charge = 1
+  own.sum_up(to = &b)
+  a.of[2] != b.of[2] and a.of[4] != b.of[4]
 }
 
 fn string(own: &Game, to: &Beads) {
@@ -771,13 +805,44 @@ fn foresee_more(own: &State) {
   }
 }
 
+// The visible string can lie even when the sums are right. Read each bead against the live ball.
+export fn discrepancy(own: Game, promise: Promise, actual: Sums) -> Parting? {
+  if let why = parting(a = promise.sums, b = actual) { return why }
+  var k: u32 in 0..=strings = 0
+  for i in 0..own.count {
+    let b = own.bodies[i]
+    if not is_ball(kind = b.kind) { continue }
+    if k == strings { break }
+    if k >= promise.beads.count
+        or promise.beads.balls[k] != b.p
+        or ((promise.beads.gold >> k) & 1 != 0) != (b.kind == .gold) {
+      return Parting(part = .places, body = min(i, told_apart))
+    }
+    k += 1
+  }
+  if k != promise.beads.count { return Parting(part = .places, body = told_apart) }
+  return none
+}
+
+example {
+  let game = stack(Game)
+  game.enter(Table.Body(kind = .gold))
+  let p = stack(Promise)
+  game.sum_up(to = &p.sums)
+  game.string(to = &p.beads)
+  game.discrepancy(promise = p, actual = p.sums) == none
+  p.beads.gold = 0
+  let why = game.discrepancy(promise = p, actual = p.sums) else { return false }
+  why.part == .places and why.body == 0
+}
+
 // Whether the table is other than the toy had promised for this tick.
 fn is_other(own: &State) -> bool {
   let there = &own.promises[own.now.ticks % promised]
   if there.tick != own.now.ticks or there.future != own.future { return false }
   let is = stack(Sums)
   own.now.sum_up(to = &is)
-  return parting(a = there.sums, b = is) != none
+  return own.now.discrepancy(promise = there, actual = is) != none
 }
 
 // Read the four local sources at build time. A sample game cannot exercise every rule. A mismatch cannot tell us

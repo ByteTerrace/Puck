@@ -40,11 +40,13 @@ build time. Even comments there count in `Umpire.edits`. Edits to the picture
 or umpire leave promises standing. Restart after changing the standard
 library. A lie on the new string always counts.
 
-What the toy showed for a tick has to be true to the last bit when it comes.
-A promise keeps one word each for places, speeds, flippers, score and books
-and one for each of 32 bodies. If one differs, `Umpire.fault` names the tick,
-the first kind that parts (`a`, in the order just given) and the body (`b`, or
-32 for none of them). The least step of one moon's speed, planted in the
+The umpire compares each bead's position and colour directly. It also checks
+five 32-bit fingerprints covering places and kinds, speeds and gravity carry,
+springs, scoring and books (including the plunger and queued returns).
+A fingerprint can collide. The first 32 bodies have individual words.
+`Umpire.fault` names the tick, the first kind that parts (`a`, in that order
+from zero), and the body (`b`, 32 for unknown or no body). A lie about
+body 33 must never put a crack through body 1. The least step of one moon's speed, planted in the
 future of tick 700, came out as `promise`, tick 700, kind 1, body 5.
 `Umpire.true_ones` counts those that came true: 34,126 of 36,000 ticks with
 seed 7, while the hands of the demonstration cut the string 1,873 times.
