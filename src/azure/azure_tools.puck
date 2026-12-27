@@ -12,6 +12,7 @@ import Base64
 import Credentials
 import Dates
 import Entra
+import HttpRequests
 import Jobs
 import JsonTrees
 import Jwts
@@ -23,44 +24,117 @@ import Texts
 
 /// What the credentials here take.
 export struct Options {
+  authority: [u8] = ""   /// Expected issuer of challenges. Set the corresponding cloud in the tool too.
   tenant: [u8] = ""            /// The tenant that tokens are wanted of, else the one that the tool is signed in to.
   subscription: [u8] = ""      /// For `az`: the subscription whose tenant that is.
   allowed_tenants: [[u8]] = []
-  /// What the shell runs in place of the name of the tool, for one that is not on the path.
+  /// Absolute path to one trusted executable, without quotes or arguments. On Linux a .sh file runs via /bin/sh. With
+  /// no path, Windows searches from System32 and Linux uses /usr/local/bin, /usr/bin and /bin.
   program: [u8] = ""
   patience: u32 = 0            /// How long (s) the tool may take, or 0 for 13, and for PowerShell 30.
 }
 
 enum Tool { az azd powershell visual_studio }
 
-struct Setup { tool: Tool tenant: [u8] subscription: [u8] allowed: [[u8]] program: [u8] patience: u32 }
+struct Setup { authority: [u8] tool: Tool tenant: [u8] subscription: [u8] allowed: [[u8]] program: [u8] patience: u32 }
+
+// Local limits per invocation. Allow extra time for importing Az.Accounts.
+const tool_seconds: u32 = 13
+const powershell_seconds: u32 = 30
+const output_bytes: u32 = 256 * 1024
+const providers_bytes: u32 = 1 << 20
+const cmd_bytes: u32 = 8191    // cmd.exe line limit including its own invocation.
+const shell_overhead: u32 = 32
+
+// The native runner takes a command string. Reject expansions in both /bin/sh and cmd, even
+// inside quotes, and never search relative to the caller's directory.
+positional fn absolute(path: [u8]) -> bool {
+  if not all(for c in path {
+    Texts.is_letter(c = c)
+        or Texts.is_digit(c = c)
+        or c == '-'
+        or c == '_'
+        or c == '.'
+        or c == ' '
+        or c == '/'
+        or c == '\\'
+        or c == ':'
+        or c == '('
+        or c == ')'
+  }) {
+    return false
+  }
+  if Texts.starts_with(text = path, front = "/") {
+    return not any(for c in path { c == '\\' or c == ':' }) and not Texts.starts_with(text = path, front = "//")
+  }
+  return length(path) > 3
+      and Texts.is_letter(c = path[0])
+      and path[1] == ':'
+      and (path[2] == '\\' or path[2] == '/')
+      and not any(for c in path[2..] { c == ':' })
+}
+
+example {
+  absolute("C:\\Program Files (x86)\\Tools\\az.cmd") and absolute("/opt/tools/az")
+  not absolute("./az") and not absolute("/tmp/a$(bad)") and not absolute("C:\\%NAME%\\az.cmd")
+  not absolute("/tmp/a\" b") and not absolute("az --version") and not absolute("\\\\server\\share\\az")
+}
+
+positional fn program_for(j: &Jobs.Job, path: [u8], name: [u8]) -> [u8] {
+  if path == "" {
+    if j.variable("SystemRoot") != "" { return name }
+    return j.room.joined(["cd / && PATH=/usr/local/bin:/usr/bin:/bin ", name])
+  }
+  let is_script = Texts.starts_with(text = path, front = "/") and Texts.ends_with(text = path, end = ".sh")
+  return j.room.joined([if is_script then "/bin/sh \"" else "\"", path, "\""])
+}
 
 positional fn make(j: &Jobs.Job, to: &Credentials.Credential, tool: Tool, options: &Options) -> bool {
   j.clear()
-  to = Credentials.Credential()
   let name = name_of(tool)
   if Surroundings.is_page() { return j.fail(.unsupported, [name, ": a page cannot run a program of its visitor"]) }
   if options.tenant != "" and not Entra.is_tenant(options.tenant) {
     return j.fail(.wrong, [name, ": that is no tenant"])
   }
-  if not is_word(options.subscription) { return j.fail(.wrong, [name, ": that is no subscription"]) }
+  if options.program != "" and not absolute(options.program) {
+    return j.fail(.wrong, [name, ": supply an absolute executable path without shell syntax"])
+  }
+  if options.patience > greatest(u32) / 1000 {
+    return j.fail(.wrong, [name, ": timeout exceeds the millisecond clock"])
+  }
+  if options.subscription != "" and options.tenant != "" and tool == .az {
+    return j.fail(.wrong, [name, ": choose a tenant or subscription, not both"])
+  }
+  if not is_word(options.subscription) or Texts.starts_with(text = options.subscription, front = "-") {
+    return j.fail(.wrong, [name, ": that is no subscription"])
+  }
   let room = &j.base_of()[0].room
-  let own_options = stack(Entra.Options(allowed_tenants = options.allowed_tenants))
+  let own_options = stack(Entra.Options(authority = options.authority, allowed_tenants = options.allowed_tenants))
+  let authority = Entra.authority_of(&j, &own_options)
+  if authority == "" { return false }
   let setup = Setup(
+    authority = room.copy(authority),
     tool = tool,
     tenant = room.copy(options.tenant),
     subscription = room.copy(options.subscription),
     allowed = Entra.allowed_of(&j, &own_options),
     program = room.copy(options.program),
-    patience = if options.patience != 0 then min(options.patience, 600) else if tool == .powershell then 30 else 13,
+    patience = if options.patience != 0 then options.patience
+        else if tool == .powershell then powershell_seconds
+        else tool_seconds,
   )
   let own: &[Setup] = room.copy(stack([setup]))
+  let session = j.new_uuid()
+  if session == "" { return false }
+  let key = room.copy(session)
+  if room.short { return j.short() }
   to = Credentials.Credential(
     name = name,
     gives = u64(address(give)),
-    hears = Entra.hears(),
+    hears = u64(address(hear)),
     own = u64(address(own)),
-    key = room.joined([options.tenant, "|", options.subscription, "|", options.program]),
+    key = key,
+    is_kept = false,  // The tool owns its cache. Another invocation may have switched users.
   )
   return not room.short or j.short()
 }
@@ -107,6 +181,14 @@ positional fn is_word(text: [u8]) -> bool {
   })
 }
 
+fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
+  let j = &Jobs.at_address(job)[0]
+  let s = &view_from_pointer(&[Setup], own, 1)[0]
+  let wanted = &Credentials.want_at(want)[0]
+  let answer = &view_from_pointer(&[HttpRequests.Response], response, 1)[0]
+  return if Entra.apply_challenge(&j, s.authority, &wanted, &answer) then 1 else 0
+}
+
 fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   let j = &Jobs.at_address(job)[0]
   let s = &view_from_pointer(&[Setup], own, 1)[0]
@@ -114,7 +196,9 @@ fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   let grant = &Credentials.grant_at(to)[0]
   if by_tool(&j, &s, &wanted, &grant) { return 1 }
   // In a chain a tool that does not work is one that is not there, as in the SDK: the next one may.
-  if wanted.is_chained { j.why = .unavailable }
+  if wanted.is_chained and not j.is_over() and j.why != .wrong and j.why != .refused and j.why != .no_memory {
+    j.why = .unavailable
+  }
   return 0
 }
 
@@ -123,15 +207,26 @@ positional fn by_tool(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Adm
   let tenant = Entra.tenant_for(&j, name, s.tenant, s.allowed, &want)
   if tenant == "" and want.tenant != "" { return false }
   let resource = ManagedIdentities.resource_of(want.scope)
-  if resource == "" or not is_plain(resource) or not is_plain(want.scope) {
+  if resource == ""
+      or Texts.starts_with(text = resource, front = "-")
+      or not is_plain(resource)
+      or not is_plain(want.scope) {
     return j.fail(.wrong, [name, ": the scope has letters in it that no scope has"])
   }
-  if want.claims != "" and s.tool != .azd {
+  if s.tool == .az and tenant != "" and s.subscription != "" {
+    return j.fail(.wrong, ["Azure CLI: a tenant challenge conflicts with the chosen subscription"])
+  }
+  if want.claims != "" {
+    // Process arguments are visible to other software. Never put service-supplied claims on the command line.
     let _ = j.fail(
       .signed_out,
       [name, ": the service wants more of the user than this sign-in has. Sign in again with it"],
     )
-    j.want_claims(want.claims)
+    if length(want.claims) > length(j.claims) {
+      j.add(" (claims exceed job capacity)")
+    } else {
+      j.want_claims(want.claims)
+    }
     return false
   }
   return match s.tool {
@@ -142,50 +237,57 @@ positional fn by_tool(j: &Jobs.Job, s: &Setup, want: &Credentials.Want, to: &Adm
   }
 }
 
-// Runs [line] and reads the JSON that it prints into [d]. If it does not work, a second run says why.
+// Run once with closed input. Neither stdout nor stderr belongs in the diagnostic.
 positional fn run(j: &Jobs.Job, s: &Setup, line: [u8], advice: [u8], missing: [u8], d: &JsonTrees.Tree) -> bool {
   let name = name_of(s.tool)
   if j.is_over() { return j.fail(.late, [name, ": there is no time left to run the tool"]) }
-  let said: &[u8] = j.room.zeros(262144)
+  if length(line) + shell_overhead > cmd_bytes { return j.fail(.wrong, [name, ": command exceeds the shell limit"]) }
+  if s.program != "" {
+    let file = Surroundings.open_file(j.room.joined([s.program, "\0"]), .reads)
+    if file == 0 { return j.fail(.unavailable, [name, ": ", missing, " or the configured path is unreadable"]) }
+    Surroundings.close_file(file)
+  }
+  let said: &[u8] = j.room.zeros(output_bytes + 1)
   let code = stack([u32; 1])
-  let patience = sat(s.patience * 1000)
-  let count = Surroundings.run(j.room.joined([line, "\0"]), &said, j.left(patience), code) else {
-    return j.fail(.late, [name, ": the tool did not answer in time"])
+  let patience = j.left(sat(s.patience * 1000))
+  let command = j.room.joined([line, "\0"])
+  if j.room.short { return j.short() }
+  let count = Surroundings.run(command, &said, patience, code) else {
+    return j.fail(.late, [name, ": could not run the tool within the time and 256 KiB output limits"])
+  }
+  if count > output_bytes { return j.fail(.failed, [name, ": output exceeds 256 KiB"]) }
+  if code[0] == 127 or code[0] == 9009 { return j.fail(.unavailable, [name, ": ", missing]) }
+  if code[0] != 0 {
+    return j.fail(.signed_out, [name, ": exit ", j.room.decimal(code[0]), ". Check the installation and ", advice])
   }
   let text: [u8] = said[0..count] else ""
-  // Some print a remark in front of the object.
-  let open = first_position(for c in text where c == '{') else length(text)
-  if code[0] == 0 and d.read_from(Texts.trimmed(text[open..] else ""), &j.room) { return true }
-  let more: &[u8] = j.room.zeros(262144)
-  let size = Surroundings.run(j.room.joined([line, " 2>&1\0"]), &more, j.left(patience), code) else 0
-  let told: [u8] = more[0..size] else ""
-  if Texts.find(text = told, part = "is not recognized") != none
-      or Texts.find(text = told, part = "not found") != none
-      or code[0] == 127
-      or code[0] == 9009 {
-    return j.fail(.unavailable, [name, ": ", missing])
+  if not d.read_from(Texts.trimmed(text), &j.room) {
+    return j.fail(.failed, [name, ": expected one JSON result. Check the tool version and ", advice])
   }
-  if Texts.find(text = told, part = advice) != none {
-    return j.fail(.signed_out, [name, ": nobody is signed in there. Run `", advice, "`"])
-  }
-  return j.fail(.signed_out, [name, ": the tool gave no token. Run it by hand to see why, or `", advice, "`"])
+  return true
 }
 
 // Takes the token [value], which holds until the second [expires], or as long as it says itself.
 positional fn take(j: &Jobs.Job, s: &Setup, value: [u8], expires: u64, to: &Admissions.Grant) -> bool {
   if value == "" { return j.fail(.failed, [name_of(s.tool), ": what the tool printed has no token in it"]) }
-  to.value = Secrets.lying(value)
-  to.expires = expires
-  if expires == 0 {
+  var until = expires
+  if until == 0 {
     let claims = stack(JsonTrees.Tree)
-    if Jwts.claims(&j, value, &claims) { to.expires = claims.amount_of("exp") else 0 }
-    if to.expires == 0 { to.expires = sat(j.now() + 300) }
+    if Jwts.claims(&j, value, &claims) { until = claims.amount_of("exp") else 0 }
   }
+  if until <= j.now() or any(for c in value { c <= ' ' or c >= 127 }) {
+    return j.fail(
+      .failed,
+      [name_of(s.tool), ": expired or malformed token or missing expiry. Update the tool and sign in"],
+    )
+  }
+  to.value = Secrets.lying(value)
+  to.expires = until
   return true
 }
 
 positional fn by_cli(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8], to: &Admissions.Grant) -> bool {
-  let program = if s.program != "" then s.program else "az"
+  let program = program_for(&j, s.program, "az")
   let more = if tenant != "" then j.room.joined([" --tenant ", tenant])
       else if s.subscription != "" then j.room.joined([" --subscription \"", s.subscription, "\""])
       else ""
@@ -211,17 +313,12 @@ positional fn by_developer_cli(
   tenant: [u8],
   to: &Admissions.Grant,
 ) -> bool {
-  let program = if s.program != "" then s.program else "azd"
+  let program = program_for(&j, s.program, "azd")
   let line = stack(Lists.List(u8))
   for text in stack([program, " auth token --output json --no-prompt --scope ", want.scope]) {
     j.room.push_all(&line, text)
   }
   if tenant != "" { for text in stack([" --tenant-id ", tenant]) { j.room.push_all(&line, text) } }
-  if want.claims != "" {
-    let room: &[u8] = j.room.zeros(Base64.encoded_length(length(want.claims), .plain))
-    j.room.push_all(&line, " --claims ")
-    j.room.push_all(&line, Base64.encode(bytes = want.claims, to = &room, form = .plain) else "")
-  }
   let d = stack(JsonTrees.Tree)
   if not run(&j, &s, line.used(), "azd auth login", "it is not installed", &d) { return false }
   return take(&j, &s, d.text_of("token"), Dates.read_rfc3339(text = d.text_of("expiresOn")) else 0, &to)
@@ -247,7 +344,7 @@ positional fn by_powershell(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8
   let whole = stack(Lists.List(u8))
   var rest: [u8] = script
   // Both are of plain letters only, so nothing in them ends a quote.
-  while rest != "" bound 100 {
+  while rest != "" bound greatest(u32) {
     let at = Texts.find(text = rest, part = "'$") else length(rest)
     j.room.push_all(&whole, rest[0..at] else "")
     rest = rest[at..] else ""
@@ -257,6 +354,8 @@ positional fn by_powershell(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8
     } else if Texts.starts_with(text = rest, front = "'$TENANT'") {
       for text in stack(["'", tenant, "'"]) { j.room.push_all(&whole, text) }
       rest = rest[9..] else ""
+    } else if rest != "" {
+      return j.fail(.failed, ["Azure PowerShell: unknown script placeholder"])
     }
   }
   // `-EncodedCommand` takes Base64 of UTF-16.
@@ -268,7 +367,8 @@ positional fn by_powershell(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: [u8
   let encoded = Base64.encode(bytes = units, to = &room, form = .plain) else ""
   let d = stack(JsonTrees.Tree)
   for i in 0..2 {
-    let program = if s.program != "" then s.program else if i == 0 then "pwsh" else "powershell"
+    if i > 0 and s.program != "" { return false }
+    let program = program_for(&j, s.program, if i == 0 then "pwsh" else "powershell")
     let line = j.room.joined([program, " -NoProfile -NonInteractive -EncodedCommand ", encoded])
     let is_run = run(&j, &s, line, "Connect-AzAccount", "PowerShell is not installed", &d)
     if not is_run {
@@ -292,45 +392,51 @@ positional fn by_visual_studio(j: &Jobs.Job, s: &Setup, resource: [u8], tenant: 
   let folder = j.variable("LOCALAPPDATA")
   let path = j.room.joined([folder, "\\.IdentityService\\AzureServiceAuth\\tokenprovider.json"])
   let list = stack(JsonTrees.Tree)
-  let text = j.file(path, 1 << 20) else ""
+  if not absolute(folder) { return j.fail(.unavailable, ["Visual Studio: no local profile directory"]) }
+  let text = j.file(path, providers_bytes) else ""
   let is_front = Texts.starts_with(text = text, front = "\u{FEFF}")
   if folder == "" or not list.read_from(text[if is_front then 3 else 0..] else "", &j.room) {
     return j.fail(.unavailable, ["Visual Studio: no installation of it was found"])
   }
   let all = list.member(0, "TokenProviders")
-  var last: i64 = -1
-  for _ in 0..16 {
-    // The next one by its preference, the least number first.
-    var best = JsonTrees.nowhere
-    var least: i64 = greatest(i64)
-    var at = list.first_of(all)
-    while at != JsonTrees.nowhere bound 1024 {
-      let preference = i64(list.amount(list.member(at, "Preference")) else 0) else 0
-      if preference > last and preference < least {
-        least = preference
-        best = at
-      }
-      at = list.next(all, at)
+  // The preference file is data. Only run the installed Microsoft provider, or the exact path
+  // selected by the caller. Choose one provider, with file order breaking ties.
+  var best = JsonTrees.nowhere
+  var least = greatest(u64)
+  var at = list.first_of(all)
+  while at != JsonTrees.nowhere bound greatest(u32) {
+    let preference = list.amount(list.member(at, "Preference")) else 0
+    if best == JsonTrees.nowhere or preference < least {
+      least = preference
+      best = at
     }
-    if best == JsonTrees.nowhere { break }
-    last = least
-    let program = list.text(list.member(best, "Path"))
-    if program == "" or any(for c in program { c == '"' or c == '%' or c < ' ' }) { continue }
-    let line = stack(Lists.List(u8))
-    for part in stack(["\"", program, "\""]) { j.room.push_all(&line, part) }
-    let words = list.member(best, "Arguments")
-    var word = list.first_of(words)
-    while word != JsonTrees.nowhere bound 64 {
-      let one = list.text(word)
-      if is_plain(one) { for part in stack([" ", one]) { j.room.push_all(&line, part) } }
-      word = list.next(words, word)
-    }
-    for part in stack([" --resource ", resource]) { j.room.push_all(&line, part) }
-    if tenant != "" { for part in stack([" --tenant ", tenant]) { j.room.push_all(&line, part) } }
-    let d = stack(JsonTrees.Tree)
-    if not run(&j, &s, line.used(), "a sign-in in Visual Studio", "its token provider is not there", &d) { continue }
-    return take(&j, &s, d.text_of("access_token"), Dates.read_rfc3339(text = d.text_of("expires_on")) else 0, &to)
+    at = list.next(all, at)
   }
-  if j.why == .nothing { return j.fail(.unavailable, ["Visual Studio: no installation of it was found"]) }
-  return false
+  if best == JsonTrees.nowhere { return j.fail(.unavailable, ["Visual Studio: no token provider configured"]) }
+  let program = list.text(list.member(best, "Path"))
+  let installed = (Texts.starts_with(text = program, front = "C:\\Program Files\\Microsoft Visual Studio\\")
+      or Texts.starts_with(text = program, front = "C:\\Program Files (x86)\\Microsoft Visual Studio\\"))
+      and Texts.ends_with(text = program, end = "\\Microsoft.Asal.TokenService.exe")
+      and Texts.find(text = program, part = "..") == none
+      and Texts.find(text = program, part = "/") == none
+  if not absolute(program) or (if s.program == "" then not installed else s.program != program) {
+    return j.fail(.unavailable, ["Visual Studio: select a trusted token provider with Options.program"])
+  }
+  let line = stack(Lists.List(u8))
+  for part in stack(["\"", program, "\""]) { j.room.push_all(&line, part) }
+  let words = list.member(best, "Arguments")
+  var word = list.first_of(words)
+  while word != JsonTrees.nowhere bound greatest(u32) {
+    let one = list.text(word)
+    if one == "" or not is_plain(one) or one == "--tenant" or one == "--resource" {
+      return j.fail(.failed, ["Visual Studio: invalid provider argument"])
+    }
+    for part in stack([" ", one]) { j.room.push_all(&line, part) }
+    word = list.next(words, word)
+  }
+  for part in stack([" --resource ", resource]) { j.room.push_all(&line, part) }
+  if tenant != "" { for part in stack([" --tenant ", tenant]) { j.room.push_all(&line, part) } }
+  let d = stack(JsonTrees.Tree)
+  if not run(&j, &s, line.used(), "a sign-in in Visual Studio", "its token provider is not there", &d) { return false }
+  return take(&j, &s, d.text_of("access_token"), Dates.read_rfc3339(text = d.text_of("expires_on")) else 0, &to)
 }

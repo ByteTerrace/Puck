@@ -23,19 +23,23 @@ Three whole programs: [a file from a desk or a server](../../examples/guide/uplo
 |---|---|
 | a program that runs at a desk and on a server | `AzureChains.usual` |
 | a server on Azure | `ManagedIdentities.user_assigned`, by the client id |
-| a server that calls others for its caller | `AzureChains.app_with_machine` and `Entra.on_behalf_of` |
+| a server that calls others for its caller | `AzureChains.app_with_managed_identity` and `Entra.on_behalf_of` |
 | a page, or a program with a user | `Entra.browser` |
 | a program without a browser | `Entra.device_code` |
 | a job of Azure Pipelines | `AzureChains.pipelines` |
-| another cloud | `Entra.app_with_source` with a token from there |
-| an application outside of all these | `Entra.app_with_certificate`, or `app_with_secret` |
+| another cloud | `Entra.app_with_federated_credential` with a token from there |
+| an application outside of all these | `Entra.app_with_certificate`, or `Entra.app_with_secret`, then `Entra.client_credentials` |
 
 The usual chain has the order of `DefaultAzureCredential`: environment, workload identity, managed identity, Visual
-Studio, Visual Studio Code, Azure CLI, Azure PowerShell, Azure Developer CLI, a browser if asked for, and the broker.
-`machine_last` puts the people first. `AZURE_TOKEN_CREDENTIALS` narrows it. Visual Studio Code and the broker need a
-library of the vendor's and say so.
+Studio, Visual Studio Code, Azure CLI, Azure PowerShell, Azure Developer CLI, a browser if you set `browser_client`, and the broker.
+`machine_last` puts the people first. `AZURE_TOKEN_CREDENTIALS` narrows it. The order follows the .NET SDK.
+Visual Studio Code and the OS broker require broker integration, absent here. Developer tools own their token caches. The chain stops on a configured
+server failure and continues past unavailable tools.
 
-A token is wanted of the tenant of the credential. Another one that a service names has to be in `allowed_tenants`.
+Provide a private display for `Entra.device_code` with `Entra.Options.display_device_code`. Its function takes one
+`ptr`, reads `Entra.prompt_at` and returns `1u32` to continue or `0u32` to cancel. Never log either code.
+Create a separate browser or device credential per user. Sign out after outstanding requests finish.
+The credential asks for tokens in its own tenant. Another one that a service names has to be in `allowed_tenants`.
 
 ## Links
 

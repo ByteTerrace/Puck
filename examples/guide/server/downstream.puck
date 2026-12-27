@@ -1,5 +1,5 @@
 /// A server that reads a blob for whoever calls it, with the rights of the caller and not with its own. It has no
-/// secret: the identity of the machine proves the application ([AzureChains.app_with_machine]).
+/// secret: the identity of the machine proves the application ([AzureChains.app_with_managed_identity]).
 ///
 ///     GET /<name>  with  Authorization: Bearer <a token for this application>
 ///
@@ -11,6 +11,7 @@
 /// variables `TENANT`, `CLIENT` (the application), `IDENTITY` (the client id of the identity), `BLOBS` and `CONTAINER`
 /// say where it stands.
 raw module Downstream takes Arenas, AzureBlobs, AzureChains, AzureSignatures, AzureTools, Bytes, Ciphers, Cpu, Credentials, Entra, Faults, Gates, Heaps, Http, HttpRequests, Jobs, Jwts, ManagedIdentities, Memory, Native, Os, Pages, Pkce, Processes, Secrets, Sockets, Storage, Surroundings, Tls
+import Secrets
 import AzureBlobs
 import AzureChains
 import Credentials
@@ -28,7 +29,7 @@ entry(start: ptr) -> u32 {
   let j = &Jobs.open(&base)[0] else { return 2 }
   let app = stack(Entra.App)
   let room = &base.room
-  let is_known = AzureChains.app_with_machine(
+  let is_known = AzureChains.app_with_managed_identity(
     &j,
     &app,
     room.copy(j.variable("TENANT")),
@@ -81,7 +82,9 @@ positional fn serve(j: &Jobs.Job, app: &Entra.App, link: u64, until: u64) {
   var status = if fault == .none then "401 Unauthorized" else "400 Bad Request"
   var body = ""
   // The grant is kept by the token of the caller, so nobody ever gets that of another one.
-  if fault == .none and token != "" and Entra.on_behalf_of(&j, &who, &app, token, &stack(Entra.Options)) {
+  if fault == .none
+      and token != ""
+      and Entra.on_behalf_of(&j, &who, &app, Secrets.lying(token), &stack(Entra.Options)) {
     let is_open = AzureBlobs.open(&j, &box, j.variable("BLOBS"), j.variable("CONTAINER"), &who)
     let got: u64? = if is_open
         then Storage.get(&j, &box, asked.target[1..] else "", 0, &to, &stack(Storage.How), &stack(Storage.Thing))

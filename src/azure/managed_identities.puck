@@ -21,49 +21,73 @@ import Texts
 import Urls
 
 /// By what a user-assigned identity is named.
-export enum Kind { system client object resource }
+export enum Kind { client object resource }
 
-struct Setup { kind: Kind id: [u8] }
+enum Selection { system client object resource }
+
+struct Setup { kind: Selection id: [u8] }
 
 // Which host this is, in the order in which the SDK looks (`ManagedIdentityClient` of MSAL).
 enum Host { service_fabric app_service machine_learning cloud_shell arc machine }
 
 /// The identity that belongs to the machine or the app itself.
 export positional fn system_assigned(j: &Jobs.Job, to: &Credentials.Credential) -> bool {
-  return user_assigned(&j, &to, .system, "")
+  return make(&j, &to, .system, "")
 }
 
 /// An identity of its own that the host was given, named by its client id, its object (principal) id or its resource
 /// id.
 export positional fn user_assigned(j: &Jobs.Job, to: &Credentials.Credential, kind: Kind, id: [u8]) -> bool {
+  let selection = match kind { client { Selection.client } object { .object } resource { .resource } }
+  return make(&j, &to, selection, id)
+}
+
+positional fn make(j: &Jobs.Job, to: &Credentials.Credential, kind: Selection, id: [u8]) -> bool {
   j.clear()
-  to = Credentials.Credential()
   if Surroundings.is_page() {
     return j.fail(.unsupported, ["managed identity: a page runs on the machine of its visitor, which has none"])
   }
   if (kind == .system) != (id == "") { return j.fail(.wrong, ["managed identity: a user-assigned one needs its id"]) }
   if any(for c in id { c <= ' ' or c >= 127 }) { return j.fail(.wrong, ["managed identity: that is no id"]) }
   let room = &j.base_of()[0].room
+  let session = j.new_uuid()
+  if session == "" { return false }
+  let key = room.copy(session)
   let setup = Setup(kind = kind, id = room.copy(id))
   let own: &[Setup] = room.copy(stack([setup]))
-  to = Credentials.Credential(
-    name = "managed identity",
-    gives = u64(address(give)),
-    hears = u64(address(hear)),
-    own = u64(address(own)),
-    key = room.joined([
-      room.decimal(u32(match kind { system { 0 } client { 1 } object { 2 } resource { 3 } })),
-      "|",
-      id
-    ]),
-  )
+  if room.short { return j.short() }
+  to = Credentials.Credential(name = "managed identity", gives = u64(address(give)), own = u64(address(own)), key = key)
   return not room.short or j.short()
 }
 
+// Azure Identity managed identity sources and the host REST contracts use different API versions.
+const app_version: [u8] = "2019-08-01"
+const fabric_version: [u8] = "2020-05-01"
+const ml_version: [u8] = "2017-09-01"
+const imds_version: [u8] = "2018-02-01"
+const arc_version: [u8] = "2020-06-01"
+const imds_origin: [u8] = "http://169.254.169.254"
+const metadata_path: [u8] = "/metadata/identity/oauth2/token"
+const arc_origin: [u8] = "http://127.0.0.1:40342"
+const default_scope: [u8] = "/.default"
+// Local budgets in milliseconds. The chain probes once before committing to IMDS.
+const probe_ms: u32 = 1000
+const imds_connect_ms: u32 = 3000
+const imds_tries: u32 = 6
+const imds_delay_ms: u32 = 2000
+const updating_delay_ms: u32 = 3000
+const thumbprint_bytes: u32 = 20  // SHA-1 of the Service Fabric certificate.
+const connect_ms: u32 = 10000
+const idle_ms: u32 = 30000
+const host_tries: u32 = 4
+const response_bytes: u32 = 1 << 20
+const arc_key_bytes: u64 = 4096
+const half_life_seconds: u64 = 2 * 60 * 60
+
 /// Returns the resource that a scope is of: without `/.default` at its end.
 export positional fn resource_of(scope: [u8]) -> [u8] {
-  if not Texts.ends_with(text = scope, end = "/.default") { return scope }
-  return scope[0..length(scope) - 9] else scope
+  if not Texts.ends_with(text = scope, end = default_scope) { return scope }
+  return scope[0..length(scope) - length(default_scope)] else scope
 }
 
 example {
@@ -72,19 +96,27 @@ example {
   resource_of("https://a.example//.default") == "https://a.example/"
 }
 
-fn hear(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
-  // An identity has one tenant, and a claims challenge is answered with a new token.
-  let wanted = &Credentials.want_at(want)[0]
-  let answer = &view_from_pointer(&[HttpRequests.Response], response, 1)[0]
-  if answer.status != 401 or Credentials.challenge(&answer, "Bearer", "claims") == "" { return 0 }
-  wanted.is_new = true
-  return 1
+// Host secrets never follow an endpoint variable off the machine. Service Fabric uses a pinned
+// cluster certificate. Only isolated stand-ins can omit that pin.
+positional fn local_endpoint(endpoint: [u8]) -> bool {
+  let at = stack(Urls.Url)
+  return Urls.read(text = endpoint, to = &at)
+      and at.scheme == "http"
+      and not at.is_v6
+      and (at.host == "127.0.0.1" or at.host == "localhost")
+      and not any(for c in endpoint { c == '?' or c == '#' })
+}
+
+example {
+  local_endpoint("http://127.0.0.1:40342/metadata/identity/oauth2/token")
+  not local_endpoint("https://example.org/token") and not local_endpoint("http://localhost.example/token")
+  not local_endpoint("http://localhost/token?client_id=x") and not local_endpoint("http://[localhost]/")
 }
 
 positional fn is_arc(j: &Jobs.Job) -> bool {
   if j.variable("IDENTITY_ENDPOINT") != "" and j.variable("IMDS_ENDPOINT") != "" { return true }
   // A program that was started without the variables of the agent still finds the agent.
-  let folder = j.variable("ProgramFiles")
+  let folder = if j.variable("SystemRoot") != "" then "C:\\Program Files" else ""
   let path = if folder != "" then j.room.joined([folder, "\\AzureConnectedMachineAgent\\himds.exe\0"])
       else "/opt/azcmagent/bin/himds\0"
   let file = Surroundings.open_file(path, .reads)
@@ -93,9 +125,10 @@ positional fn is_arc(j: &Jobs.Job) -> bool {
 }
 
 positional fn host_of(j: &Jobs.Job) -> Host {
-  if j.variable("IDENTITY_ENDPOINT") != "" and j.variable("IDENTITY_HEADER") != "" {
+  if j.variable("IDENTITY_ENDPOINT") != "" and Secrets.is_there(Secrets.lying(j.variable("IDENTITY_HEADER"))) {
     return if j.variable("IDENTITY_SERVER_THUMBPRINT") != "" then .service_fabric else .app_service
   }
+  if j.variable("IDENTITY_ENDPOINT") != "" and j.variable("IMDS_ENDPOINT") != "" { return .arc }
   if j.variable("MSI_ENDPOINT") != "" {
     return if j.variable("MSI_SECRET") != "" then .machine_learning else .cloud_shell
   }
@@ -108,7 +141,24 @@ fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   let wanted = &Credentials.want_at(want)[0]
   let grant = &Credentials.grant_at(to)[0]
   let resource = resource_of(wanted.scope)
-  let is_done = match host_of(&j) {
+  if resource == "" or any(for c in resource { c <= ' ' }) {
+    let _ = j.fail(.wrong, ["managed identity: supply one resource scope"])
+    return 0
+  }
+  if wanted.claims != "" {
+    let _ = j.fail(.unsupported, ["managed identity: the metadata endpoint cannot request extra claims"])
+    return 0
+  }
+  let host = host_of(&j)
+  if host == .machine and (j.variable("IDENTITY_HEADER") != "" or j.variable("MSI_SECRET") != "") {
+    let _ = j.fail(.wrong, ["managed identity: a host secret requires its endpoint"])
+    return 0
+  }
+  if j.variable("IDENTITY_ENDPOINT") != "" and host != .arc and host != .app_service and host != .service_fabric {
+    let _ = j.fail(.wrong, ["managed identity: IDENTITY_ENDPOINT needs IDENTITY_HEADER or the Arc IMDS_ENDPOINT"])
+    return 0
+  }
+  let is_done = match host {
     service_fabric { by_service_fabric(&j, &s, resource, &grant) }
     app_service { by_app_service(&j, &s, resource, &grant) }
     machine_learning { by_machine_learning(&j, &s, resource, &grant) }
@@ -141,7 +191,7 @@ positional fn address_of(j: &Jobs.Job, endpoint: [u8], pairs: [[u8]]) -> [u8] {
   return all.used()
 }
 
-positional fn id_name(kind: Kind, resource_name: [u8]) -> [u8] {
+positional fn id_name(kind: Selection, resource_name: [u8]) -> [u8] {
   return match kind {
     system { "" }
     client { "client_id" }
@@ -162,18 +212,22 @@ positional fn send_request(
   pin: [u8],
   response: &HttpRequests.Response,
 ) -> bool {
+  if j.room.short { return j.short() }
+  if any(for h in headers { any(for c in h.value { c < ' ' or c >= 127 }) }) {
+    return j.fail(.wrong, ["managed identity: invalid characters in a host header"])
+  }
   let request = stack(HttpRequests.Request(
     message = Http.Request(
       method = method,
       url = url,
       body = body,
       sends_zero_length = method == "POST",
-      idle_timeout = 30000,
+      idle_timeout = idle_ms,
       connect_timeout = connect_timeout,
       pin = pin,
     ),
     headers = j.room.copy(headers),
-    most = 1 << 20,
+    most = response_bytes,
     tries = tries,
   ))
   return HttpRequests.send(&j, &request, &response)
@@ -184,23 +238,37 @@ positional fn take(j: &Jobs.Job, host: [u8], response: &HttpRequests.Response, t
   let d = stack(JsonTrees.Tree)
   let is_read = d.read_from(response.body, &j.room)
   if response.status != 200 {
-    var code = d.text_of("error")
-    var message = d.text_of("error_description")
-    if message == "" { message = d.text_of("message") }
-    if code == "" { code = d.text(d.member(d.member(0, "error"), "code")) }
-    if message == "" { message = d.text(d.member(d.member(0, "error"), "message")) }
-    return HttpRequests.fail_with_status(&j, &response, j.room.joined(["managed identity of ", host]), code, message)
+    // Only recognized errors can enter a diagnostic. An arbitrary message can echo the header.
+    let error = d.text_of("error")
+    let missing = d.text_of("error_description") == "Identity not found"
+    let code = if missing then "Identity not found"
+        else if error == "invalid_request"
+            or error == "invalid_resource"
+            or error == "unauthorized"
+            or error == "unauthorized_client"
+            or error == "invalid_client" then error
+        else ""
+    return HttpRequests.fail_with_status(
+      &j,
+      &response,
+      j.room.joined(["managed identity of ", host]),
+      code,
+      "check the identity assignment and resource",
+    )
   }
   let token = d.text_of("access_token")
-  if not is_read or token == "" {
+  if not is_read or token == "" or any(for c in token { c <= ' ' or c >= 127 }) {
     return j.fail(.failed, ["managed identity of ", host, ": the answer has no token in it"])
+  }
+  if d.text_of("token_type") != "" and not Texts.is_same_word(a = d.text_of("token_type"), b = "Bearer") {
+    return j.fail(.failed, ["managed identity: expected a Bearer token"])
   }
   let now = j.now()
   var expires: u64 = 0
   if let at = d.amount_of("expires_on") {
     expires = at
   } else if let life = d.amount_of("expires_in") {
-    expires = sat(now + life)
+    expires = now + life else { return j.fail(.failed, ["managed identity: token lifetime overflow"]) }
   } else if let at = Dates.read_rfc3339(text = d.text_of("expires_on")) {
     expires = at
   }
@@ -209,22 +277,25 @@ positional fn take(j: &Jobs.Job, host: [u8], response: &HttpRequests.Response, t
   to.expires = expires
   let life = expires - now
   // The endpoints keep a token for its whole life, and the platform asks to renew a long one halfway.
-  to.refresh_at = if life > 7200 then sat(now + life / 2)
-      else if life > 600 then sat(expires - 300)
-      else sat(now + life / 2)
+  if life > half_life_seconds { to.refresh_at = sat(now + life / 2) }
   return true
 }
 
 // "How to use managed identities for App Service and Azure Functions", which Container Apps have as well.
 positional fn by_app_service(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admissions.Grant) -> bool {
+  let endpoint = j.variable("IDENTITY_ENDPOINT")
+  if not local_endpoint(endpoint) { return j.fail(.wrong, ["App Service: IDENTITY_ENDPOINT must be local HTTP"]) }
   let url = address_of(
     &j,
-    j.variable("IDENTITY_ENDPOINT"),
-    ["api-version", "2019-08-01", "resource", resource, id_name(s.kind, "mi_res_id"), s.id],
+    endpoint,
+    ["api-version", app_version, "resource", resource, id_name(s.kind, "mi_res_id"), s.id],
   )
-  let headers = stack([Http.Header(name = "X-IDENTITY-HEADER", value = j.variable("IDENTITY_HEADER"))])
+  let headers = stack([
+    Http.Header(name = "X-IDENTITY-HEADER", value = Secrets.reveal(Secrets.lying(j.variable("IDENTITY_HEADER"))))
+  ])
   let response = stack(HttpRequests.Response)
-  return send_request(&j, "GET", url, "", headers, 10000, 4, "", &response) and take(&j, "the app", &response, &to)
+  return send_request(&j, "GET", url, "", headers, connect_ms, host_tries, "", &response)
+      and take(&j, "the app", &response, &to)
 }
 
 // The endpoint has a certificate that the cluster made. Its thumbprint is in a variable, and no other one will do.
@@ -237,19 +308,40 @@ positional fn by_service_fabric(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Ad
   }
   let digits = j.room.copy(j.variable("IDENTITY_SERVER_THUMBPRINT"))
   for i in 0..length(digits) { digits[i] = Texts.lowercase(c = digits[i]) }
-  let pin: &[u8] = j.room.zeros(20)
-  let is_secret = Texts.starts_with(text = j.variable("IDENTITY_ENDPOINT"), front = "https:")
-  if is_secret and (length(digits) != 40 or not Texts.read_hex(text = digits, to = &pin)) {
+  let pin: &[u8] = j.room.zeros(thumbprint_bytes)
+  let endpoint = j.variable("IDENTITY_ENDPOINT")
+  let at = stack(Urls.Url)
+  let is_secret = Urls.read(text = endpoint, to = &at)
+      and at.scheme == "https"
+      and not at.is_v6
+      and (at.host == "localhost" or at.host == "127.0.0.1")
+      and not any(for c in endpoint { c == '?' or c == '#' })
+  if not is_secret and not (j.base_of()[0].is_alone and local_endpoint(endpoint)) {
+    return j.fail(.wrong, ["Service Fabric: use the HTTPS endpoint and its certificate thumbprint"])
+  }
+  if is_secret and (length(digits) != 2 * thumbprint_bytes or not Texts.read_hex(text = digits, to = &pin)) {
     return j.fail(.wrong, ["managed identity of Service Fabric: `IDENTITY_SERVER_THUMBPRINT` is no SHA-1 thumbprint"])
   }
   let url = address_of(
     &j,
-    j.variable("IDENTITY_ENDPOINT"),
-    ["api-version", "2020-05-01", "resource", resource, if s.kind == .object then "principalId" else "", s.id],
+    endpoint,
+    ["api-version", fabric_version, "resource", resource, if s.kind == .object then "principalId" else "", s.id],
   )
-  let headers = stack([Http.Header(name = "secret", value = j.variable("IDENTITY_HEADER"))])
+  let headers = stack([
+    Http.Header(name = "secret", value = Secrets.reveal(Secrets.lying(j.variable("IDENTITY_HEADER"))))
+  ])
   let response = stack(HttpRequests.Response)
-  return send_request(&j, "GET", url, "", headers, 10000, 4, pin[0..if is_secret then 20 else 0] else "", &response)
+  return send_request(
+    &j,
+    "GET",
+    url,
+    "",
+    headers,
+    connect_ms,
+    host_tries,
+    pin[0..if is_secret then thumbprint_bytes else 0] else "",
+    &response,
+  )
       and take(&j, "Service Fabric", &response, &to)
 }
 
@@ -257,18 +349,20 @@ positional fn by_machine_learning(j: &Jobs.Job, s: &Setup, resource: [u8], to: &
   if s.kind == .object or s.kind == .resource {
     return j.fail(.wrong, ["managed identity of Machine Learning: it takes a client id alone"])
   }
+  let endpoint = j.variable("MSI_ENDPOINT")
+  if not local_endpoint(endpoint) { return j.fail(.wrong, ["Machine Learning: MSI_ENDPOINT must be local HTTP"]) }
   let id = if s.kind == .client then s.id else j.variable("DEFAULT_IDENTITY_CLIENT_ID")
   let url = address_of(
     &j,
-    j.variable("MSI_ENDPOINT"),
-    ["api-version", "2017-09-01", "resource", resource, if id == "" then "" else "clientid", id],
+    endpoint,
+    ["api-version", ml_version, "resource", resource, if id == "" then "" else "clientid", id],
   )
   let headers = stack([
     Http.Header(name = "Metadata", value = "true"),
-    Http.Header(name = "secret", value = j.variable("MSI_SECRET"))
+    Http.Header(name = "secret", value = Secrets.reveal(Secrets.lying(j.variable("MSI_SECRET"))))
   ])
   let response = stack(HttpRequests.Response)
-  return send_request(&j, "GET", url, "", headers, 10000, 4, "", &response)
+  return send_request(&j, "GET", url, "", headers, connect_ms, host_tries, "", &response)
       and take(&j, "Machine Learning", &response, &to)
 }
 
@@ -276,20 +370,25 @@ positional fn by_cloud_shell(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admis
   if s.kind != .system {
     return j.fail(.wrong, ["managed identity of Cloud Shell: it is the user who signed in there, and no other one"])
   }
+  let endpoint = j.variable("MSI_ENDPOINT")
+  if not local_endpoint(endpoint) { return j.fail(.wrong, ["Cloud Shell: MSI_ENDPOINT must be local HTTP"]) }
   let body = address_of(&j, "", ["resource", resource])
   let headers = stack([
     Http.Header(name = "Metadata", value = "true"),
     Http.Header(name = "Content-Type", value = "application/x-www-form-urlencoded")
   ])
   let response = stack(HttpRequests.Response)
-  return send_request(&j, "POST", j.variable("MSI_ENDPOINT"), body[1..] else "", headers, 10000, 4, "", &response)
+  return send_request(&j, "POST", endpoint, body[1..] else "", headers, connect_ms, host_tries, "", &response)
       and take(&j, "Cloud Shell", &response, &to)
 }
 
 // Whether [path] is a key that the agent of Arc writes: a `.key` in its own folder. Whoever could name another file in the
 // challenge could have it sent to them.
 positional fn is_agent_key(j: &Jobs.Job, path: [u8]) -> bool {
-  let data = j.variable("ProgramData")
+  // This API cannot stat a handle. The installer must protect this directory from writers and links.
+  let data = if j.base_of()[0].is_alone then j.setting("ProgramData")
+      else if j.variable("SystemRoot") != "" then "C:\\ProgramData"
+      else ""
   let folder = if data != "" then j.room.joined([data, "\\AzureConnectedMachineAgent\\Tokens\\"])
       else "/var/opt/azcmagent/tokens/"
   if not Texts.starts_with(text = path, front = folder) or not Texts.ends_with(text = path, end = ".key") {
@@ -297,7 +396,7 @@ positional fn is_agent_key(j: &Jobs.Job, path: [u8]) -> bool {
   }
   let name = path[length(folder)..] else ""
   return length(name) > 4
-      and all(for c in name { c != '/' and c != '\\' and c != ':' and c > ' ' })
+      and all(for c in name { Texts.is_letter(c = c) or Texts.is_digit(c = c) or c == '-' or c == '.' or c == '_' })
       and Texts.find(text = name, part = "..") == none
 }
 
@@ -305,15 +404,19 @@ positional fn is_agent_key(j: &Jobs.Job, path: [u8]) -> bool {
 // administrator or the group of the agent can read, and the second request shows what stands in it.
 positional fn by_arc(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admissions.Grant) -> bool {
   let given = j.variable("IDENTITY_ENDPOINT")
-  let endpoint = if given != "" then given else "http://127.0.0.1:40342/metadata/identity/oauth2/token"
+  let standard = j.room.joined([arc_origin, metadata_path])
+  let endpoint = if j.base_of()[0].is_alone and local_endpoint(given) then given else standard
+  if given != "" and given != endpoint and given != j.room.joined(["http://localhost:40342", metadata_path]) {
+    return j.fail(.wrong, ["Azure Arc: expected the agent on loopback port 40342"])
+  }
   let url = address_of(
     &j,
     endpoint,
-    ["api-version", "2020-06-01", "resource", resource, id_name(s.kind, "msi_res_id"), s.id],
+    ["api-version", arc_version, "resource", resource, id_name(s.kind, "msi_res_id"), s.id],
   )
   let metadata = Http.Header(name = "Metadata", value = "true")
   let response = stack(HttpRequests.Response)
-  if not send_request(&j, "GET", url, "", stack([metadata]), 10000, 4, "", &response) { return false }
+  if not send_request(&j, "GET", url, "", stack([metadata]), connect_ms, host_tries, "", &response) { return false }
   if response.status == 401 {
     let path = j.room.copy(Credentials.challenge(&response, "Basic", "realm"))
     if not is_agent_key(&j, path) {
@@ -322,7 +425,7 @@ positional fn by_arc(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admissions.Gr
         ["managed identity of Azure Arc: the challenge names a file that the agent does not write"],
       )
     }
-    let key = j.file(path, 4096) else {
+    let key = j.file(path, arc_key_bytes) else {
       return j.fail(
         .refused,
         [
@@ -330,8 +433,14 @@ positional fn by_arc(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admissions.Gr
         ],
       )
     }
-    let authorization = Http.Header(name = "Authorization", value = j.room.joined(["Basic ", key]))
-    if not send_request(&j, "GET", url, "", stack([metadata, authorization]), 10000, 4, "", &response) { return false }
+    let proof = Secrets.lying(key)
+    if not Secrets.is_there(proof) or any(for c in key { c <= ' ' or c >= 127 }) {
+      return j.fail(.failed, ["Azure Arc: empty or malformed challenge key"])
+    }
+    let authorization = Http.Header(name = "Authorization", value = j.room.joined(["Basic ", Secrets.reveal(proof)]))
+    if not send_request(&j, "GET", url, "", stack([metadata, authorization]), connect_ms, host_tries, "", &response) {
+      return false
+    }
   }
   if not take(&j, "Azure Arc", &response, &to) { return false }
   if s.kind == .system { return true }
@@ -356,34 +465,52 @@ positional fn by_arc(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admissions.Gr
 // "How to use managed identities on an Azure VM to acquire an access token", with its guidance for errors.
 positional fn by_machine(j: &Jobs.Job, s: &Setup, resource: [u8], is_chained: bool, to: &Admissions.Grant) -> bool {
   let given = j.variable("AZURE_POD_IDENTITY_AUTHORITY_HOST")
-  var base = if given != "" then given else "http://169.254.169.254"
-  while Texts.ends_with(text = base, end = "/") bound greatest(u32) { base = base[0..sat(length(base) - 1)] }
+  let base = if given == "" then imds_origin else given
+  if base != imds_origin and not (j.base_of()[0].is_alone and local_endpoint(base)) {
+    return j.fail(.wrong, ["managed identity: use the link-local IMDS address"])
+  }
   let url = address_of(
     &j,
-    j.room.joined([base, "/metadata/identity/oauth2/token"]),
-    ["api-version", "2018-02-01", "resource", resource, id_name(s.kind, "msi_res_id"), s.id],
+    j.room.joined([base, metadata_path]),
+    ["api-version", imds_version, "resource", resource, id_name(s.kind, "msi_res_id"), s.id],
   )
   let response = stack(HttpRequests.Response)
   if is_chained {
     // Without the header the endpoint says 400 at once. So a machine that has none costs a second, and not the tries of a
     // real request.
-    if not send_request(&j, "GET", url, "", [], 1000, 1, "", &response) {
+    let previous = j.until
+    j.until = sat(Surroundings.now() + u64(j.left(probe_ms)) * 1000000)
+    let answered = send_request(&j, "GET", url, "", [], probe_ms, 1, "", &response)
+    j.until = previous
+    if not answered {
+      if j.why != .late and j.why != .unreachable { return false }
       return j.fail(.unavailable, ["managed identity: no endpoint for identities answers here"])
     }
   }
   let headers = stack([Http.Header(name = "Metadata", value = "true")])
   // 404 and 410 pass as well here: the endpoint is being updated, for 70 seconds at most.
-  for turn in 0..6 {
-    let is_answered = send_request(&j, "GET", url, "", headers, if is_chained then 1000 else 3000, 1, "", &response)
+  for turn in 0..imds_tries {
+    let is_answered = send_request(
+      &j,
+      "GET",
+      url,
+      "",
+      headers,
+      if is_chained then probe_ms else imds_connect_ms,
+      1,
+      "",
+      &response,
+    )
     if not is_answered {
+      if j.is_over() or not HttpRequests.is_retryable(0, j.why) { return false }
       if turn >= 2 or is_chained {
         return j.fail(.unavailable, ["managed identity: no endpoint for identities answers here"])
       }
     } else {
       if response.status == 200 { return take(&j, "the machine", &response, &to) }
       let _ = take(&j, "the machine", &response, &to)
-      if response.status == 400 or response.status == 403 {
-        // No identity was assigned, or a proxy answers in its place.
+      if response.status == 400 and Jobs.code(&j) == "Identity not found" and s.kind == .system {
+        // Only an unassigned default identity can fall through to a developer tool.
         j.why = .unavailable
         return false
       }
@@ -394,9 +521,10 @@ positional fn by_machine(j: &Jobs.Job, s: &Setup, resource: [u8], is_chained: bo
       }
     }
     // Two seconds, then twice as long each time; three seconds to begin with behind a 410.
-    let pause = (if response.status == 410 then 3000u32 else 2000) << turn
-    if turn == 5 or j.left(greatest(u32)) <= pause { break }
-    Surroundings.sleep(pause)
+    let delay = (if response.status == 410 then updating_delay_ms else imds_delay_ms) << turn
+    let pause = HttpRequests.retry_after(&response, j.now()) else u64(delay)
+    if turn + 1 == imds_tries or j.left(greatest(u32)) <= pause { break }
+    Surroundings.sleep(u32(pause))
   }
   return false
 }

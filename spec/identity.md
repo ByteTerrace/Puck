@@ -20,8 +20,8 @@ A [`Credential`](../src/std/net/credentials.puck) is a value with the addresses 
 - A grant is got for one `Want`: scope, origin, region, tenant and claims. It goes to `Want.origin` alone, compared by
   scheme, host and port, on every try. No redirect is followed.
 - All jobs of a base share the kept grants, under the SHA-256 of the name and `key` of the credential and of scope,
-  region and tenant. Claims are not in it, so a grant with new ones takes the place of the refused one, and neither is
-  the origin, which is checked for each request. Grants on behalf of a caller have the token of that caller in it.
+  region, tenant and claims. Explicit claims stay separate. A challenge replaces the refused grant.
+  The origin is checked for each request. Grants on behalf of a caller have the token of that caller in it.
 - From `refresh_at` on one thread gets a new grant, and the others go on with the old one. Where a service names no such
   time it is 5 minutes ahead of the end, or half of a life of 10 minutes or less. If that
   fails, the old one holds, and the next try is 30 seconds later. A kept grant with 30 seconds or less left is not used again. A new one, and a token that the program

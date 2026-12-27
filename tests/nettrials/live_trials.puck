@@ -257,13 +257,9 @@ positional fn machine(r: &TrialRuns.Run, j: &Jobs.Job) {
   let grant = stack(Admissions.Grant)
   let is_system = id == "system"
   let want = stack(Credentials.Want(scope = AzureBlobs.scope))
-  let is_in = ManagedIdentities.user_assigned(
-    &j,
-    &who,
-    if is_system then .system else .client,
-    if is_system then "" else id,
-  )
-      and Credentials.get(&j, &who, &want, &grant)
+  let configured = if is_system then ManagedIdentities.system_assigned(&j, &who)
+      else ManagedIdentities.user_assigned(&j, &who, .client, id)
+  let is_in = configured and Credentials.get(&j, &who, &want, &grant)
   let claims = stack(JsonTrees.Tree)
   let is_own = is_in
       and Jwts.claims(&j, Secrets.reveal(grant.value), &claims)
@@ -280,7 +276,7 @@ positional fn caller(r: &TrialRuns.Run, j: &Jobs.Job) {
   let grant = stack(Admissions.Grant)
   let options = stack(Entra.Options)
   let want = stack(Credentials.Want(scope = j.variable("PUCK_LIVE_SCOPE")))
-  let is_in = AzureChains.app_with_machine(
+  let is_in = AzureChains.app_with_managed_identity(
     &j,
     &app,
     j.variable("PUCK_LIVE_TENANT"),
@@ -288,7 +284,7 @@ positional fn caller(r: &TrialRuns.Run, j: &Jobs.Job) {
     j.variable("PUCK_LIVE_IDENTITY"),
     &options,
   )
-      and Entra.on_behalf_of(&j, &who, &app, j.variable("PUCK_LIVE_CALLER"), &options)
+      and Entra.on_behalf_of(&j, &who, &app, Secrets.lying(j.variable("PUCK_LIVE_CALLER")), &options)
       and Credentials.get(&j, &who, &want, &grant)
   let was = stack(JsonTrees.Tree)
   let now = stack(JsonTrees.Tree)

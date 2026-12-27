@@ -235,7 +235,22 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
     let _ = Stands.refuse_grant(&t, 400, "invalid_request", "the body is no form")
     return
   }
-  if Texts.find(text = claims, part = "nbf") != none { Stands.tally(&t, "claims answered") }
+  if Texts.find(text = claims, part = "nbf") != none {
+    let requested = stack(JsonTrees.Tree)
+    if not requested.read_from(claims, &j.room)
+        or requested.text(requested.find(0, "/access_token/xms_cc/values/0")) != "cp1" {
+      let _ = Stands.refuse_grant(&t, 400, "invalid_request", "missing cp1 in the claims object")
+      return
+    }
+    Stands.tally(&t, "claims answered")
+  }
+  // A proofless client_credentials request gets HTTP 401 without a WWW-Authenticate challenge.
+  if kind == "client_credentials"
+      and Stands.field(&t, "client_secret") == ""
+      and Stands.field(&t, "client_assertion") == "" {
+    let _ = Stands.refuse_grant(&t, 401, "invalid_client", "AADSTS7000216: A client proof is required.")
+    return
+  }
   let has_proof = prove(&t, whose) else { return }
   let life: u64 = if whose == other_tenant then 600 else 86400
   if kind == "client_credentials" {
@@ -304,6 +319,10 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
     }
     if own[0].polls < 2 {
       own[0].polls = min(own[0].polls + 1, 2)
+      if own[0].polls == 1 {
+        let _ = Stands.refuse_grant(&t, 400, "slow_down", "wait five seconds more")
+        return
+      }
       let _ = Stands.refuse_grant(&t, 400, "authorization_pending", "AADSTS70016: The user has not signed in yet.")
       return
     }
@@ -345,7 +364,7 @@ positional fn begin_device(t: &Stands.Talk) {
     "application/json",
     j.room.joined([
       "{\"device_code\":\"", code,
-      "\",\"user_code\":\"MADEUP\",\"verification_uri\":\"https://example.com/device\",\"expires_in\":900,\"interval\":1,\"message\":\"(trial) Open https://example.com/device and type MADEUP\"}"
+      "\",\"user_code\":\"MADEUP\",\"verification_uri\":\"https://login.microsoft.com/device\",\"expires_in\":900,\"interval\":1,\"message\":\"(trial) Open https://login.microsoft.com/device and type MADEUP\"}"
     ]),
   )
 }
@@ -421,6 +440,7 @@ positional fn authorize(t: &Stands.Talk) {
 
 /// Answers what goes to the endpoints of the hosts of Azure. Returns `false` if it is none of them.
 export positional fn host(t: &Stands.Talk) -> bool {
+  // Container Instances responds 400 without Metadata. With the header both expiry fields are strings.
   let is_marked = Stands.header(&t, "Metadata") == "true"
   if t.path == "/metadata/identity/oauth2/token" {
     if not is_marked {

@@ -29,6 +29,7 @@ export struct Held {
   is_there: bool = false
   is_asked: bool = false     /// Whether a thread is getting a new one. The others take the old one, or wait.
   lasts: bool = false        /// Whether it goes into the file that lasts longer than the program.
+  owner: u64 = 0             /// Credential settings of a memory-only sign-in, for scoped removal.
   not_before: u64 = 0        /// When to try again, if getting a new one failed while the old one still holds.
 }
 

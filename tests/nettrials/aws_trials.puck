@@ -399,9 +399,9 @@ positional fn federations(r: &TrialRuns.Run) {
   let app = stack(Entra.App)
   let source = stack(Credentials.Credential)
   let who = stack(Credentials.Credential)
-  Entra.app_with_secret(&j, &app, EntraStand.tenant, EntraStand.app, EntraStand.app_secret)
+  Entra.app_with_secret(&j, &app, EntraStand.tenant, EntraStand.app, Secrets.lying(EntraStand.app_secret))
   let nothing = stack(AwsCredentials.Options)
-  let is_there = Entra.application(&j, &source, &app, &stack(Entra.Options))
+  let is_there = Entra.client_credentials(&j, &source, &app, &stack(Entra.Options))
       and AwsCredentials.web_identity(
         &j,
         &who,
@@ -421,8 +421,14 @@ positional fn federations(r: &TrialRuns.Run) {
   var is_back = AwsCredentials.keys(&j, &user, CloudStand.key_id, CloudStand.key_secret, "")
       and AwsCredentials.identity_token(&j, &token, &user, "api://AzureADTokenExchange", &nothing)
   if is_back {
-    Entra.app_with_source(&app, EntraStand.tenant, EntraStand.app, &token, AzureChains.exchange_scope(""))
-    is_back = Entra.application(&j, &who, &app, &stack(Entra.Options))
+    Entra.app_with_federated_credential(
+      &app,
+      EntraStand.tenant,
+      EntraStand.app,
+      &token,
+      AzureChains.token_exchange_scope(""),
+    )
+    is_back = Entra.client_credentials(&j, &who, &app, &stack(Entra.Options))
         and AzureBlobs.open(&j, &back, place, "from-the-other", &who)
         and Storage.make(&j, &back)
         and Storage.put(&j, &back, "a", "a", &stack(Storage.How), &stack(Storage.Thing))
