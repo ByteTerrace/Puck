@@ -216,6 +216,40 @@ example {
   own.report.wrong.what == .tape and own.ship.fuel == ship.fuel
 }
 
+// Recover at the last address of a full tape, long after the shared
+// valve ran dry. A disconnected port mid-command must not advance it.
+example {
+  let own = stack(State)
+  let commands = stack([u8; Orbit.duration])
+  let ship = stack(Orbit.Ship)
+  var issued: u64 = 0
+  for i in 0..Orbit.duration {
+    commands[i] = 5
+    wrap(issued += Orbit.entry(index = i, command = 5))
+    ship.move(command = 5)
+    if i == 0 {
+      tick(own = &own, beat = Orbit.Beat(era = 1, age = 1, ship = ship, issued = issued), tape = commands)
+      tick(own = &own, tape = commands)
+      tick(own = &own, beat = Orbit.Beat(era = 1, age = 1, ship = ship, issued = issued))
+      own.part == 1 and own.ship.fuel == Orbit.tank - 1
+    }
+  }
+  let posted = Orbit.Beat(era = 1, age = Orbit.duration, ship = ship, issued = issued)
+  for _ in 0..Orbit.duration / hurry + 2 { tick(own = &own, beat = posted, tape = commands) }
+  own.flown == Orbit.duration and own.ship.fuel == 0 and own.report.checks == 1 and own.faults == 0
+  own.ship.y.v += from_raw(1)
+  tick(own = &own, beat = posted, tape = commands)
+  own.report.wrong.what == .velocity and own.report.wrong.number == 1
+}
+
+example {
+  let own = stack(State)
+  let commands = stack([u8; Orbit.duration])
+  own.ship.x.v = greatest(fixed64)
+  tick(own = &own, beat = Orbit.Beat(age = 1), tape = commands)
+  own.report.wrong.what == .overflow
+}
+
 world twin {
   rate 240
   port beat from moon.beat

@@ -144,6 +144,14 @@ fn advance(own: &State, command: u8) {
   }
   let ship = own.run.ship
   let previous = count(for b in own.tape[0..i] where b != 0)
+  // Diagnose a dry start before the missed thrust can masquerade as bad gravity.
+  own.wrong.compare(
+    what = .fuel,
+    at = own.clock,
+    number = i,
+    expected = Orbit.tank - min(Orbit.tank, previous),
+    got = before.fuel,
+  )
   let burning = previous < Orbit.tank
   let bits: u8 = if burning then own.tape[i] else 0
   let x: i64 = (if bits & 2 != 0 then 3653 else 0) - (if bits & 1 != 0 then 3653 else 0)
@@ -354,7 +362,7 @@ example {
   dry.launch(_who = 0, course = .manual)
   dry.run.ship.fuel = 5
   dry.advance(command = 4)
-  dry.wrong.what == .fuel and dry.wrong.expected == Orbit.tank - 1 and dry.wrong.got == 4
+  dry.wrong.what == .fuel and dry.wrong.expected == Orbit.tank and dry.wrong.got == 5
 
   // A flight that burned is no free fall, and does not come down after 600 ticks.
   let late = stack(State)
@@ -425,6 +433,18 @@ example {
       own.totals.missed == 1 and Orbit.approach(ship = own.run.ship, age = own.run.age) == .fast
     }
   }
+}
+
+example {
+  let own = stack(State)
+  own.launch(_who = 0, course = .manual)
+  own.run.ship.x.p += from_raw(1)
+  own.advance(command = 0)
+  own.wrong.what == .position and own.wrong.got - own.wrong.expected == 7200
+  let dry = stack(State)
+  dry.run.ship.fuel = 0
+  dry.advance(command = 5)
+  dry.wrong.what == .fuel and dry.run.command == 0 and dry.run.ship.y.v == -27
 }
 
 world moon {
