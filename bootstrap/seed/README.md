@@ -24,8 +24,5 @@ one takes its place. Any `puckc` that runs from the old one goes on with it, and
 takes it away. One that starts itself again, as `check --each` does, finds the new one:
 that run fails and says so.
 
-A seed with no `puckc-tools` has one program, the old checker, and its `seed` makes no second one. Link
-[src/puckc](../../src/puckc/README.md) with it and run `seed` of the program that this gives.
-
 A new form of the language needs two seeds: one that takes it, and after that one
 whose own sources use it. To recover, restore the seed of a known good revision.
