@@ -18,6 +18,7 @@ import Glyphs
 import GamepadModels
 import Texts
 import TextInput
+import Utf8
 
 input players: [PlayerDevices.State?; 4]
 input words: TextInput.Text
@@ -66,6 +67,7 @@ export state {
   letters: Glyphs.Letters
   typed_count: u32 in 0..=64 = 0
   typed: [u8; 64]
+  sample_full: bool = false
   parting: [u8; 8192]
 }
 
@@ -102,13 +104,37 @@ tick {
   // Both small buttons of a gamepad for a second end it too.
   leaving = if ends then min(leaving + 1, leave_after) else 0
   if leaving == leave_after { over = true }
-  for c in TextInput.typed(text = words) {
-    if typed_count < 64 {
-      typed[typed_count] = c
-      typed_count += 1
+  let bytes = TextInput.typed(text = words)
+  var at: u32 = 0
+  for i in 0..length(bytes) {
+    if at >= length(bytes) or sample_full { break }
+    let one = Utf8.decode(bytes = bytes, at = at)
+    if not one.valid or one.length > 64 - typed_count {
+      sample_full = true
+      break
+    }
+    for j in 0..min(one.length, 4) {
+      if at < length(bytes) and typed_count < 64 {
+        typed[typed_count] = bytes[at]
+        typed_count += 1
+        sat(at += 1)
+      }
     }
   }
   if over { tell(own = &state) }
+}
+
+example {
+  let own = stack(State)
+  let text = stack(TextInput.Text)
+  for i in 0..63 { text.type('a') }
+  let seats = stack([PlayerDevices.State?; 4])
+  own.writing.on = true
+  tick(own = &own, players = seats, words = &text)
+  text.typed_count = 0
+  text.type(0x1F41F)
+  tick(own = &own, players = seats, words = &text)
+  own.typed_count == 63 and Utf8.valid(bytes = own.typed[0..own.typed_count])
 }
 
 fn take(s: &Seen, devices: PlayerDevices.State) {
@@ -247,6 +273,7 @@ fn tell(own: &State) {
   if own.typed_count != 0 {
     w.write("written: ")
     w.write(own.typed[0..own.typed_count])
+    if own.sample_full { w.write("...") }
     w.write("\n")
   }
 }
