@@ -135,7 +135,10 @@ export fn again(s: &State, who: asker in 0..2, seed: u32) {
 begin { state.again(who = 0, seed = next_random(sea)) }
 export fn crowd(s: &State, who: asker in 0..2, n: u32 in 1..=limit) {
   let prior = s.living
+  if prior == n { return }
   s.living = n
+  s.even = 0
+  s.best = 0
   s.fill(start = prior)
 }
 export fn drill(s: &State, who: asker in 0..2, ranges: u32 in 0..=64, length: u32 in 1..=limit) {
@@ -490,7 +493,7 @@ fn step(s: &State, stick: fixed64x2 in -1..=1, whom: u32 in 0..=3) {
   sample.busiest = peak
   wrap(s.age += 1)
   s.recent.add(tick = s.age, entry = sample)
-  let is_even = min(sample.coral, min(sample.mint, sample.blue)) >= max(1, s.living / 5)
+  let is_even = min(sample.coral, min(sample.mint, sample.blue)) >= (s.living + 4) / 5
   s.even = if is_even then sat(s.even + 1) else 0
   s.best = max(s.best, s.even)
   s.record(r = reports[0])
@@ -876,6 +879,23 @@ example {
   not disordered(next, 0, next, 1)
   disordered(next, 1, next, 0)
   disordered(next, 1, next, 1)
+}
+
+// With three founders each colour has its fifth. With six motes a single blue falls short.
+example {
+  let s = stack(State)
+  s.crowd(who = 0, n = 3)
+  s.step(stick = (0, 0), whom = 3)
+  s.best == 1 and s.even == 1
+  s.crowd(who = 0, n = 6)
+  s.kind[5] = 0
+  s.step(stick = (0, 0), whom = 3)
+  s.even == 0 and s.best == 0
+  s.kind[2] = 0
+  s.gather(who = 0)
+  s.step(stick = (0, 0), whom = 3)
+  let last = s.before(who = 0, tick = 3) else { return false }
+  last.blue == 0 and s.even == 0
 }
 
 // Exactly the last 256 tick numbers, even over the end of u32.
