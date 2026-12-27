@@ -24,6 +24,8 @@ random sea
 
 /// How many panes there can be, and strokes that are drawn at a time: twelve touches of four players, and the cursor.
 export const panes_most: u32 = 4096
+/// How many lines the dial can draw in one tick.
+export const strokes_most: u32 = 1024
 const tracks_most: u32 = 4 * PlayerDevices.touches_most + 1
 const cursor_track: u32 = tracks_most - 1
 /// How many ticks the histories go back.
@@ -98,7 +100,7 @@ export state {
   settles: u32 in 0..=120 = 0                      /// For how many ticks the panes still move.
   quiet: u32 = 0                                   /// For how many ticks nobody has played.
   storm_panes: u32 in 0..=panes_most = 0
-  storm_strokes: u32 in 0..=64 = 0
+  storm_strokes: u32 in 0..=strokes_most = 0
   is_held: bool = false
   probe: i32x2 in -Glass.half..=Glass.half = i32x2(0)
   audited: u32 = 0                                 /// The pane that this tick counted anew.
@@ -142,7 +144,7 @@ tick {
       state.cut_all(from = line.from, to = line.to)
     }
   } else if quiet > 300 and phase == .cutting and ticks % 45 == 0 {
-    let line = across(one = random_at(sea, 200), two = random_at(sea, 201))
+    let line = across(one = random_at(sea, 2 * strokes_most), two = random_at(sea, 2 * strokes_most + 1))
     state.cut_all(from = line.from, to = line.to)
   }
   if storm_strokes == 0 { state.go_on() }
@@ -406,7 +408,12 @@ const askers: u32 = 4
 
 /// Turns the dial: up to [panes] panes, with [strokes] lines across them in each tick. Once there are so many, a new
 /// sheet begins. With no strokes the game goes on.
-export fn storm(own: &State, who: asker in 0..askers, panes: u32 in 0..=panes_most, strokes: u32 in 0..=64) -> bool {
+export fn storm(
+  own: &State,
+  who: asker in 0..askers,
+  panes: u32 in 0..=panes_most,
+  strokes: u32 in 0..=strokes_most,
+) -> bool {
   own.storm_panes = panes
   own.storm_strokes = strokes
   own.renew()
