@@ -63,7 +63,10 @@ fn command(start: ptr) -> u32 {
   if is_wanted(all, "loss") { try_loss(&m, &b) }
   if any(for one in all where one.text == "--window") {
     try_pictures(&m, &b)
+    try_early_picture(&m, &b)
     try_results(&m, &b)
+    try_shader(&m, &b, "short", "ShortSteps", 36)
+    try_shader(&m, &b, "long", "LongSteps", 33)
   }
   Shell.say(m.room.joined([m.room.decimal(b.wrong), " wrong\n"]))
   return if b.wrong == 0 then 0 else 1
@@ -331,6 +334,16 @@ positional fn counted(m: &Shell.Shell, b: &Bench, name: [u8], ticks: [u8], out: 
 positional fn try_rows(m: &Shell.Shell, b: &Bench) {
   let guests = counted(&m, &b, "guests", "3000", "guests", "--fresh\0")
   expect(&m, &b, "rows: a guest waits at two functions of a house", has(guests, "Street.done = 12"), guests)
+  let whole = behind(counted(&m, &b, "fall", "100", "fall", "--fresh\0"), "falls tick 100, state ")
+  let failed = behind(counted(&m, &b, "fall", "130", "fall", "--fresh\0"), "falls tick 100, state ")
+  let is_back = whole != "" and whole == failed
+  expect(
+    &m,
+    &b,
+    "rows: a world that fails has the state of its last tick",
+    is_back,
+    m.room.joined([whole, " ", failed]),
+  )
   try_halves(&m, &b, "rooms", "bank", stack(["1000", "500"]), "rows: the same whether a room is put away or rests")
   try_halves(&m, &b, "crowd", "fair", stack(["60", "30"]), "rows: the clock does not say who finds room")
 }
@@ -657,6 +670,38 @@ positional fn try_pictures(m: &Shell.Shell, b: &Bench) {
   expect(&m, &b, "a picture: the same tick shows the same", names[0] != "" and names[0] == names[1], names[1])
 }
 
+// A world that tests depth and shows the same in each tick.
+const steady: [u8] = """
+module Steady
+state { red: u32 = 1 }
+pass draw: graphics(screen, depth, clear = (1, 0, 0, 1)) {
+  vertex(i: vertex_index) -> position { (0, 0, 0, 1) }
+  fragment -> color0 { (float32(shown(red)), 0, 0, 1) }
+  draw 3
+}
+world steady { rate 60 Steady() budget { cpu 64 KiB, gpu 1 MiB } }
+"""
+
+// A picture that is asked for before the first frame is the same as a later one. Nobody knows yet then whether the world
+// needs a depth image, and a picture without one was black.
+positional fn try_early_picture(m: &Shell.Shell, b: &Bench) {
+  let path = m.room.joined([b.folder, "/steady.puck"])
+  let is_written = m.write(path, steady, false)
+  let t = stack(Talk)
+  let _ = client(&m, &b, &t)
+  let run = call(&m, &t, "start", m.room.joined(["\"path\":\"", path, "\",\"window\":true"]))
+  let names = stack([[u8]; 2])
+  for k in 0..2 {
+    if k == 1 { let _ = lines(&m, &t, "wait 60") }
+    let all = ask(&m, &t, "tools/call", "{\"name\":\"capture\",\"arguments\":{}}")
+    let file = member(all, "/result/structuredContent/lines/0/value/file")
+    names[k] = file[sat(length(file) - 14)..]
+  }
+  let said = m.room.joined([run, names[0], " ", names[1]])
+  expect(&m, &b, "a picture before the first frame", is_written and names[0] != "" and names[0] == names[1], said)
+  let _ = close(&t)
+}
+
 // A world of three compute passes, one of them too large to be told, with a graphics pass between them. Its tick counts
 // from 7 on, so the passes give for tick 40 what `try_results` asks for.
 const telling: [u8] = """
@@ -691,5 +736,31 @@ positional fn try_results(m: &Shell.Shell, b: &Bench) {
   expect(&m, &b, "results: a world for them", is_written, path)
   expect(&m, &b, "results: what small compute passes gave on the card", has(results, few) and has(results, one), said)
   expect(&m, &b, "results: a large one says why it is not told", has(results, big), said)
+  let _ = close(&t)
+}
+
+// The card comes to the same as the tick in each step of `tests/shadertrials/<folder>`, whose module is [module].
+positional fn try_shader(m: &Shell.Shell, b: &Bench, folder: [u8], module: [u8], steps: u32 in 0..=256) {
+  let t = stack(Talk)
+  let _ = client(&m, &b, &t)
+  let path = m.room.joined(["\"path\":\"tests/shadertrials/", folder, "\",\"window\":true,\"paused\":true"])
+  let run = call(&m, &t, "start", path)
+  let _ = lines(&m, &t, "resume")
+  let all = ask(&m, &t, "tools/call", "{\"name\":\"capture\",\"arguments\":{\"tick\":120}}")
+  let results = member(all, "/result/structuredContent/lines/0/value/results")
+  // How many of 96 pairs differ, and the first of them.
+  let right = stack(Lists.List(u8))
+  for k in 0..steps { m.room.push_all(&right, if k == 0 then "0,96" else ",0,96") }
+  let told = m.room.joined([
+    "{\"pass\":\"",
+    module,
+    ".told\",\"elements\":",
+    m.room.decimal(steps),
+    ",\"words\":2,\"values\":[",
+    right.used(),
+    "]"
+  ])
+  let name = m.room.joined(["steps: a shader and a tick come to the same in the ", folder, " ones"])
+  expect(&m, &b, name, has(results, told), if results == "" then m.room.joined([run, all]) else results)
   let _ = close(&t)
 }

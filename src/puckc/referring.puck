@@ -116,7 +116,7 @@ positional fn folder_for(room: &Supplies.Supply, folder: [u8]) -> [u8] {
   let first = folder[0] else { return folder }
   if first == '/' { return folder[1..] }
   let rest = folder[2..] else ""
-  return room.joined([folder[0..1], rest])
+  return room.joined([folder[0..1], if rest == "/" then "" else rest])
 }
 
 example {
@@ -125,7 +125,7 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   folder_for(&room, "src/std") == "src/std" and folder_for(&room, "") == ""
-  folder_for(&room, "D:/a/b") == "D/a/b" and folder_for(&room, "D:") == "D" and folder_for(&room, "/a/b") == "a/b"
+  folder_for(&room, "D:/a/b") == "D/a/b" and folder_for(&room, "D:/") == "D" and folder_for(&room, "/a/b") == "a/b"
 }
 
 positional fn tree_of(a: &Answers.Answer, page: u32) -> &[Grammar.Tree] where length(result) == 1 {

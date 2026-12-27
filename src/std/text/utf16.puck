@@ -211,3 +211,91 @@ property(a: u32 in 0..length(edges), b: u32 in 0..length(edges), c: u32 in 0..le
   let back = from_utf8(text = text, to = stack([u16; length(units)])) else { return false }
   back == units
 }
+
+// ---- Names of files
+
+/// Does [from_utf8] for the name of a file, which on Windows can have half a pair in it. Such a half stands in [text]
+/// as three bytes, as UTF-8 would have them if it were a scalar ([WTF-8](https://wtf-8.codeberg.page/)). Two of them
+/// that make a pair are refused, since the pair has a form of its own and each name has one text. This is for names on
+/// the way from a system and back to it, and for no text that goes elsewhere.
+export fn from_name(text: [u8], to: &[u16]) -> [u16]? {
+  if let units = from_utf8(text = text, to = &to) { return units }
+  var at: u64 = 0
+  var n: u64 = 0
+  var was_half = false      // Whether the last unit is a first half alone.
+  while at < length(text) bound Views.most {
+    if let half = half_at(text = text, at = at) {
+      if was_half and half >= seconds { return none }
+      to[n] = half else { return none }
+      n += 1
+      at += 3
+      was_half = half < seconds
+      continue
+    }
+    was_half = false
+    let one = Utf8.decode(bytes = text, at = at)
+    if not one.valid { return none }
+    let units = from_utf8(text = text[at..at + one.length] else "", to = &to[n..] else []) else { return none }
+    sat(n += length(units))
+    at += one.length
+  }
+  return to[0..n] else none
+}
+
+// The half of a pair that three bytes of [text] at [at] stand for.
+fn half_at(text: [u8], at: u64) -> u16 in firsts..seconds_end? {
+  let three = text[at..at + 3] else { return none }
+  if three[0] != 0xED or three[1] < 0xA0 or three[1] > 0xBF or three[2] < 0x80 or three[2] > 0xBF { return none }
+  return u16(firsts + (u32(three[1] & 0x1F) << 6) + (three[2] & 0x3F))
+}
+
+/// Does [to_utf8] for the name of a file, with the three bytes for half a pair that [from_name] reads. So each name
+/// that Windows gives can be written, and names that file again.
+export fn to_name(units: [u16], to: &[u8]) -> [u8]? {
+  var n: u64 = 0
+  var at: u64 = 0
+  while at < length(units) bound Views.most {
+    var scalar: u32 = units[at]
+    at += 1
+    let low = units[at] else 0
+    if scalar >= firsts and scalar < seconds and low >= seconds and low < seconds_end {
+      scalar = joined(high = scalar, low = low)
+      at += 1
+    }
+    let one = Utf8.encode(scalar = scalar)
+    let there = &to[n..n + one.length] else { return none }
+    for i in 0..one.length { there[i] = one.byte(i) }
+    n += one.length
+  }
+  return to[0..n] else none
+}
+
+const lone_half: [u8] = [0xED, 0xA0, 0xBD]
+
+example {
+  let to = stack([u8; 16])
+  let units = stack([u16; 8])
+  to_name(units = [0xD83D], to = to) == lone_half and to_name(units = [0xDE00, 0xD83D], to = to) != none
+  to_name(units = some, to = to) == some_text and from_name(text = some_text, to = units) == some
+  from_name(text = [0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80], to = units) == none      // a pair in two halves
+  from_name(text = [0xED, 0xA0], to = units) == none and from_name(text = [0xFF], to = units) == none
+}
+
+// Any units make a name, and come back from it.
+property(a: u32 in 0..length(edges), b: u32 in 0..length(edges), c: u32 in 0..length(edges)) {
+  let units = stack([edges[a], edges[b], edges[c]])
+  let text = to_name(units = units, to = stack([u8; 9])) else { return false }
+  let back = from_name(text = text, to = stack([u16; 3])) else { return false }
+  back == units
+}
+
+// No two texts name one file: what is read at all is what the units are written as.
+property(drawn: [u8; 6], halves: bool) {
+  let text = stack([u8; 6])
+  for i in 0..6 {
+    let c = drawn[i]
+    text[i] = if not halves then c else if i % 3 == 0 then 0xED else 0x80 | (c & 0x3F)
+  }
+  let units = from_name(text = text, to = stack([u16; 6])) else { return true }
+  to_name(units = units, to = stack([u8; 18])) == text
+}

@@ -150,12 +150,14 @@ positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts
     if not w.fits(shape) {
       return breaks(&told, &w, "known instructions", "It has another number of operands.")
     }
-    // Every id lies below the number in the head, and a variable that is named stands in the entry point.
+    // Every id lies between 0 and the number in the head, and a variable that is named stands in the entry point.
     for k in 0..length(w.operands) bound greatest(u32) {
       let letter = shape[min(k, max(length(shape), 1) - 1)] else { break }
       if letter == 's' or letter == 'l' or letter == 'L' { break }
       let id = w.operands[k] else { break }
-      if id >= ids { return breaks(&told, &w, "known instructions", "It names an id beyond the number in the head.") }
+      if id == 0 or id >= ids {
+        return breaks(&told, &w, "known instructions", "It names no id, or one beyond the number in the head.")
+      }
       let known = fact(facts, id).known
       if known.has(.global) and not known.has(.listed) and w.number != u16(Spirv.Code.variable) {
         return breaks(&told, &w, "whole interface", "The entry point does not name the variable that it uses.")

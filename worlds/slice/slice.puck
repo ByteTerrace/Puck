@@ -1117,7 +1117,7 @@ pass laid_over: graphics(screen, blend = over) {
     }
     if looks & 4 == 0 { return ((2, 2, 0, 1), (0, 0, 0, 0)) }
     let nth = u32(n) % 256
-    let tick_at = (latest(ticks) + 1 + nth) % 256
+    let tick_at = wrap(latest(ticks) + 1 + nth) % 256
     let x = -0.95 + (float32(nth) + at.x) * 1.9 / 256
     if n < 256 {
       let most = float32(max(max(latest(storm_panes), latest(shares)), 2))

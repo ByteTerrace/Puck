@@ -303,7 +303,7 @@ positional fn list(m: &Shell.Shell, w: &Work) -> [u8] {
     if Consoling.reach(&m, &p) == "" {
       let standings = stack(Lists.List(Consoles.Standing))
       let worlds = stack(Lists.List(Told))
-      if Consoling.standings(&m, &p, &standings) {
+      if Consoling.standings(&m, &p, &standings) == "" {
         for one in standings.used() {
           m.room.push(
             &worlds,
@@ -692,7 +692,7 @@ positional fn is_ready(m: &Shell.Shell, r: &Run) -> bool {
     let p = &view_from_pointer(&[Consoling.Place], at, 1)[0]
     let worlds = stack(Lists.List(Consoles.Standing))
     // The console opens before the worlds are there.
-    if Consoling.reach(&m, &p) == "" and Consoling.standings(&m, &p, &worlds) and worlds.count != 0 {
+    if Consoling.reach(&m, &p) == "" and Consoling.standings(&m, &p, &worlds) == "" and worlds.count != 0 {
       r.place = at
       r.root = p.root
       r.number = p.node.process
@@ -811,7 +811,8 @@ positional fn look_at_start(m: &Shell.Shell, w: &Work, c: &Call) {
     all.run = r.number
     let worlds = stack(Lists.List(Consoles.Standing))
     let told = stack(Lists.List(Told))
-    if r.place != null and Consoling.standings(&m, &view_from_pointer(&[Consoling.Place], r.place, 1)[0], &worlds) {
+    if r.place != null
+        and Consoling.standings(&m, &view_from_pointer(&[Consoling.Place], r.place, 1)[0], &worlds) == "" {
       for one in worlds.used() {
         m.room.push(
           &told,

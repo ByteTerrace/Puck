@@ -48,6 +48,7 @@ import Reached
 import Rules
 import SessionCache
 import Sessions
+import ShaderLinks
 import Shaders
 import Shell
 import SourceDigests
@@ -167,6 +168,7 @@ export struct Build {
   /// The address of the [CodeMaps.Asked] that wants to know what is where in some images, or null. These are made
   /// again, also if they were kept.
   asked: ptr
+  shader_math: u64     // Where the [ShaderLinks.Library] lies that shaders take from, once the first one is made.
 }
 
 positional fn shell_of(b: &Build) -> &[Shell.Shell] where length(result) == 1 {
@@ -196,6 +198,8 @@ export positional fn open(b: &Build, m: &Shell.Shell, out: [u8], folder: [u8]) -
 /// Gives back what [open] took. The files stay.
 export positional fn close(b: &Build) {
   b.drop_open()
+  ShaderLinks.close(b.shader_math)
+  b.shader_math = 0
   b.cache.close()
   b.arena.close()
 }
@@ -1128,17 +1132,30 @@ positional fn shader(
     return was
   }
   wrap(b.counts.shaders += 1)
-  if s.linked(at, &own.module, false, name) == 0 {
+  let marks = s.merge.marks
+  s.merge.marks = true
+  let count = s.linked(at, &own.module, false, name)
+  s.merge.marks = marks
+  if count == 0 {
     b.say("there is no stage `", name, "`")
     return none
   }
   let told = stack(Texts.Writer(to = stack([u8; 1024])))
+  if b.shader_math == 0 { b.shader_math = ShaderLinks.open(&shell_of(&b)[0].system, &told) }
+  let is_linked = b.shader_math != 0 and ShaderLinks.library_at(b.shader_math)[0].link(&s.merge)
+  if not is_linked {
+    if told.written() == "" { told.write("There is no memory for the shader.") }
+    b.say(name, ": ", told.shortened())
+    return none
+  }
   let source = &s.code.room.from
   let m = &s.merge.to
+  let spot = stack(Shaders.Spot)
   if Verifier.verify(of = &m, told = &told, from = &source) {
     let is_web = b.system == .web
-    let bytes: [u8] = if is_web then (Shaders.write_text(of = &m, entry = name, from = &source, told = &told) else "")
-        else words_of(Shaders.write(of = &m, entry = name, from = &source, told = &told) else [])
+    let bytes: [u8] = if is_web
+        then (Shaders.write_text(of = &m, entry = name, from = &source, told = &told, at = &spot) else "")
+        else words_of(Shaders.write(of = &m, entry = name, from = &source, told = &told, at = &spot) else [])
     if bytes != "" {
       let digest = b.put(bytes)
       if not is_named(objects.used(), digest) { b.room.push(&objects, digest) }
@@ -1147,8 +1164,19 @@ positional fn shader(
       return digest
     }
   }
-  b.say(name, ": ", told.shortened())
+  if told.written() == "" { told.write("There is no memory for the shader.") }
+  b.say(b.place_of(&s, spot.mark), b.room.joined([name, ": "]), told.shortened())
   return none
+}
+
+// Where the statement stands that the step of [Sessions.Session.merge] with the mark [mark] is of, as `shop.puck:12:3: `, or
+// nothing for a mark of none.
+positional fn place_of(b: &Build, s: &Sessions.Session, mark: u32) -> [u8] {
+  let from = s.merge.origins.get((s.merge.to.marks.get(mark) else Pir.Mark()).step) else Merged.Origin()
+  let source = s.sources.get((s.parts.get(from.module) else Sessions.Part()).source) else Sessions.Source()
+  if from.mark == 0 or source.text == "" { return "" }
+  let spot = Texts.position(source.text, Priced.byte_of(&s, mark, false))
+  return b.room.joined([source.path, ":", b.room.decimal(spot.line), ":", b.room.decimal(spot.column), ": "])
 }
 
 // ---- A world
