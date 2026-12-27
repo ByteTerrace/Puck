@@ -75,6 +75,7 @@ fn bump(own: &State) {
   own.say(what = .bumped, kind = .head)
 }
 
+const rolls_aside: fixed64 = 0.15        // metres in a tick
 // What the end meets that goes ahead now: the side of the train, or a sleeper.
 fn meet(own: &State) {
   let train = &own.train
@@ -100,7 +101,13 @@ fn meet(own: &State) {
   for i in 0..Land.sleepers_most {
     if own.land.sleepers[i].is_awake { continue }
     let off = own.land.sleepers[i].at - nose
-    if abs(off.x) < 20 and abs(off.y) < 20 and Flat.long(off) < 13 and Flat.dot(off, out) > 0 { own.bump() return }
+    if abs(off.x) < 20 and abs(off.y) < 20 and Flat.long(off) < 13 and Flat.dot(off, out) > 0 {
+      // It rolls aside in its sleep, so nobody is held up for long.
+      let side: fixed64 = if Flat.dot(off, Flat.right(out)) < 0 then -1 else 1
+      own.land.sleepers[i].at = own.land.sleepers[i].at + (Flat.right(out) * side + out * 0.3) * rolls_aside
+      own.bump()
+      return
+    }
   }
 }
 
@@ -136,7 +143,7 @@ fn film(own: &State, stick: fixed64x2 in -1..=1) { Camera.film(&own.camera, &own
 // Whether a hint is good for something now.
 // Whether the nearest sleeper is a deep one that hears the train, and that has all of its phrase.
 positional fn is_strum_due(own: &State) -> bool {
-  let one = &own.land.sleepers[min(own.land.nearest else 0, Land.sleepers_most - 1)]
+  let one = &own.land.sleepers[min(own.land.sought else 0, Land.sleepers_most - 1)]
   return one.is_deep and one.is_near and own.land.fit == one.count
 }
 positional fn is_apt(own: &State, hint: Hint) -> bool {
@@ -328,6 +335,7 @@ fn sound_out(own: &State) {
   if let which = Land.listen(&own.land, &own.train, c, own.tune.is_strum) {
     let one = min(which, Land.sleepers_most - 1)
     own.land.lonely = 0
+    own.land.quiet = 0
     own.say(what = .woke, kind = Cars.Kind(own.land.sleepers[one].wants[0]))
     own.camera.shake = 1
     for k in 0..own.land.sleepers[one].count {

@@ -397,7 +397,7 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
     if moon > 0.9992 { c = Cels.mix((0.7, 0.66, 0.72), (0.4, 0.42, 0.5), night) }
     // Over the nearest sleeper stand the stars of its phrase: the emblems of the cars that it wants from left to right, on
     // a line. Those that the train has already are full, and the others hollow.
-    let near_one = latest(game.land.nearest) else Land.sleepers_most
+    let near_one = latest(game.land.sought) else Land.sleepers_most
     if way.z > 0.01 and way.z < 0.3 and near_one < Land.sleepers_most {
       let g = min(near_one, Land.sleepers_most - 1)
       let off = shown(game.land.sleepers[g].at - game.camera.focus) - (bodies[0].x, bodies[0].y)
