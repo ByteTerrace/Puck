@@ -49,7 +49,7 @@ export const held: u32 = 40
 
 /// All that a tick changes, but for the hands: whoever has a copy can play it on.
 export struct Game {
-  hero: Hero.Body = Hero.Body(at = Canyon.start)
+  hero: Hero.Body
   light: fixed64 in -64..=128 = 30
   goes: fixed64 in -16..=16 = 5         /// metres in a second
   seen: u32 in 0..=patience = 0         /// how much the light has seen
@@ -75,10 +75,13 @@ export state {
   fault: Fault
 }
 
-begin { for i in 0..length(usual) { commands[i] = usual[i] } }
+begin {
+  for i in 0..length(usual) { commands[i] = usual[i] }
+  now.hero.placed(at = Canyon.start)
+}
 
 fn again(own: &Game) {
-  own.hero = Hero.Body(at = Canyon.start)
+  own.hero.placed(at = Canyon.start)
   own.seen = 0
   own.bare = 0
   own.light = 30
@@ -86,7 +89,7 @@ fn again(own: &Game) {
 }
 
 fn is_lit(own: &Game, up: fixed64 in 0..=2) -> bool {
-  let at = own.hero.at + (0, up)
+  let at = own.hero.now.at + (0, up)
   if abs(at.x - own.light) >= sight { return false }
   return not Canyon.is_shaded(at = clamp(at), light = (own.light, height))
 }
@@ -104,7 +107,7 @@ export fn advance(own: &Game, wish: Hero.Wish, blocks: [Hero.Block]) {
   own.light = clamp(own.light + step)
   if own.light > 96 { own.goes = -abs(own.goes) } else if own.light < 2 { own.goes = abs(own.goes) }
   own.hero.moved(wish = wish, blocks = blocks)
-  let top = own.hero.reach()
+  let top = own.hero.now.height()
   own.bare = (if own.is_lit(up = 0.2) then 1 else 0)
       + (if own.is_lit(up = clamp(top / 2)) then 1 else 0)
       + (if own.is_lit(up = clamp(top - 0.2)) then 1 else 0)
@@ -112,10 +115,10 @@ export fn advance(own: &Game, wish: Hero.Wish, blocks: [Hero.Block]) {
   if own.seen == patience {
     sat(own.caught += 1)
     own.rest = held
-  } else if own.hero.at.y < -9 {
+  } else if own.hero.now.at.y < -9 {
     sat(own.fell += 1)
     own.rest = held
-  } else if own.hero.at.x > Canyon.dial and own.hero.stands > 0 {
+  } else if own.hero.now.at.x > Canyon.dial and own.hero.now.stands {
     sat(own.rounds += 1)
     own.again()
   }
@@ -144,7 +147,7 @@ fn worth(own: Game, plan: Plan, blocks: [Hero.Block]) -> i32 {
     if there.rounds != own.rounds { return 1000000 - i32(t) }
     fear = min(fear + i32(there.seen), 10000)
   }
-  return sat(floor(there.hero.at.x * 100) - fear * 2 - i32(there.seen) * 40)
+  return sat(floor(clamp(there.hero.now.at.x, -256, 256) * 100) - fear * 2 - i32(there.seen) * 40)
 }
 
 fn best(own: Game, blocks: [Hero.Block]) -> Plan {
@@ -171,7 +174,7 @@ tick {
   sat(quiet += 1)
   if is_new { quiet = 0 }
   let blocks = stack([Hero.Block; Canyon.near_most])
-  let n = Canyon.near(at = now.hero.at, to = &blocks)
+  let n = Canyon.near(at = clamp(now.hero.now.at), to = &blocks)
   var wish = Hero.Wish()
   if quiet < 600 {
     wish = Hero.Wish(
@@ -182,30 +185,36 @@ tick {
     )
   } else {
     // Whoever is in the air has made up their mind.
-    if plan.ticks % each == 0 and now.hero.stands > 0 { plan = best(own = now, blocks = blocks[0..n]) }
+    if plan.ticks % each == 0 and now.hero.now.stands { plan = best(own = now, blocks = blocks[0..n]) }
     wish = wish_of(plan = plan, at = plan.ticks)
     plan.ticks = min(plan.ticks + 1, 96)
   }
   state.play(wish = wish, blocks = blocks[0..n])
   // The picture goes a little ahead of where one looks.
-  let to: fixed64x2 = (now.hero.at.x + (if now.hero.is_left then -3 else 3), 5 + max(now.hero.at.y - 3, 0) / 2)
+  let to: fixed64x2 = (
+    now.hero.now.at.x + (if now.hero.now.faces < 0 then -3 else 3),
+    5 + max(now.hero.now.at.y - 3, 0) / 2
+  )
   view = clamp(view + (to - view) / 20)
 
   if fault.rule == .none {
     for b in blocks[0..n] {
       if b.is_slat { continue }
-      let p = now.hero.at
-      if p.x + 0.3 > b.lo.x and p.x - 0.3 < b.hi.x and p.y + 0.9 > b.lo.y and p.y + 0.05 < b.hi.y {
-        fault = Fault(rule = .stone, tick = now.ticks, at = p)
+      let p = now.hero.now.at
+      if p.x + Hero.half > b.lo.x
+          and p.x - Hero.half < b.hi.x
+          and p.y + now.hero.now.height() > b.lo.y
+          and p.y < b.hi.y {
+        fault = Fault(rule = .stone, tick = now.ticks, at = clamp(p))
       }
     }
-    let chest = now.hero.at + (0, 1)
+    let chest = now.hero.now.at + (0, 1)
     let light: fixed64x2 = (now.light, height)
     let a = Canyon.is_shaded(at = clamp(chest), light = light)
     if a != Canyon.is_under(at = clamp(chest), light = light)
         and a == Canyon.is_shaded(at = clamp(chest + (0.001, 0)), light = light)
         and a == Canyon.is_shaded(at = clamp(chest - (0.001, 0)), light = light) {
-      fault = Fault(rule = .shadow, tick = now.ticks, at = now.hero.at)
+      fault = Fault(rule = .shadow, tick = now.ticks, at = clamp(now.hero.now.at))
     }
   }
 }

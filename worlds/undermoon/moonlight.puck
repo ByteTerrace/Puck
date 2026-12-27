@@ -185,7 +185,7 @@ fn capsule(p: float32x2, a: float32x2, b: float32x2, r: float32) -> float32 {
 // The one who plays, and the dial.
 pass figures: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, n: u32) {
-    let hero = (float32(shown(game.now.hero.at.x)), float32(shown(game.now.hero.at.y)))
+    let hero = (float32(shown(game.now.hero.now.at.x)), float32(shown(game.now.hero.now.at.y)))
         + (float32(shown(game.now.hero.eased.x)), float32(shown(game.now.hero.eased.y)))
     let p = corners[i] * 2.2
     let at: float32x2 = if n == 0 then (float32(Canyon.dial) + 1, 1.6) else hero + (0, 1)
@@ -215,14 +215,14 @@ pass figures: graphics(screen, blend = over) {
       let bronze: float32x3 = (0.1, 0.42, 0.38)
       return ((bronze + pale * smooth(from = 0, to = 1.4, x = p.y - p.x) * 0.4) * cover, cover)
     }
-    let v: float32x2 = (float32(latest(game.now.hero.v.x)), float32(latest(game.now.hero.v.y)))
-    let is_left = latest(game.now.hero.is_left)
-    let low = if latest(game.now.hero.is_down) then float32(0.55) else 1
+    let v: float32x2 = (float32(latest(game.now.hero.now.v.x)), float32(latest(game.now.hero.now.v.y)))
+    let is_left = latest(game.now.hero.now.faces) < 0
+    let low = if latest(game.now.hero.now.is_low) then float32(0.55) else 1
     let q: float32x2 = (if is_left then -p.x else p.x, (p.y + 1) / low)
     let speed = abs(v.x) / 7.5
-    let step = Angles.sin(turns = float32(shown(game.now.hero.at.x)) * 0.41)
+    let step = Angles.sin(turns = float32(shown(game.now.hero.now.at.x)) * 0.41)
     let lean = speed * 0.14
-    let air = latest(game.now.hero.stands) == 0
+    let air = not latest(game.now.hero.now.stands)
     let stride = if air then float32(0.6) else step * speed
     let legs = min(
       capsule(p = q, a = (0, 0.85), b = (stride * 0.42, 0.1 + max(-stride, 0) * 0.2), r = 0.1),
