@@ -515,7 +515,7 @@ positional fn turn(w: &Work, moves: &[Move], acts: [Shuffles.Act]) {
   let r = if is_vector then w.vector_scratch(xmm14) else w.stays.pick(w.generals)
   let aside = if r != Stays.nowhere then Notes.register(r) else w.waiting(most_lent)
   if r == Stays.nowhere and w.frame.lent == 0 { w.stuck = true }
-  let _ = w.move(aside, first.to)
+  lost(moves, w.move(aside, first.to))
   for k in 0..count {
     let m = moves[acts[k].move] else { break }
     let through = w.move(m.to, if k + 1 == count then aside else m.from)
@@ -523,13 +523,18 @@ positional fn turn(w: &Work, moves: &[Move], acts: [Shuffles.Act]) {
   }
 }
 
-// Keeps the register through which the move [k] went: it holds what that gives.
-positional fn note(w: &Work, moves: &[Move], k: u32, through: u8) {
-  if through == Instructions.no_register or through >= xmm14 { return }
-  // An earlier move can have gone through it.
+// Another value went through the register [through], so what an earlier move left there is gone.
+positional fn lost(moves: &[Move], through: u8) {
+  if through == Instructions.no_register { return }
   for j in 0..length(moves) {
     if moves[j].from.at == .register and moves[j].from.register == through { moves[j].from = Notes.Spot(at = .number) }
   }
+}
+
+// Keeps the register through which the move [k] went: it holds what that gives.
+positional fn note(w: &Work, moves: &[Move], k: u32, through: u8) {
+  if through == Instructions.no_register or through >= xmm14 { return }
+  lost(moves, through)
   if let m = &moves[k] { m.from = Notes.register(through) }
 }
 
@@ -569,7 +574,10 @@ export positional fn move_all(w: &Work, moves: &[Move]) {
     let _ = w.move(w.home(m.gives.value), m.to)
   }
   // Now each value of the frame that was made is where it came from, if nothing was written there.
-  for m in moves { if m.gives.what == .value and w.stays.is_framed(m.gives) { w.stays.made(m.gives.value, Stays.nowhere) } }
+  for m in moves {
+    if m.to.at == .register { lost(moves, m.to.register) }
+    if m.gives.what == .value and w.stays.is_framed(m.gives) { w.stays.made(m.gives.value, Stays.nowhere) }
+  }
   for m in moves {
     if m.gives.what != .value or not w.stays.is_framed(m.gives) or m.from.at != .register { continue }
     w.stays.made(m.gives.value, m.from.register)
