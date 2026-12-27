@@ -68,7 +68,7 @@ export struct Base {
 }
 
 const claims_bytes: u32 = 2048
-// The room for an answer that is asked for with it.
+// The room for a variable of the system.
 const answer_bytes = 32768
 // So many bytes of a reason are looked through.
 const longest_told = 1000
