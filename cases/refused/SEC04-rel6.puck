@@ -1,0 +1,21 @@
+module Rel6
+
+// (a) the buffer is the caller's: revealed once, written with a secret afterwards.
+export fn later(v: &[secret u8; 4], k: secret u8, t: [u8; 256]) -> u8 {
+  let shown = reveal(v)
+  v[0] = k  // says SEC04
+  return t[shown[0]]
+}
+
+// (c) the public view outlives the call that made it.
+fn show(v: &[secret u8; 4]) -> [u8] {
+  return reveal(v)
+}
+
+export fn outer(k: secret u8, t: [u8; 256]) -> u8 {
+  let buf = stack([secret u8; 4])
+  let shown = show(v = &buf)
+  buf[1] = k  // says SEC04
+  let b = shown[1] else { return 0 }
+  return t[b]
+}

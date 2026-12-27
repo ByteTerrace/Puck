@@ -1,0 +1,22 @@
+module ChoiceAttack2
+
+export struct Pair { a: secret u64 b: u64 }
+
+// Does SEC06 catch a memory read inside a struct constructor in a secret choice?
+export fn choice_struct_mem(c: secret bool, v: [u64; 1]) -> Pair {
+  return if c then Pair(a = 1, b = v[0]) else Pair(a = 2, b = 3)  // says SEC06
+}
+
+// Does SEC06 catch a division inside a struct constructor in a secret choice?
+export fn choice_struct_div(c: secret bool, x: u64, y: u64 in 1..100) -> Pair {  // says SEC04
+  return if c then Pair(a = 1, b = x / y) else Pair(a = 2, b = 3)
+}
+
+// Secret choice of a 128-bit int and struct — check if machine code is branchless!
+export fn choice_128(c: secret bool, a: secret u128, b: secret u128) -> secret u128 {
+  return if c then a else b
+}
+
+export fn choice_struct(c: secret bool, a: Pair, b: Pair) -> Pair {  // says SEC04
+  return if c then a else b
+}

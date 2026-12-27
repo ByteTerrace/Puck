@@ -1,0 +1,29 @@
+module n_HideInState
+
+export struct OptBox { x: T? } where T in any
+export struct Hide { o: OptBox(secret u64) }
+
+export enum E {
+  None
+  Some(Hide)  // says SEC05
+}
+
+state {
+  h: Hide  // says SEC05
+}
+
+const c: Hide = Hide(o = OptBox())  // says T015
+
+fn same_open(a: T, b: T) -> bool where T in any {
+  return a == b
+}
+
+export fn compare_opt(a: OptBox(secret u64), b: OptBox(secret u64)) -> bool {
+  return same_open(a = a, b = b)
+}
+
+export fn branch_state(self: &State, table: [u8; 256]) -> u64 {
+  let y = self.h.o.x else { return 0 }
+  if y == 0 { return 1 }
+  return u64(table[y & 255]) + (1000 / (y | 1))
+}

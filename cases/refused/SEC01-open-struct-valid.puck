@@ -1,0 +1,29 @@
+module OpenStructValid
+
+struct Wrap { v: [T] } where T in any
+struct OptBox { x: T? } where T in any
+
+export fn hold_view(v: [secret u8]) -> u8 {
+  let w = Wrap(v = v)
+  let b = w.v[0] else 0
+  return reveal(b)
+}
+
+export fn hold_opt(k: secret u64) -> u64 {
+  let o = OptBox(x = k)
+  let y = o.x else { return 0 }
+  return reveal(y)
+}
+
+fn id_leak(x: T) -> T where T in any {
+  return x
+}
+
+// Can we leak a secret through Wrap(secret u8) stored in a stack struct?
+export fn stack_wrap(v: [secret u8]) -> u8 {
+  let w = stack(Wrap(secret u8))
+  w.v = v
+  let b = w.v[0] else 0
+  if b == 0 { return 1 }  // says SEC01
+  return 2
+}

@@ -1,0 +1,10 @@
+module Rel3
+
+export struct Pair { a: T? b: u32 } where T in any
+
+// No optional in the source: the open struct makes one of a secret, and a reveal-free return makes it public.
+export fn give(k: secret u64) -> u64 {  // says SEC04
+  let p: Pair(secret u64) = Pair(a = k, b = 1)
+  let y = p.a else { return 0 }
+  return y
+}
