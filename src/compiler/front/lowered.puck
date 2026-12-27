@@ -283,8 +283,31 @@ export positional fn known(l: &Lowered, x: u32) -> u128? {
 /// The step [op] of [a] and [b], which have one type or of which the second is one lane.
 export positional fn both(l: &Lowered, op: Pir.Op, mode: Pir.Mode, a: u32, b: u32) -> u32 {
   let x = l.c.type(a)
+  if let made = l.folded(op, mode, a, b) { return made }
   let gives = if op.is_comparison() then Pir.vector(kind = .bool, lanes = x.lanes) else x
   return l.give(Pir.Step(op = op, mode = mode), stack([a, b]), gives)
+}
+
+// What the step [op] makes of two constants, where that is one that its type has.
+positional fn folded(l: &Lowered, op: Pir.Op, mode: Pir.Mode, a: u32, b: u32) -> u32? {
+  let type = l.c.type(a)
+  if type.lanes != 1 or l.c.type(b) != type or not (type.kind.is_integer() or type.kind == .bool) { return none }
+  let p = l.known(a) else { return none }
+  let q = l.known(b) else { return none }
+  let x = signed(p, type.kind)
+  let y = signed(q, type.kind)
+  if op.is_comparison() { return l.truth(Bounds.holds(op, x, y)) }
+  if type.kind == .bool or mode == .saturate { return none }
+  let made = Bounds.number(op, x, y) else { return none }
+  if made.is_far() or not Bounds.only(made).within(Bounds.full(type.kind)) { return none }
+  return l.number(type, made)
+}
+
+// The number whose bits are [bits] in a number of [kind].
+positional fn signed(bits: u128, kind: Kinds.Kind) -> Edges.End {
+  let size = 8 * u32(min(kind.bytes(), 16))
+  let is_below = kind.is_signed() and size > 0 and (bits >> (max(size, 1) - 1)) & 1 != 0
+  return if is_below then Edges.of(i256(bits)).minus(Edges.power(clamp(size, 0, 255))) else Edges.of(i256(bits))
 }
 
 export positional fn of_one(l: &Lowered, op: Pir.Op, a: u32, type: Pir.Type) -> u32 { return l.give(Pir.Step(op = op), stack([a]), type) }
@@ -303,6 +326,8 @@ export positional fn into(l: &Lowered, x: u32, to: Pir.Type) -> u32 {
   let from = l.c.type(x)
   if from == to { return x }
   if to.kind == .bool or from.kind == .bool { return l.of_truth(x, to) }
+  // An address is a word only for who asks what it is.
+  if from.kind == .ptr or to.kind == .ptr { return l.of_one(.convert, x, to) }
   let steps = if from.kind.is_fixed() then l.steps_of(x) else x
   return if to.kind.is_fixed() then l.stored(steps, to) else l.resized_whole(steps, to)
 }

@@ -23,6 +23,7 @@
 /// it to each call of the block.
 module Lowering
 import Bounds
+import Checking
 import Core
 import Counting
 import Edges
@@ -31,9 +32,11 @@ import Knowledge
 import Lists
 import Lowered
 import Modules
+import Opens
 import Pir
 import Spans
 import Storing
+import Types
 
 const nowhere: u32 = Lowered.nowhere
 
@@ -123,6 +126,8 @@ export const equal_bytes: u32 = 1
 
 export struct Lowering {
   l: Lowered.Lowered
+  desk: Checking.Checking   /// Room for types that something is put into.
+  given: u32                /// The types for what the function leaves open, as a run.
   ways: &[u32]              // Of each step with regions how many ways go on behind it,
   fails: &[u32]             // and how many checks go to its second region.
   goes_out: &[bool]         // Whether a way in it leaves something around it.
@@ -221,15 +226,16 @@ positional fn takes_params(w: &Lowering) {
     let param = w.l.heads.params[i64(heads.at) + nth] else { break }
     if w.l.row(param.type).is.form == .behaviour { continue }
     let v = param_value(&w, nth)
+    let type = param_type(&w, param, w.given)
     let all = stack(Lists.List(Pir.Type))
-    leaves(&w.l, param.type, &all)
+    leaves(&w.l, type, &all)
     let own = stack(Lists.List(u32))
-    for type in all.used() {
-      let made = w.l.named(type, param.name, if all.count > 1 then own.count else nowhere)
+    for one in all.used() {
+      let made = w.l.named(one, param.name, if all.count > 1 then own.count else nowhere)
       w.l.c.room.push(&params, made)
       w.l.c.room.push(&own, made)
     }
-    if v != nowhere { takes(&w.l, v, param.type, own.used()) }
+    if v != nowhere { takes(&w.l, v, type, own.used()) }
   }
   takes_handed(&w, &params)
   w.l.c.set_params(w.l.region, params.used())
@@ -354,6 +360,11 @@ positional fn hands_param(w: &Lowering, step: Core.Step) -> bool {
   return false
 }
 
+// The type of the parameter [param] with the types [given] put into it.
+positional fn param_type(w: &Lowering, param: Modules.Param, given: u32) -> u32 {
+  return if given == 0 then param.type else Opens.closed(&w.desk, param.type, w.desk.types_in(given), nowhere)
+}
+
 positional fn param_value(w: &Lowering, nth: u32) -> u32 {
   let all = w.l.body.values
   return first(for v in 0..u32(min(length(all), greatest(u32) - 1)) where all[v].is == .param and all[v].of == nth) else nowhere
@@ -457,7 +468,7 @@ positional fn block_type(w: &Lowering, region: u32) -> u32 {
   for k in 0..f.params.count {
     let param = w.l.heads.params[i64(f.params.at) + k] else { break }
     if w.l.row(param.type).is.form != .behaviour { continue }
-    if (w.l.body.handed[u64(call.extra) + nth] else Core.Handed()).number == region { return param.type }
+    if (w.l.body.handed[u64(call.extra) + nth] else Core.Handed()).number == region { return param_type(&w, param, call.other) }
     wrap(nth += 1)
   }
   return 0
@@ -1129,7 +1140,7 @@ positional fn runs(w: &Lowering, from: u32, end: u32) depth most_deep bound grea
         }
       }
       fault {
-        faults(&w, own)
+        faults(&w, at, own)
         break
       }
       else { plain(&w, at, own) }
@@ -1261,7 +1272,7 @@ positional fn attempts(w: &Lowering, at: u32, own: Core.Step) depth most_deep bo
 
 // Goes on with the rest of the region if the check [own] at [at] holds, and else to the attempt that it is for.
 positional fn splits(w: &Lowering, at: u32, own: Core.Step, end: u32) depth most_deep bound greatest(u32) {
-  let cond = tested(&w, own)
+  let cond = tested(&w, at, own)
   let around = w.l.region
   let kept = w.l.undone.count
   let threads = w.threads
@@ -1682,14 +1693,14 @@ positional fn is_alike(w: &Lowering, own: Join, other: u32, nth: u32, k: u32) ->
 // ---- What a check asks
 
 // Whether what the check [own] asks holds, worked out where it runs.
-positional fn tested(w: &Lowering, own: Core.Step) -> u32 {
+positional fn tested(w: &Lowering, at: u32, own: Core.Step) -> u32 {
   let l = &w.l
   let a = l.body.read(own, 0)
   let b = l.body.read(own, 1)
   let word = Pir.single(kind = .u64)
   match own.asks {
     given, holds { return l.as_type(a, Pir.single(kind = .bool)) }
-    fits { return fits(&l, own, a) }
+    fits { return fits(&l, at, own, a) }
     within, ends_within {
       let op: Pir.Op = if own.asks == .within then .less else .at_most
       let range = l.range(a)
@@ -1719,14 +1730,14 @@ positional fn tested(w: &Lowering, own: Core.Step) -> u32 {
       return l.of_one(.complement, l.both(.bits_and, .proved, is_least, is_down), Pir.single(kind = .bool))
     }
     else {
-      l.lack(own.node)
+      l.lack(at)
       return l.truth(true)
     }
   }
 }
 
 // Whether the number [v] is one of the type of the check [own].
-positional fn fits(l: &Lowered.Lowered, own: Core.Step, v: u32) -> u32 {
+positional fn fits(l: &Lowered.Lowered, at: u32, own: Core.Step, v: u32) -> u32 {
   let types = &l.types[0] else { return l.truth(true) }
   let all = types.limits(own.type)
   let type = l.plain(own.type)
@@ -1758,7 +1769,7 @@ positional fn fits(l: &Lowered.Lowered, own: Core.Step, v: u32) -> u32 {
   let range = l.range(v)
   let is_apart = l.unit(v) != Edges.of(1) and not l.class(v).kind.is_fixed()
   if l.is_laned(v) or l.class(v).kind.bytes() == 32 or is_apart {
-    l.lack(own.node)
+    l.lack(at)
     return l.truth(true)
   }
   let x = l.one(v)
@@ -1782,8 +1793,9 @@ positional fn fits(l: &Lowered.Lowered, own: Core.Step, v: u32) -> u32 {
 }
 
 // Ends the program with where the step [own] stands.
-positional fn faults(w: &Lowering, own: Core.Step) {
-  w.l.lack(own.node)
+positional fn faults(w: &Lowering, at: u32, own: Core.Step) {
+  let _ = own
+  w.l.lack(at)
   let _ = w.l.put(Pir.Step(op = .fault), stack([w.l.zero(Pir.single(kind = .ptr))]))
 }
 
@@ -2116,7 +2128,14 @@ positional fn calls(w: &Lowering, at: u32, own: Core.Step) {
   let gives_own = results.count
   if own.op == .call_block {
     let one = handing(&w, own.number)
-    for v in l.body.reads(own) { gives(&l, v, l.body.value(v).type, &operands) }
+    let types = &l.types[0] else { return }
+    let param = l.heads.params[i64(l.f.params.at) + own.number] else Modules.Param()
+    let takes_ = types.parts(l.row(param_type(&w, param, w.given)).is.parts)
+    var nth: u64 = 0
+    for v in l.body.reads(own) {
+      gives(&l, v, (takes_[nth] else Types.Part(type = l.body.value(v).type)).type, &operands)
+      wrap(nth += 1)
+    }
     let held = one.taken.each(w.taken)
     let _ = held
     for k in 0..one.taken.count { l.c.room.push(&operands, w.values.get(i64(w.held.at) + one.taken.at + k) else nowhere) }
@@ -2144,7 +2163,7 @@ positional fn calls(w: &Lowering, at: u32, own: Core.Step) {
     }
     let v = l.body.read(own, nth)
     wrap(nth += 1)
-    if v != nowhere { gives(&l, v, l.body.value(v).type, &operands) }
+    if v != nowhere { gives(&l, v, param_type(&w, param, own.other), &operands) }
   }
   var link = Link(number = own.number, other = own.other)
   let threads = stack(Lists.List(Pir.Type))

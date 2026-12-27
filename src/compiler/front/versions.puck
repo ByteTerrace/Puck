@@ -13,7 +13,6 @@
 /// the one goes into the other then is for the passes to weigh.
 module Versions
 import Arenas
-import Checking
 import Core
 import Edges
 import Edited
@@ -59,7 +58,6 @@ export struct Versions {
   now: Supplies.Supply      // What lasts as long as one function.
   m: Pir.Module
   w: Lowering.Lowering
-  c: Checking.Checking      // Room for the types that versions make.
   types: &[Types.Table]
   others: &[Modules.Shown]
   root: u32                 /// The module whose functions keep their names.
@@ -84,10 +82,10 @@ export positional fn begin(v: &Versions, types: &[Types.Table], others: &[Module
   v.types = types
   v.others = others
   v.root = root
-  v.c.types = types
-  v.c.kept.open(&v.kept.source)
-  v.c.work.open(&v.work.source)
-  v.c.unknown = v.c.typed(Types.Type(form = .special, name = v.c.run("unknown")))
+  v.w.desk.types = types
+  v.w.desk.kept.open(&v.kept.source)
+  v.w.desk.work.open(&v.work.source)
+  v.w.desk.unknown = v.w.desk.typed(Types.Type(form = .special, name = v.w.desk.run("unknown")))
   v.m.name = symbol(&v, text(&v, name_of(&v, root)))
   return true
 }
@@ -172,7 +170,13 @@ positional fn entered(
     v.now.push_all(&to, "'")
     v.now.push_number(&to, same)
   }
-  let made = symbol(&v, to.used())
+  var made = symbol(&v, to.used())
+  // Two functions can have one name, as those for floating-point numbers and others do.
+  for _ in 0..1000 {
+    if not any(for one in v.all.used() { one.symbol == made }) { break }
+    v.now.push_all(&to, "'")
+    made = symbol(&v, to.used())
+  }
   let at = v.handings.count
   for one in handed {
     var row = one
@@ -226,7 +230,7 @@ positional fn lowers(v: &Versions, nth: u32) {
   }
   v.work.reset(0)
   v.now.open(&v.work.source)
-  v.c.work.open(&v.work.source)
+  v.w.desk.work.open(&v.work.source)
   let heads = m.heads(v.others)
   if one.given != 0 { closes(&v, one.given, &body, &f) }
   v.w.l.proof.walk(body, f, heads, v.types, m.is_raw)
@@ -281,6 +285,7 @@ positional fn writes(
   Edited.renew(&v.w.l.c, &v.w.l.written)
   v.w.l.begin(body, f, heads, v.types)
   v.w.handings = handings
+  v.w.given = one.given
   let passes = region == 0 or v.w.takes_on(region)
   v.w.taken = if passes then taken else []
   v.w.threads_ = if passes then threads else []
@@ -370,13 +375,13 @@ positional fn puts(v: &Versions, name: u32, region: u32) {
 positional fn closed_run(v: &Versions, run: u32, given: u32) -> u32 {
   if given == 0 or run == 0 { return run }
   let to = stack(Lists.List(u32))
-  for type in v.c.types_in(run) { v.now.push(&to, Opens.closed(&v.c, type, v.c.types_in(given), nowhere)) }
-  return v.c.list_of(to.used())
+  for type in v.w.desk.types_in(run) { v.now.push(&to, Opens.closed(&v.w.desk, type, v.w.desk.types_in(given), nowhere)) }
+  return v.w.desk.list_of(to.used())
 }
 
 // Has [body], the core of the function [f], be that with the types [given] put in.
 positional fn closes(v: &Versions, given: u32, body: &Core.Body, f: &Modules.Function) {
-  let with = v.c.types_in(given)
+  let with = v.w.desk.types_in(given)
   let steps: &[Core.Step] = v.now.zeros(length(body.steps))
   for k in 0..length(steps) {
     var own = body.steps[k] else { break }
@@ -397,7 +402,7 @@ positional fn closes(v: &Versions, given: u32, body: &Core.Body, f: &Modules.Fun
 }
 
 positional fn closed(v: &Versions, type: u32, with: [u32]) -> u32 {
-  return if type == 0 then 0 else Opens.closed(&v.c, type, with, nowhere)
+  return if type == 0 then 0 else Opens.closed(&v.w.desk, type, with, nowhere)
 }
 
 // ---- Tables
