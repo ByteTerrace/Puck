@@ -145,7 +145,7 @@ export fn commands(
   let before = w.used
   w.write_value(0u16)
   var count: u32 = 0
-  for i in 0..length(seats) bound 65535 {
+  for i in 0..length(seats) bound Plans.listed_most {
     let seat = &seats[i]
     let bytes = seat.layout.bytes
     // The record is made where it goes, behind its head, and stays there if it says anything.
@@ -210,7 +210,7 @@ export fn commands(
     count = sat(count + 1)
   }
   let place = &w.to[before..][0..2] else { return }
-  store(u16, place, u16(min(count, 65535)))
+  store(u16, place, u16(min(count, greatest(u16))))
 }
 
 fn write_for(

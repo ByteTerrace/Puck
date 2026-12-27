@@ -151,11 +151,14 @@ export enum Extent {
   complete(u64)                /// So many bytes, with the empty line.
 }
 
+// The end of the last line of a head, and the empty line.
+const head_end = "\r\n\r\n"
+
 /// Looks for the end of the head that [bytes] begin with. It is [Extent.too_long] once it cannot end within [most]
 /// bytes any more.
 export positional fn find_head(bytes: [u8], most: u64) -> Extent {
-  if let at = Texts.find(text = bytes, part = "\r\n\r\n") {
-    let end = min(at + 4, length(bytes))
+  if let at = Texts.find(text = bytes, part = head_end) {
+    let end = min(at + length(head_end), length(bytes))
     return if end > most then .too_long else .complete(end)
   }
   return if length(bytes) >= most then .too_long else .incomplete

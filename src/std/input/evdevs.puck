@@ -13,6 +13,8 @@ const syncs: u16 = 0
 const keys: u16 = 1
 const absolute: u16 = 3
 const dropped: u16 = 3
+// The code of `syncs` with which a report ends.
+const report_ends: u16 = 0
 /// How many codes of keys and buttons there are.
 export const codes: u32 = 0x300
 /// How many codes of axes there are.
@@ -50,6 +52,8 @@ const btn_gripr2: u32 = 0x227
 const btn_trigger_happy: u32 = 0x2C0
 // Axes: the pedals, which can be triggers, the cross, and the second pair of pulls, which are the triggers and shoulders
 // of a controller of Valve.
+const abs_x: u32 = 0
+const abs_y: u32 = 1
 const abs_z: u32 = 2
 const abs_rx: u32 = 3
 const abs_ry: u32 = 4
@@ -72,6 +76,15 @@ enum Role: u8 {
   across = 8 along = 9
 }
 const roles: u32 = 10
+// Where [Gamepad.axes] has each of them.
+const left_x_at: u32 = u32(u8(Role.left_x))
+const right_x_at: u32 = u32(u8(Role.right_x))
+const left_trigger_at: u32 = u32(u8(Role.left_trigger))
+const right_trigger_at: u32 = u32(u8(Role.right_trigger))
+const left_shoulder_at: u32 = u32(u8(Role.left_shoulder))
+const right_shoulder_at: u32 = u32(u8(Role.right_shoulder))
+const across_at: u32 = u32(u8(Role.across))
+const along_at: u32 = u32(u8(Role.along))
 export struct Heard { is_there: bool = false code: u8 = 0 low: i32 = 0 high: i32 = 0 flat: i32 = 0 value: i32 = 0 }
 
 /// A gamepad that is open. [open] begins with it.
@@ -119,7 +132,7 @@ export fn open(
       else if not has_right or can & (1 << abs_gas) != 0 then abs_gas
       else abs_rz
   let wanted = stack([
-    0u32, 1, if has_right then abs_rx else abs_z, if has_right then abs_ry else abs_rz, left_pull, right_pull,
+    abs_x, abs_y, if has_right then abs_rx else abs_z, if has_right then abs_ry else abs_rz, left_pull, right_pull,
     abs_hat1y, abs_hat1x, abs_hat0x, abs_hat0y
   ])
   for k in 0..roles {
@@ -137,19 +150,19 @@ export fn open(
   // A shoulder that says how hard it is pressed counts where it has no button. The controllers of Valve have a touchpad
   // on that axis and on that of the cross, which has only three places.
   for k in 0u32..2 {
-    let one = &p.axes[u32(u8(Role.left_shoulder)) + k]
+    let one = &p.axes[left_shoulder_at + k]
     if has(held, btn_tl + k) or one.low < 0 { one.is_there = false }
   }
-  if p.axes[8].high > 1 {
-    p.axes[8].is_there = false
-    p.axes[9].is_there = false
+  if p.axes[across_at].high > 1 {
+    p.axes[across_at].is_there = false
+    p.axes[along_at].is_there = false
   }
   p.is_valve = vendor == GamepadModels.valve and not is_steam
   p.is_microsoft = vendor == GamepadModels.microsoft
   p.by_place = vendor == GamepadModels.sony or vendor == GamepadModels.nintendo
   p.by_label = by_label
-  p.has_left_pull = not p.axes[4].is_there and has(held, btn_tl2)
-  p.has_right_pull = not p.axes[5].is_there and has(held, btn_tr2)
+  p.has_left_pull = not p.axes[left_trigger_at].is_there and has(held, btn_tl2)
+  p.has_right_pull = not p.axes[right_trigger_at].is_there and has(held, btn_tr2)
 }
 
 // The button that a code is.
@@ -213,7 +226,7 @@ positional fn set(p: &Gamepad, code: u32, down: bool) {
 export fn hear(p: &Gamepad, type: u16, code: u16, value: i32) -> Outcome {
   if type == syncs {
     if code == dropped { p.lost = true }
-    if code != 0 { return .nothing }
+    if code != report_ends { return .nothing }
     let was_lost = p.lost
     p.lost = false
     return if was_lost then .again else .whole
@@ -272,22 +285,22 @@ positional fn far(p: &Gamepad, k: u32 in 0..roles) -> u16 in 0..=Controls.full {
 export fn report_of(p: &Gamepad, power: GamepadModels.Power, charge: u8 in 0..=100) -> GamepadReports.Report {
   var all = p.buttons
   // A pull that counts as a press presses a shoulder that has no button.
-  if p.far(6) >= Controls.goes_down { all = all | .left_shoulder }
-  if p.far(7) >= Controls.goes_down { all = all | .right_shoulder }
-  if p.axes[8].is_there {
-    if p.axes[8].value < 0 { all = all | .left }
-    if p.axes[8].value > 0 { all = all | .right }
+  if p.far(left_shoulder_at) >= Controls.goes_down { all = all | .left_shoulder }
+  if p.far(right_shoulder_at) >= Controls.goes_down { all = all | .right_shoulder }
+  if p.axes[across_at].is_there {
+    if p.axes[across_at].value < 0 { all = all | .left }
+    if p.axes[across_at].value > 0 { all = all | .right }
   }
-  if p.axes[9].is_there {
-    if p.axes[9].value < 0 { all = all | .up }
-    if p.axes[9].value > 0 { all = all | .down }
+  if p.axes[along_at].is_there {
+    if p.axes[along_at].value < 0 { all = all | .up }
+    if p.axes[along_at].value > 0 { all = all | .down }
   }
   return GamepadReports.Report(
     buttons = all,
-    left = p.stick(0),
-    right = p.stick(2),
-    left_trigger = if p.has_left_pull then (if p.left_pull then Controls.full else 0) else p.far(4),
-    right_trigger = if p.has_right_pull then (if p.right_pull then Controls.full else 0) else p.far(5),
+    left = p.stick(left_x_at),
+    right = p.stick(right_x_at),
+    left_trigger = if p.has_left_pull then (if p.left_pull then Controls.full else 0) else p.far(left_trigger_at),
+    right_trigger = if p.has_right_pull then (if p.right_pull then Controls.full else 0) else p.far(right_trigger_at),
     power = power,
     charge = charge,
   )

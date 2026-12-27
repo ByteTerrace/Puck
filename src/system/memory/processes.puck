@@ -73,27 +73,37 @@ export struct World {
 const no_program: u32 = 2
 const no_process: u32 = 3
 const no_reader: u32 = 32
+const no_file_open: u32 = 9
+const busy: u32 = 11            // `EAGAIN`
+const deadlock: u32 = 35        // `EDEADLK`
+const sigkill = 9
+const exit_signaled = 128       // and the signal that ended a program
+const own_number = 1            // of the program that runs the trial,
+const began_time = 1            // and when each one began
 
 const path_end: [u8] = "/program"
-const path_bytes: u32 = 25
+const address_digits = 16       // hexadecimal ones, behind the first `/`
+const end_at = 1 + address_digits
+const end_bytes = length(path_end)
+const path_bytes: u32 = end_at + end_bytes
 
 /// The path that starts what [w] plays.
 export positional fn path_of(w: &World) -> [u8] {
   let at = u64(address(w))
   w.path[0] = '/'
-  for i in 0..16 {
+  for i in 0..address_digits {
     let digit = u8((at >> (60 - 4 * i)) & 15)
     w.path[i + 1] = if digit < 10 then '0' + digit else 'a' - 10 + digit
   }
-  for i in 0..8 { w.path[17 + i] = path_end[i] }
+  for i in 0..end_bytes { w.path[end_at + i] = path_end[i] }
   return w.path
 }
 
 fn world_at(at: ptr) -> &[World] { return view_from_pointer(&[World], at, if at == null then 0 else 1) }
 
 fn world_of(path: [u8]) -> &[World] {
-  let is_right = (path[17..] else "") == path_end
-  let digits = if is_right then (path[1..17] else "") else ""
+  let is_right = (path[end_at..] else "") == path_end
+  let digits = if is_right then (path[1..end_at] else "") else ""
   return world_at(at = ptr(wrap(u64(Texts.parse_hexadecimal(text = digits) else 0))))
 }
 
@@ -124,7 +134,7 @@ export fn start(what: &Services.Launch, to: &Services.Running) -> u32 {
   if length(all) == 0 { return no_program }
   let w = &all[0]
   if w.refuses != 0 { return w.refuses }
-  if w.is_begun { return 11 }
+  if w.is_begun { return busy }
   w.is_running = true
   w.is_begun = true
   w.signal = 0
@@ -136,7 +146,7 @@ export fn start(what: &Services.Launch, to: &Services.Running) -> u32 {
   let at = u64(address(w))
   to = Services.Running(
     process = number,
-    began = 1,
+    began = began_time,
     input = if w.is_shut then 0 else at,
     output = if w.is_heard then sat(at + 1) else 0,
     handle = at,
@@ -160,8 +170,8 @@ export fn end_all(running: &Services.Running) -> u32 {
 fn kill(w: &World) {
   if not w.is_running { return }
   w.is_running = false
-  w.signal = 9
-  w.code = 137
+  w.signal = sigkill
+  w.code = exit_signaled + sigkill
 }
 
 export fn let_go(running: &Services.Running) {
@@ -175,11 +185,11 @@ export fn detach(what: &Services.Launch, to: &Services.Running) -> Services.Answ
   return Services.Answer(code = code, value = 1)
 }
 
-export fn own() -> u32 { return 1 }
+export fn own() -> u32 { return own_number }
 
 /// No example can find a world by a number, so nobody but this program itself runs.
 export fn began(process: u32) -> Services.Answer {
-  return if process == own() then Services.Answer(value = 1) else Services.Answer(code = no_process)
+  return if process == own() then Services.Answer(value = began_time) else Services.Answer(code = no_process)
 }
 
 export fn end_one(process: u32, began: u64) -> u32 { return no_process }
@@ -190,13 +200,13 @@ export fn ready(running: &Services.Running, milliseconds: u32) -> Services.Answe
   return Services.Answer(value = if all[0].is_running then 0 else 2)
 }
 
-/// Whoever waits for a program that waits for him is told so: 35 is `EDEADLK`.
+/// Whoever waits for a program that waits for him is told so, as `EDEADLK`.
 export fn read(pipe: u64, to: &[u8]) -> Services.Answer {
   let all = &world_at(at = ptr(sat(pipe - 1)))
-  if length(all) == 0 { return Services.Answer(code = 9) }
+  if length(all) == 0 { return Services.Answer(code = no_file_open) }
   let w = &all[0]
   let rest: [u8] = w.said[min(w.at, w.count, most_said)..min(w.count, most_said)] else ""
-  if rest == "" { return Services.Answer(code = if w.is_running then 35 else 0) }
+  if rest == "" { return Services.Answer(code = if w.is_running then deadlock else 0) }
   let some = min(length(rest), length(to))
   Views.copy(to = &to, from = rest[0..some])
   w.at = min(sat(w.at + some), most_said)
@@ -205,7 +215,7 @@ export fn read(pipe: u64, to: &[u8]) -> Services.Answer {
 
 export fn write(pipe: u64, bytes: [u8]) -> Services.Answer {
   let all = &world_at(at = ptr(pipe))
-  if length(all) == 0 { return Services.Answer(code = 9) }
+  if length(all) == 0 { return Services.Answer(code = no_file_open) }
   if not all[0].is_running { return Services.Answer(code = no_reader) }
   go_on(w = &all[0], words = [], folder = "", heard = bytes)
   return Services.Answer(value = length(bytes))

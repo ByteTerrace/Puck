@@ -21,6 +21,9 @@ export const people: u32 = 4
 /// How many rows the player has for the own controls.
 export const binds_most: u32 = 32
 
+/// How many buttons of the mouse there are, from [Controls.first_click] on.
+export const clicks = 16
+
 /// What a part is.
 export enum Of: u8 {
   nothing = 0
@@ -58,19 +61,22 @@ export enum Mine: u8 {
 /// The set that has [one].
 export positional fn bit(one: Mine) -> u32 { return 1u32 << (u8(one) & 31) }
 
+// How long a press of the button of the maker, or of the one with three dots, is a tap at most, in milliseconds.
+const maker_after = 400
+
 /// What the player has until a table is read. The left Alt and not the right one, which writes letters on many
 /// keyboards.
 export const usual: [Bindings.Bind] = [
-  Bindings.Bind(control = 1, with = 29, with_too = 56, command = 9),            // Ctrl, Alt and Escape
-  Bindings.Bind(control = 28, with = 29, with_too = 56, command = 7),           // Enter
-  Bindings.Bind(control = 50, with = 29, with_too = 56, command = 4),           // M
-  Bindings.Bind(control = 49, with = 29, with_too = 56, command = 5),           // N
-  Bindings.Bind(control = 30, with = 29, with_too = 56, command = 8),           // A
-  Bindings.Bind(control = 268, after = 400, command = 7, how = .tap),           // the button of the maker
-  Bindings.Bind(control = 268, after = 400, command = 8, how = .hold),
-  Bindings.Bind(control = 271, after = 400, command = 7, how = .tap),           // or the one with three dots
-  Bindings.Bind(control = 271, after = 400, command = 8, how = .hold),
-  Bindings.Bind(control = 261, command = 4)                                     // the microphone of a DualSense
+  Bindings.Bind(control = 1, with = 29, with_too = 56, command = u8(Mine.back)),              // Ctrl, Alt and Escape
+  Bindings.Bind(control = 28, with = 29, with_too = 56, command = u8(Mine.trade)),            // Enter
+  Bindings.Bind(control = 50, with = 29, with_too = 56, command = u8(Mine.mute)),             // M
+  Bindings.Bind(control = 49, with = 29, with_too = 56, command = u8(Mine.deafen)),           // N
+  Bindings.Bind(control = 30, with = 29, with_too = 56, command = u8(Mine.arrange)),          // A
+  Bindings.Bind(control = 268, after = maker_after, command = u8(Mine.trade), how = .tap),    // the button of the maker
+  Bindings.Bind(control = 268, after = maker_after, command = u8(Mine.arrange), how = .hold),
+  Bindings.Bind(control = 271, after = maker_after, command = u8(Mine.trade), how = .tap),  // or that of three dots
+  Bindings.Bind(control = 271, after = maker_after, command = u8(Mine.arrange), how = .hold),
+  Bindings.Bind(control = 261, command = u8(Mine.mute))  // the microphone of a DualSense
 ]
 
 /// What is kept for one player.
@@ -187,7 +193,7 @@ export positional fn bind_as_usual(p: &Router) {
   p.bind(all)
 }
 
-fn is_click(control: u32) -> bool { return control >= Controls.first_click and control < Controls.first_click + 16 }
+fn is_click(control: u32) -> bool { return control >= Controls.first_click and control < Controls.first_click + clicks }
 
 /// Says which commands of the player the program answers beside [Mine.trade] and [Mine.back], which the parts answer
 /// themselves. The controls for all others go to the parts as ever.
@@ -427,11 +433,17 @@ const chat_id: u32 = 9
 const wide: HitTests.Pane = HitTests.Pane(extent = (1, 1))
 const corner: HitTests.Pane = HitTests.Pane(at = (0.75, 0.5), extent = (0.25, 0.5))
 const shown: [Part] = [
-  Part(id = 7, of = .world, pane = wide, picture = HitTests.Picture(width = 1600, height = 800)),
-  Part(id = 9, within = 7, of = .view, pane = corner, picture = HitTests.Picture(width = 400, height = 400)),
+  Part(id = world_id, of = .world, pane = wide, picture = HitTests.Picture(width = 1600, height = 800)),
+  Part(
+    id = chat_id,
+    within = world_id,
+    of = .view,
+    pane = corner,
+    picture = HitTests.Picture(width = 400, height = 400),
+  ),
   Part(
     id = 11,
-    within = 9,
+    within = chat_id,
     of = .control,
     number = 4,
     pane = HitTests.Pane(extent = (0.25, 0.25)),

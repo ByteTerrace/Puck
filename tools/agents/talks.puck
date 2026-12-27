@@ -5,6 +5,7 @@ module Talks
 import Arenas
 import Json
 import JsonRooms
+import JsonRpc
 import Lists
 import Readings
 import Supplies
@@ -81,21 +82,19 @@ export positional fn quoted(text: [u8], spare: &Supplies.Supply) -> [u8] {
   return made.used()
 }
 
-/// Writes the next request of JSON-RPC, for [method] with the object [params]. [front] stands in front of its members.
-export positional fn request(t: &Talk, front: [u8], method: [u8], params: [u8], spare: &Supplies.Supply) {
+/// Writes the next request of JSON-RPC, for [method] with the object [params].
+export positional fn request(t: &Talk, method: [u8], params: [u8], dialect: JsonRpc.Dialect, spare: &Supplies.Supply) {
   sat(t.serial += 1)
-  t.write(["{", front, "\"id\":", spare.decimal(t.serial), ",\"method\":\"", method, "\",\"params\":", params, "}\n"])
+  t.write([JsonRpc.request(&spare, spare.decimal(t.serial), method, params, dialect), "\n"])
 }
 
-/// Answers the request [v] of the CLI with [result], or says that nobody here does what it asks if that is empty. An
+/// Answers the request [id] of the CLI with [result], or says that nobody here does what it asks if that is empty. An
 /// agent that nobody watches asks in vain.
-export positional fn answer(t: &Talk, front: [u8], v: Json.Value, result: [u8]) {
-  t.write(["{", front, "\"id\":", v.member("id").written_as(), ","])
-  if result == "" {
-    t.write(["\"error\":{\"code\":-32601,\"message\":\"nobody is here to answer this\"}}\n"])
-  } else {
-    t.write(["\"result\":", result, "}\n"])
-  }
+export positional fn answer(t: &Talk, id: [u8], result: [u8], dialect: JsonRpc.Dialect, spare: &Supplies.Supply) {
+  let line = if result == ""
+      then JsonRpc.error(&spare, id, JsonRpc.method_not_found, "nobody is here to answer this", "", dialect)
+      else JsonRpc.result(&spare, id, result, dialect)
+  t.write([line, "\n"])
 }
 
 /// A talk with some memory, for the examples of the modules that talk.
@@ -125,10 +124,10 @@ example {
   let t = stack(Trial)
   t.begin(Order())
   let talk = &t.talk
-  talk.request("", "a", "{}", &talk.more)
-  talk.answer("\"x\":1,", Json.look("{\"id\":\"q\"}"), "[]")
-  talk.answer("", Json.look("{\"id\":7}"), "")
-  t.said() == "{\"id\":1,\"method\":\"a\",\"params\":{}}\n{\"x\":1,\"id\":\"q\",\"result\":[]}\n{\"id\":7,\"error\":{\"code\":-32601,\"message\":\"nobody is here to answer this\"}}\n"
+  talk.request("a", "{}", .bare, &talk.more)
+  talk.answer("\"q\"", "[]", .standard, &talk.more)
+  talk.answer("7", "", .bare, &talk.more)
+  t.said() == "{\"id\":1,\"method\":\"a\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":\"q\",\"result\":[]}\n{\"id\":7,\"error\":{\"code\":-32601,\"message\":\"nobody is here to answer this\"}}\n"
   // The prompt has to be acknowledged before anything else can be said.
   talk.expect(0)
   not talk.takes_message() and not talk.is_over()

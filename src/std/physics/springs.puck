@@ -37,7 +37,7 @@ const cut: i128 = Angles.pi_bits - (unit_bits - raw_bits)
 const radians: i64 = (2 * Angles.pi + (1 << (cut - 1))) >> cut
 
 // Returns 1 / n! scaled by 2^64.
-fn part(n: u32 in 2..=17) -> u64 {
+fn part(n: u32 in 2..=2 * wave_terms + 1) -> u64 {
   var product: u128 = 1
   for i in 2..n + 1 { wrap(product *= i) }
   return wrap(u64((u128(1) << word) / max(product, 1)))

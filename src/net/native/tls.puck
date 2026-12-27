@@ -27,6 +27,11 @@ export enum Met {
 }
 
 const room_bytes: u64 = 1 << 16
+// The most bytes in one record of TLS (RFC 8446 §5.1).
+const record_most = 16384
+// The most characters of a name in the DNS (RFC 1035 §2.3.4), and the room for one with its NUL.
+const host_most = 253
+const name_room = 256
 
 /// A connection under TLS.
 export struct Tls {
@@ -97,15 +102,38 @@ const wants_certificate: u32 = 0x00090320
 const again: u32 = 0x00090321
 const over: u32 = 0x00090317
 const incomplete: u32 = 0x80090318
+// SEC_E_SECPKG_NOT_FOUND
+const no_package: u32 = 0x80090305
+// SP_PROT_*: PCT, SSL 2 and 3, TLS 1.0 and 1.1.
+const old_protocols: u32 = 0x3 | 0xC | 0x30 | 0xC0 | 0x300
+// SCH_CREDENTIALS_VERSION
+const credentials_version: u32 = 5
+// SCH_CRED_NO_DEFAULT_CREDS, SCH_USE_STRONG_CRYPTO, SCH_CRED_AUTO_CRED_VALIDATION and SCH_CRED_MANUAL_CRED_VALIDATION.
+const no_default_credentials: u32 = 0x10
+const strong_crypto: u32 = 0x400000
+const automatic_check: u32 = 0x20
+const manual_check: u32 = 0x8
+// SECPKG_ATTR_STREAM_SIZES and SECPKG_ATTR_REMOTE_CERT_CONTEXT.
+const stream_sizes: u32 = 4
+const remote_certificate: u32 = 0x53
+// Where a CERT_CONTEXT of wincrypt.h has `pbCertEncoded` and `cbCertEncoded`.
+const encoded_at = 8
+const encoded_bytes_at = 16
+// The most bytes that a record may have in front of what is in it, and behind.
+const around_most = 1024
+// The most times that a handshake is taken a step further.
+const rounds_most = 64
 
 fn security(name: ptr) -> ptr { return Os.symbol(library = "secur32.dll", name = name) }
 
 // SEQUENCE_DETECT, REPLAY_DETECT, CONFIDENTIALITY, ALLOCATE_MEMORY, STREAM and USE_SUPPLIED_CREDS.
 const asks: u32 = 0x8 | 0x4 | 0x10 | 0x100 | 0x8000 | 0x80
+// Units of the longest text that [wide] writes, with its NUL.
+const wide_units = 256
 
-positional fn wide(text: [u8], to: &[u16; 256]) -> ptr {
-  for i in 0..255 { to[i] = text[i] else 0 }
-  to[255] = 0
+positional fn wide(text: [u8], to: &[u16; wide_units]) -> ptr {
+  for i in 0..wide_units - 1 { to[i] = text[i] else 0 }
+  to[wide_units - 1] = 0
   return address(to)
 }
 
@@ -134,9 +162,9 @@ positional fn leave(t: &Tls, count: u64) {
 positional fn shake(t: &Tls, host: [u8], until: u64) -> u32 {
   let steps = security(name = "InitializeSecurityContextW")
   let frees = security(name = "FreeContextBuffer")
-  if steps == null or frees == null { return 0x80090305 }
-  let name = wide(host, stack([u16; 256]))
-  for _ in 0..64 {
+  if steps == null or frees == null { return no_package }
+  let name = wide(host, stack([u16; wide_units]))
+  for _ in 0..rounds_most {
     let input = stack([Buffer; 2])
     input[0] = Buffer(count = u32(t.filled), kind = token, at = t.came)
     let own_input = stack(Buffers(version = 0, count = 2, all = address(input)))
@@ -204,18 +232,18 @@ positional fn open_windows(t: &Tls, host: [u8], pin: [u8], until: u64) -> Met {
   let asks_context = security(name = "QueryContextAttributesW")
   if acquires == null or asks_context == null { return .missing }
   let parameters = stack(Parameters)
-  parameters.without = 0x3 | 0xC | 0x30 | 0xC0 | 0x300       // PCT, SSL 2 and 3, TLS 1.0 and 1.1.
+  parameters.without = old_protocols
   let wants = stack(Wants)
-  wants.version = 5
+  wants.version = credentials_version
   // SCH_CRED_NO_DEFAULT_CREDS and SCH_USE_STRONG_CRYPTO, and SCH_CRED_AUTO_CRED_VALIDATION, or for a pin
   // SCH_CRED_MANUAL_CRED_VALIDATION: then the thumbprint is what counts.
-  wants.flags = 0x10 | 0x400000 | (if length(pin) == 0 then 0x20u32 else 0x8)
+  wants.flags = no_default_credentials | strong_crypto | (if length(pin) == 0 then automatic_check else manual_check)
   wants.parameter_count = 1
   wants.parameters = address(parameters)
   if acquire(
     at = acquires,
     principal = null,
-    package = wide("Microsoft Unified Security Protocol Provider", stack([u16; 256])),
+    package = wide("Microsoft Unified Security Protocol Provider", stack([u16; wide_units])),
     use = 2,
     logon = null,
     data = address(wants),
@@ -238,22 +266,27 @@ positional fn open_windows(t: &Tls, host: [u8], pin: [u8], until: u64) -> Met {
   }
   if length(pin) != 0 and not has_pin_windows(&t, asks_context, pin) { return .other_pin }
   let sizes = stack([u32; 5])
-  if ask(at = asks_context, context = address(t.context), what = 4, to = address(sizes)) != 0 { return .broken }
+  if ask(at = asks_context, context = address(t.context), what = stream_sizes, to = address(sizes)) != 0 {
+    return .broken
+  }
   t.front = sizes[0]
   t.back = sizes[1]
-  t.most = min(sizes[2], 16384)
-  return if sizes[0] > 1024 or sizes[1] > 1024 or sizes[2] == 0 then .broken else .fine
+  t.most = min(sizes[2], record_most)
+  return if sizes[0] > around_most or sizes[1] > around_most or sizes[2] == 0 then .broken else .fine
 }
 
 positional fn has_pin_windows(t: &Tls, asks_context: ptr, pin: [u8]) -> bool {
   let frees = Os.symbol(library = "crypt32.dll", name = "CertFreeCertificateContext")
   let found = stack(8)
-  if frees == null or ask(at = asks_context, context = address(t.context), what = 0x53, to = found) != 0 {
+  if frees == null or ask(at = asks_context, context = address(t.context), what = remote_certificate, to = found) != 0 {
     return false
   }
   let certificate = load(ptr, found)
   let own = stack([u8; Sha1.digest_bytes])
-  Sha1.hash(data = view_from_pointer([u8], load(ptr, certificate + 8), load(u32, certificate + 16)), out = own)
+  Sha1.hash(
+    data = view_from_pointer([u8], load(ptr, certificate + encoded_at), load(u32, certificate + encoded_bytes_at)),
+    out = own,
+  )
   let _ = free_certificate(at = frees, certificate = certificate)
   return own[..] == pin
 }
@@ -264,9 +297,9 @@ positional fn send_windows(t: &Tls, bytes: [u8], until: u64) -> bool {
   let out = t.came + room_bytes
   var rest = bytes
   while length(rest) > 0 bound greatest(u32) {
-    let some = u32(min(length(rest), min(t.most, 16384)))
-    let front = min(t.front, 1024)
-    let back = min(t.back, 1024)
+    let some = u32(min(length(rest), min(t.most, record_most)))
+    let front = min(t.front, around_most)
+    let back = min(t.back, around_most)
     if some == 0 { return false }
     Bytes.copy(to = out + front, from = address(rest), count = some)
     let parts = stack([Buffer; 4])
@@ -356,6 +389,14 @@ foreign c {
 fn ssl(name: ptr) -> ptr { return Os.symbol(library = "libssl.so.3", name = name) }
 fn crypto(name: ptr) -> ptr { return Os.symbol(library = "libcrypto.so.3", name = name) }
 
+// SSL_CTRL_SET_MIN_PROTO_VERSION, TLS1_2_VERSION and SSL_CTRL_SET_TLSEXT_HOSTNAME.
+const set_least_version: i32 = 123
+const tls_1_2: i64 = 0x0303
+const set_host_name: i32 = 55
+// The most turns of a handshake, and more than any verdict of X509 is.
+const turns_most = 1000
+const verdicts_most = 1000
+
 // Waits for what the link wants, or returns false for an end or a fault.
 positional fn waits(t: &Tls, result: i32, until: u64) -> bool {
   let tells = ssl(name = "SSL_get_error")
@@ -394,25 +435,37 @@ positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: u64) -> Met {
   if t.library == null { return .missing }
   if set_paths(at = paths, library = t.library) != 1 { return .missing }
   // SSL_CTRL_SET_MIN_PROTO_VERSION with TLS 1.2.
-  if control_library(at = controls, library = t.library, what = 123, number = 0x0303, value = null) != 1 {
+  if control_library(
+    at = controls,
+    library = t.library,
+    what = set_least_version,
+    number = tls_1_2,
+    value = null,
+  ) != 1 {
     return .missing
   }
   set_verify(at = verifies, of = t.library, how = if length(pin) == 0 then 1 else 0, block = null)
   t.link = take_one(at = links, a = t.library)
   if t.link == null { return .missing }
-  let name = stack([u8; 256])
-  if length(host) > 255 { return .other_name }
+  let name = stack([u8; name_room])
+  if length(host) > name_room - 1 { return .other_name }
   Views.copy(to = name, from = host)
   if set_text(at = hosts, of = t.link, text = address(name)) != 1 { return .other_name }
   // SSL_CTRL_SET_TLSEXT_HOSTNAME. An address has no such name.
   if any(for c in host { (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') }) and not any(for c in host { c == ':' }) {
-    let _ = control_library(at = link_controls, library = t.link, what = 55, number = 0, value = address(name))
+    let _ = control_library(
+      at = link_controls,
+      library = t.link,
+      what = set_host_name,
+      number = 0,
+      value = address(name),
+    )
   }
   // A handle of [Os] is one more than the descriptor.
   let descriptor: i32 = i32(t.socket - 1) else { return .broken }
   if set_socket(at = sockets, link = t.link, descriptor = descriptor) != 1 { return .broken }
   var is_met = false
-  for _ in 0..1000 {
+  for _ in 0..turns_most {
     let done = act(at = connects, link = t.link)
     if done == 1 {
       is_met = true
@@ -422,7 +475,7 @@ positional fn open_linux(t: &Tls, host: [u8], pin: [u8], until: u64) -> Met {
   }
   if not is_met {
     if length(pin) != 0 { return .broken }
-    let why = clamp(result(at = results, link = t.link), 0, 1000)
+    let why = clamp(result(at = results, link = t.link), 0, verdicts_most)
     return match why {
       0 { .broken }
       9, 10 { .expired }
@@ -457,7 +510,12 @@ positional fn send_linux(t: &Tls, bytes: [u8], until: u64) -> bool {
   var rest = bytes
   while length(rest) > 0 unbounded {
     if Os.now_ns() >= until { return false }
-    let done = move_bytes(at = writes, link = t.link, bytes = address(rest), count = i32(min(length(rest), 16384)))
+    let done = move_bytes(
+      at = writes,
+      link = t.link,
+      bytes = address(rest),
+      count = i32(min(length(rest), record_most)),
+    )
     if done > 0 {
       rest = rest[done..] else { return false }
     } else if not waits(&t, done, until) {
@@ -472,7 +530,7 @@ positional fn receive_linux(t: &Tls, to: &[u8], until: u64) -> u64? {
   if reads == null or length(to) == 0 { return none }
   while Os.now_ns() < until unbounded {
     if t.is_over { return 0 }
-    let got = move_bytes(at = reads, link = t.link, bytes = address(to), count = i32(min(length(to), 16384)))
+    let got = move_bytes(at = reads, link = t.link, bytes = address(to), count = i32(min(length(to), record_most)))
     if got > 0 { return min(u64(got), length(to)) }
     if not waits(&t, got, until) and not t.is_over { return none }
   }
@@ -487,7 +545,7 @@ export fn open(t: &Tls, socket: u64, host: [u8], pin: [u8], until: u64) -> Met {
   t = Tls()
   t.socket = socket
   if length(pin) != 0 and length(pin) != Sha1.digest_bytes { return .other_pin }
-  if length(host) > 253 { return .other_name }
+  if length(host) > host_most { return .other_name }
   if Os.system == "win" {
     t.came = Os.reserve(bytes = 2 * room_bytes)
     if t.came == null { return .missing }

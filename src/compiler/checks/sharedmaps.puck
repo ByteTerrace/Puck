@@ -50,6 +50,7 @@ export positional fn get(n: &Nodes, root: u32, key: u32) -> u32 {
 
 /// In place of the number of a node: there are none that only one map has.
 export const none_owned: u32 = greatest(u32)
+const most_probed = 1 << 20
 
 /// How many nodes there are. Those that [put] makes from here on are behind that.
 export positional fn count(n: &Nodes) -> u32 { return n.all.count / fan }
@@ -93,7 +94,7 @@ export positional fn put(n: &Nodes, root: u32, key: u32, value: u32, owned: u32)
 export positional fn differs(n: &Nodes, a: u32, b: u32, from: u32) -> u32? {
   if a == b { return none }
   var key = from
-  while key < most bound 1 << 20 {
+  while key < most bound most_probed {
     var x = a
     var y = b
     var shift: u32 in 0..32 = top

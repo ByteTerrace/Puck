@@ -18,13 +18,15 @@ const holds: Services.Streams = Services.Streams(standard = standard, read = rea
 export fn standard(which: Services.Standard) -> u64 { return u64(which) + 1 }
 
 const at_once: u64 = 1 << 30
+const eio = 5                    // of `errno.h`
+const int_max = greatest(i32)
 
-fn fd(of: u64) -> i32 { return wrap(of - 1) & 0x7FFFFFFF }
+fn fd(of: u64) -> i32 { return wrap(of - 1) & int_max }
 
 fn counted(count: i64) -> Services.Answer {
   if count >= 0 { return Services.Answer(value = u64(count)) }
-  let code = u32(load(i32, c_errno()) & 0x7FFFFFFF)
-  return Services.Answer(code = if code == 0 then 5 else code)
+  let code = u32(load(i32, c_errno()) & int_max)
+  return Services.Answer(code = if code == 0 then eio else code)
 }
 
 export fn read(stream: u64, to: &[u8]) -> Services.Answer {

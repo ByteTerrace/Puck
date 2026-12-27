@@ -13,6 +13,8 @@ export struct Descriptor { count: u32 in 0..=most collections: [Collection; most
 // No descriptor is longer. A prefix that begins an item with a length of its own.
 const longest = 65536
 const long_item: u8 = 0xFE
+// How many bytes of it stand before its data.
+const long_head = 3
 
 /// Reads [bytes] into [d], which holds nothing.
 export fn read(d: &Descriptor, bytes: [u8]) {
@@ -24,7 +26,7 @@ export fn read(d: &Descriptor, bytes: [u8]) {
     let prefix = bytes[at]
     // A long item says its length. None has a meaning.
     if prefix == long_item {
-      at = min(at + 3 + (bytes[at + 1] else 0), length(bytes))
+      at = min(at + long_head + (bytes[at + 1] else 0), length(bytes))
       continue
     }
     let size: u64 = if prefix & 3 == 3 then 4 else prefix & 3

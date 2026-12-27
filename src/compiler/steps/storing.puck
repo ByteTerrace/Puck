@@ -17,6 +17,13 @@ import Views
 const most_plain: u64 = 256
 
 const block: u32 = 16
+// More pieces than [most_plain] bytes are ever cut into.
+const most_pieces: u32 = 300
+// The most turns of a walk through the parts of a type.
+const most_walked = 1 << 20
+// The most numbers that a run of bytes is read as, and the bytes of each in it.
+const most_numbers = 1 << 20
+const number_bytes: u32 = 32
 
 /// Copies [bytes] bytes from [from] to [to]. The two are one place or have nothing in common.
 export positional fn copies(l: &Lowered.Lowered, to: Lowered.Place, from: Lowered.Place, bytes: u32) {
@@ -56,7 +63,7 @@ export positional fn clears(l: &Lowered.Lowered, to: Lowered.Place, bytes: u32) 
 positional fn pieces(l: &Lowered.Lowered, bytes: u32, do: fn(type: Pir.Type, at: u32)) {
   var at: u32 = 0
   let _ = l.region
-  while at < bytes bound 300 {
+  while at < bytes bound most_pieces {
     let left = bytes - at
     let size: u32 = if left >= 16 then 16
         else if left >= 8 then 8
@@ -211,7 +218,7 @@ export positional fn begins(l: &Lowered.Lowered, to: Lowered.Place, type: u32, i
 // Writes zeros over a value of [type] that lies at [to], but for what goes on when it begins anew: the number of a
 // population and the generations of its slots, so that the name of a member from before leads to nobody, and the tick
 // that the state shows a pass, which no source declares.
-positional fn blanks(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Types.most_deep + 1 bound 1 << 20 {
+positional fn blanks(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Types.most_deep + 1 bound most_walked {
   let types = &l.types[0] else { return }
   let row = types.row(type)
   let offsets = types.types(row.offsets)
@@ -242,7 +249,7 @@ positional fn blanks(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Ty
 }
 
 // How many populations lie in a value of [type], but for those that the members of one hold.
-positional fn peoples(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most_deep + 1 bound 1 << 20 {
+positional fn peoples(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most_deep + 1 bound most_walked {
   let types = &l.types[0] else { return 0 }
   let row = types.row(type)
   if row.traits & .peopled == .none { return 0 }
@@ -257,7 +264,7 @@ positional fn peoples(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most_de
 // instances: in the upper half of 64 bits, from [first] on in the order in which they lie, and [more] on top of that if
 // there is such a number.
 positional fn numbered(l: &Lowered.Lowered, type: u32, to: Lowered.Place, first: u64, more: u32) depth Types.most_deep
-    + 1 bound 1 << 20 {
+    + 1 bound most_walked {
   let types = &l.types[0] else { return }
   let row = types.row(type)
   if row.traits & .peopled == .none { return }
@@ -287,7 +294,7 @@ positional fn numbered(l: &Lowered.Lowered, type: u32, to: Lowered.Place, first:
 }
 
 // Writes the numbers with which a value of [type] begins that are not zero.
-positional fn starts(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Types.most_deep + 1 bound 1 << 20 {
+positional fn starts(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Types.most_deep + 1 bound most_walked {
   let types = &l.types[0] else { return }
   let row = types.row(type)
   if row.traits & .begins_apart == .none { return }
@@ -315,7 +322,7 @@ positional fn starts(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Ty
 }
 
 // How many numbers a value of [type] has, each lane counted for itself.
-positional fn numbers_in(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most_deep bound 1 << 20 {
+positional fn numbers_in(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most_deep bound most_walked {
   let types = &l.types[0] else { return 1 }
   let is = types.row(type).is
   if is.form == .array { return sat((numbers_in(&l, is.of) else 1) * is.count) }
@@ -326,8 +333,12 @@ positional fn numbers_in(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most
 
 // Writes the numbers of [run] as a value of [type], or as an array of such: a number for each place, or those of one
 // element for all.
-positional fn arrays_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.Place) depth Types.most_deep bound 1
-    << 20 {
+positional fn arrays_as(
+  l: &Lowered.Lowered,
+  type: u32,
+  run: [u8],
+  to: Lowered.Place,
+) depth Types.most_deep bound most_walked {
   let is = l.row(type).is
   if is.form != .array {
     begins_as(&l, type, run, to)
@@ -350,8 +361,10 @@ positional fn arrays_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.P
 // Writes the numbers of [run], 32 bytes for each, as a value of [type].
 positional fn begins_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.Place) {
   let types = &l.types[0] else { return }
-  let numbers: &[Edges.End] = l.c.room.zeros(min(length(run) / 32, 1 << 20))
-  for k in 0..length(numbers) { numbers[k] = Types.number_of(.i256, run[32 * min(k, 1 << 40)..][0..32] else "") }
+  let numbers: &[Edges.End] = l.c.room.zeros(min(length(run) / number_bytes, most_numbers))
+  for k in 0..length(numbers) {
+    numbers[k] = Types.number_of(.i256, run[number_bytes * min(k, 1 << 40)..][0..number_bytes] else "")
+  }
   let image: &[u8] = l.c.room.zeros(u64(types.row(type).bytes))
   // Nothing begins with an address.
   let addresses = stack(Lists.List(u32))

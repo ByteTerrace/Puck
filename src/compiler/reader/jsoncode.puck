@@ -241,11 +241,7 @@ positional fn why_not(w: &Work, c: &Writing.Writer, type: u32) -> [u8] {
   return nested_why(&w, &c, type) else "its structs stand in each other too deep"
 }
 
-positional fn nested_why(
-  w: &Work,
-  c: &Writing.Writer,
-  type: u32,
-) -> [u8] depth Desks.most_nested bound Views.most {
+positional fn nested_why(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth Desks.most_nested bound Views.most {
   let it = led(&c, type)
   let row = c.s.row(it)
   if row.traits & .open != .none { return "a type that is left open is known only where the function is called" }
@@ -294,7 +290,9 @@ positional fn nested_why(
           let tag = c.s.text(row.is.called)
           for member in c.s.parts(one.type) {
             if not is_hidden(&c, member) and called(&c, member) == tag {
-              return c.s.kept.joined(["a member of what a variant holds is called `", tag, "`, as the variant's name is"])
+              return c.s.kept.joined([
+                "a member of what a variant holds is called `", tag, "`, as the variant's name is"
+              ])
             }
           }
         }
@@ -478,11 +476,7 @@ positional fn some_value(w: &Work, c: &Writing.Writer, type: u32) -> [u8] {
   return nested_value(&w, &c, type) else "0"
 }
 
-positional fn nested_value(
-  w: &Work,
-  c: &Writing.Writer,
-  type: u32,
-) -> [u8] depth Desks.most_nested bound Views.most {
+positional fn nested_value(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth Desks.most_nested bound Views.most {
   let is = c.s.row(type).is
   if is.form == .plain {
     let all = c.s.limits(type).meet(Bounds.full(is.kind))
@@ -760,15 +754,7 @@ positional fn read_each(w: &Work, c: &Writing.Writer, to: [u8], of: u32, name: [
   put(&w, &c, ["at = r.out_of(at)\n"])
 }
 
-positional fn read_map(
-  w: &Work,
-  c: &Writing.Writer,
-  place: [u8],
-  type: u32,
-  name: [u8],
-  fails: [u8],
-  lies_out: [u8],
-) {
+positional fn read_map(w: &Work, c: &Writing.Writer, place: [u8], type: u32, name: [u8], fails: [u8], lies_out: [u8]) {
   let key = given(&c, type, 0)
   let value = given(&c, type, 1)
   let n = fresh(&w, &c, "n")
@@ -905,7 +891,18 @@ positional fn read_variant(
     put(
       &w,
       &c,
-      ["if (r.text[at] else 0) == '\"' {\nlet ", v, " = ", text_read(w.does), "\nif ", v, ".end == 0 ", fails, place, " = "],
+      [
+        "if (r.text[at] else 0) == '\"' {\nlet ",
+        v,
+        " = ",
+        text_read(w.does),
+        "\nif ",
+        v,
+        ".end == 0 ",
+        fails,
+        place,
+        " = "
+      ],
     )
     match_words(&w, &c, v, type, lies_out)
     put(&w, &c, ["at = ", v, ".end\n} else {\n"])
@@ -1152,7 +1149,11 @@ positional fn write_from(
         let one = all[k] else { continue }
         let bit = c.s.kept.joined([".", c.s.text(one.name)])
         let held = c.s.kept.joined([place, " & ", bit])
-        put(&w, &c, ["if ", held, " == ", bit, " and ", held, " != ", own, "(0) {\n", seen, " = ", seen, " | ", bit, "\n"])
+        put(
+          &w,
+          &c,
+          ["if ", held, " == ", bit, " and ", held, " != ", own, "(0) {\n", seen, " = ", seen, " | ", bit, "\n"],
+        )
         put(&w, &c, ["at = w.put_front_word(at, if ", n, " == 0 then 91 else 44, 1)\n", n, " += 1\n"])
         put(&w, &c, ["at = ", said(&c, named(&c, called(&c, one))), "\n}\n"])
       }
@@ -1242,17 +1243,9 @@ positional fn write_each(w: &Work, c: &Writing.Writer, place: [u8], type: u32) {
   put(&w, &c, ["var ", n, ": u32 = 0\n"])
   if is_named {
     let value = first(for part in c.s.parts(of) where c.s.text(part.name) == "value" { part.type }) else 0
-    let i = fresh(&w, &c, "i")
     put(&w, &c, ["let ", all, " = ", if is.form == .record then used(&c, place) else place, "\n"])
-    put(&w, &c, ["for ", i, " in 0..length(", all, ") {\n"])
-    if w.does == .write_canonical {
-      // The one whose name comes next, each time from the start: there is no room to sort them in.
-      let least = fresh(&w, &c, "least")
-      put(&w, &c, ["let ", least, " = Json.next_entry(", all, ", ", i, ") else {\nw.fault = .repeated\nreturn at\n}\n"])
-      put(&w, &c, ["let ", one, " = ", all, "[", least, "]\n"])
-    } else {
-      put(&w, &c, ["let ", one, " = ", all, "[", i, "]\n"])
-    }
+    let nth = each_of(&w, &c, all, c.s.kept.joined(["Json.is_name_before(", all, "[a].name, ", all, "[b].name)"]))
+    put(&w, &c, ["let ", one, " = ", all, "[", nth, "]\n"])
     put(&w, &c, ["at = w.put_name(at, ", n, " == 0, ", one, ".name)\n", n, " = 1\n"])
     write_from(&w, &c, c.s.kept.joined([one, ".value"]), value) else { too_deep(&c) }
   } else {
@@ -1274,7 +1267,6 @@ positional fn write_map(w: &Work, c: &Writing.Writer, place: [u8], type: u32) {
   let value = given(&c, type, 1)
   let n = fresh(&w, &c, "n")
   let one = fresh(&w, &c, "one")
-  let v = fresh(&w, &c, "v")
   let entries = used(&c, c.s.kept.joined([place, ".entries"]))
   put(&w, &c, ["var ", n, ": u32 = 0\n"])
   if shape_of(&w, &c, key) == .word {
@@ -1294,21 +1286,35 @@ positional fn write_map(w: &Work, c: &Writing.Writer, place: [u8], type: u32) {
     for own in all { put(&w, &c, [c.s.text(own.name), " { ", quoted(&c, called(&c, own)), " }\n"]) }
     put(&w, &c, ["})\n", n, " = 1\n"])
   } else {
-    let i = fresh(&w, &c, "i")
     let all = fresh(&w, &c, "all")
-    put(&w, &c, ["let ", all, " = ", entries, "\nfor ", i, " in 0..length(", all, ") {\n"])
-    if w.does == .write_canonical {
-      put(&w, &c, ["let ", v, " = Json.next_of(length(", all, "), ", i, ", (a, b) {\n"])
-      put(&w, &c, ["if a >= length(", all, ") or b >= length(", all, ") { false } else "])
-      put(&w, &c, ["{ Json.is_number_before(", all, "[a].key, ", all, "[b].key) }\n}) else { break }\n"])
-      put(&w, &c, ["let ", one, " = ", all, "[", v, "]\n"])
-    } else {
-      put(&w, &c, ["let ", one, " = ", all, "[", i, "]\n"])
-    }
+    put(&w, &c, ["let ", all, " = ", entries, "\n"])
+    let nth = each_of(&w, &c, all, c.s.kept.joined(["Json.is_number_before(", all, "[a].key, ", all, "[b].key)"]))
+    put(&w, &c, ["let ", one, " = ", all, "[", nth, "]\n"])
     put(&w, &c, ["at = w.put_key(at, ", n, " == 0, ", one, ".key)\n", n, " = 1\n"])
   }
   write_from(&w, &c, c.s.kept.joined([one, ".value"]), value) else { too_deep(&c) }
   put(&w, &c, ["}\nat = if ", n, " == 0 then ", said(&c, "{}"), " else w.put_close(at, '}')\n"])
+}
+
+// Begins the loop over the elements of [all], and returns the variable that has the place of the one whose turn it is.
+// For the canonical form that is by [is_before], which says of the places `a` and `b` whether that of `a` comes first,
+// and two that are alike are refused.
+positional fn each_of(w: &Work, c: &Writing.Writer, all: [u8], is_before: [u8]) -> [u8] {
+  let i = fresh(&w, &c, "i")
+  if w.does != .write_canonical {
+    put(&w, &c, ["for ", i, " in 0..length(", all, ") {\n"])
+    return i
+  }
+  let order = fresh(&w, &c, "order")
+  let last = fresh(&w, &c, "last")
+  let least = fresh(&w, &c, "least")
+  // A place and its room for each that is sorted.
+  put(&w, &c, ["let ", order, " = stack([u32; 2 * min(length(", all, "), Json.most_sorted)])\n"])
+  put(&w, &c, ["var ", last, ": u64 = 0\nfor ", i, " in 0..length(", all, ") {\n"])
+  put(&w, &c, ["let ", least, " = Json.next_in_order(&", order, ", length(", all, "), ", i, ", ", last, ", (a, b) {\n"])
+  put(&w, &c, ["if a >= length(", all, ") or b >= length(", all, ") { false } else { ", is_before, " }\n"])
+  put(&w, &c, ["}) else {\nw.fault = .repeated\nreturn at\n}\n", last, " = ", least, "\n"])
+  return least
 }
 
 // Writes the function that writes the struct of [job].

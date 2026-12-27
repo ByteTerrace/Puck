@@ -1,6 +1,5 @@
-/// The file of a program for Windows: PE32+ for x86-64 or ARM64, loaded anywhere (Microsoft, PE Format). An
-/// application of UEFI is such a file too, with another subsystem, no imports, and a table of relocations that names
-/// nothing.
+/// The file of a program for Windows: PE32+ for x86-64 or ARM64, loaded anywhere (Microsoft, PE Format). An application
+/// of UEFI is such a file too, with another subsystem, no imports, and a table of relocations that names nothing.
 ///
 /// The code reaches everything by distances, so the file needs no relocations. It asks for addresses drawn at random
 /// (ASLR) and for data that never runs. Its times and its checksum are zero, so that the same program gives the same
@@ -25,6 +24,24 @@ const headers_at: u64 = 0x40
 const sections_at: u64 = headers_at + size(Headers)
 const most_sections: u32 = 6
 
+// What the DOS header begins with, `MZ`, and where in it the place of the headers stands. Those begin with `PE` and two
+// zeros, and the magic of PE32+ begins the optional header.
+const dos_magic: u16 = 0x5A4D
+const headers_place = 0x3C
+const pe_signature: u32 = 0x00004550
+const pe32_plus: u16 = 0x020B
+
+// The bytes of a row of the table of the libraries, and of the block of the table of relocations.
+const library_row = 20
+const reloc_block = 12
+
+// A WIN_CERTIFICATE begins with 8 bytes, and the next one at a multiple of 8. That of a signature has revision 2.0 and
+// holds signed data by PKCS #7. A signed file has far fewer than the most that are walked.
+const certificate_head = 8
+const certificate_step = 8
+const signed_data: u32 = 0x00020200
+const most_certificates = 1 << 16
+
 example { size(Headers) == 264 and size(Section) == 40 }
 
 /// The kinds of program that Windows tells apart: one with windows of its own, and one of a console. The firmware of
@@ -41,7 +58,7 @@ struct Directory { at: u32 = 0 size: u32 = 0 }
 
 // The signature, the COFF header and the optional header, up to its directories.
 struct Headers {
-  signature: u32 = 0x00004550      // PE
+  signature: u32 = pe_signature
   machine: u16 = 0x8664
   section_count: u16
   time: u32 = 0
@@ -49,7 +66,7 @@ struct Headers {
   symbol_count: u32 = 0
   optional_size: u16 = 240
   image_traits: u16 = 0x0022       // EXECUTABLE_IMAGE, LARGE_ADDRESS_AWARE
-  magic: u16 = 0x020B              // PE32+
+  magic: u16 = pe32_plus
   linker: u16 = 0
   code_size: u32
   data_size: u32
@@ -57,8 +74,8 @@ struct Headers {
   entry: u32
   code: u32
   base: u64 = 0x140000000
-  page: u32 = 4096
-  file_page: u32 = 512
+  page: u32 = u32(page)
+  file_page: u32 = u32(file_page)
   system: u32 = 6                  // Windows 6.0
   version: u32 = 0
   subsystem_version: u32 = 6
@@ -191,8 +208,8 @@ positional fn rewind(f: &File, from: &Memory.Source) -> bool {
 positional fn put_headers(f: &File, entry: u32, subsystem: Subsystem) {
   let base = address(f.tape.to)
   let code = f.sections[0]
-  store(u16, base, 0x5A4D)                           // MZ
-  store(u32, base + 0x3C, u32(headers_at))
+  store(u16, base, dos_magic)
+  store(u32, base + headers_place, u32(headers_at))
   Headers(base + headers_at) = Headers(
     machine = Binaries.machine(f.chip).pe,
     section_count = f.count,
@@ -245,7 +262,7 @@ positional fn put_imports(f: &File, image: &Binaries.Image, slots: &Binaries.Slo
     t.put_low(wrap(i64(row)), 4)                     // Where its slots do
     wrap(row += 8 * (u64(count(for home in library where home == l)) + 1))
   }
-  t.skip(20)
+  t.skip(library_row)
   f.imports = f.since(libraries_at)
   for k in 0..length(imports) {
     t.align(2)
@@ -301,7 +318,7 @@ positional fn put_sections(f: &File, image: &Binaries.Image, slots: &Binaries.Sl
     // "is skipped" (PE Format, "Base Relocation Types"). Nothing unwinds there, and nobody asks who the program is.
     let relocations = f.next(".reloc\0\0", .data | .read)
     t.skip(4)
-    t.put_low(12, 4)
+    t.put_low(reloc_block, 4)
     t.skip(4)
     f.relocations = f.since(relocations)
     f.end()
@@ -336,7 +353,7 @@ const manifest: [u8] = "processorArchitecture=\"amd64\""
 positional fn name_processor(f: &File, resources: &[u8]) {
   let name = Binaries.machine(f.chip).architecture
   if name == "amd64" { return }
-  let before = length(manifest) - 6
+  let before = length(manifest) - length("amd64\"")
   for at in 0..length(resources) {
     let there: [u8] = resources[at..at + length(manifest)] else ""
     if there != manifest { continue }
@@ -390,17 +407,19 @@ export fn write(
 fn program_bytes(file: [u8], certificates: Directory) -> u64? {
   if certificates == Directory() { return length(file) }
   let start = certificates.at
-  if start < file_page or start % 8 != 0 or certificates.size == 0 or start + certificates.size != length(file) {
+  if start < file_page
+      or start % certificate_step != 0
+      or certificates.size == 0
+      or start + certificates.size != length(file) {
     return none
   }
   let all = file[start..] else { return none }
   var at: u64 = 0
-  while at < length(all) bound 1 << 16 else { return none } {
-    // A WIN_CERTIFICATE of revision 2.0 that holds signed data by PKCS #7.
+  while at < length(all) bound most_certificates else { return none } {
     let size = load(u32, all[at..]) else { return none }
     let kind = load(u32, all[at + 4..]) else { return none }
-    if size <= 8 or at + size > length(all) or kind != 0x00020200 { return none }
-    at = Binaries.up(x = at + size, to = 8)
+    if size <= certificate_head or at + size > length(all) or kind != signed_data { return none }
+    at = Binaries.up(x = at + size, to = certificate_step)
   }
   return start
 }
@@ -408,9 +427,9 @@ fn program_bytes(file: [u8], certificates: Directory) -> u64? {
 // Returns the headers of [file] if they lie where [write] puts them.
 positional fn headers_of(file: [u8]) -> Headers? {
   let before = file[0..file_page] else { return none }
-  if load(u32, before[0x3C..]) != headers_at { return none }
+  if load(u32, before[headers_place..]) != headers_at { return none }
   let headers = Headers(address(before) + headers_at)
-  return if headers.signature == 0x00004550 and headers.magic == 0x020B then headers else none
+  return if headers.signature == pe_signature and headers.magic == pe32_plus then headers else none
 }
 
 // Returns row [i] of the table of the sections.

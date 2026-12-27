@@ -15,6 +15,8 @@ export const head: u64 = 9
 
 // Offset of the flags in a tick record, behind the tick.
 const flags_at: u64 = 8
+// Bytes of a new asker behind its row: the id of its world and its place.
+const asker_rest = 36
 
 /// Returns `true` if the tick of [record] failed when it was recorded, so that it is the last one.
 export fn has_failed(record: [u8]) -> bool {
@@ -98,7 +100,7 @@ export fn read(r: &Readers.Reader, t: u64, p: &Plans.Plan, alone: bool) -> Refus
   for i in 0..Readers.half(r = &r) {
     let index = r.half()
     let asker = r.word()
-    r.skip(36)
+    r.skip(asker_rest)
     if r.cut { return .input_cut }
     let answer = &p.answers[index] else { return .absent }
     if asker >= answer.askers { return .absent }
@@ -318,7 +320,7 @@ export fn replayed(tape: [u8], world: [u8; 32], p: &Plans.Plan, after: u64, unti
   let r = stack(Readers.Reader)
   r.open(ticks)
   var t: u64 = 0
-  while length(r.rest) > 0 bound 4294967295 {
+  while length(r.rest) > 0 bound greatest(u32) {
     t += 1
     let own = stack(r)
     let found = Identities.next_tick(r = &r, t = t, to = &stack(Identities.Tick))

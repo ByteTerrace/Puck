@@ -113,6 +113,7 @@ export positional fn blobs(t: &Stands.Talk) {
       }
       for i in 1..max(d.nodes.count, 1) {
         let one = d.nodes.used()[i] else { break }
+        if one.name == "" { continue }
         let found = &ThingStand.staged(&t, box, a.name, one.text)
         // A block that is there and not in a new list is one of the blob.
         if length(found) == 0 or (found[0].is_committed and one.name != "Latest") {

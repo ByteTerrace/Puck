@@ -22,7 +22,13 @@ const rax: u8 = 0
 const rcx: u8 = 1
 const rsp: u8 = 4
 const rbp: u8 = 5
+const rsi: u8 = 6
 const rdi: u8 = 7
+const xmm15: u8 = 31                 // as a place of [Moves]
+// Windows has a function keep ten vector registers from xmm6 on; the two control words take 16 bytes.
+const first_kept: u8 = 6
+const kept_vectors = 10
+const control_room = 16
 const r11: u8 = 11
 const most: u32 in 0..=4096 = 4096
 
@@ -69,7 +75,7 @@ positional fn hand_on(
     moves[k] = Moves.Move(to = spot(b, false), from = spot(a, true))
   }
   // Neither convention passes anything in rax and xmm15 that is needed here, and no thunk has a value in them.
-  let spare = Moves.Spare(free = 1 | (1 << 31), kept = Registers.preserved, parked = false, disp = 0)
+  let spare = Moves.Spare(free = (1 << rax) | (1 << xmm15), kept = Registers.preserved, parked = false, disp = 0)
   if not Moves.make_all(&e.w.notes, &moves, spare, true) { e.cramped = 1 }
 }
 
@@ -128,16 +134,16 @@ export fn make_inbound(s: &Conventions.Signature, called: u32, made: &Emitter.Ma
   let windows = s.convention == .win64
   let outgoing: u32 in 0..=1 << 24 = min(aligned(8 * stacked(own)), 1 << 24)
   // Windows preserves rsi, rdi and xmm6 to xmm15.
-  let saved: u32 = if windows then (1 << 6) | (1 << 7) else 0
-  let bytes = outgoing + (if windows then 176 else 16)
+  let saved: u32 = if windows then (1 << rsi) | (1 << rdi) else 0
+  let bytes = outgoing + (if windows then control_room + 16 * kept_vectors else control_room)
   let e = stack(Emitter.Walk)
   made.code.fault = .room
   let fits = e.w.notes.supply.run(from = &from, work = () {
     e.begin(true, saved, bytes)
 
     let n = &e.w.notes
-    if windows { for k: u8 in 0..10 { e.save_vector(6 + k, outgoing + 16 * u32(k)) } }
-    let control_at = i32(bytes) - 16
+    if windows { for k: u8 in 0..kept_vectors { e.save_vector(first_kept + k, outgoing + 16 * u32(k)) } }
+    let control_at = i32(bytes) - control_room
     load_control(&e, "stmxcsr", control_at)
     n.move(Notes.slot(rsp, control_at + 8, 1), Notes.Spot(number = control, at = .number), r11, false)
     load_control(&e, "ldmxcsr", control_at + 8)
@@ -156,7 +162,10 @@ export fn make_inbound(s: &Conventions.Signature, called: u32, made: &Emitter.Ma
     n.call(called)
     load_control(&e, "ldmxcsr", control_at)
     if windows {
-      for k: u8 in 0..10 { n.move(Notes.register(22 + k), Notes.slot(rsp, i32(outgoing) + 16 * i32(k), 2), 0, false) }
+      for k: u8 in 0..kept_vectors {
+        let kept = Notes.register(Assembler.first_vector + first_kept + k)
+        n.move(kept, Notes.slot(rsp, i32(outgoing) + 16 * i32(k), 2), 0, false)
+      }
     }
     e.leave()
     e.end(&made, &from)

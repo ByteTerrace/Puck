@@ -51,6 +51,41 @@ export struct Target {
   refused: u32         // What the kernel said when it did not let a thread be looked at.
 }
 
+const stop_wait = 10                          // Milliseconds that [take] waits.
+const looks_each_search = 8                   // [take] looks for new threads at every one of so many.
+
+// `perf_event_attr`: its size, where its members lie and what they are set to (linux/perf_event.h).
+const attr_bytes = 64
+const attr_size_at = 4
+const attr_config_at = 8
+const attr_period_at = 16
+const attr_sample_at = 24
+const attr_flags_at = 40
+const type_software = 1
+const count_task_clock = 1
+const sample_ip = 1
+const exclude_kernel = 0x20
+const exclude_hv = 0x40
+const flag_fd_cloexec = 8
+const nr_perf_event_open = 298
+const nr_process_vm_readv = 310
+const path_bytes = 96                        // Of a path under /proc.
+const prot_read_write = 3
+const map_shared = 1
+// Where the page about the notes has how far the kernel wrote and the reader read, and the header of a sample.
+const data_head_at = 1024
+const data_tail_at = 1032
+const record_sample = 9
+// Errors (errno.h).
+const eperm = 1
+const eacces = 13
+
+const stat_bytes = 1024
+const fields_before_stime = 13                // After the name in a line of `stat`.
+const ms_per_tick = 10
+const maps_bytes = 1048576                    // Of the file `maps`, as much as is read.
+const name_room = 64
+
 const period: u64 = 1000000                   // Nanoseconds from one note to the next.
 const notes: u64 = 32768                      // Bytes for those of a thread: about a second of them.
 const page: u64 = 4096
@@ -73,7 +108,7 @@ export fn close(t: &Target) {
 /// Why [open] or [take] found nothing, in a few words, or nothing.
 export fn refusal(t: &Target) -> [u8] {
   if t.refused == 0 { return "" }
-  if t.refused == 1 or t.refused == 13 {
+  if t.refused == eperm or t.refused == eacces {
     return "the kernel does not let puckc look at it: `sysctl kernel.perf_event_paranoid=2` allows that"
   }
   return "the kernel gives no clock for it (`perf_event_open`)"
@@ -112,16 +147,15 @@ fn note_thread(given: ptr, name: ptr) {
 
 // Has the kernel note where the thread [id] is, and returns the address of the page about these notes, or null.
 fn notes_of(t: &Target, id: u64) -> ptr {
-  let asked = stack(64)                       // perf_event_attr
-  Bytes.fill(to = asked, value = 0, count = 64)
-  store(u32, asked, 1)                        // PERF_TYPE_SOFTWARE
-  store(u32, asked + 4, 64)
-  store(u64, asked + 8, 1)                    // PERF_COUNT_SW_TASK_CLOCK
-  store(u64, asked + 16, period)
-  store(u64, asked + 24, 1)                   // PERF_SAMPLE_IP
-  store(u64, asked + 40, 0x60)                // Without the kernel and a hypervisor.
-  // perf_event_open, with PERF_FLAG_FD_CLOEXEC.
-  let file = sampler_syscall(298, asked, id, i64(-1), i64(-1), 8)
+  let asked = stack(attr_bytes)
+  Bytes.fill(to = asked, value = 0, count = attr_bytes)
+  store(u32, asked, type_software)
+  store(u32, asked + attr_size_at, attr_bytes)
+  store(u64, asked + attr_config_at, count_task_clock)
+  store(u64, asked + attr_period_at, period)
+  store(u64, asked + attr_sample_at, sample_ip)
+  store(u64, asked + attr_flags_at, exclude_kernel | exclude_hv)
+  let file = sampler_syscall(nr_perf_event_open, asked, id, i64(-1), i64(-1), flag_fd_cloexec)
   if file < 0 {
     t.refused = Os.last_error()
     return null
@@ -129,8 +163,8 @@ fn notes_of(t: &Target, id: u64) -> ptr {
   let there = sampler_mmap(
     address = null,
     length = page + notes,
-    protection = 3,
-    flags = 1,
+    protection = prot_read_write,
+    flags = map_shared,
     fd = wrap(i32(file)),
     offset = 0,
   )
@@ -142,7 +176,7 @@ fn notes_of(t: &Target, id: u64) -> ptr {
 
 // For how many milliseconds the thread [id] worked in the kernel: `stime` of its line in `stat`, in hundredths of a second.
 fn kernel_time(t: &Target, id: u64) -> u64 {
-  let path = stack(Texts.Writer(to = stack([u8; 96])))
+  let path = stack(Texts.Writer(to = stack([u8; path_bytes])))
   path.write("/proc/")
   path.write_number(t.process)
   path.write("/task/")
@@ -150,24 +184,24 @@ fn kernel_time(t: &Target, id: u64) -> u64 {
   path.write("/stat\0")
   let file = Os.open_read(path = address(path.to))
   if file == 0 { return 0 }
-  let text = stack([u8; 1024])
+  let text = stack([u8; stat_bytes])
   let count = Os.read(file = file, to = text) else 0
   Os.close(file = file)
   // The name stands in brackets, and can have blanks and brackets in it.
-  let line = text[0..min(count, 1024)]
+  let line = text[0..min(count, stat_bytes)]
   var end: u64 = 0
   for k in 0..length(line) { if line[k] == ')' { end = k + 1 } }
   let rest = stack(Texts.Cursor(rest = line[end..]))
-  for _ in 0..13 { let _ = rest.read_part(' ') }
-  return sat((Texts.parse_u64(text = rest.read_part(' ')) else 0) * 10)
+  for _ in 0..fields_before_stime { let _ = rest.read_part(' ') }
+  return sat((Texts.parse_u64(text = rest.read_part(' ')) else 0) * ms_per_tick)
 }
 
 /// Waits some milliseconds and writes the next notes of the kernel to [to]. Returns how many these are. Call it until
 /// the process ends, or as long as somebody wants to know.
 export fn take(t: &Target, to: &[Sample; most_threads]) -> u32 in 0..=most_threads {
   if t.next == 0 {
-    Os.sleep_ms(milliseconds = 10)
-    if t.turns & 7 == 0 { find_threads(t = &t) }
+    Os.sleep_ms(milliseconds = stop_wait)
+    if t.turns & (looks_each_search - 1) == 0 { find_threads(t = &t) }
     t.turns = wrap(t.turns + 1)
   }
   var found: u32 in 0..=most_threads = 0
@@ -175,19 +209,19 @@ export fn take(t: &Target, to: &[Sample; most_threads]) -> u32 in 0..=most_threa
     let i = min(t.next, most_threads - 1)
     let all = t.threads[i].page
     if all != null {
-      let head = load(u64, all + 1024)        // perf_event_mmap_page.data_head
-      var tail = load(u64, all + 1032)        // and data_tail.
+      let head = load(u64, all + data_head_at)
+      var tail = load(u64, all + data_tail_at)
       while tail < head and found < most_threads unbounded {
         // A `u32` that says what it is, and its size at 6. All of them are a multiple of 8 bytes, so none is cut within one.
         let front = load(u64, all + page + (tail & (notes - 1)))
         let bytes = front >> 48
-        if front & 0xFFFFFFFF == 9 {          // PERF_RECORD_SAMPLE
+        if front & 0xFFFFFFFF == record_sample {
           to[found] = Sample(thread = i, at = load(u64, all + page + (wrap(tail + 8) & (notes - 1))))
           found += 1
         }
         tail = if bytes == 0 then head else wrap(tail + bytes)
       }
-      atomic_exchange(u64, all + 1032, tail)
+      atomic_exchange(u64, all + data_tail_at, tail)
       if found == most_threads { return found }
     }
     t.next = min(t.next + 1, most_threads)
@@ -204,8 +238,9 @@ export fn read(t: &Target, at: u64, to: &[u8]) -> bool {
   here[1] = length(to)
   there[0] = at
   there[1] = length(to)
-  // process_vm_readv, which Linux lets a process do of those that it started.
-  return sampler_syscall(310, t.process, address(here), 1, address(there), 1, 0) == i64(length(to) & 0x7FFFFFFF)
+  // Linux lets a process read so of those that it started.
+  return sampler_syscall(nr_process_vm_readv, t.process, address(here), 1, address(there), 1, 0) == i64(length(to)
+          & 0x7FFFFFFF)
 }
 
 foreign puck { fn visit_code(given: ptr, from: u64, bytes: u64, file: ptr) }
@@ -220,12 +255,12 @@ export fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) {
   path.write("/maps\0")
   let file = Os.open_read(path = address(path.to))
   if file == 0 { return }
-  let room = Os.reserve(bytes = 1 << 20)
+  let room = Os.reserve(bytes = maps_bytes)
   if room == null {
     Os.close(file = file)
     return
   }
-  let text = view_from_pointer(&[u8], room, 1 << 20)
+  let text = view_from_pointer(&[u8], room, maps_bytes)
   var used: u64 = 0
   while used < length(text) unbounded {
     let got = Os.read(file = file, to = &text[used..]) else 0
@@ -234,8 +269,8 @@ export fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) {
   }
   Os.close(file = file)
   let lines = stack(Texts.Cursor(rest = text[0..min(used, length(text))]))
-  let name = stack([u8; 1024])
-  while lines.rest != "" bound 1048576 {
+  let name = stack([u8; Os.path_room])
+  while lines.rest != "" bound maps_bytes {
     // `7f00-7f10 r-xp 00000000 08:01 1234   /usr/lib/libc.so.6`
     let line = stack(Texts.Cursor(rest = lines.read_part('\n')))
     let from = number_of(text = line.read_part('-'))
@@ -244,9 +279,9 @@ export fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) {
     if (rights[2] else '-') != 'x' or place < from or place >= end { continue }
     for _ in 0..3 { let _ = line.read_part(' ') }
     let own = Texts.trimmed(line.rest)
-    let has_name = own != "" and length(own) < 1024
+    let has_name = own != "" and length(own) < Os.path_room
     if has_name {
-      for k in 0..1024 { name[k] = own[k] else 0 }
+      for k in 0..Os.path_room { name[k] = own[k] else 0 }
     }
     visit_code(
       at = visit,
@@ -270,8 +305,8 @@ fn number_of(text: [u8]) -> u64 {
 }
 
 /// The name that the program gave the thread [i] ([Os.name_thread]), or nothing.
-export fn name_of(t: &Target, i: u32 in 0..most_threads, to: &[u8; 64]) -> [u8] {
-  let path = stack(Texts.Writer(to = stack([u8; 96])))
+export fn name_of(t: &Target, i: u32 in 0..most_threads, to: &[u8; name_room]) -> [u8] {
+  let path = stack(Texts.Writer(to = stack([u8; path_bytes])))
   path.write("/proc/")
   path.write_number(t.process)
   path.write("/task/")
@@ -281,5 +316,5 @@ export fn name_of(t: &Target, i: u32 in 0..most_threads, to: &[u8; 64]) -> [u8] 
   if file == 0 { return "" }
   let count = Os.read(file = file, to = &to) else 0
   Os.close(file = file)
-  return Texts.trimmed(to[0..min(count, 64)])
+  return Texts.trimmed(to[0..min(count, name_room)])
 }

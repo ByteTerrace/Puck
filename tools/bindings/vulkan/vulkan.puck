@@ -1,6 +1,6 @@
 /// `puck-vulkan [vk.xml]`: writes `src/gpu/vulkan/vulkan.puck` from Khronos's registry and `engine.txt` beside this
 /// file. Without a path it takes the registry of an installed SDK that has the version of the list.
-raw module VulkanBindings takes Arenas, Bytes, Console, Disk, Environment, Files, Markup, Memory, Pages, Phrases, Program, Registry, Services, Startup, Streams, Threads, Wrappers
+raw module VulkanBindings takes Arenas, Bytes, Console, Disk, Environment, Files, Memory, Pages, Phrases, Program, Registry, Services, Startup, Streams, Threads, Wrappers
 import Console
 import Environment
 import FileSystem
@@ -36,7 +36,7 @@ fn command(start: ptr) -> u32 {
 positional fn generated(m: &Program.Program, why: &SystemErrors.Failure) -> u32 {
   let home = Phrases.home(&m)
   let list_path = m.room.joined([home, "/tools/bindings/vulkan/engine.txt"])
-  let text = Phrases.read(&m, list_path, &why) else {
+  let text = FileSystem.read_whole(list_path, &m.room, &why) else {
     return refuse("cannot read `", list_path, m.room.joined(["`: ", m.reason(&why), ". Run this in the checkout"]))
   }
   let items = stack(Lists.List(Wrappers.Item))
@@ -49,7 +49,7 @@ positional fn generated(m: &Program.Program, why: &SystemErrors.Failure) -> u32 
   if let first = words.used()[0] {
     m.room.push(&paths, Phrases.Phrase(text = first.text))
   } else {
-    let sdk = Phrases.variable(&m, "VULKAN_SDK")
+    let sdk = m.environment.variable_or_empty("VULKAN_SDK", &m.room)
     if sdk != "" { m.room.push(&paths, Phrases.Phrase(text = m.room.joined([sdk, inside]))) }
     let all = stack(Lists.List(Phrases.Phrase))
     if Environment.is_windows() and not Phrases.folders_in(&m, "C:/VulkanSDK", &all) { return 1 }
@@ -57,7 +57,7 @@ positional fn generated(m: &Program.Program, why: &SystemErrors.Failure) -> u32 
     for one in all.used() { m.room.push(&paths, Phrases.Phrase(text = m.room.joined([one.text, inside]))) }
   }
   for one in paths.used() {
-    let xml = Phrases.read(&m, one.text, &why) else {
+    let xml = FileSystem.read_whole(one.text, &m.room, &why) else {
       if why.kind != .absent {
         Console.write_error(m.room.joined(["cannot read `", one.text, "`: ", m.reason(&why), "\n"]))
       }

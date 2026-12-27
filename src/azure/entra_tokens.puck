@@ -10,6 +10,7 @@ import Credentials
 import EntraApps
 import EntraTenants
 import Http
+import HttpMessages
 import HttpRequests
 import Jobs
 import JsonTrees
@@ -133,7 +134,7 @@ export positional fn ask_at_most(
   }
   let response = stack(HttpRequests.Response)
   if not post(&j, j.room.joined([s.authority, "/", tenant, token_path]), &form, tries, &response) { return false }
-  if response.status != 200 { return refuse(&j, &s, &response) }
+  if response.status != u32(HttpMessages.Status.ok) { return refuse(&j, &s, &response) }
   return read_token(&j, &s, nonce, &response, &to)
 }
 

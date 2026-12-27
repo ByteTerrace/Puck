@@ -253,6 +253,12 @@ export positional fn start(
   }
 }
 
+// The bytes of an instruction of ARM64, and the three of the way to a symbol, with no distance in them yet.
+const instruction_bytes = 4
+const adrp_x17: u32 = 0x90000011
+const add_x17: u32 = 0x91000231
+const br_x17: u32 = 0xD61F0220
+
 /// Makes the code through which a call reaches [symbol] where that lies beyond [reach], into [out]. x86-64 reaches all
 /// of an image, so it has none.
 export positional fn veneer(which: Which, symbol: u32, from: &Memory.Source, out: &Emitted.Code) {
@@ -260,29 +266,25 @@ export positional fn veneer(which: Which, symbol: u32, from: &Memory.Source, out
     out.fault = .frame
     return
   }
-  let bytes = room([u8; 12], &from) else {
+  let bytes = room([u8; 3 * instruction_bytes], &from) else {
     out.fault = .room
     return
   }
   // `adrp x17`, `add x17, x17, #0` and `br x17`, whose distances are filled in as [aim] says.
-  store(u32, bytes[0..4], 0x90000011)
-  store(u32, bytes[4..8], 0x91000231)
-  store(u32, bytes[8..12], 0xD61F0220)
+  store(u32, bytes[0..4], adrp_x17)
+  store(u32, bytes[4..8], add_x17)
+  store(u32, bytes[8..12], br_x17)
   let supply = stack(Supplies.Supply)
   supply.open(&from)
   for k in 0..2u32 {
-    let at = 4 * k
-    supply.push(&out.references, Emitted.Reference(
-      at = at,
-      next = at,
-      symbol = symbol,
-      past = 0,
-      called = false,
-      kind = 1,
-    ))
+    let at = instruction_bytes * k
+    supply.push(
+      &out.references,
+      Emitted.Reference(at = at, next = at, symbol = symbol, past = 0, called = false, kind = ArmEncode.aimed),
+    )
   }
   out.bytes = bytes
-  out.line = 4
+  out.line = instruction_bytes
   out.fault = if supply.short then .room else .none
 }
 
@@ -297,13 +299,10 @@ positional fn taken(made: &Emitter.Made, from: &Memory.Source, out: &Emitted.Cod
   let room = stack(Supplies.Supply)
   room.open(&from)
   for one in code.fixups.used() {
-    room.push(&out.references, Emitted.Reference(
-      at = one.at,
-      next = one.next,
-      symbol = one.symbol,
-      past = one.past,
-      called = one.called,
-    ))
+    room.push(
+      &out.references,
+      Emitted.Reference(at = one.at, next = one.next, symbol = one.symbol, past = one.past, called = one.called),
+    )
   }
   for one in code.told.used() { room.push(&out.told, Emitted.Told(at = one.at, mark = one.mark, number = one.number)) }
   for one in code.steps { room.push(&out.steps, one) }

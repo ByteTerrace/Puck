@@ -164,7 +164,8 @@ positional fn long(text: [u8], of: Decimal, first: u64, last: u64) -> Decimal {
 // The most digits behind the point that a number halfway between two steps of 2^-[unit_bits] has.
 const most_behind: u32 = unit_bits + 1
 // Each part has nine digits, and one more says whether anything stands behind them.
-const parts: u32 = most_behind / 9 + 1
+const parts: u32 = most_behind / part_digits + 1
+const part_digits = 9
 const part_end: u32 = 1000000000
 
 // What stands in front of the point of a number and behind it, in parts of nine digits.
@@ -188,8 +189,10 @@ positional fn take_apart(text: [u8], of: Decimal, to: &Apart) -> bool {
       to.front = to.front * 10 + digit else { return false }
     } else {
       let nth = 0 - place
-      if nth < 9 * parts {
-        to.behind[nth / 9] = clamp(to.behind[nth / 9] + u64(digit) * tens[8 - nth % 9])
+      if nth < part_digits * parts {
+        to.behind[nth / part_digits] = clamp(
+          to.behind[nth / part_digits] + u64(digit) * tens[part_digits - 1 - nth % part_digits],
+        )
       } else if digit != 0 {
         to.behind[parts] = 1
       }
@@ -202,10 +205,11 @@ positional fn take_apart(text: [u8], of: Decimal, to: &Apart) -> bool {
 }
 
 // How many decimal digits [n] has, or 0 for 0.
-fn digits_in(n: u64) -> u32 in 0..=20 { return count(for ten in tens where n >= ten) }
+fn digits_in(n: u64) -> u32 in 0..=tens_in_word { return count(for ten in tens where n >= ten) }
 
-// 10 to the power of each number that a `u64` holds it for.
-const tens: [u64; 20] = [for i in 0..20 {
+// 10 to the power of each number that a `u64` holds it for, of which there are so many.
+const tens_in_word = 20
+const tens: [u64; tens_in_word] = [for i in 0..tens_in_word {
     var n: u64 = 1
     for _ in 0..i { n = n * 10 }
     n
@@ -427,10 +431,13 @@ fn first_bits(power: i32 in least_power..=greatest_power) -> u128 {
   return u128(bits >> bits(u128))
 }
 
+// Five to any power up to this one has no more than 128 bits.
+const most_exact: i32 = 55
+
 // The bits for 10 to the power [power] where a number has to be no less than it. So many are exact.
 positional fn bits_above(power: i32) -> u128 {
   let bits = powers[power - least_power] else { return 0 }
-  return if power >= 0 and power <= 55 then bits else wrap(bits + 1)
+  return if power >= 0 and power <= most_exact then bits else wrap(bits + 1)
 }
 
 // ---- Floating point
@@ -469,6 +476,8 @@ const most_finite = 308
 // How many twos ten is, its logarithm to the base 2, in parts of 2^16.
 const twos_of_ten = 217706
 const twos_bits = 16
+// Any exponent beyond this one is 0 or infinite in every format.
+const widest_exponent = 4000
 
 // The bits of the number that is nearest to [digits] × 10^[power], without a sign. An infinite one has the exponent
 // [Format.beyond].
@@ -480,7 +489,7 @@ positional fn nearest(digits: u64, power: i32, as: Format) -> u64 {
   let word = digits << min(above, 63)
   let bits = powers[power - least_power] else { return 0 }
   // Of these the numbers were rounded up, as they lie just below one that is asked for.
-  let own = if power < 0 and power >= -27 then wrap(bits + 1) else bits
+  let own = if power < 0 and power >= -fives_in_word then wrap(bits + 1) else bits
   var product = mul_wide(word, wrap(u64(own >> bits(u64))))
   // Only where all bits behind those that count are 1, the others could change them.
   if wrap(u64(product >> bits(u64))) | ~(greatest(u64) >> (as.bits + 3)) == greatest(u64) {
@@ -493,8 +502,8 @@ positional fn nearest(digits: u64, power: i32, as: Format) -> u64 {
   // The exponent of 10^power in twos, and where the highest bit stands.
   var exponent: i32 = clamp(
     ((power * twos_of_ten) >> twos_bits) + 63 + i32(is_upper) - i32(above) - as.least,
-    -4000,
-    4000,
+    -widest_exponent,
+    widest_exponent,
   )
   if exponent <= 0 {
     // Too small for its highest bit to go without saying.
@@ -559,6 +568,8 @@ const most_told: u32 = 770
 // What is told apart here has no higher power of ten than this, and none of two than that.
 const farthest = 1000
 const most_twos = 1100
+// Neither side needs a higher power of two than this.
+const most_apart = 2400
 
 // Whether the number [of] in [text] lies above what is halfway between the number with the bits [near] and the next one,
 // or just there while [near] is odd.
@@ -588,7 +599,7 @@ positional fn is_past_half(text: [u8], of: Decimal, near: u64, as: Format) -> bo
   multiply(&other, 1, wrap(own * 2 + 1))
   let twos: i32 = clamp(max(field, 1) + i64(as.least) - as.bits - 1, -most_twos, most_twos)
   times_five_to(if power >= 0 then &one else &other, abs(power))
-  let more = clamp(power - twos, -2400, 2400)
+  let more = clamp(power - twos, -most_apart, most_apart)
   times_two_to(if more >= 0 then &one else &other, abs(more))
   for k in 0..most_words {
     let i = most_words - 1 - k
@@ -693,6 +704,8 @@ const tens_of_nearer = 524031
 const tens_bits = 22
 const twos_of_ten_finer = 1741647
 const finer_bits = 19
+// The bits of what a number of 64 bits is of, with the one that goes without saying.
+const whole_bits = 53
 
 /// Returns the shortest decimal that [bits_of] reads as the number with the bits [bits] of the format [as], without its
 /// sign, and the nearest one of these. Of an infinite number and of what is no number this says nothing.
@@ -702,7 +715,7 @@ export positional fn shortest_of(bits: u64, as: Format) -> Shortest {
   if rest == 0 and field == 0 { return Shortest() }
   let own: u64 in 1..1 << 54 = clamp(if field == 0 then rest else rest | (1u64 << as.bits))
   let twos: i32 in -most_twos..=most_twos = clamp(max(field, 1) + i64(as.least) - as.bits)
-  if twos <= 0 and twos > -53 and own & ((1u64 << -twos) - 1) == 0 {
+  if twos <= 0 and twos > -whole_bits and own & ((1u64 << -twos) - 1) == 0 {
     return without_zeros(Shortest(digits = own >> -twos))
   }
   // The number four times, and what lies halfway to the one below and to the one above. The one below is only half as
@@ -753,6 +766,10 @@ positional fn without_zeros(of: Shortest) -> Shortest {
   return Shortest(digits = digits, power = power)
 }
 
+// JavaScript writes no exponent with up to so many digits in front of the point, or fewer zeros than so many behind it.
+const plain_front = 21
+const plain_behind = 6
+
 /// Writes [of] as the language JavaScript writes a number (ECMA-262, Number::toString, and so RFC 8785), with a `-` in
 /// front if it [is_negative]: with an exponent only from 10^21 on and below 10^-6. The text stands in [to].
 export positional fn written(of: Shortest, is_negative: bool, to: &[u8; Texts.longest_number]) -> [u8] {
@@ -765,7 +782,7 @@ export positional fn written(of: Shortest, is_negative: bool, to: &[u8; Texts.lo
   if is_negative { w.write("-") }
   if of.digits == 0 {
     w.write("0")
-  } else if point > 0 and point <= 21 {
+  } else if point > 0 and point <= plain_front {
     w.write(digits[0..min(point, count)] else "")
     if point < count {
       w.write(".")
@@ -773,7 +790,7 @@ export positional fn written(of: Shortest, is_negative: bool, to: &[u8; Texts.lo
     } else {
       w.write(zeros[0..point - count])
     }
-  } else if point <= 0 and point > -6 {
+  } else if point <= 0 and point > -plain_behind {
     w.write("0.")
     w.write(zeros[0..-point])
     w.write(digits)
@@ -849,7 +866,7 @@ export positional fn float32_of(text: [u8], of: Decimal) -> float32? {
 /// gives nothing.
 export positional fn float32_text(value: float32, to: &[u8; Texts.longest_number]) -> [u8] {
   let bits = raw(value)
-  if (bits >> 23) & single.beyond == single.beyond { return "" }
+  if (bits >> single.bits) & single.beyond == single.beyond { return "" }
   return written(shortest_of(bits, single), bits >> 31 == 1, to)
 }
 

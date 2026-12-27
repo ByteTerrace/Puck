@@ -6,6 +6,10 @@ import WebDesk
 import WebNumbers
 import WebRules
 
+// The bytes of one `v128`, and the lanes of eight bytes of a vector of 32.
+const v128_bytes = 16
+const long_lanes = 4
+
 /// Puts together the vector [v] of its lanes.
 export positional fn pack(w: &WebDesk.Work, v: u32, lanes: [WebDesk.Slot]) {
   let kind = w.value_type(v).kind
@@ -254,7 +258,7 @@ export positional fn across_packed(w: &WebDesk.Work, step: Pir.Step) {
         w.get(w.slot_of(a, half))
         w.op(code_for(.lanes_marks, false, of))
       }
-      w.word(16 / max(of.bytes(), 1))
+      w.word(v128_bytes / max(of.bytes(), 1))
       w.op(.i32_shl)
       w.op(.i32_or)
       w.set(w.slot_of(v, 0))
@@ -285,7 +289,7 @@ export positional fn across_packed(w: &WebDesk.Work, step: Pir.Step) {
         w.get(held)
         w.get(held)
         w.op(.i8x16_shuffle)
-        for i: u32 in 0..16 { w.byte(u8((i ^ (16 - size)) & 15)) }
+        for i: u32 in 0..v128_bytes { w.byte(u8((i ^ (v128_bytes - size)) & 15)) }
         w.set(w.slot_of(v, half))
       }
     }
@@ -300,7 +304,7 @@ positional fn least_long(w: &WebDesk.Work, a: u32, kind: Kinds.Kind, v: u32) {
   let least = w.scratch(.i64)
   w.get(w.any_lane(a, 0).low)
   w.set(least)
-  for k in 1..4 {
+  for k in 1..long_lanes {
     WebNumbers.choose(&w, .least, kind, WebDesk.Lane(low = least), w.any_lane(a, k))
     w.set(least)
   }
@@ -321,7 +325,7 @@ positional fn in_one(w: &WebDesk.Work, a: u32, kind: Kinds.Kind, code: WebRules.
     w.get(held)
     w.get(held)
     w.op(.i8x16_shuffle)
-    for k in 0..16 { w.byte(u8(wrap(k + by) & 15)) }
+    for k in 0..v128_bytes { w.byte(u8(wrap(k + by) & 15)) }
     w.op(code)
     w.set(held)
     by /= 2
@@ -350,7 +354,7 @@ positional fn upper_halves(w: &WebDesk.Work, a: u32, b: u32, kind: Kinds.Kind, h
   }
   let each: u32 = if is_short then 2 else 4
   w.op(.i8x16_shuffle)
-  for i: u32 in 0..16 { w.byte(u8(2 * each * (i / each) + each + i % each)) }
+  for i: u32 in 0..v128_bytes { w.byte(u8(2 * each * (i / each) + each + i % each)) }
   w.set(w.slot_of(v, half))
 }
 
@@ -437,13 +441,15 @@ export positional fn widened(w: &WebDesk.Work, step: Pir.Step) {
   let sign = w.scratch(.v128)
   for half: u32 in 0..2 {
     let to = w.slot_of(v, half)
-    let first = half * (16 / wide) * each
+    let first = half * (v128_bytes / wide) * each
     if not signed {
       w.get(held)
       w.long(0)
       w.op(.i64x2_splat)
       w.op(.i8x16_shuffle)
-      for i: u32 in 0..16 { w.byte(if i % wide < each then u8((first + i / wide * each + i % wide) & 15) else 16) }
+      for i: u32 in 0..v128_bytes {
+        w.byte(if i % wide < each then u8((first + i / wide * each + i % wide) & 15) else v128_bytes)
+      }
       w.set(to)
       continue
     }
@@ -451,7 +457,7 @@ export positional fn widened(w: &WebDesk.Work, step: Pir.Step) {
     w.get(held)
     w.get(held)
     w.op(.i8x16_shuffle)
-    for i: u32 in 0..16 {
+    for i: u32 in 0..v128_bytes {
       let low = min(shifts - 1, sat(shifts - each))
       w.byte(if i % shifts >= low then u8(wrap(first + i / shifts * each + i % shifts - low) & 15) else 0)
     }
@@ -468,7 +474,7 @@ export positional fn widened(w: &WebDesk.Work, step: Pir.Step) {
     w.get(to)
     w.get(sign)
     w.op(.i8x16_shuffle)
-    for i: u32 in 0..16 { w.byte(u8((if i % 8 < 4 then 0u32 else 16) + i / 8 * 4 + i % 4)) }
+    for i: u32 in 0..v128_bytes { w.byte(u8((if i % 8 < 4 then 0u32 else v128_bytes) + i / 8 * 4 + i % 4)) }
     w.set(to)
   }
 }
@@ -480,14 +486,14 @@ export positional fn shortened(w: &WebDesk.Work, step: Pir.Step) {
   let to = w.value_type(v)
   let wide: u32 = clamp(w.value_type(a).kind.bytes(), 1, 8)
   let each: u32 = max(Pir.narrow_bytes(w.value_type(a), to), 1)
-  let lanes = 16 / wide
+  let lanes = v128_bytes / wide
   let held = w.scratch(.v128)
   w.get(w.slot_of(a, 0))
   w.get(w.slot_of(a, 1))
   w.op(.i8x16_shuffle)
-  for i: u32 in 0..16 {
+  for i: u32 in 0..v128_bytes {
     let lane = i / each
-    let upper = if lane / lanes == 1 then 16u32 else 0
+    let upper: u32 = if lane / lanes == 1 then v128_bytes else 0
     w.byte(if lane < 2 * lanes then u8((upper + lane % lanes * wide + i % each) & 31) else 0)
   }
   w.set(held)
@@ -558,7 +564,7 @@ positional fn pairs(w: &WebDesk.Work, a: u32, b: u32, kind: Kinds.Kind, half: u3
     w.get(low)
     w.get(high)
     w.op(.i8x16_shuffle)
-    for i in 0..16 { w.byte(u8(8 * k + i + (if i >= 8 then 8 else 0))) }
+    for i in 0..v128_bytes { w.byte(u8(8 * k + i + (if i >= 8 then 8 else 0))) }
   }
   w.op(.i64x2_add)
   w.set(w.slot_of(v, half))

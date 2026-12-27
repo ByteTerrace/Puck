@@ -6,9 +6,11 @@ import Views
 /// The bytes before what a message holds.
 export const front_bytes: u32 = 5
 const count_bytes: u32 = 4
+// The most bytes that a message holds.
+const most_held = 1 << 30
 
 /// Writes what goes before the [count] bytes of a message of the kind [kind].
-export positional fn put_front(to: &[u8; front_bytes], kind: u8, count: u32 in 0..=1 << 30) {
+export positional fn put_front(to: &[u8; front_bytes], kind: u8, count: u32 in 0..=most_held) {
   store(u32, to, count + 1)
   to[count_bytes] = kind
 }
@@ -26,7 +28,7 @@ export positional fn receive(room: &[u8], some: fn(from: u64, end: u64) -> i64) 
 positional fn filled(room: u64, from: u64, end: u64, some: fn(from: u64, end: u64) -> i64) -> bool {
   if end > room { return false }
   var at = from
-  while at < end bound 1 << 30 {
+  while at < end bound most_held {
     let got: u64 = some(from = at, end = end) else { return false }
     if got == 0 or got > end - at { return false }
     at = sat(at + got)

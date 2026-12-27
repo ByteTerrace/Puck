@@ -1,22 +1,22 @@
 /// Runs as many turns of a loop at once as a vector register has lanes (Allen and Kennedy, Automatic Translation of
 /// Fortran Programs to Vector Form, 1987): 32 bytes on Zen 2, 64 where the processor has AVX-512.
 ///
-/// It takes a loop that goes up by 1 to a number that does not change, or that turns by its index as often as its
-/// bound says, whose turn runs straight through: loads and
-/// stores of whole numbers of one width, each at the number of the turn behind an address that does not change, the
-/// operators on those that have an instruction for each width, and sums, `and`, `or`, `xor`, least and greatest over
-/// all turns. Where the processor has AVX-512, comparisons and choices too.
+/// It takes a loop that goes up by 1 to a number that does not change, or that turns by its index as often as its bound
+/// says, whose turn runs straight through: loads and stores of whole numbers of one width, each at the number of the
+/// turn behind an address that does not change, the operators on those that have an instruction for each width, and
+/// sums, `and`, `or`, `xor`, least and greatest over all turns. Where the processor has AVX-512, comparisons and
+/// choices too.
 ///
-/// With AVX-512 each block of turns is under a mask of the lanes that still have a turn, so the last one needs no loop of
-/// its own, and a lane that the mask leaves out neither reads nor writes. Without it the loop as it was does the turns
-/// that are left, and only loops that carry their counter are taken.
+/// With AVX-512 each block of turns is under a mask of the lanes that still have a turn, so the last one needs no loop
+/// of its own, and a lane that the mask leaves out neither reads nor writes. Without it the loop as it was does the
+/// turns that are left, and only loops that carry their counter are taken.
 ///
 /// Where one address is stored through and another one is read, a comparison in front asks whether their bytes are
 /// apart, and the loop as it was runs if they are not.
 ///
-/// Who calls gives it no function that has to do with secrets. What it makes would keep their time and addresses all the
-/// same: a mask comes from how many turns there are, and a choice by the value of a lane is a blend and no jump. Code of
-/// a node is not given to it either, since other threads may look at the order of what it writes.
+/// Who calls gives it no function that has to do with secrets. What it makes would keep their time and addresses all
+/// the same: a mask comes from how many turns there are, and a choice by the value of a lane is a blend and no jump.
+/// Code of a node is not given to it either, since other threads may look at the order of what it writes.
 ///
 /// Costs one walk over the steps of a function, and one over each loop that stands in no other's way.
 module Lanewise
@@ -26,6 +26,8 @@ import OwnBuffers
 import Pir
 
 const nowhere: u32 = Pir.nowhere
+// The most that one sum adds to a number that counts, for it to be known as counting still.
+const most_step = 1 << 20
 
 // What a value of the turn is.
 enum Role: u8 {
@@ -110,8 +112,14 @@ positional fn lift(c: &Edited.Code, p: &Plan) {
   while at != nowhere bound nowhere {
     let next = c.place(at).after
     let op = c.step(at).op
-    let is_pure = op == .constant or op == .offset or op == .index or op == .convert or op == .wrap or op == .add
-        or op == .subtract or op == .multiply
+    let is_pure = op == .constant
+        or op == .offset
+        or op == .index
+        or op == .convert
+        or op == .wrap
+        or op == .add
+        or op == .subtract
+        or op == .multiply
     if is_pure and c.give_count(at) == 1 and all(for v in c.reads(at) { not is_inside(&c, &p, v) }) {
       c.move(at, p.loop_)
     }
@@ -276,7 +284,7 @@ positional fn classify(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   }
   if op == .add and role_of(&p, a) == .counted {
     let more = number_of(&c, b) else { return false }
-    if more > 1 << 20 { return false }
+    if more > most_step { return false }
     return gives_role(&p, r, .counted, 0, sat((p.plus[a] else 0) + i64(more)))
   }
   if op == .index {

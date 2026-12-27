@@ -3,8 +3,8 @@
 ///
 /// An instruction that needs a register for a moment asks for one ([scratch], [held], [target]), and gets one that no
 /// value has there, or one whose value waits in the frame until the instruction is done ([lend]). What such a register
-/// holds behind it, [Stays] knows. The long sequences that name their registers have them by a row of `Chips`. xmm14 and
-/// xmm15 are nobody's and hold nothing from one instruction to the next.
+/// holds behind it, [Stays] knows. The long sequences that name their registers have them by a row of `Chips`. xmm14
+/// and xmm15 are nobody's and hold nothing from one instruction to the next.
 module Seats
 import Allot
 import Assembler
@@ -42,6 +42,9 @@ export struct Frame {
 export const most_lent: u32 = 4
 /// The slots for these, and one for what a ring of moves writes over.
 export const waiting_slots: u32 = most_lent + 1
+
+/// The furthest that a displacement is taken on each side, half of what its 32 bits hold.
+export const farthest_disp = 1 << 30
 
 /// The notes of a function while they are made.
 export struct Work {
@@ -318,13 +321,13 @@ export positional fn vector_target(w: &Work, d: Lir.Arg) -> u8 {
   return if own != Instructions.no_register and own >= Assembler.first_vector then own else w.vector_scratch(xmm15)
 }
 
-/// Whether the flags tell of the [size] bytes of [register] what a comparison with zero would: the last instruction gave
-/// it as the bits of two others.
+/// Whether the flags tell of the [size] bytes of [register] what a comparison with zero would: the last instruction
+/// gave it as the bits of two others.
 export positional fn tells_zero(w: &Work, register: u8, size: u8) -> bool {
   let notes = if w.n.aside then w.n.cold.used() else w.n.body.used()
   let last = notes[sat(length(notes) - 1)] else { return false }
-  let is_bits = last.row == the_or.row and (last.member == the_or.member or last.member == the_and.member
-      or last.member == the_xor.member)
+  let is_bits = last.row == the_or.row
+      and (last.member == the_or.member or last.member == the_and.member or last.member == the_xor.member)
   return last.what == .instruction and is_bits and last.count > 0 and last.a == register and last.size == size
 }
 
@@ -394,17 +397,9 @@ positional fn at_memory(w: &Work, note: Assembler.Note, m: Mem) {
   w.n.add(made)
 }
 
-/// The instruction [row] that moves between [m] and the register [a] the lanes that the mask of [veil] names: from
-/// [m] if [reads], else to it.
-export positional fn move_masked(
-  w: &Work,
-  row: Instructions.Named,
-  size: u8,
-  a: u8,
-  m: Mem,
-  veil: u8,
-  reads: bool,
-) {
+/// The instruction [row] that moves between [m] and the register [a] the lanes that the mask of [veil] names: from [m]
+/// if [reads], else to it.
+export positional fn move_masked(w: &Work, row: Instructions.Named, size: u8, a: u8, m: Mem, veil: u8, reads: bool) {
   let note = Assembler.Note(
     row = row.row,
     member = row.member,
@@ -479,7 +474,7 @@ export positional fn place(w: &Work, base: Lir.Arg, index: Lir.Arg, scale: u8, d
     if index.what == .number {
       let at: i64 = wrap(index.number)
       let all = sat(sat(at * i64(scale)) + i64(made.disp))
-      if all >= -(1 << 30) and all <= 1 << 30 {
+      if all >= -farthest_disp and all <= farthest_disp {
         made.disp = wrap(i32(all))
         return made
       }
@@ -494,12 +489,15 @@ export positional fn place(w: &Work, base: Lir.Arg, index: Lir.Arg, scale: u8, d
 /// One move of many that happen at once: [gives] is the value of [Lir] that it makes, if it makes one.
 export struct Move { to: Notes.Spot = Notes.Spot() from: Notes.Spot = Notes.Spot() gives: Lir.Arg = Lir.Arg() }
 
+// Set in the number of a place in the frame, above the register and the 32 bits of how far from it.
+const slot_mark: u64 = 1 << 40
+
 // The number of a place for [Shuffles]: a register, or where in the frame.
 positional fn key(s: Notes.Spot) -> u64 {
   if s.at == .register { return 1 + u64(s.register) }
   if not Notes.is_slot(s) { return 0 }
   let down: u64 = wrap(i64(s.disp))
-  return (1u64 << 40) | (u64(s.register) << 32) | (down & 0xFFFFFFFF)
+  return slot_mark | (u64(s.register) << 32) | (down & 0xFFFFFFFF)
 }
 
 /// The move that gives the value [d] what [a] is, or one that does nothing where both are one.

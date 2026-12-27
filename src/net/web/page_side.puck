@@ -93,10 +93,14 @@ fn wake(at_word: ptr, count: u32) { Os.wake(at = at_word, count = count) }
 
 // The stacks of threads that have ended are taken again. A page never gives memory back, and an upload begins several.
 const most_stacks: u32 = 32
+// The least and the most bytes of one, and what their number is a multiple of.
+const least_stack: u64 = 65536
+const most_stack: u64 = 1 << 26
+const stack_align: u64 = 16
 
 struct Stack { top: ptr bytes: u64 is_free: bool start: ptr given: ptr }
 
-struct Stacks { all: [Stack; 32] count: u32 }
+struct Stacks { all: [Stack; most_stacks] count: u32 }
 
 cell stacks
 
@@ -109,7 +113,7 @@ fn thread(start: ptr, given: ptr, bytes: u64) -> u32 {
     store(ptr, address(stacks), at)
   }
   let own = &Stacks(load(ptr, address(stacks)))
-  let wanted = (max(min(bytes, 1 << 26), 65536) + 15) & ~15u64
+  let wanted = (max(min(bytes, most_stack), least_stack) + (stack_align - 1)) & ~(stack_align - 1)
   for i in 0..most_stacks {
     let one = &own.all[i]
     if one.top != null and not (one.is_free and one.bytes >= wanted) { continue }

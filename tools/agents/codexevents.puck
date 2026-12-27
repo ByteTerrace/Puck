@@ -4,26 +4,28 @@
 module CodexEvents
 import Arenas
 import Json
+import JsonRpc
 import Readings
 import Supplies
 
 /// Reads the line [v] into [to], with memory from [more] for what stays and from [spare] for the rest.
 export positional fn fold(to: &Readings.Reading, v: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
-  let method = Readings.text(v.member("method"), &spare)
+  let m = JsonRpc.of(&spare, v, .bare)
+  let method = m.method
   if method == "" {
-    let thread = v.member("result").member("thread")
+    let thread = m.result.member("thread")
     if to.session.count == 0 and thread.is_there() {
       Readings.set(&to.session, Readings.text(thread.member("id"), &spare), &more)
       Readings.set(&to.model, Readings.text(thread.member("model"), &spare), &more)
     }
-    let turn = Readings.text(v.member("result").member("turn").member("id"), &spare)
+    let turn = Readings.text(m.result.member("turn").member("id"), &spare)
     if turn != "" { Readings.set(&to.turn, turn, &more) }
-    if v.member("error").kind() == .object {
-      to.fail(Readings.text(v.member("error").member("message"), &spare), &more, &spare)
+    if m.error.kind() == .object {
+      to.fail(Readings.text(m.error.member("message"), &spare), &more, &spare)
     }
     return
   }
-  let own = v.member("params")
+  let own = m.params
   // The threads of agents below this one speak here too.
   if Readings.text(own.member("threadId"), &spare) != to.session.used() { return }
   if method == "turn/started" {

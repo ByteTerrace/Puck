@@ -22,11 +22,38 @@ import Terminal
 import Texts
 import Views
 
+/// The bytes of [Record.channel], and of [Record.server].
+export const channel_room = 40
+export const server_room = 64
+
+/// The bytes of a [Record] from [Record.channel] to its digest.
+export const kept_bytes = channel_room + server_room + 5 * 32
+
+// A record and an entry start with their tag, of which the last two bytes are the version and a NUL. The
+// number follows.
+const tag_bytes = 16
+const tag_stem = 14
+
+// No file of a copy is longer.
+const copy_most = 1048576
+
+// Holds a [Record] and a [World].
+const copy_room = 512
+
+// The names that [take_name] first takes room for, and then each time more, and the bytes of each.
+const more_names = 128
+const name_bytes = 32
+
+// The bytes of the texts of [refuse_files]: one line, what the player is told, and the two paths.
+const said_room = 1024
+const plain_room = 2048
+const files_room = 512
+
 /// On-disk install record (tag "puck.install.v3"). Missing digests are all zeros and text fields are NUL-terminated.
 /// [tried] holds the manifest digest paired with [trial] or a rolled-back trial, while [manifest] stays with [active].
 export struct Record {
   tag: [u8; 16] number: u64 sequence: u64 tried_sequence: u64 attempts: u32 zero: u32
-  channel: [u8; 40] server: [u8; 64]
+  channel: [u8; channel_room] server: [u8; server_room]
   active: [u8; 32] previous: [u8; 32] trial: [u8; 32] manifest: [u8; 32] tried: [u8; 32]
   digest: [u8; 32]
 }
@@ -77,7 +104,8 @@ export struct Round {
   draft: [u8; 16]      // [DurableFiles.draft] of the file
 }
 const round_tag: [u8] = "puck.round.v2\0\0\0"
-const round_most: u64 = 16 + Boots.worlds_most * size(World) + 32
+const round_stem = 12                        // [round_tag] without its version and the NULs.
+const round_most: u64 = tag_bytes + Boots.worlds_most * size(World) + Sha256.digest_bytes
 
 // The digest at the end of the last round of this process whose entries are all in the index.
 struct Ended { digest: [u8; 32] }
@@ -93,13 +121,13 @@ export enum Replaced {
 
 positional fn is_install(name: &Name) -> bool { return Views.is_zero(of = name.id) }
 
-positional fn tag_of(name: &Name) -> [u8] where length(result) == 16 {
+positional fn tag_of(name: &Name) -> [u8] where length(result) == tag_bytes {
   if name.is_install() { return "puck.install.v3\0" }
   return "puck.indexed.v2\0"
 }
 
 /// How many bytes the longest path in a store has behind [StorePaths.root]: `/asleep-a/`, a maker, `/` and a world.
-export const deepest: u64 = 10 + 64 + 1 + 64
+export const deepest: u64 = length("/asleep-a/") + 2 * name_bytes + 1 + 2 * name_bytes
 
 // The folder of the folders with the entries of each maker, for the worlds that are asleep or for the others.
 positional fn index(asleep: bool, copy: u32) -> [u8] {
@@ -107,28 +135,28 @@ positional fn index(asleep: bool, copy: u32) -> [u8] {
   return if copy == 0 then "/index-a/" else "/index-b/"
 }
 
-positional fn path_of(name: &Name, copy: u32, out: &[u8; 1024]) -> ptr {
+positional fn path_of(name: &Name, copy: u32, out: &[u8; Os.path_room]) -> ptr {
   if name.is_install() {
     return StorePaths.path_of(after = if copy == 0 then "/install-a" else "/install-b", name = "", out = &out)
   }
-  return StorePaths.path_in(folder = name.folder_of(copy, stack([u8; 1024])), name = name.id, out = &out)
+  return StorePaths.path_in(folder = name.folder_of(copy, stack([u8; Os.path_room])), name = name.id, out = &out)
 }
 
 // The folder that a copy lies in.
-positional fn folder_of(name: &Name, copy: u32, out: &[u8; 1024]) -> ptr {
+positional fn folder_of(name: &Name, copy: u32, out: &[u8; Os.path_room]) -> ptr {
   if name.is_install() { return address(StorePaths.root()) }
   return StorePaths.path_of(after = index(name.asleep, copy), name = name.maker, out = &out)
 }
 
-positional fn number_of(record: [u8]) -> u64 { return load(u64, address(record) + 16) }
+positional fn number_of(record: [u8]) -> u64 { return load(u64, address(record) + tag_bytes) }
 
-positional fn digest_of(record: &[u8]) -> &[u8] where length(result) <= 32 {
-  return &record[length(record) - min(length(record), 32)..]
+positional fn digest_of(record: &[u8]) -> &[u8] where length(result) <= Sha256.digest_bytes {
+  return &record[length(record) - min(length(record), Sha256.digest_bytes)..]
 }
 
 positional fn read_copy(name: &Name, copy: u32, to: &[u8]) -> Found {
   let file = stack(Texts.Cursor)
-  match FileAccess.read_file(path = name.path_of(copy, stack([u8; 1024])), most = 1048576, to = &file) {
+  match FileAccess.read_file(path = name.path_of(copy, stack([u8; Os.path_room])), most = copy_most, to = &file) {
     good {
       let what = read_bytes(file.rest, &name, to)
       FileAccess.drop(file = file.rest)
@@ -143,10 +171,16 @@ positional fn read_copy(name: &Name, copy: u32, to: &[u8]) -> Found {
 // Verify the trailing SHA-256 digest, which every version has, before inspecting any field.
 positional fn read_bytes(bytes: [u8], name: &Name, to: &[u8]) -> Found {
   let end = length(bytes)
-  if end < 48 or not ContentStore.hashes(bytes = bytes[0..end - 32], name = bytes[end - 32..end]) { return .damaged }
+  if end < tag_bytes + Sha256.digest_bytes
+      or not ContentStore.hashes(
+        bytes = bytes[0..end - Sha256.digest_bytes],
+        name = bytes[end - Sha256.digest_bytes..end],
+      ) {
+    return .damaged
+  }
   let tag = name.tag_of()
-  if bytes[0..14] != tag[0..14] { return .damaged }
-  if bytes[0..16] != tag { return .other }
+  if bytes[0..tag_stem] != tag[0..tag_stem] { return .damaged }
+  if bytes[0..tag_bytes] != tag { return .other }
   if end != length(to) { return .damaged }
   Views.copy(to = to, from = bytes)
   if name.is_install() { return .whole }
@@ -160,7 +194,7 @@ positional fn is_unsafe(found: Found) -> bool { return u32(found) >= u32(Found.u
 
 // Copies the newest whole copy into to and writes its slot (0 or 1) to copy. Any other answer tells why there is none.
 positional fn newest(name: &Name, to: &[u8], copy: &[u32; 1]) -> Found {
-  let other = &stack([u8; 512])[0..length(to)] else { return .damaged }
+  let other = &stack([u8; copy_room])[0..length(to)] else { return .damaged }
   let first = name.read_copy(0, to)
   let second = name.read_copy(1, other)
   let worst = if u32(first) > u32(second) then first else second
@@ -175,7 +209,7 @@ positional fn newest(name: &Name, to: &[u8], copy: &[u32; 1]) -> Found {
 
 /// Takes the lock under which the record and the index change, or returns 0. Close it with [Os.close].
 export fn take_lock() -> u64 {
-  let path = StorePaths.path_of(after = "/lock", name = "", out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = "/lock", name = "", out = stack([u8; Os.path_room]))
   return FileAccess.lock_file(path = path, until = FileAccess.waits_until())
 }
 
@@ -215,7 +249,7 @@ export fn read_world(name: &Name, to: &World) -> Found { return name.read_newest
 
 // Only an empty directory can be removed, so testing removal never deletes what is in it.
 positional fn is_filled(folder: [u8]) -> bool {
-  return not Os.remove_dir(path = StorePaths.path_of(after = folder, name = "", out = stack([u8; 1024])))
+  return not Os.remove_dir(path = StorePaths.path_of(after = folder, name = "", out = stack([u8; Os.path_room])))
       and not Os.absent()
 }
 
@@ -228,10 +262,10 @@ export fn had_worlds() -> bool { return is_filled("/worlds") }
 
 // Overwrites the start of a copy and syncs it; returns kept, refused, or unsure.
 positional fn write_copy(name: &Name, copy: u32, bytes: [u8], flush: DurableFiles.Flush) -> Replaced {
-  let path = name.path_of(copy, stack([u8; 1024]))
+  let path = name.path_of(copy, stack([u8; Os.path_room]))
   var file = FileAccess.open_over(path = path)
   // Recreate a longer damaged copy so stale trailing bytes do not remain past the digest.
-  if file != 0 and length(bytes) > 16 {
+  if file != 0 and length(bytes) > tag_bytes {
     let held = Os.file_size(file = file) else {
       let _ = FileErrors.note(what = "size", path = path)
       Os.close(file = file)
@@ -247,18 +281,19 @@ positional fn write_copy(name: &Name, copy: u32, bytes: [u8], flush: DurableFile
   let written = (Os.write(file = file, bytes = bytes) and DurableFiles.flushed(file = file, path = path, flush = flush))
       or FileErrors.note(what = "write and fsync", path = path)
   Os.close(file = file)
-  return if written and DurableFiles.sync_dir(path = name.folder_of(copy, stack([u8; 1024])), flush = flush) then .kept
+  return if written and DurableFiles.sync_dir(path = name.folder_of(copy, stack([u8; Os.path_room])), flush = flush)
+      then .kept
       else .unsure
 }
 
 // Overwrites the tag with zeros so a copy that failed to write or sync cannot appear valid.
-positional fn spoil(copy: u32) -> bool { return write_copy(stack(Name), copy, stack([u8; 16]), .now) == .kept }
+positional fn spoil(copy: u32) -> bool { return write_copy(stack(Name), copy, stack([u8; tag_bytes]), .now) == .kept }
 
 // Removes a copy. One that is not there counts as removed.
 positional fn unlink(name: &Name, copy: u32, flush: DurableFiles.Flush) -> bool {
-  let path = name.path_of(copy, stack([u8; 1024]))
+  let path = name.path_of(copy, stack([u8; Os.path_room]))
   return (Os.remove(path = path) or Os.absent() or FileErrors.note(what = "remove", path = path))
-      and DurableFiles.sync_dir(path = name.folder_of(copy, stack([u8; 1024])), flush = flush)
+      and DurableFiles.sync_dir(path = name.folder_of(copy, stack([u8; Os.path_room])), flush = flush)
 }
 
 /// Replaces the install record with [r] if its [r.number] and [r.digest] still match disk (or writes the first record
@@ -280,20 +315,20 @@ positional fn replace_locked(r: &[u8]) -> Replaced {
   if number_of(now) != number_of(r) or digest_of(now) != digest_of(r) { return .changed }
   // Fsync the relied-on copy before overwriting the other copy, in case a prior writer crashed before flushing.
   let relied = copy[0]
-  let safe = DurableFiles.sync_file(path = path_of(stack(Name), relied, stack([u8; 1024])), flush = .now)
+  let safe = DurableFiles.sync_file(path = path_of(stack(Name), relied, stack([u8; Os.path_room])), flush = .now)
   return if safe then write_both(r, relied ^ 1) else .refused
 }
 
 positional fn seal(name: &Name, r: &[u8]) {
-  Bytes.copy(to = address(r), from = address(name.tag_of()), count = 16)
-  store(u64, address(r) + 16, sat(number_of(r) + 1))
+  Bytes.copy(to = address(r), from = address(name.tag_of()), count = tag_bytes)
+  store(u64, address(r) + tag_bytes, sat(number_of(r) + 1))
   close(r)
 }
 
 // Writes the digest at the end of r.
 positional fn close(r: &[u8]) {
-  let digest = stack([u8; 32])
-  Sha256.hash(data = r[0..length(r) - min(length(r), 32)], out = digest)
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash(data = r[0..length(r) - min(length(r), Sha256.digest_bytes)], out = digest)
   Views.copy(to = digest_of(r), from = digest) else { return }
 }
 
@@ -319,15 +354,15 @@ positional fn make_both(name: &Name, r: &[u8]) -> Replaced {
 }
 
 positional fn make_copy(name: &Name, copy: u32, bytes: [u8]) -> bool {
-  return DurableFiles.write_file(path = name.path_of(copy, stack([u8; 1024])), bytes = bytes, runs = false)
+  return DurableFiles.write_file(path = name.path_of(copy, stack([u8; Os.path_room])), bytes = bytes, runs = false)
 }
 
-positional fn round_path(out: &[u8; 1024]) -> ptr {
+positional fn round_path(out: &[u8; Os.path_room]) -> ptr {
   return StorePaths.path_of(after = "/round", name = "", out = &out)
 }
 
 positional fn entries(r: &Round) -> &[World] {
-  return view_from_pointer(&[World], r.pages + 16, Boots.worlds_most)
+  return view_from_pointer(&[World], r.pages + tag_bytes, Boots.worlds_most)
 }
 
 // For each entry the digest of the one that it takes the place of, or zeros for none.
@@ -336,13 +371,13 @@ positional fn follows(r: &Round) -> &[[u8; 32]] {
 }
 
 positional fn file_of(r: &Round) -> &[u8] {
-  return view_from_pointer(&[u8], r.pages, 16 + r.count * size(World) + 32)
+  return view_from_pointer(&[u8], r.pages, tag_bytes + r.count * size(World) + Sha256.digest_bytes)
 }
 
 /// Empties [r], and gives it pages if it has none. Returns `false` without them.
 export fn open_round(r: &Round) -> bool {
   r.count = 0
-  if r.pages == null { r.pages = Os.reserve(bytes = round_most + Boots.worlds_most * 32) }
+  if r.pages == null { r.pages = Os.reserve(bytes = round_most + Boots.worlds_most * Sha256.digest_bytes) }
   return r.pages != null
 }
 
@@ -364,7 +399,7 @@ export fn change(r: &Round, next: &World) {
 /// Returns `false` if it could not be written.
 export fn draft_round(r: &Round) -> bool {
   let bytes = r.file_of()
-  Bytes.copy(to = r.pages, from = address(round_tag), count = 16)
+  Bytes.copy(to = r.pages, from = address(round_tag), count = tag_bytes)
   close(bytes)
   return DurableFiles.draft(bytes = bytes, name = &r.draft, flush = .later)
 }
@@ -380,7 +415,7 @@ export fn place_round(r: &Round) -> Replaced {
     r.drop_round()
     return code
   }
-  let path = round_path(stack([u8; 1024]))
+  let path = round_path(stack([u8; Os.path_room]))
   // On Windows only the flush of the move can have failed. Then the round is there, and its files have to stay.
   if not DurableFiles.move_draft(name = r.draft, path = path) { return if r.is_at(path) then .unsure else .refused }
   // Until it is on the disk for sure, the index stays as it is: a crash could bring back a part of it alone.
@@ -434,7 +469,7 @@ export fn settle() -> bool {
 /// file stays if this process has done it before, for the next one takes its place. Without that file there is nothing
 /// to do.
 export fn finish_round(keeps: bool) -> Found {
-  if not FileAccess.is_there(path = round_path(stack([u8; 1024]))) { return .whole }
+  if not FileAccess.is_there(path = round_path(stack([u8; Os.path_room]))) { return .whole }
   let lock = take_lock()
   if lock == 0 { return .unreadable }
   let found = end_last(keeps)
@@ -445,7 +480,7 @@ export fn finish_round(keeps: bool) -> Found {
 // Does what [finish_round] says, under the lock. With [keeps] the file stays if this process has done it before: the next
 // one takes its place.
 positional fn end_last(keeps: bool) -> Found {
-  let path = round_path(stack([u8; 1024]))
+  let path = round_path(stack([u8; Os.path_room]))
   let file = stack(Texts.Cursor)
   match FileAccess.read_file(path = path, most = round_most, to = &file) {
     good { }
@@ -453,7 +488,8 @@ positional fn end_last(keeps: bool) -> Found {
     wrong, refused, cut { return .unreadable }
   }
   let bytes = file.rest
-  let mine = length(bytes) >= 32 and bytes[length(bytes) - 32..] == Ended(address(ended)).digest[..]
+  let mine = length(bytes) >= Sha256.digest_bytes
+      and bytes[length(bytes) - Sha256.digest_bytes..] == Ended(address(ended)).digest[..]
   var found: Found = if mine then .whole else put_all(bytes, path)
   FileAccess.drop(file = bytes)
   if found == .damaged {
@@ -471,16 +507,22 @@ positional fn end_last(keeps: bool) -> Found {
 // Moves those entries of the round in bytes, which lies at path, into the index that are newer than what is there.
 positional fn put_all(bytes: [u8], path: ptr) -> Found {
   let end = length(bytes)
-  if end < 48 or not ContentStore.hashes(bytes = bytes[0..end - 32], name = bytes[end - 32..end]) {
+  if end < tag_bytes + Sha256.digest_bytes
+      or not ContentStore.hashes(
+        bytes = bytes[0..end - Sha256.digest_bytes],
+        name = bytes[end - Sha256.digest_bytes..end],
+      ) {
     return .damaged
   }
-  if bytes[0..16] != round_tag[..] { return if bytes[0..12] == round_tag[0..12] then .other else .damaged }
-  let count = (end - 48) / size(World)
+  if bytes[0..tag_bytes] != round_tag[..] {
+    return if bytes[0..round_stem] == round_tag[0..round_stem] then .other else .damaged
+  }
+  let count = (end - (tag_bytes + Sha256.digest_bytes)) / size(World)
   // The one who moved it there can have been killed before that was on the disk.
   if not DurableFiles.sync_file(path = path, flush = .now) or not DurableFiles.sync_move(path = path, flush = .now) {
     return .unreadable
   }
-  let entries = view_from_pointer(&[World], address(bytes) + 16, count)
+  let entries = view_from_pointer(&[World], address(bytes) + tag_bytes, count)
   let now = stack(World)
   let name = stack(Name)
   for i in 0..count {
@@ -523,7 +565,7 @@ positional fn make_index(name: &Name) -> bool {
 // Puts the names of the folders that [make_index] made on the disk. [write_copy] does that only for what is in them.
 positional fn sync_index(name: &Name) -> bool {
   return all(for copy in 0..2 {
-    DurableFiles.sync_name(path = name.folder_of(copy, stack([u8; 1024])), flush = .later)
+    DurableFiles.sync_name(path = name.folder_of(copy, stack([u8; Os.path_room])), flush = .later)
   })
 }
 
@@ -540,7 +582,7 @@ positional fn remove_world(name: &Name) -> bool {
   let gone = name.unlink(0, .later) and name.unlink(1, .later)
   // What it started has gone before it, so its own folders are empty.
   for copy in 0..2 {
-    let own = StorePaths.path_of(after = index(false, copy), name = name.id, out = stack([u8; 1024]))
+    let own = StorePaths.path_of(after = index(false, copy), name = name.id, out = stack([u8; Os.path_room]))
     if gone { let _ = Os.remove_dir(path = own) }
   }
   return gone
@@ -556,29 +598,32 @@ const most_names: u32 = 8388608
 
 fn take_name(given: ptr, name: ptr) {
   let all = &Names(given)
-  let id = stack([u8; 32])
-  if not Texts.read_hex(text = view_from_pointer([u8], name, Bytes.c_string_length(text = name, limit = 65)), to = id) {
+  let id = stack([u8; name_bytes])
+  if not Texts.read_hex(
+    text = view_from_pointer([u8], name, Bytes.c_string_length(text = name, limit = 2 * name_bytes + 1)),
+    to = id,
+  ) {
     return
   }
   if all.count >= all.room {
-    let wider = Os.reserve(bytes = all.room * 64 + 4096)
+    let wider = Os.reserve(bytes = all.room * (2 * name_bytes) + more_names * name_bytes)
     if wider == null or all.count == most_names {
       all.short = true
       return
     }
     if all.at != null {
-      Bytes.copy(to = wider, from = all.at, count = all.count * 32)
+      Bytes.copy(to = wider, from = all.at, count = all.count * name_bytes)
       Os.release(at = all.at)
     }
     all.at = wider
-    all.room = wrap(all.room * 2 + 128)
+    all.room = wrap(all.room * 2 + more_names)
   }
-  Bytes.copy(to = all.at + all.count * 32, from = address(id), count = 32)
+  Bytes.copy(to = all.at + all.count * name_bytes, from = address(id), count = name_bytes)
   all.count = min(all.count + 1, most_names)
 }
 
 positional fn read_names(maker: [u8; 32], copy: u32, to: &Names) -> bool {
-  let folder = StorePaths.path_of(after = index(false, copy), name = maker, out = stack([u8; 1024]))
+  let folder = StorePaths.path_of(after = index(false, copy), name = maker, out = stack([u8; Os.path_room]))
   return Os.each_file(path = folder, given = address(to), visit = address(take_name))
       or FileErrors.note(what = "list", path = folder)
 }
@@ -650,9 +695,9 @@ export fn refuse(found: Found) -> u32 { return found.refuse_files("install-a and
 export fn refuse_index(found: Found, name: &Name) -> u32 {
   if Views.is_zero(of = name.id) { return found.refuse_files("index-a and index-b") }
   let inside = length(StorePaths.root()) + 1
-  let first = Bytes.borrow_c_string(p = name.path_of(0, stack([u8; 1024])) + inside)
-  let second = Bytes.borrow_c_string(p = name.path_of(1, stack([u8; 1024])) + inside)
-  return found.refuse_files(joined(stack([u8; 512]), first, " and ", second))
+  let first = Bytes.borrow_c_string(p = name.path_of(0, stack([u8; Os.path_room])) + inside)
+  let second = Bytes.borrow_c_string(p = name.path_of(1, stack([u8; Os.path_room])) + inside)
+  return found.refuse_files(joined(stack([u8; files_room]), first, " and ", second))
 }
 
 // The three as one text in to.
@@ -665,8 +710,8 @@ positional fn joined(to: &[u8], before: [u8], files: [u8], after: [u8]) -> [u8] 
 }
 
 positional fn refuse_files(found: Found, files: [u8]) -> u32 {
-  let said = stack([u8; 1024])
-  let plain = stack([u8; 2048])
+  let said = stack([u8; said_room])
+  let plain = stack([u8; plain_room])
   match found {
     unreadable, whole {
       Terminal.say_failure(text = joined(said, "refused: cannot read ", files, ""), after = "\n")
@@ -697,10 +742,10 @@ positional fn refuse_files(found: Found, files: [u8]) -> u32 {
 }
 
 positional fn refuse_lost(found: Found, files: [u8]) {
-  let said = stack([u8; 1024])
+  let said = stack([u8; said_room])
   if is_filled("/saves") {
     let lost = joined(
-      stack([u8; 1024]),
+      stack([u8; said_room]),
       "Puck cannot tell which world each of your saves belongs to, because these files are missing or damaged: ",
       files,
       ". Your saves are still there, in ",
@@ -708,7 +753,7 @@ positional fn refuse_lost(found: Found, files: [u8]) {
     Terminal.refuse(
       text = joined(said, "refused REL17: ", files, " are missing or damaged, and there are saves\n"),
       plain = joined(
-        stack([u8; 2048]),
+        stack([u8; plain_room]),
         lost,
         StorePaths.root(),
         "/saves, and nothing was changed. Keep that folder. If you have a copy of the game folder, put one of those files back from it. To play a new game meanwhile, install it in another folder.\n",

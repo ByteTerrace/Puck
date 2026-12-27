@@ -1,21 +1,40 @@
 /// Parses and validates PKM v2 module image files (`spec/image.md` §2).
 module Pkm
+import HostTables
 import Integers
 import Readers
 import Views
 
-/// Why an image or a plan of images is not mapped. Values below 100 are the numeric PKM codes.
-export enum Refusal: u32 {
-  none = 0 short = 1 magic = 2 header = 3 layout = 4 ordinal = 5 function = 6 kind = 7 cell = 8 unwind = 9 padding = 10
-  trailing = 11 extent = 12 thunk = 13 split = 14
-  unverified = 20      /// image missing or failed SHA-256 verification
-  slot = 21            /// binding slot does not match its import entry
-  interface = 22
-  signature = 23
-  raw = 24             /// world plan references a raw image
-  pages = 100          /// OS failed to reserve, protect, or register pages, or store refused a read
-  full = 101           /// code pool has insufficient capacity (BUD04)
-}
+// The first eight bytes: "PUCKPKM" and the version (`spec/image.md` §2).
+const magic_word = 0x024D4B504B435550
+
+// The bytes of the header and of an entry of either table, and where the header has its words.
+const header_bytes = 96
+const import_bytes = 80
+const export_bytes = 48
+const size_at = 8
+const flags_at = 12
+const isa_at = 16
+const page_size_at = 20
+const interface_at = 24
+const interface_end = 56
+const text_at = 56
+const constants_rva_at = 60
+const constants_size_at = 64
+const slots_rva_at = 68
+const import_count_at = 72
+const export_count_at = 76
+const unwind_rva_at = 80
+const unwind_count_at = 84
+const zero_at = 88
+
+const page_bytes = 4096
+const highest_isa = 2
+const most_slots = 268435456
+const most_extent = 2147479552               // What an image maps to is smaller.
+const code_align = 16
+const unwind_align = 4
+const function_export = 1                    // The only kind of export.
 
 /// Import slot kind requested by a module image.
 export enum Kind: u32 { none = 0 function = 1 cell = 2 platform = 3 split = 4 }
@@ -27,7 +46,7 @@ export struct Image {
   constants: [u8]
   imports: [u8]        /// raw import table read by [next_import]
   exports: [u8]        /// raw export table read by [export_at]
-  slots: u32 in 0..=268435456      /// import slot count
+  slots: u32 in 0..=most_slots      /// import slot count
   constants_at: u32
   slots_at: u32
   extent: u32          /// total mapped size in bytes (page-aligned)
@@ -57,65 +76,69 @@ export fn next_import(r: &Readers.Reader, import: &Import) -> bool {
 
 /// Reads export [ordinal] from [image] into `export`. Returns `false` if out of range.
 export fn export_at(image: &Image, ordinal: u32, export: &Export) -> bool {
-  let rest = image.exports[ordinal * 48..] else { return false }
-  let row = rest[0..48] else { return false }
+  let rest = image.exports[ordinal * export_bytes..] else { return false }
+  let row = rest[0..export_bytes] else { return false }
   export.at = load(u32, row[8..])
   export.signature = row[16..48]
   return true
 }
 
 positional fn pages(n: u64 in 0..1 << 35) -> u64 in 0..1 << 36 {
-  return Integers.align_down(x = n + 4095, to = 4096)
+  return Integers.align_down(x = n + (page_bytes - 1), to = page_bytes)
 }
 
-positional fn word(head: [u8; 96], at: u32 in 0..=92) -> u32 { return load(u32, head[at..]) }
+positional fn word(head: [u8; header_bytes], at: u32 in 0..=header_bytes - 4) -> u32 { return load(u32, head[at..]) }
 
 /// Parses and validates PKM v2 image bytes in [file] into [image]. On failure, [image] may be partially populated.
-export fn read(file: [u8], image: &Image) -> Refusal {
+export fn read(file: [u8], image: &Image) -> HostTables.Refusal {
   let magic = load(u64, file) else { return .short }
-  if magic != 0x024D4B504B435550 { return .magic }
-  let head = file[0..96] else { return .short }
-  image.raw = word(head, 12) == 1
-  image.isa = word(head, 16)
-  if word(head, 8) != 96 or word(head, 12) > 1 or image.isa == 0 or image.isa > 2 or word(head, 20) != 4096 {
+  if magic != magic_word { return .magic }
+  let head = file[0..header_bytes] else { return .short }
+  image.raw = word(head, flags_at) == 1
+  image.isa = word(head, isa_at)
+  if word(head, size_at) != header_bytes
+      or word(head, flags_at) > 1
+      or image.isa == 0
+      or image.isa > highest_isa
+      or word(head, page_size_at) != page_bytes {
     return .header
   }
-  if load(u64, head[88..]) != 0 { return .padding }
-  let text = word(head, 56)
-  let slots = word(head, 72)
+  if load(u64, head[zero_at..]) != 0 { return .padding }
+  let text = word(head, text_at)
+  let slots = word(head, import_count_at)
   let constants_at = pages(text)
-  let constants = pages(word(head, 64))
+  let constants = pages(word(head, constants_size_at))
   let slots_at = constants_at + constants
-  if word(head, 60) != constants_at or word(head, 68) != slots_at { return .layout }
+  if word(head, constants_rva_at) != constants_at or word(head, slots_rva_at) != slots_at { return .layout }
   let extent = slots_at + pages(slots * 8)
-  if extent >= 2147479552 { return .extent }
-  image.interface = head[24..56]
+  if extent >= most_extent { return .extent }
+  image.interface = head[interface_at..interface_end]
   image.slots = slots else { return .extent }
-  image.constants_at = word(head, 60)
-  image.slots_at = word(head, 68)
+  image.constants_at = word(head, constants_rva_at)
+  image.slots_at = word(head, slots_rva_at)
   image.extent = extent
-  image.unwind_at = word(head, 80)
-  image.unwind = word(head, 84)
+  image.unwind_at = word(head, unwind_rva_at)
+  image.unwind = word(head, unwind_count_at)
   let r = stack(Readers.Reader)
-  r.rest = file[96..]
-  image.imports = r.take(slots * 80)
-  image.exports = r.take(word(head, 76) * 48)
+  r.rest = file[header_bytes..]
+  image.imports = r.take(slots * import_bytes)
+  image.exports = r.take(word(head, export_count_at) * export_bytes)
   if r.cut { return .short }
   let refused = image.tables(text)
   if refused != .none { return refused }
   image.text = r.take(text)
-  if not Views.is_zero(of = r.take((16 - text % 16) % 16)) { return .padding }
-  image.constants = r.take(word(head, 64))
+  if not Views.is_zero(of = r.take((code_align - text % code_align) % code_align)) { return .padding }
+  image.constants = r.take(word(head, constants_size_at))
   if r.cut { return .short }
   if length(r.rest) > 0 { return .trailing }
   return if image.unwinds() then .none else .unwind
 }
 
-fn tables(image: &Image, text: u32) -> Refusal {
+fn tables(image: &Image, text: u32) -> HostTables.Refusal {
   let r = stack(Readers.Reader)
   r.rest = image.imports
   let import = stack(Import)
-  while length(r.rest) > 0 and next_import(r = &r, import = &import) bound 4294967295 {
+  while length(r.rest) > 0 and next_import(r = &r, import = &import) bound greatest(u32) {
     if import.zero != 0 { return .padding }
     let named = not Views.is_zero(of = import.interface)
     let signed = not Views.is_zero(of = import.signature)
@@ -131,7 +154,7 @@ fn tables(image: &Image, text: u32) -> Refusal {
         if second != 0 { return .padding }
       }
       platform {
-        if named or not signed or (first | second) % 16 != 0 or max(first, second) >= text or first == second {
+        if named or not signed or (first | second) % code_align != 0 or max(first, second) >= text or first == second {
           return .thunk
         }
       }
@@ -142,12 +165,12 @@ fn tables(image: &Image, text: u32) -> Refusal {
   }
   r.rest = image.exports
   var ordinal: u32 = 0
-  while length(r.rest) > 0 bound 4294967295 {
+  while length(r.rest) > 0 bound greatest(u32) {
     if r.word() != ordinal { return .ordinal }
-    if r.word() != 1 { return .header }
+    if r.word() != function_export { return .header }
     let at = r.word()
     let count = r.word()
-    if at % 16 != 0 or count == 0 or at + count > text { return .function }
+    if at % code_align != 0 or count == 0 or at + count > text { return .function }
     r.skip(32)
     wrap(ordinal += 1)
   }
@@ -159,7 +182,7 @@ fn unwinds(image: &Image) -> bool {
   let first = image.constants_at
   let at = image.unwind_at
   if image.unwind == 0 { return at == 0 }
-  if at < first or at % 4 != 0 { return false }
+  if at < first or at % unwind_align != 0 { return false }
   let r = stack(Readers.Reader)
   r.rest = image.constants
   r.skip(at - first)
@@ -173,8 +196,8 @@ fn unwinds(image: &Image) -> bool {
         or end > length(image.text)
         or begin < previous
         or frame < first
-        or frame % 4 != 0
-        or frame + 4 > first + length(image.constants) {
+        or frame % unwind_align != 0
+        or frame + unwind_align > first + length(image.constants) {
       return false
     }
     previous = end

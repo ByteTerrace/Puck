@@ -162,8 +162,12 @@ const vector_names: [[u8]] = [
   "aesimc",
 ]
 
+// Where in the numbers of names those of [vector_names] begin, and those of [lane_names] stand above.
+const vector_numbers = 150
+const lane_numbers = 110
+
 positional fn vector_name(name: [u8]) -> u8 {
-  for k in 0..length(vector_names) { if vector_names[k] == name { return sat(150 + k) } }
+  for k in 0..length(vector_names) { if vector_names[k] == name { return sat(vector_numbers + k) } }
   return 0
 }
 
@@ -234,8 +238,10 @@ positional fn class_of(row: u16) -> Does {
   if name == "not" { return .lanes_not }
   if name == "movi" { return .lanes_number }
   if name == "tbl" and operands == "Vd.b,Tn,Vm.b" { return .lanes_table }
-  if (Texts.find(text = operands, part = "V") != none) or (Texts.find(text = operands, part = "G") != none)
-      or (Texts.find(text = operands, part = "Z") != none) or (Texts.find(text = operands, part = "T") != none) {
+  if (Texts.find(text = operands, part = "V") != none)
+      or (Texts.find(text = operands, part = "G") != none)
+      or (Texts.find(text = operands, part = "Z") != none)
+      or (Texts.find(text = operands, part = "T") != none) {
     return vector_class(name, operands)
   }
   let first = operands[0] else ' '
@@ -251,18 +257,21 @@ positional fn class_of(row: u16) -> Does {
       or name == "fminnm" {
     return .two_floats
   }
-  if name == "fabs" or name == "fneg" or name == "fsqrt"
-      or Texts.starts_with(text = name, front = "frint") { return .one_float }
+  if name == "fabs" or name == "fneg" or name == "fsqrt" or Texts.starts_with(text = name, front = "frint") {
+    return .one_float
+  }
   if name == "fcmp" or name == "fcmpe" { return .float_compare }
   if name == "fcsel" { return .float_choice }
   if name == "scvtf" or name == "ucvtf" { return .from_whole }
   if Texts.starts_with(text = name, front = "fcvt") { return if first == 'R' then .to_whole else .unknown }
   if (name == "stp" or name == "ldp") and in_vector { return .float_pair }
-  if (Texts.starts_with(text = name, front = "ld") or Texts.starts_with(text = name, front = "st"))
-      and in_vector { return .float_move }
+  if (Texts.starts_with(text = name, front = "ld") or Texts.starts_with(text = name, front = "st")) and in_vector {
+    return .float_move
+  }
   if name == "add" or name == "adds" or name == "sub" or name == "subs" {
     return if (Texts.find(text = operands, part = "Ui") != none) then .sum_number
-        else if (Texts.find(text = operands, part = "Em") != none) then .sum_extended else .sum_shifted
+        else if (Texts.find(text = operands, part = "Em") != none) then .sum_extended
+        else .sum_shifted
   }
   if name == "adc" or name == "adcs" or name == "sbc" or name == "sbcs" { return .sum_carry }
   if name == "and" or name == "orr" or name == "eor" or name == "ands" {
@@ -298,8 +307,11 @@ positional fn class_of(row: u16) -> Does {
   if name == "udf" or name == "brk" { return .stop }
   if name == "nop" or name == "yield" or name == "isb" or name == "dmb" { return .nothing }
   if name == "mrs" or name == "msr" { return .system }
-  if name == "stp" or name == "ldp" { return if (Texts.find(text = operands, part = "X") != none)
-      or (Texts.find(text = operands, part = "W") != none) then .pair else .unknown }
+  if name == "stp" or name == "ldp" {
+    return if (Texts.find(text = operands, part = "X") != none) or (Texts.find(text = operands, part = "W") != none)
+        then .pair
+        else .unknown
+  }
   if Texts.starts_with(text = name, front = "ldax")
       or Texts.starts_with(text = name, front = "stlx")
       or Texts.starts_with(text = name, front = "ldar")
@@ -310,8 +322,9 @@ positional fn class_of(row: u16) -> Does {
     return .shared
   }
   if Texts.starts_with(text = name, front = "ld") or Texts.starts_with(text = name, front = "st") {
-    return if (Texts.find(text = operands, part = "X") != none)
-        or (Texts.find(text = operands, part = "W") != none) then .move else .unknown
+    return if (Texts.find(text = operands, part = "X") != none) or (Texts.find(text = operands, part = "W") != none)
+        then .move
+        else .unknown
   }
   return .unknown
 }
@@ -485,18 +498,27 @@ positional fn letter_of(row: u16) -> u8 {
   let name = Arm64Instructions.name_of(row)
   // A name of a vector instruction is also that of one on general registers.
   let does = class_of(row)
-  if does == .lanes_two { return sat(110 + lane_op(name)) }
-  if does == .lanes_copy or does == .lanes_put or does == .lanes_take or does == .lanes_window
-      or does == .lanes_adjacent or does == .lanes_parts or does == .lanes_wider or does == .lanes_narrower
-      or does == .lanes_counted or does == .lanes_one or does == .sum_across or does == .cipher {
+  if does == .lanes_two { return sat(lane_numbers + lane_op(name)) }
+  if does == .lanes_copy
+      or does == .lanes_put
+      or does == .lanes_take
+      or does == .lanes_window
+      or does == .lanes_adjacent
+      or does == .lanes_parts
+      or does == .lanes_wider
+      or does == .lanes_narrower
+      or does == .lanes_counted
+      or does == .lanes_one
+      or does == .sum_across
+      or does == .cipher {
     return vector_name(name)
   }
   for k in 0..length(names) { if names[k] == name { return wrap(k + 1) } }
-  if name == "shl" { return 140 }
-  if name == "ushr" { return 141 }
-  if name == "sshr" { return 142 }
-  if Texts.starts_with(text = name, front = "ldax") { return 100 }
-  if Texts.starts_with(text = name, front = "stlx") { return 101 }
+  if name == "shl" { return n_shl }
+  if name == "ushr" { return n_ushr }
+  if name == "sshr" { return n_sshr }
+  if Texts.starts_with(text = name, front = "ldax") { return n_ldax }
+  if Texts.starts_with(text = name, front = "stlx") { return n_stlx }
   return 0
 }
 
@@ -598,6 +620,32 @@ const n_ldeoral: u8 = 96
 const n_ldsetal: u8 = 97
 const n_ldax: u8 = 100
 const n_stlx: u8 = 101
+const n_shl: u8 = 140
+const n_ushr: u8 = 141
+const n_sshr: u8 = 142
+
+// The last of [lane_names] that works on bits from the first on, `and`, `orr` and `eor`, and the first from which all
+// do again.
+const last_plain_bits: u32 = 3
+const first_turned_bits: u32 = 20
+
+// Where fields stand in a word (Arm ARM C4.1): `sf`, `Q` for 16 bytes of a vector and not 8, the size of its lanes, and
+// the bit of `fmov` between a general register and a vector one that says it goes into the vector.
+const sf_bit = 31
+const q_bit = 30
+const size_bit = 22
+const fmov_in_bit = 16
+
+// The options of an extended register that bring the sign of 8, 16, 32 or 64 bits with them (Arm ARM C1.2.3).
+const sxtb: u32 = 4
+const sxth: u32 = 5
+const sxtw: u32 = 6
+const sxtx: u32 = 7
+
+// The numbers of `udf` that the encoder writes, one for each way in which a program ends there.
+const udf_program: u32 = 1
+const udf_division: u32 = 2
+const udf_lacking: u32 = 3
 
 // The registers, the flags and the place in the code.
 struct State {
@@ -613,13 +661,16 @@ struct State {
 
 const all: u64 = greatest(u64)
 const low_word: u64 = 0xFFFFFFFF
+const zero_register: u32 = Arm64Instructions.zero_register
 
 positional fn cut(value: u64, wide: bool) -> u64 { return if wide then value else value & low_word }
 
 // A register that is zero where its number is 31, and one that is the stack pointer there (Arm ARM C1.2.6.1).
-positional fn get(s: &State, r: u32) -> u64 { return if r & 31 == 31 then 0 else s.x[r & 31] }
+positional fn get(s: &State, r: u32) -> u64 { return if r & 31 == zero_register then 0 else s.x[r & 31] }
 positional fn get_sp(s: &State, r: u32) -> u64 { return s.x[r & 31] }
-positional fn put(s: &State, r: u32, value: u64, wide: bool) { if r & 31 != 31 { s.x[r & 31] = cut(value, wide) } }
+positional fn put(s: &State, r: u32, value: u64, wide: bool) {
+  if r & 31 != zero_register { s.x[r & 31] = cut(value, wide) }
+}
 positional fn put_sp(s: &State, r: u32, value: u64, wide: bool) { s.x[r & 31] = cut(value, wide) }
 
 // The sum of two numbers and a carry, which sets the flags if [sets] (Arm ARM J1.4.3.218, `AddWithCarry`).
@@ -707,7 +758,10 @@ positional fn poke(at: u64, bytes: u32, value: u64) {
   }
 }
 
-positional fn spread(value: u64, bytes: u32) -> u64 { return extended(value, 4 | (tzcnt(max(bytes, 1)) & 3)) }
+positional fn spread(value: u64, bytes: u32) -> u64 { return extended(value, sxtb | (tzcnt(max(bytes, 1)) & 3)) }
+
+// The polynomial of CRC-32C, of Castagnoli, turned round.
+const castagnoli: u64 = 0x82F63B78
 
 // One step of a CRC-32C: [bytes] of [data] into [crc], by the polynomial of Castagnoli turned round, bit by bit (Arm
 // ARM C6.2.136).
@@ -716,7 +770,7 @@ positional fn checksum(crc: u64, data: u64, bytes: u32) -> u64 {
   for k in 0..8 * min(bytes, 8) {
     let bit = (made ^ (data >> (k & 63))) & 1
     made = made >> 1
-    if bit == 1 { made = made ^ 0x82F63B78 }
+    if bit == 1 { made = made ^ castagnoli }
   }
   return made
 }
@@ -742,6 +796,15 @@ const default_nan: u32 = 0x7FC00000
 const quiet: u32 = 0x00400000
 const size_bits: u32 = 0x7FFFFFFF
 const endless: u32 = 0x7F800000
+const sign_bit: u32 = 0x80000000
+const one_bits: u32 = 0x3F800000
+// The fraction of a `float32`, and the 1 above it that is not written.
+const fraction_mask = 0x7FFFFF
+const hidden_bit = 0x800000
+const fraction_bits: u32 = Arm64Instructions.float_fraction_bits
+const exponent_bias: u32 = Arm64Instructions.float_exponent_bias
+// From this exponent on a `float32` has no fraction.
+const whole_from: u32 = exponent_bias + fraction_bits
 
 positional fn is_nan(a: u32) -> bool { return a & size_bits > endless }
 positional fn is_signaling(a: u32) -> bool { return is_nan(a) and a & quiet == 0 }
@@ -782,21 +845,21 @@ positional fn float_two(name: u8, a: u32, b: u32) -> u32 {
 
 // [a] as a whole number that is none before, by the way of rounding that [name] says.
 positional fn float_whole(name: u8, a: u32) -> u32 {
-  let sign = a & 0x80000000
-  let exponent = (a >> 23) & 0xFF
-  if exponent >= 150 or a & size_bits == 0 { return a }
+  let sign = a & sign_bit
+  let exponent = (a >> fraction_bits) & 0xFF
+  if exponent >= whole_from or a & size_bits == 0 { return a }
   let up = name == n_frintp or name == n_fcvtps
   let down = name == n_frintm or name == n_fcvtms or name == n_fcvtmu
   let away = name == n_frinta or name == n_fcvtas
   let even = name == n_frintn or name == n_fcvtns or name == n_fcvtnu
   let grows = (up and sign == 0) or (down and sign != 0)
-  if exponent < 127 {
-    let half = exponent == 126
-    let more = half and a & 0x7FFFFF != 0
+  if exponent < exponent_bias {
+    let half = exponent == exponent_bias - 1
+    let more = half and a & fraction_mask != 0
     let one = grows or (away and half) or (even and more)
-    return sign | (if one then 0x3F800000 else 0)
+    return sign | (if one then one_bits else 0)
   }
-  let shift: u32 = sat(150 - exponent) & 31
+  let shift: u32 = sat(whole_from - exponent) & 31
   let mask: u32 = (1u32 << shift) - 1
   let rest = a & mask
   let cut_off = a & ~mask
@@ -810,7 +873,7 @@ positional fn float_whole(name: u8, a: u32) -> u32 {
 
 positional fn float_one(name: u8, a: u32) -> u32 {
   if name == n_fabs { return a & size_bits }
-  if name == n_fneg { return a ^ 0x80000000 }
+  if name == n_fneg { return a ^ sign_bit }
   if is_nan(a) { return a | quiet }
   if name == n_fsqrt {
     if a >> 31 == 1 and a & size_bits != 0 { return default_nan }
@@ -825,17 +888,18 @@ positional fn float_to(name: u8, a: u32, wide: bool, signed: bool) -> u64 {
   if is_nan(a) { return 0 }
   let whole = float_whole(name, a)
   let negative = whole >> 31 == 1
-  let exponent = (whole >> 23) & 0xFF
+  let exponent = (whole >> fraction_bits) & 0xFF
   let most: u64 = if not signed then (if wide then all else low_word)
       else if wide then (if negative then 1 << 63 else (1 << 63) - 1)
       else (if negative then 1 << 31 else (1 << 31) - 1)
   var size_of: u64 = 0
-  if exponent >= 127 {
-    if exponent >= 127 + 64 {
+  if exponent >= exponent_bias {
+    if exponent >= exponent_bias + 64 {
       return if negative and not signed then 0 else if negative then cut(wrap(0 - most), wide) else most
     }
-    let fraction: u64 = u64(whole & 0x7FFFFF) | 0x800000
-    size_of = if exponent >= 150 then fraction << (sat(exponent - 150) & 63) else fraction >> (sat(150 - exponent) & 63)
+    let fraction: u64 = u64(whole & fraction_mask) | hidden_bit
+    size_of = if exponent >= whole_from then fraction << (sat(exponent - whole_from) & 63)
+        else fraction >> (sat(whole_from - exponent) & 63)
   }
   if negative {
     if not signed { return 0 }
@@ -846,16 +910,19 @@ positional fn float_to(name: u8, a: u32, wide: bool, signed: bool) -> u64 {
 
 // The `float32` nearest to the whole number [value], an even one from the middle.
 positional fn float_from(value: u64, negative: bool) -> u32 {
-  let sign: u32 = if negative then 0x80000000 else 0
+  let sign: u32 = if negative then sign_bit else 0
   if value == 0 { return sign }
   let top: u32 = 63 - lzcnt(value)
-  if top <= 23 { return sign | wrap(((top + 127) << 23) + wrap(u32((value << (23 - top)) & 0x7FFFFF))) }
-  let shift = top - 23
+  if top <= fraction_bits {
+    return sign
+        | wrap(((top + exponent_bias) << fraction_bits) + wrap(u32((value << (fraction_bits - top)) & fraction_mask)))
+  }
+  let shift = top - fraction_bits
   let kept: u64 = value >> shift
   let rest = value & ((1u64 << shift) - 1)
   let half: u64 = 1u64 << (shift - 1)
   let one: u32 = if rest > half or (rest == half and kept & 1 == 1) then 1 else 0
-  return sign | wrap(((top + 127) << 23) + wrap(u32(kept & 0x7FFFFF)) + one)
+  return sign | wrap(((top + exponent_bias) << fraction_bits) + wrap(u32(kept & fraction_mask)) + one)
 }
 
 positional fn far(row: u16, word: u32) -> u64 {
@@ -867,7 +934,7 @@ positional fn far(row: u16, word: u32) -> u64 {
 positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
   let does = classes[row] else .unknown
   let name = named[row] else 0
-  let wide = word >> 31 != 0
+  let wide = word >> sf_bit != 0
   let d = field(row, word, 'd')
   let n = field(row, word, 'n')
   let m = field(row, word, 'm')
@@ -878,7 +945,8 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
     sum_number {
       let sets = name == n_adds or name == n_subs
       let takes = name == n_sub or name == n_subs
-      let number: u64 = u64(field(row, word, 'i')) << (if field(row, word, 'h') == 1 then 12u32 else 0u32)
+      let number: u64 = u64(field(row, word, 'i'))
+          << (if field(row, word, 'h') == 1 then Arm64Instructions.sum_shift else 0u32)
       let made = s.sum(s.get_sp(n), if takes then ~number else number, takes, wide, sets)
       if sets { s.put(d, made, wide) } else { s.put_sp(d, made, wide) }
     }
@@ -927,7 +995,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       s.put(d, made, wide)
     }
     number {
-      let at: u32 = 16 * (field(row, word, 'h') & 3)
+      let at: u32 = Arm64Instructions.move_part_bits * (field(row, word, 'h') & 3)
       let part: u64 = u64(field(row, word, 'i')) << (at & 63)
       if name == n_movz {
         s.put(d, part, wide)
@@ -938,8 +1006,15 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       }
     }
     address {
-      let pages: u64 = wrap(u64((Arm64Instructions.signed_field(row, word, 'i') << 2) | i64(field(row, word, 'l'))))
-      s.put(d, if name == n_adrp then wrap((s.pc & ~0xFFFu64) + (pages << 12)) else wrap(s.pc + pages), true)
+      let pages: u64 = wrap(u64(
+        (Arm64Instructions.signed_field(row, word, 'i') << Arm64Instructions.immlo_bits) | i64(field(row, word, 'l')),
+      ))
+      s.put(
+        d,
+        if name == n_adrp then wrap((s.pc & ~0xFFFu64) + (pages << Arm64Instructions.adrp_page_bits))
+            else wrap(s.pc + pages),
+        true,
+      )
     }
     field {
       // Arm ARM C6.2.337, C6.2.44, C6.2.480: a field of the source, turned to its place.
@@ -1064,7 +1139,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       }
     }
     jump {
-      if name == n_bl { s.x[30] = next }
+      if name == n_bl { s.x[Arm64Instructions.link_register] = next }
       to = wrap(s.pc + (far(row, word) << 2))
     }
     jump_if { if s.holds(field(row, word, 'c')) { to = wrap(s.pc + (far(row, word) << 2)) } }
@@ -1078,17 +1153,19 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       if is_zero == (name == n_tbz) { to = wrap(s.pc + (far(row, word) << 2)) }
     }
     jump_register {
-      to = s.get(if name == n_ret and Arm64Instructions.mask_of(row, 'n') == 0 then 30 else n)
-      if name == n_blr { s.x[30] = next }
+      to = s.get(
+        if name == n_ret and Arm64Instructions.mask_of(row, 'n') == 0 then Arm64Instructions.link_register else n,
+      )
+      if name == n_blr { s.x[Arm64Instructions.link_register] = next }
     }
     stop {
       c.at = s.pc
-      if name == n_udf and field(row, word, 'i') == 2 { return division }
-      if name == n_udf and field(row, word, 'i') == 3 {
+      if name == n_udf and field(row, word, 'i') == udf_division { return division }
+      if name == n_udf and field(row, word, 'i') == udf_lacking {
         c.message = load(u32, view_from_pointer([u8], ptr(next), 4))
         return lacking
       }
-      if name != n_udf or field(row, word, 'i') != 1 { return instruction }
+      if name != n_udf or field(row, word, 'i') != udf_program { return instruction }
       // Behind it stands how far the text lies from those four bytes, or zero where `x16` has its address.
       let by: i64 = load(i32, view_from_pointer([u8], ptr(next), 4))
       c.message = if by == 0 then s.x[16] else wrap(next + wrap(u64(by)))
@@ -1097,7 +1174,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
     nothing { }
     system {
       // `FPCR` (Arm ARM D23.2.57) reads as it was written, and every other register as zero.
-      let is_control = field(row, word, 'i') == 0x5A20
+      let is_control = field(row, word, 'i') == Arm64Instructions.fpcr_bits
       if name == n_mrs {
         s.put(d, if is_control then s.fpcr else 0, true)
       } else if is_control {
@@ -1132,8 +1209,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       if a.before or a.after { s.put_sp(n, wrap(base + by), true) }
     }
     float_raw {
-      // Which way it goes stands in bit 16.
-      if (word >> 16) & 1 == 1 {
+      if (word >> fmov_in_bit) & 1 == 1 {
         s.set_vector(d, cut(s.get(n), wide), 0)
       } else {
         s.put(d, s.q[2 * (n & 31)], wide)
@@ -1185,7 +1261,7 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
     }
     count_bits {
       // Each byte holds how many of its bits are set (Arm ARM C7.2.38).
-      let both = (word >> 30) & 1 == 1
+      let both = (word >> q_bit) & 1 == 1
       var low: u64 = 0
       var high: u64 = 0
       for k in 0..8u32 {
@@ -1195,10 +1271,10 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       s.set_vector(d, low, if both then high else 0)
     }
     lanes_two {
-      let both = (word >> 30) & 1 == 1
+      let both = (word >> q_bit) & 1 == 1
       // The three that work on bits have no size, and their lanes are all 64 bits.
-      let op: u32 = sat(u32(name) - 110)
-      let bits: u32 = if op <= 3 or op >= 20 then 64 else 8u32 << ((word >> 22) & 3)
+      let op: u32 = sat(u32(name) - lane_numbers)
+      let bits: u32 = if op <= last_plain_bits or op >= first_turned_bits then 64 else 8u32 << ((word >> size_bit) & 3)
       let a = stack([s.q[2 * (n & 31)], s.q[2 * (n & 31) + 1]])
       let b = stack([s.q[2 * (m & 31)], s.q[2 * (m & 31) + 1]])
       let was = stack([s.q[2 * (d & 31)], s.q[2 * (d & 31) + 1]])
@@ -1217,11 +1293,11 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
     }
     lanes_shift {
       // The top set bit of the field says the width of a lane, and what is below it the number (Arm ARM C7.2.268).
-      let both = (word >> 30) & 1 == 1
+      let both = (word >> q_bit) & 1 == 1
       let field = field(row, word, 'i') & 127
       if field < 8 { return instruction }
       let bits: u32 = 1u32 << ((31 - lzcnt(field)) & 31)
-      let count: u32 = if name == 140 then sat(field - bits) else sat(2 * bits - field)
+      let count: u32 = if name == n_shl then sat(field - bits) else sat(2 * bits - field)
       let a = stack([s.q[2 * (n & 31)], s.q[2 * (n & 31) + 1]])
       let made = stack([0u64, 0u64])
       for half in 0..2u32 {
@@ -1230,13 +1306,15 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
           let mask: u64 = if bits == 64 then all else (1u64 << bits) - 1
           let x = (a[half] >> by) & mask
           var one: u64 = 0
-          if name == 140 {
+          if name == n_shl {
             one = x << (count & 63)
           } else if count >= bits {
-            one = if name == 142 and (x >> (bits - 1)) & 1 == 1 then all else 0
+            one = if name == n_sshr and (x >> (bits - 1)) & 1 == 1 then all else 0
           } else {
             one = x >> count
-            if name == 142 and (x >> (bits - 1)) & 1 == 1 and count != 0 { one = one | (all << ((bits - count) & 63)) }
+            if name == n_sshr and (x >> (bits - 1)) & 1 == 1 and count != 0 {
+              one = one | (all << ((bits - count) & 63))
+            }
           }
           made[half] = made[half] | ((one & mask) << by)
         }
@@ -1244,18 +1322,18 @@ positional fn step(s: &State, c: &Call, row: u16, word: u32) -> u32 {
       s.set_vector(d, made[0], if both then made[1] else 0)
     }
     lanes_not {
-      let both = (word >> 30) & 1 == 1
+      let both = (word >> q_bit) & 1 == 1
       s.set_vector(d, ~s.q[2 * (n & 31)], if both then ~s.q[2 * (n & 31) + 1] else 0)
     }
     lanes_number {
       // The byte stands in two fields, three bits above five (Arm ARM C7.2.204).
-      let both = (word >> 30) & 1 == 1
+      let both = (word >> q_bit) & 1 == 1
       let byte: u64 = u64((field(row, word, 'x') << 5) | field(row, word, 'i')) & 0xFF
       let every: u64 = wrap(byte * 0x0101010101010101)
       s.set_vector(d, every, if both then every else 0)
     }
     lanes_table {
-      let both = (word >> 30) & 1 == 1
+      let both = (word >> q_bit) & 1 == 1
       let table = stack([s.q[2 * (n & 31)], s.q[2 * (n & 31) + 1]])
       let asked = stack([s.q[2 * (m & 31)], s.q[2 * (m & 31) + 1]])
       let made = stack([0u64, 0u64])
@@ -1415,10 +1493,10 @@ positional fn set_lane(v: &[u64; 2], bits: u32 in 8..=64, at: u32, value: u64) {
 }
 
 // How many bytes of a vector an instruction works on: 8, or 16 where its bit 30 is set.
-positional fn vector_bits(word: u32) -> u32 in 64..=128 { return if (word >> 30) & 1 == 1 then 128 else 64 }
+positional fn vector_bits(word: u32) -> u32 in 64..=128 { return if (word >> q_bit) & 1 == 1 then 128 else 64 }
 
 // The width of a lane by the two bits of the size.
-positional fn sized(word: u32) -> u32 in 8..=64 { return 8u32 << ((word >> 22) & 3) }
+positional fn sized(word: u32) -> u32 in 8..=64 { return 8u32 << ((word >> size_bit) & 3) }
 
 // The width that the lowest set bit of the five bits [x] names, or 0 where none of the four lowest is set.
 positional fn named_width(x: u32) -> u32 in 0..=64 {
@@ -1458,8 +1536,8 @@ positional fn take_lane(s: &State, name: u8, word: u32, d: u32, n: u32, x: u32) 
   if bits < 8 { return instruction }
   let value = s.lane(n, bits, named_lane(x))
   if name == v_smov {
-    let option: u32 = if bits == 8 then 4 else if bits == 16 then 5 else if bits == 32 then 6 else 7
-    s.put(d, extended(value, option), (word >> 30) & 1 == 1)
+    let option: u32 = if bits == 8 then sxtb else if bits == 16 then sxth else if bits == 32 then sxtw else sxtx
+    s.put(d, extended(value, option), (word >> q_bit) & 1 == 1)
   } else {
     s.put(d, value, true)
   }
@@ -1519,7 +1597,7 @@ positional fn products(s: &State, name: u8, word: u32, d: u32, n: u32, m: u32) -
   let signed = name == v_smull or name == v_smull2
   let count: u32 = 64 / bits
   let first: u32 = if name == v_smull2 or name == v_umull2 then count else 0
-  let option: u32 = if bits == 8 then 4 else if bits == 16 then 5 else 6
+  let option: u32 = if bits == 8 then sxtb else if bits == 16 then sxth else sxtw
   let made = stack([0u64, 0u64])
   for at in 0..count {
     var x = s.lane(n, bits, wrap(first + at))
@@ -1541,8 +1619,8 @@ positional fn widened(s: &State, name: u8, word: u32, d: u32, n: u32, coded: u32
   let bits: u32 = if coded >= 32 then 32 else if coded >= 16 then 16 else 8
   let count: u32 = sat(coded - bits)
   let lanes: u32 = 64 / bits
-  let first: u32 = if (word >> 30) & 1 == 1 then lanes else 0
-  let option: u32 = if bits == 8 then 4 else if bits == 16 then 5 else 6
+  let first: u32 = if (word >> q_bit) & 1 == 1 then lanes else 0
+  let option: u32 = if bits == 8 then sxtb else if bits == 16 then sxth else sxtw
   let made = stack([0u64, 0u64])
   for at in 0..lanes {
     var x = s.lane(n, bits, wrap(first + at))
@@ -1556,7 +1634,7 @@ positional fn widened(s: &State, name: u8, word: u32, d: u32, n: u32, coded: u32
 // `xtn` (C7.2.402): the low half of each lane, side by side in the lower half of the result.
 positional fn narrowed(s: &State, word: u32, d: u32, n: u32) -> u32 {
   let bits = sized(word)
-  if bits > 32 or (word >> 30) & 1 == 1 { return instruction }
+  if bits > 32 or (word >> q_bit) & 1 == 1 { return instruction }
   let made = stack([0u64, 0u64])
   for at in 0..64 / bits { set_lane(&made, bits, at, s.lane(n, min(2 * bits, 64), at)) }
   s.set_vector(d, made[0], 0)
@@ -1567,7 +1645,7 @@ positional fn narrowed(s: &State, word: u32, d: u32, n: u32) -> u32 {
 // above zero, and else to the right, where `sshl` brings in the sign.
 positional fn counted(s: &State, name: u8, word: u32, d: u32, n: u32, m: u32) {
   let bits = sized(word)
-  let option: u32 = if bits == 8 then 4 else if bits == 16 then 5 else if bits == 32 then 6 else 7
+  let option: u32 = if bits == 8 then sxtb else if bits == 16 then sxth else if bits == 32 then sxtw else sxtx
   let made = stack([0u64, 0u64])
   for at in 0..vector_bits(word) / bits {
     var x = s.lane(n, bits, at)
@@ -1750,13 +1828,13 @@ export positional fn run(context: ptr) -> u32 {
   let rows = view_from_pointer([u16], c.rows, min(c.count, 1 << 30))
   let s = stack(State)
   s.x[0] = c.context
-  s.x[31] = c.stack
+  s.x[Arm64Instructions.zero_register] = c.stack
   s.pc = c.target
   c.cause = returned
   while s.pc != 0 unbounded {
     let index = wrap(s.pc - c.text) / 4
     let row = rows[index] else 0
-    if s.x[31] < c.low {
+    if s.x[Arm64Instructions.zero_register] < c.low {
       c.cause = stack
       c.at = s.pc
       return 0

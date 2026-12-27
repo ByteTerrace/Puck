@@ -224,8 +224,9 @@ row is far from the model (`*`, and `is_far` in JSON) only if both loops are mor
 spread. `fits_model` in JSON only says that the model is that of this processor.
 
 The pages that the system gives move a call too, and no address shows it: a load can wait for a store to another page
-at the same offset, by a part of the two addresses that they share. [samepages](../../tools/samepages/samepages.puck)
-shows how much that is on a processor. A row whose places lie far apart is worth another run.
+at the same offset, by a part of the two addresses that they share. How much that is depends on the processor: an
+i7-1255U took 171 to 193 ns in place of 106 to count 300 keys in 16 of 256 pages, and 478 in place of 65 to copy 8,000
+bytes into one page that began 64 bytes further on than its source. A row whose places lie far apart is worth another run.
 
 Whether an instruction takes the same time whatever its operands are is another question, which the checker has to
 assume something of for code that handles secrets. [sametime](../../tools/sametime/sametime.puck) asks it of the

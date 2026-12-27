@@ -391,6 +391,9 @@ g1 0 <s if g0 g1 @neg_128 @float_u128 -f return end g0 g1 @float_u128
 
 positional struct Word { text: [u8] op: WebRules.Op }
 
+// How long the word for an `f32` by its bits is: `0x`, eight digits and `f`.
+const real_word_length = 11
+
 // The instructions by the words for them.
 const words: [Word] = [
   ("+", .i64_add), ("-", .i64_sub), ("*", .i64_mul), ("/s", .i64_div_s), ("/u", .i64_div_u), ("%s", .i64_rem_s),
@@ -517,8 +520,7 @@ example {
 }
 
 /// Puts the body of number [nth] of the helpers [all], which [index] has by name, behind [to]. Their functions have the
-/// numbers from [first] on.
-/// With [wide] they are for a browser that has wide arithmetic.
+/// numbers from [first] on. With [wide] they are for a browser that has wide arithmetic.
 export positional fn write(
   room: &Supplies.Supply,
   to: &Lists.List(u8),
@@ -574,7 +576,7 @@ positional fn meaning(word: [u8]) -> Meaning {
     }
   }
   let last = word[sat(length(word) - 1)] else 0
-  let is_long = last != 'w' and (last != 'f' or length(word) != 11)
+  let is_long = last != 'w' and (last != 'f' or length(word) != real_word_length)
   let number = value_of(if is_long then word else word[0..sat(length(word) - 1)]) else { return Meaning() }
   return Meaning(
     sort = .number,

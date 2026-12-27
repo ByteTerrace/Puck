@@ -171,13 +171,18 @@ export positional fn may_go(w: &Notes, label: u32, table: u32, nth: u32, share: 
   ))
 }
 
+// Where the count and the bytes of each stand in the number that says a [Ways], and the greatest count.
+const count_at = 32
+const each_at = 56
+const most_counted = 0xFFFFFF
+
 /// Where the distances of a [Mark.ways] begin in the code, how many there are, and the bytes of each.
 export struct Ways { at: u32 = 0 count: u32 = 0 each: u32 = 0 }
 export positional fn ways_at(number: u64) -> Ways {
-  return Ways(at = wrap(number), count = u32((number >> 32) & 0xFFFFFF), each = u32(number >> 56))
+  return Ways(at = wrap(number), count = u32((number >> count_at) & most_counted), each = u32(number >> each_at))
 }
 export positional fn number_of(of: Ways) -> u64 {
-  return of.at | (u64(of.count & 0xFFFFFF) << 32) | (u64(of.each & 0xFF) << 56)
+  return of.at | (u64(of.count & most_counted) << count_at) | (u64(of.each & 0xFF) << each_at)
 }
 
 /// Puts what seldom runs behind the body, which has all notes then.
@@ -340,9 +345,12 @@ export positional fn is_slot(s: Spot) -> bool { return s.at == .word or is_vecto
 /// Whether it is as much of the frame as a vector has.
 export positional fn is_vector_slot(s: Spot) -> bool { return s.at == .pair or s.at == .whole or s.at == .broad }
 
+// The bit of the sign of 4 bytes.
+const sign_32 = 0x80000000
+
 /// Whether an instruction can hold `value` in 4 bytes with its sign.
 export positional fn is_small(value: u64) -> bool {
-  return wrap(value + 0x80000000) <= u64(greatest(u32))
+  return wrap(value + sign_32) <= u64(greatest(u32))
 }
 
 /// Puts `number` in the register `to`, and leaves the flags alone.

@@ -15,6 +15,7 @@ import Consoling
 import InputLines
 import Json
 import JsonRooms
+import JsonRpc
 import Letters
 import Lists
 import Mcp
@@ -137,7 +138,8 @@ export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       let one = &Letters.read(letter)[0]
       let is_closed = one.sort == .closed
       if one.sort == .tried {
-        send(&m, Mcp.error(&m.room, "null", -32600, "the message is longer than 1 MiB", ""))
+        let why = "the message is longer than 1 MiB"
+        send(&m, JsonRpc.error(&m.room, "", JsonRpc.invalid_request, why, "", .standard))
       } else if one.sort == .message {
         hear(&m, &w, one.body)
       }

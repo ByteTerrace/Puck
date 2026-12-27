@@ -11,6 +11,29 @@ import HttpMessages
 import Texts
 import Views
 
+// The statuses that HTTP has.
+const least_status = 100
+const most_status = 599
+
+// The bytes of the buffer of a [Connection], and of the line of a request.
+const buffer_bytes = 16384
+const request_room = 4096
+
+// Nanoseconds: in a millisecond and a second, and the most that [ready] charges for one wait.
+const ns_per_ms = 1000000
+const ns_per_second = 1000000000
+const most_charged = 100000000
+const longest_slice = 50                         // Milliseconds of one wait in [ready].
+const slowest_rate = 4096                        // Bytes a second that keep a request alive.
+
+// sockaddr_in.
+const sockaddr_bytes = 16
+const af_inet = 2
+
+// The most characters of a channel's name (REL05), and the highest port.
+const channel_most = 32
+const highest_port = 65535
+
 /// What became of a download.
 export enum Outcome {
   got
@@ -29,11 +52,11 @@ export enum Outcome {
   not_modified
   not_found
   /// Any other status of the server.
-  refused(u32 in 100..=599)
+  refused(u32 in least_status..=most_status)
 }
 
 /// Returns the number of [outcome] for the log: that of a status, or one below 100 for what went wrong here.
-export positional fn number_of(outcome: Outcome) -> u32 in 0..=599 {
+export positional fn number_of(outcome: Outcome) -> u32 in 0..=most_status {
   return match outcome {
     got { 0 }
     incomplete { 1 }
@@ -67,17 +90,17 @@ const silence: u64 = 10000000000
 
 // Buffered TCP connection state; filled/at index buffer, patience is what is left of the silence in nanoseconds, and
 // length is that of the body.
-struct Connection { socket: u64 filled: u64 at: u64 patience: u64 length: u64 buffer: [u8; 16384] }
+struct Connection { socket: u64 filled: u64 at: u64 patience: u64 length: u64 buffer: [u8; buffer_bytes] }
 
 // Waits until the socket can send, or else until something has come. Returns false on failure, on quit, or when the
-// patience is over. Polls in <=50 ms slices so quit is noticed promptly, and charges at most 100 ms for each, so that
-// process suspension does not consume the whole budget.
+// patience is over. Polls in slices of at most [longest_slice] ms so quit is noticed promptly, and charges at most
+// 100 ms for each, so that process suspension does not consume the whole budget.
 fn ready(c: &Connection, sends: bool) -> bool {
-  while c.patience > 0 and load(u32, Os.quit_cell()) == 0 bound 4294967295 {
+  while c.patience > 0 and load(u32, Os.quit_cell()) == 0 bound greatest(u32) {
     let from = Os.now_ns()
-    let slice = min(c.patience / 1000000 + 1, 50)
+    let slice = min(c.patience / ns_per_ms + 1, longest_slice)
     let come = Os.poll(s = c.socket, sends = sends, milliseconds = slice) else { return false }
-    sat(c.patience -= min(wrap(Os.now_ns() - from), 100000000))
+    sat(c.patience -= min(wrap(Os.now_ns() - from), most_charged))
     if come { return true }
   }
   return false
@@ -85,8 +108,8 @@ fn ready(c: &Connection, sends: bool) -> bool {
 
 fn connect(c: &Connection, to: Endpoint) -> bool {
   // sockaddr_in: AF_INET, then the port and the address with their high bytes first.
-  let place = stack(16)
-  store(u16, place, 2)
+  let place = stack(sockaddr_bytes)
+  store(u16, place, af_inet)
   store(u16, place + 2, bswap(u16(to.port)))
   store(u32, place + 4, bswap(to.ipv4))
   c.socket = Os.open_socket()
@@ -100,7 +123,7 @@ fn connect(c: &Connection, to: Endpoint) -> bool {
 
 fn send(c: &Connection, bytes: [u8]) -> bool {
   var rest = bytes
-  while length(rest) > 0 bound 4294967295 {
+  while length(rest) > 0 bound greatest(u32) {
     let done = Os.send(s = c.socket, bytes = rest)
     if done > 0 {
       rest = rest[done..] else { return false }
@@ -139,7 +162,7 @@ fn more(c: &Connection) -> bool {
   if length(room) == 0 or not c.ready(false) { return false }
   let got = Os.receive(s = c.socket, to = &room)
   if got <= 0 { return false }
-  c.patience = min(sat(c.patience + u64(min(got, 16384)) * 1000000000 / 4096), silence)
+  c.patience = min(sat(c.patience + u64(min(got, buffer_bytes)) * ns_per_second / slowest_rate), silence)
   c.filled = min(sat(c.filled + u64(got)), length(c.buffer))
   return true
 }
@@ -162,11 +185,11 @@ fn read_head(text: [u8], body: &[u64; 1]) -> Outcome? {
   if head.status == u32(HttpMessages.Status.ok) { return .got }
   if head.status == u32(HttpMessages.Status.not_modified) { return .not_modified }
   if head.status == u32(HttpMessages.Status.not_found) { return .not_found }
-  return .refused(clamp(head.status, 100, 599))
+  return .refused(clamp(head.status, least_status, most_status))
 }
 
 fn receive_head(c: &Connection) -> Outcome {
-  for turn in 0..16384 {
+  for turn in 0..buffer_bytes {
     let outcome = c.buffered_head() else {
       if not c.more() { return .incomplete }
       continue
@@ -180,7 +203,7 @@ fn receive_head(c: &Connection) -> Outcome {
 fn buffered_head(c: &Connection) -> Outcome? {
   let body = stack([u64; 1])
   for _ in 0..=HttpMessages.most_interim {
-    let come = c.buffer[c.at..min(c.filled, 16384)] else { return none }
+    let come = c.buffer[c.at..min(c.filled, buffer_bytes)] else { return none }
     match HttpMessages.find_head(come, most_head) {
       incomplete { return none }
       too_long { return .head_too_long }
@@ -235,14 +258,14 @@ fn next(c: &Connection, most: u64) -> [u8]? {
     c.filled = 0
     if not c.more() { return none }
   }
-  let come = c.buffer[c.at..min(c.filled, 16384)] else { return none }
+  let come = c.buffer[c.at..min(c.filled, buffer_bytes)] else { return none }
   let part = come[0..min(length(come), most)]
   sat(c.at += length(part))
   return part
 }
 
 /// Maximum object download size in bytes (`2^32 - 1`).
-export const object_most: u64 = 0xFFFFFFFF
+export const object_most: u64 = FileAccess.largest_file
 
 /// Maximum manifest or certificate size in bytes (1 MiB).
 export const text_most: u64 = 1048576
@@ -262,7 +285,7 @@ export fn download_object(name: [u8; 32], most: u64) -> Outcome {
 }
 
 fn request_object(name: [u8; 32], most: u64, w: &ContentStore.Writer) -> Outcome {
-  let line = stack(Texts.Writer(to = stack([u8; 4096])))
+  let line = stack(Texts.Writer(to = stack([u8; request_room])))
   line.write("GET /o/")
   line.write_hex(name)
   let c = stack(Connection)
@@ -276,7 +299,7 @@ fn request_object(name: [u8; 32], most: u64, w: &ContentStore.Writer) -> Outcome
 fn store_body(c: &Connection, most: u64, w: &ContentStore.Writer) -> Outcome {
   var left = c.length
   if left > most { return .too_large }
-  while left > 0 bound 4294967295 {
+  while left > 0 bound greatest(u32) {
     let part = c.next(left) else { return .incomplete }
     if not w.part(part) { return .store_failed }
     sat(left -= length(part))
@@ -287,7 +310,7 @@ fn store_body(c: &Connection, most: u64, w: &ContentStore.Writer) -> Outcome {
 /// Fetches the [channel] head from the server into [room], setting [head.rest] to the received slice. Sends
 /// If-None-Match with lowercase hex [known] when [known] is non-empty, and returns [Outcome.not_modified] on HTTP 304.
 export fn download_channel_head(channel: [u8], known: [u8], room: &[u8], head: &Texts.Cursor) -> Outcome {
-  let line = stack(Texts.Writer(to = stack([u8; 4096])))
+  let line = stack(Texts.Writer(to = stack([u8; request_room])))
   line.write("GET /c/")
   line.write(channel)
   line.write("/head")
@@ -302,7 +325,7 @@ export fn download_channel_head(channel: [u8], known: [u8], room: &[u8], head: &
 
 fn read_body(c: &Connection, to: &[u8]) -> Outcome {
   var rest = &to[0..c.length] else { return .too_large }
-  while length(rest) > 0 bound 4294967295 {
+  while length(rest) > 0 bound greatest(u32) {
     let part = c.next(length(rest)) else { return .incomplete }
     if length(part) > length(rest) { return .incomplete }
     Views.copy(to = rest, from = part)
@@ -343,16 +366,16 @@ fn opened(name: [u8; 32], to: &Texts.Cursor) -> Outcome {
 /// Returns `true` if [text] is a valid channel name: 1..=32 ASCII bytes from a-z, 0-9, or `-` (REL05).
 export fn is_channel_name(text: [u8]) -> bool {
   return length(text) > 0
-      and length(text) <= 32
+      and length(text) <= channel_most
       and all(for c in text { (c >= 'a' and c <= 'z') or (c >= '0' and c <= '9') or c == '-' })
 }
 
 /// Where a server is, both numbers as the processor has them.
-export struct Endpoint { ipv4: u32 port: u32 in 1..=65535 }
+export struct Endpoint { ipv4: u32 port: u32 in 1..=highest_port }
 
 /// Reads [server], `a.b.c.d:port`, or returns `none` if it is anything else.
 export fn endpoint(server: [u8]) -> Endpoint? {
-  if length(server) > 21 { return none }
+  if length(server) > length("255.255.255.255:65535") { return none }
   let r = stack(Texts.Cursor(rest = server))
   var ipv4: u32 = 0
   for i in 0..4 {
@@ -362,7 +385,7 @@ export fn endpoint(server: [u8]) -> Endpoint? {
     ipv4 = (ipv4 << 8) | u32(n)
   }
   let port = Texts.parse_u64(text = r.rest) else { return none }
-  return if port == 0 or port > 65535 then none else Endpoint(ipv4 = ipv4, port = u32(port))
+  return if port == 0 or port > highest_port then none else Endpoint(ipv4 = ipv4, port = u32(port))
 }
 
 /// Returns `true` if [text] is a canonical IPv4 endpoint (a.b.c.d:port, port `1..=65535`).

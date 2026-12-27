@@ -1,5 +1,5 @@
-/// The places of one function ([Abodes]), each once and by its number: found by what it is, and from each one those that
-/// can have to do with it, which lie on the same way in the same memory or in some that may be the same.
+/// The places of one function ([Abodes]), each once and by its number: found by what it is, and from each one those
+/// that can have to do with it, which lie on the same way in the same memory or in some that may be the same.
 ///
 /// For that each place stands at a *shape*: its way from the start of the memory with all elements as one, and in front
 /// of it, for what a parameter showed, the way to the view that showed it. Two places that may be along each other have
@@ -75,7 +75,10 @@ positional fn added(g: &Grounds, one: Abodes.Abode) -> u32 {
 /// The memory of that kind, root and number, if it is there.
 export positional fn known(g: &Grounds, of: Abodes.Abode) -> u32? {
   let all: [Abodes.Abode] = g.all.used()
-  return g.index.find(hash = (seed) { of_memory(of, seed) }, same = (n) { is_same_memory(all[n] else Abodes.Abode(), n, of) })
+  return g.index.find(
+    hash = (seed) { of_memory(of, seed) },
+    same = (n) { is_same_memory(all[n] else Abodes.Abode(), n, of) },
+  )
 }
 
 positional fn of_memory(of: Abodes.Abode, seed: u64) -> u64 {
@@ -84,7 +87,11 @@ positional fn of_memory(of: Abodes.Abode, seed: u64) -> u64 {
 }
 
 positional fn is_same_memory(had: Abodes.Abode, at: u32, of: Abodes.Abode) -> bool {
-  return had.base == at and had.kind == of.kind and had.root == of.root and had.nth == of.nth and had.turn == of.turn
+  return had.base == at
+      and had.kind == of.kind
+      and had.root == of.root
+      and had.nth == of.nth
+      and had.turn == of.turn
       and had.way == of.way
 }
 
@@ -165,9 +172,13 @@ export positional fn stepped(g: &Grounds, k: u32, one: u32, is_new: bool) -> u32
   return within(&g, at.base, Abodes.pushed(at.path, one))
 }
 
+// How many pieces of memory behind each other [meets] goes into, and how many it compares in all.
+const most_behind: u32 = 5
+const most_compared: u32 = 100
+
 /// Whether two pieces of memory are the same: not, maybe or surely. What two places of a row showed may be one, if the
 /// places may be.
-export positional fn meets(g: &Grounds, a: u32, b: u32) -> Abodes.Along depth 5 bound 100 {
+export positional fn meets(g: &Grounds, a: u32, b: u32) -> Abodes.Along depth most_behind bound most_compared {
   if a == b { return .sure }
   let one = abode(&g, a)
   let other = abode(&g, b)

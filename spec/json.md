@@ -263,8 +263,8 @@ A text comes from a stranger, so each of these has a number:
 Reading calls nothing in itself, whatever the text is, and nothing reads past its end. `JsonTrees.write` calls itself for
 what lies in a value, at most 1,025 deep, and its stack is counted for all of that. [Whether a name is there
 twice](#names-that-are-there-twice) takes n log n comparisons for n names. A map looks its keys up by their hash, and
-[Maps](../src/std/collections/maps.puck) says what that promises. The exception is `write_canonical` of a list of entries or a map: without memory to
-sort them in, it compares each with all others.
+[Maps](../src/std/collections/maps.puck) says what that promises. `write_canonical` sorts the names of a list of
+entries or a map in its frame. Above `Json.most_sorted` names it finds each place by a walk over all of them.
 
 A simulation can read and write JSON. Nothing of this has a clock, chance or a floating point, and a `float32` can be no part
 of a value there.

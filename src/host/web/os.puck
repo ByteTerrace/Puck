@@ -79,6 +79,24 @@ export const longest_path: u64 = 4095
 /// What [last_error] says of a path that is too long.
 export const too_long: u32 = 36
 
+/// The room of a buffer for a path, with its NUL.
+export const path_room = 1024
+
+// What [say] writes to, and how [file_open] opens.
+const to_output = 1
+const to_errors = 2
+const for_reading = 0
+const as_new = 1
+const for_appending = 2
+const for_overwriting = 3
+
+// The flags of `VirtualAlloc` and `VirtualFree` that [allocate] and [free] read.
+const mem_reserve = 0x2000
+const mem_release = 0x8000
+
+// The most sockets that [poll_all] waits for.
+const most_polled = 8
+
 // Why something failed last, by the numbers of Linux: there is no such file, and it is there already.
 const no_entry: u32 = 2
 const is_there: u32 = 17
@@ -90,7 +108,7 @@ fn fails(why: u32) { store(u32, address(failed), why) }
 
 /// Writes [text] to standard output.
 export fn out(text: [u8]) -> bool {
-  say(kind = 1, text = address(text), count = length(text))
+  say(kind = to_output, text = address(text), count = length(text))
   return true
 }
 
@@ -99,7 +117,7 @@ export fn show(text: [u8]) -> bool { return false }
 
 /// Writes [text] to standard error.
 export fn warn(text: [u8]) -> bool {
-  say(kind = 2, text = address(text), count = length(text))
+  say(kind = to_errors, text = address(text), count = length(text))
   return true
 }
 
@@ -108,15 +126,15 @@ export fn report(text: [u8]) { let _ = out(text = text) }
 
 positional fn opened(path: ptr, how: u32) -> u64 {
   let file = file_open(path = path, how = how)
-  if file == 0 { fails(why = if how == 1 then is_there else no_entry) }
+  if file == 0 { fails(why = if how == as_new then is_there else no_entry) }
   return file
 }
 
 /// Opens an existing file for reading. Returns `0` on failure.
-export fn open_read(path: ptr) -> u64 { return opened(path, 0) }
+export fn open_read(path: ptr) -> u64 { return opened(path, for_reading) }
 
 /// Creates a new file. Returns `0` if one is there.
-export fn open_new(path: ptr) -> u64 { return opened(path, 1) }
+export fn open_new(path: ptr) -> u64 { return opened(path, as_new) }
 
 /// The files of a page are nobody else's.
 export fn open_private(path: ptr) -> u64 { return open_new(path = path) }
@@ -125,10 +143,10 @@ export fn open_private(path: ptr) -> u64 { return open_new(path = path) }
 export fn open_like(path: ptr, like: ptr) -> u64 { return open_new(path = path) }
 
 /// Opens or creates a file and writes behind what it has.
-export fn open_append(path: ptr) -> u64 { return opened(path, 2) }
+export fn open_append(path: ptr) -> u64 { return opened(path, for_appending) }
 
 /// Opens or creates a file and writes over what it has.
-export fn open_over(path: ptr) -> u64 { return opened(path, 3) }
+export fn open_over(path: ptr) -> u64 { return opened(path, for_overwriting) }
 
 /// Returns the bytes of an open file.
 export fn file_size(file: u64) -> u64? { return file_size_of(file = clamp(file)) else none }
@@ -244,10 +262,16 @@ export fn remove(path: ptr) -> bool {
 foreign puck { fn visit_file(given: ptr, name: ptr) }
 
 positional fn each_entry(path: ptr, folders: bool, given: ptr, visit: ptr) -> bool {
-  let name = stack([u8; 1024])
+  let name = stack([u8; path_room])
   var nth: u32 = 0
   while nth < greatest(u32) bound greatest(u32) {
-    let count = entry_name(path = path, folders = if folders then 1 else 0, nth = nth, to = address(name), room = 1023)
+    let count = entry_name(
+      path = path,
+      folders = if folders then 1 else 0,
+      nth = nth,
+      to = address(name),
+      room = path_room - 1,
+    )
     if count < 0 { return true }
     name[count] = 0 else { return false }
     visit_file(at = visit, given = given, name = address(name))
@@ -272,7 +296,7 @@ export fn is_link(path: ptr) -> bool? { return false }
 export fn is_directory(path: ptr) -> bool { return folder_is(path = path) != 0 }
 
 /// The folder that the program works in is the root.
-export fn working_directory(to: &[u8; 1024]) -> [u8]? {
+export fn working_directory(to: &[u8; path_room]) -> [u8]? {
   to[0] = '/'
   return to[0..1]
 }
@@ -328,7 +352,7 @@ fn space() -> &[Memory] where length(result) == 1 {
 
 /// Reserves [bytes] bytes, which can be used at once and are zero, or returns null.
 export fn reserve(bytes: u64) -> ptr {
-  if bytes > 1 << 40 { return null }
+  if bytes > Pages.most { return null }
   let got = space()[0].space.take(bytes = bytes, grow = (end) { grow_to(end = end) != 0 }) else { return null }
   Bytes.fill(to = ptr(got.at), value = 0, count = got.used)
   return ptr(got.at)
@@ -341,10 +365,10 @@ export fn release(at: ptr) { let _ = space()[0].space.give_back(at = u64(at)) }
 // can be used, and is zero where nobody wrote. [Pages.System.flat] says so to whoever would reserve much.
 foreign sysv {
   fn allocate(at: ptr, bytes: u64, kind: u32, protect: u32) -> ptr {
-    return if kind & 0x2000 != 0 then reserve(bytes = bytes) else at
+    return if kind & mem_reserve != 0 then reserve(bytes = bytes) else at
   }
   fn free(at: ptr, bytes: u64, kind: u32) -> i32 {
-    if kind & 0x8000 != 0 { release(at = at) } else { Bytes.fill(to = at, value = 0, count = bytes) }
+    if kind & mem_release != 0 { release(at = at) } else { Bytes.fill(to = at, value = 0, count = bytes) }
     return 1
   }
 }
@@ -405,7 +429,7 @@ export fn ask_end(process: u32) -> bool { return end_of(process = process, hard 
 export fn end_process(process: u32) { let _ = end_of(process = process, hard = 1) }
 
 /// The program lies where the page puts it.
-export fn own_path(to: &[u8; 1024]) -> [u8]? {
+export fn own_path(to: &[u8; path_room]) -> [u8]? {
   let name = "/puckc.wasm"
   for k in 0..length(name) { to[k] = name[k] }
   return to[0..length(name)]
@@ -472,7 +496,7 @@ export fn hear_on(at: ptr, bytes: u64) -> bool { return true }
 
 /// Ends the program with the fault [call].
 export fn end_by_fault(call: ptr) {
-  let _ = warn(text = Faults.line(to = stack([u8; 512]), fault = &Faults.Call(call)))
+  let _ = warn(text = Faults.line(to = stack([u8; Faults.line_room]), fault = &Faults.Call(call)))
   end_attempt(call = call)
 }
 
@@ -662,7 +686,10 @@ export fn connect(s: u64, to: ptr) -> bool { return false }
 export fn connected(s: u64) -> bool { return false }
 export fn unfinished() -> bool { return false }
 export fn poll(s: u64, sends: bool, milliseconds: u32 in 0..=1000) -> bool? { return none }
-export positional fn poll_all(sockets: [u64], milliseconds: u32 in 0..=1000) -> u32? where length(sockets) <= 8 {
+export positional fn poll_all(
+  sockets: [u64],
+  milliseconds: u32 in 0..=1000,
+) -> u32? where length(sockets) <= most_polled {
   return none
 }
 export fn send(s: u64, bytes: [u8]) -> i64 { return -1 }

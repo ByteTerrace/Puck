@@ -34,17 +34,37 @@ export struct Outside {
 // Storage classes, decorations and kinds of what a decoration says (SPIR-V 1.6 §3).
 const input: u32 = 1
 const output: u32 = 3
-const push_constant: u32 = 9
-const storage_buffer: u32 = 12
 const is_block: u32 = 2
 const array_stride: u32 = 6
 const built_in: u32 = 11
 const flat: u32 = 14
 const non_writable: u32 = 24
 const at_location: u32 = 30
-const at_binding: u32 = 33
 const descriptor_set: u32 = 34
 const at_offset: u32 = 35
+
+// Capabilities, the models of addressing, of memory and of execution, and the modes of execution (§3).
+const shader_capability: u32 = 1
+const int64_capability: u32 = 11
+const logical_addressing: u32 = 0
+const glsl450_memory: u32 = 1
+const vertex_model: u32 = 0
+const fragment_model: u32 = 4
+const compute_model: u32 = 5
+const origin_upper_left: u32 = 7
+const depth_replacing: u32 = 12
+const depth_less: u32 = 15
+const local_size: u32 = 17
+
+// Texts as the words of a module have them (§2.2.1): `GLSL.std.450` with its end, and `main`, whose end is a word of
+// zeros behind it.
+const glsl_text: [u32] = [0x4C534C47, 0x6474732E, 0x3035342E, 0]
+const main_text: u32 = 0x6E69616D
+
+// The bytes of a word of a buffer, and the operands of `OpEntryPoint` in front of what it names: the model, the id and
+// two words for the name.
+const word_bytes: u32 = 4
+const before_names = 4
 
 // The parts of the module that grow side by side, and the ids given so far.
 struct Writer {
@@ -233,21 +253,21 @@ positional fn push_block(w: &Writer, o: &Outside) {
   let block = w.struct_of(types.used())
   w.note([block, is_block])
   for i in 0..length(members) { w.note_member([block, u32(i), at_offset, members[i].offset]) }
-  w.push = w.variable(push_constant, block)
+  w.push = w.variable(CardSpirv.push_constant, block)
   w.supply.push(&w.names, w.push)
 }
 
 // A buffer of words. The array of both is one type, and the block of each its own.
 positional fn buffer(w: &Writer, binding: u32, is_first: bool, writes: bool) -> u32 {
   let array = w.unique(.type_runtime_array, [0, w.type_id(CardCode.u32_type)])
-  if is_first { w.note([array, array_stride, 4]) }
+  if is_first { w.note([array, array_stride, word_bytes]) }
   let block = w.struct_of([array])
   w.note([block, is_block])
   if not writes { w.note_member([block, 0, non_writable]) }
   w.note_member([block, 0, at_offset, 0])
-  let words = w.variable(storage_buffer, block)
+  let words = w.variable(CardSpirv.storage_buffer, block)
   w.note([words, descriptor_set, 0])
-  w.note([words, at_binding, binding])
+  w.note([words, CardSpirv.at_binding, binding])
   w.supply.push(&w.names, words)
   return words
 }
@@ -268,7 +288,7 @@ positional fn more(w: &Writer, word: u32) { w.supply.push(&w.code, word) }
 
 positional fn close(w: &Writer, at: u32) {
   let head = w.code.used()[at] else { return }
-  let _ = w.code.set(index = at, item = wrap(head + (w.code.count - at - 1) * 65536))
+  let _ = w.code.set(index = at, item = wrap(head + (w.code.count - at - 1) * CardSpirv.per_word))
 }
 
 // The address of the part [first] of [base], and in that of [second] if it is not 0.
@@ -284,7 +304,7 @@ positional fn chain(w: &Writer, type: u32, base: u32, first: u32, second: u32) -
 
 // The address of the word at the value [index] of a buffer.
 positional fn word_place(w: &Writer, g: &CardCode.Graph, base: u32, index: u32) -> u32 {
-  let pointed = w.pointer(storage_buffer, w.type_id(CardCode.u32_type))
+  let pointed = w.pointer(CardSpirv.storage_buffer, w.type_id(CardCode.u32_type))
   let first = w.member(0)
   return w.chain(pointed, base, first, w.value_id(&g, index))
 }
@@ -317,7 +337,7 @@ positional fn node(w: &Writer, g: &CardCode.Graph, n: CardCode.Node) {
     load_input { w.load_from(&g, n.out, w.port_id(w.inputs, own)) }
     load_push {
       let chosen = w.member(own)
-      let pointed = w.pointer(push_constant, w.type_id(g.type_of(n.out)))
+      let pointed = w.pointer(CardSpirv.push_constant, w.type_id(g.type_of(n.out)))
       w.load_from(&g, n.out, w.chain(pointed, w.push, chosen, 0))
     }
     load_shown { w.load_from(&g, n.out, w.word_place(&g, w.shown, n.arguments.x)) }
@@ -426,29 +446,30 @@ positional fn write_all(w: &Writer, g: &CardCode.Graph, outside: &Outside, out: 
   for k in 0..length(order) { w.block(&g, order[length(order) - 1 - k]) }
   w.tell(.function_end, [])
 
-  w.supply.push_all(&out, [0x07230203, 0x00010600, 0, w.next, 0])
-  w.say(&out, .capability, [1])                // Shader
-  if w.wide { w.say(&out, .capability, [11]) }  // Int64
-  // The text GLSL.std.450.
-  if w.math != 0 { w.say(&out, .ext_inst_import, [w.math, 0x4C534C47, 0x6474732E, 0x3035342E, 0]) }
-  w.say(&out, .memory_model, [0, 1])           // Logical, GLSL450
-  w.supply.push(&out, CardSpirv.head(code = .entry_point, operands = u64(w.names.count) + 4))
-  w.supply.push(&out, if is_compute then 5 else if is_fragment then 4 else 0)
+  w.supply.push_all(&out, [CardSpirv.magic, CardSpirv.version, 0, w.next, 0])
+  w.say(&out, .capability, [shader_capability])
+  if w.wide { w.say(&out, .capability, [int64_capability]) }
+  if w.math != 0 {
+    w.say(&out, .ext_inst_import, [w.math, glsl_text[0], glsl_text[1], glsl_text[2], glsl_text[3]])
+  }
+  w.say(&out, .memory_model, [logical_addressing, glsl450_memory])
+  w.supply.push(&out, CardSpirv.head(code = .entry_point, operands = u64(w.names.count) + before_names))
+  w.supply.push(&out, if is_compute then compute_model else if is_fragment then fragment_model else vertex_model)
   w.supply.push(&out, entry)
-  w.supply.push(&out, 0x6E69616D)      // The text main
+  w.supply.push(&out, main_text)
   w.supply.push(&out, 0)
   w.supply.push_all(&out, w.names.used())
   if is_fragment {
-    w.say(&out, .execution_mode, [entry, 7])   // OriginUpperLeft
+    w.say(&out, .execution_mode, [entry, origin_upper_left])
     for p in outside.outputs.used() {
       if p.built_in == u32(CardSpirv.BuiltIn.frag_depth) {
-        w.say(&out, .execution_mode, [entry, 12])            // DepthReplacing
-        // DepthLess: the shader gives no depth beyond that of the surface.
-        w.say(&out, .execution_mode, [entry, 15])
+        w.say(&out, .execution_mode, [entry, depth_replacing])
+        // The shader gives no depth beyond that of the surface.
+        w.say(&out, .execution_mode, [entry, depth_less])
       }
     }
   } else if is_compute {
-    w.say(&out, .execution_mode, [entry, 17, outside.local.x, outside.local.y, outside.local.z])   // LocalSize
+    w.say(&out, .execution_mode, [entry, local_size, outside.local.x, outside.local.y, outside.local.z])
   }
   w.supply.push_all(&out, w.notes.used())
   w.supply.push_all(&out, w.globals.used())
