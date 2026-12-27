@@ -144,6 +144,7 @@ tick {
       if is_down { track.id = u8(k) }
     }
     let again = devices.gamepad.pressed & .north != .none or devices.clicked & 2 != 0
+        or PlayerDevices.is_struck(devices = devices, key = 18)
     if storm_strokes == 0 and (again or (not manual and (push != 0 or is_down or devices.touches.x != 0))) {
       if demo { shares = 2 }
       if again or demo {
@@ -639,6 +640,16 @@ example {
   own.settles = 1
   own.settle()
   for i in 0..2 { own.pieces[i].at.y > -2100 and own.pieces[i].at.y < 2100 }
+}
+
+// A raw devices seat gets E as a key, without a synthetic north press.
+example {
+  let own = stack(State)
+  own.turn_to(.judged)
+  let seats = stack([PlayerDevices.State?; 4])
+  seats[0] = PlayerDevices.State(struck = (1 << 18, 0, 0, 0))
+  tick(own = &own, players = seats)
+  own.phase == .cutting
 }
 
 // ---- Hands on the world
