@@ -27,8 +27,6 @@ export const longest: u32 = 3600
 // Every so many ticks the state is written down as a number, to compare on the way back.
 const stride: u32 = 60
 const stops: u32 = longest / stride + 1
-/// How many ticks the history shows.
-export const history: u32 = 256
 const most_pairs: u32 = 4 * most
 // The fastest that the paddle goes in a tick, and how far from the middle.
 const paddle_speed: fixed64 = 0.2
@@ -36,8 +34,8 @@ const paddle_speed: fixed64 = 0.2
 export const paddle_far: fixed64 = 12.5
 // How fast a ball begins, in a slice of a tick.
 const speed: fixed64 = 0.03
-// How far the energy may be from what it was, as a part of it.
-const energy_slack: fixed64 = 0.15
+/// How far the energy may be from what it was, as a part of it.
+export const energy_slack: fixed64 = 0.15
 // A round that is over goes back this many ticks in one.
 const haste: u32 = 4
 // The paddle that plays by itself is slower.
@@ -88,7 +86,7 @@ export state {
   marks: [u64; stops] = 0
   first_energy: fixed64 = 0                  /// of all balls, times [Bounces.scale]
   work: fixed64 = 0                          /// what the paddle gave
-  drift: [fixed64; history] = 0              /// how far the energy was off in the last ticks, as a part of it
+  off: fixed64 = 0                          /// how far the energy is off now, as a part of it
   worst_drift: fixed64 = 0                  /// the furthest that it was off in this round
   worst_ever: fixed64 = 0                   /// and in any
   pairs: u32 = 0
@@ -308,7 +306,7 @@ fn ahead(own: &State) {
 fn weigh(own: &State, energy: fixed64) {
   let all = own.first_energy + own.work
   let off = fixed64((energy - all) / max(all, 1))
-  own.drift[own.clock % history] = off
+  own.off = off
   own.worst_drift = max(own.worst_drift, abs(off))
   own.worst_ever = max(own.worst_ever, own.worst_drift)
   if abs(off) > energy_slack { own.note(what = .energy, number = own.pairs) }
@@ -393,7 +391,7 @@ fn launch(own: &State, seed: u32x2) {
   own.left = bricks
   own.paddles[0] = own.paddle
   own.work = 0
-  own.drift = 0
+  own.off = 0
   own.worst_drift = 0
   own.most_met = 0
   own.most_deep = 0
@@ -460,6 +458,9 @@ tick {
   }
 }
 
+/// [digest] for who asks from outside.
+export fn sum_up(own: &State, _who: asker in 0..8) -> u64 { return own.digest() }
+
 /// Lets the round go home and begins the next one with so many balls.
 export fn serve(own: &State, _who: asker in 0..8, balls: u32 in 1..=most) -> u32 {
   own.asked = balls
@@ -511,9 +512,14 @@ world court {
   rate 60
   seat gamepad
   Court(player = gamepad)
+  Window(court = Court)
+  Lens(court = Court, player = gamepad)
   export serve = Court.serve
   export turn = Court.turn
   export stage = Court.stage
   export hold = Court.hold
-  budget { cpu 1 MiB, gpu 1 MiB }
+  export sum_up = Court.sum_up
+  export show = Lens.show
+  export deepest = Lens.deepest
+  budget { cpu 2 MiB, gpu 2 MiB }
 }

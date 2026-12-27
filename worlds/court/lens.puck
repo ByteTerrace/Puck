@@ -1,0 +1,266 @@
+/// What lies behind the picture of the court, drawn over it. `court.show(view = 1)` or the button in the north switches
+/// it.
+///
+/// It reads the court and never writes to it, and does nothing at rest. So a round goes the same way with every view.
+module Lens
+import Bounces
+import Gamepads
+import Letters
+
+input court: Court
+input player: Gamepads.Gamepad
+
+/// What is drawn over the picture.
+export enum View: u8 {
+  none = 0
+  contacts = 1        /// A line along the normal of each contact of two balls, longer and redder with its depth.
+  crowds = 2          /// How many balls lie in each square of the court.
+  energy = 3          /// How far the energy was off in the last 256 ticks, between the two bounds, and the pairs below.
+  paths = 4           /// Where the first 16 balls were in the last 64 ticks. Time that goes back has to run over them.
+  journal = 5         /// In which tick each brick went. Time that goes back reads this.
+}
+
+/// Two balls and how deep they are in each other, and since which tick of this view these two are the deepest pair.
+export struct Pair { a: u32 = 0 b: u32 = 0 deep: fixed64 = 0 since: u32 = 0 }
+/// Where two balls touch, which way the first one is pushed, and how deep they are in each other.
+export struct Contact { at: fixed64x2 = (0, 0) out: fixed64x2 = (0, 0) deep: fixed64 = 0 }
+export struct Past { off: fixed64 = 0 pairs: u32 = 0 is_back: bool = false }
+
+export const most_drawn: u32 = 1024
+const past: u32 = 256
+const traced: u32 = 16
+const steps: u32 = 64
+const across: u32 = 32
+const down: u32 = 18
+const views: u32 = 6
+
+export state {
+  view: View = .none
+  ticks: u32 = 0                             /// how many ticks a view was drawn for
+  was_down: bool = false
+  contacts: [Contact; most_drawn]
+  drawn: u32 in 0..=most_drawn = 0
+  crowd: [[u32; across]; down] = 0
+  history: [Past; past]
+  traces: [[fixed64x2; steps]; traced] = fixed64x2(100)
+  pair: Pair
+  says: u32x3 = (0, 0, 0)                       /// the numbers beside the words of a view
+}
+
+fn find_contacts(own: &State, places: [fixed64x2; Court.most], n: u32 in 0..=Court.most) {
+  own.drawn = 0
+  var best = Pair()
+  for a in 0..n {
+    if Court.is_lost(at = places[a]) { continue }
+    // All against all, so that this says what is there even if the broad phase does not.
+    for b in a + 1..n {
+      let from: fixed64x2 = places[a] - places[b]
+      if any(abs(from) >= fixed64x2(2 * Bounces.radius)) { continue }
+      let by = Bounces.apart(from = clamp(from), size = 2 * Bounces.radius)
+      if by == 0 { continue }
+      let deep = Bounces.depth(by = by)
+      if deep > best.deep { best = Pair(a = a, b = b, deep = deep, since = own.ticks) }
+      if own.drawn < most_drawn {
+        own.contacts[own.drawn] = Contact(
+          at = places[b] + from / 2,
+          out = by / max(deep * deep, 0.001) * 2,
+          deep = deep,
+        )
+        own.drawn += 1
+      }
+    }
+  }
+  if best.a == own.pair.a and best.b == own.pair.b { best.since = own.pair.since }
+  own.pair = best
+  own.says = (own.drawn, thousand(v = best.deep), best.since)
+}
+
+fn thousand(v: fixed64) -> u32 { return sat(round(min(abs(v), 1000) * 1000)) }
+
+tick {
+  let is_down = Gamepads.is_down(gamepad = player, some = .north)
+  if is_down and not was_down {
+    view = match view {
+      none { .contacts }
+      contacts { .crowds }
+      crowds { .energy }
+      energy { .paths }
+      paths { .journal }
+      journal { .none }
+    }
+  }
+  was_down = is_down
+  if view == .none { return }
+  wrap(ticks += 1)
+  history[ticks % past] = Past(off = court.off, pairs = court.pairs, is_back = court.is_back)
+  for i in 0..traced { traces[i][ticks % steps] = if i < court.balls then court.at[i] else fixed64x2(100) }
+  match view {
+    none { }
+    contacts { find_contacts(own = &state, places = court.at, n = court.balls) }
+    crowds {
+      crowd = 0
+      var most: u32 = 0
+      var lost: u32 = 0
+      for i in 0..court.balls {
+        let at = court.at[i]
+        let x: u32 in 0..across = i32(sat(floor(at.x))) + 16 else { wrap(lost += 1) continue }
+        let y: u32 in 0..down = i32(sat(floor(at.y))) + 9 else { wrap(lost += 1) continue }
+        wrap(crowd[y][x] += 1)
+        most = max(most, crowd[y][x])
+      }
+      says = (most, court.balls, lost)
+    }
+    energy { says = (thousand(v = court.off), thousand(v = court.worst_ever), thousand(v = court.work / 1000)) }
+    paths { says = (court.clock, court.undone, court.wrong.times) }
+    journal { says = (court.left, court.clock, court.round) }
+  }
+}
+
+/// Draws the view with a number of [View], and returns how many there are.
+export fn show(own: &State, _who: asker in 0..8, view: u32 in 0..views) -> u32 {
+  own.view = match view { 0 { .none } 1 { .contacts } 2 { .crowds } 3 { .energy } 4 { .paths } 5 { .journal } }
+  return views
+}
+
+/// Which two balls are deepest in each other, and since which tick. Only the view of contacts looks for it.
+export fn deepest(own: &State, _who: asker in 0..8) -> Pair { return own.pair }
+
+const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
+
+fn on_screen(p: float32x2, size: float32x2) -> float32x4 {
+  return (p * min(size.x / 32, size.y / 18) * 2 / size, 0, 1)
+}
+
+pass marks: graphics(screen, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x4) {
+    let k = u32(n)
+    let c = square[i]
+    let nothing: float32x4 = (2, 2, 0, 1)
+    let which = latest(view)
+    if which == .contacts {
+      if k >= latest(drawn) { return (nothing, (0, 0, 0, 0)) }
+      let it = latest(contacts[k])
+      let out: float32x2 = (float32(it.out.x), float32(it.out.y))
+      let hot = clamp(float32(it.deep) * 5, 0, 1)
+      let long = 0.35 + float32(it.deep) * 5
+      let p = (float32(it.at.x), float32(it.at.y)) + out * long * c.x + (-out.y, out.x) * 0.045 * c.y
+      return (on_screen(p = p, size = screen_size), (0.3 + 0.7 * hot, 1 - 0.8 * hot, 0.3, 1))
+    }
+    if which == .crowds {
+      let x = k % across
+      let y = k / across
+      if y >= down { return (nothing, (0, 0, 0, 0)) }
+      let much = float32(latest(crowd[y][x]))
+      let p = (float32(x) - 15.5, float32(y) - 8.5) + c * 0.47
+      let hot = clamp(much / 8, 0, 1)
+      return (
+        on_screen(p = p, size = screen_size),
+        (hot, 0.7 - hot * 0.5, 0.9 - hot * 0.8, if much == 0 then 0.05 else 0.25 + hot * 0.5)
+      )
+    }
+    if which == .energy {
+      let part = k / past
+      let x = (float32(k % past) - 128) * 0.12
+      // The oldest tick stands on the left.
+      let it = latest(history[(latest(ticks) + 1 + k % past) % past])
+      let ink: float32x4 = if it.is_back then (1, 0.5, 0.25, 0.95) else (0.35, 0.8, 1, 0.95)
+      if part == 0 {
+        let high = clamp(float32(it.off) / float32(Court.energy_slack), -1.2, 1.2) * -2.5
+        return (on_screen(p = (x + c.x * 0.05, high * (0.5 + 0.5 * c.y) + c.y * 0.03), size = screen_size), ink)
+      }
+      if part == 1 {
+        let high = min(float32(it.pairs) * 0.03, 4)
+        return (
+          on_screen(p = (x + c.x * 0.05, 8.5 - high * (0.5 - 0.5 * c.y)), size = screen_size),
+          (0.7, 0.7, 0.7, 0.5)
+        )
+      }
+      // The two bounds and the middle.
+      if k < 2 * past + 3 {
+        let y = (float32(k % past) - 1) * 2.5
+        return (on_screen(p = (c.x * 15.6, y + c.y * 0.02), size = screen_size), (1, 0.3, 0.3, 0.9))
+      }
+      return (nothing, (0, 0, 0, 0))
+    }
+    if which == .paths {
+      let ball = min(k / steps, traced - 1)
+      let age = (latest(ticks) + steps - k % steps) % steps
+      let spot = latest(traces[ball][k % steps])
+      let p = (float32(spot.x), float32(spot.y)) + c * (0.09 - 0.001 * float32(age))
+      let turns = float32(ball) / float32(traced)
+      let ink = 0.6 + 0.4 * (cos_turns(turns), cos_turns(turns + 0.33), cos_turns(turns + 0.67))
+      return (on_screen(p = p, size = screen_size), (ink, 1 - float32(age) / 70))
+    }
+    return (nothing, (0, 0, 0, 0))
+  }
+  // What is laid over a picture has its colour times how much it covers.
+  fragment(ink: float32x4) -> color0 { (ink.x * ink.w, ink.y * ink.w, ink.z * ink.w, ink.w) }
+  draw 6, instances = most_drawn
+}
+
+const label: u32 = 8
+const number: u32 = 6
+const line: u32 = label + number
+const tag: u32 = 4                           // digits on each brick
+const tags: u32 = Court.bricks * tag
+// Three lines for each view.
+const labels: [[u8; label]] = [
+  "        ",
+  "        ",
+  "        ",
+  "PAIRS   ",
+  "DEEP/K  ",
+  "SINCE   ",
+  "MOST    ",
+  "BALLS   ",
+  "LOST    ",
+  "OFF/K   ",
+  "WORST/K ",
+  "WORK    ",
+  "CLOCK   ",
+  "STOPS   ",
+  "FAULTS  ",
+  "LEFT    ",
+  "CLOCK   ",
+  "ROUND   ",
+]
+
+pass words: graphics(screen) {
+  vertex(i: vertex_index, n: instance_index) -> (position, at: float32x2, bits: u32, ink: float32x3) {
+    let k = u32(n)
+    let which = latest(view)
+    let nothing: float32x4 = (2, 2, 0, 1)
+    let c = square[i]
+    let at = c * 0.5 + (0.5, 0.5)
+    if which == .none { return (nothing, at, 0, (0, 0, 0)) }
+    if k < tags {
+      let b = min(k / tag, Court.bricks - 1)
+      let gone = latest(court.gone[b])
+      if which != .journal or gone == 0 { return (nothing, at, 0, (0, 0, 0)) }
+      let place = k % tag
+      let middle = (float32(b % Court.columns) * 1.9 - 14.25, float32(b / Court.columns) * 0.9 - 7.6)
+      let p = middle + (0.57 - 0.38 * float32(place), 0) + c * (0.16, 0.2)
+      let fresh = exp(-0.03 * max(float32(latest(court.clock)) - float32(gone), 0))
+      return (
+        on_screen(p = p, size = screen_size),
+        at,
+        Letters.digit(value = gone, place = place, least = 1),
+        (0.35 + 0.65 * fresh, 0.6, 0.75 - 0.5 * fresh)
+      )
+    }
+    let j = k - tags
+    let row = min(j / line, 2)
+    let x = j % line
+    let p = (-15.4 + float32(x) * 0.36, 2.2 + float32(row) * 0.6) + c * (0.15, 0.2)
+    let three = latest(says)
+    let value = if row == 0 then three.x else if row == 1 then three.y else three.z
+    let bits = if x < label then Letters.dots(code = shown(labels[u32(which) * 3 + row][x]))
+        else Letters.digit(value = value, place = line - 1 - x, least = 1)
+    return (on_screen(p = p, size = screen_size), at, bits, (1, 0.9, 0.6))
+  }
+  fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
+    if not Letters.is_lit(dots = bits, at = at) { discard }
+    (ink, 1)
+  }
+  draw 6, instances = tags + 3 * line
+}
