@@ -146,7 +146,7 @@ export fn freeze(s: &State, who: asker in 0..2, on: bool) { s.frozen = on s.to_g
 /// Goes on for so many ticks and is frozen then.
 export fn go(s: &State, who: asker in 0..2, ticks: u32) { s.frozen = true s.to_go = ticks }
 /// What the tick of this number counted, while it is among the last 256.
-export fn before(s: &State, who: asker in 0..2, tick: u32) -> Sample? { return s.recent.at_tick(tick) }
+export fn before(s: &State, who: asker in 0..2, tick: u32) -> Sample? { return s.recent.last(wrap(s.age - tick)) }
 export fn counts(s: &State, who: asker in 0..2) -> Counts {
   let now = s.recent.entries[(s.recent.next + 255) % 256]
   var met: u32 = 0
@@ -790,8 +790,7 @@ example {
   all.contacts + 200 <= all.meetings and all.meetings < 4000
   let last = s.before(who = 0, tick = 4) else { return false }
   last.pairs == all.contacts
-  let later = s.before(who = 0, tick = 5) else { return true }
-  later == last
+  s.before(who = 0, tick = 5) == none
 }
 
 // Two motes on opposite sides of both seams are close enough to repel.
@@ -870,6 +869,24 @@ example {
   not disordered(next, 0, next, 1)
   disordered(next, 1, next, 0)
   disordered(next, 1, next, 1)
+}
+
+// Exactly the last 256 tick numbers, even over the end of u32.
+example {
+  let s = stack(State)
+  s.crowd(who = 0, n = 3)
+  s.drill(who = 0, ranges = 0, length = 1)
+  for i in 0..257 { s.step(stick = (0, 0), whom = 3) }
+  s.before(who = 0, tick = 0) == none
+  s.before(who = 0, tick = 1) == none
+  s.before(who = 0, tick = 2) != none
+  s.before(who = 0, tick = 258) == none
+  s.again(who = 0, seed = 7)
+  s.age = greatest(u32) - 1
+  for i in 0..2 { s.step(stick = (0, 0), whom = 3) }
+  s.before(who = 0, tick = greatest(u32)) != none
+  s.before(who = 0, tick = 0) != none
+  s.before(who = 0, tick = 1) == none
 }
 
 world cells {
