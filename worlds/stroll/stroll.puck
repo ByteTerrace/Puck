@@ -418,6 +418,8 @@ fn audit(own: &State) {
   var all: u32 = 0
   for word in own.burning { sat(all += u32(popcount(word))) }
   if all != own.lit { own.blame(rule = .lit, at = 0, is = all, due = own.lit) }
+  let this_night: u32 = wrap(own.hits - own.nights * lamps)
+  if all != this_night { own.blame(rule = .lit, at = 0, is = all, due = this_night) }
   let told_of: u32 = wrap(own.hits + own.misses + own.idle)
   if told_of != own.strikes { own.blame(rule = .strikes, at = 0, is = told_of, due = own.strikes) }
   if own.lit == lamps {
@@ -463,6 +465,16 @@ example {
   let own = stack(State)
   own.hold_commands(0, 1, 0)
   own.fault.rule == .command
+}
+
+example {
+  let own = stack(State)
+  own.ticks = 1
+  own.turns[1] = begins_at(1) + 256
+  own.hits = 1
+  own.strikes = 1
+  own.audit()
+  own.fault.rule == .lit
 }
 
 // ---- Hands on the world
