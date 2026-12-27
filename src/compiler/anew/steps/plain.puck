@@ -32,7 +32,7 @@ export positional fn asks_test(w: &Weaving.Loom, from: u32, test: u32, roots: [u
 
 // Puts behind [to] what the way out of the loop reads that the branch [test] leads to.
 export positional fn off_reads(w: &Weaving.Loom, test: u32, to: &Lists.List(u32)) {
-  w.l.c.room.push_all(to, w.l.body.reads(Surveying.off_of(&w, test)))
+  w.l.c.room.push_all(&to, w.l.body.reads(Surveying.off_of(&w, test)))
 }
 
 // Puts behind [to] the values of the steps from [from] up to before [test] that a step from [after] on reads.

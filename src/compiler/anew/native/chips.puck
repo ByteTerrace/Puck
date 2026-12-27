@@ -23,6 +23,7 @@ export struct Row {
   kept: u64 = 0                /// The registers that a function leaves as it found them.
   changed: u64 = 0             /// Those that a call may change.
   results: [u8] = []           /// Where a routine of the compiler gives its results, in their order.
+  reach: i64 = 1 << 31         /// How many bytes a call by its place goes back or forth.
 }
 
 /// The rows by the number of their [Chip].
@@ -77,6 +78,8 @@ export const rows: [Row] = [
     kept = 0x1FF80000,
     changed = 0xFFFFFFFF0007FFFF,
     results = [0, 1, 2, 3],
+    // `bl` has 26 bits of instructions (Arm ARM C6.2).
+    reach = 1 << 27,
   )
 ]
 

@@ -123,7 +123,7 @@ positional fn extend(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     if bits < 64 {
       let mask = (1u64 << (bits & 63)) - 1
       made = made & mask
-      if i.signed and (made >> ((bits - 1 else 0) & 63)) & 1 != 0 { made = made | ~mask }
+      if i.signed and (made >> ((bits - 1) & 63)) & 1 != 0 { made = made | ~mask }
     }
     w.n.load(to, made)
   } else if bytes == 8 {

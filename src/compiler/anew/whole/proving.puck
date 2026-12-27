@@ -71,7 +71,8 @@ positional fn walk(p: &Provers, c: &Writing.Writer, code: Core.Code, f: Modules.
   }
 }
 
-positional fn function(p: &Provers, c: &Writing.Writer, at: u32, is_test: bool) {
+/// Proves what the function [at] asks, if it is a test as [is_test] says and its code is there.
+export positional fn function(p: &Provers, c: &Writing.Writer, at: u32, is_test: bool) {
   if not p.is_open { return }
   let f = c.s.m.functions.get(at) else { return }
   if (f.role == .test) != is_test or f.marks & .imported != .none or f.state != .known { return }

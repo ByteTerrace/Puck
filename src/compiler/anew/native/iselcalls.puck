@@ -123,7 +123,7 @@ positional fn outbound(
   let takes = stack(Lists.List(Kinds.Kind))
   let gives = stack(Lists.List(Kinds.Kind))
   let reads = s.body.reads(step)
-  for k in u64(from)..length(reads) { s.put_kinds(s.type_of(reads[k] else 0), &takes) }
+  for k in u64(from)..length(reads) { s.put_kinds(s.type_of(reads[k]), &takes) }
   for k in 0..step.results.count { s.put_kinds(s.type_of(wrap(step.results.at + k)), &gives) }
   let own = if convention == .c and s.executable then s.platform else convention
   // An image calls a `c` function through a slot, which gets the thunk of its own platform.

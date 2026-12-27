@@ -172,7 +172,7 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   var nth: u32 = 0
   var has_memory = false
   var data: u32 = 0
-  while nth < 8 {
+  while nth < 8 bound 8 {
     let token = Texts.nth_part(operands, ',', nth)
     if length(token) == 0 { break }
     let first = token[0] else ' '

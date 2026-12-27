@@ -1,9 +1,12 @@
 /// The steps of a whole program for x86-64, as a file that Windows or Linux starts: the passes that the back end needs,
-/// the linker, the last check, and the writer of the file. The file comes out of [x64] alone, and only behind the check.
+/// the linker, the last check, and the writer of the file. The file comes out of [x64] alone, behind the check.
 ///
 ///     press.open(windows, upper, &by)
-///     let file = press.x64(&program, &origins, &versions, window, &by, &told)
+///     let file = press.x64(&steps, &program, &origins, &versions, window, &cache, &by, &told)
 ///     press.close()
+///
+/// What [cache] has of the code of a function is not made again, and is checked like code that is new. A closed one has
+/// nothing.
 ///
 /// The passes are those of `src/compiler`: large values go by their addresses, as the last check expects of a function
 /// that only its own program calls, and calls go into each other by the limits of the inliner alone. A function that
@@ -80,6 +83,7 @@ export positional fn x64(
   o: &Sealing.Origins,
   v: &Versions.Versions,
   window: bool,
+  cache: &BuildCaches.Cache,
   by: &Pages.System,
   told: &Texts.Writer,
 ) -> &[u8]? {
@@ -97,7 +101,6 @@ export positional fn x64(
   for one in m.externals.used() { if Linker.is_exit(&m, one) { l.room.push(&roots, one.name) } }
   let apart = stack(Lists.List(u32))
   for f in m.functions.used() { if Sealing.is_secret(&s, &o, &v, f.name) { l.room.push(&apart, f.name) } }
-  let cache = stack(BuildCaches.Cache)
   let order = stack(Inliner.Order)
   order.by_limits = true
   if not Programs.weave_ordered(&p.code, &p.made, &m, roots.used(), apart.used(), &order, &l, &told) {

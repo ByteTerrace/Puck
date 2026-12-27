@@ -15,6 +15,7 @@
 /// Bytes come out only behind the last check for secrets: [Sealing] stands between each target and [Making.image].
 raw module Making
 import Arenas
+import BuildCaches
 import Crews
 import Emitted
 import Imaging
@@ -58,6 +59,8 @@ export struct Making {
   room: Supplies.Supply
   by: ptr
   steps: Pir.Module               /// What the target was given.
+  /// Where the code of functions is kept between builds. Whoever wants that opens it before [make].
+  cache: BuildCaches.Cache
   /// The program or the module of WebAssembly, once it is made and checked.
   image: [u8] = []
   functions: Lists.List(Function)  /// For ARM64 the functions, each with its name in [steps].
@@ -121,7 +124,7 @@ export positional fn make(h: &Making, order: Order) -> bool {
   }
   if not h.press.open(order.windows, row.upper, &by) { return refuse(&h, no_memory) }
   h.pressed = true
-  let file = h.press.x64(&h.steps, &h.program, &origins, &h.versions, order.window, &by, &told) else {
+  let file = h.press.x64(&h.steps, &h.program, &origins, &h.versions, order.window, &h.cache, &by, &told) else {
     return said(&h, "", &told)
   }
   h.image = file

@@ -37,9 +37,9 @@ export struct Maker {
 /// Begins anew, for code of ARM64 if [is_arm] and else of x86-64. All comes from the source of [room].
 export fn begin(p: &Maker, is_arm: bool, room: &Supplies.Supply) {
   p.room = room
-  p.stretches = Lists.List(Lastcheck.Stretch)(memory = [])
-  p.shaped = Lists.List(u64)(memory = [])
-  p.called = Lists.List(Lastcheck.Called)(memory = [])
+  p.stretches = Lists.List(memory = [])
+  p.shaped = Lists.List(memory = [])
+  p.called = Lists.List(memory = [])
   p.is_arm = is_arm
   p.buffered = p.room.zeros(64)
   p.promise = Lastcheck.Promise()

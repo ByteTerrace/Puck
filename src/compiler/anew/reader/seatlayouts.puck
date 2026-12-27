@@ -1,0 +1,143 @@
+/// `layout(T)`: the digest by which a plan tells what a seat gives (`spec/layout.md` §4). The type is told as an
+/// interface has it, so that what Drafts and LayoutWriter make of it is what every other reader of one makes.
+///
+///     const gamepad: [u8; 32] = layout(Gamepads.Gamepad)
+///
+/// A seat is what players give: a struct that begins as zeros, or an array with an optional one for each of several
+/// players. It costs one step for each member of each type in it.
+module SeatLayouts
+import Desks
+import Drafts
+import Interfaces
+import LayoutWriter
+import Lists
+import Pens
+import Sha256
+import Types
+import Writing
+
+// The types as far as they are told, and for each the number that it has here.
+struct Told { types: Lists.List(Interfaces.Type) numbers: Lists.List(u32) is_wrong: bool = false }
+
+/// Puts the digest of the layout of the seat type [of] into [to], 32 bytes. Returns `false` if it is no seat.
+export positional fn digest(c: &Writing.Writer, of: u32, to: &[u8]) -> bool {
+  let told = stack(Told())
+  let root = place(&c, &told, of)
+  if told.is_wrong { return false }
+  let face = stack(Interfaces.Interface)
+  face.module = c.s.text(c.s.m.name)
+  face.types = told.types.used()
+  let pen = stack(Pens.Pen)
+  pen.write(&c.s.kept.from)
+  if not Interfaces.pass(&pen, &face) or not is_seat(face.types, root) { return false }
+  let d = stack(Drafts.Draft)
+  d.begin(&c.s.kept.from)
+  let whole = d.type(face.types, root)
+  if whole.kind != .record {
+    let members: &[Drafts.Member] = c.s.kept.zeros(1)
+    if let one = &members[0] { one = Drafts.Member(name = "places", of = whole) }
+    let _ = d.record(members)
+  }
+  if not d.is_whole() { return false }
+  let made = stack(LayoutWriter.Written)
+  LayoutWriter.state(&made, d.count, d.pen.text.used(), "", &c.s.kept.from)
+  if made.fault != .none { return false }
+  let digest = stack([u8; Sha256.digest_bytes])
+  Sha256.hash_software(data = made.text, out = digest)
+  for k in 0..min(length(to), length(digest)) { to[k] = digest[k] }
+  return true
+}
+
+// Whether players can give values of the type at [root].
+positional fn is_seat(types: [Interfaces.Type], root: u32) -> bool {
+  let of = types[root] else { return false }
+  if of.form == .array {
+    let held = Interfaces.held_by(types, of.of) else { return false }
+    return Interfaces.is_record((types[held] else { return false }).form)
+  }
+  return Interfaces.is_record(of.form) and Interfaces.is_given(types, root) and of.zero and length(of.start) == 0
+}
+
+// The number of the type [of] in what is told, which is told here if it is new. Its parts stand in front of it.
+positional fn place(c: &Writing.Writer, told: &Told, of: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+  if let known = first_position(for it in told.numbers.used() where it == of) { return u32(min(known, 1 << 30)) }
+  let row = c.s.row(of)
+  let is = row.is
+  let made = stack(Interfaces.Type)
+  if is.form == .plain {
+    made.form = if is.low == 0 then .number else .ranged
+    made.kind = u8(is.kind)
+    made.count = is.lanes
+    if is.low != 0 {
+      made.low = c.s.text(is.low)[0..is.kind.bytes()] else ""
+      made.high = c.s.text(is.high)[0..is.kind.bytes()] else ""
+    }
+  } else if is.form == .array {
+    made.form = .array
+    made.of = place(&c, &told, is.of) else { 0 }
+    made.count = is.count
+  } else if is.form == .record {
+    made.form = .record
+    made.home = c.s.text(if is.home == 0 then c.s.m.name else is.home)
+    made.name = c.s.text(is.name)
+    made.marks = if is.marks & .positional != .none then Interfaces.by_order else 0
+    made.gone = former(&c, is.retired)
+    let parts = c.s.parts(of)
+    let members: &[Interfaces.Member] = c.s.kept.zeros(length(parts))
+    for k in 0..min(length(members), length(parts)) {
+      let one = parts[k]
+      // What begins as anything but zeros is no seat.
+      if one.start != 0 and any(for byte in c.s.text(one.start) { byte != 0 }) { told.is_wrong = true }
+      let type = place(&c, &told, one.type) else { 0 }
+      members[k] = Interfaces.Member(name = c.s.text(one.name), type = type, was = former(&c, one.was))
+    }
+    made.members = members
+  } else if is.form == .choice {
+    made.form = .named
+    let is_optional = is.marks & .optional != .none
+    made.home = if is_optional then "" else c.s.text(if is.home == 0 then c.s.m.name else is.home)
+    made.name = c.s.text(is.name)
+    made.kind = u8(is.kind)
+    made.marks = if is.marks & .set != .none then Interfaces.is_set
+        else if is.marks & .numbered != .none then Interfaces.is_numbered
+        else if is_optional then Interfaces.is_optional
+        else if row.traits & .holds != .none then Interfaces.holds_values
+        else 0
+    made.variants = variants(&c, &told, c.s.parts(of))
+    made.retired = variants(&c, &told, c.s.listed(is.retired))
+  } else {
+    told.is_wrong = true
+  }
+  c.s.kept.push(&told.numbers, of)
+  return c.s.kept.put(&told.types, made)
+}
+
+positional fn variants(
+  c: &Writing.Writer,
+  told: &Told,
+  parts: [Types.Part],
+) -> [Interfaces.Variant] depth Desks.most_nested bound greatest(u32) {
+  let all: &[Interfaces.Variant] = c.s.kept.zeros(length(parts))
+  for k in 0..min(length(all), length(parts)) {
+    let one = parts[k]
+    var type: u32 = 0
+    if one.type != 0 { type = wrap((place(&c, &told, one.type) else { 0 }) + 1) }
+    all[k] = Interfaces.Variant(
+      name = c.s.text(one.name),
+      number = wrap(u64(c.s.number_in_run(one.number).near())),
+      was = former(&c, one.was),
+      bare = former(&c, one.bare),
+      type = type,
+      begins = one.begins != 0,
+    )
+  }
+  return all
+}
+
+// The earlier names that the run [run] lists.
+positional fn former(c: &Writing.Writer, run: u32) -> [[u8]] {
+  let these = c.s.types_in(run)
+  let all: &[[u8]] = c.s.kept.zeros(length(these))
+  for k in 0..min(length(all), length(these)) { all[k] = c.s.text(these[k]) }
+  return all
+}

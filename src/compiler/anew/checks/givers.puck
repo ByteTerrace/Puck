@@ -1,0 +1,80 @@
+/// What the type of a struct says of a source of memory in it (`Memory.Source`): what becomes of the old place of a block
+/// that moves, and whether there is a source at all.
+///
+/// A source says it in the default of the member that it is: `frees` for a heap, `keeps` for an arena. One that says
+/// neither is a copy, and what that does is found from where it was copied.
+module Givers
+import Types
+
+/// What a member that is a source says.
+export enum Says: u8 {
+  nothing = 0  /// It is a copy, or nobody knows.
+  frees = 1    /// Others can get the old place.
+  keeps = 2    /// The block stays there as it was.
+}
+
+// Where the two words stand in what a source begins with: 32 bytes for each of its numbers.
+const keeps_at: u64 = 4 * 32
+const frees_at: u64 = 5 * 32
+
+/// Whether [type] is the struct of std that gives room.
+export positional fn is_source(types: &Types.Table, type: u32) -> bool {
+  let row = types.row(type)
+  if row.is.form != .record or types.run(row.is.name) != "Source" { return false }
+  return types.run(row.is.home) == "Memory"
+}
+
+/// The type that holds the members of [type]: the elements of an array, a view or a population, and what a reference or
+/// an optional leads to.
+export positional fn within(types: &Types.Table, type: u32) -> u32 {
+  var at = type
+  for _ in 0..Types.most_deep {
+    let row = types.row(at)
+    let form = row.is.form
+    if form != .array and form != .view and form != .reference and form != .population and form != .maybe { break }
+    at = row.is.of
+  }
+  return at
+}
+
+/// The type of what lies at [path] in a struct of the type [type], members by one more than their numbers, a byte each.
+/// 0 where there is none.
+export positional fn type_at(types: &Types.Table, type: u32, path: u32) -> u32 {
+  var at = type
+  for k in 0..3u32 {
+    let step = (path >> (k * 8)) & 0xFF
+    if step == 0 { break }
+    let part = types.parts(types.row(within(&types, at)).is.parts)[step - 1] else { return 0 }
+    at = part.type
+  }
+  return at
+}
+
+/// What the source at [path] in a struct of the type [type] says.
+export positional fn says(types: &Types.Table, type: u32, path: u32) -> Says {
+  var at = type
+  for k in 0..3u32 {
+    let step = (path >> (k * 8)) & 0xFF
+    if step == 0 { break }
+    let part = types.parts(types.row(within(&types, at)).is.parts)[step - 1] else { return .nothing }
+    at = part.type
+    if k < 2 and (path >> ((k + 1) * 8)) & 0xFF != 0 { continue }
+    if not is_source(&types, at) or part.start == 0 { return .nothing }
+    let begins = types.run(part.start)
+    if any(for x in begins[frees_at..frees_at + 32] else "" where x != 0) { return .frees }
+    if any(for x in begins[keeps_at..keeps_at + 32] else "" where x != 0) { return .keeps }
+  }
+  return .nothing
+}
+
+/// Whether a value of [type] has a source of its own somewhere in it. What such a struct shows can be its own memory;
+/// what one without shows is memory of others.
+export positional fn has_source(types: &Types.Table, type: u32) -> bool depth 8 bound greatest(u32) {
+  if is_source(&types, type) { return true }
+  let row = types.row(type)
+  if row.is.form != .record { return false }
+  for part in types.parts(row.is.parts) {
+    if part.type != 0 and has_source(&types, part.type) { return true }
+  }
+  return false
+}

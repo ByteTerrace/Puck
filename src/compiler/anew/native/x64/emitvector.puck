@@ -276,14 +276,14 @@ positional fn half(w: &Seats.Work, to: u8, uses: [Lir.Arg], first: u64, width: u
   let move = Seats.named(if word == 8 then "movq" else "movd")
   let insert = if word == 8 then "pinsrq" else "pinsrd"
   for k in 0..16 / word {
-    let at = first + u64(k) * each
+    let at = sat(first + u64(k) * each)
     var from: u8 = Seats.r10
     if width >= 4 {
       from = w.held(uses[at] else Lir.number(0), Seats.r10)
     } else {
       low_bytes(&w, Seats.r10, uses[at] else Lir.number(0), width)
       for j in 1..each {
-        low_bytes(&w, Seats.r11, uses[at + j] else Lir.number(0), width)
+        low_bytes(&w, Seats.r11, uses[sat(at + u64(j))] else Lir.number(0), width)
         w.with(Seats.named("shl"), 4, Seats.r11, i64(8 * width * j))
         w.pair(EmitWords.alu_row(1), 4, Seats.r10, Seats.r11)
       }

@@ -1,0 +1,131 @@
+/// Proves the bodies of a module on as many cores as a crew lends. A walk reads the code of one function and what the
+/// declarations say, writes how often its loops turn into the steps of that function alone, and tells what is not
+/// proved into the book of its core. What all told is put together in the order of the source, so any number of cores
+/// says the same.
+///
+/// A core copies the declarations once ([Spreading]) and keeps a prover of its own.
+raw module Dividing
+import Arenas
+import Core
+import Crews
+import Lists
+import Made
+import Modules
+import Pages
+import Proving
+import Said
+import Spreading
+import Writing
+
+const nowhere: u32 = Core.nowhere
+
+// The most functions of a module, and the most cores.
+const most: u32 = 1 << 24
+const most_hands: u32 = 256
+
+// What the cores share: the writer of the module, which none of them writes, and where what they find goes.
+struct Shared {
+  main: ptr
+  by: ptr
+  found: ptr
+  count: u32
+  next: u32
+}
+
+// What a walk of one function found.
+struct Found {
+  is_done: bool = false
+  is_wrong: bool = false
+  mistakes: [Said.Mistake] = []
+  edits: [Said.Edit] = []
+  words: [u8] = []
+  loose: [Writing.Loose] = []  /// The calls in cycles that no walk could place, for [Cycles].
+}
+
+fn prove_some(given: ptr) -> u32 {
+  let hand = &view_from_pointer(&[Spreading.Hand], given, 1)[0]
+  let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
+  let main = &view_from_pointer(&[Writing.Writer], s.main, 1)[0]
+  let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
+  let found = view_from_pointer(&[Found], s.found, min(s.count, most))
+  let first_bytes: u64 = 1 << 24
+  if not hand.kept.open(by = &by, first = first_bytes) or not hand.work.open(by = &by, first = first_bytes) {
+    return 0
+  }
+  let place = hand.kept.take(size(Writing.Writer))
+  let room = hand.kept.take(size(Proving.Provers))
+  if place == null or room == null { return 0 }
+  let c = &view_from_pointer(&[Writing.Writer], place, 1)[0]
+  Spreading.copy(&c, &main, &hand)
+  // Each walk notes its turns in the steps of its own function, where the module has them.
+  c.s.m.core = main.s.m.core
+  let prover = &view_from_pointer(&[Proving.Provers], room, 1)[0]
+  if not Proving.open(&prover, &by) { return 0 }
+  let clean = c.s.book.mark()
+  while true bound most {
+    let nth = atomic_add(u32, address(s.next), 1)
+    if nth >= s.count { break }
+    Proving.function(&prover, &c, nth, false)
+    let mistakes = stack(Lists.List(Said.Mistake))
+    let _ = c.s.kept.put_all(&mistakes, c.s.book.mistakes.used())
+    let edits = stack(Lists.List(Said.Edit))
+    let _ = c.s.kept.put_all(&edits, c.s.book.edits.used())
+    let words = stack(Lists.List(u8))
+    let _ = c.s.kept.put_all(&words, c.s.book.words.used())
+    let loose = stack(Lists.List(Writing.Loose))
+    let _ = c.s.kept.put_all(&loose, c.loose.used())
+    c.loose.count = 0
+    let own = c.s.m.functions.get(nth) else Modules.Function()
+    if let to = &found[nth] {
+      to = Found(
+        is_done = true,
+        is_wrong = own.is_wrong,
+        mistakes = mistakes.used(),
+        edits = edits.used(),
+        words = words.used(),
+        loose = loose.used(),
+      )
+    }
+    c.s.book.cut(clean)
+  }
+  Proving.close(&prover)
+  return 0
+}
+
+/// Does [Proving.bodies] for the module of [c] on the cores of [crew], which take their memory from [by]. Returns
+/// `false` if there is no memory, so that a function is left unproved.
+export positional fn bodies(c: &Writing.Writer, crew: Crews.Crew, by: &Pages.System) -> bool {
+  let count: u32 = min(c.s.m.functions.count, most)
+  if count == 0 { return true }
+  let found: &[Found] = c.s.kept.zeros(count)
+  let shared: &[Shared] = c.s.kept.zeros(1)
+  let many = clamp(crew.cores, 1, min(count, most_hands))
+  let hands: &[Spreading.Hand] = c.s.kept.zeros(many)
+  if length(found) < count or length(shared) == 0 or length(hands) < many { return false }
+  let s = &shared[0] else { return false }
+  s.main = address(c)
+  s.by = address(by)
+  s.found = address(found)
+  s.count = count
+  let cores = stack(Lists.List(u64))
+  for k in 0..many {
+    let hand = &hands[k] else { break }
+    hand.shared = address(s)
+    c.work.push(&cores, u64(address(hand)))
+  }
+  Crews.try_run(crew, address(prove_some), cores.used())
+  var is_whole = true
+  for k in 0..count {
+    let one = found[k] else { break }
+    if not one.is_done {
+      is_whole = false
+      break
+    }
+    if one.is_wrong { if let own = &c.s.m.functions.used()[k] { own.is_wrong = true } }
+    let made = Made.Made(at = k, mistakes = one.mistakes, edits = one.edits, words = one.words)
+    Made.mistakes(&c, &made)
+    for loose in one.loose { c.s.kept.push(&c.loose, loose) }
+  }
+  for k in 0..length(hands) { if let hand = &hands[k] { Spreading.close(&hand) } }
+  return is_whole
+}

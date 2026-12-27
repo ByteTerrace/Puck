@@ -363,7 +363,7 @@ positional fn unary(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, op: Pir.Op)
 // A step of PIR on the vectors of a value, by what it takes. Every step is named here: one that no vector has is a
 // fault of the compiler.
 positional fn step(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let op = Pir.Op(i.member)
+  let op = Pir.Op(i.member) else .nothing
   match op {
     add, subtract, multiply, least, greatest, bits_and, bits_or, bits_xor, shift_left, shift_right, lanes_equal,
     lanes_above, lanes_lookup, lanes_upper, lanes_pairs {
@@ -483,7 +483,7 @@ positional fn shift_by_number(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let a = w.read_in_vector(arg(&s, i, 0), v30)
   let r = w.open_vector(d, v29)
   let count: u32 = wrap(u32(wrap(u64(i.number)) & u64(8 * bytes - 1)))
-  if Pir.Op(i.member) == .shift_left {
+  if i.member == u8(rank(Pir.Op.shift_left)) {
     w.m.by_name("shl Vd.i,Vn.i,{i", "qidn", [1, 8 * bytes + count, r, a])
   } else if count == 0 {
     copy(&w, r, a)

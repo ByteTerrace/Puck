@@ -101,7 +101,7 @@ positional fn fixed_multiply(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   copy(&w, Seats.r10, Seats.rax)
   w.pair_with(name("shrd"), 8, Seats.r10, Seats.rdx, k)
   w.with(EmitWords.alu_row(4), 4, Seats.r10, 1)
-  w.n.load(Seats.r11, (1u64 << (u32(wrap(k - 1)) & 63)) - 1)
+  w.n.load(Seats.r11, (1u64 << u32((k - 1) & 63)) - 1)
   alu(&w, 0, Seats.r10, Seats.r11)
   alu(&w, 0, Seats.rax, Seats.r10)
   w.with(EmitWords.alu_row(2), 8, Seats.rdx, 0)
@@ -412,6 +412,14 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
       // What hears the fault reads `ud1 eax, [rip + text]` (`src/host/faults.puck`).
       let m = w.place(uses[0] else Lir.Arg(), uses[1] else Lir.Arg(), i.scale, i.disp)
       w.memory(name("ud1"), 4, Seats.rax, m)
+    }
+    cpuid {
+      w.get(Seats.rax, uses[0] else Lir.Arg())
+      w.get(Seats.rcx, uses[1] else Lir.Arg())
+      w.bare(name("cpuid"))
+      // The words in the order of the values: EAX, EBX, ECX and EDX.
+      let from: [u8; 4] = [Seats.rax, 3, Seats.rcx, Seats.rdx]
+      for k in 0..4 { w.put(defs[k] else Lir.Arg(), from[k]) }
     }
     xcr0 {
       w.pair(EmitWords.alu_row(6), 4, Seats.rcx, Seats.rcx)

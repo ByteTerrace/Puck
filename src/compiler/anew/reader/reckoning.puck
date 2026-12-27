@@ -16,6 +16,7 @@ import Modules
 import Naming
 import Operators
 import Referring
+import SeatLayouts
 import Settling
 import Spans
 import Subjects
@@ -476,6 +477,7 @@ positional fn said(
 ) -> bool {
   let kind = c.s.kind(type)
   let inner = Typing.ungrouped(&c.s, node)
+  if is_layout(&c, inner) { return seat(&c, &own, type, inner) }
   if kind == .ArrayType { return array(&c, &own, type, node) }
   if kind == .ViewType and c.s.kind(inner) == .List {
     let of = Typing.said(&c.s, c.s.first(type), .element)
@@ -512,6 +514,37 @@ positional fn said(
   c.gives = to
   let made = if c.s.kind(inner) == .Block then Bodies.block_value(&c, inner, to) else placed(&c, node, to)
   return made != nowhere and keeps(&c, &own, made, node)
+}
+
+// Whether [node] is `layout(..)`.
+positional fn is_layout(c: &Writing.Writer, node: u32) -> bool {
+  if c.s.kind(node) != .Invoke { return false }
+  let callee = c.s.first(node)
+  return c.s.kind(callee) == .Name and c.s.word(callee, 0) == "layout" and c.s.meaning(c.s.name(callee, 0)).means == .nothing
+}
+
+// `const seat: [u8; 32] = layout(T)`, whose numbers are the digest of the layout of the seat type `T`.
+positional fn seat(c: &Writing.Writer, own: &Modules.Constant, type: u32, node: u32) -> bool {
+  let to = Typing.said(&c.s, type, .constant)
+  if not c.s.is_known(to) { return false }
+  let args = c.s.part(node, 1)
+  let of = if c.s.count(args) == 1 then Typing.type_in(&c.s, c.s.first(c.s.first(args))) else 0
+  let byte = c.s.plain(.u8)
+  let is = c.s.row(to).is
+  let digest = stack([u8; 32])
+  if of == 0 or is.form != .array or is.of != byte or is.count != 32 or not SeatLayouts.digest(&c, of, &digest) {
+    c.s.tell(
+      .T016,
+      node,
+      "`layout` needs a seat record and a table of 32 bytes\nhelp: Choose a record whose fields can all start at zero.\nplaceholder: [for i in 0..32 { 0 }]",
+      "",
+      "",
+    )
+    return false
+  }
+  let numbers = stack([Edges.End; 32])
+  for k in 0..32 { numbers[k] = Edges.of(digest[k]) }
+  return holds(&c, &own, byte, 32, 0, numbers)
 }
 
 positional fn holds(

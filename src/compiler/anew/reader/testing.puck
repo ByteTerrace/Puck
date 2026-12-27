@@ -70,6 +70,16 @@ export positional fn on_its_own(c: &Writing.Writer, node: u32) {
   )
 }
 
+/// Writes whether the condition [holds] of an `identity` held, which is the number [nth] among its lines with one.
+export positional fn condition(c: &Writing.Writer, nth: u32, holds: u32) {
+  if nth < most_conditions and c.test.line == nowhere { write(&c, holds, conditions_at + nth) }
+}
+
+/// Writes that the line is at what stands behind its `via` from here on, or no more.
+export positional fn answer(c: &Writing.Writer, begins: bool) {
+  write(&c, c.draft.number(c.s.plain(.bool), if begins then 1 else 0), answer_at)
+}
+
 /// Ends the test with the number of the line [node] unless [asked] holds.
 export positional fn holds(c: &Writing.Writer, node: u32, asked: u32) {
   let d = &c.draft

@@ -458,9 +458,9 @@ export positional fn make(name: [u8], from: &Memory.Source, out: &Emitted.Code) 
   let w = stack(ArmPlaces.Work)
   var ran = false
   let fits = w.m.n.room.run(from = &from, work = () {
-    let taken = note(&w.m, name)
-    w.refused = taken == none
-    ArmEncode.finish(&w, u64(taken else 0), &from, &out)
+    var taken: u64 = 0
+    if let bytes = note(&w.m, name) { taken = u64(bytes) } else { w.refused = true }
+    ArmEncode.finish(&w, taken, &from, &out)
     ran = true
   })
   if not fits or not ran { out.fault = .room }

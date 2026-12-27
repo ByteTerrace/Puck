@@ -656,7 +656,9 @@ positional fn buffers(w: &Work, m: &Pir.Module, kept: [u32]) {
     w.buffer[step.results.at] = number else { continue }
     let found = stack(Lists.List(Hidden.Range))
     if step.shape != 0 { Hidden.ranges(&m, &s.room, step.shape, 0, &found) }
-    if found.count == 0 and not any(for one in kept { one == at }) { continue }
+    // In a function that has to do with secrets each buffer is erased: one that no type says anything of may get one by
+    // a store or a call, and zeros over a buffer that got none change nothing but the time.
+    if found.count == 0 and not s.hides and not any(for one in kept { one == at }) { continue }
     for one in found.used() {
       let from = u32(min(one.from, 0xFFFFFF))
       let hidden = Operations.Hidden(buffer = number, from = from, to = u32(min(one.to, 0xFFFFFF)))
@@ -847,6 +849,11 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
   let op = step.op
   let value = step.results.at
   if step.mark != 0 { s.code.statement = step.mark }
+  // CPUID gives its words in general registers, so they are gathered into the vector here and not by [IselLanes].
+  if op == .processor {
+    w.identify(step)
+    return
+  }
   if IselLanes.step(&s, step) { return }
   let reads = s.body.reads(step)
   let a = reads[0] else 0
@@ -953,6 +960,17 @@ positional fn instruction(w: &Work, m: &Pir.Module, place: u32, at: End) depth d
 
 // Whether what reads [value] is a branch, the end of a loop or a choice, which can make the comparison themselves.
 positional fn read_by_a_test(w: &Work, value: u32) -> bool { return (w.tests[value] else 0) != 0 }
+
+positional fn identify(w: &Work, step: Pir.Step) {
+  let s = &w.s
+  let reads = s.body.reads(step)
+  let leaf = s.leaf(reads[0] else 0, 0)
+  let subleaf = s.leaf(reads[1] else 0, 0)
+  let words = stack(Lists.List(Lir.Arg))
+  s.expect(step.results.at, &words)
+  s.put(Lir.Ins(op = .cpuid), words.used(), [leaf, subleaf])
+  s.gather(step.results.at)
+}
 
 positional fn lookup(w: &Work, m: &Pir.Module, step: Pir.Step) {
   let s = &w.s

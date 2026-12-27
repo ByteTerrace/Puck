@@ -1,0 +1,83 @@
+/// Whether a count is proved to be no smaller than another one, which a block needs to grow without giving back its end
+/// (`spec/lang.md`, "Proofs and lifetimes"). It goes by the way the two are made and by what the conditions around the
+/// step say. So it holds for the summaries, which are worked out before anything is proved.
+///
+/// Asked once for each `room` that is given what was there, over a few steps of each count.
+module Nosmaller
+import Core
+
+/// That the first value is no smaller than the second, on the way at hand.
+export struct Known { more: u32 = 0 less: u32 = 0 }
+
+/// The number that the value [v] is, where the code writes it out.
+export positional fn number(body: &Core.Body, v: u32) -> i256? {
+  let one = body.value(v)
+  if one.is != .constant { return none }
+  let is = body.numbers[one.of] else { return none }
+  return is.near()
+}
+
+/// Whether the two values are one by the way they are made. A place that is read twice counts as the same both times.
+export positional fn is_same(body: &Core.Body, a: u32, b: u32) -> bool depth 12 bound greatest(u32) {
+  if a == b { return true }
+  let one = body.value(a)
+  let other = body.value(b)
+  if one.is != other.is { return false }
+  if one.is == .atom { return one.nth == other.nth and is_same(&body, one.of, other.of) }
+  if one.is == .constant {
+    let x = number(&body, a) else { return false }
+    let y = number(&body, b) else { return false }
+    return x == y
+  }
+  if one.is != .result { return false }
+  let first = body.step(one.of)
+  let second = body.step(other.of)
+  if first.op != second.op or first.number != second.number or first.operands.count != second.operands.count {
+    return false
+  }
+  if first.op != .load and first.op != .member and first.op != .element and first.op != .make { return false }
+  return all(for k in 0..first.operands.count { is_same(&body, body.read(first, k), body.read(second, k)) })
+}
+
+/// Whether [v] is no smaller than [base].
+export positional fn at_least(body: &Core.Body, known: [Known], v: u32, base: u32) -> bool depth 8 bound greatest(u32) {
+  if is_same(&body, v, base) { return true }
+  if let low = number(&body, base) {
+    if low == 0 { return true }
+    if let high = number(&body, v) { return high >= low }
+  }
+  for one in known {
+    if is_same(&body, one.more, v) and at_least(&body, known, one.less, base) { return true }
+  }
+  let one = body.value(v)
+  if one.is != .result { return false }
+  let step = body.step(one.of)
+  let first = body.read(step, 0)
+  let second = body.read(step, 1)
+  return match step.op {
+    add { at_least(&body, known, first, base) or at_least(&body, known, second, base) }
+    multiply {
+      ((number(&body, second) else 0) >= 1 and at_least(&body, known, first, base))
+          or ((number(&body, first) else 0) >= 1 and at_least(&body, known, second, base))
+    }
+    greatest { any(for k in 0..step.operands.count { at_least(&body, known, body.read(step, k), base) }) }
+    least { all(for k in 0..step.operands.count { at_least(&body, known, body.read(step, k), base) }) }
+    select { at_least(&body, known, second, base) and at_least(&body, known, body.read(step, 2), base) }
+    wrap, saturate { at_least(&body, known, first, base) }
+    else { false }
+  }
+}
+
+/// What the condition [v] says on the way where it holds, for [holds], and else on the other one.
+export positional fn said(body: &Core.Body, v: u32, holds: bool) -> Known? {
+  let one = body.value(v)
+  if one.is != .result { return none }
+  let step = body.step(one.of)
+  let a = body.read(step, 0)
+  let b = body.read(step, 1)
+  return match step.op {
+    less, at_most { if holds then Known(more = b, less = a) else Known(more = a, less = b) }
+    greater, at_least { if holds then Known(more = a, less = b) else Known(more = b, less = a) }
+    else { none }
+  }
+}

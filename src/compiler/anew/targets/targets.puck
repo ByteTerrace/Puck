@@ -1,10 +1,16 @@
 /// The one door to all targets (`out/board/sketch.md`, "Targets"): a row for each, and what goes by it. x86-64 and
 /// ARM64 are processors with registers, and share the way to their encoders; WebAssembly has none and goes its own way
-/// from PIR, in `anew/web`.
+/// from PIR, in `anew/web`, as shaders do in `anew/shaders`.
 module Targets
 import Allot
+import Arm64Instructions
+import Arm64Routines
+import Arm64Thunks
 import ArmEncode
+import CardTarget
 import Chips
+import Conventions
+import Emitter
 import Emitted
 import Encode
 import Isel
@@ -13,9 +19,11 @@ import LiveRanges
 import Memory
 import Pages
 import Pir
+import Routines
 import Selection
 import Supplies
 import Texts
+import Thunks
 import WebTarget
 
 /// Which target.
@@ -24,6 +32,7 @@ export enum Which: u8 {
   x64_wide = 1         /// ISA 2, with AVX-512.
   arm64 = 2
   web = 3
+  shader = 4           /// WGSL or SPIR-V, in `anew/shaders`.
 }
 
 /// What a target has.
@@ -40,7 +49,8 @@ export const rows: [Row] = [
   Row(name = "x64", chip = .x64, vector_bytes = 32),
   Row(name = "x64 wide", chip = .x64, upper = true, vector_bytes = 64),
   Row(name = "arm64", chip = .arm64),
-  Row(name = "web", registers = false)
+  Row(name = "web", registers = false),
+  Row(name = "shader", registers = false)
 ]
 
 /// The row of [which].
@@ -64,8 +74,9 @@ export positional fn prepare(
 }
 
 /// Makes the code of the function that [w] shows, for the processor in [w], into [out]. [Leaves.Work] has the body, the
-/// names and the room, and [kept] are the steps whose buffers a secret may come to though no type says so. [outside]
-/// says whether code of others calls the function. What is wrong stands in [w] and in [out].
+/// names and the room. The caller says in [Leaves.Work.hides] whether the function has to do with secrets: then each
+/// buffer of its frame is erased before it returns. [kept] are steps whose buffers are erased beside. [outside] says
+/// whether code of others calls the function. What is wrong stands in [w] and in [out].
 export positional fn compile(
   w: &Isel.Work,
   m: &Pir.Module,
@@ -87,7 +98,7 @@ export positional fn compile(
   }
   match s.chip {
     x64 { Encode.encode(&s, &homes, outside, &from, &out) }
-    arm64 { ArmEncode.encode(s, &homes, outside, from, out) }
+    arm64 { ArmEncode.encode(&s, &homes, outside, &from, &out) }
   }
 }
 
@@ -104,4 +115,125 @@ export positional fn assembled(
   made: &WebTarget.Made,
 ) -> bool {
   return WebTarget.write(&room, &by, &m, exports, order, &told, &made)
+}
+
+/// Makes the shader of the stage [stage] of [m] for [Which.shader], in [made] ([CardTarget.write]). Returns `false`,
+/// and tells why, where there is no code for it.
+export positional fn shaded(
+  room: &Supplies.Supply,
+  by: &Pages.System,
+  m: &Pir.Module,
+  stage: [u8],
+  order: CardTarget.Order,
+  told: &Texts.Writer,
+  made: &CardTarget.Made,
+) -> bool {
+  return CardTarget.write(&room, &by, &m, stage, order, &told, &made)
+}
+
+// ---- What stands between the code and the outside, and what the linker asks
+
+/// The farthest that a call by its place reaches on [which], in bytes. What lies farther off needs a way in between.
+export positional fn reach(which: Which) -> i64 { return Chips.row(row(which).chip).reach }
+
+/// Has the four bytes [own] of a reference of the sort [kind] ([Emitted.Reference.kind]) hold the distance [by], in an
+/// instruction that lies [at] bytes behind a multiple of 4096. Returns `false` where they cannot.
+export positional fn aim(kind: u8, own: &[u8], by: i64, at: u64) -> bool where length(own) == 4 {
+  if kind != 0 { return Arm64Instructions.aim(own, by, at) }
+  if by < -(1 << 31) or by >= 1 << 31 { return false }
+  store(u32, own, wrap(u32(wrap(u64(by)) & 0xFFFFFFFF)))
+  return true
+}
+
+/// Makes the code of the routine [name] of the compiler for [which] into [out]. [called] is the symbol of the one that
+/// it calls, on x86-64 ([Routines.called_by]).
+export positional fn routine(which: Which, name: [u8], called: u32, from: &Memory.Source, out: &Emitted.Code) {
+  match row(which).chip {
+    x64 {
+      let made = stack(Emitter.Made)
+      Routines.make(name = name, called = called, made = &made, from = &from)
+      taken(&made, &from, &out)
+    }
+    arm64 { Arm64Routines.make(name, &from, &out) }
+  }
+}
+
+/// Makes the thunk from this language to functions of another convention with the signature [s], into [out].
+export positional fn outbound(which: Which, s: &Conventions.Signature, from: &Memory.Source, out: &Emitted.Code) {
+  match row(which).chip {
+    x64 {
+      let made = stack(Emitter.Made)
+      Thunks.make_outbound(s = &s, made = &made, from = &from)
+      taken(&made, &from, &out)
+    }
+    arm64 { Arm64Thunks.make_outbound(s = &s, from = &from, out = &out) }
+  }
+}
+
+/// Makes the thunk that functions of another convention call for the function [called], which takes and gives what [s]
+/// says, into [out].
+export positional fn inbound(
+  which: Which,
+  s: &Conventions.Signature,
+  called: u32,
+  from: &Memory.Source,
+  out: &Emitted.Code,
+) {
+  match row(which).chip {
+    x64 {
+      let made = stack(Emitter.Made)
+      Thunks.make_inbound(s = &s, called = called, made = &made, from = &from)
+      taken(&made, &from, &out)
+    }
+    arm64 { Arm64Thunks.make_inbound(s = &s, called = called, from = &from, out = &out) }
+  }
+}
+
+/// Makes the function with which a program starts, which calls [entry], into [out]. x86-64 has one for Windows, if
+/// [windows], and one for Linux, and both leave by [exit]. ARM64 has the one of UEFI, which returns to the firmware.
+export positional fn start(
+  which: Which,
+  windows: bool,
+  entry: u32,
+  exit: u32,
+  from: &Memory.Source,
+  out: &Emitted.Code,
+) {
+  match row(which).chip {
+    x64 {
+      let made = stack(Emitter.Made)
+      Thunks.make_start(windows = windows, entry = entry, exit = exit, made = &made, from = &from)
+      taken(&made, &from, &out)
+    }
+    arm64 { Arm64Thunks.make_start_returning(entry = entry, from = &from, out = &out) }
+  }
+}
+
+// What the old modules of x86-64 made, as [Emitted.Code] has it. A fault of theirs other than these two is a note or a
+// move that does not fit.
+positional fn taken(made: &Emitter.Made, from: &Memory.Source, out: &Emitted.Code) {
+  let code = &made.code
+  if code.fault != .none {
+    out.fault = if code.fault == .room then .room else if code.fault == .frame then .frame else .instruction
+    return
+  }
+  let room = stack(Supplies.Supply)
+  room.open(&from)
+  for one in code.fixups.used() {
+    room.push(&out.references, Emitted.Reference(
+      at = one.at,
+      next = one.next,
+      symbol = one.symbol,
+      past = one.past,
+      called = one.called,
+    ))
+  }
+  for one in code.told.used() { room.push(&out.told, Emitted.Told(at = one.at, mark = one.mark, number = one.number)) }
+  for one in code.steps { room.push(&out.steps, one) }
+  out.bytes = code.bytes
+  out.changes = code.changes
+  out.frame = code.frame
+  out.line = code.line
+  out.body = code.body
+  out.fault = if room.short then .room else .none
 }

@@ -20,6 +20,7 @@ import Exits
 import Expressing
 import Gathering
 import Handing
+import IdentityLines
 import Indexing
 import Intrinsics
 import Invocations
@@ -666,21 +667,24 @@ positional fn identity(c: &Writing.Writer, node: u32) {
   let x = c.s.first(pair)
   var asked = nowhere
   var way = nowhere
-  var part = c.s.after(node, pair)
-  while part != nowhere bound nowhere {
-    let word = c.s.tree.tokens.text(sat(c.s.tree.node(part).first - 1))
-    if word == "when" { asked = condition(&c, part) } else if word == "via" { way = part }
-    part = c.s.after(node, part)
+  IdentityLines.check(&c, node)
+  let when = IdentityLines.clause(&c, node, "when")
+  if when != nowhere {
+    asked = condition(&c, when)
+    if asked != nowhere { Testing.condition(&c, IdentityLines.nth_condition(&c, node), asked) }
   }
+  way = IdentityLines.clause(&c, node, "via")
   let ways = Branches.begins(&c, node, asked)
   Branches.enters(&c, ways)
   let held = compared(&c, .equal, x, c.s.part(pair, 1), pair)
   if held.is == .value { Testing.holds(&c, node, held.value) }
   if way != nowhere {
     // Another way to the value in the middle of `g(f(x)) == x`, which is what `f(x)` gives.
-    let inner = c.s.first(c.s.first(c.s.part(x, 1)))
+    let inner = IdentityLines.middle(&c, node)
+    Testing.answer(&c, true)
     let other = if inner == nowhere then c.broken() else compared(&c, .equal, inner, way, node)
     if other.is == .value { Testing.holds(&c, node, other.value) }
+    Testing.answer(&c, false)
   }
   Branches.leaves(&c, ways)
   Branches.enters(&c, ways)

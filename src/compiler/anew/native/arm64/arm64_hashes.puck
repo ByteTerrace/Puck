@@ -219,7 +219,7 @@ positional fn key_words(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 
 /// Notes the instruction [i], which is a step of a hash or a cipher.
 export positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let op = Pir.Op(i.member)
+  let op = Pir.Op(i.member) else .nothing
   if op == .sha_rounds {
     rounds_256(&w, &s, i)
   } else if op == .sha1_choose {

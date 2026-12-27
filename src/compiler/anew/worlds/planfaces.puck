@@ -1,0 +1,507 @@
+/// What a plan is made of, as far as a module says it: its [Interfaces.Interface], written from what the reader has of
+/// the module, so that `Worlds` and `Composer` of src/compiler read it as they are. The types come first, each once and
+/// behind those that it is made of, and all else names them by their places.
+///
+/// It says what a world or a node can use: inputs, numbers, exported functions and types, scripts, and the types of all
+/// of these. What only another module needs that imports this one is not in it (facts, views that are kept, versions,
+/// constants, private functions): the new reader hands these on as rows.
+///
+/// It costs one look-up for each type of a module and one for each name.
+module Planfaces
+import Desks
+import Edges
+import Interfaces
+import Kinds
+import Lists
+import Modules
+import Pens
+import Pir
+import Subjects
+import Types
+import Views
+
+const nowhere: u32 = greatest(u32)
+
+struct Face {
+  it: Interfaces.Interface
+  types: Lists.List(Interfaces.Type)
+  numbers: Lists.List(u32)   // Which row of the table of types each of them is.
+}
+
+/// Writes the interface of the module that [s] read to [to]. Returns `false` where there is no room for it.
+export positional fn write(s: &Subjects.Subject, to: &Lists.List(u8)) -> bool {
+  let f = stack(Face)
+  f.it.module = s.text(s.m.name)
+  if s.m.is_raw { f.it.marks = Interfaces.raw }
+  f.it.inputs = inputs(&s, &f)
+  f.it.numbers = numbers(&s, &f)
+  functions(&s, &f)
+  f.it.scripts = scripts(&s, &f)
+  f.it.exported = exported(&s, &f)
+  f.it.types = f.types.used()
+  let pen = stack(Pens.Pen)
+  pen.write(&s.kept.from)
+  if not Interfaces.pass(&pen, &f.it) { return false }
+  to = pen.text
+  return true
+}
+
+// ---- What a world gives
+
+positional fn inputs(s: &Subjects.Subject, f: &Face) -> [Interfaces.Input] {
+  let all: &[Interfaces.Input] = s.kept.zeros(count(for one in s.m.inputs.used() where not one.is_number))
+  var at: u64 = 0
+  for one in s.m.inputs.used() {
+    if one.is_number { continue }
+    all[at] = Interfaces.Input(name = s.text(one.name), type = type(&s, &f, one.type)) else { break }
+    wrap(at += 1)
+  }
+  return all
+}
+
+// The numbers, each with what it is where the world says nothing, if the source says so.
+positional fn numbers(s: &Subjects.Subject, f: &Face) -> [Interfaces.Constant] {
+  let all: &[Interfaces.Constant] = s.kept.zeros(count(for one in s.m.inputs.used() where one.is_number))
+  var at: u64 = 0
+  for one in s.m.inputs.used() {
+    if not one.is_number { continue }
+    all[at] = Interfaces.Constant(
+      name = s.text(one.name),
+      type = type(&s, &f, one.type),
+      lanes = if one.is_begun then numbers_of(&s, one.constant) else [],
+    ) else { break }
+    wrap(at += 1)
+  }
+  return all
+}
+
+// The numbers of the constant [at].
+positional fn numbers_of(s: &Subjects.Subject, at: u32) -> [Interfaces.Lane] {
+  let own = s.m.constants.get(at) else { return [] }
+  let values = own.numbers.of(s.m.numbers.used()) else []
+  let all: &[Interfaces.Lane] = s.kept.zeros(length(values))
+  for k in 0..length(all) {
+    let bits = (values[k] else break).bits()
+    all[k] = Interfaces.Lane(low = wrap(bits), high = wrap(bits >> 64))
+  }
+  return all
+}
+
+// ---- Functions
+
+// Whether others call [one] itself, and no instance of it.
+positional fn is_shown(one: Modules.Function) -> bool {
+  return one.marks & .exported != .none
+      and one.marks & .imported == .none
+      and one.whole == nowhere
+      and one.first == nowhere
+      and one.role != .tick
+      and one.role != .script
+      and one.role != .test
+}
+
+// The functions by their ordinals: the `tick` first, where the module has one or scripts that go on behind it.
+positional fn functions(s: &Subjects.Subject, f: &Face) {
+  let has_tick = s.m.scripts.count > 0 or any(for one in s.m.functions.used() { one.role == .tick })
+  let ticks: u32 = if has_tick then 1 else 0
+  let count = count(for one in s.m.functions.used() where is_shown(one))
+  let all: &[Interfaces.Function] = s.kept.zeros(sat(count + ticks))
+  if ticks > 0 { if let first = &all[0] { ticking(&s, &f, &first) } }
+  var at = ticks
+  for one in s.m.functions.used() {
+    if not is_shown(one) { continue }
+    let row = &all[at] else { break }
+    function(&s, &f, one, &row)
+    wrap(at += 1)
+  }
+  f.it.functions = all
+}
+
+// The `tick`, which a world hands two addresses. What lies there is not said.
+positional fn ticking(s: &Subjects.Subject, f: &Face, to: &Interfaces.Function) {
+  let address = s.plain(.ptr)
+  let takes: &[u32] = s.kept.zeros(2)
+  for k in 0..length(takes) { takes[k] = type(&s, &f, address) }
+  to.name = "tick"
+  to.signature = "fn(ptr,ptr)->()"
+  to.takes = takes
+  to.gives = type(&s, &f, 0)
+  to.effect = u8(Pir.Effect.sim)
+  to.keeping = Interfaces.keeps_all
+}
+
+positional fn function(s: &Subjects.Subject, f: &Face, of: Modules.Function, to: &Interfaces.Function) {
+  let params = of.params.each(s.m.params.used())
+  let takes: &[u32] = s.kept.zeros(length(params))
+  let names: &[[u8]] = s.kept.zeros(if of.marks & .positional != .none then 0 else length(params))
+  for k in 0..min(length(takes), length(params)) { takes[k] = type(&s, &f, params[k].type) }
+  for k in 0..min(length(names), length(params)) { names[k] = s.text(params[k].name) }
+  to.name = s.text(of.name)
+  // One that leaves types open has other numbers for each caller.
+  to.signature = if of.opens != 0 then "fn()->()" else signature(&s, of, params)
+  to.takes = takes
+  to.gives = type(&s, &f, of.gives)
+  to.effect = u8(of.effect)
+  to.positional = of.marks & .positional != .none
+  to.extra = of.marks & .extra != .none
+  to.names = names
+  to.outside = ""
+  to.keeping = Interfaces.keeps_all
+  to.asker = of.asker
+}
+
+// The scripts that other worlds ask for. They are no functions, so nothing says how they are called.
+positional fn scripts(s: &Subjects.Subject, f: &Face) -> [Interfaces.Function] {
+  let all: &[Interfaces.Function] = s.kept.zeros(count(for one in s.m.scripts.used() where is_asked(&s, one)))
+  var at: u32 = 0
+  for one in s.m.scripts.used() {
+    if not is_asked(&s, one) { continue }
+    let of = s.m.functions.get(one.function) else { continue }
+    let params = of.params.each(s.m.params.used())
+    let takes: &[u32] = s.kept.zeros(length(params))
+    let names: &[[u8]] = s.kept.zeros(length(params))
+    for k in 0..min(length(takes), length(params)) { takes[k] = type(&s, &f, params[k].type) }
+    for k in 0..min(length(names), length(params)) { names[k] = s.text(params[k].name) }
+    let to = &all[at] else { break }
+    to.name = s.text(one.name)
+    to.signature = "fn()->()"
+    to.takes = takes
+    to.gives = type(&s, &f, of.gives)
+    to.effect = u8(Pir.Effect.sim)
+    to.names = names
+    to.keeping = Interfaces.keeps_all
+    to.asker = of.asker
+    wrap(at += 1)
+  }
+  return all
+}
+
+positional fn is_asked(s: &Subjects.Subject, one: Modules.Script) -> bool {
+  return (s.m.functions.get(one.function) else Modules.Function()).marks & .exported != .none
+}
+
+// How the function is called, as `fn(u32,i64)->u32`: with each number of a parameter and of the result on its own.
+positional fn signature(s: &Subjects.Subject, of: Modules.Function, params: [Modules.Param]) -> [u8] {
+  let line = stack(Lists.List(u8))
+  s.kept.push_all(&line, "fn(")
+  var before: [u8] = ""
+  for param in params { before = words(&s, &line, param.type, before) }
+  s.kept.push_all(&line, ")->")
+  if words(&s, &line, of.gives, "") == "" { s.kept.push_all(&line, "()") }
+  return line.used()
+}
+
+// Writes what each number of [type] is handed over as behind [before], and returns what stands before the next one.
+positional fn words(s: &Subjects.Subject, line: &Lists.List(u8), type: u32, before: [u8]) -> [u8] {
+  let row = s.row(type)
+  if row.is.form == .behaviour { return before }
+  // Fractions that may be missing are written as one number, and nobody outside calls such a function.
+  let inner = s.row(row.is.of).is
+  let is_loose = row.is.form == .maybe and inner.form == .plain and inner.kind == .float32
+  if is_loose or not crosses(&s, type) {
+    s.kept.push_all(&line, before)
+    s.kept.push_all(&line, "i32")
+    return ","
+  }
+  let table = &s.desk.types[0] else { return before }
+  let all = table.atoms(type)
+  for nth in 0..length(all) {
+    let own = s.row(all[nth] else 0).is
+    for lane in 0..max(own.lanes, 1) {
+      s.kept.push_all(&line, if nth == 0 and lane == 0 then before else ",")
+      s.kept.push_all(&line, word_of(own.kind))
+    }
+  }
+  return if length(all) == 0 then before else ","
+}
+
+// Whether a value of [type] can be handed over by its numbers. One that cannot counts as an `i32` there.
+positional fn crosses(s: &Subjects.Subject, type: u32) -> bool { return nested_crosses(&s, type) else false }
+
+positional fn nested_crosses(s: &Subjects.Subject, type: u32) -> bool depth Desks.most_nested bound greatest(u32) {
+  let row = s.row(type)
+  if row.is.form == .plain { return row.is.kind != .float16 }
+  if row.is.form == .record {
+    return row.traits & .in_place == .none and not any(for one in s.listed(row.is.parts) { not crosses(&s, one.type) })
+  }
+  if row.is.form == .maybe { return crosses(&s, row.is.of) }
+  return row.is.form == .none
+      or row.is.form == .special
+      or row.is.form == .choice
+      or row.is.form == .view
+      or row.is.form == .reference
+}
+
+// The whole numbers whose bits a number of [kind] is handed over as.
+positional fn word_of(kind: Kinds.Kind) -> [u8] {
+  if kind.is_fixed() { return if kind == .fixed32 then "i32" else "i64" }
+  return if kind.bytes() == 32 then "u64,u64,u64,u64" else if kind.bytes() == 16 then "u64,u64" else kind.name()
+}
+
+// ---- Exported types
+
+// The exported types, in the order of their names.
+positional fn exported(s: &Subjects.Subject, f: &Face) -> [u32] {
+  let all: &[u32] = s.kept.zeros(count(for one in s.m.declared.used() where one.is_exported))
+  var last: [u8] = ""
+  for k in 0..length(all) {
+    var next: u32 = 0
+    var best: [u8] = ""
+    for one in s.m.declared.used() {
+      let name = s.text(one.name)
+      if one.is_exported and Views.is_less(a = last, b = name) and (best == "" or Views.is_less(a = name, b = best)) {
+        next = one.type
+        best = name
+      }
+    }
+    last = best
+    all[k] = type(&s, &f, next)
+  }
+  return all
+}
+
+// ---- Types
+
+// Where the row [at] of the table stands in the interface.
+positional fn place(f: &Face, at: u32) -> u32? {
+  let all = f.numbers.used()
+  return first_position(for it in all where it == at)
+}
+
+positional fn put(s: &Subjects.Subject, f: &Face, made: Interfaces.Type, at: u32) -> u32 {
+  s.kept.push(&f.numbers, at)
+  return s.kept.put(&f.types, made)
+}
+
+// Whether the type [of] is a reference to what only this module can name, of which others see an address.
+positional fn is_address(s: &Subjects.Subject, of: u32) -> bool {
+  let is = s.row(of).is
+  return is.form == .reference
+      and is.marks & .one == .none
+      and any(for one in s.m.declared.used() { one.type == is.of and not one.is_exported })
+}
+
+// The place of the type [of], which is entered here if it is new.
+positional fn type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 { return nested_type(&s, &f, of) else 0 }
+
+positional fn nested_type(s: &Subjects.Subject, f: &Face, of: u32) -> u32 depth Desks.most_nested bound greatest(u32) {
+  if let known = place(&f, of) { return known }
+  let row = s.row(of)
+  let made = stack(Interfaces.Type)
+  if row.is.form == .measure or (row.is.form == .open and row.is.marks & .number != .none) {
+    made.count = row.is.count
+    made.given = amounts(&s, &f, of)
+    if row.is.form == .open {
+      made.form = .amount
+      made.name = s.text(row.is.name)
+      made.low = s.text(row.is.low)[0..4] else ""
+      made.high = s.text(row.is.high)[0..4] else ""
+    } else {
+      made.form = .measure
+      made.kind = if row.is.by == 0 then 0 else row.is.lanes
+    }
+    return put(&s, &f, made, of)
+  }
+  if row.is.form == .plain or row.is.form == .array or row.is.form == .view { made.given = amounts(&s, &f, of) }
+  if row.is.form == .reference and row.is.of == s.m.state and s.m.state != 0 and not s.m.is_raw {
+    made.form = .owner
+    made.name = f.it.module
+    return put(&s, &f, made, of)
+  }
+  if is_address(&s, of) { return type(&s, &f, s.plain(.ptr)) }
+  if row.is.form == .none or row.is.form == .special {
+    made.form = .special
+    made.name = if row.is.form == .none then "nothing" else s.text(row.is.name)
+  } else if row.is.form == .plain {
+    made.form = if row.is.low == 0 then .number else .ranged
+    made.kind = u8(row.is.kind)
+    made.count = row.is.lanes
+    if row.is.marks & .secret != .none { made.marks = made.marks | Interfaces.is_secret }
+    if row.is.marks & .follows != .none {
+      made.marks = made.marks | Interfaces.follows
+      made.of = type(&s, &f, row.is.of)
+    }
+    if row.is.low != 0 {
+      made.low = s.text(row.is.low)[0..row.is.kind.bytes()] else ""
+      made.high = s.text(row.is.high)[0..row.is.kind.bytes()] else ""
+    }
+  } else if row.is.form == .record and row.is.given != 0 {
+    var bare = row.is
+    bare.given = 0
+    made.form = .given
+    made.of = type(&s, &f, s.typed(bare))
+    made.given = given(&s, &f, row.is.given)
+  } else if row.is.form == .population or (row.is.form == .record and row.is.marks & .names != .none) {
+    made.form = if row.is.form == .population then .population else .member
+    made.home = if s.text(row.is.home) == "" then f.it.module else s.text(row.is.home)
+    made.name = s.text(row.is.name)
+    made.count = row.is.count
+    if row.is.form == .population { made.of = type(&s, &f, row.is.of) }
+  } else if row.is.form == .record {
+    made.home = if s.text(row.is.home) == "" then f.it.module else s.text(row.is.home)
+    made.name = s.text(row.is.name)
+    made.members = members(&s, &f, row.is.parts)
+    made.gone = names(&s, row.is.retired)
+    made.form = if row.is.marks & .asks != .none then .asking
+        else if any(for one in made.members where one.begins != 0 or one.bits != 0) then .begun
+        else .record
+    if row.is.marks & .positional == .positional { made.marks = Interfaces.by_order }
+  } else if row.is.form == .choice {
+    made.form = .named
+    let home = s.text(row.is.home)
+    let is_optional = row.is.marks & .optional == .optional
+    made.home = if is_optional then "" else if home == "" then f.it.module else home
+    made.name = s.text(row.is.name)
+    made.kind = u8(row.is.kind)
+    made.marks = if row.is.marks & .set == .set then Interfaces.is_set
+        else if row.is.marks & .numbered == .numbered then Interfaces.is_numbered
+        else if row.is.marks & .optional == .optional then Interfaces.is_optional
+        else if row.traits & .holds == .holds then Interfaces.holds_values
+        else 0
+    made.called = s.text(row.is.called)
+    made.variants = variants(&s, &f, row.is.parts)
+    made.retired = variants(&s, &f, row.is.retired)
+  } else if row.is.form == .owner {
+    made.form = .owner
+    made.name = s.text(row.is.name)
+  } else if row.is.form == .maybe {
+    made.form = .optional
+    made.of = type(&s, &f, row.is.of)
+  } else if row.is.form == .view or row.is.form == .reference or row.is.form == .array {
+    made.of = type(&s, &f, row.is.of)
+    // A population is no struct, and what leads to one is marked like what only reads something where it lies.
+    let is_crowd = row.is.form == .reference and s.row(row.is.of).is.form == .population
+    let is_read = row.is.form == .reference and (row.is.marks & .one != .none or is_crowd)
+    made.form = if row.is.form == .view or is_read then .view else if row.is.form == .array then .array else .reference
+    made.count = if is_read then 1 else row.is.count
+    if is_read {
+      made.marks = Interfaces.is_one | (if row.is.marks & .one == .none then Interfaces.is_written else 0)
+    } else if row.is.form == .view {
+      let writes = if row.is.marks & .writes != .none then Interfaces.is_written else 0
+      made.marks = writes | (if row.is.marks & .one != .none then Interfaces.is_one else 0)
+    }
+  } else if row.is.form == .table {
+    made.form = .table
+    made.of = type(&s, &f, row.is.of)
+    made.count = row.is.count
+    made.given = given(&s, &f, row.is.given)
+  } else if row.is.form == .behaviour or row.is.form == .entry {
+    made.form = if row.is.form == .entry then .entry else .behaviour
+    made.members = members(&s, &f, row.is.parts)
+    made.of = type(&s, &f, row.is.of)
+  } else if row.is.form == .open {
+    let is_zeroed = row.is.marks & .zeroed != .none
+    let is_compared = row.is.marks & .compared != .none
+    // What has an order of its own holds no view, so that its values can be compared too.
+    made.form = if row.is.marks & .data != .none then .data
+        else if row.is.marks & .ranked != .none then (if is_zeroed then .zeroed_and_ranked else .ranked)
+        else if is_zeroed and is_compared then .zeroed_and_compared
+        else if is_zeroed then .zeroed
+        else if is_compared then .compared
+        else .open
+    made.count = row.is.count
+    made.name = s.text(row.is.name)
+  } else {
+    s.stop(s.node, "a type that no interface has")
+  }
+  return put(&s, &f, made, of)
+}
+
+// The numbers left open by which the type [of] goes. The end of a range that is known stands there as that number.
+positional fn amounts(s: &Subjects.Subject, f: &Face, of: u32) -> [u32] {
+  let these = s.types_in(s.row(of).is.by)
+  let all: &[u32] = s.kept.zeros(length(these))
+  for k in 0..min(length(all), length(these)) {
+    let limits = s.limits(of)
+    let end = clamp((if k == 0 then limits.low else limits.high).near(), 0, greatest(u32))
+    let number = if these[k] != 0 then these[k] else {
+      let word = s.limit(Edges.of(end))
+      s.typed(Types.Type(form = .measure, count = u32(end), low = word, high = word))
+    }
+    all[k] = type(&s, &f, number)
+  }
+  return all
+}
+
+positional fn given(s: &Subjects.Subject, f: &Face, run: u32) -> [u32] {
+  let these = s.types_in(run)
+  let all: &[u32] = s.kept.zeros(length(these))
+  for k in 0..min(length(all), length(these)) { all[k] = type(&s, &f, these[k]) }
+  return all
+}
+
+// The names that the run [run] lists.
+positional fn names(s: &Subjects.Subject, run: u32) -> [[u8]] {
+  let all = s.types_in(run)
+  let texts: &[[u8]] = s.kept.zeros(length(all))
+  for k in 0..min(length(texts), length(all)) { texts[k] = s.text(all[k]) }
+  return texts
+}
+
+// The values of the run [start], which has 32 bytes for each lane. An interface has 16.
+positional fn lanes(s: &Subjects.Subject, start: u32) -> [Interfaces.Lane] {
+  if start == 0 { return [] }
+  let bytes = s.text(start)
+  let all: &[Interfaces.Lane] = s.kept.zeros(length(bytes) / 32)
+  for nth in 0..length(all) {
+    let one = bytes[32 * nth..32 * nth + 16] else { break }
+    all[nth] = Interfaces.Lane(low = load(u64, one[0..8]), high = load(u64, one[8..16]))
+  }
+  return all
+}
+
+positional fn variants(s: &Subjects.Subject, f: &Face, run: u32) -> [Interfaces.Variant] {
+  let parts = s.listed(run)
+  let all: &[Interfaces.Variant] = s.kept.zeros(length(parts))
+  for k in 0..min(length(all), length(parts)) {
+    let one = parts[k]
+    let number = Types.number_of(.i256, s.text(one.number)).near()
+    all[k] = Interfaces.Variant(
+      name = s.text(one.name),
+      number = wrap(u64(number)),
+      was = names(&s, one.was),
+      bare = names(&s, one.bare),
+      type = if one.type == 0 then 0 else wrap(type(&s, &f, one.type) + 1),
+      begins = one.begins != 0,
+      lanes = lanes(&s, one.start),
+      called = s.text(one.called),
+    )
+  }
+  return all
+}
+
+// What an interface says in front of the start values of [part]: 0 where there are none, 2 where each element of an
+// array has its own, and 1 for all else.
+positional fn begins(s: &Subjects.Subject, part: Types.Part) -> u32 {
+  if part.start == 0 { return 0 }
+  var at = s.row(part.type).is
+  if at.form != .array { return 1 }
+  var element = at.of
+  while at.form == .array bound Desks.most_nested {
+    element = at.of
+    at = s.row(element).is
+  }
+  let table = &s.desk.types[0] else { return 1 }
+  var lanes: u64 = 0
+  for atom in table.atoms(element) { sat(lanes += u64(max(s.row(atom).is.lanes, 1))) }
+  return if length(s.text(part.start)) > sat(32 * lanes) then 2 else 1
+}
+
+positional fn members(s: &Subjects.Subject, f: &Face, run: u32) -> [Interfaces.Member] {
+  let parts = s.listed(run)
+  let all: &[Interfaces.Member] = s.kept.zeros(length(parts))
+  for k in 0..min(length(all), length(parts)) {
+    let one = parts[k]
+    all[k] = Interfaces.Member(
+      name = s.text(one.name),
+      type = type(&s, &f, one.type),
+      was = names(&s, one.was),
+      begins = begins(&s, one),
+      lanes = lanes(&s, one.start),
+      called = s.text(one.called),
+      by = if one.by == 0 then 0 else wrap(type(&s, &f, one.by) + 1),
+      bits = if one.bits == 0 then 0 else wrap(type(&s, &f, one.bits) + 1),
+    )
+  }
+  return all
+}

@@ -4,6 +4,7 @@
 module Backend
 import Arenas
 import Chips
+import Crossroads
 import Edited
 import Emitted
 import Emitter
@@ -27,6 +28,7 @@ export struct Target {
   executable: bool          /// Whether it is a program, which calls the functions of the system by itself.
   platform: Pir.Convention  /// The convention of the system.
   upper: bool               /// Whether the processor has what the upper target has.
+  ways: Crossroads.Asked = .usual  /// What `Linker` puts in the key of its cache: no code hangs on it here.
 }
 
 /// Where functions are made, one after the other: each takes the place of the one before.

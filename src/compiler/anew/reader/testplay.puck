@@ -57,9 +57,10 @@ export positional fn takes_state(c: &Writing.Writer, t: &Tick, own: u32) {
     d.assign(c.ticks, d.pure(Core.Step(op = .wrap, type = long), stack([d.add(tick, d.number(long, 1), long)])))
   }
   if t.type != 0 and own == nowhere { t.is_right = false }
-  if length(t.given) >= 2 {
-    t.given[0] = own
-    t.given[1] = tick
+  let given = t.given
+  if length(given) >= 2 {
+    given[0] = own
+    given[1] = tick
   }
 }
 

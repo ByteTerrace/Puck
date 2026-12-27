@@ -1,0 +1,1036 @@
+/// Cards: a stage of a module of PIR (`spec/pir.md` §6) becomes SPIR-V. Every call is laid in place, since drivers
+/// have lost devices over calls, so that one function is left.
+///
+/// The steps are taken in the order of the text, and a region or a call is what is open meanwhile: nothing here calls
+/// itself, however deep a shader goes.
+module Cards
+import Arenas
+import Kinds
+import Lists
+import Memory
+import Pir
+import PirText
+import CardCode
+import CardRules
+import CardSteps
+import CardWords
+import CardSpirv
+import Steps
+import Texts
+import CardWgsl
+
+// A function whose code is being laid in place, and where its caller goes on.
+struct Frame {
+  function: Pir.Function
+  values: u32                    // where the numbers of its values begin in [Work.values]
+  step: u32                      // the call, in the caller, or the step that a function of ShaderMath does
+  lane: u32                      // for such a step the lane that is worked on, else `nowhere`
+  parts: u32x4                   // and those that are done
+}
+
+// A branch or a loop whose region is being laid.
+positional struct Open {
+  step: u32
+  merge: u32
+  other: u32                     // the block for [Pir.Step.other], or the one that ends each turn of a loop
+  before: u32                    // the block before it
+  phis: u32 = 0                  // for a loop where its phis begin
+  first_end: u32 = 0             // the block in which the first region ended
+  first_yield: u32 = 0           // the step that ended the first region
+}
+
+struct Work {
+  graph: CardCode.Graph
+  body: Pir.Body                 // the function whose steps are taken
+  function: Pir.Function
+  base: u32                      // where its values begin in [values]
+  values: Lists.List(u32)        // what each value of each open function is in the graph
+  frames: Lists.List(Frame)
+  opens: Lists.List(Open)
+  outside: CardWords.Outside   // what the stage takes and gives
+  at: u32                        // the step that is taken
+  math: u32                      // how many calls are open where one of ShaderMath began, that one too, or 0
+  is_text: bool                  // whether the graph becomes WGSL
+}
+
+// Whether shaders have numbers of [type].
+positional fn on_card(type: Pir.Type) -> bool {
+  let bits = CardCode.width(type)
+  return type.kind == .bool or bits == 32 or bits == 64 or (bits == 128 and type.lanes == 1)
+}
+
+// Says that the code lacks something that every function has which the verifier passed. A shader that went on without
+// it would give other numbers.
+positional fn lose(w: &Work) { w.graph.refuse("is not put together as its steps say. That is a fault of puckc.") }
+
+// ---- the values of the function
+
+positional fn bind(w: &Work, value: u32, to: u32) {
+  if not w.values.set(index = wrap(w.base + value), item = to) { w.lose() }
+}
+
+positional fn bound_to(w: &Work, value: u32) -> u32 {
+  let there = w.values.used()[u64(w.base) + value] else CardCode.nowhere
+  if there == CardCode.nowhere { w.lose() }
+  return there
+}
+
+// The value of the function that operand [k] of [step] is.
+positional fn operand(w: &Work, step: Pir.Step, k: u32) -> u32 {
+  return w.body.reads(step)[k] else Pir.nowhere
+}
+
+// What operand [k] of [step] is in the graph.
+positional fn read(w: &Work, step: Pir.Step, k: u32) -> u32 { return w.bound_to(w.operand(step, k)) }
+
+// The first four operands of [step].
+positional fn arguments(w: &Work, step: Pir.Step) -> u32x4 {
+  var all = u32x4(0)
+  for k in 0..min(step.operands.count, 4) { all = CardCode.with_nth(all, k, w.read(step, k)) }
+  return all
+}
+
+// The type of the value [v].
+positional fn type_of(w: &Work, v: u32) -> Pir.Type {
+  let value = w.body.values[v] else { return CardCode.bool_type }
+  return value.type
+}
+
+positional fn operand_type(w: &Work, step: Pir.Step, k: u32) -> Pir.Type { return w.type_of(w.operand(step, k)) }
+positional fn result_type(w: &Work, step: Pir.Step, k: u32) -> Pir.Type {
+  return w.type_of(wrap(step.results.at + k))
+}
+
+positional fn show(w: &Work, m: &Pir.Module, function: Pir.Function) {
+  w.function = function
+  if not m.show(function = function, to = &w.body) { w.graph.supply.mark_short() }
+}
+
+// ---- steps
+
+// Number [k] of those that [step] holds.
+positional fn literal(w: &Work, step: Pir.Step, k: u32) -> u128 {
+  let there = step.extra.get(w.body.numbers, k) else {
+    w.lose()
+    return 0
+  }
+  return there
+}
+
+// The number of the kind [kind] with the low bits [bits].
+positional fn signed(bits: u128, kind: Kinds.Kind) -> i128 {
+  let small: i32 = wrap(bits)
+  let long: i64 = wrap(bits)
+  let low: u64 = wrap(bits)
+  return if kind == .i32 then small else if kind == .i64 then long else low
+}
+
+// The divisor [b], held to the side of zero on which the step [Pir.Op.prove] that gives it says that it lies, so that
+// CardRules can see it.
+positional fn divisor(w: &Work, step: Pir.Step, b: u32) -> u32 {
+  let g = &w.graph
+  let type = g.type_of(b)
+  if g.value(b).constant { return b }
+  let value = w.body.values[w.operand(step, 1)] else { return b }
+  if let proof = w.body.steps[value.step] {
+    if proof.op == .prove {
+      if signed(w.literal(proof, 0), type.kind) > 0 {
+        return g.larger(b, g.every(type, 1))
+      }
+      if signed(w.literal(proof, 1), type.kind) < -1 {
+        return g.smaller(b, g.every(type, greatest(u64) - 1))
+      }
+    }
+  }
+  g.refuse("divides by a number that is not proved to lie above 0 or below -1, as shaders need it. Prove it.")
+  return b
+}
+
+// What the step gives that does [step] with an instruction or a few.
+positional fn made(w: &Work, step: Pir.Step) -> u32 {
+  let g = &w.graph
+  let op = step.op
+  let type = w.result_type(step, 0)
+  let from = w.operand_type(step, 0)
+  let own = CardCode.held(type)
+  var all = w.arguments(step)
+  let a = all.x
+  let place: u32 = wrap(step.number)
+  if op == .constant { return w.constant(step, type) }
+  if op == .prove { return a }
+  if op == .multiply_wide { return g.product(a, all.y) }
+  if converts(op) { return g.changed(a, from, type, op) }
+  if op == .shade_floor or op == .shade_nearest { return whole(&g, op, type, a) }
+  if op == .extract { return g.part(a, place, type) }
+  if op == .insert {
+    return g.give(type, (.compute, 2, (all.y, a, 0, 0), .composite_insert, place))
+  }
+  if op == .push { return g.give(type, (.load_push, 0, all, .none, w.member(step.member))) }
+  if op == .shown { return g.give(type, (.load_shown, 1, all)) }
+  if op == .computed { return computed(&g, type, a) }
+  if op == .shift_right and CardCode.width(from) == 128 {
+    // The count is 64, so the high word is left.
+    return g.wide(g.part(a, 1, if CardCode.signed(from) then CardCode.i64_type else CardCode.u64_type))
+  }
+  let by_bits = op == .bits_and or op == .bits_or or op == .bits_xor or op == .complement
+  if CardCode.width(from) == 128 and not by_bits {
+    g.refuse("takes a step on 128 bits that shaders do not have.")
+    return a
+  }
+  if op == .count_ones or op == .leading_zeros or op == .trailing_zeros { return g.counted(op, a) }
+  if op == .clamp { return g.smaller(g.larger(a, all.y), all.z) }
+  if step.operands.count == 2 and op != .vector {
+    // One number beside a vector stands for each lane.
+    all.x = g.splat(a, type.lanes)
+    all.y = g.splat(all.y, type.lanes)
+    if step.mode == .saturate { return g.stopped(op, all.x, all.y) }
+    if op == .shift_left or op == .shift_right { all.y = masked(&g, all.y) }
+    if (op == .divide or op == .remainder) and not CardCode.floating(from) { all.y = w.divisor(step, all.y) }
+    if op == .remainder and CardCode.signed(from) {
+      // Both are known not to be negative (PIR11).
+      all = (unsigned(&g, all.x), unsigned(&g, all.y), 0, 0)
+      let left = g.type_of(all.x)
+      return g.bits_as(g.step(left, op, 2, all), type)
+    }
+  }
+  return g.step(own, op, min(step.operands.count, 4), all)
+}
+
+// Whether [op] gives a number in another type.
+positional fn converts(op: Pir.Op) -> bool {
+  return op == .convert or op == .round or op == .floor or op == .narrow or op == .wrap or op == .raw
+}
+
+// The count of a shift, where no more than the bits of the number count.
+positional fn masked(g: &CardCode.Graph, count: u32) -> u32 {
+  let known = g.value(count)
+  if known.constant { return count }
+  return g.both(count, g.every(known.type, max(CardCode.width(known.type), 1) - 1))
+}
+
+// The bits of [v] without a sign.
+positional fn unsigned(g: &CardCode.Graph, v: u32) -> u32 {
+  var type = g.type_of(v)
+  type.kind = if CardCode.width(type) == 64 then .u64 else .u32
+  return g.bits_as(v, type)
+}
+
+// The whole number of [type] below [a] or nearest to it. The conversion has no result for one out of range. NClamp
+// makes
+// the lower end of what is no number, for which WGSL has no such function and no rule. The upper end here is the
+// greatest
+// `float32` that fits.
+positional fn whole(g: &CardCode.Graph, op: Pir.Op, type: Pir.Type, a: u32) -> u32 {
+  let from = g.type_of(a)
+  let has_sign = CardCode.signed(type)
+  let math: CardSpirv.Math = if op == .shade_floor then .floor else .round_even
+  let near = g.give(from, (.math, 1, (a, 0, 0, 0), .none, none, math))
+  let low = g.every(from, if has_sign then 0xCF000000 else 0)
+  let high = g.every(from, if has_sign then 0x4EFFFFFF else 0x4F7FFFFF)
+  let held = g.give(from, (.math, 3, (near, low, high, 0), .none, none, .n_clamp))
+  return g.one(type, if has_sign then .float_to_signed else .float_to_unsigned, held)
+}
+
+positional fn constant(w: &Work, step: Pir.Step, type: Pir.Type) -> u32 {
+  let first = w.literal(step, 0)
+  var bits: u64x4 = (wrap(first), 0, 0, 0)
+  if CardCode.width(type) == 128 { bits.y = wrap(first >> 64) }
+  if type.lanes > 1 { bits.y = wrap(w.literal(step, 1)) }
+  if type.lanes > 2 { bits.z = wrap(w.literal(step, 2)) }
+  if type.lanes > 3 { bits.w = wrap(w.literal(step, 3)) }
+  return w.graph.constant(CardCode.held(type), bits)
+}
+
+// Adds two words and a carry, subtracts with a borrow, or multiplies, and says whether that is past an end of the type.
+positional fn carry(w: &Work, step: Pir.Step) {
+  let g = &w.graph
+  if step.op == .multiply_carry or CardCode.signed(w.operand_type(step, 0)) {
+    w.carry_signed(step)
+    return
+  }
+  let op: Pir.Op = if step.op == .add_carry then .add else .subtract
+  let (a, b) = (w.read(step, 0), w.read(step, 1))
+  let first = g.by(op, a, b)
+  let word = w.operand_type(step, 0)
+  let more = g.pick(w.read(step, 2), g.every(word, 1), g.every(word, 0))
+  let last = g.by(op, first, more)
+  // A sum that is less than what it was added to went past the end, and so did what had less than was taken from it.
+  let past = if op == .add then g.test(.less, first, a) else g.test(.less, a, b)
+  let again = if op == .add then g.test(.less, last, first) else g.test(.less, first, more)
+  w.bind(step.results.at, last)
+  w.bind(wrap(step.results.at + 1), g.either(past, again))
+}
+
+// The same for a product, and for numbers with a sign.
+positional fn carry_signed(w: &Work, step: Pir.Step) {
+  let g = &w.graph
+  let (a, b) = (w.read(step, 0), w.read(step, 1))
+  let word = w.operand_type(step, 0)
+  let none_such = g.every(word, 0)
+  if step.op == .multiply_carry and CardCode.width(word) < 64 {
+    let long = if CardCode.signed(word) then CardCode.i64_type else CardCode.u64_type
+    let all = g.by(.multiply, g.resized(a, long), g.resized(b, long))
+    let low = g.resized(all, word)
+    w.bind(step.results.at, low)
+    w.bind(wrap(step.results.at + 1), g.test(.unequal, all, g.resized(low, long)))
+    return
+  }
+  if step.op == .multiply_carry {
+    let all = g.product(a, b)
+    let low = g.part(all, 0, word)
+    let above = if CardCode.signed(word) then g.down(low, 63) else none_such
+    w.bind(step.results.at, low)
+    w.bind(wrap(step.results.at + 1), g.test(.unequal, g.part(all, 1, word), above))
+    return
+  }
+  let op: Pir.Op = if step.op == .add_carry then .add else .subtract
+  let more = g.pick(w.read(step, 2), g.every(word, 1), none_such)
+  let last = g.by(op, g.by(op, a, b), more)
+  // It left the type if both parts pull the same way and it has the other sign.
+  let turns = g.by(.bits_xor, a, last)
+  let pull = if op == .add then g.by(.bits_xor, b, last) else g.by(.bits_xor, a, b)
+  w.bind(step.results.at, last)
+  w.bind(wrap(step.results.at + 1), g.test(.less, g.both(turns, pull), none_such))
+}
+
+// The number of the member [name] of the push block.
+positional fn member(w: &Work, name: u32) -> u32 {
+  let all = w.outside.members.used()
+  let there = first_position(for it in all where it.name == name) else {
+    w.graph.refuse("reads a member that its push block does not have.")
+    return 0
+  }
+  return there
+}
+
+// Reads a value of [type] behind the word [index] of what compute stages wrote.
+positional fn computed(g: &CardCode.Graph, type: Pir.Type, index: u32) -> u32 {
+  let words: u32 = CardCode.width(type) / 32
+  var parts = u32x4(0)
+  for k in 0..min(type.lanes, 4) {
+    var made: u32 = 0
+    for i in 0..min(words, 2) {
+      let at = g.add(index, g.small(k * words + i))
+      let word = g.give(CardCode.u32_type, (.load_computed, 1, (at, 0, 0, 0)))
+      if words == 1 {
+        made = word
+      } else {
+        let half = g.resized(word, CardCode.u64_type)
+        made = if i == 0 then half else g.either(made, g.up(half, 32))
+      }
+    }
+    parts = CardCode.with_nth(parts, k, g.bits_as(made, type.lane()))
+  }
+  return if type.lanes > 1 then g.gathered(type, parts) else parts.x
+}
+
+// ---- the functions of ShaderMath
+
+/// The name in front of those of ShaderMath where they stand in the module of a shader ([CardTarget]). No module of a
+/// program can have it.
+export const home: [u8] = "ShaderMath'"
+
+// Who does [step]. The text of a page has no quotients of 64 bits.
+positional fn does(w: &Work, step: Pir.Step) -> CardSteps.Does {
+  let from = w.operand_type(step, 0)
+  if step.op == .shift_right and CardCode.width(from) == 128 {
+    // Of a count of 64 the high word is left.
+    let by = w.graph.value(w.read(step, 1))
+    if by.constant and by.bits.x == 64 { return .card }
+  }
+  let is_long = CardCode.width(from) == 64
+  if w.is_text and is_long and (step.op == .divide or step.op == .remainder) { return .math }
+  return CardSteps.does(step, from, w.operand_type(step, 1), w.result_type(step, 0))
+}
+
+// Whether [step] makes the same bits of numbers with a sign and without one. Of a remainder both are known not to be
+// negative (PIR11).
+positional fn is_signless(step: Pir.Step) -> bool {
+  let op = step.op
+  return step.mode != .saturate
+      and (op == .add
+          or op == .subtract
+          or op == .multiply
+          or op == .negate
+          or op == .shift_left
+          or op == .equal
+          or op == .unequal
+          or op == .remainder)
+}
+
+// The function of ShaderMath that does [step], or `none` if there is none by its name.
+positional fn lacking(w: &Work, m: &Pir.Module, step: Pir.Step) -> Pir.Function? {
+  let op = step.op
+  let type = w.result_type(step, 0)
+  var from = w.operand_type(step, 0)
+  let sums = op == .add or op == .subtract
+  // A product with a number of `unit64` has the digits of that behind its point.
+  if op == .multiply and w.operand_type(step, 1).kind == .unit64 { from.kind = .unit64 }
+  // Sums of fixed-point numbers are those of their bits.
+  if sums and CardCode.fixed(from) { from.kind = .i64 }
+  let called = stack(Texts.Writer(to = stack([u8; 64])))
+  var kind = if converts(op) then longer(from.kind) else from.kind
+  for _ in 0..2 {
+    called.clear()
+    CardRules.say(&called, home)
+    CardRules.say(&called, ".")
+    CardRules.say(&called, Steps.word_of(op))
+    if step.mode == .saturate and CardCode.width(from) == 128 { CardRules.say(&called, "_sat") }
+    CardRules.say(&called, "_")
+    CardRules.say(&called, kind.name())
+    if converts(op) {
+      CardRules.say(&called, "_")
+      let to = if CardCode.fixed(from) and type.kind.is_integer() then .i64 else longer(type.kind)
+      CardRules.say(&called, to.name())
+    }
+    let name = called.written() else { return none }
+    if let symbol = m.find(name) {
+      if let found = m.function(symbol) { return found }
+    }
+    if not kind.is_signed() or not is_signless(step) { return none }
+    kind = kind.unsigned_of()
+  }
+  return none
+}
+
+// The kind of 64 bits that holds what [kind] holds, or [kind] itself.
+positional fn longer(kind: Kinds.Kind) -> Kinds.Kind {
+  return if kind == .i32 then .i64 else if kind == .u32 then .u64 else kind
+}
+
+// What the lane of [step] is for which a function of ShaderMath gave [found].
+positional fn finished(w: &Work, step: Pir.Step, found: u32) -> u32 {
+  let g = &w.graph
+  let type = w.result_type(step, 0).lane()
+  if CardCode.floating(type) { return g.scaled(found) }
+  let had = g.type_of(found)
+  if had == CardCode.held(type) { return found }
+  let op: Pir.Op = if CardCode.fixed(type) then .raw else if converts(step.op) then step.op else .wrap
+  return g.changed(found, had, type, op)
+}
+
+// ---- the way through the steps
+
+// The word and the kind of [step] between [first] and [last].
+positional fn about(w: &Work, first: [u8], step: Pir.Step, last: [u8]) -> [u8] {
+  let mode: [u8] = if step.mode == .wrap then ".wrap" else if step.mode == .saturate then ".sat" else ""
+  let kind = w.operand_type(step, 0).kind
+  return w.graph.supply.joined([first, Steps.word_of(step.op), mode, " ", kind.name(), last])
+}
+
+// Takes a step that neither ends a region nor begins one.
+positional fn take(w: &Work, m: &Pir.Module, step: Pir.Step) {
+  let does = w.does(step)
+  if does == .nothing {
+    w.graph.refuse(w.about("takes the step `", step, "`, which shaders do not have."))
+    return
+  }
+  if does == .math {
+    if let function = w.lacking(&m, step) {
+      w.enter_call(&m, function, step, 0, u32x4(0))
+    } else {
+      w.graph.refuse(w.about("takes the step `", step, "`, for which ShaderMath has no function."))
+    }
+    return
+  }
+  if step.op.has_carry() {
+    w.carry(step)
+  } else {
+    w.bind(step.results.at, w.made(step))
+  }
+  wrap(w.at += 1)
+}
+
+// Begins the regions of a branch.
+positional fn open_branch(w: &Work, step: Pir.Step) {
+  let g = &w.graph
+  let condition = w.read(step, 0)
+  let first_block = g.new_block()
+  let other = if step.other != 0 then g.new_block() else CardCode.nowhere
+  let merge = g.new_block()
+  let before = g.current
+  g.meet(merge, CardCode.nowhere, false)
+  g.branch(condition, first_block, if step.other != 0 then other else merge)
+  g.enter(first_block)
+  let first = w.body.steps[u64(w.at) + 1] else { w.lose() return }
+  if first.op == .discard {
+    g.stop(.drop)
+    g.enter(merge)
+    w.at = w.body.after(w.at)
+    return
+  }
+  g.supply.push(&w.opens, Open(w.at, merge, other, before))
+  wrap(w.at += 1)
+}
+
+// Ends a region of a branch at [yielded], and begins its other one or goes on behind it.
+positional fn close_region(w: &Work, yielded: Pir.Step) {
+  let g = &w.graph
+  if w.opens.count == 0 { w.lose() return }
+  let place = w.opens.count - 1
+  var open = w.opens.used()[place] else { w.lose() return }
+  let step = w.body.steps[open.step] else { w.lose() return }
+  let end = g.current
+  g.jump(open.merge)
+  let here = w.at
+  w.at = wrap(here + 1)
+  if step.other != 0 and open.other != CardCode.nowhere {
+    // The first region has ended.
+    g.enter(open.other)
+    open.other = CardCode.nowhere
+    open.first_end = end
+    open.first_yield = here
+    let _ = w.opens.set(index = place, item = open)
+    return
+  }
+  w.opens.truncate(place)
+  let condition = w.read(step, 0)
+  let flat = g.flatten(open.before)
+  if not flat { g.enter(open.merge) }
+  if step.results.count == 0 { return }
+  let first = w.body.steps[open.first_yield] else { w.lose() return }
+  for k in 0..step.results.count {
+    if flat {
+      let (a, b) = (w.read(first, k), w.read(yielded, k))
+      w.bind(wrap(step.results.at + k), if a == b then a else g.pick(condition, a, b))
+      continue
+    }
+    let phi = g.add_phi(CardCode.held(w.result_type(step, k)))
+    g.arrive(phi, 0, w.read(first, k), open.first_end)
+    g.arrive(phi, 1, w.read(yielded, k), end)
+    w.bind(wrap(step.results.at + k), g.phi_value(phi))
+  }
+}
+
+// The drivers are asked to unroll a loop of at most so many turns, which are the most octaves of a noise. Left to
+// themselves, one for an Iris Xe did not, and a picture made of noise took half as long again.
+const most_unrolled = 16
+
+// Begins the region of a loop. Its first block has a phi for the counter and one for each value that it carries.
+positional fn open_loop(w: &Work, step: Pir.Step) {
+  let g = &w.graph
+  let region = w.body.regions[step.region] else { w.lose() return }
+  let before = g.current
+  let head = g.new_block()
+  let body = g.new_block()
+  let last = g.new_block()
+  let merge = g.new_block()
+  g.jump(head)
+  g.enter(head)
+  g.meet(merge, last, step.number <= most_unrolled)
+  g.jump(body)
+  let counter = g.add_phi(CardCode.u32_type)
+  g.arrive(counter, 0, g.small(0), before)
+  let skip: u32 = if step.traits & .indexed != .none then 1 else 0
+  if skip == 1 { w.bind(region.params.at, g.phi_value(counter)) }
+  for k in 0..step.operands.count {
+    let phi = g.add_phi(CardCode.held(w.operand_type(step, k)))
+    g.arrive(phi, 0, w.read(step, k), before)
+    w.bind(wrap(region.params.at + skip + k), g.phi_value(phi))
+  }
+  g.enter(body)
+  g.supply.push(&w.opens, Open(w.at, merge, last, before, counter))
+  wrap(w.at += 1)
+}
+
+// Ends a turn of a loop at [next], and goes on behind the loop.
+positional fn close_loop(w: &Work, next: Pir.Step) {
+  let g = &w.graph
+  let open = w.opens.pop() else { w.lose() return }
+  let step = w.body.steps[open.step] else { w.lose() return }
+  let last = open.other
+  g.jump(last)
+  g.enter(last)
+  // The counter after 2^32 turns is 0 again. No bound of 32 bits says that number, so such a loop asks for that 0.
+  let all = step.number > greatest(u32)
+  let limit = g.small(if all then 0 else u32(clamp(step.number, 0, greatest(u32))))
+  let count = g.phi_value(open.phis)
+  let more = g.add(count, g.small(1))
+  var goes = g.test(if all then .unequal else .less, more, limit)
+  if next.traits & .optional != .none and next.operands.count > 0 {
+    goes = g.both(goes, w.read(next, next.operands.count - 1))
+  }
+  let head = g.blocks.used()[open.before] else { w.lose() return }
+  g.branch(goes, head.to, open.merge)
+  g.arrive(open.phis, 1, more, last)
+  for k in 0..step.operands.count {
+    let value = w.read(next, k)
+    g.arrive(wrap(open.phis + 1 + k), 1, value, last)
+    if k < step.results.count { w.bind(wrap(step.results.at + k), value) }
+  }
+  g.enter(open.merge)
+  wrap(w.at += 1)
+}
+
+// Lays [callee] in the place of [step]: a call, or for [lane] other than `nowhere` a step that [callee] does for that
+// lane, where [parts] are those that are done.
+positional fn enter_call(w: &Work, m: &Pir.Module, callee: Pir.Function, step: Pir.Step, lane: u32, parts: u32x4) {
+  let g = &w.graph
+  let of_many = lane != CardCode.nowhere and w.result_type(step, 0).lanes > 1
+  let caller = w.values.count
+  for k in 0..step.operands.count {
+    // The arguments become the first values of the callee, which are its parameters.
+    let value = w.read(step, k)
+    g.supply.push(&w.values, if of_many then g.lane(value, lane) else value)
+  }
+  let frame = Frame(function = w.function, values = w.base, step = w.at, lane = lane, parts = parts)
+  g.supply.push(&w.frames, frame)
+  if lane != CardCode.nowhere and w.math == 0 { w.math = w.frames.count }
+  w.begin(&m, callee, caller)
+  if lane == CardCode.nowhere { return }
+  for k in 0..callee.params.count { w.bind(k, g.resized(w.bound_to(k), w.type_of(k))) }
+}
+
+// Goes on at the first step of [function], whose values stand from [base] on. Those that stand there are its
+// parameters.
+positional fn begin(w: &Work, m: &Pir.Module, function: Pir.Function, base: u32) {
+  w.show(&m, function)
+  for _ in u64(sat(w.values.count - base))..length(w.body.values) bound greatest(u32) {
+    w.graph.supply.push(&w.values, CardCode.nowhere)
+  }
+  w.base = base
+  w.at = 0
+}
+
+// Goes on behind the call of the function that ends at [left]. Its values are still there while they are handed over.
+positional fn leave_call(w: &Work, m: &Pir.Module, left: Pir.Step) {
+  let frame = w.frames.pop() else { w.lose() return }
+  if w.frames.count < w.math { w.math = 0 }
+  let from = w.base
+  let results = w.body.reads(left)
+  let callee = w.function
+  w.show(&m, frame.function)
+  w.base = frame.values
+  w.at = frame.step
+  let step = w.body.steps[frame.step] else { w.lose() return }
+  for k in 0..step.results.count {
+    let own = results[k] else { w.lose() return }
+    var value = w.values.used()[u64(from) + own] else CardCode.nowhere
+    if value == CardCode.nowhere { w.lose() return }
+    if frame.lane != CardCode.nowhere {
+      let type = w.result_type(step, 0)
+      value = w.finished(step, value)
+      if type.lanes > 1 {
+        let parts = CardCode.with_nth(frame.parts, frame.lane, value)
+        if frame.lane + 1 < type.lanes {
+          w.values.truncate(from)
+          w.enter_call(&m, callee, step, frame.lane + 1, parts)
+          return
+        }
+        value = w.graph.gathered(type, parts)
+      }
+    }
+    w.bind(wrap(step.results.at + k), value)
+  }
+  w.values.truncate(from)
+  w.at = wrap(frame.step + 1)
+}
+
+// Whether shaders have the types of all that [step] gives.
+positional fn are_on_card(w: &Work, step: Pir.Step) -> bool {
+  for k in 0..step.results.count {
+    if not on_card(w.result_type(step, k)) {
+      w.graph.refuse("gives a value of a type that shaders do not have.")
+      return false
+    }
+  }
+  return true
+}
+
+// Takes the steps of the function that [w] shows until it ends, and returns the last of them, or `none` where shaders
+// cannot do one.
+positional fn take_all(w: &Work, m: &Pir.Module) -> Pir.Step? {
+  for _ in 0..greatest(u32) {
+    if w.graph.supply.short or length(w.graph.refusal) > 0 { break }
+    let step = w.body.steps[w.at] else {
+      w.lose()
+      break
+    }
+    if w.math == 0 { w.graph.mark = step.mark }
+    if not w.are_on_card(step) { break }
+    if step.op == .leave {
+      if w.frames.count == 0 { return step }
+      w.leave_call(&m, step)
+    } else if step.op == .call {
+      let callee = m.function(step.symbol) else {
+        w.graph.refuse("calls a function that is not in the module.")
+        break
+      }
+      w.enter_call(&m, callee, step, CardCode.nowhere, u32x4(0))
+    } else if step.op == .branch {
+      w.open_branch(step)
+    } else if step.op == .loop {
+      w.open_loop(step)
+    } else if step.op == .yield {
+      w.close_region(step)
+    } else if step.op == .next {
+      w.close_loop(step)
+    } else {
+      w.take(&m, step)
+    }
+  }
+  return none
+}
+
+// ---- the stage
+
+positional struct BuiltIn { name: [u8] value: CardSpirv.BuiltIn }
+
+// The values that a stage gets or gives beside those at locations.
+const built_ins: [BuiltIn] = [
+  ("position", .position),
+  ("frag_coord", .frag_coord),
+  ("frag_depth", .frag_depth),
+  ("group_id", .workgroup_id),
+  ("local_id", .local_invocation_id),
+  ("global_id", .global_invocation_id),
+  ("vertex_index", .vertex_index),
+  ("instance_index", .instance_index)
+]
+
+// Holds that a value of [type] can cross from one stage to another or from a push block.
+positional fn crosses(w: &Work, type: Pir.Type) {
+  if type.kind != .i32 and type.kind != .u32 and type.kind != .float32 {
+    w.graph.refuse(
+      "has an input, an output or a member of its push block that is no number of 32 bits. Pass a `u32` instead.",
+    )
+  }
+}
+
+positional fn port(w: &Work, m: &Pir.Module, type: Pir.Type, binding: Pir.Binding) -> CardWords.Port {
+  if binding.numbered { return (type, CardCode.nowhere, binding.number) }
+  let name = Pir.text(of = &m, symbol = binding.name)
+  for k in 0..length(built_ins) { if built_ins[k].name == name { return (type, u32(built_ins[k].value)) } }
+  w.graph.refuse("has an input or an output with a binding that shaders do not have.")
+  return (type, 0)
+}
+
+// Notes what the stage takes and gives, and reads what it takes.
+positional fn take_inputs(w: &Work, m: &Pir.Module, f: Pir.Function) {
+  let g = &w.graph
+  w.outside.stage = f.stage
+  w.outside.local = f.local
+  for p in m.pushes.used() {
+    if f.push == 0 or p.name != f.push { continue }
+    let members = p.members.of(m.members.used()) else { w.lose() return }
+    for i in 0..length(members) {
+      w.crosses(members[i].type)
+      g.supply.push(&w.outside.members, members[i])
+    }
+  }
+  for k in 0..f.params.count {
+    let value = w.body.values[k] else { w.lose() return }
+    let param = w.body.params[k] else { w.lose() return }
+    w.crosses(value.type)
+    let input = w.port(&m, value.type, param.binding)
+    g.supply.push(&w.outside.inputs, input)
+    w.bind(k, g.give(value.type, (.load_input, 0, u32x4(0), .none, k)))
+  }
+  if f.stage == .compute { return }
+  for k in 0..f.gives.count {
+    let outcome = f.gives.get(m.outcomes.used(), k) else { w.lose() return }
+    w.crosses(outcome.type)
+    let output = w.port(&m, outcome.type, outcome.binding)
+    g.supply.push(&w.outside.outputs, output)
+  }
+}
+
+// Begins a compute stage: all that it does stands behind the question whether there is an element of its number, since
+// the last group can reach beyond them. Returns the block behind all, and that number.
+positional fn begin_elements(w: &Work, m: &Pir.Module, f: Pir.Function) -> u32x2 {
+  let g = &w.graph
+  var index = CardCode.nowhere
+  let inputs = w.outside.inputs.used()
+  for i in 0..length(inputs) {
+    if inputs[i].built_in == u32(CardSpirv.BuiltIn.global_invocation_id) {
+      index = g.part(w.bound_to(u32(i)), 0, CardCode.u32_type)
+    }
+  }
+  let outcome = m.outcomes.used()[f.gives.at] else {
+    w.lose()
+    return (0, 0)
+  }
+  if index == CardCode.nowhere {
+    g.refuse("gives an element for each number, and does not take that by `@global_id`.")
+    return (0, 0)
+  }
+  let body = g.new_block()
+  let end = g.new_block()
+  let there = g.test(.less, index, g.small(outcome.binding.number))
+  g.meet(end, CardCode.nowhere, false)
+  g.branch(there, body, end)
+  g.enter(body)
+  return (end, index)
+}
+
+// Writes the element [result] of the number [index] where the member `work` of the push block says that they begin.
+positional fn store_element(w: &Work, m: &Pir.Module, result: u32, index: u32) {
+  let g = &w.graph
+  let type = g.type_of(result)
+  let lanes: u32 = min(type.lanes, 4)
+  let name = m.find("work") else CardCode.nowhere
+  let own = w.member(name)
+  let start = g.give(CardCode.u32_type, (.load_push, 0, u32x4(0), .none, own))
+  let words: u32 = if CardCode.width(type) == 64 then 2 else 1
+  let first = g.add(start, g.by(.multiply, index, g.small(lanes * words)))
+  for k in 0..lanes * words {
+    let bits = unsigned(&g, g.lane(result, k / words))
+    let half = if k % words == 1 then g.down(bits, 32) else bits
+    let word = g.resized(half, CardCode.u32_type)
+    g.add_node((.store_word, 2, (g.add(first, g.small(k)), word, 0, 0)))
+  }
+}
+
+// Says why there is no shader for the function [name]: at the step that was met last, if it gives a value.
+positional fn tell(told: &Texts.Writer, w: &Work, name: [u8], code: [u8], why: [u8]) {
+  CardRules.say(&told, code)
+  CardRules.say(&told, " Function `@")
+  CardRules.say(&told, name)
+  CardRules.say(&told, "`")
+  if let step = w.body.steps[w.at] {
+    if step.results.count > 0 {
+      if let value = w.body.values[step.results.at] {
+        if let own = value.name.of(w.body.names) {
+          CardRules.say(&told, ", where it gives `%")
+          CardRules.say(&told, own)
+          CardRules.say(&told, "`,")
+        }
+      }
+    }
+  }
+  CardRules.say(&told, " ")
+  CardRules.say(&told, why)
+}
+
+// Makes the graph of the stage [f].
+positional fn take_stage(w: &Work, of: &Pir.Module, f: Pir.Function) {
+  let g = &w.graph
+  g.enter(g.new_block())
+  w.begin(&of, f, 0)
+  w.take_inputs(&of, f)
+  let gives_elements = f.stage == .compute and f.gives.count == 1
+  var element = u32x2(0)
+  if gives_elements { element = w.begin_elements(&of, f) }
+  if let last = w.take_all(&of) {
+    if gives_elements {
+      w.store_element(&of, w.read(last, 0), element.y)
+      g.jump(element.x)
+      g.enter(element.x)
+    } else {
+      for k in 0..last.operands.count {
+        g.add_node((.store_output, 1, (w.read(last, k), 0, 0, 0), .none, k))
+      }
+    }
+    g.stop(.leave)
+  }
+  if any(for one in g.blocks.used() { one.exit == .open }) { w.lose() }
+}
+
+// The most bytes of a push block that every device takes.
+const most_push: u32 = 128
+
+/// Where a shader takes what there is not: the [Pir.Step.mark] of the step of the program, or 0 if it is no step.
+export struct Spot { mark: u32 = 0 }
+
+/// Writes the stage [entry] of [of], which the verifier has passed, as the words of a SPIR-V module in room from
+/// [from]. Returns `none` if there is no such stage, if it takes a step that shaders do not have, or if there is no
+/// room. Then [told] says why, with the code of the mistake first, or nothing for want of room, and [at] at which step.
+///
+/// What a shader has no instruction for it takes from the functions of ShaderMath, which have to stand in [of]
+/// ([CardTarget]). Without one that a step needs there is no shader.
+export fn write(of: &Pir.Module, entry: [u8], from: &Memory.Source, told: &Texts.Writer, at: &Spot) -> [u32]? {
+  let w = stack(Work)
+  let f = made_graph(&of, entry, &from, &told, &w, &at) else { return none }
+  let words = CardWords.write(g = &w.graph, outside = &w.outside, from = &from) else { return none }
+  if not CardRules.check(words = words, stage = f.stage, from = &from, told = &told) { return none }
+  return words
+}
+
+/// Writes the stage as [write] does, but as the text of a module of WGSL.
+export fn write_text(of: &Pir.Module, entry: [u8], from: &Memory.Source, told: &Texts.Writer, at: &Spot) -> [u8]? {
+  let w = stack(Work)
+  w.is_text = true
+  let f = made_graph(&of, entry, &from, &told, &w, &at) else { return none }
+  let text = CardWgsl.write(g = &w.graph, outside = &w.outside, from = &from) else { return none }
+  if length(w.graph.refusal) > 0 {
+    at.mark = w.graph.refused
+    // The graph is whole, so no step of PIR is the one that was met last.
+    w.at = greatest(u32)
+    tell(&told, &w, Pir.text(of = &of, symbol = f.name), "PIR11", w.graph.refusal)
+    return none
+  }
+  return text
+}
+
+// Makes the graph of the stage [entry], or says why there is none.
+positional fn made_graph(
+  of: &Pir.Module,
+  entry: [u8],
+  from: &Memory.Source,
+  told: &Texts.Writer,
+  w: &Work,
+  at: &Spot,
+) -> Pir.Function? {
+  let g = &w.graph
+  at.mark = 0
+  let symbol = of.find(entry) else CardCode.nowhere
+  let f = of.function(symbol) else {
+    tell(&told, &w, entry, "PIR11", "is not in the module.")
+    return none
+  }
+  if f.stage == .none {
+    tell(&told, &w, entry, "PIR11", "is no stage of a shader: only a vertex, fragment or compute stage becomes one.")
+    return none
+  }
+  for p in of.pushes.used() {
+    if f.push != 0 and p.name == f.push and p.size > most_push {
+      tell(
+        &told,
+        &w,
+        entry,
+        "FRM03",
+        "reads a push block of more than 128 bytes, which some devices do not take. Make it smaller.",
+      )
+      return none
+    }
+  }
+  if not g.supply.run(from = &from, work = () { w.take_stage(&of, f) }) { return none }
+  if length(g.refusal) > 0 {
+    at.mark = g.refused
+    tell(&told, &w, Pir.text(of = &of, symbol = w.function.name), "PIR11", g.refusal)
+    return none
+  }
+  return f
+}
+
+// Two stages as WGSL. The browser compiles this text: what changes it here has to be shown to one (`spec/web.md` §12).
+const sample: [u8] = """
+module m
+
+push Shown size 8 { 0 at: float32x2 }
+
+fn @corner(%i: i32 @vertex_index) -> (float32x4 @position, float32 @location(0)) effect gpu stage vertex push Shown {
+  %at = push Shown.at: float32x2
+  %x = extract %at, 0
+  %y = extract %at, 1
+  %f = convert float32, %i
+  %zero = const float32 0
+  %one = const float32 1
+  %p = vec float32x4, %x, %y, %zero, %one
+  return %p, %f
+}
+
+fn @colour(%f: float32 @location(0)) -> (float32x4 @location(0)) effect gpu stage fragment {
+  %half = const float32 0.5
+  %far = const float32 1e39
+  %is = lt %f, %half
+  %r = if %is -> (float32) {
+    %twice = add %f, %f
+    yield %twice
+  } else {
+    yield %far
+  }
+  %v = vec float32x4, %r, %half, %half, %half
+  return %v
+}
+
+"""
+
+const sample_corner: [u8] = """
+requires immediate_address_space;
+struct Push { w0: u32, w1: u32, }
+var<immediate> push: Push;
+struct Out {
+@builtin(position) o0: vec4<f32>,
+@location(0) o1: f32,
+}
+@vertex fn main(@builtin(vertex_index) in0: u32) -> Out {
+var out: Out;
+let v0_0 = bitcast<i32>(in0);
+let v1_0 = bitcast<f32>(push.w0);
+let v1_1 = bitcast<f32>(push.w1);
+let v2_0 = v1_0;
+let v3_0 = v1_1;
+let v4_0 = f32(v0_0);
+let v7_0 = v2_0;
+let v7_1 = v3_0;
+let v7_2 = bitcast<f32>(0x00000000u);
+let v7_3 = bitcast<f32>(0x3f800000u);
+out.o0 = vec4<f32>(v7_0, -v7_1, v7_2, v7_3);
+out.o1 = v4_0;
+return out;
+}
+"""
+
+const sample_colour: [u8] = """
+fn real(a: u32) -> f32 { return bitcast<f32>(a); }
+struct Out {
+@location(0) o0: vec4<f32>,
+}
+@fragment fn main(@location(0) in0: f32) -> Out {
+var out: Out;
+let v0_0 = in0;
+let v3_0 = (v0_0 < bitcast<f32>(0x3f000000u));
+let v4_0 = (v0_0 + v0_0);
+let v5_0 = select(real(0x7f800000u), v4_0, v3_0);
+let v6_0 = v5_0;
+let v6_1 = bitcast<f32>(0x3f000000u);
+let v6_2 = bitcast<f32>(0x3f000000u);
+let v6_3 = bitcast<f32>(0x3f000000u);
+out.o0 = vec4<f32>(v6_0, v6_1, v6_2, v6_3);
+return out;
+}
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  PirText.read(source = sample, to = &m, told = &told, from = &arena.source)
+  let spot = stack(Spot)
+  let first = write_text(of = &m, entry = "corner", from = &arena.source, told = &told, at = &spot) else ""
+  let second = write_text(of = &m, entry = "colour", from = &arena.source, told = &told, at = &spot) else ""
+  Texts.trimmed(first) == sample_corner and Texts.trimmed(second) == sample_colour
+}
+
+// One loop that a driver is asked to unroll and one with a turn too many, by the words of `OpLoopMerge`.
+const sample_loops: [u8] = """
+module m
+
+fn @loops(%f: float32 @location(0)) -> (float32x4 @location(0)) effect gpu stage fragment {
+  %few = loop bound 16 carry(%a: float32 = %f) -> (float32) {
+    %b = add %a, %f
+    next %b
+  }
+  %many = loop bound 17 carry(%c: float32 = %few) -> (float32) {
+    %d = add %c, %f
+    next %d
+  }
+  %v = vec float32x4, %few, %many, %f, %f
+  return %v
+}
+
+"""
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  PirText.read(source = sample_loops, to = &m, told = &told, from = &arena.source)
+  let spot = stack(Spot)
+  let words = write(of = &m, entry = "loops", from = &arena.source, told = &told, at = &spot) else []
+  let merges = stack([u32; 2])
+  var count = 0
+  var at: u64 = 5
+  while at < length(words) bound 4096 {
+    let long = u64(words[at] >> 16)
+    if words[at] & 0xFFFF == 246 and at + 3 < length(words) and count < 2 {
+      merges[count] = words[at + 3]
+      count += 1
+    }
+    at += max(long, 1)
+  }
+  count == 2 and merges[0] == 1 and merges[1] == 0
+}

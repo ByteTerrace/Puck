@@ -120,7 +120,7 @@ positional fn constant_of(j: &Joined, at: u32, to: [u32]) -> u32 {
 // Each row of another module is there once, whichever body brought it first.
 positional fn constants(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32]) {
   for k in 0..length(made.constants) {
-    var own = made.constants[k]
+    var own = made.constants[k] else { continue }
     let is_brought = own.there != nowhere
     if is_brought {
       if let had = j.constants.get(key(own.home, own.there)) {
@@ -145,7 +145,7 @@ positional fn constants(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32])
 positional fn brought(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32]) {
   let had: &[bool] = c.work.zeros(length(made.functions))
   for k in 0..length(made.functions) {
-    let own = made.functions[k]
+    let own = made.functions[k] else { continue }
     let home = j.homes.get(own.home) else nowhere
     if let row = c.brought.get(key(home, own.there)) {
       to[k] = row else { continue }
@@ -230,8 +230,8 @@ positional fn code(c: &Writing.Writer, j: &Joined, made: &Made, functions: [u32]
   return out
 }
 
-// Tells the mistakes of a body behind those that are told. The words of each move with it.
-positional fn mistakes(c: &Writing.Writer, made: &Made) {
+/// Tells the mistakes of a body behind those that are told. The words of each move with it.
+export positional fn mistakes(c: &Writing.Writer, made: &Made) {
   let b = &c.s.book
   for one in made.mistakes {
     if b.mistakes.count >= Said.most { return }

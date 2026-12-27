@@ -535,7 +535,10 @@ export positional fn check(
     }
     at = next
   }
-  let states: &[State] = supply.zeros(count)
+  let states = room([State; count], &from) else {
+    found = Finding(why = .unknown)
+    return false
+  }
   let waits: &[bool] = supply.zeros(count)
   let queue: &[u32] = supply.zeros(count)
   if supply.short {

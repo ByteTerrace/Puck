@@ -18,6 +18,7 @@ import Crews
 import Files
 import Grammar
 import Growable
+import JsonCode
 import Lists
 import Maps
 import Modules
@@ -26,11 +27,15 @@ import Reading
 import Relied
 import Said
 import Secrecies
+import Subjects
 import Summaries
 import Supplies
 import Types
 
 const nowhere: u32 = Core.nowhere
+
+// How often a module is read for what has to be written behind it.
+const most_readings: u32 = 64
 
 // The addresses that the arenas of a program begin with.
 const first_bytes: u64 = 1 << 24
@@ -42,6 +47,7 @@ export struct Unit {
   name: u32 = 0
   state: u32 = 0          /// 0 before it is read, 1 while what it imports is read, 2 behind that.
   read: u64 = 0           /// Its [Reading.Read], or 0.
+  parsed: u64 = 0         /// The tree with what was written behind the module ([JsonCode]), or 0 for that of the file.
   path: [u8] = ""
   is_asked: bool = false  /// Whether it was given to be compiled, and not only to be named.
   is_interface: bool = false
@@ -83,7 +89,7 @@ export positional fn read_of(p: &Program, k: u32) -> &[Reading.Read] {
   return view_from_pointer(&[Reading.Read], ptr(one.read), if one.read == 0 then 0 else 1)
 }
 
-/// The tree of the unit [k].
+/// The file of the unit [k], one or none.
 export positional fn file_of(p: &Program, k: u32) -> &[Files.File] {
   let one = p.units.get(k) else { return [] }
   return view_from_pointer(&[Files.File], ptr(one.file), if one.file == 0 then 0 else 1)
@@ -118,6 +124,14 @@ export positional fn add(p: &Program, path: [u8], text: [u8], is_asked: bool, by
     }
     id = max(tree.node(id).next, id + 1)
   }
+}
+
+// The tree in which the module of [unit] is read.
+positional fn tree_of(unit: Unit) -> &[Grammar.Tree] where length(result) == 1 {
+  if unit.parsed != 0 {
+    return view_from_pointer(&[Grammar.Tree], address(view_from_pointer(&[Grammar.Parsed], ptr(unit.parsed), 1)[0].tree), 1)
+  }
+  return view_from_pointer(&[Grammar.Tree], address(view_from_pointer(&[Files.File], ptr(unit.file), 1)[0].tree), 1)
 }
 
 // The first module of each name, and the first interface of each.
@@ -209,33 +223,73 @@ positional fn read_unit(
     if at != nowhere and at != k and not read_unit(&p, &names, at, crew, &by, deep + 1) { return false }
     id += 1
   }
-  let place = Arenas.root(by = &by, first = 1 << 20, bytes = 4096 + size(Reading.Read))
-  if u64(place) == 0 {
-    complain(&p, unit.path, "the system gives no memory for the module")
-    return false
+  // A module that asks for functions to be written is read again with them behind it, until it asks for none. What
+  // the reading before told goes with it.
+  var derived: [Subjects.Derived] = []
+  var types: [u32] = []
+  while true bound most_readings {
+    let place = Arenas.root(by = &by, first = 1 << 20, bytes = 4096 + size(Reading.Read))
+    if u64(place) == 0 {
+      complain(&p, unit.path, "the system gives no memory for the module")
+      return false
+    }
+    let to = &view_from_pointer(&[Reading.Read], place + 4096, 1)[0]
+    let own = &tree_of(unit)[0]
+    let book = stack(Said.Book)
+    book.source = own.tokens.source
+    // The module sees itself among the others, with what it has so far.
+    shows(&p, k, &to)
+    let is_whole = Reading.all(&to, Reading.Given(
+      tree = own,
+      node = unit.node,
+      book = book,
+      types = table(&p),
+      others = p.shown.used(),
+      here = k,
+      proves = unit.is_asked,
+      is_wrong = length(file.mistakes) > 0,
+      crew = crew,
+      derived = derived,
+      derived_types = types,
+    ), &by)
+    let c = &to.writer
+    if is_whole and JsonCode.is_wanted(&c) {
+      let w = stack(JsonCode.Work)
+      let functions = JsonCode.write(&w, &c)
+      let kept: &[Subjects.Derived] = p.room.zeros(length(functions))
+      for n in 0..length(kept) {
+        let one = functions[n] else { break }
+        kept[n] = Subjects.Derived(does = one.does, type = one.type, made = p.room.copy(one.made))
+      }
+      derived = kept
+      types = p.room.copy(w.types.used())
+      // The text goes behind the last token of the module, as the file has it.
+      let file_tree = &file.tree
+      let source = file_tree.tokens.source
+      let last = file_tree.tokens.token(sat(file_tree.node(unit.node).end - 1)).end
+      let front = source[0..last] else source
+      let rest = source[last..] else ""
+      let joined = p.room.joined([front, "\n", w.text.used(), "\n", rest])
+      Reading.close(&to)
+      let made = p.kept.take(size(Grammar.Parsed))
+      if made == null { return false }
+      let parsed = &view_from_pointer(&[Grammar.Parsed], made, 1)[0]
+      if not Grammar.read(source = joined, to = &parsed, from = &p.room.from) {
+        complain(&p, unit.path, "a fault of puckc: what it wrote for the module cannot be read")
+        return false
+      }
+      unit.parsed = u64(made)
+      continue
+    }
+    unit.read = u64(place + 4096)
+    unit.state = 2
+    p.room.push(&p.order, k)
+    shows(&p, k, &to)
+    if not is_whole { complain(&p, unit.path, "the system gives no memory for the module") }
+    return is_whole
   }
-  let to = &view_from_pointer(&[Reading.Read], place + 4096, 1)[0]
-  let book = stack(Said.Book)
-  book.source = tree.tokens.source
-  // The module sees itself among the others, with what it has so far.
-  shows(&p, k, &to)
-  let is_whole = Reading.all(&to, Reading.Given(
-    tree = file.tree,
-    node = unit.node,
-    book = book,
-    types = table(&p),
-    others = p.shown.used(),
-    here = k,
-    proves = unit.is_asked,
-    is_wrong = length(file.mistakes) > 0,
-    crew = crew,
-  ), &by)
-  unit.read = u64(place + 4096)
-  unit.state = 2
-  p.room.push(&p.order, k)
-  shows(&p, k, &to)
-  if not is_whole { complain(&p, unit.path, "the system gives no memory for the module") }
-  return is_whole
+  complain(&p, unit.path, "a fault of puckc: the module asks for more to be written each time it is read")
+  return false
 }
 
 // Has the others see the module of [to] as the one with the number [k].
@@ -257,8 +311,7 @@ positional fn read_tests(
 ) -> bool {
   let one = p.units.get(k) else { return true }
   if not one.is_asked or one.read == 0 { return true }
-  let file = &view_from_pointer(&[Files.File], ptr(one.file), 1)[0]
-  let tree = &file.tree
+  let tree = &tree_of(one)[0]
   let t = &table(&p)[0] else { return false }
   for id in one.node..max(one.node, tree.node(one.node).next) {
     let at = named(&names, &t, &tree, id)
@@ -273,8 +326,7 @@ positional fn read_tests(
 positional fn check(p: &Program, k: u32) -> bool {
   let unit = &p.units.used()[k] else { return true }
   if unit.read == 0 { return true }
-  let file = &view_from_pointer(&[Files.File], ptr(unit.file), 1)[0]
-  let tree = &file.tree
+  let tree = &tree_of(unit)[0]
   let to = &view_from_pointer(&[Reading.Read], ptr(unit.read), 1)[0]
   let c = &to.writer
   let t = &table(&p)[0] else { return false }
@@ -365,8 +417,7 @@ export positional fn complain(p: &Program, at: [u8], what: [u8]) {
 
 /// Gives back all memory.
 export positional fn close(p: &Program) {
-  for n in 0..p.units.count {
-    let k = sat(sat(p.units.count - 1) - n)
+  for k in 0..p.units.count {
     let one = p.units.get(k) else { continue }
     if one.read != 0 { if let to = &read_of(&p, k)[0] { Reading.close(&to) } }
   }

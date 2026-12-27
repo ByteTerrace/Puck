@@ -4,7 +4,7 @@
 /// version does not hang on which of them it is.
 ///
 /// A version costs what its function costs.
-module Workers
+raw module Workers
 import Claiming
 import Core
 import Edited
@@ -133,7 +133,7 @@ export positional fn lowers(t: &Worker, k: &Known, nth: u32) {
   let f = stack(Modules.Function)
   f = m.functions.get(one.function) else { return }
   if f.library != 0 or m.is_interface {
-    outside(&t, k, one, f, &m)
+    outside(&t, &k, one, f, &m)
   } else {
     let body = stack(Core.Body)
     let is_whole = (k.is_sound[one.home] else false) and not f.is_wrong

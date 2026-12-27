@@ -34,9 +34,11 @@ export positional fn less(w: &Weaving.Loom, left: u32, by: u32) -> u32 {
   return w.l.both(.subtract, .wrap, left, w.l.constant(word, by))
 }
 
-// Whether the function here can be called once more: by how [deep] that is, and by how many calls there can be [in_all],
-// of which this takes one. Returns [nowhere] where nothing says so.
-export positional fn has_call(w: &Weaving.Loom, deep: bool, in_all: bool) -> u32 { return has_call_of(&w, w.l.f, deep, in_all) }
+// Whether the function here can be called once more: by how [deep] that is, and by how many calls there can be
+// [in_all], of which this takes one. Returns [nowhere] where nothing says so.
+export positional fn has_call(w: &Weaving.Loom, deep: bool, in_all: bool) -> u32 {
+  return has_call_of(&w, w.l.f, deep, in_all)
+}
 
 // The same of [f], which lies on the same cycle.
 positional fn has_call_of(w: &Weaving.Loom, f: Modules.Function, deep: bool, in_all: bool) -> u32 {
@@ -70,7 +72,8 @@ export positional fn ends_unless(w: &Weaving.Loom, asked: u32, says: u32) {
   w.l.ends(kept)
 }
 
-// Ends the program where the check [own] at [at] does not hold: a loop turns too often, or a function is called too often.
+// Ends the program where the check [own] at [at] does not hold: a loop turns too often, or a function is called too
+// often.
 export positional fn ends_by(w: &Weaving.Loom, at: u32, own: Core.Step) {
   w.l.at = at
   if own.asks == .turns or own.asks == .holds {
@@ -186,18 +189,22 @@ positional fn whole_steps(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -
   return found
 }
 
-// Whether [v] is a whole number of at most 64 bits, or a vector of them, of which a `prove` can say in what range each
-// lane lies.
+// Whether [v] is a whole number of at most 128 bits, or a vector of them, of which a `prove` can say in what range each
+// lane lies. One of more bits stands in words, and PIR has no number to say anything of.
 positional fn has_range(l: &Lowered.Lowered, v: u32) -> bool {
   if v == nowhere or l.type_at(v) != 0 { return false }
   let is = l.body.value(v).is
   if is == .none or is == .unset { return false }
   let type = l.class(v)
-  return type.kind.is_integer() and type.kind.bytes() <= 8 and l.words_in(v) == 0
+  return type.kind.is_integer() and type.kind.bytes() <= 16 and l.words_in(v) == 0
 }
 
-// Whether it is one number, of which a `prove` can say that it is at most another.
-positional fn is_counted(l: &Lowered.Lowered, v: u32) -> bool { return has_range(&l, v) and l.class(v).lanes == 1 }
+// Whether it is one number of at most 64 bits, of which a `prove` can say that it is at most another.
+positional fn is_counted(l: &Lowered.Lowered, v: u32) -> bool {
+  if not has_range(&l, v) { return false }
+  let type = l.class(v)
+  return type.lanes == 1 and type.kind.bytes() <= 8
+}
 
 // Has [v] stand for the same number with what a check in front proved of it: that it lies in [all], and is not zero if
 // it [is_some]. All that reads it from here on rests on that.

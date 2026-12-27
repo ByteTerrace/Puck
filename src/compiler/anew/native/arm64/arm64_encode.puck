@@ -91,7 +91,9 @@ const ldp_after: u16 = row("ldp Xd,Xa,[n]+I*8")
 
 // ---- The frame
 
-positional fn rounded(bytes: u64) -> u64 { return (min(bytes, 1 << 40) + 15) / 16 * 16 }
+positional fn rounded(bytes: u64) -> u64 in 0..=1099511627776 {
+  return min((min(bytes, 1 << 40) + 15) / 16 * 16, 1 << 40)
+}
 
 // The words on the stack that the places [places] take.
 positional fn stacked(places: [Operations.Place]) -> u32 {
@@ -235,7 +237,7 @@ positional fn calls(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let arguments = places_of(&s, own.arguments)
   let results = places_of(&s, own.results)
   let uses = s.code.used(i)
-  let area: u64 = rounded(8 * u64(max(stacked(arguments), stacked(results))))
+  let area = rounded(8 * u64(max(stacked(arguments), stacked(results))))
   w.m.add_number(sp, sp, 0 - i64(area))
   // An address that is the last operand waits in `x17`, which no argument takes.
   var more = ArmPlaces.Move()
@@ -261,7 +263,7 @@ positional fn calls(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     }
   }
   receive(&w, results, s.code.defined(i), sp, 0)
-  w.m.add_number(sp, sp, wrap(i64(area)))
+  w.m.add_number(sp, sp, i64(area))
 }
 
 // ---- Words
@@ -346,7 +348,8 @@ positional fn reach(w: &ArmPlaces.Work, base: Lir.Arg, index: Lir.Arg, scale: u8
     from = w.real(base, x16)
   }
   if index.what == .number {
-    past = sat(past + wrap(index.number) * i64(scale))
+    let nth: i64 = wrap(index.number)
+    past = sat(past + sat(nth * i64(scale)))
   } else if index.what != .none {
     let which = w.read(index, x17)
     let shift = min(tzcnt(u32(max(scale, 1))), 3)
@@ -891,7 +894,7 @@ positional fn float_two(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let a = w.read_in_vector(arg(&s, i, 0), ArmPlaces.first_vector)
   let b = w.read_in_vector(arg(&s, i, 1), ArmPlaces.second_vector)
   let r = w.open_vector(d, ArmPlaces.first_vector)
-  w.m.i(float_row(Pir.Op(i.member)), "dnm", [r, a, b])
+  w.m.i(float_row(Pir.Op(i.member) else .nothing), "dnm", [r, a, b])
   w.close_vector(d, r)
 }
 
@@ -1083,7 +1086,7 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       let b = w.read_in_vector(arg(&s, i, 1), ArmPlaces.second_vector)
       w.m.by_name("fcmp Fn,Fm", "nm", [a, b])
       let r = w.open(d, x14)
-      w.m.set(r, float_condition(Pir.Op(i.member)))
+      w.m.set(r, float_condition(Pir.Op(i.member) else .nothing))
       w.close(d, r)
     }
     to_float {

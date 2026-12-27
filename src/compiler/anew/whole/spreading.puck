@@ -89,8 +89,8 @@ fn read_some(given: ptr) -> u32 {
   return 0
 }
 
-// Gives [c] what the writer [main] of the module has, with lists of its own where a body appends.
-positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand) {
+/// Gives [c] what the writer [main] of the module has, with lists of its own where a body appends and no code.
+export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand) {
   c = main
   c.s.kept.open(&hand.kept.source)
   c.s.work.open(&hand.work.source)
