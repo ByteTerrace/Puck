@@ -3073,20 +3073,37 @@ positional fn seal(host: Host, node: &State, w: &World) {
 positional fn keep_lists(r: &Kept, t: u64, lists: [u8]) {
   // A tick that failed and is tried again replaces its record.
   let from = if r.ticks == t then r.last else r.length
-  let free = r.memory.bytes_in()[from..] else {
+  // One that does not fit writes nothing, since the record before it still counts.
+  let own = r.memory.bytes_in()[from..][0..Inputs.head + length(lists)] else {
     r.full = true
     return
   }
-  let line = stack(Texts.Writer(to = free))
+  let line = stack(Texts.Writer(to = own))
   Inputs.begin(w = &line, t = t, plan = "")
   line.write(lists)
-  if line.missed != 0 {
-    r.full = true
-    return
-  }
-  r.length = from + min(line.used, length(free))
+  r.length = from + length(own)
   r.ticks = t
   r.last = from
+}
+
+// A tick is recorded, fails, and is tried again with [more] lists. What does not fit leaves all that was there.
+property(more: u32 in 0..=32) {
+  let r = stack(Kept)
+  let memory = stack([u8; 40])
+  r.memory = Piece(at = u64(address(memory)), bytes = 40)
+  r.keep_lists(1, "one")
+  r.keep_lists(2, "second")
+  let before = stack([u8; 40])
+  Views.copy(to = before, from = memory)
+  let length_before = r.length
+  let lists = stack([u8; 32])
+  for i in 0..32 { lists[i] = 'x' }
+  r.keep_lists(2, lists[0..more])
+  if Inputs.head + more <= 40 - r.last {
+    not r.full and r.ticks == 2 and r.length == r.last + Inputs.head + more
+  } else {
+    r.full and r.length == length_before and memory == before
+  }
 }
 
 // Marks the last tick that was recorded as one that failed, if it is tick t. A replay stops there too.
