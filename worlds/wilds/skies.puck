@@ -1,0 +1,176 @@
+/// The weather, each part of it there and back: sun that dries the ground, clouds that fill up and rain out, the wind,
+/// and ground that slowly comes back to where it was.
+///
+/// What a part does can mostly be told from what it left, and then nothing is remembered. A bit or more is needed only
+/// where something came to an end: a cell that dried out, a cloud that ran empty, a cell that is full.
+module Skies
+import Lattices
+import Noise
+import Pasts
+
+/// The most that a cloud carries.
+export const most_load = 1 << 21
+/// How much water the sun takes out of a cell, and how much rain falls into one, at most.
+export const most_dry = 60
+export const most_rain = 12
+
+/// Dries a cell, and gives what it has then.
+export positional fn dried(water: i32 in 0.., lane: &Pasts.Lane) -> i32 in 0.. {
+  let up = min(water, most_dry)
+  if up == water { Pasts.push(&lane, wrap(u32(up)), 6) }
+  return water - up
+}
+/// What it had before. No cell has more than [most].
+export positional fn wetted(water: i32 in 0.., most: i32 in 0.., lane: &Pasts.Lane) -> i32 in 0.. {
+  if water == 0 { return min(most, i32(Pasts.pop(&lane, 6) & 63)) }
+  return min(most, sat(water + most_dry))
+}
+
+// The ground goes a 128th of the way to where it was.
+positional fn nearer(ground: i32, made: i32) -> i32 { return wrap(ground + (wrap(made - ground) >> 7)) }
+
+/// Ground that rises or sinks towards [made], and no higher than [most].
+export positional fn healed(ground: i32, made: i32, most: i32, lane: &Pasts.Lane) -> i32 {
+  let to = nearer(ground, made)
+  if to >= most {
+    Pasts.push(&lane, wrap(u32(ground)), 32)
+    return most
+  }
+  let is_upper = nearer(wrap(ground - 1), made) == to
+  if is_upper or nearer(wrap(ground + 1), made) == to { Pasts.push(&lane, if is_upper then 1 else 0, 1) }
+  return to
+}
+export positional fn worn(ground: i32, made: i32, most: i32, lane: &Pasts.Lane) -> i32 {
+  if ground >= most { return wrap(i32(Pasts.pop(&lane, 32))) }
+  var x = ground
+  for _ in 0..64 {
+    let off: i32 = wrap(ground - nearer(x, made))
+    if off == 0 { break }
+    x = wrap(x + off)
+  }
+  if nearer(wrap(x - 1), made) == ground { x = wrap(x - 1) }
+  // A cell that would have come to `most` from there is another case.
+  if nearer(wrap(x + 1), made) == ground and Pasts.pop(&lane, 1) != 0 { x = wrap(x + 1) }
+  return x
+}
+
+/// How much falls from a cloud into a cell of so high a ground, if the cell has [room] and the cloud has [load].
+export positional fn falls(
+  ground: i32,
+  room: i32 in 0..,
+  load: i32 in 0..=most_load,
+  lane: &Pasts.Lane,
+) -> i32 in 0..=most_rain {
+  let wanted = clamp(ground >> 12, 0, most_rain)
+  if wanted == 0 { return 0 }
+  let much = min(wanted, min(room, load))
+  if much == load or much == room { Pasts.push(&lane, wrap(u32(much)), 4) }
+  return much
+}
+/// How much fell, from what the cell and the cloud have now.
+export positional fn fell(
+  ground: i32,
+  room: i32 in 0..,
+  load: i32 in 0..=most_load,
+  lane: &Pasts.Lane,
+) -> i32 in 0..=most_rain {
+  let wanted = clamp(ground >> 12, 0, most_rain)
+  if wanted == 0 { return 0 }
+  if room == 0 or load == 0 { return clamp(i32(Pasts.pop(&lane, 4) & 15), 0, most_rain) }
+  return wanted
+}
+
+// What a cloud leaves in the sky, if it is not full.
+positional fn left(sky: i64) -> i64 { return wrap(sky - max(0, sky >> 6)) }
+/// How much a cloud with [load] takes out of the [sky] over the sea.
+export positional fn takes(sky: i64, load: i32 in 0..=most_load, lane: &Pasts.Lane) -> i32 in 0..=most_load {
+  let wanted = max(0, sky >> 6)
+  if wanted >= most_load - load {
+    Pasts.push(&lane, wrap(u32(most_load - load)), 22)
+    return most_load - load
+  }
+  let to = left(sky)
+  let is_upper = left(wrap(sky - 1)) == to
+  if is_upper or left(wrap(sky + 1)) == to { Pasts.push(&lane, if is_upper then 1 else 0, 1) }
+  return clamp(wanted)
+}
+/// How much it took, from what the sky and the cloud have now.
+export positional fn took(sky: i64, load: i32 in 0..=most_load, lane: &Pasts.Lane) -> i32 in 0..=most_load {
+  if load == most_load { return clamp(i32(Pasts.pop(&lane, 22) & 0x3FFFFF), 0, most_load) }
+  var x = sky
+  for _ in 0..64 {
+    let off: i64 = wrap(sky - left(x))
+    if off == 0 { break }
+    x = wrap(x + off)
+  }
+  if left(wrap(x - 1)) == sky { x = wrap(x - 1) }
+  if left(wrap(x + 1)) == sky and Pasts.pop(&lane, 1) != 0 { x = wrap(x + 1) }
+  return clamp(wrap(i32(x - sky)), 0, most_load)
+}
+
+/// Where the wind takes the cloud [nth]: first to the side by how far up it is, and then up by where that brought it.
+/// Each of both can be told from what the other one leaves, so the way back needs no memory at all.
+export positional fn drifted(at: fixed64x2, nth: i32 in 0..=100, seed: u32, across: fixed64 in 1..=128) -> fixed64x2 {
+  let x = around(at.x + 0.03 + gust(at.y, nth * 2, seed), across)
+  return (x, around(at.y + gust(x, nth * 2 + 1, seed), across))
+}
+export positional fn drifted_back(
+  at: fixed64x2,
+  nth: i32 in 0..=100,
+  seed: u32,
+  across: fixed64 in 1..=128,
+) -> fixed64x2 {
+  let y = around(at.y - gust(at.x, nth * 2 + 1, seed), across)
+  return (around(at.x - 0.03 - gust(y, nth * 2, seed), across), y)
+}
+positional fn gust(along: fixed64, row: i32, seed: u32) -> fixed64 in -0.05..=0.05 {
+  let on = Lattices.Lattice(seed = seed ^ 0x5EA, x = 3)
+  return clamp(Noise.value(on = on, cell = (0, row & 255), at = (clamp(along, -256, 256) / 32, 0)) * 0.05)
+}
+positional fn around(x: fixed64, across: fixed64 in 1..=128) -> fixed64 {
+  return if x < 0 then x + across else if x >= across then x - across else x
+}
+
+// Each part comes back from anywhere, also from its ends, and takes just the bits that it left.
+property(
+  water: i32 in 0..=1 << 28,
+  few: i32 in 0..=130,
+  ground: i32 in -(1 << 27)..=1 << 27,
+  made: i32 in -(1 << 27)..=1 << 27,
+  near: i32 in -300..=300,
+  lid: i32 in 0..=3,
+) {
+  let lane = stack(Pasts.Lane)
+  let wet = dried(water, &lane)
+  wetted(wet, 1 << 28, &lane) == water
+  let dry = dried(few, &lane)
+  wetted(dry, 1 << 28, &lane) == few
+  let to = healed(ground, made, 1 << 28, &lane)
+  worn(to, made, 1 << 28, &lane) == ground
+  let close: i32 = wrap(made + near)
+  // Ground is never above the lid before, so it is not taken for some that was held there.
+  let most: i32 = wrap(max(close, nearer(close, made)) + lid)
+  let held = healed(close, made, most, &lane)
+  worn(held, made, most, &lane) == close
+  lane.used == 0
+}
+property(
+  ground: i32 in -100000..=100000,
+  room: i32 in 0..=20,
+  load: i32 in 0..=20,
+  sky: i64 in -5000000..=200000000,
+  many: i32 in 0..=most_load,
+) {
+  let lane = stack(Pasts.Lane)
+  let much = falls(ground, room, load, &lane)
+  much <= room and much <= load
+  fell(ground, max(0, room - much), max(0, load - much), &lane) == much
+  let up = takes(sky, many, &lane)
+  took(wrap(sky - up), clamp(many + up), &lane) == up
+  lane.used == 0
+}
+property(x: fixed64 in 0..128, y: fixed64 in 0..128, nth: i32 in 0..24, seed: u32) {
+  let to = drifted((x, y), nth, seed, 128)
+  to.x >= 0 and to.x < 128 and to.y >= 0 and to.y < 128
+  drifted_back(to, nth, seed, 128) == (x, y)
+}
