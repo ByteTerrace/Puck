@@ -579,13 +579,13 @@ positional fn move(own: &State, push: fixed64x2 in -1..=1) {
     own.boat.way = push * 0.1
     own.boat.at = around2(was + own.boat.way)
   } else {
-  // Each of both directions for itself, so that it slides along a shore.
-  if floats(&own, (next.x, was.y)) or not floats(&own, was) { own.boat.at.x = next.x } else { own.boat.way.x = 0 }
-  if floats(&own, (own.boat.at.x, next.y)) or not floats(&own, was) {
-    own.boat.at.y = next.y
-  } else {
-    own.boat.way.y = 0
-  }
+    // Each of both directions for itself, so that it slides along a shore.
+    if floats(&own, (next.x, was.y)) or not floats(&own, was) { own.boat.at.x = next.x } else { own.boat.way.x = 0 }
+    if floats(&own, (own.boat.at.x, next.y)) or not floats(&own, was) {
+      own.boat.at.y = next.y
+    } else {
+      own.boat.way.y = 0
+    }
   }
   let went = abs(shorter(own.boat.at.x - was.x)) + abs(shorter(own.boat.at.y - was.y))
   own.boat.blocked = if went < 0.01 and push != (0, 0) then sat(own.boat.blocked + 1) else 0
@@ -626,8 +626,10 @@ example {
 // A tap counts even if released between ticks. Dam wins over dig, dig over rain.
 positional fn steer(own: &State, pad: Gamepads.Gamepad) {
   let buttons = pad.buttons | pad.pressed
-  let action: Order = if buttons & .north != .none then .dam else if buttons & .east != .none then .dig
-      else if buttons & .south != .none then .rain else .nothing
+  let action: Order = if buttons & .north != .none then .dam
+      else if buttons & .east != .none then .dig
+      else if buttons & .south != .none then .rain
+      else .nothing
   own.idle = if pad.push != (0, 0) or action != .nothing then 0 else sat(own.idle + 1)
   if action != .nothing and own.order == .nothing {
     ask_for(&own, action, if action == .rain then own.boat.at else own.boat.at + own.boat.heading * 1.4)
@@ -794,7 +796,9 @@ positional fn break_step(own: &State) -> bool {
 positional fn break_picture(own: &State) {
   let x = i32(own.ticks & last)
   let y = i32(own.ticks & 15) * rows_made
-  if own.pending[u32(Spoil.before)] { own.was_water[y][x] = if own.was_water[y][x] > deepest - 8 then deepest - 8 else clamp(own.was_water[y][x] + 8) }
+  if own.pending[u32(Spoil.before)] {
+    own.was_water[y][x] = if own.was_water[y][x] > deepest - 8 then deepest - 8 else clamp(own.was_water[y][x] + 8)
+  }
   if own.pending[u32(Spoil.probe)] {
     let i = own.ticks & 63
     own.probes[i].product = from_raw(raw(own.probes[i].product) ^ 1)
@@ -932,22 +936,36 @@ pass again_made: compute(across * across) {
   }
 }
 
-// How many cells of a row are not what the tick has, and the first of them.
+// Count matches too. A row that never ran must not look like 128 matches.
+positional fn compare(cells: u32x4, x: u32, same_ground: bool, same_water: bool) -> u32x4 {
+  if same_ground and same_water { return (wrap(cells.x + 1), cells.y, cells.z, cells.w) }
+  return (
+    cells.x,
+    wrap(cells.y + 1),
+    min(cells.z, x),
+    cells.w | (if same_ground then 0 else 1) | (if same_water then 0 else 2)
+  )
+}
+
+example {
+  let row: u32x4 = (0, 0, no_cell, 0)
+  let one = compare(row, 0, true, false)
+  one == (0, 1, 0, 2)
+  compare(compare(one, 1, true, true), last, false, true) == (1, 2, 0, 3)
+}
+
 pass rows: compute(across) {
-  kernel(y: element_index) -> u32x2 {
-    var count: u32 = 0
-    var first = no_cell
+  kernel(y: element_index) -> u32x4 {
+    var row: u32x4 = (0, 0, no_cell, 0)
     for x in 0..across {
       let it = again_made[(y & last) * across + x]
-      if it.x == latest(ground[y & last][x]) and it.y == latest(water[y & last][x]) { continue }
-      if first == no_cell { first = u32(x) }
-      count = wrap(count + 1)
+      row = compare(row, u32(x), it.x == latest(ground[y & last][x]), it.y == latest(water[y & last][x]))
     }
-    return (count, first)
+    return row
   }
 }
 
-// How far the picture has the land of eight rows from where the tick has it, in 1/65536 of a hill: all rows over 16 consecutive ticks.
+// Land error in 1/65536 of a hill. Eight rows per tick cover the map over 16 consecutive ticks.
 const rows_made = 8
 pass land_again: compute(rows_made * across) {
   kernel(i: element_index) -> float32 {
@@ -976,7 +994,7 @@ pass probes_again: compute(most_probes) {
 /// What a capture tells of all that, as `Wilds.verdict` (`spec/console.md` §4).
 export enum Verdict: u32 {
   tick = 0
-  cells = 1          /// How many cells the card looked at, all of them,
+  cells = 1          /// How many comparisons the rows reported (expect 16,384),
   cells_off = 2      /// how many of them differ from the step of the tick,
   first_cell = 3     /// and the first of these, a row behind the other. Without any it is 4,294,967,295.
   exact_off = 4      /// How many probes have another hash or another product.
@@ -984,21 +1002,26 @@ export enum Verdict: u32 {
   land_off = 6       /// How far the land of the picture is from that of the tick, at most, in 1/65536 of a hill,
   land_cell = 7      /// and its map index (y * 128 + x), or 4,294,967,295 for zero error before rounding.
   noise_off = 8      /// The same for each kind of noise, in the order of `Probes.names`: 8 numbers.
+  fields_off = 16    /// Across all mismatches, bit 0 means ground and bit 1 means water.
 }
-pass verdict: compute(16) {
+pass verdict: compute(17) {
   kernel(i: element_index) -> u32 {
     var count: u32 = 0
     var first = no_cell
     var worst: float32 = 0
     if i == 0 { return latest(ticks) }
-    if i == 1 { return across * across }
-    if i <= 3 {
+    if i <= 3 or i == 16 {
+      var checked: u32 = 0
+      var fields: u32 = 0
       for y in 0..across {
-        if rows[y].x == 0 { continue }
-        if first == no_cell { first = wrap(u32(y * across) + rows[y].y) }
-        count = wrap(count + rows[y].x)
+        let row = rows[y]
+        checked = wrap(checked + row.x + row.y)
+        if row.y == 0 { continue }
+        if first == no_cell { first = wrap(u32(y * across) + row.z) }
+        count = wrap(count + row.y)
+        fields = fields | row.w
       }
-      return if i == 2 then count else first
+      return if i == 1 then checked else if i == 2 then count else if i == 3 then first else fields
     }
     if i <= 5 {
       for k in 0..most_probes {
