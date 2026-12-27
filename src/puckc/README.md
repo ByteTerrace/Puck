@@ -516,9 +516,8 @@ All of them read the one [skill](../../.claude/skills/puck-vnext/SKILL.md) of th
 `.claude/skills`, the others in `.agents/skills`, which is a link to that folder. When `core.symlinks` is false,
 Git checks out a text file instead. Follow the link in [AGENTS.md](../../AGENTS.md) to read the skill directly.
 
-[ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link it with
-the library, [Shell](shell.puck), `src/system/*.puck`, `src/host/faults.puck`, `src/host/gates.puck` and the folders
-`src/system/<system>`, `src/host/<system>` and `src/host/children/<system>`, and run it at the root.
+[ConsoleTrials](../../tests/consoletrials/consoletrials.puck) is a client that tries both channels as a whole. Link
+that folder alone, and run it at the root.
 
 ## A page of the web
 
@@ -543,6 +542,9 @@ file that one of them wrote.
 
 `puckc link` puts the modules of [`src/system`](../system/README.md) that a program imports to it by itself, those of the
 system behind `--platform`. A path on the command line that has a module of that name goes before them.
+
+Below the line of a world `compose` names the [fields that take the most of its memory](takers.puck). The state is there
+twice, and what a pass reads six times more, once for each pass that reads it.
 
 `puckc compose --platform web` writes the images and shaders of a page, and `puckc link --platform web` makes a
 program for one. No browser is needed to try them: `check --web` runs each test as WebAssembly too, `states` plays
@@ -578,6 +580,18 @@ That takes as long for each instruction, and nothing for a block without secrets
 `check --why` checks the sources once more as [`why`](#asking-why) plays them, where each value has a note of its name.
 A note changes no number, so what is refused only then is a fault of `puckc`. It is for changes of the checker, and
 before a merge.
+
+## Random hands
+
+`puckc hand <world>` writes what a random player does as a replay. Each `--seed` is one, and `--mood` says how wild it
+is: `calm`, `eager` or `frantic` ([Hands](../std/trials/hands.puck)). With `--watch <Module.field>` it plays the world
+with `--seeds` of them, from their reports through the drivers and the seat, and names each after which that field is
+not what it is without anybody. `--world a+b` names the worlds of a folder that has several, which `--watch` finds by
+itself. So give a world one field with its first fault. The replays of these stay in `out/hand`, and the command leaves
+with 1:
+
+    puckc hand worlds/stroll --watch Stroll.fault --mood eager --seeds 40
+    puckc run worlds/stroll --fresh --replay out/hand/stroll/eager-23.replay
 
 ## What a save does again
 

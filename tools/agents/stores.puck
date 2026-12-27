@@ -16,17 +16,16 @@
 ///     message-1.txt           a message for the run, and
 ///     message-1.taken.json    the turn that took it
 ///
-/// A record is written whole beside its place and moved there. [Children] and the locks of [Os] take addresses, so the
-/// module is raw.
+/// A record is written whole beside its place and moved there. The module is raw because [Children] is.
 raw module Stores
 import Arenas
 import Children
 import Clis
+import Environment
 import FileSystem
 import Json
 import JsonRooms
 import Lists
-import Os
 import Paths
 import Program
 import Readings
@@ -35,6 +34,7 @@ import Repositories
 import Supplies
 import SystemErrors
 import Texts
+import Time
 
 /// Where a run lies.
 export struct Place { folder: [u8] = "" }
@@ -90,14 +90,6 @@ export positional fn is_file(path: [u8]) -> bool {
 /// Whether a folder is at [path], or behind a link there.
 export positional fn is_folder(path: [u8]) -> bool {
   return FileSystem.kind_behind(path, stack(SystemErrors.Failure)) == .folder
-}
-
-/// Notes in [why] what the system said last to a call of [Os] for [path]. It has to follow at once.
-export positional fn heed(why: &SystemErrors.Failure, path: [u8]) {
-  let code = Os.last_error()
-  let is_windows = Os.system == "win"
-  let kind = SystemErrors.kind_of(code, is_windows)
-  why = SystemErrors.Failure(kind = kind, code = code, is_windows = is_windows, path = path)
 }
 
 /// The repository that the folder [from] lies in, which goes from the root on.
@@ -253,7 +245,7 @@ export positional fn write_process(
 
 /// Notes that the turn [turn] took a message or is to stop, in the file at [path].
 export positional fn write_noted(m: &Program.Program, path: [u8], turn: u32, why: &SystemErrors.Failure) -> bool {
-  let it = Records.Noted(turn = turn, at = Os.unix_seconds())
+  let it = Records.Noted(turn = turn, at = Time.seconds())
   let text = JsonRooms.text_of(value = it, indent = 0, more = &m.room) else ""
   return put(&m, path, text, .stored, .anything, &why)
 }
@@ -293,35 +285,38 @@ export positional fn texts_of(m: &Program.Program, p: Place, numbers: [u32]) -> 
   return all.used()
 }
 
+/// The system that this runs on, as a record of a process names it.
+export fn own_system() -> [u8] { return if Environment.is_windows() then "win" else "linux" }
+
+/// Whether [process] runs, and not a later one that has its number.
+export positional fn runs(process: Children.Process) -> bool {
+  let now = Children.at(process.number) else { return false }
+  return now == process
+}
+
 /// Whether the process that is written down in the file [name] of the turn lives. One of another system is not asked.
 export positional fn is_alive(m: &Program.Program, p: Place, turn: u32, name: [u8]) -> bool {
   let own = stack(Records.Process)
-  if not read_process(&m, p, turn, name, &own) or own.system != Os.system { return false }
-  let started = Children.started_at(own.process) else { return false }
-  return started == own.started
+  return read_process(&m, p, turn, name, &own)
+      and own.system == own_system()
+      and runs(Children.Process(number = own.process, started = own.started))
 }
 
 /// Ends the process that is written down there, if it is still that one.
 export positional fn end_process(m: &Program.Program, p: Place, turn: u32, name: [u8]) {
   let own = stack(Records.Process)
-  if read_process(&m, p, turn, name, &own) and own.system == Os.system { Children.end_same(own.process, own.started) }
+  if not read_process(&m, p, turn, name, &own) or own.system != own_system() { return }
+  let _ = Children.end_process(Children.Process(number = own.process, started = own.started))
 }
 
-/// Takes the lock of the run at [p], and waits for who has it. Returns 0 and says [why] if somebody keeps it for half a
-/// minute or the system refuses. [Os.close] gives it back, and so does the end of the process.
-export positional fn lock(m: &Program.Program, p: Place, why: &SystemErrors.Failure) -> u64 {
-  let path = m.room.joined([p.folder, "/lock\0"])
-  let until = sat(Os.now_ns() + 30000000000)
-  while true unbounded {
-    let file = Os.lock_file(path = address(path))
-    if file != 0 { return file }
-    let is_held = Os.in_use()
-    heed(&why, p.folder)
-    if not is_held or Os.now_ns() > until { return 0 }
-    Os.sleep_ms(milliseconds = 10)
-  }
-  return 0
+/// Takes the lock of the run at [p] as [f], and waits for who has it. Returns `false` and says [why] if somebody keeps
+/// it for half a minute or the system refuses. [unlock] gives it back, and so does the end of the process.
+export positional fn lock(m: &Program.Program, p: Place, f: &FileSystem.File, why: &SystemErrors.Failure) -> bool {
+  return FileSystem.lock(&f, m.room.joined([p.folder, "/lock"]), 30000, &why)
 }
+
+/// Gives back what [lock] took, if it did.
+export positional fn unlock(f: &FileSystem.File) { let _ = FileSystem.close(&f, stack(SystemErrors.Failure)) }
 
 /// Reads the events of the turn [turn] behind the byte [from] into [to], and returns how many bytes it has read then.
 export positional fn read_events(
@@ -405,7 +400,7 @@ positional fn look(m: &Program.Program, store: [u8], id: [u8], to: &Seen) -> boo
   // Something can also be said beside the events, by a CLI that ends before it sends any.
   let errors = if has_end and not told.is_good then tail(&m, turn_file(&m, p, turn, ".errors.txt"), 400) else ""
   let is_refused = told.refusal != "" or (told.error == "" and Readings.says_limit(errors, &m.room))
-  let state = Records.state_of(seen, told.is_good, is_refused, Os.unix_seconds())
+  let state = Records.state_of(seen, told.is_good, is_refused, Time.seconds())
   let left = stack(Lists.List(u32))
   let _ = waiting(&m, p, &left)
   let session = if told.session == "" then to.claim.session else told.session

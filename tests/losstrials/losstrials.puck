@@ -13,23 +13,25 @@
 /// - `serve` writes over no report that it cannot list, and lets no old head in where it cannot read the last one.
 ///
 /// It has the system close files and folders, with `icacls` or `chmod`, so it is of no use for a user who may read all.
-/// To link it for Windows, and for Linux with `src/host/linux` and `--platform linux`:
+/// It asks the channel over a socket of `Os`, so it takes the folder of the system. To link it for Windows, and for
+/// Linux with `src/host/linux` and `--platform linux`:
 ///
 ///     puckc link tests/losstrials src/puckc/httpconnections.puck src/host/gates.puck src/host/faults.puck src/host/win --platform windows --out out/losstrials.exe
 ///
 /// `src/channel` links with `src/compiler`, `src/node/plans.puck`, `src/node/refusals.puck`, `src/node/players.puck`,
 /// `src/puckc/httpconnections.puck`, `src/host/channeldownloads.puck`, `src/host/release.puck`, `src/host/gates.puck`,
 /// `src/host/faults.puck`, `src/host/store` and the folder of the system.
-raw module LossTrials takes Arenas, Bytes, Console, Cpu, Disk, Environment, Faults, Gates, HttpConnections, LossTrials, Memory, Os, Pages, Program, Services, Startup, Streams, Threads
+raw module LossTrials takes Arenas, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, HttpConnections, LossTrials, Memory, Os, Pages, Processes, Program, Services, Startup, Streams, Threads, Time
+import Children
 import Console
 import Environment
 import FileSystem
 import HttpConnections
 import Lists
-import Os
 import Program
 import SystemErrors
 import Texts
+import Time
 
 entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
 
@@ -42,8 +44,6 @@ struct Run {
   bad: u32
   why: SystemErrors.Failure
 }
-
-const is_windows: bool = Os.system == "win"
 
 positional fn hold(r: &Run, what: [u8], is_good: bool, said: [u8]) {
   if is_good { r.good = sat(r.good + 1) } else { r.bad = sat(r.bad + 1) }
@@ -122,40 +122,31 @@ positional fn system_root(r: &Run) -> [u8] {
 
 struct Ended { code: u32 = greatest(u32) said: [u8] = "" }
 
-// Runs [program] with [words], each with a NUL behind it, and returns what it ended with and all that it said.
-positional fn run(r: &Run, program: [u8], words: [u8]) -> Ended {
+// Runs [program] with [words], and returns what it ended with and all that it said.
+positional fn run(r: &Run, program: [u8], words: [[u8]]) -> Ended {
   let m = &r.program
-  let said = path(&r, "said.txt")
-  write(&r, said, "")
-  let to = Os.open_append(path = address(m.room.joined([said, "\0"])))
-  let code = Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = words, to = to)
-      else greatest(u32)
-  if to != 0 { Os.close(file = to) }
-  return Ended(code = code, said = read(&r, said))
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = program, output = .pipe, errors = .pipe)
+  let end = Children.run(order, words, Children.Within(), &m.room, &said, &r.why) else {
+    return Ended(said = m.reason(&r.why))
+  }
+  return Ended(code = end.code, said = said.used())
 }
 
 // Has nobody read the file or list the folder at [path], who can still write to it, or lets them again.
 positional fn close(r: &Run, path: [u8], is_folder: bool) {
   let m = &r.program
-  let made = if is_windows
-      then run(
-        &r,
-        m.room.joined([system_root(&r), "/System32/icacls.exe"]),
-        m.room.joined([path, "\0/deny\0*S-1-1-0:(RD)\0"]),
-      )
-      else run(&r, "/bin/chmod", m.room.joined([if is_folder then "300" else "200", "\0", path, "\0"]))
+  let made = if Environment.is_windows()
+      then run(&r, m.room.joined([system_root(&r), "/System32/icacls.exe"]), [path, "/deny", "*S-1-1-0:(RD)"])
+      else run(&r, "/bin/chmod", [if is_folder then "300" else "200", path])
   hold(&r, m.room.joined(["(closed ", path, ")"]), made.code == 0, made.said)
 }
 
 positional fn open_again(r: &Run, path: [u8], is_folder: bool) {
   let m = &r.program
-  let _ = if is_windows
-      then run(
-        &r,
-        m.room.joined([system_root(&r), "/System32/icacls.exe"]),
-        m.room.joined([path, "\0/remove:d\0*S-1-1-0\0"]),
-      )
-      else run(&r, "/bin/chmod", m.room.joined([if is_folder then "700" else "600", "\0", path, "\0"]))
+  let _ = if Environment.is_windows()
+      then run(&r, m.room.joined([system_root(&r), "/System32/icacls.exe"]), [path, "/remove:d", "*S-1-1-0"])
+      else run(&r, "/bin/chmod", [if is_folder then "700" else "600", path])
 }
 
 // ---- The worlds of a store
@@ -164,31 +155,25 @@ const world = "slice"
 
 // Plays a tick of a world of the checkout, whose store lies in the folder.
 positional fn play(r: &Run, more: [u8]) -> Ended {
-  let words = r.program.room.joined([
-    "run\0worlds/",
-    world,
-    "\0--headless\0--ticks\0",
-    "1\0--out\0",
-    path(&r, "o"),
-    "\0",
-    more
-  ])
-  return run(&r, r.puckc, words)
+  let all = stack(["run", "worlds/slice", "--headless", "--ticks", "1", "--out", path(&r, "o"), more])
+  return run(&r, r.puckc, all[0..if more == "" then 7 else 8])
 }
 
 // Makes a link at [from] to the folder [to]: a junction on Windows, which needs no right that a user lacks.
 positional fn link(r: &Run, from: [u8], to: [u8]) {
   let m = &r.program
   let shell = m.room.joined([system_root(&r), "/System32/WindowsPowerShell/v1.0/powershell.exe"])
-  let made = if is_windows
+  let made = if Environment.is_windows()
       then run(
         &r,
         shell,
-        m.room.joined([
-          "-NoProfile\0-Command\0New-Item\0-ItemType\0Junction\0-Path\0'", from, "'\0-Target\0'", to, "'\0"
-        ]),
+        [
+          "-NoProfile",
+          "-Command",
+          m.room.joined(["New-Item -ItemType Junction -Path '", from, "' -Target '", to, "'"])
+        ],
       )
-      else run(&r, "/bin/ln", m.room.joined(["-s\0", to, "\0", from, "\0"]))
+      else run(&r, "/bin/ln", ["-s", to, from])
   hold(&r, m.room.joined(["(linked ", from, ")"]), made.code == 0, made.said)
 }
 
@@ -214,7 +199,7 @@ positional fn try_fresh(r: &Run) {
   write(&r, path(&r, "outside/precious.txt"), "precious")
   let away = path(&r, m.room.joined([store, "/worlds/away"]))
   link(&r, away, path(&r, "outside"))
-  let fresh = play(&r, "--fresh\0")
+  let fresh = play(&r, "--fresh")
   hold(&r, "`run --fresh` plays beside a link", fresh.code == 0, fresh.said)
   hold(&r, "and takes nothing away behind it", read(&r, path(&r, "outside/precious.txt")) == "precious", "")
   hold(&r, "and says that it met it", Texts.find(text = fresh.said, part = "/worlds/away`") != none, fresh.said)
@@ -224,7 +209,7 @@ positional fn try_fresh(r: &Run) {
   let index = m.room.joined([store, "/index-a"])
   let before = held(&r, index)
   close(&r, closed, true)
-  let refused = play(&r, "--fresh\0")
+  let refused = play(&r, "--fresh")
   hold(&r, "`run --fresh` stops at a folder that it cannot read", refused.code != 0, refused.said)
   hold(&r, "and has taken nothing away", before != "" and held(&r, index) == before, "")
   open_again(&r, closed, true)
@@ -236,7 +221,7 @@ positional fn try_fresh(r: &Run) {
 
 positional fn try_entries(r: &Run) {
   let m = &r.program
-  let first = play(&r, "--fresh\0")
+  let first = play(&r, "--fresh")
   hold(&r, "the world plays again", first.code == 0, first.said)
   // Both copies of its entry are damaged, as a disk leaves them. The rest of the store is whole.
   for name in stack(["/index-a", "/index-b"]) {
@@ -249,7 +234,7 @@ positional fn try_entries(r: &Run) {
   let again = play(&r, "")
   hold(&r, "`run` stops at an entry that it cannot read", again.code != 0, again.said)
   hold(&r, "and writes no new one over it", held(&r, index) == before, "")
-  let fresh = play(&r, "--fresh\0")
+  let fresh = play(&r, "--fresh")
   hold(&r, "`--fresh` begins anew there", fresh.code == 0, fresh.said)
 }
 
@@ -258,28 +243,29 @@ positional fn try_entries(r: &Run) {
 positional fn try_key(r: &Run) {
   let m = &r.program
   let file = path(&r, "keys/own.key")
-  let words = m.room.joined(["key\0", file, "\0"])
-  let first = run(&r, r.channel, words)
+  let first = run(&r, r.channel, ["key", file])
   let secret = read(&r, file)
   hold(&r, "`key` makes a key", first.code == 0 and length(first.said) == 195 and length(secret) == 48, first.said)
   // An output that takes nothing: a file that is open for reading.
-  let unheard = Os.open_read(path = address(m.room.joined([file, "\0"])))
-  let lost = Os.run_program_into(path = address(m.room.joined([r.channel, "\0"])), arguments = words, to = unheard)
-      else 0
-  if unheard != 0 { Os.close(file = unheard) }
-  hold(&r, "`key` fails if nobody gets what it prints", unheard != 0 and lost != 0, "")
-  let again = run(&r, r.channel, words)
+  let unheard = stack(FileSystem.File)
+  let is_open = FileSystem.open(&unheard, file, .reads, &r.why)
+  let into = Children.Order(path = r.channel, output = .file(unheard.number), errors = .file(unheard.number))
+  let lost = Children.run(into, ["key", file], Children.Within(), &m.room, stack(Lists.List(u8)), &r.why)
+      else Children.End()
+  let _ = FileSystem.close(&unheard, &r.why)
+  hold(&r, "`key` fails if nobody gets what it prints", is_open and lost.code != 0, "")
+  let again = run(&r, r.channel, ["key", file])
   hold(&r, "and says the same one again", again.code == 0 and again.said == first.said, again.said)
-  if is_windows {
+  if Environment.is_windows() {
     // An entry that comes from the folder has this mark.
-    let who = run(&r, m.room.joined([system_root(&r), "/System32/icacls.exe"]), m.room.joined([file, "\0"]))
+    let who = run(&r, m.room.joined([system_root(&r), "/System32/icacls.exe"]), [file])
     hold(&r, "which takes no rights from its folder", Texts.find(text = who.said, part = "(I)") == none, who.said)
   } else {
-    let mode = run(&r, "/usr/bin/stat", m.room.joined(["-c\0%a\0", file, "\0"]))
+    let mode = run(&r, "/usr/bin/stat", ["-c", "%a", file])
     hold(&r, "which is for its owner alone", mode.said == "600\n", mode.said)
   }
   close(&r, file, false)
-  let refused = run(&r, r.channel, words)
+  let refused = run(&r, r.channel, ["key", file])
   hold(&r, "`key` fails at a key that it cannot read", refused.code != 0, refused.said)
   open_again(&r, file, false)
   hold(&r, "and leaves it as it was", read(&r, file) == secret, "")
@@ -290,21 +276,6 @@ positional fn try_key(r: &Run) {
 const port: u32 in 1..=65535 = 17311
 const server = "127.0.0.1:17311"
 
-struct Server { program: [u8] arguments: [u8] to: u64 process: u32 done: u32 }
-
-fn serve(given: ptr) -> u32 {
-  let s = &view_from_pointer(&[Server], given, 1)[0]
-  let _ = Os.run_program_told(
-    path = address(s.program),
-    arguments = s.arguments,
-    to = s.to,
-    started = address(s.process),
-  )
-  atomic_exchange(u32, address(s.done), 1)
-  Os.wake(at = address(s.done), count = 1)
-  return 0
-}
-
 struct Answer { status: u32 = 0 body: [u8] = "" }
 
 // Asks the server for [target], with the lines [headers].
@@ -313,7 +284,7 @@ positional fn ask(r: &Run, method: [u8], target: [u8], headers: [u8], body: [u8]
   let c = stack(HttpConnections.Connection)
   for _ in 0..100 {
     if c.connect(0x7F000001, port) { break }
-    Os.sleep_ms(milliseconds = 50)
+    Time.pause(50)
   }
   let head = m.room.joined([
     method,
@@ -344,31 +315,27 @@ positional fn status_is(r: &Run, what: [u8], a: Answer, status: u32) {
 positional fn try_channel(r: &Run) {
   let m = &r.program
   let root = path(&r, "keys/root.key")
-  let made = run(&r, r.channel, m.room.joined(["root\0", root, "\0"]))
+  let made = run(&r, r.channel, ["root", root])
   let public = Texts.trimmed(made.said)
-  let own = run(&r, r.channel, m.room.joined(["key\0", path(&r, "keys/signer.key"), "\0"]))
+  let own = run(&r, r.channel, ["key", path(&r, "keys/signer.key")])
   write(&r, path(&r, "keys/signer.txt"), own.said)
-  let words = m.room.joined(["certify\0", root, "\0", path(&r, "keys/signer.txt"), "\0trials\0", "4000000000\0"])
-  let certificate = run(&r, r.channel, words)
+  let certificate = run(&r, r.channel, ["certify", root, path(&r, "keys/signer.txt"), "trials", "4000000000"])
   hold(&r, "a root certifies a signer", certificate.code == 0, certificate.said)
   write(&r, path(&r, "keys/certificate"), certificate.said)
 
-  let s = stack(Server)
-  s.program = m.room.joined([r.channel, "\0"])
-  s.arguments = m.room.joined(["serve\0", path(&r, "store"), "\0", public, "\0", server, "\0"])
-  s.to = Os.open_append(path = address(m.room.joined([path(&r, "server.txt"), "\0"])))
-  if not Os.thread(start = address(serve), given = address(s), stack = 1 << 20) {
-    hold(&r, "the server starts", false, "")
+  let f = stack(FileSystem.File)
+  let _ = FileSystem.open(&f, path(&r, "server.txt"), .appends, &r.why)
+  let c = stack(Children.Child)
+  let order = Children.Order(path = r.channel, output = .file(f.number), errors = .file(f.number))
+  if not Children.start(&c, order, ["serve", path(&r, "store"), public, server], &r.why) {
+    hold(&r, "the server starts", false, m.reason(&r.why))
     return
   }
   try_heads(&r)
   try_reports(&r)
-  while atomic_add(u32, address(s.done), 0) == 0 unbounded {
-    let process = atomic_add(u32, address(s.process), 0)
-    if process != 0 { Os.end_process(process = process) }
-    let _ = Os.wait_u32(at = address(s.done), expected = 0, timeout = 100000000)
-  }
-  if s.to != 0 { Os.close(file = s.to) }
+  hold(&r, "the server is there until it is ended", Children.ended(&c, 0) == none, read(&r, path(&r, "server.txt")))
+  Children.close(&c)
+  let _ = FileSystem.close(&f, &r.why)
 }
 
 // Publishes [text] as an object for all processors.
@@ -378,17 +345,14 @@ positional fn publish(r: &Run, text: [u8]) -> Ended {
   return run(
     &r,
     r.channel,
-    m.room.joined([
-      "publish\0",
+    [
+      "publish",
       server,
-      "\0trials\0",
+      "trials",
       path(&r, "keys/signer.key"),
-      "\0",
       path(&r, "keys/certificate"),
-      "\0object:all=",
-      path(&r, "object"),
-      "\0"
-    ]),
+      m.room.joined(["object:all=", path(&r, "object")])
+    ],
   )
 }
 

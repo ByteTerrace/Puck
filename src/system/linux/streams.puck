@@ -9,10 +9,11 @@ import Services
 foreign sysv "libc.so.6" {
   fn c_errno() -> ptr as "__errno_location" version "GLIBC_2.2.5"
   fn c_read(fd: i32, bytes: ptr, count: u64) -> i64 as "read" version "GLIBC_2.2.5"
+  fn c_dup2(from: i32, to: i32) -> i32 as "dup2" version "GLIBC_2.2.5"
   fn c_write(fd: i32, bytes: ptr, count: u64) -> i64 as "write" version "GLIBC_2.2.5"
 }
 
-const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write)
+const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
 
 export fn standard(which: Services.Standard) -> u64 { return u64(which) + 1 }
 
@@ -32,4 +33,9 @@ export fn read(stream: u64, to: &[u8]) -> Services.Answer {
 
 export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
   return counted(count = c_write(fd = fd(of = stream), bytes = address(bytes), count = min(length(bytes), at_once)))
+}
+
+export fn replace(which: Services.Standard, stream: u64) -> u32 {
+  return if c_dup2(from = fd(of = stream), to = fd(of = standard(which = which))) >= 0 then 0
+      else counted(count = -1).code
 }

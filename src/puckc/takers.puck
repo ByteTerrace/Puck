@@ -1,0 +1,152 @@
+/// Which fields take the memory of a world. `puckc compose` tells it below the line of the world, the greatest first.
+///
+/// A field is held more often than one sees: the state is there twice, as it is and as it was after the last good tick,
+/// and what a pass reads lies in each slot of the region for readers as well, once before the tick and once after it
+/// (`spec/budget.md` §3).
+raw module Takers
+import Blueprints
+import Layouts
+import Lists
+import PresentBuffers
+import Readers
+import Sessions
+import Shell
+
+// How often the state is there.
+const states: u64 = 2
+// How often what a pass reads is there beside those.
+const readers: u64 = 2 * PresentBuffers.default_slots
+// So many are named at most, and none that takes less than this part of the whole.
+const most_named: u32 = 6
+const least_part: u64 = 32
+const deepest: u32 = 8
+
+// A field: how many bytes it has, how many of them a pass reads, and what that takes in all.
+struct Taker { name: [u8] bytes: u64 read: u64 all: u64 }
+
+struct Search {
+  layout: Layouts.Layout
+  shown: [Blueprints.Copy]
+  least: u64
+  found: Lists.List(Taker)
+}
+
+/// Names what takes the most of the need of [plan], with the texts of the [layouts] that it names.
+export positional fn say(m: &Shell.Shell, plan: &Blueprints.Plan, layouts: [Sessions.Layout]) {
+  let s = stack(Search)
+  s.shown = plan.shown
+  // An edit also needs room for the plan before, which is no field of this one.
+  let shown = PresentBuffers.region_bytes(slots = PresentBuffers.default_slots, count = plan.present)
+  let own: u64 = sat(states * plan.arena + shown)
+  s.least = max(own / least_part, 1)
+  for b in plan.blocks {
+    var text: [u8] = ""
+    for one in layouts { if one.name == b.layout { text = one.text } }
+    let types: &[Layouts.Type] = m.room.zeros(length(text) / 4 + 1)
+    if s.layout.open(types = types, text = text) != .none { continue }
+    look(&m, &s, b.key, s.layout.root, b.offset, b.bytes, 0)
+  }
+  m.room.sort(items = &s.found.used(), less = (a, b) { a.all > b.all })
+  let twice = again_of(&m, plan.shown)
+  if twice != 0 {
+    let all: u64 = sat(readers * twice)
+    Shell.say(m.room.joined([
+      "  ",
+      m.room.decimal(all),
+      " bytes are copies for one pass of what another one has already\n"
+    ]))
+  }
+  for k in 0..min(s.found.count, most_named) {
+    let one = &s.found.used()[k] else { break }
+    Shell.say(line(&m, &one, own))
+  }
+}
+
+positional fn line(m: &Shell.Shell, one: &Taker, own: u64) -> [u8] {
+  let part = sat(one.all * 100) / max(own, 1)
+  let head = m.room.joined(["  ", m.room.decimal(one.all), " bytes (", m.room.decimal(part), " %) ", one.name, ": "])
+  let times = m.room.decimal(states + readers)
+  let tail = if one.read == 0
+      then m.room.joined([m.room.decimal(one.bytes), " held ", m.room.decimal(states), " times\n"])
+      else if one.read == one.bytes
+      then m.room.joined([m.room.decimal(one.bytes), " held ", times, " times, as a pass reads it\n"])
+      else m.room.joined(
+        [
+          m.room.decimal(one.bytes),
+          " held ",
+          m.room.decimal(states),
+          " times, and ",
+          m.room.decimal(one.read),
+          " copied from it for passes, held ",
+          m.room.decimal(readers),
+          " times\n"
+        ],
+      )
+  return m.room.joined([head, tail])
+}
+
+// How many of the bytes from [at] on a pass reads.
+positional fn read_of(shown: [Blueprints.Copy], at: u64, bytes: u64) -> u64 {
+  var all: u64 = 0
+  for one in shown {
+    let from = max(u64(one.from), at)
+    let to = min(u64(one.from) + one.bytes, sat(at + bytes))
+    sat(all += sat(to - from))
+  }
+  return all
+}
+
+// How many of the bytes that passes read come a second time or more often.
+positional fn again_of(m: &Shell.Shell, shown: [Blueprints.Copy]) -> u64 {
+  let sorted: &[Blueprints.Copy] = m.room.zeros(length(shown))
+  if length(sorted) != length(shown) { return 0 }
+  for k in 0..length(shown) { sorted[k] = shown[k] }
+  m.room.sort(items = sorted, less = (a, b) { a.from < b.from })
+  var again: u64 = 0
+  var end: u64 = 0
+  for one in sorted {
+    let to = u64(one.from) + one.bytes
+    sat(again += sat(min(end, to) - one.from))
+    end = max(end, to)
+  }
+  return again
+}
+
+// Names the field [name], or the members of it that take enough by themselves.
+positional fn look(
+  m: &Shell.Shell,
+  s: &Search,
+  name: [u8],
+  type: u32,
+  at: u64,
+  bytes: u64,
+  depth: u32,
+) depth 9 bound greatest(u32) {
+  let read = read_of(s.shown, at, bytes)
+  let all = sat(sat(states * bytes) + sat(readers * read))
+  if all < s.least { return }
+  let before = s.found.count
+  let none_there = stack(Layouts.Type)
+  let of = s.layout.types[type] else none_there
+  if of.kind == .record and depth < deepest {
+    let r = stack(Readers.Reader)
+    r.open(s.layout.text[of.of..] else "")
+    let one = stack(Layouts.Field)
+    for _ in 0..of.count {
+      Layouts.next_field(r = &r, to = &one)
+      let inner = s.layout.types[one.type] else none_there
+      look(&m, &s, m.room.joined([name, ".", one.name]), one.type, sat(at + one.offset), inner.bytes, depth + 1)
+    }
+  }
+  if s.found.count > before { return }
+  m.room.push(&s.found, Taker(name = name, bytes = bytes, read = read, all = all))
+}
+
+example {
+  let shown = stack([Blueprints.Copy(from = 8, to = 0, bytes = 16), Blueprints.Copy(from = 64, to = 16, bytes = 4)])
+  read_of(shown, 0, 8) == 0
+  read_of(shown, 0, 100) == 20
+  read_of(shown, 16, 8) == 8
+  read_of(shown, 20, 46) == 6
+  states + readers == 8
+}

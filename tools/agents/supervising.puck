@@ -8,6 +8,7 @@ import Arenas
 import Children
 import Clis
 import Console
+import Environment
 import FileSystem
 import Letters
 import Lists
@@ -22,8 +23,10 @@ import Supplies
 import SystemErrors
 import Talks
 import Texts
+import Threads
+import Time
 
-const second: u64 = 1000000000
+const second: u64 = Time.second
 
 // How often the summary is written while events come, and while none do.
 const each_event: u64 = 5 * second
@@ -41,10 +44,11 @@ const each_look: u64 = second / 4
 // ---- The pipes
 
 // Takes what the CLI sends, writes it to the file [events] as it comes, and puts each line into [box].
-struct Ear { output: u64 events: FileSystem.File system: ptr box: Letters.Box failed: u32 }
+struct Ear { child: ptr events: FileSystem.File system: ptr box: Letters.Box failed: u32 }
 
 fn listen(given: ptr) -> u32 {
   let e = &view_from_pointer(&[Ear], given, 1)[0]
+  let child = &view_from_pointer(&[Children.Child], e.child, 1)[0]
   let arena = stack(Arenas.Arena)
   let room = stack(Supplies.Supply)
   if arena.open(by = &Pages.System(e.system), first = 1 << 20) {
@@ -53,7 +57,7 @@ fn listen(given: ptr) -> u32 {
     let bytes = stack([u8; 65536])
     let why = stack(SystemErrors.Failure)
     while not room.short unbounded {
-      let count = Os.read(file = e.output, to = bytes) else 0
+      let count = Children.read(&child, bytes, &why) else 0
       if count == 0 { break }
       let some = bytes[0..count] else { break }
       if not FileSystem.append(&e.events, some, &why) { atomic_exchange(u32, address(e.failed), 1) }
@@ -74,10 +78,12 @@ fn listen(given: ptr) -> u32 {
 }
 
 // Writes what is put into [box] to the CLI, which can take its time to read it, and closes the pipe at the end.
-struct Mouth { input: u64 box: Letters.Box done: u32 }
+struct Mouth { child: ptr box: Letters.Box done: u32 }
 
 fn speak(given: ptr) -> u32 {
   let w = &view_from_pointer(&[Mouth], given, 1)[0]
+  let child = &view_from_pointer(&[Children.Child], w.child, 1)[0]
+  let why = stack(SystemErrors.Failure)
   var is_open = true
   while is_open unbounded {
     let at = Letters.take(&w.box)
@@ -88,10 +94,10 @@ fn speak(given: ptr) -> u32 {
     let letter = &Letters.read(at)[0]
     is_open = letter.sort == .message
     // One that has ended reads nothing. The turn notices that by itself.
-    if is_open { let _ = Os.write(file = w.input, bytes = letter.body) }
+    if is_open { let _ = Children.send(&child, letter.body, &why) }
     Letters.drop(at)
   }
-  Os.close(file = w.input)
+  Children.close_input(&child)
   atomic_exchange(u32, address(w.done), 1)
   return 0
 }
@@ -120,7 +126,7 @@ struct Work {
 
 // Notes [parts] in the log of the turn, with the time.
 positional fn note(m: &Program.Program, parts: [[u8]]) {
-  Console.write_error(m.room.joined([m.room.decimal(Os.unix_seconds()), " ", m.room.joined(parts), "\n"]))
+  Console.write_error(m.room.joined([m.room.decimal(Time.seconds()), " ", m.room.joined(parts), "\n"]))
 }
 
 // Takes all lines that came.
@@ -138,7 +144,7 @@ positional fn hear(w: &Work) {
       Clis.hear(w.run.cli, &w.talk, letter.body, &spare)
       w.spare.reset(mark)
       w.through = sat(sat(w.through + length(letter.body)) + 1)
-      w.last_event = Os.unix_seconds()
+      w.last_event = Time.seconds()
       w.is_changed = true
     }
     Letters.drop(at)
@@ -185,7 +191,7 @@ positional fn hand_over(m: &Program.Program, w: &Work) {
 
 positional fn publish(m: &Program.Program, w: &Work) {
   let it = Records.Summary(
-    beat = Os.unix_seconds(),
+    beat = Time.seconds(),
     last_event = w.last_event,
     through = w.through,
     reading = w.talk.reading.told(),
@@ -194,7 +200,7 @@ positional fn publish(m: &Program.Program, w: &Work) {
   if not Stores.write_summary(&m, w.p, w.turn, it, &w.why) {
     note(&m, ["the summary was not written: ", m.reason(&w.why)])
   }
-  w.published = Os.now_ns()
+  w.published = Time.now()
   w.is_changed = false
 }
 
@@ -223,7 +229,11 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
     return
   }
   let drawn = stack([u8; 16])
-  let _ = Os.random(to = drawn)
+  if not Environment.random(drawn, &w.why) {
+    end.reason = .not_started
+    end.detail = m.room.joined(["no number can be drawn for its messages: ", m.reason(&w.why)])
+    return
+  }
   let home = if own.cli == .codex then Stores.home_of(&m, own.worktree) else Repositories.Home()
   // Without the profile there, Codex would refuse what adds to it.
   let settings = if home.git == home.common then ""
@@ -243,40 +253,37 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
   let events = &w.ear.events
   // What stays if none of the rest says more.
   w.why = SystemErrors.Failure(kind = .no_memory)
-  // The CLI writes there itself, so it needs a handle that it can inherit.
-  let errors = Os.open_append(path = address(m.room.joined([Stores.turn_file(&m, w.p, w.turn, ".errors.txt"), "\0"])))
-  if errors == 0 { Stores.heed(&w.why, "the file for its errors") }
-  let path = m.room.joined([program, "\0"])
-  let folder = m.room.joined([own.worktree, "\0"])
+  // The CLI writes there itself.
+  let errors = stack(FileSystem.File)
   let arguments = Clis.arguments(own.cli, order, own.arguments, &m.room)
-  let is_started = errors != 0
+  let is_started = FileSystem.open(&errors, Stores.turn_file(&m, w.p, w.turn, ".errors.txt"), .appends, &w.why)
       and FileSystem.open(&events, Stores.turn_file(&m, w.p, w.turn, ".events.jsonl"), .appends, &w.why)
       and w.keep.open(by = &m.system, first = 1 << 20)
       and w.spare.open(by = &m.system, first = 1 << 20)
-      and is_begun(&w, address(path), arguments, address(folder), errors, program)
+      and is_begun(&w, program, arguments, own.worktree, errors.number)
   if not is_started {
     end.reason = .not_started
     end.detail = m.room.joined(["cannot start `", program, "` in `", own.worktree, "`: ", m.reason(&w.why)])
     return
   }
-  let began = Os.now_ns()
-  note(&m, ["started ", program, " as process ", m.room.decimal(w.child.process)])
+  let began = Time.now()
+  note(&m, ["started ", program, " as process ", m.room.decimal(w.child.process.number)])
   let process = Records.Process(
-    process = w.child.process,
-    started = w.child.started,
-    system = Os.system,
+    process = w.child.process.number,
+    started = w.child.process.started,
+    system = Stores.own_system(),
     program = program,
   )
   if not Stores.write_process(&m, w.p, w.turn, ".process.json", process, &w.why) {
     note(&m, ["cannot write down the process: ", m.reason(&w.why)])
   }
-  w.ear.output = w.child.output
+  w.ear.child = address(w.child)
   w.ear.system = address(m.system)
   Letters.open(&w.ear.box, &m.system)
-  w.mouth.input = w.child.input
+  w.mouth.child = address(w.child)
   Letters.open(&w.mouth.box, &m.system)
-  let is_heard = Os.thread(start = address(listen), given = address(w.ear), stack = 1 << 20)
-      and Os.thread(start = address(speak), given = address(w.mouth), stack = 1 << 20)
+  let is_heard = Threads.start(work = address(listen), given = address(w.ear), stack = 1 << 20) == 0
+      and Threads.start(work = address(speak), given = address(w.mouth), stack = 1 << 20) == 0
   w.talk.more.open(&w.keep.source)
   w.talk.order = order
   let spare = stack(Supplies.Supply)
@@ -291,7 +298,7 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
     hear(&w)
     hand_over(&m, &w)
     say(&w)
-    let now = max(Os.now_ns(), 1)
+    let now = max(Time.now(), 1)
     if not w.talk.reading.is_finished { done_since = 0 } else if done_since == 0 { done_since = now }
     if done_since != 0 and w.talk.waits and sat(now - done_since) > last_word { w.talk.refuse() }
     if w.talk.is_over() or w.is_silent {
@@ -319,7 +326,7 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
       end.detail = lingering
       break
     }
-    if Children.ended(&w.child) != none {
+    if Children.ended(&w.child, 0) != none {
       if gone_since == 0 { gone_since = now }
       // What it had started can hold the pipe.
       if w.is_silent or sat(now - gone_since) > 2 * second { break }
@@ -329,13 +336,13 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
     m.arena.reset(mark)
     Letters.wait(&w.ear.box, each_look)
   }
-  let code = Children.end_all(&w.child)
+  let code = Children.end(&w.child).code
   if not w.is_shut { Letters.post(&w.mouth.box, .closed, "") }
-  // All of its processes are gone, so the pipe has an end.
-  let until = sat(Os.now_ns() + 5 * second)
+  // All of its processes are gone, so the pipes have an end and both threads come to theirs.
+  let until = sat(Time.now() + 5 * second)
   while is_heard
       and not (w.is_silent and atomic_add(u32, address(w.mouth.done), 0) != 0)
-      and Os.now_ns() < until unbounded {
+      and Time.now() < until unbounded {
     hear(&w)
     Letters.wait(&w.ear.box, second / 50)
   }
@@ -357,17 +364,17 @@ positional fn run_turn(m: &Program.Program, w: &Work, end: &Records.End) {
   note(&m, ["ended with ", m.room.decimal(code), if end.detail == "" then "" else ": ", end.detail])
   publish(&m, &w)
   if not FileSystem.close(&events, &w.why) { end.detail = "not all that the CLI sent could be written down" }
-  Os.close(file = errors)
-  if w.is_silent { Os.close(file = w.child.output) }
+  let _ = FileSystem.close(&errors, &w.why)
+  // A thread that still reads or writes has the pipes.
+  if w.is_silent and atomic_add(u32, address(w.mouth.done), 0) != 0 { Children.close(&w.child) }
 }
 
 const lingering = "lingers"
 
-// Starts the CLI at [path], and notes why the system does not.
-positional fn is_begun(w: &Work, path: ptr, arguments: [u8], folder: ptr, errors: u64, program: [u8]) -> bool {
-  if Children.start(path, arguments, folder, errors, &w.child) { return true }
-  Stores.heed(&w.why, program)
-  return false
+// Starts the CLI at [path] in [folder], with its errors in the open file [errors].
+positional fn is_begun(w: &Work, path: [u8], arguments: [[u8]], folder: [u8], errors: u64) -> bool {
+  let order = Children.Order(path = path, folder = folder, input = .pipe, output = .pipe, errors = .file(errors))
+  return Children.start(&w.child, order, arguments, &w.why)
 }
 
 // An acknowledgement can come with the last lines.
@@ -381,27 +388,32 @@ export positional fn supervise(m: &Program.Program, store: [u8], id: [u8], first
   // A fault of this program goes to the log of the turn too.
   let _ = Os.hear_faults()
   let p = Stores.place_of(&m, store, id)
+  let log = stack(FileSystem.File)
   var turn = first
   while true unbounded {
-    let next = one_turn(&m, p, turn)
+    let next = one_turn(&m, p, turn, &log)
     if next == 0 { return 0 }
     turn = next
   }
   return 0
 }
 
-// Runs one turn and ends it. Returns the next one, which it has claimed, or 0.
-positional fn one_turn(m: &Program.Program, p: Stores.Place, turn: u32) -> u32 {
-  let log = Os.open_append(path = address(m.room.joined([Stores.turn_file(&m, p, turn, ".log.txt"), "\0"])))
-  if log != 0 { Children.say_errors_to(log) }
-  let number = Children.own_process()
+// Runs one turn and ends it. Returns the next one, which it has claimed, or 0. The [log] is that of the turn before.
+positional fn one_turn(m: &Program.Program, p: Stores.Place, turn: u32, log: &FileSystem.File) -> u32 {
+  let w = stack(Work)
+  let own_log = stack(FileSystem.File)
+  if FileSystem.open(&own_log, Stores.turn_file(&m, p, turn, ".log.txt"), .appends, &w.why)
+      and Console.say_errors_to(own_log.number, &w.why) {
+    let _ = FileSystem.close(&log, &w.why)
+    log = own_log
+  }
+  let number = Children.own()
   let own = Records.Process(
-    process = number,
-    started = Children.started_at(number) else 0,
-    system = Os.system,
+    process = number.number,
+    started = number.started,
+    system = Stores.own_system(),
     program = own_path(&m),
   )
-  let w = stack(Work)
   if not Stores.write_process(&m, p, turn, ".supervisor.json", own, &w.why) {
     note(&m, ["cannot write down the supervisor: ", m.reason(&w.why)])
   }
@@ -415,8 +427,9 @@ positional fn one_turn(m: &Program.Program, p: Stores.Place, turn: u32) -> u32 {
     end.detail = "the records of the run cannot be read"
   }
   // From here to the end record nobody puts in a message, so each one is either in the next turn or left for a `send`.
-  let lock = Stores.lock(&m, p, &w.why)
-  if lock == 0 { note(&m, ["goes on without the lock of the run: ", m.reason(&w.why)]) }
+  let lock = stack(FileSystem.File)
+  let is_locked = Stores.lock(&m, p, &lock, &w.why)
+  if not is_locked { note(&m, ["goes on without the lock of the run: ", m.reason(&w.why)]) }
   var next: u32 = 0
   let left = stack(Lists.List(u32))
   let _ = Stores.waiting(&m, p, &left)
@@ -424,7 +437,7 @@ positional fn one_turn(m: &Program.Program, p: Stores.Place, turn: u32) -> u32 {
   let is_good = end.reason == .exited and end.code == 0 and reading.is_good
   if is_good and left.count > 0 and turn < greatest(u32) {
     let claim = Records.Turn(
-      created = Os.unix_seconds(),
+      created = Time.seconds(),
       session = reading.session,
       minutes = w.claim.minutes,
       messages = left.used(),
@@ -436,12 +449,12 @@ positional fn one_turn(m: &Program.Program, p: Stores.Place, turn: u32) -> u32 {
       note(&m, ["cannot open the next turn, so its messages wait: ", m.reason(&w.why)])
     }
   }
-  end.ended = Os.unix_seconds()
+  end.ended = Time.seconds()
   let there = stack(Records.End)
   if not Stores.read_end(&m, p, turn, &there) and not Stores.write_end(&m, p, turn, end, &w.why) {
     note(&m, ["cannot write the end: ", m.reason(&w.why)])
   }
-  if lock != 0 { Os.close(file = lock) }
+  Stores.unlock(&lock)
   if w.keep.is_open() { w.keep.close() }
   if w.spare.is_open() { w.spare.close() }
   return next
@@ -466,7 +479,7 @@ export positional fn missing(m: &Program.Program, cli: Clis.Cli) -> [u8] {
     Clis.product_of(cli),
     " is not installed: no folder of `PATH` has `",
     Clis.name_of(cli),
-    Os.suffix,
+    Environment.program_end(),
     "`"
   ])
 }
@@ -476,36 +489,35 @@ export positional fn missing(m: &Program.Program, cli: Clis.Cli) -> [u8] {
 export positional fn launch(m: &Program.Program, store: [u8], id: [u8], turn: u32) -> [u8] {
   let p = Stores.place_of(&m, store, id)
   let why = stack(SystemErrors.Failure)
-  let program = m.room.joined([own_path(&m), "\0"])
-  let arguments = m.room.joined(["supervise\0", store, "\0", id, "\0", m.room.decimal(turn), "\0"])
+  let arguments = stack(["supervise", store, id, m.room.decimal(turn)])
   // Its folder is the store, since Windows lets nobody take away a folder that a process works in.
-  let folder = m.room.joined([store, "\0"])
-  if let made = Children.detach(address(program), arguments, address(folder)) {
-    let until = sat(Os.now_ns() + 30 * second)
-    while Os.now_ns() < until unbounded {
+  let order = Children.Order(path = own_path(&m), folder = store)
+  if let made = Children.detach(order, arguments, &why) {
+    let until = sat(Time.now() + 30 * second)
+    while Time.now() < until unbounded {
       let is_begun = Stores.is_file(Stores.turn_file(&m, p, turn, ".supervisor.json"))
           or Stores.is_file(Stores.turn_file(&m, p, turn, ".end.json"))
       if is_begun {
-        return if made.is_apart then "" else "this shell lets no process out of its job, so the run ends with the shell"
+        return if made.is_apart then ""
+            else "nothing that is started here goes on by itself, so the run ends with this shell or agent"
       }
-      if Children.started_at(made.process) != made.started { break }
-      Os.sleep_ms(milliseconds = 10)
+      if not Stores.runs(made.process) { break }
+      Time.pause(10)
     }
-    Children.end_same(made.process, made.started)
+    let _ = Children.end_process(made.process)
     why = SystemErrors.Failure()
-  } else {
-    Stores.heed(&why, own_path(&m))
   }
   let reason = if why.kind == .nothing then "it did not begin the turn" else m.reason(&why)
   var told: [u8] = m.room.joined(["the supervisor did not start: ", reason])
-  let lock = Stores.lock(&m, p, &why)
+  let lock = stack(FileSystem.File)
+  let _ = Stores.lock(&m, p, &lock, &why)
   let there = stack(Records.End)
   if not Stores.read_end(&m, p, turn, &there) {
-    let end = Records.End(reason = .not_started, detail = told, ended = Os.unix_seconds())
+    let end = Records.End(reason = .not_started, detail = told, ended = Time.seconds())
     if not Stores.write_end(&m, p, turn, end, &why) {
       told = m.room.joined([told, ", and this cannot be written down: ", m.reason(&why)])
     }
   }
-  if lock != 0 { Os.close(file = lock) }
+  Stores.unlock(&lock)
   return told
 }

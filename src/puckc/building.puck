@@ -14,6 +14,7 @@ import Sessions
 import Shell
 import Supplies
 import Systems
+import Takers
 import Texts
 import Workspace
 
@@ -248,6 +249,7 @@ positional fn write(m: &Shell.Shell, s: &Sessions.Session, b: &Builds.Build, out
     say_modules(&m, &b, had)
     if not head(&m, out, world.name, world.digest) { return false }
     say_plan(&m, one.sort == .node, &world)
+    if one.sort == .world { say_takers(&m, &b, &world) }
   }
   return true
 }
@@ -282,6 +284,14 @@ export positional fn head(m: &Shell.Shell, out: [u8], world: [u8], digest: [u8])
   if m.write(path, m.room.joined([m.room.hex(digest), "\n"]), false) { return true }
   let _ = Workspace.cannot(&m, "write", path)
   return false
+}
+
+// Says which fields take the memory of a world.
+positional fn say_takers(m: &Shell.Shell, b: &Builds.Build, world: &Builds.World) {
+  let plan = stack(Blueprints.Plan)
+  let p = stack(Pens.Pen)
+  p.read(world.plan, &m.room.from)
+  if Blueprints.pass(&p, &plan) { Takers.say(&m, &plan, b.layouts(&plan)) }
 }
 
 /// Says what is worth knowing of a plan.

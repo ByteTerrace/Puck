@@ -390,7 +390,7 @@ positional fn land_paint(s: Spot, track: float32x3) -> float32x3 {
   }
   let light = Cels.held(turn + s.tear * 0.05, 0.5, 0.02) * open
   // On the headland the earth is warm and dry, with paler strokes.
-  if s.height > 2.2 {
+  if s.height > 1.6 {
     let earth: float32x3 = if s.tear > 0.42 then (0.8, 0.47, 0.3) else (0.7, 0.36, 0.23)
     return Cels.lit(hour, earth, light)
   }

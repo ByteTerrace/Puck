@@ -1,6 +1,6 @@
 /// `puck-agents`: runs Claude Code, Codex and Antigravity without a terminal, and writes down what they do in a store
 /// that all worktrees of a repository share. See the [README](README.md).
-raw module Agents takes Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Letters, Memory, Os, Pages, Processes, Program, Services, Startup, Stores, Streams, Supervising, Threads
+raw module Agents takes Arenas, Boots, Bytes, Children, Console, Cpu, Disk, Environment, Faults, Gates, Letters, Memory, Os, Pages, Processes, Program, Services, Startup, Stores, Streams, Supervising, Threads, Time
 import Children
 import Clis
 import Console
@@ -8,9 +8,7 @@ import Environment
 import FileSystem
 import JsonRooms
 import Lists
-import Os
 import Paths
-import Processes
 import Program
 import Readings
 import Records
@@ -19,6 +17,7 @@ import Stores
 import Supervising
 import SystemErrors
 import Texts
+import Time
 
 entry(start: ptr) -> u32 { return Program.run(work = address(command), start = start, stack = 1 << 26) }
 
@@ -322,7 +321,7 @@ positional fn start(m: &Program.Program, w: &Wish, home: Repositories.Home, stor
     return refuse(&m, &w, ["cannot make a folder for the run in `", store, "`: ", m.reason(&w.why)])
   }
   let p = Stores.place_of(&m, store, id)
-  let now = Os.unix_seconds()
+  let now = Time.seconds()
   let run = Records.Run(
     id = id,
     cli = cli,
@@ -353,7 +352,7 @@ positional fn made_run(m: &Program.Program, w: &Wish, store: [u8], cli: [u8]) ->
   if w.name != "" {
     return if FileSystem.create_folder(m.room.joined([store, "/", w.name]), &w.why) then w.name else ""
   }
-  let at = Texts.decimal(Os.unix_seconds(), stack([u8; Texts.longest_number]))
+  let at = Texts.decimal(Time.seconds(), stack([u8; Texts.longest_number]))
   for nth in 0..100 {
     let end = if nth == 0 then "" else m.room.joined(["-", m.room.decimal(nth + 1)])
     let id = m.room.joined([cli, "-", at, end])
@@ -390,8 +389,10 @@ positional fn send(m: &Program.Program, w: &Wish, store: [u8], seen: &Stores.See
   let unsaid = read_prompt(&m, &w)
   if unsaid != "" { return refuse(&m, &w, [unsaid]) }
   let p = Stores.place_of(&m, store, w.id)
-  let lock = Stores.lock(&m, p, &w.why)
-  if lock == 0 { return refuse(&m, &w, ["the run `", w.id, "` is locked: ", m.reason(&w.why)]) }
+  let lock = stack(FileSystem.File)
+  if not Stores.lock(&m, p, &lock, &w.why) {
+    return refuse(&m, &w, ["the run `", w.id, "` is locked: ", m.reason(&w.why)])
+  }
   // What was true before the lock can be over.
   let is_seen = Stores.see(&m, store, w.id, &seen)
   let s = seen.status
@@ -399,7 +400,7 @@ positional fn send(m: &Program.Program, w: &Wish, store: [u8], seen: &Stores.See
   let number = sat(Stores.waiting(&m, p, &left) + 1)
   if is_seen and s.state == .running {
     let is_put = Stores.write_message(&m, p, number, w.prompt, &w.why)
-    Os.close(file = lock)
+    Stores.unlock(&lock)
     if not is_put { return refuse(&m, &w, ["cannot write `", w.why.path, "`: ", m.reason(&w.why)]) }
     if w.waits { return wait(&m, &w, store) }
     let _ = Stores.see(&m, store, w.id, &seen)
@@ -427,21 +428,21 @@ positional fn send(m: &Program.Program, w: &Wish, store: [u8], seen: &Stores.See
   }
   if wrong == "" and Supervising.program_of(&m, s.cli) == "" { wrong = Supervising.missing(&m, s.cli) }
   if wrong != "" {
-    Os.close(file = lock)
+    Stores.unlock(&lock)
     return refuse(&m, &w, ["cannot go on with `", w.id, "`: ", wrong])
   }
   // The messages that no turn took come first.
   m.room.push(&left, number)
   let turn = sat(s.turn + 1)
   let claim = Records.Turn(
-    created = Os.unix_seconds(),
+    created = Time.seconds(),
     session = s.session,
     minutes = if limit.minutes == none then seen.claim.minutes else limit.minutes,
     messages = left.used(),
   )
   let is_claimed = Stores.write_message(&m, p, number, w.prompt, &w.why)
       and Stores.claim(&m, p, turn, claim, Stores.texts_of(&m, p, left.used()), &w.why)
-  Os.close(file = lock)
+  Stores.unlock(&lock)
   if not is_claimed { return refuse(&m, &w, ["cannot write the records of the turn: ", m.reason(&w.why)]) }
   return begin(&m, &w, store, w.id, turn)
 }
@@ -455,18 +456,18 @@ positional fn wait(m: &Program.Program, w: &Wish, store: [u8]) -> u32 {
   if w.seconds != "" {
     most = Texts.parse_u64(text = w.seconds) else { return refuse(&m, &w, ["`--seconds` takes a whole number"]) }
   }
-  let began = Os.now_ns()
+  let began = Time.now()
   while true unbounded {
     let mark = m.arena.mark()
     let seen = stack(Stores.Seen)
     if not Stores.see(&m, store, w.id, &seen) { return refuse(&m, &w, ["the run `", w.id, "` is gone"]) }
-    let is_late = sat(Os.now_ns() - began) / 1000000000 >= most
+    let is_late = sat(Time.now() - began) / 1000000000 >= most
     if seen.status.state != .running or is_late {
       tell(&m, &w, seen.status)
       return Records.code_of(seen.status.state)
     }
     m.arena.reset(mark)
-    Os.sleep_ms(milliseconds = each_look)
+    Time.pause(each_look)
   }
   return Records.bad
 }
@@ -475,34 +476,36 @@ positional fn wait(m: &Program.Program, w: &Wish, store: [u8]) -> u32 {
 
 positional fn stop(m: &Program.Program, w: &Wish, store: [u8], seen: &Stores.Seen) -> u32 {
   let p = Stores.place_of(&m, store, w.id)
-  let lock = Stores.lock(&m, p, &w.why)
-  if lock == 0 { return refuse(&m, &w, ["the run `", w.id, "` is locked: ", m.reason(&w.why)]) }
+  let lock = stack(FileSystem.File)
+  if not Stores.lock(&m, p, &lock, &w.why) {
+    return refuse(&m, &w, ["the run `", w.id, "` is locked: ", m.reason(&w.why)])
+  }
   let is_there = Stores.see(&m, store, w.id, &seen)
   let turn = seen.status.turn
   if not is_there or seen.status.state != .running or turn == 0 {
-    Os.close(file = lock)
+    Stores.unlock(&lock)
     return refuse(&m, &w, ["`", w.id, "` does not run: it ", said(seen.status.state)])
   }
   let is_asked = Stores.write_noted(&m, Stores.turn_file(&m, p, turn, ".stop.json"), turn, &w.why)
-  Os.close(file = lock)
+  Stores.unlock(&lock)
   if not is_asked { return refuse(&m, &w, ["cannot ask for the end: ", m.reason(&w.why)]) }
   let end = Stores.turn_file(&m, p, turn, ".end.json")
   for _ in 0..200 {
     if Stores.is_file(end) { break }
-    Os.sleep_ms(milliseconds = 100)
+    Time.pause(100)
   }
   if not Stores.is_file(end) {
     // Its supervisor does not hear, or is gone. The CLI goes with it.
     Stores.end_process(&m, p, turn, ".supervisor.json")
     Stores.end_process(&m, p, turn, ".process.json")
-    let again = Stores.lock(&m, p, &w.why)
+    let _ = Stores.lock(&m, p, &lock, &w.why)
     let it = Records.End(
       reason = .stopped,
       detail = "somebody asked for its end, and its supervisor did not answer",
-      ended = Os.unix_seconds(),
+      ended = Time.seconds(),
     )
     let is_ended = Stores.is_file(end) or Stores.write_end(&m, p, turn, it, &w.why)
-    if again != 0 { Os.close(file = again) }
+    Stores.unlock(&lock)
     if not is_ended { return refuse(&m, &w, ["cannot write the end of the turn: ", m.reason(&w.why)]) }
   }
   let _ = Stores.see(&m, store, w.id, &seen)
@@ -587,7 +590,7 @@ positional fn number(m: &Program.Program, n: u64?) -> [u8] {
 
 // How long the turn took, or goes on.
 positional fn spent(m: &Program.Program, s: Records.Status) -> [u8] {
-  let seconds = sat((if s.ended == 0 then Os.unix_seconds() else s.ended) - s.began)
+  let seconds = sat((if s.ended == 0 then Time.seconds() else s.ended) - s.began)
   if seconds < 120 { return m.room.joined([m.room.decimal(seconds), " s"]) }
   return m.room.joined([m.room.decimal(seconds / 60), " min"])
 }
@@ -669,13 +672,16 @@ const most_ended: u32 = 5
 
 struct Said { text: [u8] = "" code: u32 = greatest(u32) }
 
-// What the program at [path] says to [words], and what it ends with.
+// What the program at [path] says to [words], and what it ends with. Its errors are nobody's here.
 positional fn asked(m: &Program.Program, path: [u8], words: [u8]) -> Said {
-  let to: &[u8] = m.room.zeros(65536)
-  let code = stack(8)
-  let count = Processes.run(m.room.joined(["\"", path, "\" ", words]), &to, patience, code)
-  if count < 0 { return Said() }
-  return Said(text = Texts.trimmed(to[0..count] else ""), code = load(u32, code))
+  let all = stack(Lists.List([u8]))
+  let rest = stack(Texts.Cursor(rest = words))
+  while rest.rest != "" bound 64 { m.room.push(&all, rest.read_part(' ')) }
+  let said = stack(Lists.List(u8))
+  let order = Children.Order(path = path, output = .pipe)
+  let within = Children.Within(milliseconds = patience, bytes = 65536)
+  let end = Children.run(order, all.used(), within, &m.room, &said, stack(SystemErrors.Failure)) else { return Said() }
+  return Said(text = Texts.trimmed(said.used()), code = end.code)
 }
 
 positional fn probe(m: &Program.Program, w: &Wish, store: [u8]) -> u32 {

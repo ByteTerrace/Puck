@@ -6,9 +6,12 @@ fraction by 1/32, up to 13/16. A shift lasts at most ten minutes.
 
 ## Under the glass
 
-Use the **left stick**. The purple crates load your pack automatically.
+Use the **left stick**. Look for the keeper in the brightest blue pool.
+The purple racks load your pack automatically. Each upright cell matches
+the pack gauge. An empty rack still shows five dark slots.
 Walk over an amber socket to fit up to two cells. Four in your pack will
 light the first two houses. Cross between the two rows at either end.
+The arch at the southwest exit turns green when you can leave.
 
 Press **north** to swing the striped louvres in your row. The centre aisle
 opens as the upper one closes, or vice versa. The blades move next tick
@@ -107,7 +110,7 @@ Only active items cast rays. Use item zero outside the two single-light views.
 | `.speeds` | Desired velocities from the last turn |
 | `.changed` | Changed walls and heat in mint, previous keeper position in red |
 | `.proof` | Green for agreement, magenta for a wrong sight mask or shift age |
-| `.parliament` | All 64 votes on which lamps to keep |
+| `.parliament` | Threads from each moth to the lamps that can shelter it |
 
 Proof traces from tile centres to all six socket centres within eight
 metres. A corner touching either closed square blocks the ray. Compare
@@ -128,19 +131,34 @@ at(62, nightshift.fault)
 
 ## The moth parliament
 
-Ask `nightshift.view(mode = .parliament, item = 0)`. Sixty-four houses
-share this instant. Keep the moths where they are and erase the last twelve
-waves from any subset of the six lamps. How few lamps could shelter enough
-moths? A lamp that just went out still has a vote.
+Keep the moths where they are and erase the last twelve waves from any
+subset of the six lamps. A lamp that just went out still has a vote.
+Gold wings hang on one lamp. Mint wings with white stripes can lose a
+thread and stay warm. Folded blue wings have no source of shelter here.
+The threads show dependence. Heat can travel around a corner even when
+the thread crosses a wall.
 
-The column keeps a subset of the northern lamps, the row a subset of the
-southern ones. Count from zero, adding 1 for west, 2 for middle and 4 for
-east. White dots are warm, lavender dots cold. The bar below each house
-shows the share sheltered. Mint frames meet the quota. Gold frames meet
-it with the fewest lamps. Winning the game still takes all six.
+Try this from a fresh paused run. Look between the two lamps at bottom left.
 
-Read `NightGlass.votes[19]` (8 times row 2 plus column 3) for the north-west,
-north-middle and south-middle lamps. Watch's walking distances and wave ages give
+```puck
+resume
+nightshift.view(mode = .parliament, item = 0)
+nightshift.reset(scene = .whiteout, seed = 3)
+pause
+step(50)
+capture
+NightGlass.votes[8]
+NightGlass.votes[16]
+NightGlass.votes[24]
+```
+
+The two lamps shelter 11 and 9 moths separately, 19 together. The mint
+moth counts just once. To keep other lamps, add their numbers in reading
+order, 1, 2, 4, 8, 16 and 32. Read `NightGlass.frame[24]` for whether
+that pair meets the quota. Zero falls short, one meets it and two meets it
+with the fewest lamps. Winning the game still takes all six.
+
+Watch's walking distances and wave ages give
 each tile a six-bit set of lamps that could keep it warm. Count the moths
 by set. Summing over subsets of the erased lamps counts every cold moth
 once. In this view `NightGlass.votes[63]` should equal `Moths.safe`.
@@ -181,13 +199,24 @@ the north and south shortcuts. Busiest counts the last steering snapshot.
   two 16-bit fractions preserve every step in six bytes per moth. Check
   steering in rotating groups of 16, including the hatch. Rebuild the goal
   from the draw, gradient or orbit, then blend with the prior velocity and
-  the neighbours' pull. A wrong heading outside the sample can escape.
-  Watch takes that pull and the keeper's button states as inputs. It shares
-  the crossing and crate geometry with the game.
+  the neighbours' pull. [Chorus](chorus.puck) independently bins nearby
+  slots, visits the occupied cells by the same rotation and inspection
+  budget, and recomputes the three forces before velocities change.
+  It takes directions with `unit_vector` and works out coincident pairs
+  from their slot numbers on the floor plane. It shares the final speed
+  limit in `Flocks.clamp_length` and the tuning in `Moths.instinct`. Editing the weights or `wander` takes
+  effect on the next turn for both flight and audit. Watch takes the
+  keeper's button states as inputs and shares crossing and crate geometry.
 * A shift is won in the tick in which the keeper stands at the arrow with six
   lamps lit and enough moths in the warmth. It is lost without heat or time.
   Watch keeps its own score. For `score`, subjects 0 through 4 mean rounds,
   wins, losses, fastest win and shelter target. 18001 denotes no best time.
+
+For the last steering turn, `Watch.first` starts the run of `Watch.heard`
+checked slots. `nightshift.unseen` counts the other steering decisions,
+48 at rest and 4,080 at full flock. `Watch.missed` adds them across shifts.
+All positions are still checked. A single wrong heading on slot 47 at
+hatch escaped the first sample and stayed undetected through tick 1,500.
 
 Faults planted in copies with seed 7
 
@@ -197,6 +226,9 @@ Faults planted in copies with seed 7
 | Moth 6 hatches a quarter metre east | `motion` | 1 |
 | Moth 3 ignores its headings | `deaf` | 1 |
 | Moth 0 ignores its headings only in light | `deaf` | 72 |
+| All neighbours lose cohesion | `pull` | 1 |
+| All neighbours lose alignment | `pull` | 6 |
+| Omit moth 1 from every neighbour list | `pull` | 312 |
 | The first shutter stays put | `shutter` | 3 |
 | A bite from across the room | `warmth` | 10 |
 | Beetle 2 skips a step | `patrol` | 12 |

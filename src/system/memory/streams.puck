@@ -4,7 +4,7 @@ raw module Streams
 import Services
 import Views
 
-const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write)
+const holds: Services.Streams = Services.Streams(standard = standard, read = read, write = write, replace = replace)
 
 /// What goes through a stream.
 export struct Pipe {
@@ -55,3 +55,6 @@ export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
   own.count = sat(own.count + u32(min(some, own.at_once)))
   return Services.Answer(value = some)
 }
+
+/// No stream is there by itself, so none can be replaced.
+export fn replace(which: Services.Standard, stream: u64) -> u32 { return 95 }

@@ -1,0 +1,197 @@
+/// The keeper can hear only a few moths on each turn. Check their neighbours while the old velocities are still
+/// available, without keeping another flock in the save.
+module Chorus
+import SpatialGrid
+import Flocks
+
+const most = SpatialGrid.max_points
+const kept = SpatialGrid.most_kept
+const stride = raw(fixed64(1.5))
+
+struct Choice {
+  id: u32 in 0..most
+  square: u64
+}
+
+// Keep a short list in raw distance order. An exact tie goes to the lower slot.
+fn admit(list: &[Choice; kept], used: u32 in 0..=kept, limit: u32 in 1..=kept, candidate: Choice) -> u32 in 0..=kept {
+  var at = min(limit, used)
+  for k in 0..kept {
+    if at == 0 { break }
+    let prior = list[at - 1]
+    if prior.square < candidate.square or (prior.square == candidate.square and prior.id < candidate.id) { break }
+    if at < limit { list[at] = prior }
+    at -= 1
+  }
+  if at < limit { list[at] = candidate }
+  return min(used + 1, limit)
+}
+
+// Each of the nine cells holds slots in ascending order. Prefix sums replace the spatial sort.
+struct Bin {
+  count: u32 in 0..=most = 0
+  first: u32 in 0..=most = 0
+}
+
+fn cell(p: fixed64x3) -> i32x2 in 0..25 {
+  return (raw(clamp(p.x, 0, 36)) / stride, raw(clamp(p.y, 0, 20)) / stride)
+}
+
+// Visit the occupied cells once per lap, starting at the one chosen by the ordinal.
+// Self and points beyond the circle still spend an inspection.
+fn choose(
+  points: [SpatialGrid.Point],
+  who: u32 in 0..most,
+  ordinal: u64,
+  budget: u32 in 1..=most,
+  limit: u32 in 1..=kept,
+  list: &[Choice; kept],
+) -> u32 in 0..=kept? {
+  if length(points) > most { return none }
+  let origin = points[who] else { return none }
+  let center = cell(p = origin.position)
+  let bins = stack([Bin; 9])
+  let which = stack([u8 in 0..=9; length(points)])
+  for j in 0..length(points) {
+    let offset = cell(p = points[j].position) - center
+    which[j] = 9
+    if any(abs(offset) > 1) { continue }
+    let b: u32 in 0..9 = 4 + 3 * offset.x + offset.y else { return none }
+    which[j] = b
+    bins[b].count += 1 else { return none }
+  }
+  let occupied = stack([u32 in 0..9; 9])
+  var n: u32 in 0..=9 = 0
+  var total: u32 in 0..=most = 0
+  for b in 0..9 {
+    if bins[b].count == 0 { continue }
+    occupied[n] = b
+    n += 1
+    bins[b].first = total
+    total += bins[b].count else { return none }
+  }
+  if n == 0 { return none }
+  let ids = stack([u32 in 0..most; total])
+  let fill = stack([u32; 9])
+  for j in 0..length(points) {
+    let b = which[j]
+    if b == 9 { continue }
+    let index = bins[b].first + u64(fill[b])
+    if index >= total { return none }
+    ids[index] = j else { return none }
+    sat(fill[b] += 1)
+  }
+  var used: u32 in 0..=kept = 0
+  var left = min(total, budget)
+  for lap in 0..total {
+    for k in 0..n {
+      let bin = bins[occupied[(ordinal % n + k) % n]]
+      if lap >= bin.count { continue }
+      let offset = (ordinal / n % bin.count + lap) % bin.count
+      let j = ids[bin.first + offset] else { return none }
+      if j != who {
+        let other = points[j] else { return none }
+        let d = raw(clamp(other.position - origin.position, -64, 64))
+        let square = u64(sum(d * d)) else { return none }
+        if square <= stride * stride {
+          used = admit(list = &list, used = used, limit = limit, candidate = Choice(id = j, square = square))
+        }
+      }
+      if left <= 1 { return used }
+      left -= 1
+    }
+  }
+  return none
+}
+
+// These are short floor-plane vectors. Ask for the unit64 direction of the original displacement, then round
+// to fixed64. This skips the flock's rescaling, rounded length and reciprocal estimate.
+export fn direction_of(v: fixed64x3) -> fixed64x3 { return unit_vector(v) * 1 }
+
+// The pair phase selects x, y or z. Projected on this floor z vanishes. The fallback tangent for +z is +y.
+// Compute the low word of the phase in a wider type and give opposite signs to the two witnesses.
+fn part(a: u32 in 0..most, b: u32 in 0..most) -> fixed64x3 {
+  let phase = u64(min(a, b)) * 0x9E3779B9 + u64(max(a, b)) * 0x85EBCA6B
+  let sign: fixed64 = if a < b then 1 else -1
+  return if (phase & 0xFFFFFFFF) % 3 == 0 then (sign, 0, 0) else (0, sign, 0)
+}
+
+property(a: u32 in 0..most, b: u32 in 0..most, v: fixed64x2 in -12..=12) {
+  a == b or part(a = a, b = b) == Flocks.coincident_separation(own = a, other = b, normal = (0, 0, 1))
+  direction_of(v = (v, 0)) == Flocks.normalize_or_zero(v = (v, 0))
+}
+
+example {
+  part(a = 0, b = 1) == (0, 1, 0) and part(a = 1, b = 0) == (0, -1, 0)
+  part(a = 0, b = 2) == (1, 0, 0) and part(a = 3, b = 1) == (0, -1, 0)
+  direction_of(v = (0, 0, 0)) == 0
+  raw(direction_of(v = (from_raw(1), from_raw(-1), 0))) == (46341, -46341, 0)
+}
+
+// All neighbours have unit weight. Round each mean before its direction, and each force before adding.
+// Everything lies in the floor plane, so a direction needs no projection.
+export fn pull(
+  points: [SpatialGrid.Point],
+  velocities: [fixed64x3],
+  who: u32 in 0..most,
+  ordinal: u64,
+  budget: u32 in 1..=most,
+  limit: u32 in 1..=kept,
+  weights: Flocks.Weights,
+) -> fixed64x3? {
+  let list = stack([Choice; kept])
+  let n = choose(points = points, who = who, ordinal = ordinal, budget = budget, limit = limit, list = &list) else {
+    return none
+  }
+  if n == 0 { return (0, 0, 0) }
+  let p = points[who] else { return none }
+  var spacing: fixed64x3 = (0, 0, 0)
+  var heading: fixed64x3 = (0, 0, 0)
+  var center: fixed64x3 = (0, 0, 0)
+  for k in 0..n {
+    let j = list[k].id
+    let q = points[j] else { return none }
+    let v = velocities[j] else { return none }
+    let by = q.position - p.position
+    heading += v
+    center += by
+    let d: fixed64 = sqrt(sum(by * by))
+    if d >= weights.radius or weights.radius == 0 { continue }
+    let direction = if by == 0 then part(a = who, b = j) else -direction_of(v = by)
+    let amount: fixed64 = (weights.radius - d) / weights.radius
+    let push: fixed64x3 = direction * amount
+    spacing += push
+  }
+  let away: fixed64x3 = spacing / n
+  let separate: fixed64x3 = away * weights.separation
+  let align: fixed64x3 = direction_of(v = heading / n) * weights.alignment
+  let gather: fixed64x3 = direction_of(v = center / n) * weights.cohesion
+  return separate + align + gather
+}
+
+example {
+  let points = stack([SpatialGrid.Point; 4])
+  points[0].position = (3, 3, 0)
+  points[1].position = (4, 3, 0)
+  points[2].position = (2, 3, 0)
+  points[3].position = (3, 2, 0)
+  let list = stack([Choice; kept])
+  choose(points = points, who = 0, ordinal = 0, budget = 2, limit = 1, list = &list) == 1
+  list[0].id == 2
+  choose(points = points, who = 0, ordinal = 2, budget = 1, limit = 1, list = &list) == 0
+  choose(points = points, who = 0, ordinal = 5, budget = 1, limit = 1, list = &list) == 1
+  list[0].id == 1
+  let v = stack([fixed64x3; 4])
+  v[1] = (0, 1, 0)
+  let weights = Flocks.Weights(radius = 0.7, separation = 1, alignment = 0.25, cohesion = 0.1, goal = 0, inertia = 0)
+  let force = pull(
+    points = points,
+    velocities = v,
+    who = 0,
+    ordinal = 0,
+    budget = 4,
+    limit = 1,
+    weights = weights,
+  ) else { return false }
+  force == (fixed64(0.1), 0.25, 0)
+}
