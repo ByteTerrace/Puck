@@ -151,7 +151,12 @@ pass panes: graphics(screen) {
     (on_screen(p = middle + p, size = screen_size), p, glass(row = n / Court.columns), if met != 0 then 1 else 0)
   }
   fragment(p: float32x2, ink: float32x3, heat: float32) -> color0 {
-    let edge = max(abs(p.x) - 0.87, abs(p.y) - 0.37)
+    // The corners are as round as a ball feels them.
+    let round = float32(shown(Bounces.round))
+    let q = abs(p) - ((0.87, 0.37) - float32x2(round))
+    let far = max(q, (0, 0))
+    let edge = sqrt(sum(far * far)) + min(max(q.x, q.y), 0) - round
+    if edge > 0 { discard }
     let lead = smoothstep(-0.09, -0.05, edge)
     let shine = exp(-abs(p.x + p.y * 1.3 + 0.35) * 6) * 0.35
     let light = 0.34 - p.y * 0.4 + shine

@@ -46,8 +46,9 @@ const paddle_speed: fixed64 = 0.2
 export const paddle_far: fixed64 = 12.5
 // How fast a ball begins, in a slice of a tick.
 const speed: fixed64 = 0.12 / Bounces.slices
-/// How far the energy may be from what it was, as a part of it.
-export const energy_slack: fixed64 = 0.15
+/// How far the energy may be from what it was, as a part of it. With 2,048 balls it is off by 0.009, and by 0.032 in
+/// the worst of 400 rounds with a hand that jerks at random and drives balls to seven times the speed of a serve.
+export const energy_slack: fixed64 = 0.06
 // A round that is over goes back this many ticks in one.
 const haste: u32 = 4
 // The paddle that plays by itself is slower.
@@ -141,7 +142,13 @@ export fn brick(n: u32 in 0..bricks) -> Boxes.Box(2) {
 }
 
 /// Whether nothing pushes a ball at [at] any more.
-export fn is_lost(at: fixed64x2) -> bool { return at.y > Bounces.lost or any(abs(at) > fixed64x2(Bounces.reach)) }
+export fn is_lost(at: fixed64x2) -> bool {
+  if any(abs(at) > fixed64x2(Bounces.reach)) { return true }
+  if at.y <= Bounces.lost { return false }
+  // One that a side wall still squeezes takes the energy of that along, so it goes once it is free.
+  let here: fixed64x2 in -Bounces.reach..=Bounces.reach = clamp(at)
+  return Bounces.by_walls(at = here) == 0
+}
 
 // What the pushes of one slice come to: all from outside of the balls, the energy in all contacts, and how many balls
 // push each other.
@@ -183,9 +190,10 @@ fn push_all(
           let k = y * columns + x
           if own.gone[k] != 0 and clock > own.gone[k] { continue }
           let off = Bounces.by_brick(of = brick(n = k), at = here)
-          if off != 0 {
+          let held = Bounces.brick_energy(of = brick(n = k), at = here, by = off)
+          if off != 0 or held != 0 {
             by += off
-            all.stored += Bounces.stored(by = off)
+            all.stored += held
             touched[k] = true
           }
         }
@@ -942,6 +950,38 @@ example {
     if own.is_home { break }
   }
   own.wins == 1 and own.streak == 1 and own.wrong == Wrong()
+}
+
+// A flat and very fast ball comes to the drain while it is still deep in the wall beside it. It has to get back what it
+// put in there before it goes.
+example {
+  let own = stack(State)
+  own.balls = 1
+  own.at[0] = (17.2, 13.6)
+  own.way[0] = (0.06, 0.03)
+  own.first_energy = sum(own.way[0] * own.way[0]) * Bounces.scale / 2
+  own.marks[0] = own.digest()
+  own.ahead()
+  own.ahead()
+  own.at[0].y > Bounces.lost and not is_lost(at = own.at[0])
+  for _ in 0..12 { own.ahead() }
+  is_lost(at = own.at[0]) and own.worst_drift < 0.02 and own.wrong == Wrong()
+}
+
+// A hand that jerks, and time that turns whenever it likes.
+property(seed: u32, balls: u32 in 1..=24) {
+  let own = stack(State)
+  own.asked = balls
+  own.launch(seed = (seed, 77))
+  var push: fixed64 in -1..=1 = 0
+  var holds = false
+  for i in 0u32..200 {
+    let r = hash((seed, i))
+    if r % 7 == 2 { push = clamp(fixed64(u32((r >> 24) & 0xffff)) / 32768 - 1) }
+    if r % 40 == 3 { holds = not holds }
+    tick(own = &own, player = Gamepads.Gamepad(push = (push, 0), buttons = if holds then .west else .none))
+  }
+  own.wrong == Wrong()
 }
 
 // The drain used to cut off a compressed side spring, taking its energy with it.
