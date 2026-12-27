@@ -802,7 +802,10 @@ positional fn replayed(m: &Shell.Shell, wrong: &Wrongs.Wrong, file: [u8], out: [
   let both = Edits(changed = changed_plans, undone = edit_in(&m, store_in(&m, own)))
   let there = if goes_on then replay(&m, store_in(&m, own), store, recorded, both) else ""
   if there != "" and not reaches(there, both) {
-    return say(&m, [name, ": no world that `", text.path, "` changes ticks at ", edit_at, ", where the edit comes\n"])
+    return wrong.add(
+      &m,
+      [name, ": no world that `", text.path, "` changes ticks at ", edit_at, ", where the edit comes\n"],
+    )
   }
   if not is_back(expected, there, both, edit_in(&m, store)) {
     return wrong.add(&m, [name, " is another world after an edit that was undone, or the edit left it the same\n"])
