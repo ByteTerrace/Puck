@@ -7,6 +7,7 @@
 ///
 /// - `run --fresh` takes away the worlds of a store. It goes through no link into another folder, and takes nothing
 ///   away if there is a folder that it cannot read.
+/// - `run` begins no new world where it cannot read the entry of the one that is there.
 ///
 /// It has the system close files and folders, with `icacls` or `chmod`, so it is of no use for a user who may read all.
 /// To link it for Windows, and for Linux with `src/host/linux` and `--platform linux`:
@@ -52,6 +53,7 @@ fn command(start: ptr) -> u32 {
   if not m.remove_all(r.folder) { return 1 }
   Shell.make_folders(path(&r, ""))
   try_fresh(&r)
+  try_entries(&r)
   Shell.say_number(r.good)
   Shell.say(" held, ")
   Shell.say_number(r.bad)
@@ -169,4 +171,23 @@ positional fn try_fresh(r: &Run) {
   Shell.remove_folder(closed)
   // Windows removes the link as a folder, and Linux as a file. Neither touches what it leads to.
   if Shell.system == "win" { Shell.remove_folder(away) } else { Shell.remove(away) }
+}
+
+positional fn try_entries(r: &Run) {
+  let m = &r.shell
+  let first = play(&r, "--fresh\0")
+  hold(&r, "the world plays again", first.code == 0, first.said)
+  // Both copies of its entry are damaged, as a disk leaves them. The rest of the store is whole.
+  for name in stack(["/index-a", "/index-b"]) {
+    let files = stack(Lists.List(Shell.Path))
+    let _ = m.list_all(path(&r, m.room.joined(["o/run/", world, name])), "", &files)
+    for one in files.used() { let _ = m.write(one.text, "damaged", false) }
+  }
+  let index = m.room.joined(["o/run/", world, "/index-a"])
+  let before = held(&r, index)
+  let again = play(&r, "")
+  hold(&r, "`run` stops at an entry that it cannot read", again.code != 0, again.said)
+  hold(&r, "and writes no new one over it", held(&r, index) == before, "")
+  let fresh = play(&r, "--fresh\0")
+  hold(&r, "`--fresh` begins anew there", fresh.code == 0, fresh.said)
 }

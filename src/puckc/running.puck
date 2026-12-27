@@ -393,10 +393,12 @@ example {
   store_of(&room, "out", many[1..]) != name
 }
 
-// Finds the entry of the world of [family] that runs by itself.
-positional fn entry_of(family: [u8], to: &Installs.World) -> bool {
+// Finds the entry of the world of [family] that runs by itself. Returns `false` if there is none, and `none` if nobody can
+// tell, since an entry cannot be read or both copies of one are damaged. A new world in that place would write over what
+// is left of the one that is there.
+positional fn entry_of(family: [u8], to: &Installs.World) -> bool? {
   let all = stack(Installs.List)
-  if Installs.list(maker = zeros, to = &all) != .whole { return false }
+  if Installs.list(maker = zeros, to = &all) != .whole { return none }
   var is_there = false
   let worlds = all.worlds
   for k in 0..length(worlds) {
@@ -1168,7 +1170,14 @@ positional fn make_store(
   let saved = stack(Lists.List(Saved))
   for name in names {
     let entry = stack(Installs.World)
-    if not entry_of(name.text, &entry) {
+    let is_there = entry_of(name.text, &entry) else {
+      return Workspace.refuse(
+        first = m.room.joined(["the entries of the worlds in `", p.root, "` cannot be read or are damaged"]),
+        second = if failure() == "" then "" else m.room.joined([": ", failure()]),
+        third = ". Nothing was changed; `--fresh` takes these worlds away and begins new ones",
+      )
+    }
+    if not is_there {
       if not has_seed {
         return Workspace.refuse(
           first = "the system gives no random numbers for the seed of the world `",
@@ -1758,7 +1767,7 @@ positional fn say_parting(text: [u8]) {
 positional fn keep_exports(m: &Shell.Shell, p: &Play, names: [Shell.Path], kept: [Given]) {
   for name in names {
     let entry = stack(Installs.World)
-    if not entry_of(name.text, &entry) { continue }
+    if not (entry_of(name.text, &entry) else false) { continue }
     let c = &checkpoint(&m, p.root, m.room.copy(entry.newer))[0] else { continue }
     let s = stack(Sessions.Session)
     if not s.open(by = &m.system) { return }
@@ -1796,7 +1805,12 @@ positional fn say_all(
   var is_good = true
   for name in names {
     let entry = stack(Installs.World)
-    if not entry_of(name.text, &entry) { continue }
+    let is_there = entry_of(name.text, &entry) else {
+      Shell.warn(m.room.joined(["puckc: the entry of `", name.text, "` in `", p.root, "` cannot be read\n"]))
+      is_good = false
+      continue
+    }
+    if not is_there { continue }
     let digest = if Views.is_zero(of = entry.newer) then told_checkpoint(&m, log, name.text)
         else m.room.copy(entry.newer)
     let c = &checkpoint(&m, p.root, digest)[0] else {
