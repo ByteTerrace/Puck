@@ -1,16 +1,26 @@
-/// What the train leaves behind it: tracks, flowers, dust and steam. The train never asks for any of it.
+/// What the train leaves behind it: tracks, dust and steam, and the land that its notes woke. The train never asks for any
+/// of it.
 module Trail
 import Cars
 import Convoy
 import Dunes
 import Flat
+import Lattices
 import Pcg32
 
-export const blooms_most: u32 = 640
 export const puffs_most: u32 = 320
 export const ruts_most: u32 = 640
 
-export struct Bloom { at: fixed64x2 = (0, 0) high: fixed64 = 0 born: u32 = 0 looks: u32 = 0 }
+
+/// The land is woken in squares of so many metres,
+export const cell = 4
+/// and so many of them are once around.
+export const cells: u32 = Dunes.size / cell
+/// A square that is awake has the kind of the car that woke it and 1 in its low four bits, and above them when that was, in
+/// eighths of `tick`s that begin anew after nine minutes. One that sleeps is 0.
+export const all_cells: u32 = cells * cells
+export const born_per: u32 = 8
+export const borns: u32 = 4096
 export enum Puffs: u32 { none = 0 dust = 1 steam = 2 spark = 3 }
 /// Something that flies on by itself: only its beginning is kept.
 export struct Puff {
@@ -25,9 +35,8 @@ export struct Rut { at: fixed64x2 = (0, 0) way: fixed64x2 = (1, 0) is_new: bool 
 
 export struct Trail {
   dice: [Pcg32.Stream; 1]
-  blooms: [Bloom; blooms_most]
-  bloom: u32 in 0..blooms_most = 0
-  last_bloom: fixed64x2 = (0, 0)
+  woken: [u16; all_cells]
+  swept: u32 in 0..all_cells = 0
   puffs: [Puff; puffs_most]
   puff: u32 in 0..puffs_most = 0
   ruts: [Rut; ruts_most]
@@ -57,29 +66,38 @@ export positional fn sparkle(trail: &Trail, at: fixed64x3, ticks: u32) {
   }
 }
 
-/// The first garden of the train sows flowers beside its tracks.
-export positional fn garden(trail: &Trail, train: &Convoy.Train, ticks: u32) {
-  for i in 0..train.count {
-    let c = train.order[i]
-    if train.cars[c].kind != .fernery { continue }
-    if Flat.long(train.cars[c].at - trail.last_bloom) < 1.6 { return }
-    trail.last_bloom = train.cars[c].at
-    for k in 0..(if Convoy.how_many(&train, .slosh) > 0 then 4u32 else 2) {
-      let side: fixed64 = if k % 2 == 0 then 1 else -1
-      let word = trail.dice[0].next()
-      let aside = side * (3.7 + abs(Flat.chance(trail.dice[0].next())) * (if k < 2 then 1.2 else 3.4))
-      let at = train.cars[c].at
-          + Flat.right(train.cars[c].way) * aside
-          + train.cars[c].way * Flat.chance(trail.dice[0].next())
-      trail.blooms[trail.bloom] = Bloom(
-        at = at,
-        high = Dunes.floor_at(train.seed, at),
-        born = sat(ticks + (word & 63)),
-        looks = word >> 8,
-      )
-      trail.bloom = (trail.bloom + 1) % blooms_most
+/// The note of a car wakes the land around it, so far as [reach].
+export positional fn wake(trail: &Trail, kind: u32 in 0..Cars.kinds, at: fixed64x2, reach: fixed64 in 0..=60, ticks: u32) {
+  let middle = at / cell
+  let wide = i32(floor(reach / cell)) + 1
+  let (x0, y0) = (Lattices.whole(middle.x), Lattices.whole(middle.y))
+  let now = ticks / born_per % borns
+  for dy in -wide..=wide {
+    for dx in -wide..=wide {
+      let off: fixed64x2 = (fixed64(dx) * cell, fixed64(dy) * cell)
+      let far = Flat.long(off)
+      if far > reach { continue }
+      let (x, y) = (wrap(x0 + dx), wrap(y0 + dy))
+      let k = (u32(y & (cells - 1)) * cells + u32(x & (cells - 1))) % all_cells
+      // What is farther off wakes later.
+      let born = (now + u32(clamp(floor(far / 5), 0, 20))) % borns
+      trail.woken[k] = u16((born << 4) | (kind + 1))
     }
-    return
+  }
+}
+
+/// Keeps what woke long ago from doing it once more when the count of [born_per] begins anew.
+export positional fn settle(trail: &Trail, ticks: u32) {
+  let now = ticks / born_per % borns
+  for _ in 0..64 {
+    let k = trail.swept
+    trail.swept = (trail.swept + 1) % all_cells
+    let word = u32(trail.woken[k])
+    if word == 0 { continue }
+    let age = (now + borns - (word >> 4)) % borns
+    if age > borns / 4 and age < borns - 64 {
+      trail.woken[k] = u16((((now + borns - borns / 4) % borns) << 4) | (word & 15))
+    }
   }
 }
 
@@ -122,7 +140,7 @@ export positional fn smoke(trail: &Trail, train: &Convoy.Train, ticks: u32) {
     }
     let car = &train.cars[c]
     let is_warm = kind == .kettle or kind == .bunks or kind == .pipes
-    let puffs = if kind == .pipes then car.lit == 1 else (ticks + c * 7) % (if kind == .kettle then 14 else 40) == 0
+    let puffs = if kind == .pipes then car.lit == 1 else (ticks + c * 7) % (if kind == .kettle then 20 else 48) == 0
     if is_warm and puffs {
       let ahead: fixed64 = if kind == .kettle then 3 else if kind == .bunks then -2.6 else fixed64(word % 5) - 2.6
       let up: fixed64 = if kind == .kettle then 3.6 else if kind == .bunks then 5.5 else 5
@@ -152,8 +170,9 @@ export positional fn smoke(trail: &Trail, train: &Convoy.Train, ticks: u32) {
 
 /// The last axle leaves the tracks, since all others went through the same.
 export positional fn track(trail: &Trail, train: &Convoy.Train) {
-  let c = Convoy.end_car(&train, train.cars[train.order[0]].speed < 0)
-  let sign: fixed64 = if train.cars[c].is_turned == (train.cars[train.order[0]].speed < 0) then -1 else 1
+  let is_back = Convoy.pace(&train) < 0
+  let c = if is_back then train.order[0] else Convoy.tail(&train)
+  let sign: fixed64 = if train.cars[c].is_turned == is_back then 1 else -1
   let at = train.cars[c].at - train.cars[c].way * Cars.axle(train.cars[c].kind) * sign
   let last = trail.ruts[(trail.rut + ruts_most - 1) % ruts_most]
   let far = Flat.long(at - last.at)

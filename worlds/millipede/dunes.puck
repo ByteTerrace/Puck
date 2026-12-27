@@ -9,7 +9,7 @@ import Noise
 import Perlin
 
 /// How far it is once around, in metres.
-export const size = 4096
+export const size = 2048
 // A boulder lies in a square of its own, and a crater too: so a place has to ask for one of each.
 /// How wide the square of a boulder is.
 export const stone_cell = 8

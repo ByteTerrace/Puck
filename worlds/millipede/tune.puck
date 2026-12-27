@@ -1,5 +1,6 @@
 /// The tune of the train. A light runs along it, and each car plays as it comes by: so another order is another tune,
-/// and who drives faster plays faster.
+/// who drives faster plays faster, and who backs up plays it backwards. A strum has all cars play at once, one behind the
+/// other.
 module Tune
 import Cars
 import Convoy
@@ -8,23 +9,42 @@ export struct Tune {
   beat: u32 = 0                                  /// Ticks until the next note.
   note: u32 in 0..64 = 0                         /// The place in the train that plays, or beyond its end for a rest.
   notes: u32 = 0                                 /// So many notes were due since the beginning.
-  sung: Cars.Kind? = none                        /// What plays in this tick.
+  sung: Cars.Kind? = none                        /// What plays in this tick,
+  singer: u32 in 0..Convoy.most = 0              /// which car that is,
+  is_strum: bool = false                         /// and whether it leapt for that.
 }
 
-/// One tick of the tune: when a note is due, the next car plays and lights up.
-export positional fn play(tune: &Tune, train: &Convoy.Train) {
+/// How many notes a bar has: as many as the train has cars, filled up to a whole number of fours, so that there is
+/// always a beat.
+export positional fn bar(count: u32 in 1..=Convoy.longest) -> u32 in 4..=16 { return (count + 3) / 4 * 4 }
+
+/// One tick of the tune: when a note is due, the next car plays and lights up. [leapt] is a car that a strum had leap in
+/// this tick.
+export positional fn play(tune: &Tune, train: &Convoy.Train, leapt: u32?) {
   tune.sung = none
+  tune.is_strum = false
+  if let c = leapt {
+    let one = min(c, Convoy.most - 1)
+    train.cars[one].lit = 1
+    tune.sung = train.cars[one].kind
+    tune.singer = one
+    tune.is_strum = true
+    // The tune goes on with the head once the strum is over.
+    tune.beat = 24
+    tune.note = 63
+    return
+  }
   if tune.beat > 0 { tune.beat -= 1 return }
   tune.beat = clamp(13 - i64(floor(abs(Convoy.pace(&train)) / 4)), 7, 13)
   wrap(tune.notes += 1)
-  // The bar is as long as the train, filled up to a whole number of fours, so that there is always a beat.
-  let bar = max((train.count + 3) / 4 * 4, 4)
-  let next = (tune.note + 1) % bar
+  let many = bar(train.count)
+  let is_back = Convoy.pace(&train) < -0.5
+  let now = min(tune.note, many - 1)
+  let next = if is_back then (now + many - 1) % many else (now + 1) % many
   tune.note = min(next, 63)
   if next >= train.count { return }
-  // From the end that leads to the other one.
-  let i = if train.is_ahead then next else train.count - 1 - next
-  let c = train.order[min(i, Convoy.longest - 1)]
+  let c = train.order[min(next, Convoy.longest - 1)]
   train.cars[c].lit = 1
   tune.sung = train.cars[c].kind
+  tune.singer = c
 }

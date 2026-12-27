@@ -1,51 +1,14 @@
-/// All that the screen says. Each table goes by the number of what it names.
+/// The few words that the head writes on the ground in light.
 module Words
 
-export const name_letters: u32 = 8
-/// The cars, by [Cars.Kind].
-export const kinds: [[u8; name_letters]] = [
-  "HEAD    ",
-  "KETTLE  ",
-  "FERNERY ",
-  "SLOSH   ",
-  "EAR     ",
-  "PIPES   ",
-  "LAMP    ",
-  "FLEA    ",
-  "BUNKS   ",
+export const hint_letters: u32 = 16
+export const hint_count: u32 = 6
+/// What can be done now, by [Millipede.Hint].
+export const hints: [[u8; hint_letters]] = [
+  "                ",
+  "      WASD      ",
+  "    SPACE  A    ",
+  "   Q X LET GO   ",
+  "  S BACKWARDS   ",
+  "   E Y  LOOK    ",
 ]
-
-export const event_letters: u32 = 12
-/// What happened, by [Millipede.Said]. A car that was coupled says its name in place of that.
-export const events: [[u8; event_letters]] = [
-  "            ",
-  "            ",
-  "   LET GO   ",
-  "    BUMP    ",
-  "   OPEN!    ",
-  "            ",
-  " OTHER END  ",
-  " ALL ABOARD ",
-]
-
-export const hint_letters: u32 = 44
-/// A table in a shader holds 256 letters at most, so the hints are in two of them.
-export const hints_each: u32 = 5
-/// What can be done now, by [Millipede.Hint],
-export const first_hints: [[u8; hint_letters]] = [
-  "                                            ",
-  "   IT DRIVES ITSELF.  STEER TO TAKE OVER    ",
-  "    DRIVE INTO THE COUPLER OF A LOST CAR    ",
-  " ARCHES OPEN FOR THEIR THREE CARS IN A ROW  ",
-  "              SPACE OR A  HOP               ",
-]
-/// and from [hints_each] on.
-export const last_hints: [[u8; hint_letters]] = [
-  "        E OR Y  LOOK FROM ELSEWHERE         ",
-  "    ENTER OR B  DRIVE FROM THE OTHER END    ",
-  "      SHIFT OR LB RB  CHOOSE A COUPLER      ",
-  "         Q OR X  LET GO AT THE MARK         ",
-  "    Z C OR LT RT  CROUCH AND STAND TALL     ",
-]
-
-export const finale: [u8; hint_letters] = "            ALL ARCHES ARE OPEN             "
