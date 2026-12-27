@@ -622,6 +622,9 @@ positional fn store_in(m: &Shell.Shell, out: [u8]) -> [u8] {
 // A replay in bytes that a store has: its world, its digest and how many ticks it has.
 struct Recorded { family: [u8] = "" digest: [u8] = "" ticks: [u8] = "" }
 
+// The world [family] takes the plan [changed] at [edit_at], and at [undo_at] the plan [undone].
+struct Switch { family: [u8] changed: [u8] undone: [u8] }
+
 // The replays that the log of [store] says were recorded.
 positional fn recordings(m: &Shell.Shell, store: [u8]) -> [Recorded] {
   let all = stack(Lists.List(Recorded))
@@ -643,15 +646,18 @@ positional fn recordings(m: &Shell.Shell, store: [u8]) -> [Recorded] {
 }
 
 // What [store] says of each tick as it plays [recorded], which lie in the store [from]: the chain and the state. [switches]
-// says which plans it takes on the way, as the host is told.
-positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Recorded], switches: [[u8]]) -> [u8] {
+// says which plans each of them takes on the way.
+positional fn replay(m: &Shell.Shell, store: [u8], from: [u8], recorded: [Recorded], switches: [Switch]) -> [u8] {
   let words = stack(Lists.List([u8]))
   m.room.push_all(&words, ["run", store, "--ticks", (recorded[0] else Recorded()).ticks])
   for one in recorded {
     let bytes = m.read(m.room.joined([from, "/saves/", one.digest])) else ""
     if not m.write(m.room.joined([store, "/saves/", one.digest]), bytes, false) { return "" }
     m.room.push_all(&words, ["--replay", one.digest])
-    m.room.push_all(&words, switches)
+    for it in switches {
+      if it.family != one.family { continue }
+      m.room.push_all(&words, ["--switch", edit_at, it.changed, "--switch", undo_at, it.undone])
+    }
   }
   let said = m.room.joined([store, "/played.txt"])
   let code = run_program(&m, m.room.joined([store, Running.host_name, Shell.suffix]), words.used(), said)
@@ -779,21 +785,26 @@ positional fn replayed(m: &Shell.Shell, file: [u8], out: [u8]) -> bool {
   let own = m.room.joined([out, "/u"])
   if not m.write(text.path, changed, false) { return say(&m, ["cannot write `", text.path, "`\n"]) }
   let begun = run_to(&m, copy, own, forms[0], "1", ["--fresh"])
-  let changed_plan = plan_in(&m, store_in(&m, own))
+  let edited_plans = m.read(m.room.joined([store_in(&m, own), "/edit"])) else ""
   if not m.write(text.path, text.bytes, false) { return say(&m, ["cannot write `", text.path, "`\n"]) }
   // This plan is made out of the one before, so it has other bytes than one of a new world.
   let goes_on = begun and run_to(&m, copy, own, forms[0], "1", [])
-  let undone = plan_in(&m, store_in(&m, own))
-  let there = if goes_on
-      then replay(
-        &m,
-        store_in(&m, own),
-        store,
-        recorded,
-        ["--switch", edit_at, changed_plan, "--switch", undo_at, undone],
-      )
+  let plans = m.read(m.room.joined([store, "/edit"])) else ""
+  let undone_plans = m.read(m.room.joined([store_in(&m, own), "/edit"])) else ""
+  // A folder can have several worlds, and the statement stands in a module that not all of them have.
+  let switches = stack(Lists.List(Switch))
+  for one in recorded {
+    let changed_plan = plan_of(edited_plans, one.family)
+    if changed_plan == plan_of(plans, one.family) { continue }
+    m.room.push(
+      &switches,
+      Switch(family = one.family, changed = changed_plan, undone = plan_of(undone_plans, one.family)),
+    )
+  }
+  let there = if goes_on and switches.count != 0 then replay(&m, store_in(&m, own), store, recorded, switches.used())
       else ""
-  if undone == plan_in(&m, store) or not is_back(&m, expected, there) {
+  let is_made_anew = all(for it in switches.used() { it.undone != plan_of(plans, it.family) })
+  if not is_made_anew or not is_back(&m, expected, there, switches.used()) {
     return say(&m, [name, " is another world after an edit that was undone, or the edit left it the same\n"])
   }
   if is_good {
@@ -839,15 +850,26 @@ positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8]) -> Text {
   return found
 }
 
-// The digest of the plan that the file `edit` of [store] names first, as text.
-positional fn plan_in(m: &Shell.Shell, store: [u8]) -> [u8] {
-  let line = stack(Texts.Cursor(rest = m.read(m.room.joined([store, "/edit"])) else ""))
-  return Texts.nth_part(line.read_part('\n'), ' ', 1)
+// The digest of the plan of the world [family] in [edit], the text of a file `edit` of a store, or nothing.
+positional fn plan_of(edit: [u8], family: [u8]) -> [u8] {
+  let lines = stack(Texts.Cursor(rest = edit))
+  while length(lines.rest) > 0 bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if Texts.nth_part(line, ' ', 0) == family { return Texts.nth_part(line, ' ', 1) }
+  }
+  return ""
 }
 
-// Whether both say the same states of a world, but for the ticks between [edit_at] and [undo_at], which have to have
-// others: by then it has other rules. The chains differ from there on, for they tell of the switches.
-positional fn is_back(m: &Shell.Shell, whole: [u8], part: [u8]) -> bool {
+example {
+  let edit = "moon 0a\ntwin 1b\n"
+  plan_of(edit, "moon") == "0a"
+  plan_of(edit, "twin") == "1b"
+  plan_of(edit, "sun") == ""
+}
+
+// Whether both say the same states of all worlds, but for those of [switches] between [edit_at] and [undo_at], which have to
+// have others: by then they have other rules. Their chains differ from there on, for they tell of the switches.
+positional fn is_back(m: &Shell.Shell, whole: [u8], part: [u8], switches: [Switch]) -> bool {
   let from = Texts.parse_u64(text = edit_at) else 0
   let until = Texts.parse_u64(text = undo_at) else 0
   let lines = stack(Texts.Cursor(rest = part))
@@ -859,7 +881,9 @@ positional fn is_back(m: &Shell.Shell, whole: [u8], part: [u8]) -> bool {
     let at = Texts.find(text = whole, part = m.room.joined([line[0..chain], " chain "])) else { return false }
     let rest = stack(Texts.Cursor(rest = whole[at..]))
     let is_same = Texts.ends_with(text = rest.read_part('\n'), end = line[place..])
-    if is_same == (tick >= from and tick < until) { return false }
+    let family = Texts.nth_part(line, ' ', 1)
+    let is_switched = any(for it in switches { it.family == family })
+    if is_same == (is_switched and tick >= from and tick < until) { return false }
   }
   return lines_of(part) == lines_of(whole)
 }
