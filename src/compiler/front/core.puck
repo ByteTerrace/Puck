@@ -88,7 +88,7 @@ export enum Op {
   lane               /// The lane [Step.number] of a vector,
   lane_at            /// or that with the number that the second operand is.
   insert             /// The first with the second in the lane [Step.number].
-  total              /// The sum of all lanes,
+  total              /// The sum of all lanes, of which there are [Step.number],
   every              /// whether all hold,
   some               /// or any.
   direction          /// The vector of length 1 that points the same way.

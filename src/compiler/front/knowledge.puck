@@ -671,7 +671,7 @@ positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
     }
     lane, lane_at, insert { return if own.op == .insert then x.join(y) else x }
     total {
-      let count = Edges.of(clamp(own.number, 1, 4))
+      let count = Edges.of(max(k.row(k.body.value(a).type).is.lanes, 1))
       return Bounds.Range(low = x.low.times(count), high = x.high.times(count))
     }
     count_ones, leading_zeros, trailing_zeros {

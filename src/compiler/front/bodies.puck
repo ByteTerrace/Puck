@@ -5660,7 +5660,7 @@ positional fn of_lanes(c: &Checking.Checking, node: u32, own: Builtins.BuiltIn, 
     if not Operators.is_number(&c, found, one) { return c.broken() }
     if Operators.lanes_of(&c, found.type) == 1 { return found }
     let single = Operators.spread(&c, found.type, 1)
-    let step = Core.Step(op = .total, type = single)
+    let step = Core.Step(op = .total, type = single, number = Operators.lanes_of(&c, found.type))
     let made = d.pure_in(step, stack([found.value]), d.value(found.value).unit)
     var total = Operators.value(&c, made, single)
     total.is_formula = Operators.kind_of(&c, single).is_fixed()
