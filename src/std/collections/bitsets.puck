@@ -99,7 +99,10 @@ example {
 export fn is_empty(of: Set(N)) -> bool where N in 1..=most { return BitWords.is_empty(of = of.words) }
 
 /// Counts the members.
-export fn count(of: Set(N)) -> u32 where N in 1..=most { return BitWords.count(of = of.words) }
+export fn count(of: Set(N)) -> u32 where N in 1..=most {
+  // Even with the spare bits set, the words of a Set hold at most [most] bits.
+  return wrap(u32(BitWords.count(of = of.words)))
+}
 
 /// Removes all members.
 export fn clear(of: &Set(N)) where N in 1..=most { BitWords.clear(of = of.words) }
@@ -244,7 +247,7 @@ export fn is_subset(a: Set(N), of: Set(N)) -> bool where N in 1..=most {
 
 /// Counts members common to both sets.
 export fn intersection_count(a: Set(N), b: Set(N)) -> u32 where N in 1..=most {
-  return BitWords.intersection_count(a = a.words, b = b.words)
+  return wrap(u32(BitWords.intersection_count(a = a.words, b = b.words)))
 }
 
 /// Adds every member of [other].

@@ -54,8 +54,8 @@ fn moves(a: &[T], b: [T], it: T) where T in unsigned {
 
 // The functions of [BitWords], as a set of one word less or more reads another last block.
 fn sets(a: &[u64], b: [u64]) -> u32 {
-  var h: u32 = BitWords.count(of = a)
-  h = wrap(h * 3 + BitWords.intersection_count(a = a, b = b))
+  var h = wrap(u32(BitWords.count(of = a)))
+  h = wrap(h * 3 + u32(BitWords.intersection_count(a = a, b = b)))
   h = wrap(h * 3 + (BitWords.first(of = a) else 5))
   h = wrap(h * 3 + (BitWords.next(of = a, after = 70) else 5))
   h = wrap(h * 3 + (BitWords.last(of = a) else 5))
