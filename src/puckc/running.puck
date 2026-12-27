@@ -1341,8 +1341,8 @@ positional fn play_in(
     if o.replay == "" { o.ticks = no_end }
     o.headless = true
   }
-  // The answers have standard output for themselves.
-  if o.console { Shell.turn_aside() }
+  // The answers have standard output for themselves. Without lines there are none.
+  if o.console and reads { Shell.turn_aside() }
   let l = stack(Workspace.Library)
   Workspace.open_library(&m, &l)
   let p = stack(Play)
