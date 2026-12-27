@@ -91,7 +91,6 @@ const most_gamepads: u32 = 8
 
 const by_mouse = u32(PlayerDevices.Sort.mouse)     // what [Heard.buttons] says of a touch
 const by_pen = u32(PlayerDevices.Sort.pen)
-const caret_most = 255                             // the farthest byte at which a caret is told to be
 const letters_end = 128                            // behind the last place whose letter is told
 const turn_most = 10 * Devices.wheel_step          // of a wheel at once
 
@@ -129,7 +128,7 @@ export positional fn hear(h: &State, one: Heard, ring: &Devices.Ring, now: u32) 
     text { if one.id < Utf8.scalar_end { let _ = ring.put_scalar(kind = .text, scalar = one.id, time = time) } }
     compose {
       if one.way == .begin {
-        let _ = ring.put(kind = .composing, code = 0, device = 0, value = i32(min(one.id, caret_most)), time = time)
+        let _ = ring.put(kind = .composing, code = 0, device = 0, value = i32(min(one.id, Devices.composed_most)), time = time)
       } else if one.id < Utf8.scalar_end {
         let _ = ring.put_scalar(kind = .composing, scalar = one.id, time = time)
       }

@@ -84,7 +84,8 @@ fn fullest(own: Past(N)) -> u32 where N in 1..=most_words {
 const count_bits = 23
 
 // The low 23 bits count the bits pushed. Weight the high nine by lane so trading one bit between lanes
-// changes the result. Larger transfers can cancel. At most 128 * 32768 bits fit.
+// changes the result. Larger transfers can cancel. A step of 2^23 bits and more runs into the high nine, which makes the
+// check weaker, and the cost is the same on the way back.
 positional fn cost(bits: u32, lane: u32) -> u32 {
   return wrap(bits + ((bits * lane) << count_bits))
 }

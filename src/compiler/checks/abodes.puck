@@ -37,8 +37,9 @@ const last_step_at: u32 = (path_steps - 1) * step_bits
 /// How many elements with a number that is written out have a step each.
 export const numbers_apart: u32 = 0xFFF
 
-/// The greatest step to a member, which is its number and 1, and the greatest number of a variant behind [held].
-export const last_member: u32 = 0xFFF
+/// The greatest step to a member, which is its number and 1, and the greatest number of a variant behind [held]. All
+/// members from there on share it, for the next step is [through].
+export const last_member: u32 = through - 1
 
 /// The greatest number of a value that a step [by_value] can name.
 export const last_by_value: u32 = 0x3FFF

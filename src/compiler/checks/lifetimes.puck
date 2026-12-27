@@ -3768,7 +3768,7 @@ positional fn sources_in(
   let parts = types.parts(types.row(type).is.parts)
   for nth in 0..u32(length(parts)) {
     if Givers.has_source(&types, parts[nth].type) {
-      sources_in(&l, &types, parts[nth].type, Abodes.pushed(way, nth + 1), left - 1)
+      sources_in(&l, &types, parts[nth].type, Abodes.pushed(way, min(nth + 1, Abodes.last_member)), left - 1)
     }
   }
 }

@@ -327,7 +327,7 @@ fn launch() -> u32 {
     }
     let code = run_host(trial = false, program = program, name = r.active) else { return 1 }
     if Terminal.crashed(code = code) { Terminal.tell_end(code = code) }
-    if code != 2 { return code }
+    if code != restart_code { return code }
   }
   Terminal.say(text = "refused: sixteen hosts in a row asked for a restart\n")
   return 1
