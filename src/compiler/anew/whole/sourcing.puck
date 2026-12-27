@@ -833,7 +833,7 @@ positional fn read_one(
     unit.told = reader.room.copy(reader.lies.rows.used()[known..] else [])
     if let slot = &p.shown.used()[k] { shows(&slot, &to) }
     if not is_whole { without_memory(&p, &wave, unit.path) }
-    if not names.reads_tests { Reading.settle(&to) }
+    if not names.reads_tests { Reading.settle(&to, &by) }
     return is_whole
   }
   Crews.hold(wave.crew, &wave.gate)

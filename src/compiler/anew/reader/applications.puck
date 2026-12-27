@@ -129,6 +129,15 @@ export positional fn wants(c: &Writing.Writer, call: &Call, nth: u32) -> Argumen
     let other = Calling.said_by_others(&c, f, call.taken, nth, call.want, call.node)
     if c.s.row(other).is.form == .record { want = other }
   }
+  // Where the others say a wider type than the operands have, that is the width of a `wrap` or a `sat`, as a parameter
+  // of that type would be.
+  if not said and one.node != nowhere and Calling.is_cut(&c, one.node) {
+    let other = Calling.said_by_others(&c, f, call.taken, nth, call.want, call.node)
+    let own = Calling.hint(&c, one.node)
+    let wide = Operators.kind_of(&c, other)
+    let narrow = Operators.kind_of(&c, own)
+    if wide.is_integer() and narrow.is_integer() and wide.bytes() > narrow.bytes() { want = other }
+  }
   return Argument(is_read = true, node = one.node, want = want)
 }
 

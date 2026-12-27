@@ -2051,6 +2051,12 @@ export positional fn gives_open(c: &Writing.Writer, node: u32) -> bool {
       })
 }
 
+/// Whether [node] is a `wrap` or a `sat`, which work in the width of a wider place.
+export positional fn is_cut(c: &Writing.Writer, node: u32) -> bool {
+  let one = Typing.ungrouped(&c.s, node)
+  return is_built_in(&c, one, .wrap) or is_built_in(&c, one, .sat)
+}
+
 /// Whether [node] is a `clamp(x)`, which takes the ends of its place.
 export positional fn is_clamp(c: &Writing.Writer, node: u32) -> bool {
   let one = Typing.ungrouped(&c.s, node)
