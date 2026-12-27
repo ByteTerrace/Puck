@@ -877,27 +877,37 @@ const lines: [Line] = [
   ),
   ("worktree", false, "puckc worktree <name>"),
   ("worktree", false, "puckc worktree remove <name>"),
+  ("worktree", false, "puckc worktree --hook"),
   (
     "worktree",
     false,
-    "                                          Make a Git worktree at .worktrees/<name> of the main checkout, on a branch"
+    "                                          Make .worktrees/<name> in the main checkout. Use the branch of that name"
   ),
   (
     "worktree",
     false,
-    "                                          of that name that begins at the commit where you stand, or on that branch"
+    "                                          or start it at the calling worktree's HEAD. Print the path."
   ),
   (
     "worktree",
     false,
-    "                                          if it is there. The last line is its path. remove takes the worktree away"
+    "                                          Use up to 100 ASCII letters, digits, dots, underscores, hyphens and /."
   ),
   (
     "worktree",
     false,
-    "                                          unless something in it is not committed, and leaves the branch. With --hook"
+    "                                          Use exact case and portable Git names. HEAD and remove are reserved."
   ),
-  ("worktree", false, "                                          it does what Claude Code asks for on standard input."),
+  (
+    "worktree",
+    false,
+    "                                          remove takes away a clean worktree, including ignored files, and keeps"
+  ),
+  (
+    "worktree",
+    false,
+    "                                          its branch. --hook reads a Claude Code worktree event on standard input."
+  ),
   ("mcp", false, "puckc mcp [--tool-timeout <seconds>]"),
   (
     "mcp",

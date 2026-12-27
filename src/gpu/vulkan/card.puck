@@ -414,12 +414,13 @@ export fn still(host: Host, card: ptr, which: u32, slot: ptr) -> u32 {
   return if is_drawn then 1 else 2
 }
 
-export fn read_still(card: ptr, out: &[u64; 4]) {
+export fn read_still(card: ptr, out: &[u64; 5]) {
   let g = &Block(card)
   out[0] = u64(g.still.bytes)
   out[1] = g.still.width
   out[2] = g.still.height
   out[3] = if g.device.format == .r8g8b8a8_srgb then 0 else 1
+  out[4] = g.still.told
 }
 
 export fn end_still(host: Host, card: ptr) {
