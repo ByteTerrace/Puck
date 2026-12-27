@@ -4,13 +4,15 @@
 ///
 /// Play it: the stick steers, the lowest button brings rain, the right one digs in front of the boat, the upper one
 /// heaps up a dam, the left one shows the next view, and the left trigger holds back the time. The ring of beads is the
-/// past that is left. After ten seconds without a hand the boat looks for the 24 chests by itself.
+/// past that is left. The last bead turns red and shrinks. Catch a chest as time goes back and copper becomes silver or
+/// silver becomes gold. After ten seconds without a hand the boat looks for the 24 chests by itself.
 ///
 /// What it is a test bed of:
-/// - That a simulation can be turned back without a state that was kept. Each phase remembers only what it lost, half a
-///   bit for a pair of cells in which water moves ([Rivers], [Skies], [Pasts]): some 350 bytes a phase, where a copy of
-///   the land takes 128 KiB. Every 64 phases the digest of the land is written down, and on the way back it has to be
-///   the same ([Proof]). The price is what the land cannot tell: the hands of a player, and a cloud that ran empty.
+/// - That a simulation can be turned back without a state that was kept. Each phase remembers only what it lost
+///   ([Rivers], [Skies], [Pasts]). In 36,000 ticks each on seeds 7, 11 and 42 the boat on its own pushed 459 to 485
+///   bytes a phase on average, against 128 KiB to copy the land. After 5,000 ticks it could turn back 582 to 898
+///   phases. The fullest lane sets the limit. Dig, dam or rain every tick near the boat and it can fall below 120.
+///   Every 64 phases the digest of the land is written down. On the way back it has to be the same ([Proof]).
 /// - That a tick and a shader work out the same on every card and driver. The card makes the last phase of the water
 ///   again, bit for bit and whichever way the time went, and asks for the land and for the noise of 64 places once more
 ///   in floats. The pass `verdict` says what differs and by how much ([Verdict]), and a capture tells it.
@@ -21,8 +23,12 @@
 /// amount is what arrived and not what was sent. A check that compared nothing held always, so checks count what they
 /// looked at. And a view that showed each thing for one tick showed nothing, so what is wrong stays.
 ///
-/// The dial is `turn(pace)`: 64 is a phase of the water in each tick, and that at rest. `spoil(what)` breaks one thing,
-/// to see it found, and `show`, `draw_graph` and `recent` say what goes on. None of these is a part of `digest`.
+/// The dial is `turn(pace)`. At rest it is 64, one phase a tick. On Zen 4 (AMD 1772, seed 7, without a window) a phase
+/// took about 65 us going on and 72 us going back in batches. At 60 Hz the tick has 16.7 ms. Going on it took 15.5 ms
+/// at 15360 and 16.8 ms at 16384. Holding back spends twice as many phases, so it gave in sooner, between 6144 (13.9
+/// ms) and 7168 (17.4 ms) while the past lasted.
+///
+/// `spoil(what)` breaks one thing to see it found. `show`, `draw_graph` and `recent` say what goes on.
 module Wilds
 import Angles
 import BlueNoise
@@ -808,7 +814,7 @@ positional fn ask_for(own: &State, order: Order, at: fixed64x2) {
 // chest. It walks faster than any chest drifts, even across a corner.
 const patience = 1200
 
-positional fn move(own: &State, push: fixed64x2 in -1..=1) {
+positional fn move(own: &State, push: fixed64x2 in -1..=1, rewinding: bool) {
   let drift = current(&own, cell_of(own.boat.at.x), cell_of(own.boat.at.y))
   own.boat.way = clamp(own.boat.way * 0.95 + push * 0.006 + drift * 0.01, -0.3, 0.3)
   if push != (0, 0) {
@@ -837,7 +843,8 @@ positional fn move(own: &State, push: fixed64x2 in -1..=1) {
     if abs(shorter(to.x)) > 1.6 or abs(shorter(to.y)) > 1.6 { continue }
     let what = match own.chests[i].holds { nothing { 0 } copper { 1 } silver { 2 } gold { 3 } }
     own.boat.seeking = 0
-    sat(own.finds[what] += 1)
+    let prize = if rewinding then min(3, what + 1) else what
+    sat(own.finds[prize] += 1)
     own.chests[i].holds = .nothing
   }
 }
@@ -855,7 +862,7 @@ example {
   own.dig(who = 1, x = 4, y = 4)
   for i in 0..patience + 80 {
     let push = sail(&own)
-    move(&own, push)
+    move(&own, push, false)
     if i == patience - 1 { own.boat.blocked > 1000 }
   }
   own.finds[3] == 1 and own.order == .dig
@@ -958,7 +965,7 @@ tick {
   }
   var push: fixed64x2 in -1..=1 = (helm.push.x, -helm.push.y)
   if idle >= 600 { push = sail(&state) } else { boat.seeking = 0 }
-  move(&state, push)
+  move(&state, push, is_turned)
   let to_boat: fixed64x2 = (shorter(boat.at.x - eye.x), shorter(boat.at.y - eye.y))
   eye = (around(eye.x + to_boat.x / 32), around(eye.y + to_boat.y / 32))
   for i in 0..8 { probe(&state, i32((ticks & 7) * 8) + i) }
@@ -984,6 +991,66 @@ tick {
 
   let there: u32 = sum(for one in chests { if one.holds == .nothing then 0 else 1 })
   note(&state, .chests, 0, put, i64(there) + finds[1] + finds[2] + finds[3])
+}
+
+// The trigger can meet an empty past. Only the tick that spends a phase improves a catch.
+example {
+  let own = stack(State)
+  own.again(who = 0, seed = 7) == 7
+  let held = Gamepads.Gamepad(buttons = .left_trigger)
+  for i in 0..most_chests { own.chests[i] = Chest() }
+  own.chests[0] = Chest(at = own.boat.at, holds = .copper)
+  own.put = 1
+  tick(own = &own, helm = held)
+  own.steps == 0 and own.ends == 1 and own.finds[1] == 1
+  for _ in 0..3 { tick(own = &own) }
+  own.turn_back(who = 0, phases = Pasts.most_steps) == 3
+  own.turn(who = 0, pace = 0) == 64
+  own.hold_back(who = 0, on = true) == 3
+  own.chests[0] = Chest(at = own.boat.at, holds = .copper)
+  own.put = 2
+  own.dig(who = 0, x = 2, y = 3)
+  tick(own = &own)
+  own.steps == 1 and own.finds[2] == 1 and own.owed_back == 1
+  tick(own = &own)
+  own.steps == 0 and own.ends == 2 and own.owed_back == 0
+  own.order == .dig and own.order_at == (2, 3)
+  own.hold_back(who = 0, on = false) == 0
+  own.turn(who = 0, pace = 64) == 0
+  tick(own = &own)
+  own.steps == 1 and own.order == .nothing
+  own.hold_back(who = 0, on = true) == 1
+  own.again(who = 0, seed = 11) == 11
+  not own.is_held and own.steps == 0 and own.past.kept == 0 and own.ends == 0
+  tick(own = &own)
+  own.turn(who = 0, pace = 64 * most_steps) == 64
+  own.hold_back(who = 0, on = true) == 1
+  tick(own = &own)
+  own.ends == 1 and own.steps == 0 and own.left == 0
+  own.health == Health()
+}
+
+// The surface can reach the lid well before the water reaches its own limit.
+// Two clouds compete for the last drop. The one that came first gets it back last.
+example {
+  let own = stack(State)
+  flat(&own)
+  for i in 0..most_clouds { own.clouds[i] = Cloud() }
+  own.ground[9][9] = 65536
+  own.water[9][9] = highest - 65537
+  own.clouds[0] = Cloud(at = (9, 9), load = 3)
+  own.clouds[1] = Cloud(at = (9, 9), load = 7)
+  let before = land_digest(&own)
+  weather(&own)
+  own.water[9][9] == highest - 65536
+  own.clouds[0].load == 2 and own.clouds[1].load == 7
+  unweather(&own)
+  land_digest(&own) == before
+  own.rain(who = 0, x = 9, y = 9)
+  obey(&own)
+  own.water[9][9] == highest - 65536 and room(&own, 9, 9) == 0
+  disobey(&own)
+  land_digest(&own) == before
 }
 
 // ---- What somebody can do to it
@@ -1808,9 +1875,12 @@ pass told: graphics(screen) {
       if u32(nth) * stride >= latest(left) { return (nowhere, (0, 0, 0)) }
       let ship: float32x2 = (float32(latest(boat.at.x)), float32(latest(boat.at.y)))
       let to: float32x2 = Angles.sincos(turns = 0.5 - float32(nth) / beads)
-      // The last ones are the colour of the sail.
-      let ink = if latest(left) < 4 * stride then (0.98, 0.5, 0.12) else (0.98, 0.95, 0.87)
-      let place = to * (6 * under_seen) + corner * 0.32
+      // One bead is 64 phases. Even the very last phase has to show.
+      let ink = if latest(left) <= stride then (1, 0.06, 0.04)
+          else if latest(left) < 4 * stride then (0.98, 0.5, 0.12)
+          else (0.98, 0.95, 0.87)
+      let size = 0.25 + 0.38 * float32(min(latest(left), stride)) / stride
+      let place = to * (6 * under_seen) + corner * size
       return (placed(ship, place, true, eye_seen(latest(eye), shown(eye)), screen_size), ink)
     }
     if latest(proof.compared) == 0 { return (nowhere, (0, 0, 0)) }
