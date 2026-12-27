@@ -310,9 +310,13 @@ export positional fn declarations(w: &Maker, crew: Crews.Crew) -> bool {
   return w.program.wrong == 0
 }
 
-/// Says that worlds of the program [files] run, so that each `migrate` of what was added is held against the state of
-/// its module there. Before [declarations]. Returns `false` if that program could not be read, which is told.
-export positional fn ran_before(w: &Maker, files: [Added], crew: Crews.Crew) -> bool {
+/// A module of a program that runs, and the layout of its state.
+export struct Ran { name: [u8] = "" state: [u8] = "" }
+
+/// Lists behind [to] the modules with a state of the program [files], whose worlds run, so that each `migrate` of what
+/// was added can be held against the state of its module there ([Sourcing.runs]). Returns `false` if that program
+/// could not be read, which is told.
+export positional fn ran_before(w: &Maker, files: [Added], crew: Crews.Crew, to: &Lists.List(Ran)) -> bool {
   let by = &system(&w)[0]
   let earlier = stack(Sourcing.Program)
   if not Sourcing.open(&earlier, &by) { return refuse(&w, "puckc", no_memory) }
@@ -327,7 +331,7 @@ export positional fn ran_before(w: &Maker, files: [Added], crew: Crews.Crew) -> 
       let read = &Sourcing.read_of(&earlier, k)[0] else { continue }
       let bytes = stack(Lists.List(u8))
       if read.writer.s.m.state == 0 or not Planfaces.layout(&read.writer.s, &bytes) { continue }
-      Sourcing.runs(&w.program, t.run(unit.name), bytes.used())
+      w.room.push(&to, Ran(name = w.room.copy(t.run(unit.name)), state = w.room.copy(bytes.used())))
     }
   } else {
     w.room.push_all(&w.program.messages, earlier.messages.used())

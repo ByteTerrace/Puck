@@ -285,8 +285,18 @@ positional fn nested_why(
     variant {
       for one in c.s.parts(it) {
         if one.type == 0 { continue }
-        if row.is.called != 0 and shape_of(&w, &c, one.type) != .object {
-          return "a variant that stands beside its name has to hold a struct"
+        if row.is.called != 0 {
+          // The name of the variant is one member of the object that holds it, beside those of the struct.
+          let held = c.s.row(one.type).is
+          if shape_of(&w, &c, one.type) != .object or held.marks & .positional != .none {
+            return "a variant that stands beside its name has to hold a struct with named members"
+          }
+          let tag = c.s.text(row.is.called)
+          for member in c.s.parts(one.type) {
+            if not is_hidden(&c, member) and called(&c, member) == tag {
+              return c.s.kept.joined(["a member of what a variant holds is called `", tag, "`, as the variant's name is"])
+            }
+          }
         }
         let why = nested_why(&w, &c, one.type)
         if why != "" { return why }
@@ -1126,15 +1136,22 @@ positional fn write_from(
       put(&w, &c, ["}\n"])
     }
     flags {
+      // A name is written if all of its bits are set, so that what is read has no other. Bits that no name has are
+      // not left out: the value is refused.
       let n = fresh(&w, &c, "n")
-      put(&w, &c, ["var ", n, ": u32 = 0\n"])
+      let seen = fresh(&w, &c, "seen")
+      let own = type_name(&w, &c, it)
+      put(&w, &c, ["var ", n, ": u32 = 0\nvar ", seen, " = ", own, "(0)\n"])
       let all = c.s.parts(it)
       for k in in_order(&w, &c, all) {
         let one = all[k] else { continue }
-        put(&w, &c, ["if ", place, " & .", c.s.text(one.name), " != ", type_name(&w, &c, it), "(0) {\n"])
+        let bit = c.s.kept.joined([".", c.s.text(one.name)])
+        let held = c.s.kept.joined([place, " & ", bit])
+        put(&w, &c, ["if ", held, " == ", bit, " and ", held, " != ", own, "(0) {\n", seen, " = ", seen, " | ", bit, "\n"])
         put(&w, &c, ["at = w.put_front_word(at, if ", n, " == 0 then 91 else 44, 1)\n", n, " += 1\n"])
         put(&w, &c, ["at = ", said(&c, named(&c, called(&c, one))), "\n}\n"])
       }
+      put(&w, &c, ["if ", place, " & ~", seen, " != ", own, "(0) {\nw.fault = .outside\nreturn at\n}\n"])
       put(&w, &c, ["at = if ", n, " == 0 then ", said(&c, "[]"), " else w.put_close(at, ']')\n"])
     }
     optional {

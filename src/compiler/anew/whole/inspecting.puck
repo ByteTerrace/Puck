@@ -463,7 +463,8 @@ export positional fn web(
     // One that asks a property has no declaration that the steps could differ from.
     if from.function == nowhere { continue }
     let home = &module_of(&p, from.home)[0] else { return false }
-    if not Websecrets.agrees(&types, &home, from.function, &m, row) {
+    let of = signed(&p, &home, from.function, from.given, &p.room)
+    if not Websecrets.agrees(&types, of.params, of.gives, &m, row) {
       return refuse(&p, name, "SEC10 the steps do not say of secrets what the declaration says")
     }
     let told = stack(Websecrets.Told)

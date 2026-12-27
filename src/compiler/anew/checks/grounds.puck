@@ -173,6 +173,7 @@ export positional fn meets(g: &Grounds, a: u32, b: u32) -> Abodes.Along depth 5 
   let other = abode(&g, b)
   if one.kind != other.kind or one.shape != other.shape or one.is_sum or other.is_sum { return .apart }
   if one.kind == .room or one.kind == .local { return .sure }
+  if one.kind == .place { return if one.root == other.root then .sure else .apart }
   if one.kind != .found or one.level != other.level { return .apart }
   let x = abode(&g, one.root)
   let y = abode(&g, other.root)

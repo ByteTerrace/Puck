@@ -27,7 +27,7 @@ export enum Verb: u32 {
   splits = 11   /// What is put depends on what the function gives, so that there are sentences for either ([only]).
   takes = 10    /// The memory that the first is was taken from the second, and is [over] when the function returns.
   sides = 12    /// What is put is said once more for either answer to that parameter, a `bool` ([side]).
-  reveals = 9   /// The parameter is shown to all, for 1, or what it shows, for 2.
+  reveals = 9   /// What of a parameter is shown to all, in the form of its own that [Revealed] gives it.
 }
 
 /// Why a function was not judged whole: behind each of these something was passed over that may be wrong. Nobody is told
@@ -38,6 +38,7 @@ export flags Gaps: u8 {
   turns = 2        /// A loop was still finding more when it was left.
   deep = 4         /// A caller cannot name what lies as deep as something that is read, put or given back, or in
                    /// so late a parameter.
+  unread = 8       /// It calls a function of a module that has mistakes, whose summaries nobody worked out.
 }
 
 /// The last parameter that an entry can name, in its lowest four bits. Who speaks of one behind it is not judged whole.
@@ -56,6 +57,9 @@ export const outside: u64 = 0x100  /// Memory that nobody knows.
 export const sure: u64 = 0x200
 export const result: u64 = 0x400   /// What the function gives, in place of a parameter.
 export const own: u64 = 0x800      /// Of what ends: only what a block took.
+/// Of what ends: only where the function gives `true` or something, or where it does not. Without both it always does.
+export const where_gives: u64 = 0x200
+export const where_fails: u64 = 0x400
 
 export const still: u64 = 0x800    /// Of what is put: only where the call did not end it.
 /// Of the second entry of what is put: that this is so only where the parameter of [Verb.sides] holds, or where it does
@@ -153,18 +157,21 @@ export positional fn gaps(all: [Modules.Kept]) -> Gaps {
   return made
 }
 
+/// Whether the module of [f], one of [others], has mistakes, so that nobody worked out what its functions do.
+export positional fn is_stopped(others: &[Modules.Shown], f: Modules.Function) -> bool {
+  if f.marks & .imported == .none { return false }
+  for k in 0..length(others) {
+    let one = &others[k]
+    if one.own != f.home and one.name != f.home { continue }
+    let there = &one.module[0] else { return true }
+    return there.is_broken or there.stops != 0
+  }
+  return false
+}
+
 /// Whether anybody read the code of what [all] says.
 export positional fn is_read(all: [Modules.Kept]) -> bool {
   return any(for one in all { verb(said(one).what) == u32(Verb.read) })
-}
-
-/// Whether the function [at] shows its parameter [nth] to all, 1, and what that shows, 2 ([Revealed]).
-export positional fn reveals(m: &Modules.Module, others: &[Modules.Shown], at: u32, nth: u32) -> u64 {
-  for one in rows(&m, others, at) {
-    let row = said(one)
-    if verb(row.what) == u32(Verb.reveals) and param(row.what) == nth { return row.by.rest & 3 }
-  }
-  return 0
 }
 
 /// That some function puts into the member [view] of a struct of the type [type] memory that was taken from a source in

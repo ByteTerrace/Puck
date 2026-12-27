@@ -48,6 +48,9 @@ export positional fn is_one(c: &Writing.Writer, node: u32) -> bool {
   return is_file(&c, c.s.part(node, 1)) or is_json(&c, c.s.part(node, 1))
 }
 
+// What stands in front of each written one, by which it is told from a declaration that the author made twice.
+const written_mark: [u8] = "// Written from the constant of this name.\n"
+
 /// Whether the constant [node] of the module [module] has been written again behind it, so that it says nothing
 /// itself.
 export positional fn is_written(c: &Writing.Writer, module: u32, node: u32) -> bool {
@@ -55,7 +58,10 @@ export positional fn is_written(c: &Writing.Writer, module: u32, node: u32) -> b
   let name = c.s.tree.declared(node)
   var other = c.s.after(module, node)
   while other != nowhere bound nowhere {
-    if c.s.kind(other) == .Constant and c.s.tree.declared(other) == name { return true }
+    if c.s.kind(other) == .Constant and c.s.tree.declared(other) == name {
+      let front = c.s.tree.tokens.source[0..c.s.tree.span(other).start] else ""
+      if Texts.ends_with(text = front, end = written_mark) { return true }
+    }
     other = c.s.after(module, other)
   }
   return false
@@ -113,8 +119,12 @@ positional fn write(w: &JsonCode.Work, c: &Writing.Writer, node: u32) -> bool {
   let name = stack(Named)
   if is_file(&c, value) {
     let found = text_of(&c, value, files, &name) else { return false }
-    w.put(&c, [head, JsonCode.quoted(&c, found), "\n"])
+    w.put(&c, [written_mark, head, JsonCode.quoted(&c, found), "\n"])
     return true
+  }
+  if c.s.count(c.s.part(value, 1)) != 1 {
+    c.s.tell(.T033, value, "`Json.constant` takes one text, as in `Json.constant(file(\"levels.json\"))`", "", "")
+    return false
   }
   let inner = c.s.first(c.s.first(c.s.part(value, 1)))
   let found = text_of(&c, inner, files, &name) else { return false }
@@ -122,7 +132,7 @@ positional fn write(w: &JsonCode.Work, c: &Writing.Writer, node: u32) -> bool {
   let own = stack(Json.Reader(text = found))
   let from = w.text.count
   let told = c.s.book.mistakes.count
-  w.put(&c, [head])
+  w.put(&c, [written_mark, head])
   if JsonRooms.check(&r, &c.s.kept) {
     // A text that is right has a value.
     let at = own.begin() else { return false }

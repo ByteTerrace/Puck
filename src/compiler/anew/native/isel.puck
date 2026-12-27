@@ -127,6 +127,26 @@ positional fn address(w: &Work, value: u32) -> Address {
   return Address(base = w.s.leaf(value, 0))
 }
 
+// What [index] elements of [each] bytes are in an address: the index, or one made of it, and the factor of the address.
+struct Strided { index: Lir.Arg = Lir.Arg() scale: u8 = 1 }
+
+// An address multiplies by 1, 2, 4 and 8, and an `lea` in front of it by 3, 5 and 9, so that only other sizes take a
+// multiplication.
+positional fn stride(s: &Leaves.Work, index: Lir.Arg, each: u64) -> Strided {
+  if each == 0 { return Strided(index = Lir.number(0)) }
+  let zeros = min(tzcnt(each), 63)
+  let odd = each >> zeros
+  let scale: u8 = wrap(u8(1u64 << min(zeros, 3)))
+  let over = each / u64(scale)
+  if over == 1 { return Strided(index = index, scale = scale) }
+  if over == 3 or over == 5 or over == 9 {
+    let ins = Lir.Ins(op = .address, scale = wrap(u8(over - 1)))
+    return Strided(index = s.make(ins, [index, index]), scale = scale)
+  }
+  if odd == 1 { return Strided(index = s.shifted(0, 8, index, Lir.number(u64(max(zeros, 3) - 3))), scale = scale) }
+  return Strided(index = s.make(Lir.Ins(op = .multiply), [index, Lir.number(each)]))
+}
+
 positional fn fits_disp(n: i64) -> bool { return n >= -(1 << 30) and n <= 1 << 30 }
 
 // Makes the address of the step [step], an `offset` or an `index`.
@@ -146,21 +166,15 @@ positional fn reach(w: &Work, step: Pir.Step) {
       let n: i64 = wrap(i.number)
       past = sat(n * each)
     } else {
-      var index = s.whole(i, kind)
-      var scale: u8 = 1
-      if each == 2 or each == 4 or each == 8 {
-        scale = wrap(u8(each))
-      } else if each != 1 {
-        index = s.make(Lir.Ins(op = .multiply), [index, Lir.number(wrap(each))])
-      }
+      let strided = stride(&s, s.whole(i, kind), wrap(u64(each)))
       if made.index.what != .none {
         made = Address(base = s.make(
           Lir.Ins(op = .address, scale = made.scale, disp = made.disp),
           [made.base, made.index],
         ))
       }
-      made.index = index
-      made.scale = scale
+      made.index = strided.index
+      made.scale = strided.scale
     }
   }
   let disp = sat(i64(made.disp) + past)
@@ -1258,15 +1272,9 @@ positional fn lookup(w: &Work, m: &Pir.Module, step: Pir.Step) {
   let bytes = sat(u32(u64(table.count) * each))
   let from = Leaves.address_of(s.named(.table, Pir.text(of = &m, symbol = step.symbol), bytes), 0)
   let i = s.body.reads(step)[0] else 0
-  var index = s.whole(s.leaf(i, 0), s.type_of(i).kind)
-  var scale: u8 = 1
-  if each == 2 or each == 4 or each == 8 {
-    scale = u8(clamp(each, 1, 8))
-  } else if each != 1 {
-    index = s.make(Lir.Ins(op = .multiply), [index, Lir.number(each)])
-  }
+  let strided = stride(&s, s.whole(s.leaf(i, 0), s.type_of(i).kind), each)
   let to = s.define(value)
-  w.fetch(Address(base = from, index = index, scale = scale), 0, type, to)
+  w.fetch(Address(base = from, index = strided.index, scale = strided.scale), 0, type, to)
 }
 
 /// Chooses the instructions of the function that [w] shows in [Leaves.Work.body]. [kept] are the steps that make a

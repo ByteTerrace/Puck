@@ -282,6 +282,8 @@ export positional fn function(
   is_secret[0] = s.holds
   if not SecrecyTells.check(&s, &types, &m, others, at, &body, &tree, &book, &from) { return false }
   Comparables.check(&types, &m, &body, &tree, &book)
+  // A module that stopped has no summaries, so nothing is known of what its functions keep. It is refused anyway.
+  if m.stops != 0 { return true }
   let l = stack(Lifetimes.Lifetimes)
   if not l.walk(&types, &m, others, at, &body, &facts, &keep, &from) { return false }
   LifetimeTells.tell(&l, &types, &m, at, &tree, &book)

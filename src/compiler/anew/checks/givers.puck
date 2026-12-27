@@ -16,6 +16,8 @@ export enum Says: u8 {
 // Where the two words stand in what a source begins with: 32 bytes for each of its numbers.
 const keeps_at: u64 = 4 * 32
 const frees_at: u64 = 5 * 32
+/// The step to its member that names what it gives room from (`Memory.Source.of`).
+export const holder: u32 = 3
 
 /// Whether [type] is the struct of std that gives room.
 export positional fn is_source(types: &Types.Table, type: u32) -> bool {

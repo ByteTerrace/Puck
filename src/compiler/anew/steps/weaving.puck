@@ -394,11 +394,10 @@ export positional fn close(w: &Loom) -> Closed {
   }
   let count = sat(w.goals.count - goals)
   let is_several = count > 1
-  let places = w.values.count
   if own.direct != nowhere {
     // One way alone gets out, and stands where the join began.
     let one = w.exits.get(own.direct) else Exit()
-    let made = w.l.c.room.put_all(&w.values, one.values.each(stack_of(&w)))
+    let made = w.l.c.room.put_all(&w.values, one.values.each(w.values.used()))
     cut(&w, own)
     return Closed(goals = Spans.Span(at = goals, count = count), places = made)
   }
@@ -412,11 +411,16 @@ export positional fn close(w: &Loom) -> Closed {
     let row = stack(Lists.List(u32))
     let nth = goal_of(&w, goals, one.to)
     let there = (w.goals.get(nth) else Goal()).at
+    // What the goal has goes to its places, and the others are zeros.
+    for _ in 0..slots.count { w.l.c.room.push(&row, nowhere) }
+    for which in 0..(if one.to == nowhere then 0 else there.count) {
+      let place = w.values.get(i64(there.at) + which) else nowhere
+      let _ = row.set(index = place, item = w.values.get(i64(one.values.at) + which) else nowhere)
+    }
     for k in 0..slots.count {
-      let which = first_position(for it in there.each(w.values.used()) where it == k) else nowhere
-      let value = if which == nowhere or one.to == nowhere then nowhere
-          else (w.values.get(i64(one.values.at) + which) else nowhere)
-      w.l.c.room.push(&row, if value == nowhere then w.l.zero(slots.get(k) else Pir.Type()) else value)
+      if (row.get(k) else nowhere) == nowhere {
+        let _ = row.set(index = k, item = w.l.zero(slots.get(k) else Pir.Type()))
+      }
     }
     if is_several { w.l.c.room.push(&row, w.l.constant(tag, if one.to == nowhere then 0 else sat(nth - goals))) }
     w.l.c.set_reads(one.row, row.used())
@@ -424,14 +428,11 @@ export positional fn close(w: &Loom) -> Closed {
   if is_several { w.l.c.room.push(&slots, tag) }
   for at in own.tails..max(own.tails, w.tails.count) {
     let one = w.tails.get(at) else { break }
-    let made = given(&w, one.row, slots.used())
+    let _ = given(&w, one.row, slots.used())
     w.l.c.set_reads(one.end, w.l.c.gives(one.row))
-    let _ = made
   }
-  let made = given(&w, own.top, slots.used())
+  let _ = given(&w, own.top, slots.used())
   let all = w.l.c.room.put_all(&w.values, w.l.c.gives(own.top))
-  let _ = made
-  let _ = places
   cut(&w, own)
   let which = if is_several then (w.values.get(i64(all.at) + slots.count - 1) else nowhere) else nowhere
   return Closed(
@@ -440,8 +441,6 @@ export positional fn close(w: &Loom) -> Closed {
     which = which,
   )
 }
-
-positional fn stack_of(w: &Loom) -> [u32] { return w.values.used() }
 
 positional fn cut(w: &Loom, own: Join) {
   w.exits.truncate(own.exits)
@@ -468,16 +467,22 @@ positional fn given(w: &Loom, row: u32, types: [Pir.Type]) -> u32 {
 positional fn goal(w: &Loom, from: u32, slots: &Lists.List(Pir.Type), to: u32, values: Spans.Span) {
   if goal_of(&w, from, to) < w.goals.count { return }
   let at = stack(Lists.List(u32))
+  // For each type that the goal has met, the first slot that it has not looked at: all of that type before are its own.
+  let types = stack(Lists.List(Pir.Type))
+  let next = stack(Lists.List(u32))
   for v in values.each(w.values.used()) {
     let type = w.l.c.type(v)
-    // Goals do not meet, so what one has no use for another one can have.
-    var place = nowhere
-    for k in 0..slots.count {
-      if slots.get(k) != type or any(for had in at.used() { had == k }) { continue }
-      place = k
-      break
+    var which: u32 = 0
+    while which < types.count and types.get(which) != type bound greatest(u32) { which = sat(which + 1) }
+    if which == types.count {
+      w.l.c.room.push(&types, type)
+      w.l.c.room.push(&next, 0)
     }
-    if place == nowhere { place = w.l.c.room.put(&slots, type) }
+    // Goals do not meet, so what one has no use for another one can have.
+    var place = next.get(which) else 0
+    while place < slots.count and slots.get(place) != type bound greatest(u32) { place = sat(place + 1) }
+    if place >= slots.count { place = w.l.c.room.put(&slots, type) }
+    let _ = next.set(index = which, item = sat(place + 1))
     w.l.c.room.push(&at, place)
   }
   let span = w.l.c.room.put_all(&w.values, at.used())

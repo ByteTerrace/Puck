@@ -1,0 +1,252 @@
+/// The gates under way of a line `left => right`: what its two sides are, bit by bit, for numbers that nobody knows
+/// ([Circuits]). Beside the gates lie the words that can be any number, since their gates would be too many ([Open]),
+/// what is known of these, and what holds for every input that is asked about.
+///
+/// A word and what is said of an [Open] are so for all inputs. What hangs on the way that code took lies in [Desk.known]
+/// alone, and is there to choose the ways of a branch. So nothing that was found out on one way is used on another.
+module LineDesks
+import Arenas
+import Circuits
+import Growable
+import Indexes
+import Kinds
+import Lists
+import Pir
+import RingWords
+import Spans
+import Supplies
+
+export const nowhere: u32 = Pir.nowhere
+
+/// What gives a word that can be any number. Whoever draws inputs works it out by that.
+export enum Makes: u8 {
+  anything = 0         /// A step that nothing is known of but that the same operands give the same.
+  product = 1          /// The low bits of the product of two words.
+  quotient = 2         /// The quotient of two numbers without a sign,
+  signed_quotient = 3  /// or with one, rounded towards zero.
+  root = 4             /// The square root of a number, rounded down.
+}
+
+/// A word that can be any number: the inputs of the circuit from [first] on. It is what [makes] says of the words [of]
+/// in [Desk.operands], or of [Makes.anything] the result [nth] of [step].
+export struct Open {
+  makes: Makes = .anything
+  gives: Spans.Span = Spans.Span()
+  first: u32 = 0                    /// Its first gate. The others follow.
+  of: Spans.Span = Spans.Span()
+  step: Pir.Step = Pir.Step()
+  nth: u32 = 0
+  kind: Kinds.Kind = .none
+  facts: Spans.Span = Spans.Span()  /// What is known of it: bits in [Desk.facts] that are all set.
+}
+
+export struct Desk {
+  room: Supplies.Supply             /// All that lasts as long as the walk through the line.
+  c: Circuits.Circuit
+  ring: RingWords.Ring
+  opens: Lists.List(Open)
+  by_key: Indexes.Index             /// These by what they are.
+  operands: Lists.List(Spans.Span)
+  facts: Lists.List(u32)
+  /// The words of the parameters, a word for each lane.
+  lanes: Lists.List(Spans.Span)
+  /// What holds for every input that is asked about: what the types of the parameters say, and `when`.
+  holds: Lists.List(u32)
+  known: Lists.List(u8)             /// For each gate what is known of it here ([settled]).
+  trail: Lists.List(u32)            /// The gates of [known] in the order in which they came.
+  always: u32                       /// How many of these hold on every way.
+  places: Lists.List(u32)           /// Room for the questions: a number for each gate, all of them 0 in between.
+  /// How many steps all questions together may still take.
+  patience: u64
+  /// The numbers of the parameters of the last input that was found.
+  numbers: Lists.List(u256)
+}
+
+// The most gates of a line. With more nothing is said of it.
+const most_gates: u32 = 400000
+
+/// Has [d], which is all zeros, be ready, in memory of [of], with [patience] steps for its questions.
+export positional fn begin(d: &Desk, of: &Supplies.Supply, patience: u64) {
+  d.patience = patience
+  d.room.open(&of.from)
+  d.c.room.open(&of.from)
+  d.ring.room.open(&of.from)
+  Circuits.begin(&d.c, most_gates)
+}
+
+/// Whether something did not fit at any time. Then nothing that was worked out since says anything.
+export positional fn is_short(d: &Desk) -> bool {
+  return d.c.is_full or d.c.room.short or d.room.short or d.ring.room.short
+}
+
+/// The word of the bits that were put behind the first [from].
+export positional fn since(d: &Desk, from: u32) -> Spans.Span { return Spans.since(at = from, end = d.c.bits.count) }
+
+/// Whether two words are the same bits, without a gate for that.
+export positional fn are_same(d: &Desk, a: Spans.Span, b: Spans.Span) -> bool {
+  return a.count == b.count and (a.at == b.at or a.each(d.c.bits.used()) == b.each(d.c.bits.used()))
+}
+
+// ---- Words that can be any number
+
+/// Whether two of them are the same function of their operands.
+export positional fn are_alike(a: Open, b: Open) -> bool {
+  if a.makes != b.makes or a.nth != b.nth or a.kind != b.kind { return false }
+  if a.gives.count != b.gives.count or a.of.count != b.of.count { return false }
+  if a.makes != .anything { return true }
+  let x = a.step
+  let y = b.step
+  return x.op == y.op and x.mode == y.mode and x.number == y.number and x.symbol == y.symbol and x.traits == y.traits
+}
+
+positional fn has_key(d: &Desk, at: u32, one: Open, of: [Spans.Span]) -> bool {
+  let had = d.opens.get(at) else { return false }
+  let own = had.of.each(d.operands.used())
+  if not are_alike(had, one) or length(own) != length(of) { return false }
+  return all(for k in 0..length(of) { are_same(&d, own[k], of[k]) })
+}
+
+positional fn hash_key(d: &Desk, one: Open, of: [Spans.Span], seed: u64) -> u64 {
+  var all = hash(u8(one.makes), hash(one.gives.count, hash(one.nth, hash(u8(one.step.op), seed))))
+  for word in of { all = RingWords.hash_bits(&d.c, word, all) }
+  return all
+}
+
+/// The number in [Desk.opens] of the word that is what [one] says of the words [of], if it is there.
+export positional fn find_open(d: &Desk, one: Open, of: [Spans.Span]) -> u32? {
+  return d.by_key.find(hash = (seed) { hash_key(&d, one, of, seed) }, same = (n) { has_key(&d, n, one, of) })
+}
+
+/// The word with [wide] bits that is what [one] says of the words [of]: the same one for the same words. Of one that is
+/// new [facts] says with [say] what is known.
+export positional fn open_word(
+  d: &Desk,
+  one: Open,
+  of: [Spans.Span],
+  wide: u32,
+  facts: fn(word: Spans.Span),
+) -> Spans.Span {
+  let next: u32 in 0..=Indexes.most = d.opens.count else { return Circuits.number(&d.c, 0, wide) }
+  var own = one
+  own.gives = Spans.Span(count = wide)
+  own.of = Spans.Span(count = sat(u32(length(of))))
+  let at = Growable.find_or_insert(
+    into = &d.by_key,
+    hash = (seed) { hash_key(&d, own, of, seed) },
+    number = next,
+    same = (n) { has_key(&d, n, own, of) },
+    from = &d.room.from,
+  ) else {
+    d.room.mark_short()
+    return Circuits.number(&d.c, 0, wide)
+  }
+  if at != next { return (d.opens.get(at) else Open()).gives }
+  own.first = d.c.gates.count
+  own.gives = Circuits.inputs(&d.c, wide)
+  own.of = d.room.put_all(&d.operands, of)
+  d.room.push(&d.opens, own)
+  let from = d.facts.count
+  facts(word = own.gives)
+  // [facts] can have made others, whose facts lie among these: more than its own is still so.
+  own.facts = Spans.since(at = from, end = d.facts.count)
+  let _ = d.opens.set(index = at, item = own)
+  return own.gives
+}
+
+/// Says of the word that [open_word] makes that [bit] is set, whatever the input is.
+export positional fn say(d: &Desk, bit: u32) { if bit != Circuits.yes { d.room.push(&d.facts, bit) } }
+
+/// Which of [Desk.opens] the input [gate] of the circuit belongs to, if to one of them.
+export positional fn open_of(d: &Desk, gate: u32) -> u32? {
+  var low: u32 = 0
+  var high = d.opens.count
+  while low < high bound bits(u32) + 1 {
+    let middle = low + (high - low) / 2
+    if (d.opens.get(middle) else Open()).first <= gate { low = middle + 1 } else { high = middle }
+  }
+  let at = low - 1 else { return none }
+  let one = d.opens.get(at) else { return none }
+  if gate < one.first or gate - one.first >= one.gives.count { return none }
+  return at
+}
+
+// ---- What holds
+
+// What [Desk.known] says of a gate: nothing, or that it is clear or set here.
+const is_clear: u8 = 1
+const is_set: u8 = 2
+
+/// What [bit] is here, as far as that is known.
+export positional fn settled(d: &Desk, bit: u32) -> u32 {
+  let is = d.known.get(bit >> 1) else 0
+  return if is == 0 then bit else (if is == is_set then Circuits.yes else Circuits.no) ^ (bit & 1)
+}
+
+/// Has [bit] be set on the way that begins here, with all that this says at once. [leave] takes the mark that this
+/// gives, and goes back.
+export positional fn enter(d: &Desk, bit: u32) -> u32 {
+  let mark = d.trail.count
+  learn(&d, bit)
+  return mark
+}
+
+export positional fn leave(d: &Desk, mark: u32) {
+  while d.trail.count > max(mark, d.always) bound nowhere {
+    let gate = d.trail.pop() else { return }
+    let _ = d.known.set(index = gate, item = 0)
+  }
+}
+
+/// Has [bit] hold for every input that is asked about. No way is under way then.
+export positional fn hold(d: &Desk, bit: u32) {
+  if bit == Circuits.yes { return }
+  d.room.push(&d.holds, bit)
+  learn(&d, bit)
+  d.always = d.trail.count
+}
+
+positional fn learn(d: &Desk, bit: u32) {
+  let open = stack(Lists.List(u32))
+  d.room.push(&open, bit)
+  while open.count != 0 bound nowhere {
+    let one = open.pop() else { break }
+    // Where this is known to be clear no input comes, and what is said there counts for nothing.
+    if settled(&d, one) <= Circuits.yes { continue }
+    let at = one >> 1
+    while d.known.count <= at and not d.room.short bound nowhere { d.room.push(&d.known, 0) }
+    let _ = d.known.set(index = at, item = if one & 1 == 0 then is_set else is_clear)
+    d.room.push(&d.trail, at)
+    let gate = Circuits.gate_of(&d.c, one)
+    if gate.is == .both and one & 1 == 0 {
+      d.room.push(&open, gate.a)
+      d.room.push(&open, gate.b)
+    }
+  }
+}
+
+// The same words give the same word, and what was learned on a way goes with it.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let d = stack(Desk)
+  begin(&d, &room, 1000)
+  let x = Circuits.inputs(&d.c, 8)
+  let y = Circuits.inputs(&d.c, 8)
+  let quotient = open_word(&d, Open(makes = .quotient), stack([x, y]), 8, (word) {
+    say(&d, Circuits.less(&d.c, x, word, false) ^ 1)
+  })
+  let gates = d.c.gates.count
+  open_word(&d, Open(makes = .quotient), stack([x, y]), 8, (word) { }) == quotient and d.c.gates.count == gates
+  open_word(&d, Open(makes = .quotient), stack([y, x]), 8, (word) { }) != quotient
+  open_of(&d, sat((d.opens.get(0) else Open()).first + 7)) == 0 and open_of(&d, 1) == none
+  (d.opens.get(0) else Open()).facts.count == 1
+  let a = Circuits.at(&d.c, x, 0)
+  let b = Circuits.at(&d.c, y, 0)
+  hold(&d, a)
+  let mark = enter(&d, Circuits.both(&d.c, a, b ^ 1))
+  settled(&d, a) == Circuits.yes and settled(&d, b) == Circuits.no
+  leave(&d, mark)
+  settled(&d, a) == Circuits.yes and settled(&d, b) == b and not is_short(&d)
+}

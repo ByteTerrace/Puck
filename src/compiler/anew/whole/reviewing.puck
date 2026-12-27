@@ -49,6 +49,24 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     if let one = &sources.used()[k] { one.path = m.shown(one.path) }
   }
   for one in sources.used() { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
+  // A case says what ran before it in a file beside it, and its modules are held against the states of that.
+  let w = stack(Worldmaking.Maker)
+  if not Worldmaking.open(&w, &m.system) {
+    Making.close(&h)
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  }
+  Assembling.add_all(&m, &w, sources.used())
+  let ran = stack(Lists.List(Worldmaking.Ran))
+  if not ran_before(&m, &w, sources.used(), &ran) {
+    Shell.say(w.program.messages.used())
+    Worldmaking.close(&w)
+    Making.close(&h)
+    return wrong
+  }
+  for one in ran.used() {
+    Sourcing.runs(&h.program, one.name, one.state)
+    Sourcing.runs(&w.program, one.name, one.state)
+  }
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
   // Where no code can run here the blocks run in the interpreter alone.
   let coded = Trapping.open(&host)
@@ -59,16 +77,8 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if not is_case { Shell.say(h.program.messages.used()) }
   // The declarations of worlds and nodes are held against the modules where those are right, and in a case always, which
   // may say what is wrong with both.
-  let w = stack(Worldmaking.Maker)
   var holds = true
-  if is_right or is_case {
-    if not Worldmaking.open(&w, &m.system) {
-      Making.close(&h)
-      return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
-    }
-    Assembling.add_all(&m, &w, sources.used())
-    if w.homes.count != 0 { holds = Worldmaking.declarations(&w, Commands.deep_crew(&m)) }
-  }
+  if (is_right or is_case) and w.homes.count != 0 { holds = Worldmaking.declarations(&w, Commands.deep_crew(&m)) }
   var code: u32 = 0
   if is_case {
     code = judged(&m, &h, &w, sources.used())
@@ -80,6 +90,26 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   Making.close(&h)
   if not is_case and code == 0 { praise(told, coded) }
   return code
+}
+
+// Lists behind [to] what ran before the cases among [sources]: `NAME.before.puck` beside `NAME.puck`. Returns `false`
+// if such a program could not be read, which [w] then has the words of.
+positional fn ran_before(
+  m: &Shell.Shell,
+  w: &Worldmaking.Maker,
+  sources: [Assembling.Source],
+  to: &Lists.List(Worldmaking.Ran),
+) -> bool {
+  for one in sources {
+    if not one.is_asked or not Expectations.speaks(one.text) { continue }
+    let end = if length(one.path) > 5 then length(one.path) - 5 else 0
+    let path = m.room.joined([one.path[0..end] else "", ".before.puck"])
+    if not Shell.is_file(path) { continue }
+    let text = m.read(path) else { continue }
+    let before = stack([Worldmaking.Added(path = path, text = text, is_asked = true)])
+    if not Worldmaking.ran_before(&w, before, Commands.deep_crew(&m), &to) { return false }
+  }
+  return true
 }
 
 // Holds what was told of the sources, and of the worlds among them in [w], against what the cases say, and says each

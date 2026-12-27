@@ -1,0 +1,537 @@
+/// Whether an input that meets all that holds ([LineDesks.Desk.holds]) sets a bit of a line. The answer is that input,
+/// a proof that there is none, or that nobody knows.
+///
+/// First [Solver] looks for a short time. What is left is mostly a comparison of two ways to one word, which is long
+/// for a search that sees nothing but the end of both. So the bits are worked out for some hundred inputs, and one that
+/// sets the bit is an answer: what a word that can be any number would be is worked out there too. Then [swept] goes up
+/// from the inputs. Two bits that were the same for all inputs that were tried are asked about by themselves, and if
+/// they always are, the rest is made of one of them. Each of these questions is small, since what lies below is one by
+/// then.
+///
+/// A proof counts only once [Solver.holds] has read it. All limits count steps and never time. Whoever gets an input
+/// runs the code with it: of [LineDesks.Makes.anything] nobody knows what it gives.
+module LineQuestions
+import Arenas
+import Circuits
+import LineDesks
+import Lists
+import Solver
+import Spans
+import SplitMix64
+import Supplies
+
+const nowhere: u32 = LineDesks.nowhere
+
+// The steps of a first look, of a question between two bits, and of the last one.
+const quick: u64 = 30000
+const small: u64 = 6000
+const long: u64 = 20000000
+// How many inputs are worked out at once, one for each bit of a word, and how often at first and at most.
+const side_by_side: u32 = bits(u64)
+const first_rounds: u32 = 4
+const most_rounds: u32 = 24
+// Between how many words it is said that the same operands give the same. Of more nothing is, and fewer proofs are found.
+const most_alike: u32 = 24
+// How many earlier bits that seem the same are asked about for one.
+const most_tries: u32 = 3
+
+/// What came of a question.
+export enum Answer: u8 {
+  unknown = 0
+  never = 1    /// No input sets the bit, and the proof of that was read.
+  found = 2    /// The input in [LineDesks.Desk.numbers] does.
+}
+
+// ---- One question for the solver
+
+/// Asks [Solver] in at most [most] steps, with memory of [work], which it gives back.
+export positional fn ask(d: &LineDesks.Desk, work: &Arenas.Arena, bit: u32, most: u64) -> Answer {
+  let mark = work.mark()
+  let q = stack(Solver.Clauses)
+  q.room.open(&work.source)
+  let answer = asked(&d, &q, bit, min(most, d.patience))
+  d.patience = sat(d.patience - max(q.steps, 1))
+  work.reset(mark)
+  return answer
+}
+
+positional fn asked(d: &LineDesks.Desk, q: &Solver.Clauses, bit: u32, most: u64) -> Answer {
+  if LineDesks.is_short(&d) or most == 0 { return .unknown }
+  let roots = stack(Lists.List(u32))
+  let order = stack(Lists.List(u32))
+  q.room.push(&roots, bit)
+  q.room.push_all(&roots, d.holds.used())
+  reach_all(&d, &q.room, &roots, &order)
+  var answer: Answer = .never
+  if not any(for one in roots.used() { one == Circuits.no }) {
+    put_clauses(&d, &q, roots.used(), order.used())
+    let found = stack(Lists.List(bool))
+    let proof = stack(Lists.List(u32))
+    let is = Solver.solve(&q, most, &found, &proof)
+    answer = if is == .found then .found
+        else if is == .never and Solver.holds(&q, proof.used()) then .never
+        else .unknown
+    if answer == .found { note_found(&d, found.used()) }
+  }
+  for gate in order.used() { let _ = d.places.set(index = gate, item = 0) }
+  // If anything did not fit a clause may be missing.
+  return if q.room.short or LineDesks.is_short(&d) then .unknown else answer
+}
+
+// Notes the numbers of the parameters for which the bits are [found].
+positional fn note_found(d: &LineDesks.Desk, found: [bool]) {
+  d.numbers.clear()
+  for word in d.lanes.used() {
+    var value: u256 = 0
+    for k in 0..min(word.count, bits(u256)) {
+      let own = Circuits.at(&d.c, word, k)
+      let is_there = own == Circuits.yes or (own > Circuits.yes and Circuits.is_set(found, named(&d, own)))
+      if is_there { value = value | (1u256 << k) }
+    }
+    d.room.push(&d.numbers, value)
+  }
+}
+
+positional fn grow_places(d: &LineDesks.Desk) {
+  while d.places.count < d.c.gates.count and not d.room.short bound nowhere { d.room.push(&d.places, 0) }
+}
+
+// Puts behind [order] each gate that the bits [roots] are made of, and gives it its number for the solver. Behind
+// [roots] comes what is known of each word that can be any number, and that the same operands give the same.
+positional fn reach_all(
+  d: &LineDesks.Desk,
+  room: &Supplies.Supply,
+  roots: &Lists.List(u32),
+  order: &Lists.List(u32),
+) {
+  let met = stack(Lists.List(u32))
+  var root: u32 = 0
+  var next: u32 = 0
+  var paired: u32 = 0
+  while not room.short and not LineDesks.is_short(&d) bound nowhere {
+    grow_places(&d)
+    while root < roots.count bound nowhere {
+      reach(&d, &room, &order, roots.get(root) else 0)
+      root = sat(root + 1)
+    }
+    while next < order.count bound nowhere {
+      let at = order.get(next) else 0
+      next = sat(next + 1)
+      let gate = d.c.gates.get(at) else Circuits.Gate()
+      if gate.is == .both or gate.is == .differ {
+        reach(&d, &room, &order, gate.a)
+        reach(&d, &room, &order, gate.b)
+        continue
+      }
+      let own = LineDesks.open_of(&d, at) else { continue }
+      if any(for one in met.used() { one == own }) { continue }
+      room.push(&met, own)
+      room.push_all(&roots, (d.opens.get(own) else LineDesks.Open()).facts.each(d.facts.used()))
+    }
+    if root < roots.count { continue }
+    if paired >= met.count or met.count > most_alike { return }
+    for k in 0..paired { alike(&d, &room, &roots, met.get(k) else 0, met.get(paired) else 0) }
+    paired = sat(paired + 1)
+  }
+}
+
+positional fn reach(d: &LineDesks.Desk, room: &Supplies.Supply, order: &Lists.List(u32), bit: u32) {
+  let gate = bit >> 1
+  if gate == 0 or (d.places.get(gate) else 1) != 0 { return }
+  room.push(&order, gate)
+  let _ = d.places.set(index = gate, item = order.count)
+}
+
+// Says that two words that can be any number are the same where their operands are.
+positional fn alike(d: &LineDesks.Desk, room: &Supplies.Supply, roots: &Lists.List(u32), a: u32, b: u32) {
+  let one = d.opens.get(a) else { return }
+  let other = d.opens.get(b) else { return }
+  if not LineDesks.are_alike(one, other) { return }
+  var is = Circuits.yes
+  for k in 0..one.of.count {
+    let x = d.operands.get(u64(one.of.at) + k) else { return }
+    let y = d.operands.get(u64(other.of.at) + k) else { return }
+    if x.count != y.count { return }
+    is = Circuits.both(&d.c, is, Circuits.same(&d.c, x, y))
+  }
+  if is == Circuits.no { return }
+  room.push(&roots, Circuits.either(&d.c, is ^ 1, Circuits.same(&d.c, one.gives, other.gives)))
+}
+
+positional fn put_clauses(d: &LineDesks.Desk, q: &Solver.Clauses, roots: [u32], order: [u32]) {
+  // Gates that no clause names count too.
+  q.count = sat(u32(length(order)) + 1)
+  for one in roots { if one != Circuits.yes { Solver.add(&q, [named(&d, one)]) } }
+  for gate in order {
+    let own = d.c.gates.get(gate) else Circuits.Gate()
+    if own.is != .both and own.is != .differ { continue }
+    let made = named(&d, wrap(2 * gate))
+    let a = named(&d, own.a)
+    let b = named(&d, own.b)
+    if own.is == .both {
+      Solver.add(&q, [made ^ 1, a])
+      Solver.add(&q, [made ^ 1, b])
+      Solver.add(&q, [made, a ^ 1, b ^ 1])
+      continue
+    }
+    Solver.add(&q, [made ^ 1, a, b])
+    Solver.add(&q, [made ^ 1, a ^ 1, b ^ 1])
+    Solver.add(&q, [made, a ^ 1, b])
+    Solver.add(&q, [made, a, b ^ 1])
+  }
+}
+
+positional fn named(d: &LineDesks.Desk, bit: u32) -> u32 { return wrap(2 * (d.places.get(bit >> 1) else 0) + (bit & 1)) }
+
+// ---- What the bits are for some inputs
+
+// The bits of all gates for [side_by_side] inputs, and for which of these all holds that has to.
+struct Round { gates: [u64] meets: u64 }
+
+/// How the numbers of a parameter are drawn: for the lane [lane] one of the [span] above [low].
+export struct Range { lane: u32 low: u256 span: u256 }
+
+// The numbers of the lanes for the inputs of the round [nth], one lane after the other: a single bit, a few low ones, a
+// number near an end, that of the lane before, or any.
+positional fn draw(d: &LineDesks.Desk, room: &Supplies.Supply, ranges: [Range], nth: u32) -> &[u256] {
+  let all: &[u256] = room.zeros(u64(d.lanes.count) * side_by_side)
+  for k in 0..length(all) {
+    let lane: u32 = sat(u32(k / side_by_side))
+    let count = clamp((d.lanes.get(lane) else Spans.Span()).count, 1, bits(u256))
+    var one: u256 = 0
+    for part in 0..4u32 { one = (one << 64) | SplitMix64.at(seed = 4 * u64(nth) + part, index = k) }
+    let way = SplitMix64.at(seed = 4 * u64(nth), index = sat(k + length(all)))
+    let place: u32 = wrap(u32(way >> 8)) % count
+    let bit = u256(1) << (place & (bits(u256) - 1))
+    match way & 7 {
+      0 { one = bit }
+      1 { one = one & 7 }
+      2 { one = ~(one & 7) }
+      3 { one = wrap(bit - (one & 1)) }
+      4 { if k >= side_by_side { one = all[k - side_by_side] } }
+      else { }
+    }
+    for range in ranges {
+      if range.lane == lane and range.span < greatest(u256) { one = wrap(range.low + one % (range.span + 1)) }
+    }
+    all[k] = one
+  }
+  return all
+}
+
+// Works out all gates for the numbers [lanes].
+positional fn worked(d: &LineDesks.Desk, room: &Supplies.Supply, lanes: [u256]) -> Round {
+  let gates: &[u64] = room.zeros(d.c.gates.count)
+  for lane in 0..d.lanes.count {
+    let word = d.lanes.get(lane) else { break }
+    for k in 0..min(word.count, bits(u256)) {
+      let bit = Circuits.at(&d.c, word, k)
+      if bit <= Circuits.yes { continue }
+      var all: u64 = 0
+      for n in 0..side_by_side { all = all | (u64(((lanes[u64(lane) * side_by_side + n] else 0) >> k) & 1) << n) }
+      gates[bit >> 1] = all else { break }
+    }
+  }
+  var next: u32 = 0
+  for k in 0..length(gates) {
+    let gate = d.c.gates.get(k) else { break }
+    if gate.is == .both { gates[k] = bits_of(gates, gate.a) & bits_of(gates, gate.b) }
+    if gate.is == .differ { gates[k] = bits_of(gates, gate.a) ^ bits_of(gates, gate.b) }
+    if gate.is != .input { continue }
+    let one = d.opens.get(next) else { continue }
+    if one.first != k { continue }
+    next = sat(next + 1)
+    work_out(&d, one, gates)
+  }
+  var meets = greatest(u64)
+  for one in d.holds.used() { meets = meets & bits_of(gates, one) }
+  return Round(gates = gates, meets = if room.short then 0 else meets)
+}
+
+positional fn bits_of(gates: [u64], bit: u32) -> u64 {
+  let all = gates[bit >> 1] else 0
+  return if bit & 1 == 1 then ~all else all
+}
+
+// Works out what the word [one] is for each input.
+positional fn work_out(d: &LineDesks.Desk, one: LineDesks.Open, gates: &[u64]) {
+  let of = one.of.each(d.operands.used())
+  let wide = (of[0] else Spans.Span()).count
+  for n in 0..side_by_side {
+    let given = stack([u256; 2])
+    var mixed: u64 = hash(one.step.number, hash(u8(one.step.op), hash(one.nth, 0)))
+    for k in 0..length(of) {
+      var all: u256 = 0
+      for j in 0..min(of[k].count, bits(u256)) {
+        all = all | (u256((bits_of(gates, Circuits.at(&d.c, of[k], j)) >> n) & 1) << j)
+      }
+      mixed = hash(wrap(u128(all)), hash(wrap(u128(all >> bits(u128))), mixed))
+      if k < 2 { given[k] = all }
+    }
+    let (x, y) = (given[0], given[1])
+    let gives: u256 = match one.makes {
+      anything { u256(mixed) | (u256(hash(mixed, 1)) << 64) }
+      product { wrap(x * y) }
+      quotient { if y == 0 then 0 else x / y }
+      signed_quotient { signed_quotient(x, y, wide) }
+      root { u256(isqrt(wrap(u64(x)))) }
+    }
+    for k in 0..min(one.gives.count, bits(u256)) {
+      let had = gates[u64(one.first) + k] else { break }
+      gates[u64(one.first) + k] = had | (u64((gives >> k) & 1) << n) else { break }
+    }
+  }
+}
+
+positional fn signed_quotient(x: u256, y: u256, wide: u32) -> u256 {
+  if y == 0 { return 0 }
+  let top = sat(min(wide, bits(u256)) - 1)
+  let is_low = (x >> top) & 1 == 1
+  let by_low = (y >> top) & 1 == 1
+  let mask: u256 = greatest(u256) >> (bits(u256) - 1 - top)
+  let one = if is_low then wrap(0 - x) & mask else x
+  let other = if by_low then wrap(0 - y) & mask else y
+  let whole = one / max(other, 1)
+  return if is_low == by_low then whole else wrap(0 - whole)
+}
+
+example {
+  signed_quotient(wrap(0 - 7u256) & 0xFF, 2, 8) & 0xFF == 0xFD
+  signed_quotient(7, wrap(0 - 2u256) & 0xFF, 8) & 0xFF == 0xFD and signed_quotient(0x80, 0xFF, 8) & 0xFF == 0x80
+}
+
+// ---- A question to its end
+
+/// Finds out whether an input sets [bit], with memory of [work], which it gives back. [ranges] says how inputs are
+/// drawn, and no proof rests on that.
+export positional fn decide(d: &LineDesks.Desk, work: &Arenas.Arena, bit: u32, ranges: [Range]) -> Answer {
+  if LineDesks.is_short(&d) { return .unknown }
+  if bit == Circuits.no or any(for one in d.holds.used() { one == Circuits.no }) { return .never }
+  let first = ask(&d, &work, bit, quick)
+  if first != .unknown { return first }
+  let mark = work.mark()
+  let room = stack(Supplies.Supply)
+  room.open(&work.source)
+  let s = stack(Sweep)
+  let left = swept(&d, &work, &s, &room, bit, ranges)
+  work.reset(mark)
+  if s.is_found { return .found }
+  if LineDesks.is_short(&d) { return .unknown }
+  return if left == Circuits.no then .never else ask(&d, &work, left, long)
+}
+
+struct Sweep {
+  rounds: Lists.List(Round)
+  is_found: bool
+  heads: &[u32]    // By a hash the last gate with that, from 1,
+  beside: &[u32]   // and for each gate the one before it.
+  made: &[u32]     // What each gate is made of now, for every input that meets what holds.
+}
+
+// The bit that [bit] is for every input that meets what holds, made of fewer gates.
+positional fn swept(
+  d: &LineDesks.Desk,
+  work: &Arenas.Arena,
+  s: &Sweep,
+  room: &Supplies.Supply,
+  bit: u32,
+  ranges: [Range],
+) -> u32 {
+  let count = d.c.gates.count
+  let needed: &[bool] = room.zeros(count)
+  s.made = room.zeros(count)
+  s.beside = room.zeros(count)
+  s.heads = room.zeros(count)
+  if room.short { return bit }
+  for nth in 0..first_rounds {
+    let lanes = draw(&d, &room, ranges, nth)
+    let round = worked(&d, &room, lanes)
+    room.push(&s.rounds, round)
+    let hits = bits_of(round.gates, bit) & round.meets
+    if room.short { return bit }
+    if hits == 0 { continue }
+    let n = tzcnt(hits) & (side_by_side - 1)
+    d.numbers.clear()
+    for lane in 0..d.lanes.count { d.room.push(&d.numbers, lanes[u64(lane) * side_by_side + n] else 0) }
+    s.is_found = true
+    return bit
+  }
+  mark_needed(&d, needed, bit)
+  for at in 0..count {
+    let own: u32 = wrap(2 * at)
+    s.made[at] = own else { break }
+    let is_read = needed[at] else false
+    if at == 0 or not is_read { continue }
+    let gate = d.c.gates.get(at) else Circuits.Gate()
+    Circuits.at_place(&d.c, gate.place)
+    let now = if gate.is == .both then Circuits.both(&d.c, now_of(&s, gate.a), now_of(&s, gate.b))
+        else if gate.is == .differ then Circuits.differ(&d.c, now_of(&s, gate.a), now_of(&s, gate.b))
+        else same_open(&d, &s, &room, at)
+    s.made[at] = now else { break }
+    if room.short or LineDesks.is_short(&d) or d.patience < long / 4 { continue }
+    let better = merged(&d, &work, &s, &room, at, gate.is == .input)
+    s.made[at] = better else { break }
+  }
+  Circuits.at_place(&d.c, 0)
+  return if room.short then bit else now_of(&s, bit)
+}
+
+positional fn now_of(s: &Sweep, bit: u32) -> u32 { return (s.made[bit >> 1] else 0) ^ (bit & 1) }
+
+// Marks in [needed] all gates that [bit] hangs on, also over a word that can be any number.
+positional fn mark_needed(d: &LineDesks.Desk, needed: &[bool], bit: u32) {
+  needed[bit >> 1] = true else { return }
+  for back in 0..length(needed) {
+    let at = length(needed) - 1 - back
+    if not needed[at] { continue }
+    let gate = d.c.gates.get(at) else { continue }
+    if gate.is == .both or gate.is == .differ {
+      needed[gate.a >> 1] = true else { continue }
+      needed[gate.b >> 1] = true else { continue }
+    }
+    if gate.is != .input { continue }
+    let own = LineDesks.open_of(&d, sat(u32(at))) else { continue }
+    for word in (d.opens.get(own) else LineDesks.Open()).of.each(d.operands.used()) {
+      for one in word.each(d.c.bits.used()) { needed[one >> 1] = true else { continue } }
+    }
+  }
+}
+
+// The bit in the place of the input [at]. Of a word that can be any number whose operands are now those of another one
+// it is a bit of that.
+positional fn same_open(d: &LineDesks.Desk, s: &Sweep, room: &Supplies.Supply, at: u32) -> u32 {
+  let own: u32 = wrap(2 * at)
+  let one = d.opens.get(LineDesks.open_of(&d, at) else nowhere) else { return own }
+  let words = stack(Lists.List(Spans.Span))
+  for word in one.of.each(d.operands.used()) {
+    let from = d.c.bits.count
+    for k in 0..word.count { d.c.room.push(&d.c.bits, now_of(&s, Circuits.at(&d.c, word, k))) }
+    room.push(&words, LineDesks.since(&d, from))
+  }
+  let other = d.opens.get(LineDesks.find_open(&d, one, words.used()) else nowhere) else { return own }
+  return now_of(&s, Circuits.at(&d.c, other.gives, sat(at - one.first)))
+}
+
+// What the gate [at] is made of now, or an earlier one that is always the same.
+positional fn merged(
+  d: &LineDesks.Desk,
+  work: &Arenas.Arena,
+  s: &Sweep,
+  room: &Supplies.Supply,
+  at: u32,
+  is_input: bool,
+) -> u32 {
+  let own = s.made[at] else 0
+  if own <= Circuits.yes { return own }
+  let is_turned = begins_set(&s, at)
+  // Gate 0 is clear for every input, and the first one to be compared with.
+  let turn: u32 = if is_turned then 1 else 0
+  if not is_input and are_alike(&s, at, 0, is_turned) {
+    let answer = ask(&d, &work, own ^ turn, small)
+    if answer == .never { return turn }
+    if answer == .found { try_found(&d, &s, &room) }
+    return own
+  }
+  var key: u64 = 0
+  for k in 0..first_rounds { if let round = s.rounds.get(k) { key = hash(seen(round, at, is_turned), key) } }
+  let slot = key % max(length(s.heads), 1)
+  var had = s.heads[slot] else 0
+  for _ in 0..(if is_input then 0 else most_tries) {
+    let other = had - 1 else { break }
+    had = s.beside[other] else 0
+    let differs = is_turned != begins_set(&s, other)
+    if not are_alike(&s, at, other, differs) { continue }
+    let there = (s.made[other] else 0) ^ (if differs then 1 else 0)
+    if there == own { return own }
+    let answer = ask(&d, &work, Circuits.differ(&d.c, own, there), small)
+    if answer == .never { return there }
+    if answer == .found { try_found(&d, &s, &room) }
+  }
+  s.beside[at] = s.heads[slot] else 0 else { return own }
+  s.heads[slot] = at + 1 else { return own }
+  return own
+}
+
+// What the gate [at] is, or the opposite, for the inputs of [round] that count.
+positional fn seen(round: Round, at: u32, is_turned: bool) -> u64 {
+  let all = round.gates[at] else 0
+  return (if is_turned then ~all else all) & round.meets
+}
+
+// Whether the gate [at] is set for the first input that counts.
+positional fn begins_set(s: &Sweep, at: u32) -> bool {
+  for round in s.rounds.used() {
+    if round.meets != 0 { return seen(round, at, false) & (round.meets & wrap(0 - round.meets)) != 0 }
+  }
+  return false
+}
+
+// Whether the gate [a] was what [b] is, or the opposite of it if it [is_turned], for all inputs that count.
+positional fn are_alike(s: &Sweep, a: u32, b: u32, is_turned: bool) -> bool {
+  return not any(for round in s.rounds.used() { seen(round, a, is_turned) != seen(round, b, false) })
+}
+
+// Works out the gates for the input that was found, and for some beside it: they tell more bits apart.
+positional fn try_found(d: &LineDesks.Desk, s: &Sweep, room: &Supplies.Supply) {
+  if s.rounds.count >= most_rounds { return }
+  let lanes: &[u256] = room.zeros(u64(d.lanes.count) * side_by_side)
+  for k in 0..length(lanes) {
+    let had = d.numbers.get(k / side_by_side) else 0
+    let draw = SplitMix64.at(seed = 4 * u64(most_rounds) + s.rounds.count, index = k)
+    // The first one is the input itself.
+    let is_turned = k % side_by_side != 0 and draw & 1 == 1
+    lanes[k] = had ^ (if is_turned then u256(1) << (wrap(u32(draw >> 8)) & (bits(u256) - 1)) else 0)
+  }
+  room.push(&s.rounds, worked(&d, &room, lanes))
+}
+
+// ---- Trials
+
+// A desk with two parameters of 8 bits.
+struct Trial { room: Supplies.Supply d: LineDesks.Desk x: Spans.Span y: Spans.Span }
+
+positional fn open(t: &Trial, gates: &Arenas.Arena) {
+  t.room.open(&gates.source)
+  LineDesks.begin(&t.d, &t.room, 4 * long)
+  t.x = Circuits.inputs(&t.d.c, 8)
+  t.y = Circuits.inputs(&t.d.c, 8)
+  t.room.push_all(&t.d.lanes, [t.x, t.y])
+}
+
+// Whether an input tells `(x + y) + 3` from `x + (y + other)`.
+positional fn moves(t: &Trial, work: &Arenas.Arena, other: u32) -> Answer {
+  let c = &t.d.c
+  let left = Circuits.sum(&c, Circuits.sum(&c, t.x, t.y, Circuits.no), Circuits.number(&c, 3, 8), Circuits.no)
+  let right = Circuits.sum(&c, t.x, Circuits.sum(&c, t.y, Circuits.number(&c, other, 8), Circuits.no), Circuits.no)
+  return decide(&t.d, &work, Circuits.same(&c, left, right) ^ 1, [])
+}
+
+// One wrong bit is found.
+example {
+  let gates = stack(Arenas.Arena)
+  gates.over(stack([u8; 1 << 20]))
+  let work = stack(Arenas.Arena)
+  work.over(stack([u8; 1 << 20]))
+  let t = stack(Trial)
+  open(&t, &gates)
+  moves(&t, &work, 3) == .never
+  moves(&t, &work, 7) == .found
+  t.d.numbers.count == 2
+}
+
+// Where the operands are the same so are two quotients, and nowhere else is that said.
+example {
+  let gates = stack(Arenas.Arena)
+  gates.over(stack([u8; 1 << 20]))
+  let work = stack(Arenas.Arena)
+  work.over(stack([u8; 1 << 20]))
+  let t = stack(Trial)
+  open(&t, &gates)
+  let d = &t.d
+  let quotient = LineDesks.Open(makes = .quotient)
+  let one = LineDesks.open_word(&d, quotient, stack([t.x, t.y]), 8, (word) { })
+  let other = LineDesks.open_word(&d, quotient, stack([t.y, t.y]), 8, (word) { })
+  let differ = Circuits.same(&d.c, one, other) ^ 1
+  decide(&d, &work, Circuits.both(&d.c, Circuits.same(&d.c, t.x, t.y), differ), []) == .never
+  decide(&d, &work, differ, []) == .found
+}
