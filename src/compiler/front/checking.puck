@@ -170,6 +170,9 @@ export struct Checking {
   decides: bool             /// Whether nobody else says the type of the call that is read, which else waits for it.
   in_lanes: bool            /// Whether a comparison of vectors is one of each lane, as directly in `all`.
   cuts: bool                /// Whether a `wrap` stands around, for which the low bits of what is converted are enough.
+  /// Whether nothing stands between that and what is read but sums, products and choices, which take the low bits of a
+  /// number for all of it. The greater of two hangs on all of both.
+  is_low: bool
   in_place: u32             /// The last expression that is all of what some place takes, or [nowhere].
   is_discarded: bool        /// Whether nobody asks for what is worked out, as in `let _ = ..`.
   is_test: bool

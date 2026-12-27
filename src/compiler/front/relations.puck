@@ -730,7 +730,7 @@ positional fn asks(r: &Relations, s: &Sum, steps: u32, goal: Edges.End) -> Edges
   own.plus = 0
   if g > 1 { for k in 0..own.count { own.terms[k].times = over(own.terms[k].times, g) } }
   let found = goes(&r, &own, steps, floor(goal.plus(Edges.of(plus).turned()), g)) else { return r.highest(&s) }
-  return found.times(Edges.of(g)).plus(Edges.of(plus))
+  return as_many(found, g, Edges.of(plus))
 }
 
 /// The least that [s] can be by the ranges alone.
@@ -831,8 +831,13 @@ positional fn after(
   // of_s * s <= g * next + plus, and s is whole.
   let due = goal.times(Edges.of(of_s)).plus(Edges.of(of_s).more(-1)).plus(plus.turned())
   let found = goes(&r, &next, steps, if goal.is_far() then Edges.least else floor(due, g))
-  if found.is_far() { return found }
-  return floor(found.times(Edges.of(g)).plus(plus), of_s)
+  return floor(as_many(found, g, plus), of_s)
+}
+
+// [g] times the greatest number [found], and [plus]. Of one that is below the least number only that is known, and a part
+// of it is nearer again.
+positional fn as_many(found: Edges.End, g: i256, plus: Edges.End) -> Edges.End {
+  return found.as_high().times(Edges.of(g)).as_high().plus(plus).as_high()
 }
 
 // Puts into [to] what is left of [s] where the fact of [by] takes the term [own] out of it, and returns how many times

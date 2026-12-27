@@ -157,7 +157,16 @@ export positional fn number_beside(
   let r = &c.m.exacts
   if kind.is_fixed() { return in_formula(&c, number, type) }
   if not r.is_whole(number) or is_alone or kind.is_float() { return constant_in(&c, number, type, node) }
-  return c.draft.number_in(type, r.end(number), 0)
+  return whole_beside(&c, number, type, node)
+}
+
+/// The whole number [number] beside one of the [type]. One past 256 bits is told: no code can have it, and as the end
+/// of all numbers it would be another one.
+export positional fn whole_beside(c: &Checking.Checking, number: Exacts.Number, type: u32, node: u32) -> u32 {
+  let end = c.m.exacts.end(number)
+  if not end.is_far() { return c.draft.number_in(type, end, 0) }
+  c.tell(.T002, node, "This integer needs more than 256 bits\nplaceholder: 0", "", "")
+  return nowhere
 }
 
 // ---- Meeting
@@ -697,11 +706,10 @@ export positional fn operand(c: &Checking.Checking, found: Checking.Found, type:
     let end = c.m.exacts.end(found.exact)
     if not end.is_far() { return c.draft.number_in(single, end, 0) }
     // Of a number past all of these no range can speak. The low bits of a sum hang on its low bits alone.
-    if c.cuts and (op == .add or op == .subtract or op == .multiply) {
+    if c.cuts and c.is_low and (op == .add or op == .subtract or op == .multiply) {
       return c.draft.number_in(single, c.m.exacts.low_bits(found.exact), 0)
     }
-    c.tell(.T002, node, "This integer needs more than 256 bits\nplaceholder: 0", "", "")
-    return nowhere
+    return whole_beside(&c, found.exact, single, node)
   }
   let is_low = c.cuts and op != .shift_left
   if needs_width(op) and not is_low and c.draft.is_loose(found.value) {

@@ -295,7 +295,7 @@ positional fn side_of(
     )
     return nowhere
   }
-  return d.number_in(single, r.end(found.exact), 0)
+  return Operators.whole_beside(&c, found.exact, single, node)
 }
 
 // Whether two formulas are the same can only be asked where both fall on whole steps.

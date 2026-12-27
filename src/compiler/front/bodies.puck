@@ -90,9 +90,12 @@ export positional fn expression(
     Instead { return instead(&c, node, want) }
     Invoke {
       let cuts = c.cuts
+      let low = c.is_low
       c.cuts = cuts and is_reached(&c, node)
+      c.is_low = low and is_converted(&c, node)
       let found = invoked(&c, node, want)
       c.cuts = cuts
+      c.is_low = low
       return found
     }
     Select { return selected(&c, node) }
@@ -104,6 +107,12 @@ export positional fn expression(
     }
     else { return c.broken() }
   }
+}
+
+// Whether the call [node] is a conversion.
+positional fn is_converted(c: &Checking.Checking, node: u32) -> bool {
+  let means = if c.kind(c.first(node)) == .Name then c.meaning(c.name(c.first(node), 0)).means else .nothing
+  return means == .kind or means == .given
 }
 
 // Whether a `wrap` around the call [node] reaches what stands in the brackets of that too: a conversion, or what the
@@ -1447,6 +1456,8 @@ positional fn binary_in(c: &Checking.Checking, node: u32, op: Core.Op, x: u32, y
   let beside_x = if is_formula_type(&c, want) then want else formula_in(&c, Calling.hint(&c, y))
   // Whole numbers in a sum of sums meet in the type of the place too.
   let is_sum = Operators.kind_of(&c, want).is_integer() and c.kind(Typing.ungrouped(&c, x)) == .Binary
+  let low = c.is_low
+  c.is_low = low and op != .divide and op != .remainder and op != .shift_right
   var first = value(&c, x, if is_sum and op != .shift_left and op != .shift_right then want else beside_x)
   if first.is == .waiting and is_number_node(&c, first.node) {
     // It comes before what stands behind the sign, so the type of that is asked for by its look. The count of a shift
@@ -1458,7 +1469,9 @@ positional fn binary_in(c: &Checking.Checking, node: u32, op: Core.Op, x: u32, y
     }
   }
   let beside_y = if beside_x != 0 then beside_x else formula_in(&c, first.type)
+  if op == .shift_left { c.is_low = false }
   let second = value(&c, y, beside_y)
+  c.is_low = low
   return combined(&c, op, first, second, node, if want == 0 then beside_y else want)
 }
 
@@ -2822,9 +2835,12 @@ positional fn stepped(
   around: u32,
 ) -> u32 {
   let cuts = c.cuts
+  let low = c.is_low
   c.cuts = becomes == .wrap
+  c.is_low = c.cuts
   let by = value(&c, y, if is_formula_type(&c, type) then type else 0)
   c.cuts = cuts
+  c.is_low = low
   let sum = combined(&c, op, was, by, node, type)
   if sum.is == .broken { return nowhere }
   if becomes == .nothing { return stored(&c, sum, type, node) }
@@ -5187,9 +5203,12 @@ positional fn built_in(c: &Checking.Checking, node: u32, at: u32, args: u32, wan
       }
       let is_number = is_whole_place and Operators.kind_of(&c, want).is_integer()
       let cuts = c.cuts
+      let low = c.is_low
       c.cuts = own.does == .wrap
+      c.is_low = c.cuts
       let of = value(&c, one, if is_number then want else 0)
       c.cuts = cuts
+      c.is_low = low
       let found = settled(&c, of, if is_number then want else c.plain(.i32), one)
       let is_whole = found.is == .value and Operators.kind_of(&c, found.type).is_integer()
       if becomes == .saturate and is_whole and not saturates(&c, one) {

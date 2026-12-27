@@ -794,8 +794,12 @@ positional fn bits_in(n: Edges.End) -> i256 in 0..=256 {
 /// How many steps of the value [v] are the number 1.
 export positional fn unit_of(k: &Knowledge, v: u32) -> Edges.End {
   let own = k.body.value(v)
-  if own.unit != 0 { return k.body.numbers[own.unit] else Edges.of(1) }
-  let kind = kind_of(&k, own.type)
+  return if own.unit != 0 then (k.body.numbers[own.unit] else Edges.of(1)) else step_of(&k, own.type)
+}
+
+// How many steps of a number that is stored in [type] are the number 1.
+positional fn step_of(k: &Knowledge, type: u32) -> Edges.End {
+  let kind = kind_of(&k, type)
   return if kind.is_fixed() then Edges.power(clamp(kind.fraction(), 0, 255)) else Edges.of(1)
 }
 
@@ -3043,9 +3047,8 @@ positional fn fits_type(k: &Knowledge, v: u32, type: u32) -> bool {
   let limits = k.limits(type)
   let is_open = length(type_ends(&k, type)) > 0
   let x = range_of(&k, v)
-  let kind = kind_of(&k, type)
   let has = unit_of(&k, v)
-  let due = if kind.is_fixed() then Edges.power(kind.fraction()) else Edges.of(1)
+  let due = step_of(&k, type)
   // A formula counts other steps than the type that it goes to.
   if has != due {
     return limits.low.is_ratio_within(due, x.low, has) and x.high.is_ratio_within(has, limits.high, due)
@@ -3108,6 +3111,12 @@ positional fn kept_sum(k: &Knowledge, own: Core.Step, v: u32, s: &Relations.Sum)
 positional fn learns(k: &Knowledge, own: Core.Step, a: u32, b: u32) {
   match own.asks {
     fits {
+      let due = step_of(&k, own.type)
+      if unit_of(&k, a) != due {
+        // A formula counts other steps than the type that it goes to.
+        k.r.narrow(a, in_steps(k.limits(own.type), due, unit_of(&k, a)))
+        return
+      }
       for side in 0..2 {
         let s = stack(Relations.Sum)
         if past(&k, a, own.type, side == 0, &s) { k.r.learn(&s) }
@@ -3491,7 +3500,9 @@ positional fn gathers_of(k: &Knowledge, from: u32, which: u32, v: u32, first: u3
   let own = k.body.value(v)
   if is_number(&k, own.type) {
     if is_gathered(&k, from, which, nowhere) { return }
-    moves(&k, Moving(which = which, first = first, type = k.limits(own.type)))
+    // A formula counts steps of its own.
+    let limits = if own.unit != 0 then Bounds.any else k.limits(own.type)
+    moves(&k, Moving(which = which, first = first, type = limits))
     return
   }
   var atom = own.first
