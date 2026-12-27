@@ -106,7 +106,12 @@ const lines: [Line] = [
   (
     "run",
     false,
-    "                                          after a fault, and stops a world that comes to another state."
+    "                                          after a fault, and stops a world that comes to another state"
+  ),
+  (
+    "run",
+    false,
+    "                                          (NOD39). Such worlds need two to three times as long to play."
   ),
   (
     "replay",
