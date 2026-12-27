@@ -4,7 +4,7 @@
 #     sh tools/counts/count.sh <what> [jobs]
 #
 #   link           the seed links the new compiler: `make` (whole/selfmaking) and `puckc` (whole/commanding)
-#   seed           `puckc` for Windows and Linux anew into bootstrap/seed, linked by `puckc-tools` there; from a clean checkout only
+#   seed           `puckc` for Windows and Linux anew into bootstrap/seed, linked by the one that is there; from a clean checkout only
 #   x64 wide web   cases and src/std for that target, without and with the passes, and what differs between the two
 #   arm            the same for ARM64 programs of Linux. $ARM_RUN stands in front of each and runs it, as `qemu-aarch64`
 #                  or `podman exec -w <this folder> <container>`; without one they are made and not run
@@ -30,7 +30,7 @@ case $(uname -s) in
   MINGW*|MSYS*) system=win; platform=windows; exe=.exe ;;
   *) echo "count.sh runs on Windows and Linux only"; exit 2 ;;
 esac
-seed=$PWD/bootstrap/seed/puckc-tools$exe; make=$PWD/$o/bin/make$exe; own=$PWD/$o/bin/own$exe
+seed=$PWD/bootstrap/seed/puckc$exe; make=$PWD/$o/bin/make$exe; own=$PWD/$o/bin/own$exe
 selfmaking=src/compiler/whole/selfmaking.puck; commanding=src/compiler/whole/commanding.puck
 mkdir -p $o/bin $o/try $o/rows
 
