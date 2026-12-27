@@ -1,5 +1,5 @@
 /// What `src/system` promises on every system, tried on the one that this runs on: files and folders below
-/// [Run.folder], two threads, a clock and chance. [SystemTrials] tries what needs another program for it, and
+/// [Run.folder], two threads, a clock and chance. `SystemTrials` tries what needs another program for it, and
 /// `PageOfSystem` runs these in a page of the web.
 raw module Promises
 import Console
