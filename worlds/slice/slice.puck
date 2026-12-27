@@ -26,7 +26,7 @@ random sea
 /// How many panes there can be, and strokes that are drawn at a time: twelve touches of four players, and the cursor.
 export const panes_most: u32 = 4096
 /// How many lines the dial can draw in one tick.
-export const strokes_most: u32 = 1024
+export const strokes_most: u32 = 4096
 const tracks_most: u32 = 4 * PlayerDevices.touches_most + 1
 const cursor_track: u32 = tracks_most - 1
 /// How many ticks the histories go back.
@@ -94,6 +94,7 @@ export state {
   won: u32 = 0                                     /// How many sheets were nearly fair.
   count: u32 in 1..=panes_most = 1                 /// How many panes there are.
   dust: i64 = 0                                    /// What rounding took from twice their area, or gave.
+  lines_drawn: u64 = 0                             /// Lines tried across all sheets.
   strokes: u32 = 0                                 /// How many lines were drawn over this sheet.
   cuts: u32 = 0                                    /// How many panes parted since the world began.
   refused: u32 = 0                                 /// How many did not, though a line went across them.
@@ -147,9 +148,11 @@ tick {
   state.let_go()
 
   if storm_strokes != 0 {
-    if count >= storm_panes { state.renew() }
     for s in 0..storm_strokes {
-      if count >= storm_panes { break }
+      if count >= storm_panes {
+        state.audit()
+        state.renew()
+      }
       let line = across(one = random_at(sea, 2 * s), two = random_at(sea, 2 * s + 1))
       state.cut_all(from = line.from, to = line.to)
     }
@@ -295,9 +298,11 @@ fn let_go(own: &State) {
 // Cuts all panes that the line goes across, each where it lies now.
 fn cut_all(own: &State, from: i32x2 in -Glass.reach..=Glass.reach, to: i32x2 in -Glass.reach..=Glass.reach) {
   if from == to { return }
+  wrap(own.lines_drawn += 1)
   wrap(own.strokes += 1)
   let low = min(from, to)
   let high = max(from, to)
+  let limit = if own.storm_strokes == 0 then panes_most else max(own.storm_panes, 1)
   let before = own.count
   let other = stack(Glass.Pane)
   for i in 0..before {
@@ -306,7 +311,7 @@ fn cut_all(own: &State, from: i32x2 in -Glass.reach..=Glass.reach, to: i32x2 in 
     let y = i32(clamp(floor(piece.at.y), -units, units))
     if piece.pane.low.x + x > high.x or piece.pane.high.x + x < low.x { continue }
     if piece.pane.low.y + y > high.y or piece.pane.high.y + y < low.y { continue }
-    if own.count >= panes_most {
+    if own.count >= limit {
       wrap(own.refused += 1)
       break
     }
@@ -525,18 +530,31 @@ example {
   own.count == 1 and own.lost == 1
 }
 
+example {
+  let own = stack(State)
+  own.storm_panes = 3
+  own.storm_strokes = 32
+  own.cut_all(from = (0, -units), to = (0, units))
+  own.cut_all(from = (-units, 0), to = (units, 0))
+  own.count == 3
+  tick(own = &own, players = stack([PlayerDevices.State?; 4]))
+  own.count <= 3 and own.fault == Fault()
+  own.lines_drawn == 34
+}
+
 // ---- Hands on the world
 
 const askers: u32 = 4
 
 /// Turns the dial: up to [panes] panes, with [strokes] lines across them in each tick. Once there are so many, a new
-/// sheet begins. With no strokes the game goes on.
+/// sheet begins in the same tick. With no strokes the game goes on. A storm needs at least two panes.
 export fn storm(
   own: &State,
   who: asker in 0..askers,
   panes: u32 in 0..=panes_most,
   strokes: u32 in 0..=strokes_most,
 ) -> bool {
+  if strokes != 0 and panes < 2 { return false }
   own.storm_panes = panes
   own.storm_strokes = strokes
   own.renew()
