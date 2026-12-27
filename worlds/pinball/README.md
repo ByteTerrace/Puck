@@ -34,10 +34,11 @@ side whirls meanwhile. That tick had no promise, so `CAME TRUE` leaves it out.
 
 If the toy was wrong, it cracks through the body it was wrong about, its key
 stops, and it says `NOT TRUE` until a new scene. If somebody edits the rules
-while the game runs, all old promises are void and nobody lied: at a broken
-promise the umpire plays a small fixed scene (`Eclipse.rules`) and compares
-what it comes to. It counts such an edit in `Umpire.edits`. An edit of
-something that does not happen in that scene is taken for a lie.
+while the game runs, the table cuts the string before playing another tick.
+`Eclipse.rules` fingerprints the text of Eclipse, Table, Cushions and Field at
+build time. Even comments there count in `Umpire.edits`. Edits to the picture
+or umpire leave promises standing. Restart after changing the standard
+library. A lie on the new string always counts.
 
 What the toy showed for a tick has to be true to the last bit when it comes.
 A promise keeps one word each for places, speeds, flippers, score and books

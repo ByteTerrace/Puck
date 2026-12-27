@@ -211,6 +211,9 @@ export state {
   cut: Beads
   /// Whether somebody interfered between two ticks.
   is_touched: bool = false
+  /// The rules under which the outstanding promises were made.
+  edition: u64 = rules
+  edited: bool = false
   /// The dial of the toy: how many ticks it looks ahead, how many of them it works out in a tick at the most, and how
   /// many events of the table that may take before it stops for this tick.
   ahead: u32 in 0..=farthest = 60
@@ -777,29 +780,27 @@ fn is_other(own: &State) -> bool {
   return parting(a = there.sums, b = is) != none
 }
 
-/// What the rules come to: a scene that is always the same, played for a second. Whoever edits a rule while the game
-/// runs makes liars of all promises that the old rule gave. This tells such an edit from a toy that is wrong. It knows
-/// only what happens in that scene: shots, bumpers, both flippers, the hole, an eclipse and its end.
-export fn rules() -> u32 {
-  let own = stack(Game)
-  let legs = stack([Table.Leg; 1])
-  own.begin_scene(scene = .crush, seed = 3)
-  own.enter(Table.Body(p = (-4, 14), v = (0, 0.5)))
-  own.enter(Table.Body(p = (4, 14), v = (0, 0.5)))
-  own.enter(Table.Body(p = (0, -9), v = (0, 0.2)))
-  own.eclipse()
-  own.time_left = 40
-  var sum: u32 = 1
-  for t in 0..60 {
-    own.advance(legs = legs, buttons = if t % 20 < 8 then both else 0)
-    let is = stack(Sums)
-    own.sum_up(to = &is)
-    for part in is.of { sum = mixed(sum = sum, word = part) }
-  }
-  return sum
+// Read the four local sources at build time. A sample game cannot exercise every rule. A mismatch cannot tell us
+// when the rule changed either. Retire the entire old string before the first tick under new rules.
+const game_text: [u8] = file("eclipse.puck")
+const field_text: [u8] = file("field.puck")
+const table_text: [u8] = file("table.puck")
+const cushion_text: [u8] = file("cushions.puck")
+fn stamp(text: [u8]) -> u64 {
+  var x: u64 = 14695981039346656037
+  for b in text { x = wrap((x ^ b) * 1099511628211) }
+  return x
 }
 
+const game_key = stamp(text = game_text)
+const table_key = stamp(text = table_text)
+const field_key = stamp(text = field_text)
+const rubber_key = stamp(text = cushion_text)
+export const rules: u64 = game_key ^ rotl(table_key, 14) ^ field_key ^ rubber_key
+
 tick {
+  edited = edition != rules
+  edition = rules
   if told.on != 0 or told.began != 0 { manual = true }
   if told.took != .none { hand = told.took }
   var buttons: u32 = if manual then 0 else now.script()
@@ -810,7 +811,7 @@ tick {
   }
   // A hand moved, so what comes is no longer what the toy shows. If its last word was not true, it begins again too:
   // all that it said after that is as wrong.
-  if buttons != held or is_touched or is_broken {
+  if edited or buttons != held or is_touched or is_broken {
     held = buttons
     is_touched = false
     is_broken = false
@@ -895,6 +896,21 @@ example {
   own.budget = 4096
   own.play(legs = legs, roll = 1)
   own.told.left == 0 and own.ledger.drained == 1 and own.ledger.sunk == 1
+}
+
+// An edit voids even a promise the old sample scene could never test. A subsequent lie still counts.
+example {
+  let own = stack(State)
+  own.manual = true
+  own.stage(who = 0, scene = .game, seed = 7)
+  tick(own = &own, told = Bindings.Given())
+  own.promises[2].sums.of[3] = own.promises[2].sums.of[3] ^ 1
+  own.edition = rules ^ 1
+  tick(own = &own, told = Bindings.Given())
+  own.edited and not own.is_broken and own.future == 2
+  own.promises[3].sums.of[1] = own.promises[3].sums.of[1] ^ 1
+  tick(own = &own, told = Bindings.Given())
+  not own.edited and own.is_broken
 }
 
 // Every promise comes true while no hand moves, through meteors, impacts and an eclipse that ends.
