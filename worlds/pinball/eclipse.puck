@@ -110,6 +110,9 @@ export state {
   /// What the last tick was like, and the ways in it.
   told: Table.Report
   legs: [Table.Leg; ways]
+  stage_seed: u32?
+  elapsed: u32 = 0
+  generation: u32 = 0
   ticks: u32 = 0
   /// Ticks that the eclipse still lasts, or 0 without one.
   time_left: u32 = 0
@@ -157,17 +160,20 @@ export fn allow(own: &State, who: asker in 0..8, events: u32 in 1..=65536) -> bo
 /// Clears the table and begins [scene]. The same [seed] gives the same places and speeds.
 export fn stage(own: &State, who: asker in 0..8, scene: Scene, seed: u32) -> bool {
   sat(own.ledger.cleared += own.count)
-  own.count = 0
-  for i in 0..2 { own.thrown[i] = none }
   own.multiball.stop()
   own.serve.stop()
-  own.live = false
-  own.age = 0
-  own.charge = 0
-  own.aim = 0
-  own.lamps = 0
-  own.meteors = 0
-  own.speed = gently
+  own = State(
+    ticks = own.ticks,
+    generation = wrap(own.generation + 1),
+    stage_seed = seed,
+    manual = own.manual,
+    budget = own.budget,
+    ledger = own.ledger,
+    best = own.best,
+    totals = own.totals,
+    left = Field.flip(before = Springs.Spring(), right = false, down = false),
+    right = Field.flip(before = Springs.Spring(), right = true, down = false),
+  )
   match scene {
     game {
       own.score = 0
@@ -342,6 +348,7 @@ script multiball() {
 
 // The gold ball goes. If it is the only one left, it plays on as an ordinary ball.
 fn settle(own: &State) {
+  own.time_left = 0
   let alone = own.balls() < 2
   var kept: u32 in 0..=Table.most = 0
   for i in 0..own.count {
@@ -463,7 +470,18 @@ tick {
   sat(ticks += 1)
   if let gamepad = gamepads[0] { manual = true }
   for i in 0..3 { flash[i] = max(flash[i] - 1, 0) }
-  if aim == 0 { aim = 10 + Random.below(draw = next_random(plunge), n = 51) }
+  wrap(elapsed += 1)
+  var draw: u32 = 0
+  if aim == 0 { draw = next_random(plunge) }
+  var sky_draw = next_random(sky)
+  var return_draw = next_random(plunge)
+  if let seed = stage_seed {
+    let turn = wrap(i32(elapsed))
+    draw = Lattices.hash2(seed = seed, x = turn, y = 1)
+    sky_draw = Lattices.hash2(seed = seed, x = turn, y = 2)
+    return_draw = Lattices.hash2(seed = seed, x = turn, y = 3)
+  }
+  if aim == 0 { aim = 10 + Random.below(draw = draw, n = 51) }
   var buttons: u32 = 0
   if let stick = gamepads[0] {
     buttons = u32(stick.buttons)
@@ -484,9 +502,10 @@ tick {
   if live { sat(age += 1) }
   let pair = multiball.running
   time_left = clamp(if pair then multiball.ticks_left else 0)
-  state.let_in(next_random(sky))
+  state.let_in(sky_draw)
   state.kick()
-  state.play(next_random(plunge))
+  state.play(return_draw)
+  if multiball.running and not pair { time_left = duration }
   if not live { return }
   let there = state.balls()
   if pair and there < 2 {
@@ -496,4 +515,22 @@ tick {
   if there > 0 { return }
   // Who loses the ball at once gets it back.
   if age < 90 { state.enter(Table.Body(v = (0, -3), serving = true)) } else { state.drain() }
+}
+
+example {
+  let own = stack(State)
+  let pads = stack([Gamepads.Gamepad?; 1])
+  own.stage(who = 0, scene = .hail, seed = 33)
+  tick(own = &own, gamepads = &pads)
+  let first = own.bodies[8]
+  own.multiball()
+  own.time_left = 500
+  own.kicks = 3
+  own.stock = 0
+  own.flash[1] = glow
+  own.stage(who = 0, scene = .hail, seed = 33)
+  not own.multiball.running and own.time_left == 0 and own.stock == 3 and own.thrown[1] == none
+  own.flash[1] == 0 and own.kicks == 0
+  tick(own = &own, gamepads = &pads)
+  own.bodies[8].p == first.p and own.bodies[8].v == first.v
 }
