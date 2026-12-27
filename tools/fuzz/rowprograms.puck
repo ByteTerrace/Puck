@@ -237,12 +237,16 @@ const shapes: [Shape] = [
     text = "let l = stack(Queues.Queue(#t, #Q))\n  for x in #a { if not l.push(x) { break } }\n  let x = l.pop() else { return 9999 }\n  for i in 0..min(length(#a), length(l.items)) { #a[i] = l.items[i] }\n  return wrap(u32(x))",
   ),
   Shape(does = .set_is_empty, text = "return if BitWords.is_empty(of = #a) then 1 else 2", of = .words),
-  Shape(does = .set_count, text = "return BitWords.count(of = #a)", of = .words),
+  Shape(does = .set_count, text = "return wrap(u32(BitWords.count(of = #a)))", of = .words),
   Shape(does = .set_first, text = "return BitWords.first(of = #a) else 99999", of = .words),
   Shape(does = .set_next, text = "return BitWords.next(of = #a, after = #d * 97) else 99999", of = .words),
   Shape(does = .set_intersects, text = "return if BitWords.intersects(a = #a, b = #b) then 1 else 2", of = .words),
   Shape(does = .set_is_subset, text = "return if BitWords.is_subset(a = #b, of = #a) then 1 else 2", of = .words),
-  Shape(does = .set_intersection_count, text = "return BitWords.intersection_count(a = #a, b = #b)", of = .words),
+  Shape(
+    does = .set_intersection_count,
+    text = "return wrap(u32(BitWords.intersection_count(a = #a, b = #b)))",
+    of = .words,
+  ),
   Shape(
     does = .set_union,
     text = "BitWords.union_with(to = #a, other = #b) else { return 3 }\n  return 0",
