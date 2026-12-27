@@ -7,7 +7,7 @@ Not for use in a world.
 let who = stack(Credentials.Credential)
 let box = stack(Storage.Box)
 let is_done = AzureChains.usual(&j, &who, &stack(AzureChains.Options))
-    and AzureBlobs.open(&j, &box, "https://<account>.blob.core.windows.net", "saves", &who)
+    and AzureBlobs.open(&j, &box, "https://<account>.blob.core.windows.net", "saves", &who, &stack(AzureBlobs.Options))
     and Storage.upload_file(&j, &box, "a.bin", "out/a.bin", &stack(Storage.How), &thing)
 ```
 
@@ -37,14 +37,18 @@ library of the vendor's and say so.
 
 A token is wanted of the tenant of the credential. Another one that a service names has to be in `allowed_tenants`.
 
+## An account under another name
+
+The endpoint of a container can be that of Azure Front Door or of a domain before it. The program vouches for the name,
+and whatever lets it in goes there and nowhere else. The [page of the module](azure_blobs.puck) says what to set up. What
+is public, and what Front Door signs in to by itself, takes `Credentials.anonymous`.
+
 ## Links
 
-`Storage.link` returns a `Secrets.Secret`. Reveal it only to send the request. An account key signs a service SAS.
-With an Entra principal the box obtains and reuses a user delegation key for up to seven days. A supplied SAS
-cannot sign another one. Use `AzureSignatures.sas` with the exact account endpoint to consume a SAS query.
-
-`AzureBlobs.delegated_link` takes `AzureSignatures.Sas`. An authorized object ID (`saoid`) asserts authorization
-without an extra POSIX ACL check. A delegated user object ID (`sduoid`) requires that user's bearer token too.
+`Storage.link` returns a `Secrets.Secret`, since whoever has the address has the right that is in it. The key of an
+account signs one alone. A principal gets a key for that from the service, which holds for seven days and is kept. Its
+role has to allow that on the account, as `Storage Blob Delegator` does. `AzureBlobs.delegated_link` takes all that such a
+signature can say. `AzureSignatures.sas` is a credential of a signature that somebody handed over.
 
 ## Secrets
 
@@ -57,7 +61,7 @@ as long as the vault is set up to recover it. `Jobs.code` has the narrower code 
 - The application is registered as a single-page application, with the exact address of
   [`back.html`](../net/web/back.html) as a redirect. A sign-in by leaving the page needs the address of the page itself.
 - The account has a CORS rule for the origin of the page: the methods `GET`, `HEAD`, `PUT` and `DELETE`; the request
-  headers `authorization`, `content-type`, `if-match`, `if-none-match` and `x-ms-*`; and the exposed headers `etag`,
+  headers `authorization`, `content-type`, `if-match`, `if-none-match`, `range` and `x-ms-*`; and the exposed headers `etag`,
   `content-range`, `content-length`, `last-modified`, `retry-after`, `www-authenticate` and `x-ms-*`. The
   [module for the trials](live/main.bicep) has such a rule.
 - The user has a role on the container, and the application the permission `user_impersonation` for Azure Storage.

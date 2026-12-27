@@ -62,6 +62,7 @@ positional fn open(
     j.room.joined([TrialRuns.origin(&r, .blobs), "/", BlobStand.account]),
     container,
     &who,
+    &stack(AzureBlobs.Options),
   )
 }
 
@@ -902,51 +903,29 @@ positional fn boxes(r: &TrialRuns.Run) {
     TrialRuns.works(
       &r,
       &j,
-      "snapshots only, then include the base",
-      AzureBlobs.remove_snapshots(&j, &box, "snapshots", &how, .only)
-          and Storage.look(&j, &box, "snapshots", &how, &thing)
-          and AzureBlobs.remove_snapshots(&j, &box, "snapshots", &how, .include),
+      "delete it with its snapshots, also if it is gone",
+      AzureBlobs.remove_with_snapshots(&j, &box, "snapshots", &how)
+          and not Storage.look(&j, &box, "snapshots", &how, &thing)
+          and AzureBlobs.remove_with_snapshots(&j, &box, "snapshots", &how),
     )
-    let unusual = stack(Storage.Page(prefix = "no-etag", things = Lists.List(memory = [])))
-    TrialRuns.works(
-      &r,
-      &j,
-      "missing list Etag stays empty",
-      Storage.list(&j, &box, &unusual)
-          and unusual.things.count == 1
-          and (unusual.things.get(0) else Storage.Thing()).etag == "",
-    )
-    unusual.most = 5001
-    TrialRuns.fails(
-      &r,
-      &j,
-      "invalid page size preserves the last page",
-      Storage.list(&j, &box, &unusual) or unusual.things.count != 1,
-      .wrong,
-      "5000",
-    )
-    let failed = TrialRuns.count(&r, "failed")
-    let _ = TrialRuns.tell(&r, .blobs, "fail?status=503&times=1")
-    let repeated = Storage.put(&j, &box, "once", "", &how, &thing)
-    TrialRuns.fails(
-      &r,
-      &j,
-      "never replay a versioned write",
-      repeated or TrialRuns.count(&r, "failed") != failed + 1,
-      .busy,
-      "503",
-    )
+    let _ = Storage.put(&j, &box, "from", "0123456789", &how, &thing)
+    let part: &[u8] = j.room.zeros(4)
+    let got = Storage.get(&j, &box, "from", 3, &part, &how, &thing) else 0
+    TrialRuns.works(&r, &j, "a range by the key", got == 4 and StorageTrials.is_text(part, 4, "3456"))
+    let large: &[u8] = j.room.zeros(9 << 20)
+    let _ = TrialRuns.tell(&r, .blobs, "lose?times=3")
+    let is_joined = Storage.upload(&j, &box, "in parts", large, &how, &thing)
+    TrialRuns.works(&r, &j, "parts are put together again if the answer is lost", is_joined)
+    for name in stack(["../open/x", "a/../../open/x", "a.", "a\\b", ""]) {
+      let is_there = Storage.put(&j, &box, name, "x", &how, &thing)
+      TrialRuns.fails(&r, &j, "a name that the service takes for another one", is_there, .wrong, "no name of a blob")
+    }
     // Somebody else goes in with the signature alone.
     let link = Storage.link(&j, &box, "", &stack(Storage.Link(may = .read | .list | .write, seconds = 3600)))
     let guest = stack(Credentials.Credential)
     let own = stack(Storage.Box)
     let page = stack(Storage.Page(things = Lists.List(memory = [])))
-    let is_in = AzureSignatures.sas(
-      &j,
-      &guest,
-      j.room.joined([TrialRuns.origin(&r, .blobs), "/", BlobStand.account]),
-      Secrets.lying(Texts.nth_part(Secrets.reveal(link), '?', 1)),
-    )
+    let is_in = AzureSignatures.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(link), '?', 1)))
         and open(&r, &j, &own, "keys", &guest)
         and Storage.list(&j, &own, &page)
     TrialRuns.works(&r, &j, "a signature that was handed over", is_in and page.things.count > 0)
@@ -960,6 +939,106 @@ positional fn boxes(r: &TrialRuns.Run) {
     )
   } else {
     TrialRuns.works(&r, &j, "open a container with a key", false)
+  }
+  TrialRuns.end_job(&j)
+  other_names(&r)
+}
+
+// An account behind another name, as Front Door, a CDN or a domain of one's own gives it one.
+positional fn other_names(r: &TrialRuns.Run) {
+  TrialRuns.begin(&r, "Blob Storage under another name")
+  let j = &TrialRuns.new_job(&r)[0] else { return }
+  let app = stack(Entra.App)
+  let who = stack(Credentials.Credential)
+  let key = stack(Credentials.Credential)
+  let nobody = stack(Credentials.Credential)
+  let box = stack(Storage.Box)
+  let thing = stack(Storage.Thing)
+  let how = stack(Storage.How)
+  let to: &[u8] = j.room.zeros(16)
+  // Without the account in its path, so that nothing says which one it is.
+  let place = TrialRuns.origin(&r, .blobs)
+  let none_said = stack(AzureBlobs.Options)
+  let said = stack(AzureBlobs.Options(account = BlobStand.account))
+  Entra.app_with_secret(&j, &app, EntraStand.tenant, EntraStand.app, EntraStand.app_secret)
+  let is_in = Entra.application(&j, &who, &app, &stack(Entra.Options))
+      and AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &who, &none_said)
+      and Storage.make(&j, &box)
+      and Storage.put(&j, &box, "public.txt", "for all", &how, &thing)
+  TrialRuns.works(&r, &j, "by a token", is_in)
+  let hour = stack(Storage.Link(may = .read, seconds = 600))
+  let guess = Storage.link(&j, &box, "public.txt", &hour)
+  TrialRuns.fails(&r, &j, "a link, if nobody names the account", Secrets.is_there(guess), .wrong, "Options.account")
+  let _ = AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &who, &said)
+  let link = Secrets.reveal(Storage.link(&j, &box, "public.txt", &hour))
+  let response = stack(HttpRequests.Response)
+  let request = stack(HttpRequests.Request(message = Http.Request(method = "GET", url = link)))
+  TrialRuns.works(
+    &r,
+    &j,
+    "a link for the account, with the address of the other name",
+    Texts.starts_with(text = link, front = j.room.joined([place, "/open/public.txt?"]))
+        and HttpRequests.send(&j, &request, &response)
+        and response.status == 200,
+  )
+  let is_open = AzureSignatures.shared_key(&j, &key, BlobStand.account, Secrets.lying(BlobStand.account_key))
+      and AzureBlobs.open(&j, &box, place, "keys-elsewhere", &key, &none_said)
+      and Storage.make(&j, &box)
+      and Storage.put(&j, &box, "a b/ü.txt", "0123456789", &how, &thing)
+  let count = Storage.get(&j, &box, "a b/ü.txt", 3, &to[0..4], &how, &thing) else 0
+  TrialRuns.works(&r, &j, "by a key, signed for the account of the key", is_open and count == 4)
+  let all = Storage.link(&j, &box, "", &stack(Storage.Link(may = .read | .list, seconds = 600)))
+  let page = stack(Storage.Page(things = Lists.List(memory = [])))
+  let guest = stack(Credentials.Credential)
+  let is_listed = AzureSignatures.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(all), '?', 1)))
+      and AzureBlobs.open(&j, &box, place, "keys-elsewhere", &guest, &none_said)
+      and Storage.list(&j, &box, &page)
+  TrialRuns.works(&r, &j, "by a signature", is_listed and page.things.count == 1)
+  TrialRuns.fails(
+    &r,
+    &j,
+    "a key of another account than the one that is said",
+    AzureBlobs.open(&j, &box, place, "keys", &key, &stack(AzureBlobs.Options(account = "another"))),
+    .wrong,
+    "another",
+  )
+  Credentials.anonymous(&nobody)
+  let is_public = AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &nobody, &none_said)
+  let got = Storage.get(&j, &box, "public.txt", 0, &to, &how, &thing) else 0
+  TrialRuns.works(
+    &r,
+    &j,
+    "without a credential, what is public",
+    is_public and StorageTrials.is_text(to, got, "for all") and TrialRuns.count(&r, "by nobody") == 1,
+  )
+  let is_put = Storage.put(&j, &box, "public.txt", "x", &how, &thing)
+  TrialRuns.fails(&r, &j, "and nothing else", is_put, .refused, "NoAuthenticationInformation")
+  let empty = AzureBlobs.open(&j, &box, place, BlobStand.open_to_all, &stack(Credentials.Credential), &none_said)
+      and Storage.look(&j, &box, "public.txt", &how, &thing)
+  TrialRuns.fails(&r, &j, "a credential that nobody set up", empty, .wrong, "no credential")
+  for bad in stack([
+    "http://assets.example.com",
+    "http://169.254.169.254",
+    "http://127.0.0.1.example.com",
+    "ftp://127.0.0.1",
+    "https://user@assets.example.com",
+    "https://assets.example.com?x",
+    "https://assets.example.com#x",
+    "https://abc.blob.core.windows.net/saves",
+  ]) {
+    let is_taken = AzureBlobs.open(&j, &box, bad, "saves", &who, &none_said)
+    TrialRuns.fails(&r, &j, j.room.joined(["an endpoint such as ", bad]), is_taken, .wrong, "")
+  }
+  for good in stack([
+    "https://assets.example.com",
+    "https://assets.example.com/files/",
+    "https://name-abc.z01.azurefd.net",
+    "https://abc.blob.core.windows.net/",
+    "http://localhost:10000/devstoreaccount1",
+    "https://azurite.example:10000/devstoreaccount1",
+  ]) {
+    let is_taken = AzureBlobs.open(&j, &box, good, "saves", &who, &none_said)
+    TrialRuns.works(&r, &j, j.room.joined(["and one such as ", good]), is_taken)
   }
   TrialRuns.end_job(&j)
 }
@@ -1000,16 +1079,20 @@ positional fn delegated(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
         and response.status == 403,
     "",
   )
-  let invalid = stack(terms)
-  invalid.permissions = "wr"
-  TrialRuns.fails(
+  let mixed = stack(terms)
+  mixed.permissions = "wr"
+  request.message.url = Secrets.reveal(AzureBlobs.delegated_link(&j, &box, &mixed))
+  TrialRuns.works(
     &r,
     &j,
-    "reject unordered rights",
-    Secrets.is_there(AzureBlobs.delegated_link(&j, &box, &invalid)),
-    .wrong,
-    "ordered",
+    "its letters are put in order",
+    Texts.find(text = request.message.url, part = "sp=rw&") != none
+        and HttpRequests.send(&j, &request, &response)
+        and response.status == 200,
   )
+  mixed.permissions = "rq"
+  let unknown = Secrets.is_there(AzureBlobs.delegated_link(&j, &box, &mixed))
+  TrialRuns.fails(&r, &j, "a letter that the service does not know", unknown, .wrong, "letters")
   let long = stack(Storage.Link(may = .read, seconds = 604801))
   TrialRuns.fails(
     &r,

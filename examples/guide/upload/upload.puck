@@ -27,7 +27,7 @@ entry(start: ptr) -> u32 {
   let box = stack(Storage.Box)
   let thing = stack(Storage.Thing)
   let is_done = AzureChains.usual(&j, &who, &stack(AzureChains.Options(machine_last = true)))
-      and AzureBlobs.open(&j, &box, words[0], words[1], &who)
+      and AzureBlobs.open(&j, &box, words[0], words[1], &who, &stack(AzureBlobs.Options))
       and Storage.upload_file(&j, &box, name, words[2], &stack(Storage.How), &thing)
   let _ = Os.warn(
     text = if is_done then j.room.joined([j.room.decimal(thing.size), " bytes are there\n"])

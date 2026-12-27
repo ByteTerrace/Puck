@@ -82,7 +82,14 @@ positional fn serve(j: &Jobs.Job, app: &Entra.App, link: u64, until: u64) {
   var body = ""
   // The grant is kept by the token of the caller, so nobody ever gets that of another one.
   if fault == .none and token != "" and Entra.on_behalf_of(&j, &who, &app, token, &stack(Entra.Options)) {
-    let is_open = AzureBlobs.open(&j, &box, j.variable("BLOBS"), j.variable("CONTAINER"), &who)
+    let is_open = AzureBlobs.open(
+      &j,
+      &box,
+      j.variable("BLOBS"),
+      j.variable("CONTAINER"),
+      &who,
+      &stack(AzureBlobs.Options),
+    )
     let got: u64? = if is_open
         then Storage.get(&j, &box, asked.target[1..] else "", 0, &to, &stack(Storage.How), &stack(Storage.Thing))
         else none

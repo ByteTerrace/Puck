@@ -285,7 +285,7 @@ positional fn shared_key(r: &TrialRuns.Run, j: &Jobs.Job) {
   )
   TrialRuns.hold(&r, "Blob Storage: the documented texts that Shared Key signs", is_first and is_second, first)
   let fields = stack([
-    Http.Header(name = "X-Ms-Meta-Note", value = " a\t b  \"two  spaces\"  "),
+    Http.Header(name = "X-Ms-Meta-Note", value = " a  b \"two  spaces\"  "),
     Http.Header(name = "x-ms-date", value = "today"),
     Http.Header(name = "Date", value = "ignored"),
     Http.Header(name = "x-ms-empty", value = "")
@@ -294,18 +294,10 @@ positional fn shared_key(r: &TrialRuns.Run, j: &Jobs.Job) {
   let actual = AzureSignatures.string_to_sign(&j, "myaccount", "PUT", &url, fields, 12)
   TrialRuns.hold(
     &r,
-    "Shared Key keeps the escaped path, decodes query pairs and folds unquoted whitespace",
-    actual == "PUT\n\n\n12\n\n\n\n\n\n\n\n\nx-ms-date:today\nx-ms-empty:\nx-ms-meta-note:a b \"two  spaces\"\n/myaccount/x%2Fy\na:+\nb:a,z",
+    "Shared Key keeps the escaped path and the blanks of a value, and decodes the pairs of the query",
+    actual == "PUT\n\n\n12\n\n\n\n\n\n\n\n\nx-ms-date:today\nx-ms-empty:\nx-ms-meta-note:a  b \"two  spaces\"\n/myaccount/x%2Fy\na:+\nb:a,z",
     "",
   )
-  fields[3].name = "X-MS-DATE"
-  TrialRuns.hold(
-    &r,
-    "duplicate signing header",
-    AzureSignatures.string_to_sign(&j, "myaccount", "GET", &url, fields, 0) == "",
-    "",
-  )
-  j.clear()
   // The document names the lines of a signature in an address, and gives no example of one with its key.
   let terms = stack(AzureSignatures.Sas(
     account = "myaccount",

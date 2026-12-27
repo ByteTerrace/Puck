@@ -3,6 +3,7 @@
 ///
 ///     PUCK_LIVE_BLOBS       `https://<account>.blob.core.windows.net`
 ///     PUCK_LIVE_CONTAINER   a container of it that is there
+///     PUCK_LIVE_KEY         the key of that account
 ///     PUCK_LIVE_PREFIX      the folder in it that the run may write to, and empties at its end, such as `trials/`
 ///     PUCK_LIVE_FORBIDDEN   a name in the container that the principal may not write, if its role has a condition
 ///     PUCK_LIVE_VAULT       `https://<vault>.vault.azure.net`
@@ -87,7 +88,8 @@ positional fn azure(r: &TrialRuns.Run, j: &Jobs.Job) {
   TrialRuns.works(&r, &j, j.room.joined(["a token by: ", Credentials.chosen_name(&who), ", in ", took, " ms"]), is_in)
   if not is_in { return }
   let box = stack(Storage.Box)
-  if not AzureBlobs.open(&j, &box, j.variable("PUCK_LIVE_BLOBS"), j.variable("PUCK_LIVE_CONTAINER"), &who) {
+  let nothing = stack(AzureBlobs.Options)
+  if not AzureBlobs.open(&j, &box, j.variable("PUCK_LIVE_BLOBS"), j.variable("PUCK_LIVE_CONTAINER"), &who, &nothing) {
     TrialRuns.works(&r, &j, "open the container", false)
     return
   }
@@ -95,7 +97,48 @@ positional fn azure(r: &TrialRuns.Run, j: &Jobs.Job) {
   large(&r, &j, &box)
   forbidden(&r, &j, &box)
   azure_links(&r, &j, &box)
+  if is_set(&r, &j, "PUCK_LIVE_KEY") { by_key(&r, &j) }
   tidy(&r, &j, &box)
+}
+
+// What only the service itself can judge of Shared Key: the order of the names of headers, and blanks in a value.
+positional fn by_key(r: &TrialRuns.Run, j: &Jobs.Job) {
+  TrialRuns.begin(&r, "by the key of the account")
+  let who = stack(Credentials.Credential)
+  let box = stack(Storage.Box)
+  let place = j.variable("PUCK_LIVE_BLOBS")
+  let url = stack(Urls.Url)
+  let _ = Urls.read(text = place, to = &url)
+  let is_open = AzureSignatures.shared_key(
+    &j,
+    &who,
+    Texts.nth_part(url.host, '.', 0),
+    Secrets.lying(j.variable("PUCK_LIVE_KEY")),
+  )
+      and AzureBlobs.open(&j, &box, place, j.variable("PUCK_LIVE_CONTAINER"), &who, &stack(AzureBlobs.Options))
+  let how = stack(Storage.How(metadata = StorageTrials.odd_metadata(&j)))
+  let thing = stack(Storage.Thing)
+  let name = name_of(&j, "key/a b//ü.txt")
+  TrialRuns.works(&r, &j, "put with odd metadata", is_open and Storage.put(&j, &box, name, "0123456789", &how, &thing))
+  let to: &[u8] = j.room.zeros(4)
+  let count = Storage.get(&j, &box, name, 3, &to, &stack(Storage.How), &thing) else 0
+  TrialRuns.works(&r, &j, "get a range of it", count == 4 and StorageTrials.is_text(to, 4, "3456"))
+  let parts: &[u8] = j.room.zeros(9 << 20)
+  let new = stack(Storage.How(if_none_match = "*"))
+  let large = name_of(&j, "key/parts")
+  TrialRuns.works(&r, &j, "put in parts, if there is none", Storage.upload(&j, &box, large, parts, &new, &thing))
+  TrialRuns.fails(&r, &j, "and once more", Storage.upload(&j, &box, large, parts, &new, &thing), .unmet, "")
+  let response = stack(HttpRequests.Response)
+  let link = Storage.link(&j, &box, name, &stack(Storage.Link(may = .read, seconds = 600)))
+  TrialRuns.works(&r, &j, "read by a link that the key signed", fetch(&j, link, &response) and response.status == 200)
+  let guest = stack(Credentials.Credential)
+  let own = stack(Storage.Box)
+  let all = Storage.link(&j, &box, "", &stack(Storage.Link(may = .read | .list, seconds = 600)))
+  let page = stack(Storage.Page(prefix = name_of(&j, "key/"), things = Lists.List(memory = [])))
+  let is_in = AzureSignatures.sas(&j, &guest, Secrets.lying(Texts.nth_part(Secrets.reveal(all), '?', 1)))
+      and AzureBlobs.open(&j, &own, place, j.variable("PUCK_LIVE_CONTAINER"), &guest, &stack(AzureBlobs.Options))
+      and Storage.list(&j, &own, &page)
+  TrialRuns.works(&r, &j, "list with a signature that was handed over", is_in and page.things.count == 2)
 }
 
 positional fn name_of(j: &Jobs.Job, name: [u8]) -> [u8] { return j.room.joined([j.variable("PUCK_LIVE_PREFIX"), name]) }
@@ -203,12 +246,12 @@ positional fn azure_links(r: &TrialRuns.Run, j: &Jobs.Job, box: &Storage.Box) {
   whom.addresses = ""
   whom.authorized_object_id = "77777777-7777-4777-8777-777777777777"
   let _ = fetch(&j, AzureBlobs.delegated_link(&j, &box, &whom), &response)
-  // The service writes the agent into its logs and takes the word of whoever has the key for them.
+  // The service judges the signature first, and then whether the role of the signer is one that may say so.
   let what = HttpRequests.header(&response, "x-ms-error-code")
   TrialRuns.hold(
     &r,
-    "a link that names whom it is for (`saoid`)",
-    response.status == 200 and response.body == "1",
+    j.room.joined(["a link that names whom it is for (`saoid`) ", what]),
+    (response.status == 200 and response.body == "1") or what == "AuthorizationPermissionMismatch",
     what,
   )
 }

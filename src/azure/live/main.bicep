@@ -83,7 +83,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2025-06-01' = {
       cors: {
         corsRules: [
           {
-            allowedHeaders: ['authorization', 'content-type', 'if-match', 'if-none-match', 'x-ms-*']
+            allowedHeaders: ['authorization', 'content-type', 'if-match', 'if-none-match', 'range', 'x-ms-*']
             allowedMethods: ['DELETE', 'GET', 'HEAD', 'PUT']
             allowedOrigins: pageOrigins
             exposedHeaders: ['content-length', 'content-range', 'etag', 'last-modified', 'retry-after', 'www-authenticate', 'x-ms-*']

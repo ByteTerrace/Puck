@@ -423,7 +423,7 @@ positional fn federations(r: &TrialRuns.Run) {
   if is_back {
     Entra.app_with_source(&app, EntraStand.tenant, EntraStand.app, &token, AzureChains.exchange_scope(""))
     is_back = Entra.application(&j, &who, &app, &stack(Entra.Options))
-        and AzureBlobs.open(&j, &back, place, "from-the-other", &who)
+        and AzureBlobs.open(&j, &back, place, "from-the-other", &who, &stack(AzureBlobs.Options))
         and Storage.make(&j, &back)
         and Storage.put(&j, &back, "a", "a", &stack(Storage.How), &stack(Storage.Thing))
   }

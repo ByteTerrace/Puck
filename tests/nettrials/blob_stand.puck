@@ -24,6 +24,9 @@ export const account_key: [u8] = "dGhpcyBpcyBub3QgdGhlIGtleSBvZiBhbnkgYWNjb3VudC
 /// The principal that may touch the container `mine` only, as with a condition on its role.
 export const limited: [u8] = "limited@example.com"
 
+/// The container that everybody may read.
+export const open_to_all: [u8] = "open"
+
 const scope: [u8] = "https://storage.azure.com"
 const vault_scope: [u8] = "https://vault.azure.net"
 
@@ -39,9 +42,11 @@ positional fn decoded(t: &Stands.Talk, text: [u8]) -> [u8] {
 export positional fn blobs(t: &Stands.Talk) {
   let j = &Stands.job_of(&t)[0]
   Stands.put_header(&t, "x-ms-request-id", "00000000-0000-4000-8000-000000000000")
-  if Texts.nth_part(t.path, '/', 1) != account { return }
-  let box = Texts.nth_part(t.path, '/', 2)
-  let front = length(account) + length(box) + 3
+  // As one behind a gateway or a domain of its own the account has a host for itself and does not stand in the path.
+  let is_alone = Texts.nth_part(t.path, '/', 1) != account
+  let box = Texts.nth_part(t.path, '/', if is_alone then 1 else 2)
+  let front = length(box) + (if is_alone then 2 else length(account) + 3)
+  if is_alone { Stands.tally(&t, "under another name") }
   let a = stack(Asked(box = box, name = decoded(&t, t.path[front..] else ""), act = Stands.asked(&t, "comp")))
   // What is done, in the letters of a signature in an address.
   let does = if t.method == "GET" and a.act == "list" then "l"
@@ -111,13 +116,18 @@ export positional fn blobs(t: &Stands.Talk) {
       }
       for i in 1..max(d.nodes.count, 1) {
         let one = d.nodes.used()[i] else { break }
-        let found = &ThingStand.staged(&t, box, a.name, "", one.text, 0)
-        if one.name != "Uncommitted" or length(found) == 0 {
+        var found = &ThingStand.staged(&t, box, a.name, "", one.text, 0)
+        if length(found) == 0 and one.name == "Latest" {
+          found = &ThingStand.staged(&t, box, a.name, committed, one.text, 0)
+        }
+        if length(found) == 0 {
           let _ = Stands.refuse_xml(&t, 400, "InvalidBlockList", "The specified block list is invalid.")
           return
         }
+        found[0].upload = "chosen"
         j.room.push(&pieces, found[0].bytes)
       }
+      settle(&t, box, a.name)
       ThingStand.put(&t, box, a.name, pieces.used(), kind, metadata, "")
       let _ = Stands.answer(&t, 201, "", "")
     } else {
@@ -125,6 +135,7 @@ export positional fn blobs(t: &Stands.Talk) {
         let _ = Stands.refuse_xml(&t, 400, "MissingRequiredHeader", "x-ms-blob-type")
         return
       }
+      settle(&t, box, a.name)
       let body = Stands.keep(&Stands.stand_of(&t)[0], t.body)
       ThingStand.put(&t, box, a.name, stack([body]), kind, metadata, "")
       let _ = Stands.answer(&t, 201, "", "")
@@ -165,6 +176,20 @@ export positional fn blobs(t: &Stands.Talk) {
   let range = Stands.header(&t, "x-ms-range")
   ThingStand.give(&t, &own[0], if range != "" then range else Stands.header(&t, "Range"))
   if t.status == 416 { Stands.put_header(&t, "x-ms-error-code", "InvalidRange") }
+}
+
+const committed: [u8] = "committed"
+
+// A write of a blob keeps the blocks that it has chosen and drops every other one of that name.
+positional fn settle(t: &Stands.Talk, box: [u8], name: [u8]) {
+  let s = &Stands.stand_of(&t)[0]
+  for i in 0..s.pieces.count {
+    let rest = &s.pieces.used()[i..i + 1] else { break }
+    if length(rest) == 0 { break }
+    if rest[0].door == t.door and rest[0].box == box and rest[0].name == name {
+      rest[0].upload = if rest[0].upload == "chosen" then committed else "dropped"
+    }
+  }
 }
 
 positional fn list(t: &Stands.Talk, box: [u8]) {
@@ -253,6 +278,10 @@ positional fn is_let_in(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool {
   }
   let d = stack(JsonTrees.Tree)
   let token = Stands.bearer(&t)
+  if token == "" and shown == "" and a.box == open_to_all and does == "r" {
+    Stands.tally(&t, "by nobody")
+    return true
+  }
   if token == "" {
     Stands.put_header(
       &t,
@@ -353,10 +382,15 @@ positional fn signed_text(t: &Stands.Talk) -> [u8] {
   ]) {
     j.room.push_all(&all, part)
   }
-  let own = stack(Lists.List([u8]))
-  for one in ThingStand.headers_of(&t, "x-ms-") { j.room.push(&own, j.room.joined([one.name, ":", one.value, "\n"])) }
-  j.room.sort(items = &own.used(), less = (a, b) { Views.is_less(a = a, b = b) })
-  for one in own.used() { j.room.push_all(&all, one) }
+  let own = stack(Lists.List(Http.Header))
+  for one in ThingStand.headers_of(&t, "x-ms-") {
+    // The real service sorts by a language: `_` stands ahead of the digits, and a name ahead of all that go on from it.
+    let rank = j.room.copy(one.name)
+    for i in 0..length(rank) { if rank[i] == '_' { rank[i] = '-' } }
+    j.room.push(&own, Http.Header(name = rank, value = j.room.joined([one.name, ":", one.value, "\n"])))
+  }
+  j.room.sort(items = &own.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  for one in own.used() { j.room.push_all(&all, one.value) }
   for part in stack(["/", account, t.path]) { j.room.push_all(&all, part) }
   let pairs = stack(Lists.List([u8]))
   let r = stack(Texts.Cursor(rest = t.query))
@@ -378,6 +412,12 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
   let place = if kind == "c" then j.room.joined(["/blob/", account, "/", a.box])
       else j.room.joined(["/blob/", account, "/", a.box, "/", a.name])
   let is_delegated = Stands.asked(&t, "skoid") != ""
+  let order = stack(Texts.Cursor(rest = "racwdxyltfmeopi"))
+  for c in Stands.asked(&t, "sp") {
+    let _ = order.read_until(c) else {
+      return Stands.refuse_xml(&t, 403, "AuthenticationFailed", "SAS field 'sp' is not well formed.")
+    }
+  }
   let all = stack(Lists.List(u8))
   for part in stack([
     Stands.asked(&t, "sp"),
@@ -413,7 +453,6 @@ positional fn is_signed_address(t: &Stands.Talk, a: &Asked, does: [u8]) -> bool 
     "\n",
     Stands.asked(&t, "ses"),
     "\n",
-    if is_delegated and Stands.asked(&t, "sv") == "2026-04-06" then "\n\n" else "",
     Stands.asked(&t, "rscc"),
     "\n",
     Stands.asked(&t, "rscd"),

@@ -170,7 +170,14 @@ positional fn judge(t: &Stands.Talk, service: [u8], v: &Verdict) -> bool {
   let list = stack(Texts.Cursor(rest = names))
   while list.rest != "" bound 100 {
     let name = list.read_part(';')
-    for part in stack([name, ":", Stands.header(&t, name), "\n"]) { j.room.push_all(&all, part) }
+    for part in stack([name, ":"]) { j.room.push_all(&all, part) }
+    // A run of blanks counts as one.
+    var last: u8 = 0
+    for c in Stands.header(&t, name) {
+      if c != ' ' or last != ' ' { j.room.push(&all, c) }
+      last = c
+    }
+    j.room.push(&all, '\n')
   }
   for part in stack(["\n", names, "\n", payload]) { j.room.push_all(&all, part) }
   // The host has to be among them, and all headers of the service.

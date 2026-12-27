@@ -551,6 +551,11 @@ positional fn respond(s: &Stand, t: &Talk) -> bool {
         cuts[0].count = sat(cuts[0].count - 1)
         is_whole = false
       }
+      let lost = &count_of(&s, j.room.joined(["lose", j.room.decimal(u32(t.door))]))
+      if length(lost) > 0 and lost[0].count > 0 and t.method != "GET" and t.method != "HEAD" and t.status < 300 {
+        lost[0].count = sat(lost[0].count - 1)
+        let _ = answer(&t, 500, "text/plain", "it was done, but nobody knows")
+      }
     }
   }
   b.unlock()
@@ -576,13 +581,14 @@ positional fn cross(t: &Talk) {
   put_header(&t, "Access-Control-Max-Age", "600")
 }
 
-// What a trial sets and asks: `/stand/fail?status=503&times=2&after=1`, `/stand/cut?times=1`, `/stand/clock?ahead=60`,
-// `/stand/revoke` and `/stand/count?name=...`.
+// What a trial sets and asks: `/stand/fail?status=503&times=2&after=1`, `/stand/cut?times=1`, `/stand/lose?times=1`
+// for a write that is done and says that it failed, `/stand/clock?ahead=60`, `/stand/revoke` and
+// `/stand/count?name=...`.
 positional fn control(s: &Stand, t: &Talk) {
   let j = &job_of(&t)[0]
   let act = Texts.nth_part(t.path, '/', 2)
   let times = Texts.parse_u64(text = asked(&t, "times")) else 1
-  if act == "fail" or act == "cut" {
+  if act == "fail" or act == "cut" or act == "lose" {
     let row = &count_of(&s, j.room.joined([act, j.room.decimal(u32(t.door))]))
     if length(row) > 0 {
       row[0].count = times
