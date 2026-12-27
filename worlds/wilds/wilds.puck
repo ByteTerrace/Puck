@@ -23,7 +23,6 @@ import Histories
 import Land
 import Lattices
 import Noise
-import Octaves
 import Pcg32
 import Perlin
 import Probes
@@ -46,17 +45,15 @@ const most_probes = 64
 // So many steps can a tick make at most, 64 times as much for [turn].
 const most_steps = 4096
 
-/// What the picture shows of the map instead of its colours. From `noises` on it is a kind of noise, by [Probes.names].
+/// What the picture shows of the map instead of its colours. From `value` on it is a kind of noise, by [Probes.names].
 export enum View: u32 {
   land = 0
-  water = 1      /// How much water lies in a cell, a step of colour for each doubling.
+  water = 1      /// How much water lies in a cell, with fourth-root shading up to one hill.
   flow = 2       /// Where it goes: the hue is the direction, the light how much.
   soil = 3       /// Red where soil was taken since the beginning, blue where it was left.
   slope = 4      /// How steep the ground is.
   changed = 5    /// What the last step changed: red has less water, blue more.
-  /// Red cells are those where the card comes to another step than the tick. The bright row is the one that
-  card = 6
-  /// the tick made twice.
+  card = 6       /// Red where the card disagrees. The bright row is the one the tick checked twice.
   grid = 7       /// The cells, with the water in blue.
   value = 8
   perlin = 9
@@ -950,7 +947,7 @@ pass rows: compute(across) {
   }
 }
 
-// How far the picture has the land of eight rows from where the tick has it, in 1/65536 of a hill: in 16 pictures all.
+// How far the picture has the land of eight rows from where the tick has it, in 1/65536 of a hill: all rows over 16 consecutive ticks.
 const rows_made = 8
 pass land_again: compute(rows_made * across) {
   kernel(i: element_index) -> float32 {
@@ -983,9 +980,9 @@ export enum Verdict: u32 {
   cells_off = 2      /// how many of them differ from the step of the tick,
   first_cell = 3     /// and the first of these, a row behind the other. Without any it is 4,294,967,295.
   exact_off = 4      /// How many probes have another hash or another product.
-  first_exact = 5
+  first_exact = 5    /// First differing probe, or 4,294,967,295.
   land_off = 6       /// How far the land of the picture is from that of the tick, at most, in 1/65536 of a hill,
-  land_cell = 7      /// and where, among the eight rows that this picture looks at.
+  land_cell = 7      /// and its map index (y * 128 + x), or 4,294,967,295 for zero error before rounding.
   noise_off = 8      /// The same for each kind of noise, in the order of `Probes.names`: 8 numbers.
 }
 pass verdict: compute(16) {
@@ -1169,30 +1166,14 @@ positional fn sample(on: Lattices.Lattice, nth: u32, at: float32x2) -> float32x3
     return hue((0.95, 0.35, 0.08), (0.12, 0.1, 0.1), far * 12)
   }
   if nth == 5 {
-    let crest = Octaves.sum(
-      on = on,
-      cell = (0, 0),
-      at = at,
-      count = 5,
-      gain = 0.5,
-      of = (grid, base, p) { Octaves.ridge(Perlin.value(on = grid, cell = base, at = p)) },
-    )
+    let crest = Probes.value(on, 5, at)
     return hue((0.1, 0.1, 0.16), (0.9, 0.95, 1), crest * crest)
   }
   if nth == 6 {
-    let bent = Flows.bent(on = on, cell = (0, 0), at = at, by = 0.8, of = Simplex.value)
-    let cloud = Octaves.sum(
-      on = on,
-      cell = (0, 0),
-      at = bent,
-      count = 5,
-      gain = 0.5,
-      of = (grid, base, p) { Octaves.billow(Perlin.value(on = grid, cell = base, at = p)) },
-    )
+    let cloud = Probes.value(on, 6, at)
     return hue((0.2, 0.4, 0.75), (1, 1, 1), cloud * 2.2 - 0.1)
   }
-  let worn = Octaves.worn(on = on, cell = (0, 0), at = at, count = 6, gain = 0.5, of = Perlin.value_and_gradient)
-  return hue((0.3, 0.2, 0.12), (0.95, 0.85, 0.65), Octaves.terraced(height = worn * 1.2 + 0.5, count = 8))
+  return hue((0.3, 0.2, 0.12), (0.95, 0.85, 0.65), Probes.value(on, 7, at))
 }
 
 // The corner [i] of two triangles, (0, 1, 2) and (2, 1, 3), that make a square.
@@ -1283,9 +1264,11 @@ pass pictures: graphics(screen) {
 }
 
 // The most that each number of [Moment] was, and what it is now.
+// Example: turn(pace = 0), again(seed = 7), capture gives (0, 0) for each
+// of the first three pairs. Only the graph needs a nonzero denominator.
 pass mosts: compute(4) {
   kernel(i: element_index) -> i32x2 {
-    var most: i32 = 1
+    var most: i32 = 0
     for k in 0..256 { most = max(most, number_of(latest(recent.entries[k]), i)) }
     return (most, number_of(latest(recent.entries[(latest(recent.next) + 255) % 256]), i))
   }
@@ -1306,7 +1289,7 @@ pass graphs: graphics(screen, blend = over) {
     let back = clamp(sat(floor((1 - at.x) * 256)), 0, 255)
     let band = clamp(sat(floor(at.y * 4)), 0, 3)
     let moment = latest(recent.entries[(latest(recent.next) + 255 - u32(back)) % 256])
-    let high = float32(number_of(moment, band)) / float32(mosts[band].x)
+    let high = float32(number_of(moment, band)) / float32(max(1, mosts[band].x))
     let ink = if band == 0 then (0.3, 0.65, 1)
         else if band == 1 then (0.95, 0.95, 1)
         else if band == 2 then (0.35, 0.9, 0.4)
@@ -1351,7 +1334,9 @@ pass afloat: graphics(screen) {
     }
     // A hull, and a sail that is a little smaller.
     let is_sail = n == most_leaves + most_chests + 1
-    let at = shown(boat.at)
+    // Interpolation from 127 to 0 would take the long way across the map.
+    let place = latest(boat.at)
+    let at: float32x2 = (float32(place.x), float32(place.y))
     let to = latest(boat.heading)
     let long: float32x2 = (float32(to.x) + 0.0001, float32(to.y))
     let ahead = long / far(long)
