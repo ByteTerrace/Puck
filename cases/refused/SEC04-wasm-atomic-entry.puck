@@ -1,0 +1,12 @@
+raw module WasmAtomicEntry
+
+fn store_secret_to_public(pub_buf: &[u64; 1], k: secret u64) -> u64 {
+  let _ = atomic_compare_exchange(u64, at = address(pub_buf), expected = 0, value = k)  // says SEC04
+  return pub_buf[0]
+}
+
+entry(arg: ptr) -> u32 {
+  let buf = stack([u64; 1])
+  let k: secret u64 = 42
+  return wrap(u32(store_secret_to_public(pub_buf = &buf, k = k)))
+}

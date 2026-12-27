@@ -1,0 +1,13 @@
+/// A version of a generic function has the numbers of its types, and so what a `where` says of them. A check that rests
+/// on it is proved for the version too, also where the file of the function is only named, as `Looms` is here.
+module AVersionKnowsWhatItsNumbersAre
+import Looms
+const threads: u32 = 118
+const rows: u32 = 256
+state { loom: Looms.Loom(threads, rows) }
+fn looks(of: &State) -> u32 { return of.loom.looks }
+example {
+  let own = stack(State)
+  own.loom.weave(tick = 257, threads = stack([u64; threads]))
+  own.loom.unweave(tick = 257, threads = stack([u64; threads])) == true and own.looks() == 1
+}

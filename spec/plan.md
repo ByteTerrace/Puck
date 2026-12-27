@@ -1,13 +1,13 @@
 # Plan
 
-The [composer](../src/compiler/composer.puck) writes immutable plans with
+The composer writes immutable plans with
 [Blueprints](../src/std/contracts/blueprints.puck), which reads them too.
 The [node](../src/node/plans.puck) reads the same bytes. A switch takes effect at a tick boundary.
 
 ## 1. Products and their keys
 
 An image, an interface, a layout and a shader are named by the SHA-256 of their bytes.
-[Builds](../src/puckc/builds.puck) finds what it made of a module by two keys. The first is the digest
+Builds finds what it made of a module by two keys. The first is the digest
 of all that its code follows from, in this order: the compiler's own program, its system,
 the numbers that a world gives it, with the text of the module if there are any, and what
 the modules that it reaches and all interfaces mean. A module means its name and how it
@@ -17,7 +17,7 @@ name only if others can ask for it. [Number inputs](lang.md#8-worlds) take their
 values, so equal ones share code.
 
 Where that key is new, each image and each shader is looked for by what its code means: the
-digest of the compiler, the system and [what its functions reach](../src/compiler/reached.puck) in the
+digest of the compiler, the system and what its functions reach in the
 checked modules. That is the digest of each function's [text](../src/compiler/code_keys.puck) and what
 the names in it lead to, so the modules are put together only for an image or a shader that has to be
 made. For an image the name of the module and the digests of the interfaces that it shows and calls go
@@ -40,7 +40,7 @@ from the same pack. What decides which calls get a copy of the function that the
 [cached for all](#functions-inside-of-others).
 A [linked program](../src/puckc/README.md#what-a-save-does-again) has such a pack too.
 
-The digest of a [body](../src/compiler/images.puck) covers the module name, LF and the
+The digest of a body covers the module name, LF and the
 printed [PIR](pir.md) including the function's push block, and what it calls. The module
 name appears in fault messages.
 
@@ -104,7 +104,7 @@ If two compilers, or the code for two processors, do compute something else from
 and never a second world. The rules say that the worlds are the same, the state hash differs from the first tick that
 differs, and [`puckc why --compare-path`](../src/puckc/README.md#asking-why) finds it.
 
-[SourceDigests](../src/compiler/source_digests.puck) makes the digest of the source: of the tokens as they are written and
+SourceDigests makes the digest of the source: of the tokens as they are written and
 of what each name in them stands for, and of nothing else that the checker finds. It begins with the state, `begin` and
 `tick` of each instance and the functions that other worlds ask, and goes on to each declaration that these name, in
 whichever module, the library too:
@@ -112,7 +112,7 @@ whichever module, the library too:
 - A name alone leads to the declaration of its own module, `Module.name` to that of the other, and of an interface to
   each module of the world that implements it.
 - `value.name(...)` leads to the function or the script of that name in the module that declares the type of the value.
-  Only the checker knows that type, so it [says which module](../src/compiler/referents.puck). Where it does not, each
+  Only the checker knows that type, so it says which module. Where it does not, each
   module counts that declares a type which was met. No function that is called is left out, which
   [`puckc states`](../src/puckc/README.md) holds against what the checker found.
 - `hash` leads to `MulCrc.fold_word`, a population to all functions of `Populations`, and JSON to the `read_json` and
@@ -335,7 +335,7 @@ The [scheduler](../src/node/scheduler.puck) follows this order even on replay.
 ### Functions inside of others
 
 Small functions stand in the place of the calls of them. [Limits](../src/compiler/inliner.puck) on their size and on
-how many calls there are decide that first. Of the calls that are left the [price model](../src/compiler/invited.puck)
+how many calls there are decide that first. Of the calls that are left the price model
 puts more in, and it never takes one out that the limits put in. It has the calling function with the call and with a
 copy in its place, as code of ISA 1 on Zen 2, for both images and for every program. The copy goes in if the call makes
 the calling function dearer by more than 15 percent and by more than a cycle.
@@ -359,14 +359,14 @@ Worlds can run concurrently. One thread runs each world's schedule.
 A tick can split independent iterations across cores under
 [PIR §3.9](pir.md#39-steps-on-several-cores) and [ABI §8](abi.md#8-a-loop-on-several-cores).
 
-[Independence](../src/compiler/apart.puck) allows reads of pre-loop
+Independence allows reads of pre-loop
 state or the iteration's own writes. Carried values may count, reduce integers
 or booleans with `+ - min max and or ^`, or retain the last write.
 Per-iteration scratch belongs inside the loop. With `return` or `break`,
 stage writes in a stack buffer and copy after the loop so later iterations
 cannot commit. This case excludes carried counters.
 
-[Splitting](../src/compiler/shares.puck) requires a bound of at
+Splitting requires a bound of at
 most 2²⁰ and an estimate of at least 15 µs on Zen 2 at that bound. Each range
 targets 5 µs and at least 1/64 of the iterations, so the number of ranges tells
 the team what the loop takes. A loop of fewer than 4 wakes no helper: those that

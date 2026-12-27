@@ -158,7 +158,7 @@ export fn is_turned_off(text: [u8], app: [u8]) -> bool {
       if matched == depth and matched < 3 and has_key and Texts.is_same_word(a = key, b = path[matched]) {
         matched += 1
       }
-      depth = sat(depth + 1)
+      depth = depth + 1
     } else {
       depth = sat(depth - 1)
       // The block has ended without it.

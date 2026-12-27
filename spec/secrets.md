@@ -211,7 +211,7 @@ store touches memory by its mask, so the mask is no secret.
 
 - **Sources that are refused.** `explain/SEC01.puck` to `SEC09.puck`, each with
   its correction, and `cases/refused/SEC*.puck`.
-- **Steps and bytes that are refused** ([`LeakTrials`](../src/compiler/leak_trials.puck)).
+- **Steps and bytes that are refused** (`LeakTrials`).
   A jump by a secret bit, a table read at a secret byte, a comparison of tags
   that leaves at the first difference, a division of a secret and a loop that
   turns as often as a secret says are written as steps, where the checker has
@@ -221,19 +221,19 @@ store touches memory by its mask, so the mask is no secret.
   image gave as a secret and a buffer that is not erased are refused by the bytes
   too. [`cases/secrets-of-other-images.puck`](../cases/secrets-of-other-images.puck)
   is built as images that hand each other secrets.
-- **Hand-written bytes** in [`Leaks`](../src/compiler/leaks.puck): code that
+- **Hand-written bytes** in `Leaks`: code that
   differs from good code in one instruction.
 - **Two runs.** `check` runs each `property` that takes secrets twice more as
   machine code, for ISA 1 and ISA 2, one instruction at a time: with the same
   public numbers and lengths, and with other secrets the second time (drawn
   anew, all equal, all least, all greatest, for the first four inputs that
   hold). It writes down each instruction and the general registers in front of
-  it ([`TwoRuns`](../src/compiler/two_runs.puck)), and fails the block if the
+  it (`TwoRuns`), and fails the block if the
   two runs differ in the instructions that ran, in the address of a memory
   operand, or in what an instruction reads whose time depends on its operands.
   It follows the first 20,000 instructions of a run, and stops where a secret
   is revealed. It does not see operands in memory or in vector registers.
-  [`TwoRunTrials`](../src/compiler/two_run_trials.puck) runs the five faulty
+  `TwoRunTrials` runs the five faulty
   functions above, made with the checks switched off, and sees each differ in
   its way, and the good ones run the same.
   [`cases/secrets-library.puck`](../cases/secrets-library.puck) takes

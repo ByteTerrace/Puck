@@ -1,0 +1,47 @@
+module WrapBackendBypass
+
+export struct Wrap { v: [T] } where T in any
+
+// 1. Constant-time tag comparison written with `secret` types — backend rewrites it to early-exit jump!
+fn same_wrapped(a: &Wrap(secret u8), b: &Wrap(secret u8)) -> bool {
+  let n = min(length(a.v), length(b.v))
+  var ok: secret bool = true
+  for i in 0..n {
+    ok = ok and a.v[i] == b.v[i]  // says SEC06
+  }
+  return reveal(ok)
+}
+
+export fn check_tags(a: [secret u8], b: [secret u8]) -> bool {
+  let wa = stack(Wrap(secret u8))
+  let wb = stack(Wrap(secret u8))
+  wa.v = a
+  wb.v = b
+  return same_wrapped(a = &wa, b = &wb)
+}
+
+// 2. Branchless secret choice `if c then x else y` — backend turns it into a jump or exposes secret!
+fn pick_wrapped(w: &Wrap(secret u8), x: u64, y: u64) -> u64 {
+  let b = w.v[0] else 0
+  let c: secret bool = b == 0
+  let r: secret u64 = if c then x else y
+  return reveal(r)
+}
+
+export fn check_pick(s: [secret u8], x: u64, y: u64) -> u64 {
+  let w = stack(Wrap(secret u8))
+  w.v = s
+  return pick_wrapped(w = &w, x = x, y = y)
+}
+
+// 3. Also test `check_tags` with a `property` to see if `TwoRuns` catches it!
+example {
+  let a = stack([secret u8; 16])
+  let b = stack([secret u8; 16])
+  a[0] = 7
+  b[0] = 7
+  check_tags(a = a, b = b)
+  b[15] = 1
+  not check_tags(a = a, b = b)
+  check_pick(s = a, x = 10, y = 20) == 20
+}

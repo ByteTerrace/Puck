@@ -1,0 +1,22 @@
+module BlockLeak2
+
+fn apply(x: secret u64, do: fn(a: secret u64) -> u64) -> u64 {
+  return do(a = x)
+}
+
+export fn branch_in_block(k: secret u64) -> u64 {
+  return apply(x = k, do = (a) {
+    var r: u64 = 2
+    if a == 0 { r = 1 }  // says SEC01
+    r
+  })
+}
+
+export fn capture_secret(k: secret u64) -> u64 {
+  var out: u64 = 0
+  let _ = apply(x = 0, do = (a) {
+    if k == 0 { out = 1 } else { out = 2 }  // says SEC01
+    0
+  })
+  return out
+}

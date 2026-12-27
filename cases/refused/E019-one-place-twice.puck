@@ -1,0 +1,128 @@
+// A call that hands over one place twice, or a struct and a part of it: what the function puts there by one name it
+// reads, gives and gives back by the other one.
+module OnePlaceTwice
+import Arenas
+
+struct Pair { x: [u8] y: [u8] }
+struct Desk { a: Arenas.Arena b: Arenas.Arena p: Pair all: &[Pair] }
+
+fn took(of: &Arenas.Arena, n: u8) -> [u8] {
+  let own = room([u8; 4], &of.source) else { return "" }
+  own[0] = n
+  return own
+}
+fn turned(p: &Pair) { p = Pair(x = p.y, y = p.x) }
+
+fn part(d: &Desk, s: &Pair, c: bool) -> [u8] {
+  if c { d.p.x = took(of = &d.a, n = 1) }
+  return s.x
+}
+export fn a_part_beside_its_whole(d: &Desk, c: bool) -> u8 {
+  d.p = Pair(x = "", y = "")
+  let v = part(d = &d, s = &d.p, c = c)
+  d.a.reset(0)
+  return v[0] else 0  // says E019 "memory released by `d.a.reset(0)`"
+}
+
+fn turns(d: &Desk, s: &Pair) -> [u8] {
+  turned(p = &d.p)
+  return s.y
+}
+export fn turned_by_one(d: &Desk) -> u8 {
+  d.p = Pair(x = took(of = &d.a, n = 1), y = "")
+  let v = turns(d = &d, s = &d.p)
+  d.a.reset(0)
+  return v[0] else 0  // says E019 "memory released by `d.a.reset(0)`"
+}
+
+fn puts(d: &Desk, s: &Pair) {
+  turned(p = &d.p)
+  s.x = took(of = &d.a, n = 1)
+  d.a.reset(0)
+}
+export fn put_by_the_part(d: &Desk) -> u8 {
+  puts(d = &d, s = &d.p)
+  return d.p.x[0] else 0  // says E019 "memory released by `puts(d = &d, s = &d.p)`"
+}
+
+fn reads(d: &Desk, s: &Pair) -> u8 {
+  s = Pair(x = "", y = "")
+  d.p.x = took(of = &d.a, n = 1)
+  d.a.reset(0)
+  return s.x[0] else 0
+}
+export fn read_in_the_call(d: &Desk) -> u8 {
+  return reads(d = &d, s = &d.p)  // says E019 "`reads` reads through `s` after `reads(d = &d, s = &d.p)`"
+}
+
+fn empties(p: &Pair, q: &Pair, a: &Arenas.Arena) -> [u8] {
+  p.x = ""
+  q.x = took(of = &a, n = 1)
+  return p.x
+}
+export fn one_struct_twice(d: &Desk) -> u8 {
+  let v = empties(p = &d.p, q = &d.p, a = &d.a)
+  d.a.reset(0)
+  return v[0] else 0  // says E019 "memory released by `d.a.reset(0)`"
+}
+
+fn in_turns(d: &Desk, s: &Pair, c: bool) -> [u8] {
+  for k in 0..3 { if c { s.y = took(of = &d.a, n = 1) } else { if k == 0 { d.p.y = "" } } }
+  return d.p.y
+}
+export fn put_in_a_loop(d: &Desk, c: bool) -> u8 {
+  let v = in_turns(d = &d, s = &d.p, c = c)
+  d.a.reset(0)
+  return v[0] else 0  // says E019 "memory released by `d.a.reset(0)`"
+}
+
+fn deepest(p: &Pair, q: &Pair, a: &Arenas.Arena) -> [u8] {
+  p.x = took(of = &a, n = 1)
+  return q.x
+}
+fn middle(d: &Desk, q: &Pair) -> [u8] { return deepest(p = &d.p, q = &q, a = &d.a) }
+fn top(d: &Desk, e: &Desk) -> [u8] { return middle(d = &d, q = &e.p) }
+export fn three_calls_deep(d: &Desk) -> u8 {
+  d.p = Pair(x = "", y = "")
+  let v = top(d = &d, e = &d)
+  d.a.reset(0)
+  return v[0] else 0  // says E019 "memory released by `d.a.reset(0)`"
+}
+
+// Three names for one struct.
+fn passes(p: &Pair, q: &Pair, r: &Pair, a: &Arenas.Arena) -> [u8] {
+  p.x = took(of = &a, n = 1)
+  q.y = r.x
+  return p.y
+}
+export fn one_struct_three_times(d: &Desk) -> u8 {
+  d.p = Pair(x = "", y = "")
+  let v = passes(p = &d.p, q = &d.p, r = &d.p, a = &d.a)
+  d.a.reset(0)
+  return v[0] else 0  // says E019 "memory released by `d.a.reset(0)`"
+}
+
+// The rows that a view in the struct shows, beside it.
+fn rows(d: &Desk, v: &[Pair]) -> [u8] {
+  if let one = &d.all[0] { one.x = took(of = &d.b, n = 1) }
+  let one = v[0] else { return "" }
+  return one.x
+}
+fn row(d: &Desk, v: &Pair) -> [u8] {
+  if let one = &d.all[0] { one.x = took(of = &d.b, n = 1) }
+  return v.x
+}
+export fn a_view_beside_it(d: &Desk) -> u8 {
+  let v = rows(d = &d, v = d.all)
+  d.b.reset(0)
+  return v[0] else 0  // says E019 "memory released by `d.b.reset(0)`"
+}
+export fn a_row_beside_it(d: &Desk) -> u8 {
+  let all = room([Pair; 2], &d.a.source) else { return 0 }
+  all[0] = Pair(x = "", y = "")
+  d.all = all
+  let one = &all[0] else { return 0 }
+  let v = row(d = &d, v = &one)
+  d.b.reset(0)
+  return v[0] else 0  // says E019 "memory released by `d.b.reset(0)`"
+}

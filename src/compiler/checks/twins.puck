@@ -1,0 +1,104 @@
+/// Which two parameters of a function a call hands one place to, or one and a place in it ([Twin]), and whether that
+/// makes a difference: for the function they are two places, so what it puts through one of them and then reads, gives
+/// back or puts on through the other one is not in what it says ([Summaries]).
+///
+/// Where it does ([matters]) [Lifetimes] walks the function once more for that call with the two as one place. In 3,000
+/// calls that hand over such places about fifty do. Who asks goes over the sentences of the function once, and only for
+/// a pair that is left over each two of them.
+module Twins
+import Abodes
+import Modules
+import Summaries
+
+/// That the parameter [param] is the place at [way] in what the parameter [of] leads to, a way as a caller writes it,
+/// or without [is_all] maybe another one.
+export struct Twin { param: u32 = 0 of: u32 = 0 way: u128 = 0 is_all: bool = true }
+
+/// Of each parameter a bit: whether something is put into a place by way of it, whether anything is said of such a
+/// place, and whether that goes on behind a view there.
+export struct Uses { written: u64 = 0 touched: u64 = 0 behind: u64 = 0 }
+
+// A place by way of a parameter, from the start of what that leads to, and whether something is put there.
+struct Touch { param: u32 = 0 way: u128 = 0 is_put: bool = false }
+
+/// What [all] says that is done by way of the parameters.
+export positional fn uses(all: [Modules.Kept]) -> Uses {
+  var made = Uses()
+  for row in all {
+    for is_second in 0..2 {
+      let one = touch(Summaries.said(row), is_second == 1) else { continue }
+      let bit: u64 = 1 << min(one.param, 63)
+      made.touched = made.touched | bit
+      if one.is_put { made.written = made.written | bit }
+      if is_behind(one.way) { made.behind = made.behind | bit }
+    }
+  }
+  return made
+}
+
+positional fn is_behind(way: u128) -> bool {
+  return any(for k in 0..Abodes.steps(way) { Abodes.step(way, k) == Abodes.through })
+}
+
+/// Whether something that [of] says of the parameter [a] can have to do with something that it says of [b].
+export positional fn may_matter(of: Uses, a: u32, b: u32) -> bool {
+  let one: u64 = 1 << min(a, 63)
+  let other: u64 = 1 << min(b, 63)
+  return (of.written & one != 0 and of.touched & other != 0) or (of.written & other != 0 and of.touched & one != 0)
+}
+
+/// Whether [all] says that something is put by way of one of the parameters into a place of which it says something by
+/// way of the other one too, where [twin] holds.
+export positional fn matters(all: [Modules.Kept], twin: Twin) -> bool {
+  for row in all {
+    for is_second in 0..2 {
+      let one = touch(Summaries.said(row), is_second == 1) else { continue }
+      if one.param != twin.param { continue }
+      let way = Abodes.joined(twin.way, one.way)
+      if any(for other in all { meets(other, twin.of, way, one.is_put) }) { return true }
+    }
+  }
+  return false
+}
+
+// Whether [row] says something of a place by way of the parameter [param] that may be along [way], and one of the two is
+// put there.
+positional fn meets(row: Modules.Kept, param: u32, way: u128, is_put: bool) -> bool {
+  for is_second in 0..2 {
+    let one = touch(Summaries.said(row), is_second == 1) else { continue }
+    if one.param == param and (is_put or one.is_put) and Abodes.along(one.way, way) != .apart { return true }
+  }
+  return false
+}
+
+// The place whose content the first entry of [of], or with [is_second] the second one, speaks of, if it does of one.
+positional fn touch(of: Summaries.Said, is_second: bool) -> Touch? {
+  let verb = Summaries.verb(of.what)
+  let is_put = verb == u32(Summaries.Verb.puts) and not is_second
+  let is_told = verb == u32(Summaries.Verb.puts)
+      or verb == u32(Summaries.Verb.reads)
+      or verb == u32(Summaries.Verb.late)
+      or verb == u32(Summaries.Verb.after)
+      or verb == u32(Summaries.Verb.moves)
+      or verb == u32(Summaries.Verb.gives)
+      or verb == u32(Summaries.Verb.takes)
+  if not is_told { return none }
+  let one = if is_second then of.by else of.what
+  if one.rest & Summaries.outside != 0 or (is_put and one.rest & Summaries.result != 0) { return none }
+  // What is put goes to the place itself. All else speaks of what lies there, one view further.
+  let far = if is_put then Summaries.shown else Summaries.deep
+  if not is_put and one.rest & Summaries.shown == 0 { return none }
+  let way = if one.rest & far == 0 then one.outer
+      else Abodes.joined(Abodes.pushed(one.outer, Abodes.through), u128(Summaries.inner(one)))
+  return Touch(param = Summaries.param(one), way = way, is_put = is_put)
+}
+
+example {
+  let put = Summaries.Said(what = Summaries.as_said(Summaries.Entry(outer = 0x10002), .puts))
+  let same = Summaries.Said(what = Summaries.as_said(Summaries.Entry(outer = 1, rest = 1 | Summaries.shown), .late))
+  let rows = stack([Summaries.row_of(put), Summaries.row_of(same)])
+  may_matter(uses(rows), 0, 1)
+      and not may_matter(uses(rows), 0, 2)
+      and matters(rows, Twin(param = 1, of = 0, way = 2))
+      and not matters(rows, Twin(param = 1, of = 0, way = 3))
+}

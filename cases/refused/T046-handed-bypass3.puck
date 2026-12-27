@@ -1,0 +1,65 @@
+module HandedBypass3
+
+// 1. Passing a function that returns secret u64 where fn() -> u64 is expected (NO reveal anywhere!)
+fn run_get(do: fn() -> u64) -> u64 {
+  return do()
+}
+
+fn secret_src(k: secret u64) -> secret u64 { return k }
+
+// 2. Passing a public function `bad(a: u64)` where `fn(a: secret u64)` is expected!
+fn run_void(x: secret u64, do: fn(a: secret u64)) {
+  do(a = x)
+}
+
+fn bad_real(a: u64) {
+  // Make sure LLVM/backend cannot DCE: do a loop with an external/side effect? No, pure functions get DCE'd if result unused!
+  // Wait: what if `run_ref` passes `&state` or `&out`? No, T045 forbids `&[u64]` in behaviour params.
+  // What about a `fn(a: secret u64) -> u64` where `bad(a: u64) -> u64` DOES branch/div/table and returns a u64?!
+  let _ = a
+}
+
+fn run_val(x: secret u64, do: fn(a: secret u64) -> u64) -> u64 {
+  return do(a = x)
+}
+
+fn bad_val(a: u64) -> u64 {
+  let table = stack([u8; 256])
+  for i in 0..256 { table[i] = wrap(u8(i ^ 0x5A)) }
+  if a == 0 { return 1 }
+  return u64(table[a & 255]) + (1000 / (a | 1))
+}
+
+export fn leak_val(k: secret u64) -> u64 {
+  return run_val(x = k, do = bad_val)  // says T046
+}
+
+// 3. What if run_val takes `do: fn(a: u64) -> u64`? No, run_val takes `secret u64`.
+// What if `gives_secret` returns `secret u64` to `fn() -> u64`?
+fn give_secret_const() -> secret u64 {
+  let x: secret u64 = 7
+  return x
+}
+
+export fn leak_return() -> u64 {
+  return run_get(do = give_secret_const)  // says T046
+}
+
+// 4. What if a function taking `do: fn(x: T) -> u64 where T in any` is called with `k: secret u64`?!
+fn apply_open(x: T, do: fn(a: T) -> u64) -> u64 where T in any {
+  return do(a = x)
+}
+
+export fn leak_open_handed(k: secret u64) -> u64 {
+  return apply_open(x = k, do = bad_val)  // says T046
+}
+
+export fn leak_open_block(k: secret u64) -> u64 {
+  return apply_open(x = k, do = (a) {
+    let table = stack([u8; 256])
+    for i in 0..256 { table[i] = wrap(u8(i ^ 0x5A)) }
+    var r: u64 = 1
+    if a != 0 { r = u64(table[a & 255]) + (1000 / (a | 1)) }
+    r
+  })
+}

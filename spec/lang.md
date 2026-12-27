@@ -206,7 +206,7 @@ A range has two inclusive ends and may exclude zero. Vectors share one range acr
 | `if c then a else b` | union of branch ranges under each condition |
 | conversion, `floor`, `round`, `raw` | converted endpoints |
 | `wrap`, `sat` | unchanged if in range; else type range (`wrap`) or clamped ends (`sat`) |
-| `x * x` | nonnegative for identical [stable expressions](../src/compiler/checker/expressions.puck), including casts of tracked reads, and fixed-point polynomials |
+| `x * x` | nonnegative for identical stable expressions, including casts of tracked reads, and fixed-point polynomials |
 | `a + (b - a) * t` (fixed, `a` name, `t` in `0..=1`) | union of ranges of `a` and `b` |
 
 Other expressions take their type's range.
@@ -253,7 +253,7 @@ A count of which each step [only takes away](../cases/counts-that-only-fall.puck
 `sat(j -= 1)`, and by `wrap(j -= 1)` where that is proved not to come round. One that only rises stays at least there.
 
 **Polynomials.** For repeated fixed-point names the checker intersects
-intervals with Bernstein bounds. The [limits](../src/compiler/checker/formulas.puck) are 16 names, degree 15 per
+intervals with Bernstein bounds. The limits are 16 names, degree 15 per
 name and 1,024 coefficients (multiply each name's degree plus one). Sums, differences, negations,
 products and constant divisions expand. Other subexpressions become
 variables, shared for identical pure parts without branches or calls.
@@ -290,7 +290,7 @@ Functions cannot read state fields or inputs by name and may reuse those names; 
 - Compound assignments evaluate the destination once, read it, then evaluate
   the right side. `+=`, `-=`, `*=`, `/=`, `wrap(x += e)` and `sat(x += e)` are statements.
 - Name arguments and struct members in declaration order (`T033`).
-  Evaluation follows written order. The [checker](../src/compiler/checker/orders.puck)
+  Evaluation follows written order. The checker
   permits some calls out of order when reordering could change the result,
   as in `Part(was = r.names(), key = r.string())`. If the checker refuses the
   call, bind the arguments that must run first.
@@ -644,7 +644,7 @@ let low = Views.partition_point(items = keys, before = (it) { it < key })
 - Only results may be `T?` in `any`/`zeroed` functions (structs may hold `T?`, unreadable generically).
 - Multiple open parameters such as `where K in any, V in any` resolve independently.
   Only [facts](#facts) may accompany them. The body is checked once.
-  A property uses `T = u32`. Equal [memory shapes](../src/compiler/closed.puck)
+  A property uses `T = u32`. Equal memory shapes
   share one version, including in shaders.
 - Generic structs work as ordinary state, save and export types, as in
   `orders: Queues.Queue(Order, 8)` from [Queues](../src/std/collections/queues.puck).
@@ -694,8 +694,8 @@ state { orders: Queue(Order, 32) }
 - An array whose length is left open is written one element at a time (`T049`): no copy, no fill and no constructor.
   `==` compares two of them as it does any others. A `u32 in 0..N?` is a result or a member, and code that leaves `N`
   open keeps a `u32?` in its place (`T049`).
-- A property stands for `N = 100`, or the nearest number that is allowed. Each number has [code of its
-  own](../src/compiler/closed.puck).
+- A property stands for `N = 100`, or the nearest number that is allowed. Each number has code of its
+  own.
 
 **Bits that are used.** A member of a struct can say how many bits of an array of unsigned whole numbers it uses, from the
 lowest one of the first element on:
@@ -993,7 +993,7 @@ example {
   written, so the two can overlap.
 
 A loop over a block does the rest: `for i in 0..32 { out[i] = classes[block[i] >> 4] }`. Loops of whole blocks, with turns
-that [do not depend on each other](../src/compiler/apart.puck), run in [lanes](pir.md#310-byte-loops). They
+that do not depend on each other, run in [lanes](pir.md#310-byte-loops). They
 [also](../cases/block-loops.puck) read the bytes before, as `text[i - 1]` beside `text[i]`, hold sums with `sat`, and add two
 neighbouring bytes that each count so often, as `d[2 * i] * 10 + d[2 * i + 1]` does.
 
@@ -1075,7 +1075,7 @@ const largest: u32 = {
 - Text constants and table fields such as `text: [u8]` give views.
   `keywords[i].text == w` compares lengths and bytes. Both views need the
   same element type without padding, floats or nested views (`T011`).
-  Unequal fixed lengths give `R011`. The compiler [may call](../src/compiler/checker/alike.puck)
+  Unequal fixed lengths give `R011`. The compiler may call
   `Views.equal` from std for this, so that module has to be among its inputs even without an import.
 - A constant row can hold a list of numbers or payload-free enums.
   In `Recipe(name = "bread", needs = [.flour, .water])`, `needs: [Item]`
@@ -1083,7 +1083,7 @@ const largest: u32 = {
   constant](../cases/rows-of-each-number.puck), as in `const all: [[i8]; 2] = [a, b]`.
 - Constants can call local simulation functions and imports with
   [traveling bodies](plan.md#1-products-and-their-keys), passing tables as
-  views or blocks. The [limit](../src/compiler/checker/workings.puck) is 4,194,304 steps per call.
+  views or blocks. The limit is 4,194,304 steps per call.
 
 Shader functions run lane-wise: `sqrt` (0 below 0), `fract`, `smoothstep(from, to, x)`, `pow(x, y)` (`x >= 0`), `exp`, `sin_turns`, `cos_turns`, `angle_turns` (device rounding, angles in turns), and `sat(floor(x))` and `sat(round(x))`, which give `i32` or `u32`.
 A floating-point overload immediately follows its fixed-point function with identical names and `float32` replacing fixed-point types.
@@ -1633,7 +1633,7 @@ modules, including node code. Host calls, libraries, cells, unbounded loops
 and optional CPU instructions are unavailable (`X002`).
 
 A property accepts whole and fixed-point numbers, vectors, booleans, enums, structs, optionals,
-read-only views and [populations](#populations). The [generator](../src/compiler/tried.puck)
+read-only views and [populations](#populations). The generator
 makes the same inputs on every machine:
 
 - Where there are at most 400 inputs, it tries each of them, whatever their types are and however
@@ -1654,7 +1654,7 @@ made, the block fails (`X004`), except where all that there are were tried.
 Steps of the interpreter say what is quick, so coverage does not
 hang on the speed of the machine. Where these run out, the machine code goes on alone, and for a
 block without any `check` says after how many inputs it stopped.
-[Machine trials](../src/compiler/trial_code.puck) run
+Machine trials run
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
 
@@ -1668,7 +1668,7 @@ block makes with `stack` lies among others in its frame, where nobody sees an ac
 A `property` whose parameters have numbers of a `secret` type says what its functions may not tell. For its first
 four inputs the machine code runs twice more, one instruction at a time: with the input, and with the same input but
 for its secrets, which are drawn anew, then all the same number, all the least and all the greatest of their type.
-The [two runs](../src/compiler/two_runs.puck) must take the same instructions, reach memory at the same addresses,
+The two runs must take the same instructions, reach memory at the same addresses,
 and give each instruction whose time depends on its operands the same ones, up to 20,000 instructions. A difference
 fails the block (`X004`) with both inputs and the instruction, and is a fault of `puckc`, whose checks accepted the
 code. What `reveal` gives is public: behind one that gives the two runs different numbers, or a view, nothing is
@@ -1726,15 +1726,15 @@ a helper (`X011`).
 
 #### What the arrow changes
 
-The compiler [uses](../src/compiler/swaps.puck) a line with `=>` where a call in
+The compiler uses a line with `=>` where a call in
 any module is its left side, in a program and in a world: `gcd(a = y, b = 0)`
 becomes `y`.
 
 A line that is wrong for one input in 2^64 would change a program there, and drawn
-values do not show it. So a line with `=>` has to [hold for every
-input](../src/compiler/settled.puck). There are three answers:
+values do not show it. So a line with `=>` has to hold for every
+input. There are three answers:
 
-- It holds. The compiler [proves](../src/compiler/proofs.puck) it: both sides become the
+- It holds. The compiler proves it: both sides become the
   same code when it simplifies them, or [no input](../src/compiler/bit_proofs.puck) can
   give them different bits. Or the parameters have at most 65536 values together, such
   as one `u16` or two `u8`, and the interpreter tries them all within 2^25 steps. Of a
@@ -1758,7 +1758,7 @@ identity(x: T, to: T in 1..) {
 ```
 
 A line that is so can still make code worse. So the compiler
-[weighs](../src/compiler/weighed.puck) both sides with its price model: as code of their
+weighs both sides with its price model: as code of their
 own for the baseline target, for each version of the function, over up to 400 inputs that
 meet what stands behind `when`. The right side is refused (`X011`) if it is worse than the
 left one by more than a quarter in one of three things: the usual time, the longest time,
@@ -1891,7 +1891,7 @@ conversions such as `i64(x)`, on its left side `raw`, and these words:
 
 A rule means every type that its left side and `when` leave. It is right if it holds for all of
 these, and one that holds for some only has to ask for them. `puckc proofs '<rule>'` asks the
-[prover](../src/compiler/rule_domains.puck) about each: it names the types that the rule is proved for, those
+prover about each: it names the types that the rule is proved for, those
 that it is wrong for, with numbers that show it, and those without a proof, which says nothing of
 whether the rule holds there. Where a condition would leave just the proved ones it says which.
 `puckc proofs` does that for the rules of the compiler.
@@ -1899,7 +1899,7 @@ whether the rule holds there. Where a condition would leave just the proved ones
 ##### Each rule goes down
 
 Rules feed one another: `x % a` becomes `x - x / a * a`, and `x / a` in that a shift. So the right
-side of each has to be [lower](../src/compiler/checker/rule_order.puck) than the left one in an order that is the
+side of each has to be lower than the left one in an order that is the
 same for all (`X012`). Then any rules together come to an end, in whatever order they are used, and
 nobody has to know those of another module. From the heaviest to the lightest there are:
 
@@ -1920,7 +1920,7 @@ and without a sign, and `when` has to say so: `x % a => x % -a when a < 0`, or `
 `b` in the place of `a`. Of truth values `&`, `|` and `^` are as heavy as `and`. A rule for any type has to
 go down for those too.
 
-As a guard [the pass](../src/compiler/values.puck) uses at most 100 rules one after another from one operation on.
+As a guard the pass uses at most 100 rules one after another from one operation on.
 Where another one could be used, no code is made (`RUL01`): what it is would hang on that number.
 The refusal names the function, the place, the expression that it began with, and the last rules.
 

@@ -4,7 +4,7 @@ The OS loads the launcher and the host. The host maps [PKM images](image.md).
 
 ## 1. The image
 
-The [ELF](../src/compiler/elf.puck) and [PE](../src/compiler/pe.puck)
+The ELF and PE
 writers take the same [image](../src/compiler/executables.puck).
 Map code RX, constants R and zeroed data RW. Entry is a byte offset in code.
 The code of a function ends with the tables of its [jumps](pir.md#312-one-of-many-ways), at a multiple of 4 behind up to

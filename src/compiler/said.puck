@@ -173,8 +173,8 @@ export positional fn tell(b: &Book, code: Code, start: u32, end: u32, say: [u8],
   b.more(start, end, say)
 }
 
-/// Has the mistake that was told last be a remark, for a code that stands for a mistake elsewhere: `T032` is one for
-/// a `T?` that is used unopened, and a remark for an `else` that nothing needs.
+/// Has the mistake that was told last be a remark, for a code that stands for a mistake elsewhere: `T032` is one for a
+/// `T?` that is used unopened, and a remark for an `else` that nothing needs.
 export positional fn soften(b: &Book) {
   let mistakes = b.mistakes.used()
   if b.told and length(mistakes) != 0 { mistakes[length(mistakes) - 1].is_softened = true }
@@ -464,72 +464,72 @@ export positional fn name_of(code: Code) -> [u8] { return code_names[u8(code)] }
 // The rule that each code stands for, in a sentence. `puckc explain` says it, and shows a program that breaks it and one
 // that does not, which lie in `explain`. A code with several cases has a line for each, with its name in front.
 const rules: [[u8]; Code] = [
-  A001 = "A variable is read on a path where nothing has been assigned to it yet.",
-  A002 = "A `migrate` block assigns each state field without arrays at most once, and names only fields that exist.",
-  A003 = "A state field, flag, or array element needs a default value when no default can be inferred.",
-  A004 = "A default must be a value the type can take: zero or a list of elements for an array, and a constant elsewhere.",
-  A005 = "`break` and `continue` are allowed only inside a loop.",
-  A006 = "A statement after `return`, `break` or `continue` on every path can never run.",
-  A007 = "A function with a return type must return a value on every path, and a graphics stage must return its output.",
-  A008 = "A binding requires a type or an initial value.",
+  A001 = "Assign a variable on every path that leads to a read.",
+  A002 = "A `migrate` block can assign each existing state field without arrays at most once.",
+  A003 = "Supply a default for a state field, flag or array element if its type provides none.",
+  A004 = "Use zero or a list of elements for an array default and a constant of the declared type elsewhere.",
+  A005 = "Use `break` and `continue` only inside a loop.",
+  A006 = "A statement cannot run if every path to it ends in `return`, `break` or `continue`.",
+  A007 = "Return a result on every path through a function with a result type or a graphics stage.",
+  A008 = "Give each binding a type or an initial value.",
   A010 = """
   variant: A `match` over an enum has an arm for every variant, or an `else` for the rest.
   number: A `match` over a number has an arm for every number that can come there, or an `else` for the rest.
   """,
-  A011 = "The `else` block of a fallible binding must exit on every path with `return`, `break`, or `continue`.",
+  A011 = "Every path through a binding's `else` block must exit with `return`, `break` or `continue`.",
   A012 = """
   idle: An `else` in a `match` takes something: a variant or a number that no arm names and that can come there.
   last: An `else` is the last arm of a `match`.
   """,
-  A013 = "A local that a script reads after a `wait` is saved until then, so it declares its type, as a state field does.",
-  A014 = "No two arms of a `match` take the same number.",
-  A015 = "A number that an arm of a `match` names can come there, by the range of the value.",
-  BUD01 = "What a world needs of the memory of the processor fits the `cpu` of its `budget`.",
-  BUD02 = "What a world needs of the memory of the card fits the `gpu` of its `budget`.",
-  BUD07 = "The calls of a world take no more stack than any processor has for it.",
-  D001 = "A `///` comment documents only a module, an export, an interface or a member; anywhere else, write `//`.",
-  D002 = "A link in a comment, `[name]` or `[Module.name]`, leads to a declaration; what only shows code stands in backticks.",
-  D003 = "A code name in a `///` comment is a link, or stands in backticks.",
-  E001 = "Floating-point numbers stay out of simulation, `property` and `example`; they belong to shaders, and a shader built-in to a pass.",
-  E002 = "Simulation (`tick`, `begin` and `migrate`) runs no node code: no raw memory, host or foreign calls.",
-  E003 = "A shader runs only what the GPU subset allows: shader arithmetic, small tables and no node code.",
-  E004 = "A function that calls itself, directly or through others, states how deep: `depth N`, or a formula that each call is proved to make smaller.",
-  E005 = "Shaders read state only through `shown`, and random draws (`next_random` or `random_at`) are allowed only in `begin` and `tick`.",
-  E006 = "`corner` returns a triangle's vertices inside a vertex shader and is disallowed elsewhere.",
-  E007 = "`shown` reads a state field, a member or a proved index of one, or the difference of two fixed-point fields, as the frame saw it.",
-  E008 = "A foreign callback, a function with a body under `foreign`, takes a fixed convention such as `win64` or `sysv`, never `c`.",
-  E009 = "Fixed calling conventions and `host.sym` reach the operating system, so they need an entry point, a native library or a platform implementation.",
-  E010 = "A module that implements an interface keeps each function within the effects the interface allows: a `pure` function runs no node code.",
-  E011 = "A view of a stack buffer cannot outlive the function that made it.",
-  E012 = "Raw memory, addresses and foreign calls belong to `raw` modules.",
-  E013 = "`discard` skips a pixel and is allowed only inside a `fragment` stage.",
-  E014 = "While a reference into an optional payload is held, nothing writes the place it came from.",
-  E015 = "Only a script can wait. A function, `begin` and `tick` end within the tick in which they began.",
-  E016 = "A script that starts or stops itself would lose that at its next `wait`, so it is refused, also through a function. The script of a population's member can start itself for another member.",
-  E017 = "The limits of a recursive function are a depth in `1..=65536` and a `bound` on all calls, which can be left out where the depth allows at most 4294967295. Functions that call each other state the same.",
-  E018 = "A script runs only after `begin`, `tick`, another script or a function of its module starts it.",
+  A013 = "Declare the type of each local a script saves across a `wait`.",
+  A014 = "Each number can belong to only one `match` arm.",
+  A015 = "Each number in a `match` arm must be in the range of the value being matched.",
+  BUD01 = "A world's CPU memory must fit the `cpu` limit in its `budget`.",
+  BUD02 = "A world's GPU memory must fit the `gpu` limit in its `budget`.",
+  BUD07 = "A world's calls must fit the stack on every supported processor.",
+  D001 = "Use `///` for a module, export, interface or member and `//` for other comments.",
+  D002 = "Link to a declaration with `[name]` or `[Module.name]` and put code samples in backticks.",
+  D003 = "In a `///` comment, link each code name or put it in backticks.",
+  E001 = "Keep floats out of simulation, `property` and `example`, and use shader built-ins only in passes.",
+  E002 = "Simulation code cannot access raw memory or call host or foreign functions.",
+  E003 = "Shaders support a limited set of operations and small tables and cannot run node code.",
+  E004 = "Each recursive cycle needs a fixed `depth` or a formula that decreases on every recursive call.",
+  E005 = "Shaders read state through snapshots, and only `begin`, `tick` and scripts can draw random numbers.",
+  E006 = "Only a vertex shader can use `corner` to select a triangle vertex.",
+  E007 = "`shown` reads state fields, members, elements with checked indices or differences of fixed-point fields.",
+  E008 = "A `foreign` callback needs a fixed calling convention such as `win64` or `sysv`.",
+  E009 = "Fixed conventions and `host.sym` require an entry point, native library or platform implementation.",
+  E010 = "Each function must stay within the effects its interface allows, so `pure` functions cannot run node code.",
+  E011 = "A view cannot outlive the stack buffer it refers to.",
+  E012 = "Only `raw` modules can use raw memory, addresses and foreign calls.",
+  E013 = "Only a `fragment` stage can use `discard` to skip a pixel.",
+  E014 = "A write to an optional value or enum can invalidate a reference to its payload.",
+  E015 = "Only scripts can `wait` across ticks.",
+  E016 = "A script cannot start or stop itself, even indirectly, but can start a script on another member.",
+  E017 = "Mutual recursion shares limits of `depth` in `1..=65536` and `bound` if calls may exceed 4294967295.",
+  E018 = "Start a script from `begin`, `tick`, another script or a function in the same module.",
   E019 = """
   given: A view is not used after the memory that it shows was given back, by the function itself or by one that it calls, or after a loop made its `stack` buffer again.
   shrunk: Behind `room` with an old view only the new view is used, from any source, unless the new count is proved to be no smaller.
   """,
-  E020 = "A `cell` has 64 bytes, and another one lies behind it, so what is read or written there ends within them.",
-  F001 = "A name after `from` is an earlier name of this one, so no other field, variant or instance may still use it.",
-  F002 = "A retired name stays reserved, so it cannot name anything that is still in use.",
-  F003 = "A state field's name is at most 64 characters, as its layout records it.",
-  F005 = "A `migrate` block reads one earlier layout, so the worlds it migrates run one layout of its module.",
-  L001 = "A character that the language does not use stands outside a string or comment.",
-  L002 = "A numeric suffix must name a full numeric type (such as `0.5fixed64`), and character literals take no suffix.",
-  L003 = "A string, character literal, or multiline string must be closed before its boundary.",
+  E020 = "Reads, writes and views into a `cell` must fit within its 64 bytes.",
+  F001 = "A name in `from` belongs to an earlier field, variant or instance and cannot still be in use.",
+  F002 = "A retired name stays reserved for saved data.",
+  F003 = "State field names can contain at most 64 characters.",
+  F005 = "All worlds in one `migrate` operation must use the same previous layout for the module.",
+  L001 = "This character can appear only in a string or comment.",
+  L002 = "Use a full type suffix on a number, as in `0.5fixed64`, and no suffix on a character literal.",
+  L003 = "Close each string or character literal with its matching delimiter.",
   L004 = "A string escape is one of `\\n`, `\\r`, `\\t`, `\\0`, `\\\"`, `\\\\` or a Unicode scalar such as `\\u{1F41F}`.",
-  L005 = "A direction mark could make the source read differently from how it compiles, so it is written as an escape.",
-  L006 = "Each line of a multiline string starts with at least as many spaces as the line that closes it.",
-  L007 = "Source is UTF-8, so it holds no lone UTF-16 surrogate and no invalid byte.",
-  L008 = "A quote that cannot end the text it stands in needs no escape.",
-  L009 = "A single-quoted character literal must be one ASCII character; put other text in double quotes.",
-  L010 = "A single-quoted character literal must contain exactly one character.",
+  L005 = "Use escapes for direction marks so the displayed text follows the source order.",
+  L006 = "Indent each line of a multiline string at least as far as its closing delimiter.",
+  L007 = "Source files must contain valid UTF-8, which excludes lone UTF-16 surrogates.",
+  L008 = "Escape a quote only if it would end the literal.",
+  L009 = "Use single quotes for one ASCII character and double quotes for other text.",
+  L010 = "A character literal contains exactly one character.",
   L011 = "Control characters in a character literal must use an escape sequence such as `\\t`.",
-  LAY07 = "An instance or an export that took another name says the one that it had with `from`, or what was saved under that is lost.",
-  N001 = "A name is not declared here or built in, and in front of a dot it is no module either.",
+  LAY07 = "Use `from` when renaming an instance or export to preserve its saved identity.",
+  N001 = "Each name must refer to a declaration in scope, a built-in or a module.",
   N002 = """
   import: An owner input already imports its module. Remove the extra `import`.
   name: Choose a distinct name for each field or declaration in a scope.
@@ -537,63 +537,63 @@ const rules: [[u8]; Code] = [
   reserved: Choose a function name other than `tick` or `migrate`.
   arm: Give each variant one match arm.
   """,
-  N003 = "A module has at most one of each block: `state`, `begin`, `tick`, `migrate`, and one of each setting in a world.",
-  N004 = "An imported module is not among the sources given or the standard modules.",
-  N005 = "A calling convention or pass kind is one the language knows, and `foreign puck` names no library.",
-  N006 = "A type, constant or enum value is defined in terms of itself.",
-  N007 = "`old` reads previous state and is allowed only inside a `migrate` block with a field name.",
-  N008 = "Only a function can be called: not a constant, a type or a variable.",
-  N009 = "A function reads state and inputs only through its parameters; `tick`, `begin` and passes read them directly.",
+  N003 = "Each module block and each world setting can appear only once.",
+  N004 = "Include the source of each imported module that the standard library does not provide.",
+  N005 = "Use a supported calling convention or pass type and omit the library name for `foreign puck`.",
+  N006 = "A type, constant or enum value cannot depend on itself, even indirectly.",
+  N007 = "Use `old.field` only in `migrate` to read the previous value of a state field.",
+  N008 = "A call needs a function, block or type that supports construction or conversion.",
+  N009 = "Pass state and inputs to functions as arguments.",
   N010 = """
   member: A type, module or `host` has no member, variant or function by that name.
   function: `x.f(...)` calls a function of the module that declares the type of `x`, and its first parameter takes `x`.
   """,
-  N011 = "A `let`, a parameter or a read-only view `[T]` is not written; write through `var`, `&` or `&[T]`.",
-  N012 = "A graphics pass has a `vertex`, a `fragment` and a `draw`.",
-  N013 = "What modules import or name forms no cycle, and a module neither imports nor names itself.",
-  N014 = "A module that implements an interface exports exactly the interface's functions, in its order.",
-  N015 = "A module implements an interface that is declared among the sources.",
+  N011 = "Use `var` for reassignment and a reference or writable view for changes to shared data.",
+  N012 = "A graphics pass needs one `vertex`, one `fragment` and one `draw`.",
+  N013 = "A module cannot depend on itself, even through other modules.",
+  N014 = "Export exactly the functions in the interface, in declaration order.",
+  N015 = "Include the declaration of each interface the module implements.",
   R001 = """
   sum: An integer or `unit64` result cannot be proved to fit its type.
   name: A `let` or `var` without a type takes no formula of `unit64` that may pass an end of that type. Write the type or `sat` for the end, or `fixed64` for the whole number.
   """,
-  R002 = "A divisor may be zero.",
-  R003 = "A signed division may divide the minimum value by `-1`, whose quotient overflows.",
-  R004 = "A shift count may fall outside `0` to one less than the width of the type.",
-  R005 = "An index into a fixed array may fall outside it.",
-  R006 = "The lower bound of `clamp` may exceed its upper bound.",
-  R007 = "Rounding a fixed-point or floating-point value may exceed the target integer type, and a quotient or a root of `unit64` that type.",
-  R008 = "A stack buffer, array, view, struct, stack frame or draw is larger than its limit.",
-  R009 = "A loop may exceed its `bound`, or a counted loop without one may take more than 4,294,967,295 iterations.",
-  R011 = "A view index, slice end or byte range of `load` or `store` may fall outside the view.",
-  R012 = "A slice may start after it ends.",
-  R013 = "What the checker cannot work out in one piece is written in smaller ones, such as a length that has a name of its own.",
-  R014 = "The argument to `sqrt` may be negative.",
-  R015 = "A value may fall outside a declared range `in a..b`, or a range holds no values.",
-  R016 = "An exact fixed-point formula needs more than 256 bits, or a decimal has more than nine digits after the point.",
-  R017 = "Exact `==` or `!=` with a rounded fixed-point value may compare values between raw steps; round the formula once with a typed `let`.",
-  R018 = "`clamp` with one argument clamps to its destination's range, so it needs a destination with one.",
-  R019 = "Two draws from the same random source at the same index produce identical words; keep draw indices distinct.",
-  R020 = "A call must satisfy what the function's `where` asks, and a `return` what it says of `result`.",
-  R021 = "What a struct's `where` says holds in every value of it: prove it where one is made and at each write to a member.",
-  S001 = "The parser expected one token and found another.",
-  S002 = "A token stands where the grammar has no place for it.",
+  R002 = "A divisor must be nonzero.",
+  R003 = "Dividing the smallest signed value by `-1` overflows its type.",
+  R004 = "A shift count must be at least zero and less than the bit width of the operand.",
+  R005 = "An array index must be at least zero and less than the array length.",
+  R006 = "The lower bound of `clamp` cannot exceed the upper bound.",
+  R007 = "A rounded result must fit its integer type, and a `unit64` quotient or root must fit `unit64`.",
+  R008 = "Buffers, arrays, views, structs, stack frames and draws each have a size limit.",
+  R009 = "A counted loop that can exceed 4294967295 iterations needs an explicit `bound`.",
+  R011 = "Indices, slices and the bytes read by `load` or written by `store` must fit in the view.",
+  R012 = "A slice must start at or before its exclusive end.",
+  R013 = "Split complex expressions into smaller parts and give intermediate results names and types.",
+  R014 = "The argument to `sqrt` must be nonnegative.",
+  R015 = "A declared range must contain at least one value and include every value assigned to it.",
+  R016 = "Exact fixed-point formulas have a 256-bit limit and decimals allow at most nine fractional digits.",
+  R017 = "For exact `==` or `!=`, round the fixed-point expression once in a typed `let` before comparing.",
+  R018 = "With one argument, `clamp` uses the destination's declared range.",
+  R019 = "Use a distinct index for each draw from the same source because an index always repeats the same draw.",
+  R020 = "Arguments must satisfy the function's `where` conditions and each return must satisfy those on `result`.",
+  R021 = "A struct must satisfy its `where` conditions at construction and after each member assignment.",
+  S001 = "This part of the statement needs a different token.",
+  S002 = "This token cannot appear here.",
   S003 = "A keyword cannot name a declaration.",
-  S004 = "A declaration or statement is not one the language has here, or stands outside a module.",
-  S005 = "A `while` loop states its `bound N`; only node code may write `unbounded`.",
+  S004 = "A declaration or statement must appear in a part of the module that allows it.",
+  S005 = "Use `bound` on `while` except in scripts that wait every iteration or node loops marked `unbounded`.",
   S006 = "Types, expressions and statements nest at most 200 levels deep.",
-  S007 = "Logic is written `and`, `or` and `not`.",
-  S008 = "Comparisons do not chain; join them with `and`.",
-  S010 = "Where two readings are possible, such as `a or b and c` or a new line `-x` behind a value, parentheses say which is meant.",
-  T001 = "A value does not match the expected type and no implicit conversion applies.",
-  T002 = "A literal or constant lies outside the range of its type.",
-  T003 = "An integer type takes a whole number, not a fraction.",
-  T004 = "A vector or tuple has the number of lanes or parts that its place expects.",
-  T005 = "`fixed32` is for storage: convert it to `fixed64` to compute with it.",
-  T006 = "An operator or built-in that computes with numbers was given something else.",
-  T007 = "This type has no order, or its values compare only inside `all` or `any`, as vectors do.",
-  T008 = "State is saved and moved between machines, so it holds no address or view.",
-  T009 = "An input is a seat record, an owner module or a number, `bool` or enum, and only the last kind takes a default.",
+  S007 = "Use `and`, `or` and `not` for logical operations.",
+  S008 = "Join separate comparisons with `and`.",
+  S010 = "Use parentheses to group expressions that have two readings, such as `a or b and c`.",
+  T001 = "A value must match the required type or allow an implicit conversion to it.",
+  T002 = "A literal or constant must fit its type.",
+  T003 = "An integer cannot have a fractional part.",
+  T004 = "A vector or tuple must have the required number of lanes or parts.",
+  T005 = "Convert `fixed32` storage values to `fixed64` before doing arithmetic.",
+  T006 = "Arithmetic operators and numeric built-ins need numeric operands.",
+  T007 = "Compare ordered values directly and use `all` or `any` for lane comparisons.",
+  T008 = "Saved state moves between machines, so it cannot contain addresses or views.",
+  T009 = "Only numbers, booleans and enums can have input defaults.",
   T010 = """
   member: A struct has a member, an enum a variant and a flag set a flag; an enum has at most 256 variants.
   positional: A `positional struct` needs a second value, since `S(p)` with one reads the struct at the address `p`.
@@ -607,14 +607,14 @@ const rules: [[u8]; Code] = [
   result: Return one element or fill a caller's buffer.
   copy: Read array elements in place.
   """,
-  T012 = "A foreign call passes only scalar ABI types, and a `foreign puck` function is not variadic.",
-  T014 = "A type name is undeclared or cannot be used as a type here.",
-  T015 = "A constant is a number, a vector, `bool`, an enum, a struct of them or a table of them.",
+  T012 = "Foreign calls use scalar types and `foreign puck` requires a fixed argument count.",
+  T014 = "A type name must refer to a type in scope.",
+  T015 = "Constants can hold numbers, vectors, booleans, enums, structs, tables and function entries.",
   T016 = """
   count: A table or array value has as many elements as its type, written in brackets.
   variant: A constant table by an enum has an element for each variant.
   """,
-  T017 = "A program begins at an `entry` that takes one `ptr`, what the system hands it, and returns a `u32`, the code that it ends with.",
+  T017 = "A program starts at `entry`, which takes a `ptr` from the system and returns a `u32` exit code.",
   T018 = """
   missing: Supply each missing argument in declaration order.
   extra: Remove extra arguments.
@@ -624,27 +624,27 @@ const rules: [[u8]; Code] = [
   table: `look_up` takes a byte from a table of 16. Any other table is read by index.
   pack: `pack` takes two views of one length, 8, 16, 32 or 64, whose elements are whole numbers without a range.
   """,
-  T019 = "`sat` takes one integer operation, `wrap` an integer or `unit64` operation, and `abs` a signed value.",
-  T020 = "Only arrays, views and vectors are indexed or sliced.",
-  T021 = "A struct value names every member without a default, and a world binds each input once.",
+  T019 = "Apply `sat` or `wrap` to a single operation and `abs` to a signed value.",
+  T020 = "Only arrays, views and vectors support indexing or slicing as sequences.",
+  T021 = "Supply each required struct member and bind each world input once.",
   T022 = """
   value: An expression with no value cannot be used where a value is required.
   block: A constant whose value is a block says its type: its last expression gives the value.
   arm: Each arm of a `match` that is a value ends with its value.
   extra: A function says `extra` behind a result that its callers may leave. A `T?` is none of these, since a `none` that nobody asks for would hide what failed.
   """,
-  T024 = "Atomic operations work on `u32` and `u64`, or an enum or flag set backed by either; `atomic_add`, `atomic_and`, `atomic_or` and `atomic_xor` only on the integers. `load_acquire` and `store_release` take `u8` and `u16` too.",
-  T025 = "Each function in an interface implementation must match the interface's parameters and return type.",
-  T026 = "A reference `&T` is to a struct, an array or a view, and is passed, never stored where it could outlive what it names.",
-  T027 = "An enum or flag set is backed by an integer type that can hold its numbers.",
-  T028 = "Each variant or flag has its own number, and an enum without a backing type numbers nothing itself.",
-  T029 = "What a module exports uses only types that it also exports.",
+  T024 = "Atomics use 32- or 64-bit unsigned storage, with 8 and 16 bits also allowed for acquire and release.",
+  T025 = "Match the parameter names, parameter types and result type in the interface.",
+  T026 = "A reference must never outlive the storage it refers to.",
+  T027 = "The integer type of an enum or flag set must hold every declared number.",
+  T028 = "Give each variant or flag a distinct number and declare the integer type for a numbered enum.",
+  T029 = "Export each local type used in an exported declaration.",
   T030 = """
   type: `match` takes an enum or a whole number.
   arm: An arm of a `match` names variants of its enum, or constant whole numbers and ranges of them.
   """,
-  T031 = "`load`, `store` and data take whole numbers without a range, vectors of them and flag sets; not every bit pattern is a `bool`, an enum or a fixed-point number.",
-  T032 = "An optional value `T?` can be `none`, so it must be unwrapped before use; and `else` follows only what can fail.",
+  T031 = "`load`, `store` and data need unrestricted integers, vectors of them or flag sets.",
+  T032 = "Handle `none` before using an optional value and use `else` only after an operation that can fail.",
   T033 = """
   names: Name each unnamed argument.
   order: Pass named arguments in declaration order.
@@ -653,21 +653,21 @@ const rules: [[u8]; Code] = [
   member: Initialize struct members in declaration order.
   table: The list of a constant table by an enum names the variant of each element, so that the order of the variants says nothing; any other list has no names.
   """,
-  T034 = "A `u64x4` operation runs as four lanes or two halves only where each step can be split that way.",
-  T035 = "A range bound applies to integers and fixed-point numbers, and a bound named after a parameter shares its type.",
-  T036 = "`&state` passes a tick's own state to a function, so the module has a `state` block and the call stands alone.",
-  T037 = "Write `.name` when the enum type is known; qualify with the enum name only when it cannot be inferred.",
-  T038 = "An enum without a backing type has no numbers to convert to or from.",
-  T039 = "The type of a decimal, vector, binding or operand cannot be inferred from where it stands; give it one.",
+  T034 = "A `u64x4` operation must support four lanes together or two independent pairs.",
+  T035 = "Ranges apply to integers and fixed-point numbers, and a parameter bound must match the result type.",
+  T036 = "Passing `&state` requires a `state` block and a call in its own statement.",
+  T037 = "Use `.name` when the enum type is known and `Enum.name` when it is unknown.",
+  T038 = "Converting between an enum and an integer requires a numbered enum.",
+  T039 = "Specify the type of a decimal, vector, binding or operand when the context leaves it open.",
   T040 = """
   family: A `where` clause names a known group of types or number of lanes for each type parameter.
   number: A type is written with all that it takes, in the order of its `where`: a type for `T in ...`, and a constant or a number left open for `N in 1..=64`.
   raw: A function that leaves a type or a number open has its code made by each caller, so one of a `raw` module is for `raw` modules. One with a version for each type of a list is exported by no `raw` module.
   """,
-  T041 = "No choice of a generic type or lane count fits every argument and the result together.",
-  T042 = "A module draws from a source either by count, with `next_random`, or by index, with `random_at`; a timeless source only by index.",
-  T043 = "`==` and `!=` compare whole vectors by themselves, so `all` around `==` and `any` around `!=` say nothing more.",
-  T044 = "A block handed to a function ends at its end: it cannot return from the function around it, nor leave the one that runs it.",
+  T041 = "A single choice of type and lane count must work for all arguments and the result.",
+  T042 = "Use either `next_random` or `random_at` per source and only `random_at` for a timeless source.",
+  T043 = "Vector `==` already compares all lanes and `!=` is true if any lane differs.",
+  T044 = "A block passed to a function cannot return from or exit an enclosing function or loop.",
   T045 = """
   block: Behaviour that a function is handed exists while compiling: the function calls it or hands it on, and no variable, member, result or array holds it.
   table: A function stands in a constant table or a constant struct, and nowhere else: state, variables and parameters keep the number of its element, which only a call reads.
@@ -680,39 +680,39 @@ const rules: [[u8]; Code] = [
   sums: A `where` that says facts compares sums of names and numbers; `where T in ...` limits a type.
   never: Comparisons in a `where` that cannot hold together leave a function that nothing can call.
   """,
-  T048 = "A population `[T; ..=N]` lies in the state, by itself or in a struct, and a member is reached by its name, which may lead to nobody.",
-  T049 = "Code that leaves a type open with `where T in any` can move a `T`, keep it, hand it on and compare it with `==`. It knows no member, no order and no size. Where a number is left open, an array with that many elements is written one element at a time.",
-  T050 = "`wrap`, `sat`, `~` and `<<` in the middle of a formula work in the type of their operands, and what they give becomes no wider by itself.",
-  W001 = "A world or node states its tick rate with `rate`.",
-  W002 = "A tick rate must be a positive integer dividing 50,400.",
-  W003 = "Each input binds to a seat or instance of this world, and each seat is bound to something.",
-  W004 = "An instance binds its module's inputs by their names.",
-  W005 = "An instance binds every input of its module that has no default.",
-  W006 = "A world states its `cpu` and `gpu` budget, and a node a size for each of its pools.",
-  W007 = "A budget names known items with sizes in `B`, `KiB`, `MiB` or `GiB`.",
-  W008 = "A world's modules reach the host through the node, so none of them imports native code.",
-  W009 = "A node names its platform with `os windows`, `os linux` or `os web`.",
-  W010 = "A node starts at an `entry` instance whose module exports `run`.",
-  W011 = "A node states how many worlds it holds and how many retiring plans it keeps, each from 1 to 65536.",
-  W012 = "A world that calls an interface instantiates exactly one module that implements it.",
-  SEC01 = "No secret decides what runs: an `if`, `while`, `for` or `match` as a statement asks none, and none ends a loop or a function early.",
-  SEC02 = "No secret says which memory is read or written: an index, the end of a slice and an address are public.",
-  SEC03 = "A secret is worked on only by operations that take the same time for all numbers: not `/` or `%` by a number that is not written out, a shift by a secret count, `sqrt`, `sat(...)`, fixed-point and floating-point numbers, `popcount`, `lzcnt`, `tzcnt`, `deposit`, `extract`, `pack`, `positions`, `crc32`, `hash`, `rank` or a product of vectors.",
-  SEC04 = "A secret stays in places whose type says `secret`: a parameter, a result, a variable and memory. `reveal(...)` is the one way to make it public.",
+  T048 = "A population `[T; ..=N]` holds up to `N` members, and only populations in state can have scripts.",
+  T049 = "With `where T in any`, code can copy and compare values for equality but cannot assume members or order.",
+  T050 = "`wrap`, `sat`, `~` and `<<` use the operand type before any conversion to a wider result.",
+  W001 = "Declare the tick rate of each world or node with `rate`.",
+  W002 = "The tick rate must be a positive integer that divides 50400 evenly.",
+  W003 = "Bind inputs to seats or instances in this world and use every seat.",
+  W004 = "Bind each input by its declared name.",
+  W005 = "Bind each module input that has no default.",
+  W006 = "A world needs `cpu` and `gpu` budgets, and a node needs a size for each pool.",
+  W007 = "Specify each budget item in `B`, `KiB`, `MiB` or `GiB`.",
+  W008 = "World modules reach the host through the node and cannot import native code.",
+  W009 = "Choose a node platform with `os windows`, `os linux` or `os web`.",
+  W010 = "A node's `entry` instance must export `run`.",
+  W011 = "A node's world and retiring plan limits must each be in `1..=65536`.",
+  W012 = "Create an instance of exactly one implementation of each interface the world calls.",
+  SEC01 = "Secrets cannot control branches, loop counts or early exits.",
+  SEC02 = "Addresses, indices and slice bounds must be public because memory access can reveal a secret.",
+  SEC03 = "Operations on secrets must take the same time for every secret value.",
+  SEC04 = "Values derived from a secret stay secret until `reveal` makes them public.",
   SEC05 = """
   type: Only a whole number of up to 128 bits, a vector of such numbers or a truth value is `secret`. Arrays, views and structs are secret by what they hold.
   place: A state, a constant, a shader, a value that may be missing and the payload of an enum hold no secret, a foreign function takes and gives none, and no struct, array or state keeps a view or a reference of secrets.
   """,
-  SEC06 = "A choice by a secret, `if c then a else b` or `c and d`, runs both sides, so each side can run where the other is meant: it writes nothing, calls nothing that does, and cannot fail.",
-  SEC07 = "A function that leaves a type open and decides by `==`, `rank` or `hash` of its values is given no secret for that type.",
-  SEC08 = "`erase` takes a view that can be written, of whole numbers or of structs of them, if zeros are a value of its elements, and `reveal` a whole number of up to 64 bits, a truth value or a view of whole numbers.",
-  SEC09 = "A function that holds a secret calls no function by its address.",
-  W013 = "A world runs no `raw` module, and a node entry runs only the raw modules it allows.",
-  W014 = "An owner input binds an earlier instance of the module it names, never the instance itself or a later one.",
-  W015 = "A world that a port starts with `new` lives for one question, and only that port and the worlds that it starts name it.",
-  W016 = "The functions that a world such as `world dungeon by party` exports take its key, all with one type, and other worlds reach it only with questions. Behind the key `for 300 seconds` says how long one runs on after the last question.",
-  W017 = "`seat gamepads from enter` takes the players of those that ask `enter`, an exported function that answers at once with `bool` or `T?`. It has a place for each asker, and the port that asks has as many places as the seat of its own world.",
-  W018 = "An export called `sound`, `mouse`, `over` or `datagrams` is for the machine that shows the world: the samples of a tick as `[i16x2; N]`, whether the mouse is for the world alone, whether the game is over, and the datagrams that go out as `Datagrams.Batch`.",
+  SEC06 = "Both branches of a secret choice run, so neither may fail or write memory, even through a call.",
+  SEC07 = "A type parameter used for decisions through `==`, `rank` or `hash` cannot take a secret type.",
+  SEC08 = "`erase` needs writable storage and `reveal` takes `bool`, integers up to 64 bits or views of them.",
+  SEC09 = "A function that handles a secret cannot call a function by address.",
+  W013 = "Worlds cannot use `raw` modules, and a node entry can use only the ones it lists in `takes`.",
+  W014 = "Bind an owner input to an earlier instance of the named module.",
+  W015 = "A port that uses `new` starts a world for one question and limits access to that port and its children.",
+  W016 = "Exports of a keyed world take the same key type, and other worlds reach it through questions.",
+  W017 = "A `seat gamepads from enter` function must answer immediately with `bool` or `T?`.",
+  W018 = "`sound`, `mouse`, `over` and `datagrams` must match the output types the host expects.",
   T051 = """
   elements: `bits` behind a member of a struct says how many bits of an array are used, of an array of unsigned whole numbers without a range.
   more: An array has at least as many bits as a member says that it uses, and begins with none past those.
@@ -725,18 +725,18 @@ const rules: [[u8]; Code] = [
   property: Call `property(...)` after its `property` block.
   line: Use one assertion per line or combine conditions with `and`.
   """,
-  X002 = "Examples, `property` and `workload` run alone: no host, no function of a library, no cell and no instruction that a processor may lack.",
-  X003 = "`property` draws numbers, vectors, booleans, enums, structs of them and read-only views of all these; build other values inside it.",
-  X004 = "A `property` or `example` block found a case that does not hold.",
-  X005 = "`stack(State)` in an example runs `begin` only when it reads no owner; give the owner's state and call `begin` yourself.",
-  X007 = "`workload` draws integers, fixed-point numbers, booleans and their vectors; build other values from them.",
-  X008 = "A `workload` block ends by calling the function it follows.",
-  X009 = "A function with more than one `workload` block names each one.",
+  X002 = "Tests run without host or foreign calls, cells or optional processor instructions.",
+  X003 = "A `property` can draw numbers, booleans, enums, vectors, structs and read-only views as inputs.",
+  X004 = "Every case a `property` or `example` tests must satisfy its assertions.",
+  X005 = "If `begin` reads an owner, create both states and call `begin` explicitly in the test.",
+  X007 = "A `workload` draws integers, fixed-point numbers, booleans and vectors of these types.",
+  X008 = "End a `workload` with a call to the function it measures.",
+  X009 = "Give each `workload` a distinct name when a function has several.",
   X010 = """
   draws: A `workload` block that rejects more than half its draws represents too few calls to estimate timing.
   end: A call of a `workload` block that ends with a fault, or takes more than ten million steps, says nothing of the time that one takes which ends well.
   """,
-  X011 = "A line of an `identity` has two sides that speak of the function before it. The right side of `=>` calls fewer functions, repeats no name and can take the place of the left one. That needs a proof by the compiler, or so few inputs that it tries them all, and the right side may not cost clearly more. `via` works out the middle of a round trip `g(f(x))` without its two functions.",
+  X011 = "An `identity` tests the preceding function, and `=>` requires a proven simplification.",
   X012 = """
   module: Only the module `OperatorRules` of the library declares `rules`. A program says what a function gives in an `identity`.
   line: A rule is `left => right when condition`. The left side has all names, both sides are of one type, and behind `when` stand constants and what is known of a value.

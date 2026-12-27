@@ -1,0 +1,15 @@
+module RevealEarly2
+
+export fn leak(k: secret u8, table: [u8; 256]) -> u64 {
+  let buf = stack([secret u8; 16])
+  let shown = reveal(buf)
+  buf[0] = k  // says SEC04
+  if shown[0] == 0 { return 1 }
+  return table[shown[0]] + (1000 / (u64(shown[0]) | 1))
+}
+
+example {
+  let t = stack([u8; 256])
+  t[5] = 10
+  leak(k = 5, table = t) == 210
+}
