@@ -1,7 +1,8 @@
 /// `puckc` on the new compiler as a program: which command is meant, and the words behind it. A command is one row of
 /// [done]; what it does lies in a module of its own. What this program has not goes to the one beside it ([Forwarding]).
-raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts
+raw module Commanding takes Floats, Arenas, Bytes, Files, Memory, Os, Pages, Shell, Boots, Cpu, Faults, Gates, Holders, Installs, Root, Terminal, Types, Clocks, Reserves, ContentStore, DurableFiles, FileAccess, FileErrors, StoreLocks, StorePaths, Commands, Crews, OwnCode, Runs, Saves, Systems, TickEnvs, CodeKeys, Inspecting, Waves, Sourcing, Dividing, Spreading, Versions, Workers, Vetting, Worldmaking, Assembling, Performing, Witnessing, Stores, Derivation, PresentBuffers, Comments, Establishing, Polishing, Checkouts, Making, Printing, Elffile, Pefile, Holdings, MachineNames, Reviewing, Shipping, Examining, Hosting, Trapping, Upholding, Takers, Expectations, Expounding, Codebook, Standing, BuildCaches, Forwarding, Eaching, SharedWords, Usage, SourceFacts, Verdicts, LinkChecks, CacheFiles, Worktrees, Rooting, Seeding, Casing, FileEdits
 import Assembling
+import CacheFiles
 import Checkouts
 import CommandLine
 import Expounding
@@ -10,10 +11,12 @@ import Lists
 import Os
 import Performing
 import Reviewing
+import Seeding
 import Shell
 import Shipping
 import Usage
 import Witnessing
+import Worktrees
 
 entry(start: ptr) -> u32 {
   let missing = Os.lacking()
@@ -33,15 +36,18 @@ fn command(start: ptr) -> u32 {
     return 1
   }
   let all = m.arguments() else { return 2 }
-  let word = (all[0] else Shell.Path()).text
-  // `help` and the commands that only the other program has, which also knows which words are none.
-  if not Forwarding.is_own(word) { return Forwarding.given(&m, all) }
+  let word = (all[0] else Shell.Path(text = CommandLine.verb_help)).text
+  // The commands that only the other program has.
+  if Usage.is_command(word) and not Forwarding.is_own(word) { return Forwarding.given(&m, all) }
   // Both programs take the same words, by one table, so a wrong one is refused here as there.
   if not Usage.accepts(&m, word, all[1..] else []) { return CommandLine.invalid }
-  let lacks = Forwarding.wanting(&m, all)
+  let lacks = Forwarding.wanting(all)
   if lacks != "" { return Forwarding.by_old(&m, word, lacks) }
   let rest = stack(Lists.List(Shell.Path))
   if not Checkouts.put_rest(&m, all, &rest) { return CommandLine.invalid }
+  if m.reports_cache and word != "check" and word != "run" and word != "states" {
+    Shell.warn(m.room.joined(["cache: `", word, "` takes nothing from it and keeps nothing there\n"]))
+  }
   return done(&m, word, rest.used())
 }
 
@@ -53,5 +59,12 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "compose" { return Assembling.compose(&m, rest) }
   if word == "run" { return Performing.run(&m, rest) }
   if word == "states" { return Witnessing.states(&m, rest) }
-  return Expounding.explain(&m, rest)
+  if word == "explain" { return Expounding.explain(&m, rest) }
+  if word == "cache" { return CacheFiles.cache(&m, rest) }
+  if word == "worktree" { return Worktrees.worktree(&m, rest) }
+  if word == "seed" { return Seeding.seed(&m, rest) }
+  let of = (rest[0] else Shell.Path()).text
+  if of != "" and of != "compiler" { return if Usage.say(of) then CommandLine.success else CommandLine.invalid }
+  Usage.all(of != "")
+  return CommandLine.success
 }

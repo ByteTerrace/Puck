@@ -1,0 +1,169 @@
+/// What the train leaves behind it: tracks, flowers, dust and steam. The train never asks for any of it.
+module Trail
+import Cars
+import Convoy
+import Dunes
+import Flat
+import Pcg32
+
+export const blooms_most: u32 = 640
+export const puffs_most: u32 = 320
+export const ruts_most: u32 = 640
+
+export struct Bloom { at: fixed64x2 = (0, 0) high: fixed64 = 0 born: u32 = 0 looks: u32 = 0 }
+export enum Puffs: u32 { none = 0 dust = 1 steam = 2 spark = 3 }
+/// Something that flies on by itself: only its beginning is kept.
+export struct Puff {
+  at: fixed64x3 = (0, 0, 0)
+  way: fixed64x3 in -64..=64 = (0, 0, 0)
+  born: u32 = 0
+  kind: Puffs = .none
+  size: fixed64 in 0..=8 = 0
+}
+/// Where the last axle was. [is_new] says that nothing leads here from the point before.
+export struct Rut { at: fixed64x2 = (0, 0) way: fixed64x2 = (1, 0) is_new: bool = true }
+
+export struct Trail {
+  dice: [Pcg32.Stream; 1]
+  blooms: [Bloom; blooms_most]
+  bloom: u32 in 0..blooms_most = 0
+  last_bloom: fixed64x2 = (0, 0)
+  puffs: [Puff; puffs_most]
+  puff: u32 in 0..puffs_most = 0
+  ruts: [Rut; ruts_most]
+  rut: u32 in 0..ruts_most = 0
+  is_rut_new: bool = true
+}
+
+export fn add_puff(trail: &Trail, ticks: u32, at: fixed64x3, way: fixed64x3, kind: Puffs, size: fixed64) {
+  trail.puffs[trail.puff] = Puff(at = at, way = clamp(way), born = ticks, kind = kind, size = clamp(size))
+  trail.puff = (trail.puff + 1) % puffs_most
+}
+
+/// Fireworks over an arch.
+export positional fn sparkle(trail: &Trail, at: fixed64x3, ticks: u32) {
+  for k in 0..48u32 {
+    let x = Flat.chance(trail.dice[0].next())
+    let y = Flat.chance(trail.dice[0].next())
+    let z = Flat.chance(trail.dice[0].next())
+    add_puff(
+      trail = &trail,
+      ticks = ticks,
+      at = at,
+      way = (x * 11, y * 11, 9 + z * 6),
+      kind = .spark,
+      size = 0.35 + fixed64(k % 4) * 0.1,
+    )
+  }
+}
+
+/// The first garden of the train sows flowers beside its tracks.
+export positional fn garden(trail: &Trail, train: &Convoy.Train, ticks: u32) {
+  for i in 0..train.count {
+    let c = train.order[i]
+    if train.cars[c].kind != .fernery { continue }
+    if Flat.long(train.cars[c].at - trail.last_bloom) < 1.6 { return }
+    trail.last_bloom = train.cars[c].at
+    for k in 0..(if Convoy.how_many(&train, .slosh) > 0 then 4u32 else 2) {
+      let side: fixed64 = if k % 2 == 0 then 1 else -1
+      let word = trail.dice[0].next()
+      let aside = side * (3.7 + abs(Flat.chance(trail.dice[0].next())) * (if k < 2 then 1.2 else 3.4))
+      let at = train.cars[c].at
+          + Flat.right(train.cars[c].way) * aside
+          + train.cars[c].way * Flat.chance(trail.dice[0].next())
+      trail.blooms[trail.bloom] = Bloom(
+        at = at,
+        high = Dunes.floor_at(train.seed, at),
+        born = sat(ticks + (word & 63)),
+        looks = word >> 8,
+      )
+      trail.bloom = (trail.bloom + 1) % blooms_most
+    }
+    return
+  }
+}
+
+/// Dust from the wheels, steam from the cars that are warm, and what a flea lets off.
+export positional fn smoke(trail: &Trail, train: &Convoy.Train, ticks: u32) {
+  // One wheel after the other throws up dust, more of it the faster it goes.
+  for i in 0..train.count {
+    let c = train.order[i]
+    let kind = train.cars[c].kind
+    let speed = train.cars[c].speed
+    let word = trail.dice[0].next()
+    let more = trail.dice[0].next()
+    let k = (word >> 8) % Cars.wheels(kind)
+    let w = train.cars[c].wheels[k]
+    let is_down = w.load > 0.2
+    if is_down and fixed64(word & 255) * 0.13 < abs(speed) - 4 {
+      add_puff(
+        trail = &trail,
+        ticks = ticks,
+        at = (w.at.x, w.at.y, w.stand - 1.3),
+        way = (
+          w.way.x * w.spins * -1.6 + Flat.chance(more),
+          w.way.y * w.spins * -1.6 + Flat.chance(more << 16),
+          1.4 + abs(Flat.chance(word)) * 1.4
+        ),
+        kind = .dust,
+        size = 0.4 + abs(speed) * 0.05 + abs(Flat.chance(more)) * 0.5,
+      )
+    }
+    // The first tyre on the ground after a jump.
+    if w.load > 20 {
+      add_puff(
+        trail = &trail,
+        ticks = ticks,
+        at = (w.at.x, w.at.y, w.stand - 1.3),
+        way = (Flat.chance(more) * 4, Flat.chance(more << 16) * 4, 1.6),
+        kind = .dust,
+        size = 1.8,
+      )
+    }
+    let car = &train.cars[c]
+    let is_warm = kind == .kettle or kind == .bunks or kind == .pipes
+    let puffs = if kind == .pipes then car.lit == 1 else (ticks + c * 7) % (if kind == .kettle then 14 else 40) == 0
+    if is_warm and puffs {
+      let ahead: fixed64 = if kind == .kettle then 3 else if kind == .bunks then -2.6 else fixed64(word % 5) - 2.6
+      let up: fixed64 = if kind == .kettle then 3.6 else if kind == .bunks then 5.5 else 5
+      let at = car.at + car.way * ahead + Flat.right(car.way) * 0.7
+      let goes = car.way * car.speed * (if car.is_turned then -0.6 else 0.6)
+      add_puff(
+        trail = &trail,
+        ticks = ticks,
+        at = (at.x, at.y, car.high + up + car.pitch * ahead),
+        way = (goes.x, goes.y, 2.6),
+        kind = .steam,
+        size = if kind == .pipes then 0.9 else 0.55,
+      )
+    }
+    if car.hop > 4 and kind == .flea {
+      add_puff(
+        trail = &trail,
+        ticks = ticks,
+        at = (car.at.x, car.at.y, car.high),
+        way = (Flat.chance(word) * 5, Flat.chance(more) * 5, -6),
+        kind = .spark,
+        size = 0.6,
+      )
+    }
+  }
+}
+
+/// The last axle leaves the tracks, since all others went through the same.
+export positional fn track(trail: &Trail, train: &Convoy.Train) {
+  let c = Convoy.end_car(&train, train.cars[train.order[0]].speed < 0)
+  let sign: fixed64 = if train.cars[c].is_turned == (train.cars[train.order[0]].speed < 0) then -1 else 1
+  let at = train.cars[c].at - train.cars[c].way * Cars.axle(train.cars[c].kind) * sign
+  let last = trail.ruts[(trail.rut + ruts_most - 1) % ruts_most]
+  let far = Flat.long(at - last.at)
+  if far < 1 { return }
+  let is_new = trail.is_rut_new or far > 4
+  trail.is_rut_new = false
+  trail.ruts[trail.rut] = Rut(
+    at = at,
+    way = if is_new then train.cars[c].way else Flat.unit(at - last.at),
+    is_new = is_new,
+  )
+  trail.rut = (trail.rut + 1) % ruts_most
+}

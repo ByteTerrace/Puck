@@ -315,9 +315,9 @@ positional fn lead(m: &Shell.Shell, path: [u8], digest: [u8]) -> bool {
   return false
 }
 
-// Fills [order] with the plan that runs as [name] by what [asked] says of the folder, and the layouts that it names. A
-// plan of which something is missing is left out, which is said, and then the world begins anew.
-positional fn resume(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [u8], order: &Worldmaking.Order) {
+/// Fills [order] with the plan that runs as [name] by what [asked] says of the folder, and the layouts that it names. A
+/// plan of which something is missing is left out, which is said, and then the world begins anew.
+export positional fn resume(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [u8], order: &Worldmaking.Order) {
   let head = m.read(m.room.joined([asked.out, "/w/", name])) else { return }
   let digest = head[0..64] else { return }
   let layouts = stack(Lists.List(Holdings.Layout))

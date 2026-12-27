@@ -1,0 +1,176 @@
+/// `puckc seed`: `puckc` as programs for Windows and Linux, of which a checkout makes itself.
+///
+/// This compiler makes one of the sources in the checkout, and that one makes the next on one core and with another
+/// number for its tables to hash from. Only a program that comes out byte for byte the same takes the place of those in
+/// `bootstrap/seed`. So the seed makes itself, and neither a hash nor the order of threads decides anything in it.
+raw module Seeding
+import Assembling
+import Checkouts
+import CommandLine
+import Commands
+import Examining
+import Lists
+import Making
+import Os
+import Paths
+import Rooting
+import Shell
+import Systems
+import Texts
+
+const names: [[u8]] = ["/puckc.exe", "/puckc"]
+// The module at which the program begins, and the folders for what it imports, an earlier one first.
+const root: [u8] = "/src/compiler/whole/commanding.puck"
+const folders: [u8] = "src/compiler src/puckc src/host/*"
+// What the linker calls by name, and what the module takes besides its imports.
+const beside: [u8] = "src/puckc/shell.puck src/host/gates.puck src/host/faults.puck src/host/installs.puck src/host/terminal.puck src/host/test-root/root.puck src/host/store/*"
+// What the tables hash from ([Shell.open]), for the first program and for one that is made on one core.
+const hashes: [u64; 2] = [0x9E3779B97F4A7C15, 0x0123456789ABCDEF]
+// What the name of a program begins with that a new one took the place of while it ran ([Shell.write_program]).
+const replaced: [u8] = "old-"
+
+/// Does the command with the words behind its name. `--make` with a folder only writes the programs that this compiler
+/// makes there. Returns the exit code.
+export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let home = Checkouts.home(&m)
+  if home == "" {
+    return Checkouts.refuse(first = "`seed` needs a checkout, whose sources it compiles", second = "", third = "")
+  }
+  if (words[0] else Shell.Path()).text == CommandLine.opt_make.word {
+    return make(&m, home, (words[1] else Shell.Path()).text)
+  }
+  let out = m.room.joined([home, "/out/seed"])
+  if not is_clean(&m, home, out) { return CommandLine.failed }
+  remove_old(&m, out)
+  let first = m.room.joined([out, "/1"])
+  let second = m.room.joined([out, "/2"])
+  let third = m.room.joined([out, "/3"])
+  let made = make(&m, home, first)
+  if made != 0 { return made }
+  let again = make_with(&m, first, second, true)
+  if again != 0 { return again }
+  // The first was made by a compiler of other sources, so only from the second on they have to be the same.
+  var last = first
+  if not is_same(&m, first, second) {
+    let once_more = make_with(&m, second, third, false)
+    if once_more != 0 { return once_more }
+    last = second
+    if not is_same(&m, second, third) {
+      return Checkouts.refuse(
+        first = "the compiler does not make itself again: compare 2 and 3 in `",
+        second = out,
+        third = "`",
+      )
+    }
+  }
+  var is_new = false
+  for name in names {
+    let to = m.room.joined([home, "/bootstrap/seed", name])
+    let from = m.room.joined([last, name])
+    let bytes = m.read(from) else { return Checkouts.cannot(&m, "read", from) }
+    if (m.read(to) else "") == bytes { continue }
+    is_new = true
+    // This program can be the one that gives way. Nobody can take it away until it has ended, so the next `seed` does that.
+    let aside = m.room.joined([out, "/", replaced, m.room.decimal(Os.now_ns()), Shell.suffix])
+    if not m.write_program(to, bytes, aside) { return Checkouts.cannot(&m, "write", to) }
+    Shell.remove(aside)
+  }
+  Shell.say(if is_new then "bootstrap/seed is the compiler of these sources, which makes itself\n"
+      else "bootstrap/seed is right: it makes itself\n")
+  return 0
+}
+
+// Whether Git knows all of the sources as they are: else nobody could say later what the seed was made of.
+positional fn is_clean(m: &Shell.Shell, home: [u8], out: [u8]) -> bool {
+  let program = m.find_program("git")
+  if program == "" {
+    let _ = Checkouts.refuse(first = "no folder of `PATH` has `git", second = Os.suffix, third = "`")
+    return false
+  }
+  let log = m.room.joined([out, "/status.txt"])
+  Shell.make_folders(log)
+  Shell.remove(log)
+  let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
+  if file == 0 { return Checkouts.cannot(&m, "write", log) == 0 }
+  let words = m.room.joined(["-C\0", home, "\0status\0--porcelain\0--\0src\0tools\0"])
+  let code = Os.run_program_into(path = address(m.room.joined([program, "\0"])), arguments = words, to = file)
+      else CommandLine.failed
+  Os.close(file = file)
+  let said = m.read(log) else ""
+  if code == 0 and said == "" { return true }
+  Shell.warn(said)
+  let _ = Checkouts.refuse(first = "`seed` needs a checkout without changes in src and tools", second = "", third = "")
+  return false
+}
+
+// Takes away the programs in [folder] that gave way to new ones and have ended since.
+positional fn remove_old(m: &Shell.Shell, folder: [u8]) {
+  let files = stack(Lists.List(Shell.Path))
+  if not m.list(folder, false, &files) { return }
+  for one in files.used() {
+    if Texts.starts_with(text = Paths.name_of(one.text), front = replaced) { Shell.remove(one.text) }
+  }
+}
+
+positional fn is_same(m: &Shell.Shell, one: [u8], other: [u8]) -> bool {
+  for name in names {
+    let a = m.read(m.room.joined([one, name])) else ""
+    let b = m.read(m.room.joined([other, name])) else ""
+    if a == "" or a != b { return false }
+  }
+  return true
+}
+
+// Has the compiler in the folder [by] write its programs to [to], on one core if [alone].
+positional fn make_with(m: &Shell.Shell, by: [u8], to: [u8], alone: bool) -> u32 {
+  let program = m.room.joined([by, "/puckc", Shell.suffix, "\0"])
+  let cores = if alone then "1" else m.room.decimal(Commands.cores(&m))
+  let arguments = m.room.joined(["seed\0--make\0", to, "\0--cores\0", cores, "\0"])
+  let code = Os.run_program(path = address(program), arguments = arguments) else {
+    return Checkouts.refuse(first = "cannot start the compiler in `", second = by, third = "`")
+  }
+  return CommandLine.child_result(code)
+}
+
+// Writes the compiler for both systems to the folder [to].
+positional fn make(m: &Shell.Shell, home: [u8], to: [u8]) -> u32 {
+  m.system.secret = hashes[if m.most == 1 then 1 else 0]
+  for name in names {
+    let system: Systems.System = if Texts.ends_with(text = name, end = ".exe") then .windows else .linux
+    let places = stack(Lists.List(Shell.Path))
+    Systems.paths(&m, home, folders, &places)
+    let paths = stack(Lists.List(Shell.Path))
+    let own = Rooting.files(&m, m.room.joined([home, root]), places.used()) else { return CommandLine.failed }
+    m.room.push_all(&paths, own)
+    Systems.paths(&m, home, m.room.joined([beside, " src/host/", Systems.name_of(system), "/*"]), &paths)
+    let bytes = linked(&m, paths.used(), system)
+    if bytes == "" { return CommandLine.failed }
+    let path = m.room.joined([to, name])
+    if not m.write(path, bytes, true) { return Checkouts.cannot(&m, "write", path) }
+  }
+  return 0
+}
+
+// The program of the files [paths] for [system], or nothing once it said why there is none.
+positional fn linked(m: &Shell.Shell, paths: [Shell.Path], system: Systems.System) -> [u8] {
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths, &sources) { return "" }
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) {
+    let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
+    return ""
+  }
+  for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
+  let order = stack(Making.Order(
+    target = .x64,
+    windows = system == .windows,
+    polishes = true,
+    crew = Commands.deep_crew(&m),
+  ))
+  let is_made = Making.make(&h, order)
+  Shell.say(h.program.messages.used())
+  var made: [u8] = ""
+  if is_made { made = m.room.copy(h.image) }
+  Making.close(&h)
+  return made
+}
