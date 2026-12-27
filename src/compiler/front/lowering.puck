@@ -1885,8 +1885,9 @@ positional fn plain(w: &Lowering, at: u32, own: Core.Step) {
       l.sets(own.value, made)
     }
     begin {
+      // Room is zeros where it is made, and so where the step behind that begins with it. What begins anew is not.
       let maker = l.body.value(a)
-      let is_fresh = maker.is == .result and l.body.step(maker.of).op == .stack and own.type == l.type_at(a)
+      let is_fresh = maker.is == .result and maker.of + 1 == at and l.body.step(maker.of).op == .stack
       Storing.begins(&l, l.place(a), own.type, is_fresh)
     }
     load { l.loads(own.value, l.body.value(own.value).type, l.place(a), .none) }

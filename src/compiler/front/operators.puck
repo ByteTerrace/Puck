@@ -115,7 +115,7 @@ positional fn in_formula(c: &Checking.Checking, number: Exacts.Number, type: u32
 /// The bits of the `float32` that is nearest to [number], a tie to the even one.
 export positional fn float32_of(c: &Checking.Checking, number: Exacts.Number) -> u32 {
   let r = &c.m.exacts
-  if number.is_zero() { return 0 }
+  if number.is_zero() { return if number.is_minus_zero then 1 << 31 else 0 }
   let is_below = number.top.size < 0
   let size = if is_below then number.negated() else number
   // 2 to the power of `e` is the step in which it has 24 bits, or the least one there is.
@@ -854,6 +854,20 @@ export positional fn common(a: Edges.End, b: Edges.End) -> Edges.End {
   return a.quotient(Edges.common_divisor(a, b)).times(b)
 }
 
+/// The vector of [type] with the lanes [all]. Of fixed-point numbers these can be formulas, which are not rounded here:
+/// `(w / 3, w) * 3` has all of `w` in its first lane.
+export positional fn vector_of(c: &Checking.Checking, all: [u32], type: u32) -> Checking.Found {
+  let d = &c.draft
+  let step = Core.Step(op = .vector, type = type)
+  let kind = kind_of(&c, type)
+  if not kind.is_fixed() { return value(&c, d.pure(step, all), type) }
+  var unit = Edges.power(kind.fraction())
+  for one in all { unit = common(unit, d.unit(one)) }
+  // Lanes that are all stored numbers make a stored vector.
+  let is_stored = all(for one in all { d.value(one).unit == 0 and not d.is_loose(one) })
+  return if is_stored then value(&c, d.pure(step, all), type) else formula_of(&c, step, all, unit)
+}
+
 // The step [op] of a formula whose numbers count [unit] steps to 1.
 positional fn formula(
   c: &Checking.Checking,
@@ -863,6 +877,10 @@ positional fn formula(
   unit: Edges.End,
   type: u32,
 ) -> Checking.Found {
+  return formula_of(&c, Core.Step(op = op, type = type), stack([a, b]), unit)
+}
+
+positional fn formula_of(c: &Checking.Checking, step: Core.Step, all: [u32], unit: Edges.End) -> Checking.Found {
   let d = &c.draft
   if unit.is_far() {
     c.tell(
@@ -876,18 +894,13 @@ positional fn formula(
   }
   let at = d.room.put(&d.numbers, unit)
   let known = d.unit_of(unit)
-  let _ = at
-  var found = value(
-    &c,
-    d.pure_in(Core.Step(op = op, type = type), stack([a, b]), if known == 0 then at else known),
-    type,
-  )
+  var found = value(&c, d.pure_in(step, all, if known == 0 then at else known), step.type)
   found.is_formula = true
   return found
 }
 
-// [found] as a part of a formula of the type [type]: an exact number as it is, and a whole one within ±(2^47 − 1).
-positional fn in_fixed(c: &Checking.Checking, found: Checking.Found, type: u32, node: u32) -> u32 {
+/// [found] as a part of a formula of the type [type]: an exact number as it is, and a whole one within ±(2^47 − 1).
+export positional fn in_fixed(c: &Checking.Checking, found: Checking.Found, type: u32, node: u32) -> u32 {
   if found.is == .exact {
     if not nine_digits(&c, found.exact) {
       c.tell(

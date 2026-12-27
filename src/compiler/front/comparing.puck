@@ -62,6 +62,10 @@ export positional fn compared(
     return c.broken()
   }
   if from.traits & .open != .none { c.compares(a.type, node) }
+  let are_there = (a.is == .value or a.is == .place) and (b.is == .value or b.is == .place)
+  if are_there and from.is.form == .record and from.traits & .holds_view != .none {
+    return by_members(&c, op, a, b, node, x, y)
+  }
   if a.is == .place or b.is == .place {
     // Structs that hold arrays are compared where they lie.
     let one = if a.is == .place then a.value else nowhere
@@ -77,6 +81,45 @@ export positional fn compared(
   }
   let step = Core.Step(op = op, type = c.plain(.bool), number = a.type)
   return truth(&c, d.pure(step, stack([a.value, b.value])))
+}
+
+// Compares two structs one member after the other, since a view in them is as another one if both show the same.
+positional fn by_members(
+  c: &Checking.Checking,
+  op: Core.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  node: u32,
+  x: u32,
+  y: u32,
+) -> Checking.Found {
+  let d = &c.draft
+  var all = d.number(c.plain(.bool), 1)
+  let parts = c.parts(a.type)
+  for k in 0..length(parts) {
+    let nth = sat(u32(k))
+    let one = compared_inside(
+      &c,
+      member_of(&c, a, nth, parts[k].type),
+      member_of(&c, b, nth, parts[k].type),
+      node,
+      x,
+      y,
+    )
+    if one.is != .value { return c.broken() }
+    all = if k == 0 then one.value
+        else d.pure(Core.Step(op = .bits_and, type = c.plain(.bool)), stack([all, one.value]))
+  }
+  return truth(&c, if op == .equal then all else opposite(&c, all))
+}
+
+// The member [nth] of the struct [found], which has the type [type].
+positional fn member_of(c: &Checking.Checking, found: Checking.Found, nth: u32, type: u32) -> Checking.Found {
+  let d = &c.draft
+  if found.is == .value { return Operators.value(&c, d.part(found.value, nth, type), type) }
+  let step = Core.Step(op = .member, type = d.place_type(type, false), number = nth)
+  let there = Checking.Found(is = .place, type = type, value = d.pure(step, stack([found.value])))
+  return if c.row(type).traits & .in_place == .none then Operators.loaded(&c, there) else there
 }
 
 positional fn bool_of(c: &Checking.Checking, holds: bool) -> u32 {

@@ -323,7 +323,9 @@ positional fn lane_by_words(
     wrap, raw { gives(&l, &made, l.long_lane(a, lane, words)) }
     saturate {
       let x = l.long_lane(a, lane, words)
-      gives(&l, &made, held_long(&l, x, l.range(a), is_below, limits(&l, own.type)))
+      // Without a sign it is not below any end, whatever its range says.
+      let range = if is_below then l.range(a) else l.range(a).meet(Bounds.from(Edges.End()))
+      gives(&l, &made, held_long(&l, x, range, is_below, limits(&l, own.type)))
     }
     count_ones, leading_zeros, trailing_zeros {
       let count = LongNumbers.counted(&l, own.op.machine(), l.long_lane(a, lane, words))
@@ -1115,14 +1117,9 @@ positional fn compared(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
   let kind = l.kind_in(range, meant(x.kind))
   let type = Pir.vector(kind = kind, lanes = lanes)
   if lanes > 1 {
-    let found = stack(Lists.List(u32))
-    let one = Pir.single(kind = kind)
-    for k in 0..lanes {
-      let c = times(&l, l.into(l.lane_in(a, k), one), unit.quotient(p))
-      let d = times(&l, l.into(l.lane_in(b, k), one), unit.quotient(q))
-      l.c.room.push(&found, l.both(op, .proved, c, d))
-    }
-    return l.vector(found.used(), Pir.vector(kind = .bool, lanes = lanes))
+    // One number that stands for each lane is one here too.
+    let one = in_steps(&l, a, unit, broad(&l, a, type))
+    return by_lanes(&l, op, one, in_steps(&l, b, unit, broad(&l, b, type)), lanes)
   }
   return l.both(op, .proved, in_steps(&l, a, unit, type), in_steps(&l, b, unit, type))
 }

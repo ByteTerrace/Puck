@@ -233,18 +233,41 @@ positional fn starts(l: &Lowered.Lowered, type: u32, to: Lowered.Place) depth Ty
       continue
     }
     if Views.is_zero(of = types.run(part.start)) { continue }
-    if types.row(part.type).is.form == .array {
-      let of = types.row(part.type).is.of
-      let size = max(types.row(of).bytes, 1)
-      turns(
-        &l,
-        types.row(part.type).is.count,
-        (k_) { begins_as(&l, of, types.run(part.start), step(&l, place, k_, size)) },
-      )
-      continue
-    }
-    begins_as(&l, part.type, types.run(part.start), place)
+    arrays_as(&l, part.type, types.run(part.start), place)
   }
+}
+
+// How many numbers a value of [type] has, each lane counted for itself.
+positional fn numbers_in(l: &Lowered.Lowered, type: u32) -> u64 depth Types.most_deep bound 1 << 20 {
+  let types = &l.types[0] else { return 1 }
+  let is = types.row(type).is
+  if is.form == .array { return sat((numbers_in(&l, is.of) else 1) * is.count) }
+  var all: u64 = 0
+  for one in types.atoms(type) { all = sat(all + max(l.plain(one).lanes, 1)) }
+  return all
+}
+
+// Writes the numbers of [run] as a value of [type], or as an array of such: a number for each place, or those of one
+// element for all.
+positional fn arrays_as(l: &Lowered.Lowered, type: u32, run: [u8], to: Lowered.Place) depth Types.most_deep bound 1
+    << 20 {
+  let is = l.row(type).is
+  if is.form != .array {
+    begins_as(&l, type, run, to)
+    return
+  }
+  let size = max(l.row(is.of).bytes, 1)
+  let part: u64 = sat(32 * numbers_in(&l, is.of))
+  if length(run) >= sat(part * is.count) {
+    for k in 0..is.count {
+      let own = run[sat(k * part)..][0..part] else { return }
+      arrays_as(&l, is.of, own, Lowered.behind(to, sat(k * size))) else { return }
+    }
+    return
+  }
+  let one = begin(&l, is.count)
+  arrays_as(&l, is.of, run, step(&l, to, one.k, size))
+  ends(&l, one)
 }
 
 // Writes the numbers of [run], 32 bytes for each lane of each atom, as a value of [type].

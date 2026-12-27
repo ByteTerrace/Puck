@@ -20,6 +20,8 @@ export struct Number {
   top: Wholes.Whole = Wholes.Whole()
   bottom: Wholes.Whole = Wholes.Whole()
   has_point: bool = false
+  /// Whether it is `-0.0`, which is a number of its own for a floating-point type alone.
+  is_minus_zero: bool = false
 }
 
 /// The number [a] of the room [from] with digits in [r].
@@ -30,6 +32,7 @@ export positional fn copied(r: &Room, from: &Room, a: Number) -> Number {
     top = r.pool.of(words = top, is_negative = a.top.size < 0),
     bottom = r.pool.of(words = bottom, is_negative = false),
     has_point = a.has_point,
+    is_minus_zero = a.is_minus_zero,
   )
 }
 
@@ -102,7 +105,8 @@ export positional fn is_zero(a: Number) -> bool { return a.top.size == 0 }
 
 /// [a] with the other sign.
 export positional fn negated(a: Number) -> Number {
-  return Number(top = a.top.negated(), bottom = a.bottom, has_point = a.has_point)
+  let is_minus_zero = a.is_zero() and a.has_point and not a.is_minus_zero
+  return Number(top = a.top.negated(), bottom = a.bottom, has_point = a.has_point, is_minus_zero = is_minus_zero)
 }
 
 export positional fn add(r: &Room, a: Number, b: Number) -> Number {
@@ -197,6 +201,8 @@ example {
   not r.is_whole(one) and r.is_whole(r.whole(1)) and r.compare(one, r.whole(1)) == 0
   not r.is_whole(r.multiply(one, r.whole(3))) and not r.is_whole(r.divide(r.whole(6), one).negated())
   not r.is_whole(r.extreme(r.whole(3), one, true)) and r.is_whole(r.nearest(one)) and r.is_whole(r.floor(one))
+  let zero = r.decimal("0.0") else { return false }
+  zero.negated().is_minus_zero and not zero.negated().negated().is_minus_zero and not r.whole(0).negated().is_minus_zero
 }
 
 /// The low 256 bits of the whole number [a], as those of a number with a sign.
