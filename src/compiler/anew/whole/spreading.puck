@@ -256,7 +256,7 @@ positional fn back(c: &Writing.Writer, base: Made.Base) {
 /// what they made in the order of [todo]. Returns `false` if there is no memory.
 export positional fn all(c: &Writing.Writer, todo: [Apart], crew: Crews.Crew, by: &Pages.System) -> bool {
   if length(todo) > most {
-    c.s.stop(c.s.node, "a module has more functions than can be read on several cores")
+    c.s.stop(c.s.node, "Too many functions in this module to read in parallel")
     return true
   }
   let count: u32 = clamp(length(todo), 0, most)

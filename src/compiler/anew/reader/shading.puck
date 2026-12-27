@@ -117,7 +117,7 @@ export positional fn results(c: &Writing.Writer, node: u32, at: u32) -> Writing.
   let pass = c.s.m.passes.get(at) else { return c.broken() }
   let own = c.s.m.functions.get(c.function) else { return c.broken() }
   let kernel = c.s.m.functions.get(pass.kernel) else {
-    c.s.tell(.E001, node, "Only a compute pass has results, and `{a}` draws", c.s.word(node, 0), "")
+    c.s.tell(.E001, node, "`{a}` draws graphics and has no compute results", c.s.word(node, 0), "")
     return c.broken()
   }
   if at >= own.of_pass {
@@ -189,7 +189,7 @@ positional fn shown(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Wr
     c.s.tell(
       .E007,
       node,
-      "A table of `{a}` has no snapshot\nhelp: Keep numbers in the table, and make the value in the stage.\nplaceholder: 0",
+      "Tables of `{a}` have no snapshot\nhelp: Store numbers and build the value in the shader.\nplaceholder: 0",
       Typing.told(&c.s, one.type),
       "",
     )
@@ -201,7 +201,7 @@ positional fn shown(c: &Writing.Writer, node: u32, found: [Writing.Found]) -> Wr
       c.s.tell(
         .E007,
         node,
-        "Cannot interpolate the difference {a}\nhelp: Subtract two matching `fixed64` state fields inside `shown`.\nplaceholder: 0",
+        "`shown` cannot interpolate {a}\nhelp: Subtract two matching `fixed64` state fields.\nplaceholder: 0",
         c.s.tree.text_of(node),
         "",
       )
@@ -224,7 +224,7 @@ export positional fn no_snapshot(c: &Writing.Writer, node: u32) -> Writing.Found
   c.s.tell(
     .E007,
     node,
-    "Cannot take a snapshot of {a}\nhelp: Use a state field, constant or numeric input. A local value needs no snapshot.\nplaceholder: 0",
+    "No snapshot is available for {a}\nhelp: Use a state field, constant or numeric input.\nplaceholder: 0",
     c.s.tree.text_of(node),
     "",
   )
@@ -344,7 +344,7 @@ export positional fn read(c: &Writing.Writer, found: Writing.Found, node: u32) -
     c.s.tell(
       .E005,
       node,
-      "A shader cannot read `{a}` directly\nhelp: Read a snapshot with `shown` or `latest`.\nsuggestion: shown({a})",
+      "Shaders cannot read `{a}` directly\nhelp: Use `shown` or `latest`.\nsuggestion: shown({a})",
       c.s.tree.text_of(node),
       "",
     )
@@ -379,7 +379,7 @@ export positional fn converted(
       c.s.tell(
         .E007,
         node,
-        "The members of `{a}` change their types in a shader\nhelp: Read one member at a time.\nplaceholder: ",
+        "Some members of `{a}` change type in a shader\nhelp: Read one member at a time.\nplaceholder: ",
         Typing.told(&c.s, value.type),
         "",
       )
@@ -409,12 +409,12 @@ export positional fn converted(
     c.s.tell(
       .E007,
       node,
-      "The integer in `{a}` is too wide for this snapshot\nhelp: Use at most 32 bits with `shown` or 64 with `latest`.\nplaceholder: 0",
+      "`{a}` is too wide\nhelp: Use up to 32 bits with `shown` or 64 with `latest`.\nplaceholder: 0",
       c.s.tree.text_of(node),
       "",
     )
   } else {
-    c.s.tell(.E003, node, "A shader has no numbers of the type `{a}`", Typing.told(&c.s, value.type), "")
+    c.s.tell(.E003, node, "A shader cannot use numbers of type `{a}`", Typing.told(&c.s, value.type), "")
   }
   return c.broken()
 }
@@ -477,17 +477,17 @@ positional fn uneven(c: &Writing.Writer) {
       if step.op == .call { c.work.push(&way, step.number) }
       if (step.op != .divide and step.op != .remainder) or step.sort != 1 { continue }
       let what = if step.op == .remainder
-          then "integer remainder with possibly negative operands in the function body"
-          else "signed division when the divisor range includes `-1` and `0` in the function body"
+          then "integer remainder with possibly negative operands"
+          else "signed division with a divisor range containing `-1` and `0`"
       c.s.tell(.E003, step.node, "A shader cannot use {a}", what, "")
-      Naming.instead(&c.s, step.node, "\nhelp: Compute the value outside the shader or use operations available in a shader.\nplaceholder: 0")
+      Naming.instead(&c.s, step.node, "\nhelp: Compute the value outside the shader.\nplaceholder: 0")
     }
   }
 }
 
 /// Tells that the call [node] is one of a function that only shaders run.
 export positional fn cannot_run(c: &Writing.Writer, node: u32) {
-  c.s.tell(.E003, node, "Cannot run `{}` here\nhelp: Move the calculation into a shader.\nplaceholder: 0", "", "")
+  c.s.tell(.E003, node, "`{}` needs a shader\nhelp: Move the calculation into a shader.\nplaceholder: 0", "", "")
 }
 
 // The node of the first step of [f] that calls a function of shaders, or [nowhere].

@@ -94,7 +94,7 @@ export positional fn named(c: &Writing.Writer, what: Modules.Meaning, node: u32)
         c.s.tell(
           .N009,
           node,
-          "Cannot access state field `{a}` directly in `migrate`\nhelp: Read a previous field through `old` using its previous name.\nplaceholder: old.",
+          "`migrate` cannot read `{a}` directly\nhelp: Use `old` with the previous field name.\nplaceholder: old.",
           c.s.word(node, 0),
           "",
         )
@@ -185,7 +185,7 @@ export positional fn no_value(c: &Writing.Writer, node: u32, what: Modules.Meani
   let text = c.s.word(node, 0)
   match what.means {
     type, kind, given {
-      c.s.tell(.N008, node, "Expected a value, but `{a}` is a type\nplaceholder: 0", text, "")
+      c.s.tell(.N008, node, "`{a}` names a type where a value is needed\nplaceholder: 0", text, "")
     }
     built_in {
       if text == "print" or c.s.kind(c.s.tree.parent(node)) == .Invoke { return c.broken() }
@@ -196,19 +196,19 @@ export positional fn no_value(c: &Writing.Writer, node: u32, what: Modules.Meani
         .N008,
         node,
         if c.s.m.is_raw
-            then "Expected a value, but `{a}` is a cell\nhelp: `address({a})` is the address of its bytes.\nsuggestion: address({a})"
-            else "Expected a value, but `{a}` is a cell\nhelp: `address({a})` is the address of its bytes.\nplaceholder: 0",
+            then "`{a}` names a cell\nhelp: Use `address({a})` to access its bytes.\nsuggestion: address({a})"
+            else "`{a}` names a cell\nhelp: Use `address({a})` to access its bytes.\nplaceholder: 0",
         text,
         "",
       )
     }
     field, input { Naming.unreachable(&c, node, text, what) }
-    module { c.s.tell(.N008, node, "Expected a value, but `{a}` is a module\nplaceholder: 0", text, "") }
+    module { c.s.tell(.N008, node, "`{a}` names a module where a value is needed\nplaceholder: 0", text, "") }
     script {
       c.s.tell(
         .N008,
         node,
-        "Expected a value, but `{a}` is a script\nhelp: Ask it something, as in `{a}.running`.\nplaceholder: 0",
+        "`{a}` names a script\nhelp: Read a member such as `{a}.running`.\nplaceholder: 0",
         text,
         "",
       )

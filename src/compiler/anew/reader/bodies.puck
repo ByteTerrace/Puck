@@ -230,7 +230,7 @@ positional fn bind(c: &Writing.Writer, node: u32) {
       c.s.tell(
         .T026,
         node,
-        "A binding of type `{a}` must keep the same place",
+        "A reference of type `{a}` cannot be reassigned",
         c.s.kept.joined(["&", Typing.told(&c.s, Calling.hint(&c, c.s.first(part)))]),
         "",
       )
@@ -768,7 +768,7 @@ positional fn call_line(c: &Writing.Writer, node: u32) {
   if found.is == .value and not is_maybe { Standalones.dropped(&c, found, node) }
   // An `else` says what happens where there is none, and not what becomes of what there is.
   if is_maybe and not found.can_drop and Invocations.route(&c, part, 0).means == .function {
-    c.s.tell(.T022, node, "This call leaves its result unused\nhelp: Ask whether it is `none`.", "", "")
+    c.s.tell(.T022, node, "This call leaves its result unused\nhelp: Bind the result with `let`.", "", "")
   }
 }
 
@@ -1345,7 +1345,7 @@ positional fn numeric(c: &Writing.Writer, node: u32) -> Writing.Found depth most
   c.s.tell(
     .T039,
     point,
-    "This decimal needs a type\nhelp: Say it here or where the value goes.\nplaceholder: fixed64({})",
+    "This decimal needs a type\nhelp: Declare the result type.\nplaceholder: fixed64({})",
     "",
     "",
   )

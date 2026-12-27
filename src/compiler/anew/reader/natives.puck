@@ -141,7 +141,7 @@ positional fn no_ends(c: &Writing.Writer, node: u32, at: u32) -> Writing.Found {
   c.s.tell(
     .R018,
     node,
-    "Single-argument `clamp` has no destination bounds here\nhelp: Give both bounds explicitly or put the clamp directly in a place with a declared range.\nplaceholder: {a}",
+    "This `clamp` has no declared range\nhelp: Supply the lower and upper bounds.\nplaceholder: {a}",
     c.s.tree.text_of(at),
     "",
   )
@@ -319,7 +319,7 @@ positional fn no_whole(c: &Writing.Writer, found: Writing.Found, x: u32) -> Writ
     c.s.tell(
       .T001,
       x,
-      "This function takes one number, not a vector\nhelp: Call it for each lane.\nplaceholder: 0",
+      "This function takes a single number\nhelp: Call it once per lane.\nplaceholder: 0",
       "",
       "",
     )
@@ -329,7 +329,7 @@ positional fn no_whole(c: &Writing.Writer, found: Writing.Found, x: u32) -> Writ
     c.s.tell(
       .T006,
       x,
-      "This operator needs integer operands\nhelp: Multiply or divide instead, or convert to integers first.\nplaceholder: 0",
+      "This operator needs integers\nhelp: Convert the operands to integers first.\nplaceholder: 0",
       "",
       "",
     )
@@ -409,7 +409,7 @@ positional fn whole(
   }
   if found.is != .value or not from.is_fixed() {
     if found.is == .value and from.is_integer() {
-      c.s.tell(.T001, node, "`{a}` needs a fixed-point number, and `{}` is a whole one already", c.s.word(node, 0), "")
+      c.s.tell(.T001, node, "`{a}` needs a fixed-point number, but `{}` is already an integer", c.s.word(node, 0), "")
       return c.broken()
     }
     let _ = Operators.is_number(&c, found, x)
@@ -590,7 +590,7 @@ positional fn whole_root(c: &Writing.Writer, found: Writing.Found, x: u32) -> Wr
     c.s.tell(
       .T001,
       x,
-      "`isqrt` needs an unsigned integer of at most 128 bits\nhelp: Check the sign before converting to an unsigned type.\nplaceholder: 0",
+      "`isqrt` needs an unsigned integer of at most 128 bits\nhelp: Check the sign before converting.\nplaceholder: 0",
       "",
       "",
     )
@@ -747,8 +747,8 @@ positional fn ranked(c: &Writing.Writer, found: Writing.Found, node: u32, x: u32
       .T011,
       x,
       if is_long
-          then "`rank` gives a `u64`, which cannot hold the order of `{a}`\nhelp: Compare the values, or take `rank` of a number of up to 64 bits.\nplaceholder: 0"
-          else "The values of `{a}` have no order of their own\nhelp: Take `rank` of a number, of a `bool` or of an enum without values, such as a member.\nplaceholder: 0",
+          then "The rank of `{a}` may exceed `u64`\nhelp: Compare the values directly.\nplaceholder: 0"
+          else "`{a}` has no defined order\nhelp: Apply `rank` to a member with a defined order.\nplaceholder: 0",
       Typing.told(&c.s, found.type),
       "",
     )
@@ -776,7 +776,7 @@ positional fn looked_up(c: &Writing.Writer, taken: [Writing.Taken], node: u32) -
     c.s.tell(
       .T018,
       node_at(taken, 0, node),
-      "`look_up` takes a byte from a table of 16\nhelp: Give it a `[u8; 16]`. Any other table is read by index.",
+      "`look_up` needs a `[u8; 16]`\nhelp: Use an index for other tables.",
       "",
       "",
     )

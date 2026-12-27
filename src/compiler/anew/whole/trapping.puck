@@ -143,7 +143,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
       }
       to.way = .endless
       let w = stack(Texts.Writer(to = to.text))
-      w.write("it did not end within ")
+      w.write("execution exceeded ")
       w.write_number(most_seconds)
       w.write(" seconds")
       to.count = wrap(u32(length(w.shortened())))
@@ -152,7 +152,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
     to.way = .fault
     let w = stack(Texts.Writer(to = to.text))
     if low != 0 and fault.cause == .memory and fault.below < low {
-      w.write("its stack ran out")
+      w.write("stack overflow")
       // The page that told of it is one like others now, so the next call gets another stack.
       to.is_first = true
     } else {

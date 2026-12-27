@@ -33,11 +33,11 @@ export positional fn all(c: &Writing.Writer, node: u32) {
     if is_right { continue }
     let why: [u8] = if c.s.m.is_raw and not is_open then "this module is `raw`"
         else if c.s.m.implements != 0 then "this module implements an interface"
-        else "this module has cells or calls one whose bodies stay there"
+        else "this module or a dependency prevents inlining"
     c.s.tell_at(
       .T040,
       c.s.tree.name_token(node) else c.s.tree.node(node).first,
-      "Cannot export {a}: {b}, and callers need its body\nhelp: Export it from a module whose bodies can be inlined.",
+      "Callers of `{a}` need its body but {b}\nhelp: Export it from a module that allows inlining.",
       c.s.text(f.name),
       why,
     )

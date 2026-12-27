@@ -90,7 +90,7 @@ export positional fn check_coded(
   if not Making.steps(&h, order) { return false }
   let working = stack(Arenas.Arena)
   if not working.open(by = &by, first = first_bytes) {
-    Sourcing.complain(&h.program, "puckc", "the system gives no memory to run the blocks")
+    Sourcing.complain(&h.program, "puckc", "out of memory running tests")
     return false
   }
   let room = stack(Supplies.Supply)
@@ -142,7 +142,7 @@ positional fn run_all(
   r.base = report_at
   r.weight = 1
   if room.short or not r.open(from = &room.from) {
-    Sourcing.complain(&h.program, "puckc", "the system gives no memory to run the blocks")
+    Sourcing.complain(&h.program, "puckc", "out of memory running tests")
     return
   }
   for k in 0..length(all) {
@@ -156,7 +156,7 @@ positional fn run_all(
     let name = asking(&room, wrap(u32(k)))
     let row = rows[(Pir.find(of = &m, name = name) else 0)] else 0
     if row == 0 {
-      Sourcing.complain(&h.program, "puckc", "a fault of puckc: a block has no function")
+      Sourcing.complain(&h.program, "puckc", "puckc bug finding test code. Report a minimal program")
       return
     }
     let stop = run(&r, &room, row - 1)
@@ -165,8 +165,8 @@ positional fn run_all(
     if is_done and kept.what == 0 { continue }
     failed[k] = true else { break }
     told.failed = sat(told.failed + 1)
-    let how: [u8] = if is_done then "" else if stop == .tired then " takes more steps than are tried"
-        else " stopped in the interpreter before its end"
+    let how: [u8] = if is_done then "" else if stop == .tired then " exceeds the interpreter's execution limit"
+        else " stopped early in the interpreter"
     tell(&h, &room, one, kept, how, "")
     // What stopped in the middle left calls open.
     if not is_done { Interpreter.unwind(&r, 0) }
@@ -200,7 +200,7 @@ positional fn run_coded(
     let is_told = failed[k] else true
     if is_told { continue }
     let entry = Making.entry_at(&h, asking(&room, wrap(u32(k)))) else {
-      Sourcing.complain(&h.program, "puckc", "a fault of puckc: a block has no machine code")
+      Sourcing.complain(&h.program, "puckc", "puckc bug finding native test code. Report a minimal program")
       break
     }
     Hosting.clear(spot)
@@ -212,10 +212,10 @@ positional fn run_coded(
     told.failed = sat(told.failed + 1)
     let how: [u8] = match ended.way {
       returned { "" }
-      fault { room.joined([" faulted as machine code: ", (ended.text[0..ended.count] else "")]) }
-      endless { room.joined([" never ended as machine code: ", (ended.text[0..ended.count] else "")]) }
+      fault { room.joined([" failed in native code: ", (ended.text[0..ended.count] else "")]) }
+      endless { room.joined([" timed out in native code: ", (ended.text[0..ended.count] else "")]) }
     }
-    tell(&h, &room, one, kept, how, " as machine code")
+    tell(&h, &room, one, kept, how, " in native code")
   }
   Hosting.close(host, spot)
 }
@@ -280,10 +280,10 @@ positional fn tell(
     room.push_all(&text, how)
   } else if one.test.sort != .example and kept.input == Trying.no_input {
     room.push_all(&text, if kept.what == Trying.too_few
-      then " cannot be tried: too few inputs can be made"
-      else " cannot be tried: too few inputs meet one of its conditions")
+      then " lacks enough generated inputs"
+      else " has too few inputs that satisfy its conditions")
   } else {
-    room.push_all(&text, " does not hold")
+    room.push_all(&text, " fails")
     room.push_all(&text, where_)
     line = kept.what
     if kept.input != Trying.no_input {

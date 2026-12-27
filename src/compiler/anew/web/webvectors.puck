@@ -289,7 +289,7 @@ export positional fn across_packed(w: &WebDesk.Work, step: Pir.Step) {
         w.set(w.slot_of(v, half))
       }
     }
-    lanes_bits_turned { w.refuse("takes a step on lanes for other vectors than those of 32 bytes") }
+    lanes_bits_turned { w.refuse("this lane operation requires a 32-byte vector") }
     lanes_pairs { for half in 0..2 { pairs(&w, a, w.operand(step, 1), kind, half, v) } }
     else { sums(&w, a, if step.op == .lanes_ones then 0 else nth_size(kind), step.op == .lanes_ones, v) }
   }

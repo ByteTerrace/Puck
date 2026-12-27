@@ -53,7 +53,7 @@ export positional fn is_type(kind: Grammar.SyntaxKind) -> bool {
 /// The type that [node] says, which stands at the place [at], or the one of a mistake.
 export positional fn said(s: &Subjects.Subject, node: u32, at: Place) -> u32 {
   let made = nested_said(&s, node, at) else {
-    s.tell(.R013, node, "This type is nested too deep\nhelp: Declare a struct for a part of it.", "", "")
+    s.tell(.R013, node, "This type exceeds the nesting limit\nhelp: Reduce the number of nested types.", "", "")
     return s.desk.unknown
   }
   return made
@@ -88,7 +88,7 @@ positional fn nested_said(
   s.tell(
     .T014,
     node,
-    "`{}` is no type\nhelp: Use `[T; N]` for an array or declare a struct.\nplaceholder: fixed64",
+    "`{}` is not a type\nhelp: Use `[T; N]` for an array or declare a struct.\nplaceholder: fixed64",
     "",
     "",
   )
@@ -156,14 +156,14 @@ positional fn array(
   if lies { return s.typed(own) }
   own.marks = if writes then .sized | .writes else .sized
   if at == .local and (s.kind(s.tree.parent(node)) == .Let or s.kind(s.tree.parent(node)) == .Var) {
-    s.tell(.T011, node, "A local holds a view of the buffer\nhelp: Let the buffer supply the type.", "", "")
+    s.tell(.T011, node, "A local holds a view of the buffer\nhelp: Omit the type here.", "", "")
     return s.desk.unknown
   }
   if at != .parameter and at != .behaviour {
     s.tell(
       .T026,
       node,
-      "This place cannot keep a fixed-length view\nhelp: Store a view without a length.\nplaceholder: &[{a}]",
+      "Only a parameter can specify a view length\nhelp: Omit the length.\nplaceholder: &[{a}]",
       told(&s, of),
       "",
     )
@@ -187,7 +187,7 @@ positional fn reference(
       s.tell(
         .T026,
         node,
-        "This place cannot keep a fixed-length view\nhelp: Store a view without a length.\nplaceholder: &[{a}]",
+        "Only a parameter can specify a view length\nhelp: Omit the length.\nplaceholder: &[{a}]",
         told(&s, nested_said(&s, s.part(inner, 0), .element) else s.desk.unknown),
         "",
       )
@@ -200,7 +200,7 @@ positional fn reference(
     s.tell(
       .T026,
       node,
-      "Only a parameter can declare a reference to a struct\nhelp: Keep the struct itself here or let a local take its type from the value.\nplaceholder: {a}",
+      "Only parameters can declare struct references\nhelp: Store the struct itself.\nplaceholder: {a}",
       s.tree.text_of(inner),
       "",
     )
@@ -214,7 +214,7 @@ positional fn reference(
     s.tell(
       .T026,
       node,
-      "A reference needs a struct, but `{a}` is not a struct\nhelp: Pass the value directly.\nplaceholder: {a}",
+      "`{a}` is not a struct\nhelp: Pass the value directly.\nplaceholder: {a}",
       told(&s, of),
       "",
     )
@@ -230,7 +230,7 @@ positional fn population(s: &Subjects.Subject, node: u32, of: u32, at: Place) ->
     s.tell(
       .T048,
       node,
-      "This place cannot declare a new population\nhelp: Name an existing population for a parameter.\nplaceholder: u32",
+      "A population cannot start here\nhelp: Name an existing population.\nplaceholder: u32",
       "",
       "",
     )
@@ -238,7 +238,7 @@ positional fn population(s: &Subjects.Subject, node: u32, of: u32, at: Place) ->
   }
   let sign = s.tree.tokens.text(wrap(s.tree.node(s.part(node, 0)).end + 1))
   if sign != "..=" {
-    s.tell(.T048, node, "The declared limit is the largest number of members\nhelp: Include it with `..=`.", "", "")
+    s.tell(.T048, node, "The limit includes the largest population size\nhelp: Use `..=`.", "", "")
   }
   let count = counted(&s, s.part(node, 1), Measures.most_slots)
   if count == 0 or not s.is_known(of) { return s.desk.unknown }
@@ -365,7 +365,7 @@ positional fn maybe(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Des
     s.tell(
       .T032,
       node,
-      "A choice cannot give a view or a `float32` that may be `none`\nhelp: Return each of its values by itself.\nplaceholder: none",
+      "A choice cannot return an optional view or `float32`\nhelp: Return each case separately.\nplaceholder: none",
       "",
       "",
     )
@@ -380,8 +380,8 @@ export positional fn optional(s: &Subjects.Subject, of: u32) -> u32 {
 }
 
 /// Where a secret cannot be, and why, as a message says it.
-export const no_place: [u8] = "This place cannot hold a secret\nnote: No state, constant or input keeps one, no value that may be missing, and no payload of an enum.\nhelp: Keep it in a parameter, a local, a buffer or a member of a struct."
-export const in_struct: [u8] = "A struct cannot hold a view or a reference of secrets\nhelp: Hold the secret numbers themselves in an array, or hand the view over beside the struct."
+export const no_place: [u8] = "This type must be public\nnote: It cannot hold secrets.\nhelp: Use a local instead."
+export const in_struct: [u8] = "A struct cannot store a view or reference to secrets\nhelp: Pass it separately."
 
 positional fn no_secret(s: &Subjects.Subject, node: u32, say: [u8]) -> u32 {
   s.tell(.SEC05, node, say, "", "")
@@ -406,7 +406,7 @@ positional fn secret(
     s.tell(
       .SEC05,
       node,
-      "Only a whole number of up to 128 bits, a vector of such numbers or a truth value can be a secret\nhelp: Say it of the numbers that the value is made of.",
+      "This type cannot be secret\nhelp: Use `bool` or integers up to 128 bits per lane.",
       "",
       "",
     )
@@ -456,7 +456,7 @@ positional fn behaviour(
     s.tell(
       .T045,
       node,
-      "A function stands only in a constant, or is handed over\nhelp: List the functions in a constant table, and keep the number of the element here.\nplaceholder: u32",
+      "Only constants can store functions\nhelp: Store an index into a constant table of functions.\nplaceholder: u32",
       "",
       "",
     )
@@ -488,7 +488,7 @@ positional fn lends(s: &Subjects.Subject, type: u32, node: u32) -> bool {
   s.tell(
     .T045,
     node,
-    "A behaviour cannot take or return `{}`\nhelp: Pass an index and read the element inside the block.\nplaceholder: u32",
+    "A block cannot take or return `{}`\nhelp: Pass an index and read the element in the block.\nplaceholder: u32",
     "",
     "",
   )
@@ -528,7 +528,7 @@ positional fn named(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Des
   let home = what.home
   if what.means == .given and given == 0 {
     if Amounts.is_one(&s.desk, what.at) {
-      s.tell(.T040, node, "`{a}` is a number, and `{}` is a type", s.word(node, 0), "")
+      s.tell(.T040, node, "`{a}` names a number, but `{}` must name a type here", s.word(node, 0), "")
       return s.desk.unknown
     }
     return what.at
@@ -582,7 +582,7 @@ export positional fn asked(s: &Subjects.Subject, node: u32, there: Meant) -> u32
     s.tell(
       .T036,
       node,
-      "Script `{}` is not exported\nhelp: Export the script so that another world can ask for it.",
+      "Script `{}` is private\nhelp: Export the script to let other worlds call it.",
       "",
       "",
     )
@@ -593,7 +593,7 @@ export positional fn asked(s: &Subjects.Subject, node: u32, there: Meant) -> u32
   s.tell(
     .T036,
     node,
-    "This function takes no `asker` parameter, so other worlds cannot ask for it\nplaceholder: ",
+    "Other worlds cannot call this function without an `asker` parameter\nplaceholder: ",
     "",
     "",
   )
@@ -627,7 +627,7 @@ positional fn declared(
   let given = given_count(&s, node)
   if own.lanes != 0 and given == 1 { return in_family(&s, node, s.first(node), own) }
   if own.lanes != 0 and given == 0 {
-    s.tell(.T040, node, "Give `{a}` one of its declared lane counts\nhelp: Write it as a number.", s.text(own.name), "")
+    s.tell(.T040, node, "`{a}` needs a lane count\nhelp: Use a declared count.", s.text(own.name), "")
     s.book.more(s.tree.span(node).start, s.tree.span(node).end, "\nplaceholder: {a}(2)")
     return s.desk.unknown
   }
@@ -666,7 +666,7 @@ positional fn in_family(s: &Subjects.Subject, node: u32, part: u32, own: Modules
       if one.name == own.name and one.node == own.node and i256(one.lanes) == lanes { return one.type }
     }
   }
-  s.tell(.T040, node, "Lane counts must form a nonempty range within `1..=4`\nhelp: Write its ends as numbers.", "", "")
+  s.tell(.T040, node, "Lane counts must fit `1..=4`\nhelp: Use a nonempty range.", "", "")
   return s.desk.unknown
 }
 
@@ -723,7 +723,7 @@ positional fn argument(
         else .nothing
     let is_given = what == .given and not Amounts.is_one(&s.desk, s.meaning(s.name(node, 0)).at)
     if what == .kind or what == .type or is_given or (is_type(s.kind(node)) and s.kind(node) != .NamedType) {
-      s.tell(.T040, node, "`{a}` is a number, and `{}` is a type", s.text(s.row(open).is.name), "")
+      s.tell(.T040, node, "`{a}` needs a number, but `{}` is a type", s.text(s.row(open).is.name), "")
       return s.desk.unknown
     }
     let count = amount(&s, node)
@@ -732,13 +732,13 @@ positional fn argument(
     if not Amounts.ends(&s.desk, count).within(ends) {
       s.book.c = Amounts.told(&s.desk, count)
       s.book.d = shown_range(&s, .u32, ends)
-      s.tell(.R015, node, "`{a}` cannot be {c}: its declaration allows {d}", s.text(s.row(open).is.name), "")
+      s.tell(.R015, node, "`{a}` may be {c} but must fit {d}", s.text(s.row(open).is.name), "")
       return s.desk.unknown
     }
     return count
   }
   if s.kind(node) == .Number {
-    s.tell(.T040, node, "`{a}` is a type, and `{}` is a number", s.text(s.row(open).is.name), "")
+    s.tell(.T040, node, "`{a}` needs a type, but `{}` is a number", s.text(s.row(open).is.name), "")
     return s.desk.unknown
   }
   return fitting(&s, node, open, nested_said(&s, node, .said) else s.desk.unknown)
@@ -751,7 +751,7 @@ positional fn fitting(s: &Subjects.Subject, node: u32, open: u32, type: u32) -> 
     s.tell(
       .T011,
       node,
-      "`{a}` cannot stand for `{b}` here\nhelp: Give a type whose values can be copied, without an array or a reference.",
+      "`{a}` cannot replace `{b}`\nhelp: Use a copyable type without arrays or references.",
       told(&s, type),
       s.text(s.row(open).is.name),
     )
@@ -761,7 +761,7 @@ positional fn fitting(s: &Subjects.Subject, node: u32, open: u32, type: u32) -> 
     s.tell(
       .T011,
       node,
-      "For `{a}`, all-zero bytes are a value, but they are not a value of `{b}`\nhelp: Use a type that permits a zero start.\nplaceholder: false",
+      "`{a}` allows all zero bytes but `{b}` does not\nhelp: Use a type that does.\nplaceholder: false",
       s.text(s.row(open).is.name),
       told(&s, type),
     )
@@ -838,7 +838,7 @@ positional fn beside(s: &Subjects.Subject, node: u32) -> u32 depth Desks.most_ne
     s.tell(
       .T040,
       node,
-      "There is no type `{}`\nhelp: Use `unit` with a fractional type. Use `wide`, `signed` and `unsigned` with a single integer type without limits.",
+      "Unknown type `{}`\nhelp: Use `unit` on fractions or `wide`, `signed` or `unsigned` on integers.",
       "",
       "",
     )
@@ -855,7 +855,7 @@ positional fn beside(s: &Subjects.Subject, node: u32) -> u32 depth Desks.most_ne
 
 positional fn host(s: &Subjects.Subject, node: u32, at: Place) -> u32 {
   if at != .parameter {
-    s.tell(.T026, node, "`Host` is available as a parameter and cannot be stored here\nplaceholder: u32", "", "")
+    s.tell(.T026, node, "Only a parameter can hold `Host`\nplaceholder: u32", "", "")
     return s.desk.unknown
   }
   return s.typed(Types.Type(form = .special, name = s.run("Host")))
@@ -866,7 +866,7 @@ positional fn state(s: &Subjects.Subject, node: u32, at: Place) -> u32 {
     s.tell(
       .N001,
       node,
-      "`State` is no type of a value\nnote: The state of a module lies in one place, and a function reaches it there.\nhelp: Take it as `&State`, and pass `&state` in `tick`.",
+      "`State` cannot be copied\nnote: Each module owns its state.\nhelp: Pass `&state` to a `&State` parameter.",
       "",
       "",
     )
@@ -897,7 +897,7 @@ positional fn no_type(s: &Subjects.Subject, node: u32, words: u32) {
     s.tell(
       .N001,
       node,
-      "Unknown type `{a}`\nhelp: Check the spelling and qualify imported types with their module name.\nplaceholder: fixed64",
+      "Unknown type `{a}`\nhelp: Check the spelling and include the module name if imported.\nplaceholder: fixed64",
       text,
       "",
     )
@@ -918,7 +918,7 @@ positional fn no_type(s: &Subjects.Subject, node: u32, words: u32) {
     s.tell(
       .N001,
       node,
-      "`{a}` is no module here\nnote: A declaration of this module has the name.\nhelp: Rename that, or use another type.\nplaceholder: u32",
+      "`{a}` is not a module here\nnote: A declaration has that name.\nhelp: Rename it.\nplaceholder: u32",
       text,
       "",
     )
@@ -957,7 +957,7 @@ positional fn no_module(s: &Subjects.Subject, node: u32, name: [u8]) {
     s.tell_at(
       .N001,
       s.tree.node(node).first,
-      "Cannot find `{a}` in this scope\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
+      "Unknown name `{a}`\nname: {a}\nhelp: Did you mean `{b}`?\nsuggestion: {b}",
       name,
       best,
     )
@@ -966,7 +966,7 @@ positional fn no_module(s: &Subjects.Subject, node: u32, name: [u8]) {
   s.tell_at(
     .N001,
     s.tree.node(node).first,
-    "Cannot find `{a}` in this scope\nname: {a}\nnote: No module among the sources has this name either.\nhelp: Check the spelling, or pass the file or directory of the module on the command line (for example `puckc check mine src/std`).",
+    "Unknown name `{a}`\nname: {a}\nnote: No source module has this name.\nhelp: Check the spelling.",
     name,
     "",
   )
@@ -1065,14 +1065,14 @@ export positional fn ends_of(s: &Subjects.Subject, node: u32, kind: Kinds.Kind) 
 // it.
 positional fn end_at(s: &Subjects.Subject, node: u32, kind: Kinds.Kind) -> Edges.End? {
   let made = constant(&s, node, kind) else {
-    s.tell(.R013, node, "Both bounds of this range must be known numbers.", "", "")
+    s.tell(.R013, node, "Both bounds must be constant numbers", "", "")
     return none
   }
   if made.is_broken { return none }
   let r = &s.m.exacts
   let steps = if kind.is_fixed() then r.multiply(made.number, r.of(Edges.power(kind.fraction()))) else made.number
   if not kind.is_fixed() and not r.is_whole(steps) {
-    s.tell(.T003, node, "`{a}` needs a whole number, but `{}` has a fractional part\nplaceholder: 0", kind.name(), "")
+    s.tell(.T003, node, "`{a}` needs an integer, but `{}` has a fractional part\nplaceholder: 0", kind.name(), "")
     return none
   }
   let end = r.end(r.nearest(steps))
@@ -1094,7 +1094,7 @@ positional fn empty(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, all: Boun
   s.tell(
     .R015,
     node,
-    "This range contains no values\nnote: It begins at {a} and ends at {b}.\nhelp: Let it end no lower than it begins.",
+    "This range is empty\nnote: The lower bound is {a} and the last allowed value is {b}.\nhelp: Check both bounds.",
     shown_number(&s, kind, all.low),
     shown_number(&s, kind, all.high),
   )
@@ -1149,7 +1149,7 @@ positional fn open_range(s: &Subjects.Subject, node: u32, of: Types.Type) -> u32
     s.tell(
       .R013,
       node,
-      "A range that goes by a number left open has two ends, and is one of whole numbers\nhelp: Write both, as in `u32 in 0..N`.",
+      "This range needs two integer bounds\nhelp: Write both, as in `u32 in 0..N`.",
       "",
       "",
     )
@@ -1166,14 +1166,14 @@ positional fn open_range(s: &Subjects.Subject, node: u32, of: Types.Type) -> u32
     s.tell(
       .R015,
       node,
-      "For some of the numbers that the declaration allows this range contains no values\nhelp: Let the number begin higher, as in `where N in 1..=64`, or use `..=`.",
+      "This range can be empty\nhelp: Restrict the parameter, as in `where N in 1..=64`.",
       "",
       "",
     )
     return s.desk.unknown
   }
   if not from.join(to).within(Bounds.full(of.kind)) {
-    s.tell(.R015, node, "This range goes past the end of its type\nhelp: Use a wider type.", "", "")
+    s.tell(.R015, node, "This range exceeds its type\nhelp: Use a wider type.", "", "")
     return s.desk.unknown
   }
   var own = of
@@ -1206,7 +1206,7 @@ export positional fn counted(s: &Subjects.Subject, node: u32, most: u32) -> u32 
   s.tell(
     .R008,
     node,
-    "`{}` goes from {a} to {b} for the numbers that the declaration allows, and here `1..={number}` can stand\nhelp: Change the `where` behind the declaration.",
+    "`{}` spans {a} to {b} but must fit `1..={number}`\nhelp: Narrow the `where` range.",
     shown_range(&s, .i64, Bounds.only(ends.low)),
     shown_range(&s, .i64, Bounds.only(ends.high)),
   )
@@ -1231,7 +1231,7 @@ export positional fn no_count(s: &Subjects.Subject, node: u32, most: u32) {
   s.tell(
     .R008,
     node,
-    "Expected a constant count in `1..={number}`\nhelp: Write a number or the name of a constant.\nplaceholder: 1",
+    "The count must be in `1..={number}`\nhelp: Use a number or a named constant.\nplaceholder: 1",
     "",
     "",
   )
@@ -1245,7 +1245,7 @@ export positional fn amount(s: &Subjects.Subject, node: u32) -> u32 {
     s.tell(
       .T040,
       node,
-      "`{}` is no constant whole number that a type can take\nhelp: Write a number or the name of a constant. Where one is left open, `+ - * / %`, `min` and `max` may go with it, as long as nothing comes out below zero.\nplaceholder: 1",
+      "`{}` must be a nonnegative integer constant\nhelp: Use a number or a named constant.\nplaceholder: 1",
       "",
       "",
     )

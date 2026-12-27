@@ -49,7 +49,7 @@ export positional fn makes(c: &Writing.Writer, node: u32, want: u32) -> bool {
 
 /// Tells that [node] gives no value.
 export positional fn handed(c: &Writing.Writer, node: u32) -> Writing.Found {
-  c.s.tell(.T022, node, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
+  c.s.tell(.T022, node, "This expression has no result\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
   return c.broken()
 }
 
@@ -58,7 +58,7 @@ export positional fn no_value_form(c: &Writing.Writer, node: u32) -> Writing.Fou
   c.s.tell(
     .R013,
     node,
-    "This is more than the checker can work out\nnote: It stops at what no part of the checker knows yet.\nhelp: Split it with `let`, and give its parts types of their own.",
+    "This expression has no value\nnote: A type alone supplies no data.\nhelp: Use a value here.",
     "",
     "",
   )

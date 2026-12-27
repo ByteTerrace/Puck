@@ -113,7 +113,7 @@ positional fn by_name(c: &Writing.Writer, node: u32, callee: u32, want: u32) -> 
     c.s.tell(
       .N009,
       callee,
-      "Script `{a}` runs on a member of a struct, and this call names none\nhelp: Write it behind the value, as in `car.{a}(...)`.\nplaceholder: ",
+      "Script `{a}` needs a struct instance\nhelp: Call it on the instance, as in `car.{a}(...)`.\nplaceholder: ",
       c.s.word(callee, 0),
       "",
     )

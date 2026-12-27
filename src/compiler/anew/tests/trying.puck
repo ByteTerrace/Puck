@@ -238,7 +238,7 @@ positional fn listed(
   i: &Domains.Inputs,
 ) -> [u8] {
   let types = Sourcing.table(&p)
-  let m = &(p.shown.get(one.version.home) else Modules.Shown(name = 0)).module[0] else { return "no module" }
+  let m = &(p.shown.get(one.version.home) else Modules.Shown(name = 0)).module[0] else { return "missing module" }
   // The numbers of what is tested come first, since only the first few count.
   let named = stack(Lists.List(u256))
   numbers_of(&room, &m, one.test.of, &named)
@@ -322,7 +322,7 @@ positional fn put_example(
   one: Block,
   name: [u8],
 ) -> bool {
-  let callee = callee_of(&v, one) else { return refuse(&p, &room, ["a fault of puckc: an `example` has no code"]) }
+  let callee = callee_of(&v, one) else { return refuse(&p, &room, ["puckc `example` bug. Report a minimal case"]) }
   say(&room, &text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
   say(&room, &text, ["  %frame = stack ", room.decimal(Domains.report_bytes), "\n"])
   put_cells(&room, &v, &text)
@@ -342,30 +342,30 @@ positional fn put_property(
   name: [u8],
 ) -> bool {
   let types = Sourcing.table(&p)
-  let t = &types[0] else { return refuse(&p, &room, ["a fault of puckc: there are no types"]) }
+  let t = &types[0] else { return refuse(&p, &room, ["puckc bug reading types. Report with a minimal program"]) }
   let m = &(p.shown.get(one.version.home) else Modules.Shown(name = 0)).module[0] else {
-    return refuse(&p, &room, ["a fault of puckc: a module is missing"])
+    return refuse(&p, &room, ["puckc bug locating test module. Report with the smallest failing program"])
   }
   let own = m.functions.get(one.version.function) else {
-    return refuse(&p, &room, ["a fault of puckc: a test is missing"])
+    return refuse(&p, &room, ["puckc bug locating test. Report with the smallest failing program"])
   }
   let sort: [u8] = if one.test.sort == .identity then "identity" else "property"
   let about: [u8] = t.run(own.name)
   let callee = callee_of(&v, one) else {
-    return refuse(&p, &room, ["a fault of puckc: a `", sort, "` of `", about, "` has no code"])
+    return refuse(&p, &room, ["puckc bug compiling `", sort, "` of `", about, "`. Report with a minimal program"])
   }
   let i = stack(Domains.Inputs)
   let why = listed(&room, &p, &v, one, &i)
-  if why != "" { return refuse(&p, &room, ["a `", sort, "` of `", about, "` cannot be asked: ", why]) }
+  if why != "" { return refuse(&p, &room, ["cannot test `", sort, "` for `", about, "`: ", why]) }
   if callee.takes != sat(i.leaves.count + 1) {
-    return refuse(&p, &room, ["a fault of puckc: a `", sort, "` of `", about, "` takes other values than are drawn"])
+    return refuse(&p, &room, ["puckc bug in `", sort, "` of `", about, "` inputs. Report with a minimal program"])
   }
   let is_identity = one.test.sort == .identity
   if is_identity and never_anywhere(&m, one.test) != 0 {
     return refuse(&p, &room, [
-      "an `identity` of `",
+      "no input satisfies the `identity` for `",
       about,
-      "` cannot be tried: a condition of it is false in every version, so that no input ever meets it"
+      "` in any version"
     ])
   }
   let drawing = drawing_of(&i, one.test.sort)
@@ -381,7 +381,7 @@ positional fn put_property(
   for place in 0..turns {
     if entries >= u64(most_words) and made >= u64(enough) and not drawing.is_all { break }
     let is_made = make_at(&i, &room, drawing, u64(place), &input)
-    if room.short { return refuse(&p, &room, ["the system gives no memory"]) }
+    if room.short { return refuse(&p, &room, ["out of memory generating test inputs"]) }
     if not is_made { continue }
     Framing.write(&i, &input, frame)
     entries = sat(entries + put_frame(&room, &table, frame, words))

@@ -111,7 +111,7 @@ export positional fn matched(c: &Writing.Writer, args: u32, given: &[u32]) -> bo
   c.s.tell(
     .T018,
     args,
-    "A test gives the state first and then the inputs, in this order: `{a}`\nplaceholder: {a}",
+    "A test takes state first, then inputs in this order: `{a}`\nplaceholder: {a}",
     text.used(),
     "",
   )

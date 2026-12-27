@@ -305,7 +305,7 @@ export positional fn missed(s: &Subject, node: u32) {
     let m = &s.home_of(k)[0] else { continue }
     if m.is_broken { return }
   }
-  stop(&s, node, "a value here is not known, and nobody said why")
+  stop(&s, node, "Checking this expression left its value unknown")
 }
 
 /// Notes a fault of the compiler itself at [node], which says nothing against the program: [why] is what went wrong.

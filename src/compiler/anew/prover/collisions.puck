@@ -108,15 +108,15 @@ positional fn repeated(s: &Subjects.Subject, node: u32, other: u32) {
     .R019,
     at.start,
     at.end,
-    if other == nowhere then "{a} can reuse a random index on another iteration"
-        else "{a} can use the same index as another draw from this source",
+    if other == nowhere then "{a} may reuse a random index on another iteration"
+        else "{a} may reuse an index from the same random source",
     s.quoted(node, "This draw"),
     "",
   )
   s.book.more(
     at.start,
     at.end,
-    "\nhelp: Give each draw and each iteration a distinct index, or use a separate source.\nplaceholder: 0u32",
+    "\nhelp: Give each draw a distinct index across all iterations.\nplaceholder: 0u32",
   )
   if other != nowhere {
     let first = s.tree.span(other)

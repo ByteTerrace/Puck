@@ -34,10 +34,10 @@ export positional fn run(
 ) -> bool {
   if changes(&m, roots, &from, &by) {
     if Verifier.verify(of = &m, told = &told, from = &from.from) { return true }
-    told.write(" This is a fault of puckc, found after large structs went by their address.")
+    told.write(" Report this puckc bug passing large structs by address with the smallest failing program.")
     return false
   }
-  told.write("the system gives no memory for the code")
+  told.write("out of memory generating code")
   return false
 }
 

@@ -331,7 +331,7 @@ positional fn circle(c: &Writing.Writer, item: Item, node: u32) {
     c.s.tell(
       .N006,
       value,
-      "Constant `{a}` depends on itself\nhelp: Give the constant a value that does not refer to itself.\nplaceholder: 0",
+      "Constant `{a}` depends on itself\nhelp: Break the cycle with a literal value.\nplaceholder: 0",
       c.s.text(row.name),
       "",
     )
@@ -346,7 +346,7 @@ positional fn circle(c: &Writing.Writer, item: Item, node: u32) {
     c.s.tell(
       .N006,
       node,
-      "Cyclic value definition in enum `{a}`\nhelp: Supply an explicit integer constant.\nplaceholder: 1",
+      "A value in `{a}` depends on itself\nhelp: Assign an explicit integer constant.\nplaceholder: 1",
       name,
       "",
     )
@@ -355,7 +355,7 @@ positional fn circle(c: &Writing.Writer, item: Item, node: u32) {
   c.s.tell(
     .N006,
     node,
-    "Type `{a}` depends on its own definition\nnote: A type containing itself by value would have no finite size.\nhelp: Break the dependency, for example by storing an index instead of a nested value.\nplaceholder: u32",
+    "`{a}` contains itself\nnote: It has no finite size.\nhelp: Store an index instead.\nplaceholder: u32",
     name,
     "",
   )

@@ -211,7 +211,7 @@ export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.L
       continue
     }
     if next == "" {
-      let _ = refuse(first = "`--cache-at` takes a folder", second = "", third = "")
+      let _ = refuse(first = "`--cache-at` needs a directory", second = "", third = "")
       return false
     }
     folder = next
@@ -219,7 +219,7 @@ export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.L
   if folder != "" {
     m.shared = m.whole(folder)
     if length(m.shared) > Shell.longest {
-      let _ = refuse(first = "the path of the folder of `--cache-at` is too long", second = "", third = "")
+      let _ = refuse(first = "the `--cache-at` path is too long", second = "", third = "")
       return false
     }
   }
@@ -227,7 +227,7 @@ export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.L
 }
 
 positional fn is_no_number(name: [u8], number: [u8]) -> bool {
-  for text in stack(["puckc: `", name, "` takes a number of cores from 1 to 64, not `", number, "`\n"]) {
+  for text in stack(["puckc: `", name, "` needs a core count from 1 to 64, but got `", number, "`\n"]) {
     Shell.warn(text)
   }
   return false

@@ -130,7 +130,7 @@ positional fn held(math: u32, a: Known, b: Known) -> Known {
 export fn check(words: [u32], stage: Pir.Stage, from: &Memory.Source, told: &Texts.Writer) -> bool {
   let ids = words[3] else 0
   let facts = room([Fact; ids], &from) else {
-    say(&told, "FRM01 There is no memory to check the shader in.")
+    say(&told, "FRM01 Out of memory checking the shader.")
     return false
   }
   return keeps(words, stage, &facts, &told)
@@ -146,10 +146,10 @@ positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts
   for _ in 0..greatest(u32) {
     if not w.step() { break }
     let shape = CardSpirv.shape(number = w.number) else {
-      return breaks(&told, &w, "known instructions", "Cards have no such instruction.")
+      return breaks(&told, &w, "known instructions", "Unknown shader instruction.")
     }
     if not w.fits(shape) {
-      return breaks(&told, &w, "known instructions", "It has another number of operands.")
+      return breaks(&told, &w, "known instructions", "Wrong number of operands.")
     }
     // Every id lies between 0 and the number in the head, and a variable that is named stands in the entry point.
     for k in 0..length(w.operands) bound greatest(u32) {
@@ -157,18 +157,18 @@ positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts
       if letter == 's' or letter == 'l' or letter == 'L' { break }
       let id = w.operands[k] else { break }
       if id == 0 or id >= ids {
-        return breaks(&told, &w, "known instructions", "It names no id, or one beyond the number in the head.")
+        return breaks(&told, &w, "known instructions", "An ID is zero or exceeds the header limit.")
       }
       let known = fact(facts, id).known
       if known.has(.global) and not known.has(.listed) and w.number != u16(CardSpirv.Code.variable) {
-        return breaks(&told, &w, "whole interface", "The entry point does not name the variable that it uses.")
+        return breaks(&told, &w, "whole interface", "The entry point omits a variable it uses.")
       }
     }
     let code = CardSpirv.Code(w.number) else { continue }
     let first = fact(facts, w.operand(0))
-    if not w.learn(facts, code, first) { return breaks(&told, &w, "form", "It gives no id.") }
+    if not w.learn(facts, code, first) { return breaks(&told, &w, "form", "Missing result ID.") }
     if code == .kill and stage != .fragment {
-      return breaks(&told, &w, "instructions of the stage", "Only a fragment can end without a colour.")
+      return breaks(&told, &w, "instructions of the stage", "Only a fragment shader can discard a pixel.")
     }
     let last = fact(facts, w.operand(3))
     if code == .s_div or code == .u_div or code == .u_mod {
@@ -179,7 +179,7 @@ positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts
           &told,
           &w,
           "proved division",
-          "The divisor needs to be a constant other than 0, and other than -1 with a sign, or a maximum or minimum with one.",
+          "The divisor must exclude zero and, for signed division, -1.",
         )
       }
     }
@@ -189,13 +189,13 @@ positional fn keeps(words: [u32], stage: Pir.Stage, facts: &[Fact], told: &Texts
           &told,
           &w,
           "proved shift",
-          "The count needs to be a constant below the bits of the number, or masked with one.",
+          "The shift count must be less than the bit width.",
         )
       }
     }
   }
   // The walk also ends at an instruction that is cut off.
-  return w.at == length(words) or breaks(&told, &w, "form", "It does not end where the shader does.")
+  return w.at == length(words) or breaks(&told, &w, "form", "The instruction ends outside the shader.")
 }
 
 // The head of a shader, a number of 32 bits, and the constants 5, 0 and 40 with the ids 2 to 4.

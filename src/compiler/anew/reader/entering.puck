@@ -54,7 +54,7 @@ positional fn nesting(c: &Writing.Writer, node: u32) {
       c.s.tell(
         .R013,
         at,
-        "This is nested too deep\nnote: Statements and expressions nest up to 100 deep.\nhelp: Give a part of it a name with `let`, or move it into a function.",
+        "Nesting exceeds 100 levels\nnote: Blocks and expressions count.\nhelp: Move part into a function.",
         "",
         "",
       )
@@ -144,7 +144,7 @@ export positional fn is_new(c: &Writing.Writer, name: u32, node: u32) -> bool {
   c.s.tell_at(
     .N002,
     name_token(&c, node),
-    "Name `{a}` is already declared\nnote: `{a}` already names {b} in this scope.\nhelp: Rename one of the declarations.",
+    "`{a}` is already declared\nnote: `{a}` names {b} in this scope.\nhelp: Rename one declaration.",
     text,
     Naming.means_word(own.means),
   )
@@ -167,7 +167,7 @@ positional fn once_each(c: &Writing.Writer, node: u32) {
           c.s.tell(
             .A002,
             target,
-            "`migrate` assigns state field `{a}` more than once\nhelp: Compute the final value in a local variable and assign the state field once.\nplaceholder: ",
+            "`migrate` sets `{a}` twice\nhelp: Compute the value in a local and assign the field once.\nplaceholder: ",
             c.s.word(target, 0),
             "",
           )
@@ -191,7 +191,7 @@ positional fn foreign_block(c: &Writing.Writer, node: u32) {
       c.s.tell_at(
         .N005,
         token,
-        "Unknown calling convention `{a}`\nnote: Valid calling conventions are `c`, `win64`, `sysv`, and `puck`.\nhelp: Use `c`, `win64`, `sysv`, or `puck`.\nplaceholder: c",
+        "Unknown convention `{a}`\nnote: Puck has `c`, `win64`, `sysv` and `puck`.\nhelp: Choose one.\nplaceholder: c",
         convention,
         "",
       )
@@ -199,7 +199,7 @@ positional fn foreign_block(c: &Writing.Writer, node: u32) {
       c.s.tell_at(
         .N005,
         sat(token + 1),
-        "`foreign puck` declaration cannot specify a library name\nnote: A Puck call through a pointer receives its target address at the call site.\nhelp: Remove the library name.\nplaceholder: ",
+        "`foreign puck` takes no library\nnote: Calls supply the address.\nhelp: Remove the name.\nplaceholder: ",
         "",
         "",
       )
@@ -209,7 +209,7 @@ positional fn foreign_block(c: &Writing.Writer, node: u32) {
     c.s.tell(
       .E009,
       node,
-      "This module cannot select the `{a}` calling convention\nhelp: Use the portable `c` convention here.\nplaceholder: c",
+      "This module cannot use the `{a}` convention\nhelp: Use the portable `c` convention.\nplaceholder: c",
       convention,
       "",
     )
@@ -239,14 +239,14 @@ positional fn imported(c: &Writing.Writer, node: u32) {
       c.s.tell_at(
         .N004,
         sat(c.s.tree.node(node).first + 1),
-        "Module `{a}` implements an interface, and others call it by that\nhelp: Import `{b}` in its place.\nsuggestion: {b}",
+        "Other modules use the interface of `{a}`\nhelp: Import `{b}`.\nsuggestion: {b}",
         c.s.text(name),
         c.s.text(asked),
       )
     }
   }
   if any(for one in c.s.m.sees.used() { one.name == name and one.is_imported }) {
-    c.s.tell(.N002, node, "Redundant `import {a}`\nhelp: Remove the duplicate `import`.\nplaceholder: ", c.s.text(name), "")
+    c.s.tell(.N002, node, "Duplicate `import {a}`\nhelp: Remove one `import`.\nplaceholder: ", c.s.text(name), "")
     return
   }
   if at == nowhere { Naming.missing_import(&c.s, node) }
@@ -328,7 +328,7 @@ positional fn function(c: &Writing.Writer, node: u32) {
     c.s.tell_at(
       .N002,
       name_token(&c, node),
-      "Function name `{a}` is reserved for a `{a}` block\nhelp: Write `{a} { ... }` for the block, or give the function another name.\nplaceholder: {a}_fn",
+      "`{a}` is reserved for a `{a}` block\nhelp: Write `{a} { ... }` or rename the function.\nplaceholder: {a}_fn",
       text,
       "",
     )
@@ -393,7 +393,7 @@ positional fn same_parameters(c: &Writing.Writer, first: u32, node: u32) {
     c.s.tell_at(
       .T033,
       c.s.tree.node(other).first,
-      "The first declaration names this parameter `{a}`\nhelp: Use the same name here and in the body.\nplaceholder: {a}",
+      "The first declaration names this parameter `{a}`\nhelp: Use the same name here.\nplaceholder: {a}",
       c.s.word(one, 0),
       "",
     )

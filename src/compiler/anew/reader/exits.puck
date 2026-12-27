@@ -52,7 +52,7 @@ export positional fn leave_loop(c: &Writing.Writer, node: u32, goes_on: bool) {
     c.s.tell(
       .T044,
       node,
-      "`{}` cannot leave a block passed to a function\nhelp: Use a condition to skip the remaining work.\nplaceholder: ",
+      "`{}` cannot exit a block argument\nhelp: Use a condition to skip the remaining work.\nplaceholder: ",
       "",
       "",
     )
@@ -78,7 +78,7 @@ export positional fn begins(c: &Writing.Writer, node: u32) -> Due {
     c.s.tell(
       .T044,
       node,
-      "`return` cannot leave a block passed to a function\nhelp: Use a condition to skip the remaining work.\nplaceholder: ",
+      "`return` cannot exit a block argument\nhelp: Use a condition to skip the remaining work.\nplaceholder: ",
       "",
       "",
     )
@@ -87,12 +87,12 @@ export positional fn begins(c: &Writing.Writer, node: u32) -> Due {
   }
   if c.is_constant {
     if not is_empty { return Due(reads = .placed, part = part, want = c.gives) }
-    c.s.tell(.T022, node, "A constant has to return a value\nhelp: Give its value.", "", "")
+    c.s.tell(.T022, node, "A constant needs a value\nhelp: Return the value of the constant.", "", "")
     d.is_dead = true
     return Due()
   }
   let f = c.s.m.functions.get(c.function) else {
-    c.s.stop(node, "a `return` that leaves no function")
+    c.s.stop(node, "A `return` has no enclosing function")
     return Due()
   }
   if c.is_test {
@@ -100,7 +100,7 @@ export positional fn begins(c: &Writing.Writer, node: u32) -> Due {
       c.s.tell(
         .A007,
         node,
-        "This test returns without a condition\nhelp: Say when the test passes.\nplaceholder: return true",
+        "This test returns without a condition\nhelp: Return a `bool`.\nplaceholder: return true",
         "",
         "",
       )
@@ -117,7 +117,7 @@ export positional fn begins(c: &Writing.Writer, node: u32) -> Due {
   if is_empty {
     Keeping.ends(&c, node)
     if f.gives != 0 {
-      c.s.tell(.T022, node, "`{a}` has to return a value\nhelp: Give the value of its result.", c.s.text(f.name), "")
+      c.s.tell(.T022, node, "`{a}` needs a result\nhelp: Return a value of the declared type.", c.s.text(f.name), "")
     }
     if f.role == .script { Launches.ends_script(&c, nowhere) } else { d.give_back([]) }
     return Due()
@@ -126,7 +126,7 @@ export positional fn begins(c: &Writing.Writer, node: u32) -> Due {
     c.s.tell(
       .T022,
       node,
-      "`{a}` does not return a value\nhelp: Remove the return expression, or declare a return type on the function.\nplaceholder: ",
+      "`{a}` declares no result\nhelp: Remove the value or declare a result type.\nplaceholder: ",
       c.s.text(f.name),
       "",
     )

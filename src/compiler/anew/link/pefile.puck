@@ -361,7 +361,7 @@ export fn write(
   f.chip = image.chip
   f.by_firmware = subsystem == .efi_application
   if f.by_firmware and length(slots.imports) != 0 {
-    told.write("EXE03 A program for UEFI calls a function of a library, and the firmware has none")
+    told.write("EXE03 UEFI programs cannot import library functions")
     return none
   }
   f.symbol_at = room([u32; length(slots.imports)], &from) else { return none }

@@ -121,7 +121,7 @@ export positional fn written(c: &Writing.Writer, to: u32, lane: u32, node: u32) 
   c.s.tell(
     .R021,
     if c.s.kind(target) == .Binary then c.s.first(target) else target,
-    "A script cannot write `{a}`, of which the state says `{b}`\nnote: A script goes on over many ticks, and what the state says has to hold in each.\nhelp: Write it in a function that takes `&State`, and call that from the script.\nplaceholder: ",
+    "Setting `{a}` may break `{b}`\nnote: It must hold each tick.\nhelp: Use a function with `&State`.\nplaceholder: ",
     c.s.text((c.s.parts(type)[step.number] else Types.Part()).name),
     c.s.text(one.name),
   )
@@ -164,7 +164,7 @@ export positional fn breaks_at_start(
     c.s.tell(
       .R021,
       node,
-      "The initial values of `{a}` violate `{b}`\nhelp: Give the members initial values that satisfy the relation together.\nplaceholder: 0",
+      "Initial values of `{a}` violate `{b}`\nhelp: Adjust the member defaults.\nplaceholder: 0",
       Typing.told(&c.s, type),
       c.s.text(one.name),
     )

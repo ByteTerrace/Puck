@@ -121,7 +121,7 @@ export positional fn owner(c: &Writing.Writer, one: Input, found: Writing.Found)
   c.s.tell(
     .T036,
     node,
-    "This input needs `&{a}`\nhelp: Declare a local as `stack({a}.State)`, and pass it with `&`.\nplaceholder: 0",
+    "This input needs `&{a}`\nhelp: Create `stack({a}.State)` and pass it with `&`.\nplaceholder: 0",
     home,
     "",
   )

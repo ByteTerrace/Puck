@@ -78,7 +78,7 @@ export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let sources = stack(Lists.List(Source))
   if not gather(&m, paths.used(), &sources) { return 2 }
   let names = stack(Lists.List(Named))
-  if not worlds_of(&m, sources.used(), &names) { return refuse("the system gives no memory", "", 1) }
+  if not worlds_of(&m, sources.used(), &names) { return refuse("out of memory reading world declarations", "", 1) }
   let folder = m.room.joined([asked.out, "/o"])
   for kind in stack(["o", "w", "rules"]) { Shell.make_folders(m.room.joined([asked.out, "/", kind])) }
   Shell.make_folders(m.room.joined([asked.out, "/code/", processor(&asked)]))
@@ -126,7 +126,7 @@ export positional fn gather(m: &Shell.Shell, paths: [Shell.Path], to: &Lists.Lis
     } else if Shell.is_file(path) {
       m.room.push(&files, Shell.Path(text = path))
     } else {
-      let _ = refuse("there is no file or folder ", one.text, 2)
+      let _ = refuse("file or directory not found: ", one.text, 2)
       return false
     }
   }
@@ -224,7 +224,7 @@ positional fn resume(m: &Shell.Shell, name: [u8], asked: &Asked, folder: [u8], o
   let digest = head[0..64] else { return }
   let layouts = stack(Lists.List(Holdings.Layout))
   if Stores.read_plan(&m, digest, folder, &layouts) != "" {
-    Shell.warn(m.room.joined(["puckc: the plan of `", name, "` is not whole in ", folder, ", so nothing is taken over from it\n"]))
+    Shell.warn(m.room.joined(["puckc: incomplete plan for `", name, "` in ", folder, ". No data carried over\n"]))
     return
   }
   let plan = object(&m, folder, digest) else { return }
@@ -254,7 +254,7 @@ export positional fn made(
 ) -> bool {
   let w = stack(Worldmaking.Maker)
   if not Worldmaking.open(&w, &m.system) {
-    let _ = refuse("the system gives no memory", "", 1)
+    let _ = refuse("out of memory", "", 1)
     return false
   }
   add_all(&m, &w, sources)
@@ -277,7 +277,7 @@ positional fn say_modules(m: &Shell.Shell, built: [Worldmaking.Built]) {
   for one in built {
     Shell.say("module ")
     Shell.say(one.name)
-    if length(one.given) != 0 { Shell.say(" with numbers of a world") }
+    if length(one.given) != 0 { Shell.say(" with numeric arguments from the world") }
     if any(for c in one.image { c != 0 }) {
       Shell.say(" image ")
       Shell.say(m.room.hex(one.image))
@@ -286,7 +286,7 @@ positional fn say_modules(m: &Shell.Shell, built: [Worldmaking.Built]) {
         Shell.say(m.room.hex(one.upper))
       }
     } else {
-      Shell.say(" no image (`link` makes a program of it)")
+      Shell.say(" no image (use `link` to build a program)")
     }
     Shell.say(" interface ")
     Shell.say(m.room.hex(one.interface))
@@ -349,7 +349,7 @@ positional fn say(
   let p = stack(Pens.Pen)
   p.read(bytes, &m.room.from)
   if Blueprints.pass(&p, &plan) {
-    Shell.say(", takes ")
+    Shell.say(", CPU memory ")
     Shell.say_number(plan.cpu_need)
     Shell.say(" of ")
     Shell.say_number(plan.cpu)
@@ -357,9 +357,9 @@ positional fn say(
     Shell.say_number(if is_counted then table.stack else 0)
     Shell.say(" bytes")
     if not one.is_node {
-      Shell.say(" of ")
+      Shell.say(" against ")
       Shell.say_number(if is_counted then table.counted else 0)
-      Shell.say(" counted")
+      Shell.say(" estimated")
     }
   }
   Shell.say("\n")

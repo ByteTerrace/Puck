@@ -107,7 +107,7 @@ export positional fn bodies(
   of: [u8],
 ) -> bool {
   if c.s.m.functions.count > most {
-    c.s.stop(c.s.node, "a module has more functions than can be proved on several cores")
+    c.s.stop(c.s.node, "Too many functions in this module to check in parallel")
     return true
   }
   let count: u32 = min(c.s.m.functions.count, most)

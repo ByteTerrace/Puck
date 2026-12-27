@@ -24,13 +24,13 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let names = stack(Lists.List(Shell.Path))
   for word in words {
     if Texts.starts_with(text = word.text, front = "-") {
-      return Checkouts.refuse(first = "the new compiler has no option `", second = word.text, third = "` of states")
+      return Checkouts.refuse(first = "unknown `states` option `", second = word.text, third = "`")
     }
     m.room.push(&names, Shell.Path(text = Paths.name_of(word.text)))
   }
   let home = Checkouts.home(&m)
   if home == "" {
-    return Checkouts.refuse(first = "states needs the checkout, whose worlds it plays", second = "", third = "")
+    return Checkouts.refuse(first = "`states` needs a checkout to run the worlds", second = "", third = "")
   }
   let folders = stack(Lists.List(Shell.Path))
   let there = stack(Lists.List(Shell.Path))
@@ -61,7 +61,7 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let code = Performing.play_with(&m, all.used(), &told)
     if Os.times_asked() != 0 { return 1 }
     if code != 0 {
-      Shell.say(m.room.joined([Paths.name_of(folder.text), " did not play to its end\n"]))
+      Shell.say(m.room.joined([Paths.name_of(folder.text), " stopped early\n"]))
       wrap(wrong += 1)
       continue
     }
@@ -74,13 +74,13 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
         Shell.say(m.room.joined(["same: ", one, "\n"]))
       } else {
         wrap(wrong += 1)
-        Shell.say(m.room.joined(["differs: `", before, "` before, now `", one, "`\n"]))
+        Shell.say(m.room.joined(["expected `", before, "`, got `", one, "`\n"]))
       }
     }
   }
   Shell.say_number(same)
-  Shell.say(" worlds end in the state that spec/states.txt says, ")
+  Shell.say(" matched spec/states.txt, ")
   Shell.say_number(wrong)
-  Shell.say(" do not\n")
+  Shell.say(" failed\n")
   return if wrong == 0 then 0 else 1
 }

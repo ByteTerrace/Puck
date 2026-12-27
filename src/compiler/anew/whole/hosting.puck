@@ -88,7 +88,7 @@ export positional fn lay(host: Host, image: &Binaries.Image, room: &Supplies.Sup
   }
   let all: &[u8] = room.zeros(total + 1)
   if length(all) <= total {
-    told.write("the system gives no memory to run the program")
+    told.write("out of memory running the program")
     return none
   }
   Bytes.copy(to = address(all), from = address(image.code), count = length(image.code))
@@ -101,7 +101,7 @@ export positional fn lay(host: Host, image: &Binaries.Image, room: &Supplies.Sup
   if not Binaries.settle(image = &image, code = written, at = places, slots = &slots, told = &told) { return none }
   let at = place(at = host.place, bytes = address(all), count = total + 1, executable = code)
   if at == null {
-    told.write("the system gives no memory that can run")
+    told.write("cannot allocate executable memory")
     return none
   }
   enter(at = host.enter, seat = 0)

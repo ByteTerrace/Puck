@@ -98,7 +98,7 @@ const split_stack: u64 = 4096
 const cell_bytes: u32 = 64
 // The most pages of 64 KiB that a memory can have in a browser: 16 GiB.
 const most_pages: u32 = 262144
-const no_memory: [u8] = "the system gives no memory for the code"
+const no_memory: [u8] = "out of memory generating WebAssembly"
 
 /// What is settled of a module before its functions are written.
 export struct Plan {
@@ -256,7 +256,7 @@ export positional fn make(
   let f = m.functions.get(row) else { return }
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = f, to = &body) {
-    part.refusal = "has rows that do not lie in the module"
+    part.refusal = "puckc bug reading function body. Report with the smallest failing program"
     return
   }
   let w = stack(WebDesk.Work)
@@ -308,7 +308,7 @@ export positional fn join(
   made.head.exports = clamp(length(exports))
   w.assemble(&p, &m, &made)
   if not w.room.short { return true }
-  told.write("the system gives no memory for the program")
+  told.write("out of memory building the program")
   return false
 }
 
@@ -550,7 +550,7 @@ positional fn put_exports(w: &Whole, p: &Plan, m: &Pir.Module, exports: [Export]
     if what.what != .function {
       told.write("PIR09 No linked module defines `@")
       told.write(Pir.text(of = &m, symbol = one.symbol))
-      told.write("`; include the module that exports it")
+      told.write("`. Include the module that exports it")
       return false
     }
     WebBytes.text(&w.room, &w.shown, one.name)

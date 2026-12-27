@@ -121,7 +121,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if p.wrong > 0 and not order.keeps_on { return false }
   let root = root_of(&h, order) else {
     // Where every module has something wrong, that is told.
-    return if p.wrong > 0 then false else refuse(&h, "no module was asked for")
+    return if p.wrong > 0 then false else refuse(&h, "no source module selected")
   }
   asked.root = root
   let types = Sourcing.table(&p)
@@ -130,7 +130,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.versions.crew = order.crew
   asks(&h, order, &asked)
   if Targets.is_above(order.target) and (asked.older == 0 or asked.newer == 0) {
-    return refuse(&h, "a program for ISA 2 asks `src/std/cpu.puck` what it lacks, which is not among the sources")
+    return refuse(&h, "ISA 2 requires CPU checks from `src/std/cpu.puck`. Include that file")
   }
   h.versions.make()
   for one in h.versions.all.used() {
@@ -139,12 +139,12 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
     let at = Sourcing.place_of(&h.program, one.home, one.node, 0)
     let op = h.room.decimal(one.op)
     let line = h.room.joined(
-      ["a fault of puckc: the function `", name, "` has a step that has no code: op ", op, " at ", at],
+      ["puckc bug compiling `", name, "`. Report with a minimal program. Operation ", op, " at ", at],
     )
     return refuse(&h, line)
   }
   if not Verifier.verify(of = &h.versions.o.m, told = &told, from = &h.versions.o.room.from) {
-    return said(&h, "a fault of puckc: its steps are wrong: ", &told)
+    return said(&h, "puckc bug checking generated code. Report with the smallest failing program. ", &told)
   }
   // The shaders of all stages that were asked go into the steps as tables, before anything is linked.
   if order.shaders
@@ -166,7 +166,7 @@ export positional fn steps(h: &Making, order: Order) -> bool {
   if put_behind(&h, order, asked, &told) { return true }
   // What [Trying] could not draw it has told already.
   if h.program.wrong > before { return false }
-  return said(&h, "a fault of puckc: the steps behind the program cannot be read: ", &told)
+  return said(&h, "puckc bug reading generated tests. Report with the smallest failing program. ", &told)
 }
 
 // Has large structs go by their address (`spec/abi.md` §1), where the program has [calls] called from outside.
@@ -189,22 +189,22 @@ export positional fn make(h: &Making, order: Order) -> bool {
     if not put_behind(&h, order, asked, &told) {
       // What [Trying] could not draw it has told already.
       if h.program.wrong > 0 { return false }
-      return said(&h, "a fault of puckc: the steps behind the program cannot be read: ", &told)
+      return said(&h, "puckc bug reading generated tests. Report with the smallest failing program. ", &told)
     }
   }
   if order.polishes {
     let did = stack(Polishing.Polish)
     if not Polishing.run(&h.steps, &h.room, &by, Polishing.Order(), &did) { return refuse(&h, no_memory) }
     if not Verifier.verify(of = &h.steps, told = &told, from = &h.room.from) {
-      return said(&h, "a fault of puckc: its passes are wrong: ", &told)
+      return said(&h, "puckc bug optimizing code. Report with the smallest failing program. ", &told)
     }
   }
   let origins = stack(Inspecting.Origins)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if row.way == .module { return web(&h, &origins, asked.root, begins(order), &told) }
-  if row.way == .none { return refuse(&h, "the target has no code") }
+  if row.way == .none { return refuse(&h, "this target does not support code generation") }
   if not order.examples and h.versions.row_of(h.versions.symbol("entry")) == none {
-    return refuse(&h, "no module has a function `entry`, where a program begins")
+    return refuse(&h, "no module declares an `entry` function")
   }
   if not h.press.open(order.target, order.windows, order.wider, order.crew, &by) { return refuse(&h, no_memory) }
   h.pressed = true
@@ -226,7 +226,7 @@ export struct Entry { offset: u32 stack: u64 }
 export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -> bool {
   let by = &system(&h)[0]
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
-  if h.pressed { return refuse(&h, "a fault of puckc: a program is linked twice") }
+  if h.pressed { return refuse(&h, "puckc bug linking twice. Report with a minimal program") }
   let origins = stack(Inspecting.Origins)
   Inspecting.renumbered(&origins, &h.versions, &h.steps, &h.room)
   if not h.press.open(order.target, order.windows, order.wider, order.crew, &by) { return refuse(&h, no_memory) }
@@ -301,7 +301,7 @@ positional fn deepens(order: Order) -> bool {
   return not order.windows and Targets.row(order.target).way != .module
 }
 
-const no_memory: [u8] = "the system gives no memory"
+const no_memory: [u8] = "out of memory"
 
 positional fn refuse(h: &Making, what: [u8]) -> bool {
   Sourcing.complain(&h.program, "puckc", what)

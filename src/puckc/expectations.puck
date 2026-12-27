@@ -189,11 +189,11 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
       if let own = &open.used()[n] { own.met = true }
       if wanted.trust != "" and wanted.trust != said.trust {
         put_place(&m, &to, said.path, said.line)
-        put(&m, &to, "the case says that the edit of ")
+        put(&m, &to, "the case expects the edit for ")
         put(&m, &to, said.code)
-        put(&m, &to, " is trusted as `")
+        put(&m, &to, " to be `")
         put(&m, &to, wanted.trust)
-        put(&m, &to, "`, and it is `")
+        put(&m, &to, "` but got `")
         put(&m, &to, said.trust)
         put(&m, &to, "`:\n")
         put(&m, &to, said.shown)
@@ -209,25 +209,25 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
             or (Texts.find(text = said.help, part = part) != none)
         if is_there { continue }
         put_place(&m, &to, said.path, said.line)
-        put(&m, &to, "the case says that ")
+        put(&m, &to, "diagnostic ")
         put(&m, &to, said.code)
-        put(&m, &to, " holds \"")
+        put(&m, &to, " lacks the expected text \"")
         put(&m, &to, part)
-        put(&m, &to, "\", and it does not:\n")
+        put(&m, &to, "\":\n")
         put(&m, &to, said.shown)
       }
       break
     }
     if is_met { continue }
     put_place(&m, &to, said.path, said.line)
-    put(&m, &to, "the check says what the case does not say:\n")
+    put(&m, &to, "unexpected diagnostic:\n")
     put(&m, &to, said.shown)
   }
   for one in open.used() {
     if one.met { continue }
     put_place(&m, &to, (sources[one.source] else Spoken()).path, one.line)
-    put(&m, &to, "the case says ")
+    put(&m, &to, "missing expected diagnostic ")
     put(&m, &to, one.code)
-    put(&m, &to, ", and the check says nothing of that code there\n")
+    put(&m, &to, " on this line\n")
   }
 }

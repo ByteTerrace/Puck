@@ -185,7 +185,7 @@ positional fn refuse(w: &Maker, at: [u8], what: [u8]) -> bool {
   return false
 }
 
-const no_memory: [u8] = "the system gives no memory"
+const no_memory: [u8] = "out of memory"
 
 /// Composes the plan of the world or node [name]. Returns `false`, and tells why in the messages of [Maker.program],
 /// where there is none.
@@ -195,7 +195,7 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   w.blocks = 0
   if length(order.before) > 0 {
     let at = first_position(for home in w.homes.used() where is_called(home, name)) else {
-      return refuse(&w, name, "no file declares a world or a node with this name")
+      return refuse(&w, name, "no world or node has this name")
     }
     if not running(&w, sat(u32(at)), order) { return false }
   }
@@ -203,7 +203,7 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   if not Sourcing.read(&w.program, false, order.crew, &by) or w.program.wrong > 0 { return false }
   let homes = w.homes.used()
   let own = first_position(for home in homes where is_called(home, name)) else {
-    return refuse(&w, name, "no file declares a world or a node with this name")
+    return refuse(&w, name, "no world or node has this name")
   }
   let known = known_modules(&w)
   let work = stack(Worlds.Work)
@@ -360,7 +360,7 @@ positional fn permit(w: &Maker, work: &Worlds.Work) {
       if not s.m.is_raw or at == entry or (is_node and takes(&w, entry, t.run(unit.name))) { continue }
       let say = if is_node then "Node entry `{a}` does not allow raw module `{b}`"
           else "World cannot use raw module `{b}`"
-      let user = if at == one.module then "" else "\nnote: Module `{c}` uses it, directly or through others."
+      let user = if at == one.module then "" else "\nnote: Module `{c}` depends on it directly or indirectly."
       let help = if is_node
           then "\nhelp: Review `{b}` and add it to the `takes` list of `{a}`, or remove the dependency."
           else "\nhelp: Remove the raw dependency or replace it with a safe module."
@@ -395,7 +395,7 @@ positional fn takes(w: &Maker, k: u32, name: [u8]) -> bool {
 
 // ---- What runs
 
-const two_before: [u8] = "a `migrate` reads one layout, and the running world has two for this module"
+const two_before: [u8] = "`migrate` reads one layout, but the running world has two for this module"
 
 // Finds for each instance of the home number [own] whose module has a `migrate` the state that the running plan has of
 // it, unless that was taken over before. It goes by the text of the declaration, since the modules are read after.
@@ -403,7 +403,7 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
   let p = stack(Pens.Pen)
   p.read(order.before, &w.kept.source)
   let plan = stack(Blueprints.Plan)
-  if not Blueprints.pass(&p, &plan) { return refuse(&w, "puckc", "the running plan cannot be read") }
+  if not Blueprints.pass(&p, &plan) { return refuse(&w, "puckc", "cannot read the running plan") }
   w.blocks = length(plan.blocks)
   let layouts: &[[u8]] = w.room.zeros(length(order.layouts))
   for k in 0..length(layouts) { layouts[k] = digest(&w, order.layouts[k] else "") }
@@ -598,10 +598,10 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   }
   if w.made.stop == .none { return true }
   if w.made.stop == .wrong { return false }
-  let why: [u8] = if w.made.stop == .room then "no memory"
+  let why: [u8] = if w.made.stop == .room then "out of memory"
       else if w.made.stop == .refused then w.made.said
-      else "the parts do not go together"
-  return refuse(&w, name, w.room.joined(["the plan cannot be composed: ", why, ": ", w.made.about]))
+      else "incompatible plan components"
+  return refuse(&w, name, w.room.joined(["cannot compose the plan: ", why, ": ", w.made.about]))
 }
 
 // ---- The numbers of instances
@@ -708,7 +708,7 @@ positional fn worked_out(w: &Maker, name: [u8], order: Order, changes: &Lists.Li
     w.room.push_all(&w.program.messages, other.messages.used())
   }
   Sourcing.close(&other)
-  return is_whole or refuse(&w, name, "a number that the world gives an instance cannot be worked out")
+  return is_whole or refuse(&w, name, "cannot evaluate a numeric argument to a world instance")
 }
 
 // What tells a sheet with the numbers [own] of the module of the unit [k] from any other.
@@ -825,7 +825,7 @@ positional fn fill(w: &Maker, k: u32, order: Order, sheet: &Composing.Sheet) -> 
   let shown = stack(Lists.List(u8))
   let state = stack(Lists.List(u8))
   if not Planfaces.write(&s, &shown) { return refuse(&w, name, no_memory) }
-  if not Planfaces.layout(&s, &state) { return refuse(&w, name, "no layout has the state of this module") }
+  if not Planfaces.layout(&s, &state) { return refuse(&w, name, "this module has no state layout") }
   sheet.name = name
   sheet.implements = s.text(s.m.implements)
   sheet.binding = digest(&w, shown.used())
@@ -931,13 +931,13 @@ positional fn imaged(
     let place = Sourcing.place_of(&w.program, one.home, one.node, 0)
     let op = w.room.decimal(one.op)
     let line = w.room.joined(
-      ["a fault of puckc: the function `", name, "` has a step that has no code: op ", op, " at ", place],
+      ["puckc bug compiling `", name, "`. Report with a minimal program. Operation ", op, " at ", place],
     )
     return refuse(&w, sheet.name, line)
   }
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
   if not Verifier.verify(of = &v.o.m, told = &told, from = &v.o.room.from) {
-    let line = w.room.joined(["a fault of puckc: its steps are wrong: ", Texts.shortened(w = &told)])
+    let line = w.room.joined(["puckc bug checking code. Report with a minimal program. ", Texts.shortened(w = &told)])
     return refuse(&w, sheet.name, line)
   }
   if not passes(&w, &v, &s, stages, order, &sheet) { return false }
@@ -954,7 +954,7 @@ positional fn imaged(
       return refuse(&w, sheet.name, no_memory)
     }
     if not Verifier.verify(of = &m, told = &told, from = &w.room.from) {
-      let line = w.room.joined(["a fault of puckc: its passes are wrong: ", Texts.shortened(w = &told)])
+      let line = w.room.joined(["puckc bug optimizing. Report with a minimal program. ", Texts.shortened(w = &told)])
       return refuse(&w, sheet.name, line)
     }
   }

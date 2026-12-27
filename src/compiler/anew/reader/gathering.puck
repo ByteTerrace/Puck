@@ -55,8 +55,8 @@ export positional fn has_parts(
       .T018,
       if has_block then body else loop,
       if has_block and way == .first
-          then "`{a}` needs a `where`\nhelp: Put the condition after `where`. The block gives the result."
-          else "`{a}` needs a `where`\nhelp: Put the condition after `where`.",
+          then "`{a}` needs a `where` condition\nhelp: Put the result in the block after `where`."
+          else "`{a}` needs a `where` condition\nhelp: Put the test after `where`.",
       name,
       "",
     )
@@ -66,7 +66,7 @@ export positional fn has_parts(
     c.s.tell(
       .T018,
       body,
-      "`first_position` takes no block\nhelp: The position is the result. To get a value from the item, use `first`.\nplaceholder: ",
+      "`first_position` returns an index\nhelp: Use `first` to return the value of a block.\nplaceholder: ",
       "",
       "",
     )
@@ -76,7 +76,7 @@ export positional fn has_parts(
   c.s.tell(
     .T018,
     loop,
-    "`all` needs a block\nhelp: The block says what has to hold in each turn, as in `all(for d in depths { d >= 4 })`.",
+    "`all` needs a test for each element\nhelp: Use a block, as in `all(for d in depths { d >= 4 })`.",
     "",
     "",
   )
@@ -89,8 +89,8 @@ export positional fn no_position(c: &Writing.Writer, loop: u32, people: bool, ov
     .T018,
     loop,
     if people
-        then "`first_position` needs a list, and `{a}` is a population\nhelp: Members have IDs instead of positions: `first(for (id, one) in {a} where ... { id })`."
-        else "`first_position` needs a list, and this is a range\nhelp: Use `first`, which gives the number itself.",
+        then "`{a}` has member IDs instead of positions\nhelp: Use `first(for (id, one) in {a} where ... { id })`."
+        else "`first_position` needs a list\nhelp: Use `first` to return a number from a range.",
     over,
     "",
   )
@@ -121,7 +121,7 @@ export positional fn no_loop(c: &Writing.Writer, node: u32, one: u32) {
   c.s.tell(
     .T018,
     one,
-    "`{a}` needs a loop\nhelp: Name what it goes over, as in `{a}(for it in items where it > 0)`.",
+    "`{a}` needs a loop\nhelp: Specify a source, as in `{a}(for it in items where it > 0)`.",
     c.s.word(node, 0),
     "",
   )
@@ -201,7 +201,7 @@ export positional fn counted(
     c.s.tell(
       .T018,
       c.s.first(c.s.first(c.s.part(node, 1))),
-      "`positions` needs a loop of 8, 16, 32 or 64 steps, a bit for each\nhelp: Go over a view of such a length, as in `block: [u8; 32]` or `text[at..][0..64]`.",
+      "`positions` needs 8, 16, 32 or 64 elements\nhelp: Use a fixed-length view, as in `block: [u8; 32]`.",
       "",
       "",
     )
@@ -228,7 +228,7 @@ export positional fn gathered(
   let d = &c.draft
   let at = if body == nowhere then node else body
   if found.is == .nothing {
-    c.s.tell(.T022, at, "This expression gives no value\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
+    c.s.tell(.T022, at, "This expression has no result\nhelp: Call it on a line of its own.\nplaceholder: 0", "", "")
     return c.broken()
   }
   if way == .any or way == .all {
@@ -255,7 +255,7 @@ export positional fn gathered(
     c.s.tell(
       .T006,
       at,
-      "This query needs numbers, but its values are `{a}`\nhelp: Give it a number for each step.\nplaceholder: { 0 }",
+      "This query needs numbers but returns `{a}`\nhelp: Return a number on each iteration.\nplaceholder: { 0 }",
       Typing.told(&c.s, own.type),
       "",
     )
@@ -285,7 +285,7 @@ positional fn first(c: &Writing.Writer, found: Writing.Found, due: u32, node: u3
     c.s.tell(
       .T032,
       node,
-      "This value may be `none`, which already says that `first` found nothing\nhelp: Give it another value with `else`, or leave out the block and open it behind the loop.",
+      "`first` reserves `none` for no match\nhelp: Use `else` to supply a value in the block.",
       "",
       "",
     )
@@ -295,7 +295,7 @@ positional fn first(c: &Writing.Writer, found: Writing.Found, due: u32, node: u3
     c.s.tell(
       .T011,
       node,
-      "`first` cannot give what stays in memory\nhelp: Give its name or its index in the block.",
+      "`first` cannot copy this value\nhelp: Return its name or index instead.",
       "",
       "",
     )

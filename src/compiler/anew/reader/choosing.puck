@@ -223,7 +223,7 @@ export positional fn in_the_middle(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .T022,
     node,
-    "An arm here has statements, which cannot run in the middle of this expression\nhelp: Give the match its own statement, as in `let one = match kind { ... }`, and use that name here.\nplaceholder: 0",
+    "This `match` has statements in an arm\nhelp: Bind it with `let` and use the result here.\nplaceholder: 0",
     "",
     "",
   )
@@ -398,7 +398,7 @@ export positional fn type_of_numbers(c: &Writing.Writer, ways: [Way], want: u32,
     c.s.tell(
       .T039,
       one.node,
-      "This decimal needs a type\nhelp: Say it here or where the value goes.\nplaceholder: fixed64({})",
+      "This decimal needs a type\nhelp: Declare the result type.\nplaceholder: fixed64({})",
       "",
       "",
     )

@@ -34,7 +34,7 @@ export positional fn failed(
   loose: &Lists.List(Writing.Loose),
 ) {
   if not facts.is_whole {
-    s.stop(f.node, "the walk that proves this function stopped before its end")
+    s.stop(f.node, "The range check ended before the end of this function")
     return
   }
   // Two draws at one index, which no check of a number can say.
@@ -63,7 +63,7 @@ export positional fn failed(
       s.tell(
         .SEC06,
         own.node,
-        "A choice by a secret runs both sides, and this side cannot always run\nnote: It writes to memory, calls what does, or can fail where the other side would have been taken.\nhelp: Do that before the choice, with a value for the case that it is not meant, and choose between the results.",
+        "This branch may fail\nnote: A secret choice runs both branches.\nhelp: Make both safe for every input.",
         "",
         "",
       )
@@ -78,7 +78,7 @@ export positional fn failed(
     s.tell(
       .T047,
       clause,
-      "No arguments satisfy these conditions together\nhelp: Check the bounds and the direction of each comparison.\nplaceholder: ",
+      "No arguments meet all these conditions\nhelp: Check the direction of each comparison.\nplaceholder: ",
       "",
       "",
     )
@@ -88,7 +88,7 @@ export positional fn failed(
     s.tell(
       .T047,
       f.node,
-      "No arguments satisfy the types of this function together\nhelp: Check the ranges of its parameters.",
+      "No arguments fit all parameter types\nhelp: Check the parameter ranges.",
       "",
       "",
     )
@@ -102,8 +102,8 @@ export positional fn failed(
   }
   for one in facts.fails {
     if not one.is_hole { continue }
-    let say = if one.is_mixed then "a step holds two numbers of different units against each other: step "
-        else "a number that may lie outside of its type goes on, and nobody asked: step "
+    let say = if one.is_mixed then "Mismatched units at operation "
+        else "Missing range check at operation "
     s.stop(body.step(one.step).node, s.kept.joined([say, s.kept.decimal(one.step)]))
     return
   }
@@ -180,7 +180,7 @@ positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fa
     s.tell(
       .A011,
       own.number,
-      "This `else` can fall through without a value\nhelp: Leave the block on every path through the `else`.",
+      "This `else` can fall through without a value\nhelp: Exit on every path through the block.",
       "",
       "",
     )
@@ -195,13 +195,13 @@ positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fa
       s.tell(
         .T032,
         own.other,
-        "This value cannot be missing, so an `if let` has nothing to ask\nhelp: Give it its name with `let`, without the `if`.",
+        "This value is always present\nhelp: Replace `if let` with `let`.",
         "",
         "",
       )
       continue
     }
-    s.tell(.T032, own.node, "The value before `else` cannot be missing\nhelp: Remove the `else` branch.", "", "")
+    s.tell(.T032, own.node, "This value is always present\nhelp: Remove the `else` branch.", "", "")
     let is_value = own.flags & .choice != .none
     let end = s.tree.span(own.node).end
     s.book.more(s.tree.span(own.other).end, end, if is_value then "\nsuggestion: " else "\nplaceholder: ")

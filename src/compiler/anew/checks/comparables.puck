@@ -190,8 +190,8 @@ export positional fn check(
         at.start,
         at.end,
         if has_view
-            then "This call compares values of `{a}`, but `{b}` holds a view\nhelp: Compare the elements of the view instead.\nplaceholder: false"
-            else "Without a rule this call goes by the order that `{a}` has of its own, and `{b}` has none in a `u64`\nhelp: Hand over a rule that says which of two values comes first.\nplaceholder: 0",
+            then "Comparing `{a}` reaches a view in `{b}`\nhelp: Compare the elements.\nplaceholder: false"
+            else "To order `{a}`, `{b}` needs a 64-bit rank\nhelp: Pass a comparison function.\nplaceholder: 0",
         open_name(&types, to, n),
         name_of(&types, type),
       )

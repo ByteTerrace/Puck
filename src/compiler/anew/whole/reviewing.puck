@@ -27,20 +27,20 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   for one in words {
     if (one.text[0..2] else "") == "--" {
-      let _ = Checkouts.refuse(first = "the new compiler has no option `", second = one.text, third = "` of check")
+      let _ = Checkouts.refuse(first = "unknown `check` option `", second = one.text, third = "`")
       return misused
     }
     m.room.push(&paths, one)
   }
   if paths.count == 0 {
-    let _ = Checkouts.refuse(first = "check takes a file or a folder", second = "", third = "")
+    let _ = Checkouts.refuse(first = "`check` needs a file or directory", second = "", third = "")
     return misused
   }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return misused }
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) {
-    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+    return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
   for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
   let host = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
@@ -65,7 +65,7 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 positional fn judged(m: &Shell.Shell, h: &Making.Making, sources: [Assembling.Source]) -> u32 {
   for one in sources {
     if not one.is_asked or Expectations.by_of(&m, one.text) == .check { continue }
-    let _ = Checkouts.refuse(first = "the new compiler does not judge a case by another command than check yet: ",
+    let _ = Checkouts.refuse(first = "`check` cannot run a case for another command: ",
         second = m.shown(one.path), third = "")
     return misused
   }
@@ -94,7 +94,7 @@ positional fn judged(m: &Shell.Shell, h: &Making.Making, sources: [Assembling.So
     Shell.say(said.used())
     return wrong
   }
-  Shell.say("All checks passed. The case says what the check says of it.\n")
+  Shell.say("All checks passed. The diagnostics match the case.\n")
   return 0
 }
 
@@ -102,7 +102,7 @@ positional fn judged(m: &Shell.Shell, h: &Making.Making, sources: [Assembling.So
 positional fn holds_worlds(m: &Shell.Shell, sources: [Assembling.Source]) -> bool {
   let w = stack(Worldmaking.Maker)
   if not Worldmaking.open(&w, &m.system) {
-    let _ = Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+    let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
     return false
   }
   Assembling.add_all(&m, &w, sources)
@@ -127,13 +127,13 @@ positional fn praise(told: Examining.Told, coded: bool) {
     count_of(told.examples, "example", "examples")
   }
   if told.properties > 0 or told.identities > 0 {
-    Shell.say(if told.examples > 0 then ", tried " else " Tried ")
+    Shell.say(if told.examples > 0 then ", checked " else " Checked ")
     if told.properties > 0 { count_of(told.properties, "`property` test", "`property` tests") }
     if told.properties > 0 and told.identities > 0 { Shell.say(" and ") }
     if told.identities > 0 { count_of(told.identities, "`identity`", "`identity` blocks") }
   }
-  Shell.say(if coded then ". All ran in the interpreter and as machine code of this processor.\n"
-      else ". They ran in the interpreter alone.\n")
+  Shell.say(if coded then ". All ran in the interpreter and as native code.\n"
+      else ". All ran only in the interpreter.\n")
 }
 
 positional fn count_of(number: u32, one: [u8], many: [u8]) {

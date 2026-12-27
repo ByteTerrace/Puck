@@ -65,7 +65,7 @@ export positional fn members(c: &Writing.Writer, of: u32, node: u32, parts: &Lis
         c.s.tell_at(
           .N002,
           c.s.tree.name_token(own.node) else c.s.tree.node(own.node).first,
-          "`{b}` has a member `{a}`, and its script needs that name\nhelp: Rename one of them.\nplaceholder: {a}2",
+          "`{b}` already has a member named `{a}`\nhelp: Rename the script or the member.\nplaceholder: {a}2",
           c.s.text(part.name),
           c.s.tree.declared(node),
         )
@@ -195,7 +195,7 @@ positional fn looked(c: &Writing.Writer, at: u32) {
     c.s.tell(
       .T026,
       type_node,
-      "Script `{a}` needs a struct of this module, not `{b}`\nnote: Each value of the struct then has a script of its own, which is held in it.\nhelp: Declare the struct here, without lanes.",
+      "Script `{a}` cannot use `{b}`\nnote: It needs a local struct.\nhelp: Declare one here without lanes.",
       c.s.text(own.name),
       c.s.tree.text_of(type_node),
     )
@@ -225,15 +225,15 @@ positional fn looked(c: &Writing.Writer, at: u32) {
         own,
         node,
         if is_place
-            then "`{a}` has script `{b}` and must lie in an array\nnote: In an enum or an optional value it could go while its script runs.\nhelp: Hold the structs themselves, and say in a member which of them are there.\nplaceholder: [{a}; 1]"
-            else "`{a}` has script `{b}` and must lie in an array\nnote: A script goes on in the place where its struct lies.\nhelp: Declare an array of one.\nplaceholder: [{a}; 1]",
+            then "`{a}` may vanish as `{b}` runs\nnote: Scripts resume.\nhelp: Use an array.\nplaceholder: [{a}; 1]"
+            else "`{a}` runs `{b}`\nnote: Scripts resume in place.\nhelp: Use an array.\nplaceholder: [{a}; 1]",
       )
     } else if is_crowd and homes(&c, row.is.of, of.type).is_rowed {
       not_held(
         &c,
         own,
         node,
-        "`{a}` has script `{b}` and lies in an array within a member of a population\nnote: A script goes on in a member itself, and in no array that the member holds yet.\nhelp: Hold each `{a}` as a member of its own name, or in a population beside this one.\nplaceholder: [{a}; 1]",
+        "`{a}` runs `{b}`\nnote: Nested arrays cannot run it.\nhelp: Store `{a}` directly.\nplaceholder: [{a}; 1]",
       )
     }
     many = sat(many + one.many)
@@ -250,7 +250,7 @@ positional fn looked(c: &Writing.Writer, at: u32) {
     c.s.tell(
       .T026,
       type_node,
-      "No array or population of the state holds a `{a}`, so script `{b}` never runs\nhelp: Declare a state field such as `all: [{a}; 4]`.",
+      "State has no `{a}` for script `{b}`\nhelp: Add a field such as `all: [{a}; 4]`.",
       c.s.text(own.of),
       c.s.text(own.name),
     )
@@ -267,8 +267,8 @@ positional fn looked(c: &Writing.Writer, at: u32) {
     .T026,
     own.named,
     if is_name
-        then "Script `{a}` takes the name of a member of `{b}`, and each struct that has the script must be one\nhelp: Leave the name out, or hold each of these structs in that population alone."
-        else "Script `{a}` cannot begin with this parameter, which no start gives it\nnote: What stands before the struct is the name of that member, as in `for (id, one) in &flock`.\nhelp: Leave it out, or hold each of these structs in that population alone.",
+        then "Script `{a}` can run outside population `{b}`\nhelp: Omit the member name parameter."
+        else "`{a}` has an extra parameter\nnote: Only a member name can precede the struct.\nhelp: Remove it.",
     c.s.text(own.name),
     c.s.text(is.name),
   )
@@ -822,7 +822,7 @@ export positional fn in_function(c: &Writing.Writer, node: u32, around: u32) {
     c.s.tell(
       .N009,
       node,
-      "Script `{a}` belongs to the state, which only `begin`, `tick` and scripts reach by name\nhelp: Take a parameter `own: &State` and reach it through `own`.",
+      "Script `{a}` needs a state reference here\nhelp: Add a parameter `own: &State`.",
       name,
       "",
     )
@@ -835,8 +835,8 @@ export positional fn in_function(c: &Writing.Writer, node: u32, around: u32) {
     .N009,
     node,
     if is_call
-        then "Script `{a}` belongs to the state, which only `begin`, `tick` and scripts reach by name\nhelp: Write `{b}.{a}(...)`, where `{b}` is a parameter of type `&State`."
-        else "Script `{a}` belongs to the state, which only `begin`, `tick` and scripts reach by name\nhelp: Write `{b}.{a}.stop()`, where `{b}` is a parameter of type `&State`.",
+        then "Script `{a}` needs a state reference\nhelp: Use `{b}.{a}(...)` with `{b}: &State`."
+        else "Script `{a}` needs a state reference\nhelp: Use `{b}.{a}.stop()` with `{b}: &State`.",
     name,
     own,
   )
@@ -865,7 +865,7 @@ export positional fn ticks_in_function(c: &Writing.Writer, node: u32) {
   c.s.tell_at(
     .N009,
     Naming.last_token(&c.s, node),
-    "Only `begin`, `tick` and scripts of its module know how long `{a}` still waits\nnote: It is worked out from the world's tick, which a function is not given.\nhelp: Pass `{a}.ticks_left` as an argument.",
+    "`{a}.ticks_left` needs the current tick\nnote: Functions lack it.\nhelp: Pass `{a}.ticks_left`.",
     asked_name(&c, node),
     "",
   )
@@ -877,7 +877,7 @@ export positional fn is_exported(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .N009,
     c.s.first(node),
-    "This module cannot start `{a}`, which it exports\nnote: It runs for the world that asked, and what it returns is the answer.\nhelp: Ask for it from another world, or start a script without `export` here.",
+    "Only another world can start `{a}`\nnote: It returns the answer.\nhelp: Use a local script here.",
     c.s.tree.text_of(c.s.first(node)),
     "",
   )
@@ -892,8 +892,8 @@ export positional fn copied(c: &Writing.Writer, node: u32, base: u32, name: [u8]
     .N011,
     if starts then callee else c.s.first(callee),
     if starts
-        then "Cannot start `{a}` of `{b}`, which is a copy\nnote: A script goes on where its `{c}` lies in the state.\nhelp: Take a reference with `&`, or name the place itself, as in `cars[i].{a}(...)`."
-        else "Cannot stop `{a}` of `{b}`, which is a copy\nnote: A script goes on where its `{c}` lies in the state.\nhelp: Take a reference with `&`, or name the place itself, as in `cars[i].{a}.stop()`.",
+        then "`{a}` cannot start on `{b}`\nnote: This is a copy of `{c}`.\nhelp: Use a reference to start `{a}`."
+        else "`{a}` cannot stop on `{b}`\nnote: This is a copy of `{c}`.\nhelp: Use a reference to stop `{a}`.",
     name,
     c.s.tree.text_of(base),
   )
@@ -913,7 +913,7 @@ export positional fn no_place(c: &Writing.Writer, node: u32) {
 
 /// Tells that the word [said] is not needed for a loop that waits in each turn.
 export positional fn needless(c: &Writing.Writer, said: u32) {
-  c.s.tell(.R009, said, "A loop of a script is without a bound where it waits in each turn\nfix: ", "", "")
+  c.s.tell(.R009, said, "This loop waits on every iteration and needs no bound\nfix: ", "", "")
 }
 
 /// Tells that the loop [node] with the block [body] can turn without a `wait` and without a bound.
@@ -921,7 +921,7 @@ export positional fn no_wait(c: &Writing.Writer, node: u32, body: u32) {
   c.s.tell(
     .R009,
     node,
-    "This loop can start another turn without waiting\nhelp: Wait on every path to the next turn or bound the loop.",
+    "This loop can repeat without waiting\nhelp: Add a bound or wait on every path.",
     "",
     "",
   )
@@ -936,7 +936,7 @@ export positional fn unsaid(c: &Writing.Writer, node: u32, pause: u32) {
     c.s.tell(
       .A013,
       node,
-      "The reference `{a}` cannot be kept across a `wait`\nhelp: Bind the reference again after the wait.\nplaceholder: ",
+      "Reference `{a}` cannot survive a `wait`\nhelp: Take the reference again afterward.\nplaceholder: ",
       name,
       "",
     )
@@ -947,7 +947,7 @@ export positional fn unsaid(c: &Writing.Writer, node: u32, pause: u32) {
   c.s.tell(
     .A013,
     node,
-    "`{a}` needs an explicit type to be kept across a `wait`\nhelp: Declare the type that will be saved between ticks.",
+    "`{a}` needs a type across `wait`\nhelp: Declare its type to save it between ticks.",
     name,
     "",
   )

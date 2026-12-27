@@ -19,7 +19,7 @@ import Supplies
 const nowhere: u32 = CardCode.nowhere
 
 // What is said of a way to a block that there is not.
-const astray: [u8] = "goes on where there is no code. That is a fault of puckc."
+const astray: [u8] = "hit a puckc bug generating WGSL. Report with the smallest failing program."
 
 // The functions on 64 bits, and those that they call.
 const longs: [u8] = """
@@ -186,8 +186,8 @@ positional fn lacks(w: &Writer, g: &CardCode.Graph, n: CardCode.Node, sort: Sort
   let number = w.supply.decimal(u16(n.math))
   let name = if n.what == .math then w.supply.joined(["function ", number, " of GLSL.std.450"])
       else CardSpirv.name(number = u16(n.code))
-  let bits: [u8] = if is_long(sort) then "` on 64 bits, which WGSL does not have." else "`, which WGSL does not have."
-  g.refuse(w.supply.joined(["takes the step `", name, bits]))
+  let bits: [u8] = if is_long(sort) then "` on 64 bits, unsupported in WGSL." else "`, unsupported in WGSL."
+  g.refuse(w.supply.joined(["uses `", name, bits]))
 }
 
 positional fn math(w: &Writer, g: &CardCode.Graph, n: CardCode.Node, k: u32) {
@@ -421,7 +421,7 @@ positional fn input(w: &Writer, p: CardWords.Port, nth: u32, k: u32) {
 
 // Reads lane [k] of a member of the push block, by its word.
 positional fn pushed(w: &Writer, g: &CardCode.Graph, o: &CardWords.Outside, nth: u32, k: u32) {
-  let member = o.members.get(nth) else { g.refuse("reads a member that its push block does not have.") return }
+  let member = o.members.get(nth) else { g.refuse("reads a missing push block member.") return }
   let sort = sort_of(member.type)
   say(&w, "bitcast<")
   say(&w, name_of(sort))
@@ -455,7 +455,7 @@ positional fn node(w: &Writer, g: &CardCode.Graph, o: &CardWords.Outside, n: Car
     return
   }
   if n.what == .store_output {
-    let p = o.outputs.get(own) else { g.refuse("gives a result that its stage does not have.") return }
+    let p = o.outputs.get(own) else { g.refuse("writes an undeclared stage output.") return }
     let is_position = is_built_in(p, .position)
     say(&w, "out.o")
     say_number(&w, own)
@@ -479,7 +479,7 @@ positional fn node(w: &Writer, g: &CardCode.Graph, o: &CardWords.Outside, n: Car
       compute { compute(&w, &g, n, k) }
       math { math(&w, &g, n, k) }
       load_input {
-        let p = o.inputs.get(own) else { g.refuse("takes an input that its stage does not have.") return }
+        let p = o.inputs.get(own) else { g.refuse("reads an undeclared stage input.") return }
         input(&w, p, own, k)
       }
       load_push { pushed(&w, &g, &o, own, k) }

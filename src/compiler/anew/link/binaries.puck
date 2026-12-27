@@ -262,7 +262,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
       told.write("` `")
       told.write(symbol)
       told.write(
-        "` needs names of printable ASCII characters without spaces, and a version, if any, such as `GLIBC_2.34`",
+        "` needs printable ASCII names without spaces and an optional version like `GLIBC_2.34`",
       )
       return false
     }
@@ -288,7 +288,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
         and ((homes[slot] else home) != home or image.text((imports[slot] else import).version) != version) {
       told.write("EXE04 `")
       told.write(symbol)
-      told.write("` is imported from two libraries or in two versions, and Linux binds a name once. Import it one way.")
+      told.write("` has conflicting imports. Use one library and version for this name on Linux.")
       return false
     }
     of[i] = slot
@@ -305,7 +305,7 @@ export fn bind(to: &Slots, image: &Image, folded: bool, from: &Memory.Source, to
 
 /// Tells that the program is too large for a file.
 export fn too_large(told: &Texts.Writer) {
-  told.write("EXE09 The program is too large: its code reaches no further than 2147479551 bytes")
+  told.write("EXE09 Program size exceeds the limit of 2147479551 bytes")
 }
 
 // ---- The addresses in the code
@@ -342,11 +342,11 @@ export fn settle(image: &Image, code: &[u8], at: Places, slots: &Slots, told: &T
 }
 
 positional fn outside(what: [u8], at: u32, told: &Texts.Writer) -> bool {
-  told.write("EXE01 The compiler made a wrong program: the ")
+  told.write("EXE01 puckc bug linking the ")
   told.write(what)
   told.write(" at byte ")
   told.write_number(at)
-  told.write(" of the code leads outside")
+  told.write(" points outside the code. Report with the smallest failing program")
   return false
 }
 
@@ -394,7 +394,7 @@ export positional fn fill(
       if not Frametables.windows(chip, &room, &one.piece, one.offset, origin, &rows, &unwind, &chains) {
         told.write("EXE09 The function `")
         told.write(Pir.text(of = &m, symbol = one.piece.name))
-        told.write("` is too large for the tables by which Windows unwinds it")
+        told.write("` exceeds the size limit for Windows unwind tables")
         return false
       }
     }
@@ -449,6 +449,6 @@ export positional fn fill(
   to.imports = imports.used()
   to.texts = texts.used()
   to.fixups = fixups.used()
-  if room.short { told.write("the system gives no memory for the program") }
+  if room.short { told.write("out of memory building the program") }
   return not room.short
 }

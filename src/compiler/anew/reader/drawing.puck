@@ -40,7 +40,7 @@ export positional fn enter(c: &Writing.Writer, at: u32, node: u32) {
       c.s.tell(
         .N012,
         node,
-        "A compute pass has one `kernel` and nothing else\nhelp: Write it as in `kernel(i: element_index) -> u32 { u32(i) }`.",
+        "A compute pass needs exactly one `kernel`\nhelp: Use `kernel(i: element_index) -> u32 { u32(i) }`.",
         "",
         "",
       )
@@ -54,7 +54,7 @@ export positional fn enter(c: &Writing.Writer, at: u32, node: u32) {
     c.s.tell(
       .N005,
       node,
-      "There is no pass of the kind `{a}`\nhelp: Write `graphics(screen)`, or `compute(n)` for `n` elements.",
+      "Unknown pass type `{a}`\nhelp: Use `graphics(screen)` or `compute(n)` for `n` elements.",
       kind,
       "",
     )
@@ -80,7 +80,7 @@ positional fn missing(c: &Writing.Writer, node: u32, places: u32, colours: u32, 
     c.s.tell(
       .N012,
       node,
-      "A graphics pass has one `vertex`, one `fragment` and one `draw`\nhelp: Give what is more a pass of its own.",
+      "A graphics pass allows one `vertex`, `fragment` and `draw`\nhelp: Move extras to a separate pass.",
       "",
       "",
     )
@@ -89,7 +89,7 @@ positional fn missing(c: &Writing.Writer, node: u32, places: u32, colours: u32, 
   c.s.tell(
     .N012,
     node,
-    "Graphics pass is missing `{a}`\nhelp: Supply `vertex`, `fragment`, and `draw` in the graphics pass.\nplaceholder: ",
+    "This graphics pass lacks `{a}`\nhelp: Include `vertex`, `fragment` and `draw`.\nplaceholder: ",
     if places == nowhere then "vertex" else if colours == nowhere then "fragment" else "draw",
     "",
   )
@@ -152,7 +152,7 @@ positional fn count(c: &Writing.Writer, node: u32) -> u32 {
   c.s.tell(
     .R008,
     node,
-    "Expected a constant count in `1..=2147483647`, found `{a}`\nhelp: Use a positive whole number within the limit.",
+    "The count `{a}` must be constant and in `1..=2147483647`\nhelp: Use a positive integer in range.",
     c.s.tree.text_of(node),
     "",
   )
@@ -179,7 +179,7 @@ positional fn kernel_head(c: &Writing.Writer, f: &Modules.Function) {
     c.s.tell(
       .T018,
       if args == nowhere then pass.node else args,
-      "A compute pass has one count of elements\nhelp: Multiply the sides of a grid, and work out the row and the column in the kernel.\nplaceholder: (1)",
+      "A compute pass takes one element count\nhelp: For a grid, multiply its dimensions.\nplaceholder: (1)",
       "",
       "",
     )
@@ -190,7 +190,7 @@ positional fn kernel_head(c: &Writing.Writer, f: &Modules.Function) {
     c.s.tell(
       .N005,
       if params == nowhere then f.node else params,
-      "A `kernel` takes the number of its element and nothing else\nplaceholder: (i: element_index)",
+      "A `kernel` takes only the element index\nplaceholder: (i: element_index)",
       "",
       "",
     )
@@ -218,7 +218,7 @@ positional fn kernel_head(c: &Writing.Writer, f: &Modules.Function) {
       c.s.tell(
         .E003,
         said,
-        "A `kernel` gives a number or a vector of 32 or 64 bits, and `{a}` is none\nplaceholder: u32",
+        "A `kernel` result needs 32 or 64 bits per numeric lane, unlike `{a}`\nplaceholder: u32",
         Typing.told(&c.s, f.gives),
         "",
       )
@@ -245,7 +245,7 @@ positional fn passed(c: &Writing.Writer, node: u32) -> u32 {
     c.s.tell(
       .E003,
       said,
-      "The vertex outputs and fragment inputs do not match\nhelp: Use the same names, types and order for the values passed between stages.\nplaceholder: float32",
+      "Vertex outputs and fragment inputs differ\nhelp: Match their names, types and order.\nplaceholder: float32",
       "",
       "",
     )
@@ -283,7 +283,7 @@ positional fn binding(c: &Writing.Writer, node: u32, expected: [u8]) {
   c.s.tell(
     .N005,
     node,
-    "Invalid shader stage output binding\nhelp: Use `{a}`.\nplaceholder: {a}",
+    "This stage needs a different output binding\nhelp: Use `{a}`.\nplaceholder: {a}",
     expected,
     "",
   )
@@ -306,7 +306,7 @@ positional fn vertex_head(c: &Writing.Writer, f: &Modules.Function) {
       c.s.tell(
         .N005,
         said,
-        "Invalid vertex input `{a}`\nhelp: Use `vertex_index` or `instance_index`.\nplaceholder: vertex_index",
+        "Unknown vertex input `{a}`\nhelp: Use `vertex_index` or `instance_index`.\nplaceholder: vertex_index",
         c.s.tree.text_of(said),
         "",
       )
@@ -335,7 +335,7 @@ positional fn fragment_head(c: &Writing.Writer, f: &Modules.Function) {
       c.s.tell(
         .T018,
         f.node,
-        "A fragment can give a position only if its pass has a depth buffer\nhelp: Add `depth` to the graphics pass.",
+        "A fragment position needs a depth buffer\nhelp: Add `depth` to the graphics pass.",
         "",
         "",
       )
@@ -375,7 +375,7 @@ positional fn fragment_head(c: &Writing.Writer, f: &Modules.Function) {
       c.s.tell(
         .E003,
         one,
-        "The vertex outputs and fragment inputs do not match\nhelp: Use the same names, types and order for the values passed between stages.\nplaceholder: float32",
+        "Vertex outputs and fragment inputs differ\nhelp: Match their names, types and order.\nplaceholder: float32",
         "",
         "",
       )
@@ -398,7 +398,7 @@ positional fn settings(c: &Writing.Writer, at: u32, node: u32) {
     c.s.tell(
       .T018,
       if args == nowhere then node else args,
-      "The first option of a graphics pass is `screen`, which it draws on",
+      "A graphics pass must start with `screen`",
       "",
       "",
     )
@@ -433,7 +433,7 @@ positional fn settings(c: &Writing.Writer, at: u32, node: u32) {
       c.s.tell(
         .T018,
         draw,
-        "The second count of a `draw` is that of `instances`\nhelp: Write it as in `draw 3, instances = 2`.",
+        "The second `draw` count needs the name `instances`\nhelp: Write `draw 3, instances = 2`.",
         "",
         "",
       )
@@ -470,7 +470,7 @@ positional fn cleared(c: &Writing.Writer, node: u32, to: &Modules.Pass) {
     c.s.tell(
       .T018,
       node,
-      "The color that clears the screen takes its numbers themselves\nhelp: Draw a triangle over the whole screen for a color that is worked out.\nplaceholder: (0, 0, 0, 1)",
+      "The clear color must be constant\nhelp: Use four constant components.\nplaceholder: (0, 0, 0, 1)",
       "",
       "",
     )
@@ -494,7 +494,7 @@ export positional fn all(c: &Writing.Writer) {
       c.s.tell(
         .T018,
         pass.node,
-        "The compute passes of this module have too many elements together\nhelp: Lower the count of one.",
+        "The compute passes exceed the module's element limit\nhelp: Reduce an element count.",
         "",
         "",
       )
@@ -538,7 +538,7 @@ positional fn bare(c: &Writing.Writer, node: u32, other: u32) {
     c.s.tell(
       .E003,
       node,
-      "A shader has no numbers of the type that `{a}` holds\nhelp: `shown` converts them.\nsuggestion: shown({a})",
+      "A shader cannot use the numbers in `{a}` directly\nhelp: Convert them with `shown`.\nsuggestion: shown({a})",
       c.s.word(node, 0),
       "",
     )
@@ -547,7 +547,7 @@ positional fn bare(c: &Writing.Writer, node: u32, other: u32) {
     c.s.tell(
       .T001,
       node,
-      "`{a}` has no type that a shader has\nhelp: `shown` converts it.\nsuggestion: shown({a})",
+      "A shader cannot use the type of `{a}` directly\nhelp: Convert it with `shown`.\nsuggestion: shown({a})",
       c.s.word(node, 0),
       "",
     )
@@ -605,7 +605,7 @@ positional fn walk(c: &Writing.Writer, at: u32, read: &Lists.List(Modules.Snappe
     c.s.tell(
       .E005,
       step.node,
-      if reads then "A shader cannot read `{a}` directly\nhelp: Read a snapshot with `shown` or `latest`.\nsuggestion: shown({a})"
+      if reads then "Shaders cannot read `{a}` directly\nhelp: Use `shown` or `latest`.\nsuggestion: shown({a})"
           else "A shader cannot write `{a}`\nhelp: Change the state in `tick`.\nplaceholder: ",
       c.s.tree.text_of(step.node),
       "",
@@ -633,7 +633,7 @@ positional fn note(
     c.s.tell(
       .E001,
       node,
-      "Only a field of the state, or of that of an owner, is in a snapshot\nhelp: Read one of its members.",
+      "A snapshot needs a state field from this module or its owner\nhelp: Select a field.",
       "",
       "",
     )
@@ -671,7 +671,7 @@ positional fn lay_out(c: &Writing.Writer, read: &Lists.List(Modules.Snapped)) {
     let at = sat(sat(offset + (align - 1)) / align * align)
     offset = sat(at + row.bytes)
     if offset > greatest(u32) {
-      c.s.tell(.R013, c.s.node, "What the passes read lies too far apart", "", "")
+      c.s.tell(.R013, c.s.node, "The shader snapshot exceeds 4294967295 bytes", "", "")
       return
     }
     var own = one

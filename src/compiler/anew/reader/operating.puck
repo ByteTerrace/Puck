@@ -177,7 +177,7 @@ export positional fn of_address(
     c.s.tell(
       .T006,
       if is_one then c.s.part(node, 1) else node,
-      "An address moves by a whole number of bytes\nhelp: `u64(...)` gives the number of an address.\nplaceholder: null",
+      "An address moves by whole bytes\nhelp: Use an integer offset.\nplaceholder: null",
       "",
       "",
     )
@@ -317,7 +317,7 @@ export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Foun
       c.s.tell(
         .N011,
         node,
-        "Cannot take writable reference to read-only view\nhelp: Pass the view without `&` to a read-only parameter, or supply writable storage.\nplaceholder: stack([{a}; {number}])",
+        "This view is read-only\nhelp: Pass a writable view.\nplaceholder: stack([{a}; {number}])",
         Typing.told(&c.s, c.s.row(found.type).is.of),
         "",
       )

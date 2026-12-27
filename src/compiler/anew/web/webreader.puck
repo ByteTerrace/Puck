@@ -242,11 +242,11 @@ positional fn push_truth(w: &Work, c: &Edited.Code, value: u32) {
 positional fn take(w: &Work, type: u8) -> Item {
   let frame = w.frames.last() else Frame()
   if w.items.count <= frame.base {
-    if not frame.dead { w.refuse("an instruction takes more than the stack has") }
+    if not frame.dead { w.refuse("an instruction needs more operands than the stack holds") }
     return Item(type = type)
   }
   let one = w.items.pop() else Item()
-  if type != 0 and one.type != 0 and one.type != type { w.refuse("an instruction takes a number of another type") }
+  if type != 0 and one.type != 0 and one.type != type { w.refuse("an operand has the wrong type") }
   return one
 }
 
@@ -318,7 +318,7 @@ positional fn label_of(w: &Work, at: u32) -> u32 { return (w.frames.get(at) else
 positional fn go_to(w: &Work, c: &Edited.Code, frame: u32) {
   let to = w.label_of(frame)
   if w.live {
-    w.must(to < most_labels, "a jump leaves a block that stands in too many others")
+    w.must(to < most_labels, "a branch exceeds the nesting limit")
     w.exit = Exit(to = 1u64 << min(to, 63), tag = w.constant(&c, u128(to) + 1, half))
   }
   w.end_way()
@@ -466,8 +466,8 @@ positional fn open(w: &Work, c: &Edited.Code, sort: Sort) {
 positional fn open_other(w: &Work, c: &Edited.Code) {
   let top: u32 = sat(w.frames.count - 1)
   var frame = w.frames.get(top) else Frame()
-  w.must(frame.sort == .branch, "an `else` stands in no `if`")
-  w.must(w.items.count == frame.base, "a block leaves numbers on the stack")
+  w.must(frame.sort == .branch, "`else` has no matching `if`")
+  w.must(w.items.count == frame.base, "a block leaves extra values on the stack")
   if frame.live {
     w.close_guards(&c, frame)
     frame.first = w.way()
@@ -493,7 +493,7 @@ positional fn open_other(w: &Work, c: &Edited.Code) {
 
 positional fn close(w: &Work, c: &Edited.Code) {
   let frame = w.frames.last() else Frame()
-  w.must(w.items.count == frame.base, "a block leaves numbers on the stack")
+  w.must(w.items.count == frame.base, "a block leaves extra values on the stack")
   if frame.live { w.close_guards(&c, frame) }
   let depth = frame.label
   let _ = w.frames.pop()
@@ -546,7 +546,7 @@ positional fn choose(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
   let index = w.take_whole(&c, 'i')
   let count = u32(min(n.number, 65536)) + 1
   let outer = u32(i64(w.frames.count) - 1 - count) else {
-    w.refuse("a jump leads to a label that is not there")
+    w.refuse("a branch targets a missing label")
     return
   }
   let around = w.frames.get(outer) else Frame()
@@ -560,7 +560,7 @@ positional fn choose(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
         and one.base == w.items.count
         and one.guards == w.guards.count
         and one.region == w.here
-    w.must(is_bare, "a table of labels leaves a block with other code in front of it")
+    w.must(is_bare, "a branch table follows other code in the same block")
   }
   // Where each stretch of numbers begins, and its way.
   let starts = stack(Lists.List(u32))
@@ -568,7 +568,7 @@ positional fn choose(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
   let b = stack(Readers.Reader(rest = n.bytes))
   for k: u32 in 0..=min(n.more, 65536) {
     let way: u32 = clamp(if k == n.more then n.number else b.leb(32))
-    w.must(way < count, "a table of labels has one that is none of its blocks")
+    w.must(way < count, "a branch table points outside its blocks")
     if ways.count > 0 and (ways.last() else count) == way { continue }
     c.room.push(&starts, k)
     c.room.push(&ways, way)
@@ -647,8 +647,8 @@ positional fn close_way(w: &Work, c: &Edited.Code, frame: Frame) {
   let own = w.chosen.get(frame.chosen) else { return }
   if own.now > 0 {
     let out = 1u64 << min(if frame.sort == .ways then frame.label else w.around_ways(), 63)
-    w.must(not w.live or frame.sort == .ways, "the code for some numbers of a table runs into that for others")
-    w.must(w.exit.to & ~out == 0 or w.live, "the code for some numbers of a table leaves for another label")
+    w.must(not w.live or frame.sort == .ways, "a branch table case falls through to another case")
+    w.must(w.exit.to & ~out == 0 or w.live, "a branch table case exits to an unexpected label")
     let values = stack(Lists.List(u32))
     w.current(&c, own.written, &values)
     yield(&c, w.here, values.used(), false, 0)
@@ -862,7 +862,7 @@ positional fn widened(w: &Work, c: &Edited.Code, v: u32, low: Kinds.Kind, to: Pi
 
 // Reads a [kind], which becomes the number that the instruction gives.
 positional fn load_as(w: &Work, c: &Edited.Code, n: &WebRules.Next, kind: Kinds.Kind) {
-  w.must(n.number <= 4, "an address has an alignment that nothing has")
+  w.must(n.number <= 4, "address alignment exceeds 16 bytes")
   let to = n.gives[0] else 'i'
   let at = w.take_whole(&c, 'l')
   let there = w.read_at(&c, at, n.more, kind)
@@ -871,7 +871,7 @@ positional fn load_as(w: &Work, c: &Edited.Code, n: &WebRules.Next, kind: Kinds.
 
 // Writes a number as [kind], which has its lowest bits.
 positional fn store_as(w: &Work, c: &Edited.Code, n: &WebRules.Next, kind: Kinds.Kind) {
-  w.must(n.number <= 4, "an address has an alignment that nothing has")
+  w.must(n.number <= 4, "address alignment exceeds 16 bytes")
   let letter = n.takes[1] else 'i'
   var value = w.take_whole(&c, letter)
   let at = w.take_whole(&c, 'l')
@@ -897,7 +897,7 @@ positional fn call_shape(w: &Work, c: &Edited.Code, shape: Shape, row: Pir.Step,
 // The address of a function by its place in the table, and that of the constants, come from globals of the page.
 positional fn global(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRules.Next) {
   if n.op == .global_set {
-    w.must(n.number == WebBytes.global_stack, "a global is written that cannot change")
+    w.must(n.number == WebBytes.global_stack, "a write targets a read-only global")
     w.set_local(w.locals.count, w.take_whole(&c, 'l'))
     return
   }
@@ -911,13 +911,13 @@ positional fn global(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRules
     let sum = stack(WebRules.Next)
     WebRules.next(&b, &nth)
     WebRules.next(&b, &sum)
-    w.must(nth.op == .i64_const and sum.op == .i64_add, "the beginning of the table is read for something else")
+    w.must(nth.op == .i64_const and sum.op == .i64_add, "unexpected use of the function table base")
     let at = w.elements.get(wrap(u32(nth.number))) else nowhere
     symbol = (w.functions.get(at) else Function()).name
-    w.must(at != nowhere, "a function is named that is not in the table")
+    w.must(at != nowhere, "the function table lacks this entry")
     w.named = at
   } else {
-    w.must(n.number == WebBytes.global_base, "a global is read that no module takes")
+    w.must(n.number == WebBytes.global_base, "a read targets an unknown global")
   }
   let at = w.put_row(&c, Pir.Step(op = .address, symbol = symbol), [], address)
   w.push(&c, 'l', w.put(&c, .convert, stack([at]), long))
@@ -942,7 +942,7 @@ positional fn root(w: &Work, c: &Edited.Code) {
 positional fn atomic(w: &Work, c: &Edited.Code, n: &WebRules.Next, op: Pir.Op) {
   let letter = n.gives[0] else 'i'
   let type = type_of(letter)
-  w.must(n.number == (if letter == 'l' then 3 else 2), "a word that threads share has another alignment")
+  w.must(n.number == (if letter == 'l' then 3 else 2), "a shared word is misaligned")
   let last = w.take_whole(&c, letter)
   let first = if op == .exchange_if then w.take_whole(&c, letter) else nowhere
   let at = w.take_whole(&c, 'l')
@@ -961,7 +961,7 @@ positional fn atomic(w: &Work, c: &Edited.Code, n: &WebRules.Next, op: Pir.Op) {
 positional fn in_order(w: &Work, c: &Edited.Code, n: &WebRules.Next, kind: Kinds.Kind, writes: bool) {
   let bytes = kind.bytes()
   let power: u32 = if bytes == 8 then 3 else if bytes == 4 then 2 else if bytes == 2 then 1 else 0
-  w.must(n.number == power, "a word that threads share has another alignment")
+  w.must(n.number == power, "a shared word is misaligned")
   let letter: u8 = if bytes == 8 then 'l' else 'i'
   var value = if writes then w.take_whole(&c, letter) else nowhere
   let at = w.take_whole(&c, 'l')
@@ -989,7 +989,7 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRu
       w.end_way()
     }
     block, loop, branch {
-      w.must(n.number == WebRules.no_results, "a block has results")
+      w.must(n.number == WebRules.no_results, "only blocks without results are supported")
       w.open(&c, if n.op == .block then .block else if n.op == .loop then .loop else .branch)
     }
     otherwise { w.open_other(&c) }
@@ -1000,7 +1000,7 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRu
     leave { w.leave(&c) }
     call { w.call(&c, &n) }
     call_indirect {
-      w.must(w.has_table and n.more == 0, "a table is called that is not there")
+      w.must(w.has_table and n.more == 0, "an indirect call uses a missing table")
       let to = w.put(&c, .convert, stack([w.take_whole(&c, 'l')]), address)
       w.call_shape(&c, w.shapes.get(clamp(n.number)) else Shape(), Pir.Step(op = .call_pointer), to, true)
     }
@@ -1096,10 +1096,10 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRu
       WebRules.next(&b, &first)
       WebRules.next(&b, &second)
       let is_root = first.op == .f64_sqrt and second.op == .i64_trunc_sat_f64_u
-      w.must(is_root, "an `f64` is used for something else than a root")
+      w.must(is_root, "`f64` occurs outside a square root")
       w.root(&c)
     }
-    f64_sqrt, i64_trunc_sat_f64_u { w.refuse("an instruction stands where only another one leads to it") }
+    f64_sqrt, i64_trunc_sat_f64_u { w.refuse("incomplete square root calculation") }
     v128_load {
       let there = w.put(&c, .convert, stack([w.take_whole(&c, 'l')]), address)
       w.push(&c, 'v', w.put_row(&c, Pir.Step(op = .load, number = wrap(n.more)), stack([there]), type_of('v')))
@@ -1118,7 +1118,7 @@ positional fn take_step(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRu
 
 positional fn call(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
   let own = w.functions.get(clamp(n.number)) else Function()
-  w.must(n.number < w.functions.count, "a function is called that is not there")
+  w.must(n.number < w.functions.count, "a call targets a missing function")
   if n.number == WebBytes.fault_function {
     let text = w.put(&c, .convert, stack([w.take_whole(&c, 'l')]), address)
     if w.live { let _ = c.append(Pir.Step(op = .fault), stack([text]), [], w.here) }
@@ -1128,7 +1128,7 @@ positional fn call(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
     // One range has all steps of the loop, at place 0.
     let body = w.functions.get(w.named) else Function()
     let is_body = body.shape.takes == "liii" and body.shape.gives == "i"
-    w.must(is_body, "a loop on several threads runs something else")
+    w.must(is_body, "the parallel loop body has the wrong signature")
     let _ = w.take_whole(&c, 'l')
     let _ = w.take_whole(&c, 'i')
     w.push(&c, 'i', w.number_here(&c, 0, half))
@@ -1156,7 +1156,7 @@ positional fn select(w: &Work, c: &Edited.Code) {
 
 positional fn use_local(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
   let type = w.locals.get(clamp(n.number)) else 0
-  w.must(type != 0, "a local is named that is not there")
+  w.must(type != 0, "a local index is out of range")
   if n.op == .local_get {
     w.push(&c, type, w.local(clamp(n.number)))
     return
@@ -1170,7 +1170,7 @@ positional fn use_local(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
 positional fn twin(w: &Work, name: [u8]) -> u32 {
   let at = WebHelps.place(w.twins, &w.twin_names, name)
   let own = &w.functions.used()[sat(w.first_twin + at)] else {
-    w.refuse("an instruction has no twin on words")
+    w.refuse("a vector instruction has no scalar equivalent")
     return 0
   }
   own.asked = true
@@ -1222,7 +1222,7 @@ positional fn vector_of(w: &Work, c: &Edited.Code, bytes: [u8]) -> u32 {
 positional fn lane(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
   let writes = n.gives == "v"
   let is_half = n.op == .i32x4_extract_lane
-  w.must(n.number < (if is_half then 4 else 2), "a vector has no such lane")
+  w.must(n.number < (if is_half then 4 else 2), "a lane index is out of range")
   let value = if writes then w.take_whole(&c, 'l') else nowhere
   let of = w.take_whole(&c, 'v')
   let word: i64 = clamp(if is_half then n.number / 2 else n.number, 0, 1)
@@ -1241,10 +1241,10 @@ positional fn lane(w: &Work, c: &Edited.Code, n: &WebRules.Next) {
 }
 
 positional fn jump(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRules.Next) {
-  w.must(n.number < w.frames.count, "a jump leads to a label that is not there")
+  w.must(n.number < w.frames.count, "a branch targets a missing label")
   let to: u32 = sat(sat(w.frames.count - 1) - min(n.number, w.frames.count))
   let is_plain = to != 0 or length((w.functions.get(w.at) else Function()).shape.gives) == 0
-  w.must(is_plain, "a jump leaves a function with results, for which there is `return`")
+  w.must(is_plain, "a branch exits a function that needs a `return` value")
   if n.op == .br {
     let own = w.frames.last() else Frame()
     if own.sort == .way
@@ -1271,7 +1271,7 @@ positional fn jump(w: &Work, c: &Edited.Code, b: &Readers.Reader, n: &WebRules.N
   let goes = w.holds(&c, item)
   let is_free = w.put(&c, .complement, stack([goes]), truth)
   let label = w.label_of(to)
-  w.must(label < most_labels, "a jump leaves a block that stands in too many others")
+  w.must(label < most_labels, "a branch exceeds the nesting limit")
   let exit = Exit(to = 1u64 << min(label, 63), tag = w.constant(&c, u128(label) + 1, half))
   w.guard_with(&c, frame, exit, is_free)
 }
@@ -1327,7 +1327,7 @@ positional fn look(w: &Work, room: &Supplies.Supply, f: Function) {
   let n = stack(WebRules.Next)
   while b.rest != "" bound greatest(u32) {
     WebRules.next(&b, &n)
-    w.must(n.known, "an instruction is none that this compiler writes")
+    w.must(n.known, "unrecognized instruction")
     if n.op == .block or n.op == .loop or n.op == .branch {
       room.push(&opens, own.count)
       room.push(&nths, room.put(&w.writes, Spans.Span()))
@@ -1356,7 +1356,7 @@ positional fn look(w: &Work, room: &Supplies.Supply, f: Function) {
       let _ = w.writes.set(index = nth, item = Spans.since(at = at, end = w.list.count))
     }
   }
-  w.must(not b.cut, "the code of a function ends too early")
+  w.must(not b.cut, "a function ends mid-instruction")
 }
 
 positional fn read_locals(room: &Supplies.Supply, b: &Readers.Reader, takes: [u8], to: &Lists.List(u8)) {
@@ -1442,7 +1442,7 @@ export positional fn read_function(
   c.room.push(&w.frames, Frame(written = w.writes.get(0) else Spans.Span()))
   while w.frames.count > 0 and w.refusal == "" bound greatest(u32) {
     if b.rest == "" {
-      w.refuse("a function has no end")
+      w.refuse("a function lacks its closing `end`")
       return
     }
     WebRules.next(&b, &n)
@@ -1456,10 +1456,10 @@ export positional fn read_function(
     }
     w.take_results(&c)
     let frame = w.frames.pop() else Frame()
-    w.must(w.items.count == 0, "a function leaves numbers on the stack")
+    w.must(w.items.count == 0, "a function leaves extra values on the stack")
     w.close_guards(&c, frame)
   }
-  w.must(WebBytes.is_whole(&b), "a function goes on behind its end")
+  w.must(WebBytes.is_whole(&b), "extra code follows the end of a function")
   if w.refusal != "" { return }
   if f.stacks {
     // A page has one stack for all, so whoever moves its end puts it back.
@@ -1470,7 +1470,7 @@ export positional fn read_function(
   for k in 0..length(gives) { c.room.push(&values, w.local(wrap(stack_at + 1 + u32(k)))) }
   let _ = c.append(Pir.Step(op = .leave), values.used(), [], w.here)
   if not c.write(0, &to) {
-    w.refuse("the system gives no memory for the code")
+    w.refuse("out of memory reading code")
     return
   }
   to.put_into(&m, &c, &room)

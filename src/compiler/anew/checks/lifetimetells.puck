@@ -40,17 +40,17 @@ positional fn escaped(
     let name = called(&types, &m, one.callee)
     let param = parameter(&types, &m, one.callee, one.param)
     let say = if one.has_into and one.is_shown
-        then "`{a}` may keep what `{b}` shows, a view of a local `stack` buffer, in what `{c}` shows"
-        else if one.has_into then "`{a}` may keep `{b}`, a view of a local `stack` buffer, in what `{c}` shows"
+        then "`{a}` may store a local buffer view from `{b}` through `{c}`"
+        else if one.has_into then "`{a}` may store `{b}`, a view of a local buffer, through `{c}`"
         else if one.is_shown
-        then "`{a}` may keep what `{b}` shows, a view of a local `stack` buffer, in room that it takes"
-        else "`{a}` may keep `{b}`, a view of a local `stack` buffer, in room that it takes"
+        then "`{a}` may store a local buffer view from `{b}` in memory it allocates"
+        else "`{a}` may store `{b}`, a view of a local buffer, in memory it allocates"
     book.c = if one.has_into then parameter(&types, &m, one.callee, one.into) else ""
     book.tell(.E011, at.start, at.end, say, name, param)
     book.more(
       0,
       0,
-      "\nnote: The buffer ends when this function returns.\nhelp: Use a buffer that lives as long as the stored view.",
+      "\nnote: The buffer expires on return.\nhelp: Use a buffer that outlives the stored view.",
     )
     book.more(at.start, at.end, "\nplaceholder: ")
     return
@@ -60,15 +60,15 @@ positional fn escaped(
     .E011,
     at.start,
     at.end,
-    if is_given then "The result may show a local buffer after the function returns"
-        else "A view of a local buffer may escape into longer-lived storage",
+    if is_given then "The result may contain a view of a local buffer"
+        else "This view may outlive its local buffer",
     "",
     "",
   )
   book.more(
     0,
     0,
-    "\nnote: The buffer ends when this call or block ends.\nhelp: Copy the elements into storage supplied by the caller, or pass in a buffer that lives long enough.",
+    "\nnote: The buffer expires when this call or block ends.\nhelp: Copy the elements into the caller's buffer.",
   )
   if is_given and kind == .Return {
     let value = tree.span(sat(node + 1))
@@ -105,8 +105,8 @@ export positional fn tell(
         at.start,
         at.end,
         if one.why == .silent_put
-            then "This source can resize a block, and its struct does not say what becomes of the old place\nhelp: Say it in what the member begins with: `source: Memory.Source = Memory.Source(take = null, resize = null, of = null, frees = true)` where others can get that place, or `keeps = true` where it stays as it was."
-            else "This source can resize a block and does not say what becomes of the old place\nhelp: Write `keeps = true` if the block stays there as it was, as in an arena, or `frees = true` if others can get that place, as in a heap.",
+            then "The source lacks a resize policy\nhelp: Set `frees` or `keeps` in the member default."
+            else "This source lacks a resize policy\nhelp: Set `frees` if memory can be reused or `keeps` if not.",
         "",
         "",
       )
@@ -117,7 +117,7 @@ export positional fn tell(
         .E014,
         at.start,
         at.end,
-        "What {a} leads to may have changed\nnote: Something of the type of the optional or enum around it may have been written since. The check does not tell one from another.\nhelp: Use the reference before that, or take it again after it.\nplaceholder: 0",
+        "A write may invalidate {a}\nnote: The payload can change.\nhelp: Take a new reference.\nplaceholder: 0",
         if name == "" then "this reference" else name,
         "",
       )
@@ -128,12 +128,12 @@ export positional fn tell(
         .E019,
         at.start,
         at.end,
-        if name == "" then "A view of a buffer of an earlier turn of the loop is used here"
-            else "`{a}` shows a buffer of an earlier turn of the loop",
+        if name == "" then "This view refers to a buffer from an earlier loop iteration"
+            else "`{a}` refers to a buffer from an earlier loop iteration",
         name,
         "",
       )
-      book.more(0, 0, "\nhelp: Make the buffer before the loop, or copy what is needed into memory that stays.")
+      book.more(0, 0, "\nhelp: Allocate the buffer before the loop.")
       continue
     }
     let by = l.body.step(one.by).node
@@ -144,19 +144,19 @@ export positional fn tell(
       .E019,
       at.start,
       at.end,
-      if is_inside then "`{a}` reads what `{b}` shows, after `{c}` gave that memory back"
-          else if one.why == .given and name == "" then "This gives a view whose memory `{c}` gave back"
-          else if one.why == .given then "This gives `{a}`, whose memory `{c}` gave back"
-          else if name == "" then "A view is used here after `{c}` gave its memory back"
-          else "`{a}` is used after `{c}` gave its memory back",
+      if is_inside then "`{a}` reads through `{b}` after `{c}` released the memory"
+          else if one.why == .given and name == "" then "This view refers to memory released by `{c}`"
+          else if one.why == .given then "`{a}` refers to memory released by `{c}`"
+          else if name == "" then "This view outlives the memory released by `{c}`"
+          else "`{a}` outlives the memory released by `{c}`",
       if is_inside then called(&types, &m, one.callee) else name,
       if is_inside then parameter(&types, &m, one.callee, one.param) else "",
     )
     book.more(
       0,
       0,
-      "\nhelp: Use the view before that, copy what is needed into memory that stays, or take the view again after it.",
+      "\nhelp: Copy the elements you need before releasing the memory.",
     )
-    book.more(end.start, end.end, "\nplace: The memory ends here")
+    book.more(end.start, end.end, "\nplace: The memory becomes unavailable here")
   }
 }

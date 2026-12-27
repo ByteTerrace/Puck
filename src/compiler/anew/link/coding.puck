@@ -104,14 +104,14 @@ positional fn tell_fault(
       letters[count] = letter else { break }
       count = sat(count + 1)
     }
-    told.write("room `")
+    told.write("room puckc bug compiling `")
     told.write(name)
-    told.write("` needs the instruction `")
+    told.write("` with `")
     told.write(letters[0..count])
-    return begins(&told, "`, which ", target, " does not have: a fault of puckc")
+    return begins(&told, "` on ", target, ". Report with the smallest failing program")
   }
   if chosen == .shader {
-    return begins(&told, "PIR08 A step of shaders cannot be compiled for a processor, in `", name, "`")
+    return begins(&told, "PIR08 A CPU cannot run the shader operation in `", name, "`")
   }
   if chosen == .kind {
     return begins(&told, "PIR04 `float16` has no machine code, in `", name, "`; use `float32` or convert on the GPU")
@@ -119,16 +119,16 @@ positional fn tell_fault(
   if chosen == .frame or made == .frame {
     told.write("R008 The stack frame of `")
     told.write(name)
-    told.write("` is larger than code for ")
-    return begins(&told, "", target, " can make")
+    told.write("` is too large for ")
+    return begins(&told, "", target, ". Move large buffers off the stack")
   }
   if chosen == .room or made == .room {
-    return begins(&told, "room The machine code of `", name, "` was not made: the system gives no memory")
+    return begins(&told, "room Out of memory compiling `", name, "`")
   }
-  told.write("room The machine code of `")
+  told.write("room puckc bug generating code for `")
   told.write(name)
-  told.write("` for ")
-  return begins(&told, "", target, " was not made: a fault of puckc, since it has no such instruction")
+  told.write("` on ")
+  return begins(&told, "", target, ". Report with the smallest failing program")
 }
 
 // Puts what [out] has into [made], in memory of [room], where the symbol of each of its places says one of [names],
@@ -192,7 +192,7 @@ export positional fn function(
   told: &Texts.Writer,
 ) -> bool {
   if not Targets.row(which).registers {
-    return begins(&told, "room `", name, "` has no code by itself for this target: a fault of puckc")
+    return begins(&told, "room puckc bug compiling `", name, "` alone. Report with a minimal program")
   }
   b.renew()
   let w = stack(Isel.Work)
@@ -293,7 +293,7 @@ export positional fn other(
       break
     }
     if exit == 0 and not goal.returns {
-      told.write("PIR09 The program has no function of the system to end with")
+      told.write("PIR09 The program lacks a system function to exit")
       return false
     }
     Targets.start(which, windows, first_name, exit, &from, &out)
@@ -314,7 +314,7 @@ positional fn missing(m: &Pir.Module, names: [Selection.Entry], name: [u8], told
     told.write("PIR09 Function `@")
     told.write(Pir.text(of = &m, symbol = e.symbol))
     told.write("` is imported from unlinked module `")
-    return begins(&told, "", Pir.text(of = &m, symbol = e.library), "`; include its source")
+    return begins(&told, "", Pir.text(of = &m, symbol = e.library), "`. Include its source")
   }
-  return begins(&told, "PIR09 No linked module defines `@", name, "`; include the module that exports it")
+  return begins(&told, "PIR09 No linked module defines `@", name, "`. Include the module that exports it")
 }

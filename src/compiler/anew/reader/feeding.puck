@@ -130,7 +130,7 @@ positional fn owner(c: &Writing.Writer, own: &Modules.Input, node: u32) {
     c.s.tell(
       .N002,
       one.node,
-      "Redundant `import {a}`\nnote: An `input` declaration already imports `{a}`.\nhelp: Remove this `import`.\nsuggestion: ",
+      "Duplicate `import {a}`\nnote: An `input` imports `{a}`.\nhelp: Remove the `import`.\nsuggestion: ",
       c.s.text(name),
       "",
     )
@@ -213,8 +213,8 @@ positional fn data(c: &Writing.Writer, node: u32, type: u32) {
     .T031,
     node,
     if of.is.low == 0
-        then "Some bit patterns are invalid for `{a}`\nhelp: Read an integer and check it before converting it.\nplaceholder: [u8]"
-        else "Some bit patterns are invalid for `{a}` with a range\nhelp: Read it without the range and compare it before use.\nplaceholder: [u8]",
+        then "Some bits cannot represent `{a}`\nhelp: Read an integer and check it first.\nplaceholder: [u8]"
+        else "Some bits fall outside `{a}`\nhelp: Read an integer and check its range.\nplaceholder: [u8]",
     Typing.told(&c.s, Operators.bare(&c, is.of)),
     "",
   )
@@ -226,7 +226,7 @@ positional fn cannot_come(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .T009,
     node,
-    "This input type cannot come from a seat or a port\nhelp: Use a number, a seat record that starts at zero, or an optional port value.\nplaceholder: u32",
+    "Seats and ports cannot supply this type\nhelp: Use a supported input type such as a number.\nplaceholder: u32",
     "",
     "",
   )

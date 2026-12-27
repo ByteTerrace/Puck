@@ -64,7 +64,7 @@ positional fn load_value(w: &WebDesk.Work, v: u32, place: WebDesk.Slot, more: i6
   let type = w.value_type(v)
   let step: i64 = type.kind.bytes() / WebDesk.parts(type.kind)
   guard(&w, place, more, type.kind.bytes() * type.lanes)
-  if type.kind == .float16 { w.refuse("reads a `float16`, which only shaders have") }
+  if type.kind == .float16 { w.refuse("only shaders can read `float16`") }
   if WebDesk.is_packed(type) {
     for k in 0..2 {
       let rest = get_place(&w, place, wrap(more + k * 16))
@@ -84,7 +84,7 @@ positional fn store_value(w: &WebDesk.Work, v: u32, place: WebDesk.Slot, more: i
   let type = w.value_type(v)
   let step: i64 = type.kind.bytes() / WebDesk.parts(type.kind)
   guard(&w, place, more, type.kind.bytes() * type.lanes)
-  if type.kind == .float16 { w.refuse("writes a `float16`, which only shaders have") }
+  if type.kind == .float16 { w.refuse("only shaders can write `float16`") }
   if WebDesk.is_packed(type) {
     for k in 0..2 {
       let rest = get_place(&w, place, wrap(more + k * 16))
@@ -112,7 +112,7 @@ positional fn function_of(w: &WebDesk.Work, symbol: u32) -> u32 {
   let what = w.plan.names[symbol] else Selection.Entry()
   if what.what == .function { return wrap(w.plan.first_function + what.row) }
   if what.what == .external { return w.plan.imports[what.row] else 0 }
-  w.refuse("calls a function that no module of the program has")
+  w.refuse("no module defines the called function")
   return 0
 }
 
@@ -129,7 +129,7 @@ positional fn get_address(w: &WebDesk.Work, symbol: u32) {
   let function = function_of(&w, symbol)
   let place = w.plan.elements[symbol] else 0
   if place == 0 {
-    if function != 0 { w.refuse("takes the address of a function that the module did not count") }
+    if function != 0 { w.refuse("a function address has no table entry") }
     return
   }
   w.op_to(.global_get, WebBytes.global_first)
@@ -214,7 +214,7 @@ positional fn call_pointer(w: &WebDesk.Work, step: Pir.Step) {
   for j in 0..step.results.count { WebDesk.put_types(&w.room, &gives, w.value_type(wrap(step.results.at + j))) }
   w.get(w.lane_of(w.operand(step, 0), 0).low)
   let type = WebDesk.number_of_signature(&w.plan.signatures, takes.used(), gives.used()) else {
-    w.refuse("calls through an address by a signature that the module did not count")
+    w.refuse("an indirect call lacks a signature entry")
     return
   }
   w.op_to(.call_indirect, type)
@@ -602,7 +602,7 @@ positional fn across(w: &WebDesk.Work, step: Pir.Step) {
     return
   }
   if step.op.within(.lanes_above, .lanes_squeeze) or step.op.within(.lanes_and, .lanes_spread) {
-    w.refuse("takes a step on lanes for other vectors than those of 32 bytes")
+    w.refuse("this lane operation requires a 32-byte vector")
     return
   }
   let from = w.value_type(a)
@@ -800,14 +800,14 @@ positional fn take(w: &WebDesk.Work, step: Pir.Step, k: u32) {
     lanes_squeeze { squeeze(&w, step) }
     // Passes make these of other steps for the upper target of x86 alone (`spec/pir.md` §3.10).
     table, lanes_total, lanes_first, lanes_which, lanes_pack, load_lanes, store_lanes {
-      w.refuse("takes a step on vectors of 64 bytes, which only code for the upper target of x86 has")
+      w.refuse("WebAssembly does not support 64-byte vectors")
     }
     shade_root, shade_sine, shade_cosine, shade_angle, shade_power, shade_exponential, shade_fraction, shade_smoothstep,
     shade_floor, shade_nearest, push, discard, shown, computed {
-      w.refuse("takes a step of shaders")
+      w.refuse("a shader operation appears outside a shader")
     }
     hash_values, rank, amount {
-      w.refuse("takes a step of a type that is left open, which no function that is made has")
+      w.refuse("puckc bug compiling an open type. Report with the smallest failing program")
     }
     load { read(&w, step) }
     store { store_value(&w, w.operand(step, 0), w.lane_of(w.operand(step, 1), 0).low, step.number) }
@@ -906,7 +906,7 @@ positional fn squeeze(w: &WebDesk.Work, step: Pir.Step) {
   let mask = w.operand(step, 1)
   let type = w.value_type(a)
   if not WebDesk.is_packed(type) {
-    w.refuse("takes a step on lanes for other vectors than those of 32 bytes")
+    w.refuse("this lane operation requires a 32-byte vector")
     return
   }
   let bytes = type.kind.bytes()
@@ -1003,7 +1003,7 @@ positional fn leave(w: &WebDesk.Work, step: Pir.Step) {
   for v in w.body.reads(step) { get_all(&w, v) }
 }
 
-const not_lowered: [u8] = "takes a step that a pass should have made others of"
+const not_lowered: [u8] = "puckc bug translating an operation. Report with a minimal program"
 
 // Writes a step that gives something of its own, in locals that it has already.
 positional fn work_out(w: &WebDesk.Work, step: Pir.Step) {
@@ -1118,8 +1118,8 @@ positional fn work_out(w: &WebDesk.Work, step: Pir.Step) {
           or op.within(.convert, .raw) {
         each_lane(&w, step)
       } else {
-        w.refuse(if op.within(.shade_root, .shade_nearest) then "takes a step of shaders"
-            else "takes a step that WebAssembly code does not have")
+        w.refuse(if op.within(.shade_root, .shade_nearest) then "a shader operation appears outside a shader"
+            else "WebAssembly does not support this operation")
       }
     }
   }

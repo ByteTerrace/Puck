@@ -130,7 +130,7 @@ positional fn differ(c: &Writing.Writer, node: u32, from: u32, end: u32) {
       c.s.tell(
         .T040,
         part,
-        "Two choices give the same parameter and result types\nhelp: Keep one choice or use the type directly in the signature.",
+        "Two choices have identical parameter and result types\nhelp: Keep one choice.",
         "",
         "",
       )
@@ -144,7 +144,7 @@ positional fn raw_versions(c: &Writing.Writer, node: u32) {
   c.s.tell_at(
     .T040,
     c.s.tree.node(node).first,
-    "A `raw` module cannot export a function that has a version for each of a list of types or lanes\nhelp: Keep it in this module or export a function with fixed types.\nplaceholder: ",
+    "A `raw` module cannot export this set of signatures\nhelp: Export a function with fixed types.\nplaceholder: ",
     "",
     "",
   )
@@ -210,7 +210,7 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
       c.s.tell(
         .T011,
         said,
-        "This parameter contains an array and cannot be passed by value\nhelp: Pass a reference to its struct.\nplaceholder: &{}",
+        "This parameter contains an array\nhelp: Pass a reference to the struct.\nplaceholder: &{}",
         "",
         "",
       )
@@ -241,7 +241,7 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
       c.s.tell(
         .T049,
         one,
-        "This optional value hangs on a type or a number left open\nhelp: Use a concrete type for the parameter, or keep the payload and a `bool` separately.\nplaceholder: u32",
+        "This optional type depends on a parameter\nhelp: Use a concrete type for the payload.\nplaceholder: u32",
         "",
         "",
       )
@@ -256,7 +256,7 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
         c.s.tell(
           .T036,
           one,
-          "A parameter of type `&State` must come first\nhelp: Move it before the other parameters and adjust the calls.\nplaceholder: ",
+          "A parameter of type `&State` must come first\nhelp: Move it and update the calls.\nplaceholder: ",
           "",
           "",
         )
@@ -275,8 +275,8 @@ positional fn kept(c: &Writing.Writer, f: &Modules.Function, type: u32, node: u3
       if is_exported then .T036 else .T011,
       c.s.first(node),
       if is_exported
-          then "This type cannot cross between worlds\nhelp: Pass a value with no views or references.\nplaceholder: u32"
-          else "A script cannot keep this type across a wait\nhelp: Pass a number or another value the state can hold.\nplaceholder: u32",
+          then "This type cannot cross worlds\nhelp: Pass a value without views or references.\nplaceholder: u32"
+          else "A script cannot keep this type across `wait`\nhelp: Pass a value that fits state.\nplaceholder: u32",
       "",
       "",
     )
@@ -285,7 +285,7 @@ positional fn kept(c: &Writing.Writer, f: &Modules.Function, type: u32, node: u3
     c.s.tell(
       .T047,
       node,
-      "A script cannot keep a proof about the members of this struct\nhelp: Pass the members separately and make the struct in the script.\nplaceholder: ",
+      "A script cannot preserve this struct's conditions\nhelp: Pass the members separately.\nplaceholder: ",
       "",
       "",
     )
@@ -314,7 +314,7 @@ positional fn exported(c: &Writing.Writer, f: Modules.Function) {
     c.s.tell(
       .T047,
       fact,
-      "The caller in another world cannot prove this condition\nhelp: Check the inputs in the body instead.\nplaceholder: ",
+      "Other worlds cannot check this condition\nhelp: Check the inputs in the script.\nplaceholder: ",
       "",
       "",
     )
@@ -328,12 +328,12 @@ positional fn optional(c: &Writing.Writer, f: Modules.Function, node: u32, is_bl
   let chooses = f.whole != nowhere
   if f.role == .plain and is_block and not has_block and not chooses { return }
   let say: [u8] = if f.role != .plain
-      then "Only a function that a module declares by `fn` can have a block that calls leave out"
+      then "Only a module's `fn` declaration can take an optional block"
       else if not is_block
-      then "Only a block can be left out, and `none` stands for it\nhelp: Write `= none` behind a type such as `fn(a: u32) -> bool`, or have each call give `{a}`."
+      then "Only a block argument can be omitted\nhelp: Remove the default and pass `{a}` at each call."
       else if chooses
-      then "A function whose types are chosen from a list has no block that calls can leave out\nhelp: Use `where T in any`, or two functions."
-      else "A function can have one block that calls leave out, and `{a}` is another one"
+      then "A function with a list of types cannot take an optional block\nhelp: Use `where T in any`."
+      else "`{a}` is a second optional block, but a function allows only one"
   c.s.tell(.T033, node, say, c.s.word(node, 0), "")
   c.s.book.more(c.s.tree.span(c.s.first(node)).end, c.s.tree.span(node).end, "\nplaceholder: ")
 }
@@ -382,7 +382,7 @@ positional fn result(c: &Writing.Writer, f: &Modules.Function, node: u32) {
     c.s.tell(
       .T011,
       node,
-      "`{a}` holds an array, so a function cannot return it\nhelp: Take a writable reference to where the result goes.\nplaceholder: u32",
+      "`{a}` contains an array\nhelp: Pass a writable reference for the result.\nplaceholder: u32",
       Typing.told(&c.s, f.gives),
       "",
     )
@@ -398,7 +398,7 @@ positional fn result(c: &Writing.Writer, f: &Modules.Function, node: u32) {
   c.s.tell(
     .T036,
     node,
-    "An exported function that takes state cannot return a view into it\nhelp: Return a value that stays valid when the state changes.\nplaceholder: u32",
+    "An exported function cannot return a view into state\nhelp: Return a copy of the data.\nplaceholder: u32",
     "",
     "",
   )
@@ -424,8 +424,8 @@ positional fn extra(c: &Writing.Writer, f: Modules.Function) {
   c.s.tell_at(
     .T022,
     token,
-    if f.gives == 0 then "`{a}` gives nothing that a caller could leave\nhelp: Remove `extra`."
-        else "`{a}` may give `none`, which no caller may leave\nhelp: Remove `extra`.",
+    if f.gives == 0 then "`{a}` has no result to discard\nhelp: Remove `extra`."
+        else "Callers must handle a possible `none` from `{a}`\nhelp: Remove `extra`.",
     c.s.text(f.name),
     "",
   )
@@ -442,7 +442,7 @@ positional fn unused(c: &Writing.Writer, f: Modules.Function) {
     var part = c.s.first(f.node)
     while part != nowhere bound nowhere {
       if c.s.kind(part) == .Where and Families.word_of(&c.s, part) == name {
-        c.s.tell(.T040, part, "Neither a parameter nor the result of `{a}` says what `{b}` is", c.s.text(f.name), name)
+        c.s.tell(.T040, part, "Neither the parameters nor the result of `{a}` determine `{b}`", c.s.text(f.name), name)
         Naming.instead(&c.s, part, "\nplaceholder: ")
       }
       part = c.s.after(f.node, part)
@@ -476,7 +476,7 @@ positional fn begun_result(c: &Writing.Writer, node: u32) -> u32 {
   var is = c.s.row(of).is
   let made = Typing.constant(&c.s, sides.low, is.kind) else Typing.Constant()
   if not made.is_there or not c.s.m.exacts.is_whole(made.number) or not is.kind.is_integer() {
-    c.s.tell(.R013, sides.low, "The lower bound must be a known integer.", "", "")
+    c.s.tell(.R013, sides.low, "The lower bound must be a constant integer", "", "")
     return c.s.desk.unknown
   }
   let low = c.s.m.exacts.end(made.number)
@@ -508,7 +508,7 @@ positional fn clauses(c: &Writing.Writer, f: &Modules.Function, gives: u32, ends
         c.s.tell_at(
           .T047,
           c.s.tree.node(c.s.param_of(f, taken).node).first,
-          "A parameter cannot be named `result` beside a `where` that says facts\nnote: There `result` is what the function returns.\nplaceholder: given",
+          "`result` is reserved in a `where` clause\nnote: It names the function result.\nplaceholder: given",
           "",
           "",
         )
@@ -558,7 +558,7 @@ positional fn starts_nowhere(c: &Writing.Writer, f: &Modules.Function) {
       c.s.tell(
         .T047,
         c.s.child(f.node, .Fact),
-        "No arguments satisfy these conditions together\nhelp: Check the bounds and the direction of each comparison.\nplaceholder: ",
+        "No arguments meet all these conditions\nhelp: Check the direction of each comparison.\nplaceholder: ",
         "",
         "",
       )
@@ -597,8 +597,8 @@ positional fn let_go(c: &Writing.Writer, f: &Modules.Function, node: u32) {
       .E019,
       node,
       if not is_right
-          then "`ends {a}` names no parameter that leads to memory\nhelp: Name a parameter of a type such as `&Arena` or `&[u8]`."
-          else "`since {a}` names no parameter that is a whole number\nhelp: Name the parameter that has what a function such as `mark` gave.",
+          then "`ends {a}` needs a source or view\nhelp: Name a parameter of type `&Arena` or `&[u8]`."
+          else "`since {a}` needs an integer parameter\nhelp: Name the parameter that holds the saved mark.",
       c.s.word(node, if not is_right then 1 else sat(at + 1)),
       "",
     )
@@ -621,7 +621,7 @@ positional fn entry(c: &Writing.Writer, f: Modules.Function) {
   c.s.tell(
     .T017,
     f.node,
-    "`entry` requires one `ptr` parameter and a `u32` result\nnote: `entry` receives the platform start value and returns the exit code.\nhelp: Declare `entry(start: ptr) -> u32 { ... }`.",
+    "`entry` takes one `ptr`\nnote: It returns a `u32` exit code.\nhelp: Use `entry(start: ptr) -> u32 { ... }`.",
     "",
     "",
   )
@@ -648,7 +648,7 @@ positional fn foreign(c: &Writing.Writer, at: u32, f: Modules.Function) {
     c.s.tell_at(
       .N005,
       sat(c.s.tree.node(all).first + 1),
-      "Unknown calling convention `{a}`\nnote: Valid calling conventions are `c`, `win64`, `sysv`, and `puck`.\nhelp: Use `c`, `win64`, `sysv`, or `puck`.\nplaceholder: c",
+      "Unknown convention `{a}`\nnote: Puck has `c`, `win64`, `sysv` and `puck`.\nhelp: Choose one.\nplaceholder: c",
       word,
       "",
     )
@@ -669,7 +669,7 @@ positional fn foreign(c: &Writing.Writer, at: u32, f: Modules.Function) {
     c.s.tell_at(
       .N005,
       sat(c.s.tree.node(all).first + 2),
-      "`foreign puck` declaration cannot specify a library name\nnote: A Puck call through a pointer receives its target address at the call site.\nhelp: Remove the library name.\nplaceholder: ",
+      "`foreign puck` takes no library\nnote: The caller supplies the address.\nhelp: Omit the name.\nplaceholder: ",
       "",
       "",
     )
@@ -721,7 +721,7 @@ positional fn foreign(c: &Writing.Writer, at: u32, f: Modules.Function) {
       c.s.tell_at(
         .N002,
         c.s.tree.node(one).first,
-        "`at` cannot be a parameter name of foreign function `{a}`\nnote: Without a library name, `at` names the target address passed at the call site.\nhelp: Rename the parameter so `at` remains free for the target address.\nsuggestion: at2",
+        "`at` is reserved in `{a}`\nnote: It names the target address.\nhelp: Rename the parameter.\nsuggestion: at2",
         c.s.text(f.name),
         "",
       )
@@ -763,7 +763,7 @@ positional fn crosses(c: &Writing.Writer, type: u32, node: u32, whole: u32, come
     c.s.tell(
       .SEC05,
       node,
-      "Code outside of Puck cannot take or give a secret\nnote: Nobody checks what it does with one.\nhelp: Say `reveal(...)` for what it may know, or do the work here.",
+      "Foreign calls cannot pass secrets\nnote: Foreign code is unchecked.\nhelp: Keep secrets in Puck.",
       "",
       "",
     )
@@ -777,7 +777,7 @@ positional fn crosses(c: &Writing.Writer, type: u32, node: u32, whole: u32, come
     c.s.tell(
       .T012,
       node,
-      "This type cannot cross the foreign calling convention\nhelp: Pass a number or a pointer.\nplaceholder: u64",
+      "Foreign calls cannot pass this type\nhelp: Use a number or pointer.\nplaceholder: u64",
       "",
       "",
     )
@@ -787,7 +787,7 @@ positional fn crosses(c: &Writing.Writer, type: u32, node: u32, whole: u32, come
   c.s.tell(
     .T012,
     whole,
-    "Nothing proves that a foreign function keeps to a range\nhelp: Leave the range out, and check what the function gives.",
+    "Foreign code may exceed this range\nhelp: Remove the range and check the result.",
     "",
     "",
   )

@@ -56,7 +56,7 @@ export positional fn fit(s: &Subjects.Subject, body: &Core.Body, own: Core.Step,
     return
   }
   if maker.op == .to_nearest or maker.op == .to_floor {
-    let say = "Cannot prove that the result of {a} fits `{b}`\nhelp: Limit the input before rounding or choose a wider result type.\nplaceholder: 0"
+    let say = "The result of {a} may overflow `{b}`\nhelp: Limit the input before rounding.\nplaceholder: 0"
     s.tell(.R007, node, say, s.quoted(node, "rounding"), kind.name())
     return
   }
@@ -89,8 +89,8 @@ positional fn open_end(s: &Subjects.Subject, node: u32, end: [u8], is_least: boo
     .R015,
     node,
     if is_least
-        then "Cannot prove that `{}` is at least `{a}`, where this place begins\nhelp: Compare it first, or put an `else` behind the value."
-        else "Cannot prove that `{}` is at most `{a}`, where this place ends\nhelp: Compare it first, or put an `else` behind the value.",
+        then "`{}` may be below `{a}`\nhelp: Check the lower bound first."
+        else "`{}` may exceed `{a}`\nhelp: Check the upper bound first.",
     end,
     "",
   )
@@ -100,7 +100,7 @@ positional fn opposite(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, lanes:
   s.tell(
     .R001,
     node,
-    "Cannot prove that the absolute value fits `{a}`\nnote: The least value {b} has no positive counterpart in this type.\nhelp: Exclude the least value or handle it separately.",
+    "The absolute value may overflow `{a}`\nnote: {b} has no positive counterpart.\nhelp: Handle it first.",
     kind.name(),
     Phrasing.shown(&s, kind, Bounds.only(Bounds.full(kind).low)),
   )
@@ -121,9 +121,9 @@ export positional fn widened(s: &Subjects.Subject, own: Core.Step, wide: Kinds.K
   let args = if is_call then Typing.ungrouped(&s, s.first(s.part(node, 1))) else Typing.ungrouped(&s, s.first(node))
   let b = &s.book
   b.c = wide.name()
-  s.tell(.T050, node, "`{a}` works in `{b}` before its result becomes `{c}`", word, from.name())
+  s.tell(.T050, node, "`{a}` runs in `{b}` before conversion to `{c}`", word, from.name())
   if word == "sat" {
-    b.more(0, 0, "\nnote: It stops at the ends of `{b}`, not at those of `{c}`.")
+    b.more(0, 0, "\nnote: `{b}` sets the limits before conversion to `{c}`.")
   } else if word == "~" {
     b.more(0, 0, "\nnote: The bits above `{b}` stay 0.")
   } else {
@@ -137,7 +137,7 @@ export positional fn widened(s: &Subjects.Subject, own: Core.Step, wide: Kinds.K
     b.more(
       at.start,
       at.end,
-      "\nhelp: Write `{d}` alone to keep all of it, or `{c}({})` if `{b}` is meant.\nsuggestion: {d}",
+      "\nhelp: Use `{d}` for the full result or `{c}({})` to compute in `{b}`.\nsuggestion: {d}",
     )
     return
   }
@@ -154,7 +154,7 @@ export positional fn widened(s: &Subjects.Subject, own: Core.Step, wide: Kinds.K
   let before = b.source[at.start..part.start] else ""
   let behind = b.source[part.end..at.end] else ""
   b.d = s.kept.joined([before, type.name(), "(", s.tree.text_of(first), ")", behind])
-  b.more(at.start, at.end, "\nhelp: Write `{d}` to widen the operand, or `{c}({})` if `{b}` is meant.")
+  b.more(at.start, at.end, "\nhelp: Use `{d}` to widen the operand or `{c}({})` to compute in `{b}`.")
   b.a = type.name()
   b.c = s.tree.text_of(first)
   b.more(part.start, part.end, "\nsuggestion: {a}({c})")
@@ -162,7 +162,7 @@ export positional fn widened(s: &Subjects.Subject, own: Core.Step, wide: Kinds.K
 
 // A root or a quotient of `unit64` may lie past the end of the type.
 positional fn past_unit(s: &Subjects.Subject, node: u32) {
-  s.tell(.R007, node, "Cannot prove that {a} fits `unit64`", s.quoted(node, "this result"), "")
+  s.tell(.R007, node, "{a} may fall outside `unit64`", s.quoted(node, "This result"), "")
   let b = &s.book
   if s.kind(node) == .Binary {
     b.c = s.tree.text_of(s.part(node, 0))
@@ -170,7 +170,7 @@ positional fn past_unit(s: &Subjects.Subject, node: u32) {
     Naming.instead(
       &s,
       node,
-      "\nhelp: For the whole quotient divide in the wider type, as in `fixed64({c}) / fixed64({d})`. `sat({})` stops at the ends of `unit64`.\nplaceholder: sat({})",
+      "\nhelp: Use `fixed64({c}) / fixed64({d})` to widen the range or `sat({})` to limit it.\nplaceholder: sat({})",
     )
     return
   }
@@ -178,7 +178,7 @@ positional fn past_unit(s: &Subjects.Subject, node: u32) {
   Naming.instead(
     &s,
     node,
-    "\nhelp: For the whole root take it in the wider type, as in `sqrt(fixed64({c}))`. `sat({})` stops at the end of `unit64`.\nplaceholder: sat({})",
+    "\nhelp: Use `sqrt(fixed64({c}))` to widen the range or `sat({})` to limit it.\nplaceholder: sat({})",
   )
 }
 
@@ -199,9 +199,9 @@ positional fn binding_of(s: &Subjects.Subject, node: u32) -> u32 {
 positional fn unnamed(s: &Subjects.Subject, node: u32, got: Bounds.Range, lanes: u32) {
   let b = &s.book
   let type = if lanes > 1 then s.kept.joined(["unit64x", s.kept.decimal(lanes)]) else "unit64"
-  s.tell(.R001, node, "Cannot prove that {a} fits `{b}`", s.quoted(node, "this value"), type)
+  s.tell(.R001, node, "{a} may fall outside `{b}`", s.quoted(node, "This value"), type)
   b.c = Phrasing.shown(&s, .fixed64, got.saturate(Bounds.full(.fixed64)))
-  b.more(0, 0, "\nnote: The inferred range is {c}, and nobody wrote the type of what takes it.")
+  b.more(0, 0, "\nnote: The inferred range is {c}. The result has no declared type.")
   var inner = Typing.ungrouped(&s, node)
   // Of a lane the parts of the vector become `fixed64`, and what takes the lane stays behind them.
   var takes = ""
@@ -215,7 +215,7 @@ positional fn unnamed(s: &Subjects.Subject, node: u32, got: Bounds.Range, lanes:
   let is_sum = op == "+" or op == "-"
   let name = binding_of(&s, node)
   if op == "" {
-    b.c = "make its parts `fixed64`, as in `fixed64(w) * 3`"
+    b.c = "convert to `fixed64` first, as in `fixed64(w) * 3`"
   } else {
     let left = s.tree.text_of(s.part(inner, 0))
     let right = s.tree.text_of(s.part(inner, 1))
@@ -225,9 +225,9 @@ positional fn unnamed(s: &Subjects.Subject, node: u32, got: Bounds.Range, lanes:
       if takes == "" then "`" else s.kept.joined([")", takes, "`"])
     ])
   }
-  b.d = if name == nowhere then "`sat(...)` around it stops"
-      else s.kept.joined(["`let s: ", type, " = ...` or `sat(...)` around it stops"])
-  b.more(0, 0, "\nhelp: For the whole number {c}. {d} at the ends of `unit64`.")
+  b.d = if name == nowhere then "`sat(...)` limits the result"
+      else s.kept.joined(["`let s: ", type, " = ...` or `sat(...)` limits the result"])
+  b.more(0, 0, "\nhelp: For a wider range, {c}. {d} to the range of `unit64`.")
   b.c = type
   if name != nowhere {
     let end = s.tree.tokens.token(sat(s.tree.node(name).first + 1)).end
@@ -246,7 +246,7 @@ export positional fn too_long(s: &Subjects.Subject, node: u32, one: Widths.Refus
     s.tell(
       .R001,
       node,
-      "Cannot fit the values of {a} together in one integer type\nhelp: Narrow the operands before combining them or convert them explicitly.",
+      "No single integer type covers the operands of {a}\nhelp: Narrow their ranges first.",
       part,
       "",
     )
@@ -258,17 +258,17 @@ export positional fn too_long(s: &Subjects.Subject, node: u32, one: Widths.Refus
       .R001,
       node,
       if one.bits == 0 then "The bounds of {a} need more than {b} bits"
-          else "{a} can take {number} bits, and a number is worked out in at most {b}",
+          else "The value of {a} may need {number} bits, but the limit is {b}",
       part,
       most,
     )
-    b.more(0, 0, "\nhelp: Narrow the numbers in it, or give a part of it a name with a type first.\nplaceholder: 0")
+    b.more(0, 0, "\nhelp: Give an intermediate result an explicit type.\nplaceholder: 0")
     return
   }
   s.tell(
     .R001,
     node,
-    "{a} can take {number} bits, and what is divided or shifted down has at most {b} here",
+    "The value of {a} may need {number} bits, but this operation allows only {b}",
     part,
     most,
   )
@@ -276,7 +276,7 @@ export positional fn too_long(s: &Subjects.Subject, node: u32, one: Widths.Refus
     b.more(
       0,
       0,
-      "\nhelp: For the high half of a product, write `mul_wide(a, b) >> 128` with both operands of the same type.\nplaceholder: 0",
+      "\nhelp: For the high half, use `mul_wide(a, b) >> 128` with matching types.\nplaceholder: 0",
     )
     return
   }
@@ -284,8 +284,8 @@ export positional fn too_long(s: &Subjects.Subject, node: u32, one: Widths.Refus
     0,
     0,
     if one.most < 256
-        then "\nhelp: Give it a name with a type that has all of it first, or make one of its numbers a `u256`.\nplaceholder: 0"
-        else "\nhelp: Narrow the numbers in it, or give a part of it a name with a type first.\nplaceholder: 0",
+        then "\nhelp: Convert an operand to `u256` first.\nplaceholder: 0"
+        else "\nhelp: Narrow the ranges of the operands.\nplaceholder: 0",
   )
 }
 
@@ -294,7 +294,7 @@ export positional fn wide(s: &Subjects.Subject, node: u32) {
   s.tell(
     .R016,
     node,
-    "Cannot fit the bounds of {a} in a 256-bit formula\nhelp: Narrow the inputs or round an intermediate result before the next operation.\nplaceholder: 0.0",
+    "The bounds of {a} exceed 256 bits\nhelp: Round an intermediate result first.\nplaceholder: 0.0",
     s.quoted(node, "this expression"),
     "",
   )
@@ -308,16 +308,16 @@ export positional fn divisor(s: &Subjects.Subject, body: &Core.Body, own: Core.S
   s.tell(
     .R002,
     node,
-    if is_zero then "Divisor is zero" else "Cannot prove that divisor {a} is nonzero",
+    if is_zero then "The divisor is zero" else "The divisor {a} may be zero",
     s.quoted(node, "here"),
     Phrasing.shown(&s, kind, one.first),
   )
   let b = &s.book
-  b.more(0, 0, "\nnote: The inferred divisor is {b}.")
+  b.more(0, 0, "\nnote: The inferred range of the divisor is {b}.")
   b.more(
     0,
     0,
-    if body.value(v).is == .constant then "\nhelp: Divide by another number."
+    if body.value(v).is == .constant then "\nhelp: Use a nonzero divisor."
         else if Phrasing.lanes_of(&s, own.type) > 1 then "\nhelp: Check each lane for zero before dividing."
         else "\nhelp: Check for zero before dividing or handle it with `else`.",
   )
@@ -332,7 +332,7 @@ export positional fn overflow(s: &Subjects.Subject, node: u32, kind: Kinds.Kind)
   s.tell(
     .R003,
     node,
-    "Cannot rule out signed division overflow for `{a}`\nnote: Dividing {b} by `-1` overflows.\nhelp: Exclude that pair or handle it with `else`.\nplaceholder: 0",
+    "Division may overflow `{a}`\nnote: {b} divided by `-1` overflows.\nhelp: Handle that pair first.\nplaceholder: 0",
     kind.name(),
     Phrasing.shown(&s, kind, Bounds.only(Bounds.full(kind).low)),
   )
@@ -344,12 +344,12 @@ export positional fn inexact(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, 
   s.tell(
     .R017,
     node,
-    if is_between then "An exact `{a}` value cannot equal a value between its steps"
-        else "Cannot prove that both sides of this comparison are exact `{a}` values",
+    if is_between then "This value falls between two consecutive `{a}` values"
+        else "The comparison may use values that `{a}` cannot represent exactly",
     kind.name(),
     "",
   )
-  s.book.more(0, 0, "\nhelp: Round the formula to the same precision before comparing, or compare against an interval.")
+  s.book.more(0, 0, "\nhelp: Round to the same precision before comparing.")
   // In a query the comparison is what the whole of it says.
   let around = s.tree.parent(node)
   let call = s.tree.parent(around)
@@ -374,7 +374,7 @@ export positional fn shift(s: &Subjects.Subject, body: &Core.Body, own: Core.Ste
   s.tell(
     .R004,
     node,
-    "Cannot prove that shift count {a} is below {number} and nonnegative\nnote: The inferred count is {b}.",
+    "The shift count {a} may fall outside `0..{number}`\nnote: The inferred range is {b}.",
     s.quoted(node, "here"),
     Phrasing.shown(&s, Phrasing.kind_at(&s, &body, v), one.first),
   )
@@ -382,10 +382,10 @@ export positional fn shift(s: &Subjects.Subject, body: &Core.Body, own: Core.Ste
     b.more(
       0,
       0,
-      "\nhelp: For the high half of the product, write `mul_wide(a, b) >> {number}` with both operands of the same type.",
+      "\nhelp: For the high half, use `mul_wide(a, b) >> {number}` with matching types.",
     )
   } else {
-    Naming.instead(&s, node, "\nhelp: Check the count against the width of the number.\nplaceholder: 0")
+    Naming.instead(&s, node, "\nhelp: Use a nonnegative count below the bit width.\nplaceholder: 0")
   }
 }
 
@@ -405,7 +405,7 @@ export positional fn limits(
     .R006,
     node,
     if to.high.is_below(from.low) then "The lower bound of `clamp` exceeds the upper bound"
-        else "Cannot prove that the bounds of `clamp` are in order",
+        else "The lower bound of `clamp` may exceed the upper bound",
     Phrasing.shown(&s, kind, from),
     Phrasing.shown(&s, kind, to),
   )
@@ -413,7 +413,7 @@ export positional fn limits(
   b.more(
     0,
     0,
-    "\nnote: The lower bound is {a} and the upper bound is {b}.\nhelp: Put the smaller bound first in each lane.",
+    "\nnote: The lower bound is {a} and the upper bound is {b}.\nhelp: Put the smaller bound first.",
   )
   if s.kind(node) != .Invoke { return }
   let args = s.part(node, 1)
@@ -443,8 +443,8 @@ export positional fn positive(s: &Subjects.Subject, body: &Core.Body, own: Core.
     .R014,
     node,
     if one.first.high.near() < 0 then "`sqrt` needs a nonnegative argument, but {a} is negative"
-        else if is_vector then "Cannot prove that {a} is nonnegative in every lane of `sqrt`"
-        else "Cannot prove that {a} is nonnegative for `sqrt`",
+        else if is_vector then "A lane of {a} may be negative in `sqrt`"
+        else "The argument {a} to `sqrt` may be negative",
     s.quoted(node, "this value"),
     "",
   )
@@ -455,7 +455,7 @@ export positional fn positive(s: &Subjects.Subject, body: &Core.Body, own: Core.
   Naming.instead(
     &s,
     node,
-    "\nhelp: Check the sign first or use `max` if negative inputs should give zero.\nplaceholder: max({}, 0)",
+    "\nhelp: Check for negative values before calling `sqrt`.\nplaceholder: max({}, 0)",
   )
 }
 
@@ -475,7 +475,7 @@ export positional fn promised(
   s.tell(
     .R020,
     node,
-    "Cannot prove the promised `{a}` for result {b}\nhelp: Check the result before returning it or weaken the promise.\nplaceholder: 0",
+    "`{a}` may fail for the result {b}\nhelp: Check it before returning.\nplaceholder: 0",
     s.text(claim.said),
     s.quoted(node, "here"),
   )
@@ -502,15 +502,15 @@ positional fn past_end(
   s.tell(
     .R015,
     node,
-    "Cannot prove that {a} is in the range `{b}`",
-    s.quoted(node, "this result"),
+    "The result {a} may fall outside `{b}`",
+    s.quoted(node, "here"),
     s.kept.joined([Phrasing.text(&s, kind, low), "..=", end, if is_open then " - 1" else ""]),
   )
   if one.has_room {
     b.more(
       0,
       0,
-      "\nnote: The inferred range is {c}.\nhelp: Use `clamp(...)` to clamp the result to the range, or guard the return with `if`.",
+      "\nnote: The inferred range is {c}.\nhelp: Check the range before returning the result.",
     )
     Phrasing.clamped(&s, node)
     return
@@ -518,7 +518,7 @@ positional fn past_end(
   b.more(
     0,
     0,
-    "\nnote: The inferred range is {c}. The declared range `{b}` may be empty.\nhelp: Ensure the range is nonempty, or make the result optional and return `none` for an empty range.",
+    "\nnote: The range is {c}, but `{b}` may be empty.\nhelp: Check for an empty range before returning.",
   )
   if is_optional {
     Naming.instead(&s, node, "\nplaceholder: none")

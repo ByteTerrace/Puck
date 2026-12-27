@@ -64,12 +64,12 @@ positional fn read_imports(
     if sort == u8(WebBytes.Sort.function) {
       let shape = w.shapes.get(clamp(b.leb(32))) else WebReader.Shape()
       if w.functions.count == 0 {
-        w.must(library == "env" and name == "fault" and shape.takes == "l" and shape.gives == "", "it takes no `fault`")
+        w.must(library == "env" and name == "fault" and shape.takes == "l" and shape.gives == "", "bad `fault` import")
         room.push(&w.functions, WebReader.Function(shape = shape))
         continue
       }
       if library == "env" and name == "split" {
-        w.must(w.functions.count == 1 and shape.takes == "liiil" and shape.gives == "i", "it takes another `split`")
+        w.must(w.functions.count == 1 and shape.takes == "liiil" and shape.gives == "i", "bad `split` import")
         room.push(&w.functions, WebReader.Function(shape = shape))
         w.has_split = true
         continue
@@ -77,12 +77,12 @@ positional fn read_imports(
       let nth: u32 = m.externals.count
       let one = of.externals.get(nth) else Pir.External()
       if one.convention == .puck {
-        w.must(library == "m" and name == room.decimal(slot), "it takes a function of a module that nobody has")
+        w.must(library == "m" and name == room.decimal(slot), "unexpected module import")
         slot = sat(slot + 1)
       } else {
         let is_same = library == Pir.text(of = &of, symbol = one.library)
             and name == Pir.text(of = &of, symbol = one.symbol)
-        w.must(is_same, "it takes a function of the page that nobody has")
+        w.must(is_same, "unexpected page import")
       }
       var made = one
       made.name = Merged.symbol_in(&room, &m, Pir.text(of = &of, symbol = one.name))
@@ -99,19 +99,19 @@ positional fn read_imports(
       room.push(&w.functions, WebReader.Function(shape = shape, name = made.name))
     } else if sort == u8(WebBytes.Sort.table) {
       let is_plain = b.byte() == WebBytes.any_function and b.byte() == WebBytes.has_long_addresses
-      w.must(library == "env" and name == "table" and is_plain, "it has another table")
+      w.must(library == "env" and name == "table" and is_plain, "unexpected table import")
       let _ = b.leb(64)
       w.has_table = true
     } else if sort == u8(WebBytes.Sort.memory) {
-      w.must(library == "env" and name == "memory" and b.byte() == memory_flags, "it has another memory")
+      w.must(library == "env" and name == "memory" and b.byte() == memory_flags, "unexpected memory import")
       let least = b.leb(64)
-      w.must(least == 0 and b.leb(64) <= 1 << 48, "its memory has other limits")
+      w.must(least == 0 and b.leb(64) <= 1 << 48, "unsupported memory limits")
     } else {
       let own = WebBytes.globals[w.globals] else ""
       let is_stack: u8 = if w.globals == WebBytes.global_stack then 1 else 0
       let is_own = sort == u8(WebBytes.Sort.global) and library == "env" and name == own
-      w.must(is_own, "it takes a global that nobody has")
-      w.must(b.byte() == u8(WebBytes.Type.i64) and b.byte() == is_stack, "a global has another type")
+      w.must(is_own, "unexpected global import")
+      w.must(b.byte() == u8(WebBytes.Type.i64) and b.byte() == is_stack, "unexpected global type")
       w.globals = sat(w.globals + 1)
     }
   }
@@ -147,7 +147,7 @@ positional fn read_section(
     named { }
     types {
       for _ in 0..s.leb(32) bound greatest(u32) {
-        w.must(s.byte() == WebBytes.function_type and not s.cut, "a type is none of a function")
+        w.must(s.byte() == WebBytes.function_type and not s.cut, "expected a function type")
         if w.refusal != "" { break }
         room.push(&w.shapes, read_shape(&room, &s))
       }
@@ -157,7 +157,7 @@ positional fn read_section(
       for _ in 0..s.leb(32) bound greatest(u32) {
         if s.cut { break }
         let shape = w.shapes.get(clamp(s.leb(32))) else {
-          w.refuse("a function has a type that is not there")
+          w.refuse("a function refers to a missing type")
           break
         }
         let name = room.joined(["f", room.decimal(w.functions.count)])
@@ -169,24 +169,24 @@ positional fn read_section(
       for _ in 0..s.leb(32) bound greatest(u32) {
         if s.cut { break }
         let _ = WebBytes.text_of(&s)
-        w.must(s.byte() == u8(WebBytes.Sort.function), "it shows something else than a function")
+        w.must(s.byte() == u8(WebBytes.Sort.function), "only functions can be exported")
         room.push(&parts.exports, clamp(s.leb(32)))
       }
     }
     elements {
       let is_own = s.leb(32) == 1 and s.leb(32) == 0 and is_at(&s, WebBytes.global_first)
-      w.must(is_own, "its table begins elsewhere")
+      w.must(is_own, "unexpected function table offset")
       for _ in 0..s.leb(32) bound greatest(u32) {
         if s.cut { break }
         let at: u32 = clamp(s.leb(32))
-        w.must(at >= w.others and at < w.functions.count, "its table has a function of others, or none")
+        w.must(at >= w.others and at < w.functions.count, "a table entry needs a local function")
         room.push(&w.elements, at)
       }
     }
     codes {
       let count = s.leb(32)
       let is_right = count == w.functions.count - min(w.others, w.functions.count)
-      w.must(is_right, "it has more functions or less than it said")
+      w.must(is_right, "the function count differs from the declaration")
       for k in 0..clamp(count, 0, w.functions.count) {
         let own = &w.functions.used()[sat(w.others + k)] else { break }
         own.code = WebBytes.text_of(&s)
@@ -194,9 +194,9 @@ positional fn read_section(
     }
     constants {
       let is_own = s.leb(32) == 1 and s.leb(32) == 0 and is_at(&s, WebBytes.global_base)
-      w.must(is_own, "its constants lie elsewhere")
+      w.must(is_own, "unexpected constant data offset")
       parts.constants = WebBytes.text_of(&s)
-      w.must(length(parts.constants) <= w.need, "it has more constants than it said")
+      w.must(length(parts.constants) <= w.need, "constant data exceeds the declared size")
     }
   }
 }
@@ -218,10 +218,10 @@ export positional fn read(
   let w = stack(WebReader.Work)
   m.name = Merged.symbol_in(&room, &m, Pir.text(of = &of, symbol = of.name))
   let b = stack(Readers.Reader(rest = bytes))
-  w.must(b.take(length(WebBytes.first_bytes)) == WebBytes.first_bytes, "it does not begin as a module")
+  w.must(b.take(length(WebBytes.first_bytes)) == WebBytes.first_bytes, "missing WebAssembly header")
   let head = ModuleHeads.read(file = bytes) else ModuleHeads.Head()
-  w.must(head.exports == length(names), "it shows another number of functions than it says")
-  w.must((bytes[head.flags_at] else 0) == memory_flags, "the flags of its memory are not where it says")
+  w.must(head.exports == length(names), "export count mismatch")
+  w.must((bytes[head.flags_at] else 0) == memory_flags, "misplaced memory flags")
   w.need = head.bytes
   w.stack = head.stack
   let parts = stack(Parts)
@@ -230,7 +230,7 @@ export positional fn read(
     let id = b.byte()
     let s = stack(Readers.Reader(rest = WebBytes.text_of(&b)))
     let section = WebBytes.Section(id) else {
-      w.refuse("it has a section that nobody writes")
+      w.refuse("unsupported section")
       break
     }
     if section == .named {
@@ -238,28 +238,28 @@ export positional fn read(
       continue
     }
     // They have an order, in which that of the elements comes before the code.
-    w.must(id > before, "a section stands behind one that comes later")
+    w.must(id > before, "sections are out of order")
     before = id
     read_section(&w, &room, section, &s, &of, &m, &parts)
-    w.must(WebBytes.is_whole(&s), "a section is longer or shorter than what it has")
+    w.must(WebBytes.is_whole(&s), "a section size differs from its contents")
   }
-  w.must(not b.cut and w.functions.count > 0 and w.globals == length(WebBytes.globals), "it is not whole")
-  w.must(parts.exports.count == length(names), "it shows other functions than it should")
+  w.must(not b.cut and w.functions.count > 0 and w.globals == length(WebBytes.globals), "incomplete module")
+  w.must(parts.exports.count == length(names), "the exported functions differ from the declaration")
   if w.refusal == "" { read_code(&w, &room, &c, &to, &m, names, &parts) }
   if room.short or c.room.short or c.rows.short {
-    told.write("the system gives no memory for the code")
+    told.write("out of memory checking WebAssembly")
     return false
   }
   if w.refusal == "" { return true }
-  told.write("WEB02 A browser would refuse the WebAssembly of `")
+  told.write("WEB02 puckc bug checking WebAssembly for `")
   told.write(Pir.text(of = &of, symbol = of.name))
   told.write("`: ")
   told.write(w.refusal)
   if w.at != 0 {
-    told.write(", in function ")
+    told.write(" in function ")
     told.write_number(w.at)
   }
-  told.write(". This is a fault of puckc")
+  told.write(". Report with the smallest failing program")
   return false
 }
 
@@ -372,7 +372,7 @@ positional fn put_export(
 ) {
   c.renew(&to)
   let f = w.functions.get(at) else WebReader.Function()
-  w.must(at >= w.others and at < w.first_twin, "it shows a function that is not its own")
+  w.must(at >= w.others and at < w.first_twin, "an export names a function outside this module")
   let made = stack(Pir.Function)
   made = Pir.begin(of = &m)
   made.name = Merged.symbol_in(&room, &m, name)
@@ -404,7 +404,7 @@ positional fn put_export(
   let _ = c.append(Pir.Step(op = .call, symbol = f.name), params.used(), results.used(), w.here)
   let _ = c.append(Pir.Step(op = .leave), results.used(), [], w.here)
   if not c.write(0, &to) {
-    w.refuse("the system gives no memory for the code")
+    w.refuse("out of memory reading code")
     return
   }
   to.put_into(&m, &c, &room)

@@ -62,7 +62,7 @@ export positional fn dropped(c: &Writing.Writer, found: Writing.Found, node: u32
     return
   }
   if found.is == .value and c.s.row(found.type).is.form == .maybe and found.is_asked {
-    c.s.tell(.T022, node, "This call leaves its result unused\nhelp: Ask whether it is `none`.", "", "")
+    c.s.tell(.T022, node, "This call leaves its result unused\nhelp: Check for `none`.", "", "")
     return
   }
   c.s.tell(

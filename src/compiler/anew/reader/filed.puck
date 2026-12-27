@@ -73,7 +73,7 @@ positional fn is_json(c: &Writing.Writer, node: u32) -> bool {
 }
 
 positional fn no_file(c: &Writing.Writer, node: u32, why: [u8]) {
-  c.s.tell(.N004, node, "This file cannot be read: {a}\nplaceholder: \"\"", why, "")
+  c.s.tell(.N004, node, "Cannot read the file because {a}\nplaceholder: \"\"", why, "")
 }
 
 struct Named { text: [u8] = "" }
@@ -84,23 +84,23 @@ positional fn text_of(c: &Writing.Writer, node: u32, files: [Subjects.Beside], n
   if c.s.kind(node) == .Text { return c.s.tree.tokens.value(c.s.tree.node(node).first) }
   let first = c.s.first(c.s.first(c.s.part(node, 1)))
   if not is_file(&c, node) or c.s.count(c.s.part(node, 1)) != 1 or c.s.kind(first) != .Text {
-    no_file(&c, node, "it takes one text, such as `file(\"levels.json\")`")
+    no_file(&c, node, "`file` takes one string, as in `file(\"levels.json\")`")
     return none
   }
   name.text = c.s.tree.tokens.value(c.s.tree.node(first).first)
   for one in files {
     if one.name != name.text { continue }
     if one.text == "" and not one.is_there {
-      no_file(&c, first, "no file of this name lies beside the source")
+      no_file(&c, first, "no such file exists relative to the source")
       return none
     }
     if not Utf8.valid(bytes = one.text) {
-      no_file(&c, first, "it is no text in UTF-8")
+      no_file(&c, first, "the text is not UTF-8")
       return none
     }
     return one.text
   }
-  no_file(&c, first, "the name goes from the folder of the source down, with `/` between its parts")
+  no_file(&c, first, "the path must use `/` and stay under the source directory")
   return none
 }
 
@@ -139,7 +139,7 @@ positional fn write(w: &JsonCode.Work, c: &Writing.Writer, node: u32) -> bool {
   c.s.tell(
     .T001,
     inner,
-    "The constant cannot be made of this: {a}\nplaceholder: \"\"",
+    "The JSON does not match this constant. {a}\nplaceholder: \"\"",
     c.s.kept.joined([front, own.message(&room)]),
     "",
   )
@@ -165,7 +165,7 @@ positional fn length_at(c: &Writing.Writer, node: u32) -> Length? {
   c.s.tell(
     .R008,
     node,
-    "The length of `{a}` cannot be worked out here\nhelp: Write it as a number or a constant.",
+    "The length of `{a}` is unknown\nhelp: Use a number or a named constant.",
     c.s.tree.text_of(node),
     "",
   )
@@ -349,7 +349,7 @@ positional fn a_value(
       let _ = r.stop(.kind, at)
       return r.stop_in(
         name,
-        c.s.kept.joined(["a value that no constant of the type `", Typing.told(&c.s, type), "` can hold"]),
+        c.s.kept.joined(["a value outside the range of `", Typing.told(&c.s, type), "`"]),
       )
     }
   }

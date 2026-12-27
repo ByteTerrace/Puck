@@ -53,8 +53,8 @@ export positional fn count(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, go
   s.tell(
     .R011,
     node,
-    "Cannot prove that {a} is a nonnegative index or length that fits in `u64`\nnote: Its inferred range is {b}.\nhelp: Check the bounds before using this value.\nplaceholder: 0",
-    s.quoted(node, "this value"),
+    "{a} may fall outside `u64`\nnote: Its range is {b}.\nhelp: Check both bounds first.\nplaceholder: 0",
+    s.quoted(node, "This value"),
     Phrasing.shown(&s, kind, got),
   )
 }
@@ -76,18 +76,18 @@ positional fn outside(
   s.tell(
     .R011,
     node,
-    if is_beyond then "{a} {c} is outside the bounds of this view"
-        else "Cannot prove that {b} {c} is within the bounds of this view",
-    if is_end then "End" else "Index",
-    if is_end then "end" else "index",
+    if is_beyond then "{a} is out of bounds at {c}"
+        else "The {b} may be out of bounds at {c}",
+    if is_end then "The slice end" else "The index",
+    if is_end then "slice end" else "index",
   )
   b.a = Phrasing.shown(&s, kind, got)
   b.more(0, 0, "\nnote: The inferred {b} is {a}. The view length is {d}.")
   b.more(
     0,
     0,
-    if past == 1 then "\nhelp: Check that {c} is less than the length before use."
-        else "\nhelp: Check that {c} is at most the length before use.",
+    if past == 1 then "\nhelp: Check that {c} is less than the view length."
+        else "\nhelp: Check that {c} is at most the view length.",
   )
   if is_end { empty_part(&s, s.tree.parent(node)) } else { other_index(&s, node, extent.low.near() > 0) }
 }
@@ -127,15 +127,15 @@ export positional fn ordered(s: &Subjects.Subject, own: Core.Step, one: Proven.S
   s.tell(
     if is_open then .R011 else .R012,
     own.node,
-    if is_open then "Cannot prove that the slice starts within the view"
-        else "Cannot prove that the slice starts at or before its exclusive end",
+    if is_open then "The slice may start outside the view"
+        else "The slice may start past its exclusive end",
     Phrasing.shown(&s, .u64, one.first),
     Phrasing.shown(&s, .u64, one.second),
   )
   s.book.more(
     0,
     0,
-    "\nnote: The start is {a} and the exclusive end is {b}.\nhelp: Check the order of the bounds or handle a failed slice with `else`.",
+    "\nnote: The start is {a} and the exclusive end is {b}.\nhelp: Handle a failed slice with `else`.",
   )
   empty_part(&s, part)
 }
@@ -159,8 +159,8 @@ export positional fn same_count(s: &Subjects.Subject, own: Core.Step, one: Prove
   s.tell(
     .R011,
     node,
-    "Cannot prove that {a} has exactly {number} elements\nnote: Its inferred length is {b}.\nhelp: Pass a view of the required length.",
-    s.quoted(node, "this view"),
+    "{a} needs length {number}\nnote: Its inferred length is {b}.\nhelp: Check the length first.",
+    s.quoted(node, "This view"),
     Phrasing.shown(&s, .u64, one.first),
   )
   if one.first.low.near() > want {
@@ -182,14 +182,14 @@ export positional fn long_enough(s: &Subjects.Subject, own: Core.Step, one: Prov
     .R011,
     if s.kind(call) == .Invoke then call else node,
     if one.second.high.is_below(one.first.low) then "This view is too short for `{a}`"
-        else "Cannot prove that this view is long enough for `{a}`",
+        else "This view may be too short for `{a}`",
     word,
     Phrasing.shown(&s, .u64, one.second),
   )
   b.more(
     0,
     0,
-    "\nnote: The access needs {number} bytes. The view has {b} of them.\nhelp: Check the length or use a larger view.",
+    "\nnote: This access needs {number} bytes and the view has {b}.\nhelp: Check the length first.",
   )
   Naming.instead(
     &s,
@@ -210,7 +210,7 @@ export positional fn counts(s: &Subjects.Subject, body: &Core.Body, own: Core.St
     s.tell(
       .R008,
       own.node,
-      "Cannot prove the stack buffer fits in 1048576 bytes\nnote: There is room for at most {a} elements.\nhelp: Limit the length or use a buffer supplied by the caller.",
+      "This stack buffer may exceed 1048576 bytes\nnote: At most {a} elements fit.\nhelp: Limit the length.",
       s.kept.copy(types.count_limits(own.type, true).high.decimal(stack([u8; Edges.most_digits]))),
       "",
     )
@@ -219,7 +219,7 @@ export positional fn counts(s: &Subjects.Subject, body: &Core.Body, own: Core.St
   s.tell(
     .R011,
     own.node,
-    "Cannot prove that this view fits in memory\nnote: The inferred length is {a}. The limit is {b} elements.\nhelp: Check the length before making the view.\nplaceholder: 0",
+    "This view may be too long\nnote: Length {a} may exceed {b}.\nhelp: Check the length.\nplaceholder: 0",
     Phrasing.shown(&s, .u64, one.first),
     Phrasing.shown(&s, .u64, Bounds.only(most)),
   )
@@ -235,14 +235,14 @@ export positional fn table(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, go
     .R005,
     node,
     if got.low.near() >= count or got.high.near() < 0 then "Index {a} is outside {b}"
-        else "Cannot prove that index {a} is inside {b}",
+        else "Index {a} may be out of bounds for {b}",
     s.quoted(node, "here"),
     if s.kind(all) == .Element then s.quoted(s.first(all), "this table") else "this table",
   )
   Naming.instead(
     &s,
     node,
-    "\nnote: The inferred index is {c}. There are {number} elements.\nhelp: Use an index from zero up to but excluding {number}.\nplaceholder: 0",
+    "\nnote: The index is {c} for length {number}.\nhelp: Use an index in `0..{number}`.\nplaceholder: 0",
   )
 }
 
@@ -252,7 +252,7 @@ export positional fn missing(s: &Subjects.Subject, own: Core.Step) {
     s.tell(
       .T032,
       node,
-      "The source may have too little memory left for this\nhelp: Give it a name and say what happens then, as in `let made = room(...) else { return none }`, or open it with `if let`.\nplaceholder: {} else { return 0 }",
+      "`room` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { return 0 }",
       "",
       "",
     )
@@ -262,7 +262,7 @@ export positional fn missing(s: &Subjects.Subject, own: Core.Step) {
     s.tell(
       .T032,
       node,
-      "This value may be `none`, which has no members\nhelp: Open it first, as in `if let one = {}`, and take the member of `one`.",
+      "This value may be `none`\nhelp: Use `if let one = {}` and read the member from `one`.",
       "",
       "",
     )
@@ -271,7 +271,7 @@ export positional fn missing(s: &Subjects.Subject, own: Core.Step) {
   s.tell(
     .T032,
     node,
-    "This value may be `none`\nhelp: Give a value to use in that case.\nplaceholder: ({} else 0)",
+    "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else 0)",
     "",
     "",
   )
@@ -284,7 +284,7 @@ export positional fn relation(s: &Subjects.Subject, own: Core.Step) {
   s.tell(
     .R020,
     own.node,
-    "Cannot prove `{a}` for call {b}\nhelp: Check the required relation before making this call.\nplaceholder: ",
+    "`{a}` may fail for the call {b}\nhelp: Check the condition first.\nplaceholder: ",
     s.text(claim.said),
     s.quoted(own.node, "here"),
   )
@@ -302,7 +302,7 @@ export positional fn kept(s: &Subjects.Subject, f: Modules.Function, own: Core.S
     s.tell(
       .R021,
       own.node,
-      "The initial values of `{a}` violate `{b}`\nhelp: Give the members initial values that satisfy the relation together.\nplaceholder: 0",
+      "Initial values of `{a}` violate `{b}`\nhelp: Adjust the member defaults.\nplaceholder: 0",
       Typing.told(&s, own.type),
       s.text(fact.name),
     )
@@ -313,8 +313,8 @@ export positional fn kept(s: &Subjects.Subject, f: Modules.Function, own: Core.S
     .R021,
     own.node,
     if is_assigned
-        then "Cannot prove `{a}` of `{b}` after this assignment\nhelp: Check the relation before writing the member or replace the whole value.\nplaceholder: "
-        else "Cannot prove `{a}` for this value of `{b}`\nhelp: Check the relation before constructing the value or handle failure with `else`.\nplaceholder: 0",
+        then "This assignment may break `{a}` in `{b}`\nhelp: Check the condition first.\nplaceholder: "
+        else "`{a}` may fail for `{b}`\nhelp: Handle failure with `else`.\nplaceholder: 0",
     s.text(fact.name),
     Typing.told(&s, own.type),
   )
@@ -326,7 +326,7 @@ positional fn state_kept(s: &Subjects.Subject, f: Modules.Function, node: u32, s
   s.tell_at(
     .R021,
     if is_end then sat(s.tree.node(node).end - 1) else s.tree.node(node).first,
-    "Cannot prove `{a}` of the state {b}\nnote: The fields may be written one after the other. Here the module's other code, and the next tick, take what the state says for granted.\nhelp: Write the fields so that it holds again, or ask for it first with an `if`.\nplaceholder: ",
+    "State may violate `{a}` {b}\nnote: Other code relies on it.\nhelp: Update the fields first.\nplaceholder: ",
     says,
     if is_end then s.kept.joined(["where `", s.text(f.name), "` ends"])
         else if s.kind(node) == .Return then "at this `return`"
@@ -342,8 +342,8 @@ export positional fn trips(s: &Subjects.Subject, own: Core.Step) {
     .R009,
     node,
     if is_statement
-        then "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own, or add `bound` with a limit and an `else`.\nplaceholder: 1"
-        else "This loop may take more turns than can be counted\nhelp: Give the end of the range a smaller type or a range of its own.\nplaceholder: 1",
+        then "This loop may exceed 4294967295 iterations\nhelp: Add `bound` and `else`.\nplaceholder: 1"
+        else "This loop may exceed 4294967295 iterations\nhelp: Limit the range.\nplaceholder: 1",
     "",
     "",
   )
@@ -357,7 +357,7 @@ export positional fn lasts(s: &Subjects.Subject, body: &Core.Body, own: Core.Ste
     s.tell(
       .R015,
       node,
-      "A `wait` lasts at least one tick\nnote: The inferred range of {a} is {b}.",
+      "A `wait` must last at least one tick\nnote: The inferred range of {a} is {b}.",
       s.quoted(node, "this number"),
       Phrasing.shown(&s, kind, one.second),
     )
@@ -365,8 +365,8 @@ export positional fn lasts(s: &Subjects.Subject, body: &Core.Body, own: Core.Ste
       &s,
       node,
       if own.number != 0
-          then "\nhelp: Declare a range above zero, or wait only if the number is above zero.\nplaceholder: 1"
-          else "\nhelp: Declare a range that starts at 1, or wait only if the number is above zero.\nplaceholder: 1",
+          then "\nhelp: Check that the duration is positive before waiting.\nplaceholder: 1"
+          else "\nhelp: Check that the tick count is at least one.\nplaceholder: 1",
     )
     return
   }
@@ -375,7 +375,7 @@ export positional fn lasts(s: &Subjects.Subject, body: &Core.Body, own: Core.Ste
   s.tell(
     .R015,
     node,
-    "Cannot prove that this `wait` fits its count of ticks\nnote: It can last {a} ticks at {b} ticks per second, and a `wait` lasts `4294967295` at most.\nhelp: Declare a range for the number of seconds, up to {c}.\nplaceholder: 1",
+    "`wait` may exceed 4294967295 ticks\nnote: Up to {a} ticks at {b} Hz.\nhelp: Use at most {c} s.\nplaceholder: 1",
     Phrasing.shown(&s, .u64, Bounds.only(one.first.high)),
     Phrasing.shown(&s, .u32, Bounds.exactly(rate)),
   )

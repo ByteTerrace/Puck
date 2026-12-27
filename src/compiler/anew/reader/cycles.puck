@@ -126,7 +126,7 @@ positional fn self_change(c: &Writing.Writer, node: u32, own: Modules.Script, by
   Naming.instead(
     &c.s,
     site,
-    "\nnote: The next wait would overwrite the new state.\nhelp: Start or stop it from outside the script.\nplaceholder: ",
+    "\nnote: The next `wait` would undo the change.\nhelp: Start or stop it from another script.\nplaceholder: ",
   )
   if node != site { Naming.instead(&c.s, node, "\nplace: changes the script here") }
 }
@@ -281,7 +281,7 @@ positional fn hold(c: &Writing.Writer, cycle: u32, calls: [Call]) {
     c.s.tell(
       .E017,
       at(&c, first).node,
-      "Calls through a table count twice, and at most 65536 can be open\nhelp: State a smaller depth.",
+      "Table calls count twice toward the depth limit of 65536\nhelp: Reduce the depth.",
       "",
       "",
     )
@@ -683,8 +683,8 @@ positional fn lacks(c: &Writing.Writer, f: Modules.Function, decreases: bool) {
     .E004,
     f.node,
     if decreases
-        then "Cannot prove that a recursive call in `{a}` decreases the depth\nhelp: Pass a smaller argument on every recursive path or use a fixed depth."
-        else "Calls through `{a}` can repeat without a depth limit\nhelp: Give a depth on every cycle of calls.",
+        then "A recursive call in `{a}` may leave the depth unchanged\nhelp: Pass a smaller argument."
+        else "Calls through `{a}` can repeat without a limit\nhelp: Add `depth` to each call cycle.",
     name_of(&c, f),
     "",
   )
@@ -716,7 +716,7 @@ positional fn differ(c: &Writing.Writer, f: Modules.Function, own: Modules.Cycle
   c.s.tell(
     .E017,
     f.node,
-    "The limits on `{a}` differ from those of the other calls in its cycle\nhelp: Use the same fixed depth and bound for the calls counted together.",
+    "`{a}` has different limits from its callers\nhelp: Use the same depth and bound throughout the cycle.",
     name_of(&c, f),
     "",
   )
@@ -743,7 +743,7 @@ positional fn endless_calls(c: &Writing.Writer, f: Modules.Function) {
   c.s.tell(
     .E017,
     f.node,
-    "The depth allows more than 4294967295 calls\nnote: Each call can make several more before returning.\nhelp: Add a bound on the total number of calls.",
+    "This depth permits over 4294967295 calls\nnote: Each call can branch.\nhelp: Set a total `bound`.",
     "",
     "",
   )
@@ -755,7 +755,7 @@ positional fn makes_block(c: &Writing.Writer, node: u32, is_inside: bool) {
   c.s.tell(
     .E004,
     node,
-    "The recursive call to `{a}` would create a block on each turn\nhelp: Pass an existing block parameter or move the call outside the block.",
+    "A recursive call to `{a}` creates a new block\nhelp: Pass an existing block parameter.",
     c.s.word(node, 0),
     "",
   )
@@ -768,7 +768,7 @@ positional fn grows(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .E004,
     node,
-    "A recursive call to `{a}` changes its open type\nnote: Each call would need a new version of the function.\nhelp: Pass the open type unchanged.",
+    "Recursion changes a type in `{a}`\nnote: Each type needs new code.\nhelp: Keep the type unchanged.",
     c.s.word(node, 0),
     "",
   )

@@ -64,10 +64,10 @@ positional fn missing(s: &Subjects.Subject, node: u32) {
   let near = best.name
   let at = header(&s, node, 3)
   if near != "" {
-    s.tell_at(.N015, at, "Cannot find interface `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", asked, near)
+    s.tell_at(.N015, at, "Unknown interface `{a}`\nhelp: Did you mean `{b}`?\nsuggestion: {b}", asked, near)
     return
   }
-  let say = "Cannot find interface `{a}`\nhelp: Include the file declaring that interface on the command line."
+  let say = "Unknown interface `{a}`\nhelp: Include its source file in the command."
   s.tell_at(.N015, at, say, asked, "")
   s.book.more(s.tree.tokens.token(sat(at - 1)).start, s.tree.tokens.token(at).end, "\nplaceholder: ")
 }
@@ -101,7 +101,7 @@ export positional fn all(s: &Subjects.Subject, node: u32) {
       return
     }
     if any(for claim in f.claims.each(s.m.claims.used()) { not claim.of_result }) {
-      let say = "Function `{a}` says facts of its parameters, and interface `{b}` does not: whoever calls it by the interface proves nothing"
+      let say = "`{a}` requires conditions on its arguments that interface `{b}` does not declare"
       s.tell_at(.T025, header(&s, node, 1), say, s.text(f.name), s.text(s.m.implements))
       return
     }

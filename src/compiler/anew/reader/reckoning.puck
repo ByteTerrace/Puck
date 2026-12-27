@@ -133,8 +133,8 @@ export positional fn unknown(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .A004,
     node,
-    "Cannot evaluate {a} as a constant\nhelp: Use a compile-time value without access to runtime storage, or compute it in a function.",
-    c.s.quoted(node, "this expression"),
+    "{a} is not constant\nhelp: Compute the value in a function.",
+    c.s.quoted(node, "This expression"),
     "",
   )
   var whole = node
@@ -232,7 +232,7 @@ positional fn can_begin(c: &Writing.Writer, node: u32, inner: u32, of: u32, is_n
     c.s.tell(
       .A004,
       node,
-      "An array of views, addresses or an open type begins with nothing that is written\nhelp: Leave the value out.",
+      "This array cannot have an explicit default\nhelp: Omit the initial value.",
       "",
       "",
     )
@@ -245,7 +245,7 @@ positional fn begins_as_members_say(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .A004,
     node,
-    "An array, or a struct that has one, begins here as its members say\nhelp: Leave the value out, and give the members defaults.",
+    "Arrays use member defaults here\nhelp: Set defaults on the members.",
     "",
     "",
   )
@@ -317,7 +317,7 @@ positional fn elements(
       c.s.tell(
         .T033,
         part,
-        "The elements of this list go by numbers, and have no names\nhelp: Leave the name out, or have an enum say the length, as in `[u32; Kind]`.",
+        "This list uses numeric indices\nhelp: Omit the name or use an enum index, as in `[u32; Kind]`.",
         "",
         "",
       )
@@ -508,7 +508,7 @@ positional fn unsaid(
 ) -> bool {
   let inner = Typing.ungrouped(&c.s, node)
   if c.s.kind(inner) == .Block {
-    c.s.tell(.T022, inner, "A constant made by {a} needs a type\nhelp: Give its type after the name.", "a block", "")
+    c.s.tell(.T022, inner, "A constant made by {a} needs a type\nhelp: Write it after the name.", "a block", "")
     let end = c.s.tree.tokens.token(sat(c.s.tree.node(inner).first - 2)).end
     c.s.book.more(end, end, "\nplaceholder: : u32")
     return false
@@ -685,7 +685,7 @@ positional fn seat(c: &Writing.Writer, own: &Modules.Constant, type: u32, node: 
     c.s.tell(
       .T016,
       node,
-      "`layout` needs a seat record and a table of 32 bytes\nhelp: Choose a record whose fields can all start at zero.\nplaceholder: [for i in 0..32 { 0 }]",
+      "`layout` needs a 32-byte table\nhelp: Use a seat that allows zeros.\nplaceholder: [for i in 0..32 { 0 }]",
       "",
       "",
     )
@@ -722,7 +722,7 @@ positional fn can_hold(c: &Writing.Writer, of: u32, node: u32) -> bool {
     .T015,
     node,
     if row.traits & .in_place != .none
-        then "A constant cannot hold `{a}`, which has an array\nhelp: Give the struct a view such as `[u8]` instead. In a constant each row can fill it with a list."
+        then "`{a}` contains an array\nhelp: Use a view like `[u8]` and supply a list in each constant row."
         else "A constant cannot hold `{a}`\nhelp: Use a number, a value struct or a table.",
     Typing.told(&c.s, cell),
     "",
@@ -765,7 +765,7 @@ positional fn array(
     c.s.tell(
       .T016,
       size,
-      "A table has an element for each variant of an enum only where these are numbered from 0 on and hold nothing\nhelp: Write the number of elements.\nplaceholder: 1",
+      "Enum indices need numbers from zero and no payloads\nhelp: Specify the table length.\nplaceholder: 1",
       "",
       "",
     )
@@ -804,7 +804,7 @@ positional fn by_variants(
       continue
     }
     if (places[nth] else Spans.Span()).count != 0 {
-      c.s.tell(.N002, part, "Variant `{a}` already has an element\nhelp: Remove one of the two.", c.s.word(part, 0), "")
+      c.s.tell(.N002, part, "Variant `{a}` has two entries\nhelp: Remove one.", c.s.word(part, 0), "")
       is_right = false
     }
     let from = all.count
@@ -833,7 +833,7 @@ positional fn unnamed(c: &Writing.Writer, node: u32, by: u32) {
   c.s.tell(
     .T033,
     node,
-    "The elements of a table by `{a}` have the names of its variants\nhelp: Write each as `{b} = value`. Their order says nothing.",
+    "A table indexed by `{a}` needs variant names\nhelp: Write each element as `{b} = value`.",
     Typing.told(&c.s, by),
     c.s.text((parts[0] else Types.Part()).name),
   )
@@ -880,7 +880,7 @@ positional fn table_unsaid(
     c.s.tell(
       .S001,
       node,
-      "This table does not say what its elements are\nhelp: Write their type, as in `const all: [i32]`. An exported table and an empty one need it.\nplaceholder: const table: [i32] = [0]",
+      "This table needs an element type\nhelp: Use `const all: [i32]`.\nplaceholder: const table: [i32] = [0]",
       "",
       "",
     )

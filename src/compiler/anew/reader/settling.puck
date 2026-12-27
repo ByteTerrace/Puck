@@ -100,7 +100,7 @@ export positional fn untyped(c: &Writing.Writer, found: Writing.Found, node: u32
       c.s.tell(
         .N001,
         node,
-        "`none` needs an optional type here\nnote: `none` is valid only where an optional type `T?` is expected.\nhelp: Give the binding an optional type or use `if let` to test an optional value.\nplaceholder: 0",
+        "`none` needs a type\nnote: Only `T?` allows it.\nhelp: Declare a type like `u32?`.\nplaceholder: 0",
         "",
         "",
       )
@@ -109,7 +109,7 @@ export positional fn untyped(c: &Writing.Writer, found: Writing.Found, node: u32
       c.s.tell(
         .T037,
         if c.s.kind(at) == .Invoke then c.s.first(at) else at,
-        "This place does not say which enum `{}` belongs to\nhelp: Name the enum before the dot.",
+        "The enum type of `{}` is unknown\nhelp: Name the enum before the dot.",
         "",
         "",
       )
@@ -119,7 +119,7 @@ export positional fn untyped(c: &Writing.Writer, found: Writing.Found, node: u32
       c.s.tell(
         .T039,
         node,
-        "No lane gives this vector a type\nhelp: Give the variable a vector type.\nplaceholder: i32x{number}(0)",
+        "This vector has no lane type\nhelp: Declare a vector type.\nplaceholder: i32x{number}(0)",
         "",
         "",
       )
@@ -129,7 +129,7 @@ export positional fn untyped(c: &Writing.Writer, found: Writing.Found, node: u32
       c.s.tell(
         .T011,
         node,
-        "This list needs an element type and a place to keep the elements\nhelp: Use `stack` for a local buffer or `const` for a table.\nplaceholder: stack([u32; {number}])",
+        "This list needs storage\nhelp: Use `stack` for a local buffer.\nplaceholder: stack([u32; {number}])",
         "",
         "",
       )
@@ -186,7 +186,7 @@ export positional fn nothing_of(c: &Writing.Writer, type: u32, node: u32) -> Wri
     c.s.tell(
       .N001,
       node,
-      "`none` needs an optional type here\nnote: `none` is valid only where an optional type `T?` is expected.\nhelp: Give the binding an optional type or use `if let` to test an optional value.\nplaceholder: 0",
+      "`none` needs a type\nnote: Only `T?` allows it.\nhelp: Declare a type like `u32?`.\nplaceholder: 0",
       "",
       "",
     )
@@ -233,7 +233,7 @@ export positional fn unwritable(c: &Writing.Writer, of: u32, node: u32) -> u32 {
   c.s.tell(
     .N011,
     node,
-    "Cannot pass read-only view as writable\nhelp: Pass writable storage or change the parameter to read-only if the function only reads it.\nplaceholder: stack([{a}; {number}])",
+    "This parameter needs a writable view\nhelp: Pass a writable buffer.\nplaceholder: stack([{a}; {number}])",
     Typing.told(&c.s, of),
     "",
   )
@@ -304,7 +304,7 @@ export positional fn place_in(c: &Writing.Writer, found: Writing.Found, type: u3
     c.s.tell(
       .T001,
       node,
-      "This argument needs `{a}`, but `{}` gives `{b}`",
+      "This argument needs `{a}`, but `{}` has type `{b}`",
       Typing.told(&c.s, type),
       Typing.told(&c.s, found.type),
     )
@@ -325,7 +325,7 @@ export positional fn place_in(c: &Writing.Writer, found: Writing.Found, type: u3
     c.s.tell(
       .N011,
       node,
-      "Cannot change `{a}`, which is only read here\nhelp: Pass writable storage.\nplaceholder: {a}",
+      "`{a}` is read-only\nhelp: Pass writable storage.\nplaceholder: {a}",
       c.s.tree.text_of(node),
       "",
     )
@@ -346,7 +346,7 @@ export positional fn is_packed(c: &Writing.Writer, type: u32, node: u32) -> bool
   c.s.tell(
     .T049,
     node,
-    "This optional value hangs on a type or a number left open\nhelp: Give that before reading the value, or keep the payload and a `bool` separately.\nplaceholder: u32",
+    "This optional value depends on an open parameter\nhelp: Specify the type or number first.\nplaceholder: u32",
     "",
     "",
   )
@@ -359,7 +359,7 @@ export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -
     c.s.tell(
       .T011,
       node,
-      "This struct needs a place to be built in\nhelp: Assign it directly to its destination.",
+      "This struct needs storage\nhelp: Assign it directly to its destination.",
       "",
       "",
     )
@@ -369,13 +369,13 @@ export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -
   if is_packed(&c, found.type, node) { return c.broken() }
   if found.written != 0 and found.written != sat(c.draft.writes + 1) and c.draft.maker(found.value).op != .table {
     // Whoever works out several parts one after the other reads each in its turn.
-    c.s.stop(node, "a place is read behind a step that can have written it, and stands in front of that in the source")
+    c.s.stop(node, "A read moved past a possible write to the same location")
   }
   if c.s.row(found.type).is.marks & .asks != .none {
     c.s.tell(
       .T011,
       node,
-      "A question stays with its input\nhelp: Read its answer or ask it directly.\nplaceholder: 0",
+      "A question belongs to its input\nhelp: Ask it directly or read the answer.\nplaceholder: 0",
       "",
       "",
     )
@@ -385,7 +385,7 @@ export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -
     c.s.tell(
       .T011,
       node,
-      "A script has no value of its own\nhelp: Ask whether the script is running.\nplaceholder: {}.running",
+      "A script has no value of its own\nhelp: Check its `running` member.\nplaceholder: {}.running",
       "",
       "",
     )
@@ -399,7 +399,7 @@ export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -
       c.s.tell(
         .T048,
         node,
-        "A value that contains a population is not copied whole\nhelp: Work with its members where they are stored.",
+        "A value containing a population cannot be copied\nhelp: Access the members in place.",
         "",
         "",
       )
@@ -408,7 +408,7 @@ export positional fn load(c: &Writing.Writer, found: Writing.Found, node: u32) -
     c.s.tell(
       .T011,
       node,
-      "A value of `{a}` stays in memory\nhelp: Refer to its place or read a member.",
+      "A value of type `{a}` cannot be copied\nhelp: Take a reference or read a member.",
       Typing.told(&c.s, found.type),
       "",
     )
@@ -548,7 +548,7 @@ export positional fn named_value(c: &Writing.Writer, found: Writing.Found, node:
       c.s.tell(
         .T039,
         node,
-        "This decimal needs a type\nhelp: Say it here or where the value goes.\nplaceholder: fixed64({})",
+        "This decimal needs a type\nhelp: Declare the result type.\nplaceholder: fixed64({})",
         "",
         "",
       )
@@ -665,7 +665,7 @@ export positional fn can_still(c: &Writing.Writer, found: Writing.Found) -> bool
   c.s.tell(
     .T039,
     found.node,
-    "Nothing says the type of this before what stands behind it runs, which can write what this reads\nhelp: Give it a name and a type on a line before.\nplaceholder: 0",
+    "A later expression may change this value before use\nhelp: Bind it with a typed `let` first.\nplaceholder: 0",
     "",
     "",
   )

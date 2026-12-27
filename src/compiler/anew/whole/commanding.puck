@@ -25,7 +25,7 @@ entry(start: ptr) -> u32 {
 fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) {
-    Shell.say("puckc: the system gives no memory\n")
+    Shell.say("puckc: out of memory at startup\n")
     return 1
   }
   let all = m.arguments() else { return 2 }
@@ -41,8 +41,8 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "compose" { return Assembling.compose(&m, rest) }
   if word == "run" { return Performing.run(&m, rest) }
   if word == "states" { return Witnessing.states(&m, rest) }
-  Shell.warn("puckc: the new compiler has no command `")
+  Shell.warn("puckc: unknown command `")
   Shell.warn(word)
-  Shell.warn("` yet\n")
+  Shell.warn("`. Use `check`, `link`, `compose`, `run` or `states`\n")
   return 2
 }

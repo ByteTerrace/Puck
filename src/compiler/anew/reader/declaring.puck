@@ -83,7 +83,7 @@ positional fn record(
     c.s.tell_at(
       .T010,
       sat(c.s.tree.node(node).first + (if own.is_exported then 1 else 0)),
-      "`{a}` can be made with one value\nnote: `{a}(p)` reads a `{a}` at the address `p`.\nhelp: Leave out `positional` and name the members when you make a value.\nplaceholder: ",
+      "`{a}` is ambiguous\nnote: `{a}(p)` reads `{a}` at `p`.\nhelp: Remove `positional`.\nplaceholder: ",
       c.s.text(own.name),
       "",
     )
@@ -97,7 +97,7 @@ positional fn record(
     c.s.tell(
       .T040,
       c.s.child(node, .Where),
-      "No member of this struct uses the parameter\nhelp: Use it in a member type or remove the clause.\nplaceholder: ",
+      "No member uses this parameter\nhelp: Use it in a member type or remove it.\nplaceholder: ",
       "",
       "",
     )
@@ -205,7 +205,7 @@ positional fn member(
     c.s.tell(
       .T048,
       c.s.part(c.s.first(node), 0),
-      "A struct with a population whose members have scripts cannot be a member of a population\nnote: The scripts of a population are found in the state and in its structs, not in the members of another one.\nhelp: Keep that population in a field of `state`, or in a struct that lies in the state.\nplaceholder: u32",
+      "Scripts cannot run in a nested population\nnote: They need state.\nhelp: Move it to `state`.\nplaceholder: u32",
       "",
       "",
     )
@@ -224,7 +224,7 @@ positional fn member(
     c.s.tell(
       .A004,
       value,
-      "An array, or a struct that has one, begins here as its members say\nhelp: Leave the value out, and give the members defaults.",
+      "Arrays use member defaults here\nhelp: Set defaults on the members.",
       "",
       "",
     )
@@ -236,7 +236,7 @@ positional fn member(
     c.s.tell(
       .T045,
       value,
-      "A member that is a function has no default\nhelp: Name the function where the constant is made.\nplaceholder: ",
+      "Function members have no default\nhelp: Name the function in the constant.\nplaceholder: ",
       "",
       "",
     )
@@ -258,7 +258,7 @@ positional fn member(
       c.s.tell(
         .A004,
         value,
-        "A view must begin with nothing to show, but {a} needs storage\nhelp: Supply `{b}` when you make the struct.",
+        "A view must start empty, but {a} needs storage\nhelp: Supply `{b}` when constructing the struct.",
         c.s.quoted(value, "this default"),
         c.s.text(own.name),
       )
@@ -293,7 +293,7 @@ positional fn begins_by(c: &Writing.Writer, value: u32, own: Types.Part, open: u
     c.s.tell(
       .R015,
       value,
-      "This member may begin outside of its range for some of the numbers that the declaration allows\nhelp: Let it begin as an end of its range, as in `left: u32 in 0..=N = N`.",
+      "This default may fall outside the member range\nhelp: Use a bound, as in `left: u32 in 0..=N = N`.",
       "",
       "",
     )
@@ -347,7 +347,7 @@ positional fn state(
     c.s.tell(
       .T047,
       fact,
-      "The state of a `raw` module can say nothing of its fields\nnote: Other code may write its memory beside the module's own.\nhelp: Ask for it where the fields are read.\nplaceholder: ",
+      "`raw` state cannot promise this\nnote: Other code can write it.\nhelp: Check before use.\nplaceholder: ",
       "",
       "",
     )
@@ -365,7 +365,7 @@ positional fn field(c: &Writing.Writer, node: u32, own: Types.Part) {
     c.s.tell_at(
       .F003,
       c.s.tree.node(node).first,
-      "State field name exceeds 64 characters\nnote: A field's name is its persistent identity.\nhelp: Shorten the field name to at most 64 characters.",
+      "This field name exceeds 64 characters\nnote: Saves use the name.\nhelp: Shorten it.",
       "",
       "",
     )
@@ -374,7 +374,7 @@ positional fn field(c: &Writing.Writer, node: u32, own: Types.Part) {
     c.s.tell(
       .E001,
       node,
-      "State field `{a}` cannot have type {b}\nnote: State must agree on every machine. It cannot hold floats, addresses or views.\nhelp: Store fixed-point numbers or indices instead.",
+      "State field `{a}` cannot hold {b}\nnote: Floats vary by machine.\nhelp: Use fixed-point numbers.",
       name,
       c.s.quoted(c.s.first(node), "this type"),
     )
@@ -385,7 +385,7 @@ positional fn field(c: &Writing.Writer, node: u32, own: Types.Part) {
     c.s.tell(
       .T008,
       node,
-      "A state cannot keep `{a}` because it contains an address or a view\nhelp: Store the data itself, using whole or fixed-point numbers.\nplaceholder: {b}: u32 = 0",
+      "State cannot hold the view or address in `{a}`\nhelp: Store the data itself.\nplaceholder: {b}: u32 = 0",
       c.s.tree.text_of(c.s.first(node)),
       name,
     )
@@ -404,7 +404,7 @@ positional fn field(c: &Writing.Writer, node: u32, own: Types.Part) {
     c.s.tell(
       .A003,
       node,
-      "Array `{a}` cannot start with the defaults of {b}\nhelp: Give the elements valid initial values or choose a type that can start at zero.",
+      "Array `{a}` lacks defaults for {b}\nhelp: Supply initial values for the elements.",
       name,
       c.s.quoted(of, "its elements"),
     )
@@ -458,7 +458,7 @@ positional fn choice(
         c.s.tell(
           .T027,
           first,
-          "A variant number needs an integer type of at most 64 bits without a range\nplaceholder: u32",
+          "Variant numbers need an integer type of at most 64 bits with no declared range\nplaceholder: u32",
           "",
           "",
         )
@@ -495,7 +495,7 @@ positional fn choice(
     c.s.tell(
       .T010,
       node,
-      "An enum without numbers has at most 256 variants\nhelp: Give it an integer type and each variant a number.",
+      "This enum exceeds 256 variants\nhelp: Specify an integer type and number each variant.",
       "",
       "",
     )
@@ -519,7 +519,7 @@ positional fn retired_variant(c: &Writing.Writer, node: u32) {
   c.s.tell(
     .F002,
     node,
-    "Retired enum variant `{a}` must map to an active variant\nhelp: Remove `retired {a}` and add `from {a}` on the replacement variant.\nplaceholder: ",
+    "`{a}` needs a replacement\nhelp: Change `retired {a}` to `from {a}` on its successor.\nplaceholder: ",
     c.s.word(node, 1),
     "",
   )
@@ -579,7 +579,7 @@ positional fn holding(
     c.s.tell(
       .T028,
       node,
-      "This enum has no type for explicit variant numbers\nhelp: Remove the number or give the enum an integer type.",
+      "This enum needs a type for variant numbers\nhelp: Give the enum an integer type.",
       "",
       "",
     )
@@ -615,12 +615,12 @@ positional fn unheld(c: &Writing.Writer, node: u32, of: u32) {
   c.s.tell(
     .T026,
     node,
-    "{a} cannot be in an enum\nhelp: {b}\nplaceholder: u32",
+    "{a} cannot be an enum payload\nhelp: {b}\nplaceholder: u32",
     what,
-    if row.traits & .holds_view != .none then "Hold what finds the elements, such as an index."
-        else if row.traits & .addressed != .none then "Hold an index, or a `u64` in a raw module."
+    if row.traits & .holds_view != .none then "Store an index into the data."
+        else if row.traits & .addressed != .none then "Store an index or, in a raw module, a `u64`."
         else if row.traits & .floating != .none then "Use `fixed64`."
-        else "Hold an index to where the value lies.",
+        else "Store an index into the data.",
   )
 }
 
@@ -644,7 +644,7 @@ positional fn is_twice(
       .N002,
       token,
       if same_name then "Duplicate variant `{a}` in `{b}`\nhelp: Rename one of the `{a}` variants."
-          else "Duplicate value on variant `{a}` in `{b}`\nhelp: Give each variant its own value.",
+          else "Variant `{a}` in `{b}` reuses a value\nhelp: Give each variant a distinct value.",
       c.s.text(one.name),
       c.s.tree.declared(node),
     )

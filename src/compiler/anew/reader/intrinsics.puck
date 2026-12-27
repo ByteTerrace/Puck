@@ -112,7 +112,7 @@ export positional fn source_of(c: &Writing.Writer, around: u32, node: u32, has_i
     c.s.tell(
       .E005,
       around,
-      "Cannot draw a random number here\nhelp: Draw it in `begin`, `tick` or a script and pass it as an argument.\nplaceholder: 0u32",
+      "Random draws need a tick\nhelp: Draw in `begin`, `tick` or a script and pass the result.\nplaceholder: 0u32",
       "",
       "",
     )
@@ -145,7 +145,7 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
     c.s.tell(
       .T026,
       node,
-      "Only a test can make a state of its own\nhelp: Keep what you want to try in fields or in a struct.\nplaceholder: 0",
+      "Only tests can create state\nhelp: Use a struct for local data.\nplaceholder: 0",
       "",
       "",
     )
@@ -164,7 +164,7 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
     c.s.tell(
       .X005,
       node,
-      "This state begins without `begin`\nnote: `begin` reads `{a}`, the state of another module.\nhelp: Make that state with `stack` too, and call `begin` with both.",
+      "This state skips `begin`\nnote: `begin` reads `{a}`.\nhelp: Create both states and call `begin` with both.",
       c.s.text(owner),
       "",
     )
@@ -475,7 +475,7 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
       node,
       if c.s.kind(inner) == .Binary and c.s.own(inner) == "/"
           then "Division cannot saturate\nhelp: Remove `sat` from this division."
-          else "`sat` goes around one operation that can leave its type\nhelp: Put it around the sum, the product or the conversion itself.\nplaceholder: 0",
+          else "`sat` needs one operation that can overflow\nhelp: Apply it to that operation.\nplaceholder: 0",
       "",
       "",
     )
@@ -693,8 +693,8 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
     c.s.tell(
       .A004,
       node,
-      "Cannot evaluate {a} as a constant\nhelp: Use a compile-time value without access to runtime storage, or compute it in a function.\nplaceholder: 0",
-      c.s.quoted(node, "this expression"),
+      "{a} is not constant\nhelp: Compute the value in a function.\nplaceholder: 0",
+      c.s.quoted(node, "This expression"),
       "",
     )
     is_all(&state, c.broken())
@@ -712,7 +712,7 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
       c.s.tell(
         .T011,
         node,
-        "An empty list gives `stack` no element type\nhelp: Write the element type and length.\nplaceholder: [u8; 1]",
+        "An empty list leaves the element type unknown\nhelp: Give `stack` the type and length.\nplaceholder: [u8; 1]",
         "",
         "",
       )
@@ -959,7 +959,7 @@ positional fn ends_grant(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     c.s.tell(
       .T032,
       node,
-      "The source may have too little memory left for this\nhelp: Give it a name and say what happens then, as in `let made = room(...) else { return none }`, or open it with `if let`.\nplaceholder: {} else { return 0 }",
+      "`room` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { return 0 }",
       "",
       "",
     )
@@ -1111,8 +1111,8 @@ positional fn shares_words(c: &Writing.Writer, source: u32, says_index: bool, no
     .E005,
     node,
     if says_index
-        then "A script of `{a}` draws with `random_at`\nnote: The scripts of two `{a}` would take the same word at the same index.\nhelp: Write `next_random`, which gives each its own words."
-        else "Script `{b}` runs for {number} structs, too many for `next_random`\nnote: Each of them has 65536 draws of its own in a tick, and a source has 2^32.\nhelp: Draw in `tick`, and pass the word to the script.",
+        then "`{a}` uses `random_at`\nnote: Two `{a}` scripts can share an index.\nhelp: Use `next_random`."
+        else "`{b}` runs on {number} structs\nnote: `next_random` allows 65536.\nhelp: Draw in `tick`.",
     c.s.text(own.of),
     c.s.text(own.name),
   )
@@ -1140,7 +1140,7 @@ positional fn drawn(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   } else {
     at = Chances.next(&c, source, node)
     if at == nowhere {
-      c.s.stop(node, "a draw that nobody counts")
+      c.s.stop(node, "Missing index for this random draw")
       return c.broken()
     }
   }
@@ -1174,7 +1174,7 @@ positional fn secretly(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
       c.s.tell(
         .SEC08,
         one,
-        "`erase` takes a view that can be written, of whole numbers or of structs of them\nhelp: Hand it the buffer or the part of it that is to be zeros, as in `erase(key)` or `erase(&block[0..16])`.",
+        "`erase` needs a writable view of integers or structs of integers\nhelp: Pass the buffer or a slice.",
         "",
         "",
       )
@@ -1207,7 +1207,7 @@ positional fn packed(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     c.s.tell(
       .T018,
       node,
-      "`pack` needs two views of 8, 16, 32 or 64 whole numbers of one type without a range\nhelp: Say the length in the type, `[u8; 32]`, or take a part of one, `text[at..][0..32]`.\nplaceholder: 0",
+      "`pack` needs matching integers without a range\nhelp: Use views of length 8, 16, 32 or 64.\nplaceholder: 0",
       "",
       "",
     )
@@ -1493,7 +1493,7 @@ export positional fn on_people(
     c.s.tell(
       .T001,
       one,
-      "`add` needs `{a}` here\nhelp: Give a member of this population's type.",
+      "`add` needs `{a}` here\nhelp: Pass a value of the population's member type.",
       Typing.told(&c.s, of),
       "",
     )
