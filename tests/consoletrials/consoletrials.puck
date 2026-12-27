@@ -281,6 +281,11 @@ positional fn counted(m: &Shell.Shell, b: &Bench, name: [u8], ticks: [u8], out: 
 positional fn try_rows(m: &Shell.Shell, b: &Bench) {
   let guests = counted(&m, &b, "guests", "3000", "guests", "--fresh\0")
   expect(&m, &b, "rows: a guest waits at two functions of a house", has(guests, "Street.done = 12"), guests)
+  let whole = behind(counted(&m, &b, "rooms", "1000", "rooms", "--fresh\0"), "bank tick 1000, state ")
+  let _ = counted(&m, &b, "rooms", "500", "rooms-in-two", "--fresh\0")
+  let halves = behind(counted(&m, &b, "rooms", "500", "rooms-in-two", ""), "bank tick 1000, state ")
+  let said = m.room.joined([whole, " ", halves])
+  expect(&m, &b, "rows: the same whether a room is put away or rests", whole != "" and whole == halves, said)
 }
 
 // Two sessions, each with a world of its own.
