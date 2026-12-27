@@ -184,7 +184,8 @@ export struct Knowledge {
   ways: Lists.List(Way)
   takens: Lists.List(Taken)
   trusted: Lists.List(Trusted)
-  rests: Lists.List(u32)    // The values that remainders gave.
+  rests: Lists.List(u32)    // The values that remainders gave,
+  shares: Lists.List(u32)   // and those that quotients did.
   facts: Lists.List(Kept)
   terms: Lists.List(Relations.Term)
   ranges: Lists.List(Narrowed)
@@ -262,6 +263,7 @@ export positional fn walk(
   k.takens = Lists.List(memory = [])
   k.trusted = Lists.List(memory = [])
   k.rests = Lists.List(memory = [])
+  k.shares = Lists.List(memory = [])
   k.facts = Lists.List(memory = [])
   k.terms = Lists.List(memory = [])
   k.ranges = Lists.List(memory = [])
@@ -696,7 +698,8 @@ positional fn nearer(k: &Knowledge, v: u32) {
 positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.Range {
   // What is no sum any more needs to know its operands by themselves.
   match own.op {
-    multiply, divide, remainder, shift_right, bits_and, bits_or, bits_xor, absolute, wrap, saturate, whole_root {
+    multiply, divide, remainder, shift_right, bits_and, bits_or, bits_xor, absolute, wrap, saturate, whole_root,
+        deposit, gather {
       nearer(&k, a)
       nearer(&k, b)
     }
@@ -798,12 +801,34 @@ positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
       return if kind_of(&k, own.type) == .unit64 then near else Bounds.saturate(near, limits)
     }
     amount { return k.limits(own.type) }
+    deposit { return deposited(x, y) }
+    gather { return gathered(x, y) }
     // As many as it chooses, of a block of so many.
     pack { return Bounds.between(0, own.number) }
     // No type takes more than what a view can show.
     bytes_of { return Bounds.between(0, greatest(u32)) }
     else { return Bounds.any }
   }
+}
+
+// Between which numbers the low bits of a number of [x] lie at the set bits of one of [mask]: these are some of its bits,
+// and of a mask that is known only as many as the number has.
+positional fn deposited(x: Bounds.Range, mask: Bounds.Range) -> Bounds.Range {
+  let bits: u64 = clamp(mask.high.near(), 0, greatest(u64))
+  if not mask.is_one() { return Bounds.between(0, bits) }
+  return Bounds.between(0, deposit(low_ones(64 - lzcnt(u64(clamp(x.high.near(), 0, greatest(u64))))), bits))
+}
+
+// The same for the bits of a number of [x] at the set bits of the mask, one next to the other from the lowest place on.
+// None of them goes up.
+positional fn gathered(x: Bounds.Range, mask: Bounds.Range) -> Bounds.Range {
+  let bits: u64 = clamp(mask.high.near(), 0, greatest(u64))
+  let count = if mask.is_one() then popcount(bits) else 64 - lzcnt(bits)
+  return Bounds.between(0, min(u64(clamp(x.high.near(), 0, greatest(u64))), low_ones(count)))
+}
+
+positional fn low_ones(count: u64 in 0..=64) -> u64 {
+  return if count == 0 then 0 else greatest(u64) >> (64 - count)
 }
 
 // How many bits of a number of [x], which has [width], the step [op] counts.
@@ -918,18 +943,21 @@ positional fn quotients(x: Bounds.Range, y: Bounds.Range, p: Edges.End, q: Edges
 // Whether the value [v] is proved to lie in [to].
 positional fn fits(k: &Knowledge, v: u32, to: Bounds.Range) -> bool {
   if to.is_empty() { return k.r.is_idle }
-  if range_of(&k, v).within(to) { return true }
-  let low = Relations.counted(to.low) else { return false }
-  let high = Relations.counted(to.high) else { return false }
+  let x = range_of(&k, v)
+  return (x.high.is_within(to.high) or is_within(&k, v, 1, to.high))
+      and (to.low.is_within(x.low) or is_within(&k, v, -1, to.low.turned()))
+}
+
+// Whether so many [times] the value [v] is proved to be no more than [end], which can be further off than a sum counts.
+positional fn is_within(k: &Knowledge, v: u32, times: i256, end: Edges.End) -> bool {
   let s = stack(Relations.Sum)
   Relations.clear(&s)
-  k.r.add(&s, v, 0, 1)
-  s.more(opposite(high))
-  if s.is_far or not k.r.proves(&s) { return false }
-  Relations.clear(&s)
-  k.r.add(&s, v, 0, -1)
-  s.more(low)
-  return not s.is_far and k.r.proves(&s)
+  k.r.add(&s, v, 0, times)
+  if let near = Relations.counted(end) {
+    s.more(opposite(near))
+    return not s.is_far and k.r.proves(&s)
+  }
+  return not s.is_far and k.r.most_of(&s).is_within(end)
 }
 
 // Whether a comparison holds, if that is known here.
@@ -1023,18 +1051,9 @@ positional fn knows(k: &Knowledge, own: Core.Step, v: u32, a: u32, b: u32) {
       k.r.learn(&s)
     }
     divide, shift_right {
-      if own.op == .divide and x.high.near() <= 0 and y.low.near() >= 1 {
-        // a = v * b + r with none of them above zero, so v is no less than a - r.
-        for r in k.rests.used() {
-          let rest = k.body.maker(r)
-          if k.body.read(rest, 0) != a or k.body.read(rest, 1) != b { continue }
-          let s = stack(Relations.Sum)
-          Relations.clear(&s)
-          k.r.add(&s, a, 0, 1)
-          k.r.add(&s, r, 0, -1)
-          k.r.add(&s, v, 0, -1)
-          k.r.learn(&s)
-        }
+      if own.op == .divide {
+        if k.shares.count < 16 and not any(for had in k.shares.used() { had == v }) { k.room.push(&k.shares, v) }
+        if x.high.near() <= 0 { for r in k.rests.used() { shares(&k, r, v) } }
       }
       if not is_positive { return }
       let by = if own.op == .divide then y else powers(y)
@@ -1057,9 +1076,19 @@ positional fn knows(k: &Knowledge, own: Core.Step, v: u32, a: u32, b: u32) {
     }
     remainder {
       if k.rests.count < 16 and not any(for had in k.rests.used() { had == v }) { k.room.push(&k.rests, v) }
-      if not is_positive { return }
-      k.r.learn_less(v, 0, a)
-      if y.low.near() > 0 { k.r.learn_less(v, 1, b) }
+      if y.low.near() > 0 {
+        // It is nearer to zero than what divides, on both sides of that.
+        k.r.learn_less(v, 1, b)
+        if not is_positive {
+          let s = stack(Relations.Sum)
+          Relations.clear(&s)
+          k.r.add(&s, v, 0, -1)
+          k.r.add(&s, b, 0, -1)
+          s.more(1)
+          k.r.learn(&s)
+        }
+      }
+      if is_positive { k.r.learn_less(v, 0, a) }
     }
     bits_and {
       if is_positive { k.r.learn_less(v, 0, a) }
@@ -1085,6 +1114,22 @@ positional fn knows(k: &Knowledge, own: Core.Step, v: u32, a: u32, b: u32) {
     }
     else { }
   }
+}
+
+// Learns of the quotient [q] and the remainder [r] of the same two numbers, a = q * b + r with none of a, q and r above
+// zero, that q is no less than a - r.
+positional fn shares(k: &Knowledge, r: u32, q: u32) {
+  let rest = k.body.maker(r)
+  let share = k.body.maker(q)
+  let a = k.body.read(rest, 0)
+  let b = k.body.read(rest, 1)
+  if k.body.read(share, 0) != a or k.body.read(share, 1) != b or range_of(&k, b).low.near() < 1 { return }
+  let s = stack(Relations.Sum)
+  Relations.clear(&s)
+  k.r.add(&s, a, 0, 1)
+  k.r.add(&s, r, 0, -1)
+  k.r.add(&s, q, 0, -1)
+  k.r.learn(&s)
 }
 
 // Learns that [a] is at most [b], or each lane of it.
@@ -1549,16 +1594,14 @@ positional fn known_as(k: &Knowledge, v: u32, is_so: bool) depth 64 bound greate
 // Learns what the comparison [op] of two numbers says.
 positional fn relates(k: &Knowledge, op: Core.Op, a: u32, b: u32) {
   if not is_number(&k, k.body.value(a).type) and k.row(k.body.value(a).type).is.form != .open { return }
-  let is_long = range_of(&k, a).low.held() == none
-      or range_of(&k, b).high.held() == none
-      or range_of(&k, a).high.held() == none
-  if is_long or unit_of(&k, a) != unit_of(&k, b) {
+  let x = range_of(&k, a)
+  let y = range_of(&k, b)
+  let is_past = x.low.is_far() or x.high.is_far() or y.low.is_far() or y.high.is_far()
+  if is_past or unit_of(&k, a) != unit_of(&k, b) {
     scaled(&k, op, a, b)
     return
   }
   // What a comparison says of a sum its own range keeps too.
-  let x = range_of(&k, a)
-  let y = range_of(&k, b)
   if op == .less or op == .at_most or op == .equal {
     let gap: i256 = if op == .less then 1 else 0
     k.r.narrow(a, Bounds.up_to(y.high.more(-gap)))
@@ -1571,7 +1614,10 @@ positional fn relates(k: &Knowledge, op: Core.Op, a: u32, b: u32) {
   }
   // What is left of a quotient has the sign of what was divided, and is no further from zero.
   let maker = k.body.maker(a)
-  if maker.op == .remainder and k.r.range(a).high.near() < 0 { k.r.learn_less(k.body.read(maker, 0), 0, a) }
+  if maker.op == .remainder and k.r.range(a).high.near() < 0 {
+    k.r.learn_less(k.body.read(maker, 0), 0, a)
+    for q in k.shares.used() { shares(&k, a, q) }
+  }
   match op {
     less { k.r.learn_less(a, 1, b) }
     at_most { k.r.learn_less(a, 0, b) }
@@ -3125,7 +3171,8 @@ positional fn past(k: &Knowledge, v: u32, type: u32, is_high: bool, s: &Relation
   }
   let end = Relations.counted(if is_high then limits.high else limits.low) else {
     let x = range_there(&k, v)
-    let is_so = if is_high then x.high.is_within(limits.high) else limits.low.is_within(x.low)
+    let is_so = if is_high then x.high.is_within(limits.high) or k.r.most_of(&s).is_within(limits.high)
+        else limits.low.is_within(x.low) or k.r.most_of(&s).is_within(limits.low.turned())
     Relations.clear(&s)
     s.more(if is_so then 0 else 1)
     return false

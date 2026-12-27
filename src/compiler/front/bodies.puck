@@ -4436,7 +4436,7 @@ positional fn call_made(
     if own.is == .broken or (is_said and one.value == nowhere) { is_right = false }
   }
   // Numbers alone do not say which version it is where the place around does.
-  if is_right and want == 0 and Calling.hangs(&c, at, taken) { return waiting(&c, node) }
+  if is_right and want == 0 and not decides and Calling.hangs(&c, at, taken) { return waiting(&c, node) }
   // Which version of it that is, and which types it leaves open are given.
   var of = at
   var given: u32 = 0

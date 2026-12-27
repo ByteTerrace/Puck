@@ -140,6 +140,7 @@ export struct Home { value: u32 = nowhere row: u32 = nowhere }
 export struct Test {
   sort: Modules.Trial = .none
   node: u32 = nowhere
+  of: u32 = nowhere         /// The function that it is about, or the version of one.
   line: u32 = nowhere       /// The one line that it is for, if it is for one.
   report: u32 = nowhere     /// The address of its report, as a value.
   names: u32 in 0..=7 = 0   /// How many names are written into that.

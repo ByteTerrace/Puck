@@ -627,13 +627,21 @@ positional fn versions_of(c: &Checking.Checking, at: u32) -> [u32] {
   return all.used()
 }
 
-/// Whether the type of the parameter [nth] says which version of [f] is meant.
+/// Whether the parameter [nth] is not of one type in all versions of [f].
 export positional fn differs(c: &Checking.Checking, f: Modules.Function, nth: u64) -> bool {
+  return apart(&c, f, nth, 3)
+}
+
+// Whether what is handed over for the parameter [nth] says which version of [f] is meant. How far a number goes there
+// does not, as in `count: u32 in 0..=bits(T)`.
+positional fn decides(c: &Checking.Checking, f: Modules.Function, nth: u64) -> bool { return apart(&c, f, nth, 0) }
+
+positional fn apart(c: &Checking.Checking, f: Modules.Function, nth: u64, sure: u8) -> bool {
   var type: u32 = 0
   var at = f.first
   while at != nowhere bound 64 {
     let own = c.m.functions.get(at) else { return false }
-    let same = c.row(c.param_of(own, nth).type).same
+    let same = c.row(Opens.bare(&c.desk, c.param_of(own, nth).type, sure)).same
     if type != 0 and same != type { return true }
     type = same
     at = own.next
@@ -814,6 +822,9 @@ export positional fn version(c: &Checking.Checking, node: u32, at: u32, taken: [
     return first
   }
   if not is_one(left.all) {
+    // A test speaks of the version that it is for.
+    let tested = first_position(for one in all where c.is_test and one == c.test.of) else nowhere
+    if tested < 64 and (left.all >> tested) & 1 != 0 { return c.test.of }
     unsettled(&c, node, at, first, left, taken)
     return nowhere
   }
@@ -1539,7 +1550,7 @@ export positional fn is_said_by_place(c: &Checking.Checking, at: u32, taken: [Ch
   }
   if f.first != nowhere {
     // Of no parameter the type says which version it is.
-    return not any(for k in 0..length(types) { differs(&c, f, k) })
+    return not any(for k in 0..length(types) { decides(&c, f, k) })
   }
   let t = stack(Opens.Taking)
   t.begin(&c.desk, length(c.types_in(f.opens)))
@@ -1568,7 +1579,7 @@ positional fn hangs_by_look(c: &Checking.Checking, node: u32) -> bool {
   }
   let f = c.m.functions.get(at) else { return false }
   if f.gives == 0 { return false }
-  if f.first != nowhere { return not any(for k in 0..f.params.count { differs(&c, f, k) }) }
+  if f.first != nowhere { return not any(for k in 0..f.params.count { decides(&c, f, k) }) }
   for nth in 0..length(c.types_in(f.opens)) {
     let is_named = any(for k in 0..f.params.count { any_open(&c, c.param_of(f, k).type, nth) })
     if any_open(&c, f.gives, nth) and not is_named { return true }

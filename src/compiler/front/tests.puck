@@ -154,7 +154,7 @@ positional fn made(c: &Checking.Checking, own: &Owner, node: u32, sort: Modules.
   row.params = Spans.since(at = from, end = c.m.params.count)
   row.gives = c.plain(.u32)
   if let kept = &c.m.functions.used()[at] { kept = row }
-  if is_right { body(&c, own, at, row, sort, f) }
+  if is_right { body(&c, own, at, row, sort, of) }
   if sort == .property { own.property = nth }
 }
 
@@ -175,14 +175,8 @@ positional fn names(c: &Checking.Checking, f: Modules.Function) {
   }
 }
 
-positional fn body(
-  c: &Checking.Checking,
-  own: Owner,
-  at: u32,
-  row: Modules.Function,
-  sort: Modules.Trial,
-  f: Modules.Function,
-) {
+positional fn body(c: &Checking.Checking, own: Owner, at: u32, row: Modules.Function, sort: Modules.Trial, of: u32) {
+  let f = c.m.functions.get(of) else Modules.Function()
   Starting.begin(&c, at, row)
   Opening.end(&c)
   names(&c, f)
@@ -196,6 +190,7 @@ positional fn body(
   c.test = Checking.Test(
     sort = sort,
     node = row.node,
+    of = of,
     report = report,
     last = if sort == .workload and count > 0 then c.part(block, count - 1) else nowhere,
   )
