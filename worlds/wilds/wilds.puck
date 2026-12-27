@@ -405,7 +405,8 @@ positional fn judge(own: &State) {
   for i in 0..most_clouds { wrap(loads += own.clouds[i].load) }
   note(&own, .water, 0, own.all_water, wrap(Rivers.whole_water(own.water) + loads))
   note(&own, .soil, 0, own.all_soil, wrap(Rivers.whole_ground(own.ground) + own.sack))
-  own.row = i32(wrap(own.steps * 37) & last)
+  // Count checks, since a tick can advance by a whole multiple of the number of rows.
+  own.row = (own.row + 37) & last
   if let it = Rivers.differs(
     y = own.row,
     ground = own.ground,
@@ -422,6 +423,17 @@ positional fn judge(own: &State) {
       if is_water then it.made.water else it.made.ground,
     )
   }
+}
+
+example {
+  let own = stack(State)
+  own.steps = most_steps
+  judge(&own)
+  own.steps = most_steps * 2
+  own.water[74][0] = 1
+  own.all_water = 1
+  judge(&own)
+  own.health.first == .row and own.health.place == 74 * across
 }
 
 // ---- The boat
@@ -730,10 +742,11 @@ example {
   let _ = own.spoil(who = 0, what = .water)
   judge(&own)
   own.health.first == .water and own.health.expected + 1 == own.health.found
+  own.water[0][0] = clamp(own.water[0][0] - 1)
   own.health = Health()
   let _ = own.spoil(who = 0, what = .soil)
   judge(&own)
-  own.health.faults >= 2
+  own.health.first == .soil and own.health.expected - 1 == own.health.found
 }
 
 // ---- The card works it out again
