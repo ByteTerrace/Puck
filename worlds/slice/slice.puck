@@ -43,6 +43,7 @@ export struct Piece { pane: Glass.Pane at: fixed64x2 = (0, 0) born: u32 = 0 stro
 /// A line that somebody draws, by whom and with what.
 export struct Track {
   is_on: bool = false
+  armed: bool = false
   is_seen: bool = false            /// Whether the touch was there in this tick.
   sort: PlayerDevices.Sort = .none
   id: u8 = 0
@@ -216,7 +217,7 @@ fn follow(own: &State, player: u32 in 0..4, devices: PlayerDevices.State) -> boo
         continue
       }
       t = free
-      own.tracks[t] = Track(is_on = true, sort = touch.sort, id = touch.id, from = at, to = at)
+      own.tracks[t] = Track(is_on = true, armed = own.phase == .cutting, sort = touch.sort, id = touch.id, from = at, to = at)
     }
     own.tracks[t].is_seen = true
     own.tracks[t].to = at
@@ -235,7 +236,7 @@ fn steer(own: &State, is_down: bool) {
   let track = &own.tracks[cursor_track]
   let at = place(x = clamp(own.pos.x, -1, 1), y = clamp(own.pos.y, -1, 1))
   if is_down {
-    if not track.is_on { track = Track(is_on = true, from = at) }
+    if not track.is_on { track = Track(is_on = true, armed = own.phase == .cutting, from = at) }
     track.to = at
     track.is_seen = true
   } else if track.is_on {
@@ -248,7 +249,7 @@ fn steer(own: &State, is_down: bool) {
 fn finish(own: &State, t: u32 in 0..tracks_most) {
   let track = own.tracks[t]
   own.tracks[t] = Track()
-  if own.phase != .cutting { return }
+  if not track.armed or own.phase != .cutting { return }
   let from = clamp(track.from, -Glass.reach, Glass.reach)
   let to = clamp(track.to, -Glass.reach, Glass.reach)
   own.cut_all(from = from, to = to)
@@ -308,6 +309,7 @@ fn cut_all(own: &State, from: i32x2 in -Glass.reach..=Glass.reach, to: i32x2 in 
 
 // Puts one whole sheet in the place of all panes.
 fn renew(own: &State) {
+  for i in 0..tracks_most { own.tracks[i].armed = false }
   own.count = 1
   own.dust = 0
   own.strokes = 0
@@ -443,6 +445,18 @@ example {
   own.tracks[0].is_seen = false
   own.follow(player = 0, devices = PlayerDevices.State(touches = (finger(65535, false, true, true), 0, 0, 0)))
   own.count == 1 and own.lost == 1 and not own.tracks[0].is_on
+}
+
+// A line begun while admiring the last sheet cannot score on the next one.
+example {
+  let own = stack(State)
+  own.turn_to(.judged)
+  own.follow(player = 3, devices = PlayerDevices.State(touches = (finger(0, true, false, false), 0, 0, 0)))
+  own.renew()
+  own.turn_to(.cutting)
+  own.tracks[36].is_seen = false
+  own.follow(player = 3, devices = PlayerDevices.State(touches = (finger(65535, false, true, false), 0, 0, 0)))
+  own.count == 1 and own.fault == Fault()
 }
 
 // ---- Hands on the world
@@ -593,7 +607,7 @@ pass panes: graphics(screen, clear = (0.03, 0.035, 0.06, 1)) {
 const ends: [float32x2] = [(0, -1), (1, -1), (1, 1), (0, -1), (1, 1), (0, 1)]
 pass lines: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, side: float32) {
-    if not latest(tracks[n].is_on) { return ((2, 2, 0, 1), 0) }
+    if not latest(tracks[n].armed) or u32(latest(phase)) != 0 { return ((2, 2, 0, 1), 0) }
     let from: float32x2 = (float32(latest(tracks[n].from.x)) / 16384, float32(latest(tracks[n].from.y)) / 16384)
     let to: float32x2 = (float32(latest(tracks[n].to.x)) / 16384, float32(latest(tracks[n].to.y)) / 16384)
     let way = (to - from) * screen_size
