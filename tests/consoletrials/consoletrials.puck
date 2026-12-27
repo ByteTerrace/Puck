@@ -32,6 +32,7 @@ fn command(start: ptr) -> u32 {
   Shell.make_folders(m.room.joined([b.folder, "/"]))
   try_messages(&m, &b)
   try_worlds(&m, &b)
+  try_steps(&m, &b)
   try_sessions(&m, &b)
   try_channels(&m, &b)
   try_replay(&m, &b)
@@ -241,6 +242,26 @@ positional fn try_worlds(m: &Shell.Shell, b: &Bench) {
   expect(&m, &b, "a struct for a function whose askers are all taken", is_in, m.room.joined([strips, full]))
   let gone = call(&m, &t, "start", "\"path\":\"src/std/text\"")
   expect(&m, &b, "sources without a world do not start", has(gone, "declare no world"), gone)
+  let _ = close(&t)
+}
+
+// A step goes as fast as the worlds compute. By the clock these ticks would take 50 seconds, and with a wait after each
+// eight of them more than 6.
+positional fn try_steps(m: &Shell.Shell, b: &Bench) {
+  let t = stack(Talk)
+  let _ = client(&m, &b, &t)
+  let _ = call(&m, &t, "start", "\"path\":\"worlds/slice\",\"paused\":true")
+  let began = Os.now_ns()
+  let far = lines(&m, &t, "step(3000)")
+  let took = sat(Os.now_ns() - began)
+  let is_there = is_done(far) and member(far, "/lines/0/tick") == "3000"
+  expect(
+    &m,
+    &b,
+    "a step waits for no clock",
+    is_there and took < 5000000000,
+    m.room.joined([far, " ", m.room.decimal(took)]),
+  )
   let _ = close(&t)
 }
 

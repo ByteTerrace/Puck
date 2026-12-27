@@ -4353,7 +4353,8 @@ positional fn turn(host: Host, node: &State, now: u64, quit: ptr) -> u64 {
       return 0
     }
   }
-  if ticks != 0 { return 0 }
+  // Neither a counted run nor a step waits for a clock. The host only gets a turn in between.
+  if ticks != 0 or node.stepped != 0 { return 0 }
   let next = node.next_instant()
   return if next == never then never else wrap(node.zero + next)
 }
