@@ -434,7 +434,6 @@ export const opt_compare_function: Option = Option(
   value = "<Module.function>",
   says = "Time this function from the same module on the same inputs.",
 )
-export const opt_lines: Option = Option(word = "--lines", says = "Time both sides of rewrite rules.")
 export const opt_tsc: Option = Option(word = "--tsc", says = "Count time-stamp counter ticks instead of core cycles.")
 export const opt_fit_l1: Option = Option(
   word = "--fit-l1",
@@ -458,21 +457,24 @@ export const opt_budget: Option = Option(
   usual = 2,
   says = "Allow this many seconds per row.",
 )
-export const opt_inside: Option = Option(word = "--inside", value = "<caller> <callee>", says = "Inline this call.")
-export const opt_apart: Option = Option(
-  word = "--apart",
-  value = "<caller> <callee>",
-  says = "Keep this call out of line.",
+export const opt_table: Option = Option(
+  word = "--table",
+  says = "Print a table with tabs and a row for each loop, which --fit reads.",
 )
-export const opt_ways: Option = Option(
-  word = "--ways",
-  value = "flat|bytes|search|single",
-  says = "Select how to compile a switch.",
+export const opt_of: Option = Option(
+  word = "--of",
+  value = "<column>",
+  says = "Name the column of the tables that is to be explained.",
 )
-export const opt_decisions: Option = Option(
-  word = "--decisions",
-  value = "<file>",
-  says = "Time both choices for each decision from prices --weave --each-call --json.",
+export const opt_by: Option = Option(
+  word = "--by",
+  value = "<columns>",
+  says = "Name up to six columns with its causes, with commas between them. The cause 1 is the same for each row.",
+)
+export const opt_name: Option = Option(
+  word = "--name",
+  value = "<column>",
+  says = "Count rows with the same word in this column as one, with their mean.",
 )
 export const opt_judge: Option = Option(word = "--judge", says = "Compare saved runs.")
 export const opt_compare_runs: Option = Option(
@@ -488,7 +490,7 @@ export const opt_share: Option = Option(
   usual = 5,
   says = "Select the share to judge.",
 )
-export const opt_fit: Option = Option(word = "--fit", says = "Fit the cost model to saved Linux runs.")
+export const opt_fit: Option = Option(word = "--fit", says = "Tell what one of each cause costs, by tables with named columns, and how far that may be off.")
 
 /// Options accepted before or after the operands of every command.
 export const common: [Option] = [
@@ -704,7 +706,7 @@ export const verbs: [Verb] = [
     name = verb_measure,
     operands = "[<function-module-or-path>...]",
     summary = "Time workloads or compare previously measured results.",
-    details = "Defaults to host code. Use a quiet machine. Pass --judge before saved runs and --compare-runs before the second group. Pass --fit before Linux measurements.",
+    details = "Defaults to host code. Use a quiet machine. Pass --judge before saved runs and --compare-runs before the second group. Pass --fit before tables with named columns.",
   ),
 ]
 
@@ -843,7 +845,6 @@ export const bindings: [Binding] = [
   (verb_worktree, opt_hook),
   (verb_mcp, opt_tool_timeout),
   (verb_measure, opt_compare_function),
-  (verb_measure, opt_lines),
   (verb_measure, baseline_only),
   (verb_measure, opt_tsc),
   (verb_measure, opt_fit_l1),
@@ -851,14 +852,14 @@ export const bindings: [Binding] = [
   (verb_measure, opt_random_seed),
   (verb_measure, opt_budget),
   (verb_measure, opt_json),
-  (verb_measure, opt_inside),
-  (verb_measure, opt_apart),
-  (verb_measure, opt_ways),
-  (verb_measure, opt_decisions),
   (verb_measure, opt_judge),
   (verb_measure, opt_compare_runs),
   (verb_measure, opt_share),
   (verb_measure, opt_fit),
+  (verb_measure, opt_of),
+  (verb_measure, opt_by),
+  (verb_measure, opt_name),
+  (verb_measure, opt_table),
 ]
 
 /// A prerequisite lets the parser and the help for one command agree even on shared options.
@@ -876,7 +877,12 @@ export const requirements: [Requirement] = [
   (verb_proofs, opt_isa, opt_passes),
   (verb_proofs, opt_verbose, opt_passes),
   (verb_measure, opt_share, opt_judge),
-  (verb_measure, opt_compare_runs, opt_judge)
+  (verb_measure, opt_compare_runs, opt_judge),
+  (verb_measure, opt_fit, opt_of),
+  (verb_measure, opt_fit, opt_by),
+  (verb_measure, opt_of, opt_fit),
+  (verb_measure, opt_by, opt_fit),
+  (verb_measure, opt_name, opt_fit)
 ]
 
 /// Additional conditions that depend on a value or allow several alternatives.
@@ -1198,21 +1204,15 @@ positional fn combinations(v: Verb, words: [[u8]], n: u64) -> Problem {
             and (o.word == opt_compare_runs.word or o.word == opt_share.word or o.word == opt_json.word) {
           continue
         }
+        if has(words, opt_fit) and (o.word == opt_of.word or o.word == opt_by.word or o.word == opt_name.word) {
+          continue
+        }
         if has(words, o) { return Problem(reason = "unexpected in this measurement mode", word = o.word) }
       }
       if has(words, opt_judge) and has(words, opt_fit) { return conflict(opt_judge, opt_fit) }
     }
-    if has(words, opt_inside) and has(words, opt_apart) { return conflict(opt_inside, opt_apart) }
-    if has(words, opt_decisions) {
-      for o in stack([opt_compare_function, opt_lines, opt_inside, opt_apart]) {
-        if has(words, o) { return conflict(opt_decisions, o) }
-      }
-      if n > 0 { return Problem(reason = "omit paths and names with", word = opt_decisions.word) }
-    }
-    if has(words, opt_compare_function) and has(words, opt_lines) {
-      return conflict(opt_compare_function, opt_lines)
-    }
-    if n == 0 and not has(words, opt_decisions) { return Problem(reason = "missing inputs for", word = name) }
+    if has(words, opt_table) and has(words, opt_json) { return conflict(opt_table, opt_json) }
+    if n == 0 { return Problem(reason = "missing inputs for", word = name) }
   }
   return Problem()
 }

@@ -399,19 +399,19 @@ positional fn with_none(
   let of = if p.form == .maybe then p.of else a.type
   let other = if q.form == .maybe then q.of else b.type
   let bool_type = c.s.plain(.bool)
-  let one = inside(&c, a, of)
-  let two = inside(&c, b, other)
-  let around = c.in_lanes
-  c.in_lanes = 0
-  let same = compared_inside(&c, one, two, node, x, y)
-  c.in_lanes = around
-  if same.is != .value { return c.broken() }
   let yes = d.number(bool_type, 1)
   let first = if p.form == .maybe then d.atom(a.value, 0) else yes
   let second = if q.form == .maybe then d.atom(b.value, 0) else yes
   let both = if first == yes then second
       else if second == yes then first
       else d.pure(Core.Step(op = .bits_and, type = bool_type), stack([first, second]))
+  let one = inside(&c, a, of, both)
+  let two = inside(&c, b, other, both)
+  let around = c.in_lanes
+  c.in_lanes = 0
+  let same = compared_inside(&c, one, two, node, x, y)
+  c.in_lanes = around
+  if same.is != .value { return c.broken() }
   var made = d.pure(Core.Step(op = .bits_and, type = bool_type), stack([both, same.value]))
   if p.form == .maybe and q.form == .maybe {
     // Both can be missing, which is the same too.
@@ -433,11 +433,22 @@ positional fn compared_inside(
   return compared(&c, .equal, a, b, node, x, y)
 }
 
-positional fn inside(c: &Writing.Writer, found: Writing.Found, of: u32) -> Writing.Found {
+// What [found] holds beside whether there is something, which [are_there] says of both sides. Where nothing is there its
+// numbers are any, and the elements of a view are looked at whatever comes of it: so its length is none then.
+positional fn inside(c: &Writing.Writer, found: Writing.Found, of: u32, are_there: u32) -> Writing.Found {
   let d = &c.draft
   if found.is != .value or c.s.row(found.type).is.form != .maybe { return found }
   let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, sat(u32(k) + 1))) }
+  let is_view = c.s.row(of).is.form == .view or c.s.row(of).traits & .holds_view != .none
+  let types = d.atoms_of(of)
+  for k in 0..length(types) {
+    let type = types[k]
+    var atom = d.atom(found.value, sat(u32(k) + 1))
+    if is_view and Operators.kind_of(&c, type).is_integer() {
+      atom = d.pure(Core.Step(op = .select, type = type), stack([are_there, atom, d.number(type, 0)]))
+    }
+    d.room.push(&all, atom)
+  }
   return Operators.value(&c, d.make(of, all.used()), of)
 }
 
