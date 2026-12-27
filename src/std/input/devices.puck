@@ -173,6 +173,7 @@ export struct Slot {
   motion: [i32; 5]
   is_moved: bool               // Whether the gamepad has told any motion.
   rest_turns: [i32; 2]
+  missed_touches: u32
   contacts: Contacts           /// Fingers on the touchpads of the gamepad.
   /// All that happened since the last [rest], in its order.
   changes: [Controls.Change; changes_most]
@@ -266,6 +267,7 @@ positional fn renew(state: &Connected) {
     let slot = &state.entries[k]
     if slot.turn == state.focus.turn_of(k) { continue }
     slot.turn = state.focus.turn_of(k)
+    slot.missed_touches = 0
     slot.buttons = .none
     slot.pressed = .none
     slot.turned = 0
@@ -386,6 +388,7 @@ positional fn goes(state: &Connected, player: u32 in 0..4, event: &Event) {
     let is_on = Controls.is_pushed(value = event.value, was = focus.is_down(player, control))
     if focus.takes(player = player, control = control, down = is_on, time = time) { return }
   }
+  if event.kind == .contact and not state.admits(player, &event) { return }
   slot.changed(&event)
 }
 
@@ -606,6 +609,21 @@ positional fn settle(c: &Contacts) {
   }
 }
 
+// Screen and pad share one list in a seat. Keep a place through the tick that tells of the lift.
+positional fn admits(state: &Connected, player: u32 in 0..4, event: &Event) -> bool {
+  if event.code >> 10 != u16(Phase.begin) { return true }
+  let slot = &state.entries[player]
+  var count: u32 = 0
+  for i in 0..contacts_most {
+    if slot.contacts.all[i].sort != .none { count += 1 }
+    if player == 0 and state.keys.contacts.all[i].sort != .none { count += 1 }
+  }
+  if count < contacts_most { return true }
+  sat(slot.missed_touches += 1)
+  if event.device == 0 { state.keys.contacts.force = 65535 } else { slot.contacts.force = 65535 }
+  return false
+}
+
 // Takes a contact of the screen.
 positional fn touch(state: &Connected, event: &Event) {
   let keys = &state.keys
@@ -622,6 +640,7 @@ positional fn touch(state: &Connected, event: &Event) {
     state.renew()
     if is_mine { return }
   }
+  if not state.admits(0, &event) { return }
   let at = keys.contacts.touched(&event) else { return }
   let one = &keys.contacts.all[at]
   keys.here = true
@@ -745,7 +764,7 @@ positional fn drag(state: &Connected, phase: Phase, time: u32) {
     value = Controls.pair(keys.pointer[0], keys.pointer[1]),
     time = time,
   ))
-  let _ = keys.contacts.touched(&event)
+  if state.admits(0, &event) { let _ = keys.contacts.touched(&event) }
 }
 
 // The window has lost the keyboard: nothing on it is held any more.
@@ -928,6 +947,7 @@ export fn devices_of(state: &Connected, player: u32 in 0..4, now: u32, moves: bo
   var devices = PlayerDevices.State(
     gamepad = state.gamepad_of(player = player, now = now, all = false),
     took = slot.took,
+    missed_touches = slot.missed_touches,
   )
   if slot.is_here and (slot.power != .unknown) {
     devices.power = slot.power
@@ -1159,6 +1179,7 @@ export fn rest(state: &Connected, player: u32 in 0..4, now: u32) {
   slot.count = 0
   slot.rested_at = now
   slot.contacts.settle()
+  slot.missed_touches = 0
   if player != 0 { return }
   let keys = &state.keys
   keys.struck = 0
@@ -1506,4 +1527,26 @@ example {
   t.says(.contact, contact_code(sort = .finger, id = 1, phase = .end), 0, 100, 20)
   not t.takes()
   t.state.given_of(reader = &reader, binds = binds, player = 0, now = 32000).way.x == -1
+}
+
+// A newly arriving pad finger cannot displace the end of an admitted screen stroke.
+example {
+  let t = stack(Trial)
+  t.begins()
+  t.says(.gamepad, 5, 7, 1, 0)
+  for i in 0u32..contacts_most { t.says(.contact, contact_code(sort = .finger, id = i, phase = .begin), 0, 0, 0) }
+  not t.takes()
+  t.state.rest(player = 0, now = 16000)
+  t.says(.contact, contact_code(sort = .right_touchpad, id = 0, phase = .begin), 7, 0, 17)
+  t.says(.contact, contact_code(sort = .finger, id = 11, phase = .end), 0, 100, 18)
+  not t.takes()
+  let now = t.state.devices_of(player = 0, now = 32000, moves = false)
+  let last = PlayerDevices.touch(devices = now, nth = 11) else { return false }
+  last.id == 11 and last.ended and now.missed_touches == 1
+  t.state.rest(player = 0, now = 32000)
+  t.says(.contact, contact_code(sort = .right_touchpad, id = 0, phase = .begin), 7, 0, 33)
+  not t.takes()
+  let next = t.state.devices_of(player = 0, now = 48000, moves = false)
+  let pad = PlayerDevices.touch(devices = next, nth = 0) else { return false }
+  pad.sort == .right_touchpad and pad.began and next.missed_touches == 0
 }
