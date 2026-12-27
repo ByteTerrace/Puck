@@ -1,0 +1,59 @@
+/// Every kind of noise at one place, exactly, for a tick and for the card. Whoever gets another number than the other
+/// has a fault in the noise, in the compiler or in the driver.
+module Probes
+import Cellular
+import Flows
+import Lattices
+import Noise
+import Octaves
+import Perlin
+import Simplex
+
+/// How many kinds there are.
+export const kinds = 8
+/// Their names, for whoever reads which one differs.
+export const names: [[u8]; kinds] = [
+  "value",
+  "Perlin",
+  "simplex",
+  "cells",
+  "borders",
+  "ridges",
+  "bent billows",
+  "worn terraces",
+]
+
+/// The noise of the kind [nth] at a place in cells.
+export positional fn value(on: Lattices.Lattice, nth: u32, at: fixed64x2) -> fixed64 {
+  if nth == 0 { return Noise.value(on = on, cell = (0, 0), at = at) }
+  if nth == 1 { return Perlin.value(on = on, cell = (0, 0), at = at) }
+  if nth == 2 { return Simplex.value(on = on, cell = (0, 0), at = at) }
+  if nth == 3 {
+    let cell = Cellular.nearest(on = on, cell = (0, 0), at = at)
+    return cell.x + cell.y * 4 + cell.z * 16
+  }
+  if nth == 4 { return Cellular.border(on = on, cell = (0, 0), at = at) }
+  if nth == 5 {
+    return Octaves.sum(
+      on = on,
+      cell = (0, 0),
+      at = at,
+      count = 4,
+      gain = 0.5,
+      of = (grid, base, p) { Octaves.ridge(Perlin.value(on = grid, cell = base, at = p)) },
+    )
+  }
+  if nth == 6 {
+    let bent = Flows.bent(on = on, cell = (0, 0), at = at, by = 0.8, of = Simplex.value)
+    return Octaves.sum(
+      on = on,
+      cell = (0, 0),
+      at = bent,
+      count = 4,
+      gain = 0.5,
+      of = (grid, base, p) { Octaves.billow(Perlin.value(on = grid, cell = base, at = p)) },
+    )
+  }
+  let worn = Octaves.worn(on = on, cell = (0, 0), at = at, count = 4, gain = 0.5, of = Perlin.value_and_gradient)
+  return Octaves.terraced(height = worn * 1.2 + 0.5, count = 8)
+}
