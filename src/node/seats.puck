@@ -140,7 +140,6 @@ export fn commands(
   let before = w.used
   w.write_value(0u16)
   var count: u32 = 0
-  let has_first = place_in(devices = &devices, players = &players, person = 0, world = world) != none
   for i in 0..length(seats) bound 65535 {
     let seat = &seats[i]
     let bytes = seat.layout.bytes
@@ -152,12 +151,14 @@ export fn commands(
       if length(datagrams) == bytes { Views.copy(to = to, from = datagrams) }
       is_told = length(datagrams) == bytes
     } else if seat.record == words[..] {
-      // What somebody types while no text is asked for is keys and nothing else, on every system.
-      if has_first and is_writing(p = &p, state = state) {
-        devices.words_of(words = &TextInput.Text(address(to)))
-      } else if has_first {
-        devices.forget_words()
-      }
+      write_for(
+        devices = &devices,
+        players = &players,
+        world = world,
+        held = held,
+        writing = is_writing(p = &p, state = state),
+        to = &TextInput.Text(address(to)),
+      )
       is_told = not Views.is_zero(of = to)
     } else {
       let of = if seat.record == gamepad[..] then size(Gamepads.Gamepad)
@@ -189,7 +190,7 @@ export fn commands(
           let moves = says(p = &p, state = state, name = "motion")
           PlayerDevices.State(address(record)) = devices.devices_of(player = person, now = now, moves = moves)
         }
-        end_turn(devices = &devices, person = person, is_there = is_there, now = now)
+        end_turn(devices = &devices, person = person, is_there = is_told_of, now = now)
       }
       is_told = not Views.is_zero(of = to)
     }
@@ -205,6 +206,23 @@ export fn commands(
   }
   let place = &w.to[before..][0..2] else { return }
   store(u16, place, u16(min(count, 65535)))
+}
+
+fn write_for(
+  devices: &Devices.Connected,
+  players: &Players.Table,
+  world: u32,
+  held: u32,
+  writing: bool,
+  to: &TextInput.Text,
+) {
+  if place_in(devices = &devices, players = &players, person = 0, world = world) == none { return }
+  let way: u32 in 0..Players.ways = devices.focus.world_of(0) else { return }
+  if writing and held & (1 << Players.player_in(0, way)) == 0 {
+    devices.words_of(words = &to)
+  } else {
+    devices.forget_words()
+  }
 }
 
 // The place of [person] in [world], if the focus is on it.
@@ -360,4 +378,18 @@ example {
         letter = t.devices.devices_of(player = 0, now = 48000, moves = false).letter,
       )
   t.devices.devices_of(player = 0, now = 48000, moves = false).letter != 0
+}
+
+example {
+  let t = stack(Trial)
+  t.players.sit(player = 0, world = 1, seat = 0, place = 0)
+  t.devices.keys.waiting[0] = 'a'
+  t.devices.keys.typed = 1
+  t.devices.keys.composed[0] = 'b'
+  t.devices.keys.composed_count = 1
+  let now = stack(TextInput.Text)
+  write_for(devices = &t.devices, players = &t.players, world = 2, held = 0, writing = true, to = &now)
+  now.typed_count == 0 and t.devices.keys.typed == 1
+  write_for(devices = &t.devices, players = &t.players, world = 1, held = 1, writing = true, to = &now)
+  now.typed_count == 0 and now.composed_count == 0 and t.devices.keys.typed == 0 and t.devices.keys.composed_count == 0
 }

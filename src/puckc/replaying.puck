@@ -3,6 +3,7 @@
 /// The bytes have what each seat got in each tick. This says of it what the players did, plays that again with the code
 /// that the node hears devices with, and compares. Where a seat then gets something else, the text has its bytes.
 raw module Replaying
+import Arenas
 import Building
 import Blueprints
 import Controls
@@ -41,6 +42,8 @@ struct Writing {
   rate: u32
   family: [u8]
   text: Lists.List(u8)
+  later: Lists.List(u8)
+  times: Lists.List(Timed)
   places: Lists.List(Place)
   gamepads: [Gamepads.Gamepad; people]
   devices: [PlayerDevices.State; people]
@@ -298,18 +301,49 @@ positional fn held(command: [u8], places: u32, place: u32, bytes: u64) -> Held {
 
 // ---- Lines
 
+// Untimed lines from every seat come first. Keep the timed lines of just this tick and merge them stably.
+struct Timed { after: u32 start: u32 end: u32 }
+
+positional fn finish_tick(m: &Shell.Shell, w: &Writing) -> u32 {
+  if w.times.count == 0 { return 0 }
+  let times = &w.times.used()
+  if length(times) > 1 { m.room.sort(items = &times, less = (a, b) { a.after < b.after }) }
+  var last: u32 = 0
+  for one in times {
+    let bytes = w.later.used()[one.start..one.end] else {
+      m.room.mark_short()
+      break
+    }
+    m.room.push_all(&w.text, bytes)
+    last = one.after
+  }
+  w.later.clear()
+  w.times.clear()
+  return last
+}
+
 positional fn line(m: &Shell.Shell, w: &Writing, tick: u64, parts: [[u8]]) { line_at(&m, &w, tick, 0, parts) }
 positional fn line_at(m: &Shell.Shell, w: &Writing, tick: u64, after: u32, parts: [[u8]]) {
-  m.room.push_number(&w.text, tick)
+  if after == 0 {
+    put_line(&m, &w.text, tick, after, parts)
+  } else {
+    let start = w.later.count
+    put_line(&m, &w.later, tick, after, parts)
+    m.room.push(&w.times, Timed(after = after, start = start, end = w.later.count))
+  }
+}
+
+positional fn put_line(m: &Shell.Shell, to: &Lists.List(u8), tick: u64, after: u32, parts: [[u8]]) {
+  m.room.push_number(&to, tick)
   if after != 0 {
-    m.room.push(&w.text, '+')
-    m.room.push_number(&w.text, after)
+    m.room.push(&to, '+')
+    m.room.push_number(&to, after)
   }
   for part in parts {
-    m.room.push(&w.text, ' ')
-    m.room.push_all(&w.text, part)
+    m.room.push(&to, ' ')
+    m.room.push_all(&to, part)
   }
-  m.room.push(&w.text, '\n')
+  m.room.push(&to, '\n')
 }
 positional fn fraction(m: &Shell.Shell, value: fixed64) -> [u8] {
   return m.room.copy(Texts.decimal_fixed64(value, stack([u8; Texts.longest_number])))
@@ -359,6 +393,7 @@ positional fn write_all(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: [Apart
   r.open(ticks)
   let one = stack(Tick)
   var next: u64 = 0
+  var last: u32 = 0
   while next_tick(&r, &one) bound greatest(u32) {
     while next < length(apart) bound greatest(u32) {
       if apart[next].tick > one.number { break }
@@ -387,8 +422,9 @@ positional fn write_all(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: [Apart
         write_player(&m, &w, one.number, of.person, own, is_gamepad)
       }
     }
+    last = finish_tick(&m, &w)
   }
-  line(&m, &w, max(one.number, 1), ["end"])
+  put_line(&m, &w.text, max(one.number, 1), last, ["end"])
   return length(r.rest) == 0
 }
 
@@ -592,8 +628,7 @@ positional fn compare(m: &Shell.Shell, w: &Writing, ticks: [u8], apart: &Lists.L
   let one = stack(Tick)
   while next_tick(&r, &one) bound greatest(u32) {
     move_players(&m, &w, &one.players)
-    w.replay.play(&w.ring, one.number, w.rate)
-    let _ = w.ring.take(&w.heard)
+    w.replay.play(&w.ring, one.number, w.rate, &w.heard)
     let now = wrap(u32(ReplayedDevices.end_of(one.number, w.rate)))
     for k in 0u32..people { let _ = w.heard.mine_of(player = k, now = now) }
     let seats = w.seats
@@ -641,4 +676,26 @@ positional fn gives(m: &Shell.Shell, w: &Writing, nth: u32, given: [u8], now: u3
     w.heard.rest(player = of.person, now = now)
   }
   return is_same
+}
+
+// Two pads on the last tick. The second player pressed first.
+example {
+  let m = stack(Shell.Shell)
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  m.room.open(&arena.source)
+  let w = stack(Writing)
+  w.rate = 100
+  m.room.push_all(&w.text, "world a\nseed 1\n1 gamepad 1\n1 gamepad 2\n")
+  for i in 0u32..2 {
+    let d = stack(PlayerDevices.State)
+    d.gamepad.buttons = .south
+    d.presses = (PlayerDevices.pressed(control = 256, at = if i == 0 then 49152 else 16384), 0, 0, 0)
+    write_presses(&m, &w, 1, if i == 0 then "1" else "2", d)
+  }
+  let last = finish_tick(&m, &w)
+  put_line(&m, &w.text, 1, last, ["end"])
+  let r = stack(ReplayFiles.Reader)
+  r.check(w.text.used(), stack(ReplayFiles.Head))
+  w.text.used() == "world a\nseed 1\n1 gamepad 1\n1 gamepad 2\n1+2500 press 2 south\n1+7500 press 1 south\n1+7500 end\n"
 }

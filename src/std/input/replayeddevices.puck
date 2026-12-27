@@ -65,9 +65,9 @@ export positional fn end_of(tick: u64, rate: u32) -> u64 {
   return count / own * 1000000 + count % own * 1000000 / own
 }
 
-/// Puts into [ring] all that happens up to the end of [tick], which is one more than the last time, or later. What is
-/// not for a device then stands in [Replay.beside].
-export positional fn play(r: &Replay, ring: &Devices.Ring, tick: u64, rate: u32) {
+/// Takes into [state] through the private [ring] all that happens up to the end of [tick], which is one more than the
+/// last time, or later. What is not for a device then stands in [Replay.beside].
+export positional fn play(r: &Replay, ring: &Devices.Ring, tick: u64, rate: u32, state: &Devices.Connected) {
   let ends = end_of(tick, rate)
   r.count = 0
   while r.waits and r.step.tick <= tick bound greatest(u32) {
@@ -81,11 +81,14 @@ export positional fn play(r: &Replay, ring: &Devices.Ring, tick: u64, rate: u32)
       }
     } else {
       r.report(&ring, at)
+      // The replay owns both ends. Give each line a whole ring, including both halves of a short press.
+      if ring.written.value != ring.taken.value { let _ = ring.take(&state) }
       r.does(&ring, s, at)
     }
     r.waits = r.reader.read_step(&r.step)
   }
   r.report(&ring, ends)
+  let _ = ring.take(&state)
 }
 
 // Lets each gamepad send the reports that come until [at], as often as such a device does.
@@ -675,8 +678,7 @@ seed 1
 5  end
 """
 positional fn plays(t: &Stand, tick: u64) {
-  t.replay.play(&t.ring, tick, 60)
-  let _ = t.ring.take(&t.state)
+  t.replay.play(&t.ring, tick, 60, &t.state)
 }
 example {
   let t = stack(Stand)
@@ -824,6 +826,32 @@ property(seed: u64) {
   t.replay.begin(text) == is_right
   if is_right { for tick in 1u64..=9 { t.plays(tick) } }
   // Nobody counts a tick so far. The number of the last one plays all the same.
-  if is_right { t.replay.play(&t.ring, greatest(u64), greatest(u32)) }
+  if is_right { t.replay.play(&t.ring, greatest(u64), greatest(u32), &t.state) }
   true
+}
+
+example {
+  let t = stack(Stand)
+  t.ring.open(0)
+  t.replay.begin("world a\nseed 1\n1 gamepad 1\n1 press 1 south\n2 leave 1\n3 end\n")
+  t.plays(1)
+  t.state.entries[0].buttons == .south
+  for i in 0..Devices.events_most { put(&t.ring, .pointer, 0, 0, 17000) }
+  t.plays(2)
+  not t.state.entries[0].is_here and t.state.entries[0].buttons == .none
+}
+
+// With just one event left a short press still has its release and pressure has its point.
+example {
+  let t = stack(Stand)
+  t.ring.open(0)
+  t.replay.begin("world a\nseed 1\n1 key w\n2 touch 0 down 1 1 0.5\n2 end\n")
+  t.ring.written.value = Devices.events_most - 1
+  t.plays(1)
+  let now = t.state.devices_of(player = 0, now = 16000, moves = false)
+  PlayerDevices.is_struck(devices = now, key = 17) and not PlayerDevices.is_down(devices = now, key = 17)
+  t.ring.written.value = wrap(t.ring.taken.value + Devices.events_most - 1)
+  t.plays(2)
+  let touch = &t.state.keys.contacts.all[0]
+  touch.began and touch.force == 32767
 }
