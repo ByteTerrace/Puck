@@ -1751,7 +1751,9 @@ pass writing: graphics(screen, blend = over) {
   fragment(p: float32x2, letter: u32) -> color0 {
     if not DotLetters.is_lit(dots = DotLetters.dots(code = letter), at = p) { discard }
     let come = clamp(float32(latest(game.hinted)) / 30, 0, 1)
-    ((0.17, 0.08, 0.3) * come, come)
+    // Dark on the pale land of the day, and pale by night.
+    let paint = Cels.mix((0.17, 0.08, 0.3), (0.85, 0.82, 1), eye[1].w)
+    (paint * come, come)
   }
   draw 6, instances = Words.hint_letters
 }
