@@ -4,7 +4,6 @@ raw module EntraStand
 import Http
 import JsonRooms
 import JsonTrees
-import Judges
 import Lists
 import Stands
 import Surroundings
@@ -16,11 +15,8 @@ export const tenant: [u8] = "11111111-1111-4111-8111-111111111111"
 /// Another one, which only somebody who allows it gets tokens of.
 export const other_tenant: [u8] = "22222222-2222-4222-8222-222222222222"
 
-/// An application with a secret, a certificate and a federation.
+/// An application with a federation.
 export const app: [u8] = "aaaaaaaa-0000-4000-8000-000000000001"
-
-/// Its secret, which is none.
-export const app_secret: [u8] = "not a secret but a word of the trials & more"
 
 /// A public client, as a program or a page is.
 export const public_client: [u8] = "aaaaaaaa-0000-4000-8000-000000000002"
@@ -68,16 +64,10 @@ positional fn is_asked(scope: [u8], what: [u8]) -> bool { return Texts.has_word(
 // Returns whether the application has proved itself, or `none` once it was refused. A public client proves nothing.
 positional fn prove(t: &Stands.Talk, whose: [u8]) -> bool? {
   let client = Stands.field(&t, "client_id")
-  let secret = Stands.field(&t, "client_secret")
   let assertion = Stands.field(&t, "client_assertion")
-  if secret != "" {
-    if client == app and secret == app_secret and assertion == "" { return true }
-    let _ = Stands.refuse_grant(&t, 401, "invalid_client", "AADSTS7000215: Invalid client secret provided.")
-    return none
-  }
   if assertion == "" {
     if client == public_client { return false }
-    let _ = Stands.refuse_grant(&t, 401, "invalid_client", "AADSTS7000218: The request body must contain a secret.")
+    let _ = Stands.refuse_grant(&t, 401, "invalid_client", "AADSTS7000218: The request body must contain an assertion.")
     return none
   }
   if Stands.field(&t, "client_assertion_type") != "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
@@ -89,7 +79,6 @@ positional fn prove(t: &Stands.Talk, whose: [u8]) -> bool? {
   if Stands.is_ticket(&t, assertion, &d) {
     let is_known = d.text_of("sub") == machine
         or d.text_of("sub") == "pod"
-        or d.text_of("sub") == "pipeline"
         or Texts.starts_with(text = d.text_of("sub"), front = "arn:")
     if d.text_of("aud") == exchange and is_known {
       Stands.tally(&t, "federated")
@@ -98,52 +87,8 @@ positional fn prove(t: &Stands.Talk, whose: [u8]) -> bool? {
     let _ = Stands.refuse_grant(&t, 401, "invalid_client", "AADSTS70021: No matching federated identity record found.")
     return none
   }
-  let fault = fault_of(&t, assertion, client)
-  if fault == "" {
-    Stands.tally(&t, "certificate")
-    return true
-  }
-  let _ = Stands.refuse_grant(&t, 401, "invalid_client", fault)
+  let _ = Stands.refuse_grant(&t, 401, "invalid_client", "AADSTS50027: The assertion is no token of an issuer here.")
   return none
-}
-
-// What is wrong with an assertion that a certificate signs ("Microsoft identity platform application authentication
-// certificate credentials"), or an empty text.
-positional fn fault_of(t: &Stands.Talk, assertion: [u8], client: [u8]) -> [u8] {
-  let j = &Stands.job_of(&t)[0]
-  let s = &Stands.stand_of(&t)[0]
-  let head = stack(JsonTrees.Tree)
-  let claims = stack(JsonTrees.Tree)
-  let front = Texts.nth_part(assertion, '.', 0)
-  let middle = Texts.nth_part(assertion, '.', 1)
-  if not head.read_from(Stands.from_base64(&t, front, .url), &j.room)
-      or not claims.read_from(Stands.from_base64(&t, middle, .url), &j.room) {
-    return "the assertion is no JWT"
-  }
-  let way = head.text_of("alg")
-  if way != "PS256" { return "the assertion has to be signed with PS256" }
-  let known = &Stands.count_of(&s, "thumbprint")
-  if length(known) == 0 or head.text_of("x5t#S256") != known[0].text {
-    return "the thumbprint is that of no certificate here"
-  }
-  let wanted = j.room.joined([Stands.origin_of(&s, .entra), t.path])
-  if claims.text_of("aud") != wanted { return "the assertion is for another endpoint" }
-  if claims.text_of("iss") != client or claims.text_of("sub") != client { return "the assertion is of another client" }
-  let now = Stands.now(&t)
-  let until = claims.amount_of("exp") else 0
-  if until <= now or until > now + 86400 or (claims.amount_of("nbf") else greatest(u64)) > now + 300 {
-    return "the assertion does not hold now"
-  }
-  let once = &Stands.count_of(&s, claims.text_of("jti"))
-  if claims.text_of("jti") == "" or length(once) == 0 or once[0].count > 0 { return "the assertion was here before" }
-  once[0].count = 1
-  let modulus = &Stands.count_of(&s, "modulus")
-  if length(modulus) == 0 { return "no certificate is known" }
-  let n: &[u8] = j.room.zeros(length(modulus[0].text) / 2)
-  if not Texts.read_hex(text = modulus[0].text, to = &n) { return "no certificate is known" }
-  let signed = j.room.joined([front, ".", middle])
-  let signature = Stands.from_base64(&t, Texts.nth_part(assertion, '.', 2), .url)
-  return if Judges.is_rsa(n, signed, signature, way == "PS256") then "" else "the signature of the assertion is wrong"
 }
 
 // ---- The token endpoint
@@ -245,9 +190,7 @@ positional fn token(t: &Stands.Talk, whose: [u8]) {
     Stands.tally(&t, "claims answered")
   }
   // A proofless client_credentials request gets HTTP 401 without a WWW-Authenticate challenge.
-  if kind == "client_credentials"
-      and Stands.field(&t, "client_secret") == ""
-      and Stands.field(&t, "client_assertion") == "" {
+  if kind == "client_credentials" and Stands.field(&t, "client_assertion") == "" {
     let _ = Stands.refuse_grant(&t, 401, "invalid_client", "AADSTS7000216: A client proof is required.")
     return
   }
@@ -378,9 +321,7 @@ positional fn authorize(t: &Stands.Talk) {
   let scope = Stands.asked(&t, "scope")
   let challenge = Stands.asked(&t, "code_challenge")
   let place = j.room.joined([Stands.origin_of(&s, .page), "/back"])
-  let is_near = Texts.starts_with(text = redirect, front = "http://localhost:")
-      or redirect == place
-      or redirect == j.room.joined([Stands.origin_of(&s, .page), "/"])
+  let is_near = redirect == place or redirect == j.room.joined([Stands.origin_of(&s, .page), "/"])
   if Stands.asked(&t, "client_id") != public_client or not is_near {
     let _ = Stands.answer(&t, 400, "text/plain", "AADSTS50011: The redirect URI does not match.")
     return
@@ -473,13 +414,6 @@ export positional fn host(t: &Stands.Talk) -> bool {
       return seen(Stands.refuse_grant(&t, 400, "invalid_request", "Required metadata header not specified"))
     }
     arc(&t)
-  } else if t.path == "/pipelines" {
-    if t.method != "POST" or Stands.bearer(&t) != word or Stands.asked(&t, "serviceConnectionId") == "" {
-      return seen(Stands.answer(&t, 401, "text/plain", ""))
-    }
-    let ticket = stack(Stands.Ticket(audience = exchange, subject = "pipeline"))
-    let _ = Stands.answer(&t, 200, "application/json", "")
-    Stands.put(&t, ["{\"oidcToken\":\"", Stands.issue(&t, &ticket), "\"}"])
   } else {
     return false
   }
@@ -504,7 +438,7 @@ positional fn machine_token(t: &Stands.Talk, version: [u8], resource: [u8], clie
   }
   let ticket = stack(Stands.Ticket(
     audience = resource,
-    subject = if resource == exchange then machine else if client == "" then "the machine" else client,
+    subject = if client == "" then "the machine" else client,
     kind = "app",
     life = 86400,
   ))

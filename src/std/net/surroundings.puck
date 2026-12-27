@@ -44,7 +44,6 @@ export enum Task: u32 {
   certificates = 28
   protect = 29
   run = 30
-  show = 31
   ask = 32
   keep = 33
   file_move = 34
@@ -132,7 +131,6 @@ foreign puck {
   fn lists(key: ptr, to: ptr, room: u64) -> i64
   fn protects(opens: u32, bytes: ptr, count: u64, to: ptr, room: u64) -> i64
   fn runs(line: ptr, to: ptr, room: u64, patience: u32, code: ptr) -> i64
-  fn shows(url: ptr) -> u32
   fn visits(how: u32, url: ptr, count: u64, back: ptr, back_count: u64, to: ptr, room: u64, patience: u32) -> i64
   fn keeps_text(how: u32, name: ptr, text: ptr, count: u64, to: ptr, room: u64) -> i64
 }
@@ -472,12 +470,6 @@ export positional fn run(line: [u8], to: &[u8], patience: u32, code: &[u32; 1]) 
     runs(at = f, line = address(line), to = address(to), room = length(to), patience = patience, code = address(code)),
     length(to),
   )
-}
-
-/// Opens [url], which ends with a NUL, in the browser of the user.
-export positional fn show(url: [u8]) -> bool {
-  let f = own(.show)
-  return f != null and ends_with_zero(url) and shows(at = f, url = address(url)) == 1
 }
 
 /// Has the page go to [url] and come [back], as [how] says, and writes the address that it came back with to [to].

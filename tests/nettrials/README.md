@@ -11,10 +11,6 @@ out/nettrials.exe out/trial
 runs everything against the stand-ins, all of them on 127.0.0.1, and ends with 0 if all held. It makes the folder if there
 is none. `loud` behind it shows what a stand-in found wrong. On Linux take `src/host/linux` and `--platform linux`.
 
-For the trials with a certificate or a private key `openssl` has to be on the path. Without it they are left out, and the
-run says so. Git for Windows has one in `mingw64/bin`, which only its own shell finds by itself. Nothing else is needed:
-the tools of a developer are played by files that the run writes.
-
 `out/nettrials.exe live out/trial` goes to real accounts, by the variables that [`LiveTrials`](live_trials.puck) lists.
 
 ## In a page

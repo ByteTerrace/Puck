@@ -1,9 +1,8 @@
 /// Other programs and files as this folder needs them, where [Os] has nothing for it: a command of the shell whose
-/// output comes back, the browser of the user, and reads and writes of several threads at places of one file. The
-/// module is raw because the system takes addresses.
+/// output comes back, and reads and writes of several threads at places of one file. The module is raw because the
+/// system takes addresses.
 raw module Processes
 import Os
-import Texts
 import Utf16
 
 // ---- Windows
@@ -30,7 +29,6 @@ foreign c {
   fn wait_for(handle: ptr, milliseconds: u32) -> u32
   fn end_program(process: ptr, code: u32) -> i32
   fn code_of(process: ptr, code: ptr) -> i32
-  fn execute(window: ptr, verb: ptr, file: ptr, words: ptr, folder: ptr, how: i32) -> ptr
   fn open_file(path: ptr, access: u32, share: u32, security: ptr, how: u32, flags: u32, template: ptr) -> ptr
   fn system_folder(to: ptr, count: u32) -> u32
 }
@@ -323,40 +321,6 @@ positional fn run_linux(line: [u8], to: &[u8], patience: u32, code: ptr) -> i64 
   let told = load(u32, status)
   store(u32, code, if told & 0x7F != 0 then 0xFFFFFFFF else (told >> 8) & 255)
   return if is_good then i64(min(used, greatest(u32))) else -1
-}
-
-/// Opens [url] in the browser of the user.
-export positional fn show(url: [u8]) -> bool {
-  // Nothing but an address of the web: the shell of Windows would open anything.
-  if not Texts.starts_with(text = url, front = "https://") and not Texts.starts_with(text = url, front = "http://") {
-    return false
-  }
-  if Os.system == "win" {
-    let shows = Os.symbol(library = "shell32.dll", name = "ShellExecuteW")
-    let own = stack([u16; 8192])
-    let _ = Utf16.from_utf8(text = url, to = &own[0..8191]) else { return false }
-    let verb = stack([u16; 8])
-    for i in 0..4 { verb[i] = "open"[i] }
-    return shows != null
-        and u64(execute(
-          at = shows,
-          window = null,
-          verb = address(verb),
-          file = address(own),
-          words = null,
-          folder = null,
-          how = 1,
-        )) > 32
-  }
-  // Nothing in an address that was made here can end the quotes, and no other gets here.
-  if any(for c in url { c == '\'' or c <= ' ' or c == '\\' or c >= 127 }) { return false }
-  let line = stack(Texts.Writer(to = stack([u8; 8300])))
-  line.write("xdg-open '")
-  line.write(url)
-  line.write("' &")
-  let all = line.written() else { return false }
-  let code = stack(8)
-  return run_linux(all, &stack([u8; 1024]), 10000, code) >= 0 and load(u32, code) == 0
 }
 
 foreign c { fn standard_handle(which: u32) -> ptr }
