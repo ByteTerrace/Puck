@@ -201,6 +201,17 @@ positional fn instance(c: &Writing.Writer, at: u32, given: u32) -> u32 {
   return c.s.kept.put(&c.s.m.functions, row)
 }
 
+/// Tells that [node] is a function that is stored by what is no constant.
+export positional fn kept_outside(c: &Writing.Writer, node: u32) {
+  c.s.tell(
+    .T045,
+    node,
+    "Only constants can store functions\nhelp: Store an index into a constant table of functions.\nplaceholder: u32",
+    "",
+    "",
+  )
+}
+
 /// Tells that [node], which is a function in a constant or has one, is used as a value.
 export positional fn no_value(c: &Writing.Writer, node: u32) {
   c.s.tell(

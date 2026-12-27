@@ -735,6 +735,11 @@ export positional fn stored(
     return c.draft.pure(Core.Step(op = .address, type = type), stack([found.value]))
   }
   if is.form == .entry and found.is == .function {
+    // What a function of the program makes lives where code can write it, and a call through that could go anywhere.
+    if not c.is_constant and c.function != nowhere {
+      Dispatching.kept_outside(&c, node)
+      return nowhere
+    }
     let at = Dispatching.entry(&c, found.at, type, node)
     return if at == nowhere then nowhere else c.draft.number(type, at)
   }

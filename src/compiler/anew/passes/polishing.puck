@@ -29,9 +29,9 @@ export struct Order {
   most: u32 = 12               /// Up to how many steps they go in everywhere.
   leaf: u32 = 80               /// The same in loops, for one without loops and calls.
   copies: u32 = 160            /// How many steps all copies of a larger one may add.
-  /// Three rules that are right as far as they were tried and off until a program shows that they gain: calls that give
-  /// what they gave are not made again, loads from bytes that can always be read stand in front of loops, and what two
-  /// ways know of memory is known behind them.
+  known: u32 = 480             /// How many may be left of one of whose arguments some are known.
+  /// Three rules that are off until what one of them does wrong is found: calls that give what they gave, loads in
+  /// front of loops from bytes that can always be read, and what two ways know of memory.
   says: bool = false
   fronts: bool = false
   joins: bool = false
@@ -88,8 +88,9 @@ struct Hand {
   told: Polish
 }
 
-// The most threads. With more cores the others stay idle.
+// The most threads, and the most functions of a program.
 const most_hands: u32 = 256
+const most: u32 = 1 << 24
 
 /// Does so with all functions of [m] on as many threads as [Order.crew] lends. Returns `false` if there is no memory,
 /// and then [m] is not to be used.
@@ -508,6 +509,7 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body, is_last
   w.bodies = d.bodies
   let order = d.order
   w.order = Rewriting.Order(calls = order.calls, most = order.most, leaf = order.leaf, copies = order.copies)
+  w.order.known = order.known
   w.order.says = order.says
   w.order.fronts = order.fronts
   w.order.joins = order.joins
@@ -589,7 +591,7 @@ positional fn counts(h: &Hand, f: Pir.Function, body: &Pir.Body, callees: [Scout
   of.size = 0
   for step in body.steps {
     let op = step.op
-    if op == .constant or op == .prove or op == .offset or op == .yield or op == .next or op == .leave { continue }
+    if not Scouting.takes_time(op) { continue }
     of.size = sat(of.size + 1)
     if op == .loop { of.has_loops = true }
     if op == .stack { sat(of.buffers += u64(max(step.number, 0))) }
@@ -624,9 +626,12 @@ positional fn counts(h: &Hand, f: Pir.Function, body: &Pir.Body, callees: [Scout
     }
     if touches.count <= most_touches { break }
   }
+  let shares = stack(Lists.List(Scouting.Share))
+  Scouting.shares(&room, &body, callees, &shares)
   let kept = stack(Supplies.Supply)
   kept.open(&h.kept.source)
   of.touches = kept.copy(touches.used())
+  of.shares = kept.copy(shares.used())
   if room.short or kept.short {
     h.is_short = true
     return

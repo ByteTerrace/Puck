@@ -10,6 +10,7 @@ import Calling
 import Chances
 import Constants
 import Core
+import Dispatching
 import Draft
 import Edges
 import Gathering
@@ -601,6 +602,10 @@ positional fn given_value(c: &Writing.Writer, state: &Invoked, k: u64) {
     return
   }
   var value = Settling.value(&c, given, node)
+  if own.does == .hash and value.is == .value and c.s.row(value.type).traits & .entries != .none {
+    Dispatching.no_value(&c, node)
+    value = c.broken()
+  }
   if word_of(&c, &state, k) != 0 { value = Settling.load(&c, value, node) }
   state.found[k] = Settling.asked(&c, value, node) else { return }
 }

@@ -314,11 +314,10 @@ positional fn together(l: &Linker, m: &Pir.Module, wave: &[Asked], cache: &Build
     if f.sound == .gone { continue }
     let which = l.target_of(one.name, one.wide)
     if which == l.target_of(one.name, false) {
-      if let had = l.ahead.get(one.row - 1) {
-        if had != "" {
-          if let to = &wave[k] { to.text = had }
-          continue
-        }
+      let had = l.ahead[one.row - 1] else ""
+      if had != "" {
+        wave[k].text = had else { continue }
+        continue
       }
     }
     l.room.push(&jobs, Waves.Job(row = one.row - 1, which = u8(which)))

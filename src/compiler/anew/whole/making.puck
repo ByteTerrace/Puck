@@ -294,9 +294,11 @@ positional fn made(h: &Making, order: Order) -> bool {
   let calls = if deepens(order) then Deepening.first else begins(order)
   if order.polishes {
     let did = stack(Polishing.Polish)
-    let roots = stack([u32; 2])
+    let roots = stack([u32; 3])
     roots[0] = Pir.find(of = &h.steps, name = calls) else 0
     roots[1] = Pir.find(of = &h.steps, name = "entry") else 0
+    // What a program for ISA 2 starts with.
+    roots[2] = Pir.find(of = &h.steps, name = Guarding.first) else 0
     // The page calls what a module exports too.
     let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
     let how = Polishing.Order(roots = asked_for, writes_over = true, crew = order.crew)

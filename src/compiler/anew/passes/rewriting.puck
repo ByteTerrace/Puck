@@ -34,6 +34,10 @@ const most_writes: u64 = 32
 // How many steps a loop has that is written out, over all of its turns, and how many turns.
 const most_unwound: u64 = 64
 const most_turns: i128 = 16
+// The same for one of which all numbers are known: nothing of it is left, so only the time to work it out counts.
+const most_known: u64 = 4096
+// A call whose arguments are partly known goes in if at least one step in so many is worked out by that.
+const least_share: u32 = 5
 // How many bytes of buffers go into a function with all that it takes in. They stay in its frame while it runs, so two
 // callees with large ones, which had the same bytes one after the other, would have them beside each other. A frame of
 // more than a page is touched page by page too.
@@ -47,6 +51,8 @@ export struct Order {
   most: u32 = 0                /// A function of at most so many steps goes in everywhere.
   leaf: u32 = 0                /// The same for one without loops and calls,
   copies: u32 = 0              /// and how many steps all copies of a larger one may add.
+  /// How many steps may be left of one of whose arguments some are known, once what hangs on these is worked out.
+  known: u32 = 0
   /// How many steps a function may have with what goes in. Registers are chosen for all of it at once, so a loop loses
   /// them to code beside it. One of at most [most] steps goes in all the same.
   whole: u32 = 2048
@@ -246,7 +252,7 @@ positional fn steps(w: &Walker, g: &Frame, r: u32) -> Spans.Span depth 250 bound
       loop_(&w, &g, step, at)
     } else if step.op == .call and is_said(&w, &g, step) {
       // It gives what it gave before.
-    } else if step.op == .call and goes_in(&w, step) {
+    } else if step.op == .call and goes_in(&w, &g, step) {
       inline_(&w, &g, step)
     } else {
       plain(&w, &g, step, at)
@@ -1072,7 +1078,9 @@ positional fn meet(
 // What a number that a loop carries does in each turn: it grows by [by], or shrinks by it, and another turn comes as
 // long as it is still on this side of [end].
 /// What a number that a loop carries does.
-export struct Count { by: i128 in 1..=1 << 62 = 1 end: u32 = nowhere is_up: bool = true }
+///
+/// With [is_exact] another turn comes for every number but [end], so that it has to be met.
+export struct Count { by: i128 in 1..=1 << 62 = 1 end: u32 = nowhere is_up: bool = true is_exact: bool = false }
 
 // [v] without what only gives it another type or a claim.
 positional fn core(g: &Frame, v: u32) -> u32 {
@@ -1120,6 +1128,11 @@ positional fn counts(w: &Walker, g: &Frame, r: u32, param: u32, next: u32, until
   let a = sides[0] else { return none }
   let b = sides[1] else { return none }
   let own = core(&g, next)
+  if ask.op == .unequal {
+    if core(&g, a) == own { return Count(by = size, end = b, is_up = is_up, is_exact = true) }
+    if core(&g, b) == own { return Count(by = size, end = a, is_up = is_up, is_exact = true) }
+    return none
+  }
   if is_up {
     if ask.op == .less and core(&g, a) == own { return Count(by = size, end = b, is_up = true) }
     if ask.op == .greater and core(&g, b) == own { return Count(by = size, end = a, is_up = true) }
@@ -1151,7 +1164,10 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
   // One of few turns is written out.
   let turns = turns_of(&w, &g, step, region, starts, nexts, until)
   let size = u64(sat(region.end - region.first))
-  if turns > 0 and turns <= most_turns and (turns == 1 or u64(turns) * size <= most_unwound) and p.nodes.count < most_nodes {
+  // Its steps over all turns, or 0 for one that stays a loop.
+  let whole: u64 = if turns > 0 and turns <= most_known and p.nodes.count < most_nodes then u64(turns) * size else 0
+  let is_short = turns == 1 or (turns <= most_turns and whole <= most_unwound)
+  if whole > 0 and (is_short or (whole <= most_known and is_known(&w, &g, step.region, region, starts))) {
     let now: &[u32] = p.room.copy(starts)
     for turn in 0..u32(turns) {
       if is_indexed { set(&g, region.params.at, p.number(Pir.single(kind = .u32), turn)) }
@@ -1297,6 +1313,24 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
   }
 }
 
+// Whether all numbers of the loop [r] are known, which begins with [starts]: it reads constants and tables alone.
+positional fn is_known(w: &Walker, g: &Frame, r: u32, region: Pir.Region, starts: [u32]) -> bool {
+  let p = &w.p
+  if not all(for n in starts { p.is_constant(p.bare(n)) }) { return false }
+  for k in region.first..region.end {
+    let step = g.body.steps[k] else { return false }
+    if step.op == .constant { continue }
+    if not Scouting.is_number(step.op) and step.op != .load { return false }
+    for v in Pir.reads(of = &g.body, step = step) {
+      let value = g.body.values[v] else { return false }
+      if value.region >= r { continue }
+      let n = p.bare(p.stand(node_of(&g, v)))
+      if not p.is_constant(n) and p.node(n).root != .table { return false }
+    }
+  }
+  return true
+}
+
 // What a loop gives that carries [param], which began as [start] and is [next] in the next turn.
 positional fn leaves(w: &Walker, param: u32, start: u32, next: u32, given: u32) -> u32 {
   let p = &w.p
@@ -1320,6 +1354,13 @@ positional fn limits(w: &Walker, g: &Frame, r: u32, n: u32, start: u32, by: Coun
   let from = p.node(start).range
   if not all.is_known or not from.is_known { return }
   let end = outside(&g, by.end, r)
+  // One that may miss its end is only known to stop there if it begins on this side and goes by ones.
+  if by.is_exact {
+    if end == nowhere or by.by != 1 or p.type(end) != type { return }
+    let is_before = if by.is_up then Folds.two(&p, .less, .proved, bool_type, start, end)
+        else Folds.two(&p, .less, .proved, bool_type, end, start)
+    if not p.is_truth(is_before, true) { return }
+  }
   let ends = if end != nowhere then p.node(end).range else Pools.full((g.body.values[by.end] else Pir.Value()).type)
   if not ends.is_known { return }
   if by.is_up {
@@ -1363,6 +1404,8 @@ positional fn turns_of(
     let from = p.value(p.bare(starts[k])) else { return 0 }
     let far: i128 = to - from else { return 0 }
     let way = if by.is_up then far else sat(-far)
+    // One that passes its end goes on.
+    if by.is_exact and (way <= 0 or way % by.by != 0) { return 0 }
     if way <= 0 { return 1 }
     if way > 1 << 64 { return 0 }
     let all = (way + by.by - 1) / by.by
@@ -1405,10 +1448,15 @@ positional fn ways_of(w: &Walker, g: &Frame, r: u32, region: Pir.Region) -> Ways
 // ---- Calls
 
 // Whether the function that [step] calls goes in here.
-positional fn goes_in(w: &Walker, step: Pir.Step) -> bool {
+positional fn goes_in(w: &Walker, g: &Frame, step: Pir.Step) -> bool {
   let one = w.callees[step.symbol] else { return false }
   if not w.order.calls or one.row == 0 or one.stays or not one.is_done { return false }
   if one.size <= w.order.most and one.buffers == 0 { return w.p.nodes.count <= most_nodes }
+  let rest = rest_of(&w, &g, step, one)
+  let is_worth = rest.gone > 0 and rest.gone >= sat(rest.left + rest.gone) / least_share
+  if is_worth and one.buffers == 0 and rest.left <= w.order.known {
+    if w.p.nodes.count <= most_nodes and sat(w.size + rest.left) <= w.order.whole { return true }
+  }
   if sat(w.size + one.size) > w.order.whole { return false }
   // Its buffers would live as long as those of the caller, once for each copy.
   if one.buffers != 0 { return one.calls <= 1 and w.loops.count == 0 and sat(w.taken + one.buffers) <= most_buffers }
@@ -1417,6 +1465,26 @@ positional fn goes_in(w: &Walker, step: Pir.Step) -> bool {
   if is_leaf and one.size <= w.order.leaf and w.loops.count > 0 { return true }
   let added = u64(one.size) * u64(sat(one.calls - 1))
   return added <= (if is_leaf then w.order.copies else w.order.copies / 8)
+}
+
+/// How many steps of a called function are left where its arguments are what they are, and how many are gone.
+export struct Rest { left: u32 = 0 gone: u32 = 0 }
+
+positional fn rest_of(w: &Walker, g: &Frame, step: Pir.Step, one: Scouting.Callee) -> Rest {
+  if length(one.shares) == 0 { return Rest(left = one.size) }
+  let reads = Pir.reads(of = &g.body, step = step)
+  var known: u64 = 0
+  for k in 0..min(length(reads), Scouting.most_noted) {
+    let n = node_of(&g, reads[k])
+    if n != nowhere and w.p.is_constant(w.p.bare(w.p.stand(n))) { known = known | (1u64 << (k & (Scouting.most_noted - 1))) }
+  }
+  var rest = Rest(left = one.size)
+  for share in one.shares {
+    if share.on & ~known != 0 { continue }
+    rest.left = sat(rest.left - share.size)
+    rest.gone = sat(sat(rest.gone + share.size) + share.more)
+  }
+  return rest
 }
 
 positional fn inline_(w: &Walker, g: &Frame, step: Pir.Step) {
@@ -1435,7 +1503,7 @@ positional fn inline_(w: &Walker, g: &Frame, step: Pir.Step) {
     return
   }
   enters(&w, &h, body, f.effect == .node)
-  w.size = sat(w.size + one.size)
+  w.size = sat(w.size + rest_of(&w, &g, step, one).left)
   w.taken = sat(w.taken + one.buffers)
   let own = body.regions[0] else Pir.Region()
   for k in 0..own.params.count {

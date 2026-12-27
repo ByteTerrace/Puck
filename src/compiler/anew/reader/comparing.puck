@@ -42,7 +42,10 @@ export positional fn compared(
     // That is of what a call gives beside a value: a member that lies somewhere is read, and two that may be none are
     // held against each other as they are.
     let made = Typing.ungrouped(&c.s, if from.is.form == .maybe then x else y)
-    let is_call = (from.is.form == .maybe) != (to.is.form == .maybe) and c.s.kind(made) == .Invoke
+    // Lanes that are written there are never `none`, though they take the type of what stands beside them.
+    let other = Typing.ungrouped(&c.s, if from.is.form == .maybe then y else x)
+    let is_alone = (from.is.form == .maybe) != (to.is.form == .maybe) or c.s.kind(other) == .Group
+    let is_call = is_alone and c.s.kind(made) == .Invoke
     if is_call and inner.form == .plain and inner.lanes > 1 {
       c.s.tell(
         .T032,

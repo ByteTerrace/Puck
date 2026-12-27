@@ -7,6 +7,7 @@
 ///
 /// A key costs as much as the function has steps and names, and reading code back as much as it has bytes.
 module Kept
+import Arenas
 import CachedCode
 import Emitted
 import Linked
@@ -14,17 +15,19 @@ import Lists
 import Notes
 import Pens
 import Pir
+import PirText
 import Selection
 import Sha256
 import Supplies
 import Targets
+import Texts
 import Unwinding
 
 /// The key of the code of [f] of [m] for the target [which] of [goal], in memory of [room], or nothing for a function
 /// that has none. [names] says what the symbols of [m] are.
 ///
 /// What is kept names everything by text, so the key has the name of the function and of all that it names beside what
-/// [CachedCode.Keys.key_of] has: two functions with the same steps that call others share no code.
+/// `CachedCode.Keys.key_of` has: two functions with the same steps that call others share no code.
 export positional fn key_of(
   keys: &CachedCode.Keys,
   m: &Pir.Module,
@@ -121,4 +124,47 @@ export positional fn read(room: &Supplies.Supply, text: [u8], made: &Linked.Fres
   p.read(text, &room.from)
   pass(&p, &made)
   return p.is_whole()
+}
+
+// Two callers with the same steps, which call two functions that are alike.
+const twins: [u8] = """
+fn @one(%n: u32) -> (u32) effect pure {
+  return %n
+}
+
+fn @two(%n: u32) -> (u32) effect pure {
+  return %n
+}
+
+fn @first(%n: u32) -> (u32) effect pure {
+  %a = call @one(%n) -> (u32)
+  return %a
+}
+
+fn @second(%n: u32) -> (u32) effect pure {
+  %a = call @two(%n) -> (u32)
+  return %a
+}
+
+"""
+
+// The key of the code of the function in row [row] of [twins].
+positional fn key_in_twins(room: &Supplies.Supply, row: u32) -> [u8] {
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = twins, to = &m, told = &told, from = &room.from) { return "" }
+  let keys = stack(CachedCode.Keys)
+  keys.begin(&m, &room)
+  let f = m.functions.get(row) else { return "" }
+  return key_of(&keys, &m, Selection.index(&room, &m), f, Linked.Goal(), .x64, &room)
+}
+
+// Kept code names what it calls by text. With one key for both, `second` got the code of `first` and called `one`.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 262144]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let first = key_in_twins(&room, 2)
+  first != "" and first != key_in_twins(&room, 3)
 }

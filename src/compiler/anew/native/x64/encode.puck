@@ -253,8 +253,8 @@ positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
 
 // ---- Carries
 
-// Marks each carry that only the instruction behind the one that gives it reads, as its carry. It never leaves the
-// flag then: no `setc` writes it out and no `bt` reads it back.
+// Marks each carry that stays in the flag: no `setc` writes it out, and nothing reads it back. That is one that nobody
+// reads, one that the instruction behind it takes as its carry, and one that only the choices right behind it ask.
 positional fn chain(s: &Leaves.Work, direct: &[bool]) {
   let reads: &[u32] = s.room.zeros(length(direct))
   if s.room.short { return }
@@ -266,18 +266,39 @@ positional fn chain(s: &Leaves.Work, direct: &[bool]) {
       reads[one.value] = sat(n + 1) else { continue }
     }
   }
-  for k in 1..s.code.ins.count {
-    let next = s.code.ins.used()[k] else { break }
-    let i = s.code.ins.used()[sat(k - 1)] else { break }
-    if i.op != .overflows or next.op != .overflows or i.cold != next.cold { continue }
-    // A product has no carry, and the flag of numbers with a sign is another.
-    if i.member == 7 or next.member == 7 or i.signed { continue }
+  for k in 0..s.code.ins.count {
+    let i = s.code.ins.used()[k] else { break }
+    if i.op != .overflows { continue }
     let over = s.code.defined(i)[1] else { continue }
-    let carry = s.code.used(next)[2] else { continue }
-    if over.what != .value or carry.what != .value or over.value != carry.value { continue }
-    if (reads[over.value] else 0) != 1 { continue }
+    if over.what != .value { continue }
+    let asked = reads[over.value] else { continue }
+    // A product has no carry, and the flag of numbers with a sign is another.
+    if asked != 0 and (i.member == 7 or i.signed or not taken_behind(&s, k, over, asked)) { continue }
     direct[over.value] = true else { continue }
   }
+}
+
+// Whether all [asked] reads of [over], which the instruction at [at] gives, take it from the flag: the carry of the
+// instruction behind, or choices that follow one another and ask it and nothing else.
+positional fn taken_behind(s: &Leaves.Work, at: u32, over: Lir.Arg, asked: u32) -> bool {
+  let from = s.code.ins.used()[at] else { return false }
+  var found: u32 = 0
+  for k in at + 1..s.code.ins.count {
+    let next = s.code.ins.used()[k] else { break }
+    if next.cold != from.cold { break }
+    if next.op == .nothing { continue }
+    let uses = s.code.used(next)
+    if next.op == .overflows and found == 0 {
+      let carry = uses[2] else { return false }
+      return next.member != 7 and asked == 1 and is_same(carry, over)
+    }
+    if next.op != .select or (next.cond != .equal and next.cond != .unequal) { break }
+    let a = uses[0] else { return false }
+    let b = uses[1] else { return false }
+    if not is_same(a, over) or b.what != .number or b.number != 0 { break }
+    sat(found += 1)
+  }
+  return found == asked
 }
 
 positional fn is_same(a: Lir.Arg, b: Lir.Arg) -> bool {

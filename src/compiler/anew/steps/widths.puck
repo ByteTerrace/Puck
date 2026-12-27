@@ -61,6 +61,7 @@ export struct Widths {
   facts: Proven.Facts        /// What was proved of the steps. Whoever calls [begin] puts it here first,
   result: u32               /// and the type of what the function gives, or 0 for none.
   room: Supplies.Supply
+  at: u32 = nowhere          /// The step that [refused] is asked of, for who has put [facts] here.
   types: &[Types.Table]
   body: Core.Body
   made: [Bounds.Range]      // Between which numbers each value lies, in the steps that it counts.
@@ -182,14 +183,18 @@ export positional fn is_idle(w: &Widths, own: Core.Step) -> bool {
   return not read.is_whole and read.low == .none
 }
 
+// Whether the step [own] has a number of 256 bits in sight: its own or one that it reads.
+positional fn has_long(w: &Widths, own: Core.Step) -> bool {
+  return w.plain(own.type).kind.bytes() == 32
+      or any(for v in w.body.reads(own) { w.plain(w.body.value(v).type).kind.bytes() == 32 })
+}
+
 // Notes what the step [own] reads of each of its operands.
 positional fn reads_of(w: &Widths, own: Core.Step) {
   if w.is_idle(own) { return }
   let all = w.body.reads(own)
   let low = low_of(&w, own)
-  let is_long = w.plain(own.type).kind.bytes() == 32
-      or any(for v in all { w.plain(w.body.value(v).type).kind.bytes() == 32 })
-      or (own.value != nowhere and (w.reads[own.value] else Read()).is_long)
+  let is_long = w.has_long(own) or (own.value != nowhere and (w.reads[own.value] else Read()).is_long)
   for k in 0..length(all) {
     let is_count = own.op == .shift_left and k > 0
     let is_test = own.op == .select and k == 0
@@ -350,6 +355,22 @@ positional fn reaches_by(w: &Widths, own: Core.Step) {
     least, greatest, clamp {
       made.low = lesser(w.end(a, false), w.end(b, false))
       made.high = greater(w.end(a, true), w.end(b, true))
+    }
+    // A factor alone, or one that its divisor takes back. Of any other quotient nothing is said.
+    scale {
+      let n = w.body.numbers[own.number] else Edges.of(1)
+      let d = w.body.numbers[own.other] else Edges.of(1)
+      if n == d {
+        made.low = w.end(a, false)
+        made.high = w.end(a, true)
+      } else if d == Edges.of(1) {
+        let one = product(w.end(a, false), long(n))
+        let two = product(w.end(a, true), long(n))
+        made.low = lesser(one, two)
+        made.high = greater(one, two)
+      } else {
+        return
+      }
     }
     select {
       let c = w.body.read(own, 2)
@@ -606,12 +627,16 @@ export positional fn refused(w: &Widths, own: Core.Step) -> Refusal? {
   let is_divided = own.op == .divide or own.op == .remainder
   if (is_divided or own.op == .shift_right) and is.kind.is_integer() {
     let count: u64 = if is_divided then 2 else 1
-    let has_long = any(for v in all { (w.reads[v] else Read()).is_long })
-    let room: u32 = if has_long then 256 else most_divided
+    // A step for nothing was not asked what it reads ([is_idle]), so its own types are looked at again.
+    let is_long = w.has_long(own) or any(for v in all { (w.reads[v] else Read()).is_long })
+    let room: u32 = if is_long then 256 else most_divided
     var whole = Bounds.nothing
     for v in all[0..min(count, length(all))] {
-      whole = whole.join(w.range(v))
-      if not has_room(w.range(v), is.kind, room) { return Refusal(value = v, bits = w.bits(v), most = room) }
+      // Behind a check that a number fits it is smaller than where it was made.
+      var range = w.range(v)
+      if w.at != nowhere { range = range.meet(w.facts.range_at(w.at, v) else Bounds.any) }
+      whole = whole.join(range)
+      if not has_room(range, is.kind, room) { return Refusal(value = v, bits = w.bits(v), most = room) }
     }
     if not has_room(whole, is.kind, room) {
       return Refusal(why = .together, value = all[0] else nowhere, most = room)

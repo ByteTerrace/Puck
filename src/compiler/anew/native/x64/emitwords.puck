@@ -271,10 +271,14 @@ positional fn choose(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let uses = c.used(i)
   let yes = uses[2] else { return }
   let no = uses[3] else { return }
-  if not w.tested { flags(&w, &c, i) }
+  let asked = uses[0] else { return }
+  let in_flag = is_in_flag(&w, asked)
+  if not w.tested and not in_flag { flags(&w, &c, i) }
   let own = w.register_of(d)
   let to = w.target(d, Seats.r10)
-  var cond = i.cond
+  // A carry that stayed in the flag is 1 where the flag says below.
+  var cond: Notes.Condition = if not in_flag then i.cond
+      else if i.cond == .unequal then .below else .above_or_equal
   var first = no
   var second = yes
   // Where the result has the register of what it gets if the test holds, the other one is moved in.

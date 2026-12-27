@@ -9,6 +9,7 @@ module Scouting
 import Lists
 import Pir
 import Pools
+import Spans
 import Supplies
 
 const nowhere: u32 = Pir.nowhere
@@ -60,7 +61,20 @@ export struct Callee {
   goes_beyond: bool = false
   touches: [Touch] = []        /// What it writes behind its parameters.
   keeps: u64 = 0               /// A bit for each parameter whose address may be kept or given back.
+  shares: [Share] = []         /// What is worked out once some of its parameters are known.
 }
+
+/// Steps that hang on nothing but some parameters, which have a bit each in [on].
+export struct Share {
+  on: u64 = 0
+  size: u32 = 0                /// How many stand in the function itself,
+  more: u32 = 0                /// and how many in those that it calls with these alone.
+}
+
+// The mark of what hangs on more than parameters, as on memory.
+const on_more: u64 = greatest(u64)
+// So many shares are told apart. Steps of others count as if nothing could be known of them.
+const most_shares: u32 = 8
 
 /// Bytes that a function writes, so far behind its parameter [param]. For 0 [bytes] the place behind that is not known.
 export struct Touch { param: u32 = 0 at: i64 = 0 bytes: u32 = 0 }
@@ -287,6 +301,90 @@ positional fn parts(s: &Scout, room: &Supplies.Supply) {
     let cell = s.cell_of[one.step] else { continue }
     if cell != 0 and one.is_write { room.push(&s.changes, Change(step = one.step, cell = cell - 1)) }
   }
+}
+
+/// Finds the shares of the function whose code is [b] and puts them into [to]. What a loop makes hangs on all that is
+/// read in it. The cost is a visit for each step and one more for each loop around it.
+export positional fn shares(room: &Supplies.Supply, b: &Pir.Body, known: [Callee], to: &Lists.List(Share)) {
+  let on: &[u64] = room.zeros(length(b.values))
+  let whole = b.regions[0] else { return }
+  for k in 0..whole.params.count {
+    Pools.note(&on, u64(whole.params.at) + k, if k < most_noted then 1u64 << (k & (most_noted - 1)) else on_more)
+  }
+  // Of the last step of each side of a branch the branch, and one more.
+  let owners: &[u32] = room.zeros(length(b.steps))
+  for one in b.regions { if one.owner != nowhere and one.end > 0 { Pools.note(&owners, one.end - 1, wrap(one.owner + 1)) } }
+  for at in 0..length(b.steps) {
+    let step = b.steps[at] else { break }
+    if step.op == .constant { continue }
+    var mine = hangs(&b, step, on, known)
+    if step.op == .loop {
+      let region = b.regions[step.region] else { return }
+      for k in region.first..region.end {
+        let inner = b.steps[k] else { break }
+        if inner.op == .constant or inner.op == .yield or inner.op == .next { continue }
+        mine = mine | hangs(&b, inner, on, known)
+      }
+      marks(&on, region.params, mine)
+    }
+    marks(&on, step.results, mine)
+    let owner = owners[at] else 0
+    if step.op == .yield and owner != 0 { marks(&on, (b.steps[owner - 1] else Pir.Step()).results, mine) }
+    if mine == 0 or mine == on_more or not takes_time(step.op) or step.op == .loop or step.op == .branch { continue }
+    let more = if step.op == .call then (known[step.symbol] else Callee()).size else 0
+    if let had = first_position(for it in to.used() where it.on == mine) {
+      if let share = &to.used()[had] {
+        share.size = sat(share.size + 1)
+        share.more = sat(share.more + more)
+      }
+    } else if to.count < most_shares {
+      room.push(&to, Share(on = mine, size = 1, more = more))
+    }
+  }
+}
+
+positional fn marks(on: &[u64], span: Spans.Span, mine: u64) {
+  for k in 0..span.count { Pools.note(&on, u64(span.at) + k, (on[u64(span.at) + k] else 0) | mine) }
+}
+
+// The parameters on which the step [step] hangs, by what is known in [on] of its operands.
+positional fn hangs(b: &Pir.Body, step: Pir.Step, on: [u64], known: [Callee]) -> u64 {
+  let op = step.op
+  let reads = Pir.reads(of = &b, step = step)
+  var all: u64 = 0
+  for v in reads { all = all | (on[v] else on_more) }
+  if op == .load { return if is_in_table(&b, reads[0] else nowhere, known) then all else on_more }
+  if op == .call {
+    let one = known[step.symbol] else Callee()
+    let is_free = one.is_done and not one.goes_beyond and not one.reads and length(one.touches) == 0
+    return if is_free then all else on_more
+  }
+  return if is_number(op) then all else on_more
+}
+
+/// Whether what a step gives follows from its operands alone. A load is none, though one of a table is as good, and
+/// neither is a call.
+export positional fn is_number(op: Pir.Op) -> bool {
+  return not op.within(.load, .exchange_if) and not op.within(.call, .split) and op != .stack and op != .pause
+      and op != .discard and op != .processor and op != .enabled_state and op != .reveal
+}
+
+// Whether the address [v] was made of that of a table.
+positional fn is_in_table(b: &Pir.Body, v0: u32, known: [Callee]) -> bool {
+  var v = v0
+  for _ in 0..8 {
+    let value = b.values[v] else { return false }
+    let step = b.steps[value.step] else { return false }
+    if step.op == .address { return is_table(&b, v, known) }
+    if step.op != .offset and step.op != .index { return false }
+    v = Pir.reads(of = &b, step = step)[0] else { return false }
+  }
+  return false
+}
+
+/// Whether a step takes time by itself.
+export positional fn takes_time(op: Pir.Op) -> bool {
+  return op != .constant and op != .prove and op != .offset and op != .yield and op != .next and op != .leave
 }
 
 /// Which of [steps] is the first that is no step before [first].

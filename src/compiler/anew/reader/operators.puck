@@ -534,9 +534,9 @@ export positional fn no_result(c: &Writing.Writer, node: u32) {
   }
   let kind = c.s.kind(above)
   let of = c.s.first(above)
-  let is_built_in = kind == .Invoke and c.s.kind(of) == .Name and c.s.meaning(c.s.name(of, 0)).means != .function
+  let is_built_in = kind == .Invoke and c.s.kind(of) == .Name and c.s.meaning(c.s.name(of, 0)).means == .built_in
   c.s.tell(
-    if kind == .Binary or is_built_in then .T006 else .T001,
+    if kind == .Binary or kind == .Unary or is_built_in then .T006 else .T001,
     node,
     "This call has no result\nhelp: Use a function that returns a value.",
     "",
