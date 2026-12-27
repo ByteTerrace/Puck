@@ -671,19 +671,24 @@ positional fn narrows(s: &Leaves.Work, value: u32, a: u32) {
   let each = max(Pir.narrow_bytes(s.type_of(a), type), 1)
   let x = stack(Lists.List(Lir.Arg))
   lanes_of(&s, a, &x)
-  if type.lanes > 1 {
-    let out = stack(Lists.List(Lir.Arg))
-    for one in x.used() { s.room.push(&out, s.extend(one, each, false, 4)) }
-    build(&s, value, out.used())
-    return
+  let holds: u32 in 4..=16 = if type.lanes > 1 then 16 else if type.kind == .u64 then 8 else 4
+  let word = min(holds, 8)
+  let out = stack(Lists.List(Lir.Arg))
+  for part in 0..holds / word {
+    var all_ = Lir.number(0)
+    for k in 0..word / each {
+      let one = x.get(part * (word / each) + k) else { break }
+      let low = s.extend(one, each, false, 8)
+      all_ = if k == 0 then low else s.alu(1, 8, all_, s.shifted(0, 8, low, Lir.number(8 * each * k)))
+    }
+    if type.lanes == 1 {
+      s.set(value, [all_])
+      return
+    }
+    s.room.push(&out, s.extend(all_, 4, false, 4))
+    s.room.push(&out, s.shifted(1, 8, all_, Lir.number(32)))
   }
-  var all_ = Lir.number(0)
-  for k in 0..x.count {
-    let one = x.get(k) else { break }
-    let low = s.extend(one, each, false, 8)
-    all_ = s.alu(1, 8, all_, s.shifted(0, 8, low, Lir.number(8 * each * k)))
-  }
-  s.set(value, [all_])
+  build(&s, value, out.used())
 }
 
 // The step [step] on lanes, for those that nothing but vectors have. Returns `false` for none of these.

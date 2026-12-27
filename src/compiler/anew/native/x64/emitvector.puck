@@ -169,7 +169,7 @@ positional fn lanes_of_one(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     w.pair(by_width(i.disp, "", "", "plzcntd", "plzcntq"), i.size, to, from)
   } else if op == .lanes_sum {
     // The sum of the differences from zero is the sum.
-    w.three(the_pxor, i.size, Seats.xmm14, Seats.xmm14, Seats.xmm14)
+    w.three(if i.size == 64 then the_pxorq else the_pxor, i.size, Seats.xmm14, Seats.xmm14, Seats.xmm14)
     w.three(the_psadbw, i.size, to, from, Seats.xmm14)
   } else {
     let signed = op == .lanes_widened_signed
@@ -366,9 +366,11 @@ positional fn build(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let width: u32 in 1..=8 = if i.disp >= 8 then 8 else if i.disp >= 4 then 4 else if i.disp >= 2 then 2 else 1
   let to = w.vector_target(d)
   half(&w, to, uses, 0, width)
-  if i.size == 32 {
-    half(&w, Seats.xmm14, uses, u64(16 / width), width)
-    three_with(&w, "inserti128", 32, to, to, Seats.xmm14, 1)
+  // Each 16 bytes above the first ones are made beside it and put in.
+  let name = if i.size == 64 then "inserti32x4" else "inserti128"
+  for k in 1..max(u32(i.size) / 16, 1) {
+    half(&w, Seats.xmm14, uses, u64(k * (16 / width)), width)
+    three_with(&w, name, i.size, to, to, Seats.xmm14, i64(k))
   }
   w.put(d, to)
 }

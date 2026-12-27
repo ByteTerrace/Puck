@@ -2,7 +2,7 @@
 /// worked out from the ranges of what it reads. A formula is a list of nodes, each behind the parts that it is made of
 /// and each a part of one other. It is exact: a node counts whole steps of its own, a fraction of the number 1, so that
 /// nothing is rounded and no factor that cancels costs a bit.
-module Polynomials
+module FormulaRanges
 import Memory
 import Views
 import Wholes

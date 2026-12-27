@@ -1411,7 +1411,7 @@ export positional fn formula_of(s: &Subjects.Subject, node: u32, params: [Module
       low = s.limit(Edges.of(clamp(limits.low.near(), 0, greatest(u32)))),
       high = s.limit(Edges.of(clamp(limits.high.near(), 0, greatest(u32)))),
     ))
-    s.kept.push(&s.given, Modules.Meaning(name = params[k].name, means = .given, at = open))
+    s.work.push(&s.given, Modules.Meaning(name = params[k].name, means = .given, at = open))
   }
   let made = amount_by(&s, s.first(line), true) else 0
   s.given.truncate(begun)
