@@ -470,12 +470,25 @@ export fn again(own: &State, who: asker in 0..askers, runs: u32 in 0..=again_mos
 }
 
 /// Has so many follow, each [gap] ticks behind the one before, and forgets the last [Fault].
+/// Refuses a line whose last follower would need more than 255 ticks of history.
 export fn line(own: &State, who: asker in 0..askers, count: u32 in 0..=line_most, gap: u32 in 1..=64) -> bool {
+  return own.form(count, gap)
+}
+
+positional fn form(own: &State, count: u32 in 0..=line_most, gap: u32 in 1..=64) -> bool {
+  if count * gap >= past_most { return false }
   own.count = count
   own.gap = gap
   for n in 0..count { own.followers[n] = own.before(own.delay_of(n)) }
   own.fault = Fault()
   return true
+}
+
+example {
+  let own = stack(State)
+  own.form(128, 1)
+  not own.form(128, 2)
+  own.delay_of(127) == 128
 }
 
 /// Lays these views over the picture, and takes the others away.
