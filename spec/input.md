@@ -184,7 +184,10 @@ redeclaration of a port.
    and fill in `asked` at the end of the tick.
 2. At its next instant the deciding world takes questions with `asked > decided`,
    grouped by function. Shuffle each group each tick so no asker always comes first.
-   Use Fisher–Yates with the first 8 bytes of the canonical big-endian XXH3-128 digest (read as little-endian `u64`, i.e., byte-swapped high 64 bits) over the deciding world's ID, tick and list index (both `u64`). A new asker gets a row, whose index is `asker`. With no row, wait.
+   Use Fisher–Yates with the first 8 bytes of the canonical big-endian XXH3-128 digest (read as little-endian `u64`, i.e., byte-swapped high 64 bits) over the deciding
+   world's ID (32 bytes), the tick (`u64`), the index within the group (`u32`, from 0) and the number of the function in the
+   plan (`u32`), and swap that index with the draw modulo one more than it. So what is asked of one function cannot
+   change who comes first at another one, and looking changes nothing. A new asker gets a row, whose index is `asker`. With no row, wait.
 3. A script takes only the first question while idle. Other questions wait even
    if sealed together. Keep `runs` until the tick in which the script returns.
    If an edit stops it, clear `runs` and set `decided` to the question number
