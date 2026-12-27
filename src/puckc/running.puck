@@ -1610,7 +1610,8 @@ positional fn fits(
     ) == 0
   }
   for name in names {
-    if head.world_in(name.text) == none {
+    // Nobody plays in a world that only a question begins, so a replay need not name it.
+    if head.world_in(name.text) == none and not is_started(&m, &p, worlds, name.text) {
       return Workspace.refuse(first = "the replay does not name the world `", second = name.text, third = "`") == 0
     }
   }
