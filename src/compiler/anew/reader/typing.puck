@@ -155,6 +155,10 @@ positional fn array(
   if s.row(count).traits & .open != .none { own.by = s.list_of([count]) }
   if lies { return s.typed(own) }
   own.marks = if writes then .sized | .writes else .sized
+  if at == .local and (s.kind(s.tree.parent(node)) == .Let or s.kind(s.tree.parent(node)) == .Var) {
+    s.tell(.T011, node, "A local holds a view of the buffer\nhelp: Let the buffer supply the type.", "", "")
+    return s.desk.unknown
+  }
   if at != .parameter and at != .behaviour {
     s.tell(
       .T026,
@@ -339,7 +343,10 @@ positional fn type_named(s: &Subjects.Subject, name: u32) -> u32 {
 // ---- What may be none, and secrets
 
 positional fn maybe(s: &Subjects.Subject, node: u32, at: Place) -> u32 depth Desks.most_nested bound greatest(u32) {
-  let of = nested_said(&s, s.part(node, 0), if at == .result then .result else .element) else s.desk.unknown
+  // An array behind the `?` lies whole, whatever the place, so that what is told is that the choice cannot hold it.
+  let is_array = s.kind(s.part(node, 0)) == .ArrayType
+  let of = nested_said(&s, s.part(node, 0), if at == .result and not is_array then .result else .element)
+      else s.desk.unknown
   if not s.is_known(of) { return s.desk.unknown }
   let row = s.row(of)
   if row.traits & .in_place != .none {

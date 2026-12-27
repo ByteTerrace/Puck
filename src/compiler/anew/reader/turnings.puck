@@ -159,7 +159,10 @@ export positional fn while_begins(c: &Writing.Writer, node: u32) -> While {
   let third = c.s.part(node, 2)
   let own = if second == body then Limit() else limit(&c, second, if third == body then nowhere else third)
   if not own.is_there { Rooms.unlimited(&c, node) }
-  if own.is_free { Rooms.loops(&c) }
+  if own.is_free {
+    Rooms.loops(&c)
+    Writing.reaches_node(&c)
+  }
   let fails = c.fails
   let past = begin_past(&c, own, node)
   c.fails = nowhere

@@ -224,7 +224,9 @@ positional fn counts(m: &Pir.Module, at: u32, callees: &[Rewriting.Callee], writ
     if op == .loop { of.has_loops = true }
     if op == .stack { of.has_buffers = true }
     if op == .call or op == .call_pointer or op == .split { of.has_calls = true }
-    let calls = op == .call and (writes[step.symbol] else true)
+    // A load that others see the order of ends what a caller knows of memory, as a write does.
+    let calls = (op == .call and (writes[step.symbol] else true))
+        or (op == .load and f.effect == .node and step.traits & .loose == .none)
     if calls or op == .store or op == .store_lanes or op.within(.keep_stores, .exchange_if) or op == .call_pointer
         or op == .split or op == .pause {
       can_write = true

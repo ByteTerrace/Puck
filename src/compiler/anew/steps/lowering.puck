@@ -785,20 +785,9 @@ positional fn turns(
   goes_on(&w, closed, 0)
 }
 
-// Has what the prover knows of the numbers that a loop carries stand in the steps (`prove`), where that is less than
-// their type has. Who counts over the steps need not find it out again.
+// Says of the numbers that a loop carries what the prover knows of them.
 positional fn says_carried(w: &Weaving.Loom, params: Spans.Span) {
-  for nth in 0..params.count {
-    let v = sat(params.at + nth)
-    let x = w.l.now[v] else nowhere
-    if x == nowhere or w.l.type_at(v) != 0 or w.l.words_in(v) != 0 { continue }
-    let type = w.l.c.type(x)
-    if not type.kind.is_integer() or type.lanes > 1 or type.kind.bytes() > 16 { continue }
-    let range = w.l.range(v)
-    let full = Bounds.full(type.kind)
-    if not range.within(full) or full.within(range) { continue }
-    w.l.set(v, Counting.proved(&w.l, x, range))
-  }
+  for nth in 0..params.count { Weaving.says(&w, sat(params.at + nth)) }
 }
 
 // How often the loop [own] turns at most: what was proved, or else what the source says, or once if no way of it

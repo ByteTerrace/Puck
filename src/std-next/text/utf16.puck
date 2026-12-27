@@ -1,0 +1,301 @@
+/// Text in UTF-16, as Windows takes and gives it, from UTF-8 and back.
+///
+/// Both ways refuse ill-formed text, a surrogate without its other half among it: a letter put in its place would name
+/// another file. Neither ends the text with a NUL.
+module Utf16
+import ByteWords
+import Utf8
+import Views
+
+// The scalars that one unit cannot hold take two surrogates. The first has the upper half of the 20 bits that are left
+// when this many are subtracted, and the second the lower half (RFC 2781, section 2.1).
+const from_pairs: u32 = greatest(u16) + 1
+const half_bits = 10
+const in_half = (1 << half_bits) - 1
+/// The first surrogates begin here and end at [seconds].
+export const firsts: u32 = Utf8.surrogates
+/// The second surrogates begin here and end at [seconds_end].
+export const seconds: u32 = firsts + (1 << half_bits)
+/// See [seconds].
+export const seconds_end: u32 = seconds + (1 << half_bits)
+
+// How many letters of ASCII go at a time.
+const at_once: u32 = size(u32)
+
+// How many units a scalar has at most.
+const longest: u32 = 2
+
+/// Returns the scalar of the two surrogates [high] and [low]. Only their lower bits count.
+export fn joined(high: u32, low: u32) -> u32 in from_pairs..Utf8.scalar_end {
+  return from_pairs + ((high & in_half) << half_bits) + (low & in_half)
+}
+
+example { joined(high = 0xD83D, low = 0xDE00) == 0x1F600 }
+
+/// Writes [text] into [to] and returns what it wrote, or `none` where [text] is ill formed or [to] too short. Then [to]
+/// begins with the scalars before that place, each whole, and is as it was behind them.
+export fn from_utf8(text: [u8], to: &[u16]) -> [u16]? {
+  var at: u32 = 0
+  var n: u32 = 0
+  while at < length(text) bound greatest(u32) {
+    if at + at_once <= length(text) and n + at_once <= length(to) {
+      let four = load(u32, text[at..])
+      if four & 0x80808080 == 0 {
+        store(u64, to[n..], ByteWords.spread(four))
+        wrap(at += at_once)
+        wrap(n += at_once)
+        continue
+      }
+    }
+    if text[at] < 0x80 {
+      to[n] = text[at] else { return none }
+      wrap(at += 1)
+      wrap(n += 1)
+      continue
+    }
+    let one = Utf8.decode(bytes = text, at = at)
+    if not one.valid { return none }
+    wrap(at += one.length)
+    var unit = one.scalar
+    if unit >= from_pairs {
+      // No first half without room for the second.
+      if n + 1 >= length(to) { return none }
+      // The mask changes nothing. It shows the checker that the unit fits.
+      to[n] = u16(firsts - (from_pairs >> half_bits) + ((unit >> half_bits) & (2 * in_half + 1)))
+      wrap(n += 1)
+      unit = seconds | (unit & in_half)
+    }
+    to[n] = u16(unit) else { return none }
+    wrap(n += 1)
+  }
+  return to[0..n]
+}
+
+// Names in ASCII.
+workload(n: u32 in 1..=31) {
+  let text = stack([u8; 31])
+  for i in 0..31 { text[i] = 'a' + u8(i % 26) }
+  from_utf8(text = text[0..n], to = stack([u16; 64]))
+}
+
+/// Writes [units] into [to] and returns what it wrote, or `none` where [units] are ill formed or [to] too short. Then
+/// [to] begins with the scalars before that place, each whole, and is as it was behind them.
+export fn to_utf8(units: [u16], to: &[u8]) -> [u8]? {
+  var n: u32 = 0
+  var high: u32 = 0      // the first half of a pair that waits for its second, or 0
+  var at: u64 = 0
+  while at < length(units) bound Views.most {
+    if at + at_once <= length(units) and high == 0 and n + at_once <= length(to) {
+      let four = load(u64, units[at..])
+      if four & 0xFF80FF80FF80FF80 == 0 {
+        store(u32, to[n..], ByteWords.narrowed(four))
+        at += at_once
+        wrap(n += at_once)
+        continue
+      }
+    }
+    let unit = units[at]
+    at += 1
+    if unit < 0x80 and high == 0 {
+      to[n] = u8(unit) else { return none }
+      wrap(n += 1)
+      continue
+    }
+    let second = unit >= seconds and unit < seconds_end
+    if second != (high != 0) { return none }
+    if unit >= firsts and unit < seconds {
+      high = unit
+      continue
+    }
+    let one = Utf8.encode(scalar = if second then joined(high = high, low = unit) else unit)
+    high = 0
+    let there = &to[n..n + one.length] else { return none }
+    for i in 0..one.length { there[i] = one.byte(i) }
+    wrap(n += one.length)
+  }
+  if high != 0 { return none }
+  return to[0..n]
+}
+
+// Names in ASCII.
+workload(n: u32 in 1..=31) {
+  let units = stack([u16; 31])
+  for i in 0..31 { units[i] = 'a' + u16(i % 26) }
+  to_utf8(units = units[0..n], to = stack([u8; 64]))
+}
+
+// The same text in both forms: a scalar of each length, and a letter.
+const some_text: [u8] = "é日😀."
+const some: [u16] = [0xE9, 0x65E5, 0xD83D, 0xDE00, '.']
+const edges: [u16] = [0x7F, 0x80, 0x7FF, 0x800, 0xD7FF, 0xE000, 0xFFFF, 0xD800, 0xDC00, 0xDBFF, 0xDFFF]
+const edges_text: [u8] = "\u{7F}\u{80}\u{7FF}\u{800}\u{D7FF}\u{E000}\u{FFFF}\u{10000}\u{10FFFF}"
+const two_firsts: [u16] = [0xD83D, 0xD83D, 0xDE00]
+
+example {
+  // The first and the last scalars of each length.
+  let units = from_utf8(text = edges_text, to = stack([u16; length(edges)])) else { return false }
+  units == edges
+  let back = to_utf8(units = edges, to = stack([u8; length(edges_text)])) else { return false }
+  back == edges_text
+}
+
+example {
+  let room = stack([u16; length(some)])
+  let units = from_utf8(text = some_text, to = &room) else { return false }
+  units == some
+  from_utf8(text = "é日😀..", to = &room) == none      // no room
+  let bytes = stack([u8; length(some_text)])
+  let text = to_utf8(units = some, to = &bytes) else { return false }
+  text == some_text
+  to_utf8(units = some, to = &bytes[0..length(bytes) - 1]) == none
+  to_utf8(units = some[0..3], to = &bytes) == none      // a first half at the end
+  to_utf8(units = some[3..], to = &bytes) == none      // a second half alone
+  to_utf8(units = two_firsts, to = &bytes) == none
+}
+
+// What is well formed in UTF-8 goes to UTF-16 and comes back the same, and nothing else goes. Three times the letters that
+// go at a time, a choice: at least two, so that they stand before and behind some that do not.
+property(text: [u8; 3 * at_once]) {
+  let units = from_utf8(text = text, to = stack([u16; length(text)])) else { return not Utf8.valid(bytes = text) }
+  let back = to_utf8(units = units, to = stack([u8; length(text)])) else { return false }
+  back == text
+}
+
+// Every scalar goes there and back, alone and behind another.
+property(a: u32 in 0..Utf8.scalar_end, b: u32 in 0..Utf8.scalar_end) {
+  let text = stack([u8; 2 * Utf8.longest])
+  let first = Utf8.encode(scalar = a)
+  let second = Utf8.encode(scalar = b)
+  for i in 0..first.length { text[i] = first.byte(i) }
+  for i in 0..second.length { text[first.length + i] = second.byte(i) }
+  let whole = text[0..first.length + second.length]
+  let units = from_utf8(text = whole, to = stack([u16; 2 * longest])) else {
+    return Utf8.is_surrogate(a) or Utf8.is_surrogate(b)
+  }
+  length(units) == (if a < from_pairs then 1 else 2) + (if b < from_pairs then 1 else 2)
+  let back = to_utf8(units = units, to = stack([u8; length(text)])) else { return false }
+  back == whole
+}
+
+// Scalars of each length, one behind a letter too, and where they begin and end in bytes and in units.
+const mixed: [u8] = "aé日😀.😀"
+const mixed_bytes: [u32] = [0, 1, 3, 6, 10, 11, 15]
+const mixed_units: [u32] = [0, 1, 2, 3, 5, 6, 8]
+const most_units: u32 = mixed_units[length(mixed_units) - 1]
+
+// The last of [ends] that [room] reaches.
+fn last_fit(ends: [u32], room: u32) -> u32 {
+  var last: u32 = 0
+  for end in ends { if end <= room { last = end } }
+  return last
+}
+
+// In a room of any length, up to that of the whole text, stand the scalars that fit, and nothing of the next.
+property(bytes: u32 in 0..=length(mixed), units: u32 in 0..=most_units) {
+  let whole = stack([u16; most_units])
+  let all = from_utf8(text = mixed, to = &whole) else { return false }
+  let to = stack([u16; most_units])
+  let _ = from_utf8(text = mixed, to = &to[0..units])
+  let fit = last_fit(ends = mixed_units, room = units)
+  all(for i in 0..most_units { to[i] == (if i < fit then whole[i] else 0) })
+  let back = stack([u8; length(mixed)])
+  let _ = to_utf8(units = all, to = &back[0..bytes])
+  let kept = last_fit(ends = mixed_bytes, room = bytes)
+  all(for i in 0..length(mixed) { back[i] == (if i < kept then mixed[i] else 0) })
+}
+
+// Any three units are refused, or come back the same.
+property(a: u32 in 0..length(edges), b: u32 in 0..length(edges), c: u32 in 0..length(edges)) {
+  let units = stack([edges[a], edges[b], edges[c]])
+  let text = to_utf8(units = units, to = stack([u8; length(units) * Utf8.longest])) else { return true }
+  let back = from_utf8(text = text, to = stack([u16; length(units)])) else { return false }
+  back == units
+}
+
+// ---- Names of files
+
+/// Does [from_utf8] for the name of a file, which on Windows can have half a pair in it. Such a half stands in [text]
+/// as three bytes, as UTF-8 would have them if it were a scalar ([WTF-8](https://wtf-8.codeberg.page/)). Two of them
+/// that make a pair are refused, since the pair has a form of its own and each name has one text. This is for names on
+/// the way from a system and back to it, and for no text that goes elsewhere.
+export fn from_name(text: [u8], to: &[u16]) -> [u16]? {
+  if let units = from_utf8(text = text, to = &to) { return units }
+  var at: u64 = 0
+  var n: u64 = 0
+  var was_half = false      // Whether the last unit is a first half alone.
+  while at < length(text) bound Views.most {
+    if let half = half_at(text = text, at = at) {
+      if was_half and half >= seconds { return none }
+      to[n] = half else { return none }
+      n += 1
+      at += 3
+      was_half = half < seconds
+      continue
+    }
+    was_half = false
+    let one = Utf8.decode(bytes = text, at = at)
+    if not one.valid { return none }
+    let units = from_utf8(text = text[at..at + one.length] else "", to = &to[n..] else []) else { return none }
+    sat(n += length(units))
+    at += one.length
+  }
+  return to[0..n] else none
+}
+
+// The half of a pair that three bytes of [text] at [at] stand for.
+fn half_at(text: [u8], at: u64) -> u16 in firsts..seconds_end? {
+  let three = text[at..at + 3] else { return none }
+  if three[0] != 0xED or three[1] < 0xA0 or three[1] > 0xBF or three[2] < 0x80 or three[2] > 0xBF { return none }
+  return u16(firsts + (u32(three[1] & 0x1F) << 6) + (three[2] & 0x3F))
+}
+
+/// Does [to_utf8] for the name of a file, with the three bytes for half a pair that [from_name] reads. So each name
+/// that Windows gives can be written, and names that file again.
+export fn to_name(units: [u16], to: &[u8]) -> [u8]? {
+  var n: u64 = 0
+  var at: u64 = 0
+  while at < length(units) bound Views.most {
+    var scalar: u32 = units[at]
+    at += 1
+    let low = units[at] else 0
+    if scalar >= firsts and scalar < seconds and low >= seconds and low < seconds_end {
+      scalar = joined(high = scalar, low = low)
+      at += 1
+    }
+    let one = Utf8.encode(scalar = scalar)
+    let there = &to[n..n + one.length] else { return none }
+    for i in 0..one.length { there[i] = one.byte(i) }
+    n += one.length
+  }
+  return to[0..n]
+}
+
+const lone_half: [u8] = [0xED, 0xA0, 0xBD]
+
+example {
+  let to = stack([u8; 16])
+  let units = stack([u16; 8])
+  to_name(units = [0xD83D], to = to) == lone_half and to_name(units = [0xDE00, 0xD83D], to = to) != none
+  to_name(units = some, to = to) == some_text and from_name(text = some_text, to = units) == some
+  from_name(text = [0xED, 0xA0, 0xBD, 0xED, 0xB8, 0x80], to = units) == none      // a pair in two halves
+  from_name(text = [0xED, 0xA0], to = units) == none and from_name(text = [0xFF], to = units) == none
+}
+
+// Any units make a name, and come back from it.
+property(a: u32 in 0..length(edges), b: u32 in 0..length(edges), c: u32 in 0..length(edges)) {
+  let units = stack([edges[a], edges[b], edges[c]])
+  let text = to_name(units = units, to = stack([u8; 9])) else { return false }
+  let back = from_name(text = text, to = stack([u16; 3])) else { return false }
+  back == units
+}
+
+// No two texts name one file: what is read at all is what the units are written as.
+property(drawn: [u8; 6], halves: bool) {
+  let text = stack([u8; 6])
+  for i in 0..6 {
+    let c = drawn[i]
+    text[i] = if not halves then c else if i % 3 == 0 then 0xED else 0x80 | (c & 0x3F)
+  }
+  let units = from_name(text = text, to = stack([u16; 6])) else { return true }
+  to_name(units = units, to = stack([u8; 18])) == text
+}

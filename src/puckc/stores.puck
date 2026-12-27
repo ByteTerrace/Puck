@@ -75,11 +75,14 @@ import Images
 import Installs
 import Lists
 import Os
+import Paths
 import Pens
+import Processors
 import Root
 import Sha256
 import Shell
 import Supplies
+import Systems
 import Texts
 import Views
 
@@ -237,4 +240,98 @@ export positional fn entry_of(family: [u8], to: &Installs.World) -> bool? {
   }
   all.drop()
   return is_there
+}
+
+// Puts the line of a release behind [to] that has the code table of the plan [plan].
+export positional fn put_code(
+  m: &Shell.Shell,
+  to: &Lists.List(Shell.Path),
+  plan: [u8],
+  objects: [u8],
+  system: Systems.System,
+) {
+  let line = stack(Lists.List(u8))
+  let processor = Processors.names[u32(if system == .web then Processors.Processor.web else .x86_64)]
+  let table = table_of(&m, plan, objects, processor)
+  m.room.push_all(&line, m.room.joined(["code ", processor, " ", m.room.hex(plan)]))
+  put_listed(&m, &line, table, length(object(&m, objects, m.room.hex(table)) else ""))
+  m.room.push(&to, Shell.Path(text = line.used()))
+}
+
+// The digest of the code table of the plan [plan], or nothing where the folder has none. The file that leads to it lies
+// beside the folder of the objects.
+positional fn table_of(m: &Shell.Shell, plan: [u8], objects: [u8], processor: [u8]) -> [u8] {
+  let made: &[u8] = m.room.zeros(Pens.digest_bytes)
+  let text = m.read(m.room.joined([Paths.folder_of(objects), "/code/", processor, "/", m.room.hex(plan)])) else ""
+  if Texts.read_hex(text = text[0..64] else "", to = &made) { return made }
+  return ""
+}
+
+export positional fn digest_of(m: &Shell.Shell, bytes: [u8]) -> [u8] {
+  let made: &[u8] = m.room.zeros(Pens.digest_bytes)
+  if let out = &made[0..Pens.digest_bytes] { Sha256.hash(data = bytes, out = out) }
+  return made
+}
+
+export positional fn put_listed(m: &Shell.Shell, to: &Lists.List(u8), digest: [u8], bytes: u64) {
+  let w = m.room.decimal(bytes)
+  m.room.push(&to, ' ')
+  m.room.push_all(&to, m.room.hex(digest))
+  m.room.push(&to, ' ')
+  m.room.push_all(&to, w)
+  m.room.push(&to, '\n')
+}
+
+// Names the plans that the worlds are to take, in one step.
+export positional fn publish(m: &Shell.Shell, root: [u8], worlds: [Made]) -> bool {
+  let all = stack(Lists.List(u8))
+  for one in worlds {
+    m.room.push_all(&all, one.name)
+    m.room.push(&all, ' ')
+    m.room.push_all(&all, m.room.hex(one.digest))
+    m.room.push(&all, '\n')
+  }
+  return m.write(m.room.joined([root, "/edit"]), all.used(), false)
+}
+
+// Lets other runs take the store that `make_store` took.
+export positional fn leave(m: &Shell.Shell) {
+  if m.running != 0 { Os.close(file = m.running) }
+  m.running = 0
+}
+
+/// The name of the host in a store, without what the names of programs end in.
+export const host_name: [u8] = "/puck"
+
+// A world that goes on, the digest of the plan that it was saved with, and that of its save before, or nothing.
+export struct Saved { world: [u8] plan: [u8] before: [u8] }
+
+// Data that the worlds are given: how they call it, and the file or the words that it is.
+export struct Given { name: [u8] text: [u8] is_file: bool }
+
+// The exit code of a run whose node was ended before it had saved, since the end was asked for twice. Any other is that of
+// the node: 0 once the worlds are saved.
+export const ended_hard: u32 = 6
+
+// What asks for the end may do so more than once within a moment: a terminal that closes, and `timeout`, send a signal
+// to `run` and to all of its group. Only what comes later (ns) asks for the end at once.
+export const one_asking: u64 = 1000000000
+
+// More ticks than any run comes to, which so ends when somebody asks for that.
+export const no_end: u64 = 1 << 62
+
+// The checkpoint [digest] of the store, if it is whole.
+export positional fn checkpoint(
+  m: &Shell.Shell,
+  root: [u8],
+  digest: [u8],
+) -> &[Identities.Checkpoint] where length(result) <= 1 {
+  if Views.is_zero(of = digest) { return view_from_pointer(&[Identities.Checkpoint], null, 0) }
+  let bytes = m.read(m.room.joined([root, "/saves/", m.room.hex(digest)])) else {
+    return view_from_pointer(&[Identities.Checkpoint], null, 0)
+  }
+  if length(bytes) != size(Identities.Checkpoint) or digest_of(&m, bytes) != digest {
+    return view_from_pointer(&[Identities.Checkpoint], null, 0)
+  }
+  return view_from_pointer(&[Identities.Checkpoint], address(bytes), 1)
 }

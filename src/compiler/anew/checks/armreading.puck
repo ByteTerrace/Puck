@@ -25,6 +25,9 @@ const steady: [[u8]] = [
   "sshll", "sshll2", "ushll", "ushll2", "aese", "aesd", "aesmc", "aesimc", "fmov"
 ]
 
+// The register that has the address to which a function returns.
+const link: u32 = 30
+
 positional fn is_steady(name: [u8]) -> bool { return any(for one in steady { one == name }) }
 
 // Whether the instruction [name] keeps a part of what its first operand held.
@@ -145,7 +148,8 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
   to.length = 4
   to.flows = .on
   if name == "ret" {
-    to.flows = .back
+    // By another register than the one of the return address it is a jump where a register says.
+    to.flows = if Arm64Instructions.field(row, word, 'n') & 31 == link or operands == "-" then .back else .away
     return true
   }
   if name == "udf" or name == "brk" {
@@ -237,7 +241,8 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     to.stores = is_store or is_atomic
   }
   if line.sets_flags { to.writes = to.writes | Lastcheck.flag_bit }
-  if line.reads_flags { to.reads = to.reads | Lastcheck.flag_bit }
+  // A register of the system can be the one that has the flags.
+  if line.reads_flags or name == "mrs" { to.reads = to.reads | Lastcheck.flag_bit }
   let n = Arm64Instructions.field(row, word, 'n') & 31
   let m = Arm64Instructions.field(row, word, 'm') & 31
   let shift = Arm64Instructions.field(row, word, 's')

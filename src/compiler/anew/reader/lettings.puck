@@ -124,7 +124,7 @@ export positional fn names(
     let _ = Designating.declare(&c, local, token)
     return
   }
-  Shading.of_snapshot(&c, node, part)
+  Shading.of_snapshot(&c, node, part, own)
   if own.is == .nothing {
     Operators.mismatch(&c, own, 0, part)
     local.stands = .nothing

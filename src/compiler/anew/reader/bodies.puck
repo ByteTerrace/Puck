@@ -1314,7 +1314,13 @@ export positional fn settled(c: &Writing.Writer, found: Writing.Found, type: u32
 // The number that [node] gives by itself, of which nothing says the type: an `i32`, as any other that is written
 // without one.
 positional fn numeric(c: &Writing.Writer, node: u32) -> Writing.Found depth most_deep bound greatest(u32) {
-  let vector = Settling.vector_in(&c, node)
+  var vector = Settling.vector_in(&c, node)
+  // A choice has the lanes of its ways, which in a shader need no other type for that.
+  var way = Typing.ungrouped(&c.s, node)
+  while vector == nowhere and c.shades and c.s.kind(way) == .Conditional bound nowhere {
+    vector = Settling.vector_in(&c, c.s.part(way, 1))
+    way = Typing.ungrouped(&c.s, c.s.part(way, 2))
+  }
   if vector != nowhere {
     // Decimals in a shader are `float32` where nothing says more.
     if c.shades and Calling.decimal_in(&c, node) != nowhere {

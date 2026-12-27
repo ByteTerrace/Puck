@@ -301,7 +301,17 @@ positional fn looks_up(w: &Weaving.Loom, own: Core.Step, a: u32) {
   let types = &l.types[0] else { return }
   let v = own.value
   let type = l.body.value(v).type
-  let index = Counting.proved(&l, l.one(a), l.range_here(a))
+  // A look-up that is reached has an index inside of the table: that was proved or asked in front of it, which the
+  // range of the number alone need not say. An element of a row of rows is counted among all of them.
+  let held = l.heads.constants[own.number] else Modules.Constant()
+  var all_of_it: u64 = held.count
+  var row = held.type
+  while row != type and l.row(row).is.form == .array bound 16 {
+    all_of_it = sat(all_of_it * u64(l.row(row).is.count))
+    row = l.row(row).is.of
+  }
+  let within = l.range_here(a).meet(Bounds.between(0, max(all_of_it, 1) - 1))
+  let index = Counting.proved(&l, l.one(a), within)
   let atoms = types.atoms(type)
   let made = stack(Lists.List(u32))
   for nth in 0..u32(min(length(atoms), 1 << 20)) {
@@ -321,7 +331,7 @@ positional fn looks_up(w: &Weaving.Loom, own: Core.Step, a: u32) {
       let each: u32 = max(u32(own_type.lanes), 1) * (if is_long then 4 else 1)
       let part = if is_long then word else Pir.lane(of = own_type)
       let count = Edges.of(each)
-      let range = l.range_here(a)
+      let range = within
       let first = l.both(.multiply, .proved, l.into(index, word), l.constant(word, each))
       for k in 0..each {
         let at = l.both(.add, .proved, first, l.constant(word, k))

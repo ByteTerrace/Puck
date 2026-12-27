@@ -220,11 +220,26 @@ positional fn known_modules(w: &Maker) -> &[Worlds.Known] {
     let unit = w.program.units.get(k) else { break }
     let one = &known[k] else { break }
     one.name = t.run(unit.name)
-    let read = &Sourcing.read_of(&w.program, k)[0] else { continue }
+    let read = &Sourcing.read_of(&w.program, k)[0] else {
+      // What nobody asks for and nothing imports is not read. It has nothing that a world could bind, and it must not
+      // count as a module with mistakes, behind which [Worlds] says nothing of what is missing.
+      one.bytes = unread(&w, one.name)
+      continue
+    }
     let bytes = stack(Lists.List(u8))
     if not read.writer.s.m.is_broken and Planfaces.write(&read.writer.s, &bytes) { one.bytes = bytes.used() }
   }
   return known
+}
+
+// The interface of a module of which only the name is known.
+positional fn unread(w: &Maker, name: [u8]) -> [u8] {
+  let face = stack(Interfaces.Interface)
+  face.module = name
+  let pen = stack(Pens.Pen)
+  pen.write(&w.room.from)
+  if not Interfaces.pass(&pen, &face) { return "" }
+  return pen.text.used()
 }
 
 // ---- Checking alone
@@ -237,9 +252,35 @@ export positional fn declarations(w: &Maker, crew: Crews.Crew) -> bool {
   let known = known_modules(&w)
   for own in 0..w.homes.count {
     let said = w.declaring.get(own) else { break }
-    if said.is_asked { declaration(&w, known, own) }
+    if not said.is_asked { continue }
+    if is_again(&w, own) { again(&w, own) } else { declaration(&w, known, own) }
   }
   return w.program.wrong == 0
+}
+
+// Whether a world or node in front of the one number [own] has its name.
+positional fn is_again(w: &Maker, own: u32) -> bool {
+  let home = w.homes.get(own) else { return false }
+  let one = stack(home)
+  let name = one.tree.own_name(one.at, 1)
+  return name != "" and any(for k in 0..own {
+    is_called(w.homes.get(k) else home, name) and (w.declaring.get(k) else Declaring(path = "", is_asked = false)).is_asked
+  })
+}
+
+// Tells that the world or node number [own] is the second of its name, at its name.
+positional fn again(w: &Maker, own: u32) {
+  let home = w.homes.get(own) else { return }
+  let said = w.declaring.get(own) else { return }
+  let one = stack(home)
+  let tree = &one.tree
+  let token = tree.own_token_of(id = one.at, kind = .Name, nth = 1) else { return }
+  let what: [u8] = if tree.kind(one.at) == .Node then "node" else "world"
+  let name = tree.tokens.text(token)
+  at_place(&w, said.path, tree.tokens.source, tree.tokens.token(token).start, "N002", w.room.joined(
+    ["Duplicate ", what, " name `", name, "`\nhelp: Choose a distinct name."],
+  ))
+  w.program.wrong = sat(w.program.wrong + 1)
 }
 
 positional fn declaration(w: &Maker, known: &[Worlds.Known], own: u32) {
@@ -415,20 +456,24 @@ positional fn tell(w: &Maker, work: &Worlds.Work, own: u32) {
   let tree = stack(home.tree)
   let source = tree.tokens.source
   for one in work.book.mistakes.used() {
-    var line: u32 = 1
-    var column: u32 = 1
-    for k in 0..min(one.start, length(source)) {
-      if source[k] == '\n' { line = sat(line + 1) column = 1 } else { column = sat(column + 1) }
-    }
     let from: [u8] = words[one.problem.start..] else ""
     let problem: [u8] = from[0..one.problem.length] else from
-    let text = w.room.joined([
-      said.path, ":", w.room.decimal(line), ":", w.room.decimal(column), ": ", Said.name_of(one.code), ": ",
-      problem, "\n",
-    ])
-    w.room.push_all(&w.program.messages, text)
+    at_place(&w, said.path, source, one.start, Said.name_of(one.code), problem)
     if not Said.is_remark(one.code) { w.program.wrong = sat(w.program.wrong + 1) }
   }
+}
+
+// Puts a message about the byte [start] of [source], which is that of the file at [path], behind the others.
+positional fn at_place(w: &Maker, path: [u8], source: [u8], start: u32, code: [u8], problem: [u8]) {
+  var line: u32 = 1
+  var column: u32 = 1
+  for k in 0..min(start, length(source)) {
+    if source[k] == '\n' { line = sat(line + 1) column = 1 } else { column = sat(column + 1) }
+  }
+  let text = w.room.joined(
+    [path, ":", w.room.decimal(line), ":", w.room.decimal(column), ": ", code, ": ", problem, "\n"],
+  )
+  w.room.push_all(&w.program.messages, text)
 }
 
 // The sheets of the modules that the instances of [work] are of, then those of instances with numbers of their own,

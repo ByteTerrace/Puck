@@ -41,6 +41,8 @@ const nowhere: u32 = Core.nowhere
 
 // How often a module is read for what has to be written behind it.
 const most_readings: u32 = 64
+// And all of them, for what tests ask for.
+const most_again: u32 = 8
 
 // The addresses that the arenas of a program begin with.
 const first_bytes: u64 = 1 << 24
@@ -59,6 +61,11 @@ export struct Unit {
   /// By the number of a function whether a value in its code is a secret, as the checks of secrets find it over core.
   secret: &[bool] = []
   stamp: [u8] = ""        /// [Reading.Read.stamp].
+  // What was written behind the module so far: the functions, the types that they name, and the constants of those
+  // that name files. A reading that begins anew keeps them.
+  derived: [Subjects.Derived] = []
+  types: [u32] = []
+  filed: [u8] = ""
 }
 
 // The descriptor of the state of the module [name] as a running world has it.
@@ -81,6 +88,7 @@ export struct Program {
   wrong: u32               /// How many of them are more than remarks.
   faulty: Lists.List([u8])  /// The paths of the sources in which something is wrong,
   sound: &[bool] = []      /// and behind [read] whether each unit and all that it names is right.
+  again: bool              // Whether the tests of a module asked for something to be written.
 }
 
 /// A file beside the source at [path].
@@ -287,15 +295,31 @@ export positional fn read(p: &Program, tests: bool, crew: Crews.Crew, by: &Pages
     twice(&p, k)
     if one.is_interface { entered(&p, &names.interfaces, one.name, k) }
   }
-  for k in 0..p.units.count {
-    if (p.units.get(k) else Unit()).is_asked and not read_unit(&p, &names, k, crew, &by, 0) {
-      return false
-    }
-  }
-  if tests {
+  // What a reading told goes with it where another one follows, which tells it again.
+  let told = p.messages.count
+  let wrong = p.wrong
+  let faulty = p.faulty.count
+  // Once more for what tests ask to be written, and once more for what that asks in turn.
+  for _ in 0..most_again {
     for k in 0..p.units.count {
-      if not read_tests(&p, &names, k, crew, &by) { return false }
+      if (p.units.get(k) else Unit()).is_asked and not read_unit(&p, &names, k, crew, &by, 0) {
+        return false
+      }
     }
+    if tests {
+      for k in 0..p.units.count {
+        if not read_tests(&p, &names, k, crew, &by) { return false }
+      }
+    }
+    if not p.again { break }
+    forget(&p)
+    p.messages.truncate(told)
+    p.wrong = wrong
+    p.faulty.truncate(faulty)
+  }
+  if p.again {
+    complain(&p, "puckc", "a fault of puckc: tests ask for more to be written each time they are read")
+    return false
   }
   // What is known of where views lie, which the checks of every module read.
   let lies = stack(Lists.List(u8))
@@ -466,10 +490,6 @@ positional fn read_unit(
   }
   // A module that asks for functions to be written is read again with them behind it, until it asks for none. What
   // the reading before told goes with it.
-  var derived: [Subjects.Derived] = []
-  var types: [u32] = []
-  // The constants that readings wrote for those that name files, which stay behind the module.
-  let filed = stack(Lists.List(u8))
   let beside = stack(Lists.List(Subjects.Beside))
   for one in p.beside.used() { if one.path == unit.path { p.room.push(&beside, one.file) } }
   while true bound most_readings {
@@ -494,8 +514,8 @@ positional fn read_unit(
       proves = unit.is_asked,
       is_wrong = length(file.mistakes) > 0,
       crew = crew,
-      derived = derived,
-      derived_types = types,
+      derived = unit.derived,
+      derived_types = unit.types,
       beside = beside.used(),
       lies = view_from_pointer(&[Summaries.Shapes], address(p.lies), 1),
       cache = p.cache,
@@ -504,35 +524,7 @@ positional fn read_unit(
     ), &by)
     let c = &to.writer
     if is_whole and JsonCode.is_wanted(&c) {
-      let w = stack(JsonCode.Work)
-      // The constants that name files gave their types names first.
-      if c.s.named.count == 0 { c.s.kept.push_all(&w.types, types) }
-      c.s.kept.push_all(&w.types, c.s.named.used())
-      for one in c.s.filed.used() { p.room.push_all(&filed, one) }
-      let functions = JsonCode.write(&w, &c)
-      let kept: &[Subjects.Derived] = p.room.zeros(length(functions))
-      for n in 0..length(kept) {
-        let one = functions[n] else { break }
-        kept[n] = Subjects.Derived(does = one.does, type = one.type, made = p.room.copy(one.made))
-      }
-      derived = kept
-      types = p.room.copy(w.types.used())
-      // The text goes behind the last token of the module, as the file has it.
-      let file_tree = &file.tree
-      let source = file_tree.tokens.source
-      let last = file_tree.tokens.token(sat(file_tree.node(unit.node).end - 1)).end
-      let front = source[0..last] else source
-      let rest = source[last..] else ""
-      let joined = p.room.joined([front, "\n", filed.used(), w.text.used(), "\n", rest])
-      Reading.close(&to)
-      let made = p.kept.take(size(Grammar.Parsed))
-      if made == null { return false }
-      let parsed = &view_from_pointer(&[Grammar.Parsed], made, 1)[0]
-      if not Grammar.read(source = joined, to = &parsed, from = &p.room.from) {
-        complain(&p, unit.path, "a fault of puckc: what it wrote for the module cannot be read")
-        return false
-      }
-      unit.parsed = u64(made)
+      if not written(&p, k, &to) { return false }
       continue
     }
     unit.read = u64(place + 4096)
@@ -545,6 +537,65 @@ positional fn read_unit(
   }
   complain(&p, unit.path, "a fault of puckc: the module asks for more to be written each time it is read")
   return false
+}
+
+// Writes behind the module of the unit [k] what the reading [to] asks for, and closes that. Returns `false` if it
+// cannot, which leaves a message where it is more than memory.
+positional fn written(p: &Program, k: u32, to: &Reading.Read) -> bool {
+  let unit = &p.units.used()[k] else { return false }
+  let file = &view_from_pointer(&[Files.File], ptr(unit.file), 1)[0]
+  let c = &to.writer
+  let w = stack(JsonCode.Work)
+  // The constants that name files gave their types names first.
+  if c.s.named.count == 0 { c.s.kept.push_all(&w.types, unit.types) }
+  c.s.kept.push_all(&w.types, c.s.named.used())
+  let filed = stack(Lists.List(u8))
+  p.room.push_all(&filed, unit.filed)
+  for one in c.s.filed.used() { p.room.push_all(&filed, one) }
+  unit.filed = filed.used()
+  let functions = JsonCode.write(&w, &c)
+  let kept: &[Subjects.Derived] = p.room.zeros(length(functions))
+  for n in 0..length(kept) {
+    let one = functions[n] else { break }
+    kept[n] = Subjects.Derived(does = one.does, type = one.type, made = p.room.copy(one.made))
+  }
+  unit.derived = kept
+  unit.types = p.room.copy(w.types.used())
+  // The text goes behind the last token of the module, as the file has it.
+  let file_tree = &file.tree
+  let source = file_tree.tokens.source
+  let last = file_tree.tokens.token(sat(file_tree.node(unit.node).end - 1)).end
+  let front = source[0..last] else source
+  let rest = source[last..] else ""
+  let joined = p.room.joined([front, "\n", unit.filed, w.text.used(), "\n", rest])
+  Reading.close(&to)
+  let made = p.kept.take(size(Grammar.Parsed))
+  if made == null { return false }
+  let parsed = &view_from_pointer(&[Grammar.Parsed], made, 1)[0]
+  if not Grammar.read(source = joined, to = &parsed, from = &p.room.from) {
+    complain(&p, unit.path, "a fault of puckc: what it wrote for the module cannot be read")
+    return false
+  }
+  unit.parsed = u64(made)
+  return true
+}
+
+// Has all modules be unread again, with what was written behind them. No module may hold numbers of a reading that is
+// gone, so all are.
+positional fn forget(p: &Program) {
+  for k in 0..p.units.count {
+    let unit = &p.units.used()[k] else { break }
+    if unit.read != 0 { if let to = &read_of(&p, k)[0] { Reading.close(&to) } }
+    unit.read = 0
+    unit.state = 0
+    unit.stamp = ""
+    unit.secret = []
+    if let own = &p.shown.used()[k] { own.module = [] }
+  }
+  p.order.truncate(0)
+  let none = stack(Summaries.Shapes)
+  p.lies = none
+  p.again = false
 }
 
 // Has the others see the module of [to] as the one with the number [k].
@@ -575,7 +626,14 @@ positional fn read_tests(
     if at != nowhere and at != k and not read_unit(&p, &names, at, crew, &by, 0) { return false }
   }
   let to = &view_from_pointer(&[Reading.Read], ptr(one.read), 1)[0]
-  return Reading.tests(&to, p.shown.used(), &by)
+  if not Reading.tests(&to, p.shown.used(), &by) { return false }
+  // What only tests ask to be written is there for the next reading. The module is closed with that, so it is unread.
+  if JsonCode.is_wanted(&to.writer) {
+    if not written(&p, k, &to) { return false }
+    if let unit = &p.units.used()[k] { unit.read = 0 }
+    p.again = true
+  }
+  return true
 }
 
 // Checks the functions of the unit [k] of which no earlier build has the result, and keeps what is new and silent.

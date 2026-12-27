@@ -571,7 +571,8 @@ export positional fn again(c: &Writing.Writer, state: &Invoked, given: Writing.F
     let is_number = state.is_placed and Operators.kind_of(&c, state.want).is_integer()
     return if is_number and state.conversion == 0 then state.want else c.s.plain(.i32)
   }
-  if length(state.taken) == 0 { return 0 }
+  // What is hashed and the seed say nothing of each other.
+  if length(state.taken) == 0 or does == .hash { return 0 }
   let read = state.found[0..min(state.count, length(state.found))]
   var other = first(for it in read where it.is == .value { it })
       else Writing.Found(is = .nothing)

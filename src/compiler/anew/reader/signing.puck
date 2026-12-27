@@ -202,6 +202,20 @@ positional fn params(c: &Writing.Writer, f: &Modules.Function, node: u32) {
     let said = c.s.first(one)
     let type = Typing.in_place(&c.s, Typing.said(&c.s, said, .parameter))
     if not c.s.is_known(type) { f.state = .broken }
+    // A struct that holds arrays is read where it lies; one with a view in it is not.
+    let given = c.s.row(type)
+    let under = if given.is.form == .reference then c.s.row(given.is.of) else given
+    let holds: Types.Traits = .in_place | .holds_view
+    if c.s.kind(said) != .ReferenceType and under.is.form == .record and under.traits & holds == holds {
+      c.s.tell(
+        .T011,
+        said,
+        "This parameter contains an array and cannot be passed by value\nhelp: Pass a reference to its struct.\nplaceholder: &{}",
+        "",
+        "",
+      )
+      f.state = .broken
+    }
     if Enquiring.is_asker(&c.s, said) and f.asker == 0 { f.asker = sat(sat(c.s.m.params.count - from) + 1) }
     if f.role == .script and c.s.is_known(type) { kept(&c, &f, type, one) }
     let name = c.s.name(one, 0)

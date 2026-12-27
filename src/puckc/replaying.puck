@@ -21,7 +21,6 @@ import Readers
 import ReplayedDevices
 import ReplayFiles
 import Replays
-import Running
 import Sessions
 import Shell
 import Stores
@@ -81,7 +80,7 @@ export positional fn replay(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   let bytes = m.read(file) else { return Checkouts.cannot(&m, "read", file) }
   if not Identities.is_replay(bytes = bytes) {
     let head = stack(ReplayFiles.Head)
-    if not Running.is_right(&m, file, bytes, &head) { return 1 }
+    if not Stores.is_right(&m, file, bytes, &head) { return 1 }
     let r = stack(ReplayFiles.Reader)
     let _ = r.check(bytes, stack(ReplayFiles.Head))
     Shell.say(m.room.joined([m.shown(file), " is right: ", m.room.decimal(r.last_tick()), " ticks of"]))

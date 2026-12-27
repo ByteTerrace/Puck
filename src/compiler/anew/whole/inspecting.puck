@@ -162,7 +162,7 @@ export positional fn takes(
 ) {
   let from = origin(&o, &v, symbol) else { return }
   if from.function == nowhere {
-    maker.promise.results = Lastcheck.bit(0)
+    maker.takes_report()
     return
   }
   let types = &Sourcing.table(&p)[0] else { return }
@@ -173,8 +173,7 @@ export positional fn takes(
     maker.takes_types(&types, of.params, of.gives)
     return
   }
-  // The number comes back in the first register of results, which must not hold a secret.
-  maker.promise.results = Lastcheck.bit(0)
+  maker.takes_report()
 }
 
 // Whether [symbol] is a function of [m] without a parameter and without a secret result.
@@ -328,6 +327,8 @@ export positional fn linked(
         maker.hidden(wrap(u32(x.number >> 48)), i64((x.number >> 24) & 0xFFFFFF), i64(x.number & 0xFFFFFF))
       }
     }
+    // A function with secrets erases all of its buffers, and another one leaves in them what was there.
+    maker.promise.stale = if marked then .all else .words
     maker.ends()
     let count = Linked.code_bytes(piece)
     let at = u64(placed.offset)

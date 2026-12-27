@@ -1067,7 +1067,9 @@ export positional fn choose(w: &Work, m: &Pir.Module, kept: [u32]) {
   for at in 0..length(s.body.steps) {
     let step = s.body.steps[at] else { break }
     let reads = s.body.reads(step)
-    let asked: u64 = if step.op == .branch or step.op == .select then 0
+    // A choice between vectors makes a mask of the truth value, so it needs that as a number.
+    let is_mask = step.op == .select and Leaves.is_packed(s.type_of(step.results.at))
+    let asked: u64 = if step.op == .branch or (step.op == .select and not is_mask) then 0
         else if step.op == .next and step.traits & .optional == .optional then sat(length(reads) - 1)
         else greatest(u64)
     if let v = reads[asked] { w.tests[v] = 1 else { continue } }

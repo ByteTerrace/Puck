@@ -298,7 +298,7 @@ struct Played {
 
 positional fn play(m: &Shell.Shell, o: &Options, l: &Look) -> u32 {
   if o.has_given { return Checkouts.refuse(first = "a world takes no words behind `--`", second = "", third = "") }
-  let file = Running.host_name[1..]
+  let file = Stores.host_name[1..]
   l.own = m.room.joined([file, Shell.suffix])
   let has_end = any(for one in o.words.used() { one.text == "--ticks" or one.text == "--frames" })
   let has_pace = any(for one in o.words.used() { one.text == "--headless" })

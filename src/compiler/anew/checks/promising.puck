@@ -82,6 +82,7 @@ export positional fn begin(p: &Maker, chip: Chips.Chip, room: &Supplies.Supply) 
   p.promise = Lastcheck.Promise()
   p.promise.stack_register = p.cpu.stack_register
   p.promise.slot_base = p.cpu.slot_base
+  p.promise.link = p.cpu.link
   p.promise.survive = p.cpu.survive & ~Lastcheck.bit(u32(p.cpu.stack_register))
 }
 
@@ -361,6 +362,13 @@ positional fn declared_types(p: &Maker, m: &Modules.Module, f: Modules.Function,
 // The registers that no function leaves a number of its own in: the stack pointer, and the one that has where it
 // returns to.
 positional fn own_registers(p: &Maker) -> u128 { return p.cpu.link | Lastcheck.bit(u32(p.cpu.stack_register)) }
+
+/// Says that the function takes one public address and gives one public number, as one does that runs an example.
+export positional fn takes_report(p: &Maker) {
+  p.promise.results = Lastcheck.bit(general(&p, 0, true))
+  p.promise.junk = ~p.cpu.survive & ~Lastcheck.bit(general(&p, 0, false)) & ~Lastcheck.flag_bit & ~own_registers(&p)
+  p.promise.slot_end = 0
+}
 
 /// Says what the function [of] of [m] takes and gives, as declared.
 export positional fn takes(p: &Maker, types: &Types.Table, m: &Modules.Module, of: u32) {

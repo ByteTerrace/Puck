@@ -353,6 +353,17 @@ export positional fn fill(
     let _ = d.put(Core.Step(op = .copy, type = to.type), stack([to.value, found.value]))
     return
   }
+  let has = c.s.row(if found.is == .made or found.is == .place then found.type else c.s.desk.unknown)
+  if is.form == .record and has.is.form == .record and has.traits & .in_place != .none {
+    c.s.tell(
+      .T011,
+      node,
+      "This place holds `{a}`, and `{b}` contains an array that cannot be passed by value\nplaceholder: {a}()",
+      Typing.told(&c.s, to.type),
+      Typing.told(&c.s, found.type),
+    )
+    return
+  }
   Operators.mismatch(&c, found, to.type, node)
 }
 

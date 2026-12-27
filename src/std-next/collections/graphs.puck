@@ -1,0 +1,437 @@
+/// Directed graphs represent connections between numbered vertices. Examples include function calls, module imports and
+/// doors between rooms.
+///
+///     let edges = stack([Graphs.Edge(from = 0, to = 1), Graphs.Edge(from = 1, to = 2)])
+///     let doors = stack(Graphs.Graph)
+///     if not doors.join(edges = edges, count = 3, from = &arena.source) { return false }
+///
+///     let reachable = stack([true, false, false])
+///     if not doors.spread(marks = reachable, from = &arena.source) { return false }
+///
+/// From room 0 you can reach room 1 directly and room 2 through room 1, so all three marks are true. Add one directed
+/// edge for each permitted direction through a door.
+///
+/// If destinations are already grouped by source, construct a [Graph] directly from spans and destinations. [join]
+/// filters invalid endpoints. For hand-built graphs, supply valid destination numbers. [leads] exposes the stored
+/// numbers directly.
+///
+/// Use a source such as an arena that you can reset after the last use of the graph and any returned views. These
+/// operations leave scratch allocations in the source, even when a later allocation fails. A source that requires
+/// individual frees gives you no way to reclaim some of that storage. Searches use bounded stack space independent of
+/// graph size. Building and traversing a graph generally takes time proportional to vertices plus edges.
+module Graphs
+import Arenas
+import Lists
+import Memory
+import Spans
+
+/// A directed edge from vertex `from` to vertex `to`. Use two opposite edges for a two-way connection.
+export struct Edge { from: u32 to: u32 }
+
+/// A directed graph with one vertex per span in [ways], numbered from zero. Keep both backing views alive while using
+/// the graph.
+export struct Graph {
+  ways: [Spans.Span]  /// One span per vertex selecting its outgoing destinations in [ends].
+  /// Destination vertex numbers grouped by source in traversal order.
+  ends: [u32]
+}
+
+/// Returns outgoing destinations of vertex [at] in edge order. An unknown vertex or invalid span gives an empty view.
+export fn leads(of: &Graph, at: u32) -> [u32] {
+  return Spans.each(span = of.ways[at] else Spans.Span(), items = of.ends)
+}
+
+/// Builds a graph of [count] vertices, returning `false` without replacing [to] if allocation fails. Supply [edges] in
+/// any order. Duplicate edges and their order within each source are preserved. Edges with an endpoint outside
+/// `0..count` are ignored. The source [from] supplies 8 bytes per vertex and 4 per input edge, including ignored edges.
+export fn join(to: &Graph, edges: [Edge], count: u32, from: &Memory.Source) -> bool {
+  let ways = room([Spans.Span; count], &from) else { return false }
+  let ends = room([u32; length(edges)], &from) else { return false }
+  for edge in edges {
+    if edge.to >= count { continue }
+    let way = &ways[edge.from] else { continue }
+    way.count = sat(way.count + 1)
+  }
+  var next: u32 = 0
+  for k in 0..count {
+    ways[k].at = next
+    next = sat(next + ways[k].count)
+    ways[k].count = 0
+  }
+  for edge in edges {
+    if edge.to >= count { continue }
+    let way = &ways[edge.from] else { continue }
+    ends[u64(way.at) + way.count] = edge.to else { return false }
+    way.count = sat(way.count + 1)
+  }
+  to = Graph(ways = ways, ends = ends)
+  return true
+}
+
+/// Reverses all valid edges, returning `false` without replacing [to] on allocation or size failure. Each list of
+/// predecessors is in ascending vertex order. The source [from] supplies 8 bytes per vertex and 12 per edge, including
+/// temporary storage. Counts above 4,294,967,295 vertices or edges fail, and each allocation must also fit in a single
+/// view.
+export fn turn(to: &Graph, of: &Graph, from: &Memory.Source) -> bool {
+  let count: u32 = length(of.ways) else { return false }
+  var all: u64 = 0
+  for k in 0..count { all = sat(all + length(of.leads(k))) }
+  let edges = room([Edge; all], &from) else { return false }
+  var next: u64 = 0
+  for k in 0..count {
+    for end in of.leads(k) {
+      edges[next] = Edge(from = end, to = k) else { return false }
+      next = sat(next + 1)
+    }
+  }
+  return to.join(edges = edges, count = count, from = &from)
+}
+
+/// Marks all vertices reachable from the initial marks, returning `false` without changes if allocation fails. Provide
+/// one flag per vertex in [marks]. A shorter view excludes vertices beyond its end, even as intermediate steps. The
+/// search keeps the original marks and requests 4 bytes per flag from the memory source [from].
+export fn spread(of: &Graph, marks: &[bool], from: &Memory.Source) -> bool {
+  let places = room([u32; length(marks)], &from) else { return false }
+  let open = stack(Lists.List(memory = places))
+  // Mark before pushing so each vertex needs at most one worklist slot.
+  for k in 0..length(marks) { if marks[k] { let _ = open.push(k) } }
+  while open.count > 0 bound greatest(u32) {
+    let at = open.pop() else { break }
+    for end in of.leads(at) {
+      let was = marks[end] else { continue }
+      if was { continue }
+      marks[end] = true
+      let _ = open.push(end)
+    }
+  }
+  return true
+}
+
+/// Returns a shortest path including both endpoints, an empty view if unreachable or `none` on resource failure. When
+/// [start] equals [goal], searches for the shortest nonempty cycle and includes the starting vertex twice. A self-loop
+/// therefore gives two equal entries.
+///
+/// Breadth-first search visits vertices in discovery order and follows outgoing edges in stored order. The first path
+/// found wins ties.
+///
+/// Requests 8 bytes per vertex plus 4 bytes from [from]. Returns `none` if allocation fails or the vertex count exceeds
+/// 4,294,967,295.
+export fn way(of: &Graph, start: u32, goal: u32, from: &Memory.Source) -> [u32]? {
+  let n: u32 = length(of.ways) else { return none }
+  // Store predecessor indices plus one so zero means unseen. Leave [start] unseen initially to detect cycles. It
+  // alone can enter the queue twice.
+  let before = room([u32; n], &from) else { return none }
+  let places = room([u32; u64(n) + 1], &from) else { return none }
+  if goal >= n { return places[0..0] }
+  places[0] = start
+  var count: u64 = 1
+  for k in 0..length(places) {
+    if k >= count or before[goal] != 0 { break }
+    let at = places[k]
+    for end in of.leads(at) {
+      let was = before[end] else { continue }
+      if was != 0 { continue }
+      before[end] = sat(at + 1)
+      places[count] = end else { break }
+      count += 1
+    }
+  }
+  if before[goal] == 0 { return places[0..0] }
+  // Reuse the queue for the result. Following predecessors backward fills a suffix in forward path order.
+  var first: u64 = n
+  places[n] = goal
+  var at = goal
+  for _ in 0..n {
+    at = before[at] - 1 else { break }
+    first = sat(first - 1)
+    places[first] = at else { break }
+    if at == start { break }
+  }
+  return places[first..]
+}
+
+/// Returns all vertices in depth-first finishing order, or `none` on resource failure. Destinations precede their
+/// sources unless both belong to the same cycle of dependencies. For a graph without cycles this is reverse topological
+/// order.
+///
+/// Search starts at each unvisited vertex in increasing number order and follows outgoing edges in stored order. The
+/// prefix ending at vertex 0 contains exactly 0 and the vertices reachable from it.
+///
+/// Requests 8 bytes per vertex from [from]. Returns `none` if allocation fails or vertices plus edges exceed
+/// 4,294,967,295.
+export fn order(of: &Graph, from: &Memory.Source) -> [u32]? {
+  let n: u32 = length(of.ways) else { return none }
+  // Finished vertices grow from the front and the active path from the back. The two sets are disjoint, so one slot
+  // per vertex suffices.
+  let places = room([u32; n], &from) else { return none }
+  // Store the number of examined edges plus one, reserving zero for unvisited vertices.
+  let looked = room([u32; n], &from) else { return none }
+  var done: u32 = 0
+  // Budget one iteration per edge examined and one per vertex finished.
+  var left: u32 = greatest(u32)
+  for root in 0..n {
+    if looked[root] != 0 { continue }
+    looked[root] = 1
+    var last: u32 = n - 1
+    places[last] = root
+    while last < n bound greatest(u32) {
+      left = left - 1 else { return none }
+      let at = places[last]
+      let next = looked[at] else { return none }
+      let end = of.leads(at)[next - 1] else {
+        last += 1
+        places[done] = at else { return none }
+        done += 1
+        continue
+      }
+      looked[at] = sat(next + 1)
+      let was = looked[end] else { continue }
+      if was != 0 { continue }
+      looked[end] = 1
+      last = last - 1 else { return none }
+      places[last] = end
+    }
+  }
+  return places
+}
+
+// Per-vertex search state. [waiting] and [above] are one-based links with zero for no link.
+struct Node {
+  // Discovery order starting at one, or zero before discovery.
+  order: u32
+  // Tarjan low-link value. Tree edges propagate a child's low link, while edges to open vertices use discovery
+  // [order].
+  lowest: u32
+  // Open vertices await component assignment. [waiting] links to the preceding open vertex.
+  open: bool
+  waiting: u32
+  // A self-loop makes even a singleton component cyclic.
+  itself: bool
+  // Number of outgoing edges already examined.
+  next: u32
+  // Parent in the depth-first search tree.
+  above: u32
+}
+
+/// Labels cyclic strongly connected components in [numbers] and returns their count, or `none` on failure. Vertices
+/// belong to the same component if each can reach the other. A lone vertex counts only with a self-loop. Overlapping
+/// cycles share one label. Other vertices get zero.
+///
+/// Labels start at one in component completion order. The search starts at unvisited vertices in increasing number
+/// order and follows outgoing edges in stored order.
+///
+/// Provide one output slot per vertex. Scratch space from [from] takes 28 bytes per vertex. A short output, allocation
+/// failure or a total of more than 4,294,967,295 vertices and edges returns `none`. Discard [numbers] on failure
+/// because it may be partly written.
+export fn cycles(of: &Graph, numbers: &[u32], from: &Memory.Source) -> u32? {
+  let n: u32 = length(of.ways) else { return none }
+  if length(numbers) < n { return none }
+  let nodes = room([Node; n], &from) else { return none }
+  // Tarjan's algorithm (1972). Parent links and edge cursors replace recursive calls.
+  var reached: u32 = 0
+  var count: u32 = 0
+  // Most recently discovered vertex still on the component stack.
+  var last: u32 = 0
+  // Budget one iteration per examined edge and one per completed vertex.
+  var left: u32 = greatest(u32)
+  for root in 0..n {
+    if nodes[root].order != 0 { continue }
+    // Current search vertex and newly discovered child, both one-based.
+    var at: u32 = 0
+    var new: u32 = root + 1
+    while new != 0 or at != 0 bound greatest(u32) {
+      left = left - 1 else { return none }
+      if new != 0 {
+        let node = &nodes[new - 1] else { return none }
+        wrap(reached += 1)
+        node.order = reached
+        node.lowest = reached
+        node.open = true
+        node.waiting = last
+        node.above = at
+        last = new
+        at = new
+        new = 0
+      }
+      let node = &nodes[at - 1] else { return none }
+      let ends = of.leads(sat(at - 1))
+      if node.next < length(ends) {
+        let end = ends[node.next]
+        node.next = node.next + 1
+        if end >= n { continue }
+        if end == at - 1 { node.itself = true }
+        let other = nodes[end]
+        if other.order == 0 { new = end + 1 } else if other.open { node.lowest = min(node.lowest, other.order) }
+        continue
+      }
+      if node.lowest == node.order {
+        // At a low-link root the stack suffix forms one strongly connected component. A singleton needs a self-loop
+        // to count.
+        let is_cycle = node.itself or last != at
+        if is_cycle { wrap(count += 1) }
+        for _ in 0..n {
+          let member = last
+          let one = &nodes[member - 1] else { return none }
+          one.open = false
+          last = one.waiting
+          numbers[member - 1] = if is_cycle then count else 0 else { return none }
+          if member == at { break }
+        }
+      }
+      let low = node.lowest
+      at = node.above
+      if at != 0 {
+        let above = &nodes[at - 1] else { return none }
+        above.lowest = min(above.lowest, low)
+      }
+    }
+  }
+  return count
+}
+
+// Limit test graphs so each reachability row fits in one bit mask.
+const tried: u32 = 8
+
+// Compare shortest positive path lengths with an all-pairs table (Floyd, 1962). Zero means unreachable. Include
+// invalid endpoints, duplicate edges and isolated vertices.
+property(drawn: [u8x2], count: u32 in 0..=tried) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 8192]))
+  let edges = stack(Lists.List(memory = stack([Edge; 24])))
+  let direct = stack([bool; tried * tried])
+  for one in drawn {
+    let edge = Edge(from = one.x % (tried + 1), to = one.y % (tried + 1))
+    if not edges.push(edge) { break }
+    if edge.from < count and edge.to < count { direct[edge.from * tried + edge.to] = true else { return false } }
+  }
+  let far = stack([u32; tried * tried])
+  for k in 0..tried * tried { far[k] = if direct[k] then 1 else 0 }
+  for by in 0..tried {
+    for a in 0..tried {
+      for b in 0..tried {
+        let first = far[a * tried + by]
+        let second = far[by * tried + b]
+        let had = far[a * tried + b]
+        if first == 0 or second == 0 or (had != 0 and had <= sat(first + second)) { continue }
+        far[a * tried + b] = sat(first + second)
+      }
+    }
+  }
+  let graph = stack(Graph)
+  let back = stack(Graph)
+  let again = stack(Graph)
+  graph.join(edges = edges.used(), count = count, from = &arena.source)
+  back.turn(of = &graph, from = &arena.source) and again.turn(of = &back, from = &arena.source)
+  length(graph.ways) == count and length(back.ways) == count
+  for a in 0..tried {
+    // Check that grouping by source preserves input order.
+    var nth: u32 = 0
+    for edge in edges.used() {
+      if edge.from != a or a >= count or edge.to >= count { continue }
+      (graph.leads(a)[nth] else tried) == edge.to
+      nth += 1
+    }
+    length(graph.leads(a)) == nth
+    for b in 0..tried {
+      let times = count(for end in graph.leads(a) where end == b)
+      (times != 0) == direct[a * tried + b]
+      count(for end in back.leads(b) where end == a) == times
+          and count(for end in again.leads(a) where end == b) == times
+    }
+  }
+  // Test reachability from each single source and from pairs.
+  for a in 0..count {
+    let marks = stack([bool; tried])
+    let other = (a * 3 + 1) % count
+    marks[a] = true
+    marks[other] = true
+    graph.spread(marks = marks[0..count], from = &arena.source)
+    for b in 0..count {
+      marks[b] == (b == a or b == other or far[a * tried + b] != 0 or far[other * tried + b] != 0)
+    }
+    // Test shortest paths to another vertex and shortest cycles back to the source.
+    for goal in stack([other, a]) {
+      let way = graph.way(start = a, goal = goal, from = &arena.source) else { return false }
+      let steps = far[a * tried + goal] else { return false }
+      length(way) == (if steps == 0 then 0 else steps + 1)
+      if steps == 0 { continue }
+      way[0] == a and (way[steps] else tried) == goal
+      all(for k in 1..length(way) { (direct[way[k - 1] * tried + way[k]] else false) })
+    }
+  }
+  let sorted = graph.order(from = &arena.source) else { return false }
+  length(sorted) == count
+  for a in 0..count {
+    let own = first_position(for one in sorted where one == a) else { return false }
+    for b in 0..count {
+      let end = first_position(for one in sorted where one == b) else { return false }
+      end <= own or not direct[a * tried + b] or far[b * tried + a] != 0
+    }
+  }
+  let numbers = stack([u32; tried])
+  for k in 0..tried { numbers[k] = 77 }
+  let found = graph.cycles(numbers = numbers, from = &arena.source) else { return false }
+  for a in 0..count {
+    (numbers[a] != 0) == (far[a * tried + a] != 0) and numbers[a] <= found
+    for b in 0..count {
+      if a == b or numbers[a] == 0 { continue }
+      (numbers[a] == numbers[b]) == (far[a * tried + b] != 0 and far[b * tried + a] != 0)
+    }
+  }
+  for k in 1..=found { any(for a in 0..count { numbers[a] == k }) }
+  for k in count..tried { numbers[k] == 77 }
+}
+
+example {
+  // Vertices 0 and 1 form the first completed component. Vertex 2 has a self-loop and 3 points to 0 and an invalid
+  // vertex.
+  let edges = stack([
+    Edge(from = 0, to = 1),
+    Edge(from = 1, to = 0),
+    Edge(from = 2, to = 2),
+    Edge(from = 3, to = 0),
+    Edge(from = 3, to = 9)
+  ])
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let graph = stack(Graph)
+  graph.join(edges = edges, count = 4, from = &arena.source)
+  let numbers = stack([u32; 4])
+  graph.cycles(numbers = numbers, from = &arena.source) == 2
+  numbers[0] == 1 and numbers[1] == 1 and numbers[2] == 2 and numbers[3] == 0
+  graph.cycles(numbers = numbers[0..3], from = &arena.source) == none
+
+  // Check finishing order and break shortest-path ties by edge order.
+  let doors = stack([
+    Edge(from = 0, to = 2),
+    Edge(from = 0, to = 1),
+    Edge(from = 1, to = 3),
+    Edge(from = 2, to = 3),
+    Edge(from = 3, to = 0)
+  ])
+  let rooms = stack(Graph)
+  rooms.join(edges = doors, count = 5, from = &arena.source)
+  (rooms.order(from = &arena.source) else []) == stack([3u32, 2, 1, 0, 4])
+  (rooms.way(start = 0, goal = 3, from = &arena.source) else []) == stack([0u32, 2, 3])
+  (rooms.way(start = 3, goal = 3, from = &arena.source) else []) == stack([3u32, 0, 2, 3])
+  length(rooms.way(start = 0, goal = 4, from = &arena.source) else [7]) == 0
+
+  // A pregrouped graph bypasses [join]. The search skips invalid destinations.
+  let own = stack(Graph(
+    ways = stack([Spans.Span(at = 1, count = 1), Spans.Span(at = 0, count = 2)]),
+    ends = stack([0u32, 7]),
+  ))
+  length(own.leads(0)) == 1 and length(own.leads(1)) == 2 and length(own.leads(2)) == 0
+  own.cycles(numbers = numbers, from = &arena.source) == 0
+
+  // Allocation failure must leave the caller's data unchanged here.
+  let few = stack(Arenas.Arena)
+  few.over(stack([u8; 16]))
+  let marks = stack([true, false, false, false, false, false, false, false])
+  not graph.join(edges = edges, count = 4, from = &few.source) and length(graph.ways) == 4
+  not graph.turn(of = &graph, from = &few.source)
+      and not graph.spread(marks = marks, from = &few.source)
+      and not marks[1]
+  graph.cycles(numbers = numbers, from = &few.source) == none
+  graph.order(from = &few.source) == none and graph.way(start = 0, goal = 1, from = &few.source) == none
+}

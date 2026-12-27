@@ -94,12 +94,22 @@ positional fn is_upper_byte(code: [u8], at: u32, o: u16, i: Instructions.Step) -
   if o >> 8 != '1' or number < 4 or number > 7 or i.vex or i.evex { return false }
   var p: u64 = at
   var byte = code[p] else 0
-  while byte == 0x66 or byte == 0xF2 or byte == 0xF3 or byte == 0xF0 bound 15 else { return true } {
+  if is_prefix(byte) {
     p = sat(p + 1)
     byte = code[p] else 0
   }
   return byte & 0xF0 != 0x40
 }
+
+// Whether two prefixes stand in front of the instruction at [at]. Which of them counts the table of instructions does not
+// say, and the assembler writes one at most.
+positional fn has_two_prefixes(code: [u8], at: u32) -> bool {
+  let first = code[at] else 0
+  let second = code[sat(at + 1)] else 0
+  return is_prefix(first) and is_prefix(second)
+}
+
+positional fn is_prefix(byte: u8) -> bool { return byte == 0x66 or byte == 0xF2 or byte == 0xF3 or byte == 0xF0 }
 
 positional fn is_scalar(o: u16) -> bool {
   let width = o >> 8
@@ -113,6 +123,7 @@ export positional fn read(code: [u8], at: u32) -> Lastcheck.Seen {
 }
 
 positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
+  if has_two_prefixes(code, at) { return false }
   let i = Instructions.read(code, at) else { return false }
   let r = Instructions.rows[i.row] else { return false }
   let name = r.name
@@ -202,9 +213,8 @@ positional fn fill(code: [u8], at: u32, to: &Lastcheck.Seen) -> bool {
     // What is worked out of a secret is one, whether it is meant as an address or not.
     if to.has_base { to.reads = to.reads | one(to.base) }
     if to.has_index { to.reads = to.reads | one(to.index) }
-    // An address beside the code is a number.
+    // One beside the code leads to memory that is public. It is no number that is known, which would say no memory.
     to.is_moving = to.has_base or to.has_index
-    to.is_number = not to.is_moving
     return true
   }
   let same = not i.memory and second != 0 and (if i.vex or i.evex then i.first == i.rm else i.reg == i.rm)

@@ -433,7 +433,9 @@ positional fn words(s: &Subjects.Subject, line: &Lists.List(u8), type: u32, befo
     let own = s.row(all[nth]).is
     for lane in 0..max(own.lanes, 1) {
       s.kept.push_all(&line, if nth == 0 and lane == 0 then before else ",")
-      s.kept.push_all(&line, word_of(own.kind))
+      // An address is no number of a kind of its own.
+      let is_address = own.form == .reference or own.form == .owner or own.form == .special
+      s.kept.push_all(&line, if is_address then "ptr" else word_of(own.kind))
     }
   }
   return if length(all) == 0 then before else ","

@@ -47,6 +47,8 @@ export positional fn settle(o: &Output.Output) {
       for step in body.steps {
         match step.op {
           load, store, stack, offset, index, load_lanes, store_lanes, fault { made = Effects.joined(made, .sim) }
+          // A loop whose turns nothing bounds is one that only a node may run (PIR07).
+          loop { if step.number == 0 { made = .node } }
           address {
             // Where the code of a function or a cell lies only a node may ask.
             let is_read = is_table[step.symbol] else false

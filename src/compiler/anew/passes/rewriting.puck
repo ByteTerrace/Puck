@@ -163,7 +163,7 @@ positional fn enters(w: &Walker, g: &Frame, body: Pir.Body, is_node: bool) {
   for v in 0..length(now) { now[v] = nowhere }
   g.now = now
   g.is_node = is_node
-  Scouting.scout(&g.scout, &room, &g.body, w.writes)
+  Scouting.scout(&g.scout, &room, &g.body, w.writes, is_node)
   g.first_cell = w.cells.count
   g.first_buffer = w.buffers.count
   for one in g.scout.cells.used() {
@@ -416,9 +416,16 @@ positional fn are_apart(w: &Walker, x: Pools.Node, y: Pools.Node) -> bool {
   return (w.buffers.get(one.slot) else Kept()).is_private
 }
 
+// Whether nobody but this function reaches what lies at [base]: numbers that are never written, or a buffer whose
+// address went nowhere.
+positional fn is_own(w: &Walker, base: u32) -> bool {
+  let one = w.p.node(base)
+  return one.root == .table or (one.root == .buffer and (w.buffers.get(one.slot) else Kept()).is_private)
+}
+
 // Whether the write [way] can reach these bytes. One of which nothing is known leads to all that others know.
 positional fn reaches(w: &Walker, way: Scouting.Write, base: u32, at: i64, bytes: u32) -> bool {
-  if way.base == nowhere {
+  if way.base == nowhere or (way.is_ordered and not is_own(&w, way.base)) {
     let one = w.p.node(base)
     if one.root == .table { return false }
     return one.root != .buffer or not (w.buffers.get(one.slot) else Kept()).is_private
@@ -477,6 +484,13 @@ positional fn load(w: &Walker, g: &Frame, step: Pir.Step, type: Pir.Type, addres
   let by: i64 = wrap(place.at + step.number)
   let base = p.node(place.base)
   if base.op == .address and base.root == .table { if let made = tabled(&w, base.symbol, by, type) { return made } }
+  if g.is_node and step.traits & .loose == .none and not is_own(&w, place.base) {
+    // Other threads write there, and what this one read may be the word that another says it is done.
+    let value = loads(&w, step, type, place.base, by, p.here)
+    forgets(&w)
+    wrap(w.still += 1)
+    return value
+  }
   for k in 0..w.held.count {
     let one = &w.held.used()[k] else { break }
     if one.base == place.base and one.at == by and one.type == type { return p.stand(one.value) }
@@ -484,15 +498,21 @@ positional fn load(w: &Walker, g: &Frame, step: Pir.Step, type: Pir.Type, addres
       one.item = nowhere
     }
   }
-  let r = in_front(&w, place.base, by, Scouting.bytes_of(type))
+  let value = loads(&w, step, type, place.base, by, in_front(&w, place.base, by, Scouting.bytes_of(type)))
+  hold(&w, place.base, by, type, value, nowhere)
+  return value
+}
+
+// Puts a load of what lies [by] behind [base] at the end of the region [r].
+positional fn loads(w: &Walker, step: Pir.Step, type: Pir.Type, base: u32, by: i64, r: u32) -> u32 {
+  let p = &w.p
   let row = stack(Pools.Item)
   row = Pools.Item(step = step, gives_only = true)
   // A step takes only bytes behind an address, and none in front.
   row.step.number = max(by, 0)
-  let made = p.put(&row, [if by < 0 then Folds.behind(&p, place.base, by) else place.base], r)
+  let made = p.put(&row, [if by < 0 then Folds.behind(&p, base, by) else base], r)
   let value = p.given(type, r, made)
   if let one = &p.items.used()[made] { one.gives = p.room.put_all(&p.kids, [value]) }
-  hold(&w, place.base, by, type, value, nowhere)
   return value
 }
 
@@ -511,6 +531,12 @@ positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: 
   let by: i64 = wrap(place.at + step.number)
   let type = p.type(plain)
   let bytes = Scouting.bytes_of(type)
+  let is_ordered = g.is_node and step.traits & .loose == .none and not is_own(&w, place.base)
+  if is_ordered {
+    // What was written before it stays so, and none of what others wrote is known behind it.
+    forgets(&w)
+    wrap(w.still += 1)
+  }
   for k in 0..w.held.count {
     let one = w.held.get(k) else { break }
     if one.base != place.base or one.at != by { continue }
@@ -532,7 +558,7 @@ positional fn store(w: &Walker, g: &Frame, step: Pir.Step, value: u32, address: 
     if kept.is_private and not kept.is_read { if let one = &p.items.used()[made] { one.is_gone = true } }
   }
   p.acts()
-  hold(&w, place.base, by, type, plain, made)
+  if not is_ordered { hold(&w, place.base, by, type, plain, made) }
 }
 
 positional fn buffer(w: &Walker, g: &Frame, step: Pir.Step, reads: [u32], v: u32) -> u32 {
@@ -1172,7 +1198,13 @@ positional fn ways_of(w: &Walker, g: &Frame, r: u32, region: Pir.Region) -> Ways
     if base != nowhere {
       let place = Folds.place(&p, base)
       let by: i64 = wrap(place.at + way_at)
-      way = Scouting.Write(step = one.step, base = place.base, at = by, bytes = one.bytes)
+      way = Scouting.Write(
+        step = one.step,
+        base = place.base,
+        at = by,
+        bytes = one.bytes,
+        is_ordered = one.is_ordered,
+      )
     }
     p.room.push(&w.loop_writes, way)
   }

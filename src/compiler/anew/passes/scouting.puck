@@ -33,7 +33,10 @@ export struct Cell { buffer: u32 = 0 at: i64 = 0 type: Pir.Type = Pir.Type() }
 
 /// A step that writes to memory, by the value that its address was made of, or [nowhere] for one that may write
 /// anywhere. For 0 [bytes] the place behind that is not known.
-export struct Write { step: u32 = 0 base: u32 = nowhere at: i64 = 0 bytes: u32 = 0 }
+///
+/// A step that [is_ordered] stands in code for nodes and is not loose, so another thread may see when it is done
+/// (`spec/pir.md` §3.4). Behind it others may have written anywhere, unless it stays in a private buffer.
+export struct Write { step: u32 = 0 base: u32 = nowhere at: i64 = 0 bytes: u32 = 0 is_ordered: bool = false }
 
 /// A step that writes the cell [cell].
 export struct Change { step: u32 = 0 cell: u32 = 0 }
@@ -57,7 +60,8 @@ export struct Scout {
 export positional fn bytes_of(type: Pir.Type) -> u32 in 0..=8160 { return type.kind.bytes() * max(u32(type.lanes), 1) }
 
 /// Looks through [b]. [writes] says of a function by its symbol whether a call of it can write to memory.
-export positional fn scout(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, writes: [bool]) {
+/// Of code for nodes [is_node] says so.
+export positional fn scout(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, writes: [bool], is_node: bool) {
   s.buffers = Lists.List(memory = [])
   s.cells = Lists.List(memory = [])
   s.writes = Lists.List(memory = [])
@@ -68,7 +72,7 @@ export positional fn scout(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, writ
   s.origins = origins
   s.buffer_of = room.zeros(length(b.values))
   s.cell_of = room.zeros(length(b.steps))
-  for k in 0..length(b.steps) { looks(&s, &room, &b, wrap(u32(k)), writes) }
+  for k in 0..length(b.steps) { looks(&s, &room, &b, wrap(u32(k)), writes, is_node) }
   parts(&s, &room)
 }
 
@@ -93,12 +97,13 @@ positional fn escapes(s: &Scout, v: u32) {
   }
 }
 
-positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, writes: [bool]) {
+positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, writes: [bool], is_node: bool) {
   let step = b.steps[at] else { return }
   let reads = Pir.reads(of = &b, step = step)
   let result = step.results.at
   let op = step.op
   if op == .constant { return }
+  let is_ordered = is_node and step.traits & .loose == .none
   if op == .stack {
     let made = room.put(&s.buffers, Buffer(value = result, step = at, bytes = step.number, is_whole = step.shape != 0))
     Pools.note(&s.buffer_of, result, wrap(made + 1))
@@ -123,6 +128,8 @@ positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, wr
     let address = reads[0] else { return }
     let value = b.values[result] else { return }
     touches(&s, &room, address, step, value.type, at)
+    let from = s.origins[address] else { return }
+    if is_ordered { room.push(&s.writes, Write(step = at, base = from.base, is_ordered = true)) }
     return
   }
   if op == .store {
@@ -133,7 +140,8 @@ positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, wr
     touches(&s, &room, address, step, type, at)
     let from = s.origins[address] else { return }
     let bytes = if from.is_fixed and step.extra.count == 0 then bytes_of(type) else 0
-    room.push(&s.writes, Write(step = at, base = from.base, at = wrap(from.at + step.number), bytes = bytes))
+    let place: i64 = wrap(from.at + step.number)
+    room.push(&s.writes, Write(step = at, base = from.base, at = place, bytes = bytes, is_ordered = is_ordered))
     return
   }
   for v in reads { escapes(&s, v) }

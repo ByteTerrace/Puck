@@ -16,8 +16,10 @@
 ///
 /// A join is asked for its goals and places at each way, and a construct has few of both.
 module Weaving
+import Bounds
 import Claiming
 import Core
+import Counting
 import Desks
 import Fields
 import Lists
@@ -655,6 +657,7 @@ export positional fn holds(w: &Loom, v: u32, values: [u32], from: u32) -> u32 {
 export positional fn binds(w: &Loom, at: u32, values: [u32]) {
   let own = w.l.body.step(at)
   let next = binds_all(&w, Spans.Span(at = own.value, count = own.count), values)
+  if own.op == .loop { for nth in 0..own.count { says(&w, sat(own.value + nth)) } }
   if next >= length(values) { return }
   let all = stack(Lists.List(u32))
   w.l.c.room.push_all(&all, brought_by(&w, at))
@@ -667,6 +670,20 @@ export positional fn binds_all(w: &Loom, which: Spans.Span, values: [u32]) -> u3
   var next: u32 = 0
   for nth in 0..which.count { next = holds(&w, sat(which.at + nth), values, next) }
   return next
+}
+
+/// Has what the prover knows of the number that the value [v] of the core is stand in the steps (`prove`), where that
+/// is less than its type has. Who counts over the steps need not find it out again: what a loop carries, and what it
+/// gives.
+export positional fn says(w: &Loom, v: u32) {
+  let x = w.l.now[v] else nowhere
+  if x == nowhere or w.l.type_at(v) != 0 or w.l.words_in(v) != 0 { return }
+  let type = w.l.c.type(x)
+  if not type.kind.is_integer() or type.lanes > 1 or type.kind.bytes() > 16 { return }
+  let range = w.l.range(v)
+  let full = Bounds.full(type.kind)
+  if not range.within(full) or full.within(range) { return }
+  w.l.set(v, Counting.proved(&w.l, x, range))
 }
 
 export positional fn brought_by(w: &Loom, at: u32) -> [u32] {

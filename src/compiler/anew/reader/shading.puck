@@ -232,11 +232,12 @@ export positional fn no_snapshot(c: &Writing.Writer, node: u32) -> Writing.Found
 }
 
 /// Tells that the name of the statement [node] cannot change, where that is a `var` of what a snapshot shows, the
-/// expression [part].
-export positional fn of_snapshot(c: &Writing.Writer, node: u32, part: u32) {
+/// expression [part], which gave [found]. A number that was taken out of one is a value like any other.
+export positional fn of_snapshot(c: &Writing.Writer, node: u32, part: u32, found: Writing.Found) {
   if not c.shades or c.s.kind(node) != .Var or c.s.kind(part) != .Invoke { return }
   let word = c.s.word(part, 0)
   if word != "shown" and word != "shown_now" and word != "shown_before" and word != "latest" { return }
+  if found.is == .value and c.s.row(found.type).is.form == .plain { return }
   c.s.tell_at(
     .E007,
     c.s.tree.node(node).first,
