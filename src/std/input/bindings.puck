@@ -162,13 +162,17 @@ fn press(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u32)
   var asked: u32 = 0
   let count = min(length(binds), binds_most)
   for i in 0..count {
-    if binds[i].control == control { asked = max(asked, r.company(binds[i]) else 0) }
+    if binds[i].control != control { continue }
+    // Settle the last press before this one can overwrite its time.
+    if r.rows[i].pends or (binds[i].how == .double and r.rows[i].waits) {
+      r.come_due(binds = binds, i = i, now = time)
+    }
+    asked = max(asked, r.company(binds[i]) else 0)
   }
   r.down[control >> 6] = r.down[control >> 6] | bit
   let is_second = any(for i in 0..count where binds[i].control == control
       and binds[i].how == .double
-      and r.rows[i].waits
-      and wrap(time - r.rows[i].since) <= time_of(bind = binds[i]))
+      and r.rows[i].waits)
   for i in 0..count {
     let bind = binds[i]
     if bind.control != control or r.company(bind) != asked { continue }
@@ -187,7 +191,7 @@ fn press(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u32)
         row.since = time
       }
       double {
-        if row.waits and wrap(time - row.since) <= time_of(bind = bind) {
+        if row.waits {
           row.waits = false
           r.begin(binds = binds, i = i, time = time)
         } else {
@@ -242,6 +246,7 @@ fn come_due(r: &Reader, binds: [Bind], i: u32 in 0..binds_most, now: u32) {
   let waits_for = if row.pends then double_of(binds = binds, control = binds[i].control) else binds[i]
   let due = wrap(row.since + time_of(bind = waits_for))
   if wrap(now - due) >= 0x80000000 { return }
+  if binds[i].how == .double { row.waits = false }
   if row.waits and binds[i].how == .hold {
     row.waits = false
     r.begin(binds = binds, i = i, time = due)
@@ -295,10 +300,14 @@ export fn hear(r: &Reader, binds: [Bind], change: Controls.Change) {
 export fn change_table(r: &Reader, was: [Bind], now: [Bind], time: u32) {
   for i in 0..min(length(was), binds_most) { r.end(binds = was, i = i) }
   for i in 0..binds_most { r.rows[i] = Row() }
+  let asked = stack([u8; Controls.most])
+  r.longest(binds = now, asked = &asked)
   for i in 0..min(length(now), binds_most) {
     let bind = now[i]
     let goes_on = bind.how == .held and bind.toward != .whole and bind.control != 0
-    if goes_on and r.is_down(bind.control) and r.company(bind) != none { r.begin(binds = now, i = i, time = time) }
+    if goes_on and r.is_down(bind.control) and r.company(bind) == u32(asked[bind.control]) {
+      r.begin(binds = now, i = i, time = time)
+    }
   }
 }
 
@@ -333,19 +342,31 @@ export fn take(r: &Reader, binds: [Bind], from: u32, span: u32 in 1..=100000000,
   }
   given.times = (bytes[0], bytes[1], bytes[2], bytes[3])
   given.touched = r.touched
-  given.way = r.way_of(binds = binds, command = 0)
-  given.way_too = r.way_of(binds = binds, command = 1)
-  given.way_third = r.way_of(binds = binds, command = 2)
-  given.way_last = r.way_of(binds = binds, command = 3)
+  let asked = stack([u8; Controls.most])
+  r.longest(binds = binds, asked = &asked)
+  given.way = r.way_of(binds = binds, asked = asked, command = 0)
+  given.way_too = r.way_of(binds = binds, asked = asked, command = 1)
+  given.way_third = r.way_of(binds = binds, asked = asked, command = 2)
+  given.way_last = r.way_of(binds = binds, asked = asked, command = 3)
   r.began = 0
   r.ended = 0
   r.touched = 0
   r.moved = 0
 }
 
+// The longest chord available for each control at the time of sampling.
+fn longest(r: &Reader, binds: [Bind], asked: &[u8; Controls.most]) {
+  for i in 0..min(length(binds), binds_most) {
+    let bind = binds[i]
+    if bind.with == 0 and bind.with_too == 0 { continue }
+    let count = r.company(bind) else { continue }
+    asked[bind.control] = max(asked[bind.control], u8(min(count, 2)))
+  }
+}
+
 // Where a command goes by all its rows: sticks and keys together go no farther than the farthest of them alone can, and what
 // moved is added.
-fn way_of(r: &Reader, binds: [Bind], command: u32 in 0..ways) -> fixed64x2 in -256..=256 {
+fn way_of(r: &Reader, binds: [Bind], asked: [u8], command: u32 in 0..ways) -> fixed64x2 in -256..=256 {
   var rests: fixed64x2 in -64..=64 = fixed64x2(0)
   var moves: fixed64x2 in -256..=256 = fixed64x2(0)
   var most_far: fixed64 in 0..=64 = 0
@@ -353,15 +374,16 @@ fn way_of(r: &Reader, binds: [Bind], command: u32 in 0..ways) -> fixed64x2 in -2
     let bind = binds[i]
     if bind.command != command or bind.control == 0 { continue }
     let control = u32(bind.control)
+    if Controls.is_way(control) or control == Controls.left_trigger or control == Controls.right_trigger {
+      if control >= length(asked) or r.company(bind) != u32(asked[control]) { continue }
+    }
     let turned: fixed64 = if bind.flips then -1 else 1
     if control == Controls.left_stick or control == Controls.right_stick {
-      if r.company(bind) == none { continue }
       let at = shaped(value = r.sticks[control & 1], dead = bind.dead, curve = bind.curve)
       if at == 0 { continue }
       rests = clamp(rests + (at.x, at.y * turned) * bind.scale, -64, 64)
       most_far = max(most_far, abs(bind.scale))
     } else if Controls.is_motion(control) and control >= Controls.mouse {
-      if r.company(bind) == none { continue }
       let to = &r.moved[(control - Controls.mouse) & 3]
       let unit: fixed64 = if control == Controls.mouse then 100 else 65536
       let x = clamp(fixed64(clamp(to[0], -1000000, 1000000)) * bind.scale / unit, -256, 256)
@@ -763,4 +785,42 @@ example {
   // A line that is wrong changes nothing.
   read(binds = &again, text = "jump = key.w\nmove = gamepad.nose\nlook = key.q times 99", names = names) == 2
   again[0] == binds[0] and again[3] == binds[3] and count_free(binds = again, command = 31) == 5
+}
+
+// A new press at or past the deadline cannot take the first tap away, even across clock wrap.
+property(start: u32, late: u32 in 0..=2) {
+  let t = stack(Trial)
+  t.r.hear(binds = t.binds, change = Controls.Change(control = 257, value = 1, time = start))
+  t.r.hear(binds = t.binds, change = Controls.Change(control = 257, time = wrap(start + 1000)))
+  let next = wrap(start + 299999 + late)
+  t.r.hear(binds = t.binds, change = Controls.Change(control = 257, value = 1, time = next))
+  t.r.take(binds = t.binds, from = wrap(start + 292000), span = 16000, given = &t.given)
+  if late == 0 { return t.is(on = 1 << 10, began = 1 << 10, ended = 0) }
+  t.is(on = 0, began = 1 << 9, ended = 1 << 9)
+  began_at(given = t.given, command = 9) == 0.5
+}
+
+// The shoulder selects the pull just as it selects a stick.
+example {
+  let t = stack(Trial)
+  t.binds[0] = Bind(control = Controls.left_trigger, with = 260, toward = .right)
+  t.binds[1] = Bind(control = Controls.left_trigger, command = 1, toward = .left)
+  t.r.hear(binds = t.binds, change = Controls.Change(control = Controls.left_trigger, value = 32767))
+  t.ticks()
+  t.given.way == 0 and t.given.way_too == (-1, 0)
+  t.does(260, true, 17)
+  t.ticks()
+  t.given.way == (1, 0) and t.given.way_too == 0
+}
+
+example {
+  let t = stack(Trial)
+  t.does(29, true, 1)
+  t.does(31, true, 2)
+  t.ticks()
+  let now = stack([Bind(control = 31, toward = .left), Bind(control = 31, with = 29, command = 1, toward = .right)])
+  t.r.change_table(was = t.binds, now = now, time = t.from)
+  t.r.take(binds = now, from = t.from, span = 16000, given = &t.given)
+  t.is(on = 2, began = 2, ended = 1 << 5)
+  t.given.way == 0 and t.given.way_too == (1, 0)
 }
