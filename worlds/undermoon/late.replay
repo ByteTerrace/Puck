@@ -1,0 +1,20 @@
+# She runs off the first ledge and presses five ticks too late, so the time goes back and a husk falls into the pit. Then
+# a hop that is pressed five ticks before she lands, a duck, and a stand in the light that passes.
+world undermoon
+seed 7
+
+1    size 1280 720
+1    gamepad 1 dualsense
+2    press 1 east
+6    release 1 east
+60   stick 1 left 1 0
+165  press 1 south
+167  holds undermoon c1a67bddefd7bb826acfcf18afaf9476
+189  release 1 south
+195  press 1 south
+205  release 1 south
+240  stick 1 left 0 0
+242  press 1 east
+280  release 1 east
+400  holds undermoon cdc230abfdc1f1dd785bd0aa8c48d131
+420  end

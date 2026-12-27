@@ -44,6 +44,9 @@ const usual: [Bindings.Bind] = [
   Bindings.Bind(control = 31, command = duck),
   Bindings.Bind(control = 355, command = duck),
   Bindings.Bind(control = 257, command = duck),
+  Bindings.Bind(control = 273, command = duck),
+  Bindings.Bind(control = 274, command = walk, toward = .left),
+  Bindings.Bind(control = 275, command = walk, toward = .right),
   Bindings.Bind(control = 256, command = jump),
   Bindings.Bind(control = 57, command = jump),
   Bindings.Bind(control = 103, command = jump)
