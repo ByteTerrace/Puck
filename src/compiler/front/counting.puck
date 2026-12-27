@@ -231,7 +231,7 @@ positional fn by_words(l: &Lowered.Lowered, own: Core.Step, words: u32) -> bool 
     let made = stack(Lists.List(u32))
     if not lane_by_words(&l, own, words, lane, &made) { return false }
     if has > 0 {
-      l.c.room.push_all(&all, l.extended(made.used(), has, l.range(v).low.near() < 0))
+      l.c.room.push_all(&all, l.extended(made.used(), has, l.widths.has_sign(v)))
     } else {
       l.c.room.push(&all, l.narrowed(made.used(), Pir.lane(of = class)))
     }
@@ -255,8 +255,8 @@ positional fn lane_by_words(
   let a = l.body.read(own, 0)
   let b = l.body.read(own, 1)
   let unit = l.unit(own.value)
-  let is_below = l.range(a).low.near() < 0
-  let is_signed = is_below or (b != nowhere and is_number(&l, b) and l.range(b).low.near() < 0)
+  let is_below = l.widths.has_sign(a)
+  let is_signed = is_below or (b != nowhere and is_number(&l, b) and l.widths.has_sign(b))
   match own.op {
     add, subtract {
       let x = words_of(&l, a, lane, unit, words)
@@ -286,7 +286,7 @@ positional fn lane_by_words(
     }
     clamp {
       let last = l.body.read(own, 2)
-      let has_sign = is_signed or l.range(last).low.near() < 0
+      let has_sign = is_signed or l.widths.has_sign(last)
       let x = words_of(&l, a, lane, unit, words)
       let low = words_of(&l, b, lane, unit, words)
       let high = words_of(&l, last, lane, unit, words)
@@ -321,7 +321,10 @@ positional fn lane_by_words(
       )
     }
     wrap, raw { gives(&l, &made, l.long_lane(a, lane, words)) }
-    saturate { gives(&l, &made, held_long(&l, l.long_lane(a, lane, words), l.range(a), limits(&l, own.type))) }
+    saturate {
+      let x = l.long_lane(a, lane, words)
+      gives(&l, &made, held_long(&l, x, l.range(a), is_below, limits(&l, own.type)))
+    }
     count_ones, leading_zeros, trailing_zeros {
       let count = LongNumbers.counted(&l, own.op.machine(), l.long_lane(a, lane, words))
       gives(&l, &made, l.widened(count, words))
@@ -334,7 +337,7 @@ positional fn lane_by_words(
     round, round_wrap, to_nearest {
       let to = if own.op == .to_nearest then Edges.of(1) else unit
       let near_ = nearest_long(&l, l.long_lane(a, lane, words), l.unit(a), to)
-      gives(&l, &made, if own.op != .round then near_ else held_long(&l, near_, Bounds.any, limits(&l, own.type)))
+      gives(&l, &made, if own.op != .round then near_ else held_long(&l, near_, Bounds.any, true, limits(&l, own.type)))
     }
     to_floor {
       let x = l.long_lane(a, lane, words)
@@ -390,11 +393,16 @@ positional fn lane_by_words(
 
 positional fn gives(l: &Lowered.Lowered, to: &Lists.List(u32), from: [u32]) { l.c.room.push_all(&to, from) }
 
-// [x], which lies in [range], held to the ends [all].
-positional fn held_long(l: &Lowered.Lowered, x: [u32], range: Bounds.Range, all: Bounds.Range) -> [u32] {
+// [x], which lies in [range] and [is_signed] if it can be below zero, held to the ends [all].
+positional fn held_long(
+  l: &Lowered.Lowered,
+  x: [u32],
+  range: Bounds.Range,
+  is_signed: bool,
+  all: Bounds.Range,
+) -> [u32] {
   let made = stack(Lists.List(u32))
   l.c.room.push_all(&made, x)
-  let is_signed = range.low.near() < 0
   let words = u32(min(length(x), LongNumbers.most))
   if not all.low.is_within(range.low) {
     let low = l.number_words(all.low, words)
@@ -941,7 +949,7 @@ positional fn quotient_one(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32, 
   let g = Edges.common_divisor(p, q)
   let n = times_long(&l, l.long_lane(a, lane, 4), q.quotient(g))
   let made = quotient_long(&l, n, times_long(&l, l.long_lane(b, lane, 4), p.quotient(g)))
-  return l.narrowed(held_long(&l, made, Bounds.any, limits(&l, own.type)), type)
+  return l.narrowed(held_long(&l, made, Bounds.any, true, limits(&l, own.type)), type)
 }
 
 positional fn root(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
@@ -1083,6 +1091,9 @@ positional fn compared(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
   }
   let p = l.unit(a)
   let q = l.unit(b)
+  if p == q and x.lanes <= 1 and l.plain(l.body.value(b).type).lanes <= 1 {
+    if let is_so = decided(own.op, l.range(a), l.range(b)) { return l.truth(is_so) }
+  }
   let lanes = max(l.class(a).lanes, l.class(b).lanes)
   let is_long = l.words_in(a) > 0 or l.words_in(b) > 0
   if l.class(a) == l.class(b) and p == q and not is_long {
@@ -1093,7 +1104,7 @@ positional fn compared(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
   let range = l.widths.spread(a, unit).join(l.widths.spread(b, unit))
   let words = in_common(&l, stack([a, b]), unit)
   if words > 0 {
-    let is_signed = range.low.near() < 0
+    let is_signed = l.widths.has_sign(a) or l.widths.has_sign(b)
     let found = stack(Lists.List(u32))
     for k in 0..max(lanes, 1) {
       let y = words_of(&l, b, k, unit, words)
@@ -1116,6 +1127,15 @@ positional fn compared(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
   return l.both(op, .proved, in_steps(&l, a, unit, type), in_steps(&l, b, unit, type))
 }
 
+// Whether [op] holds of any two numbers of the ranges [x] and [y], if one of these lies below the other. It needs no
+// width, so it is an answer for a number that is known and past them all, too.
+positional fn decided(op: Core.Op, x: Bounds.Range, y: Bounds.Range) -> bool? {
+  if x.is_empty() or y.is_empty() { return none }
+  let is_below = x.high.is_below(y.low)
+  if not is_below and not y.high.is_below(x.low) { return none }
+  return op == .unequal or (if is_below then op == .less or op == .at_most else op == .greater or op == .at_least)
+}
+
 // Compares two vectors lane by lane. One number stands for each lane.
 positional fn by_lanes(l: &Lowered.Lowered, op: Pir.Op, x: u32, y: u32, lanes: u8) -> u32 {
   let found = stack(Lists.List(u32))
@@ -1126,11 +1146,16 @@ positional fn by_lanes(l: &Lowered.Lowered, op: Pir.Op, x: u32, y: u32, lanes: u
 /// Whether the comparison [op] holds of the number [v], or of its lane [lane], and the whole number [number], which
 /// counts the same steps.
 export positional fn beside(l: &Lowered.Lowered, op: Pir.Op, v: u32, lane: u32, number: Edges.End) -> u32 {
+  let one = l.range(v)
+  if one.high.is_below(number) { return l.truth(op == .less or op == .at_most or op == .unequal) }
+  if number.is_below(one.low) { return l.truth(op == .greater or op == .at_least or op == .unequal) }
   let range = l.range(v).join(Bounds.only(number))
   let has = l.words_in(v)
   // Where one of the two can be below zero there is a bit less for what lies above that.
-  let is_signed = range.low.near() < 0
-  let words = max(has, if is_signed and not range.high.is_within(Bounds.full(.i256).high) then 5 else 4)
+  let has_sign = l.widths.has_sign(v)
+  let is_signed = has_sign or number.near() < 0
+  let more = if has > 0 and is_signed and not has_sign then has + 1 else has
+  let words = max(more, if is_signed and not range.high.is_within(Bounds.full(.i256).high) then 5 else 4)
   if has > 0 {
     return LongNumbers.compared(&l, op, l.long_lane(v, lane, words), l.number_words(number, words), is_signed)
   }

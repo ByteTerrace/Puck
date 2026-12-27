@@ -153,7 +153,7 @@ export positional fn class(l: &Lowered, v: u32) -> Pir.Type {
   if own.kind == .none or own.kind == .ptr or own.kind.is_float() { return own }
   if let kind = l.widths.kind(v) { return Pir.vector(kind = kind, lanes = own.lanes) }
   if l.words_in(v) == 0 { return own }
-  return Pir.vector(kind = if l.range(v).low.near() < 0 then .i256 else .u256, lanes = own.lanes)
+  return Pir.vector(kind = if l.widths.has_sign(v) then .i256 else .u256, lanes = own.lanes)
 }
 
 /// As how many words of 64 bits the number [v] stands, or each lane of it one behind the other. 0 for one that a
@@ -440,7 +440,7 @@ export positional fn long(l: &Lowered, v: u32, words: u32) -> [u32] {
   if value.is == .constant { return l.number_words(l.range(v).low, words) }
   if value.is == .unset { return l.number_words(Edges.End(), words) }
   if l.words_in(v) == 0 { return l.widened(l.one(v), words) }
-  return l.extended(l.run_of(v), words, l.range(v).low.near() < 0)
+  return l.extended(l.run_of(v), words, l.widths.has_sign(v))
 }
 
 /// The same for the lane [nth] of a vector, or for a number that stands for each lane.
@@ -450,7 +450,7 @@ export positional fn long_lane(l: &Lowered, v: u32, nth: u32, words: u32) -> [u3
   }
   let has = l.words_in(v)
   if has == 0 { return l.widened(l.lane_in(v, nth), words) }
-  return l.extended(l.run_of(v)[u64(nth) * has..][0..has] else [], words, l.range(v).low.near() < 0)
+  return l.extended(l.run_of(v)[u64(nth) * has..][0..has] else [], words, l.widths.has_sign(v))
 }
 
 /// The lane [nth] of the number [v] as one number, where its lanes are no longer than that.

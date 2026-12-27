@@ -130,7 +130,7 @@ export positional fn begin(r: &Relations, room: Supplies.Supply, body: &Core.Bod
 
 /// Another atom, which lies in [range].
 export positional fn new_atom(r: &Relations, range: Bounds.Range) -> u32 {
-  let at = r.room.put(&r.ranges, range)
+  let at = r.room.put(&r.ranges, range.sure())
   r.room.push(&r.same, at)
   r.room.push(&r.uses_of, nowhere)
   r.room.push(&r.lanes, nowhere)
@@ -206,7 +206,7 @@ export positional fn go_back(r: &Relations, to: Mark) {
 /// Has [atom] be one that lies in [range] and of which nothing else is known: a walk makes its value anew.
 export positional fn renew(r: &Relations, atom: u32, range: Bounds.Range) {
   r.room.push(&r.log, Undo(what = .range, atom = atom, range = r.ranges.get(atom) else Bounds.any))
-  let _ = r.ranges.set(index = atom, item = range)
+  let _ = r.ranges.set(index = atom, item = range.sure())
   let same = r.same.get(atom) else atom
   if same != atom {
     r.room.push(&r.log, Undo(what = .same, atom = atom, other = same))
@@ -301,7 +301,7 @@ positional fn closer(r: &Relations, atom: u32, to: Bounds.Range) {
   if r.is_idle { return }
   let at = r.root(atom)
   let was = r.ranges.get(at) else Bounds.any
-  let now = was.meet(to)
+  let now = was.meet(to.sure())
   if now == was { return }
   r.room.push(&r.log, Undo(what = .range, atom = at, range = was))
   let _ = r.ranges.set(index = at, item = now)

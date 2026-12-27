@@ -450,6 +450,9 @@ export positional fn arithmetic(
   yields: u32,
 ) -> Checking.Found {
   if not is_number(&c, a, x) or not is_number(&c, b, y) { return c.broken() }
+  if (a.is == .exact and a.type != 0) or (b.is == .exact and b.type != 0) {
+    if let made = of_known(&c, op, a, b, y) { return made }
+  }
   if a.is == .exact and b.is == .exact { return of_constants(&c, op, a, b, node, y) }
   let first = kind_of(&c, a.type)
   let second = kind_of(&c, b.type)
@@ -483,6 +486,52 @@ export positional fn arithmetic(
   let is_shift = op == .shift_left or op == .shift_right
   made.is_cut = made.is_cut or (a.is == .value and a.is_cut) or (b.is == .value and b.is_cut and not is_shift)
   return made
+}
+
+// What [op] makes of two numbers that are known, one of which is past what a range can say, or `none` if one is not
+// known. It has a type, and goes on with all its digits until a `wrap` or a `sat` takes it.
+positional fn of_known(
+  c: &Checking.Checking,
+  op: Core.Op,
+  a: Checking.Found,
+  b: Checking.Found,
+  y: u32,
+) -> Checking.Found? {
+  let r = &c.m.exacts
+  let p = exact_of(&c, a) else { return none }
+  let q = exact_of(&c, b) else { return none }
+  let is_quotient = op == .divide or op == .remainder
+  if is_quotient and q.is_zero() {
+    zero(&c, y)
+    return c.broken()
+  }
+  let type = if a.type == 0 then b.type else if b.type == 0 then a.type else wider(&c, a.type, b.type)
+  if type == 0 { return none }
+  let whole = if is_quotient then r.toward_zero(r.divide(p, q)) else p
+  match op {
+    add { return known_as(&c, r.add(p, q), type) }
+    subtract { return known_as(&c, r.subtract(p, q), type) }
+    multiply { return known_as(&c, r.multiply(p, q), type) }
+    divide { return known_as(&c, whole, type) }
+    remainder { return known_as(&c, r.subtract(p, r.multiply(whole, q)), type) }
+    least, greatest { return known_as(&c, r.extreme(p, q, op == .greatest), type) }
+    else { return none }
+  }
+}
+
+// The whole number [number], which has the type [type] but may lie outside of it.
+positional fn known_as(c: &Checking.Checking, number: Exacts.Number, type: u32) -> Checking.Found {
+  let end = c.m.exacts.end(number)
+  return if end.is_far() then Checking.Found(is = .exact, type = type, exact = number)
+      else value(&c, c.draft.number_in(type, end, 0), type)
+}
+
+// The number that [found] is, if it is a whole one that is known.
+positional fn exact_of(c: &Checking.Checking, found: Checking.Found) -> Exacts.Number? {
+  if found.is == .exact { return found.exact }
+  if found.is != .value or not kind_of(&c, found.type).is_integer() { return none }
+  let number = c.draft.constant(found.value) else { return none }
+  return c.m.exacts.of(number)
 }
 
 // A number that two numbers without a type make.
@@ -627,9 +676,8 @@ positional fn whole(
       }
       if let number = Bounds.number(op.machine(), x, z) { return value(&c, d.number_in(type, number, 0), type) }
       if op == .multiply {
-        // It is past what any type has, and only a `wrap` or a `sat` can take it.
         let r = &c.m.exacts
-        return Checking.Found(is = .exact, type = type, exact = r.multiply(r.of(x), r.of(z)))
+        return known_as(&c, r.multiply(r.of(x), r.of(z)), type)
       }
     }
   }
@@ -646,7 +694,14 @@ positional fn whole(
 export positional fn operand(c: &Checking.Checking, found: Checking.Found, type: u32, op: Core.Op, node: u32) -> u32 {
   if found.is == .exact {
     let single = if lanes_of(&c, type) > 1 then spread(&c, type, 1) else type
-    return c.draft.number_in(single, c.m.exacts.end(found.exact), 0)
+    let end = c.m.exacts.end(found.exact)
+    if not end.is_far() { return c.draft.number_in(single, end, 0) }
+    // Of a number past all of these no range can speak. The low bits of a sum hang on its low bits alone.
+    if c.cuts and (op == .add or op == .subtract or op == .multiply) {
+      return c.draft.number_in(single, c.m.exacts.low_bits(found.exact), 0)
+    }
+    c.tell(.T002, node, "This integer needs more than 256 bits\nplaceholder: 0", "", "")
+    return nowhere
   }
   let is_low = c.cuts and op != .shift_left
   if needs_width(op) and not is_low and c.draft.is_loose(found.value) {

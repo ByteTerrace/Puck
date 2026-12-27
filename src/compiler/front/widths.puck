@@ -312,6 +312,10 @@ positional fn bits_between(low: Long, high: Long) -> u32 in 0..=most + 1? {
   return max(bits_of(sum(low, Long(low = 1))), up) + 1
 }
 
+/// Whether the number [v] can be below zero. One that stands as words and cannot has all of their bits for itself, as a
+/// square of 512 bits, so whoever makes more words of it has to ask this and no range, which may not say it.
+export positional fn has_sign(w: &Widths, v: u32) -> bool { return w.end(v, false).is_below }
+
 positional fn count_of(low: Long, high: Long) -> u32 in 0..=most_words? {
   let bits = bits_between(low, high) else { return none }
   return max((bits + 63) / 64, 5)

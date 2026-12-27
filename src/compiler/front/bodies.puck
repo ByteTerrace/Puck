@@ -2862,7 +2862,7 @@ positional fn cut(
     }
     let to = Operators.bare(&c, type)
     let end = c.m.exacts.end(found.exact)
-    let made = if op == .wrap then Bounds.cyclic(kind, end)
+    let made = if op == .wrap then Bounds.cyclic(kind, c.m.exacts.low_bits(found.exact))
         else Bounds.saturate(Bounds.only(end), Bounds.full(kind)).low
     var one = Operators.value(&c, d.number_in(to, made, 0), to)
     one.is_cut = true

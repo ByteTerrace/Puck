@@ -680,7 +680,8 @@ positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
       let by = Edges.common_divisor(unit, from)
       let up = unit.quotient(by)
       let down = from.quotient(by)
-      let near = Bounds.Range(low = nearest(x.low.times(up), down), high = nearest(x.high.times(up), down))
+      let whole = Bounds.Range(low = x.low.times(up), high = x.high.times(up)).sure()
+      let near = Bounds.Range(low = nearest(whole.low, down), high = nearest(whole.high, down))
       return if own.op == .round_wrap and not near.within(limits) then limits else Bounds.saturate(near, limits)
     }
     raw { return if is_number(&k, k.body.value(a).type) and x.within(limits) then x else limits }
@@ -722,9 +723,10 @@ positional fn range_by(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
       let by = Edges.common_divisor(square, from)
       let up = square.quotient(by)
       let down = from.quotient(by)
-      let high = floor(x.high.times(up), down).more(1)
+      let whole = Bounds.Range(low = x.low.greater(Edges.End()).times(up), high = x.high.times(up)).sure()
+      let high = floor(whole.high, down).more(1)
       if high.is_far() { return limits }
-      let low = floor(x.low.greater(Edges.End()).times(up), down)
+      let low = floor(whole.low, down)
       let near = Bounds.Range(low = root_of(low), high = root_of(high).more(1))
       return if kind_of(&k, own.type) == .unit64 then near else Bounds.saturate(near, limits)
     }
@@ -781,12 +783,14 @@ export positional fn in_steps(range: Bounds.Range, from: Edges.End, to: Edges.En
   let by = Edges.common_divisor(from, to)
   let up = to.quotient(by)
   let down = from.quotient(by)
-  let low = floor(range.low.times(up), down)
-  let high = floor(range.high.times(up).turned(), down).turned()
+  let whole = Bounds.Range(low = range.low.times(up), high = range.high.times(up)).sure()
+  let low = floor(whole.low, down)
+  let high = floor(whole.high.turned(), down).turned()
   return Bounds.Range(low = low, high = high, nonzero = range.nonzero)
 }
 
-// The greatest whole number that is no more than [a] over [by], which is above zero.
+// The greatest whole number that is no more than [a] over [by], which is above zero. An [a] that goes on without an end
+// is an end of a range on that side ([Bounds.sure]), and stays one.
 positional fn floor(a: Edges.End, by: Edges.End) -> Edges.End {
   if a.is_far() or by == Edges.of(1) { return a }
   let made = a.quotient(by)
@@ -876,26 +880,31 @@ positional fn compared(k: &Knowledge, own: Core.Step, a: u32, b: u32) -> Bounds.
   }
   let x = range_of(&k, a)
   let y = range_of(&k, b)
-  // Which ends say it: those of the difference, or those of each beside the other.
+  // Which ends say it: those of the difference, or those of each beside the other. Of two numbers past the last end
+  // nobody knows which is the greater one.
   let is_apart = p != q or s.is_far
-  let low = if is_apart then x.low.times(q).minus(y.high.times(p)).near() else k.r.lowest(&s).near()
-  let high = if is_apart then x.high.times(q).minus(y.low.times(p)).near() else k.r.highest(&s).near()
+  let high = if is_apart then 0 else k.r.highest(&s).near()
+  let low = if is_apart then 0 else k.r.lowest(&s).near()
+  let is_less = if is_apart then x.high.is_ratio_below(p, y.low, q) else high < 0
+  let is_within = if is_apart then x.high.is_ratio_within(p, y.low, q) else high <= 0
+  let is_more = if is_apart then y.high.is_ratio_below(q, x.low, p) else low > 0
+  let is_from = if is_apart then y.high.is_ratio_within(q, x.low, p) else low >= 0
   let is_so = match own.op {
-    less { high < 0 }
-    at_most { high <= 0 }
-    greater { low > 0 }
-    at_least { low >= 0 }
-    equal { low == 0 and high == 0 }
-    unequal { low > 0 or high < 0 }
+    less { is_less }
+    at_most { is_within }
+    greater { is_more }
+    at_least { is_from }
+    equal { is_within and is_from }
+    unequal { is_less or is_more }
     else { false }
   }
   let is_not = match own.op {
-    less { low >= 0 }
-    at_most { low > 0 }
-    greater { high <= 0 }
-    at_least { high < 0 }
-    equal { low > 0 or high < 0 }
-    unequal { low == 0 and high == 0 }
+    less { is_from }
+    at_most { is_more }
+    greater { is_within }
+    at_least { is_less }
+    equal { is_less or is_more }
+    unequal { is_within and is_from }
     else { false }
   }
   return if is_so then Bounds.exactly(1) else if is_not then Bounds.exactly(0) else both
@@ -1544,7 +1553,8 @@ positional fn scaled(k: &Knowledge, op: Core.Op, a: u32, b: u32) {
 // The greatest whole number that is no more than [a] over [by], or less than that if it [is_strict].
 positional fn below(a: Edges.End, by: Edges.End, is_strict: bool) -> Edges.End {
   let whole = Relations.counted(by) else { return Edges.most }
-  return Relations.floor(if is_strict then a.more(-1) else a, max(whole, 1))
+  let end = a.as_high()
+  return Relations.floor(if is_strict then end.more(-1) else end, max(whole, 1))
 }
 
 // Of two that are not the same, one of which is known to be no greater, that is the less.
