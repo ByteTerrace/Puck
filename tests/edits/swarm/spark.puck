@@ -1,0 +1,18 @@
+/// A world that lives for one question of [Swarm]. Its state is large, so making it ready takes longer than a tick.
+module Spark
+
+const cells: u32 = 262144
+
+export state { cells_seen: [u32; cells] = 0 seen: u32 = 0 }
+
+export fn burn(own: &State, who: asker in 0..1, coins: u32) -> u32 {
+  own.seen = coins
+  return coins
+}
+
+world spark {
+  rate 60
+  Spark()
+  export burn = Spark.burn
+  budget { cpu 4 MiB, gpu 1 MiB }
+}

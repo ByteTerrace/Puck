@@ -339,11 +339,12 @@ example {
 export struct Part { name: [u8] = "" index: u32 = 0 }
 
 /// How far a way leads: the type and the bytes there, and how many of its parts that took. If it leads nowhere, [wrong]
-/// says why.
-export struct Reach { type: u32 = 0 at: u32 = 0 done: u32 = 0 wrong: [u8] = "" }
+/// says why. [taken] is what [Consoles.Step.taken] has to say, for a way through a place of a population.
+export struct Reach { type: u32 = 0 at: u32 = 0 done: u32 = 0 taken: u64 = 0 wrong: [u8] = "" }
 
 /// Follows [parts] in [h] from where [from] stands. What lies in a population, in an enum with payloads or in a `T?` is
-/// there only for some states, so without the [Held.block] it stops there, and somebody has to go on with the bytes.
+/// there only for some states. Without the [Held.block] it goes through one population and says in [Reach.taken] what
+/// has to be so for that. At the next one, or at another of these, it stops, and somebody has to go on with the bytes.
 export positional fn follow(room: &Supplies.Supply, h: Held, from: Reach, parts: [Part]) -> Reach {
   var now = from
   let looks = h.block != ""
@@ -371,8 +372,10 @@ export positional fn follow(room: &Supplies.Supply, h: Held, from: Reach, parts:
         )
       }
       if of.kind == .pool {
-        if not looks { return now }
-        if not is_taken(h, now.at, part.index) {
+        if not looks {
+          if now.taken != 0 { return now }
+          now.taken = u64(now.at) * 8 + part.index + 1
+        } else if not is_taken(h, now.at, part.index) {
           return Reach(wrong = room.joined(["nobody is at place ", room.decimal(part.index), " now"]))
         }
       }

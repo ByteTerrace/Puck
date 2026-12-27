@@ -38,7 +38,7 @@ argument that is missing, misspelt or [out of its range](lang.md#ranges) gets th
 its place in the line. The interpreter then works out what the question is. So an argument can be any expression over
 constants, and whatever a world exports can be asked for at once, with nothing to register.
 
-A type of a module is named with that, as in `west.enter(sheep = Meadow.Sheep(at = 1.0, pace = 0.0, mark = 7))`.
+A type of a module is named with that, as in `west.enter(sheep = Meadow.Sheep(at = (1.0, 4.0), pace = (0.5, 0.0), mark = 7, hop = 0))`.
 
 A parameter `asker` is not given: the node assigns it, as it does for a port. So the line for
 `export fn cast(sea: &State, asker: u32 in 0..rods, size: u32 in 1..=20)` is `tide.cast(size = 20)`.
@@ -89,7 +89,8 @@ machine stay with whom they belong to.
 A read copies bytes of the state between two ticks, by the [layout](layout.md) of the plan that the world
 runs then. The world does not know of it. What a line tells is a value of [JSON](json.md): a struct is an object, an array
 or a [population](lang.md#populations) a list, an enum the name of its variant, an optional value it or `null`, and a
-number its shortest form. A row that nobody has is `null`. [Valued](../src/puckc/valued.puck) makes it from the layout
+number its shortest form. A row that nobody has is `null`. Of a population, `flock[3].at` reads that place alone, so its
+size is no limit, and is refused if nobody is there. [Valued](../src/puckc/valued.puck) makes it from the layout
 alone, and makes the text for people from that. `puckc run` says a state at its end by the same two.
 
 A picture shows one tick: the frame is drawn from the scenes after that, with nothing between two ticks and
