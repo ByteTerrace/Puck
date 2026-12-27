@@ -285,7 +285,7 @@ export positional fn borrowed(c: &Writing.Writer, node: u32, given: Writing.Foun
       c.s.tell(
         .N011,
         node,
-        "Cannot pass read-only view as writable\nhelp: Pass writable storage or change the parameter to read-only if the function only reads it.\nplaceholder: stack([{a}; {number}])",
+        "Cannot take writable reference to read-only view\nhelp: Pass the view without `&` to a read-only parameter, or supply writable storage.\nplaceholder: stack([{a}; {number}])",
         Typing.told(&c.s, c.s.row(found.type).is.of),
         "",
       )

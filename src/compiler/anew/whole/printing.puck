@@ -30,6 +30,7 @@ import Supplies
 import Targets
 import Texts
 import Versions
+import Views
 
 const nowhere: u32 = Pir.nowhere
 
@@ -148,15 +149,31 @@ positional fn put_exit(p: &Press, m: &Pir.Module) {
   room.push(&m.externals, one)
 }
 
+// A program has as much stack as the linker found that it takes, where Windows would give it 1 MiB. Linux gives what
+// its user set for all programs.
+positional fn deepen(p: &Press, file: &[u8]) {
+  var most: u64 = 0
+  for one in p.linked.functions.used() { most = max(most, one.stack) }
+  // Room for what the system itself takes on the way in, in whole pages.
+  let asked = min(sat(most + (1 << 16)), 1 << 30) / 4096 * 4096
+  // The reserve of the stack stands 72 bytes into the optional header, which is 24 behind the place that the word at
+  // 0x3C names (PE Format, "Optional Header Windows-Specific Fields").
+  let header: u32 = Views.read_number(file, 0x3C, 4, 0u32)
+  let at = sat(header + 96)
+  if asked > Views.read_number(file, at, 8, 0u64) { Views.write_number(&file, at, 8, u128(asked)) }
+}
+
 positional fn write(p: &Press, image: &Binaries.Image, window: bool, told: &Texts.Writer) -> &[u8]? {
   let from = &p.linker.room.from
   if not p.windows { return Elffile.write(image = &image, from = &from, told = &told) }
   let who = stack(Resources.Identity)
-  return Pefile.write(
+  let file = Pefile.write(
     image = &image,
     subsystem = if window then .window else .console,
     who = &who,
     from = &from,
     told = &told,
-  )
+  ) else { return none }
+  deepen(&p, file)
+  return file
 }

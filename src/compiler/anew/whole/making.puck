@@ -308,13 +308,14 @@ positional fn put_behind(h: &Making, order: Order, asked: Asked, told: &Texts.Wr
 positional fn put_runner(h: &Making, count: u32, text: &Lists.List(u8)) -> bool {
   let room = &h.room
   room.push_all(&text, "\nfn @entry(%start: ptr) -> (u32) effect node {\n  %report = stack 128\n")
-  room.push_all(&text, "  %all.0 = const u32 0\n")
+  room.push_all(&text, "  %all.0 = const u32 0\n  %bytes = const u64 64\n")
   var nth: u32 = 0
   for one in h.versions.all.used() {
     if not is_example(&h, one.home, one.function) { continue }
     let row = h.versions.row_of(one.symbol) else { continue }
     let f = h.versions.o.m.functions.get(row) else { continue }
     nth = sat(nth + 1)
+    put_clearing(&h, nth, &text)
     room.push_all(&text, "  %got.")
     room.push_number(&text, nth)
     room.push_all(&text, " = call @")
@@ -333,6 +334,18 @@ positional fn put_runner(h: &Making, count: u32, text: &Lists.List(u8)) -> bool 
   room.push_number(&text, nth)
   room.push_all(&text, "\n}\n")
   return nth >= count
+}
+
+// Puts zeros into all cells before the example [nth], which finds them as a program of its own would.
+positional fn put_clearing(h: &Making, nth: u32, text: &Lists.List(u8)) {
+  let room = &h.room
+  let m = &h.versions.o.m
+  for k in 0..m.cells.count {
+    let cell = m.cells.get(k) else { break }
+    let name: [u8] = room.joined(["%cell.", room.decimal(nth), ".", room.decimal(k)])
+    room.push_all(&text, room.joined(["  ", name, " = address @", Pir.text(of = &m, symbol = cell), "\n"]))
+    room.push_all(&text, room.joined(["  erase ", name, ", %bytes\n"]))
+  }
 }
 
 positional fn is_example(h: &Making, home: u32, function: u32) -> bool {

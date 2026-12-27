@@ -58,7 +58,8 @@ positional fn both(a: Pir.Effect, b: Pir.Effect) -> Pir.Effect {
 positional fn of_type(types: &Types.Table, type: u32) -> Pir.Effect {
   let row = types.row(type)
   var made: Pir.Effect = if row.traits & .floating != .none then .floats else .pure
-  if row.traits & .holds_address != .none { return .node }
+  // A reference has an address among its parts and is no bare one.
+  if row.traits & .holds_address != .none and row.is.form != .reference and row.is.form != .owner { return .node }
   if row.traits & .addressed != .none { made = both(made, .sim) }
   return made
 }

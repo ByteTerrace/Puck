@@ -176,6 +176,13 @@ export positional fn may_name_nobody(c: &Writing.Writer, node: u32) -> bool {
   return false
 }
 
+/// Whether [name] is a script of what [found] is, or asks something of one that that is.
+export positional fn is_scripted(c: &Writing.Writer, found: Writing.Found, name: [u8]) -> bool {
+  if Waiting.is_script(&c, found.type) { return true }
+  let run = c.s.run(name)
+  return any(for one in c.s.parts(found.type) where one.name == run { Waiting.is_script(&c, one.type) })
+}
+
 /// Begins what is only done with a member that is there, and returns the construct.
 export positional fn begin_nobody(c: &Writing.Writer, node: u32) -> u32 {
   let at = c.draft.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])

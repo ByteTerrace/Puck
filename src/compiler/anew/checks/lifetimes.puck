@@ -20,9 +20,9 @@
 /// it was.
 ///
 /// It does not follow, and lets pass: a loop over a row after each element was written again; what a function of
-/// another module puts into a struct; a call through a table of functions, beyond that it keeps all; a mark that a block
-/// or a callee makes for itself; views in memory more than two deep; more than 63 places, 8 things given back or read,
-/// or 4 blocks moved.
+/// another module puts into a struct; a call through a table of functions, beyond that it keeps all; a mark that a
+/// block or a callee makes for itself; views in memory more than two deep; more than 63 places, 8 things given back or
+/// read, or 4 blocks moved.
 ///
 ///     let lives = stack(Lifetimes.Lifetimes)
 ///     if not lives.walk(&types, &m, others, of, &body, &facts, &arena.source) { return }
@@ -154,7 +154,8 @@ positional fn joined(a: State, b: State) -> State {
     written = a.written & b.written,
     moved = a.moved | b.moved,
     renewed = a.renewed | b.renewed,
-    rewritten = a.rewritten | b.rewritten,
+    // What was written is not what is over on the other way.
+    rewritten = (a.rewritten & b.rewritten) | (a.rewritten & ~b.dead) | (b.rewritten & ~a.dead),
     first = a.first,
     second = a.second,
     ended = max(a.ended, b.ended),
@@ -415,12 +416,46 @@ positional fn ender_of(l: &Lifetimes, of: u64) -> u32 {
   return by
 }
 
+// Whether what is found at the place [k] has been written over, by the function itself or by one that it called, so
+// that it is no longer what was there.
+positional fn is_rewritten(l: &Lifetimes, k: u32) -> bool {
+  let one = abode(&l, k)
+  if one.kind != .found { return false }
+  for n in 0..l.count {
+    let other = abode(&l, n)
+    if other.root != one.root or (other.elem != 0 and other.elem != one.elem)
+        or not Abodes.begins(other.path, one.path) {
+      continue
+    }
+    if other.kind == .found and other.is_own == one.is_own and l.now.rewritten & Abodes.bit(n) != 0 { return true }
+    let is_member = other.kind == .place or other.kind == .local
+    if is_member and (other.kind == .local) == one.is_own and l.now.written & Abodes.bit(n) != 0 { return true }
+  }
+  return false
+}
+
+// What was written before the memory at [gone] ended says nothing of what is there now.
+positional fn unmark(l: &Lifetimes, gone: u64) {
+  for n in 0..l.count {
+    if l.now.rewritten & Abodes.bit(n) == 0 { continue }
+    let mark = abode(&l, n)
+    for k in 0..l.count {
+      if gone & Abodes.bit(k) == 0 { continue }
+      let one = abode(&l, k)
+      if one.kind == .found and one.is_own == mark.is_own and one.root == mark.root
+          and Abodes.may_be(one.elem, mark.elem) and Abodes.begins(mark.path, one.path) {
+        l.now.rewritten = l.now.rewritten & ~Abodes.bit(n)
+      }
+    }
+  }
+}
+
 // Notes what of [what] is memory that the caller's views showed, so that it may not have ended that before the call.
 positional fn note_read(l: &Lifetimes, what: u64) {
   for k in 0..l.count {
-    if what & ~l.now.rewritten & Abodes.bit(k) == 0 { continue }
+    if what & Abodes.bit(k) == 0 { continue }
     let one = abode(&l, k)
-    if one.kind != .found or one.is_own { continue }
+    if one.kind != .found or one.is_own or is_rewritten(&l, k) { continue }
     l.reads = Summaries.entered(l.reads, Summaries.entry(one.root, true, one.path))
   }
 }
@@ -463,7 +498,7 @@ positional fn put_in(l: &Lifetimes, to: u64, what: u64, is_member: bool) {
       l.holds[k] = made else { continue }
       l.changed = true
     }
-    if is_one and (abode(&l, k).path != 0 or abode(&l, k).elem != 0) {
+    if is_one {
       l.now.written = l.now.written | Abodes.bit(k)
     }
     let at = abode(&l, k)
@@ -611,6 +646,27 @@ positional fn under(l: &Lifetimes, to: u64, members: u64) -> u64 {
   return made
 }
 
+// The places that stand for what is found in the members [members] of [to], which a callee has written.
+positional fn written_by(l: &Lifetimes, to: u64, members: u64) -> u64 {
+  var made: u64 = 0
+  let count = l.count
+  for n in 0..count {
+    if to & Abodes.bit(n) == 0 { continue }
+    var at = abode(&l, n)
+    if at.kind == .room or at.kind == .nothing { continue }
+    at.is_own = at.kind == .local or at.is_own
+    at.kind = .found
+    let path = at.path
+    var left = members
+    while left != 0 bound greatest(u32) {
+      at.path = Abodes.extended(path, u32(tzcnt(left)))
+      made = made | Abodes.bit(place(&l, at))
+      left = left & (left - 1)
+    }
+  }
+  return made
+}
+
 // The step [step] at [at] puts what leads to [what] at the place that it reads first.
 positional fn write_to(l: &Lifetimes, at: u32, step: Core.Step, what: u64) {
   let to = l.body.read(step, 0)
@@ -630,6 +686,11 @@ positional fn write_to(l: &Lifetimes, at: u32, step: Core.Step, what: u64) {
 // Whether what is written at [to], which leads to [into], is all that lies there: a member, or an element that is told
 // apart from the others.
 positional fn is_alone(l: &Lifetimes, to: u32, into: u64) -> bool {
+  // A whole struct that is written through the reference that was handed over.
+  let is_whole = value_of(&l, to).is == .param and any(for k in 0..l.count {
+    into == Abodes.bit(k) and abode(&l, k).kind == .place and abode(&l, k).path == 0 and abode(&l, k).elem == 0
+  })
+  if is_whole { return true }
   let step = l.body.maker(to)
   if step.op == .member { return true }
   if step.op != .element or not is_first_array(&l, l.body.read(step, 0)) { return false }
@@ -812,6 +873,7 @@ positional fn give_back(l: &Lifetimes, of: u64, by: u32, since: u32, facts: [Sum
   }
   made = made | shown_with(&l, made, facts, by)
   l.now.dead = l.now.dead | made
+  unmark(&l, made)
   return made
 }
 
@@ -864,6 +926,7 @@ positional fn drop_shown(
   }
   made = made | shown_with(&l, made, facts, by)
   if is_written { l.now.moved = l.now.moved | made } else { l.now.dead = l.now.dead | made }
+  unmark(&l, made)
   return made
 }
 
@@ -961,6 +1024,7 @@ positional fn move_away(l: &Lifetimes, at: u32, views: u64, source: u32, facts: 
   }
   if not is_done { return }
   l.now.moved = l.now.moved | gone
+  unmark(&l, gone)
   // What it was handed and reads behind this may be what moved.
   if l.moves.x != 0 and l.now.ended == 0 { l.now.ended = 1 }
 }
@@ -1131,6 +1195,7 @@ positional fn over(l: &Lifetimes, types: &Types.Table, of: u64, by: u32, facts: 
     }
   }
   l.now.dead = l.now.dead | made
+  unmark(&l, made)
   return made
 }
 
@@ -1213,14 +1278,19 @@ positional fn calls(
     let entry = Summaries.entry_at(whole.reads, n)
     if entry == 0 { continue }
     let read = meant(&l, &types, &m, f, step, entry)
-    if read & (l.now.dead | l.now.moved) != 0 {
-      let by = ender_of(&l, read & (l.now.dead | l.now.moved))
+    var over_now = read & (l.now.dead | l.now.moved)
+    for j in 0..l.count {
+      if over_now & Abodes.bit(j) != 0 and is_rewritten(&l, j) { over_now = over_now & ~Abodes.bit(j) }
+    }
+    if over_now != 0 {
+      let by = ender_of(&l, over_now)
       fault(&l, Fault(why = .inside, at = at, by = by, callee = step.number, param = entry & 0xF))
     }
     note_read(&l, read)
   }
   var gives: u64 = 0
   var filled: u64 = 0
+  var fresh: u64 = 0
   var k: u32 = 0
   for n in 0..f.params.count {
     let param = m.params.get(sat(i64(f.params.at) + n)) else Modules.Param()
@@ -1237,6 +1307,7 @@ positional fn calls(
     let what = leads(&l, v)
     let said = Summaries.each(&m, others, step.number, n)
     if said.writes != 0 {
+      fresh = fresh | written_by(&l, what, said.writes)
       filled = filled | under(&l, what, said.writes)
       for j in 0..l.count {
         if what & Abodes.bit(j) != 0 { note_write(&l, abode(&l, j), said.writes) }
@@ -1253,8 +1324,8 @@ positional fn calls(
   ended_by(&l, &types, &m, at, step, f, others, whole, facts)
   let gone = moved_by(&l, &types, &m, at, step, f, whole, facts)
   // What the callee has put there is what is there now, whatever it gave back before.
-  l.now.dead = l.now.dead & ~filled
-  l.now.rewritten = l.now.rewritten | filled
+  l.now.dead = l.now.dead & ~(filled | fresh)
+  l.now.rewritten = l.now.rewritten | fresh
   if step.type == 0 or step.count == 0 or not Summaries.leads(&types, step.type) { return }
   var made = gives & ~gone
   if gives != 0 {
@@ -1326,6 +1397,8 @@ positional fn take_room(l: &Lifetimes, types: &Types.Table, at: u32, step: Core.
         move_away(&l, at, views, found_out.asks, facts, false)
       }
     }
+    // What it grew in stays, which grew from the old block too.
+    l.now.moved = l.now.moved & ~Abodes.bit(own)
     l.undo[at] = l.now.moved & ~before else { return }
   }
   if step.count > 0 { flow(&l, step.value, Abodes.bit(own), 0) }

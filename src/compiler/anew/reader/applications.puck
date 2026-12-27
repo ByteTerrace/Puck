@@ -14,6 +14,7 @@ import Keeping
 import Lists
 import Matches
 import Modules
+import Naming
 import Opens
 import Operators
 import Shading
@@ -53,6 +54,11 @@ export positional fn begins(
   let f = c.s.m.functions.get(at) else { return c.broken() }
   if f.state == .broken { return c.broken() }
   let leads: u32 = if led.is == .nothing then 0 else 1
+  if leads == 1 and f.params.count == 0 {
+    let callee = c.s.first(node)
+    Naming.no_method(&c, callee, led, c.s.tree.tokens.text(sat(c.s.tree.node(callee).end - 1)), true)
+    return c.broken()
+  }
   let taken = Calling.room(&c, f.params.count)
   // An `example` asks the `property` before it, which writes into the same report.
   if f.role == .test and f.params.count > 0 {

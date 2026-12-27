@@ -855,11 +855,42 @@ positional fn invoked(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found
   var led = Writing.Found(is = .nothing)
   if route.means == .method {
     let base = c.s.first(callee)
+    // Of a member that is gone no script starts or stops.
+    let name = c.s.tree.tokens.text(Settling.last_token(&c, callee))
+    let of_member = (name == "stop" or Scripting.is_named(&c, name)) and Dotting.may_name_nobody(&c, base)
+    var gone = nowhere
+    if of_member { gone = Dotting.begin_nobody(&c, node) }
     var found = expression(&c, base, 0)
+    if of_member { c.nobody = nowhere }
     if found.is == .constant { found = Constants.value_of(&c, found, base) }
     led = Settling.led(&c, found)
+    if of_member {
+      if led.is != .broken and not Dotting.is_scripted(&c, led, name) and c.missed != nowhere {
+        People.may_be_gone(&c, c.missed)
+        unread(&c, args)
+      } else if led.is == .broken {
+        unread(&c, args)
+      } else {
+        let _ = routed(&c, node, Invocations.on_value(&c, callee, led), led, want)
+      }
+      Dotting.end_nobody(&c, gone)
+      return Writing.Found(is = .nothing)
+    }
     route = Invocations.on_value(&c, callee, led)
   }
+  return routed(&c, node, route, led, want)
+}
+
+// The call [node] as [route] says what it is, with what [led] in front of its dot.
+positional fn routed(
+  c: &Writing.Writer,
+  node: u32,
+  route: Invocations.Route,
+  led: Writing.Found,
+  want: u32,
+) -> Writing.Found {
+  let callee = c.s.first(node)
+  let args = c.s.part(node, 1)
   match route.means {
     function { return call(&c, node, route.at, led, c.s.first(callee), want) }
     conversion { return converted(&c, node, args, route.at) }
