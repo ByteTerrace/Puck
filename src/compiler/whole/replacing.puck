@@ -46,6 +46,8 @@ export struct Verdict {
   is_left_out: bool = false  /// Whether the types alone say that its condition does not hold, so that nobody uses it.
   /// The steps of the line that are calls on its left side.
   calls: [u32] = []
+  asks: u32 = nowhere    /// The value of the line that says whether what stands behind `when` holds, or `nowhere`.
+  is_even: bool = false  /// Whether both sides have as many calls.
   /// The values of the line that have to be the same, those of its left side and those of its right one, pair by pair.
   lefts: [u32] = []
   rights: [u32] = []
@@ -68,6 +70,9 @@ export positional fn begin(k: &Known, room: &Supplies.Supply, m: &Pir.Module, ro
   k.does = room.zeros(m.symbols.count)
   k.by = room.zeros(m.symbols.count)
 }
+
+/// Has [k] see [m] as it is now: the same functions, whose code another one has written anew and left doing the same.
+export positional fn sees(k: &Known, m: &Pir.Module) { k.m = m }
 
 /// Says of the line in the function [row] whether it can be used.
 export positional fn judge(k: &Known, room: &Supplies.Supply, row: u32) -> Verdict {
@@ -181,6 +186,7 @@ positional fn settle(k: &Known, room: &Supplies.Supply, body: &Pir.Body, pairs: 
   let needs = numbers_in(&room, &body, stack([asked]))
   if any(for n in 0..length(needs) { needs[n] and not (handed[n] else false) }) { return Verdict(why = .loose) }
   let own = stack(Lists.List(u32))
+  var comes: u32 = 0
   for is_right in stack([false, true]) {
     let open = stack(Lists.List(u32))
     let met: &[bool] = room.zeros(length(body.steps))
@@ -201,6 +207,7 @@ positional fn settle(k: &Known, room: &Supplies.Supply, body: &Pir.Body, pairs: 
       } else if step.region != 0 or does_by_itself(&k.m, &body, step) != .nothing {
         return Verdict(why = .chooses)
       }
+      if is_right { comes = sat(comes + called.count) }
       for symbol in called.used() {
         let does = does_of(&k, &room, symbol)
         if does != .nothing { return Verdict(why = .does, does = does, by = k.by[symbol] else symbol) }
@@ -209,7 +216,13 @@ positional fn settle(k: &Known, room: &Supplies.Supply, body: &Pir.Body, pairs: 
   }
   let rights = stack(Lists.List(u32))
   for one in pairs { room.push(&rights, one.right) }
-  return Verdict(calls = own.used(), lefts = lefts.used(), rights = rights.used())
+  return Verdict(
+    asks = asked,
+    is_even = own.count == comes,
+    calls = own.used(),
+    lefts = lefts.used(),
+    rights = rights.used(),
+  )
 }
 
 // Puts what the regions of [step] read and do not make behind [reads], and the functions that they call behind [calls].
@@ -273,8 +286,8 @@ positional fn numbers_in(room: &Supplies.Supply, body: &Pir.Body, values: [u32])
 
 // ---- What functions do
 
-// What the function [symbol] does beside giving numbers, with all that it calls.
-positional fn does_of(k: &Known, room: &Supplies.Supply, symbol: u32) -> Does {
+/// What the function [symbol] does beside giving numbers, with all that it calls.
+export positional fn does_of(k: &Known, room: &Supplies.Supply, symbol: u32) -> Does {
   let open = stack(Lists.List(u32))
   let body = stack(Pir.Body)
   room.push(&open, symbol)

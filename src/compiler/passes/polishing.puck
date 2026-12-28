@@ -21,6 +21,7 @@ import Rules
 import Scouting
 import Spans
 import Supplies
+import Texts
 
 const nowhere: u32 = Pir.nowhere
 const first_bytes: u64 = 1 << 24
@@ -274,8 +275,9 @@ positional fn joins(d: &Desk, m: &Pir.Module, rows: &Supplies.Supply, notes: &Su
   let has_roots = length(d.order.roots) != 0
   for k in 0..count {
     let f = m.functions.get(k) else { break }
-    // Who asked for all functions gets all, and what a shader has is called by no step.
-    let is_root = not has_roots
+    // Who asked for all functions gets all, and what a shader has is called by no step. The code of a test is for who
+    // calls it: that of a line with `=>`, which `Swaps` reads in front of this, is called by nobody.
+    let is_root = (not has_roots and Texts.find(text = Pir.text(of = &m, symbol = f.name), part = "'test") == none)
         or f.stage != .none
         or f.effect == .gpu
         or f.inbound != .puck
