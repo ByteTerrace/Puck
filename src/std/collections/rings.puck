@@ -101,8 +101,8 @@ example {
 // The part of a transfer that lies before the end of storage. The rest starts at slot zero. A [start] at the end gives
 // an empty part, so a position that has reached the end is wrapped by [around] first.
 //
-// A [count] of slots has 32 bits, as [Ring.count] has. To the ranges of the compiler the length of `rest`, a difference,
-// can be below zero, so beside an unbounded `u64` it takes 128 bits.
+// A [count] of slots has 32 bits, as [Ring.count] has. To the ranges of the compiler the length of `rest`, a
+// difference, can be below zero, so beside an unbounded `u64` it takes 128 bits.
 fn first_part(memory: &[T], start: u64, count: u32) -> &[T] where T in any where start <= length(memory)
     and length(result) <= count {
   let rest = &memory[start..]
