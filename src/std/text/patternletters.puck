@@ -8,6 +8,7 @@
 /// same of them can never be told apart by it. So the characters are cut into these classes, the minterms, and each
 /// class gets a small number, its letter ([Alphabet]). A machine then reads letters, and a set of letters is a mask.
 module PatternLetters
+import Arenas
 import Memory
 import Sorts
 import Spans
@@ -353,4 +354,89 @@ positional fn run_of(starts: [u32], runs: u32, c: u32) -> u32 {
     if (starts[middle] else greatest(u32)) <= c { low = middle } else { high = middle }
   }
   return low
+}
+
+// Ranges that touch or lie over each other become one, in whatever order they come, and a set says what did not fit.
+example {
+  let draft = stack(Draft(ranges = stack([Range; 4])))
+  add(to = &draft, low = 5, high = 9)
+  add(to = &draft, low = 1, high = 2)
+  add(to = &draft, low = 10, high = 12)
+  draft.count == 2 and size_of(draft = draft) == 10
+  add(to = &draft, low = 3, high = 4)
+  draft.count == 1 and size_of(draft = draft) == 12
+  add(to = &draft, low = 14, high = 14)
+  draft.count == 2
+  add(to = &draft, low = 0, high = 20)
+  draft.count == 1 and size_of(draft = draft) == 21
+  add(to = &draft, low = 30, high = 30)
+  add(to = &draft, low = 40, high = 40)
+  add(to = &draft, low = 50, high = 50)
+  not draft.is_full
+  add(to = &draft, low = 60, high = 60)
+  draft.is_full and draft.count == 4 and not contains(draft = draft, c = 60)
+  clear(draft = &draft)
+  draft.count == 0 and not draft.is_full
+}
+
+// What a set lacks leaves out the letter of a byte that is no UTF-8, and lacks the set.
+example {
+  let draft = stack(Draft(ranges = stack([Range; 4])))
+  let spare = stack([Range; 4])
+  add(to = &draft, low = 0, high = 9)
+  add(to = &draft, low = 'a', high = 'a')
+  negate(draft = &draft, spare = spare)
+  draft.count == 2 and size_of(draft = draft) == stray - 11
+  contains(draft = draft, c = 10) and not contains(draft = draft, c = 'a') and not contains(draft = draft, c = stray)
+  negate(draft = &draft, spare = spare)
+  size_of(draft = draft) == 11 and contains(draft = draft, c = 0) and contains(draft = draft, c = 'a')
+}
+
+// A set holds what was added to it, and its ranges stand in order without touching.
+property(lows: [u8; 6], widths: [u8; 6], c: u32 in 0..80) {
+  let draft = stack(Draft(ranges = stack([Range; 8])))
+  var wanted = false
+  for i in 0..6 {
+    let low = u32(lows[i] % 64)
+    let high = low + widths[i] % 8
+    add(to = &draft, low = low, high = high)
+    wanted = wanted or (c >= low and c <= high)
+  }
+  contains(draft = draft, c = c) == wanted
+  for i in 1..draft.count {
+    let one = draft.ranges[i - 1] else { return false }
+    let next = draft.ranges[i] else { return false }
+    sat(one.high + 1) < next.low
+  }
+}
+
+// Two sets, `[a-c]` and `[b-d]`, cut the characters into four letters: `a`, `b` with `c`, `d`, and all others, the
+// byte that is no UTF-8 among them.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let pool = stack(Pool())
+  open(pool = &pool, from = &arena.source)
+  let draft = stack(Draft(ranges = stack([Range; 4])))
+  add(to = &draft, low = 'a', high = 'c')
+  keep(pool = &pool, draft = draft) == 0
+  keep(pool = &pool, draft = draft) == 0
+  clear(draft = &draft)
+  add(to = &draft, low = 'b', high = 'd')
+  keep(pool = &pool, draft = draft) == 1
+  pool.used == 2
+  let alphabet = stack(Alphabet(starts = [], of_run = [], of_ascii = [], masks = []))
+  cut(alphabet = &alphabet, pool = &pool, from = &arena.source) == .done
+  alphabet.letters == 4 and alphabet.runs == 6
+  let a = alphabet.of_ascii['a'] else 0
+  let b = alphabet.of_ascii['b'] else 0
+  let d = alphabet.of_ascii['d'] else 0
+  let other = alphabet.of_ascii['z'] else 0
+  b == (alphabet.of_ascii['c'] else 0)
+  a != b and b != d and a != d and other != a and other != b and other != d
+  (alphabet.of_ascii['A'] else 0) == other and (alphabet.of_run[5] else 0) == other
+  let first = alphabet.masks[0] else 0
+  let second = alphabet.masks[mask_words] else 0
+  first == (1u64 << (a % 64)) | (1u64 << (b % 64))
+  second == (1u64 << (b % 64)) | (1u64 << (d % 64))
 }

@@ -1038,3 +1038,95 @@ example {
   more(&s, once_or_not, 0) == more(&s, a, 0)
   s.full == .no
 }
+
+// Unions and intersections are one form, whatever the order, and two complements cancel.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let s = stack(Store)
+  open(&s, 3, 256, 64, &arena.source)
+  let a = only(&s, 0)
+  let b = only(&s, 1)
+  let ab = chain(&s, a, b)
+  let ba = chain(&s, b, a)
+  chain(&s, empty_word, a) == a and chain(&s, a, empty_word) == a
+  chain(&s, nothing, a) == nothing and chain(&s, a, nothing) == nothing
+  either_of(&s, ab, ba) == either_of(&s, ba, ab)
+  either_of(&s, ab, ab) == ab and either_of(&s, ab, nothing) == ab
+  term(&s, either_of(&s, a, b)).kind == .letters
+  both_of(&s, a, b) == nothing
+  negated(&s, negated(&s, ab)) == ab
+  either_of(&s, ab, negated(&s, ab)) == s.all_words
+  both_of(&s, ab, negated(&s, ab)) == nothing
+  chain(&s, more(&s, a, 0), more(&s, a, 0)) == more(&s, a, 0)
+  s.full == .no
+}
+
+// A derivative is what may follow a letter, a state is made once, and a term read from its end is the reversed one.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let s = stack(Store)
+  open(&s, 3, 256, 64, &arena.source)
+  let a = only(&s, 0)
+  let b = only(&s, 1)
+  let c = only(&s, 2)
+  let ab = chain(&s, a, b)
+  derivative(&s, ab, 0) == b and derivative(&s, ab, 1) == nothing
+  derivative(&s, negated(&s, a), 0) == negated(&s, empty_word)
+  let state = state_of(&s, ab) else { return false }
+  state_of(&s, ab) == state
+  let next = step(&s, state, 0) else { return false }
+  state_of(&s, b) == next and not accepting(&s, next)
+  let last = step(&s, next, 1) else { return false }
+  accepting(&s, last) and step(&s, next, 0) == 0
+  reversed(&s, ab) == chain(&s, b, a)
+  reversed(&s, chain(&s, a, chain(&s, b, c))) == chain(&s, c, chain(&s, b, a))
+  s.full == .no
+}
+
+// Whether the term [t] holds the word of [letters], by one derivative for each.
+positional fn holds_word(s: &Store, t: u32, letters: [u8]) -> bool {
+  var at = t
+  for letter in letters { at = derivative(&s, at, letter) }
+  return is_nullable(&s, at)
+}
+
+// For terms that the bytes of [ops] put together, the reversed term holds the reversed words, and the complement holds
+// the others.
+property(ops: [u8; 8], drawn: [u8; 4], n: u32 in 0..=4) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 20]))
+  let s = stack(Store)
+  open(&s, 3, 4096, 64, &arena.source)
+  var t = empty_word
+  var aside = only(&s, 0)
+  for op in ops {
+    let letter = only(&s, op / 7 % 3)
+    let way = op % 7
+    if way == 0 {
+      t = chain(&s, t, letter)
+    } else if way == 1 {
+      t = either_of(&s, t, aside)
+    } else if way == 2 {
+      t = both_of(&s, t, aside)
+    } else if way == 3 {
+      t = negated(&s, t)
+    } else if way == 4 {
+      t = more(&s, t, 0)
+    } else if way == 5 {
+      t = loop_of(&s, t, 0, 2)
+    } else {
+      aside = t
+      t = letter
+    }
+  }
+  let forward = stack([u8; 4])
+  let back = stack([u8; 4])
+  for i in 0..4 { forward[i] = drawn[i] % 3 }
+  for i in 0..n { back[i] = forward[sat(n - sat(i + 1))] else 0 }
+  let held = holds_word(&s, t, forward[0..n])
+  holds_word(&s, reversed(&s, t), back[0..n]) == held
+  holds_word(&s, negated(&s, t), forward[0..n]) != held
+  s.full == .no
+}
