@@ -1,0 +1,29 @@
+/// `float32(..)` is the word that takes a whole number which has no `float32` of its own to the nearest one, and a
+/// number that is written with a point says by itself that it is no whole one. Without either such a number is refused
+/// (`cases/refused/T002-floats.puck`), and up to 2^24 every whole number goes there as it is.
+module AFloatThatIsAskedToRound
+
+fn far() -> float32 {
+  return float32(99999999999)
+}
+
+fn pointed() -> float32 {
+  return 99999999999.0
+}
+
+fn most() -> float32 {
+  return 16777216
+}
+
+fn least() -> float32 {
+  return -16777216
+}
+
+// The nearest one lies 2047 below: there a `float32` goes in steps of 8192.
+example {
+  far() > 99999990000.0 and far() < 99999999000.0 and pointed() > 99999990000.0 and pointed() < 99999999000.0
+}
+
+example {
+  most() > 16777215.5 and least() < -16777215.5
+}
