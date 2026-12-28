@@ -233,14 +233,15 @@ const events: u32 = 64
 const event_bytes = 2 * events * size(u32)
 
 /// Ensures the ring can hold [least] elements in queue order, returning `false` without changes on failure. Like
-/// [reserve] it doubles a full ring, and asks for exactly [least] if that much is not to be had. Growth can copy the
-/// old block and move one part of a wrapped queue. Finish any transfers and discard both sets of views before growing,
-/// even in place.
+/// [reserve] it doubles a full ring, or asks for an eighth more from [Memory.Source.stays_from] bytes on, and for
+/// exactly [least] if that much is not to be had. Growth can copy the old block and move one part of a wrapped queue.
+/// Finish any transfers and discard both sets of views before growing, even in place.
 export fn reserve_ring(of: &Rings.Ring(T), least: u64, from: &Memory.Source) -> bool where T in zeroed {
   let own = of
   let have = length(own.memory)
   if least <= have { return true }
-  let wanted = max(least, have * 2, first_capacity)
+  let stays = from.stays_from != 0 and size(own.memory) >= from.stays_from
+  let wanted = max(least, if stays then have + have / 8 else have * 2, first_capacity)
   let more = room([T; wanted], &from, own.memory) else {
     if least == wanted { return false }
     let enough = room([T; least], &from, own.memory) else { return false }
@@ -249,6 +250,32 @@ export fn reserve_ring(of: &Rings.Ring(T), least: u64, from: &Memory.Source) -> 
   }
   of = closed_up(ring = own, memory = more)
   return true
+}
+
+// Above [Memory.Source.stays_from] a ring grows by an eighth, here over a part of it that lies on its new place, then
+// by what is asked where an eighth more is not to be had.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 512]))
+  let source = stack(arena.source)
+  source.keeps = false
+  source.stays_from = 64
+  let ring = stack(Rings.Ring(u32))
+  reserve_ring(of = &ring, least = 16, from = &source)
+  length(ring.memory) == 16
+  for i in 0..16u32 { ring.push(i) }
+  ring.drop_first(3)
+  for i in 16..19u32 { ring.push(i) }
+  reserve_ring(of = &ring, least = 17, from = &source)
+  length(ring.memory) == 18 and ring.head == 5 and ring.count == 16 and arena.in_use() == 72
+  for i in 0..16u32 { ring.get(i) == i + 3 }
+  reserve_ring(of = &ring, least = 120, from = &source) and length(ring.memory) == 120
+  // An eighth more would be 135 numbers.
+  reserve_ring(of = &ring, least = 121, from = &source)
+  length(ring.memory) == 121 and arena.in_use() == 484
+  not reserve_ring(of = &ring, least = 129, from = &source)
+  length(ring.memory) == 121 and ring.count == 16
+  for i in 0..16u32 { ring.get(i) == i + 3 }
 }
 
 workload(head: u32 in 0..events, more: u32 in 1..=events) {
