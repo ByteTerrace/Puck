@@ -57,35 +57,35 @@ fn command(start: ptr) -> u32 {
   }
   let all = m.arguments() else { return 2 }
   let word = (all[0] else Shell.Path(text = CommandLine.verb_help)).text
-  return Usage.reading(&m, word, all[1..] else [], (asked) { ran(&m, word, all, asked.shared) })
+  return Usage.reading(&m, word, all[1..] else [], (asked) { ran(&m, word, all, &asked) })
 }
 
 // Does the command [word] of the words [all], which its declaration takes. Returns the exit code.
-positional fn ran(m: &Shell.Shell, word: [u8], all: [Shell.Path], shared: [CommandLines.Option]) -> u32 {
+positional fn ran(m: &Shell.Shell, word: [u8], all: [Shell.Path], asked: &CommandLines.Parsed) -> u32 {
   let rest = stack(Lists.List(Shell.Path))
-  if not Checkouts.put_rest(&m, all, shared, &rest) { return CommandLine.invalid }
+  if not Checkouts.put_rest(&m, all, asked.shared, &rest) { return CommandLine.invalid }
   let takes_nothing = not any(for one in keeping { one == word })
   if m.reports_cache and takes_nothing {
     Shell.warn(m.room.joined(["cache: `", word, "` takes nothing from it and keeps nothing there\n"]))
   }
-  let code = done(&m, word, rest.used())
+  let code = done(&m, word, rest.used(), &asked)
   m.tell_memory("puckc")
   if code != 0 and m.lacks() { Shell.say_limit() }
   return code
 }
 
 // Does the command [word] with the words behind it. Returns the exit code.
-positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
+positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path], asked: &CommandLines.Parsed) -> u32 {
   if word == "check" { return Reviewing.check(&m, rest) }
   if word == "link" { return Shipping.link(&m, rest) }
   if word == "build" { return Assembling.build(&m, rest) }
   if word == "compose" { return Assembling.compose(&m, rest) }
   if word == "run" { return Performing.run(&m, rest) }
-  if word == "states" { return Witnessing.states(&m, rest) }
-  if word == "explain" { return Expounding.explain(&m, rest) }
+  if word == "states" { return Witnessing.states(&m, &asked) }
+  if word == "explain" { return Expounding.explain(&m, &asked) }
   if word == "hand" { return Attacking.hand(&m, rest) }
-  if word == "replay" { return Replaying.replay(&m, rest) }
-  if word == "page" { return WebPages.page(&m, rest) }
+  if word == "replay" { return Replaying.replay(&m, &asked) }
+  if word == "page" { return WebPages.page(&m, &asked) }
   if word == "why" { return Why.why(&m, rest) }
   if word == "profile" { return Profiling.profile(&m, rest) }
   if word == "measure" {
@@ -102,16 +102,16 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "change" { return Changing.change(&m, rest) }
   if word == "move" { return Moving.move(&m, rest) }
   if word == "edit" { return Editing.edit(&m, rest) }
-  if word == "format" { return Formats.format(&m, rest) }
-  if word == "plant" { return Planting.plant(&m, rest) }
-  if word == "mcp" { return McpServing.serve(&m, rest) }
-  if word == "cache" { return CacheFiles.cache(&m, rest) }
-  if word == "worktree" { return Worktrees.worktree(&m, rest) }
-  if word == "seed" { return Seeding.seed(&m, rest) }
+  if word == "format" { return Formats.format(&m, &asked) }
+  if word == "plant" { return Planting.plant(&m, &asked) }
+  if word == "mcp" { return McpServing.serve(&m, &asked) }
+  if word == "cache" { return CacheFiles.cache(&m, &asked) }
+  if word == "worktree" { return Worktrees.worktree(&m, &asked) }
+  if word == "seed" { return Seeding.seed(&m, &asked) }
   if word != CommandLine.verb_help {
     return Checkouts.refuse(first = "puckc bug: nothing does the command `", second = word, third = "`")
   }
-  let of = (rest[0] else Shell.Path()).text
+  let of = CommandLines.operand(&asked, 0) else ""
   if of != "" and of != "compiler" { return if Usage.say(of) then CommandLine.success else CommandLine.invalid }
   Usage.all(of != "")
   return CommandLine.success

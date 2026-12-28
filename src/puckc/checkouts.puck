@@ -171,6 +171,18 @@ export positional fn put_program(m: &Shell.Shell, out: [u8], file: [u8]) -> u32 
   return 0
 }
 
+/// Puts the operands of [asked] behind [to] as paths, from the one numbered [from] on, which counts from 0.
+export positional fn put_operands(
+  m: &Shell.Shell,
+  asked: &CommandLines.Parsed,
+  from: u32,
+  to: &Lists.List(Shell.Path),
+) {
+  for k in from..asked.operands {
+    m.room.push(&to, Shell.Path(text = m.room.copy(CommandLines.operand(&asked, k) else "")))
+  }
+}
+
 /// Puts the words of [all] behind the first one into [rest], without the options that every command takes: `--cores`
 /// with a number, `--cache-at` with a folder, `--in` with the folder to work in, `--within` with the one that alone may
 /// be written, and `--cache-report`, `--cache-verify` and `--cache-fault` ([Shell.use_cache]). `--memory`, `--guard`,

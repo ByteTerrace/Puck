@@ -8,6 +8,7 @@
 /// programs take addresses.
 raw module McpServing
 import CommandLine
+import CommandLines
 import Base64
 import Checkouts
 import Consoles
@@ -96,25 +97,12 @@ struct Work {
 }
 
 /// `puckc mcp`.
-export positional fn serve(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn serve(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let at = Os.reserve(bytes = size(Work))
   if at == null { return 1 }
   let w = &view_from_pointer(&[Work], at, 1)[0]
-  for k in 0..length(words) {
-    if words[k].text != CommandLine.opt_tool_timeout.name { continue }
-    w.seconds = u32(min(
-      Texts.parse_u64(text = (words[k + 1] else Shell.Path()).text) else 0,
-      CommandLine.opt_tool_timeout.high,
-    ))
-  }
-  if length(words) != (if w.seconds == 0 then 0 else 2) {
-    let _ = Checkouts.refuse(
-      first = "mcp takes `--tool-timeout` with the seconds that its client waits for a tool, and nothing else",
-      second = "",
-      third = "",
-    )
-    return CommandLine.invalid
-  }
+  let seconds = CommandLines.number(&typed, CommandLine.opt_tool_timeout) else 0
+  w.seconds = u32(min(seconds, CommandLine.opt_tool_timeout.high))
   // Nothing but messages may go to standard output.
   Shell.turn_aside()
   let home = Checkouts.home(&m)

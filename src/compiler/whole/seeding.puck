@@ -8,6 +8,7 @@ import Arenas
 import Assembling
 import Checkouts
 import CommandLine
+import CommandLines
 import Commands
 import Examining
 import Lists
@@ -34,14 +35,12 @@ const replaced: [u8] = "old-"
 
 /// Does the command with the words behind its name. `--make` with a folder only writes the programs that this compiler
 /// makes there. Returns the exit code.
-export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn seed(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let home = Checkouts.home(&m)
   if home == "" {
     return Checkouts.refuse(first = "`seed` needs a checkout, whose sources it compiles", second = "", third = "")
   }
-  if (words[0] else Shell.Path()).text == CommandLine.opt_make.name {
-    return make(&m, home, (words[1] else Shell.Path()).text)
-  }
+  if let to = CommandLines.value(&typed, CommandLine.opt_make) { return make(&m, home, to) }
   let out = m.room.joined([home, "/out/seed"])
   if not is_clean(&m, home, out) { return CommandLine.failed }
   remove_old(&m, out)
