@@ -162,9 +162,12 @@ example {
   not map.in_bounds(row = 0, column = 19)
 }
 
+// Words of a set on the largest rectangle.
+const most_rectangle_words = most_cells / bits(u64)
+
 /// Returns how many words a set of the rectangle's cells takes.
-export fn words_for(rectangle: Rectangle) -> u32 {
-  return u32(BitWords.words_for(count = rectangle.rows * rectangle.columns))
+export fn words_for(rectangle: Rectangle) -> u32 in 1..=most_rectangle_words {
+  return (rectangle.rows * rectangle.columns + word - 1) / word
 }
 
 // The number of shift records that [lay_out] writes for each direction: one without wrapping, four when both axes wrap
@@ -625,6 +628,13 @@ property(by: Drawn, start: u32, steps: u32 in 0..=tried_steps) {
   }
 }
 
+// Expand a set of about half the cells on [board].
+workload usual(cells: u64x3, more: u64x3) {
+  let grid = stack(Shape)
+  if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
+  expand(on = &grid, to = stack([u64; board_words]), cells = [cells.x, cells.y, cells.z, more.x, more.y, more.z])
+}
+
 /// Adds rays from [cells] in [direction] to [to], including the first cell in [taken] on each ray. A ray stops at a
 /// missing neighbor or after returning to its start, which it then includes. Keep the output separate from the sources
 /// and blockers. Returns `false` without changes if [to] has fewer words than the shape's cell mask. Work includes
@@ -909,6 +919,16 @@ example {
   one[0] == 1
 }
 
+// Flood from one cell of [board] through roughly half the others.
+workload usual(cell: u32 in 0..board_cells, through: u64x3, more: u64x3) {
+  let grid = stack(Shape)
+  if not grid.lay_out(rectangle = board, memory = stack([u64; board_memory])) { return }
+  let group = stack([u64; board_words])
+  BitWords.add(to = group, number = cell)
+  let open: [u64] = [through.x, through.y, through.z, more.x, more.y, more.z]
+  flood_far(on = &grid, cells = group, through = open, frontier = stack([u32; 2 * board_words]))
+}
+
 /// Replaces [cells] with all existing cells outside the set, excluding holes and padding.
 export fn complement(on: &Shape, cells: &[u64]) {
   for i in 0..length(cells) { cells[i] = ~cells[i] & (on.cells[i] else 0) }
@@ -1010,6 +1030,14 @@ export fn trace_small(on: &Shape, cells: T, taken: T, direction: u32) -> T? wher
   return reached
 }
 
+// Trace from one cell of an 8 by 8 board.
+workload usual(cell: u32 in 0..64, taken: u64, direction: u32 in 0..sides) {
+  let grid = stack(Shape)
+  let octo = Rectangle(rows = 8, columns = 8)
+  if not grid.lay_out(rectangle = octo, memory = stack([u64; board_memory])) { return }
+  trace_small(on = &grid, cells = 1u64 << cell, taken = taken, direction = direction)
+}
+
 /// Returns [cells] and all cells reachable through [through] in any direction. Starting cells remain even outside
 /// [through]. Returns `none` if the shape's cell mask is wider than the integer.
 export fn flood_small(on: &Shape, cells: T, through: T) -> T? where T in u64, u128 {
@@ -1024,6 +1052,14 @@ export fn flood_small(on: &Shape, cells: T, through: T) -> T? where T in u64, u1
     reached = next
   }
   return reached
+}
+
+// Flood from one cell of an 8 by 8 board.
+workload usual(cell: u32 in 0..64, through: u64) {
+  let grid = stack(Shape)
+  let octo = Rectangle(rows = 8, columns = 8)
+  if not grid.lay_out(rectangle = octo, memory = stack([u64; board_memory])) { return }
+  flood_small(on = &grid, cells = 1u64 << cell, through = through)
 }
 
 /// Returns all existing cells outside [cells], excluding holes and padding, or `none` if the shape's cell mask is wider
