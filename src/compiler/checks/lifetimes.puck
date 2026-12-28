@@ -2358,24 +2358,17 @@ positional fn found_in(l: &Lifetimes, set: u32) -> u32 {
   return gathered(&l, from)
 }
 
-// Whether one of the places of [gone] that the function writes over ahead of a run holds in [s] what lay there before.
-positional fn is_put_again(l: &Lifetimes, gone: &Lists.List(u32), s: &State) -> bool {
-  if not s.is_reached { return false }
-  for nth in 0..gone.count / gone_words {
-    if (gone.get(nth * gone_words + 2) else 0) == 0 { continue }
-    let there = holds_at(&l, &s, gone.get(nth * gone_words) else 0)
-    if SetPools.common(&l.sets, there, gone.get(nth * gone_words + 1) else 0) != empty { return true }
-  }
-  return false
+// Whether the place [nth] of [gone], if the function writes over it ahead of a run, holds in [s] what lay there before.
+positional fn is_put_again(l: &Lifetimes, gone: &Lists.List(u32), nth: u32, s: &State) -> bool {
+  if not s.is_reached or (gone.get(nth * gone_words + 2) else 0) == 0 { return false }
+  let there = holds_at(&l, &s, gone.get(nth * gone_words) else 0)
+  return SetPools.common(&l.sets, there, gone.get(nth * gone_words + 1) else 0) != empty
 }
 
-// Takes out of [gone] what lies at its places now.
-positional fn spare_put_again(l: &Lifetimes, gone: &Lists.List(u32)) {
-  for nth in 0..gone.count / gone_words {
-    if (gone.get(nth * gone_words + 2) else 0) == 0 { continue }
-    let there = holds_at(&l, &l.now, gone.get(nth * gone_words) else 0)
-    if let what = &gone.used()[nth * gone_words + 1] { what = SetPools.without(&l.sets, what, there) }
-  }
+// Takes out of [gone] what lies at its place [nth] now.
+positional fn spare_put_again(l: &Lifetimes, gone: &Lists.List(u32), nth: u32) {
+  let there = holds_at(&l, &l.now, gone.get(nth * gone_words) else 0)
+  if let what = &gone.used()[nth * gone_words + 1] { what = SetPools.without(&l.sets, what, there) }
 }
 
 // Has the places of [behind] and [gone] hold what [while_it_runs] found to be there behind the call.
@@ -6490,8 +6483,10 @@ positional fn blocks(
     if nth == most_walks - 1 { l.gaps = l.gaps | .turns }
   }
   // The function wrote over what was over in those places, ahead of the last run or behind it. What a run puts there
-  // that does not find it there any more lies there behind the call.
-  if is_put_again(&l, &gone_there, &behind_all) {
+  // that does not find it there any more lies there behind the call. Of two places nobody knows which one it writes over
+  // first, so that a run can take from one what the other had. So each has a walk of its own.
+  for nth in 0..gone_there.count / gone_words {
+    if not is_put_again(&l, &gone_there, nth, &behind_all) { continue }
     // What the blocks gave is what all runs did, and not this one alone.
     let kept = stack(Lists.List(u32))
     var region = step.region
@@ -6502,13 +6497,10 @@ positional fn blocks(
     }
     let begins = stack(State)
     l.now = entry_state
-    for nth in 0..gone_there.count / gone_words {
-      if (gone_there.get(nth * gone_words + 2) else 0) == 0 { continue }
-      let k = gone_there.get(nth * gone_words) else 0
-      let had = entry(&l, &l.now, k)
-      let made = SetPools.without(&l.sets, had >> 1, gone_there.get(nth * gone_words + 1) else 0)
-      hold(&l, &l.now, k, made, had & 1 != 0)
-    }
+    let k = gone_there.get(nth * gone_words) else 0
+    let had = entry(&l, &l.now, k)
+    let left_there = SetPools.without(&l.sets, had >> 1, gone_there.get(nth * gone_words + 1) else 0)
+    hold(&l, &l.now, k, left_there, had & 1 != 0)
     if is_again and l.given != empty { put_given(&l, &types, &m, at, step, f, rows) }
     if is_again { put_since_run(&l, &types, &m, f, at, step, &facts, rows, false, &at_call, &entry_state) }
     begins = l.now
@@ -6517,10 +6509,10 @@ positional fn blocks(
       let block = l.body.regions[region] else { break }
       l.now = begins
       let begun = SetPools.without(&l.sets, both(&l, fresh, lent), taken_back_by_block)
-      for k in 0..size(&l, begun) { revive(&l, member(&l, begun, k)) }
+      for n in 0..size(&l, begun) { revive(&l, member(&l, begun, n)) }
       l.now.dead = both(&l, l.now.dead, taken_back_by_block)
       walk_region(&l, &types, &m, others, region, &facts)
-      if l.now.is_reached { spare_put_again(&l, &gone_there) }
+      if l.now.is_reached { spare_put_again(&l, &gone_there, nth) }
       region = block.beside
     }
     var read: u32 = 0
