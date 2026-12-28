@@ -22,7 +22,7 @@ export const most_states: u32 = 65536
 
 /// What a term is.
 export enum Kind: u32 {
-  none = 0     /// No word at all.
+  never = 0    /// No word at all.
   eps = 1      /// The empty word.
   letters = 2  /// One letter of the mask of the term.
   chain = 3    /// A word of [Term.a], which is no chain itself, and then one of [Term.b].
@@ -124,7 +124,7 @@ export positional fn open(s: &Store, letters: u32 in 1..=256, terms: u32 in 16..
   s.next = next
   s.states = 0
   s.full = .no
-  let _ = intern(&s, .none, 0, 0, 0, 0)
+  let _ = intern(&s, .never, 0, 0, 0, 0)
   let _ = intern(&s, .eps, 0, 0, 0, 0)
   for w in 0..words { s.mask[w] = 0 }
   for letter in 0..letters { set_bit(s.mask, letter) }
@@ -200,7 +200,7 @@ positional fn intern(s: &Store, kind: Kind, a: u32, b: u32, c: u32, count: u32) 
   var nullable = false
   var first = a
   var second = b
-  if kind == .eps or kind == .more and b == 0 or kind == .loop and b == 0 {
+  if kind == .eps or (kind == .more and b == 0) or (kind == .loop and b == 0) {
     nullable = true
   } else if kind == .chain {
     nullable = is_nullable(&s, a) and is_nullable(&s, b)
@@ -216,22 +216,22 @@ positional fn intern(s: &Store, kind: Kind, a: u32, b: u32, c: u32, count: u32) 
   }
   // The letters that its words can have.
   for w in 0..words {
-    var bits: u64 = 0
+    var mine: u64 = 0
     if kind == .letters {
-      bits = s.mask[w] else 0
+      mine = s.mask[w] else 0
     } else if kind == .chain {
-      bits = word(&s, a, w) | word(&s, b, w)
+      mine = word(&s, a, w) | word(&s, b, w)
     } else if kind == .loop or kind == .more {
-      bits = word(&s, a, w)
+      mine = word(&s, a, w)
     } else if kind == .negated {
-      bits = word(&s, s.all_words, w)
+      mine = word(&s, s.all_words, w)
     } else if kind == .either {
-      for i in 0..count { bits = bits | word(&s, s.parts[sat(at + i)] else 0, w) }
+      for i in 0..count { mine = mine | word(&s, s.parts[sat(at + i)] else 0, w) }
     } else if kind == .both {
-      bits = greatest(u64)
-      for i in 0..count { bits = bits & word(&s, s.parts[sat(at + i)] else 0, w) }
+      mine = greatest(u64)
+      for i in 0..count { mine = mine & word(&s, s.parts[sat(at + i)] else 0, w) }
     }
-    s.masks[u64(number) * words + w] = bits else { return nothing }
+    s.masks[u64(number) * words + w] = mine else { return nothing }
   }
   s.terms[number] = Term(kind = kind, a = first, b = second, c = c, nullable = nullable) else { return nothing }
   s.buckets[slot] = sat(number + 1) else { return nothing }
@@ -405,7 +405,8 @@ positional fn holds_opposites(s: &Store, count: u32) -> bool {
 positional fn drop_part(s: &Store, count: u32, at: u32) -> u32 {
   if count == 0 { return 0 }
   for i in at..count - 1 {
-    s.gathered[i] = s.gathered[sat(i + 1)] else nothing else { break }
+    let behind = s.gathered[sat(i + 1)] else nothing
+    s.gathered[i] = behind else { break }
   }
   return count - 1
 }
@@ -414,7 +415,8 @@ positional fn drop_part(s: &Store, count: u32, at: u32) -> u32 {
 positional fn list(s: &Store, kind: Kind, count: u32) -> u32 {
   let at = s.part_count
   for i in 0..count {
-    s.parts[sat(at + i)] = s.gathered[i] else nothing else {
+    let part = s.gathered[i] else nothing
+    s.parts[sat(at + i)] = part else {
       s.full = .terms
       return nothing
     }
@@ -486,13 +488,13 @@ export positional fn either(s: &Store, count: u32) -> u32 {
     if t == s.all_words { return t }
     if one.kind == .letters {
       has_letters = true
-      for w in 0..words { letters[w] = (letters[w] else 0) | word(&s, t, w) }
+      for w in 0..words { letters[w] = letters[w] | word(&s, t, w) }
     } else if one.kind == .either {
       for k in 0..one.b {
         let part = s.parts[sat(one.a + k)] else nothing
         if term(&s, part).kind == .letters {
           has_letters = true
-          for w in 0..words { letters[w] = (letters[w] else 0) | word(&s, part, w) }
+          for w in 0..words { letters[w] = letters[w] | word(&s, part, w) }
         } else {
           found = gather(&s, found, part)
         }
@@ -530,7 +532,7 @@ export positional fn either(s: &Store, count: u32) -> u32 {
         let other = s.gathered[k] else nothing
         if other != star and letters_within(&s, other, star) {
           found = drop_part(&s, found, k)
-          if k < i { i = sat(i - 1) else 0 }
+          if k < i { i = sat(i - 1) }
         } else {
           k = sat(k + 1)
         }
@@ -556,13 +558,13 @@ export positional fn both(s: &Store, count: u32) -> u32 {
     if t == s.all_words { continue }
     if one.kind == .letters {
       has_letters = true
-      for w in 0..words { letters[w] = (letters[w] else 0) & word(&s, t, w) }
+      for w in 0..words { letters[w] = letters[w] & word(&s, t, w) }
     } else if one.kind == .both {
       for k in 0..one.b {
         let part = s.parts[sat(one.a + k)] else nothing
         if term(&s, part).kind == .letters {
           has_letters = true
-          for w in 0..words { letters[w] = (letters[w] else 0) & word(&s, part, w) }
+          for w in 0..words { letters[w] = letters[w] & word(&s, part, w) }
         } else {
           found = gather(&s, found, part)
         }
@@ -629,7 +631,7 @@ positional fn derived(s: &Store, t: u32, letter: u32) -> u32 {
   let one = term(&s, t)
   if not has_letter(&s, t, letter) { return nothing }
   match one.kind {
-    none, eps { return nothing }
+    never, eps { return nothing }
     letters { return empty_word }
     chain {
       let left = chain(&s, s.made[one.a] else nothing, one.b)
@@ -642,11 +644,11 @@ positional fn derived(s: &Store, t: u32, letter: u32) -> u32 {
     }
     negated { return negated(&s, s.made[one.a] else nothing) }
     loop {
-      let rest = loop_of(&s, one.a, sat(one.b - 1) else 0, sat(one.c - 1) else 0)
+      let rest = loop_of(&s, one.a, sat(one.b - 1), sat(one.c - 1))
       return chain(&s, s.made[one.a] else nothing, rest)
     }
     more {
-      let rest = more(&s, one.a, sat(one.b - 1) else 0)
+      let rest = more(&s, one.a, sat(one.b - 1))
       return chain(&s, s.made[one.a] else nothing, rest)
     }
   }
@@ -721,7 +723,7 @@ export positional fn reversed(s: &Store, t: u32) -> u32 {
 }
 
 // The reverse of [t], which has been worked out.
-positional fn mirror_of(s: &Store, t: u32) -> u32 { return sat((s.mirrored[t] else 0) - 1) else nothing }
+positional fn mirror_of(s: &Store, t: u32) -> u32 { return sat((s.mirrored[t] else 0) - 1) }
 
 // A child of [t] whose reverse is still to be worked out, or `nothing`, which is its own reverse.
 positional fn unmirrored_child(s: &Store, t: u32) -> u32 {
@@ -752,7 +754,7 @@ positional fn unmirrored_child(s: &Store, t: u32) -> u32 {
 positional fn mirror(s: &Store, t: u32) -> u32 {
   let one = term(&s, t)
   match one.kind {
-    none, eps, letters { return t }
+    never, eps, letters { return t }
     chain {
       var result = empty_word
       var at = t

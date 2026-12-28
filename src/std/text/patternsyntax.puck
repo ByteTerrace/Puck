@@ -201,7 +201,7 @@ const most_in_set: u32 = 2048
 positional fn stop(r: &Reader, fault: Fault, at: u64) {
   if r.fault == .none {
     r.fault = fault
-    r.fault_at = sat(u32(at) else greatest(u32))
+    r.fault_at = sat(u32(at))
   }
 }
 
@@ -238,7 +238,7 @@ export fn read(r: &Reader, spelling: [u8], allows: Allows, from: &Memory.Source)
 
 positional fn open(r: &Reader, from: &Memory.Source) -> bool {
   // A byte of the text makes two nodes at most, and each is the child of one.
-  let most = sat(4 * u32(length(r.text) else 0) + 16)
+  let most = sat(sat(sat(u32(length(r.text))) * 4) + 16)
   let nodes = room([Node; most], &from) else { return false }
   let kids = room([u32; most], &from) else { return false }
   let items = room([u32; most], &from) else { return false }
@@ -257,7 +257,7 @@ positional fn open(r: &Reader, from: &Memory.Source) -> bool {
 // Adds a node and returns its number.
 positional fn node(r: &Reader, kind: Kind, a: u32, b: u32, c: u32, at: u64) -> u32 {
   let number = r.tree.count
-  r.tree.nodes[number] = Node(kind = kind, a = a, b = b, c = c, at = sat(u32(at) else 0)) else {
+  r.tree.nodes[number] = Node(kind = kind, a = a, b = b, c = c, at = sat(u32(at))) else {
     stop(&r, .long, at)
     return 0
   }
@@ -302,7 +302,7 @@ positional fn push_frame(r: &Reader, group: Group, at: u64) {
   let count = r.item_count
   r.frames[depth] = Frame(
     group = group,
-    at = sat(u32(at) else 0),
+    at = sat(u32(at)),
     alts = count,
     boths = count,
     seq = count,
@@ -433,14 +433,14 @@ positional fn scalar(r: &Reader) -> u32 {
 
 // Notes what matters for case that does not count.
 positional fn note(r: &Reader, high: u32, at: u64) {
-  if high > 0x7F and r.past_ascii == none { r.past_ascii = sat(u32(at) else 0) }
+  if high > 0x7F and r.past_ascii == none { r.past_ascii = sat(u32(at)) }
 }
 
 // Puts the characters from [low] to [high], which the pattern names itself, into the set that is put together.
 positional fn named(r: &Reader, low: u32, high: u32, at: u64) {
   note(&r, high, at)
   if r.case_folds {
-    r.folded = sat(u32(at) else 0)
+    r.folded = sat(u32(at))
     PatternLetters.add_any_case(to = &r.draft, low = low, high = high)
   } else {
     PatternLetters.add(to = &r.draft, low = low, high = high)

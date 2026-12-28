@@ -1,0 +1,766 @@
+module Patterns
+import Memory
+import PatternLetters
+import PatternSyntax
+import PatternTerms
+import Texts
+import Utf8
+
+/// How many branches anchors and lookarounds can part a pattern into. Each branch has its own passes through a text.
+export const most_branches: u32 = 16
+
+// How many bytes of a literal that each match begins with are looked for ahead of the machine.
+const most_prefix: u32 = 64
+
+// One way to match: the text in front of a match has to be in [behind], the match in [body], and the text behind it in
+// [ahead]. A condition is local if only the letter next to the match decides it, as with `^` or `\b`.
+struct Way {
+  behind: u32
+  body: u32
+  ahead: u32
+  behind_local: bool
+  ahead_local: bool
+}
+
+// The ways that are being put together for one node.
+struct Ways { items: &[Way] count: u32 }
+
+// Where the ways of a node lie.
+struct Value { at: u32 count: u32 }
+
+// A way as the machine runs it. The states are those of its terms.
+struct Branch {
+  has_behind: bool
+  has_ahead: bool
+  ahead_local: bool
+  body: u32         // Read forward from the start of a match.
+  behind: u32       // Read forward from the start of the text.
+  ahead: u32        // Read forward from the end of a match, for a local condition.
+  ahead_back: u32   // Read backward from the end of the text.
+  finder: u32       // Read backward, and accepting where a match can begin.
+  joins: u32        // The reversed body, which the finder takes up where a match can end.
+}
+
+/// A pattern that has been read, with all that matching it takes. It is made on the stack and then read:
+///
+///     let p = stack(Patterns.Pattern())
+///     if not p.read(spelling = "ca[rt]", from = &arena.source) { log(p.message(stack([u8; 128]))) }
+///
+/// Its memory is from the source that [read] was given, and holds as long as that.
+export struct Pattern {
+  allows: PatternSyntax.Allows = .none    /// What is taken beside the syntax. Set it before [read].
+  /// How many states the machine may have, at most [PatternTerms.most_states]. Set it before [read]. A table takes four
+  /// bytes for each state and each letter that the pattern tells apart.
+  state_limit: u32 in 2..=PatternTerms.most_states = 1024
+  /// What went wrong in the last call that failed.
+  fault: PatternSyntax.Fault = .none
+  fault_at: u32 = 0         /// For a fault of [read], the byte of the pattern that it is about.
+  is_read: bool = false
+  is_whole: bool = false    /// Whether all states are made, see [make_whole].
+  store: PatternTerms.Store
+  alphabet: PatternLetters.Alphabet
+  branches: &[Branch]
+  branch_count: u32 = 0
+  whole: u32 = 0            // The state that reads a whole text.
+  joined: &[u32]            // For each state and branch, the state with the reversed body taken up, and one more.
+  queue: &[u32]             // The states that are still to be gone on from, while all are made.
+  seen: &[bool]
+  prefix: &[u8]             // A literal that each match begins with,
+  prefix_length: u32 = 0
+  is_literal: bool = false  // and whether that is all that matches.
+}
+
+/// A match: the bytes of a text from [at] up to [end].
+export struct Match { at: u64 end: u64 }
+
+/// What a search for a match ends with.
+export enum Outcome: u8 {
+  absent             /// There is none.
+  found(Match)
+  failed             /// The search could not be done, and [Pattern.fault] says why. There may be a match.
+}
+
+/// Returns what [Pattern.fault] says in words, written into [into]. A fault of [read] begins with the byte of the
+/// pattern that it is about.
+export fn message(p: &Pattern, into: &[u8]) -> [u8] {
+  if p.fault == .none { return "" }
+  let w = stack(Texts.Writer(to = &into))
+  if not p.is_read {
+    w.write("byte ")
+    w.write_number(p.fault_at)
+    w.write(": ")
+  }
+  w.write(PatternSyntax.words_of(fault = p.fault))
+  return w.shortened()
+}
+
+positional fn stop(p: &Pattern, fault: PatternSyntax.Fault, at: u32) {
+  if p.fault == .none {
+    p.fault = fault
+    p.fault_at = at
+  }
+}
+
+// Notes what the store has run out of.
+positional fn stop_full(p: &Pattern) {
+  stop(&p, if p.store.full == .states then .many_states else .many_terms, 0)
+}
+
+// ---- Reading a pattern
+
+/// Reads [spelling] as a pattern, with room from [from]. Returns `false` if something is wrong, and then [Pattern.fault]
+/// says what, [Pattern.fault_at] where, and [message] both in words. All room that the pattern will ever need is taken
+/// here: matching takes none.
+export fn read(p: &Pattern, spelling: [u8], from: &Memory.Source) -> bool {
+  p.is_read = false
+  p.is_whole = false
+  p.fault = .none
+  p.fault_at = 0
+  p.branch_count = 0
+  p.prefix_length = 0
+  p.is_literal = false
+  let reader = stack(PatternSyntax.Reader(text = spelling))
+  if not reader.read(spelling = spelling, allows = p.allows, from = &from) {
+    stop(&p, reader.fault, reader.fault_at)
+    return false
+  }
+  match PatternLetters.cut(alphabet = &p.alphabet, pool = &reader.pool, from = &from) {
+    done { }
+    no_memory {
+      stop(&p, .no_memory, 0)
+      return false
+    }
+    too_many {
+      stop(&p, .many_letters, 0)
+      return false
+    }
+  }
+  let limit = p.state_limit
+  let terms = max(sat(sat(limit * 4) + sat(reader.tree.count * 8)), 16u32)
+  let letters = clamp(p.alphabet.letters, 1, PatternLetters.most_letters)
+  if not PatternTerms.open(&p.store, letters, sat(terms + 256), limit, &from) {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  let branches = room([Branch; most_branches], &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  p.branches = branches
+  if not lower(&p, &reader.tree, &from) { return false }
+  if not begin(&p, &from) { return false }
+  literal_front(&p, &from)
+  if p.store.full != .no { stop_full(&p) }
+  p.is_read = p.fault == .none
+  return p.is_read
+}
+
+// Makes the states that each branch begins in, and the room that goes by their number.
+positional fn begin(p: &Pattern, from: &Memory.Source) -> bool {
+  let limit = p.state_limit
+  let joined = room([u32; u64(limit) * most_branches], &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  let queue = room([u32; limit], &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  let seen = room([bool; limit], &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  p.joined = joined
+  p.queue = queue
+  p.seen = seen
+  // A whole text has nothing in front of it and nothing behind it, so there the conditions are settled.
+  var count: u32 = 0
+  for i in 0..p.branch_count {
+    let branch = p.branches[i] else { return false }
+    let holds_behind = not branch.has_behind or PatternTerms.is_nullable(&p.store, branch.behind)
+    let holds_ahead = not branch.has_ahead or PatternTerms.is_nullable(&p.store, branch.ahead)
+    if holds_behind and holds_ahead {
+      PatternTerms.give(&p.store, count, branch.body)
+      sat(count += 1)
+    }
+  }
+  let whole = PatternTerms.either(&p.store, count)
+  let whole_state = PatternTerms.state_of(&p.store, whole) else {
+    stop_full(&p)
+    return false
+  }
+  p.whole = whole_state
+  // Until here the members of a branch are terms. Now they become states.
+  for i in 0..p.branch_count {
+    let branch = p.branches[i] else { return false }
+    let reverse = PatternTerms.reversed(&p.store, branch.body)
+    var finder = PatternTerms.nothing
+    var ahead_back = PatternTerms.nothing
+    if branch.has_ahead {
+      ahead_back = PatternTerms.reversed(&p.store, branch.ahead)
+    } else {
+      finder = PatternTerms.chain(&p.store, p.store.all_words, reverse)
+    }
+    if p.store.full != .no {
+      stop_full(&p)
+      return false
+    }
+    let body = PatternTerms.state_of(&p.store, branch.body) else {
+      stop_full(&p)
+      return false
+    }
+    let behind = PatternTerms.state_of(&p.store, branch.behind) else {
+      stop_full(&p)
+      return false
+    }
+    let ahead = PatternTerms.state_of(&p.store, branch.ahead) else {
+      stop_full(&p)
+      return false
+    }
+    let back = PatternTerms.state_of(&p.store, ahead_back) else {
+      stop_full(&p)
+      return false
+    }
+    let found = PatternTerms.state_of(&p.store, finder) else {
+      stop_full(&p)
+      return false
+    }
+    p.branches[i] = Branch(
+      has_behind = branch.has_behind,
+      has_ahead = branch.has_ahead,
+      ahead_local = branch.ahead_local,
+      body = body,
+      behind = behind,
+      ahead = ahead,
+      ahead_back = back,
+      finder = found,
+      joins = reverse,
+    ) else { return false }
+  }
+  return true
+}
+
+// ---- From the tree to the ways
+
+// Adds a way to [to]. One that cannot match is dropped, and ways with the same conditions become one.
+positional fn put_way(p: &Pattern, to: &Ways, way: Way, at: u32) {
+  if way.body == PatternTerms.nothing or way.behind == PatternTerms.nothing or way.ahead == PatternTerms.nothing {
+    return
+  }
+  for i in 0..to.count {
+    let have = to.items[i] else { return }
+    if have.behind == way.behind and have.ahead == way.ahead {
+      to.items[i] = Way(
+        behind = have.behind,
+        body = PatternTerms.either_of(&p.store, have.body, way.body),
+        ahead = have.ahead,
+        behind_local = have.behind_local,
+        ahead_local = have.ahead_local,
+      ) else { return }
+      return
+    }
+  }
+  let count = to.count
+  to.items[count] = way else {
+    stop(&p, .many_branches, at)
+    return
+  }
+  to.count = sat(count + 1)
+}
+
+// A way of a body without conditions.
+positional fn plain(p: &Pattern, body: u32) -> Way {
+  let all = p.store.all_words
+  return Way(behind = all, body = body, ahead = all, behind_local = true, ahead_local = true)
+}
+
+// The words of [body] whose first letter the local condition [condition] allows.
+positional fn first_kept(p: &Pattern, body: u32, condition: u32) -> u32 {
+  let one = PatternTerms.term(&p.store, body)
+  let head = if one.kind == .chain then one.a else body
+  if PatternTerms.term(&p.store, head).kind != .letters { return PatternTerms.both_of(&p.store, body, condition) }
+  let letters = stack([u64; PatternLetters.mask_words])
+  PatternTerms.mask_of(&p.store, p.store.masks, u64(head) * PatternLetters.mask_words)
+  for w in 0..PatternLetters.mask_words { letters[w] = p.store.mask[w] else 0 }
+  for letter in 0..p.store.letters {
+    let w = letter / 64
+    if w >= PatternLetters.mask_words { break }
+    let bit = 1u64 << (letter % 64)
+    if letters[w] & bit == 0 { continue }
+    let after = PatternTerms.derivative(&p.store, condition, letter)
+    if not PatternTerms.is_nullable(&p.store, after) { letters[w] = letters[w] & ~bit }
+  }
+  PatternTerms.mask_of(&p.store, letters, 0)
+  let kept = PatternTerms.letters_of(&p.store)
+  if one.kind != .chain { return kept }
+  return PatternTerms.chain(&p.store, kept, one.b)
+}
+
+// The words of [body] whose last letter the local condition [condition] allows.
+positional fn last_kept(p: &Pattern, body: u32, condition: u32) -> u32 {
+  let back = PatternTerms.reversed(&p.store, body)
+  let mirrored = PatternTerms.reversed(&p.store, condition)
+  let kept = first_kept(&p, back, mirrored)
+  return PatternTerms.reversed(&p.store, kept)
+}
+
+// The part of [body] that is one of two: the empty word, or all words of one letter or more.
+positional fn part_of(p: &Pattern, body: u32, is_empty: bool) -> u32 {
+  let has_empty = PatternTerms.is_nullable(&p.store, body)
+  if is_empty { return if has_empty then PatternTerms.empty_word else PatternTerms.nothing }
+  if body == PatternTerms.empty_word { return PatternTerms.nothing }
+  if not has_empty { return body }
+  return PatternTerms.both_of(&p.store, body, PatternTerms.more(&p.store, p.store.any_letter, 1))
+}
+
+// Puts the ways of `x` followed by `y` into [to]. A condition of `x` on what follows it, and one of `y` on what stands
+// in front of it, are about the place where the two meet. Where the other side is empty there, the condition is one of
+// the whole match. Else it has to be local, and becomes a part of the letter next to it.
+positional fn compose(p: &Pattern, x: Way, y: Way, to: &Ways, at: u32) {
+  let all = p.store.all_words
+  let splits_x = y.behind != all
+  let splits_y = x.ahead != all
+  for i: u32 in 0..2 {
+    // A side that need not be parted is taken whole, once.
+    if not splits_x and i == 0 { continue }
+    for k: u32 in 0..2 {
+      if not splits_y and k == 0 { continue }
+      var left = if splits_x then part_of(&p, x.body, i == 0) else x.body
+      var right = if splits_y then part_of(&p, y.body, k == 0) else y.body
+      var behind = x.behind
+      var ahead = y.ahead
+      var behind_local = x.behind_local
+      var ahead_local = y.ahead_local
+      if left == PatternTerms.nothing or right == PatternTerms.nothing { continue }
+      if splits_y {
+        if k == 0 {
+          ahead = PatternTerms.both_of(&p.store, ahead, x.ahead)
+          ahead_local = ahead_local and x.ahead_local
+        } else if x.ahead_local {
+          right = first_kept(&p, right, x.ahead)
+        } else {
+          stop(&p, .condition_middle, at)
+          return
+        }
+      }
+      if splits_x {
+        if i == 0 {
+          behind = PatternTerms.both_of(&p.store, behind, y.behind)
+          behind_local = behind_local and y.behind_local
+        } else if y.behind_local {
+          left = last_kept(&p, left, y.behind)
+        } else {
+          stop(&p, .condition_middle, at)
+          return
+        }
+      }
+      put_way(&p, &to, Way(
+        behind = behind,
+        body = PatternTerms.chain(&p.store, left, right),
+        ahead = ahead,
+        behind_local = behind_local,
+        ahead_local = ahead_local,
+      ), at)
+    }
+  }
+}
+
+// Whether [t] is one letter or the empty word, so that a lookaround of it is local.
+positional fn is_one_letter(p: &Pattern, t: u32) -> bool {
+  return PatternTerms.term(&p.store, t).kind == .letters
+}
+
+// Returns whether the ways of a node have no conditions, which leaves one way at most.
+positional fn is_plain(p: &Pattern, of: [Way]) -> bool {
+  let all = p.store.all_words
+  return all(for way in of { way.behind == all and way.ahead == all })
+}
+
+// The body of ways without conditions.
+positional fn body_of(of: [Way]) -> u32 { return if let way = of[0] then way.body else PatternTerms.nothing }
+
+// The language of a lookaround of the ways [of]: with [is_ahead] the texts that begin with a match, else those that end
+// with one. The third member says whether it is local.
+struct Condition { term: u32 is_local: bool }
+
+positional fn condition_of(p: &Pattern, of: [Way], is_ahead: bool, at: u32) -> Condition {
+  let all = p.store.all_words
+  var count: u32 = 0
+  var is_local = true
+  for way in of {
+    let other = if is_ahead then way.behind else way.ahead
+    if other != all {
+      stop(&p, .condition_within, at)
+      break
+    }
+    let own = if is_ahead then way.ahead else way.behind
+    let own_local = if is_ahead then way.ahead_local else way.behind_local
+    let word = if is_ahead
+        then PatternTerms.chain(&p.store, way.body, own)
+        else PatternTerms.chain(&p.store, own, way.body)
+    is_local = is_local and ((way.body == PatternTerms.empty_word and own_local)
+        or (is_one_letter(&p, way.body) and own == all))
+    PatternTerms.give(&p.store, count, word)
+    sat(count += 1)
+  }
+  return Condition(term = PatternTerms.either(&p.store, count), is_local = is_local)
+}
+
+// A way that matches the empty word under one or two conditions.
+positional fn assertion(p: &Pattern, behind: Condition, ahead: Condition) -> Way {
+  return Way(
+    behind = behind.term,
+    body = PatternTerms.empty_word,
+    ahead = ahead.term,
+    behind_local = behind.is_local,
+    ahead_local = ahead.is_local,
+  )
+}
+
+positional fn anything(p: &Pattern) -> Condition { return Condition(term = p.store.all_words, is_local = true) }
+
+// The term of one letter of the set [set] of the pattern.
+positional fn set_term(p: &Pattern, set: u32) -> u32 {
+  PatternTerms.mask_of(&p.store, p.alphabet.masks, u64(set) * PatternLetters.mask_words)
+  return PatternTerms.letters_of(&p.store)
+}
+
+// Puts the ways of an anchor into [to].
+positional fn anchor(p: &Pattern, node: PatternSyntax.Node, to: &Ways) {
+  let all = p.store.all_words
+  let empty = PatternTerms.empty_word
+  let any = anything(&p)
+  if node.kind == .text_start {
+    put_way(&p, &to, assertion(&p, Condition(term = empty, is_local = true), any), node.at)
+  } else if node.kind == .text_end {
+    put_way(&p, &to, assertion(&p, any, Condition(term = empty, is_local = true)), node.at)
+  } else if node.kind == .line_start {
+    let line = set_term(&p, node.a)
+    let behind = PatternTerms.either_of(&p.store, empty, PatternTerms.chain(&p.store, all, line))
+    put_way(&p, &to, assertion(&p, Condition(term = behind, is_local = true), any), node.at)
+  } else if node.kind == .line_end {
+    let line = set_term(&p, node.a)
+    let ahead = PatternTerms.either_of(&p.store, empty, PatternTerms.chain(&p.store, line, all))
+    put_way(&p, &to, assertion(&p, any, Condition(term = ahead, is_local = true)), node.at)
+  } else if node.kind == .last_line_end {
+    let line = set_term(&p, node.a)
+    let ahead = PatternTerms.either_of(&p.store, empty, line)
+    put_way(&p, &to, assertion(&p, any, Condition(term = ahead, is_local = false)), node.at)
+  } else {
+    // A word edge has a word on one side of it and none on the other.
+    let letter = set_term(&p, node.a)
+    let ends = PatternTerms.chain(&p.store, all, letter)
+    let begins = PatternTerms.chain(&p.store, letter, all)
+    let after_word = Condition(term = ends, is_local = true)
+    let after_other = Condition(term = PatternTerms.negated(&p.store, ends), is_local = true)
+    let before_word = Condition(term = begins, is_local = true)
+    let before_other = Condition(term = PatternTerms.negated(&p.store, begins), is_local = true)
+    let is_edge = node.kind == .word_edge
+    put_way(&p, &to, assertion(&p, after_word, if is_edge then before_other else before_word), node.at)
+    put_way(&p, &to, assertion(&p, after_other, if is_edge then before_word else before_other), node.at)
+  }
+}
+
+// Works out the ways of each node of [tree], children first, and makes branches of those of the root.
+positional fn lower(p: &Pattern, tree: &PatternSyntax.Tree, from: &Memory.Source) -> bool {
+  let values = room([Value; tree.count], &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  let pool = room([Way; sat(sat(tree.count * 4) + 64)], &from) else {
+    stop(&p, .no_memory, 0)
+    return false
+  }
+  var used: u32 = 0
+  let made = stack(Ways(items = stack([Way; most_branches])))
+  let so_far = stack(Ways(items = stack([Way; most_branches])))
+  for n in 0..tree.count {
+    let node = tree.nodes[n] else { return false }
+    made.count = 0
+    let kids = if node.kind == .seq or node.kind == .alt or node.kind == .both then node.b else 0
+    let has_child = node.kind == .negated or node.kind == .loop or node.kind == .more or node.kind == .ahead
+        or node.kind == .not_ahead or node.kind == .behind or node.kind == .not_behind
+    let child = if has_child then (values[node.a] else Value()) else Value()
+    let of = pool[child.at..sat(child.at + child.count)] else { return false }
+    match node.kind {
+      empty { put_way(&p, &made, plain(&p, PatternTerms.empty_word), node.at) }
+      set { put_way(&p, &made, plain(&p, set_term(&p, node.a)), node.at) }
+      seq {
+        // From the last part on, so that each letter of a long literal is put in front once.
+        for k in 0..kids {
+          let kid = tree.kids[sat(node.a + sat(kids - sat(k + 1)))] else { return false }
+          let value = values[kid] else { return false }
+          let ways = pool[value.at..sat(value.at + value.count)] else { return false }
+          made.count = 0
+          if k == 0 {
+            for way in ways { put_way(&p, &made, way, node.at) }
+          } else {
+            for x in ways {
+              for i in 0..so_far.count {
+                let y = so_far.items[i] else { return false }
+                compose(&p, x, y, &made, node.at)
+              }
+            }
+          }
+          so_far.count = made.count
+          for i in 0..made.count { so_far.items[i] = made.items[i] else Way() else { return false } }
+        }
+      }
+      alt {
+        for k in 0..kids {
+          let kid = tree.kids[sat(node.a + k)] else { return false }
+          let value = values[kid] else { return false }
+          let ways = pool[value.at..sat(value.at + value.count)] else { return false }
+          for way in ways { put_way(&p, &made, way, node.at) }
+        }
+      }
+      both {
+        for k in 0..kids {
+          let kid = tree.kids[sat(node.a + k)] else { return false }
+          let value = values[kid] else { return false }
+          let ways = pool[value.at..sat(value.at + value.count)] else { return false }
+          made.count = 0
+          if k == 0 {
+            for way in ways { put_way(&p, &made, way, node.at) }
+          } else {
+            for x in ways {
+              for i in 0..so_far.count {
+                let y = so_far.items[i] else { return false }
+                put_way(&p, &made, Way(
+                  behind = PatternTerms.both_of(&p.store, x.behind, y.behind),
+                  body = PatternTerms.both_of(&p.store, x.body, y.body),
+                  ahead = PatternTerms.both_of(&p.store, x.ahead, y.ahead),
+                  behind_local = x.behind_local and y.behind_local,
+                  ahead_local = x.ahead_local and y.ahead_local,
+                ), node.at)
+              }
+            }
+          }
+          so_far.count = made.count
+          for i in 0..made.count {
+            let way = made.items[i] else { return false }
+            so_far.items[i] = way else { return false }
+          }
+        }
+      }
+      negated {
+        if is_plain(&p, of) {
+          put_way(&p, &made, plain(&p, PatternTerms.negated(&p.store, body_of(of))), node.at)
+        } else {
+          stop(&p, .condition_complement, node.at)
+        }
+      }
+      more {
+        if is_plain(&p, of) {
+          put_way(&p, &made, plain(&p, PatternTerms.more(&p.store, body_of(of), node.b)), node.at)
+        } else {
+          stop(&p, .condition_repeated, node.at)
+        }
+      }
+      loop {
+        if is_plain(&p, of) {
+          put_way(&p, &made, plain(&p, PatternTerms.loop_of(&p.store, body_of(of), node.b, node.c)), node.at)
+        } else if node.c == 1 {
+          // `?` and `{1}` are no repetitions.
+          for way in of { put_way(&p, &made, way, node.at) }
+          if node.b == 0 { put_way(&p, &made, plain(&p, PatternTerms.empty_word), node.at) }
+        } else {
+          stop(&p, .condition_repeated, node.at)
+        }
+      }
+      ahead, not_ahead {
+        var condition = condition_of(&p, of, true, node.at)
+        if node.kind == .not_ahead {
+          condition = Condition(term = PatternTerms.negated(&p.store, condition.term), is_local = condition.is_local)
+        }
+        put_way(&p, &made, assertion(&p, anything(&p), condition), node.at)
+      }
+      behind, not_behind {
+        var condition = condition_of(&p, of, false, node.at)
+        if node.kind == .not_behind {
+          condition = Condition(term = PatternTerms.negated(&p.store, condition.term), is_local = condition.is_local)
+        }
+        put_way(&p, &made, assertion(&p, condition, anything(&p)), node.at)
+      }
+      line_start, line_end, text_start, text_end, last_line_end, word_edge, no_word_edge {
+        anchor(&p, node, &made)
+      }
+    }
+    if p.store.full != .no { stop_full(&p) }
+    if p.fault != .none { return false }
+    for i in 0..made.count {
+      let way = made.items[i] else { return false }
+      pool[sat(used + i)] = way else {
+        stop(&p, .many_branches, node.at)
+        return false
+      }
+    }
+    values[n] = Value(at = used, count = made.count) else { return false }
+    used = sat(used + made.count)
+  }
+  let root = values[tree.root] else { return false }
+  let ways = pool[root.at..sat(root.at + root.count)] else { return false }
+  let all = p.store.all_words
+  var count: u32 = 0
+  for way in ways {
+    p.branches[count] = Branch(
+      has_behind = way.behind != all,
+      has_ahead = way.ahead != all,
+      ahead_local = way.ahead_local,
+      body = way.body,
+      behind = way.behind,
+      ahead = way.ahead,
+    ) else { return false }
+    sat(count += 1)
+  }
+  p.branch_count = count
+  return true
+}
+
+// ---- A literal in front
+
+// Follows the body of a pattern of one branch as long as it begins with one certain character.
+positional fn literal_front(p: &Pattern, from: &Memory.Source) {
+  if p.branch_count != 1 { return }
+  let branch = p.branches[0] else { return }
+  let prefix = room([u8; most_prefix], &from) else { return }
+  p.prefix = prefix
+  var length_of: u32 = 0
+  var term = p.store.term_of[branch.body] else { return }
+  while term != PatternTerms.empty_word and term != PatternTerms.nothing bound most_prefix {
+    let one = PatternTerms.term(&p.store, term)
+    let head = if one.kind == .chain then one.a else term
+    if PatternTerms.term(&p.store, head).kind != .letters { break }
+    let c = only_character(&p, head) else { break }
+    let encoded = Utf8.encode(scalar = c)
+    if sat(length_of + encoded.length) > most_prefix { break }
+    for i in 0..encoded.length {
+      prefix[sat(length_of + i)] = Utf8.byte(encoded, i) else { return }
+    }
+    length_of = sat(length_of + encoded.length)
+    term = if one.kind == .chain then one.b else PatternTerms.empty_word
+  }
+  p.prefix_length = length_of
+  p.is_literal = term == PatternTerms.empty_word and length_of > 0 and not branch.has_behind and not branch.has_ahead
+}
+
+// The one character that the letters of the term [t] stand for, if they stand for one alone.
+positional fn only_character(p: &Pattern, t: u32) -> u32 in 0..Utf8.scalar_end? {
+  var found: u32? = none
+  for letter in 0..p.store.letters {
+    let word = p.store.masks[u64(t) * PatternLetters.mask_words + letter / 64] else { return none }
+    if (word >> (letter % 64)) & 1 == 0 { continue }
+    for run in 0..p.alphabet.runs {
+      if (p.alphabet.of_run[run] else 0) != letter { continue }
+      let first = p.alphabet.starts[run] else { return none }
+      let next = p.alphabet.starts[sat(run + 1)] else { return none }
+      if next != sat(first + 1) or found != none { return none }
+      found = first
+    }
+  }
+  let c = found else { return none }
+  if c >= Utf8.scalar_end or Utf8.is_surrogate(c) { return none }
+  return c
+}
+
+// ---- States
+
+// Goes from [state] by [letter]. Returns `none` if that needs a state or a term that there is no room for.
+positional fn go(p: &Pattern, state: u32, letter: u32) -> u32? {
+  p.store.full = .no
+  let next = PatternTerms.step(&p.store, state, letter) else {
+    stop_full(&p)
+    return none
+  }
+  return next
+}
+
+// The state of the finder of [branch] with the reversed body taken up, where a match can end.
+positional fn take_up(p: &Pattern, state: u32, branch: u32) -> u32? {
+  let at = u64(state) * most_branches + branch
+  let known = p.joined[at] else { return none }
+  if known != 0 { return known - 1 }
+  let one = p.branches[branch] else { return none }
+  let have = p.store.term_of[state] else { return none }
+  p.store.full = .no
+  let t = PatternTerms.either_of(&p.store, have, one.joins)
+  if p.store.full != .no {
+    stop_full(&p)
+    return none
+  }
+  let found = PatternTerms.state_of(&p.store, t) else {
+    stop_full(&p)
+    return none
+  }
+  p.joined[at] = sat(found + 1) else { return none }
+  return found
+}
+
+positional fn accepting(p: &Pattern, state: u32) -> bool { return PatternTerms.accepting(&p.store, state) }
+
+// Each call that matches begins without a fault. A pattern that has not been read keeps the one of [read].
+positional fn ready(p: &Pattern) -> bool {
+  if not p.is_read { return false }
+  p.fault = .none
+  p.fault_at = 0
+  return true
+}
+
+/// Makes all states of the pattern that a text could ask for. From then on matching makes none: it takes one step of a
+/// table for a letter, and cannot fail for want of states. Returns `false` if there are more than
+/// [Pattern.state_limit], or if the pattern has not been read; the pattern then stays as usable as it was.
+export fn make_whole(p: &Pattern) -> bool {
+  if not ready(&p) { return false }
+  // The finders that take up their bodies go their own way, which only they can.
+  for b in 0..p.branch_count {
+    let branch = p.branches[b] else { return false }
+    if not branch.has_ahead { continue }
+    for i in 0..length(p.seen) { p.seen[i] = false }
+    var head: u32 = 0
+    var tail: u32 = 1
+    p.queue[0] = branch.finder else { return false }
+    p.seen[branch.finder] = true else { return false }
+    while head < tail bound PatternTerms.most_states {
+      let state = p.queue[head] else { return false }
+      head = sat(head + 1)
+      let taken = take_up(&p, state, b) else { return false }
+      for letter: u32 in 0..p.store.letters {
+        for way: u32 in 0..2 {
+          let next = go(&p, if way == 0 then state else taken, letter) else { return false }
+          if not (p.seen[next] else true) {
+            p.seen[next] = true else { return false }
+            p.queue[tail] = next else { return false }
+            tail = sat(tail + 1)
+          }
+        }
+      }
+    }
+  }
+  // Every other state is reached by letters alone, and each one that is made comes to be gone on from.
+  var state: u32 = 0
+  while state < p.store.states bound PatternTerms.most_states {
+    for letter: u32 in 0..p.store.letters {
+      let _ = go(&p, state, letter) else { return false }
+    }
+    state = sat(state + 1)
+  }
+  p.is_whole = true
+  return true
+}
+
+// ---- Whole texts
+
+/// Returns whether all of [text] is in the language of the pattern, or `none` if that could not be told, and then
+/// [Pattern.fault] says why. It takes no memory.
+export fn accepts(p: &Pattern, text: [u8]) -> bool? {
+  if not ready(&p) { return none }
+  var state = p.whole
+  var at: u64 = 0
+  while at < length(text) bound greatest(u32) {
+    if state == 0 { return false }
+    let step = PatternLetters.forward(alphabet = &p.alphabet, text = text, at = at)
+    state = go(&p, state, step.letter) else { return none }
+    at = sat(at + max(step.width, 1u32))
+  }
+  return accepting(&p, state)
+}
