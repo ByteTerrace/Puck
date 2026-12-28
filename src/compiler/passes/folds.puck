@@ -623,6 +623,8 @@ positional fn shorter(p: &Pools.Pool, op: Pir.Op, made: u32, out: u32) -> Carrie
   // From this word back to the first.
   var at = made
   var count: u32 = 0
+  // A chain of more words than fit here ends at no first word, and is left as it is.
+  var is_whole = false
   while count < most_words bound most_words {
     let one = p.node(at)
     if one.op != op or one.type != word_type { return plain }
@@ -630,12 +632,15 @@ positional fn shorter(p: &Pools.Pool, op: Pir.Op, made: u32, out: u32) -> Carrie
     seconds[count] = p.bare(p.kid(at, 1))
     count += 1
     let carry = p.bare(p.kid(at, 2))
-    if p.is_truth(carry, false) { break }
+    if p.is_truth(carry, false) {
+      is_whole = true
+      break
+    }
     let from = p.node(carry)
     if from.op != .nothing or from.kids.count != 1 { return plain }
     at = p.kid(carry, 0)
   }
-  if count < 3 or not p.is_truth(p.bare(p.kid(at, 2)), false) { return plain }
+  if count < 3 or not is_whole { return plain }
   let last = count - 1
   let a = joined(&p, firsts[last], firsts[last - 1], most_choices) else { return plain }
   let b = joined(&p, seconds[last], seconds[last - 1], most_choices) else { return plain }
