@@ -94,6 +94,30 @@ export fn get(of: &Map(K, V), key: K) -> V? where K in any, V in any {
   return entry.value
 }
 
+workload small(seed: u64, held: u32 in small_room / 2..=small_room, pick: u32, hit: bool) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); small_room]),
+    slots = stack([u64; small_slots]),
+    seed = seed,
+    held = held,
+  )
+  get(of = &map, key = if hit then pick % held else held)
+}
+
+workload large(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32, hit: bool) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  get(of = &map, key = if hit then pick % held else held)
+}
+
 /// Stores [value] under [key], returning `false` without changes if a new key cannot fit. Existing keys keep their
 /// position even when full. New keys go last.
 export fn put(into: &Map(K, V), key: K, value: V) -> bool where K in any, V in any {
@@ -101,6 +125,30 @@ export fn put(into: &Map(K, V), key: K, value: V) -> bool where K in any, V in a
   let at = into.find_or_put(key = key, first = value) else { return false }
   // A new entry already holds [value].
   return at >= before or into.set_at(at = at, value = value)
+}
+
+workload insert(seed: u64, held: u32 in large_room / 2..large_room, value: u32) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  put(into = &map, key = held, value = value)
+}
+
+workload overwrite(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32, value: u32) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  put(into = &map, key = pick % held, value = value)
 }
 
 /// Appends [key] with [value] if the map does not hold [key]. Returns `true` for a new key, `false` for one that was
@@ -204,6 +252,18 @@ export fn update(into: &Map(K, V), key: K, first: V, next: fn(was: V) -> V) -> b
   return true
 }
 
+workload(seed: u64, held: u32 in large_room / 2..large_room, pick: u32, hit: bool) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  update(into = &map, key = if hit then pick % held else held, first = 1, next = (n) { wrap(n + 1) })
+}
+
 /// Returns the position of [key], or `none` without changes if a new entry cannot fit. Appends a missing key with value
 /// [first]. Use the position to edit part of a large value in place.
 export fn find_or_put(into: &Map(K, V), key: K, first: V) -> u32? where K in any, V in any {
@@ -216,6 +276,18 @@ export fn find_or_put(into: &Map(K, V), key: K, first: V) -> u32? where K in any
   }) else { return none }
   if place == at { let _ = into.entries.push(Entry(key = key, value = first)) }
   return place
+}
+
+workload(seed: u64, held: u32 in large_room / 2..large_room, pick: u32, hit: bool) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  find_or_put(into = &map, key = if hit then pick % held else held, first = 1)
 }
 
 // Remove the index record for [key] first. The caller still needs the entry at its old position.
@@ -258,6 +330,18 @@ export fn swap_remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
   return entry.value
 }
 
+workload(seed: u64, held: u32 in large_room / 2..=large_room, pick: u32) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  swap_remove(from = &map, key = pick % held)
+}
+
 /// Removes matching entries and returns the number removed. Calls [predicate] once per entry in order and preserves the
 /// order of survivors. Leave the map unchanged inside the callback. Where many are removed, the index is built anew.
 ///
@@ -267,8 +351,8 @@ export fn remove_where(from: &Map(K, V), predicate: fn(it: Entry(K, V)) -> bool)
   let index = &from.index
   let lines = length(index.slots) / Indexes.slots_per_line
   var kept: u32 = 0
-  // The position of the first entry that goes.
-  var first = length(entries)
+  // The least position of an entry that goes, read only once one has.
+  var first: u32 = greatest(u32)
   // Keeping the index up takes a lookup for each entry that goes or moves, so for all from [first] on. Building it anew
   // passes over its lines and takes a lookup for each survivor, also those before [first]. That is less once more than
   // `first + lines` entries have gone, and from there on the index is left alone.
@@ -277,7 +361,7 @@ export fn remove_where(from: &Map(K, V), predicate: fn(it: Entry(K, V)) -> bool)
     let entry = entries[i]
     if predicate(it = entry) {
       first = min(first, i)
-      is_stale = is_stale or i >= u64(kept) + first + lines
+      is_stale = is_stale or i >= u64(kept) + u64(first) + lines
       if not is_stale { let _ = index.remove(hash = (seed) { hash(entry.key, seed) }, same = (n) { n == i }) }
     } else {
       if kept < i {
@@ -335,6 +419,32 @@ property(picked: u32x2, kind: u32 in 0..4, held: u32 in 0..=24, seed: u64) {
       not map.contains(i)
     }
   }
+}
+
+// About one entry in 64 goes, which keeps the index up.
+workload sparse(seed: u64, held: u32 in large_room / 2..=large_room, rest: u32 in 0..64) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  remove_where(from = &map, predicate = (it) { it.key % 64 == rest })
+}
+
+// Three in four go, which builds the index anew.
+workload dense(seed: u64, held: u32 in large_room / 2..=large_room, rest: u32 in 0..4) {
+  let map = stack(Map(u32, u32))
+  fill(
+    of = &map,
+    entries = stack([Entry(u32, u32); large_room]),
+    slots = stack([u64; large_slots]),
+    seed = seed,
+    held = held,
+  )
+  remove_where(from = &map, predicate = (it) { it.key % 4 != rest })
 }
 
 // Whether each entry is found at its position with the value one past its key, and the index holds no more.
@@ -450,3 +560,19 @@ property(steps: [u8x2], seed: u64, capacity: u32 in 0..=tried) {
 }
 
 struct Pair { key: u32 = 0 value: u32 = 0 }
+
+// ---- Workload inputs
+
+// One table in a few lines and one that fills many, each drawn between half full and full.
+const small_room: u32 = 12
+const large_room: u32 = 768
+const small_slots = Indexes.slots_for(count = small_room)
+const large_slots = Indexes.slots_for(count = large_room)
+
+// Gives [of] its storage and the keys from 0 up to [held].
+fn fill(of: &Map(u32, u32), entries: &[Entry(u32, u32)], slots: &[u64], seed: u64, held: u32) {
+  of.entries = Lists.List(memory = entries)
+  of.index.slots = slots
+  of.index.seed = seed
+  for i in 0..held { let _ = of.put(key = i, value = i) }
+}
