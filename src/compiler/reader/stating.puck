@@ -371,6 +371,20 @@ export positional fn depth(c: &Writing.Writer, f: &Modules.Function, node: u32) 
     deep(&c, &f, part, Bounds.only(number))
     return
   }
+  let range = formula(&c, &f, part, at, false) else { return }
+  deep(&c, &f, part, range)
+}
+
+// Has the sum that the value [at] is be the formula of [f], written at [part] behind `bound` if [of_bound] and behind
+// `depth` otherwise. Returns the numbers that it can be, or `none` where that was told.
+positional fn formula(
+  c: &Writing.Writer,
+  f: &Modules.Function,
+  part: u32,
+  at: u32,
+  of_bound: bool,
+) -> Bounds.Range? {
+  let d = &c.draft
   let sum = stack(Linear.Sum)
   sum.clear(Edges.of(1))
   sum.add(&d, at, 0, 1)
@@ -381,11 +395,12 @@ export positional fn depth(c: &Writing.Writer, f: &Modules.Function, node: u32) 
       c.s.tell(
         .E017,
         part,
-        "The depth cannot use {a}\nhelp: Add or subtract integer parameters and constants.\nplaceholder: 64",
+        if of_bound then "The bound cannot use {a}\nhelp: Add or subtract integer parameters and constants.\nplaceholder: 64"
+            else "The depth cannot use {a}\nhelp: Add or subtract integer parameters and constants.\nplaceholder: 64",
         c.s.quoted(part, "this expression"),
         "",
       )
-      return
+      return none
     }
     c.s.kept.push(&c.s.m.terms, own)
     let type = d.type_of(one.value)
@@ -393,12 +408,20 @@ export positional fn depth(c: &Writing.Writer, f: &Modules.Function, node: u32) 
     range = Bounds.result(.add, range, Bounds.result(.multiply, limits, Bounds.exactly(own.times)))
   }
   if sum.is_far {
-    c.s.tell(.E017, part, "The depth calculation must fit in `i256`", "", "")
-    return
+    c.s.tell(
+      .E017,
+      part,
+      if of_bound then "The bound calculation must fit in `i256`" else "The depth calculation must fit in `i256`",
+      "",
+      "",
+    )
+    return none
   }
   f.falls = Spans.between(at = from, end = c.s.m.terms.count)
   f.falls_by = sum.plus
-  deep(&c, &f, part, range)
+  f.falls_in_bound = of_bound
+  f.measure = clamp(range.high.near(), 1, greatest(u32))
+  return range
 }
 
 // Has the function [f] be as deep as the clause at [part] says, which gives numbers in [range].
@@ -415,9 +438,42 @@ positional fn deep(c: &Writing.Writer, f: &Modules.Function, part: u32, range: B
   f.depth = clamp(range.high.near(), 1, most_open)
 }
 
-/// How many calls the clause [node] allows in all.
+/// What the clause [node] says of all calls of [f]: how many there can be as a number, a sum of its parameters that
+/// gets smaller with each call, or `unbounded`.
 export positional fn total(c: &Writing.Writer, f: &Modules.Function, node: u32) {
   let part = c.s.first(node)
+  if c.s.kind(part) == .Name and c.s.word(part, 0) == "unbounded" {
+    f.is_endless = true
+    return
+  }
+  if names_parameter(&c, f, node) {
+    if f.falls.count != 0 {
+      c.s.tell(
+        .E017,
+        part,
+        "`depth` already has a formula, which ends the calls\nhelp: Give `bound` a number or leave it out.",
+        "",
+        "",
+      )
+      return
+    }
+    // One with a mistake counts as a bound, so nobody asks for another.
+    f.most_calls = 1
+    let at = Bodies.index(&c, part)
+    if at == nowhere { return }
+    let range = formula(&c, &f, part, at, true) else { return }
+    f.most_calls = 0
+    if not range.within(Bounds.between(1, greatest(u32))) {
+      c.s.tell(
+        .E017,
+        part,
+        "Bound {a} must fit `1..=4294967295`\nnote: The first call counts.\nhelp: Limit the arguments.\nplaceholder: 64",
+        Typing.shown_range(&c.s, .i256, range),
+        "",
+      )
+    }
+    return
+  }
   let made = Typing.constant(&c.s, part, .u32) else { return }
   let number = if made.is_there and c.s.m.exacts.is_whole(made.number) then c.s.m.exacts.end(made.number).near() else 0
   if number < 1 or number > greatest(u32) {
@@ -430,9 +486,19 @@ export positional fn total(c: &Writing.Writer, f: &Modules.Function, node: u32) 
     )
     return
   }
-  // No more calls are open than there are.
   f.most_calls = clamp(number, 1, greatest(u32))
-  if f.depth == 0 { f.depth = clamp(number, 1, most_open) }
+}
+
+// Whether some name in the clause [node] is that of a parameter of [f], which makes it a formula.
+positional fn names_parameter(c: &Writing.Writer, f: Modules.Function, node: u32) -> bool {
+  for part in node + 1..max(node + 1, c.s.tree.node(node).next) {
+    if c.s.kind(part) != .Name { continue }
+    let word = c.s.word(part, 0)
+    for param in (f.params.view(c.s.m.params.used()) else []) {
+      if c.s.text(param.name) == word { return true }
+    }
+  }
+  return false
 }
 
 // ---- Structs

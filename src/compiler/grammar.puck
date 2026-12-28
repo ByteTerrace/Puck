@@ -2148,6 +2148,17 @@ positional fn clause(p: &Parser, word: [u8], kind: SyntaxKind) {
   }
 }
 
+// Parses what a function says of all its calls: `bound N`, or `unbounded` in its place.
+positional fn limit_of_all(p: &Parser) {
+  let from = p.mark()
+  if p.accept_word("unbounded") {
+    p.close(from, .Name)
+    p.close(from, .Bound)
+  } else {
+    p.clause("bound", .Bound)
+  }
+}
+
 // Parses the facts that a `where` says hold, if there are any. A `,` between two of them is told and read as `and`.
 positional fn holding(p: &Parser) {
   let from = p.mark()
@@ -2693,7 +2704,7 @@ positional fn exportable(p: &Parser) {
     p.head("the function", "f")
     p.leaves()
     p.clause("depth", .Depth)
-    p.clause("bound", .Bound)
+    p.limit_of_all()
     p.given_back()
     p.wheres()
     p.block()

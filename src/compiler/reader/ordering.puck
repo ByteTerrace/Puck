@@ -286,7 +286,8 @@ fn is_declaring(word: [u8]) -> bool { return word == "let" or word == "var" or w
 positional fn is_line(c: &Writing.Writer, node: u32) -> bool {
   let block = c.s.child(node, .Block)
   if c.s.kind(node) != .Function or block == nowhere or c.s.count(block) != 1 { return false }
-  if c.s.child(node, .Depth) != nowhere or c.s.child(node, .Where) != nowhere { return false }
+  if c.s.child(node, .Depth) != nowhere or c.s.child(node, .Bound) != nowhere { return false }
+  if c.s.child(node, .Where) != nowhere { return false }
   return c.s.kind(c.s.first(block)) == .Return and c.s.count(c.s.first(block)) == 1
 }
 
