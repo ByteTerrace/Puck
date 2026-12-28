@@ -9,8 +9,9 @@ positional fn show_option(w: &Texts.Writer, o: CommandLine.Option) {
   w.write("  ")
   w.write(o.word)
   if o.value != "" {
-    w.write(" ")
+    w.write(if o.optional then " [" else " ")
     w.write(o.value)
+    if o.optional { w.write("]") }
   }
   if o.multiple { w.write(" ...") }
   w.write("\n      ")

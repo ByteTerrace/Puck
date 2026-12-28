@@ -45,6 +45,7 @@ export struct Option {
   low: u64 = 0
   high: u64 = greatest(u64)
   usual: u32 = 0
+  optional: bool = false   /// The word behind it is its value only where it can name a program ([is_program]).
   says: [u8]
 }
 
@@ -334,7 +335,8 @@ export const opt_scribble: Option = Option(
 export const opt_arm64: Option = Option(
   word = "--arm64",
   value = "<program>",
-  says = "Run the tests as an ARM64 program of Linux too, with this program in front, such as an emulator. Its arguments can stand behind it in the same word.",
+  optional = true,
+  says = "Run the tests as ARM64 code too. Without a program, `puckc` runs that code itself: then write this behind the paths or before another option. With one, an ARM64 program of Linux is run with that program in front, such as an emulator. Its arguments can stand behind it in the same word.",
 )
 export const opt_update_cases: Option = Option(
   word = "--update-cases",
@@ -970,7 +972,7 @@ positional fn first_operand(v: Verb, words: [[u8]]) -> [u8] {
     let word = words[at]
     if (word[0] else 0) == '-' {
       let o = option(v, word)
-      at = (at + 1 + arity(o))
+      at = (at + 1 + taken(o, words[at + 1] else ""))
     } else {
       return word
     }
@@ -1007,6 +1009,21 @@ positional fn value_of(o: Option, word: [u8]) -> Problem {
 /// Number of words consumed after the option.
 export positional fn arity(o: Option) -> u32 {
   return if o.value == "" then 0 else if Texts.find(text = o.value, part = " ") != none then 2 else 1
+}
+
+/// Whether [word] can name a program: it is there, and is neither an option nor a source of Puck.
+export positional fn is_program(word: [u8]) -> bool {
+  return word != "" and (word[0] else 0) != '-' and not Texts.ends_with(text = word, end = ".puck")
+}
+
+example {
+  is_program("qemu-aarch64") and is_program("/usr/bin/podman exec emulated")
+  not is_program("") and not is_program("--passes") and not is_program("cases/arms.puck")
+}
+
+// The number of words that [o] takes where [next] follows it.
+positional fn taken(o: Option, next: [u8]) -> u32 {
+  return if o.optional and not is_program(next) then 0 else arity(o)
 }
 
 positional fn has(words: [[u8]], o: Option) -> bool {
@@ -1204,7 +1221,7 @@ positional fn read_option(v: Verb, words: [[u8]], at: u64) -> Problem {
       }
     }
   }
-  for i in 0..arity(o) {
+  for i in 0..taken(o, words[at + 1] else "") {
     let wrong = value_of(o, words[at + 1 + i] else "")
     if wrong.reason != "" { return wrong }
   }
@@ -1239,7 +1256,7 @@ export positional fn inspect(v: Verb, words: [[u8]]) -> Problem {
         }
         after_option = true
       }
-      at = (at + 1 + arity(o))
+      at = (at + 1 + taken(o, words[at + 1] else ""))
     } else {
       if v.name == verb_profile and after_option { return Problem(reason = "put paths first", word = word) }
       if n >= v.most_count { return Problem(reason = "unexpected operand", word = word) }
@@ -1324,6 +1341,10 @@ positional fn tries(v: Verb, o: Option) -> bool {
   let end = 1u64 + arity(o)
   let words = all[0..end] else { return false }
   if read_option(v, words, 0).reason != "" { return false }
+  // One whose value can be left out reads without it too, and only once.
+  if o.optional {
+    return read_option(v, [o.word], 0).reason == "" and read_option(v, [o.word, o.word], 1).reason != ""
+  }
   if end > 1 { return read_option(v, words[0..end - 1], 0).reason != "" }
   if o.multiple { return inspect(v, [o.word]).reason != "" }
   return read_option(v, [o.word, o.word], 1).reason != ""

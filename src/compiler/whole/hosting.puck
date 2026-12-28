@@ -53,6 +53,9 @@ export struct Host {
   call: ptr
   enter: ptr           /// `fn(seat: u32)`: the thread that calls this makes the calls from here on.
   windows: bool
+  /// `fn(seat: u32, slot: u32, from: ptr, bytes: u64)`, for a host that holds code to the memory that it was given:
+  /// the calls of the seat may use these bytes too, until other bytes take the same slot. Null for one that does not.
+  lend: ptr = null
 }
 
 foreign puck {
@@ -60,6 +63,7 @@ foreign puck {
   fn release(copy: ptr)
   fn call(target: ptr, frame: ptr, ended: ptr) -> u32
   fn enter(seat: u32)
+  fn give(seat: u32, slot: u32, from: ptr, bytes: u64)
 }
 
 /// A program that lies where it can run.
@@ -121,6 +125,12 @@ export positional fn lay(host: Host, image: &Binaries.Image, room: &Supplies.Sup
 /// Has the thread that calls this make the calls of the seat [seat] from here on ([Ended.seat]).
 export positional fn enter_seat(host: Host, seat: u32) { enter(at = host.enter, seat = seat) }
 
+/// Says to [host] that the calls of the seat [seat] may use the [bytes] bytes at [from], in slot [slot] of
+/// those that it lends: [run] takes slot 0 for its frame, and the others are for who calls.
+export positional fn lend(host: Host, seat: u32, slot: u32, from: ptr, bytes: u64) {
+  if host.lend != null { give(at = host.lend, seat = seat, slot = slot, from = from, bytes = bytes) }
+}
+
 /// The cells of the program, as they are now.
 export positional fn cells(spot: Spot) -> &[u8] {
   return view_from_pointer(&[u8], spot.at + spot.data, spot.bytes)
@@ -141,6 +151,7 @@ export positional fn run(host: Host, spot: Spot, offset: u32, frame: &[u8], ende
   ended.count = 0
   ended.address = 0
   ended.is_first = true
+  lend(host, ended.seat, 0, address(frame), length(frame))
   ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended))
 }
 
@@ -149,6 +160,7 @@ export positional fn run_again(host: Host, spot: Spot, offset: u32, frame: &[u8]
   ended.way = .returned
   ended.count = 0
   ended.address = 0
+  lend(host, ended.seat, 0, address(frame), length(frame))
   ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended))
 }
 

@@ -82,7 +82,8 @@ const cell_bytes: u32 = 64
 /// passes make of them, as in a linked program. [upper] has them made for ISA 2, whose loops take other lanes, which
 /// only a processor that has it can run. [web] has the processor run what was made of their WebAssembly, and
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
-/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [least] takes the processor
+/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [reads] makes them as ARM64
+/// code for a host that runs that itself ([ReaderHosting]). [least] takes the processor
 /// for one of ISA 1 without SHA instructions in choosing which blocks run as machine code ([Shell.Shell]).
 export struct Tries {
   passes: bool = false
@@ -90,6 +91,7 @@ export struct Tries {
   web: bool = false
   scribbles: bool = false
   arm64: [u8] = ""
+  reads: bool = false
   least: bool = false
   effort: Effort.Effort = Effort.Effort()  /// How hard the checks of what is made for the blocks look.
 }
@@ -135,6 +137,31 @@ example {
     &m.room,
     Untried(blocks = 4, needs = Needs(sha = true)),
   ) == "4 blocks were not tried as machine code, for want of SHA instructions, which this processor lacks"
+}
+
+/// What says that the ARM64 reader did not finish blocks. [Eaching] looks for it in what each of its programs says.
+export const unread_here: [u8] = " not run to an end as ARM64 code"
+
+/// Says in [room] how many blocks the ARM64 reader did not finish, [count] of them ([Told.unread]), or nothing for none.
+export positional fn unread_words(room: &Supplies.Supply, count: u32) -> [u8] {
+  if count == 0 { return "" }
+  return room.joined([
+    room.decimal(count),
+    if count == 1 then " block was" else " blocks were",
+    unread_here,
+    ", which takes the reader of `puckc` more than the time that a call has"
+  ])
+}
+
+example {
+  let m = stack(Shell.Shell)
+  m.arena.over(stack([u8; 1 << 12]))
+  m.room.open(&m.arena.source)
+  unread_words(&m.room, 0) == ""
+  unread_words(
+    &m.room,
+    1,
+  ) == "1 block was not run to an end as ARM64 code, which takes the reader of `puckc` more than the time that a call has"
 }
 
 /// Says in [room] how many blocks [unended] counts, which nothing tried to their end, and for want of what, or nothing
@@ -213,6 +240,7 @@ export struct Told {
   is_whole: bool = false   /// Whether each block ran wherever it can run here, so that one that is not told of held.
   untried: Untried = Untried()  /// Those that the processor lacks an instruction for,
   unended: Untried = Untried()  /// and, not counted there, those of them that the interpreter gave up.
+  unread: u32 = 0          /// Those that the ARM64 reader did not run to their end in the time that a call has.
 }
 
 /// How many blocks a unit has, and whether one of them asks a counter of the processor, so that it can come to
@@ -288,7 +316,7 @@ export positional fn check_tried(
   tries: Tries,
 ) -> bool {
   let order = Making.Order(
-    target = if tries.upper then .x64_wide else .x64,
+    target = if tries.reads then .arm64 else if tries.upper then .x64_wide else .x64,
     windows = host.windows,
     examples = true,
     keeps_on = true,
@@ -1043,7 +1071,7 @@ positional fn run_coded(
     // The processor would stop at an instruction that it lacks, so such a block stays with the interpreter. The
     // WebAssembly of a block works these out without them.
     let lacked = lacking(meets[k] else Needs(), has, tries.least)
-    if not tries.web and (lacked.sha or lacked.aes) {
+    if not tries.web and not tries.reads and (lacked.sha or lacked.aes) {
       // One that the interpreter gave up on has then not been tried to its end by anything.
       let gave_up = left[k] else false
       if gave_up { count_in(&told.unended, lacked) } else { count_in(&told.untried, lacked) }
@@ -1159,6 +1187,11 @@ positional fn run_coded(
         if one.views != null { by.release(at = one.views, bytes = reserved) }
         break
       }
+      // A host that holds code to what it was given has to be told of these.
+      for n in 0..shared.places {
+        let at = one.views + (page + u64(n) * sat(shared.place_bytes + page))
+        Hosting.lend(host, k, wrap(n + 1), at, shared.place_bytes)
+      }
     }
     room.push(&cores, u64(address(one)))
     laid = (laid + 1)
@@ -1170,7 +1203,9 @@ positional fn run_coded(
   if shared.is_short != 0 or (laid == many and shared.next < count) {
     Sourcing.complain(&h.program, "puckc", "out of memory running tests")
   } else if laid == many {
-    let where_: [u8] = if tries.web then " as WebAssembly" else " in native code"
+    let where_: [u8] = if tries.web then " as WebAssembly"
+        else if tries.reads then " as ARM64 code in the reader"
+        else " in native code"
     for k in 0..count {
       let got = results[k] else { break }
       let one = all[k] else { break }
@@ -1182,6 +1217,11 @@ positional fn run_coded(
       }
       let is_outside = got.outside.is_there
       if not got.is_run or (got.way == .returned and got.kept.what == 0 and not is_outside) { continue }
+      // The reader takes some hundred times as long, so a block that it does not finish says nothing of the block.
+      if tries.reads and got.way == .endless {
+        told.unread = sat(told.unread + 1)
+        continue
+      }
       told.failed = sat(told.failed + 1)
       let said = view_from_pointer([u8], ptr(got.text), min(got.count, report_bytes))
       let how: [u8] = match got.way {
