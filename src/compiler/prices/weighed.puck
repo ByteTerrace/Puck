@@ -21,6 +21,7 @@ import ByBlock
 import Cores
 import Costs
 import Edited
+import Inliner
 import Interpreter
 import Kinds
 import Linked
@@ -487,6 +488,24 @@ positional fn put_side(
   return if r.short then 0 else f.name
 }
 
+// A number that a side is made for, or that its line names, can leave an arm of it dead, and a claim made in that arm
+// then says of the number what it is not, as for the divisor in `if y != 0 then x / y else x` with a `y` of 0. The
+// [Verifier] takes such a claim for a mistake, so it is settled ([Edited.settle_claim]) before the passes, which drop
+// the arm. Returns `false` if there is no function [name] to read.
+positional fn settle_side(b: &Bench, m: &Pir.Module, name: u32) -> bool {
+  let row = row_of(&m, name)
+  if row == 0 { return false }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = m.functions.get(wrap(row - 1)) else Pir.Function(), to = &body) { return false }
+  let c = &b.code
+  let written = stack(Edited.Written)
+  c.renew(&written)
+  c.read(&body)
+  c.settle_claims()
+  Inliner.write(&c, &written, &m, wrap(row - 1))
+  return true
+}
+
 // ---- Prices
 
 // Runs the function in row [row] of [m] for all [cases] and counts in [seen] what its steps do. Returns `false` where
@@ -569,6 +588,8 @@ positional fn work(
   let one = put_side(&r, &m, line, lefts, known, "'left")
   let other = put_side(&r, &m, line, rights, known, "'right")
   if one == 0 or other == 0 { return if r.short then .no_memory else .bad_sides }
+  if not b.settle_side(&m, one) or not b.settle_side(&m, other) { return .bad_sides }
+  if c.is_short() or r.short { return .no_memory }
   roots.count = 0
   r.push(&roots, one)
   r.push(&roots, other)

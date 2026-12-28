@@ -65,6 +65,7 @@ const most_truths: u32 = 256
 const first_bytes: u64 = 1 << 24
 
 /// What came of [polish]. With [Came.unweighed] a side could not be made or priced, which is a fault of the compiler.
+/// A side that only takes too long to price is none: its call stays.
 export enum Came: u8 { done = 0 no_memory = 1 unweighed = 2 }
 
 /// Does [swap_all] with [aside], and then what [Polishing.run] does with [order]. All that lasts gets its memory from
@@ -113,6 +114,7 @@ struct Desk {
   memos: Lists.List(Memo)
   by: &[Pages.System]
   is_unweighed: bool
+  is_short: bool            // Whether a weighing had no memory.
   cut: Cut                  // Of the call that is being looked at.
   kept: u32                 // How many calls stay since a search came to its limit ([Polishing.Polish.kept]).
 }
@@ -214,6 +216,7 @@ positional fn all_functions(
     c.read(&body)
     if not swap(&c, &d, &m, one.name, body.params) { continue }
     if d.is_unweighed { return .unweighed }
+    if d.is_short { return .no_memory }
     drop_unread(&c, &d, &room)
     if not is_own {
       Edited.own_rows(&rows, &m)
@@ -225,7 +228,7 @@ positional fn all_functions(
     if c.is_short() or room.short { return .no_memory }
   }
   if d.is_unweighed { return .unweighed }
-  return if c.is_short() or room.short then .no_memory else .done
+  return if d.is_short or c.is_short() or room.short then .no_memory else .done
 }
 
 // ---- The lines
@@ -336,7 +339,11 @@ positional fn swap(
           is_cut = is_cut or d.cut.is_hit
           continue
         }
-        if not pays(&c, &d, &m, &here, &body, line, at, &meant) { continue }
+        d.cut.is_hit = false
+        if not pays(&c, &d, &m, &here, &body, line, at, &meant) {
+          is_cut = is_cut or d.cut.is_hit
+          continue
+        }
         if not put(&c, &body, line, at, &meant, &d.cut) {
           is_cut = is_cut or d.cut.is_hit
           continue
@@ -357,7 +364,8 @@ positional fn swap(
 }
 
 // Whether the right side of [line] costs less than the left one at the step [at], or as much in no more bytes, with the
-// constants and the ranges that its parameters have there by [meant].
+// constants and the ranges that its parameters have there by [meant]. A side that the price model runs too long to price
+// is a limit that was reached, which [Desk.cut] says.
 positional fn pays(
   c: &Edited.Code,
   d: &Desk,
@@ -375,11 +383,15 @@ positional fn pays(
     c.room.push(&known, if to == nowhere then Weighed.Given() else known_of(&c, &here, to))
   }
   for memo in d.memos.used() {
-    if memo.row == line.row and is_alike(memo.known, known.used()) { return Weighed.pays(memo.both) }
+    if memo.row == line.row and is_alike(memo.known, known.used()) { return is_worth(memo.both, &d.cut) }
   }
   let by = &d.by[0] else { return false }
   let both = Weighed.weigh_use(&by, &m, line.row, line.lefts, line.rights, known.used(), &c.rows)
-  if both.state != .priced {
+  if both.state == .no_memory {
+    d.is_short = true
+    return false
+  }
+  if both.state != .priced and both.state != .long {
     d.is_unweighed = true
     return false
   }
@@ -390,6 +402,13 @@ positional fn pays(
     own[k] = Weighed.Given(knows = one.knows, numbers = c.rows.copy(one.numbers))
   }
   c.rows.push(&d.memos, Memo(row = line.row, known = own, both = both))
+  return is_worth(both, &d.cut)
+}
+
+// Whether the right side costs less by [both]. Where the model was not done with a side, nobody knows, and the call
+// counts as one that stays since of a limit.
+positional fn is_worth(both: Weighed.Both, cut: &Cut) -> bool {
+  if both.state == .long { return gives_up(&cut) }
   return Weighed.pays(both)
 }
 

@@ -1,5 +1,6 @@
 // The right side of `=>` can have an arm that is dead where a call becomes it. What was proved in that arm is wrong for the
 // numbers of the call, and nothing may trust it any more. Here a constant says that `y` is not what the division needs.
+// puckc check --passes
 module Cheap
 fn part(x: u8, y: u8, u: u8, v: u8, w: u8) -> u8 {
   if y == 0 or w == 0 { return wrap((x ^ 5) + 2 * (u & 5) - 5) }
@@ -44,6 +45,16 @@ fn use(x: i32 in 0.., y: i32) -> i32 {
   return part(x = x, y = y, u = x, v = x, w = y)
 }
 property(x: i32 in 0.., y: i32) { use(x = x, y = y) == (if y == 0 then x else 1) }
+
+// A shift count is claimed like a divisor: it is small enough, which the number of the call is not.
+module Count
+fn part(x: u8, n: u8, u: u8, v: u8, w: u8) -> u8 {
+  if n >= 8 or w >= 8 { return wrap((x ^ 5) + 2 * (u & 5) - 5) }
+  return v >> w
+}
+identity(x: u8, n: u8) { part(x = x, n = n, u = x, v = x, w = n) => if n < 8 then x >> n else x }
+fn use(x: u8) -> u8 { return part(x = x, n = 9, u = x, v = x, w = 9) }
+property(x: u8) { use(x = x) == x }
 
 // The dead arm can be in the caller: it asks about a result that is a constant now,
 module After
