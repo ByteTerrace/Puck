@@ -15,6 +15,8 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
   ae5c37cc75: 1.251 and 1.084 for an instant, 1.509 and 1.298 for the own tick. Landing 71 takes 0.867 of the time of 66.
 - `worlds/rows-ccbc769728.json`, on 3.9.10: `old`, `new` (landing 71) and `own` (landing 77): 1.084 and 1.029 for an instant. Landing 77 takes
   0.949 of the time of 71, by `wilds` and `ambertide`, which take 0.64; the other 16 lie between 0.97 and 1.03.
+- `worlds/rows-40b953c9f3.json`, on 3.9.10: `old`, `new` (landing 77) and `own` (landing 80): 1.027 and 0.977 for an instant. Landing 80 takes
+  0.951 of the time of 77, `moonbreaker` 0.71, `court` 0.87, `undermoon` and `pinball` 0.90. None is slower beyond its spread.
 - `worlds/cores-c0c9575683.json` and `cores-ccbc769728.json`: `wilds` and `ambertide` on all cores and on one, by the old compiler and by landings
   72 and 77. `worlds/cores.py` makes them.
 - `worlds/rows-ae5c37cc75.json`: the same for the compiler of ae5c37cc75, made by itself with `--polish`: 1.37, 1.58, 0.83.
