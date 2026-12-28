@@ -6,13 +6,12 @@ struct Both { one: Words two: Words }
 enum Choice { empty single(Words) pair(Both) }
 state { kept: Choice = .empty saved: Words? = none }
 
-fn step(a: Words, b: Words, n: u32 in 0..=4) -> Both bound 5 {
+discrete fn step(a: Words, b: Words, n: u32 in 0..=4) -> Both bound 5 {
   if n == 0 { return Both(one = a, two = b) }
   return step(a = b, b = a, n = n - 1)
 }
 
-fn get(x: Choice, n: u32 in 0..=4) -> Words? bound 5 {
-  if n > 0 { return get(x = x, n = n - 1) }
+discrete fn get(x: Choice) -> Words? {
   return match x {
     empty { none }
     single(w) { w }
@@ -27,7 +26,7 @@ fn fold(a: Words, b: Words, count: u32 in 0..=5, f: fn(x: Words, y: Words) -> Bo
 }
 
 tick {
-  saved = get(x = kept, n = 2)
+  saved = get(x = kept)
   if let a = saved { kept = .single(a) }
 }
 

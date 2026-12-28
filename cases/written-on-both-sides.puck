@@ -30,9 +30,8 @@ fn is_made(s: S3, from: u64 in 0..1000) -> bool {
       and s.m7 == from + 7
 }
 
-// It calls itself, so that it stays a call.
-fn raised(s: S3, left: u32) -> S3 bound 8 {
-  if left != 0 { return raised(s = s, left = left / 8) }
+// It stays a call.
+discrete fn raised(s: S3) -> S3 {
   return made(from = min(s.m0, 899) + 100)
 }
 
@@ -43,13 +42,13 @@ fn all(x_in: S3, z_in: S3, other: S3, c: bool, x_is: u64 in 0..1000, z_is: u64 i
   let v3 = stack([S3; 1])
   v3[0] = x_in
   for _ in 0..1 {
-    z = raised(s = z, left = 0)
+    z = raised(s = z)
     if c {
       let t = z
       z = x
       x = t
     } else {
-      x = raised(s = other, left = 0)
+      x = raised(s = other)
     }
   }
   var bad: u32 = 0

@@ -1,8 +1,7 @@
 /// A count that only falls stays at most at what it was, and one that only rises at least there.
 module CountsThatOnlyFall
 
-fn met(v: &[u32], w: [u32], from: u32, end: u32, k: u32, deep: u32 in 0..2) -> u32 bound deep + 1 {
-  if deep > 0 { return met(v = &v, w = w, from = from, end = end, k = k, deep = deep - 1) }
+discrete fn met(v: &[u32], w: [u32], from: u32, end: u32, k: u32) -> u32 {
   if end >= length(v) or end >= length(w) { return 0 }
   var i = from
   var j = end
@@ -41,9 +40,9 @@ fn up(row: [u32; 65], from: u32 in 9..) -> u32 {
 example {
   let v = stack([u32; 12])
   let w: [u32] = [3, 1, 4, 1, 5, 9, 2, 6, 5, 3, 5, 8]
-  met(v = &v, w = w, from = 0, end = 11, k = 2, deep = 1) == 4 * 31 + 7 * 7 + 3
+  met(v = &v, w = w, from = 0, end = 11, k = 2) == 4 * 31 + 7 * 7 + 3
   v[11] == 11 and v[8] == 8 and v[7] == 0
-  met(v = &v, w = w, from = 0, end = 12, k = 2, deep = 1) == 0
+  met(v = &v, w = w, from = 0, end = 12, k = 2) == 0
   asked(v = w, end = 3) == 1 * 9 + 4 * 3 + 1
   let row = stack([u32; 65])
   row[63] = 5

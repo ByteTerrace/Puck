@@ -44,6 +44,12 @@ fn picked(n: u32 in 0..=100000000, sum: u64) -> u64 bound n + 1 {
   return if n == 0 then sum else picked(n = n - 1, sum = wrap(sum + 3))
 }
 
+// A side of an `if` that hands on the call's number beside a formula counts it in the formula's unit and rounds it
+// back. It is still the number of the call, and the call a tail call.
+fn scaled(n: u32 in 0..=100000000, a: fixed64, w: unit64, u: unit64 in 0.125..=1) -> fixed64 bound n + 1 {
+  return if n == 0 then a * sat(w / u) else scaled(n = n - 1, a = a, w = w, u = u)
+}
+
 enum Way { up down }
 
 // Through the arms of a `match`.
@@ -167,6 +173,7 @@ example { counted(n = 100000000, sum = 0) == 100000000 }
 example { even(n = 100000000) }
 example { not even(n = 99999999) }
 example { picked(n = 100000000, sum = 0) == 300000000 }
+example { scaled(n = 100000000, a = 100, w = 1, u = 0.25) == 200 }
 // Fifty million pairs of 2 and 1.
 example { walked(n = 100000000, way = .up, sum = 0) == 150000000 }
 example { short(n = 100000000) == 1 }

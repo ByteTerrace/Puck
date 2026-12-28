@@ -80,7 +80,7 @@ fn all(
   if a != is_a { bad = bad | 1 }
   return bad
 }
-fn far(
+discrete fn far(
   a_in: u8,
   b_in: u8,
   c_in: u8,
@@ -92,24 +92,7 @@ fn far(
   is_at: u32,
   is_h: u32,
   is_m: u32,
-  deep: u32 in 0..2,
-) -> u32 bound deep + 1 {
-  if deep > 0 {
-    return far(
-      a_in = a_in,
-      b_in = b_in,
-      c_in = c_in,
-      at_in = at_in,
-      is_a = is_a,
-      is_b = is_b,
-      is_c = is_c,
-      is_set = is_set,
-      is_at = is_at,
-      is_h = is_h,
-      is_m = is_m,
-      deep = deep - 1,
-    )
-  }
+) -> u32 {
   return all(
     a_in = a_in,
     b_in = b_in,
@@ -137,6 +120,5 @@ example {
     is_at = 1,
     is_h = 0,
     is_m = 0,
-    deep = 1,
   ) == 0
 }

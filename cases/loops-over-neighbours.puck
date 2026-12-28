@@ -236,12 +236,8 @@ property(how: u32 in 0..6, n: u32 in 0..=most, m: u32 in 0..=most, x: u128, seed
 // Three rows of pairs, and what each turn does to them in the order in which it is written: the whole pair or one field
 // after the other, and a load behind the store of the same place, of one field, or of a row that nothing writes.
 //
-// It calls itself once, so that it is not taken into the caller, where it is plain that the rows lie apart.
-fn in_order(how: u32 in 0..6, to: &[Pair], kept: &[Pair], a: [Pair], deep: u32 in 0..2) bound deep + 1 {
-  if deep > 0 {
-    in_order(how = how, to = &to, kept = &kept, a = a, deep = deep - 1)
-    return
-  }
+// It stays a function of its own: in the caller it is plain that the rows lie apart.
+discrete fn in_order(how: u32 in 0..6, to: &[Pair], kept: &[Pair], a: [Pair]) {
   let n = min(length(to), length(kept), length(a))
   match how {
     0 {
@@ -328,7 +324,7 @@ property(how: u32 in 0..6, n: u32 in 0..=most, seed: u32) {
     want[i] = to[i]
     if i < n { one_turn(how = how, to = &want[i], kept = &want_kept[i], a = a[i]) }
   }
-  in_order(how = how, to = to[0..n], kept = kept[0..n], a = a[0..n], deep = 1)
+  in_order(how = how, to = to[0..n], kept = kept[0..n], a = a[0..n])
   all(for i in 0..most {
     to[i].x == want[i].x and to[i].y == want[i].y and kept[i].x == want_kept[i].x and kept[i].y == want_kept[i].y
   })

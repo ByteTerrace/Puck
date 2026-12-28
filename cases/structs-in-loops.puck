@@ -6,9 +6,8 @@ struct Many {
   a: u64 = 1 b: u64 = 0 c: u32 = 0 d: u8 = 9 e: u64 = 0 f: u64 = 0 g: u64 = 0 h: u64 = 0 i: u64 = 0 j: u64 = 3
 }
 
-// It calls itself, so that it stays a call.
-positional fn next(one: Many, k: u64, left: u32) -> Many bound 8 {
-  if left != 0 { return next(one, wrap(k + 1), left / 8) }
+// Each of these stays a call.
+positional discrete fn next(one: Many, k: u64) -> Many {
   return Many(
     a = wrap(one.b + k),
     b = one.a,
@@ -23,16 +22,12 @@ positional fn next(one: Many, k: u64, left: u32) -> Many bound 8 {
   )
 }
 
-positional fn some(k: u64, left: u32) -> Many? bound 8 {
-  if left != 0 { return some(k, left / 8) }
+positional discrete fn some(k: u64) -> Many? {
   if k % 3 == 0 { return none }
   return Many(a = k, c = 7, j = ~k)
 }
 
-positional fn is_same(x: Many, y: Many, left: u32) -> bool bound 8 {
-  if left != 0 { return is_same(x, y, left / 8) }
-  return x == y
-}
+positional discrete fn is_same(x: Many, y: Many) -> bool { return x == y }
 
 // ---- With a struct in a local, and with its members one by one in an array
 
@@ -67,10 +62,10 @@ property(n: u64, turns: u32 in 0..12, seldom: u64 in 1..4) {
   put(&slow, one)
   for k in 0..turns {
     if (n >> (k & 63)) % seldom == 0 {
-      one = next(one, k, 8)
+      one = next(one, k + 2)
       step(&slow, k + 2)
       step(&slow, 0)
-      one = next(one, 0, 0)
+      one = next(one, 0)
     }
   }
   agrees(&slow, one)
@@ -88,7 +83,7 @@ property(n: u64, turns: u32 in 0..12) {
     let was = one
     one = two
     two = was
-    if (n >> (k & 63)) & 1 == 1 { two = next(two, k, 0) }
+    if (n >> (k & 63)) & 1 == 1 { two = next(two, k) }
   }
   let slow_one = stack(Slow)
   let slow_two = stack(Slow)
@@ -118,8 +113,8 @@ property(n: u64, turns: u32 in 0..10) {
   let slow = stack(Slow)
   put(&slow, one)
   for k in 0..turns {
-    let new = next(one, n % 5, 0)
-    if is_same(new, one, 8) or new.c > 6 { break }
+    let new = next(one, n % 5)
+    if is_same(new, one) or new.c > 6 { break }
     if one.a != new.a { changes += 1 }
     one = new
     step(&slow, n % 5)
@@ -127,8 +122,8 @@ property(n: u64, turns: u32 in 0..10) {
   agrees(&slow, one) and changes <= turns
   var none_ = Many(d = 1)
   for k in 0..turns {
-    let found = some(wrap(n + k), 8) else Many(g = k)
-    none_ = if found.c == 7 then next(found, k, 0) else found
+    let found = some(wrap(n + k)) else Many(g = k)
+    none_ = if found.c == 7 then next(found, k) else found
   }
   turns == 0 or none_.c == (if wrap(n + turns - 1) % 3 == 0 then 0 else 8)
   turns == 0 or wrap(n + turns - 1) % 3 != 0 or none_ == Many(g = turns - 1)
@@ -142,7 +137,7 @@ property(n: u64, outer: u32 in 0..5, inner: u32 in 0..5) {
   for x in 0..outer {
     let first = one
     for y in 0..inner {
-      one = next(one, first.a, 0)
+      one = next(one, first.a)
       step(&slow, first.a)
       if one.a % 7 == 0 { one = first }
       if slow.all[0] % 7 == 0 { put(&slow, first) }
