@@ -554,8 +554,8 @@ A module can put into a struct of another module what ends with a part of that s
 file wrong that does not name it. Each file has what it learned of the types of others beside its verdict, and a
 verdict holds only among the same ones.
 
-A file with something wrong is never cached, and one whose blocks read the counter of the processor is checked each time, as
-are cases. `--cache-report` names the files that have to be checked. `--cache-verify` checks all of them, and ends with 1 where the
+A file with something wrong is never cached, and one whose blocks read the counter of the processor, or meet an
+[instruction that it lacks](../../spec/lang.md#documentation), is checked each time, as are cases. `--cache-report` names the files that have to be checked. `--cache-verify` checks all of them, and ends with 1 where the
 cache says something else.
 
 With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. There a block that
