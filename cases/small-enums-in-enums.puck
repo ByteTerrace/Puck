@@ -1,0 +1,37 @@
+/// An enum of less than a word that another enum holds lies behind the tag of that one, within the same word.
+module Small
+enum Lamp { off on(u8) }
+struct Room { size: u8 lamp: Lamp is_open: bool number: u16 }
+enum Place { nowhere lamp(Lamp) room(Room) }
+
+fn of_lamp(lamp: Lamp) -> u32 {
+  match lamp {
+    off { return 300 }
+    on(light) { return light }
+  }
+}
+
+fn of_place(place: Place) -> u32 {
+  match place {
+    nowhere { return 1000 }
+    lamp(one) { return of_lamp(lamp = one) }
+    room(one) { return wrap(of_lamp(lamp = one.lamp) * 1000 + one.number) }
+  }
+}
+
+// The lamp goes from the word of one enum into that of another.
+fn moved(place: Place) -> Place {
+  match place {
+    nowhere { return .nowhere }
+    lamp(one) { return .room(Room(size = 1, lamp = one, is_open = true, number = 7)) }
+    room(one) { return .lamp(one.lamp) }
+  }
+}
+
+example {
+  let lit = Place.lamp(.on(6))
+  let room = Place.room(Room(size = 9, lamp = .on(8), is_open = true, number = 777))
+  of_place(place = lit) == 6 and of_place(place = .lamp(.off)) == 300 and of_place(place = room) == 8777
+  of_place(place = moved(place = lit)) == 6007 and of_place(place = moved(place = room)) == 8
+  of_place(place = moved(place = .lamp(.off))) == 300007
+}
