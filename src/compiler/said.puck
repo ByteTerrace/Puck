@@ -779,7 +779,7 @@ const rules: [[u8]; Code] = [
   draws: A `workload` block that rejects more than half its draws represents too few calls to estimate timing.
   end: A call of a `workload` block that ends with a fault, or takes more than ten million steps, says nothing of the time that one takes which ends well.
   """,
-  X011 = "An `identity` tests the preceding function, and `=>` requires a proven simplification.",
+  X011 = "An `identity` tests the preceding function, and `=>` requires a proven simplification that costs no more.",
   X012 = """
   module: Only the module `OperatorRules` of the library declares `rules`. A program says what a function gives in an `identity`.
   line: A rule is `left => right when condition`. The left side has all names, both sides are of one type, and behind `when` stand constants and what is known of a value.
