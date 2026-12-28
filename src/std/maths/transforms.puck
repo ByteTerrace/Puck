@@ -60,7 +60,8 @@ export fn direction_to_local(p: Transform, d: unit64x3) -> unit64x3 {
   return Transform(position = p.position, rotation = Rotations.inverse(q = p.rotation)).direction_to_parent(d)
 }
 
-// A direction rotates as a point does, whatever the position of the frame, and comes back.
+// Translation has no effect on a direction. Check the rotation against a scaled vector and the round trip within
+// tolerance.
 property(axis: fixed64x3, turns: unit64, at: fixed64x3, way: fixed64x3) {
   let q = Rotations.from_axis_angle(axis = axis, turns = turns) else { return Vectors.magnitude(v = axis) == 0 }
   let d = Vectors.unit(v = way) else { return Vectors.magnitude(v = way) == 0 }
@@ -86,7 +87,8 @@ export fn compose(a: Transform, b: Transform) -> Transform {
   )
 }
 
-// The composed frame maps a point as the child and then the parent do, and its inverse maps it back.
+// Compare composition with applying the child then the parent. Check both paths and the inverse within rounding
+// tolerance.
 property(
   p: fixed64x3,
   s: unit64,
@@ -122,12 +124,12 @@ export fn inverse(p: Transform) -> Transform {
 /// Interpolates from [a] to [b] by [t] in `0..=1`, moving the origin along a straight line. The rotation follows the
 /// shorter arc about one axis. At a half turn, the sign of [b]'s quaternion selects the direction. Linear interpolation
 /// followed by normalization varies the angular speed, but for a quarter turn the angle stays within one degree of
-/// constant-speed interpolation. If the blend has zero length, the result is [a]. When the quaternion dot product is
-/// negative, the blend uses the negative of [b]'s quaternion. At [t] = 1 the result can therefore represent [b]'s
-/// rotation with different components.
+/// constant-speed interpolation. When the quaternion dot product is negative, the blend uses the negative of [b]'s
+/// quaternion. At [t] = 1 the result can therefore represent [b]'s rotation with different components.
 export fn mix(a: Transform, b: Transform, t: unit64 in 0..=1) -> Transform {
   let end: unit64x4 = if sum(a.rotation * b.rotation) < 0 then -b.rotation else b.rotation
-  // Unit quaternions whose dot product is not negative have a mix of length at least sqrt(1/2), so it is never zero.
+  // After the sign choice, the cross term is nonnegative. For unit inputs the exact squared length is at least (1 − t)²
+  // + t² >= 1/2, safely above zero even after rounding. The fallback guards against invalid inputs.
   let turn = Vectors.unit(v = a.rotation * (1 - t) + end * t) else { return a }
   return Transform(position = a.position * (1 - t) + b.position * t, rotation = turn)
 }
@@ -150,10 +152,10 @@ property(
   let end = b.point_to_parent(v)
   Vectors.distance(a = a.mix(b = b, t = 0).point_to_parent(v), b = from) < 0.0001
   Vectors.distance(a = a.mix(b = b, t = 1).point_to_parent(v), b = end) < 0.0001
-  // The way back passes through the same frames.
+  // Swapping endpoints and replacing t by 1 − t gives the same frame within tolerance.
   let there = a.mix(b = b, t = t)
   Vectors.distance(a = there.point_to_parent(v), b = b.mix(b = a, t = 1 - t).point_to_parent(v)) < 0.001
-  // Half of the turn, applied twice, is the whole turn, and it is a quarter turn at most.
+  // The rotation to the midpoint spans at most a quarter turn. Applying it twice gives the full rotation.
   let half = Rotations.compose(a = Rotations.inverse(q = one), b = a.mix(b = b, t = 0.5).rotation)
   let turned = Rotations.rotate_vector(q = half, v = Rotations.rotate_vector(q = half, v = from - at))
   Vectors.distance(a = turned, b = end - to) < 0.001

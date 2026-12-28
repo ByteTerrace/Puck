@@ -9,28 +9,28 @@
 /// step at one tick per second.
 module Rates
 
-/// An accumulator for one number.
+/// Distributes a scalar change per second over ticks, carrying the remainder forward.
 export struct Rate {
   /// Change to apply this tick.
   step: fixed64 = 0
   /// The remainder for the next tick, smaller in magnitude than the tick rate.
   remainder: i64 in -greatest(u32)..=greatest(u32) = 0
 }
-/// An accumulator for a 2D vector.
+/// Converts a 2D velocity in units per second to displacement per tick, carrying a remainder for each axis.
 export struct Rate2 {
   /// Displacement to apply this tick.
   step: fixed64x2 = (0, 0)
   /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
   rest: i64x2 in -greatest(u32)..=greatest(u32) = (0, 0)
 }
-/// An accumulator for a 3D vector.
+/// Converts a 3D velocity in units per second to displacement per tick, carrying a remainder for each axis.
 export struct Rate3 {
   /// Displacement to apply this tick.
   step: fixed64x3 = (0, 0, 0)
   /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
   rest: i64x3 in -greatest(u32)..=greatest(u32) = (0, 0, 0)
 }
-/// An accumulator for an angle in turns.
+/// Distributes a rotation in turns per second over ticks, carrying the remainder forward.
 export struct AngularRate {
   /// Rotation to apply this tick, in turns.
   step: unit64 = 0
@@ -55,7 +55,7 @@ export fn step(rate: Rate, per_second: fixed64, hz: u32 in 1..) -> Rate {
 }
 
 property(per_second: fixed64, hz: u32 in 1..) {
-  // The step and the remainder together lose nothing.
+  // The first step times the tick rate plus the remainder recovers the exact raw input.
   let a = step(rate = Rate(), per_second = per_second, hz = hz)
   raw(a.step) * hz + a.remainder == raw(per_second)
 }
@@ -105,7 +105,7 @@ export fn step_angle(rate: AngularRate, per_second: unit64, hz: u32 in 1..) -> A
 }
 
 example {
-  // One turn per day at 60 ticks per second: the day stands for the second, so its ticks are the tick rate.
+  // For one turn per day at 60 ticks per second, use a day as the time unit and pass the number of ticks per day.
   let a = AngularRate().step_angle(per_second = 1, hz = 24 * 60 * 60 * 60)
   raw(a.step) == 889599926394 and a.rest == 891904
 }

@@ -10,8 +10,9 @@
 /// that part. Above the Huber cutoff, the weight is the cutoff divided by the absolute relative error, rounded down in
 /// steps of 2^-32.
 ///
-/// If two nonzero columns are proportional, the totals cannot distinguish their costs. In that case [Fit.apart] is
-/// usually near zero and the initial estimates help determine the split.
+/// If two nonzero columns are proportional, the totals cannot distinguish their costs. For example, if the second
+/// quantity is always twice the first, the rows determine only the first cost plus twice the second. The initial
+/// estimates help split that sum. See [Fit.apart].
 ///
 /// Integer arithmetic makes the results reproducible bit for bit across machines.
 module Fits
@@ -40,7 +41,7 @@ export struct Fit {
   rows: u32
 }
 
-/// Suggested cutoff for [Fit.apart]. Below it, individual cost estimates may be unreliable.
+/// Below this threshold for [Fit.apart], the rows may give too little information to distinguish individual costs.
 export const least_apart: unit64 = 0.0001
 
 // For each retained row, store [most_parts] ratios of quantity to total and one weight.
@@ -54,7 +55,7 @@ const whole_part: i256 = 1 << many
 // The fractional bits of a `fixed64` and of a `unit64`.
 const fixed_bits: u32 = 16
 const unit_bits: u32 = 62
-// The most rows. It keeps the sums of their products within 256 bits.
+// The row limit keeps sums of products within 256 bits.
 const most_rows: u32 = 1 << 20
 // Cap the inverse diagonal before taking its unsigned 128-bit square root.
 const most_inverse: i128 = 1 << 126
@@ -75,7 +76,8 @@ const settled: i64 = 4
 /// Fits [each] unit costs to [wholes] and writes the estimates and diagnostics to [to]. Store [parts] in row order,
 /// with one quantity per cost. For two costs, a row `(3, 2)` with total 16 asks for `3 * costs[0] + 2 * costs[1]` close
 /// to 16. Supply one initial estimate per column in [before]. These estimates have a small influence even when the data
-/// separate the costs well.
+/// separate the costs well. If a part is absent from every retained row, its cost is approximately its initial estimate
+/// divided by `1 + 2^-20`, subject to rounding.
 ///
 /// Rows with nonpositive totals are skipped without shifting subsequent rows. Quantity-to-total ratios truncate toward
 /// zero in steps of 2^-32 and clamp to ±65536. The final conversion of costs and margins rounds to the nearest
@@ -129,7 +131,8 @@ export fn fit(parts: [fixed64], wholes: [fixed64], each: u32, before: [fixed64],
     Sorts.sort(items = &sorted, room = &room)
     let middle = sorted[length(sorted) / 2] else 0
     to.middle = unit_from_raw(i64(min(i128(max(middle, 0)) << (unit_bits - few), 1 << unit_bits)))
-    // Keep the scale nonincreasing so later rounds cannot relax the outlier cutoff by increasing the scale.
+    // Prevent the cutoff from oscillating as rows gain or lose weight. The spread can decrease only finitely often, but
+    // weights can still change at a fixed spread, so [most_rounds] bounds the work.
     spread = min(spread, max(times(middle, spread_of_middle), settled))
     let limit = times(spread, threshold)
     var moved: i64 = 0
@@ -205,7 +208,8 @@ positional fn sum_up(used: &Kept, n: u32 in 0..=most_parts, before: [fixed64], s
     }
     let was = raw(before[j] else 0)
     if own <= 0 {
-      // With no weighted observations, use the prior as the right-hand side. The diagonal penalty still applies.
+      // A column with zero weighted norm has no cross terms. With unit scale its equation is (1 + 2^-20) × cost =
+      // prior.
       s.roots[j] = 1 << root_bits
       s.right[j] = i256(was) << (many - fixed_bits)
       continue
@@ -268,7 +272,7 @@ positional fn solve(s: &Sums, n: u32 in 0..=most_parts, right: [i256], to: &[i25
 
 // ---- Trials
 
-// How many rows a trial has, each of four parts.
+// Each trial uses this many rows of four parts.
 const rows_drawn = 200
 
 struct Asked {
@@ -283,7 +287,7 @@ positional fn draw(a: &Asked, seed: u64, per_cent: i64 in 0..=20) {
     let wrong = i64(SplitMix64.at(seed = seed, index = 4 * k + 1) % 4) * work
     let fills = if k % 5 == 0 then i64(SplitMix64.at(seed = seed, index = 4 * k + 2) % 5) else 0
     let beside = i64(SplitMix64.at(seed = seed, index = 4 * k + 3) % 201) - 100
-    // In steps of a hundredth of a cycle, where a guess is wrong once in 200 cycles or so.
+    // In hundredths of a cycle, each misprediction costs 3,300. The model draws zero to three per 200 cycles of work.
     let clock = 100 * work + 33 * wrong / 2 + 1200 * fills + work * beside * per_cent / 100
     a.parts[4 * k + 0] = fixed64(100 * work + 18 * wrong / 2) / 100
     a.parts[4 * k + 1] = fixed64(wrong) / 200
@@ -300,13 +304,13 @@ example {
   a.arena.over(stack([u8; 200000]))
   a.more.open(&a.arena.source)
   let model = stack([fixed64(1), 0, 0, 0])
-  // Where nothing lies beside the clock the costs come out as they are, whatever a few rows say.
+  // Without noise, the fit recovers the missing 33 − 18 = 15 cycles and the 12-cycle fill cost despite the outliers.
   draw(&a, 7, 0)
   fit(parts = a.parts, wholes = a.wholes, each = 4, before = model, more = &a.more, to = &a.found)
   is_near(a.found.costs[0], 1, 0.001) and is_near(a.found.costs[1], 15, 0.01) and is_near(a.found.costs[2], 12, 0.01)
   is_near(a.found.costs[3], 0, 0.02) and a.found.middle < 0.0001 and a.found.rows == 200
   a.found.apart > 0.01
-  // With a tenth of the clock beside it they come near, and as near as [Fit.off] says.
+  // With up to 10% noise, the misprediction correction falls within twice the margin in [Fit.off].
   draw(&a, 8, 10)
   fit(parts = a.parts, wholes = a.wholes, each = 4, before = model, more = &a.more, to = &a.found)
   is_near(a.found.costs[1], 15, 2 * a.found.off[1]) and a.found.off[1] < 4 and a.found.off[1] > 0.5

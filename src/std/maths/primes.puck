@@ -19,10 +19,11 @@ export const greatest_prime: u64 = {
   prime
 }
 
-// Trial division checks 16-bit inputs. Every composite in that range has a prime divisor below 2^8.
+// The identity compares [is_prime] with [by_trial] on 16-bit inputs. Every composite in that range has a prime divisor
+// below 2^8.
 const tried_bits = 16
 
-// Returns odd prime [index], from 3 on, by trial division. It makes the table that the functions below begin with.
+// Build the table by trial division, numbering odd primes from zero so index 0 gives 3.
 fn odd_prime(index: u32 in 0..=many) -> u64 {
   var left = index
   for i in 1..=u32(1 << 8) {
@@ -110,12 +111,12 @@ example {
   not is_prime(n = first_left * first_left)
   // Smallest composite strong pseudoprime to bases 2, 3, 5, and 7.
   not is_prime(n = 3215031751)
-  // The least composite that passes for the first three bases, 48781 * 97561.
+  // The smallest composite that passes bases 2, 7 and 61 is 48781 × 97561.
   not is_prime(n = three_suffice)
   is_prime(n = greatest_prime)
 }
 
-// Trial division, to test [is_prime] against.
+// Independent trial-division reference for [is_prime].
 fn by_trial(n: u32 in 0..1 << tried_bits) -> bool {
   for d in 2..1 << (tried_bits / 2) {
     if u32(d * d) > n { break }
@@ -124,7 +125,7 @@ fn by_trial(n: u32 in 0..1 << tried_bits) -> bool {
   return n > 1
 }
 
-// The largest gap between two primes in a row below 2^64, and the prime where it begins (Nyman, 2014).
+// Largest gap between consecutive primes below 2^64 and the prime that begins it (Nyman, 2014).
 const widest: u32 = 1550
 const widest_start: u64 = 18361375334787046697
 
@@ -224,7 +225,8 @@ export fn root_fraction(rank: u32 in 0..ranks, cube: bool) -> u64 {
   return wrap(root)
 }
 
-// The first and last constant of SHA-512, and the first starting word of SHA-384 (FIPS 180-4, 4.2.3 and 5.3.4).
+// Check the first and last SHA-512 round constants and the first SHA-384 initial word (FIPS 180-4, sections 4.2.3 and
+// 5.3.4).
 example {
   root_fraction(rank = 0, cube = true) == 0x428A2F98D728AE22
   root_fraction(rank = 79, cube = true) == 0x6C44198C4A475817
@@ -311,7 +313,7 @@ example {
   far == 65537 or far == 4294901753
 }
 
-// Whether [d] is a divisor above 1 of [n], and [n] itself only if that is prime.
+// Check that [d] divides [n], exceeds one and equals [n] exactly when [n] is prime.
 fn splits(n: u64, d: u64) -> bool { return d > 1 and n % d == 0 and (d == n) == is_prime(n = n) }
 
 // How many differences share one GCD, and with how many polynomials x^2 + c to try before [lehman]. Both are choices.

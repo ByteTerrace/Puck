@@ -25,8 +25,9 @@ property(turns: unit64) {
   all(abs(compose(a = h, b = inverse(h = h)) - (1, 0)) <= tolerance)
 }
 
-/// Adds the angles of unit headings [a] and [b] by complex multiplication, in either order. The result is not
-/// renormalized, so repeated composition can accumulate rounding error.
+/// Returns the heading whose angle is the sum of the angles of [a] and [b]. Complex multiplication combines the two
+/// unit headings in either order. Repeated composition can accumulate rounding error because the result is not
+/// renormalized.
 export fn compose(a: Tx2, b: Tx2) -> Tx2 where T in unit64, float32 {
   return (a.x * b.x - a.y * b.y, a.x * b.y + a.y * b.x)
 }
@@ -41,7 +42,7 @@ export fn rotate_vector(h: unit(T)x2, v: Tx2) -> Tx2 where T in fixed64, float32
   return (h.x * v.x - h.y * v.y, h.y * v.x + h.x * v.y)
 }
 
-// Two halves of an odd number of steps are that number again only if nothing is rounded before the sum.
+// For an odd raw value, rounding the two halves separately loses the low bit. The sum must recover [x] exactly.
 identity(x: T) { rotate_vector(h = (0.5, 0.5), v = (x, x)) == (0, x) }
 
 property(turns: unit64, v: fixed64x2 in -1000000000..=1000000000) {

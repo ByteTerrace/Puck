@@ -11,8 +11,8 @@ import Vectors
 // Squared-length tolerance for the composition and direction tests.
 const tolerance: unit64 = 0.000000000000001
 
-// The range of a lane for which [compose] is proved. A product of two rotations leaves -1..=1 only by the rounding of
-// both and its own. This is the greatest multiple of 1/8 for which the Newton step cannot leave a `unit64`.
+// Rounding the two inputs and their Hamilton product can push a component just outside −1..=1. This is the largest
+// multiple of 1/8 for which the checker can prove that the Newton step in [compose] fits in `unit64`.
 const widest: unit64 = 1.125
 
 // No caller passes zero, so there is no fallback.
@@ -32,7 +32,7 @@ example {
 
 /// Returns a right-handed shader rotation of [turns] turns about [axis], or `none` for zero squared axis length.
 export fn from_axis_angle(axis: float32x3, turns: float32) -> float32x4? {
-  // Separate overload: an extra normalization step is smaller than `float32` rounding.
+  // The shader overload omits the extra normalization step because its correction is smaller than `float32` rounding.
   let d = Vectors.unit(v = axis) else { return none }
   let sc = Angles.sincos_half(turns = turns)
   return (d * sc.x, sc.y)
@@ -63,14 +63,14 @@ export fn compose(a: unit64x4, b: unit64x4) -> unit64x4 {
   return q * (1.5 - sum(q * q) * 0.5)
 }
 
-// The composition rotates as [compose]'s first rotation and then its second do.
+// Compare the composed rotation with applying the first rotation and then the second, allowing for rounding.
 property(p: fixed64x3, s: unit64, q: fixed64x3, t: unit64, v: fixed64x3 in -1000..=1000) {
   let a = from_axis_angle(axis = p, turns = s) else { return Vectors.magnitude(v = p) == 0 }
   let b = from_axis_angle(axis = q, turns = t) else { return Vectors.magnitude(v = q) == 0 }
   let c = compose(a = a, b = b)
   abs(sum(c * c) - 1) < tolerance
   Vectors.distance(a = rotate_vector(q = c, v = v), b = rotate_vector(q = b, v = rotate_vector(q = a, v = v))) < 0.0001
-  // An input whose length is slightly off still gives a unit result.
+  // One Newton step reduces a relative length error of 10^-6 to a squared-length error below 10^-9.
   let again = compose(a = a * 0.999999, b = b)
   abs(sum(again * again) - 1) < 0.000000001
 }
@@ -83,7 +83,7 @@ example {
 
 /// Composes shader rotations [a] then [b], returning identity if the product's squared length is zero.
 export fn compose(a: float32x4, b: float32x4) -> float32x4 {
-  // Separate overload: `float32` has no proved range, which a single Newton step requires.
+  // The shader overload normalizes directly because `float32` lacks the range proof needed for a single Newton step.
   let q = (
     Vectors.dot(a = b, b = (a.w, a.z, -a.y, a.x)),
     Vectors.dot(a = b, b = (-a.z, a.w, a.x, a.y)),
@@ -113,7 +113,7 @@ property(axis: fixed64x3, turns: unit64, v: fixed64x3 in -1000000000..=100000000
 }
 
 identity(v: fixed64x3) {
-  // A third of a turn about (1, 1, 1) moves each lane on by one and leaves nothing to round.
+  // A third of a turn about (1, 1, 1) cyclically permutes the components without rounding.
   rotate_vector(q = (0.5, 0.5, 0.5, 0.5), v = v) == (v.z, v.x, v.y)
 }
 
@@ -124,7 +124,8 @@ example {
 
 /// Rotates [v] by unit quaternion [q], for shaders.
 export fn rotate_vector(q: float32x4, v: float32x3) -> float32x3 {
-  // Separate overload: expanding for single rounding adds extra operations without helping `float32` accuracy.
+  // The shader overload keeps the intermediate vector. Expanding the expression for a single rounding adds operations
+  // without improving `float32` accuracy.
   let axis = (q.x, q.y, q.z)
   return v + 2 * Vectors.cross3(a = axis, b = Vectors.cross3(a = axis, b = v) + v * q.w)
 }
@@ -180,7 +181,7 @@ property(a: fixed64x3, b: fixed64x3) {
 
 /// Returns the shortest shader rotation from [a] toward [b], or `none` if either squared length is zero.
 export fn from_to(a: float32x3, b: float32x3) -> float32x4? {
-  // Using the fixed-point algorithm in a shader took over 50% more code.
+  // This shader overload has its own implementation because the fixed-point algorithm took over 50% more shader code.
   let u = Vectors.unit(v = a) else { return none }
   let v = Vectors.unit(v = b) else { return none }
   let sum = u + v

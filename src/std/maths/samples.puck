@@ -87,9 +87,9 @@ example {
   let ramp = stack([i64; 32])
   for i in 0..32 { ramp[i] = 10 * i }
   let all = interval(sorted = ramp, seed = 1, work = &work)
-  // The middle of the numbers lies in it, and their ends do not.
+  // The interval contains the sample median but excludes both extremes.
   all.low > 0 and all.low <= middle(sorted = ramp) and all.high >= middle(sorted = ramp) and all.high < 310
-  // The same draws give the same, and too little room gives the ends.
+  // Reusing the seed reproduces the interval. Short workspace gives the full sample range.
   interval(sorted = ramp, seed = 1, work = &work) == all
   interval(sorted = ramp, seed = 1, work = &work[0..8]) == Interval(low = 0, high = 310)
   let same = stack([i64; 16])
@@ -104,8 +104,8 @@ const part_bits: u32 = 2 * unit_bits
 
 /// Estimates the two-sided p-value for Student's two-sample t-test with equal variances and equal sample sizes. Under
 /// the equal-means hypothesis, this is the probability of a t statistic at least as extreme in either direction
-/// (Student, The Probable Error of a Mean, 1908). Use independent samples [a] and [b] from normal populations. For
-/// multiple comparisons see [certain].
+/// (Student, The Probable Error of a Mean, 1908). Use independent samples [a] and [b] from normal populations. When you
+/// compare many pairs, some p-values can be small by chance alone. Use [certain] to control the false discovery rate.
 ///
 /// Unequal lengths, fewer than two or more than 2^20 observations per sample, or equal means give 1. Different constant
 /// samples give 0. Time is linear in the sample size. The result uses steps of 2^-62. The reference examples with 2 to
@@ -138,8 +138,8 @@ export fn chance(a: [i64], b: [i64]) -> unit64 in 0..=1 {
   }
   // The largest possible sum grows as √n and exceeds 1,000 at the limit. The sum and the square root each have
   // 62 fractional bits. Their product represents an area at most 1, but bounding the factors independently
-  // would require more than 128 bits. Multiply in 256 bits and clamp only the area. Capping the sum at 4
-  // would underestimate the central area and inflate the tail probability.
+  // would require more than 128 bits. Multiply in 256 bits to retain the full sum. Any underestimate of the central
+  // area inflates the tail probability, so clamp only the final area.
   let area = u128(min((u256(middle) * u256(min(root, always))) >> unit_bits, u256(always)))
   return unit_from_raw(i64(sat(always - area)))
 }
@@ -169,19 +169,19 @@ example {
   is_near(chance(a = stack([1i64, 2, 3]), b = stack([4i64, 5, 6])), 98282597423229468)
   is_near(chance(a = stack([100i64, 103, 99, 101]), b = stack([90i64, 97, 94, 95])), 34107014667586344)
   is_near(chance(a = stack([0i64, 1, 2, 3, 4, 5, 6, 7]), b = stack([4i64, 5, 6, 7, 8, 9, 10, 11])), 25967203932886654)
-  // Numbers at the ends of the type, which leave no room for chance.
+  // Tightly clustered samples at opposite ends of the type give a tail probability near zero.
   let high = greatest(i64)
   let low = least(i64)
   is_near(chance(a = stack([high, high - 2, high - 1]), b = stack([low, low + 3, low + 1])), 0)
-  // Two rows that do not spread at all, and rows of which nothing can be said.
+  // Constant samples, a single observation per sample and unequal sample sizes.
   chance(a = stack([7i64, 7]), b = stack([9i64, 9])) == 0
   chance(a = stack([7i64, 7]), b = stack([7i64, 7])) == 1
   chance(a = stack([7i64]), b = stack([9i64])) == 1
   chance(a = stack([7i64, 8]), b = stack([9i64, 9, 9])) == 1
 }
 
-// The series can exceed 4 starting at n = 14. Here both samples have deviations of ±4 and their means differ by 1,
-// so the between-sample fraction is 1/(4 × 16 + 1) = 1/65. The sum already reaches 4.04 at n = 16.
+// Both samples have deviations of ±4 and their means differ by 1, so the between-sample fraction is 1/(4 × 16 + 1) =
+// 1/65. At n = 16 the sum is about 4.04 before multiplication by √(1/65).
 // The reference probabilities were computed with 60 digits of precision.
 positional fn is_about(found: unit64, wanted: i64) -> bool {
   let far = i128(raw(found)) - wanted
@@ -201,7 +201,7 @@ example {
 }
 
 // Swapping samples leaves the result unchanged. Reordering and a common change of scale and origin
-// should preserve it within the rounding tolerance.
+// preserve it within the rounding tolerance.
 property(seed: u64, n: u32 in 2..=8, by: i64 in 1..=1000, from: i64 in -1000000..=1000000) {
   let a = stack([i64; 8])
   let b = stack([i64; 8])
@@ -235,7 +235,8 @@ export fn certain(chances: [unit64], share: unit64 in 0..=1) -> u64 in 0..=lengt
 
 example {
   let few: [unit64] = stack([0.001, 0.011, 0.02, 0.035, 0.6])
-  // The second is over 0.01 for one of five, and counts since it is under 0.02 for two of them, and so on.
+  // At 5%, the second value exceeds the first cutoff (0.01) but meets its own (0.02). The fourth meets 0.04 and the
+  // fifth exceeds 0.05, so the first four qualify.
   certain(chances = few, share = 0.05) == 4
   certain(chances = few, share = 0.01) == 1
   certain(chances = few[1..], share = 0.03) == 0
@@ -243,8 +244,8 @@ example {
 }
 
 // Welch's t (The Generalization of "Student's" Problem When Several Different Population Variances Are Involved,
-// Biometrika 34, 1947) is worked out exactly, in whole numbers. A row is kept as its count n, the sum S of its values and
-// the sum Q of their squares. With the mean S / n and the variance (n Q - S^2) / (n (n - 1)) of each row,
+// Biometrika 34, 1947) has an exact integer ratio for its square. For each sample, store the count n, sum S and sum of
+// squares Q. Substituting the mean S / n and variance (n Q − S²) / (n (n − 1)) gives
 //
 //     t^2 = (Sa nb - Sb na)^2 (na - 1) (nb - 1) / ((na Qa - Sa^2) nb^2 (nb - 1) + (nb Qb - Sb^2) na^2 (na - 1))
 //
@@ -288,9 +289,9 @@ export fn together(a: Totals, b: Totals) -> Totals? {
   )
 }
 
-/// The thresholds that [Difference.over] counts, of |t| in hundredths. They are those of dudect (Reparaz, Balasch and
-/// Verbauwhede, "Dude, is my code constant time?", 2017): the paper takes |t| > 4.5 for evidence of a difference, and
-/// its program says "probably not constant time" above 10 and "definitely not" above 500.
+/// Thresholds in hundredths of the absolute t statistic, counted by [Difference.over]. They come from dudect (Reparaz,
+/// Balasch and Verbauwhede, "Dude, is my code constant time?", 2017): the paper takes |t| > 4.5 for evidence of a
+/// difference, and its program says "probably not constant time" above 10 and "definitely not" above 500.
 export const bars: [u64; 3] = [450, 1000, 50000]
 
 /// Upper limit on [Difference.hundredths]. A value at this limit may represent a larger or infinite magnitude.
@@ -338,8 +339,8 @@ export fn difference(a: Totals, b: Totals) -> Difference {
   return Difference(hundredths = hundredths, is_less = is_less, over = over, apart = apart, mean = mean)
 }
 
-// 1, 2, 3 against 4, 5, 6: means of 2 and 5 and variances of 1, so t is -3 / sqrt(2 / 3) = -3.674. Then a row
-// against itself, two that are far apart, and two that have one value each.
+// The samples (1, 2, 3) and (4, 5, 6) have means 2 and 5 and variances 1, so t = −3 / √(2 / 3) ≈ −3.674. Also compare a
+// sample with itself, widely separated means and constant samples.
 example {
   let low = stack(Totals)
   let high = stack(Totals)

@@ -252,7 +252,7 @@ export positional fn chosen(c: &Circuit, by: u32, a: Spans.Span, b: Spans.Span) 
   return since(&c, from)
 }
 
-/// Adds [a], [b] and the single input bit [carry], discarding overflow beyond the width of [a].
+/// Adds [a], [b] and the carry bit [carry], discarding overflow beyond the width of [a].
 export positional fn sum(c: &Circuit, a: Spans.Span, b: Spans.Span, carry: u32) -> Spans.Span {
   let from = c.bits.count
   var more = carry
@@ -367,8 +367,10 @@ positional fn row(c: &Circuit, a: Spans.Span, by: u32, k: u32, count: u32) -> Sp
   return since(&c, from)
 }
 
-/// Returns the low [count] bits of the unsigned product of [a] and [b]. Put a known multiplier in [b] to skip zero bits
-/// and combine runs of ones. Two unknown n-bit words can require quadratic work.
+/// Returns the low [count] bits of the product of [a] and [b]. At the operands' width these bits are the same for
+/// unsigned and two's complement multiplication. For a wider result, operands extend with zeros. Use [wide] first for
+/// sign extension. Put a known multiplier in [b] to skip zero bits and combine runs of ones. Two unknown n-bit words
+/// can require quadratic work.
 export positional fn product(c: &Circuit, a: Spans.Span, b: Spans.Span, count: u32) -> Spans.Span {
   var all = number(&c, 0, count)
   let end = min(b.count, count)
@@ -487,11 +489,11 @@ example {
   begin(&c, 10000)
   let a = inputs(&c, 8)
   let b = inputs(&c, 8)
-  // What is the same by its form needs no proof.
+  // XOR cancellation and self-subtraction simplify without a solver. Equality of independent inputs remains symbolic.
   same(&c, paired(&c, .differ, paired(&c, .differ, a, b), b), a) == yes
   same(&c, difference(&c, a, a), number(&c, 0, 8)) == yes
   same(&c, a, b) > yes
-  // Numbers come out as numbers.
+  // Arithmetic on constants produces values that [known] can read directly.
   let x = number(&c, 201, 8)
   let y = number(&c, 13, 8)
   known(&c, sum(&c, x, y, no)) == 214 and known(&c, difference(&c, y, x)) == 68
@@ -507,7 +509,7 @@ example {
   known(&c, a) == none and not c.is_full and not c.room.short
 }
 
-// A word whose bits are those of [word] where [known] is clear, and of [value] where it is set.
+// Replace the bits of [word] selected by [known] with the corresponding bits of [value].
 positional fn mixed(c: &Circuit, word: Spans.Span, value: u16, known: u16) -> Spans.Span {
   let kept = paired(&c, .both, word, number(&c, u256(~known), 16))
   return paired(&c, .either, kept, number(&c, value & known, 16))
@@ -557,7 +559,8 @@ property(x: u16, y: u16, known_x: u16, known_y: u16) {
   number_in(&c, gates.used(), squared) == u256(wrap(first * second))
 }
 
-// Known bits should settle these cases without allocating gates.
+// Known bits settle the first tests without new gates. Division and multiplication reuse gates built for equivalent
+// expressions.
 example {
   let c = stack(Circuit)
   let arena = stack(Arenas.Arena)
@@ -567,17 +570,17 @@ example {
   let a = inputs(&c, 8)
   let b = inputs(&c, 8)
   let none = c.gates.count
-  // A bit above that is known to differ says which is less.
+  // The high bits decide the comparison. Treating them as sign bits reverses the order.
   less(&c, joined(&c, a, number(&c, 0, 1)), joined(&c, b, number(&c, 1, 1)), false) == yes
   less(&c, joined(&c, a, number(&c, 0, 1)), joined(&c, b, number(&c, 1, 1)), true) == no
   same(&c, joined(&c, a, number(&c, 0, 1)), joined(&c, b, number(&c, 1, 1))) == no
   same(&c, a, opposite(&c, a)) == no
   any_of(&c, joined(&c, a, number(&c, 1, 1))) == yes
-  // The highest bit that is known to be set is where the count ends.
+  // A one in the first position examined rules out any leading or trailing zeros at that end.
   known(&c, zeros(&c, joined(&c, a, number(&c, 1, 1)), false, 8)) == 0
   known(&c, zeros(&c, joined(&c, number(&c, 1, 1), a), true, 8)) == 0
   c.gates.count == none
-  // A divisor that fits once at most asks once whether it does.
+  // An eight-bit dividend is at most 255, so division by 200 needs only one comparison and conditional subtraction.
   let wide_a = wide(&c, a, 9, false)
   let by = number(&c, 200, 9)
   let left = chosen(&c, less(&c, wide_a, by, false) ^ 1, difference(&c, wide_a, by), wide_a)
@@ -585,7 +588,7 @@ example {
   let parts = divided(&c, a, number(&c, 200, 8))
   c.gates.count == one_step and same(&c, part(parts.left, 0, 8), part(left, 0, 8)) == yes
   known(&c, part(parts.quotient, 1, 7)) == 0 and not c.is_full and not c.room.short
-  // A number of set bits alone is taken as one above them less one.
+  // The five low ones in 31 give `31 * a = (a << 5) - a` modulo 256.
   let taken = difference(&c, joined(&c, number(&c, 0, 5), part(a, 0, 3)), a)
   let two_sums = c.gates.count
   same(&c, product(&c, a, number(&c, 31, 8), 8), taken) == yes and c.gates.count == two_sums

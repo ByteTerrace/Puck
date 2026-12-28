@@ -8,8 +8,8 @@
 /// Fröhlich, 2015).
 ///
 /// Each learned clause comes with ordered hints identifying the clauses that imply it, following LRAT (Cruz-Filipe and
-/// others, 2017). [holds] checks this evidence independently, without searching or relying on the solver's internal
-/// state.
+/// others, 2017). Given the original clauses, only the proof checker [holds] needs to be trusted. It checks the hints
+/// without searching or relying on the internal state of [solve].
 module Solver
 import Arenas
 import Lists
@@ -27,7 +27,8 @@ export struct Clauses {
   all: Lists.List(Spans.Span)
   /// Encoded literals referenced by the clause spans.
   bits: Lists.List(u32)
-  /// Variable array size, normally one more than the largest variable number. Index zero is unused.
+  /// Number of variable slots, including unused slot zero. For each variable k, [add] sets this to the larger of the
+  /// current count and k + 1.
   count: u32
   /// Work counted by the most recent [solve], which can exceed its budget.
   steps: u64
@@ -53,14 +54,15 @@ export enum Answer: u8 {
   found = 2    /// The returned assignment satisfies every clause.
 }
 
-// ---- The check of a proof
+// ---- Proof checking
 
 /// Checks whether [proof] establishes that no assignment satisfies [c]. Each record gives a literal count, those
 /// literals, a hint count and those clause indices. Number clauses from zero in input order, followed by previously
 /// proved clauses.
 ///
-/// Assuming the new clause false, each hint must force one literal until the last hint yields a contradiction. The last
-/// record must prove the empty clause. For example, if clauses 0 and 1 contain just literal 2 and literal 3
+/// Assume the new clause is false. Each hint before the last must leave exactly one distinct literal whose negation is
+/// unset. Set that literal to true. It may already be true. The last hint must leave none, proving a contradiction. The
+/// final record must prove the empty clause. For example, if clauses 0 and 1 contain just literal 2 and literal 3
 /// respectively, the record `0, 2, 0, 1` proves the empty clause. The first hint forces variable 1 true and the second
 /// contradicts it. Checking uses [Clauses.room]. A failed check can also indicate insufficient memory.
 export positional fn holds(c: &Clauses, proof: [u32]) -> bool {
@@ -150,10 +152,12 @@ positional fn level_of(s: &Search, bit: u32) -> u32 { return s.level[bit >> 1] e
 positional fn reason_of(s: &Search, bit: u32) -> u32 { return s.reason[bit >> 1] else 0 }
 positional fn place_of(s: &Search, bit: u32) -> u32 { return s.place[bit >> 1] else 0 }
 
-/// Searches for an assignment satisfying every clause of [c] with a budget of [most] steps. The budget is checked
-/// between iterations. Propagation, conflict analysis and scans past assigned variables can carry [Clauses.steps]
-/// beyond [most]. The initial scan for empty clauses and conflicting single literals runs even with a zero budget.
-/// Memory use depends on the highest variable number and the clauses learned during the search.
+/// Searches for an assignment satisfying every clause of [c] with a budget of [most] steps. Each watch visit costs one
+/// step, as does each literal scanned for a replacement watch, during conflict resolution or when testing whether to
+/// shorten a clause. Choosing a decision costs one step per assigned variable skipped. The search checks the budget
+/// between iterations, so [Clauses.steps] can exceed [most]. The initial scan for empty clauses and conflicting single
+/// literals runs even with a zero budget. Memory use depends on the highest variable number and the clauses learned
+/// during the search.
 ///
 /// The call clears [found]. On [Answer.found], read it by variable number starting at 1. Pass an empty [proof] list
 /// because the search appends records. Only [Answer.never] gives a complete proof for [holds]. On [Answer.unknown],
@@ -235,7 +239,7 @@ positional fn search(c: &Clauses, s: &Search, most: u64, proof: &Lists.List(u32)
   return .unknown
 }
 
-// The sequence 1 1 2 1 1 2 4 and so on, from 1.
+// The Luby sequence starts with 1, 1, 2, 1, 1, 2, 4 at index 1.
 positional fn luby(nth: u64) -> u64 {
   var at = max(nth, 1)
   for _ in 0..64 {
@@ -446,7 +450,8 @@ positional fn learn(c: &Clauses, s: &Search, wrong: u32, proof: &Lists.List(u32)
   assign(&c, &s, bit ^ 1, k + 1, &proof)
 }
 
-// Remove a literal if its reason follows from the other marked variables and level-zero assignments.
+// Drop a learned literal when its variable's assignment follows from the other marked variables and level-zero
+// assignments. Every other variable in its reason clause must be marked or assigned at level zero.
 positional fn shorten(c: &Clauses, s: &Search, touched: &Lists.List(u32)) {
   var count: u32 = 1
   let bits = s.learned.used()
@@ -500,7 +505,7 @@ positional fn open(a: &Asked, room: &[u8]) {
   a.c.room.open(&a.arena.source)
 }
 
-// Adds [count] clauses of three bits among eight.
+// Draw [count] clauses of three literals over eight variables.
 positional fn add_drawn(c: &Clauses, seed: u64, count: u32) {
   for k in 0..count {
     let draw = SplitMix64.at(seed = seed, index = k)
@@ -510,7 +515,7 @@ positional fn add_drawn(c: &Clauses, seed: u64, count: u32) {
 }
 
 // Compare random clauses with all 256 assignments. Check the proof and reject a truncated proof.
-// Separate examples remove input clauses. Callers test exhausted memory.
+// The examples below also check that removing input clauses invalidates these proofs.
 property(seed: u64, count: u32 in 0..=60) {
   let a = stack(Asked)
   open(&a, &stack([u8; 400000]))
@@ -548,7 +553,8 @@ example {
   not holds(&a.c, a.proof.used())
 }
 
-// Five things do not fit into four places. That takes many conflicts, and too few steps give no answer.
+// The pigeonhole principle rules out placing five objects in four slots without sharing. Resolving the conflicts takes
+// more than the first budget allows.
 example {
   let a = stack(Asked)
   open(&a, &stack([u8; 1000000]))

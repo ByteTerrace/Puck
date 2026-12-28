@@ -9,7 +9,7 @@ const raw_step: fixed64 = from_raw(1)
 /// the sum. For example, `(1, 2, 3)` dotted with `(4, 5, 6)` gives 32.
 export fn dot(a: TxN, b: TxN) -> T where T in fractional, N in 2..=4 { return sum(a * b) }
 
-// Two halves of an odd number of steps are that number again only if nothing is rounded before the sum.
+// For an odd raw value, only rounding after the sum preserves the low bit of [x].
 identity(x: T) { dot(a = (x, x), b = (0.5, 0.5)) == x }
 
 example {
@@ -84,9 +84,9 @@ property(v: fixed64x3) {
 example {
   within_distance(a = (1, 2), b = (4, 6), radius = 5)
   not within_distance(a = (1, 2), b = (4, 6), radius = 4)
-  // Just as far along one axis.
+  // A separation of exactly the radius also qualifies along a single axis.
   within_distance(a = (2, -1), b = (2, -4), radius = 3)
-  // The difference in `y` is above the greatest `fixed64`.
+  // The y coordinates differ by more than `greatest(fixed64)`.
   not within_distance(a = (0, -1), b = (0, greatest(fixed64)), radius = greatest(fixed64))
 }
 
@@ -149,7 +149,7 @@ property(a: TxN, b: TxN, t: T) {
   all(p >= min(a, b)) and all(p <= max(a, b))
 }
 
-// The shares add to one, so nothing is lost if nothing is rounded before the sum.
+// The weights sum to one, so rounding only after addition preserves equal endpoints exactly.
 identity(a: TxN, t: T) { mix(a = a, b = a, t = t) == a }
 
 identity(a: TxN, b: TxN, t: T) {
@@ -162,8 +162,7 @@ example {
   mix(a = (-2, 1), b = (2, 5), t = 0.25) == (-1, 2)
 }
 
-// The greatest speed along each axis that [rebound] takes. It keeps the whole formula within 192 bits: a
-// round number, with which it needs about 181.
+// The limit of one million per axis keeps the [rebound] formula within 192 bits. It needs about 181 at this limit.
 const fastest = 1000000
 
 /// Returns the velocity of a body after it hits a surface. [v] is its velocity before, [surface] that of the surface,
@@ -180,7 +179,7 @@ export fn rebound(
   bounce: fixed64 in 0..=1,
 ) -> fixed64xN where N in 2..=3 {
   let before = v - surface
-  // The sum stands here and below, since a `let` would round it.
+  // Repeat the dot product in the test and the reflection formula. Binding it with `let` rounds it before either use.
   if sum(normal * before) >= 0 { return v }
   let after = before - normal * ((1 + bounce) * sum(normal * before))
   if sum(after * after) <= sum(before * before) { return after + surface }
@@ -201,7 +200,8 @@ property(
   let after = out - surface
   sum(after * after) <= sum(before * before)
   sum(normal * before) < 0 or out == v
-  // The speed into the surface comes back scaled by [bounce], and the speed along it stays.
+  // On impact the normal component reverses and scales by [bounce]. The tangential component is unchanged within
+  // tolerance.
   let push = after - before
   abs(sum(normal * after) - max(sum(normal * before), -bounce * sum(normal * before))) < 0.0001
   all(abs(push - normal * sum(normal * push)) < fixed64xN(0.0001))
@@ -209,9 +209,10 @@ property(
 
 example {
   rebound(v = (2, 3), surface = (0, 0), normal = (0, -1), bounce = 0.5) == (2, -1.5)
-  // The body falls onto a surface that rises as fast. Relative to the surface, it arrives and leaves with speed 4.
+  // The body falls as fast as the surface rises. The relative vertical velocity changes from −4 to 4 while the
+  // horizontal velocity stays at 1.
   rebound(v = (1, -2, 0), surface = (0, 2, 0), normal = (0, 1, 0), bounce = 1) == (1, 6, 0)
-  // Rounding alone would give the lanes 1 and -2 in raw steps, which is faster than before.
+  // In raw steps the rounded velocity (1, −2) has squared speed 5, greater than the initial 4.
   let slope = unit(v = (2, 1)) else { return }
   rebound(v = (0, from_raw(-2)), surface = (0, 0), normal = slope, bounce = 0) == (0, from_raw(-1))
 }
