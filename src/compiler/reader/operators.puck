@@ -14,6 +14,7 @@ import Kinds
 import Lists
 import Said
 import SecretShapes
+import StandIns
 import Subjects
 import Types
 import Typing
@@ -227,10 +228,11 @@ export positional fn mismatch(c: &Writing.Writer, found: Writing.Found, type: u3
   }
   let from = c.s.row(found.type).is
   if from.form == .maybe and to.form != .maybe {
+    c.s.book.c = StandIns.value(&c.s, from.of)
     c.s.tell(
       .T032,
       node,
-      "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else 0)",
+      "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else {c})",
       "",
       "",
     )

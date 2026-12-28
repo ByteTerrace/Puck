@@ -31,6 +31,7 @@ import Rooms
 import Settling
 import Sha256
 import Shading
+import StandIns
 import Stirring
 import Texts
 import Types
@@ -1040,10 +1041,12 @@ positional fn ends_grant(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     d.room.push(&operands, Settling.count_in(&c, had))
   }
   if c.fails == nowhere and not c.is_discarded {
+    let around = c.s.m.functions.get(c.function) else Modules.Function()
+    c.s.book.c = StandIns.giving(&c.s, if c.is_constant then c.gives else around.gives)
     c.s.tell(
       .T032,
       node,
-      "`room` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { return 0 }",
+      "`room` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { {c} }",
       "",
       "",
     )

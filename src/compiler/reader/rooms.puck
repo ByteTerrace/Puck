@@ -12,6 +12,7 @@ import Naming
 import Opens
 import Operators
 import Relied
+import StandIns
 import Subjects
 import Types
 import Typing
@@ -209,13 +210,14 @@ export positional fn holds_nothing(c: &Writing.Writer, node: u32, name: [u8]) {
   )
 }
 
-/// Tells that the variant [node] needs one value without a name, which [args] do not give.
-export positional fn payload(c: &Writing.Writer, node: u32, args: u32) {
+/// Tells that the variant [node] needs one value of [type] without a name, which [args] do not give.
+export positional fn payload(c: &Writing.Writer, node: u32, args: u32, type: u32) {
   if args == nowhere or c.s.count(args) == 0 {
+    c.s.book.c = StandIns.value(&c.s, type)
     c.s.tell(
       .T039,
       node,
-      "This variant needs a value\nhelp: Give the variant its argument.\nplaceholder: {}(0)",
+      "This variant needs a value\nhelp: Give the variant its argument.\nplaceholder: {}({c})",
       "",
       "",
     )

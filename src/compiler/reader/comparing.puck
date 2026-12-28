@@ -10,6 +10,7 @@ import Lists
 import Naming
 import Operators
 import Relied
+import StandIns
 import Types
 import Typing
 import Writing
@@ -47,10 +48,11 @@ export positional fn compared(
     let is_alone = (from.is.form == .maybe) != (to.is.form == .maybe) or c.s.kind(other) == .Group
     let is_call = is_alone and c.s.kind(made) == .Invoke
     if is_call and inner.form == .plain and inner.lanes > 1 {
+      c.s.book.c = StandIns.value(&c.s, if from.is.form == .maybe then from.is.of else to.is.of)
       c.s.tell(
         .T032,
         node,
-        "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else 0)",
+        "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else {c})",
         "",
         "",
       )
