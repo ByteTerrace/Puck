@@ -281,8 +281,8 @@ export positional fn check(d: &Draft, asks: Core.Check, operands: [u32], type: u
   return at
 }
 
-// Whether what stands in the region [of] is seen from the one that is written.
-positional fn sees(d: &Draft, of: u32) -> bool {
+/// Whether what stands in the region [of] is seen from the one that is written.
+export positional fn sees(d: &Draft, of: u32) -> bool {
   var at = d.region
   while true bound nowhere {
     if at == of { return true }

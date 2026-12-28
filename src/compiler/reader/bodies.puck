@@ -412,6 +412,7 @@ positional fn stepped(
   var by = value(&c, y, if Operating.is_formula_type(&c, type) then type else 0)
   // Numbers that waited, as `x += if a then 1 else 3`, are of the target's type.
   by = again(&c, by, type)
+  if becomes == .saturate { c.sense.stops = node }
   let sum = Operating.combined(&c, op, was, by, node, type)
   c.sense = sense
   if sum.is == .broken { return nowhere }

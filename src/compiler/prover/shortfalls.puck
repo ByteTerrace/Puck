@@ -142,6 +142,8 @@ export positional fn failed(
     return
   }
   needless(&s, &body, &facts, is_several, f.role == .test)
+  finer_divisors(&s, &body, &facts)
+  if not is_several { idle_stops(&s, &body, &facts) }
 }
 
 /// Notes at each refusal from the mistake [from] on at which limits, [cuts], the search for what is known stopped, so
@@ -192,8 +194,9 @@ positional fn notes(s: &Subjects.Subject, from: u32, say: [u8]) {
   }
 }
 
-// Tells what the arms of each `match` over a whole number lack of what can come there (`A010`), and each arm with a
-// number that cannot come (`A015`). With [is_quiet] the second is not asked, since another type can have it.
+// Tells what the arms of each `match` over a whole number lack of what can come there (`A010`), each arm with a
+// number that cannot come (`A015`), and an `else` that the other arms leave nothing (`A012`). With [is_quiet] the last
+// two are not asked, since another type can have it.
 positional fn matches(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, is_quiet: bool) {
   let steps = body.steps
   for at in 0..length(steps) {
@@ -217,7 +220,19 @@ positional fn matches(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fac
         )
       }
     }
-    if any(for one in rows { one.is_rest }) { continue }
+    if let rest = first(for one in rows where one.is_rest) {
+      // The rest has what the other arms leave. Another type of a function for several can leave it something.
+      if not is_quiet and lacking(rows, can) == none {
+        s.tell(
+          .A012,
+          rest.node,
+          "This `else` takes nothing: the other arms have every number that can come\nhelp: Remove it.\nfix: ",
+          "",
+          "",
+        )
+      }
+      continue
+    }
     let missing = lacking(rows, can) else { continue }
     s.tell(
       .A010,
@@ -231,14 +246,15 @@ positional fn matches(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Fac
   }
 }
 
-// The first numbers of [can] that no arm of [rows] takes, or `none` where each has one. Each turn steps over an arm.
+// The first numbers of [can] that no arm of [rows] takes by a number, or `none` where each has one. The rest is no such
+// arm. Each turn steps over an arm.
 positional fn lacking(rows: [Core.Way], can: Bounds.Range) -> Bounds.Range? {
   var next = can.low
   for _ in 0..=length(rows) {
     if not next.is_within(can.high) { return none }
     var is_taken = false
     for one in rows {
-      if one.low.is_within(next) and next.is_within(one.high) {
+      if not one.is_rest and one.low.is_within(next) and next.is_within(one.high) {
         next = one.high.more(1)
         is_taken = true
       }
@@ -252,7 +268,9 @@ positional fn lacking(rows: [Core.Way], can: Bounds.Range) -> Bounds.Range? {
   }
   if not next.is_within(can.high) { return none }
   var high = can.high
-  for one in rows { if next.is_within(one.low) and one.low.is_within(high) { high = one.low.more(-1) } }
+  for one in rows {
+    if not one.is_rest and next.is_within(one.low) and one.low.is_within(high) { high = one.low.more(-1) }
+  }
   return Bounds.Range(low = next, high = high)
 }
 
@@ -303,16 +321,124 @@ positional fn is_told(body: &Core.Body, facts: &Proven.Facts, v: u32) -> bool {
   })
 }
 
+// Tells each `sat` of the source around a whole number that fits its type whatever it is. A quotient does so but for
+// the least number of a type with a sign by -1.
+positional fn idle_stops(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts) {
+  let steps = body.steps
+  for at in 0..length(steps) {
+    let own = steps[at]
+    if own.op != .saturate or not facts.is_reached(sat(u32(at))) { continue }
+    let node = own.node
+    if s.kind(node) != .Invoke or s.word(node, 0) != "sat" { continue }
+    let a = body.read(own, 0)
+    let kind = s.row(own.type).is.kind
+    if not kind.is_integer() or not s.row(body.value(a).type).is.kind.is_integer() { continue }
+    let range = facts.ranges[a] else { continue }
+    if range.is_empty() or not range.within(Bounds.full(kind)) { continue }
+    let argument = s.first(s.part(node, 1))
+    let around = s.tree.parent(node)
+    // `sat(x += e)` is a statement, and `x += e` is one without it. In an expression brackets may have to stay.
+    let is_statement = s.kind(around) == .Assign and s.first(around) == node
+    let inner = s.kind(s.first(argument))
+    s.tell(
+      .T019,
+      node,
+      if not is_statement and (inner == .Binary or inner == .Unary)
+          then "This never leaves its type\nhelp: Leave out `sat`.\nfix: ({a})"
+          else "This never leaves its type\nhelp: Leave out `sat`.\nfix: {a}",
+      s.tree.text_of(argument),
+      "",
+    )
+    Said.soften(&s.book)
+  }
+}
+
+// Tells each division that is of more than one word only because a decimal in its divisor is no binary fraction, at
+// that decimal. A divisor that is a choice and is taken apart has operands behind it, and divides by one word.
+positional fn finer_divisors(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts) {
+  let steps = body.steps
+  for at in 0..length(steps) {
+    let own = steps[at]
+    if own.op != .quotient or own.operands.count != 2 or not facts.is_reached(sat(u32(at))) { continue }
+    let is = s.row(own.type).is
+    if is.kind != .fixed64 or is.lanes > 1 or s.kind(own.node) != .Binary { continue }
+    let by = body.read(own, 1)
+    let v = body.value(by)
+    if v.unit == 0 { continue }
+    let step_count = Edges.power(is.kind.fraction())
+    let unit = body.numbers[v.unit] else { continue }
+    if unit == step_count or unit == Edges.End() { continue }
+    let range = facts.ranges[by] else { continue }
+    if range.within(Bounds.full(.i64)) { continue }
+    // In the steps of the type it would be a word, or one bit more at the most, which the program asks as it runs.
+    let low = range.low.times(step_count).quotient(unit)
+    let high = range.high.times(step_count).quotient(unit)
+    if Edges.power(64).is_below(high) or low.is_below(Edges.power(64).turned()) { continue }
+    if not only_decimals(&body, by, step_count) { continue }
+    let written = s.part(own.node, 1)
+    for node in written..max(written, s.tree.node(written).next) {
+      if s.kind(node) != .Number or not is_between_steps(s.tree.text_of(node)) { continue }
+      s.tell(
+        .T053,
+        node,
+        "`{}` makes this divisor finer than its type\nnote: It is no binary fraction, so the division takes more than one word.\nhelp: A name with a type takes the nearest step: `let least: fixed64 = {}`.",
+        "",
+        "",
+      )
+      break
+    }
+  }
+}
+
+// Whether the value [v] counts finer steps than its type, of which [unit] are 1, by the constants in it alone: there is
+// no product of two numbers on the way to it.
+positional fn only_decimals(body: &Core.Body, v: u32, unit: Edges.End) -> bool depth 64 bound 4096 {
+  let one = body.value(v)
+  if one.is == .constant or one.unit == 0 or (body.numbers[one.unit] else unit) == unit { return true }
+  if one.is != .result { return false }
+  let own = body.step(one.of)
+  if own.op == .branch {
+    for at in one.of..body.behind(one.of) {
+      let way = body.step(at)
+      if way.op != .leave or way.to != one.of { continue }
+      if not only_decimals(&body, body.read(way, one.nth), unit) { return false }
+    }
+    return true
+  }
+  let is_kept = match own.op {
+    add, subtract, least, greatest, clamp, negate, absolute, select, scale { true }
+    else { false }
+  }
+  if not is_kept { return false }
+  for part in body.reads(own) {
+    if not only_decimals(&body, part, unit) { return false }
+  }
+  return true
+}
+
+// Whether the decimal that is written as [text] lies between two of the 65536 steps to 1 of a fixed-point number.
+positional fn is_between_steps(text: [u8]) -> bool {
+  var rest: u64 = 0
+  var scale: u64 = 1
+  var is_behind = false
+  for letter in text {
+    if letter == '.' {
+      is_behind = true
+      continue
+    }
+    if not is_behind or letter < '0' or letter > '9' { continue }
+    // More digits than these are none that a formula takes.
+    if scale >= 1000000000000 { break }
+    scale = sat(scale * 10)
+    rest = sat(sat(rest * 10) + u64(sat(letter - '0')))
+  }
+  return sat(rest * 65536) % max(scale, 1) != 0
+}
+
 // Tells each `else` of the source to which no check leads: what stands in front of it is always there. One that leaves,
 // behind a statement, stays as long as something in front of it was asked, also if that is proved: so what the source
 // promises can change without it.
-positional fn needless(
-  s: &Subjects.Subject,
-  body: &Core.Body,
-  facts: &Proven.Facts,
-  is_quiet: bool,
-  is_test: bool,
-) {
+positional fn needless(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, is_quiet: bool, is_test: bool) {
   let steps = body.steps
   let runs: &[bool] = s.work.zeros(length(steps))
   let fails: &[bool] = s.work.zeros(length(steps))
