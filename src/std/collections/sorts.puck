@@ -1194,9 +1194,8 @@ fn set_apart(
   if carries() { Views.copy_items(to = all.ids, from = spare.ids) }
 }
 
-// [firsts] lists digits highest first. Sort [all] by processing them lowest first so stable passes preserve earlier
-// decisions within ties. Count two digits together because counts do not depend on ordering, then scatter to scratch
-// and back.
+// [firsts] lists [count] digits highest first. Sort [all] by processing them lowest first so stable passes preserve
+// earlier decisions within ties. Digits go in pairs, to [spare] and back. With an odd [count] the highest one is left.
 fn by_digits(
   all: Pairs(T, I),
   spare: Pairs(T, I),
@@ -1205,42 +1204,114 @@ fn by_digits(
   number: fn(it: T) -> u64,
   carries: fn() -> bool,
 ) where T in any, I in any where length(spare.keys) == length(all.keys) {
-  for pair in 0..(count + 1) / 2 {
-    let first = firsts[count - 1 - pair * 2]
-    let is_last = pair * 2 + 1 == count
-    let next = if is_last then first else (firsts[count - 2 - pair * 2] else first)
-    let starts = stack([u32; buckets])
-    let next_starts = stack([u32; buckets])
-    // Read four keys before storing for the same reason as [scatter].
-    let n = length(all.keys)
-    for k in 0..n / 4 {
-      let own = all.keys[4 * k..4 * k + 4]
-      let one = number(it = own[0])
-      let two = number(it = own[1])
-      let three = number(it = own[2])
-      let four = number(it = own[3])
-      wrap(starts[digit(key = one, first = first)] += 1)
-      wrap(starts[digit(key = two, first = first)] += 1)
-      wrap(starts[digit(key = three, first = first)] += 1)
-      wrap(starts[digit(key = four, first = first)] += 1)
-      wrap(next_starts[digit(key = one, first = next)] += 1)
-      wrap(next_starts[digit(key = two, first = next)] += 1)
-      wrap(next_starts[digit(key = three, first = next)] += 1)
-      wrap(next_starts[digit(key = four, first = next)] += 1)
-    }
-    for i in n - n % 4..n {
-      let key = number(it = all.keys[i])
-      wrap(starts[digit(key = key, first = first)] += 1)
-      wrap(next_starts[digit(key = key, first = next)] += 1)
-    }
-    scatter(from = all, to = spare, first = first, starts = &starts, number = number, carries = carries)
-    if is_last {
-      Views.copy_items(to = all.keys, from = spare.keys)
-      if carries() { Views.copy_items(to = all.ids, from = spare.ids) }
-      return
-    }
-    scatter(from = spare, to = all, first = next, starts = &next_starts, number = number, carries = carries)
+  var left: u64 in 0..=most_digits = count
+  for _ in 0..most_digits / 2 {
+    if left < 2 { break }
+    by_two(all = all, spare = spare, first = firsts[left - 1], next = firsts[left - 2], number = number, carries = carries)
+    left -= 2
   }
+  if left == 0 { return }
+  by_one(from = all, to = spare, first = firsts[0], number = number, carries = carries)
+  bring_back(from = spare, to = all, carries = carries)
+}
+
+// Sort by the digit at [first] and then by the one at [next], through [spare] and back into [all]. Count both digits in
+// one reading because counts do not depend on ordering.
+fn by_two(
+  all: Pairs(T, I),
+  spare: Pairs(T, I),
+  first: u64 in 0..bits(u64),
+  next: u64 in 0..bits(u64),
+  number: fn(it: T) -> u64,
+  carries: fn() -> bool,
+) where T in any, I in any where length(spare.keys) == length(all.keys) {
+  let starts = stack([u32; buckets])
+  let next_starts = stack([u32; buckets])
+  // Read four keys before storing for the same reason as [scatter].
+  let n = length(all.keys)
+  for k in 0..n / 4 {
+    let own = all.keys[4 * k..4 * k + 4]
+    let one = number(it = own[0])
+    let two = number(it = own[1])
+    let three = number(it = own[2])
+    let four = number(it = own[3])
+    wrap(starts[digit(key = one, first = first)] += 1)
+    wrap(starts[digit(key = two, first = first)] += 1)
+    wrap(starts[digit(key = three, first = first)] += 1)
+    wrap(starts[digit(key = four, first = first)] += 1)
+    wrap(next_starts[digit(key = one, first = next)] += 1)
+    wrap(next_starts[digit(key = two, first = next)] += 1)
+    wrap(next_starts[digit(key = three, first = next)] += 1)
+    wrap(next_starts[digit(key = four, first = next)] += 1)
+  }
+  for i in n - n % 4..n {
+    let key = number(it = all.keys[i])
+    wrap(starts[digit(key = key, first = first)] += 1)
+    wrap(next_starts[digit(key = key, first = next)] += 1)
+  }
+  scatter(from = all, to = spare, first = first, starts = &starts, number = number, carries = carries)
+  scatter(from = spare, to = all, first = next, starts = &next_starts, number = number, carries = carries)
+}
+
+// Sort [from] by the digit at [first] into [to].
+fn by_one(
+  from: Pairs(T, I),
+  to: Pairs(T, I),
+  first: u64 in 0..bits(u64),
+  number: fn(it: T) -> u64,
+  carries: fn() -> bool,
+) where T in any, I in any {
+  let starts = stack([u32; buckets])
+  // Read four keys before storing for the same reason as [scatter].
+  let n = length(from.keys)
+  for k in 0..n / 4 {
+    let own = from.keys[4 * k..4 * k + 4]
+    let one = number(it = own[0])
+    let two = number(it = own[1])
+    let three = number(it = own[2])
+    let four = number(it = own[3])
+    wrap(starts[digit(key = one, first = first)] += 1)
+    wrap(starts[digit(key = two, first = first)] += 1)
+    wrap(starts[digit(key = three, first = first)] += 1)
+    wrap(starts[digit(key = four, first = first)] += 1)
+  }
+  for i in n - n % 4..n { wrap(starts[digit(key = number(it = from.keys[i]), first = first)] += 1) }
+  scatter(from = from, to = to, first = first, starts = &starts, number = number, carries = carries)
+}
+
+// Copy what a pass left in [from] into [to].
+fn bring_back(from: Pairs(T, I), to: Pairs(T, I), carries: fn() -> bool) where T in any, I in any
+    where length(from.keys) == length(to.keys) {
+  Views.copy_items(to = to.keys, from = from.keys)
+  if carries() { Views.copy_items(to = to.ids, from = from.ids) }
+}
+
+// Three digits that vary each on its own, so that no bit is decided by another.
+fn three_digits(i: u32) -> u64 { return (u64(i % 3) << 16) | (u64(i % 5) << 8) | u64(i % 7) }
+
+example {
+  // One digit and three digits, each with ties.
+  let keys = stack([u64; 120])
+  let ids = stack([u32; 120])
+  let room = stack([u64; 120])
+  let room_ids = stack([u32; 120])
+  for i in 0..120 {
+    keys[i] = u64(i * 37 % 11)
+    ids[i] = i
+  }
+  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  for i in 0..120 { ids[i] < 120 and keys[i] == u64(ids[i]) * 37 % 11 }
+  for i in 1..120 { keys[i - 1] < keys[i] or (keys[i - 1] == keys[i] and ids[i - 1] < ids[i]) }
+  ids[0] == 0 and ids[1] == 11 and ids[119] == 118
+  for i in 0..120 {
+    keys[i] = three_digits(i = i)
+    ids[i] = i
+  }
+  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  for i in 0..120 { ids[i] < 120 and keys[i] == three_digits(i = ids[i]) }
+  for i in 1..120 { keys[i - 1] < keys[i] or (keys[i - 1] == keys[i] and ids[i - 1] < ids[i]) }
+  // 0 and 105 have the key 0, and 104 has the greatest one.
+  ids[0] == 0 and ids[1] == 105 and ids[119] == 104
 }
 
 // Count descending adjacent pairs in one block.
