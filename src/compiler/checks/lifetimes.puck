@@ -7349,9 +7349,14 @@ positional fn run_last(
   var region = step.region
   while region != 0 bound greatest(u32) {
     let block = l.body.regions[region] else { break }
+    // A later run adds to what an earlier one was handed and takes nothing from it: the blocks can give that, and the
+    // function has it wherever it put it, until a run writes that very place. So a parameter leads there behind this walk
+    // too, and is not lent again from [begins], which has not got what only a run ahead of the last one finds.
+    let had = stack(Lists.List(u32))
+    keep_lent(&l, block, changed, &had)
     l.now = begins
     forget(&l, block.params.at, sat(block.params.count - changed))
-    lend_block(&l, &types, &m, f, at, step, rows, block, changed, round.gave, true)
+    lend_block(&l, &types, &m, f, at, step, rows, block, changed, round.gave)
     let begun = SetPools.without(&l.sets, round.begun, round.taken_back)
     for k in 0..size(&l, begun) { revive(&l, member(&l, begun, k)) }
     l.now.dead = both(&l, l.now.dead, round.taken_back)
@@ -7364,9 +7369,7 @@ positional fn run_last(
       passed = both(&l, passed, over_now(&l, &types, &facts, l.now.passed))
       let _ = join(&l, &types, &facts, &behind, &l.now)
     }
-    // The other runs are handed the rest too.
-    l.now = begins
-    lend_block(&l, &types, &m, f, at, step, rows, block, changed, round.gave, false)
+    lend_again(&l, block, changed, &had)
     region = block.beside
   }
   return passed
@@ -7667,7 +7670,36 @@ positional fn sum_of_blocks(l: &Lifetimes, step: Core.Step, changed: u32) -> u64
   return made
 }
 
-// Has the parameters of the block [block] lead to what the function hands to it, all but the last [changed].
+// Puts where the parameters of the block [block] lead into [to], all but the last [changed], each with its atoms.
+positional fn keep_lent(l: &Lifetimes, block: Core.Region, changed: u32, to: &Lists.List(u32)) {
+  for k in 0..sat(block.params.count - changed) {
+    var v = wrap(block.params.at + k)
+    var next = value_of(&l, v).first
+    while v != nowhere bound greatest(u32) {
+      l.room.push(&to, l.reach[v] else 0)
+      v = next
+      next = if v == nowhere then nowhere else value_of(&l, v).next
+    }
+  }
+}
+
+// Has them lead where [from] says too, as [keep_lent] put it there.
+positional fn lend_again(l: &Lifetimes, block: Core.Region, changed: u32, from: &Lists.List(u32)) {
+  var read: u32 = 0
+  for k in 0..sat(block.params.count - changed) {
+    var v = wrap(block.params.at + k)
+    var next = value_of(&l, v).first
+    while v != nowhere bound greatest(u32) {
+      flow(&l, v, from.get(read) else 0, empty)
+      read = sat(read + 1)
+      v = next
+      next = if v == nowhere then nowhere else value_of(&l, v).next
+    }
+  }
+}
+
+// Has the parameters of the block [block] lead to what the function hands to it in its last run, all but the last
+// [changed].
 positional fn lend_block(
   l: &Lifetimes,
   types: &Types.Table,
@@ -7679,10 +7711,9 @@ positional fn lend_block(
   block: Core.Region,
   changed: u32,
   gave: u32,
-  is_last: bool,
 ) {
   for k in 0..sat(block.params.count - changed) {
-    lend_given(&l, &types, &m, f, at, step, rows, wrap(block.params.at + k), k, gave, is_last)
+    lend_given(&l, &types, &m, f, at, step, rows, wrap(block.params.at + k), k, gave, true)
   }
 }
 
