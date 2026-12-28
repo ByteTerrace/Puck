@@ -122,7 +122,9 @@ export fn at_tick(of: History(T, N), tick: u32) -> T? where T in any, N in 1..=m
 /// Returns the last entry of just the tick [tick], and `none` if that has none or it went.
 export fn of_tick(of: History(T, N), tick: u32) -> T? where T in any, N in 1..=most {
   let back = of.back_of(tick) else { return none }
-  return if of.tick_of(back) == tick then of.last(back) else none
+  let at = of.place(back) else { return none }
+  if of.ticks[at] != tick { return none }
+  return of.entries[at]
 }
 
 // How things stood is another question than what happened.
