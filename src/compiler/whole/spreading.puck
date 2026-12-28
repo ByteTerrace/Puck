@@ -163,7 +163,7 @@ export positional fn copy(c: &Writing.Writer, main: &Writing.Writer, hand: &Hand
   for k in 0..min(length(words), length(main.s.m.exacts.pool.words)) {
     if k < used { words[k] = main.s.m.exacts.pool.words[k] else { break } }
   }
-  m.exacts.pool = BigIntegers.Pool(words = words, used = used, full = false)
+  m.exacts.pool = BigIntegers.Pool(words = words, used = used)
   let draft = stack(Draft.Draft)
   c.draft = draft
   c.named = Lists.List(memory = [])

@@ -482,7 +482,7 @@ export positional fn heads_only(to: &Read, room: &Supplies.Supply) -> bool {
   m.asked = Lists.List(memory = [])
   m.numbers = Lists.List(memory = [])
   m.bytes = Lists.List(memory = [])
-  m.exacts.pool = BigIntegers.Pool(words = [], used = 0, full = false)
+  m.exacts.pool = BigIntegers.Pool(words = [])
   to.stamp = ""
   to.whole = ""
   let lies = stack(Summaries.Shapes)
