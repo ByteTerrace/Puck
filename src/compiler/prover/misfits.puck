@@ -321,11 +321,15 @@ export positional fn divisor(s: &Subjects.Subject, body: &Core.Body, own: Core.S
   )
   let b = &s.book
   b.more(0, 0, "\nnote: The inferred range of the divisor is {b}.")
+  let factor = factor_text(&s, &body, one)
+  if factor != "" { b.c = factor }
   b.more(
     0,
     0,
     if body.value(v).is == .constant then "\nhelp: Use a nonzero divisor."
         else if Phrasing.lanes_of(&s, own.type) > 1 then "\nhelp: Check each lane for zero before dividing."
+        else if factor != ""
+            then "\nhelp: Prove that each factor is nonzero, here {c}, or handle the divisor with `else`."
         else "\nhelp: Check for zero before dividing or handle it with `else`.",
   )
   if kind.is_fixed() {
@@ -333,6 +337,14 @@ export positional fn divisor(s: &Subjects.Subject, body: &Core.Body, own: Core.S
   } else {
     Naming.instead(&s, node, "\nplaceholder: 1")
   }
+}
+
+// How the factor that may be 0 is written, or "" where the divisor is no product that is written as one.
+positional fn factor_text(s: &Subjects.Subject, body: &Core.Body, one: Proven.Shortfall) -> [u8] {
+  if one.product == greatest(u32) { return "" }
+  let at = body.step(one.product).node
+  if s.kind(at) != .Binary { return "" }
+  return s.quoted(s.part(at, one.factor), "")
 }
 
 export positional fn overflow(s: &Subjects.Subject, node: u32, kind: Kinds.Kind) {

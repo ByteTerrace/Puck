@@ -1136,10 +1136,12 @@ positional fn fixed(
       apart(&c, a.type, b.type, node)
       return c.broken()
     }
-    // A variable divisor is rounded first.
-    let divisor = if kind_of(&c, b.type).is_fixed() then rounded(&c, other, bare(&c, b.type), y) else other
-    // A formula as a divisor is proved, as lanes are.
-    let is_answered = not b.is_formula and lanes_of(&c, b.type) == 1
+    // A formula as a divisor is not rounded: its quotient is rounded once, and it is zero only where it is exactly so.
+    // Of a stored number only a loose one still asks whether it fits.
+    let is_stored = kind_of(&c, b.type).is_fixed() and d.value(other).unit == 0
+    let divisor = if is_stored then rounded(&c, other, bare(&c, b.type), y) else other
+    // Lanes are proved: an `else` cannot answer for each of them.
+    let is_answered = lanes_of(&c, b.type) == 1
     let _ = d.check(.nonzero, stack([divisor]), bare(&c, b.type), y, if is_answered then c.fails else nowhere)
     let step = Core.Step(op = .quotient, type = type, node = node)
     let made = d.pure(step, stack([one, divisor]))

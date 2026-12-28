@@ -36,14 +36,20 @@ positional fn by_stored(a: fixed64, b: fixed64, c: fixed64, d: fixed64, g: fixed
       and is_near(sum_, wide(g), raw(part), -65536, 65536)
 }
 
-// The divisor is a formula, which rounds before it divides.
+// A name rounds, and a divisor that is a formula does not: it divides as exactly as it is.
 positional fn by_formula(a: fixed64, b: fixed64, c: fixed64, d: fixed64) -> bool {
   let below: fixed64 = max((a - b) * (a - b) + (c - d) * (c - d), 0.01)
   let steps = (wide(a) - wide(b)) * (wide(a) - wide(b)) + (wide(c) - wide(d)) * (wide(c) - wide(d))
   // A hundredth is 1 / 100 of 2^32 steps of a product.
   if not near(max(steps * 25, 1 << 30), 25 * 65536, below) { return false }
   let n = (wide(a) - wide(c)) * (wide(b) - wide(d)) + wide(a) * wide(b)
-  return near(n, wide(below), ((a - c) * (b - d) + a * b) / max((a - b) * (a - b) + (c - d) * (c - d), 0.01))
+  let exactly = max(steps * 25, 1 << 30)
+  return near(n, wide(below), ((a - c) * (b - d) + a * b) / below)
+      and near(
+        n * (25 * 65536),
+        exactly,
+        ((a - c) * (b - d) + a * b) / max((a - b) * (a - b) + (c - d) * (c - d), 0.01),
+      )
 }
 
 // Only the rounding of a formula, by a number that is no power of two, and by one that is.

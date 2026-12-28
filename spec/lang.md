@@ -1485,6 +1485,10 @@ Handle unproved accesses, range checks, conversions such as `u8(n)`, divisors th
 after failure, as in `step(at = i) else { missed = true }`. `let _ = e` discards `T?` or
 `room` without `else`. Reads inside `e` still need proof.
 
+An `else` answers for a divisor that is one number, also one that is written as a formula: `a / (b * c) else d` gives
+`d` where `b * c` is exactly zero, so where `b` or `c` is, and nowhere else. A fixed-point divisor
+[does not round](arithmetic.md#fixed-formulas) in front of the quotient. A divisor with several lanes needs proof.
+
 Conditions, returns and right operands of `and`, `or` and `then` require
 proof. In bindings, assignments, returns and arguments, and as the last value of
 a block or an arm, `a else b` supplies a lazy fallback, as in

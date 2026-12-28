@@ -57,8 +57,12 @@ intermediate with a typed `let` so it rounds before the surrounding expression.
 
 - A divisor made of constants stays constant through `raw` and conversions.
   A `let` divisor is variable even when initialized with a literal.
-  A variable divisor rounds first and must remain nonzero. The numerator
-  stays exact until the quotient rounds.
+- A quotient by a variable is RNE of the exact dividend by the exact divisor, rounded once. Neither side rounds in
+  front of it: `a / (b * c)` divides by all of `b * c`, also where that is less than half a step. A name rounds, so
+  after `let by: fixed64 = b * c` it is the stored `by` that divides.
+- A variable divisor must be nonzero. A formula is zero only where its exact value is, and a product only where a factor
+  is: factors that are proved nonzero prove it. An [`else`](lang.md#failure) answers where one divisor is zero, a
+  formula or not. The lanes of a divisor with several are proved.
 - Conversions, `floor`, `round` and `sqrt` take exact inputs. Their
   results, like those of `wrap` and `raw`, end the formula. For a root
   between steps q and q+1 compare the input in squared steps with
@@ -103,8 +107,10 @@ A `fixed64` quotient is a division of one word where the ranges put the size of 
 below 2^32, and needs no test for the trap where they put it below 2^47 times the least size of
 the divisor. A `sqrt` of a number below 2^18 is a root in floating point and nothing else. Any other asks as it runs
 where nothing is known, and takes no division for one below 2^31.
-A quotient whose dividend may need more than 128 bits asks too, and is worked out in 256 bits only if the steps of
-one of its two formulas have more than a word.
+A divisor that is a formula counts finer steps than its type and can be long, as a product of two words with up to 127
+bits. A quotient whose dividend or divisor, in the steps of the division, may need more than 128 bits asks as it runs
+whether each of the two is one word, and is worked out in 256 bits only if one is not. Where one of the two counts
+steps of which 2^63 or more are 1, as a product of four `fixed64`, nothing asks and it is worked out in 256 bits.
 State ranges where they are true.
 Apply operations and conversions lane by lane. See [vector comparisons](lang.md#built-ins).
 
