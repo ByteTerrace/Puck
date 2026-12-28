@@ -504,8 +504,9 @@ A struct can take just a lane parameter, as in `Box(3)`.
 An `if` whose condition only compares `N` with numbers, by comparisons that `and`, `or` and `not` may join, is settled for
 each number of lanes, and [only the way that it takes is read](../cases/lane-count-branch.puck) for that number:
 `if N == 3 { return v.z }` stands for two lanes too. Where the way that is taken leaves, what stands behind the `if` is
-not read either, unless the other way ends with `return` as well. Where all numbers of lanes answer alike, both ways are
-read, so that each line is checked for one of them.
+not read for that number either. The same holds for an `if` that gives a value. Each line is checked for at least one
+number of lanes that the `where` allows, [also one that no call has](../cases/lane-count-reached.puck), or
+[refused as one that none of them reaches](../cases/refused/A006-lanes.puck) (`A006`).
 `N` counts lanes where a type is written with it, as `TxN`, or in a function whose `where` allows no more than `1..=4`
 and leaves nothing else open. Otherwise it is [a number that a type takes](#a-number-that-a-type-takes).
 Shader overloads may have their own lanes (`fn unit(v: float32xN) -> float32xN? where N in 2..=4`).

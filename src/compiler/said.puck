@@ -505,7 +505,10 @@ const rules: [[u8]; Code] = [
   A003 = "Supply a default for a state field, flag or array element if its type provides none.",
   A004 = "Use zero or a list of elements for an array default and a constant of the declared type elsewhere.",
   A005 = "Use `break` and `continue` only inside a loop.",
-  A006 = "A statement cannot run if every path to it ends in `return`, `break` or `continue`.",
+  A006 = """
+  path: A statement cannot run if every path to it ends in `return`, `break` or `continue`.
+  lanes: In a function over lanes, some number of lanes that the `where` allows reaches each line.
+  """,
   A007 = "Return a result on every path through a function with a result type or a graphics stage.",
   A008 = "Give each binding a type or an initial value.",
   A010 = """

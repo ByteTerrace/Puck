@@ -199,7 +199,6 @@ export struct Writer {
   way_placed: u32           /// The same for the last one that is that as one way of a choice, or [nowhere].
   is_discarded: bool        /// Whether nobody asks for what is worked out, as in `let _ = ..`.
   is_test: bool
-  by_version: bool = false   /// Whether what nothing reaches is so in this version alone ([Branches.settled]).
   test: Test
   state: u32                /// The place of the state, where it has one.
   ticks: u32                /// The variable with the number of the next tick that a test plays, or [nowhere].

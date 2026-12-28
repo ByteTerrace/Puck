@@ -34,6 +34,17 @@ export positional fn unreached(c: &Writing.Writer, node: u32) {
   )
 }
 
+/// Tells that no number of lanes in [allowed], as the `where` says it, leads to [node].
+export positional fn unreached_by_lanes(c: &Writing.Writer, node: u32, allowed: [u8]) {
+  c.s.tell(
+    .A006,
+    node,
+    "No number of lanes that the `where` allows, `{a}`, reaches this\nhelp: Remove it, or allow that number of lanes.",
+    allowed,
+    "",
+  )
+}
+
 /// `break`, or `continue` if [goes_on].
 export positional fn leave_loop(c: &Writing.Writer, node: u32, goes_on: bool) {
   let d = &c.draft
