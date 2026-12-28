@@ -69,7 +69,7 @@ const most_steps = 4096
 const stride = 64
 // The blocks of places that the past has for phases, and how many places that is.
 const past_blocks = 32
-const past_steps: u32 = UndoLogs.capacity(past_blocks)
+const past_steps: u32 = UndoLogs.capacity(blocks = past_blocks)
 const most_stops = past_steps / stride
 
 /// What the picture shows of the map instead of its colours. From `value` on it is a kind of noise, by [Probes.names].

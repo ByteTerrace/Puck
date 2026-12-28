@@ -213,10 +213,8 @@ workload(count: u32 in 1..=64, pos: u32 in 0..512 * 64) {
 }
 
 // The place that is [ahead] places behind that of the oldest step.
-positional fn place_of(
-  own: UndoLog(L, N, B),
-  ahead: u32 in 0..=most_blocks * block,
-) -> u32 in 0..B * block where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+positional fn place_of(own: UndoLog(L, N, B), ahead: u32 in 0..=most_blocks * block) -> u32 in 0..B
+    * block where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
   return (own.first_at + ahead) % (B * block)
 }
 // Writes down where the block of a place begins.
@@ -382,9 +380,7 @@ export fn clear(own: &UndoLog(L, N, B)) where L in 1..=most_lanes, N in 1..=most
 }
 
 /// Whether there is a step that can be undone.
-export fn can_undo(
-  own: UndoLog(L, N, B),
-) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
+export fn can_undo(own: UndoLog(L, N, B)) -> bool where L in 1..=most_lanes, N in 1..=most_words, B in 2..=most_blocks {
   return own.kept > 0
 }
 
@@ -402,9 +398,9 @@ export fn begin_undo(
 example {
   let own = stack(UndoLog(1, 1, 2))
   own.lanes[0].push(3, 2)
-  let before = own
   not own.begin_undo()
-  own == before
+  own.kept == 0 and own.first == 0 and own.first_at == 0 and own.bits == 0
+  own.lanes[0].used == 2 and own.lanes[0].before == 0 and own.lanes[0].pos == 2 and own.lanes[0].words[0] == 3
 }
 
 /// Ends the undo of a step, and says whether it popped just as many bits as the step had pushed, by [cost].
@@ -467,6 +463,14 @@ example {
   own.end_undo()
 }
 
+// A walk to and fro, longer than the log, with steps of any size: what comes back is what the step pushed, also when the
+// count of steps goes over the end of its type.
+example {
+  walks(1, 12, 0)
+  walks(2, 3, greatest(u32) - 900)
+  walks(3, 0, 77)
+}
+
 // A world takes a step back that pushed a bit in each of 128 lanes.
 workload(value: u32) {
   let own = stack(UndoLog(128, 512, 32))
@@ -475,14 +479,6 @@ workload(value: u32) {
   let _ = own.begin_undo()
   for i in 0..128 { let _ = pop(&own.lanes[127 - i], 1) }
   own.end_undo()
-}
-
-// A walk to and fro, longer than the log, with steps of any size: what comes back is what the step pushed, also when the
-// count of steps goes over the end of its type.
-example {
-  walks(1, 12, 0)
-  walks(2, 3, greatest(u32) - 900)
-  walks(3, 0, 77)
 }
 positional fn walks(seed: u64, most: u32 in 0..=12, from: u32) -> bool {
   let own = stack(UndoLog(128, 512, 32))
@@ -531,5 +527,5 @@ example {
   own.clear()
   not own.can_undo()
   for _ in 0..5000 { own.end_step() }
-  own.kept >= capacity(32) - block and own.kept < capacity(32) and own.bits == 0
+  own.kept >= capacity(blocks = 32) - block and own.kept < capacity(blocks = 32) and own.bits == 0
 }
