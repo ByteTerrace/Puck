@@ -266,7 +266,7 @@ internal static class Rivals
                     };
                 Offer(name, SizeNames[s], data.Length, run, _ => FoldedBytes(DigestStart, output));
             }
-            else if (name == "crc32")
+            else if (name == "crc32_textbook")
             {
                 Offer(name, SizeNames[s], data.Length, () => Crc32(data), lastAlone);
             }
@@ -570,7 +570,7 @@ internal static class Rivals
                                 (RuntimeFeature.IsDynamicCodeSupported ? "JIT" : "Native AOT"));
         BytesRows("sha256", 1);
         BytesRows("sha256_software", 1);
-        BytesRows("crc32", 2);
+        BytesRows("crc32_textbook", 2);
         BytesRows("find", 3);
         BigRows();
         string[] names32 = ["sort_u32_random", "sort_u32_sorted", "sort_u32_equal"];
