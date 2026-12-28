@@ -13,6 +13,7 @@ import Operators
 import Designating
 import Rooms
 import Settling
+import StandIns
 import Types
 import Typing
 import Writing
@@ -157,14 +158,16 @@ positional fn all_leave(ways: [Choosing.Way]) -> bool {
   return all(for one in ways { one.left == nowhere and one.found.is != .broken })
 }
 
-/// What a way of the block [node] is where it came to its end without a value in [way], or left for good.
-export positional fn way_missing(c: &Writing.Writer, at: u32, node: u32, way: &Choosing.Way) {
+/// What a way of the block [node] is where it came to its end without a value in [way], or left for good. It should
+/// give one of the type [want], or of any where that is 0.
+export positional fn way_missing(c: &Writing.Writer, at: u32, node: u32, way: &Choosing.Way, want: u32) {
   let d = &c.draft
   if way.left == nowhere and way.found.is == .broken and not d.is_dead {
+    c.s.book.c = StandIns.value(&c.s, want)
     c.s.tell(
       .T022,
       node,
-      "This arm ends without a value\nhelp: End it with the value to use.\nplaceholder: { 0 }",
+      "This arm ends without a value\nhelp: End it with the value to use.\nplaceholder: { {c} }",
       "",
       "",
     )
@@ -426,10 +429,11 @@ export positional fn value_ends(
   let d = &c.draft
   let returns = d.is_dead
   if way.found.is == .broken and way.left != nowhere and c.s.count(node) == 0 {
+    c.s.book.c = StandIns.value(&c.s, type)
     c.s.tell(
       .A007,
       node,
-      "This block can end without a value\nhelp: End it with a value on every path.\nplaceholder:  0 }",
+      "This block can end without a value\nhelp: End it with a value on every path.\nplaceholder:  {c} }",
       "",
       "",
     )

@@ -21,3 +21,12 @@ needs neither a page that is made nor a browser, says nothing if all holds, and 
 ```
 node tests/pagevisits/inputs.mjs
 ```
+
+[`plays.mjs`](plays.mjs) plays each world of a page for a second under node with the page's own
+[`system.js`](../../src/host/web/system.js), and needs no browser. A page that would not start, or a world whose tick
+WebAssembly refuses, fails here. It ends with 1 then and shows what the page would have said.
+
+```
+puckc page --out out/page
+node --experimental-wasm-jspi tests/pagevisits/plays.mjs out/page
+```

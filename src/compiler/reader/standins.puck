@@ -1,0 +1,115 @@
+/// Values that stand in an edit where the author has to choose one: each is of the type of its place, so that the edit
+/// leaves nothing wrong but the choice.
+module StandIns
+import Desks
+import Lists
+import Naming
+import Subjects
+import Types
+import Typing
+
+/// A value of [type] as a source of this module writes it: `false`, `none`, `[]`, `.closed` or `Pair(left = 0)`. It is
+/// `0` where that is a value of the type, else the least one. It is `0` too for a type that no source writes a value of
+/// by itself, such as one that is left open or the state of a module.
+export positional fn value(s: &Subjects.Subject, type: u32) -> [u8] {
+  let to = stack(Lists.List(u8))
+  write(&s, &to, type) else { return "0" }
+  return to.used()
+}
+
+/// What an edit writes for a function of which each way ends with a value of [type], or with none where that is 0.
+export positional fn giving(s: &Subjects.Subject, type: u32) -> [u8] {
+  return if type == 0 then "return" else s.kept.joined(["return ", value(&s, type)])
+}
+
+positional fn write(s: &Subjects.Subject, to: &Lists.List(u8), type: u32) depth Desks.most_nested bound greatest(u32) {
+  let row = s.row(type)
+  let is = row.is
+  let put = &to
+  match is.form {
+    plain {
+      let is_vector = is.lanes > 1
+      // An address is made out of a number, and lanes repeat one.
+      if is_vector or is.kind == .ptr {
+        s.kept.push_all(&put, is.kind.name())
+        if is_vector {
+          s.kept.push(&put, 'x')
+          s.kept.push_number(&put, is.lanes)
+        }
+        s.kept.push(&put, '(')
+      }
+      if is.kind == .bool {
+        s.kept.push_all(&put, "false")
+      } else if row.traits & .has_zero != .none {
+        s.kept.push(&put, '0')
+      } else {
+        s.kept.push_all(&put, Typing.shown_number(&s, is.kind, s.desk.limits(type).low))
+      }
+      if is_vector or is.kind == .ptr { s.kept.push(&put, ')') }
+    }
+    maybe { s.kept.push_all(&put, "none") }
+    view, array { s.kept.push_all(&put, "[]") }
+    choice {
+      let parts = s.parts(type)
+      // One that holds nothing is shorter.
+      let one = first(for part in parts where part.type == 0) else parts[0] else {
+        s.kept.push(&put, '0')
+        return
+      }
+      s.kept.push(&put, '.')
+      s.kept.push_all(&put, s.text(one.name))
+      if one.type != 0 {
+        s.kept.push(&put, '(')
+        write(&s, &put, one.type) else { s.kept.push(&put, '0') }
+        s.kept.push(&put, ')')
+      }
+    }
+    record {
+      let is_tuple = s.text(is.name) == Subjects.tuple_name
+      let is_ordered = is_tuple or is.marks & .positional != .none
+      if not is_tuple {
+        if is.home != 0 and is.home != s.m.name {
+          let hidden = Naming.interface_of(&s, s.text(is.home))
+          s.kept.push_all(&put, if hidden != "" then hidden else s.text(is.home))
+          s.kept.push(&put, '.')
+        }
+        s.kept.push_all(&put, Typing.told(&s, type))
+      }
+      s.kept.push(&put, '(')
+      members(&s, &put, s.parts(type), is_ordered, is_tuple) else { }
+      s.kept.push(&put, ')')
+    }
+    else { s.kept.push(&put, '0') }
+  }
+}
+
+// Writes a value for each of [parts] that does not begin by itself. By their order, all stand up to the last of those,
+// or all of a tuple.
+positional fn members(
+  s: &Subjects.Subject,
+  to: &Lists.List(u8),
+  parts: [Types.Part],
+  is_ordered: bool,
+  is_tuple: bool,
+) depth Desks.most_nested bound greatest(u32) {
+  let put = &to
+  var due: u64 = if is_tuple then length(parts) else 0
+  if not is_tuple { for k in 0..length(parts) { if not begins(&s, parts[k]) { due = k + 1 } } }
+  var is_later = false
+  for k in 0..min(due, length(parts)) {
+    let part = parts[k]
+    if not is_ordered and begins(&s, part) { continue }
+    if is_later { s.kept.push_all(&put, ", ") }
+    is_later = true
+    if not is_ordered {
+      s.kept.push_all(&put, s.text(part.name))
+      s.kept.push_all(&put, " = ")
+    }
+    write(&s, &put, part.type) else { s.kept.push(&put, '0') }
+  }
+}
+
+/// Whether the member [part] has a value where nobody gives it one.
+export positional fn begins(s: &Subjects.Subject, part: Types.Part) -> bool {
+  return part.start != 0 or part.by != 0 or s.row(part.type).traits & .begins != .none
+}

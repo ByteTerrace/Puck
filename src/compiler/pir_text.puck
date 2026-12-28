@@ -1013,7 +1013,7 @@ positional fn param(s: &Scribe, at: u32) {
 // Goes over function [at] of the module from its name on.
 positional fn function(s: &Scribe, at: u32) {
   // What is left of other functions goes when it fills half of the room.
-  if s.names.count * 2 > Indexes.capacity(slots = s.names.slots) { s.names.clear() }
+  if s.names.count * 2 > s.names.capacity() { s.names.clear() }
   s.order = s.module.functions.count
   s.region = Pir.nowhere
   s.depth = 0

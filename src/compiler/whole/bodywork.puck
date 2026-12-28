@@ -8,6 +8,7 @@ import Dispatching
 import JsonCode
 import Keeping
 import Said
+import StandIns
 import Starting
 import Writing
 
@@ -69,7 +70,8 @@ export positional fn written(c: &Writing.Writer, at: u32) {
         "",
       )
       let end = sat(c.s.tree.span(block).end - 1)
-      c.s.book.more(end, end, "\nplaceholder:  return 0 ")
+      c.s.book.c = StandIns.giving(&c.s, f.gives)
+      c.s.book.more(end, end, "\nplaceholder:  {c} ")
     }
   }
   Starting.keep(&c, at)

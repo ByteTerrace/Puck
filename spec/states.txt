@@ -1,5 +1,5 @@
 # What each world holds after 36000 ticks with seed 7 and no input, whatever its machine code is: `puckc states --keep` writes this.
-ambertide tick 36000 holds 4f573142f9284889c8d142cff3c1a465
+ambertide tick 36000 holds c2cbb6383d407342ae68433eee96fd7e
 balance tick 36000 holds 3c427c55667c8598bd77a666201ddd0d
 boats tick 36000 holds 2c418207d5020456dde70cf37c29bb7a
 cellar tick 11629 holds e1a317c12fb7bdd2185539e6048dd7ae
@@ -27,5 +27,5 @@ undertow tick 36000 holds afe409ff69df71b413d7effa8833c23f
 voyage tick 24 holds 6285482da6d0a1854cc0791e090fd1d4
 warden tick 6000 holds 344a1132f2dec97a3f5b757417d37df5
 west tick 36000 holds 08223e9ed5367b83f1c68780439ed3c8
-wilds tick 36000 holds 8e3f2eb6def5245c53ff992410f0da07
+wilds tick 36000 holds 7a211c2be1ebb3817a2b73f5d7139ea5
 wolf tick 36000 holds 62e4e9defee86422f650752043a1b8c6

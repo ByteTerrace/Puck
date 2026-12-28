@@ -18,6 +18,7 @@
 module WebHelps
 import Indexes
 import Lists
+import MulCrc
 import Supplies
 import Texts
 import WebBytes
@@ -454,7 +455,7 @@ export positional fn by_name(room: &Supplies.Supply, all: [Help], index: &Indexe
   index = Indexes.Index(slots = room.zeros(Indexes.slots_for(count = count)))
   for k in 0..length(all) {
     let next: u32 in 0..=Indexes.most = wrap(u32(k)) else { break }
-    let _ = index.find_or_insert_text(text = all[k].name, number = next, same = (_) { false })
+    let _ = index.insert_new(hash = (seed) { MulCrc.hash(data = all[k].name, seed = seed) }, number = next)
   }
 }
 

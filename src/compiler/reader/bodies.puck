@@ -673,7 +673,7 @@ positional fn block_way(
       c.fails = fails
     }
   }
-  Matches.way_missing(&c, at, node, &way)
+  Matches.way_missing(&c, at, node, &way, want)
   c.draft.end_names(names)
   return way
 }

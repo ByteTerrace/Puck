@@ -11,6 +11,7 @@ import Kinds
 import Modules
 import Naming
 import Phrasing
+import StandIns
 import Subjects
 import Typing
 
@@ -265,13 +266,14 @@ export positional fn table(s: &Subjects.Subject, node: u32, kind: Kinds.Kind, go
   )
 }
 
-export positional fn missing(s: &Subjects.Subject, own: Core.Step) {
+export positional fn missing(s: &Subjects.Subject, f: Modules.Function, own: Core.Step) {
   let node = own.node
   if s.kind(node) == .Invoke and s.word(node, 0) == "room" {
+    s.book.c = StandIns.giving(&s, f.gives)
     s.tell(
       .T032,
       node,
-      "`room` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { return 0 }",
+      "`room` may run out of memory\nhelp: Handle failure with `else`.\nplaceholder: {} else { {c} }",
       "",
       "",
     )
@@ -281,10 +283,12 @@ export positional fn missing(s: &Subjects.Subject, own: Core.Step) {
     s.tell(.T032, node, "This value may be `none`\nhelp: Use `if let one = {}` and read the member from `one`.", "", "")
     return
   }
+  let is = s.row(own.type).is
+  s.book.c = StandIns.value(&s, if is.form == .maybe then is.of else 0)
   s.tell(
     .T032,
     node,
-    "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else 0)",
+    "This value may be `none`\nhelp: Use `else` to supply a fallback.\nplaceholder: ({} else {c})",
     "",
     "",
   )

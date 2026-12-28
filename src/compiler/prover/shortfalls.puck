@@ -633,8 +633,8 @@ positional fn asked(
     nonzero { Misfits.divisor(&s, &body, own, one, a) }
     divides { Misfits.overflow(&s, own.node, Phrasing.kind_of(&s, own.type)) }
     shifts { Misfits.shift(&s, &body, own, one, a) }
-    given { Overruns.missing(&s, own) }
-    holds { Overruns.missing(&s, own) }
+    given { Overruns.missing(&s, f, own) }
+    holds { Overruns.missing(&s, f, own) }
     claim { Overruns.relation(&s, own) }
     keeps { Overruns.kept(&s, f, own) }
     trips { Overruns.trips(&s, own) }

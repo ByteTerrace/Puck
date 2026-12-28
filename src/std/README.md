@@ -158,7 +158,8 @@ Which of two neighbours to take:
   `worlds/wilds` for different ones.
 - A [list](collections/lists.puck) for what is read in order, a [map](collections/maps.puck) for what is found by a
   key, and a [set](collections/sets.puck) for keys alone. An [index](collections/indexes.puck) finds by a key what
-  already lies in numbered places, such as texts, and [names](collections/names.puck) number the texts themselves.
+  already lies in numbered places, such as texts, and an [interner](collections/interners.puck) numbers the texts
+  themselves.
 - For what waits its turn, a [queue](collections/queues.puck) in a state and a [ring](collections/rings.puck) outside
   it. A `Queues.Queue(Order, 8)` holds up to eight orders. Its `pop` moves the others up and restores the last slot
   so the bytes and hash of a queue started with its defaults depend only on what still waits. A ring has any size,
@@ -207,8 +208,10 @@ Which of two neighbours to take:
   faster ones, and so is `sort_by_key` for keys with an ID each in rows of their own. If the
   checker cannot prove that the elements fit, the call needs an `else`. With a supply, its `sort` takes that memory and
   remembers a shortage. `sort_places` needs none for up to 4,096 elements, and moves large ones only once.
-- [Grids](collections/grids.puck) for sets of cells on a grid of any shape: what is connected, near or in line.
-  [BitGrids](collections/bitgrids.puck) looks up lines from one cell on an 8×8 grid.
+- [Grids](collections/grids.puck) for sets of cells on a grid: what is connected, near or in line. A `Grid(19, 19)` is
+  a board of up to 128 by 128 cells that lies in saved state. A `Shape` is laid out as the program runs, for any size,
+  holes, hexagons and wrapping edges. On an 8×8 grid in a `u64` the module also gives what is seen along rows, columns
+  and diagonals.
 - For requests to services, [HttpRequests](net/httprequests.puck) with [Jobs](net/jobs.puck); for who may send them,
   [Credentials](net/credentials.puck); and for things in a container of a cloud, [Storage](net/storage.puck). What they
   promise is a [contract](../../spec/identity.md). They reach the system by a [table](net/surroundings.puck) that

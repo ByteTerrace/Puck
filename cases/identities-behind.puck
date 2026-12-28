@@ -1,5 +1,6 @@
 // A module that implements an interface can use lines with `=>` in its own code. The interface says nothing of them, so
 // what calls through it keeps both calls of `trip`, and rests on nothing that it cannot try.
+// puckc check --passes
 module Door implements Turns
 export fn over(x: u8) -> u8 { return wrap(x + 7) }
 export fn back(x: u8) -> u8 { return wrap(x - 7) }

@@ -1149,7 +1149,12 @@ export fn answer(p: &Plan, i: u32, asker: u32, number: u64, brings: u64, questio
   Views.copy(to = room, from = question)
   let place = row[one.answer_at..] else { return }
   let self = state[block.offset..] else { return }
-  decide(at = one.call, self = address(self), question = address(room), answer = address(place), asker = asker)
+  // A script also says whether it goes on. WebAssembly stops a call that asks for another result than the function gives.
+  if one.later {
+    let _ = still(at = one.call, self = address(self), question = address(room), answer = address(place), asker = asker)
+  } else {
+    decide(at = one.call, self = address(self), question = address(room), answer = address(place), asker = asker)
+  }
   let seat = &p.seats[one.seat] else { return }
   let taken = place[seat.taken] else { return }
   if brings != 0 and taken != 0 { seat.seat_player(state = state, place = asker, mark = brings) }

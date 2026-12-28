@@ -1,4 +1,5 @@
 // A line for numbers in a range is used only where the numbers of the caller lie in it, also as lanes and as members.
+// puckc check --passes
 module Ranged
 struct Small { a: u8 in 0..=9 }
 fn low(a: u8) -> u8 { return if a < 10 then 1 else 0 }
