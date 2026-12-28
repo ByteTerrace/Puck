@@ -10,6 +10,7 @@
 /// the stretches cover (Boissinot, Brandner and others, A Non-iterative Data-Flow Algorithm for Computing Liveness
 /// Sets, 2011).
 module LiveRanges
+import BitWords
 import Chips
 import Lir
 import Lists
@@ -180,9 +181,8 @@ struct Marks {
 }
 
 positional fn note(m: &Marks, b: u32) {
+  BitWords.add(to = m.seen, number = b) else { return }
   let word = b / 64
-  let had = m.seen[word] else { return }
-  m.seen[word] = had | (1u64 << (b % 64)) else { return }
   m.low = min(m.low, word)
   m.high = max(m.high, word)
 }
@@ -349,7 +349,7 @@ export positional fn find(c: &Lir.Code, chip: Chips.Chip, room: &Supplies.Supply
   m.leaves = room.zeros(blocks)
   m.writes = room.zeros(blocks)
   m.work = room.zeros(blocks)
-  m.seen = room.zeros((u64(blocks) + 63) / 64)
+  m.seen = room.zeros(BitWords.words_for(count = blocks))
   if room.short { return }
   for v in 0..values {
     let start = heads[v] else { break }
