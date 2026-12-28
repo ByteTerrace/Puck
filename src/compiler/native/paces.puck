@@ -60,11 +60,14 @@ export positional fn run(c: &Edited.Code) -> bool {
 }
 
 // Whether the registers hold all that the loop [at] carries and all that it reads from in front of it, but for numbers.
+// Behind a call few of them have what they had, so what a loop with one carries lies in the frame.
 positional fn has_room(c: &Edited.Code, at: u32) -> bool {
   let body = c.step(at).region
   var held = c.step(at).operands.count
   c.begin()
   for one in c.order(body) {
+    let op = c.step(one).op
+    if op == .call or op == .call_pointer or op == .split { return false }
     for v in c.reads(one) {
       if c.is_marked(v) { continue }
       c.mark(v)
