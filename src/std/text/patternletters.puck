@@ -36,7 +36,7 @@ export positional struct Range { low: u32 high: u32 }
 /// A set of characters that is being put together, in room of the caller. Its ranges stand in order, and no two of them
 /// touch or lie over each other, so the room holds what the set is, however it was said.
 export struct Draft {
-  ranges: &[Range]
+  ranges: &[Range] = []
   count: u32 = 0       /// How many of [ranges] are used.
   is_full: bool = false   /// Whether a range did not fit. Then the set lacks it.
 }
@@ -153,9 +153,9 @@ export fn size_of(draft: Draft) -> u32 {
 
 /// The sets that a pattern names, each once.
 export struct Pool {
-  ranges: &[Range]        /// The ranges of all sets, one behind the other.
+  ranges: &[Range] = []        /// The ranges of all sets, one behind the other.
   used: u32 = 0
-  sets: &[Spans.Span]     /// Where each set lies in [ranges].
+  sets: &[Spans.Span] = []     /// Where each set lies in [ranges].
   count: u32 = 0
 }
 
@@ -198,13 +198,13 @@ const ascii = 128
 
 /// The letters of a pattern: the runs of characters that it cannot tell apart, and the letter of each.
 export struct Alphabet {
-  starts: &[u32]      /// The first character of each run, in order. The first is 0.
-  of_run: &[u8]       /// The letter of each run.
+  starts: &[u32] = []      /// The first character of each run, in order. The first is 0.
+  of_run: &[u8] = []       /// The letter of each run.
   runs: u32 = 0
-  letters: u32 = 0    /// How many letters there are, at least one.
-  of_ascii: &[u8]     /// The letter of each byte of ASCII.
+  letters: u32 = 0         /// How many letters there are, at least one.
+  of_ascii: &[u8] = []     /// The letter of each byte of ASCII.
   /// For each set of the pool, a mask of [mask_words] words: the letters that are in it.
-  masks: &[u64]
+  masks: &[u64] = []
 }
 
 /// What cutting a pool into letters can end with.
@@ -261,7 +261,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
         let first = word_at(starts, run) else { break }
         if first > one.high { break }
         let at = u64(run) * width + s / 64
-        signs[at] = (signs[at] else 0) | (1u64 << (s % 64)) else { return .no_memory }
+        signs[at] = signs[at] | (1u64 << (s % 64)) else { return .no_memory }
         sat(run += 1)
       }
     }
@@ -296,7 +296,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
       let sign = signs[u64(run) * width + s / 64] else 0
       if (sign >> (s % 64)) & 1 == 0 { continue }
       let at = u64(s) * mask_words + letter / 64
-      masks[at] = (masks[at] else 0) | (1u64 << (letter % 64)) else { return .no_memory }
+      masks[at] = masks[at] | (1u64 << (letter % 64)) else { return .no_memory }
     }
   }
   let of_ascii = room([u8; ascii], &from) else { return .no_memory }

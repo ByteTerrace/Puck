@@ -161,9 +161,9 @@ export struct Node { kind: Kind a: u32 b: u32 c: u32 at: u32 }
 
 /// The tree of a pattern.
 export struct Tree {
-  nodes: &[Node]
+  nodes: &[Node] = []
   count: u32 = 0
-  kids: &[u32]       /// The children of the nodes that have a list of them.
+  kids: &[u32] = []       /// The children of the nodes that have a list of them.
   kid_count: u32 = 0
   root: u32 = 0
 }
@@ -190,20 +190,20 @@ export enum Last: u8 { nothing = 0 part = 1 repeated = 2 }
 
 /// A reader with all it keeps. It is made on the stack and used for one text.
 export struct Reader {
-  text: [u8]
+  text: [u8] = ""
   at: u64 = 0
   allows: Allows = .none
   fault: Fault = .none      /// What is wrong, if something is,
   fault_at: u32 = 0         /// and at which byte.
-  tree: Tree
-  pool: PatternLetters.Pool
-  draft: PatternLetters.Draft
-  spare: &[PatternLetters.Range]   // Room for a set while what it lacks is worked out,
-  held: &[PatternLetters.Range]    // for the first set of a subtraction while the second is read,
-  aside: &[PatternLetters.Range]   // and for what a class lacks.
-  items: &[u32]
+  tree: Tree = Tree()
+  pool: PatternLetters.Pool = PatternLetters.Pool()
+  draft: PatternLetters.Draft = PatternLetters.Draft()
+  spare: &[PatternLetters.Range] = []   // Room for a set while what it lacks is worked out,
+  held: &[PatternLetters.Range] = []    // for the first set of a subtraction while the second is read,
+  aside: &[PatternLetters.Range] = []   // and for what a class lacks.
+  items: &[u32] = []
   item_count: u32 = 0
-  frames: &[Frame]
+  frames: &[Frame] = []
   depth: u32 = 0
   last: Last = .nothing
   case_folds: bool = false
@@ -215,7 +215,7 @@ export struct Reader {
 // How many ranges one set can have while it is put together.
 const most_in_set: u32 = 2048
 
-/// Notes that [fault] is wrong at [at]. The first fault stays.
+// Notes that [fault] is wrong at [at]. The first fault stays.
 positional fn stop(r: &Reader, fault: Fault, at: u64) {
   if r.fault == .none {
     r.fault = fault
@@ -237,7 +237,7 @@ export fn read(r: &Reader, spelling: [u8], allows: Allows, from: &Memory.Source)
     stop(&r, .utf8, at)
     return false
   }
-  if not open(&r, from) {
+  if not open(&r, &from) {
     stop(&r, .no_memory, 0)
     return false
   }
@@ -530,7 +530,7 @@ positional fn repeat(r: &Reader, at: u64, low: u32, high: u32?) {
   r.last = .repeated
 }
 
-// The number that stands at [at], and where it ends. It stops above [most_repeat].
+// A number that was read, and where it ends. It stops above [most_repeat].
 struct Count { value: u32 end: u64 }
 
 positional fn count_at(r: &Reader, at: u64) -> Count? {
@@ -579,7 +579,10 @@ positional fn counts(r: &Reader, at: u64) {
 // What an escape stands for.
 enum Escape: u8 { letter = 0 digit = 1 blank = 2 word = 3 other = 4 }
 
-struct Escaped { kind: Escape letter: u32 is_negated: bool }
+// The letter of an escape that stands for none: a class, or one that the text ends within. No character has this number.
+const no_letter: u32 = greatest(u32)
+
+struct Escaped { kind: Escape letter: u32 = no_letter is_negated: bool = false }
 
 positional fn is_alphanumeric(c: u8) -> bool {
   return (c >= '0' and c <= '9') or (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z')
