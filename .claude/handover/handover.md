@@ -61,6 +61,9 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    `worlds/cores.py`: wilds, 36,000 ticks, old 88.9 us, new 465.3, 5.23 times; pinned 131.6, 475.8, 3.62 times. ambertide,
    18,000 ticks, old 197.5, new 536.6, 2.72 times; pinned 265.9, 545.2, 2.05 times. The old one woke three helpers for each
    long loop of wilds and 1.5 for each of ambertide; the new one starts three and wakes none.
+   Puck beside C# (JIT), 2026-12-27, programs of cecb1a389e: the table is in tests/rivals/README.md on `rivals-deck`, the six
+   outputs, the two of `--quick` and the clock of each run are in `rivals/`, by `rivals/rivals.py`. No C++ and no Native AOT:
+   the Deck has neither clang nor gcc. The worktree is .worktrees/rivals-deck.
 4. The snapshot with less memory, when the lead names it: the same three things as at 3da917a4a0.
 5. Which phase of the self-link holds the peak of 1.2 GB. `PUCK_MEMORY=1` said nothing in `selfmaking`.
 6. Trials on Zen 2 that were stopped and never ran whole: `check --web --each cases`, system, loss, net, console.
