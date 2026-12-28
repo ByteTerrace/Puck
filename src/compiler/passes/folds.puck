@@ -42,6 +42,7 @@ export positional fn make(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32
   if op == .divide or op == .remainder or op == .lookup or op == .root { own[0] = written(&p, own[0]) }
   if op == .root { own[0] = long_written(&p, own[0]) }
   if op == .divide or op == .remainder or op.within(.shift_left, .rotate_right) { own[1] = written(&p, own[1]) }
+  for k in 0..count { if like.type.kind.is_fixed() or p.type(own[k]).kind.is_fixed() { p.asks(own[k]) } }
   let row = stack(Pools.Node)
   row = like
   let a = own[0]
@@ -181,7 +182,7 @@ export positional fn choice(p: &Pools.Pool, asks: u32, yes: u32, no: u32) -> u32
 export positional fn claim(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzero: bool, top: u32, less: i64) -> u32 {
   let value = p.stand(n)
   let type = p.type(value)
-  let plain = Pools.full(type)
+  let plain = Pools.full(Pools.lane(type))
   let least: i128 = Evaluator.number(type.kind, low) else least(i128)
   let most: i128 = Evaluator.number(type.kind, high) else greatest(i128)
   if let is = p.value(value) {
@@ -193,9 +194,12 @@ export positional fn claim(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzer
   let had = p.node(value)
   let said = Pools.Range(is_known = plain.is_known, low = least, high = most)
   var into = value
-  if top == nowhere {
-    let without_zero = not nonzero or had.traits & .nonzero != .none or had.range.low > 0 or had.range.high < 0
-    if Pools.within(had.range, said) and without_zero { return value }
+  let own = p.each(value)
+  let is_settled = Pools.within(own, said) or (said.is_known and p.settles(p.bare(value), said))
+  if top == nowhere and is_settled {
+    // What always lies there says so by itself, and whoever rests on it writes that ([written]).
+    let now = Pools.meets(own, said)
+    if not nonzero or had.traits & .nonzero != .none or now.low > 0 or now.high < 0 { return value }
   }
   // Of two claims one behind the other the second says all, but for what the first says of another number.
   if had.op == .prove and had.kids.count == 1 { into = p.bare(value) }
@@ -206,8 +210,8 @@ export positional fn claim(p: &Pools.Pool, n: u32, low: u128, high: u128, nonzer
   like.is_pinned = true
   like.number = if top == nowhere then 0 else less
   if nonzero or had.traits & .nonzero != .none { like.traits = .nonzero }
-  let ends = if said.is_known then Pools.meets(said, had.range) else Pools.Range()
-  like.range = ends
+  let ends = if said.is_known then Pools.meets(said, p.each(value)) else Pools.Range()
+  if type.lanes > 1 { like.each = ends } else { like.range = ends }
   let lows = if ends.is_known then Evaluator.bits(type.kind, ends.low) else low
   let highs = if ends.is_known then Evaluator.bits(type.kind, ends.high) else high
   let made = if top == nowhere then p.ask(&like, [into], [lows, highs])
@@ -1205,9 +1209,10 @@ positional fn smaller(p: &Pools.Pool, row: &Pools.Node, a: u32, b: u32, fits: Po
 export positional fn written(p: &Pools.Pool, n: u32) -> u32 {
   let one = p.node(n)
   let kind = one.type.kind
-  if one.op == .constant or one.op == .prove or not one.range.is_known or kind == .bool { return n }
-  if one.range == Pools.full(one.type) { return n }
-  return claimed(&p, n, Evaluator.bits(kind, one.range.low), Evaluator.bits(kind, one.range.high), false)
+  let range = p.each(n)
+  if one.op == .constant or one.op == .prove or not range.is_known or kind == .bool { return n }
+  if range == Pools.full(Pools.lane(one.type)) { return n }
+  return claimed(&p, n, Evaluator.bits(kind, range.low), Evaluator.bits(kind, range.high), false)
 }
 
 // The same for a `u128` that was an `i128`. Nothing is known of the one here ([Pools.full]), but of the other.
@@ -1254,6 +1259,7 @@ export positional fn claimed(p: &Pools.Pool, n: u32, low: u128, high: u128, nonz
   like.type = has.type
   like.is_pinned = true
   like.range = has.range
+  like.each = has.each
   return p.ask(&like, [made], [low, high])
 }
 
@@ -1638,7 +1644,13 @@ positional fn range_of(p: &Pools.Pool, row: &Pools.Node, kids: [u32]) -> Pools.R
   let had = p.type(first)
   if row.op.within(.count_ones, .trailing_zeros) { return between(0, i128(had.kind.bytes()) * 8) }
   if had.lanes != 1 { return all }
-  return given_by(&row, all, had.kind, p.node(first).range, p.node(second).range, p.node(third).range)
+  let made = given_by(&row, all, had.kind, p.node(first).range, p.node(second).range, p.node(third).range)
+  return if is_square(&row, kids) and made.low < 0 and made != all then between(0, made.high) else made
+}
+
+// Whether the step [row] of [kids] is the product of a number and itself. One that fits its type is not below 0.
+positional fn is_square(row: &Pools.Node, kids: [u32]) -> bool {
+  return (row.op == .multiply or row.op == .multiply_wide) and length(kids) == 2 and kids[0] == kids[1]
 }
 
 // The same for each lane of a vector, if the step works on each lane for itself.

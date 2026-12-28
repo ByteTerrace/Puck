@@ -225,7 +225,12 @@ positional fn runs(w: &Weaving.Loom, from: u32, end: u32) depth Weaving.most_dee
         Plain.faults(&w, at, own)
         break
       }
-      else { if not w.l.widths.is_idle(own) { Plain.plain(&w, at, own) } }
+      else {
+        if not w.l.widths.is_idle(own) {
+          Plain.plain(&w, at, own)
+          for nth in 0..own.count { Weaving.says_fixed(&w, sat(own.value + nth)) }
+        }
+      }
     }
     at = Weaving.behind(&w, at)
   }
