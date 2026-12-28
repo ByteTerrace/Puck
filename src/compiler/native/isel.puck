@@ -422,6 +422,9 @@ positional fn operator_of_one(w: &Work, step: Pir.Step) {
   s.set(value, made.used())
 }
 
+// How many steps that keep a number stand between a root and the comparison of it: `prove`, `raw` and `prove`.
+const most_readings: u32 = 3
+
 // The step that makes [value], if one read is all that [value] has.
 positional fn sole_maker(s: &Leaves.Work, value: u32) -> Pir.Step? {
   if (s.uses[value] else 0) != 1 or s.type_of(value).lanes != 1 { return none }
@@ -446,10 +449,12 @@ positional fn root_comparison(w: &Work, step: Pir.Step) -> bool {
     if op != .less and op != .at_least { continue }
     if not Leaves.has_sign(s.type_of(radius).kind) { continue }
     var maker = sole_maker(&s, root) else { continue }
-    // A fixed-point length is the root of the sum of the squares read as it lies.
-    if maker.op == .raw {
-      root = s.body.reads(maker)[0] else { continue }
-      maker = sole_maker(&s, root) else { continue }
+    // A fixed-point length is the root of the sum of the squares read as it lies, with a `prove` behind the root and one
+    // behind the reading. Neither step changes the number.
+    for _ in 0..most_readings {
+      if maker.op != .raw and maker.op != .prove { break }
+      root = s.body.reads(maker)[0] else { break }
+      maker = sole_maker(&s, root) else { break }
     }
     if maker.op != .root { continue }
     let of = s.body.reads(maker)[0] else { continue }

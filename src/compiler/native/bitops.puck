@@ -345,8 +345,8 @@ positional fn carry_order(c: &Lir.Code, n: u32) {
   }
 }
 
-// `n + (a < b)` is `cmp a, b; adc n, 0`: the comparison leaves in the carry what would else be made a register of by
-// `setb` and `movzx`, and then be added. Where it says the opposite, 1 is added in any case and the carry taken away
+// `n + (a < b)` is `cmp a, b; adc n, 0`: the comparison leaves in the carry what would else be made a register of and
+// then be added. The truth value is a choice between 1 and 0, as the passes write `u64(a < b)`, or a `set`. Where it says the opposite, 1 is added in any case and the carry taken away
 // from that, and so for a difference. Returns whether the instruction at [n] is that now.
 positional fn counted(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) -> bool {
   let i = at(&c, n)
@@ -357,8 +357,18 @@ positional fn counted(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) ->
     let k = only(&w, &c, n, value) else { continue }
     let own = at(&c, k)
     // `only` leaves out what has a test of its own.
-    if own.op != .set { continue }
     var cond = own.cond
+    if own.op == .select {
+      let yes = use(&c, own, 2)
+      let no = use(&c, own, 3)
+      if is_number(yes, 0, 8) and is_number(no, 1, 8) {
+        cond = Notes.other(cond)
+      } else if not is_number(yes, 1, 8) or not is_number(no, 0, 8) {
+        continue
+      }
+    } else if own.op != .set {
+      continue
+    }
     var a = use(&c, own, 0)
     var b = use(&c, own, 1)
     if let order = by_carry(cond, own.size, a, b) {

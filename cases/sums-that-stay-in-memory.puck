@@ -17,8 +17,11 @@ fn low_byte(a: &[u32], k: u32 in 0..4) -> u8 {
 }
 fn bits_at(a: &[u64], k: u32 in 0..4) -> u32 { return if k < length(a) then popcount(a[k]) else 0 }
 fn folded(crc: u32, a: &[u64], k: u32 in 0..4) -> u32 { return if k < length(a) then crc32(crc, a[k]) else crc }
+// The element is read whatever the choice is, so `cmovcc` may read it: a load behind a condition stays behind it.
 fn picked(a: &[u64], k: u32 in 0..4, x: u64, y: u64) -> u64 {
-  return if k < length(a) then (if x < y then a[k] else x) else y
+  if k >= length(a) { return y }
+  let had = a[k]
+  return if x < y then had else x
 }
 
 example {
