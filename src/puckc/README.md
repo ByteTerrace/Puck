@@ -558,9 +558,10 @@ A file with something wrong is never cached, and one whose blocks read the count
 [instruction that it lacks](../../spec/lang.md#documentation), is checked each time, as are cases. `--cache-report` names the files that have to be checked. `--cache-verify` checks all of them, and ends with 1 where the
 cache says something else.
 
-With `PUCK_PROCESSOR=least` a check tries blocks as on a processor of ISA 1 without SHA instructions. There a block that
-asks first whether they are there runs as machine code, and one that runs them all the same is left to the interpreter. Their results are
-cached apart from those of the processor as it is, by the same key.
+With `PUCK_PROCESSOR=least`, `check` takes the processor for one of ISA 1 without SHA and AES instructions where it
+chooses which blocks run as machine code. A block that meets one of them in the interpreter is left there and counted.
+One that asks the processor first runs as machine code, where the processor answers as it is. What such a check finds is
+cached apart from what one without the variable finds.
 
 Which compiler a puckc is, for all that it caches, [the linker puts into it](../compiler/own_code.puck): the digest of
 the whole program as it is without that. So a new puckc makes, proves and tries everything again. No command reads its

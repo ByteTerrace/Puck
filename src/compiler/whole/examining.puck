@@ -78,8 +78,15 @@ const cell_bytes: u32 = 64
 /// What the blocks are tried with beside the usual. [passes] has both the interpreter and the processor run what the
 /// passes make of them, as in a linked program. [web] has the processor run what was made of their WebAssembly, and
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
-/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]).
-export struct Tries { passes: bool = false web: bool = false scribbles: bool = false arm64: [u8] = "" }
+/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [least] takes the processor
+/// for one of ISA 1 without SHA and AES instructions in choosing which blocks run as machine code ([Shell.Shell]).
+export struct Tries {
+  passes: bool = false
+  web: bool = false
+  scribbles: bool = false
+  arm64: [u8] = ""
+  least: bool = false
+}
 
 // So many instructions of a block run one at a time. The system takes some µs to stop behind each.
 const most_stepped: u64 = 20000
@@ -115,19 +122,25 @@ example {
       == "4 blocks were not tried as machine code, for want of SHA instructions, which this processor lacks"
 }
 
-// Those of [needs] that a processor with the extensions [has] does not have.
-positional fn lacking(needs: Needs, has: Cpu.Features) -> Needs {
-  return Needs(sha = needs.sha and has & .sha == .none, aes = needs.aes and has & .aes == .none)
+// Those of [needs] that a processor with the extensions [has] does not have, or all of them if it is taken for the
+// [least] one.
+positional fn lacking(needs: Needs, has: Cpu.Features, least: bool) -> Needs {
+  let found: Cpu.Features = if least then .none else has
+  return Needs(sha = needs.sha and found & .sha == .none, aes = needs.aes and found & .aes == .none)
 }
 
 example {
   let both = Needs(sha = true, aes = true)
-  let without_sha = lacking(both, .aes)
+  let without_sha = lacking(both, .aes, false)
   without_sha.sha and not without_sha.aes
-  let without_aes = lacking(both, .sha)
+  let without_aes = lacking(both, .sha, false)
   without_aes.aes and not without_aes.sha
-  let neither = lacking(Needs(), .none)
+  let neither = lacking(Needs(), .none, false)
   not neither.sha and not neither.aes
+  let taken_for_least = lacking(both, .aes, true)
+  taken_for_least.sha and taken_for_least.aes
+  let met_none = lacking(Needs(), .aes, true)
+  not met_none.sha and not met_none.aes
 }
 
 /// How many blocks there were and how many of them did not hold.
@@ -917,7 +930,7 @@ positional fn run_coded(
     if was_told { continue }
     // The processor would stop at an instruction that it lacks, so such a block stays with the interpreter. The
     // WebAssembly of a block works these out without them.
-    let lacked = lacking(meets[k] else Needs(), has)
+    let lacked = lacking(meets[k] else Needs(), has, tries.least)
     if not tries.web and (lacked.sha or lacked.aes) {
       // One that the interpreter gave up on has then not been tried to its end by anything.
       let gave_up = left[k] else false
