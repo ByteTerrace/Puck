@@ -92,23 +92,55 @@ export struct Subject {
 
 /// What the tree alone does not say of a node in a body: the type of what it gives, or of what a dot in front of it
 /// stands for, and of a call the function by its module and its name, and whether it can change its first parameter.
-/// The numbers are the same in every module.
-export struct Noted { type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false }
+/// The numbers are the same in every module. `several` says that readings of one node led to different modules, as in
+/// a body for several types.
+export struct Noted { type: u32 = 0 home: u32 = 0 name: u32 = 0 changes: bool = false several: bool = false }
 
 /// Notes that the node [node] gives a value of [type], for whoever asks. What is read again says it again, and what
 /// knows no type leaves the one that was known.
 export positional fn note(s: &Subject, node: u32, type: u32) {
-  if type != 0 and type != s.desk.unknown { if let one = &s.notes[node] { one.type = type } }
+  if type != 0 and type != s.desk.unknown {
+    if let one = &s.notes[node] {
+      if one.type != 0 and one.type != type {
+        let before = s.type_home(one.type)
+        let now = s.type_home(type)
+        if before != 0 and now != 0 and before != now { one.several = true }
+      }
+      one.type = type
+    }
+  }
 }
 
 /// Notes that the call [node] is one of [f].
 export positional fn note_call(s: &Subject, node: u32, f: Modules.Function) {
   let one = &s.notes[node] else { return }
   let first = s.row(s.param_of(f, 0).type).is
+  if one.name != 0 and (one.home != f.home or one.name != f.name) { one.several = true }
   one.home = f.home
   one.name = f.name
   one.changes = if first.form == .reference then first.marks & .one == .none else first.marks & .writes != .none
 }
+
+// What the type [type] is, or what it leads to.
+positional fn led_to(s: &Subject, type: u32) -> Types.Type {
+  var is = s.row(type).is
+  for _ in 0..4 {
+    let leads = is.form == .reference or is.form == .maybe or (is.form == .view and is.marks & .one != .none)
+    if not leads { break }
+    is = s.row(is.of).is
+  }
+  return is
+}
+
+/// The name of the module that declares what the type [type] is or leads to, or 0 where the language has it.
+export positional fn type_home(s: &Subject, type: u32) -> u32 {
+  let is = led_to(&s, type)
+  if is.form == .owner { return is.name }
+  return if is.form == .record or is.form == .choice then is.home else 0
+}
+
+/// Whether a value of the type [type] is one that another world is asked through.
+export positional fn is_asked(s: &Subject, type: u32) -> bool { return led_to(&s, type).marks & .asks != .none }
 
 /// A file that lies beside a source, by the name that a `file(..)` in that gives. One that is named and not there has
 /// no [text] and is not [is_there].

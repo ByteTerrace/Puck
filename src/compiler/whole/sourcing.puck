@@ -117,6 +117,9 @@ export struct Program {
   /// Whether the lines with `=>` of all modules are read, also of those that are only named, for who makes a program
   /// that uses them. Said before [read].
   lines: bool
+  /// Whether somebody asks what the names of all modules stand for, as the digest of a world's source does, while all
+  /// is proved and checked as ever. Said before [read].
+  keeps_names: bool
   effort: Effort.Effort = Effort.Effort()  /// How hard the checks look. Said before [read].
   beside: Lists.List(Neighbour)  /// The files that lie beside sources, which constants can name.
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
@@ -1033,7 +1036,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
         crew = wave.inner,
         derived = unit.derived,
         derived_types = unit.types,
-        notes = p.skims and unit.is_asked,
+        notes = p.keeps_names or (p.skims and unit.is_asked),
         skims = p.skims,
         beside = beside.used(),
         lies = lies.used(),

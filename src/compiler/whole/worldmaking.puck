@@ -54,8 +54,11 @@ import Placing
 import Planfaces
 import Processors
 import Purposes
+import Referents
+import Relied
 import Said
 import Sha256
+import SourceDigests
 import Sourcing
 import Spans
 import Subjects
@@ -104,6 +107,12 @@ export struct Order {
   maps: bool = false         /// Whether [Maker.maps] gets where the code of each image comes from.
   keeps_steps: bool = false  /// Whether the steps of each module are kept as text in [Maker.steps].
 }
+
+// A function that a world has run: [name] of the module of the unit [unit], which the digest of its source begins with.
+struct Rooted { unit: u32 name: [u8] }
+
+// A function that the code of a root reaches, by the names of its module and its own.
+struct Called { module: [u8] name: [u8] }
 
 // A module with a `migrate`: what that says, and whether a state of the running plan waits for it.
 export struct Taking { name: [u8] said: [u8] takes: bool }
@@ -157,6 +166,8 @@ export struct Maker {
   played: Lists.List(Played)     /// and whose code they are.
   maps: Lists.List(CodeMaps.Map)   /// If [Order.maps] asks for them.
   maps_code: bool
+  rooted: Lists.List(Rooted)     // What the digest of the world begins with,
+  called: Lists.List(Called)     // and what the code of that reaches, which the digest may not leave out.
   blocks: u64                    // How many blocks the running plan has.
 }
 
@@ -239,6 +250,8 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   }
   Sourcing.needs(&w.program, shader_math)
   w.program.lines = order.polishes
+  // The digest of the source asks what the names in it stand for.
+  w.program.keeps_names = true
   if not Sourcing.read(&w.program, false, order.crew, &by) or w.program.wrong > 0 { return false }
   let homes = w.homes.used()
   let own = first_position(for home in homes where is_called(home, name)) else {
@@ -466,7 +479,7 @@ positional fn permit(w: &Maker, work: &Worlds.Work) {
       next = (next + 1)
       let read = &Sourcing.read_of(&w.program, at)[0] else { continue }
       let s = &read.writer.s
-      bring_seen(&w, at, false, &reached)
+      bring_seen(&w, at, &reached)
       let unit = w.program.units.get(at) else { continue }
       if not s.m.is_raw or at == entry or (is_node and takes(&w, entry, t.run(unit.name))) { continue }
       let say = if is_node then "Node entry `{a}` does not allow raw module `{b}`"
@@ -482,16 +495,15 @@ positional fn permit(w: &Maker, work: &Worlds.Work) {
   }
 }
 
-// Puts the units that the module of the unit [k] names behind [to], each once: its modules, and with [interfaces] its
-// interfaces too.
-positional fn bring_seen(w: &Maker, k: u32, interfaces: bool, to: &Lists.List(u32)) {
+// Puts the units of the modules that the module of the unit [k] names behind [to], each once, and no interfaces.
+positional fn bring_seen(w: &Maker, k: u32, to: &Lists.List(u32)) {
   let t = &Sourcing.table(&w.program)[0] else { return }
   let read = &Sourcing.read_of(&w.program, k)[0] else { return }
   let s = &read.writer.s
   for seen in s.m.sees.used() {
     for n in 0..w.program.units.count {
       let unit = w.program.units.get(n) else { break }
-      if (interfaces or not unit.is_interface) and t.run(unit.name) == s.text(seen.name) { bring(&w, n, &to) }
+      if not unit.is_interface and t.run(unit.name) == s.text(seen.name) { bring(&w, n, &to) }
     }
   }
 }
@@ -656,6 +668,14 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
     if at == length(modules.used()) { w.room.push(&modules, one.module) }
     w.room.push(&chosen, u32(at))
   }
+  // Before any code is made, since that notes what these reach.
+  w.rooted.clear()
+  w.called.clear()
+  for n in 0..length(instances) {
+    for name in roots_of(&w, &work, sat(u32(n))) {
+      w.room.push(&w.rooted, Rooted(unit = instances[n].module, name = name))
+    }
+  }
   let sheets = stack(Lists.List(Composing.Sheet))
   // Of each sheet its module, and the numbers that it was made with.
   let of_sheet = stack(Lists.List(u32))
@@ -675,14 +695,14 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   }
   // Instances of one module with the same numbers share a sheet.
   let keys = stack(Lists.List([u8]))
-  // Which instance has which numbers, which the digests of the sources take in.
-  let said = stack(Lists.List([u8]))
+  // Which numbers each instance has, which the digests of the sources take in.
+  let given: &[[u8]] = w.room.zeros(length(instances))
   for n in 0..length(instances) {
     let own = changed(changes.used(), sat(u32(n)))
     if length(own) == 0 { continue }
     let module = instances[n].module
     let key = key_of(&w, module, own)
-    w.room.push(&said, w.room.joined([instances[n].key, "\0", key]))
+    given[n] = said_of(&w, own) else { return false }
     var at = first_position(for it in keys.used() where it == key) else length(keys.used())
     if at == length(keys.used()) {
       w.room.push(&keys, key)
@@ -705,8 +725,10 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   asked.modules = modules.count
   asked.sheets = sheets.used()
   asked.chosen = chosen.used()
-  asked.source = digest_of_sources(&w, instances, false, said.used())
-  asked.pictures = digest_of_sources(&w, instances, true, said.used())
+  let referents = referents_of(&w)
+  asked.source = digest_of_sources(&w, &work, false, given, referents)
+  asked.pictures = digest_of_sources(&w, &work, true, given, referents)
+  if asked.source == "" or asked.pictures == "" { return refuse(&w, name, "the source of this has no digest") }
   asked.processor = row.processor
   asked.graphics = if not row.registers then Composing.graphics_web else Composing.graphics_vulkan
   asked.cuts = order.cuts
@@ -846,15 +868,22 @@ positional fn key_of(w: &Maker, k: u32, own: [Change]) -> [u8] {
   let t = &Sourcing.table(&w.program)[0] else { return "" }
   let unit = w.program.units.get(k) else { return "" }
   w.room.push_all(&key, t.run(unit.name))
-  for one in own {
-    w.room.push(&key, 0)
-    w.room.push_all(&key, one.name)
-    w.room.push(&key, 0)
-    w.room.push_number(&key, wrap(u32(length(one.values))))
-    w.room.push(&key, 0)
-    for value in one.values { put_bits(&w.room, &key, value.bits()) }
-  }
+  w.room.push_all(&key, said_of(&w, own))
   return key.used()
+}
+
+// The numbers [own] with their names, and nothing of the module that has them.
+positional fn said_of(w: &Maker, own: [Change]) -> [u8] {
+  let said = stack(Lists.List(u8))
+  for one in own {
+    w.room.push(&said, 0)
+    w.room.push_all(&said, one.name)
+    w.room.push(&said, 0)
+    w.room.push_number(&said, wrap(u32(length(one.values))))
+    w.room.push(&said, 0)
+    for value in one.values { put_bits(&w.room, &said, value.bits()) }
+  }
+  return said.used()
 }
 
 // Puts the number [bits] behind [to] in as many bytes for each number, so that where one ends does not hang on it.
@@ -906,68 +935,135 @@ positional fn numbered(w: &Maker, k: u32, order: Order, own: [Change], sheet: &C
 
 // ---- The digests of the sources
 
-// One digest over the tokens of the modules of the instances of [instances] and of all that these name, and over the
-// numbers that instances have, which [numbers] says. What the world does not reach is no part of it, so it is the same
-// whatever else is read beside it. The one of the ticks leaves the passes out, so that another picture is not another world. It says less than one over what
-// speaks of the ticks alone, and changes more often: comments and layout are all that it does not see.
-positional fn digest_of_sources(w: &Maker, instances: [Worlds.Instance], with_passes: bool, numbers: [[u8]]) -> [u8] {
-  let reached = stack(Lists.List(u32))
-  for one in instances { bring(&w, one.module, &reached) }
-  var next: u32 = 0
-  while next < reached.count bound greatest(u32) {
-    let at = reached.get(next) else { break }
-    bring_seen(&w, at, true, &reached)
-    next = (next + 1)
+// The functions of the instance number [n] that run: its ticks and what other worlds ask of it. A node calls all that
+// its modules show, as the entry of one has no ticks.
+positional fn roots_of(w: &Maker, work: &Worlds.Work, n: u32) -> [[u8]] {
+  let one = work.world.instances.get(n) else { return [] }
+  let known = work.known
+  let face = &known[one.module].face else { return [] }
+  let roots = stack(Lists.List([u8]))
+  for name in stack(["state", "begin", "tick"]) { w.room.push(&roots, name) }
+  for it in work.world.exports.used() {
+    if it.of.instance != one.key or it.of.is == .state { continue }
+    let functions = if it.of.is == .script then face.scripts else face.functions
+    if let f = functions[it.of.number] { w.room.push(&roots, f.name) }
   }
-  let all = stack(Lists.List([u8]))
-  for k in reached.used() {
+  if work.world.plan.kind == .node { for f in face.functions { w.room.push(&roots, f.name) } }
+  return roots.used()
+}
+
+// The names of what the plan has by its place alone in the instance number [n]: the inputs, to which a world gives
+// something, the numbers among them, and the functions and scripts that other worlds ask for, by the keys of these.
+// With another order each place is of something else, and the plan would not say so.
+positional fn order_of(w: &Maker, work: &Worlds.Work, n: u32) -> [[u8]] {
+  let one = work.world.instances.get(n) else { return [] }
+  let known = work.known
+  let face = &known[one.module].face else { return [] }
+  let order = stack(Lists.List([u8]))
+  for input in face.inputs { w.room.push(&order, input.name) }
+  for number in face.numbers { w.room.push(&order, number.name) }
+  let asked = stack(Lists.List(Worlds.Export))
+  for it in work.world.exports.used() {
+    if it.of.instance == one.key and it.of.is != .state { w.room.push(&asked, it) }
+  }
+  w.room.sort(items = asked.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
+  for it in asked.used() {
+    let functions = if it.of.is == .script then face.scripts else face.functions
+    if let f = functions[it.of.number] { w.room.push(&order, f.name) }
+  }
+  return order.used()
+}
+
+// By unit what the names of each module that was read stand for, where its grammar does not say it ([Referents]).
+positional fn referents_of(w: &Maker) -> [[Referents.Referent]] {
+  let all: &[[Referents.Referent]] = w.room.zeros(w.program.units.count)
+  for k in 0..length(all) {
+    let n = sat(u32(k))
+    let unit = w.program.units.get(n) else { break }
+    let file = &Sourcing.file_of(&w.program, n)[0] else { continue }
+    let read = &Sourcing.read_of(&w.program, n)[0] else { continue }
+    let own = file.tree.node(unit.node)
+    let to: &[Referents.Referent] = w.room.zeros(sat(own.end - own.first))
+    Referents.list(&read.writer.s, own.next, to)
+    all[k] = to
+  }
+  return all
+}
+
+// The digest of what the source says of the ticks of the world [work], or with [of_passes] of its passes
+// ([SourceDigests]). The two are apart, so that another picture is not another world. [numbers] says by instance which
+// numbers it has. Returns nothing, and tells why, where there is none or where it leaves out a function that the code
+// of a world calls.
+positional fn digest_of_sources(
+  w: &Maker,
+  work: &Worlds.Work,
+  of_passes: bool,
+  numbers: [[u8]],
+  referents: [[Referents.Referent]],
+) -> [u8] {
+  let t = &Sourcing.table(&w.program)[0] else { return "" }
+  let instances = work.world.instances.used()
+  let walk = stack(SourceDigests.Walk)
+  walk.open(&w.room.from)
+  for k in 0..w.program.units.count {
     let unit = w.program.units.get(k) else { break }
     let file = &Sourcing.file_of(&w.program, k)[0] else { continue }
-    let tree = &file.tree
-    let text = stack(Lists.List(u8))
-    let end = tree.node(unit.node).end
-    var at = tree.node(unit.node).first
-    var id = unit.node
-    let after = tree.node(unit.node).next
-    while at < end bound greatest(u32) {
-      // The next pass at or behind the token.
-      var skip = end
-      var resume = end
-      while id < after bound greatest(u32) {
-        if not with_passes and tree.kind(id) == .Pass and tree.node(id).first >= at {
-          skip = tree.node(id).first
-          resume = tree.node(id).end
-          id = max(tree.node(id).next, id + 1)
-          break
-        }
-        id += 1
-      }
-      for n in at..max(at, skip) {
-        w.room.push_all(&text, tree.tokens.text(n))
-        w.room.push(&text, 0)
-      }
-      at = max(resume, (at + 1))
-    }
-    // What a constant of the module takes from a file is a part of its source, so it lies with the module: the same
-    // files beside other modules are another program.
+    // What a constant of the module takes from a file is a part of its source.
+    let files = stack(Lists.List(SourceDigests.Neighbour))
     for one in w.beside.used() {
       if one.path != unit.path { continue }
-      w.room.push(&text, if one.file.is_there then 1 else 0)
-      for part in stack([one.file.name, one.file.text]) {
-        w.room.push_number(&text, length(part))
-        w.room.push(&text, 0)
-        w.room.push_all(&text, part)
+      w.room.push(&files, SourceDigests.Neighbour(name = one.file.name, text = one.file.text))
+    }
+    var implements: [u8] = ""
+    if any(for it in instances { it.module == k }) {
+      if let read = &Sourcing.read_of(&w.program, k)[0] {
+        let s = &read.writer.s
+        if s.m.implements != 0 { implements = s.text(s.m.implements) }
       }
     }
-    // The order of the files says nothing.
-    w.room.push(&all, digest(&w, text.used()))
+    let named = referents[k] else []
+    walk.add(SourceDigests.Module(
+      name = t.run(unit.name),
+      implements = implements,
+      tree = u64(address(file.tree)),
+      node = unit.node,
+      files = files.used(),
+      referents = named,
+    ))
   }
-  w.room.push_all(&all, numbers)
-  let sorted: &[[u8]] = w.room.copy(all.used())
-  w.room.sort(items = &sorted, less = (a, b) { Views.is_less(a = a, b = b) })
-  let joined = stack(Lists.List(u8))
-  for one in sorted { w.room.push_all(&joined, digest(&w, one)) }
-  return digest(&w, joined.used())
+  for n in 0..length(instances) {
+    let unit = w.program.units.get(instances[n].module) else { return "" }
+    let roots: [[u8]] = if of_passes then [] else roots_of(&w, &work, sat(u32(n)))
+    let given = numbers[n] else ""
+    walk.begin(
+      module = t.run(unit.name),
+      numbers = given,
+      order = order_of(&w, &work, sat(u32(n))),
+      names = roots,
+    )
+    if of_passes { walk.begin_all(.Pass) }
+  }
+  let made: &[u8] = w.room.zeros(Pens.digest_bytes)
+  let out = &made[0..Pens.digest_bytes] else { return "" }
+  if not walk.finish(out) { return "" }
+  if not of_passes and work.world.plan.kind == .world {
+    // The reader has no part in the digest beyond the names, so only this tells that both mean the same by those.
+    for one in w.called.used() {
+      if not walk.leaves_out(one.module, one.name) { continue }
+      let line = w.room.joined(
+        [
+          "puckc bug: the digest of the source leaves out `",
+          one.module,
+          ".",
+          one.name,
+          "`, which the world calls. Report with a minimal program"
+        ],
+      )
+      let _ = refuse(&w, "puckc", line)
+      return ""
+    }
+  }
+  return made
 }
 
 positional fn digest(w: &Maker, bytes: [u8]) -> [u8] {
@@ -1055,10 +1151,15 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
   let symbols: &[u32] = w.room.zeros(length(at))
   sheet.tick = Blueprints.none
   sheet.begin = Blueprints.none
+  let starts = stack(Lists.List(u32))
   for n in 0..min(length(at), length(symbols)) {
     let f = s.m.functions.get(at[n]) else { continue }
     if f.role == .tick { sheet.tick = sat(u32(n)) }
     symbols[n] = v.asked(k, at[n], 0)
+    let name = s.text(f.name)
+    if f.role == .tick or any(for one in w.rooted.used() { one.unit == k and one.name == name }) {
+      w.room.push(&starts, symbols[n])
+    }
   }
   // The beginning stands behind the exports.
   let roots = stack(Lists.List(u32))
@@ -1067,7 +1168,9 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     let f = s.m.functions.get(n) else { break }
     if f.role != .begin or f.marks & .imported != .none { continue }
     sheet.begin = roots.count
-    w.room.push(&roots, v.asked(k, n, 0))
+    let made = v.asked(k, n, 0)
+    w.room.push(&roots, made)
+    w.room.push(&starts, made)
   }
   // What takes over the state before stands behind that, where one waits for it.
   let takes = any(for one in w.takings.used() { one.takes and one.name == sheet.name })
@@ -1090,6 +1193,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     )
     return refuse(&w, sheet.name, line)
   }
+  note_called(&w, &v, starts.used())
   // The code of the lines with `=>` that speak of what the sheet has, which the passes use.
   let aside: [u32] = if w.program.lines then Upholding.ask_lines(&w.room, &w.program, &v) else []
   let told = stack(Texts.Writer(to = stack([u8; 4096])))
@@ -1238,6 +1342,53 @@ positional fn read_back(
 // The functions of the stages of a pass in the versions, by their symbols: [first] is the kernel or the vertex stage,
 // and [second] the fragment stage, or 0 for a kernel.
 struct Stages { first: u32 second: u32 }
+
+// Puts into [Maker.called] each function that the code of the functions [starts] reaches.
+positional fn note_called(w: &Maker, v: &Versions.Versions, starts: [u32]) {
+  let t = &Sourcing.table(&w.program)[0] else { return }
+  let all = v.o.m.functions.used()
+  let symbols = u64(v.o.m.symbols.count)
+  // Of each symbol one more than the function that has it, and whether it was reached.
+  let rows: &[u32] = w.room.zeros(symbols)
+  let seen: &[bool] = w.room.zeros(symbols)
+  for k in 0..u32(min(length(all), greatest(u32) - 1)) {
+    let name = all[k].name
+    if u64(name) < length(rows) { rows[name] = k + 1 }
+  }
+  let waiting = stack(Lists.List(u32))
+  for one in starts { reaches(&w, seen, &waiting, one) }
+  var next: u32 = 0
+  while next < waiting.count bound greatest(u32) {
+    let symbol = waiting.get(next) else { break }
+    next = wrap(next + 1)
+    let row = rows[symbol] else 0
+    if row == 0 { continue }
+    let f = all[row - 1] else { continue }
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &v.o.m, function = f, to = &body) { continue }
+    for step in body.steps { reaches(&w, seen, &waiting, step.symbol) }
+    for one in body.fillers { reaches(&w, seen, &waiting, one.symbol) }
+  }
+  for one in v.all.used() {
+    let is_reached = seen[one.symbol] else false
+    if not is_reached { continue }
+    let unit = w.program.units.get(one.home) else { continue }
+    let shown = v.o.others[one.home] else { continue }
+    let m = &shown.module[0] else { continue }
+    let f = m.functions.get(one.function) else { continue }
+    let module = t.run(unit.name)
+    // `==` of two views is a part of the language, however `Views` compares them.
+    if module == Relied.views { continue }
+    w.room.push(&w.called, Called(module = module, name = t.run(f.name)))
+  }
+}
+
+positional fn reaches(w: &Maker, seen: &[bool], waiting: &Lists.List(u32), symbol: u32) {
+  let is_seen = seen[symbol] else { return }
+  if symbol == 0 or is_seen { return }
+  seen[symbol] = true else { return }
+  w.room.push(&waiting, symbol)
+}
 
 // Asks for the code of each stage, which nothing on a processor calls.
 positional fn stages_of(w: &Maker, v: &Versions.Versions, s: &Subjects.Subject, k: u32) -> [Stages] {
