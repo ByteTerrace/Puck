@@ -64,8 +64,9 @@ positional fn magnitude(pool: &Pool, a: Integer) -> [u64] {
 }
 
 // Borrow the next [count] words without advancing the pool. They can contain stale data. On failure,
-// set [Pool.full] and return an empty view.
-positional fn next(pool: &Pool, count: u64) -> &[u64] {
+// set [Pool.full] and return an empty view. No operation asks for more than a dividend and a remainder of the most words,
+// and with that bound the end of the view fits in 64 bits.
+positional fn next(pool: &Pool, count: u64 in 0..=2 * BigWords.most_words) -> &[u64] {
   let room = &pool.words[pool.used..pool.used + count] else {
     pool.full = true
     return &pool.words[0..0]
@@ -229,26 +230,46 @@ workload words_16(seed: u64, other: u64) {
 }
 
 /// Returns `a / b` rounded toward negative infinity, so −7 divided by 2 gives −4. A zero divisor returns zero without
-/// setting [Pool.full]. Check [b]'s [Integer.size] first if a zero divisor is an error. For nonzero operands, allow
-/// twice the word count of [a] as workspace.
+/// setting [Pool.full]. Check [b] with [is_zero] first if a zero divisor is an error. For nonzero operands, allow the
+/// word count of [a] as workspace with a divisor of one word, and twice that with a longer one.
 export positional fn divide(pool: &Pool, a: Integer, b: Integer) -> Integer {
   if a.size == 0 or b.size == 0 { return Integer() }
   let x = pool.magnitude(a)
   let y = pool.magnitude(b)
   let negative = (a.size < 0) != (b.size < 0)
-  let count = length(x)
-  // Put the quotient first so [taken] can release the remainder.
-  let room = pool.next(2 * count)
+  let count = min(length(x), BigWords.most_words)
+  // Put the quotient first so [taken] can release the remainder. A divisor of one word leaves its remainder in no words.
+  let room = pool.next(if length(y) == 1 then count else 2 * count)
   let quotient = &room[0..count] else { return Integer() }
-  let rest = &room[count..] else { return Integer() }
-  if not BigWords.divide(n = x, d = y, quotient = &quotient, remainder = &rest) { return pool.refused() }
+  var is_inexact = false
+  if length(y) == 1 {
+    let by: u64 in 1..=greatest(u64) = y[0] else { return pool.refused() }
+    let rest = BigWords.divide_word(a = x, by = by, quotient = &quotient) else { return pool.refused() }
+    is_inexact = rest != 0
+  } else {
+    let rest = &room[count..] else { return Integer() }
+    if not BigWords.divide(n = x, d = y, quotient = &quotient, remainder = &rest) { return pool.refused() }
+    is_inexact = BigWords.significant(a = rest) != 0
+  }
   // For a negative inexact quotient, increase the magnitude to round down. A nonzero remainder implies an absolute
   // divisor of at least two, so the truncated magnitude is at most half the dividend's magnitude and the increment
   // fits.
-  if negative and BigWords.significant(a = rest) != 0 {
+  if negative and is_inexact {
     let _ = BigWords.multiply_add(a = quotient, by = 1, plus = 1, out = &quotient)
   }
   return pool.taken(quotient, negative)
+}
+
+example {
+  // A divisor of one word takes no space for a remainder. The dividend is 2^128 + 6.
+  let pool = stack(Pool)
+  pool.words = stack([u64; 8])
+  let wide = pool.of(words = [6, 0, 1], is_negative = false)
+  let three = pool.number(3)
+  pool.value(pool.remainder(wide, three)) == 1 and pool.used == 5
+  let third = pool.divide(wide, three)
+  pool.magnitude(third) == stack([0x5555555555555557u64, 0x5555555555555555]) and pool.used == 7
+  not pool.full
 }
 
 workload short(seed: u64, other: u64) {
@@ -267,7 +288,8 @@ workload words_16(seed: u64, other: u64) {
 /// Returns what [divide] leaves, `a - divide(a, b) * b`. It is zero or has the sign of [b], and is smaller in magnitude
 /// than [b], so −7 by 2 leaves 1. A zero divisor returns zero without setting [Pool.full], as [divide] does. A dividend
 /// with fewer words than a divisor of its own sign is returned as it is. With the other sign the two are added, which
-/// takes the space of [add]. Otherwise allow twice the word count of [a] as workspace.
+/// takes the space of [add]. Otherwise allow the word count of [a] as workspace with a divisor of one word, and twice
+/// that with a longer one.
 export positional fn remainder(pool: &Pool, a: Integer, b: Integer) -> Integer {
   if a.size == 0 or b.size == 0 { return Integer() }
   let x = pool.magnitude(a)
@@ -275,7 +297,19 @@ export positional fn remainder(pool: &Pool, a: Integer, b: Integer) -> Integer {
   let alike = (a.size < 0) == (b.size < 0)
   // Fewer words make a smaller magnitude: the quotient is 0 for like signs and −1 for unlike ones.
   if length(x) < length(y) { return if alike then a else pool.add(a, b) }
-  let count = length(x)
+  let count = min(length(x), BigWords.most_words)
+  if length(y) == 1 {
+    // The quotient is scratch, and the remainder takes its first word.
+    let room = pool.next(count)
+    if length(room) != count { return Integer() }
+    let by: u64 in 1..=greatest(u64) = y[0] else { return pool.refused() }
+    let rest = BigWords.divide_word(a = x, by = by, quotient = &room) else { return pool.refused() }
+    if rest == 0 { return Integer() }
+    let one = &room[0..1] else { return Integer() }
+    // [rest] is below [by], so the difference does not wrap.
+    one[0] = if alike then rest else wrap(by - rest)
+    return pool.taken(one, b.size < 0)
+  }
   // Put the remainder first so [taken] can release the quotient.
   let room = pool.next(2 * count)
   let rest = &room[0..count] else { return Integer() }
@@ -696,7 +730,7 @@ example {
 example {
   // Insufficient workspace returns zero and leaves the pool's used length unchanged.
   let pool = stack(Pool)
-  pool.words = stack([u64; 3])
+  pool.words = stack([u64; 2])
   pool.common_divisor(a = pool.number(12), b = pool.number(18)) == Integer()
   pool.used == 2
   pool.full
@@ -741,7 +775,7 @@ example {
   // A quotient that is rounded to zero, and a magnitude with its sign taken off.
   let pool = stack(Pool(words = stack([u64; tried])))
   pool.divide(pool.number(1), pool.number(2)) == Integer()
-  pool.value(pool.absolute(pool.number(-5))) == 5
+  pool.value(pool.number(-5).absolute()) == 5
 }
 
 property(a: i64, b: i64) {
