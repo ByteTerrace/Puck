@@ -16,9 +16,6 @@ import Utf8
 /// The letter of a byte that is no UTF-8, one past the last scalar value.
 export const stray: u32 = Utf8.scalar_end
 
-// One past the last character that a set can hold.
-const past_all: u32 = stray + 1
-
 /// How many letters a pattern can tell apart. A letter is kept in a byte, and a set of letters is [mask_words] words.
 export const most_letters: u32 = 256
 
@@ -66,7 +63,8 @@ export fn settle(draft: &Draft) {
   for i in 1..n {
     let one = draft.ranges[i] else { return }
     var at = i
-    while at > 0 bound most_ranges {
+    // The room is the caller's, so only the type of the count bounds it.
+    while at > 0 bound greatest(u32) {
       let before = draft.ranges[at - 1] else { return }
       if before.low <= one.low { break }
       draft.ranges[at] = before else { return }
@@ -219,12 +217,11 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
     found[given] = one.low else { return .no_memory }
     sat(given += 1)
     if one.high < stray {
-      found[given] = sat(one.high + 1)
-      else { return .no_memory }
+      found[given] = sat(one.high + 1) else { return .no_memory }
       sat(given += 1)
     }
   }
-  let items = found[0..given] else { return .no_memory }
+  let items = &found[0..given] else { return .no_memory }
   if length(spare) < length(items) { return .no_memory }
   Sorts.sort(items = items, room = spare)
   let starts = room([u32; length(items)], &from) else { return .no_memory }
@@ -249,7 +246,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
       let one = pool.ranges[sat(span.at + k)] else { return .no_memory }
       var run = run_of(starts, runs, one.low)
       while run < runs bound greatest(u32) {
-        let first = starts[run] else { break }
+        let first = word_at(starts, run) else { break }
         if first > one.high { break }
         let at = u64(run) * width + s / 64
         signs[at] = (signs[at] else 0) | (1u64 << (s % 64)) else { return .no_memory }
@@ -263,7 +260,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   for run in 0..runs {
     var found_letter: u32? = none
     for letter in 0..letters {
-      let other = first_of[letter] else { return .no_memory }
+      let other = word_at(first_of, letter) else { return .no_memory }
       if all(for w in 0..width {
         (signs[u64(run) * width + w] else 0) == (signs[u64(other) * width + w] else 0)
       }) {
@@ -282,7 +279,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   }
   let masks = room([u64; u64(max(pool.count, 1u32)) * mask_words], &from) else { return .no_memory }
   for letter in 0..letters {
-    let run = first_of[letter] else { return .no_memory }
+    let run = word_at(first_of, letter) else { return .no_memory }
     for s in 0..pool.count {
       let sign = signs[u64(run) * width + s / 64] else 0
       if (sign >> (s % 64)) & 1 == 0 { continue }
@@ -306,7 +303,9 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
 // What stands from [at] on, and nothing behind the end.
 positional fn from_on(text: [u8], at: u64) -> [u8] { return text[at..] else "" }
 
-// Stores written where the caller knows more of the index than it has to.
+// Reads and stores where the caller knows more of the index than it has to.
+positional fn word_at(from: [u32], at: u64) -> u32? { return from[at] else none }
+
 positional fn put_word(to: &[u32], at: u64, value: u32) -> bool {
   to[at] = value else { return false }
   return true
@@ -321,7 +320,7 @@ positional fn put_letter(to: &[u8], at: u64, value: u8) -> bool {
 positional fn run_of(starts: [u32], runs: u32, c: u32) -> u32 {
   var low: u32 = 0
   var high = runs
-  while sat(low + 1) < high bound 32 {
+  while low + 1 < high bound 32 {
     let middle = low + (high - low) / 2
     if (starts[middle] else greatest(u32)) <= c { low = middle } else { high = middle }
   }
@@ -390,7 +389,7 @@ property(bytes: [u8; 8], n: u32 in 0..=8) {
   let begins = stack([bool; 9])
   var at: u64 = 0
   while at < length(text) bound 8 {
-    begins[at] = true else { return false }
+    if at <= 8 { begins[at] = true }
     at += forward(alphabet = &alphabet, text = text, at = at).width
   }
   begins[n] = true
@@ -399,6 +398,6 @@ property(bytes: [u8; 8], n: u32 in 0..=8) {
     let width = backward(alphabet = &alphabet, text = text, at = at).width
     width >= 1 and width <= at
     at = sat(at - width)
-    begins[at] else false
+    at <= 8 and begins[at]
   }
 }

@@ -71,6 +71,7 @@ export enum Fault: u8 {
   many_terms = 34           /// The pattern needs more terms than the machine has room for.
   many_states = 35          /// It needs more states than the machine may have.
   no_room = 36              /// The room of a search, or the list of a replacement, is too small.
+  after_subtraction = 37    /// Something stands behind a class that is taken away.
 }
 
 const said: [[u8]; Fault] = [
@@ -111,10 +112,11 @@ const said: [[u8]; Fault] = [
   many_terms = "The pattern needs more terms than there is room for",
   many_states = "The pattern needs more states than the limit allows",
   no_room = "The room for the search or its result is too small",
+  after_subtraction = "A class that is taken away has to stand last",
 ]
 
 /// Returns what [fault] says in words, without a place.
-export fn words_of(fault: Fault) -> [u8] { return said[fault] else "" }
+export fn words_of(fault: Fault) -> [u8] { return said[fault] }
 
 // ---- The tree
 
@@ -155,12 +157,12 @@ export struct Tree {
 
 // ---- Reading
 
-// What a `(` opened.
-enum Group: u8 { whole = 0 plain = 1 negated = 2 ahead = 3 not_ahead = 4 behind = 5 not_behind = 6 }
+/// What a `(` opened.
+export enum Group: u8 { whole = 0 plain = 1 negated = 2 ahead = 3 not_ahead = 4 behind = 5 not_behind = 6 }
 
-// A group that is open. Of the items that the reader holds, those from [alts] on are what stands between its `|`, from
-// [boths] on what stands between the `&` of the one that is read, and from [seq] on the parts of that one.
-struct Frame {
+/// A group that is open. Of the items that the reader holds, those from [alts] on are what stands between its `|`, from
+/// [boths] on what stands between the `&` of the one that is read, and from [seq] on the parts of that one.
+export struct Frame {
   group: Group
   at: u32
   alts: u32
@@ -170,8 +172,8 @@ struct Frame {
   dot_all: bool
 }
 
-// What stands last: nothing that could be repeated, something that can, or what was just repeated.
-enum Last: u8 { nothing = 0 part = 1 repeated = 2 }
+/// What stands last: nothing that could be repeated, something that can, or what was just repeated.
+export enum Last: u8 { nothing = 0 part = 1 repeated = 2 }
 
 /// A reader with all it keeps. It is made on the stack and used for one text.
 export struct Reader {
@@ -432,9 +434,12 @@ positional fn scalar(r: &Reader) -> u32 {
   return read.scalar
 }
 
+// The last character of ASCII.
+const last_ascii: u32 = 0x7F
+
 // Notes what matters for case that does not count.
 positional fn note(r: &Reader, high: u32, at: u64) {
-  if high > 0x7F and r.past_ascii == none { r.past_ascii = sat(u32(at)) }
+  if high > last_ascii and r.past_ascii == none { r.past_ascii = sat(u32(at)) }
 }
 
 // Puts the characters from [low] to [high], which the pattern names itself, into the set that is put together.
@@ -612,21 +617,21 @@ positional fn escaped(r: &Reader, at: u64) -> Escaped {
   return Escaped(kind = .other, letter = c)
 }
 
-positional fn add_class(r: &Reader, kind: Escape, is_negated: bool) {
-  let class: PatternClasses.Class = if kind == .digit then .digit else if kind == .blank then .blank else .word
-  if not is_negated {
-    PatternClasses.add(to = &r.draft, of = class)
-    return
-  }
-  // What a class lacks is worked out in room of its own, and then put beside what the set holds already.
-  let has = r.draft.count
-  let free = r.draft.ranges[has..] else { return }
-  let others = stack(PatternLetters.Draft(ranges = free))
-  PatternClasses.add(to = &others, of = class)
+// Makes the ranges of the set from [has] on all characters that they lack, and leaves those in front of them as they are.
+positional fn negate_behind(r: &Reader, has: u32) {
+  let tail = &r.draft.ranges[has..] else { return }
+  let others = stack(PatternLetters.Draft(ranges = tail, count = sat(r.draft.count - has)))
   others.settle()
   others.negate(r.spare)
   r.draft.count = sat(has + others.count)
   if others.is_full { r.draft.is_full = true }
+}
+
+positional fn add_class(r: &Reader, kind: Escape, is_negated: bool) {
+  let class: PatternClasses.Class = if kind == .digit then .digit else if kind == .blank then .blank else .word
+  let has = r.draft.count
+  PatternClasses.add(to = &r.draft, of = class)
+  if is_negated { negate_behind(&r, has) }
 }
 
 positional fn escape(r: &Reader, at: u64) {
@@ -745,16 +750,17 @@ positional fn class(r: &Reader, at: u64) {
   r.draft.settle()
   if not is_negated { r.draft.negate(r.spare) }
   let inner = r.at
-  if byte(&r, inner) == '^' {
-    stop(&r, .nested_subtraction, inner)
-    return
-  }
+  let is_inner_negated = byte(&r, inner) == '^'
+  if is_inner_negated { r.at = sat(inner + 1) }
+  let has = r.draft.count
   if members(&r, sat(inner - 1)) {
     stop(&r, .nested_subtraction, inner)
     return
   }
+  // Behind a `^` the second set is all but its members, which stand behind the ranges of the first.
+  if is_inner_negated { negate_behind(&r, has) }
   if byte(&r, r.at) != ']' {
-    stop(&r, .unclosed_class, at)
+    stop(&r, if r.at < length(r.text) then .after_subtraction else .unclosed_class, at)
     return
   }
   r.at = sat(r.at + 1)

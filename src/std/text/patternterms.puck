@@ -87,6 +87,7 @@ export positional fn open(s: &Store, letters: u32 in 1..=256, terms: u32 in 16..
     from: &Memory.Source) -> bool {
   var slots: u32 = 16
   while slots < sat(terms * 2) bound 28 { slots = sat(slots * 2) }
+  // Unions and intersections have four parts for each term between them; one that does not fit sets [Store.full].
   let parts = sat(terms * 4)
   let all = room([Term; terms], &from) else { return false }
   let masks = room([u64; u64(terms) * words], &from) else { return false }
@@ -159,7 +160,9 @@ positional fn letters_within(s: &Store, a: u32, b: u32) -> bool {
 
 // ---- Making terms
 
-// Stores written where the caller knows more of the index than it has to.
+// Reads and stores where the caller knows more of the index than it has to.
+positional fn number_at(from: [u32], at: u64) -> u32? { return from[at] else none }
+
 positional fn put_term(to: &[Term], at: u64, value: Term) -> bool {
   to[at] = value else { return false }
   return true
@@ -186,9 +189,11 @@ positional fn intern(s: &Store, kind: Kind, a: u32, b: u32, c: u32, count: u32) 
   }
   let slots = length(s.buckets)
   if slots == 0 { return nothing }
-  var slot = h % slots
+  // Only the high half of a hash is mixed, so the slot comes from that.
+  var slot = (h >> (bits(u64) / 2)) % slots
+  // There are twice as many slots as terms, so a free one ends each probe.
   while true bound greatest(u32) {
-    let entry = s.buckets[slot] else { return nothing }
+    let entry = number_at(s.buckets, slot) else { return nothing }
     if entry == 0 { break }
     let t = entry - 1
     let have = term(&s, t)
@@ -271,7 +276,10 @@ export positional fn chain(s: &Store, head: u32, tail: u32) -> u32 {
   var at = head
   while term(&s, at).kind == .chain bound greatest(u32) {
     let one = term(&s, at)
-    s.spine[count] = one.a else { break }
+    s.spine[count] = one.a else {
+      s.full = .terms
+      return nothing
+    }
     sat(count += 1)
     at = one.b
   }
@@ -667,6 +675,11 @@ positional fn derived(s: &Store, t: u32, letter: u32) -> u32 {
 
 /// Returns the derivative of the term [t] by [letter].
 export positional fn derivative(s: &Store, t: u32, letter: u32) -> u32 {
+  // A stamp of an old round must not pass for one of this round.
+  if s.round == greatest(u32) {
+    for i in 0..length(s.stamp) { s.stamp[i] = 0 }
+    s.round = 0
+  }
   s.round = sat(s.round + 1)
   let round = s.round
   var depth: u32 = 1
