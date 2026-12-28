@@ -10,7 +10,7 @@ fn turned(p: u32, q: u32) -> u64 {
 fn cut_in_front(p: u32, n: u32) -> u64 {
   var k = p << 1 // says T050
   for i in 0..n { if i == 3 { k = 0 } }
-  return u64(k)
+  return k
 }
 
 fn left_early(p: u32, n: u32) -> u64 {
@@ -19,10 +19,16 @@ fn left_early(p: u32, n: u32) -> u64 {
     k = k << 1 // says T050
     if i == 3 { break }
   }
+  return k
+}
+
+// A conversion that is written says the width, and so does a written type.
+fn converted(p: u32) -> u64 {
+  var k = p
+  for _ in 0..3 { k = k << 1 }
   return u64(k)
 }
 
-// A written type says the width.
 fn typed(p: u32, q: u32) -> u64 {
   var k: u32 = p
   for _ in 0..3 { k = k << 1 }
