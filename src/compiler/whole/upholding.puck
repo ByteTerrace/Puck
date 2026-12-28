@@ -607,6 +607,7 @@ positional fn draw_cases(
   for leaf in i.leaves.used() { cases.each = sat(cases.each + u32(leaf.type.lanes)) }
   let input = stack(Domains.Input)
   let draws: u64 = if all != 0 then all else u64(Weighed.most_draws)
+  let lent = stack(Lists.List(Spans.Span))
   // How many inputs took longer than a case may before one met the condition.
   var late: u32 = 0
   for place in 0..min(draws, u64(Weighed.most_draws)) {
@@ -618,7 +619,7 @@ positional fn draw_cases(
     if not is_made { continue }
     Framing.write(&i, &input, &r.memory)
     r.left = Weighed.most_steps
-    let came = run(&r, &work, &c)
+    let came = run(&r, &work, &c, &lent)
     if came == .unknown { late = sat(late + 1) }
     if came != .holds { continue }
     for leaf in i.leaves.used() {
