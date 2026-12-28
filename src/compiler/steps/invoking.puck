@@ -281,7 +281,7 @@ export positional fn calls(w: &Weaving.Loom, at: u32, own: Core.Step) {
   }
   var nth: u32 = 0
   var blocks: u32 = 0
-  // The types that the call puts into what [f] leaves open can name what the function here leaves open.
+  // The types that the call puts into what `f` leaves open can name what the function here leaves open.
   let given = Filling.closed_run(&w.desk, own.other, w.given)
   if is_played(f) {
     l.c.room.push(&operands, w.self)

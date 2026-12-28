@@ -516,7 +516,7 @@ positional fn shifted(p: &Pools.Pool, x: u32, by: u32) -> u32 {
 
 positional fn sliced(p: &Pools.Pool, x: u32, at: u32) -> u32 { return one(&p, .wrap, word_type, shifted(&p, x, at)) }
 
-// Whether [n] is the lowest word of [x]. The words of a sum are sums of words.
+// Whether [n0] is the lowest word of [x0]. The words of a sum are sums of words.
 positional fn is_low(p: &Pools.Pool, x0: u32, n0: u32, left: u32 in 0..=3) -> bool depth left + 1 {
   let x = p.bare(x0)
   let n = p.bare(n0)

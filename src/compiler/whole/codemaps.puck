@@ -156,9 +156,8 @@ positional fn statement_at(told: [Emitted.Told], at: u32) -> u32? {
 }
 
 // [part] of all that was met, in a column of [width], or blanks for nothing.
-positional fn write_share(a: &Asked, part: u64, width: u32) {
-  let p = &a.page
-  let steps = if part == 0 then 0u64 else wrap(u64(u128(part) * 1000 / max(a.total, 1)))
+positional fn write_share(p: &Excerpts.Page, total: u64, part: u64, width: u32) {
+  let steps = if part == 0 then 0u64 else wrap(u64(u128(part) * 1000 / max(total, 1)))
   let text = if part == 0 then "" else p.room.joined([Texts.decimal_steps(steps, 1, stack([u8; Texts.longest_number])), " %"])
   Columns.put_right(&p.room, &p.text, text, width)
 }
@@ -180,8 +179,26 @@ positional fn list(
   p.write(", ")
   p.write_number(placed.bytes)
   p.write(" bytes, with ")
-  write_share(&a, met, 0)
+  write_share(&p, a.total, met, 0)
   p.write(" of the samples\n\n   Share    Offset  Instruction\n")
+  instructions(&a.page, map, &s, placed, offsets, counts, a.total)
+}
+
+/// Puts the instructions of [placed] behind the text of [p], under the lines that they were made of.
+export positional fn show(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, placed: Mapped) {
+  p.write("\n            Offset  Instruction\n")
+  instructions(&p, map, &s, placed, [], [], 0)
+}
+
+positional fn instructions(
+  p: &Excerpts.Page,
+  map: Map,
+  s: &Sourcing.Program,
+  placed: Mapped,
+  offsets: [u32],
+  counts: [u32],
+  total: u64,
+) {
   let end = u64(placed.offset) + placed.bytes
   var at = placed.offset
   var next: u64 = 0
@@ -211,7 +228,7 @@ positional fn list(
       own = sat(own + (counts[next] else 0))
       next = sat(next + 1)
     }
-    write_share(&a, own, 8)
+    write_share(&p, total, own, 8)
     Columns.put_right(&p.room, &p.text, p.room.decimal(sat(at - placed.offset)), 10)
     p.write("  ")
     Listing.write(r = &p.room, to = &p.text, i = step, origin = placed.offset, name = name_in(map, step))

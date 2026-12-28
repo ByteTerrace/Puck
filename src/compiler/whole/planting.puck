@@ -1,0 +1,730 @@
+/// `puckc plant`: plants simple mistakes in functions and constants and tells which of them no `property`, no `example`
+/// and no `identity` notices.
+///
+/// Each mistake ([Mistakes]) is an edit of the source, which is checked with it as `puckc check` does, in the
+/// interpreter. The checker refuses many, since ranges stop fitting, and a block that fails notices one. What is left
+/// counts only with an input for which the function answers otherwise than without it: a mistake that changes no answer
+/// is none. For that the function stands in the source once more, with the mistake and under another name, and a
+/// `property` asks whether both give the same. Where nobody can draw its inputs nothing shows, and that is told.
+///
+/// Every mistake is a program of its own, so the cost is that of as many checks of the module, on all cores.
+raw module Planting
+import Arenas
+import Assembling
+import Checkouts
+import CommandLine
+import Commands
+import Crews
+import Examining
+import Excerpts
+import Grammar
+import Lists
+import Making
+import Merged
+import Mistakes
+import Modules
+import Os
+import Pages
+import Pir
+import Shell
+import Sourcing
+import Supplies
+import Texts
+import Usage
+
+const nowhere: u32 = Pir.nowhere
+// The most places of one function that are told one by one. Past them it is the function that nobody asks about.
+const most_told: u32 = 3
+const most_hands: u64 = 256
+const first_bytes: u64 = 1 << 24
+// Of so many functions that name a constant it is asked whether a mistake in that shows.
+const most_users: u32 = 6
+// What the copy of a function or a constant is called, in front of its own name.
+const copied: [u8] = "planted_"
+
+struct Options { only: [u8] = "" all: bool = false }
+
+/// Where a mistake ended.
+enum End: u8 {
+  refused = 0      /// The checker refuses it.
+  same = 1         /// The code is as it was.
+  unreached = 2    /// No block reaches it.
+  noticed = 3
+  unnoticed = 4    /// [Case.shown] says what shows it.
+  undecided = 5    /// Nothing shows it: no input that was tried, or none can be drawn ([Case.hidden]).
+}
+
+struct Case { mistake: Mistakes.Mistake = Mistakes.Mistake() how: End = .refused shown: [u8] = "" hidden: bool = false }
+
+// What is planted in one module.
+struct Told { cases: Lists.List(Case) functions: u32 constants: u32 }
+
+struct Source { path: [u8] text: [u8] module: [u8] }
+
+// A file beside a source that a constant of it names.
+struct Beside { path: [u8] name: [u8] text: [u8] is_there: bool }
+
+// What all threads share. None writes but the cases that it took.
+struct Desk {
+  sources: [Assembling.Source]
+  beside: [Beside]
+  path: [u8]        // The file that is edited,
+  text: [u8]        // and what it has.
+  unit: u32
+  tree: ptr         // Its [Grammar.Tree].
+  steps: ptr        // The [Pir.Module] without a mistake,
+  wrong: u32        // and how many blocks the interpreter alone could not end.
+  cases: ptr
+  count: u32
+  next: u32
+  by: ptr
+  is_short: u32
+}
+
+struct Hand { desk: ptr kept: Arenas.Arena work: Arenas.Arena }
+
+/// Does the command with the words behind its name. Returns the exit code.
+export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  let paths = stack(Lists.List(Shell.Path))
+  let options = stack(Options)
+  var is_name = false
+  for one in words {
+    if is_name {
+      if one.text == "" or (one.text[0..2] else "") == "--" { return Usage.tell("plant") }
+      options.only = one.text
+      is_name = false
+    } else if one.text == CommandLine.opt_only.word {
+      if options.only != "" { return Usage.tell("plant") }
+      is_name = true
+    } else if one.text == CommandLine.opt_all.word {
+      options.all = true
+    } else if (one.text[0..2] else "") == "--" {
+      return Usage.unknown(command = "plant", option = one.text)
+    } else {
+      m.room.push(&paths, one)
+    }
+  }
+  if paths.count == 0 or is_name { return Usage.tell("plant") }
+  let begun = Shell.now()
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
+  let first = stack(Making.Making)
+  if not Making.open(&first, &m.system) { return no_memory() }
+  for one in sources.used() { Examining.add(&m, &first, m.shown(one.path), one.text, one.is_asked) }
+  let told = stack(Examining.Told)
+  let is_right = Examining.check(&first, Commands.deep_crew(&m), &told, &m.system)
+  // What the interpreter gave up is told as wrong here, and only machine code could say more of it.
+  if not is_right and (length(told.units) == 0 or told.failed != 0) {
+    Shell.say(first.program.messages.used())
+    Making.close(&first)
+    let what = (paths.get(0) else Shell.Path()).text
+    let why = " does not pass `puckc check`, so no mistake can be told from those it has"
+    return Checkouts.refuse(first = "", second = what, third = why)
+  }
+  let beside = stack(Lists.List(Beside))
+  for one in sources.used() {
+    let path = m.shown(one.path)
+    let names = stack(Lists.List([u8]))
+    Sourcing.beside_names(&first.program, path, &names)
+    for name in names.used() {
+      let place = m.room.joined([folder_of(path), name])
+      let file = Beside(path = path, name = m.room.copy(name), text = m.read(place) else "", is_there = Shell.is_file(place))
+      m.room.push(&beside, file)
+    }
+  }
+  let shown = stack(Lists.List(Assembling.Source))
+  for one in sources.used() {
+    m.room.push(&shown, Assembling.Source(path = m.shown(one.path), text = one.text, is_asked = one.is_asked))
+  }
+  var matched = false
+  var found: u32 = 0
+  var modules: u32 = 0
+  let quiet = stack(Lists.List(Shell.Path))
+  for k in 0..first.program.units.count {
+    let unit = first.program.units.get(k) else { break }
+    if not unit.is_asked { continue }
+    sat(modules += 1)
+    let tally = told.units[k] else Examining.Tally()
+    if tally.examples == 0 and tally.properties == 0 and tally.identities == 0 {
+      m.room.push(&quiet, Shell.Path(text = unit.path))
+      continue
+    }
+    let types = &Sourcing.table(&first.program)[0] else { break }
+    let text = first(for one in shown.used() where one.path == unit.path { one.text }) else ""
+    let from = Source(path = unit.path, text = text, module = types.run(unit.name))
+    let of = stack(Told)
+    if not planted(&m, &first, k, from, options.only, shown.used(), beside.used(), &of) { return no_memory() }
+    if options.only != "" and of.functions == 0 and of.constants == 0 { continue }
+    matched = true
+    let p = stack(Excerpts.Page)
+    if not p.open(&m.system) { return no_memory() }
+    sat(found += say(&p, &Sourcing.tree_of(unit)[0], from, options.all, &of, begun))
+    Shell.say(p.text.used())
+    p.arena.close()
+    if Os.times_asked() != 0 { return CommandLine.failed }
+  }
+  Making.close(&first)
+  if quiet.count == modules {
+    if modules != 1 {
+      return Checkouts.refuse(first = "none of these has a `property` or an `example`", second = "", third = "")
+    }
+    let path = (quiet.get(0) else Shell.Path()).text
+    return Checkouts.refuse(first = "", second = path, third = " has no `property` and no `example`")
+  }
+  if options.only != "" and not matched {
+    return Checkouts.refuse(
+      first = "no function or constant to plant in named `",
+      second = options.only,
+      third = "`. To select a module, give its file as the path.",
+    )
+  }
+  if quiet.count > 0 {
+    for k in 0..quiet.count {
+      Shell.say(if k == 0 then "No `property` and no `example` in " else ", ")
+      Shell.say((quiet.get(k) else Shell.Path()).text)
+    }
+    Shell.say("\n")
+  }
+  return if found == 0 then CommandLine.success else CommandLine.failed
+}
+
+fn no_memory() -> u32 {
+  return Checkouts.refuse(first = "the system gives no memory for this", second = "", third = "")
+}
+
+// The folder of [path] with its `/`, or nothing.
+positional fn folder_of(path: [u8]) -> [u8] {
+  var end: u64 = 0
+  for k in 0..length(path) { if path[k] == '/' { end = k + 1 } }
+  return path[0..end]
+}
+
+example { folder_of("a/b/c.puck") == "a/b/" and folder_of("c.puck") == "" }
+
+// Plants the mistakes of the module [unit] of [h], or those of what is called [only], and puts what came of each into
+// [to]. Returns `false` if the system gives no memory.
+positional fn planted(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  unit: u32,
+  from: Source,
+  only: [u8],
+  sources: [Assembling.Source],
+  beside: [Beside],
+  to: &Told,
+) -> bool {
+  let tree = &Sourcing.tree_of(h.program.units.get(unit) else Sourcing.Unit())[0]
+  let home = (h.program.units.get(unit) else Sourcing.Unit()).node
+  let is_reached = reached(&m.room, &h, unit)
+  let all = stack(Lists.List(Mistakes.Mistake))
+  for item in home..max(home, tree.node(home).next) {
+    let kind = tree.kind(item)
+    if (kind != .Function and kind != .Constant) or (only != "" and tree.declared(item) != only) { continue }
+    if Mistakes.shades(&tree, item) { continue }
+    let before = all.count
+    Mistakes.list(&m.room, &tree, item, &all)
+    if all.count == before { continue }
+    if kind == .Function { sat(to.functions += 1) } else { sat(to.constants += 1) }
+  }
+  for one in all.used() {
+    let is_open = tree.kind(one.item) == .Constant or (is_reached[one.item] else false)
+    m.room.push(&to.cases, Case(mistake = one, how = if is_open then .undecided else .unreached))
+  }
+  if to.cases.count == 0 { return not m.room.short }
+  let d = stack(Desk(
+    sources = sources,
+    beside = beside,
+    path = from.path,
+    text = from.text,
+    unit = unit,
+    tree = address(tree),
+    steps = address(h.steps),
+    wrong = h.program.wrong,
+    cases = address(to.cases.used()),
+    count = to.cases.count,
+    next = 0,
+    by = address(m.system),
+    is_short = 0,
+  ))
+  let crew = Commands.deep_crew(&m)
+  let many = clamp(u64(crew.cores), 1, most_hands)
+  let words: &[u64] = m.room.zeros(many * (size(Hand) / 8 + 1))
+  let tasks = stack(Lists.List(u64))
+  for k in 0..many {
+    let place = &words[k * (size(Hand) / 8 + 1)..] else { break }
+    let at = u64(address(place))
+    view_from_pointer(&[Hand], ptr(at), 1)[0].desk = address(d)
+    m.room.push(&tasks, at)
+  }
+  if m.room.short { return false }
+  Crews.run(crew, address(plant_some), tasks.used())
+  // What a hand said of its cases lies in what it kept.
+  for k in 0..to.cases.count {
+    let one = &to.cases.used()[k] else { break }
+    if one.shown != "" { one.shown = m.room.copy(one.shown) }
+  }
+  for at in tasks.used() {
+    let hand = &view_from_pointer(&[Hand], ptr(at), 1)[0]
+    hand.kept.close()
+    hand.work.close()
+  }
+  return d.is_short == 0 and not m.room.short
+}
+
+// By node, whether a block of the module [unit] reaches that function.
+positional fn reached(room: &Supplies.Supply, h: &Making.Making, unit: u32) -> &[bool] {
+  let tree = &Sourcing.tree_of(h.program.units.get(unit) else Sourcing.Unit())[0]
+  let is_open: &[bool] = room.zeros(length(tree.nodes))
+  let m = &h.steps
+  let rows = Merged.by_symbol(&room, &m)
+  let seen: &[bool] = room.zeros(m.functions.count)
+  let of = &(h.program.shown.get(unit) else Modules.Shown(name = 0)).module[0] else { return is_open }
+  let open = stack(Lists.List(u32))
+  for test in of.tests.used() {
+    for one in h.versions.all.used() {
+      if one.home != unit or one.function != test.function { continue }
+      room.push(&open, Pir.find(of = &m, name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)) else 0)
+    }
+  }
+  while open.count > 0 bound greatest(u32) {
+    let symbol = open.pop() else { break }
+    let row = rows[symbol] else 0
+    if row == 0 { continue }
+    let was = seen[row - 1] else true
+    if was { continue }
+    seen[row - 1] = true else { continue }
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &m, function = m.functions.get(row - 1) else Pir.Function(), to = &body) { continue }
+    for step in body.steps { if step.symbol != 0 { room.push(&open, step.symbol) } }
+  }
+  for one in h.versions.all.used() {
+    if one.home != unit { continue }
+    let symbol = Pir.find(of = &m, name = Pir.text(of = &h.versions.o.m, symbol = one.symbol)) else { continue }
+    let row = rows[symbol] else 0
+    let is_seen = if row == 0 then false else (seen[row - 1] else false)
+    if not is_seen { continue }
+    // A version for listed types is that of the function that it was made of.
+    var f = of.functions.get(one.function) else { continue }
+    if f.whole != nowhere { f = of.functions.get(f.whole) else { continue } }
+    is_open[f.node] = true else { continue }
+  }
+  return is_open
+}
+
+// ---- One mistake
+
+// What a thread does: it takes the next mistake until there is none.
+fn plant_some(given: ptr) -> u32 {
+  let hand = &view_from_pointer(&[Hand], given, 1)[0]
+  let d = &view_from_pointer(&[Desk], hand.desk, 1)[0]
+  let by = &view_from_pointer(&[Pages.System], d.by, 1)[0]
+  if not hand.kept.open(by = &by, first = first_bytes) or not hand.work.open(by = &by, first = first_bytes) {
+    atomic_exchange(u32, address(d.is_short), 1)
+    return 0
+  }
+  let kept = stack(Supplies.Supply)
+  kept.open(&hand.kept.source)
+  let room = stack(Supplies.Supply)
+  room.open(&hand.work.source)
+  while Os.times_asked() == 0 bound greatest(u32) {
+    let k = atomic_add(u32, address(d.next), 1)
+    if k >= d.count { break }
+    let one = &view_from_pointer(&[Case], d.cases + u64(k) * size(Case), 1)[0]
+    if one.how == .unreached { continue }
+    let mark = hand.work.mark()
+    try_one(&room, &d, &by, &one)
+    if one.shown != "" { one.shown = kept.copy(one.shown) }
+    if room.short or kept.short {
+      atomic_exchange(u32, address(d.is_short), 1)
+      return 0
+    }
+    hand.work.reset(mark)
+  }
+  return 0
+}
+
+// What came of a program: whether the checker took it, whether each block held, and what it said.
+struct Came { is_taken: bool = false holds: bool = false is_same: bool = false said: [u8] = "" }
+
+// Checks all sources with [text] in the place of the one that is edited.
+positional fn checked(room: &Supplies.Supply, d: &Desk, by: &Pages.System, text: [u8]) -> Came {
+  let h = stack(Making.Making)
+  if not Making.open(&h, &by) {
+    room.short = true
+    return Came()
+  }
+  for one in d.sources { Making.add(&h, one.path, if one.path == d.path then text else one.text, one.is_asked) }
+  for one in d.beside { Making.add_beside(&h, one.path, one.name, one.text, one.is_there) }
+  let told = stack(Examining.Told)
+  let _ = Examining.check(&h, Crews.Crew(), &told, &by)
+  let came = stack(Came)
+  came.is_taken = length(told.units) != 0 and Sourcing.is_sound(&h.program, d.unit)
+  came.holds = came.is_taken and h.program.wrong <= d.wrong
+  came.is_same = came.is_taken and is_same(&h.steps, &view_from_pointer(&[Pir.Module], d.steps, 1)[0])
+  came.said = room.copy(h.program.messages.used())
+  Making.close(&h)
+  return came
+}
+
+// Whether two programs have the same steps.
+positional fn is_same(a: &Pir.Module, b: &Pir.Module) -> bool {
+  return a.steps.used() == b.steps.used()
+      and a.values.used() == b.values.used()
+      and a.operands.used() == b.operands.used()
+      and a.regions.used() == b.regions.used()
+      and a.data.used() == b.data.used()
+      and a.text.used() == b.text.used()
+}
+
+positional fn try_one(room: &Supplies.Supply, d: &Desk, by: &Pages.System, one: &Case) {
+  let mistake = one.mistake
+  let front = d.text[0..mistake.start] else ""
+  let back = d.text[mistake.end..] else ""
+  let came = checked(&room, &d, &by, room.joined([front, mistake.now, back]))
+  if not came.is_taken {
+    one.how = .refused
+    return
+  }
+  if came.is_same {
+    one.how = .same
+    return
+  }
+  if not came.holds {
+    one.how = .noticed
+    return
+  }
+  // Nobody noticed it. Whether it is a mistake at all says an input.
+  one.how = .undecided
+  one.hidden = true
+  let tree = &view_from_pointer(&[Grammar.Tree], d.tree, 1)[0]
+  let own = Swap(start = mistake.start, end = mistake.end, now = mistake.now)
+  if tree.kind(mistake.item) == .Function {
+    asks(&room, &d, &by, &tree, mistake.item, own, "", &one)
+    return
+  }
+  // A constant shows only in what those say who name it.
+  let name = tree.declared(mistake.item)
+  let copy = copy_of(&room, &tree, d.text, mistake.item, stack([own]))
+  var asked: u32 = 0
+  let home = tree.parent(mistake.item)
+  for item in home..max(home, tree.node(home).next) {
+    if tree.kind(item) != .Function or not Mistakes.names(&tree, item, name) { continue }
+    if asked == most_users or one.how == .unnoticed { break }
+    sat(asked += 1)
+    asks(&room, &d, &by, &tree, item, Swap(name = name), copy, &one)
+  }
+}
+
+// What stands in a copy for the bytes [start]..[end] of the source, or for each token that is [name].
+struct Swap { start: u32 = 0 end: u32 = 0 now: [u8] = "" name: [u8] = "" }
+
+// The text of the function or constant [item] under its other name, without `export` and with [swaps].
+positional fn copy_of(room: &Supplies.Supply, tree: &Grammar.Tree, text: [u8], item: u32, swaps: [Swap]) -> [u8] {
+  let to = stack(Lists.List(u8))
+  let row = tree.node(item)
+  let named = tree.name_token(item) else nowhere
+  var at = tree.start(item)
+  if tree.is_exported(item) { at = tree.tokens.token(sat(row.first + 1)).start }
+  let end = tree.span(item).end
+  for token in row.first..max(row.first, row.end) {
+    let is = tree.tokens.token(token)
+    if is.start < at { continue }
+    var now: [u8]? = none
+    if token == named { now = room.joined([copied, tree.tokens.text(token)]) }
+    for one in swaps {
+      if one.name != "" and tree.tokens.text(token) == one.name { now = room.joined([copied, one.name]) }
+    }
+    if let words = now {
+      room.push_all(&to, text[at..is.start] else "")
+      room.push_all(&to, words)
+      at = is.end
+      continue
+    }
+    for one in swaps {
+      if one.name != "" or is.start != one.start { continue }
+      room.push_all(&to, text[at..one.start] else "")
+      room.push_all(&to, one.now)
+      at = one.end
+    }
+  }
+  room.push_all(&to, text[at..end] else "")
+  return to.used()
+}
+
+// Has a `property` ask whether the function [item] gives something else than its copy with the [swap], which may name
+// what [more] declares.
+positional fn asks(
+  room: &Supplies.Supply,
+  d: &Desk,
+  by: &Pages.System,
+  tree: &Grammar.Tree,
+  item: u32,
+  swap: Swap,
+  more: [u8],
+  one: &Case,
+) {
+  let name = tree.declared(item)
+  let params = tree.child(item, .Parameters)
+  let block = tree.child(item, .Block)
+  if block == nowhere { return }
+  let takes = stack(Lists.List(u8))      // The parameters of the property,
+  let makes = stack(Lists.List(u8))      // what the calls get that they write to,
+  let gives = stack([Lists.List(u8); 2]) // the arguments of both,
+  let holds = stack(Lists.List(u8))      // and what has to be the same.
+  let is_positional = tree.is_positional(item)
+  var behind = tree.node(item).first
+  if params != nowhere {
+    behind = tree.node(params).end
+    var at = params + 1
+    while at < tree.node(params).next bound nowhere {
+      let param = at
+      at = tree.node(at).next
+      if tree.kind(param) != .Parameter { continue }
+      let own = tree.own_name(param, 0)
+      let type = tree.text_of(param + 1)
+      let is_view = Texts.starts_with(text = type, front = "&[")
+      let is_place = not is_view and Texts.starts_with(text = type, front = "&")
+      if takes.count != 0 { room.push_all(&takes, ", ") }
+      room.push_all(&takes, room.joined([own, ": ", (type[u32(is_view or is_place)..] else "")]))
+      for k in 0..2 {
+        let to = &gives[k]
+        if to.count != 0 { room.push_all(&to, ", ") }
+        if not is_positional { room.push_all(&to, room.joined([own, " = "])) }
+        let digit: [u8] = if k == 0 then "a_" else "b_"
+        room.push_all(&to, if is_view then room.joined([digit, own, "[0..n_", own, "]"])
+          else if is_place then room.joined(["&", digit, own])
+          else own)
+      }
+      if is_view {
+        let item_type = element_of(type)
+        room.push_all(&makes, room.joined([
+          "  let n_", own, " = min(length(", own, "), 64)\n  let a_", own, " = stack([", item_type, "; 64])\n  let b_", own,
+          " = stack([", item_type, "; 64])\n  for k in 0..n_", own, " {\n    a_", own, "[k] = ", own, "[k]\n    b_", own,
+          "[k] = ", own, "[k]\n  }\n"
+        ]))
+        let same = room.joined(["a_", own, "[0..n_", own, "] == b_", own, "[0..n_", own, "]"])
+        let is_secret = Texts.find(text = type, part = "secret ") != none
+        room.push_all(&holds, room.joined(if is_secret then ["  reveal(", same, ")\n"] else ["  ", same, "\n"]))
+      } else if is_place {
+        room.push_all(&makes, room.joined(["  let a_", own, " = stack(", own, ")\n  let b_", own, " = stack(", own, ")\n"]))
+        room.push_all(&holds, room.joined(["  a_", own, " == b_", own, "\n"]))
+      }
+    }
+  }
+  let is_told = any(for token in behind..max(behind, tree.node(block).first) { tree.tokens.text(token) == "->" })
+  let calls = if is_told
+      then room.joined([
+        "  ", name, "(", gives[0].used(), ") == ", copied, name, "(", gives[1].used(), ")\n"
+      ])
+      else room.joined(["  ", name, "(", gives[0].used(), ")\n  ", copied, name, "(", gives[1].used(), ")\n"])
+  // The copy stands in front, since a `workload` behind the function times that one.
+  let start = tree.start(item)
+  let end = tree.span(item).end
+  let text = room.joined([
+    (d.text[0..start] else ""),
+    more,
+    "\n",
+    copy_of(&room, &tree, d.text, item, stack([swap])),
+    "\n",
+    (d.text[start..max(start, end)] else ""),
+    "\nproperty(",
+    takes.used(),
+    ") {\n",
+    makes.used(),
+    calls,
+    holds.used(),
+    "}\n",
+    (d.text[end..] else "")
+  ])
+  let came = checked(&room, &d, &by, text)
+  if not came.is_taken { return }
+  one.hidden = false
+  if came.holds { return }
+  one.how = .unnoticed
+  let part = "Failing input: `"
+  if let at = Texts.find(text = came.said, part = part) {
+    let rest = came.said[at + length(part)..]
+    let stop = first_position(for c in rest where c == '\n') else length(rest)
+    let line = rest[0..stop] else rest
+    one.shown = room.joined(["`", name, "` for `", line[0..sat(length(line) - 1)]])
+  } else {
+    one.shown = room.joined(["each call of `", name, "`"])
+  }
+}
+
+// What a view holds, by the text of its type: `u8` for `&[u8]` and `&[u8; 4]`.
+positional fn element_of(type: [u8]) -> [u8] {
+  let inner = type[2..] else ""
+  var depth: u32 = 0
+  for k in 0..length(inner) {
+    let c = inner[k]
+    if c == '[' or c == '(' { sat(depth += 1) }
+    if depth == 0 and (c == ']' or c == ';') { return inner[0..k] }
+    if c == ']' or c == ')' { sat(depth -= 1) }
+  }
+  return inner
+}
+
+example { element_of("&[u8]") == "u8" and element_of("&[[u8; 4]; 2]") == "[u8; 4]" }
+
+// ---- What is said of it
+
+positional fn write_place(p: &Excerpts.Page, from: Source, at: u32) {
+  let place = Texts.position(from.text, at)
+  p.write(from.path)
+  p.write(":")
+  p.write_number(place.line)
+  p.write(":")
+  p.write_number(place.column)
+  p.write(": ")
+}
+
+positional fn write_count(p: &Excerpts.Page, number: u64, one: [u8], many: [u8]) {
+  p.write_number(number)
+  p.write(if number == 1 then one else many)
+}
+
+positional fn write_more(p: &Excerpts.Page, number: u64, one: [u8], many: [u8]) {
+  if number == 0 { return }
+  p.write(", ")
+  write_count(&p, number, one, many)
+}
+
+// Whether the case at [at] is not noticed, and the first of its place that is not.
+positional fn is_told(all: [Case], at: u32) -> bool {
+  let one = all[at] else { return false }
+  if one.how != .unnoticed { return false }
+  return not any(for k in 0..at { is_beside(all, k, one) })
+}
+
+positional fn is_beside(all: [Case], k: u32, one: Case) -> bool {
+  let other = all[k] else { return false }
+  return other.how == .unnoticed and other.mistake.item == one.mistake.item and other.mistake.place == one.mistake.place
+}
+
+// Says what came of the module [from]. Returns how many places nobody notices a mistake in.
+positional fn say(
+  p: &Excerpts.Page,
+  tree: &Grammar.Tree,
+  from: Source,
+  all: bool,
+  of: &Told,
+  begun: u64,
+) -> u32 {
+  let cases = of.cases.used()
+  var found: u32 = 0
+  var item: u32 = 0
+  var more: u32 = 0
+  for k in 0..of.cases.count {
+    if not is_told(cases, k) { continue }
+    let one = of.cases.get(k) else { break }
+    let name = tree.declared(one.mistake.item)
+    if one.mistake.item != item {
+      write_rest(&p, &tree, item, rest_of(all, more))
+      item = one.mistake.item
+      more = 0
+    }
+    sat(more += 1)
+    sat(found += 1)
+    if rest_of(all, more) != 0 { continue }
+    write_place(&p, from, one.mistake.start)
+    p.write("nobody notices ")
+    p.write(one.mistake.said)
+    p.write(" in `")
+    p.write(name)
+    p.write("`")
+    p.show_span(from.text, one.mistake.start, one.mistake.end)
+    p.write("\n  shown by: ")
+    p.write(one.shown)
+    p.write("\n")
+  }
+  write_rest(&p, &tree, item, rest_of(all, more))
+  if all {
+    for one in cases {
+      if one.how != .undecided { continue }
+      write_place(&p, from, one.mistake.start)
+      p.write(one.mistake.said)
+      p.write(" in `")
+      p.write(tree.declared(one.mistake.item))
+      p.write("` ")
+      if one.hidden {
+        p.write("is not noticed, and no input can be drawn to show it")
+      } else {
+        p.write("shows no difference on any input tried")
+      }
+      p.write("\n")
+    }
+  }
+  write_unreached(&p, &tree, cases)
+  p.write("planted ")
+  write_count(&p, of.cases.count, " mistake in ", " mistakes in ")
+  write_count(&p, of.functions, " function", " functions")
+  if of.constants > 0 {
+    p.write(" and ")
+    write_count(&p, of.constants, " constant", " constants")
+  }
+  p.write(" of ")
+  p.write(from.module)
+  p.write(": ")
+  p.write_number(count_of(cases, .noticed))
+  p.write(" noticed, ")
+  p.write_number(count_of(cases, .unnoticed))
+  p.write(" not")
+  write_more(&p, count_of(cases, .refused), " refused by the checker", " refused by the checker")
+  write_more(&p, count_of(cases, .same), " leaves the code as it was", " leave the code as it was")
+  let hidden = count(for one in cases where one.how == .undecided and one.hidden)
+  write_more(
+    &p,
+    sat(count_of(cases, .undecided) - hidden),
+    " shows no difference on any input tried",
+    " show no difference on any input tried",
+  )
+  write_more(&p, hidden, " is not noticed and cannot be shown", " are not noticed and cannot be shown")
+  write_more(&p, count_of(cases, .unreached), " is not reached", " are not reached")
+  p.write(" (")
+  p.write_steps(sat(Shell.now() - begun) / 100000000, 1)
+  p.write(" s)\n")
+  return found
+}
+
+positional fn count_of(all: [Case], how: End) -> u64 {
+  return count(for one in all where one.how == how)
+}
+
+// How many of the [more] places of one function are not told one by one: none where all are told.
+positional fn rest_of(all: bool, more: u32) -> u32 { return if all or more <= most_told then 0 else more - most_told }
+
+example { rest_of(false, 5) == 2 and rest_of(false, 3) == 0 and rest_of(true, 5) == 0 }
+
+positional fn write_rest(p: &Excerpts.Page, tree: &Grammar.Tree, item: u32, rest: u32) {
+  if item == 0 or rest == 0 { return }
+  p.write("  and ")
+  p.write_number(rest)
+  p.write(" more places in `")
+  p.write(tree.declared(item))
+  p.write("`, which --all tells\n")
+}
+
+// Says which functions no block reaches. What a constant asks is reached with it, even if no mistake there changes the
+// constant.
+positional fn write_unreached(p: &Excerpts.Page, tree: &Grammar.Tree, cases: [Case]) {
+  let named = Mistakes.of_constants(&p.room, &tree)
+  var item: u32 = 0
+  var is_first = true
+  for one in cases {
+    let own = one.mistake.item
+    if own == item or one.how == .refused { continue }
+    item = own
+    if tree.kind(item) != .Function or (named[item] else false) { continue }
+    if any(for other in cases where other.mistake.item == own {
+      other.how != .refused and other.how != .unreached
+    }) {
+      continue
+    }
+    p.write(if is_first then "no `property` and no `example` reaches `" else ", `")
+    is_first = false
+    p.write(tree.declared(own))
+    p.write("`")
+  }
+  if not is_first { p.write("\n") }
+}

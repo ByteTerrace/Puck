@@ -1,0 +1,8 @@
+// A rule has to hold for every type that it allows. This one is right only for numbers without a sign.
+module OperatorRules
+/// Lines that the compiler would go by.
+export rules table(x, a: const) {
+  x * a => x << log(a) when power(a) and bits(x) <= 16
+  // says X012 "It is wrong for i8 and i16"
+  x / a => x >> log(a) when power(a) and bits(x) <= 16
+}

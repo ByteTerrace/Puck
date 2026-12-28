@@ -106,7 +106,7 @@ export struct Sheet {
   shown_bytes: u32     /// which is so many bytes.
   functions: [Modimage.Counted]   /// Those in the image for every processor.
   more: [Modimage.Counted]        /// Those in the other one, if that has code of its own.
-  counted: [Modimage.Counted]     /// All of them, as they are counted for every processor ([StackCounts]).
+  counted: [Modimage.Counted]     /// All of them, as they are counted for every processor.
   kept: u32                       /// For whoever keeps its steps, one more than their number there.
 }
 

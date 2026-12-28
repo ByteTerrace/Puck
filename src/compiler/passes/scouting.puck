@@ -381,7 +381,7 @@ export positional fn is_number(op: Pir.Op) -> bool {
       and op != .reveal
 }
 
-// Whether the address [v] was made of that of a table.
+// Whether the address [v0] was made of that of a table.
 positional fn is_in_table(b: &Pir.Body, v0: u32, known: [Callee]) -> bool {
   var v = v0
   for _ in 0..8 {

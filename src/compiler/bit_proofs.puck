@@ -106,7 +106,7 @@ export struct Line {
 }
 
 /// What is known of the number of [kind] in the low bits of a lane of the parameters: it is one of the [span] above
-/// [low], or [low] itself, as [Drawn] says it. If there are any [known], it is one of these instead. If there are any
+/// [low], or [low] itself. If there are any [known], it is one of these instead. If there are any
 /// [ties], it is nothing of that: then the numbers of these lanes, each as many times as it says, and [plus] are at
 /// most 0 together. All of it holds only for an input for which each of [by] does.
 export struct Limit {
@@ -2126,7 +2126,7 @@ positional fn comes_first(w: &Walk, a: Spans.Span, b: Spans.Span) -> bool {
   return a.count <= b.count
 }
 
-// The product [of] of two words, which may be the same as a sum of products that is there already.
+// The product `of` of two words, which may be the same as a sum of products that is there already.
 positional fn multiplied(w: &Walk, own: Pir.Step, lane: Lane) -> Spans.Span {
   let c = &w.c
   var step = own

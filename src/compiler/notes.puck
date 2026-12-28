@@ -37,7 +37,7 @@ export enum Mark: u32 {
   /// Secret bytes of a buffer, as its type declares them: [Said.number] has the buffer above its 48 low bits, and in
   /// those where they begin and, in the lowest 24, where they end.
   hidden = 17
-  /// The function has to do with secrets, and its bytes are checked for what they tell of them ([Leaks]). It stands
+  /// The function has to do with secrets, and its bytes are checked for what they tell of them. It stands
   /// before the marks of its buffers.
   secrets = 18
   /// Here begins a copy of what runs from a place of a loop up to its jump through a table, and that with it

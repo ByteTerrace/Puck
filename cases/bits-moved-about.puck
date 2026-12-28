@@ -1,0 +1,176 @@
+/// `deposit` and `extract` with masks that are written out and with masks that are not, against a loop that moves one
+/// bit after the other: no bit, all, one, runs, blocks at one distance and bits anywhere. Beside them stand sources of
+/// which the code knows that they are small, and results of which it reads a part. A processor without instructions for
+/// these has other code for each mask.
+module BitsMovedAbout
+
+positional fn put(x: T, mask: T) -> T where T in u32, u64 {
+  var made: T = 0
+  var rank: u32 = 0
+  for at in 0..bits(T) {
+    if (mask >> at) & 1 == 0 { continue }
+    if rank < bits(T) { made = made | (((x >> rank) & 1) << at) }
+    rank += 1
+  }
+  return made
+}
+
+positional fn taken(x: T, mask: T) -> T where T in u32, u64 {
+  var made: T = 0
+  var rank: u32 = 0
+  for at in 0..bits(T) {
+    if (mask >> at) & 1 == 0 { continue }
+    if rank < bits(T) { made = made | (((x >> at) & 1) << rank) }
+    rank += 1
+  }
+  return made
+}
+
+property(x: u64, mask: u64, a: u64, b: u64) {
+  for m in stack([mask, mask & a & b, mask | a | b, 0, greatest(u64), 1 << 63, 1]) {
+    deposit(x, m) == put(x, m)
+    extract(x, m) == taken(x, m)
+  }
+}
+
+property(x: u32, mask: u32, a: u32, b: u32) {
+  for m in stack([mask, mask & a & b, mask | a | b, 0, greatest(u32), 1 << 31, 1]) {
+    deposit(x, m) == put(x, m)
+    extract(x, m) == taken(x, m)
+  }
+}
+
+property(x: u64) {
+  deposit(x, 0) == put(x, 0)
+  extract(x, 0) == taken(x, 0)
+  deposit(x, 0xFFFFFFFFFFFFFFFF) == put(x, 0xFFFFFFFFFFFFFFFF)
+  extract(x, 0xFFFFFFFFFFFFFFFF) == taken(x, 0xFFFFFFFFFFFFFFFF)
+  deposit(x, 1) == put(x, 1)
+  extract(x, 1) == taken(x, 1)
+  deposit(x, 1 << 63) == put(x, 1 << 63)
+  extract(x, 1 << 63) == taken(x, 1 << 63)
+  deposit(x, 1 << 17) == put(x, 1 << 17)
+  extract(x, 1 << 17) == taken(x, 1 << 17)
+  deposit(x, 0xFFFFFFFF) == put(x, 0xFFFFFFFF)
+  extract(x, 0xFFFFFFFF) == taken(x, 0xFFFFFFFF)
+  deposit(x, 0xFFFFFFFF00000000) == put(x, 0xFFFFFFFF00000000)
+  extract(x, 0xFFFFFFFF00000000) == taken(x, 0xFFFFFFFF00000000)
+  deposit(x, 0x00FFFF0000000000) == put(x, 0x00FFFF0000000000)
+  extract(x, 0x00FFFF0000000000) == taken(x, 0x00FFFF0000000000)
+  deposit(x, 0x5555555555555555) == put(x, 0x5555555555555555)
+  extract(x, 0x5555555555555555) == taken(x, 0x5555555555555555)
+  deposit(x, 0xAAAAAAAAAAAAAAAA) == put(x, 0xAAAAAAAAAAAAAAAA)
+  extract(x, 0xAAAAAAAAAAAAAAAA) == taken(x, 0xAAAAAAAAAAAAAAAA)
+  deposit(x, 0x1249249249249249) == put(x, 0x1249249249249249)
+  extract(x, 0x1249249249249249) == taken(x, 0x1249249249249249)
+  deposit(x, 0x0101010101010101) == put(x, 0x0101010101010101)
+  extract(x, 0x0101010101010101) == taken(x, 0x0101010101010101)
+  deposit(x, 0x8080808080808080) == put(x, 0x8080808080808080)
+  extract(x, 0x8080808080808080) == taken(x, 0x8080808080808080)
+  deposit(x, 0x00FF00FF00FF00FF) == put(x, 0x00FF00FF00FF00FF)
+  extract(x, 0x00FF00FF00FF00FF) == taken(x, 0x00FF00FF00FF00FF)
+  deposit(x, 0xF0F0F0F0F0F0F0F0) == put(x, 0xF0F0F0F0F0F0F0F0)
+  extract(x, 0xF0F0F0F0F0F0F0F0) == taken(x, 0xF0F0F0F0F0F0F0F0)
+  deposit(x, 0x8000000000000001) == put(x, 0x8000000000000001)
+  extract(x, 0x8000000000000001) == taken(x, 0x8000000000000001)
+  deposit(x, 0x7E00000000003C18) == put(x, 0x7E00000000003C18)
+  extract(x, 0x7E00000000003C18) == taken(x, 0x7E00000000003C18)
+  deposit(x, 0xDDA1494C73CF256D) == put(x, 0xDDA1494C73CF256D)
+  extract(x, 0xDDA1494C73CF256D) == taken(x, 0xDDA1494C73CF256D)
+  deposit(x, 0xDB5B5FAB8F4D3E27) == put(x, 0xDB5B5FAB8F4D3E27)
+  extract(x, 0xDB5B5FAB8F4D3E27) == taken(x, 0xDB5B5FAB8F4D3E27)
+  deposit(x, 0xC7FDE805EC99108D) == put(x, 0xC7FDE805EC99108D)
+  extract(x, 0xC7FDE805EC99108D) == taken(x, 0xC7FDE805EC99108D)
+  deposit(x, 0x73AB48767734D7C1) == put(x, 0x73AB48767734D7C1)
+  extract(x, 0x73AB48767734D7C1) == taken(x, 0x73AB48767734D7C1)
+  deposit(x, 0xDAE445508201E2BD) == put(x, 0xDAE445508201E2BD)
+  extract(x, 0xDAE445508201E2BD) == taken(x, 0xDAE445508201E2BD)
+  deposit(x, 0x0088080002044000) == put(x, 0x0088080002044000)
+  extract(x, 0x0088080002044000) == taken(x, 0x0088080002044000)
+  deposit(x, 0x0000040400000811) == put(x, 0x0000040400000811)
+  extract(x, 0x0000040400000811) == taken(x, 0x0000040400000811)
+  deposit(x, 0x0044810005000401) == put(x, 0x0044810005000401)
+  extract(x, 0x0044810005000401) == taken(x, 0x0044810005000401)
+}
+
+property(x: u32) {
+  deposit(x, 0) == put(x, 0)
+  extract(x, 0) == taken(x, 0)
+  deposit(x, 0xFFFFFFFF) == put(x, 0xFFFFFFFF)
+  extract(x, 0xFFFFFFFF) == taken(x, 0xFFFFFFFF)
+  deposit(x, 1) == put(x, 1)
+  extract(x, 1) == taken(x, 1)
+  deposit(x, 1 << 31) == put(x, 1 << 31)
+  extract(x, 1 << 31) == taken(x, 1 << 31)
+  deposit(x, 1 << 9) == put(x, 1 << 9)
+  extract(x, 1 << 9) == taken(x, 1 << 9)
+  deposit(x, 0xFFFF) == put(x, 0xFFFF)
+  extract(x, 0xFFFF) == taken(x, 0xFFFF)
+  deposit(x, 0xFFFF0000) == put(x, 0xFFFF0000)
+  extract(x, 0xFFFF0000) == taken(x, 0xFFFF0000)
+  deposit(x, 0x00FFF000) == put(x, 0x00FFF000)
+  extract(x, 0x00FFF000) == taken(x, 0x00FFF000)
+  deposit(x, 0x55555555) == put(x, 0x55555555)
+  extract(x, 0x55555555) == taken(x, 0x55555555)
+  deposit(x, 0xAAAAAAAA) == put(x, 0xAAAAAAAA)
+  extract(x, 0xAAAAAAAA) == taken(x, 0xAAAAAAAA)
+  deposit(x, 0x09249249) == put(x, 0x09249249)
+  extract(x, 0x09249249) == taken(x, 0x09249249)
+  deposit(x, 0x01010101) == put(x, 0x01010101)
+  extract(x, 0x01010101) == taken(x, 0x01010101)
+  deposit(x, 0x80808080) == put(x, 0x80808080)
+  extract(x, 0x80808080) == taken(x, 0x80808080)
+  deposit(x, 0x00FF00FF) == put(x, 0x00FF00FF)
+  extract(x, 0x00FF00FF) == taken(x, 0x00FF00FF)
+  deposit(x, 0xF0F0F0F0) == put(x, 0xF0F0F0F0)
+  extract(x, 0xF0F0F0F0) == taken(x, 0xF0F0F0F0)
+  deposit(x, 0x80000001) == put(x, 0x80000001)
+  extract(x, 0x80000001) == taken(x, 0x80000001)
+  deposit(x, 0x7E003C18) == put(x, 0x7E003C18)
+  extract(x, 0x7E003C18) == taken(x, 0x7E003C18)
+  deposit(x, 0xB1852F27) == put(x, 0xB1852F27)
+  extract(x, 0xB1852F27) == taken(x, 0xB1852F27)
+  deposit(x, 0xA26B7F62) == put(x, 0xA26B7F62)
+  extract(x, 0xA26B7F62) == taken(x, 0xA26B7F62)
+  deposit(x, 0x0AB8AB67) == put(x, 0x0AB8AB67)
+  extract(x, 0x0AB8AB67) == taken(x, 0x0AB8AB67)
+  deposit(x, 0x986E86CB) == put(x, 0x986E86CB)
+  extract(x, 0x986E86CB) == taken(x, 0x986E86CB)
+  deposit(x, 0xFB710734) == put(x, 0xFB710734)
+  extract(x, 0xFB710734) == taken(x, 0xFB710734)
+  deposit(x, 0x60621820) == put(x, 0x60621820)
+  extract(x, 0x60621820) == taken(x, 0x60621820)
+  deposit(x, 0x85010412) == put(x, 0x85010412)
+  extract(x, 0x85010412) == taken(x, 0x85010412)
+  deposit(x, 0x00010820) == put(x, 0x00010820)
+  extract(x, 0x00010820) == taken(x, 0x00010820)
+}
+
+// What is known of the source: it has few bits, or none at some places.
+property(x: u64, y: u32) {
+  let evens: u64 = 0x5555555555555555
+  deposit(x & 15, evens) == put(x & 15, evens)
+  deposit(u64(y >> 28), evens) == put(u64(y >> 28), evens)
+  deposit(u64(y), evens) == put(u64(y), evens)
+  deposit(u64(y) | (1 << 40), 0x1249249249249249) == put(u64(y) | (1 << 40), 0x1249249249249249)
+  extract(x << 20, evens) == taken(x << 20, evens)
+  extract(x & evens, evens) == taken(x & evens, evens)
+  extract(x & 0xF0F0, 0xFFF0) == taken(x & 0xF0F0, 0xFFF0)
+}
+
+// What is read of the result: some bits, in some steps.
+property(x: u64, y: u64) {
+  let evens: u64 = 0x5555555555555555
+  let thirds: u64 = 0x1249249249249249
+  deposit(x, evens) & 255 == put(x, evens) & 255
+  (deposit(x, evens) | (deposit(y, evens) << 1)) & 0xFFFF == (put(x, evens) | (put(y, evens) << 1)) & 0xFFFF
+  let low: u32 = wrap(deposit(x, thirds) ^ (y & 7))
+  low == wrap(u32(put(x, thirds) ^ (y & 7)))
+  (extract(x, thirds) >> 3) & 63 == (taken(x, thirds) >> 3) & 63
+  let few: u8 = wrap(extract(x, evens) >> 5)
+  few == wrap(u8(taken(x, evens) >> 5))
+  // All bits of the same result are read elsewhere.
+  let whole = extract(x, evens)
+  whole & 15 == taken(x, evens) & 15
+  whole == taken(x, evens)
+}

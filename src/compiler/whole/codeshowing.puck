@@ -1,0 +1,137 @@
+/// `puckc ask <function> --code`: the machine code of a function under the lines that it was made of, as a program has
+/// it that calls it: behind the passes, with what was put into it.
+///
+/// Of a function that takes values of any type there is code for each version that a `property`, an `example` or a
+/// `workload` of its module calls. `Integers.align_up'f83` names one of them.
+raw module CodeShowing
+import Assembling
+import Binaries
+import Checkouts
+import CodeMaps
+import CommandLine
+import Commands
+import Examining
+import Excerpts
+import Lists
+import Making
+import Pir
+import Shell
+import Systems
+import Targets
+import Texts
+import Usage
+
+// Where a program for the upper target begins, which asks for the processor. Nothing of it is shown.
+const guard: [u8] = "module begins\n\nfn @guard'begin(%start: ptr) -> (u32) effect node {\n  %none = const u32 0\n  return %none\n}\n"
+
+/// Does `ask` with the words behind its name, one of which is `--code`. Returns the exit code.
+export positional fn show(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+  var asked: [u8] = ""
+  var upper = false
+  let paths = stack(Lists.List(Shell.Path))
+  var at: u64 = 0
+  while at < length(words) bound CommandLine.most_words {
+    let one = words[at]
+    at += 1
+    if one.text == CommandLine.opt_code.word { continue }
+    if one.text == CommandLine.opt_isa.word {
+      upper = (words[at] else Shell.Path()).text == "upper"
+      at = sat(at + 1)
+    } else if (one.text[0..2] else "") == "--" {
+      return Usage.unknown(command = "ask", option = one.text)
+    } else if asked == "" {
+      asked = one.text
+    } else {
+      m.room.push(&paths, one)
+    }
+  }
+  let whole = first_position(for c in asked where c == '\'') else length(asked)
+  let plain = asked[0..whole] else asked
+  let dot = first_position(for c in plain where c == '.') else {
+    return Checkouts.refuse(first = "`--code` needs `Module.function`, got `", second = asked, third = "`")
+  }
+  let module = plain[0..dot] else ""
+  let home = Checkouts.home(&m)
+  if paths.count == 0 {
+    let library = stack(Lists.List(Shell.Path))
+    for folder in stack(["/src", "/worlds"]) {
+      if home != "" and not m.list_all(m.room.joined([home, folder]), ".puck", &library) { return CommandLine.failed }
+    }
+    for file in library.used() {
+      if Checkouts.has_module(m.read(file.text) else "", module) { m.room.push(&paths, file) }
+    }
+    if paths.count == 0 { return Checkouts.refuse(first = "no module found for `", second = asked, third = "`. Name its file too") }
+  }
+  let sources = stack(Lists.List(Assembling.Source))
+  if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
+  let h = stack(Making.Making)
+  if not Making.open(&h, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
+  for one in sources.used() { Examining.add(&m, &h, m.shown(one.path), one.text, one.is_asked) }
+  let which: Targets.Which = if upper then .x64_wide else .x64
+  let order = stack(Making.Order(
+    target = which,
+    windows = Systems.own == .windows,
+    polishes = true,
+    examples = true,
+    crew = Commands.deep_crew(&m),
+    workloads = true,
+    also = plain,
+    tells = true,
+  ))
+  let code = shown(&m, &h, order, asked, plain, upper)
+  Making.close(&h)
+  return code
+}
+
+positional fn shown(m: &Shell.Shell, h: &Making.Making, order: Making.Order, asked: [u8], plain: [u8], upper: bool) -> u32 {
+  if not Making.steps(&h, order) {
+    Shell.say(h.program.messages.used())
+    return CommandLine.failed
+  }
+  // The functions of a module that was asked for can lack its name in front.
+  let own = plain[1 + (first_position(for c in plain where c == '.') else 0)..] else ""
+  let bare = asked[sat(length(plain) - length(own))..] else ""
+  let fronts: [[u8]] = [m.room.joined([plain, "'"]), m.room.joined([own, "'"])]
+  let names = stack(Lists.List([u8]))
+  for one in h.steps.functions.used() {
+    let name = Pir.text(of = &h.steps, symbol = one.name)
+    let is_one = name == asked or name == bare
+    let is_version = asked == plain and any(for front in fronts { Texts.starts_with(text = name, front = front) })
+    // The blocks of the function are named by it too.
+    let is_block = Texts.find(text = name, part = "'test") != none
+    if (is_one or is_version) and not is_block { m.room.push(&names, m.room.copy(name)) }
+  }
+  if names.count == 0 {
+    let why = "`. Nothing in its module calls a version of it, or it has none"
+    return Checkouts.refuse(first = "there is no code of `", second = asked, third = why)
+  }
+  let image = stack(Binaries.Image)
+  // The program begins at what runs the blocks, which reaches all versions.
+  let kept = stack(Lists.List([u8]))
+  m.room.push_all(&kept, names.used())
+  m.room.push(&kept, Making.runner)
+  if not Making.polish(&h, kept.used(), order.crew)
+      or not Making.append(&h, if upper then guard else "module begins\n", names.used())
+      or not Making.program(&h, order, &image) {
+    Shell.say(h.program.messages.used())
+    return CommandLine.failed
+  }
+  let map = CodeMaps.of(&m.room, "", &h.linked, &h.press.linked)
+  let p = stack(Excerpts.Page)
+  if not p.open(&m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
+  for name in names.used() {
+    for placed in map.functions {
+      if placed.name != name { continue }
+      if not any(for c in name where c == '.' { true }) { p.write(plain[0..sat(length(plain) - length(own))] else "") }
+      p.write(name)
+      p.write(if upper then " for the upper target (Zen 4): " else " for the baseline target (Zen 2): ")
+      p.write_number(placed.bytes)
+      p.write(" bytes\n")
+      CodeMaps.show(&p, map, &h.program, placed)
+      p.write("\n")
+    }
+  }
+  Shell.say(p.text.used())
+  p.arena.close()
+  return CommandLine.success
+}

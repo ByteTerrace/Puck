@@ -708,43 +708,6 @@ positional fn carryless(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   fixed_out(&w, &s, i, [2, 3])
 }
 
-// The low bits of the first operand to the set bits of the second, or the other way. Both turn 64 times whatever the
-// numbers are.
-positional fn deposit(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, gathers: bool) {
-  fixed_in(&w, &s, i, [0, 1])
-  if not wide(i.size) {
-    extended(&w, 0, 0, 4, false, 8)
-    extended(&w, 1, 1, 4, false, 8)
-  }
-  w.m.set_number(2, 0)
-  w.m.set_number(3, 1)
-  w.m.set_number(4, 64)
-  let again = w.m.n.new_label()
-  w.m.n.bind(again)
-  // The lowest set bit that the mask still has, or nothing.
-  w.m.rrr(sub_r, true, 5, zr, 1)
-  w.m.rrr(and_r, true, 5, 5, 1)
-  w.m.rrr(row("tst Rn,Rm,Yh"), true, zr, 0, if gathers then 5 else 3)
-  w.m.choose(true, 6, if gathers then 3 else 5, zr, Arm64Moves.ne)
-  w.m.rrr(orr_r, true, 2, 2, 6)
-  w.m.by_name("sub Pd,Pn,Ui,Lh", "fdni", [1, 6, 1, 1])
-  w.m.rrr(and_r, true, 1, 1, 6)
-  if gathers {
-    // The place in the result moves up only for a bit of the mask.
-    w.m.compare_number(true, 5, 0)
-    w.m.choose(true, 6, 3, zr, Arm64Moves.ne)
-    w.m.rrr(add_r, true, 3, 3, 6)
-  } else {
-    // The next bit of the first operand is used only where there was a bit of the mask.
-    w.m.compare_number(true, 5, 0)
-    w.m.choose(true, 6, 3, zr, Arm64Moves.ne)
-    w.m.rrr(add_r, true, 3, 3, 6)
-  }
-  w.m.by_name("subs Rd,Pn,Ui,Lh", "fdni", [1, 4, 4, 1])
-  w.m.jump_if(Arm64Moves.ne, again)
-  fixed_out(&w, &s, i, [2])
-}
-
 // All of the product, to the nearest step with a tie to the even one, and held at the ends of 8 bytes.
 positional fn fixed_multiply(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let one = Arm64Instructions.run_for(1, true) else 0
@@ -1177,8 +1140,6 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       w.m.by_name("crc32cx Wd,Wn,Xm", "dnm", [r, a, b])
       w.close(d, r)
     }
-    deposit { deposit(&w, &s, i, false) }
-    gather { deposit(&w, &s, i, true) }
     fixed_multiply { fixed_multiply(&w, &s, i) }
     fixed_divide { fixed_divide(&w, &s, i) }
     root { roots(&w, &s, i) }
@@ -1240,7 +1201,8 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     }
     sha { ArmHashes.instruction(&w, &s, i) }
     // Only x86-64 has these.
-    vector_table, vector_pack, vector_order, vector_beside, mask_compare, mask_choose, mask_load, mask_store {
+    deposit, gather, vector_table, vector_pack, vector_order, vector_beside, mask_compare, mask_choose, mask_load,
+        mask_store {
       w.refused = true
     }
   }

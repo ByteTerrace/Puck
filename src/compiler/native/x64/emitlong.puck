@@ -354,7 +354,7 @@ positional fn shift_pair(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
 const wide_zero_from = 128
 
 // Zeros over a whole buffer of the frame, whose bytes are a multiple of 16. The loop has the one form that both checks
-// of secrets know to leave nothing ([Lastcheck], [Leaks]): the two ends as addresses, 16 zeros, a step, a comparison
+// of secrets know to leave nothing ([Lastcheck], [Revealed]): the two ends as addresses, 16 zeros, a step, a comparison
 // and the jump back.
 positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   if bytes >= wide_zero_from {

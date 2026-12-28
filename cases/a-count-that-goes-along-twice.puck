@@ -1,0 +1,23 @@
+// The passes read the count of a view anew for the second call, where it also lies in a struct that goes by its address.
+module Cut
+struct Taken { cycles: [i64] columns: u32 places: [u32] batch: u64 middles: [i64] }
+positional fn kept(of: [i64], t: Taken, place: u32) -> i64 {
+  var n: i64 = 0
+  for q in 0..place {
+    let one = of[u64(q) * t.columns] else 0
+    wrap(n += one)
+  }
+  return n
+}
+positional fn middle_of(of: [i64], t: Taken) -> i64 {
+  var sum: i64 = 0
+  for place in t.places { wrap(sum += kept(of, t, place)) }
+  return sum
+}
+positional fn loop_of(t: Taken) -> i64 {
+  return wrap(middle_of(t.cycles, t) + middle_of(t.cycles, t))
+}
+example {
+  let cycles = stack([1i64, 2, 3, 4])
+  loop_of(Taken(cycles = cycles, columns = 1, places = [2, 4], batch = 1, middles = [])) == 26
+}

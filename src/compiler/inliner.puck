@@ -12,7 +12,7 @@
 /// can turn at most: the front end only knows how long any view can be, and not that all calls give `of[0..count]`.
 ///
 /// What goes in here is decided by sizes and by how many calls there are ([Limit]). In between, the price model can
-/// have more go in ([Invited]). It never keeps one apart that the limits put in.
+/// have more go in. It never keeps one apart that the limits put in.
 module Inliner
 import Arenas
 import Bounds
@@ -105,7 +105,7 @@ export struct Order {
   callee: [u8] = ""
   side: Side = .none
   is_noted: bool = false     /// Whether to note in [notes] what the limits say.
-  by_limits: bool = false    /// Whether the limits alone say what goes in, and not the price model too ([Invited]).
+  by_limits: bool = false    /// Whether the limits alone say what goes in, and not the price model too.
   notes: Lists.List(Note)
   others: [Note] = []
   met: u32 = 0               /// How many calls went where the order says.
@@ -152,7 +152,7 @@ export struct Work {
   answers: Lists.List(u32)     // Those of the key that is under way.
   again: bool                  // Whether [together] makes a function again, for which the answers are those of then.
   order: Order                 /// What somebody asked for, or nothing.
-  /// By the symbols of the functions those that go into them beside what the limits say ([Invited]), and of those the
+  /// By the symbols of the functions those that go into them beside what the limits say, and of those the
   /// place in [Edited.Code.aside], from 1, of what others get of them, if [CachedSteps] has it nowhere.
   invited: &[[u32]]
   guests: &[u32]

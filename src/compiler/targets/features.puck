@@ -18,13 +18,14 @@ export flags Features: u32 {
   gfni = 256
   vpclmulqdq = 512
   vpopcntdq = 1024
+  places_bits = 4096     /// `pdep` and `pext` of BMI2 in a few cycles. Zen 2 has them too, in microcode.
   lse = 2048             /// The atomic instructions of ARM64 (Arm ARM `FEAT_LSE`).
 }
 
 /// ISA 1 of x86-64, and ISA 2.
 export const isa1: Features = .v3 | .pclmulqdq | .aes | .adx
 export const isa2: Features = .v3 | .pclmulqdq | .aes | .adx | .avx512 | .ifma | .vbmi | .vbmi2 | .gfni
-    | .vpclmulqdq | .vpopcntdq
+    | .vpclmulqdq | .vpopcntdq | .places_bits
 
 /// Whether [all] has each of [asked].
 export positional fn has(all: Features, asked: Features) -> bool { return all & asked == asked }
