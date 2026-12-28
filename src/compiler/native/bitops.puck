@@ -450,7 +450,7 @@ positional fn uncut(w: &Work, c: &Lir.Code, n: u32) {
   let cut = at(&c, k)
   let of = use(&c, cut, 0)
   if cut.op != .alu or cut.member != 4 or of.what != .value { return }
-  if not is_number(use(&c, cut, 1), 8 * u64(i.size) - 1, cut.size) { return }
+  if not is_number(use(&c, cut, 1), wrap(8 * u64(i.size) - 1), cut.size) { return }
   c.args.used()[sat(sat(u64(i.first) + i.defines) + 1)] = of else { return }
   drop(&c, k)
 }
@@ -461,8 +461,10 @@ positional fn uncut(w: &Work, c: &Lir.Code, n: u32) {
 positional fn is_taken(w: &Work, c: &Lir.Code, n: u32, v: Lir.Arg, beside: Lir.Arg) -> bool {
   let k = only(&w, &c, n, v) else { return false }
   let own = at(&c, k)
-  if own.op == .invert or lowest_of(&c, own, beside) != none { return true }
-  return ones_at(&w, &c, k) != none
+  if own.op == .invert { return true }
+  if let _ = lowest_of(&c, own, beside) { return true }
+  if let _ = ones_at(&w, &c, k) { return true }
+  return false
 }
 
 // What is asked: [of] and [by] by `test`, or with [bit] the bit [by] of [of].

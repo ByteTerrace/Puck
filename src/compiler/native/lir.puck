@@ -237,7 +237,7 @@ export struct Code {
   ways: Lists.List(u32)      /// The labels of all tables, one table behind the other.
   tables: u32                /// How many of those there are.
   labels: u32
-  hides: bool                /// Whether the function has to do with secrets ([Leaves.Work.hides]).
+  hides: bool                /// Whether the function has to do with secrets.
   loop: u32 = none_such      /// The loop that instructions go to now.
   cold: bool                 /// Whether they go behind the body,
   statement: u32             /// and where in the source they come from.
