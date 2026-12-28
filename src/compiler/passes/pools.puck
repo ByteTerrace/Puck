@@ -595,10 +595,11 @@ export positional fn learns(p: &Pool, n: u32, holds: bool) depth 24 bound 65536 
       p.tells(b, Range(is_known = true, low = least(i128), high = x.high))
     }
   }
-  if one.op == .equal {
+  // That two are not the same says what that they are does not, and the other way round.
+  if one.op == .equal or one.op == .unequal {
     let x = p.seen(a)
     let y = p.seen(b)
-    if holds {
+    if holds == (one.op == .equal) {
       p.tells(a, y)
       p.tells(b, x)
       // Zero and minus zero are equal and not the same, so only other numbers stand for each other.

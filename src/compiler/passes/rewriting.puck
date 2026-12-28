@@ -123,6 +123,9 @@ export struct Walker {
   size: u32                    /// How many steps were read, those of functions that went in too,
   taken: u64                   /// and how many bytes of buffers came with these.
   took: bool                   /// Whether a call went in, so that another walk may find more.
+  /// Whether a loop came to hand a place on. It is a number that goes round from the next walk on, of which that one
+  /// can tell more: how far it counts, and that it is never 0.
+  hands: bool
   fails: bool                  /// Whether it met what it does not know. Then the function stays as it was.
 }
 
@@ -149,6 +152,7 @@ export positional fn walk(w: &Walker, m: &[Pir.Module], f: Pir.Function, body: P
   w.size = sat(u32(length(body.steps)))
   w.taken = 0
   w.took = false
+  w.hands = false
   w.fails = false
   w.is_node = f.effect == .node
   let frames: &[Frame] = p.room.zeros(1)
@@ -1365,6 +1369,7 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
   }
   // and each place that this one hands on itself: it is a cell from here to the end of the loop, which begins as what
   // lies there in front of it.
+  if carried.count != 0 { w.hands = true }
   for one in carried.used() {
     let cell = w.cells.count
     p.room.push(&w.cells, one.value)
@@ -1401,6 +1406,12 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
     p.room.push(&params, n)
     p.room.push(&reads, start)
     if let by = counts(&w, &g, step.region, v, next, until) { limits(&w, &g, step.region, n, start, by) }
+    // One that the loop hands on only where it is not 0 is not 0 in any turn, if it is not at the beginning.
+    let all = Pools.full(p.type(n))
+    if asks and all.is_known and all.low == 0 and hands_on_some(&w, &g, step.region, v, next, until) {
+      let from = p.seen(p.stand(start))
+      if from.is_known and from.low > 0 { p.limit(n, Pools.Range(is_known = true, low = 1, high = all.high)) }
+    }
   }
   // What the prover says of what goes round stands at the beginning of the turn.
   for k in region.first..region.end {
@@ -1518,6 +1529,91 @@ positional fn loop_(w: &Walker, g: &Frame, step: Pir.Step, at: u32) {
 // what it counts with.
 const most_carried: u32 = 4
 
+// Whether [step] of the loop [r] ends the program in a turn that is not the first, and does nothing else: it asks
+// whether the index of the loop is a number that is not 0, and faults if so.
+positional fn is_limit(w: &Walker, g: &Frame, r: u32, region: Pir.Region, step: Pir.Step) -> bool {
+  if step.op != .branch or step.other != 0 or step.results.count != 0 { return false }
+  let owner = g.body.steps[region.owner] else { return false }
+  if owner.traits & .indexed == .none { return false }
+  let asks = maker(&g, Pir.reads(of = &g.body, step = step)[0] else nowhere)
+  let sides = Pir.reads(of = &g.body, step = asks)
+  if asks.op != .equal or (sides[0] else nowhere) != region.params.at { return false }
+  let turn = outside(&g, sides[1] else nowhere, r)
+  if turn == nowhere or (w.p.value(turn) else 0) <= 0 { return false }
+  let side = g.body.regions[step.region] else { return false }
+  if side.end - side.first != 2 { return false }
+  return (g.body.steps[side.first] else Pir.Step()).op == .fault
+}
+
+// So many terms of the question of a loop are looked at.
+const most_terms: u32 = 8
+
+// Whether the question [until] of the loop [r] says that what it hands on as [param], which is [next], is not 0: then
+// [param] is not 0 in any turn if it is not in the first. The question is one term or several joined by `and`. A
+// branch that gives [next] goes the way that a term says, a term says of what stands there that it is not 0, and
+// [param] itself is not 0 if it was not.
+positional fn hands_on_some(w: &Walker, g: &Frame, r: u32, param: u32, next: u32, until: u32) -> bool {
+  let terms = stack(Lists.List(memory = stack([u32; most_terms]), count = 0))
+  let _ = terms.push(until)
+  var k: u32 = 0
+  // Each turn takes a term apart or goes on to the next one.
+  while k < terms.count bound 2 * most_terms {
+    let term = terms.get(k) else { break }
+    let made = maker(&g, term)
+    let sides = Pir.reads(of = &g.body, step = made)
+    if made.op == .bits_and and terms.count + 1 < most_terms {
+      let _ = terms.set(index = k, item = sides[0] else term)
+      let _ = terms.push(sides[1] else term)
+      continue
+    }
+    k += 1
+  }
+  var v = next
+  for _ in 0..4 {
+    let value = g.body.values[v] else { return false }
+    let made = g.body.steps[value.step] else { return false }
+    if value.step == nowhere or made.op != .branch or made.other == 0 { break }
+    let asks = Pir.reads(of = &g.body, step = made)[0] else { return false }
+    var side: u32 = 0
+    for term in terms.used() {
+      if term == asks { side = made.region } else if is_opposite(&g, term, asks) { side = made.other }
+    }
+    let way = g.body.regions[side] else { return false }
+    if side == 0 or way.end <= way.first { return false }
+    let gives = Pir.reads(of = &g.body, step = g.body.steps[way.end - 1] else Pir.Step())
+    v = gives[v - made.results.at] else { return false }
+  }
+  if v == param { return true }
+  let type = (g.body.values[v] else Pir.Value()).type
+  if type.lanes != 1 or not type.kind.is_integer() or type.kind.is_signed() { return false }
+  for term in terms.used() {
+    let made = maker(&g, term)
+    let sides = Pir.reads(of = &g.body, step = made)
+    let a = sides[0] else nowhere
+    let b = sides[1] else nowhere
+    // `v != 0`, `v > 0` and `0 < v`, of a number without a sign.
+    let other = if a == v and (made.op == .unequal or made.op == .greater) then b
+        else if b == v and (made.op == .unequal or made.op == .less) then a
+        else nowhere
+    let zero = outside(&g, other, r)
+    if zero != nowhere and w.p.value(zero) == 0 { return true }
+  }
+  return false
+}
+
+// Whether the truth value [one] of the input is `not` [two]: the opposite question of the same two, or its complement.
+positional fn is_opposite(g: &Frame, one: u32, two: u32) -> bool {
+  let first = maker(&g, one)
+  let second = maker(&g, two)
+  let a = Pir.reads(of = &g.body, step = first)
+  let b = Pir.reads(of = &g.body, step = second)
+  if first.op == .complement and (a[0] else nowhere) == two { return true }
+  if second.op == .complement and (b[0] else nowhere) == one { return true }
+  let is_other = (first.op == .equal and second.op == .unequal) or (first.op == .unequal and second.op == .equal)
+  if not is_other or length(a) != 2 or length(b) != 2 { return false }
+  return (a[0] == b[0] and a[1] == b[1]) or (a[0] == b[1] and a[1] == b[0])
+}
+
 // Finds the places that the loop [r] carries from turn to turn and puts them behind [to], each with what lies there in
 // front of the loop. A turn reads or writes such a place before anything can end it, so the first turn does, which
 // always runs (`spec/pir.md` §3.1), and a load in front of the loop reads nothing that the loop would not. Some turn
@@ -1531,6 +1627,11 @@ positional fn carries(w: &Walker, g: &Frame, r: u32, region: Pir.Region, ways: W
     let here = at
     at = wrap(at + 1)
     let op = step.op
+    // The question whether the turn is one too many (`while .. bound`) is no in the first turn.
+    if is_limit(&w, &g, r, region, step) {
+      at = (g.body.regions[step.region] else Pir.Region()).end
+      continue
+    }
     // A step that only gives a number goes on to the next. Behind any other the turn may be over, and the program too.
     let goes_on = Scouting.is_number(op) and step.region == 0 and op != .fault and op != .next and op != .leave
     if not goes_on and op != .load and op != .store { return }
