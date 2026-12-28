@@ -16,6 +16,7 @@ import Environment
 import FileSystem
 import Json
 import JsonRooms
+import JsonRpc
 import Lists
 import Program
 import SystemErrors
@@ -118,11 +119,6 @@ positional fn expect(m: &Program.Program, b: &Bench, name: [u8], is_so: bool, sa
   Console.write(m.room.joined(["WRONG  ", name, "\n       ", some, "\n"]))
 }
 
-// What the file at [path] holds, or nothing if it cannot be read.
-positional fn read(m: &Program.Program, b: &Bench, path: [u8]) -> [u8] {
-  return FileSystem.read(path, 1 << 30, &m.room, &b.why) else ""
-}
-
 positional fn write(b: &Bench, path: [u8], text: [u8]) -> bool {
   return FileSystem.write(path, text, .visible, FileSystem.How(), &b.why)
 }
@@ -157,7 +153,8 @@ positional fn begin(m: &Program.Program, b: &Bench, t: &Talk, words: [u8]) -> bo
 
 // The errors of the program that was started last.
 positional fn errors(m: &Program.Program, b: &Bench) -> [u8] {
-  return read(&m, &b, m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]))
+  return FileSystem.read_whole(m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]), &m.room, &b.why)
+      else ""
 }
 
 positional fn put(m: &Program.Program, t: &Talk, line: [u8]) {
@@ -201,7 +198,7 @@ positional fn client(m: &Program.Program, b: &Bench, t: &Talk) -> bool {
     "initialize",
     "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"trials\",\"version\":\"1\"}}",
   )
-  put(&m, &t, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+  put(&m, &t, JsonRpc.notification(&m.room, "notifications/initialized", "", .standard))
   return has(opened, "\"protocolVersion\":\"2025-11-25\"")
 }
 
@@ -209,14 +206,10 @@ positional fn client(m: &Program.Program, b: &Bench, t: &Talk) -> bool {
 positional fn ask(m: &Program.Program, t: &Talk, method: [u8], params: [u8]) -> [u8] {
   sat(t.number += 1)
   let id = m.room.decimal(t.number)
-  put(
-    &m,
-    &t,
-    m.room.joined(["{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"method\":\"", method, "\",\"params\":", params, "}"]),
-  )
+  put(&m, &t, JsonRpc.request(&m.room, id, method, params, .standard))
   while true unbounded {
     let line = line_of(&m, &t)
-    if line == "" or Json.look(line).member("id").written_as() == id { return line }
+    if line == "" or JsonRpc.of(&m.room, Json.look(line), .standard).id == id { return line }
   }
   return ""
 }
@@ -266,11 +259,8 @@ positional fn try_messages(m: &Program.Program, b: &Bench) {
   let all = ask(&m, &t, "tools/list", "{}")
   let are_there = all(for one in tools { has(all, m.room.joined(["{\"name\":\"", one, "\""])) })
   expect(&m, &b, "mcp: all tools", are_there, all)
-  put(
-    &m,
-    &t,
-    "{\"jsonrpc\":\"2.0\",\"id\":70,\"method\":\"server/discover\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}}",
-  )
+  let revision = "{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}"
+  put(&m, &t, JsonRpc.request(&m.room, "70", "server/discover", revision, .standard))
   let modern = line_of(&m, &t)
   expect(&m, &b, "mcp: the revision without a handshake", has(modern, "\"supportedVersions\":[\"2026-07-28\""), modern)
   put(&m, &t, "{\"jsonrpc\":")
@@ -448,7 +438,9 @@ positional fn try_edits(m: &Program.Program, b: &Bench) {
     for file in files.used() {
       if file.kind != .file { continue }
       let name: [u8] = file.path[length(from)..] else ""
-      if not write(&b, m.room.joined([folder, name]), read(&m, &b, file.path)) { is_there = false }
+      if not write(&b, m.room.joined([folder, name]), FileSystem.read_whole(file.path, &m.room, &b.why) else "") {
+        is_there = false
+      }
     }
     let begins = m.room.joined(["run\0", folder, "\0--headless\0--out\0", b.folder, "/edits\0"])
     var goes_on: [u8] = "--fresh\0"
@@ -464,7 +456,7 @@ positional fn try_edits(m: &Program.Program, b: &Bench) {
     put(&m, &t, "wait 60")
     let _ = line_of(&m, &t)
     let path = m.room.joined([folder, "/", one.file])
-    let text = read(&m, &b, path)
+    let text = FileSystem.read_whole(path, &m.room, &b.why) else ""
     let front = m.room.joined(["const mark: u32 = ", one.was])
     let at = Texts.find(text = text, part = front) else 0
     let before: [u8] = text[0..at] else ""
@@ -488,7 +480,7 @@ positional fn try_edits(m: &Program.Program, b: &Bench) {
 struct Change { from: [u8] to: [u8] line: [u8] value: [u8] }
 
 positional fn changed(m: &Program.Program, b: &Bench, t: &Talk, path: [u8], by: Change) -> [u8] {
-  let text = read(&m, &b, path)
+  let text = FileSystem.read_whole(path, &m.room, &b.why) else ""
   let at = Texts.find(text = text, part = by.from) else { return "the text to change is not there" }
   let rest = text[at + length(by.from)..]
   if not write(&b, path, m.room.joined([text[0..at], by.to, rest])) { return "cannot write" }
@@ -520,7 +512,7 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
   for more in stack(["", "--verify-replay\0"]) {
     let folder = m.room.joined([b.folder, "/edited/late", if more == "" then "" else "-twice"])
     let path = m.room.joined([folder, "/late.puck"])
-    let _ = write(&b, path, read(&m, &b, "tests/edits/late/late.puck"))
+    let _ = write(&b, path, FileSystem.read_whole("tests/edits/late/late.puck", &m.room, &b.why) else "")
     let out = m.room.joined([folder, "-out"])
     let t = stack(Talk)
     let _ = begin(
@@ -551,7 +543,12 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
     expect(&m, &b, m.room.joined(["late: a fault gives back what `begin` wrote ", (more[0..7] else "")]), is_right, end)
     put(&m, &t, "quit")
     let _ = close(&t)
-    let told = read(&m, &b, m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]))
+    let told = FileSystem.read_whole(
+      m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]),
+      &m.room,
+      &b.why,
+    )
+        else ""
     let is_quiet = has(told, "failed") and not has(told, "NOD31") and not has(told, "NOD39")
     expect(&m, &b, m.room.joined(["late: nobody else is blamed ", (more[0..7] else "")]), is_quiet, told)
   }
@@ -566,7 +563,12 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
     )
     while not t.is_over unbounded { let _ = line_of(&m, &t) }
     let code = close(&t)
-    let told = read(&m, &b, m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]))
+    let told = FileSystem.read_whole(
+      m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]),
+      &m.room,
+      &b.why,
+    )
+        else ""
     expect(&m, &b, m.room.joined(["late: each tick twice: ", one.says]), code == 0 and not has(told, "NOD39"), told)
   }
   // Its ticks run once, and nobody may take that for a proof.
@@ -578,7 +580,12 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
   let _ = line_of(&m, &t)
   put(&m, &t, "quit")
   let _ = close(&t)
-  let told = read(&m, &b, m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]))
+  let told = FileSystem.read_whole(
+    m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]),
+    &m.room,
+    &b.why,
+  )
+      else ""
   expect(&m, &b, "late: a world without room for that says so", has(told, "its ticks do not run twice"), told)
   // Its saves and its state take 500 MB.
   let is_gone = take_away(&m, &b, out)
@@ -771,7 +778,12 @@ positional fn replay(m: &Program.Program, b: &Bench, store: [u8], name: [u8], to
   }
   Children.close(&c)
   let said: [u8] = to[0..used] else ""
-  let told = read(&m, &b, m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]))
+  let told = FileSystem.read_whole(
+    m.room.joined([b.folder, "/errors-", m.room.decimal(b.count), ".txt"]),
+    &m.room,
+    &b.why,
+  )
+      else ""
   return m.room.joined([said, told])
 }
 
@@ -842,7 +854,7 @@ positional fn try_loss(m: &Program.Program, b: &Bench) {
   let _ = close(&first)
   // The worlds of another puckc: what lies in the store says that they speak an older version.
   let path = "out/run/balance+5-8267f6c15848/console"
-  let notice = read(&m, &b, path)
+  let notice = FileSystem.read_whole(path, &m.room, &b.why) else ""
   let front = m.room.joined(["puck-console ", m.room.decimal(Consoles.version), "\n"])
   let rest_of = notice[length(front)..] else ""
   let is_there = Texts.starts_with(text = notice, front = front)

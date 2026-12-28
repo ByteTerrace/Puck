@@ -5,12 +5,16 @@
 module Deflates
 import Arenas
 import Lists
+import Multipliers
 import Supplies
 
 // The bytes of what is written, and the bits that do not fill one yet.
 struct Bits { to: Lists.List(u8) held: u64 = 0 count: u32 in 0..64 = 0 }
 
-positional fn put(r: &Supplies.Supply, b: &Bits, bits: u32, count: u32 in 0..=16) {
+// The most bits that are written at once.
+const most_put = 16
+
+positional fn put(r: &Supplies.Supply, b: &Bits, bits: u32, count: u32 in 0..=most_put) {
   b.held = b.held | wrap(u64(bits) << b.count)
   var left = b.count + count
   while left >= 8 bound 10 {
@@ -49,39 +53,53 @@ positional fn fixed(symbol: u32 in 0..symbols) -> Code {
 }
 const code_bits: [u16; symbols] = [for k in 0..symbols { fixed(k).bits }]
 const code_counts: [u8; symbols] = [for k in 0..symbols { fixed(k).count }]
-const place_bits: [u8; 30] = [for k in 0..30 { wrap(u8(turned(k, 5))) }]
+// How many groups of lengths and of distances there are, and the bits of the fixed code of a distance (§3.2.5 and
+// §3.2.6).
+const length_groups = 29
+const place_groups = 30
+const place_code_bits = 5
+const place_bits: [u8; place_groups] = [for k in 0..place_groups { wrap(u8(turned(k, place_code_bits))) }]
 
 // Where each group of lengths and of distances begins, and how many bits more say which one it is (§3.2.5).
-const length_starts: [u16; 29] = [
+const length_starts: [u16; length_groups] = [
   3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
 ]
-const length_more: [u8; 29] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
-const place_starts: [u16; 30] = [
+const length_more: [u8; length_groups] = [
+  0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
+]
+const place_starts: [u16; place_groups] = [
   1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
   8193, 12289, 16385, 24577
 ]
-const place_more: [u8; 30] = [
+const place_more: [u8; place_groups] = [
   0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
 ]
 
 const longest: u32 = 258
 const farthest: u32 = 32768
-const slots: u32 = 1 << 15
+// The bits of the number of a slot, by which the last place of three bytes is looked up.
+const slot_bits = 15
+const slots: u32 = 1 << slot_bits
+// How many places at the front of a copy are noted, so that they can be found later.
+const noted_most = 8
+// The head of the one block, three bits that say that it is the last and has the fixed codes (§3.2.3).
+const only_block = 3
+const head_bits = 3
 
 positional fn put_symbol(r: &Supplies.Supply, b: &Bits, symbol: u32 in 0..symbols) {
-  put(&r, &b, code_bits[symbol], code_counts[symbol] % 17)
+  put(&r, &b, code_bits[symbol], code_counts[symbol] % (most_put + 1))
 }
 
 // Writes that [count] bytes are those that stand [back] bytes before.
 positional fn put_copy(r: &Supplies.Supply, b: &Bits, count: u32 in 3..=longest, back: u32 in 1..=farthest) {
-  var k: u32 in 0..29 = 0
-  for i in 1..29 { if length_starts[i] <= count { k = i } }
+  var k: u32 in 0..length_groups = 0
+  for i in 1..length_groups { if length_starts[i] <= count { k = i } }
   put_symbol(&r, &b, first_length + k)
-  put(&r, &b, sat(count - length_starts[k]), length_more[k] % 17)
-  var d: u32 in 0..30 = 0
-  for i in 1..30 { if place_starts[i] <= back { d = i } }
-  put(&r, &b, place_bits[d], 5)
-  put(&r, &b, sat(back - place_starts[d]), place_more[d] % 17)
+  put(&r, &b, sat(count - length_starts[k]), length_more[k] % (most_put + 1))
+  var d: u32 in 0..place_groups = 0
+  for i in 1..place_groups { if place_starts[i] <= back { d = i } }
+  put(&r, &b, place_bits[d], place_code_bits)
+  put(&r, &b, sat(back - place_starts[d]), place_more[d] % (most_put + 1))
 }
 
 /// Returns [bytes] in the form of zlib, in room of [r], which notes a shortage.
@@ -90,11 +108,11 @@ export positional fn zlib(r: &Supplies.Supply, bytes: [u8]) -> [u8] {
   let last: &[u32] = r.zeros(slots)      // One more than where the same three bytes were last.
   if length(last) != slots { return "" }
   r.push_all(&b.to, stack([0x78u8, 0x01]))
-  put(&r, &b, 3, 3)      // The last block, with the fixed codes.
+  put(&r, &b, only_block, head_bits)      // The last block, with the fixed codes.
   var at: u64 = 0
   while at < length(bytes) bound greatest(u32) {
     if let three = bytes[at..][0..4] {
-      let slot = wrap((load(u32, three) << 8) * 0x9E3779B1u32) >> 17
+      let slot = wrap((load(u32, three) << 8) * Multipliers.golden_prime) >> (bits(u32) - slot_bits)
       let before = u64(last[slot])
       last[slot] = wrap(u32(at + 1))
       if before != 0 and at + 1 - before <= farthest {
@@ -102,9 +120,11 @@ export positional fn zlib(r: &Supplies.Supply, bytes: [u8]) -> [u8] {
         if let some: u32 in 3..=longest = count {
           put_copy(&r, &b, some, clamp(sat(at + 1 - before)))
           // The places that are passed can be found later too, as far as the first few.
-          for k in 1..min(some, 8) {
+          for k in 1..min(some, noted_most) {
             let next = bytes[at + k..][0..4] else { break }
-            last[wrap((load(u32, next) << 8) * 0x9E3779B1u32) >> 17] = wrap(u32(at + k + 1))
+            last[wrap((load(u32, next) << 8) * Multipliers.golden_prime) >> (bits(u32) - slot_bits)] = wrap(
+              u32(at + k + 1),
+            )
           }
           at = sat(at + some)
           continue
@@ -139,8 +159,8 @@ positional fn shared(bytes: [u8], first: u64, second: u64) -> u32 {
 
 /// The checksum that ends a text of zlib (RFC 1950 §9).
 export positional fn adler(bytes: [u8]) -> u32 {
-  var a: u32 in 0..65521 = 1
-  var b: u32 in 0..65521 = 0
+  var a: u32 in 0..largest_prime = 1
+  var b: u32 in 0..largest_prime = 0
   for one in bytes {
     a = (a + one) % largest_prime
     b = (b + a) % largest_prime
@@ -159,7 +179,11 @@ positional fn bit(f: &Read) -> u32 {
   sat(f.at += 1)
   return own
 }
-positional fn number(f: &Read, count: u32 in 0..=13) -> u32 {
+// The most bits more that say which length, and which distance.
+const length_more_most = 5
+const place_more_most = 13
+
+positional fn number(f: &Read, count: u32 in 0..=place_more_most) -> u32 {
   var all: u32 = 0
   for k in 0..count { all = all | (bit(&f) << k) }
   return all
@@ -169,7 +193,7 @@ positional fn number(f: &Read, count: u32 in 0..=13) -> u32 {
 positional fn symbol(f: &Read) -> u32 {
   var code: u32 = 0
   for _ in 0..7 { code = wrap(code * 2) + bit(&f) else 0 }
-  if code < 24 { return ends + code }
+  if code < eight_from - ends { return ends + code }
   code = wrap(code * 2 + bit(&f))
   if code < of_far { return sat(code - of_letters) }
   if code < of_far + (symbols - eight_from) { return eight_from + code - of_far }
@@ -179,7 +203,7 @@ positional fn symbol(f: &Read) -> u32 {
 
 positional fn inflated(bytes: [u8], to: &[u8]) -> u64? {
   let f = stack(Read(bytes = bytes[2..] else ""))
-  if number(&f, 3) != 3 { return none }
+  if number(&f, head_bits) != only_block { return none }
   var count: u64 = 0
   while true bound 4096 else { return none } {
     let s = symbol(&f)
@@ -190,12 +214,12 @@ positional fn inflated(bytes: [u8], to: &[u8]) -> u64? {
     }
     if s == ends { return count }
     let k = s - first_length
-    if k >= 29 { return none }
-    let some = length_starts[k] + number(&f, length_more[k] % 14) % 32
+    if k >= length_groups { return none }
+    let some = length_starts[k] + number(&f, length_more[k] % (place_more_most + 1)) % (1 << length_more_most)
     var place: u32 = 0
-    for _ in 0..5 { place = wrap(place * 2 + bit(&f)) }
-    if place >= 30 { return none }
-    let back = place_starts[place] + number(&f, place_more[place] % 14) % 8192
+    for _ in 0..place_code_bits { place = wrap(place * 2 + bit(&f)) }
+    if place >= place_groups { return none }
+    let back = place_starts[place] + number(&f, place_more[place] % (place_more_most + 1)) % (1 << place_more_most)
     for _ in 0..some {
       let from = to[count - back] else { return none }
       to[count] = from else { return none }

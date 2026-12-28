@@ -39,6 +39,7 @@ struct Work {
 }
 
 const none_such: u8 = 255
+const rbp: u8 = 5
 const general: u64 = Machine.generals
 const frame: u64 = (1 << 4) | (1 << 5)
 
@@ -46,11 +47,14 @@ const frame: u64 = (1 << 4) | (1 << 5)
 const at_borrowed: i32 = 0
 const at_held: i32 = 8
 const at_borrowed_vector: i32 = 16
+// Behind the borrowed vector register, a value of a ring: after one of 32 bytes, or of 64 where the function has those.
+const at_held_whole: i32 = at_borrowed_vector + 32
+const at_held_broad: i32 = at_borrowed_vector + 64
 
 // The words that a vector register has at most in the function of [n],
 positional fn words_of(n: &Notes.Notes) -> u8 { return if n.broad then 8 else if n.vexed then 4 else 2 }
 // how far a value of a ring lies behind such a register,
-positional fn at_held_vector(n: &Notes.Notes) -> i32 { return if n.broad then 80 else 48 }
+positional fn at_held_vector(n: &Notes.Notes) -> i32 { return if n.broad then at_held_broad else at_held_whole }
 // and which registers any move there can have: all but the masks, or none that takes EVEX.
 positional fn vectors_of(n: &Notes.Notes) -> u64 { return if n.broad then Machine.vectors else Machine.near_vectors }
 
@@ -64,7 +68,7 @@ positional fn lowest(set: u64) -> u8 { return if set == 0 then none_such else u8
 // and [make_all] says that the moves are not made.
 positional fn room_at(w: &Work, past: i32, words: u8) -> Notes.Spot {
   if not w.spare.parked { w.lacks = true }
-  return Notes.slot(5, sat(w.spare.disp + past), words)
+  return Notes.slot(rbp, sat(w.spare.disp + past), words)
 }
 
 // What moves to come read and write.

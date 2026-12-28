@@ -256,7 +256,7 @@ positional fn read_prompt(m: &Program.Program, w: &Wish) -> [u8] {
       return m.room.joined(["cannot read standard input: ", m.reason(&w.why)])
     }
   } else if w.brief != "" {
-    w.prompt = Stores.read_or_say(&m, w.brief, &w.why) else {
+    w.prompt = FileSystem.read_whole(w.brief, &m.room, &w.why) else {
       return m.room.joined(["cannot read `", w.brief, "`: ", m.reason(&w.why)])
     }
   }
@@ -303,7 +303,7 @@ positional fn start(m: &Program.Program, w: &Wish, home: Repositories.Home, stor
     return refuse(&m, &w, ["`", w.name, "` is no name for a run: take up to 64 small letters, digits and `-`"])
   }
   let worktree = if w.worktree == "" then home.top else (m.environment.whole_path(w.worktree, &m.room, &w.why) else "")
-  if not Stores.is_folder(worktree) { return refuse(&m, &w, ["there is no folder `", w.worktree, "`"]) }
+  if not FileSystem.is_folder(worktree) { return refuse(&m, &w, ["there is no folder `", w.worktree, "`"]) }
   let other = Stores.home_of(&m, worktree)
   if other.common != home.common or other.common == "" {
     return refuse(
@@ -423,7 +423,7 @@ positional fn send(m: &Program.Program, w: &Wish, store: [u8], seen: &Stores.See
   if wrong == "" and s.session == "" {
     wrong = "it never began a session, so there is nothing to go on with. Start another one"
   }
-  if wrong == "" and not Stores.is_folder(s.worktree) {
+  if wrong == "" and not FileSystem.is_folder(s.worktree) {
     wrong = m.room.joined(["its worktree `", s.worktree, "` is gone"])
   }
   if wrong == "" and Supervising.program_of(&m, s.cli) == "" { wrong = Supervising.missing(&m, s.cli) }
@@ -491,10 +491,10 @@ positional fn stop(m: &Program.Program, w: &Wish, store: [u8], seen: &Stores.See
   if not is_asked { return refuse(&m, &w, ["cannot ask for the end: ", m.reason(&w.why)]) }
   let end = Stores.turn_file(&m, p, turn, ".end.json")
   for _ in 0..200 {
-    if Stores.is_file(end) { break }
+    if FileSystem.is_file(end) { break }
     Time.pause(100)
   }
-  if not Stores.is_file(end) {
+  if not FileSystem.is_file(end) {
     // Its supervisor does not hear, or is gone. The CLI goes with it.
     Stores.end_process(&m, p, turn, ".supervisor.json")
     Stores.end_process(&m, p, turn, ".process.json")
@@ -504,7 +504,7 @@ positional fn stop(m: &Program.Program, w: &Wish, store: [u8], seen: &Stores.See
       detail = "somebody asked for its end, and its supervisor did not answer",
       ended = Time.seconds(),
     )
-    let is_ended = Stores.is_file(end) or Stores.write_end(&m, p, turn, it, &w.why)
+    let is_ended = FileSystem.is_file(end) or Stores.write_end(&m, p, turn, it, &w.why)
     Stores.unlock(&lock)
     if not is_ended { return refuse(&m, &w, ["cannot write the end of the turn: ", m.reason(&w.why)]) }
   }

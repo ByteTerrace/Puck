@@ -24,6 +24,8 @@ const nowhere: u32 = Core.nowhere
 
 // How many constructs can be open at once. The parser lets nothing stand deeper than 100 in each other.
 const most_deep: u32 = 2400
+// Set in the number of a member of [Contents] for what a variant holds.
+const held_mark: u32 = 1 << 31
 
 // Notes that somebody else is given the places among the operands of the step [own]. Of a store that is what it stores.
 // A check that fails gives the second region of its attempt what this begins with.
@@ -129,10 +131,9 @@ positional fn among(
 
 // The spot that the value [v] is, a place. One that no walk came by yet, as a loop forgets what its turns write before
 // it walks them, is what its code says, and nothing of that is kept.
-export positional fn spot_of(
-  k: &Proof.Knowledge,
-  v: u32,
-) -> u32 { return found_or(&k, v) else k.c.spot(Contents.Spot()) }
+export positional fn spot_of(k: &Proof.Knowledge, v: u32) -> u32 {
+  return found_or(&k, v) else k.c.spot(Contents.Spot())
+}
 
 // Finds the spots of the value [v] and of its atoms where they are made. What is known there holds wherever they are
 // used, and what is known elsewhere may not.
@@ -168,7 +169,7 @@ positional fn found_spot(k: &Proof.Knowledge, v: u32) -> u32 depth most_deep bou
     text { return k.c.spot(Contents.Spot(is = .constant, nth = step.number, type = type)) }
     table { return k.c.spot(Contents.Spot(is = .constant, nth = step.number, plus = 1, type = type)) }
     member { return k.c.member(found_or(&k, base), step.number, type) }
-    holding { return k.c.member(found_or(&k, base), step.number | (1 << 31), type) }
+    holding { return k.c.member(found_or(&k, base), step.number | held_mark, type) }
     whole { return found_or(&k, base) }
     holder {
       let inner = k.c.show(found_or(&k, base))
@@ -258,8 +259,7 @@ positional fn row_in(k: &Proof.Knowledge, spot: u32) -> Bounds.Range {
   for _ in 0..most_deep {
     let one = k.c.show(at)
     if one.is != .element { break }
-    let nth = if one.index == nowhere then Bounds.exactly(one.plus)
-        else Proof.range_there(&k, one.index).plus(one.plus)
+    let nth = if one.index == nowhere then Bounds.exactly(one.plus) else Proof.range_there(&k, one.index).plus(one.plus)
     all = Bounds.result(.add, all, Bounds.result(.multiply, nth, Bounds.exactly(stride)))
     at = one.of
     stride = stride * max(i256(Proof.row(&k, k.c.show(at).type).is.count), 1) else { return Bounds.any }
@@ -500,7 +500,7 @@ positional fn unread(k: &Proof.Knowledge, v: u32, nth: u32, type: u32) -> u32 {
 }
 
 positional fn word_in(bytes: [u8], nth: u64) -> i256 {
-  return Types.number_of(.i256, bytes[32 * min(nth, 1 << 40)..][0..32] else "").near()
+  return Types.number_of(.i256, bytes[number_bytes * min(nth, 1 << 40)..][0..number_bytes] else "").near()
 }
 
 // The atom that lies at [spot], or that this function saw there with [as_seen]. One that nobody read yet gets one.

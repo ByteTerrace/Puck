@@ -46,6 +46,7 @@ const no_entry: u32 = 2
 const no_file_open: u32 = 9
 const no_permission: u32 = 13
 const is_there: u32 = 17
+const crosses_disks: u32 = 18   // `EXDEV`
 const no_directory: u32 = 20
 const is_directory: u32 = 21
 const invalid: u32 = 22
@@ -62,7 +63,9 @@ export const most_bytes: u32 = 64
 const most_names: u32 = 20
 const most_open: u32 = 4
 const most_links: u32 = 4
-const root_bytes: u32 = 17
+const address_digits = 16       // hexadecimal ones, behind the `/` of a root
+const root_bytes: u32 = 1 + address_digits
+const path_max = 4096           // bytes of the longest path (`PATH_MAX`)
 
 // What a file or a folder is, apart from its names. What was flushed is what a loss of power leaves.
 export struct Node {
@@ -118,7 +121,7 @@ export positional fn begin(w: &World) -> [u8] {
   w.nodes[0].kind = .folder
   w.root[0] = '/'
   let at = u64(address(w))
-  for i in 0..16 {
+  for i in 0..address_digits {
     let digit = u8((at >> (60 - 4 * i)) & 15)
     w.root[i + 1] = if digit < 10 then '0' + digit else 'a' - 10 + digit
   }
@@ -225,7 +228,7 @@ positional fn locate(path: [u8], follows: bool) -> Place {
   let w = &all[0]
   var own = Place(world = at, is_there = true)
   let rest = stack(Texts.Cursor(rest = path[root_bytes..] else ""))
-  while rest.rest != "" bound 4096 {
+  while rest.rest != "" bound path_max {
     let part = rest.read_part('/')
     if part == "" or part == "." { continue }
     if not own.is_there { return Place(code = no_entry) }
@@ -482,7 +485,7 @@ export fn move(from: [u8], to: [u8], replaces: bool, lasts: bool) -> Services.An
   let w = &all[0]
   let there = locate(to, false)
   if there.code != 0 { return answer(code = there.code) }
-  if there.world != own.world { return answer(code = 18) }      // EXDEV
+  if there.world != own.world { return answer(code = crosses_disks) }
   if there.is_there {
     if not replaces { return answer(code = is_there) }
     if there.node == own.node { return Services.Answer(value = 1) }

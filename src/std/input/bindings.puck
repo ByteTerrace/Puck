@@ -28,6 +28,13 @@ export const most: u32 = 32
 export const ways: u32 = 4
 /// The most rows that a table can have.
 export const binds_most: u32 = 128
+// A row goes no farther than this either way, and has no more of its middle dead.
+const most_scale = 64
+const most_dead = 0.9
+// The controls that only add to what they did: the mouse, the turning and the two touchpads.
+const motions = 4
+// The most rows that one line of a text can give a command.
+const rows_in_line = 16
 
 /// When a press acts.
 export enum How: u8 {
@@ -53,8 +60,8 @@ export struct Bind {
   flips: bool = false                         /// Whether up is down.
   /// How far a stick, a trigger or a key goes: 1 is all the way. For what moves it is how far 100 steps of the mouse
   /// go, or the way over a whole touchpad, or a whole turn.
-  scale: fixed64 in -64..=64 = 1
-  dead: fixed64 in 0..=0.9 = 0                /// How far a stick can be from its middle and does nothing.
+  scale: fixed64 in -most_scale..=most_scale = 1
+  dead: fixed64 in 0..=most_dead = 0                /// How far a stick can be from its middle and does nothing.
   /// 0 for a stick that goes evenly, up to 1 for one that is fine in the middle.
   curve: fixed64 in 0..=1 = 0
 }
@@ -115,7 +122,7 @@ export struct Reader {
   began_when: [u32; most]
   sticks: [i32; 2]
   triggers: [i32; 2]
-  moved: [[i32; 2]; 4]
+  moved: [[i32; 2]; motions]
   touched: u16
 }
 
@@ -309,7 +316,7 @@ export fn hear(r: &Reader, binds: [Bind], change: Controls.Change) {
   let x = i32(Controls.lower(change.value))
   let y = i32(Controls.upper(change.value))
   if control >= Controls.mouse and control <= Controls.left_touchpad {
-    let to = &r.moved[(control - Controls.mouse) & 3]
+    let to = &r.moved[(control - Controls.mouse) & (motions - 1)]
     sat(to[0] += x)
     sat(to[1] += y)
   } else if control == Controls.left_stick or control == Controls.right_stick {
@@ -408,9 +415,9 @@ fn longest(r: &Reader, binds: [Bind], asked: &[u8; Controls.most]) {
 // Where a command goes by all its rows: sticks and keys together go no farther than the farthest of them alone can, and what
 // moved is added.
 fn way_of(r: &Reader, binds: [Bind], asked: [u8], command: u32 in 0..ways) -> fixed64x2 in -farthest..=farthest {
-  var rests: fixed64x2 in -64..=64 = fixed64x2(0)
+  var rests: fixed64x2 in -most_scale..=most_scale = fixed64x2(0)
   var moves: fixed64x2 in -farthest..=farthest = fixed64x2(0)
-  var most_far: fixed64 in 0..=64 = 0
+  var most_far: fixed64 in 0..=most_scale = 0
   for i in 0..min(length(binds), binds_most) {
     let bind = binds[i]
     if bind.command != command or bind.control == 0 { continue }
@@ -422,16 +429,17 @@ fn way_of(r: &Reader, binds: [Bind], asked: [u8], command: u32 in 0..ways) -> fi
     if control == Controls.left_stick or control == Controls.right_stick {
       let at = shaped(value = r.sticks[control & 1], dead = bind.dead, curve = bind.curve)
       if at == 0 { continue }
-      rests = clamp(rests + (at.x, at.y * turned) * bind.scale, -64, 64)
+      rests = clamp(rests + (at.x, at.y * turned) * bind.scale, -most_scale, most_scale)
       most_far = max(most_far, abs(bind.scale))
     } else if Controls.is_motion(control) and control >= Controls.mouse {
-      let to = &r.moved[(control - Controls.mouse) & 3]
+      let to = &r.moved[(control - Controls.mouse) & (motions - 1)]
       let unit: fixed64 = if control == Controls.mouse then mouse_steps else way_steps
       let x = clamp(fixed64(clamp(to[0], -most_steps, most_steps)) * bind.scale / unit, -farthest, farthest)
       let y = clamp(fixed64(clamp(to[1], -most_steps, most_steps)) * bind.scale / unit, -farthest, farthest)
       moves = clamp(moves + (x, y * turned), -farthest, farthest)
     } else {
-      let far: fixed64 in -64..=64 = if control == Controls.left_trigger or control == Controls.right_trigger
+      let far: fixed64 in -most_scale..=most_scale = if control == Controls.left_trigger
+          or control == Controls.right_trigger
           then pulled(value = r.triggers[control & 1], dead = bind.dead, curve = bind.curve) * bind.scale
           else if r.rows[i].on then bind.scale
           else 0
@@ -443,7 +451,7 @@ fn way_of(r: &Reader, binds: [Bind], asked: [u8], command: u32 in 0..ways) -> fi
         whole { (0, 0) }
       }
       if far == 0 { continue }
-      rests = clamp(rests + to * far, -64, 64)
+      rests = clamp(rests + to * far, -most_scale, most_scale)
       most_far = max(most_far, abs(bind.scale))
     }
   }
@@ -453,7 +461,7 @@ fn way_of(r: &Reader, binds: [Bind], asked: [u8], command: u32 in 0..ways) -> fi
 }
 
 // What is left of a push of [part] behind the first [dead] of it, bent by [curve].
-fn bent(part: fixed64 in 0..=1, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=1) -> fixed64 in 0..=1 {
+fn bent(part: fixed64 in 0..=1, dead: fixed64 in 0..=most_dead, curve: fixed64 in 0..=1) -> fixed64 in 0..=1 {
   if part <= dead { return 0 }
   let past: fixed64 = clamp((part - dead) / (1 - dead), 0, 1)
   return clamp(past * (1 - curve) + past * past * past * curve, 0, 1)
@@ -461,7 +469,7 @@ fn bent(part: fixed64 in 0..=1, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=
 
 /// A stick without its [dead] middle and bent by [curve], in the direction in which it was pushed. [value] is that of a
 /// [Controls.Change].
-export fn shaped(value: i32, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=1) -> fixed64x2 in -1..=1 {
+export fn shaped(value: i32, dead: fixed64 in 0..=most_dead, curve: fixed64 in 0..=1) -> fixed64x2 in -1..=1 {
   let to: fixed64x2 = (fixed64(Controls.lower(value)) / Controls.full, fixed64(Controls.upper(value)) / Controls.full)
   let far = Vectors.magnitude(v = to)
   if far == 0 { return fixed64x2(0) }
@@ -470,7 +478,7 @@ export fn shaped(value: i32, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=1) 
 }
 
 /// A trigger without its first [dead] part and bent by [curve].
-export fn pulled(value: i32, dead: fixed64 in 0..=0.9, curve: fixed64 in 0..=1) -> fixed64 in 0..=1 {
+export fn pulled(value: i32, dead: fixed64 in 0..=most_dead, curve: fixed64 in 0..=1) -> fixed64 in 0..=1 {
   return bent(part = clamp(fixed64(clamp(value, 0, Controls.full)) / Controls.full, 0, 1), dead = dead, curve = curve)
 }
 
@@ -733,11 +741,11 @@ fn read_line(binds: &[Bind], line: [u8], names: [[u8]]) -> bool {
   let parts = stack(Texts.Cursor(rest = line))
   let name = Texts.trimmed(parts.read_part('='))
   let command = number_of(names = names, name = name) else { return false }
-  let rows = stack([Bind; 16])
-  var count: u32 in 0..=16 = 0
-  while length(parts.rest) != 0 bound 17 else { return false } {
+  let rows = stack([Bind; rows_in_line])
+  var count: u32 in 0..=rows_in_line = 0
+  while length(parts.rest) != 0 bound rows_in_line + 1 else { return false } {
     let one = read_bind(text = Texts.trimmed(parts.read_part(',')), command = command) else { return false }
-    if count >= 16 { return false }
+    if count >= rows_in_line { return false }
     rows[count] = one
     count += 1
   }
@@ -745,7 +753,7 @@ fn read_line(binds: &[Bind], line: [u8], names: [[u8]]) -> bool {
   let free = count_free(binds = binds, command = command)
   if free < count { return false }
   for i in 0..length(binds) { if binds[i].command == command { binds[i] = Bind() } }
-  var next: u32 in 0..=16 = 0
+  var next: u32 in 0..=rows_in_line = 0
   for i in 0..length(binds) {
     if next < count and binds[i].control == 0 {
       binds[i] = rows[next]
@@ -804,10 +812,10 @@ fn read_bind(text: [u8], command: u8 in 0..most) -> Bind? {
     }
     let value = Texts.parse_fixed64(text = next_word(words = &words)) else { return none }
     if what == "times" {
-      if value < -64 or value > 64 { return none }
+      if value < -most_scale or value > most_scale { return none }
       bind.scale = value
     } else if what == "dead" {
-      if value < 0 or value > 0.9 { return none }
+      if value < 0 or value > most_dead { return none }
       bind.dead = value
     } else if what == "curve" {
       if value < 0 or value > 1 { return none }

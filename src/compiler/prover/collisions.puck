@@ -1,6 +1,6 @@
-/// Whether two draws of one block can take the number at the same index of their random source (R019). `random_at` gives
-/// the same number for the same index, so a block that does that has less chance in it than it seems to have, and what
-/// somebody takes to be two draws is one.
+/// Whether two draws of one block can take the number at the same index of their random source (R019). `random_at`
+/// gives the same number for the same index, so a block that does that has less chance in it than it seems to have, and
+/// what somebody takes to be two draws is one.
 ///
 ///     for i in 0..4 { a[i] = random_at(sea, 7) }                             // 7 in each turn
 ///     for i in 0..4 { a[i] = random_at(sea, i) + random_at(sea, i + 1) }     // 1 in two turns
@@ -38,6 +38,9 @@ const most_tried: u32 = 1 << 14
 
 // How deep a sum is followed.
 const most_deep: u32 = 48
+const most_parted: u32 = 4096
+// The most bits that a factor which is written as a shift moves up by.
+const most_shifted = 62
 
 // The numbers here are those of an index and of the turns of a loop. A sum of longer ones is none that is known.
 const longest: i128 = 1 << 62
@@ -128,11 +131,7 @@ positional fn repeated(s: &Subjects.Subject, node: u32, other: u32) {
     s.quoted(node, "This draw"),
     "",
   )
-  s.book.more(
-    at.start,
-    at.end,
-    "\nhelp: Give each draw a distinct index across all iterations.\nplaceholder: 0u32",
-  )
+  s.book.more(at.start, at.end, "\nhelp: Give each draw a distinct index across all iterations.\nplaceholder: 0u32")
   if other != nowhere {
     let first = s.tree.span(other)
     s.book.more(first.start, first.end, "\nplace: other draw here")
@@ -142,13 +141,7 @@ positional fn repeated(s: &Subjects.Subject, node: u32, other: u32) {
 // ---- What an index is made of
 
 // Between which numbers the value [v] lies where the step [at] takes it.
-positional fn range_of(
-  s: &Subjects.Subject,
-  body: &Core.Body,
-  facts: &Proven.Facts,
-  at: u32,
-  v: u32,
-) -> Bounds.Range {
+positional fn range_of(s: &Subjects.Subject, body: &Core.Body, facts: &Proven.Facts, at: u32, v: u32) -> Bounds.Range {
   let own = body.value(v)
   if own.is == .constant {
     let number = body.numbers[own.of] else { return Bounds.any }
@@ -166,7 +159,7 @@ positional fn adds(
   value: u32,
   by: i256,
   to: &Sum,
-) -> bool depth most_deep bound 4096 {
+) -> bool depth most_deep bound most_parted {
   if value == nowhere { return false }
   let range = range_of(&s, &body, &facts, at, value)
   if range.is_one() {
@@ -196,8 +189,8 @@ positional fn adds(
   let x = range_of(&s, &body, &facts, at, a)
   let y = range_of(&s, &body, &facts, at, b)
   if step.op == .shift_left {
-    if not y.is_one() or y.low.near() < 0 or y.low.near() > 62 { return part(&to, value, by) }
-    let factor = i256(1u64 << u32(clamp(y.low.near(), 0, 62)))
+    if not y.is_one() or y.low.near() < 0 or y.low.near() > most_shifted { return part(&to, value, by) }
+    let factor = i256(1u64 << u32(clamp(y.low.near(), 0, most_shifted)))
     // A shift drops what goes past the type.
     let limits = s.limits(own.type)
     let is_low = x.low.times(Edges.of(factor)).is_below(limits.low)
@@ -355,12 +348,8 @@ positional fn enters(e: &Equation, one: Turns) {
 }
 
 // Whether the parts of [e] from [from] on can come to [target], and with [differs] so that one of them is not 0.
-positional fn solves(
-  e: &Equation,
-  from: u32,
-  target: i256,
-  differs: bool,
-) -> Answer depth most_unknowns + 1 bound greatest(u32) {
+positional fn solves(e: &Equation, from: u32, target: i256, differs: bool) -> Answer depth most_unknowns
+    + 1 bound greatest(u32) {
   if from >= e.count { return if target == 0 and not differs then .yes else .no }
   let one = e.parts[from]
   var common: u128 = 0

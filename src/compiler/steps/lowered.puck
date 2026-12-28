@@ -617,12 +617,18 @@ export positional fn type_at(l: &Lowered, v: u32) -> u32 {
   return if is.form == .reference or is.form == .owner then max(is.of, 1) else 0
 }
 
-/// The atom [nth] of the value [v] as a value of the core, or [nowhere] where nobody asked for it.
+/// The atom [nth] of the value [v] as a value of the core, or [nowhere] where nobody asked for it. Of a variant that is
+/// made there only what it holds is one: [tag_of] has which it is, and nobody gets to read what another one would hold.
 export positional fn atom(l: &Lowered, v: u32, nth: u32) -> u32 {
   let own = l.body.value(v)
   if own.is == .result {
     let step = l.body.step(own.of)
     if step.op == .make { return l.body.read(step, nth) }
+    if step.op == .variant {
+      let types = &l.types[0] else { return nowhere }
+      let first = types.firsts(own.type)[step.number] else { return nowhere }
+      return if nth >= first and nth - first < step.operands.count then l.body.read(step, nth - first) else nowhere
+    }
   }
   var at = own.first
   while at != nowhere bound greatest(u32) {
@@ -631,6 +637,14 @@ export positional fn atom(l: &Lowered, v: u32, nth: u32) -> u32 {
     at = one.next
   }
   return if nth == 0 and l.plain(own.type).kind != .none then v else nowhere
+}
+
+/// Which variant it is that the step [own] makes, as the first atom of its enum, of the class [class].
+///
+///     for k in 0..n { r = .w2(k) }      // what goes on is the number of `w2`, a zero for what `w1` holds, and `k`
+export positional fn tag_of(l: &Lowered, own: Core.Step, class: Pir.Type) -> u32 {
+  let types = &l.types[0] else { return l.zero(class) }
+  return l.number(class, Tables.number_of_variant(&types, own.type, own.number))
 }
 
 // Finds the atoms of [v] that somebody asks for in its pieces.

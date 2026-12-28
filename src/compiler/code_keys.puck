@@ -1,5 +1,5 @@
 /// What the code of a function follows from, as a text of bytes that is the same wherever the code means the same. Its
-/// digest is what a function is known by ([CachedSteps]), and the keys of images and shaders are of these ([Reached]).
+/// digest is what a function is known by ([CachedSteps]), and the keys of images and shaders are of these.
 ///
 /// The text has all that a pass can read: every row of the function. What it names stands for its place among the names
 /// of the function, and who takes a key of the text says what that is.
@@ -8,7 +8,7 @@
 /// names of values away before the first pass, but for what they say of the structs that parameters come from, which
 /// stands in the text.
 ///
-/// Whoever adds a member to a row of [Pir] adds it here. The example at the end of [Reached] changes each byte of each
+/// Whoever adds a member to a row of [Pir] adds it here. An example changes each byte of each
 /// row and fails for one that a key does not show, until it is here or among those that the example says are left out.
 raw module CodeKeys
 import Arenas

@@ -109,7 +109,7 @@ positional fn find(r: &Revealed, root: u32, path: u128, is_whole: bool) {
   r.room.push(&r.places, Origin(root = root, path = path, is_whole = is_whole))
 }
 
-// Whether the value [v] was met with nothing less than [one] in this search. A value that is met by a second way counts
+// Whether the value `v` was met with nothing less than [one] in this search. A value that is met by a second way counts
 // as a whole from then on, so a search in a loop comes to its end.
 positional fn was_met(r: &Revealed, one: &Waiting) -> bool {
   let had = &r.met[one.value] else { return true }
@@ -535,7 +535,7 @@ positional fn follow(
   }
 }
 
-// Marks what the `else` of the check [step] begins with where that can read what [one] says.
+// Marks what the `else` of the check `step` begins with where that can read what [one] says.
 positional fn follow_else(r: &Revealed, types: &Types.Table, b: &Core.Body, at: u32, one: &Shown) -> bool {
   let step = b.step(at)
   if step.op != .check or step.to == nowhere { return false }
@@ -582,7 +582,7 @@ positional fn watch(r: &Revealed, types: &Types.Table, m: &Modules.Module, b: &C
 
 // ---- What a function asks
 
-/// Works out what the function of [body] shows and how long that can be read. All comes from [from], and `false` says
+/// Works out what the function of `body` shows and how long that can be read. All comes from [from], and `false` says
 /// that this had not enough.
 export positional fn open(
   r: &Revealed,

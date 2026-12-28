@@ -13,6 +13,10 @@ Threads get [names](win/os.puck) as they start, by which a debugger and
 [`puckc profile`](../puckc/README.md#where-the-time-goes) tell them apart. The sampler of that lies beside each OS module
 and is only in `puckc`.
 
+By [Letters](letters.puck) one thread tells another something, for `puckc` and for the agents of
+[tools](../../tools/agents/README.md). It lies here, on the OS module, since `puckc` and `puckc seed` take no
+[`src/system`](../system/README.md).
+
 All that a game keeps on a disk lies in one folder, the store. Its modules are in `store`, each on those before it:
 [errors](store/fileerrors.puck), [access](store/fileaccess.puck) to files that others hold too,
 [paths](store/storepaths.puck), [locks](store/storelocks.puck), files that [outlast a power cut](store/durablefiles.puck),

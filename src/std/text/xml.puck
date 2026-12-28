@@ -1,7 +1,7 @@
-/// XML 1.0 as storage and token services answer in it: elements and their text, read into a list of nodes. It is no
-/// reader for all of XML. A document type (`<!DOCTYPE`) is refused, so no entity can be declared, and none stands for a
-/// file, another address or a text that grows without end. The prefixes of names are passed over, and attributes stay
-/// as they are.
+/// XML 1.0 as storage and token services and the registry of Vulkan have it: elements, their attributes and the texts
+/// in them, read into a list of nodes. It is no reader for all of XML. A document type (`<!DOCTYPE`) is refused, so no
+/// entity can be declared, and none stands for a file, another address or a text that grows without end. The prefixes
+/// of the names of elements are passed over, and the names of attributes are as they are written.
 ///
 ///     let d = stack(Xml.Document)
 ///     if not d.read(text, &room) { return false }
@@ -9,6 +9,7 @@
 module Xml
 import Arenas
 import Lists
+import Spans
 import Supplies
 import Texts
 import Utf8
@@ -19,16 +20,75 @@ export const deepest: u32 = 32
 /// The number of an element that is not there. It has no text and no children.
 export const nowhere: u32 = greatest(u32)
 
-/// An element. Those that stand in it are the nodes behind it, up to [end].
+/// An element, or a piece of text that stands between the elements of one, which has no name. Those that stand in an
+/// element are the nodes behind it, up to [end].
 export struct Node {
-  name: [u8] = ""   /// Its name without a prefix.
-  attributes: [u8] = ""  /// What stands behind the name in its tag, as it is.
-  text: [u8] = ""   /// The text in it, decoded, if no element stands in it. A blank at its ends stays.
+  name: [u8] = ""   /// Its name without a prefix, or an empty one for a piece of text.
+  /// The piece, or the text in an element that has no element in it. Decoded, with the blanks at its ends.
+  text: [u8] = ""
+  attributes: Spans.Span = Spans.Span()  /// Which of [Document.attributes] are its own.
   end: u32 = 0      /// The number of the first node behind this one and all that it holds.
 }
 
+/// What a tag says of its element with `name="value"`.
+export struct Attribute { name: [u8] = "" value: [u8] = "" }
+
 /// A text of XML that was read. The node 0 is its outermost element.
-export struct Document { nodes: Lists.List(Node) }
+export struct Document { nodes: Lists.List(Node) attributes: Lists.List(Attribute) }
+
+// The text that was read since the last tag. Comments and CDATA cut it into pieces.
+struct Pending { text: [u8] = "" pieces: Lists.List(u8) }
+
+positional fn add(pending: &Pending, piece: [u8], room: &Supplies.Supply) {
+  if piece == "" { return }
+  if pending.text == "" {
+    pending.text = piece
+    return
+  }
+  if pending.pieces.count == 0 { room.push_all(&pending.pieces, pending.text) }
+  room.push_all(&pending.pieces, piece)
+  pending.text = pending.pieces.used()
+}
+
+// Puts what is pending into the element [own], which is open. It is the text of an element without elements, unless
+// [has_child] says that one begins now. Else it is a node of its own.
+positional fn settle(d: &Document, own: u32, has_child: bool, pending: &Pending, room: &Supplies.Supply) {
+  let text = pending.text
+  pending.text = ""
+  pending.pieces = Lists.List(memory = [])
+  if text == "" { return }
+  if not has_child {
+    let node = &d.nodes.used()[own] else { return }
+    if node.end == 0 {
+      node.text = text
+      return
+    }
+  }
+  room.push(&d.nodes, Node(text = text, end = sat(d.nodes.count + 1)))
+}
+
+// Reads the `name="value"` pairs in [tag] to [d]. Returns `false` for anything else there.
+positional fn read_attributes(d: &Document, tag: [u8], room: &Supplies.Supply) -> bool {
+  var rest = tag
+  while true bound greatest(u32) else { return false } {
+    let left = Texts.trimmed(rest)
+    if left == "" { return true }
+    // A blank stands in front of each.
+    if not Texts.is_blank(c = rest[0] else 'x') { return false }
+    let sign = first_position(for c in left where c == '=') else { return false }
+    let name = Texts.trimmed(left[0..sign])
+    if name == "" or any(for c in name { Texts.is_blank(c = c) or c == '"' or c == '\'' }) { return false }
+    let behind = Texts.trimmed(left[sign + 1..])
+    let quote = behind[0] else { return false }
+    if quote != '"' and quote != '\'' { return false }
+    let inner = behind[1..]
+    let to = first_position(for c in inner where c == quote) else { return false }
+    let value = decoded(inner[0..to], &room) else { return false }
+    room.push(&d.attributes, Attribute(name = name, value = value))
+    rest = inner[to + 1..]
+  }
+  return true
+}
 
 // Returns [text] with its references decoded, or `none` for one that is not among the five or a number.
 positional fn decoded(text: [u8], room: &Supplies.Supply) -> [u8]? {
@@ -82,12 +142,14 @@ positional fn pass(r: &Texts.Cursor, end: [u8]) -> bool {
 /// elements too deep in each other.
 export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> bool {
   d.nodes = Lists.List(memory = [])
+  d.attributes = Lists.List(memory = [])
   if not Utf8.valid(bytes = text) { return false }
   let r = stack(Texts.Cursor(rest = text))
   let _ = r.consume_prefix("\u{FEFF}")
   let open = stack([u32; deepest])
   let names = stack([[u8]; deepest])
   var depth: u32 in 0..=deepest = 0
+  let pending = stack(Pending)
   while r.rest != "" bound greatest(u32) else { return false } {
     let at = Texts.end_of_part(r.rest, '<')
     let between = r.rest[0..at]
@@ -95,9 +157,8 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
     if depth == 0 {
       if Texts.trimmed(between) != "" { return false }
     } else if between != "" {
-      let own = &d.nodes.used()[open[depth - 1]] else { return false }
-      // An element with others in it has no text of its own here.
-      if own.end == 0 { own.text = decoded(between, &room) else { return false } }
+      let piece = decoded(between, &room) else { return false }
+      add(&pending, piece, &room)
     }
     if r.rest == "" { break }
     if r.consume_prefix("<!--") {
@@ -112,8 +173,7 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
       let rest = r.rest
       let end = Texts.find(text = rest, part = "]]>") else { return false }
       if depth == 0 { return false }
-      let own = &d.nodes.used()[open[depth - 1]] else { return false }
-      own.text = rest[0..end]
+      add(&pending, rest[0..end], &room)
       r.rest = rest[end + 3..]
       continue
     }
@@ -124,6 +184,7 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
       depth = depth - 1 else { return false }
       if name != names[depth] { return false }
       let place = open[depth]
+      settle(&d, place, false, &pending, &room)
       let own = &d.nodes.used()[place] else { return false }
       own.end = d.nodes.count
       continue
@@ -154,17 +215,19 @@ export positional fn read(d: &Document, text: [u8], room: &Supplies.Supply) -> b
     }
     r.rest = rest[end + 1..] else { return false }
     if depth > 0 {
+      settle(&d, open[depth - 1], true, &pending, &room)
       let own = &d.nodes.used()[open[depth - 1]] else { return false }
-      own.text = ""
       own.end = 1        // It has an element in it.
     }
     let place = d.nodes.count
+    let first = d.attributes.count
+    let stop = if is_empty then sat(end - 1) else end
+    if not read_attributes(&d, rest[size..min(stop, length(rest))] else "", &room) { return false }
     room.push(
       &d.nodes,
       Node(
         name = bare(name),
-        attributes = rest[size..min(end, length(rest))],
-        text = "",
+        attributes = Spans.between(at = first, end = d.attributes.count),
         end = if is_empty then sat(place + 1) else 0,
       ),
     )
@@ -201,6 +264,23 @@ export positional fn find(d: &Document, of: u32, name: [u8]) -> u32 {
   let own = all[of] else { return nowhere }
   for at in of..min(own.end, d.nodes.count) { if (all[at] else Node()).name == name { return at } }
   return nowhere
+}
+
+/// Returns the value of the attribute [name] of [of], decoded, or `none` if it has none of that name.
+export positional fn attribute(d: &Document, of: u32, name: [u8]) -> [u8]? {
+  let one = d.nodes.get(of) else { return none }
+  for each in (one.attributes.view(d.attributes.used()) else []) { if each.name == name { return each.value } }
+  return none
+}
+
+/// Returns all the text that stands in [of] at any depth, in its order.
+export positional fn text_in(d: &Document, of: u32, room: &Supplies.Supply) -> [u8] {
+  let all = d.nodes.used()
+  let own = all[of] else { return "" }
+  if own.end == of + 1 { return own.text }
+  let text = stack(Lists.List(u8))
+  for at in of..min(own.end, d.nodes.count) { room.push_all(&text, (all[at] else Node()).text) }
+  return text.used()
 }
 
 /// Returns the text of the child [name] of [of], or an empty one.
@@ -267,6 +347,23 @@ example {
   let second = d.child_behind(blobs, first, "Blob")
   d.text_of(second, "Name") == "<x>" and d.child_behind(blobs, second, "Blob") == nowhere
   d.find(0, "Size") != nowhere and d.child(0, "Size") == nowhere and d.child(nowhere, "a") == nowhere
+  d.attribute(0, "note") == "a>b/" and d.attribute(0, "xmlns:R") == "urn:x"
+  d.attribute(0, "R") == none and d.attribute(nowhere, "note") == none
+}
+
+// Texts between elements, comments and CDATA, and attributes.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 65536]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let d = stack(Document)
+  d.read("<a>const <b one = 'x&lt;y' two=\"\"/>* <c>p<!-- - -->q<![CDATA[<r>]]>s</c>[4]<!---->;</a>", &room)
+  d.text_in(0, &room) == "const * pq<r>s[4];" and d.text_of(0, "c") == "pq<r>s"
+  let b = d.child(0, "b")
+  d.attribute(b, "one") == "x<y" and d.attribute(b, "two") == "" and d.attribute(b, "three") == none
+  d.name_of(1) == "" and d.text_in(1, &room) == "const " and b == 2
+  d.text_of(0, "b") == "" and (d.nodes.get(0) else Node()).text == "" and d.nodes.count == 6
 }
 
 example {
@@ -291,6 +388,11 @@ example {
     "</a>",
     "< a/>",
     "<a><!-- </a>",
+    "<a b></a>",
+    "<a b=c></a>",
+    "<a b=\"1\"c=\"2\"/>",
+    "<a b=\"&x;\"/>",
+    "<a =\"1\"/>",
   ]) {
     if d.read(text, &room) { return false }
   }
@@ -308,6 +410,24 @@ property(text: [u8; 12]) {
   let d = stack(Document)
   if not d.read(all.used(), &room) { return not Utf8.valid(bytes = text) }
   d.text_of(0, "b") == text
+}
+
+// What stands between elements comes out as it went in.
+property(front: [u8; 6], inner: [u8; 4], back: [u8; 6]) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  let all = stack(Lists.List(u8))
+  room.push_all(&all, "<a>")
+  put_text(&room, &all, front)
+  put_element(&room, &all, "b", inner)
+  put_text(&room, &all, back)
+  room.push_all(&all, "</a>")
+  let want = room.joined([front, inner, back])
+  let d = stack(Document)
+  if not d.read(all.used(), &room) { return not Utf8.valid(bytes = want) }
+  d.text_of(0, "b") == inner and d.text_in(0, &room) == want
 }
 
 // Any bytes at all end in an answer.

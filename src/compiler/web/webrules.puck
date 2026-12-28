@@ -1,8 +1,8 @@
 /// The instructions of WebAssembly that the compiler writes and reads: the bytes of each, what stands behind them, and
 /// what it takes and gives (WebAssembly 3.0, chapters 3 and 5, with the proposals for threads and wide arithmetic). No
 /// other module has the bytes of one. [WebCode], [WebHelps] and `WebLanes` write by these names, [WebFolds] and
-/// `WebReader` read by them, and the reader holds a module to this table as a browser holds it to the specification.
-/// So whoever writes another instruction puts it in here first.
+/// `WebReader` read by them, and the reader holds a module to this table as a browser holds it to the specification. So
+/// whoever writes another instruction puts it in here first.
 ///
 /// Who writes and who reads each say for themselves what an instruction is for: a mistake in that shows when a trial
 /// goes through both. One in this table would not, so `WebIndex` compares it with the text of the specification.
@@ -72,6 +72,10 @@ export enum Op: u16 {
   i32_atomic_rmw_xchg = 0xFE41 i64_atomic_rmw_xchg = 0xFE42 i32_atomic_rmw_cmpxchg = 0xFE48
   i64_atomic_rmw_cmpxchg = 0xFE49
 }
+
+/// The first and the last byte that stand before a number of their own, and are no instruction by themselves.
+export const first_prefix = 0xFC
+export const last_prefix = 0xFE
 
 /// What stands behind the bytes of an instruction.
 export enum Form: u8 {
@@ -283,7 +287,7 @@ export positional fn next(b: &Readers.Reader, made: &Next) {
   var code: u64 = b.byte()
   // The prefixes. A number behind one that has more than a byte is that of no row, and would read as one of the next
   // prefix if it were added.
-  if code >= 0xFC and code <= 0xFE {
+  if code >= first_prefix and code <= last_prefix {
     let behind = b.leb(32)
     if behind > 0xFF { return }
     code = sat((code << 8) + behind)

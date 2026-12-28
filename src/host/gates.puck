@@ -6,11 +6,20 @@ raw module Gates
 
 foreign puck { fn target6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 }
 
+// The gates that there are.
+const gate_count = 64
+
+// The parts of a class: the bits with the argument count and the most of it, the bit for a return value, and the rest.
+const count_bits = 0xF
+const most_arguments = 6
+const has_result = 0x100
+const unknown_bits = 0xFFFFFEF0
+
 // Bits 0..=3 of class hold the argument count (0..=6); bit 8 (0x100) marks a return value.
 struct Gate { target: ptr closed: u64 class: u32 open: u32 }
 
 struct State {
-  gates: ptr           // Array of 64 Gate entries.
+  gates: ptr           // Array of [gate_count] Gate entries.
   pins: u64            // Active calls inside enter, including calls inside the node.
   closing: u32         // Non-zero while a swap is closing all gates.
 }
@@ -19,7 +28,9 @@ cell state
 /// Initializes the gate table to the zero-filled page at [table], with all 64 gates closed.
 export fn init(table: ptr) { State(address(state)).gates = table }
 
-positional fn gate_at(index: u32) -> ptr { return State(address(state)).gates + (index & 63) * size(Gate) }
+positional fn gate_at(index: u32) -> ptr {
+  return State(address(state)).gates + (index & (gate_count - 1)) * size(Gate)
+}
 
 /// Dispatches a call through gate [index] (masked to 6 bits) with arguments [a] through [f]. Returns the target's
 /// result (`0` for a class without one), or the gate's fallback value when closing, closed, or targeting null.
@@ -36,7 +47,7 @@ export positional fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f
   var result = gate.closed
   if closing == 0 and open != 0 and target != null {
     result = target6(at = target, a = a, b = b, c = c, d = d, e = e, f = f)
-    if gate.class & 0x100 == 0 { result = 0 }
+    if gate.class & has_result == 0 { result = 0 }
   }
   atomic_add(u64, address(s.pins), greatest(u64))
   return result
@@ -46,7 +57,7 @@ export positional fn enter(index: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f
 /// 0..=3 (at most 6) and return-value presence in bit 8 (`0x100`); all other bits must be 0. Returns `false` for `index
 /// > 63` (ABI05) or an invalid [class] (ABI04).
 export fn set(index: u32, class: u32, target: ptr, closed: u64) -> bool {
-  if index > 63 or class & 15 > 6 or class & 0xFFFFFEF0 != 0 { return false }
+  if index > gate_count - 1 or class & count_bits > most_arguments or class & unknown_bits != 0 { return false }
   let gate = &Gate(gate_at(index))
   atomic_exchange(u32, address(gate.open), 0)
   gate.target = target
@@ -66,7 +77,7 @@ export fn pinned() -> u64 { return atomic_add(u64, address(State(address(state))
 /// Clears all 64 gate targets and marks them closed after a swap, then clears the closing flag. Each gate stays closed
 /// until the new node registers a target with [set].
 export fn reset() {
-  for i in 0..64 {
+  for i in 0..gate_count {
     let gate = &Gate(gate_at(i))
     gate.open = 0
     gate.target = null

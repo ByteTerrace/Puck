@@ -22,6 +22,8 @@ import Types
 import Weaving
 
 const nowhere: u32 = Lowered.nowhere
+// An offset in bytes that is known and nearer than this to 0 is added to the place and not worked out.
+const near_offset = 1 << 62
 
 // Writes what the branch [test] asks, of the steps from [from] on those that it or one of [roots] needs, and returns
 // its condition.
@@ -178,19 +180,34 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
     text {
       l.sets(
         own.value,
-        Weaving.linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Weaving.Link(is = .text, number = own.number)),
+        Weaving.linked(
+          &w,
+          Pir.Step(op = .address),
+          Pir.single(kind = .ptr),
+          Weaving.Link(is = .text, number = own.number),
+        ),
       )
     }
     table {
       l.sets(
         own.value,
-        Weaving.linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Weaving.Link(is = .table, number = own.number)),
+        Weaving.linked(
+          &w,
+          Pir.Step(op = .address),
+          Pir.single(kind = .ptr),
+          Weaving.Link(is = .table, number = own.number),
+        ),
       )
     }
     cell {
       l.sets(
         own.value,
-        Weaving.linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Weaving.Link(is = .cell, number = own.number)),
+        Weaving.linked(
+          &w,
+          Pir.Step(op = .address),
+          Pir.single(kind = .ptr),
+          Weaving.Link(is = .cell, number = own.number),
+        ),
       )
     }
     look_up { looks_up(&w, own, a) }
@@ -226,7 +243,7 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
     offset {
       let known = l.range(b)
       let far = known.low.near()
-      if known.is_one() and far > -(1 << 62) and far < 1 << 62 {
+      if known.is_one() and far > -near_offset and far < near_offset {
         let made = l.pointer(Lowered.Place(base = l.one(a), at = clamp(far, least(i64), greatest(i64))))
         l.set(own.value, made)
       } else {
@@ -241,7 +258,12 @@ export positional fn plain(w: &Weaving.Loom, at: u32, own: Core.Step) {
       if a == nowhere {
         l.set(
           own.value,
-          Weaving.linked(&w, Pir.Step(op = .address), Pir.single(kind = .ptr), Weaving.Link(number = sat(own.number - 1))),
+          Weaving.linked(
+            &w,
+            Pir.Step(op = .address),
+            Pir.single(kind = .ptr),
+            Weaving.Link(number = sat(own.number - 1)),
+          ),
         )
       } else {
         l.set(own.value, l.one(a))

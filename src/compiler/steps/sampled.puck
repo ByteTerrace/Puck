@@ -102,18 +102,30 @@ positional fn words(l: &Lowered.Lowered, f: Frame, member: u32, at: u32, past: u
 positional fn signed(l: &Lowered.Lowered, low: u32) -> u32 { return scalar(&l, .wrap, low, .i32) }
 positional fn real(l: &Lowered.Lowered, n: u32) -> u32 { return scalar(&l, .convert, n, .float32) }
 
-// The exponent of a normal power of two in a number of 32 bits is biased by 127.
+// Of a `float32`: what its exponent holds for 2 to the 0, and the bits of its fraction.
+const exponent_bias = 127
+const fraction_bits = 23
+
+// The binary places of a `fixed64` and a `fixed32`, and of a `unit64`, whose words are read as two halves of 32 bits.
+const fixed_places: i32 = Bits.fixed64_fraction
+const turn_places: i32 = Bits.unit64_fraction
+
+// The bits of 2.0 and -2.0 as a `float32`: half a turn of a `unit64` as [turns] gives it, either way round.
+const half_turn: u32 = 0x40000000
+const minus_half_turn: u32 = 0xC0000000
+
+// The exponent of a normal power of two in a number of 32 bits is biased by [exponent_bias].
 positional fn scale(l: &Lowered.Lowered, a: u32, exponent: i32 in -62..=16) -> u32 {
-  let factor = l.constant(Pir.single(kind = .float32), u32(exponent + 127) << 23)
+  let factor = l.constant(Pir.single(kind = .float32), u32(exponent + exponent_bias) << fraction_bits)
   return two(&l, .multiply, a, factor)
 }
 
 // The two pieces of the whole part are added before the fraction. Otherwise a small negative number loses its low bits.
 positional fn metres(l: &Lowered.Lowered, low: u32, high: u32) -> u32 {
-  let upper = scale(&l, real(&l, signed(&l, high)), 16)
-  let lower = real(&l, by(&l, .shift_right, low, 16))
+  let upper = scale(&l, real(&l, signed(&l, high)), 32 - fixed_places)
+  let lower = real(&l, by(&l, .shift_right, low, u32(fixed_places)))
   let whole = two(&l, .add, upper, lower)
-  let fraction = scale(&l, real(&l, by(&l, .bits_and, low, 65535)), -16)
+  let fraction = scale(&l, real(&l, by(&l, .bits_and, low, 65535)), -fixed_places)
   return two(&l, .add, whole, fraction)
 }
 
@@ -171,8 +183,8 @@ positional fn apart(l: &Lowered.Lowered, a: Pair, b: Pair) -> u32 {
 positional fn turns(l: &Lowered.Lowered, a: Pair) -> u32 {
   let high = real(&l, signed(&l, a.high))
   let carry = real(&l, by(&l, .shift_right, a.low, 31))
-  let first = scale(&l, two(&l, .add, high, carry), -30)
-  let rest = scale(&l, real(&l, signed(&l, a.low)), -62)
+  let first = scale(&l, two(&l, .add, high, carry), 32 - turn_places)
+  let rest = scale(&l, real(&l, signed(&l, a.low)), -turn_places)
   return two(&l, .add, first, rest)
 }
 
@@ -183,9 +195,9 @@ positional fn way(l: &Lowered.Lowered, f: Frame, one: Field, at: u32, before: u3
   let delta = turns(&l, difference(&l, a, b))
   let type = Pir.single(kind = .float32)
   let negative = two(&l, .less, before, l.constant(type, 0))
-  let tie = two(&l, .at_most, delta, l.constant(type, 0xC0000000))
+  let tie = two(&l, .at_most, delta, l.constant(type, minus_half_turn))
   let up = two(&l, .bits_and, negative, tie)
-  return l.chosen(up, l.constant(type, 0x40000000), delta)
+  return l.chosen(up, l.constant(type, half_turn), delta)
 }
 
 // The lane at [at] of the half that [member] names.
@@ -201,7 +213,7 @@ positional fn from(l: &Lowered.Lowered, f: Frame, one: Field, member: u32, at: u
     let other = words(&l, f, member, sat(one.less + sat(at - one.offset)), one.less_past)
     return apart(&l, Pair(low = low, high = high), other)
   }
-  if kind == .fixed32 { return scale(&l, real(&l, signed(&l, low)), -16) }
+  if kind == .fixed32 { return scale(&l, real(&l, signed(&l, low)), -fixed_places) }
   return if kind == .i32 then signed(&l, low) else low
 }
 

@@ -1,5 +1,5 @@
-/// Chooses the instructions for numbers of 128 bits, which are two words with the low one first, and for the steps
-/// that work with a carry. The quotient, and the product that stops at the ends, are routines of the compiler.
+/// Chooses the instructions for numbers of 128 bits, which are two words with the low one first, and for the steps that
+/// work with a carry. The quotient, and the product that stops at the ends, are routines of the compiler.
 module IselWide
 import Kinds
 import Leaves
@@ -9,6 +9,8 @@ import Pir
 
 const most: u64 = 0x7FFFFFFFFFFFFFFF
 const lowest: u64 = 0x8000000000000000
+// The upper word of 2^126.
+const past_root: u64 = 1 << 62
 
 /// The two words of a number of 128 bits.
 export struct Pair {
@@ -252,11 +254,7 @@ export positional fn binary(s: &Leaves.Work, op: Pir.Op, mode: Pir.Mode, kind: K
     if y.low.what == .number and y.low.number < 128 { return shifted_by(&s, member, x, wrap(u32(y.low.number))) }
     let low = s.code.word(&s.room)
     let high = s.code.word(&s.room)
-    s.put(Lir.Ins(op = .shift_pair, member = member), [low, high], [
-      x.low,
-      x.high,
-      y.low
-    ])
+    s.put(Lir.Ins(op = .shift_pair, member = member), [low, high], [x.low, x.high, y.low])
     return Pair(low = low, high = high)
   }
   s.refuse(.kind)
@@ -279,12 +277,11 @@ export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, x: Pai
 /// The nearest square root of [x] as an `i64`, which stops at the most of that (`spec/pir.md` §3).
 export positional fn root(s: &Leaves.Work, x: Pair) -> Lir.Arg {
   let ins = Lir.Ins(op = .root, member = 1)
-  let top: u64 = 1u64 << 62
   // A number of 2^126 or more has a root past the most.
-  let held = s.select(Lir.Ins(cond = .above_or_equal), x.high, Lir.number(top), Lir.number(0), x.high)
+  let held = s.select(Lir.Ins(cond = .above_or_equal), x.high, Lir.number(past_root), Lir.number(0), x.high)
   let made = s.make(ins, [x.low, held])
   let capped = s.select(Lir.Ins(cond = .above), made, Lir.number(most), Lir.number(most), made)
-  return s.select(Lir.Ins(cond = .above_or_equal), x.high, Lir.number(top), Lir.number(most), capped)
+  return s.select(Lir.Ins(cond = .above_or_equal), x.high, Lir.number(past_root), Lir.number(most), capped)
 }
 
 /// The number [a] of [from], which is a word or less, as two words.

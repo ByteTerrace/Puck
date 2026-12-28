@@ -5,7 +5,8 @@
 /// that takes the program is wrong.
 module RoomPrograms
 import Decisions
-import Sheets
+import Lists
+import Supplies
 
 enum Kind: u8 { arena = 0 reserve = 1 heap = 2 }
 
@@ -26,6 +27,7 @@ struct View {
 }
 
 struct Program {
+  room: Supplies.Supply
   views: [View; most_views]
   count: u32 in 0..=most_views
   kind: Kind
@@ -49,18 +51,19 @@ fn cut(block: &[u32], count: u32 in 0..=64, from: &Memory.Source) -> &[u32]? {
 fn give_back(block: &[u32], from: &Memory.Source) { Growable.free_room(block = block, from = &from) }
 """
 
-/// Draws a program from [d], and writes it to [to].
-export positional fn draw(d: &Decisions.Decisions, to: &Sheets.Sheet) {
+/// Draws a program from [d], and writes it to [to], in memory of [room].
+export positional fn draw(d: &Decisions.Decisions, room: &Supplies.Supply, to: &Lists.List(u8)) {
   let p = stack(Program)
+  p.room = room
   p.kind = Kind(d.below(3))
   p.spread = 1 + d.below(50)
   p.given = d.below(most_items + 1)
-  to.put("/// Drawn by tools/fuzz.\nmodule Made\n")
-  to.put(imports[u8(p.kind)])
-  to.put(world_text)
-  to.put("\nfn work(kept: &")
-  to.put(kinds[u8(p.kind)])
-  to.put(", n: u32 in 0..=64) -> u32 {\n")
+  p.room.push_all(&to, "/// Drawn by tools/fuzz.\nmodule Made\n")
+  p.room.push_all(&to, imports[u8(p.kind)])
+  p.room.push_all(&to, world_text)
+  p.room.push_all(&to, "\nfn work(kept: &")
+  p.room.push_all(&to, kinds[u8(p.kind)])
+  p.room.push_all(&to, ", n: u32 in 0..=64) -> u32 {\n")
   begin_block(&p, &d, &to)
   for _ in 0..most_views - 1 {
     let group = d.open()
@@ -82,24 +85,27 @@ export positional fn draw(d: &Decisions.Decisions, to: &Sheets.Sheet) {
       wrap(seen += 1)
     }
   }
-  to.put("  return 0\n}\n")
+  p.room.push_all(&to, "  return 0\n}\n")
   // The others need a system, so of them only the check says something.
   if p.kind == .arena {
-    to.count(
+    p.room.push_all(
+      &to,
       "example {\n  let kept = stack(Arenas.Arena)\n  kept.over(stack([u8; 8192]))\n  work(kept = &kept, n = ",
-      p.given,
     )
-    to.put(") == 0\n}\n")
+    p.room.push_number(&to, p.given)
+    p.room.push_all(&to, ") == 0\n}\n")
   }
 }
 
 // Begins the line that makes the next view.
-positional fn name_next(p: &Program, to: &Sheets.Sheet) { to.count("  let v", p.count) }
+positional fn name_next(p: &Program, to: &Lists.List(u8)) {
+  p.room.push_all(&to, "  let v")
+  p.room.push_number(&to, p.count)
+}
 
-// Ends that line.
-positional fn or_leave(to: &Sheets.Sheet) { to.put(" else { return 1000 }\n") }
-
-positional fn put_source(to: &Sheets.Sheet) { to.put("&kept.source") }
+// What ends that line, and what a function takes a source by.
+const or_leave: [u8] = " else { return 1000 }\n"
+const kept_source: [u8] = "&kept.source"
 
 positional fn add(p: &Program, one: View) {
   p.views[p.count] = one else { return }
@@ -110,38 +116,46 @@ positional fn add(p: &Program, one: View) {
 positional fn end_all(p: &Program) { for k in 0..p.count { p.views[k].is_over = true } }
 
 // Writes a block that has nothing to do with the ones before, whose elements each hold a number.
-positional fn begin_block(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet) {
+positional fn begin_block(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
   let count = 1 + d.below(most_items / 2)
   name_next(&p, &to)
-  to.count(" = room([u32; ", count)
-  to.put("], ")
-  put_source(&to)
-  to.put(")")
-  or_leave(&to)
-  to.count("  for i in 0..", count)
-  to.count(" { v", p.count)
-  to.count("[i] = i * ", p.spread)
-  to.put(" + 1 }\n")
+  p.room.push_all(&to, " = room([u32; ")
+  p.room.push_number(&to, count)
+  p.room.push_all(&to, "], ")
+  p.room.push_all(&to, kept_source)
+  p.room.push_all(&to, ")")
+  p.room.push_all(&to, or_leave)
+  p.room.push_all(&to, "  for i in 0..")
+  p.room.push_number(&to, count)
+  p.room.push_all(&to, " { v")
+  p.room.push_number(&to, p.count)
+  p.room.push_all(&to, "[i] = i * ")
+  p.room.push_number(&to, p.spread)
+  p.room.push_all(&to, " + 1 }\n")
   add(&p, View(count = count, sure = count, filled = count))
 }
 
 // Writes a block that takes what was given back by then, and fills it.
-positional fn put_other(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet) {
+positional fn put_other(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
   let count = 1 + d.below(most_items)
   p.others += 1 else { return }
-  to.count("  let o", p.others)
-  to.count(" = room([u32; ", count)
-  to.put("], ")
-  put_source(&to)
-  to.put(")")
-  or_leave(&to)
-  to.count("  for i in 0..", count)
-  to.count(" { o", p.others)
-  to.put("[i] = 0xFFFFFFFF }\n")
+  p.room.push_all(&to, "  let o")
+  p.room.push_number(&to, p.others)
+  p.room.push_all(&to, " = room([u32; ")
+  p.room.push_number(&to, count)
+  p.room.push_all(&to, "], ")
+  p.room.push_all(&to, kept_source)
+  p.room.push_all(&to, ")")
+  p.room.push_all(&to, or_leave)
+  p.room.push_all(&to, "  for i in 0..")
+  p.room.push_number(&to, count)
+  p.room.push_all(&to, " { o")
+  p.room.push_number(&to, p.others)
+  p.room.push_all(&to, "[i] = 0xFFFFFFFF }\n")
 }
 
 // Writes that the block is asked for again, or given back.
-positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet) {
+positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)) {
   if p.count >= most_views { return }
   let last = p.count - 1 else { return }
   let was = p.views[last] else { return }
@@ -160,16 +174,18 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet)
     // From some element on, or all of it.
     let from = if d.is_so(50) and was.sure != 0 then d.below(was.sure) else 0
     let is_plain = d.is_so(50)
-    to.put(if is_plain then "  Growable.free_room(block = v" else "  give_back(block = v")
-    to.count("", last)
+    p.room.push_all(&to, if is_plain then "  Growable.free_room(block = v" else "  give_back(block = v")
+    p.room.push_number(&to, last)
     if from != 0 {
-      to.count("[", from)
-      to.count("..", was.sure)
-      to.put("]")
+      p.room.push_all(&to, "[")
+      p.room.push_number(&to, from)
+      p.room.push_all(&to, "..")
+      p.room.push_number(&to, was.sure)
+      p.room.push_all(&to, "]")
     }
-    to.put(", from = ")
-    put_source(&to)
-    to.put(")\n")
+    p.room.push_all(&to, ", from = ")
+    p.room.push_all(&to, kept_source)
+    p.room.push_all(&to, ")\n")
     end_all(&p)
     if d.is_so(70) { put_other(&p, &d, &to) }
     return
@@ -190,68 +206,84 @@ positional fn draw_step(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet)
     made.is_given = true
     // That is no less than itself.
     is_proved = was.is_given
-    to.put(" = room([u32; n], ")
-    put_source(&to)
-    to.count(", v", last)
-    to.put(")")
+    p.room.push_all(&to, " = room([u32; n], ")
+    p.room.push_all(&to, kept_source)
+    p.room.push_all(&to, ", v")
+    p.room.push_number(&to, last)
+    p.room.push_all(&to, ")")
   } else if how == 4 {
     made.sure = 0
-    to.count(" = longer(block = v", last)
-    to.count(", more = ", more)
-    to.put(", from = ")
-    put_source(&to)
-    to.put(")")
+    p.room.push_all(&to, " = longer(block = v")
+    p.room.push_number(&to, last)
+    p.room.push_all(&to, ", more = ")
+    p.room.push_number(&to, more)
+    p.room.push_all(&to, ", from = ")
+    p.room.push_all(&to, kept_source)
+    p.room.push_all(&to, ")")
   } else if how == 3 and is_known {
-    to.count(" = room([u32; length(v", last)
-    to.count(") + ", more)
-    to.put("], ")
-    put_source(&to)
-    to.count(", v", last)
-    to.put(")")
+    p.room.push_all(&to, " = room([u32; length(v")
+    p.room.push_number(&to, last)
+    p.room.push_all(&to, ") + ")
+    p.room.push_number(&to, more)
+    p.room.push_all(&to, "], ")
+    p.room.push_all(&to, kept_source)
+    p.room.push_all(&to, ", v")
+    p.room.push_number(&to, last)
+    p.room.push_all(&to, ")")
   } else if how == 8 {
     made.sure = 0
-    to.count(" = Growable.shrink_room(block = v", last)
-    to.count(", count = ", count)
-    to.put(", from = ")
-    put_source(&to)
-    to.put(")\n")
+    p.room.push_all(&to, " = Growable.shrink_room(block = v")
+    p.room.push_number(&to, last)
+    p.room.push_all(&to, ", count = ")
+    p.room.push_number(&to, count)
+    p.room.push_all(&to, ", from = ")
+    p.room.push_all(&to, kept_source)
+    p.room.push_all(&to, ")\n")
   } else if how == 7 {
     made.sure = 0
-    to.count(" = cut(block = v", last)
-    to.count(", count = ", count)
-    to.put(", from = ")
-    put_source(&to)
-    to.put(")")
+    p.room.push_all(&to, " = cut(block = v")
+    p.room.push_number(&to, last)
+    p.room.push_all(&to, ", count = ")
+    p.room.push_number(&to, count)
+    p.room.push_all(&to, ", from = ")
+    p.room.push_all(&to, kept_source)
+    p.room.push_all(&to, ")")
   } else {
     // The number that nobody knows is no greater than the most.
     is_proved = grows and (is_known or (was.is_given and count == most_items))
-    to.count(" = room([u32; ", count)
-    to.put("], ")
-    put_source(&to)
-    to.count(", v", last)
-    to.put(")")
+    p.room.push_all(&to, " = room([u32; ")
+    p.room.push_number(&to, count)
+    p.room.push_all(&to, "], ")
+    p.room.push_all(&to, kept_source)
+    p.room.push_all(&to, ", v")
+    p.room.push_number(&to, last)
+    p.room.push_all(&to, ")")
   }
-  if how != 8 { or_leave(&to) }
+  if how != 8 { p.room.push_all(&to, or_leave) }
   if not is_proved or p.kind == .heap { end_all(&p) }
   add(&p, made)
   if d.is_so(50) { put_other(&p, &d, &to) }
 }
 
 // Writes that an element of the view [k] is asked for.
-positional fn read(p: &Program, d: &Decisions.Decisions, to: &Sheets.Sheet, k: u32) {
+positional fn read(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), k: u32) {
   let one = p.views[k] else { return }
   if one.count == 0 { return }
   let at = d.below(max(one.count, 1))
   let value: u32 = if at < one.filled then wrap(at * p.spread + 1) else 0
-  to.count(if at < one.sure then "  if v" else "  if (v", k)
-  to.count("[", at)
-  to.count(if at < one.sure then "] != " else "] else 1000) != ", value)
-  to.count(" { return ", k + 1)
-  to.put(" }")
+  p.room.push_all(&to, if at < one.sure then "  if v" else "  if (v")
+  p.room.push_number(&to, k)
+  p.room.push_all(&to, "[")
+  p.room.push_number(&to, at)
+  p.room.push_all(&to, if at < one.sure then "] != " else "] else 1000) != ")
+  p.room.push_number(&to, value)
+  p.room.push_all(&to, " { return ")
+  p.room.push_number(&to, k + 1)
+  p.room.push_all(&to, " }")
   // In one piece the text would make a case of this file.
   if one.is_over {
-    to.put("  // ")
-    to.put("says E019")
+    p.room.push_all(&to, "  // ")
+    p.room.push_all(&to, "says E019")
   }
-  to.put("\n")
+  p.room.push_all(&to, "\n")
 }

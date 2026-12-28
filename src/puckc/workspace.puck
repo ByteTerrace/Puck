@@ -47,7 +47,7 @@ export positional fn read_library(m: &Shell.Shell, l: &Library) {
 }
 
 /// Does [open_library] for the next edit of a run, which has [before] from the last one ([keep_library]). It reads no
-/// file as long as the library has the same ones: [SessionSources.gather] looks whether those that it takes still have
+/// file as long as the library has the same ones: who gathers the sources looks whether those that it takes still have
 /// their modules.
 export positional fn follow_library(m: &Shell.Shell, l: &Library, before: &Library) {
   let root = Checkouts.home(&m)
@@ -92,7 +92,7 @@ export positional fn text_at(m: &Shell.Shell, l: &Library, path: [u8]) -> [u8]? 
 }
 
 /// Puts the file that has the module [name] of the standard library behind [files], which has what
-/// [SessionSources.gather] found, if it is not there. That module imports nothing.
+/// was gathered, if it is not there. That module imports nothing.
 export positional fn add(m: &Shell.Shell, l: &Library, files: &Lists.List(Shell.Path), name: [u8]) {
   ask_for(&m, &l, [], &files, name)
 }

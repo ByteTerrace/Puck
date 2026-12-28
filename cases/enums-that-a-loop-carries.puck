@@ -1,0 +1,32 @@
+/// What a loop carries of an enum with a payload is all of its word, and not only which variant it is.
+module Carried
+enum E { w0 w1(u32) }
+
+fn last(n: u32, x: E, y: E) -> E {
+  var v = x
+  for k in 0..n { v = if k % 2 == 0 then y else x }
+  return v
+}
+
+fn number(e: E) -> u32 {
+  match e {
+    w0 { return 0 }
+    w1(p) { return p }
+  }
+}
+
+fn sum(n: u32, x: E, y: E) -> u32 {
+  var v = x
+  var all: u32 = 0
+  for k in 0..n {
+    wrap(all += number(e = v))
+    v = if k % 2 == 0 then y else x
+  }
+  wrap(all += number(e = last(n = n, x = v, y = y)))
+  return all
+}
+
+example {
+  number(e = last(n = 1, x = .w1(3), y = .w1(4))) == 4
+  sum(n = 2, x = .w1(3), y = .w1(4)) == 10
+}

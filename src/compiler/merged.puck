@@ -150,7 +150,7 @@ export positional fn take(g: &Merge, all: &[Piece]) {
 
 /// Adds [m], which is the [first] one or one of those that [link] named. [number] says in [Merge.origins] which it is.
 /// Of its functions, tables, cells and externals only those come whose symbols [reached] has a number for, or all if it
-/// is empty ([Reached.places]).
+/// is empty.
 export positional fn add(g: &Merge, m: &Pir.Module, first: bool, number: u32, reached: [u32]) {
   let n = stack(Names)
   n.calls = g.room.zeros(m.symbols.count)

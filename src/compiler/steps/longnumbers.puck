@@ -119,7 +119,13 @@ export positional fn product(l: &Lowered.Lowered, a: [u32], b: [u32]) -> [u32] {
 // ---- Shifts
 
 /// [a] by [by] bits up, or down with its sign if it [is_signed].
-export positional fn shifted(l: &Lowered.Lowered, a: [u32], by: u32 in 0..576, is_up: bool, is_signed: bool) -> [u32] {
+export positional fn shifted(
+  l: &Lowered.Lowered,
+  a: [u32],
+  by: u32 in 0..64 * most,
+  is_up: bool,
+  is_signed: bool,
+) -> [u32] {
   let to = stack(Lists.List(u32))
   let words = count(a)
   let skips = by / 64

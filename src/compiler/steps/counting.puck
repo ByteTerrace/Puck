@@ -27,6 +27,8 @@ import Pir
 import Widths
 
 const nowhere: u32 = Lowered.nowhere
+// From 2 to this power on the root of a number is past the end of every type.
+const past_root = 126
 
 /// Has code for the step [own] at [at], if it works on numbers. Returns `false` for any other.
 export positional fn step(l: &Lowered.Lowered, at: u32, own: Core.Step) -> bool {
@@ -314,7 +316,8 @@ positional fn lane_by_words(
         gives(
           &l,
           &made,
-          if count < 64 * i256(words) then LongNumbers.shifted(&l, x, clamp(count, 0, 575), is_up, is_below)
+          if count < 64 * i256(words)
+              then LongNumbers.shifted(&l, x, clamp(count, 0, 64 * LongNumbers.most - 1), is_up, is_below)
               else l.number_words(Edges.End(), words),
         )
       } else {
@@ -965,7 +968,7 @@ positional fn whole_one(l: &Lowered.Lowered, own: Core.Step, a: u32, x: u32, has
   )
 }
 
-// What the `scale` [own] does to the steps that its operand counts: it multiplies them by [up], divides what comes of
+// What the `scale` `own` does to the steps that its operand counts: it multiplies them by [up], divides what comes of
 // that by [down], which leaves nothing, and changes the sign if it [is_turned].
 struct Factor { up: Edges.End down: Edges.End is_turned: bool }
 
@@ -1068,7 +1071,7 @@ positional fn root_one(l: &Lowered.Lowered, own: Core.Step, a: u32, lane: u32, t
   let d = l.number_words(down, 4)
   let whole = if is_whole then n else LongNumbers.divided(&l, n, d, false)
   // From 2 to the power of 126 on the root is past the end of every type, as that of the number before it is, rounded.
-  let last = Edges.power(126).more(-1)
+  let last = Edges.power(past_root).more(-1)
   let is_over = LongNumbers.compared(&l, .greater, whole, l.number_words(last, 4), false)
   let q = l.chosen(is_over, l.number(long, last), l.narrowed(whole, long))
   let near_ = l.into(l.of_one(.root, q, half), long)

@@ -7,6 +7,7 @@ import FileAccess
 import Os
 import Bytes
 import Cpu
+import HostTables
 import Pkm
 import Plan
 import Pool
@@ -14,6 +15,13 @@ import Readers
 import Team
 import Terminal
 import Texts
+
+// What a binding slot of a plan has in the place of a code index, by the kind of its import.
+const cell_slot = 0xFFFFFFFF
+const platform_slot = 0xFFFFFFFE
+const split_slot = 0xFFFFFFFD
+
+const cell_stride = 64                       // The bytes from one data cell to the next.
 
 // Header for a mapped plan stored in OS-reserved memory, followed immediately by one entry per code image.
 struct Mapping { plan: Plan.Plan file: [u8] table: [u8] }
@@ -24,7 +32,7 @@ struct Entry {
   image: Pkm.Image
   slots: [u8]          // Binding slot pairs from Plan.next_code.
   at: ptr
-  cells: ptr           // One 64-byte stride per import slot for data cells.
+  cells: ptr           // One [cell_stride] per import slot for data cells.
   unwinds: bool        // True once OS unwind rows are registered.
 }
 
@@ -39,7 +47,7 @@ positional fn entries_of(mapping: ptr) -> &[Entry] {
 /// Maps all code images for [plan] and writes the mapping handle to [out]. On success, ownership of the files of the
 /// plan and its code table (opened via [ContentStore.open_object]) transfers to the mapping until [unmap]; on failure,
 /// they remain the caller's.
-export fn map(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+export fn map(plan: &Plan.Plan, out: ptr) -> HostTables.Refusal {
   let pages = Os.reserve(bytes = size(Mapping) + plan.codes * size(Entry))
   if pages == null { return .pages }
   let m = &header(pages)[0]
@@ -58,7 +66,7 @@ export fn map(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
   return refused
 }
 
-fn check(plan: &Plan.Plan, entries: &[Entry]) -> Pkm.Refusal {
+fn check(plan: &Plan.Plan, entries: &[Entry]) -> HostTables.Refusal {
   let r = stack(Readers.Reader)
   r.rest = plan.code
   let next = stack(Plan.Code)
@@ -89,22 +97,22 @@ fn paired(e: &Entry, codes: u32) -> bool {
   let slots = stack(Readers.Reader)
   slots.rest = e.slots
   let import = stack(Pkm.Import)
-  while Pkm.next_import(r = &imports, import = &import) bound 4294967295 {
+  while Pkm.next_import(r = &imports, import = &import) bound greatest(u32) {
     let code = slots.word()
     let ordinal = slots.word()
     let good = match import.kind {
       none { false }
       function { code < codes and ordinal == import.ordinal }
-      cell { code == 0xFFFFFFFF and ordinal == 0 }
-      platform { code == 0xFFFFFFFE and ordinal == 0 }
-      split { code == 0xFFFFFFFD and ordinal == 0 }
+      cell { code == cell_slot and ordinal == 0 }
+      platform { code == platform_slot and ordinal == 0 }
+      split { code == split_slot and ordinal == 0 }
     }
     if not good { return false }
   }
   return not slots.cut and length(slots.rest) == 0
 }
 
-fn place(entries: &[Entry]) -> Pkm.Refusal {
+fn place(entries: &[Entry]) -> HostTables.Refusal {
   for i in 0..length(entries) {
     let e = &entries[i]
     e.at = Pool.take(bytes = e.image.extent)
@@ -117,7 +125,7 @@ fn place(entries: &[Entry]) -> Pkm.Refusal {
   return .none
 }
 
-fn fill(entries: &[Entry]) -> Pkm.Refusal {
+fn fill(entries: &[Entry]) -> HostTables.Refusal {
   for i in 0..length(entries) {
     let e = &entries[i]
     let refused = e.fill_slots(&entries)
@@ -137,10 +145,10 @@ fn fill(entries: &[Entry]) -> Pkm.Refusal {
 
 // Populates each import slot with the resolved export address, data-cell pointer, platform thunk address, or the address of
 // the function that runs a loop on several cores.
-fn fill_slots(e: &Entry, entries: &[Entry]) -> Pkm.Refusal {
+fn fill_slots(e: &Entry, entries: &[Entry]) -> HostTables.Refusal {
   let count = e.image.slots
   if count == 0 { return .none }
-  e.cells = Os.reserve(bytes = count * 64)
+  e.cells = Os.reserve(bytes = count * cell_stride)
   if e.cells == null { return .pages }
   let imports = stack(Readers.Reader)
   imports.rest = e.image.imports
@@ -162,7 +170,7 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Pkm.Refusal {
         if export.signature != import.signature { return .signature }
         to[i] = other.at + export.at
       }
-      cell { to[i] = e.cells + u64(i) * 64 }
+      cell { to[i] = e.cells + u64(i) * cell_stride }
       platform { to[i] = e.at + (if Os.system == "linux" then import.ordinal else import.win64) }
       split {
         to[i] = Team.entry_point(signature = import.signature)
@@ -173,7 +181,7 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> Pkm.Refusal {
   return .none
 }
 
-/// Says what is used up if [map] refused a plan as [Pkm.Refusal.full].
+/// Says what is used up if [map] refused a plan as [HostTables.Refusal.full].
 export fn say_full() {
   Terminal.say_number(
     before = "refused BUD04: the code pool has no room for the plan's code: ",

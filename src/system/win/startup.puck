@@ -43,6 +43,19 @@ export fn rules() -> Paths.Rules { return .windows }
 // The most units of a command line, of a variable and of a path, each with the NUL behind it.
 export const longest: u32 = 32768
 const no_memory: u32 = 8
+// The other numbers of Windows (winerror.h, libloaderapi.h, bcrypt.h, minwinbase.h).
+const gen_failure: u32 = 31
+const invalid_parameter: u32 = 87
+const proc_not_found: u32 = 127
+const envvar_not_found: u32 = 203
+const filename_exced_range: u32 = 206
+const load_library_search_system32: u32 = 0x800
+const bcrypt_use_system_preferred_rng: u32 = 0x2
+const second_ns = 1000000000
+const filetime_1970: u64 = 116444736000000000  // 1970 as a `FILETIME`, which counts from 1601 on
+const filetime_second = 10000000               // a `FILETIME` counts tenths of a microsecond
+const variable_units = 512                     // of the name of a variable, with the NUL
+const library_units = 32                       // of the name of a library, with the NUL
 
 // Calls [does] with room for [longest] units.
 fn with_room(does: fn(at: ptr) -> Services.Answer) -> Services.Answer {
@@ -162,11 +175,13 @@ example {
 }
 
 export fn variable(start: ptr, name: [u8], to: &[u8]) -> Services.Answer {
-  let wanted = stack([u16; 512])
-  let units = Utf16.from_name(text = name, to = &wanted[0..511]) else { return Services.Answer(code = 203) }
+  let wanted = stack([u16; variable_units])
+  let units = Utf16.from_name(text = name, to = &wanted[0..variable_units - 1]) else {
+    return Services.Answer(code = envvar_not_found)
+  }
   // A name has neither of these, and one that is cut at a NUL is another one.
-  if name == "" or any(for c in name { c == '\0' or c == '=' }) { return Services.Answer(code = 203) }
-  wanted[length(units)] = '\0' else { return Services.Answer(code = 203) }
+  if name == "" or any(for c in name { c == '\0' or c == '=' }) { return Services.Answer(code = envvar_not_found) }
+  wanted[length(units)] = '\0' else { return Services.Answer(code = envvar_not_found) }
   return with_room(does = (at) {
     SetLastError(code = 0)
     let count = GetEnvironmentVariableW(name = address(wanted), value = at, size = longest)
@@ -194,8 +209,8 @@ export fn own_path(start: ptr, to: &[u8]) -> Services.Answer {
 // before it.
 fn plain(count: u32, path: &[u16; longest], to: &[u8]) -> Services.Answer {
   let code = GetLastError()
-  if count == 0 { return Services.Answer(code = max(code, 31)) }
-  if count >= longest { return Services.Answer(code = 206) }
+  if count == 0 { return Services.Answer(code = max(code, gen_failure)) }
+  if count >= longest { return Services.Answer(code = filename_exced_range) }
   for i in 0..count { if path[i] == '\\' { path[i] = '/' } }
   var from: u32 = 0
   if starts(units = path, front = "//?/") {
@@ -220,24 +235,29 @@ export fn open_memory(start: ptr, to: &Pages.System) {
   )
 }
 
-// Finds a function of a library of Windows itself, and never one in the folder of the program
-// (LOAD_LIBRARY_SEARCH_SYSTEM32).
+// Finds a function of a library of Windows itself, and never one in the folder of the program.
 fn found(library: ptr, name: ptr) -> ptr {
-  let file = stack([u16; 32])
-  for i in 0..31 {
+  let file = stack([u16; library_units])
+  for i in 0..library_units - 1 {
     file[i] = load(u8, library + i)
     if file[i] == '\0' { break }
   }
-  let opened = LoadLibraryExW(name = address(file), file = null, flags = 0x800)
+  let opened = LoadLibraryExW(name = address(file), file = null, flags = load_library_search_system32)
   return if opened == null then null else GetProcAddress(library = opened, name = name)
 }
 
 export fn random(to: &[u8]) -> u32 {
   let gen = found(library = "bcrypt.dll", name = "BCryptGenRandom")
-  if gen == null { return 127 }
-  let count = u32(length(to)) else { return 87 }
-  // BCRYPT_USE_SYSTEM_PREFERRED_RNG
-  return if gen_random(at = gen, algorithm = null, bytes = address(to), count = count, flags = 2) == 0 then 0 else 31
+  if gen == null { return proc_not_found }
+  let count = u32(length(to)) else { return invalid_parameter }
+  return if gen_random(
+    at = gen,
+    algorithm = null,
+    bytes = address(to),
+    count = count,
+    flags = bcrypt_use_system_preferred_rng,
+  ) == 0 then 0
+      else gen_failure
 }
 
 export fn pause(milliseconds: u32) { Sleep(milliseconds = milliseconds) }
@@ -248,12 +268,11 @@ export fn now() -> u64 {
   QueryPerformanceCounter(count = address(count))
   QueryPerformanceFrequency(frequency = address(frequency))
   let f = max(frequency[0], 1)
-  return wrap((count[0] / f) * 1000000000 + ((count[0] % f) * 1000000000) / f)
+  return wrap((count[0] / f) * second_ns + ((count[0] % f) * second_ns) / f)
 }
 
 export fn seconds() -> u64 {
   let time = stack([0u64])
   GetSystemTimeAsFileTime(time = address(time))
-  // From 1601 on, in tenths of a microsecond.
-  return sat(time[0] - 116444736000000000) / 10000000
+  return sat(time[0] - filetime_1970) / filetime_second
 }

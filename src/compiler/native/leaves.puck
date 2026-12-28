@@ -247,7 +247,7 @@ export positional fn shifted(s: &Work, member: u8, size: u8, a: Lir.Arg, by: Lir
   return s.make(Lir.Ins(op = .shift, size = size, member = member), [a, by])
 }
 
-/// [yes] if [a] and [b], compared in [size] bytes, meet [cond], or else [no].
+/// [yes] if [a] and [b], compared in `size` bytes, meet [cond], or else [no].
 export positional fn select(s: &Work, cond: Lir.Ins, a: Lir.Arg, b: Lir.Arg, yes: Lir.Arg, no: Lir.Arg) -> Lir.Arg {
   var ins = cond
   ins.op = .select

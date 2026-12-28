@@ -41,6 +41,9 @@ export struct Motion {
   pose: unit64x4 = (0, 0, 0, 0)
 }
 
+/// A contact has a number below this.
+export const contact_ids = 64
+
 /// How many touches [State] holds.
 export const touches_most: u32 = 12
 /// How many presses [State] tells the time of. With more, [State.struck] and the like still have all of them.
@@ -53,7 +56,7 @@ export enum Sort: u8 { none = 0 mouse = 1 finger = 2 pen = 3 right_touchpad = 4 
 /// The place is a part of the picture of the world, or of the touchpad, from its upper left corner on.
 export struct Touch {
   sort: Sort = .none
-  id: u8 in 0..64 = 0          /// It has this number until it is let go.
+  id: u8 in 0..contact_ids = 0  /// It has this number until it is let go.
   began: bool = false          /// Since the last tick.
   cancelled: bool = false      /// Ended by the system or loss of focus, without a lift.
   ended: bool = false          /// Since the last tick. The next tick has it no more.
@@ -66,6 +69,7 @@ export struct Touch {
 export const whole = 65535
 
 // A touch in 64 bits: how hard, y and x in 16 bits each, whether it began and ended, its number in 6 and a cancellation bit and its sort in 7.
+const id_at = 8
 const force_at: u32 = 48
 const y_at: u32 = 32
 const x_at: u32 = 16
@@ -76,7 +80,7 @@ const ended: u64 = 1 << 14
 /// A touch as [State] holds it. [x], [y] and [force] go up to [whole].
 export fn packed(
   sort: Sort,
-  id: u32 in 0..64,
+  id: u32 in 0..contact_ids,
   begins: bool,
   ends: bool,
   x: u16,
@@ -89,7 +93,7 @@ export fn packed(
       | (if cancelled then cancelled_bit else 0)
       | (if begins then began else 0)
       | (if ends then ended else 0)
-      | (u64(id) << 8)
+      | (u64(id) << id_at)
       | u8(sort)
 }
 
@@ -104,7 +108,7 @@ export fn touch(devices: State, nth: u32) -> Touch? {
   if sort == .none { return none }
   return Touch(
     sort = sort,
-    id = u8((bits >> 8) & 63),
+    id = u8((bits >> id_at) & (contact_ids - 1)),
     began = bits & began != 0,
     cancelled = bits & cancelled_bit != 0,
     ended = bits & ended != 0,
@@ -117,6 +121,9 @@ export fn touch(devices: State, nth: u32) -> Touch? {
 /// A press is kept with so many places in the tick.
 export const press_steps = 65536
 
+// Where a press as [State] holds it has when it was, behind its control.
+const when_at = 16
+
 /// A press and when it was, as a part of the tick: 0 at the beginning.
 export struct Press { control: u16 in 0..Controls.most = 0 at: fixed64 in 0..1 = 0 }
 
@@ -125,11 +132,11 @@ export fn press(devices: State, nth: u32) -> Press? {
   if nth >= presses_most { return none }
   let bits = if nth < 4 then devices.presses[nth & 3] else devices.presses_more[nth & 3]
   if bits == 0 { return none }
-  return Press(control = u16(bits & (Controls.most - 1)), at = fixed64(bits >> 16) / press_steps)
+  return Press(control = u16(bits & (Controls.most - 1)), at = fixed64(bits >> when_at) / press_steps)
 }
 
 /// A press as [State] holds it, [at] as many of [press_steps] parts of the tick.
-export fn pressed(control: u32 in 1..Controls.most, at: u16) -> u32 in 1.. { return (u32(at) << 16) | control }
+export fn pressed(control: u32 in 1..Controls.most, at: u16) -> u32 in 1.. { return (u32(at) << when_at) | control }
 
 example {
   let devices = State(
@@ -150,15 +157,17 @@ example {
 }
 
 /// Whether the key [key] is down.
-export fn is_down(devices: State, key: u32 in 0..256) -> bool { return (devices.down[key >> 6] >> (key & 63)) & 1 != 0 }
+export fn is_down(devices: State, key: u32 in 0..Controls.keys_end) -> bool {
+  return (devices.down[key >> 6] >> (key & 63)) & 1 != 0
+}
 
 /// Whether the key [key] went down since the last tick.
-export fn is_struck(devices: State, key: u32 in 0..256) -> bool {
+export fn is_struck(devices: State, key: u32 in 0..Controls.keys_end) -> bool {
   return (devices.struck[key >> 6] >> (key & 63)) & 1 != 0
 }
 
 /// Returns [keys] with the key [key] in it, or without it.
-export fn with_key(keys: u64x4, key: u32 in 0..256, down: bool) -> u64x4 {
+export fn with_key(keys: u64x4, key: u32 in 0..Controls.keys_end, down: bool) -> u64x4 {
   let bit = 1u64 << (key & 63)
   let own: u64x4 = (
     if key >> 6 == 0 then bit else 0,

@@ -14,7 +14,24 @@ import Pir
 import Writer
 
 const ends_signed: u64 = 0x7FFFFFFFFFFFFFFF
-const half: i64 = 0x7FFFFFFF
+const half: i64 = 0x7FFFFFFF                  // the greatest number of 4 bytes with a sign
+
+// The bit of the sign of 4 bytes, and the least number of 4 bytes with a sign as 8 bytes hold it.
+const sign_32 = 0x80000000
+const least_32: u64 = 0xFFFFFFFF80000000
+
+// The bits below the point of a `fixed64` and of a `unit64`, how many more the second has, and 1 in the first.
+const fixed_fraction = 16
+const unit_fraction = 62
+const unit_over_fixed = unit_fraction - fixed_fraction
+const fixed_one = 1 << fixed_fraction
+
+// The bits of the `float32` numbers that bring a number with a fraction to what it stands for: 32767 and -1 for an
+// `snorm16`, and 2 to the -62 and to the -16.
+const float_snorm_most = 0x46FFFE00
+const float_minus_one = 0xBF800000
+const float_unit_step = 0x20800000
+const float_fixed_step = 0x37800000
 
 // The members of the family of `add`, of the shifts, and of `addss`.
 const add_member: u8 = 0
@@ -27,6 +44,12 @@ const xor_member: u8 = 6
 const up: u8 = 4
 const down: u8 = 5
 const down_signed: u8 = 7
+const float_add: u8 = 0
+const float_multiply: u8 = 1
+const float_subtract: u8 = 4
+const float_least: u8 = 5
+const float_divide: u8 = 6
+const float_greatest: u8 = 7
 
 // The forms of an [Operations.Vector.cipher], by its number.
 const ciphers: [Forms.Form; 13] = [
@@ -135,7 +158,7 @@ export positional fn run_operation(w: &Writer.Work) {
     bits { bits(&w) }
     turn {
       w.n = wrap(number(&w, 1))
-      w.n = ((w.n & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
+      w.n = ((w.n & 0xFFFFFFFF) ^ sign_32) - sign_32
       if o.traits & .keeps_carry != .none { w.size = 8 }
       if o.traits & .paired != .none { w.n = -1 }
       w.run(if o.traits & .paired != .none then .count_apart
@@ -184,12 +207,12 @@ positional fn arithmetic(w: &Writer.Work) {
   if is_pair(o.kind) {
     pair_arithmetic(&w)
   } else if o.kind == .float32 {
-    w.how = if o.op == .add then 0
-        else if o.op == .multiply then 1
-        else if o.op == .subtract then 4
-        else if o.op == .least then 5
-        else if o.op == .divide then 6
-        else 7
+    w.how = if o.op == .add then float_add
+        else if o.op == .multiply then float_multiply
+        else if o.op == .subtract then float_subtract
+        else if o.op == .least then float_least
+        else if o.op == .divide then float_divide
+        else float_greatest
     w.run(.float)
   } else if Kinds.is_fixed(of = o.kind) and o.op != .least and o.op != .greatest {
     fixed(&w)
@@ -248,12 +271,12 @@ positional fn integer(w: &Writer.Work) {
     return
   }
   let own = number(&w, 1)
-  let short = is_number(&w, 1) and Notes.is_small(own) and own != 0xFFFFFFFF80000000
+  let short = is_number(&w, 1) and Notes.is_small(own) and own != least_32
   if o.op == .subtract and is_zero(&w, 0) {
     w.run(.negated)
   } else if (o.op == .add or o.op == .subtract) and short and w.held(0) and not w.is_in(0, 0) {
     let value: i64 = wrap(own)
-    w.n = if o.op == .add then value else 0 - clamp(value, -0x7FFFFFFF, 0x7FFFFFFF)
+    w.n = if o.op == .add then value else 0 - clamp(value, -half, half)
     w.run(.sum)
   } else if o.op == .add and w.held(0) and w.held(1) and not w.is_in(0, 0) and not w.is_in(1, 0) {
     w.run(.sum_of)
@@ -279,7 +302,7 @@ positional fn by_number(w: &Writer.Work, word: bool) -> bool {
     } else if c == 0xFFFFFFFF {
       w.run(.low_word)
     } else if c < 0xFFFFFFFF {
-      w.n = (i64(c) ^ 0x80000000) - 0x80000000
+      w.n = (i64(c) ^ sign_32) - sign_32
       w.run(.mask)
     } else if c & wrap(c + 1) == 0 and c != greatest(u64) {
       // The number of its ones is shorter than the mask.
@@ -376,7 +399,7 @@ positional fn divide_by_number(w: &Writer.Work, by: u64, signed: bool) {
       w.run(.part)
     } else if d <= 1 << 30 {
       // A number below 0 is made greater first, so that the shift rounds towards 0.
-      w.n = i64(d & 0x7FFFFFFF) - 1
+      w.n = i64(d & (sign_32 - 1)) - 1
       w.run(.part_near)
     } else {
       w.n = 64 - i64(log)
@@ -438,9 +461,9 @@ positional fn held(w: &Writer.Work) {
     w.run(if multiplies then .held_product else .held_signed)
     return
   }
-  if signed and not multiplies and is_number(&w, 1) and (adds or value != -0x80000000) {
+  if signed and not multiplies and is_number(&w, 1) and (adds or value != -sign_32) {
     // It can only pass one end. The number before is compared with that less what is added, while lea adds it.
-    let more = if adds then value else 0 - clamp(value, -0x7FFFFFFF, 0x7FFFFFFF)
+    let more = if adds then value else 0 - clamp(value, -half, half)
     let top: i64 = wrap(high)
     let end = if more >= 0 then top else low
     w.n = wrap(end - more)
@@ -451,7 +474,7 @@ positional fn held(w: &Writer.Work) {
     return
   }
   if not signed and adds and size <= 4 and is_number(&w, 1) and own == 1 {
-    w.n = (i64(high & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000
+    w.n = (i64(high & 0xFFFFFFFF) ^ sign_32) - sign_32
     w.run(.held_next)
     return
   }
@@ -612,10 +635,10 @@ positional fn fixed(w: &Writer.Work) {
   if is_number(&w, 0) and (not is_number(&w, 1) or number(&w, 0) == step) { w.swap(0, 1) }
   let own = number(&w, 1)
   let value: i64 = wrap(own)
-  if is_number(&w, 1) and o.kind == .fixed64 and o.from == .fixed64 and value % 65536 == 0 {
+  if is_number(&w, 1) and o.kind == .fixed64 and o.from == .fixed64 and value % fixed_one == 0 {
     // A whole factor needs no rounding. imul tells of an overflow, but not of the least number, which only a power of
     // two comes to.
-    let factor = value / 65536
+    let factor = value / fixed_one
     w.run(.move)
     if checks {
       w.run(.fixed_sign)
@@ -737,7 +760,7 @@ positional fn convert(w: &Writer.Work) {
     return
   }
   if o.op == .convert and to == .unit64 {
-    let shift: u32 = if from == .fixed64 then 46 else 62
+    let shift: u32 = if from == .fixed64 then unit_over_fixed else unit_fraction
     w.n = shift
     if fits {
       w.run(.to_unit)
@@ -751,14 +774,14 @@ positional fn convert(w: &Writer.Work) {
     return
   }
   if o.op == .convert and from != .unit64 {
-    w.n = most >> 16
+    w.n = most >> fixed_fraction
     w.m = most
     w.run(if from == .u64 then .word_to_fixed
         else if bytes(from) < 8 and to == .fixed64 then .whole_to_fixed
         else .signed_to_fixed)
     return
   }
-  let bits = if o.op == .round then Kinds.fraction(of = from) else 46
+  let bits = if o.op == .round then Kinds.fraction(of = from) else unit_over_fixed
   w.n = bits
   w.m = (1i64 << (bits - 1)) - 1
   w.k = 64 - i64(bits)
@@ -778,16 +801,16 @@ positional fn to_float(w: &Writer.Work) {
   w.run(.to_float)
   if from == .snorm16 {
     // By 32767, and not below -1.
-    w.n = 0x46FFFE00
-    w.how = 6
+    w.n = float_snorm_most
+    w.how = float_divide
     w.run(.scale_float)
-    w.n = 0xBF800000
-    w.how = 7
+    w.n = float_minus_one
+    w.how = float_greatest
     w.run(.scale_float)
   } else if Kinds.is_fixed(of = from) {
     // Times 2^-62, or 2^-16.
-    w.n = if from == .unit64 then 0x20800000 else 0x37800000
-    w.how = 1
+    w.n = if from == .unit64 then float_unit_step else float_fixed_step
+    w.how = float_multiply
     w.run(.scale_float)
   }
 }

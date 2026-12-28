@@ -75,6 +75,9 @@ example {
   has(&b, "l", old_text) and has(&b, "m/f", old_text)
   FileSystem.kind_of(at(&b, "l"), &b.why) == .link and FileSystem.kind_behind(at(&b, "l"), &b.why) == .file
   FileSystem.kind_behind(at(&b, "m"), &b.why) == .folder and FileSystem.kind_behind(at(&b, "n"), &b.why) == .absent
+  // Both look behind a link, and say `false` of what is not there.
+  FileSystem.is_file(at(&b, "l")) and not FileSystem.is_folder(at(&b, "l"))
+  FileSystem.is_folder(at(&b, "m")) and not FileSystem.is_file(at(&b, "m")) and not FileSystem.is_file(at(&b, "n"))
   not write(&b, "l", "", .visible) and was(&b, .is_link, "l")
   // A link on the way is a folder like others.
   write(&b, "m/g/h", new_text, .stored) and has(&b, "d/g/h", new_text)
@@ -228,6 +231,7 @@ example {
   write(&b, "f", new_text, .visible)
   let path = at(&b, "f")
   FileSystem.read(path, 15, &b.room, &b.why) == new_text
+  FileSystem.read_whole(path, &b.room, &b.why) == new_text
   FileSystem.read(path, 14, &b.room, &b.why) == none and b.why.kind == .too_large
   FileSystem.read(at(&b, "g"), 14, &b.room, &b.why) == none and b.why.kind == .absent
   for nth in 1..=4u32 {

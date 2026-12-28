@@ -110,7 +110,7 @@ export struct Connection {
   room: &[u8]                  // What has come and was not read, from [at] to [filled].
   at: u64 = 0
   filled: u64 = 0
-  idle_timeout: u32 = 100000
+  idle_timeout: u32 = usual_idle
   until: u64 = 0               // That of the request.
   left: u64 = 0                // What is left of the body, or of the chunk of it.
   is_chunked: bool = false

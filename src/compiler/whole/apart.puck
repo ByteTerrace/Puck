@@ -1,0 +1,75 @@
+/// Runs commands of `puckc` in processes of their own, one after the other. What a world took of the system is given
+/// back with the process that played it, whatever it was: on Linux all worlds in one process met the limit on how many
+/// parts its memory can have (`vm.max_map_count`).
+raw module Apart
+import Json
+import JsonRooms
+import Lists
+import Os
+import Shell
+import Texts
+
+// The line of `run --json` that says how it ended, with what is asked for here.
+struct End { event: [u8] = "" told: [u8] = "" }
+
+/// Runs [program] with [words], which says what it has to say to the file [said]. Returns its exit code, or 1 if it did
+/// not start.
+export positional fn run_program(m: &Shell.Shell, program: [u8], words: [[u8]], said: [u8]) -> u32 {
+  let arguments = stack(Lists.List(u8))
+  for word in words { m.room.push_all(&arguments, m.room.joined([word, "\0"])) }
+  Shell.make_folders(said)
+  Shell.remove(said)
+  let log = Os.open_append(path = address(m.room.joined([said, "\0"])))
+  if log == 0 { return 1 }
+  let code = Os.run_program_into(
+    path = address(m.room.joined([program, "\0"])),
+    arguments = arguments.used(),
+    to = log,
+  )
+      else 1
+  Os.close(file = log)
+  return code
+}
+
+/// Does `puckc run` with [words], says what it says, and puts what it tells of each world at its end behind [told].
+/// Returns its exit code.
+export positional fn play(m: &Shell.Shell, words: [Shell.Path], told: &Lists.List(u8)) -> u32 {
+  let all = stack(Lists.List([u8]))
+  m.room.push(&all, "run")
+  for one in words { m.room.push(&all, one.text) }
+  m.room.push(&all, "--json")
+  let held = stack(Texts.Cursor(rest = m.held()))
+  while held.rest != "" bound 64 { m.room.push(&all, held.read_part('\0')) }
+  let said = m.room.joined([out_of(words), "/said.txt"])
+  let code = run_program(&m, m.own_path(), all.used(), said)
+  let lines = stack(Texts.Cursor(rest = m.read(said) else ""))
+  var has_ended = false
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
+    if not Texts.starts_with(text = line, front = "{\"event\":\"") {
+      Shell.say(line)
+      Shell.say("\n")
+      continue
+    }
+    let r = stack(Json.Reader(text = line, allows = .unknown_names))
+    let end = stack(End)
+    if not JsonRooms.read_in(r = &r, to = &end, more = &m.room) or end.event != "end" { continue }
+    has_ended = true
+    m.room.push_all(&told, end.told)
+  }
+  // One that was ended from outside says nothing of its worlds.
+  return if has_ended then code else max(code, 1)
+}
+
+// The folder that stands behind `--out`.
+positional fn out_of(words: [Shell.Path]) -> [u8] {
+  for k in 0..length(words) {
+    if words[k].text == "--out" { return (words[k + 1] else Shell.Path()).text }
+  }
+  return "out"
+}
+
+example {
+  let words = stack([Shell.Path(text = "a"), Shell.Path(text = "--out"), Shell.Path(text = "b")])
+  out_of(words) == "b" and out_of(words[0..1]) == "out"
+}

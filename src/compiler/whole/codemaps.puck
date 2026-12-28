@@ -1,0 +1,249 @@
+/// Says of places in machine code that was just made which function, which line of the source and which instruction is
+/// there, for somebody who has only the places, such as `puckc profile` ([Profiling]).
+///
+/// The code has to be made of steps that say where they come from ([Edited.place_of]). So nobody makes it for a run, and
+/// what was met there is made once more behind it. It comes out the same.
+raw module CodeMaps
+import Columns
+import Edited
+import Emitted
+import Excerpts
+import Instructions
+import Linked
+import Listing
+import Lists
+import Pir
+import Sourcing
+import Supplies
+import Texts
+
+/// A function of a linked program: where it lies and what is known of the places in it.
+export struct Mapped { name: [u8] = "" offset: u32 = 0 bytes: u32 = 0 told: [Emitted.Told] = [] }
+
+/// The code of an image with the digest [digest], or of a program if that is nothing.
+export struct Map { digest: [u8] = "" functions: [Mapped] = [] code: [u8] = "" fixups: [Linked.Fixup] = [] names: [[u8]] = [] }
+
+/// The map of what was [linked] of the steps [m], in memory of [room].
+export positional fn of(room: &Supplies.Supply, digest: [u8], m: &Pir.Module, linked: &Linked.Program) -> Map {
+  let all = stack(Lists.List(Mapped))
+  for one in linked.functions.used() {
+    if not one.stands { continue }
+    room.push(&all, Mapped(
+      name = room.copy(Pir.text(of = &m, symbol = one.piece.name)),
+      offset = one.offset,
+      bytes = sat(u32(length(one.piece.bytes))),
+      told = room.copy(one.piece.told),
+    ))
+  }
+  let names: &[[u8]] = room.zeros(linked.fixups.count)
+  for k in 0..length(names) {
+    if let one = linked.fixups.get(k) { names[k] = room.copy(Pir.text(of = &m, symbol = one.symbol)) }
+  }
+  return Map(
+    digest = room.copy(digest),
+    functions = all.used(),
+    code = room.copy(linked.text.used()),
+    fixups = room.copy(linked.fixups.used()),
+    names = names,
+  )
+}
+
+/// What is at a place: the function whose code it is, by its module, and the line of the source that it was made of. A
+/// line of a function that was put into another one is where it is written.
+export struct Spot { function: [u8] = "" path: [u8] = "" line: u32 = 0 text: [u8] = "" }
+
+/// The places in one image or program that somebody asks for.
+export struct Question {
+  /// Which image it is, or nothing for a program. Images with other exports can have the same code, and a store has
+  /// those of earlier plans too, so it can be any of several.
+  digests: [[u8]]
+  is_answered: bool = false  // Whether one of them was there.
+  offsets: [u32]       /// The places in its code, each once and in order,
+  counts: [u32]        /// and how often each was met.
+  spots: &[Spot]       /// What is there, once somebody said so ([answer]).
+}
+
+/// All that is asked, and what is shown of it.
+export struct Asked {
+  room: ptr            /// The [Supplies.Supply] for the answers.
+  questions: Lists.List(Question)
+  total: u64           /// How often any place was met.
+  lists: bool          /// Whether [page] gets the machine code of the functions that were met most,
+  function: [u8]       /// or, if it has a name, of the one with that.
+  page: Excerpts.Page
+}
+
+// Which of the places [offsets] comes first from [at] on, or how many there are.
+positional fn first_from(offsets: [u32], at: u32) -> u64 {
+  var low: u64 = 0
+  var high = length(offsets)
+  while low < high bound 64 {
+    let middle = low + (high - low) / 2
+    if offsets[middle] < at { low = middle + 1 } else { high = middle }
+  }
+  return low
+}
+
+example {
+  let some = stack([3u32, 5, 9])
+  first_from(some, 0) == 0 and first_from(some, 5) == 1 and first_from(some, 6) == 2 and first_from(some, 10) == 3
+  first_from([], 1) == 0
+}
+
+// Where a step was written.
+struct Written { path: [u8] line: u32 text: [u8] }
+
+positional fn written(p: &Sourcing.Program, mark: u32) -> Written? {
+  let place = Edited.place_of(mark)
+  if place.y == 0 { return none }
+  let unit = p.units.get(place.x) else { return none }
+  let tree = &Sourcing.tree_of(unit)[0]
+  let source = tree.tokens.source
+  let start = tree.start(place.y)
+  let rest = source[Texts.line_start(source, start)..]
+  return Written(
+    path = unit.path,
+    line = Texts.line_of(source, start),
+    text = Texts.trimmed(rest[0..Texts.end_of_part(rest, '\n')]),
+  )
+}
+
+/// Answers what [a] asks of the code that [map] is of, whose marks say places in the units of [p]. [name] is the module
+/// whose functions have no other name in front of theirs.
+export positional fn answer(a: &Asked, map: Map, p: &Sourcing.Program, name: [u8]) {
+  let questions = &a.questions.used()
+  var q = length(questions)
+  for k in 0..length(questions) {
+    let digests = questions[k].digests
+    if not questions[k].is_answered and any(for own in digests { own == map.digest }) { q = k }
+  }
+  let one = &questions[q] else { return }
+  one.is_answered = true
+  let room = &view_from_pointer(&[Supplies.Supply], a.room, 1)[0]
+  for placed in map.functions {
+    let from = first_from(one.offsets, placed.offset)
+    let end = first_from(one.offsets, sat(placed.offset + placed.bytes))
+    if from >= end { continue }
+    let plain = stack(Texts.Cursor(rest = placed.name))
+    let is_dotted = any(for c in plain.read_part('\'') { c == '.' })
+    let function = room.joined([if is_dotted then "" else name, if is_dotted then "" else ".", placed.name])
+    var met: u64 = 0
+    for k in from..end bound greatest(u32) {
+      met = sat(met + (one.counts[k] else 0))
+      let spot = &one.spots[k] else { break }
+      spot.function = function
+      let mark = statement_at(placed.told, sat((one.offsets[k] else 0) - placed.offset)) else { continue }
+      let there = written(&p, mark) else { continue }
+      spot.path = room.copy(there.path)
+      spot.line = there.line
+      spot.text = room.copy(there.text)
+    }
+    let is_most = a.function == "" and u128(met) * 10 >= a.total
+    if a.lists and (is_most or (a.function != "" and a.function == function)) {
+      list(&a, map, &p, placed, function, one.offsets[from..end] else [], one.counts[from..end] else [], met)
+    }
+  }
+}
+
+// The mark of the statement that the instruction at [at] belongs to: the last that begins there or before.
+positional fn statement_at(told: [Emitted.Told], at: u32) -> u32? {
+  var found: u32? = none
+  for one in told {
+    if one.at > at { break }
+    if one.mark == .begin { found = wrap(u32(one.number)) }
+  }
+  return found
+}
+
+// [part] of all that was met, in a column of [width], or blanks for nothing.
+positional fn write_share(p: &Excerpts.Page, total: u64, part: u64, width: u32) {
+  let steps = if part == 0 then 0u64 else wrap(u64(u128(part) * 1000 / max(total, 1)))
+  let text = if part == 0 then "" else p.room.joined([Texts.decimal_steps(steps, 1, stack([u8; Texts.longest_number])), " %"])
+  Columns.put_right(&p.room, &p.text, text, width)
+}
+
+// Shows the machine code of a function with the share of what was met at each instruction.
+positional fn list(
+  a: &Asked,
+  map: Map,
+  s: &Sourcing.Program,
+  placed: Mapped,
+  function: [u8],
+  offsets: [u32],
+  counts: [u32],
+  met: u64,
+) {
+  let p = &a.page
+  p.write("\n")
+  p.write(function)
+  p.write(", ")
+  p.write_number(placed.bytes)
+  p.write(" bytes, with ")
+  write_share(&p, a.total, met, 0)
+  p.write(" of the samples\n\n   Share    Offset  Instruction\n")
+  instructions(&a.page, map, &s, placed, offsets, counts, a.total)
+}
+
+/// Puts the instructions of [placed] behind the text of [p], under the lines that they were made of.
+export positional fn show(p: &Excerpts.Page, map: Map, s: &Sourcing.Program, placed: Mapped) {
+  p.write("\n            Offset  Instruction\n")
+  instructions(&p, map, &s, placed, [], [], 0)
+}
+
+positional fn instructions(
+  p: &Excerpts.Page,
+  map: Map,
+  s: &Sourcing.Program,
+  placed: Mapped,
+  offsets: [u32],
+  counts: [u32],
+  total: u64,
+) {
+  let end = u64(placed.offset) + placed.bytes
+  var at = placed.offset
+  var next: u64 = 0
+  // The line that the instructions so far are of. Steps in turn are often parts of one statement.
+  var path: [u8] = ""
+  var line: u32 = 0
+  while at < end bound greatest(u32) {
+    let step = Instructions.read(map.code, at) else { return }
+    let mark = first(for one in placed.told where one.mark == .begin and u64(one.at) + placed.offset == at {
+      wrap(u32(one.number))
+    }) else 0
+    if let there = written(&s, mark) {
+      if there.path != path or there.line != line {
+        path = there.path
+        line = there.line
+        p.write("\n")
+        p.write(path)
+        p.write(":")
+        p.write_number(line)
+        p.write("  ")
+        p.write(there.text)
+        p.write("\n")
+      }
+    }
+    var own: u64 = 0
+    while (offsets[next] else greatest(u32)) < step.next bound greatest(u32) {
+      own = sat(own + (counts[next] else 0))
+      next = sat(next + 1)
+    }
+    write_share(&p, total, own, 8)
+    Columns.put_right(&p.room, &p.text, p.room.decimal(sat(at - placed.offset)), 10)
+    p.write("  ")
+    Listing.write(r = &p.room, to = &p.text, i = step, origin = placed.offset, name = name_in(map, step))
+    p.write("\n")
+    at = step.next
+  }
+}
+
+// The function that an instruction names: what it calls, or what lies outside of the code.
+positional fn name_in(map: Map, i: Instructions.Step) -> [u8] {
+  for k in 0..length(map.fixups) {
+    let x = map.fixups[k]
+    if x.at >= i.at and x.at < i.next and x.next == i.next { return map.names[k] else "" }
+  }
+  if not i.is_call() { return "" }
+  let to = i.target()
+  return first(for one in map.functions where i64(one.offset) == to { one.name }) else ""
+}

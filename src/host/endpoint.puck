@@ -33,11 +33,23 @@ export fn desk() -> ptr { return ptr(atomic_add(u64, address(State(address(state
 const patience: u64 = 5000000000
 const each_look: u32 = 100
 const localhost: u32 = 0x0100007F      // 127.0.0.1, the highest byte first.
+const af_inet = 2
+const sockaddr_bytes = 16
+const thread_stack = 262144
+const ns_per_ms = 1000000
+const last_words = 2000000000          // Nanoseconds that [finish] gives the connections.
+const send_patience = 60000000000      // Nanoseconds that [sent] waits for a channel to take a message.
+const longest_wait_ms = 60000          // The longest that [tells] waits for the end of an operation.
+const quiet_looks = 3                  // Looks without a byte after which a connection of an ended node is done.
+const bell_at = 8                      // Where the quit cell has the bell of the node (`spec/abi.md` §5).
+const proof_bytes = 32
+const hello_room = 80                  // The version, the node's secret and its proof.
+const notice_room = 256
 
 /// Has the console opened once somebody asks for it, or [now]. Returns `false` if the system gives no thread for that.
 export positional fn begin(now: bool) -> bool {
   if now { atomic_exchange(u32, Os.console_cell(), 1) }
-  return Os.thread(start = address(attend), given = null, stack = 262144)
+  return Os.thread(start = address(attend), given = null, stack = thread_stack)
 }
 
 fn attend(given: ptr) -> u32 {
@@ -54,7 +66,7 @@ fn attend(given: ptr) -> u32 {
     let one = Os.accept(s = s.door)
     if one == 0 { continue }
     if atomic_add(u32, address(s.links), 1) < Consoles.connections_most
-        and Os.thread(start = address(converse), given = ptr(one), stack = 262144) {
+        and Os.thread(start = address(converse), given = ptr(one), stack = thread_stack) {
       continue
     }
     let _ = atomic_add(u32, address(s.links), greatest(u32))
@@ -68,8 +80,8 @@ positional fn open(s: &State) -> bool {
   let notice = &Consoles.Notice(address(noticed))
   let place = Os.reserve(bytes = size(Consoles.Desk))
   if place == null or not Os.random(to = notice.secret) { return false }
-  let at = stack(16)
-  store(u16, at, 2)                    // AF_INET
+  let at = stack(sockaddr_bytes)
+  store(u16, at, af_inet)
   store(u32, at + 4, localhost)
   s.door = Os.listen(at = at)
   if s.door == 0 { return false }
@@ -81,10 +93,10 @@ positional fn open(s: &State) -> bool {
   let _ = atomic_exchange(u64, address(s.desk), u64(place))
   Terminal.turn_aside()
   ring()
-  let w = stack(Texts.Writer(to = stack([u8; 256])))
+  let w = stack(Texts.Writer(to = stack([u8; notice_room])))
   Consoles.write_notice(&w, &notice)
-  let to = StorePaths.path_of(after = Consoles.notice_name, name = "", out = stack([u8; 1024]))
-  let draft = StorePaths.path_of(after = "/console.new", name = "", out = stack([u8; 1024]))
+  let to = StorePaths.path_of(after = Consoles.notice_name, name = "", out = stack([u8; Os.path_room]))
+  let draft = StorePaths.path_of(after = "/console.new", name = "", out = stack([u8; Os.path_room]))
   let _ = Os.remove(path = draft)
   let file = Os.open_private(path = draft)
   if file == 0 { return false }
@@ -97,15 +109,15 @@ positional fn open(s: &State) -> bool {
 export fn finish() {
   let s = &State(address(state))
   if desk() == null { return }
-  let _ = Os.remove(path = StorePaths.path_of(after = Consoles.notice_name, name = "", out = stack([u8; 1024])))
+  let _ = Os.remove(path = StorePaths.path_of(after = Consoles.notice_name, name = "", out = stack([u8; Os.path_room])))
   atomic_exchange(u32, address(s.shut), 1)
-  let until = sat(Os.now_ns() + 2000000000)
+  let until = sat(Os.now_ns() + last_words)
   while atomic_add(u32, address(s.links), 0) != 0 and Os.now_ns() < until unbounded { Os.sleep_ms(milliseconds = 5) }
 }
 
 // Rings the bell of the node, as the end of it does.
 fn ring() {
-  let bell = load(ptr, Os.quit_cell() + 8)
+  let bell = load(ptr, Os.quit_cell() + bell_at)
   if bell == null { return }
   let _ = atomic_add(u32, bell, 1)
   Os.wake(at = bell, count = greatest(u32))
@@ -167,7 +179,7 @@ positional fn heard_some(l: &Link, from: u64, end: u64, until: u64) -> i64 {
     if Os.now_ns() >= until { return -1 }
     if atomic_add(u32, address(State(address(state)).shut), 0) == 0 { continue }
     quiet = min(quiet + 1, 10)
-    if quiet >= 3 { return -1 }
+    if quiet >= quiet_looks { return -1 }
   }
   return -1
 }
@@ -179,7 +191,7 @@ positional fn say(l: &Link, kind: Consoles.Kind, bytes: [u8]) -> bool {
 }
 
 positional fn sent(l: &Link, bytes: [u8]) -> bool {
-  let until = sat(Os.now_ns() + 60000000000)
+  let until = sat(Os.now_ns() + send_patience)
   var rest = bytes
   while length(rest) > 0 unbounded {
     let count = Os.send(s = l.socket, bytes = rest)
@@ -208,18 +220,18 @@ positional fn proves(l: &Link) -> bool {
   if load(u32, first[1..]) != Consoles.version { return refuse(&l, "this node speaks another version of the console") }
   Views.copy(to = channel, from = first[5..])
   let node = stack([u8; Consoles.secret_bytes])
-  let proof = stack([u8; 32])
+  let proof = stack([u8; proof_bytes])
   if not Os.random(to = node) { return false }
   Consoles.proof(.node, secret, channel, node, proof)
-  let w = stack(Texts.Writer(to = stack([u8; 80])))
+  let w = stack(Texts.Writer(to = stack([u8; hello_room])))
   w.write_value(Consoles.version)
   w.write(node)
   w.write(proof)
   if not say(&l, .hello, w.shortened()) { return false }
   let second = hear(&l, until)
-  if length(second) != 1 + 32 or second[0] != u8(Consoles.Kind.prove) { return false }
+  if length(second) != 1 + proof_bytes or second[0] != u8(Consoles.Kind.prove) { return false }
   Consoles.proof(.channel, secret, channel, node, proof)
-  let theirs = second[1..33]
+  let theirs = second[1..1 + proof_bytes]
   if not Consoles.is_same(theirs, proof) { return refuse(&l, "that is not the secret of this console") }
   let number = stack([u8; 4])
   store(u32, number, Os.own_process())
@@ -311,7 +323,7 @@ positional fn tells(l: &Link, r: &Readers.Reader) -> bool {
   let s = &State(address(state))
   let d = &Consoles.Desk(s.desk)
   let id = r.take(Consoles.id_bytes)
-  let until = sat(Os.now_ns() + u64(min(r.word(), 60000)) * 1000000)
+  let until = sat(Os.now_ns() + u64(min(r.word(), longest_wait_ms)) * ns_per_ms)
   if r.cut { return refuse(&l, "that is no operation") }
   while true unbounded {
     hold(&s)
@@ -339,7 +351,7 @@ positional fn tells(l: &Link, r: &Readers.Reader) -> bool {
     let _ = Os.wait_u32(
       at = address(d.operations[place].stage),
       expected = word,
-      timeout = min(sat(until - now), u64(each_look) * 1000000),
+      timeout = min(sat(until - now), u64(each_look) * ns_per_ms),
     )
   }
   return false

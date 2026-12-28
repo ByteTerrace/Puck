@@ -28,21 +28,30 @@ export struct Identity {
 const longest: u64 = 128
 
 // The white space of Unicode that is no control character and lies below 65,536, but for 0x2000 to 0x200A.
+// The first and the last of the other spaces (EN QUAD to HAIR SPACE).
+const en_quad: u16 = 0x2000
+const hair_space: u16 = 0x200A
+
 const spaces: [u16] = [' ', 0xA0, 0x1680, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
 
 positional fn is_space(c: u16) -> bool {
-  return (c >= 0x2000 and c <= 0x200A) or any(for it in spaces { it == c })
+  return (c >= en_quad and c <= hair_space) or any(for it in spaces { it == c })
 }
+
+// DELETE, where the second run of control characters begins, the first character behind it, and the surrogates.
+const delete: u16 = 0x7F
+const past_controls: u16 = 0xA0
+const first_surrogate: u16 = u16(Utf16.firsts)
+const past_surrogates: u16 = u16(Utf16.seconds_end)
 
 // Whether [of] can stand in the resources: 1 to 128 characters, no control character, none past 65,535, and no white
 // space at an end.
 positional fn is_plain(of: [u8]) -> bool {
   let units = Utf16.from_utf8(text = of, to = stack([u16; longest])) else { return false }
   let n = length(units)
-  return n != 0
-      and all(for c in units { c >= 0x20 and (c < 0x7F or c >= 0xA0) and (c < 0xD800 or c >= 0xE000) })
-      and not is_space(units[0])
-      and not is_space(units[n - 1])
+  return n != 0 and all(for c in units {
+        c >= ' ' and (c < delete or c >= past_controls) and (c < first_surrogate or c >= past_surrogates)
+      }) and not is_space(units[0]) and not is_space(units[n - 1])
 }
 
 /// Returns the four numbers of a version in 16 bits each, the first highest, or `none` if [of] is not written as one.
@@ -53,7 +62,7 @@ export fn numbers(of: [u8]) -> u64? {
     var part = parts.rest
     if i < 3 { part = parts.read_until('.') else { return none } }
     let number = Texts.parse_u64(text = part) else { return none }
-    if number > 65535 { return none }
+    if number > greatest(u16) { return none }
     all = wrap((all << 16) | number)
   }
   return all
@@ -77,7 +86,7 @@ fn version_text(numbers: u64, to: &[u8; longest_version]) -> [u8] {
   let w = stack(Texts.Writer(to = to))
   for i in 0..4 {
     if i != 0 { w.write(".") }
-    w.write_number((numbers >> (48 - 16 * i)) & 65535)
+    w.write_number((numbers >> (48 - 16 * i)) & greatest(u16))
   }
   return w.shortened()
 }
@@ -150,16 +159,22 @@ example { stem("a.b.c") == "a.b" and stem("ab") == "ab" }
 
 const fixed_bytes: u32 = 52
 
+// What stands in those bytes (VS_FIXEDFILEINFO): VS_FFI_SIGNATURE with VS_FFI_STRUCVERSION above it,
+// VS_FFI_FILEFLAGSMASK, and VFT_APP with VOS_NT_WINDOWS32 below it.
+const signature_and_form: u64 = 0x00010000FEEF04BD
+const flags_that_count: u64 = 0x3F
+const system_and_type: u64 = 0x0000000100040004
+
 fn put_version(t: &Executables.Tape, who: &Identity) {
   let version = numbers(of = who.version) else 0
   put_block(t = &t, key = "VS_VERSION_INFO", holds = fixed_bytes, texts = false, value = () {
-    t.put_low(0x00010000FEEF04BD, 8)     // Its signature, and the version of its form
+    t.put_low(signature_and_form, 8)
     for _ in 0..2 {                      // For the file and for the product
       t.put_low(version >> 32, 4)
       t.put_low(version & greatest(u32), 4)
     }
-    t.put_low(0x3F, 8)                   // Which flags count, all of them, and which are set, none
-    t.put_low(0x0000000100040004, 8)     // VOS_NT_WINDOWS32 and VFT_APP
+    t.put_low(flags_that_count, 8)       // and which are set, none
+    t.put_low(system_and_type, 8)
     t.skip(12)                           // No subtype and no date
     put_block(t = &t, key = "StringFileInfo", holds = 0, texts = true, value = () {
       // The language and the code page.
@@ -241,11 +256,13 @@ fn put_manifest(t: &Executables.Tape, who: &Identity) {
 
 // Resources lie in a tree of three steps: what kind, which one, and in what language. A step is a directory of 16 bytes,
 // here with only how many entries it has, by number, in its last two; an entry is a number and where that leads. The
-// kinds are RT_VERSION (16) and RT_MANIFEST (24), in this order, because Windows searches by halves.
+// kinds are RT_VERSION and RT_MANIFEST, in this order, because Windows searches by halves.
 const further: u32 = 0x80000000
+const rt_version: u32 = 16
+const rt_manifest: u32 = 24
 const tree: [u32; 32] = [
-  0, 0, 0, 2 << 16, 16, further | 32, 24, further | 80, 0, 0, 0, 1 << 16, 1, further | 56, 0, 0, 0, 1 << 16, english,
-  version_entry, 0, 0, 0, 1 << 16, 1, further | 104, 0, 0, 0, 1 << 16, english, manifest_entry
+  0, 0, 0, 2 << 16, rt_version, further | 32, rt_manifest, further | 80, 0, 0, 0, 1 << 16, 1, further | 56, 0, 0, 0,
+  1 << 16, english, version_entry, 0, 0, 0, 1 << 16, 1, further | 104, 0, 0, 0, 1 << 16, english, manifest_entry
 ]
 // Behind the tree each resource says where it lies in memory and how long it is, in 16 bytes.
 const version_entry: u32 = 128
@@ -276,7 +293,16 @@ positional fn say_place(t: &Executables.Tape, entry: u32, from: u64 in 0..=Execu
 // ---- Who a program says it is
 
 // Where the texts of the version begin in the section: behind the blocks around them, which have fixed keys.
-const first_text: u64 = contents + 40 + fixed_bytes + 36 + 24
+const first_text: u64 = contents + version_head + fixed_bytes + strings_head + table_head
+
+// The bytes in front of what the blocks VS_VERSION_INFO, StringFileInfo and the table of a language hold: their
+// lengths, their kind and their key.
+const version_head: u64 = 40
+const strings_head: u64 = 36
+const table_head: u64 = 24
+
+// Where the file version begins in the section: behind the signature and the form.
+const file_version: u64 = contents + version_head + 8
 
 // Returns the text of the next block, which ends with it and two zero bytes, in room from [from].
 positional fn next_text(blocks: &Texts.Cursor, from: &Memory.Source) -> [u8]? {
@@ -305,8 +331,8 @@ example {
 /// there is none. What it reads may still be the work of another program: whoever wants to know makes it again with
 /// [write] and compares.
 export fn read(section: [u8], who: &Identity, from: &Memory.Source) -> bool {
-  let high = load(u32, section[contents + 48..]) else { return false }
-  let low = load(u32, section[contents + 52..]) else { return false }
+  let high = load(u32, section[file_version..]) else { return false }
+  let low = load(u32, section[file_version + 4..]) else { return false }
   let version = room([u8; longest_version], &from) else { return false }
   who.version = version_text(numbers = (u64(high) << 32) | low, to = version)
   let blocks = stack(Texts.Cursor)

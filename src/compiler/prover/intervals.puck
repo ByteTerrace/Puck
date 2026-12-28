@@ -134,9 +134,12 @@ export positional fn quotients(
   return if all.is_empty() then all else Bounds.Range(low = all.low, high = all.high)
 }
 
+// The greatest exponent for which the range of the power is said.
+const most_exponent = 200
+
 // Of a number of [range] two to the power of it.
 export positional fn powers(range: Bounds.Range) -> Bounds.Range {
-  if range.low.near() < 0 or range.high.near() > 200 { return Bounds.Range() }
+  if range.low.near() < 0 or range.high.near() > most_exponent { return Bounds.Range() }
   return Bounds.Range(
     low = Edges.power(clamp(range.low.near(), 0, 255)),
     high = Edges.power(clamp(range.high.near(), 0, 255)),

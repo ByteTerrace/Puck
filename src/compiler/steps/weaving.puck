@@ -148,7 +148,7 @@ export struct Loom {
   brought: &[Spans.Span]
   indexed: &[bool]          // Of each loop whether somebody asks how often it has turned.
   last_read: &[u32]         // Of each value the last step that reads it.
-  needed: &[bool]           // What [rewrites] is after, for as long as that runs.
+  needed: &[bool]           // What `rewrites` is after, for as long as that runs.
   exits: Lists.List(Exit)
   tails: Lists.List(Tail)
   joins: Lists.List(Join)
@@ -166,7 +166,7 @@ export struct Loom {
   secrets: Secrecies.Secrecies     /// Which values of the function are secrets. Whoever begins has had it worked out.
   addressed: [bool]         /// Of each function of the module whether somebody takes its address.
   veiled: u64               /// Which of the values that blocks change are secrets. Whoever begins sets it.
-  changed_veiled: u64       // The same of the call that [hands_over] last looked at.
+  changed_veiled: u64       // The same of the call that `hands_over` last looked at.
   is_bare: bool             /// Whether nobody who calls the function is asked for what its head says.
   taken: [Pir.Type]
   threads_: [Pir.Type]
@@ -560,7 +560,16 @@ export positional fn hands(w: &Loom, v: u32, as_: u32, to: &Lists.List(u32)) {
   var atom = w.l.body.value(as_).first
   while atom != nowhere bound greatest(u32) {
     let one = w.l.body.value(atom)
-    if is_marked(&w, atom) { hands_atom(&w, w.l.atom(v, one.nth), atom, &to) }
+    if is_marked(&w, atom) {
+      let there = w.l.atom(v, one.nth)
+      let maker = w.l.body.maker(v)
+      // A place, or a number of 256 bits, that only another variant would hold is a zero as for any other atom.
+      if there == nowhere and maker.op == .variant and one.nth == 0 {
+        w.l.c.room.push(&to, w.l.tag_of(maker, w.l.class(atom)))
+      } else {
+        hands_atom(&w, there, atom, &to)
+      }
+    }
     atom = one.next
   }
 }
@@ -686,6 +695,8 @@ export positional fn binds_all(w: &Loom, which: Spans.Span, values: [u32]) -> u3
 export positional fn says(w: &Loom, v: u32) {
   let x = w.l.now[v] else nowhere
   if x == nowhere or w.l.type_at(v) != 0 or w.l.words_in(v) != 0 { return }
+  // Of an enum with a payload the prover knows which variant it is, and its one word holds the payload too.
+  if w.l.plain(w.l.body.value(v).type).kind == .none { return }
   let type = w.l.c.type(x)
   if not type.kind.is_integer() or type.lanes > 1 or type.kind.bytes() > 16 { return }
   let range = w.l.range(v)

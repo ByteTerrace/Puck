@@ -4,19 +4,20 @@
 module AgyEvents
 import Arenas
 import Json
+import JsonRpc
 import Readings
 import Supplies
 import Texts
 
 /// Reads the line [v] into [to], with memory from [more] for what stays and from [spare] for the rest.
 export positional fn fold(to: &Readings.Reading, v: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
-  let method = Readings.text(v.member("method"), &spare)
-  if method == "" {
-    fold_answer(&to, v, &more, &spare)
+  let m = JsonRpc.of(&spare, v, .standard)
+  if m.method == "" {
+    fold_answer(&to, m, &more, &spare)
     return
   }
-  if method != "session/update" { return }
-  let own = v.member("params")
+  if m.method != "session/update" { return }
+  let own = m.params
   let session = Readings.text(own.member("sessionId"), &spare)
   // A session that is resumed is only named here.
   if to.session.count == 0 { Readings.set(&to.session, session, &more) }
@@ -60,13 +61,13 @@ export positional fn option_of(options: Json.Value, name: [u8], spare: &Supplies
   return Json.Value()
 }
 
-positional fn fold_answer(to: &Readings.Reading, v: Json.Value, more: &Supplies.Supply, spare: &Supplies.Supply) {
-  let error = v.member("error")
+positional fn fold_answer(to: &Readings.Reading, m: JsonRpc.Message, more: &Supplies.Supply, spare: &Supplies.Supply) {
+  let error = m.error
   if error.kind() == .object {
     to.fail(Readings.text(error.member("message"), &spare), &more, &spare)
     return
   }
-  let own = v.member("result")
+  let own = m.result
   if to.session.count == 0 { Readings.set(&to.session, Readings.text(own.member("sessionId"), &spare), &more) }
   take_model(&to, own.member("configOptions"), &more, &spare)
   let reason = Readings.text(own.member("stopReason"), &spare)

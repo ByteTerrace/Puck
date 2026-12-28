@@ -37,6 +37,10 @@ const count_at: u32 = 20
 // Rule 1 is that of a state, and 2 that of a block for the graphics card.
 const state_rule: u32 = 1
 const gpu_rule: u32 = 2
+// The bit of a term of a fact that says that its number has a sign.
+const signed_term: u32 = 1 << 8
+// The bytes more than its draft that a descriptor is first given.
+const spare_bytes = 1024
 // Set in the length of a run that stands more than once.
 const often: u32 = 1 << 31
 
@@ -165,7 +169,7 @@ positional fn carry(s: &Work, count: u64) -> [u8] {
   return bytes
 }
 
-positional fn carry_half(s: &Work) -> u32 in 0..=65535 { return load(u16, s.carry(2)) else 0 }
+positional fn carry_half(s: &Work) -> u32 in 0..=greatest(u16) { return load(u16, s.carry(2)) else 0 }
 positional fn carry_word(s: &Work) -> u32 { return load(u32, s.carry(4)) else 0 }
 positional fn carry_string(s: &Work) -> [u8] { return s.carry(s.carry_half()) }
 
@@ -376,7 +380,7 @@ positional fn carry_facts(s: &Work, one: Known) {
       let what = s.carry_word()
       let times = load(i64, s.carry(8)) else 0
       let kind = what >> 16
-      let sign: u32 = if Measures.is_signed(kind = kind) then 1 << 8 else 0
+      let sign: u32 = if Measures.is_signed(kind = kind) then signed_term else 0
       if what & 0xffff != Measures.width(kind = kind) | sign
           or not has_range(kind)
           or times == 0
@@ -610,7 +614,7 @@ positional fn furnish(desk: &Room, count: u32, bytes: u64, from: &Memory.Source)
 export positional fn state(to: &Written, count: u32, draft: [u8], image: [u8], from: &Memory.Source) {
   let bytes = length(draft)
   // Most images are short in runs. Of a longer one [write] says how much it takes.
-  var most = bytes + 1024
+  var most = bytes + spare_bytes
   for _ in 0..2 {
     to = Written(fault = .room)
     let desk = stack(Room)

@@ -19,7 +19,7 @@ example {
 
 // Reads the coordinate whose [digits] digits to the base [base] stand lowest in [key]. The highest says that it is not
 // negative.
-positional fn axis_of(key: u64, base: u32 in 4..=8, digits: u32 in 21..=32) -> i32 {
+positional fn axis_of(key: u64, base: u32 in 4..=8, digits: u32 in axis_bits..=bits(u32)) -> i32 {
   var rest = key
   var number: i64 = 0
   for i in 0..digits {

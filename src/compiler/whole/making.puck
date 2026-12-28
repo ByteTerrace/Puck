@@ -72,6 +72,10 @@ export struct Order {
   /// The threads, none for one after the other. The lowering goes as deep as the constructs of a function, so they have
   /// the stacks of `Commands.deep_crew`, and without threads the caller's own has to be as deep.
   crew: Crews.Crew = Crews.Crew()
+  /// Whether the `workload` blocks of all asked modules have code, for who times them ([Measuring]).
+  workloads: bool = false
+  also: [u8] = ""                /// Another function that gets code, as `Module.name`.
+  tells: bool = false            /// Whether the steps say where they come from ([Edited.place_of]).
 }
 
 export struct Making {
@@ -93,6 +97,7 @@ export struct Making {
   /// is told.
   unproved: Lists.List([u8])
   recalled: [u8] = ""              // [reveals] of a program that the cache gave back.
+  linked: Pir.Module               /// The steps of the program of [program], with what the linker needs beside.
   begun: bool
   pressed: bool
   again: Edited.Code               // What [through_web] works in, which holds steps until [close].
@@ -150,7 +155,7 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   h.program.cache = view_from_pointer(&[BuildCaches.Cache], address(h.cache), 1)
   if Targets.is_above(order.target) { Sourcing.needs(&p, Guarding.asker) }
   if order.shaders { Sourcing.needs(&p, shader_math) }
-  if not Sourcing.read(&p, order.examples, order.crew, &by) { return false }
+  if not Sourcing.read(&p, order.examples or order.workloads, order.crew, &by) { return false }
   if p.wrong > 0 and not order.keeps_on { return false }
   let root = root_of(&h, order) else {
     // Where every module has something wrong, that is told.
@@ -161,7 +166,11 @@ positional fn prepare(h: &Making, order: Order, asked: &Asked, told: &Texts.Writ
   if not h.versions.begin(types, p.shown.used(), root, &by) { return refuse(&h, no_memory) }
   h.begun = true
   h.versions.crew = order.crew
+  h.versions.tells = order.tells
   asks(&h, order, &asked)
+  if let dot = first_position(for c in order.also where c == '.') {
+    let _ = asks_of(&h, order.also[0..dot], order.also[dot + 1..])
+  }
   if Targets.is_above(order.target) and (asked.older == 0 or asked.newer == 0) {
     return refuse(&h, "ISA 2 requires CPU checks from `src/std/cpu.puck`. Include that file")
   }
@@ -379,7 +388,7 @@ export positional fn program(h: &Making, order: Order, image: &Binaries.Image) -
   // Whoever tells of a failed block draws its inputs again by the code of the versions, so that stays as it is.
   Edited.own_rows(&h.versions.o.room, &h.steps)
   if not by_block(&h, begins(order), &by, &told) { return said(&h, "", &told) }
-  let m = stack(Pir.Module)
+  let m = &h.linked
   if h.press.link_up(&h.steps, &h.program, &origins, &h.versions, begins(order), &h.cache, &by, &told, &m, &image) {
     return true
   }
@@ -396,6 +405,23 @@ export positional fn polish(h: &Making, names: [[u8]], crew: Crews.Crew) -> bool
   // Whoever tells of a failed block asks the versions for its code, so they keep theirs.
   let how = Polishing.Order(roots = roots.used(), crew = crew)
   if not Polishing.run(&h.steps, &h.versions.o.room, &system(&h)[0], how, &did) { return refuse(&h, no_memory) }
+  return verified(&h, &told)
+}
+
+/// Puts the functions of the [text] behind the steps of [steps], and has [program] make code for those of the names
+/// [roots] beside what its first one reaches.
+export positional fn append(h: &Making, text: [u8], roots: [[u8]]) -> bool {
+  let told = stack(Texts.Writer(to = room_for_telling(&h)))
+  let behind = stack(Pir.Module)
+  let room = &h.room
+  if not PirText.read(source = text, to = &behind, told = &told, from = &room.from) {
+    return said(&h, "puckc bug reading generated steps. Report with the smallest failing program. ", &told)
+  }
+  h.versions.o.m = h.steps
+  Merging.module(&h.versions.o, &behind)
+  if room.short or h.versions.o.room.short { return refuse(&h, no_memory) }
+  h.steps = h.versions.o.m
+  h.press.roots = roots
   return verified(&h, &told)
 }
 
@@ -559,14 +585,14 @@ positional fn asks(h: &Making, order: Order, asked: &Asked) {
     asked.older = asks_of(&h, Guarding.asker, Guarding.baseline)
     asked.newer = asks_of(&h, Guarding.asker, Guarding.upper)
   }
-  if order.examples {
+  if order.examples or order.workloads {
     for k in 0..p.units.count {
       let unit = p.units.get(k) else { break }
       if not unit.is_asked or not Sourcing.is_sound(&p, k) { continue }
       let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
       for test in m.tests.used() {
         // Each has a function of [Trying] around it, which calls its own.
-        if test.sort != .workload { let _ = h.versions.asked(k, test.function, 0) }
+        if (test.sort == .workload) == order.workloads { let _ = h.versions.asked(k, test.function, 0) }
       }
     }
     return
@@ -621,7 +647,15 @@ positional fn asks_of(h: &Making, module: [u8], name: [u8]) -> u32 {
     let m = &(p.shown.get(k) else Modules.Shown(name = 0)).module[0] else { continue }
     for n in 0..m.functions.count {
       let f = m.functions.get(n) else { break }
-      if types.run(f.name) == name and f.marks & .imported == .none { return h.versions.asked(k, n, 0) }
+      if types.run(f.name) != name or f.marks & .imported != .none { continue }
+      // One for listed types has code for each of these and none of its own.
+      var own = f.first
+      while own != nowhere bound greatest(u32) {
+        let _ = h.versions.asked(k, own, 0)
+        own = (m.functions.get(own) else Modules.Function()).next
+      }
+      if f.opens != 0 or f.first != nowhere { return 0 }
+      return h.versions.asked(k, n, 0)
     }
   }
   return 0

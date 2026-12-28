@@ -41,7 +41,8 @@ const surrogate_top = surrogates >> surrogate_bits
 // bytes are the scalar (RFC 3629, section 3).
 const lead_of_two = 0xC0
 const lead_of_three = 0xE0
-const lead_of_four = 0xF0
+/// The first byte of a character of four bytes is this one or greater.
+export const lead_of_four = 0xF0
 const tail = 0x80
 const tail_bits = 6
 const in_tail = (1 << tail_bits) - 1
@@ -67,6 +68,9 @@ const greatest_lead = lead_of_four | ((scalar_end - 1) >> (3 * tail_bits))
 // How long a text is in which a test looks for one byte: two words of 32 bytes and two of 8 bytes.
 const tried = 2 * size(u64x4) + 2 * size(u64)
 
+// Fewer bytes than this are looked at one by one.
+const one_by_one = 4
+
 // The high bit of each byte in a word, which ASCII has not.
 const high: u64 = greatest(u64) / greatest(u8) * from_two
 
@@ -91,7 +95,7 @@ fn past_blocks(bytes: [u8], from: u64) -> u64 {
 export fn past_ascii(bytes: [u8], from: u32) -> u32 {
   let n = length(bytes)
   var at: u64 = min(from, n)
-  if n - at < 4 { return u32(first(for i in at..n where bytes[i] >= from_two) else n) }
+  if n - at < one_by_one { return u32(first(for i in at..n where bytes[i] >= from_two) else n) }
   while at + size(u64x4) <= n bound greatest(u32) {
     let four = load(u64x4, bytes[at..at + size(u64x4)]) & u64x4(high)
     if four.x | four.y | four.z | four.w != 0 { break }

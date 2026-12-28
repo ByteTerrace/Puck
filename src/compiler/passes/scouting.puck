@@ -82,6 +82,8 @@ export struct Touch { param: u32 = 0 at: i64 = 0 bytes: u32 = 0 }
 
 /// Of how many parameters it is noted whether they are kept. The others are.
 export const most_noted: u32 = 64
+// Every number below this is taken for a number that is known.
+const most_known = 1 << 40
 
 /// Whether the function [one] may keep its parameter [nth].
 export positional fn is_kept(one: Callee, nth: u64) -> bool {
@@ -105,18 +107,14 @@ export struct Scout {
 }
 
 /// The bytes that a value of [type] takes in memory.
-export positional fn bytes_of(type: Pir.Type) -> u32 in 0..=8160 { return type.kind.bytes() * max(u32(type.lanes), 1) }
+export positional fn bytes_of(type: Pir.Type) -> u32 in 0..=32 * 255 {
+  return type.kind.bytes() * max(u32(type.lanes), 1)
+}
 
-/// Looks through [b], which calls some of the functions [known], by their symbols.
-/// Without [splits] no buffer is taken apart: who asks only what a function does to the memory of others needs no
-/// [Scout.cells], and none of the lists that they are found by.
-export positional fn scout(
-  s: &Scout,
-  room: &Supplies.Supply,
-  b: &Pir.Body,
-  known: [Callee],
-  splits: bool,
-) {
+/// Looks through [b], which calls some of the functions [known], by their symbols. Without [splits] no buffer is taken
+/// apart: who asks only what a function does to the memory of others needs no [Scout.cells], and none of the lists that
+/// they are found by.
+export positional fn scout(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, known: [Callee], splits: bool) {
   s.splits = splits
   s.reads = false
   s.goes_beyond = false
@@ -141,7 +139,7 @@ positional fn number_of(b: &Pir.Body, v: u32) -> i64? {
   let step = b.steps[value.step] else { return none }
   if step.op != .constant or value.type.lanes != 1 or not value.type.kind.is_integer() { return none }
   let bits = b.numbers[step.extra.at] else { return none }
-  return if bits < 1 << 40 then i64(bits) else none
+  return if bits < most_known then i64(bits) else none
 }
 
 // Has the buffer that [v] leads to, if one does, be known to more than loads and stores.
@@ -209,7 +207,10 @@ positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, kn
     return
   }
   for v in reads { escapes(&s, &b, v) }
-  let is_write = op == .store_lanes or op.within(.keep_stores, .exchange_if) or op == .call_pointer or op == .split
+  let is_write = op == .store_lanes
+      or op.within(.keep_stores, .exchange_if)
+      or op == .call_pointer
+      or op == .split
       or op == .pause
   if is_write { room.push(&s.writes, Write(step = at)) }
   if is_write or op == .load_lanes or op == .processor or op == .enabled_state or op == .reveal { s.goes_beyond = true }
@@ -223,14 +224,7 @@ positional fn is_table(b: &Pir.Body, v: u32, known: [Callee]) -> bool {
 }
 
 // Notes what a call of [one] with [reads] writes and which of these it may keep.
-positional fn called(
-  s: &Scout,
-  room: &Supplies.Supply,
-  b: &Pir.Body,
-  at: u32,
-  reads: [u32],
-  one: Callee,
-) {
+positional fn called(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, reads: [u32], one: Callee) {
   for k in 0..length(reads) {
     if is_kept(one, k) {
       escapes(&s, &b, reads[k])
@@ -254,7 +248,10 @@ positional fn called(
     let v = reads[touch.param] else { continue }
     let from = s.origins[v] else { continue }
     let place: i64 = wrap(from.at + touch.at)
-    room.push(&s.writes, Write(step = at, base = from.base, at = place, bytes = if from.is_fixed then touch.bytes else 0))
+    room.push(
+      &s.writes,
+      Write(step = at, base = from.base, at = place, bytes = if from.is_fixed then touch.bytes else 0),
+    )
   }
 }
 
@@ -279,12 +276,9 @@ positional fn touches(s: &Scout, room: &Supplies.Supply, address: u32, step: Pir
 // Finds the cells of the buffers that are taken apart.
 positional fn parts(s: &Scout, room: &Supplies.Supply) {
   let all: &[Access] = room.copy(s.accesses.used())
-  room.sort(
-    items = all,
-    less = (a, b) {
-      if a.buffer != b.buffer then a.buffer < b.buffer else if a.at != b.at then a.at < b.at else a.step < b.step
-    },
-  )
+  room.sort(items = all, less = (a, b) {
+    if a.buffer != b.buffer then a.buffer < b.buffer else if a.at != b.at then a.at < b.at else a.step < b.step
+  })
   // Where two that differ have a byte in common the buffer stays whole.
   var last = Access(buffer = nowhere)
   var end: i64 = 0
@@ -323,7 +317,9 @@ export positional fn shares(room: &Supplies.Supply, b: &Pir.Body, known: [Callee
   }
   // Of the last step of each side of a branch the branch, and one more.
   let owners: &[u32] = room.zeros(length(b.steps))
-  for one in b.regions { if one.owner != nowhere and one.end > 0 { Pools.note(&owners, one.end - 1, wrap(one.owner + 1)) } }
+  for one in b.regions {
+    if one.owner != nowhere and one.end > 0 { Pools.note(&owners, one.end - 1, wrap(one.owner + 1)) }
+  }
   for at in 0..length(b.steps) {
     let step = b.steps[at] else { break }
     if step.op == .constant { continue }
@@ -375,11 +371,17 @@ positional fn hangs(b: &Pir.Body, step: Pir.Step, on: [u64], known: [Callee]) ->
 /// Whether what a step gives follows from its operands alone. A load is none, though one of a table is as good, and
 /// neither is a call.
 export positional fn is_number(op: Pir.Op) -> bool {
-  return not op.within(.load, .exchange_if) and not op.within(.call, .split) and op != .stack and op != .pause
-      and op != .discard and op != .processor and op != .enabled_state and op != .reveal
+  return not op.within(.load, .exchange_if)
+      and not op.within(.call, .split)
+      and op != .stack
+      and op != .pause
+      and op != .discard
+      and op != .processor
+      and op != .enabled_state
+      and op != .reveal
 }
 
-// Whether the address [v] was made of that of a table.
+// Whether the address [v0] was made of that of a table.
 positional fn is_in_table(b: &Pir.Body, v0: u32, known: [Callee]) -> bool {
   var v = v0
   for _ in 0..8 {

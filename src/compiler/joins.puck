@@ -86,7 +86,11 @@ positional fn holds_numbers(c: Operations.Code) -> bool {
       or c == .load
 }
 
-positional fn is_short(number: u64) -> bool { return wrap(number + 0x80000000) <= u64(greatest(u32)) }
+// The bit of the sign of 4 bytes, and how far from zero an offset can be so that a sum of two still fits them.
+const sign_32 = 0x80000000
+const offset_reach = 0x40000000
+
+positional fn is_short(number: u64) -> bool { return wrap(number + sign_32) <= u64(greatest(u32)) }
 
 // Has what reads a copy read what that is a copy of, and what reads a value that is always one number take the number.
 // Values that several copies fill stay, but for those of one number.
@@ -113,7 +117,7 @@ positional fn copies(r: &Revisions.Revision) {
     for u in r.uses(o) {
       if not Operations.is_memory(u) { continue }
       parts = parts | (1u64 << (Operations.base(u) & 63))
-      if Operations.index(u) != 255 { parts = parts | (1u64 << (Operations.index(u) & 63)) }
+      if Operations.index(u) != Operations.no_index { parts = parts | (1u64 << (Operations.index(u) & 63)) }
     }
     for k in 0..o.uses {
       let u = r.use(o, k)
@@ -159,11 +163,16 @@ positional fn index_away(r: &Revisions.Revision, o: Operations.Operation, k: u32
       if Operations.index(u) != k { continue }
       let more: i64 = wrap(wrap(i64(number)) * Operations.scale(u))
       let past = wrap(more + Operations.past(u))
-      if more != clamp(more, -0x40000000, 0x40000000) or past != clamp(past, -0x40000000, 0x40000000) { return false }
+      if more != clamp(more, -offset_reach, offset_reach) or past != clamp(past, -offset_reach, offset_reach) {
+        return false
+      }
       if turn == 0 { continue }
       let near: u32 = wrap(u32(past))
       let own = &r.operands.used()[begin + j] else { return false }
-      own.number = (own.number & (255 << 40)) | (255 << 48) | (1 << 32) | near
+      own.number = (own.number & (255 << Operations.base_at))
+          | (Operations.no_index << Operations.index_at)
+          | (1 << Operations.scale_at)
+          | near
     }
   }
   return true
@@ -177,11 +186,15 @@ positional fn base_away(r: &Revisions.Revision, i: u32) {
     let u = r.use(o, j)
     if u.value != Operations.memory { continue }
     let index = Operations.index(u)
-    if index == 255 or not Revisions.is(r.use(o, Operations.base(u)), 0) or r.use(o, index).value < 0 { continue }
+    if index == Operations.no_index or not Revisions.is(r.use(o, Operations.base(u)), 0) or r.use(o, index).value < 0 {
+      continue
+    }
     let scale = Operations.scale(u)
     if scale == 1 {
       if let own = &r.operands.used()[u64(o.first) + o.defines + j] {
-        own.number = (own.number & greatest_past) | (u64(index) << 40) | (255 << 48)
+        own.number = (own.number & greatest_past)
+            | (u64(index) << Operations.base_at)
+            | (Operations.no_index << Operations.index_at)
       }
     } else if o.code == .address and Operations.past(u) == 0 {
       var made = r.with(o, [r.use(o, index), Revisions.number(tzcnt(scale))])
@@ -661,7 +674,7 @@ positional fn is_updated(r: &Revisions.Revision, i: u32) -> bool {
 }
 
 // The offset of an address and its scale.
-const greatest_past: u64 = (1 << 40) - 1
+const greatest_past: u64 = (1 << Operations.base_at) - 1
 
 // ---- single bits
 
@@ -1317,7 +1330,10 @@ positional fn sum(r: &Revisions.Revision, i: u32) {
   }
   for at in gone { if at != Machine.nothing { r.drop(at) } }
   let past: u32 = wrap(u32(found.past))
-  let near = Operations.Operand(value = Operations.memory, number = (2 << 48) | (1 << 40) | (found.scale << 32) | past)
+  let near = Operations.Operand(
+    value = Operations.memory,
+    number = (2 << Operations.index_at) | (1 << Operations.base_at) | (found.scale << Operations.scale_at) | past,
+  )
   var made = r.with(o, [near, found.of, found.index])
   made.code = .address
   r.set(i, made)
@@ -1598,7 +1614,7 @@ positional fn take(r: &Revisions.Revision, i: u32, slot: u32, swap: bool) {
   let load = r.at(at)
   let from = r.use(load, 0)
   let base = u64(o.uses)
-  let index: u64 = if Operations.index(from) == 255 then 255 else base + 1
+  let index: u64 = if Operations.index(from) == Operations.no_index then Operations.no_index else base + 1
   var made = o
   made.first = r.operands.count
   made.uses = sat(u32(i64(o.uses) + load.uses - 1))
@@ -1608,7 +1624,7 @@ positional fn take(r: &Revisions.Revision, i: u32, slot: u32, swap: bool) {
     r.put(if which != slot then r.use(o, which)
         else Operations.Operand(
           value = from.value,
-          number = (from.number & greatest_past) | (base << 40) | (index << 48),
+          number = (from.number & greatest_past) | (base << Operations.base_at) | (index << Operations.index_at),
         ))
   }
   for k in 1..load.uses { r.put(r.use(load, k)) }

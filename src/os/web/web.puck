@@ -30,6 +30,13 @@ foreign c {
 // The most that is taken of what the player did at once.
 const most_heard: u32 = 32
 
+const names_bytes = 2048                       // of the names of all keys
+const samples_most = 960                       // handed to the page at a time
+const poll_every: u64 = 20000000               // ns
+const ahead_hundredths = 8                     // of a second, which is the 80 ms that the page is to have
+const silent_wait: u64 = 1000000000            // ns, while there is no sound
+const look_every: u64 = 10000000               // ns
+
 // What the thread keeps that has the window.
 struct Block {
   take_events: ptr use_keys: ptr write_at: ptr rumble: ptr
@@ -68,7 +75,7 @@ export fn open(host: Host, window: &[u8; 65536], width: u32, height: u32, title:
 
 // Has the page take the keys that a program with these requests uses.
 positional fn tell_keys(w: &Block, requests: u32) {
-  let names = stack(Texts.Writer(to = stack([u8; 2048])))
+  let names = stack(Texts.Writer(to = stack([u8; names_bytes])))
   WebInput.names(requests = requests, w = &names)
   use_keys(at = w.use_keys, names = address(names.to), count = names.used, requests = requests)
 }
@@ -131,20 +138,20 @@ positional fn follow(w: &Block, requests: &InputRequests.Requests) {
 export fn wait_events(host: Host, window: &[u8; 65536]) {
   let w = &Block(address(window))
   if w.has_more { return }
-  let _ = host.wait(word = address(w.bell), expected = w.rung, timeout = 20000000)
+  let _ = host.wait(word = address(w.bell), expected = w.rung, timeout = poll_every)
 }
 
 // The page owns its title. The node reports failures in the log.
 export fn retitle(host: Host, window: &[u8; 65536], title: [u8]) { }
 
-export fn size(window: [u8; 65536]) -> u32x2 { return Block(address(window)).size }
+export fn client_size(window: [u8; 65536]) -> u32x2 { return Block(address(window)).size }
 
 export fn close(host: Host, window: &[u8; 65536]) { }
 
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool { return false }
 
 // What the sound thread keeps: the functions of the page, the way through the samples, and those on their way.
-struct Speaker { room: ptr play: ptr way: Stages.Way samples: [i16x2; 960] }
+struct Speaker { room: ptr play: ptr way: Stages.Way samples: [i16x2; samples_most] }
 
 export fn play_audio(host: Host, audio: &[u8; 4096], stage: ptr) -> bool {
   let own = &Speaker(address(audio))
@@ -158,14 +165,14 @@ export fn play_audio(host: Host, audio: &[u8; 4096], stage: ptr) -> bool {
   }
   let rung = s.bell
   let hungry = if s.rate == 0 then 0 else sound_room(at = own.room, rate = s.rate)
-  let count = min(hungry, 960)
+  let count = min(hungry, samples_most)
   if count != 0 {
-    // The page is to have 80 ms ([page.js](../../host/web/page.js)).
-    let waits = sat(u64(s.rate) * 8 / 100 - hungry)
+    // [ahead_hundredths] is what [page.js](../../host/web/page.js) goes by too.
+    let waits = sat(u64(s.rate) * ahead_hundredths / 100 - hungry)
     let some = s.take(way = &own.way, to = &own.samples[0..count], hungry = hungry, ahead = waits)
     if some != 0 { play(at = own.play, from = address(own.samples), count = u32(some), rate = s.rate) }
   }
-  let _ = host.wait(word = address(s.bell), expected = rung, timeout = if s.rate == 0 then 1000000000 else 10000000)
+  let _ = host.wait(word = address(s.bell), expected = rung, timeout = if s.rate == 0 then silent_wait else look_every)
   return true
 }
 

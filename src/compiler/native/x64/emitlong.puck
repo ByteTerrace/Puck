@@ -350,11 +350,14 @@ positional fn shift_pair(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   w.put(defs[1] else Lir.Arg(), Seats.rdx)
 }
 
+// The bytes of a buffer from which the widest registers of the processor are asked for.
+const wide_zero_from = 128
+
 // Zeros over a whole buffer of the frame, whose bytes are a multiple of 16. The loop has the one form that both checks
-// of secrets know to leave nothing ([Lastcheck], [Leaks]): the two ends as addresses, 16 zeros, a step, a comparison
+// of secrets know to leave nothing ([Lastcheck], [Revealed]): the two ends as addresses, 16 zeros, a step, a comparison
 // and the jump back.
 positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
-  if bytes >= 128 {
+  if bytes >= wide_zero_from {
     w.differs = true
     if Features.has(w.features, .avx512) {
       zero_wide(&w, m, bytes)
@@ -368,7 +371,7 @@ positional fn zero_buffer(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   // The loop counts in 16s. What an `erase` of a part leaves behind the last of them goes by words.
   let whole = bytes - bytes % 16
   var end = m
-  end.disp = sat(m.disp + sat(i32(min(whole, 1 << 30))))
+  end.disp = sat(m.disp + sat(i32(min(whole, Seats.farthest_disp))))
   let last = w.scratch()
   w.memory(lea, 8, last, end)
   let again = w.n.new_label()
@@ -396,7 +399,7 @@ positional fn zero_wide(w: &Seats.Work, m: Seats.Mem, bytes: u64) {
   w.memory(lea, 8, at, m)
   let whole = bytes - bytes % 64
   var end = m
-  end.disp = sat(m.disp + sat(i32(min(whole, 1 << 30))))
+  end.disp = sat(m.disp + sat(i32(min(whole, Seats.farthest_disp))))
   let last = w.scratch()
   w.memory(lea, 8, last, end)
   let again = w.n.new_label()

@@ -11,7 +11,7 @@ export const height: u32 = 6
 /// The dots of the letter with a code of ASCII. Small letters look like capitals. An open box stands for a letter that
 /// has no glyph, so that it is seen.
 export fn dots(code: u32) -> u32 {
-  let capital = if code >= 97 and code <= 122 then code - 32 else code
+  let capital = if code >= 'a' and code <= 'z' then code - ('a' - 'A') else code
   // The rows from the top, one bit for each dot, the leftmost first.
   return match capital {
     ' ' { 0 }

@@ -107,7 +107,7 @@ export positional fn read(m: &Program.Program, home: [u8], path: [u8], o: &Ours)
   let whole = m.room.joined([home, "/", path])
   let why = stack(SystemErrors.Failure)
   o.path = path
-  o.source = Phrases.read(&m, whole, &why) else {
+  o.source = FileSystem.read_whole(whole, &m.room, &why) else {
     Models.told(&m, ["cannot read `", whole, "`: ", m.reason(&why)])
     return false
   }

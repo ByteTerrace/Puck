@@ -180,9 +180,14 @@ export positional fn fills(
 
 /// What the name or member at [node] writes to, where that is a variable.
 export positional fn target_of(c: &Writing.Writer, node: u32) -> Target depth 128 bound 4096 {
-  if c.s.kind(node) == .Name { return variable(&c, node) }
+  if c.s.kind(node) == .Name {
+    let own = variable(&c, node)
+    if own.is_there { c.s.note(node, own.type) }
+    return own
+  }
   if c.s.kind(node) != .Select { return Target() }
   let base = target_of(&c, c.s.first(node))
+  if base.is_there { c.s.note(c.s.first(node), base.type) }
   return member_of(&c, base, c.s.tree.tokens.text(Settling.last_token(&c, node)))
 }
 

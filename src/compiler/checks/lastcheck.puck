@@ -1046,7 +1046,7 @@ struct Loaded {
   is_own: bool = false
   is_open: bool = false
   copied: Copied = Copied()         // Where from, if an index chose it.
-  parts: u64 = 0xFFFFFFFFFFFFFFFF   // Which of the bytes, if some of them are secret.
+  parts: u64 = greatest(u64)        // Which of the bytes, if some of them are secret.
 }
 
 // Whether what lies behind the address [from] of the frame may be secret. [is_own] says whether that was made from the

@@ -22,6 +22,9 @@ export const longest_period = 100000
 /// The most bytes of a report, from a gamepad or to it.
 export const report_most: u32 = 128
 
+/// How many bytes an address of Bluetooth has.
+export const address_bytes = 6
+
 /// The fingers that a gamepad can tell of: two on its touchpad or the right one of two, and one on the left one.
 export const touches_most: u32 = 3
 
@@ -83,8 +86,8 @@ export positional fn tell(t: &Teller, ring: &Devices.Ring, now: Report, time: u3
     let on = u32(now.buttons) & bit != 0
     if t.put(&ring, .button, u16(nth), if on then 1 else 0, time) { was.buttons = was.buttons ^ Gamepads.Buttons(bit) }
   }
-  was.left = t.told_stick(&ring, 0, was.left, now.left, time)
-  was.right = t.told_stick(&ring, 3, was.right, now.right, time)
+  was.left = t.told_stick(&ring, u16(Devices.Axis.left_x), was.left, now.left, time)
+  was.right = t.told_stick(&ring, u16(Devices.Axis.right_x), was.right, now.right, time)
   was.touch = t.told_touch(&ring, .right_touchpad, 0, was.touch, now.touch, time)
   was.touch_too = t.told_touch(&ring, .right_touchpad, 1, was.touch_too, now.touch_too, time)
   was.touch_left = t.told_touch(&ring, .left_touchpad, 0, was.touch_left, now.touch_left, time)
@@ -105,7 +108,7 @@ positional fn told_touch(
   t: &Teller,
   ring: &Devices.Ring,
   sort: PlayerDevices.Sort,
-  id: u32 in 0..64,
+  id: u32 in 0..PlayerDevices.contact_ids,
   was: Touch,
   now: Touch,
   time: u32,
@@ -240,7 +243,7 @@ export struct Device {
   /// What the device knows of itself, as its driver keeps it.
   numbers: [i32; 24]
   flags: u32 = 0
-  name: [u8; 6]                /// The address by which Bluetooth knows it, or zeros.
+  name: [u8; address_bytes]    /// The address by which Bluetooth knows it, or zeros.
 }
 
 // The time follows a report that comes later by one part in so many of what it is late.

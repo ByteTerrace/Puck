@@ -21,6 +21,9 @@ import Urls
 
 const authorize_path: [u8] = "/oauth2/v2.0/authorize"
 const answer_bytes: u32 = 16 * 1024      // For the address that the page comes back with.
+// The letters of a PKCE challenge of SHA-256 (RFC 7636 §4.2), and the milliseconds of a second.
+const challenge_letters = 43
+const second_ms = 1000
 const frame_ms: u32 = 10000              // A frame that shows something to the visitor never comes back.
 const kept_name: [u8] = "sign-in\0"
 
@@ -55,7 +58,7 @@ positional fn address_of(
   prompt: [u8],
 ) -> [u8] {
   let query = stack(Lists.List(u8))
-  let challenge = stack([u8; 43])
+  let challenge = stack([u8; challenge_letters])
   Pkce.challenge(Secrets.reveal(a.verifier), &challenge)
   let pairs: [[u8]] = stack([
     "client_id",
@@ -150,7 +153,7 @@ export positional fn sign_in(
 ) -> bool {
   let a = stack(Attempt)
   let back: &[u8] = j.room.zeros(answer_bytes)
-  let patience = sat(s.patience * 1000)
+  let patience = sat(s.patience * second_ms)
   // A page that leaves comes back to itself, and a frame would open all of it a second time.
   if not s.by_redirect {
     if not begin(&j, &s, &want, &a) { return false }

@@ -9,7 +9,6 @@ import Os
 import Codes
 import Map
 import Plan
-import Pkm
 import Readers
 import Release
 import Replays
@@ -28,6 +27,25 @@ import Team
 import Terminal
 import Texts
 
+// The table that a node gets is one page, and so is each of what lies behind it: the digest of the next plan, the
+// workers, the retired plans, the gate table and the last log line.
+const page_bytes = 4096
+const next_at = page_bytes
+const workers_at = 2 * page_bytes
+const retired_at = 3 * page_bytes
+const gates_at = 4 * page_bytes
+const last_at = 5 * page_bytes
+const block_bytes = 6 * page_bytes
+
+const maps_code = 1                          // A bit of [HostTables.Head.capabilities].
+const log_line_most = 1024                   // The bytes that are kept of the last log line.
+const short_line = 4096                      // A shorter log line is written with its newline in one call.
+const retired_most = 256                     // Entries of [Run.retired].
+const unmap_tries = 100000                   // How often [unmap] looks for a free one, a millisecond apart.
+const workers_most = 64
+const least_stack = 65536                    // Of a worker's thread.
+const edit_most = 65536                      // The most bytes of the file `edit`.
+
 struct State {
   next: ptr            // 32-byte digest of the plan that run swaps to on return code 1.
   pools: u64           // Bitmask of memory pools already reserved during startup.
@@ -41,12 +59,12 @@ struct Run {
   block: ptr           // Entry instance's state block address.
   code: u32            // Entry block's code entry index.
   swaps: u32           // Incremented on each swap to wake parked workers.
-  workers: ptr         // Array of 64 Worker entries.
+  workers: ptr         // Array of [workers_most] Worker entries.
   count: u32           // Number of worker slots allocated.
   retiring: u32        // Number of retired plans not yet unmapped.
   table: ptr
   epoch: u64           // Incremented on each retired plan for quiescent reclamation.
-  retired: ptr         // Array of 256 Retired entries.
+  retired: ptr         // Array of [retired_most] Retired entries.
 }
 cell run
 
@@ -64,32 +82,31 @@ foreign puck { fn worker(host: ptr, arena: ptr, argument: u64) -> u32 }
 /// to reserve the 24 KiB block or the memory for protected calls, or to protect the table page.
 export fn table(directory: ptr) -> ptr {
   if not prepare_calls() { return null }
-  // Layout: 4 KiB each for table, next plan digest, workers, retired plans, gate table, and last log line.
-  let t = Os.reserve(bytes = 24576)
+  let t = Os.reserve(bytes = block_bytes)
   if t == null { return null }
   let head = &HostTables.Head(t)
   HostTables.digest(out = head.digest)
   head.version = HostTables.version
   head.platform = Os.platform
   head.processor = u32(Release.processor)
-  head.page_bytes = 4096
-  head.capabilities = 1
+  head.page_bytes = page_bytes
+  head.capabilities = maps_code
   head.count = HostTables.count
   let entries = view_from_pointer(&[ptr], t + size(HostTables.Head), HostTables.count)
   for i in 0..HostTables.count {
     entries[i] = entry(call = HostTables.Call(i))
   }
-  if not Os.protect(at = t, bytes = 4096, executable = false) { return null }
+  if not Os.protect(at = t, bytes = page_bytes, executable = false) { return null }
   StorePaths.set_root(at = directory)
   let s = &State(address(state))
-  s.next = t + 4096
+  s.next = t + next_at
   s.sealed = false
-  s.last = t + 20480
+  s.last = t + last_at
   let r = &Run(address(run))
   r.table = t
-  r.workers = t + 8192
-  r.retired = t + 12288
-  Gates.init(table = t + 16384)
+  r.workers = t + workers_at
+  r.retired = t + retired_at
+  Gates.init(table = t + gates_at)
   Os.steady_waits()
   return t
 }
@@ -144,8 +161,8 @@ export fn prepare_calls() -> bool {
 }
 
 /// Opens the code table [name] and the plan that it is of, and reads both into [plan]. Fetches from the channel what is
-/// missing or damaged. On [Pkm.Refusal.none] the files stay open for [map_code].
-export fn open_table(name: [u8; 32], plan: &Plan.Plan) -> Pkm.Refusal {
+/// missing or damaged. On [HostTables.Refusal.none] the files stay open for [map_code].
+export fn open_table(name: [u8; 32], plan: &Plan.Plan) -> HostTables.Refusal {
   let table = stack(Texts.Cursor)
   if ChannelDownloads.open_or_download(name = name, most = ChannelDownloads.object_most, to = &table) != .got {
     return .unverified
@@ -176,14 +193,14 @@ export fn drop_files(plan: &Plan.Plan) {
 }
 
 /// Maps the images of [plan], which [open_table] opened ([Map.map]), and fetches once what is missing or damaged. On
-/// [Pkm.Refusal.none] the mapping has the files of the plan, and else they are closed.
-export fn map_code(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+/// [HostTables.Refusal.none] the mapping has the files of the plan, and else they are closed.
+export fn map_code(plan: &Plan.Plan, out: ptr) -> HostTables.Refusal {
   let refused = map_images(plan = &plan, out = out)
   if refused != .none { drop_files(plan = &plan) }
   return refused
 }
 
-fn map_images(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
+fn map_images(plan: &Plan.Plan, out: ptr) -> HostTables.Refusal {
   let refused = Map.map(plan = &plan, out = out)
   if refused != .unverified { return refused }
   let codes = stack(Readers.Reader)
@@ -205,22 +222,22 @@ fn map_images(plan: &Plan.Plan, out: ptr) -> Pkm.Refusal {
 fn log(bytes: ptr, count: u64) {
   Endpoint.note(view_from_pointer([u8], bytes, min(count, greatest(u32))))
   let last = State(address(state)).last
-  store(u64, last, min(count, 1024))
-  Bytes.copy(to = last + 8, from = bytes, count = min(count, 1024))
-  let short = stack(4096)
-  if count < 4096 {
+  store(u64, last, min(count, log_line_most))
+  Bytes.copy(to = last + 8, from = bytes, count = min(count, log_line_most))
+  let short = stack(short_line)
+  if count < short_line {
     Bytes.copy(to = short, from = bytes, count = count)
     store(u8, short + count, '\n')
     Terminal.write(text = view_from_pointer([u8], short, count + 1), newline = false)
   } else {
-    Terminal.write(text = view_from_pointer([u8], bytes, min(count, 0xFFFFFFFF)), newline = true)
+    Terminal.write(text = view_from_pointer([u8], bytes, min(count, greatest(u32))), newline = true)
   }
 }
 
 /// Returns up to 1,024 bytes of the last logged line. Call only after all node threads have stopped writing.
 export fn last_line() -> [u8] {
   let last = State(address(state)).last
-  return view_from_pointer([u8], last + 8, min(load(u64, last), 1024))
+  return view_from_pointer([u8], last + 8, min(load(u64, last), log_line_most))
 }
 
 fn now_ns() -> u64 { return Os.now_ns() }
@@ -326,9 +343,9 @@ fn unmap(handle: u64) {
   if handle < 2 { return }
   let r = &Run(address(run))
   let epoch = wrap(atomic_add(u64, address(r.epoch), 1) + 1)
-  let list = view_from_pointer(&[Retired], r.retired, 256)
-  for attempt in 0..100000 {
-    for i in 0..256 {
+  let list = view_from_pointer(&[Retired], r.retired, retired_most)
+  for attempt in 0..unmap_tries {
+    for i in 0..retired_most {
       let slot = &list[i]
       if atomic_compare_exchange(u64, at = address(slot.mapping), expected = 0, value = 1) == 0 {
         slot.epoch = epoch
@@ -348,15 +365,15 @@ fn unmap(handle: u64) {
 fn reclaim() {
   let r = &Run(address(run))
   if r.retiring == 0 { return }
-  let list = view_from_pointer(&[Retired], r.retired, 256)
-  for i in 0..256 {
+  let list = view_from_pointer(&[Retired], r.retired, retired_most)
+  for i in 0..retired_most {
     let slot = &list[i]
     let handle = atomic_add(u64, address(slot.mapping), 0)
     if handle < 2 or not all_saw(epoch = slot.epoch) { continue }
     if atomic_compare_exchange(u64, at = address(slot.mapping), expected = handle, value = 1) == handle {
       Map.unmap(mapping = ptr(handle))
       atomic_exchange(u64, address(slot.mapping), 0)
-      atomic_add(u32, address(r.retiring), 0xFFFFFFFF)
+      atomic_add(u32, address(r.retiring), greatest(u32))
     }
   }
 }
@@ -370,9 +387,11 @@ fn all_saw(epoch: u64) -> bool {
 // Whether the worker is starting or running.
 fn is_busy(record: ptr) -> bool { return atomic_add(u32, address(Worker(record).phase), 0) < u32(Phase.parked) }
 
-fn workers() -> u32 in 0..=64 { return min(atomic_add(u32, address(Run(address(run)).count), 0), 64) }
+fn workers() -> u32 in 0..=workers_most {
+  return min(atomic_add(u32, address(Run(address(run)).count), 0), workers_most)
+}
 
-fn worker_at(i: u32 in 0..64) -> ptr { return Run(address(run)).workers + i * size(Worker) }
+fn worker_at(i: u32 in 0..workers_most) -> ptr { return Run(address(run)).workers + i * size(Worker) }
 
 // Returns the calling worker thread's Worker record, or null for the thread executing run().
 fn me() -> ptr {
@@ -428,7 +447,7 @@ fn decommit(at: ptr, bytes: u64) { Os.decommit_pages(at = at, bytes = bytes) }
 // thread id (1..=64) or 0.
 fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
   let n = atomic_add(u32, address(Run(address(run)).count), 1)
-  if n >= 64 { return 0 }
+  if n >= workers_most { return 0 }
   let record = worker_at(i = n)
   let w = &Worker(record)
   w.ordinal = ordinal
@@ -436,7 +455,7 @@ fn thread(ordinal: u32, argument: u64, bytes: u64) -> u32 {
   see(record = record)
   atomic_exchange(u64, address(w.thread), 0)
   enter_phase(record = record, phase = .starting)
-  if not Os.thread(start = address(worker_loop), given = record, stack = max(bytes, 65536)) {
+  if not Os.thread(start = address(worker_loop), given = record, stack = max(bytes, least_stack)) {
     enter_phase(record = record, phase = .ended)
     return 0
   }
@@ -454,7 +473,7 @@ fn worker_loop(record: ptr) -> u32 {
   name.write("export ")
   name.write_number(w.ordinal)
   Os.name_thread(name = name.shortened())
-  for round in 0..4294967295 {
+  for round in 0..greatest(u32) {
     see(record = record)
     let swaps = atomic_add(u32, address(r.swaps), 0)
     let target = Map.export_address(mapping = r.mapping, code = r.code, ordinal = w.ordinal)
@@ -499,7 +518,7 @@ export fn swap_end(mapping: ptr, code: u32, block: ptr) {
   Gates.reset()
   let swaps = address(Run(address(run)).swaps)
   atomic_add(u32, swaps, 1)
-  Os.wake(at = swaps, count = 0xFFFFFFFF)
+  Os.wake(at = swaps, count = greatest(u32))
 }
 
 // wait: blocks while *at == expected, for at most timeout ns. Returns 0 if woken, 1 if *at differed, 2 on timeout.
@@ -584,9 +603,9 @@ fn console() -> ptr { return Endpoint.desk() }
 // edit: opens a view of the file [edit] in the store, in which the composer names the plan that each world is to take.
 // Returns 0 if read, 1 if there is none, or 4 if it is unreadable now or longer than 64 KiB.
 fn edit(view: ptr, length: ptr) -> u32 {
-  let path = StorePaths.path_of(after = "/edit", name = "", out = stack([u8; 1024]))
+  let path = StorePaths.path_of(after = "/edit", name = "", out = stack([u8; Os.path_room]))
   let opened = stack(Texts.Cursor)
-  let result = FileAccess.read_file(path = path, most = 65536, to = &opened)
+  let result = FileAccess.read_file(path = path, most = edit_most, to = &opened)
   return handed(
     result = if result == .wrong then .refused else result,
     file = opened.rest,

@@ -442,7 +442,7 @@ positional fn in_all(c: &Writing.Writer, cycle: u32, found: &Found, of: Shares) 
   // What only chooses a function makes one call for each that it gets, so every other level has no more than the last.
   let chooses = of.counted == 0
       and any(for k in members { at(&c, k).chooses != nowhere })
-  // One call makes at most [each] more, each of those as many again, and so on for each level.
+  // One call makes at most `each` more, each of those as many again, and so on for each level.
   var all: u64 = if each == 1 then levels else 0
   var many: u64 = 1
   var level: u64 = 0

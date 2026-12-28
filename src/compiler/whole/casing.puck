@@ -12,6 +12,7 @@ import CommandLine
 import Commands
 import Examining
 import Excerpts
+import Emulating
 import Expectations
 import Overwriting
 import Files
@@ -19,6 +20,7 @@ import Hosting
 import JsonRooms
 import Lists
 import Making
+import Measuring
 import Os
 import Paths
 import Said
@@ -173,6 +175,10 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
       let _ = Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = crew))
     }
     put_all(&m, &h.program, &to)
+    // A program has all of its modules or none, so one with a mistake has nothing to run.
+    if order.tests and order.tries.arm64 != "" and h.program.wrong == 0 {
+      m.room.push_all(&to.stops, Emulating.wrong(&m, sources, order.tries.arm64, order.tries.passes))
+    }
     if w.homes.count != 0 {
       let _ = Worldmaking.declarations(&w, crew)
       put_all(&m, &w.program, &to)
@@ -182,6 +188,15 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
   Worldmaking.close(&w)
   let edits = stack(Lists.List(Edit))
   put_edits(&m, first.path, h.program.told.used(), &edits)
+  if to.went and order.by == .measure {
+    let again = stack(Making.Making)
+    if not Making.open(&again, &m.system) { return no_memory() }
+    for one in sources { Examining.add(&m, &again, one.path, one.text, one.is_asked) }
+    Measuring.refuses(&m, &again)
+    put_all(&m, &again.program, &to)
+    put_edits(&m, first.path, again.program.told.used(), &edits)
+    Making.close(&again)
+  }
   if to.went and order.by == .compose { compose(&m, sources, order, &to, &edits) }
   to.mended = with(&m, first.text, edits.used(), .placeholder)
   Making.close(&h)

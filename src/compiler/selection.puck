@@ -2333,7 +2333,7 @@ positional fn select_packed(s: &Work, step: Pir.Step) -> bool {
     return true
   }
   if op == .lanes_squeeze {
-    // The bits go into a mask. On the lower target [Packs] has put words in the place of this step.
+    // The bits go into a mask. On the lower target words were put in the place of this step.
     let mask = s.new_broad(Pir.vector(kind = .bool, lanes = max(type.lanes, 8)))
     s.add(
       Operations.Operation(traits = .broad, code = .packed, kind = kind, vector = .mask_constant),
@@ -2870,7 +2870,8 @@ positional fn signed_form(op: Pir.Op, mode: Pir.Mode) -> Operations.Vector? {
   return if op == .add then .add_held_signed else if op == .subtract then .subtract_held_signed else none
 }
 
-// [select_signed] for the lanes [own] of 64 bytes. There [Abreast] has no sum of more than 16 bits held to its ends.
+// [select_signed] for the lanes [own] of 64 bytes. There no loop over vectors has a sum of more than 16 bits held to
+// its ends.
 positional fn select_broad_signed(s: &Work, step: Pir.Step, own: Pir.Type) -> bool {
   let value = result(step)
   let kind = held(own)

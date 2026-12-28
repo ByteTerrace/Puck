@@ -33,6 +33,50 @@ foreign win64 "ntdll.dll" {
   fn NtGetNextThread(process: ptr, thread: ptr, access: u32, attributes: u32, flags: u32, next: ptr) -> i32
 }
 
+// Access rights of a process, a thread and a timer (winnt.h).
+const process_vm_read = 0x10
+const process_query_information = 0x400
+const thread_suspend_resume = 2
+const thread_get_context = 8
+const thread_query_information = 0x40
+const thread_query_limited_information = 0x800
+const thread_access = thread_suspend_resume
+    | thread_get_context
+    | thread_query_information
+    | thread_query_limited_information
+const timer_modify_state = 2
+const synchronize = 0x100000
+const create_waitable_timer_high_resolution = 2
+const still_active = 259
+const mem_commit = 0x1000
+const page_executes = 0xF0                       // The bits of the protections that let code run.
+
+// The CONTEXT of a thread.
+const context_bytes = 1232
+const context_flags_at = 48
+const context_control = 0x100001
+const instruction_pointer_at = 248
+// MEMORY_BASIC_INFORMATION.
+const information_bytes = 48
+const allocation_base_at = 8
+const region_size_at = 24
+const state_at = 32
+const protect_at = 36
+
+// The instruction `syscall`.
+const syscall_first = 0x0F
+const syscall_second = 0x05
+const syscall_bytes = 2
+
+const draw_salt = 0x5A3
+const least_wait = 3000                          // Of the timer of [take], in steps of 100 ns: 0.3 ms.
+const wait_spread = 4095                         // What a draw adds to it at most, in the same steps.
+const timer_patience = 1000                      // Milliseconds that a timer that does not ring is waited for.
+const looks_each_search = 64                     // [take] looks for new threads at every one of so many.
+const file_units = 512                           // The units of UTF-16 of the path of a mapped file, with its NUL.
+const file_bytes = 3 * file_units
+const name_room = 64
+
 /// The most threads of a process that are looked at.
 export const most_threads: u32 = 256
 
@@ -63,12 +107,15 @@ export struct Target {
 /// Opens [t] for the [process] with that number. Returns `false` where the system does not let it.
 export fn open(t: &Target, process: u32) -> bool {
   t.process = process
-  // PROCESS_VM_READ and PROCESS_QUERY_INFORMATION.
-  t.handle = OpenProcess(access = 0x410, inherit = 0, process = process)
+  t.handle = OpenProcess(access = process_vm_read | process_query_information, inherit = 0, process = process)
   if t.handle == null { return false }
-  // CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: `Sleep` ends with a tick of the clock, and takes up to 2 ms for one. With
-  // TIMER_MODIFY_STATE and SYNCHRONIZE.
-  t.timer = CreateWaitableTimerExW(security = null, name = null, flags = 2, access = 0x100002)
+  // Of high resolution: `Sleep` ends with a tick of the clock, and takes up to 2 ms for one.
+  t.timer = CreateWaitableTimerExW(
+    security = null,
+    name = null,
+    flags = create_waitable_timer_high_resolution,
+    access = timer_modify_state | synchronize,
+  )
   Os.steady_waits()
   find_threads(t = &t)
   return true
@@ -96,11 +143,10 @@ export fn refusal(t: &Target) -> [u8] {
 fn find_threads(t: &Target) {
   let next = stack(8)
   var before = null
-  // THREAD_SUSPEND_RESUME, THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION and THREAD_QUERY_LIMITED_INFORMATION.
   while NtGetNextThread(
     process = t.handle,
     thread = before,
-    access = 0x84A,
+    access = thread_access,
     attributes = 0,
     flags = 0,
     next = next,
@@ -113,14 +159,14 @@ fn find_threads(t: &Target) {
   for i in 0..t.count {
     let code = stack(8)
     let is_known = GetExitCodeThread(thread = t.threads[i].handle, code = code) != 0
-    if not is_known or load(u32, code) != 259 { t.threads[i].is_there = false }     // STILL_ACTIVE
+    if not is_known or load(u32, code) != still_active { t.threads[i].is_there = false }
   }
 }
 
 fn note_thread(t: &Target, id: u32) {
   if any(for i in 0..t.count { t.threads[i].id == id }) { return }
   let one = &t.threads[t.count] else { return }
-  one.handle = OpenThread(access = 0x84A, inherit = 0, thread = id)
+  one.handle = OpenThread(access = thread_access, inherit = 0, thread = id)
   if one.handle == null { return }
   one.id = id
   one.is_there = true
@@ -140,21 +186,21 @@ fn cycles_of(thread: ptr) -> u64 {
 export fn take(t: &Target, to: &[Sample; most_threads]) -> u32 in 0..=most_threads {
   // A length that is drawn. Threads that wait for the clock are woken in step with it, and a look that comes in step too
   // would always find them at the same place.
-  t.draw = hash(t.draw, 0x5A3)
+  t.draw = hash(t.draw, draw_salt)
   let due = stack(8)
-  store(i64, due, -3000 - i64(t.draw & 4095))      // Tenths of a microsecond from now: 0.3 to 0.7 ms, to which
-  // Windows adds some 0.4.
+  store(i64, due, -least_wait - i64(t.draw & wait_spread))      // From now: 0.3 to 0.7 ms, to which Windows adds
+  // some 0.4.
   let is_set = t.timer != null
       and SetWaitableTimer(timer = t.timer, due = due, period = 0, routine = null, argument = null, resume = 0) != 0
   if is_set {
-    let _ = WaitForSingleObject(handle = t.timer, milliseconds = 1000)
+    let _ = WaitForSingleObject(handle = t.timer, milliseconds = timer_patience)
   } else {
     Os.sleep_ms(milliseconds = 1)
   }
-  if t.turns & 63 == 0 { find_threads(t = &t) }
+  if t.turns & (looks_each_search - 1) == 0 { find_threads(t = &t) }
   t.turns = wrap(t.turns + 1)
   var found: u32 in 0..=most_threads = 0
-  let context = stack(1232)
+  let context = stack(context_bytes)
   for i in 0..t.count {
     let one = &t.threads[i]
     if not one.is_there { continue }
@@ -162,15 +208,17 @@ export fn take(t: &Target, to: &[Sample; most_threads]) -> u32 in 0..=most_threa
     let cycles = cycles_of(thread = one.handle)
     if cycles == one.cycles { continue }
     one.cycles = cycles
-    if SuspendThread(thread = one.handle) == 0xFFFFFFFF { continue }
-    store(u32, context + 48, 0x100001)        // CONTEXT.ContextFlags: CONTEXT_CONTROL
+    if SuspendThread(thread = one.handle) == greatest(u32) { continue }
+    store(u32, context + context_flags_at, context_control)
     let is_known = GetThreadContext(thread = one.handle, context = context) != 0
     let _ = ResumeThread(thread = one.handle)
     if not is_known { continue }
-    let at = load(u64, context + 248)         // CONTEXT.Rip
+    let at = load(u64, context + instruction_pointer_at)
     // Behind a `syscall` it is in the system, where it works or waits.
     let before = stack([u8; 2])
-    if read(t = &t, at = wrap(at - 2), to = before) and before[0] == 0x0F and before[1] == 0x05 {
+    if read(t = &t, at = wrap(at - syscall_bytes), to = before)
+        and before[0] == syscall_first
+        and before[1] == syscall_second {
       one.in_system = sat(one.in_system + 1)
       continue
     }
@@ -202,23 +250,32 @@ foreign puck { fn visit_code(given: ptr, from: u64, bytes: u64, file: ptr) }
 /// has the code at [place], and the path of the file that it is of, or null for memory that the process wrote itself.
 /// It calls nobody where no code is.
 export fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) {
-  let information = stack(48)                 // MEMORY_BASIC_INFORMATION: its start at 0, that of what was reserved with
-  // it at 8, its size at 24, state at 32 and protection at 36.
-  if VirtualQueryEx(process = t.handle, at = ptr(place), information = information, size = 48) == 0 { return }
+  // It starts with where the range begins, and has there too where what was reserved with it begins.
+  let information = stack(information_bytes)
+  if VirtualQueryEx(process = t.handle, at = ptr(place), information = information, size = information_bytes) == 0 {
+    return
+  }
   // Asked from the middle Windows says how much comes behind, and not where the range begins.
-  var at = load(u64, information + 8)
-  while VirtualQueryEx(process = t.handle, at = ptr(at), information = information, size = 48) != 0 unbounded {
-    let bytes = load(u64, information + 24)
+  var at = load(u64, information + allocation_base_at)
+  while VirtualQueryEx(
+    process = t.handle,
+    at = ptr(at),
+    information = information,
+    size = information_bytes,
+  ) != 0 unbounded {
+    let bytes = load(u64, information + region_size_at)
     if bytes == 0 or place < at { return }
     if place - at >= bytes {
       at = wrap(at + bytes)
       continue
     }
-    if load(u32, information + 32) != 0x1000 or load(u32, information + 36) & 0xF0 == 0 { return }
-    let units = stack([u16; 512])
-    let name = stack([u8; 1536])
-    let count = K32GetMappedFileNameW(process = t.handle, at = ptr(at), name = address(units), size = 511)
-    let text = Utf16.to_utf8(units = units[0..min(count, 511)], to = &name[0..1535]) else ""
+    if load(u32, information + state_at) != mem_commit or load(u32, information + protect_at) & page_executes == 0 {
+      return
+    }
+    let units = stack([u16; file_units])
+    let name = stack([u8; file_bytes])
+    let count = K32GetMappedFileNameW(process = t.handle, at = ptr(at), name = address(units), size = file_units - 1)
+    let text = Utf16.to_utf8(units = units[0..min(count, file_units - 1)], to = &name[0..file_bytes - 1]) else ""
     name[length(text)] = 0 else { return }
     visit_code(at = visit, given = given, from = at, bytes = bytes, file = if text == "" then null else address(name))
     return
@@ -226,16 +283,16 @@ export fn code_at(t: &Target, place: u64, given: ptr, visit: ptr) {
 }
 
 /// The name that the program gave the thread [i] ([Os.name_thread]), or nothing.
-export fn name_of(t: &Target, i: u32 in 0..most_threads, to: &[u8; 64]) -> [u8] {
+export fn name_of(t: &Target, i: u32 in 0..most_threads, to: &[u8; name_room]) -> [u8] {
   let place = stack(8)
   store(ptr, place, null)
   if t.threads[i].handle == null or GetThreadDescription(thread = t.threads[i].handle, name = place) < 0 { return "" }
   let units = load(ptr, place)
   if units == null { return "" }
-  var used: u32 in 0..=64 = 0
-  while used < 64 bound 64 {
+  var used: u32 in 0..=name_room = 0
+  while used < name_room bound name_room {
     let c = load(u16, units + used * 2)
-    if c == 0 or c > 126 { break }
+    if c == 0 or c > '~' { break }
     to[used] = u8(c & 127)
     used += 1
   }

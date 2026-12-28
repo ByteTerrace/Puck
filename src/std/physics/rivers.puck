@@ -314,6 +314,10 @@ fn all_on(p: &Pairs, n: u32 in 0..=most_pairs, takes_soil: bool, lane: &Pasts.La
   for i in 0..n { if marks[i] & (water_upper | water_lower) != 0 { Pasts.push(&lane, marks[i] & 1, 1) } }
   for i in 0..n { if marks[i] & (soil_upper | soil_lower) != 0 { Pasts.push(&lane, (marks[i] / soil_upper) & 1, 1) } }
 }
+// What [all_half_back] notes of a pair: whether one less comes to the same as what it found, and whether one more does.
+const less_fits: u32 = 1
+const more_fits: u32 = 2
+
 // The way back of one half of [n] pairs, as the phase left them: the same as [half_back].
 fn all_half_back(
   p: &Pairs,
@@ -351,19 +355,19 @@ fn all_half_back(
   if is_soil { all_soils(p = p, n = n, by = -1, goes = &goes) } else { all_flows(p = p, n = n, by = -1, goes = &goes) }
   for i in 0..n {
     let least = max(low, wrap(wholes[i] - high))
-    marks[i] = if a[i] > least and wrap(a[i] - 1 - goes[i]) == ends[i] then 1 else 0
+    marks[i] = if a[i] > least and wrap(a[i] - 1 - goes[i]) == ends[i] then less_fits else 0
   }
   if is_soil { all_soils(p = p, n = n, by = 1, goes = &goes) } else { all_flows(p = p, n = n, by = 1, goes = &goes) }
   for i in 0..n {
     let most = min(high, wrap(wholes[i] - low))
-    let more: u32 = if a[i] < most and wrap(a[i] + 1 - goes[i]) == ends[i] then 2 else 0
+    let more: u32 = if a[i] < most and wrap(a[i] + 1 - goes[i]) == ends[i] then more_fits else 0
     marks[i] = marks[i] | more
   }
   for k in 0..n {
     let i = n - 1 - k
     if marks[i] == 0 { continue }
     let is_more = Pasts.pop(&lane, 1) != 0
-    let by: i32 = if marks[i] & 1 != 0 then (if is_more then 0 else -1) else if is_more then 1 else 0
+    let by: i32 = if marks[i] & less_fits != 0 then (if is_more then 0 else -1) else if is_more then 1 else 0
     a[i] = wrap(a[i] + by)
     b[i] = wrap(b[i] - by)
   }

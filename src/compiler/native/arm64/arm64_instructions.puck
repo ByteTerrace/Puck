@@ -493,8 +493,51 @@ const lines: [[u8]] = [
   "aesimc Vd.16b,Vn.16b 01001110_00_10100_00111_10_nnnnn_ddddd >",
 ]
 
+/// The registers with a place of their own: 31 is zero or the stack pointer, as the instruction says, and 30 takes the
+/// return address.
+export const zero_register: u32 = 31
+export const link_register: u32 = 30
+
+/// The options of an extended register that take all its bits, of 32 and of 64 (Arm ARM C1.2.3).
+export const uxtw: u32 = 2
+export const uxtx: u32 = 3
+
+/// Fields of the encodings (Arm ARM C6.2): what `Lh` shifts the number of `add` and `sub` by, which is also the bits of
+/// that number, the bits that `movz`, `movn` and `movk` set at once, and the low bits of the distance in `adr` and
+/// `adrp`, which stand apart from the rest.
+export const sum_shift = 12
+export const move_part_bits = 16
+export const immlo_bits = 2
+
+/// The bytes of one instruction, and of the page that `adrp` counts in.
+export const instruction_bytes = 4
+export const adrp_page_bits = 12
+export const adrp_page_bytes = 1 << adrp_page_bits
+
+/// `FPCR` as `mrs` and `msr` name it: op0 3, op1 3, CRn 4, CRm 4, op2 0 (Arm ARM C5.2.8).
+export const fpcr_bits: u32 = 0x5A20
+
+/// Of a `float32` (IEEE 754): the bits of its fraction, and what its exponent holds for 2 to the 0.
+export const float_fraction_bits: u32 = 23
+export const float_exponent_bias: u32 = 127
+
+// The fields `d`, `n`, `m` and `a` come first among the letters: the registers that a row can write.
+const register_letters = 4
+
+// The condition `al`. It and `nv` above it hold whatever the flags say.
+const always_condition: u32 = 14
+
+// Where `N` and `immr` stand in the 13 bits of a logical immediate, above `imms` (Arm ARM C3.5.3).
+const run_n = 12
+const run_immr = 6
+
+// `adr` and `adrp` hold 21 bits with a sign: what they say lies below this on both sides.
+const adr_reach = 1 << 20
+
 /// The letters of the fields, each at the number that [field] and [with] know it by.
 export const letters: [u8] = "dnmairsfqzcohvxl"
+
+const field_count: u32 = length(letters)
 
 /// When a row holds, beyond its bits.
 export enum Holds: u8 {
@@ -523,8 +566,8 @@ export struct Row {
 
 // The number of the field with [letter], or 16.
 positional fn slot(letter: u8) -> u32 in 0..=16 {
-  for k in 0..16 { if letters[k] == letter { return k } }
-  return 16
+  for k in 0..field_count { if letters[k] == letter { return k } }
+  return field_count
 }
 
 // The bits of [pattern] that hold a digit if [digits], and of these only the ones if [ones], or else those of the field
@@ -591,7 +634,7 @@ positional fn parsed(line: [u8]) -> Row {
         names = true
       } else {
         let at = slot(c)
-        if at < 4 { r.writes = r.writes | (1u8 << (at & 3)) }
+        if at < register_letters { r.writes = r.writes | (1u8 << (at & 3)) }
       }
     }
   }
@@ -600,7 +643,7 @@ positional fn parsed(line: [u8]) -> Row {
   let general = kind == 'R' or kind == 'P' or kind == 'X' or kind == 'W'
   if not names and general {
     let at = slot(operands[1] else ' ')
-    if at < 4 { r.writes = 1u8 << (at & 3) }
+    if at < register_letters { r.writes = 1u8 << (at & 3) }
   }
   return r
 }
@@ -610,9 +653,9 @@ export const rows: [Row] = [for i in 0..length(lines) { parsed(lines[i]) }]
 
 // By row and field the bits of the field.
 positional fn mask_at(k: u32) -> u32 {
-  return bits_of(Texts.nth_part(lines[k / 16] else "", ' ', 2), letters[k % 16], false, false)
+  return bits_of(Texts.nth_part(lines[k / field_count] else "", ' ', 2), letters[k % field_count], false, false)
 }
-const masks: [u32] = [for k in 0..length(lines) * 16 { mask_at(k) }]
+const masks: [u32] = [for k in 0..length(lines) * field_count { mask_at(k) }]
 
 /// The name of the [row], as the manual writes it.
 export positional fn name_of(row: u16) -> [u8] { return Texts.nth_part(lines[row] else "", ' ', 0) }
@@ -634,7 +677,7 @@ export positional fn row_of(text: [u8]) -> u16 {
 }
 
 /// The bits of the field [letter] in the [row].
-export positional fn mask_of(row: u16, letter: u8) -> u32 { return masks[u64(row) * 16 + slot(letter)] else 0 }
+export positional fn mask_of(row: u16, letter: u8) -> u32 { return masks[u64(row) * field_count + slot(letter)] else 0 }
 
 /// What the field [letter] of [word] holds, which is an instruction of the [row], or 0 if the row has no such field.
 export positional fn field(row: u16, word: u32, letter: u8) -> u32 {
@@ -697,16 +740,16 @@ export positional fn aimed(word: u32, by: i64, at: u64) -> u32? {
   let row = read(word, true) else { return none }
   let name = name_of(row)
   if name == "b" or name == "bl" {
-    if by % 4 != 0 or not fits_signed(row, 'i', by / 4) { return none }
-    return with(row, word, 'i', low_bits(by / 4))
+    if by % instruction_bytes != 0 or not fits_signed(row, 'i', by / instruction_bytes) { return none }
+    return with(row, word, 'i', low_bits(by / instruction_bytes))
   }
-  let place: i64 = sat(i64(at % 4096) + by)
-  let below: i64 = ((place % 4096) + 4096) % 4096
+  let place: i64 = sat(i64(at % adrp_page_bytes) + by)
+  let below: i64 = ((place % adrp_page_bytes) + adrp_page_bytes) % adrp_page_bytes
   if name == "adrp" or name == "adr" {
-    let far: i64 = if name == "adrp" then (place - below) / 4096 else by
-    if far < -(1 << 20) or far >= 1 << 20 { return none }
+    let far: i64 = if name == "adrp" then (place - below) / adrp_page_bytes else by
+    if far < -adr_reach or far >= adr_reach { return none }
     let low = low_bits(far)
-    return with(row, with(row, word, 'l', low & 3), 'i', (low >> 2) & 0x7FFFF)
+    return with(row, with(row, word, 'l', low & 3), 'i', (low >> immlo_bits) & 0x7FFFF)
   }
   if name == "add" { return with(row, word, 'i', low_bits(below)) }
   if row == row_of("ldr Xd,[n+U*8]") {
@@ -735,15 +778,15 @@ positional fn holds(r: Row, i: u16, word: u32) -> bool {
   let c = field(i, word, 'c')
   return match r.holds {
     always { true }
-    stack { d == 31 or n == 31 }
+    stack { d == zero_register or n == zero_register }
     same { n == m }
     left {
       let s = field(i, word, 's')
       let last: u32 = if word >> 31 != 0 then 63 else 31
       s != last and s + 1 == field(i, word, 'r')
     }
-    set { c < 14 }
-    same_set { n == m and n != 31 and c < 14 }
+    set { c < always_condition }
+    same_set { n == m and n != zero_register and c < always_condition }
     doubleword { field(i, word, 'x') & 15 == 8 }
     word { field(i, word, 'x') & 7 == 4 }
     lane { field(i, word, 'i') >> 3 != 0 }
@@ -765,9 +808,9 @@ export positional fn read(word: u32, plain: bool) -> u16? {
 /// in a part of 2, 4, 8, 16, 32 or 64 bits, turned to the right, and that part again and again (Arm ARM C3.5.3).
 /// Returns `none` for bits that stand for nothing.
 export positional fn run_of(coded: u32, wide: bool) -> u64? {
-  let high = (coded >> 12) & 1
-  let turned = (coded >> 6) & 63
-  let length_bits = (high << 6) | (~coded & 63)
+  let high = (coded >> run_n) & 1
+  let turned = (coded >> run_immr) & 63
+  let length_bits = (high << run_immr) | (~coded & 63)
   if length_bits == 0 or (high == 1 and not wide) { return none }
   let level: u32 = sat(31 - lzcnt(length_bits))
   if level == 0 { return none }
@@ -809,8 +852,8 @@ export positional fn run_for(number: u64, wide: bool) -> u32? {
   for by in 0..size {
     let there = if by == 0 then one else ((one >> by) | (one << (size - by))) & width
     if there != part { continue }
-    let fixed: u32 = if size == 64 then 0x1000 else (~(2 * size - 1)) & 63
-    return fixed | (by << 6) | sat(count - 1)
+    let fixed: u32 = if size == 64 then 1 << run_n else (~(2 * size - 1)) & 63
+    return fixed | (by << run_immr) | sat(count - 1)
   }
   return none
 }

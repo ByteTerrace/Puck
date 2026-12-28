@@ -10,10 +10,10 @@ import Arenas
 import CommandLine
 import Json
 import JsonRooms
+import JsonRpc
 import Lists
 import Supplies
 import Texts
-import Utf8
 import Valued
 
 /// The revision without a handshake,
@@ -54,40 +54,30 @@ export positional fn read(r: &Supplies.Supply, text: [u8]) -> Message {
   let m = stack(Message(id = "null"))
   let line = Texts.trimmed(text)
   if line == "" { return m }
+  let got = JsonRpc.read(&r, line, .standard)
+  if got.id != "" { m.id = got.id }
+  // What answers a request has a result or an error in the place of a method.
+  if got.method == "" and (got.result.is_there() or got.error.is_there()) { return m }
   m.kind = .wrong
-  if not Utf8.valid(bytes = line) {
-    m.fault = error(&r, "null", -32700, "the message is no UTF-8", "")
+  if got.kind == .wrong {
+    m.fault = JsonRpc.error(&r, m.id, got.fault, got.why, "", .standard)
     return m
   }
-  let whole = stack(Json.Reader(text = line, allows = .repeated_names | .halves))
-  if not whole.check() {
-    let why = whole.message(stack([u8; 200]))
-    m.fault = error(&r, "null", -32700, r.joined(["the message is no JSON: ", why]), "")
+  // The protocol allows no request whose id is `null`.
+  if got.id == "null" {
+    m.fault = JsonRpc.error(
+      &r,
+      m.id,
+      JsonRpc.invalid_request,
+      "the id of a request is a text or a number",
+      "",
+      .standard,
+    )
     return m
   }
-  let all = Json.look(line)
-  let id = all.member("id")
-  let kind = id.kind()
-  let has_id = kind == .text or kind == .number
-  if has_id { m.id = id.written_as() }
-  if all.kind() != .object {
-    m.fault = error(&r, "null", -32600, "a message is one object of JSON on a line", "")
-    return m
-  }
-  let method: &[u8] = r.zeros(length(line))
-  let named = all.member("method").text_of(&method) else {
-    // What answers a request has a result or an error in the place of a method.
-    if all.member("result").is_there() or all.member("error").is_there() { m.kind = .nothing }
-    m.fault = error(&r, m.id, -32600, "the message has no method", "")
-    return m
-  }
-  if (all.member("jsonrpc").text_of(stack([u8; 8])) else "") != "2.0" or (id.is_there() and not has_id) {
-    m.fault = error(&r, m.id, -32600, "the message is not one of JSON-RPC 2.0", "")
-    return m
-  }
-  m.method = named
-  m.params = all.member("params")
-  m.kind = if has_id then .request else .notice
+  m.method = got.method
+  m.params = got.params
+  m.kind = if got.kind == .request then .request else .notice
   let about = m.params.member("_meta")
   let token = about.member("progressToken")
   if token.kind() == .text or token.kind() == .number { m.progress = token.written_as() }
@@ -100,7 +90,7 @@ export positional fn read(r: &Supplies.Supply, text: [u8]) -> Message {
     let said = version.text_of(&r.zeros(64)) else ""
     if said != modern {
       m.kind = .wrong
-      m.fault = error(&r, m.id, -32022, "Unsupported protocol version", supported(&r, said))
+      m.fault = JsonRpc.error(&r, m.id, -32022, "Unsupported protocol version", supported(&r, said), .standard)
     }
   }
   return m
@@ -130,24 +120,12 @@ positional fn put_versions(r: &Supplies.Supply, to: &Lists.List(u8)) {
 
 // ---- Answers
 
-/// The answer to the request [id] that it cannot be served, with [data] as JSON or nothing.
-export positional fn error(r: &Supplies.Supply, id: [u8], code: i32, says: [u8], data: [u8]) -> [u8] {
-  let to = stack(Lists.List(u8))
-  r.push_all(&to, r.joined(["{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"error\":{\"code\":"]))
-  r.push_number(&to, code)
-  r.push_all(&to, ",\"message\":")
-  JsonRooms.push_text(&to, JsonRooms.as_text(says, &r), &r)
-  if data != "" { r.push_all(&to, r.joined([",\"data\":", data])) }
-  r.push_all(&to, "}}")
-  return to.used()
-}
-
 // The answer with the members [holds], and [more] of them for a client that says its version with each request.
 positional fn result(r: &Supplies.Supply, m: Message, holds: [u8], more: [u8]) -> [u8] {
   let front = if m.is_modern then "\"resultType\":\"complete\"," else ""
   let behind = if m.is_modern then r.joined([more, ",\"_meta\":{\"io.modelcontextprotocol/serverInfo\":", server, "}"])
       else ""
-  return r.joined(["{\"jsonrpc\":\"2.0\",\"id\":", m.id, ",\"result\":{", front, holds, behind, "}}"])
+  return JsonRpc.result(&r, m.id, r.joined(["{", front, holds, behind, "}"]), .standard)
 }
 
 const kept: [u8] = ",\"ttlMs\":3600000,\"cacheScope\":\"public\""
@@ -156,7 +134,7 @@ const kept: [u8] = ",\"ttlMs\":3600000,\"cacheScope\":\"public\""
 export positional fn answer(r: &Supplies.Supply, m: Message) -> [u8] {
   if m.method == "tools/call" { return "" }
   if m.method == "tools/list" { return result(&r, m, r.joined(["\"tools\":", tools(&r)]), kept) }
-  if m.method == "ping" { return r.joined(["{\"jsonrpc\":\"2.0\",\"id\":", m.id, ",\"result\":{}}"]) }
+  if m.method == "ping" { return JsonRpc.result(&r, m.id, "{}", .standard) }
   let own = stack(Lists.List(u8))
   if m.method == "initialize" {
     let asked = m.params.member("protocolVersion").text_of(stack([u8; 32])) else ""
@@ -177,7 +155,8 @@ export positional fn answer(r: &Supplies.Supply, m: Message) -> [u8] {
     JsonRooms.push_text(&own, instructions, &r)
     return result(&r, m, own.used(), kept)
   }
-  return error(&r, m.id, -32601, r.joined(["this server has no method `", m.method, "`"]), "")
+  let why = r.joined(["this server has no method `", m.method, "`"])
+  return JsonRpc.error(&r, m.id, JsonRpc.method_not_found, why, "", .standard)
 }
 
 /// The answer to a call of a tool. [value] is an object of JSON. It stands there twice, as clients show their agent
@@ -199,19 +178,10 @@ export positional fn told(r: &Supplies.Supply, m: Message, value: [u8], picture:
 /// The notification that the call with the progress token [token] has gone on for [seconds].
 export positional fn progress(r: &Supplies.Supply, token: [u8], seconds: u64, says: [u8]) -> [u8] {
   let to = stack(Lists.List(u8))
-  r.push_all(
-    &to,
-    r.joined([
-      "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":",
-      token,
-      ",\"progress\":",
-      r.decimal(seconds),
-      ",\"message\":"
-    ]),
-  )
+  r.push_all(&to, r.joined(["{\"progressToken\":", token, ",\"progress\":", r.decimal(seconds), ",\"message\":"]))
   JsonRooms.push_text(&to, says, &r)
-  r.push_all(&to, "}}")
-  return to.used()
+  r.push(&to, '}')
+  return JsonRpc.notification(&r, "notifications/progress", to.used(), .standard)
 }
 
 // ---- The tools
@@ -374,7 +344,6 @@ const parameters: [Parameter] = [
   (.ask, "root", .text, false, CommandLine.opt_root.says, "", 0),
   (.ask, "paths", .texts, false, paths_says, "", 0),
   (.ask, "code", .truth, false, CommandLine.opt_code.says, "", 0),
-  (.ask, "called", .truth, false, CommandLine.opt_called.says, "", 0),
   (.ask, "isa", .text, false, CommandLine.opt_isa.says, CommandLine.opt_isa.value, 0),
   (.ask, "wait_ms", .number, false, wait_says, "", 0),
   (.check, "folder", .text, true, folder_says, "", 0),
@@ -484,7 +453,8 @@ export positional fn no_tool(r: &Supplies.Supply, m: Message) -> [u8] {
   let name = m.params.member("name").text_of(&r.zeros(200)) else ""
   let all = stack(Lists.List([u8]))
   for one in tools_said { r.push(&all, one.name) }
-  return error(&r, m.id, -32602, r.joined(["Unknown tool: ", name, Valued.meant(&r, all.used(), name)]), "")
+  let why = r.joined(["Unknown tool: ", name, Valued.meant(&r, all.used(), name)])
+  return JsonRpc.error(&r, m.id, JsonRpc.invalid_params, why, "", .standard)
 }
 
 positional fn format_problem(r: &Supplies.Supply, bad: CommandLine.Problem) -> [u8] {
@@ -831,7 +801,6 @@ example {
   words_said(&r, .check, "check", "{\"folder\":\"a\",\"fix\":true,\"paths\":[\"b\"]}") == "check|--json|--fix|b|"
   words_said(&r, .puckc, "puckc", "{\"folder\":\"a\",\"words\":[\"check\",\"--links\"]}") == "check|--links|"
   words_said(&r, .puckc, "puckc", "{\"words\":[\"check\",\"--links\"]}") == "refused"
-  has(wrong_with(&r, call(&r, "ask", "{\"folder\":\"a\",\"name\":\"Lists\",\"called\":true}"), .ask), "missing option")
   has(
     wrong_with(&r, call(&r, "ask", "{\"folder\":\"a\",\"name\":\"Lists\",\"code\":true,\"isa\":\"uppr\"}"), .ask),
     "Try `upper`",

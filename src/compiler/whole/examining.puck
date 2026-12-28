@@ -29,6 +29,7 @@ import Modules
 import Pages
 import Paths
 import Pir
+import Ruling
 import Said
 import Shell
 import Sourcing
@@ -45,7 +46,7 @@ const first_bytes: u64 = 1 << 26
 const report_at: u64 = 4096
 const report_bytes: u32 = 4096
 
-// So many steps a block may take in the interpreter, as with the old compiler ([Tried]). The interpreter is there for what
+// So many steps a block may take in the interpreter. The interpreter is there for what
 // machine code does not see, such as a claim of the checker that does not hold, and most blocks end far inside this. One
 // that goes on longer is left to its machine code, which is some hundred times as fast.
 const most_steps: u64 = 10000000
@@ -59,8 +60,9 @@ const cell_bytes: u32 = 64
 
 /// What the blocks are tried with beside the usual. [passes] has both the interpreter and the processor run what the
 /// passes make of them, as in a linked program. [web] has the processor run what was made of their WebAssembly, and
-/// [scribbles] has it overwrite the memory below the stack behind each of their first instructions.
-export struct Tries { passes: bool = false web: bool = false scribbles: bool = false }
+/// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
+/// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]).
+export struct Tries { passes: bool = false web: bool = false scribbles: bool = false arm64: [u8] = "" }
 
 // So many instructions of a block run one at a time. The system takes some µs to stop behind each.
 const most_stepped: u64 = 20000
@@ -71,6 +73,7 @@ export struct Told {
   properties: u32 = 0
   identities: u32 = 0
   failed: u32 = 0
+  rules: u32 = 0           /// How many lines of `rules` were proved.
   arrows: Upholding.Found = Upholding.Found()  /// What came of the lines with `=>` of these.
   units: &[Tally] = []     /// The same for each unit of the program, in memory of that.
   cut: u32 = 0             /// How many had more instructions than run one at a time ([Tries.scribbles]).
@@ -158,6 +161,7 @@ export positional fn check_tried(
   }
   let room = stack(Supplies.Supply)
   room.open(&working.source)
+  told.rules = Ruling.prove(&room, &h.program, crew, &by)
   let all = stack(Lists.List(Trying.Block))
   Trying.blocks(&room, &h.program, &h.versions, &all)
   // Without all blocks and what came of each, nothing says that they held.
@@ -422,7 +426,15 @@ positional fn run_all(
     }
     failed[k] = true else { break }
     told.failed = sat(told.failed + 1)
-    let how: [u8] = if is_done then "" else " stopped early in the interpreter"
+    let how: [u8] = match out.stop {
+      done { "" }
+      refused { " stopped in the interpreter, at a step whose claim does not hold" }
+      astray { " stopped in the interpreter, at memory that is not there" }
+      endless { " stopped in the interpreter, in a loop that turns more often than it says" }
+      deep, many { " stopped in the interpreter, in calls that go deeper than they say" }
+      full { " stopped in the interpreter, which has no more memory" }
+      else { " stopped early in the interpreter" }
+    }
     tell(&h, &room, one, k, out.kept, how, "")
   }
 }

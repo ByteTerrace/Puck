@@ -4,7 +4,6 @@
 module NumberPrograms
 import Decisions
 import Lists
-import Sheets
 import Supplies
 import WideNumbers
 
@@ -240,9 +239,9 @@ export struct Program {
   is_handed: bool
   is_far: bool                      // Whether the examples call it through one that calls itself.
   desk: WideNumbers.Desk
-  body: Sheets.Sheet
-  asks: Sheets.Sheet                // The examples.
-  sheet: Sheets.Sheet
+  body: Lists.List(u8)
+  asks: Lists.List(u8)                // The examples.
+  sheet: Lists.List(u8)
 }
 
 const words: u32 = WideNumbers.words
@@ -282,9 +281,9 @@ const wide_type: [WideNumbers.Type] = [
 export positional fn draw(p: &Program, room: Supplies.Supply, kind: Kind) {
   p.room = room
   p.kind = kind
-  p.sheet.begin(room)
-  p.asks.begin(room)
-  p.sheet.put("/// Drawn by tools/fuzz.\nmodule Made\n")
+  p.sheet = Lists.List(memory = [])
+  p.asks = Lists.List(memory = [])
+  p.room.push_all(&p.sheet, "/// Drawn by tools/fuzz.\nmodule Made\n")
   for k in 0..5 {
     // Each has the same decisions, so that any of them can be left out.
     let group = p.drawn.open()
@@ -293,9 +292,9 @@ export positional fn draw(p: &Program, room: Supplies.Supply, kind: Kind) {
     p.drawn.close(group)
     if is_last { break }
   }
-  p.sheet.put("\nexample {\n")
-  p.sheet.put(p.asks.text.used())
-  p.sheet.put("}\n")
+  p.room.push_all(&p.sheet, "\nexample {\n")
+  p.room.push_all(&p.sheet, p.asks.used())
+  p.room.push_all(&p.sheet, "}\n")
 }
 
 positional fn draw_function(p: &Program, number: u32) {
@@ -305,7 +304,7 @@ positional fn draw_function(p: &Program, number: u32) {
   p.values = Lists.List(memory = [])
   p.numbers = Lists.List(memory = [])
   p.steps = Lists.List(memory = [])
-  p.body.begin(p.room)
+  p.body = Lists.List(memory = [])
   p.fresh = 0
   p.bit = 0
   p.turns = 0
@@ -323,35 +322,40 @@ positional fn draw_function(p: &Program, number: u32) {
   if p.drawn.is_so(20) { draw_statement(&p, 0) }
   if p.kind == .checked {
     // The compiler refuses an `else` where it knows that the sum fits. It knows nothing of what a function gives.
-    p.sheet.count("fn own", number)
-    WideNumbers.write_name(&p.sheet, "(x: ", p.type)
-    WideNumbers.write_name(&p.sheet, ") -> ", p.type)
-    p.sheet.put(" { return x }\n")
-    p.sheet.count("fn way", number)
-    p.sheet.put("(k: u32) -> u32 { return k }\n")
+    p.room.push_all(&p.sheet, "fn own")
+    p.room.push_number(&p.sheet, number)
+    WideNumbers.write_name(&p.room, &p.sheet, "(x: ", p.type)
+    WideNumbers.write_name(&p.room, &p.sheet, ") -> ", p.type)
+    p.room.push_all(&p.sheet, " { return x }\n")
+    p.room.push_all(&p.sheet, "fn way")
+    p.room.push_number(&p.sheet, number)
+    p.room.push_all(&p.sheet, "(k: u32) -> u32 { return k }\n")
   }
   if p.is_handed {
-    p.sheet.count("fn has", number)
-    WideNumbers.write_name(&p.sheet, "(x: ", p.type)
-    WideNumbers.write_name(&p.sheet, ", bit: ", p.type)
-    p.sheet.put(") -> bool { return x & bit != 0 }\n")
+    p.room.push_all(&p.sheet, "fn has")
+    p.room.push_number(&p.sheet, number)
+    WideNumbers.write_name(&p.room, &p.sheet, "(x: ", p.type)
+    WideNumbers.write_name(&p.room, &p.sheet, ", bit: ", p.type)
+    p.room.push_all(&p.sheet, ") -> bool { return x & bit != 0 }\n")
   }
   if p.is_stored {
-    p.sheet.count("struct Own", number)
-    WideNumbers.write_name(&p.sheet, " { flag: u32 word: ", p.type)
-    p.sheet.put(" }\n")
+    p.room.push_all(&p.sheet, "struct Own")
+    p.room.push_number(&p.sheet, number)
+    WideNumbers.write_name(&p.room, &p.sheet, " { flag: u32 word: ", p.type)
+    p.room.push_all(&p.sheet, " }\n")
   }
   write_head(&p, "fn f", number, false)
-  p.sheet.put(" {\n  var z = x\n  var h: u32 = 0\n")
+  p.room.push_all(&p.sheet, " {\n  var z = x\n  var h: u32 = 0\n")
   if p.is_stored {
-    WideNumbers.write_name(&p.sheet, "  let row = stack([", p.type)
-    p.sheet.count("; 4])\n  let own = stack([Own", number)
-    p.sheet.put("; 4])\n  for i in 0..4 {\n    row[i] = x\n    own[i].word = y\n  }\n")
+    WideNumbers.write_name(&p.room, &p.sheet, "  let row = stack([", p.type)
+    p.room.push_all(&p.sheet, "; 4])\n  let own = stack([Own")
+    p.room.push_number(&p.sheet, number)
+    p.room.push_all(&p.sheet, "; 4])\n  for i in 0..4 {\n    row[i] = x\n    own[i].word = y\n  }\n")
   }
-  p.sheet.put(p.body.text.used())
-  if p.is_stored { p.sheet.put("  for i in 0..4 { z = wrap(z * 3 + (row[i] ^ own[i].word)) }\n") }
-  write_result(&p, "  return ", &p.sheet.text)
-  p.sheet.put("\n}\n")
+  p.room.push_all(&p.sheet, p.body.used())
+  if p.is_stored { p.room.push_all(&p.sheet, "  for i in 0..4 { z = wrap(z * 3 + (row[i] ^ own[i].word)) }\n") }
+  write_result(&p, "  return ", &p.sheet)
+  p.room.push_all(&p.sheet, "\n}\n")
   if p.is_far { write_far(&p, number) }
   p.state = p.room.zeros(sat(p.values.count * words))
   for i in 0..8 {
@@ -415,10 +419,9 @@ positional fn draw_known(p: &Program) {
   let group = p.drawn.open()
   draw_number(&p)
   p.drawn.close(group)
-  let text = stack(Sheets.Sheet)
-  text.begin(p.room)
-  WideNumbers.write(&text, p.desk.to, p.type)
-  let own = put_value(&p, Value(makes = .known, text = text.text.used()))
+  let text = stack(Lists.List(u8))
+  WideNumbers.write(&p.room, &text, p.desk.to, p.type)
+  let own = put_value(&p, Value(makes = .known, text = text.used()))
   for i in 0..words { let _ = p.numbers.set(index = place_of(own, i), item = p.desk.to[i]) }
 }
 
@@ -481,26 +484,29 @@ positional fn draw_low(p: &Program, one: &Value) {
 // Puts a value among the others, with a step that makes it, and a name if it is [named] or long.
 positional fn place(p: &Program, one: Value, named: bool, level: u32) -> u32 {
   let own = p.values.count
-  let text = stack(Sheets.Sheet)
-  text.begin(p.room)
+  let text = stack(Lists.List(u8))
   spell(&p, one, &text)
-  let whole = text.text.used()
+  let whole = text.used()
   let is_named = named or length(whole) > longest
   let done = stack(one)
   done.text = whole
   done.is_named = is_named
   if is_named {
-    let name = stack(Sheets.Sheet)
-    name.begin(p.room)
-    name.count(if is_asked(one.makes) then "q" else "t", own)
-    done.text = name.text.used()
+    let name = stack(Lists.List(u8))
+    p.room.push_all(&name, if is_asked(one.makes) then "q" else "t")
+    p.room.push_number(&name, own)
+    done.text = name.used()
     indent(&p, level)
-    p.body.put("let ")
-    p.body.put(done.text)
-    if is_asked(one.makes) { p.body.put(": bool") } else { WideNumbers.write_name(&p.body, ": ", p.type) }
-    p.body.put(" = ")
-    p.body.put(whole)
-    p.body.put("\n")
+    p.room.push_all(&p.body, "let ")
+    p.room.push_all(&p.body, done.text)
+    if is_asked(one.makes) {
+      p.room.push_all(&p.body, ": bool")
+    } else {
+      WideNumbers.write_name(&p.room, &p.body, ": ", p.type)
+    }
+    p.room.push_all(&p.body, " = ")
+    p.room.push_all(&p.body, whole)
+    p.room.push_all(&p.body, "\n")
   }
   p.room.push(&p.steps, Step(does = .work, a = own))
   return put_value(&p, done)
@@ -508,40 +514,42 @@ positional fn place(p: &Program, one: Value, named: bool, level: u32) -> u32 {
 
 positional fn text_of(p: &Program, value: u32) -> [u8] { return (p.values.get(value) else Value()).text }
 
-positional fn spell(p: &Program, one: Value, to: &Sheets.Sheet) {
+positional fn spell(p: &Program, one: Value, to: &Lists.List(u8)) {
   let text = (first(for it in spellings where it.makes == one.makes) else spellings[0]).text
   for i in 0..length(text) {
     let c = text[i]
     if c == 'A' {
-      to.put(text_of(&p, one.a))
+      p.room.push_all(&to, text_of(&p, one.a))
     } else if c == 'B' {
-      to.put(text_of(&p, one.b))
+      p.room.push_all(&to, text_of(&p, one.b))
     } else if c == 'Q' {
-      to.put(text_of(&p, one.asked))
+      p.room.push_all(&to, text_of(&p, one.asked))
     } else if c == '#' {
-      to.count("", p.number)
+      p.room.push_number(&to, p.number)
     } else if c == 'K' {
-      to.count("", one.k)
+      p.room.push_number(&to, one.k)
     } else if c == 'L' {
-      to.count("", sat(p.type.bits - one.k))
+      p.room.push_number(&to, sat(p.type.bits - one.k))
     } else if c == 'U' {
-      to.count("u", one.low)
+      p.room.push_all(&to, "u")
+      p.room.push_number(&to, one.low)
     } else if c == 'T' {
-      WideNumbers.write_name(&to, "", p.type)
+      WideNumbers.write_name(&p.room, &to, "", p.type)
     } else if c == 'C' {
       match one.counts {
-        fixed { to.count("", one.k) }
-        n { to.put("n") }
-        m { to.put("m") }
-        beside { to.put("(n ^ 1)") }
+        fixed { p.room.push_number(&to, one.k) }
+        n { p.room.push_all(&to, "n") }
+        m { p.room.push_all(&to, "m") }
+        beside { p.room.push_all(&to, "(n ^ 1)") }
         from_top {
-          to.count("(", sat(p.type.bits - 1))
-          to.put(" - n)")
+          p.room.push_all(&to, "(")
+          p.room.push_number(&to, sat(p.type.bits - 1))
+          p.room.push_all(&to, " - n)")
         }
-        turn { to.put("i") }
+        turn { p.room.push_all(&to, "i") }
       }
     } else {
-      to.put(text[i..=i])
+      p.room.push_all(&to, text[i..=i])
     }
   }
 }
@@ -652,12 +660,12 @@ positional fn draw_values(p: &Program, level: u32) -> u32 {
   return last
 }
 
-positional fn indent(p: &Program, level: u32) { for _ in 0..=min(level, 3) { p.body.put("  ") } }
+positional fn indent(p: &Program, level: u32) { for _ in 0..=min(level, 3) { p.room.push_all(&p.body, "  ") } }
 
 positional fn say(p: &Program, level: u32, text: [u8]) {
   indent(&p, level)
-  p.body.put(text)
-  p.body.put("\n")
+  p.room.push_all(&p.body, text)
+  p.room.push_all(&p.body, "\n")
 }
 
 // What has no name was read off an earlier z from now on.
@@ -687,16 +695,15 @@ positional fn draw_stored(p: &Program, level: u32) {
   // The place stands for the first number: the model puts it there.
   let own = put_value(&p, Value(text = places[at], is_gone = true))
   one.a = own
-  let text = stack(Sheets.Sheet)
-  text.begin(p.room)
+  let text = stack(Lists.List(u8))
   spell(&p, one, &text)
   one.is_gone = true
   let made = put_value(&p, one)
   indent(&p, level)
-  p.body.put(places[at])
-  p.body.put(" = ")
-  p.body.put(text.text.used())
-  p.body.put("\n")
+  p.room.push_all(&p.body, places[at])
+  p.room.push_all(&p.body, " = ")
+  p.room.push_all(&p.body, text.used())
+  p.room.push_all(&p.body, "\n")
   p.room.push(&p.steps, Step(does = .stored, a = made, to = at))
 }
 
@@ -710,9 +717,9 @@ positional fn draw_statement(p: &Program, level: u32 in 0..=2) depth 8 bound 409
     let own = draw_values(&p, level)
     let way = p.drawn.below(3)
     indent(&p, level)
-    p.body.put(if way == 0 then "z = z ^ " else if way == 1 then "z = wrap(z + " else "z = ")
-    p.body.put(text_of(&p, own))
-    p.body.put(if way == 1 then ")\n" else "\n")
+    p.room.push_all(&p.body, if way == 0 then "z = z ^ " else if way == 1 then "z = wrap(z + " else "z = ")
+    p.room.push_all(&p.body, text_of(&p, own))
+    p.room.push_all(&p.body, if way == 1 then ")\n" else "\n")
     p.room.push(&p.steps, Step(does = if way == 0 then .mix else if way == 1 then .add else .set, a = own))
     change(&p)
     return
@@ -721,23 +728,23 @@ positional fn draw_statement(p: &Program, level: u32 in 0..=2) depth 8 bound 409
   let asked = text_of(&p, own)
   if q < 7 or (q < 9 and level == 2) {
     indent(&p, level)
-    p.body.put("h = wrap(h * 3 + (if ")
-    p.body.put(asked)
-    p.body.put(" then 1 else 2))\n")
+    p.room.push_all(&p.body, "h = wrap(h * 3 + (if ")
+    p.room.push_all(&p.body, asked)
+    p.room.push_all(&p.body, " then 1 else 2))\n")
     p.room.push(&p.steps, Step(does = .count, a = own))
     return
   }
   indent(&p, level)
-  p.body.put("if ")
-  p.body.put(asked)
-  p.body.put(" {")
+  p.room.push_all(&p.body, "if ")
+  p.room.push_all(&p.body, asked)
+  p.room.push_all(&p.body, " {")
   if q == 9 or level == 2 {
-    write_result(&p, " return ", &p.body.text)
-    p.body.put(" }\n")
+    write_result(&p, " return ", &p.body)
+    p.room.push_all(&p.body, " }\n")
     p.room.push(&p.steps, Step(does = .leave, a = own))
     return
   }
-  p.body.put("\n")
+  p.room.push_all(&p.body, "\n")
   let from = p.room.put(&p.steps, Step(does = .divided, a = own))
   draw_part(&p, level)
   if p.drawn.is_so(60) {
@@ -775,8 +782,9 @@ positional fn draw_loop(p: &Program) {
   for _ in 0..p.drawn.below(3) { let _ = draw_value(&p, 0, true) }
   let turns = 1 + p.drawn.below(5)
   indent(&p, 0)
-  p.body.count("for i: u32 in 0..", turns)
-  p.body.put(" {\n")
+  p.room.push_all(&p.body, "for i: u32 in 0..")
+  p.room.push_number(&p.body, turns)
+  p.room.push_all(&p.body, " {\n")
   p.room.push(&p.steps, Step(does = .begun))
   let first = p.steps.count
   let own = p.values.count
@@ -797,22 +805,25 @@ positional fn write_result(p: &Program, before: [u8], to: &Lists.List(u8)) {
 
 // Writes the parameters of a function and what it returns. One that calls itself takes also how deep it is.
 positional fn write_head(p: &Program, before: [u8], number: u32, far: bool) {
-  p.sheet.count(before, number)
-  WideNumbers.write_name(&p.sheet, "(x: ", p.type)
-  WideNumbers.write_name(&p.sheet, ", y: ", p.type)
-  p.sheet.count(", n: u32 in 0..", p.type.bits)
-  p.sheet.count(", m: u32 in 0..", p.type.bits)
+  p.room.push_all(&p.sheet, before)
+  p.room.push_number(&p.sheet, number)
+  WideNumbers.write_name(&p.room, &p.sheet, "(x: ", p.type)
+  WideNumbers.write_name(&p.room, &p.sheet, ", y: ", p.type)
+  p.room.push_all(&p.sheet, ", n: u32 in 0..")
+  p.room.push_number(&p.sheet, p.type.bits)
+  p.room.push_all(&p.sheet, ", m: u32 in 0..")
+  p.room.push_number(&p.sheet, p.type.bits)
   if p.result == .are_same {
-    WideNumbers.write_name(&p.sheet, ", is_z: ", p.type)
-    p.sheet.put(", is_h: u32")
+    WideNumbers.write_name(&p.room, &p.sheet, ", is_z: ", p.type)
+    p.room.push_all(&p.sheet, ", is_h: u32")
   }
-  if far { p.sheet.put(", deep: u32 in 0..2") }
+  if far { p.room.push_all(&p.sheet, ", deep: u32 in 0..2") }
   if p.result == .are_same {
-    p.sheet.put(") -> bool")
+    p.room.push_all(&p.sheet, ") -> bool")
   } else if p.result == .h {
-    p.sheet.put(") -> u32")
+    p.room.push_all(&p.sheet, ") -> u32")
   } else {
-    WideNumbers.write_name(&p.sheet, ") -> ", p.type)
+    WideNumbers.write_name(&p.room, &p.sheet, ") -> ", p.type)
   }
 }
 
@@ -822,12 +833,14 @@ positional fn write_far(p: &Program, number: u32) {
   let names = if p.result == .are_same then "(x = x, y = y, n = n, m = m, is_z = is_z, is_h = is_h"
       else "(x = x, y = y, n = n, m = m"
   write_head(&p, "fn far", number, true)
-  p.sheet.put(" depth deep + 1 {\n  if deep > 0 { return ")
-  p.sheet.count("far", number)
-  p.sheet.put(names)
-  p.sheet.count(", deep = deep - 1) }\n  return f", number)
-  p.sheet.put(names)
-  p.sheet.put(")\n}\n")
+  p.room.push_all(&p.sheet, " depth deep + 1 {\n  if deep > 0 { return ")
+  p.room.push_all(&p.sheet, "far")
+  p.room.push_number(&p.sheet, number)
+  p.room.push_all(&p.sheet, names)
+  p.room.push_all(&p.sheet, ", deep = deep - 1) }\n  return f")
+  p.room.push_number(&p.sheet, number)
+  p.room.push_all(&p.sheet, names)
+  p.room.push_all(&p.sheet, ")\n}\n")
 }
 
 positional fn put_state(p: &Program, value: u32, i: u32, word: u32) {
@@ -870,32 +883,37 @@ positional fn draw_call(p: &Program, number: u32) {
   let n = draw_count(&p)
   let m = draw_count(&p)
   let ask = &p.asks
-  ask.count(if p.is_far then "  far" else "  f", number)
-  ask.put("(x = ")
+  p.room.push_all(&ask, if p.is_far then "  far" else "  f")
+  p.room.push_number(&ask, number)
+  p.room.push_all(&ask, "(x = ")
   write_state(&p, given_x)
-  p.asks.put(", y = ")
+  p.room.push_all(&p.asks, ", y = ")
   write_state(&p, given_y)
-  p.asks.count(", n = ", n)
-  p.asks.count(", m = ", m)
+  p.room.push_all(&p.asks, ", n = ")
+  p.room.push_number(&p.asks, n)
+  p.room.push_all(&p.asks, ", m = ")
+  p.room.push_number(&p.asks, m)
   run(&p, n, m)
   if p.result == .are_same {
-    p.asks.put(", is_z = ")
+    p.room.push_all(&p.asks, ", is_z = ")
     write_state(&p, given_z)
-    p.asks.count(", is_h = ", p.h)
-    p.asks.put(if p.is_far then ", deep = 1)\n" else ")\n")
+    p.room.push_all(&p.asks, ", is_h = ")
+    p.room.push_number(&p.asks, p.h)
+    p.room.push_all(&p.asks, if p.is_far then ", deep = 1)\n" else ")\n")
   } else if p.result == .h {
-    p.asks.count(if p.is_far then ", deep = 1) == " else ") == ", p.h)
-    p.asks.put("\n")
+    p.room.push_all(&p.asks, if p.is_far then ", deep = 1) == " else ") == ")
+    p.room.push_number(&p.asks, p.h)
+    p.room.push_all(&p.asks, "\n")
   } else {
-    p.asks.put(if p.is_far then ", deep = 1) == " else ") == ")
+    p.room.push_all(&p.asks, if p.is_far then ", deep = 1) == " else ") == ")
     write_state(&p, given_z)
-    p.asks.put("\n")
+    p.room.push_all(&p.asks, "\n")
   }
 }
 
 positional fn write_state(p: &Program, value: u32) {
   load(&p, value, value)
-  WideNumbers.write(&p.asks, p.desk.a, p.type)
+  WideNumbers.write(&p.room, &p.asks, p.desk.a, p.type)
 }
 
 positional fn draw_count(p: &Program) -> u32 {

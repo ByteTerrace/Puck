@@ -50,6 +50,9 @@ export struct Node {
 // A polynomial has at most 16 names, each to the power of at most 15, and 1024 coefficients.
 const most_names: u32 = 16
 const most_cells: u32 = 1024
+// How many cells, and how many words of the pool, there is room for by node.
+const cells_each = 128
+const words_each = 512
 // Limits that are tried both ways. Later ones stay as they are.
 const most_limits: u32 = 4
 // The most pieces that the range of a single name is cut into.
@@ -92,8 +95,8 @@ export struct Desk {
 export fn open(desk: &Desk, nodes: u32, from: &Memory.Source) -> bool {
   desk.nodes = room([Node; nodes], &from) else { return false }
   desk.marks = room([Mark; nodes], &from) else { return false }
-  desk.cells = room([Wholes.Whole; 128 * u64(nodes)], &from) else { return false }
-  desk.pool.words = room([u64; 512 * u64(nodes)], &from) else { return false }
+  desk.cells = room([Wholes.Whole; cells_each * u64(nodes)], &from) else { return false }
+  desk.pool.words = room([u64; words_each * u64(nodes)], &from) else { return false }
   return true
 }
 

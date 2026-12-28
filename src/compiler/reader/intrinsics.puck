@@ -144,13 +144,7 @@ export positional fn sign_type(c: &Writing.Writer, sign: u8) -> u32 {
 /// `stack(State)`: a state that begins as its fields say, and then as the `begin` of its module does.
 export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Writing.Found {
   if not c.is_test {
-    c.s.tell(
-      .T026,
-      node,
-      "Only tests can create state\nhelp: Use a struct for local data.\nplaceholder: 0",
-      "",
-      "",
-    )
+    c.s.tell(.T026, node, "Only tests can create state\nhelp: Use a struct for local data.\nplaceholder: 0", "", "")
     return c.broken()
   }
   let d = &c.draft
@@ -222,8 +216,8 @@ export positional fn makes_whole(c: &Writing.Writer, node: u32) -> bool {
 // so.     }
 //     return Intrinsics.ends(&c, &call)
 
-/// What stands between the parts of a call of a built-in. [next] says which part is read and as what, and [given]
-/// takes what it gave.
+/// What stands between the parts of a call of a built-in. [next] says which part is read and as what, and [given] takes
+/// what it gave.
 export struct Invoked {
   node: u32 = nowhere
   at: u32 = 0               /// Which built-in it is.
@@ -533,8 +527,7 @@ positional fn ends_cut(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     return c.broken()
   }
   if becomes == .saturate and is_whole and not Operators.runs_on_four(&c, found.type, node) { return c.broken() }
-  let says_type = is_number
-      and (found.is == .exact or (becomes == .wrap and Operators.lanes_of(&c, found.type) <= 1))
+  let says_type = is_number and (found.is == .exact or (becomes == .wrap and Operators.lanes_of(&c, found.type) <= 1))
   let is_own = is_own_width(&c, node, found, want)
   return Constructing.cut(&c, found, becomes, if says_type and not is_own then want else 0, node, one)
 }
@@ -626,8 +619,9 @@ positional fn given_value(c: &Writing.Writer, state: &Invoked, k: u64) {
     let view = c.s.typed(Types.Type(form = .view, of = all.of))
     state.found[0] = if given.is == .broken then given
         else if not all.is_there then Settling.load(&c, given, node)
-        else Operators.value(&c, c.draft.make(view, stack([Indexing.first_of(&c, all), all.count])), view)
-    else { return }
+        else Operators.value(&c, c.draft.make(view, stack([Indexing.first_of(&c, all), all.count])), view) else {
+      return
+    }
     return
   }
   var value = Settling.value(&c, given, node)
@@ -644,7 +638,8 @@ export positional fn again(c: &Writing.Writer, state: &Invoked, given: Writing.F
   if given.is != .waiting { return 0 }
   let does = Builtins.row(state.at).does
   if does == .wrap or does == .sat {
-    // A choice of bare numbers in a `wrap` or a `sat` is of its place, else an `i32`. Lanes wait for [Bodies.rested].
+    // A choice of bare numbers in a `wrap` or a `sat` is of its place, else an `i32`. Lanes wait for the end of the
+    // body.
     if c.s.kind(given.node) == .Group and c.s.count(given.node) > 1 { return 0 }
     let is_number = state.is_placed and Operators.kind_of(&c, state.want).is_integer()
     return if is_number and state.conversion == 0 then state.want else c.s.plain(.i32)
@@ -652,8 +647,7 @@ export positional fn again(c: &Writing.Writer, state: &Invoked, given: Writing.F
   // What is hashed and the seed say nothing of each other.
   if length(state.taken) == 0 or does == .hash { return 0 }
   let read = state.found[0..min(state.count, length(state.found))]
-  var other = first(for it in read where it.is == .value { it })
-      else Writing.Found(is = .nothing)
+  var other = first(for it in read where it.is == .value { it }) else Writing.Found(is = .nothing)
   if other.is == .nothing {
     // None that is read says a type, so the look of one that stands behind this does.
     let from = min(state.count + 1, length(state.taken))
@@ -804,7 +798,8 @@ positional fn begins_room(c: &Writing.Writer, state: &Invoked) {
     is_all(&state, none_there)
     return
   }
-  let bytes_said = if c.s.m.is_raw then (Typing.quiet_constant(&c.s, one) else Typing.Constant()) else Typing.Constant()
+  let bytes_said = if c.s.m.is_raw then (Typing.quiet_constant_of_all(&c.s, one) else Typing.Constant())
+      else Typing.Constant()
   // `stack(size(T))` is so many bytes too.
   let is_size = c.s.m.is_raw and kind == .Invoke and c.s.word(one, 0) == "size" and is_of_type(&c, one)
   if kind == .Number or bytes_said.is_there or is_size {
@@ -934,7 +929,6 @@ positional fn ends_elements(c: &Writing.Writer, state: &Invoked) -> Writing.Foun
   if let own = &d.steps.used()[check] { own.sort = 1 }
   let at = d.work(Core.Step(op = .stack_many, type = d.place_type(of, true), node = size), stack([count]))
   return Operators.value(&c, d.make(view, stack([at, count])), view)
-
 }
 
 positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
@@ -973,7 +967,6 @@ positional fn ends_room(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
   var made = Settling.place(&c, at, found.type, true)
   made.is_made = true
   return made
-
 }
 
 // ---- Room of a source
@@ -1077,10 +1070,7 @@ positional fn interface_digest(c: &Writing.Writer) -> Writing.Found {
   let digest = stack([u8; Sha256.digest_bytes])
   HostTables.digest(out = digest)
   let d = &c.draft
-  let place = d.pure(
-    Core.Step(op = .text, type = d.place_type(c.s.plain(.u8), false), number = c.s.run(digest)),
-    [],
-  )
+  let place = d.pure(Core.Step(op = .text, type = d.place_type(c.s.plain(.u8), false), number = c.s.run(digest)), [])
   let type = c.s.plain(.ptr)
   return Operators.value(&c, d.pure(Core.Step(op = .address, type = type), stack([place])), type)
 }
@@ -1172,8 +1162,7 @@ positional fn begins_draw(c: &Writing.Writer, state: &Invoked) {
 // The index of `random_at(source, index)`.
 positional fn next_draw(c: &Writing.Writer, state: &Invoked) -> u32 {
   let one = argument(&c, &state, 1)
-  let is_timeless = state.number != nowhere
-      and (c.s.m.randoms.get(state.number) else Modules.Random()).is_timeless
+  let is_timeless = state.number != nowhere and (c.s.m.randoms.get(state.number) else Modules.Random()).is_timeless
   state.wants = Settling.wants_whole(&c, one, if is_timeless then c.s.plain(.u64) else c.s.plain(.u32))
   return one
 }
@@ -1189,8 +1178,7 @@ positional fn shares_words(c: &Writing.Writer, source: u32, says_index: bool, no
   c.s.tell(
     .E005,
     node,
-    if says_index
-        then "`{a}` uses `random_at`\nnote: Two `{a}` scripts can share an index.\nhelp: Use `next_random`."
+    if says_index then "`{a}` uses `random_at`\nnote: Two `{a}` scripts can share an index.\nhelp: Use `next_random`."
         else "`{b}` runs on {number} structs\nnote: `next_random` allows 65536.\nhelp: Draw in `tick`.",
     c.s.text(own.of),
     c.s.text(own.name),
@@ -1321,7 +1309,8 @@ positional fn shaded(c: &Writing.Writer, state: &Invoked) -> Writing.Found {
     let form = c.s.row(given.type).is.form
     let is_rows = is_shown and given.is != .place and (form == .array or form == .view)
     let came = if is_rows then Shading.no_snapshot(&c, state.node)
-        else if is_shown and given.is == .place then given else Settling.value(&c, given, one)
+        else if is_shown and given.is == .place then given
+        else Settling.value(&c, given, one)
     state.found[k] = came else { break }
     if came.is == .broken { is_right = false }
   }
