@@ -235,6 +235,10 @@ positional fn add_value(c: &Edited.Code, l: &Loop, line: &Line, value: u32, by: 
     }
     let count = count_of(&c, &l, one.value)
     if count.loop != nowhere and (count.loop == l.at or not near) {
+      if count.loop != l.at and says_more(&c, &l, one) {
+        put_term(&c, &l, &line, Term(of = one.value, by = one.by, claim = one.claim))
+        continue
+      }
       let step = sat(one.by * count.step)
       if count.start != nowhere { c.room.push(&open, Part(value = count.start, by = one.by, claim = everything)) }
       if count.loop == l.at {
@@ -287,6 +291,14 @@ positional fn add_value(c: &Edited.Code, l: &Loop, line: &Line, value: u32, by: 
     }
     put_term(&c, &l, &line, Term(of = one.value, by = one.by, claim = one.claim))
   }
+}
+
+// Whether what is proved of a value that a loop inside of the loop counts says more than where that count begins and how
+// often it goes on, as in `for x in from..=to { row[x] }` with ends that are only known as it runs.
+positional fn says_more(c: &Edited.Code, l: &Loop, one: Part) -> bool {
+  if l.at != nowhere and not l.is_inside(&c, one.value) { return false }
+  let all = l.counted(&c, one.value) else { return false }
+  return one.claim.within(all) and not all.within(one.claim)
 }
 
 // Whether [value] is a parameter of the function.

@@ -228,6 +228,23 @@ fn @doubled(%to: ptr, %x: u32) -> (u32) effect present {
   return %y
 }
 
+fn @five_from(%of: ptr, %from: u32) -> (u32) effect present {
+  %zero = const u32 0
+  %one = const u32 1
+  %five = const u32 5
+  %end = add %from, %five
+  %n.3, %z.3 = loop bound 5 ends carry(%n: u32 = %from, %z: u32 = %zero) -> (u32, u32) {
+    %h = prove %n, 0, 10
+    %o = index %of, %h, 4
+    %x = load u32, %o + 0
+    %z.2 = add.wrap %z, %x
+    %n.2 = add %n, %one
+    %l = lt %n.2, %end
+    next %n.2, %z.2 while %l
+  }
+  return %z.3
+}
+
 fn @one_of(%of: ptr 4 by %n, %n: u64, %at: u64 in 0 to 5, %most: u32 in 5 to 6) -> (u32) effect present {
   %p = index %of, %at, 4
   %x = load u32, %p + 0
@@ -279,6 +296,10 @@ const free: [Shape] = [
   // A turn has a buffer of its own, goes through that and calls.
   Shape(
     turn = "    %t = stack 32\n    %n.3 = loop bound 8 ends carry(%n: u32 = %zero) -> (u32) {\n      %o = index %t, %n, 4\n      %w = add.wrap %v, %n\n      store %w, %o + 0\n      %n.2 = add %n, %one\n      %l = lt %n.2, %seven\n      next %n.2 while %l\n    }\n    %x = load u32, %t + 20\n    %s.2 = call @doubled(%q, %x) -> (u32)\n",
+  ),
+  // It calls a loop that begins at a number of which only its own turns say how great it is.
+  Shape(
+    turn = "    %c = lt %v, %seven\n    %f = select %c, %v, %zero\n    %x = call @five_from(%a, %f) -> (u32)\n    store %x, %q + 0\n    %s.2 = add.wrap %s, %x\n",
   ),
   // It hands on what is known of the numbers and addresses in front of the loop.
   Shape(
@@ -340,19 +361,19 @@ positional fn tried(shape: Shape, b: u32, first: u32, turns: u32, seed: u64) -> 
 }
 
 // Each loop that is free comes to the same in any ranges and any order of them.
-property(nth: u32 in 0..22, first: u32 in 0..=3, turns: u32 in least_turns..=most_turns, seed: u64) {
+property(nth: u32 in 0..23, first: u32 in 0..=3, turns: u32 in least_turns..=most_turns, seed: u64) {
   tried(free[nth], second_row, first, turns, seed) == .same
 }
 
 // One of few turns runs as it was.
-property(nth: u32 in 0..22, first: u32 in 0..=3, turns: u32 in 1..=least_turns - 1, seed: u64) {
+property(nth: u32 in 0..23, first: u32 in 0..=3, turns: u32 in 1..=least_turns - 1, seed: u64) {
   let came = tried(free[nth], second_row, first, turns, seed)
   came == .whole or came == .same
 }
 
 // Where the second row begins anywhere around the first, a turn may read what another one writes. Then it runs as it
 // was.
-property(nth: u32 in 0..22, behind: i32 in -2100..=2100, turns: u32 in least_turns..=most_turns, seed: u64) {
+property(nth: u32 in 0..23, behind: i32 in -2100..=2100, turns: u32 in least_turns..=most_turns, seed: u64) {
   let came = tried(free[nth], wrap(u32(3072 + behind)), 0, turns, seed)
   came == .whole or came == .same
 }
