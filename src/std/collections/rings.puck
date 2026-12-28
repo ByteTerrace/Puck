@@ -155,9 +155,9 @@ workload(head: u32 in 0..samples, held: u32 in 0..=samples) {
   unused(of = &ring)
 }
 
-/// Adds the next [count] slots to the queue without copying. Fill that many slots of [unused] in order, first part then
-/// second. Returns `false` without changes if too few are free. It cannot check which slots you filled or undo writes
-/// through the views.
+/// Adds the next [count] slots to the queue without copying, returning `false` without changes if too few are free.
+/// Fill that many slots of [unused] in order, first part then second. It cannot check which slots you filled or undo
+/// writes through the views.
 export fn commit(of: &Ring(T), count: u64) -> bool where T in any {
   // The free slots in 32 bits: the difference itself would be compared with [count] in 128.
   let free = u32(length(of.memory) - of.count)
