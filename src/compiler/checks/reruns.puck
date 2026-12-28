@@ -5,9 +5,10 @@
 ///     fn often(do: fn(i: u32)) { for k in 0..3 { do(i = 1) } }       // the same value in each turn
 ///     fn outer(do: fn(i: u32)) { twice(do = do) }                    // what a callee does with it
 ///
-/// Only values that are sure to be the same count: constants, and one value that the calls share. As for draws, no
-/// condition counts, but two ways of one choice never both run, and nobody goes on behind a way that leaves. What a
-/// cycle of calls does with its blocks is not known.
+/// Only values that are sure to be the same count: constants, and one value that the calls share. Two ways of one
+/// choice never both run, nobody goes on behind a way that leaves, and two calls do not both run where the conditions
+/// of the `if`s around them cannot both be so: one value and its `not`, or one comparison of numbers and its opposite.
+/// Any other condition counts for nothing. What a cycle of calls does with its blocks is not known.
 ///
 /// It costs a walk over the steps of each function that takes a block, and one for each of its calls of one.
 module Reruns
@@ -20,6 +21,9 @@ const nowhere: u32 = Core.nowhere
 
 // The blocks of a function that have a bit of their own.
 const most_blocks: u32 = 64
+
+// What has to be so for the step of a way of an `if` to run: that the truth value [value] is [holds].
+struct Guard { value: u32 = nowhere holds: bool = false }
 
 /// Notes [Modules.Function.again] for the functions of [m], in the order [order], which has callees first.
 export positional fn work(types: &Types.Table, m: &Modules.Module, order: &Callorder.Order) {
@@ -68,7 +72,8 @@ positional fn walk(types: &Types.Table, m: &Modules.Module, at: u32) {
       if again { break }
       let other = body.steps[later] else { break }
       if other.op != .call_block or other.number != step.number { continue }
-      again = is_same(&body, step, other) and both_run(&body, here, sat(u32(later)))
+      let there = sat(u32(later))
+      again = is_same(&body, step, other) and both_run(&body, here, there) and not ruled_out(&types, &body, here, there)
     }
     if again { made = made | bit(blocks_before(&types, &m, f, step.number)) }
   }
@@ -145,17 +150,70 @@ positional fn is_same(body: &Core.Body, a: Core.Step, b: Core.Step) -> bool {
   for k in 0..a.operands.count {
     let x = body.read(a, k)
     let y = body.read(b, k)
-    if x == y { continue }
-    let one = body.value(x)
-    let other = body.value(y)
-    if one.is != .constant or other.is != .constant or one.type != other.type or one.unit != other.unit {
-      return false
-    }
-    let p = body.numbers[one.of] else { return false }
-    let q = body.numbers[other.of] else { return false }
-    if p != q { return false }
+    if not same_value(&body, x, y) { return false }
   }
   return true
+}
+
+// Whether the values [x] and [y] are sure to be the same: one value, or two constants with one number.
+positional fn same_value(body: &Core.Body, x: u32, y: u32) -> bool {
+  if x == y { return true }
+  let one = body.value(x)
+  let other = body.value(y)
+  if one.is != .constant or other.is != .constant or one.type != other.type or one.unit != other.unit { return false }
+  let p = body.numbers[one.of] else { return false }
+  let q = body.numbers[other.of] else { return false }
+  return p == q
+}
+
+// What the region [region] asks to be so, if it is a way of an `if`, an `and`, an `or` or a choice of two values. A
+// `not` turns round what is asked of its operand.
+positional fn guard_of(body: &Core.Body, region: u32) -> Guard? {
+  let own = owner_of(&body, region)
+  if own.op != .branch { return none }
+  var value = body.read(own, 0)
+  var holds = region == own.region
+  while body.maker(value).op == .complement bound greatest(u32) {
+    value = body.read(body.maker(value), 0)
+    holds = not holds
+  }
+  return Guard(value = value, holds = holds)
+}
+
+// Whether [a] and [b] cannot both be so. Of two comparisons only those of single numbers count: a value of them is the
+// same wherever it is read, but what a view shows can change between the two.
+positional fn never_together(types: &Types.Table, body: &Core.Body, a: Guard, b: Guard) -> bool {
+  if a.value == b.value { return a.holds != b.holds }
+  let one = body.maker(a.value)
+  let other = body.maker(b.value)
+  if not one.op.is_comparison() { return false }
+  let left = body.read(one, 0)
+  let is = types.row(body.value(left).type).is
+  if is.form != .plain or is.lanes != 1 { return false }
+  if not same_value(&body, left, body.read(other, 0)) or not same_value(&body, body.read(one, 1), body.read(other, 1)) {
+    return false
+  }
+  if other.op == one.op { return a.holds != b.holds }
+  // Both of a comparison and its opposite can fail to hold, as for a float that is no number.
+  return other.op == Core.opposite(one.op) and a.holds and b.holds
+}
+
+// Whether a condition around the step [a] and one around the step [b] cannot both be so.
+positional fn ruled_out(types: &Types.Table, body: &Core.Body, a: u32, b: u32) -> bool {
+  var at = region_of(&body, a)
+  while at != 0 bound greatest(u32) {
+    if let one = guard_of(&body, at) {
+      var beside = region_of(&body, b)
+      while beside != 0 bound greatest(u32) {
+        if let two = guard_of(&body, beside) {
+          if never_together(&types, &body, one, two) { return true }
+        }
+        beside = parent_of(&body, beside)
+      }
+    }
+    at = parent_of(&body, at)
+  }
+  return false
 }
 
 // Whether a way runs the step [a] and then the step [b], which stands behind it.
