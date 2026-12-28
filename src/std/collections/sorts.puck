@@ -897,8 +897,9 @@ fn draw_pairs(seed: u64, width: u64 in 1..=bits(u64), keys: &[u64], ids: &[u32])
 /// before calling. If one condition remains unproved, handle it with `else`. Scratch contents are unspecified
 /// afterward.
 ///
-/// Keep the previous tick's order when possible. Ordered input needs one scan. Nearly sorted input has taken about a
-/// fifth of the time of random input in prior measurements.
+/// Keep the previous tick's order when possible. Ordered input needs one scan. Strictly descending input is found by a
+/// second scan and reversed. Nearly sorted input has taken about a fifth of the time of random input in prior
+/// measurements.
 ///
 /// After checking for ordered or nearly ordered input, the implementation uses [sort] for up to 36 pairs. Larger inputs
 /// use 8-bit radix digits, skipping constant bits. It can try the highest two useful digits (three above 16,384 keys)
@@ -1064,11 +1065,63 @@ property(seed: u64, n: u32 in 0..=tried_keys, kind: u32 in 0..6) {
   is_as_by_rule(seed = seed, n = n, kind = kind, like = 0u8)
 }
 
-// Already ordered inputs need no moves. Nearly ordered inputs may finish within the insertion budget.
+example {
+  // A row that falls at every step, and one that falls but for pairs of equal keys, which keep their order.
+  let keys = stack([u64; 200])
+  let ids = stack([u32; 200])
+  let room = stack([u64; 200])
+  let room_ids = stack([u32; 200])
+  for i in 0..200 {
+    keys[i] = u64(199 - i) << 3
+    ids[i] = i
+  }
+  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  for i in 0..200 { keys[i] == u64(i) << 3 and ids[i] == 199 - i }
+  for i in 0..200 {
+    keys[i] = u64((199 - i) / 2)
+    ids[i] = i
+  }
+  sort_by_key(keys = keys, ids = ids, room = room, room_ids = room_ids)
+  for i in 0..200 { keys[i] == u64(i / 2) }
+  for i in 0..100 { ids[2 * i] == 198 - 2 * i and ids[2 * i + 1] == 199 - 2 * i }
+}
+
+example {
+  // The same two rows as records, more than [sort_by_number] sorts by comparing.
+  let all = stack([Keyed; 200])
+  let room = stack([Keyed; 200])
+  for i in 0..200 { all[i] = Keyed(key = u64(199 - i), id = i) }
+  sort_by_number(items = all, room = room, number = (it) { it.key })
+  for i in 0..200 { all[i].key == u64(i) and all[i].id == 199 - i }
+  for i in 0..200 { all[i] = Keyed(key = u64((199 - i) / 2), id = i) }
+  sort_by_number(items = all, room = room, number = (it) { it.key })
+  for i in 0..200 { all[i].key == u64(i / 2) }
+  for i in 0..100 { all[2 * i].id == 198 - 2 * i and all[2 * i + 1].id == 199 - 2 * i }
+}
+
+// Already ordered inputs need no moves. Nearly ordered inputs may finish within the insertion budget. An input with too
+// many descents for that may have nothing but descents.
 fn settled(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) -> bool where T in any, I in any {
   if length(all.keys) <= always_inserted { return insert(all = all, number = number, carries = carries) }
-  let falls = near(keys = all.keys, number = number) else { return false }
+  let falls = near(keys = all.keys, number = number) else {
+    return turned_if_falling(all = all, number = number, carries = carries)
+  }
   return falls == 0 or insert(all = all, number = number, carries = carries)
+}
+
+// Where each key is less than the one before it, turn the row around and say `true`. No two keys are equal then, so
+// that keeps every tie. Any other row is left as it is, at its first pair that does not fall.
+fn turned_if_falling(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) -> bool where T in any, I in any {
+  let start = all.keys[0] else { return false }
+  var last = number(it = start)
+  for i in 1..length(all.keys) {
+    let own = number(it = all.keys[i])
+    if own >= last { return false }
+    last = own
+  }
+  turn_around(items = all.keys)
+  if carries() { turn_around(items = all.ids) }
+  return true
 }
 
 // Cover every set bit in [bits] with eight-bit digits. Store their starting offsets highest first in [to] and return
