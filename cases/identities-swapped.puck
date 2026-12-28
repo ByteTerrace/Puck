@@ -42,12 +42,12 @@ identity(x: u8) { nothing_of(x = x) => 0 }
 
 fn counts_dropped() -> u32 {
   let t = stack(Tally())
-  let zero = nothing_of(x = counted(t = t))
+  let zero = nothing_of(x = counted(t = &t))
   return wrap(t.n * 10 + u32(zero))
 }
 fn counts_read() -> u32 {
   let t = stack(Tally())
-  let both = kept(x = kept(x = counted(t = t)))
+  let both = kept(x = kept(x = counted(t = &t)))
   return wrap(t.n * 10 + u32(both))
 }
 example { counts_dropped() == 10 and counts_read() == 17 }
@@ -60,3 +60,11 @@ fn read_elsewhere(x: u8) -> u8 {
   return flipped(x = one) ^ one
 }
 example { read_elsewhere(x = 0) == 255 and read_elsewhere(x = 0x0F) == 255 }
+
+// What the type of a parameter of the line says is asked where the function takes any number: a shift rounds down, and
+// the division does not for a number below 0.
+fn halved(a: i32) -> i32 { return a / 2 }
+identity(a: i32 in 0..) { halved(a = a) => a >> 1 }
+fn any_half(a: i32) -> i32 { return halved(a = a) }
+fn byte_half(a: u8) -> i32 { return halved(a = i32(a)) }
+example { any_half(a = -3) == -1 and any_half(a = 7) == 3 and byte_half(a = 255) == 127 }

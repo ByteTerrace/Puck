@@ -1917,7 +1917,8 @@ The compiler uses a line before it puts functions into each other, and only wher
 - What stands behind `when`, and what the types of the parameters say, is known at that
   place: by its numbers, by the ranges of its values, or since an `if`
   around it, or one in front of it that returns, asked the same. A range that a function on the left side asks for
-  anyway needs no proof. A line with a parameter whose range is said by another parameter is not used.
+  anyway needs no proof. A line that ties one parameter to another is not used, nor one with a limit of a type that no
+  range says, such as the variants of an enum, unless a function on the left side asks for it.
 - More calls go than come, or as many where the line has as many on both sides. What the
   left side worked out may be read elsewhere, and then stays.
 - The right side calls no function that leads back to the one that is changed.
