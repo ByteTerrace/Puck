@@ -253,7 +253,7 @@ export fn push_or_overwrite(to: &Ring(T), item: T) -> T? where T in any {
   if length(memory) == 0 { return item }
   let head = around(at = to.head, capacity = length(memory), width = 1)
   let oldest = memory[head]
-  to.head = next_head(head = to.head, count = 1, capacity = length(memory))
+  to.head = around(at = head + 1, capacity = length(memory), width = 1)
   memory[head] = item
   return oldest
 }
@@ -301,7 +301,7 @@ export fn pop(from: &Ring(T)) -> T? where T in any {
   let memory = from.memory
   if from.count == 0 { return none }
   let head = around(at = from.head, capacity = length(memory), width = 1)
-  from.head = next_head(head = from.head, count = 1, capacity = length(memory))
+  from.head = around(at = head + 1, capacity = length(memory), width = 1)
   from.count = from.count - 1
   return memory[head]
 }
