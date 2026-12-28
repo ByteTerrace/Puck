@@ -128,7 +128,12 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     Sourcing.beside_names(&first.program, path, &names)
     for name in names.used() {
       let place = m.room.joined([folder_of(path), name])
-      let file = Beside(path = path, name = m.room.copy(name), text = m.read(place) else "", is_there = Shell.is_file(place))
+      let file = Beside(
+        path = path,
+        name = m.room.copy(name),
+        text = m.read(place) else "",
+        is_there = Shell.is_file(place),
+      )
       m.room.push(&beside, file)
     }
   }
@@ -470,7 +475,7 @@ positional fn asks(
   if block == nowhere { return }
   let takes = stack(Lists.List(u8))      // The parameters of the property,
   let makes = stack(Lists.List(u8))      // what the calls get that they write to,
-  let gives = stack([Lists.List(u8); 2]) // the arguments of both,
+  let gives = stack([Lists.List(u8); 2])  // the arguments of both,
   let holds = stack(Lists.List(u8))      // and what has to be the same.
   let is_positional = tree.is_positional(item)
   var behind = tree.node(item).first
@@ -492,31 +497,38 @@ positional fn asks(
         if to.count != 0 { room.push_all(&to, ", ") }
         if not is_positional { room.push_all(&to, room.joined([own, " = "])) }
         let digit: [u8] = if k == 0 then "a_" else "b_"
-        room.push_all(&to, if is_view then room.joined([digit, own, "[0..n_", own, "]"])
-          else if is_place then room.joined(["&", digit, own])
-          else own)
+        room.push_all(
+          &to,
+          if is_view then room.joined([digit, own, "[0..n_", own, "]"])
+              else if is_place then room.joined(["&", digit, own])
+              else own,
+        )
       }
       if is_view {
         let item_type = element_of(type)
-        room.push_all(&makes, room.joined([
-          "  let n_", own, " = min(length(", own, "), 64)\n  let a_", own, " = stack([", item_type, "; 64])\n  let b_", own,
-          " = stack([", item_type, "; 64])\n  for k in 0..n_", own, " {\n    a_", own, "[k] = ", own, "[k]\n    b_", own,
-          "[k] = ", own, "[k]\n  }\n"
-        ]))
+        room.push_all(
+          &makes,
+          room.joined([
+            "  let n_", own, " = min(length(", own, "), 64)\n  let a_", own, " = stack([", item_type,
+            "; 64])\n  let b_", own, " = stack([", item_type, "; 64])\n  for k in 0..n_", own, " {\n    a_", own,
+            "[k] = ", own, "[k]\n    b_", own, "[k] = ", own, "[k]\n  }\n"
+          ]),
+        )
         let same = room.joined(["a_", own, "[0..n_", own, "] == b_", own, "[0..n_", own, "]"])
         let is_secret = Texts.find(text = type, part = "secret ") != none
         room.push_all(&holds, room.joined(if is_secret then ["  reveal(", same, ")\n"] else ["  ", same, "\n"]))
       } else if is_place {
-        room.push_all(&makes, room.joined(["  let a_", own, " = stack(", own, ")\n  let b_", own, " = stack(", own, ")\n"]))
+        room.push_all(
+          &makes,
+          room.joined(["  let a_", own, " = stack(", own, ")\n  let b_", own, " = stack(", own, ")\n"]),
+        )
         room.push_all(&holds, room.joined(["  a_", own, " == b_", own, "\n"]))
       }
     }
   }
   let is_told = any(for token in behind..max(behind, tree.node(block).first) { tree.tokens.text(token) == "->" })
   let calls = if is_told
-      then room.joined([
-        "  ", name, "(", gives[0].used(), ") == ", copied, name, "(", gives[1].used(), ")\n"
-      ])
+      then room.joined(["  ", name, "(", gives[0].used(), ") == ", copied, name, "(", gives[1].used(), ")\n"])
       else room.joined(["  ", name, "(", gives[0].used(), ")\n  ", copied, name, "(", gives[1].used(), ")\n"])
   // The copy stands in front, since a `workload` behind the function times that one.
   let start = tree.start(item)
@@ -604,14 +616,7 @@ positional fn is_beside(all: [Case], k: u32, one: Case) -> bool {
 }
 
 // Says what came of the module [from]. Returns how many places nobody notices a mistake in.
-positional fn say(
-  p: &Excerpts.Page,
-  tree: &Grammar.Tree,
-  from: Source,
-  all: bool,
-  of: &Told,
-  begun: u64,
-) -> u32 {
+positional fn say(p: &Excerpts.Page, tree: &Grammar.Tree, from: Source, all: bool, of: &Told, begun: u64) -> u32 {
   let cases = of.cases.used()
   var found: u32 = 0
   var item: u32 = 0
