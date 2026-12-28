@@ -227,11 +227,12 @@ export positional fn limits(k: &Knowledge, type: u32) -> Bounds.Range {
   return if is_number(&k, type) then types.limits(type) else Bounds.any
 }
 
-// Whether a value of [type] is one number whose size a proof can ask about.
+// Whether a value of [type] is one number whose size a proof can ask about. An enum with payloads is not: which variant
+// it is has an atom of its own, and two of one variant can hold different things.
 export positional fn is_number(k: &Knowledge, type: u32) -> bool {
   let is = k.row(type).is
   return (is.form == .plain and is.kind != .ptr and not is.kind.is_float())
-      or is.form == .choice
+      or (is.form == .choice and k.row(type).traits & .holds == .none)
       or is.form == .measure
       or (is.form == .open and is.marks & .number != .none)
 }
