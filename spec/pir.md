@@ -392,7 +392,8 @@ are one too many: it asks once in front of the loop whether the turns are within
 run where they are not, which ends the program in the turn that did so before.
 Drains splits a loop that takes one of something in each turn where nothing is left.
 Closings counts the turns of a loop whose two indexes close in on each other.
-Reeled has a loop that does one thing to several neighbours do it to one of them a turn.
+[Sidewise](../src/compiler/native/sidewise.puck) does `and`, `or` and `xor` of the four words of a number of 256 bits
+in one step: one read of each row, the operator on vectors of four words, and one write.
 
 [Lanewise](../src/compiler/native/lanewise.puck) runs as many turns of a loop at once as a vector register has lanes,
 where [Linked.Goal.wider](../src/compiler/link/linked.puck) asks for it, which is off until tried. Its head says which
