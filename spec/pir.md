@@ -399,6 +399,8 @@ run where they are not, which ends the program in the turn that did so before.
 is read once in front of the loop and written once behind it, and each `fault` of the loop has the store in front of it,
 so memory holds what it did. It does so where nothing else in the loop can meet the place, or else in a copy of the loop
 behind a question of whether the bytes are apart, which is made only where the lanes take it.
+[Guards](../src/compiler/passes/guards.puck) makes two loops of a small one that asks in each turn what no turn changes,
+and asks an inner loop's question once in front of both loops where the outer turns do nothing else.
 [Drains](../src/compiler/native/drains.puck) splits a loop that takes one of something in each turn where nothing is left:
 a copy does the turns that find some and asks nothing. A loop that counts its turns for a limit by its index stays whole.
 Lanewise takes a loop whose two counters close in on each other too, one up and one down by 1: it reckons in front

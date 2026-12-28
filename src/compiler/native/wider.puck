@@ -1,9 +1,11 @@
 /// What is done to the steps of one function so that its processor moves more at once, between `Pir.show` and the
 /// choosing of instructions: loops run as many turns at once as a register has lanes ([Lanewise]), and then structs are
 /// copied and cleared in pieces as large as a register ([StructCopies]). Both take 64 bytes where the processor has
-/// AVX-512. In front of the lanes, places in memory that each turn of a loop stores go into registers ([Keeps]). In front of the copies, `and`, `or` and `xor` of the four words of a long number become one step
-/// ([Sidewise]), and two such numbers that a loop compares are read as two vectors ([FourWords]). In between, the
-/// addresses of elements that a loop goes through go on by themselves ([Paces]).
+/// AVX-512. In front of the lanes, places in memory that each turn of a loop stores go into registers ([Keeps]), and
+/// ahead of that a loop asks in front of it what all its turns would answer alike ([Guards]). In front of the copies,
+/// `and`, `or` and `xor` of the four words of a long number become one step ([Sidewise]), and two such numbers that a
+/// loop compares are read as two vectors ([FourWords]). In between, the addresses of elements that a loop goes through
+/// go on by themselves ([Paces]).
 ///
 /// A function that has to do with secrets is left as it is. Nothing here makes a jump or an address of a value, but
 /// pieces are wider than what the source says is secret, and the last check on bytes would have to follow them.
@@ -15,6 +17,7 @@ import Drains
 import Edited
 import Features
 import FourWords
+import Guards
 import Keeps
 import Lanewise
 import Paces
@@ -70,11 +73,15 @@ export positional fn run(
   c.room.open(&c.arena.source)
   Edited.read(&c, &body)
   let widest: u32 in 32..=64 = if Features.has(features, .avx512) then 64 else 32
+  // Ahead of all that reads a loop: a question that no turn changes keeps it from lanes.
+  if loops { let _ = Guards.split(&c) }
   // In front of the lanes, which may take the turns that ask nothing.
   if turns { let _ = Drains.run(&c) }
   // In code of a node too, where only what no other thread sees is kept.
   if loops and stores and Keeps.run(&c, f.effect == .node, widest == 64, body.params) { t.differs = true }
   if turns and Lanewise.run(&c, widest == 64, body.params) { t.differs = true }
+  // Behind the lanes, which read each loop where it stands.
+  if loops { let _ = Guards.lift(&c) }
   if paces { let _ = Paces.run(&c) }
   // Both processors get the same of it: a number of 256 bits fills a register of 32 bytes.
   // In front of what joins words: it reads the words of a comparison as they were loaded.
