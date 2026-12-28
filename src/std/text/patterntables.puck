@@ -8,10 +8,16 @@
 /// gives a [Table], the counts of the machine and where its parts lie. A [Table] is numbers alone, so it can be a
 /// constant and lie in state, and every match takes the words and their [Table].
 ///
-/// Words that are part of the program are checked by the compiler, where [sealed] gives the value of a constant.
-/// Damaged words do not compile, and a match costs no check while the program runs:
+/// A table that is part of a program is made of the text of its pattern while the program is compiled, and checked
+/// there, where [sealed] gives the value of a constant. A pattern that cannot be read and words that are damaged do not
+/// compile, and a match costs no check while the program runs:
 ///
-///     const digits: [u32; 1234] = Json.constant(file("digits.json"))         // what `write_table` wrote
+///     const digits_words: u32 = Patterns.table_words(spelling = "[0-9]+")
+///     const digits: [u32; digits_words] = {
+///       let words = stack([u32; digits_words])
+///       Patterns.table_into(into = words, spelling = "[0-9]+")
+///       words
+///     }
 ///     const digits_table: PatternTables.Table = PatternTables.sealed(words = digits)
 ///
 ///     let found = stack(PatternTables.Search(text = line, room = room))
@@ -23,8 +29,8 @@
 ///       }
 ///     }
 ///
-/// `Patterns.read` takes memory from a source, which no constant can do, so no constant asks a pattern for its table:
-/// the program has the numbers, listed in its source or in a file that `file(..)` reads, and says how many they are.
+/// A world cannot import `Patterns`, which imports raw modules, so a world has the numbers of its tables: listed in its
+/// source, or in a file that `file(..)` reads.
 ///
 /// Words that are loaded, from a file or over a wire, are checked once, where they are loaded, by [checked]. A world
 /// keeps the [Table] in its state beside the words:
@@ -768,8 +774,9 @@ export fn sealed(words: [u32]) -> Table {
   return table
 }
 
-// Faults in a function whose name says what [damage] is, which is what the compiler shows of a constant that ends in a
-// fault: a loop that passes its bound is one.
+// Faults in a function whose name says what [damage] is. The language has no fault that takes a text, and what the
+// compiler shows of a constant that ends in a fault is the name of the function, where a loop that passes its bound is
+// one.
 fn refuse(damage: Damage) {
   match damage {
     head { the_head_of_the_pattern_table_is_damaged_or_words_are_missing() }

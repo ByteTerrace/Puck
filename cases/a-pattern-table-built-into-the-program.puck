@@ -1,64 +1,32 @@
-// A table of `a*` that is built into the program is checked while the program is compiled, and one that is loaded is
+// A table is made of the text of its pattern and checked while the program is compiled, and one that is loaded is
 // checked once and what the check found is kept in state.
 module BuiltInTable
 import PatternTables
+import Patterns
 
-// The letter `a` is 1 and all else 0, state 1 reads more of `a` and state 2 anything.
-fn write_a_star(into: &[u32]) -> u64? {
-  let of_ascii = stack([u8; 128])
-  of_ascii['a'] = 1
-  let branches = stack([PatternTables.Branch; 1])
-  branches[0] = PatternTables.Branch(
-    has_behind = false,
-    has_ahead = true,
-    ahead_local = true,
-    body = 1,
-    behind = 2,
-    ahead = 2,
-    ahead_back = 2,
-    finder = 2,
-  )
-  let joined = stack([u32; 48])
-  let starts: [u32] = [0, 'a', 'b']
-  let of_run: [u8] = [0, 1, 0]
-  let accepting: [bool] = [false, true, true]
-  let steps: [u32] = [1, 1, 1, 2, 3, 3]
-  let machine = PatternTables.Machine(
-    branches = branches,
-    starts = starts,
-    of_run = of_run,
-    of_ascii = of_ascii,
-    states = 3,
-    letters = 2,
-    whole = 1,
-    accepts = accepting,
-    next = steps,
-    joined = joined,
-  )
-  return PatternTables.write(into = &into, of = machine)
+const digits_words: u32 = Patterns.table_words(spelling = "[0-9]+")
+const digits: [u32; digits_words] = {
+  let words = stack([u32; digits_words])
+  Patterns.table_into(into = words, spelling = "[0-9]+")
+  words
 }
-
-const words: [u32; 159] = {
-  let made = stack([u32; 159])
-  let _ = write_a_star(into = made)
-  made
-}
-const table: PatternTables.Table = PatternTables.sealed(words = words)
+const digits_table: PatternTables.Table = PatternTables.sealed(words = digits)
 
 state {
-  loaded: [u32; 159]
+  loaded: [u32; digits_words]
   kept: PatternTables.Table? = none
   matched: u32 = 0
 }
 
 tick {
-  if PatternTables.accepts(words = words, table = table, text = "aaa") == true { matched = sat(matched + 1) }
+  if PatternTables.accepts(words = digits, table = digits_table, text = "123") == true { matched = sat(matched + 1) }
   if kept == none { kept = PatternTables.checked(words = loaded) }
   let found = kept else { return }
-  if PatternTables.accepts(words = loaded, table = found, text = "aa") == true { matched = sat(matched + 1) }
+  if PatternTables.accepts(words = loaded, table = found, text = "7") == true { matched = sat(matched + 1) }
 }
 
 example {
-  PatternTables.accepts(words = words, table = table, text = "aaa") == true
-  PatternTables.accepts(words = words, table = table, text = "ab") == false
+  PatternTables.accepts(words = digits, table = digits_table, text = "123") == true
+  PatternTables.accepts(words = digits, table = digits_table, text = "12a") == false
+  PatternTables.damage_of(words = digits) == none
 }

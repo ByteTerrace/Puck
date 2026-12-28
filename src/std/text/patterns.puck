@@ -122,6 +122,7 @@
 /// for want of states and each call costs the same on every machine, whatever came before. Do that where the same
 /// answer has to come out everywhere, as in a simulation. A tick cannot hold a [Pattern], whose tables are views, but
 /// it can read the numbers that [write_table] made of a whole one, which [PatternTables] checks and matches by.
+/// A program that is no world can have the table of a pattern built into it, see [table_into].
 ///
 /// The design follows Varatalu, Veanes and Ernits, "RE#: High Performance Derivative-Based Regex Matching with
 /// Intersection, Complement, and Lookarounds" (POPL 2025), on Brzozowski, "Derivatives of regular expressions" (JACM
@@ -1366,6 +1367,83 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
     return none
   }
   return written
+}
+
+// ---- A table that is built into a program
+//
+//     const words: u32 = Patterns.table_words(spelling = "[0-9]+")
+//     const table: [u32; words] = {
+//       let made = stack([u32; words])
+//       Patterns.table_into(into = made, spelling = "[0-9]+")
+//       made
+//     }
+//
+// The compiler reads the pattern while it checks the program, with the room of an arena over a buffer of its own, and
+// [PatternTables.sealed] then checks the table. A world cannot import this module, which imports raw ones.
+
+// The room in which a pattern is read for a constant: the most that one buffer of `stack` has. A short pattern takes
+// about 860 KB of it at the limit of states that a pattern has unless it says another.
+const constant_room: u32 = 1 << 20
+
+/// The most words of a table that [table_words] and [table_into] make: the most numbers that a block can give a
+/// constant.
+export const most_constant_words: u32 = 1 << 16
+
+/// Returns how many words the table of the pattern [spelling] has, for the length of the constant that [table_into]
+/// fills. It is for constants: it takes more than 1 MiB of stack. A pattern that has no such table is a fault, so a
+/// constant of it does not compile, and the message names the function of this module that says what is wrong. While a
+/// program runs, [read] a pattern that may be wrong, which says more.
+export fn table_words(spelling: [u8]) -> u32 {
+  return built(stack([u32; most_constant_words]), spelling) else 0
+}
+
+/// Writes the table of the pattern [spelling] into [into], which has as many words as [table_words] says, or more. It
+/// is for constants, as [table_words] is, and faults where that does, and where [into] has too few words.
+export fn table_into(into: &[u32], spelling: [u8]) { let _ = built(&into, spelling) }
+
+// Reads [spelling], makes it whole and writes its table into [into], or faults and returns `none`.
+positional fn built(into: &[u32], spelling: [u8]) -> u32? {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; constant_room]))
+  let p = stack(Pattern())
+  if not p.read(spelling = spelling, from = &arena.source) or not p.make_whole() {
+    refuse_constant(p.fault)
+    return none
+  }
+  let count = p.write_table(&into) else {
+    refuse_constant(p.fault)
+    return none
+  }
+  if count > most_constant_words { return none }
+  return u32(count)
+}
+
+// Faults in a function whose name says what is wrong. The language has no fault that takes a text, and what the
+// compiler shows of a constant that ends in a fault is the name of the function, where a loop that passes its bound is
+// one.
+positional fn refuse_constant(fault: PatternSyntax.Fault) {
+  match fault {
+    no_memory { the_pattern_needs_more_memory_than_a_constant_has() }
+    many_states, many_terms { the_pattern_needs_more_states_or_terms_than_the_limit_allows() }
+    no_room { the_table_of_the_pattern_does_not_fit_into_the_words() }
+    else { patterns_cannot_read_the_pattern_and_read_at_run_time_says_why() }
+  }
+}
+
+fn the_pattern_needs_more_memory_than_a_constant_has() { while true bound 1 { } }
+fn the_pattern_needs_more_states_or_terms_than_the_limit_allows() { while true bound 1 { } }
+fn the_table_of_the_pattern_does_not_fit_into_the_words() { while true bound 1 { } }
+fn patterns_cannot_read_the_pattern_and_read_at_run_time_says_why() { while true bound 1 { } }
+
+// What a constant is made with writes a table of as many words as it says.
+example {
+  let written = stack([u32; 1024])
+  table_into(into = written, spelling = "a+b")
+  let count = table_words(spelling = "a+b")
+  let own = written[0..count] else { return false }
+  let table = PatternTables.checked(words = own) else { return false }
+  PatternTables.accepts(words = own, table = table, text = "aab") == true
+  PatternTables.accepts(words = own, table = table, text = "ba") == false
 }
 
 // ---- Trials of the syntax and of what a match is
