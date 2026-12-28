@@ -123,16 +123,18 @@ export struct Part { code: [u8] = "" heads: [u8] = "" }
 /// end ([Making.halves_of]), how many and a line for each.
 export struct Learned { is_known: bool = false all: [Lie] = [] unjudged: u32 = 0 names: [u8] = "" }
 
-/// Such a sentence, and the number of the name of the module of the type.
-export struct Lie { home: u32 = 0 said: [u8] = "" }
+/// Such a sentence, and the number of the name of the module of the type, or `none` where no source has a page of that
+/// name.
+export struct Lie { home: u32? = none said: [u8] = "" }
 
-const nowhere: u32 = Interners.nowhere
+// More sources than this a command does not take in, so that the number behind that of each is still a `u32`.
+const most_sources: u32 = greatest(u32) - 1
 
 /// What becomes of the source [at].
 export positional fn how_of(v: &Book, at: u32) -> How { return v.how[at] else .named }
 
 // How many sources a command can have.
-positional fn count_of(v: &Book) -> u32 { return u32(min(length(v.sources), nowhere - 1)) }
+positional fn count_of(v: &Book) -> u32 { return u32(min(length(v.sources), most_sources)) }
 
 // ---- The facts
 
@@ -385,7 +387,7 @@ positional fn find_lies(m: &Shell.Shell, v: &Book, at: u32) {
     let home = p.string("")
     let said = p.string("")
     if not p.is_whole() { return }
-    m.room.push(&all, Lie(home = v.names.find(home) else nowhere, said = said))
+    m.room.push(&all, Lie(home = v.names.find(home), said = said))
   }
   own.unjudged = p.word(0)
   own.names = m.room.copy(p.long_text(""))
@@ -401,7 +403,8 @@ positional fn from_outside(m: &Shell.Shell, v: &Book, marks: [bool], taken: [boo
     let is_outside = (taken[at] else false) and not (marks[at] else true)
     if not is_outside { continue }
     for one in (v.lies[at] else Learned()).all {
-      if any(for home in homes_of(&v, one.home) { marks[home.source] else false }) { m.room.push(&all, one.said) }
+      let name = one.home else { continue }
+      if any(for home in homes_of(&v, name) { marks[home.source] else false }) { m.room.push(&all, one.said) }
     }
   }
   m.room.sort(items = &all.used(), less = (a, b) { Views.is_less(a = a, b = b) })
@@ -472,9 +475,17 @@ export positional fn open(m: &Shell.Shell, v: &Book, sources: [Assembling.Source
 positional fn connect(m: &Shell.Shell, v: &Book) {
   for k in 0..count_of(&v) {
     for page in (v.facts[k] else SourceFacts.Facts()).pages {
-      m.room.push(&v.homes, Home(name = v.names.intern(page.name, &m.room.from), source = k, is_own = true))
+      if let name = v.names.intern(page.name, &m.room.from) {
+        m.room.push(&v.homes, Home(name = name, source = k, is_own = true))
+      } else {
+        m.room.mark_short()
+      }
       if page.implements == "" { continue }
-      m.room.push(&v.homes, Home(name = v.names.intern(page.implements, &m.room.from), source = k))
+      if let name = v.names.intern(page.implements, &m.room.from) {
+        m.room.push(&v.homes, Home(name = name, source = k))
+      } else {
+        m.room.mark_short()
+      }
     }
     if is_plan(&v, k) { m.room.push(&v.plans, k) }
   }
@@ -769,7 +780,7 @@ export positional fn learns(m: &Shell.Shell, v: &Book, h: &Making.Making) {
     // One that nothing leads to after all says nothing, unless another command knows better.
     if not is_read and (v.lies[at] else Learned()).is_known { continue }
     let all = stack(Lists.List(Lie))
-    for one in said.used() { m.room.push(&all, Lie(home = v.names.find(one.home) else nowhere, said = one.said)) }
+    for one in said.used() { m.room.push(&all, Lie(home = v.names.find(one.home), said = one.said)) }
     let now = Learned(is_known = is_right, all = all.used(), unjudged = unjudged, names = m.room.copy(names.used()))
     if is_right and v.is_on and v.keeps { takes(&m, &v, at, now) }
     v.lies[at] = now else { break }
@@ -798,7 +809,11 @@ positional fn learned_words(m: &Shell.Shell, v: &Book, one: Learned) -> [u32] {
   p.write(&m.room.from)
   let _ = p.word(u32(length(one.all)))
   for lie in one.all {
-    let _ = p.string(v.names.text(lie.home))
+    if let home = lie.home {
+      let _ = p.string(v.names.text(home))
+    } else {
+      let _ = p.string("")
+    }
     let _ = p.string(lie.said)
   }
   let _ = p.word(one.unjudged)

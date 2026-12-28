@@ -2,8 +2,7 @@
 /// index a parallel list or compare names from the same table.
 ///
 ///     let names = stack(Interners.Interner)
-///     let key = names.intern("width", &arena.source)
-///     if key == Interners.nowhere { return none }
+///     let key = names.intern("width", &arena.source) else { return none }
 ///
 /// The table keeps views without copying bytes. Keep stored text readable and unchanged for the lifetime of the table.
 /// The first insertion determines which view [text] returns. Looking up the same bytes in another buffer leaves the
@@ -25,13 +24,10 @@ export struct Interner {
   index: Indexes.Index
 }
 
-/// The reserved result when a new name cannot be stored.
-export const nowhere: u32 = greatest(u32)
-
-/// Returns the number for [text], assigning one if needed, or [nowhere] if [from] cannot grow the table. Keep newly
-/// stored bytes readable and unchanged. Failure preserves all name assignments even if the index grew.
-export positional fn intern(n: &Interner, text: [u8], from: &Memory.Source) -> u32 {
-  let next: u32 in 0..=Indexes.most = n.texts.count else { return nowhere }
+/// Returns the number for [text], assigning one if needed, or `none` if [from] cannot grow the table for a new name.
+/// Keep newly stored bytes readable and unchanged. Failure preserves all name assignments even if the index grew.
+export positional fn intern(n: &Interner, text: [u8], from: &Memory.Source) -> u32? {
+  let next: u32 in 0..=Indexes.most = n.texts.count else { return none }
   let found = Growable.find_or_insert_text(
     into = &n.index,
     text = text,
@@ -40,11 +36,11 @@ export positional fn intern(n: &Interner, text: [u8], from: &Memory.Source) -> u
       (n.texts.get(k) else "") == text
     },
     from = &from,
-  ) else { return nowhere }
+  ) else { return none }
   if found == next and not Growable.push(to = &n.texts, item = text, from = &from) {
     // Roll back the index insertion or the next name would reuse a number still mapped to this one.
     let _ = n.index.remove(hash = (seed) { MulCrc.hash(data = text, seed = seed) }, same = (k) { k == next })
-    return nowhere
+    return none
   }
   return found
 }
@@ -53,8 +49,8 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 4096]))
   let names = stack(Interner)
-  let first = names.intern("width", &arena.source)
-  let other = names.intern("height", &arena.source)
+  let first = names.intern("width", &arena.source) else 9
+  let other = names.intern("height", &arena.source) else 9
   first == 0 and other == 1
   names.intern("width", &arena.source) == first
   names.text(first) == "width" and names.text(other) == "height"
@@ -66,8 +62,27 @@ example {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 136]))
   let names = stack(Interner)
-  names.intern("first", &arena.source) == nowhere
+  names.intern("first", &arena.source) == none
   length(names.index.slots) == 16 and names.index.count == 0
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let names = stack(Interner)
+  names.intern("width", &arena.source) == 0 and names.intern("height", &arena.source) == 1
+  // From a source that has nothing to give, new names fit only into what the table already has.
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  let letters = "abcdefghijklmnopqrstuvwxyz"
+  var had: u32 = 2
+  for k in 1..=26 {
+    if names.intern(letters[0..k] else "", &spent.source) != none { wrap(had += 1) }
+  }
+  had < 28 and names.texts.count == had and names.index.count == had
+  names.intern("depth", &spent.source) == none and names.find("depth") == none
+  names.intern("width", &spent.source) == 0 and names.find("height") == 1
+  names.text(0) == "width" and names.text(1) == "height"
 }
 
 example {

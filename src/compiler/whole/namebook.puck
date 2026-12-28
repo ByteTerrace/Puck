@@ -223,8 +223,12 @@ positional fn put_shelf(b: &Book, m: &Shell.Shell, to: &Shelf, files: [u32]) {
   for at in files {
     for page in (b.facts.facts[at] else SourceFacts.Facts()).pages {
       if page.is_plan or to.names.find(page.name) != none { continue }
-      let _ = to.names.intern(page.name, &m.room.from)
-      m.room.push(&to.files, at)
+      // A number without its file would give each later name the file of another one.
+      if to.names.intern(page.name, &m.room.from) == none {
+        m.room.mark_short()
+      } else {
+        m.room.push(&to.files, at)
+      }
     }
   }
 }
@@ -250,7 +254,7 @@ positional fn bring(m: &Shell.Shell, g: &Gathering, at: u32) {
 // Has the program have who has the module or the interface [name].
 positional fn ask_for(b: &Book, m: &Shell.Shell, g: &Gathering, library: &Shelf, name: [u8]) {
   if g.done.find(name) != none { return }
-  let _ = g.done.intern(name, &m.room.from)
+  if g.done.intern(name, &m.room.from) == none { m.room.mark_short() }
   let there = on_shelf(&g.own, name) else {
     if let std = on_shelf(&library, name) { bring(&m, &g, std) }
     return
@@ -409,10 +413,17 @@ positional fn connect(e: &Edition) {
       let at = files[nth]
       for page in (e.facts[at] else SourceFacts.Facts()).pages {
         let place = sat(u32(nth))
-        let name = g.names.intern(page.name, &t.room.from)
-        t.room.push(&g.homes, Home(name = name, source = at, nth = place, is_own = true))
+        if let name = g.names.intern(page.name, &t.room.from) {
+          t.room.push(&g.homes, Home(name = name, source = at, nth = place, is_own = true))
+        } else {
+          t.room.mark_short()
+        }
         if page.implements == "" { continue }
-        t.room.push(&g.homes, Home(name = g.names.intern(page.implements, &t.room.from), source = at, nth = place))
+        if let name = g.names.intern(page.implements, &t.room.from) {
+          t.room.push(&g.homes, Home(name = name, source = at, nth = place))
+        } else {
+          t.room.mark_short()
+        }
       }
     }
     t.room.sort(items = &g.homes.used(), less = (a, b) { a.name < b.name or (a.name == b.name and a.nth < b.nth) })
@@ -611,7 +622,7 @@ positional fn put_quoted(e: &Edition, text: [u8], to: &Lists.List(u8)) {
     let word = rest[0..end] else ""
     at = (at + end)
     if word == "" or had.find(word) != none { continue }
-    let _ = had.intern(word, &e.table.room.from)
+    if had.intern(word, &e.table.room.from) == none { e.table.room.mark_short() }
     e.table.room.push_all(&to, word)
     e.table.room.push(&to, ' ')
   }

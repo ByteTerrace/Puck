@@ -26,7 +26,8 @@ import Texts
 import Usage
 import Views
 
-const nowhere: u32 = Interners.nowhere
+// Where the numbering of the places in [Work.met] stops.
+const last_place: u32 = greatest(u32)
 // In the place of a number that a run does not have.
 const nothing: i64 = least(i64)
 // How many of 1000 answers may be chance, if nobody says it.
@@ -191,13 +192,12 @@ positional fn net_of(loop: Loop) -> fixed64? {
 // line of a row there is one more.
 positional fn note(w: &Work, room: &Supplies.Supply, name: [u8], waits: bool, side: u32, from: u32, number: fixed64?) {
   let own = number else { return }
-  let question = w.names.intern(room.joined([name, if waits then ", waiting" else ""]), &room.from)
-  if question == nowhere {
+  let question = w.names.intern(room.joined([name, if waits then ", waiting" else ""]), &room.from) else {
     room.mark_short()
     return
   }
-  let own_place = u32(min(u64(question) * 2 + side, nowhere))
-  while w.met.count <= own_place and not room.short bound nowhere { room.push(&w.met, 0) }
+  let own_place = u32(min(u64(question) * 2 + side, last_place))
+  while w.met.count <= own_place and not room.short bound last_place { room.push(&w.met, 0) }
   let run = max(w.met.get(own_place) else 0, from)
   let _ = w.met.set(index = own_place, item = sat(run + 1))
   w.most = max(w.most, sat(sat(run + 1) - from))

@@ -751,8 +751,10 @@ struct Count { number: u32 = 0 count: u64 = 0 }
 struct Tally { names: Interners.Interner counts: Lists.List(u64) }
 
 positional fn add(t: &Tally, room: &Supplies.Supply, name: [u8], count: u64) {
-  let number = t.names.intern(name, &room.from)
-  if number == nowhere { return }
+  let number = t.names.intern(name, &room.from) else {
+    room.mark_short()
+    return
+  }
   while t.counts.count <= number and not room.short bound nowhere { room.push(&t.counts, 0) }
   let _ = t.counts.set(index = number, item = sat((t.counts.get(number) else 0) + count))
 }

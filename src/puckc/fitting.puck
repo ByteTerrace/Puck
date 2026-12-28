@@ -41,6 +41,9 @@ const cost_places: i32 = 4
 // The digits of the greatest whole in the list of what is left.
 const digits_left: i32 = 5
 
+// In the table of the places of the columns, one that the first line does not name. Its cell in each row is [each_row].
+const no_place: u32 = greatest(u32)
+
 struct Cell { text: [u8] = "" of: Decimals.Decimal = Decimals.Decimal() }
 
 struct Work {
@@ -150,12 +153,15 @@ positional fn take(w: &Work, room: &Supplies.Supply, text: [u8]) -> [u8] {
   let places = stack([u32; most_columns])
   for k in 0..w.columns.count {
     let name = w.columns.get(k) else { break }
-    let place = place_of(head, name) else Interners.nowhere
-    if place == Interners.nowhere and (k == 0 or name != each_row) { return no_column(&room, name, head) }
+    let place = place_of(head, name) else no_place
+    if place == no_place and (k == 0 or name != each_row) { return no_column(&room, name, head) }
     places[k] = place else { break }
   }
-  let name_at = place_of(head, w.name) else Interners.nowhere
-  if w.name != "" and name_at == Interners.nowhere { return no_column(&room, w.name, head) }
+  var name_at: u32 = 0
+  if w.name != "" {
+    let found = place_of(head, w.name) else { return no_column(&room, w.name, head) }
+    name_at = found
+  }
   var number: u32 = 1
   while r.rest != "" bound Views.most {
     let line = next_line(&r)
@@ -168,7 +174,7 @@ positional fn take(w: &Work, room: &Supplies.Supply, text: [u8]) -> [u8] {
     var is_missing = false
     for k in 0..w.columns.count {
       let place = places[k] else { break }
-      let cell = if place == Interners.nowhere then each_row else Texts.trimmed(Texts.nth_part(line, '\t', place))
+      let cell = if place == no_place then each_row else Texts.trimmed(Texts.nth_part(line, '\t', place))
       if cell == "" or cell == "-" {
         is_missing = true
         continue
@@ -187,8 +193,7 @@ positional fn take(w: &Work, room: &Supplies.Supply, text: [u8]) -> [u8] {
     // Without a column for names each row is by itself, and its line says which it is.
     let name = if w.name == "" then room.joined(["row ", room.decimal(w.rows.count + 1)])
         else Texts.trimmed(Texts.nth_part(line, '\t', name_at))
-    let own = w.names.intern(name, &room.from)
-    if own == Interners.nowhere {
+    let own = w.names.intern(name, &room.from) else {
       room.mark_short()
       return ""
     }

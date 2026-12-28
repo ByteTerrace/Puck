@@ -38,7 +38,7 @@ export struct Known {
 /// whoever gave it: a session outlives the texts that its commands read.
 export positional fn add(to: &Known, name: [u8], room: &Supplies.Supply) {
   if to.names.find(name) != none { return }
-  if to.names.intern(room.copy(name), &room.from) == Interners.nowhere { room.mark_short() }
+  if to.names.intern(room.copy(name), &room.from) == none { room.mark_short() }
   to.begins = to.begins | first_bit(name)
 }
 
