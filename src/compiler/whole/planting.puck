@@ -93,10 +93,10 @@ export positional fn plant(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       if one.text == "" or (one.text[0..2] else "") == "--" { return Usage.tell("plant") }
       options.only = one.text
       is_name = false
-    } else if one.text == CommandLine.opt_only.word {
+    } else if one.text == CommandLine.opt_only.name {
       if options.only != "" { return Usage.tell("plant") }
       is_name = true
-    } else if one.text == CommandLine.opt_all.word {
+    } else if one.text == CommandLine.opt_all.name {
       options.all = true
     } else if (one.text[0..2] else "") == "--" {
       return Usage.unknown(command = "plant", option = one.text)

@@ -52,48 +52,48 @@ struct Asked {
 
 /// Does `puckc check` with the words behind its name. Returns the exit code.
 export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  if any(for one in words { one.text == CommandLine.opt_links.word }) {
+  if any(for one in words { one.text == CommandLine.opt_links.name }) {
     let places = stack(Lists.List(Shell.Path))
-    for one in words { if one.text != CommandLine.opt_links.word { m.room.push(&places, one) } }
+    for one in words { if one.text != CommandLine.opt_links.name { m.room.push(&places, one) } }
     return LinkChecks.links(&m, places.used())
   }
   let paths = stack(Lists.List(Shell.Path))
   let asked = stack(Asked())
   var at: u64 = 0
-  while at < length(words) bound CommandLine.most_words {
+  while at < length(words) bound CommandLines.most_words {
     let one = words[at]
     let next = (words[at + 1] else Shell.Path()).text
     let word = one.text
     at += 1
     if (word[0..2] else "") != "--" {
       m.room.push(&paths, one)
-    } else if word == CommandLine.opt_each.word {
+    } else if word == CommandLine.opt_each.name {
       asked.each = true
-    } else if word == CommandLine.opt_fix.word {
+    } else if word == CommandLine.opt_fix.name {
       asked.fix = true
-    } else if word == CommandLine.opt_json.word {
+    } else if word == CommandLine.opt_json.name {
       asked.json = true
-    } else if word == CommandLine.opt_unjudged.word {
+    } else if word == CommandLine.opt_unjudged.name {
       asked.unjudged = true
-    } else if word == CommandLine.opt_update_cases.word {
+    } else if word == CommandLine.opt_update_cases.name {
       asked.update = true
-    } else if word == CommandLine.opt_passes.word {
+    } else if word == CommandLine.opt_passes.name {
       asked.tries.passes = true
-    } else if word == CommandLine.opt_isa.word {
+    } else if word == CommandLine.opt_isa.name {
       asked.tries.upper = next == "upper"
       at = (at + 1)
-    } else if word == CommandLine.opt_scribble.word {
+    } else if word == CommandLine.opt_scribble.name {
       asked.tries.scribbles = true
-    } else if word == CommandLine.opt_arm64.word {
+    } else if word == CommandLine.opt_arm64.name {
       asked.tries.arm64 = next
       at = (at + 1)
-    } else if word == CommandLine.opt_platform.word {
+    } else if word == CommandLine.opt_platform.name {
       asked.tries.web = next == "web"
       at = (at + 1)
-    } else if word == CommandLine.opt_root.word {
+    } else if word == CommandLine.opt_root.name {
       asked.root = next
       at = (at + 1)
-    } else if word == CommandLine.opt_worker.word {
+    } else if word == CommandLine.opt_worker.name {
       asked.worker = next
       at = (at + 1)
     } else {

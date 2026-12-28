@@ -609,10 +609,10 @@ positional fn compare(
   identity: &Identities.Identity,
   tape: [u8],
 ) -> bool {
-  if o.comparison == CommandLine.opt_compare_run.word {
+  if o.comparison == CommandLine.opt_compare_run.name {
     return compare_save(&m, &o, &p, &h)
   }
-  let by_seed = o.comparison == CommandLine.opt_compare_seed.word
+  let by_seed = o.comparison == CommandLine.opt_compare_seed.name
   if by_seed and tape != "" { return refuse(&m, ["A replay fixes the seed. Give edited sources to --compare-path."]) }
   let other = &view_from_pointer(&[Program], large(&m, size(Program)), 1)[0]
   let own = &Identities.Identity(large(&m, size(Identities.Identity)))
@@ -1132,7 +1132,7 @@ export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     let word = words[at].text
     let next = (words[at + 1] else Shell.Path()).text
     at += 1
-    if word == CommandLine.opt_deeper.word {
+    if word == CommandLine.opt_deeper.name {
       o.deeper = true
       continue
     }
@@ -1141,30 +1141,30 @@ export positional fn why(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       continue
     }
     at = (at + 1)
-    if word == CommandLine.opt_tick.word {
+    if word == CommandLine.opt_tick.name {
       o.tick = Texts.parse_u64(text = next) else 0
       if o.tick == 0 {
         let _ = refuse(&m, ["--tick requires a positive integer"])
         return CommandLine.invalid
       }
-    } else if word == CommandLine.opt_seed.word {
+    } else if word == CommandLine.opt_seed.name {
       if not is_seed(next) {
         let _ = refuse(&m, ["--seed requires 1 to 32 hexadecimal digits (0-9, a-f)"])
         return CommandLine.invalid
       }
       o.seed = next
-    } else if word == CommandLine.opt_compare_seed.word
-        or word == CommandLine.opt_compare_path.word
-        or word == CommandLine.opt_compare_run.word {
+    } else if word == CommandLine.opt_compare_seed.name
+        or word == CommandLine.opt_compare_path.name
+        or word == CommandLine.opt_compare_run.name {
       o.comparison = word
       o.against = next
-    } else if word == CommandLine.opt_replay.word and next != "" {
+    } else if word == CommandLine.opt_replay.name and next != "" {
       o.tape = next
-    } else if word == CommandLine.opt_world.word and next != "" {
+    } else if word == CommandLine.opt_world.name and next != "" {
       o.world = next
-    } else if word == CommandLine.opt_out.word and next != "" {
+    } else if word == CommandLine.opt_out.name and next != "" {
       o.out = next
-    } else if (word == CommandLine.opt_data.word or word == CommandLine.opt_text.word) and next != "" {
+    } else if (word == CommandLine.opt_data.name or word == CommandLine.opt_text.name) and next != "" {
       m.room.push(&o.given, Shell.Path(text = word))
       m.room.push(&o.given, Shell.Path(text = next))
     } else {

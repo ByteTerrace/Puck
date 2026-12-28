@@ -1,5 +1,7 @@
-/// The public grammar of puckc. Both command transports check words before a command can open an output.
+/// The commands and options of `puckc`, declared by [CommandLines], and what only `puckc` asks of their combinations.
+/// Both command transports check words before a command can open an output.
 module CommandLine
+import CommandLines
 import Hands
 import Spellings
 import Texts
@@ -15,6 +17,14 @@ export const most_input_name: u64 = 64
 export const profile_world_seconds: u32 = 10
 export const judge_least_runs: u32 = 2
 export const judge_most_runs: u32 = 64
+export const usual_random_seed: u32 = 1
+export const usual_hand_ticks: u32 = 900
+export const usual_pads: u32 = 1
+export const usual_seeds: u32 = 1
+export const usual_port: u32 = 8080
+export const usual_share: u32 = 5
+export const usual_layouts: u32 = 8
+export const usual_budget: u32 = 2
 export const cache_modes: [[u8]] = ["report", "verify", "fault"]
 /// Keep child statuses in diagnostics. They do not describe the command line of puckc.
 export positional fn result_of(code: u32) -> u32 {
@@ -33,21 +43,6 @@ example {
   result_of(invalid) == invalid
 }
 
-/// Maximum arguments including the command itself.
-export const most_words: u32 = 1023
-
-/// An empty value marks a switch. Two placeholders mean two words. A bar separates literal choices.
-export struct Option {
-  word: [u8]
-  value: [u8] = ""
-  multiple: bool = false
-  number: bool = false
-  low: u64 = 0
-  high: u64 = greatest(u64)
-  usual: u32 = 0
-  says: [u8]
-}
-
 /// A command and its positional operands, excluding option values.
 export struct Verb {
   name: [u8]
@@ -56,435 +51,435 @@ export struct Verb {
   details: [u8]
   compiler: bool = false
   least_count: u32 = 0
-  most_count: u32 = most_words
+  most_count: u32 = CommandLines.most_words
 }
 
-export const opt_cores: Option = Option(
-  word = "--cores",
+export const opt_cores: CommandLines.Option = CommandLines.Option(
+  name = "--cores",
   value = "<count>",
-  number = true,
+  kind = .number,
   low = 1,
   high = 64,
   says = "Use this many threads, up to the hardware limit. Defaults to one per core (PUCK_CORES).",
 )
-export const opt_cache_at: Option = Option(
-  word = "--cache-at",
-  value = "<dir>",
+export const opt_cache_at: CommandLines.Option = CommandLines.Option(
+  name = "--cache-at",
+  value = "<dir>", kind = .text,
   says = "Share cached builds here. Defaults to PUCK_CACHE_AT or cache beside the output.",
 )
-export const opt_in: Option = Option(
-  word = "--in",
-  value = "<dir>",
+export const opt_in: CommandLines.Option = CommandLines.Option(
+  name = "--in",
+  value = "<dir>", kind = .text,
   says = "Resolve relative paths from this working directory.",
 )
-export const opt_within: Option = Option(
-  word = "--within",
-  value = "<dir>",
+export const opt_within: CommandLines.Option = CommandLines.Option(
+  name = "--within",
+  value = "<dir>", kind = .text,
   says = "Restrict writes and removals to this tree, except for the build cache.",
 )
-export const opt_cache_report: Option = Option(
-  word = "--cache-report",
+export const opt_cache_report: CommandLines.Option = CommandLines.Option(
+  name = "--cache-report",
   says = "Report cache hits, misses and phase times.",
 )
-export const opt_cache_verify: Option = Option(
-  word = "--cache-verify",
+export const opt_cache_verify: CommandLines.Option = CommandLines.Option(
+  name = "--cache-verify",
   says = "Rebuild cached results, compare them and report differences.",
 )
-export const opt_cache_fault: Option = Option(
-  word = "--cache-fault",
+export const opt_cache_fault: CommandLines.Option = CommandLines.Option(
+  name = "--cache-fault",
   says = "Test verification by changing a cached word before comparison.",
 )
-export const opt_cache_read_only: Option = Option(
-  word = "--cache-read-only",
+export const opt_cache_read_only: CommandLines.Option = CommandLines.Option(
+  name = "--cache-read-only",
   says = "Worker option. Read the cache without adding entries.",
 )
-export const opt_out: Option = Option(
-  word = "--out",
-  value = "<dir>",
+export const opt_out: CommandLines.Option = CommandLines.Option(
+  name = "--out",
+  value = "<dir>", kind = .text,
   says = "Use this directory for outputs and saves.",
 )
-export const opt_out_file: Option = Option(word = "--out-file", value = "<file>", says = "Write a single file here.")
-export const opt_fresh: Option = Option(word = "--fresh", says = "Replace the save and start at the first tick.")
-export const opt_headless: Option = Option(word = "--headless", says = "Play without a window until interrupted.")
-export const opt_ticks: Option = Option(
-  word = "--ticks",
+export const opt_out_file: CommandLines.Option = CommandLines.Option(name = "--out-file", value = "<file>", kind = .text, says = "Write a single file here.")
+export const opt_fresh: CommandLines.Option = CommandLines.Option(name = "--fresh", says = "Replace the save and start at the first tick.")
+export const opt_headless: CommandLines.Option = CommandLines.Option(name = "--headless", says = "Play without a window until interrupted.")
+export const opt_ticks: CommandLines.Option = CommandLines.Option(
+  name = "--ticks",
   value = "<count>",
-  number = true,
+  kind = .number,
   low = 1,
   says = "Advance this many ticks of the fastest world without a window or live edits.",
 )
-export const hand_ticks: Option = Option(
-  word = opt_ticks.word,
+export const hand_ticks: CommandLines.Option = CommandLines.Option(
+  name = opt_ticks.name,
   value = opt_ticks.value,
-  number = true,
+  kind = .number,
   low = 2,
   high = Hands.ticks_most,
-  usual = 900,
+  usual = usual_hand_ticks,
   says = "Generate this many ticks of player input.",
 )
-export const opt_seed: Option = Option(
-  word = "--seed",
-  value = "<hex>",
+export const opt_seed: CommandLines.Option = CommandLines.Option(
+  name = "--seed",
+  value = "<hex>", kind = .hex, low = 1, high = most_seed_digits,
   says = "World seed, 1 to 32 hexadecimal digits. Use a fresh run to reproduce it.",
 )
-export const opt_frames: Option = Option(
-  word = "--frames",
+export const opt_frames: CommandLines.Option = CommandLines.Option(
+  name = "--frames",
   value = "<count>",
-  number = true,
+  kind = .number,
   low = 1,
   says = "Draw this many frames in a hidden window and report GPU times.",
 )
-export const opt_platform: Option = Option(
-  word = "--platform",
-  value = "windows|linux|web",
+export const opt_platform: CommandLines.Option = CommandLines.Option(
+  name = "--platform",
+  value = "windows|linux|web", kind = .choice,
   says = "Select the target system.",
 )
-export const opt_platform_web_run: Option = Option(
-  word = opt_platform.word,
-  value = "web",
+export const opt_platform_web_run: CommandLines.Option = CommandLines.Option(
+  name = opt_platform.name,
+  value = "web", kind = .choice,
   says = "Run WebAssembly code on this machine.",
 )
-export const opt_platform_web_check: Option = Option(
-  word = opt_platform.word,
-  value = "web",
+export const opt_platform_web_check: CommandLines.Option = CommandLines.Option(
+  name = opt_platform.name,
+  value = "web", kind = .choice,
   says = "Run WebAssembly trials alongside native trials.",
 )
-export const opt_isa: Option = Option(
-  word = "--isa",
-  value = "baseline|upper",
+export const opt_isa: CommandLines.Option = CommandLines.Option(
+  name = "--isa",
+  value = "baseline|upper", kind = .choice,
   says = "Select the instruction set. Native baseline is Zen 2 and upper is Zen 4. Web upper uses wide arithmetic.",
 )
-const upper_only: Option = Option(
-  word = opt_isa.word,
-  value = "upper",
+const upper_only: CommandLines.Option = CommandLines.Option(
+  name = opt_isa.name,
+  value = "upper", kind = .choice,
   says = "Run the tests again as code of ISA 2, with --passes as the passes leave them for it. Needs a processor with ISA 2.",
 )
-const baseline_only: Option = Option(
-  word = opt_isa.word,
-  value = "baseline",
+const baseline_only: CommandLines.Option = CommandLines.Option(
+  name = opt_isa.name,
+  value = "baseline", kind = .choice,
   says = "Measure baseline code even on an upper processor.",
 )
-export const opt_data: Option = Option(
-  word = "--data",
-  value = "<name=file>",
+export const opt_data: CommandLines.Option = CommandLines.Option(
+  name = "--data",
+  value = "<name=file>", kind = .pair,
   multiple = true,
   says = "Read a named input from a file. An empty value clears it.",
 )
-export const opt_text: Option = Option(
-  word = "--text",
-  value = "<name=words>",
+export const opt_text: CommandLines.Option = CommandLines.Option(
+  name = "--text",
+  value = "<name=words>", kind = .pair,
   multiple = true,
   says = "Supply a named input as text.",
 )
-export const opt_network: Option = Option(word = "--network", says = "Enable networking.")
-export const opt_find: Option = Option(
-  word = "--find",
-  value = "<machine>",
+export const opt_network: CommandLines.Option = CommandLines.Option(name = "--network", says = "Enable networking.")
+export const opt_find: CommandLines.Option = CommandLines.Option(
+  name = "--find",
+  value = "<machine>", kind = .text,
   multiple = true,
   says = "Resolve this machine name in text inputs before starting.",
 )
-export const opt_split_screen: Option = Option(
-  word = "--split-screen",
+export const opt_split_screen: CommandLines.Option = CommandLines.Option(
+  name = "--split-screen",
   says = "Show the first four independent worlds in one window.",
 )
-export const opt_record: Option = Option(word = "--record", says = "Save the inputs to each world as a binary replay.")
-export const opt_verify_replay: Option = Option(
-  word = "--verify-replay",
+export const opt_record: CommandLines.Option = CommandLines.Option(name = "--record", says = "Save the inputs to each world as a binary replay.")
+export const opt_verify_replay: CommandLines.Option = CommandLines.Option(
+  name = "--verify-replay",
   says = "Repeat recent ticks and stop on a different state. Allow two to three times the usual runtime.",
 )
-export const opt_replay: Option = Option(
-  word = "--replay",
-  value = "<file>",
+export const opt_replay: CommandLines.Option = CommandLines.Option(
+  name = "--replay",
+  value = "<file>", kind = .text,
   says = "Play recorded input and compare any recorded states.",
 )
-export const opt_export: Option = Option(
-  word = "--export",
-  value = "<name=file>",
+export const opt_export: CommandLines.Option = CommandLines.Option(
+  name = "--export",
+  value = "<name=file>", kind = .assignment,
   multiple = true,
   says = "Write this exported value to a file when the run ends.",
 )
-export const opt_console: Option = Option(word = "--console", says = "Let the MCP server find this run.")
-export const opt_paused: Option = Option(word = "--paused", says = "Open the console and wait before the first tick.")
-export const opt_json: Option = Option(word = "--json", says = "Return machine-readable JSON.")
-export const opt_no_gamepads: Option = Option(word = "--no-gamepads", says = "Ignore local gamepads.")
-export const opt_owner: Option = Option(
-  word = "--owner",
+export const opt_console: CommandLines.Option = CommandLines.Option(name = "--console", says = "Let the MCP server find this run.")
+export const opt_paused: CommandLines.Option = CommandLines.Option(name = "--paused", says = "Open the console and wait before the first tick.")
+export const opt_json: CommandLines.Option = CommandLines.Option(name = "--json", says = "Return machine-readable JSON.")
+export const opt_no_gamepads: CommandLines.Option = CommandLines.Option(name = "--no-gamepads", says = "Ignore local gamepads.")
+export const opt_owner: CommandLines.Option = CommandLines.Option(
+  name = "--owner",
   value = "<bond>",
-  number = true,
+  kind = .number,
   low = 1,
   says = "Worker option. End with the process that started the run.",
 )
-export const opt_joins: Option = Option(word = "--joins", says = "Browser host option. Join an existing run.")
-export const opt_random_seed: Option = Option(
-  word = "--random-seed",
+export const opt_joins: CommandLines.Option = CommandLines.Option(name = "--joins", says = "Browser host option. Join an existing run.")
+export const opt_random_seed: CommandLines.Option = CommandLines.Option(
+  name = "--random-seed",
   value = "<number>",
-  number = true,
+  kind = .number,
   low = 0,
-  usual = 1,
+  usual = usual_random_seed,
   says = "Draw repeatable inputs from a decimal generator seed.",
 )
-export const opt_mood: Option = Option(
-  word = "--mood",
-  value = "calm|eager|frantic",
+export const opt_mood: CommandLines.Option = CommandLines.Option(
+  name = "--mood",
+  value = "calm|eager|frantic", kind = .choice,
   says = "Choose how often the player acts. Defaults to eager.",
 )
-export const opt_pads: Option = Option(
-  word = "--pads",
+export const opt_pads: CommandLines.Option = CommandLines.Option(
+  name = "--pads",
   value = "<count>",
-  number = true,
+  kind = .number,
   low = 1,
   high = 4,
-  usual = 1,
+  usual = usual_pads,
   says = "Simulate this many gamepads.",
 )
-export const opt_world: Option = Option(word = "--world", value = "<name>", says = "Select a world by name.")
-export const opt_watch: Option = Option(
-  word = "--watch",
-  value = "<Module.field>",
+export const opt_world: CommandLines.Option = CommandLines.Option(name = "--world", value = "<name>", kind = .text, says = "Select a world by name.")
+export const opt_watch: CommandLines.Option = CommandLines.Option(
+  name = "--watch",
+  value = "<Module.field>", kind = .text,
   says = "Compare this field after each tick with a run without players. Keep the first differing tick and its replay.",
 )
-export const opt_seeds: Option = Option(
-  word = "--seeds",
+export const opt_seeds: CommandLines.Option = CommandLines.Option(
+  name = "--seeds",
   value = "<count>",
-  number = true,
+  kind = .number,
   low = 1,
   high = 4096,
-  usual = 1,
+  usual = usual_seeds,
   says = "Try this many players.",
 )
-export const opt_seconds: Option = Option(
-  word = "--seconds",
+export const opt_seconds: CommandLines.Option = CommandLines.Option(
+  name = "--seconds",
   value = "<seconds>",
-  number = true,
+  kind = .number,
   low = 1,
   high = 86400,
-  says = "Limit the recording time.",
+  says = "Limit the recording time. Without another limit, worlds play for 10 seconds.",
 )
-export const opt_code: Option = Option(word = "--code", says = "Show machine instructions.")
-export const opt_steps: Option = Option(
-  word = "--steps",
+export const opt_code: CommandLines.Option = CommandLines.Option(name = "--code", says = "Show machine instructions.")
+export const opt_steps: CommandLines.Option = CommandLines.Option(
+  name = "--steps",
   says = "Show the steps of the function behind the passes, as the text of PIR.",
 )
-export const opt_source: Option = Option(
-  word = "--source",
+export const opt_source: CommandLines.Option = CommandLines.Option(
+  name = "--source",
   says = "Show the text of the declaration with its comment and tests, and the code that puckc edit takes for it.",
 )
-export const opt_edits: Option = Option(
-  word = "--edits",
-  value = "<file>",
+export const opt_edits: CommandLines.Option = CommandLines.Option(
+  name = "--edits",
+  value = "<file>", kind = .text,
   says = "Read the edits from this file instead of standard input.",
 )
-export const opt_function: Option = Option(
-  word = "--function",
-  value = "<Module.function>",
+export const opt_function: CommandLines.Option = CommandLines.Option(
+  name = "--function",
+  value = "<Module.function>", kind = .text,
   says = "Show instructions for this function alone.",
 )
-export const opt_tick: Option = Option(
-  word = "--tick",
+export const opt_tick: CommandLines.Option = CommandLines.Option(
+  name = "--tick",
   value = "<number>",
-  number = true,
+  kind = .number,
   low = 1,
   says = "Inspect this tick, counting from one.",
 )
-export const opt_deeper: Option = Option(word = "--deeper", says = "Follow the values used in the last assignment.")
-export const opt_compare_seed: Option = Option(
-  word = "--compare-seed",
-  value = "<hex>",
+export const opt_deeper: CommandLines.Option = CommandLines.Option(name = "--deeper", says = "Follow the values used in the last assignment.")
+export const opt_compare_seed: CommandLines.Option = CommandLines.Option(
+  name = "--compare-seed",
+  value = "<hex>", kind = .hex, low = 1, high = most_seed_digits,
   says = "Compare with another world seed.",
 )
-export const opt_compare_path: Option = Option(
-  word = "--compare-path",
-  value = "<path>",
+export const opt_compare_path: CommandLines.Option = CommandLines.Option(
+  name = "--compare-path",
+  value = "<path>", kind = .text,
   says = "Compare with another version of the sources.",
 )
-export const opt_compare_run: Option = Option(
-  word = "--compare-run",
-  value = "<dir>",
+export const opt_compare_run: CommandLines.Option = CommandLines.Option(
+  name = "--compare-run",
+  value = "<dir>", kind = .text,
   says = "Compare with the saved state of another run.",
 )
-export const opt_root: Option = Option(
-  word = "--root",
-  value = "<file>",
+export const opt_root: CommandLines.Option = CommandLines.Option(
+  name = "--root",
+  value = "<file>", kind = .text,
   says = "Start at this entry or world file. Paths are module search directories, in order.",
 )
-export const opt_links: Option = Option(
-  word = "--links",
+export const opt_links: CommandLines.Option = CommandLines.Option(
+  name = "--links",
   says = "Check local links and headings in documents and source comments. Omit paths for the checkout. No network access. Accepts only paths and shared options.",
 )
-export const opt_fix: Option = Option(
-  word = "--fix",
+export const opt_fix: CommandLines.Option = CommandLines.Option(
+  name = "--fix",
   says = "Apply automatic fixes in place before checking. Writes all changed files or none; unfixable errors remain.",
 )
-export const opt_each: Option = Option(
-  word = "--each",
+export const opt_each: CommandLines.Option = CommandLines.Option(
+  name = "--each",
   says = "Check each file as a separate program in a worker process.",
 )
-export const opt_unjudged: Option = Option(
-  word = "--unjudged",
+export const opt_unjudged: CommandLines.Option = CommandLines.Option(
+  name = "--unjudged",
   says = "List the functions that the memory check left before their end, each with the module it is in.",
 )
-export const opt_passes: Option = Option(
-  word = "--passes",
+export const opt_passes: CommandLines.Option = CommandLines.Option(
+  name = "--passes",
   says = "Run the tests again as the optimization passes leave them, with calls inlined as in a linked program.",
 )
-export const opt_scribble: Option = Option(
-  word = "--scribble",
+export const opt_scribble: CommandLines.Option = CommandLines.Option(
+  name = "--scribble",
   says = "Overwrite memory below the stack after each instruction on the first test inputs.",
 )
-export const opt_arm64: Option = Option(
-  word = "--arm64",
-  value = "<program>",
+export const opt_arm64: CommandLines.Option = CommandLines.Option(
+  name = "--arm64",
+  value = "<program>", kind = .text,
   says = "Run the tests as an ARM64 program of Linux too, with this program in front, such as an emulator. Its arguments can stand behind it in the same word.",
 )
-export const opt_update_cases: Option = Option(
-  word = "--update-cases",
+export const opt_update_cases: CommandLines.Option = CommandLines.Option(
+  name = "--update-cases",
   says = "Rewrite expected diagnostics in each source file.",
 )
-export const opt_worker: Option = Option(
-  word = "--worker",
-  value = "<file>",
+export const opt_worker: CommandLines.Option = CommandLines.Option(
+  name = "--worker",
+  value = "<file>", kind = .text,
   says = "Worker option. Judge this one file as a program of its own.",
 )
-export const opt_check: Option = Option(word = "--check", says = "Check for discrepancies without writing files.")
-export const opt_serve: Option = Option(word = "--serve", says = "Serve the page on loopback until interrupted.")
-export const opt_serve_existing: Option = Option(
-  word = "--serve-existing",
+export const opt_check: CommandLines.Option = CommandLines.Option(name = "--check", says = "Check for discrepancies without writing files.")
+export const opt_serve: CommandLines.Option = CommandLines.Option(name = "--serve", says = "Serve the page on loopback until interrupted.")
+export const opt_serve_existing: CommandLines.Option = CommandLines.Option(
+  name = "--serve-existing",
   says = "Serve existing output without rebuilding.",
 )
-export const opt_port: Option = Option(
-  word = "--port",
+export const opt_port: CommandLines.Option = CommandLines.Option(
+  name = "--port",
   value = "<number>",
-  number = true,
+  kind = .number,
   low = 1,
   high = 65535,
-  usual = 8080,
+  usual = usual_port,
   says = "Serve on this port.",
 )
-export const opt_subsystem: Option = Option(
-  word = "--subsystem",
-  value = "console|gui",
+export const opt_subsystem: CommandLines.Option = CommandLines.Option(
+  name = "--subsystem",
+  value = "console|gui", kind = .choice,
   says = "Select the Windows subsystem. Defaults to console.",
 )
-export const opt_reveals: Option = Option(word = "--reveals", says = "List locations where secret data becomes public.")
-export const opt_product: Option = Option(word = "--product", value = "<name>", says = "Set the Windows product name.")
-export const opt_company: Option = Option(word = "--company", value = "<name>", says = "Set the Windows company name.")
-export const opt_version: Option = Option(
-  word = "--version",
-  value = "<a.b.c.d>",
+export const opt_reveals: CommandLines.Option = CommandLines.Option(name = "--reveals", says = "List locations where secret data becomes public.")
+export const opt_product: CommandLines.Option = CommandLines.Option(name = "--product", value = "<name>", kind = .text, says = "Set the Windows product name.")
+export const opt_company: CommandLines.Option = CommandLines.Option(name = "--company", value = "<name>", kind = .text, says = "Set the Windows company name.")
+export const opt_version: CommandLines.Option = CommandLines.Option(
+  name = "--version",
+  value = "<a.b.c.d>", kind = .version,
   says = "Set the four numeric parts of the Windows version.",
 )
-export const opt_version_text: Option = Option(
-  word = "--version-text",
-  value = "<text>",
+export const opt_version_text: CommandLines.Option = CommandLines.Option(
+  name = "--version-text",
+  value = "<text>", kind = .text,
   says = "Override the displayed version.",
 )
-export const opt_description: Option = Option(
-  word = "--description",
-  value = "<text>",
+export const opt_description: CommandLines.Option = CommandLines.Option(
+  name = "--description",
+  value = "<text>", kind = .text,
   says = "Set the Windows file description.",
 )
-export const opt_older: Option = Option(
-  word = "--older",
+export const opt_older: CommandLines.Option = CommandLines.Option(
+  name = "--older",
   value = "<days>",
-  number = true,
+  kind = .number,
   low = 0,
   says = "Select entries unused for this many days and drafts older than an hour.",
 )
-export const opt_remove: Option = Option(word = "--remove", says = "Delete the selected items.")
-export const opt_keep: Option = Option(word = "--keep", says = "Update the checked-in expectations.")
-export const opt_one: Option = Option(
-  word = "--one",
+export const opt_remove: CommandLines.Option = CommandLines.Option(name = "--remove", says = "Delete the selected items.")
+export const opt_keep: CommandLines.Option = CommandLines.Option(name = "--keep", says = "Update the checked-in expectations.")
+export const opt_one: CommandLines.Option = CommandLines.Option(
+  name = "--one",
   says = "Check agreement across systems, processors, undone edits and compilers only.",
 )
-export const opt_and: Option = Option(word = "--and", multiple = true, says = "Start another complete program.")
-export const opt_only: Option = Option(
-  word = "--only",
-  value = "<name>",
+export const opt_and: CommandLines.Option = CommandLines.Option(name = "--and", multiple = true, says = "Start another complete program.")
+export const opt_only: CommandLines.Option = CommandLines.Option(
+  name = "--only",
+  value = "<name>", kind = .text,
   says = "Restrict changes to this function or constant.",
 )
-export const opt_all: Option = Option(word = "--all", says = "Include changes without a known distinguishing input.")
-export const opt_make: Option = Option(
-  word = "--make",
-  value = "<dir>",
+export const opt_all: CommandLines.Option = CommandLines.Option(name = "--all", says = "Include changes without a known distinguishing input.")
+export const opt_make: CommandLines.Option = CommandLines.Option(
+  name = "--make",
+  value = "<dir>", kind = .text,
   says = "Worker option. Write one generation of the compiler here.",
 )
-export const opt_hook: Option = Option(word = "--hook", says = "Read a worktree hook event from standard input.")
-export const opt_tool_timeout: Option = Option(
-  word = "--tool-timeout",
+export const opt_hook: CommandLines.Option = CommandLines.Option(name = "--hook", says = "Read a worktree hook event from standard input.")
+export const opt_tool_timeout: CommandLines.Option = CommandLines.Option(
+  name = "--tool-timeout",
   value = "<seconds>",
-  number = true,
+  kind = .number,
   low = 1,
   high = 1000000,
   says = "Set the client timeout. Otherwise infer it from the client name.",
 )
-export const opt_compare_function: Option = Option(
-  word = "--compare-function",
-  value = "<Module.function>",
+export const opt_compare_function: CommandLines.Option = CommandLines.Option(
+  name = "--compare-function",
+  value = "<Module.function>", kind = .text,
   says = "Time this function from the same module on the same inputs.",
 )
-export const opt_tsc: Option = Option(word = "--tsc", says = "Count time-stamp counter ticks instead of core cycles.")
-export const opt_fit_l1: Option = Option(
-  word = "--fit-l1",
+export const opt_tsc: CommandLines.Option = CommandLines.Option(name = "--tsc", says = "Count time-stamp counter ticks instead of core cycles.")
+export const opt_fit_l1: CommandLines.Option = CommandLines.Option(
+  name = "--fit-l1",
   says = "Reduce loop inputs to fit the first-level cache when possible.",
 )
-export const opt_layouts: Option = Option(
-  word = "--layouts",
+export const opt_layouts: CommandLines.Option = CommandLines.Option(
+  name = "--layouts",
   value = "<count>",
-  number = true,
+  kind = .number,
   low = 1,
   high = 16,
-  usual = 8,
+  usual = usual_layouts,
   says = "Vary code, record and stack placement.",
 )
-export const opt_budget: Option = Option(
-  word = "--budget",
+export const opt_budget: CommandLines.Option = CommandLines.Option(
+  name = "--budget",
   value = "<seconds>",
-  number = true,
+  kind = .number,
   low = 1,
   high = 3600,
-  usual = 2,
+  usual = usual_budget,
   says = "Allow this many seconds per row.",
 )
-export const opt_table: Option = Option(
-  word = "--table",
+export const opt_table: CommandLines.Option = CommandLines.Option(
+  name = "--table",
   says = "Print a table with tabs and a row for each loop, which --fit reads.",
 )
-export const opt_of: Option = Option(
-  word = "--of",
-  value = "<column>",
+export const opt_of: CommandLines.Option = CommandLines.Option(
+  name = "--of",
+  value = "<column>", kind = .text,
   says = "Name the column of the tables that is to be explained.",
 )
-export const opt_by: Option = Option(
-  word = "--by",
-  value = "<columns>",
+export const opt_by: CommandLines.Option = CommandLines.Option(
+  name = "--by",
+  value = "<columns>", kind = .text,
   says = "Name up to six columns with its causes, with commas between them. The cause 1 is the same for each row.",
 )
-export const opt_name: Option = Option(
-  word = "--name",
-  value = "<column>",
+export const opt_name: CommandLines.Option = CommandLines.Option(
+  name = "--name",
+  value = "<column>", kind = .text,
   says = "Count rows with the same word in this column as one, with their mean.",
 )
-export const opt_judge: Option = Option(word = "--judge", says = "Compare saved runs.")
-export const opt_compare_runs: Option = Option(
-  word = "--compare-runs",
+export const opt_judge: CommandLines.Option = CommandLines.Option(name = "--judge", says = "Compare saved runs. Supply 2 to 64 runs per side.")
+export const opt_compare_runs: CommandLines.Option = CommandLines.Option(
+  name = "--compare-runs",
   says = "Start the matching set of results for the other side.",
 )
-export const opt_share: Option = Option(
-  word = "--share",
+export const opt_share: CommandLines.Option = CommandLines.Option(
+  name = "--share",
   value = "<percent>",
-  number = true,
+  kind = .number,
   low = 1,
   high = 50,
-  usual = 5,
+  usual = usual_share,
   says = "Select the share to judge.",
 )
-export const opt_fit: Option = Option(
-  word = "--fit",
+export const opt_fit: CommandLines.Option = CommandLines.Option(
+  name = "--fit",
   says = "Tell what one of each cause costs, by tables with named columns, and how far that may be off.",
 )
 
 /// Options accepted before or after the operands of every command.
-export const common: [Option] = [
+export const common: [CommandLines.Option] = [
   opt_cores, opt_cache_at, opt_in, opt_within, opt_cache_report, opt_cache_verify, opt_cache_fault, opt_cache_read_only
 ]
 
@@ -693,7 +688,7 @@ export const verbs: [Verb] = [
 ]
 
 /// A switch and the command that accepts it.
-export positional struct Binding { command: [u8] setting: Option }
+export positional struct Binding { command: [u8] setting: CommandLines.Option }
 
 /// Shared by option lookup, diagnostics, help and tests.
 export const bindings: [Binding] = [
@@ -844,7 +839,7 @@ export const bindings: [Binding] = [
 ]
 
 /// A prerequisite lets the parser and the help for one command agree even on shared options.
-export positional struct Requirement { command: [u8] setting: Option other: Option }
+export positional struct Requirement { command: [u8] setting: CommandLines.Option other: CommandLines.Option }
 
 export const requirements: [Requirement] = [
   (verb_ask, opt_isa, opt_code),
@@ -865,36 +860,30 @@ export const requirements: [Requirement] = [
 
 /// Additional conditions that depend on a value or allow several alternatives.
 export positional fn condition(name: [u8], word: [u8]) -> [u8] {
-  if word == opt_isa.word {
+  if word == opt_isa.name {
     if name == verb_run or name == verb_profile { return "Requires --platform web for --isa upper." }
   }
-  if name == verb_profile and word == opt_replay.word { return "Use --fresh to play a replay repeatedly." }
-  if name == verb_hand and word == opt_out.word { return "Requires --watch. For one replay use --out-file." }
-  if name == verb_why and word == opt_deeper.word { return "Requires a field and --tick." }
-  if name == verb_why and word == opt_compare_path.word { return "Requires --tick or --replay." }
-  if name == verb_page and word == opt_network.word { return "Requires --serve, --serve-existing or --port." }
+  if name == verb_profile and word == opt_replay.name { return "Use --fresh to play a replay repeatedly." }
+  if name == verb_hand and word == opt_out.name { return "Requires --watch. For one replay use --out-file." }
+  if name == verb_why and word == opt_deeper.name { return "Requires a field and --tick." }
+  if name == verb_why and word == opt_compare_path.name { return "Requires --tick or --replay." }
+  if name == verb_page and word == opt_network.name { return "Requires --serve, --serve-existing or --port." }
   if name == verb_link {
-    if word == opt_subsystem.word { return "Requires --platform windows." }
-    if word == opt_platform.word { return "Required for every link." }
+    if word == opt_subsystem.name { return "Requires --platform windows." }
+    if word == opt_platform.name { return "Required for every link." }
     for o in stack([opt_product, opt_company, opt_version, opt_version_text, opt_description]) {
-      if word == o.word { return "Windows only. Supply --product, --company and --version together." }
+      if word == o.name { return "Windows only. Supply --product, --company and --version together." }
     }
   }
   return ""
 }
 
-/// A nonempty reason refuses the entire command. The suggestion is the closest spelling in this context.
-export struct Problem { reason: [u8] = "" word: [u8] = "" suggestion: [u8] = "" }
-
-/// These spellings request the same help page on either side of the command.
-export const help_flags: [[u8]] = ["-h", "--help"]
-
 /// Normalize only the opening pair. Leave extra words for the help parser to reject and forwarded arguments alone.
 export positional fn normalize(words: &[[u8]]) {
   if length(words) == 0 { return }
-  if any(for flag in help_flags { words[0] == flag }) {
+  if CommandLines.asks_help(words[0]) {
     words[0] = verb_help
-  } else if length(words) > 1 and any(for flag in help_flags { words[1] == flag }) {
+  } else if length(words) > 1 and CommandLines.asks_help(words[1]) {
     words[1] = words[0]
     words[0] = verb_help
   }
@@ -905,40 +894,71 @@ export positional fn index(name: [u8]) -> u64? {
   return first_position(for v in verbs where v.name == name)
 }
 
-/// The option named by [word], or an empty word.
-export positional fn option(v: Verb, word: [u8]) -> Option {
-  for b in bindings { if b.command == v.name and b.setting.word == word { return b.setting } }
-  for one in common { if one.word == word { return one } }
-  return Option(word = "", says = "")
+/// The most options that one command has beside the shared ones, the most shared ones, and the most rules and notes of
+/// one command. An example holds the tables against these.
+export const most_own: u32 = 32
+export const most_shared: u32 = 16
+export const most_rules: u32 = 8
+export const most_notes: u32 = 16
+
+/// Puts the options of the command [name] into [to] in the order of [bindings], and returns how many there are.
+export positional fn own_options(name: [u8], to: &[CommandLines.Option; most_own]) -> u32 in 0..=most_own {
+  var n: u32 in 0..=most_own = 0
+  for b in bindings {
+    if b.command != name { continue }
+    if n >= most_own { break }
+    to[n] = b.setting
+    n += 1
+  }
+  return n
 }
 
-positional fn unknown(v: Verb, word: [u8]) -> Problem {
-  var near: [u8] = ""
-  for b in bindings {
-    if b.command == v.name and Spellings.closer(word, b.setting.word, near) { near = b.setting.word }
+/// Puts the options that every command takes into [to], and returns how many there are.
+export positional fn shared_options(to: &[CommandLines.Option; most_shared]) -> u32 in 0..=most_shared {
+  var n: u32 in 0..=most_shared = 0
+  for one in common {
+    if n >= most_shared { break }
+    to[n] = one
+    n += 1
   }
-  for one in common { if Spellings.closer(word, one.word, near) { near = one.word } }
-  return Problem(reason = "unknown option", word = word, suggestion = near)
+  return n
+}
+
+/// Puts the rules of the command [name] into [to], and returns how many there are.
+export positional fn rules_of(name: [u8], to: &[CommandLines.Rule; most_rules]) -> u32 in 0..=most_rules {
+  var n: u32 in 0..=most_rules = 0
+  for rule in requirements {
+    if rule.command != name { continue }
+    if n >= most_rules { break }
+    to[n] = CommandLines.Rule(option = rule.setting.name, other = rule.other.name)
+    n += 1
+  }
+  return n
+}
+
+/// Puts the notes of the command [name] into [to], and returns how many there are.
+export positional fn notes_of(name: [u8], to: &[CommandLines.Note; most_notes]) -> u32 in 0..=most_notes {
+  var n: u32 in 0..=most_notes = 0
+  for b in bindings {
+    if b.command != name { continue }
+    let says = condition(name, b.setting.name)
+    if says == "" { continue }
+    if n >= most_notes { break }
+    to[n] = CommandLines.Note(option = b.setting.name, says = says)
+    n += 1
+  }
+  return n
+}
+
+// The option of [v] or of all commands with the name [name], or one without a name.
+positional fn option(v: Verb, name: [u8]) -> CommandLines.Option {
+  for b in bindings { if b.command == v.name and b.setting.name == name { return b.setting } }
+  for one in common { if one.name == name { return one } }
+  return CommandLines.Option()
 }
 
 /// Whether [word] is a hexadecimal world seed (1 to [most_seed_digits] digits).
-export positional fn is_seed(word: [u8]) -> bool {
-  return length(word) >= 1 and length(word) <= most_seed_digits and all(for c in word {
-        (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F')
-      })
-}
-
-/// Whether [word] is four dot-separated numbers from 0 to 65535.
-export positional fn is_version(word: [u8]) -> bool {
-  let parts = stack(Texts.Cursor(rest = word))
-  for i in 0..4 {
-    var part = parts.rest
-    if i < 3 { part = parts.read_until('.') else { return false } }
-    let number = Texts.parse_u64(text = part) else { return false }
-    if number > 65535 { return false }
-  }
-  return true
-}
+export positional fn is_seed(word: [u8]) -> bool { return CommandLines.is_hex(word, 1, most_seed_digits) }
 
 /// Whether [name] is a refactoring verb that can edit imported modules.
 export positional fn is_refactoring(name: [u8]) -> bool {
@@ -952,119 +972,60 @@ export positional fn nearest_verb(word: [u8]) -> [u8] {
   return near
 }
 
-/// Check [word] against a `|`-separated list of literal choices.
-export positional fn choice(values: [u8], word: [u8]) -> Problem {
-  var near: [u8] = ""
-  let left = stack(Texts.Cursor(rest = values))
-  while left.rest != "" bound 64 {
-    let one = left.read_part('|')
-    if one == word { return Problem() }
-    if Spellings.closer(word, one, near) { near = one }
-  }
-  return Problem(reason = "invalid value", word = word, suggestion = if near != "" then near else values)
+positional fn has(words: [[u8]], o: CommandLines.Option) -> bool {
+  return any(for word in words { word == o.name })
 }
 
-positional fn first_operand(v: Verb, words: [[u8]]) -> [u8] {
-  var at: u64 = 0
-  while at < length(words) bound most_words {
-    let word = words[at]
-    if (word[0] else 0) == '-' {
-      let o = option(v, word)
-      at = (at + 1 + arity(o))
-    } else {
-      return word
-    }
-  }
-  return ""
-}
-
-positional fn value_of(o: Option, word: [u8]) -> Problem {
-  if word == "" or (word[0..2] else "") == "--" or any(for flag in help_flags { word == flag }) {
-    return Problem(reason = "missing value for", word = o.word, suggestion = o.value)
-  }
-  if o.number {
-    let n = Texts.parse_u64(text = word) else { return Problem(reason = "expected a whole number for", word = o.word) }
-    if n < o.low or n > o.high { return Problem(reason = "number outside the range for", word = o.word) }
-  } else if (o.value[0] else 0) != '<' {
-    return choice(o.value, word)
-  } else if o.value == "<hex>" {
-    if not is_seed(word) {
-      return Problem(reason = "a seed has 1 to 32 hexadecimal digits for", word = o.word)
-    }
-  } else if o.value == "<a.b.c.d>" {
-    if not is_version(word) {
-      return Problem(reason = "expected four numbers 0..=65535 with dots for", word = o.word, suggestion = o.value)
-    }
-  } else if o.value == "<name=file>" or o.value == "<name=words>" {
-    let cut = first_position(for c in word where c == '=') else 0
-    if cut == 0 or cut > most_input_name or (o.word == opt_export.word and cut + 1 >= length(word)) {
-      return Problem(reason = "expected a name and value for", word = o.word, suggestion = o.value)
-    }
-  }
-  return Problem()
-}
-
-/// Number of words consumed after the option.
-export positional fn arity(o: Option) -> u32 {
-  return if o.value == "" then 0 else if Texts.find(text = o.value, part = " ") != none then 2 else 1
-}
-
-positional fn has(words: [[u8]], o: Option) -> bool {
-  return any(for word in words { word == o.word })
-}
-
-positional fn after(words: [[u8]], o: Option) -> [u8] {
-  let k = first_position(for word in words where word == o.word) else { return "" }
+positional fn after(words: [[u8]], o: CommandLines.Option) -> [u8] {
+  let k = first_position(for word in words where word == o.name) else { return "" }
   return words[k + 1] else ""
 }
 
-positional fn needs(o: Option, other: Option) -> Problem {
-  return Problem(reason = "missing option", word = other.word, suggestion = o.word)
+positional fn refused(reason: [u8], word: [u8]) -> CommandLines.Problem {
+  return CommandLines.Problem(fault = .refused, word = word, reason = reason)
 }
 
-positional fn conflict(o: Option, other: Option) -> Problem {
-  return Problem(reason = "incompatible options", word = o.word, suggestion = other.word)
+positional fn needs(o: CommandLines.Option, other: CommandLines.Option) -> CommandLines.Problem {
+  return CommandLines.Problem(fault = .missing_option, word = other.name, other = o.name)
 }
 
-positional fn combinations(v: Verb, words: [[u8]], n: u64) -> Problem {
+positional fn conflict(o: CommandLines.Option, other: CommandLines.Option) -> CommandLines.Problem {
+  return CommandLines.Problem(fault = .incompatible, word = o.name, other = other.name)
+}
+
+positional fn combinations(v: Verb, words: [[u8]], n: u64, first_word: [u8]) -> CommandLines.Problem {
   let name = v.name
-  if n < v.least_count { return Problem(reason = "missing operand for", word = name) }
-  if n > v.most_count { return Problem(reason = "unexpected operand for", word = name) }
+  if n < v.least_count { return CommandLines.Problem(fault = .missing_operand, word = name) }
   if has(words, opt_root) and has(words, opt_and) { return conflict(opt_root, opt_and) }
   if name == verb_check and has(words, opt_links) {
     for b in bindings {
-      if b.command == name and b.setting.word != opt_links.word and has(words, b.setting) {
+      if b.command == name and b.setting.name != opt_links.name and has(words, b.setting) {
         return conflict(opt_links, b.setting)
       }
     }
-    return Problem()
-  }
-  for rule in requirements {
-    if rule.command == name and has(words, rule.setting) and not has(words, rule.other) {
-      return needs(rule.setting, rule.other)
-    }
+    return CommandLines.Problem()
   }
   if name == verb_help and n == 1 {
-    let topic = first_operand(v, words)
+    let topic = first_word
     if topic != "compiler" and index(topic) == none {
-      return Problem(reason = "unknown command", word = topic, suggestion = nearest_verb(topic))
+      return CommandLines.Problem(fault = .unknown_command, word = topic, other = nearest_verb(topic))
     }
   }
   if name == verb_ask and has(words, opt_source) {
     for o in stack([opt_code, opt_steps]) { if has(words, o) { return conflict(opt_source, o) } }
   }
   if name == verb_link {
-    if n == 0 and not has(words, opt_root) { return Problem(reason = "supply paths or", word = opt_root.word) }
+    if n == 0 and not has(words, opt_root) { return refused("supply paths or", opt_root.name) }
     let platform = after(words, opt_platform)
-    if platform == "" { return Problem(reason = "missing option", word = opt_platform.word) }
+    if platform == "" { return CommandLines.Problem(fault = .missing_option, word = opt_platform.name) }
     let identity = stack([opt_product, opt_company, opt_version, opt_version_text, opt_description])
     if platform != "windows" {
-      for o in identity { if has(words, o) { return Problem(reason = "only Windows accepts", word = o.word) } }
-      if has(words, opt_subsystem) { return Problem(reason = "only Windows accepts", word = opt_subsystem.word) }
+      for o in identity { if has(words, o) { return refused("only Windows accepts", o.name) } }
+      if has(words, opt_subsystem) { return refused("only Windows accepts", opt_subsystem.name) }
     }
     if any(for o in identity { has(words, o) }) {
       for o in identity[0..3] {
-        if not has(words, o) { return Problem(reason = "missing product option", word = o.word) }
+        if not has(words, o) { return refused("missing product option", o.name) }
       }
     }
   }
@@ -1076,11 +1037,11 @@ positional fn combinations(v: Verb, words: [[u8]], n: u64) -> Problem {
     if after(words, opt_isa) == "upper" and not has(words, opt_platform) { return needs(opt_isa, opt_platform) }
   }
   if name == verb_states and has(words, opt_one) and (has(words, opt_keep) or n > 0) {
-    return Problem(reason = "omit world names and --keep with", word = opt_one.word)
+    return refused("omit world names and --keep with", opt_one.name)
   }
   if name == verb_check {
     if has(words, opt_worker) {
-      if n > 0 { return Problem(reason = "omit paths with", word = opt_worker.word) }
+      if n > 0 { return refused("omit paths with", opt_worker.name) }
       for o in stack([opt_root, opt_fix, opt_update_cases]) {
         if has(words, o) { return conflict(opt_worker, o) }
       }
@@ -1092,7 +1053,7 @@ positional fn combinations(v: Verb, words: [[u8]], n: u64) -> Problem {
       if has(words, opt_fix) { return conflict(opt_update_cases, opt_fix) }
     }
     if n == 0 and not has(words, opt_root) and not has(words, opt_worker) {
-      return Problem(reason = "supply paths or", word = opt_root.word)
+      return refused("supply paths or", opt_root.name)
     }
   }
   if name == verb_hand {
@@ -1100,19 +1061,19 @@ positional fn combinations(v: Verb, words: [[u8]], n: u64) -> Problem {
       if has(words, opt_out_file) { return conflict(opt_watch, opt_out_file) }
     } else {
       if has(words, opt_out) {
-        return Problem(reason = "without --watch omit", word = opt_out.word)
+        return refused("without --watch omit", opt_out.name)
       }
     }
   }
   if name == verb_why {
-    if n == 2 and not has(words, opt_tick) { return Problem(reason = "a field requires", word = opt_tick.word) }
+    if n == 2 and not has(words, opt_tick) { return refused("a field requires", opt_tick.name) }
     let comparisons = stack([opt_compare_seed, opt_compare_path, opt_compare_run])
     if count(for o in comparisons where has(words, o)) > 1 {
-      return Problem(reason = "choose only one comparison for", word = name)
+      return refused("choose only one comparison for", name)
     }
     if has(words, opt_compare_run)
         and (n != 1 or has(words, opt_seed) or (has(words, opt_tick) and not has(words, opt_replay))) {
-      return Problem(reason = "compare complete saves with", word = opt_compare_run.word)
+      return refused("compare complete saves with", opt_compare_run.name)
     }
     if has(words, opt_compare_seed) and has(words, opt_replay) { return conflict(opt_compare_seed, opt_replay) }
     if has(words, opt_seed) and has(words, opt_replay) { return conflict(opt_seed, opt_replay) }
@@ -1121,17 +1082,17 @@ positional fn combinations(v: Verb, words: [[u8]], n: u64) -> Problem {
     }
     if n == 1 and count(for o in comparisons where has(words, o)) == 0 {
       if has(words, opt_tick) {
-        return Problem(reason = "a field or comparison is required with", word = opt_tick.word)
+        return refused("a field or comparison is required with", opt_tick.name)
       }
       if has(words, opt_seed) {
-        return Problem(reason = "a field or comparison is required with", word = opt_seed.word)
+        return refused("a field or comparison is required with", opt_seed.name)
       }
     }
-    if n == 1 and has(words, opt_deeper) { return Problem(reason = "a field is required for", word = opt_deeper.word) }
+    if n == 1 and has(words, opt_deeper) { return refused("a field is required for", opt_deeper.name) }
   }
   if name == verb_page {
     if n > 0 and has(words, opt_serve_existing) {
-      return Problem(reason = "extra folders require a build", word = name)
+      return refused("extra folders require a build", name)
     }
     if has(words, opt_network)
         and not has(words, opt_serve)
@@ -1142,120 +1103,113 @@ positional fn combinations(v: Verb, words: [[u8]], n: u64) -> Problem {
   }
   if name == verb_worktree {
     if has(words, opt_hook) {
-      if has(words, opt_remove) or n != 0 { return Problem(reason = "expected only", word = opt_hook.word) }
+      if has(words, opt_remove) or n != 0 { return refused("expected only", opt_hook.name) }
     } else if n != 1 {
-      return Problem(reason = "missing worktree name", word = name)
+      return refused("missing worktree name", name)
     }
   }
   if name == verb_explain and n > 0 and has(words, opt_check) {
-    return Problem(reason = "omit the code with", word = opt_check.word)
+    return refused("omit the code with", opt_check.name)
   }
   if name == verb_measure {
     if has(words, opt_compare_runs) {
-      let start = first_position(for one in words where one == opt_judge.word) else {
+      let start = first_position(for one in words where one == opt_judge.name) else {
         return needs(opt_compare_runs, opt_judge)
       }
-      let split = first_position(for one in words where one == opt_compare_runs.word) else 0
+      let split = first_position(for one in words where one == opt_compare_runs.name) else 0
       if start >= split or after(words, opt_compare_runs) == "" {
-        return Problem(reason = "supply the second set of runs after", word = opt_compare_runs.word)
+        return refused("supply the second set of runs after", opt_compare_runs.name)
       }
     }
     if has(words, opt_judge) or has(words, opt_fit) {
       for b in bindings {
         if b.command != v.name { continue }
         let o = b.setting
-        if o.word == opt_judge.word or o.word == opt_fit.word { continue }
+        if o.name == opt_judge.name or o.name == opt_fit.name { continue }
         if has(words, opt_judge)
-            and (o.word == opt_compare_runs.word or o.word == opt_share.word or o.word == opt_json.word) {
+            and (o.name == opt_compare_runs.name or o.name == opt_share.name or o.name == opt_json.name) {
           continue
         }
-        if has(words, opt_fit) and (o.word == opt_of.word or o.word == opt_by.word or o.word == opt_name.word) {
+        if has(words, opt_fit) and (o.name == opt_of.name or o.name == opt_by.name or o.name == opt_name.name) {
           continue
         }
-        if has(words, o) { return Problem(reason = "unexpected in this measurement mode", word = o.word) }
+        if has(words, o) { return refused("unexpected in this measurement mode", o.name) }
       }
       if has(words, opt_judge) and has(words, opt_fit) { return conflict(opt_judge, opt_fit) }
     }
     if has(words, opt_table) and has(words, opt_json) { return conflict(opt_table, opt_json) }
-    if n == 0 { return Problem(reason = "missing inputs for", word = name) }
+    if n == 0 { return refused("missing inputs for", name) }
   }
-  return Problem()
+  return CommandLines.Problem()
 }
 
-// Check the option and all its values before any of them can become a path.
-positional fn read_option(v: Verb, words: [[u8]], at: u64) -> Problem {
-  let word = words[at] else { return Problem(reason = "missing option") }
-  let o = option(v, word)
-  if o.word == "" {
-    return unknown(v, word)
-  }
-  if not o.multiple and any(for previous in words[0..at] { previous == word }) {
-    return Problem(reason = "duplicate option", word = word)
-  }
-  if o.word == opt_export.word or o.word == opt_data.word or o.word == opt_text.word {
-    let next = words[at + 1] else ""
-    let key = Texts.nth_part(next, '=', 0)
-    for k in 0..at {
-      let previous = words[k]
-      let same = if o.word == opt_export.word then previous == o.word
-          else previous == opt_data.word or previous == opt_text.word
-      if same and key != "" and Texts.nth_part(words[k + 1], '=', 0) == key {
-        return Problem(reason = "duplicate name", word = key)
-      }
-    }
-  }
-  for i in 0..arity(o) {
-    let wrong = value_of(o, words[at + 1 + i] else "")
-    if wrong.reason != "" { return wrong }
-  }
-  return Problem()
-}
-
-/// Check a complete invocation without acting on it. Only profile forwards arbitrary words after a separator.
-export positional fn inspect(v: Verb, words: [[u8]]) -> Problem {
-  if length(words) >= most_words { return Problem(reason = "too many words for", word = v.name) }
-  var at: u64 = 0
-  var n: u64 = 0
-  var group: u64 = 0
+// What `puckc` asks of the order of its words: programs stand on both sides of each `--and`, and the names of a
+// refactoring stand before its options.
+positional fn placed(v: Verb, parsed: &CommandLines.Parsed) -> CommandLines.Problem {
   let skip: u64 = if v.name == verb_ask then 1
       else if v.name == verb_rename or v.name == verb_change or v.name == verb_move then 2
       else 0
-  var after_option = false
-  while at < length(words) bound most_words {
-    let word = words[at]
-    if word == "--" and v.name == verb_profile { break }
-    if word == "" { return Problem(reason = "empty word for", word = v.name) }
-    if (word[0] else 0) == '-' {
-      let bad = read_option(v, words, at)
-      if bad.reason != "" { return bad }
-      let o = option(v, word)
-      if word == opt_and.word {
-        if n <= max(group, skip) { return Problem(reason = "missing program before", word = word) }
-        group = n
+  let at = stack([0u64])
+  let one = stack(CommandLines.Item)
+  var n: u64 = 0
+  var group: u64 = 0
+  while CommandLines.item(&parsed, &at, &one) bound greatest(u32) {
+    if one.is_operand {
+      sat(n += 1)
+      continue
+    }
+    if one.name == opt_and.name {
+      if n <= max(group, skip) { return refused("missing program before", one.name) }
+      group = n
+    }
+    if not any(for other in common { other.name == one.name }) {
+      if (v.name == verb_rename or v.name == verb_change or v.name == verb_move) and n < v.least_count {
+        return refused("supply names before", one.name)
       }
-      if not any(for one in common { one.word == word }) {
-        if (v.name == verb_rename or v.name == verb_change or v.name == verb_move) and n < v.least_count {
-          return Problem(reason = "supply names before", word = word)
-        }
-        after_option = true
-      }
-      at = (at + 1 + arity(o))
-    } else {
-      if v.name == verb_profile and after_option { return Problem(reason = "put paths first", word = word) }
-      if n >= v.most_count { return Problem(reason = "unexpected operand", word = word) }
-      n = (n + 1)
-      at += 1
     }
   }
-  if group != 0 and n == group { return Problem(reason = "missing program after", word = opt_and.word) }
-  return combinations(v, words[0..at] else [], n)
+  if group != 0 and n == group { return refused("missing program after", opt_and.name) }
+  return CommandLines.Problem()
+}
+
+/// Check a complete invocation without acting on it. Only profile forwards arbitrary words after a separator.
+export positional fn inspect(v: Verb, words: [[u8]]) -> CommandLines.Problem {
+  let own = stack([CommandLines.Option; most_own])
+  let shared = stack([CommandLines.Option; most_shared])
+  let rules = stack([CommandLines.Rule; most_rules])
+  let own_count = own_options(v.name, &own)
+  let shared_count = shared_options(&shared)
+  let rule_count = rules_of(v.name, &rules)
+  let forwards = v.name == verb_profile
+  // No other command understands the end of options yet: what stands behind it would be read as options again.
+  if not forwards and any(for word in words { word == "--" }) {
+    return CommandLines.Problem(fault = .unknown_option, word = "--")
+  }
+  let command = stack(CommandLines.Command(
+    name = v.name,
+    most = v.most_count,
+    options = own[0..own_count],
+    rules = rules[0..rule_count],
+    forwards = forwards,
+    operands_first = forwards,
+  ))
+  let parsed = stack(CommandLines.Parsed)
+  let why = stack(CommandLines.Problem)
+  if not CommandLines.parse(command, shared[0..shared_count], words, &parsed, &why) {
+    if why.fault == .late_operand { return refused("put paths first", why.word) }
+    return why
+  }
+  let wrong = placed(v, &parsed)
+  if wrong.fault != .sound { return wrong }
+  let first_word = CommandLines.operand(&parsed, 0) else ""
+  return combinations(v, parsed.words, parsed.operands, first_word)
 }
 
 // An independent example of each command. The option trials below also cover the shared and worker options.
 positional fn accepts(name: [u8], words: [[u8]]) -> bool {
   let k = index(name) else { return false }
   let v = verbs[k] else { return false }
-  return inspect(v, words).reason == ""
+  return inspect(v, words).fault == .sound
 }
 
 example {
@@ -1295,9 +1249,9 @@ example {
   for rule in requirements {
     let k = index(rule.command) else { return false }
     let v = verbs[k] else { return false }
-    option(v, rule.setting.word).word != "" and option(v, rule.other.word).word != ""
+    option(v, rule.setting.name).name != "" and option(v, rule.other.name).name != ""
   }
-  for flag in help_flags {
+  for flag in CommandLines.help_flags {
     for v in verbs {
       let front = stack([flag, v.name])
       let back = stack([v.name, flag])
@@ -1312,37 +1266,49 @@ example {
 }
 
 // Each entry the help prints must parse, and each incomplete value or repeated switch must fail.
-positional fn tries(v: Verb, o: Option) -> bool {
+positional fn tries(v: Verb, o: CommandLines.Option) -> bool {
   let parts = stack(Texts.Cursor(rest = o.value))
-  let value = if o.number then "2"
-      else if o.value == "<hex>" then "abc"
-      else if o.value == "<a.b.c.d>" then "1.0.0.0"
-      else if o.value == "<name=file>" or o.value == "<name=words>" then "a=b"
-      else if (o.value[0] else 0) == '<' then "a"
-      else parts.read_part('|')
-  let all = stack([o.word, value, "b"])
-  let end = 1u64 + arity(o)
-  let words = all[0..end] else { return false }
-  if read_option(v, words, 0).reason != "" { return false }
-  if end > 1 { return read_option(v, words[0..end - 1], 0).reason != "" }
-  if o.multiple { return inspect(v, [o.word]).reason != "" }
-  return read_option(v, [o.word, o.word], 1).reason != ""
+  let value: [u8] = match o.kind {
+    toggle { "" }
+    text { "a" }
+    number { "2" }
+    choice { parts.read_part('|') }
+    hex { "abc" }
+    version { "1.0.0.0" }
+    pair, assignment { "a=b" }
+  }
+  let takes = CommandLines.arity(o)
+  let all = stack([o.name, value, o.name, value])
+  // A rule can refuse the option alone, which says nothing about how it is read.
+  let alone = inspect(v, all[0..1 + takes])
+  if alone.fault == .unknown_option or alone.fault == .missing_value or alone.fault == .not_a_number { return false }
+  if alone.fault == .outside_range or alone.fault == .not_a_choice or alone.fault == .not_hex { return false }
+  if takes == 1 and inspect(v, [o.name]).fault != .missing_value { return false }
+  if o.multiple { return true }
+  if takes == 0 { return inspect(v, [o.name, o.name]).fault != .sound }
+  return inspect(v, all[0..4]).fault != .sound
 }
 
 example {
   for v in verbs {
     count(for other in verbs where v.name == other.name) == 1
     not any(for c in v.name { c == '-' })
-    inspect(v, ["--not-an-option"]).reason != ""
+    inspect(v, ["--not-an-option"]).fault != .sound
+    count(for b in bindings where b.command == v.name) <= most_own
+    count(for rule in requirements where rule.command == v.name) <= most_rules
+    count(for b in bindings where b.command == v.name and condition(v.name, b.setting.name) != "") <= most_notes
     for b in bindings {
       if b.command != v.name { continue }
       let o = b.setting
-      count(for other in bindings where other.command == v.name and o.word == other.setting.word) == 1
-      not any(for other in common { o.word == other.word })
+      count(for other in bindings where other.command == v.name and o.name == other.setting.name) == 1
+      not any(for other in common { o.name == other.name })
       tries(v, o)
     }
     for o in common { tries(v, o) }
   }
+  count(for o in common) <= most_shared
+  Texts.find(text = opt_seconds.says, part = Texts.decimal(profile_world_seconds, stack([u8; 20]))) != none
+  Texts.find(text = opt_judge.says, part = Texts.decimal(judge_most_runs, stack([u8; 20]))) != none
 }
 
 example {
@@ -1368,8 +1334,8 @@ example {
   not accepts("cache", ["--remove"])
   not accepts("ask", ["A", "--isa", "upper"])
   not accepts("measure", ["a", "--inside", "b"])
-  hand_ticks.usual == Hands.Plan(world = "").ticks
-  opt_pads.usual == Hands.Plan(world = "").pads
+  usual_hand_ticks == Hands.Plan(world = "").ticks
+  usual_pads == Hands.Plan(world = "").pads
   accepts("link", ["a", "--platform", "windows", "--product", "P", "--company", "C", "--version", "1.2.3.4"])
   not accepts("link", ["a", "--platform", "windows", "--product", "P", "--company", "C", "--version", "1.2.3"])
   not accepts("link", ["a", "--platform", "windows", "--product", "P", "--company", "C", "--version", "1.2.3.70000"])

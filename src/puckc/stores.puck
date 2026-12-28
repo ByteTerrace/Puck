@@ -976,41 +976,41 @@ export positional fn read_options(
     let word = words[at].text
     let next = (words[at + 1] else Shell.Path()).text
     at += 1
-    if word == CommandLine.opt_record.word {
+    if word == CommandLine.opt_record.name {
       to.record = true
       continue
     }
-    if word == CommandLine.opt_verify_replay.word {
+    if word == CommandLine.opt_verify_replay.name {
       to.twice = true
       continue
     }
-    if word == CommandLine.opt_network.word {
+    if word == CommandLine.opt_network.name {
       to.network = true
       continue
     }
-    if word == CommandLine.opt_split_screen.word {
+    if word == CommandLine.opt_split_screen.name {
       to.beside = true
       continue
     }
-    if word == CommandLine.opt_fresh.word {
+    if word == CommandLine.opt_fresh.name {
       to.fresh = true
       continue
     }
-    if word == CommandLine.opt_joins.word and Systems.own == .web {
+    if word == CommandLine.opt_joins.name and Systems.own == .web {
       to.joins = true
       continue
     }
-    if word == CommandLine.opt_console.word
-        or word == CommandLine.opt_paused.word
-        or word == CommandLine.opt_json.word
-        or word == CommandLine.opt_no_gamepads.word {
-      to.console = to.console or word == CommandLine.opt_console.word or word == CommandLine.opt_paused.word
-      to.paused = to.paused or word == CommandLine.opt_paused.word
-      to.json = to.json or word == CommandLine.opt_json.word
-      to.no_gamepads = to.no_gamepads or word == CommandLine.opt_no_gamepads.word
+    if word == CommandLine.opt_console.name
+        or word == CommandLine.opt_paused.name
+        or word == CommandLine.opt_json.name
+        or word == CommandLine.opt_no_gamepads.name {
+      to.console = to.console or word == CommandLine.opt_console.name or word == CommandLine.opt_paused.name
+      to.paused = to.paused or word == CommandLine.opt_paused.name
+      to.json = to.json or word == CommandLine.opt_json.name
+      to.no_gamepads = to.no_gamepads or word == CommandLine.opt_no_gamepads.name
       continue
     }
-    if word == CommandLine.opt_headless.word {
+    if word == CommandLine.opt_headless.name {
       to.headless = true
       continue
     }
@@ -1020,29 +1020,29 @@ export positional fn read_options(
     }
     at = (at + 1)
     let number = Texts.parse_u64(text = next) else 0
-    if word == CommandLine.opt_out.word and next != "" {
+    if word == CommandLine.opt_out.name and next != "" {
       to.out = next
-    } else if word == CommandLine.opt_seed.word and next != "" {
+    } else if word == CommandLine.opt_seed.name and next != "" {
       // Before `--fresh` takes the saves away.
       if not read_seed(next, &stack([u8; 16])) {
         let _ = Checkouts.refuse(first = "a seed needs 1 to 32 hexadecimal digits, got `", second = next, third = "`")
         return false
       }
       to.seed = next
-    } else if word == CommandLine.opt_replay.word and next != "" {
+    } else if word == CommandLine.opt_replay.name and next != "" {
       to.replay = next
-    } else if word == CommandLine.opt_ticks.word and number > 0 {
+    } else if word == CommandLine.opt_ticks.name and number > 0 {
       to.ticks = number
       to.headless = true
-    } else if word == CommandLine.opt_frames.word and number > 0 {
+    } else if word == CommandLine.opt_frames.name and number > 0 {
       to.frames = number
-    } else if word == CommandLine.opt_owner.word and number > 0 {
+    } else if word == CommandLine.opt_owner.name and number > 0 {
       to.owner = number
-    } else if word == CommandLine.opt_find.word and next != "" {
+    } else if word == CommandLine.opt_find.name and next != "" {
       m.room.push(&to.hosts, Shell.Path(text = next))
-    } else if word == CommandLine.opt_data.word
-        or word == CommandLine.opt_text.word
-        or word == CommandLine.opt_export.word {
+    } else if word == CommandLine.opt_data.name
+        or word == CommandLine.opt_text.name
+        or word == CommandLine.opt_export.name {
       let cut = first_position(for c in next where c == '=') else 0
       if cut == 0 or cut > CommandLine.most_input_name {
         let _ = Checkouts.refuse(first = "`", second = word, third = "` needs a `name=value` pair")
@@ -1051,12 +1051,12 @@ export positional fn read_options(
       let one = Given(
         name = next[0..cut] else "",
         text = next[cut + 1..] else "",
-        is_file = word == CommandLine.opt_data.word,
+        is_file = word == CommandLine.opt_data.name,
       )
-      if word == CommandLine.opt_export.word { m.room.push(&to.kept, one) } else { m.room.push(&to.given, one) }
-    } else if word == CommandLine.opt_platform.word and next == "web" {
+      if word == CommandLine.opt_export.name { m.room.push(&to.kept, one) } else { m.room.push(&to.given, one) }
+    } else if word == CommandLine.opt_platform.name and next == "web" {
       web = true
-    } else if word == CommandLine.opt_isa.word and (next == "baseline" or next == "upper") {
+    } else if word == CommandLine.opt_isa.name and (next == "baseline" or next == "upper") {
       isa = next
     } else {
       let _ = Checkouts.refuse(

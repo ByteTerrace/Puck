@@ -8,6 +8,7 @@
 module Mcp
 import Arenas
 import CommandLine
+import CommandLines
 import Json
 import JsonRooms
 import JsonRpc
@@ -404,7 +405,7 @@ const parameters: [Parameter] = [
 ]
 
 // The most texts that an argument has: as many words as a command takes ([Shell]).
-const most_texts: u32 = CommandLine.most_words
+const most_texts: u32 = CommandLines.most_words
 
 struct Element { type: [u8] }
 struct Property {
@@ -439,8 +440,8 @@ positional fn tools(r: &Supplies.Supply) -> [u8] {
       }
       var own = Property(type = type, description = p.says)
       for rule in CommandLine.requirements {
-        if rule.command == one.name and rule.setting.word[2..] == p.name {
-          own.description = r.joined([p.says, " Requires ", rule.other.word[2..], "."])
+        if rule.command == one.name and rule.setting.name[2..] == p.name {
+          own.description = r.joined([p.says, " Requires ", rule.other.name[2..], "."])
         }
       }
       if p.takes == .number { own.minimum = p.least }
@@ -483,12 +484,10 @@ export positional fn no_tool(r: &Supplies.Supply, m: Message) -> [u8] {
   return JsonRpc.error(&r, m.id, JsonRpc.invalid_params, why, "", .standard)
 }
 
-positional fn format_problem(r: &Supplies.Supply, bad: CommandLine.Problem) -> [u8] {
-  let tail = if bad.suggestion == "" then ""
-      else if bad.reason == "incompatible options" then r.joined([" and `", bad.suggestion, "`"])
-      else if bad.reason == "missing option" then r.joined([" for `", bad.suggestion, "`"])
-      else r.joined([". Try `", bad.suggestion, "`"])
-  return r.joined([bad.reason, " `", bad.word, "`", tail])
+positional fn format_problem(r: &Supplies.Supply, bad: CommandLines.Problem) -> [u8] {
+  let to = stack(Texts.Writer(to = r.zeros(length(bad.word) + length(bad.other) + length(bad.reason) + 128)))
+  CommandLines.say(&bad, &to)
+  return to.written() else "the refused word is too long"
 }
 
 /// Looks whether the arguments of the call [m] are those that [tool] takes. Returns nothing, or what is wrong, with the
@@ -535,8 +534,8 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
           return r.joined(["empty or invalid text for `", all.name, "`"])
         }
         if spec.choices != "" {
-          let bad = CommandLine.choice(spec.choices, text)
-          if bad.reason != "" { return format_problem(&r, bad) }
+          let bad = stack(CommandLines.Problem)
+          if not CommandLines.chosen(spec.choices, text, &bad) { return format_problem(&r, bad) }
         }
       }
       continue
@@ -556,7 +555,7 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
   }
   for path in texts_given(&r, m, "paths") {
     if path == "" or any(for c in path { c == '\0' }) { return "each path must be nonempty and contain no NUL" }
-    if (path[0] else 0) == '-' and (path != CommandLine.opt_and.word or tool == .start) {
+    if (path[0] else 0) == '-' and (path != CommandLine.opt_and.name or tool == .start) {
       return r.joined(["use a named argument for `", path, "` or pass the command to puckc"])
     }
   }
@@ -575,12 +574,12 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
     let k = CommandLine.index(first) else {
       return format_problem(
         &r,
-        CommandLine.Problem(reason = "unknown command", word = first, suggestion = CommandLine.nearest_verb(first)),
+        CommandLines.Problem(fault = .unknown_command, word = first, other = CommandLine.nearest_verb(first)),
       )
     }
     let v = CommandLine.verbs[k] else CommandLine.verbs[0]
     let bad = CommandLine.inspect(v, words[1..])
-    if bad.reason != "" { return format_problem(&r, bad) }
+    if bad.fault != .sound { return format_problem(&r, bad) }
   }
   return ""
 }
@@ -634,7 +633,7 @@ export positional fn words_of(r: &Supplies.Supply, m: Message, tool: Tool) -> [[
     edit { r.push(&words, CommandLine.verb_edit) }
     check {
       r.push(&words, CommandLine.verb_check)
-      if not truth_given(m, "links") { r.push(&words, CommandLine.opt_json.word) }
+      if not truth_given(m, "links") { r.push(&words, CommandLine.opt_json.name) }
     }
     puckc {
       r.push_all(&words, texts_given(&r, m, "words"))
@@ -655,7 +654,7 @@ export positional fn words_of(r: &Supplies.Supply, m: Message, tool: Tool) -> [[
     }
   }
   let root = text_given(&r, m, "root")
-  if root != "" { for one in stack([CommandLine.opt_root.word, root]) { r.push(&words, one) } }
+  if root != "" { for one in stack([CommandLine.opt_root.name, root]) { r.push(&words, one) } }
   r.push_all(&words, texts_given(&r, m, "paths"))
   return words.used()
 }

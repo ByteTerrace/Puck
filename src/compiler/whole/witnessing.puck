@@ -48,9 +48,9 @@ export positional fn states(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var only_one = false
   let names = stack(Lists.List(Shell.Path))
   for word in words {
-    if word.text == CommandLine.opt_keep.word {
+    if word.text == CommandLine.opt_keep.name {
       keep = true
-    } else if word.text == CommandLine.opt_one.word {
+    } else if word.text == CommandLine.opt_one.name {
       only_one = true
     } else if Texts.starts_with(text = word.text, front = "-") {
       return Usage.unknown(command = "states", option = word.text)

@@ -40,15 +40,15 @@ export positional fn show(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var steps = false
   let paths = stack(Lists.List(Shell.Path))
   var at: u64 = 0
-  while at < length(words) bound CommandLine.most_words {
+  while at < length(words) bound CommandLines.most_words {
     let one = words[at]
     at += 1
-    if one.text == CommandLine.opt_code.word { continue }
-    if one.text == CommandLine.opt_steps.word {
+    if one.text == CommandLine.opt_code.name { continue }
+    if one.text == CommandLine.opt_steps.name {
       steps = true
       continue
     }
-    if one.text == CommandLine.opt_isa.word {
+    if one.text == CommandLine.opt_isa.name {
       upper = (words[at] else Shell.Path()).text == "upper"
       at = (at + 1)
     } else if (one.text[0..2] else "") == "--" {

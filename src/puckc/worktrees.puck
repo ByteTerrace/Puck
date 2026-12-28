@@ -23,11 +23,11 @@ const folder: [u8] = "/.worktrees/"
 export positional fn worktree(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let first = (words[0] else Shell.Path()).text
   let second = (words[1] else Shell.Path()).text
-  if length(words) == 1 and first == CommandLine.opt_hook.word { return serve(&m) }
-  if length(words) == 2 and first == CommandLine.opt_remove.word { return remove(&m, second) }
+  if length(words) == 1 and first == CommandLine.opt_hook.name { return serve(&m) }
+  if length(words) == 2 and first == CommandLine.opt_remove.name { return remove(&m, second) }
   if (first[0..1] else "") == "-" { return Usage.unknown(command = "worktree", option = first) }
   if length(words) == 1 and first != "remove" { return make(&m, first) }
-  if length(words) == 2 and second == CommandLine.opt_remove.word { return remove(&m, first) }
+  if length(words) == 2 and second == CommandLine.opt_remove.name { return remove(&m, first) }
   return Usage.tell("worktree")
 }
 

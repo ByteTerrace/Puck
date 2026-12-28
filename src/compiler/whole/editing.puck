@@ -75,10 +75,10 @@ export positional fn edit(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let rest = stack(Lists.List(Shell.Path))
   var file: [u8] = ""
   var at: u64 = 0
-  while at < length(words) bound CommandLine.most_words {
+  while at < length(words) bound CommandLines.most_words {
     let one = words[at]
     at += 1
-    if one.text != CommandLine.opt_edits.word {
+    if one.text != CommandLine.opt_edits.name {
       m.room.push(&rest, one)
       continue
     }

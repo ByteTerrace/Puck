@@ -68,14 +68,14 @@ export positional fn fit(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   while at < length(words) bound 4096 {
     let one = words[at].text
     at += 1
-    if one == CommandLine.opt_fit.word { continue }
-    if one == CommandLine.opt_of.word or one == CommandLine.opt_by.word or one == CommandLine.opt_name.word {
+    if one == CommandLine.opt_fit.name { continue }
+    if one == CommandLine.opt_of.name or one == CommandLine.opt_by.name or one == CommandLine.opt_name.name {
       let next = (words[at] else Shell.Path()).text
       at += 1
       if next == "" { return Usage.unknown(command = "measure", option = one) }
-      if one == CommandLine.opt_of.word {
+      if one == CommandLine.opt_of.name {
         whole = next
-      } else if one == CommandLine.opt_name.word {
+      } else if one == CommandLine.opt_name.name {
         w.name = next
       } else {
         let r = stack(Texts.Cursor(rest = next))

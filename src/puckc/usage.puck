@@ -1,75 +1,32 @@
 /// Help and diagnostics use the same command descriptions as argument checking.
 raw module Usage
 import CommandLine
+import CommandLines
 import Lists
 import Shell
 import Texts
 
-positional fn show_option(w: &Texts.Writer, o: CommandLine.Option) {
-  w.write("  ")
-  w.write(o.word)
-  if o.value != "" {
-    w.write(" ")
-    w.write(o.value)
-  }
-  if o.multiple { w.write(" ...") }
-  w.write("\n      ")
-  w.write(o.says)
-  if o.word == CommandLine.opt_seconds.word {
-    w.write(" Without another limit, worlds play for ")
-    w.write_number(CommandLine.profile_world_seconds)
-    w.write(" seconds.")
-  }
-  if o.word == CommandLine.opt_judge.word {
-    w.write(" Supply ")
-    w.write_number(CommandLine.judge_least_runs)
-    w.write(" to ")
-    w.write_number(CommandLine.judge_most_runs)
-    w.write(" runs per side.")
-  }
-  if o.usual != 0 {
-    w.write(" Default ")
-    w.write_number(o.usual)
-    w.write(".")
-  }
-  if o.number {
-    w.write(" Range ")
-    w.write_number(o.low)
-    if o.high == greatest(u64) {
-      w.write(" and above.")
-    } else {
-      w.write(" to ")
-      w.write_number(o.high)
-      w.write(".")
-    }
-  }
-  w.write("\n")
-}
-
 const page_size: u32 = 16384
 
+// The help of the options of the command [name], or of the shared ones for no name.
 positional fn options(w: &Texts.Writer, name: [u8]) {
   if name == "" {
-    for o in CommandLine.common { show_option(&w, o) }
-  } else {
-    for b in CommandLine.bindings {
-      if b.command != name { continue }
-      show_option(&w, b.setting)
-      for rule in CommandLine.requirements {
-        if rule.command == name and rule.setting.word == b.setting.word {
-          w.write("      Requires ")
-          w.write(rule.other.word)
-          w.write(".\n")
-        }
-      }
-      let note = CommandLine.condition(name, b.setting.word)
-      if note != "" {
-        w.write("      ")
-        w.write(note)
-        w.write("\n")
-      }
-    }
+    for o in CommandLine.common { CommandLines.write_option(o, &w) }
+    return
   }
+  let own = stack([CommandLines.Option; CommandLine.most_own])
+  let rules = stack([CommandLines.Rule; CommandLine.most_rules])
+  let notes = stack([CommandLines.Note; CommandLine.most_notes])
+  let own_count = CommandLine.own_options(name, &own)
+  let rule_count = CommandLine.rules_of(name, &rules)
+  let note_count = CommandLine.notes_of(name, &notes)
+  let command = stack(CommandLines.Command(
+    name = name,
+    options = own[0..own_count],
+    rules = rules[0..rule_count],
+    notes = notes[0..note_count],
+  ))
+  CommandLines.write_options(command, &w)
 }
 
 positional fn print_options(name: [u8]) {
@@ -94,9 +51,9 @@ positional fn matches(v: CommandLine.Verb) -> bool {
   let page = w.written() else { return false }
   let lines = stack(Texts.Cursor(rest = page))
   for b in CommandLine.bindings {
-    if b.command == v.name and heading(&lines) != b.setting.word { return false }
+    if b.command == v.name and heading(&lines) != b.setting.name { return false }
   }
-  for o in CommandLine.common { if heading(&lines) != o.word { return false } }
+  for o in CommandLine.common { if heading(&lines) != o.name { return false } }
   return heading(&lines) == ""
 }
 
@@ -105,18 +62,16 @@ example {
 }
 
 positional fn show(v: CommandLine.Verb) {
-  Shell.say("puckc ")
-  Shell.say(v.name)
-  if v.operands != "" {
-    Shell.say(" ")
-    Shell.say(v.operands)
-  }
-  Shell.say("\n  ")
-  Shell.say(v.summary)
-  Shell.say("\n  ")
-  Shell.say(v.details)
-  Shell.say("\n")
-  if CommandLine.option(v, CommandLine.opt_and.word).word != "" {
+  let head = stack(Texts.Writer(to = stack([u8; page_size])))
+  let command = stack(CommandLines.Command(
+    name = v.name,
+    operands = v.operands,
+    summary = v.summary,
+    details = v.details,
+  ))
+  CommandLines.write_head("puckc", command, &head)
+  Shell.say(head.written() else "Command help is too long.\n")
+  if any(for b in CommandLine.bindings { b.command == v.name and b.setting.name == CommandLine.opt_and.name }) {
     Shell.say("  Without paths, use the engine programs and worlds.")
     if CommandLine.is_refactoring(v.name) { Shell.say(" Can edit imported modules.") }
     Shell.say("\n")
@@ -127,10 +82,10 @@ positional fn show(v: CommandLine.Verb) {
 
 fn shared() {
   Shell.say("For help, use")
-  for flag in CommandLine.help_flags {
+  for flag in CommandLines.help_flags {
     Shell.say(" ")
     Shell.say(flag)
-    if flag == CommandLine.help_flags[0] { Shell.say(" or") }
+    if flag == CommandLines.help_flags[0] { Shell.say(" or") }
   }
   Shell.say(" alone or immediately before or after the command.\nOptions for every command\n")
   print_options("")
@@ -168,23 +123,16 @@ export positional fn say(name: [u8]) -> bool {
   }
   return report(
     CommandLine.verb_help,
-    CommandLine.Problem(reason = "unknown command", word = name, suggestion = CommandLine.nearest_verb(name)),
+    CommandLines.Problem(fault = .unknown_command, word = name, other = CommandLine.nearest_verb(name)),
   )
 }
 
-positional fn report(name: [u8], bad: CommandLine.Problem) -> bool {
+positional fn report(name: [u8], bad: CommandLines.Problem) -> bool {
+  // The longest word that a system hands a program, and what is said around it.
+  let w = stack(Texts.Writer(to = stack([u8; 1 << 17])))
+  CommandLines.say(&bad, &w)
   Shell.warn("puckc: ")
-  Shell.warn(bad.reason)
-  Shell.warn(" `")
-  Shell.warn(bad.word)
-  Shell.warn("`")
-  if bad.suggestion != "" {
-    Shell.warn(if bad.reason == "incompatible options" then " and `"
-        else if bad.reason == "missing option" then " for `"
-        else ". Try `")
-    Shell.warn(bad.suggestion)
-    Shell.warn("`")
-  }
+  Shell.warn(w.written() else "the refused word is too long")
   Shell.warn(". See puckc help")
   if name != CommandLine.verb_help {
     Shell.warn(" ")
@@ -201,7 +149,7 @@ export positional fn accepts(m: &Shell.Shell, name: [u8], rest: [Shell.Path]) ->
   let words = stack(Lists.List([u8]))
   for one in rest { m.room.push(&words, one.text) }
   let bad = CommandLine.inspect(v, words.used())
-  return bad.reason == "" or report(name, bad)
+  return bad.fault == .sound or report(name, bad)
 }
 
 /// Prints the grammar after an invalid combination of words.
@@ -212,6 +160,7 @@ export positional fn tell(name: [u8]) -> u32 {
 
 /// Reports a command-specific constraint.
 export fn unknown(command: [u8], option: [u8]) -> u32 {
-  let _ = report(command, CommandLine.Problem(reason = "invalid or misplaced option", word = option))
+  let bad = stack(CommandLines.Problem(fault = .refused, word = option, reason = "invalid or misplaced option"))
+  let _ = report(command, bad)
   return CommandLine.invalid
 }

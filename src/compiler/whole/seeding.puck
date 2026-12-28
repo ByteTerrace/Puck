@@ -39,7 +39,7 @@ export positional fn seed(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if home == "" {
     return Checkouts.refuse(first = "`seed` needs a checkout, whose sources it compiles", second = "", third = "")
   }
-  if (words[0] else Shell.Path()).text == CommandLine.opt_make.word {
+  if (words[0] else Shell.Path()).text == CommandLine.opt_make.name {
     return make(&m, home, (words[1] else Shell.Path()).text)
   }
   let out = m.room.joined([home, "/out/seed"])

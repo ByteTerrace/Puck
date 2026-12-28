@@ -95,11 +95,11 @@ export positional fn cache(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   while at < length(words) bound 64 {
     let word = words[at].text
     at += 1
-    if word == CommandLine.opt_remove.word {
+    if word == CommandLine.opt_remove.name {
       o.removes = true
       continue
     }
-    if word != CommandLine.opt_older.word { return Usage.unknown(command = "cache", option = word) }
+    if word != CommandLine.opt_older.name { return Usage.unknown(command = "cache", option = word) }
     o.days = Texts.parse_u64(text = (words[at] else Shell.Path()).text) else {
       return Usage.unknown(command = "cache", option = word)
     }

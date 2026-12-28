@@ -15,7 +15,7 @@ export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
   var writes = true
   for one in words {
-    if one.text == CommandLine.opt_check.word {
+    if one.text == CommandLine.opt_check.name {
       writes = false
     } else if (one.text[0..2] else "") == "--" {
       return Usage.unknown(command = "format", option = one.text)

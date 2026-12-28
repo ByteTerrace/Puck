@@ -55,7 +55,7 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var is_root = false
   var is_source = false
   for one in words {
-    if one.text == CommandLine.opt_source.word and not is_root {
+    if one.text == CommandLine.opt_source.name and not is_root {
       is_source = true
       continue
     }
@@ -63,7 +63,7 @@ export positional fn ask(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       asked = one.text
       continue
     }
-    is_root = one.text == CommandLine.opt_root.word
+    is_root = one.text == CommandLine.opt_root.name
     m.room.push(&rest, one)
   }
   if asked == "" { return Usage.tell("ask") }

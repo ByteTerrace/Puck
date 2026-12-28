@@ -127,11 +127,11 @@ export positional fn read_scope(m: &Shell.Shell, command: [u8], words: [Shell.Pa
   while at < length(words) bound Views.most {
     let word = words[at].text
     at += 1
-    if word == CommandLine.opt_root.word {
+    if word == CommandLine.opt_root.name {
       to.root = (words[at] else Shell.Path()).text
       at = (at + 1)
       if to.root != "" { continue }
-    } else if word == CommandLine.opt_and.word or (word[0..2] else "") != "--" {
+    } else if word == CommandLine.opt_and.name or (word[0..2] else "") != "--" {
       m.room.push(&to.paths, Shell.Path(text = word))
       continue
     }
@@ -154,7 +154,7 @@ positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Lis
     let paths = stack(Lists.List(Shell.Path))
     for k in 0..(length(words) + 1) {
       let word = (words[k] else Shell.Path(text = "--and"))
-      if word.text != CommandLine.opt_and.word {
+      if word.text != CommandLine.opt_and.name {
         m.room.push(&paths, word)
         continue
       }

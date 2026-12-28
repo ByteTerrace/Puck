@@ -29,7 +29,7 @@ export positional fn explain(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   let asked = (words[0] else Shell.Path()).text
   let home = Checkouts.home(&m)
   let folder = m.room.joined([home, "/explain"])
-  if asked == CommandLine.opt_check.word {
+  if asked == CommandLine.opt_check.name {
     if home == "" {
       return Checkouts.refuse(
         first = "`explain --check` needs a checkout, whose programs it checks",

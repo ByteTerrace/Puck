@@ -84,12 +84,12 @@ positional fn done(m: &Shell.Shell, word: [u8], rest: [Shell.Path]) -> u32 {
   if word == "why" { return Why.why(&m, rest) }
   if word == "profile" { return Profiling.profile(&m, rest) }
   if word == "measure" {
-    if any(for one in rest { one.text == CommandLine.opt_judge.word }) { return Judging.judge(&m, rest) }
-    if any(for one in rest { one.text == CommandLine.opt_fit.word }) { return Fitting.fit(&m, rest) }
+    if any(for one in rest { one.text == CommandLine.opt_judge.name }) { return Judging.judge(&m, rest) }
+    if any(for one in rest { one.text == CommandLine.opt_fit.name }) { return Fitting.fit(&m, rest) }
     return Measuring.measure(&m, rest)
   }
   if word == "ask" {
-    let shows = any(for one in rest { one.text == CommandLine.opt_code.word or one.text == CommandLine.opt_steps.word })
+    let shows = any(for one in rest { one.text == CommandLine.opt_code.name or one.text == CommandLine.opt_steps.name })
     if shows { return CodeShowing.show(&m, rest) }
     return Asking.ask(&m, rest)
   }

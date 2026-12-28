@@ -66,7 +66,7 @@ export positional fn replay(m: &Shell.Shell, given: [Shell.Path]) -> u32 {
   while at < length(given) bound 4096 {
     let word = given[at].text
     at += 1
-    if word == CommandLine.opt_out_file.word {
+    if word == CommandLine.opt_out_file.name {
       out = (given[at] else Shell.Path()).text
       at += 1
       if out == "" {

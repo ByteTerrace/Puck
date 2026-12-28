@@ -207,7 +207,7 @@ export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.L
   var folder = m.variable("PUCK_CACHE_AT")
   var within: [u8] = ""
   var at: u64 = 1
-  while at < length(all) bound CommandLine.most_words {
+  while at < length(all) bound CommandLines.most_words {
     let one = all[at]
     // What stands behind this is for a program that the command starts.
     if one.text == "--" {
@@ -215,28 +215,28 @@ export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.L
       break
     }
     at += 1
-    if one.text == CommandLine.opt_cache_read_only.word {
+    if one.text == CommandLine.opt_cache_read_only.name {
       m.only_reads_cache = true
       continue
     }
-    if one.text == CommandLine.opt_cache_report.word
-        or one.text == CommandLine.opt_cache_verify.word
-        or one.text == CommandLine.opt_cache_fault.word {
+    if one.text == CommandLine.opt_cache_report.name
+        or one.text == CommandLine.opt_cache_verify.name
+        or one.text == CommandLine.opt_cache_fault.name {
       m.use_cache(one.text[length("--cache-")..] else "")
       continue
     }
-    if not any(for option in CommandLine.common { option.word == one.text and option.value != "" }) {
+    if not any(for option in CommandLine.common { option.name == one.text and option.value != "" }) {
       m.room.push(&rest, one)
       continue
     }
     let next = (all[at] else Shell.Path()).text
     at += 1
-    if one.text == CommandLine.opt_in.word {
+    if one.text == CommandLine.opt_in.name {
       if m.work_in(next) { continue }
       let _ = refuse(first = "`--in` needs a directory, and there is no `", second = next, third = "`")
       return false
     }
-    if one.text == CommandLine.opt_cores.word {
+    if one.text == CommandLine.opt_cores.name {
       if not m.hold(next) { return is_no_number("--cores", next) }
       continue
     }
@@ -244,7 +244,7 @@ export positional fn put_rest(m: &Shell.Shell, all: [Shell.Path], rest: &Lists.L
       let _ = refuse(first = "`", second = one.text, third = "` needs a directory")
       return false
     }
-    if one.text == CommandLine.opt_within.word { within = next } else { folder = next }
+    if one.text == CommandLine.opt_within.name { within = next } else { folder = next }
   }
   if within != "" { m.within = m.whole(within) }
   if folder != "" {

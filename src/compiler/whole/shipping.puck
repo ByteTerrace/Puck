@@ -66,30 +66,30 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
       m.room.push(&paths, Shell.Path(text = word))
       continue
     }
-    if word == CommandLine.opt_reveals.word {
+    if word == CommandLine.opt_reveals.name {
       asked.reveals = true
       continue
     }
     at = (at + 1)
-    if word == CommandLine.opt_platform.word {
+    if word == CommandLine.opt_platform.name {
       asked.platform = next
-    } else if word == CommandLine.opt_root.word {
+    } else if word == CommandLine.opt_root.name {
       asked.root = next
-    } else if word == CommandLine.opt_out_file.word {
+    } else if word == CommandLine.opt_out_file.name {
       asked.out = next
-    } else if word == CommandLine.opt_isa.word {
+    } else if word == CommandLine.opt_isa.name {
       asked.upper = next == "upper"
-    } else if word == CommandLine.opt_subsystem.word {
+    } else if word == CommandLine.opt_subsystem.name {
       asked.window = next == "gui"
-    } else if word == CommandLine.opt_product.word {
+    } else if word == CommandLine.opt_product.name {
       h.who.product = next
-    } else if word == CommandLine.opt_company.word {
+    } else if word == CommandLine.opt_company.name {
       h.who.company = next
-    } else if word == CommandLine.opt_description.word {
+    } else if word == CommandLine.opt_description.name {
       h.who.description = next
-    } else if word == CommandLine.opt_version.word {
+    } else if word == CommandLine.opt_version.name {
       h.who.version = next
-    } else if word == CommandLine.opt_version_text.word {
+    } else if word == CommandLine.opt_version_text.name {
       h.who.text = next
     } else {
       return misuse("unknown `link` option `", word, "`")

@@ -23,7 +23,7 @@ struct Asked {
   world: [u8] = ""
   watch: [u8] = ""
   out: [u8] = ""
-  seeds: u32 = CommandLine.opt_seeds.usual
+  seeds: u32 = CommandLine.usual_seeds
   plan: Hands.Plan
 }
 
@@ -33,7 +33,7 @@ positional fn refuse(why: [u8], word: [u8]) -> bool {
 }
 
 positional fn read(given: [Shell.Path], o: &Asked) -> bool {
-  o.plan.seed = CommandLine.opt_random_seed.usual
+  o.plan.seed = CommandLine.usual_random_seed
   var at: u64 = 0
   while at < length(given) bound 4096 {
     let word = given[at].text
@@ -47,27 +47,27 @@ positional fn read(given: [Shell.Path], o: &Asked) -> bool {
     at += 1
     if value == "" { return refuse("something has to stand behind", word) }
     let number = Texts.parse_u64(text = value) else 0
-    if word == CommandLine.opt_mood.word {
+    if word == CommandLine.opt_mood.name {
       o.plan.mood = Hands.mood_of(name = value) else {
         return refuse("a hand is `calm`, `eager` or `frantic`, and not", value)
       }
-    } else if word == CommandLine.opt_world.word {
+    } else if word == CommandLine.opt_world.name {
       o.world = value
-    } else if word == CommandLine.opt_watch.word {
+    } else if word == CommandLine.opt_watch.name {
       o.watch = value
-    } else if word == CommandLine.opt_out.word or word == CommandLine.opt_out_file.word {
+    } else if word == CommandLine.opt_out.name or word == CommandLine.opt_out_file.name {
       o.out = value
-    } else if word == CommandLine.opt_random_seed.word {
+    } else if word == CommandLine.opt_random_seed.name {
       o.plan.seed = Texts.parse_u64(text = value) else { return refuse("a seed is a whole number, and not", value) }
-    } else if word == CommandLine.opt_seeds.word
+    } else if word == CommandLine.opt_seeds.name
         and number >= CommandLine.opt_seeds.low
         and number <= CommandLine.opt_seeds.high {
       o.seeds = u32(number)
-    } else if word == CommandLine.opt_ticks.word
+    } else if word == CommandLine.opt_ticks.name
         and number >= CommandLine.hand_ticks.low
         and number <= CommandLine.hand_ticks.high {
       o.plan.ticks = u32(number)
-    } else if word == CommandLine.opt_pads.word
+    } else if word == CommandLine.opt_pads.name
         and number >= CommandLine.opt_pads.low
         and number <= CommandLine.opt_pads.high {
       o.plan.pads = u32(number)

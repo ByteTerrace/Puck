@@ -93,7 +93,7 @@ export positional fn work_in(m: &Shell, path: [u8]) -> bool {
 }
 
 // The most arguments that a command takes.
-const most_arguments: u32 = CommandLine.most_words
+const most_arguments: u32 = CommandLines.most_words
 
 /// The arguments of the command behind the name of the program, or `none` once it said why it does not take them.
 export positional fn arguments(m: &Shell) -> [Path]? {

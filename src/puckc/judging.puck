@@ -30,7 +30,7 @@ const nowhere: u32 = Names.nowhere
 // In the place of a number that a run does not have.
 const nothing: i64 = least(i64)
 // How many of 1000 answers may be chance, if nobody says it.
-const usual_share: u64 = CommandLine.opt_share.usual * 10
+const usual_share: u64 = CommandLine.usual_share * 10
 const most_runs: u32 = CommandLine.judge_most_runs
 // The least difference that is told, as in `Measuring`: 0.9 cycles, and no less than a hundredth. Below that two
 // functions differ by where their code lies.
@@ -87,13 +87,13 @@ export positional fn judge(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   while at < length(words) bound 4096 {
     let one = words[at].text
     at += 1
-    if one == CommandLine.opt_judge.word {
+    if one == CommandLine.opt_judge.name {
       side = 0
-    } else if one == CommandLine.opt_compare_runs.word {
+    } else if one == CommandLine.opt_compare_runs.name {
       side = 1
-    } else if one == CommandLine.opt_json.word {
+    } else if one == CommandLine.opt_json.name {
       is_json = true
-    } else if one == CommandLine.opt_share.word {
+    } else if one == CommandLine.opt_share.name {
       let percent = Texts.parse_u64(text = (words[at] else Shell.Path()).text) else 0
       at += 1
       if percent < CommandLine.opt_share.low or percent > CommandLine.opt_share.high {
@@ -132,13 +132,13 @@ export positional fn judge(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   if runs < CommandLine.judge_least_runs or runs > most_runs or w.runs[1] != runs {
     return Checkouts.refuse(
       first = m.room.joined([
-        CommandLine.opt_judge.word,
+        CommandLine.opt_judge.name,
         " takes ",
         m.room.decimal(CommandLine.judge_least_runs),
         " to ",
         m.room.decimal(most_runs),
         " runs per side. Supply the same number after ",
-        CommandLine.opt_compare_runs.word
+        CommandLine.opt_compare_runs.name
       ]),
       second = "",
       third = "",
