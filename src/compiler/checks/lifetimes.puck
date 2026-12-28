@@ -7596,7 +7596,10 @@ positional fn callees_own(
   begins: bool,
 ) -> u32 {
   // By this alone it is found again, whatever lies where by then.
-  let place = hashed(of.outer, of.rest & ~(Summaries.took | Summaries.fresh | Summaries.not_last | Summaries.ahead_of_ends))
+  let place = hashed(
+    of.outer,
+    of.rest & ~(Summaries.took | Summaries.fresh | Summaries.not_last | Summaries.ahead_of_ends),
+  )
   let way = hash(place, wrap(way_of(&l) + u32(part)))
   let own = memory(&l, Abodes.Abode(kind = .room, root = at, born = at, way = way))
   if own == outer or not begins { return own }

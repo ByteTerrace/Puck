@@ -547,8 +547,8 @@ export positional fn halves_of(p: &Program, n: u32, room: &Supplies.Supply, name
 
 /// The sentence on the [count] functions that were not judged whole, whose lines [names] has as [halves_of] makes them:
 /// what can stand untold, and behind that how many have which reason. [work] and [walks] are the limits that the check
-/// went by ([Effort.Effort]). A function can have several reasons, so the numbers can add up to more than [count]. There is no full stop
-/// at its end.
+/// went by ([Effort.Effort]). A function can have several reasons, so the numbers can add up to more than [count].
+/// There is no full stop at its end.
 export positional fn unjudged_words(room: &Supplies.Supply, count: u32, names: [u8], work: u32, walks: u32) -> [u8] {
   let counts = stack([u32; 5])
   var rest = names
@@ -572,11 +572,12 @@ export positional fn unjudged_words(room: &Supplies.Supply, count: u32, names: [
     is_first = false
     room.push_all(&text, room.decimal(counts[k]))
     let why = reasons[k]
-    let what: [u8] = if why == .work then room.joined([
-          " took more work than the check does on one function, ", room.decimal(work)
-        ])
-        else if why == .turns then room.joined([" had a loop that still found more after ", room.decimal(walks), " walks"])
-        else if why == .deep then " reached memory that a caller cannot name, as it lies too deep or behind a late parameter"
+    let what: [u8] = if why == .work
+        then room.joined([" took more work than the check does on one function, ", room.decimal(work)])
+        else if why == .turns
+        then room.joined([" had a loop that still found more after ", room.decimal(walks), " walks"])
+        else if why == .deep
+        then " reached memory that a caller cannot name, as it lies too deep or behind a late parameter"
         else if why == .places then " had to do with more places than the check holds"
         else " called into a module with mistakes"
     room.push_all(&text, what)
@@ -591,13 +592,12 @@ example {
   let room = stack(Supplies.Supply)
   room.open(&arena.source)
   unjudged_words(&room, 2, "a.f 16\nb.g 18\n", 6000, 24) == room.joined([
-    "2 functions were",
-    untold,
-    " (2 took more work than the check does on one function, 6000; 1 had a loop that still found more after 24 walks)"
-  ])
+        "2 functions were", untold,
+        " (2 took more work than the check does on one function, 6000; 1 had a loop that still found more after 24 walks)"
+      ])
   unjudged_words(&room, 1, "a.f 8\n", 6000, 24) == room.joined([
-    "1 function was", untold, " (1 called into a module with mistakes)"
-  ])
+        "1 function was", untold, " (1 called into a module with mistakes)"
+      ])
 }
 
 /// What a command that makes a program says of all its functions that were not judged whole, a line, or nothing where
