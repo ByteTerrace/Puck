@@ -13,6 +13,7 @@
 module Machines
 import Arenas
 import Core
+import Edited
 import Interpreter
 import Lists
 import Lowered
@@ -28,6 +29,10 @@ const nowhere: u32 = greatest(u32)
 /// The steps that one value may take.
 export const patience: u64 = 1 << 22
 
+/// Where a run ended: the function [function] of the module [home], or [nowhere] for the code that was handed in, and
+/// the node of the source that its step comes from, or 0.
+export struct Halt { stop: Interpreter.Stop = .none home: u32 = nowhere function: u32 = nowhere node: u32 = 0 }
+
 export struct Machine {
   made: Versions.Versions
   run: Interpreter.Run
@@ -36,6 +41,7 @@ export struct Machine {
   handed: Lists.List(u128)  // What the next run is handed, one number for each lane.
   is_open: bool             /// Whether it has memory.
   has_run: bool             /// Whether it was ever asked to run code.
+  halt: Halt                /// Where the last run ended without a result.
   functions: u32            // How many functions [run] knows, and how many tables.
   tables: u32
 }
@@ -44,6 +50,8 @@ export struct Machine {
 /// nothing runs. One that was closed does not begin again.
 export positional fn begin(m: &Machine, types: &[Types.Table], others: &[Modules.Shown], here: u32, by: &Pages.System) {
   if m.is_open or not m.made.begin(types, others, here, &by) { return }
+  // A run that ends without a result says where.
+  m.made.tells = true
   m.is_open = m.arena.open(by = &by, first = 1 << 20)
   m.functions = nowhere
 }
@@ -115,12 +123,29 @@ export positional fn runs(m: &Machine, row: u32) -> bool {
   let to = m.run.arguments(m.handed.count, &m.arena.source) else { return false }
   for k in 0..min(length(to), m.handed.count) { to[k] = m.handed.get(k) else 0 }
   m.has_run = true
+  m.halt = Halt()
   m.run.left = patience
   var stop = m.run.enter(row, &m.arena.source)
   if stop == .none { stop = m.run.go(&m.arena.source) }
   // A run that broke off leaves calls open.
-  if stop != .done { m.functions = nowhere }
+  if stop != .done {
+    m.halt = halted(&m, stop)
+    m.functions = nowhere
+  }
   return stop == .done
+}
+
+positional fn halted(m: &Machine, stop: Interpreter.Stop) -> Halt {
+  var halt = Halt(stop = stop)
+  let at = Interpreter.standing(&m.run)
+  for one in m.made.all.used() {
+    if (m.made.row_of(one.symbol) else nowhere) != at.function { continue }
+    halt.home = one.home
+    halt.function = one.function
+  }
+  let place = Edited.place_of(at.mark)
+  if place.x == halt.home { halt.node = place.y }
+  return halt
 }
 
 /// Puts what the last run gave, a value of [type], into [to] as it lies in memory. Returns `false` if it gave another

@@ -32,7 +32,8 @@ const nowhere: u32 = Core.nowhere
 /// Tells what was not proved of the function [f], which has the number [function] in its module, or [Core.nowhere] for
 /// what a constant is made with: [facts] are what the walk over [body] found. With [is_quiet] no `else` is called
 /// needless: the function is one for several types, or something in it is wrong already. A call whose depth is not
-/// proved goes to [loose].
+/// proved goes to [loose]. A check of a constant that was asked when that ran is told only within one of [refused],
+/// where one did not hold.
 export positional fn failed(
   s: &Subjects.Subject,
   body: &Core.Body,
@@ -40,6 +41,7 @@ export positional fn failed(
   function: u32,
   facts: &Proven.Facts,
   is_quiet: bool,
+  refused: [Modules.Doubt],
   loose: &Lists.List(Writing.Loose),
 ) {
   if not facts.is_whole {
@@ -75,7 +77,7 @@ export positional fn failed(
   let types = &s.desk.types[0] else { return }
   for one in facts.fails {
     let own = body.step(one.step)
-    if function == nowhere and hangs_on_run(&body, own, one) { continue }
+    if function == nowhere and hangs_on_run(&body, own, one) and not lies_in(&s, own.node, refused) { continue }
     if one.is_past {
       Misfits.past_unit(&s, own.node)
       continue
@@ -123,7 +125,9 @@ export positional fn failed(
     s.tell(.T047, f.node, "No arguments fit all parameter types\nhelp: Check the parameter ranges.", "", "")
   }
   // A number goes on though a check of it failed, and that was told.
-  let is_told_already = any(for one in facts.fails where not one.is_hole { is_told_of(&body, function, one) })
+  let is_told_already = any(for one in facts.fails where not one.is_hole {
+    is_told_of(&body, function, one) or lies_in(&s, body.step(one.step).node, refused)
+  })
   if is_told_already {
     // Code is made as if each of them held, so where no message came of one the compiler stops.
     s.missed(f.node)
@@ -279,6 +283,18 @@ positional fn is_told_of(body: &Core.Body, function: u32, one: Proven.Shortfall)
   let own = body.step(one.step)
   if Core.may_end(own) or own.asks == .falls { return false }
   return function != nowhere or not hangs_on_run(&body, own, one)
+}
+
+// Whether the node [node] is that of the check for which one of [doubts] is there, or lies within one that has none.
+positional fn lies_in(s: &Subjects.Subject, node: u32, doubts: [Modules.Doubt]) -> bool {
+  let at = s.tree.span(node)
+  return any(for one in doubts {
+    if one.check != 0 {
+      node == one.check
+    } else {
+      at.start >= s.tree.span(one.node).start and at.end <= s.tree.span(one.node).end
+    }
+  })
 }
 
 // Whether the check [own] in the code of a constant hangs on what that gives when it runs, as the sum of what two calls

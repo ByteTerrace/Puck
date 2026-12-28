@@ -1593,12 +1593,12 @@ positional fn listed_turns(c: &Writing.Writer, state: &Written.Listed, node: u32
   let first = index(&c, parts.from)
   let second = index(&c, parts.until)
   let a = d.constant(first) else {
-    c.s.kept.push(&c.s.unsure, parts.from)
+    c.s.kept.push(&c.s.unsure, Modules.Doubt(node = parts.from))
     state.is_right = false
     return 0
   }
   let b = d.constant(second) else {
-    c.s.kept.push(&c.s.unsure, parts.until)
+    c.s.kept.push(&c.s.unsure, Modules.Doubt(node = parts.until))
     state.is_right = false
     return 0
   }

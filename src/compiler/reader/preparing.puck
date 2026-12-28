@@ -89,7 +89,7 @@ positional fn number(c: &Writing.Writer, node: u32) {
       made.is_there = true
     }
   }
-  if made.is_there { Reckoning.to_prove(&c) }
+  if made.is_there { let _ = Reckoning.to_prove(&c) }
   c.s.book.cut(mark)
   if made.is_there { c.s.work.push(&c.s.worked, made) }
 }

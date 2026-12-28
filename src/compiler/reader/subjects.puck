@@ -35,8 +35,16 @@ export struct Worked {
 export struct Wanted { code: Core.Code type: u32 = 0 node: u32 = nowhere }
 
 /// What came of one that ran: its numbers in [Subject.answered], or nothing, and whether a mistake that was told is the
-/// reason.
-export struct Answer { is_there: bool = false follows: bool = false numbers: Spans.Span = Spans.Span() }
+/// reason, or a check of its own that did not hold. [why] says how the run ended, and [check] is the node of that
+/// check, or 0.
+export struct Answer {
+  is_there: bool = false
+  follows: bool = false
+  is_refused: bool = false
+  why: [u8] = ""
+  check: u32 = 0
+  numbers: Spans.Span = Spans.Span()
+}
 
 /// A function that the compiler writes for a type ([JsonCode]): what it does, the type, and its name once it is
 /// written.
@@ -64,7 +72,9 @@ export struct Subject {
   answered: Lists.List(Edges.End)
   nth: u32                       /// and how often it asked in this reading.
   /// What a constant, a type or an input is made with and nobody knows, and how many mistakes there were before it.
-  unsure: Lists.List(u32)
+  unsure: Lists.List(Modules.Doubt)
+  refused: Lists.List(Modules.Doubt)  /// And of what a check did not hold when it ran.
+  lacks: bool                    /// Whether there was one of these.
   told: u32
   /// Whether what the code of a constant asks is proved. Who only calls the module needs no more than its heads.
   proves: bool
