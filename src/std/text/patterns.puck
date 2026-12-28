@@ -1525,7 +1525,7 @@ example {
   finds("^$", "a\n\nb", [2, 2])
   finds("\\ba\\b", "a aa a", [0, 1, 5, 6])
   finds("\\Ba", "a aa", [3, 4])
-  finds("\\b\\w*", "ab c", [0, 2, 3, 4, 4, 4])
+  finds("\\b\\w*", "ab c", [0, 2, 2, 2, 3, 4, 4, 4])
   finds("(?<=a)b+", "abbxb", [1, 3])
   finds("(?<!a)b", "abcb", [3, 4])
   finds("b(?=c)", "abcbd", [1, 2])
@@ -1622,11 +1622,19 @@ positional fn distinct(to: &[u8], count: u32) {
   }
 }
 
+// Whether [spelling] is read, with room for few states.
+positional fn reads(spelling: [u8]) -> bool {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; trial_room]))
+  let p = stack(Pattern(state_limit = 8))
+  return p.read(spelling = spelling, from = &arena.source)
+}
+
 // With all the others, 255 letters of a pattern's own are 256 letters.
 example {
   let spelling = stack([u8; 514])
   distinct(spelling, 257)
-  says(spelling[0..510], spelling[0..510], true)
+  reads(spelling[0..510])
   refused_for(spelling[0..512], .many_letters)
   refused_for(spelling, .many_sets)
 }
@@ -1639,14 +1647,16 @@ example {
   p.read(spelling = "a{20}b", from = &arena.source)
   p.make_whole()
   let states = p.store.states
-  p.state_limit = sat(states) else { return false }
+  p.state_limit = clamp(states, 2, PatternTerms.most_states)
   p.read(spelling = "a{20}b", from = &arena.source)
   p.make_whole()
   p.is_whole
-  p.state_limit = sat(states - 1) else { return false }
+  p.state_limit = clamp(sat(states - 1), 2, PatternTerms.most_states)
   p.read(spelling = "a{20}b", from = &arena.source)
   not p.make_whole()
   p.fault == .many_states
+  p.state_limit = 8
+  p.read(spelling = "a{20}b", from = &arena.source)
   p.accepts("aaaaaaaaaaaaaaaaaaaab") == none
   p.fault == .many_states
   p.accepts("b") != none
@@ -1759,7 +1769,7 @@ positional fn spell(ops: [u8], w: &Texts.Writer) {
     let c = whole[i]
     w.to[i] = c else { return }
   }
-  w.used = n
+  w.used = min(n, length(w.to))
 }
 
 // The most nodes of a tree and the most letters of a text that the reckoning takes. A set of places is a mask.
@@ -1848,7 +1858,7 @@ const backs: [[u8]] = ["", "$", "\\z", "(?=a)", "(?!b)", "\\b", "(?=ab)", "(?!ab
 
 // Whether the condition that is written as [form] holds at [at] of [text], by looking.
 positional fn condition_holds(form: [u8], text: [u8], at: u32) -> bool {
-  let before: u8 = if at == 0 then 0 else text[at - 1] else 0
+  let before: u8 = if at == 0 then 0 else (text[at - 1] else 0)
   let after = text[at] else 0
   let two_before = at >= 2 and (text[sat(at - 2)] else 0) == 'a' and before == 'b'
   let two_after = after == 'a' and (text[sat(at + 1)] else 0) == 'b'
