@@ -1,21 +1,21 @@
 /// Puts the right side of a line `left => right` of an `identity` in the place of its left one wherever a call fits
 /// (`spec/lang.md`, "What the arrow changes"), and then has the passes go over the program ([polish]).
 ///
-/// **Where.** In front of [Polishing] and not in it, over all functions, one after the other. Behind its walk nobody sees
-/// any more what was called, since functions go into their callers there, and it leaves out the code of the lines,
+/// **Where.** In front of [Polishing] and not in it, over all functions, one after the other. Behind its walk nobody
+/// sees any more what was called, since functions go into their callers there, and it leaves out the code of the lines,
 /// which nobody calls. What a right side calls goes into its caller like any other call. [Weighed] makes the two sides
 /// that it prices with those passes, so they cannot import this module. Who splits loops before the passes ([swap_all])
 /// does this in front of that, since that leaves the code of the lines out too.
 ///
-/// **Only what was shown.** Only the lines of a function with [Pir.Function.holds] are used, which `Upholding` sets
-/// for those that hold for all inputs. What stands behind `when`, and what the types of the parameters of the line
-/// say, has to be known where the left side stands: from its numbers, from the ranges of its values, or since an `if`
-/// around it or in front of it asked the same. Where that cannot be shown, the call stays.
+/// **Only what was shown.** Only the lines of a function with [Pir.Function.holds] are used, which `Upholding` sets for
+/// those that hold for all inputs. What stands behind `when`, and what the types of the parameters of the line say, has
+/// to be known where the left side stands: from its numbers, from the ranges of its values, or since an `if` around it
+/// or in front of it asked the same. Where that cannot be shown, the call stays.
 ///
 /// **What a program does stays the same**, not only what it works out. [Replacing] takes only the lines of which every
-/// function on both sides works with values alone, does not call itself, has a limit for each loop and has no step
-/// that can end the program. So no caller can tell whether such a function ran, and nothing that is told or written
-/// changes its order. Only the time differs.
+/// function on both sides works with values alone, does not call itself, has a limit for each loop and has no step that
+/// can end the program. So no caller can tell whether such a function ran, and nothing that is told or written changes
+/// its order. Only the time differs.
 ///
 /// **Nothing of a line stays behind.** The code of a line's two sides is there to be read here. What was made for it
 /// alone ([swap_all]) goes behind that, in front of the passes: they would count a call from there as one more caller.
@@ -67,8 +67,8 @@ const first_bytes: u64 = 1 << 24
 /// What came of [polish]. With [Came.unweighed] a side could not be made or priced, which is a fault of the compiler.
 export enum Came: u8 { done = 0 no_memory = 1 unweighed = 2 }
 
-/// The line that says that [count] calls stay where they are since a search came to a limit
-/// ([Polishing.Polish.kept]), or nothing for none.
+/// The line that says that [count] calls stay where they are since a search came to a limit ([Polishing.Polish.kept]),
+/// or nothing for none.
 export positional fn kept_line(room: &Supplies.Supply, count: u32) -> [u8] {
   if count == 0 { return "" }
   return room.joined([
@@ -92,7 +92,7 @@ example {
   kept_line(&room, 0) == ""
   kept_line(&room, 2) == room.joined([
         "2 calls stay where a line with `=>` may fit, since the search for the fit came to a limit: 16 steps of a ",
-        "side within each other, 4096 looked at for one question, or 256 conditions around one place\n"
+        "side within each other, 4096 looked at for one question, or 256 conditions around one place\n",
       ])
 }
 
@@ -172,11 +172,11 @@ struct Here { params: [Pir.Param] = [] facts: Facts.Facts truths: Lists.List(Tru
 
 /// The first half of [polish] alone, for who takes a module apart before it: it uses the lines in all functions of [m],
 /// and then takes out of [m] what was made for the lines alone. [aside] has the symbols of the functions that
-/// `Upholding.ask_lines` had made. Those that neither [roots] nor another function of [m] reaches by then go, with
-/// what only they name. [did] counts in [Polishing.Polish.kept] the calls that stay since a limit was reached.
+/// `Upholding.ask_lines` had made. Those that neither [roots] nor another function of [m] reaches by then go, with what
+/// only they name. [did] counts in [Polishing.Polish.kept] the calls that stay since a limit was reached.
 ///
-/// Where [writes_over] is not set, [m] gets code of its own before anything is written, since others read the code
-/// that it shares with them.
+/// Where [writes_over] is not set, [m] gets code of its own before anything is written, since others read the code that
+/// it shares with them.
 export positional fn swap_all(
   m: &Pir.Module,
   rows: &Supplies.Supply,
@@ -331,13 +331,7 @@ positional fn ended(body: &Pir.Body, region: u32, nth: u32) -> u32 {
 // ---- One function
 
 // Uses the lines in the function [name] that [c] has, until none fits any more that pays. Returns whether one did.
-positional fn swap(
-  c: &Edited.Code,
-  d: &Desk,
-  m: &Pir.Module,
-  name: u32,
-  params: [Pir.Param],
-) -> bool {
+positional fn swap(c: &Edited.Code, d: &Desk, m: &Pir.Module, name: u32, params: [Pir.Param]) -> bool {
   let body = stack(Pir.Body)
   let here = stack(Here)
   here.params = params
@@ -508,14 +502,7 @@ positional fn ends_of(kind: Kinds.Kind, ends: Pir.Ends) -> Bounds.Range {
 }
 
 // Puts the right side of [line] before the step [at], and takes that out. Returns `false` where nothing here can make it.
-positional fn put(
-  c: &Edited.Code,
-  body: &Pir.Body,
-  line: Line,
-  at: u32,
-  meant: &Lists.List(Meant),
-  cut: &Cut,
-) -> bool {
+positional fn put(c: &Edited.Code, body: &Pir.Body, line: Line, at: u32, meant: &Lists.List(Meant), cut: &Cut) -> bool {
   let now = stack(Lists.List(u32))
   for one in line.rights { c.room.push(&now, made(&c, &body, one, at, &meant, &cut) else gives_none(&cut)) }
   if any(for v in now.used() { v == nowhere }) { return false }
@@ -871,13 +858,7 @@ positional fn said_again(
 // ---- What goes
 
 // Which steps nobody reads if the step [without] is taken out: they give only numbers. The values in [reused] are read.
-positional fn unread(
-  c: &Edited.Code,
-  d: &Desk,
-  room: &Supplies.Supply,
-  without: u32,
-  reused: [u32],
-) -> &[bool] {
+positional fn unread(c: &Edited.Code, d: &Desk, room: &Supplies.Supply, without: u32, reused: [u32]) -> &[bool] {
   let read: &[bool] = c.room.zeros(c.values.count)
   let gone: &[bool] = c.room.zeros(c.steps.count)
   for v in reused { read[c.stand(v)] = true else { continue } }
