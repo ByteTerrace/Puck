@@ -219,6 +219,9 @@ positional fn loop_of(
 }
 
 // What a turn calls. It writes a number behind each of two addresses, and reads none.
+// `@into_ring` keeps a ring of three words behind the place in it, which only the claims bound: what is loaded has no
+// range. `@at_five` only writes, behind an address that may be a row: at one of five places, which only the claim says
+// of its parameter.
 const doubled: [u8] = """
 
 fn @doubled(%to: ptr, %x: u32) -> (u32) effect present {
@@ -245,7 +248,6 @@ fn @five_from(%of: ptr, %from: u32) -> (u32) effect present {
   return %z.3
 }
 
-// A ring of three words behind the place in it, which only the claims bound: what is loaded has no range.
 fn @into_ring(%ring: ptr, %x: u32) -> (u32) effect present {
   %zero = const u32 0
   %one = const u32 1
@@ -265,7 +267,6 @@ fn @into_ring(%ring: ptr, %x: u32) -> (u32) effect present {
   return %x
 }
 
-// Only writes, behind an address that may be a row: at one of five places, which only the claim says of its parameter.
 fn @at_five(%to: ptr, %w: u32, %x: u32) -> (u32) effect present {
   %at = prove %w, 0, 4
   %o = index %to, %at, 4
