@@ -492,7 +492,10 @@ positional fn work(
   cases: &Cases,
   to: &Both,
 ) -> State {
-  let m = stack(Pir.Module)
+  // The linker keeps where the module lies, so it lies where the bench keeps all else: in [Bench.stay], which
+  // [close_bench] gives back behind the linker.
+  let held: &[Pir.Module] = b.room.zeros(1)
+  let m = &held[0] else { return .no_memory }
   m = from
   let of = from.functions.get(row) else { return .bad_sides }
   let c = &b.code
