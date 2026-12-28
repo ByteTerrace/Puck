@@ -620,7 +620,7 @@ positional fn turn_over(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) 
   if a.what == .number {
     add(&w, &c, &room, n, Lir.Ins(op = .moves), [turned], [Lir.number(~a.number)])
   } else {
-    // Where nobody reads [a] any more, both sides of a move share a register and it goes.
+    // Where nobody reads the word any more, both sides of a move share a register and it goes.
     add(&w, &c, &room, n, Lir.Ins(op = .moves), [turned], [a])
     add(&w, &c, &room, n, Lir.Ins(op = .invert), [turned], [turned])
   }
