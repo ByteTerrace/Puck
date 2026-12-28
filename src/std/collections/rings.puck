@@ -98,15 +98,16 @@ example {
   around(at = 0, capacity = 1, width = 1) == 0 and around(at = 1, capacity = 1, width = 1) == 0
 }
 
-// The rest of a transfer starts at slot zero.
-fn first_part(memory: &[T], from: u64, count: u64) -> &[T] where T in any where from <= 2 * length(memory)
+// The rest of a transfer starts at slot zero. A [count] of slots has 32 bits, as [Ring.count] has. To the ranges of the
+// compiler the length of `rest`, a difference, can be below zero, so beside an unbounded `u64` it takes 128 bits.
+fn first_part(memory: &[T], from: u64, count: u32) -> &[T] where T in any where from <= 2 * length(memory)
     and length(result) <= count {
   let rest = &memory[around(at = from, capacity = length(memory), width = 0)..]
   return &rest[0..min(count, length(rest))]
 }
 
 // Split [count] slots at the physical boundary. The starting position [from] may itself have wrapped.
-fn places(memory: &[T], from: u64, count: u64) -> Parts(T) where T in any where from <= 2 * length(memory)
+fn places(memory: &[T], from: u64, count: u32) -> Parts(T) where T in any where from <= 2 * length(memory)
     and count <= length(memory) {
   let first = first_part(memory = memory, from = from, count = count)
   return Parts(first = first, second = &memory[0..count - length(first)])
