@@ -1369,7 +1369,12 @@ example {
   gather_listed(spans, block_file, 0) == 353
   listed_counts[count_script_ranges] == 999 and listed_counts[count_ranges] == 1352
   listed_counts[count_script_names] == 177 and listed_counts[count_names] == 530
-  build_listing(stack([u64; most_listed]), stack([u32; most_names + 1]), stack([u8; most_name_bytes]), stack([u32; count_kinds]))
+  build_listing(
+    stack([u64; most_listed]),
+    stack([u32; most_names + 1]),
+    stack([u8; most_name_bytes]),
+    stack([u32; count_kinds]),
+  )
   let blocks = stack([Surveyed; block_count])
   let covered = survey(blocks, category_spans, property_spans) else { return false }
   covered > 100 and covered <= most_mixed
