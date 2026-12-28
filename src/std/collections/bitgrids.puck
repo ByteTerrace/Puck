@@ -189,8 +189,12 @@ property(cells: u64, taken: u64) {
   var straight: u64 = 0
   var diagonal: u64 = 0
   for direction in 0..Grids.sides {
-    straight = straight | grid.trace_small(cells = cells, taken = taken, direction = direction)
-    diagonal = diagonal | grid.trace_small(cells = cells, taken = taken, direction = direction + Grids.sides)
+    let along = grid.trace_small(cells = cells, taken = taken, direction = direction) else { return false }
+    let across = grid.trace_small(cells = cells, taken = taken, direction = direction + Grids.sides) else {
+      return false
+    }
+    straight = straight | along
+    diagonal = diagonal | across
   }
   reach_straight_from_all(cells = cells, taken = taken) == straight
   reach_diagonal_from_all(cells = cells, taken = taken) == diagonal
