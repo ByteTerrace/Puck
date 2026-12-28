@@ -147,17 +147,20 @@ each operation, and how much the greatest of the three medians is above the leas
 all runs, and the median that of the three medians. `Puck : best` is Puck's median by the least median of the others,
 bold above 1.2.
 
+The program by landing 89 was not timed itself. It has the bytes of that by `puckc` dc8197ce90f8 of landing 80 (40b953c9f3) but
+for one: the limit of a loop in `BigIntegers.is_clear`, which ends the program where it is reached. So its column is the run
+of that program.
+
 Three more columns have Puck by `puckc` 2436cbaf11b4 of landing 77, by `puckc` bfaa3ada60d0 of landing 75, before loops ran
-in lanes, and by `puckc` 19d31acd30ce of
-landing 70, whose `link` left out the passes over the code. The sources of the suite are those of cecb1a389e for every
-program. C++ and C# ran in turn with that of landing 70. The others ran alone, within the hour and a half after.
+in lanes, and by `puckc` 19d31acd30ce of landing 70, whose `link` left out the passes over the code. The sources of the suite
+are those of cecb1a389e for every program, and the library is that of the landing. C++ and C# ran in turn with that of landing 70. The others ran alone, within the hour and a half after.
 
 | Machine | Core | Clock | Commit of Puck | Clang | .NET SDK and runtime |
 |---|---|---|---|---|---|
-| Steam Machine, Zen 4, SteamOS 3.9.10 build 20261217.1, Linux 7.2.15-valve-stable3.9-3 | thread 4, its other thread 10 idle | 4.84 GHz | 40b953c9f3 (landing 80), `puckc` dc8197ce90f8 | 22.1.2, libstdc++ 15 | 11.0.101, 11.0.1 |
+| Steam Machine, Zen 4, SteamOS 3.9.10 build 20261217.1, Linux 7.2.15-valve-stable3.9-3 | thread 4, its other thread 10 idle | 4.84 GHz | 47b68f915b (landing 89), `puckc` 1716fd5b233d | 22.1.2, libstdc++ 15 | 11.0.101, 11.0.1 |
 | Deck, Zen 2 | | | | not there | |
 
-| Row | Size | Zen 4 Puck | Zen 4 Puck of landing 77 | Zen 4 Puck of landing 75 | Zen 4 Puck of landing 70, without the passes | Zen 4 C++ | Zen 4 C# JIT | Zen 4 C# AOT | Zen 4 Puck : best | Zen 2 Puck | Zen 2 C# JIT |
+| Row | Size | Zen 4 Puck of landing 89, by the run of 80 | Zen 4 Puck of landing 77 | Zen 4 Puck of landing 75 | Zen 4 Puck of landing 70, without the passes | Zen 4 C++ | Zen 4 C# JIT | Zen 4 C# AOT | Zen 4 Puck : best | Zen 2 Puck | Zen 2 C# JIT |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | `sha256` | 16KiB | 0.4292 / 0.4296, 0.6 | 0.4296 / 0.4298, 0.1 | 0.4294 / 0.4303, 0.5 | 0.4323 / 0.4337, 0.2 | 3.52 / 3.53, 0.2 | 0.4376 / 0.4390, 0.4 | 0.4366 / 0.4379, 0.3 | 0.98 | | |
 | `sha256` | 1MiB | 0.4268 / 0.4272, 0.1 | 0.4311 / 0.4316, 0.1 | 0.4269 / 0.4272, 1.5 | 0.4283 / 0.4299, 0.5 | 3.51 / 3.52, 0.1 | 0.4186 / 0.4212, 0.7 | 0.4195 / 0.4206, 0.1 | 1.02 | | |
