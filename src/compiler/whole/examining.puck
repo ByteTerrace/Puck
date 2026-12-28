@@ -20,7 +20,6 @@ import Arenas
 import Binaries
 import Bytes
 import Crews
-import Guarding
 import Hosting
 import Interpreter
 import Lists
@@ -158,6 +157,7 @@ export positional fn check_tried(
     windows = host.windows,
     examples = true,
     keeps_on = true,
+    runs_here = true,
     crew = crew,
   )
   // Sources with worlds alone have no module that somebody asks for, and no block.
@@ -199,11 +199,11 @@ export positional fn check_tried(
     var goes_on = not room.short
     if goes_on and tries.passes {
       let again = stack(Told)
-      goes_on = Making.polish(&h, functions_of(&room, all.count, true, tries), crew)
+      goes_on = Making.polish(&h, functions_of(&room, all.count, true), crew)
       if goes_on { run_all(&h, &room, all.used(), failed, left, &again, crew, &by) }
       told.failed = sat(told.failed + again.failed)
     }
-    if goes_on and tries.web { goes_on = Making.through_web(&h, functions_of(&room, all.count, false, tries)) }
+    if goes_on and tries.web { goes_on = Making.through_web(&h, functions_of(&room, all.count, false)) }
     if not goes_on {
       // It said why.
     } else if Hosting.is_there(host) {
@@ -274,10 +274,9 @@ positional fn reaches(room: &Supplies.Supply, m: &Pir.Module, rows: [u32], marke
 }
 
 // The functions of a program of [count] blocks that are called from outside, with those that make an input smaller if
-// [narrows], and the guard that a program for ISA 2 begins with.
-positional fn functions_of(room: &Supplies.Supply, count: u32, narrows: bool, tries: Tries) -> [[u8]] {
+// [narrows].
+positional fn functions_of(room: &Supplies.Supply, count: u32, narrows: bool) -> [[u8]] {
   let names = stack(Lists.List([u8]))
-  if tries.upper { room.push(&names, Guarding.first) }
   room.push(&names, Making.runner)
   for k in 0..count {
     room.push(&names, asking(&room, k))
