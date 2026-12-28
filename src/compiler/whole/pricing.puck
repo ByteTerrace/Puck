@@ -96,8 +96,8 @@ export positional fn draw(
 }
 
 /// Has the loops of the steps of [h] end where the code of them will ([Inliner.end_early]) and gives a
-/// [Interpreter.Seen] for each step, all of them empty, or none if the system gives no memory. Behind [Making.polish] and
-/// in front of [count].
+/// [Interpreter.Seen] for each step, all of them empty, or none if the system gives no memory. Behind [Making.polish]
+/// and in front of [count].
 export positional fn counts(m: &Shell.Shell, h: &Making.Making) -> &[Interpreter.Seen] {
   let c = stack(Edited.Code)
   if not c.arena.open(by = &m.system, first = first_bytes) { return m.room.zeros(0) }
@@ -155,7 +155,7 @@ export enum Mark: u8 {
   no_time = 4    /// The model has no price, or ran as many instructions as it takes.
 }
 
-/// What a call usually takes and at the longest, in picoseconds of a Steam Deck (Zen 2).
+/// What a call usually takes and at the longest, in picoseconds of the processor that was asked for.
 export struct Price { usual: u64 = 0 longest: u64 = 0 mark: Mark = .counted }
 
 // Asks [c] both times of the function at [place].
@@ -172,11 +172,11 @@ positional fn asked(c: &Costs.Cost, place: u32, few: u64, turns: u64, asks: Cost
   return Price(usual = times[0], longest = max(times[0], times[1]), mark = mark)
 }
 
-/// What the model says of the function [name] in the program that [Making.program] linked in [h].
-export positional fn price(m: &Shell.Shell, h: &Making.Making, name: [u8]) -> Price {
+/// What the model says of the function [name] in the program that [Making.program] linked in [h], on [core].
+export positional fn price(m: &Shell.Shell, h: &Making.Making, name: [u8], core: Cores.Core) -> Price {
   let symbol = Pir.find(of = &h.linked, name = name) else { return Price(mark = .no_time) }
   let c = stack(Costs.Cost)
-  if not c.open(linked = &h.press.linked, m = &h.linked, core = Cores.low, by = &m.system) {
+  if not c.open(linked = &h.press.linked, m = &h.linked, core = core, by = &m.system) {
     return Price(mark = .no_time)
   }
   var made = Price(mark = .no_time)
@@ -255,8 +255,8 @@ positional fn block_name(h: &Making.Making, k: u32, test: Modules.Test) -> [u8] 
   return tree.own_name(test.node, 1)
 }
 
-/// Puts behind [to] a line for each `workload` of [module].[function] in the program of the files [paths], or one
-/// line if it has none: what a call of it costs. Says nothing where the program has no code of the function, as where it
+/// Puts behind [to] a line for each `workload` of [module].[function] in the program of the files [paths], or one line
+/// if it has none: what a call of it costs. Says nothing where the program has no code of the function, as where it
 /// leaves a type open. Reads and builds the program once for each line.
 export positional fn said(
   m: &Shell.Shell,
@@ -335,7 +335,7 @@ positional fn one_line(
   }
   let image = stack(Binaries.Image)
   if not Making.append(&h, "module begins\n", kept.used()) or not Making.program(&h, order, &image) { return }
-  let made = price(&m, &h, name)
+  let made = price(&m, &h, name, Cores.low)
   m.room.push_all(to, words(&m.room, made))
   if not has_block {
     m.room.push_all(to, "; no `workload` says how its branches go")

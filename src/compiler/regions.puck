@@ -210,9 +210,9 @@ export positional fn count_reached(c: &Edited.Code) {
   }
 }
 
-/// Does [count_reached] for each function of [m] that a branch was counted in, with [c] to read them into. [m] keeps its
-/// rows: only what was counted in its steps changes. Who notes counts into steps (`Interpreter.note`) asks this behind
-/// that and in front of the code that is made of them.
+/// Does [count_reached] for each function of [m] that a branch was counted in, with [c] to read them into. [m] keeps
+/// its rows: only what was counted in its steps changes. Who notes counts into steps (`Interpreter.note`) asks this
+/// behind that and in front of the code that is made of them.
 export positional fn count_reached_in(c: &Edited.Code, m: &Pir.Module) {
   let written = stack(Edited.Written)
   let body = stack(Pir.Body)

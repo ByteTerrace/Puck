@@ -520,7 +520,7 @@ the code of its function ([executables](executables.md#1-the-image)) and has two
 of more than 64 KiB. The distances lead back from the table, so nobody who loads the code changes them. Eight-byte
 addresses would save the subtraction, for four times the first cache and a list of places that a loader has to mend.
 Bytes in front that say which distance it is would halve a large table for one load more, which cost more on both
-targets ([Crossroads](../src/compiler/crossroads.puck)); `puckc measure --ways bytes` makes them.
+targets ([Crossroads](../src/compiler/crossroads.puck)).
 WebAssembly has `br_table` ([modules](web.md#4-modules)).
 
 In a loop each arm that goes back to such a jump has one for itself, with all that runs before it, in place of a `jmp`

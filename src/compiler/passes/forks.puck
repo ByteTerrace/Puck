@@ -466,9 +466,9 @@ positional fn missed_at(step: Pir.Step, share: fixed64) -> fixed64 {
   return clamp(share * clamp(fixed64(step.wrong - 1) / 65534, 0, 1), 0, 1)
 }
 
-// How often a jump through a table for the arms [arms] is guessed wrong, as [Pir.Step.wrong] says it: as often as one of
-// the branches was not foreseen, [missed], and no more often than the run goes another way than the most usual one. 0
-// where nobody counted an arm.
+// How often a jump through a table for the arms [arms] is guessed wrong, as [Pir.Step.wrong] says it: as often as one
+// of the branches was not foreseen, [missed], and no more often than the run goes another way than the most usual one.
+// 0 where nobody counted an arm.
 positional fn switch_wrong(f: &Finder, arms: Spans.Span, missed: fixed64) -> u16 {
   var usual: fixed64 = -1
   for k in 0..arms.count { usual = max(usual, (f.arms.get(i64(arms.at) + k) else Arm()).share) }
@@ -478,7 +478,7 @@ positional fn switch_wrong(f: &Finder, arms: Spans.Span, missed: fixed64) -> u16
 }
 
 example {
-  let branch = Pir.Step(op = .branch, mean = 1.25, wrong = 6554)
+  let branch = Pir.Step(op = .branch, wrong = 6554, mean = 1.25)
   side_share(branch, true, 1) == 0.25 and side_share(branch, false, 0.5) == 0.375
   side_share(Pir.Step(op = .branch), true, 1) < 0
   missed_at(branch, 0) == 0 and missed_at(Pir.Step(op = .branch, mean = 1.25), 1) == 0

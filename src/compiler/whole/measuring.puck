@@ -17,6 +17,11 @@
 /// Where code, records and stack lie moves what a call takes, by more than one place tells of itself, and another
 /// process or a few bytes more elsewhere have them lie elsewhere. So the rounds are parted among several places
 /// ([Place]): the time of a row is the mean over these, and how far they are apart says how far another run may lie.
+///
+/// Where one `workload` is timed, on a processor that the price model has, its cases are counted into the code that is
+/// timed ([Pricing]) and the model's price of that code stands below the row, with the clock by it. So the model is
+/// held against every machine that measures. With several rows the code is that of a build, on which no case has a say:
+/// two blocks would count into the same code.
 raw module Measuring
 import Arenas
 import Assembling
@@ -26,6 +31,7 @@ import Checkouts
 import Columns
 import CommandLine
 import Commands
+import Cores
 import Cpu
 import Domains
 import Enrolling
@@ -40,6 +46,7 @@ import Making
 import Modules
 import Os
 import Pir
+import Pricing
 import Probing
 import Random
 import Samples
@@ -186,6 +193,7 @@ struct Side {
   chained: Loop = Loop()
   longest: Loop = Loop()
   has_chain: bool = false
+  model: Pricing.Price = Pricing.Price(mark = .no_time)  // What the price model says of its code.
   bytes: u32 = 0
   reached: u32 = 0
 }
@@ -668,6 +676,17 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
     Shell.say(h.program.messages.used())
     return false
   }
+  // The counts of the one block go into the code that is timed and priced.
+  var is_modelled_row = false
+  if length(rows) == 1 and is_modelled(amd(), w.is_upper) {
+    let one = &planned_at(rows[0])[0]
+    let seen = Pricing.counts(&m, &h)
+    is_modelled_row = one.row.why == ""
+    for name in one.names {
+      if Pricing.count(&m.room, &h, name, &one.cases, seen) != "" { is_modelled_row = false }
+    }
+    if is_modelled_row { Pricing.note(&m, &h, seen) }
+  }
   let text = stack(Lists.List(u8))
   let roots = stack(Lists.List([u8]))
   m.room.push_all(&roots, keep.used())
@@ -724,6 +743,12 @@ positional fn code_of(w: &Work, m: &Shell.Shell, h: &Making.Making, order: Makin
     if is_laid { continue }
     return Checkouts.refuse(first = told.shortened(), second = "", third = "") == 0
   }
+  if is_modelled_row {
+    let one = &planned_at(rows[0])[0]
+    let core = if w.is_upper then Cores.high else Cores.low
+    one.row.first.model = Pricing.price(&m, &h, one.names[0] else "", core)
+    if length(one.names) > 1 { one.row.second.model = Pricing.price(&m, &h, one.names[1] else "", core) }
+  }
   for at in rows {
     let one = &planned_at(at)[0]
     if one.row.why != "" { continue }
@@ -756,6 +781,20 @@ fn amd() -> u32 {
 
 // Whether that is one of the families 17h or 19h, Zen to Zen 4.
 positional fn is_zen(amd: u32) -> bool { return amd >> 8 == 0x17 or amd >> 8 == 0x19 }
+
+// Whether that is a processor that the price model has: with [upper] Zen 4, and Zen 2 without.
+positional fn is_modelled(amd: u32, upper: bool) -> bool {
+  let model = amd & 0xFF
+  if not upper { return amd >> 8 == 0x17 and model >= 0x30 }
+  return amd >> 8 == 0x19 and (model >> 4 == 1 or model >> 4 == 6 or model >> 4 == 7 or model >> 4 == 10)
+}
+
+example {
+  is_modelled(0x1790, false) and not is_modelled(0x1790, true)
+  is_zen(0x1921) and not is_modelled(0x1921, false) and not is_modelled(0x1921, true)
+  is_modelled(0x1974, true) and not is_modelled(0x1974, false)
+  not is_zen(0) and not is_modelled(0, false) and not is_modelled(0, true)
+}
 
 // The name that the processor gives itself.
 positional fn brand(r: &Supplies.Supply) -> [u8] {
@@ -1713,7 +1752,6 @@ positional fn ratio_of(r: &Supplies.Supply, part: i64, whole: i64) -> [u8] {
   return hundredths(&r, wrap(i64(min(i128(part) * 1000 / whole, 1 << 40))))
 }
 
-// What is left of a loop by the price of the model, or a dash where that has another processor.
 // So many thousandths of a tick of the time-stamp counter in thousandths of a nanosecond.
 positional fn time_of(w: &Work, ticks: i64) -> i64 {
   if ticks == nothing { return nothing }
@@ -1820,6 +1858,33 @@ positional fn net_event(loop: Loop, empty: Loop, e: u32 in 0..Probing.most_event
 
 positional fn counts_any(w: &Work) -> bool { return any(for one in w.numbers { one != 0 }) }
 
+// The price of [picoseconds] in thousandths of a cycle of [core], or [nothing] where there is none.
+positional fn cycles_of(picoseconds: u64, core: Cores.Core) -> i64 {
+  if picoseconds == greatest(u64) { return nothing }
+  return wrap(i64(min(u128(picoseconds) * core.cycles * 1000 / max(core.picoseconds, 1), 1 << 62)))
+}
+
+// The model's price of the code of [side] beside what the clock found, where it has one.
+positional fn say_model(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
+  let r = &p.room
+  let of = side.model
+  if of.mark == .no_time or of.mark == .depth { return }
+  let core = if w.is_upper then Cores.high else Cores.low
+  let usual = cycles_of(of.usual, core)
+  let longest = cycles_of(of.longest, core)
+  p.write("  model, cycles a call of ")
+  p.write(side.name)
+  p.write(": usual ")
+  p.write(hundredths(&r, usual))
+  p.write(", the clock over it ")
+  p.write(ratio_of(&r, net_of(side.alone, row.empty.middle), usual))
+  p.write("; longest ")
+  p.write(hundredths(&r, longest))
+  p.write(", the clock over it ")
+  p.write(ratio_of(&r, net_of(side.longest, row.empty.middle), longest))
+  p.write(if of.mark == .guess then " (guess)\n" else if of.mark == .elements then " (for 100 elements)\n" else "\n")
+}
+
 // What the processor counted beside the cycles in the calls of [side].
 positional fn say_events(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
   let r = &p.room
@@ -1841,6 +1906,7 @@ positional fn say_side(w: &Work, p: &Excerpts.Page, row: &Row, side: &Side) {
   w.say_loop(&p, "alone", side.alone, row.empty.middle)
   if side.has_chain { w.say_loop(&p, "waiting", side.chained, row.link.middle) }
   w.say_loop(&p, "longest cases", side.longest, row.empty.middle)
+  w.say_model(&p, &row, &side)
   w.say_events(&p, &row, &side)
 }
 
@@ -1963,6 +2029,7 @@ positional fn say_row(w: &Work, m: &Shell.Shell, p: &Excerpts.Page, row: &Row) {
     say_unknown(&p, "the empty loop of calls that wait", row.link, 0)
     say_unknown(&p, "waiting", first.chained, row.link.middle)
     say_unknown(&p, "longest cases", first.longest, row.empty.middle)
+    w.say_model(&p, &row, &first)
     Shell.say(p.text.used())
     p.text.count = 0
     return

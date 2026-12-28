@@ -193,6 +193,10 @@ that wait for their mask.
 taken in a new order, so a drawn length is guessed wrong far more often than in a program, where every second call has
 the length of the one before. The lengths came from a compiler whose three functions also wrote theirs down.
 
+With one `workload` to time, on a Zen 2 or a Zen 4, the code that is timed is made with what its cases did, and the
+price model's cycles of that code stand below the row, each with the clock over it. So the model is checked wherever a
+machine measures. With several rows no case has a say in the code and no model price is printed.
+
 Probing puts each function into two loops. In one no call waits for another, and nothing
 reads what a call gives: it is in its registers. In the other each call waits for the answer of the one before. The
 cases are those of the block, drawn once and taken in a new order in every pass, since a processor learns jumps
