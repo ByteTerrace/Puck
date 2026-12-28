@@ -269,9 +269,9 @@ workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in blo
 export fn remove(from: &Index, hash: fn(seed: u64) -> u64, same: fn(number: u32) -> bool) -> u32? {
   if from.count == 0 { return none }
   let slots = from.slots
+  let mask: u64 = length(slots) - 1 else { return none }
   let slot = search(slots = slots, hash = hash(seed = from.seed), same = same) else { return none }
   if slot.word == 0 { return none }
-  let mask: u64 = length(slots) - 1 else { return none }
   from.count -= 1 else { return none }
   // Knuth, The Art of Computer Programming, volume 3, algorithm 6.4R.
   // Move a word only if its probe path crosses the gap. Compare circular distances so clusters can wrap past slot
@@ -875,6 +875,28 @@ example {
     }
   }
   calls == 0 and index.count == 0 and all(for word in memory { word == 0 })
+}
+
+// A count above zero with no slots answers before the key is hashed.
+example {
+  let index = stack(Index(slots = [], count = 1))
+  var calls = 0
+  index.remove(
+    hash = (_) {
+      wrap(calls += 1)
+      0
+    },
+    same = (_) { true },
+  ) == none
+  not index.renumber(
+    hash = (_) {
+      wrap(calls += 1)
+      0
+    },
+    from = 0,
+    to = 1,
+  )
+  calls == 0 and index.count == 1
 }
 
 // Removing the only key leaves nothing to shift, with a rule for the hashes and without one.
