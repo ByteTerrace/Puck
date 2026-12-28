@@ -215,6 +215,8 @@ export struct Lifetimes {
   pieces: Lists.List(u32)
   slots: &[State] = []    /// Three for each construct that is open: behind it, at its next turn, and where it failed.
   slot_of: &[u32] = []
+  /// Of each loop that is in its first turn one more than where [desk] has what the next one begins with ([Carried]).
+  next_of: &[u32] = []
   open: u32 = 0
   made_at: &[u32] = []    /// Of each step one more than the reference that it makes, or 0.
   g: Grounds.Grounds      /// The places,
@@ -4769,8 +4771,119 @@ positional fn aged(l: &Lifetimes, k: u32, loop: u32) -> u32 {
   return within(&l, aged_one, one.path)
 }
 
+// How many numbers say where a value or an atom of it leads: [Lifetimes.reach], [through] and [times].
+const lead_words: u32 = 3
+
+// How many numbers say that of the [count] values from [first] on with their atoms.
+positional fn lead_size(l: &Lifetimes, first: u32, count: u32) -> u32 {
+  var made: u32 = 0
+  for k in 0..count {
+    var at = wrap(first + k)
+    var next = value_of(&l, at).first
+    while at != nowhere bound greatest(u32) {
+      made = sat(made + lead_words)
+      at = next
+      next = if at == nowhere then nowhere else value_of(&l, at).next
+    }
+  }
+  return made
+}
+
+// Puts where these values lead on the desk from [to] on, or with [is_more] beside what stands there.
+positional fn save_leads(l: &Lifetimes, first: u32, count: u32, to: u32, is_more: bool) {
+  var here = to
+  for k in 0..count {
+    var at = wrap(first + k)
+    var next = value_of(&l, at).first
+    while at != nowhere bound greatest(u32) {
+      let reach = l.reach[at] else 0
+      let through = l.through[at] else 0
+      let time = l.times[at] else empty
+      note(&l, here, if is_more then both(&l, noted(&l, here), reach) else reach)
+      note(&l, i64(here) + 1, if is_more then both(&l, noted(&l, i64(here) + 1), through) else through)
+      note(&l, i64(here) + 2, if is_more then one_time(noted(&l, i64(here) + 2), time) else time)
+      here = sat(here + lead_words)
+      at = next
+      next = if at == nowhere then nowhere else value_of(&l, at).next
+    }
+  }
+}
+
+// Has these values lead where the desk says from [from] on.
+positional fn take_leads(l: &Lifetimes, first: u32, count: u32, from: u32) {
+  var here = from
+  for k in 0..count {
+    var at = wrap(first + k)
+    var next = value_of(&l, at).first
+    while at != nowhere bound greatest(u32) {
+      l.reach[at] = noted(&l, here) else { return }
+      l.through[at] = noted(&l, i64(here) + 1) else { return }
+      l.times[at] = noted(&l, i64(here) + 2) else { return }
+      l.spread[at] = 0 else { return }
+      l.shared[at] = empty else { return }
+      here = sat(here + lead_words)
+      at = next
+      next = if at == nowhere then nowhere else value_of(&l, at).next
+    }
+  }
+}
+
+// The end of the first turn of the loop that [step] begins again: what the next one begins with goes to the desk, since
+// the first can still go on by another way.
+positional fn turns_first(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, step: Core.Step, to: u32) {
+  let head = l.body.regions[l.body.step(step.to).region] else Core.Region()
+  let first = head.params.at
+  let count = head.params.count
+  let many = lead_size(&l, first, count)
+  let here = frame(&l, many)
+  let next = frame(&l, many)
+  save_leads(&l, first, count, here, false)
+  // One variable can become another one, so all is found first.
+  let ran_by = l.now.ran_by
+  var handed = empty
+  var at_word = next
+  for k in 0..count {
+    let v = l.body.read(step, k)
+    let own = wrap(first + k)
+    let type = value_of(&l, own).type
+    let time = time_of(&l, &types, v)
+    if v != nowhere { handed = both(&l, handed, leads(&l, &types, v)) }
+    var at = own
+    var behind = value_of(&l, at).first
+    while at != nowhere bound greatest(u32) {
+      let one = value_of(&l, at)
+      let is_leading = v != nowhere and Summaries.leads(&types, one.type)
+      let set = if not is_leading then empty else if at == own then leads(&l, &types, v) else part_of(&l, &types, v, one.nth)
+      note(&l, at_word, set)
+      note(&l, i64(at_word) + 1, if at == own and v != nowhere then refs(&l, v) else empty)
+      note(&l, i64(at_word) + 2, if at == own then time else empty)
+      if at != own and Summaries.leads(&types, one.type) { l.own[at] = true else { break } }
+      at_word = sat(at_word + lead_words)
+      at = behind
+      behind = if at == nowhere then nowhere else value_of(&l, at).next
+    }
+  }
+  take_leads(&l, first, count, next)
+  next_turn(&l, &types, step.to, count, handed, 0, 0)
+  for k in 0..count {
+    if let time = &l.times[wrap(first + k)] {
+      time = if time == ran_by then l.now.ran_by else if time == never or time == any_time then time else empty
+    }
+  }
+  save_leads(&l, first, count, to, true)
+  take_leads(&l, first, count, here)
+  l.desk.truncate(here)
+  let slot = sat((l.slot_of[step.to] else 0) + 1)
+  if let back = &l.slots[slot] { let _ = join(&l, &types, &facts, &back, &l.now) }
+}
+
 // The next turn of a loop: what this turn made is of an earlier one there.
 positional fn turns_again(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, step: Core.Step) {
+  let to = l.next_of[step.to] else 0
+  if to != 0 {
+    turns_first(&l, &types, &facts, step, wrap(to - 1))
+    return
+  }
   let head = l.body.regions[l.body.step(step.to).region] else Core.Region()
   let was = sum_of(&l, head.params.at, head.params.count)
   let ran_by = l.now.ran_by
@@ -6144,6 +6257,13 @@ positional fn lend(
   flow(&l, param, SetPools.one(lent), empty)
 }
 
+// Whether a variable of the loop with the region [head] can lead to memory.
+positional fn carries(l: &Lifetimes, types: &Types.Table, head: Core.Region) -> bool {
+  return any(for k in 0..head.params.count {
+    Summaries.leads(&types, value_of(&l, wrap(head.params.at + k)).type)
+  })
+}
+
 // The step [at] with its regions.
 positional fn construct(
   l: &Lifetimes,
@@ -6185,7 +6305,29 @@ positional fn construct(
     let last_one = l.parts.once[at] else 0
     let asks_more = l.parts.asks[last_one] else 0
     let is_once = last_one != 0 and asks_more != 0
+    // What a variable had in front of the loop only the first turn finds in it, so that is walked apart.
+    let first_times = frame(&l, step.count)
+    for k in 0..step.count { note(&l, first_times + k, any_time) }
+    if not is_once and carries(&l, &types, first) {
+      let next = frame(&l, lead_size(&l, first.params.at, first.params.count))
+      // Of nothing any time is known.
+      var word = next
+      while word < l.desk.count bound greatest(u32) {
+        note(&l, i64(word) + 2, any_time)
+        word = sat(word + lead_words)
+      }
+      l.next_of[at] = next + 1 else { return }
+      l.now = before
+      walk_region(&l, &types, &m, others, step.region, &facts)
+      l.next_of[at] = 0 else { return }
+      for k in 0..step.count { note(&l, first_times + k, l.times[wrap(step.value + k)] else empty) }
+      if let back = &l.slots[slot + 1] { before = back }
+      take_leads(&l, first.params.at, first.params.count, next)
+      l.desk.truncate(next)
+    }
     for nth in 0..most_walks {
+      // No turn comes behind the first one.
+      if not before.is_reached { break }
       l.changed = false
       l.now = before
       // The last walk of a loop goes by all ways that the ones before it went.
@@ -6205,6 +6347,10 @@ positional fn construct(
       if not is_new and not l.changed { break }
       if nth == most_walks - 1 { l.gaps = l.gaps | .turns }
     }
+    for k in 0..step.count {
+      if let time = &l.times[wrap(step.value + k)] { time = one_time(noted(&l, first_times + k), time) }
+    }
+    l.desk.truncate(first_times)
   } else if step.op == .attempt {
     walk_region(&l, &types, &m, others, step.region, &facts)
     if let failed = &l.slots[slot + 2] { l.now = failed }
@@ -6342,6 +6488,7 @@ export positional fn walk(
   l.spread = supply.zeros(values)
   l.slots = room([State; u64(deepest(&body)) * 3 + 3], &from) else { return false }
   l.slot_of = supply.zeros(steps)
+  l.next_of = supply.zeros(steps)
   l.made_at = supply.zeros(steps)
   l.undo = supply.zeros(steps)
   l.is_first = supply.zeros(steps)
