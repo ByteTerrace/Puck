@@ -37,10 +37,10 @@ fn a5() -> [u8] {
   arena.over(stack([u8; 1024]))
   return make(from = &arena)  // says E011
 }
-fn a6(list: &Lists.List(u8)) {  // says E011
+fn a6(list: &Lists.List(u8)) {
   let arena = stack(Arenas.Arena)
   arena.over(stack([u8; 1024]))
-  let _ = Growable.push(to = &list, item = 1, from = &arena.source)
+  let _ = Growable.push(to = &list, item = 1, from = &arena.source)  // says E011
 }
 fn a7() -> [u8] {
   let arena = stack(Arenas.Arena)

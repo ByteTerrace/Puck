@@ -196,6 +196,10 @@ export struct Share { at: u32 = 0 room: u32 = 0 is_read: bool = false }
 /// was looked up ([Lifetimes.times]).
 export struct Kept { at: u32 = 0 of: u32 = 0 time: u32 = 0 }
 
+/// That the place [place] of a caller, where an allocator has its memory, was given a local buffer, and the fault that
+/// this is where the function returns.
+export struct Left { place: u32 = 0 fault: Fault = Fault() }
+
 /// What held where the step [step] ran a block, or handed one on, and whether what the function put somewhere itself is
 /// known there.
 export struct Ran { step: u32 = 0 is_known: bool = false state: State = State() }
@@ -264,6 +268,7 @@ export struct Lifetimes {
   at_runs: State          /// What holds where a block is run,
   ran: Lists.List(Ran)    /// and at each step that does so for itself.
   lent: Lists.List(Lent)
+  left: Lists.List(Left)
   lends_at: u32 = nowhere  // The step at hand for which [say] notes that.
   leaving: State          /// What holds where the function returns,
   gives: State            /// where it gives `true` or something,
@@ -4315,21 +4320,17 @@ positional fn put_group(
     let one = Summaries.said(all[k] else Modules.Kept())
     let its = noted(&l, group.what + k)
     if Summaries.is_empty(one) { is_all = what.rest & Summaries.sure != 0 }
-    if its == empty or is_no_place or not escapes(&l, its, there) or is_by_address(&types, &m, f, one.by, false) {
-      continue
-    }
-    fault(
-      &l,
-      Fault(
-        why = .kept,
-        at = at,
-        callee = step.number,
-        param = Summaries.param(one.by),
-        into = Summaries.param(what),
-        has_into = what.rest & Summaries.outside == 0,
-        is_shown = one.by.rest & Summaries.shown != 0,
-      ),
+    if its == empty or not escapes(&l, its, there) or is_by_address(&types, &m, f, one.by, false) { continue }
+    let told = Fault(
+      why = .kept,
+      at = at,
+      callee = step.number,
+      param = Summaries.param(one.by),
+      into = Summaries.param(what),
+      has_into = what.rest & Summaries.outside == 0,
+      is_shown = one.by.rest & Summaries.shown != 0,
     )
+    if is_no_place { note_left(&l, &types, there, told) } else { fault(&l, told) }
   }
   if is_all and l.now.pick != nowhere and what.rest & Summaries.shown == 0 {
     put_by_choice(&l, &types, &facts, there, empty)
@@ -4378,6 +4379,21 @@ positional fn put_group(
     }
   }
   l.put_time = none
+}
+
+// Notes that the call at hand gave an allocator of a caller, at the places [there], a local buffer to hand out, for which
+// [told] is the fault if it has that where the function returns ([leaves]). Any other bare address is a number that nobody
+// answers for but who reads there.
+positional fn note_left(l: &Lifetimes, types: &Types.Table, there: u32, told: Fault) {
+  for n in 0..size(&l, there) {
+    let k = member(&l, there, n)
+    let place = abode(&l, k)
+    if k == outer or place.path == 0 or is_local(&l, k, 3) { continue }
+    let around = Abodes.type_at(&types, base_of(&l, k).type, Abodes.popped(place.path))
+    if around == 0 or not Givers.has_source(&types, around) { continue }
+    let one = Left(place = k, fault = told)
+    if not any(for had in l.left.used() { had.place == k and had.fault == told }) { l.room.push(&l.left, one) }
+  }
 }
 
 // That the call at hand puts [what] at [k], for whoever walks the blocks of that.
@@ -6277,6 +6293,9 @@ positional fn plain(
 
 // Takes what holds now as one of the ways out of the function.
 positional fn leaves(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes) {
+  for one in l.left.used() {
+    if has_local(&l, lies_in(&l, &types, &l.now, one.place, true)) { fault(&l, one.fault) }
+  }
   let _ = join(&l, &types, &facts, &l.leaving, &l.now)
   if l.asks == nowhere { return }
   let is_so = (l.taken[0] else Answered()).holds
