@@ -37,7 +37,7 @@ export struct Shell {
   verifies_cache: bool  /// whether to make again what was cached, and to stop where that is something else,
   /// and whether to change something of it first, which has to be found out.
   injects_cache_fault: bool
-  lessens: bool       /// Whether `check` takes the processor for one of ISA 1 without SHA instructions.
+  lessens: bool       /// Whether `check` takes the processor for one of ISA 1 without SHA and AES instructions.
   tries_web: bool     /// Whether blocks are tried as WebAssembly too, which goes back through a reader.
   tries_passes: bool  /// Whether the interpreter also runs what the passes make of the blocks.
   invites: bool       /// Whether blocks have the copies too that the price model puts in the place of calls.

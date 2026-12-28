@@ -14,8 +14,7 @@
 /// the program passes the last check for secrets on the way.
 ///
 /// A block that the interpreter saw meet an instruction which this processor lacks, such as one of SHA, has no run as
-/// machine code here, which would stop at it. [Told.untried] counts these, and [Told.unended] instead those that the
-/// interpreter gave up, which nothing tried to their end. Neither fails for it, and whoever tells what held says both.
+/// machine code here, which would stop at it. [Told.untried] counts these, and whoever tells what held says so.
 ///
 /// A block that gets something by an address, such as a view, runs once more for each input, where it can reach no more
 /// than it was given ([Reaching]): in the interpreter, and twice as machine code.
@@ -62,7 +61,7 @@ const report_bytes: u32 = 4096
 // that goes on longer is left to its machine code, which is some hundred times as fast.
 const most_steps: u64 = 10000000
 
-// What a block says that the interpreter gave up on, and that has no machine code here for want of a stack.
+// What a block says that the interpreter gave up on, and that has no machine code here.
 const never_ended: [u8] = " was not tried to its end: the interpreter gives up after ten million steps, and there is no machine code of it here"
 
 // The pages that the system gives and keeps from others, and the bytes that a frame of a view begins on a multiple of.
@@ -81,7 +80,7 @@ const cell_bytes: u32 = 64
 /// only a processor that has it can run. [web] has the processor run what was made of their WebAssembly, and
 /// [scribbles] has it overwrite the memory below the stack behind each of their first instructions. [arm64] names the
 /// program that runs them as ARM64 code, which whoever has these asks for ([Emulating]). [least] takes the processor
-/// for one of ISA 1 without SHA instructions in choosing which blocks run as machine code ([Shell.Shell]).
+/// for one of ISA 1 without SHA and AES instructions in choosing which blocks run as machine code ([Shell.Shell]).
 export struct Tries {
   passes: bool = false
   upper: bool = false
@@ -97,28 +96,21 @@ const most_stepped: u64 = 20000
 /// Instructions that not every processor has.
 export struct Needs { sha: bool = false aes: bool = false }
 
-/// Blocks that have no run as machine code, for want of which instructions.
+/// The blocks that have no run as machine code, for want of which instructions.
 export struct Untried { blocks: u32 = 0 needs: Needs = Needs() }
 
 /// What says that blocks have no run as machine code. [Eaching] looks for it in what each of its programs says.
 export const untried_here: [u8] = " not tried as machine code, for want of "
 
-/// What says that blocks were not tried to their end. [Eaching] looks for it too.
-export const unended_here: [u8] = " end, for want of "
-
-// The instructions of [needs] by their names.
-positional fn named(needs: Needs) -> [u8] {
-  return if not needs.aes then "SHA" else if not needs.sha then "AES" else "SHA and AES"
-}
-
 /// Says in [room] how many blocks [untried] counts and for want of what, or nothing for none.
 export positional fn untried_words(room: &Supplies.Supply, untried: Untried) -> [u8] {
   if untried.blocks == 0 { return "" }
+  let what: [u8] = if not untried.needs.aes then "SHA" else if not untried.needs.sha then "AES" else "SHA and AES"
   return room.joined([
     room.decimal(untried.blocks),
     if untried.blocks == 1 then " block was" else " blocks were",
     untried_here,
-    named(untried.needs),
+    what,
     " instructions, which this processor lacks",
   ])
 }
@@ -132,49 +124,10 @@ example {
       == "4 blocks were not tried as machine code, for want of SHA instructions, which this processor lacks"
 }
 
-/// Says in [room] how many blocks [unended] counts, which nothing tried to their end, and for want of what, or nothing
-/// for none.
-export positional fn unended_words(room: &Supplies.Supply, unended: Untried) -> [u8] {
-  if unended.blocks == 0 { return "" }
-  return room.joined([
-    room.decimal(unended.blocks),
-    if unended.blocks == 1 then " block was not tried to its" else " blocks were not tried to their",
-    unended_here,
-    named(unended.needs),
-    " instructions, which this processor lacks",
-  ])
-}
-
-example {
-  let m = stack(Shell.Shell)
-  m.arena.over(stack([u8; 1 << 12]))
-  m.room.open(&m.arena.source)
-  unended_words(&m.room, Untried()) == ""
-  unended_words(&m.room, Untried(blocks = 1, needs = Needs(sha = true)))
-      == "1 block was not tried to its end, for want of SHA instructions, which this processor lacks"
-  unended_words(&m.room, Untried(blocks = 2, needs = Needs(sha = true)))
-      == "2 blocks were not tried to their end, for want of SHA instructions, which this processor lacks"
-}
-
-// Adds to [to] a block that has no run as machine code for want of [lacked].
-positional fn count_in(to: &Untried, lacked: Needs) {
-  to.blocks = sat(to.blocks + 1)
-  to.needs.sha = to.needs.sha or lacked.sha
-  to.needs.aes = to.needs.aes or lacked.aes
-}
-
-example {
-  let to = stack(Untried)
-  to = Untried()
-  count_in(to, Needs(sha = true))
-  count_in(to, Needs(aes = true))
-  to.blocks == 2 and to.needs.sha and to.needs.aes
-}
-
-// Those of [needs] that a processor with the extensions [has] does not have. One that is taken for the [least] one has
-// AES, as each processor with ISA 1 does, and not SHA.
+// Those of [needs] that a processor with the extensions [has] does not have, or all of them if it is taken for the
+// [least] one.
 positional fn lacking(needs: Needs, has: Cpu.Features, least: bool) -> Needs {
-  let found: Cpu.Features = if least then .aes else has
+  let found: Cpu.Features = if least then .none else has
   return Needs(sha = needs.sha and found & .sha == .none, aes = needs.aes and found & .aes == .none)
 }
 
@@ -186,8 +139,8 @@ example {
   without_aes.aes and not without_aes.sha
   let neither = lacking(Needs(), .none, false)
   not neither.sha and not neither.aes
-  let taken_for_least = lacking(both, .sha, true)
-  taken_for_least.sha and not taken_for_least.aes
+  let taken_for_least = lacking(both, .aes, true)
+  taken_for_least.sha and taken_for_least.aes
   let met_none = lacking(Needs(), .aes, true)
   not met_none.sha and not met_none.aes
 }
@@ -203,13 +156,12 @@ export struct Told {
   units: &[Tally] = []     /// The same for each unit of the program, in memory of that.
   cut: u32 = 0             /// How many had more instructions than run one at a time ([Tries.scribbles]).
   is_whole: bool = false   /// Whether each block ran wherever it can run here, so that one that is not told of held.
-  untried: Untried = Untried()  /// Those that the processor lacks an instruction for,
-  unended: Untried = Untried()  /// and, not counted there, those of them that the interpreter gave up.
+  untried: Untried = Untried()  /// Those that the processor lacks an instruction for.
 }
 
 /// How many blocks a unit has, and whether one of them asks a counter of the processor, so that it can come to
 /// something else each time, or leads to a check that is not proved ([Making.Making.unproved]), and whether one has no
-/// run as machine code here ([Told.untried], [Told.unended]).
+/// run as machine code here ([Told.untried]).
 export struct Tally {
   examples: u32 = 0
   properties: u32 = 0
@@ -996,9 +948,15 @@ positional fn run_coded(
     if not tries.web and (lacked.sha or lacked.aes) {
       // One that the interpreter gave up on has then not been tried to its end by anything.
       let gave_up = left[k] else false
-      if gave_up { count_in(&told.unended, lacked) } else { count_in(&told.untried, lacked) }
-      let block = all[k] else { break }
-      if let own = &told.units[block.version.home] { own.untried = true }
+      if gave_up {
+        if let one = &results[k] { one.is_tired = true }
+      } else {
+        told.untried.blocks = sat(told.untried.blocks + 1)
+        told.untried.needs.sha = told.untried.needs.sha or lacked.sha
+        told.untried.needs.aes = told.untried.needs.aes or lacked.aes
+        let block = all[k] else { break }
+        if let own = &told.units[block.version.home] { own.untried = true }
+      }
       continue
     }
     let entry = Making.entry_at(&h, asking(&room, k)) else {
