@@ -71,6 +71,10 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    moonbreaker takes 0.75 of the time at 77, undermoon 0.81, court 0.88, pinball 0.89. No world is slower beyond its spread.
    Landing 87 (2c3b021f), 2026-12-27: `worlds/rows-3ab9eca5fa.json` has old, 80 and 87 in turn. The instructions of 87 are those
    of 80 in every world, and no world is slower beyond its spread: an instant 1.17 times the old one, own tick 1.29.
+   Landing 89 (1716fd5b), 2026-12-27: the native images of all 18 worlds and the suite's program are those of 87, byte for byte,
+   by `puckc build` and in the store of a run. Only the code tables of moon differ, in `counted`, by 32 bytes; it ran
+   again, `worlds/rows-47b68f915b-moon.json`, and is no slower. So the rows of 87 stand for 89, and those of the suite at 80.
+   Before a series, compare: `puckc build worlds/<name> --out <folder>` and `diff -rq --exclude=cache` of two folders.
    Puck beside C# (JIT), 2026-12-27, programs of cecb1a389e: the table is in tests/rivals/README.md on `rivals-deck`, the six
    outputs, the two of `--quick` and the clock of each run are in `rivals/`, by `rivals/rivals.py`. No C++ and no Native AOT:
    the Deck has neither clang nor gcc. The worktree is .worktrees/rivals-deck. `puck-*` was linked without the passes, and

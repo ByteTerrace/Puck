@@ -31,8 +31,8 @@ def run(w,by,n):
 def med(d,b,k): return st.median(x[k] for x in d[b])
 def net(d,b,k): return (med(d,b,k)-med(d,b+'0',k))/d[b][0]['k'] # user cycles or instructions for an instant, without the start
 R={'before':state()}; print(R['before'],flush=True)
-names=sorted(os.listdir(W+'/worlds'))
-for w in FIRST+[x for x in names if x not in FIRST]:
+names=os.environ['WORLDS'].split() if 'WORLDS' in os.environ else sorted(os.listdir(W+'/worlds')) # WORLDS='moon cells' runs these alone
+for w in [x for x in FIRST if x in names]+[x for x in names if x not in FIRST]:
     e=run(w,'old',1200); n=min(723600,max(1200,int(0.6e9/e['instant']/1200)*1200)); [run(w,b,n) for b in P]
     d={'n':n}|{b:[] for b in P}
     for b in P: d[b+'0']=[run(w,b,60) for _ in range(3)]
