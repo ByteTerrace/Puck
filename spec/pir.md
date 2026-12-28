@@ -31,7 +31,10 @@ Write `module name` without braces, then push blocks, CPU items (§3.2)
 and functions. A push block has the form `push name size N { <off> <name>: <type> ... }`.
 A function starts with `fn @name(params) -> (results) effect <eff>`.
 Optional clauses follow in order, `stage` (with `local` for compute),
-`push`, `inbound`, `depth` with `calls`, and `takes`.
+`push`, `inbound`, `discrete`, `depth` with `calls`, and `takes`.
+
+A `discrete` function stays a function of its own: no pass puts its steps in the place of a call of it, so each call of
+it is a call on every back end. A pass is free inside of it. A shader stage cannot be one (`PIR09`).
 
 Pointer parameters may carry `N` or `of <shape>`, optionally followed by `by %n`. Name parameters; results are positional.
 A whole number of up to 64 bits may say what it is [at most](#functions-that-rest-on-what-they-say-of-their-parameters) (`PIR10`).

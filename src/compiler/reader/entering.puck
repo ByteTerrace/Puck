@@ -322,6 +322,7 @@ export positional fn marks_of(c: &Writing.Writer, node: u32) -> Modules.Marks {
   var marks: Modules.Marks = .none
   if c.s.tree.is_exported(node) { marks = marks | .exported }
   if c.s.tree.is_positional(node) { marks = marks | .positional }
+  if c.s.tree.is_discrete(node) { marks = marks | .discrete }
   if c.s.tree.is_extra(node) { marks = marks | .extra }
   return marks
 }

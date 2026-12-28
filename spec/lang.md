@@ -486,6 +486,26 @@ The checker proves a formula for [every version](../cases/recursive-versions.puc
 [pass a block on](../cases/recursive-block.puck), write `each(n = n - 1, f = f)`. Each call of `f` sees the writes of
 the previous call, including those made deeper in the recursion.
 
+### Functions that stay calls
+
+A compiler puts small functions into their callers. `discrete` in front of `fn`, behind `export` and `positional`, says
+that this one stays a function of its own:
+
+```puck
+discrete fn twice(x: u64) -> u64 { return wrap(x * 2) }
+```
+
+No pass puts its steps in the place of a call of it, and it is never made one with another function. Every call of it
+from outside is a call in the machine code and in WebAssembly, with a frame of its own. Inside it the compiler does as
+it likes: the [tail calls](#tail-calls) of its cycle are still turns of a loop. A call that is a tail call of its own
+cycle is not one from outside. It is for tests and measurements that look at what a call leaves behind or costs, and
+for code whose callers must be found in a program. The word says nothing of a shader, since the card's compiler puts
+calls where it likes.
+
+A function that takes a block cannot say it, since its code is made for each block that it is handed (`T045`), and
+neither can one that takes or gives a `u64x4`, which no call hands over in one vector (`T034`). Only a function of a
+module says it: a function of an interface or of a `foreign` block has no steps that could be put anywhere.
+
 ### Functions that give memory back
 
 `ends` in the header says which parameters lose their memory. It stands after `depth` and `bound` and before `where`:

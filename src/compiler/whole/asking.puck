@@ -39,7 +39,14 @@ const most_told: u32 = 6
 struct Lines { starts: [u32] }
 
 // What the module of the page [page] says of [name]: the effect of a function, and what a constant is worth.
-struct Looked { page: u32 = 0 name: [u8] = "" has_effect: bool = false effect: u32 = 0 worth: [u8] = "" }
+struct Looked {
+  page: u32 = 0
+  name: [u8] = ""
+  has_effect: bool = false
+  effect: u32 = 0
+  is_discrete: bool = false
+  worth: [u8] = ""
+}
 
 struct Answer {
   book: NameBook.Book
@@ -929,6 +936,7 @@ positional fn tell(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
     a.say("  This function ")
     a.say(words_for(does))
     a.say(".\n")
+    if own.is_discrete { a.say("  A call of it from outside stays a call, since its header says `discrete`.\n") }
     say_calls(&a, n)
   }
   let pages = by_path(&a)
@@ -1190,6 +1198,7 @@ positional fn looked(a: &Answer, m: &Shell.Shell, crew: Crews.Crew, at: u32, nam
       if f.marks & .imported != .none or f.whole != nowhere or s.text(f.name) != name { continue }
       made.has_effect = true
       made.effect = u32(u8(f.effect))
+      made.is_discrete = f.marks & .discrete != .none
       break
     }
     for c in s.m.constants.used() {

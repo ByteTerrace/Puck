@@ -1055,6 +1055,7 @@ positional fn function(s: &Scribe, at: u32) {
   }
   if s.has(" push ", f.push != 0) { f.push = s.word(f.push) }
   if s.has(" inbound ", f.inbound != .puck) { f.inbound = s.convention(f.inbound) }
+  f.discrete = s.has(" discrete", f.discrete)
   if s.has(" depth ", f.depth > 0) {
     f.depth = s.number(f.depth)
     f.counted = s.has(" counted", f.counted)

@@ -420,6 +420,7 @@ positional fn finds(m: &Pir.Module, notes: &Supplies.Supply, callees: &[Scouting
     of.stays = secret
         or f.stage != .none
         or f.inbound != .puck
+        or f.discrete
         or f.depth != 0
         or f.calls != 0
         or f.takes.count != 0

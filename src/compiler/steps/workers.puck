@@ -677,6 +677,8 @@ positional fn puts(t: &Worker, one: Version, name: u32, region: u32, says: Limit
   if not begins_function(&t, &made, name) { return }
   // One that a system or a driver calls, by its own rules.
   if region == 0 and f.library == 0 { made.inbound = f.convention }
+  // A block of one is no function that a header names.
+  if region == 0 { made.discrete = f.marks & .discrete != .none }
   let types = stack(Lists.List(Pir.Type))
   Invoking.gives_types(&t.w, region, &types)
   let own = types.count

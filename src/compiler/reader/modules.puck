@@ -124,6 +124,8 @@ export flags Marks: u32 {
   unshaded = 32768    /// No shader can run it, which whoever imports it has to know.
   /// No test can run it: it needs the host, another program or some processor, or may never end.
   beyond = 65536
+  /// Its header says `discrete`: it is a function of its own, which a call from outside of it calls.
+  discrete = 131072
 }
 
 /// A function.
