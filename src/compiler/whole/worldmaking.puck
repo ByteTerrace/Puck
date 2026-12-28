@@ -78,6 +78,8 @@ const nowhere: u32 = Pir.nowhere
 // The module from which the writer of shaders takes what a card has no instruction for.
 const shader_math: [u8] = "ShaderMath"
 
+const no_slot: [u8] = "puckc bug: an image takes a function that has no slot. Report with a minimal program"
+
 // The addresses that the arena of a world begins with.
 const first_bytes: u64 = 1 << 24
 
@@ -1390,7 +1392,23 @@ positional fn web(
   }
   sheet.functions = all.used()
   sheet.more = []
-  sheet.imports = []
+  // The slots of the code table say what the host gives this image as `m.0`, `m.1` and so on, so they are made of
+  // what the writer of the image took there.
+  let known = others(&w, &m, sheet.name) else { return false }
+  let imports = stack(Lists.List(Modimage.Import))
+  for row in made.called {
+    let e = m.externals.get(row) else { return refuse(&w, sheet.name, no_slot) }
+    let library = Pir.text(of = &m, symbol = e.library)
+    let symbol = Pir.text(of = &m, symbol = e.symbol)
+    let other = first(for one in known where one.library == library and one.symbol == symbol { one }) else {
+      return refuse(&w, sheet.name, no_slot)
+    }
+    w.room.push(
+      &imports,
+      Modimage.Import(kind = Modimage.of_function, binding = other.binding, ordinal = other.ordinal),
+    )
+  }
+  sheet.imports = imports.used()
   keep_image(&w, made.bytes, &sheet)
   return true
 }
