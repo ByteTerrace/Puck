@@ -1,0 +1,56 @@
+/// A function copies what a run left in one member into another one. What it finds there is no more over than what the
+/// run left, and what the next run leaves in its place counts. The other side is
+/// `cases/refused/E019-put-elsewhere-behind-a-run.puck`.
+module PutElsewhereBehindARun
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let made = room([u32; 2], &a.source) else { return [] }
+  made[0] = n
+  return made
+}
+
+fn copies_between(a: &Arenas.Arena, d: &Desk, do: fn()) {
+  do()
+  d.taken = d.other
+  do()
+  a.reset(0)
+}
+fn from_another_arena(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  copies_between(a = &a, d = &d, do = () { d.other = some(a = &b, n = 4) })
+  return d.taken[0] else 1
+}
+fn emptied_by_the_next(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a, n = 3)
+  copies_between(a = &a, d = &d, do = () {
+    d.other = d.taken
+    d.taken = []
+  })
+  return d.taken[0] else 1
+}
+
+fn copies_behind(d: &Desk, do: fn()) {
+  do()
+  d.taken = d.other
+}
+fn there_still(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = []
+  copies_behind(d = &d, do = () { d.other = some(a = &a, n = 4) })
+  return d.taken[0] else 1
+}
+
+example {
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(stack([u8; 256]))
+  b.over(stack([u8; 256]))
+  from_another_arena(a = &a, b = &b) == 4
+  emptied_by_the_next(a = &a) == 1
+  there_still(a = &a) == 4
+}

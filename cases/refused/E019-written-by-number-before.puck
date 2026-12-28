@@ -1,0 +1,82 @@
+// Beside `cases/written-by-number-since.puck`: an element that was written by its number is written again by one that
+// nobody knows, and then the rest of the row by theirs. So all of them were written, but not all of them since.
+module WrittenByNumberBefore
+import Arenas
+
+struct Desk { taken: [u32] = [] other: [u32] = [] }
+struct Hall { row: [Desk; 2] }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let made = room([u32; 2], &a.source) else { return [] }
+  made[0] = n
+  return made
+}
+
+fn in_a_struct(a: &Arenas.Arena, i: u32 in 0..=1) -> u32 {
+  let r = stack([Desk; 2])
+  r[0] = Desk()
+  r[i] = Desk(taken = some(a = &a, n = 3))
+  r[1] = Desk()
+  a.reset(0)
+  return r[0].taken[0] else 1  // says E019
+}
+fn in_a_member(a: &Arenas.Arena, i: u32 in 0..=1) -> u32 {
+  let h = stack(Hall)
+  h.row[0] = Desk()
+  h.row[i].taken = some(a = &a, n = 3)
+  h.row[1] = Desk()
+  a.reset(0)
+  return h.row[0].taken[0] else 1  // says E019
+}
+fn begun_by_a_list(a: &Arenas.Arena, i: u32 in 0..=1) -> u32 {
+  let r = stack([Desk(), Desk()])
+  r[i].taken = some(a = &a, n = 3)
+  r[1] = Desk()
+  a.reset(0)
+  return r[0].taken[0] else 1  // says E019
+}
+fn read_by_the_same_number(a: &Arenas.Arena, i: u32 in 0..=1) -> u32 {
+  let r = stack([[u32]; 2])
+  r[0] = []
+  r[i] = some(a = &a, n = 3)
+  r[1] = []
+  a.reset(0)
+  return r[i][0] else 1  // says E019
+}
+fn by_the_count_of_a_loop(a: &Arenas.Arena, n: u32 in 0..=1) -> u32 {
+  let r = stack([Desk; 2])
+  r[0] = Desk()
+  for i in 0..n { r[i].taken = some(a = &a, n = 3) }
+  r[1] = Desk()
+  a.reset(0)
+  return r[0].taken[0] else 1  // says E019
+}
+fn put(a: &Arenas.Arena, d: &Desk) { d.taken = some(a = &a, n = 3) }
+fn by_a_call(a: &Arenas.Arena, i: u32 in 0..=1) -> u32 {
+  let r = stack([Desk; 2])
+  r[0] = Desk()
+  put(a = &a, d = &r[i])
+  r[1] = Desk()
+  a.reset(0)
+  return r[0].taken[0] else 1  // says E019
+}
+
+// Where the loop has no turn the element was not written at all.
+fn written_on_one_way(a: &Arenas.Arena, i: u32 in 0..=1, n: u32) -> u32 {
+  let r = stack([Desk; 2])
+  r[i].taken = some(a = &a, n = 3)
+  for _ in 0..n { r[0] = Desk() }
+  r[1] = Desk()
+  a.reset(0)
+  return r[0].taken[0] else 1  // says E019
+}
+
+// All of one row was written since, and the view lies in another one.
+fn in_another_row(a: &Arenas.Arena, i: u32 in 0..=1, j: u32 in 0..=1) -> u32 {
+  let s = stack([Hall; 2])
+  s[i].row[j].taken = some(a = &a, n = 3)
+  s[0].row[0] = Desk()
+  s[0].row[1] = Desk()
+  a.reset(0)
+  return s[1].row[0].taken[0] else 1  // says E019
+}
