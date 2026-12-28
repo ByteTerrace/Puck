@@ -68,6 +68,7 @@ export struct Local {
   grows: bool = false
   can_miss: bool = false    /// Whether it is a block that a call can leave out, and nobody asked.
   is_cut: bool = false      /// Whether nobody said its type, and it stands for a number that was cut to that.
+  is_untyped: bool = false  /// Whether the source gives it no type, so that what it is assigned has none said either.
   is_exact: bool = false    /// Whether it is the number [exact], which has no type, as what a constant loop counts.
   exact: Exacts.Number = Exacts.Number()
 }
@@ -237,14 +238,31 @@ positional fn leaves(d: &Draft, at: u32, type: u32) -> bool {
   return own.is_loose or (own.type != type and not t.limits(own.type).within(t.limits(type)))
 }
 
-// Has the value [made], of which a way gives [given], be as loose as that.
+// Has the value [made], of which a way gives [given], be as loose as that, and hold a cut if that does.
 positional fn loosened(d: &Draft, made: u32, given: u32) {
-  if given == nowhere or not d.leaves(given, d.type_of(made)) { return }
+  if given == nowhere { return }
+  if d.value(given).holds_cut { if let one = &d.values.used()[made] { one.holds_cut = true } }
+  if not d.leaves(given, d.type_of(made)) { return }
   if let one = &d.values.used()[made] { one.is_loose = true }
 }
 
-/// Notes that the source says the type of the value [at] where it gives that a name.
+/// Notes that the source says the type of the value [at] where it converts to that.
 export positional fn says_type(d: &Draft, at: u32) { if let one = &d.values.used()[at] { one.is_said = true } }
+
+/// What a name with a written type stands for where it is given [at]: a value of its own, of which the source says the
+/// type, if bits can have been cut in [at]. [at] itself stays as it was, so whoever reads it under a name without a
+/// type, or writes the same operation once more, is still asked where that goes into a wider place.
+export positional fn under_written_type(d: &Draft, at: u32) -> u32 {
+  let own = d.value(at)
+  if own.is != .result or not own.holds_cut or not d.row(own.type).is.kind.is_integer() { return at }
+  let made = d.held_open(at)
+  if made == at { return at }
+  if let one = &d.values.used()[made] {
+    one.is_said = true
+    one.holds_cut = false
+  }
+  return made
+}
 
 /// Whether the number of the value [at] may lie outside of its type.
 export positional fn is_loose(d: &Draft, at: u32) -> bool { return d.value(at).is_loose }
@@ -321,6 +339,16 @@ positional fn give(d: &Draft, at: u32, type: u32, unit: u32) -> u32 {
     by_all { any(for one in d.reads(own) { d.leaves(one, type) }) }
     by_rest { any(for one in rest_of(d.reads(own)) { d.leaves(one, type) }) }
   }
+  // The steps that `Rulings` looks through for a cut, which begins at one of the first three. What the ways of a
+  // construct give is told where it closes ([loosened]).
+  let holds_cut = match own.op {
+    wrap, saturate, complement { true }
+    add, subtract, multiply, divide, remainder, negate, absolute, least, greatest, clamp, shift_left, shift_right,
+        bits_and, bits_or, bits_xor, scale, select {
+      any(for one in d.reads(own) { d.value(one).holds_cut })
+    }
+    else { false }
+  }
   let one = Core.Value(
     is = .result,
     type = type,
@@ -329,6 +357,7 @@ positional fn give(d: &Draft, at: u32, type: u32, unit: u32) -> u32 {
     region = d.region,
     unit = unit,
     is_loose = is_loose,
+    holds_cut = holds_cut,
   )
   let made = d.room.put(&d.values, one)
   if own.count == 0 { own.value = made }

@@ -439,7 +439,8 @@ export struct Value {
   next: u32 = nowhere     /// and the next one of the same value.
   /// Whether its number may lie outside of its type, as that of a sum. What is stored or handed over never does.
   is_loose: bool = false
-  is_said: bool = false   /// Whether the source gives it a name with this type, so that somebody chose its width.
+  is_said: bool = false   /// Whether the source says its type, so that somebody chose its width.
+  holds_cut: bool = false /// Whether a step that cuts to a type is among those whose width it takes.
   /// Whether it is a choice between numbers without a type, which in another choice goes as such a number does.
   is_bare: bool = false
   /// Whether it is what one variant of an enum holds, in a variable whose members stand apart. It is any number while
