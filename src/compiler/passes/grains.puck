@@ -20,7 +20,6 @@ import Polishing
 import Shares
 import Supplies
 
-const nowhere: u32 = Pir.nowhere
 const first_bytes: u64 = 1 << 24
 // The turns of a loop inside a turn if nothing says how many, and from when on a bound says nothing.
 const unsaid: u64 = 100
