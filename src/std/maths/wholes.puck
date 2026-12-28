@@ -1,6 +1,6 @@
 /// Signed integers with up to [BigIntegers.most_words] 64-bit words of magnitude in a shared [Pool]. Pass the same pool
-/// to every operation on these values. With enough space, results agree across machines and range from −(2^16384 − 1)
-/// to 2^16384 − 1. For example,
+/// to every operation on these values. With enough space, results range from −(2^16384 − 1) to 2^16384 − 1. For
+/// example,
 ///
 ///     let area = pool.multiply(pool.subtract(right, left), height)
 ///
@@ -50,7 +50,7 @@ positional fn next(pool: &Pool, count: u64) -> &[u64] {
   return room
 }
 
-// Return zero on failure. Once set, [Pool.full] cannot identify which operation failed.
+// Record the failure in [Pool.full] and return zero.
 positional fn refused(pool: &Pool) -> Whole {
   pool.full = true
   return Whole()

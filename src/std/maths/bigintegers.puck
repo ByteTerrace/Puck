@@ -1,6 +1,5 @@
 /// Unsigned integers stored as views of up to [most_words] 64-bit words, least significant word first. Word i
-/// contributes its value times 2^(64i). For example, `[3, 1]` represents 2^64 + 3. Results agree bit for bit across
-/// machines. Use [Wholes] for signed values.
+/// contributes its value times 2^(64i). For example, `[3, 1]` represents 2^64 + 3. Use [Wholes] for signed values.
 ///
 /// Supply a `stack` buffer in a tick or a writable view in node code. These operations use no heap allocation or OS
 /// calls. Large inputs require additional stack workspace, under 20 KiB for decimal conversion of [most_words] words
@@ -64,7 +63,7 @@ const typical_most = 3
 const sums: [u8; typical] = [for k in 0..typical { if k < 21 then 1 else if k < 31 then 2 else typical_most }]
 const dividends: [u8; typical] = [for k in 0..typical { if k < 16 then 1 else if k < 31 then 2 else typical_most }]
 
-// Buffer size used by the short workloads below to model one-word literals.
+// The short workloads model the common case of a one-word literal in a larger buffer.
 const literal_words = 10
 
 // Maximum operand length for workloads modeling the sizes used in games.
@@ -88,7 +87,8 @@ positional fn texts(to: &[u8; priced_digits], n: u64 in 0..=priced_digits, seed:
 // the prime always escapes this check.
 const prime: u64 = Primes.greatest_prime
 
-// Two inputs of up to [drawn] words need at most [ample] words for their product.
+// The test generator draws views of at most [drawn] words. A product can need twice that many, so [ample] also
+// covers the sums and shifts in these properties.
 const drawn = 40
 const ample = 2 * drawn
 
@@ -270,7 +270,7 @@ export fn add(a: [u64], b: [u64], out: &[u64]) -> bool {
     for i in 2..n { out[i] = 0 }
     return true
   }
-  // Process full blocks only where both operands and the destination overlap in index range.
+  // The common prefix of both operands and the destination includes any words left after the last full block.
   let both = min(an, bn, n)
   let whole = both / block * block
   var carry = whole > 0 and add_blocks(&out[0..whole], a[0..whole], b[0..whole])
@@ -691,7 +691,8 @@ const least_halved: u64 = 32
 // Recursion limit. Even [most_words] words reach 16 after four halvings, below [least_halved].
 const most_halvings: u32 = 5
 
-// Round half of [long] up to a multiple of [block] so the lower half can hold either half's magnitude.
+// Round up so the lower half is at least as long as the upper half. A multiple of [block] lets [join] process the
+// central chunks in full blocks.
 positional fn half_of(long: u64 in 0..=most_words) -> u64 in 0..=most_words / 2 where long <= 2 * result {
   return (long + 2 * block - 1) / (2 * block) * block
 }

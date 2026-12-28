@@ -181,7 +181,8 @@ property(a: fixed64x3, b: fixed64x3) {
 
 /// Returns the shortest shader rotation from [a] toward [b], or `none` if either squared length is zero.
 export fn from_to(a: float32x3, b: float32x3) -> float32x4? {
-  // This shader overload has its own implementation because the fixed-point algorithm took over 50% more shader code.
+  // This shader overload has its own implementation for code size. The measured shader code for the fixed-point
+  // algorithm is over 50% larger.
   let u = Vectors.unit(v = a) else { return none }
   let v = Vectors.unit(v = b) else { return none }
   let sum = u + v

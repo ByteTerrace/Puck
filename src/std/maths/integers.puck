@@ -1,6 +1,6 @@
-/// Integer division with explicit rounding, high halves of products, multiples, divisors and modular inverses. Results
-/// agree bit for bit across machines. For division by a positive number, choose [floor_divide] and [floor_modulo]
-/// together when you need a nonnegative remainder, even for a negative dividend.
+/// Integer division with explicit rounding, high halves of products, multiples, divisors and modular inverses. For
+/// division by a positive number, choose [floor_divide] and [floor_modulo] together when you need a nonnegative
+/// remainder, even for a negative dividend.
 module Integers
 
 // ---- division
@@ -141,8 +141,8 @@ export struct Inverse { factor: u128 shift: u32 in 0..128 }
 /// times [most] is less than `2^(bits + shift)`. For a negative dividend of magnitude up to [most], add one after the
 /// arithmetic shift to truncate toward zero. This also covers −2^n when [most] is 2^n − 1.
 ///
-/// For the full unsigned range, a power-of-two divisor needs only a shift and gives `none`. For other even divisors,
-/// first halve the unsigned dividend and divisor, rounding the dividend down. Halve [most] the same way.
+/// For the full unsigned range, a power-of-two divisor needs only a shift and gives `none`. If another even divisor
+/// gives `none`, try halving the divisor, the unsigned dividend and [most], rounding down.
 ///
 /// For example, division by 7 over the full `u32` range needs a 33-bit multiplier with this method. To divide by 14,
 /// first shift the dividend right by one. The remaining division by 7 has a maximum dividend of 2^31 − 1, so the 32-bit
@@ -238,8 +238,7 @@ identity(x: T, to: T in 1..) {
   align_down(x = align_down(x = x, to = to), to = to) == align_down(x = x, to = to) when bits(T) > 128
 }
 
-// Model the power-of-two alignments used for stack frames, cache lines and pages. The scheduler uses 64-byte cache
-// lines.
+// The engine uses powers of two for stack, cache line and page alignment. This workload uses a cache line.
 workload(x: u64 in 0..1048576) { align_down(x = x, to = 64) }
 
 /// Returns the smallest multiple of [to] that is at least [x], or `none` if it exceeds `T`.

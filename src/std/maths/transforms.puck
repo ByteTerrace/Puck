@@ -1,6 +1,7 @@
-/// Rigid 3D coordinate frames with a position and rotation relative to a parent frame. Fixed-point results agree across
-/// machines. Positions use steps of 2^-16 and directions use steps of 2^-62. Rotation and translation can each
-/// saturate. Rounding or saturation can prevent an exact round trip.
+/// Rigid 3D coordinate frames with a position and rotation relative to a parent frame. Fixed-point results agree bit
+/// for bit across machines. Shader calculations after conversion to `float32` can vary by device. Positions use steps
+/// of 2^-16 and directions use steps of 2^-62. Rotation and translation can each saturate. Rounding or saturation can
+/// prevent an exact round trip.
 module Transforms
 import Rotations
 import Vectors

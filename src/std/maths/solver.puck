@@ -1,7 +1,6 @@
 /// Solves Boolean satisfiability problems expressed as clauses. Each clause requires at least one of its literals (a
 /// variable or its negation) to be true. [solve] returns a satisfying assignment, a proof that none exists, or
-/// [Answer.unknown]. Counting steps instead of time makes the search reproducible across machines given the same clause
-/// order, budget and available storage.
+/// [Answer.unknown]. The budget counts steps. The outcome can depend on clause order, budget and available storage.
 ///
 /// The search learns a clause from each conflict (Marques-Silva and Sakallah, GRASP, 1996), watches two literals per
 /// nontrivial clause (Moskewicz and others, Chaff, 2001) and prioritizes variables from recent conflicts (Biere and
@@ -156,8 +155,8 @@ positional fn place_of(s: &Search, bit: u32) -> u32 { return s.place[bit >> 1] e
 /// step, as does each literal scanned for a replacement watch, during conflict resolution or when testing whether to
 /// shorten a clause. Choosing a decision costs one step per assigned variable skipped. The search checks the budget
 /// between iterations, so [Clauses.steps] can exceed [most]. The initial scan for empty clauses and conflicting single
-/// literals runs even with a zero budget. Memory use depends on the highest variable number and the clauses learned
-/// during the search.
+/// literals runs even with a zero budget. Allow space for variable tables sized by [Clauses.count], two links per input
+/// clause, the assignment trail, learned clauses and the proof.
 ///
 /// The call clears [found]. On [Answer.found], read it by variable number starting at 1. Pass an empty [proof] list
 /// because the search appends records. Only [Answer.never] gives a complete proof for [holds]. On [Answer.unknown],
@@ -515,7 +514,7 @@ positional fn add_drawn(c: &Clauses, seed: u64, count: u32) {
 }
 
 // Compare random clauses with all 256 assignments. Check the proof and reject a truncated proof.
-// The examples below also check that removing input clauses invalidates these proofs.
+// Each example below removes input clauses and checks that its proof no longer holds.
 property(seed: u64, count: u32 in 0..=60) {
   let a = stack(Asked)
   open(&a, &stack([u8; 400000]))

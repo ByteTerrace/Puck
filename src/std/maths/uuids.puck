@@ -4,7 +4,7 @@
 ///     let shown = Uuids.write(id, &text)                        // f81d4fae-7dec-41d0-8765-00a0c91e6bf6
 ///     let same = Uuids.read(shown) else { return false }
 ///
-/// Version 4 uses random bits supplied by the caller. Identical inputs produce identical UUIDs on every machine.
+/// Version 4 uses random bits supplied by the caller.
 ///
 /// - For unpredictable identifiers or independent generation across machines, use system randomness such as
 ///   `Surroundings.random`. Request the whole batch in one call and discard it on failure. `Jobs.new_uuid` uses system
@@ -360,8 +360,7 @@ positional fn read_one(text: [u8; size_of_text]) -> Uuid? {
   let letters = seven | small
   let is_digit = wrap(seven + ones * (top - '0')) & ~wrap(seven + ones * ((top - 1) - '9'))
   let is_letter = wrap(letters + ones * (top - 'a')) & ~wrap(letters + ones * ((top - 1) - 'f'))
-  // Combine digit and hyphen errors across all lanes with OR before extracting a single scalar. A wrong hyphen and a
-  // wrong digit can set the same bit. XOR cancels coincident errors.
+  // Digit and hyphen errors can set the same bit. OR preserves both checks as we combine the lanes into one scalar.
   let bad = ((((is_digit | is_letter) & ~all) & tops) ^ tops) | wrong
   let two_bad = bad | (bad.z, bad.w, bad.x, bad.y)
   let any_bad = two_bad | (two_bad.y, two_bad.x, two_bad.w, two_bad.z)

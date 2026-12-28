@@ -2,35 +2,35 @@
 /// zero and pass each result to the next tick. Each axis adds the previous signed remainder to the raw change per
 /// second, divides by the tick rate toward zero and carries the new remainder forward. At two ticks per second, one raw
 /// step per second gives zero steps on the first tick and one on the second. A step is 2^-16 for `fixed64` or 2^-62
-/// turns for `unit64`. Results agree bit for bit across machines.
+/// turns for `unit64`.
 ///
 /// A remainder of 1 represents one raw step divided by the tick rate. If the tick rate changes, resetting the
 /// accumulator discards less than one raw step. Reusing a nonzero remainder changes its value and can even saturate the
 /// step at one tick per second.
 module Rates
 
-/// Distributes a scalar change per second over ticks, carrying the remainder forward.
+/// An accumulator for a scalar change per second, with this tick's step and the remainder for the next tick.
 export struct Rate {
   /// Change to apply this tick.
   step: fixed64 = 0
   /// The remainder for the next tick, smaller in magnitude than the tick rate.
   remainder: i64 in -greatest(u32)..=greatest(u32) = 0
 }
-/// Converts a 2D velocity in units per second to displacement per tick, carrying a remainder for each axis.
+/// A 2D displacement accumulator for velocity in units per second, with a remainder for each axis.
 export struct Rate2 {
   /// Displacement to apply this tick.
   step: fixed64x2 = (0, 0)
   /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
   rest: i64x2 in -greatest(u32)..=greatest(u32) = (0, 0)
 }
-/// Converts a 3D velocity in units per second to displacement per tick, carrying a remainder for each axis.
+/// A 3D displacement accumulator for velocity in units per second, with a remainder for each axis.
 export struct Rate3 {
   /// Displacement to apply this tick.
   step: fixed64x3 = (0, 0, 0)
   /// The remainder of each axis for the next tick, smaller in magnitude than the tick rate.
   rest: i64x3 in -greatest(u32)..=greatest(u32) = (0, 0, 0)
 }
-/// Distributes a rotation in turns per second over ticks, carrying the remainder forward.
+/// An accumulator for angular velocity in turns per second. It carries the fractional step between ticks.
 export struct AngularRate {
   /// Rotation to apply this tick, in turns.
   step: unit64 = 0

@@ -5,8 +5,7 @@ module Angles
 import Integers
 
 // The unit-circle and double-angle checks allow eight raw steps, twice the largest discrepancy found in a search over
-// six million angles. This catches errors in the last series term. These checks do not bound the error of either
-// component against its exact value.
+// six million angles. This catches errors in the last series term.
 const tolerance: unit64 = unit_from_raw(8)
 
 // ---- compile-time lookup tables
@@ -62,8 +61,7 @@ fn arctan_of_one_over(n: i128 in 2..=239) -> i128 {
 /// terms truncate individually, so the last bits need not match π rounded to this scale.
 export const pi: i128 = 4 * (4 * arctan_of_one_over(n = 5) - arctan_of_one_over(n = 239))
 
-// This scale leaves 15 guard bits beyond the finest table and must be even because [times] halves the shift; no
-// tighter reason is recorded for 80 specifically.
+// This scale leaves 15 guard bits beyond the finest table and must be even because [times] halves the shift.
 /// Number of fractional bits in [pi].
 export const pi_bits: i128 = 80
 

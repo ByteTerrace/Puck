@@ -1,7 +1,7 @@
 /// Base-2 logarithms and powers of `unit64` values in `0..=1`, for supports of superellipsoids and other smooth solids.
 /// Logarithms are `i64` values in steps of 2^-56, so inputs in `2^-62..=1` have logarithms in `-62..=0`. All arithmetic
-/// uses integers, giving bit-for-bit agreement across machines. [log2] uses repeated squaring and [exp2] multiplies
-/// stored roots of 0.5. A `unit64` step is 2^-62. Zero is a valid base for [pow] but has no logarithm.
+/// uses integers. [log2] uses repeated squaring and [exp2] multiplies stored roots of 0.5. A `unit64` step is 2^-62.
+/// Zero is a valid base for [pow] but has no logarithm.
 module Powers
 import Bits
 import Integers

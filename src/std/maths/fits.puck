@@ -13,8 +13,6 @@
 /// If two nonzero columns are proportional, the totals cannot distinguish their costs. For example, if the second
 /// quantity is always twice the first, the rows determine only the first cost plus twice the second. The initial
 /// estimates help split that sum. See [Fit.apart].
-///
-/// Integer arithmetic makes the results reproducible bit for bit across machines.
 module Fits
 import Arenas
 import Sorts
@@ -28,7 +26,7 @@ export const most_parts: u32 = 6
 export struct Fit {
   /// Cost per unit in input column order, in steps of 2^-16. Unused entries are zero.
   costs: [fixed64; most_parts]
-  /// Approximate error margin for each cost, in the same units. Twice the estimated standard error is a rough 95% guide
+  /// Twice the estimated standard error of each cost, in the same units as the cost. This gives a rough 95% margin
   /// under normal errors. Actual coverage depends on the data.
   off: [fixed64; most_parts]
   /// Smallest elimination pivot after scaling the columns, capped at 1. Separate columns can score 1. A value near zero
@@ -287,7 +285,7 @@ positional fn draw(a: &Asked, seed: u64, per_cent: i64 in 0..=20) {
     let wrong = i64(SplitMix64.at(seed = seed, index = 4 * k + 1) % 4) * work
     let fills = if k % 5 == 0 then i64(SplitMix64.at(seed = seed, index = 4 * k + 2) % 5) else 0
     let beside = i64(SplitMix64.at(seed = seed, index = 4 * k + 3) % 201) - 100
-    // In hundredths of a cycle, each misprediction costs 3,300. The model draws zero to three per 200 cycles of work.
+    // Simulate zero to three mispredictions per 200 cycles of work, at 3,300 hundredths of a cycle each.
     let clock = 100 * work + 33 * wrong / 2 + 1200 * fills + work * beside * per_cent / 100
     a.parts[4 * k + 0] = fixed64(100 * work + 18 * wrong / 2) / 100
     a.parts[4 * k + 1] = fixed64(wrong) / 200
