@@ -411,14 +411,14 @@ example {
 struct Big { a: u64 = 1 b: u64 = 2 c: u64 = 3 }
 struct Maybe { target: u32? = none }
 
-fn peek(of: List(Big), index: i64) -> Big? { return of.get(index) }
+fn peek(of: &List(Big), index: i64) -> Big? { return of.get(index) }
 
-fn peek_last(of: List(Big)) -> Big? { return of.last() }
+fn peek_last(of: &List(Big)) -> Big? { return of.last() }
 
 // Wide elements and optionals through every operation, also read where the list cannot be written.
 example {
   let list = stack(List(memory = stack([Big; 4])))
-  peek(of = list, index = 0) == none and peek_last(of = list) == none
+  peek(of = &list, index = 0) == none and peek_last(of = &list) == none
   let more = stack([Big; 2])
   more[0] = Big(a = 40, b = 50, c = 60)
   more[1] = Big(a = 70, b = 80, c = 90)
@@ -427,8 +427,8 @@ example {
   not list.insert(index = 0, item = Big(a = 5, b = 5, c = 5)) and not list.push(Big(a = 5, b = 5, c = 5))
   list.count == 4 and list.get(0) == Big(a = 10, b = 20, c = 30) and list.get(1) == Big()
   list.get(2) == Big(a = 40, b = 50, c = 60) and list.last() == Big(a = 70, b = 80, c = 90)
-  peek(of = list, index = 3) == Big(a = 70, b = 80, c = 90) and peek_last(of = list) == Big(a = 70, b = 80, c = 90)
-  peek(of = list, index = -1) == none and peek(of = list, index = 4) == none
+  peek(of = &list, index = 3) == Big(a = 70, b = 80, c = 90) and peek_last(of = &list) == Big(a = 70, b = 80, c = 90)
+  peek(of = &list, index = -1) == none and peek(of = &list, index = 4) == none
   list.set(index = 1, item = Big(a = 100, b = 101, c = 102))
   list.remove(0) == Big(a = 10, b = 20, c = 30)
   list.swap_remove(0) == Big(a = 100, b = 101, c = 102)
