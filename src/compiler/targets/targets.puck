@@ -12,6 +12,7 @@ import Arm64Instructions
 import Arm64Routines
 import Arm64Thunks
 import ArmEncode
+import Carries
 import CardTarget
 import Chips
 import Conventions
@@ -119,7 +120,10 @@ export positional fn compile(
   if s.fault != .none { return }
   Lir.drop_unread(&s.code, &s.room)
   if not s.hides { KnownWays.take(&s.code, &s.room) }
-  if s.chip == .x64 { Operands.take(&s.code, &s.room) }
+  if s.chip == .x64 {
+    Operands.take(&s.code, &s.room)
+    Carries.take(&s.code, &s.room, s.features)
+  }
   let lives = stack(LiveRanges.Lives)
   LiveRanges.find(&s.code, s.chip, &s.room, &lives)
   if not s.hides { KnownWays.drop_dead(&s.code, &lives) }
