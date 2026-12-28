@@ -812,14 +812,9 @@ export positional fn release(
 export positional fn launch(m: &Shell.Shell, o: &Options, p: &Play, f: &Flight) -> u32 {
   let by = f.by
   let text = p.seed
-  var digits = length(text)
-  while digits > 1 bound 32 {
-    if text[digits - 1] != '0' { break }
-    digits -= 1
-  }
   if not o.quiet {
     Shell.say("seed ")
-    Shell.say(text[0..digits])
+    Shell.say(without_zeros(text))
     Shell.say(", host ")
     Shell.say(p.made_of)
     Shell.say(", store ")
@@ -1064,22 +1059,60 @@ export positional fn only(names: [Shell.Path], name: [u8]) -> [Shell.Path] {
   return names[nth..nth + 1]
 }
 
-// Reads the file of `--replay`. One for people puts what it says into [head] and its seed into [o].
+/// The digits of a seed as they are told: zeros behind the last other digit say nothing ([read_seed]), so they are left
+/// out.
+export positional fn without_zeros(digits: [u8]) -> [u8] {
+  var count = length(digits)
+  while count > 1 bound CommandLine.most_seed_digits {
+    if digits[count - 1] != '0' { break }
+    count -= 1
+  }
+  return digits[0..count]
+}
+
+/// The digits of the seed by which a run of the replay [bytes] plays. A replay in bytes names it in the identity of its
+/// world, for which [to] is room, and one for people says it in its [head].
+export positional fn seed_of_replay(bytes: [u8], head: &ReplayFiles.Head, to: &[u8; 32]) -> [u8] {
+  if not Identities.is_replay(bytes = bytes) { return head.seed }
+  let w = stack(Texts.Writer(to = to))
+  Texts.write_hex(w = &w, bytes = Identities.ReplayHead(address(bytes)).identity.nonce)
+  return without_zeros(to)
+}
+
+example {
+  let identity = stack(Identities.Identity)
+  identity.nonce[0] = 0x70
+  let bytes = stack([u8; size(Identities.ReplayHead)])
+  let rules = stack([u8; 32])
+  Identities.init_replay(to = &Identities.ReplayHead(address(bytes)), of = &identity, rules = rules)
+  seed_of_replay(bytes, stack(ReplayFiles.Head), stack([u8; 32])) == "7"
+}
+
+example {
+  let head = stack(ReplayFiles.Head)
+  head.seed = "3df8e62d"
+  seed_of_replay("world a\n", &head, stack([u8; 32])) == "3df8e62d"
+  without_zeros("10000000000000000000000000000000") == "1" and without_zeros("00") == "0"
+}
+
+// Reads the file of `--replay`. One for people puts what it says into [head]. The seed of one in either form goes into
+// [o], so that a run begins its worlds with the seed by which the replay plays them, and another one that somebody gave
+// is refused.
 export positional fn read_replay(m: &Shell.Shell, o: &Options, head: &ReplayFiles.Head) -> bool {
   o.bytes = m.read(o.replay) else { return Checkouts.cannot(&m, "read", o.replay) == 0 }
-  if Identities.is_replay(bytes = o.bytes) { return true }
-  if not is_right(&m, o.replay, o.bytes, &head) { return false }
+  if not Identities.is_replay(bytes = o.bytes) and not is_right(&m, o.replay, o.bytes, &head) { return false }
+  let said = m.room.copy(seed_of_replay(o.bytes, &head, stack([u8; 32])))
   let given = stack([u8; 16])
   let own = stack([u8; 16])
-  let _ = read_seed(head.seed, &own)
+  let _ = read_seed(said, &own)
   if o.seed != "" and read_seed(o.seed, &given) and given != own {
     return Checkouts.refuse(
       first = "replay seed ",
-      second = head.seed,
+      second = said,
       third = " differs from `--seed`. Omit `--seed` to use the replay seed",
     ) == 0
   }
-  o.seed = head.seed
+  o.seed = said
   return true
 }
 

@@ -198,14 +198,9 @@ positional fn written(
   w.rate = running.plan.rate
   w.family = m.room.copy(running.plan.family)
   let seed = m.room.hex(head.identity.nonce)
-  var digits = length(seed)
-  while digits > 1 bound 32 {
-    if seed[digits - 1] != '0' { break }
-    digits -= 1
-  }
   m.room.push_all(
     &w.text,
-    m.room.joined(["world ", w.family, "\nseed ", seed[0..digits], "\nrules ", w.family, " ", made, "\n"]),
+    m.room.joined(["world ", w.family, "\nseed ", Stores.without_zeros(seed), "\nrules ", w.family, " ", made, "\n"]),
   )
   // The text is played with what is given beside it, so a remark tells people what that was.
   let named = stack(Lists.List(Retracing.Named))
