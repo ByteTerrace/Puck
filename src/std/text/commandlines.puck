@@ -1,0 +1,691 @@
+/// The arguments of a program, declared once as data: its commands, their options and their operands. The one
+/// declaration parses them into typed values, refuses what is wrong with words that say what and where, and writes the
+/// help. It is plain structs, so whoever completes a word or lists tools reads the same data.
+///
+///     let greet = stack(CommandLines.Command(
+///       name = "greet",
+///       operands = "<who>",
+///       summary = "Say hello.",
+///       least = 1,
+///       options = [
+///         CommandLines.Option(name = "--times", value = "<count>", kind = .number, low = 1, high = 9, usual = 1,
+///           says = "Say it this often."),
+///         CommandLines.Option(name = "--loud", says = "Say it in capitals."),
+///       ],
+///     ))
+///     let asked = stack(CommandLines.Parsed)
+///     let why = stack(CommandLines.Problem)
+///     if not CommandLines.parse(greet, [], words, &asked, &why) { ... CommandLines.say(&why, &line) ... }
+///     let times = CommandLines.number(&asked, "--times") else 1
+///     let who = CommandLines.operand(&asked, 0) else ""
+///
+/// Parsing takes no memory: [Parsed] shows the words and the declaration, and each question reads them again. So both
+/// have to stay as long as it is asked. Nothing here prints or ends the program.
+///
+/// A word that begins with `-` and has more than that is an option, and the word behind an option that takes a value is
+/// that value, unless it begins with `--` or asks for help. All other words are operands. `--` ends the options: what
+/// stands behind it are operands, or, for a command that [Command.forwards], words for another program.
+module CommandLines
+import Spellings
+import Texts
+
+/// The most words that [parse] takes for a command. Windows begins no program with more than 32,767 units of UTF-16,
+/// and Linux programs with lists this long name a folder instead. Each option that is given is looked for among the
+/// words in front of it, so the work grows with the square of them. [Fault.too_many_words] says it.
+export const most_words: u64 = 1023
+
+/// The longest name in front of the `=` of a [Kind.pair] or a [Kind.assignment]. A name is one that a program declares,
+/// and is kept in tables that are as wide. [Fault.not_a_pair] says it.
+export const most_name: u64 = 64
+
+/// The words that ask for help.
+export const help_flags: [[u8]] = ["-h", "--help"]
+
+/// What stands behind an option.
+export enum Kind: u8 {
+  toggle = 0       /// Nothing: it is there or it is not.
+  text = 1         /// Any word.
+  number = 2       /// A whole number from [Option.low] to [Option.high].
+  choice = 3       /// One of the words of [Option.value], which has a `|` between them.
+  hex = 4          /// [Option.low] to [Option.high] hexadecimal digits.
+  version = 5      /// Four numbers from 0 to 65535 with dots between them.
+  pair = 6         /// `name=value`, whose value may be empty. No two pairs of a command have one name.
+  assignment = 7   /// `name=value` with a value. No two of a command have one name.
+}
+
+/// An option of a command.
+export struct Option {
+  name: [u8] = ""              /// As it is typed, such as `--out`.
+  value: [u8] = ""             /// What help shows behind the name, and the words of a [Kind.choice].
+  kind: Kind = .toggle
+  low: u64 = 0                 /// The bounds of a [Kind.number] and of the length of a [Kind.hex].
+  high: u64 = greatest(u64)
+  usual: u64? = none           /// The number that [number] gives without the option.
+  multiple: bool = false       /// Whether it may stand more than once.
+  says: [u8] = ""              /// Its line of help.
+}
+
+/// What one option has to do with another one.
+export enum Relation: u8 {
+  needs = 0       /// The other one has to be there too.
+  excludes = 1    /// The other one must not be there.
+}
+
+/// A rule between two options of a command.
+export struct Rule { option: [u8] = "" other: [u8] = "" relation: Relation = .needs }
+
+/// A line that the help of a command has behind one of its options.
+export struct Note { option: [u8] = "" says: [u8] = "" }
+
+/// A command of a program, or the whole of a program that has no commands.
+export struct Command {
+  name: [u8] = ""
+  operands: [u8] = ""          /// What help shows behind the name.
+  summary: [u8] = ""
+  details: [u8] = ""
+  least: u32 = 0               /// The fewest operands,
+  most: u32? = none            /// and the most. `none` sets no bound.
+  options: [Option] = []
+  rules: [Rule] = []
+  notes: [Note] = []
+  forwards: bool = false       /// Whether the words behind `--` are for another program, unread.
+  operands_first: bool = false /// Whether no operand may stand behind an option of the command's own.
+}
+
+/// A program with commands, and the options that every one of them takes.
+export struct CommandLine {
+  program: [u8] = ""
+  commands: [Command] = []
+  shared: [Option] = []
+}
+
+/// What is wrong with a command line.
+export enum Fault: u8 {
+  sound = 0               /// Nothing is.
+  missing_command = 1
+  unknown_command = 2
+  unknown_option = 3
+  missing_value = 4
+  not_a_number = 5
+  outside_range = 6
+  not_a_choice = 7
+  not_hex = 8
+  not_a_version = 9
+  not_a_pair = 10
+  duplicate_option = 11
+  duplicate_name = 12
+  missing_operand = 13
+  extra_operand = 14
+  late_operand = 15       /// An operand behind an option, where [Command.operands_first].
+  empty_word = 16
+  missing_option = 17     /// [Problem.word] has to be there for [Problem.other].
+  incompatible = 18       /// [Problem.word] and [Problem.other] do not go together.
+  too_many_words = 19
+  refused = 20            /// What the program itself found, in the words of [Problem.reason].
+}
+
+/// What is wrong, and where. [say] puts it into words.
+export struct Problem {
+  fault: Fault = .sound
+  word: [u8] = ""         /// The word at fault, or the one that is missing.
+  other: [u8] = ""        /// The nearest right word, or the second option of a rule.
+  reason: [u8] = ""       /// The words of a [Fault.refused].
+  low: u64 = 0            /// The bounds of a [Fault.not_hex].
+  high: u64 = 0
+}
+
+/// What [parse] read. Ask it with [given], [value], [nth_value], [number], [operand] and [item].
+export struct Parsed {
+  command: Command
+  shared: [Option] = []
+  words: [[u8]] = []      /// The words of the command, without its name and what it forwards.
+  forwarded: [[u8]] = []  /// The words behind the `--` of a command that [Command.forwards].
+  operands: u32 = 0       /// How many operands there are.
+}
+
+/// A word of a command line as it was read: an operand, or an option with its value.
+export struct Item {
+  is_operand: bool = false
+  name: [u8] = ""         /// The option, or nothing for an operand.
+  value: [u8] = ""        /// Its value, or the operand.
+}
+
+positional fn fails(why: &Problem, fault: Fault, word: [u8], other: [u8]) -> bool {
+  why = Problem(fault = fault, word = word, other = other)
+  return false
+}
+
+positional fn is_option_word(word: [u8]) -> bool { return length(word) > 1 and (word[0] else 0) == '-' }
+
+/// Returns whether [word] asks for help.
+export positional fn asks_help(word: [u8]) -> bool { return any(for flag in help_flags { word == flag }) }
+
+/// Returns the place of the command [name] among those of [line], or `none`.
+export positional fn command_of(line: CommandLine, name: [u8]) -> u64? {
+  return first_position(for one in line.commands where one.name == name)
+}
+
+/// Returns the name of the command that [word] most likely means, or nothing.
+export positional fn nearest_command(line: CommandLine, word: [u8]) -> [u8] {
+  var near: [u8] = ""
+  for one in line.commands { if Spellings.closer(word, one.name, near) { near = one.name } }
+  return near
+}
+
+// The option [name] of [command] or of [shared], or one without a name.
+positional fn find(command: Command, shared: [Option], name: [u8]) -> Option {
+  for one in command.options { if one.name == name { return one } }
+  for one in shared { if one.name == name { return one } }
+  return Option()
+}
+
+/// Returns how many words behind its name belong to [option].
+export positional fn arity(option: Option) -> u32 in 0..=1 { return if option.kind == .toggle then 0 else 1 }
+
+positional fn nearest_option(command: Command, shared: [Option], word: [u8]) -> [u8] {
+  var near: [u8] = ""
+  for one in command.options { if Spellings.closer(word, one.name, near) { near = one.name } }
+  for one in shared { if Spellings.closer(word, one.name, near) { near = one.name } }
+  return near
+}
+
+/// Returns whether [word] is `low` to `high` hexadecimal digits.
+export positional fn is_hex(word: [u8], low: u64, high: u64) -> bool {
+  return length(word) >= low and length(word) <= high and all(for c in word {
+        (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F')
+      })
+}
+
+/// Returns whether [word] is four numbers from 0 to 65535 with dots between them.
+export positional fn is_version(word: [u8]) -> bool {
+  let parts = stack(Texts.Cursor(rest = word))
+  for i in 0..4 {
+    var part = parts.rest
+    if i < 3 { part = parts.read_until('.') else { return false } }
+    let number = Texts.parse_u64(text = part) else { return false }
+    if number > 65535 { return false }
+  }
+  return true
+}
+
+/// Looks whether [word] is one of [values], which have a `|` between them. If not, [why] has the nearest of them, or
+/// all of them.
+export positional fn chosen(values: [u8], word: [u8], why: &Problem) -> bool {
+  var near: [u8] = ""
+  let left = stack(Texts.Cursor(rest = values))
+  while left.rest != "" bound greatest(u32) {
+    let one = left.read_part('|')
+    if one == word { return true }
+    if Spellings.closer(word, one, near) { near = one }
+  }
+  return fails(&why, .not_a_choice, word, if near != "" then near else values)
+}
+
+// Looks at the word behind [option].
+positional fn check_value(option: Option, word: [u8], why: &Problem) -> bool {
+  if word == "" or (word[0..2] else "") == "--" or asks_help(word) {
+    return fails(&why, .missing_value, option.name, option.value)
+  }
+  match option.kind {
+    number {
+      let n = Texts.parse_u64(text = word) else { return fails(&why, .not_a_number, option.name, "") }
+      if n < option.low or n > option.high { return fails(&why, .outside_range, option.name, "") }
+    }
+    choice { return chosen(option.value, word, &why) }
+    hex {
+      if not is_hex(word, option.low, option.high) {
+        why = Problem(fault = .not_hex, word = option.name, low = option.low, high = option.high)
+        return false
+      }
+    }
+    version { if not is_version(word) { return fails(&why, .not_a_version, option.name, option.value) } }
+    pair, assignment {
+      let cut = first_position(for c in word where c == '=') else 0
+      if cut == 0 or cut > most_name or (option.kind == .assignment and cut + 1 >= length(word)) {
+        return fails(&why, .not_a_pair, option.name, option.value)
+      }
+    }
+    toggle, text { return true }
+  }
+  return true
+}
+
+// Looks at the option at [at] and its value, before any of them is used.
+positional fn check_option(command: Command, shared: [Option], words: [[u8]], at: u64, why: &Problem) -> bool {
+  let word = words[at] else { return fails(&why, .empty_word, command.name, "") }
+  let option = find(command, shared, word)
+  if option.name == "" { return fails(&why, .unknown_option, word, nearest_option(command, shared, word)) }
+  if not option.multiple and any(for before in words[0..at] { before == word }) {
+    return fails(&why, .duplicate_option, word, "")
+  }
+  if option.kind == .toggle { return true }
+  let next = words[at + 1] else ""
+  if not check_value(option, next, &why) { return false }
+  if option.kind == .pair or option.kind == .assignment {
+    let key = Texts.nth_part(next, '=', 0)
+    for k in 0..at {
+      let before = find(command, shared, words[k])
+      if before.kind == option.kind and Texts.nth_part(words[k + 1], '=', 0) == key {
+        return fails(&why, .duplicate_name, key, "")
+      }
+    }
+  }
+  return true
+}
+
+/// Reads [words], which stand behind the name of [command], into [to]. [shared] are the options that every command of
+/// the program takes. Returns `false` with the first thing that is wrong in [why].
+export positional fn parse(
+  command: Command,
+  shared: [Option],
+  words: [[u8]],
+  to: &Parsed,
+  why: &Problem,
+) -> bool {
+  why = Problem()
+  if length(words) > most_words { return fails(&why, .too_many_words, command.name, "") }
+  var at: u64 = 0
+  var operands: u32 = 0
+  var ended = false
+  var has_own = false
+  var end = length(words)
+  while at < length(words) bound most_words {
+    let word = words[at]
+    if word == "--" and not ended {
+      if command.forwards {
+        end = at
+        break
+      }
+      ended = true
+      at += 1
+      continue
+    }
+    if word == "" { return fails(&why, .empty_word, command.name, "") }
+    if not ended and is_option_word(word) {
+      if not check_option(command, shared, words, at, &why) { return false }
+      if any(for one in command.options { one.name == word }) { has_own = true }
+      at = at + 1 + arity(find(command, shared, word))
+    } else {
+      if command.operands_first and has_own { return fails(&why, .late_operand, word, "") }
+      if let most = command.most { if operands >= most { return fails(&why, .extra_operand, word, "") } }
+      sat(operands += 1)
+      at += 1
+    }
+  }
+  to.command = command
+  to.shared = shared
+  to.words = words[0..end] else words
+  to.forwarded = if end < length(words) then words[end + 1..] else []
+  to.operands = operands
+  if operands < command.least { return fails(&why, .missing_operand, command.name, "") }
+  for rule in command.rules {
+    if not given(&to, rule.option) { continue }
+    let is_there = given(&to, rule.other)
+    if rule.relation == .needs and not is_there { return fails(&why, .missing_option, rule.other, rule.option) }
+    if rule.relation == .excludes and is_there { return fails(&why, .incompatible, rule.option, rule.other) }
+  }
+  return true
+}
+
+/// Reads [words], of which the first one names a command of [line], as [parse] does for the rest.
+export positional fn parse_line(line: CommandLine, words: [[u8]], to: &Parsed, why: &Problem) -> bool {
+  let name = words[0] else { return fails(&why, .missing_command, line.program, "") }
+  let k = command_of(line, name) else {
+    return fails(&why, .unknown_command, name, nearest_command(line, name))
+  }
+  let command = line.commands[k] else { return fails(&why, .unknown_command, name, "") }
+  return parse(command, line.shared, words[1..] else [], &to, &why)
+}
+
+/// Gives the word of [parsed] at [at] in [to] and moves [at] behind it, or returns `false` at the end. Begin with 0.
+/// Behind a `--` all words are operands.
+export positional fn item(parsed: &Parsed, at: &[u64; 1], to: &Item) -> bool {
+  let words = parsed.words
+  var from = at[0]
+  var ended = any(for before in words[0..min(from, length(words))] { before == "--" })
+  if not ended and (words[from] else "") == "--" {
+    ended = true
+    from = sat(from + 1)
+  }
+  let word = words[from] else { return false }
+  let option = find(parsed.command, parsed.shared, word)
+  if ended or not is_option_word(word) {
+    to = Item(is_operand = true, value = word)
+    at[0] = sat(from + 1)
+    return true
+  }
+  let takes = arity(option)
+  to = Item(name = word, value = if takes == 0 then "" else words[sat(from + 1)] else "")
+  at[0] = sat(from + 1 + takes)
+  return true
+}
+
+/// Returns the value of the [nth] time, from 0, that the option [name] stands in [parsed], or `none`. That of a
+/// [Kind.toggle] is empty.
+export positional fn nth_value(parsed: &Parsed, name: [u8], nth: u32) -> [u8]? {
+  let at = stack([0u64])
+  let one = stack(Item)
+  var seen: u32 = 0
+  while item(&parsed, &at, &one) bound greatest(u32) {
+    if one.is_operand or one.name != name { continue }
+    if seen == nth { return one.value }
+    sat(seen += 1)
+  }
+  return none
+}
+
+/// Returns the value of the option [name], or `none` if it is not there.
+export positional fn value(parsed: &Parsed, name: [u8]) -> [u8]? { return nth_value(&parsed, name, 0) }
+
+/// Returns whether the option [name] is there.
+export positional fn given(parsed: &Parsed, name: [u8]) -> bool {
+  let at = stack([0u64])
+  let one = stack(Item)
+  while item(&parsed, &at, &one) bound greatest(u32) { if not one.is_operand and one.name == name { return true } }
+  return false
+}
+
+/// Returns the number of the option [name]: the one given, or else its [Option.usual]. It is `none` without both.
+export positional fn number(parsed: &Parsed, name: [u8]) -> u64? {
+  if let word = value(&parsed, name) { return Texts.parse_u64(text = word) }
+  return find(parsed.command, parsed.shared, name).usual
+}
+
+/// Returns the operand number [nth], from 0, or `none` if there are not so many.
+export positional fn operand(parsed: &Parsed, nth: u32) -> [u8]? {
+  let at = stack([0u64])
+  let one = stack(Item)
+  var seen: u32 = 0
+  while item(&parsed, &at, &one) bound greatest(u32) {
+    if not one.is_operand { continue }
+    if seen == nth { return one.value }
+    sat(seen += 1)
+  }
+  return none
+}
+
+positional fn reason_of(fault: Fault) -> [u8] {
+  return match fault {
+    sound { "" }
+    missing_command { "missing command for" }
+    unknown_command { "unknown command" }
+    unknown_option { "unknown option" }
+    missing_value { "missing value for" }
+    not_a_number { "expected a whole number for" }
+    outside_range { "number outside the range for" }
+    not_a_choice { "invalid value" }
+    not_hex { "" }
+    not_a_version { "expected four numbers 0..=65535 with dots for" }
+    not_a_pair { "expected a name and value for" }
+    duplicate_option { "duplicate option" }
+    duplicate_name { "duplicate name" }
+    missing_operand { "missing operand for" }
+    extra_operand { "unexpected operand" }
+    late_operand { "put operands first" }
+    empty_word { "empty word for" }
+    missing_option { "missing option" }
+    incompatible { "incompatible options" }
+    too_many_words { "too many words for" }
+    refused { "" }
+  }
+}
+
+/// Writes what [why] says into [to], such as "unknown option `--frseh`. Try `--fresh`", without an end of line and
+/// without the program's name.
+export positional fn say(why: &Problem, to: &Texts.Writer) {
+  if why.fault == .not_hex {
+    to.write("expected ")
+    to.write_number(why.low)
+    to.write(" to ")
+    to.write_number(why.high)
+    to.write(" hexadecimal digits for")
+  } else if why.fault == .refused {
+    to.write(why.reason)
+  } else {
+    to.write(reason_of(why.fault))
+  }
+  to.write(" `")
+  to.write(why.word)
+  to.write("`")
+  if why.other != "" {
+    to.write(if why.fault == .incompatible then " and `"
+        else if why.fault == .missing_option then " for `"
+        else ". Try `")
+    to.write(why.other)
+    to.write("`")
+  }
+}
+
+// ---- Help
+
+/// Writes the help of [option] into [to]: its name and value, and below them what it says, its default and its range.
+export positional fn write_option(option: Option, to: &Texts.Writer) {
+  to.write("  ")
+  to.write(option.name)
+  if option.value != "" {
+    to.write(" ")
+    to.write(option.value)
+  }
+  if option.multiple { to.write(" ...") }
+  to.write("\n      ")
+  to.write(option.says)
+  if let usual = option.usual {
+    to.write(" Default ")
+    to.write_number(usual)
+    to.write(".")
+  }
+  if option.kind == .number {
+    to.write(" Range ")
+    to.write_number(option.low)
+    if option.high == greatest(u64) {
+      to.write(" and above.")
+    } else {
+      to.write(" to ")
+      to.write_number(option.high)
+      to.write(".")
+    }
+  }
+  to.write("\n")
+}
+
+/// Writes the help of the options of [command] into [to], each with what it needs and its notes.
+export positional fn write_options(command: Command, to: &Texts.Writer) {
+  for option in command.options {
+    write_option(option, &to)
+    for rule in command.rules {
+      if rule.relation != .needs or rule.option != option.name { continue }
+      to.write("      Requires ")
+      to.write(rule.other)
+      to.write(".\n")
+    }
+    for note in command.notes {
+      if note.option != option.name { continue }
+      to.write("      ")
+      to.write(note.says)
+      to.write("\n")
+    }
+  }
+}
+
+/// Writes how [command] of [program] is called, what it does and its details into [to].
+export positional fn write_head(program: [u8], command: Command, to: &Texts.Writer) {
+  to.write(program)
+  if command.name != "" {
+    to.write(" ")
+    to.write(command.name)
+  }
+  if command.operands != "" {
+    to.write(" ")
+    to.write(command.operands)
+  }
+  to.write("\n  ")
+  to.write(command.summary)
+  to.write("\n")
+  if command.details != "" {
+    to.write("  ")
+    to.write(command.details)
+    to.write("\n")
+  }
+}
+
+/// Writes the help of [line] into [to]: each command with its summary, and the options of every command.
+export positional fn write_line(line: CommandLine, to: &Texts.Writer) {
+  for command in line.commands {
+    to.write(line.program)
+    to.write(" ")
+    to.write(command.name)
+    to.write("\n      ")
+    to.write(command.summary)
+    to.write("\n")
+  }
+  to.write("Options for every command\n")
+  for option in line.shared { write_option(option, &to) }
+}
+
+// ---- Trials
+
+// Reads [words] with a command that has each kind of argument, and hands what came of it to [then]. The command lies
+// here, so it is asked here.
+fn tried(words: [[u8]], then: fn(to: &Parsed, why: &Problem, is_read: bool) -> bool) -> bool {
+  let command = stack(Command(
+    name = "try",
+    least = 1,
+    most = 2,
+    options = [
+      Option(name = "--loud"),
+      Option(name = "--out", value = "<dir>", kind = .text),
+      Option(name = "--times", value = "<count>", kind = .number, low = 1, high = 9, usual = 3),
+      Option(name = "--platform", value = "windows|linux|web", kind = .choice),
+      Option(name = "--seed", value = "<hex>", kind = .hex, low = 1, high = 4),
+      Option(name = "--version", value = "<a.b.c.d>", kind = .version),
+      Option(name = "--data", value = "<name=file>", kind = .pair, multiple = true),
+      Option(name = "--export", value = "<name=file>", kind = .assignment, multiple = true),
+    ],
+    rules = [
+      Rule(option = "--seed", other = "--loud"),
+      Rule(option = "--loud", other = "--out", relation = .excludes),
+    ],
+  ))
+  let to = stack(Parsed)
+  let why = stack(Problem)
+  let is_read = parse(command, [], words, &to, &why)
+  return then(to = &to, why = &why, is_read = is_read)
+}
+
+// Whether [words] are refused for [fault].
+fn faults(words: [[u8]], fault: Fault) -> bool {
+  return tried(words = words, then = (to, why, is_read) { not is_read and why.fault == fault })
+}
+
+// Whether [words] are refused in the words [says].
+fn refused_as(words: [[u8]], says: [u8]) -> bool {
+  return tried(words = words, then = (to, why, is_read) {
+    let line = stack(Texts.Writer(to = stack([u8; 200])))
+    say(&why, &line)
+    not is_read and (line.written() else "") == says
+  })
+}
+
+fn reads_values() -> bool {
+  let words: [[u8]] = ["a", "--times", "7", "--data", "x=1", "--data", "y=", "--", "--loud"]
+  return tried(words = words, then = (to, why, is_read) {
+    let one = operand(&to, 0) else ""
+    let two = operand(&to, 1) else ""
+    let pair = nth_value(&to, "--data", 1) else ""
+    is_read and to.operands == 2 and one == "a" and two == "--loud" and not given(&to, "--loud")
+        and (number(&to, "--times") else 0) == 7 and pair == "y=" and nth_value(&to, "--data", 2) == none
+        and value(&to, "--out") == none
+  })
+}
+
+fn reads_usual() -> bool {
+  return tried(words = ["a"], then = (to, why, is_read) {
+    is_read and (number(&to, "--times") else 0) == 3 and not given(&to, "--times")
+  })
+}
+
+example {
+  tried(
+    words = ["a", "--loud", "--platform", "web", "--seed", "0fA9", "--version", "1.2.3.65535"],
+    then = (to, why, is_read) { is_read },
+  )
+  reads_values()
+  reads_usual()
+}
+
+example {
+  refused_as(words = ["a", "--lodu"], says = "unknown option `--lodu`. Try `--loud`")
+  refused_as(words = ["a", "--out"], says = "missing value for `--out`. Try `<dir>`")
+  refused_as(words = ["a", "--times", "x"], says = "expected a whole number for `--times`")
+  refused_as(words = ["a", "--times", "10"], says = "number outside the range for `--times`")
+  refused_as(words = ["a", "--platform", "linu"], says = "invalid value `linu`. Try `linux`")
+  refused_as(words = ["a", "--seed", "12345"], says = "expected 1 to 4 hexadecimal digits for `--seed`")
+  refused_as(words = ["a", "--seed", "1"], says = "missing option `--loud` for `--seed`")
+  refused_as(words = ["a", "--loud", "--out", "b"], says = "incompatible options `--loud` and `--out`")
+  refused_as(words = ["a", "--loud", "--loud"], says = "duplicate option `--loud`")
+  refused_as(words = ["a", "--data", "x=1", "--data", "x=2"], says = "duplicate name `x`")
+  refused_as(words = ["a", "b", "c"], says = "unexpected operand `c`")
+  refused_as(words = [], says = "missing operand for `try`")
+}
+
+example {
+  faults(words = ["a", "--version", "1.2.3"], fault = .not_a_version)
+  faults(words = ["a", "--data", "=x"], fault = .not_a_pair)
+  faults(words = ["a", "--export", "x="], fault = .not_a_pair)
+  faults(words = ["a", "--out", "--loud"], fault = .missing_value)
+  faults(words = ["a", "--out", "-h"], fault = .missing_value)
+  faults(words = [""], fault = .empty_word)
+}
+
+// What the help of an option shows parses back: its heading names it, a number in the range that it says is taken, and
+// one outside is not.
+property(low: u32 in 0..1000, width: u32 in 0..1000, drawn: u32, multiple: bool) {
+  let option = Option(
+    name = "--n",
+    value = "<n>",
+    kind = .number,
+    low = low,
+    high = low + width,
+    multiple = multiple,
+    says = "A number.",
+  )
+  let page = stack(Texts.Writer(to = stack([u8; 200])))
+  write_option(option, &page)
+  let text = page.written() else { return false }
+  let lines = stack(Texts.Cursor(rest = text))
+  let heading = lines.read_part('\n')
+  if Texts.nth_part(heading, ' ', 2) != "--n" { return false }
+  let command = stack(Command(options = [option]))
+  let digits = stack([u8; Texts.longest_number])
+  let inside = Texts.decimal(u64(low) + drawn % (width + 1), digits)
+  let to = stack(Parsed)
+  let why = stack(Problem)
+  if not parse(command, [], ["--n", inside], &to, &why) { return false }
+  if (number(&to, "--n") else 0) != u64(low) + drawn % (width + 1) { return false }
+  let past = Texts.decimal(u64(low) + width + 1, stack([u8; Texts.longest_number]))
+  let is_refused = not parse(command, [], ["--n", past], &to, &why)
+  is_refused and why.fault == .outside_range
+}
+
+// Whatever the words are, [parse] reads them or says why not, and the operands that it counts can all be asked for.
+property(a: [u8; 3], b: [u8; 3], n: u32 in 0..=3, m: u32 in 0..=3) {
+  let words: [[u8]] = [a[0..n], b[0..m], "--times", "2"]
+  tried(words = words, then = (to, why, is_read) {
+    if not is_read { return why.fault != .sound }
+    let beyond = operand(&to, to.operands)
+    let kept = if to.operands == 0 then "" else (operand(&to, wrap(to.operands - 1)) else "")
+    beyond == none and (to.operands == 0 or kept != "")
+  })
+}
+
+// A command line as a user types it, read and asked for its values.
+workload(times: u32 in 1..=9, loud: bool) {
+  let digits = Texts.decimal(times, stack([u8; Texts.longest_number]))
+  let words: [[u8]] = [
+    "src/a", "--times", digits, "--platform", "web", "--data", "level=levels/one", if loud then "--loud" else "src/b"
+  ]
+  tried(words = words, then = (to, why, is_read) {
+    let pair = value(&to, "--data") else ""
+    is_read and (number(&to, "--times") else 0) == times and length(pair) > 0
+  })
+}

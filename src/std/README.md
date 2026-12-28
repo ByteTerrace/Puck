@@ -67,6 +67,9 @@ Which of two neighbours to take:
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, by the rules of Windows or of Linux, and [SystemErrors](text/systemerrors.puck)
   says of the numbers of both what a program may do about them, and puts them into words.
+- [CommandLines](text/commandlines.puck) for the arguments of a program: its commands, options and operands are declared
+  once, as structs, and from that come their typed values, the refusal that says what is wrong with which word, and the
+  help. It takes no memory and prints nothing. The program gets its words from [`src/system`](../system/README.md).
 - [Columns](text/columns.puck) for tables that people read in a terminal: texts at the left or the right end of so many
   columns, and numbers with a comma before each three digits.
 - [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
