@@ -103,6 +103,8 @@ A `fixed64` quotient is a division of one word where the ranges put the size of 
 below 2^32, and needs no test for the trap where they put it below 2^47 times the least size of
 the divisor. A `sqrt` of a number below 2^18 is a root in floating point and nothing else. Any other asks as it runs
 where nothing is known, and takes no division for one below 2^31.
+A quotient whose dividend may need more than 128 bits asks too, and is worked out in 256 bits only if the steps of
+one of its two formulas have more than a word.
 State ranges where they are true.
 Apply operations and conversions lane by lane. See [vector comparisons](lang.md#built-ins).
 

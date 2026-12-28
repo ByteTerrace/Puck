@@ -400,6 +400,23 @@ positional fn lane_by_words(
     round, round_wrap, to_nearest {
       let from = factored(&l, a)
       let to = (if own.op == .to_nearest then Edges.of(1) else unit).times(from.by)
+      let all = limits(&l, own.type)
+      let is_stored_ = own.op == .round and all.within(Bounds.full(.i64))
+      if is_stored_ and power_of(l.unit(a).quotient(Divisors.common(l.unit(a), to))) == none {
+        let g = Divisors.common(l.unit(a), to)
+        let ratio = Ratio(
+          x = nowhere,
+          over = l.range(from.of),
+          up = to.quotient(g),
+          is_number = true,
+          by = Bounds.only(Edges.of(1)),
+          down = l.unit(a).quotient(g),
+        )
+        let x = l.long_lane(from.of, lane, words)
+        let is_near = l.unit(from.of).is_below(Edges.power(63))
+        gives(&l, &made, l.widened(ratio_of_words(&l, ratio, x, [], is_near, all), words))
+        return true
+      }
       let near_ = nearest_long(&l, l.long_lane(from.of, lane, words), l.unit(a), to)
       gives(&l, &made, if own.op != .round then near_ else held_long(&l, near_, Bounds.any, true, limits(&l, own.type)))
     }
@@ -944,6 +961,7 @@ positional fn nearest(
       x = steps,
       over = l.range(a),
       up = unit.quotient(g),
+      is_number = true,
       by = Bounds.only(Edges.of(1)),
       down = has.quotient(g),
     )
@@ -977,7 +995,7 @@ positional fn divided_nearest(
   let up = unit.quotient(g)
   let down = has.quotient(g)
   if power_of(down) == none {
-    let ratio = Ratio(x = x, over = range, up = up, by = Bounds.only(Edges.of(1)), down = down)
+    let ratio = Ratio(x = x, over = range, up = up, is_number = true, by = Bounds.only(Edges.of(1)), down = down)
     if let made = nearest_ratio(&l, ratio, Bounds.any) { return made }
   }
   let type = Pir.single(kind = l.kind_in(Widths.rounding(range, has, unit), .i64))
@@ -1009,6 +1027,7 @@ struct Ratio {
   x: u32
   over: Bounds.Range
   up: Edges.End
+  is_number: bool = false  /// Whether [y] is the number 1.
   y: u32 = nowhere
   by: Bounds.Range
   down: Edges.End
@@ -1034,31 +1053,59 @@ positional fn size_as(l: &Lowered.Lowered, x: u32, range: Bounds.Range, type: Pi
   return l.into(l.chosen(l.both(.less, .proved, own, zero), turned, own), type)
 }
 
-// The whole number nearest to [ratio], of two the even one, held to the ends [all], which have 0 between them: an `i64`.
-// `none` where the sizes of the two do not stay within 128 bits, and those of the divisor within 127, or where [all]
-// has numbers of the result that an `i64` has not.
-//
-// The sizes are divided, in the fewest bits that have all that they can be, and the sign comes back at the end. With
-// q and r for what the division gives and leaves, the next number is nearer if 2 * r and the lowest bit of q are more
-// than the divisor. An odd constant leaves no half: the quotient is that of the dividend and half the divisor.
-positional fn nearest_ratio(l: &Lowered.Lowered, ratio: Ratio, all: Bounds.Range) -> u32? {
-  let word = Pir.single(kind = .u64)
+// In what a [Ratio] is worked out.
+struct Room {
+  kind: Kinds.Kind        /// The type that has all the sizes.
+  low: Edges.End          /// The least size of the dividend, and the greatest,
+  top: Edges.End
+  bottom: Bounds.Range    /// and between which the divisor lies.
+  is_odd: bool            /// Whether that is an odd constant,
+  more: Edges.End         /// and half of it then, or 0.
+  highest: Edges.End      /// The most that comes of it, rounded down.
+}
+
+// The room for [ratio] held to the ends [all], which have 0 between them, or `none` where the sizes of the two do not
+// stay within 128 bits, and those of the divisor within 127, or where [all] has numbers of the result that an `i64` has
+// not.
+positional fn room_for(ratio: Ratio, all: Bounds.Range) -> Room? {
   let from = sizes(ratio.over)
   let to = sizes(ratio.by.without(Edges.End()))
   let top = from.high.times(ratio.up)
   let bottom = Bounds.Range(low = to.low.greater(Edges.of(1)).times(ratio.down), high = to.high.times(ratio.down))
   if top.is_far() or bottom.high.is_far() or bottom.high.is_below(bottom.low) { return none }
-  let is_number = ratio.y == nowhere
-  let is_odd = is_number and bottom.high.bits() & 1 != 0
+  let is_odd = ratio.is_number and bottom.high.bits() & 1 != 0
   let more = if is_odd then bottom.high.quotient(Edges.of(2)) else Edges.End()
   let kind = size_kind(top.plus(more).greater(bottom.high)) else { return none }
   if not bottom.high.is_below(Edges.power(127)) { return none }
   let highest = top.plus(more).quotient(bottom.low)
   if all.low.near() > 0 or all.high.near() < 0 { return none }
   if not all.within(Bounds.full(.i64)) and not highest.is_below(Bounds.full(.i64).high) { return none }
-  let type = Pir.single(kind = kind)
+  return Room(
+    kind = kind,
+    low = from.low.times(ratio.up),
+    top = top,
+    bottom = bottom,
+    is_odd = is_odd,
+    more = more,
+    highest = highest,
+  )
+}
+
+// The whole number nearest to [ratio], of two the even one, held to the ends [all]: an `i64`, or `none` where there is no
+// [room_for] it.
+//
+// The sizes are divided, in the fewest bits that have all that they can be, and the sign comes back at the end. With
+// q and r for what the division gives and leaves, the next number is nearer if 2 * r and the lowest bit of q are more
+// than the divisor. An odd constant leaves no half: the quotient is that of the dividend and half the divisor.
+positional fn nearest_ratio(l: &Lowered.Lowered, ratio: Ratio, all: Bounds.Range) -> u32? {
+  let word = Pir.single(kind = .u64)
+  let room = room_for(ratio, all) else { return none }
+  let bottom = room.bottom
+  let highest = room.highest
+  let is_number = ratio.is_number
+  let type = Pir.single(kind = room.kind)
   let steps = times(&l, size_as(&l, ratio.x, ratio.over, type), ratio.up)
-  let n = proved(&l, steps, Bounds.Range(low = from.low.times(ratio.up), high = top))
+  let n = proved(&l, steps, Bounds.Range(low = room.low, high = room.top))
   let d = if is_number then l.number(type, ratio.down)
       else claimed(&l, times(&l, size_as(&l, ratio.y, ratio.by, type), ratio.down), bottom, true)
   let is_first = is_below_zero(&l, ratio.x, ratio.over)
@@ -1066,8 +1113,9 @@ positional fn nearest_ratio(l: &Lowered.Lowered, ratio: Ratio, all: Bounds.Range
   let is_turned = if l.known(is_other) == 0 then is_first
       else if l.known(is_first) == 0 then is_other
       else l.both(.bits_xor, .proved, is_first, is_other)
-  if is_odd {
-    let q = l.both(.divide, .proved, if more == Edges.End() then n else l.both(.add, .wrap, n, l.number(type, more)), d)
+  if room.is_odd {
+    let half = room.more
+    let q = l.both(.divide, .proved, if half == Edges.End() then n else l.both(.add, .wrap, n, l.number(type, half)), d)
     return signed_within(&l, q, highest, is_turned, all)
   }
   let q = l.both(.divide, .proved, n, d)
@@ -1259,6 +1307,7 @@ positional fn quotient_one(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32, 
     x = nowhere,
     over = l.range(from.of),
     up = q.quotient(g),
+    is_number = is_number_,
     by = if is_number_ then Bounds.only(Edges.of(1)) else if to.by == Edges.of(1) then l.range_here(b) else known_,
     down = p.quotient(g),
   )
@@ -1270,9 +1319,74 @@ positional fn quotient_one(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32, 
     }
     if let made = nearest_ratio(&l, ratio, all) { return counted_in(&l, made, type) }
   }
-  let n = times_long(&l, l.long_lane(from.of, lane, 4), ratio.up)
-  let d = if is_number_ then l.number_words(ratio.down, 4) else times_long(&l, l.long_lane(to.of, lane, 4), ratio.down)
-  return l.narrowed(held_long(&l, quotient_long(&l, n, d), Bounds.any, true, all), type)
+  let x = l.long_lane(from.of, lane, 4)
+  let y = if is_number_ then l.number_words(Edges.of(1), 4) else l.long_lane(to.of, lane, 4)
+  let is_near = l.unit(from.of).is_below(Edges.power(63)) and l.unit(to.of).is_below(Edges.power(63))
+  return counted_in(&l, ratio_of_words(&l, ratio, x, y, is_near, all), type)
+}
+
+// The whole number nearest to [ratio], held to the ends [all], as an `i64`, where [x] and [y] are its two numbers in words
+// with a sign. Both are worked out in 256 bits. But nearly every number is short, so the program asks as it runs whether
+// each of the two is one word, and divides these. Where they are not even [is_near] that, as numbers of `unit64`, whose
+// product has 124 bits behind the point, nothing asks. No secret is a fixed-point number (`SEC03`).
+positional fn ratio_of_words(
+  l: &Lowered.Lowered,
+  ratio: Ratio,
+  x: [u32],
+  y: [u32],
+  is_near: bool,
+  all: Bounds.Range,
+) -> u32 {
+  let full = Bounds.full(half_type.kind)
+  var short = ratio
+  short.over = ratio.over.meet(full)
+  short.by = ratio.by.meet(full)
+  let has_room = not short.over.is_empty() and not short.by.is_empty() and room_for(short, all) != none
+  if not is_near or not has_room { return far_ratio(&l, ratio, x, y, all) }
+  let zero = l.zero(Pir.single(kind = .u64))
+  let more = l.both(.bits_or, .proved, past_word(&l, x), if ratio.is_number then zero else past_word(&l, y))
+  let row = l.put(Pir.Step(op = .branch, answers = .mostly), stack([l.both(.equal, .proved, more, zero)]))
+  let outer = l.region
+  let first = l.c.region(row)
+  let other = l.c.region(row)
+  if let own = &l.c.steps.used()[row] {
+    own.region = first
+    own.other = other
+  }
+  l.region = first
+  short.x = proved(&l, l.narrowed(x, half_type), short.over)
+  if not ratio.is_number { short.y = claimed(&l, l.narrowed(y, half_type), short.by, true) }
+  let _ = l.put(Pir.Step(op = .yield), stack([short_ratio(&l, short, all)]))
+  l.region = other
+  let _ = l.put(Pir.Step(op = .yield), stack([far_ratio(&l, ratio, x, y, all)]))
+  l.region = outer
+  let made = l.fresh(half_type)
+  l.c.set_gives(row, stack([made]))
+  return made
+}
+
+// The same of one that there is [room_for].
+positional fn short_ratio(l: &Lowered.Lowered, ratio: Ratio, all: Bounds.Range) -> u32 {
+  if let made = nearest_ratio(&l, ratio, all) { return made }
+  l.lack(l.at)
+  return l.zero(half_type)
+}
+
+// The same in 256 bits.
+positional fn far_ratio(l: &Lowered.Lowered, ratio: Ratio, x: [u32], y: [u32], all: Bounds.Range) -> u32 {
+  let n = times_long(&l, x, ratio.up)
+  let d = if ratio.is_number then l.number_words(ratio.down, 4) else times_long(&l, y, ratio.down)
+  return l.narrowed(held_long(&l, quotient_long(&l, n, d), Bounds.any, true, all), half_type)
+}
+
+// A word that is 0 if the number with a sign in the words [x] is that of the lowest one alone.
+positional fn past_word(l: &Lowered.Lowered, x: [u32]) -> u32 {
+  let word = Pir.single(kind = .u64)
+  let low = l.into(x[0] else l.zero(word), half_type)
+  let sign = l.into(l.both(.shift_right, .proved, low, l.constant(half_type, 63)), word)
+  var more = l.zero(word)
+  for one in x[min(length(x), 1)..] { more = l.both(.bits_or, .proved, more, l.both(.bits_xor, .proved, one, sign)) }
+  return more
 }
 
 const half_type: Pir.Type = Pir.Type(kind = .i64, lanes = 1)
