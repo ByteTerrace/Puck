@@ -24,6 +24,15 @@ export struct Interner {
   index: Indexes.Index
 }
 
+/// Returns how many distinct texts the table holds, which is also the number that the next new one gets.
+export fn count(n: &Interner) -> u32 { return n.texts.count }
+
+/// Returns whether the table holds no text.
+export fn is_empty(n: &Interner) -> bool { return n.texts.count == 0 }
+
+/// Returns the texts in the order of their numbers, as a read-only view. Take it anew after any change to the table.
+export fn used(n: &Interner) -> [[u8]] { return n.texts.used() }
+
 // Whether [texts] has [text] at [at].
 fn same_text(texts: [[u8]], at: u32, text: [u8]) -> bool {
   let stored = texts[at] else { return false }
@@ -59,7 +68,7 @@ example {
   first == 0 and other == 1
   names.intern("width", &arena.source) == first
   names.text(first) == "width" and names.text(other) == "height"
-  names.find("height") == other and names.find("depth") == none and names.texts.count == 2
+  names.find("height") == other and names.find("depth") == none and names.count() == 2
 }
 
 example {
@@ -84,7 +93,7 @@ example {
   for k in 1..=26 {
     if names.intern(letters[0..k], &spent.source) != none { wrap(had += 1) }
   }
-  had < 28 and names.texts.count == had and names.index.count == had
+  had < 28 and names.count() == had and names.index.count == had
   names.intern("depth", &spent.source) == none and names.find("depth") == none
   names.intern("width", &spent.source) == 0 and names.find("height") == 1
   names.text(0) == "width" and names.text(1) == "height"
@@ -110,3 +119,27 @@ export positional fn find(n: &Interner, text: [u8]) -> u32? {
 /// Returns the stored byte view for [number], or `none` for a number that the table has not given. An interned empty
 /// string is a text like any other.
 export positional fn text(n: &Interner, number: u32) -> [u8]? { return n.texts.get(number) }
+
+/// Returns whether the table holds [text].
+export positional fn contains(n: &Interner, text: [u8]) -> bool { return n.find(text) != none }
+
+/// Ensures that the table can hold [least] texts, growing its list and its index from [from]. Returns `false` if either
+/// allocation fails, which preserves all texts and their numbers, though the index may have grown. Growth can
+/// invalidate the view that [used] gave.
+export fn reserve(n: &Interner, least: u64 in 0..=Indexes.most, from: &Memory.Source) -> bool {
+  return Growable.reserve_numbers(of = &n.index, least = least, from = &from)
+      and Growable.reserve(of = &n.texts, least = least, from = &from)
+}
+
+/// Removes all texts, retaining capacity and seed. The next new text gets the number zero.
+export fn clear(n: &Interner) {
+  n.texts.clear()
+  n.index.clear()
+}
+
+/// Returns the list and the index slots to [from], removing all texts and capacity but preserving the seed. It does not
+/// give back the bytes of the texts, also not those that the table copied: an arena gives those back together.
+export fn free(n: &Interner, from: &Memory.Source) ends n {
+  Growable.free(of = &n.texts, from = &from)
+  Growable.free_numbers(of = &n.index, from = &from)
+}

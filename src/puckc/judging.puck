@@ -196,7 +196,7 @@ positional fn note(w: &Work, room: &Supplies.Supply, name: [u8], waits: bool, si
 
 // Judges all questions together, and gives them with the least chance first.
 positional fn judged(w: &Work, room: &Supplies.Supply, runs: u32, share: unit64 in 0..=1) -> &[Question] {
-  let count = w.names.texts.count
+  let count = w.names.count()
   // The numbers of a question: those of the first side, one a run, and then those of the second.
   let numbers: &[i64] = room.zeros(2 * u64(runs) * count)
   for k in 0..length(numbers) { numbers[k] = nothing }
@@ -426,7 +426,7 @@ example {
       w.take(&room, &r, side)
     }
   }
-  w.is_rows and w.names.texts.count == 2 and w.readings.count == 8
+  w.is_rows and w.names.count() == 2 and w.readings.count == 8
   let all = w.judged(&room, 2, 0.05)
   length(all) == 2 and all[0].first == raw(fixed64(10.5)) and all[0].chance == 1 and all[1].first == raw(fixed64(16))
   all[1].name == "A.b usual, waiting"

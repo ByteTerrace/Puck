@@ -775,7 +775,7 @@ positional fn put_kept(w: &Walk) {
   w.put(.end)
   let is_asked: &[bool] = w.room.zeros(u64(w.met) + 1)
   for one in w.items.used() { if one.is_asked { is_asked[one.number] = true else { break } } }
-  let is_unmet: &[bool] = w.room.zeros(w.read.names.texts.count)
+  let is_unmet: &[bool] = w.room.zeros(w.read.names.count())
   for name in w.unmet.used() { is_unmet[name] = true else { break } }
   for one in w.kept.used() {
     let counts = match one.why {

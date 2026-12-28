@@ -235,8 +235,8 @@ positional fn scale(w: &Work, room: &Supplies.Supply) -> [u8] {
 
 positional fn rows_of(w: &Work, room: &Supplies.Supply) -> Rows {
   let each: u32 in 0..=Fits.most_parts = clamp(i64(w.columns.count) - 1)
-  let sums: &[i64] = room.zeros(u64(w.names.texts.count) * most_columns)
-  let runs: &[u32] = room.zeros(w.names.texts.count)
+  let sums: &[i64] = room.zeros(u64(w.names.count()) * most_columns)
+  let runs: &[u32] = room.zeros(w.names.count())
   for row in 0..w.rows.count {
     let name = w.rows.get(row) else { break }
     for k in 0..=each {

@@ -58,7 +58,7 @@ positional struct Own { token: u32 by: u32 }
 /// the order of the text.
 export positional fn list(of: &Grammar.Tree, module: u32, known: &Known, to: &Lists.List(u32), room: &Supplies.Supply) {
   if of.kind(module) != .Module { return }
-  let marks: &[bool] = room.zeros(known.names.texts.count)
+  let marks: &[bool] = room.zeros(known.names.count())
   let whole = of.node(module)
   var item = wrap(module + 1)
   while item < whole.next bound nowhere {
