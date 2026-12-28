@@ -15,6 +15,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "like_puck.h"
+
 using u8 = std::uint8_t;
 using u32 = std::uint32_t;
 using u64 = std::uint64_t;
@@ -337,6 +339,34 @@ static bool from_text(const u8* text, u64 length, u64* out, u64 words) {
     return true;
 }
 
+// The two ways of the big integers, each with the calls that the rows below make: the textbook's from above, and those of
+// Puck's library in like_puck.h.
+struct Textbook {
+    static constexpr const char* suffix = "_textbook";
+    static void product(const u64* a, const u64* b, u64 words, u64* out) { multiply(a, b, words, out); }
+    static void quotient(const u64* n, u64 un, const u64* d, u64 dn, u64* q, u64* r, u64* work) {
+        divide(n, un, d, dn, q, r, work);
+    }
+    static u64 write(const u64* a, u64 words, u8* out, u64* rest, u64* groups) {
+        return to_text(a, words, out, rest, groups);
+    }
+    static bool read(const u8* text, u64 length, u64* out, u64 words) { return from_text(text, length, out, words); }
+};
+
+struct LikePuck {
+    static constexpr const char* suffix = "";
+    static void product(const u64* a, const u64* b, u64 words, u64* out) {
+        like_puck::multiply(a, words, b, words, out, 2 * words);
+    }
+    static void quotient(const u64* n, u64 un, const u64* d, u64 dn, u64* q, u64* r, u64*) {
+        like_puck::divide(n, un, d, dn, q, un - dn + 1, r, un);
+    }
+    static u64 write(const u64* a, u64 words, u8* out, u64*, u64*) { return like_puck::write_decimal(a, words, out); }
+    static bool read(const u8* text, u64 length, u64* out, u64 words) {
+        return like_puck::read_decimal(text, length, out, words);
+    }
+};
+
 // ---- Rows
 
 static void bytes_rows(const char* name, u64 stream) {
@@ -374,6 +404,9 @@ static void bytes_rows(const char* name, u64 stream) {
                 },
                 [&](u64) { return folded_all(digest_start, out); });
         } else if (which == "crc32") {
+            offer(name, size_names[s], data.size(), [&] { return u64(like_puck::crc32_of(data.data(), data.size())); },
+                  last_alone);
+        } else if (which == "crc32_textbook") {
             offer(name, size_names[s], data.size(), [&] { return u64(crc32_of(data.data(), data.size())); }, last_alone);
         } else {
             const std::string_view text(reinterpret_cast<const char*>(data.data()), data.size());
@@ -391,7 +424,9 @@ static void bytes_rows(const char* name, u64 stream) {
 
 enum class Big { product, divide, to_text, from_text };
 
-static void big_row(const char* name, const char* size, u64 words, u64 count, Big kind) {
+template <class Way> static void big_row(const char* row, const char* size, u64 words, u64 count, Big kind) {
+    const std::string own_name = std::string(row) + Way::suffix;
+    const char* const name = own_name.c_str();
     const u64 half = words / 2, width = words * 20;
     std::vector<u64> a(count * words), b(count * words), out(count * words * 2), quotients(count * (half + 1)),
         remainders(count * words), lengths(count), work(2 * words + 1), rest(words), groups(2 * words);
@@ -413,7 +448,7 @@ static void big_row(const char* name, const char* size, u64 words, u64 count, Bi
     const auto write = [&] {
         u64 total = 0;
         for (u64 i = 0; i < count; ++i) {
-            lengths[i] = to_text(&a[i * words], words, &texts[i * width], rest.data(), groups.data());
+            lengths[i] = Way::write(&a[i * words], words, &texts[i * width], rest.data(), groups.data());
             total += lengths[i];
         }
         return total;
@@ -423,7 +458,7 @@ static void big_row(const char* name, const char* size, u64 words, u64 count, Bi
         offer(
             name, size, count,
             [&] {
-                for (u64 i = 0; i < count; ++i) multiply(&a[i * words], &b[i * words], words, &out[i * 2 * words]);
+                for (u64 i = 0; i < count; ++i) Way::product(&a[i * words], &b[i * words], words, &out[i * 2 * words]);
                 return count;
             },
             [&](u64 last) { return folded_all(folded(digest_start, last), out); });
@@ -433,8 +468,8 @@ static void big_row(const char* name, const char* size, u64 words, u64 count, Bi
             name, size, count,
             [&] {
                 for (u64 i = 0; i < count; ++i)
-                    divide(&a[i * words], words, &b[i * words], half, &quotients[i * (half + 1)],
-                           &remainders[i * words], work.data());
+                    Way::quotient(&a[i * words], words, &b[i * words], half, &quotients[i * (half + 1)],
+                                  &remainders[i * words], work.data());
                 return count;
             },
             [&](u64 last) { return folded_all(folded_all(folded(digest_start, last), quotients), remainders); });
@@ -454,7 +489,7 @@ static void big_row(const char* name, const char* size, u64 words, u64 count, Bi
             [&] {
                 u64 good = 0;
                 for (u64 i = 0; i < count; ++i)
-                    good += from_text(&texts[i * width], lengths[i], &remainders[i * words], words);
+                    good += Way::read(&texts[i * width], lengths[i], &remainders[i * words], words);
                 return good;
             },
             [&](u64 last) { return folded_all(folded(digest_start, last), remainders); });
@@ -462,22 +497,22 @@ static void big_row(const char* name, const char* size, u64 words, u64 count, Bi
     }
 }
 
-static void big_rows() {
+template <class Way> static void big_rows() {
     static const u64 widths[3] = {4, 64, 256};
     static const u64 counts[3] = {64, 16, 4};
     static const char* const width_names[3] = {"256bit", "4096bit", "16384bit"};
     // The largest product is the largest that Puck's library takes.
     if (wanted("big_product")) {
-        big_row("big_product", "256bit", 4, 64, Big::product);
-        big_row("big_product", "4096bit", 64, 16, Big::product);
-        big_row("big_product", "8192bit", 128, 8, Big::product);
+        big_row<Way>("big_product", "256bit", 4, 64, Big::product);
+        big_row<Way>("big_product", "4096bit", 64, 16, Big::product);
+        big_row<Way>("big_product", "8192bit", 128, 8, Big::product);
     }
     if (wanted("big_divide"))
-        for (int s = 0; s < 3; ++s) big_row("big_divide", width_names[s], widths[s], counts[s], Big::divide);
+        for (int s = 0; s < 3; ++s) big_row<Way>("big_divide", width_names[s], widths[s], counts[s], Big::divide);
     if (wanted("big_to_text"))
-        for (int s = 0; s < 3; ++s) big_row("big_to_text", width_names[s], widths[s], counts[s], Big::to_text);
+        for (int s = 0; s < 3; ++s) big_row<Way>("big_to_text", width_names[s], widths[s], counts[s], Big::to_text);
     if (wanted("big_from_text"))
-        for (int s = 0; s < 3; ++s) big_row("big_from_text", width_names[s], widths[s], counts[s], Big::from_text);
+        for (int s = 0; s < 3; ++s) big_row<Way>("big_from_text", width_names[s], widths[s], counts[s], Big::from_text);
 }
 
 // The kinds of keys: drawn, in order already, and of 16 values.
@@ -637,8 +672,10 @@ int main(int argc, char** argv) {
     // The same code again: it uses no SHA instructions, and stands beside the rows of the other two that use none.
     bytes_rows("sha256_software", 1);
     bytes_rows("crc32", 2);
+    bytes_rows("crc32_textbook", 2);
     bytes_rows("find", 3);
-    big_rows();
+    big_rows<LikePuck>();
+    big_rows<Textbook>();
     static const char* const names32[3] = {"sort_u32_random", "sort_u32_sorted", "sort_u32_equal"};
     static const char* const names64[3] = {"sort_u64_random", "sort_u64_sorted", "sort_u64_equal"};
     for (int kind = 0; kind < 3; ++kind) sort_rows<u32>(names32, kind, 300);

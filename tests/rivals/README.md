@@ -12,6 +12,9 @@ The same work on what every runtime has: a program in [Puck](puck/rivals.puck), 
   the default JIT and once as NativeAOT if that builds without anything new to install.
 - Where a standard library has nothing (C++ has no SHA-256 and no big integers), write the plain textbook algorithm in
   C++ and say so in the table as "written here"; add NO outside library (no OpenSSL, no GMP) and install nothing.
+- Where Puck's library does better than the textbook, C++ has the row twice: under the row's own name with the algorithm,
+  the block sizes and the thresholds of Puck's library, in [like_puck.h](cpp/like_puck.h), so that compiler stands beside
+  compiler, and with `_textbook` behind the name. A change to that algorithm in Puck's library is made there too.
 - Where the sides differ by design, the README says so beside the row: which uses SHA instructions of the processor,
   which sort is stable, which map is open addressing, what a big integer's memory is.
 - Every program prints, for each row, `<workload> <size> <nanoseconds for each operation> <digest of the result>`. The
@@ -36,11 +39,13 @@ A line of output is `<workload> <size> <least> <median> <digest>`, with the two 
 |---|---|---|---|
 | `sha256` | 16KiB, 1MiB, 64MiB | a byte | What each ships. Puck's `Sha256.hash` uses the SHA instructions of the processor. `SHA256.HashData` is believed to call OpenSSL on Linux and CNG on Windows, and these to use the instructions. C++ is **written here** and does not use them. |
 | `sha256_software` | the same | a byte | Without SHA instructions: Puck's `Sha256.hash_software`; C++ and C# **written here**. The C++ code is that of `sha256`. |
-| `crc32` | the same | a byte | Puck's `Crcs.of` folds 64 bytes at a time by carry-less products. C++ and C# are **written here**, one table and a byte at a time. This row compares a library with a textbook, not two compilers. |
+| `crc32` | the same | a byte | Puck's `Crcs.of` folds 64 bytes at a time by carry-less products. C++ is **written here** the same way, with the intrinsic for that product. C# has no such row. |
+| `crc32_textbook` | the same | a byte | C++ and C# alone, **written here**: one table and a byte at a time. Its digests are those of `crc32`. |
 | `find` | the same | a byte of the text | 8 letters of 16 at the very end of the text. `Texts.find` looks for the first and the middle byte at many places at once; `std::string_view::find` is believed to look for the first byte and compare there; `Span.IndexOf` is believed to use vectors. |
-| `big_product` | 256, 4096, 8192 bits | one product | C++ is **written here**, schoolbook. Puck uses Karatsuba from 32 words on. Puck and C++ write into memory of the caller, and a `BigInteger` is new for each result. Puck's `BigIntegers` takes no view of more than 256 words (16,384 bits), so there is no product above 8,192 bits and nothing of 65,536. |
-| `big_divide` | 256, 4096, 16384 bits | one quotient with remainder | The divisor has half the bits. C++ is **written here**, Knuth's algorithm D. Memory as above. |
-| `big_to_text`, `big_from_text` | 256, 4096, 16384 bits | one conversion | C++ is **written here**, 19 digits at a time, quadratic. Puck splits long numbers in halves. C# makes and reads a `string` of UTF-16; the other two use bytes. |
+| `big_product` | 256, 4096, 8192 bits | one product | C++ is **written here** as Puck has it: six or four rows of products at a time, and Karatsuba from 32 words on. Puck and C++ write into memory of the caller, and a `BigInteger` is new for each result. Puck's `BigIntegers` takes no view of more than 256 words (16,384 bits), so there is no product above 8,192 bits and nothing of 65,536. |
+| `big_divide` | 256, 4096, 16384 bits | one quotient with remainder | The divisor has half the bits. C++ is **written here** as Puck has it: Knuth's algorithm D, with each word of the quotient from a reciprocal and not from a division. Memory as above. |
+| `big_to_text`, `big_from_text` | 256, 4096, 16384 bits | one conversion | C++ is **written here** as Puck has it: long numbers are split in halves, and digits come from products alone. C# makes and reads a `string` of UTF-16; the other two use bytes. |
+| `big_product_textbook`, `big_divide_textbook`, `big_to_text_textbook`, `big_from_text_textbook` | as above | as above | C++ alone, **written here**: schoolbook, algorithm D with a division for each word, and 19 digits at a time, quadratic. The digests are those of the rows above. |
 | `sort_u32_*`, `sort_u64_*` | 16KiB, 1MiB, 64MiB of keys | a key | `random`, `sorted`, and `equal` with 16 values. `Sorts.sort` is stable, sorts numbers by their digits, and takes a second buffer in each call and gives it back. `std::stable_sort` is stable and takes its own. `Span.Sort` is not stable and sorts in place. With keys that are only numbers no result shows the difference. |
 | `list_append`, `list_sum`, `list_pop` | 16KiB, 1MiB, 64MiB of `u64` | an element | `Lists.List` that grows through `Growable.push` from a heap, `std::vector`, `List<ulong>`. `list_append` begins with an empty list. Puck and C++ give the one of the call before back in the timed part; C# leaves it to the collector, which runs in later calls. `list_pop` reads and removes the last element. |
 | `map_insert`, `map_find`, `map_miss` | 512, 32768, 2097152 entries | a key | `map_insert` begins with an empty map, as `list_append` does. `map_find` asks in another order than the keys went in. `Maps.Map` keeps its entries in a list, in order, beside an index with open addressing, and hashes with a number that each process draws. `std::unordered_map` chains a node for each entry, and `std::hash` of a number is believed to be the number. `Dictionary` is believed to chain within arrays. The keys are drawn at random. |
@@ -121,11 +126,12 @@ Deck:
     taskset -c 2 out/rivals/puck-zen2 > out/rivals/puck.txt
     taskset -c 2 dotnet out/rivals/dotnet/bin/rivals/release/rivals.dll > out/rivals/csharp.txt
 
-Then hold the digests together. This prints nothing if they agree:
+Then hold the digests together, on the Deck without the two files that are not there. This prints nothing if they agree,
+and else each row with every digest that it has:
 
-    diff <(awk '{print $1,$2,$5}' out/rivals/puck.txt) <(awk '{print $1,$2,$5}' out/rivals/csharp.txt)
+    awk '{sub(/_textbook$/, "", $1); print $1, $2, $5}' out/rivals/{puck,cpp,csharp,aot}.txt | sort -u | awk '{n[$1" "$2]++; d[$1" "$2] = d[$1" "$2]" "$3} END {for (r in n) if (n[r] > 1) print r d[r]}'
 
-and the same with `cpp.txt` and `aot.txt`. On Windows the runs are the same commands without `taskset`.
+Each file has to have all of its rows, which this does not see: `wc -l` gives 63 for Puck and C#, and 78 for C++. On Windows the runs are the same commands without `taskset`.
 
 Beside every number go the core, its clock while it ran
 (`cat /sys/devices/system/cpu/cpu4/cpufreq/scaling_cur_freq`) and the versions: `git rev-parse --short HEAD`,

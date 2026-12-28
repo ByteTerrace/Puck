@@ -237,10 +237,10 @@ positional fn down(s: &Leaves.Work, x: Lir.Arg, size: u8, by: u32, signed: bool)
   return if by == 0 then x else s.shifted(if signed then 2 else 1, size, x, Lir.number(by))
 }
 
-// [x] of [kind], which lies from `-below` to [high], divided by the constant [c] and rounded toward zero. It takes no
+/// [x] of [kind], which lies from `-below` to [high], divided by the constant [c] and rounded toward zero. It takes no
 // division: the time of `idiv` and `sdiv` hangs on the number that is divided, which may be a secret, and a product is
 // faster for any number.
-positional fn over_constant(
+export positional fn over_constant(
   s: &Leaves.Work,
   kind: Kinds.Kind,
   x: Lir.Arg,
@@ -319,6 +319,88 @@ positional fn left_by_constant(
   return s.alu(5, size, x, s.make(Lir.Ins(op = .multiply, size = size), [q, Lir.number(c)]))
 }
 
+// What `Lir.Op.overflows` takes for a sum with a carry, and for a difference with one.
+const with_carry: u8 = 0
+const with_borrow: u8 = 5
+
+// A word, and what is carried out of it.
+struct Carried { word: Lir.Arg carry: Lir.Arg }
+
+// [a] and [b] by [member] with the carry [carry].
+positional fn carried(s: &Leaves.Work, member: u8, a: Lir.Arg, b: Lir.Arg, carry: Lir.Arg) -> Carried {
+  let made = s.code.word(&s.room)
+  let over = s.code.word(&s.room)
+  s.put(Lir.Ins(op = .overflows, member = member), [made, over], [a, b, carry])
+  return Carried(word = made, carry = over)
+}
+
+// The size of [x], and in [sign] all bits set where it is below 0.
+positional fn size_with(s: &Leaves.Work, x: Lir.Arg, sign: Lir.Arg) -> Lir.Arg {
+  return s.alu(5, 8, s.alu(6, 8, x, sign), sign)
+}
+
+// All bits of the sign of [x], which lies in [range].
+positional fn sign_of(s: &Leaves.Work, x: Lir.Arg, range: IselRanges.Range) -> Lir.Arg {
+  return if range.low >= 0 then Lir.number(0) else s.shifted(2, 8, x, Lir.number(63))
+}
+
+// The fixed-point quotient of [x] by [y] by a division of as few bits as what is known of the two leaves room for, or
+// `none` where the dividend, moved up, may have more than a division of two words by one takes. The sizes are divided
+// and the sign comes back at the end, so both sides of 0 round alike.
+positional fn short_quotient(
+  s: &Leaves.Work,
+  kind: Kinds.Kind,
+  x: Lir.Arg,
+  y: Lir.Arg,
+  reach: IselRanges.Reach,
+) -> Lir.Arg? {
+  if kind == .unit64 { return none }
+  let bits = kind.fraction()
+  let top = u128(IselRanges.far(reach.first)) << bits
+  let widest = IselRanges.far(reach.second)
+  let least = max(IselRanges.near(reach.second), 1)
+  // The rounding may make it one more.
+  let highest = IselRanges.quotient_most(reach.first, reach.second, bits) + 1
+  let is_word = top <= greatest(u64)
+  if not is_word and (top >> 64 >= least or highest > greatest(u64)) { return none }
+  let first = sign_of(&s, x, reach.first)
+  let second = sign_of(&s, y, reach.second)
+  let a = size_with(&s, x, first)
+  let b = size_with(&s, y, second)
+  let q = s.code.word(&s.room)
+  let rest = s.code.word(&s.room)
+  let low = s.shifted(0, 8, a, Lir.number(bits))
+  if is_word {
+    let size: u8 = if top <= greatest(u32) and widest <= greatest(u32) then 4 else 8
+    s.put(Lir.Ins(op = .divide, size = size), [q, rest], [low, b])
+  } else {
+    let high = s.shifted(1, 8, a, Lir.number(64 - bits))
+    s.put(Lir.Ins(op = .divide_long, member = 1), [q, Lir.Arg(), rest], [low, high, b])
+  }
+  // One more where twice the rest, and the lowest bit of the quotient for a tie, are more than the divisor. None of them
+  // has the top bit, so that has room.
+  let odd = s.alu(4, 8, q, Lir.number(1))
+  let twice = s.alu(0, 8, s.alu(0, 8, rest, rest), odd)
+  let is_up = carried(&s, with_borrow, b, twice, Lir.number(0)).carry
+  var made = carried(&s, with_carry, q, Lir.number(0), is_up).word
+  let end = if kind == .fixed32 then most_32 else most
+  if highest > end { made = s.select(Lir.Ins(cond = .above), made, Lir.number(end), Lir.number(end), made) }
+  let sign = if second.what == .number then first
+      else if first.what == .number then second
+      else s.alu(6, 8, first, second)
+  return size_with(&s, made, sign)
+}
+
+/// The number nearest to the root of the two words [low] and [high], which are at most [top].
+export positional fn nearest_root(s: &Leaves.Work, low: Lir.Arg, high: Lir.Arg, top: u128) -> Lir.Arg {
+  let bits = IselRanges.bits_of(top)
+  let way: Lir.Root = if bits <= Quotients.exact_root_bits then .short_nearest
+      else if bits <= Quotients.near_root_bits then .middle_nearest
+      else .nearest
+  let upper_ = if bits <= 64 then Lir.number(0) else high
+  return s.make(Lir.Ins(op = .root, member = u8(way), number = bits), [low, upper_])
+}
+
 positional fn quotient(
   s: &Leaves.Work,
   op: Pir.Op,
@@ -331,6 +413,7 @@ positional fn quotient(
     let x = s.whole(a, if kind == .fixed32 then .i32 else .i64)
     let y = s.whole(b, if kind == .fixed32 then .i32 else .i64)
     if let down = shift_of(reach.second) { return by_powers(&s, x, reach.first, kind.fraction(), down, kind) }
+    if let made = short_quotient(&s, kind, x, y, reach) { return made }
     let bits: i64 = i64(kind.fraction())
     let ins = Lir.Ins(op = .fixed_divide, number = bits)
     return fixed_ends(&s, s.make(ins, [x, y]), kind)
@@ -405,8 +488,14 @@ export positional fn binary(
   }
 }
 
-/// The result of [op] on [a] of [kind].
-export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, a: Lir.Arg) -> Lir.Arg {
+/// The result of [op] on [a] of [kind], which lies in [range].
+export positional fn unary(
+  s: &Leaves.Work,
+  op: Pir.Op,
+  kind: Kinds.Kind,
+  a: Lir.Arg,
+  range: IselRanges.Range,
+) -> Lir.Arg {
   let size = Leaves.size_of(kind)
   if op == .negate {
     if kind == .unit64 {
@@ -433,16 +522,17 @@ export positional fn unary(s: &Leaves.Work, op: Pir.Op, kind: Kinds.Kind, a: Lir
     return if kind.bytes() == 2 then s.shifted(1, 4, turned, Lir.number(16)) else turned
   }
   if op == .whole_root {
-    let ins = Lir.Ins(op = .root)
-    return s.make(ins, [a, Lir.number(0)])
+    let bits = IselRanges.bits_of(IselRanges.far(range))
+    let way: Lir.Root = if bits <= Quotients.exact_root_bits then .short_down else .down
+    return s.make(Lir.Ins(op = .root, member = u8(way), number = bits), [a, Lir.number(0)])
   }
   if op == .root {
     let bits = kind.fraction()
     let x = s.whole(a, if kind == .fixed32 then .i32 else .i64)
     let low = s.shifted(0, 8, x, Lir.number(bits))
     let high = s.shifted(1, 8, x, Lir.number(sat(64 - bits)))
-    let ins = Lir.Ins(op = .root, member = 1)
-    return fixed_ends(&s, s.make(ins, [low, high]), kind)
+    // It is not below 0 (`spec/pir.md`), and its root lies nearer to 0 than an end of its type.
+    return nearest_root(&s, low, high, u128(IselRanges.far(range)) << bits)
   }
   s.refuse(.shader)
   return a
