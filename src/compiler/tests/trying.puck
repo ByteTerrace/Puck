@@ -28,6 +28,7 @@ import Sourcing
 import Spans
 import Spelling
 import Supplies
+import Testing
 import Types
 import Versions
 import Views
@@ -40,9 +41,10 @@ const most_words: u32 = 1 << 19
 const enough: u32 = 32
 // Up to so many inputs are all tried for an `identity` with a condition, which drawn ones may never meet.
 const few_for_conditions: u64 = 1 << 16
-// The conditions of an `identity` lie in the report, a byte each.
-const conditions_at: u32 = 8
-const most_conditions: u32 = 16
+// The conditions of an `identity` lie in the report, a byte each, where the reader has them written. It refuses a block
+// with more of them.
+const conditions_at: u32 = Testing.conditions_at
+const most_conditions: u32 = Testing.most_conditions
 // A cell has so many bytes.
 const cell_bytes: u32 = 64
 // How many smaller inputs are tried at most. Each is a run of the block in the interpreter, and halving finds the
