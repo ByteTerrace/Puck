@@ -26,6 +26,7 @@ export enum Verb: u32 {
   after = 6     /// or behind a block that was run. The second says when what is read there was looked up ([at_call]).
   moves = 7     /// The block that the first shows is no longer there, if the source at the second frees it.
   owns = 14     /// Memory that the function took from there is read behind a block that ran since.
+  later = 15    /// The first is written behind the last run of a block, and while one runs the second lies there.
   gives = 8     /// A block is handed the second, as its parameter and the members from that which the first says.
   splits = 11   /// What is put depends on what the function gives, so that there are sentences for either ([only]).
   takes = 10    /// The memory that the first is was taken from the second, and is [over] when the function returns.
@@ -77,7 +78,7 @@ export const at_earlier: u64 = 4
 export const at_any: u64 = at_call | at_run | at_earlier
 /// Of the second entry of [Verb.gives]: not that is handed, but memory that the function took from there,
 export const took: u64 = 0x200
-/// and since the last run of a block.
+/// and that since the last run of a block. So it is of the second of [Verb.takes] too.
 export const fresh: u64 = 0x400
 /// In place of the number of steps that it has in common with what was ended then: it is so only where no block moved.
 export const moved_alone: u32 = 0xF

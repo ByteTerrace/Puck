@@ -1520,7 +1520,10 @@ is from and the function then reads it, hands it on or leaves it in a member
 ([`E019`](../cases/refused/E019-taken-ahead.puck)): it has to read it
 [ahead of the block](../cases/taken-ahead.puck) or take it anew. A block that gives
 a view hands it on, so that may not be over either, and the function has it until
-a later run or its own reset gives that back. A block that runs again takes other memory than in the run before, also at
+a later run or its own reset gives that back. A block finds in a member what lies
+there while it runs, and not what the function writes there
+[behind it](../cases/renewed-behind-a-block.puck)
+([`E019`](../cases/refused/E019-renewed-behind-a-block.puck)). A block that runs again takes other memory than in the run before, also at
 the same place in the code. So a view that the block left in a variable, or that
 the function looked up behind one run, is over once a later run gave that back,
 whatever lies in its place by then
@@ -1567,8 +1570,7 @@ the views where they lie in `of`. If `of` has no source of its own, as a list,
 that is the memory they show, for whoever shows it. Beside a source of its own
 it can be memory of others, so a view that the caller holds beside that stays.
 What a function looks up behind a block and then puts elsewhere counts for its
-caller as what lay there at the call. While a block runs, a member holds for it
-what the function leaves there at its end.
+caller as what lay there at the call.
 `puckc check` names each function where it let go of a view. It can lose track
 of a member, or of what lies more than four views deep, or reach a limit on
 loops or calls. In what a function is handed, its callers tell places apart up to
