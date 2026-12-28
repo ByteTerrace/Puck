@@ -6,8 +6,9 @@
 /// graph, one bit at a time from the top.
 ///
 /// For a 12-state UTF-8 machine with rejection in 32 bits, see orlp's A Better UTF-8 Automaton
-/// (orlp.net/blog/utf8-dfa/, 2026). The search for Puck's former Utf8 table took 47,755,244 walks. Run the search once,
-/// keep the shifts beside the table and build the words with [StateMachines.pack_symbol].
+/// (orlp.net/blog/utf8-dfa/, 2026). A machine of that size can take tens of millions of walks to search, so give
+/// [find_shifts] a `patience` to match. Run the search once, keep the shifts beside the table and build the words with
+/// [StateMachines.pack_symbol].
 module StatePacking
 import Bits
 import StateMachines
@@ -105,28 +106,29 @@ fn walks(s: &Search, class: u32 in 0..most_symbols, depth: u32 in 0..=most_state
     return false
   }
   s.left -= 1
+  let bits = u32(s.width)
   if narrowed and not s.all {
-    for shift in 0..most_states { s.open[shift] = 0 }
+    for shift in 0..bits { s.open[shift] = 0 }
+    let free = ~s.used
     for state in 0..s.states {
       let to = s.columns[class][state]
       if s.shifts[state] != nothing or to == StateMachines.reject { continue }
       let there = s.shifts[to & last]
       if there == nothing { continue }
       let value: u64 = 1 << (there & last)
-      var rest = s.domains[depth][state] & ~s.used
-      while rest != 0 bound most_states {
+      var rest = s.domains[depth][state] & free
+      for _ in 0..popcount(rest) {
         let at = tzcnt(rest) & last
         s.open[at] = s.open[at] | value
         rest = rest & wrap(rest - 1)
       }
     }
   }
-  let bits = u32(s.width)
   let half = bits / 2
   let halves: u64 = greatest(u64) >> (bits(u64) - half)
   var reach: u64 = 1
   for k in 0..bits {
-    let shift: u32 = bits - 1 - k else { return false }
+    let shift: u32 = bits - 1 - k
     let windows = doubled(halves = reach) & s.allowed_now(class = class, shift = shift, narrowed = narrowed)
     reach = (windows | (windows >> half)) & halves
     if reach == 0 { return false }
@@ -149,11 +151,13 @@ fn assign(s: &Search, left: u32 in 0..=most_states) -> bool depth left + 1 bound
   if depth >= most_states { return false }
   var best: u32 in 0..=most_states = most_states
   var fewest: u64 = most_states + 1
+  // Each trial placement is lifted again, so the shifts in use are the same at the start of every turn.
+  let free = ~s.used
   for state in 0..s.states {
     if s.shifts[state] != nothing { continue }
     var kept: u64 = 0
-    var rest = s.domains[depth][state] & ~s.used
-    while rest != 0 bound most_states {
+    var rest = s.domains[depth][state] & free
+    for _ in 0..popcount(rest) {
       let at = u32(tzcnt(rest) & last)
       s.put(state = state, shift = at)
       if s.all_walk(depth = depth, narrowed = true) { kept = kept | (1 << at) }
@@ -170,7 +174,7 @@ fn assign(s: &Search, left: u32 in 0..=most_states) -> bool depth left + 1 bound
   }
   if best == most_states { return false }
   var rest = s.domains[depth + 1][best]
-  while rest != 0 bound most_states {
+  for _ in 0..popcount(rest) {
     let at = u32(tzcnt(rest) & last)
     s.put(state = best, shift = at)
     let found = s.assign(left - 1) else {
@@ -209,8 +213,7 @@ export fn find_shifts(
     for state in 0..states { into[state] = StateMachines.plain_shift(state = state, width = width) else nothing }
     return .found
   }
-  let held = stack([Search; 1])
-  let s = &held[0]
+  let s = stack(Search)
   s.states = states
   s.width = width
   s.all = all
@@ -268,6 +271,12 @@ property(moves: u64, wide: bool, walk: u32) {
   }
 }
 
+// A drawn budget cannot fold away, and [brief] is already more than [round] needs.
+workload(patience: u64 in brief..=2 * brief) {
+  let shifts = stack([u8; 3])
+  find_shifts(table = round, symbols = 3, width = .narrow, patience = patience, into = &shifts)
+}
+
 // Symbol 0 preserves the state. Symbols 1 and 2 advance around a three-state cycle except that the final state
 // rejects 2.
 const round: [u8; 9] = [0, 1, 1, 1, 2, 2, 2, 0, StateMachines.reject]
@@ -292,9 +301,17 @@ const full: [u8; 32] = [for s in 0..32 { if s == 31 then StateMachines.reject el
 
 example {
   let shifts = stack([u8; 32])
+  // No shift is as large as 99, so a byte that still holds it was not written.
+  for i in 0..32 { shifts[i] = 99 }
   find_shifts(table = full, symbols = 1, width = .narrow, patience = brief, into = &shifts) == .impossible
   find_shifts(table = round, symbols = 3, width = .narrow, patience = 1, into = &shifts[0..3]) == .given_up
+  find_shifts(table = round, symbols = 3, width = .narrow, patience = 0, into = &shifts[0..3]) == .given_up
   // Nine transitions cannot form rows of two. Three states require exactly three output shifts.
   find_shifts(table = round, symbols = 2, width = .narrow, patience = brief, into = &shifts[0..3]) == .wrong_table
   find_shifts(table = round, symbols = 3, width = .narrow, patience = brief, into = &shifts[0..2]) == .wrong_table
+  all(for shift in shifts { shift == 99 })
+  // Six states that reject nothing have fields side by side, which takes no walk.
+  let six = stack([u8; 6])
+  find_shifts(table = [1, 2, 3, 4, 5, 0], symbols = 1, width = .narrow, patience = 0, into = &six) == .found
+  six[0] == 0 and six[1] == 5 and six[2] == 10 and six[3] == 15 and six[4] == 20 and six[5] == 25
 }
