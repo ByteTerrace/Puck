@@ -1075,14 +1075,23 @@ fn settled(all: Pairs(T, I), number: fn(it: T) -> u64, carries: fn() -> bool) ->
 // the digit count.
 fn digits_of(bits: u64, to: &[u64 in 0..64; most_digits]) -> u64 in 0..=most_digits {
   var left = bits
-  var count: u64 in 0..=most_digits = 0
-  while left != 0 and count < most_digits bound most_digits {
+  for count in 0..most_digits {
+    if left == 0 { return count }
     let first = (64 - 1 - lzcnt(left | (buckets - 1))) - (digit_bits - 1)
     to[count] = first
-    count += 1
     left = left & ((1 << first) - 1)
   }
-  return count
+  return most_digits
+}
+
+example {
+  let firsts = stack([u64 in 0..64; most_digits])
+  digits_of(bits = 0, to = &firsts) == 0
+  // The highest digit ends at the highest set bit, and the lowest one starts at bit 0.
+  digits_of(bits = (1 << 40) | 1, to = &firsts) == 2
+  firsts[0] == 33 and firsts[1] == 0
+  digits_of(bits = greatest(u64), to = &firsts) == most_digits
+  firsts[0] == 56 and firsts[7] == 0
 }
 
 // Use radix passes after the initial ordering and insertion checks fail.
