@@ -94,7 +94,7 @@ export struct Unit {
   told: [Summaries.Lies] = []   /// What its reading learned of where views lie, which those that name it see.
   job: u32 = 0            /// One more than its number among the jobs, or 0 for one that nothing leads to.
   asides: [u32] = []      /// The units that its tests alone name.
-  has_lines: bool = false /// Whether it has a line with `=>` and [Program.lines] asks for these.
+  has_lines: bool = false  /// Whether it has a line with `=>` and [Program.lines] asks for these.
 }
 
 // The descriptor of the state of the module [name] as a running world has it.

@@ -50,6 +50,9 @@ export struct Map {
   index: Indexes.Index
 } where K in any, V in any
 
+// A key or a value of the tests whose default is not all zeros.
+struct Tagged { kind: u32 = 7 at: u32 = 0 }
+
 fn is_key(entries: [Entry(K, V)], at: u32, key: K) -> bool where K in any, V in any {
   let entry = entries[at] else { return false }
   return entry.key == key
@@ -214,8 +217,6 @@ example {
   }
 }
 
-struct Tagged { kind: u32 = 7 at: u32 = 0 }
-
 // Values that are views, and keys and values whose defaults are not all zeros.
 example {
   let texts = stack(Map(u32, [u8]))
@@ -353,8 +354,8 @@ export fn remove_where(from: &Map(K, V), predicate: fn(it: Entry(K, V)) -> bool)
   var kept: u32 = 0
   // The least position of an entry that goes, read only once one has.
   var first: u32 = greatest(u32)
-  // Keeping the index up takes a lookup for each entry that goes or moves, so for all from [first] on. Building it anew
-  // passes over its lines and takes a lookup for each survivor, also those before [first]. That is less once more than
+  // Keeping the index up takes a lookup for each entry that goes or moves, so for all from `first` on. Building it anew
+  // passes over its lines and takes a lookup for each survivor, also those before `first`. That is less once more than
   // `first + lines` entries have gone, and from there on the index is left alone.
   var is_stale = false
   for i in 0..length(entries) {
