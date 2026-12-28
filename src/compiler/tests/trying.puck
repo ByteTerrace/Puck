@@ -319,7 +319,7 @@ export positional fn lay(
   if listed(&room, &p, &v, one, &i) != "" { return Laid() }
   var made = Laid()
   made.plan = Reaching.plan(&room, &i, &to)
-  let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one))
+  let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one), p.effort.draws)
   made.inputs = Coverage(is_all = drawing.is_all, drawn = drawing.count, every = every_of(&i, drawing))
   let types = Sourcing.table(&p)
   let t = &types[0] else { return made }
