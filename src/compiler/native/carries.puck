@@ -27,7 +27,6 @@ import Lir
 import Lists
 import Notes
 import Supplies
-import TwoCarries
 
 /// The sum whose carry a [Lir.What.flag] is, in its [Lir.Arg.value]: the only one at hand, by `adc` or `sbb`,
 export const alone: u32 = 0
@@ -41,12 +40,11 @@ const with_add: u8 = 0
 const with_subtract: u8 = 5
 
 // From how many steps in each of two sums on they go together: with six words and more each has twelve in registers
-// otherwise, more than there are. Below that `add` and `adc` need no register that is 0, and no `xor` in front. It is
-// the number by which [TwoCarries] puts two sums together, which this has to take up.
-const least_steps: u32 = TwoCarries.least_steps
+// otherwise, more than there are. Below that `add` and `adc` need no register that is 0, and no `xor` in front.
+const least_steps: u32 = 6
 
 // How many instructions two sums that go together have at most.
-const most_long: u32 = TwoCarries.most_long
+const most_long: u32 = 128
 
 // How far in front of a loop is looked for what its counter begins with and whether it has a turn at all.
 const most_back: u32 = 16

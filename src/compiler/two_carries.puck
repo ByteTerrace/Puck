@@ -21,8 +21,7 @@ import Revisions
 /// From how many steps in each of the two on they go together: with six numbers and more each has twelve in registers
 /// otherwise. Below that `add` and `adc` need no register that is 0, and no `xor` in front.
 export const least_steps: u32 = 6
-/// The most operations that two sums which go together have. `Carries` pairs their instructions with the same two
-/// numbers, so that it takes what is made to go together here.
+/// The most operations that two sums which go together have.
 export const most_long: u32 = 128
 
 struct Pair {
