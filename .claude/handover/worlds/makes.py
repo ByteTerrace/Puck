@@ -36,7 +36,7 @@ for i,b in enumerate(ORDER):
     made={f:hashlib.sha256(open(d+'/'+f,'rb').read()).hexdigest()[:12] for f in sorted(os.listdir(d)) if os.path.isfile(d+'/'+f)}
     r=dict(by=b,run=i,way=WAY,code=os.waitstatus_to_exitcode(s),wall=w,user=u.ru_utime,system=u.ru_stime,processor=u.ru_utime+u.ru_stime,rss=u.ru_maxrss/1024,together=most/2**20,processes=many,minor=u.ru_minflt,major=u.ru_majflt,clock=st.median(clock),sibling=(e[3]-busy[3])/100/w,machine=sum(e[c]-busy[c] for c in e)/100/w,made=made)
     R[b].append(r); print(json.dumps(r),flush=True); open(O+'/makes-%s.jsonl'%WAY,'a').write(json.dumps(r)+'\n')
-    if r['code']: print(open(d+'.log').read()[-1500:]); sys.exit(1)
+    if r['code'] or not made: print('FAULT, code',r['code'],'made',made); print(open(d+'.log').read()[-1500:]); sys.exit(1)
     shutil.rmtree(d+'/cache',ignore_errors=True)
 for k in ('wall','processor','user','system','rss','together'):
     print(k,'  '.join('%s %.2f [%.2f-%.2f]'%(b,st.median(x[k] for x in v),min(x[k] for x in v),max(x[k] for x in v)) for b,v in sorted(R.items())),'x%.3f'%(st.median(x[k] for x in R['B'])/st.median(x[k] for x in R['A'])) if 'A' in R and 'B' in R else '')
