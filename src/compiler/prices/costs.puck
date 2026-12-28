@@ -1338,7 +1338,7 @@ positional fn walk(
 positional fn go_ways(c: &Cost, made: &Walked, within: u32, loop: Loop, b: Block, way: u32, leaves: bool) {
   let last = c.rows.get(wrap(b.first + b.count - 1)) else { return }
   if let s = &c.state(way)[0] {
-    // Every switch says how often ([Crossroads]).
+    // Every switch says how often (`Crossroads`).
     Pipelines.expect_way(&c.machine, &s, missed_of(b.wrong))
   }
   var asked: u32 = nowhere

@@ -249,7 +249,7 @@ positional fn put_step(
 
 // Puts a function behind those of [m] that takes what the `identity` of the function [of] does, but for its report, and
 // gives [values] of that. Those are made of steps that give numbers and do nothing else, and of choices and loops with
-// all that stands in them ([Replacing]). Returns its name, the name of [of] with [tag] behind it, or 0.
+// all that stands in them, as `Replacing` takes no other sides. Returns its name, the name of [of] with [tag] behind it, or 0.
 positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, values: [u32], tag: [u8]) -> u32 {
   let body = stack(Pir.Body)
   if not Pir.show(of = &m, function = of, to = &body) { return 0 }
