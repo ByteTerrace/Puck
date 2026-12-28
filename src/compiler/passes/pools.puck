@@ -527,8 +527,18 @@ positional fn counts(type: Pir.Type) -> bool {
   return type.kind.bytes() == 8 and (type.kind.sort() == .fixed or type.kind.sort() == .signed)
 }
 
-/// Notes that a step reads [n] which has another form for fewer numbers.
-export positional fn asks(p: &Pool, n: u32) { if let one = &p.nodes.used()[n] { one.is_asked = true } }
+/// Notes that a step reads [n] which has another form for fewer numbers. Where [n] lies follows from its operands, so
+/// they are asked too.
+export positional fn asks(p: &Pool, n: u32) depth most_asked bound greatest(u32) {
+  let one = &p.nodes.used()[n] else { return }
+  if one.is_asked { return }
+  one.is_asked = true
+  if one.op == .constant or one.op == .nothing or one.type.kind.is_float() { return }
+  for kid in p.listed(one.kids) { asks(&p, kid) else { return } }
+}
+
+// How many steps [asks] goes back. What stands further back mostly has all numbers of its type again.
+const most_asked = 8
 
 // ---- What conditions say
 

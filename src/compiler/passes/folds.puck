@@ -42,7 +42,7 @@ export positional fn make(p: &Pools.Pool, like: &Pools.Node, kids: [u32]) -> u32
   if op == .divide or op == .remainder or op == .lookup or op == .root { own[0] = written(&p, own[0]) }
   if op == .root { own[0] = long_written(&p, own[0]) }
   if op == .divide or op == .remainder or op.within(.shift_left, .rotate_right) { own[1] = written(&p, own[1]) }
-  for k in 0..count { if like.type.kind.is_fixed() or p.type(own[k]).kind.is_fixed() { p.asks(own[k]) } }
+  for k in 0..count { if like.type.kind.is_fixed() or p.type(own[k]).kind.is_fixed() { p.asks(own[k]) else { } } }
   let row = stack(Pools.Node)
   row = like
   let a = own[0]
@@ -1695,6 +1695,12 @@ positional fn given_by(
   if op == .multiply_wide { return Pools.meets(all, exact(op, a, b)) }
   if op == .clamp and a.is_known and b.is_known and c.is_known {
     return Pools.meets(all, between(min(max(a.low, b.low), c.low), min(max(a.high, b.high), c.high)))
+  }
+  if op == .negate or op == .absolute {
+    let turned = exact(.subtract, between(0, 0), a)
+    if not turned.is_known { return all }
+    let made = if op == .negate then turned else between(max(max(a.low, turned.low), 0), max(a.high, turned.high))
+    return if Pools.within(made, all) then made else all
   }
   // The same bits as a number that is steps of another type: only the least one can become another.
   if op == .raw and a.is_known and had.bytes() == kind.bytes() {
