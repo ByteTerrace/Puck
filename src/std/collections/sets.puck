@@ -24,6 +24,7 @@ const tried: u32 = 8
 const tried_most: u32 = 6
 const tried_keys: u32 = 10
 const example_slots = Indexes.slots_for(count = tried_most)
+const key_slots = Indexes.slots_for(count = tried_keys)
 
 /// A dense key list with a hash index for membership tests. Copies share storage. Pass the set by reference to modify
 /// it.
@@ -153,6 +154,40 @@ export fn remove_where(from: &Set(K), predicate: fn(it: K) -> bool) -> u32 where
   return length(keys) - kept
 }
 
+// Remove any set of keys from a set whose slots fill several lines. Few removals keep the index up, many build it
+// anew, and both leave each survivor at its position.
+property(picked: u32x2, kind: u32 in 0..4, held: u32 in 0..=24, seed: u64) {
+  let set = stack(Set(u32))
+  set.keys = Lists.List(memory = stack([u32; 24]))
+  set.index.slots = stack([u64; 32])
+  set.index.seed = seed
+  for i in 0..held { set.add(i) == true }
+  let one: u32 = 1 << (picked.x % 32)
+  let mask = match kind {
+    0 { picked.x }
+    1 { picked.x & picked.y }
+    2 { one }
+    else { ~one }
+  }
+  var at: u32 = 0
+  let removed = set.remove_where((_) {
+    let is_gone = (mask >> (at % 32)) & 1 != 0
+    wrap(at += 1)
+    is_gone
+  })
+  at == held and removed == count(for i in 0..held where (mask >> i) & 1 != 0)
+  set.count() + removed == held and set.index.count == set.count()
+  var left: u32 = 0
+  for i in 0..held {
+    if (mask >> i) & 1 == 0 {
+      set.place_of(i) == left
+      wrap(left += 1)
+    } else {
+      not set.contains(i)
+    }
+  }
+}
+
 // ---- Two sets
 
 /// Returns whether every key of [a] is a key of [of]. An empty set is a subset of every set.
@@ -195,6 +230,61 @@ export fn difference_with(from: &Set(K), other: &Set(K)) -> u32 where K in any {
   // Where [other] is [from], this reads the set that [remove_where] changes. That is sound because it asks for each key
   // before it takes anything of that key out, and until then the key is found.
   return from.remove_where((it) { other.contains(it) })
+}
+
+// Two sets of keys below [tried_keys], held against their bits. [b] is at times any set, a part of [a], more than [a],
+// [a] itself or apart from [a], and [c] holds the keys of [a] in the opposite order.
+property(one: u32, two: u32, kind: u32 in 0..5, start: u32 in 0..tried_keys, seed: u64) {
+  let every: u32 = (1 << tried_keys) - 1
+  let in_a = one & every
+  let in_b = every & match kind {
+    0 { two }
+    1 { in_a & two }
+    2 { in_a | two }
+    3 { in_a }
+    else { ~in_a & two }
+  }
+  let a = stack(Set(u32))
+  a.keys = Lists.List(memory = stack([u32; tried_keys]))
+  a.index.slots = stack([u64; key_slots])
+  a.index.seed = seed
+  let b = stack(Set(u32))
+  b.keys = Lists.List(memory = stack([u32; tried_keys]))
+  b.index.slots = stack([u64; key_slots])
+  b.index.seed = seed
+  let c = stack(Set(u32))
+  c.keys = Lists.List(memory = stack([u32; tried_keys]))
+  c.index.slots = stack([u64; key_slots])
+  add_picked(to = &a, picked = in_a, start = start, is_down = false)
+  add_picked(to = &b, picked = in_b, start = 0, is_down = false)
+  add_picked(to = &c, picked = in_a, start = start, is_down = true)
+
+  a.is_subset(of = &b) == (in_a & ~in_b == 0)
+  b.is_subset(of = &a) == (in_b & ~in_a == 0)
+  a.equal(b = &b) == (in_a == in_b)
+  a.equal(b = &c) and c.equal(b = &a) and a.equal(b = &a)
+  a.intersects(b = &b) == (in_a & in_b != 0)
+  b.intersects(b = &a) == (in_a & in_b != 0)
+
+  a.intersect_with(other = &b) == popcount(in_a & ~in_b)
+  holds_picked(of = &a, picked = in_a & in_b, start = start, is_down = false)
+  c.difference_with(other = &b) == popcount(in_a & in_b)
+  holds_picked(of = &c, picked = in_a & ~in_b, start = start, is_down = true)
+  holds_picked(of = &b, picked = in_b, start = 0, is_down = false)
+}
+
+// One set handed as both. Each key is looked up before anything of it is taken out, so every key goes, also from slots
+// of several lines, where the index is left alone part of the way.
+example {
+  let set = stack(Set(u32))
+  set.keys = Lists.List(memory = stack([u32; 24]))
+  set.index.slots = stack([u64; 32])
+  for key in 0..24u32 { set.add(key) == true }
+  set.intersect_with(other = &set) == 0
+  set.count() == 24 and set.index.count == 24
+  set.difference_with(other = &set) == 24
+  set.is_empty() and set.index.count == 0
+  for key in 0..24u32 { not set.contains(key) and set.add(key) == true }
 }
 
 /// Removes all keys, retaining capacity and seed.
@@ -277,4 +367,35 @@ property(steps: [u8x2], seed: u64, capacity: u32 in 0..=tried) {
     for i in 0..min(length(keys), length(ones)) { keys[i] == (ones[i], 7) and set.place_of(keys[i]) == i }
     for k in 0..tried_keys { set.contains((k, 7)) == any(for it in ones { it == k }) }
   }
+}
+
+// ---- Test inputs
+
+// The key [i] steps into the keys below [tried_keys], from [start] upwards or downwards and around.
+fn key_at(i: u32 in 0..tried_keys, start: u32 in 0..tried_keys, is_down: bool) -> u32 in 0..tried_keys {
+  return (start + (if is_down then tried_keys - 1 - i else i)) % tried_keys
+}
+
+// Adds the keys that [picked] has bits for, in the order of [key_at].
+fn add_picked(to: &Set(u32), picked: u32, start: u32 in 0..tried_keys, is_down: bool) {
+  for i in 0..tried_keys {
+    let key = key_at(i = i, start = start, is_down = is_down)
+    if (picked >> key) & 1 != 0 { let _ = to.add(key) }
+  }
+}
+
+// Whether [of] holds the keys that [picked] has bits for and no others, in the order of [key_at], each indexed at its
+// position.
+fn holds_picked(of: &Set(u32), picked: u32, start: u32 in 0..tried_keys, is_down: bool) -> bool {
+  var place: u32 = 0
+  for i in 0..tried_keys {
+    let key = key_at(i = i, start = start, is_down = is_down)
+    if (picked >> key) & 1 == 0 {
+      if of.contains(key) { return false }
+    } else {
+      if of.place_of(key) != place { return false }
+      place = wrap(place + 1)
+    }
+  }
+  return of.count() == place and of.index.count == place
 }
