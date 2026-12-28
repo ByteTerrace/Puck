@@ -296,13 +296,62 @@ positional fn join(s: &Store, head: u32, tail: u32) -> u32 {
   if head == nothing or tail == nothing { return nothing }
   if head == empty_word { return tail }
   if tail == empty_word { return head }
-  // Every word behind every word is every word, also with more behind.
-  if head == s.all_words {
-    if tail == s.all_words { return tail }
-    let behind = term(&s, tail)
-    if behind.kind == .chain and behind.a == s.all_words { return tail }
+  var first = head
+  var rest = tail
+  // `x{a,b}x{c,d}` is `x{a+c,b+d}`, and `x` alone counts as `x{1}`. Two of those alone stay as they are.
+  while rest != empty_word bound greatest(u32) {
+    let link = term(&s, rest)
+    let front = if link.kind == .chain then link.a else rest
+    let x = times_of(&s, first)
+    let y = times_of(&s, front)
+    if x.body != y.body or (x.body == first and y.body == front) { break }
+    var high: u32? = none
+    if let mine = x.high { if let theirs = y.high { high = sat(mine + theirs) } }
+    first = repeated(&s, x.body, sat(x.low + y.low), high)
+    rest = if link.kind == .chain then link.b else empty_word
   }
-  return intern(&s, .chain, head, tail, 0, 0)
+  if first == nothing { return nothing }
+  if rest == empty_word { return first }
+  // `x*y` is `x*` where `y` holds the empty word and has no other letters than `x`, also with more behind `y`.
+  if is_letter_star(&s, first) {
+    while term(&s, rest).kind == .chain bound greatest(u32) {
+      let link = term(&s, rest)
+      if not is_within(&s, link.a, first) { break }
+      rest = link.b
+    }
+    if is_within(&s, rest, first) { return first }
+  }
+  // And `y x*` is `x*` for such a `y`.
+  let behind = term(&s, rest)
+  let front = if behind.kind == .chain then behind.a else rest
+  if is_letter_star(&s, front) and is_within(&s, first, front) { return rest }
+  // Where each part begins with every word, more letters in front add nothing, and the same at the end.
+  if first == s.all_words and is_open_at(&s, rest, false) { return rest }
+  if rest == s.all_words and is_open_at(&s, first, true) { return first }
+  return intern(&s, .chain, first, rest, 0, 0)
+}
+
+// Whether [t] holds the empty word and has no other letters than [star].
+positional fn is_within(s: &Store, t: u32, star: u32) -> bool {
+  return is_nullable(&s, t) and letters_within(&s, t, star)
+}
+
+// Whether the term [t] begins with every word, or with [at_end] ends with it.
+positional fn has_all_at(s: &Store, t: u32, at_end: bool) -> bool {
+  var at = t
+  while term(&s, at).kind == .chain bound greatest(u32) {
+    let link = term(&s, at)
+    if not at_end { return link.a == s.all_words }
+    at = link.b
+  }
+  return at == s.all_words
+}
+
+// Whether [t] is a union or intersection of which [has_all_at] holds for each part.
+positional fn is_open_at(s: &Store, t: u32, at_end: bool) -> bool {
+  let one = term(&s, t)
+  if one.kind != .either and one.kind != .both { return false }
+  return all(for k in 0..one.b { has_all_at(&s, s.parts[sat(one.a + k)] else nothing, at_end) })
 }
 
 /// Returns the term of [low] words of [body] or more.
@@ -384,16 +433,16 @@ positional fn order(s: &Store, count: u32) -> u32 {
     while at > 0 bound greatest(u32) {
       let before = s.gathered[at - 1] else { break }
       if before <= one { break }
-      s.gathered[at] = before else { break }
+      if not put_number(s.gathered, at, before) { break }
       at -= 1
     }
-    s.gathered[at] = one else { break }
+    if not put_number(s.gathered, at, one) { break }
   }
   var kept: u32 = 0
   for i in 0..count {
     let one = s.gathered[i] else { break }
     if kept > 0 and (s.gathered[kept - 1] else nothing) == one { continue }
-    s.gathered[kept] = one else { break }
+    if not put_number(s.gathered, kept, one) { break }
     sat(kept += 1)
   }
   return kept
@@ -449,50 +498,126 @@ positional fn is_letter_star(s: &Store, t: u32) -> bool {
   return one.kind == .more and one.b == 0 and term(&s, one.a).kind == .letters
 }
 
+// From [low] to [high] words of [body], or [low] or more where there is no greatest count.
+struct Times { body: u32 low: u32 high: u32? }
+
+// The term [t] as so many words of a body: a repetition by its counts, and all else as itself, once.
+positional fn times_of(s: &Store, t: u32) -> Times {
+  let one = term(&s, t)
+  if one.kind == .loop { return Times(body = one.a, low = one.b, high = one.c) }
+  if one.kind == .more { return Times(body = one.a, low = one.b, high = none) }
+  return Times(body = t, low = 1, high = 1)
+}
+
+positional fn repeated(s: &Store, body: u32, low: u32, high: u32?) -> u32 {
+  if let most = high { return loop_of(&s, body, low, most) }
+  return more(&s, body, low)
+}
+
 // A part of a union seen as so many words of a body, and then a tail.
-struct Counted { body: u32 low: u32 high: u32 tail: u32 }
+struct Counted { body: u32 low: u32 high: u32? tail: u32 }
 
 positional fn counted(s: &Store, t: u32) -> Counted? {
   let one = term(&s, t)
-  if one.kind == .loop { return Counted(body = one.a, low = one.b, high = one.c, tail = empty_word) }
-  if one.kind != .chain { return none }
-  let head = term(&s, one.a)
-  if head.kind != .loop { return none }
-  return Counted(body = head.a, low = head.b, high = head.c, tail = one.b)
+  let head = if one.kind == .chain then one.a else t
+  let tail = if one.kind == .chain then one.b else empty_word
+  let kind = term(&s, head).kind
+  if kind != .loop and kind != .more { return none }
+  let times = times_of(&s, head)
+  return Counted(body = times.body, low = times.low, high = times.high, tail = tail)
 }
 
-// `x{a,b}y | x{c,d}y` is `x{min,max}y` where the counts touch. Without this each place where a counted part can have
-// begun would be a part of its own, and the states as many as the sets of them.
+// The part [t] as counts of the body of [like] in front of its tail, if it is that: the tail alone counts none of them,
+// and [once], which is one body and the tail, counts one.
+positional fn counted_as(s: &Store, t: u32, like: Counted, once: u32) -> Counted? {
+  if t == like.tail { return Counted(body = like.body, low = 0, high = 0, tail = like.tail) }
+  if t == once { return Counted(body = like.body, low = 1, high = 1, tail = like.tail) }
+  let other = counted(&s, t) else { return none }
+  if other.body != like.body or other.tail != like.tail { return none }
+  return other
+}
+
+// Whether counts from [low] on begin no further than one behind [high].
+positional fn reaches(low: u32, high: u32?) -> bool {
+  if let most = high { return low <= sat(most + 1) }
+  return true
+}
+
+// Whether every word of the intersection [t] is one of [other] by their forms: [other] is one of its parts, or an
+// intersection of some of them.
+positional fn narrows(s: &Store, t: u32, other: u32) -> bool {
+  let one = term(&s, t)
+  if one.kind != .both { return false }
+  if has_part(&s, one, other) { return true }
+  let two = term(&s, other)
+  return two.kind == .both and two.b < one.b and all(for k in 0..two.b {
+    has_part(&s, one, s.parts[sat(two.a + k)] else nothing)
+  })
+}
+
+// Whether [t] is a part of the union or intersection [of].
+positional fn has_part(s: &Store, of: Term, t: u32) -> bool {
+  return any(for k in 0..of.b { (s.parts[sat(of.a + k)] else nothing) == t })
+}
+
+// `x{a,b}y | x{c,d}y` is `x{min,max}y` where the counts touch, and `y` and `xy` count none and one of `x`. Without this
+// each place where a counted part can have begun would be a part of its own, and the states as many as the sets of them.
 positional fn merge_counts(s: &Store, count: u32) -> u32 {
   var kept = count
   var i: u32 = 0
   while i < kept bound greatest(u32) {
     if let one = counted(&s, s.gathered[i] else nothing) {
-      var k = sat(i + 1)
+      let once = chain(&s, one.body, one.tail)
       var low = one.low
       var high = one.high
       var is_merged = false
+      var k: u32 = 0
       while k < kept bound greatest(u32) {
-        if let other = counted(&s, s.gathered[k] else nothing) {
-          if other.body == one.body and other.tail == one.tail and other.low <= sat(high + 1)
-              and low <= sat(other.high + 1) {
-            low = min(low, other.low)
-            high = max(high, other.high)
-            is_merged = true
-            kept = drop_part(&s, kept, k)
-            continue
+        if k != i {
+          if let other = counted_as(&s, s.gathered[k] else nothing, one, once) {
+            if reaches(other.low, high) and reaches(low, other.high) {
+              low = min(low, other.low)
+              var most: u32? = none
+              if let mine = high { if let theirs = other.high { most = max(mine, theirs) } }
+              high = most
+              is_merged = true
+              kept = drop_part(&s, kept, k)
+              if k < i { i = sat(i - 1) }
+              // The wider counts can touch a part that was passed.
+              k = 0
+              continue
+            }
           }
         }
         k = sat(k + 1)
       }
       if is_merged {
-        let joined = chain(&s, loop_of(&s, one.body, low, high), one.tail)
-        s.gathered[i] = joined else { break }
+        let joined = chain(&s, repeated(&s, one.body, low, high), one.tail)
+        if not put_number(s.gathered, i, joined) { break }
       }
     }
     i = sat(i + 1)
   }
   return order(&s, kept)
+}
+
+// Drops each intersection among the first [count] of the flat parts that another part has all the words of. Returns how
+// many are left.
+positional fn absorb(s: &Store, count: u32) -> u32 {
+  var kept = count
+  var i: u32 = 0
+  while i < kept bound greatest(u32) {
+    let part = s.gathered[i] else nothing
+    if any(for k in 0..kept {
+      let other = s.gathered[k] else nothing
+      other != part and narrows(&s, part, other)
+    }) {
+      kept = drop_part(&s, kept, i)
+    } else {
+      i = sat(i + 1)
+    }
+  }
+  return kept
 }
 
 /// Returns the union of the first [count] parts that [give] has put down.
@@ -559,6 +684,7 @@ export positional fn either(s: &Store, count: u32) -> u32 {
     }
     i = sat(i + 1)
   }
+  found = absorb(&s, found)
   if found == 0 { return nothing }
   if found == 1 { return s.gathered[0] else nothing }
   return list(&s, .either, found)
