@@ -290,6 +290,7 @@ export struct Lifetimes {
   no_share: u32 = empty   // and what is found elsewhere.
   shares: Lists.List(Share)
   kept: Lists.List(Kept)
+  viewed: Lists.List(u32)  // The structs of which [end_views] ended what the views show.
   put_time: u32? = none   // When that was looked up which is put somewhere now, or `none` where nothing new is put.
   is_raw: bool = false    /// Whether the module answers for its numbers itself.
   /// What the function says to its callers. One that says nothing any more has the verb 0.
@@ -2227,6 +2228,7 @@ positional fn conclude(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Sha
   }
   took = both(&l, took, say_sides(&l, &types, &facts))
   say_kept(&l, &types)
+  say_viewed(&l, &types)
   let early = say_later(&l, &types, &facts)
   taken(&l, &types, &facts, both(&l, took, early), early)
   mark_behind_runs(&l)
@@ -5398,34 +5400,73 @@ positional fn is_around(l: &Lifetimes, a: u32, b: u32) -> bool {
   return one.base == other.base and Abodes.along(one.path, other.path) == .sure
 }
 
-// Ends what each view in the struct of [type] at [path] in the memory [base] shows, by the step [by].
-positional fn end_views(
+// The memory that the views in the struct of [type] at [path] in the memory [base] show in [s]. With [is_unsure] not what
+// such a member showed at the call.
+positional fn shown_in(
   l: &Lifetimes,
   types: &Types.Table,
+  s: &State,
   base: u32,
   path: u128,
   type: u32,
   left: u32,
-  by: u32,
-) depth 5 bound greatest(u32) {
-  if left == 0 or types.row(type).is.form != .record { return }
+  is_unsure: bool,
+) -> u32 depth 5 bound greatest(u32) {
+  if left == 0 or types.row(type).is.form != .record { return empty }
+  var made = empty
   let parts = types.parts(types.row(type).is.parts)
   for nth in 0..u32(length(parts)) {
     let its = parts[nth].type
     if Givers.is_source(&types, its) { continue }
     let way = Abodes.joined(path, Abodes.pushed(0, min(nth + 1, Abodes.last_member)))
     if types.row(its).is.form == .record {
-      end_views(&l, &types, base, way, its, left - 1, by)
+      made = both(&l, made, shown_in(&l, &types, &s, base, way, its, left - 1, is_unsure))
       continue
     }
     if types.row(its).traits & .holds_view == .none { continue }
-    let shown = lies_in(&l, &types, &l.now, within(&l, base, way), true)
+    let member_at = within(&l, base, way)
+    let was = found_at(&l, &types, member_at)
+    let shown = lies_in(&l, &types, &s, member_at, true)
     for n in 0..size(&l, shown) {
       let k = member(&l, shown, n)
       let one = base_of(&l, k)
-      if k == outer or one.is_sum { continue }
-      if one.kind == .room or one.kind == .found or one.kind == .place { finish(&l, SetPools.one(k), by) }
+      if k == outer or one.is_sum or (is_unsure and k == was) { continue }
+      if one.kind == .room or one.kind == .found or one.kind == .place { made = SetPools.with(&l.sets, made, k) }
     }
+  }
+  return made
+}
+
+// What [shown_in] finds in [s] for the place [k], where that is a struct with a source of its own.
+positional fn views_at(l: &Lifetimes, types: &Types.Table, s: &State, k: u32, is_unsure: bool) -> u32 {
+  if k == outer { return empty }
+  let place = abode(&l, k)
+  let type = Abodes.type_at(&types, base_of(&l, k).type, place.path)
+  if type == 0 or not Givers.has_source(&types, type) or Givers.is_source(&types, type) { return empty }
+  return shown_in(&l, &types, &s, place.base, place.path, type, most_nested, is_unsure)
+}
+
+// Ends what each view in the structs at the places [of] shows, by the step [by]. Whatever may have been ended has ended
+// for a read behind it, so of one of several structs, or of one in a row by a number that is not known, what the function
+// put into a view of each is over. What such a member showed at the call is left: the struct may be one of the others.
+positional fn end_views(l: &Lifetimes, types: &Types.Table, of: u32, by: u32) {
+  let is_unsure = not is_single(of) or not is_one(&l, first_of(&l, of))
+  for n in 0..size(&l, of) {
+    let k = member(&l, of, n)
+    let shown = views_at(&l, &types, &l.now, k, is_unsure)
+    finish(&l, shown, by)
+    if k != outer and not any(for had in l.viewed.used() { had == k }) { l.room.push(&l.viewed, k) }
+  }
+}
+
+// Only the function that gives memory back says so, and its callers, and theirs, learn it. So a function that called one
+// which ended the views of a struct that a caller showed says that it ends that struct, if a view there still shows what
+// was ended where it returns.
+positional fn say_viewed(l: &Lifetimes, types: &Types.Table) {
+  for k in l.viewed.used() {
+    let shown = views_at(&l, &types, &l.leaving, k, false)
+    if SetPools.common(&l.sets, bases_of(&l, shown), l.leaving.dead) == empty { continue }
+    if let place = entry_of(&l, k) { say(&l, .ends, place, Summaries.Entry()) }
   }
 }
 
@@ -5459,15 +5500,8 @@ positional fn ends(
   let taken = if own == empty then empty else give_back(&l, &types, &facts, own, at, mark, 0, false)
   l.now.ended = SetPools.without(&l.sets, l.now.ended, SetPools.without(&l.sets, own, ended_before))
   // `ends of` ends what the views in `of` show, also beside a source of its own, which [give_back] ends. What has no
-  // source gives that back with [spend]. It is said of one struct that is known alone, and of no caller of this function.
-  if mark == nowhere and since == 0 and what.rest & Summaries.shown == 0 and is_single(all_of) {
-    let k = first_of(&l, all_of)
-    let place = abode(&l, k)
-    let type = Abodes.type_at(&types, base_of(&l, k).type, place.path)
-    if is_one(&l, k) and type != 0 and Givers.has_source(&types, type) and not Givers.is_source(&types, type) {
-      end_views(&l, &types, place.base, place.path, type, most_nested, at)
-    }
-  }
+  // source gives that back with [spend].
+  if mark == nowhere and since == 0 and what.rest & Summaries.shown == 0 { end_views(&l, &types, all_of, at) }
   if of == empty { return taken }
   // Of a mark that the function was handed only its callers know what lay there before.
   var gone = give_back(&l, &types, &facts, of, at, mark, 0, mark == nowhere and since == 0)

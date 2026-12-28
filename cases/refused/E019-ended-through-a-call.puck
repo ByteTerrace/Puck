@@ -1,0 +1,30 @@
+// The views of a struct end also for who calls a function that only calls the one which says `ends`, and where a call is
+// handed one of several structs.
+module EndedThroughACall
+import Arenas
+
+struct Desk { a: Arenas.Arena text: [u8] }
+
+positional fn first(d: &Desk) -> u8 { return d.text[0] else 0 }
+positional fn give(d: &Desk) ends d { }
+positional fn wraps(d: &Desk) { give(&d) }
+
+export positional fn behind_a_wrapper(d: &Desk, text: [u8]) -> u8 {
+  d.text = text
+  wraps(&d)
+  return first(&d)  // says E019
+}
+
+export positional fn one_of_two(x: &Desk, y: &Desk, p: bool, text: [u8]) -> u8 {
+  x.text = text
+  let one = if p then &x else &y
+  give(&one)
+  return first(&x)  // says E019
+}
+
+export positional fn one_of_a_row(all: &[Desk], i: u32, text: [u8]) -> u8 {
+  let d = &all[i] else { return 0 }
+  d.text = text
+  give(&d)
+  return first(&d)  // says E019
+}
