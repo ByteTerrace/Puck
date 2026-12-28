@@ -14,5 +14,5 @@ seed 7
 2100 press 1 north
 2104 release 1 north
 2150 stick 1 left 0 0
-2200 holds millipede 7895a3e5a743acf1304e2d490173af47
+2200 holds millipede d6b8bfab5796ec4e67ae2d33623a9a46
 2200 end

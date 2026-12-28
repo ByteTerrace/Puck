@@ -7,8 +7,8 @@ export const hint_count: u32 = 6
 export const hints: [[u8; hint_letters]; hint_count] = [
   "                                ",
   "          WASD  drive           ",
-  "   SPACE / A  strum the train   ",
+  "  SPACE / A  strum: who is next ",
   "   Q / X  let the last car go   ",
-  "      S  play it backwards      ",
+  "   S  back up: the tune turns   ",
   "   E / Y  look from elsewhere   ",
 ]

@@ -1,6 +1,7 @@
 /// What is on the moon beside the train: sleepers who wait for a phrase, drifters who wait for a bed, and where all of
 /// them and the lost cars are at the beginning.
 module Land
+import Canons
 import Cars
 import Convoy
 import Dunes
@@ -69,6 +70,11 @@ export struct Land {
   rings: Cars.Kind? = none                       /// and what sounds if it did in this tick.
   answers: Cars.Kind? = none                     /// What a sleeper sings in this tick as it leaps,
   lands: u32? = none                             /// and which one comes down.
+  song: Canons.Score(Convoy.longest)             /// What the train played at its last strum.
+  soloist: u32 in 0..sleepers_most = 0           /// Who sings that,
+  sings: u32 = 0                                 /// so many notes of it until now,
+  sings_in: u32 = 0                              /// and in so many ticks the next one.
+  sung: Canons.Note? = none                      /// What it sings in this tick.
   // Once all sleepers are awake.
   since_all: u32 = 0                             /// So many ticks ago the last one woke.
   dark: fixed64 in 0..=1 = 0                     /// How much of the day gives way to the aurora,
@@ -169,8 +175,23 @@ const marches: [fixed64x2; sleepers_most] = [
   (70, 34), (20, 48), (-35, 46), (-88, 52), (155, 16), (100, 78), (-60, 118), (30, 124)
 ]
 
-/// The train strums, and those who are awake answer after its last car, one behind the other.
+/// Ticks from one note of a song to the next.
+export const song_step: u32 = 9
+
+/// The train strums, and those who are awake answer after its last car, one behind the other. Then one of them, the
+/// next each time, sings what the train played in the manner that it has.
 export positional fn conduct(land: &Land, train: &Convoy.Train) {
+  land.song = Canons.Score()
+  for i in 0..train.count { let _ = Canons.write(&land.song, u32(train.cars[train.order[i]].kind)) }
+  for k in 1..=sleepers_most {
+    let next = (land.soloist + k) % sleepers_most
+    if land.sleepers[next].is_awake and land.sleepers[next].since >= stands_after {
+      land.soloist = next
+      land.sings = 0
+      land.sings_in = (train.count + land.awake * 2 + 2) * Convoy.strum_step
+      break
+    }
+  }
   for i in 0..sleepers_most {
     let one = &land.sleepers[i]
     if not one.is_awake or one.since < stands_after { continue }
@@ -178,6 +199,16 @@ export positional fn conduct(land: &Land, train: &Convoy.Train) {
         and land.sleepers[k].since > one.since)
     one.answers_in = 1 + (train.count + place * 2) * Convoy.strum_step
   }
+}
+
+// One tick of the song of the one who sings.
+positional fn sing(land: &Land, chord: u32 in 0..Canons.steps) {
+  land.sung = none
+  if land.sings >= land.song.count { return }
+  if land.sings_in > 0 { land.sings_in -= 1 return }
+  land.sings_in = song_step - 1
+  land.sung = Canons.sung(&land.song, Canons.manners[land.soloist], land.sings % Canons.longest, chord)
+  land.sings = land.sings + 1
 }
 
 // One tick of the answers.
@@ -200,8 +231,9 @@ positional fn answer(land: &Land) {
 }
 
 /// Whoever is awake comes along on the far side of the train. To get there it steps over the cars.
-export positional fn walk(land: &Land, train: &Convoy.Train, is_seen_from_right: bool) {
+export positional fn walk(land: &Land, train: &Convoy.Train, is_seen_from_right: bool, chord: u32 in 0..Canons.steps) {
   answer(&land)
+  sing(&land, chord)
   for i in 0..sleepers_most {
     let one = &land.sleepers[i]
     if not one.is_awake { continue }

@@ -301,6 +301,15 @@ tick {
       pan = 6,
     )
   }
+  if let note = game.land.sung {
+    // A sleeper sings: two hollow tones under what the car has, long enough to run into the next one.
+    let four = tunes[note.kind]
+    let own_pitch: u32 = match note.step { 0 { four.x } 1 { four.y } 2 { four.z } else { four.w } }
+    var pitch: u32 in 1..=4000 = clamp(own_pitch, 1, 4000)
+    for _ in 0..4 { if pitch > 420 { pitch = max(pitch / 2, 1) } }
+    strike(own = &state, pitch = pitch, level = 2600, dies = 520, second = 2600, times = 3, bend = 0, pan = 8)
+    strike(own = &state, pitch = pitch * 2, level = 900, dies = 300, second = 0, times = 2, bend = 6, pan = 8)
+  }
   if let kind = game.land.rings {
     // A reed: a soft bell, high above.
     let four = tunes[u32(kind)]

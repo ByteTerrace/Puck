@@ -17,6 +17,7 @@ module Millipede
 import Camera
 import Cars
 import Convoy
+import Dunes
 import Flat
 import Gamepads
 import Land
@@ -46,7 +47,29 @@ export const events_most: u32 = 16
 export enum Hint: u32 { nothing = 0 drive = 1 strum = 2 part = 3 back = 4 view = 5 }
 const hints: u32 = 6
 
+/// Where a lantern is on its way.
+export enum Flight {
+  rises                                          /// It comes up out of the train,
+  leads                                          /// flies ahead of it to a sleeper and stays above that,
+  joins                                          /// or goes up into the sky, as the sleeper is awake.
+}
+/// A small light with the emblem of a car. All that fly together are the phrase of a sleeper, and show the way to it.
+export struct Lantern {
+  off: fixed64x2 = (0, 0)                        /// Where it is, from the head of the train,
+  high: fixed64 = 0                              /// and its height.
+  kind: Cars.Kind = .head
+  place: u32 in 0..Land.phrase_most = 0          /// The note of the phrase that it is.
+  goal: u32 in 0..Land.sleepers_most = 0         /// Whose phrase that is.
+  does: Flight = .rises
+  age: u32 = 0
+}
+/// Two phrases, as one can come while the last one still goes up.
+export const lanterns_most: u32 = 2 * Land.phrase_most
+
 export state {
+  lanterns: [Lantern; ..=lanterns_most]
+  is_led: bool = false                           /// Whether any are there.
+  hatches_in: u32 = 0                            /// In so many ticks new ones come, or never if it is 0.
   ticks: u32 = 0
   train: Convoy.Train
   land: Land.Land
@@ -162,7 +185,7 @@ positional fn is_apt(own: &State, hint: Hint) -> bool {
   }
 }
 
-const one_hint: u32 = 14 * rate
+const one_hint: u32 = 7 * rate
 // One hint at a time. If nobody follows it, the next one has its turn after a while.
 fn advise(own: &State) {
   sat(own.hinted += 1)
@@ -207,6 +230,7 @@ tick {
     if Convoy.strum(&train) {
       say(own = &state, what = .strummed, kind = .head)
       Land.conduct(&land, &train)
+      hatches_in = 20
     }
     if is_somebody { knows[u32(Hint.strum)] = true }
   }
@@ -289,7 +313,17 @@ tick {
   if is_somebody { by_hand = by_hand + went }
   if Land.board(&land, &train, ticks) { say(own = &state, what = .boarded, kind = .bunks) }
   Land.come_round(&land, &train, ticks)
-  Land.walk(&land, &train, camera.side < 0)
+  Land.walk(&land, &train, camera.side < 0, tune.notes / 16 % 4)
+  // The car whose note a sleeper sings lights up, and the sand shakes under the singer.
+  if let note = land.sung {
+    let c = train.order[min(
+      first_position(for c in train.order[0..train.count] where u32(train.cars[c].kind) == note.kind) else 0,
+      Convoy.longest - 1,
+    )]
+    train.cars[c].lit = 1
+    Waves.strike(&waves, land.sleepers[land.soloist].at, 1.4)
+  }
+  lead(own = &state)
   // Where a sleeper comes down, its colour spreads.
   if let which = land.lands {
     let one = min(which, Land.sleepers_most - 1)
@@ -335,6 +369,64 @@ fn write_down(own: &State) {
   Trail.wake(&own.trail, u32(own.train.cars[own.tune.singer].kind), at, reach, own.ticks)
 }
 
+// What a lantern does with its life. It leads for as long as its sleeper sleeps, but not for ever: whoever wants to see
+// it again strums again.
+script shine(id: lanterns.Id, lantern: &Lantern) {
+  wait 1 seconds
+  lantern.does = .leads
+  until 90 seconds {
+    wait until land.sleepers[lantern.goal].is_awake or land.sought != lantern.goal
+  }
+  lantern.does = .joins
+  wait 2 seconds
+  lanterns.remove(id)
+}
+
+// Lets the phrase of the sleeper that is to wake next fly out of the train.
+fn hatch(own: &State) {
+  let which = own.land.sought else { return }
+  let goal = min(which, Land.sleepers_most - 1)
+  if any(for l in own.lanterns where l.goal == goal and l.does != .joins) { return }
+  let from = &own.train.cars[0]
+  let count = own.land.sleepers[goal].count
+  for k in 0..count {
+    let kind = Cars.Kind(own.land.sleepers[goal].wants[k])
+    let new = Lantern(high = from.high + 2, kind = kind, place = k, goal = goal)
+    let id = own.lanterns.add(new) else { return }
+    own.lanterns[id].shine()
+  }
+}
+
+// One tick of the lanterns. They fly side by side, as one reads them from the train.
+fn lead(own: &State) {
+  if own.hatches_in > 0 {
+    own.hatches_in -= 1
+    if own.hatches_in == 0 { hatch(own = &own) }
+  }
+  own.is_led = own.lanterns.count > 0
+  let head = own.train.cars[0].at
+  let high = own.train.cars[0].high
+  for (_, one) in &own.lanterns {
+    sat(one.age += 1)
+    let sleeper = &own.land.sleepers[one.goal]
+    let off = sleeper.at - head
+    let far = Flat.long(off)
+    let way = Flat.unit(off)
+    // Between the train and the sleeper, but never so far ahead that one loses sight of them.
+    let ahead: fixed64 = min(far, 60)
+    let beside: fixed64 = (fixed64(one.place) - fixed64(sleeper.count - 1) / 2) * 6.5
+    let spot = way * ahead + Flat.right(way) * beside
+    let sways: fixed64 = fixed64((own.ticks + one.place * 23) % 128) / 64 - 1
+    let up: fixed64 = match one.does {
+      rises { high + 9 }
+      leads { max(Dunes.hills(own.train.seed, head + spot) + 11, high + 5) }
+      joins { one.high + 40 }
+    }
+    one.off = one.off + (spot - one.off) * 0.06
+    one.high = one.high + (up + abs(sways) * 1.5 - one.high) * 0.06
+  }
+}
+
 // What comes of a note: the land hears it, and who sleeps there.
 fn sound_out(own: &State) {
   let c = own.tune.singer
@@ -345,6 +437,8 @@ fn sound_out(own: &State) {
     own.land.quiet = 0
     own.say(what = .woke, kind = Cars.Kind(own.land.sleepers[one].wants[0]))
     own.camera.shake = 1
+    // By then it is known whom to wake next.
+    own.hatches_in = 150
     for k in 0..own.land.sleepers[one].count {
       Trail.wake(
         &own.trail,

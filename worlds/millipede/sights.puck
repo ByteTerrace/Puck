@@ -423,7 +423,7 @@ pass sky: graphics(screen, depth, clear = (0, 0, 0, 1)) {
     // Over the nearest sleeper stand the stars of its phrase: the emblems of the cars that it wants from left to right, on
     // a line. Those that the train has already are full, and the others hollow.
     let near_one = latest(game.land.sought) else Land.sleepers_most
-    if way.z > 0.01 and way.z < 0.3 and near_one < Land.sleepers_most {
+    if way.z > 0.01 and way.z < 0.3 and near_one < Land.sleepers_most and not latest(game.is_led) {
       let g = min(near_one, Land.sleepers_most - 1)
       let off = shown(game.land.sleepers[g].at - game.camera.focus) - (bodies[0].x, bodies[0].y)
       let far = Shapes.long2(off)
@@ -1768,6 +1768,40 @@ pass pointer: graphics(screen, depth, blend = over) {
   draw 6, instances = dots
 }
 
+// The lanterns: the emblem of a car each, lit from within. One that the train has already is full, and the others are
+// hollow.
+pass lights: graphics(screen, depth, blend = over) {
+  vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, kind: u32, has: u32, glow: float32) {
+    let k = min(u32(n), Millipede.lanterns_most - 1)
+    if let one = shown(game.lanterns[k]) {
+      let v = Shapes.view_of(eye[0], eye[1], screen_size)
+      let q = Shapes.flat(u32(i))
+      let come = clamp(float32(one.age) / 40, 0, 1)
+      let size = 3.4 * come
+      let middle: float32x3 = (bodies[0].x + one.off.x, bodies[0].y + one.off.y, one.high)
+      let at = middle + (v.right.x * q.x * size, v.right.y * q.x * size, q.y * size)
+      // The train has the first ones of the phrase, if it is still the one that it looks for.
+      let has = latest(game.land.fit) > u32(one.place) or one.does == .joins
+      return (Cameras.project(v, at), q * 1.35, u32(one.kind), if has then 1u32 else 0, come)
+    }
+    (Shapes.none_at, (0, 0), 0, 0, 0)
+  }
+  fragment(p: float32x2, kind: u32, has: u32, glow: float32) -> color0 {
+    let d = emblem(kind, p)
+    let ink = Cars.colour(kind_of(float32(kind)))
+    if d < 0 {
+      let c = if has == 1 then ink * 1.35 + (0.12, 0.12, 0.12) else if d > -0.22 then ink * 1.2 else (0.05, 0.02, 0.12)
+      return (c, 1)
+    }
+    if d < 0.12 { return (Paints.ink, 1) }
+    // A halo in two flat bands, stronger by night.
+    let halo: float32 = if d < 0.24 then 0.4 else if d < 0.36 then 0.18 else 0
+    if halo == 0 { discard }
+    (ink * (halo * glow), halo * glow * (0.8 - eye[1].w * 0.5))
+  }
+  draw 6, instances = Millipede.lanterns_most
+}
+
 // A few words below the picture, for as long as somebody can use them.
 pass writing: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, p: float32x2, letter: u32) {
@@ -1779,16 +1813,20 @@ pass writing: graphics(screen, blend = over) {
     if letter == ' ' { return (Shapes.none_at, (0, 0), 0) }
     let q = Shapes.flat(u32(i))
     let wide = screen_size.x / max(screen_size.y, 1)
-    let high: float32 = 0.024
-    let x = (float32(k) - float32(Words.hint_letters - 1) * 0.5) * high * 1.55 + q.x * high * 0.62
-    ((x / wide, 0.86 + q.y * high, 0, 1), (q.x * 0.5 + 0.5, q.y * 0.5 + 0.5), letter)
+    let high: float32 = 0.03
+    let x = (float32(k) - float32(Words.hint_letters - 1) * 0.5) * high * 1.55 + q.x * high * 0.62 * 1.4
+    ((x / wide, 0.86 + q.y * high * 1.4, 0, 1), (q.x * 0.7 + 0.5, q.y * 0.7 + 0.5), letter)
   }
   fragment(p: float32x2, letter: u32) -> color0 {
-    if not DotLetters.is_lit(dots = DotLetters.dots(code = letter), at = p) { discard }
+    let form = DotLetters.dots(code = letter)
     let come = clamp(float32(latest(game.hinted)) / 30, 0, 1)
-    // Dark on the pale land of the day, and pale by night.
-    let paint = Cels.mix((0.17, 0.08, 0.3), (0.85, 0.82, 1), eye[1].w)
-    (paint * come, come)
+    if DotLetters.is_lit(dots = form, at = p) { return (come, 0.96 * come, 0.86 * come, come) }
+    // A line of ink around each letter, so that it can be read on whatever is behind it.
+    for k in 0..8 {
+      let way = around((1, 0, 0), float32(k) / 8)
+      if DotLetters.is_lit(dots = form, at = p + (way.x * 0.17, way.y * 0.12)) { return (Paints.ink * come, come) }
+    }
+    discard
   }
   draw 6, instances = Words.hint_letters
 }

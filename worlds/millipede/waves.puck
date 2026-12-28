@@ -40,18 +40,32 @@ const steepest: i32 = 32 * metre
 // So much is left of it after a tick.
 positional fn fades(x: i32 in -steepest..=steepest, of: i32 in 2..=512) -> i32 { return x * (of - 1) / of }
 
+// What the four neighbours of a square do to it.
+positional fn pull(
+  sheet: &Sheet(N),
+  y: u64 in 0..N,
+  x: u64 in 0..N,
+  west: u64 in 0..N,
+  east: u64 in 0..N,
+  north: u64 in 0..N,
+  south: u64 in 0..N,
+) where N in 8..=256 {
+  let sides = sheet.high[y][west] + sheet.high[y][east] + sheet.high[north][x] + sheet.high[south][x]
+  let by = (sides - sheet.high[y][x] * 4) / stiff
+  sheet.rises[y][x] = clamp(fades(sheet.rises[y][x] + by, 128))
+}
+
 /// One tick of the sheet, as a train at [middle] has it.
 export positional fn flow(sheet: &Sheet(N), middle: fixed64x2) where N in 8..=256 {
   sheet.middle = middle
   if sheet.is_calm { return }
   for y in 0..N {
-    let (north, south) = ((y + N - 1) % N, (y + 1) % N)
-    for x in 0..N {
-      let (west, east) = ((x + N - 1) % N, (x + 1) % N)
-      let sides = sheet.high[y][west] + sheet.high[y][east] + sheet.high[north][x] + sheet.high[south][x]
-      let pull = (sides - sheet.high[y][x] * 4) / stiff
-      sheet.rises[y][x] = clamp(fades(sheet.rises[y][x] + pull, 128))
-    }
+    let north = (y + N - 1) % N
+    let south = (y + 1) % N
+    // Only both ends of a row have a neighbour on its other side. The rest goes in lanes.
+    pull(&sheet, y, 0, N - 1, 1, north, south)
+    for x in 1..N - 1 { pull(&sheet, y, x, x - 1, x + 1, north, south) }
+    pull(&sheet, y, N - 1, N - 2, 0, north, south)
   }
   var most_of: i32 = 0
   for y in 0..N {
