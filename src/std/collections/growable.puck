@@ -10,7 +10,7 @@
 /// doubling copies fewer than two elements per append on average. An arena can extend its last allocation in place.
 /// Sources that usually grow large blocks in place can use smaller increments. If spare capacity is unavailable, lists
 /// and rings retry with just enough space. New indexes start with at least 16 slots and double for the next insertion
-/// when three quarters full.
+/// when three quarters full. To allocate ahead for a number of keys, use [reserve_map] or [reserve_set].
 ///
 /// Start empty or supply whole blocks allocated by the same source, as required by [Memory]. The current
 /// [Arenas.resize] implementation can also copy a stack array into an arena on growth, leaving the original storage

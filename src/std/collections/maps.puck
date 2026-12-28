@@ -259,28 +259,135 @@ export fn swap_remove(from: &Map(K, V), key: K) -> V? where K in any, V in any {
 }
 
 /// Removes matching entries and returns the number removed. Calls [predicate] once per entry in order and preserves the
-/// order of survivors. Leave the map unchanged inside the callback.
+/// order of survivors. Leave the map unchanged inside the callback. Where many are removed, the index is built anew.
 ///
 ///     let gone = prices.remove_where((it) { it.value == 0 })
 export fn remove_where(from: &Map(K, V), predicate: fn(it: Entry(K, V)) -> bool) -> u32 where K in any, V in any {
   let entries = from.entries.used()
   let index = &from.index
+  let lines = length(index.slots) / Indexes.slots_per_line
   var kept: u32 = 0
+  // The position of the first entry that goes.
+  var first = length(entries)
+  // Keeping the index up takes a lookup for each entry that goes or moves, so for all from [first] on. Building it anew
+  // passes over its lines and takes a lookup for each survivor, also those before [first]. That is less once more than
+  // `first + lines` entries have gone, and from there on the index is left alone.
+  var is_stale = false
   for i in 0..length(entries) {
     let entry = entries[i]
     if predicate(it = entry) {
-      let _ = index.remove(hash = (seed) { hash(entry.key, seed) }, same = (n) { n == i })
+      first = min(first, i)
+      is_stale = is_stale or i >= u64(kept) + first + lines
+      if not is_stale { let _ = index.remove(hash = (seed) { hash(entry.key, seed) }, same = (n) { n == i }) }
     } else {
       if kept < i {
         // Position `kept` is free because its previous occupant was removed or already moved forward.
-        let _ = index.renumber(hash = (seed) { hash(entry.key, seed) }, from = i, to = kept)
+        if not is_stale { let _ = index.renumber(hash = (seed) { hash(entry.key, seed) }, from = i, to = kept) }
         entries[kept] = entry
       }
       kept += 1
     }
   }
   from.entries.truncate(kept)
+  if is_stale {
+    index.clear()
+    // These keys had a slot each before, so none is refused. No two are alike, so none is compared.
+    for i in 0..kept {
+      let _ = index.find_or_insert(
+        hash = (seed) { hash_at(entries = entries, at = i, seed = seed) },
+        number = i,
+        same = (_) { false },
+      )
+    }
+  }
   return length(entries) - kept
+}
+
+// Remove any set of entries from a map whose slots fill several lines. Few removals keep the index up, many build it
+// anew, and both leave each survivor at its position.
+property(picked: u32x2, kind: u32 in 0..4, held: u32 in 0..=24, seed: u64) {
+  let map = stack(Map(u32, u32))
+  map.entries = Lists.List(memory = stack([Entry(u32, u32); 24]))
+  map.index.slots = stack([u64; 32])
+  map.index.seed = seed
+  for i in 0..held { map.put(key = i, value = i + 100) }
+  let one: u32 = 1 << (picked.x % 32)
+  let mask = match kind {
+    0 { picked.x }
+    1 { picked.x & picked.y }
+    2 { one }
+    else { ~one }
+  }
+  var at: u32 = 0
+  let removed = map.remove_where((_) {
+    let is_gone = (mask >> (at % 32)) & 1 != 0
+    wrap(at += 1)
+    is_gone
+  })
+  at == held and removed == count(for i in 0..held where (mask >> i) & 1 != 0)
+  map.count() + removed == held and map.index.count == map.count()
+  var left: u32 = 0
+  for i in 0..held {
+    if (mask >> i) & 1 == 0 {
+      map.place_of(i) == left and map.get(i) == i + 100
+      wrap(left += 1)
+    } else {
+      not map.contains(i)
+    }
+  }
+}
+
+// Whether each entry is found at its position with the value one past its key, and the index holds no more.
+fn is_whole(of: &Map(u32, u32)) -> bool {
+  let entries = of.used()
+  let is_found = all(for i in 0..length(entries) {
+    of.place_of(entries[i].key) == i and entries[i].value == wrap(entries[i].key + 1)
+  })
+  return is_found and of.index.count == of.count()
+}
+
+// Keys that all start at the last of 32 slots make one run that wraps past slot zero, through each way to remove.
+example {
+  let keys = stack([u32; 24])
+  var found: u32 = 0
+  for k in 0..4096u32 {
+    // The five highest bits of the hash choose among 32 slots.
+    if found < 24 and hash(k, 0) >> 59 == 31 {
+      keys[found] = k
+      found += 1
+    }
+  }
+  found == 24
+  let map = stack(Map(u32, u32))
+  map.entries = Lists.List(memory = stack([Entry(u32, u32); 24]))
+  map.index.slots = stack([u64; 32])
+  for k in keys { map.put(key = k, value = wrap(k + 1)) }
+  is_whole(of = &map)
+
+  map.remove(keys[0]) == wrap(keys[0] + 1)
+  is_whole(of = &map) and not map.contains(keys[0]) and map.place_of(keys[1]) == 0
+  map.swap_remove(keys[3]) == wrap(keys[3] + 1)
+  is_whole(of = &map) and not map.contains(keys[3]) and map.place_of(keys[23]) == 2 and map.count() == 22
+
+  // None goes, one goes from the middle, then every other one.
+  map.remove_where((_) { false }) == 0
+  is_whole(of = &map) and map.count() == 22
+  let middle = keys[12]
+  map.remove_where((it) { it.key == middle }) == 1
+  is_whole(of = &map) and not map.contains(middle) and map.count() == 21
+  var seen: u32 = 0
+  let halved = map.remove_where((_) {
+    let is_gone = seen % 2 == 0
+    wrap(seen += 1)
+    is_gone
+  })
+  halved == 11 and map.count() == 10
+  is_whole(of = &map) and not map.contains(keys[1]) and not map.contains(keys[23]) and map.place_of(keys[2]) == 0
+
+  map.remove_where((_) { true }) == 10
+  map.is_empty() and map.index.count == 0 and not map.contains(keys[2])
+  for k in keys { map.put(key = k, value = wrap(k + 1)) }
+  is_whole(of = &map) and map.count() == 24
 }
 
 /// Removes all entries, retaining capacity and seed.
