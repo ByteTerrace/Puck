@@ -141,6 +141,13 @@ positional fn onward(b: &Core.Body, at: u32, result: u32) -> Keeps {
       next = Core.behind(&b, step.to)
       continue
     }
+    // What a way out of a construct hands on is held open by a `scale` by as much as it is divided by
+    // (`Draft.held_open`), which is the number itself. One that changes the unit does something with it.
+    if step.op == .scale and step.number == step.other and held != nowhere and b.read(step, 0) == held {
+      held = step.value
+      wrap(next += 1)
+      continue
+    }
     if step.op == .check {
       if step.to != nowhere { return .handled }
       if Core.may_end(step) { return .used }
@@ -178,4 +185,10 @@ example {
   says(stack([call, cut, other]), stack([0u32, 1])) == .used
   says(stack([call, asked, back]), stack([0u32])) == .handled
   says(stack([call, Core.Step(op = .store), back]), stack([0u32])) == .used
+  // A number that a way out of an `if` or a `match` hands on is the call's own, and one in another unit is not.
+  let one = Spans.Span(at = 0, count = 1)
+  let same = Core.Step(op = .scale, operands = one, value = 1, count = 1, number = 3, other = 3)
+  let turned = Core.Step(op = .scale, operands = one, value = 1, count = 1, number = 3, other = 4)
+  says(stack([call, same, other]), stack([0u32, 1])) == .nothing
+  says(stack([call, turned, other]), stack([0u32, 1])) == .used
 }

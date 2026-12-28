@@ -701,6 +701,9 @@ positional fn puts(t: &Worker, one: Version, name: u32, region: u32, says: Limit
   }
   if f.role == .pass {
     if region == 0 {
+      // The bindings go by which parameters and results the function has, so those are said first.
+      made.params = Spans.between(at = made.params.at, end = t.o.m.params.count)
+      made.gives = Spans.between(at = made.gives.at, end = t.o.m.outcomes.count)
       Showing.binds(&t.w, &t.o, &made)
     } else if (t.w.stage.passes[f.of_pass] else Modules.Pass()).frame {
       made.push = t.w.stage.pushed.block
