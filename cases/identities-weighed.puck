@@ -1,0 +1,32 @@
+// Right sides that cost no more, or so little more that nobody can tell, are taken. A line with `==` is not weighed.
+module Weighed
+
+fn low(a: u32) -> u32 { return a & 7 }
+identity(a: u32) {
+  low(a = a) => a % 8
+  low(a = a) == a % 1000003 % 8 when a < 1000
+}
+
+// The same sum in another order is within a cycle.
+fn total(a: u32, b: u32, c: u32) -> u32 { return wrap(a + b + c) }
+identity(a: u32, b: u32, c: u32) { total(a = a, b = b, c = c) => wrap(c + b + a) }
+
+// Two lines that lead to each other say `==`, which nothing weighs.
+fn halved(a: u32) -> u32 { return a >> 1 }
+fn divided(a: u32) -> u32 { return a / 2 }
+identity(a: u32) {
+  halved(a = a) == divided(a = a)
+  divided(a = a) == halved(a = a)
+}
+
+// Loops that nobody knows the limit of can be on the left.
+fn worn(x: u8 in 0..8) -> u8 in 0..8 {
+  var made = x
+  var n: u32 = 61
+  for turn in 0..4u32 { n = wrap((n ^ made) ^ (made & 255)) }
+  for a in 0..n {
+    for b in 0..n { for c in 0..n { made = made ^ u8((a ^ b ^ c) & 1) ^ u8((c ^ a ^ b) & 1) } }
+  }
+  return made & 7
+}
+identity(x: u8 in 0..8) { worn(x = x) => x }
