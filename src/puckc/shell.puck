@@ -750,7 +750,7 @@ export positional fn tell_memory(m: &Shell, of: [u8]) {
   warn(m.room.joined(["memory of ", of, ", committed now and at most:\n"]))
   var now: u64 = 0
   var highest: u64 = 0
-  for k in 0..Purposes.count {
+  for k in 0..Purposes.numbers {
     let purpose = Purposes.Purpose(k) else { continue }
     let held = m.system.committed.now[k]
     let most = m.system.committed.highest[k]

@@ -21,7 +21,7 @@ export enum Purpose: u32 {
 }
 
 /// One more than the largest number of a [Purpose].
-export const count: u32 = 14
+export const numbers: u32 = 14
 
 /// What [purpose] is called in a message.
 export positional fn title(purpose: Purpose) -> [u8] {
