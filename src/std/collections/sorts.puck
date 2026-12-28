@@ -1673,8 +1673,7 @@ fn digit(key: u64, first: u64 in 0..bits(u64)) -> u64 in 0..buckets { return (ke
 //
 // Read four keys and compute all four destinations before storing. Some processors compare only part of an address
 // against pending stores. Matching page offsets can stall the next load until earlier store addresses resolve,
-// serializing a loop that computes one destination at a time. On an i7-1255U this affected roughly one in sixteen
-// page combinations and could triple the time.
+// serializing a loop that computes one destination at a time.
 fn scatter(
   from: Pairs(T, I),
   to: Pairs(T, I),
