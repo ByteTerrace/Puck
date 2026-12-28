@@ -1,0 +1,95 @@
+/// What an earlier run of a block took ends in the next one, and what that takes in its place is other memory. What was
+/// there before the first run stays where none ran.
+module BlocksThatRunAgain
+import Arenas
+
+struct Desk { taken: [u32] n: u32 }
+
+fn times(n: u32, do: fn()) { for _ in 0..n { do() } }
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = room([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn renew(d: &Desk, a: &Arenas.Arena, n: u32) {
+  a.reset(0)
+  d.taken = some(a = &a, n = n)
+}
+
+// The sum is read before the memory of the run before ends.
+fn from_the_run_before(a: &Arenas.Arena, n: u32) -> u32 {
+  var sum: u32 = 0
+  var was: [u32] = []
+  times(n = n, do = () {
+    sum = wrap(sum * 10 + (was[0] else 0))
+    a.reset(0)
+    was = some(a = &a, n = sat(sum + 1))
+  })
+  return sum
+}
+// Each run ends what lay there and puts its own there, and where none ran the first one is there.
+fn what_is_left(a: &Arenas.Arena, n: u32) -> u32 {
+  var words = some(a = &a, n = 5)
+  times(n = n, do = () {
+    a.reset(0)
+    words = some(a = &a, n = 6)
+  })
+  return words[0] else 0
+}
+fn none_ran(a: &Arenas.Arena, n: u32) -> u32 {
+  var words = some(a = &a, n = 5)
+  times(n = n, do = () { words = [] a.reset(0) })
+  return words[0] else 0
+}
+// Of all that the inner runs took only the last is there in the next turn around them, and that is whole.
+fn in_turns(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
+  var sum: u32 = 0
+  for k in 0..n {
+    sum = wrap(sum * 10 + (d.taken[0] else 0))
+    times(n = 3, do = () { renew(d = &d, a = &a, n = k) })
+  }
+  return sum
+}
+fn by_the_room_itself(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
+  var sum: u32 = 0
+  for _ in 0..n {
+    sum = wrap(sum * 10 + length(d.taken))
+    times(n = 3, do = () {
+      a.reset(0)
+      d.taken = room([u32; 2], &a.source) else []
+    })
+    sum = sum ^ (d.taken[0] else 0)
+  }
+  return sum
+}
+fn in_inner_turns(a: &Arenas.Arena, d: &Desk, n: u32) -> u32 {
+  var sum: u32 = 0
+  for k in 0..n {
+    sum = wrap(sum * 10 + (d.taken[0] else 0))
+    for _ in 0..3 {
+      a.reset(0)
+      let own = room([u32; 2], &a.source) else { return 0 }
+      own[0] = k
+      d.taken = own
+    }
+  }
+  return sum
+}
+
+example {
+  let memory = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let d = stack(Desk)
+  from_the_run_before(a = &a, n = 3) == 12
+  what_is_left(a = &a, n = 0) == 5
+  what_is_left(a = &a, n = 2) == 6
+  a.reset(0)
+  none_ran(a = &a, n = 0) == 5
+  none_ran(a = &a, n = 2) == 0
+  in_turns(a = &a, d = &d, n = 4) == 12
+  d.taken = []
+  in_inner_turns(a = &a, d = &d, n = 4) == 12
+  d.taken = []
+  by_the_room_itself(a = &a, d = &d, n = 3) == 22
+}

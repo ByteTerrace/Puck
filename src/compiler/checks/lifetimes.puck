@@ -73,6 +73,18 @@ const most_walks: u32 = 24
 // In place of a value: there is more than one.
 const several: u32 = nowhere - 1
 
+// In [State.ran_by]: no block ran since the function began.
+const never: u32 = SetPools.one(SetPools.most)
+
+// In place of that: a block that a callee will run.
+const by_callee: u32 = SetPools.one(SetPools.most - 1)
+
+// In [Lifetimes.times]: the value leads to nothing that a caller showed, so it does not matter when it was looked up,
+const any_time: u32 = nowhere
+
+// or each way that comes there looked it up behind the last block of that way.
+const just_now: u32 = nowhere - 1
+
 /// The memory [own] of this function that stands for the one with [number] of the callee of the call with that
 /// [serial], what it was taken from and what that has its memory from ([Abodes.Abode.lies]), both sets of places.
 export struct Site { serial: u32 = 0 own: u32 = 0 number: u64 = 0 source: u32 = 0 lies: u32 = 0 is_over: bool = false }
@@ -143,9 +155,9 @@ export struct State {
   ended: u32 = 0         /// all of which something was given back,
   keeps: u32 = 0         /// the sources known to keep moved blocks on this way,
   ran: bool = false      /// or a block was run.
-  /// Which steps can have run a block last, or none where nobody follows that: a loop stands for those in its turns
-  /// before, so that a step runs only once behind each way that names it.
-  ran_by: u32 = 0
+  /// Which steps can have run a block last, with [never] where none may have, or no step where nobody follows that. A
+  /// loop stands for those in its turns before, so that a step runs only once behind each way that names it.
+  ran_by: u32 = never
   passed: u32 = 0        /// what was over where a way handed it on as the value of a construct.
   pick: u32 = nowhere    /// The reference to one of several that was written through last ([Lifetimes.before]).
   is_reached: bool = false
@@ -167,9 +179,9 @@ export struct Lifetimes {
   reach: &[u32] = []      /// Of each value what it can lead to, a set of places,
   own: &[bool] = []       /// and whether that is known of an atom by itself.
   through: &[u32] = []    /// Into which references it leads.
-  /// Of each value that was read since a block ran, all that it leads to with it, the [State.ran_by] of then: it is as
-  /// new as long as that is the same. 0 where that is not known.
-  anew: &[u32] = []
+  /// Of each value the [State.ran_by] at which it was looked up, with each view on the way there: nothing has changed
+  /// what a caller has there as long as that is the same. 0 where that is not known.
+  times: &[u32] = []
   /// Of each struct that was read as a whole one more than where [pieces] has what each of its atoms leads to, or 0
   /// where [reach] says that for all of them.
   spread: &[u32] = []
@@ -214,8 +226,10 @@ export struct Lifetimes {
   given: u32 = 0          /// What the blocks of the call at hand give,
   answer: u32 = nowhere   /// and the value that it is, if there is only one.
   news: u32 = empty       // What was looked up behind a block and read ([doubt_news]).
-  watches: bool = false   // Whether somebody asks that what is looked up is what lies there now for a caller,
-  is_held: bool = false   // and whether it is not: a value from before says it, or something that was put there here.
+  watches: bool = false   // Whether somebody asks at what time that is looked up which [meant] or [loaded] find,
+  time: u32 = any_time    // and what is known of that so far.
+  also: u32 = empty       // What [meant] finds in place of a view beside what lies there now,
+  first_view: u32 = empty  // and what it found there.
   is_raw: bool = false    /// Whether the module answers for its numbers itself.
   /// What the function says to its callers. One that says nothing any more has the verb 0.
   said: Lists.List(Summaries.Said)
@@ -442,9 +456,11 @@ positional fn lies_in(l: &Lifetimes, types: &Types.Table, s: &State, k: u32, is_
       l.desk.truncate(from)
     }
   }
-  if l.watches and has_found(&l, made) { l.is_held = true }
+  // When something was looked up that this function put there nobody knows.
+  if l.watches and has_found(&l, made) { l.time = empty }
   if is_new { return made }
   let was = found_at(&l, &types, k)
+  if l.watches and was != nowhere { l.time = one_time(l.time, l.now.ran_by) }
   return if was == nowhere then made else SetPools.with(&l.sets, made, was)
 }
 
@@ -969,7 +985,7 @@ positional fn forget(l: &Lifetimes, first: u32, count: u32) {
     l.reach[at] = 0 else { return }
     l.spread[at] = 0 else { return }
     l.through[at] = 0 else { return }
-    l.anew[at] = empty else { return }
+    l.times[at] = empty else { return }
     at = value_of(&l, at).first
     while at != nowhere bound greatest(u32) {
       l.reach[at] = 0 else { return }
@@ -1432,7 +1448,7 @@ positional fn use_of(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shape
     if base.kind == .local and base.turn != 0 { fault(&l, Fault(why = .again, at = at, value = v)) }
   }
   // What is returned is read by whoever gets it.
-  if how != .given { note_read(&l, what, l.now.ran and is_anew(&l, &types, v)) }
+  if how != .given { note_read(&l, what, since(&l, time_of(&l, &types, v))) }
 }
 
 // Whether something was given back that the memory of the place [k] can have to do with, as a caller may see it: two
@@ -1458,9 +1474,9 @@ positional fn is_plain_end(l: &Lifetimes, c: u32) -> bool {
 }
 
 // Notes for the callers that what [what] leads to is read, of which they may have ended some. What of it is read makes
-// no difference: memory is over as a whole. With [is_new] all of it was looked up since the last block ran, and by a way
-// that a caller can go too.
-positional fn note_read(l: &Lifetimes, what: u32, is_new: bool) {
+// no difference: memory is over as a whole. [since] says when it was looked up, for where a block was run
+// ([Summaries.Verb.after]).
+positional fn note_read(l: &Lifetimes, what: u32, since: u64) {
   for n in 0..size(&l, what) {
     let k = member(&l, what, n)
     let base = base_of(&l, k)
@@ -1470,27 +1486,27 @@ positional fn note_read(l: &Lifetimes, what: u32, is_new: bool) {
     if base.nth & Abodes.still != 0 { continue }
     if is_behind_end(&l, k) { say(&l, .late, of, Summaries.Entry()) }
     if not l.now.ran { continue }
-    if not is_new or base.kind != .found {
-      say(&l, .after, of, Summaries.Entry())
-      continue
-    }
-    say(&l, .anew, of, Summaries.Entry())
-    l.news = SetPools.with(&l.sets, l.news, abode(&l, k).base)
+    // Whoever has the place of a parameter itself has that for as long as the function runs.
+    let own = if base.kind == .found then since else Summaries.at_call
+    say(&l, .after, of, Summaries.Entry(rest = own))
+    if own == Summaries.at_run { l.news = SetPools.with(&l.sets, l.news, abode(&l, k).base) }
   }
 }
 
-// Says of what was looked up behind a block, where this function writes the place itself too, only that it is read behind
-// one. For a caller the function has written all when the first block runs, so it would not find there what the block left
-// if that was taken away behind it.
+// Says of what was looked up behind the last block, where this function writes the place itself too, that it can be what
+// lay there at the call as well. For a caller the function has written all when the first block runs, so what the block
+// left of that is not found there.
 positional fn doubt_news(l: &Lifetimes, types: &Types.Table) {
   for n in 0..size(&l, l.news) {
     let k = member(&l, l.news, n)
     let root = abode(&l, k).root
     let of = entry_of(&l, k) else { continue }
     if not is_written_here(&l, &types, root) { continue }
-    let had = Summaries.Said(what = Summaries.as_said(of, .anew))
+    let had = Summaries.Said(what = Summaries.as_said(of, .after), by = Summaries.Entry(rest = Summaries.at_run))
     let said = l.said.used()
-    for nth in 0..length(said) { if said[nth] == had { said[nth].what = Summaries.as_said(of, .after) } }
+    for nth in 0..length(said) {
+      if said[nth] == had { said[nth].by.rest = Summaries.at_call | Summaries.at_run }
+    }
   }
 }
 
@@ -1521,33 +1537,40 @@ positional fn is_written_here(l: &Lifetimes, types: &Types.Table, k: u32) -> boo
   return false
 }
 
-// Whether the value [v] leads to no memory that a caller showed but for what it was given since the last block ran.
-// Whoever has the place of a parameter itself has that for as long as the function runs.
-positional fn is_anew(l: &Lifetimes, types: &Types.Table, v: u32) -> bool depth 64 bound greatest(u32) {
-  if v == nowhere or not has_found(&l, leads(&l, &types, v)) { return true }
+// The one time of two that both are, or 0.
+positional fn one_time(a: u32, b: u32) -> u32 {
+  return if a == any_time or a == b then b else if b == any_time then a else empty
+}
+
+// When the value [v] was looked up ([Lifetimes.times]).
+positional fn time_of(l: &Lifetimes, types: &Types.Table, v: u32) -> u32 depth 64 bound greatest(u32) {
+  if v == nowhere or not has_found(&l, leads(&l, &types, v)) { return any_time }
   let whole = whole_of(&l, v)
   let step = l.body.maker(whole)
   if step.op == .make and step.count <= 1 {
-    for k in 0..step.operands.count { if not is_anew(&l, &types, l.body.read(step, k)) { return false } }
-    return true
+    var made = any_time
+    for k in 0..step.operands.count { made = one_time(made, time_of(&l, &types, l.body.read(step, k))) }
+    return made
   }
-  return l.now.ran_by != empty and l.anew[whole] == l.now.ran_by else false
+  let own = l.times[whole] else empty
+  return if own == any_time then empty else own
 }
 
-// Notes of the value [v], which a step gives now, whether it is as new as that.
-positional fn mark_anew(l: &Lifetimes, v: u32, is_new: bool) {
-  if l.now.ran { l.anew[v] = if is_new then l.now.ran_by else empty else { return } }
+// What a caller hears of what was looked up at [time] and is read now.
+positional fn since(l: &Lifetimes, time: u32) -> u64 {
+  if time == any_time or time == never { return Summaries.at_call }
+  return if time != empty and time == l.now.ran_by then Summaries.at_run else Summaries.at_any
 }
 
-// Begins to look whether what is looked up is what lies there now for a caller. [looked] ends that and says it.
-positional fn look(l: &Lifetimes) {
+// Begins to look when that is looked up which is found from here on: by a value of [time]. [looked] ends that and says it.
+positional fn look(l: &Lifetimes, time: u32) {
   l.watches = true
-  l.is_held = false
+  l.time = time
 }
 
-positional fn looked(l: &Lifetimes) -> bool {
+positional fn looked(l: &Lifetimes) -> u32 {
   l.watches = false
-  return not l.is_held
+  return l.time
 }
 
 // What the value [v] leads to, but for the bare addresses in it: who writes one down answers for what is read there.
@@ -1840,7 +1863,6 @@ positional fn halve(l: &Lifetimes) {
         or verb == u32(Summaries.Verb.moves)
         or verb == u32(Summaries.Verb.late)
         or verb == u32(Summaries.Verb.after)
-        or verb == u32(Summaries.Verb.anew)
     if is_ended or (is_put and Summaries.is_empty(one)) {
       one = Summaries.Said()
     } else if is_put {
@@ -2699,7 +2721,7 @@ positional fn meant(
   let nth = Summaries.param(of)
   let v = argument(&l, &types, &m, f, step, nth)
   if v == nowhere { return empty }
-  if l.watches and not is_anew(&l, &types, v) { l.is_held = true }
+  if l.watches { l.time = one_time(l.time, time_of(&l, &types, v)) }
   let param = m.params.get(sat(i64(f.params.at) + nth)) else Modules.Param()
   let form = types.row(param.type).is.form
   let way = numbered(&l, &types, &m, f, step, of.outer)
@@ -2713,6 +2735,10 @@ positional fn meant(
     made = behind(&l, made, way, form != .view)
     if not is_shown { return made }
     made = contents(&l, &types, if is_last then behind(&l, made, more, true) else made)
+    if is_deep {
+      made = both(&l, made, l.also)
+      l.first_view = made
+    }
   } else {
     // What is handed over as it is has no place: only what it shows is meant.
     if not is_shown { return empty }
@@ -3047,8 +3073,8 @@ positional fn puts(
 ) {
   let count = u32(min(length(all), greatest(u32)))
   let what = frame(&l, count)
-  // Whether what the function gives is what lies there now, and it ran no block that could change that behind it.
-  var is_new = step.region == 0 and not hands_on_a_block(&l, &types, &m, step, f)
+  // When what the function gives was looked up, which nobody knows if it ran a block.
+  var time = if step.region == 0 and not hands_on_a_block(&l, &types, &m, step, f) then any_time else empty
   let begins = stack(State)
   begins = l.now
   // What is put is what lay there before the call; so all of that is found first. The way behind a value of an open
@@ -3056,9 +3082,10 @@ positional fn puts(
   for k in 0..count {
     let one = Summaries.said(all[k])
     if not is_put(one, which, side) or Summaries.is_empty(one) or is_answered(&l, all, one, which, side) { continue }
-    look(&l)
+    look(&l, any_time)
     let its = still_there(&l, &types, &lies, all, one, ended, meant(&l, &types, &m, f, at, step, one.by, 0))
-    if not looked(&l) and one.what.rest & Summaries.result != 0 { is_new = false }
+    let its_time = looked(&l)
+    if one.what.rest & Summaries.result != 0 { time = one_time(time, its_time) }
     if one.by.rest & Summaries.outside == 0 and not Summaries.is_kept(one) { see(&l, its) }
     note(&l, what + k, its)
   }
@@ -3098,7 +3125,7 @@ positional fn puts(
       push_members(&l, its)
     }
     flow(&l, step.value, gathered(&l, from), empty)
-    look(&l)
+    look(&l, time)
     var atom = value_of(&l, step.value).first
     while atom != nowhere bound greatest(u32) {
       let own = value_of(&l, atom)
@@ -3120,8 +3147,9 @@ positional fn puts(
       }
       atom = own.next
     }
-    let is_all = looked(&l)
-    mark_anew(&l, step.value, is_new and is_all)
+    // What it gives for either result is one value.
+    let had = l.times[step.value] else any_time
+    l.times[step.value] = one_time(had, looked(&l)) else { return }
   }
   l.desk.truncate(what)
 }
@@ -3292,7 +3320,7 @@ positional fn put_group(
 }
 
 // Does what the ends of the call [step] at [at] do, in the order of the sentences [all], whose places stand on the desk
-// from [places] on, and judges what is read behind them. With [which] it does only those that hold for that result,
+// from [places] on and when they were looked up from [times] on, and judges what is read behind them. With [which] it does only those that hold for that result,
 // and judges nothing. [before] is what was over before the call, and [is_onward] says that a block of the caller is
 // handed on.
 positional fn end_all(
@@ -3304,6 +3332,7 @@ positional fn end_all(
   f: Modules.Function,
   all: [Modules.Kept],
   places: u32,
+  times: u32,
   ended: Ended,
   before: u32,
   which: u64,
@@ -3322,7 +3351,7 @@ positional fn end_all(
         fault(&l, Fault(why = .inside, at = at, by = at, callee = step.number, param = Summaries.param(one.what)))
       }
       // Whether what ended is what is read here only a caller may know.
-      note_read(&l, there, false)
+      note_read(&l, there, since(&l, noted(&l, times + k)))
     } else if verb == u32(Summaries.Verb.moves) {
       let had = both(&l, l.now.dead, l.now.asked)
       if one.by.rest == 0 and one.by.outer == 0 {
@@ -3385,6 +3414,8 @@ positional fn calls(
   // What it reads of what it is handed is judged by what lies there now, and what it moves or gives back is what lay
   // there before it wrote anything: of each sentence the places that it speaks of.
   let places = frame(&l, count)
+  let times = frame(&l, count)
+  if step.count > 0 { l.times[step.value] = any_time else { return } }
   let over_before = both(&l, l.now.dead, l.now.asked)
   var before = empty
   let is_onward = hands_on_a_block(&l, &types, &m, step, f)
@@ -3395,17 +3426,13 @@ positional fn calls(
     let is_read = verb == u32(Summaries.Verb.reads)
         or verb == u32(Summaries.Verb.late)
         or verb == u32(Summaries.Verb.after)
-        or verb == u32(Summaries.Verb.anew)
     // Who hands over a bare address answers for what is read there.
     if not is_end and (not is_read or is_by_address(&types, &m, f, one.what, false)) { continue }
-    let ran_by = l.now.ran_by
-    // Behind a block that it runs what was looked up before the call is from before.
-    if verb == u32(Summaries.Verb.anew) { l.now.ran_by = empty }
-    look(&l)
+    look(&l, any_time)
     let there = meant(&l, &types, &m, f, at, step, one.what, 0)
-    let is_new = looked(&l)
-    l.now.ran_by = ran_by
+    let time = looked(&l)
     note(&l, places + k, there)
+    note(&l, times + k, time)
     if is_end { continue }
     let gone = over_of(&l, &types, &lies, there)
     before = both(&l, before, gone)
@@ -3414,11 +3441,25 @@ positional fn calls(
         let by = ender_of(&l, &types, &lies, gone)
         fault(&l, Fault(why = .inside, at = at, by = by, callee = step.number, param = Summaries.param(one.what)))
       }
-      note_read(&l, there, is_new)
-    } else if is_onward and verb != u32(Summaries.Verb.late) {
+      note_read(&l, there, since(&l, time))
+    } else if is_onward and verb == u32(Summaries.Verb.after) {
+      // It runs a block of this function between the call and there. What it looks up behind that is as new if all of the
+      // way there is.
+      let here = l.now.ran_by
+      l.now.ran_by = by_callee
+      look(&l, any_time)
+      let _ = meant(&l, &types, &m, f, at, step, one.what, 0)
+      let is_new = one_time(looked(&l), by_callee) == by_callee
+      l.now.ran_by = here
+      let when = one.by.rest & Summaries.at_any
+      var made = when & Summaries.at_earlier
+      if when & Summaries.at_call != 0 {
+        made = made | (if one_time(time, never) == never then Summaries.at_call else Summaries.at_any)
+      }
+      if when & Summaries.at_run != 0 { made = made | (if is_new then Summaries.at_run else Summaries.at_any) }
       let ran = l.now.ran
       l.now.ran = true
-      note_read(&l, there, is_new and verb == u32(Summaries.Verb.anew))
+      note_read(&l, there, made)
       l.now.ran = ran
     }
   }
@@ -3426,7 +3467,7 @@ positional fn calls(
   let ended = Ended(dead = frame(&l, count), spent = frame(&l, count), count = count)
   let here = stack(State)
   here = l.now
-  end_all(&l, &types, &m, at, step, f, all, places, ended, before, 0, is_onward, &lies)
+  end_all(&l, &types, &m, at, step, f, all, places, times, ended, before, 0, is_onward, &lies)
   if is_onward {
     // What the function puts somewhere it may have looked up in front of the block.
     l.now.ran = true
@@ -3462,7 +3503,7 @@ positional fn calls(
           l.now.ran_by = empty
         }
         let kind = if is_given then Summaries.where_gives else Summaries.where_fails
-        end_all(&l, &types, &m, at, step, f, all, places, ended, before, kind, is_onward, &lies)
+        end_all(&l, &types, &m, at, step, f, all, places, times, ended, before, kind, is_onward, &lies)
         outdate(&l, over_before, named, count)
         takes(&l, &types, at)
       }
@@ -4077,22 +4118,44 @@ positional fn aged(l: &Lifetimes, k: u32, loop: u32) -> u32 {
 positional fn turns_again(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, step: Core.Step) {
   let head = l.body.regions[l.body.step(step.to).region] else Core.Region()
   let was = sum_of(&l, head.params.at, head.params.count)
+  let ran_by = l.now.ran_by
+  let times = frame(&l, head.params.count)
   var handed = empty
   for k in 0..head.params.count {
     let v = l.body.read(step, k)
-    hand(&l, &types, wrap(head.params.at + k), v)
+    note(&l, times + k, time_of(&l, &types, v))
     if v != nowhere { handed = both(&l, handed, leads(&l, &types, v)) }
   }
-  next_turn(&l, &types, step.to, head.params.count, handed)
+  for k in 0..head.params.count { hand(&l, &types, wrap(head.params.at + k), l.body.read(step, k)) }
+  next_turn(&l, &types, step.to, head.params.count, handed, 0, 0)
   if sum_of(&l, head.params.at, head.params.count) != was { l.changed = true }
+  for k in 0..head.params.count {
+    let at = wrap(head.params.at + k)
+    // Of what was looked up since the last block no other block ran, and that is one of an earlier turn from here on.
+    let time = noted(&l, times + k)
+    let new = if time == ran_by then l.now.ran_by else if time == never or time == any_time then time else empty
+    let had = l.times[at] else { break }
+    let made = one_time(had, new)
+    if made != had { l.changed = true }
+    l.times[at] = made else { break }
+  }
+  l.desk.truncate(times)
   let slot = sat((l.slot_of[step.to] else 0) + 1)
   if let back = &l.slots[slot] { let _ = join(&l, &types, &facts, &back, &l.now) }
 }
 
 // Has the state be that with which the loop [first] begins its next turn, or the function that the step [first] calls the
 // next run of a block: what was made in this one is of an earlier one there. The last [carried] parameters of each of its
-// regions were handed [handed].
-positional fn next_turn(l: &Lifetimes, types: &Types.Table, first: u32, carried: u32, handed: u32) {
+// regions were handed [handed]. The [many] sets on the desk from [kept] on name what it is there too.
+positional fn next_turn(
+  l: &Lifetimes,
+  types: &Types.Table,
+  first: u32,
+  carried: u32,
+  handed: u32,
+  kept: u32,
+  many: u32,
+) {
   let end = l.body.behind(first)
   // A step of this turn that ran a block runs one again in the next.
   let ran_by = l.now.ran_by
@@ -4114,7 +4177,12 @@ positional fn next_turn(l: &Lifetimes, types: &Types.Table, first: u32, carried:
   own_all(&l)
   for k in 1..max(count, 1) { if noted(&l, to + k) != 0 { l.room.push(&l.desk, k) } }
   let those = gathered(&l, made)
-  if those != empty { grow_old(&l, first, carried, handed, those, to, count) }
+  if those != empty {
+    var all = handed
+    for k in 0..many { all = both(&l, all, noted(&l, kept + k)) }
+    grow_old(&l, first, carried, all, those, to, count)
+    for k in 0..many { note(&l, kept + k, renamed(&l, noted(&l, kept + k), to, count)) }
+  }
   l.desk.truncate(to)
   // An element by a number that the turn worked out is another one in the next.
   let from = l.desk.count
@@ -4237,7 +4305,10 @@ positional fn grow_old(l: &Lifetimes, first: u32, carried: u32, handed: u32, tho
     let what = both(&l, holds_at(&l, &l.now, there), holds_at(&l, &l.now, k))
     hold(&l, &l.now, there, what, is_written(&l, &l.now, there))
     hold(&l, &l.now, k, empty, false)
-    if has(&l, l.now.dead, k) { l.now.dead = SetPools.with(&l.sets, l.now.dead, there) }
+    // The end of what nobody has any more is not that of what the last run made there either.
+    if has(&l, l.now.dead, k) and has(&l, firsts, first_made(&l, k)) {
+      l.now.dead = SetPools.with(&l.sets, l.now.dead, there)
+    }
     if has(&l, l.now.spent, k) { l.now.spent = SetPools.with(&l.sets, l.now.spent, there) }
   }
   l.now.made = renamed(&l, l.now.made, to, count)
@@ -4386,7 +4457,7 @@ positional fn plain(
     }
   }
   let first = l.body.read(step, 0)
-  let is_new = l.now.ran and is_anew(&l, &types, first)
+  let time = time_of(&l, &types, first)
   let made = value_of(&l, step.value)
   if step.count > 0 { forget(&l, step.value, step.count) }
   let gives_view = step.count > 0 and Summaries.leads(&types, made.type)
@@ -4405,7 +4476,7 @@ positional fn plain(
         behind(&l, leads(&l, &types, first), u128(min(step.number, Abodes.last_member - 1) + 1), true),
         refs(&l, first),
       )
-      mark_anew(&l, step.value, is_new)
+      l.times[step.value] = time else { return }
     }
     element {
       var by = refs(&l, first)
@@ -4416,7 +4487,7 @@ positional fn plain(
       let is_array = types.row(types.row(value_of(&l, first).type).is.of).is.form == .array
       let to = element_step(&l, &types, l.body.read(step, 1))
       flow(&l, step.value, behind(&l, leads(&l, &types, first), u128(to), is_array), by)
-      mark_anew(&l, step.value, is_new)
+      l.times[step.value] = time else { return }
     }
     whole, holder {
       let from = leads(&l, &types, first)
@@ -4426,20 +4497,19 @@ positional fn plain(
         to = SetPools.with(&l.sets, to, within(&l, one.base, Abodes.popped(one.path)))
       }
       flow(&l, step.value, to, refs(&l, first))
-      mark_anew(&l, step.value, is_new)
+      l.times[step.value] = time else { return }
     }
     holding {
       let by = refer(&l, at, types.row(value_of(&l, first).type).is.of)
       let to = behind(&l, leads(&l, &types, first), u128(Abodes.held + min(step.number, Abodes.last_member)), true)
       flow(&l, step.value, to, both(&l, refs(&l, first), by))
-      mark_anew(&l, step.value, is_new)
+      l.times[step.value] = time else { return }
     }
     load, read, read_acquire {
       if gives_view {
-        look(&l)
+        look(&l, time)
         loaded(&l, &types, step.value, leads(&l, &types, first))
-        let is_there = looked(&l)
-        mark_anew(&l, step.value, is_new and is_there)
+        l.times[step.value] = looked(&l) else { return }
       }
     }
     store, write, write_release, exchange {
@@ -4544,23 +4614,17 @@ positional fn plain(
         let to = l.body.step(step.to)
         hands_on(&l, &types, step, to.value, to.count)
         for k in 0..to.count {
-          // By each way that comes there it has to be new.
           let v = wrap(to.value + k)
-          let is_new_too = l.now.ran and is_anew(&l, &types, l.body.read(step, k))
-          let mark = if is_new_too then l.now.ran_by else empty
-          let had = l.anew[v] else { break }
-          l.anew[v] = if had == nowhere or had == mark then mark else empty else { break }
+          let its = time_of(&l, &types, l.body.read(step, k))
+          let had = l.times[v] else { break }
+          l.times[v] = one_time(had, if its != empty and its == l.now.ran_by then just_now else its) else { break }
         }
         let slot = l.slot_of[step.to] else 0
         l.now.passed = empty
         for k in 0..step.operands.count {
           let v = l.body.read(step, k)
           if v == nowhere { continue }
-          let set = leads(&l, &types, v)
-          for n in 0..size(&l, set) {
-            let one = member(&l, set, n)
-            if may_be_over(&l, &types, &facts, &l.now, one) { l.now.passed = SetPools.with(&l.sets, l.now.passed, one) }
-          }
+          l.now.passed = both(&l, l.now.passed, over_now(&l, &types, &facts, leads(&l, &types, v)))
         }
         if let behind_it = &l.slots[slot] {
           let passed = both(&l, behind_it.passed, l.now.passed)
@@ -4577,6 +4641,7 @@ positional fn plain(
     answer {
       let to = l.body.step(step.to)
       let changed = wrap(to.count - (if to.type != 0 then 1 else 0))
+      l.now.passed = empty
       for k in 0..step.operands.count {
         let v = l.body.read(step, k)
         if k + changed < step.operands.count {
@@ -4586,6 +4651,9 @@ positional fn plain(
           continue
         }
         hand(&l, &types, wrap(to.value + to.count - step.operands.count + k), v)
+        if v != nowhere {
+          l.now.passed = both(&l, l.now.passed, over_now(&l, &types, &facts, leads(&l, &types, v)))
+        }
       }
     }
     check {
@@ -4620,11 +4688,13 @@ positional fn plain(
       if step.op == .make { made_source(&l, &types, at, step) }
       if gives_view {
         var by = empty
+        var all_times = any_time
         for k in 0..step.operands.count {
           let v = l.body.read(step, k)
           if v == nowhere { continue }
           by = both(&l, by, refs(&l, v))
           if step.op == .make { continue }
+          all_times = one_time(all_times, time_of(&l, &types, v))
           if step.op == .select {
             let so = answer_at(&l, at)
             if (k == 1 and so != .no) or (k == 2 and so != .yes) { hand(&l, &types, step.value, v) }
@@ -4633,6 +4703,7 @@ positional fn plain(
           }
         }
         flow(&l, step.value, empty, by)
+        l.times[step.value] = all_times else { return }
       }
     }
   }
@@ -4772,7 +4843,7 @@ positional fn walk_parted(
         l.room.push(&gave, l.reach[v] else 0)
         l.room.push(&gave, l.through[v] else 0)
         l.room.push(&gave, l.spread[v] else 0)
-        l.room.push(&gave, l.anew[v] else 0)
+        l.room.push(&gave, l.times[v] else 0)
         v = next
         next = if v == nowhere then nowhere else value_of(&l, v).next
       }
@@ -4810,8 +4881,8 @@ positional fn walk_parted(
               else was else { break }
         }
         l.through[v] = both(&l, l.through[v], by) else { break }
-        if one.is_reached and (l.anew[v] else 0) != mark {
-          l.anew[v] = if l.now.is_reached then empty else mark else { break }
+        if one.is_reached {
+          l.times[v] = if l.now.is_reached then one_time(mark, l.times[v] else empty) else mark else { break }
         }
         v = next
         next = if v == nowhere then nowhere else value_of(&l, v).next
@@ -4929,22 +5000,41 @@ positional fn blocks(
   let outer_answer = l.answer
   l.given = empty
   l.answer = nowhere
-  // What the function reads behind a block and what it gives back then are places from before.
+  // What the function reads behind a block and what it gives back then are places from before, which were looked up at
+  // `times`. What it can have looked up behind an earlier run is in `held`, and the views on the way there in `ways`.
   let places = frame(&l, count)
+  let times = frame(&l, count)
+  let held = frame(&l, count)
+  let ways = frame(&l, count)
   var has_own_ends = false
   for k in 0..count {
     let one = Summaries.said(rows[k])
     let verb = Summaries.verb(one.what)
     let is_own_end = verb == u32(Summaries.Verb.ends) and one.what.rest & Summaries.own != 0
     if is_own_end { has_own_ends = true }
-    if not is_own_end and verb != u32(Summaries.Verb.after) and verb != u32(Summaries.Verb.anew) { continue }
+    if not is_own_end and verb != u32(Summaries.Verb.after) { continue }
+    l.first_view = empty
+    look(&l, any_time)
     var there = meant(&l, &types, &m, f, at, step, one.what, 0)
+    let time = looked(&l)
     if is_own_end {
       let opened = stack(Opened)
       let givers = givers_at(&l, &types, there, &opened)
       there = both(&l, givers, opened.places)
+      note(&l, places + k, there)
+      continue
     }
-    note(&l, places + k, there)
+    if one.by.rest & Summaries.at_call != 0 {
+      note(&l, places + k, there)
+      note(&l, times + k, time)
+      see(&l, there)
+    }
+    if one.by.rest & Summaries.at_earlier != 0 {
+      note(&l, held + k, there)
+      note(&l, ways + k, l.first_view)
+      see(&l, there)
+      see(&l, l.first_view)
+    }
   }
   if step.count > 0 { forget(&l, step.value, step.count) }
   calls(&l, &types, &m, others, at, step, places, &facts)
@@ -4959,15 +5049,17 @@ positional fn blocks(
   behind_all = l.now
   var before = empty
   for k in 0..count {
-    let verb = Summaries.verb(Summaries.said(rows[k]).what)
-    if verb != u32(Summaries.Verb.after) and verb != u32(Summaries.Verb.anew) { continue }
+    if Summaries.verb(Summaries.said(rows[k]).what) != u32(Summaries.Verb.after) { continue }
     before = both(&l, before, over_of(&l, &types, &facts, noted(&l, places + k)))
   }
   let changed = wrap(step.count - (if step.type != 0 then 1 else 0))
-  // A variable that a block changes has what it had where none ran, and else what the last one gave it.
+  // A variable that a block changes has what it had where none ran, and else what the last one gave it. What of that was
+  // over then is in `passed`.
+  var passed = empty
   for k in 0..changed {
     let was = l.body.read(step, wrap(step.operands.count - changed + k))
     hand(&l, &types, wrap(step.value + step.count - changed + k), was)
+    if was != nowhere { passed = both(&l, passed, over_now(&l, &types, &facts, leads(&l, &types, was))) }
   }
   for nth in 0..most_walks {
     l.changed = false
@@ -4994,8 +5086,18 @@ positional fn blocks(
           if of == empty or Summaries.verb(Summaries.said(rows[k]).what) != u32(Summaries.Verb.ends) { continue }
           let _ = give_back(&l, &types, &facts, of, at, at, end, false)
         }
+        passed = both(&l, passed, l.now.passed)
         let _ = join(&l, &types, &facts, &behind_all, &l.now)
-        if run_again(&l, &types, at, step, changed) { l.changed = true }
+        for k in 0..count {
+          let row = Summaries.said(rows[k])
+          if Summaries.verb(row.what) != u32(Summaries.Verb.after) or row.by.rest & Summaries.at_earlier == 0 {
+            continue
+          }
+          let its = held_there(&l, &types, &m, f, at, step, row.what, noted(&l, ways + k))
+          note(&l, held + k, both(&l, noted(&l, held + k), its))
+          note(&l, ways + k, l.first_view)
+        }
+        if run_again(&l, &types, at, step, changed, held, wrap(count * 2)) { l.changed = true }
         if join(&l, &types, &facts, &entry_state, &l.now) { is_new = true }
       }
       one = block.beside
@@ -5009,18 +5111,27 @@ positional fn blocks(
     if l.now.ran and what.rest & Summaries.own != 0 and Summaries.verb(what) == u32(Summaries.Verb.ends) {
       say_owns(&l, noted(&l, places + k))
     }
-    let is_new = Summaries.verb(what) == u32(Summaries.Verb.anew)
-    if not is_new and Summaries.verb(what) != u32(Summaries.Verb.after) { continue }
-    // What it looks up behind each block is what lies there now, and else it can be what lay there at the call too. What
-    // this function looked up before that is from before.
-    let ran_by = l.now.ran_by
-    l.now.ran_by = empty
-    look(&l)
-    let its = meant(&l, &types, &m, f, at, step, what, 0)
-    let is_there = looked(&l)
-    l.now.ran_by = ran_by
-    let there = if is_new then its else both(&l, noted(&l, places + k), its)
-    if l.now.ran { note_read(&l, there, is_new and is_there) }
+    if Summaries.verb(what) != u32(Summaries.Verb.after) { continue }
+    let when = Summaries.said(rows[k]).by.rest
+    // What lay there at the call, what lies there behind the last run, and what lay there behind any run before.
+    var there = empty
+    if when & Summaries.at_call != 0 {
+      there = noted(&l, places + k)
+      if l.now.ran { note_read(&l, there, since(&l, noted(&l, times + k))) }
+    }
+    if when & Summaries.at_run != 0 {
+      look(&l, any_time)
+      let its = meant(&l, &types, &m, f, at, step, what, 0)
+      let time = looked(&l)
+      if l.now.ran { note_read(&l, its, since(&l, time)) }
+      there = both(&l, there, its)
+    }
+    if when & Summaries.at_earlier != 0 {
+      let its = held_there(&l, &types, &m, f, at, step, what, noted(&l, ways + k))
+      let all = both(&l, noted(&l, held + k), its)
+      if l.now.ran { note_read(&l, all, Summaries.at_any) }
+      there = both(&l, there, all)
+    }
     let gone = over_of(&l, &types, &facts, there)
     if SetPools.without(&l.sets, gone, before) == empty { continue }
     let param = Summaries.param(what)
@@ -5035,6 +5146,7 @@ positional fn blocks(
   l.desk.truncate(places)
   l.given = outer_given
   l.answer = outer_answer
+  spare_passed(&l, &types, &facts, wrap(step.value + step.count - changed), changed, passed)
   // What a block was lent is no longer there behind the call.
   for n in 0..changed {
     let set = leads(&l, &types, wrap(step.value + step.count - changed + n))
@@ -5045,10 +5157,39 @@ positional fn blocks(
   }
 }
 
+// What [meant] finds for [what] now, by the views that lie on the way there now and by those that lay there before, [ways].
+// All that are on the way then stand in [Lifetimes.first_view].
+positional fn held_there(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  f: Modules.Function,
+  at: u32,
+  step: Core.Step,
+  what: Summaries.Entry,
+  ways: u32,
+) -> u32 {
+  l.first_view = empty
+  l.also = ways
+  let made = meant(&l, &types, &m, f, at, step, what, 0)
+  l.also = empty
+  see(&l, made)
+  see(&l, l.first_view)
+  return made
+}
+
 // The next run of a block of the call [step] at [at]: each of its blocks begins with what the last one left in the
 // [changed] variables of the function around, and what that one made is of an earlier run. Returns whether they begin with
-// more than before.
-positional fn run_again(l: &Lifetimes, types: &Types.Table, at: u32, step: Core.Step, changed: u32) -> bool {
+// more than before. [kept] and [many] are those of [next_turn].
+positional fn run_again(
+  l: &Lifetimes,
+  types: &Types.Table,
+  at: u32,
+  step: Core.Step,
+  changed: u32,
+  kept: u32,
+  many: u32,
+) -> bool {
   let was = sum_of_blocks(&l, step, changed)
   var handed = empty
   for k in 0..changed { handed = both(&l, handed, leads(&l, &types, wrap(step.value + step.count - changed + k))) }
@@ -5065,7 +5206,7 @@ positional fn run_again(l: &Lifetimes, types: &Types.Table, at: u32, step: Core.
     }
     region = own.beside
   }
-  next_turn(&l, &types, at, changed, handed)
+  next_turn(&l, &types, at, changed, handed, kept, many)
   return sum_of_blocks(&l, step, changed) != was
 }
 
@@ -5137,7 +5278,7 @@ positional fn construct(
     return
   }
   if step.count > 0 { forget(&l, step.value, step.count) }
-  for k in 0..step.count { l.anew[wrap(step.value + k)] = nowhere else { break } }
+  for k in 0..step.count { l.times[wrap(step.value + k)] = any_time else { break } }
   let slot = min(l.open, most_open) * states_each
   l.slot_of[at] = slot else { return }
   for k in slot..slot + states_each { if let one = &l.slots[k] { clear(&one) } }
@@ -5149,7 +5290,11 @@ positional fn construct(
   if step.op == .loop {
     // What an earlier walk of it left there is of a turn that is not begun yet.
     forget(&l, first.params.at, first.params.count)
-    for k in 0..first.params.count { hand(&l, &types, wrap(first.params.at + k), l.body.read(step, k)) }
+    for k in 0..first.params.count {
+      let v = l.body.read(step, k)
+      hand(&l, &types, wrap(first.params.at + k), v)
+      l.times[wrap(first.params.at + k)] = time_of(&l, &types, v) else { break }
+    }
     let last_one = l.parts.once[at] else 0
     let asks_more = l.parts.asks[last_one] else 0
     let is_once = last_one != 0 and asks_more != 0
@@ -5157,7 +5302,7 @@ positional fn construct(
       l.changed = false
       l.now = before
       // The last walk of a loop goes by all ways that the ones before it went.
-      if not is_once { for k in 0..step.count { l.anew[wrap(step.value + k)] = nowhere else { break } } }
+      if not is_once { for k in 0..step.count { l.times[wrap(step.value + k)] = any_time else { break } } }
       // A loop of one turn begins that, and at the next one it is done.
       let had = l.answered
       if is_once { take_answer(&l, wrap(asks_more / 2 - 1), (nth == 0) == (asks_more & 1 == 0)) }
@@ -5219,16 +5364,42 @@ positional fn construct(
     }
   }
   if let behind_it = &l.slots[slot] { l.now = behind_it }
-  // A value that came only by ways where its memory was there still leads to that.
   for k in 0..step.count {
-    var v = wrap(step.value + k)
+    if let time = &l.times[wrap(step.value + k)] { if time == just_now { time = l.now.ran_by } }
+  }
+  spare_passed(&l, &types, &facts, step.value, step.count, l.now.passed)
+  l.open = sat(l.open - 1)
+}
+
+// What of [set] is over now, or may be.
+positional fn over_now(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shapes, set: u32) -> u32 {
+  var made = empty
+  for n in 0..size(&l, set) {
+    let one = member(&l, set, n)
+    if may_be_over(&l, &types, &facts, &l.now, one) { made = SetPools.with(&l.sets, made, one) }
+  }
+  return made
+}
+
+// Has each of the [count] values from [first] on that came only by ways where its memory was there lead to that still.
+// [passed] is what was over on a way that handed it on.
+positional fn spare_passed(
+  l: &Lifetimes,
+  types: &Types.Table,
+  facts: &Summaries.Shapes,
+  first: u32,
+  count: u32,
+  passed: u32,
+) {
+  for k in 0..count {
+    var v = wrap(first + k)
     var next = value_of(&l, v).first
     while v != nowhere bound greatest(u32) {
       let set = l.reach[v] else empty
       var made = set
       for n in 0..size(&l, set) {
         let one = member(&l, set, n)
-        if has(&l, l.now.passed, one) or not may_be_over(&l, &types, &facts, &l.now, one) { continue }
+        if has(&l, passed, one) or not may_be_over(&l, &types, &facts, &l.now, one) { continue }
         made = SetPools.swapped(&l.sets, made, one, spared_now(&l, one, l.now.spent))
       }
       if made != set { l.reach[v] = made else { break } }
@@ -5236,7 +5407,6 @@ positional fn construct(
       next = if v == nowhere then nowhere else value_of(&l, v).next
     }
   }
-  l.open = sat(l.open - 1)
 }
 
 // How many constructs stand in one another at the most.
@@ -5280,7 +5450,7 @@ export positional fn walk(
   l.reach = supply.zeros(values)
   l.own = supply.zeros(values)
   l.through = supply.zeros(values)
-  l.anew = supply.zeros(values)
+  l.times = supply.zeros(values)
   l.spread = supply.zeros(values)
   l.slots = room([State; u64(deepest(&body)) * 3 + 3], &from) else { return false }
   l.slot_of = supply.zeros(steps)
@@ -5316,6 +5486,7 @@ export positional fn walk(
     }
     if not is_all { places = SetPools.with(&l.sets, places, to) }
     l.reach[v] = places else { return false }
+    l.times[v] = never else { return false }
   }
   l.is_raw = m.is_raw
   l.now.is_reached = true
