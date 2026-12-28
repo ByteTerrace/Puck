@@ -757,7 +757,10 @@ export positional fn stored(
   }
   var own = load(&c, found, node)
   if own.is == .broken { return nowhere }
-  if own.is == .value and not c.is_constant and c.s.row(own.type).traits & .entries != .none {
+  // A constant takes an element of its own module. That of another one has functions that this one has no number of.
+  if own.is == .value
+      and c.s.row(own.type).traits & .entries != .none
+      and (not c.is_constant or Constants.is_lent(&c, own)) {
     Dispatching.no_value(&c, node)
     return nowhere
   }
