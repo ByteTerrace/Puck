@@ -874,10 +874,14 @@ positional fn key_of(w: &Maker, k: u32, own: [Change]) -> [u8] {
   return key.used()
 }
 
-// The numbers [own] with their names, and nothing of the module that has them.
+// The numbers [own] with their names, and nothing of the module that has them. They stand in the order of the names, as
+// the digest of the source takes this in, and where a module declares an input says nothing of what it does.
 positional fn numbers_said(w: &Maker, own: [Change]) -> [u8] {
+  let sorted = stack(Lists.List(Change))
+  for one in own { w.room.push(&sorted, one) }
+  w.room.sort(items = sorted.used(), less = (a, b) { Views.is_less(a = a.name, b = b.name) })
   let said = stack(Lists.List(u8))
-  for one in own {
+  for one in sorted.used() {
     w.room.push(&said, 0)
     w.room.push_all(&said, one.name)
     w.room.push(&said, 0)
