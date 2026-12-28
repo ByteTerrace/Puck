@@ -308,7 +308,11 @@ positional fn taken(made: &Emitter.Made, from: &Memory.Source, out: &Emitted.Cod
       Emitted.Reference(at = one.at, next = one.next, symbol = one.symbol, past = one.past, called = one.called),
     )
   }
-  for one in code.told.used() { room.push(&out.told, Emitted.Told(at = one.at, mark = one.mark, number = one.number)) }
+  for one in code.told.used() {
+    // Of a jump or a loop of a routine nobody counted anything: the number is that of an operation of its text.
+    if one.mark == .taken or one.mark == .untaken or one.mark == .usual { continue }
+    room.push(&out.told, Emitted.Told(at = one.at, mark = one.mark, number = one.number))
+  }
   for one in code.steps { room.push(&out.steps, one) }
   out.bytes = code.bytes
   out.changes = code.changes

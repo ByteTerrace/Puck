@@ -12,6 +12,7 @@ import Isel
 import Leaves
 import Linked
 import Lists
+import Notes
 import Pages
 import Pir
 import PirText
@@ -463,4 +464,81 @@ example {
   // Zen 2 runs these in microcode, so no code for all processors has one.
   often(3, vex, places_bits, .x64) == 0
   often(4, vex, places_bits, .x64) == 0
+}
+
+// A branch, and a loop that divides in each turn.
+const counted_places: [u8] = """
+module m
+
+fn @places(%a: u64, %d: u64, %p: ptr) -> () effect sim {
+  %zero = const u64 0
+  %one = const u64 1
+  %z = eq %a, %zero
+  if %z {
+    store %a, %p + 0
+    yield
+  }
+  %i.2 = loop bound 100 carry(%i: u64 = %zero) -> (u64) {
+    %q = div %a, %d
+    store %q, %p + 8
+    %i.1 = add.wrap %i, %one
+    %more = lt %i.1, %a
+    next %i.1 while %more
+  }
+  store %i.2, %p + 16
+  return
+}
+
+"""
+
+// How many places of the code of that function for x86-64 have the mark [mark] with the number [number], or `none`
+// where there is no code. Where [counted], its steps say what runs did: the branch held in one of four, a processor did
+// not foresee it once in 655, and data decides it; the loop took 10 turns; and the quotient had 7 bits.
+positional fn places(counted: bool, mark: Notes.Mark, number: u64) -> u64? {
+  let b = stack(Bench)
+  b.working.over(stack([u8; 1 << 19]))
+  b.emitting.over(stack([u8; 1 << 18]))
+  let own = stack(Arenas.Arena)
+  own.over(stack([u8; 1 << 18]))
+  let room = stack(Supplies.Supply)
+  room.open(&own.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = counted_places, to = &m, told = &told, from = &room.from) { return none }
+  if counted {
+    for k in 0..m.steps.count {
+      let step = &m.steps.used()[k] else { break }
+      if step.op == .branch {
+        step.mean = 1.25
+        step.wrong = 101
+        step.answers = .guessed
+      }
+      if step.op == .loop {
+        step.mean = 11
+        step.wrong = 1
+      }
+      if step.op == .divide { step.mean = 8 }
+    }
+  }
+  let f = m.functions.get(0) else { return none }
+  let made = stack(Linked.Fresh)
+  if not function(&b, &m, Selection.index(&room, &m), f, "f", Linked.Goal(), .x64, &made, &told) { return none }
+  let marked: [Emitted.Told] = made.told
+  return count(for one in marked where one.mark == mark and one.number == number)
+}
+
+// What was counted in the steps reaches the places of the code that the price model reads ([Costs]). The jump goes
+// past the store, in three of four.
+example {
+  places(true, .taken, (101 << 32) | (3 << 29)) == 1
+  places(true, .guessed, 0) == 1
+  places(true, .usual, (1 << 32) | (10 << 16)) == 1
+  places(true, .width, 7) == 1
+}
+
+// Where nobody counted, a division of 8 bytes still has the bits that a quotient usually has.
+example {
+  places(false, .width, 10) == 1
+  places(false, .usual, (1 << 32) | (10 << 16)) == 0
+  places(false, .guessed, 0) == 0
 }

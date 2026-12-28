@@ -28,6 +28,7 @@ import Reused
 import Seats
 import Stays
 import Tails
+import Tallying
 import ThreadedJumps
 import Unwinding
 import X64Needs
@@ -563,7 +564,18 @@ positional fn finish(
   for k in 0..w.n.marks.count {
     let mark = w.n.marks.used()[k] else { break }
     let at = (placed[mark.note] else end).at
-    w.n.supply.push(&out.told, Emitted.Told(at = at, mark = mark.mark, number = mark.number))
+    var what = mark.mark
+    var number = mark.number
+    if what == .untaken {
+      what = .taken
+      number = Tallying.turned_round(number)
+    }
+    // A copy of a loop's way says the place in the code that it stands for, not the label.
+    if what == .again {
+      let bound_ = done.labels[mark.number] else { continue }
+      number = (placed[bound_] else end).at
+    }
+    w.n.supply.push(&out.told, Emitted.Told(at = at, mark = what, number = number))
   }
   for o in w.n.outside.used() {
     let p = placed[o.note] else { continue }
@@ -606,15 +618,24 @@ positional fn finish(
       w.n.supply.push(&out.told, Emitted.Told(at = at, mark = .reaches, number = one.buffer - 1))
     }
   }
-  // Which jump goes through which table, for who reads the bytes.
+  // Which jump goes through which table, for who reads the bytes, and how often to which way.
+  var jump = end
   for k in 1..length(notes) {
     let one = notes[k]
+    if one.what != .jump or one.row != Notes.table_way { continue }
     let bits: u64 = wrap(one.number)
-    if one.what != .jump or one.row != Notes.table_way or bits & 0xFFFFFFFF != 0 { continue }
-    let to = tables[one.disp] else { continue }
-    let jump = placed[(u64(k) - 1)] else { continue }
-    let ways = Notes.Ways(at = to.at, count = Assembler.distances(to), each = Assembler.each_of(to))
-    w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .ways, number = Notes.number_of(ways)))
+    if bits & 0xFFFFFFFF == 0 {
+      // The first way of a jump stands behind it.
+      let to = tables[one.disp] else { continue }
+      jump = placed[(u64(k) - 1)] else { continue }
+      let ways = Notes.Ways(at = to.at, count = Assembler.distances(to), each = Assembler.each_of(to))
+      w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .ways, number = Notes.number_of(ways)))
+    }
+    if bits >> 32 > Operations.always { continue }
+    let bound_ = done.labels[one.label] else { continue }
+    let there = placed[bound_] else end
+    let number = u64(there.at) | ((bits >> 32) << 32)
+    w.n.supply.push(&out.told, Emitted.Told(at = jump.at, mark = .often, number = number))
   }
   out.steps = steps
   let whole: u8 = u8(min(steps.count, 15))
@@ -755,6 +776,7 @@ positional fn attempt(
         and not EmitVector.emit(&w, &s.code, i) {
       out.fault = .instruction
     }
+    Tallying.widths(&w.n, &s.code, i, begins)
     w.give_back()
     if not i.cold {
       if is_held and (Carries.keeps(&s.code, i) or i.op == .label) and not leave_flags(&w, begins) {

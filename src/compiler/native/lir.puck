@@ -18,6 +18,9 @@ import Supplies
 /// In place of a number: there is none.
 export const none_such: u32 = greatest(u32)
 
+/// In [Ins.told]: nobody counted it.
+export const uncounted: u64 = greatest(u64)
+
 /// What an instruction does. `d` is what it defines and `u0`, `u1` .. what it uses.
 export enum Op: u8 {
   label = 0            /// [Ins.label] is here; [Ins.number] is the most turns of a loop that begins there, or 0.
@@ -142,6 +145,7 @@ export struct Ins {
   cond: Notes.Condition = .equal
   signed: bool = false
   cold: bool = false       /// It stands behind the body.
+  guessed: bool = false    /// Data decides the jump.
   clobber: Clobber = .none
   row: u16 = 0             /// The row of an instruction of the processor, for the vector forms.
   scale: u8 = 1
@@ -156,6 +160,11 @@ export struct Ins {
   takes: u8 = 0            /// Which operand of an arithmetic instruction lies in memory ([Operands]), or 0.
   call: u32 = 0
   statement: u32 = 0       /// Where in the source it comes from, or 0.
+  /// What was counted of it for the price model ([Tallying]), or [uncounted]. Of a [Op.jcc] and of the [Op.label] of
+  /// a loop it is the number of [Notes.Mark.taken] and of [Notes.Mark.usual], of a [Op.table] that of
+  /// [Notes.Mark.missed], of the loop of [Op.zero_bytes] its mean turns, and of a division or a move of bits under a
+  /// mask the bits that the quotient has or that are set in the mask.
+  told: u64 = uncounted
 }
 
 /// What an operand is.
@@ -208,7 +217,9 @@ export struct Code {
   places: Lists.List(Operations.Place)
   buffers: Lists.List(u32)   /// The bytes of each buffer, a multiple of 16.
   loops: Lists.List(Loop)
-  ways: Lists.List(u32)      /// The labels of all tables, one table behind the other.
+  ways: Lists.List(u32)      /// The labels of all tables, one table behind the other,
+  /// and by way how often the jump through its table goes there, in parts of 2^31, or [Operations.unknown].
+  often: Lists.List(u32)
   tables: u32                /// How many of those there are.
   labels: u32
   loop: u32 = none_such      /// The loop that instructions go to now.
