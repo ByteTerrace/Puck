@@ -22,5 +22,5 @@ fn marked(seen: &Tally, n: u32 in 0..=9) -> u64 bound n + 1 {
 
 fn counted(n: u32 in 0..=9) -> u32 bound 100 {
   if n == 0 { return 0 }
-  return sat(counted(n = n - 1))  // says E021
+  return sat(counted(n = n - 1) + 1)  // says E021
 }
