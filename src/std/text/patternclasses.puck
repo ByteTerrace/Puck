@@ -479,10 +479,10 @@ positional fn survey(to: &[Surveyed], first: [u64], second: [u64]) -> u32? {
 }
 
 // Writes into [to] the bytes of the blocks that are covered in part, one behind the other in the order of their places,
-// from what [survey] said of the blocks in [surveyed] and the spans of [first] and [second].
-positional fn fill_mixed(to: &[u8], surveyed: [Surveyed], first: [u64], second: [u64]) -> bool {
+// from [surveyed_blocks] and the spans of [first] and [second].
+positional fn fill_mixed(to: &[u8], first: [u64], second: [u64]) -> bool {
   for b in 0..block_count {
-    let one = surveyed[b] else { return false }
+    let one = surveyed_blocks[b]
     let place = u32(one.place)
     if place == 0 { continue }
     let from = (place - 1) * block_size
@@ -497,7 +497,7 @@ positional fn fill_mixed(to: &[u8], surveyed: [Surveyed], first: [u64], second: 
       let bits = u8((span >> (2 * code_bits)) & 0xFF)
       for end in 0..2 {
         let b = (if end == 0 then low else high) / block_size
-        let one = surveyed[b] else { return false }
+        let one = surveyed_blocks[b] else { return false }
         let place = u32(one.place)
         if place == 0 { continue }
         let from = (place - 1) * block_size
@@ -518,16 +518,16 @@ positional fn mark_of(block: [u8]) -> u64 {
   return mark
 }
 
-// Makes the table in [to] from what [survey] said of the blocks and the bytes [mixed] of those covered in part: the
+// Makes the table in [to] from [surveyed_blocks] and the bytes [mixed] of the blocks covered in part: the
 // first stage, then the blocks that differ. Returns how many differ, or `none` if there is no room for them.
-positional fn pack(to: &[u8], surveyed: [Surveyed], mixed: [u8]) -> u32? {
+positional fn pack(to: &[u8], mixed: [u8]) -> u32? {
   // For a byte the block that is all of it, and one more.
   let uniform = stack([u16; 256])
   // A number that each block that differs gives, so that a block is compared byte by byte only with those of its own.
   let marks_of_blocks = stack([u64; most_distinct])
   var distinct: u32 = 0
   for b in 0..block_count {
-    let one = surveyed[b] else { return none }
+    let one = surveyed_blocks[b]
     let place = u32(one.place)
     let own = one.bits
     var found: u32? = none
@@ -582,14 +582,14 @@ const surveyed_blocks: [Surveyed; block_count] = {
 
 const mixed_bytes: [u8; most_mixed * block_size] = {
   let made = stack([u8; most_mixed * block_size])
-  let _ = fill_mixed(made, surveyed_blocks, category_spans, property_spans)
+  let _ = fill_mixed(made, category_spans, property_spans)
   made
 }
 
 // The two stages as [pack] writes them.
 const packed: [u8; table_bytes] = {
   let made = stack([u8; table_bytes])
-  let _ = pack(made, surveyed_blocks, mixed_bytes)
+  let _ = pack(made, mixed_bytes)
   made
 }
 
@@ -993,9 +993,9 @@ example {
   let covered = survey(blocks, category_spans, property_spans) else { return false }
   covered > 100 and covered <= most_mixed
   let bytes = stack([u8; most_mixed * block_size])
-  fill_mixed(bytes, surveyed_blocks, category_spans, property_spans)
+  fill_mixed(bytes, category_spans, property_spans)
   let made = stack([u8; table_bytes])
-  let differ = pack(made, surveyed_blocks, mixed_bytes) else { return false }
+  let differ = pack(made, mixed_bytes) else { return false }
   differ > 100 and differ <= most_distinct
   let entries = stack([u64; most_folds])
   let folded = build_folds(entries, fold_part_0, fold_part_1) else { return false }
