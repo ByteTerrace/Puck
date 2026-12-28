@@ -65,14 +65,15 @@ const file: [u8] = "/verdicts"
 // What a result says, and how: another way to make one gets another number.
 const facts_form: u32 = 2
 const lies_form: u32 = 1
-const stamp_form: u32 = 1
+const stamp_form: u32 = 2
 
 /// How many blocks of each sort a source has.
 export struct Counts {
   examples: u32 = 0
   properties: u32 = 0
   identities: u32 = 0
-  hidden: u32 = 0      /// How many of them take secrets,
+  every: u32 = 0       /// How many were tried with all of their inputs,
+  hidden: u32 = 0      /// how many of them take secrets,
   twice: u32 = 0       /// how many of these ran twice with other secrets,
   twice_cut: u32 = 0   /// and of how many a run of those was cut (`Examining.Told`).
 }
@@ -690,6 +691,7 @@ positional fn go(p: &Pens.Pen, one: &Verdict, room: &Supplies.Supply) {
   one.counts.examples = p.word(one.counts.examples)
   one.counts.properties = p.word(one.counts.properties)
   one.counts.identities = p.word(one.counts.identities)
+  one.counts.every = p.word(one.counts.every)
   one.counts.hidden = p.word(one.counts.hidden)
   one.counts.twice = p.word(one.counts.twice)
   one.counts.twice_cut = p.word(one.counts.twice_cut)

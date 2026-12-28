@@ -1735,7 +1735,7 @@ read-only views and [populations](#populations). The generator
 makes the same inputs on every machine:
 
 - Where there are at most 400 inputs, it tries each of them, whatever their types are and however
-  long one takes. It also tries all of more, up to millions, where the drawn ones took few steps.
+  long one takes. An `identity` with a `when` tries each of up to 65,536.
 - Else it draws 400 at first. The numbers that the code names, and those beside them, come more
   often.
 - Then the ends meet: all numbers at their least, at their greatest, at 0 and at 1, and each end
@@ -1758,6 +1758,17 @@ Machine code and WebAssembly have 10 seconds for each input, and for an `example
 longer is taken not to end. All inputs of a block have 1800 seconds together, whatever that says: ten times what the
 heaviest of this checkout takes as WebAssembly on an i5-8400. The block fails (`X004`) where either runs out. The
 message says which it was, how many inputs held before, and for a single input which one.
+
+Where there are more inputs than that, up to 8,388,608, and they are quick, native code tries each of them
+behind the drawn ones, in one call that counts through them. This takes parameters that are whole or fixed-point
+numbers of at most 64 bits, booleans, enums without data whose numbers follow one another, and vectors and
+structs of these, all handed over by value and without a `where`. All inputs are quick where their number times
+the steps that the interpreter took for one drawn input, on average, is at most 134,217,728. Steps are the same
+on every machine, so coverage does not hang on the speed of one. A call of a block ends after 10 seconds, which
+leaves each input of the most there are more than a microsecond. The interpreter and WebAssembly try the drawn
+inputs alone: the interpreter gives a call up after 10,000,000 steps, and a page tries what the interpreter
+does. The input that fails is told and made smaller as a drawn one is. `check` says for how many blocks that
+held all inputs were tried.
 
 Machine trials run
 separately and can exercise both targets on a capable processor.

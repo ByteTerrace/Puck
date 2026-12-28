@@ -9,6 +9,11 @@
 /// function `'asks.N'one` calls the block with the frame at one address. With it a failed input is made smaller
 /// ([narrow]). A block that cannot be asked is refused, and nothing passes in silence.
 ///
+/// Where there are more inputs than are drawn, but not too many ([Coverage.every]), and made code can count through them
+/// ([Domains.Inputs.turns]), `'asks.N` has two functions behind it: one with the table, and one that makes each input
+/// from its place among all. Whoever runs machine code asks for the second by a 1 at [every_at] of the cell, where the
+/// drawn ones were quick ([is_quick]).
+///
 /// The cost is that of drawing each input once, and of the words of its frame.
 module Trying
 import Core
@@ -55,6 +60,18 @@ const cell_bytes: u32 = 64
 // smallest of an input far inside this; a failing input of long views can take more. Who comes to it is told that the
 // input may not be the smallest.
 const most_smaller: u32 = 2000
+// How many inputs made code counts through at most. All of them are one call, which is ended after 10 seconds
+// (`Trapping.most_seconds`), so each of so many has more than a microsecond.
+const most_every: u64 = 1 << 23
+// And how many steps of the interpreter they may take together, by what the drawn ones took: steps are the same on
+// every machine, so coverage does not hang on the speed of one.
+const most_every_steps: u64 = 1 << 27
+// Set in the number of an input that is a place among all inputs, not one of those that are drawn.
+const every_bit: u32 = 1 << 31
+
+/// Where in the cell of a block stands whether it is to try all of its inputs, a `u32`. It is 0 in a cell that was
+/// cleared, and then the block tries the drawn ones.
+export const every_at: u64 = 24
 
 /// Which input of a [Kept] that is none: the block has no inputs, or it did not fail for one of them.
 export const no_input: u32 = greatest(u32)
@@ -260,8 +277,29 @@ export struct TwoRuns {
   at: u64 = 0          /// and where the frames begin: for each pair that of the input and then that of the other.
 }
 
-/// What [lay] says of a block: what it is handed by an address, and its inputs that run twice.
-export struct Laid { plan: Reaching.Plan = Reaching.Plan() twins: TwoRuns = TwoRuns() }
+/// Which inputs of a block are tried.
+export struct Coverage {
+  is_all: bool = false  /// Whether those that [put] put into the table are all that there are,
+  drawn: u64 = 0        /// how many it drew for them at most,
+  every: u64 = 0        /// and how many there are all together where made code can count through them, else 0.
+}
+
+/// What [lay] says of a block: what it is handed by an address, its inputs that run twice and which of them are tried.
+export struct Laid { plan: Reaching.Plan = Reaching.Plan() twins: TwoRuns = TwoRuns() inputs: Coverage = Coverage() }
+
+/// Whether all inputs of [one] are few and quick enough to be tried in one call, where the interpreter took [steps] for
+/// the drawn ones. With 0 [steps] it did not come to their end, and then they are not.
+export positional fn is_quick(one: Coverage, steps: u64) -> bool {
+  if one.every == 0 or steps == 0 { return false }
+  return sat(one.every * max(steps / max(one.drawn, 1), 1)) <= most_every_steps
+}
+
+example {
+  is_quick(Coverage(drawn = 800, every = 1 << 16), 800 * 2048)
+  not is_quick(Coverage(drawn = 800, every = 1 << 16), 800 * 2049)
+  not is_quick(Coverage(drawn = 800, every = 1 << 16), 0)
+  not is_quick(Coverage(drawn = 800), 800)
+}
 
 // How many inputs of a block are looked at to find [Reseeding.other_ways] whose secrets can be others.
 const most_looked: u32 = 64
@@ -281,6 +319,8 @@ export positional fn lay(
   if listed(&room, &p, &v, one, &i) != "" { return Laid() }
   var made = Laid()
   made.plan = Reaching.plan(&room, &i, &to)
+  let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one))
+  made.inputs = Coverage(is_all = drawing.is_all, drawn = drawing.count, every = every_of(&i, drawing))
   let types = Sourcing.table(&p)
   let t = &types[0] else { return made }
   if i.items.count == 0 or not Reseeding.hides(&t, &i) { return made }
@@ -497,6 +537,12 @@ positional fn drawing_of(
   return Drawing(count = sat(Corners.draws(&i) + drawn_beside(sort == .identity, draws)))
 }
 
+// How many inputs made code counts through for a block that has [drawing] in its table, or 0.
+positional fn every_of(i: &Domains.Inputs, drawing: Drawing) -> u64 {
+  if drawing.is_all or not i.turns { return 0 }
+  return Exhausting.whole(&i, most_every)
+}
+
 positional fn make_at(
   i: &Domains.Inputs,
   room: &Supplies.Supply,
@@ -519,6 +565,7 @@ positional fn draw_again(
 ) -> bool {
   if one.test.sort == .example or input == no_input { return false }
   if listed(&room, &p, &v, one, &i) != "" { return false }
+  if input & every_bit != 0 { return Exhausting.nth(&i, &room, u64(input & ~every_bit), &now) }
   let drawing = drawing_of(&i, one.test.sort, has_condition(&p, one), p.effort.draws)
   var made: u32 = 0
   let turns: u32 = u32(min(drawing.count, u64(greatest(u32))))
@@ -647,7 +694,9 @@ positional fn put_property(
       Pir.Table(name = table, type = Pir.single(kind = .u64), count = sat(u32(entries)), at = first),
     )
   }
-  say(&room, &text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
+  let every = every_of(&i, drawing)
+  let drawn_name: [u8] = if every == 0 then name else room.joined([name, "'drawn"])
+  say(&room, &text, ["\nfn @", drawn_name, " (%start: ptr) -> (u32) effect node {\n"])
   say(&room, &text, ["  %frame = stack ", room.decimal(Reaching.slot_at(i.bytes, points_of(&i))), "\n"])
   say(&room, &text, ["  %zero = const u64 0\n  %one = const u64 1\n  %none = const u32 0\n"])
   say(&room, &text, ["  %head = const u64 ", room.decimal(i.bytes), "\n"])
@@ -718,7 +767,94 @@ positional fn put_property(
   }
   say(&room, &text, ["  %what = select %failed, %bad, ", other, "\n"])
   put_keeping(&room, &text, name, [met, of, needed, line])
+  if every != 0 {
+    put_every(&room, &text, &i, name, every)
+    put_choice(&room, &text, name)
+  }
   return true
+}
+
+// The function `'asks.N'every` counts through the [every] inputs of the block, each item of [i] a digit and the last
+// one the fastest, as [Exhausting.nth] has them. It stops at the first that does not hold and keeps its place.
+positional fn put_every(
+  room: &Supplies.Supply,
+  text: &Lists.List(u8),
+  i: &Domains.Inputs,
+  name: [u8],
+  every: u64,
+) {
+  let count = i.items.count
+  say(&room, &text, ["\nfn @", name, "'every (%start: ptr) -> (u32) effect node {\n"])
+  say(&room, &text, ["  %frame = stack ", room.decimal(i.bytes), "\n"])
+  say(&room, &text, ["  %zero = const u64 0\n  %one = const u64 1\n  %none = const u32 0\n"])
+  say(&room, &text, ["  %head = const u64 ", room.decimal(i.bytes), "\n"])
+  say(&room, &text, ["  %count = const u64 ", room.decimal(every), "\n"])
+  for k in 0..count {
+    let one = i.items.get(k) else { break }
+    let n: [u8] = room.decimal(k)
+    let first = if one.closed then Domains.known(&i, one, 0) else one.low
+    say(&room, &text, ["  %last.", n, " = const u64 ", room.decimal(wrap(u64(one.span))), "\n"])
+    say(&room, &text, ["  %low.", n, " = const u64 ", room.decimal(wrap(u64(first))), "\n"])
+  }
+  say(&room, &text, ["  %turns, %bad"])
+  for k in 0..count { say(&room, &text, [", %end.", room.decimal(k)]) }
+  say(&room, &text, [" = loop bound ", room.decimal(every), " carry(%k: u64 = %zero, %was: u32 = %none"])
+  for k in 0..count { say(&room, &text, [", %d.", room.decimal(k), ": u64 = %zero"]) }
+  say(&room, &text, [") -> (u64, u32"])
+  for k in 0..count { say(&room, &text, [", u64"]) }
+  say(&room, &text, [") {\n    erase %frame, %head\n"])
+  for k in 0..count {
+    let one = i.items.get(k) else { break }
+    let n: [u8] = room.decimal(k)
+    say(&room, &text, ["    %v.", n, " = add.wrap %low.", n, ", %d.", n, "\n"])
+    let bytes = one.kind.bytes()
+    var stored: [u8] = room.joined(["%v.", n])
+    if bytes < 8 {
+      stored = room.joined(["%b.", n])
+      say(&room, &text, ["    ", stored, " = wrap u", room.decimal(8 * bytes), ", %v.", n, "\n"])
+    }
+    say(&room, &text, ["    store ", stored, ", %frame + ", room.decimal(one.at), "\n"])
+  }
+  say(&room, &text, ["    %got = call @", name, "'one(%frame) -> (u32)\n"])
+  // The digits go on from the last one, each as long as those behind it came to their ends.
+  var carries: [u8] = ""
+  for back in 0..count {
+    let k: u32 = sat(count - (back + 1))
+    let n: [u8] = room.decimal(k)
+    say(&room, &text, ["    %over.", n, " = eq %d.", n, ", %last.", n, "\n"])
+    say(&room, &text, ["    %up.", n, " = add.wrap %d.", n, ", %one\n"])
+    if back == 0 {
+      say(&room, &text, ["    %next.", n, " = select %over.", n, ", %zero, %up.", n, "\n"])
+      carries = room.joined(["%over.", n])
+    } else {
+      say(&room, &text, ["    %turned.", n, " = select %over.", n, ", %zero, %up.", n, "\n"])
+      say(&room, &text, ["    %next.", n, " = select ", carries, ", %turned.", n, ", %d.", n, "\n"])
+      let both: [u8] = room.joined(["%carry.", n])
+      say(&room, &text, ["    ", both, " = and ", carries, ", %over.", n, "\n"])
+      carries = both
+    }
+  }
+  say(&room, &text, ["    %k2 = add %k, %one\n    %in = lt %k2, %count\n    %good = eq %got, %none\n"])
+  say(&room, &text, ["    %more = and %good, %in\n    next %k2, %got"])
+  for k in 0..count { say(&room, &text, [", %next.", room.decimal(k)]) }
+  say(&room, &text, [" while %more\n  }\n"])
+  say(&room, &text, ["  %failed = ne %bad, %none\n  %final = sub %turns, %one\n  %ran = wrap u32, %final\n"])
+  say(&room, &text, ["  %mark = const u32 ", room.decimal(every_bit), "\n  %marked = add.wrap %ran, %mark\n"])
+  say(&room, &text, ["  %nothing = const u32 4294967295\n  %number = select %failed, %marked, %nothing\n"])
+  say(&room, &text, ["  %what = select %failed, %bad, %none\n"])
+  put_keeping(&room, &text, name, [])
+}
+
+// The function `'asks.N` of a block that has both: it calls the one that its cell asks for.
+positional fn put_choice(room: &Supplies.Supply, text: &Lists.List(u8), name: [u8]) {
+  say(&room, &text, ["\nfn @", name, " (%start: ptr) -> (u32) effect node {\n"])
+  say(&room, &text, ["  %kept = address @", name, "'kept\n"])
+  say(&room, &text, ["  %mode = load u32, %kept + ", room.decimal(every_at), "\n"])
+  say(&room, &text, ["  %none = const u32 0\n  %all = ne %mode, %none\n"])
+  say(&room, &text, ["  %code = if %all -> (u32) {\n"])
+  say(&room, &text, ["    %every = call @", name, "'every(%start) -> (u32)\n    yield %every\n  } else {\n"])
+  say(&room, &text, ["    %drawn = call @", name, "'drawn(%start) -> (u32)\n    yield %drawn\n  }\n"])
+  say(&room, &text, ["  return %code\n}\n"])
 }
 
 // The function that calls the block with the frame at an address: each input finds the cells as a program of its own
