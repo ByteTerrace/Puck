@@ -527,30 +527,27 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
     // What a buffer of a function that went in opened is found by the second round.
     // And one more behind a round in which a loop came to hand a place on ([Rewriting.Walker.hands]).
     let rounds = 2 + min(d.order.again, 6)
-    var is_made = false
     for round in 0..rounds + 1 {
       let had = length(body.steps)
       // Behind the first round comes another one if a call went in.
-      let did = goes(&d, &h, f, &body)
+      let did = goes(&d, &h, f, &body, round > 0 or d.order.again != 0)
       h.work.reset(to = 0)
       if did == .failed {
         h.told.left = sat(h.told.left + 1)
+        // What the first round made of it would go with [Hand.half].
+        if round > 0 {
+          let kept = stack(Supplies.Supply)
+          kept.open(&h.kept.source)
+          let made = stack(body)
+          copies(&kept, made, &body)
+          if kept.short { h.is_short = true }
+        }
         break
       }
-      is_made = true
       Pools.note(&d.is_new, at, true)
       if did == .done and round == 0 and d.order.again == 0 { break }
       if round == 1 and length(body.steps) != had { h.told.changed = sat(h.told.changed + 1) }
       if round + 1 >= rounds and did != .handed { break }
-    }
-    // What the rounds made lies in [Hand.half], which goes with the function. Only what the last one made stays: with
-    // every round's copy kept to the end, the finished bodies took twice the room of their rows.
-    if is_made {
-      let kept = stack(Supplies.Supply)
-      kept.open(&h.kept.source)
-      let made = stack(body)
-      copies(&kept, made, &body)
-      if kept.short { h.is_short = true }
     }
   } else {
     // What it holds is said in its own steps, and would be said nowhere in a caller.
@@ -562,9 +559,9 @@ positional fn function(d: &Desk, h: &Hand, at: u32) {
 // What one walk of a function came to.
 enum Did: u8 { failed = 0 done = 1 more = 2 handed = 3 }
 
-// Walks through [f], whose code is [body], and has that be what comes of it, in [Hand.half], until the function is
-// done. Where that fails it stays what it was.
-positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body) -> Did {
+// Walks through [f], whose code is [body], and has that be what comes of it. Where that fails it stays what it was.
+// That stays if [is_last] or if no call went in, and else only until the function is done.
+positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body, is_last: bool) -> Did {
   let w = stack(Rewriting.Walker)
   w.p.room.open(&h.work.source)
   w.p.table = d.tables
@@ -579,7 +576,7 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, body: &Pir.Body) -> Did 
   let to = stack(Pourings.Rows)
   if not Pourings.pour(&w.p, &body, &to) { return .failed }
   let kept = stack(Supplies.Supply)
-  kept.open(&h.half.source)
+  kept.open(if is_last or not w.took then &h.kept.source else &h.half.source)
   let made = stack(body)
   made.steps = kept.copy(to.steps.used())
   made.values = kept.copy(to.values.used())
