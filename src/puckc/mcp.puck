@@ -446,8 +446,6 @@ example {
 
 // The most texts that an argument has: as many words as a command takes ([Shell]).
 const most_texts: u32 = CommandLines.most_words
-// The bytes of what is said of a refused command: the words that it quotes are those of a tool's call.
-const refusal_bytes: u64 = 1 << 17
 
 struct Element { type: [u8] }
 struct Property {
@@ -611,19 +609,20 @@ export positional fn wrong_with(r: &Supplies.Supply, m: Message, tool: Tool) -> 
   if tool == .rename or tool == .ask or tool == .check or tool == .edit or tool == .puckc {
     let words = words_of(&r, m, tool)
     let first = words[0] else { return "`words` has no command" }
-    let to = stack(Texts.Writer(to = r.zeros(refusal_bytes)))
-    let is_command = CommandLine.with_command(first, (command, shared) {
+    // What the declaration of the command has against the words, in the words that the command itself would say.
+    var said: [u8] = ""
+    let found: u32? = CommandLine.with_command(first, (command, shared) {
       let bad = CommandLine.read(command, shared, words[1..] else [], &stack(CommandLines.Parsed))
-      if bad.fault != .sound { CommandLines.say(bad, &to) }
+      if bad.fault != .sound { said = format_problem(&r, bad) }
       0
-    }) != none
-    if not is_command {
+    })
+    if found == none {
       return format_problem(
         &r,
         CommandLines.Problem(fault = .unknown_command, word = first, other = CommandLine.nearest_verb(first)),
       )
     }
-    if to.used != 0 or to.missed != 0 { return to.written() else "the refused word is too long" }
+    if said != "" { return said }
   }
   return ""
 }
@@ -688,7 +687,9 @@ export positional fn words_of(r: &Supplies.Supply, m: Message, tool: Tool) -> [[
   }
   for p in parameters {
     if p.tool != tool { continue }
-    if p.takes == .truth and truth_given(m, p.name) { r.push(&words, r.joined(["--", p.name])) }
+    // What an option takes stands in the declaration of its command.
+    let spec = resolved(&r, p)
+    if spec.takes == .truth and truth_given(m, p.name) { r.push(&words, r.joined(["--", p.name])) }
     if p.name == "platform" or p.name == "isa" {
       let value = text_given(&r, m, p.name)
       if value != "" {
