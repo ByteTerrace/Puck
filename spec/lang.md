@@ -1631,9 +1631,10 @@ What a function looks up behind a block and then puts elsewhere counts for its
 caller as what lay there at the call.
 `puckc check` names each function where it let go of a view. It can lose track
 of a member, or of what lies more than four views deep, or reach a limit on
-loops or calls. In what a function is handed, its callers tell places apart up to
-two views deep. What it puts further in counts as shown by the second view: when
-that memory ends, all that is reached by the second view is over
+loops or calls. In what a function is handed, its callers tell memory apart up to
+four views deep ([`E019`](../cases/refused/E019-over-views-of-a-caller.puck)), and
+places in it up to two. What it puts further in can lie anywhere in the memory
+that it puts it into
 ([`E019`](../cases/refused/E019-deep-in-what-is-handed.puck)). `link`, `compose` and
 `run` leave that to `check`.
 A [growing](../src/std/collections/growable.puck) list ends the views of its old

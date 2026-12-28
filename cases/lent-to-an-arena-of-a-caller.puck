@@ -1,0 +1,26 @@
+/// A function lends a buffer of its own to an arena of the caller and closes that before it returns, or has the
+/// caller's room in its place then. The other side is `cases/refused/E011-left-in-an-arena-of-a-caller.puck`.
+module LentToAnArenaOfACaller
+import Arenas
+
+fn closes(a: &Arenas.Arena) -> u32 {
+  a.over(stack([u8; 256]))
+  let made = room([u32; 2], &a.source) else []
+  if length(made) == 2 { made[1] = 5 }
+  let found = made[1] else 0
+  a.close()
+  return found
+}
+fn opens_it_again(a: &Arenas.Arena, bytes: &[u8]) {
+  a.over(stack([u8; 256]))
+  a.close()
+  a.over(bytes)
+}
+
+example {
+  let a = stack(Arenas.Arena)
+  closes(a = &a) == 5
+  opens_it_again(a = &a, bytes = stack([u8; 256]))
+  let made = room([u32; 2], &a.source) else { return }
+  made[0] == 0
+}
