@@ -456,7 +456,7 @@ positional fn judge(c: &Writing.Writer, cycle: u32, found: &Found, to: &Lists.Li
 positional fn headers(c: &Writing.Writer, cycle: u32, found: &Found, said: Together) -> bool {
   let told = c.s.book.mistakes.count
   let members = found.members.leads(cycle)
-  let branches = any(for k in members { at(&c, k).falls_in_bound }) and most_made(&c, cycle, found) > 1
+  let branches = any(for k in members { at(&c, k).falls_in_bound }) and most_made(&c, cycle, &found) > 1
   for k in members {
     let f = at(&c, k)
     if c.s.book.mistakes.count != told { return false }

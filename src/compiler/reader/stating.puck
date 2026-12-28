@@ -491,7 +491,8 @@ export positional fn total(c: &Writing.Writer, f: &Modules.Function, node: u32) 
 
 // Whether some name in the clause [node] is that of a parameter of [f], which makes it a formula.
 positional fn names_parameter(c: &Writing.Writer, f: Modules.Function, node: u32) -> bool {
-  for part in node + 1..max(node + 1, c.s.tree.node(node).next) {
+  let first = sat(node + 1)
+  for part in first..max(first, c.s.tree.node(node).next) {
     if c.s.kind(part) != .Name { continue }
     let word = c.s.word(part, 0)
     for param in (f.params.view(c.s.m.params.used()) else []) {

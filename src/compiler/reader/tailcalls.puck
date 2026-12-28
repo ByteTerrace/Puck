@@ -62,7 +62,8 @@ export positional fn framed(types: &Types.Table, b: &Core.Body, to: &[bool]) {
 
 // Marks the value [v] if it can hold an address, or if it is room itself. Returns whether that is new.
 positional fn mark(types: &Types.Table, b: &Core.Body, to: &[bool], v: u32, is_room: bool) -> bool {
-  if to[v] else true { return false }
+  let is_marked = to[v] else true
+  if is_marked { return false }
   if not is_room {
     let row = types.row(b.value(v).type)
     let is_address = row.is.form == .view
