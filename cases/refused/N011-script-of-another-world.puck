@@ -1,0 +1,43 @@
+// A script is started and stopped by its own module alone, and never by a place that is only read.
+// edits mend it
+module Hall
+input door: Door
+tick {
+  // says N011 placeholder "Only module `Door` starts and stops its scripts"
+  door.knock()
+}
+module Yard
+input door: Door
+tick {
+  // says N011 placeholder "Only module `Door` starts and stops its scripts"
+  if door.shut { door.knock.stop() }
+}
+module Door
+export state { shut: bool = false }
+script knock() {
+  wait 1
+  shut = true
+}
+tick { if not shut and not knock.running { knock() } }
+
+module Lifts
+struct Car { floor: u32 = 0 }
+state { cars: [Car; 2] calls: u32 = 0 }
+script ride(car: &Car) {
+  wait 1
+  car.floor = 1
+}
+fn sends(all: [Car]) {
+  for k in 0..length(all) {
+    // says N011 placeholder "is read-only"
+    all[k].ride()
+    // says N011 placeholder "is read-only"
+    all[k].ride.stop()
+  }
+}
+fn sends_all(all: &[Car]) { for k in 0..length(all) { if calls_none(car = all[k]) { all[k].ride() } } }
+fn calls_none(car: Car) -> bool { return car.floor == 0 }
+tick {
+  sends(all = cars[0..2])
+  sends_all(all = &cars[0..2])
+}
