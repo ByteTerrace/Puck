@@ -429,8 +429,13 @@ positional fn list_fact(
 /// Asks [v] for the code of each line with `=>` that stands behind a function which the program has, in all versions of
 /// that line, and has it made. It comes behind [Versions.make]. What the code of a line calls can have lines too, so this
 /// goes on until nothing more is asked. A function that comes to one through an interface, or to one from outside, has
-/// none of its lines asked: no program here holds that code, and no such line is used. [room] is for the looking.
-export positional fn ask_lines(room: &Supplies.Supply, p: &Sourcing.Program, v: &Versions.Versions) {
+/// none of its lines asked: no program here holds that code, and no such line is used.
+///
+/// Returns, in memory of [room], the symbols of the functions that this had made and the program did not have before.
+/// They are there to be read, and `Swaps` takes out those that nothing else reaches.
+export positional fn ask_lines(room: &Supplies.Supply, p: &Sourcing.Program, v: &Versions.Versions) -> [u32] {
+  let had: &[bool] = room.zeros(v.o.m.symbols.count)
+  for one in v.o.m.functions.used() { had[one.name] = true else { continue } }
   var from: u32 = 0
   // Each turn begins behind all versions of the turn before, and there is an end of those.
   while from < v.all.count bound greatest(u32) {
@@ -450,6 +455,9 @@ export positional fn ask_lines(room: &Supplies.Supply, p: &Sourcing.Program, v: 
     from = end
     v.make()
   }
+  let added = stack(Lists.List(u32))
+  for one in v.o.m.functions.used() { if not (had[one.name] else false) { room.push(&added, one.name) } }
+  return added.used()
 }
 
 // Whether the function [symbol] of the program of [v] is, or comes to, one whose code the program does not hold.

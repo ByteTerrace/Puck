@@ -17,6 +17,9 @@
 /// that can end the program. So no caller can tell whether such a function ran, and nothing that is told or written
 /// changes its order. Only the time differs.
 ///
+/// **Nothing of a line stays behind.** The code of a line's two sides is there to be read here. What was made for it
+/// alone ([swap_all]) goes behind that, in front of the passes: they would count a call from there as one more caller.
+///
 /// **It ends.** Each swap takes at least one call out of a function and puts in no more than it takes. Where it takes
 /// more than it puts in, the number of calls falls. Where it takes as many, all calls of the left side go, among them
 /// that of the function which the line stands behind, and each that comes stands above that in the module or in a
@@ -64,16 +67,17 @@ const first_bytes: u64 = 1 << 24
 /// What came of [polish]. With [Came.unweighed] a side could not be made or priced, which is a fault of the compiler.
 export enum Came: u8 { done = 0 no_memory = 1 unweighed = 2 }
 
-/// Uses the lines of [m] that hold and then does what [Polishing.run] does with [order]. All that lasts gets its
-/// memory from [rows].
+/// Does [swap_all] with [aside], and then what [Polishing.run] does with [order]. All that lasts gets its memory from
+/// [rows].
 export positional fn polish(
   m: &Pir.Module,
   rows: &Supplies.Supply,
   by: &Pages.System,
+  aside: [u32],
   order: Polishing.Order,
   did: &Polishing.Polish,
 ) -> Came {
-  let came = swap_all(&m, &rows, &by, order.writes_over)
+  let came = swap_all(&m, &rows, &by, aside, order.roots, order.writes_over)
   if came != .done { return came }
   return if Polishing.run(&m, &rows, &by, order, &did) then .done else .no_memory
 }
@@ -120,11 +124,23 @@ struct Truth { of: u32 number: u128 holds: bool }
 // What is known in the function that is changed.
 struct Here { params: [Pir.Param] = [] facts: Facts.Facts truths: Lists.List(Truth) is_ready: bool }
 
-/// The first half of [polish] alone, for who takes a module apart before it: it uses the lines in all functions of [m].
+/// The first half of [polish] alone, for who takes a module apart before it: it uses the lines in all functions of [m],
+/// and then takes out of [m] what was made for the lines alone. [aside] has the symbols of the functions that
+/// `Upholding.ask_lines` had made. Those that neither [roots] nor another function of [m] reaches by then go, with
+/// what only they name.
+///
 /// Where [writes_over] is not set, [m] gets code of its own before anything is written, since others read the code
 /// that it shares with them.
-export positional fn swap_all(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages.System, writes_over: bool) -> Came {
-  if not any(for f in m.functions.used() { f.holds }) { return .done }
+export positional fn swap_all(
+  m: &Pir.Module,
+  rows: &Supplies.Supply,
+  by: &Pages.System,
+  aside: [u32],
+  roots: [u32],
+  writes_over: bool,
+) -> Came {
+  let has_holds = any(for f in m.functions.used() { f.holds })
+  if not has_holds and length(aside) == 0 { return .done }
   let stays = stack(Arenas.Arena)
   if not stays.open(by = &by, first = first_bytes) { return .no_memory }
   let c = stack(Edited.Code)
@@ -138,7 +154,11 @@ export positional fn swap_all(m: &Pir.Module, rows: &Supplies.Supply, by: &Pages
   room.open(&stays.source)
   let d = stack(Desk)
   d.by = view_from_pointer(&[Pages.System], address(by), 1)
-  let came = all_functions(&d, &c, &room, &m, &rows, writes_over)
+  var came: Came = .done
+  if has_holds { came = all_functions(&d, &c, &room, &m, &rows, writes_over) }
+  // The code of the lines goes here, in front of the passes: they count the callers of each function, and one that only
+  // a line calls would keep a function from going into the single caller that the program has for it.
+  if came == .done and length(aside) != 0 and not Merged.drop_aside(&c, &m, aside, roots) { came = .no_memory }
   c.arena.close()
   stays.close()
   return came

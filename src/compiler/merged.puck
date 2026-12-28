@@ -426,6 +426,41 @@ export positional fn keep_shared(c: &Edited.Code, m: &Pir.Module, roots: [u32], 
   return true
 }
 
+/// Leaves out of [m] those of the functions [aside], by their symbols, that neither [roots] nor a function of [m] beside
+/// [aside] reaches, with the tables, cells and externals that only those name. All else stays, in its order, also what
+/// nothing reaches. [m] may share its rows with another module, as for [keep_shared]. Returns `false` if there is no
+/// memory, and then [m] is not to be used.
+export positional fn drop_aside(c: &Edited.Code, m: &Pir.Module, aside: [u32], roots: [u32]) -> bool {
+  let room = &c.room
+  let is_aside: &[bool] = room.zeros(m.symbols.count)
+  for one in aside { is_aside[one] = true else { continue } }
+  let from = stack(Lists.List(u32))
+  room.push_all(&from, roots)
+  for one in m.functions.used() { if not (is_aside[one.name] else false) { room.push(&from, one.name) } }
+  let stays = stack(Kept)
+  let theirs = stack(Kept)
+  if not find_kept(&c, &m, from.used(), false, [], &stays) { return false }
+  if not find_kept(&c, &m, aside, false, [], &theirs) { return false }
+  // What only [aside] reaches goes. Finding them can have added a symbol.
+  let is_gone: &[bool] = room.zeros(m.symbols.count)
+  for one in theirs.functions.used() { is_gone[one.name] = true else { continue } }
+  for one in theirs.tables.used() { is_gone[one.name] = true else { continue } }
+  for one in theirs.cells.used() { is_gone[one] = true else { continue } }
+  for one in theirs.externals.used() { is_gone[one.name] = true else { continue } }
+  for one in stays.functions.used() { is_gone[one.name] = false else { continue } }
+  for one in stays.tables.used() { is_gone[one.name] = false else { continue } }
+  for one in stays.cells.used() { is_gone[one] = false else { continue } }
+  for one in stays.externals.used() { is_gone[one.name] = false else { continue } }
+  let left = stack(Kept)
+  for one in m.functions.used() { if not (is_gone[one.name] else false) { c.rows.push(&left.functions, one) } }
+  for one in m.tables.used() { if not (is_gone[one.name] else false) { c.rows.push(&left.tables, one) } }
+  for one in m.cells.used() { if not (is_gone[one] else false) { c.rows.push(&left.cells, one) } }
+  for one in m.externals.used() { if not (is_gone[one.name] else false) { c.rows.push(&left.externals, one) } }
+  if c.is_short() { return false }
+  put_kept(&c, &m, &left)
+  return not c.is_short()
+}
+
 positional fn put_kept(c: &Edited.Code, m: &Pir.Module, kept: &Kept) {
   m.functions = kept.functions
   m.tables = kept.tables
