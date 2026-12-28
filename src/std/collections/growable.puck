@@ -231,6 +231,8 @@ struct Pair { key: u64 = 0 at: u32 = 0 kind: u32 = 0 }
 // A stream of events grows in an arena with room to double.
 const events: u32 = 64
 const event_bytes = 2 * events * size(u32)
+// The most elements that a workload appends at once.
+const batch: u32 = 16
 
 /// Ensures the ring can hold [least] elements in queue order, returning `false` without changes on failure. Like
 /// [reserve] it doubles a full ring, or asks for an eighth more from [Memory.Source.stays_from] bytes on, and for
@@ -347,6 +349,104 @@ workload(head: u32 in 0..events, held: u32 in 0..=events, item: u32) {
 // Keep allocation off the path with a free slot. After a failed resize the original block is intact.
 fn push_ring_grown(to: &Rings.Ring(T), item: T, from: &Memory.Source) -> bool where T in zeroed {
   return reserve_ring(of = &to, least = u64(to.count) + 1, from = &from) and to.push(item)
+}
+
+/// Appends [items] to [to] in order, returning `false` without changes if growth fails. The source may be part of the
+/// ring. Growth follows [reserve_ring] and invalidates views. It needs temporary space for a copy of [items] where
+/// [from] can free moved storage, and where the elements of the ring go around the end of it.
+export fn push_all_ring(to: &Rings.Ring(T), items: [T], from: &Memory.Source) -> bool where T in zeroed {
+  if to.push_all(items) { return true }
+  let own = to
+  let least = u64(own.count) + length(items)
+  // [items] may lie in the ring. A source that keeps leaves them as they were in a block that moves. A block that grows
+  // where it lies keeps them only if the ring is in one piece: else a part of it moves, maybe onto [items].
+  let is_one_piece = own.head == length(own.memory) or own.count <= length(own.memory) - own.head
+  if from.keeps and is_one_piece {
+    return reserve_ring(of = &to, least = least, from = &from) and to.push_all(items)
+  }
+  return push_ring_copied(to = &to, items = items, least = least, from = &from)
+}
+
+// A plain append that brings the first storage, one that goes around the end, and one that grows a ring in that state.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let ring = stack(Rings.Ring(u8))
+  push_all_ring(to = &ring, items = "abcdef", from = &arena.source)
+  length(ring.memory) == 8 and ring.count == 6
+  ring.drop_first(4)
+  push_all_ring(to = &ring, items = "ghijk", from = &arena.source)
+  length(ring.memory) == 8 and length(ring.used().second) == 3
+  push_all_ring(to = &ring, items = "lmno", from = &arena.source)
+  length(ring.memory) == 16 and ring.count == 11
+  for byte in "efghijklmno" { ring.pop() == byte }
+  ring.pop() == none
+}
+
+// Append a part of the ring's own views to it, from sources that keep and that do not, that double and that grow by an
+// eighth. What goes in is what the views showed before.
+property(
+  head: u32 in 0..=8,
+  count: u32 in 0..=8,
+  from: u32 in 0..=8,
+  n: u32 in 0..=8,
+  is_second: bool,
+  is_kept: bool,
+  is_eighth: bool,
+) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 256]))
+  let source = stack(arena.source)
+  source.keeps = is_kept
+  source.stays_from = if is_eighth then 1 else 0
+  let memory = room([u8; 8], &source) else { return false }
+  for i in 0..8 { memory[i] = 10 + i else { return false } }
+  let ring = stack(Rings.Ring(memory = memory, head = head, count = count))
+  let part = if is_second then ring.used().second else ring.used().first
+  let start = min(u64(from), length(part))
+  let rest = part[start..]
+  let items = rest[0..min(u64(n), length(rest))]
+  let expected = stack(Lists.List(memory = stack([u8; 16])))
+  for i in 0..count { expected.push(u8(10 + (u64(head) + i) % 8)) }
+  for item in items { expected.push(item) }
+  push_all_ring(to = &ring, items = items, from = &source)
+  ring.count == expected.count
+  for i in 0..expected.count { ring.get(i) == expected.get(i) }
+}
+
+// Growth that fails behind the copy leaves the ring as it was, and the copy is given back.
+example {
+  for way in 0..2u32 {
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 32]))
+    let source = stack(arena.source)
+    source.keeps = way == 0
+    let ring = stack(Rings.Ring(u8))
+    push_all_ring(to = &ring, items = "abcdefgh", from = &source)
+    ring.drop_first(2)
+    ring.push_all("i")
+    not push_all_ring(to = &ring, items = "012345", from = &source)
+    // The padding in front of the copy stays.
+    length(ring.memory) == 8 and ring.head == 2 and ring.count == 7 and arena.in_use() == 16
+    for byte in "cdefghi" { ring.pop() == byte }
+  }
+}
+
+workload(head: u32 in 0..events, held: u32 in 0..=events, n: u32 in 1..=batch) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; event_bytes]))
+  let memory = room([u32; events], &arena.source) else { return }
+  let ring = stack(Rings.Ring(memory = memory, head = head, count = held))
+  push_all_ring(to = &ring, items = stack([u32; batch])[0..n], from = &arena.source)
+}
+
+// Copy for [push_all_ring] before growing, as [push_copied] does for a list.
+fn push_ring_copied(to: &Rings.Ring(T), items: [T], least: u64, from: &Memory.Source) -> bool where T in zeroed {
+  let copied = room([T; length(items)], &from) else { return false }
+  Views.copy_items(to = &copied, from = items)
+  let fits = reserve_ring(of = &to, least = least, from = &from) and to.push_all(copied)
+  free_room(block = copied, from = &from)
+  return fits
 }
 
 // Check every starting position, including the end, and every occupancy. Growth preserves order, extends the final
