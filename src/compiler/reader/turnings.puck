@@ -281,7 +281,9 @@ export positional fn gone_over(c: &Writing.Writer, parts: Each, found: Writing.F
     let count = d.number(long, Constants.count_of(&c, found))
     return Range(from = zero, until = count, type = long, found = found, over = .table, is_right = true)
   }
-  let own = if found.is == .constant then Constants.value_of(&c, found, parts.from) else found
+  // What shows them is read once, where the loop begins: the body, or a call in it, can put another view there.
+  let whole = if found.is == .constant then Constants.value_of(&c, found, parts.from) else found
+  let own = Indexing.taken(&c, whole, parts.from)
   if own.is == .place and c.s.row(own.type).is.form == .population {
     if c.s.row(c.s.row(own.type).is.of).is.form != .record and c.s.kind(parts.from) == .Unary {
       c.s.tell(
