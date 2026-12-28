@@ -768,6 +768,7 @@ positional fn loops(
   let _ = Weaving.binds_all(&w, region.params, begins.used())
   let first_roots = stack(Lists.List(u32))
   Plain.off_reads(&w, test, &first_roots)
+  w.l.c.room.push_all(&first_roots, Weaving.brought_by(&w, at))
   let cond = Plain.asks_test(&w, region.first, test, first_roots.used())
   if w.l.known(cond) == 1 {
     turns(&w, at, own, region, begins.used(), test)
@@ -785,6 +786,7 @@ positional fn loops(
   let to = stack(Lists.List(u32))
   let off = Surveying.off_of(&w, test)
   for nth in 0..own.count { Weaving.hands(&w, w.l.body.read(off, nth), sat(own.value + nth), &to) }
+  for v in Weaving.brought_by(&w, at) { Weaving.hands(&w, v, v, &to) }
   go(&w, Weaving.sorts * min(at, 1 << 29) + Weaving.behind_it, to.used())
   w.l.region = around
   w.l.ends(kept)
@@ -902,6 +904,7 @@ positional fn begins_again(w: &Weaving.Loom, at: u32, begins: [u32]) depth Weavi
   let others = stack(Lists.List(u32))
   let off = Surveying.off_of(&w, head.test)
   for nth in 0..target.count { Weaving.hands(&w, w.l.body.read(off, nth), sat(target.value + nth), &others) }
+  for v in Weaving.brought_by(&w, at) { Weaving.hands(&w, v, v, &others) }
   var ends = Weaving.sorts * min(at, 1 << 29) + Weaving.behind_it
   var one = at
   for _ in 0..8 {

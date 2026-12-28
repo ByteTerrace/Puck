@@ -1,0 +1,22 @@
+/// What a loop gives is handed on only where it is there: not on the way on which the loop met its limit.
+module Limits
+enum E { w0 w1(u32) }
+struct A { k: E }
+
+fn turned(n: u32, x: E, y: E) -> A {
+  var v = x
+  var c: u32 = 0
+  while c < n bound 9 else { return A(k = .w0) } {
+    v = if c % 2 == 0 then y else x
+    wrap(c += 1)
+  }
+  if false { }
+  return A(k = v)
+}
+
+example {
+  turned(n = 0, x = .w1(3), y = .w1(4)) == A(k = .w1(3))
+  turned(n = 1, x = .w1(3), y = .w1(4)) == A(k = .w1(4))
+  turned(n = 2, x = .w1(3), y = .w1(4)) == A(k = .w1(3))
+  turned(n = 10, x = .w1(3), y = .w1(4)) == A(k = .w0)
+}
