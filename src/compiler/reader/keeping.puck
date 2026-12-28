@@ -203,6 +203,19 @@ positional fn keep(c: &Writing.Writer, at: u32, node: u32) {
   for k in 0..length(c.s.listed(c.s.row(type).is.facts)) { ask(&c, at, type, sat(u32(k)), node, nowhere) }
 }
 
+/// A state of the type [type] at [from] is copied whole to [to], at [node]: asks whether it is as it says, which the
+/// copy then is.
+export positional fn copied(c: &Writing.Writer, to: u32, from: u32, type: u32, node: u32) {
+  let is = c.s.row(type).is
+  let says = length(c.s.listed(is.facts)) != 0 and is.marks & .state != .none
+  if says { for k in 0..length(c.s.listed(is.facts)) { ask(&c, from, type, sat(u32(k)), node, nowhere) } }
+  let _ = c.draft.put(Core.Step(op = .copy, type = type), stack([to, from]))
+  if not says { return }
+  // Both, since the two can be one state, whose write would else forget what is known of the first.
+  let _ = c.draft.put(Core.Step(op = .trust, type = type), stack([from]))
+  let _ = c.draft.put(Core.Step(op = .trust, type = type), stack([to]))
+}
+
 /// Knows what the state says where the function [f] begins. A `migrate` has yet to make it.
 export positional fn begins(c: &Writing.Writer, f: Modules.Function) {
   if f.role == .test or f.role == .migrate or f.role == .script { return }

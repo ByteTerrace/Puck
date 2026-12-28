@@ -141,10 +141,17 @@ export positional fn sign_type(c: &Writing.Writer, sign: u8) -> u32 {
       else 0
 }
 
-/// `stack(State)`: a state that begins as its fields say, and then as the `begin` of its module does.
+/// `stack(State)`: a state that begins as its fields say, and in a test then as the `begin` of its module does. Code of
+/// a module makes one of its own state alone, to try things on: nothing runs or saves it.
 export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Writing.Found {
-  if not c.is_test {
-    c.s.tell(.T026, node, "Only tests can create state\nhelp: Use a struct for local data.\nplaceholder: 0", "", "")
+  if not c.is_test and (c.is_constant or type != c.s.m.state) {
+    c.s.tell(
+      .T026,
+      node,
+      "Only tests can create this state\nhelp: Use a struct for local data.\nplaceholder: 0",
+      "",
+      "",
+    )
     return c.broken()
   }
   let d = &c.draft
@@ -153,6 +160,7 @@ export positional fn state_here(c: &Writing.Writer, node: u32, type: u32) -> Wri
   Keeping.begun(&c, at)
   var made = Settling.place(&c, at, type, true)
   made.is_made = true
+  if not c.is_test { return made }
   var begin: u32 = nowhere
   var inputs: u64 = 0
   if type == c.s.m.state {
