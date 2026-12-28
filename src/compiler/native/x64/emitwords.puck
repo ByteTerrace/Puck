@@ -122,8 +122,9 @@ positional fn memory_flags(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   }
 }
 
-// The jump through a table: the distance of each way back from the table stands there in 4 bytes. r10 takes that
-// and r11 the address.
+// The jump through a table: the distance of each way back from the table stands there in 2 bytes, which halves what
+// the table takes of the first cache. `Encode` has it read 4 where a way lies further back than 2 say, and knows the
+// load by the label of its note. r10 takes the distance and r11 the address.
 positional fn table(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let which = w.held_in(c.used(i)[0] else Lir.Arg(), Seats.r10)
   w.n.reach_table(i.label)
@@ -136,7 +137,18 @@ positional fn table(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
     base = Instructions.no_register,
     index = Instructions.no_register,
   ))
-  w.memory(the_mov, 4, Seats.r10, Seats.Mem(base = Seats.r11, index = which, scale = 4))
+  // movzx r10d, word ptr [r11 + 2*which]
+  w.n.add(Assembler.Note(
+    label = u32(Notes.Reads.distances),
+    row = Notes.reading(2, false),
+    size = 2,
+    a = Seats.r10,
+    b = Assembler.memory,
+    count = 2,
+    base = Seats.r11,
+    index = which,
+    scale = 2,
+  ))
   w.pair(alu_row(5), 8, Seats.r11, Seats.r10)
   w.one(the_jmp, 8, Seats.r11)
   let ways: u32 = wrap(u32(i.number))
