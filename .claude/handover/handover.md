@@ -57,6 +57,10 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    for an instant 1.25 and 1.26. The file indexer ran beside the first worlds of series 1, so series 2 is the one to cite.
    The times are above the cycles probably since the new compiler starts in 0.1 s, the old one in 0.4 s, so that the
    clock is still rising when the ticks of the new one begin. The first turn of a world is slow, mostly the old one's.
+   On all cores, landing 72 (5652da33) against the old compiler, an instant, three runs, `worlds/cores-c0c9575683.json` by
+   `worlds/cores.py`: wilds, 36,000 ticks, old 88.9 us, new 465.3, 5.23 times; pinned 131.6, 475.8, 3.62 times. ambertide,
+   18,000 ticks, old 197.5, new 536.6, 2.72 times; pinned 265.9, 545.2, 2.05 times. The old one woke three helpers for each
+   long loop of wilds and 1.5 for each of ambertide; the new one starts three and wakes none.
 4. The snapshot with less memory, when the lead names it: the same three things as at 3da917a4a0.
 5. Which phase of the self-link holds the peak of 1.2 GB. `PUCK_MEMORY=1` said nothing in `selfmaking`.
 6. Trials on Zen 2 that were stopped and never ran whole: `check --web --each cases`, system, loss, net, console.
