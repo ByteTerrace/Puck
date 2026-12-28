@@ -1268,7 +1268,7 @@ positional fn scaled(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
     let all = Bounds.result(.multiply, l.range(a), Bounds.only(by.up))
     type = Pir.vector(kind = l.kind_in(all.join(Bounds.only(by.down)), .i64), lanes = result.lanes)
   }
-  // One number that stands for each lane is made a vector of [type] before anything is done to it: in its own shorter
+  // One number that stands for each lane is made a vector of `type` before anything is done to it: in its own shorter
   // type a shift would drop bits, and a sum of lanes cannot be made of it.
   var x = times(&l, widened(&l, l.as_type(a, broad(&l, a, type)), type), by.up)
   if by.down != Edges.of(1) {
