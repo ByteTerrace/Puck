@@ -247,7 +247,7 @@ positional fn emit(
     return 0
   }
   var op = term.op
-  let first = sat(k + 1)
+  let first: u32 = sat(k + 1)
   let below = s.terms.get(first) else {
     s.failed = true
     return 0
@@ -255,7 +255,7 @@ positional fn emit(
   var of = kind
   if op.is_comparison() { of = side_kind(&s, first, main) }
   if op == .raw { of = below.kind }
-  let second = wrap(first + below.size)
+  let second: u32 = wrap(first + below.size)
   var one = emit(&s, first, if op == .select then .bool else of, main, deep - 1)
   var two: u32 = 0
   var three: u32 = 0

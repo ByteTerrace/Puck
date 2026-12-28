@@ -2072,7 +2072,8 @@ export positional fn run(context: ptr) -> u32 {
   c.cause = returned
   // The instruction that went to the one at hand.
   var from = c.target
-  while s.pc != home unbounded {
+  // A call ends at the latest when it has run as many instructions as it may ([Call.most]), which this holds it to.
+  while s.pc != home bound greatest(u32) else { return c.ends(unreturned, s.pc) } {
     let here = s.pc
     let index = wrap(here - c.text) / 4
     if s.x[Arm64Instructions.zero_register] < c.low { return c.ends(overflow, here) }
@@ -2273,7 +2274,7 @@ example {
   let c = stack(Call)
   let data = stack([42u64, 0])
   let at = u64(address(data))
-  // ldr w0, [x0]
+  // `ldr w0, [x0]`
   tried([0xB9400000], at, &data, 9, &c) == 42 and c.cause == returned
   // movz w1, #9; str w1, [x0, #4]
   tried([0x52800121, 0xB9000401], at, &data, 9, &c) == wrap(u32(at & 0xFFFFFFFF))
@@ -2281,13 +2282,13 @@ example {
   // ldr w0, [x0, #16] lies behind the 16 bytes.
   tried([0xB9401000], at, &data, 9, &c) == 0 and c.cause == memory
   c.address == wrap(at + 16) and c.touched == 4 and not c.writes
-  // adr x0, .; str w0, [x0]: the code is read and never written.
+  // `adr x0, .; str w0, [x0]: the code is read and never written.`
   tried([0x10000000, 0xB9000000], 0, &data, 9, &c) == 0 and c.cause == memory and c.writes
-  // movz x0, #1; movz x1, #2; stp x0, x1, [sp, #-16]!; ldp x1, x0, [sp], #16
+  // `movz x0, #1; movz x1, #2; stp x0, x1, [sp, #-16]!; ldp x1, x0, [sp], #16`
   tried([0xD2800020, 0xD2800041, 0xA9BF07E0, 0xA8C103E1], 0, &data, 9, &c) == 2
   // sub sp, sp, #1, lsl #12
   tried([0xD14007FF], 0, &data, 9, &c) == 0 and c.cause == overflow
-  // movz w1, #3; ldaddal w1, w2, [x0]; mov w0, w2
+  // `movz w1, #3; ldaddal w1, w2, [x0]; mov w0, w2`
   let kept = stack([10u64])
   tried([0x52800061, 0xB8E10002, 0x2A0203E0], u64(address(kept)), &kept, 9, &c) == 10
   kept[0] == 13

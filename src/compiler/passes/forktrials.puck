@@ -181,7 +181,7 @@ positional fn arm(c: &Chain, at: u32, same: u32 in 1..) {
     say_at(&c, "%m", at, "\n")
   } else {
     say_at(&c, "%v", at, " = const u32 ")
-    c.room.push_number(&c.text, which + 100)
+    c.room.push_number(&c.text, u64(which) + 100)
     say(&c, "\n")
   }
 }

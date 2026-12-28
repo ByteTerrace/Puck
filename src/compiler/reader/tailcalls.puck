@@ -122,7 +122,7 @@ positional fn region_of(b: &Core.Body, at: u32) -> u32 {
 // what comes behind the construct rounds it back: the number is the same, so the call is still a tail call.
 positional fn onward(b: &Core.Body, at: u32, result: u32) -> Walked {
   var held = result
-  // The unit in which the number was counted at first, and the one in which [held] counts it now.
+  // The unit in which the number was counted at first, and the one in which `held` counts it now.
   var own = nowhere
   var unit = nowhere
   var rounded: u32 = 0
