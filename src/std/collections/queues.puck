@@ -110,14 +110,13 @@ workload(count: u32 in 1..=6) {
 /// cancel an order. Each following element moves one slot toward the front and the vacated slot reverts to
 /// [Queue.empty].
 export fn remove(from: &Queue(T, N), index: i64) -> T? where T in any, N in 1..=most {
-  let count = u32(from.count)
-  if index < 0 or index >= count { return none }
-  let at = u32(index)
-  let gone = from.items[at]
-  for i in at + 1..count { from.items[i - 1] = from.items[i] }
+  let count = from.count
+  let items = &from.items[0..count]
+  let gone = items[index] else { return none }
   let last = count - 1
-  from.items[last] = from.empty
   from.count = last
+  for i: i64 in index + 1..length(items) { items[i - 1] = items[i] }
+  from.items[last] = from.empty
   return gone
 }
 
