@@ -1,6 +1,6 @@
-/// Where each argument and result of a call lies on ARM64 (`spec/arm64.md` §2): scalars where AAPCS64 has them
-/// (6.8.2, C.1, C.9, C.14), so a call into the firmware or a system moves nothing. A result past the registers takes a
-/// slot of the caller above those of the arguments.
+/// Where each argument and result of a call lies on ARM64 (`spec/arm64.md` §2): scalars where AAPCS64 has them (6.8.2,
+/// C.1, C.9, C.14), so a call into the firmware or a system moves nothing. A result past the registers takes a slot of
+/// the caller above those of the arguments.
 module Aapcs64
 import Kinds
 import Operations

@@ -73,7 +73,11 @@ positional fn enter(c: &Writing.Writer, node: u32) {
       if Families.is_one(&c.s, node) { Families.enter(&c.s, node) } else { declared(&c, node, .record) }
     }
     Enum {
-      declared(&c, node, if c.s.word(node, if c.s.tree.is_exported(node) then 1 else 0) == "flags" then .flags else .choice)
+      declared(
+        &c,
+        node,
+        if c.s.word(node, if c.s.tree.is_exported(node) then 1 else 0) == "flags" then .flags else .choice,
+      )
     }
     State { state(&c, node) }
     Constant, Rules {

@@ -278,7 +278,7 @@ positional fn add_value(c: &Edited.Code, l: &Loop, line: &Line, value: u32, by: 
         let number: i128? = Facts.constant(&c, y)
         if step.op == .add or step.op == .subtract {
           let sign: i256 = if step.op == .add then 1 else -1
-          let less = Bounds.exactly(sat(sign * (number else 0)))
+          let less = Bounds.exactly((sign * (number else 0)))
           let claim = if number == none then everything else Bounds.result(.subtract, one.claim, less)
           c.room.push(&open, Part(value = x, by = one.by, claim = claim))
           c.room.push(&open, Part(value = y, by = sat(one.by * sign), claim = everything))

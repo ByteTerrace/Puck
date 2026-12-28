@@ -1,9 +1,9 @@
 /// Which compiler a cached result follows from, beside what it is a result of. Whoever links a program knows its code.
-/// So the program has a place that waits for its digest ([program]): a text that begins with [mark]. [fill_program] puts
-/// the digest of the whole file, as it is with the mark there, over the mark. So a compiler knows which one it is without
-/// a look at any file: another one can lie at its path by the time that it looks, and what it caches would then count as
-/// made by that one. It is the digest of what was linked. Whoever changes a byte of the file afterwards has a program
-/// that takes itself for the one that it was made of.
+/// So the program has a place that waits for its digest ([program]): a text that begins with [mark]. [fill_program]
+/// puts the digest of the whole file, as it is with the mark there, over the mark. So a compiler knows which one it is
+/// without a look at any file: another one can lie at its path by the time that it looks, and what it caches would then
+/// count as made by that one. It is the digest of what was linked. Whoever changes a byte of the file afterwards has a
+/// program that takes itself for the one that it was made of.
 ///
 /// A program that was linked by a compiler without this still has the mark, and knows no digest of itself
 /// ([digest_of]).
@@ -18,7 +18,7 @@ import Spans
 import Supplies
 import Texts
 
-/// What stands where a digest will be, in as many bytes.
+// What stands where a digest will be, in as many bytes.
 const mark: [u8] = "puckc puts a digest here, for > "
 
 /// The whole program.

@@ -206,8 +206,7 @@ export positional fn cut(
 positional fn asks_inner(c: &Writing.Writer, at: u32, op: Core.Op, node: u32) {
   let d = &c.draft
   let own = d.maker(at)
-  let is_held = op == .saturate
-      and (own.op == .add or own.op == .subtract or own.op == .multiply or own.op == .negate)
+  let is_held = op == .saturate and (own.op == .add or own.op == .subtract or own.op == .multiply or own.op == .negate)
   if not is_held and own.op != .absolute { return }
   let first = d.reads(own)[0] else nowhere
   let second = d.reads(own)[1] else nowhere
@@ -239,8 +238,7 @@ export positional fn cut_fixed(
     c.s.tell(
       .T019,
       node,
-      if op == .wrap
-          then "`wrap` and `sat` need an integer here\nhelp: Convert to an integer first.\nplaceholder: 0"
+      if op == .wrap then "`wrap` and `sat` need an integer here\nhelp: Convert to an integer first.\nplaceholder: 0"
           else "`sat` needs one operation that can overflow\nhelp: Apply it to that operation.\nplaceholder: 0",
       "",
       "",
@@ -355,9 +353,9 @@ export positional fn fill(
     let at = d.begin_loop(Core.Step(op = .loop, flags = .counts | .made, type = long, node = node), ends, long, [])
     Settling.leave_unless(&c, at, Stirring.ask(&c, .less, d.counter(at), ends[1]), node)
     let step = Core.Step(op = .element, type = d.place_type(is.of, true))
-    fill(
-      &c, Settling.place(&c, d.pure(step, stack([to.value, d.counter(at)])), is.of, true), found, node
-    ) else { return }
+    fill(&c, Settling.place(&c, d.pure(step, stack([to.value, d.counter(at)])), is.of, true), found, node) else {
+      return
+    }
     d.again(at)
     d.end()
     let _ = d.close(at, [])
@@ -368,7 +366,8 @@ export positional fn fill(
     return
   }
   // Inside `migrate` a place of the state before is taken as it lies, where its type is the one of now.
-  if found.is == .place and (found.type == to.type or (c.older != 0 and Successors.are_same(&c.s, found.type, to.type))) {
+  if found.is == .place
+      and (found.type == to.type or (c.older != 0 and Successors.are_same(&c.s, found.type, to.type))) {
     if c.s.row(to.type).traits & .peopled != .none and not is_copied_whole(&c, to.type) {
       c.s.tell(
         .T048,
@@ -416,12 +415,7 @@ positional fn is_copied_whole(c: &Writing.Writer, type: u32) -> bool {
   return is.form == .population and not any(for byte in c.s.text(is.name) { byte == '.' })
 }
 
-export positional fn array_from(
-  c: &Writing.Writer,
-  to: Writing.Found,
-  found: Writing.Found,
-  node: u32,
-) {
+export positional fn array_from(c: &Writing.Writer, to: Writing.Found, found: Writing.Found, node: u32) {
   let d = &c.draft
   let is = c.s.row(to.type).is
   let same = found.is == .place and (found.type == to.type or c.s.row(found.type).same == c.s.row(to.type).same)
@@ -635,7 +629,8 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
     // Where `stack` says only the name, the place has the declared type itself, which says nothing of what that leaves
     // open. In a function that leaves a type open the same type says its own.
     let around = c.s.m.functions.get(c.function) else Modules.Function()
-    if c.s.row(want).is.form == .record and (want != own.type or around.opens != 0)
+    if c.s.row(want).is.form == .record
+        and (want != own.type or around.opens != 0)
         and Opens.is_one(&c.s.desk, want, own.type) {
       return Call(what = .record, type = want, is_said = true)
     }
@@ -746,7 +741,7 @@ export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, ty
     state.made = c.broken()
     return state
   }
-  state.nth = sat(u32(nth))
+  state.nth = u32(nth)
   state.one = c.s.first(c.s.first(args))
   state.wants = Settling.wants_whole(&c, state.one, part.type)
   state.is_done = false
@@ -766,8 +761,8 @@ export positional fn variant(c: &Writing.Writer, state: &Holding, given: Writing
   return Operators.value(&c, d.variant(type, nth, all.used()), type)
 }
 
-/// The type as which the one argument of `T(x)` of an enum with numbers is read, or 0 where the call is wrong, which
-/// is told. Then the arguments are read for what is told of them.
+/// The type as which the one argument of `T(x)` of an enum with numbers is read, or 0 where the call is wrong, which is
+/// told. Then the arguments are read for what is told of them.
 export positional fn wants_number(c: &Writing.Writer, node: u32, type: u32, args: u32) -> u32 {
   let is = c.s.row(type).is
   if is.marks & (.numbered | .set) == .none {
@@ -842,8 +837,7 @@ positional fn is_named_number(c: &Writing.Writer, type: u32, made: u32) -> u32 {
       let above = d.pure(Core.Step(op = .at_least, type = bool_type), stack([made, from]))
       let below = d.pure(Core.Step(op = .at_most, type = bool_type), stack([made, d.number_in(of, high, 0)]))
       let within = d.pure(Core.Step(op = .bits_and, type = bool_type), stack([above, below]))
-      all = if all == nowhere then within
-          else d.pure(Core.Step(op = .bits_or, type = bool_type), stack([all, within]))
+      all = if all == nowhere then within else d.pure(Core.Step(op = .bits_or, type = bool_type), stack([all, within]))
       low = number
     }
     if k == 0 { low = number }

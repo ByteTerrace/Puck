@@ -1,5 +1,5 @@
-/// `puckc measure`: times the calls that `workload` blocks stand for on this processor, and tells which of two functions
-/// takes fewer cycles.
+/// `puckc measure`: times the calls that `workload` blocks stand for on this processor, and tells which of two
+/// functions takes fewer cycles.
 ///
 /// A function is timed in two loops of machine code ([Probing]): one in which no call waits for another, and one in
 /// which each call waits for the answer of the one before. A sample is two loops, one of n calls and one of 2n, and
@@ -136,7 +136,9 @@ struct Events { four: i64x4 = i64x4(0) last: i64 = 0 }
 // Those of a sample that was thrown away.
 const no_events: Events = Events(four = i64x4(nothing), last = nothing)
 
-positional fn event(of: Events, k: u32 in 0..Probing.most_events) -> i64 { return if k < 4 then of.four[k] else of.last }
+positional fn event(of: Events, k: u32 in 0..Probing.most_events) -> i64 {
+  return if k < 4 then of.four[k] else of.last
+}
 
 // What one loop counted: cycles of the core, the time-stamp counter in the loop, the time in which the core was not
 // halted, and around the call the time-stamp counter beside what the system says that the thread ran of it.
@@ -362,7 +364,11 @@ export positional fn measure(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     )
   }
   if not Trapping.open(&w.host) {
-    return Checkouts.refuse(first = "this system does not let puckc run code that it has just made", second = "", third = "")
+    return Checkouts.refuse(
+      first = "this system does not let puckc run code that it has just made",
+      second = "",
+      third = "",
+    )
   }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
@@ -407,7 +413,8 @@ positional fn timed_all(
     plan(&w, &m, &h, ask, against, &rows)
     if rows.count != before { continue }
     is_found = false
-    let what = if ask.module == "" then ask.path else if ask.function == "" then ask.module
+    let what = if ask.module == "" then ask.path
+        else if ask.function == "" then ask.module
         else m.room.joined([ask.module, ".", ask.function])
     let _ = Checkouts.refuse(first = "there is no `workload` behind what `", second = what, third = "` names")
   }
@@ -453,7 +460,11 @@ positional fn steps_at(w: &Work) -> &[Pir.Module] where length(result) == 1 {
 }
 
 positional fn laid_at(w: &Work, place: u32) -> &[Probing.Laid] {
-  return view_from_pointer(&[Probing.Laid], w.laid + u64(place) * size(Probing.Laid), if place <= w.places then 1 else 0)
+  return view_from_pointer(
+    &[Probing.Laid],
+    w.laid + u64(place) * size(Probing.Laid),
+    if place <= w.places then 1 else 0,
+  )
 }
 
 // ---- What is timed
@@ -477,14 +488,7 @@ positional fn refuse_block(h: &Making.Making, k: u32, test: Modules.Test, why: [
 
 // Puts a [Planned] for each `workload` that [ask] names behind [rows], with its cases. One that names nothing asks for
 // all.
-positional fn plan(
-  w: &Work,
-  m: &Shell.Shell,
-  h: &Making.Making,
-  ask: Ask,
-  against: [u8],
-  rows: &Lists.List(u64),
-) {
+positional fn plan(w: &Work, m: &Shell.Shell, h: &Making.Making, ask: Ask, against: [u8], rows: &Lists.List(u64)) {
   let p = &h.program
   let types = &Sourcing.table(&p)[0] else { return }
   let whole = m.whole(ask.path)
@@ -595,13 +599,26 @@ positional fn draws(
   to.row.unclear = cases.unclear
   if cases.unclear > cases.redrawn and cases.stacks.count < Workloading.cases {
     to.row.why = m.room.joined([
-      "in ", m.room.decimal(cases.unclear), " of ", m.room.decimal(cases.drawn),
+      "in ",
+      m.room.decimal(cases.unclear),
+      " of ",
+      m.room.decimal(cases.drawn),
       " cases a number was worked out from an address, which is another one here"
     ])
   } else if cases.stacks.count < Workloading.cases {
-    refuse_block(&h, k, test, m.room.joined([
-      "Only ", m.room.decimal(cases.stacks.count), " of ", m.room.decimal(cases.drawn), " draws reached the call."
-    ]), &to)
+    refuse_block(
+      &h,
+      k,
+      test,
+      m.room.joined([
+        "Only ",
+        m.room.decimal(cases.stacks.count),
+        " of ",
+        m.room.decimal(cases.drawn),
+        " draws reached the call."
+      ]),
+      &to,
+    )
   }
   if to.row.why != "" { return }
   to.took = m.room.zeros(cases.stacks.count)
@@ -611,7 +628,13 @@ positional fn draws(
   }
   if broken != 0 {
     let many = m.room.decimal(broken)
-    refuse_block(&h, k, test, m.room.joined([many, " of its calls end with a fault or take more than ten million steps."]), &to)
+    refuse_block(
+      &h,
+      k,
+      test,
+      m.room.joined([many, " of its calls end with a fault or take more than ten million steps."]),
+      &to,
+    )
   }
 }
 
@@ -805,22 +828,22 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
   // Room for the records of a sample, and for those of the longest cases.
   let stride = max(u64(b.stride), 1)
   let fits = max(room_bytes / stride, 3 * least_batch)
-  let bytes = sat(sat(fits * stride) + 64)
+  let bytes = ((fits * stride) + 64)
   if bytes > 1 << 30 {
     told.write("a case has more buffers than a sample has room for")
     return
   }
   // The records of a place begin at a line of a page that is its own, and so do those of the longest cases.
-  let room = sat((bytes + 8191) / 4096 * 4096)
+  let room = ((bytes + 8191) / 4096 * 4096)
   let own = if bytes <= apart_bytes then u64(places.count) else 1
-  let memory = reserved(sat(sat(2 * room) * own))
+  let memory = reserved(((2 * room) * own))
   if memory == 0 {
     told.write("the system gives no memory for the cases")
     return
   }
   for k in 0..places.count {
     let one = &places.used()[k] else { break }
-    let begins = sat(memory + sat(sat(2 * room) * (k % max(own, 1))))
+    let begins = sat(memory + ((2 * room) * (k % max(own, 1))))
     // Both go through a page, one place after another, and not side by side.
     one.usual = sat(begins + 64 * part_of_page(w.seed, k, places.count, 1, 5))
     one.longest = sat(sat(begins + room) + 64 * part_of_page(w.seed, k, places.count, 2, 5))
@@ -871,13 +894,13 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
   let whole = max(min(aim / 2 / max(slow, 1), fits / 3), least_batch)
   let n = if w.near then clamp(near_bytes / 2 / stride, 1, whole) else whole
   w.turns = u32(min(whole / n, most_turns))
-  let drawn: u64 = sat(sat(3 * n) * w.turns)
-  row.batch = sat(n * w.turns)
-  row.loop_bytes = sat(2 * n * stride)
+  let drawn: u64 = ((3 * n) * w.turns)
+  row.batch = (n * w.turns)
+  row.loop_bytes = (2 * n * stride)
   // What a call took in each loop, for each pass of each round: a row for each pass, a column for each loop.
   let columns = probes.count
   // Each place has a round before its first one, which is for the processor alone.
-  let slots = sat(2 * u64(most_rounds + most_places) * columns)
+  let slots = (2 * u64(most_rounds + most_places) * columns)
   // Behind the cycles is the same for each event.
   let cycles: &[i64] = r.zeros(slots * (1 + Probing.most_events))
   let ticks: &[i64] = r.zeros(slots)
@@ -903,7 +926,7 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
     let place = places.get(k) else { break }
     let laid = &laid_at(&w, k)[0] else { break }
     let _ = Probing.lead(&b, &laid, &steps)
-    let here = codes[u64(k) * columns..sat(sat(u64(k) + 1) * columns)] else []
+    let here = codes[u64(k) * columns..((u64(k) + 1) * columns)] else []
     let usual_here = bytes_at(place.usual, bytes)
     let longest_here = bytes_at(place.longest, bytes)
     for count in 0..=most_rounds / max(parts, 1) {
@@ -948,7 +971,7 @@ positional fn rounds(w: &Work, b: &Probing.Bench, r: &Supplies.Supply, took: [u6
       all.places = places.used()[0..parts] else []
       if w.is_narrow(&r, all, k, &probes, b.asked > 1) { break }
     }
-    sat(k += 1)
+    k += 1
   }
   released(memory)
   w.sift(&r, &cycles, &ticks, &beside)
@@ -1219,7 +1242,7 @@ positional fn sample(w: &Work, b: &Probing.Bench, code: u64, order: [u32], room:
   let second = pace(two)
   let far = if first > second then first - second else second - first
   // The two counters are read one after the other, which a short loop notices: some 40 cycles of each are no change.
-  if why == .none and far > sat(2000 + 40000000 * u64(w.turns) / max(one.other, 1)) { why = .frequency }
+  if why == .none and far > (2000 + 40000000 * u64(w.turns) / max(one.other, 1)) { why = .frequency }
   // Time tells no other work from a slower core. A core that is as slow before the sample as after it did not change.
   if why == .none and not w.counts and max(before, after) > sat(min(before, after) + min(before, after) / calm_cycles) {
     why = .shared
@@ -1420,7 +1443,7 @@ positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32, beside: i64, middle
     r.push(&all, nothing)
     r.push(&ticks, nothing)
     if length(here) == 0 { continue }
-    sat(count += length(here))
+    count += length(here)
     let middle = Samples.middle(sorted = here)
     // The least that a call took is what the least longer loop took more than the least shorter one: something else on
     // the core only makes a loop longer.
@@ -1440,7 +1463,7 @@ positional fn loop_of(r: &Supplies.Supply, t: Taken, k: u32, beside: i64, middle
     )
     let _ = all.set(index = nth, item = middle)
     let _ = ticks.set(index = nth, item = middle_ticks)
-    middles[sat(u64(nth) * t.columns + k)] = middle else { continue }
+    middles[(u64(nth) * t.columns + k)] = middle else { continue }
   }
   if count == 0 { return unknown(0, "no sample was left") }
   let samples = wrap(u32(count))
@@ -1477,8 +1500,8 @@ positional fn spread(loop: &Loop, r: &Supplies.Supply, t: Taken, k: u32, empty: 
   if loop.why != "" { return }
   let all = stack(Lists.List(i64))
   for nth in 0..length(t.places) {
-    let own = t.middles[sat(nth * t.columns + k)] else nothing
-    let around = t.middles[sat(nth * t.columns + empty)] else nothing
+    let own = t.middles[(nth * t.columns + k)] else nothing
+    let around = t.middles[(nth * t.columns + empty)] else nothing
     if own == nothing or around == nothing { continue }
     r.push(&all, sat(own - around))
   }
@@ -1539,7 +1562,7 @@ positional fn pairs_at(r: &Supplies.Supply, t: Taken, of: Pairs, place: Place) -
       let left: i64 = sat(x - of.empty)
       // Of less than a quarter of a cycle on either side there is no quotient to tell.
       if left >= 250 and sat(y - of.empty) >= 250 {
-        r.push(&all, wrap(i64(sat(i128(y) - of.empty) * 1000000 / left)))
+        r.push(&all, wrap(i64((i128(y) - of.empty) * 1000000 / left)))
       }
     }
   }
@@ -1565,7 +1588,7 @@ positional fn between(w: &Work, r: &Supplies.Supply, t: Taken, of: Pairs) -> Bet
   if middles.count == 0 { return made }
   made.middle = mean(middles.used())
   if middles.count == 1 {
-    let of_one = Samples.interval(sorted = one, seed = wrap(w.seed + 1), work = &r.zeros(sat(2 * length(one))))
+    let of_one = Samples.interval(sorted = one, seed = wrap(w.seed + 1), work = &r.zeros((2 * length(one))))
     made.low = of_one.low
     made.high = of_one.high
     return made
@@ -1675,8 +1698,8 @@ example {
 // [thousandths] with two digits behind the point.
 positional fn hundredths(r: &Supplies.Supply, thousandths: i64) -> [u8] {
   if thousandths == nothing { return "-" }
-  let size: u64 = wrap(u64(if thousandths < 0 then sat(0 - thousandths) else thousandths))
-  let all: i64 = wrap(i64(sat(size + 5) / 10))
+  let size: u64 = wrap(u64(if thousandths < 0 then (0 - thousandths) else thousandths))
+  let all: i64 = wrap(i64((size + 5) / 10))
   return r.copy(Texts.decimal_steps(
     if thousandths < 0 then wrap(0 - all) else all,
     2,

@@ -115,7 +115,7 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
     for system in systems {
       let folder = m.room.joined([out, "/", system.word])
       if (m.read(m.room.joined([folder, "/w/", name])) else "") != first {
-        sat(differ += 1)
+        differ += 1
         let _ = wrong.add(&m, [name, " is another world for ", system.word, " than for ", systems[0].word, "\n"])
         continue
       }
@@ -127,7 +127,7 @@ positional fn same_plans(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out:
       pen.read(m.read(m.room.joined([folder, "/o/", (named[0..64] else "")])) else "", &m.room.from)
       let is_read = CodeTables.pass(&pen, &table)
       if is_read and table.stack <= table.counted { continue }
-      sat(differ += 1)
+      differ += 1
       let _ = wrong.add(
         &m,
         [
@@ -162,7 +162,12 @@ positional fn same_refusals(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], o
       let said = m.room.joined([out, "/refused.txt"])
       let path = m.room.joined([home, "/explain/", code, ".puck"])
       let folder = m.room.joined([out, "/refused"])
-      let ended = Apart.run_program(&m, m.own_path(), ["compose", path, "--platform", system.word, "--out", folder], said)
+      let ended = Apart.run_program(
+        &m,
+        m.own_path(),
+        ["compose", path, "--platform", system.word, "--out", folder],
+        said,
+      )
       let is_told = Texts.find(text = m.read(said) else "", part = m.room.joined([": error ", code, ": "])) != none
       if ended == 1 and is_told { continue }
       is_good = wrong.add(&m, ["explain/", code, ".puck is not refused for ", system.word, " as `", code, "`\n"])
@@ -486,7 +491,7 @@ positional fn are_told_apart(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], 
     let leaves: Leaves = if made.plan == first.plan then .plan
         else if made.rules == first.rules then .rules
         else .nothing
-    if one.leaves == .plan { sat(kept += 1) }
+    if one.leaves == .plan { kept += 1 }
     if made.rules == "" {
       is_good = wrong.add(&m, [name, " has no plan after an edit: ", one.what, "\n"])
     } else if leaves != one.leaves {
@@ -500,7 +505,7 @@ positional fn are_told_apart(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], 
     m.arena.reset(mark)
   }
   if not is_good { return false }
-  let others: u32 = sat(length(edits) - kept)
+  let others: u32 = (length(edits) - kept)
   tell(
     &m,
     [
@@ -776,8 +781,7 @@ positional fn tell_parting(
   let are_there = if tape == ""
       then run_to(&m, folder, one, forms[0], m.room.decimal(count), ["--fresh"])
           and run_to(&m, folder, other, form, m.room.decimal(count), ["--fresh"])
-      else run_replay(&m, folder, one, short, [])
-          and run_replay(&m, folder, other, short, form_words(&m, form.word))
+      else run_replay(&m, folder, one, short, []) and run_replay(&m, folder, other, short, form_words(&m, form.word))
   if are_there {
     let _ = Why.tell_saves(&m, folder, family, one, other, forms[0].said, form.said, false)
   }
@@ -903,7 +907,7 @@ positional fn replayed(m: &Shell.Shell, wrong: &Wrongs.Wrong, file: [u8], out: [
   let at = Texts.find(text = text.bytes, part = "\ntick {\n") else {
     return wrong.add(&m, [name, " has no world with `tick {` to change\n"])
   }
-  let end = sat(at + length("\ntick {\n"))
+  let end = (at + length("\ntick {\n"))
   let changed = m.room.joined([text.bytes[0..end], "  if false { return }\n", text.bytes[end..]])
   let own = m.room.joined([out, "/u"])
   if not m.write(text.path, changed, false) { return wrong.add(&m, ["cannot write `", text.path, "`\n"]) }

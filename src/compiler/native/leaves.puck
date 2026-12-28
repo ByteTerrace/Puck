@@ -249,7 +249,7 @@ export positional fn moves(s: &Work, to: [Lir.Arg], from: [Lir.Arg]) {
 export positional fn extend(s: &Work, a: Lir.Arg, bytes: u32, signed: bool, size: u8) -> Lir.Arg {
   // A number stays one: a division by it takes no division instruction only while it is one.
   if a.what == .number and bytes >= 1 and bytes < 8 {
-    let mask = greatest(u64) >> (sat(64 - 8 * bytes) & 63)
+    let mask = greatest(u64) >> ((64 - 8 * bytes) & 63)
     let low = a.number & mask
     let is_below = signed and low > mask >> 1
     return Lir.number(if is_below then low | ~mask else low)

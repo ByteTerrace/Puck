@@ -131,7 +131,7 @@ positional fn table_of(t: &Tables, o: &Output.Output, home: u32, at: u32, column
       Pir.Table(
         name = made,
         type = Pir.single(kind = cells.kind),
-        count = u32(clamp(sat(length(numbers) * cells.each), 1, greatest(u32))),
+        count = u32(clamp((length(numbers) * cells.each), 1, greatest(u32))),
         at = first,
       ),
     )
@@ -159,7 +159,7 @@ positional fn table_of(t: &Tables, o: &Output.Output, home: u32, at: u32, column
   }
   for row in 0..count {
     let from = u64(row) * size + (column - 1)
-    for k in 0..type.kind.bytes() { o.room.push(&o.m.data, image[sat(from + k)] else 0) }
+    for k in 0..type.kind.bytes() { o.room.push(&o.m.data, image[(from + k)] else 0) }
   }
   o.room.push(
     &o.m.tables,
@@ -180,7 +180,7 @@ export positional fn number_of_variant(t: &Types.Table, type: u32, nth: u32) -> 
 /// How many numbers a value of [type] is made of: one for each lane of each of its atoms.
 export positional fn numbers_in(t: &Types.Table, type: u32) -> u64 {
   var all: u64 = 0
-  for one in t.atoms(type) { all = sat(all + max(t.row(one).is.lanes, 1)) }
+  for one in t.atoms(type) { all = (all + max(t.row(one).is.lanes, 1)) }
   return all
 }
 

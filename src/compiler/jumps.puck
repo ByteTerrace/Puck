@@ -240,7 +240,7 @@ positional fn behind(w: &Work, notes: [Assembler.Note], at: u32) -> u32 {
     if (w.gone[i] else true) { continue }
     if notes[i].what != .bind or (w.wanted[notes[i].label] else true) { return i }
   }
-  return sat(u32(length(notes)))
+  return u32(length(notes))
 }
 
 // Whether [label] stands behind the note [at], with no instruction between.

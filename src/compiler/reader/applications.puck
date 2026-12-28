@@ -75,7 +75,8 @@ export positional fn begins(
   if leads == 1 and length(taken) > 0 { taken[0] = Writing.Taken(node = led_node, found = led) }
   Lending.call(&c, node, args, if leads == 1 then led_node else nowhere)
   // A method on a field of `tick` changes it through a reference. What lies in memory, as an input does, is read there.
-  if leads == 1 and c.s.row(c.s.param_of(f, 0).type).is.form == .reference
+  if leads == 1
+      and c.s.row(c.s.param_of(f, 0).type).is.form == .reference
       and Operating.is_value_field(&c, led_node)
       and (led.is != .place or Operating.root_of(&c, led_node).means != .input) {
     let _ = Operating.no_reference(&c, node)
@@ -297,8 +298,8 @@ export struct Ready {
   type: u32 = 0               /// The type of what the call gives, or 0.
 }
 
-/// Asks what has to hold in front of the call, and says what its step is. Returns what the call gives where it needs
-/// no step or cannot be made, else `none`.
+/// Asks what has to hold in front of the call, and says what its step is. Returns what the call gives where it needs no
+/// step or cannot be made, else `none`.
 export positional fn readies(c: &Writing.Writer, call: &Call, to: &Ready) -> Writing.Found? {
   if not call.is_right { return c.broken() }
   let node = call.node

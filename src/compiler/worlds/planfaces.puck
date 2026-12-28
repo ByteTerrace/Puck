@@ -140,7 +140,7 @@ positional fn worded(
   for nth in 0..times {
     for part in parts {
       for lane in 0..part.lanes {
-        let from = sat(sat(u64(nth) * stride) + sat(part.at + sat(u64(lane) * part.bytes)))
+        let from = sat((u64(nth) * stride) + (part.at + (u64(lane) * part.bytes)))
         var low: u64 = 0
         var high: u64 = 0
         for k in 0..min(part.bytes, size(u128)) {
@@ -242,9 +242,9 @@ positional fn lay(
     var inner = row.is.of
     while s.row(inner).is.form == .array bound Desks.most_nested { inner = s.row(inner).is.of }
     var lanes: u64 = 0
-    for atom in table.atoms(inner) { sat(lanes += u64(max(s.row(atom).is.lanes, 1))) }
+    for atom in table.atoms(inner) { lanes += u64(max(s.row(atom).is.lanes, 1)) }
     // Of one value for all elements each has the same.
-    let is_each = run == 0 or length(bytes) <= sat(32 * lanes)
+    let is_each = run == 0 or length(bytes) <= (32 * lanes)
     let room = length(bytes) / max(row.is.count, 1)
     for nth in 0..row.is.count {
       let own = if is_each then run else s.run(bytes[nth * room..][0..room] else "")
@@ -299,7 +299,7 @@ positional fn lay(
   let bytes = s.text(run)
   for nth in 0..u32(max(row.is.lanes, 1)) {
     let lane = bytes[run_lane * nth..][0..size] else ""
-    Views.copy(to = to[sat(at + sat(nth * size))..] else to[0..0], from = lane) else { continue }
+    Views.copy(to = to[sat(at + (nth * size))..] else to[0..0], from = lane) else { continue }
   }
 }
 
@@ -307,8 +307,8 @@ positional fn lay(
 positional fn run_bytes(s: &Subjects.Subject, type: u32) -> u64 {
   let table = &s.desk.types[0] else { return 0 }
   var lanes: u64 = 0
-  for atom in table.atoms(type) { sat(lanes += u64(max(s.row(atom).is.lanes, 1))) }
-  return sat(lanes * run_lane)
+  for atom in table.atoms(type) { lanes += u64(max(s.row(atom).is.lanes, 1)) }
+  return (lanes * run_lane)
 }
 
 // ---- What a world gives
@@ -419,7 +419,7 @@ export positional fn ordinal_of(s: &Subjects.Subject, name: [u8]) -> u32? {
 positional fn functions(s: &Subjects.Subject, f: &Face) {
   let ticks = behind_tick(&s)
   let count = count(for one in s.m.functions.used() where is_shown(&s, one))
-  let all: &[Interfaces.Function] = s.kept.zeros(sat(count + ticks))
+  let all: &[Interfaces.Function] = s.kept.zeros((count + ticks))
   if ticks > 0 { if let first = &all[0] { ticking(&s, &f, &first) } }
   var at = ticks
   for one in s.m.functions.used() {
@@ -944,8 +944,8 @@ positional fn begins(s: &Subjects.Subject, part: Types.Part) -> u32 {
   }
   let table = &s.desk.types[0] else { return 1 }
   var lanes: u64 = 0
-  for atom in table.atoms(element) { sat(lanes += u64(max(s.row(atom).is.lanes, 1))) }
-  return if length(s.text(part.start)) > sat(run_lane * lanes) then 2 else 1
+  for atom in table.atoms(element) { lanes += u64(max(s.row(atom).is.lanes, 1)) }
+  return if length(s.text(part.start)) > (run_lane * lanes) then 2 else 1
 }
 
 positional fn members(s: &Subjects.Subject, f: &Face, run: u32) -> [Interfaces.Member] {

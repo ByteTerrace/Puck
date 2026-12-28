@@ -106,7 +106,7 @@ export positional fn bind(o: &Output.Output, row: &Pir.Function, stage: Pir.Stag
     } else if stage == .fragment {
       out.binding = location(&o, nth)
     } else {
-      out.binding = if nth == 0 then named(&o, "position") else location(&o, sat(nth - 1))
+      out.binding = if nth == 0 then named(&o, "position") else location(&o, (nth - 1))
     }
   }
 }

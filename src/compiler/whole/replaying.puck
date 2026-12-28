@@ -187,7 +187,7 @@ positional fn misfit(m: &Shell.Shell, running: &Running, ticks: [u8]) -> u64? {
   let one = stack(Tick)
   var tick: u64 = 0
   while length(r.rest) != 0 bound greatest(u32) {
-    tick = sat(tick + 1)
+    tick = (tick + 1)
     let own = stack(r)
     if Identities.next_tick(r = &r, t = tick, to = &stack(Identities.Tick)) != .none { return tick }
     let _ = next_tick(&own, &one)
@@ -293,7 +293,7 @@ export positional fn changes_in(ticks: [u8]) -> u32 {
       one.commands.skip_string()
     }
     let now = from[2..sat(length(from) - length(one.commands.rest))] else ""
-    if now != last { sat(count += 1) }
+    if now != last { count += 1 }
     last = now
   }
   return count

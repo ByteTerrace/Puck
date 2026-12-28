@@ -96,7 +96,7 @@ export positional fn run(n: &Notes.Notes, first: u32, words: Words) {
   let w = stack(Known)
   open(&w, &n, 0, words, n.labels)
   if not w.ready { return }
-  for i in 0..count { if notes[i].what == .bind { placed[notes[i].label] = sat(u32(i) + 1) else { return } } }
+  for i in 0..count { if notes[i].what == .bind { placed[notes[i].label] = (u32(i) + 1) else { return } } }
   for i in 0..count {
     if notes[i].what != .jump { continue }
     let at = placed[notes[i].label] else 0

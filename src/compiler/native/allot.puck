@@ -271,7 +271,7 @@ positional fn class_of(weight: u32, covered: u64) -> u32 {
   let density = (u64(weight) << 32) / sat(covered + spare_points)
   if density < 4 { return u32(density) }
   let top = 63 - lzcnt(density)
-  return min(u32(sat(top * 4) + ((density >> (sat(top - 2) & 63)) & 3)), classes - 1)
+  return min(u32((top * 4) + ((density >> ((top - 2) & 63)) & 3)), classes - 1)
 }
 
 /// Chooses the places of the values of [c], whose stretches are [lives], on [chip].
@@ -316,14 +316,14 @@ export positional fn choose(
     }
   }
   for j in 0..count {
-    let v: u32 = sat(sat(count - 1) - j)
+    let v: u32 = sat((count - 1) - j)
     if (scan.of[v] else 1) != 0 { continue }
     var at = lives.first[v] else { continue }
     if at == 0 { continue }
     var covered: u64 = 0
     while at != 0 bound greatest(u32) {
       let one = lives.segments.used()[at - 1] else { break }
-      covered = sat(covered + u64(sat(one.to - one.from)))
+      covered = (covered + u64(sat(one.to - one.from)))
       at = one.next
     }
     let of_class = class_of(lives.weight[v] else 0, covered)
@@ -380,7 +380,7 @@ positional fn needed(s: &Scan, c: &Lir.Code, to: &Homes, i: Lir.Ins) -> i32 {
     else { }
   }
   var made: i32 = 0
-  for d in defs { if s.waits(&c, &to, d) { made = sat(made + 1) } }
+  for d in defs { if s.waits(&c, &to, d) { made = (made + 1) } }
   // The first operand of a sum goes where the result does, and the second one is read in its slot.
   let is_sum = i.op == .alu
       or i.op == .multiply
@@ -393,7 +393,7 @@ positional fn needed(s: &Scan, c: &Lir.Code, to: &Homes, i: Lir.Ins) -> i32 {
   for k in 0..length(uses) {
     if not s.waits(&c, &to, uses[k]) { continue }
     if any(for j in 0..k { uses[j].what == .value and s.root(uses[j].value) == s.root(uses[k].value) }) { continue }
-    made = sat(made + 1)
+    made = (made + 1)
   }
   return made
 }
@@ -449,7 +449,7 @@ export positional fn strain_through(to: &Homes, c: &Lir.Code, lives: &LiveRanges
   var all: u64 = 0
   for n in first..sat(last + 1) {
     if (to.spare[n] else 1) > 0 or (c.ins.used()[n] else Lir.Ins(cold = true)).cold { continue }
-    all = sat(all + 2 * u64(lives.cost_at(n)))
+    all = (all + 2 * u64(lives.cost_at(n)))
   }
   return all
 }
@@ -533,7 +533,7 @@ positional fn relieve(
           of_class = class_of(sat(u32(gain)), weight)
         } else {
           if weight == 0 { continue }
-          of_class = class_of(sat(u32(weight)), 0)
+          of_class = class_of(u32(weight), 0)
         }
         next[v] = heads[of_class] else { continue }
         heads[of_class] = wrap(v + 1) else { continue }
@@ -602,7 +602,7 @@ positional fn save(
       while low < high bound 32 {
         let middle = low + (high - low) / 2
         let n = calls.used()[middle] else { break }
-        if u64(n) * LiveRanges.points + 2 < u64(one.from) { low = sat(middle + 1) } else { high = middle }
+        if u64(n) * LiveRanges.points + 2 < u64(one.from) { low = (middle + 1) } else { high = middle }
       }
       for k in low..calls.count {
         let n = calls.used()[k] else { break }
@@ -643,7 +643,7 @@ positional fn lay(s: &Scan, c: &Lir.Code, lives: &LiveRanges.Lives, room: &Suppl
   let next: &[u32] = room.zeros(count)
   if room.short { return }
   for j in 0..count {
-    let v: u32 = sat(sat(count - 1) - j)
+    let v: u32 = sat((count - 1) - j)
     if (s.of[v] else 1) != 0 or (to.of[v] else Home()).in_register { continue }
     let head = lives.first[v] else { continue }
     if head == 0 { continue }

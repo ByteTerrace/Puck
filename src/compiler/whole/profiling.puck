@@ -227,11 +227,11 @@ positional fn read_options(m: &Shell.Shell, words: [Shell.Path], o: &Options) ->
     } else if word == CommandLine.opt_function.word and next != "" {
       o.function = next
       o.code = true
-      at = sat(at + 1)
+      at = (at + 1)
     } else if word == CommandLine.opt_seconds.word {
       o.seconds = Texts.parse_u64(text = next) else 0
       o.has_seconds = true
-      at = sat(at + 1)
+      at = (at + 1)
       if o.seconds < CommandLine.opt_seconds.low or o.seconds > CommandLine.opt_seconds.high {
         let _ = Checkouts.refuse(
           first = "`--seconds` takes a number from 1 to 86400, not `",
@@ -357,7 +357,8 @@ positional fn explain(m: &Shell.Shell, o: &Options, l: &Look, r: Performing.Run)
   let sources = stack(Lists.List(Assembling.Source))
   let paths = stack(Lists.List(Shell.Path))
   Systems.host(&m, r.home, Systems.own, &paths)
-  if Assembling.gather(&m, paths.used(), &sources) and make(&program, &m, sources.used(), true) == (m.read(r.host) else "") {
+  if Assembling.gather(&m, paths.used(), &sources)
+      and make(&program, &m, sources.used(), true) == (m.read(r.host) else "") {
     w.find_program(&program)
   } else {
     Shell.warn("puckc: the host comes out otherwise now, so its functions have no names here\n")
@@ -387,13 +388,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, l: &Look, r: Performing.Run)
 }
 
 // Makes the images of the worlds or of the node that [sources] declare again, for what is asked of them.
-positional fn answer_plans(
-  m: &Shell.Shell,
-  w: &Work,
-  sources: [Assembling.Source],
-  is_node: bool,
-  r: Performing.Run,
-) {
+positional fn answer_plans(m: &Shell.Shell, w: &Work, sources: [Assembling.Source], is_node: bool, r: Performing.Run) {
   let names = stack(Lists.List(Assembling.Named))
   if not Assembling.worlds_of(&m, sources, &names) { return }
   for one in names.used() {
@@ -405,17 +400,22 @@ positional fn answer_plans(
         else if r.through == .web then .web
         else if r.through == .wide then .wide
         else .nothing
-    let is_made = Worldmaking.compose(&maker, one.name, Worldmaking.Order(
-      through = through,
-      target = .x64_wide,
-      windows = Systems.own == .windows,
-      crew = Commands.deep_crew(&m),
-      polishes = true,
-      maps = true,
-    ))
+    let is_made = Worldmaking.compose(
+      &maker,
+      one.name,
+      Worldmaking.Order(
+        through = through,
+        target = .x64_wide,
+        windows = Systems.own == .windows,
+        crew = Commands.deep_crew(&m),
+        polishes = true,
+        maps = true,
+      ),
+    )
     if is_made {
       for map in maker.maps.used() {
-        let name = first(for x in maker.said.used() where x.image == map.digest or x.upper == map.digest { x.name }) else ""
+        let name = first(for x in maker.said.used() where x.image == map.digest or x.upper == map.digest { x.name })
+            else ""
         CodeMaps.answer(&w.asked, map, &maker.program, name)
       }
       if is_node { put_scheduler(&m, &maker, one.name, &w.exports) }
@@ -609,7 +609,7 @@ positional fn code_of(file: [u8]) -> [u8] {
   let imports: u64 = load(u32, file[72..76])
   let exports: u64 = load(u32, file[76..80])
   let at = (96 + imports * 80 + exports * 48 + 15) & ~15u64
-  return file[at..sat(at + load(u32, file[56..60]))] else ""
+  return file[at..(at + load(u32, file[56..60]))] else ""
 }
 
 // Notes where in the process the code of the images lies. The host copies it there as it is, each at the start of a
@@ -641,7 +641,7 @@ positional fn find_images(w: &Work, images: [Image]) {
         m.room.push(&w.pieces, Piece(at = sat(region.at + at), bytes = bytes, question = question, origin = 0))
         break
       }
-      at = sat(at + max(sat(bytes + 4095) & ~4095u64, 4096))
+      at = (at + max((bytes + 4095) & ~4095u64, 4096))
     }
   }
 }
@@ -664,7 +664,7 @@ positional fn find_program(w: &Work, p: &Program) {
     // Its code begins at the start of a range, or a little behind that.
     for step in 0..1024 {
       let at = u64(step) * 16
-      let there = region.text[at..sat(at + few)] else { break }
+      let there = region.text[at..(at + few)] else { break }
       if any(for k in 0..few { not (is_filled[k] else true) and there[k] != code[k] }) { continue }
       if question == nowhere {
         let own = stack(Lists.List([u8]))
@@ -835,7 +835,7 @@ positional fn tell(w: &Work) {
   p.write(" s")
   if l.round != 0 {
     p.write(" of ")
-    p.write_number(sat(u64(l.round) + 1))
+    p.write_number((u64(l.round) + 1))
     p.write(" rounds")
   }
   p.write(", and found threads at work ")
@@ -859,7 +859,7 @@ positional fn tell(w: &Work) {
     let lived = max(one.looks, sat(work + one.in_system))
     // A driver has many that only ask now and then whether there is something to do.
     if sat(work * 1000) < lived {
-      sat(idle += 1)
+      idle += 1
       continue
     }
     Columns.put(&p.room, &p.text, names[i].name, 28)

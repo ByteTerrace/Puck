@@ -1439,7 +1439,7 @@ positional fn count_shift(r: &Revisions.Revision, i: u32) {
         and r.use(own, 1).value == u.value
         and r.use(own, 0).value != u.value
         and (bytes == 8) == (most == 63) {
-      sat(readers += 1)
+      readers += 1
     }
   }
   if at == Machine.nothing or readers != r.read(u.value) { return }
@@ -1643,7 +1643,7 @@ positional fn drop_unread(r: &Revisions.Revision) {
     let o = r.at(i)
     if o.defines == 0 or o.code == .parameters or o.code == .call or o.code == .atomic or o.code == .turn { continue }
     var some: u32 = 0
-    for d in r.defines(o) { if r.read(d.value) > 0 { sat(some += 1) } }
+    for d in r.defines(o) { if r.read(d.value) > 0 { some += 1 } }
     if some == o.defines { continue }
     if o.code == .moves {
       if r.keep(i, (v) { r.read(v) > 0 }) == 0 { r.drop(i) }

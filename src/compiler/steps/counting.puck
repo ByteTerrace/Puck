@@ -626,7 +626,7 @@ export positional fn claimed(l: &Lowered.Lowered, x: u32, range: Bounds.Range, i
   if said.op == .prove
       and (traits == .none or said.traits & traits != .none)
       and (l.c.numbers.get(said.extra.at) else 0) == numbers[0]
-      and (l.c.numbers.get(sat(i64(said.extra.at) + 1)) else 0) == numbers[1] {
+      and (l.c.numbers.get((i64(said.extra.at) + 1)) else 0) == numbers[1] {
     return x
   }
   let extra = l.c.room.put_all(&l.c.numbers, numbers)
@@ -1029,7 +1029,7 @@ struct Ratio {
   x: u32
   over: Bounds.Range
   up: Edges.End
-  is_number: bool = false  /// Whether [y] is the number 1.
+  is_number: bool = false  // Whether [y] is the number 1.
   y: u32 = nowhere
   by: Bounds.Range
   down: Edges.End
@@ -1057,13 +1057,13 @@ positional fn size_as(l: &Lowered.Lowered, x: u32, range: Bounds.Range, type: Pi
 
 // In what a [Ratio] is worked out.
 struct Room {
-  kind: Kinds.Kind        /// The type that has all the sizes.
-  low: Edges.End          /// The least size of the dividend, and the greatest,
+  kind: Kinds.Kind        // The type that has all the sizes.
+  low: Edges.End          // The least size of the dividend, and the greatest,
   top: Edges.End
-  bottom: Bounds.Range    /// and between which the divisor lies.
-  is_odd: bool            /// Whether that is an odd constant,
-  more: Edges.End         /// and half of it then, or 0.
-  highest: Edges.End      /// The most that comes of it, rounded down.
+  bottom: Bounds.Range    // and between which the divisor lies.
+  is_odd: bool            // Whether that is an odd constant,
+  more: Edges.End         // and half of it then, or 0.
+  highest: Edges.End      // The most that comes of it, rounded down.
 }
 
 // The room for [ratio] held to the ends [all], which have 0 between them, or `none` where the sizes of the two do not
@@ -1273,6 +1273,7 @@ positional fn scaled(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
 }
 
 positional fn quotient(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
+  if own.operands.count > 2 { return parted_quotient(&l, own, a) }
   let type = l.class(own.value)
   let is_plain = l.class(a) == type
       and l.class(b) == type
@@ -1295,6 +1296,22 @@ positional fn quotient(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
     return l.vector(lanes.used(), type)
   }
   return quotient_one(&l, own, a, b, 0, type)
+}
+
+// The quotient of [a] by a divisor that is a choice, whose parts stand behind it as operands: one to divide by, and
+// then for each constant the truth value that says that it is chosen, and the constant. A constant is a factor, so no
+// more than the one division by a stored number is made.
+positional fn parted_quotient(l: &Lowered.Lowered, own: Core.Step, a: u32) -> u32 {
+  let type = l.class(own.value)
+  var made = quotient_one(&l, own, a, l.body.read(own, 2), 0, type)
+  var k: u32 = 3
+  while k < own.operands.count bound greatest(u32) {
+    let flag = l.as_type(l.body.read(own, k), Pir.single(kind = .bool))
+    let other = quotient_one(&l, own, a, l.body.read(own, (k + 1)), 0, type)
+    made = l.chosen(flag, other, made)
+    k = sat(k + 2)
+  }
+  return made
 }
 
 // The nearest step of [type] to the lane [lane] of [a] over that of [b], held to the ends of the type.
@@ -1706,7 +1723,7 @@ export struct Counted { x: u32 = nowhere v: u32 = nowhere range: Bounds.Range = 
 export positional fn part_of(l: &Lowered.Lowered, v: u32, lane: u32, times: i256) -> Counted {
   let is_long = l.words_in(v) > 0 or l.body.value(v).is == .constant
   if is_long and lane == 0 { return Counted(v = v, range = l.range(v), times = times) }
-  return Counted(x = if lane == 0 then l.one(v) else l.lane_in(v, sat(lane - 1)), range = l.range(v), times = times)
+  return Counted(x = if lane == 0 then l.one(v) else l.lane_in(v, (lane - 1)), range = l.range(v), times = times)
 }
 
 /// Whether the sum of [all] and [plus] is at most 0. What counts below zero goes to the other side, so that no part of

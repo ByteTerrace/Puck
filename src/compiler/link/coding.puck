@@ -38,7 +38,8 @@ export struct Bench {
 
 /// Opens [b]. Returns `false` if the system gives no memory.
 export positional fn open(b: &Bench, by: &Pages.System) -> bool {
-  return b.working.open(by = &by, first = first_worked) and b.emitting.open(by = &by, first = first_worked)
+  return b.working.open(by = &by, first = first_worked)
+      and b.emitting.open(by = &by, first = first_worked)
       and Wider.open(&b.wider, &by)
 }
 
@@ -85,7 +86,7 @@ positional fn tell_fault(
       let letter: u8 = wrap(u8((missing >> (8 * k)) & 0xFF))
       if letter == 0 { break }
       letters[count] = letter else { break }
-      count = sat(count + 1)
+      count = (count + 1)
     }
     told.write("room puckc bug compiling `")
     told.write(name)
@@ -96,7 +97,12 @@ positional fn tell_fault(
   if made == .owes {
     told.write("room puckc bug: `")
     told.write(name)
-    return begins(&told, "` returns with a register or the stack of its caller lent on ", target, ". Report with the smallest failing program")
+    return begins(
+      &told,
+      "` returns with a register or the stack of its caller lent on ",
+      target,
+      ". Report with the smallest failing program",
+    )
   }
   if made == .torn {
     told.write("room puckc bug: `")
@@ -111,12 +117,7 @@ positional fn tell_fault(
   if made == .flags {
     told.write("room puckc bug: `")
     told.write(name)
-    return begins(
-      &told,
-      "` loses the carry of a sum on ",
-      target,
-      ". Report with the smallest failing program",
-    )
+    return begins(&told, "` loses the carry of a sum on ", target, ". Report with the smallest failing program")
   }
   if chosen == .shader {
     return begins(&told, "PIR08 A CPU cannot run the shader operation in `", name, "`")
@@ -152,15 +153,18 @@ positional fn keep(
   for one in out.references.used() {
     let name = names[one.symbol] else { return false }
     let sort = sorts[one.symbol] else .function
-    room.push(&links, Linked.Named(
-      at = one.at,
-      next = one.next,
-      past = one.past,
-      sort = sort,
-      called = one.called,
-      kind = one.kind,
-      name = room.copy(name),
-    ))
+    room.push(
+      &links,
+      Linked.Named(
+        at = one.at,
+        next = one.next,
+        past = one.past,
+        sort = sort,
+        called = one.called,
+        kind = one.kind,
+        name = room.copy(name),
+      ),
+    )
   }
   let told = stack(Lists.List(Emitted.Told))
   for one in out.told.used() {
@@ -229,7 +233,9 @@ export positional fn function(
     room.push(&called, one.name)
     room.push(&sorts, one.sort)
   }
-  if not keep(&room, &out, called.used(), sorts.used(), &made) { return tell_fault(&told, name, which, .room, .none, 0) }
+  if not keep(&room, &out, called.used(), sorts.used(), &made) {
+    return tell_fault(&told, name, which, .room, .none, 0)
+  }
   let constants = stack(Lists.List(Linked.Pooled))
   for one in w.s.pooled.used() {
     let own = symbols[one.symbol] else { return tell_fault(&told, name, which, .room, .none, 0) }

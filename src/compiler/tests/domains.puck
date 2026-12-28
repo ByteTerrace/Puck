@@ -133,7 +133,7 @@ export positional fn known(i: &Inputs, one: Item, nth: u32) -> u256 {
 export positional fn within(one: Item, n: u256) -> u256 {
   let past: u256 = wrap(n - one.low)
   if past <= one.span { return n }
-  return wrap(one.low + past % max(sat(one.span + 1), 1))
+  return wrap(one.low + past % max((one.span + 1), 1))
 }
 
 /// Whether [one] is not always there, or says whether others are.

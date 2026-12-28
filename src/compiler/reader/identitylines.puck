@@ -46,7 +46,7 @@ export positional fn nth_condition(c: &Writing.Writer, node: u32) -> u32 {
   var nth: u32 = 0
   var at = c.s.first(block)
   while at != node and at != nowhere bound nowhere {
-    if clause(&c, at, "when") != nowhere { nth = sat(nth + 1) }
+    if clause(&c, at, "when") != nowhere { nth = (nth + 1) }
     at = c.s.after(block, at)
   }
   return nth
@@ -63,12 +63,7 @@ export positional fn check(c: &Writing.Writer, node: u32) {
   let sides = c.s.part(node, 0)
   let sign = if c.s.kind(sides) == .Binary then c.s.own(sides) else ""
   if sign != "==" and sign != "=>" {
-    tell(
-      &c,
-      node,
-      "An `identity` needs two sides\nhelp: Write `left == right` or `left => right`.\nplaceholder: ",
-      "",
-    )
+    tell(&c, node, "An `identity` needs two sides\nhelp: Write `left == right` or `left => right`.\nplaceholder: ", "")
     return
   }
   let left = c.s.part(sides, 0)
@@ -102,12 +97,7 @@ export positional fn check(c: &Writing.Writer, node: u32) {
   if sign == "==" { return }
   let test = c.s.m.functions.get(c.function) else { return }
   if test.opens != 0 {
-    tell(
-      &c,
-      node,
-      "Calls to `{a}` have an open type\nhelp: Use `==` to test equality.\nplaceholder: ",
-      called,
-    )
+    tell(&c, node, "Calls to `{a}` have an open type\nhelp: Use `==` to test equality.\nplaceholder: ", called)
     return
   }
   let goes = calls(&c, left, nowhere)
@@ -254,7 +244,7 @@ positional fn calls(c: &Writing.Writer, node: u32, own: u32) -> u32 {
   var all: u32 = 0
   for at in node..max(node, c.s.tree.node(node).next) {
     let to = target(&c, at)
-    if to != nowhere and (own == nowhere or to == own) { all = sat(all + 1) }
+    if to != nowhere and (own == nowhere or to == own) { all = (all + 1) }
   }
   return all
 }
@@ -278,7 +268,7 @@ positional fn goes_up(c: &Writing.Writer, left: u32, right: u32, own: u32) -> bo
 positional fn names(c: &Writing.Writer, node: u32, name: [u8]) -> u32 {
   var all: u32 = 0
   for at in node..max(node, c.s.tree.node(node).next) {
-    if c.s.kind(at) == .Name and c.s.word(at, 0) == name { all = sat(all + 1) }
+    if c.s.kind(at) == .Name and c.s.word(at, 0) == name { all = (all + 1) }
   }
   return all
 }

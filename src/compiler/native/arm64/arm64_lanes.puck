@@ -230,11 +230,7 @@ positional fn roots(w: &ArmPlaces.Work, a: u32, r: u32, bytes: u32 in 1..=8) {
 // By step, how far the bits move apart and which of them stay.
 const apart: [u32; 5] = [16, 8, 4, 2, 1]
 const staying: [u64; 5] = [
-  0x0000FFFF0000FFFF,
-  0x00FF00FF00FF00FF,
-  0x0F0F0F0F0F0F0F0F,
-  0x3333333333333333,
-  0x5555555555555555
+  0x0000FFFF0000FFFF, 0x00FF00FF00FF00FF, 0x0F0F0F0F0F0F0F0F, 0x3333333333333333, 0x5555555555555555
 ]
 
 // A zero behind each bit of the lower half of each lane of 8 bytes: the bits move apart in five steps.
@@ -362,28 +358,28 @@ positional fn step(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let op = Pir.Op(i.member) else .nothing
   match op {
     add, subtract, multiply, least, greatest, bits_and, bits_or, bits_xor, shift_left, shift_right, lanes_equal,
-    lanes_above, lanes_lookup, lanes_upper, lanes_pairs {
+        lanes_above, lanes_lookup, lanes_upper, lanes_pairs {
       binary(&w, &s, i, op)
     }
-    negate, absolute, complement, swap_bytes, count_ones, leading_zeros, lanes_sum, lanes_ones, lanes_first,
-    lanes_and, lanes_or, lanes_xor, lanes_zeros, lanes_roots, lanes_reversed, lanes_bits_turned, lanes_widened,
-    lanes_widened_signed, lanes_narrowed, lanes_spread {
+    negate, absolute, complement, swap_bytes, count_ones, leading_zeros, lanes_sum, lanes_ones, lanes_first, lanes_and,
+        lanes_or, lanes_xor, lanes_zeros, lanes_roots, lanes_reversed, lanes_bits_turned, lanes_widened,
+        lanes_widened_signed, lanes_narrowed, lanes_spread {
       unary(&w, &s, i, op)
     }
     table { table(&w, &s, i) }
     // These have an instruction of [Lir] of their own, are not of vectors, or are done in words by `IselLanes`.
     lanes_least, lanes_total, nothing, constant, divide, remainder, rotate_left, rotate_right, multiply_wide,
-    multiply_carryless, add_carry, subtract_borrow, multiply_carry, deposit, gather, lanes_blend, lanes_bits,
-    lanes_which, lanes_pack, lanes_marks, lanes_squeeze, bytes_pack, disjoint, checksum, root, whole_root,
-    trailing_zeros, direction, sha_rounds, sha_first, sha_second, sha1_choose, sha1_parity, sha1_majority,
-    sha1_parity_late, sha1_next_e, sha1_msg1, sha1_msg2, aes_round, aes_last_round, aes_inverse_round,
-    aes_inverse_last_round, aes_key_words, aes_inverse_mix, enabled_state, processor, equal, unequal, less,
-    at_most, greater, at_least, hash_values, select, clamp, shade_root, shade_sine, shade_cosine, shade_angle,
-    shade_power, shade_exponential, shade_fraction, shade_smoothstep, shade_floor, shade_nearest, convert,
-    round, floor, narrow, wrap, raw, prove, vector, extract, insert, load, load_lanes, store, store_lanes,
-    keep_stores, erase, exchange, exchange_add, exchange_and, exchange_or, exchange_xor, stamp, load_acquire,
-    store_release, exchange_if, offset, push, discard, shown, computed, lookup, address, stack, index, call,
-    call_pointer, split, branch, loop, pause, fault, yield, next, leave, rank, switch, reveal, amount {
+        multiply_carryless, add_carry, subtract_borrow, multiply_carry, deposit, gather, lanes_blend, lanes_bits,
+        lanes_which, lanes_pack, lanes_marks, lanes_squeeze, bytes_pack, disjoint, checksum, root, whole_root,
+        trailing_zeros, direction, sha_rounds, sha_first, sha_second, sha1_choose, sha1_parity, sha1_majority,
+        sha1_parity_late, sha1_next_e, sha1_msg1, sha1_msg2, aes_round, aes_last_round, aes_inverse_round,
+        aes_inverse_last_round, aes_key_words, aes_inverse_mix, enabled_state, processor, equal, unequal, less, at_most,
+        greater, at_least, hash_values, select, clamp, shade_root, shade_sine, shade_cosine, shade_angle, shade_power,
+        shade_exponential, shade_fraction, shade_smoothstep, shade_floor, shade_nearest, convert, round, floor, narrow,
+        wrap, raw, prove, vector, extract, insert, load, load_lanes, store, store_lanes, keep_stores, erase, exchange,
+        exchange_add, exchange_and, exchange_or, exchange_xor, stamp, load_acquire, store_release, exchange_if, offset,
+        push, discard, shown, computed, lookup, address, stack, index, call, call_pointer, split, branch, loop, pause,
+        fault, yield, next, leave, rank, switch, reveal, amount {
       w.refused = true
     }
   }
@@ -411,7 +407,7 @@ positional fn top_bits(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.m.set_number(x8, 0)
   for k in 0..16 / bytes {
     take_lane(&w, x14, a, bytes, k)
-    w.m.shift_right(x14, x14, sat(8 * bytes - 1), false)
+    w.m.shift_right(x14, x14, (8 * bytes - 1), false)
     w.m.by_name("orr Rd,Rn,Rm,Yh", "fdnmhs", [1, x8, x8, x14, 0, k])
   }
   let r = w.open(d, x14)

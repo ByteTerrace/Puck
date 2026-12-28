@@ -126,11 +126,11 @@ export positional fn put(
   for bit in roots {
     if bit == Circuits.yes { continue }
     put_clause(&room, &own, [if bit == Circuits.no then wrap(2 * never) else bit])
-    sat(asked += 1)
+    asked += 1
   }
   if is_plain {
     put_clause(&room, &own, [wrap(2 * never + 1)])
-    sat(asked += 1)
+    asked += 1
   }
   let gates = put_gates(&s, &room, &c, &own, count)
   room.push_all(&t, "p cnf ")
@@ -146,10 +146,10 @@ export positional fn put(
     var seen: u32 = 0
     for bit in roots {
       if bit == Circuits.yes { continue }
-      sat(seen += 1)
+      seen += 1
       if bit == Circuits.no and no == 0 { no = seen }
     }
-    for part in stack([sat(u64(asked) + gates.all + 1), 0, no, asked, 0]) {
+    for part in stack([(u64(asked) + gates.all + 1), 0, no, asked, 0]) {
       room.push_number(&shows, part)
       room.push(&shows, ' ')
     }
@@ -347,7 +347,7 @@ positional fn put_gates(
   var nth: u32 = 0
   for at in s.gates.used() {
     if nth == count { made.first = made.all }
-    sat(nth += 1)
+    nth += 1
     let gate = c.gates.get(at) else Circuits.Gate()
     let own: u32 = wrap(2 * at)
     let a = gate.a
@@ -356,13 +356,13 @@ positional fn put_gates(
       put_clause(&room, &to, [own ^ 1, a])
       put_clause(&room, &to, [own ^ 1, b])
       put_clause(&room, &to, [own, a ^ 1, b ^ 1])
-      sat(made.all += 3)
+      made.all += 3
     } else if gate.is == .differ {
       put_clause(&room, &to, [own ^ 1, a, b])
       put_clause(&room, &to, [own ^ 1, a ^ 1, b ^ 1])
       put_clause(&room, &to, [own, a ^ 1, b])
       put_clause(&room, &to, [own, a, b ^ 1])
-      sat(made.all += 4)
+      made.all += 4
     }
   }
   if nth <= count { made.first = made.all }

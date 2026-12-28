@@ -72,7 +72,7 @@ positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], seed: u64, fro
   if made.how == .fault { made.fault = r.asked }
   if made.how == .done {
     let gives = r.handed()
-    made.count = sat(u32(length(gives)))
+    made.count = u32(length(gives))
     for k in 0..min(length(gives), 4) { made.gives[k] = gives[k] }
   }
 }
@@ -118,7 +118,7 @@ positional fn spread(
     let own = r.arguments(4, &from.source) else { return .full }
     let given = stack([context, u128(one.from), one.to, one.place])
     for k in 0..4 { own[k] = given[k] else { return .full } }
-    let begun = r.enter(sat(u32(row)), &from.source)
+    let begun = r.enter(u32(row), &from.source)
     if begun != .none { return begun }
     let stop = r.go(&from.source)
     if stop == .fault {

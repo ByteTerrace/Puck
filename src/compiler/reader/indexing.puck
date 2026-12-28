@@ -83,13 +83,7 @@ export positional fn index(c: &Writing.Writer, sense: Writing.Sense, given: Writ
   } else if found.is == .value and Operators.is_whole(&c, found.type) {
     return found.value
   }
-  c.s.tell(
-    .T001,
-    node,
-    "Indices and lengths must be integers\nhelp: Use an integer value.\nplaceholder: 0",
-    "",
-    "",
-  )
+  c.s.tell(.T001, node, "Indices and lengths must be integers\nhelp: Use an integer value.\nplaceholder: 0", "", "")
   return nowhere
 }
 

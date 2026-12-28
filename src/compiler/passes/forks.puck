@@ -87,7 +87,7 @@ export positional fn run(f: &Finder, body: Pir.Body, to: &Pourings.Rows) -> bool
   let steps = length(body.steps)
   // Three branches are the least, so most functions end here.
   var asked: u32 = 0
-  for one in body.steps { if one.op == .branch { asked = sat(asked + 1) } }
+  for one in body.steps { if one.op == .branch { asked = (asked + 1) } }
   if asked < least_questions { return false }
   f.times = f.room.zeros(length(body.values))
   for v in body.operands { Pools.note(&f.times, v, sat((f.times[v] else 0) + 1)) }
@@ -402,7 +402,7 @@ positional fn begins(f: &Finder, root: u32) {
   while f.tasks.count > 0 bound greatest(u32) {
     let task = f.tasks.pop() else { break }
     let one = f.step_at(task.step)
-    asked = sat(asked + 1)
+    asked = (asked + 1)
     Pools.note(&f.joined, task.step, true)
     let yes = holds(&f, f.read(task.step, 0), subject, all) else {
       asked = 0
@@ -469,7 +469,7 @@ positional fn listed(f: &Finder, first: u32, all: Stretch) -> Fork? {
   let at = f.list.count
   var next = low
   for one in f.sorted.used() {
-    let way: u32 = if one.arm == other then count - 1 else if one.arm > other then sat(one.arm - 1) else one.arm
+    let way: u32 = if one.arm == other then count - 1 else if one.arm > other then (one.arm - 1) else one.arm
     // Numbers in front of the first one that is asked for.
     while next < one.low and next < last.low bound Pir.most_ways {
       f.room.push(&f.list, count - 1)

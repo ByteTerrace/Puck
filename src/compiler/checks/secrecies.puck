@@ -473,7 +473,7 @@ positional fn made_by(
       let first: u32 = if step.op == .variant then (types.firsts(step.type)[step.number] else 0) else 0
       for k in 0..step.operands.count {
         let own = held(&s, &b, b.read(step, k))
-        if own.mask != 0 { made.mask = made.mask | SecretShapes.bit(sat(u64(first) + k)) }
+        if own.mask != 0 { made.mask = made.mask | SecretShapes.bit((u64(first) + k)) }
         made.shows = if made.shows != 0 then made.shows else own.shows
         made.every = made.every or own.every
       }

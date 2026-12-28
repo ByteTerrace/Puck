@@ -84,7 +84,7 @@ positional fn whole(tree: &Grammar.Tree, item: u32) -> Grammar.Span {
   var start = span.start
   while start > least bound greatest(u32) {
     // The line before.
-    let end = sat(start - 1)
+    let end = (start - 1)
     var line = end
     while line > 0 bound greatest(u32) {
       let c = text[line - 1] else '\n'
@@ -118,8 +118,8 @@ positional fn need(w: &Refactors.Work, to: &Lists.List(Need), page: u32, name: [
 // The word right before the dot before [r], if there is one.
 positional fn prefix(w: &Refactors.Work, r: Symbols.Reference) -> [u8] {
   let text = w.names.now.table.text_of(r.from)
-  if r.start == 0 or (text[sat(r.start - 1)] else ' ') != '.' { return "" }
-  let end = sat(r.start - 1)
+  if r.start == 0 or (text[(r.start - 1)] else ' ') != '.' { return "" }
+  let end = (r.start - 1)
   var at = end
   while at > 0 bound greatest(u32) {
     let c = text[at - 1] else ' '

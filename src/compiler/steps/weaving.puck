@@ -492,14 +492,14 @@ positional fn goal(w: &Loom, from: u32, slots: &Lists.List(Pir.Type), to: u32, v
   for v in (values.view(w.values.used()) else []) {
     let type = w.l.c.type(v)
     var which: u32 = 0
-    while which < types.count and types.get(which) != type bound greatest(u32) { which = sat(which + 1) }
+    while which < types.count and types.get(which) != type bound greatest(u32) { which = (which + 1) }
     if which == types.count {
       w.l.c.room.push(&types, type)
       w.l.c.room.push(&next, 0)
     }
     // Goals do not meet, so what one has no use for another one can have.
     var place = next.get(which) else 0
-    while place < slots.count and slots.get(place) != type bound greatest(u32) { place = sat(place + 1) }
+    while place < slots.count and slots.get(place) != type bound greatest(u32) { place = (place + 1) }
     if place >= slots.count { place = w.l.c.room.put(&slots, type) }
     let _ = next.set(index = which, item = sat(place + 1))
     w.l.c.room.push(&at, place)
@@ -816,7 +816,7 @@ export positional fn close_loop(w: &Loom, at: u32, row: u32, begins: [u32], para
   let is_several = count > 2
   let truth = Pir.single(kind = .bool)
   let tag = Pir.single(kind = if count == 3 then .bool else .u32)
-  let ends = sat(slots.count + (if is_several then 1 else 0))
+  let ends = (slots.count + (if is_several then 1 else 0))
   let last = stack(Lists.List(u32))
   for n in own.exits..max(own.exits, w.exits.count) {
     let one = w.exits.get(n) else { break }
@@ -871,7 +871,7 @@ export positional fn close_loop(w: &Loom, at: u32, row: u32, begins: [u32], para
   cut(&w, own)
   let _ = ends
   return Closed(
-    goals = Spans.Span(at = sat(goals + 1), count = sat(count - 1)),
+    goals = Spans.Span(at = (goals + 1), count = sat(count - 1)),
     places = Spans.Span(at = made.at, count = if is_several then sat(slots.count - 1) else slots.count),
     which = if is_several then (w.values.get(i64(made.at) + slots.count - 1) else nowhere) else nowhere,
   )

@@ -118,7 +118,7 @@ export positional fn sum(
     let shift = i64(if own != other then unit_fraction else i64(kind.fraction()))
     let is_known = x.low.known or y.low.known
     let factor = if x.low.known then x.low.number else y.low.number
-    if is_known and factor != 0 and factor < 1 << 63 and factor & sat(factor - 1) == 0 {
+    if is_known and factor != 0 and factor < 1 << 63 and factor & (factor - 1) == 0 {
       // Times a power of two.
       let more = i64(tzcnt(factor)) - shift
       w.get_long(if x.low.known then y.low else x.low, if x.low.known then other else own)
@@ -558,7 +558,7 @@ positional fn to_real(w: &WebDesk.Work, from: Kinds.Kind, x: WebDesk.Lane) {
       else if from.has_sign() then .f32_convert_i64_s
       else .f32_convert_i64_u)
   if from.is_fixed() {
-    w.real(sat(real_bias - from.fraction()) << real_mantissa_bits)
+    w.real((real_bias - from.fraction()) << real_mantissa_bits)
     w.op(.f32_mul)
   } else if from == .snorm16 {
     w.real(snorm16_most)

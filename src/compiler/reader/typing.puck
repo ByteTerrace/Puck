@@ -1087,7 +1087,7 @@ positional fn decimal(s: &Subjects.Subject, steps: Edges.End, bits: u32) -> [u8]
       let more = rest.times(Edges.of(10))
       half = Edges.of(5)
       let digit = more.quotient(one)
-      s.kept.push(&digits, sat('0' + u8(clamp(digit.near(), 0, 9))))
+      s.kept.push(&digits, ('0' + u8(clamp(digit.near(), 0, 9))))
       rest = more.rest(one)
     }
     let _ = half

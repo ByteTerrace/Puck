@@ -104,8 +104,7 @@ positional fn outside(
   s.tell(
     .R011,
     node,
-    if is_beyond then "{a} is out of bounds at {c}"
-        else "The {b} may be out of bounds at {c}",
+    if is_beyond then "{a} is out of bounds at {c}" else "The {b} may be out of bounds at {c}",
     if is_end then "The slice end" else "The index",
     if is_end then "slice end" else "index",
   )
@@ -155,16 +154,11 @@ export positional fn ordered(s: &Subjects.Subject, own: Core.Step, one: Proven.S
   s.tell(
     if is_open then .R011 else .R012,
     own.node,
-    if is_open then "The slice may start outside the view"
-        else "The slice may start past its exclusive end",
+    if is_open then "The slice may start outside the view" else "The slice may start past its exclusive end",
     Phrasing.shown(&s, .u64, one.first),
     Phrasing.shown(&s, .u64, one.second),
   )
-  s.book.more(
-    0,
-    0,
-    "\nnote: The start is {a} and the exclusive end is {b}.\nhelp: Handle a failed slice with `else`.",
-  )
+  s.book.more(0, 0, "\nnote: The start is {a} and the exclusive end is {b}.\nhelp: Handle a failed slice with `else`.")
   empty_part(&s, part)
 }
 
@@ -215,11 +209,7 @@ export positional fn long_enough(s: &Subjects.Subject, own: Core.Step, one: Prov
     word,
     Phrasing.shown(&s, .u64, one.second),
   )
-  b.more(
-    0,
-    0,
-    "\nnote: This access needs {number} bytes and the view has {b}.\nhelp: Check the length first.",
-  )
+  b.more(0, 0, "\nnote: This access needs {number} bytes and the view has {b}.\nhelp: Check the length first.")
   Naming.instead(
     &s,
     if s.kind(call) == .Invoke then call else node,
@@ -288,13 +278,7 @@ export positional fn missing(s: &Subjects.Subject, own: Core.Step) {
     return
   }
   if s.kind(s.tree.parent(node)) == .Select {
-    s.tell(
-      .T032,
-      node,
-      "This value may be `none`\nhelp: Use `if let one = {}` and read the member from `one`.",
-      "",
-      "",
-    )
+    s.tell(.T032, node, "This value may be `none`\nhelp: Use `if let one = {}` and read the member from `one`.", "", "")
     return
   }
   s.tell(
@@ -341,8 +325,7 @@ export positional fn kept(s: &Subjects.Subject, f: Modules.Function, own: Core.S
   s.tell(
     .R021,
     own.node,
-    if is_assigned
-        then "This assignment may break `{a}` in `{b}`\nhelp: Check the condition first.\nplaceholder: "
+    if is_assigned then "This assignment may break `{a}` in `{b}`\nhelp: Check the condition first.\nplaceholder: "
         else "`{a}` may fail for `{b}`\nhelp: Handle failure with `else`.\nplaceholder: 0",
     s.text(fact.name),
     Typing.told(&s, own.type),
@@ -370,8 +353,7 @@ export positional fn trips(s: &Subjects.Subject, own: Core.Step) {
   s.tell(
     .R009,
     node,
-    if is_statement
-        then "This loop may exceed 4294967295 iterations\nhelp: Add `bound` and `else`.\nplaceholder: 1"
+    if is_statement then "This loop may exceed 4294967295 iterations\nhelp: Add `bound` and `else`.\nplaceholder: 1"
         else "This loop may exceed 4294967295 iterations\nhelp: Limit the range.\nplaceholder: 1",
     "",
     "",
@@ -393,8 +375,7 @@ export positional fn lasts(s: &Subjects.Subject, body: &Core.Body, own: Core.Ste
     Naming.instead(
       &s,
       node,
-      if own.number != 0
-          then "\nhelp: Check that the duration is positive before waiting.\nplaceholder: 1"
+      if own.number != 0 then "\nhelp: Check that the duration is positive before waiting.\nplaceholder: 1"
           else "\nhelp: Check that the tick count is at least one.\nplaceholder: 1",
     )
     return

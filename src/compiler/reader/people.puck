@@ -295,13 +295,7 @@ export positional fn again(c: &Writing.Writer, to: u32, since: u32, node: u32) {
 
 /// Tells that the member which [node] names may be gone.
 export positional fn may_be_gone(c: &Writing.Writer, node: u32) {
-  c.s.tell(
-    .T048,
-    node,
-    "Population member `{}` may be gone\nhelp: Check the lookup with `if let`.",
-    "",
-    "",
-  )
+  c.s.tell(.T048, node, "Population member `{}` may be gone\nhelp: Check the lookup with `if let`.", "", "")
 }
 
 /// Tells that the population [at], which the call [node] would change, is only read, if it is.
@@ -575,7 +569,11 @@ positional fn named(c: &Writing.Writer, own: Round, name: u32, slot: u32, names:
   let d = &c.draft
   let of = c.s.row(own.at.type).is.of
   if second != nowhere {
-    declare(&c, Draft.Local(node = node, type = Typing.names_of(&c.s, own.at.type), stands = .value, value = name), names)
+    declare(
+      &c,
+      Draft.Local(node = node, type = Typing.names_of(&c.s, own.at.type), stands = .value, value = name),
+      names,
+    )
   }
   let there = element_of(&c, own.at, .members, slot)
   let token = if second == nowhere then names else second
@@ -745,11 +743,7 @@ positional fn can_move(c: &Writing.Writer, node: u32, type: u32) -> bool {
 }
 
 // Whether who is given a value of [type] can remove members of the population [of].
-positional fn reaches(
-  c: &Writing.Writer,
-  type: u32,
-  of: u32,
-) -> bool depth Desks.most_nested bound greatest(u32) {
+positional fn reaches(c: &Writing.Writer, type: u32, of: u32) -> bool depth Desks.most_nested bound greatest(u32) {
   let is = c.s.row(type).is
   // What another module does with its state can reach the states of others.
   if is.form == .owner { return true }

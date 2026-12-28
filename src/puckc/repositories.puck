@@ -43,7 +43,7 @@ export positional fn common_of(git: [u8], text: [u8], room: &Supplies.Supply) ->
 
 // The path [path] as it is meant from [folder].
 positional fn behind(folder: [u8], path: [u8], room: &Supplies.Supply) -> [u8] {
-  let to: &[u8] = room.zeros(sat(length(folder) + length(path) + 2))
+  let to: &[u8] = room.zeros((length(folder) + length(path) + 2))
   return Paths.whole(path = path, here = folder, to = &to) else ""
 }
 

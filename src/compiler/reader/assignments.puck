@@ -18,7 +18,8 @@ import Writing
 
 const nowhere: u32 = Core.nowhere
 
-/// The variable that an assignment writes to, or a member or a lane of one: which atoms of it that is, and of which type.
+/// The variable that an assignment writes to, or a member or a lane of one: which atoms of it that is, and of which
+/// type.
 export struct Target {
   local: u32 = nowhere
   first: u32 = 0
@@ -52,7 +53,7 @@ export positional fn member_of(c: &Writing.Writer, base: Target, name: [u8]) -> 
     own.type = parts[nth].type
     own.whole = base.type
     own.whole_first = base.first
-    own.nth = sat(u32(nth))
+    own.nth = u32(nth)
     return own
   }
   if is.form == .plain and is.lanes > 1 {
@@ -68,11 +69,7 @@ export positional fn member_of(c: &Writing.Writer, base: Target, name: [u8]) -> 
 
 /// The number of the lane [name], or 9 for none.
 export positional fn lane_of_name(name: [u8]) -> u32 {
-  return if name == "x" then 0
-      else if name == "y" then 1
-      else if name == "z" then 2
-      else if name == "w" then 3
-      else 9
+  return if name == "x" then 0 else if name == "y" then 1 else if name == "z" then 2 else if name == "w" then 3 else 9
 }
 
 /// Tells that the variable that [to] is, which stands at [node], cannot be assigned. Returns whether it can.

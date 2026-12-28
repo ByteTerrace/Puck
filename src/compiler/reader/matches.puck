@@ -25,7 +25,7 @@ export struct Asked {
   at: u32 = nowhere
   due: u32 = 0              /// The type that the arms are wanted as, or 0.
   found: Writing.Found = Writing.Found()
-  lies: Writing.Found = Writing.Found() /// Where a shader found what is asked, or nothing.
+  lies: Writing.Found = Writing.Found()  /// Where a shader found what is asked, or nothing.
   named: &[u32] = []        /// The node that names each variant, or 0.
   rest: u32 = nowhere       /// The arm with the `else`.
   fails: u32 = nowhere
@@ -99,13 +99,7 @@ export positional fn begins(
 export positional fn arm_begins(c: &Writing.Writer, m: &Asked, arm: u32, all: &Lists.List(Core.Way)) -> bool {
   let d = &c.draft
   if m.rest != nowhere {
-    c.s.tell(
-      .A012,
-      arm,
-      "This arm follows `else`\nhelp: Move `else` to the end of the match.\nplaceholder: ",
-      "",
-      "",
-    )
+    c.s.tell(.A012, arm, "This arm follows `else`\nhelp: Move `else` to the end of the match.\nplaceholder: ", "", "")
     return false
   }
   if c.s.kind(arm) == .Otherwise { m.rest = arm }
@@ -312,13 +306,7 @@ positional fn whole_match(c: &Writing.Writer, node: u32, type: u32, named: [u32]
   let parts = c.s.parts(type)
   let nth = first_position(for one in named where one == 0) else nowhere
   if nth == nowhere and rest != nowhere {
-    c.s.tell(
-      .A012,
-      rest,
-      "The other arms cover every possible value\nhelp: Remove `else`.\nfix: ",
-      "",
-      "",
-    )
+    c.s.tell(.A012, rest, "The other arms cover every possible value\nhelp: Remove `else`.\nfix: ", "", "")
     return
   }
   if nth == nowhere or rest != nowhere { return }
@@ -332,13 +320,7 @@ positional fn whole_match(c: &Writing.Writer, node: u32, type: u32, named: [u32]
 }
 
 // An arm over numbers: single ones, constants and ranges.
-positional fn numbered_arm(
-  c: &Writing.Writer,
-  arm: u32,
-  found: Writing.Found,
-  region: u32,
-  to: &Lists.List(Core.Way),
-) {
+positional fn numbered_arm(c: &Writing.Writer, arm: u32, found: Writing.Found, region: u32, to: &Lists.List(Core.Way)) {
   let d = &c.draft
   if c.s.kind(arm) == .Otherwise {
     d.room.push(&to, Core.Way(region = region, node = arm, is_rest = true))
@@ -383,7 +365,13 @@ export positional fn value_begins(c: &Writing.Writer, node: u32) -> Valued {
 
 /// Ends it, behind the one [way] through the block [node]. Returns what it gives as a [type], or what is broken. Where
 /// every way ends with a `return`, that gives the value, and the block stands for an unknown one.
-export positional fn value_ends(c: &Writing.Writer, v: Valued, node: u32, type: u32, way: Choosing.Way) -> Writing.Found {
+export positional fn value_ends(
+  c: &Writing.Writer,
+  v: Valued,
+  node: u32,
+  type: u32,
+  way: Choosing.Way,
+) -> Writing.Found {
   let d = &c.draft
   let returns = d.is_dead
   if way.found.is == .broken and way.left != nowhere and c.s.count(node) == 0 {

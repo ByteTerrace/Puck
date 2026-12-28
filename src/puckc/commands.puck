@@ -1,4 +1,5 @@
-/// What only the commands of `puckc` need beside a [Shell]: which compiler runs, and threads that share its work. The module is raw because threads take and give addresses.
+/// What only the commands of `puckc` need beside a [Shell]: which compiler runs, and threads that share its work. The
+/// module is raw because threads take and give addresses.
 raw module Commands
 import Crews
 import Os
@@ -8,8 +9,8 @@ import Shell
 foreign puck { fn work(start: ptr) -> u32 }
 
 /// The digest of the program that runs, which says which compiler this is ([OwnCode.program]). Its file is not asked:
-/// `puckc seed` can put another one there while this one starts. It is empty if a compiler linked it that puts no digest
-/// there. Then nothing is cached: nobody could say who made it.
+/// `puckc seed` can put another one there while this one starts. It is empty if a compiler linked it that puts no
+/// digest there. Then nothing is cached: nobody could say who made it.
 export fn own_digest() -> [u8] { return OwnCode.digest_of(OwnCode.program, "") }
 
 // ---- Threads

@@ -523,7 +523,7 @@ export positional fn put(s: &Sum, atom: u32, times: i256) {
       s.is_far = s.is_far or now == least(i256)
       return
     }
-    let last = s.terms[sat(s.count - 1)] else { return }
+    let last = s.terms[(s.count - 1)] else { return }
     s.terms[k] = last
     s.count = max(s.count, 1) - 1
     return

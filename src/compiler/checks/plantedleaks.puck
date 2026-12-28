@@ -1715,7 +1715,7 @@ positional fn arm_plain(words: [u32], said: Undeclared) -> Lastcheck.Why {
 
 // One word more than there are registers for.
 positional fn one_on_the_stack(chip: Chips.Chip) -> Promising.Plain {
-  return Promising.Plain(general = sat(u32(min(length(Chips.row(chip).arguments), 64)) + 1))
+  return Promising.Plain(general = (u32(min(length(Chips.row(chip).arguments), 64)) + 1))
 }
 
 const one_word: Promising.Plain = Promising.Plain(general = 1)

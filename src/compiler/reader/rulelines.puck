@@ -18,8 +18,8 @@
 /// knows it by. It is text and no list of terms, since a compiler that is made by an older one can number its
 /// operations another way. The words mean the same to both.
 ///
-/// Each line is read by itself, so it costs as much as the block is long, but for the order, which takes a few steps for
-/// each two of the at most 64 parts of its sides.
+/// Each line is read by itself, so it costs as much as the block is long, but for the order, which takes a few steps
+/// for each two of the at most 64 parts of its sides.
 module RuleLines
 import Desks
 import Edges
@@ -81,7 +81,7 @@ struct Row { node: u32 of: Given size: u32 }
 
 // ---- Mistakes
 
-/// Why a block of `rules` or a line of it is none.
+// Why a block of `rules` or a line of it is none.
 enum Unruly: u8 {
   elsewhere = 0
   none_there = 1
@@ -225,7 +225,9 @@ positional fn named(s: &Subjects.Subject, node: u32) -> &[Named]? {
       is_right = false
     }
     let whole = s.tree.node(at)
-    let is_constant = any(for token in whole.first..max(whole.first, whole.end) { s.tree.tokens.text(token) == "const" })
+    let is_constant = any(for token in whole.first..max(whole.first, whole.end) {
+      s.tree.tokens.text(token) == "const"
+    })
     all[k] = Named(text = text, letter = 0, is_constant = is_constant)
     let first = text[0] else 0
     if length(text) == 1 and is_letter(first, all[k].is_constant) { all[k].letter = first }

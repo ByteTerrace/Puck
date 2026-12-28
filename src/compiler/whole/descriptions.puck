@@ -179,7 +179,7 @@ positional fn put_function(r: &Supplies.Supply, unit: Sourcing.Unit, name: [u8],
     var is_first = true
     while one < last bound 4096 {
       let text = one_line(&r, tree.text_of(one))
-      one = max(tree.node(one).next, sat(one + 1))
+      one = max(tree.node(one).next, (one + 1))
       if Texts.has_word(text, "asker") or Texts.find(text = text, part = ": &") != none { continue }
       if not is_first { r.push_all(&all, ", ") }
       is_first = false
@@ -199,13 +199,7 @@ positional fn put_function(r: &Supplies.Supply, unit: Sourcing.Unit, name: [u8],
 }
 
 // A field of a state that a world exports.
-positional fn put_value(
-  r: &Supplies.Supply,
-  unit: Sourcing.Unit,
-  world: &Grammar.Tree,
-  item: u32,
-  to: &Export,
-) {
+positional fn put_value(r: &Supplies.Supply, unit: Sourcing.Unit, world: &Grammar.Tree, item: u32, to: &Export) {
   // `export level = Tide.water` names the field last, before a `from`.
   let text = world.text_of(item)
   let sign = first_position(for c in text where c == '=') else { return }
@@ -215,14 +209,14 @@ positional fn put_value(
   let tree = &Sourcing.tree_of(unit)[0]
   let state = tree.child(unit.node, .State)
   if state == Grammar.nowhere { return }
-  var one = sat(state + 1)
+  var one = (state + 1)
   while one < tree.node(state).next bound 4096 {
     if tree.kind(one) == .Field and field_name(tree.text_of(one)) == field {
       to.form = r.joined([to.name, type_of(&r, tree.text_of(one))])
       to.says = first_sentence(&r, &tree, one)
       return
     }
-    one = max(tree.node(one).next, sat(one + 1))
+    one = max(tree.node(one).next, (one + 1))
   }
 }
 
@@ -232,13 +226,13 @@ positional fn put_state(r: &Supplies.Supply, unit: Sourcing.Unit, to: &Part) {
   let state = tree.child(unit.node, .State)
   if state == Grammar.nowhere { return }
   let all = stack(Lists.List(Field))
-  var one = sat(state + 1)
+  var one = (state + 1)
   while one < tree.node(state).next bound 4096 {
     if tree.kind(one) == .Field {
       let form = r.joined([field_name(tree.text_of(one)), type_of(&r, tree.text_of(one))])
       r.push(&all, Field(form = JsonRooms.as_text(form, &r), says = first_sentence(&r, &tree, one)))
     }
-    one = max(tree.node(one).next, sat(one + 1))
+    one = max(tree.node(one).next, (one + 1))
   }
   to.fields = all.used()
 }

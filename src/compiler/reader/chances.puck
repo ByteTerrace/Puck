@@ -48,13 +48,19 @@ export positional fn mixed(c: &Writing.Writer) {
     let text = c.s.tree.text_of(source)
     let say = "The draws from `{a}` mix `next_random` with `random_at`\nhelp: Choose one way to draw from this source."
     c.s.tell(.T042, node, say, text, "")
-    Naming.instead(&c.s, node, if way == 2 then "\nplaceholder: next_random({a})" else "\nplaceholder: random_at({a}, 0)")
+    Naming.instead(
+      &c.s,
+      node,
+      if way == 2 then "\nplaceholder: next_random({a})" else "\nplaceholder: random_at({a}, 0)",
+    )
   }
 }
 
 /// The variable that counts on where the node [node] draws, or [nowhere] for one that does not.
 export positional fn count_of(c: &Writing.Writer, node: u32) -> u32 {
-  if c.s.kind(node) != .Invoke or c.s.kind(c.s.first(node)) != .Name or c.s.word(node, 0) != "next_random" { return nowhere }
+  if c.s.kind(node) != .Invoke or c.s.kind(c.s.first(node)) != .Name or c.s.word(node, 0) != "next_random" {
+    return nowhere
+  }
   let source = c.s.first(c.s.first(c.s.part(node, 1)))
   if source == nowhere or c.s.kind(source) != .Name { return nowhere }
   let what = c.s.meaning(c.s.name(source, 0))
@@ -83,7 +89,9 @@ export positional fn begin(c: &Writing.Writer, node: u32, before: u32) {
 }
 
 positional fn draws_from(c: &Writing.Writer, node: u32, nth: u32) -> bool {
-  if c.s.kind(node) != .Invoke or c.s.kind(c.s.first(node)) != .Name or c.s.word(node, 0) != "next_random" { return false }
+  if c.s.kind(node) != .Invoke or c.s.kind(c.s.first(node)) != .Name or c.s.word(node, 0) != "next_random" {
+    return false
+  }
   let source = c.s.first(c.s.first(c.s.part(node, 1)))
   return source != nowhere
       and c.s.kind(source) == .Name
@@ -129,7 +137,14 @@ export positional fn next(c: &Writing.Writer, source: u32, node: u32) -> u32 {
   let step = d.check(.holds, stack([asks]), 0, node, nowhere)
   let f = c.s.m.functions.get(c.function) else Modules.Function()
   let own = c.s.m.randoms.get(source) else Modules.Random()
-  let says = c.s.run(c.s.kept.joined([c.s.text(c.s.m.name), ".", c.s.text(f.name), " draws ", c.s.text(own.name), "\0"]))
+  let says = c.s.run(c.s.kept.joined([
+    c.s.text(c.s.m.name),
+    ".",
+    c.s.text(f.name),
+    " draws ",
+    c.s.text(own.name),
+    "\0"
+  ]))
   if let one = &d.steps.used()[step] { one.other = says }
   d.assign(local, d.add(at, d.number(word, 1), word))
   return at

@@ -511,7 +511,7 @@ export positional fn has_count(c: &Writing.Writer, node: u32, args: u32, need: u
     c.s.kept.decimal(need),
   )
   if count > need {
-    c.s.book.more(c.s.tree.span(c.s.part(args, sat(need - 1))).end, end, "\nplaceholder: ")
+    c.s.book.more(c.s.tree.span(c.s.part(args, (need - 1))).end, end, "\nplaceholder: ")
   } else {
     c.s.book.more(end, end, if count == 0 then "\nplaceholder: 0" else "\nplaceholder: , 0")
   }

@@ -425,8 +425,8 @@ positional fn read_trailers(c: &Connection) -> bool {
       c.is_complete = true
       return true
     }
-    sat(count += length(line.text))
-    if sat(count + (if line.is == .part then length(text) else 0)) > longest_line {
+    count += length(line.text)
+    if (count + (if line.is == .part then length(text) else 0)) > longest_line {
       return fail(&c, .malformed_response)
     }
     if line.is == .whole { continue }

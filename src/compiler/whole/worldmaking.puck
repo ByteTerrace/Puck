@@ -227,7 +227,7 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
     let at = first_position(for home in w.homes.used() where is_called(home, name)) else {
       return refuse(&w, name, "no world or node has this name")
     }
-    if not running(&w, sat(u32(at)), order) { return false }
+    if not running(&w, u32(at), order) { return false }
   }
   Sourcing.needs(&w.program, shader_math)
   if not Sourcing.read(&w.program, false, order.crew, &by) or w.program.wrong > 0 { return false }
@@ -240,8 +240,8 @@ export positional fn compose(w: &Maker, name: [u8], order: Order) -> bool {
   work.from = w.kept.source
   work.homes = homes
   work.known = known
-  let is_checked = work.check(sat(u32(own)))
-  tell(&w, &work, sat(u32(own)))
+  let is_checked = work.check(u32(own))
+  tell(&w, &work, u32(own))
   if not is_checked or w.program.wrong > 0 { return false }
   return composed(&w, &work, name, order)
 }
@@ -261,7 +261,7 @@ export positional fn world_of(w: &Maker, name: [u8], work: &Worlds.Work) -> bool
   work.from = w.kept.source
   work.homes = homes
   work.known = known_modules(&w)
-  return work.check(sat(u32(own)))
+  return work.check(u32(own))
 }
 
 // Whether [home] declares the world or node [name].
@@ -440,7 +440,7 @@ positional fn permit(w: &Maker, work: &Worlds.Work) {
     bring(&w, one.module, &reached)
     while next < reached.count bound greatest(u32) {
       let at = reached.get(next) else { break }
-      next = sat(next + 1)
+      next = (next + 1)
       let read = &Sourcing.read_of(&w.program, at)[0] else { continue }
       let s = &read.writer.s
       bring_seen(&w, at, false, &reached)
@@ -520,7 +520,7 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
     let has_key = tree.own_token_of(id = id, kind = .Colon, nth = 0) != none
     let module = tree.own_name(id, if has_key then 1 else 0)
     let k = first_position(for unit in w.program.units.used() where t.run(unit.name) == module) else { continue }
-    let said = migration(&w, sat(u32(k)))
+    let said = migration(&w, u32(k))
     if said == "" { continue }
     note_taking(&w, module, said, false)
     let key = tree.own_name(id, 0)
@@ -535,7 +535,7 @@ positional fn running(w: &Maker, own: u32, order: Order) -> bool {
       let state = order.layouts[text] else { continue }
       if k < length(found) {
         let had = found[k]
-        if length(had) > 0 and had != state { return two_layouts(&w, sat(u32(k)), module) }
+        if length(had) > 0 and had != state { return two_layouts(&w, u32(k), module) }
         found[k] = state
       }
     }
@@ -631,7 +631,7 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   for one in instances {
     var at = first_position(for k in modules.used() where k == one.module) else length(modules.used())
     if at == length(modules.used()) { w.room.push(&modules, one.module) }
-    w.room.push(&chosen, sat(u32(at)))
+    w.room.push(&chosen, u32(at))
   }
   let sheets = stack(Lists.List(Composing.Sheet))
   // Of each sheet its module, and the numbers that it was made with.
@@ -675,7 +675,7 @@ positional fn composed(w: &Maker, work: &Worlds.Work, name: [u8], order: Order) 
   for n in 0..length(instances) {
     var kept: u32 = 0
     if let sheet = sheets.get(chosen.get(n) else 0) { kept = sheet.kept }
-    if kept != 0 { w.room.push(&w.played, Played(key = w.room.copy(instances[n].key), steps = sat(kept - 1))) }
+    if kept != 0 { w.room.push(&w.played, Played(key = w.room.copy(instances[n].key), steps = (kept - 1))) }
   }
   let row = Targets.row(order.target)
   let asked = stack(Composing.Order)
@@ -893,7 +893,7 @@ positional fn digest_of_sources(w: &Maker, instances: [Worlds.Instance], with_pa
   while next < reached.count bound greatest(u32) {
     let at = reached.get(next) else { break }
     bring_seen(&w, at, true, &reached)
-    next = sat(next + 1)
+    next = (next + 1)
   }
   let all = stack(Lists.List([u8]))
   for k in reached.used() {
@@ -922,7 +922,7 @@ positional fn digest_of_sources(w: &Maker, instances: [Worlds.Instance], with_pa
         w.room.push_all(&text, tree.tokens.text(n))
         w.room.push(&text, 0)
       }
-      at = max(resume, sat(at + 1))
+      at = max(resume, (at + 1))
     }
     // What a constant of the module takes from a file is a part of its source, so it lies with the module: the same
     // files beside other modules are another program.
@@ -1003,7 +1003,7 @@ positional fn shows(w: &Maker, s: &Subjects.Subject, sheet: &Composing.Sheet) {
       let before = count(for n in 0..min(one.input, length(inputs)) where not inputs[n].is_number)
       input = clamp(before, 0, greatest(u32))
     }
-    let own = Composing.Shown(input = input, member = one.member, offset = one.offset, bytes = sat(u32(bytes)))
+    let own = Composing.Shown(input = input, member = one.member, offset = one.offset, bytes = u32(bytes))
     all[k] = own
     sheet.shown_bytes = sat(one.offset + u32(bytes))
   }
@@ -1084,13 +1084,16 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     Merging.module(&own, &m)
     let shown: &[[u8]] = w.room.zeros(roots.count)
     for n in 0..length(shown) { shown[n] = w.room.copy(Pir.text(of = &m, symbol = roots.get(n) else 0)) }
-    w.room.push(&w.steps, Steps(
-      name = w.room.copy(sheet.name),
-      output = u64(address(own)),
-      roots = shown,
-      tick = sheet.tick,
-      begin = sheet.begin,
-    ))
+    w.room.push(
+      &w.steps,
+      Steps(
+        name = w.room.copy(sheet.name),
+        output = u64(address(own)),
+        roots = shown,
+        tick = sheet.tick,
+        begin = sheet.begin,
+      ),
+    )
     sheet.kept = w.steps.count
   }
   // Counted before the passes, so a world is as deep with them as without ([WorldStacks]).

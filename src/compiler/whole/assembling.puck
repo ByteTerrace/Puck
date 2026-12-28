@@ -256,14 +256,7 @@ export positional fn digest_at(m: &Shell.Shell, path: [u8]) -> [u8] {
 }
 
 /// Has the folder of [asked] lead from the plan [plan] of [one] to its code table [table], and from its [rules] to it.
-export positional fn leads(
-  m: &Shell.Shell,
-  asked: &Asked,
-  one: Named,
-  plan: [u8],
-  table: [u8],
-  rules: [u8],
-) -> bool {
+export positional fn leads(m: &Shell.Shell, asked: &Asked, one: Named, plan: [u8], table: [u8], rules: [u8]) -> bool {
   if not lead(&m, m.room.joined([asked.out, "/code/", processor(&asked), "/", plan]), table) { return false }
   return one.is_node or lead(&m, m.room.joined([asked.out, "/rules/", m.room.hex(rules)]), plan)
 }
@@ -475,9 +468,9 @@ positional fn say(
   while length(rest) >= 2 bound 1 << 20 {
     let count = u64(rest[0]) | (u64(rest[1]) << 8)
     Shell.say("  switching to this plan drops ")
-    Shell.say(rest[2..sat(2 + count)] else "")
+    Shell.say(rest[2..(2 + count)] else "")
     Shell.say("\n")
-    rest = rest[sat(2 + count)..] else ""
+    rest = rest[(2 + count)..] else ""
   }
   if one.is_node { return }
   let layouts = stack(Lists.List(Holdings.Layout))

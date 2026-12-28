@@ -950,7 +950,7 @@ positional fn first_operand(v: Verb, words: [[u8]]) -> [u8] {
     let word = words[at]
     if (word[0] else 0) == '-' {
       let o = option(v, word)
-      at = sat(at + 1 + arity(o))
+      at = (at + 1 + arity(o))
     } else {
       return word
     }
@@ -1216,11 +1216,11 @@ export positional fn inspect(v: Verb, words: [[u8]]) -> Problem {
         }
         after_option = true
       }
-      at = sat(at + 1 + arity(o))
+      at = (at + 1 + arity(o))
     } else {
       if v.name == verb_profile and after_option { return Problem(reason = "put paths first", word = word) }
       if n >= v.most_count { return Problem(reason = "unexpected operand", word = word) }
-      n = sat(n + 1)
+      n = (n + 1)
       at += 1
     }
   }

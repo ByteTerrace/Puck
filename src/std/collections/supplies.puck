@@ -378,7 +378,7 @@ workload(value: u32, shift: u32 in 0..32) {
 
 /// Returns two lowercase hexadecimal digits per byte of [bytes] in order, or an empty string on allocation failure.
 export positional fn hex(of: &Supply, bytes: [u8]) -> [u8] {
-  let made = stack(Texts.Writer(to = of.zeros(sat(2 * length(bytes)))))
+  let made = stack(Texts.Writer(to = of.zeros((2 * length(bytes)))))
   made.write_hex(bytes)
   return made.written() else ""
 }

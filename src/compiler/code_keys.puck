@@ -8,8 +8,8 @@
 /// names of values away before the first pass, but for what they say of the structs that parameters come from, which
 /// stands in the text.
 ///
-/// Whoever adds a member to a row of [Pir] adds it here. An example changes each byte of each
-/// row and fails for one that a key does not show, until it is here or among those that the example says are left out.
+/// Whoever adds a member to a row of [Pir] adds it here. An example changes each byte of each row and fails for one
+/// that a key does not show, until it is here or among those that the example says are left out.
 raw module CodeKeys
 import Arenas
 import Lists

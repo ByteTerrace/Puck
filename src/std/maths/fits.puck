@@ -102,7 +102,7 @@ export fn fit(parts: [fixed64], wholes: [fixed64], each: u32, before: [fixed64],
   let rests: &[i64] = more.zeros(some)
   let sorted: &[i64] = more.zeros(some)
   let room: &[i64] = more.zeros(some)
-  let used = stack(Kept(ratios = more.zeros(sat(some * most_parts)), weights = more.zeros(some)))
+  let used = stack(Kept(ratios = more.zeros((some * most_parts)), weights = more.zeros(some)))
   if some == 0 or more.short { return }
   var at: u64 = 0
   for k in 0..length(wholes) {

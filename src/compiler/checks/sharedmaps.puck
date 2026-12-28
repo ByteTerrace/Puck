@@ -106,7 +106,7 @@ export positional fn differs(n: &Nodes, a: u32, b: u32, from: u32) -> u32? {
         past = 1 << shift
         break
       }
-      shift = sat(shift - wide)
+      shift = (shift - wide)
     }
     if past == 0 {
       // The last node of the way has the numbers themselves, one behind the other.
@@ -116,7 +116,7 @@ export positional fn differs(n: &Nodes, a: u32, b: u32, from: u32) -> u32? {
       past = fan
     }
     // All below that node is the same.
-    key = sat((key | (past - 1)) + 1)
+    key = ((key | (past - 1)) + 1)
   }
   return none
 }

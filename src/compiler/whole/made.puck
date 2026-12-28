@@ -147,7 +147,7 @@ positional fn number_of(j: &Joined, named: Core.Named, number: u32, functions: [
   return match named {
     none { number }
     function { function_of(&j, number, functions) }
-    function_after { if number == 0 then 0 else sat(function_of(&j, sat(number - 1), functions) + 1) }
+    function_after { if number == 0 then 0 else sat(function_of(&j, (number - 1), functions) + 1) }
     constant { constant_of(&j, number, constants) }
   }
 }
