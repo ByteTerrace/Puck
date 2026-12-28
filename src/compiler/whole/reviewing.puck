@@ -2,15 +2,16 @@
 /// `property` and `identity` blocks, and holds the worlds and nodes that they declare against their modules.
 ///
 ///     puckc check <file or folder>.. [--root <file>] [--each] [--fix] [--update-cases] [--json] [--unjudged]
-///                 [--passes] [--scribble] [--platform web]
+///                 [--passes] [--isa upper] [--scribble] [--platform web]
 ///
-/// With one of the last three all blocks run once more ([Examining.Tries]).
+/// With one of the last four all blocks run once more ([Examining.Tries]).
 raw module Reviewing
 import Assembling
 import Casing
 import Checkouts
 import CommandLine
 import Commands
+import Cpu
 import Eaching
 import Emulating
 import Examining
@@ -78,6 +79,9 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       asked.update = true
     } else if word == CommandLine.opt_passes.word {
       asked.tries.passes = true
+    } else if word == CommandLine.opt_isa.word {
+      asked.tries.upper = next == "upper"
+      at = sat(at + 1)
     } else if word == CommandLine.opt_scribble.word {
       asked.tries.scribbles = true
     } else if word == CommandLine.opt_arm64.word {
@@ -96,6 +100,11 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
       return Usage.unknown(command = "check", option = word)
     }
   }
+  if asked.tries.upper and (not Cpu.is_there() or Cpu.isa_level() < 2) {
+    let first: [u8] = "`--isa upper` runs code of ISA 2, which this processor or its system lacks"
+    return Checkouts.refuse(first = first, second = "", third = "")
+  }
+  asked.tries.least = m.lessens
   if asked.worker != "" {
     if Casing.takes(&m, asked.worker) { return Casing.judge_file(&m, asked.worker, asked.json, asked.tries) }
     m.room.push(&paths, Shell.Path(text = asked.worker))
@@ -134,7 +143,7 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     )
   }
   let processor = stack([u32; Trapping.answers])
-  Trapping.words(&host, &processor)
+  Trapping.words(&host, m.lessens, &processor)
   let v = stack(Verdicts.Book)
   Verdicts.open(&m, &v, sources.used(), processor, true)
   var code: u32 = 0
@@ -149,7 +158,14 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
     say_unjudged(&m, &v, asked)
     let told = stack(Examining.Told)
     if code == 0 and not tried_again(&m, sources.used(), asked, host, &told) { code = wrong }
-    if code == 0 and not asked.json { praise(&v, round.ran, coded, asked.tries, told.cut) }
+    let untried = Examining.untried_words(&m.room, round.untried)
+    let unended = Examining.unended_words(&m.room, round.unended)
+    if code == 0 and not asked.json {
+      praise(&v, round.ran, coded, asked.tries, told.cut, untried, unended)
+    } else {
+      if untried != "" { tell(m.room.joined([untried, ".\n"]), asked.json) }
+      if unended != "" { tell(m.room.joined([unended, ".\n"]), asked.json) }
+    }
     break
   }
   if not is_done {
@@ -165,8 +181,14 @@ export positional fn check(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 // reading, and by then all is known that could bring back more.
 const most_readings: u32 = 3
 
-// What came of one reading: the exit code, and the blocks that ran.
-struct Round { code: u32 = 0 ran: Verdicts.Counts = Verdicts.Counts() }
+// What came of one reading: the exit code, the blocks that ran, those of them that have no run as machine code, and
+// those that nothing tried to their end.
+struct Round {
+  code: u32 = 0
+  ran: Verdicts.Counts = Verdicts.Counts()
+  untried: Examining.Untried = Examining.Untried()
+  unended: Examining.Untried = Examining.Untried()
+}
 
 // Checks the sources that [v] asks for, says what is wrong with them, and has [v] keep what is right. Returns `false`,
 // and says nothing, if another one has to be checked with them after all.
@@ -196,7 +218,8 @@ positional fn reading(
   if has_plans { Assembling.add_all(&m, &w, v.sources) }
   var holds_still = true
   let told = stack(Examining.Told)
-  let is_right = Examining.check_coded(&h, Commands.deep_crew(&m), &told, host, &m.system)
+  let tries = Examining.Tries(least = asked.tries.least)
+  let is_right = Examining.check_tried(&h, Commands.deep_crew(&m), &told, host, &m.system, tries)
   Verdicts.learns(&m, &v, &h)
   holds_still = Verdicts.still_hold(&m, &v)
   // The declarations of worlds and nodes are held against the modules where those are right.
@@ -215,6 +238,8 @@ positional fn reading(
     if not is_right or not hold { round.code = wrong }
   }
   round.ran = Verdicts.Counts(examples = told.examples, properties = told.properties, identities = told.identities)
+  round.untried = told.untried
+  round.unended = told.unended
   // They lie in memory of the program.
   told.units = []
   Worldmaking.close(&w)
@@ -233,13 +258,19 @@ positional fn tried_again(
 ) -> bool {
   let all = asked.tries
   for web in stack([false, true]) {
-    if (web and not all.web) or (not web and not all.passes and not all.scribbles) { continue }
+    if (web and not all.web) or (not web and not all.passes and not all.upper and not all.scribbles) { continue }
     let h = stack(Making.Making)
     if not Making.open(&h, &m.system) {
       return Checkouts.refuse(first = "out of memory", second = "", third = "") == 0
     }
     for one in sources { Examining.add(&m, &h, one.path, one.text, one.is_asked) }
-    let tries = Examining.Tries(passes = all.passes, web = web, scribbles = all.scribbles)
+    let tries = Examining.Tries(
+      passes = all.passes,
+      upper = all.upper,
+      web = web,
+      scribbles = all.scribbles,
+      least = all.least,
+    )
     let found = stack(Examining.Told)
     let holds = Examining.check_tried(&h, Commands.deep_crew(&m), &found, host, &m.system, tries)
     if not holds { say(&m, &h.program, asked.json) }
@@ -300,7 +331,8 @@ positional fn keep_all(m: &Shell.Shell, v: &Verdicts.Book, h: &Making.Making, to
     for k in 0..p.units.count {
       if v.units.get(k) != at { continue }
       let own = told.units[k] else Examining.Tally()
-      if not Sourcing.is_sound(&p, k) or own.asks { is_right = false }
+      // What is kept says nothing of a block without its run as machine code, so the next check would not either.
+      if not Sourcing.is_sound(&p, k) or own.asks or own.untried { is_right = false }
       made.examples = sat(made.examples + own.examples)
       made.properties = sat(made.properties + own.properties)
       made.identities = sat(made.identities + own.identities)
@@ -347,8 +379,17 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
 }
 
 // Says how much holds: what [ran], and what an earlier check of the sources that [v] knows ran. [coded] is whether this
-// processor runs the blocks as machine code too.
-positional fn praise(v: &Verdicts.Book, ran: Verdicts.Counts, coded: bool, tries: Examining.Tries, cut: u32) {
+// processor runs the blocks as machine code too, [untried] says which of them it did not, or nothing, and [unended]
+// which of them nothing ran to their end, or nothing.
+positional fn praise(
+  v: &Verdicts.Book,
+  ran: Verdicts.Counts,
+  coded: bool,
+  tries: Examining.Tries,
+  cut: u32,
+  untried: [u8],
+  unended: [u8],
+) {
   let told = stack(ran)
   for at in 0..u32(min(length(v.how), greatest(u32))) {
     if Verdicts.how_of(&v, at) != .known { continue }
@@ -372,11 +413,25 @@ positional fn praise(v: &Verdicts.Book, ran: Verdicts.Counts, coded: bool, tries
     if told.properties > 0 and told.identities > 0 { Shell.say(" and ") }
     if told.identities > 0 { count_of(told.identities, "`identity`", "`identity` blocks") }
   }
-  Shell.say(if coded then ". All ran in the interpreter and as native code" else ". All ran only in the interpreter")
+  if unended != "" {
+    Shell.say(". ")
+    Shell.say(unended)
+  }
+  Shell.say(if unended == "" then ". All " else ". All the others ")
+  Shell.say(if not coded then "ran only in the interpreter"
+      else if untried == "" then "ran in the interpreter and as native code"
+      else "ran in the interpreter")
   if tries.passes { Shell.say(", and so did what the passes make of them") }
+  if tries.upper { Shell.say(", all of it for ISA 2 too") }
   if tries.web and coded { Shell.say(if tries.passes then ", also as WebAssembly" else ", and as WebAssembly") }
   if tries.arm64 != "" { Shell.say(", and as ARM64 code by the program that `--arm64` names") }
   Shell.say(".")
+  if untried != "" {
+    Shell.say(" ")
+    Shell.say(untried)
+    Shell.say(if unended == "" then ", and the others ran as native code too."
+        else ", and the rest of these ran as native code too.")
+  }
   if tries.scribbles {
     Shell.say(" The memory below the stack was overwritten behind each instruction")
     if cut != 0 {

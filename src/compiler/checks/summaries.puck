@@ -23,8 +23,9 @@ export enum Verb: u32 {
   ends = 3      /// The memory that was taken from the first is given back, from the mark on that a parameter says.
   reads = 4     /// What lay there at the call is read,
   late = 5      /// also behind something that was given back,
-  after = 6     /// or behind a block that was run.
+  after = 6     /// or behind a block that was run. The second says when what is read there was looked up ([at_call]).
   moves = 7     /// The block that the first shows is no longer there, if the source at the second frees it.
+  owns = 14     /// Memory that the function took from there is read behind a block that ran since.
   gives = 8     /// A block is handed the second, as its parameter and the members from that which the first says.
   splits = 11   /// What is put depends on what the function gives, so that there are sentences for either ([only]).
   takes = 10    /// The memory that the first is was taken from the second, and is [over] when the function returns.
@@ -65,6 +66,19 @@ export const where_gives: u64 = 0x200
 export const where_fails: u64 = 0x400
 
 export const still: u64 = 0x800    /// Of what is put: only where the call did not end it.
+/// Of the second entry of [Verb.after], when what is read was looked up, and in [inner] of the first of what the
+/// function gives, when that was: at the call, or before a block ran,
+export const at_call: u64 = 1
+/// behind the last run of a block before it is read, so that it is what that left there,
+export const at_run: u64 = 2
+/// or behind an earlier run. A sentence can say several of them,
+export const at_earlier: u64 = 4
+/// and says all where nobody knows it.
+export const at_any: u64 = at_call | at_run | at_earlier
+/// Of the second entry of [Verb.gives]: not that is handed, but memory that the function took from there,
+export const took: u64 = 0x200
+/// and since the last run of a block.
+export const fresh: u64 = 0x400
 /// In place of the number of steps that it has in common with what was ended then: it is so only where no block moved.
 export const moved_alone: u32 = 0xF
 /// Of the second entry of what is put: that this is so only where the parameter of [Verb.sides] holds, or where it does

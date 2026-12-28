@@ -154,6 +154,7 @@ export struct Function {
   effect: Pir.Effect = .pure
   compares: u64 = 0         /// A bit for each open type whose values it compares or hashes,
   ranks: u64 = 0            /// and for each whose order it asks for.
+  again: u64 = 0            /// A bit for each of its blocks that it can run twice with the same values ([Reruns]).
   depth: u32 = 0            /// How many calls can be open at once by its header, the greatest number for a sum, or 0,
   most_calls: u32 = 0       /// and how many there can be in all, or 0.
   falls: Spans.Span = Spans.Span()  /// The depth as a sum of its parameters, in [Module.terms], if it is one,

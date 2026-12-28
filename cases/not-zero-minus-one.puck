@@ -1,0 +1,6 @@
+// `~0u64` is known to be the greatest number, so one less needs no proof.
+module Ends
+fn most_but_one() -> u64 { return ~0u64 - 1 }
+example {
+  most_but_one() == 18446744073709551614
+}

@@ -1,0 +1,825 @@
+/// Two enums with payloads are the same only if what they hold is the same, also where they have a single variant, and
+/// a condition asks that as a value does.
+module Conditions
+enum Inner { off on(u32) }
+struct Pair { a: u32 b: u32 }
+
+enum OneNumber { only(u32) }
+
+fn if_one_number(a: OneNumber, b: OneNumber) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_one_number(a: OneNumber, b: OneNumber) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_one_number(a: OneNumber, p: u32) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_one_number(a: OneNumber, b: OneNumber) -> u32 { return if a == b then 1 else 2 }
+
+fn while_one_number(a: OneNumber, b: OneNumber) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_one_number(a: OneNumber, b: OneNumber) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_one_number(a: OneNumber, b: OneNumber) -> bool { return a == b }
+
+fn all_one_number(a: OneNumber, b: OneNumber) -> u32 {
+  let one = if_one_number(a = a, b = b)
+  let is_one = one == unless_one_number(a = a, b = b)
+      and one == choice_one_number(a = a, b = b)
+      and one == while_one_number(a = a, b = b)
+      and one == let_one_number(a = a, b = b)
+      and value_one_number(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_one_number(a = .only(3), b = .only(3)) == 1
+  all_one_number(a = .only(3), b = .only(4)) == 2
+  written_one_number(a = .only(3), p = 3) == 1
+  written_one_number(a = .only(3), p = 4) == 2
+}
+
+enum OneRanged { only(u64 in 2..=9) }
+
+fn if_one_ranged(a: OneRanged, b: OneRanged) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_one_ranged(a: OneRanged, b: OneRanged) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_one_ranged(a: OneRanged, p: u64 in 2..=9) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_one_ranged(a: OneRanged, b: OneRanged) -> u32 { return if a == b then 1 else 2 }
+
+fn while_one_ranged(a: OneRanged, b: OneRanged) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_one_ranged(a: OneRanged, b: OneRanged) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_one_ranged(a: OneRanged, b: OneRanged) -> bool { return a == b }
+
+fn all_one_ranged(a: OneRanged, b: OneRanged) -> u32 {
+  let one = if_one_ranged(a = a, b = b)
+  let is_one = one == unless_one_ranged(a = a, b = b)
+      and one == choice_one_ranged(a = a, b = b)
+      and one == while_one_ranged(a = a, b = b)
+      and one == let_one_ranged(a = a, b = b)
+      and value_one_ranged(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_one_ranged(a = .only(3), b = .only(3)) == 1
+  all_one_ranged(a = .only(3), b = .only(4)) == 2
+  written_one_ranged(a = .only(3), p = 3) == 1
+  written_one_ranged(a = .only(3), p = 4) == 2
+}
+
+enum OneTruth { only(bool) }
+
+fn if_one_truth(a: OneTruth, b: OneTruth) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_one_truth(a: OneTruth, b: OneTruth) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_one_truth(a: OneTruth, p: bool) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_one_truth(a: OneTruth, b: OneTruth) -> u32 { return if a == b then 1 else 2 }
+
+fn while_one_truth(a: OneTruth, b: OneTruth) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_one_truth(a: OneTruth, b: OneTruth) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_one_truth(a: OneTruth, b: OneTruth) -> bool { return a == b }
+
+fn all_one_truth(a: OneTruth, b: OneTruth) -> u32 {
+  let one = if_one_truth(a = a, b = b)
+  let is_one = one == unless_one_truth(a = a, b = b)
+      and one == choice_one_truth(a = a, b = b)
+      and one == while_one_truth(a = a, b = b)
+      and one == let_one_truth(a = a, b = b)
+      and value_one_truth(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_one_truth(a = .only(true), b = .only(true)) == 1
+  all_one_truth(a = .only(true), b = .only(false)) == 2
+  written_one_truth(a = .only(true), p = true) == 1
+  written_one_truth(a = .only(true), p = false) == 2
+}
+
+enum OneHeld { only(Pair) }
+
+fn if_one_held(a: OneHeld, b: OneHeld) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_one_held(a: OneHeld, b: OneHeld) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_one_held(a: OneHeld, p: Pair) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_one_held(a: OneHeld, b: OneHeld) -> u32 { return if a == b then 1 else 2 }
+
+fn while_one_held(a: OneHeld, b: OneHeld) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_one_held(a: OneHeld, b: OneHeld) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_one_held(a: OneHeld, b: OneHeld) -> bool { return a == b }
+
+fn all_one_held(a: OneHeld, b: OneHeld) -> u32 {
+  let one = if_one_held(a = a, b = b)
+  let is_one = one == unless_one_held(a = a, b = b)
+      and one == choice_one_held(a = a, b = b)
+      and one == while_one_held(a = a, b = b)
+      and one == let_one_held(a = a, b = b)
+      and value_one_held(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_one_held(a = .only(Pair(a = 1, b = 3)), b = .only(Pair(a = 1, b = 3))) == 1
+  all_one_held(a = .only(Pair(a = 1, b = 3)), b = .only(Pair(a = 1, b = 4))) == 2
+  written_one_held(a = .only(Pair(a = 1, b = 3)), p = Pair(a = 1, b = 3)) == 1
+  written_one_held(a = .only(Pair(a = 1, b = 3)), p = Pair(a = 1, b = 4)) == 2
+}
+
+enum OneNested { only(Inner) }
+
+fn if_one_nested(a: OneNested, b: OneNested) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_one_nested(a: OneNested, b: OneNested) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_one_nested(a: OneNested, p: Inner) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_one_nested(a: OneNested, b: OneNested) -> u32 { return if a == b then 1 else 2 }
+
+fn while_one_nested(a: OneNested, b: OneNested) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_one_nested(a: OneNested, b: OneNested) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_one_nested(a: OneNested, b: OneNested) -> bool { return a == b }
+
+fn all_one_nested(a: OneNested, b: OneNested) -> u32 {
+  let one = if_one_nested(a = a, b = b)
+  let is_one = one == unless_one_nested(a = a, b = b)
+      and one == choice_one_nested(a = a, b = b)
+      and one == while_one_nested(a = a, b = b)
+      and one == let_one_nested(a = a, b = b)
+      and value_one_nested(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_one_nested(a = .only(.on(3)), b = .only(.on(3))) == 1
+  all_one_nested(a = .only(.on(3)), b = .only(.on(4))) == 2
+  written_one_nested(a = .only(.on(3)), p = .on(3)) == 1
+  written_one_nested(a = .only(.on(3)), p = .on(4)) == 2
+}
+
+enum TwoNumber { only(u32) other }
+
+fn if_two_number(a: TwoNumber, b: TwoNumber) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_two_number(a: TwoNumber, b: TwoNumber) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_two_number(a: TwoNumber, p: u32) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_two_number(a: TwoNumber, b: TwoNumber) -> u32 { return if a == b then 1 else 2 }
+
+fn while_two_number(a: TwoNumber, b: TwoNumber) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_two_number(a: TwoNumber, b: TwoNumber) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_two_number(a: TwoNumber, b: TwoNumber) -> bool { return a == b }
+
+fn all_two_number(a: TwoNumber, b: TwoNumber) -> u32 {
+  let one = if_two_number(a = a, b = b)
+  let is_one = one == unless_two_number(a = a, b = b)
+      and one == choice_two_number(a = a, b = b)
+      and one == while_two_number(a = a, b = b)
+      and one == let_two_number(a = a, b = b)
+      and value_two_number(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_two_number(a = .only(3), b = .only(3)) == 1
+  all_two_number(a = .only(3), b = .only(4)) == 2
+  written_two_number(a = .only(3), p = 3) == 1
+  written_two_number(a = .only(3), p = 4) == 2
+  all_two_number(a = .other, b = .only(3)) == 2
+}
+
+enum TwoRanged { only(u64 in 2..=9) other }
+
+fn if_two_ranged(a: TwoRanged, b: TwoRanged) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_two_ranged(a: TwoRanged, b: TwoRanged) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_two_ranged(a: TwoRanged, p: u64 in 2..=9) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_two_ranged(a: TwoRanged, b: TwoRanged) -> u32 { return if a == b then 1 else 2 }
+
+fn while_two_ranged(a: TwoRanged, b: TwoRanged) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_two_ranged(a: TwoRanged, b: TwoRanged) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_two_ranged(a: TwoRanged, b: TwoRanged) -> bool { return a == b }
+
+fn all_two_ranged(a: TwoRanged, b: TwoRanged) -> u32 {
+  let one = if_two_ranged(a = a, b = b)
+  let is_one = one == unless_two_ranged(a = a, b = b)
+      and one == choice_two_ranged(a = a, b = b)
+      and one == while_two_ranged(a = a, b = b)
+      and one == let_two_ranged(a = a, b = b)
+      and value_two_ranged(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_two_ranged(a = .only(3), b = .only(3)) == 1
+  all_two_ranged(a = .only(3), b = .only(4)) == 2
+  written_two_ranged(a = .only(3), p = 3) == 1
+  written_two_ranged(a = .only(3), p = 4) == 2
+  all_two_ranged(a = .other, b = .only(3)) == 2
+}
+
+enum TwoTruth { only(bool) other }
+
+fn if_two_truth(a: TwoTruth, b: TwoTruth) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_two_truth(a: TwoTruth, b: TwoTruth) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_two_truth(a: TwoTruth, p: bool) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_two_truth(a: TwoTruth, b: TwoTruth) -> u32 { return if a == b then 1 else 2 }
+
+fn while_two_truth(a: TwoTruth, b: TwoTruth) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_two_truth(a: TwoTruth, b: TwoTruth) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_two_truth(a: TwoTruth, b: TwoTruth) -> bool { return a == b }
+
+fn all_two_truth(a: TwoTruth, b: TwoTruth) -> u32 {
+  let one = if_two_truth(a = a, b = b)
+  let is_one = one == unless_two_truth(a = a, b = b)
+      and one == choice_two_truth(a = a, b = b)
+      and one == while_two_truth(a = a, b = b)
+      and one == let_two_truth(a = a, b = b)
+      and value_two_truth(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_two_truth(a = .only(true), b = .only(true)) == 1
+  all_two_truth(a = .only(true), b = .only(false)) == 2
+  written_two_truth(a = .only(true), p = true) == 1
+  written_two_truth(a = .only(true), p = false) == 2
+  all_two_truth(a = .other, b = .only(true)) == 2
+}
+
+enum TwoHeld { only(Pair) other }
+
+fn if_two_held(a: TwoHeld, b: TwoHeld) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_two_held(a: TwoHeld, b: TwoHeld) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_two_held(a: TwoHeld, p: Pair) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_two_held(a: TwoHeld, b: TwoHeld) -> u32 { return if a == b then 1 else 2 }
+
+fn while_two_held(a: TwoHeld, b: TwoHeld) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_two_held(a: TwoHeld, b: TwoHeld) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_two_held(a: TwoHeld, b: TwoHeld) -> bool { return a == b }
+
+fn all_two_held(a: TwoHeld, b: TwoHeld) -> u32 {
+  let one = if_two_held(a = a, b = b)
+  let is_one = one == unless_two_held(a = a, b = b)
+      and one == choice_two_held(a = a, b = b)
+      and one == while_two_held(a = a, b = b)
+      and one == let_two_held(a = a, b = b)
+      and value_two_held(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_two_held(a = .only(Pair(a = 1, b = 3)), b = .only(Pair(a = 1, b = 3))) == 1
+  all_two_held(a = .only(Pair(a = 1, b = 3)), b = .only(Pair(a = 1, b = 4))) == 2
+  written_two_held(a = .only(Pair(a = 1, b = 3)), p = Pair(a = 1, b = 3)) == 1
+  written_two_held(a = .only(Pair(a = 1, b = 3)), p = Pair(a = 1, b = 4)) == 2
+  all_two_held(a = .other, b = .only(Pair(a = 1, b = 3))) == 2
+}
+
+enum TwoNested { only(Inner) other }
+
+fn if_two_nested(a: TwoNested, b: TwoNested) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_two_nested(a: TwoNested, b: TwoNested) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_two_nested(a: TwoNested, p: Inner) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_two_nested(a: TwoNested, b: TwoNested) -> u32 { return if a == b then 1 else 2 }
+
+fn while_two_nested(a: TwoNested, b: TwoNested) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_two_nested(a: TwoNested, b: TwoNested) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_two_nested(a: TwoNested, b: TwoNested) -> bool { return a == b }
+
+fn all_two_nested(a: TwoNested, b: TwoNested) -> u32 {
+  let one = if_two_nested(a = a, b = b)
+  let is_one = one == unless_two_nested(a = a, b = b)
+      and one == choice_two_nested(a = a, b = b)
+      and one == while_two_nested(a = a, b = b)
+      and one == let_two_nested(a = a, b = b)
+      and value_two_nested(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_two_nested(a = .only(.on(3)), b = .only(.on(3))) == 1
+  all_two_nested(a = .only(.on(3)), b = .only(.on(4))) == 2
+  written_two_nested(a = .only(.on(3)), p = .on(3)) == 1
+  written_two_nested(a = .only(.on(3)), p = .on(4)) == 2
+  all_two_nested(a = .other, b = .only(.on(3))) == 2
+}
+
+enum ThreeNumber { only(u32) other(u32) last }
+
+fn if_three_number(a: ThreeNumber, b: ThreeNumber) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_three_number(a: ThreeNumber, b: ThreeNumber) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_three_number(a: ThreeNumber, p: u32) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_three_number(a: ThreeNumber, b: ThreeNumber) -> u32 { return if a == b then 1 else 2 }
+
+fn while_three_number(a: ThreeNumber, b: ThreeNumber) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_three_number(a: ThreeNumber, b: ThreeNumber) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_three_number(a: ThreeNumber, b: ThreeNumber) -> bool { return a == b }
+
+fn all_three_number(a: ThreeNumber, b: ThreeNumber) -> u32 {
+  let one = if_three_number(a = a, b = b)
+  let is_one = one == unless_three_number(a = a, b = b)
+      and one == choice_three_number(a = a, b = b)
+      and one == while_three_number(a = a, b = b)
+      and one == let_three_number(a = a, b = b)
+      and value_three_number(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_three_number(a = .only(3), b = .only(3)) == 1
+  all_three_number(a = .only(3), b = .only(4)) == 2
+  written_three_number(a = .only(3), p = 3) == 1
+  written_three_number(a = .only(3), p = 4) == 2
+  all_three_number(a = .other(3), b = .only(3)) == 2
+}
+
+enum ThreeRanged { only(u64 in 2..=9) other(u32) last }
+
+fn if_three_ranged(a: ThreeRanged, b: ThreeRanged) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_three_ranged(a: ThreeRanged, b: ThreeRanged) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_three_ranged(a: ThreeRanged, p: u64 in 2..=9) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_three_ranged(a: ThreeRanged, b: ThreeRanged) -> u32 { return if a == b then 1 else 2 }
+
+fn while_three_ranged(a: ThreeRanged, b: ThreeRanged) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_three_ranged(a: ThreeRanged, b: ThreeRanged) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_three_ranged(a: ThreeRanged, b: ThreeRanged) -> bool { return a == b }
+
+fn all_three_ranged(a: ThreeRanged, b: ThreeRanged) -> u32 {
+  let one = if_three_ranged(a = a, b = b)
+  let is_one = one == unless_three_ranged(a = a, b = b)
+      and one == choice_three_ranged(a = a, b = b)
+      and one == while_three_ranged(a = a, b = b)
+      and one == let_three_ranged(a = a, b = b)
+      and value_three_ranged(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_three_ranged(a = .only(3), b = .only(3)) == 1
+  all_three_ranged(a = .only(3), b = .only(4)) == 2
+  written_three_ranged(a = .only(3), p = 3) == 1
+  written_three_ranged(a = .only(3), p = 4) == 2
+  all_three_ranged(a = .other(3), b = .only(3)) == 2
+}
+
+enum ThreeTruth { only(bool) other(u32) last }
+
+fn if_three_truth(a: ThreeTruth, b: ThreeTruth) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_three_truth(a: ThreeTruth, b: ThreeTruth) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_three_truth(a: ThreeTruth, p: bool) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_three_truth(a: ThreeTruth, b: ThreeTruth) -> u32 { return if a == b then 1 else 2 }
+
+fn while_three_truth(a: ThreeTruth, b: ThreeTruth) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_three_truth(a: ThreeTruth, b: ThreeTruth) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_three_truth(a: ThreeTruth, b: ThreeTruth) -> bool { return a == b }
+
+fn all_three_truth(a: ThreeTruth, b: ThreeTruth) -> u32 {
+  let one = if_three_truth(a = a, b = b)
+  let is_one = one == unless_three_truth(a = a, b = b)
+      and one == choice_three_truth(a = a, b = b)
+      and one == while_three_truth(a = a, b = b)
+      and one == let_three_truth(a = a, b = b)
+      and value_three_truth(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_three_truth(a = .only(true), b = .only(true)) == 1
+  all_three_truth(a = .only(true), b = .only(false)) == 2
+  written_three_truth(a = .only(true), p = true) == 1
+  written_three_truth(a = .only(true), p = false) == 2
+  all_three_truth(a = .other(3), b = .only(true)) == 2
+}
+
+enum ThreeHeld { only(Pair) other(u32) last }
+
+fn if_three_held(a: ThreeHeld, b: ThreeHeld) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_three_held(a: ThreeHeld, b: ThreeHeld) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_three_held(a: ThreeHeld, p: Pair) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_three_held(a: ThreeHeld, b: ThreeHeld) -> u32 { return if a == b then 1 else 2 }
+
+fn while_three_held(a: ThreeHeld, b: ThreeHeld) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_three_held(a: ThreeHeld, b: ThreeHeld) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_three_held(a: ThreeHeld, b: ThreeHeld) -> bool { return a == b }
+
+fn all_three_held(a: ThreeHeld, b: ThreeHeld) -> u32 {
+  let one = if_three_held(a = a, b = b)
+  let is_one = one == unless_three_held(a = a, b = b)
+      and one == choice_three_held(a = a, b = b)
+      and one == while_three_held(a = a, b = b)
+      and one == let_three_held(a = a, b = b)
+      and value_three_held(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_three_held(a = .only(Pair(a = 1, b = 3)), b = .only(Pair(a = 1, b = 3))) == 1
+  all_three_held(a = .only(Pair(a = 1, b = 3)), b = .only(Pair(a = 1, b = 4))) == 2
+  written_three_held(a = .only(Pair(a = 1, b = 3)), p = Pair(a = 1, b = 3)) == 1
+  written_three_held(a = .only(Pair(a = 1, b = 3)), p = Pair(a = 1, b = 4)) == 2
+  all_three_held(a = .other(3), b = .only(Pair(a = 1, b = 3))) == 2
+}
+
+enum ThreeNested { only(Inner) other(u32) last }
+
+fn if_three_nested(a: ThreeNested, b: ThreeNested) -> u32 {
+  if a == b { return 1 }
+  return 2
+}
+
+fn unless_three_nested(a: ThreeNested, b: ThreeNested) -> u32 {
+  if a != b { return 2 }
+  return 1
+}
+
+fn written_three_nested(a: ThreeNested, p: Inner) -> u32 {
+  if a == .only(p) { return 1 }
+  if a != .only(p) { return 2 }
+  return 3
+}
+
+fn choice_three_nested(a: ThreeNested, b: ThreeNested) -> u32 { return if a == b then 1 else 2 }
+
+fn while_three_nested(a: ThreeNested, b: ThreeNested) -> u32 {
+  var n: u32 = 2
+  while a == b bound 1 {
+    n = 1
+    break
+  }
+  return n
+}
+
+fn let_three_nested(a: ThreeNested, b: ThreeNested) -> u32 {
+  let is_same = a == b
+  if is_same { return 1 }
+  return 2
+}
+
+fn value_three_nested(a: ThreeNested, b: ThreeNested) -> bool { return a == b }
+
+fn all_three_nested(a: ThreeNested, b: ThreeNested) -> u32 {
+  let one = if_three_nested(a = a, b = b)
+  let is_one = one == unless_three_nested(a = a, b = b)
+      and one == choice_three_nested(a = a, b = b)
+      and one == while_three_nested(a = a, b = b)
+      and one == let_three_nested(a = a, b = b)
+      and value_three_nested(a = a, b = b) == (one == 1)
+  return if is_one then one else 0
+}
+
+example {
+  all_three_nested(a = .only(.on(3)), b = .only(.on(3))) == 1
+  all_three_nested(a = .only(.on(3)), b = .only(.on(4))) == 2
+  written_three_nested(a = .only(.on(3)), p = .on(3)) == 1
+  written_three_nested(a = .only(.on(3)), p = .on(4)) == 2
+  all_three_nested(a = .other(3), b = .only(.on(3))) == 2
+}

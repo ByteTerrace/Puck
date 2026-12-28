@@ -1,12 +1,13 @@
-/// The steps of a whole program as a file that Windows or Linux starts, for x86-64 or ARM64, by the linker of
-/// `link`: the linker, the last check, and the writer of the file. The file comes out of [made] alone, and only
-/// behind the check.
+/// The steps of a whole program as a file that Windows or Linux starts, for x86-64 or ARM64, by the linker of `link`:
+/// the linker, the last check, and the writer of the file. The file comes out of [made] alone, and only behind the
+/// check.
 ///
 ///     press.open(which, windows, wider, crew, &by)
 ///     let file = press.made(&steps, &program, &origins, &versions, window, &cache, &by, &told)
 ///     press.close()
 ///
-/// A program for the upper target of x86-64 begins with the guard that its steps have then ([Guarding]).
+/// A program for the upper target of x86-64 begins with the guard that its steps have then ([Guarding]), but for one
+/// that only runs here.
 ///
 /// The steps go to the target as the versions made them: no pass from PIR to PIR stands between. What `cache` has of
 /// the code of a function is not made again, and is checked like code that is new. A closed one has nothing.
@@ -43,14 +44,15 @@ const most_stack: u64 = 1 << 30
 export struct Press {
   linker: Placing.Linker
   linked: Linked.Program
-  own: Lists.List(u8)      // Which digests of its own code the program has.
   windows: bool
   who: Resources.Identity  /// What a file for Windows says of itself. Set it before [made]; all empty says nothing.
   is_wide: bool
+  is_guarded: bool         /// Whether a program for the upper target begins with the guard. Set it before [link_up].
   /// Whether the code only runs in this process and goes nowhere, as the loops of [Measuring] that hand secrets over as
   /// if they were none. Then nobody holds it to what is declared of them. Set it before [link_up].
   stays_here: bool = false
-  roots: [[u8]] = []       /// Functions that have code beside those that the first one reaches. Set it before [link_up].
+  /// Functions that have code beside those that the first one reaches. Set it before [link_up].
+  roots: [[u8]] = []
 }
 
 /// Opens [p] for programs of the target [which]. Returns `false` if the system gives no memory.
@@ -64,6 +66,7 @@ export positional fn open(
 ) -> bool {
   p.windows = windows
   p.is_wide = Targets.is_above(which)
+  p.is_guarded = p.is_wide
   let platform = if windows then Pir.Convention.win64 else Pir.Convention.sysv
   let goal = Linked.Goal(
     which = if p.is_wide then Targets.row(which).base else which,
@@ -99,14 +102,10 @@ export positional fn link_up(
   let l = &p.linker
   m = steps
   put_exit(&p, &m)
-  if not OwnCode.fill(&m, &by, &l.room, &p.own) {
-    told.write("out of memory computing code digests")
-    return false
-  }
   let start = Merged.symbol_in(&l.room, &m, Linked.process_start)
   l.first = Merged.symbol_in(&l.room, &m, begins)
   l.prepare(&m)
-  if p.is_wide { guarded(&p, &m) }
+  if p.is_guarded { guarded(&p, &m) }
   let first = stack(Lists.List(u32))
   l.room.push(&first, start)
   for name in p.roots { l.room.push(&first, Merged.symbol_in(&l.room, &m, name)) }

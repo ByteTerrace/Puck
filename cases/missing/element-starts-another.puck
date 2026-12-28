@@ -2,6 +2,7 @@
 module Lifts
 struct Car { floor: u32 = 0 }
 state { cars: [Car; 2] }
+// says E018 no edit
 script ride(car: &Car) {
   wait 1
   // says E016 placeholder

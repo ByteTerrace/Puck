@@ -1,0 +1,5 @@
+module Lamps
+export fn brighter(level: u8) -> u8 {
+  let made = u8(i64(level) + 30) else { return 255 }
+  return made
+}

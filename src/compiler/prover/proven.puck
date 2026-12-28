@@ -58,6 +58,8 @@ export struct Facts {
   /// Whether the walk got to the end and kept all that it found. Of one that did not nothing here counts.
   is_whole: bool
   is_short: bool            /// Whether it lacked memory for that.
+  /// Whether the search for what is known stopped at its depth ([Premises]), so that more may be true than was found.
+  is_cut_off: bool
 }
 
 /// Between which numbers the value [v] lies wherever it is used, or `none` if nobody knows, or it is no number.

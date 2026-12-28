@@ -1143,7 +1143,7 @@ positional fn meet(
     let a = sides.get(k) else { break }
     let b = others.get(k) else { break }
     let n = p.given(p.type(a), p.here, own)
-    let range = Pools.joins(p.node(a).range, p.node(b).range)
+    let range = Pools.joins(p.each(a), p.each(b))
     p.limit(n, range)
     if let node = &p.nodes.used()[n] {
       if p.is_constant(a) and p.is_constant(b) {
@@ -1449,7 +1449,7 @@ positional fn leaves(w: &Walker, param: u32, start: u32, next: u32, given: u32) 
   }
   // What every turn gives anew and hangs on none.
   if p.is_seen(to) { return to }
-  p.limit(given, p.node(next).range)
+  p.limit(given, p.each(next))
   return given
 }
 

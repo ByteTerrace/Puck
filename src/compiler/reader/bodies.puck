@@ -1618,7 +1618,10 @@ positional fn members(c: &Writing.Writer, node: u32, args: u32, type: u32, is_sa
   for nth in state.order {
     let one = state.taken[nth] else { break }
     if one.node == nowhere { continue }
-    let given = expression(&c, one.node, Constructing.wants_member(&c, &state, nth))
+    var given = expression(&c, one.node, Constructing.wants_member(&c, &state, nth))
+    // A list that waits is read with what the member takes, as for an array that is assigned.
+    let wants = Constructing.wants_member_elements(&c, &state, nth, given)
+    if wants != 0 { given = expression(&c, given.node, wants) }
     Constructing.member_given(&c, &state, nth, given)
   }
   return Constructing.members(&c, &state)

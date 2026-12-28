@@ -1,0 +1,85 @@
+/// A function gives back its arena behind the block that it runs, and nothing of what ends there is read. The other
+/// side is `cases/refused/E019-given-back-behind-a-block.puck`.
+module GivenBackBehindABlock
+import Arenas
+
+struct Desk { taken: [u32] n: u32 }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = room([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn to_the_start(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+fn to_a_mark(a: &Arenas.Arena, do: fn()) {
+  let m = a.mark()
+  do()
+  a.reset(m)
+}
+fn with_a_view(a: &Arenas.Arena, do: fn(x: [u32])) {
+  let m = a.mark()
+  let own = some(a = &a, n = 9)
+  do(x = own)
+  a.reset(m)
+}
+
+// The block reads it itself, and takes along the number alone.
+fn in_the_block(a: &Arenas.Arena) -> u32 {
+  var n: u32 = 0
+  to_the_start(a = &a, do = () {
+    let own: [u32] = room([u32; 2], &a.source) else []
+    n = own[0] else 0
+  })
+  return n
+}
+fn of_the_view(a: &Arenas.Arena) -> u32 {
+  var n: u32 = 0
+  with_a_view(a = &a, do = (x) { n = x[0] else 0 })
+  return n
+}
+// It is of another arena,
+fn of_another(a: &Arenas.Arena, b: &Arenas.Arena) -> u32 {
+  var was: [u32] = []
+  to_the_start(a = &a, do = () { was = some(a = &b, n = 3) })
+  return was[0] else 0
+}
+// or put away before the block ends,
+fn put_away(a: &Arenas.Arena) -> u32 {
+  var was: [u32] = []
+  to_a_mark(a = &a, do = () {
+    was = some(a = &a, n = 3)
+    was = []
+  })
+  return was[0] else 1
+}
+// or from before the mark.
+fn from_before(a: &Arenas.Arena) -> u32 {
+  let was = some(a = &a, n = 4)
+  to_a_mark(a = &a, do = () { let _ = some(a = &a, n = 5) })
+  return was[0] else 0
+}
+// What was taken behind the call is other memory.
+fn anew(a: &Arenas.Arena, d: &Desk) -> u32 {
+  to_a_mark(a = &a, do = () { d.taken = some(a = &a, n = 5) })
+  d.taken = some(a = &a, n = 6)
+  return d.taken[0] else 0
+}
+
+example {
+  let memory = stack([u8; 256])
+  let more = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  let b = stack(Arenas.Arena)
+  a.over(memory)
+  b.over(more)
+  let d = stack(Desk)
+  in_the_block(a = &a) == 0
+  of_the_view(a = &a) == 9
+  of_another(a = &a, b = &b) == 3
+  put_away(a = &a) == 1
+  from_before(a = &a) == 4
+  anew(a = &a, d = &d) == 6
+}

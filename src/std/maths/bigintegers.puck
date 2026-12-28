@@ -206,9 +206,10 @@ export fn set(out: &[u64], value: u64) -> bool {
   return n > 0 or value == 0
 }
 
-// Returns whether the words of [of] from [from] on are all zero.
+// Returns whether the words of [of] from [from] on are all zero. The longest row that gets here is that of a text
+// that is read, which has [most_groups] words, more than a number has.
 positional fn is_clear(of: [u64], from: u64) -> bool {
-  for i in from..length(of) bound most_words { if of[i] != 0 { return false } }
+  for i in from..length(of) bound most_groups { if of[i] != 0 { return false } }
   return true
 }
 
@@ -1959,6 +1960,9 @@ example {
   read_decimal(text = text[0..most_digits], out = back) and compare(a = back, b = a) == 0
   for i in 0..length(text) { text[i] = '0' }
   read_decimal(text = text[0..longest], out = back) and compare(a = back, b = []) == 0
+  // The longest text of zeros fits the shortest number too: all of its groups are looked at.
+  read_decimal(text = text[0..longest], out = back[0..1]) and back[0] == 0
+  read_decimal(text = text[0..longest], out = back[0..0])
   back[0] = 7
   not read_decimal(text = text, out = back) and back[0] == 7
 }

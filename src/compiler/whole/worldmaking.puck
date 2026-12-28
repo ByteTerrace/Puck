@@ -1395,6 +1395,8 @@ positional fn goal(order: Order) -> Linked.Goal {
     which = row.base,
     wide = if Targets.is_above(order.target) then order.target else row.base,
     platform = if order.windows then .win64 else .sysv,
+    // It is worth its time where the passes are: they bring a loop to the form that it takes.
+    wider = order.polishes,
   )
 }
 

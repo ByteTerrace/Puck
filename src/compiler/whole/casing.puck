@@ -170,7 +170,12 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
     let crew = Commands.deep_crew(&m)
     if order.tests {
       let _ = Trapping.open(&host)
-      let _ = Examining.check_tried(&h, crew, &stack(Examining.Told), host, &m.system, order.tries)
+      let told = stack(Examining.Told)
+      let _ = Examining.check_tried(&h, crew, &told, host, &m.system, order.tries)
+      let untried = Examining.untried_words(&m.room, told.untried)
+      if untried != "" { Shell.warn(m.room.joined([untried, ".\n"])) }
+      let unended = Examining.unended_words(&m.room, told.unended)
+      if unended != "" { Shell.warn(m.room.joined([unended, ".\n"])) }
     } else {
       let _ = Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = crew))
     }

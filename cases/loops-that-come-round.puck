@@ -1,0 +1,28 @@
+/// A loop within that always reaches its limit, with a `break` in the `else`, leaves the loop around it: nothing reads
+/// with the number that its turns left in `at`.
+module LoopsThatComeRound
+
+fn nested_break(v: [u8; 8], from: u32) -> u64 {
+  var at: u32 = 0
+  var sum: u64 = 0
+  for turn in 0..4 {
+    sum = wrap(sum + v[at])
+    var k: u32 = 5
+    while k > 0 bound 3 else { break } {
+      k -= 1
+      at = if k == 2 then from else k
+    }
+  }
+  return sum
+}
+
+fn nested_limit(v: [u8; 8], from: u32 in 0..=3) -> u64 {
+  var at: u32 = from
+  var sum: u64 = 0
+  for turn in 0..4 {
+    sum = wrap(sum + v[at])
+    var k: u32 = 0
+    while k < 90 bound 40 else { at = 1 break } { k += 1 at = k / 5 }
+  }
+  return sum
+}

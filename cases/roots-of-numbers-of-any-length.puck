@@ -1,0 +1,160 @@
+/// Roots of formulas of which nothing is known. The program asks as it runs how long such a number is, and works out
+/// the root of one below 2^63 in fewer steps, so the ends lie there, at the 50 and 100 bits up to which a root in
+/// floating point is enough, and at 2^126, from which on the root is the greatest number of its type. What must come
+/// out is told by squares of 256 bits, without a root.
+module RootsOfNumbersOfAnyLength
+
+const far: i256 = 1 << 180
+const most: i64 = greatest(i64)
+
+// Whether [q] is the whole number that is nearest to the root of n / d, of two the even one, or [high] if that lies past
+// it. Between two whole numbers q and q + 1 lies (2 * q + 1) / 2, whose square is compared.
+positional fn is_root(n: i256 in 0..=far, d: i256 in 1..=1 << 80, q: i64, high: i64) -> bool {
+  if q < 0 { return false }
+  let above = (i256(q) * 2 + 1) * (i256(q) * 2 + 1) * d
+  let below = if q == 0 then -1 else (i256(q) * 2 - 1) * (i256(q) * 2 - 1) * d
+  if n * 4 > above or (n * 4 == above and q & 1 != 0) { return q == high }
+  return n * 4 > below or (n * 4 == below and q & 1 == 0)
+}
+
+positional fn square(x: fixed64) -> i256 in 0..=1 << 126 { return i256(raw(x)) * raw(x) }
+
+positional fn length_2(v: fixed64x2) -> fixed64 { return sqrt(sum(v * v)) }
+positional fn length_3(v: fixed64x3) -> fixed64 { return sqrt(sum(v * v)) }
+positional fn length_4(v: fixed64x4) -> fixed64 { return sqrt(sum(v * v)) }
+
+// A stored number has 63 bits, and with those behind its point 79.
+positional fn of_one(x: fixed64) -> bool {
+  let a: fixed64 = abs(x)
+  return is_root(i256(raw(a)) << 16, 1, raw(sqrt(a)), most)
+      and is_root(square(x), 1, raw(sqrt(x * x)), most)
+      and is_root(i256(raw(a)) << 17, 3, raw(sqrt(2 * a / 3)), most)
+}
+
+positional fn of_lanes(x: fixed64, y: fixed64, z: fixed64, w: fixed64) -> bool {
+  let two = square(x) + square(y)
+  let three = two + square(z)
+  let four = three + square(w)
+  return is_root(two, 1, raw(length_2((x, y))), most)
+      and is_root(three, 1, raw(length_3((x, y, z))), most)
+      and is_root(four, 1, raw(length_4((x, y, z, w))), most)
+      and is_root(two * 4, 3, raw(sqrt(sum((x, y) * (x, y)) / 0.75)), most)
+      and is_root(three * 4, 3, raw(sqrt(sum((x, y, z) * (x, y, z)) / 0.75)), most)
+      and is_root(four * 5, 1, raw(sqrt(sum((x, y, z, w) * (x, y, z, w)) / 0.2)), most)
+}
+
+// The root of x * y and [more] steps, which any number of up to 126 bits is.
+positional fn of_number(x: fixed64, y: fixed64, more: fixed64) -> bool {
+  let n = i256(raw(x)) * raw(y) + raw(more)
+  if n < 0 { return true }
+  return is_root(n, 1, raw(sqrt(max(x * y + more * from_raw(1), 0))), most)
+}
+
+positional fn of_short(a: fixed32, b: fixed32, c: fixed32) -> bool {
+  let x = fixed64(a)
+  let y = fixed64(b)
+  let z = fixed64(c)
+  let high: i64 = greatest(i32)
+  let two = square(x) + square(y)
+  let made: fixed32 = fixed32(sqrt(x * x + y * y))
+  let long: fixed32 = fixed32(sqrt(sum((x, y, z) * (x, y, z))))
+  let own: fixed32 = fixed32(sqrt(abs(x)))
+  return is_root(two, 1, raw(fixed64(made)), high)
+      and is_root(two + square(z), 1, raw(fixed64(long)), high)
+      and is_root(i256(abs(raw(x))) << 16, 1, raw(fixed64(own)), high)
+}
+
+positional fn of_units(u: unit64, w: unit64) -> bool {
+  if raw(u) == least(i64) or raw(w) == least(i64) { return true }
+  let a: unit64 = abs(u)
+  let both = i256(raw(u)) * raw(u) + i256(raw(w)) * raw(w)
+  return is_root(i256(raw(a)) << 62, 1, raw(sat(sqrt(a))), most)
+      and is_root(both, 1, raw(sat(sqrt(u * u + w * w))), most)
+}
+
+// Whether [q] is the root of [n] rounded down.
+positional fn is_below(n: u64, q: u64) -> bool {
+  return u128(q) * q <= n and (u128(q) + 1) * (u128(q) + 1) > n
+}
+
+// A whole number is rounded down.
+positional fn of_whole(n: u64) -> bool {
+  let half: u32 = wrap(n)
+  let short: u64 in 0..1 << 63 = n >> 1
+  return is_below(n, isqrt(n)) and is_below(half, isqrt(half)) and is_below(short, isqrt(short))
+}
+
+// All of these.
+positional fn holds(x: fixed64, y: fixed64, z: fixed64, w: fixed64) -> bool {
+  return of_one(x)
+      and of_lanes(x, y, z, w)
+      and of_number(x, y, z)
+      and of_number(x, y, 0)
+      and of_units(unit_from_raw(raw(x)), unit_from_raw(raw(y)))
+      and of_short(fixed32(x), fixed32(y), fixed32(z))
+      and of_whole(wrap(raw(x)))
+}
+
+property(x: fixed64, y: fixed64, z: fixed64, w: fixed64) { holds(x, y, z, w) }
+
+// Numbers of as many bits as is drawn.
+property(x: i64, y: i64, z: i64, w: i64, a: u32 in 0..=62, b: u32 in 0..=62) {
+  holds(from_raw(x >> a), from_raw(y >> a), from_raw(z >> b), from_raw(w >> b))
+}
+
+// q * q + q is the last number whose root is nearest to q, and the next one has the root q + 1.
+property(x: i64, a: u32 in 0..=62, beside: i64 in -2..=2) {
+  let q = abs(i128(x >> a))
+  let side: fixed64 = from_raw(clamp(q, 0, most))
+  let next: fixed64 = from_raw(clamp(q + 1, 0, most))
+  of_number(side, next, from_raw(beside))
+      and of_number(side, side, from_raw(beside))
+      and of_lanes(side, side, side, side)
+}
+
+// The last number before a square and the square itself, up to the greatest that a word has, and all that lie before it.
+property(q: u32, a: u32 in 0..=31, more: u64) {
+  let side = u64(q >> a)
+  of_whole(side * side) and of_whole(sat(side * side - 1)) and of_whole(sat(side * side + 1)) and of_whole(more >> a)
+}
+example {
+  all(for n: u64 in 0..70 {
+    of_whole(n) and of_whole(greatest(u64) - n) and of_whole((1 << 63) - n) and of_whole((1 << 63) + n)
+  })
+}
+example { isqrt(greatest(u64)) == 4294967295 and isqrt(u64(18446744065119617025)) == 4294967295 }
+example { isqrt(u64(18446744065119617024)) == 4294967294 }
+
+// Around each power of two: 2^k and up to two steps more or less.
+example {
+  all(for k: u32 in 0..=125 {
+    let first = k / 2
+    let x: fixed64 = from_raw(1i64 << (first & 63))
+    let y: fixed64 = from_raw(1i64 << ((k - first) & 63))
+    all(for more: i64 in -2..=2 { of_number(x, y, from_raw(more)) })
+        and all(for more: i64 in -2..=2 { of_number(from_raw(raw(x) - 1), y, from_raw(more)) })
+  })
+}
+
+// Where a number ends to be one of a word, of 126 bits and of all: lengths by which the sum of squares does.
+const places: [i64] = [
+  0, 1, 2, 3, 33554431, 33554432, 33554433, 2147483647, 2147483648, 2147483649, 3037000498, 3037000499, 3037000500,
+  3037000501, 4294967295, 4294967296, 4294967297, 1125899906842623, 1125899906842624, 1125899906842625,
+  4611686018427387903, 4611686018427387904, 4611686018427387905, 6521908912666391105, 6521908912666391106,
+  6521908912666391107, 9223372036854775806, 9223372036854775807, -1, -3037000500, -9223372036854775807
+]
+
+example {
+  all(for a in places {
+    all(for b in places {
+      holds(from_raw(a), from_raw(b), from_raw(a), from_raw(b)) and holds(from_raw(a), 0, 0, from_raw(b))
+    })
+  })
+}
+
+// Written out: 3037000499.976... is the root of 2^63, the first number that is past a word with a sign.
+example { raw(sqrt(fixed64(2147483648))) == 3037000500 }
+example { raw(length_2((from_raw(2147483648), from_raw(2147483648)))) == 3037000500 }
+example { length_2((3, 4)) == 5 and length_3((2, 3, 6)) == 7 and length_4((1, 1, 1, 1)) == 2 }
+example { raw(length_2((from_raw(3037000500), 0))) == 3037000500 and raw(length_2((from_raw(most), 1))) == most }
+example { raw(length_4((from_raw(most), from_raw(most), from_raw(most), from_raw(most)))) == most }

@@ -53,7 +53,9 @@ export enum Op: u8 {
   gather = 30          /// The other way.
   fixed_multiply = 31  /// d = u0 * u1 / 2^[Ins.number], rounded to even and stopped at the ends.
   fixed_divide = 32    /// d = u0 * 2^[Ins.number] / u1 the same way.
-  root = 33            /// d = the square root of u0 + u1 * 2^64, rounded down, or to the nearest if [Ins.member] is 1.
+  /// d = the square root of u0 + u1 * 2^64 by the way [Ins.member] of [Root]. The number has [Ins.number] bits at most
+  /// where that way asks for few.
+  root = 33
   shift_pair = 34      /// d0, d1 = the words u0, u1 shifted by u2, by [Ins.member] as for [Op.shift].
   zero_bytes = 35      /// Writes zeros over u1 bytes (a multiple of 8) from the address u0 on.
   atomic = 36          /// d = what was at u0+u1; [Ins.member] 0 exchange, 1 add, 2 and, 3 or, 4 xor, 5 compare.
@@ -91,17 +93,32 @@ export enum Op: u8 {
   vector_table = 62    /// d = at each bit the bit of [Ins.member] that the bits of u0, u1 and u2 there name.
   vector_pack = 63     /// d = the lanes of u0, [Ins.disp] bytes each, whose bit of the general u1 is set, side by
                        /// side from the lowest, and zeros.
-  vector_order = 64    /// d = the four lanes of u0, [Ins.disp] bytes each, in the order that [Ins.number] names, two bits
-                       /// for each lane of d.
+  vector_order = 64    /// d = the four lanes of u0, [Ins.disp] bytes each, in the order that [Ins.number] names, two
+                       /// bits for each lane of d.
   vector_beside = 70   /// d = 16 bytes from byte [Ins.number] on of u0 with u1 behind it.
-  /// The four below work on 64 bytes, with a mask that is a general register with a bit for each lane:
-  /// d = the bits of the lanes of [Ins.disp] bytes in which u0 and u1 compare as the step [Ins.member] says,
+  /// d0, d1 = the low and the high word of the quotient of u0 + u1 * 2^64 by the word u2, which is not 0, d2 = the
+  /// rest. Any may be left out. With [Ins.member] 1 the quotient fits one word: u1 is less than u2.
+  divide_long = 71
+  /// The four below work on 64 bytes, with a mask that is a general register with a bit for each lane: d = the bits of
+  /// the lanes of [Ins.disp] bytes in which u0 and u1 compare as the step [Ins.member] says,
   mask_compare = 65
   mask_choose = 66     /// d = u1 in the lanes whose bits u2 has, else u0.
   /// d = the lanes at u0 + u1 * [Ins.scale] + [Ins.disp] whose bits u2 has, of [Ins.number] bytes each, and zeros. The
   /// places of the others are not touched.
   mask_load = 67
   mask_store = 68      /// Writes the lanes of u2 whose bits u3 has to such places.
+}
+
+/// By which way an [Op.root] is found, rounded down or to the nearest whole number. No secret has one (`SEC03`), so a way
+/// may ask what the number is.
+export enum Root: u8 {
+  down = 0             /// Of any number of one word, which u0 is.
+  nearest = 1          /// Of any number of two words, but at most that of an `i64`.
+  /// Of one of at most `Quotients.exact_root_bits`, which u0 has alone: the floating-point root says it.
+  short_down = 2
+  short_nearest = 3
+  /// Of one of at most `Quotients.near_root_bits`: the whole part of the floating-point root is it or one less.
+  middle_nearest = 4
 }
 
 /// Which registers an instruction writes by itself, and when.
@@ -269,8 +286,8 @@ positional fn only_gives(i: Ins) -> bool {
         to_float, float_bits, float_root, vector, vector_unary, vector_immediate, vector_choose, broadcast, lane_get,
         lanes_build, top_bits, sha, bytes_pack, lane_scatter, to_vector, from_vector, vector_table, vector_pack,
         vector_order, vector_beside, mask_compare, mask_choose { return true }
-    label, jump, jcc, compare, moves, params, leave, call, store, divide, float_compare, fixed_divide, zero_bytes,
-        atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store { return false }
+    label, jump, jcc, compare, moves, params, leave, call, store, divide, divide_long, float_compare, fixed_divide,
+        zero_bytes, atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store { return false }
   }
 }
 
