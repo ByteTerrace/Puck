@@ -1702,6 +1702,9 @@ positional fn roots_0(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-1048576)..=from_raw(1048576) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1718,6 +1721,9 @@ positional fn roots_1(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-16777215)..=from_raw(16777215) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1734,6 +1740,9 @@ positional fn roots_2(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-16777216)..=from_raw(16777216) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1750,6 +1759,9 @@ positional fn roots_3(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-33554431)..=from_raw(33554431) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1766,6 +1778,9 @@ positional fn roots_4(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-33554432)..=from_raw(33554432) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1782,6 +1797,9 @@ positional fn roots_5(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-2147483647)..=from_raw(2147483647) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1798,6 +1816,9 @@ positional fn roots_6(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-2147483648)..=from_raw(2147483648) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1814,6 +1835,9 @@ positional fn roots_7(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-4294967296)..=from_raw(4294967296) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1830,6 +1854,9 @@ positional fn roots_8(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-17179869184)..=from_raw(17179869184) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1846,6 +1873,9 @@ positional fn roots_9(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-17179869185)..=from_raw(17179869185) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1862,6 +1892,9 @@ positional fn roots_10(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-140737488355328)..=from_raw(140737488355328) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1878,6 +1911,9 @@ positional fn roots_11(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-562949953421312)..=from_raw(562949953421312) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1894,6 +1930,9 @@ positional fn roots_12(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-1125899906842624)..=from_raw(1125899906842624) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1910,6 +1949,9 @@ positional fn roots_13(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-2251799813685248)..=from_raw(2251799813685248) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1926,6 +1968,9 @@ positional fn roots_14(a: fixed64, c: fixed64) -> bool {
   let z: fixed64 in from_raw(-4611686018427387904)..=from_raw(4611686018427387904) = clamp(c)
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
@@ -1941,6 +1986,9 @@ positional fn roots_15(a: fixed64, c: fixed64) -> bool {
   let z = c
   let n = i256(raw(x))
   let m = i256(raw(z))
+  let steps: u64 = clamp(raw(x), 0, most)
+  let below = isqrt(steps)
+  if i256(below) * below > n or (i256(below) + 1) * (i256(below) + 1) <= n { return false }
   let square = n * n
   let sum_ = square + m * m
   if not root(n << 16, 1, sqrt(x)) { return false }
