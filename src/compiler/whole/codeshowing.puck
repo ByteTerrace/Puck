@@ -257,13 +257,16 @@ positional fn loop_of(h: &Making.Making, name: [u8]) -> [u8] {
   return ""
 }
 
-// Whether [name] is that of the merged function of a cycle.
+// Whether [name] is that of the merged function of a cycle. Sixteen digits can stand behind, which say for which
+// types and blocks it is.
 positional fn is_loop(name: [u8]) -> bool {
-  return (name[sat(length(name) - 5)..] else "") == "'loop"
+  if (name[sat(length(name) - 5)..] else "") == "'loop" { return true }
+  return (name[sat(length(name) - 22)..sat(length(name) - 16)] else "") == "'loop'"
 }
 
 example {
   is_loop("even'loop") and not is_loop("even") and not is_loop("even'loop'0'block1")
+  is_loop("settled'loop'0123456789abcdef")
 }
 
 // What the copy [name] was made for, such as ` (N = 128)`, or nothing for a function that leaves nothing open.

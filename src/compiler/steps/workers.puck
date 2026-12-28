@@ -586,6 +586,7 @@ positional fn stands_for(
   threads: [Pir.Type],
 ) {
   Edited.renew(&t.w.l.c, &t.w.l.written)
+  forgets_loop(&t)
   t.w.l.begin(body, f, heads, t.o.types)
   t.w.handings = handings
   t.w.given = one.given
@@ -629,6 +630,7 @@ positional fn writes(
   own: u32,
 ) {
   Edited.renew(&t.w.l.c, &t.w.l.written)
+  forgets_loop(&t)
   t.w.l.begin(body, f, heads, t.o.types)
   t.w.handings = handings
   t.w.given = one.given
@@ -1110,6 +1112,20 @@ positional fn changes_alike(one: Member, other: Member) -> bool {
   return not any(for n in 0..length(one.threads) { one.threads[n] != other.threads[n] })
 }
 
+// Forgets the loop of the code before, whose lists and marks lay in the room of the code, which was just renewed. What
+// was read of the body stays: it lies in the module.
+positional fn forgets_loop(t: &Worker) {
+  t.w.looped.is_on = false
+  t.w.looped.members = Lists.List(memory = [])
+  t.w.looped.places = Lists.List(memory = [])
+  t.w.looped.slots = Lists.List(memory = [])
+  t.w.looped.results = Lists.List(memory = [])
+  t.w.looped.now = Lists.List(memory = [])
+  t.w.looped.arms = Lists.List(memory = [])
+  t.w.looped.targets = []
+  t.w.looped.jumps = []
+}
+
 // Makes the code of the version [one] of the function [f], which lies on a cycle of [m] that is merged: the function with
 // the loop of that, or one that stands for [f] and calls it. Either says first where the values of each member lie.
 positional fn lowers_merged(t: &Worker, k: &Known, one: Version, m: &Modules.Module, f: Modules.Function) {
@@ -1121,20 +1137,15 @@ positional fn lowers_merged(t: &Worker, k: &Known, one: Version, m: &Modules.Mod
   }
   let own = t.o.symbol(program_name(&k, one.symbol))
   Edited.renew(&t.w.l.c, &t.w.l.written)
+  forgets_loop(&t)
   t.w.counts = cycle
   t.w.inputs = m.inputs.used()
   t.w.scripts = m.scripts.used()
   t.w.module = t.o.text(t.o.name_of(one.home))
-  t.w.stage = stage_of(&t, one, &m, &f)
+  let judged = stack(f)
+  t.w.stage = stage_of(&t, one, &m, &judged)
   let noted = k.noted[one.home] else Spans.Span()
   t.w.addressed = noted.view(k.addressed) else []
-  t.w.looped.is_on = false
-  t.w.looped.members = Lists.List(memory = [])
-  t.w.looped.places = Lists.List(memory = [])
-  t.w.looped.slots = Lists.List(memory = [])
-  t.w.looped.results = Lists.List(memory = [])
-  t.w.looped.now = Lists.List(memory = [])
-  t.w.looped.arms = Lists.List(memory = [])
   let body = stack(Core.Body)
   let filled = stack(Modules.Function)
   if not prepares(&t, &k, one, start, &m, false, &body, &filled) {

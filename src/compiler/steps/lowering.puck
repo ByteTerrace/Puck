@@ -156,6 +156,9 @@ export positional fn wraps(w: &Weaving.Loom, asks: bool, is_inner: bool) {
 /// slots of its functions. Its arms come one behind the other, each between [opens_arm] and [closes_arm], and
 /// [closes_loop] ends it.
 export positional fn opens_loop(w: &Weaving.Loom) {
+  // Its lists lay in the room of the code, which was renewed since they were written. An arm renews only what is known
+  // of its own body, since the lists are those of the whole function.
+  Surveying.renews(&w)
   let word = Pir.single(kind = .u32)
   let several = w.looped.members.count > 1
   let params = stack(Lists.List(u32))
@@ -177,7 +180,8 @@ export positional fn opens_loop(w: &Weaving.Loom) {
   }
   let changed = stack(Lists.List(u32))
   for k in 0..length(w.threads_) {
-    let made = w.l.hidden(w.threads_[k], "changed", wrap(u32(k)))
+    let thread = w.threads_[k] else { break }
+    let made = w.l.hidden(thread, "changed", wrap(u32(k)))
     w.l.c.room.push(&params, made)
     w.l.c.room.push(&changed, made)
     w.l.c.room.push(&begins, made)
