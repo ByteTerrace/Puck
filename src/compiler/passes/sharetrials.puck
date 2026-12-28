@@ -1,0 +1,361 @@
+/// Holds what [Shares] makes of a loop against the loop that it was: both run in the interpreter, the one turn after
+/// turn, the other in ranges that are cut anywhere and come in any order, some of them although an earlier turn has
+/// left. What they give and leave in memory has to be the same to the bit, or they have to end at the same fault.
+///
+/// The interpreter holds every claim that a step makes as it runs, so a sum of a part that does not fit where the whole
+/// does, or a number that only an earlier turn proved, ends such a run astray.
+module ShareTrials
+import Arenas
+import Edited
+import Interpreter
+import Lists
+import Pir
+import PirText
+import Shares
+import SplitMix64
+import Supplies
+import Texts
+import Verifier
+
+// What the pass does to a loop.
+enum Trial: u8 {
+  refused = 0   // It stays as it is.
+  same = 1      // It gives what it gave, and leaves the same in memory.
+  other = 2     // It does not.
+  astray = 3    // It ends otherwise than the loop did.
+  broken = 4    // The verifier refuses what the pass made.
+  unread = 5    // The trial itself is wrong: its source is no right code, or takes more room.
+  whole = 6     // The loop was split, and ran on one core.
+}
+
+const trial_bytes: u32 = 8192
+const trial_base: u64 = 4096
+// So many bytes into the memory the first row begins, and the second one unless a trial says where.
+const first_row: u32 = 1024
+const second_row: u32 = 4096
+// The most turns of a trial, whose loop is split from [least_turns] on: more than two ranges of a loop with
+// [most_bound] turns.
+const most_bound: u32 = 8192
+const least_turns: u32 = 257
+const most_turns: u32 = 500
+// The places that the cores of one loop have.
+const places: u32 = 16
+
+// How a run ended: what it gave, or at which fault.
+struct Ended { how: Interpreter.Stop count: u32 gives: [u128; 4] fault: u64 splits: u32 }
+
+// Runs the first function of [m] with the numbers [given]. Each `split` is cut and mixed by [seed].
+positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], seed: u64, from: &Arenas.Arena, made: &Ended) {
+  let r = stack(Interpreter.Run)
+  made.how = .unknown
+  r.module = m
+  r.memory = memory
+  r.base = trial_base
+  r.left = 1 << 22
+  r.splits = true
+  if not Interpreter.open(r = &r, from = &from.source) { return }
+  let own = r.arguments(4, &from.source) else { return }
+  for k in 0..4 { own[k] = given[k] else { return } }
+  let begun = r.enter(0, &from.source)
+  if begun != .none {
+    made.how = begun
+    return
+  }
+  let chance = stack(SplitMix64.Stream(seed = seed))
+  for _ in 0..4 {
+    made.how = r.go(&from.source)
+    if made.how != .asks_split { break }
+    sat(made.splits += 1)
+    made.how = spread(&r, &chance, &made, &from)
+    if made.how != .none { return }
+  }
+  if made.how == .fault { made.fault = r.asked }
+  if made.how == .done {
+    let gives = r.handed()
+    made.count = sat(u32(length(gives)))
+    for k in 0..min(length(gives), 4) { made.gives[k] = gives[k] }
+  }
+}
+
+struct Piece { from: u32 to: u32 place: u32 }
+
+// Answers the `split` at which [r] stands with ranges of its steps. Only what lies in front of the first step that left
+// has to run, and a fault counts only if no step before it left (`spec/abi.md` §8).
+positional fn spread(
+  r: &Interpreter.Run,
+  chance: &SplitMix64.Stream,
+  made: &Ended,
+  from: &Arenas.Arena,
+) -> Interpreter.Stop {
+  let step = r.module.steps.get(r.step) else { return .unknown }
+  let row = first_position(for f in r.module.functions.used() where f.name == step.symbol) else { return .unknown }
+  let context = r.handed()[0] else 0
+  let count = u32(min(r.handed()[1] else 0, most_bound))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let pieces = stack(Lists.List(Piece))
+  let grain = u32(clamp(step.number, 1, most_bound))
+  var at: u32 = 0
+  while at < count bound most_bound {
+    let to = min(at + 1 + chance.next_below(grain), count)
+    room.push(&pieces, Piece(from = at, to = to, place = chance.next_below(places)))
+    at = to
+  }
+  if room.short { return .full }
+  let all = pieces.used()
+  for k in 0..length(all) {
+    let other = chance.next_below(sat(pieces.count - k) + 1) + k
+    let one = all[k]
+    all[k] = all[other] else one
+    all[other] = one else { continue }
+  }
+  var first: u32 = count
+  var fault: u64 = 0
+  let open = r.open_calls()
+  for one in all {
+    // One behind the first step that left can have been claimed before that was known.
+    if one.from >= first and chance.next_below(2) == 0 { continue }
+    let own = r.arguments(4, &from.source) else { return .full }
+    let given = stack([context, u128(one.from), one.to, one.place])
+    for k in 0..4 { own[k] = given[k] else { return .full } }
+    let begun = r.enter(sat(u32(row)), &from.source)
+    if begun != .none { return begun }
+    let stop = r.go(&from.source)
+    if stop == .fault {
+      if one.from < first {
+        first = one.from
+        fault = r.asked
+      }
+      r.unwind(open)
+      continue
+    }
+    if stop != .done { return if one.from >= first then .unknown else stop }
+    let ended = wrap(u32(r.handed()[0] else 0))
+    if ended < one.to and ended < first {
+      first = ended
+      fault = 0
+    }
+  }
+  if fault != 0 {
+    made.fault = fault
+    return .fault
+  }
+  let answer = r.arguments(1, &from.source) else { return .full }
+  answer[0] = first else { return .full }
+  return r.answer(.asks_split, &from.source)
+}
+
+// Holds the loop of [source] against what [Shares] makes of it. The second row begins [b] bytes into the memory, and
+// the loop goes from [first] up to [until].
+positional fn tries(source: [u8], b: u32, first: u64, until: u64, seed: u64) -> Trial {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let m = stack(Pir.Module)
+  let told = stack(Texts.Writer(to = stack([u8; 256])))
+  if not PirText.read(source = source, to = &m, told = &told, from = &from.source) { return .unread }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .unread }
+
+  let memory = stack([u8; trial_bytes])
+  let other = stack([u8; trial_bytes])
+  for k: u32 in 0..trial_bytes / 4 {
+    // Small numbers, and some that are an end of their type.
+    let drawn = SplitMix64.at(seed = seed, index = k)
+    let word: u32 = if drawn >> 58 == 0 then greatest(u32) else wrap(u32(drawn)) & 1023
+    store(u32, memory[4 * u64(k)..], word) else { break }
+    store(u32, other[4 * u64(k)..], word) else { break }
+  }
+  let given = stack([trial_base + first_row, trial_base + b, first, until])
+  let right = stack(Ended)
+  ran(&m, &memory, given, seed, &from, &right)
+  if right.how != .done and right.how != .fault { return .unread }
+
+  let c = stack(Edited.Code)
+  c.arena.over(stack([u8; 1 << 19]))
+  c.room.open(&c.arena.source)
+  c.rows.open(&from.source)
+  let trials = stack(Lists.List(Shares.Trial))
+  let hides: &[bool] = room.zeros(m.symbols.count)
+  Shares.run(&c, &stack(Edited.Written), &m, &trials, true, hides, &stack(Shares.Seen))
+  if c.is_short() or room.short { return .unread }
+  if trials.count == 0 { return .refused }
+  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .broken }
+  let now = stack(Ended)
+  ran(&m, &other, given, seed, &from, &now)
+  if now.how != right.how { return .astray }
+  // What a fault leaves behind is taken back (`spec/plan.md` §5).
+  if now.how == .fault { return if now.fault == right.fault then .same else .other }
+  for k in 0..trial_bytes { if memory[k] != other[k] { return .other } }
+  if now.count != right.count or any(for k in 0..4 { now.gives[k] != right.gives[k] }) { return .other }
+  return if now.splits == 0 then .whole else .same
+}
+
+// A loop over rows from the third argument up to the fourth, which carries `%s` of [kind], from [begins] on, beside its
+// count. [turn] gives `%s.2`, and `%goes` where [leaves] says that a turn can end the loop.
+positional fn loop_of(
+  room: &Supplies.Supply,
+  kind: [u8],
+  begins: [u8],
+  turn: [u8],
+  behind: [u8],
+  leaves: bool,
+) -> [u8] {
+  return room.joined([
+    "module m\n\ntable @wrong u8 [1, 0]\n\n",
+    "fn @main(%a: ptr, %b: ptr, %first: u32 in 0 to 3, %until: u32 in 0 to 1000) -> (u32, ", kind,
+    ") effect present {\n",
+    "  %zero = const u32 0\n  %one = const u32 1\n  %five = const u32 5\n  %seven = const u32 7\n",
+    "  %begins = const ", kind, " ", begins, "\n  %own = stack 32768\n",
+    "  %first.2 = and %first, %one\n  %sum = add %first.2, %five\n  %some = prove %sum, 5, 6\n  %size = convert u64, %some\n",
+    "  %view = offset %a + 0 holds 4 by %size\n", "  %i.3, %s.3 = loop bound 8192 ends carry(%i: u32 = %first, %s: ",
+    kind, " = %begins) -> (u32, ", kind, ") {\n",
+    "    %p = index %a, %i, 4\n    %q = index %b, %i, 4\n    %v = load u32, %p + 0\n", turn,
+    "    %i.2 = add %i, %one\n    %more = lt %i.2, %until\n",
+    if leaves then "    %on = and %more, %goes\n    next %i.2, %s.2 while %on\n  }\n"
+        else "    next %i.2, %s.2 while %more\n  }\n", if behind == "" then "" else behind, "  return %i.3, ",
+    if behind == "" then "%s.3" else "%r", "\n}\n", doubled
+  ])
+}
+
+// What a turn calls. It writes a number behind each of two addresses, and reads none.
+const doubled: [u8] = """
+
+fn @doubled(%to: ptr, %x: u32) -> (u32) effect present {
+  %one = const u32 1
+  %y = shl.wrap %x, %one
+  store %y, %to + 0
+  return %y
+}
+
+fn @one_of(%of: ptr 4 by %n, %n: u64, %at: u64 in 0 to 5, %most: u32 in 5 to 6) -> (u32) effect present {
+  %p = index %of, %at, 4
+  %x = load u32, %p + 0
+  %y = add.wrap %x, %most
+  return %y
+}
+
+"""
+
+// A turn, and what stands behind the loop. Without a [kind] it carries a `u32`, and without [begins] from 3 on.
+struct Shape { kind: [u8] = "" begins: [u8] = "" leaves: bool = false turn: [u8] = "" behind: [u8] = "" }
+
+// Loops whose turns are free of each other.
+const free: [Shape] = [
+  // Each writes its own element, and the last one says what is left.
+  Shape(turn = "    %s.2 = mul.wrap %v, %seven\n    store %s.2, %q + 0\n"),
+  // What is gathered: sums that wrap or fit, and one that takes away.
+  Shape(turn = "    %s.2 = add.wrap %s, %v\n"),
+  Shape(
+    kind = "u64",
+    turn = "    %w = convert u64, %v\n    %t = add %s, %w\n    %s.2 = prove %t, 3, 4611686018427387904\n",
+  ),
+  Shape(kind = "i64", begins = "-9", turn = "    %w = convert i64, %v\n    %s.2 = sub %s, %w\n"),
+  // The whole fits, and a part of it does not.
+  Shape(
+    kind = "i16",
+    begins = "-32768",
+    turn = "    %few = const u32 128\n    %most = const i16 511\n    %none = const i16 0\n    %w = lt %i, %few\n    %t = select %w, %most, %none\n    %s.2 = add %s, %t\n",
+  ),
+  Shape(turn = "    %s.2 = min %s, %v\n"),
+  Shape(turn = "    %s.2 = max %v, %s\n"),
+  Shape(begins = "4095", turn = "    %w = or %v, %seven\n    %s.2 = and %s, %w\n"),
+  Shape(turn = "    %s.2 = or %s, %v\n"),
+  Shape(turn = "    %s.2 = xor %s, %v\n"),
+  Shape(kind = "bool", begins = "false", turn = "    %w = eq %v, %five\n    %s.2 = or %s, %w\n"),
+  Shape(kind = "bool", begins = "true", turn = "    %w = ne %v, %five\n    %s.2 = and %s, %w\n"),
+  Shape(kind = "i32", begins = "-4", turn = "    %w = wrap i32, %v\n    %s.2 = min %s, %w\n"),
+  Shape(
+    kind = "u32x4",
+    begins = "(1, 2, 3, 4)",
+    turn = "    %w = vec u32x4, %v, %i, %v, %one\n    %s.2 = add.wrap %s, %w\n",
+  ),
+  // Not each turn adds, and one that does so adds twice.
+  Shape(
+    turn = "    %w = lt %v, %five\n    %s.2 = if %w -> (u32) {\n      %t = add.wrap %s, %v\n      %u = add.wrap %t, %i\n      yield %u\n    } else {\n      yield %s\n    }\n",
+  ),
+  // It counts on beside the number of the turn, by more than one.
+  Shape(turn = "    %t = xor %v, %s\n    store %t, %q + 0\n    %s.2 = add.wrap %s, %five\n"),
+  // A turn has a buffer of its own, goes through that and calls.
+  Shape(
+    turn = "    %t = stack 32\n    %n.3 = loop bound 8 ends carry(%n: u32 = %zero) -> (u32) {\n      %o = index %t, %n, 4\n      %w = add.wrap %v, %n\n      store %w, %o + 0\n      %n.2 = add %n, %one\n      %l = lt %n.2, %seven\n      next %n.2 while %l\n    }\n    %x = load u32, %t + 20\n    %s.2 = call @doubled(%q, %x) -> (u32)\n",
+  ),
+  // It hands on what is known of the numbers and addresses in front of the loop.
+  Shape(
+    turn = "    %t = rem %v, %some\n    %u = convert u64, %t\n    %w = prove %u, 0, 5\n    %s.2 = call @one_of(%view, %size, %w, %some) -> (u32)\n    store %s.2, %q + 0\n",
+  ),
+  // One that leaves gives what it found, and what it wrote is read by nobody.
+  Shape(leaves = true, turn = "    %s.2 = add.wrap %v, %i\n    %goes = ne %v, %five\n"),
+  Shape(
+    kind = "bool",
+    begins = "false",
+    leaves = true,
+    turn = "    %o = index %own, %i, 4\n    store %v, %o + 0\n    %s.2 = eq %v, %five\n    %goes = ne %v, %five\n",
+  ),
+  // A turn can fail, before one that leaves or behind it.
+  Shape(
+    leaves = true,
+    turn = "    %w = eq %v, %seven\n    if %w {\n      %why = address @wrong\n      fault %why\n      yield\n    }\n    %s.2 = add.wrap %v, %i\n    %goes = ne %v, %five\n",
+  ),
+  Shape(
+    turn = "    %w = eq %v, %seven\n    if %w {\n      %why = address @wrong\n      fault %why\n      yield\n    }\n    store %v, %q + 0\n    %s.2 = add.wrap %s, %v\n",
+  )
+]
+
+// Loops of which a turn hangs on others, or whose sums hang on their order.
+const bound_to_order: [Shape] = [
+  // A turn reads what the one before wrote, or what it carries.
+  Shape(
+    turn = "    %o = offset %p + -4\n    %w = load u32, %o + 0\n    %s.2 = add.wrap %v, %w\n    store %s.2, %p + 0\n",
+  ),
+  Shape(turn = "    %w = load u32, %p + 4\n    %s.2 = add.wrap %v, %w\n    store %s.2, %p + 0\n"),
+  Shape(turn = "    %s.2 = add.wrap %s, %v\n    store %s.2, %q + 0\n"),
+  Shape(turn = "    %t = mul.wrap %s, %seven\n    %s.2 = add.wrap %t, %v\n"),
+  // All write to one place, or to one that memory says.
+  Shape(turn = "    store %v, %b + 0\n    %s.2 = add.wrap %s, %v\n"),
+  Shape(turn = "    %w = and %v, %seven\n    %o = index %b, %w, 4\n    store %i, %o + 0\n    %s.2 = add.wrap %s, %v\n"),
+  // A sum that stops at an end, two operators, and a sum that is rounded.
+  Shape(turn = "    %s.2 = add.sat %s, %v\n"),
+  Shape(turn = "    %t = add.wrap %s, %v\n    %s.2 = xor %t, %i\n"),
+  Shape(kind = "float32", begins = "0", turn = "    %w = convert float32, %v\n    %s.2 = add %s, %w\n"),
+  // Later turns would have been added up, or have written.
+  Shape(leaves = true, turn = "    %s.2 = add.wrap %s, %v\n    %goes = ne %v, %five\n"),
+  Shape(leaves = true, turn = "    store %v, %q + 0\n    %s.2 = add.wrap %v, %i\n    %goes = ne %v, %five\n"),
+  Shape(
+    leaves = true,
+    turn = "    %o = index %own, %i, 4\n    store %v, %o + 0\n    %s.2 = add.wrap %v, %i\n    %goes = ne %v, %five\n",
+    behind = "  %e = load u32, %own + 1200\n  %r = add.wrap %e, %s.3\n",
+  )
+]
+
+positional fn tried(shape: Shape, b: u32, first: u32, turns: u32, seed: u64) -> Trial {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 8192]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let kind = if shape.kind == "" then "u32" else shape.kind
+  let begins = if shape.begins == "" then "3" else shape.begins
+  let source = loop_of(&room, kind, begins, shape.turn, shape.behind, shape.leaves)
+  return tries(source, b, first, u64(first) + turns, seed)
+}
+
+// Each loop that is free comes to the same in any ranges and any order of them.
+property(nth: u32 in 0..22, first: u32 in 0..=3, turns: u32 in least_turns..=most_turns, seed: u64) {
+  tried(free[nth], second_row, first, turns, seed) == .same
+}
+
+// One of few turns runs as it was.
+property(nth: u32 in 0..22, first: u32 in 0..=3, turns: u32 in 1..=least_turns - 1, seed: u64) {
+  let came = tried(free[nth], second_row, first, turns, seed)
+  came == .whole or came == .same
+}
+
+// Where the second row begins anywhere around the first, a turn may read what another one writes. Then it runs as it
+// was.
+property(nth: u32 in 0..22, behind: i32 in -2100..=2100, turns: u32 in least_turns..=most_turns, seed: u64) {
+  let came = tried(free[nth], wrap(u32(3072 + behind)), 0, turns, seed)
+  came == .whole or came == .same
+}
+
+// The others stay.
+example { all(for one in bound_to_order { tried(one, second_row, 0, 300, 7) == .refused }) }
