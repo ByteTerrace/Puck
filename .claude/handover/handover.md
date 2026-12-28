@@ -43,7 +43,7 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
   began, and `clock.txt` the clock every 2 s. The table is in `tests/rivals/README.md` on `rivals-linux`. Puck was linked there by
   landing 70, whose `link` left out the passes.
 - `landing-75/`: three runs of Puck alone, the same sources linked by 3efd4aa8eb, with the passes.
-- `landing-77/`: the same by ccbc769728, whose loops run in lanes.
+- `landing-77/`: the same by ccbc769728, whose loops run in lanes. `landing-80/`: the same by 40b953c9f3.
 - `perf/`: instructions and cycles of four rows. `perf.txt` has Puck of landing 70 and C++, `perf-75.txt` and `perf-77.txt` Puck of landings
   75 and 77. `perf-rivals.py` says how the start is left out. `clock-rows*.txt` have the rows with `--clock`, of 63a14f2bef.
 
