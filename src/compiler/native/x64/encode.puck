@@ -287,6 +287,8 @@ positional fn invoke(w: &Seats.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.stays.called(changed)
   let defs = s.code.defined(i)
   receive(&w, &s, defs, call.results.view(s.code.places.used()) else [], Seats.rsp, 0)
+  // What the call changed is read again behind this, so a register that was lent for the results goes back first.
+  w.give_back()
   // What a loop keeps in a register that the call changed is read again. That is a call that is rarely made.
   for r: u8 in 0..32 {
     if ((w.stays.kept & changed) >> r) & 1 == 0 { continue }
@@ -446,6 +448,8 @@ positional fn keep_read(
     for a in s.code.used(one) {
       if not w.stays.is_framed(a) { continue }
       let v = w.stays.whole(a.value)
+      // A loop around has a register for it, which stays the only one: a write changes one beside the slot.
+      if w.stays.kept_for(v) != Stays.nowhere { continue }
       let had = costs[v] else { break }
       if had == 0 { s.room.push(&readers, v) }
       costs[v] = sat(had + cost) else { break }
@@ -782,6 +786,7 @@ positional fn attempt(
   w.n.aside = false
   if w.differs { s.differs = true }
   if w.owes { out.fault = .owes }
+  if w.stays.torn { out.fault = .torn }
   if out.fault == .none { finish(&w, &s, &homes, first, &steps, &out) }
   return true
 }

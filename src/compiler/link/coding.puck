@@ -98,6 +98,16 @@ positional fn tell_fault(
     told.write(name)
     return begins(&told, "` returns with a register or the stack of its caller lent on ", target, ". Report with the smallest failing program")
   }
+  if made == .torn {
+    told.write("room puckc bug: `")
+    told.write(name)
+    return begins(
+      &told,
+      "` jumps to code that finds another value in a register on ",
+      target,
+      ". Report with the smallest failing program",
+    )
+  }
   if chosen == .shader {
     return begins(&told, "PIR08 A CPU cannot run the shader operation in `", name, "`")
   }
