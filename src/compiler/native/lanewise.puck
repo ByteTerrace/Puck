@@ -127,6 +127,7 @@ struct Plan {
   uses: &[u32]
   made: &[u32]          // By value what stands for it in a block, and 1.
   splat: &[u32]         // The same for a value that does not change.
+  ones: u32             // A vector in front of the loop with every bit set, or [nowhere].
   accesses: Lists.List(Access)
   sums: Lists.List(Sum)
   apart: Lists.List(Pair)
@@ -254,6 +255,7 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.uses = c.room.zeros(c.values.count)
   p.made = c.room.zeros(c.values.count)
   p.splat = c.room.zeros(c.values.count)
+  p.ones = nowhere
   p.width = 0
   p.needs_masks = false
   p.wraps = false
@@ -737,7 +739,7 @@ positional fn ending(c: &Edited.Code, p: &Plan, marks: u32, yes: Ending, no: End
   }
   var second = Ending(is_none = true)
   if not no.is_none {
-    let others = put(&c, &p, Pir.Step(op = .complement), [marks], type, region)
+    let others = turned(&c, &p, marks, region)
     second = if no.is_all then Ending(lanes = others)
         else Ending(lanes = put(&c, &p, Pir.Step(op = .bits_and), [others, no.lanes], type, region))
   }
@@ -1207,7 +1209,21 @@ positional fn lanes_for(c: &Edited.Code, p: &Plan, v: u32) -> u32 {
   let type = Pir.vector(kind = c.type(v).kind, lanes = u8(p.lanes))
   let made = put(&c, &p, Pir.Step(op = .vector), [v], type, nowhere)
   if v < length(p.splat) { p.splat[v] = wrap(made + 1) else { return made } }
+  // A number with every bit set is the vector that [turned] would make, so both take one register.
+  if c.type(v).lanes == 1 and (number_of(&c, v) else 0) == identity(&c, &p, .bits_and, false) { p.ones = made }
   return made
+}
+
+// Every bit of the lanes [x] the other way. Without masks no processor has that as one instruction: it is `xor` with a
+// vector of ones, which the choosing of instructions would load anew in each turn for a `not`, so it is made here in
+// front of the loop. With AVX-512 a `not` is one instruction that reads no other register (`vpternlogd`).
+positional fn turned(c: &Edited.Code, p: &Plan, x: u32, region: u32) -> u32 {
+  let type = c.type(x)
+  if p.masks { return put(&c, &p, Pir.Step(op = .complement), [x], type, region) }
+  if p.ones == nowhere or c.type(p.ones) != type {
+    p.ones = number(&c, &p, type, identity(&c, &p, .bits_and, false), nowhere)
+  }
+  return put(&c, &p, Pir.Step(op = .bits_xor), [x, p.ones], type, region)
 }
 
 positional fn stands(p: &Plan, v: u32, by: u32) { p.made[v] = wrap(by + 1) else { return } }
@@ -1314,7 +1330,7 @@ positional fn block(
       let y = lanes_for(&c, &p, b)
       if op == .equal or op == .unequal {
         let same = put(&c, &p, Pir.Step(op = .lanes_equal), [x, y], c.type(x), region)
-        stands(&p, r, if op == .equal then same else put(&c, &p, Pir.Step(op = .complement), [same], c.type(x), region))
+        stands(&p, r, if op == .equal then same else turned(&c, &p, same, region))
       } else {
         stands(&p, r, put(&c, &p, Pir.Step(op = op), [x, y], c.type(x), region))
       }
@@ -1331,7 +1347,7 @@ positional fn block(
         let no = lanes_for(&c, &p, c.read_at(at, 2))
         made = put(&c, &p, row, [lanes_for(&c, &p, a), yes, no], type, region)
       } else if op == .complement {
-        made = put(&c, &p, row, [lanes_for(&c, &p, a)], type, region)
+        made = turned(&c, &p, lanes_for(&c, &p, a), region)
       } else if op == .count_ones {
         made = put(&c, &p, Pir.Step(op = .lanes_ones), [lanes_for(&c, &p, a)], type, region)
       } else if op == .shift_left or op == .shift_right {
