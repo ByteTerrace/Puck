@@ -507,7 +507,7 @@ struct Shared {
 }
 
 // So many cores work at most, on so many lines.
-const most_workers: u32 = 256
+const most_workers: u32 = Crews.most_hands
 const most_claims: u32 = 1 << 20
 
 /// What names the block at the node [node] of the unit [home].

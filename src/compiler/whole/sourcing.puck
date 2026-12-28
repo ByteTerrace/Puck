@@ -172,7 +172,7 @@ struct Wave {
 }
 
 // The most threads that read modules.
-const most_readers: u32 = 64
+const most_readers: u32 = Crews.most_asked
 
 /// One message: where it begins, what it says, how far its edits are trusted, and how it is shown.
 export struct Told {

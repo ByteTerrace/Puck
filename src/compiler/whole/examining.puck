@@ -575,7 +575,7 @@ struct Trials {
 struct Tester { trials: ptr kept: Arenas.Arena }
 
 // So many cores run blocks at most.
-const most_testers: u32 = 256
+const most_testers: u32 = Crews.most_hands
 // And so many blocks a program has at most.
 const most_blocks: u32 = 1 << 20
 // How much a core comes to hold by the blocks that it runs before it gives it back: most of it is the functions that

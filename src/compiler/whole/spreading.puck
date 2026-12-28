@@ -63,7 +63,7 @@ struct Shared {
 
 // The most functions of a module that are read apart, and the most cores.
 const most: u32 = 1 << 20
-const most_hands: u32 = 256
+const most_hands: u32 = Crews.most_hands
 
 fn read_some(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Hand], given, 1)[0]

@@ -31,7 +31,8 @@ const first_bytes: u64 = 1 << 24
 export struct Order {
   calls: bool = true           /// Whether functions go into their callers.
   most: u32 = 12               /// Up to how many steps they go in everywhere.
-  leaf: u32 = 80               /// The same in loops, for one without loops and calls.
+  /// The same in loops, for one without loops and calls. `Inliner` has 80 for this too, in costs and not in steps.
+  leaf: u32 = 80
   copies: u32 = 160            /// How many steps all copies of a larger one may add.
   known: u32 = 480             /// How many may be left of one of whose arguments some are known.
   /// The symbols of the functions that somebody calls from outside. What none of them reaches is left out. Without any
@@ -87,7 +88,7 @@ struct Hand {
 }
 
 // The most threads, and the most functions of a program.
-const most_hands: u32 = 256
+const most_hands: u32 = Crews.most_hands
 const most: u32 = 1 << 24
 
 /// Does so with all functions of [m] on as many threads as [Order.crew] lends. Returns `false` if there is no memory,

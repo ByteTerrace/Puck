@@ -22,7 +22,7 @@ import Texts
 const first_bytes: u64 = 1 << 24
 
 // The most cores that take part, and the most functions of one wave.
-const most_cores: u32 = 256
+const most_cores: u32 = Crews.most_hands
 const most: u32 = 1 << 24
 
 /// What to make: the function in row [row] of the module, for the target [which].

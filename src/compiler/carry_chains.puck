@@ -13,7 +13,8 @@ import Joins
 import Operations
 import Revisions
 
-// How many operations a chain can go through, and how many of them go in front of it: each holds a register there.
+// How many operations a chain can go through, and how many of them go in front of it: each holds a register there. This
+// is one chain, and `TwoCarries` takes two sums of its own length behind it, so the two numbers need not agree.
 const most_long: u32 = 96
 const most_early: u32 = 8
 
