@@ -356,8 +356,9 @@ positional fn read_one(text: [u8; size_of_text]) -> Uuid? {
   let letters = seven | small
   let is_digit = wrap(seven + ones * (top - '0')) & ~wrap(seven + ones * ((top - 1) - '9'))
   let is_letter = wrap(letters + ones * (top - 'a')) & ~wrap(letters + ones * ((top - 1) - 'f'))
-  // Combine digit and hyphen errors across all lanes before extracting a single scalar.
-  let bad = (((is_digit | is_letter) & ~all) & tops) ^ tops ^ wrong
+  // Combine digit and hyphen errors across all lanes before extracting a single scalar. Join them with OR: a wrong
+  // hyphen and a wrong digit can set the same bit, and XOR would cancel both.
+  let bad = ((((is_digit | is_letter) & ~all) & tops) ^ tops) | wrong
   let two_bad = bad | (bad.z, bad.w, bad.x, bad.y)
   let any_bad = two_bad | (two_bad.y, two_bad.x, two_bad.w, two_bad.z)
   if any_bad.x != 0 { return none }
@@ -374,7 +375,7 @@ positional fn read_one(text: [u8; size_of_text]) -> Uuid? {
 }
 
 /// Parses a 36-byte UUID of any version, accepting upper- or lowercase hexadecimal digits in groups of 8-4-4-4-12
-/// separated by hyphens. Returns `none` for the wrong length or a detected format error. Use [is_version_4] to check
+/// separated by hyphens. Returns `none` for the wrong length or any other format error. Use [is_version_4] to check
 /// the version and variant.
 export positional fn read(text: [u8]) -> Uuid? {
   let own = text[0..size_of_text] else { return none }
@@ -395,6 +396,17 @@ property(of: Uuid, capitals: u64, at: u32 in 0..size_of_text, c: u8) {
   (read(text) != none) == (if is_hyphen then c == '-' else is_hex)
   text[at] = was
   read(text[0..at]) == none
+}
+
+// Two mistakes that set the same bit of a lane: a byte in the place of a hyphen that differs from it in the top bit
+// alone, and any byte in any other place.
+property(of: Uuid, place: u32 in 0..4, other: u32 in 0..size_of_text, c: u8) {
+  let text = stack([u8; size_of_text])
+  let _ = write(of, &text)
+  let at = hyphens[place] else { return }
+  text[other] = c
+  text[at] = '-' ^ top
+  read(text) == none
 }
 
 // The examples of the RFC (appendix A), the end of version 4, and what is none.
