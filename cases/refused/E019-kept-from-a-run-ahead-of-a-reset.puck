@@ -1,0 +1,22 @@
+// Beside `cases/lent-ahead-of-a-reset-and-nothing-behind.puck`: what the run ahead of the reset gave is kept, and read
+// behind it.
+module KeptFromARunAheadOfAReset
+import Arenas
+
+struct Desk { taken: [u32] other: [u32] }
+
+fn some(a: &Arenas.Arena) -> [u32] { return room([u32; 2], &a.source) else [] }
+
+fn keeps_the_first(a: &Arenas.Arena, d: &Desk, do: fn(v: [u32]) -> [u32]) {
+  let v = d.taken
+  d.taken = []
+  d.other = do(v = v)
+  a.reset(0)
+  let _ = do(v = [])
+}
+fn kept(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  keeps_the_first(a = &a, d = &d, do = (w) { w })
+  return d.other[0] else 1  // says E019
+}
