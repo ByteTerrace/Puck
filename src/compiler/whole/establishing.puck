@@ -7,7 +7,6 @@
 /// kept between builds ([Recalling]) hang on that. Heads lead to the other modules, whose code and names the store does
 /// not ask about. So the walk gets them [bare]: of each nothing but its constants and their numbers.
 raw module Establishing
-import Arenas
 import BuildCaches
 import Core
 import Proven
@@ -15,7 +14,6 @@ import Modules
 import Pages
 import Proof
 import Prover
-import Purposes
 import Recalling
 import Secrecies
 import Said
@@ -28,46 +26,29 @@ const nowhere: u32 = Core.nowhere
 // The most modules of a program that a walk can look into.
 const most_others: u32 = 1 << 16
 
-// The addresses that [Provers.shown] begins with.
-const shown_bytes: u64 = 1 << 20
-
 export struct Provers {
   proof: Proof.Knowledge
   is_open: bool
   asked: u32                /// How many of [Modules.Module.asked] are proved.
-  shows: &[Modules.Shown] = []  /// The other modules as the walk may see them, once the first walk made them,
-  shown: Arenas.Arena           // and where they lie.
+  shows: &[Modules.Shown] = []  /// The other modules as the walk may see them, once the first walk made them.
 }
 
 /// Has the next walk look at the other modules again, of which more are read by now.
-export positional fn anew(p: &Provers) {
-  p.shows = []
-  p.shown.reset(0)
-}
+export positional fn anew(p: &Provers) { p.shows = [] }
 
 /// Returns `false` if the system gives no memory.
 export positional fn open(p: &Provers, by: &Pages.System) -> bool {
-  if p.is_open { return true }
-  if not p.shown.open(by = &by, first = shown_bytes) { return false }
-  p.shown.count_as(u32(Purposes.Purpose.reading))
-  p.is_open = Prover.open(&p.proof, &by)
-  if not p.is_open { p.shown.close() }
+  if not p.is_open { p.is_open = Prover.open(&p.proof, &by) }
   return p.is_open
 }
 
 /// Gives back what no walk after this one asks for.
-export positional fn rest(p: &Provers) {
-  if not p.is_open { return }
-  Prover.rest(&p.proof)
-  p.shows = []
-  p.shown.reset_keeping(to = 0, spare = 0)
-}
+export positional fn rest(p: &Provers) { if p.is_open { Prover.rest(&p.proof) } }
 
 export positional fn close(p: &Provers) {
   if not p.is_open { return }
-  Prover.close(&p.proof)
   p.shows = []
-  p.shown.close()
+  Prover.close(&p.proof)
   p.is_open = false
 }
 
@@ -134,11 +115,12 @@ export positional fn tests(p: &Provers, c: &Writing.Writer) {
 }
 
 // The others of the module of [c], each with its constants and their numbers and with nothing else, so that no walk can
-// read what no stamp has. They lie in [Provers.shown], since each module has a set of its own of all the others, which
-// is too much to stay with it. Returns nothing without memory, and then a constant of another module has no numbers.
+// read what no stamp has. Each module has a set of its own of all the others, which is too much to stay with it, so
+// they lie with what lasts as long as the prover. Returns nothing without memory, and then a constant of another module
+// has no numbers.
 positional fn bare(p: &Provers, c: &Writing.Writer) -> &[Modules.Shown] {
   let room = stack(Supplies.Supply)
-  room.open(&p.shown.source)
+  room.open(&p.proof.lasting.source)
   let count = u32(min(length(c.s.others), most_others))
   let made: &[Modules.Shown] = room.zeros(count)
   if length(made) < count {
