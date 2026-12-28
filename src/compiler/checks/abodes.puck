@@ -84,6 +84,10 @@ export struct Abode {
 /// Of [Abode.nth]: that it is there still where one way before this ended it and another one did not.
 export const still: u32 = 1u32 << 31
 
+/// Of [Abode.turn]: that it is what a run of a block finds ahead of the end of its memory, which the function that runs
+/// it ends between two runs.
+export const ahead: u32 = 1u32 << 31
+
 /// The step [nth] of [path], or 0 behind its end.
 export positional fn step(path: u128, nth: u32) -> u32 {
   return u32((path >> (min(nth, path_steps - 1) * step_bits)) & 0xFFFF)

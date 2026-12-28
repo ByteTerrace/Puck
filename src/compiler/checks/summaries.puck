@@ -74,6 +74,8 @@ export const left_by_run: u64 = 0x200
 /// Of the second entry of [Verb.later] and [Verb.gives]: the last run of a block does not find it there, or is not
 /// handed it. Whoever says that has a run ahead of the last one on every way.
 export const not_last: u64 = 0x1000
+/// Of the second entry of [Verb.later]: no run finds it there behind something that the function gave back.
+export const ahead_of_ends: u64 = 0x2000
 /// Of what ends: only behind the last run of a block.
 export const behind_runs: u64 = 0x40
 /// Of what ends: only where the function gives `true` or something, or where it does not. Without both it always does.
