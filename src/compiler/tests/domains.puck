@@ -20,7 +20,9 @@ export const report_bytes: u32 = 576
 /// Where the first argument lies in a frame: everything in front of it is the report and the room behind that, which
 /// are zeros before each input.
 export const data_at: u32 = 640
-/// How many inputs are drawn at first, and again where names say more.
+/// How many inputs are drawn at first, and again where names say more. The weighing of a line with `=>` draws by it too
+/// and steers the code that is made, so it is the same for every run: a command that wants more inputs for its tests
+/// says `Effort.draws`, which adds to these.
 export const cases: u32 = 400
 /// How many elements a view has at most.
 export const longest: u32 = 40

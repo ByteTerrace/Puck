@@ -49,7 +49,9 @@ const least_bytes: u64 = 16
 // A cycle of the baseline processor in picoseconds.
 const cycle: u64 = u64(Cores.low.picoseconds) / Cores.low.cycles
 
-/// Over how many cases a side is run at most, as many as a `property` draws at first.
+/// Over how many cases a side is run at most, as many as a `property` usually draws at first. It is not the number of a
+/// run that asks its tests for more (`Effort.draws`): the weighing steers which lines are taken and so the code that is
+/// made, which has to be the same for every run of a build.
 export const most_cases: u32 = 400
 
 /// Fewer cases than this say nothing of how often a branch goes which way, and as many as a trial asks for do. With

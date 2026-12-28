@@ -12,7 +12,7 @@ fn deep(n: u64) -> u64 depth 65536 bound 65536 {
 
 example {
   var all: u64 = 0
-  for k in 0..4000000u64 { all = wrap(all * 31 + k) }  // says X004 "gives up after ten million steps"
+  for k in 0..4000000u64 { all = wrap(all * 31 + k) }  // says X004 "gives up after 10000000 steps"
   deep(n = all) != 1
 }
 
