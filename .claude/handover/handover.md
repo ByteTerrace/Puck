@@ -38,6 +38,10 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
 - `check --each cases`, with the folders below it, names 625 of 2,151 programs, 589 of them in `cases/refused`. It names the same 625
   without `--arm64`.
 
+## ARM64 at 40b953c9f3 (landing 80)
+- The 730 files of `cases/*.puck` and the 182 of the library, without and with the passes: all that ran in the emulator is right.
+  `secrets-of-other-images.puck` still fails at its `build`. `rules.puck` passes now.
+
 ## Puck, C++ and C#: `rivals/`
 - The raw output of the three runs, thread 4 at 4.84 GHz, of the programs of cecb1a389e. `order.txt` has the times at which each
   began, and `clock.txt` the clock every 2 s. The table is in `tests/rivals/README.md` on `rivals-linux`. Puck was linked there by
