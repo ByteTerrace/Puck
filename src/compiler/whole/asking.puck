@@ -1,7 +1,8 @@
 /// `puckc ask`: shows a declaration with its comment, and who uses it, or lists what a module exports. With `--source`
 /// it shows the text of the declaration instead, with the code that `puckc edit` takes for it ([Passages]). The names
 /// come from [NameBook], so only the files are looked into that have the word, and what a function does and a constant
-/// is worth from a reading of the module that has it, which proves nothing.
+/// is worth from a reading of the module that has it, which proves nothing. Of a function that code of a processor can
+/// call it says too what a call costs ([Pricing]), for which the module is built.
 raw module Asking
 import Alterations
 import Checkouts
@@ -20,6 +21,7 @@ import NameBook
 import Pages
 import Passages
 import Paths
+import Pricing
 import Shell
 import Sourcing
 import Spans
@@ -977,6 +979,20 @@ positional fn tell(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
   }
   if enum_of(&a, n) != nowhere { say_rest(&a, n, pages) }
   if is_item and kind == .Constant { say_through(&a, &m, n, pages) }
+  if is_item and kind == .Function and own.has_effect and not is_shader(own.effect) { say_time(&a, &m, n) }
+}
+
+// What a call of the function [n] costs, a line for each `workload` of it, or nothing where it has no code of its own.
+positional fn say_time(a: &Answer, m: &Shell.Shell, n: Symbols.Name) {
+  let own = page(&a, n.page)
+  let paths = stack([Shell.Path(text = source(&a, n.page).path)])
+  let lines = stack(Lists.List(u8))
+  Pricing.said(&m, paths, own.name, n.of, &lines)
+  if lines.count == 0 { return }
+  let front: [u8] = "  Estimated Steam Deck time (spec/budget.md §2): "
+  a.say(front)
+  say_lines(&a, lines.used(), front)
+  a.say("\n")
 }
 
 positional fn is_code(kind: Grammar.SyntaxKind) -> bool {

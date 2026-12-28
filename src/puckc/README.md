@@ -168,9 +168,8 @@ them: those come behind, in front of the choosing of instructions, and show in `
 Of an enum it also lists each `match` whose `else` takes some of the variants, and how
 many. Of a variant it lists those whose `else` takes that one, which no name there shows.
 
-Compiler and node estimates reuse one time for calls with the same arguments
-across callers. The build cache keeps estimates until the function or a
-callee changes. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
+Of a function that code of a processor can call, `ask` says what a call costs on a Steam Deck, for which it builds the
+module. See [how to read estimates](../../spec/budget.md#reading-an-estimate).
 
 ## Measuring
 

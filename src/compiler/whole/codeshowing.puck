@@ -8,6 +8,8 @@
 ///
 /// With a world among the files it is the code of the image of that, so a long loop is handed out to several cores
 /// ([Grains]), and the function of its turns is shown behind: `Rivers.go'steps1`.
+///
+/// Behind the code stands what a call costs, a line for each `workload` of the function ([Pricing]).
 raw module CodeShowing
 import Assembling
 import Binaries
@@ -23,6 +25,7 @@ import Making
 import Modules
 import Pir
 import PirText
+import Pricing
 import Shell
 import Systems
 import Targets
@@ -102,6 +105,14 @@ export positional fn show(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   }
   let code = shown(&m, &h, order, asked, plain, upper, steps, any(for one in worlds.used() { not one.is_node }))
   Making.close(&h)
+  if code == CommandLine.success and not steps {
+    let lines = stack(Lists.List(u8))
+    Pricing.said(&m, paths.used(), module, plain[dot + 1..] else "", &lines)
+    if lines.count != 0 {
+      Shell.say("Estimated Steam Deck time of a call (spec/budget.md, Reading an estimate):\n")
+      Shell.say(lines.used())
+    }
+  }
   return code
 }
 
