@@ -17,6 +17,10 @@ import Memory
 import MulCrc
 import Views
 
+// The texts that the property draws from, with the empty one and one of more than a vector, and room for any of them.
+const spoken: [[u8]; 8] = ["", "a", "b", "ab", "ba", "tide", "a name that is longer than one vector of 32 bytes", "abc"]
+const spoken_bytes: u32 = 64
+
 /// A table of interned names in numbering order. To reserve zero for a missing name, intern the empty string first.
 export struct Interner {
   /// Byte strings indexed by name number, borrowed or copied. Leave their contents and order unchanged.
@@ -149,6 +153,57 @@ export positional fn intern_copy(n: &Interner, text: [u8], from: &Memory.Source)
   return found
 }
 
+// A copy is taken for a new text alone, and an empty one takes no memory at all.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let names = stack(Interner)
+  let buffer = stack([u8; 5])
+  Views.copy_items(to = &buffer, from = "width")
+  names.intern_copy(buffer, &arena.source) == 0
+  buffer[0] = 'x'
+  names.text(0) == "width" and names.find("width") == 0 and names.find(buffer) == none
+  let taken = arena.in_use()
+  names.intern_copy("width", &arena.source) == 0 and arena.in_use() == taken
+  names.text(1) == none
+  names.intern_copy("", &arena.source) == 1 and arena.in_use() == taken
+  names.text(1) == "" and names.text(1) != none and names.find("") == 1
+}
+
+// A source with no room for the copy leaves no entry of the index behind. Texts that take no copy still go in.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let spent = stack(Arenas.Arena)
+  spent.over(stack([u8; 1]))
+  let names = stack(Interner)
+  names.intern("width", &arena.source) == 0 and names.intern("height", &arena.source) == 1
+  names.intern_copy("depth", &spent.source) == none
+  names.count() == 2 and names.index.count == 2 and names.find("depth") == none
+  names.find("width") == 0 and names.find("height") == 1
+  names.intern_copy("width", &spent.source) == 0 and names.intern_copy("", &spent.source) == 2
+  names.intern_copy("depth", &arena.source) == 3 and names.text(3) == "depth"
+}
+
+// A full list that cannot grow takes no new text. The copy goes back to the arena, and the index entry goes.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let names = stack(Interner)
+  let letters = "abcdefgh"
+  for k in 0..8 { names.intern(letters[k..k + 1], &arena.source) == k }
+  length(names.texts.memory) == 8
+  // Leave room for the copy but not for a longer list.
+  let filler: u64 = sat(976 - arena.in_use())
+  let _ = room([u8; filler], &arena.source)
+  arena.in_use() == 976
+  names.intern_copy("depth", &arena.source) == none
+  arena.in_use() == 976
+  names.intern_copy("", &arena.source) == none
+  names.count() == 8 and names.index.count == 8 and names.find("depth") == none and names.find("") == none
+  for k in 0..8 { names.find(letters[k..k + 1]) == k }
+}
+
 /// Returns the number for [text], or `none` without inserting it.
 export positional fn find(n: &Interner, text: [u8]) -> u32? {
   let texts = n.texts.used()
@@ -181,4 +236,61 @@ export fn clear(n: &Interner) {
 export fn free(n: &Interner, from: &Memory.Source) ends n {
   Growable.free(of = &n.texts, from = &from)
   Growable.free_numbers(of = &n.index, from = &from)
+}
+
+// Freeing gives the list and the slots back to the arena, and the table starts over with the seed that it had.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  arena.source.secret = 7
+  let names = stack(Interner)
+  names.intern("width", &arena.source) == 0 and names.intern("height", &arena.source) == 1
+  names.free(from = &arena.source)
+  names.is_empty() and names.count() == 0 and names.index.count == 0
+  length(names.texts.memory) == 0 and length(names.index.slots) == 0
+  arena.in_use() == 0 and names.index.seed == 7
+  names.find("width") == none
+  names.intern("depth", &arena.source) == 0 and names.text(0) == "depth" and names.index.seed == 7
+}
+
+// Compare against a row of texts searched from the front. Copies come from a buffer that is written over afterwards.
+property(steps: [u8x2; 64], seed: u64) {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 16384]))
+  let names = stack(Interner)
+  names.index.seed = seed
+  let model = stack(Lists.List(memory = stack([[u8]; 8])))
+  let buffer = stack([u8; spoken_bytes])
+  for step in steps {
+    let word = spoken[step.y % length(spoken)]
+    let at = first_position(for it in model.used() where it == word) else model.count
+    let kind = step.x % 8
+    if kind < 2 {
+      names.intern(word, &arena.source) == at
+      if at == model.count { let _ = model.push(word) }
+    } else if kind < 5 {
+      let part = &buffer[0..length(word)] else { return false }
+      Views.copy_items(to = &part, from = word)
+      names.intern_copy(part, &arena.source) == at
+      if at == model.count { let _ = model.push(word) }
+      for i in 0..length(part) { part[i] = '#' }
+    } else if kind == 5 {
+      names.reserve(least = step.y % 32, from = &arena.source)
+    } else if kind == 6 and step.y < 32 {
+      names.clear()
+      model.clear()
+    }
+    // Every text that is held has its number, every other one has none, and so for the numbers.
+    let texts = names.used()
+    let want = model.used()
+    length(texts) == length(want) and names.count() == model.count and names.index.count == model.count
+    names.is_empty() == (model.count == 0)
+    for i in 0..min(length(texts), length(want)) { texts[i] == want[i] }
+    for i in 0..=8u32 { names.text(i) == model.get(i) }
+    for own in spoken {
+      let place = first_position(for it in model.used() where it == own) else model.count
+      (names.find(own) else model.count) == place
+      names.contains(own) == (place < model.count)
+    }
+  }
 }
