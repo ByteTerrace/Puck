@@ -3270,7 +3270,10 @@ positional fn decides(l: &Lifetimes, types: &Types.Table, facts: &Summaries.Shap
       let its = base_of(&l, n)
       if n != outer and (its.kind != .found or its.root != k) { from = SetPools.with(&l.sets, from, n) }
     }
-    for q in 0..Abodes.steps(one.path) + 1 {
+    // What the module puts into such a struct says what a place can hold that nobody wrote since the call. One that was
+    // written for sure holds what was written there, so a supply that was opened over an arena is over that alone.
+    let is_as_written = is_covered(&l, &l.now, k) and not has(&l, there, outer) and not l.now.ran
+    for q in 0..(if is_as_written then 0 else Abodes.steps(one.path) + 1) {
       let around = Abodes.begun(one.path, q)
       let own = Abodes.type_at(&types, base.type, around)
       if own == 0 { continue }

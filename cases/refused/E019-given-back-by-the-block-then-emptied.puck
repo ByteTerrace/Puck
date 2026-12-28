@@ -137,3 +137,18 @@ fn stored_where_it_was(a: &Arenas.Arena) -> u32 {
   a.reset(0)
   return d.taken[0] else 1  // says E019
 }
+
+// The answer goes into a name and no member, and is read behind the reset.
+fn first(v: [u32]) -> u32 { return v[0] else 1 }
+fn answered_to_a_name(a: &Arenas.Arena, d: &Desk, do: fn(v: [u32]) -> [u32]) -> u32 {
+  let v = d.taken
+  d.taken = []
+  let was = do(v = v)
+  a.reset(0)
+  return first(v = was)
+}
+fn read_by_a_name(a: &Arenas.Arena) -> u32 {
+  let d = stack(Desk)
+  d.taken = some(a = &a)
+  return answered_to_a_name(a = &a, d = &d, do = (v) { v })  // says E019
+}
