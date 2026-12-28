@@ -11,6 +11,6 @@ import Ways
 fn trip(x: u8) -> u8 { return Ways.back(x = Ways.over(x = x)) }
 // says X004
 identity(x: u8) {
-  // says X011 "never takes the place of the left one", "`back` stands behind an interface"
+  // says X011 "never takes the place of the left one", "`over` stands behind an interface"
   trip(x = x) => x
 }

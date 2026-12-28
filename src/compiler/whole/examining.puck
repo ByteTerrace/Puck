@@ -352,7 +352,7 @@ export positional fn check_tried(
     if goes_on and tries.web { goes_on = Making.through_web(&h, functions_of(&room, all.count, false)) }
     if not goes_on {
       // It said why.
-    } else if Hosting.is_there(host) {
+    } else if Hosting.is_there(host) and not comes_behind(&h, &room, failed, all.count) {
       run_coded(&h, &room, order, host, all.used(), failed, left, lines, meets, views, &told, crew, &by, tries)
     } else {
       for k in 0..length(left) {
@@ -366,6 +366,28 @@ export positional fn check_tried(
   if room.short { Sourcing.complain(&h.program, "puckc", "out of memory running tests") }
   working.close()
   return h.program.wrong == 0
+}
+
+// Whether a block that did not hold, one of [failed], comes to a function behind an interface. No module of the program
+// is that function, so there is nothing to link. A block that did not hold is told already, and one linking error of the
+// whole program would only be told beside it.
+positional fn comes_behind(h: &Making.Making, room: &Supplies.Supply, failed: [bool], count: u32) -> bool {
+  let m = &h.steps
+  let behind: &[bool] = room.zeros(m.symbols.count)
+  for one in m.externals.used() { if one.convention == .puck { behind[one.name] = true else { continue } } }
+  // By row whether a function calls one of these.
+  let calls: &[bool] = room.zeros(m.functions.count)
+  for k in 0..length(calls) {
+    let body = stack(Pir.Body)
+    if not Pir.show(of = &m, function = m.functions.get(k) else Pir.Function(), to = &body) { continue }
+    calls[k] = any(for step in body.steps { step.op == .call and (behind[step.symbol] else false) })
+  }
+  let rows = Merged.by_symbol(&room, &m)
+  for k in 0..count {
+    if not (failed[k] else false) { continue }
+    if reaches(&room, &m, rows, calls, Pir.find(of = &m, name = asking(&room, k)) else 0) { return true }
+  }
+  return false
 }
 
 // What the blocks are handed by an address: the registers of all of them, the plan of each and the words of their
