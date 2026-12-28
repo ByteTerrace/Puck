@@ -160,6 +160,11 @@ it takes a file at most every six hours, in the time at which the file was writt
 specific declaration it narrows the check to potential uses and their
 dependencies. A lookup cannot certify the whole program.
 
+`puckc ask <Module.function> --code` shows the instructions of a function, and `--steps` the steps that they are
+chosen from, behind the passes and in the [text form of PIR](../../spec/pir.md#3-instructions-and-the-text-form). Use
+`--steps` to see whether a pass did what it is for: a load that left a loop, a branch that is gone. Lanes are not in
+them: those come behind, in front of the choosing of instructions, and show in `--code`.
+
 Of an enum it also lists each `match` whose `else` takes some of the variants, and how
 many. Of a variant it lists those whose `else` takes that one, which no name there shows.
 
