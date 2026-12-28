@@ -3358,6 +3358,12 @@ positional fn move_away(
     }
   }
   gone = both(&l, gone, kin(&l, gone))
+  // What only a later step takes cannot be moved yet, though a walk of the turn before knows what it grew from.
+  let grew = gone
+  for m in 0..size(&l, grew) {
+    let k = member(&l, grew, m)
+    if abode(&l, k).kind == .room and not is_made(&l, k) { gone = SetPools.without(&l.sets, gone, SetPools.one(k)) }
+  }
   var by = Summaries.Entry()
   if source != nowhere {
     if let asked = entry_of(&l, source) {
