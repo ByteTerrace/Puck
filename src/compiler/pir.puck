@@ -36,6 +36,16 @@ export const nowhere: u32 = greatest(u32)
 /// How many types can stand in each other, a number in a struct in an array and so on.
 export const most_nested: u32 = 64
 
+/// How many lines that may leave a block, with lines behind them, can stand one inside another: those in front of a
+/// line in its block and in the blocks around it (`spec/lang.md`, R013). A choice: a walk of the code goes some calls
+/// deeper for each, and has its stack for so many.
+export const most_leaving: u32 = 1000
+
+/// How deep the regions of a function can stand in each other. A line that may leave puts the rest of its block into a
+/// region, and each of the 100 levels of blocks and expressions, with the 4 around them, can add one. One line can have
+/// more than one check that leaves, for which there is room for as many again.
+export const most_regions: u32 = 2 * most_leaving + 104
+
 /// The most numbers that a [Op.switch] tells apart.
 export const most_ways: u32 = 65519
 

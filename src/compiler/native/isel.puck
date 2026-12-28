@@ -38,6 +38,7 @@ export struct Address {
 /// What stays from one step to the next.
 export struct Work {
   s: Leaves.Work
+  inside: u32          // How many regions of the body are being walked, one inside another.
   by: &[u32]           // By value the step that makes it, and 1, where that step waits for who reads it.
   reads: &[u32]        // By value how many read it as an address.
   form: &[u32]         // By value its address in [forms], and 1.
@@ -59,8 +60,10 @@ struct End {
   gives: Spans.Span = Spans.Span()    // What the loop gives, by value.
 }
 
-// How deep regions may stand in each other.
-const deepest: u32 = 1024
+// How many calls deep the walk can go. A level of regions is three calls, to the step, to what writes it and to the
+// region, and a condition goes into its parts, which are at most as deep as expressions nest. [region] stops in front
+// of this and says of which function.
+const deepest: u32 = 3 * Pir.most_regions + 104
 const most_calls: u32 = greatest(u32)
 
 // A test of two numbers, ready for a branch or a choice.
@@ -1265,6 +1268,11 @@ positional fn hand_on(w: &Work, step: Pir.Step, at: End) {
 
 positional fn region(w: &Work, m: &Pir.Module, number: u32, at: End) depth deepest bound most_calls {
   let own = w.s.body.regions[number] else { return }
+  if w.inside >= Pir.most_regions {
+    w.s.refuse(.deep)
+    return
+  }
+  wrap(w.inside += 1)
   let divisions = w.s.divisions.count
   var k = own.first
   while k < own.end bound greatest(u32) {
@@ -1273,6 +1281,7 @@ positional fn region(w: &Work, m: &Pir.Module, number: u32, at: End) depth deepe
   }
   // Behind it nobody knows whether these ran.
   w.s.divisions.truncate(divisions)
+  wrap(w.inside -= 1)
 }
 
 // ---- Steps

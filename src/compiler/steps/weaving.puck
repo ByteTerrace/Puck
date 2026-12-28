@@ -34,9 +34,9 @@ import Spans
 
 const nowhere: u32 = Lowered.nowhere
 
-// How many of these can be open at once. The parser lets nothing stand deeper than 100 in each other, and what comes
-// behind an early return stands in it.
-export const most_deep: u32 = 12000
+// How many calls deep the walk that makes the code can go. What comes behind a line that may leave stands in it, some
+// 6 calls for each of [Pir.most_leaving] lines, and there is as much again for lines with more than one check.
+export const most_deep: u32 = 12 * Pir.most_leaving
 
 // Where a way goes. Of a step of core so many times [sorts], and one of these behind it.
 export const sorts: u32 = 4
