@@ -145,16 +145,20 @@ workload(used: u32 in 0..=100, n: u32 in 1..=16) {
   push_all(to = &text, items = stack([u8; 16])[0..n])
 }
 
-/// Inserts [item] at [index], shifting later elements one slot to the right. The cost is proportional to the number
-/// shifted. An index equal to [List.count] appends. A full list or an index outside `0..=count` returns `false` without
-/// changes.
+/// Inserts [item] at [index] and shifts later elements one slot to the right, returning `false` without changes if the
+/// list is full or [index] is outside zero through [List.count]. An index equal to [List.count] appends. The cost is
+/// proportional to the number of elements shifted.
 export fn insert(to: &List(T), index: i64, item: T) -> bool where T in any {
   let own = to
   let count = own.count
-  if index < 0 or index > count or count >= length(own.memory) { return false }
+  if count >= length(own.memory) { return false }
+  // A negative index as a u64 is greater than any count.
+  let at = wrap(u64(index))
+  if at > count { return false }
   to = List(memory = own.memory, count = count + 1)
-  for k in 0..count - index { own.memory[count - k] = own.memory[count - k - 1] }
-  own.memory[index] = item
+  // The highest slot first, so that each element is read before it is written over.
+  for k in 0..u64(count) - at { own.memory[u64(count) - k] = own.memory[u64(count) - k - 1] }
+  own.memory[at] = item
   return true
 }
 
