@@ -1515,7 +1515,12 @@ Memory that a function took counts from the call on: it ends with a reset to a
 mark from before the call, and not with one to a mark from behind it. What a
 block takes for a function that then goes back to a mark of its own ends in that
 call, and what the function was handed is over for it once a block gave that
-back. A block that runs again takes other memory than in the run before, also at
+back. So is what the function took itself, if a block gives back the arena that it
+is from and the function then reads it, hands it on or leaves it in a member
+([`E019`](../cases/refused/E019-taken-ahead.puck)): it has to read it
+[ahead of the block](../cases/taken-ahead.puck) or take it anew. A block that gives
+a view hands it on, so that may not be over either, and the function has it until
+a later run or its own reset gives that back. A block that runs again takes other memory than in the run before, also at
 the same place in the code. So a view that the block left in a variable, or that
 the function looked up behind one run, is over once a later run gave that back,
 whatever lies in its place by then
@@ -1561,8 +1566,9 @@ mark from before it ends nothing of what the call puts there. `ends of` ends
 the views where they lie in `of`. If `of` has no source of its own, as a list,
 that is the memory they show, for whoever shows it. Beside a source of its own
 it can be memory of others, so a view that the caller holds beside that stays.
-What a function looks up behind a block and then gives, or puts elsewhere,
-counts for its caller as what lay there at the call.
+What a function looks up behind a block and then puts elsewhere counts for its
+caller as what lay there at the call. While a block runs, a member holds for it
+what the function leaves there at its end.
 `puckc check` names each function where it let go of a view. It can lose track
 of a member, or of what lies more than four views deep, or reach a limit on
 loops or calls. In what a function is handed, its callers tell places apart up to
