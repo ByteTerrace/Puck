@@ -304,15 +304,16 @@ positional fn digits_of(bytes: u64x4) -> u64x4 {
 
 /// Writes [of] as 32 lowercase hexadecimal digits grouped 8-4-4-4-12 with hyphens and returns [to].
 export positional fn write(of: u128, to: &[u8; size_of_text]) -> [u8] {
-  let digits = digits_of(apart(of))
-  // Writing at byte offset four puts the last twelve digits in their final positions. Take the other digits from the
-  // lanes, not back from [to]: a narrow load from a wider store that just happened cannot be forwarded and waits for
-  // the store to retire.
-  store(u64x4, to[4..], digits)
-  let second = digits.y
-  store(u64, to, digits.x)
+  // Writing at byte offset four puts the last twelve digits in their final positions. Reload the other digits as
+  // scalar words: each reload lies inside the store just made, so the processor forwards it, and extracting the lanes
+  // takes more instructions.
+  store(u64x4, to[4..], digits_of(apart(of)))
+  let first = load(u64, to[4..])
+  let second = load(u64, to[12..])
+  let third: u64 = load(u32, to[20..])
+  store(u64, to, first)
   store(u64, to[8..], front_hyphens | ((second & low_half) << 8) | ((second >> 32) << 48))
-  store(u64, to[16..], back_hyphens | (second >> 48) | ((digits.z & low_half) << 24))
+  store(u64, to[16..], back_hyphens | (second >> 48) | (third << 24))
   return to
 }
 
@@ -398,21 +399,27 @@ positional fn read_one(text: [u8; size_of_text]) -> u128? {
   // Clearing the original high bits prevents carries between bytes. Check those bits separately below.
   let seven = all & sevens
   let letters = seven | small
-  let is_digit = wrap(seven + ones * (top - '0')) & ~wrap(seven + ones * ((top - 1) - '9'))
-  let is_letter = wrap(letters + ones * (top - 'a')) & ~wrap(letters + ones * ((top - 1) - 'f'))
-  // Digit and hyphen errors can set the same bit. OR preserves both checks. One vector comparison tests all lanes.
-  let bad = ((((is_digit | is_letter) & ~all) & tops) ^ tops) | wrong
-  if bad != u64x4(0) { return none }
+  // The second bias turns the high bit on only past the range, where the first has it on too. So XOR leaves it on
+  // exactly inside the range, and nothing has to be inverted.
+  let is_digit = wrap(seven + ones * (top - '0')) ^ wrap(seven + ones * ((top - 1) - '9'))
+  let is_letter = wrap(letters + ones * (top - 'a')) ^ wrap(letters + ones * ((top - 1) - 'f'))
+  // A byte is bad if it is neither or had its own high bit set. Digit and hyphen errors can set the same bit. OR
+  // preserves both checks. Combine the lanes in the vector register before extracting a single scalar.
+  let bad = ((((is_digit | is_letter) ^ tops) | all) & tops) | wrong
+  let two_bad = bad | (bad.z, bad.w, bad.x, bad.y)
+  let any_bad = two_bad | (two_bad.y, two_bad.x, two_bad.w, two_bad.z)
+  if any_bad.x != 0 { return none }
   // The low nibble gives a digit's value directly. For a letter, add nine to map A through F to 10 through 15.
   let more = (seven >> 6) & ones
   let nibbles = (seven & nibbles_of_bytes) + (more | (more << 3))
   let two = ((nibbles << 4) | (nibbles >> 8)) & bytes_of_quarters
   let four = (two | (two >> 8)) & quarters_of_halves
-  // Each lane now holds four RFC bytes in its low half, first byte lowest, below leftovers of the packing. Combine
-  // adjacent lanes into the two halves of the UUID and reverse each to put the first byte highest.
+  // Combine adjacent four-byte lanes into the two halves of the UUID, first byte lowest, then reverse each half to
+  // put the first byte highest.
   let bytes = four | (four >> 16)
-  let front = (bytes.x & low_half) | (bytes.y << 32)
-  return joined(bswap(front), bswap((bytes.z & low_half) | (bytes.w << 32)))
+  let above = bytes << 32
+  let made = (bytes & (low_half, 0, low_half, 0)) | (above.y, above.x, above.w, above.z)
+  return joined(bswap(made.x), bswap(made.z))
 }
 
 /// Parses a 36-byte UUID of any version, accepting upper- or lowercase hexadecimal digits in groups of 8-4-4-4-12
