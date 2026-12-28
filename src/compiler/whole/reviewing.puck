@@ -19,6 +19,7 @@ import Excerpts
 import Expectations
 import Hosting
 import JsonRooms
+import Lifetimes
 import LinkChecks
 import Lists
 import Making
@@ -446,18 +447,13 @@ positional fn say_unjudged(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked) {
   let names = stack(Lists.List(u8))
   for one in v.lies {
     count = sat(count + one.unjudged)
-    if asked.unjudged { m.room.push_all(&names, one.names) }
+    m.room.push_all(&names, one.names)
   }
   if count == 0 { return }
   let json = asked.json
-  tell(Texts.decimal(count, stack([u8; Texts.longest_number])), json)
-  tell(if count == 1 then " function was" else " functions were", json)
-  tell(
-    " not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold",
-    json,
-  )
+  tell(Sourcing.unjudged_words(&m.room, count, names.used(), Lifetimes.most_work, Lifetimes.most_walks), json)
   tell(if asked.unjudged then ":\n" else ". `puckc check .. --unjudged` lists them.\n", json)
-  tell(names.used(), json)
+  if asked.unjudged { tell(names.used(), json) }
 }
 
 positional fn tell(text: [u8], json: bool) { if json { Shell.warn(text) } else { Shell.say(text) } }

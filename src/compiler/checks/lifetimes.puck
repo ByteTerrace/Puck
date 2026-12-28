@@ -68,7 +68,7 @@ const most_open: u32 = 4096
 const states_each: u32 = 3
 
 // How often a loop is walked at the most. All that it can add is bits, so it settles long before.
-const most_walks: u32 = 24
+export const most_walks: u32 = 24
 
 // In place of a value: there is more than one.
 const several: u32 = nowhere - 1
@@ -111,7 +111,7 @@ const first_sites: u32 = 256
 // At the limit the walk ends, and the function counts as not judged whole: [Lifetimes.gaps] has `.work`, its summary
 // says so to whoever builds ([Summaries.gaps]), and `Auditing.halves` names it. What it says to its callers is then too
 // little as well.
-const most_work: u32 = 6000
+export const most_work: u32 = 6000
 const members_of_a_node: u32 = 16
 
 // How many answers of [over_by] are kept, as a power of two, each in the place that what is asked hashes to.

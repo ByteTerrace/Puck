@@ -11,6 +11,7 @@ import Lists
 import Os
 import Paths
 import Shell
+import Sourcing
 import Texts
 
 // Where the runs have their folders, from the folder that the command runs in.
@@ -21,10 +22,6 @@ const most_files: u32 = 1 << 20
 
 // The most threads that wait for a process.
 const most_workers: u32 = 64
-
-/// What `check` says of functions that the memory check left before their end, behind how many they are. A run of many
-/// programs finds it in what each of them says.
-export const unjudged: [u8] = " not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold"
 
 // Whether [said], which is what the check of one program says, has [what] in it.
 positional fn says(said: [u8], what: [u8]) -> bool {
@@ -149,7 +146,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       let one = jobs[k]
       let log = one.log[0..sat(length(one.log) - 1)]
       var said = m.read(log) else ""
-      if says(said, unjudged) { wrap(halves += 1) }
+      if says(said, Sourcing.untold) { wrap(halves += 1) }
       if says(said, Examining.untried_here) { wrap(untried += 1) }
       if says(said, Examining.unended_here) { wrap(unended += 1) }
       if one.ran and one.code == 0 { continue }
@@ -192,7 +189,8 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
   if halves != 0 {
     let many: [u8] = m.room.decimal(halves)
     let what = m.room.joined([
-      many, " of them have functions that were", unjudged, ". `puckc check <file> --unjudged` lists them.\n"
+      many, " of them have functions that were", Sourcing.untold, ". `puckc check <file>` says why, and ",
+      "`--unjudged` which they are.\n"
     ])
     if json { Shell.warn(what) } else { Shell.say(what) }
   }
