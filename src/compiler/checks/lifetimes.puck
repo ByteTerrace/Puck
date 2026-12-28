@@ -2363,12 +2363,22 @@ positional fn is_later(l: &Lifetimes, k: u32) -> bool {
   return l.leaving.ran and is_written(&l, &l.leaving, k) and not has(&l, l.leaving.over_put, k) and is_one(&l, k)
 }
 
-// What lies at the place [k] in [s] without what a block may have put there since.
+// What lies at the place [k] in [s] without what a block may have put there since. What lies in a member of it is said of
+// that, and here only what lies in an element that may be any.
 positional fn put_by_itself(l: &Lifetimes, types: &Types.Table, s: &State, k: u32) -> u32 {
   let left = stack(State)
   left = s
   left.over_put = empty
-  return lies_in(&l, &types, &left, k, true)
+  var made = lies_in(&l, &types, &left, k, false)
+  let from = l.desk.count
+  Grounds.below(&l.g, k, &l.desk, &l.room)
+  let own = Abodes.steps(abode(&l, k).path)
+  for nth in from..l.desk.count {
+    let n = noted(&l, nth)
+    if Abodes.steps(abode(&l, n).path) > own and not is_one(&l, n) { made = both(&l, made, holds_at(&l, &left, n)) }
+  }
+  l.desk.truncate(from)
+  return made
 }
 
 // What of [there], which lies at the place [k] while a block runs, does not where the function returns, which has [own]
@@ -2486,6 +2496,58 @@ positional fn is_named_in(l: &Lifetimes, set: u32, k: u32) -> bool {
   })
 }
 
+// What lies at the place [to] while a block runs by one sentence of the function that runs it, whose flags are [flags]:
+// [set], with [is_sure] alone. [is_alone] says that it is this one place and no other.
+struct Meanwhile { to: u32 = 0 set: u32 = 0 flags: u64 = 0 is_sure: bool = false is_alone: bool = false }
+
+// Puts what the sentence [one] says of the places [there], where [set] lies, behind [to]: of a struct each member for itself,
+// as it was in [begins].
+positional fn part_out(
+  l: &Lifetimes,
+  types: &Types.Table,
+  m: &Modules.Module,
+  f: Modules.Function,
+  at: u32,
+  step: Core.Step,
+  one: Summaries.Said,
+  there: u32,
+  set: u32,
+  begins: &State,
+  to: &Lists.List(Meanwhile),
+) {
+  let is_alone = is_single(there) and is_one(&l, first_of(&l, there))
+  let flags = one.by.rest
+  if Summaries.is_empty(one) {
+    if is_alone { l.room.push(&to, Meanwhile(to = first_of(&l, there), is_sure = true, is_alone = true)) }
+    return
+  }
+  if set == empty { return }
+  for n in 0..size(&l, there) {
+    let k = member(&l, there, n)
+    if k == outer { continue }
+    let place = abode(&l, k)
+    let type = Abodes.type_at(&types, base_of(&l, k).type, place.path)
+    let count = if is_by_member(one.by) then parts_of(&types, type) else 0
+    if count == 0 { l.room.push(&to, Meanwhile(to = k, set = set, flags = flags, is_alone = is_alone)) }
+    for nth in 0..count {
+      if not Summaries.leads(&types, types.atoms(type)[nth] else 0) { continue }
+      let path = atom_path(&types, type, nth)
+      let holds = l.now.holds
+      if one.by.rest & Summaries.outside == 0 { l.now.holds = begins.holds }
+      let its = meant(&l, &types, &m, f, at, step, one.by, path)
+      l.now.holds = holds
+      // Room to which the call gave a name of its own since is found by that of the whole alone.
+      let is_renamed = any(for c in 0..size(&l, its) {
+        base_of(&l, member(&l, its, c)).kind == .room and not has(&l, set, member(&l, its, c))
+      })
+      let part = if is_renamed then set else its
+      if part == empty { continue }
+      let own = within(&l, place.base, Abodes.joined(place.path, path))
+      l.room.push(&to, Meanwhile(to = own, set = part, flags = flags, is_alone = is_alone and is_one(&l, own)))
+    }
+  }
+}
+
 // How many numbers [while_it_runs] gives for each place where something was over before a run: the place, what was
 // over there, and whether the function writes over it.
 const gone_words: u32 = 3
@@ -2506,6 +2568,7 @@ positional fn while_it_runs(
   f: Modules.Function,
   all: [Modules.Kept],
   meanwhile: u32,
+  begins: &State,
   facts: &Summaries.Shapes,
   behind: &Lists.List(u32),
   gone: &Lists.List(u32),
@@ -2542,42 +2605,39 @@ positional fn while_it_runs(
     }
     l.desk.truncate(from)
   }
-  for k in 0..count {
-    let one = Summaries.said(all[k])
-    if Summaries.verb(one.what) != u32(Summaries.Verb.later) or one.by.rest & Summaries.not_last == 0 { continue }
-    let there = noted(&l, places + k)
-    if not is_single(there) or not is_one(&l, first_of(&l, there)) { continue }
-    let to = first_of(&l, there)
-    // What the function puts there too by another sentence the last run can find.
-    var others = lies_in(&l, &types, &l.now, to, true)
-    for nth in 0..count {
-      let is_other = Summaries.said(all[nth]).by.rest & Summaries.not_last == 0 and has(&l, noted(&l, places + nth), to)
-      if is_other { others = both(&l, others, noted(&l, sets + nth)) }
-    }
-    l.room.push(&absent, to)
-    l.room.push(&absent, SetPools.without(&l.sets, noted(&l, sets + k), others))
-  }
+  let parts = stack(Lists.List(Meanwhile))
   for k in 0..count {
     let one = Summaries.said(all[k])
     if Summaries.verb(one.what) != u32(Summaries.Verb.later) or Summaries.is_own_put(one) { continue }
-    let there = noted(&l, places + k)
-    let is_sure = Summaries.is_empty(one) and is_single(there) and is_one(&l, first_of(&l, there))
-    var set = noted(&l, sets + k)
-    let is_passing = one.by.rest & Summaries.if_over != 0
-    if not is_sure and set == empty { continue }
-    for n in 0..size(&l, there) {
-      let to = member(&l, there, n)
-      let more = SetPools.without(&l.sets, set, lies_in(&l, &types, &l.now, to, true))
-      let is_ahead = ahead.is_open
-          and one.by.rest & Summaries.ahead_of_ends != 0
-          and is_single(there)
-          and is_one(&l, to)
-      put_at(&l, &types, to, if is_ahead then as_ahead(&l, &types, set, &ahead) else set, is_sure)
-      if is_ahead { ahead.places = SetPools.with(&l.sets, ahead.places, to) }
-      l.room.push(&gone, to)
-      l.room.push(&gone, if is_passing then more else over_now(&l, &types, &facts, more))
-      l.room.push(&gone, u32(is_passing))
+    part_out(&l, &types, &m, f, at, step, one, noted(&l, places + k), noted(&l, sets + k), &begins, &parts)
+  }
+  for nth in 0..parts.count {
+    let part = parts.get(nth) else { break }
+    if part.flags & Summaries.not_last == 0 or not part.is_alone { continue }
+    // What the function puts there too by another sentence the last run can find.
+    var others = lies_in(&l, &types, &l.now, part.to, true)
+    for other in parts.used() {
+      if other.flags & Summaries.not_last == 0 and along(&l, other.to, part.to) != .apart {
+        others = both(&l, others, other.set)
+      }
     }
+    l.room.push(&absent, part.to)
+    l.room.push(&absent, SetPools.without(&l.sets, part.set, others))
+  }
+  // A place that is written over loses what lies in its members, so that comes ahead of what any sentence puts there.
+  for part in parts.used() { if part.is_sure { put_at(&l, &types, part.to, empty, true) } }
+  for nth in 0..parts.count {
+    let part = parts.get(nth) else { break }
+    let to = part.to
+    if part.is_sure { continue }
+    let is_passing = part.flags & Summaries.if_over != 0
+    let more = SetPools.without(&l.sets, part.set, lies_in(&l, &types, &l.now, to, true))
+    let is_ahead = ahead.is_open and part.flags & Summaries.ahead_of_ends != 0 and part.is_alone
+    put_at(&l, &types, to, if is_ahead then as_ahead(&l, &types, part.set, &ahead) else part.set, false)
+    if is_ahead { ahead.places = SetPools.with(&l.sets, ahead.places, to) }
+    l.room.push(&gone, to)
+    l.room.push(&gone, if is_passing then more else over_now(&l, &types, &facts, more))
+    l.room.push(&gone, u32(is_passing))
   }
   l.desk.truncate(sets)
 }
@@ -4747,7 +4807,7 @@ positional fn calls(
     l.early_ends = both(&l, l.early_ends, here.gave_back)
     let absent = stack(Lists.List(u32))
     let early = stack(Ahead)
-    while_it_runs(&l, &types, &m, at, step, f, all, while_run, &lies, &behind, &gone, &absent, &early)
+    while_it_runs(&l, &types, &m, at, step, f, all, while_run, &here, &lies, &behind, &gone, &absent, &early)
     let _ = join(&l, &types, &lies, &l.at_runs, &l.now)
     let ran = stack(State)
     ran = l.now
@@ -6632,7 +6692,7 @@ positional fn blocks(
   let early = stack(Ahead)
   early.is_open = not runs_outer(&l, &types, &m, at)
   early.was = both(&l, at_call.dead, at_call.asked)
-  while_it_runs(&l, &types, &m, at, step, f, rows, meanwhile, &facts, &behind, &gone_there, &absent, &early)
+  while_it_runs(&l, &types, &m, at, step, f, rows, meanwhile, &at_call, &facts, &behind, &gone_there, &absent, &early)
   // The calls in the blocks use the table for their own.
   let sites = stack(Lists.List(Site))
   for one in l.sites { if one.serial == l.serial and one.serial != 0 { l.room.push(&sites, one) } }
