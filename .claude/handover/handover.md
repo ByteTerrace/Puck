@@ -27,6 +27,11 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
 - `worlds/ranges1024-9fd2a7c8c4.json` and `worlds/ranges1024-loops-9fd2a7c8c4.txt`: `ranges` 1024 for 64 on landing 100. No world is slower beyond
   its spread, and cells takes 0.50 of the time flat out and 0.77 on the clock. The second file also has wilds with the calling thread held to
   one core, which changes nothing.
+- `worlds/back-350ad83873.json`: landing 115 against 114 and 107, six worlds. As code of ISA 2 wilds on one core is 0.949 of 114, as code of ISA 1
+  pinball, wilds and ambertide are 0.953 to 0.958. No world is slower beyond its spread.
+- `worlds/suite-350ad83873.json`: tests/rivals by landings 107, 113, 114 and 115 for both ISAs. The table made of it is on `rivals-linux`.
+- `worlds/place.py`: which functions of two linked programs differ in their code, their pads and their place in a line, and which short loops cross
+  one. The loop of `run_pop` has 14 bytes: at the 13 offsets where it crosses a line of 64 a turn takes two cycles, at all others about one.
 - `worlds/back-4d1d70047d.json`: landing 107 against 100, and ambertide on one core against 93. cells on all cores takes 0.571, and no world is slower
   beyond its spread. ambertide on one core is 1.032 of 93. millipede has two speeds 10 % apart, and a run gets one or the other.
 - `worlds/suite-4d1d70047d.json`: tests/rivals by landings 94 and 104 whole, both ISAs, with C++ and C# beside the big integers and the sorts; `list_*`
