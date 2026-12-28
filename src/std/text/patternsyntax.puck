@@ -7,6 +7,7 @@
 /// The tree stands in a list of nodes in which each node comes behind all of its children. So what works out something
 /// for each node goes through the list once, and nothing calls itself.
 module PatternSyntax
+import Arenas
 import Memory
 import PatternClasses
 import PatternLetters
@@ -849,4 +850,16 @@ positional fn options(r: &Reader, at: u64) {
     }
   }
   stop(&r, .unclosed_group, at)
+}
+
+// A class can take away all but some of its members, and what takes away stands last.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1 << 18]))
+  let vowels = stack(Reader(text = "[a-z-[^aeiou]]"))
+  vowels.read(spelling = "[a-z-[^aeiou]]", allows = .none, from = &arena.source)
+  vowels.pool.used == 5
+  let more_behind = stack(Reader(text = "[a-z-[b]c]"))
+  not more_behind.read(spelling = "[a-z-[b]c]", allows = .none, from = &arena.source)
+  more_behind.fault == .after_subtraction
 }
