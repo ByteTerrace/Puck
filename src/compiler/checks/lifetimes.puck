@@ -2347,10 +2347,11 @@ positional fn mark_lent(l: &Lifetimes) {
 
 // Whether something can have been given back where the step [step] runs a block.
 positional fn is_behind_some_end(l: &Lifetimes, step: u32) -> bool {
-  return any(for nth in 0..l.ran.count {
-    let one = l.ran.get(nth) else Ran()
-    one.step == step and (not one.is_known or has_ended(&one.state))
-  })
+  for nth in 0..l.ran.count {
+    let one = &l.ran.used()[nth] else { break }
+    if one.step == step and (not one.is_known or has_ended(&one.state)) { return true }
+  }
+  return false
 }
 
 // Has each sentence of what a block is handed say so if no run is handed that behind something that the function gave
