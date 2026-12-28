@@ -35,21 +35,25 @@
 /// | `a*` `a+` `a?` | `a` any number of times, once or more, at most once |
 /// | `a{3}` `a{2,}` `a{2,5}` | `a` so many times; a `{` that begins none of these is the letter |
 /// | `(?i)` `(?-i)` `(?i:a)` | case does not count, by simple case folding |
+/// | `(?s)` | `.` takes the end of a line too |
+/// | `(?m)` `(?n)` `(?-n)` | taken, and change nothing: `^` and `$` are those of lines, and no group captures |
 /// | `^` `$` | the start and the end of a line |
 /// | `\A` `\z` `\Z` | the start and the end of the text, and the end of it but for a last `\n` |
 /// | `\b` `\B` | an edge of a word of `\w`, or none |
 /// | `(?=a)` `(?!a)` | `a` follows, or does not |
 /// | `(?<=a)` `(?<!a)` | `a` stands in front, or does not |
 ///
-/// Refused with a message, since RE# has them not or this library has not what they need: backreferences, lazy and
-/// possessive repetitions, atomic, conditional and balancing groups, `\G`, `(?x)` and `(?-m)`.
+/// Refused with a message, since RE# has them not or this library has not what they need: backreferences and octal
+/// escapes, in a class too, lazy and possessive repetitions, atomic, conditional and balancing groups, `\G`, `(?x)`,
+/// `(?-m)` and the letters of the options as capitals.
 ///
 /// The classes and the case of letters are those of Unicode 18.0.0, by its standard for regular expressions (UTS #18):
 /// [PatternClasses] says what each is, and what is left out, as normalization and the segmentation of words. With
 /// [PatternSyntax.Allows.ascii] `\d`, `\s`, `\w`, `\b` and case are those of ASCII alone.
 ///
 /// Anchors and lookarounds that look at one letter, such as `^`, `$`, `\b`, `\z` or `(?!x)`, can stand anywhere outside
-/// of a complement and of a repeated part. One of more, such as `(?=ab)` or `\Z`, stands where nothing is matched on
+/// of a complement and of a repeated part; a part with `?`, `{0}` or `{1}` is not repeated, and with `{0}` it is the
+/// empty text whatever stands in it. One of more, such as `(?=ab)` or `\Z`, stands where nothing is matched on
 /// the far side of it: a lookbehind in front of the pattern, a lookahead behind it, and the same for an alternative or
 /// a side of `&`. Lookarounds do not stand in each other. Alternatives may have lookarounds of their own, which RE#
 /// refuses, up to [PatternTables.most_branches] ways in all.
@@ -734,6 +738,8 @@ positional fn lower(p: &Pattern, tree: &PatternSyntax.Tree, from: &Memory.Source
       loop {
         if is_plain(&p, of) {
           put_way(&p, &made, plain(&p, PatternTerms.loop_of(&p.store, body_of(of), node.b, node.c)), node.at)
+        } else if node.c == 0 {
+          put_way(&p, &made, plain(&p, PatternTerms.empty_word), node.at)
         } else if node.c == 1 {
           // `?` and `{1}` are no repetitions.
           for way in of { put_way(&p, &made, way, node.at) }
@@ -1560,10 +1566,29 @@ example {
   refused("(?<a-b>x)", .group_kind, 0)
   refused("(?x)a", .option, 0)
   refused("~a", .complement, 0)
+  refused("[\\0]", .backreference, 1)
+  refused("[a\\1]", .backreference, 2)
+  refused("[\\k]", .backreference, 1)
+  refused("[\\q]", .escape, 1)
+  refused("(?I)a", .option, 0)
+  refused("(?X)a", .option, 0)
+  refused("(?iI)a", .option, 0)
+  refused("(?-m)a", .option, 0)
+  refused("(?P<a>x)", .group_kind, 0)
   refused("\\p{Nothing}", .property_name, 0)
   refused("\\pL", .property_name, 0)
   let bad: [u8] = [0x61, 0xFF]
   refused(bad, .utf8, 1)
+}
+
+// The options that change nothing, and a part that stands no times.
+example {
+  says("(?m)(?n)(?-n)(a)", "a", true)
+  says("(?-n:a)", "a", true)
+  says("(^a){0}b", "b", true)
+  says("(^a){0}b", "ab", false)
+  says("a(?=b){0,0}c", "ac", true)
+  finds("(?:a$){0}", "a", [0, 0, 1, 1])
 }
 
 // What anchors and lookarounds cannot do.
