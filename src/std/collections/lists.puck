@@ -230,6 +230,8 @@ export fn remove_where(from: &List(T), predicate: fn(it: T) -> bool) -> u32 wher
     items[kept] = it
     kept += if predicate(it = it) then 0 else 1
   }
+  // [predicate] is a block and could give [from] other memory, so the checker refuses a write of the count alone
+  // (`R021`). Write both.
   from = List(memory = own.memory, count = kept)
   return own.count - kept
 }
