@@ -1605,6 +1605,7 @@ long enough.
 
 `puckc format` uses two-space indents and a soft limit of 120 columns.
 Formatting an already formatted file leaves it unchanged.
+A `///` behind a line goes on in the lines below it that begin with `///` in its column, and they stay in that column.
 
 ## Documentation
 
