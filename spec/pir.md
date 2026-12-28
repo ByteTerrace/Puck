@@ -395,6 +395,10 @@ question lets only what is not 0 go round: a loop that takes one while some is l
 [Lanewise](../src/compiler/native/lanewise.puck) takes a `while` with a `bound` too, whose turns each ask whether they
 are one too many: it asks once in front of the loop whether the turns are within the bound, and has the loop as it was
 run where they are not, which ends the program in the turn that did so before.
+[Keeps](../src/compiler/passes/keeps.puck) takes the stores out too, behind all that splits loops over cores: the place
+is read once in front of the loop and written once behind it, and each `fault` of the loop has the store in front of it,
+so memory holds what it did. It does so where nothing else in the loop can meet the place, or else in a copy of the loop
+behind a question of whether the bytes are apart, which is made only where the lanes take it.
 [Drains](../src/compiler/native/drains.puck) splits a loop that takes one of something in each turn where nothing is left:
 a copy does the turns that find some and asks nothing. A loop that counts its turns for a limit by its index stays whole.
 Lanewise takes a loop whose two counters close in on each other too, one up and one down by 1: it reckons in front

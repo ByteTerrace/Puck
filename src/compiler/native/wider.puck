@@ -1,7 +1,7 @@
 /// What is done to the steps of one function so that its processor moves more at once, between `Pir.show` and the
 /// choosing of instructions: loops run as many turns at once as a register has lanes ([Lanewise]), and then structs are
 /// copied and cleared in pieces as large as a register ([StructCopies]). Both take 64 bytes where the processor has
-/// AVX-512. In front of the copies, `and`, `or` and `xor` of the four words of a long number become one step
+/// AVX-512. In front of the lanes, places in memory that each turn of a loop stores go into registers ([Keeps]). In front of the copies, `and`, `or` and `xor` of the four words of a long number become one step
 /// ([Sidewise]), and two such numbers that a loop compares are read as two vectors ([FourWords]). In between, the
 /// addresses of elements that a loop goes through go on by themselves ([Paces]).
 ///
@@ -15,6 +15,7 @@ import Drains
 import Edited
 import Features
 import FourWords
+import Keeps
 import Lanewise
 import Paces
 import Pages
@@ -71,6 +72,8 @@ export positional fn run(
   let widest: u32 in 32..=64 = if Features.has(features, .avx512) then 64 else 32
   // In front of the lanes, which may take the turns that ask nothing.
   if turns { let _ = Drains.run(&c) }
+  // In code of a node too, where only what no other thread sees is kept.
+  if loops and stores and Keeps.run(&c, f.effect == .node, widest == 64, body.params) { t.differs = true }
   if turns and Lanewise.run(&c, widest == 64, body.params) { t.differs = true }
   if paces { let _ = Paces.run(&c) }
   // Both processors get the same of it: a number of 256 bits fills a register of 32 bytes.
