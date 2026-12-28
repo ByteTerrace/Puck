@@ -115,7 +115,8 @@ written and of what each name in them stands for, and of nothing else that the r
 whichever module, the library too:
 
 - A name alone leads to the declaration of its own module, `Module.name` to that of the other, and of an interface to
-  each module of the world that implements it.
+  each module of the world that implements it. Where two modules have one name, as one of the program and one of the
+  library, it is the one that the program takes.
 - `value.name(...)` leads to the function or the script of that name in the module that declares the type of the value.
   Only the reading knows that type, so it says which module. Where it does not, or where a body for several types leads
   to several, each module counts that declares a type which was met. No function that is called is left out: whoever
