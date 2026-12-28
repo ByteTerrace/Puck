@@ -110,7 +110,8 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       Shell.warn("puckc: out of memory\n")
       return 2
     }
-    // The cores are not handed on: each process gets one.
+    // The cores are not handed on: each process gets one. [Examining.Tries.effort] has no words yet: every process
+    // looks as hard as the compiler does by itself, and words that say otherwise have to stand here too.
     let within: [u8] = if m.within == "" then "" else m.room.joined(["--within\0", m.within, "\0"])
     let held = m.room.joined([
       within,

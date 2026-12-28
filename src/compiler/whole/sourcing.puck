@@ -21,12 +21,12 @@ import BuildCaches
 import Comments
 import Core
 import Crews
+import Effort
 import Excerpts
 import Files
 import Grammar
 import Growable
 import JsonCode
-import Lifetimes
 import Lists
 import Made
 import Maps
@@ -117,6 +117,7 @@ export struct Program {
   /// Whether the lines with `=>` of all modules are read, also of those that are only named, for who makes a program
   /// that uses them. Said before [read].
   lines: bool
+  effort: Effort.Effort = Effort.Effort()  /// How hard the checks look. Said before [read].
   beside: Lists.List(Neighbour)  /// The files that lie beside sources, which constants can name.
   /// The store of results between builds, one or none. Whoever sets it does so before [read].
   cache: &[BuildCaches.Cache] = []
@@ -546,7 +547,7 @@ export positional fn halves_of(p: &Program, n: u32, room: &Supplies.Supply, name
 
 /// The sentence on the [count] functions that were not judged whole, whose lines [names] has as [halves_of] makes them:
 /// what can stand untold, and behind that how many have which reason. [work] and [walks] are the limits that the check
-/// went by. A function can have several reasons, so the numbers can add up to more than [count]. There is no full stop
+/// went by ([Effort.Effort]). A function can have several reasons, so the numbers can add up to more than [count]. There is no full stop
 /// at its end.
 export positional fn unjudged_words(room: &Supplies.Supply, count: u32, names: [u8], work: u32, walks: u32) -> [u8] {
   let counts = stack([u32; 5])
@@ -606,7 +607,7 @@ export positional fn unjudged_line(p: &Program, room: &Supplies.Supply) -> [u8] 
   let names = stack(Lists.List(u8))
   for n in 0..p.shown.count { count = sat(count + halves_of(&p, n, &room, &names)) }
   if count == 0 { return "" }
-  let words = unjudged_words(&room, count, names.used(), Lifetimes.most_work, Lifetimes.most_walks)
+  let words = unjudged_words(&room, count, names.used(), p.effort.memory_work, p.effort.memory_walks)
   return room.joined([words, ". `puckc check .. --unjudged` lists them.\n"])
 }
 
@@ -1020,6 +1021,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
     let is_whole = Reading.all(
       &to,
       Reading.Given(
+        effort = p.effort,
         tree = own,
         node = unit.node,
         book = book,
@@ -1245,6 +1247,7 @@ positional fn vets(p: &Program, k: u32, lies: [u8], crew: Crews.Crew, by: &Pages
     p.room.push(&keys, key)
   }
   let asked = stack(Vetting.Asked(
+    effort = p.effort,
     types = p.types,
     m = address(m),
     others = p.shown.used(),

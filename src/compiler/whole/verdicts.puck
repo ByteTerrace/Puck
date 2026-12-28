@@ -2,7 +2,7 @@
 /// of all that the check of it hangs on:
 ///
 ///     let v = stack(Verdicts.Book)
-///     Verdicts.open(&m, &v, sources, processor)
+///     Verdicts.open(&m, &v, sources, processor, keeps, effort)
 ///     Verdicts.decide(&m, &v)                   // [Book.how] says of each source whether it has to be checked.
 ///     Verdicts.hand_over(&m, &v, &h)
 ///     .. a check of [h] ..
@@ -38,6 +38,7 @@ import CacheDigests
 import Commands
 import Checkouts
 import Crews
+import Effort
 import Examining
 import Files
 import Graphs
@@ -429,7 +430,7 @@ positional fn taken_in(m: &Shell.Shell, v: &Book) -> &[bool] {
 
 /// Opens [v] for the [sources] of a command. [processor] is all of the machine that a check can hang on. Where nothing
 /// can be kept, or with [keeps] being `false`, each asked source has to be checked.
-export positional fn open(m: &Shell.Shell, v: &Book, sources: [Assembling.Source], processor: [u32], keeps: bool) {
+export positional fn open(m: &Shell.Shell, v: &Book, sources: [Assembling.Source], processor: [u32], keeps: bool, effort: Effort.Effort) {
   v.sources = sources
   v.keeps = keeps
   let count = length(sources)
@@ -465,6 +466,8 @@ export positional fn open(m: &Shell.Shell, v: &Book, sources: [Assembling.Source
   p.write(&m.room.from)
   let _ = p.long_text(own)
   let _ = p.list(items = processor, each = (one) { p.word(one) })
+  // What a source was found to be hangs on how hard it was looked at.
+  for one in Effort.marks(effort) { let _ = p.word(one) }
   v.front = CacheDigests.digest(&m.room, p.text.used())
 }
 

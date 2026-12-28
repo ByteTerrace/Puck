@@ -28,6 +28,7 @@
 module Lifetimes
 import Abodes
 import Core
+import Effort
 import Forkings
 import Givers
 import Grounds
@@ -67,9 +68,6 @@ const most_open: u32 = 4096
 // The states that are kept for each construct that is open ([Lifetimes.slots]).
 const states_each: u32 = 3
 
-// How often a loop is walked at the most. All that it can add is bits, so it settles long before.
-export const most_walks: u32 = 24
-
 // In place of a value: there is more than one.
 const several: u32 = nowhere - 1
 
@@ -103,15 +101,9 @@ const nested_bits: u32 = 29
 // How many places the table of [Site]s begins with. It grows with the calls, and two in three stay free.
 const first_sites: u32 = 256
 
-// How much is written down of one function before the rest of it is left: nodes of maps, and so many members of sets as
-// take as long as one. Functions that hand a struct of hundreds of lists to each other in a cycle reach it. The compiler
-// made itself in 82 s of processor time without a limit, in 45 s with 40,000 and in 15 s with this, where the check
-// before this one took 14 s and saw 63 places. So it bounds the time and says nothing of what is right.
-//
-// At the limit the walk ends, and the function counts as not judged whole: [Lifetimes.gaps] has `.work`, its summary
-// says so to whoever builds ([Summaries.gaps]), and `Auditing.halves` names it. What it says to its callers is then too
-// little as well.
-export const most_work: u32 = 6000
+// At [Effort.Effort.memory_work] the walk ends, and the function counts as not judged whole: [Lifetimes.gaps] has
+// `.work`, its summary says so to whoever builds ([Summaries.gaps]), and `Auditing.halves` names it. What it says to its
+// callers is then too little as well.
 const members_of_a_node: u32 = 16
 
 // How many answers of [over_by] are kept, as a power of two, each in the place that what is asked hashes to.
@@ -304,6 +296,7 @@ export struct Lifetimes {
   answered: u32 = 0
   room: Supplies.Supply         /// What lasts as long as this function is walked.
   joined: Lists.List(Joined)
+  effort: Effort.Effort = Effort.Effort()  /// How hard it looks. Said before the walk.
   within_calls: u32 = 0         // How many calls this walk is for, one in the other ([walk_joined]).
 }
 
@@ -5040,6 +5033,7 @@ positional fn walk_joined(
   let told = stack(Summaries.Shapes)
   told.copy(&facts, &l.room)
   let inner = stack(Lifetimes)
+  inner.effort = l.effort
   if not inner.walk(&types, &home, others, nth, &body, twins, sat(l.within_calls + 1), &told, &l.room, &l.room.from) {
     l.room.mark_short()
     return made
@@ -5053,6 +5047,7 @@ positional fn walk_joined(
   if faults != 0 {
     // Those that it has with the two as two places are its own.
     let alone = stack(Lifetimes)
+    alone.effort = l.effort
     if not alone.walk(&types, &home, others, nth, &body, [], sat(l.within_calls + 1), &told, &l.room, &l.room.from) {
       l.room.mark_short()
     }
@@ -6717,7 +6712,7 @@ positional fn walk_steps(
   var k = first
   // Behind a way that leaves nothing is done, by the answers at hand.
   while k < end and l.now.is_reached bound greatest(u32) {
-    if l.maps.all.count / SharedMaps.fan + l.sets.members.count / members_of_a_node > most_work {
+    if l.maps.all.count / SharedMaps.fan + l.sets.members.count / members_of_a_node > l.effort.memory_work {
       l.gaps = l.gaps | .work
       break
     }
@@ -6926,7 +6921,7 @@ positional fn blocks(
   round = Round(places = places, has_own_ends = has_own_ends, puts_off = puts_off, owned = owned, left = left)
   round.ends_behind = ends_behind
   round.at_call = at_call
-  for nth in 0..most_walks {
+  for nth in 0..l.effort.memory_walks {
     l.changed = false
     var is_new = false
     var one = step.region
@@ -7006,7 +7001,7 @@ positional fn blocks(
       one = block.beside
     }
     if not is_again or (not is_new and not l.changed) { break }
-    if nth == most_walks - 1 { l.gaps = l.gaps | .turns }
+    if nth == l.effort.memory_walks - 1 { l.gaps = l.gaps | .turns }
   }
   if is_again
       and (absent.count != 0
@@ -8067,7 +8062,7 @@ positional fn construct(
       take_leads(&l, first.params.at, first.params.count, next)
       l.desk.truncate(next)
     }
-    for nth in 0..most_walks {
+    for nth in 0..l.effort.memory_walks {
       // No turn comes behind the first one.
       if not before.is_reached { break }
       l.changed = false
@@ -8087,7 +8082,7 @@ positional fn construct(
       var is_new = false
       if let back = &l.slots[slot + 1] { is_new = join(&l, &types, &facts, &before, &back) }
       if not is_new and not l.changed { break }
-      if nth == most_walks - 1 { l.gaps = l.gaps | .turns }
+      if nth == l.effort.memory_walks - 1 { l.gaps = l.gaps | .turns }
     }
     for k in 0..step.count {
       if let time = &l.times[wrap(step.value + k)] { time = one_time(noted(&l, first_times + k), time) }
