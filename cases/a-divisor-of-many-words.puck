@@ -38,8 +38,8 @@ example { ninth(c = 1, a = 3, b = -1) == -0.3333282470703125 }
 example { ninth(c = 1, a = 3, b = 0.5) == 0.0006561279296875 }
 example { ninth(c = 1, a = 0, b = 1) == 7 }
 
-example { floored(1.5) == 1 }
-example { floored(1) == 0 }
-example { floored(0) == 0 }
-example { floored(-1) == -1 }
-example { floored(-1.5) == -2 }
+example { floored(u = 1.5) == 1 }
+example { floored(u = 1) == 0 }
+example { floored(u = 0) == 0 }
+example { floored(u = -1) == -1 }
+example { floored(u = -1.5) == -2 }
