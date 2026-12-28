@@ -227,7 +227,10 @@ positional fn bind(c: &Writing.Writer, node: u32) {
   }
   let is_sum = Lettings.is_sum(&c, part)
   // All of an array, as `row.v[..]`, is that array, and no `var` without a type can go on from it to a part.
-  if changes and type == 0 and c.s.kind(part) == .Part and c.s.part(part, 1) == nowhere
+  if changes
+      and type == 0
+      and c.s.kind(part) == .Part
+      and c.s.part(part, 1) == nowhere
       and c.s.part(part, 2) == nowhere {
     let of = c.s.row(Calling.hint(&c, c.s.first(part))).is
     if of.form == .array {
@@ -700,7 +703,7 @@ positional fn branch_way(
   let asked = if is_left_out or is_let then nowhere else condition(&c, test)
   let nodes = stack([
     Matches.last_value(&c, c.s.part(node, if is_let then 2 else 1)),
-    Matches.last_value(&c, c.s.part(node, 2)),
+    Matches.last_value(&c, c.s.part(node, 2))
   ])
   let due = Choosing.hinted(&c, nodes, want)
   let inner = if is_left_out then Branches.asks_block(&c, node, own)
@@ -1424,13 +1427,7 @@ positional fn numeric(c: &Writing.Writer, node: u32) -> Writing.Found depth most
   let point = Calling.decimal_in(&c, node)
   if point == nowhere { return expression(&c, node, c.s.plain(.i32)) }
   if c.shades { return expression(&c, node, c.s.plain(.float32)) }
-  c.s.tell(
-    .T039,
-    point,
-    "This decimal needs a type\nhelp: Declare the result type.\nplaceholder: fixed64({})",
-    "",
-    "",
-  )
+  c.s.tell(.T039, point, "This decimal needs a type\nhelp: Declare the result type.\nplaceholder: fixed64({})", "", "")
   return c.broken()
 }
 
@@ -1574,11 +1571,7 @@ positional fn listed(c: &Writing.Writer, node: u32, type: u32, keeps: bool) -> W
 
 // `for i in 0..6 { .. }` in a list of a constant: gives the list the element of each turn, and returns how many. What
 // is not known here is told by whoever works the constant out.
-positional fn listed_turns(
-  c: &Writing.Writer,
-  state: &Written.Listed,
-  node: u32,
-) -> u32 {
+positional fn listed_turns(c: &Writing.Writer, state: &Written.Listed, node: u32) -> u32 {
   let parts = parts_of(&c, node)
   let d = &c.draft
   if parts.until == nowhere {

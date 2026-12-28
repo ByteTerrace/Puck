@@ -1,5 +1,5 @@
-/// `if c { } else { }` and `if let y = x { } else { }`, in halves around what stands in them, and which ways of an
-/// `if` the numbers of lanes of a function take.
+/// `if c { } else { }` and `if let y = x { } else { }`, in halves around what stands in them, and which ways of an `if`
+/// the numbers of lanes of a function take.
 ///
 /// Each half costs one step.
 module Branches
