@@ -109,7 +109,16 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    where they cross. The 50 bytes of `Sorts.near` are 5% quicker at some places where they cross; why is not known. At ten offsets
    the end of that loop is guessed wrongly each time, 4 to 20% of the row. `list_append` of 16KiB has the same code from 107 to 113 and takes 1.82 ns up
    to 110 and 2.22 from 111. So compare the bytes and the place of a hot loop before a row is called slower.
-   NEXT: the landing that pads loops which would cross a line, the whole suite and the worlds against 114. The lead names it.
+   Landing 115 (350ad83873), which pads loops that would cross a line, against 114 (4d60f4ad00), 2026-12-28: `rivals/puck114-*`,
+   `puck115-*`, `csharp115-*`, `runs-115.json`, three runs each, digests agree. Slower: big_from_text of 256 bits 1.101, big_divide
+   1.021 and 1.041, big_product 1.013 and 1.017, find 1.012 to 1.018, map_find of 32768 1.021, map_miss 1.017 (not traced). map_find
+   walks pads in front of the short loops of run_find_key (41 bytes of nop) and Maps.place_of (51). Faster: list_append of 16KiB
+   0.830 by luck of its place, sort_u32_sorted 0.92, sort_u64_sorted 0.959 to 0.977. Two rows five times each:
+   `list_pop-115.json`, `sort_u64_sorted-115.json`. `rivals/loops.py` lists the short loops and their places, `rivals/whichloop.py`
+   says which loop moves a row.
+   Nine worlds, five turns, `worlds/cores-350ad83873.txt`, states agree. On one core: wilds 0.951, ambertide 0.973, pinball 0.972
+   (alone before: `cores-350ad83873-pinball.json`), cells 1.011 in each of five pairs, by wrong guesses, the branch is not known.
+   The table on `rivals-deck` (ed0ce026ff) stands for 115.
    A session of the relay may not get a message: it answers each with one line, and what has none after 20 minutes goes again.
    Landing 100 (28d90734), 2026-12-28, `worlds/cores-9fd2a7c8c4.txt`: cells is back at 1.01 of 93, `Cells.evolve` at 6.9 to 7.9 us a
    tick. ambertide on one core is 1.5% slower than by 99. The worlds that split are even with 99 on all cores (`-split.txt`).
