@@ -1,0 +1,165 @@
+/// Holds the tables of [PatternClasses] against files of the Unicode Character Database that they were not made from:
+/// the categories against `UnicodeData.txt`, where they are made from `DerivedGeneralCategory.txt`; `Alphabetic`
+/// against `DerivedCoreProperties.txt`, where it is made from the categories and `PropList.txt`; `White_Space` against
+/// the categories of `UnicodeData.txt`; and the folding of case against the case mappings there. The module stands apart
+/// so that a program that reads patterns does not take these files in.
+module PatternClassesTrials
+import PatternClasses
+import Texts
+
+const unicode_data: [u8] = file("unicode/UnicodeData.txt")
+const derived_core: [u8] = file("unicode/DerivedCoreProperties.txt")
+const read_me: [u8] = file("unicode/ReadMe.txt")
+
+// One past the last code point.
+const code_points: u32 = 0x110000
+
+// The hexadecimal number that [text] is, or `none`.
+fn number_of(text: [u8]) -> u32? {
+  if text == "" or length(text) > 6 { return none }
+  var value: u32 = 0
+  for c in text {
+    let digit: u32 = if c >= '0' and c <= '9' then c - '0' else if c >= 'A' and c <= 'F' then c - 'A' + 10 else 16
+    if digit >= 16 { return none }
+    value = sat(sat(value * 16) + digit)
+  }
+  return value
+}
+
+// The number of a category by its short name, in the order of [PatternClasses.category_of].
+fn category_named(name: [u8]) -> u32? {
+  let names: [u8] = "CnLuLlLtLmLoMnMeMcNdNlNoZsZlZpCcCfCoCsPdPsPePcPoSmScSkSoPiPf"
+  for i: u32 in 0..PatternClasses.categories {
+    let at = u64(i) * 2
+    let own = names[at..at + 2] else { return none }
+    if own == name { return i }
+  }
+  return none
+}
+
+// How many code points from [from] up to and with [to] the table does not give the category [want], in [wrong], and
+// how many there are in all.
+struct Tally { seen: u32 = 0 wrong: u32 = 0 }
+
+positional fn hold(tally: &Tally, from: u32, to: u32, want: u32) {
+  for c in from..min(sat(to + 1), code_points) {
+    sat(tally.seen += 1)
+    if PatternClasses.category_of(c) != want { sat(tally.wrong += 1) }
+    // `\s` by another way: the separators, and the six controls that end lines and set tabs.
+    let is_space = want == 12 or want == 13 or want == 14 or (c >= 9 and c <= 13) or c == 0x85
+    if PatternClasses.has(c, PatternClasses.space) != is_space { sat(tally.wrong += 1) }
+  }
+}
+
+// Each code point has the category that `UnicodeData.txt` gives it, and `Cn` where the file has no line for it. A range
+// stands there as two lines, of which the names end in `, First>` and `, Last>`.
+example {
+  let tally = stack(Tally)
+  var rest = unicode_data
+  var next: u32 = 0
+  var first: u32? = none
+  var is_read = true
+  while rest != "" bound greatest(u32) {
+    let line = Texts.nth_part(rest, '\n', 0)
+    rest = rest[min(length(line) + 1, length(rest))..] else ""
+    let code = number_of(Texts.nth_part(line, ';', 0)) else {
+      is_read = false
+      break
+    }
+    let name = Texts.nth_part(line, ';', 1)
+    let category = category_named(Texts.nth_part(line, ';', 2)) else {
+      is_read = false
+      break
+    }
+    if Texts.ends_with(text = name, end = ", First>") {
+      first = code
+      continue
+    }
+    let from = if Texts.ends_with(text = name, end = ", Last>") then (first else code) else code
+    if from > next { hold(&tally, next, sat(from - 1), 0) }
+    hold(&tally, from, code, category)
+    next = sat(code + 1)
+    first = none
+  }
+  if next < code_points { hold(&tally, next, code_points - 1, 0) }
+  is_read
+  tally.seen == code_points
+  tally.wrong == 0
+}
+
+// The bytes of [line] before its comment, without the blanks around them.
+fn content(line: [u8]) -> [u8] { return Texts.trimmed(Texts.nth_part(line, '#', 0)) }
+
+// `Alphabetic` of each code point is what `DerivedCoreProperties.txt` lists, whose lines of the property stand in the
+// order of the code points.
+example {
+  var rest = derived_core
+  var next: u32 = 0
+  var wrong: u32 = 0
+  var lines: u32 = 0
+  while rest != "" bound greatest(u32) {
+    let line = Texts.nth_part(rest, '\n', 0)
+    rest = rest[min(length(line) + 1, length(rest))..] else ""
+    let own = content(line)
+    if Texts.trimmed(Texts.nth_part(own, ';', 1)) != "Alphabetic" { continue }
+    let codes = Texts.trimmed(Texts.nth_part(own, ';', 0))
+    let dots = Texts.end_of_part(codes, '.')
+    let low = number_of(codes[0..dots]) else { continue }
+    let high = if dots < length(codes) then (number_of(codes[dots + 2..] else "") else low) else low
+    for c in next..min(low, code_points) { if PatternClasses.has(c, PatternClasses.alphabetic) { sat(wrong += 1) } }
+    for c in low..min(sat(high + 1), code_points) {
+      if not PatternClasses.has(c, PatternClasses.alphabetic) { sat(wrong += 1) }
+    }
+    next = sat(high + 1)
+    sat(lines += 1)
+  }
+  for c in next..code_points { if PatternClasses.has(c, PatternClasses.alphabetic) { sat(wrong += 1) } }
+  // The property has 1,220 lines in Unicode 18.0.0.
+  lines == 1220
+  wrong == 0
+}
+
+// Whether [other] is among the letters that differ from [c] in case alone.
+positional fn is_alike(c: u32, other: u32) -> bool {
+  var at = c
+  for _ in 0..8 {
+    at = PatternClasses.next_case(at) else { return false }
+    if at == other { return true }
+    if at == c { return false }
+  }
+  return false
+}
+
+// Two letters that `UnicodeData.txt` maps to each other, one as lower case and one as upper case, differ in case alone.
+// Its fields 12 and 13, counted from 0, are the simple upper and lower case.
+example {
+  let uppers = stack([u32; 0x20000])
+  var rest = unicode_data
+  while rest != "" bound greatest(u32) {
+    let line = Texts.nth_part(rest, '\n', 0)
+    rest = rest[min(length(line) + 1, length(rest))..] else ""
+    let code = number_of(Texts.nth_part(line, ';', 0)) else { continue }
+    let upper = number_of(Texts.nth_part(line, ';', 12)) else { continue }
+    uppers[code] = upper else { continue }
+  }
+  rest = unicode_data
+  var pairs: u32 = 0
+  var apart: u32 = 0
+  while rest != "" bound greatest(u32) {
+    let line = Texts.nth_part(rest, '\n', 0)
+    rest = rest[min(length(line) + 1, length(rest))..] else ""
+    let code = number_of(Texts.nth_part(line, ';', 0)) else { continue }
+    let lower = number_of(Texts.nth_part(line, ';', 13)) else { continue }
+    if (uppers[lower] else 0) != code { continue }
+    sat(pairs += 1)
+    if not is_alike(code, lower) or not is_alike(lower, code) { sat(apart += 1) }
+  }
+  // ASCII alone has 26 such pairs, and the whole has more than a thousand.
+  pairs > 1000
+  apart == 0
+}
+
+// The files are of the version that the module of the classes names.
+example {
+  Texts.find(text = read_me, part = "version 18.0.0") != none
+}
