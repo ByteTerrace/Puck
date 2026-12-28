@@ -247,11 +247,16 @@ export positional fn is_known(s: &Subject, type: u32) -> bool { return s.desk.is
 /// Has a name stand for what [meaning] says in the whole module. The first one that says so has it.
 export positional fn mean(s: &Subject, meaning: Modules.Meaning) {
   let at = s.kept.put(&s.m.meanings, meaning)
-  if s.m.named.get(meaning.name) == none { keep(&s, &s.m.named, meaning.name, at) }
+  keep_first(&s, &s.m.named, meaning.name, at)
 }
 
 positional fn keep(s: &Subject, to: &Maps.Map(u32, u32), key: u32, value: u32) {
   if not Growable.put(into = &to, key = key, value = value, from = &s.kept.from) { s.kept.mark_short() }
+}
+
+// As [keep], but a key that has a value keeps it.
+positional fn keep_first(s: &Subject, to: &Maps.Map(u32, u32), key: u32, value: u32) {
+  if Growable.put_if_absent(into = &to, key = key, value = value, from = &s.kept.from) == none { s.kept.mark_short() }
 }
 
 /// What the module has by the name [name], or nothing.
@@ -287,8 +292,7 @@ export positional fn speak(s: &Subject) {
 export positional fn see(s: &Subject, others: &[Modules.Shown]) {
   s.others = others
   for k in 0..min(length(others), 1 << 30) {
-    let name = others[k].name
-    if s.modules.get(name) == none { keep(&s, &s.modules, name, sat(u32(k))) }
+    keep_first(&s, &s.modules, others[k].name, sat(u32(k)))
   }
 }
 
