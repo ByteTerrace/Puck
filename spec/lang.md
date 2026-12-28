@@ -1880,7 +1880,9 @@ identity(a: u32) {
 }
 ```
 
-The longest time knows nothing of `when`. The prices are the same on every machine, and
+The longest time knows nothing of `when`, and a side is made for any input: what `when` promises of
+a number is not in its code, but where a step cannot be made without it, as for a divisor or a shift
+count. The prices are the same on every machine, and
 follow from the code of the two sides alone: no other line changes them. They change with
 the price model. What is known of a line is known for one compiler, so the first check with
 another model weighs each line of the library and of the worlds again, and one that is

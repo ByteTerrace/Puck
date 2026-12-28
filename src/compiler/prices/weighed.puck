@@ -7,7 +7,8 @@
 /// A side is made as a shipped program makes a function: what it calls goes into it, the passes simplify it
 /// ([Polishing]), and it is linked. No line of an `identity` helps either side. How often its branches go which way and
 /// its loops turn is counted by the interpreter over the cases that the caller drew, which meet what stands behind
-/// `when`. The longest time knows nothing of `when`.
+/// `when`. The longest time knows nothing of `when`. A side is made for any number: what a claim of its code takes from
+/// `when` is left out, but where a step cannot be made without it, as for a divisor or a shift count.
 ///
 /// The answer hangs on the code of the two sides and on the cases alone. All that limits it counts steps, so it is the
 /// same on every machine and with any number of cores. It costs the passes and the linker for two small functions, and
@@ -20,6 +21,7 @@ import Cores
 import Costs
 import Edited
 import Interpreter
+import Kinds
 import Linked
 import Lists
 import Merged
@@ -247,6 +249,34 @@ positional fn put_step(
   r.push(&m.steps, step)
 }
 
+// Whether the step [op] asks for a claim about its operand [nth], a number of [kind] (`spec/pir.md`): a divisor, a
+// shift count, an index and an argument of a call have to be proved, and a dividend with a sign, which over -1 can be
+// more than its type holds. What a region or a conversion hands on keeps its claim, and a conversion or another claim
+// does so where [carried] says that one is asked about what it gives.
+positional fn asks_claim(op: Pir.Op, nth: u64, kind: Kinds.Kind, carried: bool) -> bool {
+  if op == .prove or op == .convert { return carried }
+  if op == .divide or op == .remainder { return nth == 1 or kind.is_signed() }
+  if op == .shift_left or op == .shift_right { return nth == 1 }
+  return op == .call
+      or op == .lookup
+      or op == .index
+      or op == .offset
+      or op == .root
+      or op == .lanes_lookup
+      or op == .lanes_pairs
+      or op == .branch
+      or op == .loop
+      or op == .yield
+      or op == .next
+}
+
+example {
+  asks_claim(.remainder, 1, .u32, false) and not asks_claim(.remainder, 0, .u32, false)
+  asks_claim(.divide, 0, .i32, false)
+  asks_claim(.prove, 0, .u32, true) and not asks_claim(.prove, 0, .u32, false)
+  not asks_claim(.add, 0, .u32, true)
+}
+
 // Puts a function behind those of [m] that takes what the `identity` of the function [of] does, but for its report, and
 // gives [values] of that. Those are made of steps that give numbers and do nothing else, and of choices and loops with
 // all that stands in them, as `Replacing` takes no other sides. Returns its name, the name of [of] with [tag] behind it, or 0.
@@ -286,6 +316,25 @@ positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, va
       region = Pir.next_region(step, region, own)
     }
   }
+  // A claim narrows a number to what holds at its place, which can be what stands behind `when`. A side is made for any
+  // number, so a claim stays only where a step asks for one, and else what it claims goes on as it is.
+  let asked: &[bool] = r.zeros(length(types))
+  let dropped: &[bool] = r.zeros(length(steps))
+  // Each value is read behind the step that makes it, so from the last one to the first.
+  for nth in 0..length(steps) {
+    let at = length(steps) - 1 - nth
+    let is_read = read[at] else false
+    if not is_read { continue }
+    let step = steps[at] else { continue }
+    let carried = asked[step.results.at] else false
+    if step.op == .prove and not carried { dropped[at] = true else { continue } }
+    let taken = step.operands.view(operands) else []
+    for k in 0..length(taken) {
+      let v = taken[k] else { continue }
+      let kind = (types[v] else Pir.Value()).type.kind
+      if asks_claim(step.op, k, kind, carried) { asked[v] = true else { continue } }
+    }
+  }
   let count: u32 = sat(of.params.count - 1)
   // Where each step and region stands in the new function. A region goes along if its step does.
   let moved: &[u32] = r.zeros(length(steps))
@@ -294,7 +343,8 @@ positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, va
     let is_read = read[at] else false
     if not is_read { continue }
     moved[at] = next else { break }
-    next = sat(next + 1)
+    let is_gone = dropped[at] else false
+    if not is_gone { next = sat(next + 1) }
   }
   let placed: &[u32] = r.zeros(length(regions))
   var most: u32 = 1
@@ -341,6 +391,14 @@ positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, va
     let is_read = read[at] else false
     if not is_read { continue }
     let step = steps[at] else { break }
+    let is_gone = dropped[at] else false
+    if is_gone {
+      let claimed = step.operands.view(operands) else []
+      let given = claimed[0] else { return 0 }
+      let kept = now[given] else { return 0 }
+      now[step.results.at] = kept else { return 0 }
+      continue
+    }
     reads.count = 0
     for v in (step.operands.view(operands) else []) { r.push(&reads, now[v] else nowhere) }
     let own: u32 = wrap(m.steps.count - f.steps.at)
