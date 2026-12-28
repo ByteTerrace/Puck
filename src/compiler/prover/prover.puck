@@ -109,6 +109,7 @@ export positional fn walk(
   k.c.is_checked = k.is_checked
   k.is_whole = false
   k.is_cut = false
+  k.is_cut_off = false
   k.is_void = false
   k.body = body
   k.f = f
@@ -224,6 +225,7 @@ positional fn shows(k: &Proof.Knowledge, to: &Proven.Facts) {
   to.fails = k.fails.used()
   to.counted = k.counted_turns
   to.is_void = k.is_void
+  to.is_cut_off = k.is_cut_off
   // A list that did not grow lacks what was to come into it, and that can be the one check that fails.
   to.is_short = k.room.short or k.r.room.short or k.c.room.short
   to.is_whole = k.is_whole and not to.is_short

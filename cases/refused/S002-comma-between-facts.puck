@@ -1,0 +1,10 @@
+/// Facts are joined with `and`, and those behind a type list have a `where` of their own. The edit puts either where a
+/// `,` stands.
+// edits mend it
+module CommaBetweenFacts
+
+// says S002 fix "joined with `and`, not `,`"
+fn capped(n: u32) -> u32 where n <= 70, result <= n { return n }
+
+// says S002 fix "takes its own `where`"
+fn held(x: T, n: u32) -> T where T in integer, n <= 3 { return x }
