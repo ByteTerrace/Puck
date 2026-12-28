@@ -21,6 +21,9 @@ the self-link take the same time on both, within 1.2 %. A comparison still takes
   as fast as 80, with the same number of instructions in each world.
 - `worlds/rows-ed921d6909.json`: `old`, `new` (landing 93) and `own` (landing 94) on one core, five runs. `worlds/split-ed921d6909.json`: the
   eight worlds with loops that 94 splits, on the sources of 94, on all cores and on one.
+- `worlds/loops-ed921d6909.txt`: each loop that 94 splits and that a run reached, whole and split, with ticks flat out and on the clock.
+  `worlds/loops.py` and `worlds/looptimes.py` time them by breakpoints on the call of `split`. The estimate is 1.3 to 6 times what a loop
+  takes here, and more where most turns end early.
 - To compare the code of worlds, compare the objects that `puckc run` stores (`out/bench/runcode.py`). `puckc build` leaves the passes out,
   so its objects are alike even where the code that runs differs.
 - Landing 89 (47b68f915b) was not timed: `puckc run` by 87 and by 89 stores the same images for each of the 18 worlds, so

@@ -1,0 +1,43 @@
+wilds flat one Rivers.go 1 loops 9901 us p10 103.24 median 104.57 mean 105.91 p90 108.33 turns p10 128 median 128 p90 128 grain [2] overhead 711 ns
+wilds flat one Rivers.go 2 loops 9881 us p10 89.76 median 91.04 mean 92.09 p90 94.41 turns p10 128 median 128 p90 128 grain [4] overhead 711 ns
+wilds flat one Wilds.tick loops 19449 us p10 10.60 median 10.69 mean 10.87 p90 10.78 turns p10 128 median 128 p90 128 grain [22] overhead 692 ns
+wilds flat all Rivers.go 1 loops 16068 us p10 28.01 median 29.25 mean 30.62 p90 34.31 turns p10 128 median 128 p90 128 grain [2] overhead 701 ns
+wilds flat all Rivers.go 2 loops 15551 us p10 24.06 median 25.82 mean 26.33 p90 29.16 turns p10 128 median 128 p90 128 grain [4] overhead 702 ns
+wilds flat all Wilds.tick loops 30970 us p10 3.79 median 7.91 mean 6.99 p90 9.69 turns p10 128 median 128 p90 128 grain [22] overhead 701 ns
+wilds clocked one Rivers.go 1 loops 180 us p10 176.84 median 349.17 mean 340.25 p90 380.23 turns p10 128 median 128 p90 128 grain [2] overhead 5921 ns
+wilds clocked one Rivers.go 2 loops 180 us p10 147.94 median 310.14 mean 293.54 p90 334.57 turns p10 128 median 128 p90 128 grain [4] overhead 5931 ns
+wilds clocked one Wilds.tick loops 361 us p10 24.02 median 43.28 mean 42.16 p90 57.73 turns p10 128 median 128 p90 128 grain [22] overhead 5650 ns
+wilds clocked all Rivers.go 1 loops 180 us p10 102.79 median 143.15 mean 138.25 p90 164.64 turns p10 128 median 128 p90 128 grain [2] overhead 5956 ns
+wilds clocked all Rivers.go 2 loops 180 us p10 99.88 median 133.18 mean 130.70 p90 149.18 turns p10 128 median 128 p90 128 grain [4] overhead 5911 ns
+wilds clocked all Wilds.tick loops 360 us p10 27.04 median 57.23 mean 49.65 p90 62.00 turns p10 128 median 128 p90 128 grain [22] overhead 6246 ns
+ambertide flat one Courts (one of three) loops 2 us p10 14.89 median 15.39 mean 15.14 p90 15.39 turns p10 40590 median 40590 p90 40590 grain [10284] overhead 2710 ns
+ambertide flat one Minds.exposed loops 177 us p10 -0.32 median -0.17 mean -0.09 p90 0.13 turns p10 46 median 64 p90 76 grain [16] overhead 922 ns
+ambertide flat one Rivers.go 1 loops 15472 us p10 61.35 median 64.71 mean 65.78 p90 69.81 turns p10 128 median 128 p90 128 grain [2] overhead 721 ns
+ambertide flat one Rivers.go 2 loops 15530 us p10 48.79 median 52.16 mean 53.85 p90 58.23 turns p10 128 median 128 p90 128 grain [4] overhead 731 ns
+ambertide flat one Tides.go_on loops 988 us p10 7.80 median 8.36 mean 9.05 p90 11.75 turns p10 128 median 128 p90 128 grain [37] overhead 792 ns
+ambertide flat all Tides.begin_coast loops 2 us p10 946.31 median 994.83 mean 970.57 p90 994.83 turns p10 128 median 128 p90 128 grain [2] overhead 3010 ns
+ambertide flat all Courts (one of three) loops 2 us p10 4.12 median 4.64 mean 4.38 p90 4.64 turns p10 40590 median 40590 p90 40590 grain [10284] overhead 2685 ns
+ambertide flat all Minds.exposed loops 136 us p10 -0.32 median 0.80 mean 0.53 p90 1.26 turns p10 38 median 64 p90 76 grain [16] overhead 912 ns
+ambertide flat all Rivers.go 1 loops 23689 us p10 22.14 median 23.75 mean 24.30 p90 27.21 turns p10 128 median 128 p90 128 grain [2] overhead 741 ns
+ambertide flat all Rivers.go 2 loops 23374 us p10 14.06 median 14.80 mean 15.04 p90 16.10 turns p10 128 median 128 p90 128 grain [4] overhead 772 ns
+ambertide flat all Tides.go_on loops 1440 us p10 2.85 median 3.35 mean 3.51 p90 4.29 turns p10 128 median 128 p90 128 grain [37] overhead 876 ns
+ambertide clocked one Minds.exposed loops 11 us p10 -2.02 median -1.70 mean -1.32 p90 -0.95 turns p10 58 median 73 p90 77 grain [16] overhead 6001 ns
+ambertide clocked one Rivers.go 1 loops 490 us p10 110.30 median 209.02 mean 197.82 p90 271.41 turns p10 128 median 128 p90 128 grain [2] overhead 2310 ns
+ambertide clocked one Rivers.go 2 loops 360 us p10 83.85 median 162.06 mean 144.02 p90 198.52 turns p10 128 median 128 p90 128 grain [4] overhead 3231 ns
+ambertide clocked one Tides.go_on loops 23 us p10 12.30 median 13.07 mean 14.00 p90 14.17 turns p10 128 median 128 p90 128 grain [37] overhead 3487 ns
+ambertide clocked all Minds.exposed loops 11 us p10 -2.94 median 6.89 mean 4.39 p90 10.16 turns p10 58 median 73 p90 77 grain [16] overhead 5881 ns
+ambertide clocked all Rivers.go 1 loops 490 us p10 59.92 median 91.94 mean 95.47 p90 132.27 turns p10 128 median 128 p90 128 grain [2] overhead 2885 ns
+ambertide clocked all Rivers.go 2 loops 360 us p10 35.80 median 58.00 mean 55.76 p90 69.23 turns p10 128 median 128 p90 128 grain [4] overhead 3421 ns
+ambertide clocked all Tides.go_on loops 23 us p10 11.85 median 30.81 mean 24.56 p90 32.35 turns p10 128 median 128 p90 128 grain [37] overhead 5971 ns
+millipede flat one Millipede.tick loops 17762 us p10 -0.11 median 5.31 mean 4.71 p90 11.43 turns p10 34 median 34 p90 34 grain [2] overhead 721 ns
+millipede flat one Waves.flow loops 15362 us p10 31.51 median 31.63 mean 31.99 p90 31.80 turns p10 128 median 128 p90 128 grain [16] overhead 731 ns
+millipede flat all Millipede.tick loops 16632 us p10 1.89 median 7.54 mean 6.60 p90 10.32 turns p10 34 median 34 p90 34 grain [2] overhead 731 ns
+millipede flat all Waves.flow loops 16153 us p10 13.95 median 14.38 mean 14.93 p90 16.84 turns p10 128 median 128 p90 128 grain [16] overhead 741 ns
+millipede clocked one Millipede.tick loops 361 us p10 -2.84 median 15.87 mean 119.46 p90 497.01 turns p10 34 median 34 p90 34 grain [2] overhead 5671 ns
+millipede clocked one Waves.flow loops 360 us p10 47.62 median 107.03 mean 93.81 p90 111.51 turns p10 128 median 128 p90 128 grain [16] overhead 5681 ns
+millipede clocked all Millipede.tick loops 360 us p10 3.43 median 23.11 mean 50.18 p90 161.31 turns p10 34 median 34 p90 34 grain [2] overhead 6001 ns
+millipede clocked all Waves.flow loops 361 us p10 60.98 median 90.07 mean 87.60 p90 105.37 turns p10 128 median 128 p90 128 grain [16] overhead 5991 ns
+nightshift flat all Watch.tick loops 303 us p10 47.41 median 49.72 mean 49.90 p90 52.04 turns p10 777 median 777 p90 777 grain [13] overhead 972 ns
+nightshift clocked one Watch.tick loops 1 us p10 183.38 median 183.38 mean 183.38 p90 183.38 turns p10 777 median 777 p90 777 grain [13] overhead 5911 ns
+nightshift clocked all Watch.tick loops 1 us p10 68.87 median 68.87 mean 68.87 p90 68.87 turns p10 777 median 777 p90 777 grain [13] overhead 3357 ns
+nightshift, 25 s, flat out, two runs: one core 47.50 and 47.48 us median, all cores 49.66 and 48.97, some 2,500 loops each
