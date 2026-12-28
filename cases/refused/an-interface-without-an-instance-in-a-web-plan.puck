@@ -1,0 +1,17 @@
+// A plan for the web says for each image what it takes from others, as every plan does: a call of an interface that no
+// instance implements has nothing to go to.
+// puckc compose --platform web --out out/own fails "`Table` needs interface `Dice`"
+interface Dice {
+  fn roll(seed: u32) -> u32 pure
+}
+module Fair implements Dice
+export fn roll(seed: u32) -> u32 { return seed }
+module Table
+import Dice
+state { last: u32 = 0 }
+tick { last = Dice.roll(seed = 7) }
+world Bay {
+  rate 60
+  Table()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}
