@@ -1,0 +1,4 @@
+// A block with 1,048,576 inputs, which native code tries all of behind the drawn ones.
+module Million
+fn joined(a: u16 in 0..1024, b: u16 in 0..1024) -> u32 { return u32(a) * 1024 + u32(b) }
+property(a: u16 in 0..1024, b: u16 in 0..1024) { joined(a = a, b = b) % 1024 == u32(b) }

@@ -240,6 +240,7 @@ positional fn reading(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked, host: Ho
     examples = told.examples,
     properties = told.properties,
     identities = told.identities,
+    every = told.every,
     hidden = told.hidden,
     twice = told.twice,
     twice_cut = told.twice_cut,
@@ -348,6 +349,7 @@ positional fn keep_all(m: &Shell.Shell, v: &Verdicts.Book, h: &Making.Making, to
       made.examples = sat(made.examples + own.examples)
       made.properties = sat(made.properties + own.properties)
       made.identities = sat(made.identities + own.identities)
+      made.every = sat(made.every + own.every)
     }
     Verdicts.keep(&m, &v, &p, at, made, is_right)
   }
@@ -410,6 +412,7 @@ positional fn praise(
     told.examples = sat(told.examples + one.examples)
     told.properties = sat(told.properties + one.properties)
     told.identities = sat(told.identities + one.identities)
+    told.every = sat(told.every + one.every)
     told.hidden = sat(told.hidden + one.hidden)
     told.twice = sat(told.twice + one.twice)
     told.twice_cut = sat(told.twice_cut + one.twice_cut)
@@ -447,6 +450,14 @@ positional fn praise(
     Shell.say(untried)
     Shell.say(if unended == "" then ", and the others ran as native code too."
         else ", and the rest of these ran as native code too.")
+  }
+  if told.every != 0 {
+    Shell.say(" All inputs were tried for ")
+    Shell.say_number(told.every)
+    Shell.say(" of the ")
+    let all = sat(told.properties + told.identities)
+    count_of(all, "`property` or `identity` block", "`property` and `identity` blocks")
+    Shell.say(".")
   }
   if told.twice != 0 {
     Shell.say(" ")

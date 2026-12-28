@@ -220,6 +220,7 @@ export struct Told {
   is_whole: bool = false   /// Whether each block ran wherever it can run here, so that one that is not told of held.
   untried: Untried = Untried()  /// Those that the processor lacks an instruction for,
   unended: Untried = Untried()  /// and, not counted there, those of them that the interpreter gave up.
+  every: u32 = 0           /// How many properties and identities that held were tried with all of their inputs.
   hidden: u32 = 0          /// How many of the blocks take secrets,
   twice: u32 = 0           /// how many of these ran twice as machine code, with other secrets the second time,
   twice_cut: u32 = 0       /// and of how many of them a run had more instructions than are written down.
@@ -258,6 +259,7 @@ export struct Tally {
   identities: u32 = 0
   asks: bool = false
   untried: bool = false
+  every: u32 = 0       /// How many were tried with all of their inputs ([Told.every]).
   hidden: u32 = 0      /// How many of the blocks take secrets,
   twice: u32 = 0       /// how many of these ran twice as machine code ([Told.twice]),
   twice_cut: u32 = 0   /// and of how many a run of those was cut ([Told.twice_cut]).
@@ -363,7 +365,8 @@ export positional fn check_tried(
     let frames = stack(Lists.List(u8))
     let twins = stack(Lists.List(Trying.TwoRuns))
     let pairs = stack(Lists.List(u8))
-    lay_out(&h, &room, all.used(), &registers, &plans, &frames, &twins, &pairs)
+    let inputs = stack(Lists.List(Trying.Coverage))
+    lay_out(&h, &room, all.used(), &registers, &plans, &frames, &twins, &pairs, &inputs)
     if room.short or plans.count != all.count { Sourcing.complain(&h.program, "puckc", "out of memory running tests") }
     let views = Handed(
       registers = registers.used(),
@@ -371,7 +374,10 @@ export positional fn check_tried(
       frames = frames.used(),
       twins = twins.used(),
       pairs = pairs.used(),
+      inputs = inputs.used(),
     )
+    // How many steps the interpreter took for each block that it ran to its end.
+    let steps: &[u64] = room.zeros(all.count)
     for k in 0..twins.count {
       let one = all.used()[k] else { break }
       if not (twins.used()[k] else Trying.TwoRuns()).hides { continue }
@@ -386,7 +392,7 @@ export positional fn check_tried(
     let lines: &[u32] = room.zeros(all.count)
     // The instructions that not every processor has, which each block met in the interpreter.
     let meets: &[Needs] = room.zeros(all.count)
-    run_all(&h, &room, all.used(), failed, left, lines, meets, views, &told, crew, &by)
+    run_all(&h, &room, all.used(), failed, left, lines, meets, steps, views, &told, crew, &by)
     // What is wrong with a block that failed is told already.
     let blocks = stack(Lists.List(u64))
     for k in 0..length(failed) {
@@ -399,14 +405,20 @@ export positional fn check_tried(
     if goes_on and tries.passes {
       let again = stack(Told)
       goes_on = Making.polish(&h, functions_of(&room, all.count, true), crew)
-      if goes_on { run_all(&h, &room, all.used(), failed, left, lines, meets, views, &again, crew, &by) }
+      if goes_on { run_all(&h, &room, all.used(), failed, left, lines, meets, steps, views, &again, crew, &by) }
       told.failed = sat(told.failed + again.failed)
+    }
+    // Those whose table holds all inputs, and that the interpreter ran to its end. [run_coded] counts the others.
+    for k in 0..length(failed) {
+      if failed[k] or (left[k] else true) or not (views.inputs[k] else Trying.Coverage()).is_all { continue }
+      let one = all.used()[k] else { break }
+      count_every(&told, one.version.home)
     }
     if goes_on and tries.web { goes_on = Making.through_web(&h, functions_of(&room, all.count, false)) }
     if not goes_on {
       // It said why.
     } else if Hosting.is_there(host) and not comes_behind(&h, &room, failed, all.count) {
-      run_coded(&h, &room, order, host, all.used(), failed, left, lines, meets, views, &told, crew, &by, tries)
+      run_coded(&h, &room, order, host, all.used(), failed, left, lines, meets, steps, views, &told, crew, &by, tries)
     } else {
       for k in 0..length(left) {
         if not left[k] { continue }
@@ -419,6 +431,12 @@ export positional fn check_tried(
   if room.short { Sourcing.complain(&h.program, "puckc", "out of memory running tests") }
   working.close()
   return h.program.wrong == 0
+}
+
+// Counts a block of the unit [home] that was tried with all of its inputs and held.
+positional fn count_every(told: &Told, home: u32) {
+  told.every = sat(told.every + 1)
+  if let own = &told.units[home] { own.every = sat(own.every + 1) }
 }
 
 // Whether a block that did not hold, one of [failed], comes to a function behind an interface. No module of the program
@@ -451,6 +469,7 @@ struct Handed {
   frames: [u8]
   twins: [Trying.TwoRuns]
   pairs: [u8]
+  inputs: [Trying.Coverage]
 }
 
 // Lists the plan of each block of [all], and for one that is handed an address the words of its inputs, from the table
@@ -464,6 +483,7 @@ positional fn lay_out(
   frames: &Lists.List(u8),
   twins: &Lists.List(Trying.TwoRuns),
   pairs: &Lists.List(u8),
+  inputs: &Lists.List(Trying.Coverage),
 ) {
   let m = &h.steps
   for k in 0..u32(min(length(all), most_blocks)) {
@@ -471,6 +491,7 @@ positional fn lay_out(
     let laid = stack(Trying.Laid)
     laid = Trying.lay(&room, &h.program, &h.versions, one, &registers, &pairs)
     room.push(&twins, laid.twins)
+    room.push(&inputs, laid.inputs)
     let plan = stack(Reaching.Plan)
     plan = laid.plan
     if plan.points != 0 {
@@ -580,6 +601,7 @@ struct Outcome {
   line: u32 = 0        // Where it stopped, if it did not come to its end,
   outside: Outside = Outside()
   meets: Needs = Needs()  // What it met that not every processor has.
+  steps: u64 = 0          // How many steps it took where it came to its end.
 }
 
 // What the cores that run blocks in the interpreter share, none of which writes but its own outcomes.
@@ -663,6 +685,7 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     r.meets_sha = false
     r.meets_aes = false
     out.stop = run(&r, &room, row - 1)
+    out.steps = if out.stop == .done then max(sat(most_steps - r.left), 1) else 0
     // [guard] runs the same inputs again, so this has all of them.
     out.meets = Needs(sha = r.meets_sha, aes = r.meets_aes)
     if let kept = kept_of(&room, &m, cells, k, r.cells) {
@@ -751,6 +774,7 @@ positional fn run_all(
   left: &[bool],
   lines: &[u32],
   meets: &[Needs],
+  steps: &[u64],
   views: Handed,
   told: &Told,
   crew: Crews.Crew,
@@ -820,6 +844,8 @@ positional fn run_all(
       had.sha = had.sha or out.meets.sha
       had.aes = had.aes or out.meets.aes
     }
+    // Of the first run alone: what the passes make takes other steps, and coverage does not hang on them.
+    if (steps[k] else 1) == 0 { steps[k] = out.steps else { break } }
     let is_done = out.stop == .done
     let is_outside = out.outside.is_there
     if is_done and out.kept.what == 0 and not is_outside { continue }
@@ -855,6 +881,7 @@ struct Ran {
   way: Hosting.Way = .returned
   kept: Trying.Kept = Trying.Kept()
   is_run: bool = false
+  every: bool = false  // Whether it is to try all of its inputs ([Trying.is_quick]).
   is_cut: bool = false
   text: u64 = 0        // The address of the words of a fault, in the memory of the core that ran it,
   count: u32 = 0       // and how many bytes they have.
@@ -947,6 +974,13 @@ fn run_some(given: ptr) -> u32 {
     if not to.is_run { continue }
     Hosting.clear(spot)
     if all.is_web { Bytes.copy(to = address(Hosting.constants(spot)), from = address(fresh), count = length(fresh)) }
+    if to.every {
+      let own = Hosting.cells(spot)
+      own[sat((cells[k] else 0) + Trying.every_at)] = 1 else {
+        atomic_exchange(u32, address(all.is_short), 1)
+        break
+      }
+    }
     ended.steps = all.steps
     for n in 0..length(report) { report[n] = 0 }
     ended.stack = sat((stacks[k] else 0) + u64(report_bytes))
@@ -1219,6 +1253,7 @@ positional fn run_coded(
   left: [bool],
   lines: [u32],
   meets: [Needs],
+  steps: [u64],
   views: Handed,
   told: &Told,
   crew: Crews.Crew,
@@ -1290,7 +1325,12 @@ positional fn run_coded(
     offsets[k] = entry.offset else { break }
     stacks[k] = entry.stack else { break }
     places[k] = u64(number - 1) * u64(cell_bytes) else { break }
-    if let one = &results[k] { one.is_run = true }
+    let inputs = views.inputs[k] else Trying.Coverage()
+    let every = not tries.web and Trying.is_quick(inputs, steps[k] else 0)
+    if let one = &results[k] {
+      one.is_run = true
+      one.every = every
+    }
   }
   let many = min(min(max(crew.cores, 1), count), Trapping.seats)
   let words: &[u64] = room.zeros((size(Runs) + size(Hosting.Host)) / 8 + 2)
@@ -1419,7 +1459,12 @@ positional fn run_coded(
         continue
       }
       let is_outside = got.outside.is_there
-      if not got.is_run or (got.way == .returned and got.kept.what == 0 and not is_outside) { continue }
+      if not got.is_run or (got.way == .returned and got.kept.what == 0 and not is_outside) {
+        // One that the interpreter gave up has its whole table tried here alone.
+        let is_table = (left[k] else false) and (views.inputs[k] else Trying.Coverage()).is_all
+        if got.is_run and (got.every or is_table) { count_every(&told, one.version.home) }
+        continue
+      }
       told.failed = sat(told.failed + 1)
       let said = view_from_pointer([u8], ptr(got.text), min(got.count, report_bytes))
       let how: [u8] = match got.way {
@@ -1431,7 +1476,7 @@ positional fn run_coded(
         let plan = views.plans[k] else { break }
         tell_outside(&h, &room, one, plan, views.registers, got.outside, how, got.address, where_)
       } else {
-        tell(&h, &room, one, k, got.kept, how, 1, where_)
+        tell(&h, &room, one, k, got.kept, how, 1, if got.every then "" else where_)
       }
     }
   }
