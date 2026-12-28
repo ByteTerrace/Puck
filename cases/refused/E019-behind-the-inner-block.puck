@@ -19,6 +19,17 @@ fn behind_the_inner(a: &Arenas.Arena) -> u32 {
   return sum
 }
 
+fn then_free(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+fn from_before(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  let was = room([u32; 2], &a.source) else []
+  then_free(a = &a, do = () { sum = was[0] else 1 })
+  return sum ^ (was[0] else 1)  // says E019
+}
+
 // From before the call: in a variable that the block may set, and in one that it hands on.
 fn of_a_variable(a: &Arenas.Arena, n: u32) -> u32 {
   var was = some(a = &a)

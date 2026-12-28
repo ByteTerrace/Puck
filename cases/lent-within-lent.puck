@@ -23,6 +23,19 @@ fn twice(a: &Arenas.Arena, do: fn()) {
   a.reset(0)
 }
 
+// The barest form: what was taken before the call is read in the block.
+fn then_free(a: &Arenas.Arena, do: fn()) {
+  do()
+  a.reset(0)
+}
+fn from_before(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  let was = room([u32; 2], &a.source) else []
+  if length(was) > 1 { was[1] = 6 }
+  then_free(a = &a, do = () { sum = was[1] else 1 })
+  return sum
+}
+
 fn within(a: &Arenas.Arena) -> u32 {
   var sum: u32 = 0
   lent(a = &a, n = 3, do = (v) { lent(a = &a, n = 4, do = (w) { sum = wrap((v[0] else 0) * 10 + (w[0] else 0)) }) })
@@ -54,6 +67,7 @@ example {
   let a = stack(Arenas.Arena)
   a.over(memory)
   let d = stack(Desk)
+  from_before(a = &a) == 6
   within(a = &a) == 34
   by_others(a = &a) == 56
   of_a_member(a = &a, d = &d) == 7
