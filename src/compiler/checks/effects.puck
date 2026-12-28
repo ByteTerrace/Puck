@@ -38,6 +38,8 @@ export enum Lack: u8 {
   long_table = 10
   memory = 11
   imported = 12
+  frame = 13
+  called_table = 14    /// A function that a processor can run too reads its tables out of memory, which no card has.
 }
 
 /// What is known of the functions of a module beside their effects.
@@ -133,6 +135,7 @@ positional fn lacking(types: &Types.Table, b: &Core.Body, step: Core.Step) -> La
     reveal { return .reveals }
     deposit, gather { return .picks_bits }
     direction { return .unit_vector }
+    stack, stack_many, room { return .frame }
     table {
       // A table of a shader lies in its code.
       let array = types.row(types.row(step.type).is.of).is
@@ -208,6 +211,7 @@ positional fn walk_one(
   var is_beyond = false
   var lack: Lack = .nothing
   var mark: u32 = 0
+  var reads_table: u32? = none
   let supply = stack(Supplies.Supply)
   supply.open(&from)
   let in_table: &[bool] = supply.zeros(length(body.values))
@@ -236,6 +240,7 @@ positional fn walk_one(
       effect = .node
     }
     if is_beyond_tests(step) { is_beyond = true }
+    if reads_table == none and (step.op == .table or step.op == .look_up) { reads_table = step.node }
     var why = lacking(&types, &body, step)
     for nth in 0..Callorder.runs(&types, &m, step) {
       let number = Callorder.run_by(&body, step, nth) else { continue }
@@ -255,6 +260,12 @@ positional fn walk_one(
     if why != .nothing and lack == .nothing {
       lack = why
       mark = step.node
+    }
+  }
+  if let node = reads_table {
+    if lack == .nothing and f.role == .plain and not is_shaded {
+      lack = .called_table
+      mark = node
     }
   }
   f.effect = effect
@@ -432,6 +443,8 @@ positional fn reason(lack: Lack) -> [u8] {
     reveals { "`reveal`" }
     picks_bits { "`deposit` or `extract`" }
     unit_vector { "`unit_vector`" }
+    frame { "memory of `stack`" }
+    called_table { "a constant table that a called function reads" }
     long_product { "`sat` on a product of 128 bits" }
     integers { "this integer operation" }
     recursion { "recursion" }
