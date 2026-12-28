@@ -1,5 +1,4 @@
-/// The machine of a pattern as a table of numbers, the matching that reads it, and what every search of a pattern is
-/// made of.
+/// The searches of a pattern, the machine of one as a table of numbers, and the matching that reads it.
 ///
 /// `Patterns.write_table` makes a table of a pattern that is whole. A table is `[u32]` without views, so it can lie in
 /// a constant or in the state of a world. This module imports nothing raw, takes no memory and reads no clock, so the
@@ -15,6 +14,9 @@
 ///     }
 ///
 /// A table says its own format. One that is cut short, or of another format, is not read.
+///
+/// The passes through a text are here once, for a table and for a `Patterns.Pattern`, which makes its states as they
+/// are asked for: the passes take what a machine does as blocks.
 module PatternTables
 import Utf8
 
@@ -26,7 +28,10 @@ export const most_branches: u32 = 16
 /// many bytes further on, and so this bounds what is read twice.
 export const stride: u32 = 32
 
-/// A match: the bytes of a text from [at] up to [end].
+/// The state from which nothing is accepted, which every machine has first.
+export const no_state: u32 = 0
+
+/// A match: the bytes of a text from the place [Match.at] up to [Match.end].
 export struct Match { at: u64 end: u64 }
 
 /// What a search for a match ends with.
@@ -44,14 +49,105 @@ export struct Branch {
   has_behind: bool
   has_ahead: bool
   ahead_local: bool
-  body: u32             // Read forward from the start of a match.
-  behind: u32           // Read forward from the start of the text.
-  ahead: u32            // Read forward from the end of a match, for a local condition.
-  ahead_back: u32 = 0   // Read backward from the end of the text.
-  finder: u32 = 0       // Read backward, and accepting where a match can begin.
+  body: u32                    // Read forward from the start of a match.
+  behind: u32                  // Read forward from the start of the text.
+  ahead: u32                   // Read forward from the end of a match, for a local condition.
+  ahead_back: u32 = no_state   // Read backward from the end of the text.
+  finder: u32 = no_state       // Read backward, and accepting where a match can begin.
   // What the finder takes up where a match can end: of a pattern the term of the reversed body, of a table the place of
-  // the column that has, for each state of the finder, the state with it taken up, and one more.
+  // the column that has, for each state of the finder, the state with it taken up, and one more. 0 is the term of no
+  // word, and in a table no column.
   joins: u32 = 0
+}
+
+/// One letter of a text: which it is, and how many bytes it takes. No bytes means that there is none.
+export struct Step { letter: u32 width: u32 in 0..=4 }
+
+// ---- Letters
+//
+// A byte that begins no well-formed sequence of UTF-8 is a letter of its own, that of one past the last scalar value.
+// The characters are cut into runs: `starts` has the first of each, in order, and `of_run` its letter. `of_ascii` has
+// the letter of each byte of ASCII.
+
+// How many bytes of ASCII there are.
+const ascii_letters: u32 = 128
+
+// What stands from the place [from] on, and nothing behind the end.
+positional fn from_on(text: [u8], from: u64) -> [u8] { return text[from..] else "" }
+
+// The letter of the character [c]: that of the last run that does not begin behind it.
+positional fn letter_of(starts: [u32], of_run: [T], c: u32) -> u32 where T in u8, u32 {
+  var low: u32 = 0
+  var high = u32(length(starts))
+  while low + 1 < high bound bits(u32) {
+    let middle = low + (high - low) / 2
+    if (starts[middle] else greatest(u32)) <= c { low = middle } else { high = middle }
+  }
+  return of_run[low] else 0
+}
+
+/// Returns the letter that begins at the place [from].
+export positional fn forward(starts: [u32], of_run: [T], of_ascii: [T], text: [u8], from: u64) -> Step
+    where T in u8, u32 {
+  let byte = text[from] else { return Step(letter = 0, width = 0) }
+  if byte < ascii_letters { return Step(letter = of_ascii[byte] else 0, width = 1) }
+  let read = Utf8.decode(bytes = from_on(text, from), at = 0)
+  if not read.valid or read.length == 0 {
+    return Step(letter = letter_of(starts, of_run, Utf8.scalar_end), width = 1)
+  }
+  return Step(letter = letter_of(starts, of_run, read.scalar), width = min(read.length, 4))
+}
+
+/// Returns the letter that ends at the place [to], the same one that [forward] reads in front of it.
+export positional fn backward(starts: [u32], of_run: [T], of_ascii: [T], text: [u8], to: u64) -> Step
+    where T in u8, u32 {
+  if to == 0 { return Step(letter = 0, width = 0) }
+  let byte = text[to - 1] else { return Step(letter = 0, width = 0) }
+  if byte < ascii_letters { return Step(letter = of_ascii[byte] else 0, width = 1) }
+  // A well-formed sequence that ends here is one of the letters, as no other one can lie over it.
+  for width: u32 in 2..=4 {
+    if to < width { break }
+    let rest = text[to - width..to] else { break }
+    let read = Utf8.decode(bytes = rest, at = 0)
+    if read.valid and read.length == width {
+      return Step(letter = letter_of(starts, of_run, read.scalar), width = min(width, 4))
+    }
+  }
+  return Step(letter = letter_of(starts, of_run, Utf8.scalar_end), width = 1)
+}
+
+/// Returns the first place from [from] on where a letter begins: [from] itself, unless it stands within one.
+export positional fn boundary(text: [u8], from: u64) -> u64 {
+  if from >= length(text) { return length(text) }
+  if not Utf8.is_tail(text[from]) { return from }
+  for back: u32 in 1..=3 {
+    if from < back { break }
+    let read = Utf8.decode(bytes = from_on(text, from - back), at = 0)
+    if read.valid and read.length > back { return from - back + read.length }
+  }
+  return from
+}
+
+// Reading a text from its end finds the same letters as from its beginning, whatever its bytes are.
+property(bytes: [u8; 8], n: u32 in 0..=8) {
+  let starts = stack([u32; 1])
+  let of_run = stack([u8; 1])
+  let of_ascii = stack([u8; 128])
+  let text = bytes[0..n]
+  let begins = stack([bool; 9])
+  var place: u64 = 0
+  while place < length(text) bound 8 {
+    if place <= 8 { begins[place] = true }
+    place += forward(starts, of_run, of_ascii, text, place).width
+  }
+  begins[n] = true
+  place = n
+  while place > 0 bound 8 {
+    let width = backward(starts, of_run, of_ascii, text, place).width
+    width >= 1 and width <= place
+    place = sat(place - width)
+    place <= 8 and begins[place]
+  }
 }
 
 // ---- The room of a search
@@ -59,21 +155,20 @@ export struct Branch {
 // It has the marks of each branch first, a bit for each place of the text where a match begins and one for each where
 // its condition on what follows holds, and then the notes of each branch.
 
-/// Returns how many words the bits of the places of a text of [length] bytes have: one before each byte and one behind
-/// the last.
-export positional fn words_of_places(length: u64) -> u64 { return sat(length / bits(u64) + 1) }
+// How many words the bits of the places of a text of so many bytes have: one before each byte and one behind the last.
+positional fn words_of_places(bytes: u64) -> u64 { return bytes / bits(u64) + 1 }
 
 // The words that the notes of one branch take: a bit for each state and each [stride] bytes of the text.
-positional fn note_words(length: u64, states: u32) -> u64 {
-  return sat(sat(sat(length / stride + 1) * states) + (bits(u64) - 1)) / bits(u64)
+positional fn note_words(bytes: u64, states: u32) -> u64 {
+  return sat(sat((bytes / stride + 1) * states) + (bits(u64) - 1)) / bits(u64)
 }
 
-/// Returns how many words of room a search of [length] bytes takes of a machine of [states] states and [branches]
-/// branches: for each branch `2 * (length / 64 + 1)` words of marks and `((length / 32 + 1) * states + 63) / 64` of
+/// Returns how many words of room a search of so many [bytes] takes of a machine of [states] states and [branches]
+/// branches: for each branch `2 * (bytes / 64 + 1)` words of marks and `((bytes / 32 + 1) * states + 63) / 64` of
 /// notes.
-export positional fn room_of(length: u64, branches: u32, states: u32) -> u64 {
-  let marks = sat(words_of_places(length) * 2)
-  return sat(sat(marks + note_words(length, states)) * branches)
+export positional fn room_of(bytes: u64, branches: u32, states: u32) -> u64 {
+  let marks = sat(words_of_places(bytes) * 2)
+  return sat(sat(marks + note_words(bytes, states)) * branches)
 }
 
 /// Where the notes of a search lie. Without any, as by default, nothing is noted.
@@ -91,9 +186,9 @@ export struct Notes {
 /// [next], of one pattern or table alone.
 ///
 /// The first call goes through the text from its end and marks where matches begin, and each call then reads forward
-/// from the first mark. The marks and the notes of runs that went further than their match lie in [room]:
+/// from the first mark. The marks and the notes of runs that went further than their match lie in [Search.room]:
 /// `Patterns.room_for` and [room_for] say how many words that takes, and a search that is given so many does not fail
-/// for want of room. Nothing else may write into [room] between two calls.
+/// for want of room. Nothing else may write into the room between two calls.
 export struct Search {
   text: [u8]
   room: &[u64] = []
@@ -104,15 +199,15 @@ export struct Search {
   notes: Notes
 }
 
-/// Where the marks of the places at which a match of [branch] begins lie in the room.
-export positional fn starts_of(s: &Search, branch: u32) -> u64 { return sat(sat(s.words * 2) * branch) }
+// Where the marks of the places at which a match of [branch] begins lie in the room.
+positional fn starts_of(s: &Search, branch: u32) -> u64 { return sat(sat(s.words * 2) * branch) }
 
-/// Where the marks of the places at which the condition of [branch] on what follows holds lie in the room.
-export positional fn ends_of(s: &Search, branch: u32) -> u64 { return sat(starts_of(&s, branch) + s.words) }
+// Where the marks of the places at which the condition of [branch] on what follows holds lie in the room.
+positional fn ends_of(s: &Search, branch: u32) -> u64 { return sat(starts_of(&s, branch) + s.words) }
 
-/// Lays out the room of [s] for a machine of [branches] branches and [states] states and empties it. Returns `false` if
-/// the room has fewer words than [room_of] says.
-export positional fn lay_out(s: &Search, branches: u32, states: u32) -> bool {
+// Lays out the room of [s] for a machine of [branches] branches and [states] states and empties it. Returns `false` if
+// the room has fewer words than [room_of] says.
+positional fn lay_out(s: &Search, branches: u32, states: u32) -> bool {
   let need = room_of(length(s.text), branches, states)
   if need > length(s.room) { return false }
   let room = s.room
@@ -128,27 +223,27 @@ export positional fn lay_out(s: &Search, branches: u32, states: u32) -> bool {
 }
 
 // Stores written where the caller knows more of the index than it has to.
-positional fn put_word(to: &[u64], at: u64, value: u64) -> bool {
-  to[at] = value else { return false }
+positional fn put_word(to: &[u64], index: u64, value: u64) -> bool {
+  to[index] = value else { return false }
   return true
 }
 
-/// Returns the bit [at] of those that begin at the word [base] of [room].
-export positional fn bit(room: [u64], base: u64, at: u64) -> bool {
-  let word = room[sat(base + at / bits(u64))] else { return false }
-  return (word >> (at % bits(u64))) & 1 != 0
+// The bit [nth] of those that begin at the word [base] of [room].
+positional fn bit(room: [u64], base: u64, nth: u64) -> bool {
+  let word = room[sat(base + nth / bits(u64))] else { return false }
+  return (word >> (nth % bits(u64))) & 1 != 0
 }
 
-/// Sets or clears the bit that [bit] reads.
-export positional fn put_bit(room: &[u64], base: u64, at: u64, on: bool) {
-  let index = sat(base + at / bits(u64))
+// Sets or clears the bit that [bit] reads.
+positional fn put_bit(room: &[u64], base: u64, nth: u64, on: bool) {
+  let index = sat(base + nth / bits(u64))
   let word = room[index] else { return }
-  let mask = 1u64 << (at % bits(u64))
+  let mask = 1u64 << (nth % bits(u64))
   room[index] = (if on then word | mask else word & ~mask) else { return }
 }
 
-/// Returns the first place from [from] on where a match of one of [branches] branches begins, by the marks of [s].
-export positional fn first_mark(s: &Search, branches: u32, from: u64) -> u64? {
+// The first place from [from] on where a match of one of [branches] branches begins, by the marks of [s].
+positional fn first_mark(s: &Search, branches: u32, from: u64) -> u64? {
   if from > length(s.text) { return none }
   let first = from / bits(u64)
   for w in first..s.words bound greatest(u32) {
@@ -160,24 +255,283 @@ export positional fn first_mark(s: &Search, branches: u32, from: u64) -> u64? {
   return none
 }
 
-/// Whether a step from [before] to [at] came into another [stride] bytes, where notes are looked at and made.
-export positional fn is_noted_place(before: u64, at: u64) -> bool { return before / stride != at / stride }
-
-// The bit of the note of [state] at the place [at], among those of its branch.
-positional fn note_bit(notes: Notes, state: u32, at: u64) -> u64 {
-  return sat(sat(sat(at / stride) * notes.states) + state)
+// The bit of the note of [state] at the place [place], among those of its branch.
+positional fn note_bit(notes: Notes, state: u32, place: u64) -> u64 {
+  return sat(sat(place / stride * notes.states) + state)
 }
 
-/// Whether it is noted that no match of [branch] ends at [at] or behind it, coming there in [state].
-export positional fn is_noted(room: [u64], notes: Notes, branch: u32, state: u32, at: u64) -> bool {
+// Whether it is noted that no match of [branch] ends at [place] or behind it, coming there in [state].
+positional fn is_noted(room: [u64], notes: Notes, branch: u32, state: u32, place: u64) -> bool {
   if state >= notes.states { return false }
-  return bit(room, sat(notes.base + sat(notes.per * branch)), note_bit(notes, state, at))
+  return bit(room, sat(notes.base + sat(notes.per * branch)), note_bit(notes, state, place))
 }
 
-/// Notes what [is_noted] asks.
-export positional fn put_note(room: &[u64], notes: Notes, branch: u32, state: u32, at: u64) {
+// Notes what [is_noted] asks.
+positional fn put_note(room: &[u64], notes: Notes, branch: u32, state: u32, place: u64) {
   if state >= notes.states { return }
-  put_bit(room, sat(notes.base + sat(notes.per * branch)), note_bit(notes, state, at), true)
+  put_bit(room, sat(notes.base + sat(notes.per * branch)), note_bit(notes, state, place), true)
+}
+
+// ---- The passes through a text
+//
+// Each takes what a machine does as blocks: `step_on` and `step_back` read the letter that begins or ends at a place,
+// `advance` goes from a state by a letter, or gives `none` if the machine cannot, `take_up` gives the state of the
+// finder of a branch with its reversed body taken up, and `accepts` says whether a state accepts.
+
+// Sets a bit at each place in front of which the condition of [branch] holds.
+positional fn pass_behind(
+  branch: Branch,
+  text: [u8],
+  room: &[u64],
+  base: u64,
+  step_on: fn(from: u64) -> Step,
+  advance: fn(state: u32, letter: u32) -> u32?,
+  accepts: fn(state: u32) -> bool,
+) -> bool {
+  var state = branch.behind
+  var place: u64 = 0
+  while true bound greatest(u32) {
+    put_bit(room, base, place, accepts(state = state))
+    if place >= length(text) { break }
+    let step = step_on(from = place)
+    state = advance(state = state, letter = step.letter) else { return false }
+    place += max(step.width, 1u32)
+  }
+  return true
+}
+
+// Goes from the end of [text] down to [from] and sets a bit in [starts] at each place where a match of the branch
+// [number] begins, and in [stops] at each where its condition on what follows holds. For a branch with a condition on
+// what stands in front, [starts] holds the bits of that one, and keeps those where a match begins too.
+positional fn pass_back(
+  number: u32,
+  branch: Branch,
+  text: [u8],
+  from: u64,
+  room: &[u64],
+  starts: u64,
+  stops: u64,
+  step_back: fn(to: u64) -> Step,
+  advance: fn(state: u32, letter: u32) -> u32?,
+  take_up: fn(state: u32, number: u32) -> u32?,
+  accepts: fn(state: u32) -> bool,
+) -> bool {
+  var finder = branch.finder
+  var ahead = branch.ahead_back
+  var place: u64 = length(text)
+  while true bound greatest(u32) {
+    if branch.has_ahead {
+      let holds = accepts(state = ahead)
+      put_bit(room, stops, place, holds)
+      if holds { finder = take_up(state = finder, number = number) else { return false } }
+    }
+    let begins = accepts(state = finder) and (not branch.has_behind or bit(room, starts, place))
+    put_bit(room, starts, place, begins)
+    if place <= from { break }
+    let step = step_back(to = place)
+    finder = advance(state = finder, letter = step.letter) else { return false }
+    if branch.has_ahead { ahead = advance(state = ahead, letter = step.letter) else { return false } }
+    place = sat(place - max(step.width, 1u32))
+  }
+  return true
+}
+
+// Whether the condition of [branch] on what follows a match holds at the place [place]: by the bits of [settled], or,
+// for a local condition and no bits, by the letter that follows.
+positional fn holds_ahead(
+  branch: Branch,
+  text: [u8],
+  place: u64,
+  room: [u64],
+  settled: u64?,
+  step_on: fn(from: u64) -> Step,
+  advance: fn(state: u32, letter: u32) -> u32?,
+  accepts: fn(state: u32) -> bool,
+) -> bool? {
+  if not branch.has_ahead { return true }
+  if let base = settled { return bit(room, base, place) }
+  if place >= length(text) { return accepts(state = branch.ahead) }
+  let step = step_on(from = place)
+  let after = advance(state = branch.ahead, letter = step.letter) else { return none }
+  return accepts(state = after)
+}
+
+// A run forward from the start of a match: where the longest one ends, if one does.
+struct Run { end: u64? }
+
+// Reads forward from [from] in the branch [number] as far as a match can still end, and returns the longest one, or
+// `none` if the machine cannot go on. With [notes] it stops where another run found nothing, and notes what it finds
+// itself.
+positional fn run(
+  number: u32,
+  branch: Branch,
+  text: [u8],
+  from: u64,
+  room: &[u64],
+  settled: u64?,
+  notes: Notes,
+  step_on: fn(from: u64) -> Step,
+  advance: fn(state: u32, letter: u32) -> u32?,
+  accepts: fn(state: u32) -> bool,
+) -> Run? {
+  var state = branch.body
+  var place = from
+  var end: u64? = none
+  var end_state = no_state
+  while true bound greatest(u32) {
+    if accepts(state = state) {
+      let holds = holds_ahead(branch, text, place, room, settled, step_on, advance, accepts) else { return none }
+      if holds {
+        end = place
+        end_state = state
+      }
+    }
+    if state == no_state or place >= length(text) { break }
+    let step = step_on(from = place)
+    state = advance(state = state, letter = step.letter) else { return none }
+    let next = place + max(step.width, 1u32)
+    // Notes are looked at and made where a step comes into another [stride] bytes.
+    let crosses = place / stride != next / stride
+    place = next
+    if crosses and is_noted(room, notes, number, state, place) { break }
+  }
+  if let last = end {
+    // A run that went far behind its match leaves notes there.
+    if notes.states > 0 and sat(place - last) > stride {
+      var again = end_state
+      var back = last
+      while back < place bound greatest(u32) {
+        let step = step_on(from = back)
+        again = advance(state = again, letter = step.letter) else { return none }
+        let next = sat(back + max(step.width, 1u32))
+        if back / stride != next / stride { put_note(room, notes, number, again, next) }
+        back = next
+      }
+    }
+  }
+  return Run(end = end)
+}
+
+// ---- Matching, by whatever machine
+
+/// Returns whether the words of the state [whole] have all of [text], or `none` if the machine cannot go on.
+export positional fn whole_match(
+  whole: u32,
+  text: [u8],
+  step_on: fn(from: u64) -> Step,
+  advance: fn(state: u32, letter: u32) -> u32?,
+  accepts: fn(state: u32) -> bool,
+) -> bool? {
+  var state = whole
+  var place: u64 = 0
+  while place < length(text) and state != no_state bound greatest(u32) {
+    let step = step_on(from = place)
+    state = advance(state = state, letter = step.letter) else { return none }
+    place += max(step.width, 1u32)
+  }
+  return accepts(state = state)
+}
+
+/// Returns the longest match of one of [branches] that begins at [from], or `absent` if none does, also where [from] is
+/// within a letter. It is `failed` if the machine cannot go on, or if a lookahead of more than one letter needs [room]
+/// that is too small. `Patterns.longest` and [longest] call this.
+export positional fn longest_match(
+  branches: [Branch],
+  text: [u8],
+  from: u64,
+  room: &[u64],
+  step_on: fn(from: u64) -> Step,
+  step_back: fn(to: u64) -> Step,
+  advance: fn(state: u32, letter: u32) -> u32?,
+  accepts: fn(state: u32) -> bool,
+) -> Outcome {
+  if from > length(text) or boundary(text, from) != from { return .absent }
+  let words = words_of_places(length(text))
+  var end: u64? = none
+  let count = u32(length(branches))
+  for b in 0..count {
+    let branch = branch_in(branches, b) else { return .failed }
+    if branch.has_behind {
+      var state = branch.behind
+      var place: u64 = 0
+      while place < from and state != no_state bound greatest(u32) {
+        let step = step_on(from = place)
+        state = advance(state = state, letter = step.letter) else { return .failed }
+        place = sat(place + max(step.width, 1u32))
+      }
+      if not accepts(state = state) { continue }
+    }
+    var settled: u64? = none
+    if branch.has_ahead and not branch.ahead_local {
+      // Only a pass from the end of the text can tell where such a condition holds.
+      if words * 2 > length(room) { return .failed }
+      var ahead = branch.ahead_back
+      var place = length(text)
+      while true bound greatest(u32) {
+        put_bit(room, words, place, accepts(state = ahead))
+        if place <= from { break }
+        let step = step_back(to = place)
+        ahead = advance(state = ahead, letter = step.letter) else { return .failed }
+        place = sat(place - max(step.width, 1u32))
+      }
+      settled = words
+    }
+    let ran = run(b, branch, text, from, room, settled, Notes(), step_on, advance, accepts) else { return .failed }
+    if let reached = ran.end { end = max(end else reached, reached) }
+  }
+  let found = end else { return .absent }
+  return .found(Match(at = from, end = found))
+}
+
+/// Returns the next match of [s] by the machine of [branches], which has at most [states] states: the one that begins
+/// first of those from [Search.at] on, and of these the longest. It is `failed` if the machine cannot go on, or if the
+/// room of [s] has fewer words than [room_of] says. `Patterns.next` and [next] call this.
+export positional fn next_match(
+  branches: [Branch],
+  s: &Search,
+  states: u32,
+  step_on: fn(from: u64) -> Step,
+  step_back: fn(to: u64) -> Step,
+  advance: fn(state: u32, letter: u32) -> u32?,
+  take_up: fn(state: u32, number: u32) -> u32?,
+  accepts: fn(state: u32) -> bool,
+) -> Outcome {
+  if s.at > length(s.text) { return .absent }
+  let count = u32(length(branches))
+  // Without marks, or with marks that begin behind the place that is asked for.
+  if s.at < (s.marked else greatest(u64)) {
+    s.at = boundary(s.text, s.at)
+    if not lay_out(&s, count, states) { return .failed }
+    for b in 0..count {
+      let branch = branch_in(branches, b) else { return .failed }
+      let starts = starts_of(&s, b)
+      if branch.has_behind {
+        let done = pass_behind(branch, s.text, s.room, starts, step_on, advance, accepts)
+        if not done { return .failed }
+      }
+      let done = pass_back(b, branch, s.text, s.at, s.room, starts, ends_of(&s, b), step_back, advance, take_up,
+          accepts)
+      if not done { return .failed }
+    }
+    s.marked = s.at
+  }
+  let start = first_mark(&s, count, s.at) else {
+    s.at = length(s.text) + 1
+    return .absent
+  }
+  var end: u64? = none
+  for b in 0..count {
+    if not bit(s.room, starts_of(&s, b), start) { continue }
+    let branch = branch_in(branches, b) else { return .failed }
+    let settled: u64? = if branch.has_ahead then ends_of(&s, b) else none
+    let ran = run(b, branch, s.text, start, s.room, settled, s.notes, step_on, advance, accepts) else { return .failed }
+    if let reached = ran.end { end = max(end else reached, reached) }
+  }
+  // Each mark is the start of a match.
+  let stop_at = end else { return .failed }
+  // Behind an empty match the next one begins further on.
+  s.at = if stop_at == start then sat(start + 1) else stop_at
+  return .found(Match(at = start, end = stop_at))
 }
 
 // ---- The layout of a table
@@ -193,7 +547,6 @@ const table_letters = 3
 const table_whole = 4
 const table_branches = 5
 const table_ascii = 6
-const ascii_letters: u32 = 128
 const table_records: u32 = table_ascii + ascii_letters
 
 // The words of the record of a branch: what conditions it has, and its states as [Branch] has them.
@@ -226,9 +579,9 @@ struct Layout {
 }
 
 positional fn layout_of(runs: u32, states: u32, letters: u32, branches: u32) -> Layout {
-  let starts_at = sat(table_records + u64(branches) * record_words)
-  let accepts_at = sat(starts_at + u64(runs) * 2)
-  let next_at = sat(accepts_at + states)
+  let starts_at = table_records + u64(branches) * record_words
+  let accepts_at = starts_at + u64(runs) * 2
+  let next_at = accepts_at + states
   return Layout(
     runs = runs,
     states = states,
@@ -241,25 +594,25 @@ positional fn layout_of(runs: u32, states: u32, letters: u32, branches: u32) -> 
   )
 }
 
-// The word [at] of a table, or 0 behind its end.
-positional fn word(table: [u32], at: u64) -> u32 { return table[at] else 0 }
+// The word [index] of a table, or 0 behind its end.
+positional fn word(table: [u32], index: u64) -> u32 { return table[index] else 0 }
 
 // Where the record of the branch [number] begins.
-positional fn record(number: u32) -> u64 { return sat(table_records + u64(number) * record_words) }
+positional fn record(number: u32) -> u64 { return table_records + u64(number) * record_words }
 
 positional fn branch_at(table: [u32], number: u32) -> Branch {
-  let at = record(number)
-  let flags = word(table, sat(at + record_flags))
+  let base = record(number)
+  let flags = word(table, sat(base + record_flags))
   return Branch(
     has_behind = flags & flag_behind != 0,
     has_ahead = flags & flag_ahead != 0,
     ahead_local = flags & flag_ahead_local != 0,
-    body = word(table, sat(at + record_body)),
-    behind = word(table, sat(at + record_behind)),
-    ahead = word(table, sat(at + record_ahead)),
-    ahead_back = word(table, sat(at + record_ahead_back)),
-    finder = word(table, sat(at + record_finder)),
-    joins = word(table, sat(at + record_joins)),
+    body = word(table, sat(base + record_body)),
+    behind = word(table, sat(base + record_behind)),
+    ahead = word(table, sat(base + record_ahead)),
+    ahead_back = word(table, sat(base + record_ahead_back)),
+    finder = word(table, sat(base + record_finder)),
+    joins = word(table, sat(base + record_joins)),
   )
 }
 
@@ -273,12 +626,12 @@ positional fn read_layout(table: [u32]) -> Layout? {
   if runs == 0 or states == 0 or letters == 0 or branches > most_branches { return none }
   let l = layout_of(runs, states, letters, branches)
   if l.columns_at > length(table) or word(table, table_whole) >= states { return none }
-  for b in 0..min(branches, most_branches) {
+  for b in 0..branches {
     let branch = branch_at(table, b)
     if branch.body >= states or branch.behind >= states or branch.ahead >= states { return none }
     if branch.ahead_back >= states or branch.finder >= states { return none }
     if branch.has_ahead {
-      if branch.joins < l.columns_at or sat(u64(branch.joins) + states) > length(table) { return none }
+      if branch.joins < l.columns_at or u64(branch.joins) + states > length(table) { return none }
     }
   }
   return l
@@ -301,8 +654,8 @@ export struct Machine {
 }
 
 // Writes one number of a table.
-positional fn put_cell(into: &[u32], at: u64, value: u32) -> bool {
-  into[at] = value else { return false }
+positional fn put_cell(into: &[u32], index: u64, value: u32) -> bool {
+  into[index] = value else { return false }
   return true
 }
 
@@ -331,25 +684,25 @@ export fn write(into: &[u32], of: Machine) -> u64? {
   if not put_cell(into, table_whole, of.whole) { return none }
   if not put_cell(into, table_branches, branches) { return none }
   for c: u32 in 0..ascii_letters {
-    if not put_cell(into, sat(table_ascii + c), of.of_ascii[c] else 0) { return none }
+    if not put_cell(into, table_ascii + u64(c), of.of_ascii[c] else 0) { return none }
   }
   var column = l.columns_at
   for b: u32 in 0..branches {
     let branch = branch_in(list, b) else { return none }
-    let at = record(b)
+    let base = record(b)
     let flags = (if branch.has_behind then flag_behind else 0) | (if branch.has_ahead then flag_ahead else 0)
         | (if branch.ahead_local then flag_ahead_local else 0)
-    if not put_cell(into, sat(at + record_flags), flags) { return none }
-    if not put_cell(into, sat(at + record_body), branch.body) { return none }
-    if not put_cell(into, sat(at + record_behind), branch.behind) { return none }
-    if not put_cell(into, sat(at + record_ahead), branch.ahead) { return none }
-    if not put_cell(into, sat(at + record_ahead_back), branch.ahead_back) { return none }
-    if not put_cell(into, sat(at + record_finder), branch.finder) { return none }
+    if not put_cell(into, sat(base + record_flags), flags) { return none }
+    if not put_cell(into, sat(base + record_body), branch.body) { return none }
+    if not put_cell(into, sat(base + record_behind), branch.behind) { return none }
+    if not put_cell(into, sat(base + record_ahead), branch.ahead) { return none }
+    if not put_cell(into, sat(base + record_ahead_back), branch.ahead_back) { return none }
+    if not put_cell(into, sat(base + record_finder), branch.finder) { return none }
     let joins: u32 = if branch.has_ahead then (u32(column) else 0) else 0
-    if not put_cell(into, sat(at + record_joins), joins) { return none }
+    if not put_cell(into, sat(base + record_joins), joins) { return none }
     if not branch.has_ahead { continue }
     for state in 0..of.states bound greatest(u32) {
-      let taken = of.joined[sat(u64(state) * most_branches + b)] else { return none }
+      let taken = of.joined[u64(state) * most_branches + b] else { return none }
       if not put_cell(into, sat(column + state), taken) { return none }
     }
     column = sat(column + of.states)
@@ -370,241 +723,72 @@ export fn write(into: &[u32], of: Machine) -> u64? {
   return total
 }
 
-// ---- Reading a text by a table
-
-// One letter of a text: which it is, and how many bytes it takes. No bytes means that there is none.
-struct Step { letter: u32 width: u32 in 0..=4 }
-
-// What stands from [at] on, and nothing behind the end.
-positional fn from_on(text: [u8], at: u64) -> [u8] { return text[at..] else "" }
-
-// The letter of the character [c]: that of the last run that does not begin behind it.
-positional fn letter_of(table: [u32], l: Layout, c: u32) -> u32 {
-  var low: u32 = 0
-  var high = l.runs
-  while low + 1 < high bound bits(u32) {
-    let middle = low + (high - low) / 2
-    if word(table, sat(l.starts_at + middle)) <= c { low = middle } else { high = middle }
-  }
-  return word(table, sat(sat(l.starts_at + l.runs) + low))
-}
-
-// The letter that begins at [at]. A byte that begins no well-formed sequence is the letter of one past the last scalar
-// value.
-positional fn forward(table: [u32], l: Layout, text: [u8], at: u64) -> Step {
-  let byte = text[at] else { return Step(letter = 0, width = 0) }
-  if byte < ascii_letters { return Step(letter = word(table, sat(table_ascii + u32(byte))), width = 1) }
-  let read = Utf8.decode(bytes = from_on(text, at), at = 0)
-  if not read.valid or read.length == 0 { return Step(letter = letter_of(table, l, Utf8.scalar_end), width = 1) }
-  return Step(letter = letter_of(table, l, read.scalar), width = min(read.length, 4))
-}
-
-// The letter that ends at [at], the same one that [forward] reads in front of it.
-positional fn backward(table: [u32], l: Layout, text: [u8], at: u64) -> Step {
-  if at == 0 { return Step(letter = 0, width = 0) }
-  let byte = text[at - 1] else { return Step(letter = 0, width = 0) }
-  if byte < ascii_letters { return Step(letter = word(table, sat(table_ascii + u32(byte))), width = 1) }
-  // A well-formed sequence that ends here is one of the letters, as no other one can lie over it.
-  for width: u32 in 2..=4 {
-    if at < width { break }
-    let rest = text[at - width..at] else { break }
-    let read = Utf8.decode(bytes = rest, at = 0)
-    if read.valid and read.length == width {
-      return Step(letter = letter_of(table, l, read.scalar), width = min(width, 4))
-    }
-  }
-  return Step(letter = letter_of(table, l, Utf8.scalar_end), width = 1)
-}
-
-// The first place from [at] on where a letter begins: [at] itself, unless it stands within one.
-positional fn boundary(text: [u8], at: u64) -> u64 {
-  if at >= length(text) { return length(text) }
-  if not Utf8.is_tail(text[at]) { return at }
-  for back: u32 in 1..=3 {
-    if at < back { break }
-    let read = Utf8.decode(bytes = from_on(text, at - back), at = 0)
-    if read.valid and read.length > back { return sat(sat(at - back) + read.length) }
-  }
-  return at
-}
+// ---- Matching by a table
 
 positional fn step_of(table: [u32], l: Layout, state: u32, letter: u32) -> u32 {
-  return word(table, sat(l.next_at + sat(u64(state) * l.letters + letter)))
+  return word(table, sat(l.next_at + (u64(state) * l.letters + letter)))
 }
 
 positional fn accepting(table: [u32], l: Layout, state: u32) -> bool {
   return word(table, sat(l.accepts_at + state)) != 0
 }
 
-// ---- The passes through a text
-
-// Sets a bit at each place in front of which the condition of [branch] holds.
-positional fn pass_behind(table: [u32], l: Layout, branch: Branch, text: [u8], room: &[u64], base: u64) {
-  var state = branch.behind
-  var at: u64 = 0
-  while true bound greatest(u32) {
-    put_bit(room, base, at, accepting(table, l, state))
-    if at >= length(text) { break }
-    let step = forward(table, l, text, at)
-    state = step_of(table, l, state, step.letter)
-    at = sat(at + max(step.width, 1u32))
-  }
+// The state of the finder of the branch [number] with what it takes up, from its column.
+positional fn taken(table: [u32], state: u32, number: u32) -> u32? {
+  let column = branch_at(table, number).joins
+  let found = word(table, u64(column) + state)
+  if found == 0 { return none }
+  return found - 1
 }
 
-// Goes from the end of [text] down to [from] and sets a bit in [starts] at each place where a match of [branch] begins,
-// and in [stops] at each where its condition on what follows holds. For a branch with a condition on what stands in
-// front, [starts] holds the bits of that one, and keeps those where a match begins too.
-positional fn pass_back(table: [u32], l: Layout, branch: Branch, text: [u8], from: u64, room: &[u64], starts: u64,
-    stops: u64) -> bool {
-  var finder = branch.finder
-  var ahead = branch.ahead_back
-  var at: u64 = length(text)
-  while true bound greatest(u32) {
-    if branch.has_ahead {
-      let holds = accepting(table, l, ahead)
-      put_bit(room, stops, at, holds)
-      if holds {
-        let taken = word(table, sat(u64(branch.joins) + finder))
-        if taken == 0 { return false }
-        finder = taken - 1
-      }
-    }
-    let begins = accepting(table, l, finder) and (not branch.has_behind or bit(room, starts, at))
-    put_bit(room, starts, at, begins)
-    if at <= from { break }
-    let step = backward(table, l, text, at)
-    finder = step_of(table, l, finder, step.letter)
-    if branch.has_ahead { ahead = step_of(table, l, ahead, step.letter) }
-    at = sat(at - max(step.width, 1u32))
-  }
-  return true
+// The first characters of the runs of a table, their letters and the letters of ASCII.
+positional fn starts_in(table: [u32], l: Layout) -> [u32] {
+  return table[l.starts_at..sat(l.starts_at + l.runs)] else []
 }
-
-// Whether the condition of [branch] on what follows a match holds at [at]: by the bits of [settled], or, for a local
-// condition and no bits, by the letter that follows.
-positional fn holds_ahead(table: [u32], l: Layout, branch: Branch, text: [u8], at: u64, room: [u64],
-    settled: u64?) -> bool {
-  if not branch.has_ahead { return true }
-  if let base = settled { return bit(room, base, at) }
-  if at >= length(text) { return accepting(table, l, branch.ahead) }
-  let step = forward(table, l, text, at)
-  return accepting(table, l, step_of(table, l, branch.ahead, step.letter))
+positional fn run_letters_in(table: [u32], l: Layout) -> [u32] {
+  return table[sat(l.starts_at + l.runs)..l.accepts_at] else []
 }
-
-// Reads forward from [from] in the branch [number] as far as a match can still end, and returns where the longest one
-// does. With notes it stops where another run found nothing, and notes what it finds itself.
-positional fn run(table: [u32], l: Layout, number: u32, branch: Branch, text: [u8], from: u64, room: &[u64],
-    settled: u64?, notes: Notes) -> u64? {
-  var state = branch.body
-  var at = from
-  var end: u64? = none
-  var end_state: u32 = 0
-  while true bound greatest(u32) {
-    if accepting(table, l, state) and holds_ahead(table, l, branch, text, at, room, settled) {
-      end = at
-      end_state = state
-    }
-    if state == 0 or at >= length(text) { break }
-    let step = forward(table, l, text, at)
-    state = step_of(table, l, state, step.letter)
-    let next = sat(at + max(step.width, 1u32))
-    let crosses = is_noted_place(at, next)
-    at = next
-    if crosses and is_noted(room, notes, number, state, at) { break }
-  }
-  if let last = end {
-    // A run that went far behind its match leaves notes there.
-    if notes.states > 0 and sat(at - last) > stride {
-      var again = end_state
-      var place = last
-      while place < at bound greatest(u32) {
-        let step = forward(table, l, text, place)
-        again = step_of(table, l, again, step.letter)
-        let next = sat(place + max(step.width, 1u32))
-        if is_noted_place(place, next) { put_note(room, notes, number, again, next) }
-        place = next
-      }
-    }
-  }
-  return end
-}
-
-// ---- Matching by a table
+positional fn ascii_in(table: [u32]) -> [u32] { return table[table_ascii..table_records] else [] }
 
 /// Returns whether all of [text] is in the language of the pattern whose table [table] is, or `none` if that is no
 /// whole table of this format. It takes one step of the table for each letter, and no memory.
 export fn accepts(table: [u32], text: [u8]) -> bool? {
   let l = read_layout(table) else { return none }
-  var state = word(table, table_whole)
-  var at: u64 = 0
-  while at < length(text) and state != 0 bound greatest(u32) {
-    let step = forward(table, l, text, at)
-    state = step_of(table, l, state, step.letter)
-    at = sat(at + max(step.width, 1u32))
-  }
-  return accepting(table, l, state)
+  let starts = starts_in(table, l)
+  let of_run = run_letters_in(table, l)
+  let of_ascii = ascii_in(table)
+  let got = whole_match(word(table, table_whole), text,
+      (from) { forward(starts, of_run, of_ascii, text, from) },
+      (state, letter) { step_of(table, l, state, letter) },
+      (state) { accepting(table, l, state) })
+  return got
 }
 
-/// Returns how many words of room [next] takes for a text of [length] bytes, or `none` if [table] is no whole table of
+/// Returns how many words of room [next] takes for a text of so many [bytes], or `none` if [table] is no whole table of
 /// this format. See [room_of].
-export fn room_for(table: [u32], length: u64) -> u64? {
+export fn room_for(table: [u32], bytes: u64) -> u64? {
   let l = read_layout(table) else { return none }
-  return room_of(length, l.branches, l.states)
+  return room_of(bytes, l.branches, l.states)
 }
 
-/// Returns the longest match that begins at [at], or `absent` if none does, also where [at] is within a letter. [room]
-/// is needed only for a lookahead of more than one letter, and then what [room_for] says is enough. It writes into
-/// [room], so give it not that of a [Search] that is under way.
-export fn longest(table: [u32], text: [u8], at: u64, room: &[u64]) -> Outcome {
+/// Returns the longest match that begins at [from], by a table of [write], or `absent` if none does, also where [from]
+/// is within a letter. [room] is needed only for a lookahead of more than one letter, and then what [room_for] says is
+/// enough. It writes into [room], so give it not that of a [Search] that is under way. It is `failed` if [table] is no
+/// whole table of this format, or the room is too small.
+export fn longest(table: [u32], text: [u8], from: u64, room: &[u64]) -> Outcome {
   let l = read_layout(table) else { return .failed }
-  if at > length(text) or boundary(text, at) != at { return .absent }
-  let words = words_of_places(length(text))
-  var end: u64? = none
-  for b in 0..min(l.branches, most_branches) {
-    let branch = branch_at(table, b)
-    if branch.has_behind {
-      var state = branch.behind
-      var place: u64 = 0
-      while place < at and state != 0 bound greatest(u32) {
-        let step = forward(table, l, text, place)
-        state = step_of(table, l, state, step.letter)
-        place = sat(place + max(step.width, 1u32))
-      }
-      if not accepting(table, l, state) { continue }
-    }
-    var settled: u64? = none
-    if branch.has_ahead and not branch.ahead_local {
-      // Only a pass from the end of the text can tell where such a condition holds.
-      if sat(words * 2) > length(room) { return .failed }
-      var ahead = branch.ahead_back
-      var place = length(text)
-      while true bound greatest(u32) {
-        put_bit(room, words, place, accepting(table, l, ahead))
-        if place <= at { break }
-        let step = backward(table, l, text, place)
-        ahead = step_of(table, l, ahead, step.letter)
-        place = sat(place - max(step.width, 1u32))
-      }
-      settled = words
-    }
-    if let reached = run(table, l, b, branch, text, at, room, settled, Notes()) { end = max(end else reached, reached) }
-  }
-  let found = end else { return .absent }
-  return .found(Match(at = at, end = found))
-}
-
-// Makes the marks of a search from [Search.at] on.
-positional fn mark(table: [u32], l: Layout, s: &Search) -> bool {
-  s.at = boundary(s.text, s.at)
-  if not lay_out(&s, l.branches, l.states) { return false }
-  for b in 0..min(l.branches, most_branches) {
-    let branch = branch_at(table, b)
-    let starts = starts_of(&s, b)
-    if branch.has_behind { pass_behind(table, l, branch, s.text, s.room, starts) }
-    if not pass_back(table, l, branch, s.text, s.at, s.room, starts, ends_of(&s, b)) { return false }
-  }
-  s.marked = s.at
-  return true
+  let made = stack([Branch; most_branches])
+  let count = min(l.branches, most_branches)
+  for b in 0..count { made[b] = branch_at(table, b) }
+  let starts = starts_in(table, l)
+  let of_run = run_letters_in(table, l)
+  let of_ascii = ascii_in(table)
+  let got = longest_match(made[0..count], text, from, room,
+      (from) { forward(starts, of_run, of_ascii, text, from) },
+      (to) { backward(starts, of_run, of_ascii, text, to) },
+      (state, letter) { step_of(table, l, state, letter) },
+      (state) { accepting(table, l, state) })
+  return got
 }
 
 /// Returns the next match of [s], as `Patterns.next` does of a pattern: the one that begins first of those from
@@ -613,29 +797,18 @@ positional fn mark(table: [u32], l: Layout, s: &Search) -> bool {
 /// words than [room_for] says.
 export fn next(table: [u32], s: &Search) -> Outcome {
   let l = read_layout(table) else { return .failed }
-  if s.at > length(s.text) { return .absent }
-  // Without marks, or with marks that begin behind the place that is asked for.
-  if s.at < (s.marked else greatest(u64)) {
-    if not mark(table, l, &s) {
-      return .failed
-    }
-  }
-  let start = first_mark(&s, l.branches, s.at) else {
-    s.at = sat(length(s.text) + 1)
-    return .absent
-  }
-  var end: u64? = none
-  for b in 0..min(l.branches, most_branches) {
-    if not bit(s.room, starts_of(&s, b), start) { continue }
-    let branch = branch_at(table, b)
-    let settled: u64? = if branch.has_ahead then ends_of(&s, b) else none
-    if let reached = run(table, l, b, branch, s.text, start, s.room, settled, s.notes) {
-      end = max(end else reached, reached)
-    }
-  }
-  // Each mark is the start of a match.
-  let stop_at = end else { return .failed }
-  // Behind an empty match the next one begins further on.
-  s.at = if stop_at == start then sat(start + 1) else stop_at
-  return .found(Match(at = start, end = stop_at))
+  let made = stack([Branch; most_branches])
+  let count = min(l.branches, most_branches)
+  for b in 0..count { made[b] = branch_at(table, b) }
+  let starts = starts_in(table, l)
+  let of_run = run_letters_in(table, l)
+  let of_ascii = ascii_in(table)
+  let text = s.text
+  let got = next_match(made[0..count], &s, l.states,
+      (from) { forward(starts, of_run, of_ascii, text, from) },
+      (to) { backward(starts, of_run, of_ascii, text, to) },
+      (state, letter) { step_of(table, l, state, letter) },
+      (state, number) { taken(table, state, number) },
+      (state) { accepting(table, l, state) })
+  return got
 }
