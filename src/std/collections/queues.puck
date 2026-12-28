@@ -234,6 +234,58 @@ example {
   opt.pop() == Maybe(target = 7) and opt.pop() == none
 }
 
+// What has nothing to do and what is refused write no slot: a value that no operation puts there stays in a spare one.
+example {
+  let q = stack(Queue(Order, 4))
+  let stray = Order(unit = 99, weight = 3)
+  q.items[3] = stray
+  q.drop_first(0)
+  q.drop_first(greatest(u64))
+  q.pop() == none and q.remove(0) == none and q.count == 0 and q.items[3] == stray
+  q.push(Order(unit = 1)) and q.push(Order(unit = 2)) and q.push(Order(unit = 3))
+  q.drop_first(0)
+  q.count == 3 and q.items[3] == stray
+  // Two where one fits, then none.
+  not q.push_all(stack([Order; 2])) and q.count == 3 and q.items[3] == stray
+  q.push_all([]) and q.count == 3 and q.items[3] == stray
+  q.remove(-1) == none and q.remove(3) == none and q.count == 3 and q.items[3] == stray
+  // The newest leaves and none moves, then the oldest.
+  q.remove(2) == Order(unit = 3) and q.count == 2 and q.items[2] == Order() and q.items[3] == stray
+  q.remove(0) == Order(unit = 1) and q.count == 1
+  q.get(0) == Order(unit = 2) and q.items[1] == Order() and q.items[3] == stray
+  q.drop_first(greatest(u64))
+  q.count == 0 and q.items[0] == Order() and q.items[3] == stray
+}
+
+// A 24-byte element, removed, and appended from the queue's own slots.
+example {
+  let q = stack(Queue(Big, 4))
+  q.push(Big(a = 10)) and q.push(Big(a = 20)) and q.push(Big(a = 30))
+  q.remove(1) == Big(a = 20) and q.count == 2 and q.get(1) == Big(a = 30) and q.items[2] == Big()
+  q.push_all(q.used()) and q.count == 4
+  q.items[2] == Big(a = 10) and q.items[3] == Big(a = 30)
+  not q.push_all(q.used()[0..1]) and q.count == 4 and q.last() == Big(a = 30)
+  q.drop_first(3)
+  q.count == 1 and q.get(0) == Big(a = 30)
+  q.items[1] == Big() and q.items[2] == Big() and q.items[3] == Big()
+  // The source reaches into the destination, so the first element comes again and again.
+  q.push_all(q.items[0..3]) and q.count == 4 and all(for item in q.items { item == Big(a = 30) })
+}
+
+struct Aim { target: u32? = none shots: u32 = 3 }
+
+// One slot, with an element that holds an optional beside a member whose default is not zero.
+example {
+  let q = stack(Queue(Aim, 1))
+  q.push(Aim(target = 9, shots = 1)) and not q.push(Aim()) and q.count == 1
+  q.remove(1) == none and q.remove(0) == Aim(target = 9, shots = 1)
+  q.count == 0 and q.items[0] == Aim()
+  q.push_all(stack([Aim; 1])) and q.get(0) == Aim() and not q.push_all(q.used())
+  q.set(index = 0, item = Aim(target = 4)) and q.last() == Aim(target = 4)
+  q.drop_first(2)
+  q.count == 0 and q.items[0] == Aim()
+}
+
 // Queue capacity for the wide overlap test, exceeding 32-byte vector lanes.
 const wide: u32 = 40
 
