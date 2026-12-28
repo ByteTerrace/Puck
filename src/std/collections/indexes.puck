@@ -84,7 +84,14 @@ export fn is_empty(of: &Index) -> bool { return of.count == 0 }
 const home_bits: u64 = half_bits - 1
 
 fn home(hash: u64, slots: [u64]) -> u64 in 0..1 << home_bits {
-  return u32(hash >> (bits(u64) - home_bits)) >> (lzcnt(length(slots)) & home_bits)
+  return home_at(hash = hash, shift = home_shift(slots = slots))
+}
+
+// The two halves of [home], for a loop over one table to work out the shift once.
+fn home_shift(slots: [u64]) -> u64 in 0..=home_bits { return lzcnt(length(slots)) & home_bits }
+
+fn home_at(hash: u64, shift: u64 in 0..=home_bits) -> u64 in 0..1 << home_bits {
+  return u32(hash >> (bits(u64) - home_bits)) >> shift
 }
 
 fn number_of(word: u64) -> u32 { return wrap(word - 1) }
@@ -450,10 +457,27 @@ fn place_word(slots: &[u64], word: u64) -> bool {
   return false
 }
 
-// Puts every word of [of] into [memory]. It fails only for [memory] that was not zero.
+// Puts every word of [of] into [memory], whose length is a power of two. It fails only for [memory] that was not zero.
 fn rehash(of: &Index, memory: &[u64]) -> bool {
+  let mask: u64 = length(memory) - 1 else { return false }
+  let shift = home_shift(slots = memory)
   for word in of.slots {
-    if word != 0 and not place_word(slots = memory, word = word) { return false }
+    if word == 0 { continue }
+    let start = home_at(hash = word, shift = shift)
+    // In a table that has doubled most words find their home empty, so try it before setting up a search.
+    if memory[start & mask] == 0 {
+      memory[start & mask] = word
+      continue
+    }
+    var placed = false
+    for i in start + 1..start + length(memory) {
+      if memory[i & mask] == 0 {
+        memory[i & mask] = word
+        placed = true
+        break
+      }
+    }
+    if not placed { return false }
   }
   return true
 }
@@ -730,6 +754,17 @@ property(seed: u64) {
   index.move_into(dirty) and copy.move_into_zeroed(clean)
   dirty == clean and copy.count == 6
   not copy.move_into_zeroed(stack([u64; 4]))
+}
+
+// Insertion and rebuilding take an empty home slot. From a taken one they go on round the end.
+example {
+  let memory = stack([u64; 4])
+  let index = stack(Index(slots = memory))
+  for i in 0..3u32 { index.insert_new(hash = (_) { greatest(u64) }, number = i) }
+  memory[3] & low_half == 1 and memory[0] & low_half == 2 and memory[1] & low_half == 3 and memory[2] == 0
+  let wider = stack([u64; 8])
+  index.move_into(wider)
+  wider[7] & low_half == 2 and wider[0] & low_half == 3 and wider[1] & low_half == 1 and wider[2] == 0
 }
 
 // Slots that are not zero leave less room than [capacity] says. A key that finds no slot must fail the move.
