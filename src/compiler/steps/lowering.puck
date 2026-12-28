@@ -623,7 +623,7 @@ positional fn splits(w: &Weaving.Loom, at: u32, own: Core.Step, end: u32) depth 
   let answers: Pir.Answers = if own.asks == .given then .learnt else .mostly
   let row = w.l.put(Pir.Step(op = .branch, answers = answers), stack([cond]))
   Weaving.enters(&w, row, false, kept)
-  if Asked.has_none(&w, own) { Weaving.dead(&w) } else { runs(&w, sat(at + 1), end) }
+  runs(&w, sat(at + 1), end)
   Weaving.enters(&w, row, true, kept)
   w.threads = threads
   let to = stack(Lists.List(u32))

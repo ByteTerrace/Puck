@@ -181,13 +181,6 @@ export positional fn tested(w: &Weaving.Loom, at: u32, own: Core.Step) -> u32 {
   }
 }
 
-/// Whether no number passes the check [own], which the code just asked: a divisor that is always zero has an `else`
-/// like any other. Nothing gets behind it, and a division there has no divisor of which a step could say that it is not
-/// zero.
-export positional fn has_none(w: &Weaving.Loom, own: Core.Step) -> bool {
-  return own.asks == .nonzero and w.l.range_here(w.l.body.read(own, 0)).without(Edges.End()).is_empty()
-}
-
 // Whether both numbers fall on whole steps of the type of the check [own].
 positional fn whole_steps(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {
   let kind = l.plain(own.type).kind
