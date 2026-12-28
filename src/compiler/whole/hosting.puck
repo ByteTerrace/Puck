@@ -137,7 +137,16 @@ export positional fn clear(spot: Spot) { Bytes.fill(to = spot.at + spot.data, va
 export positional fn run(host: Host, spot: Spot, offset: u32, frame: &[u8], ended: &Ended) {
   ended.way = .returned
   ended.count = 0
+  ended.address = 0
   ended.is_first = true
+  ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended))
+}
+
+/// Does what [run] does for a call behind one of [run] of the same function, on the stack that is there.
+export positional fn run_again(host: Host, spot: Spot, offset: u32, frame: &[u8], ended: &Ended) {
+  ended.way = .returned
+  ended.count = 0
+  ended.address = 0
   ended.line = call(at = host.call, target = spot.at + u64(offset), frame = address(frame), ended = address(ended))
 }
 

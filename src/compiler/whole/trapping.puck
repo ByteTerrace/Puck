@@ -234,6 +234,7 @@ fn call(target: ptr, frame: ptr, ended: ptr) -> u32 {
       to.is_first = true
     } else {
       Faults.describe(w = &w, fault = &fault)
+      if fault.cause == .memory { to.address = u64(fault.address) }
     }
     to.count = wrap(u32(length(w.shortened())))
     return 0
