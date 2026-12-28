@@ -1258,13 +1258,13 @@ positional fn count_before(steps: [Core.Step], call: u32) -> u32? {
 }
 
 example {
-  let count = Core.Step(op = .check, asks = .calls, number = 3)
+  let asked = Core.Step(op = .check, asks = .calls, number = 3)
   let call = Core.Step(op = .call, number = 3)
   let other = Core.Step(op = .check, asks = .calls, number = 4)
   // `f(n, f(m))`: the count of the inner call is its own, and the outer call has the one behind that.
-  (count_before(stack([count, other, call, count, call]), 2) else 9) == 0
-  (count_before(stack([count, other, call, count, call]), 4) else 9) == 3
-  count_before(stack([count, call, call]), 2) == none
+  (count_before(stack([asked, other, call, asked, call]), 2) else 9) == 0
+  (count_before(stack([asked, other, call, asked, call]), 4) else 9) == 3
+  count_before(stack([asked, call, call]), 2) == none
 }
 
 // The name by which the blocks of the arm [nth] of the merged function [of] are told apart from those of the others.

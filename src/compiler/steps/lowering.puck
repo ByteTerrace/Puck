@@ -120,19 +120,19 @@ positional fn hands_counts(w: &Weaving.Loom, asks: bool, operands: &Lists.List(u
 // ---- The loop of a cycle
 
 /// Writes the function that stands for the one that [w.l] stands at, the one [Weaving.Looped.member] of a merged cycle,
-/// and that calls the merged function. It takes the counts from a function of its cycle that calls it, which [goes_on]
+/// and that calls the merged function. It takes the counts from a function of its cycle that calls it, which [is_inner]
 /// says, or [asks] for them as one that is handed over, or else begins them.
-export positional fn wraps(w: &Weaving.Loom, asks: bool, goes_on: bool) {
+export positional fn wraps(w: &Weaving.Loom, asks: bool, is_inner: bool) {
   Surveying.renews(&w)
   let counts = w.counts
-  if not asks and not goes_on { w.counts = Modules.Cycle() }
+  if not asks and not is_inner { w.counts = Modules.Cycle() }
   Invoking.takes_params(&w)
   w.counts = counts
   let has = w.l.c.params(w.l.region)
-  let hidden: u32 = if asks or goes_on then (u32(min(counts.depth, 1)) + min(counts.total, 1)) else 0
+  let hidden: u32 = if asks or is_inner then (u32(min(counts.depth, 1)) + min(counts.total, 1)) else 0
   let operands = stack(Lists.List(u32))
   Invoking.spreads(&w, has[0..sat(length(has) - hidden)], &operands)
-  if goes_on {
+  if is_inner {
     if counts.depth != 0 { w.l.c.room.push(&operands, w.deeper) }
     if counts.total != 0 { w.l.c.room.push(&operands, w.remains) }
   } else {
@@ -277,10 +277,10 @@ export positional fn closes_loop(w: &Weaving.Loom, most: u64) {
     step.traits = step.traits | .ends
   }
   goes_on(&w, closed, 0)
-  let out = Weaving.close(&w)
+  let last = Weaving.close(&w)
   let all = stack(Lists.List(u32))
-  if out.goals.count > 0 {
-    w.l.c.room.push_all(&all, Weaving.values_for(&w, out, 0))
+  if last.goals.count > 0 {
+    w.l.c.room.push_all(&all, Weaving.values_for(&w, last, 0))
   } else {
     for k in 0..w.looped.results.count {
       w.l.c.room.push(&all, w.l.zero((w.looped.results.get(k) else Weaving.Slot()).type))
