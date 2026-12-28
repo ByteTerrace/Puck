@@ -380,10 +380,7 @@ positional fn is_live(c: &Contents, row: u32) -> bool { return BitWords.contains
 
 // Notes whether the row [row] holds.
 positional fn lives(c: &Contents, row: u32, on: bool) {
-  let word = row / BitWords.word_bits
-  let all = c.live.get(word) else 0
-  let bit = BitWords.bit(row)
-  let _ = c.live.set(index = word, item = if on then all | bit else all & ~bit)
+  BitWords.set(of = c.live.used(), number = row, on = on) else { return }
 }
 
 /// The first row of [Contents.held] from [from] on that holds.
