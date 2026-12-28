@@ -180,8 +180,8 @@ fn shifts_for(rectangle: Rectangle) -> u32 in 1..=most_crossings {
 
 /// Returns how many words of memory [lay_out] takes for [rectangle].
 export fn memory_for(rectangle: Rectangle) -> u32 {
-  let words = words_for(rectangle)
-  return words + rectangle.directions * shifts_for(rectangle) * (words + 1)
+  let words = words_for(rectangle = rectangle)
+  return words + rectangle.directions * shifts_for(rectangle = rectangle) * (words + 1)
 }
 
 // Each shape takes just the memory that [memory_for] says, and its sets have [words_for] words.
@@ -193,14 +193,14 @@ property(by: Drawn) {
     joins_rows = by.joins_rows,
     joins_columns = by.joins_columns,
   )
-  let needed = memory_for(rectangle)
+  let needed = memory_for(rectangle = rectangle)
   let memory = stack([u64; tried_memory])
-  let exact = &memory[0..needed] else { return false }
-  let short = &memory[0..sat(needed - 1)] else { return false }
+  let exact = &memory[0..needed]
+  let short = &memory[0..sat(needed - 1)]
   let shape = stack(Shape)
   not shape.lay_out(rectangle = rectangle, memory = short)
   shape.lay_out(rectangle = rectangle, memory = exact)
-  length(shape.cells) == words_for(rectangle)
+  length(shape.cells) == words_for(rectangle = rectangle)
 }
 
 // The square that bounds a hexagonal board of [radius] steps.
@@ -210,10 +210,12 @@ fn around_hexagon(radius: u32 in 0..longest_side / 2) -> Rectangle {
 }
 
 /// Returns how many words of memory [lay_out_hexagon] takes for [radius].
-export fn hexagon_memory(radius: u32 in 0..longest_side / 2) -> u32 { return memory_for(around_hexagon(radius)) }
+export fn hexagon_memory(radius: u32 in 0..longest_side / 2) -> u32 {
+  return memory_for(rectangle = around_hexagon(radius = radius))
+}
 
 // A radius of 5 bounds 121 cells in two words, with six directions of three words each.
-example { hexagon_memory(5) == 20 and memory_for(board) == board_words + 4 * (board_words + 1) }
+example { hexagon_memory(radius = 5) == 20 and memory_for(rectangle = board) == board_words + 4 * (board_words + 1) }
 
 // Half-open interval of destination rows or columns from [first] up to [past].
 struct Span { first: u32 in 0..=longest_side past: u32 in 0..=longest_side }
@@ -232,7 +234,7 @@ export fn lay_out(of: &Shape, rectangle: Rectangle, memory: &[u64]) -> bool {
   let (joins_rows, joins_columns) = (rectangle.joins_rows, rectangle.joins_columns)
   let count = rows * columns
   let words = BitWords.words_for(count = count)
-  let each = shifts_for(rectangle)
+  let each = shifts_for(rectangle = rectangle)
   let cells = &memory[0..words] else { return false }
   let shifts = &memory[words..words + rectangle.directions * each * (words + 1)] else { return false }
   for i in 0..words { cells[i] = 0 }
@@ -287,7 +289,7 @@ fn leave_out_landings(of: &Shape) {
 /// the shape borrows [memory] and a short buffer returns `false` without changes.
 export fn lay_out_hexagon(of: &Shape, radius: u32 in 0..longest_side / 2, memory: &[u64]) -> bool {
   let side = 2 * radius + 1
-  if not of.lay_out(rectangle = around_hexagon(radius), memory = memory) { return false }
+  if not of.lay_out(rectangle = around_hexagon(radius = radius), memory = memory) { return false }
   let cells = of.cells
   for i in 0..length(cells) { cells[i] = 0 }
   for row in 0..side {
@@ -1246,8 +1248,8 @@ fn arrivals(rows: u64 in 1..=most_side, columns: u64 in 1..=most_side, right_by:
   let cells = rows * columns
   let start = word * at
   if start >= cells { return 0 }
-  let left = cells - start
-  var mask: u64 = if left >= word then greatest(u64) else greatest(u64) >> (word - left)
+  let remaining = cells - start
+  var mask: u64 = if remaining >= word then greatest(u64) else greatest(u64) >> (word - remaining)
   if right_by > 0 { mask = mask & ~column_bits(columns = columns, column = 0, at = at) }
   if right_by < 0 { mask = mask & ~column_bits(columns = columns, column = columns - 1, at = at) }
   return mask
@@ -1262,7 +1264,7 @@ fn arrivals_pair(rows: u64 in 1..=most_side, columns: u64 in 1..=most_side, righ
 
 /// Replaces the set with the cells of the board that are not in it.
 export fn complement_grid(of: &Grid(R, C)) where R in 1..=most_side, C in 1..=most_side {
-  for i in 0..BitWords.words_for(count = R * C) {
+  for i in 0..length(of.words) {
     of.words[i] = ~of.words[i] & arrivals(rows = R, columns = C, right_by = 0, at = i)
   }
 }
@@ -1373,7 +1375,7 @@ fn fill_board(to: &Grid(R, C)) where R in 1..=most_side, C in 1..=most_side {
 // Draw a set of the cells of the board into [to], which is empty.
 fn draw_grid(to: &Grid(R, C), seed: u64) where R in 1..=most_side, C in 1..=most_side {
   let whole = stack(Grid(R, C))
-  fill_board(to = whole)
+  fill_board(to = &whole)
   draw(to = to.words, from = whole.words, cells = u32(R * C), seed = seed)
 }
 
@@ -1382,7 +1384,7 @@ fn walk_around(of: Grid(R, C), wanted: &Grid(R, C), first: u32, past: u32 in 0..
     where R in 1..=most_side, C in 1..=most_side {
   let board_of = Rectangle(rows = u32(R), columns = u32(C), directions = most_directions)
   let whole = stack(Grid(R, C))
-  fill_board(to = whole)
+  fill_board(to = &whole)
   for cell in 0..u32(R * C) {
     if not is_set(of = of.words, cell = cell) { continue }
     for direction in first..past {
@@ -1394,11 +1396,11 @@ fn walk_around(of: Grid(R, C), wanted: &Grid(R, C), first: u32, past: u32 in 0..
 
 positional fn shift_holds(of: &Grid(R, C), seed: u64, direction: u32 in 0..=most_directions) -> bool
     where R in 1..=most_side, C in 1..=most_side {
-  draw_grid(to = of, seed = seed)
+  draw_grid(to = &of, seed = seed)
   let wanted = stack(Grid(R, C))
-  if direction < most_directions { walk_around(of = of, wanted = wanted, first = direction, past = direction + 1) }
+  if direction < most_directions { walk_around(of = of, wanted = &wanted, first = direction, past = direction + 1) }
   let moved_to = stack(Grid(R, C))
-  of.shift_grid(to = moved_to, direction = direction)
+  of.shift_grid(to = &moved_to, direction = direction)
   return moved_to.words == wanted.words
 }
 
@@ -1418,7 +1420,7 @@ export fn shift_grid(of: Grid(R, C), to: &Grid(R, C), direction: u32) where R in
   }
   let right_by = column_steps[direction]
   let distance = step_distance(direction = direction, columns = C)
-  for i in 0..BitWords.words_for(count = R * C) {
+  for i in 0..length(to.words) {
     let found = moved_word(cells = of.words, at = i, distance = distance)
     to.words[i] = to.words[i] | (found & arrivals(rows = R, columns = C, right_by = right_by, at = i))
   }
@@ -1426,47 +1428,47 @@ export fn shift_grid(of: Grid(R, C), to: &Grid(R, C), direction: u32) where R in
 
 // The sizes lie in one word, two words and more, with rows that do and do not divide 64 and one longer than a word.
 property(seed: u64, direction: u32 in 0..=most_directions) {
-  shift_holds(stack(Grid(8, 8)), seed, direction)
-  shift_holds(stack(Grid(6, 10)), seed, direction)
-  shift_holds(stack(Grid(1, 64)), seed, direction)
-  shift_holds(stack(Grid(64, 1)), seed, direction)
-  shift_holds(stack(Grid(10, 10)), seed, direction)
-  shift_holds(stack(Grid(19, 19)), seed, direction)
-  shift_holds(stack(Grid(3, 70)), seed, direction)
+  shift_holds(&stack(Grid(8, 8)), seed, direction)
+  shift_holds(&stack(Grid(6, 10)), seed, direction)
+  shift_holds(&stack(Grid(1, 64)), seed, direction)
+  shift_holds(&stack(Grid(64, 1)), seed, direction)
+  shift_holds(&stack(Grid(10, 10)), seed, direction)
+  shift_holds(&stack(Grid(19, 19)), seed, direction)
+  shift_holds(&stack(Grid(3, 70)), seed, direction)
 }
 
 workload eight(seed: u64, direction: u32 in 0..most_directions) {
   let of = stack(Grid(8, 8))
-  draw_grid(to = of, seed = seed)
-  shift_grid(of = of, to = stack(Grid(8, 8)), direction = direction)
+  draw_grid(to = &of, seed = seed)
+  shift_grid(of = of, to = &stack(Grid(8, 8)), direction = direction)
 }
 
 workload six_by_ten(seed: u64, direction: u32 in 0..most_directions) {
   let of = stack(Grid(6, 10))
-  draw_grid(to = of, seed = seed)
-  shift_grid(of = of, to = stack(Grid(6, 10)), direction = direction)
+  draw_grid(to = &of, seed = seed)
+  shift_grid(of = of, to = &stack(Grid(6, 10)), direction = direction)
 }
 
 workload ten(seed: u64, direction: u32 in 0..most_directions) {
   let of = stack(Grid(10, 10))
-  draw_grid(to = of, seed = seed)
-  shift_grid(of = of, to = stack(Grid(10, 10)), direction = direction)
+  draw_grid(to = &of, seed = seed)
+  shift_grid(of = of, to = &stack(Grid(10, 10)), direction = direction)
 }
 
 workload go(seed: u64, direction: u32 in 0..most_directions) {
   let of = stack(Grid(19, 19))
-  draw_grid(to = of, seed = seed)
-  shift_grid(of = of, to = stack(Grid(19, 19)), direction = direction)
+  draw_grid(to = &of, seed = seed)
+  shift_grid(of = of, to = &stack(Grid(19, 19)), direction = direction)
 }
 
 positional fn expand_holds(of: &Grid(R, C), seed: u64, directions: u32 in 0..=most_directions) -> bool
     where R in 1..=most_side, C in 1..=most_side {
-  draw_grid(to = of, seed = seed)
+  draw_grid(to = &of, seed = seed)
   let wanted = stack(Grid(R, C))
   wanted.union_with(of)
-  walk_around(of = of, wanted = wanted, first = 0, past = directions)
+  walk_around(of = of, wanted = &wanted, first = 0, past = directions)
   let grown = stack(Grid(R, C))
-  of.expand_grid(to = grown, directions = directions)
+  of.expand_grid(to = &grown, directions = directions)
   return grown.words == wanted.words
 }
 
@@ -1485,39 +1487,39 @@ export fn expand_grid(of: Grid(R, C), to: &Grid(R, C), directions: u32 in 0..=mo
     return
   }
   to.union_with(of)
-  for direction in 0..directions { of.shift_grid(to = to, direction = direction) }
+  for direction in 0..directions { of.shift_grid(to = &to, direction = direction) }
 }
 
 property(seed: u64, directions: u32 in 0..=most_directions) {
-  expand_holds(stack(Grid(8, 8)), seed, directions)
-  expand_holds(stack(Grid(6, 10)), seed, directions)
-  expand_holds(stack(Grid(10, 10)), seed, directions)
-  expand_holds(stack(Grid(19, 19)), seed, directions)
-  expand_holds(stack(Grid(3, 70)), seed, directions)
+  expand_holds(&stack(Grid(8, 8)), seed, directions)
+  expand_holds(&stack(Grid(6, 10)), seed, directions)
+  expand_holds(&stack(Grid(10, 10)), seed, directions)
+  expand_holds(&stack(Grid(19, 19)), seed, directions)
+  expand_holds(&stack(Grid(3, 70)), seed, directions)
 }
 
 workload eight(seed: u64) {
   let of = stack(Grid(8, 8))
-  draw_grid(to = of, seed = seed)
-  expand_grid(of = of, to = stack(Grid(8, 8)), directions = sides)
+  draw_grid(to = &of, seed = seed)
+  expand_grid(of = of, to = &stack(Grid(8, 8)), directions = sides)
 }
 
 workload six_by_ten(seed: u64) {
   let of = stack(Grid(6, 10))
-  draw_grid(to = of, seed = seed)
-  expand_grid(of = of, to = stack(Grid(6, 10)), directions = sides)
+  draw_grid(to = &of, seed = seed)
+  expand_grid(of = of, to = &stack(Grid(6, 10)), directions = sides)
 }
 
 workload ten(seed: u64) {
   let of = stack(Grid(10, 10))
-  draw_grid(to = of, seed = seed)
-  expand_grid(of = of, to = stack(Grid(10, 10)), directions = sides)
+  draw_grid(to = &of, seed = seed)
+  expand_grid(of = of, to = &stack(Grid(10, 10)), directions = sides)
 }
 
 workload go(seed: u64) {
   let of = stack(Grid(19, 19))
-  draw_grid(to = of, seed = seed)
-  expand_grid(of = of, to = stack(Grid(19, 19)), directions = sides)
+  draw_grid(to = &of, seed = seed)
+  expand_grid(of = of, to = &stack(Grid(19, 19)), directions = sides)
 }
 
 // ---- Rays
@@ -1573,10 +1575,12 @@ const most_stages = tzcnt(most_side)
 
 // One stage of [rays] in place, over [jump] bit places. A word takes from words below it on the way up and from words
 // above it on the way down, so this order reads each word before it changes.
-fn widen(reached: &[u64], open: &[u64], jump: i32 in -most_jump..=most_jump) where length(reached) == length(open) {
+fn widen(reached: &[u64], open: &[u64], jump: i32 in -most_jump..=most_jump) {
   let words = length(reached)
   for k in 0..words {
     let i = if jump > 0 then words - 1 - k else k
+    // [rays] over words makes both as long as a set of the board.
+    if i >= length(open) { continue }
     reached[i] = reached[i] | (open[i] & moved_word(cells = reached, at = i, distance = jump))
     open[i] = open[i] & moved_word(cells = open, at = i, distance = jump)
   }
@@ -1585,8 +1589,8 @@ fn widen(reached: &[u64], open: &[u64], jump: i32 in -most_jump..=most_jump) whe
 // Draw sources into [of] and blockers into [taken], both empty. A quarter of the seeds have no blockers, so that rays
 // run to the edge.
 fn draw_pair(of: &Grid(R, C), taken: &Grid(R, C), seed: u64) where R in 1..=most_side, C in 1..=most_side {
-  draw_grid(to = of, seed = seed)
-  if seed % 4 != 0 { draw_grid(to = taken, seed = SplitMix64.at(seed = seed, index = 4u64)) }
+  draw_grid(to = &of, seed = seed)
+  if seed % 4 != 0 { draw_grid(to = &taken, seed = SplitMix64.at(seed = seed, index = 4u64)) }
 }
 
 // Add to [wanted] the rays from [of] in the directions from [first] up to [past], by coordinates.
@@ -1594,7 +1598,7 @@ fn walk_rays(of: Grid(R, C), taken: Grid(R, C), wanted: &Grid(R, C), first: u32,
     where R in 1..=most_side, C in 1..=most_side {
   let board_of = Rectangle(rows = u32(R), columns = u32(C), directions = most_directions)
   let whole = stack(Grid(R, C))
-  fill_board(to = whole)
+  fill_board(to = &whole)
   for start in 0..u32(R * C) {
     if not is_set(of = of.words, cell = start) { continue }
     for direction in first..past {
@@ -1611,20 +1615,20 @@ fn walk_rays(of: Grid(R, C), taken: Grid(R, C), wanted: &Grid(R, C), first: u32,
 positional fn trace_holds(of: &Grid(R, C), seed: u64, direction: u32 in 0..=most_directions) -> bool
     where R in 1..=most_side, C in 1..=most_side {
   let taken = stack(Grid(R, C))
-  draw_pair(of = of, taken = taken, seed = seed)
+  draw_pair(of = &of, taken = &taken, seed = seed)
   let wanted = stack(Grid(R, C))
   if direction < most_directions {
-    walk_rays(of = of, taken = taken, wanted = wanted, first = direction, past = direction + 1)
+    walk_rays(of = of, taken = taken, wanted = &wanted, first = direction, past = direction + 1)
   }
   let traced = stack(Grid(R, C))
-  of.trace_grid(taken = taken, to = traced, direction = direction)
+  of.trace_grid(taken = taken, to = &traced, direction = direction)
   return traced.words == wanted.words
 }
 
 // Set roughly half the cells of a board, for the workloads.
 fn half_board(to: &Grid(R, C), seed: u64) where R in 1..=most_side, C in 1..=most_side {
   fill_half(to = to.words, seed = seed)
-  for i in 0..BitWords.words_for(count = R * C) {
+  for i in 0..length(to.words) {
     to.words[i] = to.words[i] & arrivals(rows = R, columns = C, right_by = 0, at = i)
   }
 }
@@ -1656,71 +1660,71 @@ export fn trace_grid(of: Grid(R, C), taken: Grid(R, C), to: &Grid(R, C), directi
   }
   let reached = stack([u64; BitWords.words_for(count = R * C)])
   let open = stack([u64; BitWords.words_for(count = R * C)])
-  for i in 0..BitWords.words_for(count = R * C) {
-    reached[i] = of.words[i]
-    open[i] = ~taken.words[i] & arrivals(rows = R, columns = C, right_by = right_by, at = i)
+  for i in 0..length(reached) { reached[i] = word_at(cells = of.words, at = i) }
+  for i in 0..length(open) {
+    open[i] = ~word_at(cells = taken.words, at = i) & arrivals(rows = R, columns = C, right_by = right_by, at = i)
   }
   for stage in 0..most_stages {
     let steps = 1u64 << stage
     if run <= steps { break }
     widen(reached = reached, open = open, jump = distance * i32(steps))
   }
-  for i in 0..BitWords.words_for(count = R * C) {
+  for i in 0..length(to.words) {
     let found = moved_word(cells = reached, at = i, distance = distance)
     to.words[i] = to.words[i] | (found & arrivals(rows = R, columns = C, right_by = right_by, at = i))
   }
 }
 
 property(seed: u64, direction: u32 in 0..=most_directions) {
-  trace_holds(stack(Grid(8, 8)), seed, direction)
-  trace_holds(stack(Grid(6, 10)), seed, direction)
-  trace_holds(stack(Grid(1, 64)), seed, direction)
-  trace_holds(stack(Grid(64, 1)), seed, direction)
-  trace_holds(stack(Grid(1, 128)), seed, direction)
-  trace_holds(stack(Grid(10, 10)), seed, direction)
-  trace_holds(stack(Grid(19, 19)), seed, direction)
-  trace_holds(stack(Grid(3, 70)), seed, direction)
+  trace_holds(&stack(Grid(8, 8)), seed, direction)
+  trace_holds(&stack(Grid(6, 10)), seed, direction)
+  trace_holds(&stack(Grid(1, 64)), seed, direction)
+  trace_holds(&stack(Grid(64, 1)), seed, direction)
+  trace_holds(&stack(Grid(1, 128)), seed, direction)
+  trace_holds(&stack(Grid(10, 10)), seed, direction)
+  trace_holds(&stack(Grid(19, 19)), seed, direction)
+  trace_holds(&stack(Grid(3, 70)), seed, direction)
 }
 
 workload eight(seed: u64, direction: u32 in 0..most_directions) {
   let of = stack(Grid(8, 8))
   let taken = stack(Grid(8, 8))
-  half_board(to = of, seed = seed)
-  half_board(to = taken, seed = ~seed)
-  trace_grid(of = of, taken = taken, to = stack(Grid(8, 8)), direction = direction)
+  half_board(to = &of, seed = seed)
+  half_board(to = &taken, seed = ~seed)
+  trace_grid(of = of, taken = taken, to = &stack(Grid(8, 8)), direction = direction)
 }
 
 workload six_by_ten(seed: u64, direction: u32 in 0..most_directions) {
   let of = stack(Grid(6, 10))
   let taken = stack(Grid(6, 10))
-  half_board(to = of, seed = seed)
-  half_board(to = taken, seed = ~seed)
-  trace_grid(of = of, taken = taken, to = stack(Grid(6, 10)), direction = direction)
+  half_board(to = &of, seed = seed)
+  half_board(to = &taken, seed = ~seed)
+  trace_grid(of = of, taken = taken, to = &stack(Grid(6, 10)), direction = direction)
 }
 
 workload ten(seed: u64, direction: u32 in 0..most_directions) {
   let of = stack(Grid(10, 10))
   let taken = stack(Grid(10, 10))
-  half_board(to = of, seed = seed)
-  half_board(to = taken, seed = ~seed)
-  trace_grid(of = of, taken = taken, to = stack(Grid(10, 10)), direction = direction)
+  half_board(to = &of, seed = seed)
+  half_board(to = &taken, seed = ~seed)
+  trace_grid(of = of, taken = taken, to = &stack(Grid(10, 10)), direction = direction)
 }
 
 workload go(seed: u64, direction: u32 in 0..most_directions) {
   let of = stack(Grid(19, 19))
   let taken = stack(Grid(19, 19))
-  half_board(to = of, seed = seed)
-  half_board(to = taken, seed = ~seed)
-  trace_grid(of = of, taken = taken, to = stack(Grid(19, 19)), direction = direction)
+  half_board(to = &of, seed = seed)
+  half_board(to = &taken, seed = ~seed)
+  trace_grid(of = of, taken = taken, to = &stack(Grid(19, 19)), direction = direction)
 }
 
 positional fn straight_holds(of: &Grid(R, C), seed: u64) -> bool where R in 1..=most_side, C in 1..=most_side {
   let taken = stack(Grid(R, C))
-  draw_pair(of = of, taken = taken, seed = seed)
+  draw_pair(of = &of, taken = &taken, seed = seed)
   let wanted = stack(Grid(R, C))
-  walk_rays(of = of, taken = taken, wanted = wanted, first = 0, past = sides)
+  walk_rays(of = of, taken = taken, wanted = &wanted, first = 0, past = sides)
   let seen = stack(Grid(R, C))
-  of.reach_straight(taken = taken, to = seen)
+  of.reach_straight(taken = taken, to = &seen)
   return seen.words == wanted.words
 }
 
@@ -1733,55 +1737,55 @@ export fn reach_straight(of: Grid(R, C), taken: Grid(R, C), to: &Grid(R, C))
     add_number(to = to.words, cells = reach_straight_from_all_8x8(cells = sources, taken = blockers))
     return
   }
-  for direction in 0..sides { of.trace_grid(taken = taken, to = to, direction = direction) }
+  for direction in 0..sides { of.trace_grid(taken = taken, to = &to, direction = direction) }
 }
 
 property(seed: u64) {
-  straight_holds(stack(Grid(8, 8)), seed)
-  straight_holds(stack(Grid(6, 10)), seed)
-  straight_holds(stack(Grid(10, 10)), seed)
-  straight_holds(stack(Grid(19, 19)), seed)
+  straight_holds(&stack(Grid(8, 8)), seed)
+  straight_holds(&stack(Grid(6, 10)), seed)
+  straight_holds(&stack(Grid(10, 10)), seed)
+  straight_holds(&stack(Grid(19, 19)), seed)
 }
 
 workload eight(seed: u64) {
   let of = stack(Grid(8, 8))
   let taken = stack(Grid(8, 8))
-  half_board(to = of, seed = seed)
-  half_board(to = taken, seed = ~seed)
-  reach_straight(of = of, taken = taken, to = stack(Grid(8, 8)))
+  half_board(to = &of, seed = seed)
+  half_board(to = &taken, seed = ~seed)
+  reach_straight(of = of, taken = taken, to = &stack(Grid(8, 8)))
 }
 
 workload six_by_ten(seed: u64) {
   let of = stack(Grid(6, 10))
   let taken = stack(Grid(6, 10))
-  half_board(to = of, seed = seed)
-  half_board(to = taken, seed = ~seed)
-  reach_straight(of = of, taken = taken, to = stack(Grid(6, 10)))
+  half_board(to = &of, seed = seed)
+  half_board(to = &taken, seed = ~seed)
+  reach_straight(of = of, taken = taken, to = &stack(Grid(6, 10)))
 }
 
 workload ten(seed: u64) {
   let of = stack(Grid(10, 10))
   let taken = stack(Grid(10, 10))
-  half_board(to = of, seed = seed)
-  half_board(to = taken, seed = ~seed)
-  reach_straight(of = of, taken = taken, to = stack(Grid(10, 10)))
+  half_board(to = &of, seed = seed)
+  half_board(to = &taken, seed = ~seed)
+  reach_straight(of = of, taken = taken, to = &stack(Grid(10, 10)))
 }
 
 workload go(seed: u64) {
   let of = stack(Grid(19, 19))
   let taken = stack(Grid(19, 19))
-  half_board(to = of, seed = seed)
-  half_board(to = taken, seed = ~seed)
-  reach_straight(of = of, taken = taken, to = stack(Grid(19, 19)))
+  half_board(to = &of, seed = seed)
+  half_board(to = &taken, seed = ~seed)
+  reach_straight(of = of, taken = taken, to = &stack(Grid(19, 19)))
 }
 
 positional fn diagonal_holds(of: &Grid(R, C), seed: u64) -> bool where R in 1..=most_side, C in 1..=most_side {
   let taken = stack(Grid(R, C))
-  draw_pair(of = of, taken = taken, seed = seed)
+  draw_pair(of = &of, taken = &taken, seed = seed)
   let wanted = stack(Grid(R, C))
-  walk_rays(of = of, taken = taken, wanted = wanted, first = sides, past = most_directions)
+  walk_rays(of = of, taken = taken, wanted = &wanted, first = sides, past = most_directions)
   let seen = stack(Grid(R, C))
-  of.reach_diagonal(taken = taken, to = seen)
+  of.reach_diagonal(taken = taken, to = &seen)
   return seen.words == wanted.words
 }
 
@@ -1794,46 +1798,46 @@ export fn reach_diagonal(of: Grid(R, C), taken: Grid(R, C), to: &Grid(R, C))
     add_number(to = to.words, cells = reach_diagonal_from_all_8x8(cells = sources, taken = blockers))
     return
   }
-  for direction in sides..most_directions { of.trace_grid(taken = taken, to = to, direction = direction) }
+  for direction in sides..most_directions { of.trace_grid(taken = taken, to = &to, direction = direction) }
 }
 
 property(seed: u64) {
-  diagonal_holds(stack(Grid(8, 8)), seed)
-  diagonal_holds(stack(Grid(6, 10)), seed)
-  diagonal_holds(stack(Grid(10, 10)), seed)
-  diagonal_holds(stack(Grid(19, 19)), seed)
+  diagonal_holds(&stack(Grid(8, 8)), seed)
+  diagonal_holds(&stack(Grid(6, 10)), seed)
+  diagonal_holds(&stack(Grid(10, 10)), seed)
+  diagonal_holds(&stack(Grid(19, 19)), seed)
 }
 
 workload eight(seed: u64) {
   let of = stack(Grid(8, 8))
   let taken = stack(Grid(8, 8))
-  half_board(to = of, seed = seed)
-  half_board(to = taken, seed = ~seed)
-  reach_diagonal(of = of, taken = taken, to = stack(Grid(8, 8)))
+  half_board(to = &of, seed = seed)
+  half_board(to = &taken, seed = ~seed)
+  reach_diagonal(of = of, taken = taken, to = &stack(Grid(8, 8)))
 }
 
 workload six_by_ten(seed: u64) {
   let of = stack(Grid(6, 10))
   let taken = stack(Grid(6, 10))
-  half_board(to = of, seed = seed)
-  half_board(to = taken, seed = ~seed)
-  reach_diagonal(of = of, taken = taken, to = stack(Grid(6, 10)))
+  half_board(to = &of, seed = seed)
+  half_board(to = &taken, seed = ~seed)
+  reach_diagonal(of = of, taken = taken, to = &stack(Grid(6, 10)))
 }
 
 workload ten(seed: u64) {
   let of = stack(Grid(10, 10))
   let taken = stack(Grid(10, 10))
-  half_board(to = of, seed = seed)
-  half_board(to = taken, seed = ~seed)
-  reach_diagonal(of = of, taken = taken, to = stack(Grid(10, 10)))
+  half_board(to = &of, seed = seed)
+  half_board(to = &taken, seed = ~seed)
+  reach_diagonal(of = of, taken = taken, to = &stack(Grid(10, 10)))
 }
 
 workload go(seed: u64) {
   let of = stack(Grid(19, 19))
   let taken = stack(Grid(19, 19))
-  half_board(to = of, seed = seed)
-  half_board(to = taken, seed = ~seed)
-  reach_diagonal(of = of, taken = taken, to = stack(Grid(19, 19)))
+  half_board(to = &of, seed = seed)
+  half_board(to = &taken, seed = ~seed)
+  reach_diagonal(of = of, taken = taken, to = &stack(Grid(19, 19)))
 }
 
 // ---- Flood
@@ -1859,12 +1863,12 @@ fn flooded_number(
 
 positional fn flood_holds(of: &Grid(R, C), seed: u64, directions: u32 in 0..=most_directions) -> bool
     where R in 1..=most_side, C in 1..=most_side {
-  draw_grid(to = of, seed = seed)
+  draw_grid(to = &of, seed = seed)
   let through = stack(Grid(R, C))
-  draw_grid(to = through, seed = SplitMix64.at(seed = seed, index = 5u64))
+  draw_grid(to = &through, seed = SplitMix64.at(seed = seed, index = 5u64))
   let board_of = Rectangle(rows = u32(R), columns = u32(C), directions = most_directions)
   let whole = stack(Grid(R, C))
-  fill_board(to = whole)
+  fill_board(to = &whole)
   let wanted = stack(Grid(R, C))
   let waiting = stack([u32; tried_rows * tried_columns + 1])
   for start in 0..u32(R * C) {
@@ -1912,13 +1916,13 @@ export fn flood_grid(cells: &Grid(R, C), through: Grid(R, C), directions: u32 in
     for direction in 0..directions {
       let right_by = column_steps[direction]
       let distance = step_distance(direction = direction, columns = C)
-      let words = BitWords.words_for(count = R * C)
-      for k in 0..BitWords.words_for(count = R * C) {
+      let words = length(cells.words)
+      for k in 0..words {
         // Visit words in the direction of travel, so that what a pass adds goes on in the same pass.
         let i = if distance > 0 then k else words - 1 - k
         let found = moved_word(cells = cells.words, at = i, distance = distance)
         let here = arrivals(rows = R, columns = C, right_by = right_by, at = i)
-        let more = found & here & through.words[i] & ~cells.words[i]
+        let more = found & here & word_at(cells = through.words, at = i) & ~cells.words[i]
         cells.words[i] = cells.words[i] | more
         added = added | more
       }
@@ -1928,11 +1932,11 @@ export fn flood_grid(cells: &Grid(R, C), through: Grid(R, C), directions: u32 in
 }
 
 property(seed: u64, directions: u32 in 0..=most_directions) {
-  flood_holds(stack(Grid(8, 8)), seed, directions)
-  flood_holds(stack(Grid(6, 10)), seed, directions)
-  flood_holds(stack(Grid(10, 10)), seed, directions)
-  flood_holds(stack(Grid(19, 19)), seed, directions)
-  flood_holds(stack(Grid(3, 70)), seed, directions)
+  flood_holds(&stack(Grid(8, 8)), seed, directions)
+  flood_holds(&stack(Grid(6, 10)), seed, directions)
+  flood_holds(&stack(Grid(10, 10)), seed, directions)
+  flood_holds(&stack(Grid(19, 19)), seed, directions)
+  flood_holds(&stack(Grid(3, 70)), seed, directions)
 }
 
 // Every cell of an open board is reached from the last one, against the order of the words.
@@ -1949,32 +1953,32 @@ workload eight(seed: u64, row: u32 in 0..8, column: u32 in 0..8) {
   let cells = stack(Grid(8, 8))
   cells.add(row = row, column = column)
   let through = stack(Grid(8, 8))
-  half_board(to = through, seed = seed)
-  flood_grid(cells = cells, through = through, directions = sides)
+  half_board(to = &through, seed = seed)
+  flood_grid(cells = &cells, through = through, directions = sides)
 }
 
 workload six_by_ten(seed: u64, row: u32 in 0..6, column: u32 in 0..10) {
   let cells = stack(Grid(6, 10))
   cells.add(row = row, column = column)
   let through = stack(Grid(6, 10))
-  half_board(to = through, seed = seed)
-  flood_grid(cells = cells, through = through, directions = sides)
+  half_board(to = &through, seed = seed)
+  flood_grid(cells = &cells, through = through, directions = sides)
 }
 
 workload ten(seed: u64, row: u32 in 0..10, column: u32 in 0..10) {
   let cells = stack(Grid(10, 10))
   cells.add(row = row, column = column)
   let through = stack(Grid(10, 10))
-  half_board(to = through, seed = seed)
-  flood_grid(cells = cells, through = through, directions = sides)
+  half_board(to = &through, seed = seed)
+  flood_grid(cells = &cells, through = through, directions = sides)
 }
 
 workload go(seed: u64, row: u32 in 0..19, column: u32 in 0..19) {
   let cells = stack(Grid(19, 19))
   cells.add(row = row, column = column)
   let through = stack(Grid(19, 19))
-  half_board(to = through, seed = seed)
-  flood_grid(cells = cells, through = through, directions = sides)
+  half_board(to = &through, seed = seed)
+  flood_grid(cells = &cells, through = through, directions = sides)
 }
 
 // ---- The 8 by 8 grid in one `u64`
