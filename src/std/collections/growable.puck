@@ -39,6 +39,7 @@
 /// the compiler. A memory source cannot be part of state and worlds cannot import this module.
 module Growable
 import Arenas
+import Bits
 import Indexes
 import Lists
 import Maps
@@ -461,24 +462,99 @@ export fn reserve_numbers(of: &Indexes.Index, least: u64 in 0..=Indexes.most, fr
   if least <= of.capacity() { return true }
   if length(before) == 0 and of.seed == 0 { of.seed = from.secret }
   let slots = max(Indexes.slots_for(count = least), first_slots) else { return false }
-  // The old slots stay as they are where the source keeps them. Long ones that grow where they lie leave no block behind.
-  if from.keeps and (from.stays_from == 0 or size(before) < from.stays_from) {
+  // A table without slots has nothing to copy, and old slots stay as they are where the source keeps them. Long ones
+  // that grow where they lie leave no block behind.
+  if length(before) == 0 or (from.keeps and (from.stays_from == 0 or size(before) < from.stays_from)) {
     let block = room([u64; slots], &from) else { return false }
-    return of.move_into_zeroed(block)
+    if of.move_into_zeroed(block) { return true }
+    free_room(block = block, from = &from)
+    return false
   }
   // Resizing can free the old slots before rehashing. Copy them first. Explicitly freeing the original would end
   // every view for the checker even with a source that retains storage.
-  var copied: &[u64] = []
-  if length(before) != 0 { copied = room([u64; length(before)], &from) else { return false } }
+  let copied = room([u64; length(before)], &from) else { return false }
   Views.copy_items(to = &copied, from = before)
-  let more = room([u64; max(slots, length(before))], &from, before) else {
+  // A table needs a power of two of slots, which a length that a caller cut need not be. The new count is never below
+  // the old one, or the checker would take the old view for ended also where the request fails.
+  let wanted = max(slots, length(before), Bits.ceil_power_of_two(x = length(before)))
+  let more = room([u64; wanted], &from, before) else {
     free_room(block = copied, from = &from)
     return false
   }
   of.slots = copied
-  if not of.move_into(more) { return false }
+  if not of.move_into(more) {
+    // The keys are in the copy, which stays the table.
+    free_room(block = more, from = &from)
+    return false
+  }
   free_room(block = copied, from = &from)
   return true
+}
+
+// A source that does not keep: an empty table takes its slots at once, a table with numbers is rebuilt beside a copy
+// of its old slots, and one whose length is no power of two gets the next power.
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 1024]))
+  let source = stack(arena.source)
+  source.keeps = false
+  let index = stack(Indexes.Index)
+  reserve_numbers(of = &index, least = 1, from = &source)
+  length(index.slots) == 16 and arena.in_use() == 128
+  for i in 0..12u32 { index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
+  reserve_numbers(of = &index, least = 13, from = &source)
+  // The old block, the copy of it and the new one, none of which lies at the end of the arena when it is given back.
+  length(index.slots) == 32 and index.count == 12 and arena.in_use() == 512
+  for i in 0..12u32 { index.find(hash = (seed) { hash(i, seed) }, same = (n) { n == i }) == i }
+
+  let odd = stack(Arenas.Arena)
+  odd.over(stack([u8; 1024]))
+  let other = stack(odd.source)
+  other.keeps = false
+  let cut = stack(Indexes.Index)
+  cut.slots = room([u64; 17], &other) else { return false }
+  reserve_numbers(of = &cut, least = 1, from = &other)
+  length(cut.slots) == 32 and cut.capacity() == 24
+}
+
+// Where the copy or the new slots are not to be had, the numbers stay where they were, and what was taken for them is
+// given back.
+example {
+  for way in 0..2u32 {
+    let arena = stack(Arenas.Arena)
+    // Room for the first slots alone, or for them and the copy.
+    arena.over(stack([u8; 400])[0..if way == 0 then 200 else 400])
+    let source = stack(arena.source)
+    source.keeps = false
+    let index = stack(Indexes.Index)
+    reserve_numbers(of = &index, least = 1, from = &source)
+    for i in 0..12u32 { index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
+    not reserve_numbers(of = &index, least = 13, from = &source)
+    length(index.slots) == 16 and index.count == 12 and arena.in_use() == 128
+    for i in 0..12u32 { index.find(hash = (seed) { hash(i, seed) }, same = (n) { n == i }) == i }
+  }
+}
+
+// New slots that cannot take the numbers are given back. A count that was written by hand, more than the new slots
+// hold, stands for such a table.
+example {
+  for way in 0..2u32 {
+    let is_kept = way == 0
+    let arena = stack(Arenas.Arena)
+    arena.over(stack([u8; 1024]))
+    let source = stack(arena.source)
+    source.keeps = is_kept
+    let index = stack(Indexes.Index)
+    reserve_numbers(of = &index, least = 1, from = &source)
+    for i in 0..12u32 { index.insert_new(hash = (seed) { hash(i, seed) }, number = i) }
+    index.count = 100
+    not reserve_numbers(of = &index, least = 13, from = &source)
+    // Without keeping, the table is now the copy of the old slots, behind the block that the arena still holds.
+    arena.in_use() == (if is_kept then 128 else 256)
+    index.count = 12
+    length(index.slots) == 16
+    for i in 0..12u32 { index.find(hash = (seed) { hash(i, seed) }, same = (n) { n == i }) == i }
+  }
 }
 
 /// Releases the index slots to [from], preserving the seed and resetting capacity and count to zero.
