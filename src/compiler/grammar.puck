@@ -2254,6 +2254,26 @@ positional fn fields(p: &Parser, from: Mark) {
   p.close(from, if is_state then .State else .Struct)
 }
 
+// A payload has a type and no name, unlike a parameter. Takes the name and the colon that stand in front of the type,
+// with an edit that drops them.
+positional fn payload_name(p: &Parser) {
+  let variant = p.text(wrap(p.at - 2))
+  let written = p.text(p.at)
+  let start = p.start
+  let type_at = p.token(wrap(p.at + 2)).start
+  p.tell(
+    .S001,
+    start,
+    p.token(wrap(p.at + 1)).end,
+    "A payload has a type and no name, found `{}`\nhelp: A `match` names what it holds, as in `{a}({b})`.",
+    variant,
+    written,
+  )
+  p.book.more(start, type_at, "\nfix: ")
+  p.take()
+  p.take()
+}
+
 positional fn enumeration(p: &Parser, from: Mark) {
   let is_set = p.word == "flags"
   p.take()
@@ -2272,6 +2292,7 @@ positional fn enumeration(p: &Parser, from: Mark) {
     let retired = p.next == .Name and p.accept_word("retired")
     p.name("the value", "value")
     if not retired and p.accept(.OpenParen) {
+      if p.kind == .Name and p.next == .Colon { p.payload_name() }
       p.type_of(false)
       if p.accept(.Assign) { p.expression() }
       p.need(.CloseParen)
