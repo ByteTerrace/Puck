@@ -61,6 +61,11 @@ On d618e3485b (round1) `most` 24 made 16.5% more instructions than 6 and no tick
    `worlds/cores.py`: wilds, 36,000 ticks, old 88.9 us, new 465.3, 5.23 times; pinned 131.6, 475.8, 3.62 times. ambertide,
    18,000 ticks, old 197.5, new 536.6, 2.72 times; pinned 265.9, 545.2, 2.05 times. The old one woke three helpers for each
    long loop of wilds and 1.5 for each of ambertide; the new one starts three and wakes none.
+   Landing 77 (2436cbaf), with the lanes, 2026-12-27: `worlds/rows-ccbc769728.json` has old, 71, 76 and 77 in turn, ten runs of
+   each, by the present `worlds/worlds.py`. Geometric means to the old one for 71, 76 and 77: an instant 1.31, 1.30, 1.23, own
+   tick 1.44, 1.44, 1.36, user cycles 1.26, 1.26, 1.18, instructions 1.32, 1.32, 1.24. The lanes, 76 to 77: wilds 0.62 of the
+   time, ambertide 0.65. All end states agree. `worlds/cores-ccbc769728.json`, on all cores: wilds 3.17 times the old one,
+   ambertide 1.96; pinned 2.25 and 1.49.
    Puck beside C# (JIT), 2026-12-27, programs of cecb1a389e: the table is in tests/rivals/README.md on `rivals-deck`, the six
    outputs, the two of `--quick` and the clock of each run are in `rivals/`, by `rivals/rivals.py`. No C++ and no Native AOT:
    the Deck has neither clang nor gcc. The worktree is .worktrees/rivals-deck. `puck-*` was linked without the passes, and
