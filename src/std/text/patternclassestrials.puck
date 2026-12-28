@@ -26,16 +26,14 @@ fn number_of(text: [u8]) -> u32? {
   return value
 }
 
-// The number of a category by its short name, in the order of [PatternClasses.category_of].
-fn category_named(name: [u8]) -> u32? {
-  let names: [u8] = "CnLuLlLtLmLoMnMeMcNdNlNoZsZlZpCcCfCoCsPdPsPePcPoSmScSkSoPiPf"
-  for i: u32 in 0..PatternClasses.categories {
-    let at = u64(i) * 2
-    let own = names[at..at + 2] else { return none }
-    if own == name { return i }
-  }
-  return none
-}
+// The short names of the categories, in the order of [PatternClasses.category_of].
+const category_names: [[u8]] = [
+  "Cn", "Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Me", "Mc", "Nd", "Nl", "No", "Zs", "Zl", "Zp", "Cc", "Cf", "Co", "Cs",
+  "Pd", "Ps", "Pe", "Pc", "Po", "Sm", "Sc", "Sk", "So", "Pi", "Pf",
+]
+
+// The number of the category of the short name [name].
+fn category_named(name: [u8]) -> u32? { return first_position(for own in category_names where own == name) }
 
 // How many code points from [from] up to and with [to] the table does not give the category [want], in [wrong], and
 // how many there are in all.
@@ -61,7 +59,7 @@ example {
   var is_read = true
   while rest != "" bound greatest(u32) {
     let line = Texts.nth_part(rest, '\n', 0)
-    rest = rest[min(length(line) + 1, length(rest))..] else ""
+    rest = rest[min(length(line) + 1, length(rest))..]
     let code = number_of(Texts.nth_part(line, ';', 0)) else {
       is_read = false
       break
@@ -99,7 +97,7 @@ example {
   var lines: u32 = 0
   while rest != "" bound greatest(u32) {
     let line = Texts.nth_part(rest, '\n', 0)
-    rest = rest[min(length(line) + 1, length(rest))..] else ""
+    rest = rest[min(length(line) + 1, length(rest))..]
     let own = content(line)
     if Texts.trimmed(Texts.nth_part(own, ';', 1)) != "Alphabetic" { continue }
     let codes = Texts.trimmed(Texts.nth_part(own, ';', 0))
@@ -137,7 +135,7 @@ example {
   var rest = unicode_data
   while rest != "" bound greatest(u32) {
     let line = Texts.nth_part(rest, '\n', 0)
-    rest = rest[min(length(line) + 1, length(rest))..] else ""
+    rest = rest[min(length(line) + 1, length(rest))..]
     let code = number_of(Texts.nth_part(line, ';', 0)) else { continue }
     let upper = number_of(Texts.nth_part(line, ';', 12)) else { continue }
     uppers[code] = upper else { continue }
@@ -147,7 +145,7 @@ example {
   var apart: u32 = 0
   while rest != "" bound greatest(u32) {
     let line = Texts.nth_part(rest, '\n', 0)
-    rest = rest[min(length(line) + 1, length(rest))..] else ""
+    rest = rest[min(length(line) + 1, length(rest))..]
     let code = number_of(Texts.nth_part(line, ';', 0)) else { continue }
     let lower = number_of(Texts.nth_part(line, ';', 13)) else { continue }
     if (uppers[lower] else 0) != code { continue }

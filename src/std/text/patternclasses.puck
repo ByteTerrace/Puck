@@ -88,6 +88,9 @@ positional fn code_at(text: [u8], from: u64) -> Code? {
   return Code(value = value, end = end)
 }
 
+// What stands from [at] on, and nothing behind the end.
+positional fn from_on(text: [u8], at: u64) -> [u8] { return text[at..] else "" }
+
 // The line of [text] that begins at [at].
 positional fn line_at(text: [u8], at: u64) -> Line {
   let left = text[at..] else { return Line(next = length(text)) }
@@ -100,14 +103,14 @@ positional fn line_at(text: [u8], at: u64) -> Line {
   let low = code_at(content, 0) else { return Line(what = .bad, next = next) }
   var high = low.value
   var after = low.end
-  if Texts.starts_with(text = content[after..] else "", front = "..") {
+  if Texts.starts_with(text = from_on(content, after), front = "..") {
     let second = code_at(content, sat(after + 2)) else { return Line(what = .bad, next = next) }
     high = second.value
     after = second.end
   }
-  let tail = Texts.trimmed(content[after..] else "")
+  let tail = Texts.trimmed(from_on(content, after))
   if (tail[0] else 0) != ';' or high < low.value { return Line(what = .bad, next = next) }
-  return Line(what = .entry, low = low.value, high = high, rest = Texts.trimmed(tail[1..] else ""), next = next)
+  return Line(what = .entry, low = low.value, high = high, rest = Texts.trimmed(from_on(tail, 1)), next = next)
 }
 
 /// Returns the number of the first line of [text] that is not blank, not a comment and not `code; ...` or
@@ -496,9 +499,9 @@ positional fn build_folds(to: &[u64], text: [u8]) -> u32? {
     let status = line.rest[0] else { return none }
     if status == 'F' or status == 'T' { continue }
     if status != 'C' and status != 'S' { return none }
-    let tail = Texts.trimmed(line.rest[1..] else "")
+    let tail = Texts.trimmed(from_on(line.rest, 1))
     if (tail[0] else 0) != ';' { return none }
-    let target = code_at(Texts.trimmed(tail[1..] else ""), 0) else { return none }
+    let target = code_at(Texts.trimmed(from_on(tail, 1)), 0) else { return none }
     pairs[count] = (u64(target.value) << code_bits) | u64(line.low) else { return none }
     count = sat(count + 1)
     pairs[count] = (u64(target.value) << code_bits) | u64(target.value) else { return none }
@@ -684,7 +687,7 @@ export fn add_named(to: &PatternLetters.Draft, name: [u8]) -> bool {
   let equals = Texts.end_of_part(name, '=')
   if equals < length(name) {
     let property = name[0..equals]
-    let value = name[equals + 1..] else ""
+    let value = from_on(name, sat(equals + 1))
     if is_name(property, "gc") or is_name(property, "General_Category") { return add_property(&to, value) }
     if is_name(property, "sc") or is_name(property, "Script") { return add_listed(&to, script_file, value) }
     if is_name(property, "blk") or is_name(property, "Block") { return add_listed(&to, block_file, value) }
@@ -701,7 +704,7 @@ export fn add_named(to: &PatternLetters.Draft, name: [u8]) -> bool {
   }
   if add_listed(&to, script_file, name) { return true }
   let front = name[0..2] else { return false }
-  return is_name(front, "In") and add_listed(&to, block_file, name[2..] else "")
+  return is_name(front, "In") and add_listed(&to, block_file, from_on(name, 2))
 }
 
 // ---- Trials
