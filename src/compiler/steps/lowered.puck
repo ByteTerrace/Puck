@@ -964,7 +964,15 @@ positional fn gathers_one(l: &Lowered, type: u32, atoms: [u32], at: &Cursor, to:
     let whole = l.body.value(value.of)
     let spot = l.spot(whole.type, value.nth)
     let pieces = l.all_of(value.of)
-    l.c.room.push_all(&to, pieces[spot.piece..][0..l.piece_count(type)] else [])
+    let own = stack(Lists.List(Piece))
+    l.pieces_of(type, 0, &own) else { return }
+    let first = own.get(0) else { return }
+    if first.type.kind.bytes() < 8 {
+      // One of less than a word can lie within the word of an enum that holds it.
+      l.c.room.push(&to, l.bits_at(pieces, spot.piece, spot.bits, first.type.kind))
+    } else {
+      l.c.room.push_all(&to, pieces[spot.piece..][0..own.count] else [])
+    }
     return
   }
   let firsts = types.firsts(type)
