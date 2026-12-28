@@ -490,16 +490,15 @@ positional fn shut(s: &State, word: u32) {
 const whole_word: u64 = 0xFF
 
 positional fn is_read_only(promise: &Promise, shape: u8) -> bool {
-  return shape < mixed and promise.read_only[shape / row_bits] & (1u64 << (shape % row_bits)) != 0
+  return shape < mixed and BitWords.contains(of = promise.read_only, number = shape)
 }
 
 positional fn is_buffer(promise: &Promise, word: u32) -> bool {
-  let row = promise.buffers[word / row_bits] else { return false }
-  return row & (1u64 << (word % row_bits)) != 0
+  return BitWords.contains(of = promise.buffers, number = word)
 }
 
 positional fn begins_at(promise: &Promise, word: u32) -> bool {
-  return (promise.starts[word / row_bits] else 0) & (1u64 << (word % row_bits)) != 0
+  return BitWords.contains(of = promise.starts, number = word)
 }
 
 // The first word of the buffer in which the word [word] lies, or none for one that lies in none.
@@ -1556,14 +1555,7 @@ positional fn take_call(promise: &Promise, index: &Index, s: &State, found: &Fin
   }
   if has_stack {
     // The words of the operands and all below them were the callee's, which may have put anything there.
-    for k in 0..most_bytes / row_bits {
-      let begin: u32 = (k * row_bits)
-      if (begin + row_bits) <= top {
-        s.bytes[k] = greatest(u64)
-      } else if begin < top {
-        s.bytes[k] = s.bytes[k] | ((1u64 << (sat(top - begin) & 63)) - 1)
-      }
-    }
+    BitWords.add_range(to = s.bytes, at = 0, count = min(top, most_bytes))
     for k: u32 in 0..most_slots { if operands & (1u64 << k) != 0 { put_word(&s, (top / 8 + k), true) } }
     for k: u32 in 0..most_slots {
       let own = 1u64 << k
