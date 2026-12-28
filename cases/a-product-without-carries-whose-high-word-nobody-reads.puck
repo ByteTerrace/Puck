@@ -1,0 +1,19 @@
+/// The product of two words without carries is two words wide, and code that reads the low one alone takes only that one
+/// out of its vector register.
+// puckc check --passes
+module ProductsWithoutCarries
+
+fn low_of(a: u64, b: u64) -> u64 { return wrap(clmul(a, b)) }
+fn high_of(a: u64, b: u64) -> u64 { return wrap(clmul(a, b) >> 64) }
+
+// Times 3 is the number and itself one bit up, without carries.
+example {
+  low_of(a = 3, b = 3) == 5
+      and high_of(a = 3, b = 3) == 0
+      and low_of(a = 1 << 63, b = 2) == 0
+      and high_of(a = 1 << 63, b = 2) == 1
+}
+
+property(a: u64) {
+  low_of(a = a, b = 2) == wrap(a << 1) and high_of(a = a, b = 2) == a >> 63
+}
