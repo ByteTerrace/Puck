@@ -1,7 +1,8 @@
 /// The compiler as a program that can make itself, and the root that pulls in every part, so that whoever links it has
 /// checked them all.
 ///
-///     selfmaking link|x64|wide|arm|web|shaders <out> [--polish] [--halves] [--linux|--windows] <sources>.. [-- @<list>]
+///     selfmaking link|x64|wide|arm|web|shaders <out> [--polish] [--halves] [--linux|--windows] [--cores <count>]
+///         [--cache-at <dir>] <sources>.. [-- @<list>]
 ///
 /// `link` makes the program that begins at the `entry` of the sources, as for the compiler itself, and writes beside it
 /// `<out>.map`, a line for each function with where it lies in the code. The other words make a program that runs the
@@ -41,13 +42,16 @@ fn command(start: ptr) -> u32 {
   let m = stack(Shell.Shell)
   if not m.open(start = start) { return 1 }
   let all = m.arguments() else { return 2 }
-  // As many threads as somebody says, as for `puckc`. The bytes that come out are the same for any number.
-  let number = m.variable("PUCK_CORES")
-  if number != "" and not m.hold(number) { return 6 }
+  // As many threads as `--cores` says, as for `puckc`. The bytes that come out are the same for any number.
+  var folder: [u8] = ""
+  for k in 1..length(all) {
+    let next = (all[k + 1] else Shell.Path()).text
+    if all[k].text == cores_switch and not m.hold(next) { return 6 }
+    if all[k].text == cache_switch { folder = next }
+  }
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { return 3 }
-  // What is kept from one build to the next, for whoever names a folder for it.
-  let folder = m.variable("PUCK_CACHE_AT")
+  // What is kept from one build to the next, for whoever names a folder with `--cache-at`.
   // Nobody could say who made a result of a program that has no digest of itself, so it keeps none.
   let own: [u8] = if folder == "" then "" else OwnCode.digest_of(OwnCode.program, "")
   let kept: [u8] = if length(own) == 0 then "" else m.room.joined([folder, "/", cache_pack])
@@ -62,8 +66,20 @@ fn command(start: ptr) -> u32 {
   var names_halves = false
   // The system that the program is for: the one that makes it, unless a word names the other.
   var is_for_linux = Os.system == linux_name
+  // Whether the word is the value of the switch in front of it, which is read already.
+  var is_value = false
   for k in 2..length(all) {
     let one = all[k].text
+    if is_value {
+      is_value = false
+      continue
+    }
+    if one == cores_switch or one == cache_switch or one == hashes_switch or one == processor_switch {
+      is_value = true
+      continue
+    }
+    // [Shell.open] has read these.
+    if one == memory_switch or one == guard_switch { continue }
     if one == halves_switch {
       names_halves = true
       continue
@@ -125,7 +141,14 @@ fn command(start: ptr) -> u32 {
 
 const polish_switch: [u8] = "--polish"
 
-// The file in the folder of `PUCK_CACHE_AT`.
+const cores_switch: [u8] = "--cores"
+const cache_switch: [u8] = "--cache-at"
+const memory_switch: [u8] = "--memory"
+const guard_switch: [u8] = "--guard"
+const hashes_switch: [u8] = "--hashes"
+const processor_switch: [u8] = "--processor"
+
+// The file in the folder of `--cache-at`.
 const cache_pack: [u8] = "selfmaking.cache"
 
 const halves_switch: [u8] = "--halves"

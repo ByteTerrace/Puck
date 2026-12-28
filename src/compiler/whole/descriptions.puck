@@ -44,7 +44,7 @@ export positional fn sources(m: &Shell.Shell, path: [u8], to: &Lists.List(Shell.
   let r = stack(Texts.Cursor(rest = m.read(path) else ""))
   if not r.consume_prefix("home ") { return false }
   if r.read_part('\n') != Checkouts.home(&m) { return false }
-  while r.rest != "" bound 4096 {
+  while r.rest != "" bound greatest(u32) {
     if not r.consume_prefix("path ") { return false }
     m.room.push(&to, Shell.Path(text = r.read_part('\n')))
   }
@@ -177,7 +177,7 @@ positional fn put_function(r: &Supplies.Supply, unit: Sourcing.Unit, name: [u8],
     var one = sat(given + 1)
     let last = if given == Grammar.nowhere then 0 else tree.node(given).next
     var is_first = true
-    while one < last bound 4096 {
+    while one < last bound greatest(u32) {
       let text = one_line(&r, tree.text_of(one))
       one = max(tree.node(one).next, (one + 1))
       if Texts.has_word(text, "asker") or Texts.find(text = text, part = ": &") != none { continue }
@@ -210,7 +210,7 @@ positional fn put_value(r: &Supplies.Supply, unit: Sourcing.Unit, world: &Gramma
   let state = tree.child(unit.node, .State)
   if state == Grammar.nowhere { return }
   var one = (state + 1)
-  while one < tree.node(state).next bound 4096 {
+  while one < tree.node(state).next bound greatest(u32) {
     if tree.kind(one) == .Field and field_name(tree.text_of(one)) == field {
       to.form = r.joined([to.name, type_of(&r, tree.text_of(one))])
       to.says = first_sentence(&r, &tree, one)
@@ -227,7 +227,7 @@ positional fn put_state(r: &Supplies.Supply, unit: Sourcing.Unit, to: &Part) {
   if state == Grammar.nowhere { return }
   let all = stack(Lists.List(Field))
   var one = (state + 1)
-  while one < tree.node(state).next bound 4096 {
+  while one < tree.node(state).next bound greatest(u32) {
     if tree.kind(one) == .Field {
       let form = r.joined([field_name(tree.text_of(one)), type_of(&r, tree.text_of(one))])
       r.push(&all, Field(form = JsonRooms.as_text(form, &r), says = first_sentence(&r, &tree, one)))
@@ -258,7 +258,7 @@ positional fn type_of(r: &Supplies.Supply, text: [u8]) -> [u8] {
 positional fn one_line(r: &Supplies.Supply, text: [u8]) -> [u8] {
   let all = stack(Lists.List(u8))
   let lines = stack(Texts.Cursor(rest = text))
-  while lines.rest != "" bound 4096 {
+  while lines.rest != "" bound greatest(u32) {
     let line = lines.read_part('\n')
     let end = Texts.find(text = line, part = "//") else length(line)
     let own = Texts.trimmed(line[0..end] else line)

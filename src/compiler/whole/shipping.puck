@@ -7,6 +7,7 @@
 ///
 /// What is made is not kept for the next time.
 raw module Shipping
+import CommandLines
 import Assembling
 import Checkouts
 import CommandLine
@@ -25,9 +26,6 @@ import Targets
 const wrong: u32 = 1
 const misused: u32 = 2
 
-// So many words a command line has at most.
-const most_words: u64 = 4096
-
 // What the words of the command ask.
 struct Asked {
   platform: [u8] = ""
@@ -39,12 +37,12 @@ struct Asked {
 }
 
 /// Does `puckc link` with the words behind its name. Returns the exit code.
-export positional fn link(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn link(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) {
     return Checkouts.refuse(first = "out of memory", second = "", third = "")
   }
-  let code = linked(&m, &h, words)
+  let code = linked(&m, &h, &typed)
   Making.close(&h)
   return code
 }
@@ -54,47 +52,21 @@ positional fn misuse(first: [u8], second: [u8], third: [u8]) -> u32 {
   return misused
 }
 
-positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) -> u32 {
+positional fn linked(m: &Shell.Shell, h: &Making.Making, typed: &CommandLines.Parsed) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
+  Checkouts.put_operands(&m, &typed, 0, &paths)
   let asked = stack(Asked(platform = "", out = ""))
-  var at: u64 = 0
-  while at < length(words) bound most_words {
-    let word = words[at].text
-    let next = (words[at + 1] else Shell.Path()).text
-    at += 1
-    if (word[0..2] else "") != "--" {
-      m.room.push(&paths, Shell.Path(text = word))
-      continue
-    }
-    if word == CommandLine.opt_reveals.word {
-      asked.reveals = true
-      continue
-    }
-    at = (at + 1)
-    if word == CommandLine.opt_platform.word {
-      asked.platform = next
-    } else if word == CommandLine.opt_root.word {
-      asked.root = next
-    } else if word == CommandLine.opt_out_file.word {
-      asked.out = next
-    } else if word == CommandLine.opt_isa.word {
-      asked.upper = next == "upper"
-    } else if word == CommandLine.opt_subsystem.word {
-      asked.window = next == "gui"
-    } else if word == CommandLine.opt_product.word {
-      h.who.product = next
-    } else if word == CommandLine.opt_company.word {
-      h.who.company = next
-    } else if word == CommandLine.opt_description.word {
-      h.who.description = next
-    } else if word == CommandLine.opt_version.word {
-      h.who.version = next
-    } else if word == CommandLine.opt_version_text.word {
-      h.who.text = next
-    } else {
-      return misuse("unknown `link` option `", word, "`")
-    }
-  }
+  asked.platform = CommandLines.value(&typed, CommandLine.opt_platform) else ""
+  asked.root = CommandLines.value(&typed, CommandLine.opt_root) else ""
+  asked.out = CommandLines.value(&typed, CommandLine.opt_out_file) else ""
+  asked.upper = (CommandLines.value(&typed, CommandLine.opt_isa) else "") == "upper"
+  asked.window = (CommandLines.value(&typed, CommandLine.opt_subsystem) else "") == "gui"
+  asked.reveals = CommandLines.given(&typed, CommandLine.opt_reveals)
+  h.who.product = CommandLines.value(&typed, CommandLine.opt_product) else h.who.product
+  h.who.company = CommandLines.value(&typed, CommandLine.opt_company) else h.who.company
+  h.who.description = CommandLines.value(&typed, CommandLine.opt_description) else h.who.description
+  h.who.version = CommandLines.value(&typed, CommandLine.opt_version) else h.who.version
+  h.who.text = CommandLines.value(&typed, CommandLine.opt_version_text) else h.who.text
   let system = Systems.named(asked.platform) else {
     return misuse("`link` needs a path and `--platform` with `windows`, `linux` or `web`", "", "")
   }
@@ -124,6 +96,7 @@ positional fn linked(m: &Shell.Shell, h: &Making.Making, words: [Shell.Path]) ->
   Shell.say(h.program.messages.used())
   Shell.warn(h.rows_counted.used())
   if not is_made { return wrong }
+  Shell.warn(h.warned)
   if asked.reveals {
     // Each call that makes a secret public, so that whoever answers for the program can read them all.
     let all = Making.reveals(&h)

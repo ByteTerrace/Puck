@@ -103,3 +103,6 @@ export positional fn cores(m: &Shell.Shell) -> u32 in 1.. {
   if m.system.guard != null { return 1 }
   return max(if m.most == 0 then Os.cores() else min(Os.threads(), m.most), 1)
 }
+
+// No part of the compiler takes fewer threads than `--cores` can say.
+example { Shell.most_cores == Crews.most_asked }

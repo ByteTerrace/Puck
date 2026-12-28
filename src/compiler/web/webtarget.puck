@@ -98,7 +98,8 @@ positional fn caches_of(locals: u64) -> u64 { return sat(sat(locals * 8) + 160) 
 const nowhere: u32 = Pir.nowhere
 // The bytes of the stack in memory that lie between a step that runs on several threads and the function that it runs.
 const split_stack: u64 = 4096
-const cell_bytes: u32 = 64
+/// How many bytes each cell takes.
+export const cell_bytes: u32 = 64
 // The most pages of 64 KiB that a memory can have in a browser: 16 GiB.
 const most_pages: u32 = 262144
 const no_memory: [u8] = "out of memory generating WebAssembly"

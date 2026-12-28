@@ -158,6 +158,7 @@ export struct Maker {
   maps: Lists.List(CodeMaps.Map)   /// If [Order.maps] asks for them.
   maps_code: bool
   blocks: u64                    // How many blocks the running plan has.
+  kept_calls: u32                /// The calls of all modules that stay since `Swaps` came to a limit.
 }
 
 /// Returns `false` if the system gives no memory. [by] has to stay until [close].
@@ -293,8 +294,10 @@ positional fn known_modules(w: &Maker) -> &[Worlds.Known] {
       one.bytes = unread(&w, one.name)
       continue
     }
+    let s = &read.writer.s
+    if s.m.implements != 0 { one.implements = s.text(s.m.implements) }
     let bytes = stack(Lists.List(u8))
-    if not read.writer.s.m.is_broken and Planfaces.write(&read.writer.s, &bytes) { one.bytes = bytes.used() }
+    if not s.m.is_broken and Planfaces.write(&s, &bytes) { one.bytes = bytes.used() }
   }
   return known
 }
@@ -1128,6 +1131,7 @@ positional fn imaged(w: &Maker, v: &Versions.Versions, k: u32, order: Order, she
     // In front of the split, which leaves out the code of the lines.
     let did = stack(Polishing.Polish)
     let came = Swaps.swap_all(&m, &w.room, &system(&w)[0], aside, roots.used(), false, &did)
+    w.kept_calls = sat(w.kept_calls + did.kept)
     if came != .done { return refuse(&w, sheet.name, Swaps.said(came)) }
     // Only a world has loops that several cores share: whoever runs its ticks has brought the cores.
     if sheet.tick != Blueprints.none and not Grains.split(&m, roots.used(), &w.room, &system(&w)[0], order.crew) {
@@ -1331,24 +1335,28 @@ positional fn counted(w: &Maker, m: &Pir.Module, roots: [u32], sheet: &Composing
     let symbol = (m.functions.get(n) else Pir.Function()).name
     if not any(for root in roots { root == symbol }) { continue }
     let name = w.room.copy(Pir.text(of = &m, symbol = symbol))
-    // What it calls in other images, each with what lies above that call.
-    let calls = stack(Lists.List(Modimage.Call))
-    let span = d.outside[n] else Spans.Span()
-    for there in (span.view(d.all_outside.used()) else []) {
-      let e = first(for one in m.externals.used() where one.name == there.symbol { one }) else { continue }
-      w.room.push(
-        &calls,
-        Modimage.Call(
-          module = w.room.copy(Pir.text(of = &m, symbol = e.library)),
-          name = w.room.copy(Pir.text(of = &m, symbol = e.symbol)),
-          stack = there.stack,
-        ),
-      )
-    }
-    w.room.push(&all, Modimage.Counted(name = name, stack = d.stacks[n] else 0, calls = calls.used()))
+    let there = (d.outside[n] else Spans.Span()).view(d.all_outside.used()) else []
+    w.room.push(&all, Modimage.Counted(name = name, stack = d.stacks[n] else 0, calls = calls_of(&w, &m, there)))
   }
   sheet.counted = all.used()
   return not w.room.short
+}
+
+// The calls of other images that [there] says, each with what lies above that call.
+positional fn calls_of(w: &Maker, m: &Pir.Module, there: [Depths.Outside]) -> [Modimage.Call] {
+  let calls = stack(Lists.List(Modimage.Call))
+  for call in there {
+    let e = first(for one in m.externals.used() where one.name == call.symbol { one }) else { continue }
+    w.room.push(
+      &calls,
+      Modimage.Call(
+        module = w.room.copy(Pir.text(of = &m, symbol = e.library)),
+        name = w.room.copy(Pir.text(of = &m, symbol = e.symbol)),
+        stack = call.stack,
+      ),
+    )
+  }
+  return calls.used()
 }
 
 positional fn keep_image(w: &Maker, bytes: [u8], sheet: &Composing.Sheet) {
@@ -1375,15 +1383,7 @@ positional fn web(
   if not WebTarget.write(&w.room, &by, &m, exports, WebTarget.Order(), &told, &made) {
     return refuse(&w, sheet.name, Texts.shortened(w = &told))
   }
-  let all = stack(Lists.List(Modimage.Counted))
-  for n in 0..m.functions.count {
-    let symbol = (m.functions.get(n) else Pir.Function()).name
-    if not any(for root in roots { root == symbol }) { continue }
-    let need = made.needs[n] else { continue }
-    let name = w.room.copy(Pir.text(of = &m, symbol = symbol))
-    w.room.push(&all, Modimage.Counted(name = name, stack = max(need.memory, need.kept), calls = []))
-  }
-  sheet.functions = all.used()
+  sheet.functions = web_counts(&w, &m, roots, &made)
   sheet.more = []
   // The slots of the code table say what the host gives this image as `m.0`, `m.1` and so on, so they are made of
   // what the writer of the image took there.
@@ -1403,7 +1403,34 @@ positional fn web(
   }
   sheet.imports = imports.used()
   keep_image(&w, made.bytes, &sheet)
+  if not made.has_wide { return true }
+  // For the browsers with wide arithmetic. It takes the same of others in the same order.
+  let wide = stack(WebTarget.Made)
+  if not WebTarget.write(&w.room, &by, &m, exports, WebTarget.Order(is_wide = true), &told, &wide) {
+    return refuse(&w, sheet.name, Texts.shortened(w = &told))
+  }
+  let own = w.room.copy(wide.bytes)
+  sheet.upper = digest(&w, own)
+  sheet.more = web_counts(&w, &m, roots, &wide)
+  w.room.push(&w.images, Image(digest = sheet.upper, bytes = own))
   return true
+}
+
+// What the functions at [roots] take of the stack that they use most of in a page, for the budget of a plan.
+positional fn web_counts(w: &Maker, m: &Pir.Module, roots: [u32], made: &WebTarget.Made) -> [Modimage.Counted] {
+  let all = stack(Lists.List(Modimage.Counted))
+  for n in 0..m.functions.count {
+    let symbol = (m.functions.get(n) else Pir.Function()).name
+    if not any(for root in roots { root == symbol }) { continue }
+    let need = made.needs[n] else { continue }
+    let there = (made.outside[n] else Spans.Span()).view(made.all_outside) else []
+    let name = w.room.copy(Pir.text(of = &m, symbol = symbol))
+    w.room.push(
+      &all,
+      Modimage.Counted(name = name, stack = max(need.memory, need.kept), calls = calls_of(&w, &m, there)),
+    )
+  }
+  return all.used()
 }
 
 // The functions of other modules that the code of [m] calls, each with the interface by which its module is known and

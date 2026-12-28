@@ -19,6 +19,7 @@ import Cycles
 import Declaring
 import Dividing
 import Effects
+import Effort
 import Inheriting
 import Predecessor
 import Entering
@@ -50,7 +51,7 @@ import Tests
 import Types
 import Travelling
 import Typing
-import Wholes
+import BigIntegers
 import Writing
 
 // How often an item is read again for code that it wanted run, each time for what hangs on the last.
@@ -82,6 +83,7 @@ export struct Read {
 /// The module that is read: the node [node] of the [tree], among the modules [others] the one with the number [here].
 /// The [types] are those of the process, and the [book] has what was told of the text by now.
 export struct Given {
+  effort: Effort.Effort = Effort.Effort()  /// How hard the checks look.
   tree: Grammar.Tree
   node: u32
   book: Said.Book
@@ -178,7 +180,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
   if not given.is_wrong and not given.skims and c.s.m.stops == 0 {
     let t = &given.types[0] else { return false }
     let tree = &c.s.tree
-    if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &to.work) {
+    if not Auditing.summaries(&t, &c.s.m, given.others, &tree, &c.s.kept, &to.lies, &c.s.book, &to.work, given.effort) {
       return false
     }
   }
@@ -217,7 +219,7 @@ export positional fn all(to: &Read, given: Given, by: &Pages.System) -> bool {
 positional fn room_for_digits(c: &Writing.Writer, words: &[u64]) {
   let had = c.s.m.exacts.pool
   for k in 0..min(had.used, min(length(words), length(had.words))) { words[k] = had.words[k] else { break } }
-  c.s.m.exacts.pool = Wholes.Pool(words = words, used = had.used, full = had.full)
+  c.s.m.exacts.pool = BigIntegers.Pool(words = words, used = had.used, full = had.full)
 }
 
 // Keeps with the module the digits that its declarations have, and no room for more.
@@ -225,7 +227,7 @@ positional fn keep_digits(c: &Writing.Writer) {
   let had = c.s.m.exacts.pool
   let words: &[u64] = c.s.kept.zeros(had.used)
   for k in 0..min(length(words), length(had.words)) { words[k] = had.words[k] else { break } }
-  c.s.m.exacts.pool = Wholes.Pool(words = words, used = had.used, full = had.full)
+  c.s.m.exacts.pool = BigIntegers.Pool(words = words, used = had.used, full = had.full)
 }
 
 // Notes what the function [at] gives as a number that a type can take, if it does nothing but work that out: types
@@ -482,7 +484,7 @@ export positional fn heads_only(to: &Read, room: &Supplies.Supply) -> bool {
   m.asked = Lists.List(memory = [])
   m.numbers = Lists.List(memory = [])
   m.bytes = Lists.List(memory = [])
-  m.exacts.pool = Wholes.Pool(words = [], used = 0, full = false)
+  m.exacts.pool = BigIntegers.Pool(words = [])
   to.stamp = ""
   to.whole = ""
   let lies = stack(Summaries.Shapes)

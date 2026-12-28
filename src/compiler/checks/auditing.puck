@@ -5,9 +5,9 @@
 /// function stands alone, and any number of them can be checked at once.
 ///
 ///     let lies = stack(Summaries.Shapes)
-///     if not Auditing.summaries(&types, &m, others, &tree, &s.kept, &lies, &book, &arena) { return }
+///     if not Auditing.summaries(&types, &m, others, &tree, &s.kept, &lies, &book, &arena, effort) { return }
 ///     for k in 0..m.functions.count {
-///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source, &is_secret) { return }
+///       if not Auditing.function(&types, &m, others, k, &tree, &lies, &s.kept, &book, &arena.source, &is_secret, effort) { return }
 ///     }
 module Auditing
 import Arenas
@@ -15,6 +15,7 @@ import Callorder
 import Comparables
 import Core
 import Effects
+import Effort
 import Grammar
 import Growable
 import Indexes
@@ -138,6 +139,7 @@ positional fn keeps(
   facts: &Summaries.Shapes,
   keep: &Supplies.Supply,
   from: &Memory.Source,
+  effort: Effort.Effort,
 ) -> bool? {
   if not Callorder.has_code(&m, at) { return false }
   let f = m.functions.get(at) else { return false }
@@ -146,6 +148,7 @@ positional fn keeps(
   let room = stack(Supplies.Supply)
   room.open(&from)
   let l = stack(Lifetimes.Lifetimes)
+  l.effort = effort
   if not l.walk(&types, &m, others, at, &body, [], 0, &facts, &keep, &from) { return none }
   let reveals = stack(Lists.List(Revealed.Told))
   if not Revealed.of_params(&types, &m, others, &body, &reveals, &from) { return none }
@@ -166,6 +169,7 @@ export positional fn summaries(
   facts: &Summaries.Shapes,
   book: &Said.Book,
   work: &Arenas.Arena,
+  effort: Effort.Effort,
 ) -> bool {
   let from = &work.source
   let order = stack(Callorder.Order)
@@ -214,7 +218,7 @@ export positional fn summaries(
           }
         }
         let rows = facts.rows.count
-        let says_more = keeps(&types, &m, others, at, &facts, &keep, &from) else { return false }
+        let says_more = keeps(&types, &m, others, at, &facts, &keep, &from, effort) else { return false }
         work.reset(mark)
         if says_more { is_more = true }
         // What is new of views is for all to look at, which is another matter than who calls whom.
@@ -258,6 +262,7 @@ export positional fn function(
   book: &Said.Book,
   from: &Memory.Source,
   is_secret: &[bool; 1],
+  effort: Effort.Effort,
 ) -> bool {
   if not Callorder.has_code(&m, at) { return true }
   let f = m.functions.get(at) else { return true }
@@ -271,6 +276,7 @@ export positional fn function(
   // A module that stopped has no summaries, so nothing is known of what its functions keep. It is refused anyway.
   if m.stops != 0 { return true }
   let l = stack(Lifetimes.Lifetimes)
+  l.effort = effort
   if not l.walk(&types, &m, others, at, &body, [], 0, &facts, &keep, &from) { return false }
   LifetimeTells.tell(&l, &types, &m, at, &tree, &book)
   return true

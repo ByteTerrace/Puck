@@ -1,5 +1,5 @@
 /// What the compiler reserves and commits memory for, as the page system counts both ([Pages.note],
-/// [Pages.count_committed]). The report of `PUCK_MEMORY=1` names who holds memory by this.
+/// [Pages.count_committed]). The report of `--memory` names who holds memory by this.
 module Purposes
 
 /// Who has a range of addresses. The first stands for what no arena says anything of.

@@ -11,6 +11,7 @@ import Casing
 import Checkouts
 import Codebook
 import CommandLine
+import CommandLines
 import Eaching
 import Examining
 import Excerpts
@@ -24,12 +25,12 @@ import Texts
 const out_of: [u8] = "out/explain"
 
 /// Does `puckc explain` with the words behind its name. Returns the exit code.
-export positional fn explain(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn explain(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let all = Codebook.entries(&m)
-  let asked = (words[0] else Shell.Path()).text
+  let asked = CommandLines.operand(&typed, 0) else ""
   let home = Checkouts.home(&m)
   let folder = m.room.joined([home, "/explain"])
-  if asked == CommandLine.opt_check.word {
+  if CommandLines.given(&typed, CommandLine.opt_check) {
     if home == "" {
       return Checkouts.refuse(
         first = "`explain --check` needs a checkout, whose programs it checks",

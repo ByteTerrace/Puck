@@ -1,6 +1,6 @@
 // A plan for the web says for each image what it takes from others, as every plan does: a call of an interface that no
 // instance implements has nothing to go to.
-// puckc compose --platform web --out out/own fails "`Table` needs interface `Dice`"
+// puckc compose --platform web --out out/own fails "error W012: No instance implements `Dice`"
 interface Dice {
   fn roll(seed: u32) -> u32 pure
 }

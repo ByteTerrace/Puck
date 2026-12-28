@@ -28,5 +28,7 @@ WebAssembly refuses, fails here. It ends with 1 then and shows what the page wou
 
 ```
 puckc page --out out/page
-node --experimental-wasm-jspi tests/pagevisits/plays.mjs out/page
+node tests/pagevisits/plays.mjs out/page
 ```
+
+Node 24 needs `--experimental-wasm-jspi` in front of the path. Node 26 has no such option and needs none.

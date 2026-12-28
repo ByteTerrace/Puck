@@ -17,7 +17,6 @@
 /// the first one and reads no module: it costs one digest of the sources.
 raw module Making
 import Arenas
-import Auditing
 import Binaries
 import BuildCaches
 import ByBlock
@@ -25,6 +24,7 @@ import CardTarget
 import Crews
 import Deepening
 import Edited
+import Effort
 import Grains
 import Guarding
 import Inspecting
@@ -44,7 +44,6 @@ import Resources
 import Sha256
 import ShaderStages
 import Sourcing
-import Summaries
 import Supplies
 import Swaps
 import Targets
@@ -117,6 +116,10 @@ export struct Making {
   /// is told.
   unproved: Lists.List([u8])
   recalled: [u8] = ""              // [reveals] of a program that the cache gave back.
+  /// What [make] has to say beside what is wrong, also where the cache gave the program back: the functions that the
+  /// memory check did not follow to their end ([Sourcing.unjudged_line]), and the calls that stay at a limit
+  /// ([Swaps.kept_line]). Whoever makes a program for somebody says it.
+  warned: [u8] = ""
   linked: Pir.Module               /// The steps of the program of [program], with what the linker needs beside.
   begun: bool
   is_polished: bool                // Whether [steps] went through the passes.
@@ -314,6 +317,8 @@ export positional fn make(h: &Making, order: Order) -> bool {
   h.noted.close()
   if length(key) != 0 and recalls(&h, key) { return true }
   if not made(&h, order) { return false }
+  let unjudged = Sourcing.unjudged_line(&h.program, &h.room)
+  h.warned = h.room.joined([unjudged, Swaps.kept_line(&h.room, h.kept_calls)])
   if length(key) != 0 { keeps(&h, key) }
   return true
 }
@@ -338,6 +343,8 @@ positional fn whole_key(h: &Making, order: Order) -> [u8] {
     h.room.push(&all, u8(one))
   }
   let who = h.who
+  // What is said of functions that were not judged whole hangs on it.
+  for at in 0..Effort.marked { h.room.push_number(&all, u64(Effort.mark(h.program.effort, at))) }
   for part in stack([who.product, who.company, who.description, who.file, who.version, who.text]) {
     h.room.push_number(&all, length(part))
     h.room.push(&all, ' ')
@@ -357,9 +364,11 @@ positional fn recalls(h: &Making, key: [u8]) -> bool {
   let messages = p.long_text("")
   let reveals = p.long_text("")
   let image = p.long_text("")
+  let warned = p.long_text("")
   if not p.is_whole() { return false }
   h.program.room.push_all(&h.program.messages, messages)
   h.recalled = reveals
+  h.warned = warned
   h.image = image
   return true
 }
@@ -370,6 +379,7 @@ positional fn keeps(h: &Making, key: [u8]) {
   let _ = p.long_text(h.program.messages.used())
   let _ = p.long_text(reveals(&h))
   let _ = p.long_text(h.image)
+  let _ = p.long_text(h.warned)
   if p.is_whole() and not h.room.short { h.cache.put(key, p.text.used()) }
 }
 
@@ -405,6 +415,7 @@ positional fn made(h: &Making, order: Order) -> bool {
     if not lines_hold(&h, order.crew) { return false }
     let before = census(&h.steps)
     let came = Swaps.polish(&h.steps, &h.versions.o.room, &by, h.aside, how, &did)
+    h.kept_calls = sat(h.kept_calls + did.kept)
     if came != .done { return refuse(&h, Swaps.said(came)) }
     if h.counts_rows { count_rows(&h, before) }
     h.is_polished = true
@@ -516,8 +527,9 @@ export positional fn append(h: &Making, text: [u8], roots: [[u8]]) -> bool {
 
 /// Writes the steps of [steps] as WebAssembly and has them be what a reader makes of that, so that [program] runs what
 /// a browser would be given. Only what [names] reach stays. The cells of the program lie behind its constants then, as
-/// in a page.
-export positional fn through_web(h: &Making, names: [[u8]]) -> bool {
+/// in a page. For each name in [cells] of a cell [places] gets where it lies in the constants of that program, from 1
+/// ([web_place]).
+export positional fn through_web(h: &Making, names: [[u8]], cells: [[u8]], places: &[u32]) -> bool {
   let by = &system(&h)[0]
   let told = stack(Texts.Writer(to = room_for_telling(&h)))
   h.is_again = h.again.arena.open(by = &by, first = first_bytes)
@@ -542,6 +554,11 @@ export positional fn through_web(h: &Making, names: [[u8]]) -> bool {
   if not WebTarget.write(&h.room, &by, &h.steps, exports, WebTarget.Order(), &told, &made) {
     return said(&h, "", &told)
   }
+  for k in 0..h.steps.cells.count {
+    let own = Pir.text(of = &h.steps, symbol = h.steps.cells.get(k) else 0)
+    let nth = first(for n in 0..length(cells) where cells[n] == own { n }) else { continue }
+    if let to = &places[nth] { to = sat(made.cells_at + k * WebTarget.cell_bytes + 1) }
+  }
   let read = stack(Pir.Module)
   let written = stack(Edited.Written)
   if not WebModules.read(&h.room, &h.again, &written, made.bytes, kept.used(), &h.steps, &read, &told) {
@@ -555,6 +572,15 @@ export positional fn through_web(h: &Making, names: [[u8]]) -> bool {
   // Each stands in front of what the others call, so nothing reaches it from the first one.
   h.press.roots = kept.used()
   return not h.room.short or refuse(&h, no_memory)
+}
+
+/// Where in the constants of the linked program the byte lies that [through_web] says is at [place], from 1, or 0 where
+/// it lies nowhere.
+export positional fn web_place(h: &Making, place: u32) -> u32 {
+  if place == 0 or not h.pressed { return 0 }
+  let symbol = Pir.find(of = &h.steps, name = WebModules.memory_name) else { return 0 }
+  let begins = Linked.entry(&h.press.linked.tables_at, symbol)
+  return if begins == 0 then 0 else sat(begins + (place - 1))
 }
 
 /// Where the function [name] of the steps lies in the program of [program], or `none` where it has no code there.
@@ -965,7 +991,7 @@ export positional fn reveals(h: &Making) -> [u8] {
 }
 
 /// How many functions of all modules the check of lifetimes did not judge whole ([Auditing.halves]), each listed behind
-/// [names] as a line `Module.function flags`, where the flags are [Summaries.Gaps].
+/// [names] as [Sourcing.halves_of] makes them.
 export positional fn halves(h: &Making, names: &Lists.List(u8)) -> u32 {
   var count: u32 = 0
   for n in 0..h.program.shown.count { count = sat(count + halves_of(&h, n, &names)) }
@@ -974,18 +1000,7 @@ export positional fn halves(h: &Making, names: &Lists.List(u8)) -> u32 {
 
 /// The same for the unit [n] alone.
 export positional fn halves_of(h: &Making, n: u32, names: &Lists.List(u8)) -> u32 {
-  let types = &Sourcing.table(&h.program)[0] else { return 0 }
-  let one = h.program.shown.get(n) else { return 0 }
-  let own = &one.module[0] else { return 0 }
-  let all = stack(Lists.List(u32))
-  Auditing.halves(&own, &all, &h.room)
-  for k in all.used() {
-    let f = own.functions.get(k) else { continue }
-    let why = Summaries.gaps(f.keeps.view(own.kept.used()) else [])
-    let number = h.room.decimal(u64(u8(why)))
-    h.room.push_all(&names, h.room.joined([types.run(own.name), ".", types.run(f.name), " ", number, "\n"]))
-  }
-  return all.count
+  return Sourcing.halves_of(&h.program, n, &h.room, &names)
 }
 
 /// Gives back all memory, and with that all that was made.

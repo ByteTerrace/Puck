@@ -67,6 +67,9 @@ Which of two neighbours to take:
   [Spellings](text/spellings.puck) which word or name somebody meant. [Paths](text/paths.puck) takes the path of a file
   apart and makes one from the root on, by the rules of Windows or of Linux, and [SystemErrors](text/systemerrors.puck)
   says of the numbers of both what a program may do about them, and puts them into words.
+- [CommandLines](text/commandlines.puck) for the arguments of a program: its commands, options and operands are declared
+  once, as structs, and from that come their typed values, the refusal that says what is wrong with which word, and the
+  help. It takes no memory and prints nothing. The program gets its words from [`src/system`](../system/README.md).
 - [Columns](text/columns.puck) for tables that people read in a terminal: texts at the left or the right end of so many
   columns, and numbers with a comma before each three digits.
 - [Json](text/json.puck) for JSON that a type describes: `read` and `write` take a struct, and what the type says of its
@@ -129,8 +132,8 @@ Which of two neighbours to take:
   ticks without drift, and [Powers](maths/powers.puck) has logarithms and powers of numbers from 0 to 1.
 - For whole numbers, [Integers](maths/integers.puck) divides with each way of rounding, [Bits](maths/bits.puck) masks and
   permutes, [Morton](maths/morton.puck) puts the cells of a grid in Z-order, and [Primes](maths/primes.puck) tests and
-  factors 64 bits. [BigIntegers](maths/bigintegers.puck) calculates with long numbers in the memory of its caller, and
-  [Wholes](maths/wholes.puck) with signed ones as if they were small.
+  factors 64 bits. [BigWords](maths/bigwords.puck) calculates with long numbers in the memory of its caller, and
+  [BigIntegers](maths/bigintegers.puck) with signed ones as if they were small.
 - For bodies in a world, start with [Boxes](physics/boxes.puck). [Broadphase](physics/broadphase.puck) finds the pairs that
   may touch, [Contacts](physics/contacts.puck) how far two convex solids are apart or in each other, by their
   [Supports](physics/supports.puck), and [Sweeps](physics/sweeps.puck) how far a sphere or a capsule gets.

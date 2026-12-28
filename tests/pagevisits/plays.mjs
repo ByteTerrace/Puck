@@ -2,7 +2,9 @@
 // picture:
 //
 //     puckc page --out out/page
-//     node --experimental-wasm-jspi tests/pagevisits/plays.mjs out/page [<folder of a world> ...]
+//     node tests/pagevisits/plays.mjs out/page [<folder of a world> ...]
+//
+// Node 24 needs `--experimental-wasm-jspi` in front of the path, and node 26 has no such option and needs none.
 //
 // A page that would not start fails here, for the images of the node and the worlds are placed and called as WebAssembly.
 // `run --platform web` and `states` make machine code of them again, so they see neither what an image is given of
@@ -11,6 +13,10 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+if (!WebAssembly.Suspending) {
+  console.log('this node lets no WebAssembly wait: give it --experimental-wasm-jspi in front of the path, or take a newer one');
+  process.exit(2);
+}
 const page = process.argv[2], ticks = 60;
 const { Program, unpack } = await import(new URL('../../src/host/web/system.js', import.meta.url));
 

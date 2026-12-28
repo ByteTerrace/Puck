@@ -2,6 +2,7 @@
 /// and the private helpers that nothing else uses. Imports, uses and links follow. Nothing is written if the programs
 /// do not pass their check afterwards or a function would do something else.
 raw module Moving
+import CommandLines
 import CommandLine
 import Alterations
 import Carrying
@@ -18,24 +19,31 @@ import Usage
 const nowhere: u32 = Grammar.nowhere
 
 /// Does the command with the words behind its name. Returns the exit code.
-export positional fn move(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  // Paths begin with the first word that cannot be a name.
-  var names: u64 = 0
-  while names < length(words) bound greatest(u32) {
-    let text = words[names].text
-    let is_path = (text[0..2] else "") == "--"
-        or any(for c in text { c == '/' or c == '\\' })
+export positional fn move(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  // Paths begin with the first operand that cannot be a name, or behind an option of the command's own.
+  let found = stack(Lists.List(Shell.Path))
+  let at = stack([0u64])
+  let one = stack(CommandLines.Item)
+  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+    if not one.is_operand {
+      if any(for other in typed.shared { other.name == one.name }) { continue }
+      break
+    }
+    let text = one.value
+    let is_path = any(for c in text { c == '/' or c == '\\' })
         or Texts.ends_with(text = text, end = ".puck")
         or Shell.is_folder(text)
     if is_path { break }
-    names += 1
+    m.room.push(&found, Shell.Path(text = m.room.copy(text)))
   }
-  if names < 2 { return Usage.tell("move") }
+  let names = found.used()
+  if length(names) < 2 { return Usage.tell("move") }
   let scope = stack(NameBook.Scope)
-  if not NameBook.read_scope(&m, "move", words[names..], &scope) { return CommandLine.invalid }
+  NameBook.read_scope(&m, &typed, length(names), &scope)
   let w = stack(Refactors.Work)
   if not w.open(&m, &scope) { return 1 }
-  let code = moved(&w, &m, words[0..names - 1], words[names - 1].text)
+  let into = (names[length(names) - 1] else Shell.Path()).text
+  let code = moved(&w, &m, names[0..length(names) - 1], into)
   w.close(&m)
   return code
 }

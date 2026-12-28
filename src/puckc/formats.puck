@@ -2,28 +2,19 @@
 raw module Formats
 import Checkouts
 import CommandLine
+import CommandLines
 import Excerpts
 import Files
 import Lists
 import Overwriting
 import Said
 import Shell
-import Usage
 
 /// Does the command with the words behind its name. Returns the exit code.
-export positional fn format(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn format(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let paths = stack(Lists.List(Shell.Path))
-  var writes = true
-  for one in words {
-    if one.text == CommandLine.opt_check.word {
-      writes = false
-    } else if (one.text[0..2] else "") == "--" {
-      return Usage.unknown(command = "format", option = one.text)
-    } else {
-      m.room.push(&paths, one)
-    }
-  }
-  if paths.count == 0 { return Usage.tell("format") }
+  Checkouts.put_operands(&m, &typed, 0, &paths)
+  let writes = not CommandLines.given(&typed, CommandLine.opt_check)
   let files = stack(Lists.List(Shell.Path))
   let missing = Checkouts.list(&m, paths.used(), &files) else { return 1 }
   if missing != "" {

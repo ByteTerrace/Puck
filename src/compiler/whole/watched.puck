@@ -157,7 +157,7 @@ struct Named { plan: [u8] = "" rules: [u8] = "" }
 positional fn given(m: &Shell.Shell, from: [u8], to: [u8]) -> Named {
   var named = Named()
   let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([from, "/edit"])) else ""))
-  while length(lines.rest) > 0 bound 64 {
+  while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
     if Texts.nth_part(line, ' ', 0) == "left" { named.plan = Texts.nth_part(line, ' ', 1) }
   }
@@ -245,7 +245,8 @@ positional fn said(m: &Shell.Shell, words: [u8]) -> [u8] {
   let log = m.room.joined([Checkouts.home(&m), "/out/watched/said.txt"])
   Shell.remove(log)
   let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
-  let _ = Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = words, to = file)
+  let arguments = m.room.joined([words, m.held()])
+  let _ = Os.run_program_into(path = address(m.room.joined([m.own_path(), "\0"])), arguments = arguments, to = file)
   if file != 0 { Os.close(file = file) }
   return m.read(log) else ""
 }

@@ -19,6 +19,7 @@
 /// A module with a mistake is read as any other. All that the reader could tell of its names counts, and what it could
 /// not stands in [Book.open_places].
 raw module NameBook
+import CommandLines
 import Arenas
 import Assembling
 import CacheDigests
@@ -27,6 +28,7 @@ import Checkouts
 import CommandLine
 import Commands
 import Crews
+import Effort
 import Files
 import Grammar
 import Graphs
@@ -46,7 +48,6 @@ import Spans
 import Symbols
 import Systems
 import Texts
-import Usage
 import Verdicts
 import Views
 
@@ -120,25 +121,22 @@ export struct Book {
 
 // ---- The words of a command
 
-/// Takes the words of the command [command] apart: `--root` with a file, and paths with `--and` between programs.
-/// Returns `false` once it said which option there is not.
-export positional fn read_scope(m: &Shell.Shell, command: [u8], words: [Shell.Path], to: &Scope) -> bool {
-  var at: u64 = 0
-  while at < length(words) bound Views.most {
-    let word = words[at].text
-    at += 1
-    if word == CommandLine.opt_root.word {
-      to.root = (words[at] else Shell.Path()).text
-      at = (at + 1)
-      if to.root != "" { continue }
-    } else if word == CommandLine.opt_and.word or (word[0..2] else "") != "--" {
-      m.room.push(&to.paths, Shell.Path(text = word))
-      continue
+/// Puts the programs that the words of a command name into [to]: the file of `--root`, and as paths the operands
+/// behind the first [skip], with `--and` between programs.
+export positional fn read_scope(m: &Shell.Shell, typed: &CommandLines.Parsed, skip: u64, to: &Scope) {
+  let at = stack([0u64])
+  let one = stack(CommandLines.Item)
+  var seen: u64 = 0
+  while CommandLines.item(&typed, &at, &one) bound greatest(u32) {
+    if one.is_operand {
+      if seen >= skip { m.room.push(&to.paths, Shell.Path(text = m.room.copy(one.value))) }
+      sat(seen += 1)
+    } else if one.name == CommandLine.opt_and.name {
+      m.room.push(&to.paths, Shell.Path(text = CommandLine.opt_and.name))
+    } else if one.name == CommandLine.opt_root.name {
+      to.root = one.value
     }
-    let _ = Usage.unknown(command = command, option = word)
-    return false
   }
-  return true
 }
 
 // The paths of a program.
@@ -154,7 +152,7 @@ positional fn programs(m: &Shell.Shell, words: [Shell.Path], to: &Lists.List(Lis
     let paths = stack(Lists.List(Shell.Path))
     for k in 0..(length(words) + 1) {
       let word = (words[k] else Shell.Path(text = "--and"))
-      if word.text != CommandLine.opt_and.word {
+      if word.text != CommandLine.opt_and.name {
         m.room.push(&paths, word)
         continue
       }
@@ -310,7 +308,7 @@ export positional fn open(b: &Book, m: &Shell.Shell, scope: &Scope) -> bool {
   m.lap("reading the files")
   let sources = stack(Lists.List(Assembling.Source))
   for one in b.files.files.used() { m.room.push(&sources, Assembling.Source(path = one.path, text = one.text)) }
-  Verdicts.open(&m, &b.facts, m.room.copy(sources.used()), [], false)
+  Verdicts.open(&m, &b.facts, m.room.copy(sources.used()), [], false, Effort.Effort())
   open_store(&b, &m)
   m.lap("finding what they lead to")
   let library = stack(Shelf)

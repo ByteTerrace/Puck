@@ -28,6 +28,7 @@ import Binaries
 import Bytes
 import Cpu
 import Crews
+import Effort
 import Hosting
 import Interpreter
 import Reaching
@@ -58,19 +59,43 @@ const first_bytes: u64 = 1 << 26
 const report_at: u64 = 4096
 const report_bytes: u32 = 4096
 
-// So many steps a block may take in the interpreter. The interpreter is there for what
-// machine code does not see, such as a claim of the checker that does not hold, and most blocks end far inside this. One
-// that goes on longer is left to its machine code, which is some hundred times as fast.
-const most_steps: u64 = 10000000
-
-// What a block says that the interpreter gave up on, and that has no machine code here for want of a stack.
-const never_ended: [u8] = " was not tried to its end: the interpreter gives up after ten million steps, and there is no machine code of it here"
+// What a block says that the interpreter gave up on after [steps] steps ([Effort.Effort.test_steps]), and that has no
+// machine code here for want of a stack.
+positional fn never_ended(room: &Supplies.Supply, steps: u32) -> [u8] {
+  return room.joined([
+    " was not tried to its end: the interpreter gives up after ",
+    room.decimal(steps),
+    " steps, and there is no machine code of it here"
+  ])
+}
 
 // The pages that the system gives and keeps from others, and the bytes that a frame of a view begins on a multiple of.
 const page: u64 = 4096
 const frame_step: u64 = 64
 
-const not_tried: [u8] = "this block was not tried to its end: no machine code runs here, and the interpreter gave up"
+// What a block says that the interpreter gave up on after [steps] steps, where no code runs at all.
+positional fn not_tried(room: &Supplies.Supply, steps: u32) -> [u8] {
+  return room.joined([
+    "this block was not tried to its end: no machine code runs here, and the interpreter gave up after ",
+    room.decimal(steps),
+    " steps"
+  ])
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  never_ended(&room, 10000000) == room.joined([
+        " was not tried to its end: the interpreter gives up after 10000000 steps,",
+        " and there is no machine code of it here",
+      ])
+  not_tried(&room, 25) == room.joined([
+        "this block was not tried to its end: no machine code runs here,",
+        " and the interpreter gave up after 25 steps",
+      ])
+}
 
 const lost: [u8] = "puckc bug finding what a test came to. Report a minimal program"
 
@@ -90,6 +115,9 @@ export struct Tries {
   scribbles: bool = false
   arm64: [u8] = ""
   least: bool = false
+  /// How hard the run looks. Who makes the program hands it to that ([Sourcing.Program.effort]), where [check_tried]
+  /// reads the limits of a block.
+  effort: Effort.Effort = Effort.Effort()
 }
 
 // So many instructions of a block run one at a time. The system takes some µs to stop behind each.
@@ -208,6 +236,9 @@ export struct Told {
   arrows: Upholding.Found = Upholding.Found()  /// What came of the lines with `=>` of these.
   units: &[Tally] = []     /// The same for each unit of the program, in memory of that.
   cut: u32 = 0             /// How many had more instructions than run one at a time ([Tries.scribbles]).
+  /// The calls that stay at a limit of the search for where a line with `=>` fits, where the passes ran
+  /// ([Tries.passes]).
+  stays: u32 = 0
   is_whole: bool = false   /// Whether each block ran wherever it can run here, so that one that is not told of held.
   untried: Untried = Untried()  /// Those that the processor lacks an instruction for,
   unended: Untried = Untried()  /// and, not counted there, those of them that the interpreter gave up.
@@ -346,20 +377,44 @@ export positional fn check_tried(
     if goes_on and tries.passes {
       let again = stack(Told)
       goes_on = Making.polish(&h, functions_of(&room, all.count, true), crew)
+      told.stays = h.kept_calls
       if goes_on { run_all(&h, &room, all.used(), failed, left, lines, meets, views, &again, crew, &by) }
       told.failed = sat(told.failed + again.failed)
     }
-    if goes_on and tries.web { goes_on = Making.through_web(&h, functions_of(&room, all.count, false)) }
+    // Where the cell of each block lies as WebAssembly.
+    let web_places: &[u32] = room.zeros(all.count)
+    if goes_on and tries.web {
+      let names = stack(Lists.List([u8]))
+      for k in 0..all.count { Trying.cell_names(&room, k, &names) }
+      goes_on = Making.through_web(&h, functions_of(&room, all.count, false), names.used(), web_places)
+    }
     if not goes_on {
       // It said why.
     } else if Hosting.is_there(host) and not comes_behind(&h, &room, failed, all.count) {
-      run_coded(&h, &room, order, host, all.used(), failed, left, lines, meets, views, &told, crew, &by, tries)
+      run_coded(
+        &h,
+        &room,
+        order,
+        host,
+        all.used(),
+        failed,
+        left,
+        lines,
+        meets,
+        views,
+        web_places,
+        &told,
+        crew,
+        &by,
+        tries,
+      )
     } else {
       for k in 0..length(left) {
         if not left[k] { continue }
         told.is_whole = false
         let one = all.used()[k] else { break }
-        Sourcing.complain(&h.program, Sourcing.place_of(&h.program, one.version.home, one.test.node, 0), not_tried)
+        let at = Sourcing.place_of(&h.program, one.version.home, one.test.node, 0)
+        Sourcing.complain(&h.program, at, not_tried(&room, h.program.effort.test_steps))
       }
     }
   }
@@ -535,13 +590,14 @@ struct Trials {
   frames: ptr          // and the words of their inputs.
   frame_count: u64
   largest: u32         // How many bytes the longest frame of these takes.
+  steps: u64           // How many steps the interpreter takes of one block.
 }
 
 // What one core runs blocks with. An arena has no all-zero value by its type, though its bytes are.
 struct Tester { trials: ptr kept: Arenas.Arena }
 
 // So many cores run blocks at most.
-const most_testers: u32 = 256
+const most_testers: u32 = Crews.most_hands
 // And so many blocks a program has at most.
 const most_blocks: u32 = 1 << 20
 // How much a core comes to hold by the blocks that it runs before it gives it back: most of it is the functions that
@@ -598,7 +654,7 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     }
     r.meets_sha = false
     r.meets_aes = false
-    out.stop = run(&r, &room, row - 1)
+    out.stop = run(&r, &room, row - 1, t.steps)
     // [guard] runs the same inputs again, so this has all of them.
     out.meets = Needs(sha = r.meets_sha, aes = r.meets_aes)
     if let kept = kept_of(&room, &m, cells, k, r.cells) {
@@ -618,7 +674,7 @@ positional fn tries_blocks(tester: &Tester, t: &Trials) -> bool {
     if (out.stop != .done and out.stop != .astray) or out.kept.what != 0 or plan.points == 0 { continue }
     let one = Pir.find(of = &m, name = room.joined([asking(&room, k), "'one"])) else 0
     let own = rows[one] else 0
-    if own != 0 { guard(&r, &room, own - 1, plan, registers, frames, &out.outside) }
+    if own != 0 { guard(&r, &room, own - 1, plan, registers, frames, t.steps, &out.outside) }
   }
   if room.short { atomic_exchange(u32, address(t.is_short), 1) }
   return true
@@ -634,6 +690,7 @@ positional fn guard(
   plan: Reaching.Plan,
   registers: [Reaching.Register],
   frames: [u8],
+  steps: u64,
   out: &Outside,
 ) {
   let bytes = Reaching.frame_bytes(plan)
@@ -653,7 +710,7 @@ positional fn guard(
     }
     if room.short { break }
     r.lent = lent.used()
-    let came = run(&r, &room, row)
+    let came = run(&r, &room, row, steps)
     let is_done = came == .done
     let is_wrong = is_done and (Interpreter.handed(&r)[0] else 0) != 0
     let line = Views.read_number(frame, 0, 4, 0u32)
@@ -716,6 +773,7 @@ positional fn run_all(
   t.outcomes = address(outcomes)
   t.count = count
   t.by = address(by)
+  t.steps = u64(h.program.effort.test_steps)
   if u64(length(views.plans)) < u64(count) { return }
   t.plans = address(views.plans)
   t.registers = address(views.registers)
@@ -790,6 +848,7 @@ positional fn run_all(
 struct Ran {
   way: Hosting.Way = .returned
   kept: Trying.Kept = Trying.Kept()
+  progress: Trying.Progress = Trying.Progress()
   is_run: bool = false
   is_cut: bool = false
   text: u64 = 0        // The address of the words of a fault, in the memory of the core that ran it,
@@ -812,6 +871,7 @@ struct Runs {
   is_short: u32
   is_web: bool         // Whether the cells lie among the constants.
   steps: u64
+  seconds: u32         // How long one call of a block may take.
   plans: ptr           // The plan of each block,
   registers: ptr       // the registers of all of them,
   register_count: u32
@@ -847,6 +907,7 @@ fn run_some(given: ptr) -> u32 {
   let ended = stack(Hosting.Ended)
   ended.text = words_of(&room)
   ended.seat = one.seat
+  ended.seconds = all.seconds
   Hosting.enter_seat(host, one.seat)
   // What the constants of a module of WebAssembly are before a block writes its cells among them.
   var fresh: [u8] = ""
@@ -865,22 +926,21 @@ fn run_some(given: ptr) -> u32 {
     ended.steps = all.steps
     for n in 0..length(report) { report[n] = 0 }
     ended.stack = sat((stacks[k] else 0) + u64(report_bytes))
-    Hosting.run(host, spot, offsets[k] else 0, report, &ended)
-    to.is_cut = ended.is_cut
-    if all.is_web {
-      // What the block kept of its input lies where the page would have it, so only whether it held is known.
-      to.kept.what = if ended.way == .returned and ended.line != 0 then 1 else 0
-      to.kept.input = Trying.no_input
-      to.way = ended.way
-      continue
-    }
-    let memory = Hosting.cells(spot)
+    let memory = if all.is_web then Hosting.constants(spot) else Hosting.cells(spot)
     let at = cells[k] else 0
-    let bytes = memory[at..sat(at + u64(cell_bytes))] else {
+    let bytes = &memory[at..sat(at + u64(cell_bytes))] else {
       atomic_exchange(u32, address(all.is_short), 1)
       break
     }
+    // Each input of the block may take as long as a call, natively and as WebAssembly.
+    let turn = Trying.turn(bytes)
+    ended.turn = if length(turn) == 0 then null else address(turn)
+    ended.block = k + 1
+    Hosting.run(host, spot, offsets[k] else 0, report, &ended)
+    ended.turn = null
+    to.is_cut = ended.is_cut
     to.kept = Trying.read(bytes)
+    to.progress = Trying.progress(bytes)
     to.way = ended.way
     if ended.way != .returned {
       let said: &[u8] = room.zeros(min(ended.count, report_bytes))
@@ -1011,6 +1071,7 @@ positional fn run_coded(
   lines: [u32],
   meets: [Needs],
   views: Handed,
+  web_places: [u32],
   told: &Told,
   crew: Crews.Crew,
   by: &Pages.System,
@@ -1056,8 +1117,9 @@ positional fn run_coded(
     let names = stack(Lists.List([u8]))
     Trying.cell_names(&room, k, &names)
     let name = names.get(0) else { return }
-    let number = if tries.web then 1 else (cells[(Pir.find(of = &m, name = name) else 0)] else 0)
-    if number == 0 {
+    let place: u64 = if tries.web then u64(Making.web_place(&h, web_places[k] else 0))
+        else u64(cells[(Pir.find(of = &m, name = name) else 0)] else 0) * u64(cell_bytes)
+    if place == 0 {
       Sourcing.complain(&h.program, "puckc", lost)
       return
     }
@@ -1079,7 +1141,7 @@ positional fn run_coded(
     }
     offsets[k] = entry.offset else { break }
     stacks[k] = entry.stack else { break }
-    places[k] = u64(number - 1) * u64(cell_bytes) else { break }
+    places[k] = if tries.web then place - 1 else sat(place - u64(cell_bytes)) else { break }
     if let one = &results[k] { one.is_run = true }
   }
   let many = min(min(max(crew.cores, 1), count), Trapping.seats)
@@ -1107,6 +1169,7 @@ positional fn run_coded(
   shared.by = address(by)
   shared.is_web = tries.web
   shared.steps = if tries.scribbles then most_stepped else 0
+  shared.seconds = h.program.effort.test_seconds
   shared.plans = address(views.plans)
   shared.registers = address(views.registers)
   shared.register_count = wrap(u32(length(views.registers)))
@@ -1175,7 +1238,8 @@ positional fn run_coded(
       if got.is_cut { told.cut = sat(told.cut + 1) }
       if got.is_tired {
         told.failed = sat(told.failed + 1)
-        tell(&h, &room, one, k, Trying.Kept(), never_ended, max(lines[k] else 1, 1), "")
+        let gave_up_said = never_ended(&room, h.program.effort.test_steps)
+        tell(&h, &room, one, k, Trying.Kept(), gave_up_said, max(lines[k] else 1, 1), "")
         continue
       }
       let is_outside = got.outside.is_there
@@ -1183,9 +1247,15 @@ positional fn run_coded(
       told.failed = sat(told.failed + 1)
       let said = view_from_pointer([u8], ptr(got.text), min(got.count, report_bytes))
       let how: [u8] = match got.way {
-        returned { if tries.web then " did not hold as WebAssembly" else "" }
+        returned { "" }
         fault { room.joined([" failed", where_, ": ", said]) }
-        endless { room.joined([" timed out", where_, ": ", said]) }
+        endless, overdue { "" }
+      }
+      if got.way == .endless or got.way == .overdue {
+        var came = got.progress
+        if is_outside { came.done = got.outside.input }
+        tell_late(&h, &room, one, came, got.way == .overdue, is_outside, where_)
+        continue
       }
       if is_outside {
         let plan = views.plans[k] else { break }
@@ -1211,9 +1281,9 @@ positional fn words_of(room: &Supplies.Supply) -> &[u8] {
 }
 
 // Runs the function in row [row] on cells that are zeros, to its end or to what stops it.
-positional fn run(r: &Interpreter.Run, room: &Supplies.Supply, row: u32) -> Interpreter.Stop {
+positional fn run(r: &Interpreter.Run, room: &Supplies.Supply, row: u32, steps: u64) -> Interpreter.Stop {
   Interpreter.clear_cells(&r)
-  r.left = most_steps
+  r.left = steps
   let arguments = Interpreter.arguments(&r, 1, &room.from) else { return .full }
   arguments[0] = report_at else { return .full }
   var stop = Interpreter.enter(&r, row, &room.from)
@@ -1237,6 +1307,10 @@ positional fn kept_of(room: &Supplies.Supply, m: &Pir.Module, cells: [u32], nth:
 // The words of what a block says that does not hold. `{a}` stands for what is noted of it.
 const failed_example: [u8] = "Example failed"
 const noted_example: [u8] = "Example failed\nnote: {a}"
+const late_example: [u8] = "This `example` did not end in time\nnote: {a}\nhelp: Look for a loop that does not end, or have the block do less."
+const late_input: [u8] = "This block did not end in time for one of its inputs\nnote: {a}\nhelp: Look for a loop that does not end for that input, or have the block do less for each."
+const late_inputs: [u8] = "This block did not end in time for all of its inputs\nnote: {a}\nhelp: Have the block do less for each input, or split it."
+const stopped_block: [u8] = "This block did not come to its end\nnote: {a}"
 const failed_property: [u8] = "`property` test failed\nnote: {a}\nhelp: Check the result for this input against the condition in `property`."
 const failed_identity: [u8] = "The two sides of this `identity` differ\nnote: {a}\nhelp: Correct the side that is wrong, or say behind `when` for which values they are the same."
 const idle_identity: [u8] = "Too few inputs meet the condition of this `identity`\nnote: {a}\nhelp: Give the parameters a range in which the condition holds more often."
@@ -1277,7 +1351,7 @@ positional fn put_smallest(
   plan = Trying.plan(&room, &h.program, &h.versions, one, &registers)
   while Trying.next_smaller(&room, &n, frame) unbounded {
     Reaching.point(registers.used(), plan, frame, r.base)
-    if run(&r, &room, row) != .done { Interpreter.unwind(&r, 0) continue }
+    if run(&r, &room, row, u64(h.program.effort.test_steps)) != .done { Interpreter.unwind(&r, 0) continue }
     if (Interpreter.handed(&r)[0] else 0) != 0 { Trying.still_fails(&room, &n) }
   }
   Trying.told_narrowed(&room, &h.program, one, &n, &to)
@@ -1340,6 +1414,52 @@ positional fn parameter_name(h: &Making.Making, one: Trying.Block, nth: u32) -> 
   return t.run(param.name)
 }
 
+// Puts behind [to] the input number [input] of the block [one] as the author reads it, or nothing where it has none.
+positional fn put_input(h: &Making.Making, room: &Supplies.Supply, one: Trying.Block, input: u64, to: &Lists.List(u8)) {
+  let words = stack(Lists.List(u8))
+  if not Trying.told(&room, &h.program, &h.versions, one, clamp(input), &words) or words.count == 0 { return }
+  room.push_all(&to, ", `")
+  room.push_all(&to, words.used())
+  room.push_all(&to, "`,")
+}
+
+// Says that the block [one] was ended for the time that it took, [where_] it ran, when it had come as far as [came]:
+// for that of one input, or [is_overdue] for that of all together. [is_guarded] says that it ran where it can reach
+// only what it is given.
+positional fn tell_late(
+  h: &Making.Making,
+  room: &Supplies.Supply,
+  one: Trying.Block,
+  came: Trying.Progress,
+  is_overdue: bool,
+  is_guarded: bool,
+  where_: [u8],
+) {
+  let note = stack(Lists.List(u8))
+  let has_inputs = one.test.sort != .example and came.all != 0
+  let around: [u8] = if is_guarded then ", with nothing around its views" else ""
+  let seconds: [u8] = room.decimal(if is_overdue then Trapping.most_block_seconds else h.program.effort.test_seconds)
+  if not has_inputs {
+    room.push_all(&note, "It")
+  } else if is_overdue {
+    room.push_all(&note, "The inputs together")
+  } else {
+    room.push_all(&note, room.joined(["Input ", room.decimal(sat(came.done + 1)), " of ", room.decimal(came.all)]))
+    put_input(&h, &room, one, came.done, &note)
+  }
+  room.push_all(&note, room.joined([" took more than ", seconds, " seconds", where_, around, "."]))
+  if has_inputs {
+    let count: [u8] = room.decimal(came.done)
+    room.push_all(
+      &note,
+      if is_overdue then room.joined([" By then ", count, " of ", room.decimal(came.all), " held."])
+          else room.joined([" The ", count, " before it held."]),
+    )
+  }
+  let text: [u8] = if one.test.sort == .example then late_example else if is_overdue then late_inputs else late_input
+  Sourcing.failed(&h.program, one.version.home, one.test.node, 1, .X004, text, note.used())
+}
+
 // Says which block did not hold, the one at [nth], and for which input. [how] says how it did not come to its end, or
 // nothing, and then [stopped] the line at which, and [where_] by what it was run, or nothing for the interpreter.
 positional fn tell(
@@ -1361,6 +1481,7 @@ positional fn tell(
   var line: u32 = 1
   if how != "" {
     line = stopped
+    text = stopped_block
     room.push_all(&note, "The block")
     room.push_all(&note, how)
   } else if one.test.sort != .example and kept.input == Trying.no_input {

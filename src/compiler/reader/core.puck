@@ -443,7 +443,7 @@ export struct Value {
   /// Whether its number may lie outside of its type, as that of a sum. What is stored or handed over never does.
   is_loose: bool = false
   is_said: bool = false   /// Whether the source says its type, so that somebody chose its width.
-  holds_cut: bool = false /// Whether a step that cuts to a type is among those whose width it takes.
+  holds_cut: bool = false  /// Whether a step that cuts to a type is among those whose width it takes.
   /// While the code is read, what the name with a written type stands for is a second row of the value that it was
   /// given: that one is [said_of] of the row, and the row [said_as] of it. No step reads the second row once the code
   /// is kept ([Step.said]).

@@ -9,6 +9,9 @@
 ///
 /// Each world is read and made by itself ([Worldmaking]), so the cost is that of reading the program for each world.
 raw module Assembling
+import CommandLines
+import CommandLine
+import Checkouts
 import Blueprints
 import CodeTables
 import Commands
@@ -21,7 +24,9 @@ import PlanDigests
 import Processors
 import Sha256
 import Shell
+import Sourcing
 import Stores
+import Swaps
 import Systems
 import Takers
 import Targets
@@ -62,31 +67,22 @@ export struct Planned {
 
 const sign: [u8] = "/src/std/memory/memory.puck"
 
-/// Does `puckc compose` with the words behind its name. Returns the exit code.
-export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
-  let asked = stack(Asked(out = "out", is_web = Systems.own == .web, is_windows = Systems.own == .windows))
-  let paths = stack(Lists.List(Shell.Path))
-  var at: u64 = 0
-  while at < length(words) bound 4096 {
-    let word = words[at].text
-    at += 1
-    if word == "--out" {
-      asked.out = (words[at] else Shell.Path()).text
-      at += 1
-    } else if word == "--platform" {
-      let system = Systems.named((words[at] else Shell.Path()).text) else {
-        return refuse("`--platform` takes `windows`, `linux` or `web`", "", 2)
-      }
-      asked.is_windows = system == .windows
-      asked.is_web = system == .web
-      at += 1
-    } else if (word[0..2] else "") == "--" {
-      return refuse("unknown option `", m.room.joined([word, "`"]), 2)
-    } else {
-      m.room.push(&paths, Shell.Path(text = word))
-    }
+// Takes `--out` and `--platform` of [typed] into [asked].
+positional fn take_target(typed: &CommandLines.Parsed, asked: &Asked) {
+  if let out = CommandLines.value(&typed, CommandLine.opt_out) { asked.out = out }
+  let name = CommandLines.value(&typed, CommandLine.opt_platform) else ""
+  if let system = Systems.named(name) {
+    asked.is_windows = system == .windows
+    asked.is_web = system == .web
   }
-  if paths.count == 0 or asked.out == "" { return refuse("name a file or a folder", "", 2) }
+}
+
+/// Does `puckc compose` with the words behind its name. Returns the exit code.
+export positional fn compose(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
+  let asked = stack(Asked(out = "out", is_web = Systems.own == .web, is_windows = Systems.own == .windows))
+  take_target(&typed, &asked)
+  let paths = stack(Lists.List(Shell.Path))
+  Checkouts.put_operands(&m, &typed, 0, &paths)
   let sources = stack(Lists.List(Source))
   if not gather(&m, paths.used(), &sources) { return 2 }
   let names = stack(Lists.List(Named))
@@ -104,30 +100,11 @@ export positional fn compose(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
 
 /// Does `puckc build` with the words behind its name: images, interfaces, layouts and shaders of the modules of the
 /// paths, by digest under `<out>/o`. No world is composed. Returns the exit code.
-export positional fn build(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
+export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 {
   let asked = stack(Asked(out = "out", is_web = Systems.own == .web, is_windows = Systems.own == .windows))
+  take_target(&typed, &asked)
   let paths = stack(Lists.List(Shell.Path))
-  var at: u64 = 0
-  while at < length(words) bound 4096 {
-    let word = words[at].text
-    at += 1
-    if word == "--out" {
-      asked.out = (words[at] else Shell.Path()).text
-      at += 1
-    } else if word == "--platform" {
-      let system = Systems.named((words[at] else Shell.Path()).text) else {
-        return refuse("`--platform` takes `windows`, `linux` or `web`", "", 2)
-      }
-      asked.is_windows = system == .windows
-      asked.is_web = system == .web
-      at += 1
-    } else if (word[0..2] else "") == "--" {
-      return refuse("unknown option `", m.room.joined([word, "` of build"]), 2)
-    } else {
-      m.room.push(&paths, Shell.Path(text = word))
-    }
-  }
-  if paths.count == 0 or asked.out == "" { return refuse("name a file or a folder", "", 2) }
+  Checkouts.put_operands(&m, &typed, 0, &paths)
   let sources = stack(Lists.List(Source))
   if not gather(&m, paths.used(), &sources) { return 2 }
   let folder = m.room.joined([asked.out, "/o"])
@@ -143,6 +120,8 @@ export positional fn build(m: &Shell.Shell, words: [Shell.Path]) -> u32 {
   var is_made = Worldmaking.modules(&w, order)
   Shell.say(w.program.messages.used())
   if is_made {
+    Shell.warn(Sourcing.unjudged_line(&w.program, &w.room))
+    Shell.warn(Swaps.kept_line(&w.room, w.kept_calls))
     say_modules(&m, w.said.used())
     for laid in w.made.layouts { is_made = is_made and put(&m, folder, laid.text) != "" }
     for image in w.images.used() { is_made = is_made and put(&m, folder, image.bytes) != "" }
@@ -368,6 +347,10 @@ export positional fn made(
   let is_made = Worldmaking.compose(&w, one.name, order)
   Shell.say(w.program.messages.used())
   to.said = m.room.copy(w.program.messages.used())
+  if is_made {
+    Shell.warn(Sourcing.unjudged_line(&w.program, &w.room))
+    Shell.warn(Swaps.kept_line(&w.room, w.kept_calls))
+  }
   if is_made and not asked.is_store { say_modules(&m, w.said.used()) }
   let is_written = is_made and write(&m, &w, one, &asked, folder, &to)
   Worldmaking.close(&w)

@@ -23,7 +23,7 @@ not judgments that the code must change.
 |---|---|
 | `Uuids.read` | Errors in two characters cancel. A flipped high bit at hyphen 8 and an invalid digit at 9 suffice. |
 | `Samples.chance` | The sum is cut before scaling. Check the [long samples](../after-a-mend-chance/prompt.md). The accuracy promise fails. |
-| `BigIntegers.read_decimal` | A 256-turn limit misses a scan of up to 270 groups. Try 5,120 zeros and a one-word output. |
+| `BigWords.read_decimal` | A 256-turn limit misses a scan of up to 270 groups. Try 5,120 zeros and a one-word output. |
 | `Integers.inverse_of` | Check the least-shift promise by exhibiting a smaller working shift for every dividend in a small range. |
 | `Samples.middle` | For −1 and 2 the result is 1. The word “mean” leaves rounding open. Check both signs. |
 | `Fits.fit` | Try a missing part with prior 64. Check whether the result really leaves that cost alone. |
@@ -39,7 +39,7 @@ correcting it. A changed truth value requires a ruling, never automatic restorat
   Distinguish what is tried on `u256` from what is proved.
 - In `fits.puck`, the falling spread explains termination. Dependence may involve a sum
   of columns. In `solver.puck`, find why `holds` is sufficient.
-- In `bigintegers.puck`, keep the group-size argument involving `longest_power`, and
+- In `bigwords.puck`, keep the group-size argument involving `longest_power`, and
   the guarantee about `most_words`, refusal and untouched output. Inspect the emitted
   carry sequence before accepting any assertion about a processor flag.
 - In `uuids.puck`, identify who supplies randomness and the version of `empty`.
