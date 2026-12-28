@@ -195,8 +195,8 @@ positional fn kept_apart(c: &Writing.Writer, f: &Modules.Function) {
   let token = sat(name - 2)
   let types = &c.s.desk.types[0] else { return }
   var is_wide = false
-  for k in 0..=f.params.count {
-    let type = if k < f.params.count then c.s.param_of(f, k).type else f.gives
+  for k in 0..f.params.count {
+    let type = c.s.param_of(f, k).type
     if type == 0 { continue }
     if types.row(type).is.form == .behaviour {
       c.s.tell_at(
@@ -210,6 +210,13 @@ positional fn kept_apart(c: &Writing.Writer, f: &Modules.Function) {
       return
     }
     for atom in types.atoms(type) {
+      let is = types.row(atom).is
+      is_wide = is_wide or (is.kind == .u64 and is.lanes == 4)
+    }
+  }
+  // What it gives is no block, and is held to the same registers.
+  if f.gives != 0 {
+    for atom in types.atoms(f.gives) {
       let is = types.row(atom).is
       is_wide = is_wide or (is.kind == .u64 and is.lanes == 4)
     }
