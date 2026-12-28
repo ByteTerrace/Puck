@@ -987,11 +987,8 @@ positional fn reach_of(all: [Reach], hand: u32) -> Reach? {
 positional fn may_hide(promise: &Promise, from: i64, to: i64) -> bool {
   if length(promise.shown) == 0 { return true }
   let first = byte_of(from) else { return true }
-  for k in 0..clamp(sat(to - from), 0, i64(most_bytes)) {
-    let at = (first + wrap(u32(k)))
-    if at < most_bytes and BitWords.contains(of = promise.shown, number = at) { return false }
-  }
-  return true
+  let count = wrap(u32(clamp(sat(to - from), 0, i64(most_bytes))))
+  return not BitWords.intersects_range(of = promise.shown, at = first, count = count)
 }
 
 // Whether two shapes hide the same bytes of a thing, or of each of many.
