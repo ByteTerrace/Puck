@@ -61,7 +61,7 @@ export struct Versions {
   has_table: Lists.List(bool)  // Of each symbol whether the program has a table or a cell of that name.
   sound: &[Sound]           // Of each module whether code can be made of it,
   is_whole_: &[bool]        // and the same as the workers read it.
-  noted: &[Workers.Noted]
+  noted: &[Spans.Span]      // Of each module its functions in the two lists below.
   addressed: Lists.List(bool)
   seconds: Lists.List(bool)
   is_noted: bool            // Whether what is noted is of the modules that there are.
@@ -169,7 +169,7 @@ export positional fn asked(v: &Versions, home: u32, function: u32, types: u32) -
     Keyed.Says(
       home = there,
       function = at,
-      is_second = at < noted.count and (v.seconds.get(i64(noted.at) + i64(at)) else false),
+      is_second = noted.get(v.seconds.used(), at) else false,
       given = table.types(given),
       handed = [],
       taken = [],
@@ -227,7 +227,7 @@ positional fn notes(v: &Versions) {
         if u64(which) < length(addressed) { addressed[which] = true }
       }
     }
-    v.noted[home] = Workers.Noted(at = at, count = count) else { return }
+    v.noted[home] = Spans.Span(at = at, count = count) else { return }
   }
 }
 

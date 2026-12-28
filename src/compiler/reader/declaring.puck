@@ -502,7 +502,7 @@ positional fn choice(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
       } else if is_twice(&c, node, part, one, all.used(), gone.used(), counts) {
         is_right = false
       }
-      if is_gone { put(&c, &gone, one) } else { put(&c, &all, one) }
+      if is_gone { c.s.work.push(&gone, one) } else { c.s.work.push(&all, one) }
     }
     part = c.s.after(node, part)
   }
@@ -525,6 +525,8 @@ positional fn choice(c: &Writing.Writer, own: &Modules.Declared) -> u32 {
   }
   let types = &c.s.desk.types[0] else { return 0 }
   if not is_right { return 0 }
+  by_number(&c, all.used())
+  by_number(&c, gone.used())
   return c.s.typed(Types.Type(
     form = .choice,
     kind = c.s.row(kind).is.kind,
@@ -674,16 +676,7 @@ positional fn is_twice(
   return true
 }
 
-// Puts [one] among [all], in the order of their numbers.
-positional fn put(c: &Writing.Writer, all: &Lists.List(Types.Part), one: Types.Part) {
-  let number = c.s.number_in_run(one.number)
-  c.s.work.push(&all, one)
-  var at = sat(all.count - 1)
-  while at > 0 bound nowhere {
-    let before = all.get(i64(at) - 1) else { break }
-    if c.s.number_in_run(before.number).is_below(number) { break }
-    let _ = all.set(index = at, item = before)
-    let _ = all.set(index = i64(at) - 1, item = one)
-    at -= 1
-  }
+// Puts the variants [all] of an enum in the order of their numbers, of which no two are the same in one that is right.
+positional fn by_number(c: &Writing.Writer, all: &[Types.Part]) {
+  c.s.work.sort(items = all, less = (a, b) { c.s.number_in_run(a.number).is_below(c.s.number_in_run(b.number)) })
 }

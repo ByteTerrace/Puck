@@ -10,6 +10,7 @@
 ///     Lastcheck.check(&p.promise, length(code), read, &found, from)
 module Promising
 import ArmReading
+import BitWords
 import Chips
 import Lastcheck
 import Lists
@@ -152,10 +153,7 @@ positional fn shape(p: &Maker, types: &Types.Table, type: u32, is_many: bool, is
   if p.shaped.count >= most_shapes { return Lastcheck.mixed }
   p.room.push(&p.shaped, key)
   let made: u8 = wrap(u8(p.shaped.count))
-  if not is_written {
-    let row = made / Lastcheck.row_bits
-    p.frozen[row] = p.frozen[row] | (1u64 << (made % Lastcheck.row_bits))
-  }
+  if not is_written { BitWords.add(to = p.frozen, number = made) }
   let bytes = i64(types.row(type).bytes)
   lay(&p, &types, type, 0, made, if is_many then bytes else 0)
   // Behind a thing that stands by itself lies something else.
@@ -688,16 +686,12 @@ export positional fn buffers(p: &Maker, at: i64, bytes: i64) {
   let end = sat(from + bytes)
   let first = from / 8
   if first >= 0 and first < i64(Lastcheck.most_words) {
-    let k: u32 = wrap(u32(first / Lastcheck.row_bits))
-    let had = p.started[k] else { return }
-    p.started[k] = had | (1u64 << wrap(u32(first % Lastcheck.row_bits))) else { return }
+    BitWords.add(to = p.started, number = wrap(u32(first))) else { return }
   }
   while from < end bound greatest(u32) {
     let word = from / 8
     if word >= 0 and word < i64(Lastcheck.most_words) {
-      let k: u32 = wrap(u32(word / Lastcheck.row_bits))
-      let had = p.buffered[k] else { return }
-      p.buffered[k] = had | (1u64 << wrap(u32(word % Lastcheck.row_bits))) else { return }
+      BitWords.add(to = p.buffered, number = wrap(u32(word))) else { return }
     }
     from = sat(from + 8)
   }
@@ -749,13 +743,16 @@ const byte_rows: u32 = Lastcheck.most_words * Lastcheck.word_bytes / Lastcheck.r
 
 positional fn say(p: &Maker, at: i64, bytes: i64, shown: bool) {
   let from = sat(at + i64(Lastcheck.words_below) * 8)
-  for k in 0..clamp(bytes, 0, i64(greatest(i32))) {
-    let byte = sat(from + k)
-    let word = byte / Lastcheck.row_bits
-    if byte < 0 or word >= byte_rows { continue }
-    let own = 1u64 << (wrap(u32(byte)) % Lastcheck.row_bits)
-    let had = p.shown[wrap(u32(word))] else { return }
-    p.shown[wrap(u32(word))] = if shown then had | own else had & ~own else { return }
+  let end = sat(from + clamp(bytes, 0, i64(greatest(i32))))
+  // What lies outside of the frame that is followed is not said.
+  let followed = i64(byte_rows) * i64(Lastcheck.row_bits)
+  let low: u32 = wrap(u32(clamp(from, 0, followed)))
+  let high: u32 = wrap(u32(clamp(end, 0, followed)))
+  let count: u32 = sat(high - low)
+  if shown {
+    BitWords.add_range(to = p.shown, at = low, count = count) else { return }
+  } else {
+    BitWords.remove_range(from = p.shown, at = low, count = count)
   }
 }
 

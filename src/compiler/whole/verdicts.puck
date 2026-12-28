@@ -40,6 +40,7 @@ import Checkouts
 import Crews
 import Examining
 import Files
+import Graphs
 import Lists
 import Making
 import Names
@@ -95,7 +96,9 @@ export struct Book {
   names: Names.Names             // The names of the pages, and for each the sources that have one of that name or
   homes: Lists.List(Home)        // implement it, in their order.
   ways: Lists.List(u32)          // The sources that others lead to at once,
-  leads: &[Leads]                // and which of these each does.
+  by_code: &[Spans.Span]         // and which of these each does by its code,
+  by_tests: &[Spans.Span]        // by its tests
+  by_links: &[Spans.Span]        // and by the links in its comments.
   relied: Lists.List(u32)        // Those that the language calls by itself,
   plans: Lists.List(u32)         // and those with a world or a node.
   parts: &[Part]                 // What a stamp has of each source.
@@ -110,13 +113,6 @@ export struct Remarks { all: [Remark] = [] }
 
 /// That a source has a page with a name, or one that implements that.
 export struct Home { name: u32 = 0 source: u32 = 0 is_own: bool = false }
-
-/// Where a source leads to, in [Book.ways]: by its code, by its tests and by the links in its comments.
-export struct Leads {
-  code: Spans.Span = Spans.Span()
-  tests: Spans.Span = Spans.Span()
-  links: Spans.Span = Spans.Span()
-}
 
 // What a source is for a stamp of another one: by its code, with the files beside it, and by its heads. Nothing before
 // somebody asks.
@@ -262,23 +258,13 @@ positional fn homes_of(v: &Book, run: u32) -> [Home] {
   return rest[0..end] else []
 }
 
-// Marks the sources [first] and by their code all that these lead to.
-positional fn spread(m: &Shell.Shell, v: &Book, first: [u32], marks: &[bool]) {
-  let open = stack(Lists.List(u32))
-  bring(&m, first, marks, &open)
-  while open.count > 0 bound greatest(u32) {
-    let at = open.pop() else { break }
-    bring(&m, (v.leads[at] else Leads()).code.view(v.ways.used()) else [], marks, &open)
-  }
-}
+// Marks the sources [all] in [marks].
+positional fn mark(all: [u32], marks: &[bool]) { for at in all { marks[at] = true else { continue } } }
 
-positional fn bring(m: &Shell.Shell, all: [u32], marks: &[bool], open: &Lists.List(u32)) {
-  for at in all {
-    let is_had = marks[at] else true
-    if is_had { continue }
-    marks[at] = true else { continue }
-    m.room.push(&open, at)
-  }
+// Marks all that the sources of [marks] lead to by their code, and all that those lead to.
+positional fn spread(m: &Shell.Shell, v: &Book, marks: &[bool]) {
+  let graph = stack(Graphs.Graph(ways = v.by_code, ends = v.ways.used()))
+  if not Graphs.spread(of = &graph, marks = marks, from = &m.room.from) { m.room.mark_short() }
 }
 
 positional fn is_plan(v: &Book, at: u32) -> bool {
@@ -288,12 +274,11 @@ positional fn is_plan(v: &Book, at: u32) -> bool {
 // By source whether the check of the source [at] can look into it. That has no place for what its comments link to.
 positional fn reach(m: &Shell.Shell, v: &Book, at: u32) -> &[bool] {
   let marks: &[bool] = m.room.zeros(length(v.sources))
-  let own = v.leads[at] else { return marks }
   marks[at] = true else { return marks }
-  spread(&m, &v, v.relied.used(), marks)
-  spread(&m, &v, own.code.view(v.ways.used()) else [], marks)
-  spread(&m, &v, own.tests.view(v.ways.used()) else [], marks)
-  if is_plan(&v, at) { spread(&m, &v, v.plans.used(), marks) }
+  mark(v.relied.used(), marks)
+  mark((v.by_tests[at] else Spans.Span()).view(v.ways.used()) else [], marks)
+  if is_plan(&v, at) { mark(v.plans.used(), marks) }
+  spread(&m, &v, marks)
   return marks
 }
 
@@ -341,7 +326,7 @@ positional fn put_all(m: &Shell.Shell, v: &Book, p: &Pens.Pen, marks: [bool], he
 // The stamp of the source [at], whose check can look into [marks], or nothing without memory.
 positional fn stamp(m: &Shell.Shell, v: &Book, at: u32, marks: [bool]) -> [u8] {
   let one = v.sources[at] else { return "" }
-  let own = v.leads[at] else { return "" }
+  let links = v.by_links[at] else { return "" }
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
   let _ = p.string("source")
@@ -351,7 +336,8 @@ positional fn stamp(m: &Shell.Shell, v: &Book, at: u32, marks: [bool]) -> [u8] {
   put_all(&m, &v, &p, marks, false)
   // A link leads to a declaration, and through its type to one of another module.
   let linked: &[bool] = m.room.zeros(length(v.sources))
-  spread(&m, &v, own.links.view(v.ways.used()) else [], linked)
+  mark(links.view(v.ways.used()) else [], linked)
+  spread(&m, &v, linked)
   for k in 0..length(linked) { linked[k] = linked[k] and not (marks[k] else true) }
   put_all(&m, &v, &p, linked, true)
   if is_plan(&v, at) {
@@ -372,8 +358,9 @@ positional fn lie_key(m: &Shell.Shell, v: &Book, at: u32) -> [u8] {
   let had = v.lie_keys[at] else { return "" }
   if had != "" { return had }
   let marks: &[bool] = m.room.zeros(length(v.sources))
-  spread(&m, &v, stack([at]), marks)
-  spread(&m, &v, v.relied.used(), marks)
+  mark(stack([at]), marks)
+  mark(v.relied.used(), marks)
+  spread(&m, &v, marks)
   let p = stack(Pens.Pen)
   p.write(&m.room.from)
   let _ = p.string("lies")
@@ -427,13 +414,14 @@ positional fn from_outside(m: &Shell.Shell, v: &Book, marks: [bool], taken: [boo
 // By source whether any that somebody asked for leads to it.
 positional fn taken_in(m: &Shell.Shell, v: &Book) -> &[bool] {
   let taken: &[bool] = m.room.zeros(length(v.sources))
-  spread(&m, &v, v.relied.used(), taken)
+  mark(v.relied.used(), taken)
   for at in 0..count_of(&v) {
     let one = v.sources[at] else { break }
     if not one.is_asked { continue }
-    spread(&m, &v, stack([at]), taken)
-    spread(&m, &v, (v.leads[at] else Leads()).tests.view(v.ways.used()) else [], taken)
+    mark(stack([at]), taken)
+    mark((v.by_tests[at] else Spans.Span()).view(v.ways.used()) else [], taken)
   }
+  spread(&m, &v, taken)
   return taken
 }
 
@@ -452,7 +440,9 @@ export positional fn open(m: &Shell.Shell, v: &Book, sources: [Assembling.Source
   v.remarks = m.room.zeros(count)
   v.along = m.room.zeros(count)
   v.reached = m.room.zeros(count)
-  v.leads = m.room.zeros(count)
+  v.by_code = m.room.zeros(count)
+  v.by_tests = m.room.zeros(count)
+  v.by_links = m.room.zeros(count)
   v.parts = m.room.zeros(count)
   v.stamps = m.room.zeros(count)
   v.lie_keys = m.room.zeros(count)
@@ -491,11 +481,9 @@ positional fn connect(m: &Shell.Shell, v: &Book) {
   m.room.sort(items = &v.homes.used(), less = (a, b) { a.name < b.name or (a.name == b.name and a.source < b.source) })
   for k in 0..count_of(&v) {
     let facts = v.facts[k] else { break }
-    v.leads[k] = Leads(
-      code = led_to(&m, &v, facts.names, k),
-      tests = led_to(&m, &v, facts.tests, k),
-      links = led_to(&m, &v, facts.links, k),
-    ) else { break }
+    v.by_code[k] = led_to(&m, &v, facts.names, k) else { break }
+    v.by_tests[k] = led_to(&m, &v, facts.tests, k) else { break }
+    v.by_links[k] = led_to(&m, &v, facts.links, k) else { break }
   }
   for nth in 0..Sourcing.relied_count {
     let run = v.names.find(Sourcing.relied(nth)) else { continue }
@@ -577,7 +565,9 @@ positional fn stamp_after(change: Change, m: &Shell.Shell) -> [u8] {
   let v = stack(Book)
   v.sources = sources
   v.facts = facts
-  v.leads = m.room.zeros(length(sources))
+  v.by_code = m.room.zeros(length(sources))
+  v.by_tests = m.room.zeros(length(sources))
+  v.by_links = m.room.zeros(length(sources))
   v.parts = m.room.zeros(length(sources))
   v.front = if change == .front then other else digest
   connect(&m, &v)
@@ -629,7 +619,7 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
         wrap(v.left += 1)
         for k in 0..length(marks) { if marks[k] { v.reached[k] = true else { break } } }
         // What its comments link to has to be there, whole.
-        spread(&m, &v, (v.leads[at] else Leads()).links.view(v.ways.used()) else [], v.reached)
+        mark((v.by_links[at] else Spans.Span()).view(v.ways.used()) else [], v.reached)
       }
     }
     v.how[at] = how else { break }
@@ -641,8 +631,9 @@ export positional fn decide(m: &Shell.Shell, v: &Book) {
     if not is_taken or length((v.lies[at] else Learned()).all) == 0 { continue }
     v.along[at] = true else { break }
     v.reached[at] = true else { break }
-    spread(&m, &v, (v.leads[at] else Leads()).code.view(v.ways.used()) else [], v.reached)
   }
+  // All that the code of what is reached leads to is reached with it.
+  spread(&m, &v, v.reached)
 }
 
 // The verdict on the source [at], if a check found it right with the same stamp and nothing else has come from
