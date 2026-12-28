@@ -1,0 +1,528 @@
+/// Weighs the two sides of a line `left => right` of an `identity`: what each costs by the price model ([Costs]), as
+/// code of its own for the baseline target.
+///
+///     let both = Weighed.weigh(&by, &m, row, lefts, rights, cases)
+///     if both.is_dear() { ... }
+///
+/// A side is made as a shipped program makes a function: what it calls goes into it, the passes simplify it
+/// ([Polishing]), and it is linked. No line of an `identity` helps either side. How often its branches go which way and
+/// its loops turn is counted by the interpreter over the cases that the caller drew, which meet what stands behind
+/// `when`. The longest time knows nothing of `when`.
+///
+/// The answer hangs on the code of the two sides and on the cases alone. All that limits it counts steps, so it is the
+/// same on every machine and with any number of cores. It costs the passes and the linker for two small functions, and
+/// the price model for each.
+module Weighed
+import Arenas
+import BuildCaches
+import ByBlock
+import Cores
+import Costs
+import Edited
+import Interpreter
+import Linked
+import Lists
+import Merged
+import Pages
+import Pir
+import Placing
+import Polishing
+import Spans
+import Supplies
+import Texts
+import Verifier
+
+const nowhere: u32 = Pir.nowhere
+
+/// How much worse a right side may be is one part of so many, a quarter: that is how far a price of the model may be
+/// from what a Steam Deck measures.
+export const margin: u64 = 4
+
+// Less than a cycle of time or so many bytes never counts, since the model cannot tell such code apart. A function
+// begins at a multiple of 16 bytes, so fewer of them may move nothing.
+const least_cycles: u64 = 1
+const least_bytes: u64 = 16
+
+// A cycle of the baseline processor in picoseconds.
+const cycle: u64 = u64(Cores.low.picoseconds) / Cores.low.cycles
+
+/// Over how many cases a side is run at most, as many as a `property` draws at first.
+export const most_cases: u32 = 400
+
+/// Fewer cases than this say nothing of how often a branch goes which way, and as many as a trial asks for do. With
+/// fewer the price model takes each way alike and each loop to its limit.
+export const enough_cases: u32 = 32
+
+/// How many inputs are drawn to find [most_cases] that meet the condition of a line: some ten for each, which a
+/// condition that one input in ten meets still fills.
+export const most_draws: u32 = 4096
+
+/// How many steps the interpreter takes for one case at most. A case that runs longer is not counted, and then none of
+/// the line is: a side of a line that pays is far shorter.
+export const most_steps: u64 = 1 << 20
+
+// How many instructions the price model runs for one time of a side at most, as `puckc ask` does. A side that takes
+// more has no price, and the line is told.
+const most_priced: u64 = 1 << 26
+
+// The addresses that an arena of a weighing begins with, and where the interpreter has the memory of a program.
+const first_bytes: u64 = 1 << 24
+const base: u64 = 4096
+const memory_bytes: u32 = 4096
+
+/// What a side costs: picoseconds, and the bytes of its code with that of the functions which it still calls. The
+/// greatest number says of a time that no limit is known for it, as with loops up to a `u32` within each other. It is
+/// more than any other.
+export struct Weight { usual: u64 = 0 longest: u64 = 0 bytes: u64 = 0 }
+
+/// Whether the two sides of a line have prices, and why not.
+export enum State: u8 {
+  unasked = 0      /// Nobody weighed the line, as for a version that the types leave out.
+  priced = 1
+  no_memory = 2    /// The system gave no memory. Nothing is known then that would be the same anywhere.
+  bad_sides = 3    /// The code made of the two sides is not right, a fault of this module.
+  bad_passes = 4   /// The code that a pass made of them is not right.
+  unlinked = 5     /// The linker made no code of a side.
+  unpriced = 6     /// The model has no price for an instruction of a side.
+  long = 7         /// The model ran as many instructions of a side as it takes, and was not done.
+}
+
+/// Both sides of a line, and what the linker or a pass said where [state] is [State.unlinked] or [State.bad_passes].
+export struct Both {
+  left: Weight = Weight()
+  right: Weight = Weight()
+  state: State = .unasked
+  why: [u8] = ""
+}
+
+/// Inputs of a line that meet its condition: the registers of its parameters, one input after the other, [each] of them
+/// to an input.
+export struct Cases { lanes: [u128] each: u32 = 0 count: u32 = 0 is_all: bool = false }
+
+// ---- What comes of it
+
+positional fn is_over(is: u64, than: u64, least: u64) -> bool {
+  return is > sat(than + max(than / margin, least))
+}
+
+/// Whether the right side is clearly worse: more than a quarter, and more than the least that the model can tell,
+/// slower usually or at the longest, or larger. Without prices nobody knows, which [Both.state] says.
+export positional fn is_dear(b: Both) -> bool {
+  return b.state == .priced
+      and (is_over(b.right.usual, b.left.usual, least_cycles * cycle)
+          or is_over(b.right.longest, b.left.longest, least_cycles * cycle)
+          or is_over(b.right.bytes, b.left.bytes, least_bytes))
+}
+
+example {
+  let left = Weight(usual = 900, longest = 900, bytes = 20)
+  let priced = Both(left = left, right = Weight(usual = 1300, longest = 1300, bytes = 20), state = .priced)
+  is_dear(priced)
+  // Within a cycle of 285 ps, or a quarter, or 16 bytes, nothing is said.
+  not is_dear(Both(left = left, right = Weight(usual = 1125, longest = 1100, bytes = 36), state = .priced))
+  is_dear(Both(left = left, right = Weight(usual = 100, longest = 100, bytes = 37), state = .priced))
+  is_dear(Both(left = left, right = Weight(usual = 900, longest = 1300, bytes = 20), state = .priced))
+  not is_dear(Both(left = left, right = Weight(usual = 9000, longest = 9000, bytes = 20), state = .unlinked))
+  // A time without a limit is more than any other, and no more than another such one.
+  let endless = Weight(usual = greatest(u64), longest = greatest(u64), bytes = 20)
+  is_dear(Both(left = left, right = endless, state = .priced))
+  not is_dear(Both(left = endless, right = left, state = .priced))
+  not is_dear(Both(left = endless, right = endless, state = .priced))
+}
+
+/// [of] in words: "0.90 ns, at most 1.20 ns, in 24 bytes".
+export positional fn said(room: &Supplies.Supply, of: Weight) -> [u8] {
+  return room.joined([
+    ns(&room, of.usual),
+    if of.usual == greatest(u64) then ", at most " else " ns, at most ",
+    ns(&room, of.longest),
+    if of.longest == greatest(u64) then ", in " else " ns, in ",
+    room.decimal(of.bytes),
+    " bytes"
+  ])
+}
+
+// So many picoseconds as nanoseconds with two digits behind the point.
+positional fn ns(room: &Supplies.Supply, time: u64) -> [u8] {
+  if time == greatest(u64) { return "no limit known" }
+  let all: u64 = sat(time + 5) / 10
+  return room.copy(Texts.decimal_steps(all, 2, stack([u8; Texts.longest_number])))
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 4096]))
+  let room = stack(Supplies.Supply)
+  room.open(&arena.source)
+  said(&room, Weight(usual = 900, longest = 1204, bytes = 24)) == "0.90 ns, at most 1.20 ns, in 24 bytes"
+  said(&room, Weight(usual = greatest(u64), longest = greatest(u64), bytes = 7))
+      == "no limit known, at most no limit known, in 7 bytes"
+}
+
+// ---- The sides as functions
+
+// What makes and prices them.
+struct Bench {
+  stay: Arenas.Arena
+  room: Supplies.Supply
+  code: Edited.Code
+  linker: Placing.Linker
+  linked: Linked.Program
+  cost: Costs.Cost
+  has_linker: bool
+  has_cost: bool
+}
+
+positional fn open(b: &Bench, by: &Pages.System) -> bool {
+  if not b.stay.open(by = &by, first = first_bytes) { return false }
+  b.room.open(&b.stay.source)
+  if not b.code.arena.open(by = &by, first = first_bytes) { return false }
+  b.code.room.open(&b.code.arena.source)
+  b.code.rows.open(&b.stay.source)
+  // One platform for every host, so that the prices are the same on each.
+  let goal = Linked.Goal(which = .x64, wide = .x64, platform = .win64, wider = true)
+  b.has_linker = true
+  return b.linker.open(goal, &by)
+}
+
+positional fn close_bench(b: &Bench) {
+  if b.has_cost { b.cost.close() }
+  if b.has_linker { b.linker.close() }
+  b.code.arena.close()
+  b.stay.close()
+}
+
+// The function [name] of [m], from 1, or 0.
+positional fn row_of(m: &Pir.Module, name: u32) -> u32 {
+  for k in 0..m.functions.count { if (m.functions.get(k) else Pir.Function()).name == name { return sat(k + 1) } }
+  return 0
+}
+
+positional fn put_value(
+  r: &Supplies.Supply,
+  m: &Pir.Module,
+  f: &Pir.Function,
+  type: Pir.Type,
+  step: u32,
+  region: u32,
+) -> u32 {
+  let at = wrap(m.names.count - f.names.at)
+  r.push(&m.names, 'v')
+  let own: u32 = wrap(m.values.count - f.values.at)
+  r.push_number(&m.names, own)
+  let name = Spans.Span(at = at, count = wrap(m.names.count - f.names.at - at))
+  r.push(&m.values, Pir.Value(type = type, name = name, step = step, region = region))
+  return own
+}
+
+positional fn put_numbers(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, numbers: [u128]) -> Spans.Span {
+  let at: u32 = wrap(m.numbers.count - f.numbers.at)
+  r.push_all(&m.numbers, numbers)
+  return Spans.Span(at = at, count = wrap(m.numbers.count - f.numbers.at - at))
+}
+
+positional fn put_distances(
+  r: &Supplies.Supply,
+  m: &Pir.Module,
+  f: &Pir.Function,
+  distances: [Pir.Distance],
+) -> Spans.Span {
+  let at: u32 = wrap(m.distances.count - f.distances.at)
+  r.push_all(&m.distances, distances)
+  return Spans.Span(at = at, count = wrap(m.distances.count - f.distances.at - at))
+}
+
+positional fn put_step(
+  r: &Supplies.Supply,
+  m: &Pir.Module,
+  f: &Pir.Function,
+  row: Pir.Step,
+  reads: [u32],
+  gives: Spans.Span,
+) {
+  var step = row
+  step.results = gives
+  step.operands = Spans.Span(at = wrap(m.operands.count - f.operands.at), count = wrap(u32(length(reads))))
+  r.push_all(&m.operands, reads)
+  r.push(&m.steps, step)
+}
+
+// Puts a function behind those of [m] that takes what the `identity` of the function [of] does, but for its report, and
+// gives [values] of that. Those are made of steps that give numbers and do nothing else, and of choices and loops with
+// all that stands in them ([Replacing]). Returns its name, the name of [of] with [tag] behind it, or 0.
+positional fn put_side(r: &Supplies.Supply, m: &Pir.Module, of: Pir.Function, values: [u32], tag: [u8]) -> u32 {
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &m, function = of, to = &body) { return 0 }
+  // The rows of [m] go on in other memory while they are written.
+  let steps = r.copy(body.steps)
+  let types = r.copy(body.values)
+  let operands = r.copy(body.operands)
+  let numbers = r.copy(body.numbers)
+  let distances = r.copy(body.distances)
+  let regions = r.copy(body.regions)
+  let params = r.copy(body.params)
+  let read: &[bool] = r.zeros(length(steps))
+  let open = stack(Lists.List(u32))
+  r.push_all(&open, values)
+  while open.count != 0 and not r.short bound nowhere {
+    let at = (types[(open.pop() else nowhere)] else Pir.Value(step = nowhere)).step
+    let was = read[at] else true
+    if was { continue }
+    read[at] = true else { continue }
+    let step = steps[at] else Pir.Step()
+    for v in step.operands.each(operands) { r.push(&open, v) }
+    // What a choice or a loop gives comes from the ends of its regions, which no operand names: all that stands in
+    // them goes with it.
+    var region = step.region
+    while region != 0 bound nowhere {
+      let own = regions[region] else { break }
+      for inner in own.first..max(own.first, own.end) {
+        let had = read[inner] else true
+        if had { continue }
+        read[inner] = true else { continue }
+        for v in (steps[inner] else Pir.Step()).operands.each(operands) { r.push(&open, v) }
+      }
+      region = Pir.next_region(step, region, own)
+    }
+  }
+  let count: u32 = sat(of.params.count - 1)
+  // Where each step and region stands in the new function. A region goes along if its step does.
+  let moved: &[u32] = r.zeros(length(steps))
+  var next: u32 = 0
+  for at in 0..length(steps) {
+    let is_read = read[at] else false
+    if not is_read { continue }
+    moved[at] = next else { break }
+    next = sat(next + 1)
+  }
+  let placed: &[u32] = r.zeros(length(regions))
+  var most: u32 = 1
+  for k in 1..length(regions) {
+    let is_read = read[regions[k].owner] else false
+    if not is_read { continue }
+    placed[k] = most else { break }
+    most = sat(most + 1)
+  }
+  let f = stack(Pir.Function)
+  f = Pir.begin(of = &m)
+  f.name = Merged.symbol_in(&r, &m, r.joined([Pir.text(of = &m, symbol = of.name), tag]))
+  let now: &[u32] = r.zeros(length(types))
+  for k in 0..count {
+    r.push(&m.params, params[k] else Pir.Param())
+    now[k] = put_value(&r, &m, &f, (types[k] else Pir.Value()).type, nowhere, 0) else { return 0 }
+  }
+  f.params.count = count
+  r.push(&m.regions, Pir.Region(params = Spans.Span(at = 0, count = count), end = sat(next + 1), owner = nowhere))
+  for k in 1..length(regions) {
+    let before = regions[k]
+    let own = placed[k] else 0
+    if own == 0 { continue }
+    let taken = Spans.Span(at = wrap(m.values.count - f.values.at), count = before.params.count)
+    for nth in 0..before.params.count {
+      let was: u32 = wrap(before.params.at + nth)
+      now[was] = put_value(&r, &m, &f, (types[was] else Pir.Value()).type, nowhere, own) else { return 0 }
+    }
+    r.push(
+      &m.regions,
+      Pir.Region(
+        params = taken,
+        first = moved[before.first] else 0,
+        end = sat((moved[sat(before.end - 1)] else 0) + 1),
+        owner = moved[before.owner] else 0,
+        parent = placed[before.parent] else 0,
+        beside = placed[before.beside] else 0,
+        often = before.often,
+      ),
+    )
+  }
+  let reads = stack(Lists.List(u32))
+  for at in 0..length(steps) {
+    let is_read = read[at] else false
+    if not is_read { continue }
+    let step = steps[at] else { break }
+    reads.count = 0
+    for v in step.operands.each(operands) { r.push(&reads, now[v] else nowhere) }
+    let own: u32 = wrap(m.steps.count - f.steps.at)
+    let gives = Spans.Span(at = wrap(m.values.count - f.values.at), count = step.results.count)
+    for k in 0..step.results.count {
+      let was: u32 = wrap(step.results.at + k)
+      let one = types[was] else Pir.Value()
+      now[was] = put_value(&r, &m, &f, one.type, own, placed[one.region] else 0) else { return 0 }
+    }
+    var row = step
+    row.mark = 0
+    row.region = placed[step.region] else 0
+    row.other = placed[step.other] else 0
+    if step.op == .constant or step.op == .prove or step.op == .switch {
+      row.extra = put_numbers(&r, &m, &f, step.extra.of(numbers) else [])
+    } else if step.op == .load or step.op == .store or step.op == .index or step.op == .offset {
+      row.extra = put_distances(&r, &m, &f, step.extra.of(distances) else [])
+    }
+    put_step(&r, &m, &f, row, reads.used(), gives)
+  }
+  reads.count = 0
+  for v in values {
+    r.push(&reads, now[v] else nowhere)
+    r.push(&m.outcomes, Pir.Outcome(type = (types[v] else Pir.Value()).type))
+  }
+  f.gives.count = wrap(u32(length(values)))
+  put_step(&r, &m, &f, Pir.Step(op = .leave), reads.used(), Spans.Span())
+  Pir.finish(of = &m, function = &f)
+  r.push(&m.functions, f)
+  return if r.short then 0 else f.name
+}
+
+// ---- Prices
+
+// Runs the function in row [row] of [m] for all [cases] and counts in [seen] what its steps do. Returns `false` where
+// one of them does not run to its end, and then what was counted says nothing.
+positional fn count_steps(
+  r: &Supplies.Supply,
+  m: &Pir.Module,
+  row: u32,
+  cases: &Cases,
+  seen: &[Interpreter.Seen],
+) -> bool {
+  let run = stack(Interpreter.Run)
+  run.module = m
+  run.base = base
+  run.seen = &seen
+  run.weight = 1
+  run.memory = r.zeros(memory_bytes)
+  if r.short or not run.open(from = &r.from) { return false }
+  for k in 0..cases.count {
+    let args = Interpreter.arguments(&run, cases.each, &r.from) else { return false }
+    for n in 0..cases.each { args[n] = cases.lanes[k * cases.each + n] else 0 else { return false } }
+    run.left = most_steps
+    var stop = Interpreter.enter(&run, row, &r.from)
+    while stop == .none unbounded { stop = Interpreter.go(&run, &r.from) }
+    Interpreter.unwind(&run, 0)
+    if stop != .done { return false }
+  }
+  return true
+}
+
+// The price of the function [name] of the linked code, with so many elements and turns of the loops of which nobody
+// knows how often they run, or 0 for their limits. Where it has none, the state that says why.
+positional fn weight_of(b: &Bench, name: u32, few: u64, to: &Weight) -> State {
+  let place = b.cost.place_of(name) else { return .unlinked }
+  b.cost.renew(elements = few, turns = few)
+  b.cost.patience = most_priced
+  let usual = b.cost.time(place, false)
+  if b.cost.is_tired { return .long }
+  if b.cost.is_wrong { return .unpriced }
+  b.cost.renew(elements = few, turns = few)
+  let longest = b.cost.time(place, true)
+  if b.cost.is_tired { return .long }
+  if b.cost.is_wrong { return .unpriced }
+  to = Weight(usual = usual, longest = max(usual, longest), bytes = Placing.bytes_from(&b.room, &b.linked, place))
+  return if b.room.short then .no_memory else .priced
+}
+
+// Makes and prices the two sides into [to], as [weigh] says.
+positional fn work(
+  b: &Bench,
+  by: &Pages.System,
+  from: &Pir.Module,
+  row: u32,
+  lefts: [u32],
+  rights: [u32],
+  cases: &Cases,
+  to: &Both,
+) -> State {
+  let m = stack(Pir.Module)
+  m = from
+  let of = from.functions.get(row) else { return .bad_sides }
+  let c = &b.code
+  let r = &b.room
+  c.own_functions(&m)
+  // No line may help one side of another.
+  for k in 0..m.functions.count { if let one = &m.functions.used()[k] { one.holds = false } }
+  let roots = stack(Lists.List(u32))
+  r.push(&roots, of.name)
+  if not Merged.keep_shared(&c, &m, roots.used(), false) { return .no_memory }
+  Edited.own_names(&r, &m)
+  let own = row_of(&m, of.name)
+  let line = m.functions.get(wrap(own - 1)) else { return .bad_sides }
+  let one = put_side(&r, &m, line, lefts, "'left")
+  let other = put_side(&r, &m, line, rights, "'right")
+  if one == 0 or other == 0 { return if r.short then .no_memory else .bad_sides }
+  roots.count = 0
+  r.push(&roots, one)
+  r.push(&roots, other)
+  if not Merged.keep_shared(&c, &m, roots.used(), false) { return .no_memory }
+  // The passes trust the code that they get, and with code that is wrong one can go on without an end.
+  let told = stack(Texts.Writer(to = stack([u8; 512])))
+  if not Verifier.verify(of = &m, told = &told, from = &c.rows.from) {
+    to.why = r.copy(told.written())
+    return if told.written() == Verifier.no_memory then .no_memory else .bad_sides
+  }
+  let did = stack(Polishing.Polish)
+  if not Polishing.run(&m, &c.rows, &by, Polishing.Order(roots = roots.used(), writes_over = true), &did) {
+    return .no_memory
+  }
+  if not Verifier.verify(of = &m, told = &told, from = &c.rows.from) {
+    to.why = r.copy(told.written())
+    return if told.written() == Verifier.no_memory then .no_memory else .bad_passes
+  }
+  // What goes which way is counted in the code as the passes leave it, whose steps the linker reads.
+  if cases.count >= enough_cases {
+    let seen: &[Interpreter.Seen] = r.zeros(m.steps.count)
+    if r.short { return .no_memory }
+    let is_run = all(for name in roots.used() { count_steps(&r, &m, wrap(row_of(&m, name) - 1), &cases, seen) })
+    if is_run { Interpreter.note(&m, seen) }
+  }
+  if not ByBlock.run(&m, roots.used(), &c.rows, &by, &told) or not Polishing.ways(&m, &c.rows, &by) {
+    to.why = r.copy(told.written())
+    return .bad_passes
+  }
+  let l = &b.linker
+  l.prepare(&m)
+  if not Placing.link(&l, &m, roots.used(), false, &b.linked, stack(BuildCaches.Cache), &told, &by) {
+    to.why = r.copy(told.written())
+    return .unlinked
+  }
+  b.has_cost = true
+  if not b.cost.open(linked = &b.linked, m = &m, core = Cores.low, by = &by) { return .no_memory }
+  var x = Weight()
+  var y = Weight()
+  let first = b.weight_of(one, 0, &x)
+  if first != .priced { return first }
+  let second = b.weight_of(other, 0, &y)
+  if second != .priced { return second }
+  // Where neither has a limit, the same number of turns for both tells them apart.
+  if x.usual == greatest(u64) and y.usual == greatest(u64) {
+    var near = Weight()
+    var far = Weight()
+    let again = b.weight_of(one, Costs.few, &near)
+    if again != .priced { return again }
+    let last = b.weight_of(other, Costs.few, &far)
+    if last != .priced { return last }
+    x.usual = near.usual
+    y.usual = far.usual
+  }
+  to.left = x
+  to.right = y
+  return .priced
+}
+
+/// Weighs the values [lefts] and [rights] of the function in row [row] of [m], which is the code of an `identity` for
+/// one of its lines and whose last parameter is the address of a report. [cases] are inputs that meet the condition of
+/// the line. [m] stays as it is. What [Both.why] says lies in [keeps].
+export positional fn weigh(
+  by: &Pages.System,
+  m: &Pir.Module,
+  row: u32,
+  lefts: [u32],
+  rights: [u32],
+  cases: &Cases,
+  keeps: &Supplies.Supply,
+) -> Both {
+  let made = stack(Both)
+  let b = stack(Bench)
+  made.state = if open(&b, &by) then work(&b, &by, &m, row, lefts, rights, &cases, &made) else .no_memory
+  made.why = keeps.copy(made.why)
+  if b.room.short or b.code.is_short() { made.state = .no_memory }
+  close_bench(&b)
+  return made
+}
