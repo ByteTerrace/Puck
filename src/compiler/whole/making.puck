@@ -97,6 +97,10 @@ export struct Making {
   cache: BuildCaches.Cache
   /// What a file for Windows says of itself. Whoever wants that sets it before [make].
   who: Resources.Identity
+  /// Whether [make] counts the rows of the steps in front of the passes and behind them into [rows_counted]. Whoever
+  /// wants that sets it before [make].
+  counts_rows: bool
+  rows_counted: Lists.List(u8)     /// Those counts, a line each, or nothing where no passes ran.
   /// The program or the module of WebAssembly, once it is made and checked.
   image: [u8] = []
   // All files that were added, each behind its names and how it was added, in memory of [noted], which goes once
@@ -368,7 +372,9 @@ positional fn made(h: &Making, order: Order) -> bool {
     // The page calls what a module exports too.
     let asked_for: [u32] = roots[0..if row.way == .module then 0 else length(roots)]
     let how = Polishing.Order(roots = asked_for, writes_over = true, crew = order.crew)
+    let before = census(&h.steps)
     if not Polishing.run(&h.steps, &h.versions.o.room, &by, how, &did) { return refuse(&h, no_memory) }
+    if h.counts_rows { count_rows(&h, before) }
     h.is_polished = true
     Polishing.forgets_code(&h.versions.o.m)
     if not verified(&h, &told) { return false }
@@ -822,6 +828,55 @@ positional fn put_clearing(h: &Making, room: &Supplies.Supply, text: &Lists.List
     room.push_all(&text, room.joined(["  erase ", name, ", %bytes\n"]))
   }
   room.push_all(&text, "  %none = const u32 0\n  return %none\n}\n")
+}
+
+// How many functions steps have, and how many rows the six lists of their code.
+struct Census {
+  functions: u32 = 0
+  steps: u32 = 0
+  values: u32 = 0
+  regions: u32 = 0
+  operands: u32 = 0
+  numbers: u32 = 0
+  names: u32 = 0
+}
+
+positional fn census(m: &Pir.Module) -> Census {
+  return Census(
+    functions = m.functions.count,
+    steps = m.steps.count,
+    values = m.values.count,
+    regions = m.regions.count,
+    operands = m.operands.count,
+    numbers = m.numbers.count,
+    names = m.names.count,
+  )
+}
+
+// Writes into [Making.rows_counted] what the steps had [before] the passes, and what they have now.
+positional fn count_rows(h: &Making, before: Census) {
+  let now = census(&h.steps)
+  let first: [u8] = h.room.decimal(before.functions)
+  let last: [u8] = h.room.decimal(now.functions)
+  h.room.push_all(&h.rows_counted, "rows of the steps, in front of the passes and behind them: ")
+  h.room.push_all(&h.rows_counted, h.room.joined([first, " and ", last, " functions\n"]))
+  count_list(&h, "steps", size(Pir.Step), before.steps, now.steps)
+  count_list(&h, "values", size(Pir.Value), before.values, now.values)
+  count_list(&h, "regions", size(Pir.Region), before.regions, now.regions)
+  count_list(&h, "operands", size(u32), before.operands, now.operands)
+  count_list(&h, "numbers", size(u128), before.numbers, now.numbers)
+  count_list(&h, "names", size(u8), before.names, now.names)
+}
+
+// One line of [count_rows]: the list [what], whose rows take [each] bytes.
+positional fn count_list(h: &Making, what: [u8], each: u64, before: u32, behind: u32) {
+  let size_of_row: [u8] = h.room.decimal(each)
+  let first: [u8] = h.room.decimal(before)
+  let first_bytes_of: [u8] = h.room.decimal(sat(u64(before) * each))
+  let last: [u8] = h.room.decimal(behind)
+  let last_bytes_of: [u8] = h.room.decimal(sat(u64(behind) * each))
+  h.room.push_all(&h.rows_counted, h.room.joined(["  ", what, ", ", size_of_row, " bytes a row: ", first, " rows, "]))
+  h.room.push_all(&h.rows_counted, h.room.joined([first_bytes_of, " bytes; ", last, " rows, ", last_bytes_of, " bytes\n"]))
 }
 
 // The page calls what it finds under the name `entry`: the function [start] of the steps.

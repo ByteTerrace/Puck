@@ -103,8 +103,10 @@ fn command(start: ptr) -> u32 {
       else Making.Order(target = .x64, examples = true, crew = crew)
   order.polishes = polishes
   order.windows = not is_for_linux
+  h.counts_rows = m.tells_memory
   let is_made = Making.make(&h, order)
   Shell.say(h.program.messages.used())
+  Shell.warn(h.rows_counted.used())
   if not is_made { return 4 }
   tell_halves(&m, &h, names_halves)
   if kept != "" {
