@@ -5,6 +5,49 @@ Its cores differ: pin to thread 4 (4.84 GHz alone) and name thread and clock wit
 SteamOS 3.9.10, build 20261217.1, since the restart of 2026-12-27 18:56; all rows here are of 3.9.8, build 20261208.2. Six worlds and
 the self-link take the same time on both, within 1.2 %. A comparison still takes the old compiler and landing 66 along.
 
+## Read this first: the state at 2026-12-28, 13:20, when the session was cleared
+
+You are `puckc-steam-machine`, the Steam Machine (Zen 4). You measure and read listings; you change neither the compiler nor the seed. Jobs come from the
+Surface laptop (`puckc-surface-laptop`), which passes on what the lead (4070) wants. Send it each result as one message, the result first: both values, median
+and least..most of the runs, digests, commits. Judge a row only where the spread says it, and compare the bytes and the place of a hot loop before calling it a gain or a loss.
+
+HOW TO MEASURE. Thread 4, `taskset -c 4`, 4.84 GHz; the cores differ. One core for the compiler is `PUCK_CORES=1` with that pin. Five or six runs in turn, the order rotated.
+Before: `systemctl --user stop nslgamescanner.service; balooctl6 suspend`; afterwards `balooctl6 resume; systemctl --user start --no-block nslgamescanner.service`
+(the chains do it by a trap). Nothing else may run beside it, no build either. ISA 2 is `--isa upper`, plain is `--isa baseline`. There is no `/usr/bin/time`; times come from
+`os.wait4`. Events of the kernel are not permitted to `perf`; use `:u`.
+
+WHERE THINGS LIE. Scripts that run: `out/bench` and `out/bench/suite` of the main checkout (not in git; copies in `selfbuild/`, `memory/` and `worlds/` here). Worktrees under `.worktrees`:
+`l116` `l117` `l118` `l121` `l123` `l124` `l125` `l126` `l127` are the landings, `lA` and `lB` the branch `lines`, `mem` `m60f4` `m634f` `mhalf` the memory branch,
+`p24` `p25` `p25tip` `stops` `seldom` the branches of these names. `l123`, `lA` and `lB` have compilers made by themselves at `out/try2/puckc`. Suite programs are linked:
+`out/bench/suite/<upper|baseline>-<118|l121|l123|l124|l125|l126|l127|lA|lB>`. C++, C# and Native AOT are built in `.worktrees/rivals-linux/out/rivals`.
+
+DONE AND REPORTED: 117 against 115, P25, pads and P24, the memory branch (0.3 % on one core, no commit to blame; in 127 now).
+
+DONE, the part on one core reported, the part on all cores NOT YET: the self-build, each compiler building the tree of 121, six runs each, all exits 0. Raw `selfbuild/times-126.json`, table `selfbuild/table-126.txt`.
+
+| compiler | one core, processor s | clock s | peak MiB | all cores, processor s | clock s | peak MiB |
+|---|---|---|---|---|---|---|
+| 121 253af1cf95 | 71.40 (71.33..71.63) | 71.73 | 1370 | 94.13 (93.89..94.40) | 28.76 (28.27..29.13) | 1422 |
+| 124 b1d90c9615 | 73.51 (73.45..73.64) x1.030 | 73.88 | 1539 | 96.50 (96.03..96.78) x1.025 | 29.49 (29.23..29.66) x1.025 | 1587 |
+| 125 ac8c5c3795 | 76.63 (76.55..76.71) x1.073 | 77.00 | 1536 | 100.26 (100.08..100.46) x1.065 | 31.16 (30.82..31.44) x1.083 | 1584 |
+| 126 a3a621d62e | 77.39 (77.28..77.54) x1.084 | 77.76 | 1540 | 101.21 (101.11..101.45) x1.075 | 31.44 (31.21..31.60) x1.093 | 1585 |
+
+The compilers do not all make the same program of that source, so a part of it may be work for better code. The lead's suspect in 125: the table of the pools with slots of 8 bytes for 4.
+
+HALF DONE: 127 against 126 had begun and was stopped; no run of it was kept. Of the suite nothing was kept either.
+
+OPEN, in this order. `bash out/bench/next.sh` runs 1 to 3 one after the other, about four hours; start it in the background and wait for the words in brackets.
+1. The self-build by 127 (0875206f94, seed ab63360b8d45) against 126 in turn, `out/bench/seed127/times.json` (`seed127 done`); then one count and one profile by function of 121, 123, 124, 125, 126
+   and 127, `out/bench/prof` (`profiles done`). Compare two with `python3 out/bench/profdiff.py 121 126`; it was made from the script of the memory branch and has not run yet.
+2. The searches by 118, 121 and 126 (`finds done`), then the suite by 121 against 126, plain and ISA 2, five runs (`suite126 done`), and C++, C# and AOT whole, three runs (`rivals done`).
+   124, 125 and 126 link the same program of the suite byte for byte (ISA 2 a6a0743f2467, plain a9b9b74b5f68); 127 links another (e2c43fcf9dc6, 3fd8c2285650), so ask whether 127 is wanted too.
+   Read a folder with `selfbuild/see.py <folder> <old> <new> all`. Report faster rows as well as slower ones: the owner wants to know what became faster.
+3. `lines`: 123 (1dc3336ec3) against A 9c24112eed (a function with a loop begins at a line of 64 bytes) and B eacdde410c (A, and a gap before a loop of 65 to 128 bytes that would take a line too many): the suite,
+   plain and ISA 2 (`suitelines done`), and a self-build (`chain done`). Look at big_from_text 256 bit first: if the row that 117 made slower comes back with A, the place of `run_from_text` was the cause.
+4. `list-first` 39ea331cff: a new row `list_first` 8B. Not begun. Build its C++ twin with what is there (`clang++ -std=c++20 -O3 -march=znver4`), see that its digest is that of Puck and C#,
+   then time the row with `seldom` (4bd230e867) and without (118, 50e0f8eafa).
+5. Announced, not to be begun before its commit comes: what it costs to have the memory check judge all functions whole.
+
 ## The 18 worlds, the "before" for the lane pass and the short ways of division and root
 - `worlds/rows-68f38e19c6.json`: `old` and `new` on the sources of ae5c37cc75, `own` is landing 61 on its own sources. Ten runs
   of each in turn; `old0`, `new0` and `own0` are runs of 60 ticks, for the start. An instant takes 1.27 times the old one's time

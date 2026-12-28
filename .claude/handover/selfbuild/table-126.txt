@@ -1,0 +1,77 @@
+l121 253af1cf95 08ce0df0329a
+l123 1dc3336ec3 7cdf5c792664
+l124 b1d90c9615 3640c86655f3
+l125 ac8c5c3795 538351ab76ac
+l126 a3a621d62e 512ab7ab5e2e
+lA 9c24112eed 7cdf5c792664
+lB eacdde410c 7cdf5c792664
+l123 made 0 7cdf5c792664 7cdf5c792664
+lA made 0 1d072e2e1183 d7487ab5f646
+lB made 0 6d5d90837dca d170fd5cabbd
+ffbca0820cb2  /home/deck/Source/Puck/out/bench/suite/upper-l121
+e4df6d5ee216  /home/deck/Source/Puck/out/bench/suite/baseline-l121
+5ea0798b1e4b  /home/deck/Source/Puck/out/bench/suite/upper-l123
+d496cd6abf79  /home/deck/Source/Puck/out/bench/suite/baseline-l123
+a6a0743f2467  /home/deck/Source/Puck/out/bench/suite/upper-l124
+a9b9b74b5f68  /home/deck/Source/Puck/out/bench/suite/baseline-l124
+a6a0743f2467  /home/deck/Source/Puck/out/bench/suite/upper-l125
+a9b9b74b5f68  /home/deck/Source/Puck/out/bench/suite/baseline-l125
+a6a0743f2467  /home/deck/Source/Puck/out/bench/suite/upper-l126
+a9b9b74b5f68  /home/deck/Source/Puck/out/bench/suite/baseline-l126
+09340773cf8b  /home/deck/Source/Puck/out/bench/suite/upper-lA
+43e4e59340ec  /home/deck/Source/Puck/out/bench/suite/baseline-lA
+d8f22fef2f2f  /home/deck/Source/Puck/out/bench/suite/upper-lB
+5ac9d67e783e  /home/deck/Source/Puck/out/bench/suite/baseline-lB
+made
+{'l121': '08ce0df0329a', 'l124': '3640c86655f3', 'l125': '538351ab76ac', 'l126': '512ab7ab5e2e'}
+== one codes {0} made {('6087da226f33', '4f72414de8ef'), ('419649fe5866', '6a587535ff15'), ('08ce0df0329a', 'f014331d7ae0')}
+  cpu       l121  71.4 (71.328..71.628) x1.0000 overlap
+  cpu       l124  73.51 (73.446..73.637) x1.0296 CLEAR
+  cpu       l125  76.633 (76.55..76.709) x1.0733 CLEAR
+  cpu       l126  77.389 (77.275..77.535) x1.0839 CLEAR
+  user      l121  67.697 (67.64..67.99) x1.0000 overlap
+  user      l124  69.782 (69.677..69.913) x1.0308 CLEAR
+  user      l125  72.896 (72.835..73.055) x1.0768 CLEAR
+  user      l126  73.607 (73.488..73.741) x1.0873 CLEAR
+  sys       l121  3.6771 (3.6379..3.7241) x1.0000 overlap
+  sys       l124  3.7423 (3.717..3.7688) x1.0177 overlap
+  sys       l125  3.7092 (3.6544..3.7967) x1.0087 overlap
+  sys       l126  3.7682 (3.7147..3.8252) x1.0248 overlap
+  wall      l121  71.732 (71.67..71.975) x1.0000 overlap
+  wall      l124  73.876 (73.832..73.996) x1.0299 CLEAR
+  wall      l125  77.001 (76.877..77.068) x1.0735 CLEAR
+  wall      l126  77.757 (77.636..77.933) x1.0840 CLEAR
+  peak_mib  l121  1369.5 (1364.9..1372.9) x1.0000 overlap
+  peak_mib  l124  1538.6 (1534.1..1545.4) x1.1234 CLEAR
+  peak_mib  l125  1535.6 (1529.2..1539.4) x1.1213 CLEAR
+  peak_mib  l126  1539.6 (1530..1546.9) x1.1242 CLEAR
+  minor     l121  3.0404e+06 (2.9677e+06..3.0811e+06) x1.0000 overlap
+  minor     l124  3.0952e+06 (3.0547e+06..3.1485e+06) x1.0180 overlap
+  minor     l125  3.109e+06 (3.0949e+06..3.1806e+06) x1.0226 CLEAR
+  minor     l126  3.1419e+06 (3.1207e+06..3.1889e+06) x1.0334 CLEAR
+== all codes {0} made {('6087da226f33', '4f72414de8ef'), ('419649fe5866', '6a587535ff15'), ('08ce0df0329a', 'f014331d7ae0')}
+  cpu       l121  94.127 (93.888..94.398) x1.0000 overlap
+  cpu       l124  96.495 (96.033..96.782) x1.0252 CLEAR
+  cpu       l125  100.26 (100.08..100.46) x1.0652 CLEAR
+  cpu       l126  101.21 (101.11..101.45) x1.0753 CLEAR
+  user      l121  86.761 (86.357..87.28) x1.0000 overlap
+  user      l124  89.167 (88.598..89.261) x1.0277 CLEAR
+  user      l125  92.719 (92.574..92.941) x1.0687 CLEAR
+  user      l126  93.729 (93.516..93.924) x1.0803 CLEAR
+  sys       l121  7.2984 (7.118..7.5304) x1.0000 overlap
+  sys       l124  7.4309 (7.2589..7.524) x1.0182 overlap
+  sys       l125  7.5278 (7.3551..7.6422) x1.0314 overlap
+  sys       l126  7.5149 (7.3583..7.67) x1.0297 overlap
+  wall      l121  28.759 (28.268..29.126) x1.0000 overlap
+  wall      l124  29.489 (29.231..29.661) x1.0254 CLEAR
+  wall      l125  31.158 (30.815..31.439) x1.0834 CLEAR
+  wall      l126  31.438 (31.214..31.603) x1.0932 CLEAR
+  peak_mib  l121  1421.7 (1416.3..1422.9) x1.0000 overlap
+  peak_mib  l124  1587 (1582.3..1595.3) x1.1163 CLEAR
+  peak_mib  l125  1584.2 (1578.7..1590.6) x1.1143 CLEAR
+  peak_mib  l126  1585.3 (1580.2..1596.5) x1.1151 CLEAR
+  minor     l121  3.7704e+06 (3.6926e+06..3.7933e+06) x1.0000 overlap
+  minor     l124  3.8407e+06 (3.8319e+06..3.8758e+06) x1.0186 CLEAR
+  minor     l125  3.8887e+06 (3.849e+06..3.9064e+06) x1.0314 CLEAR
+  minor     l126  3.882e+06 (3.8356e+06..3.947e+06) x1.0296 CLEAR
+seed126 done
