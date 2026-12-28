@@ -1,0 +1,61 @@
+/// What a function gives back behind its block is there while that runs. So an inner block reads the view of the outer
+/// one, and a later run does not end what an earlier one took if nothing was given back between them. Behind the inner
+/// call it is over (`cases/refused/E019-behind-the-inner-block.puck`).
+module LentWithinLent
+import Arenas
+
+struct Desk { taken: [u32] n: u32 }
+
+fn some(a: &Arenas.Arena, n: u32) -> [u32] {
+  let v = room([u32; 2], &a.source) else { return [] }
+  v[0] = n
+  return v
+}
+fn lent(a: &Arenas.Arena, n: u32, do: fn(v: [u32])) {
+  do(v = some(a = &a, n = n))
+  a.reset(0)
+}
+fn hands_on(a: &Arenas.Arena, do: fn(v: [u32])) { lent(a = &a, n = 5, do = do) }
+fn runs_it(a: &Arenas.Arena, do: fn(v: [u32])) { lent(a = &a, n = 6, do = (v) { do(v = v) }) }
+fn twice(a: &Arenas.Arena, do: fn()) {
+  do()
+  do()
+  a.reset(0)
+}
+
+fn within(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  lent(a = &a, n = 3, do = (v) { lent(a = &a, n = 4, do = (w) { sum = wrap((v[0] else 0) * 10 + (w[0] else 0)) }) })
+  return sum
+}
+fn by_others(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  hands_on(a = &a, do = (v) { runs_it(a = &a, do = (w) { sum = wrap((v[0] else 0) * 10 + (w[0] else 0)) }) })
+  return sum
+}
+fn of_a_member(a: &Arenas.Arena, d: &Desk) -> u32 {
+  var sum: u32 = 0
+  d.taken = some(a = &a, n = 7)
+  lent(a = &a, n = 1, do = (v) { sum = d.taken[0] else 0 })
+  return sum
+}
+fn from_the_first_run(a: &Arenas.Arena) -> u32 {
+  var sum: u32 = 0
+  var was: [u32] = []
+  twice(a = &a, do = () {
+    sum = was[0] else 9
+    was = some(a = &a, n = 8)
+  })
+  return sum
+}
+
+example {
+  let memory = stack([u8; 256])
+  let a = stack(Arenas.Arena)
+  a.over(memory)
+  let d = stack(Desk)
+  within(a = &a) == 34
+  by_others(a = &a) == 56
+  of_a_member(a = &a, d = &d) == 7
+  from_the_first_run(a = &a) == 8
+}

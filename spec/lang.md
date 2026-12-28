@@ -1561,7 +1561,9 @@ a view hands it on, so that may not be over either, and the function has it unti
 a later run or its own reset gives that back. A block finds in a member what lies
 there while it runs, and not what the function writes there
 [behind it](../cases/renewed-behind-a-block.puck)
-([`E019`](../cases/refused/E019-renewed-behind-a-block.puck)). A block that runs again takes other memory than in the run before, also at
+([`E019`](../cases/refused/E019-renewed-behind-a-block.puck)). So what a function
+gives back only behind the last run is there [while one runs](../cases/lent-within-lent.puck),
+and over [behind the call](../cases/refused/E019-behind-the-inner-block.puck). A block that runs again takes other memory than in the run before, also at
 the same place in the code. So a view that the block left in a variable, or that
 the function looked up behind one run, is over once a later run gave that back,
 whatever lies in its place by then
