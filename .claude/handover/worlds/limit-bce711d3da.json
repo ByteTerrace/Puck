@@ -1,0 +1,322 @@
+[
+ {
+  "which": "40000",
+  "pinned": true,
+  "code": 1,
+  "wall": 211.2928864789992,
+  "cpu": 210.57458200000002,
+  "user": 205.982031,
+  "mb": 2564.171875,
+  "ghz": 4.840828,
+  "ghz_low": 4.838329,
+  "E019": 15,
+  "errors": 26,
+  "last": [
+   "  fix:",
+   "   30 | // What [Command.code] is if the system did not start `puckc`.",
+   "93 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them."
+  ],
+  "bytes": 83602,
+  "cache": 381236
+ },
+ {
+  "which": "6000",
+  "pinned": true,
+  "code": 0,
+  "wall": 144.8493580989998,
+  "cpu": 144.342756,
+  "user": 140.879604,
+  "mb": 2524.828125,
+  "ghz": 4.840835,
+  "ghz_low": 4.84045,
+  "E019": 0,
+  "errors": 0,
+  "last": [
+   "  132 |   let last = path[sat(end - 4)..end]",
+   "318 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them.",
+   "All checks passed. Ran 944 examples, checked 700 `property` tests and 223 `identity` blocks. All ran in the interpreter and as native code."
+  ],
+  "bytes": 70478,
+  "cache": 425520
+ },
+ {
+  "which": "40000",
+  "pinned": true,
+  "code": 1,
+  "wall": 211.17717830699985,
+  "cpu": 210.483901,
+  "user": 205.961108,
+  "mb": 2564.6640625,
+  "ghz": 4.840828,
+  "ghz_low": 4.83781,
+  "E019": 15,
+  "errors": 26,
+  "last": [
+   "  fix:",
+   "   30 | // What [Command.code] is if the system did not start `puckc`.",
+   "93 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them."
+  ],
+  "bytes": 83602,
+  "cache": 381236
+ },
+ {
+  "which": "6000",
+  "pinned": true,
+  "code": 0,
+  "wall": 144.9051707289982,
+  "cpu": 144.402457,
+  "user": 140.967581,
+  "mb": 2519.01953125,
+  "ghz": 4.840834,
+  "ghz_low": 4.840372,
+  "E019": 0,
+  "errors": 0,
+  "last": [
+   "  132 |   let last = path[sat(end - 4)..end]",
+   "318 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them.",
+   "All checks passed. Ran 944 examples, checked 700 `property` tests and 223 `identity` blocks. All ran in the interpreter and as native code."
+  ],
+  "bytes": 70478,
+  "cache": 425520
+ },
+ {
+  "which": "40000",
+  "pinned": true,
+  "code": 1,
+  "wall": 210.98666987600154,
+  "cpu": 210.293955,
+  "user": 205.570085,
+  "mb": 2566.36328125,
+  "ghz": 4.840825,
+  "ghz_low": 4.839966,
+  "E019": 15,
+  "errors": 26,
+  "last": [
+   "  fix:",
+   "   30 | // What [Command.code] is if the system did not start `puckc`.",
+   "93 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them."
+  ],
+  "bytes": 83602,
+  "cache": 381236
+ },
+ {
+  "which": "6000",
+  "pinned": true,
+  "code": 0,
+  "wall": 145.09191455399923,
+  "cpu": 144.582404,
+  "user": 141.201284,
+  "mb": 2517.03125,
+  "ghz": 4.840835,
+  "ghz_low": 4.84051,
+  "E019": 0,
+  "errors": 0,
+  "last": [
+   "  132 |   let last = path[sat(end - 4)..end]",
+   "318 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them.",
+   "All checks passed. Ran 944 examples, checked 700 `property` tests and 223 `identity` blocks. All ran in the interpreter and as native code."
+  ],
+  "bytes": 70478,
+  "cache": 425520
+ },
+ {
+  "which": "40000",
+  "pinned": true,
+  "code": 1,
+  "wall": 211.71803020000152,
+  "cpu": 210.91474,
+  "user": 206.129044,
+  "mb": 2568.5859375,
+  "ghz": 4.840822,
+  "ghz_low": 4.83777,
+  "E019": 15,
+  "errors": 26,
+  "last": [
+   "  fix:",
+   "   30 | // What [Command.code] is if the system did not start `puckc`.",
+   "93 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them."
+  ],
+  "bytes": 83602,
+  "cache": 381236
+ },
+ {
+  "which": "6000",
+  "pinned": true,
+  "code": 0,
+  "wall": 145.830144517,
+  "cpu": 145.25071,
+  "user": 141.615479,
+  "mb": 2518.33984375,
+  "ghz": 4.840831,
+  "ghz_low": 4.840506,
+  "E019": 0,
+  "errors": 0,
+  "last": [
+   "  132 |   let last = path[sat(end - 4)..end]",
+   "318 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them.",
+   "All checks passed. Ran 944 examples, checked 700 `property` tests and 223 `identity` blocks. All ran in the interpreter and as native code."
+  ],
+  "bytes": 70478,
+  "cache": 425520
+ },
+ {
+  "which": "40000",
+  "pinned": true,
+  "code": 1,
+  "wall": 211.94730260300275,
+  "cpu": 211.14157600000001,
+  "user": 206.300069,
+  "mb": 2563.92578125,
+  "ghz": 4.840826,
+  "ghz_low": 4.8383,
+  "E019": 15,
+  "errors": 26,
+  "last": [
+   "  fix:",
+   "   30 | // What [Command.code] is if the system did not start `puckc`.",
+   "93 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them."
+  ],
+  "bytes": 83602,
+  "cache": 381236
+ },
+ {
+  "which": "6000",
+  "pinned": true,
+  "code": 0,
+  "wall": 146.19375517300068,
+  "cpu": 145.608903,
+  "user": 142.052354,
+  "mb": 2521.5703125,
+  "ghz": 4.840829,
+  "ghz_low": 4.840451,
+  "E019": 0,
+  "errors": 0,
+  "last": [
+   "  132 |   let last = path[sat(end - 4)..end]",
+   "318 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them.",
+   "All checks passed. Ran 944 examples, checked 700 `property` tests and 223 `identity` blocks. All ran in the interpreter and as native code."
+  ],
+  "bytes": 70478,
+  "cache": 425520
+ },
+ {
+  "which": "40000",
+  "pinned": false,
+  "code": 1,
+  "wall": 78.42556979199799,
+  "cpu": 239.33313099999998,
+  "user": 231.571149,
+  "mb": 3554.33203125,
+  "ghz": 4.840327,
+  "ghz_low": 1.091814,
+  "E019": 15,
+  "errors": 26,
+  "last": [
+   "  fix:",
+   "   30 | // What [Command.code] is if the system did not start `puckc`.",
+   "93 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them."
+  ],
+  "bytes": 83602,
+  "cache": 381236
+ },
+ {
+  "which": "6000",
+  "pinned": false,
+  "code": 0,
+  "wall": 49.70597345400165,
+  "cpu": 182.76114099999998,
+  "user": 176.45483,
+  "mb": 3519.484375,
+  "ghz": 4.840512,
+  "ghz_low": 1.091814,
+  "E019": 0,
+  "errors": 0,
+  "last": [
+   "  132 |   let last = path[sat(end - 4)..end]",
+   "318 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them.",
+   "All checks passed. Ran 944 examples, checked 700 `property` tests and 223 `identity` blocks. All ran in the interpreter and as native code."
+  ],
+  "bytes": 70478,
+  "cache": 425520
+ },
+ {
+  "which": "40000",
+  "pinned": false,
+  "code": 1,
+  "wall": 76.31423217699921,
+  "cpu": 239.970694,
+  "user": 231.936364,
+  "mb": 3552.27734375,
+  "ghz": 4.840395,
+  "ghz_low": 1.091814,
+  "E019": 15,
+  "errors": 26,
+  "last": [
+   "  fix:",
+   "   30 | // What [Command.code] is if the system did not start `puckc`.",
+   "93 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them."
+  ],
+  "bytes": 83602,
+  "cache": 381236
+ },
+ {
+  "which": "6000",
+  "pinned": false,
+  "code": 0,
+  "wall": 49.761929854998016,
+  "cpu": 182.52044099999998,
+  "user": 176.292051,
+  "mb": 3510.19921875,
+  "ghz": 4.840509,
+  "ghz_low": 1.091814,
+  "E019": 0,
+  "errors": 0,
+  "last": [
+   "  132 |   let last = path[sat(end - 4)..end]",
+   "318 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them.",
+   "All checks passed. Ran 944 examples, checked 700 `property` tests and 223 `identity` blocks. All ran in the interpreter and as native code."
+  ],
+  "bytes": 70478,
+  "cache": 425520
+ },
+ {
+  "which": "40000",
+  "pinned": false,
+  "code": 1,
+  "wall": 76.9189415710025,
+  "cpu": 239.684479,
+  "user": 231.760814,
+  "mb": 3558.2109375,
+  "ghz": 4.840608,
+  "ghz_low": 1.091814,
+  "E019": 15,
+  "errors": 26,
+  "last": [
+   "  fix:",
+   "   30 | // What [Command.code] is if the system did not start `puckc`.",
+   "93 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them."
+  ],
+  "bytes": 83602,
+  "cache": 381236
+ },
+ {
+  "which": "6000",
+  "pinned": false,
+  "code": 0,
+  "wall": 49.56697271200028,
+  "cpu": 183.20310700000002,
+  "user": 176.934369,
+  "mb": 3509.328125,
+  "ghz": 4.840423,
+  "ghz_low": 1.091814,
+  "E019": 0,
+  "errors": 0,
+  "last": [
+   "  132 |   let last = path[sat(end - 4)..end]",
+   "318 functions were not judged whole for memory: a use after its release (E019), there or behind a call of one, can stand untold. `puckc check .. --unjudged` lists them.",
+   "All checks passed. Ran 944 examples, checked 700 `property` tests and 223 `identity` blocks. All ran in the interpreter and as native code."
+  ],
+  "bytes": 70478,
+  "cache": 425520
+ }
+]
