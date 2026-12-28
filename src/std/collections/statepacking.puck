@@ -6,8 +6,9 @@
 /// graph, one bit at a time from the top.
 ///
 /// For a 12-state UTF-8 machine with rejection in 32 bits, see orlp's A Better UTF-8 Automaton
-/// (orlp.net/blog/utf8-dfa/, 2026). The search for Puck's former Utf8 table took 47,755,244 walks. Run the search once,
-/// keep the shifts beside the table and build the words with [StateMachines.pack_symbol].
+/// (orlp.net/blog/utf8-dfa/, 2026). A machine of that size can take tens of millions of walks to search, so give
+/// [find_shifts] a `patience` to match. Run the search once, keep the shifts beside the table and build the words with
+/// [StateMachines.pack_symbol].
 module StatePacking
 import Bits
 import StateMachines
