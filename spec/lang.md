@@ -872,6 +872,18 @@ return match shape {
 }
 ```
 
+### An `if let` as a value
+
+`if let y = x then a else b` gives `a`, where `y` is what `x` holds, and `b` where it holds nothing or something in it
+[fails](#failure). It stands [wherever `if c then a else b` can](../cases/if-let-as-a-value.puck), also behind an `else`,
+and only the way that is taken is worked out. `y` is known in `a` alone. Where neither the place nor `a` says a type, that
+of `b` counts.
+
+```puck
+let goal = if let t = flock[id] then t.at else here
+let size = if let w = width then w else if let h = height then h else 1
+```
+
 ### Queries
 
 `count`, `sum`, `any`, `all`, `min`, `max`, `first`, `first_position` and `positions` take a loop (range, array, view, or population) with optional `where` and block:
@@ -1300,6 +1312,21 @@ tick { if pressed and not knock.running { knock(at = 2) } }
 - Edits match waits by text excluding numbers and by occurrence order.
   Changing duration keeps the deadline. See [script migration](layout.md#7-zeroing-and-what-migrations-derive)
   for incompatible edits and explicit stops such as `migrate { knock.stop() }`.
+
+### A state to try things on
+
+`stack(State)` in the code of a module makes a state of its own on the stack, so that a search can
+[try a move and throw it away](../cases/stack-state-in-tick.puck). It begins as its fields say, and `begin` does not run.
+`tried = own` makes it what `own` is, with its populations, their IDs and what its scripts were doing, and from then on
+the two are apart.
+
+It is moved on by calling the functions of the module with `&tried`. `tick` and `begin` are what tests alone call. It is
+never the world's: no tick runs its scripts, so starting or stopping one there only changes what it says. No pass shows
+it, it is not hashed or saved, and it is gone when the function returns. What it holds reaches the world only by what
+code assigns from it. An ID that `add` gave there names no member that the world can count on.
+
+It counts against the [stack that a world has](budget.md) (`BUD07`). Only the module's own state can be made so
+(`T026`).
 
 ### Ports
 

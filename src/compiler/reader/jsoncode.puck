@@ -33,7 +33,6 @@ import Subjects
 import Types
 import Typing
 import Views
-import Waiting
 import Writing
 
 const nowhere: u32 = Core.nowhere
@@ -289,7 +288,7 @@ positional fn nested_why(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth 
           }
           let tag = c.s.text(row.is.called)
           for member in c.s.parts(one.type) {
-            if not is_hidden(&c, member) and called(&c, member) == tag {
+            if not Stirring.is_added(&c, member) and called(&c, member) == tag {
               return c.s.kept.joined([
                 "a member of what a variant holds is called `", tag, "`, as the variant's name is"
               ])
@@ -305,7 +304,7 @@ positional fn nested_why(w: &Work, c: &Writing.Writer, type: u32) -> [u8] depth 
       let all = c.s.parts(it)
       for k in 0..length(all) {
         let one = all[k]
-        if is_hidden(&c, one) { continue }
+        if Stirring.is_added(&c, one) { continue }
         for before in 0..k {
           if called(&c, all[before]) == called(&c, one) {
             return c.s.kept.joined(["two members are called `", called(&c, one), "`"])
@@ -323,12 +322,6 @@ export positional fn inner(c: &Writing.Writer, type: u32) -> u32 {
   let is = c.s.row(type).is
   if is.form == .maybe { return is.of }
   return first(for one in c.s.parts(type) where one.type != 0 { one.type }) else 0
-}
-
-// Whether nobody wrote the member [one]: what a state keeps of its scripts.
-positional fn is_hidden(c: &Writing.Writer, one: Types.Part) -> bool {
-  let name = c.s.text(one.name)
-  return name == Modules.clock_name or name == Stirring.name or Waiting.is_script(&c, one.type)
 }
 
 // The name of a member or a variant in JSON.
@@ -936,7 +929,7 @@ positional fn read_struct(w: &Work, c: &Writing.Writer, job: Job) {
   let all = c.s.parts(job.type)
   let places: &[[u8]] = c.s.kept.zeros(length(all))
   for k in 0..min(length(places), length(all)) {
-    if is_hidden(&c, all[k]) { continue }
+    if Stirring.is_added(&c, all[k]) { continue }
     places[k] = c.s.kept.joined(["to.", c.s.text(all[k].name)])
     if not is_tied { continue }
     let v = fresh(&w, &c, "v")
@@ -998,7 +991,7 @@ positional fn read_by_name(w: &Work, c: &Writing.Writer, job: Job, all: [Types.P
   put(&w, &c, [if job.tag != 0 then "var has_tag = false\n" else "", "while not r.is_end(at) bound 4294967295 {\n"])
   let names = stack(Lists.List(u8))
   for k in 0..count {
-    if is_hidden(&c, all[k]) { continue }
+    if Stirring.is_added(&c, all[k]) { continue }
     let name = called(&c, all[k])
     if names.count != 0 { c.s.kept.push(&names, ' ') }
     c.s.kept.push_all(&names, name)
@@ -1025,7 +1018,7 @@ positional fn read_by_name(w: &Work, c: &Writing.Writer, job: Job, all: [Types.P
   put(&w, &c, ["if r.is_end(at) { break }\nlet name = ", name_read(w.does), "\nif name.end == 0 { return 0 }\n"])
   put(&w, &c, ["before = at\n"])
   put(&w, &c, ["at = name.end\nmatch name.word {\n"])
-  for k in 0..count { if not is_hidden(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
+  for k in 0..count { if not Stirring.is_added(&c, all[k]) { name_arm(&w, &c, called(&c, all[k]), k) } }
   if job.tag != 0 { name_arm(&w, &c, c.s.text(job.tag), count + 1) }
   put(&w, &c, ["else { }\n}\nif nth >= ", many, " {\n"])
   if job.tag != 0 {
@@ -1045,7 +1038,9 @@ positional fn read_by_name(w: &Work, c: &Writing.Writer, job: Job, all: [Types.P
       if k != word * 64 { c.s.kept.push(&missing, '\n') }
       c.s.kept.push_all(&missing, called(&c, all[k]))
       let is_state = c.s.m.state != 0 and job.type == c.s.m.state
-      if not is_hidden(&c, all[k]) and not may_lack(&c, all[k]) and not is_state { needs = needs | (1u64 << (k % 64)) }
+      if not Stirring.is_added(&c, all[k]) and not may_lack(&c, all[k]) and not is_state {
+        needs = needs | (1u64 << (k % 64))
+      }
     }
     if needs == 0 { continue }
     let seen = c.s.kept.joined(["seen", number(&c, word)])
@@ -1338,7 +1333,7 @@ positional fn write_struct(w: &Work, c: &Writing.Writer, job: Job) {
   var has_tag = job.tag != 0 and w.does == .write_canonical
   for k in in_order(&w, &c, if is_list then [] else all) {
     let one = all[k] else { continue }
-    if is_hidden(&c, one) { continue }
+    if Stirring.is_added(&c, one) { continue }
     if has_tag and Json.is_name_before(c.s.text(job.tag), called(&c, one)) {
       put_member(&w, &c, c.s.text(job.tag), is_first, counts)
       put(&w, &c, ["at = ", said(&c, named(&c, c.s.text(job.says))), "\n"])
