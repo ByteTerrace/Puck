@@ -53,6 +53,15 @@ export positional fn close(p: &Provers) {
   p.is_open = false
 }
 
+/// Tells as a fault of the compiler that the proof of the function with the name [name], or of the code of a constant
+/// for 0, went back and did not find all as it had left it ([Prover.took_difference]).
+export positional fn differed(c: &Writing.Writer, name: u32) {
+  c.differed = name
+  let why = if name == 0 then "the proof of a constant did not find all as it was behind a step back"
+      else c.work.joined(["the proof of `", c.s.text(name), "` did not find all as it was behind a step back"])
+  c.s.stop(c.s.node, why)
+}
+
 /// Proves what the code of constants, defaults and numbers in types asks, as far as it was not yet.
 export positional fn constants(p: &Provers, c: &Writing.Writer) {
   if not p.is_open { return }
@@ -180,7 +189,9 @@ positional fn walk(
   let facts = stack(Proven.Facts)
   if length(p.shows) == 0 { p.shows = bare(&p, &c) }
   veils(&c, &body, at)
+  p.proof.is_checked = c.checks_trials
   Prover.walk(&p.proof, body, f, c.s.m.heads(p.shows), c.s.desk.types, c.s.m.is_raw, 0, &facts)
+  if Prover.took_difference(&p.proof) { differed(&c, f.name) }
   Shortfalls.failed(&c.s, &body, f, at, &facts, is_quiet, refused, &c.loose)
   if at == nowhere { return }
   let steps = c.s.m.core.steps.used()

@@ -109,19 +109,19 @@ If two compilers, or the code for two processors, do compute something else from
 and never a second world. The rules say that the worlds are the same, the state hash differs from the first tick that
 differs, and [`puckc why --compare-path`](../src/puckc/README.md#asking-why) finds it.
 
-SourceDigests makes the digest of the source: of the tokens as they are written and
-of what each name in them stands for, and of nothing else that the checker finds. It begins with the state, `begin` and
+[SourceDigests](../src/compiler/whole/sourcedigests.puck) makes the digest of the source: of the tokens as they are
+written and of what each name in them stands for, and of nothing else that the reading finds. It begins with the state, `begin` and
 `tick` of each instance and the functions that other worlds ask, and goes on to each declaration that these name, in
 whichever module, the library too:
 
 - A name alone leads to the declaration of its own module, `Module.name` to that of the other, and of an interface to
   each module of the world that implements it.
 - `value.name(...)` leads to the function or the script of that name in the module that declares the type of the value.
-  Only the checker knows that type, so it says which module. Where it does not, each
-  module counts that declares a type which was met. No function that is called is left out, which
-  [`puckc states`](../src/puckc/README.md) holds against what the checker found.
+  Only the reading knows that type, so it says which module. Where it does not, or where a body for several types leads
+  to several, each module counts that declares a type which was met. No function that is called is left out: whoever
+  composes a world holds that against the code of its roots, and makes no plan where one is missing.
 - `hash` leads to `MulCrc.fold_word`, a population to all functions of `Populations`, and JSON to the `read_json` and
-  `write_json` of the types, which the language calls.
+  `write_json` of the types and to all functions of `Json` and `JsonRooms`, which the language calls.
 - A constant from a [file](lang.md#data) counts with what the file has.
 
 **What a name counts for.** A world does the same whatever its source calls the things that only the source can see. So
@@ -153,7 +153,7 @@ names, and the functions by their keys. The members of a state, a struct or an e
 within one declaration.
 
 ```
-source = SHA-256(tag("puck.source.v3") ‖ u32 instances ‖ {module, text numbers, u32 n, word name*n}* ‖
+source = SHA-256(tag("puck.source.v4") ‖ u32 instances ‖ {module, text numbers, u32 n, word name*n}* ‖
                  u32 roots ‖ {u32 instance, word, u32}* ‖ {item, u32 module, u8 extent, words, end}* ‖ order ‖ end ‖
                  {u32 item, word}* ‖ end ‖ {u32 item, u32 variable, word}* ‖ end)
 ```

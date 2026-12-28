@@ -3,8 +3,8 @@
 /// that has [judge_file] judge it.
 ///
 /// Behind the check may stand that the edits of the messages mend the program (`// edits mend it`), that a command says
-/// the message (`by compose`), which programs ran before (`NAME.before.puck`), and which commands change the program or
-/// fail on it (`// puckc ..`, `NAME.after.puck`).
+/// the message (`by compose`), which programs ran before (`NAME.before.puck`), and which commands change the program,
+/// fail on it or print something of it (`// puckc ..`, `NAME.after.puck`).
 raw module Casing
 import Assembling
 import Checkouts
@@ -23,6 +23,7 @@ import Making
 import Measuring
 import Os
 import Paths
+import ReaderHosting
 import Said
 import Shell
 import Sourcing
@@ -37,6 +38,7 @@ const mends: [u8] = "// edits mend it"
 const most_rounds: u32 = 12
 const command: [u8] = "// puckc "
 const fails: [u8] = " fails "
+const prints: [u8] = " prints "
 // What a command calls the folder that nobody else has, so that two runs of the cases in one checkout never meet there.
 const own_folder: [u8] = "out/own"
 const most_before: u32 = 9
@@ -175,6 +177,7 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
       // `--platform web` adds its trials to the native ones and takes the place of none: a block can fail in only one.
       var usual = order.tries
       usual.web = false
+      usual.reads = false
       tried(&m, &h, crew, host, usual)
     } else {
       let _ = Making.steps(&h, Making.Order(examples = true, keeps_on = true, crew = crew))
@@ -188,9 +191,33 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
       more.program.effort = order.tries.effort
       for one in sources { Examining.add(&m, &more, one.path, one.text, one.is_asked) }
       for one in ran.used() { Sourcing.runs(&more.program, one.name, one.state) }
-      tried(&m, &more, crew, host, if web then order.tries else Examining.as_written(order.tries))
+      var paged = order.tries
+      paged.reads = false
+      tried(&m, &more, crew, host, if web then paged else Examining.as_written(order.tries))
       put_all(&m, &more.program, to.heard.count, &to)
       Making.close(&more)
+    }
+    // And `--arm64` without a program adds their run in the ARM64 reader.
+    if order.tests and order.tries.reads and h.program.wrong == 0 {
+      let reading = stack(Hosting.Host(place = null, release = null, call = null, enter = null, windows = false))
+      if not ReaderHosting.open(&reading) {
+        m.room.push_all(&to.stops, "no ARM64 code runs here: the reader needs machine code of this processor\n")
+      } else {
+        let reread = stack(Making.Making)
+        if not Making.open(&reread, &m.system) { return no_memory() }
+        reread.program.effort = order.tries.effort
+        for one in sources { Examining.add(&m, &reread, one.path, one.text, one.is_asked) }
+        for one in ran.used() { Sourcing.runs(&reread.program, one.name, one.state) }
+        let tries = Examining.Tries(
+          passes = order.tries.passes,
+          reads = true,
+          least = order.tries.least,
+          effort = order.tries.effort,
+        )
+        tried(&m, &reread, crew, reading, tries)
+        put_all(&m, &reread.program, to.heard.count, &to)
+        Making.close(&reread)
+      }
     }
     // A program has all of its modules or none, so one with a mistake has nothing to run.
     if order.tests and order.tries.arm64 != "" and h.program.wrong == 0 {
@@ -229,6 +256,11 @@ positional fn tried(m: &Shell.Shell, h: &Making.Making, crew: Crews.Crew, host: 
   if untried != "" { Shell.warn(m.room.joined([untried, ".\n"])) }
   let unended = Examining.unended_words(&m.room, told.unended)
   if unended != "" { Shell.warn(m.room.joined([unended, ".\n"])) }
+  let unpaired = Examining.unpaired_words(&m.room, told.hidden, told.twice)
+  // The reader runs no two runs, and the run of machine code has told of them.
+  if unpaired != "" and not tries.reads { Shell.warn(m.room.joined([unpaired, ".\n"])) }
+  let unread = Examining.unread_words(&m.room, told.unread)
+  if unread != "" { Shell.warn(m.room.joined([unread, ".\n"])) }
 }
 
 fn no_memory() -> bool {
@@ -571,8 +603,18 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
   for one in asked.used() {
     Shell.remove(log)
     let file = Os.open_append(path = address(m.room.joined([log, "\0"])))
-    let end: u64 = Texts.find(text = one, part = fails) else length(one)
-    let wanted = Texts.trimmed(one[end + length(fails)..] else "")
+    var end: u64 = length(one)
+    var after_word: [u8] = ""
+    var is_failure = false
+    if let at = Texts.find(text = one, part = fails) {
+      end = at
+      after_word = one[at + length(fails)..] else ""
+      is_failure = true
+    } else if let at = Texts.find(text = one, part = prints) {
+      end = at
+      after_word = one[at + length(prints)..] else ""
+    }
+    let wanted = Texts.trimmed(after_word)
     let line = with_folder(&m, one[0..end] else one, own)
     let held = m.held_besides(line)
     // The settings stand right behind the name of the command: behind a `--` of the line they would be operands.
@@ -594,7 +636,8 @@ positional fn edit(m: &Shell.Shell, folder: [u8], path: [u8], text: [u8], to: &L
     } else {
       // A fault of `puckc` is no answer.
       let part = wanted[1..sat(length(wanted) - 1)] else ""
-      if (code == 1 or code == 2) and part != "" and Texts.find(text = said, part = part) != none { continue }
+      let is_answer = if is_failure then code == 1 or code == 2 else code == 0
+      if is_answer and part != "" and Texts.find(text = said, part = part) != none { continue }
     }
     m.room.push_all(&to, m.room.joined(["`puckc ", one, "` ends with the code ", m.room.decimal(code), ":\n", said]))
     return

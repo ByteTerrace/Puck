@@ -76,7 +76,7 @@ const rows: [Row] = [
   Row(what = .part(2.5), n = 1),
   Row(what = .place(Point(x = -2, y = 300)), n = 2),
   Row(what = .digit(4), n = 3),
-  Row(what = .flag(true), n = 4),
+  Row(what = .flag(true), n = 4)
 ]
 
 fn read(i: u32 in 0..4) -> i64 {
@@ -110,7 +110,7 @@ struct Mixed { y: u256 v: i32x4 name: [u8] x: Byte }
 
 const mixed: [Mixed] = [
   Mixed(y = 1, v = (1, -2, 3, 4), name = "ab", x = .a(2)),
-  Mixed(y = 340282366920938463463374607431768211461, v = (5, -6, 7, 8), name = "cde", x = .b(6)),
+  Mixed(y = 340282366920938463463374607431768211461, v = (5, -6, 7, 8), name = "cde", x = .b(6))
 ]
 
 fn summed(i: u32 in 0..2) -> u64 {

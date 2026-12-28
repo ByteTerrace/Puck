@@ -208,7 +208,7 @@ positional fn size_of(of: Decimals.Decimal) -> i32 {
 
 // The rows as [Fits] takes them. Those with the same name are one row with the mean of each column, since what moves
 // one of them moves the others too: as rows of their own they would make a cost look surer than it is.
-struct Rows { names: [u32] parts: [fixed64] wholes: [fixed64] each: u32 in 0..=Fits.most_parts }
+struct Rows { names: [[u8]] parts: [fixed64] wholes: [fixed64] each: u32 in 0..=Fits.most_parts }
 
 // The number of the [row] in the column [k].
 positional fn cell_of(w: &Work, row: u32, k: u32) -> Cell {
@@ -235,8 +235,8 @@ positional fn scale(w: &Work, room: &Supplies.Supply) -> [u8] {
 
 positional fn rows_of(w: &Work, room: &Supplies.Supply) -> Rows {
   let each: u32 in 0..=Fits.most_parts = clamp(i64(w.columns.count) - 1)
-  let sums: &[i64] = room.zeros(u64(w.names.texts.count) * most_columns)
-  let runs: &[u32] = room.zeros(w.names.texts.count)
+  let sums: &[i64] = room.zeros(u64(w.names.count()) * most_columns)
+  let runs: &[u32] = room.zeros(w.names.count())
   for row in 0..w.rows.count {
     let name = w.rows.get(row) else { break }
     for k in 0..=each {
@@ -249,7 +249,7 @@ positional fn rows_of(w: &Work, room: &Supplies.Supply) -> Rows {
     }
     runs[name] = sat(runs[name] + 1) else { break }
   }
-  let names = stack(Lists.List(u32))
+  let names = stack(Lists.List([u8]))
   let parts = stack(Lists.List(fixed64))
   let wholes = stack(Lists.List(fixed64))
   for name in 0..length(runs) {
@@ -259,7 +259,9 @@ positional fn rows_of(w: &Work, room: &Supplies.Supply) -> Rows {
       sat(w.below += 1)
       continue
     }
-    room.push(&names, wrap(u32(name)))
+    // `runs` has a place for each name, or none at all.
+    let text = w.names.text(wrap(u32(name))) else { break }
+    room.push(&names, text)
     room.push(&wholes, from_raw(own[0] / by))
     for k in 1..=each { room.push(&parts, from_raw(own[k] / by)) }
   }
@@ -299,7 +301,7 @@ positional fn text_of(p: &Excerpts.Page, x: i64, by: i32, places: i32) -> [u8] {
   return p.room.copy(Texts.decimal_steps(steps, behind, stack([u8; Texts.longest_number])))
 }
 
-struct Left { row: u32 = 0 whole: i64 = 0 fits: i64 = 0 off: i64 = 0 }
+struct Left { row: [u8] = "" whole: i64 = 0 fits: i64 = 0 off: i64 = 0 }
 
 // Says on [p] what each cause costs. Returns "", or why nobody can say it.
 positional fn answer(w: &Work, p: &Excerpts.Page) -> [u8] {
@@ -412,7 +414,8 @@ positional fn say_left(w: &Work, p: &Excerpts.Page, rows: Rows, found: &Fits.Fit
       fits += i128(raw(rows.parts[k * rows.each + j] else 0)) * raw(found.costs[j]) else { break }
     }
     let own: i64 = sat(i64(fits >> 16))
-    all[k] = Left(row = rows.names[k] else 0, whole = whole, fits = own, off = off_by(own, whole))
+    // The lists of [rows] are pushed together, so a row lacks its name only once memory is out, which the supply says.
+    all[k] = Left(row = rows.names[k] else "", whole = whole, fits = own, off = off_by(own, whole))
   }
   p.room.sort(items = &all, less = (a, b) { a.off > b.off })
   p.write("The row in the middle is ")
@@ -425,7 +428,7 @@ positional fn say_left(w: &Work, p: &Excerpts.Page, rows: Rows, found: &Fits.Fit
   p.write("\n")
   let places = digits_left - (w.shifts[0] + digits_kept)
   for one in all[0..min(length(all), most_told)] {
-    Columns.put(&p.room, &p.text, w.names.text(one.row), 62)
+    Columns.put(&p.room, &p.text, one.row, 62)
     cell(&p, text_of(&p, one.whole, w.shifts[0], places), 16)
     cell(&p, text_of(&p, one.fits, w.shifts[0], places), 16)
     cell(&p, p.room.copy(Texts.decimal_steps(one.off, 1, stack([u8; Texts.longest_number]))), 9)

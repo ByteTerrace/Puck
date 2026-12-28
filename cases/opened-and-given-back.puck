@@ -1,5 +1,5 @@
-/// A function opens an arena and gives it back when it goes wrong behind that. That ends what was taken since, and nothing
-/// that lay there before the call, which was refused as over (E019).
+/// A function opens an arena and gives it back when it goes wrong behind that. That ends what was taken since, and
+/// nothing that lay there before the call, which was refused as over (E019).
 module OpenedAndGivenBack
 import Arenas
 import Pages

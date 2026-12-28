@@ -247,13 +247,15 @@ fn kept_by(of: &[T], by: [T], end: T) -> u32 where T in unsigned {
   return kept
 }
 
+// It counts on the way back, so that no call of it is a tail call. A loop could be made into lanes, and this is what
+// the lanes are held against.
 fn plainly(of: &[T], by: [T], end: T, i: u32, kept: u32, both: bool) -> u32 depth most + 2 where T in unsigned {
-  let it = of[i] else { return kept }
-  let asked = by[i] else { return kept }
-  of[kept] = if both then wrap(it + 1) else it else { return kept }
-  let stays = if both then asked >= end or it == 5 else it >= end
-  if i >= most { return kept }
-  return plainly(of = &of, by = by, end = end, i = i + 1, kept = sat(kept + (if stays then 1 else 0)), both = both)
+  let it = of[i] else { return 0 }
+  let asked = by[i] else { return 0 }
+  of[kept] = if both then wrap(it + 1) else it else { return 0 }
+  let one: u32 = if (if both then asked >= end or it == 5 else it >= end) then 1 else 0
+  if i >= most { return one }
+  return sat(one + plainly(of = &of, by = by, end = end, i = i + 1, kept = sat(kept + one), both = both))
 }
 
 fn moves_together(n: u32 in 0..=most, at: u32 in 0..8, end: T) -> bool where T in unsigned {

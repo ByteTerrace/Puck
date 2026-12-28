@@ -1,0 +1,11 @@
+// A buffer of the frame whose type holds no secret is not handed to what writes secrets through a view. It stands apart
+// from the stores, since the check of the types refuses it, and a module that this refuses gets no further check.
+module IntoPlainView
+
+fn put(to: &[secret u8], k: secret u8) { for i in 0..length(to) { to[i] = k } }
+
+fn handed(k: secret u8) -> u8 {
+  let own = stack([u8; 4])
+  put(to = &own, k = k)  // says SEC04 "This buffer is public"
+  return own[1]
+}

@@ -223,22 +223,27 @@ store touches memory by its mask, so the mask is no secret.
   is built as images that hand each other secrets.
 - **Hand-written bytes** in `Leaks`: code that
   differs from good code in one instruction.
-- **Two runs.** `check` runs each `property` that takes secrets twice more as
-  machine code, for ISA 1 and ISA 2, one instruction at a time: with the same
-  public numbers and lengths, and with other secrets the second time (drawn
-  anew, all equal, all least, all greatest, for the first four inputs that
-  hold). It writes down each instruction and the general registers in front of
-  it (`TwoRuns`), and fails the block if the
-  two runs differ in the instructions that ran, in the address of a memory
-  operand, or in what an instruction reads whose time depends on its operands.
-  It follows the first 20,000 instructions of a run, and stops where a secret
-  is revealed. It does not see operands in memory or in vector registers.
-  `TwoRunTrials` runs the five faulty
-  functions above, made with the checks switched off, and sees each differ in
-  its way, and the good ones run the same.
-  [`cases/secrets-library.puck`](../cases/secrets-library.puck) takes
+- **Two runs.** `check` runs each `property` or `identity` that takes secrets
+  twice more as machine code for x86-64, one instruction at a time: with the
+  same public numbers and lengths, and with other secrets the second time (drawn
+  anew, all equal, all least, all greatest, for the first four inputs that can
+  have other secrets). The code is that of the check: of ISA 1, and also of
+  ISA 2 with `--isa upper`, as the passes leave it, and with `--passes` also as
+  it is written. It writes down each instruction and the general registers in front of it, and
+  fails the block (`X004`) if the two runs differ in the instructions that ran,
+  in the address of a memory operand, or in what an instruction reads whose time
+  depends on its operands ([`Twinning`](../src/compiler/tests/twinning.puck),
+  whose examples are recordings made by hand). It follows the first 20,000
+  instructions of a run, and compares nothing behind a `reveal` of what differs.
+  It does not see operands in memory or in vector registers.
+  ARM64 code, WebAssembly and the interpreter are not run twice, and neither is
+  a block on a system or a processor that cannot run one instruction at a time.
+  `check` says for how many of the blocks that take secrets the two runs did not
+  happen, and counts them as run twice only where instructions of the code were
+  compared. [`cases/secrets-run-twice.puck`](../cases/secrets-run-twice.puck) and
+  [`cases/secrets-library.puck`](../cases/secrets-library.puck), which takes
   `Secrets.same`, `Sha256`, `Sha384`, `Sha1`, `Hmac`, `Aes` with `seal` and
-  `open`, and `Base64` through it.
+  `open`, and `Base64` through it, fail where the two runs do not happen.
 - **The library.** The published vectors of each of these stand as examples
   beside their code, for public and for secret bytes, and the check of the
   bytes accepts every function of them that holds a secret, for ISA 1 and ISA 2.

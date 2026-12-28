@@ -192,7 +192,8 @@ positional fn tries(source: [u8], b: u32, first: u64, until: u64, seed: u64) -> 
 }
 
 // A loop over rows from the third argument up to the fourth, which carries `%s` of [kind], from [begins] on, beside its
-// count. [turn] gives `%s.2`, and `%goes` where [leaves] says that a turn can end the loop.
+// count. [turn] gives `%s.2`, and `%goes` where [leaves] says that a turn can end the loop. [before] stands in front of
+// the loop, and the carry starts from [start].
 positional fn loop_of(
   room: &Supplies.Supply,
   kind: [u8],
@@ -200,6 +201,8 @@ positional fn loop_of(
   turn: [u8],
   behind: [u8],
   leaves: bool,
+  before: [u8],
+  start: [u8],
 ) -> [u8] {
   return room.joined([
     "module m\n\ntable @wrong u8 [1, 0]\n\n",
@@ -208,9 +211,9 @@ positional fn loop_of(
     "  %zero = const u32 0\n  %one = const u32 1\n  %five = const u32 5\n  %seven = const u32 7\n",
     "  %begins = const ", kind, " ", begins, "\n  %own = stack 32768\n",
     "  %first.2 = and %first, %one\n  %sum = add %first.2, %five\n  %some = prove %sum, 5, 6\n  %size = convert u64, %some\n",
-    "  %view = offset %a + 0 holds 4 by %size\n", "  %i.3, %s.3 = loop bound 8192 ends carry(%i: u32 = %first, %s: ",
-    kind, " = %begins) -> (u32, ", kind, ") {\n",
-    "    %p = index %a, %i, 4\n    %q = index %b, %i, 4\n    %v = load u32, %p + 0\n", turn,
+    "  %view = offset %a + 0 holds 4 by %size\n", before,
+    "  %i.3, %s.3 = loop bound 8192 ends carry(%i: u32 = %first, %s: ", kind, " = ", start, ") -> (u32, ", kind,
+    ") {\n", "    %p = index %a, %i, 4\n    %q = index %b, %i, 4\n    %v = load u32, %p + 0\n", turn,
     "    %i.2 = add %i, %one\n    %more = lt %i.2, %until\n",
     if leaves then "    %on = and %more, %goes\n    next %i.2, %s.2 while %on\n  }\n"
         else "    next %i.2, %s.2 while %more\n  }\n", if behind == "" then "" else behind, "  return %i.3, ",
@@ -283,8 +286,25 @@ fn @one_of(%of: ptr 4 by %n, %n: u64, %at: u64 in 0 to 5, %most: u32 in 5 to 6) 
 
 """
 
-// A turn, and what stands behind the loop. Without a [kind] it carries a `u32`, and without [begins] from 3 on.
-struct Shape { kind: [u8] = "" begins: [u8] = "" leaves: bool = false turn: [u8] = "" behind: [u8] = "" }
+// A turn, and what stands behind the loop and in front of it. Without a [kind] it carries a `u32`, without [begins]
+// from 3 on, and without a [start] from the constant that [begins] says.
+struct Shape {
+  kind: [u8] = ""
+  begins: [u8] = ""
+  leaves: bool = false
+  turn: [u8] = ""
+  behind: [u8] = ""
+  before: [u8] = ""
+  start: [u8] = ""
+}
+
+// `%m` is 2, loaded, so that only a claim says how great it is: in front of the loop, or in an arm that it is not in.
+const claimed_in_front: [u8] = "  %held = stack 16\n  %two = const u32 2\n  store %two, %held + 0\n  %m = load u32, %held + 0\n  %sure = prove %m, 1, 3\n"
+const claimed_beside: [u8] = "  %held = stack 16\n  %two = const u32 2\n  store %two, %held + 0\n  %m = load u32, %held + 0\n  %c = eq %first.2, %zero\n  if %c {\n    %sure = prove %m, 1, 3\n    yield\n  }\n"
+// A turn writes in its row at `%m` and one place in front of that. That the subtraction does not wrap, and so that the
+// two are one place apart, only the claim says.
+const around_claimed: [u8] = "    %row = index %own, %i, 16\n    %less = sub.wrap %m, %one\n    %o = index %row, %less, 4\n    store %v, %o + 0\n    %u = index %row, %m, 4\n    store %i, %u + 0\n    %s.2 = add.wrap %s, %v\n"
+const row_100: [u8] = "  %e = load u32, %own + 1604\n  %f = load u32, %own + 1608\n  %ef = xor %e, %f\n  %r = add.wrap %ef, %s.3\n"
 
 // Loops whose turns are free of each other.
 const free: [Shape] = [
@@ -368,7 +388,9 @@ const free: [Shape] = [
   ),
   Shape(
     turn = "    %w = eq %v, %seven\n    if %w {\n      %why = address @wrong\n      fault %why\n      yield\n    }\n    store %v, %q + 0\n    %s.2 = add.wrap %s, %v\n",
-  )
+  ),
+  // Free only by a claim in front of the loop.
+  Shape(turn = around_claimed, behind = row_100, before = claimed_in_front)
 ]
 
 // Loops of which a turn hangs on others, or whose sums hang on their order.
@@ -408,6 +430,15 @@ const bound_to_order: [Shape] = [
   ),
   Shape(
     turn = "    %row = index %own, %i, 8\n    %w = rem %v, %five\n    %s.2 = call @at_five(%row, %w, %i) -> (u32)\n",
+  ),
+  // A claim in an arm that the loop is not in says nothing where the loop runs.
+  Shape(turn = around_claimed, behind = row_100, before = claimed_beside),
+  // A claim of the number that the carry starts from says nothing of what a later turn has.
+  Shape(
+    turn = "    %row = index %own, %i, 16\n    %less = sub.wrap %s, %one\n    %o = index %row, %less, 4\n    store %v, %o + 0\n    %u = index %row, %s, 4\n    store %i, %u + 0\n    %s.2 = add %s, %one\n",
+    behind = row_100,
+    before = claimed_in_front,
+    start = "%m",
   )
 ]
 
@@ -423,24 +454,25 @@ positional fn tried(shape: Shape, b: u32, first: u32, turns: u32, seed: u64) -> 
   room.open(&from.source)
   let kind = if shape.kind == "" then "u32" else shape.kind
   let begins = if shape.begins == "" then "3" else shape.begins
-  let source = loop_of(&room, kind, begins, shape.turn, shape.behind, shape.leaves)
+  let start = if shape.start == "" then "%begins" else shape.start
+  let source = loop_of(&room, kind, begins, shape.turn, shape.behind, shape.leaves, shape.before, start)
   return tries(source, b, first, u64(first) + turns, seed)
 }
 
 // Each loop that is free comes to the same in any ranges and any order of them.
-property(nth: u32 in 0..27, first: u32 in 0..=3, turns: u32 in least_turns..=most_turns, seed: u64) {
+property(nth: u32 in 0..28, first: u32 in 0..=3, turns: u32 in least_turns..=most_turns, seed: u64) {
   tried(free[nth], second_row, first, turns, seed) == .same
 }
 
 // One of few turns runs as it was.
-property(nth: u32 in 0..27, first: u32 in 0..=3, turns: u32 in 1..=least_turns - 1, seed: u64) {
+property(nth: u32 in 0..28, first: u32 in 0..=3, turns: u32 in 1..=least_turns - 1, seed: u64) {
   let came = tried(free[nth], second_row, first, turns, seed)
   came == .whole or came == .same
 }
 
 // Where the second row begins anywhere around the first, a turn may read what another one writes. Then it runs as it
 // was.
-property(nth: u32 in 0..27, behind: i32 in -2100..=2100, turns: u32 in least_turns..=most_turns, seed: u64) {
+property(nth: u32 in 0..28, behind: i32 in -2100..=2100, turns: u32 in least_turns..=most_turns, seed: u64) {
   let came = tried(free[nth], wrap(u32(3072 + behind)), 0, turns, seed)
   came == .whole or came == .same
 }

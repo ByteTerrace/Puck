@@ -174,6 +174,10 @@ positional fn carryless(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let low = w.target(defs[0] else Lir.Arg())
   w.pair(movq, 8, low, Seats.xmm14)
   w.put(defs[0] else Lir.Arg(), low)
+  // The high word takes a `pextrq` of its own, two micro-operations, and a register, so it is taken out only where
+  // somebody reads it: [Lir.drop_unread] has left nothing in its place otherwise. A checksum folds by the low word
+  // alone.
+  if (defs[1] else Lir.Arg()).what != .value { return }
   let high = w.target(defs[1] else Lir.Arg())
   w.pair_with(the_pextrq, 8, high, Seats.xmm14, 1)
   w.put(defs[1] else Lir.Arg(), high)
@@ -568,6 +572,7 @@ positional fn zero(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) {
   let done = w.n.new_label()
   w.pair(the_test, 8, left, left)
   w.n.jump_if_so(.equal, done)
+  if i.told != Lir.uncounted { w.n.mark(.usual, i.told) }
   w.n.bind(again, 0)
   let last = Seats.Mem(base = at, index = left, disp = -8, buffer = m.buffer)
   w.into_number(mov, 8, last, 0)
@@ -643,6 +648,17 @@ export positional fn emit(w: &Seats.Work, c: &Lir.Code, i: Lir.Ins) -> bool {
     checksum {
       let d = defs[0] else { return true }
       let word = uses[1] else { return true }
+      if i.takes != 0 {
+        // The word lies in memory, and the uses behind the checksum are its address.
+        let m = EmitWords.taken(&w, &c, i)
+        let so_far = uses[0] else { return true }
+        var to = w.target_over(d, so_far)
+        if EmitWords.names(m, to) { to = w.scratch() }
+        w.get(to, so_far)
+        w.memory(the_crc32, 8, to, m)
+        w.put(d, to)
+        return true
+      }
       let to = EmitWords.begun(&w, d, uses[0], [word])
       // `crc32` has no form that takes a number, so a word that is one goes through a register.
       if word.what == .number { w.pair(the_crc32, 8, to, w.held(word)) } else { w.read(the_crc32, 8, to, word) }

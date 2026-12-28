@@ -30,6 +30,7 @@
 module Indexes
 import Bits
 import MulCrc
+import Views
 
 /// A table in caller-supplied memory. Copies share the slots but have separate counts. A change through one copy
 /// invalidates the others. Pass `&index` to share changes.
@@ -84,7 +85,14 @@ export fn is_empty(of: &Index) -> bool { return of.count == 0 }
 const home_bits: u64 = half_bits - 1
 
 fn home(hash: u64, slots: [u64]) -> u64 in 0..1 << home_bits {
-  return u32(hash >> (bits(u64) - home_bits)) >> (lzcnt(length(slots)) & home_bits)
+  return home_at(hash = hash, shift = home_shift(slots = slots))
+}
+
+// The two halves of [home], for a loop over one table to work out the shift once.
+fn home_shift(slots: [u64]) -> u64 in 0..=home_bits { return lzcnt(length(slots)) & home_bits }
+
+fn home_at(hash: u64, shift: u64 in 0..=home_bits) -> u64 in 0..1 << home_bits {
+  return u32(hash >> (bits(u64) - home_bits)) >> shift
 }
 
 fn number_of(word: u64) -> u32 { return wrap(word - 1) }
@@ -171,11 +179,26 @@ workload large(seed: u64, pick: u32x2, hit: bool) {
 export fn insert_new(into: &Index, hash: fn(seed: u64) -> u64, number: u32 in 0..=most) -> bool {
   let slots = into.slots
   let count = into.count
-  // Slots that cannot hold a key have no capacity, so nothing is hashed for them.
-  if count >= slot_capacity(slots = slots) { return false }
-  if not place_word(slots = slots, word = word_of(hash = hash(seed = into.seed), number = number)) { return false }
-  into.count = count + 1
-  return true
+  // Slots that cannot hold a key, or hold all that they may, answer before the key is hashed.
+  let mask: u64 = length(slots) - 1 else { return false }
+  if mask == 0 or length(slots) & mask != 0 or count >= limit_for(n = length(slots)) { return false }
+  let own = hash(seed = into.seed)
+  let word = word_of(hash = own, number = number)
+  let start = home(hash = own, slots = slots)
+  if slots[start & mask] == 0 {
+    slots[start & mask] = word
+    into.count = count + 1
+    return true
+  }
+  for i in start + 1..start + length(slots) {
+    if slots[i & mask] == 0 {
+      slots[i & mask] = word
+      into.count = count + 1
+      return true
+    }
+  }
+  // Every slot is taken, which the count of a copy need not show.
+  return false
 }
 
 workload small(seed: u64, pick: u32x2) {
@@ -247,9 +270,9 @@ workload records(seed: u64, pick: u32x2, hit: bool, big: bool, width: u32 in blo
 export fn remove(from: &Index, hash: fn(seed: u64) -> u64, same: fn(number: u32) -> bool) -> u32? {
   if from.count == 0 { return none }
   let slots = from.slots
+  let mask: u64 = length(slots) - 1 else { return none }
   let slot = search(slots = slots, hash = hash(seed = from.seed), same = same) else { return none }
   if slot.word == 0 { return none }
-  let mask: u64 = length(slots) - 1 else { return none }
   from.count -= 1 else { return none }
   // Knuth, The Art of Computer Programming, volume 3, algorithm 6.4R.
   // Move a word only if its probe path crosses the gap. Compare circular distances so clusters can wrap past slot
@@ -398,7 +421,7 @@ workload(seed: u64, pick: u32x2) {
 /// the same hash can take quadratic time.
 export fn move_into(of: &Index, memory: &[u64]) -> bool {
   if not of.can_move(memory) { return false }
-  for i in 0..length(memory) { memory[i] = 0 }
+  Views.fill(to = memory, value = 0)
   if not of.rehash(memory) { return false }
   of.slots = memory
   return true
@@ -437,23 +460,27 @@ workload large(seed: u64, pick: u32x2) {
   move_into_zeroed(of = &index, memory = stack([u64; 2 * large]))
 }
 
-// Stores [word] in the first empty slot from its home on, comparing no key. Returns `false` if no slot is empty.
-fn place_word(slots: &[u64], word: u64) -> bool {
-  let mask: u64 = length(slots) - 1 else { return false }
-  let first = home(hash = word, slots = slots)
-  for i in first..first + length(slots) {
-    if slots[i & mask] == 0 {
-      slots[i & mask] = word
-      return true
-    }
-  }
-  return false
-}
-
-// Puts every word of [of] into [memory]. It fails only for [memory] that was not zero.
+// Puts every word of [of] into [memory], whose length is a power of two. It fails only for [memory] that was not zero.
 fn rehash(of: &Index, memory: &[u64]) -> bool {
+  let mask: u64 = length(memory) - 1 else { return false }
+  let shift = home_shift(slots = memory)
   for word in of.slots {
-    if word != 0 and not place_word(slots = memory, word = word) { return false }
+    if word == 0 { continue }
+    let start = home_at(hash = word, shift = shift)
+    // In a table that has doubled most words find their home empty, so try it before setting up a search.
+    if memory[start & mask] == 0 {
+      memory[start & mask] = word
+      continue
+    }
+    var placed = false
+    for i in start + 1..start + length(memory) {
+      if memory[i & mask] == 0 {
+        memory[i & mask] = word
+        placed = true
+        break
+      }
+    }
+    if not placed { return false }
   }
   return true
 }
@@ -732,6 +759,17 @@ property(seed: u64) {
   not copy.move_into_zeroed(stack([u64; 4]))
 }
 
+// Insertion and rebuilding take an empty home slot. From a taken one they go on round the end.
+example {
+  let memory = stack([u64; 4])
+  let index = stack(Index(slots = memory))
+  for i in 0..3u32 { index.insert_new(hash = (_) { greatest(u64) }, number = i) }
+  memory[3] & low_half == 1 and memory[0] & low_half == 2 and memory[1] & low_half == 3 and memory[2] == 0
+  let wider = stack([u64; 8])
+  index.move_into(wider)
+  wider[7] & low_half == 2 and wider[0] & low_half == 3 and wider[1] & low_half == 1 and wider[2] == 0
+}
+
 // Slots that are not zero leave less room than [capacity] says. A key that finds no slot must fail the move.
 example {
   let index = stack(Index(slots = stack([u64; 4])))
@@ -771,6 +809,14 @@ example {
   )
   calls == 0 and index.count == 6 and not index.is_empty()
   for i in 0..6u32 { index.find(hash = (_) { 0 }, same = (k) { k == i }) == i }
+}
+
+// A count below the limit does not show that a copy has filled the slots. The insertion then fails and changes nothing.
+example {
+  let memory = stack([7u64, 8, 9, 10])
+  let index = stack(Index(slots = memory))
+  not index.insert_new(hash = (_) { 0 }, number = 0)
+  index.count == 0 and memory == stack([7u64, 8, 9, 10])
 }
 
 // Slots that hold nothing, or cannot hold anything, answer before the key is hashed.
@@ -830,6 +876,28 @@ example {
     }
   }
   calls == 0 and index.count == 0 and all(for word in memory { word == 0 })
+}
+
+// A count above zero with no slots answers before the key is hashed.
+example {
+  let index = stack(Index(slots = [], count = 1))
+  var calls = 0
+  index.remove(
+    hash = (_) {
+      wrap(calls += 1)
+      0
+    },
+    same = (_) { true },
+  ) == none
+  not index.renumber(
+    hash = (_) {
+      wrap(calls += 1)
+      0
+    },
+    from = 0,
+    to = 1,
+  )
+  calls == 0 and index.count == 1
 }
 
 // Removing the only key leaves nothing to shift, with a rule for the hashes and without one.

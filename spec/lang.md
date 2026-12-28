@@ -132,7 +132,9 @@ and [player transfers](#ports).
 Types are `bool`, [integers](arithmetic.md#3-integers), [fixed-point numbers](arithmetic.md#2-fixed-point), structs, enums, and flag sets.
 Floating-point code adds `float32`. Append `x2`, `x3`, or `x4` for vectors. Parentheses group or form vectors; brackets form arrays (including `[x]`).
 Arrays, views, structs and enums stand in each other up to 64 deep, a number among them (`R013`).
-Statements and expressions nest up to 100 deep, and at most 1,000 lines of one block may leave it (`R013`).
+Statements and expressions nest up to 100 deep (`R013`). A line may leave its block with a `return`, a `break` or a
+`continue`, and a line of a test ends the test where it fails. In front of a line, in its block and in the blocks around
+it, stand [at most 1,000 such lines](../cases/refused/R013-lines-that-leave.puck) that have lines behind them (`R013`).
 
 - Suffix (`0.1fixed64`) preserves exact literal value; conversion (`fixed64(0.1)`) rounds. Otherwise the other operand or destination supplies the type across `+ - *`, `min`, `max`, `clamp`, `if` branches, and vector lanes.
 - The minus sign belongs to the least signed literal. This also holds inside `wrap` and `sat`. For example, `-128i8` fits and `128i8` does not.
@@ -406,13 +408,21 @@ Raw modules forbid state facts (`T047`).
 
 ### Functions that call themselves
 
-Recursive functions (direct or mutual) declare their depth in the header:
+Functions that call themselves, directly or through others, say in their headers how the calls end:
 
 ```puck
-fn total(of: [Node], at: u32) -> u64 depth 64 bound 4096 {
-  if at == 0 { return 0 }
-  let n = of[at] else { return 0 }
-  return wrap(total(of = of, at = n.left) + n.value + total(of = of, at = n.right))
+// Every call of itself is the last thing that it does, so it takes the stack of one call at any length.
+fn fib_from(n: u32 in 0..=90, a: u64, b: u64) -> u64 bound n + 1 {
+  if n == 0 { return a }
+  return fib_from(n = n - 1, a = b, b = wrap(a + b))
+}
+
+// The left side keeps its caller and the right side takes its place, so `depth` counts only the lefts.
+fn total(of: [Node], at: u32, sum: u64) -> u64 depth 64 bound 4096 {
+  if at == 0 { return sum }
+  let n = of[at] else { return sum }
+  let left = total(of = of, at = n.left, sum = 0)
+  return total(of = of, at = n.right, sum = wrap(sum + n.value + left))
 }
 
 fn best(own: u32, other: u32, left: u32 in 0..=4) -> i32 in -1000..=1000 depth left + 1 {
@@ -427,15 +437,77 @@ fn best(own: u32, other: u32, left: u32 in 0..=4) -> i32 in -1000..=1000 depth l
 }
 ```
 
-- `depth N` (1..=65,536) caps simultaneous open calls (including the root); `bound N` caps total calls per top-level call.
-- A formula depth (sum of parameters and constants, always ≥ 1) proves strict decrease on each recursive call (`E004`) with no runtime counter. Its constants together must fit `i256`. `bound` may be omitted when depth implies ≤ 2³² − 1 calls (`E017`). `bound` alone sets `depth` to the same value.
-- A call beyond its limit takes the `else` of that call or faults with the cycle name.
-- Every cycle must pass a `depth` declaration; numeric members share one counter and declare matching numbers. Recursive calls may pass refs, views, `&State`, open types, and existing block parameters, but cannot create new blocks. Scripts and shaders (`E003`, SPIR-V forbids recursion) cannot recurse.
+#### Tail calls
 
-The checker proves the depth for [every version](../cases/recursive-versions.puck),
-even one that no caller chooses. To [pass a block on](../cases/recursive-block.puck),
-write `each(n = n - 1, f = f)`. Each call of `f` sees the writes of the previous
-call, including those made deeper in the recursion.
+A call is a **tail call** where the function does nothing behind it but give back what it gave. It can be the value of a
+`return`, the last thing that a function without a result does, or either of these through an arm of `if` or `match`,
+the right side of `and` or `or`, or an `else` in front of the call. A name in between changes nothing: `let r = f()`
+with `return r` behind it is a tail call. Four things keep the caller, so that a call is none:
+
+- Something is done with the result: it is computed with, stored, wrapped in `wrap` or `sat`, made into a `T?`, or the
+  callee's result type is not the caller's. A range within the caller's is no difference.
+- An `else` or a `match` takes what the callee gives back, as the `else` of a `T?`. An `else` for what is asked in front
+  of the call, its limits and its `where`, keeps nothing.
+- The call is given memory of the caller's frame: a view or a reference that leads into a `stack` buffer or a variable
+  of this call, or that was read from there.
+- The call stands in a block that another call runs.
+
+A call by an address and a foreign call are never tail calls.
+
+On a cycle of calls a tail call takes the place of its caller. It leaves no call open and takes no stack, on every
+target and however the program runs: any number of them uses the stack of one. A call that is no tail call is open until
+it returns. Off a cycle the stack is bounded in any case, and nothing is promised.
+
+#### Limits
+
+- `depth N` (1..=65,536) caps the calls that are open at once, the first included. A tail call opens none.
+- `bound N` (1..=2³² − 1) caps all calls of one call from outside, tail calls included. A call beyond it takes the
+  `else` of that call or faults with the name of the cycle, as one beyond the depth does. That `else` runs in the
+  caller, so it leaves a tail call one.
+- A formula (a sum of parameters and constants) in the place of either number proves that the sum gets smaller with
+  each call of a function on the cycle, tail calls included (`E004`), and counts nothing while the code runs. Its
+  constants together fit `i256`, and its values are in the clause's limits (`E017`). `bound` takes a formula only where
+  no way through a function makes two calls of the cycle, since it counts all calls.
+- `unbounded`, in the place of `bound`, says that the calls need not end. Only node code says it, and only of a cycle
+  whose calls are all tail calls.
+
+A circle of calls of which no function states `depth` is a promise that all of its calls are tail calls. One that
+keeps its caller is refused (`E021`), which says what keeps it: `bound` alone states no depth. So a cycle whose calls
+are all tail calls states `bound` or `unbounded`, and no `depth`, which would say nothing (`E017`).
+
+A cycle that keeps a caller states `depth`. Where its depth is a number and it has a tail call too, it also states a
+`bound`, since the depth does not end it (`E017`). Where all its calls are open ones, a `bound` may be left out if the
+depth implies at most 2³² − 1 calls (`E017`).
+
+Every circle of calls passes a function that states one of these limits (`E004`). Those that count with a number share
+one counter and state the same numbers. Recursive calls may pass refs, views, `&State`, open types and existing block
+parameters, but cannot make new blocks. Scripts cannot recurse. A shader takes a cycle whose calls are all tail calls,
+with a `bound`; any other recursion in a shader is refused (`E003`, SPIR-V forbids it).
+
+The checker proves a formula for [every version](../cases/recursive-versions.puck), even one that no caller chooses. To
+[pass a block on](../cases/recursive-block.puck), write `each(n = n - 1, f = f)`. Each call of `f` sees the writes of
+the previous call, including those made deeper in the recursion.
+
+### Functions that stay calls
+
+A compiler puts small functions into their callers. `discrete` in front of `fn`, behind `export` and `positional`, says
+that this one stays a function of its own:
+
+```puck
+discrete fn twice(x: u64) -> u64 { return wrap(x * 2) }
+```
+
+No pass puts its steps in the place of a call of it, and it is never made one with another function. Every call of it
+from outside is a call in the machine code and in WebAssembly, with a frame of its own. No pass tells it what its
+callers hand it either, so it computes with what it is given, also where all callers give a constant. Inside it the
+compiler does as it likes: the [tail calls](#tail-calls) of its cycle are still turns of a loop. A call that is a tail call of its own
+cycle is not one from outside. It is for tests and measurements that look at what a call leaves behind or costs, and
+for code whose callers must be found in a program. The word says nothing of a shader, since the card's compiler puts
+calls where it likes.
+
+A function that takes a block cannot say it, since its code is made for each block that it is handed (`T045`), and
+neither can one that takes or gives a `u64x4`, which no call hands over in one vector (`T034`). Only a function of a
+module says it: a function of an interface or of a `foreign` block has no steps that could be put anywhere.
 
 ### Functions that give memory back
 
@@ -613,10 +685,10 @@ fn act(m: &Monster, at: u32) { actions[at](m = &m) else { rest(m = &m) } }
   `moves[kind](x = x)`, and needs neither.
 - A call does what all functions there do together: what a simulation or a shader may run, which
   [memory ends](#functions-that-give-memory-back) and which views are kept. Functions that call back through the table
-  [state a depth](#functions-that-call-themselves). Where they state formulas of the same
+  [state their limits](#functions-that-call-themselves). Where they state formulas of the same
   parameters, a call through the table has the greatest of them. One past a depth that is counted ends the program, also before
-  an `else`. Where depths through a table are formulas, the step that chooses the function counts as a call too,
-  so they reach at most 32,768.
+  an `else`. A call through a table can be a tail call. Where depths through a table are formulas, the step that chooses
+  the function counts as a call too, so they reach at most 32,768.
 - The table can be exported, also with functions that only its module can name. It cannot be exported if they take
   `&State`: export a function that calls it. An element of another module's table cannot stand in a table of this one.
 
@@ -788,16 +860,15 @@ fn length_of(op: u8) -> u32 {
   of an enum or a variant lists each `else` that takes it.
 - In an arm the value lies between the least and the greatest number that leads
   there: in the second one above `op - 0x40` needs no check.
-- The order of the other arms changes nothing in what a `match` does. Its cost it can change over an enum of up to 16
-  variants that gets [no table](#many-ways-from-one-number): there the arms are asked for in their order, so the frequent
-  ones belong in front. Any other `match` is searched, or goes through a table.
+- The order of the other arms changes nothing in what a `match` does, and nothing in its cost once it has
+  [three questions or more](#many-ways-from-one-number): the number is then searched, or goes through a table.
 
 Text, `bool` and fixed-point numbers have no arms (`T030`).
 
 ### Many ways from one number
 
 Code that goes one of many ways by a number is one jump through a table, or a few comparisons with a jump each,
-whichever [costs less](../src/compiler/crossroads.puck). It does not matter how it is written:
+whichever [costs less](../src/compiler/native/isel.puck). It does not matter how it is written:
 
 ```puck
 fn by_match(op: u8, x: u32) -> u32 {
@@ -820,24 +891,21 @@ fn by_chain(op: u8, x: u32) -> u32 {
 }
 ```
 
-- It is a table where the comparisons tell eight stretches of numbers apart or more and ask three questions or more on the
-  way to an arm in the mean, whether a [`workload`](#what-a-function-usually-gets) counted them or not. All numbers between
-  two that are named are one stretch. With fewer, comparisons cost less: a processor learns them better than one jump to
-  many places.
+- It is a table on x86-64 where the numbers from the first one that is named to the last one fall into eight stretches or
+  more that lead to another arm than the one in front. With fewer the number is halved by comparisons: a processor learns
+  them better than one jump to many places.
 - Every question of such a search compares one and the same whole number of up to 64 bits with constants, by `==`, `!=`, `<`
   and the like, with up to 256 of them joined by `and`, `or` and `not`. The first question about anything else ends it, as
   does a call, a write or a loop between two questions, and what stands behind that can be a search of its own.
 - A table has all numbers from the first one that is named to the last one, up to twelve for each stretch, though always up
   to 256 and never more than 65,519. If numbers that lie [far off](../cases/jumps-through-tables.puck) make it longer than
   that, the whole search stays comparisons, wherever these stand in the source.
-- A number that cannot lie outside of the table goes there without a comparison: `code[at]` of bytes with an arm for each
-  of the 256, `op >> 4` of a byte, `n & 7`. Any other one is compared once, also the number of a variant and one whose type
-  or function [states a range](#proofs-and-lifetimes): a [claim](pir.md#312-one-of-many-ways) leads no jump.
-- If the number that is asked for is the element of a constant table with up to 4,096 of them, or one of a few constants that
-  a search in front gives, the jump goes by the number behind that: one load or one search less. Nothing else is looked
-  through, and a search in front only if nobody else reads what it gives. Otherwise both stay comparisons.
+- One comparison stands in front of the table, whatever a type or a [claim](pir.md#312-one-of-many-ways) says of the
+  number.
+- If the number that is asked for is the element of a constant table with up to 4,096 of them, or one of a few constants
+  that a search in front gives, the jump goes by the number behind that: one load or one jump less. Nothing else is
+  looked through, and a search in front only if nobody else reads what it gives.
 - A choice that only gives one of a few numbers has no jump at all.
-
 - In a loop each arm that goes on with the next turn has the jump to the next arm for itself, as the loop of an interpreter
   is written by hand elsewhere: a processor guesses it by the arm that it stands in. The code grows by what stands between
   the end of the loop and the jump, once for each arm. A Zen 2 learns a guest's loop of up to about
@@ -979,7 +1047,8 @@ exceeds 256 bits. For example, with `const m: u128 = greatest(u128)`,
 untyped binding. A name or a variable with a written type, and a member, says the width for whoever reads the value by
 it, and for nobody else: not for an untyped binding of the same value, nor for the same operation written without one.
 By a variable count, `<<` keeps the low bits of that width. Implicit widening requires proof that the result fits
-or agrees with the wider computation (`T050`). Widen an operand in
+or agrees with the wider computation (`T050`). A loop that changes a variable without a written type
+[hides no cut](../cases/refused/T050-loops.puck) from what widens it behind the loop. Widen an operand in
 `wrap(u64(a) * b) / c` or explicitly widen the result in `u64(wrap(a * b))`.
 
 For the high half of a product of two `u64` or two `u128` values, use
@@ -1736,7 +1805,7 @@ read-only views and [populations](#populations). The generator
 makes the same inputs on every machine:
 
 - Where there are at most 400 inputs, it tries each of them, whatever their types are and however
-  long one takes. It also tries all of more, up to millions, where the drawn ones took few steps.
+  long one takes. An `identity` with a `when` tries each of up to 65,536.
 - Else it draws 400 at first. The numbers that the code names, and those beside them, come more
   often.
 - Then the ends meet: all numbers at their least, at their greatest, at 0 and at 1, and each end
@@ -1760,6 +1829,17 @@ longer is taken not to end. All inputs of a block have 1800 seconds together, wh
 heaviest of this checkout takes as WebAssembly on an i5-8400. The block fails (`X004`) where either runs out. The
 message says which it was, how many inputs held before, and for a single input which one.
 
+Where there are more inputs than that, up to 8,388,608, and they are quick, native code tries each of them
+behind the drawn ones, in one call that counts through them. This takes parameters that are whole or fixed-point
+numbers of at most 64 bits, booleans, enums without data whose numbers follow one another, and vectors and
+structs of these, all handed over by value and without a `where`. All inputs are quick where their number times
+the steps that the interpreter took for one drawn input, on average, is at most 134,217,728. Steps are the same
+on every machine, so coverage does not hang on the speed of one. A call of a block ends after 10 seconds, which
+leaves each input of the most there are more than a microsecond. The interpreter and WebAssembly try the drawn
+inputs alone: the interpreter gives a call up after 10,000,000 steps, and a page tries what the interpreter
+does. The input that fails is told and made smaller as a drawn one is. `check` says for how many blocks that
+held all inputs were tried.
+
 Machine trials run
 separately and can exercise both targets on a capable processor.
 The interpreter explains failures.
@@ -1777,15 +1857,18 @@ answer, and the block fails with its address, how far outside it is and the para
 block makes with `stack` lies among others in its frame, where nobody sees an access that leaves it.
 [Raw code](../cases/loops-where-memory-ends.puck) can write to what it is given to try that.
 
-A `property` whose parameters have numbers of a `secret` type says what its functions may not tell. For its first
-four inputs the machine code runs twice more, one instruction at a time: with the input, and with the same input but
-for its secrets, which are drawn anew, then all the same number, all the least and all the greatest of their type.
-The two runs must take the same instructions, reach memory at the same addresses,
-and give each instruction whose time depends on its operands the same ones, up to 20,000 instructions. A difference
-fails the block (`X004`) with both inputs and the instruction, and is a fault of `puckc`, whose checks accepted the
-code. What `reveal` gives is public: behind one that gives the two runs different numbers, or a view, nothing is
-compared. Neither the interpreter nor WebAssembly is tried this way, and `check` says how many blocks were.
-[A case](../cases/secrets-run-twice.puck) has such blocks.
+A `property` or `identity` whose parameters have numbers of a `secret` type says what its functions may not tell. For
+its first four inputs that can have other secrets the machine code for x86-64 runs twice more, one instruction at a
+time: with the input, and with the same input but for its secrets, which are drawn anew, then all the same number, all
+the least and all the greatest of their type. The two runs must take the same instructions, reach memory at the same
+addresses, and give each instruction whose time depends on its operands the same ones, up to 20,000 instructions. A
+difference fails the block (`X004`) with both inputs and the instruction, and is a fault of `puckc`, whose checks
+accepted the code. What `reveal` gives is public: behind one that gives the two runs different numbers, or a view,
+nothing is compared.
+
+Neither the interpreter, WebAssembly nor ARM64 code is tried this way, and no block is where the system cannot run one
+instruction at a time. `check` says how many blocks ran twice, and for how many the check did not run. It never counts
+such a block as one that keeps its secrets. [A case](../cases/secrets-run-twice.puck) has such blocks.
 
 ### What is the same
 
@@ -2073,6 +2156,9 @@ distinct names.
 
 - `puckc check --fix` applies only [edits marked `fix`](words.md#messages); `--json` outputs JSON Lines (one per remaining diagnostic after `--fix`).
 - `also` groups uses of a missing name. Dependent diagnostics are suppressed until earlier errors are fixed.
+- `E004`: a cycle of calls has no limit, or a call does not make its formula smaller. `E017`: a limit of a cycle is
+  missing, wrong or says nothing. `E021`: a call keeps its caller on a circle that states no depth. See
+  [functions that call themselves](#functions-that-call-themselves).
 - `puckc explain` lists the codes, each with its rule in a sentence. In a checkout, give a code or
   `code.case` to see a [rejected program and its correction](../cases/README.md#explanations).
 - `// says` marks a [diagnostic case](../cases/README.md). `--fix` leaves it untouched.

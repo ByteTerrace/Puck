@@ -1,0 +1,337 @@
+/// What the passes do where their memory ends. None of them asks after each step whether there was some. So each has to
+/// come to its end all the same, and then either say that it had too little, or have made code that the verifier takes
+/// and that gives what the function gave.
+///
+/// The memory is refused in two ways. A source that grants so many requests and no more ([Ration]) stands under each
+/// pass that takes a source. A pass that opens arenas of its own is lent ever more bytes instead.
+raw module ShortageTrials
+import Arenas
+import Clearings
+import Forks
+import Memory
+import MemoryTrials
+import Pairing
+import Pir
+import Polishing
+import Pools
+import Pourings
+import Rewriting
+import RunTrials
+import Scouting
+import Supplies
+
+// Memory that grants `left` requests from the arena at `inner`, and refuses all behind them.
+struct Ration { inner: ptr left: u32 = 0 asked: u32 = 0 }
+
+fn grants(of: ptr) -> bool {
+  let r = &Ration(of)
+  r.asked = sat(r.asked + 1)
+  return r.asked <= r.left
+}
+
+fn ration_take(of: ptr, bytes: u64) -> ptr {
+  if not grants(of = of) { return null }
+  let arena = &Arenas.Arena(Ration(of).inner)
+  return arena.take(bytes)
+}
+
+fn ration_resize(of: ptr, at: ptr, had: u64, bytes: u64) -> ptr {
+  if not grants(of = of) { return null }
+  let arena = &Arenas.Arena(Ration(of).inner)
+  return arena.resize(at = at, had = had, bytes = bytes)
+}
+
+positional fn rationed(r: &Ration, inner: &Arenas.Arena, left: u32) -> Memory.Source {
+  r = Ration(inner = address(inner), left = left)
+  return Memory.Source(take = address(ration_take), resize = address(ration_resize), of = address(r), keeps = true)
+}
+
+// The two numbers that the functions run with, a pair after the other. Their addresses are those of `MemoryTrials`.
+const probes: [u64; 6] = [3, 9, 9, 3, 5, 5]
+
+// Whether [now] gives for each of these what [was] gives, with the second address [behind] words behind the first.
+positional fn gives_alike(was: &Pir.Module, now: &Pir.Module, behind: i32 in -8..=8, from: &Arenas.Arena) -> bool {
+  let memory = stack([u8; RunTrials.trial_bytes])
+  let other = stack([u8; RunTrials.trial_bytes])
+  let right = stack(RunTrials.Ended)
+  let came = stack(RunTrials.Ended)
+  let a = RunTrials.trial_base + 256
+  let b = RunTrials.trial_base + u64(256 + 4 * behind)
+  for k in 0..3 {
+    for at in 0..RunTrials.trial_bytes {
+      let byte: u8 = wrap(at * 7)
+      memory[at] = byte
+      other[at] = byte
+    }
+    let x = probes[2 * k]
+    let y = probes[2 * k + 1]
+    let given = stack([a, b, a, RunTrials.trial_base + 512, x, y])
+    let mark = from.mark()
+    RunTrials.ran(&was, &memory, given, &from, &right)
+    RunTrials.ran(&now, &other, given, &from, &came)
+    from.reset(mark)
+    if right.how != .done and right.how != .fault { return false }
+    if RunTrials.alike(&right, &came, memory, other) != .same { return false }
+  }
+  return true
+}
+
+// ---- The walk over one function, its clearing and its writing
+
+// What came of a pass with rationed memory.
+enum End: u8 {
+  right = 0      // It made code that gives what the function gave,
+  said = 1       // or it said that it had too little.
+  wrong = 2      // It made code that gives something else,
+  broken = 3     // or that the verifier refuses,
+  silent = 4     // or it gave up and did not say why.
+  unread = 5     // The trial itself is wrong.
+}
+
+// Does what `Polishing` does with one function, for the first function of the shape [nth], with memory for [left]
+// requests.
+positional fn walked(nth: u32 in 0..length(MemoryTrials.shapes), behind: i32 in -8..=8, left: u32) -> End {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = MemoryTrials.source_of(&room, MemoryTrials.shapes[nth])
+  let was = stack(Pir.Module)
+  if RunTrials.read(source, &was, &from) != .same { return .unread }
+  let now = stack(Pir.Module)
+  if RunTrials.read(source, &now, &from) != .same { return .unread }
+  let tables: &[Pools.Table] = room.zeros(1)
+  if length(tables) != 1 or not Polishing.rules(&room, tables) { return .unread }
+  let callees: &[Scouting.Callee] = room.zeros(now.symbols.count)
+  let f = now.functions.get(0) else { return .unread }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &now, function = f, to = &body) { return .unread }
+
+  let own = stack(Arenas.Arena)
+  own.over(stack([u8; 1 << 19]))
+  let ration = stack(Ration)
+  let source_of_walk = stack(Memory.Source)
+  source_of_walk = rationed(&ration, &own, left)
+  let w = stack(Rewriting.Walker)
+  w.p.room.open(&source_of_walk)
+  w.p.table = tables
+  w.callees = callees
+  w.order = Rewriting.Order()
+  let one = view_from_pointer(&[Pir.Module], address(now), 1)
+  Rewriting.walk(&w, one, f, body)
+  if w.fails or w.p.room.short { return if w.p.room.short then .said else .silent }
+  Clearings.run(&w.p)
+  let to = stack(Pourings.Rows)
+  if not Pourings.pour(&w.p, &body, &to) { return if w.p.room.short then .said else .silent }
+  body.steps = to.steps.used()
+  body.values = to.values.used()
+  body.regions = to.regions.used()
+  body.operands = to.operands.used()
+  body.numbers = to.numbers.used()
+  body.names = to.names.used()
+  Polishing.takes(&now, &room, 0, &body)
+  if room.short { return .unread }
+  if not RunTrials.verifies(&now, &from) { return .broken }
+  return if gives_alike(&was, &now, behind, &from) then .right else .wrong
+}
+
+// The walk, `Clearings` and `Pourings` with the first request refused, then the second one and so on. A shape asks for
+// less than 400 times, and behind what it asks for it has all of its memory.
+property(nth: u32 in 0..length(MemoryTrials.shapes), left: u32 in 0..400) {
+  let came = walked(nth, 0, left)
+  came == .right or came == .said
+}
+
+// With all the memory that it asks for it makes code.
+property(nth: u32 in 0..length(MemoryTrials.shapes), behind: i32 in -8..=8) {
+  walked(nth, behind, greatest(u32)) == .right
+}
+
+// ---- The walks of a whole module
+
+// What [Polishing.run_in] makes of the shape [nth] with memory for [left] requests for the rows of the module, or for
+// what it notes beside them if [is_notes], and [bytes] bytes in each of the rooms of its walks.
+positional fn polished(
+  nth: u32 in 0..length(MemoryTrials.shapes),
+  left: u32,
+  is_notes: bool,
+  bytes: u64 in 0..=RunTrials.lent_bytes,
+) -> End {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = MemoryTrials.source_of(&room, MemoryTrials.shapes[nth])
+  let was = stack(Pir.Module)
+  if RunTrials.read(source, &was, &from) != .same { return .unread }
+  let now = stack(Pir.Module)
+  if RunTrials.read(source, &now, &from) != .same { return .unread }
+
+  let own = stack(Arenas.Arena)
+  own.over(stack([u8; 1 << 19]))
+  let ration = stack(Ration)
+  let rationed_source = stack(Memory.Source)
+  rationed_source = rationed(&ration, &own, left)
+  let rows = stack(Supplies.Supply)
+  let notes = stack(Supplies.Supply)
+  if is_notes {
+    rows.open(&from.source)
+    notes.open(&rationed_source)
+  } else {
+    rows.open(&rationed_source)
+    notes.open(&from.source)
+  }
+  let walking = stack([u8; RunTrials.lent_bytes])
+  let handing = stack([u8; RunTrials.lent_bytes])
+  let keeping = stack([u8; RunTrials.lent_bytes])
+  let did = stack(Polishing.Polish)
+  let is_done = Polishing.run_in(
+    &now,
+    &rows,
+    &notes,
+    &walking[0..bytes],
+    &handing[0..bytes],
+    &keeping[0..bytes],
+    Polishing.Order(),
+    &did,
+  )
+  if not is_done { return .said }
+  if not RunTrials.verifies(&now, &from) { return .broken }
+  return if gives_alike(&was, &now, 0, &from) then .right else .wrong
+}
+
+// The rows of the module and the notes beside the walks, refused from the first request on, then from the second one.
+property(nth: u32 in 0..length(MemoryTrials.shapes), left: u32 in 0..200, is_notes: bool) {
+  let came = polished(nth, left, is_notes, RunTrials.lent_bytes)
+  came == .right or came == .said
+}
+
+// The walks in memory that ends at any place. A function whose walk had too little stays as it was, so what comes of
+// it is right either way, or the whole run says that it failed.
+property(nth: u32 in 0..length(MemoryTrials.shapes), kilobytes: u64 in 0..=256) {
+  let came = polished(nth, greatest(u32), false, min(kilobytes * 1024, RunTrials.lent_bytes))
+  came == .right or came == .said
+}
+
+// With all of it, it does not fail.
+property(nth: u32 in 0..length(MemoryTrials.shapes)) {
+  polished(nth, greatest(u32), false, RunTrials.lent_bytes) == .right
+}
+
+// ---- Forks
+
+const chain: [u8] = """
+module m
+
+fn @main(%a: ptr, %b: ptr, %c: ptr, %to: ptr, %x: u32, %y: u32) -> (u32) effect sim {
+  %c0 = const u32 3
+  %c1 = const u32 5
+  %c2 = const u32 9
+  %c3 = const u32 10
+  %t0 = eq %x, %c0
+  %r0 = if %t0 -> (u32) {
+    yield %c1
+  } else {
+    %t1 = eq %x, %c1
+    %r1 = if %t1 -> (u32) {
+      yield %c2
+    } else {
+      %t2 = eq %x, %c2
+      %r2 = if %t2 -> (u32) {
+        yield %c3
+      } else {
+        %t3 = eq %x, %c3
+        %r3 = if %t3 -> (u32) {
+          yield %c0
+        } else {
+          yield %y
+        }
+        yield %r3
+      }
+      yield %r2
+    }
+    yield %r1
+  }
+  return %r0
+}
+"""
+
+// What `Forks` makes of [chain] with memory for [left] requests. It says nothing where it makes no `switch`, so without
+// one it has to have been short.
+positional fn forked(left: u32) -> End {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let was = stack(Pir.Module)
+  if RunTrials.read(chain, &was, &from) != .same { return .unread }
+  let now = stack(Pir.Module)
+  if RunTrials.read(chain, &now, &from) != .same { return .unread }
+  let f = now.functions.get(0) else { return .unread }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &now, function = f, to = &body) { return .unread }
+  let own = stack(Arenas.Arena)
+  own.over(stack([u8; 1 << 17]))
+  let ration = stack(Ration)
+  let source = stack(Memory.Source)
+  source = rationed(&ration, &own, left)
+  let finder = stack(Forks.Finder)
+  finder.room.open(&source)
+  let to = stack(Pourings.Rows)
+  if not Forks.run(&finder, &now, body, &to) { return if finder.room.short then .said else .silent }
+  body.steps = to.steps.used()
+  body.values = to.values.used()
+  body.regions = to.regions.used()
+  body.operands = to.operands.used()
+  body.numbers = to.numbers.used()
+  body.names = to.names.used()
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  Polishing.takes(&now, &room, 0, &body)
+  if room.short { return .unread }
+  if not RunTrials.verifies(&now, &from) { return .broken }
+  return if gives_alike(&was, &now, 0, &from) then .right else .wrong
+}
+
+property(left: u32 in 0..200) {
+  let came = forked(left)
+  came == .right or came == .said
+}
+
+example { forked(greatest(u32)) == .right }
+
+// ---- Pairing
+
+// What `Pairing` makes of the shape with a loop that it takes, in an arena of [bytes] bytes. Where it says that it had
+// no room the function is as it was.
+positional fn doubled(bytes: u64 in 0..=1 << 17) -> End {
+  let from = stack(Arenas.Arena)
+  from.over(stack([u8; 1 << 20]))
+  let room = stack(Supplies.Supply)
+  room.open(&from.source)
+  let source = MemoryTrials.source_of(&room, MemoryTrials.paired)
+  let was = stack(Pir.Module)
+  if RunTrials.read(source, &was, &from) != .same { return .unread }
+  let now = stack(Pir.Module)
+  if RunTrials.read(source, &now, &from) != .same { return .unread }
+  let f = now.functions.get(0) else { return .unread }
+  let body = stack(Pir.Body)
+  if not Pir.show(of = &now, function = f, to = &body) { return .unread }
+  let buffer = stack([u8; 1 << 17])
+  let bench = stack(Pairing.Bench)
+  bench.code.arena.over(&buffer[0..bytes])
+  let had = address(body.steps)
+  if not Pairing.run(&bench, &body) {
+    return if address(body.steps) == had then .said else .wrong
+  }
+  if not bench.code.changed { return .silent }
+  Polishing.takes(&now, &room, 0, &body)
+  if room.short { return .unread }
+  if not RunTrials.verifies(&now, &from) { return .broken }
+  return if gives_alike(&was, &now, 1, &from) then .right else .wrong
+}
+
+property(half_kilobytes: u64 in 0..=256) {
+  let came = doubled(min(half_kilobytes * 512, 1 << 17))
+  came == .right or came == .said
+}
+
+example { doubled(1 << 17) == .right }

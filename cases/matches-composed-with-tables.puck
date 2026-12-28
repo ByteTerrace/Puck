@@ -1,0 +1,101 @@
+// puckc check --passes
+/// Questions whose number is itself chosen: an element of a constant table, or what questions in front give, which is a
+/// constant in each arm. One jump by the first number does for both. The results are written out by hand.
+module MatchesComposedWithTables
+
+// Which of seven classes each of sixteen numbers is, with two numbers of class 6 at the end.
+const classes: [u8] = [0, 1, 2, 3, 4, 5, 0, 1, 6, 5, 4, 3, 2, 1, 6, 6]
+
+fn by_table(k: u32 in 0..16, a: u32) -> u32 {
+  match classes[k] {
+    0 { return a }
+    1 { return ~a }
+    2 { return a >> 3 }
+    3 { return a / 7 }
+    4 { return wrap(a * 5) }
+    5 { return a & 0xFF }
+    else { return 1 }
+  }
+}
+
+property(a: u32) {
+  let one = stack([a, ~a, a >> 3, a / 7, wrap(a * 5), a & 0xFF, 1])
+  // The least and the greatest number, and every other one, in order.
+  by_table(k = 0, a = a) == one[0]
+  by_table(k = 1, a = a) == one[1]
+  by_table(k = 2, a = a) == one[2]
+  by_table(k = 3, a = a) == one[3]
+  by_table(k = 4, a = a) == one[4]
+  by_table(k = 5, a = a) == one[5]
+  by_table(k = 6, a = a) == one[0]
+  by_table(k = 7, a = a) == one[1]
+  by_table(k = 8, a = a) == one[6]
+  by_table(k = 9, a = a) == one[5]
+  by_table(k = 10, a = a) == one[4]
+  by_table(k = 11, a = a) == one[3]
+  by_table(k = 12, a = a) == one[2]
+  by_table(k = 13, a = a) == one[1]
+  by_table(k = 14, a = a) == one[6]
+  by_table(k = 15, a = a) == one[6]
+}
+
+// The class is read once more behind the questions, so the load stays beside the jump.
+fn kept(k: u32 in 0..16, a: u32) -> u32 {
+  let class = classes[k]
+  var made: u32 = 0
+  match class {
+    0 { made = a }
+    1 { made = ~a }
+    2 { made = a >> 3 }
+    3 { made = a / 7 }
+    4 { made = wrap(a * 5) }
+    else { made = 1 }
+  }
+  return wrap(made + u32(class))
+}
+
+property(a: u32) {
+  kept(k = 0, a = a) == a
+  kept(k = 9, a = a) == 6
+  kept(k = 10, a = a) == wrap(wrap(a * 5) + 4)
+  kept(k = 15, a = a) == 7
+}
+
+// Numbers into a class by questions, with gaps between them, and then questions about the class.
+fn in_two(k: u32, a: u32) -> u32 {
+  let class: u8 = match k {
+    10 { 1 }
+    11 { 2 }
+    13 { 3 }
+    14 { 1 }
+    15..=17 { 4 }
+    20 { 0 }
+    else { 5 }
+  }
+  match class {
+    0 { return a }
+    1 { return ~a }
+    2 { return a >> 3 }
+    3 { return a / 7 }
+    4 { return wrap(a * 5) }
+    else { return 1 }
+  }
+}
+
+property(a: u32, far: u32 in 21..=4000000000) {
+  // Below the least arm, the arms, the gaps between them, behind the greatest one, and far from all.
+  in_two(k = 0, a = a) == 1
+  in_two(k = 9, a = a) == 1
+  in_two(k = 10, a = a) == ~a
+  in_two(k = 11, a = a) == a >> 3
+  in_two(k = 12, a = a) == 1
+  in_two(k = 13, a = a) == a / 7
+  in_two(k = 14, a = a) == ~a
+  in_two(k = 15, a = a) == wrap(a * 5)
+  in_two(k = 17, a = a) == wrap(a * 5)
+  in_two(k = 18, a = a) == 1
+  in_two(k = 19, a = a) == 1
+  in_two(k = 20, a = a) == a
+  in_two(k = far, a = a) == 1
+  in_two(k = greatest(u32), a = a) == 1
+}

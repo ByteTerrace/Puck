@@ -1,8 +1,8 @@
 /// Holds the tables of [PatternClasses] against files of the Unicode Character Database that they were not made from:
 /// the categories against `UnicodeData.txt`, where they are made from `DerivedGeneralCategory.txt`; `Alphabetic`
 /// against `DerivedCoreProperties.txt`, where it is made from the categories and `PropList.txt`; `White_Space` against
-/// the categories of `UnicodeData.txt`; and the folding of case against the case mappings there. The module stands apart
-/// so that a program that reads patterns does not take these files in.
+/// the categories of `UnicodeData.txt`; and the folding of case against the case mappings there. The module stands
+/// apart so that a program that reads patterns does not take these files in.
 module PatternClassesTrials
 import PatternClasses
 import Texts
@@ -28,8 +28,36 @@ fn number_of(text: [u8]) -> u32? {
 
 // The short names of the categories, in the order of [PatternClasses.category_of].
 const category_names: [[u8]] = [
-  "Cn", "Lu", "Ll", "Lt", "Lm", "Lo", "Mn", "Me", "Mc", "Nd", "Nl", "No", "Zs", "Zl", "Zp", "Cc", "Cf", "Co", "Cs",
-  "Pd", "Ps", "Pe", "Pc", "Po", "Sm", "Sc", "Sk", "So", "Pi", "Pf",
+  "Cn",
+  "Lu",
+  "Ll",
+  "Lt",
+  "Lm",
+  "Lo",
+  "Mn",
+  "Me",
+  "Mc",
+  "Nd",
+  "Nl",
+  "No",
+  "Zs",
+  "Zl",
+  "Zp",
+  "Cc",
+  "Cf",
+  "Co",
+  "Cs",
+  "Pd",
+  "Ps",
+  "Pe",
+  "Pc",
+  "Po",
+  "Sm",
+  "Sc",
+  "Sk",
+  "So",
+  "Pi",
+  "Pf",
 ]
 
 // The number of the category of the short name [name].
@@ -74,7 +102,7 @@ example {
       continue
     }
     let from = if Texts.ends_with(text = name, end = ", Last>") then (first else code) else code
-    if from > next { hold(&tally, next, sat(from - 1), 0) }
+    if from > next { hold(&tally, next, (from - 1), 0) }
     hold(&tally, from, code, category)
     next = sat(code + 1)
     first = none
@@ -109,7 +137,7 @@ example {
       if not PatternClasses.has(c, PatternClasses.alphabetic) { sat(wrong += 1) }
     }
     next = sat(high + 1)
-    sat(lines += 1)
+    lines += 1
   }
   for c in next..code_points { if PatternClasses.has(c, PatternClasses.alphabetic) { sat(wrong += 1) } }
   // The property has 1,220 lines in Unicode 18.0.0.
@@ -149,8 +177,8 @@ example {
     let code = number_of(text = Texts.nth_part(line, ';', 0)) else { continue }
     let lower = number_of(text = Texts.nth_part(line, ';', 13)) else { continue }
     if (uppers[lower] else 0) != code { continue }
-    sat(pairs += 1)
-    if not is_alike(code, lower) or not is_alike(lower, code) { sat(apart += 1) }
+    pairs += 1
+    if not is_alike(code, lower) or not is_alike(lower, code) { apart += 1 }
   }
   // ASCII alone has 26 such pairs, and the whole has more than a thousand.
   pairs > 1000

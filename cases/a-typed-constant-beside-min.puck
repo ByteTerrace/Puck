@@ -1,7 +1,6 @@
 /// A constant of another type beside a `min` or a `max` asks nothing of what those took where numbers are exact: in a
 /// place, a comparison, an index, the end of a slice and before an `else`. Only what comes out has to fit, so `a + a`
-/// goes past `u16` here. A `let` without a type is
-/// [another matter](refused/R001-typed-constant-beside-min.puck).
+/// goes past `u16` here. A `let` without a type is [another matter](refused/R001-typed-constant-beside-min.puck).
 module ATypedConstantBesideMin
 
 const cap: u16 = 100

@@ -6,8 +6,8 @@
 /// access lies in the buffer that its address starts from. The loops inside the loop are followed, and a call counts as
 /// the bytes that [Loop.summaries] says it reads and writes through each pointer.
 ///
-/// Costs one walk over the loop for each value that it carries, and one for its loads, stores and calls, each of which
-/// is held against those before it.
+/// Costs one walk over the loop for each value that it carries, one for its loads, stores and calls, each of which is
+/// held against those before it, and one over the steps in front of it.
 module FreeTurns
 import Bounds
 import Edited
@@ -753,14 +753,23 @@ positional fn reach_at(c: &Edited.Code, l: &Loop, p: u32, writes: bool, from: i2
 
 // ---- What can be read
 
-// Learns what the conditions around the loop say.
+// Learns what the conditions around the loop say, and what is proved in front of it.
 positional fn learn_around(c: &Edited.Code, l: &Loop) {
   l.facts.known.count = 0
   for one in l.facts.always.used() { c.room.push(&l.facts.known, one) }
-  var region = c.place(l.at).region
-  while region != 0 and region != nowhere bound nowhere {
+  var here = l.at
+  while here != nowhere bound nowhere {
+    // What stands in front of the loop, or of what holds it, has run on each way to it, and no turn changes a value
+    // that it speaks of. An arm beside the way is not walked into. A claim within a turn is of that turn alone.
+    var front = c.place(here).before
+    while front != nowhere bound nowhere {
+      if c.step(front).op == .prove { l.facts.hold(&c, front) }
+      front = c.place(front).before
+    }
+    let region = c.place(here).region
+    if region == 0 or region == nowhere { break }
     let owner = (c.regions.get(region) else Pir.Region(owner = nowhere)).owner
     if c.step(owner).op == .branch { l.facts.learn(&c, c.read_at(owner, 0), c.step(owner).region == region) }
-    region = c.place(owner).region
+    here = owner
   }
 }

@@ -31,6 +31,7 @@ import Pages
 import Pir
 import Placing
 import Polishing
+import Regions
 import Spans
 import Supplies
 import Texts
@@ -664,7 +665,10 @@ positional fn work(
     let seen: &[Interpreter.Seen] = r.zeros(m.steps.count)
     if r.short { return .no_memory }
     let is_run = all(for name in roots.used() { count_steps(&r, &m, wrap(row_of(&m, name) - 1), &cases, seen) })
-    if is_run { Interpreter.note(&m, seen) }
+    if is_run {
+      Interpreter.note(&m, seen)
+      Regions.count_reached_in(&c, &m)
+    }
     to.branches = if is_run then .counted else .long_case
   }
   if not ByBlock.run(&m, roots.used(), &c.rows, &by, &told) or not Polishing.ways(&m, &c.rows, &by) {

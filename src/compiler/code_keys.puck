@@ -188,6 +188,7 @@ export positional fn put_function(
       u8(f.inbound),
       bit(f.counted),
       bit(f.holds),
+      bit(f.discrete),
       named(&r, &room, f.push),
       f.local.x,
       f.local.y,

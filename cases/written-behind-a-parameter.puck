@@ -8,8 +8,8 @@ const most: u32 = 8
 
 fn mixed(had: u64, by: u64) -> u64 { return ((had << 1) | (had >> 63)) ^ ~by ^ (by >> 7) }
 
-// Writes unless the gate is closed. It has a loop and several callers, so that it stays a call.
-fn turned(at: ptr, gate: ptr, words: u32 in 0..=most, by: u64) {
+// Writes unless the gate is closed. It stays a call.
+discrete fn turned(at: ptr, gate: ptr, words: u32 in 0..=most, by: u64) {
   if load_acquire(u32, gate) != 0 { return }
   for i in 0..words { store(u64, at + 8 * i, mixed(had = load(u64, at + 8 * i), by = by)) }
 }

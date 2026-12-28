@@ -40,7 +40,6 @@ export struct Fact { low: u32 high: u32 gap: i128 }
 export struct Facts {
   about: Lists.List(About)
   always: Lists.List(Fact)  /// What holds everywhere, since whoever calls the function proved it.
-  claimed: bool            /// Whether there is a [Pir.Op.prove] that [hold] learns something from.
   known: Lists.List(Fact)  /// What holds here. One who learns it for a region takes it back behind that.
   tops: u32                // How many values have an [About.top].
   left: u32                // How many steps [turning] may still look at for one question.
@@ -208,7 +207,6 @@ export positional fn hold(f: &Facts, c: &Edited.Code, at: u32) {
 /// Learns what a [Pir.Op.prove] at [at] says of how its operands lie to each other.
 export positional fn tie(f: &Facts, c: &Edited.Code, at: u32) {
   let step = c.step(at)
-  f.claimed = true
   if step.operands.count < 2 { return }
   let low = f.term(&c, c.read_at(at, 0))
   let high = f.term(&c, c.read_at(at, 1))

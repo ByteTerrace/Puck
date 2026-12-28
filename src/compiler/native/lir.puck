@@ -18,6 +18,9 @@ import Supplies
 /// In place of a number: there is none.
 export const none_such: u32 = greatest(u32)
 
+/// In [Ins.told]: nobody counted it.
+export const uncounted: u64 = greatest(u64)
+
 /// What an instruction does. `d` is what it defines and `u0`, `u1` .. what it uses.
 export enum Op: u8 {
   label = 0            /// [Ins.label] is here; [Ins.number] is the most turns of a loop that begins there, or 0.
@@ -38,8 +41,9 @@ export enum Op: u8 {
   extend = 15          /// d = the low [Ins.number] bytes of u0, extended by [Ins.signed] to [Ins.size].
   set = 16             /// d = 1 if u0 and u1 compare as [Ins.cond] says, or 0.
   select = 17          /// d = u2 if u0 and u1 compare as [Ins.cond] says, or else u3.
-  load = 18            /// d = the [Ins.bytes] at u0 + u1 * [Ins.scale] + [Ins.disp].
-  store = 19           /// Writes u2 to u0 + u1 * [Ins.scale] + [Ins.disp].
+  /// d = the [Ins.bytes] at u0 + u1 * [Ins.scale] + [Ins.disp], with [Ins.member] 1 from the last to the first.
+  load = 18
+  store = 19           /// Writes u2 to u0 + u1 * [Ins.scale] + [Ins.disp], the same way.
   address = 20         /// d = u0 + u1 * [Ins.scale] + [Ins.disp].
   count = 21           /// [Ins.member]: 0 popcnt, 1 lzcnt, 2 tzcnt, 3 bswap.
   absolute = 22
@@ -112,6 +116,28 @@ export enum Op: u8 {
   raise = 72           /// Has the carry flag, d, be the lowest bit of u0.
   clear = 73           /// d = 0, and no carry is in any flag.
   count_down = 74      /// d = u0 - 1, and the flags say whether that is 0. The carry flag stays.
+  /// d = u0 and u1 by the [Bit] that [Ins.member] says, by one instruction of x86-64 ([BitOps]).
+  bits = 75
+  /// Writes to u0 + u1 * [Ins.scale] + [Ins.disp] what [Op.alu] by [Ins.member] makes of the [Ins.bytes] there and u2:
+  /// `add [m], x` of x86-64 ([Operands]).
+  update = 76
+}
+
+/// What an [Op.bits] does.
+export enum Bit: u8 {
+  clear_lowest = 0     /// u0 without its lowest set bit,
+  lowest = 1           /// that bit alone,
+  up_to_lowest = 2     /// all bits up to it,
+  without = 3          /// u1 without the bits of u0,
+  low = 4              /// the lowest u1 bits of u0,
+  field = 5            /// the bits of u0 from the low byte of the number u1 on, as many as its next byte says,
+  set = 6              /// u0 with the bit u1 set,
+  clear = 7            /// cleared,
+  flip = 8             /// or turned over.
+  rounding = 9         /// u0 and `2^(u1 - 1) - 1` and bit u1 of u0, which a right shift by u1 then rounds to even.
+  /// u0 and, by [Ins.number] 0, or without, by 1, whether u1 and u2, compared in [Ins.bytes], meet [Ins.cond], which is
+  /// `below` or `above_or_equal`.
+  counting = 10
 }
 
 /// By which way an [Op.root] is found, rounded down or to the nearest whole number. No secret has one (`SEC03`), so a
@@ -142,6 +168,7 @@ export struct Ins {
   cond: Notes.Condition = .equal
   signed: bool = false
   cold: bool = false       /// It stands behind the body.
+  guessed: bool = false    /// Data decides the jump.
   clobber: Clobber = .none
   row: u16 = 0             /// The row of an instruction of the processor, for the vector forms.
   scale: u8 = 1
@@ -154,8 +181,16 @@ export struct Ins {
   clobbers: u64 = 0        /// A bit for each register that it writes beside what `Chips` knows of its op.
   order: u8 = 0            /// What other threads see of its access: 0 nothing, 1 acquire, 2 release.
   takes: u8 = 0            /// Which operand of an arithmetic instruction lies in memory ([Operands]), or 0.
+  /// What a comparison, a truth value and a choice ask of u0 and u1: 0 u0 - u1, 1 u0 & u1, 2 bit u1 of u0, which the
+  /// carry flag has ([BitOps]).
+  tests: u8 = 0
   call: u32 = 0
   statement: u32 = 0       /// Where in the source it comes from, or 0.
+  /// What was counted of it for the price model ([Tallying]), or [uncounted]. Of a [Op.jcc] and of the [Op.label] of a
+  /// loop it is the number of [Notes.Mark.taken] and of [Notes.Mark.usual], of a [Op.table] that of
+  /// [Notes.Mark.missed], of the loop of [Op.zero_bytes] its mean turns, and of a division or a move of bits under a
+  /// mask the bits that the quotient has or that are set in the mask.
+  told: u64 = uncounted
 }
 
 /// What an operand is.
@@ -208,9 +243,12 @@ export struct Code {
   places: Lists.List(Operations.Place)
   buffers: Lists.List(u32)   /// The bytes of each buffer, a multiple of 16.
   loops: Lists.List(Loop)
-  ways: Lists.List(u32)      /// The labels of all tables, one table behind the other.
+  ways: Lists.List(u32)      /// The labels of all tables, one table behind the other,
+  /// and by way how often the jump through its table goes there, in parts of 2^31, or [Operations.unknown].
+  often: Lists.List(u32)
   tables: u32                /// How many of those there are.
   labels: u32
+  hides: bool                /// Whether the function has to do with secrets.
   loop: u32 = none_such      /// The loop that instructions go to now.
   cold: bool                 /// Whether they go behind the body,
   statement: u32             /// and where in the source they come from.
@@ -298,10 +336,10 @@ positional fn only_gives(i: Ins) -> bool {
         overflows, wide, carryless, checksum, deposit, gather, fixed_multiply, root, shift_pair, float, float_set,
         to_float, float_bits, float_root, vector, vector_unary, vector_immediate, vector_choose, broadcast, lane_get,
         lanes_build, top_bits, sha, bytes_pack, lane_scatter, to_vector, from_vector, vector_table, vector_pack,
-        vector_order, vector_beside, mask_compare, mask_choose { return true }
+        vector_order, vector_beside, mask_compare, mask_choose, bits { return true }
     label, jump, jcc, compare, moves, params, leave, call, store, divide, divide_long, float_compare, fixed_divide,
         zero_bytes, atomic, stamp, pause, fault, xcr0, cpuid, nothing, table, mask_load, mask_store, raise, clear,
-        count_down { return false }
+        count_down, update { return false }
   }
 }
 
