@@ -212,8 +212,7 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   let spare = room([u32; ends], &from) else { return .no_memory }
   // The stray letter stands behind the characters, in a run of its own.
   var given: u32 = 0
-  found[0] = 0 else { return .no_memory }
-  found[1] = stray else { return .no_memory }
+  if not put_word(found, 0, 0) or not put_word(found, 1, stray) { return .no_memory }
   given = 2
   for i in 0..pool.used {
     let one = pool.ranges[i] else { return .no_memory }
@@ -230,13 +229,14 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   Sorts.sort(items = items, room = spare)
   let starts = room([u32; length(items)], &from) else { return .no_memory }
   var runs: u32 = 0
+  var last: u32 = 0
   for i in 0..length(items) {
     let next = items[i]
     if runs > 0 {
-      let last = starts[runs - 1] else { return .no_memory }
       if last == next { continue }
     }
-    starts[runs] = next else { return .no_memory }
+    if not put_word(starts, runs, next) { return .no_memory }
+    last = next
     sat(runs += 1)
   }
   // Which sets each run is in.
@@ -272,11 +272,11 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
       }
     }
     if let letter = found_letter {
-      of_run[run] = sat(u8(letter)) else { return .no_memory }
+      if not put_letter(of_run, run, sat(u8(letter))) { return .no_memory }
     } else {
       if letters >= most_letters { return .too_many }
-      first_of[letters] = run else { return .no_memory }
-      of_run[run] = u8(letters) else { return .too_many }
+      if not put_word(first_of, letters, run) { return .no_memory }
+      if not put_letter(of_run, run, sat(u8(letters))) { return .too_many }
       sat(letters += 1)
     }
   }
@@ -303,6 +303,20 @@ export fn cut(alphabet: &Alphabet, pool: &Pool, from: &Memory.Source) -> Cut {
   return .done
 }
 
+// What stands from [at] on, and nothing behind the end.
+positional fn from_on(text: [u8], at: u64) -> [u8] { return text[at..] else "" }
+
+// Stores written where the caller knows more of the index than it has to.
+positional fn put_word(to: &[u32], at: u64, value: u32) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
+positional fn put_letter(to: &[u8], at: u64, value: u8) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
 // The run that the character [c] is in: the last one that does not begin behind it.
 positional fn run_of(starts: [u32], runs: u32, c: u32) -> u32 {
   var low: u32 = 0
@@ -326,7 +340,7 @@ export struct Step { letter: u32 width: u32 in 0..=4 }
 export fn forward(alphabet: &Alphabet, text: [u8], at: u64) -> Step {
   let byte = text[at] else { return Step(letter = 0, width = 0) }
   if byte < ascii { return Step(letter = alphabet.of_ascii[byte] else 0, width = 1) }
-  let rest = text[at..] else { return Step(letter = 0, width = 0) }
+  let rest = from_on(text, at)
   let read = Utf8.decode(bytes = rest, at = 0)
   if not read.valid or read.length == 0 { return Step(letter = letter_of(alphabet = &alphabet, c = stray), width = 1) }
   return Step(letter = letter_of(alphabet = &alphabet, c = read.scalar), width = min(read.length, 4))
@@ -355,7 +369,7 @@ export fn boundary(text: [u8], at: u64) -> u64 {
   if not Utf8.is_tail(text[at]) { return at }
   for back: u32 in 1..=3 {
     if at < back { break }
-    let rest = text[at - back..] else { break }
+    let rest = from_on(text, at - back)
     let read = Utf8.decode(bytes = rest, at = 0)
     if read.valid and read.length > back { return sat(sat(at - back) + read.length) }
   }

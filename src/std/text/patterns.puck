@@ -282,7 +282,7 @@ positional fn first_kept(p: &Pattern, body: u32, condition: u32) -> u32 {
   if PatternTerms.term(&p.store, head).kind != .letters { return PatternTerms.both_of(&p.store, body, condition) }
   let letters = stack([u64; PatternLetters.mask_words])
   PatternTerms.mask_of(&p.store, p.store.masks, u64(head) * PatternLetters.mask_words)
-  for w in 0..PatternLetters.mask_words { letters[w] = p.store.mask[w] else 0 }
+  for w in 0..PatternLetters.mask_words { letters[w] = p.store.mask[w] }
   for letter in 0..p.store.letters {
     let w = letter / 64
     if w >= PatternLetters.mask_words { break }
@@ -462,6 +462,11 @@ positional fn anchor(p: &Pattern, node: PatternSyntax.Node, to: &Ways) {
   }
 }
 
+positional fn put_value(to: &[Value], at: u64, value: Value) -> bool {
+  to[at] = value else { return false }
+  return true
+}
+
 // Works out the ways of each node of [tree], children first, and makes branches of those of the root.
 positional fn lower(p: &Pattern, tree: &PatternSyntax.Tree, from: &Memory.Source) -> bool {
   let values = room([Value; tree.count], &from) else {
@@ -599,7 +604,7 @@ positional fn lower(p: &Pattern, tree: &PatternSyntax.Tree, from: &Memory.Source
         return false
       }
     }
-    values[n] = Value(at = used, count = made.count) else { return false }
+    if not put_value(values, n, Value(at = used, count = made.count)) { return false }
     used = sat(used + made.count)
   }
   let root = values[tree.root] else { return false }
@@ -879,8 +884,8 @@ struct Notes { base: u64 slots: u64 count: u64 = 0 }
 
 // The key of a note, which is never 0.
 positional fn note_key(branch: u32, state: u32, at: u64) -> u64 {
-  return sat(sat(sat(at * (most_branches * u64(PatternTerms.most_states))) + u64(branch) * PatternTerms.most_states)
-      + state + 1)
+  let above = sat(at * (most_branches * u64(PatternTerms.most_states)))
+  return sat(sat(sat(above + u64(branch) * PatternTerms.most_states) + state) + 1)
 }
 
 // Returns whether [key] is noted, and notes it with [is_new]. `none` if there is no room for it.
@@ -1022,6 +1027,9 @@ positional fn first_mark(p: &Pattern, s: &Search, from: u64) -> u64? {
   return none
 }
 
+// What stands from [at] on, and nothing behind the end.
+positional fn from_on(text: [u8], at: u64) -> [u8] { return text[at..] else "" }
+
 // The next match of a pattern that is one literal.
 positional fn next_literal(p: &Pattern, s: &Search) -> Outcome {
   let literal = p.prefix[0..p.prefix_length] else { return .failed }
@@ -1045,7 +1053,7 @@ export fn next(p: &Pattern, s: &Search) -> Outcome {
     // No match begins in front of the first place of the literal that each begins with.
     if p.prefix_length > 0 {
       let literal = p.prefix[0..p.prefix_length] else { return .failed }
-      let rest = s.text[s.at..] else { return .absent }
+      let rest = from_on(s.text, s.at)
       let at = Texts.find(text = rest, part = literal) else {
         s.at = sat(length(s.text) + 1)
         return .absent
@@ -1224,6 +1232,12 @@ const table_has_body = 5
 const table_ascii = 6
 const table_head: u32 = table_ascii + 128
 
+// Writes one number of a table.
+positional fn put_cell(into: &[u32], at: u64, value: u32) -> bool {
+  into[at] = value else { return false }
+  return true
+}
+
 /// Writes the machine of a whole pattern into [into] as numbers, and returns how many words that took, or `none` if the
 /// pattern is not whole (see [make_whole]) or they do not fit. A table holds no views, so it can lie in state or in a
 /// constant, and [table_accepts] reads it anywhere, also in a tick.
@@ -1235,10 +1249,10 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
   let cells = u64(states) * letters
   let size = sat(sat(sat(table_head + u64(runs) * 2) + states) + cells)
   if size > length(into) { return none }
-  into[table_runs] = runs else { return none }
-  into[table_states] = states else { return none }
-  into[table_letters] = letters else { return none }
-  into[table_whole] = p.whole else { return none }
+  if not put_cell(into, table_runs, runs) { return none }
+  if not put_cell(into, table_states, states) { return none }
+  if not put_cell(into, table_letters, letters) { return none }
+  if not put_cell(into, table_whole, p.whole) { return none }
   // Only a pattern of one branch without conditions says where a match ends by one state.
   var body: u32 = 0
   var has_body: u32 = 0
@@ -1248,22 +1262,24 @@ export fn write_table(p: &Pattern, into: &[u32]) -> u64? {
       has_body = 1
     }
   }
-  into[table_body] = body else { return none }
-  into[table_has_body] = has_body else { return none }
-  for c in 0..128 { into[sat(table_ascii + c)] = p.alphabet.of_ascii[c] else { return none } }
+  if not put_cell(into, table_body, body) { return none }
+  if not put_cell(into, table_has_body, has_body) { return none }
+  for c: u32 in 0..128 {
+    if not put_cell(into, sat(table_ascii + c), p.alphabet.of_ascii[c] else 0) { return none }
+  }
   for r in 0..runs {
-    into[sat(table_head + u64(r))] = p.alphabet.starts[r] else { return none }
-    into[sat(sat(table_head + u64(runs)) + r)] = p.alphabet.of_run[r] else { return none }
+    if not put_cell(into, sat(table_head + u64(r)), p.alphabet.starts[r] else 0) { return none }
+    if not put_cell(into, sat(sat(table_head + u64(runs)) + r), p.alphabet.of_run[r] else 0) { return none }
   }
   let accepts_at = sat(table_head + u64(runs) * 2)
   let next_at = sat(accepts_at + states)
   for state in 0..states {
-    into[sat(accepts_at + state)] = (if accepting(&p, state) then 1 else 0) else { return none }
+    if not put_cell(into, sat(accepts_at + state), if accepting(&p, state) then 1 else 0) { return none }
   }
   for i in 0..cells bound greatest(u32) {
     let next = p.store.next[i] else { return none }
     if next == 0 { return none }
-    into[sat(next_at + i)] = next - 1 else { return none }
+    if not put_cell(into, sat(next_at + i), next - 1) { return none }
   }
   return size
 }
@@ -1276,12 +1292,10 @@ positional fn table_letter(table: [u32], text: [u8], at: u64) -> PatternLetters.
   }
   var c = PatternLetters.stray
   var width: u32 = 1
-  if let rest = text[at..] {
-    let read = Utf8.decode(bytes = rest, at = 0)
-    if read.valid {
-      c = read.scalar
-      width = read.length
-    }
+  let read = Utf8.decode(bytes = from_on(text, at), at = 0)
+  if read.valid {
+    c = read.scalar
+    width = read.length
   }
   // The run that the character is in: the last one that does not begin behind it.
   var low: u32 = 0
