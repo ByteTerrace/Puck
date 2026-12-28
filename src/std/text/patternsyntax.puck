@@ -66,7 +66,7 @@ export enum Fault: u8 {
   many_letters = 28         /// The pattern tells more than [PatternLetters.most_letters] letters apart.
   condition_within = 29     /// An anchor or lookaround stands where it cannot be. See [Patterns].
   condition_complement = 30 /// One stands within `~(...)`.
-  condition_repeated = 31   /// One stands within a part that repeats without end.
+  condition_repeated = 31   /// One stands within a part that repeats.
   condition_middle = 32     /// A lookaround of more than one letter stands in the middle of the pattern.
   many_branches = 33        /// Anchors and lookarounds part the pattern into too many branches.
   many_terms = 34           /// The pattern needs more terms than the machine has room for.
@@ -106,7 +106,7 @@ const said: [[u8]; Fault] = [
   many_letters = "The pattern tells more than 256 letters apart",
   condition_within = "An anchor or lookaround cannot stand in a lookaround here",
   condition_complement = "An anchor or lookaround cannot stand in a complement",
-  condition_repeated = "An anchor or lookaround cannot stand in a part that repeats without end",
+  condition_repeated = "An anchor or lookaround cannot stand in a part that repeats",
   condition_middle = "A lookaround of more than one letter can only stand at an end of the pattern",
   many_branches = "Anchors and lookarounds part the pattern into more than 16 branches",
   many_terms = "The pattern needs more terms than there is room for",
@@ -244,7 +244,7 @@ positional fn open(r: &Reader, from: &Memory.Source) -> bool {
   let nodes = room([Node; most], &from) else { return false }
   let kids = room([u32; most], &from) else { return false }
   let items = room([u32; most], &from) else { return false }
-  let frames = room([Frame; most_nesting], &from) else { return false }
+  let frames = room([Frame; most_nesting + 1], &from) else { return false }
   let drafted = room([PatternLetters.Range; most_in_set], &from) else { return false }
   let spare = room([PatternLetters.Range; most_in_set], &from) else { return false }
   r.tree.nodes = nodes
@@ -297,7 +297,7 @@ positional fn gather(r: &Reader, kind: Kind, from: u32, at: u64) -> u32 {
 
 positional fn push_frame(r: &Reader, group: Group, at: u64) {
   let depth = r.depth
-  if depth >= most_nesting {
+  if depth > most_nesting {
     stop(&r, .deep, at)
     return
   }
