@@ -101,8 +101,8 @@ const part_bits: u32 = 2 * unit_bits
 /// How often two rows of as many numbers have their means at least as far apart as [a] and [b] have, if nothing but
 /// chance tells them apart: Student's test of two rows that spread alike, on both sides (The Probable Error of a Mean,
 /// 1908). It is 1 for rows of fewer than two numbers, which say nothing of their spread, for rows of more than 2^20,
-/// and for two that are not as long. It works with whole numbers alone, so it is the same everywhere. It is right to
-/// 15 digits for rows as short as those of its examples; what a longer row loses to rounding is not worked out.
+/// and for two that are not as long. It works with whole numbers alone, so it is the same everywhere. It is right to 15
+/// digits for rows as short as those of its examples; what a longer row loses to rounding is not worked out.
 ///
 /// Whoever asks this of many rows at once meets a small number by chance alone. [certain] says which of them count.
 export fn chance(a: [i64], b: [i64]) -> unit64 in 0..=1 {
